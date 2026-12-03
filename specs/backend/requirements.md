@@ -24,6 +24,12 @@ owned by [lock-scope-refinement.md](lock-scope-refinement.md).** They constrain
 range-upload lock elision, captured-backing batches and immutable preparation;
 the experimental default-off candidate is not a provider promotion.
 
+**Direct wire-to-Metal encode requirements `R-BACK-45.1`–`R-BACK-45.14` are
+owned by [`direct-wire-encode/requirements.md`](direct-wire-encode/requirements.md).**
+They define the CPU-first two-stage `ExperimentalCandidate` (default OFF) lane
+that encodes validated V2 command-chunk wire streams directly on the Encode
+thread without an intermediate Replay worker or `ChunkSlot` SoA materialization.
+
 ---
 
 ## 1. Correctness of Translation
