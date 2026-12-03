@@ -64,6 +64,7 @@ These mechanisms overlap in convenience but own different claims:
 | Mechanism | Executes | Best claim | Does not establish |
 |---|---|---|---|
 | Exhaustive native test | Production pure predicate over every tuple in a declared small finite domain | Truth-table completeness, model/code isomorphism, boundary arithmetic | Unbounded behavior, thread interleavings outside the predicate, Metal/pixels |
+| Coverage-guided inductive PBT (Ephyra, optional) | Production C++ target + deterministic differential oracle driven by coverage-guided evolving generators (`R-VERIF-8.x`) | Deep multi-step structured sequence exploration, wire/parser boundary robustness, concrete C++ implementation bugs missed by small hand-written truth tables | Exhaustive/unbounded proof, thread interleavings, C++ memory order, Metal driver or GPU pixels |
 | SMT solver | Symbolic formula over bit-vectors, integers, arrays, or booleans | A bounded counterexample exists (`SAT`), cannot exist (`UNSAT`), or two static policies are equivalent under assumptions | Temporal progress, driver behavior, representative workload economics |
 | TLA+ / TLC | Abstract transition system with nondeterministic actions and fairness | Reachability safety, interleavings, ownership, join/order, eventual progress | Shader/resource bytes, floating point, real pixels, performance |
 | Concrete Render Tape replay | Captured shaders, resources, commands, production importer/provider, Metal | Same-input structural and GPU-visible equivalence; fast repeatable experiments | States absent from the tape, exact application call timing, a universal proof |
@@ -319,6 +320,52 @@ receipt/Tape/queue/production-loop tests under the x86_64 build.
 | `experiments/harness/replay/requirements.md` R-HARN-REPLAY-7.2–7.15 / R-VERIF-6.6 | bounded 45-case capture/replay refinement, deterministic repetition, closure-aware reducer/bisect, two-interval sequence identity, production routing, capture-time output oracle, and captured frame identity complete; broader grammar/captured sequence evidence open | `device_c_render_tape.*` provides the production validator/replay predicates used by the exhaustive checker and whole-command reducer. `device_c_render_tape_provider.*` shares the production canonical-chunk validator, `DeviceReplaySink`, queue/completion, and offscreen presenter seam. The CLI constructs a fresh process/device per warm-up and measured run and requires exact ordered output/conservation identity. Production capture fences prior replay and renderer work before publishing a one-shot normal-Presenter mirror for canonical Present, reuses the same-command-buffer pass, and drains plus flushes captured work before typed readback/tight-hash validation. Native provider tests prove two distinct outputs across one sequence mutation and repeat the two-digest vector on a fresh device. Captured production evidence remains the two bounded frame bundles below; no captured sequence bundle exists yet. |
 | Bounded textured-UP increment for R-HARN-REPLAY-7.6–7.8 / R-VERIF-6.6 | native fail-closed grammar, production Metal repeat identity, and captured wild identity complete | `device_c_render_tape_provider.*` preserves flattened record order across command-chunk events and admits one exact `Clear` → fixed-function textured `DrawPrimitiveUP` → standard `Present` form. `dxmt9-render-tape-provider-spec` covers split/combined chunks, full A8R8G8B8 seed closure, exact production FVF-generated declaration admission and near-miss rejection, tight non-uniform readback, representation-equivalent Metal SHA-256 `3dc6ca2708ccbb285106dea4b1cba42e6d67dd69ffe72ab003d87d7d8250b72e`, and 2/2 or 3/3 object conservation. The 2026-08-13 Sikarugir `PRESENT_LOOP_TEXTURED=1` bundle `experiments/output/render-tape-wild-textured-r2/tapes/frame-99975454225700-1` has 8 events, 3 records in 2 chunks, 3 definitions, 2 blobs, and one mutation; provider replay returns `complete`, `output_non_degenerate=true`, 2/2 blob references, 3/3 object conservation, and exact capture/replay 262144-byte SHA-256 `866e45bc5527c590f7cbf1deb9ca8fd5aa3ac2eddcd6746bdaf0572848a78c17`. |
 | Generation-qualified ProducedByCapturedPass full-clear admission | bounded native value proof and validator/provider plumbing complete; wild and GPU promotion evidence open | `RenderTapeFirstAccess` proves one exact surface→texture alias whose first terminal access in the same chunk is an unrestricted target Clear; `validateRenderTape` tracks one unresolved obligation and resolves it once before import, while rejecting unresolved/multiple/cube/multi-mip cases. Provider replay creates the parent texture without an initial mutation and then its texture-derived surface alias, but no captured production bundle or wild replay claim is made. |
+
+### 1.5 Optional coverage-guided inductive PBT layer (Ephyra)
+
+`R-VERIF-8.1`–`R-VERIF-8.6` integrate `datadog-labs/ephyra` (MIT-licensed,
+Rust-based coverage-guided inductive property-based testing) as an **optional
+offline bug-finding layer** between TLA+ models and deterministic GPU/wild
+gates.
+
+```mermaid
+flowchart LR
+  TLA["TLA+ Specs & Requirements\n(Invariants & Serial Oracle)"] --> Gen["tests/ephyra/\nStructured Generators\n(Rust, opt-in)"]
+  Gen -->|"C ABI call"| Target["Opt-in C++ Harness Target\n(-fprofile-instr-generate\n-fcoverage-mapping)"]
+  Target -->|"Differential / Invariant Check"| Oracle["Deterministic Oracle\n(Serial Reference / Fake Metal)"]
+  Target -->|"LLVM Coverage Feedback"| Gen
+  Oracle -->|"Bug found -> Minimize"| Seed["Minimized Counterexample\n(Wire Blob / Sequence Seed)"]
+  Seed -->|"Graduate permanently"| Native["tests/native/\n(Default meson test suite)"]
+```
+
+#### Ownership and Build Isolation (`R-VERIF-8.2`)
+
+| Component | Location | Build / CI Scope | Role |
+|---|---|---|---|
+| Production C++ / ObjC++ runtime | `src/` | Default Meson build | Unchanged; zero Rust or Ephyra dependency. |
+| Thin C-ABI coverage harness targets | `tests/native/` or dedicated opt-in Meson library target | Opt-in Meson flag only (`-fprofile-instr-generate -fcoverage-mapping`) | Exposes deterministic entry points into production validators, state machines, encoders, and translators without Wine or Metal timing. |
+| Ephyra generators & campaign scripts | `tests/ephyra/` | Offline / opt-in only (excluded from default `meson test`) | Houses structured generators, coverage-feedback hill-climbing campaigns, and campaign provenance summaries. |
+| Graduated regression fixtures | `tests/native/` (and `tests/shader_runner/` when GPU-visible) | Default `meson test` | Permanent deterministic regression pins derived from minimized Ephyra counterexamples (`R-VERIF-8.5`). |
+
+#### Priority Target Matrix (`R-VERIF-8.3`)
+
+| Target | Generated Domain | Oracle / Invariant | Requirement / TLA+ Traceability |
+|---|---|---|---|
+| Direct Wire-to-Metal Encode | Valid V2 wire chunks (`DRAW_*`, `DRAW_*_UP`, `APPLY_STATE`, `SET_*_CONST_*`, full/partial/aspect `CLEAR`, RT/DS switches, aliased textures, `QUERY_ISSUE`, `READBACK`, `PRESENT`) | Differential equivalence between `DirectMetalEncoder` (dirty bitmasks + `PendingClearState` + O(1) hazard) and a serial fake-Metal reference interpreter | `R-BACK-45.4`, `R-BACK-45.8`–`45.12`, `DirectWireStateRefinement.tla` |
+| V2 Wire Validator & Ingress | Boundary, truncated, overlapping-section, stale-handle, and max-cap wire blobs | Zero UB/OOB and clean pre-effect rejection with zero leaked retains/leases | `R-BACK-2.9`–`2.10`, `R-BACK-45.5`, `WireObjectRegistry.tla` |
+| D3DBC → MSL & FFP Lowering | Structured D3DBC bytecode and FFP render/stage/vertex-decl combinations | Translator invariants (no crash/assert, deterministic key hashing, valid MSL source emission) | `R-BACK-4.1`, `R-BACK-4.9`, `R-BACK-12.*` |
+| Buffer Rename Ring & Lock Ranges | Deterministic `LOCK`/`UNLOCK`/`DISCARD`/`NOOVERWRITE`/draw/reclaim sequences | Exact byte-range visibility, monotonic watermark, and no premature backing reuse | `R-BACK-5.8`, `R-BACK-5.11`–`5.12`, `BufferBackingVersioning.tla`, `NoOverwriteByteRange.tla` |
+
+#### Explicit Exclusions (`R-VERIF-8.1`, `R-VERIF-8.4`)
+
+- Ephyra does **not** run against live Wine/Rosetta processes or wild
+  applications; slow nondeterministic targets defeat high-rate coverage
+  hill-climbing.
+- Ephyra does **not** replace TLA+ concurrency/liveness proofs, C++ atomic
+  memory-order / TSan interleaving harnesses, or concrete Metal GPU readback
+  oracles (`shader_runner_dxmt9`).
+- A clean Ephyra campaign reports explored coverage and non-reproduction of
+  tested invariants; it must never be summarized as "formally verified."
 
 ---
 

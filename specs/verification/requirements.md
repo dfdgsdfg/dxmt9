@@ -710,3 +710,62 @@ current-ABI `RawOwned` import copy, one final-SoA construction per surviving
 value/byte, and separately classified GPU-visible writes. It must reject hidden
 queue/session gathers, repeated serialization, final-region relocation, and
 Metal command/resource references misreported as known byte copies.
+
+---
+
+## 8. Optional Coverage-Guided Inductive Property-Based Testing (Ephyra)
+
+Traceability: `R-VERIF-1.5`–`R-VERIF-1.8`, `R-BACK-2.9`, `R-BACK-45.14`
+
+**R-VERIF-8.1 (Optional, non-substitutable verification role)** Coverage-guided
+inductive property-based testing (`datadog-labs/ephyra`, MIT-licensed) is an
+optional offline bug-finding and generator-optimization layer positioned between
+bounded formal TLA+ models (`R-VERIF-1.5`) and deterministic GPU/wild evidence
+(`R-VERIF-1.7`–`1.8`). It complements hand-written truth tables by using code
+coverage feedback to inductively evolve structured input generators against
+production C++ code. A passing Ephyra campaign is discovery evidence, not a
+formal proof; it must not substitute for bounded TLA+ safety/liveness models,
+shared pure-predicate model-to-code bindings, deterministic GPU readback
+oracles, or multi-threaded concurrency/TSan harnesses.
+
+**R-VERIF-8.2 (Toolchain and default-build isolation)** Ephyra integration must
+live in an opt-in location (`tests/ephyra/`) isolated from the default Meson
+build and `meson test` suite so normal native and cross-Wine builds never
+require a Rust/Cargo toolchain or coding-agent execution. The C++ codebase may
+expose only thin, deterministic C-ABI harness libraries compiled with LLVM
+source-based coverage instrumentation (`-fprofile-instr-generate` /
+`-fcoverage-mapping`) behind an explicit opt-in Meson option.
+
+**R-VERIF-8.3 (Deterministic oracle and target scope)** Every Ephyra harness
+target must execute a deterministic property or differential oracle directly
+over production C++ code without sleeps, Wine/Rosetta execution, or live
+wall-clock/GPU-timing dependencies. Primary target classes are:
+- stateful single-pass wire/encode pipelines (such as `DirectMetalEncoder` under
+  `R-BACK-45.x` checked differentially against a serial fake-backend reference
+  interpreter over generated V2 command-chunk sequences),
+- V2 command-chunk wire validation and pre-effect ingress rejection
+  (`R-BACK-2.9`, `R-BACK-45.5`),
+- D3DBC-to-MSL shader translation and FFP state-lowering invariants, and
+- deterministic buffer rename-ring and `NOOVERWRITE`/`DISCARD` sequence
+  invariants.
+
+**R-VERIF-8.4 (Traceability and explicit exclusion boundary)** Every Ephyra
+property must cite the specific `R-BACK-*`, `R-CORE-*`, or TLA+ invariant it
+exercises on concrete C++ code and must explicitly state what it does not prove
+(including arbitrary C++ atomic memory order, real multi-thread scheduling
+races, Metal driver execution, and final GPU pixel output unless paired with a
+separate deterministic GPU readback fixture).
+
+**R-VERIF-8.5 (Counterexample graduation to permanent native regressions)** Any
+reproducible defect or invariant violation discovered by an Ephyra campaign must
+be minimized to a deterministic seed or concrete fixture (e.g., a minimal wire
+blob or state sequence) and added to the permanent `tests/native/` Meson suite
+(and, when GPU-visible behavior is affected, to `shader_runner_dxmt9`) before
+the defect is marked fixed. Normal `meson test` runs must preserve every
+discovered regression guard without executing Ephyra.
+
+**R-VERIF-8.6 (License and campaign provenance)** Any vendored or integrated
+Ephyra harness files must preserve MIT license compatibility and notices. Any
+campaign summary cited in specs or gap records must record the target commit
+hash, coverage build flags, oracle identity, coverage delta, and links to any
+graduated `tests/native/` regression tests.
