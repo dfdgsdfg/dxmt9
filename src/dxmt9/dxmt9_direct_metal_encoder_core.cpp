@@ -130,7 +130,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
           if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA)
             index = payload.subspan(desc.payloadOffset, desc.byteSize);
         }
-        if (!ops.flushDirtyBindingsAndDraw(state_, draw, chunk.handles,
+        if (!ops.flushDirtyBindingsAndDraw(state_, record.type, draw, chunk.handles,
             chunk.bufferSnapshots, vertex, index)) return fail();
         ++result.encodedDraws;
         ++recordsInWindow;
