@@ -60,8 +60,65 @@ registry ingress target and cannot be classified stale by wire validation alone.
 
 These tests do not prove C++ memory ordering, scheduling, concurrency/liveness,
 Metal behavior, GPU pixels, exhaustive correctness, linear execution cost, or
-benchmark performance. Direct-wire differential/budgets, D3DBC/MSL lowering and
-rename-ring targets remain planned. No discovery receipts/seeds are retained yet.
+benchmark performance. Full DirectMetalEncoder/queue integration, D3DBC/MSL
+lowering and rename-ring targets remain planned. No discovery receipts/seeds are
+retained yet.
+
+## Direct state differential and budgets
+
+`direct_state_differential` is the second active target. It compiles production
+`src/dxmt9/dxmt9_direct_encode_state.cpp` and the bounded RAW predicates, not a
+Metal encoder or queue. `direct_state_abi.h` exposes both session/step and sequence
+APIs over fixed POD commands. The independent serial shadow stores D3D9 effective
+values and immediate two-pixel color/depth/stencil attachment contents; it never
+uses production dirty, coalescing, or hazard output as expected values. Every
+draw compares all persistent domains and six constant banks, required dirty
+coverage, and a serial open-pass canonical-owner list. FullSnapshot and sparse
+flags are applied to opposite production shadows, each checked against the serial
+reference (absent domains remain unchanged, not reset). Four surface/view IDs
+map to each canonical owning texture, including owner zero.
+
+The deterministic budget scopes only production apply calls. Test-dylib C++
+`new`/`new[]` hooks (ordinary and over-aligned) count warm heap allocations;
+a cold positive control verifies the counter before accepting zero. Direct libc
+`malloc` calls are outside this C++ allocation hook; this is not a universal
+allocator audit. Dirty constant intervals must contain writes and may only widen
+between draws; stream/texture/sampler slot masks must include mutations. Reopening
+without mutations must restore all encoder dirtiness. Clear checks preserve
+unrequested D24S8 aspects and untouched pixels across partial/scissored clears,
+RT/DS switches, barriers, and preserved chunk ends. These are bounded fake
+attachment values, not GPU pixels. No bind-count, queue/fallback, or timing
+budget is claimed for this state-only target.
+
+```sh
+meson compile -C build-ephyra dxmt9-ephyra-direct-state-smoke dxmt9-ephyra-v2-validator-smoke
+mkdir -p tests/ephyra/out
+LLVM_PROFILE_FILE="$PWD/tests/ephyra/out/direct-smoke-%p.profraw" \
+  ./build-ephyra/tests/ephyra/dxmt9-ephyra-direct-state-smoke
+RUSTFLAGS="-L native=$PWD/build-ephyra/tests/ephyra -C link-arg=-Wl,-rpath,$PWD/build-ephyra/tests/ephyra" \
+  LLVM_PROFILE_FILE="$PWD/tests/ephyra/out/direct-%p.profraw" \
+  cargo run --offline --manifest-path tests/ephyra/Cargo.toml \
+  --bin direct_state_pbt -- 12345 5000
+xcrun llvm-profdata merge -sparse tests/ephyra/out/direct-*.profraw \
+  -o tests/ephyra/out/direct.profdata
+xcrun llvm-cov report build-ephyra/tests/ephyra/libdxmt9_ephyra_direct_state.dylib \
+  -instr-profile=tests/ephyra/out/direct.profdata \
+  src/dxmt9/dxmt9_direct_encode_state.cpp
+```
+
+The driver requires at least 5,000 sequences, generates every persistent section,
+ABA transitions with intervening draws, all six standalone constant banks,
+coalesced and partial clears, switches, owner aliases, clean reads, reset and
+mutation-free reopen. Seed and sequence index identify deterministic replays;
+failures report command step and oracle error class. LLVM coverage is feedback
+for generator improvement, not automatic upstream generator evolution. Building
+both libraries above satisfies the crate's existing validator FFI link too.
+Remove `tests/ephyra/out/` and `tests/ephyra/target/` after local runs.
+
+Traceability: `R-VERIF-8.1`–`8.10`, `R-BACK-45.4`, `R-BACK-45.8`–`45.11`,
+`DirectWireStateRefinement`, `PendingClearRefinement`. Sanitizer, live adapter
+canonicalization, invalid-wire rejection, real Metal and arbitrary concurrency
+remain separate gates; a passing seeded run is discovery evidence only.
 
 ## Graduate discoveries
 

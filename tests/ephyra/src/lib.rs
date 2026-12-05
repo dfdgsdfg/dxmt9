@@ -25,6 +25,50 @@ pub fn validate(bytes: &[u8], records: u32, handles: u32) -> ResultCounters {
     }
 }
 
+/// Structured state-machine command ABI; selectors are bounded by the C++ adapter.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DirectCommand {
+    pub op: u32, pub kind: u32, pub slot: u32, pub selector: u32,
+    pub value: u32, pub count: u32, pub flags: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DirectResult {
+    pub steps: u64, pub draws: u64, pub hazards: u64, pub warm_heap_allocs: u64,
+    pub error: u32, pub failed_step: u32,
+}
+#[link(name = "dxmt9_ephyra_direct_state")]
+extern "C" {
+    fn dxmt9_ephyra_direct_state(commands: *const DirectCommand, count: usize) -> DirectResult;
+    fn dxmt9_ephyra_direct_state_create() -> *mut std::ffi::c_void;
+    fn dxmt9_ephyra_direct_state_step(session: *mut std::ffi::c_void, command: DirectCommand) -> DirectResult;
+    fn dxmt9_ephyra_direct_state_destroy(session: *mut std::ffi::c_void);
+}
+pub fn direct_sequence(commands: &[DirectCommand]) -> DirectResult {
+    unsafe { dxmt9_ephyra_direct_state(commands.as_ptr(), commands.len()) }
+}
+pub struct DirectSession(*mut std::ffi::c_void);
+impl Default for DirectSession {
+    fn default() -> Self { Self(unsafe { dxmt9_ephyra_direct_state_create() }) }
+}
+impl DirectSession {
+    pub fn step(&mut self, command: DirectCommand) -> DirectResult {
+        unsafe { dxmt9_ephyra_direct_state_step(self.0, command) }
+    }
+}
+impl Drop for DirectSession {
+    fn drop(&mut self) { unsafe { dxmt9_ephyra_direct_state_destroy(self.0) } }
+}
+/// No external randomness or generator dependencies; seed fully determines a replay.
+pub fn next_seed(seed: &mut u64) -> u64 {
+    *seed ^= *seed << 13; *seed ^= *seed >> 7; *seed ^= *seed << 17; *seed
+}
+pub fn direct_sparse(kind: u32, slot: u32, selector: u32, value: u32, full: bool) -> DirectCommand {
+    DirectCommand { op: 1, kind, slot, selector, value, count: 1, flags: full as u32 }
+}
+pub fn direct_op(op: u32) -> DirectCommand { DirectCommand { op, ..Default::default() } }
+
 pub fn put(bytes: &mut [u8], offset: usize, value: u32) {
     bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
 }

@@ -20,3 +20,20 @@ v2_smoke = executable(
   install: false,
 )
 test('dxmt9-ephyra-v2-validator-smoke', v2_smoke)
+
+direct_state = shared_library(
+  'dxmt9_ephyra_direct_state',
+  ['direct_state_abi.cpp', '../../src/dxmt9/dxmt9_direct_encode_state.cpp'],
+  include_directories: [dxmt9_inc],
+  cpp_args: coverage_args,
+  link_args: ['-fprofile-instr-generate'],
+  install: false,
+)
+direct_smoke_source = configure_file(input: 'direct_state_abi.h', output: 'direct_state_smoke.c', copy: true)
+direct_smoke = executable(
+  'dxmt9-ephyra-direct-state-smoke', direct_smoke_source,
+  c_args: ['-DDXMT9_EPHYRA_SMOKE_MAIN'],
+  link_with: direct_state,
+  install: false,
+)
+test('dxmt9-ephyra-direct-state-smoke', direct_smoke)

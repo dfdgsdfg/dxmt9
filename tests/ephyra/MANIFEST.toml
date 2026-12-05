@@ -18,12 +18,12 @@ tla_models = ["WireObjectRegistry"]
 exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixels", "live-registry-stale-generation", "measured-linear-cost", "unsanitized-ub-proof"]
 
 [[target]]
-id = "direct_wire_differential"
-status = "planned"
-abi_entry = "dxmt9_ephyra_run_direct_wire"
+id = "direct_state_differential"
+status = "active"
+abi_entry = "dxmt9_ephyra_direct_state"
 oracle_kind = "differential-serial-fake-metal"
 requirements = ["R-BACK-45.4", "R-BACK-45.8", "R-BACK-45.9", "R-BACK-45.10", "R-BACK-45.11"]
-tla_models = ["DirectWireStateRefinement"]
+tla_models = ["DirectWireStateRefinement", "PendingClearRefinement"]
 exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixels"]
 
 [[target]]
