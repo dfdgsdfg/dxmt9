@@ -6,6 +6,13 @@ direct_wire_storage_spec = executable(
 )
 test('dxmt9-direct-wire-storage-spec', direct_wire_storage_spec)
 
+direct_wire_state_spec = executable(
+  'dxmt9-direct-wire-state-spec', 'direct_wire_state_spec.cpp',
+  '../../../src/dxmt9/dxmt9_direct_encode_state.cpp',
+  include_directories: dxmt9_inc,
+)
+test('dxmt9-direct-wire-state-spec', direct_wire_state_spec)
+
 direct_wire_predicates_spec = executable(
   'dxmt9-direct-wire-predicates-spec', 'direct_wire_predicates_spec.cpp',
   include_directories: dxmt9_inc,

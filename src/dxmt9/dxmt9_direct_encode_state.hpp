@@ -1,0 +1,101 @@
+#pragma once
+
+#include "dxmt9/core_constants.hpp"
+#include "dxmt9/device_c.h"
+#include "dxmt9/thread_ownership.hpp"
+#include "dxmt9_direct_wire_predicates.hpp"
+
+#include <array>
+#include <cstddef>
+#include <span>
+
+namespace dxmt9::direct_wire {
+
+struct DirectConstBankRange {
+  std::uint32_t minDirtyReg = 0;
+  std::uint32_t maxDirtyReg = 0;
+  void include(std::uint32_t start, std::uint32_t count) noexcept;
+  void clear() noexcept { minDirtyReg = maxDirtyReg = 0; }
+};
+
+struct DirectStreamBinding {
+  core::Handle handle{};
+  std::uint32_t handleIndex = D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX;
+  std::uint32_t offset = 0, stride = 0, frequency = 1;
+};
+struct DirectLightSlot { D9CLight light{}; bool enabled = false; };
+
+struct PendingClearState {
+  std::uint8_t aspects = 0;
+  std::uint32_t colorARGB = 0;
+  float z = 1.0f;
+  std::uint32_t stencil = 0;
+  std::array<core::Handle, 4> renderTargets{};
+  core::Handle depthStencil{};
+  bool canCoalesce(const PendingClearEligibilityInput& input,
+      const std::array<core::Handle, 4>& rts, core::Handle ds) const noexcept;
+  bool coalesce(const PendingClearEligibilityInput& input,
+      const D9CCommandChunkWireClear& clear,
+      const std::array<core::Handle, 4>& rts, core::Handle ds) noexcept;
+  bool mustFlushBefore(PendingClearFlushReason reason, bool preservedAttachment = true) const noexcept;
+  void reset() noexcept { *this = {}; }
+};
+
+// R-BACK-43.4: worker-owned. Values never borrow wire storage. The queue
+// explicitly binds ownership after construction/bootstrap and before use.
+struct DirectEncodeState {
+  DirectEncodeState() { reset(); }
+  std::array<std::uint32_t, 256> renderStates{};
+  D9CViewport viewport{};
+  D9CRect scissorRect{};
+  std::array<DirectStreamBinding, 16> streams{};
+  core::Handle indexBuffer{}, vertexShader{}, pixelShader{}, vertexDeclaration{};
+  std::uint32_t indexBufferIndex = D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX;
+  std::uint32_t fvf = 0;
+  std::array<core::Handle, 20> textures{};
+  std::array<std::array<std::uint32_t, 14>, 20> samplerStates{};
+  std::array<std::array<std::uint32_t, 33>, 8> textureStageStates{};
+  // Identity indexed by D3DTRANSFORMSTATETYPE; includes all 256 world matrices.
+  std::array<D9CMatrix, 512> transforms{};
+  D9CMaterial material{};
+  std::array<DirectLightSlot, 8> lights{};
+  std::array<std::array<float, 4>, 6> clipPlanes{};
+  std::array<core::Handle, 4> renderTargets{};
+  core::Handle depthStencil{};
+  std::array<std::array<float, 4>, 256> vsConstF{};
+  std::array<std::array<std::int32_t, 4>, 16> vsConstI{};
+  std::array<std::uint32_t, 16> vsConstB{};
+  std::array<std::array<float, 4>, 224> psConstF{};
+  std::array<std::array<std::int32_t, 4>, 16> psConstI{};
+  std::array<std::uint32_t, 16> psConstB{};
+  // Wire order: VS F/I/B, PS F/I/B.
+  std::array<DirectConstBankRange, 6> constDirtyRanges{};
+  DirectDirtyMask stateDirty = kAllEncoderDirtyBits;
+  DirectDirtyMask encoderDirty = kAllEncoderDirtyBits;
+  std::uint16_t dirtyStreamMask = 0xffff;
+  std::uint32_t dirtyTextureMask = 0xfffff, dirtySamplerMask = 0xfffff;
+  PendingClearState pendingClear{};
+  bool passOpen = false;
+  std::array<core::Handle, 4> openRts{};
+  core::Handle openDs{};
+  ActivePassWriteTextures activeWriteTextures{};
+
+  void bindToCurrentThread() noexcept { ownership_.bindToCurrentThread(); }
+  void reset() noexcept;
+  void onRenderPassOpened(const std::array<core::Handle, 4>& rts,
+      core::Handle ds, const ActivePassWriteTextures& writes) noexcept;
+  void onRenderPassClosed() noexcept;
+  bool checkActivePassRawHazard(std::uint64_t sampledOwningTex) const noexcept;
+  // payload is the entire record payload beginning with WireDrawHeader.
+  // Both APIs validate before mutating; fullSnapshot uses the same delta path.
+  bool applySparseSections(std::span<const std::byte> payload,
+      std::span<const core::Handle> resolvedHandles, bool fullSnapshot);
+  bool applyConstantRecord(std::uint32_t recordType, std::span<const std::byte> payload);
+
+ private:
+  bool sparse(std::span<const std::byte>, std::span<const core::Handle>, bool apply);
+  bool constants(unsigned bank, std::span<const std::byte>, bool apply);
+  [[no_unique_address]] core::ThreadOwnershipToken ownership_{core::deferThreadOwnership};
+};
+
+} // namespace dxmt9::direct_wire
