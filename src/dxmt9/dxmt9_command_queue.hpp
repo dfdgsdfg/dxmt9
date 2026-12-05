@@ -24,6 +24,7 @@
 #include "dxmt9/copy_materialization_ledger.hpp"
 #include "dxmt9_capture.hpp"
 #include "dxmt9_direct_continuation.hpp"
+#include "dxmt9_direct_encode_queue.hpp"
 #include "dxmt9_early_prefix_policy.hpp"
 #include "dxmt9_queue.hpp"
 #include "dxmt9/wsi_surface_protocol.hpp"
@@ -412,6 +413,14 @@ class CommandQueue {
       void* state) noexcept;
 
  public:
+  // T05 seam only: no selector or second Encode worker. T11 supplies dispatch;
+  // T12 alone may expose device-creation-scoped lane selection.
+  direct_wire::ExecutionLane executionLane() const noexcept { return executionLane_; }
+  direct_wire::DirectWireSlabPool& directWireSlabPool() noexcept { return directWireSlabPool_; }
+  direct_wire::DirectEncodeQueue& directEncodeQueue() noexcept { return directEncodeQueue_; }
+  using DirectEncodeDispatch = std::function<bool(direct_wire::DirectQueueItem&)>;
+  void installDirectEncodeDispatch(DirectEncodeDispatch dispatch);
+
   // Stable process-local queue incarnation already owned by query fencing.
   std::uint64_t queryQueueIdentity() const noexcept { return queryQueueIdentity_; }
 
@@ -1523,6 +1532,13 @@ class CommandQueue {
   std::uint64_t markTicketAcquire() const noexcept {
     return nextSeqId_.load(std::memory_order_acquire);
   }
+
+  const direct_wire::ExecutionLane executionLane_ =
+      direct_wire::ExecutionLane::SerialFinalSlotThread;
+  // Declaration order: queue/slab users die before their slab pool.
+  direct_wire::DirectWireSlabPool directWireSlabPool_;
+  direct_wire::DirectEncodeQueue directEncodeQueue_{kMaxQueuedChunks};
+  DirectEncodeDispatch directEncodeDispatch_; // mutex_ protected, copied at loop entry
 
   // R-BACK-43.4 `owner-published` (design T2c; was `queue-shared`).
   // PUBLICATION MECHANISM: the completion loop is the sole writer — one site,

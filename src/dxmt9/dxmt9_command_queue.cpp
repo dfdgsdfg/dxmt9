@@ -2258,6 +2258,7 @@ void CommandQueue::markPendingDirtyAll() {
 }
 
 CommandQueue::~CommandQueue() {
+  directEncodeQueue_.requestShutdown();
   if (threadsStarted_) {
     stopThreads();
   }
@@ -2513,6 +2514,7 @@ void CommandQueue::startThreads(std::function<void()> encodeLoop,
 }
 
 void CommandQueue::stopThreads() {
+  directEncodeQueue_.requestShutdown();
   if (!threadsStarted_) {
     return;
   }
@@ -10247,7 +10249,38 @@ bool CommandQueue::cpuReadySessionCoordinatorSelected() const noexcept {
   return cpuReadySessionLaneEnabled_ && backend_;
 }
 
+void CommandQueue::installDirectEncodeDispatch(DirectEncodeDispatch dispatch) {
+  std::lock_guard lock(mutex_);
+  directEncodeDispatch_ = std::move(dispatch);
+}
+
 void CommandQueue::runEncodeLoop(EncodeChunkFn encodeChunk, OnSubmittedFn onSubmitted) {
+  if (executionLane_ == direct_wire::ExecutionLane::DirectWireEncode) {
+    DirectEncodeDispatch dispatch;
+    {
+      std::lock_guard lock(mutex_);
+      dispatch = directEncodeDispatch_;
+    }
+    if (!dispatch) {
+      directEncodeQueue_.enterFailStop();
+      return;
+    }
+    direct_wire::DirectQueueItem item;
+    while (directEncodeQueue_.dequeueNext(item, true)) {
+      bool encoded = false;
+      try {
+        encoded = dispatch(item);
+      } catch (...) {
+        // Dispatch owns post-effect prefix drain/completion transfer even on
+        // failure; this queue must never retry effects or claim completion.
+      }
+      if (!encoded || !directEncodeQueue_.markItemEncoded(item.fifoOrdinal)) {
+        directEncodeQueue_.enterFailStop();
+        return;
+      }
+    }
+    return;
+  }
   while (true) {
     const auto qmxBegin = queueMutexProbeBegin();
     std::unique_lock lock(mutex_);

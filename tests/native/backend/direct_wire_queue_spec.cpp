@@ -1,0 +1,206 @@
+#include "../../../src/dxmt9/dxmt9_direct_encode_queue.hpp"
+
+#include <atomic>
+#include <cassert>
+#include <chrono>
+#include <future>
+#include <iostream>
+#include <type_traits>
+
+using namespace dxmt9::direct_wire;
+using namespace std::chrono_literals;
+
+namespace {
+void release(void* ctx) noexcept { ++*static_cast<std::atomic<unsigned>*>(ctx); }
+bool apply(void* ctx, const DirectManagedMutationTask& task) noexcept {
+  *static_cast<std::byte*>(ctx) = task.stagedBytes[0];
+  return true;
+}
+DirectManagedMutationTask mutation(std::atomic<unsigned>& releases, std::byte* destination = nullptr) {
+  DirectManagedMutationTask task;
+  task.stagedBytes = {std::byte{42}};
+  task.size = 1;
+  task.applyFn = apply;
+  task.applyCtx = destination;
+  task.residencyLease = DirectWireOwner(&releases, release);
+  return task;
+}
+ValidatedWireChunk chunk(DirectWireSlabPool& pool, std::atomic<unsigned>& releases,
+    bool present = false, std::size_t bytes = 8) {
+  ValidatedWireChunk result;
+  result.slab = std::move(*pool.tryAcquire(bytes));
+  result.hasPresent = present;
+  DirectWireHandleRef handle;
+  handle.retainedOwner = DirectWireOwner(&releases, release);
+  result.handles.push_back(std::move(handle));
+  return result;
+}
+void fifoAndDrain() {
+  DirectWireSlabPool pool;
+  std::atomic<unsigned> releases{0};
+  DirectEncodeQueue queue;
+  std::byte backing{};
+  assert(queue.enqueueManagedMutation(mutation(releases, &backing), false));
+  assert(queue.enqueueWireChunk(chunk(pool, releases, true), false));
+  assert(queue.enqueueManagedMutation(mutation(releases, &backing), false));
+  assert(queue.enqueueWireChunk(chunk(pool, releases), false));
+  auto drain = std::async(std::launch::async, [&] { return queue.waitDrained(); });
+  auto fence = std::async(std::launch::async, [&] { return queue.waitOrdinalEncoded(2); });
+  assert(drain.wait_for(20ms) == std::future_status::timeout);
+  DirectQueueItem item;
+  for (std::uint64_t ordinal = 1; ordinal <= 4; ++ordinal) {
+    assert(queue.dequeueNext(item, false));
+    assert(item.fifoOrdinal == ordinal);
+    DirectQueueItem forbidden;
+    assert(!queue.dequeueNext(forbidden, false)); // Only one outstanding consumer item.
+    assert(!queue.markItemEncoded(ordinal + 1));
+    if (auto* task = std::get_if<DirectManagedMutationTask>(&item.payload)) {
+      assert(task->applyFn(task->applyCtx, *task));
+    } else {
+      const auto& wire = std::get<ValidatedWireChunk>(item.payload);
+      assert(backing == std::byte{42}); // MutationBeforeDraw.
+      assert(wire.chunkSeqId == ordinal / 2);
+      assert(wire.presentOrdinal == (ordinal == 2 ? 1 : 0));
+    }
+    assert(drain.wait_for(10ms) == std::future_status::timeout);
+    if (ordinal <= 2) assert(fence.wait_for(10ms) == std::future_status::timeout);
+    assert(queue.markItemEncoded(ordinal));
+    if (ordinal == 2) assert(fence.get());
+  }
+  assert(drain.get());
+  assert(!queue.waitOrdinalEncoded(5));
+  assert(queue.waitOrdinalEncoded(4));
+  assert(queue.progress().lastAdmittedSeqId == 2);
+}
+void backPressureAndRollback() {
+  DirectWireSlabPool pool;
+  std::atomic<unsigned> releases{0};
+  DirectEncodeQueue queue(1, 8);
+  assert(queue.enqueueWireChunk(chunk(pool, releases, true), false));
+  assert(!queue.enqueueWireChunk(chunk(pool, releases, true), false));
+  assert(releases == 1 && pool.inUseCount() == 1);
+  assert(queue.progress().lastAdmittedSeqId == 1);
+  assert(queue.progress().lastPresentOrdinal == 1);
+  auto producer = std::async(std::launch::async, [&] {
+    return queue.enqueueManagedMutation(mutation(releases), true);
+  });
+  assert(producer.wait_for(20ms) == std::future_status::timeout);
+  DirectQueueItem item;
+  assert(queue.dequeueNext(item, false));
+  assert(producer.get()); // Space frees at dequeue, NOT at GPU completion.
+  assert(queue.markItemEncoded(1));
+  assert(queue.dequeueNext(item, false));
+  assert(item.fifoOrdinal == 2);
+  assert(queue.markItemEncoded(2));
+  assert(!queue.enqueueWireChunk(chunk(pool, releases, false, 9), true));
+  auto before = queue.progress();
+  queue.requestShutdown();
+  assert(!queue.enqueueWireChunk(chunk(pool, releases, true), true));
+  assert(!queue.enqueueManagedMutation(mutation(releases), true));
+  auto after = queue.progress();
+  assert(before.lastAdmittedSeqId == after.lastAdmittedSeqId);
+  assert(before.lastAdmittedOrdinal == after.lastAdmittedOrdinal);
+
+  // Byte cap back-pressure independently of item cap.
+  DirectEncodeQueue bytes(4, 8);
+  assert(bytes.enqueueWireChunk(chunk(pool, releases), false));
+  assert(!bytes.enqueueManagedMutation(mutation(releases), false));
+  assert(bytes.progress().lastAdmittedOrdinal == 1);
+}
+void terminalBroadcast(bool failStop) {
+  DirectWireSlabPool pool;
+  std::atomic<unsigned> releases{0};
+  DirectEncodeQueue full(1, 8), empty;
+  assert(full.enqueueWireChunk(chunk(pool, releases), false));
+  auto producer = std::async(std::launch::async, [&] {
+    return full.enqueueWireChunk(chunk(pool, releases, true), true);
+  });
+  auto drain = std::async(std::launch::async, [&] { return full.waitDrained(); });
+  auto consumer = std::async(std::launch::async, [&] {
+    DirectQueueItem item;
+    return empty.dequeueNext(item, true);
+  });
+  assert(producer.wait_for(20ms) == std::future_status::timeout);
+  assert(drain.wait_for(20ms) == std::future_status::timeout);
+  assert(consumer.wait_for(20ms) == std::future_status::timeout);
+  if (failStop) { full.enterFailStop(); empty.enterFailStop(); }
+  else { full.requestShutdown(); empty.requestShutdown(); }
+  assert(!producer.get() && !drain.get() && !consumer.get());
+  assert(releases == 1);
+  assert(!full.enqueueManagedMutation(mutation(releases), false));
+  assert(!full.enqueueWireChunk(chunk(pool, releases, true), false));
+  const auto progress = full.progress();
+  assert(progress.lastAdmittedOrdinal == 1 && progress.lastAdmittedSeqId == 1);
+  assert(progress.lastPresentOrdinal == 0);
+  DirectQueueItem item;
+  assert(!full.dequeueNext(item, false));
+}
+void validationAndLateCompletion() {
+  DirectWireSlabPool pool;
+  std::atomic<unsigned> releases{0};
+  DirectEncodeQueue queue;
+  assert(!queue.enqueueWireChunk(ValidatedWireChunk{}, false));
+  auto invalid = mutation(releases);
+  invalid.size = 2;
+  assert(!queue.enqueueManagedMutation(std::move(invalid), false));
+  assert(releases == 1);
+  assert(queue.progress().lastAdmittedOrdinal == 0);
+  assert(queue.enqueueWireChunk(chunk(pool, releases), false));
+  DirectQueueItem item;
+  assert(queue.dequeueNext(item, false));
+  auto completion = std::get<ValidatedWireChunk>(item.payload).splitForCompletion();
+  assert(completion && queue.markItemEncoded(1));
+  assert(queue.advanceWaterlineAndRetire(1, 0));
+  assert(releases == 1);
+  // A fast tail callback can beat the Encode ownership handoff.
+  assert(queue.recordPendingCompletion(std::move(*completion)));
+  assert(releases == 2 && queue.progress().pendingCompletions == 0);
+}
+void completionRetirement() {
+  DirectWireSlabPool pool;
+  std::atomic<unsigned> releases{0};
+  DirectEncodeQueue queue;
+  for (unsigned i = 0; i != 3; ++i)
+    assert(queue.enqueueWireChunk(chunk(pool, releases, i == 0), false));
+  for (unsigned i = 1; i <= 3; ++i) {
+    DirectQueueItem item;
+    assert(queue.dequeueNext(item, false));
+    auto completion = std::get<ValidatedWireChunk>(item.payload).splitForCompletion();
+    assert(completion);
+    if (i == 3) completion->terminalFailure = true;
+    assert(queue.recordPendingCompletion(std::move(*completion)));
+    if (i < 3) assert(queue.markItemEncoded(i));
+  }
+  assert(pool.inUseCount() == 0 && releases == 0);
+  assert(!queue.advanceWaterlineAndRetire(4, 0));
+  assert(!queue.advanceWaterlineAndRetire(1, 2));
+  assert(queue.advanceWaterlineAndRetire(1, 1));
+  assert(releases == 1);
+  assert(!queue.advanceWaterlineAndRetire(0, 0));
+  assert(!queue.advanceWaterlineAndRetire(2, 0)); // Present watermark cannot regress.
+  assert(queue.advanceWaterlineAndRetire(2, 1));
+  assert(releases == 2 && queue.progress().pendingCompletions == 1);
+  assert(!queue.advanceWaterlineAndRetire(3, 1)); // Failed tail is never success.
+  assert(queue.advanceWaterlineAndRetire(2, 1));
+  assert(releases == 2); // terminalFailure alone does not permit release.
+  assert(queue.markFailedPrefixDrained(3));
+  assert(queue.advanceWaterlineAndRetire(2, 1));
+  assert(releases == 3 && queue.progress().pendingCompletions == 0);
+  assert(!queue.advanceWaterlineAndRetire(3, 1)); // Remember failed tail after retirement.
+  assert(queue.progress().completedSeqId == 2);
+  assert(!queue.waitDrained());
+}
+} // namespace
+
+int main() {
+  static_assert(!std::is_copy_constructible_v<DirectManagedMutationTask>);
+  static_assert(!std::is_copy_constructible_v<DirectQueueItem>);
+  static_assert(std::is_nothrow_move_constructible_v<DirectQueueItem>);
+  fifoAndDrain();
+  backPressureAndRollback();
+  terminalBroadcast(false);
+  terminalBroadcast(true);
+  completionRetirement();
+  validationAndLateCompletion();
+  std::cout << "direct wire queue: FIFO, rollback, back-pressure, drain and retirement passed\n";
+}

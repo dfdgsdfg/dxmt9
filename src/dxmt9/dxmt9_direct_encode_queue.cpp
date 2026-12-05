@@ -1,0 +1,183 @@
+#include "dxmt9_direct_encode_queue.hpp"
+
+#include <algorithm>
+#include <limits>
+#include <utility>
+
+namespace dxmt9::direct_wire {
+
+DirectEncodeQueue::DirectEncodeQueue(std::size_t maxItems, std::size_t maxBytes)
+    : maxBytes_(maxBytes), ring_(std::min(maxItems, kDefaultMaxItems)) {}
+
+bool DirectEncodeQueue::enqueueWireChunk(ValidatedWireChunk&& chunk, bool waitIfFull) {
+  DirectQueueItem item;
+  item.chargedBytes = chunk.slab.size();
+  item.payload = std::move(chunk);
+  const auto& wire = std::get<ValidatedWireChunk>(item.payload);
+  if (wire.slab.empty() || wire.chunkSeqId != 0 || wire.presentOrdinal != 0) return false;
+  return enqueue(std::move(item), waitIfFull);
+}
+
+bool DirectEncodeQueue::enqueueManagedMutation(DirectManagedMutationTask&& task,
+    bool waitIfFull) {
+  DirectQueueItem item;
+  item.chargedBytes = task.stagedBytes.size();
+  item.payload = std::move(task);
+  const auto& mutation = std::get<DirectManagedMutationTask>(item.payload);
+  if (!mutation.applyFn || mutation.size != mutation.stagedBytes.size() ||
+      mutation.offset > std::numeric_limits<std::uint64_t>::max() - mutation.size)
+    return false;
+  return enqueue(std::move(item), waitIfFull);
+}
+
+bool DirectEncodeQueue::enqueue(DirectQueueItem&& item, bool waitIfFull) {
+  std::unique_lock lock(mutex_);
+  if (item.chargedBytes == 0 || item.chargedBytes > maxBytes_ || ring_.empty()) return false;
+  const auto full = [&] {
+    return progress_.queuedItems == ring_.size() ||
+        item.chargedBytes > maxBytes_ - progress_.queuedBytes;
+  };
+  if (waitIfFull) admissionCv_.wait(lock, [&] {
+    return progress_.stopped || progress_.failStop || !full();
+  });
+  if (!canAdmitDirectWireIngress(true, true, true,
+      progress_.stopped || progress_.failStop, full())) return false;
+  // Check overflow before publishing ANY of the three independent identities.
+  const auto max = std::numeric_limits<std::uint64_t>::max();
+  auto* wire = std::get_if<ValidatedWireChunk>(&item.payload);
+  if (progress_.lastAdmittedOrdinal == max || (wire &&
+      (progress_.lastAdmittedSeqId == max || (wire->hasPresent && progress_.lastPresentOrdinal == max))))
+    return false;
+  item.fifoOrdinal = ++progress_.lastAdmittedOrdinal;
+  if (wire) {
+    wire->chunkSeqId = ++progress_.lastAdmittedSeqId;
+    if (wire->hasPresent) wire->presentOrdinal = ++progress_.lastPresentOrdinal;
+  }
+  progress_.queuedBytes += item.chargedBytes;
+  ring_[(head_ + progress_.queuedItems) % ring_.size()].emplace(std::move(item));
+  ++progress_.queuedItems;
+  consumerCv_.notify_one();
+  return true;
+}
+
+bool DirectEncodeQueue::dequeueNext(DirectQueueItem& out, bool waitIfEmpty) {
+  std::unique_lock lock(mutex_);
+  if (waitIfEmpty) consumerCv_.wait(lock, [&] {
+    return progress_.stopped || progress_.failStop ||
+        (progress_.queuedItems != 0 && executingOrdinal_ == 0);
+  });
+  if (progress_.queuedItems == 0 || executingOrdinal_ != 0) return false;
+  auto& item = *ring_[head_];
+  if (!canExecuteDirectWireFifoItem(nextExecuteOrdinal_, item.fifoOrdinal,
+      progress_.stopped || progress_.failStop)) return false;
+  executingOrdinal_ = item.fifoOrdinal;
+  progress_.queuedBytes -= item.chargedBytes;
+  out = std::move(item);
+  ring_[head_].reset();
+  head_ = (head_ + 1) % ring_.size();
+  --progress_.queuedItems;
+  admissionCv_.notify_all();
+  return true;
+}
+
+bool DirectEncodeQueue::markItemEncoded(std::uint64_t fifoOrdinal) {
+  std::lock_guard lock(mutex_);
+  if (progress_.stopped || progress_.failStop || fifoOrdinal == 0 ||
+      fifoOrdinal != executingOrdinal_ || fifoOrdinal != progress_.encodedOrdinal + 1) return false;
+  progress_.encodedOrdinal = fifoOrdinal;
+  nextExecuteOrdinal_ = fifoOrdinal + 1;
+  executingOrdinal_ = 0;
+  drainCv_.notify_all();
+  consumerCv_.notify_one();
+  return true;
+}
+
+bool DirectEncodeQueue::recordPendingCompletion(DirectWireCompletionRecord&& completion) {
+  std::lock_guard lock(mutex_);
+  if (completion.empty() || completion.chunkSeqId == 0 ||
+      completion.chunkSeqId > progress_.lastAdmittedSeqId || pending_.contains(completion.chunkSeqId))
+    return false;
+  // Tail callbacks may publish before Encode transfers its ownership record.
+  if (completion.chunkSeqId <= progress_.completedSeqId) {
+    if (completion.terminalFailure) return false;
+    return completion.retire(progress_.completedSeqId);
+  }
+  const auto seq = completion.chunkSeqId;
+  // Allocate the map node BEFORE moving live ownership (allocation may throw).
+  auto [it, inserted] = pending_.try_emplace(seq);
+  if (!inserted) return false;
+  it->second = std::move(completion);
+  if (it->second.terminalFailure) {
+    failedSeqId_ = failedSeqId_ == 0 ? seq : std::min(failedSeqId_, seq);
+    progress_.failStop = true;
+    broadcast();
+  }
+  return true;
+}
+
+bool DirectEncodeQueue::markFailedPrefixDrained(std::uint64_t chunkSeqId) {
+  std::lock_guard lock(mutex_);
+  auto it = pending_.find(chunkSeqId);
+  if (it == pending_.end() || !it->second.terminalFailure) return false;
+  it->second.prefixDrained = true;
+  return true;
+}
+
+bool DirectEncodeQueue::advanceWaterlineAndRetire(std::uint64_t completedSeqId,
+    std::uint64_t presentCompletedSeqId) {
+  std::lock_guard lock(mutex_);
+  if (!directWireWaterlinesValid(presentCompletedSeqId, completedSeqId,
+      progress_.lastAdmittedSeqId) || completedSeqId < progress_.completedSeqId ||
+      presentCompletedSeqId < progress_.presentCompletedSeqId ||
+      (failedSeqId_ != 0 && completedSeqId >= failedSeqId_)) return false;
+  progress_.completedSeqId = completedSeqId;
+  progress_.presentCompletedSeqId = presentCompletedSeqId;
+  for (auto it = pending_.begin(); it != pending_.end();) {
+    auto& record = it->second;
+    if (canRetireChunkCompletion(completedSeqId, record.chunkSeqId,
+        record.terminalFailure, record.prefixDrained) && record.retire(completedSeqId))
+      it = pending_.erase(it);
+    else
+      ++it;
+  }
+  return true;
+}
+
+bool DirectEncodeQueue::waitOrdinalLocked(std::unique_lock<std::mutex>& lock, std::uint64_t target) {
+  if (target > progress_.lastAdmittedOrdinal) return false;
+  drainCv_.wait(lock, [&] {
+    return progress_.encodedOrdinal >= target || progress_.stopped || progress_.failStop;
+  });
+  return progress_.encodedOrdinal >= target;
+}
+bool DirectEncodeQueue::waitDrained() {
+  std::unique_lock lock(mutex_);
+  return waitOrdinalLocked(lock, progress_.lastAdmittedOrdinal);
+}
+bool DirectEncodeQueue::waitOrdinalEncoded(std::uint64_t targetOrdinal) {
+  std::unique_lock lock(mutex_);
+  return waitOrdinalLocked(lock, targetOrdinal);
+}
+void DirectEncodeQueue::broadcast() {
+  admissionCv_.notify_all();
+  consumerCv_.notify_all();
+  drainCv_.notify_all();
+}
+void DirectEncodeQueue::enterFailStop() {
+  std::lock_guard lock(mutex_);
+  progress_.failStop = true;
+  broadcast();
+}
+void DirectEncodeQueue::requestShutdown() {
+  std::lock_guard lock(mutex_);
+  progress_.stopped = true;
+  broadcast();
+}
+DirectQueueProgress DirectEncodeQueue::progress() const {
+  std::lock_guard lock(mutex_);
+  auto result = progress_;
+  result.pendingCompletions = pending_.size();
+  return result;
+}
+
+} // namespace dxmt9::direct_wire
