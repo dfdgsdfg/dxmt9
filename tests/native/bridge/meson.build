@@ -426,6 +426,7 @@ foreach spec : [
   ['chunk-record-layout', 'chunk_record_layout_spec.cpp'],
   ['chunk-record-registry', 'chunk_record_registry_spec.cpp'],
   ['chunk-record-validation', 'chunk_record_validation_spec.cpp'],
+  ['direct-wire-ingress', 'direct_wire_ingress_spec.cpp'],
   ['render-tape', 'render_tape_spec.cpp'],
   ['render-tape-capture', 'render_tape_capture_spec.cpp'],
   ['render-tape-arm-request', 'render_tape_arm_request_spec.cpp'],
