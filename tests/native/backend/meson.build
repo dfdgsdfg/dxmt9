@@ -1,4 +1,15 @@
 # Backend descriptor / pipeline / replay / hazard / capture / counter / render-pass specs.
+direct_wire_metal_lifecycle_spec = executable(
+  'dxmt9-direct-wire-metal-lifecycle-spec', 'direct_wire_metal_lifecycle_spec.mm',
+  include_directories: dxmt9_inc,
+  dependencies: [dxmt9_dep, dxmt9_winemetal_dep,
+    dependency('appleframeworks', modules: ['Foundation', 'Metal'])],
+  link_args: dxmt9_test_link_args,
+)
+test('dxmt9-direct-wire-metal-lifecycle-spec', direct_wire_metal_lifecycle_spec,
+  env: dxmt9_native_test_env_vars + ['MTL_DEBUG_LAYER=1'],
+  is_parallel: false, timeout: 30)
+
 direct_wire_encode_spec = executable(
   'dxmt9-direct-wire-encode-spec', 'direct_wire_encode_spec.cpp',
   '../../../src/dxmt9/dxmt9_direct_metal_encoder_core.cpp',

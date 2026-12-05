@@ -1,0 +1,116 @@
+#import <Metal/Metal.h>
+
+#include "dxmt9_direct_metal_backend_internal.hpp"
+#include "dxmt9_presenter.hpp"
+
+namespace dxmt9::direct_wire {
+
+std::unique_ptr<DirectMetalBackendOps> createMetalDirectBackendOps(CommandQueue& queue) {
+  return std::make_unique<MetalDirectBackendOps>(queue);
+}
+
+void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters, bool signposts) {
+  activeSeqId_ = seq;
+  countersEnabled_ = counters;
+  signpostsEnabled_ = signposts;
+  committedSubCbs_ = 0;
+  activeChunkHasPresent_ = false;
+  stagedPresentPending_ = false;
+  failed_ = false;
+  committedPrefixFence_ = {};
+}
+
+bool MetalDirectBackendOps::ensureActiveCommandBuffer() {
+  if (failed_) return false;
+  if (activeCommandBuffer_) return true;
+  const auto uploads = queue_.flushInitializerUploads();
+  activeCommandBufferOwner_ = queue_.newCommandBuffer();
+  activeCommandBuffer_ = WMT::CommandBuffer{activeCommandBufferOwner_.handle};
+  if (!activeCommandBuffer_) {
+    failed_ = true;
+    return false;
+  }
+  if (uploads.event && uploads.value)
+    activeCommandBuffer_.encodeWaitForEvent(WMT::Event{uploads.event.handle}, uploads.value);
+  return true;
+}
+
+void MetalDirectBackendOps::submitOcclusionContributions() {
+  if (occlusionContributions_.empty()) return;
+  const auto contributions = std::move(occlusionContributions_);
+  id<MTLCommandBuffer> native = (__bridge id<MTLCommandBuffer>)(void*)activeCommandBuffer_.handle;
+  [native addCompletedHandler:^(id<MTLCommandBuffer> completed) {
+    for (const auto& c : contributions) {
+      if (completed.status != MTLCommandBufferStatusCompleted) c.scope->fail();
+      for (std::size_t i = 0; i < c.scope->count; ++i) {
+        if (completed.status == MTLCommandBufferStatusCompleted)
+          c.scope->results[i]->add(*c.samples);
+        c.scope->results[i]->pending.fetch_sub(1, std::memory_order_release);
+      }
+    }
+  }];
+  occlusionContributions_.clear();
+}
+
+bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
+    bool present, std::uint64_t ordinal) {
+  if (failed_ || renderPassOpen_) return false;
+  if (!tail) {
+    if (activeCommandBuffer_) {
+      submitOcclusionContributions();
+      activeCommandBuffer_.commit();
+      committedPrefixFence_ = activeCommandBufferOwner_;
+      ++committedSubCbs_;
+      activeCommandBuffer_ = {};
+      activeCommandBufferOwner_ = {};
+    }
+    return true;
+  }
+  if (!ensureActiveCommandBuffer()) return false;
+  if (stagedPresentPending_) {
+    auto& desc = stagedPresentPayload_;
+    queue_.notePresentDequeued(seq);
+    encodePresent(activeCommandBuffer_, queue_.pool(), queue_.lookupPresenter(desc.presentId),
+        queue_.takeDrawableToken(desc.presentId), desc, desc.sourceSurface, seq);
+    stagedPresentPending_ = false;
+  }
+  submitOcclusionContributions();
+  CommandQueue* queue = &queue_;
+  const auto prefix = committedPrefixFence_;
+  id<MTLCommandBuffer> native = (__bridge id<MTLCommandBuffer>)(void*)activeCommandBuffer_.handle;
+  [native addCompletedHandler:^(id<MTLCommandBuffer> completed) {
+    queue->completeDirectWireChunk(seq, present, ordinal,
+        completed.status == MTLCommandBufferStatusCompleted &&
+        (!prefix || WMT::CommandBuffer{prefix.handle}.status() == WMTCommandBufferStatusCompleted));
+  }];
+  activeCommandBuffer_.commit();
+  activeCommandBuffer_ = {};
+  activeCommandBufferOwner_ = {};
+  committedPrefixFence_ = {};
+  ++committedSubCbs_;
+  return true;
+}
+
+bool MetalDirectBackendOps::drainCommittedPrefixFence() {
+  for (const auto& c : occlusionContributions_) {
+    c.scope->fail();
+    for (std::size_t i = 0; i < c.scope->count; ++i)
+      c.scope->results[i]->pending.fetch_sub(1, std::memory_order_release);
+  }
+  occlusionContributions_.clear();
+  activeCommandBuffer_ = {};
+  activeCommandBufferOwner_ = {};
+  // A fresh same-queue fence also covers earlier chunks when this chunk
+  // failed before its first prefix. It never publishes a successful tail.
+  auto fence = committedPrefixFence_;
+  if (!fence) {
+    fence = queue_.newCommandBuffer();
+    if (!fence) return false;
+    fence.commit();
+  }
+  fence.waitUntilCompleted();
+  committedPrefixFence_ = {};
+  return fence.status() == WMTCommandBufferStatusCompleted;
+}
+
+} // namespace dxmt9::direct_wire

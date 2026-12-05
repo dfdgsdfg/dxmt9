@@ -1,4 +1,7 @@
 #include "dxmt9_command_queue.hpp"
+#include "dxmt9_direct_metal_backend_internal.hpp"
+#include "dxmt9_direct_wire_draw_adapter.hpp"
+#include "dxmt9_direct_wire_query_adapter.hpp"
 #include "dxmt9_render_tape_attachment_restore.hpp"
 #include "render/query_range_draw_append.hpp"
 #include <stdexcept>
@@ -659,8 +662,10 @@ CommandQueue::CommandQueue(WMT::Device device, core::BackendLimits limits,
                            bool /*renderTapePublisherCaptureEnabled*/,
                            render::RenderPartitionConfig renderPartitionConfig,
                            render::EncodeExecutionTopology
-                               encodeExecutionTopology)
-    : cpuReadyTape_(cpuReadySessionLaneEnabled
+                               encodeExecutionTopology,
+                           direct_wire::ExecutionLane executionLane)
+    : executionLane_(executionLane),
+      cpuReadyTape_(cpuReadySessionLaneEnabled
                         ? core::CpuReadyTapeConfig::queueSessionStreaming(
                               kCommandChunkCount)
                         : core::CpuReadyTapeConfig::queueCompatibility(
@@ -846,6 +851,10 @@ CommandQueue::CommandQueue(WMT::Device device, core::BackendLimits limits,
                   encodeExecutionTopology_) == 1u);
   startThreads(
       [this] {
+        if (executionLane_ == direct_wire::ExecutionLane::DirectWireEncode) {
+          runDirectWireEncodeLoop();
+          return;
+        }
         auto encodeSingleSource = [this](
                                           const core::metalqueue::WorkerOwnedSourceSnapshot& workerSource,
                                           const core::metalqueue::GenerationQualifiedSourceBorrow& borrow)
@@ -2258,10 +2267,16 @@ void CommandQueue::markPendingDirtyAll() {
 }
 
 CommandQueue::~CommandQueue() {
+  if (threadsStarted_ && executionLane_ == direct_wire::ExecutionLane::DirectWireEncode)
+    drainDirectEncodeQueue();
   directEncodeQueue_.requestShutdown();
   if (threadsStarted_) {
     stopThreads();
   }
+  direct_wire::unregisterDirectDrawResourceAdapter(*this);
+  direct_wire::unregisterDirectQueryIssueAdapter(*this);
+  direct_wire::unregisterDirectPresentDescAdapter(*this);
+  direct_wire::clearDirectWireActiveOcclusionScope(*this);
   if (encoders::captureColorAttachmentObservationEnabled()) {
     encoders::forgetCaptureColorAttachmentOwner(
         reinterpret_cast<std::uintptr_t>(&pool_));
@@ -9037,6 +9052,11 @@ CommandQueue::notePresentChunkForCapture(std::uint64_t seqId) {
 }
 
 bool CommandQueue::hasCompletedPendingWork() {
+  if (executionLane_ == direct_wire::ExecutionLane::DirectWireEncode) {
+    const auto p = directEncodeQueue_.progress();
+    return !p.failStop && !p.stopped && p.encodedOrdinal == p.lastAdmittedOrdinal &&
+        p.completedSeqId == p.lastAdmittedSeqId && p.pendingCompletions == 0;
+  }
   std::lock_guard lock(mutex_);
   if (writingSlot_) {
     if (*writingSlot_ >= slots_.size()) return false;
@@ -9731,6 +9751,10 @@ CommandQueue::publishReplaySourceBoundary(
 }
 
 void CommandQueue::submitFlush() {
+  if (executionLane_ == direct_wire::ExecutionLane::DirectWireEncode) {
+    drainDirectEncodeQueue();
+    return;
+  }
   perf::countSubmitFlush();
   if (deferActiveArenaFlush() != ActiveArenaAppendResult::Inactive) {
     return;
@@ -10247,6 +10271,84 @@ bool CommandQueue::cpuReadySessionCoordinatorSelected() const noexcept {
   // consumer, so a Tape request takes priority over DCE until those protocols
   // are explicitly composed.
   return cpuReadySessionLaneEnabled_ && backend_;
+}
+
+bool CommandQueue::drainDirectEncodeQueue() {
+  const bool encoded = directEncodeQueue_.waitDrained();
+  auto fence = newCommandBuffer();
+  if (!fence) return false;
+  fence.commit();
+  fence.waitUntilCompleted();
+  std::unique_lock lock(mutex_);
+  const auto target = directEncodeQueue_.progress().lastAdmittedSeqId;
+  presentCompletedCv_.wait(lock, [&] {
+    return completedSeqIdAcquire() >= target || queryPendingTerminal_.load();
+  });
+  return encoded && !directEncodeQueue_.progress().failStop &&
+      fence.status() == WMTCommandBufferStatusCompleted;
+}
+
+void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present,
+    std::uint64_t ordinal, bool succeeded) {
+  std::lock_guard lock(mutex_);
+  if (!succeeded) {
+    directEncodeQueue_.enterFailStop();
+    queryPendingTerminal_.store(true, std::memory_order_release);
+    presentOrdinalGate_.aborted = true;
+  } else {
+    const auto progress = directEncodeQueue_.progress();
+    if (!directEncodeQueue_.advanceWaterlineAndRetire(seq,
+        present ? seq : progress.presentCompletedSeqId)) return;
+    completedSeqId_.store(seq, std::memory_order_release);
+    if (present) {
+      presentCompletedSeqId_ = seq;
+      presentOrdinalGate_.completedOrdinal = ordinal;
+    }
+    pool_.reclaimCompleted(seq);
+    transientArena_.reclaim(seq);
+  }
+  writeCv_.notify_all();
+  finishCv_.notify_all();
+  presentCompletedCv_.notify_all();
+}
+
+void CommandQueue::runDirectWireEncodeLoop() {
+  direct_wire::DirectMetalEncoder encoder;
+  encoder.state().bindToCurrentThread();
+  direct_wire::MetalDirectBackendOps ops(*this);
+  direct_wire::DirectQueueItem item;
+  while (directEncodeQueue_.dequeueNext(item, true)) {
+    bool succeeded = false;
+    if (auto* mutation = std::get_if<direct_wire::DirectManagedMutationTask>(&item.payload)) {
+      succeeded = mutation->applyFn && mutation->applyFn(mutation->applyCtx, *mutation);
+    } else {
+      auto& chunk = std::get<direct_wire::ValidatedWireChunk>(item.payload);
+      direct_wire::DirectEncodeChunkOptions options;
+      options.countersEnabled = perf::enabled();
+      ops.beginChunk(chunk.chunkSeqId, options.countersEnabled, options.signpostsEnabled);
+      const auto result = encoder.encodeWireChunk(chunk, ops, options);
+      const auto seq = chunk.chunkSeqId;
+      direct_wire::DirectWireCompletionRecord completion;
+      succeeded = result.succeeded;
+      const bool drained = succeeded || result.prefixDrained || ops.drainCommittedPrefixFence();
+      if (!chunk.splitForCompletion(completion)) std::terminate();
+      if (!succeeded) {
+        completion.terminalFailure = true;
+        completion.prefixDrained = drained;
+      }
+      if (!directEncodeQueue_.recordPendingCompletion(std::move(completion))) std::terminate();
+      if (!succeeded && drained) {
+        directEncodeQueue_.markFailedPrefixDrained(seq);
+        directEncodeQueue_.advanceWaterlineAndRetire(
+            directEncodeQueue_.progress().completedSeqId,
+            directEncodeQueue_.progress().presentCompletedSeqId);
+      }
+    }
+    if (!succeeded || !directEncodeQueue_.markItemEncoded(item.fifoOrdinal)) {
+      completeDirectWireChunk(0, false, 0, false);
+      return;
+    }
+  }
 }
 
 void CommandQueue::installDirectEncodeDispatch(DirectEncodeDispatch dispatch) {

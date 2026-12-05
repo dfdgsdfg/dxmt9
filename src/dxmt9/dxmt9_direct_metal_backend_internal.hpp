@@ -11,6 +11,8 @@ namespace dxmt9::direct_wire {
 class MetalDirectBackendOps final : public DirectMetalBackendOps {
 public:
   explicit MetalDirectBackendOps(CommandQueue& queue) : queue_(queue) {}
+  void beginChunk(std::uint64_t seq, bool counters, bool signposts);
+
 
   bool openRenderPass(const std::array<core::Handle, 4>& rts, core::Handle ds,
       const PendingClearState* pendingClear, ActivePassWriteTextures& writesOut) override;
@@ -68,6 +70,13 @@ private:
   WMT::Reference<WMT::RenderCommandEncoder> activeRenderEncoderOwner_{};
   WMT::RenderCommandEncoder activeRenderEncoder_{};
   bool renderPassOpen_ = false;
+  struct OcclusionContribution {
+    query::OcclusionScopeRef scope;
+    WMT::Reference<WMT::Buffer> buffer;
+    std::uint64_t* samples = nullptr;
+  };
+  std::vector<OcclusionContribution> occlusionContributions_;
+  void submitOcclusionContributions();
   ActivePassWriteTextures activeWriteTextures_{};
   std::array<WMTPixelFormat, 4> activeColorFormats_{};
   WMTPixelFormat activeDepthFormat_ = WMTPixelFormatInvalid;

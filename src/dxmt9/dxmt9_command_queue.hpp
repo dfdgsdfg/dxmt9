@@ -420,6 +420,10 @@ class CommandQueue {
   direct_wire::DirectEncodeQueue& directEncodeQueue() noexcept { return directEncodeQueue_; }
   using DirectEncodeDispatch = std::function<bool(direct_wire::DirectQueueItem&)>;
   void installDirectEncodeDispatch(DirectEncodeDispatch dispatch);
+  bool drainDirectEncodeQueue();
+  void completeDirectWireChunk(std::uint64_t seq, bool present,
+      std::uint64_t ordinal, bool succeeded);
+  void runDirectWireEncodeLoop();
 
   // Stable process-local queue incarnation already owned by query fencing.
   std::uint64_t queryQueueIdentity() const noexcept { return queryQueueIdentity_; }
@@ -449,7 +453,9 @@ class CommandQueue {
                bool renderTapePublisherCaptureEnabled = false,
                render::RenderPartitionConfig renderPartitionConfig = {},
                render::EncodeExecutionTopology encodeExecutionTopology =
-                   render::kStableOwnedRawSlotTopology);
+                   render::kStableOwnedRawSlotTopology,
+               direct_wire::ExecutionLane executionLane =
+                   direct_wire::ExecutionLane::SerialFinalSlotThread);
 
   // Cold control-plane diagnostic boundary used by the PE device Reset and
   // teardown owners; it never synthesizes per-source reclaim transitions.

@@ -1,0 +1,134 @@
+#import <Metal/Metal.h>
+
+#include "../../../src/dxmt9/dxmt9_command_queue.hpp"
+#include "dxmt9/device_c.h"
+
+#include <array>
+#include <atomic>
+#include <cassert>
+#include <cstdio>
+#include <cstring>
+
+using namespace dxmt9;
+using namespace dxmt9::direct_wire;
+
+namespace {
+void releaseOwner(void* p) noexcept {
+  static_cast<std::atomic<unsigned>*>(p)->fetch_sub(1);
+}
+void require(bool value) {
+  if (!value) std::abort();
+}
+}
+
+int main() {
+  @autoreleasepool {
+    id<MTLDevice> native = MTLCreateSystemDefaultDevice();
+    require(native != nil);
+    WMT::Device device{reinterpret_cast<obj_handle_t>(native)};
+    CommandQueue queue(device, {}, false, false, {},
+        render::kStableOwnedRawSlotTopology, ExecutionLane::DirectWireEncode);
+    require(queue.valid());
+    require(queue.executionLane() == ExecutionLane::DirectWireEncode);
+    core::SurfaceDesc desc;
+    desc.width = desc.height = 4;
+    desc.renderTarget = true;
+    auto rt = queue.pool().createSurface(device, {}, desc);
+    require(bool(rt));
+    core::BufferDesc bufferDesc;
+    bufferDesc.size = 4;
+    bufferDesc.pool = core::Pool::Managed;
+    auto managed = queue.pool().createBuffer(device, bufferDesc);
+    auto* managedRecord = queue.pool().findBuffer(managed.value);
+    require(managedRecord && managedRecord->contents);
+    std::memset(managedRecord->contents, 0, 4);
+    DirectManagedMutationTask mutation;
+    mutation.stagedBytes = {std::byte{1}, std::byte{2}, std::byte{3}, std::byte{4}};
+    mutation.size = 4;
+    mutation.buffer = core::Handle{managed.value};
+    mutation.applyCtx = managedRecord->contents;
+    mutation.applyFn = [](void* p, const DirectManagedMutationTask& task) noexcept {
+      std::memcpy(p, task.stagedBytes.data(), task.size);
+      return true;
+    };
+    require(queue.directEncodeQueue().enqueueManagedMutation(std::move(mutation), true));
+
+    // APPLY_STATE binds a real attachment and full viewport, then a clear-only
+    // chunk exercises lazy load-action fusion without shader compilation.
+    D9CCommandChunkWireDrawHeader draw{};
+    draw.sectionCount = 2;
+    draw.sectionTableOffset = sizeof(draw);
+    draw.sectionPayloadOffset = sizeof(draw) + 2 * sizeof(D9CCommandChunkWireSectionDesc);
+    const D9CCommandChunkWireRenderTargetBinding binding{0, 1, 0, 0};
+    const D9CViewport viewport{0, 0, 4, 4, 0, 1};
+    const std::array<D9CCommandChunkWireSectionDesc, 2> sections{{
+        {7, sizeof(binding), 1, draw.sectionPayloadOffset, sizeof(binding)},
+        {9, sizeof(viewport), 1, draw.sectionPayloadOffset + static_cast<unsigned>(sizeof(binding)), sizeof(viewport)}}};
+    const auto drawBytes = draw.sectionPayloadOffset + sizeof(binding) + sizeof(viewport);
+    const D9CCommandChunkWireClear clear{1, 0xff336699, 1, 0, 0, 0};
+    std::array<D9CCommandChunkWireRecordHeader, 2> records{{
+        {28, 0, 0, static_cast<unsigned>(drawBytes), 0, 0, 0, 0},
+        {20, 0, static_cast<unsigned>(drawBytes), sizeof(clear), 0, 0, 0, 0}}};
+    const D9CCommandChunkWireHandleEntry wireHandle{D9C_CHUNK_HANDLE_KIND_SURFACE, 1, rt.value};
+    D9CCommandChunkWireHeader header{2, 48, 32, 16, 48, 2,
+        48 + sizeof(records), 1, 48 + sizeof(records) + sizeof(wireHandle),
+        static_cast<unsigned>(drawBytes + sizeof(clear)), 0, 0};
+    ValidatedWireChunk chunk;
+    auto slab = queue.directWireSlabPool().tryAcquire(header.payloadArenaOffset + header.payloadArenaSize);
+    require(slab.has_value());
+    chunk.slab = std::move(*slab);
+    auto* bytes = chunk.slab.data();
+    std::memcpy(bytes, &header, sizeof(header));
+    std::memcpy(bytes + header.recordTableOffset, records.data(), sizeof(records));
+    std::memcpy(bytes + header.handleTableOffset, &wireHandle, sizeof(wireHandle));
+    chunk.recordCount = 2;
+    chunk.handleCount = 1;
+    auto* payload = bytes + header.payloadArenaOffset;
+    std::memcpy(payload, &draw, sizeof(draw));
+    std::memcpy(payload + draw.sectionTableOffset, sections.data(), sizeof(sections));
+    std::memcpy(payload + draw.sectionPayloadOffset, &binding, sizeof(binding));
+    std::memcpy(payload + draw.sectionPayloadOffset + sizeof(binding), &viewport, sizeof(viewport));
+    std::memcpy(payload + drawBytes, &clear, sizeof(clear));
+    std::atomic<unsigned> leases{1};
+    DirectWireHandleRef handle;
+    handle.handle = core::Handle{rt.value};
+    handle.kind = D9C_CHUNK_HANDLE_KIND_SURFACE;
+    handle.retainedOwner = DirectWireOwner(&leases, releaseOwner);
+    chunk.handles.push_back(std::move(handle));
+    require(queue.directEncodeQueue().enqueueWireChunk(std::move(chunk), true));
+    require(queue.directEncodeQueue().waitDrained());
+    require(queue.directWireSlabPool().inUseCount() == 0);
+    require(queue.drainDirectEncodeQueue());
+    require(static_cast<const std::byte*>(managedRecord->contents)[3] == std::byte{4});
+    require(leases.load() == 0);
+    const auto progress = queue.directEncodeQueue().progress();
+    require(progress.completedSeqId == 1 && progress.pendingCompletions == 0);
+    auto* surface = queue.pool().findSurface(rt.value);
+    require(surface != nullptr);
+    // Private Pool render targets require a GPU blit into shared storage.
+    WMTBufferInfo readInfo{};
+    readInfo.length = 4 * 256;
+    readInfo.options = WMTResourceStorageModeShared;
+    auto read = device.newBuffer(readInfo);
+    auto cb = queue.newCommandBuffer();
+    auto blit = cb.blitCommandEncoder();
+    id<MTLBlitCommandEncoder> nativeBlit = (__bridge id<MTLBlitCommandEncoder>)(void*)blit.handle;
+    id<MTLTexture> texture = (__bridge id<MTLTexture>)(void*)surface->texture.handle;
+    id<MTLBuffer> buffer = (__bridge id<MTLBuffer>)(void*)read.handle;
+    [nativeBlit copyFromTexture:texture sourceSlice:0 sourceLevel:0
+        sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(4, 4, 1)
+        toBuffer:buffer destinationOffset:0 destinationBytesPerRow:256 destinationBytesPerImage:1024];
+    blit.endEncoding();
+    cb.commit();
+    cb.waitUntilCompleted();
+    require(cb.status() == WMTCommandBufferStatusCompleted);
+    const auto* pixels = static_cast<const unsigned char*>(readInfo.memory.ptr);
+    for (unsigned y = 0; y < 4; ++y)
+      for (unsigned x = 0; x < 4; ++x) {
+        const auto* p = pixels + y * 256 + x * 4;
+        require(p[0] == 0x99 && p[1] == 0x66 && p[2] == 0x33 && p[3] == 0xff);
+      }
+    std::puts("PASS: direct Metal clear RGBA=(51,102,153,255), slab recycled, leases retired");
+    [native release];
+  }
+}
