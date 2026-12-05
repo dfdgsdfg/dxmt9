@@ -1,0 +1,56 @@
+# Bench-2 synthetic stress shapes; not claimed Ephyra discoveries.
+
+[[seed]]
+seed_id = "steady"
+file = "steady.bin"
+sha256 = "d5095b8fdf5a963dbbfffb5792cf335d0d89764e5a50e149abf1614cafc87c7f"
+campaign_id = "bench2-synthetic-v1"
+source = "MIT-owned deterministic synthetic Ephyra-target-shaped stress recipe"
+workload_class = "steady"
+record_count = "97"
+draw_count = "96"
+perf_corpus = true
+
+[[seed]]
+seed_id = "constant_aba"
+file = "constant_aba.bin"
+sha256 = "d166d0abbcf2a98b974fab082a09f225b4086dda6633857d99f66d9da32bc279"
+campaign_id = "bench2-synthetic-v1"
+source = "MIT-owned deterministic synthetic Ephyra-target-shaped stress recipe"
+workload_class = "constant_aba"
+record_count = "673"
+draw_count = "96"
+perf_corpus = true
+
+[[seed]]
+seed_id = "clear_mix"
+file = "clear_mix.bin"
+sha256 = "897c2bb9cb6f5712bae5ff458abec08983bc308cca4e732de345ea3a5edcdf6b"
+campaign_id = "bench2-synthetic-v1"
+source = "MIT-owned deterministic synthetic Ephyra-target-shaped stress recipe"
+workload_class = "clear_mix"
+record_count = "289"
+draw_count = "96"
+perf_corpus = true
+
+[[seed]]
+seed_id = "alias_raw"
+file = "alias_raw.bin"
+sha256 = "91e5d025d2500a10a1fe8061fac2677c52d9169a0443641e3a698ca1ec23a066"
+campaign_id = "bench2-synthetic-v1"
+source = "MIT-owned deterministic synthetic Ephyra-target-shaped stress recipe"
+workload_class = "alias_raw"
+record_count = "97"
+draw_count = "96"
+perf_corpus = true
+
+[[seed]]
+seed_id = "up_fan"
+file = "up_fan.bin"
+sha256 = "947453f8c8111c6446c329091fc3e8ee8e5f1f2a242c6b0c59e6397e4fc488a4"
+campaign_id = "bench2-synthetic-v1"
+source = "MIT-owned deterministic synthetic Ephyra-target-shaped stress recipe"
+workload_class = "up_fan"
+record_count = "97"
+draw_count = "96"
+perf_corpus = true

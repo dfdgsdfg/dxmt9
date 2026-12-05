@@ -1,0 +1,16 @@
+{
+  "format": "D9C canonical little-endian V2",
+  "campaign_id": "bench2-synthetic-v1",
+  "source": "MIT-owned deterministic synthetic recipes; Ephyra target-shaped, not discovered campaign seeds",
+  "initial_state": "APPLY_STATE binds RT slot 0 to SURFACE objectId 2 generation 1",
+  "draw_count": 96,
+  "handle_resolution": "objectId maps to symbolic handle; owner is integer handle/2; each reference has a record-local canonical handle slice",
+  "recipes": {
+    "steady": "96 DRAW_PRIMITIVE triangle-list records, primitiveCount 1, no sparse sections",
+    "constant_aba": "Before each of 96 triangle draws, upload register 0 count 1 in banks VS F/I/B and PS F/I/B; every register byte is 1,2,1 repeating by draw ordinal modulo 3",
+    "clear_mix": "Before each draw, full color clear ARGB ff123456, then color clear ff654321; second clear is full at even draw ordinals and rect [0,0,8,8] at odd ordinals; z=1, stencil=0",
+    "alias_raw": "Every draw binds texture slot 0 to TEXTURE objectId 3 generation 1, aliasing RT owner 1",
+    "up_fan": "96 DRAW_PRIMITIVE_UP TriangleFan records, primitiveCount 1, stride 12, UP_VERTEX_DATA bytes 0..35"
+  },
+  "packing": "48-byte chunk header, contiguous 32-byte record table then 16-byte handle table then payload arena; 4-byte record payload alignment; draw prefix 56 bytes, section descriptors 16 bytes sorted by kind; clear rectOffset always 24"
+}

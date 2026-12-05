@@ -6,6 +6,8 @@ exec "$ROOT/scripts/run_python.sh" -c '
 import json
 import math
 import sys
+import statistics
+import subprocess
 
 
 def unique(pairs):
@@ -31,7 +33,72 @@ def numeric(value):
   return value
 
 
+def differential(lines):
+  groups = {}
+  identities = {}
+  seen = set()
+  for line in lines.splitlines():
+    row = json.loads(line, object_pairs_hook=unique)
+    key = (row["scenario"], row["seed_id"])
+    lane = row["lane"]
+    if lane not in ("serial", "direct-wire"):
+      raise ValueError("unknown lane")
+    if not isinstance(row["round"], int) or row["round"] < 0 or not isinstance(row["sample"], int) or row["sample"] < 0:
+      raise ValueError("invalid sample ordinal")
+    expected = "serial" if row["round"] % 4 in (0, 3) else "direct-wire"
+    if lane != expected:
+      raise ValueError("non-ABBA sample order")
+    identity = tuple(row.get(k) for k in ("seed_sha256", "campaign_id", "workload_class", "seed"))
+    if not all(identity) or identities.setdefault(key, identity) != identity:
+      raise ValueError("missing or mismatched seed provenance")
+    sample = key + (lane, row["round"], row["sample"])
+    if sample in seen:
+      raise ValueError("duplicate sample")
+    seen.add(sample)
+    if row["iterations"] != 1 or numeric(row["elapsed_ns"]) <= 0:
+      raise ValueError("invalid timing denominator")
+    if lane == "direct-wire" and numeric(row["post_warmup_allocs"]) != 0:
+      raise ValueError("direct lane allocated after warmup")
+    value = numeric(row["ns_per_record"])
+    if value <= 0:
+      raise ValueError("nonpositive record latency")
+    groups.setdefault(key, {}).setdefault(lane, []).append(value)
+  if not groups:
+    raise ValueError("empty differential samples")
+  print("Scenario seed serial_median_ns/record serial_IQR direct_median_ns/record direct_IQR speedup (serial oracle diagnostic/unqualified)")
+  for key, lanes in sorted(groups.items()):
+    rounds = {}
+    for scenario, seed, lane, round_id, sample_id in seen:
+      if (scenario, seed) == key:
+        rounds.setdefault(round_id, set()).add(sample_id)
+    if len(rounds) % 4 or set(rounds) != set(range(len(rounds))):
+      raise ValueError("incomplete ABBA rounds")
+    expected_samples = set(range(len(rounds[0])))
+    if any(samples != expected_samples for samples in rounds.values()):
+      raise ValueError("incomplete round samples")
+    if set(lanes) != {"serial", "direct-wire"} or len(lanes["serial"]) != len(lanes["direct-wire"]):
+      raise ValueError("missing or unequal lane samples")
+    values = []
+    for lane in ("serial", "direct-wire"):
+      data = sorted(lanes[lane])
+      def rank(p):
+        return data[max(0, math.ceil(p * len(data)) - 1)]
+      values.extend((statistics.median(data), rank(.75) - rank(.25)))
+      print(f"  {key[1]} {lane} P50={rank(.5):.6f} P95={rank(.95):.6f} P99={rank(.99):.6f}")
+    print(f"{key[0]} {key[1]} {values[0]:.6f} {values[1]:.6f} {values[2]:.6f} {values[3]:.6f} {values[0]/values[2]:.6f}")
+  return 0
+
+
 def main():
+  if sys.argv[1:] == ["--help"]:
+    print("usage: bench_compare.sh BASELINE.json CANDIDATE.json\n       bench_compare.sh --samples ABBA.jsonl\n       bench_compare.sh --live DXMT9-BENCH [benchmark flags (lane must be both)]")
+    return 0
+  if len(sys.argv) >= 3 and sys.argv[1] == "--live":
+    result = subprocess.run([sys.argv[2], "--lane", "both"] + sys.argv[3:], capture_output=True, text=True, check=True)
+    return differential(result.stdout)
+  if len(sys.argv) == 3 and sys.argv[1] == "--samples":
+    with open(sys.argv[2], encoding="utf-8") as stream:
+      return differential(stream.read())
   if len(sys.argv) != 3:
     raise ValueError("usage: bench_compare.sh BASELINE.json CANDIDATE.json")
   baseline, candidate = map(load, sys.argv[1:])
@@ -83,7 +150,7 @@ def main():
 
 try:
   sys.exit(main())
-except (ValueError, KeyError, TypeError, OSError, OverflowError) as error:
+except (ValueError, KeyError, TypeError, OSError, OverflowError, subprocess.CalledProcessError) as error:
   print("bench_compare: " + str(error), file=sys.stderr)
   sys.exit(1)
 ' "$@"

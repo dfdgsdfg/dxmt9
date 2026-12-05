@@ -29,6 +29,62 @@ class BenchCompare(unittest.TestCase):
       self.assertEqual(completed.returncode, expected, completed.stdout + completed.stderr)
       return completed
 
+  def differential(self, rows, expected):
+    with tempfile.TemporaryDirectory() as directory:
+      path = Path(directory) / "samples.jsonl"
+      path.write_text("\n".join(json.dumps(row) for row in rows), encoding="utf-8")
+      result = subprocess.run([str(ROOT / "scripts/bench_compare.sh"), "--samples", str(path)],
+                              capture_output=True, text=True)
+      self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+      return result
+
+  def rows(self):
+    return [{"scenario": "direct_encode_chunk", "seed_id": "steady", "lane": lane,
+             "seed_sha256": "a" * 64, "campaign_id": "synthetic", "workload_class": "steady",
+             "seed": "steady.bin", "round": i, "sample": 0, "iterations": 1,
+             "elapsed_ns": 100, "ns_per_record": value, "post_warmup_allocs": 0}
+            for i, (lane, value) in enumerate((("serial", 20), ("direct-wire", 10),
+                                               ("direct-wire", 14), ("serial", 28)))]
+
+  def test_differential_statistics(self):
+    result = self.differential(self.rows(), 0)
+    self.assertIn("24.000000 8.000000 12.000000 4.000000 2.000000", result.stdout)
+
+  def test_differential_missing_lane(self):
+    self.differential(self.rows()[:1], 1)
+
+  def test_differential_duplicate(self):
+    rows = self.rows()
+    self.differential(rows + [rows[0]], 1)
+
+  def test_differential_allocation(self):
+    rows = self.rows()
+    rows[1]["post_warmup_allocs"] = 1
+    self.differential(rows, 1)
+
+  def test_differential_provenance(self):
+    rows = self.rows()
+    rows[1]["seed_sha256"] = "b" * 64
+    self.differential(rows, 1)
+
+  def test_differential_incomplete_abba(self):
+    self.differential(self.rows()[:2], 1)
+
+  def test_differential_wrong_order(self):
+    rows = self.rows()
+    rows[1]["round"] = 4
+    self.differential(rows, 1)
+
+  def test_differential_nonfinite(self):
+    rows = self.rows()
+    rows[1]["ns_per_record"] = float("nan")
+    self.differential(rows, 1)
+
+  def test_help(self):
+    result = subprocess.run([str(ROOT / "scripts/bench_compare.sh"), "--help"], capture_output=True, text=True)
+    self.assertEqual(result.returncode, 0)
+    self.assertIn("--live", result.stdout)
+
   def test_equal(self):
     self.assertIn("1.000000", self.compare(self.baseline, 0).stdout)
 

@@ -1,82 +1,110 @@
-# Native benchmark foundation (Bench-1)
+# Native CPU benchmarks (Bench-2)
 
 ```sh
-meson setup build
+meson setup --reconfigure build || meson setup build
 meson compile -C build dxmt9-bench
+./build/benchmarks/dxmt9-bench --help
 mkdir -p benchmarks/results
-./build/benchmarks/dxmt9-bench --warmup 100 --iters 500 --output benchmarks/results/latest.json
-scripts/bench_compare.sh benchmarks/baselines/dxmt9.json benchmarks/results/latest.json
+./build/benchmarks/dxmt9-bench --lane both --warmup 100 --iters 100 --rounds 4 \
+  --output benchmarks/results/bench2.jsonl
+bash scripts/bench_compare.sh --samples benchmarks/results/bench2.jsonl
+# Or collect and summarize one same-process live ABBA run:
+bash scripts/bench_compare.sh --live ./build/benchmarks/dxmt9-bench --iters 100
 meson test -C build dxmt9-test-bench-compare
 ```
 
-The executable is **on demand**, not a Meson test. Its translation units
-(including production `device_c_chunk_validate.cpp`) are compiled independently
-with release/O3/NDEBUG, without linking frontend, provider, Ephyra, sanitizer,
-coverage, or differential-oracle libraries. Instrumented configurations omit
-this target. Do not inject instrumentation using compiler wrappers or external
-flags. There is deliberately no committed timing baseline until repeated,
-qualified machine-class measurements exist.
+The on-demand release/O3/NDEBUG target independently compiles production V2
+validation, `DirectEncodeState`, `DirectMetalEncoder` core and slab storage.
+It links no Wine, Metal runtime or instrumented test library. Sanitizer,
+coverage, PGO and explicit instrumentation configurations omit this target.
+Do not inject instrumentation through wrappers or external flags.
 
-## Scope and statistics
+## Lanes, timing and qualification
 
-`serial` currently names a **native CPU validation/decode executor**, not the
-live `SerialFinalSlotThread` provider. Each iteration copies a prebuilt immutable
-V2 chunk into preallocated staging, validates it using production validation
-and reusable scratch, and decodes draw/state records. Synthetic chunks contain
-1,000 triangle draws, either unchanged or alternating depth render state. This
-measures wire copying/validation/state-record throughput, **not PSO cache,
-Metal submission, GPU execution or public D3D9 call throughput**.
+| Scenario | Execution |
+|---|---|
+| `v2_validate` | Production `validateCommandChunk` over immutable frozen bytes, reused scratch. Lane labels do not change this implementation. |
+| `direct_state_apply` | Production `applySparseSections` and `applyConstantRecord`, with persistent state. Lane labels do not change this implementation. |
+| `direct_encode_chunk` (default), `direct-wire` | Production encoder against benchmark-local observer-off `BenchNullBackendOps`: no hashing, diagnostic vectors, allocation or per-draw counters. |
+| `direct_encode_chunk`, `serial` | **Diagnostic/unqualified** `SerialReferenceOracle`, including its full-state semantic hashing. This is NOT `SerialFinalSlotThread`. |
 
-Warm-up defaults to 100, measured iterations to 500; counts are bounded to
-1,000,000 and measured iterations must be nonzero. `mach_absolute_time` is
-converted using `mach_timebase_info`. All samples remain in nearest-rank
-P50/P95/P99 (`ceil(p*N)-1`), min/max and arithmetic mean. Draws/sec and ns/draw
-use the unfiltered mean and exact draw count. Samples/storage are allocated
-before timing; no diagnostic counters or allocation occur inside execution.
-A separate execution after warm-up produces native admission-budget counts:
-one chunk commit, its logical draw/state operations, and zero coarse bridge
-operations. These are not live PE/unix observed counters. Top-level counters
-and `bridge_ops_per_1000_draws` describe the identical-state synthetic frame;
-per-workload counters describe each input separately. GPU-specific budgets
-(binds, render passes, carrier bytes, etc.) are unavailable, not invented zeros.
+`--lane both` (also `--provider both`) selects serial→direct→direct→serial
+rounds inside one process; `--rounds` must be a positive multiple of four.
+Warm-up defaults to 100 per lane, with one additional priming iteration;
+`--iters` defaults to 100 samples per round. All samples are retained. Mach
+absolute ticks are converted by the host timebase. Sample arrays are allocated
+before timing, and JSONL is emitted only after each complete round.
+`iterations=1` means exactly one complete frozen chunk per JSONL sample.
 
-`--provider serial|direct-wire|both` reserves a stable lane-selection seam.
-`direct-wire` and `both` fail explicitly until live provider adapters exist;
-no synthetic alias is reported as differential timing. A later implementation
-must schedule identical inputs A→B→B→A within a session, retain per-lane JSON
-provenance and use observer-disabled execution with a separate counter pass.
+**The enormous serial/direct ratios measure oracle instrumentation overhead,
+not a renderer speedup.** Frozen `FakeMetalBackendOps` and `SerialReferenceOracle`
+are used together only for an untimed per-seed semantic precheck. Serial timing
+is deliberately labeled `diagnostic-unqualified-oracle`; only the direct lane
+uses an observer-off sink. Full production serial/direct ABBA qualification
+remains gated on T12/T18 host/wild evidence. No production interfaces changed.
 
-## Frozen seeds
+A separate post-warm-up allocation pass counts ordinary/array/aligned C++ new;
+direct allocations fail the run unless zero. Allocation counting is disabled
+in latency loops. This does not intercept arbitrary external C `malloc` calls;
+these linked production CPU paths use C++ storage. Pass/clear/hazard/sub-CB
+counts come from the **separate direct fake precheck**, not the serial oracle
+or timed loops; every row marks that counter scope. They describe one chunk,
+not multiplied totals or live PE/unix bridge observations. Production encoder
+result fields have their existing fixed overhead; no new observers were added.
 
-By default the loader reads `tests/ephyra/MANIFEST.toml` and loads every
-`[[seed]]` with `perf_corpus = true`. The current frozen manifest has no such
-seeds. `--manifest PATH` chooses another normalized registry; `--seed PATH`
-selects exactly one registered perf seed (path relative to the current working
-directory). Entry `file` paths are relative to the manifest directory. Seeds
-must be one valid raw canonical V2 chunk containing at least one draw, not an
-Ephyra input wrapper. Invalid/rejection-only fuzz inputs fail before timing.
+## Frozen corpus and audit
 
-The loader supports the registry's single-line basic/literal strings and
-booleans for seed provenance, ignoring unrelated tables/array fields. It
-rejects duplicate fields and unsupported provenance syntax; this is not a
-general TOML implementation. Each seed requires `file`, exact lowercase
-`sha256`, `campaign_id`, and `workload_class` (or normalized `kind`). Bytes are
-loaded and CommonCrypto SHA-256-verified before warm-up; explicit selection
-cannot bypass registration or hashing. JSON includes seed path, digest,
-campaign and class. Future graduation still requires the manifest auditor's
-bidirectional source-provenance registration; this foundation does not modify
-the frozen corpus or claim discovered adversarial coverage.
+Default registry: `benchmarks/seeds/MANIFEST.toml`. `--manifest PATH` selects a
+normalized registry; `--seed ID|PATH` selects one registered entry. Selection
+never bypasses hashing. Missing/empty/oversized files, duplicate identities,
+incomplete provenance, SHA-256 mismatches, invalid V2 layouts and record/draw
+count mismatches fail before timing. Counts in this small TOML subset are
+quoted decimal strings; it is not a general TOML parser.
 
-## Regression gate and limitations
+The five MIT-owned **synthetic** V2 seeds model Ephyra target stress shapes;
+they are not discovered campaign artifacts and are not registered as graduated
+seeds in frozen `tests/ephyra/MANIFEST.toml` (R-BENCH-8.2 remains partial).
+Each begins with an attachment APPLY_STATE and has 96 draws:
 
-The POSIX-shell/locked-Python comparator rejects malformed/missing metrics,
-nonfinite or negative values, mismatched units/provenance and duplicate keys.
-It prints candidate/baseline plus speedup; higher draws/sec and MB/s or lower
-ms, ns/draw and ops are better. More than 5% worsening fails with exit 1;
-exactly 5% passes. Reported percentile/mean/min/max/ns-per-draw fields and raw
-counters are also gated. Intentional baseline updates remain explicit commits.
-Use same-machine-class, same-input A/A qualification before interpreting A/B;
-this smoke foundation does not establish ±2% repeatability. WineD3D/D9VK
-references, unique shaders, GPU/PSO/upload/readback workloads, actual bridge
-observations and live DirectMetalEncoder/SerialFinalSlotThread remain open.
-Native results never replace supervised wild ABBA promotion evidence.
+| Seed | Records | Shape |
+|---|---:|---|
+| `steady` | 97 | Repeated triangle-list draws, identical state. |
+| `constant_aba` | 673 | All six constant families before each draw, repeating A/B/A. |
+| `clear_mix` | 289 | Two clears before each draw; alternating full/full and full/partial, exercising fusion and immediate clear. |
+| `alias_raw` | 97 | RT surface ID 2 aliases texture ID 3; every draw samples that owner. |
+| `up_fan` | 97 | TriangleFan UP draw bursts with 36 inline vertex bytes per draw. |
+
+Wire integers are little-endian, ABI V2: 48-byte chunk header, 32-byte record
+headers, 16-byte handles, 56-byte draw prefixes, sorted 16-byte section
+descriptors, 4-byte-aligned record payloads. Handle slices are canonical,
+record-local and contiguous. Synthetic resolved IDs equal object IDs; adjacent
+IDs share `id/2` owner. Manifest SHA-256, source, campaign, class and path are
+included in every result. These immutable bytes are a CPU stress corpus, not
+real game traces, GPU pixel or shader correctness evidence.
+
+## Comparator and observed smoke baseline
+
+`--samples` and `--live` report median and nearest-rank IQR (Q75−Q25),
+P50/P95/P99 ns/record and serial/direct median ratio. They reject incomplete
+ABBA rounds, unequal/missing lanes, duplicate samples, mismatched provenance,
+nonfinite timing and direct warm allocations. Existing two-JSON regression
+mode remains available with its direction-aware 5% gate and strict units,
+provenance and counter checks. JSONL is not the legacy baseline JSON schema.
+
+Local Apple arm64 release/O3 smoke: 100 warm-up, four ABBA rounds × 100 samples,
+unfiltered median ns/record (serial oracle / observer-off direct):
+
+| Seed | Serial diagnostic | Direct CPU | Direct warm new allocations |
+|---|---:|---:|---:|
+| steady | 62457.689 | 18.900 | 0 |
+| constant_aba | 8652.551 | 9.101 | 0 |
+| clear_mix | 20060.049 | 14.706 | 0 |
+| alias_raw | 60811.856 | 45.533 | 0 |
+| up_fan | 59946.091 | 26.203 | 0 |
+
+Raw local output: `benchmarks/results/bench2.jsonl` (ignored, not a committed
+qualified baseline). Scheduling variance and timer quantization are visible;
+±2% repeatability is not established. GPU/PSO/upload/readback, WineD3D/D9VK
+references, actual bridge counters and supervised Wine wild ABBA promotion
+remain excluded. No FPS or production optimization claim follows from this
+native CPU benchmark or its diagnostic oracle ratio.

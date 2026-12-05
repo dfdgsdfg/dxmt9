@@ -1,18 +1,13 @@
 #include "seed_loader.hpp"
 #include "device_c_chunk_validate.hpp"
+#include "../tests/native/backend/direct_wire_reference.hpp"
 
 #include <mach/mach_time.h>
-#include <sys/sysctl.h>
-#include <sys/utsname.h>
-#include <algorithm>
-#include <cmath>
-#include <cstring>
-#include <ctime>
+#include <cstdlib>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
-#include <numeric>
-#include <sstream>
+#include <new>
 #include <stdexcept>
 
 #if defined(__has_feature)
@@ -21,245 +16,252 @@
 #endif
 #endif
 
-namespace {
-using namespace dxmt9::d3d9;
-using dxmt9::bench::Seed;
-constexpr std::size_t drawsPerFrame = 1000;
-volatile std::uint64_t consumed = 0;
+// Enabled only for the separate allocation-verification pass, never latency.
+static bool countAllocations = false;
+static std::size_t allocations = 0;
+void* operator new(std::size_t n) {
+  if (countAllocations) ++allocations;
+  if (auto* p = std::malloc(n ? n : 1)) return p;
+  throw std::bad_alloc();
+}
+void* operator new[](std::size_t n) { return ::operator new(n); }
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete[](void* p) noexcept { std::free(p); }
+void* operator new(std::size_t n, std::align_val_t alignment) {
+  if (countAllocations) ++allocations;
+  void* p = nullptr;
+  if (posix_memalign(&p, static_cast<std::size_t>(alignment), n ? n : 1)) throw std::bad_alloc();
+  return p;
+}
+void* operator new[](std::size_t n, std::align_val_t a) { return ::operator new(n, a); }
+void operator delete(void* p, std::align_val_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::align_val_t) noexcept { std::free(p); }
 
+namespace {
+using namespace dxmt9;
+using namespace dxmt9::direct_wire;
+using namespace dxmt9::direct_wire::test;
+using namespace dxmt9::d3d9;
+volatile std::uint64_t consumed = 0;
+void require(bool value, const char* message) {
+  if (!value) throw std::runtime_error(message);
+}
 std::string quote(const std::string& text) {
-  std::ostringstream out;
-  out << '"';
+  std::string out = "\"";
   for (unsigned char c : text) {
-    if (c == '"' || c == '\\') out << '\\' << c;
-    else if (c < 32) out << "\\u" << std::hex << std::setw(4) << std::setfill('0') << unsigned(c);
-    else out << c;
+    if (c < 32) throw std::runtime_error("control character in provenance");
+    if (c == '"' || c == '\\') out += '\\';
+    out += c;
   }
-  return out.str() + '"';
+  return out + '"';
 }
 
-struct Workload {
-  std::string name;
-  Seed seed;
-  std::vector<std::byte> bytes;
-  std::vector<std::byte> staging;
-  CommandChunkEnvelope envelope;
-  CommandChunkValidationScratch scratch;
-  std::uint64_t draws = 0;
-  std::uint64_t logicalOps = 0;
-
-  void prepare() {
-    if (bytes.size() < sizeof(D9CCommandChunkWireHeader)) throw std::runtime_error("short seed header");
-    D9CCommandChunkWireHeader header{};
-    std::memcpy(&header, bytes.data(), sizeof(header));
-    envelope.recordCount = header.recordCount;
-    envelope.handleCount = header.handleCount;
-    ImportedChunkView view;
-    if (!validateCommandChunk(bytes, envelope, &view, scratch).valid())
-      throw std::runtime_error("workload is not a canonical valid V2 chunk: " + name);
-    staging.resize(bytes.size());
-    for (std::size_t i = 0; i < view.records.size(); ++i) {
-      const auto record = view.record(i);
-      ++logicalOps;
-      if (recordRule(record.header.type)->ruleFlags & RecordRuleDraw) ++draws;
-      for (std::size_t j = 0; j < record.sections.size(); ++j)
-        if (record.section(j).descriptor.kind == D9C_COMMAND_CHUNK_SECTION_RENDER_STATE)
-          logicalOps += record.section(j).descriptor.count;
-    }
-    if (!draws) throw std::runtime_error("draw-normalized workload requires at least one draw");
+// Observer-off symbolic sink: no state hashing, observations or per-draw counters.
+// It is not Metal execution; attachment aliases mirror the frozen fake backend.
+class BenchNullBackendOps final : public DirectMetalBackendOps {
+public:
+  bool openRenderPass(const std::array<core::Handle, 4>& rts, core::Handle ds,
+      const PendingClearState*, ActivePassWriteTextures& writes) override {
+    writes = {};
+    for (auto rt : rts) if (rt) writes.owningTextures[writes.count++] = rt.value / 2;
+    if (ds) writes.owningTextures[writes.count++] = ds.value / 2;
+    return true;
   }
-
-  // CPU-only extension seam: later live-provider executors receive these same
-  // immutable bytes. No provider selection may silently alias this executor.
-  std::uint64_t execute() {
-    std::memcpy(staging.data(), bytes.data(), bytes.size());
-    ImportedChunkView view;
-    if (!validateCommandChunk(staging, envelope, &view, scratch).valid())
-      throw std::runtime_error("validation failed during execution");
-    std::uint64_t state = 0;
-    for (std::size_t i = 0; i < view.records.size(); ++i) {
-      const auto record = view.record(i);
-      state += record.drawHeader.primitiveCount;
-      for (std::size_t j = 0; j < record.sections.size(); ++j) {
-        const auto section = record.section(j);
-        if (section.descriptor.kind == D9C_COMMAND_CHUNK_SECTION_RENDER_STATE) {
-          for (std::size_t k = 0; k < section.descriptor.count; ++k) {
-            D9CCommandChunkWireRenderState rs{};
-            std::memcpy(&rs, section.payload.data() + k * sizeof(rs), sizeof(rs));
-            state = state * 33 + rs.state + rs.value;
-          }
-        }
-      }
-    }
-    return state;
+  void closeRenderPass() override {}
+  bool emitImmediateClear(const D9CCommandChunkWireClear&, std::span<const D9CRect>,
+      const std::array<core::Handle, 4>&, core::Handle, const D9CViewport&,
+      const D9CRect&, bool) override { return true; }
+  std::uint64_t resolveOwningTextureId(core::Handle h) const override { return h.value / 2; }
+  PendingClearEligibilityInput resolveAttachmentClearFacts(
+      const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t flags,
+      const D9CViewport&, const D9CRect&, bool) const override {
+    return {0, false, true, true, static_cast<std::uint8_t>(flags),
+        static_cast<std::uint8_t>((ds ? 6 : 0) | (rts[0] ? 1 : 0)), false, true};
   }
+  bool flushDirtyBindingsAndDraw(DirectEncodeState& state, std::uint32_t,
+      const D9CCommandChunkWireDrawHeader&, std::span<const DirectWireHandleRef>,
+      std::span<const DirectWireBufferSnapshot>, std::span<const std::byte>,
+      std::span<const std::byte>) override {
+    state.stateDirty = state.encoderDirty = DirectDirtyMask::None;
+    state.dirtyStreamMask = 0; state.dirtyTextureMask = state.dirtySamplerMask = 0;
+    for (auto& range : state.constDirtyRanges) range.clear();
+    return true;
+  }
+  bool emitSurfaceOp(std::uint32_t, std::span<const std::byte>,
+      std::span<const DirectWireHandleRef>) override { return true; }
+  bool emitQueryIssue(std::span<const std::byte>, std::span<const DirectWireHandleRef>,
+      std::uint64_t) override { return true; }
+  bool emitReadback(std::span<const std::byte>, std::span<const DirectWireHandleRef>) override { return true; }
+  bool emitPresentTail(std::span<const std::byte>, std::span<const DirectWireHandleRef>,
+      std::uint64_t, std::uint64_t) override { return true; }
+  bool commitSubCommandBuffer(bool, std::uint64_t, bool, std::uint64_t) override { return true; }
+  bool drainCommittedPrefixFence() override { return true; }
 };
 
-Workload synthetic(bool changing) {
-  Workload w;
-  w.name = changing ? "draw_throughput_state_change" : "draw_throughput_identical";
-  const std::uint32_t payloadSize = sizeof(D9CCommandChunkWireDrawHeader) +
-      (changing ? sizeof(D9CCommandChunkWireSectionDesc) + sizeof(D9CCommandChunkWireRenderState) : 0);
-  D9CCommandChunkWireHeader header{};
-  header.version = D9C_COMMAND_CHUNK_WIRE_VERSION;
-  header.headerSize = sizeof(header);
-  header.recordHeaderSize = sizeof(D9CCommandChunkWireRecordHeader);
-  header.handleEntrySize = sizeof(D9CCommandChunkWireHandleEntry);
-  header.recordTableOffset = sizeof(header);
-  header.recordCount = drawsPerFrame;
-  header.handleTableOffset = sizeof(header) + drawsPerFrame * sizeof(D9CCommandChunkWireRecordHeader);
-  header.payloadArenaOffset = header.handleTableOffset;
-  header.payloadArenaSize = drawsPerFrame * payloadSize;
-  w.bytes.resize(header.payloadArenaOffset + header.payloadArenaSize);
-  std::memcpy(w.bytes.data(), &header, sizeof(header));
-  for (std::uint32_t i = 0; i < drawsPerFrame; ++i) {
-    D9CCommandChunkWireRecordHeader record{};
-    record.type = D9C_COMMAND_RECORD_DRAW_PRIMITIVE;
-    record.payloadOffset = i * payloadSize;
-    record.payloadSize = payloadSize;
-    std::memcpy(w.bytes.data() + header.recordTableOffset + i * sizeof(record), &record, sizeof(record));
-    auto* payload = w.bytes.data() + header.payloadArenaOffset + record.payloadOffset;
-    D9CCommandChunkWireDrawHeader draw{};
-    draw.primitiveType = 4;
-    draw.primitiveCount = 1;
-    draw.sectionCount = changing ? 1 : 0;
-    draw.sectionTableOffset = sizeof(draw);
-    draw.sectionPayloadOffset = sizeof(draw) + draw.sectionCount * sizeof(D9CCommandChunkWireSectionDesc);
-    std::memcpy(payload, &draw, sizeof(draw));
-    if (changing) {
-      D9CCommandChunkWireSectionDesc section{};
-      section.kind = D9C_COMMAND_CHUNK_SECTION_RENDER_STATE;
-      section.elementSize = sizeof(D9CCommandChunkWireRenderState);
-      section.count = 1;
-      section.payloadOffset = draw.sectionPayloadOffset;
-      section.byteSize = section.elementSize;
-      std::memcpy(payload + sizeof(draw), &section, sizeof(section));
-      D9CCommandChunkWireRenderState rs{7, i % 2};
-      std::memcpy(payload + section.payloadOffset, &rs, sizeof(rs));
+struct Runner {
+  bench::Seed seed;
+  DirectWireSlabPool pool{1};
+  ValidatedWireChunk chunk;
+  CommandChunkEnvelope envelope{};
+  CommandChunkValidationScratch scratch;
+  ImportedChunkView view;
+  DirectMetalEncoder encoder;
+  DirectEncodeState state;
+  BenchNullBackendOps sink;
+  SerialReferenceOracle serial;
+  DirectEncodeChunkResult counters;
+  std::array<std::size_t, 2> warmAllocs{};
+
+  explicit Runner(bench::Seed input) : seed(std::move(input)) {
+    const auto h = wireLoad<D9CCommandChunkWireHeader>(seed.bytes.data());
+    envelope.recordCount = h.recordCount; envelope.handleCount = h.handleCount;
+    const auto validation = validateCommandChunk(seed.bytes, envelope, &view, scratch);
+    if (!validation.valid()) throw std::runtime_error("invalid V2 seed " + seed.seed_id +
+        " status=" + std::to_string(static_cast<unsigned>(validation.status)) +
+        " record=" + std::to_string(validation.failedRecordIndex));
+    std::size_t draws = 0;
+    for (std::size_t i = 0; i < view.records.size(); ++i)
+      if (recordRule(view.record(i).header.type)->ruleFlags & RecordRuleDraw) ++draws;
+    require(h.recordCount == seed.record_count && draws == seed.draw_count, "seed count mismatch");
+    auto slab = pool.tryAcquire(seed.bytes.size());
+    require(slab.has_value(), "slab acquisition failed");
+    chunk.slab = std::move(*slab);
+    std::memcpy(chunk.slab.data(), seed.bytes.data(), seed.bytes.size());
+    chunk.handles.resize(h.handleCount);
+    for (unsigned i = 0; i < h.handleCount; ++i) {
+      const auto handle = wireLoad<D9CCommandChunkWireHandleEntry>(seed.bytes.data() +
+          h.handleTableOffset + i * sizeof(D9CCommandChunkWireHandleEntry));
+      require(handle.objectId <= UINT32_MAX, "synthetic handle out of range");
+      chunk.handles[i].handle = core::Handle{static_cast<std::uint32_t>(handle.objectId)};
+    }
+    encoder.state().bindToCurrentThread(); state.bindToCurrentThread();
+    // Differential semantics are checked once, entirely outside timing.
+    FakeMetalBackendOps fake;
+    serial.run(chunk);
+    counters = encoder.encodeWireChunk(chunk, fake, {});
+    require(counters.succeeded && fake.bindingsMatch &&
+        fake.semantic.observations == serial.semantic.observations, "differential precheck failed");
+    serial.semantic.observations.clear();
+  }
+  void execute(const std::string& scenario, const std::string& lane) {
+    if (scenario == "v2_validate") {
+      require(validateCommandChunk(seed.bytes, envelope, &view, scratch).valid(), "validation failed");
+      consumed = view.records.size();
+    } else if (scenario == "direct_state_apply") {
+      const auto h = wireLoad<D9CCommandChunkWireHeader>(chunk.slab.data());
+      for (unsigned i = 0; i < h.recordCount; ++i) {
+        const auto r = wireLoad<D9CCommandChunkWireRecordHeader>(chunk.slab.data() +
+            h.recordTableOffset + i * sizeof(D9CCommandChunkWireRecordHeader));
+        std::span<const std::byte> p(chunk.slab.data() + h.payloadArenaOffset + r.payloadOffset, r.payloadSize);
+        const auto kind = classifyDirectWireOpcode(r.type);
+        if (kind == DirectWireOpcodeClass::ConstantUpload)
+          require(state.applyConstantRecord(r.type, p), "constant apply failed");
+        else if (kind == DirectWireOpcodeClass::Draw || kind == DirectWireOpcodeClass::ApplyState)
+          require(state.applySparseSections(p, std::span<const DirectWireHandleRef>(chunk.handles), false),
+              "sparse apply failed");
+      }
+      consumed = state.renderStates[7];
+    } else if (lane == "serial") {
+      serial.semantic.observations.clear();
+      serial.run(chunk);
+      consumed = serial.semantic.observations.back().contents;
+    } else {
+      const auto result = encoder.encodeWireChunk(chunk, sink, {});
+      require(result.succeeded, "encode failed");
+      consumed = result.encodedDraws;
     }
   }
-  w.prepare();
-  return w;
-}
-
-std::string counters(const Workload& w) {
-  // One native chunk admission, not an observed Wine bridge transition.
-  std::ostringstream out;
-  out << "{\"d3d9_ops\":" << w.logicalOps
-      << ",\"chunk_commits\":1,\"resource_ops\":0,\"surface_ops\":0,\"frame_waits\":0,"
-         "\"compat_fallback_ops\":0,\"total_bridge_ops\":1}";
-  return out.str();
-}
-
-std::string measure(Workload& w, std::size_t warmup, std::size_t iters,
-                    const mach_timebase_info_data_t& timebase) {
-  std::vector<double> samples(iters);
-  for (std::size_t i = 0; i < warmup; ++i) consumed = w.execute();
-  // Dedicated architectural pass; construct diagnostics only outside timing.
-  consumed = w.execute();
-  const auto counts = counters(w);
-  for (std::size_t i = 0; i < iters; ++i) {
-    const auto start = mach_absolute_time();
-    const auto value = w.execute();
-    const auto end = mach_absolute_time();
-    consumed = value;
-    samples[i] = static_cast<double>(end - start) * timebase.numer / timebase.denom;
-    if (samples[i] <= 0) throw std::runtime_error("nonpositive timer sample");
-  }
-  const double mean = std::accumulate(samples.begin(), samples.end(), 0.0) / iters;
-  std::sort(samples.begin(), samples.end());
-  auto percentile = [&](double p) { return samples[static_cast<std::size_t>(std::ceil(p * iters)) - 1] / 1e6; };
-  std::ostringstream out;
-  out << std::setprecision(12) << "{\"value\":" << w.draws * 1e9 / mean
-      << ",\"unit\":\"draws/sec\",\"p50_ms\":" << percentile(.50)
-      << ",\"p95_ms\":" << percentile(.95) << ",\"p99_ms\":" << percentile(.99)
-      << ",\"min_ms\":" << samples.front() / 1e6 << ",\"max_ms\":" << samples.back() / 1e6
-      << ",\"mean_ms\":" << mean / 1e6 << ",\"ns_per_draw\":" << mean / w.draws
-      << ",\"draws_per_iteration\":" << w.draws << ",\"iterations\":" << iters
-      << ",\"provider_lane\":\"serial\",\"execution_scope\":\"native-v2-validation-decode-no-metal\","
-         "\"counter_scope\":\"native-admission-budget-not-live-bridge\",\"counters\":" << counts;
-  if (!w.seed.path.empty())
-    out << ",\"seed\":" << quote(w.seed.path.string()) << ",\"seed_sha256\":" << quote(w.seed.sha256)
-        << ",\"campaign_id\":" << quote(w.seed.campaign_id)
-        << ",\"workload_class\":" << quote(w.seed.workload_class);
-  return out.str() + '}';
-}
-
-std::size_t number(const std::string& value, bool zeroAllowed) {
-  if (value.empty() || value.find_first_not_of("0123456789") != std::string::npos)
-    throw std::runtime_error("iteration count must be an unsigned integer");
-  const auto n = std::stoull(value);
-  if ((!zeroAllowed && n == 0) || n > 1000000) throw std::runtime_error("iteration count out of range (max 1000000)");
+};
+std::size_t number(const std::string& text, bool allowZero) {
+  require(!text.empty() && text.find_first_not_of("0123456789") == std::string::npos, "invalid count");
+  const auto n = std::stoull(text);
+  require(n <= 1000000 && (allowZero || n), "count out of range");
   return n;
 }
-}  // namespace
+} // namespace
 
 int main(int argc, char** argv) {
   try {
-    std::size_t warmup = 100, iters = 500;
-    std::string output, selection, provider = "serial";
-    std::string manifest = DXMT9_BENCH_SOURCE_ROOT "/tests/ephyra/MANIFEST.toml";
+    std::string manifest = DXMT9_BENCH_SOURCE_ROOT "/benchmarks/seeds/MANIFEST.toml";
+    std::string selection, lane = "both", scenario = "direct_encode_chunk", output;
+    std::size_t warmup = 100, iters = 100, rounds = 4;
     for (int i = 1; i < argc; ++i) {
       const std::string flag = argv[i];
-      if (i + 1 == argc) throw std::runtime_error("missing flag value: " + flag);
+      if (flag == "--help") {
+        std::cout << "dxmt9-bench [--lane direct-wire|serial|both] [--scenario v2_validate|direct_state_apply|direct_encode_chunk]\n"
+                     "  [--manifest PATH] [--seed ID|PATH] [--warmup N] [--iters N] [--rounds N] [--output JSONL]\n"
+                     "serial is diagnostic SerialReferenceOracle, NOT SerialFinalSlotThread. both runs ABBA rounds.\n";
+        return 0;
+      }
+      require(i + 1 < argc, "missing option value");
       const std::string value = argv[++i];
-      if (flag == "--output") output = value;
-      else if (flag == "--warmup") warmup = number(value, true);
-      else if (flag == "--iters") iters = number(value, false);
+      if (flag == "--lane" || flag == "--provider") lane = value;
+      else if (flag == "--scenario") scenario = value;
       else if (flag == "--manifest") manifest = value;
       else if (flag == "--seed") selection = value;
-      else if (flag == "--provider") provider = value;
+      else if (flag == "--output") output = value;
+      else if (flag == "--warmup") warmup = number(value, true);
+      else if (flag == "--iters") iters = number(value, false);
+      else if (flag == "--rounds") rounds = number(value, false);
       else throw std::runtime_error("unknown option: " + flag);
     }
-    if (provider != "serial" && provider != "direct-wire" && provider != "both")
-      throw std::runtime_error("provider must be serial, direct-wire or both");
-    if (provider != "serial")
-      throw std::runtime_error("direct-wire live provider timing is not implemented; refusing mislabeled differential evidence");
-    auto seeds = dxmt9::bench::loadSeeds(manifest, selection);
-    std::vector<Workload> workloads;
-    workloads.push_back(synthetic(false));
-    workloads.push_back(synthetic(true));
-    for (auto& seed : seeds) {
-      Workload w;
-      w.name = "frozen_seed_" + seed.path.stem().string();
-      for (const auto& prior : workloads)
-        if (w.name == prior.name) throw std::runtime_error("duplicate workload name");
-      w.bytes = seed.bytes;
-      w.seed = std::move(seed);
-      w.prepare();
-      workloads.push_back(std::move(w));
-    }
+    require(lane == "serial" || lane == "direct-wire" || lane == "both", "invalid lane");
+    require(scenario == "v2_validate" || scenario == "direct_state_apply" || scenario == "direct_encode_chunk", "invalid scenario");
+    require(lane != "both" || rounds % 4 == 0, "both requires a multiple of four rounds (ABBA)");
     mach_timebase_info_data_t timebase{};
-    if (mach_timebase_info(&timebase) != KERN_SUCCESS || !timebase.denom)
-      throw std::runtime_error("mach timebase unavailable");
-    struct utsname machine{};
-    if (uname(&machine)) throw std::runtime_error("machine identity unavailable");
-    char model[256]{};
-    std::size_t size = sizeof(model);
-    if (sysctlbyname("machdep.cpu.brand_string", model, &size, nullptr, 0))
-      std::strcpy(model, "Mac CPU/GPU class unknown");
-    const auto now = std::time(nullptr);
-    char date[32]{};
-    std::strftime(date, sizeof(date), "%Y-%m-%d", std::gmtime(&now));
-    std::ostringstream json;
-    json << "{\n  \"stack\": \"dxmt9\",\n  \"date\": " << quote(date)
-         << ",\n  \"machine\": " << quote(std::string(model) + " (" + machine.machine + ")")
-         << ",\n  \"provider_lane\": \"serial\",\n  \"results\": {\n";
-    for (std::size_t i = 0; i < workloads.size(); ++i) {
-      if (i) json << ",\n";
-      json << "    " << quote(workloads[i].name) << ": " << measure(workloads[i], warmup, iters, timebase);
+    require(mach_timebase_info(&timebase) == KERN_SUCCESS && timebase.denom, "no mach timer");
+    std::ofstream file;
+    if (!output.empty()) { file.open(output); require(bool(file), "cannot open output"); }
+    std::ostream& out = output.empty() ? std::cout : file;
+    out << std::setprecision(12);
+    for (auto& seed : bench::loadSeeds(manifest, selection)) {
+      require(seed.bytes.size() >= sizeof(D9CCommandChunkWireHeader), "short seed");
+      Runner runner(std::move(seed));
+      std::vector<std::string> lanes = lane == "both" ? std::vector<std::string>{"serial", "direct-wire"} : std::vector<std::string>{lane};
+      for (const auto& selected : lanes) {
+        for (std::size_t i = 0; i < warmup + 1; ++i) runner.execute(scenario, selected);
+        allocations = 0; countAllocations = true;
+        runner.execute(scenario, selected);
+        countAllocations = false;
+        runner.warmAllocs[selected == "direct-wire" ? 1 : 0] = allocations;
+        require(selected != "direct-wire" || allocations == 0, "post-warmup direct allocation");
+      }
+      std::vector<double> samples(iters);
+      for (std::size_t round = 0; round < rounds; ++round) {
+        const std::string selected = lane == "both" ? ((round % 4 == 0 || round % 4 == 3) ? "serial" : "direct-wire") : lane;
+        for (std::size_t i = 0; i < iters; ++i) {
+          const auto start = mach_absolute_time();
+          runner.execute(scenario, selected);
+          const auto end = mach_absolute_time();
+          samples[i] = double(end - start) * timebase.numer / timebase.denom;
+          require(samples[i] > 0, "nonpositive timer sample");
+        }
+        for (std::size_t i = 0; i < iters; ++i) {
+          const double ns = samples[i];
+          const auto& s = runner.seed;
+          out << "{\"scenario\":" << quote(scenario) << ",\"lane\":" << quote(selected)
+              << ",\"qualification\":" << quote(selected == "serial" && scenario == "direct_encode_chunk" ? "diagnostic-unqualified-oracle" : "observer-off-native-cpu")
+              << ",\"seed_id\":" << quote(s.seed_id) << ",\"seed_sha256\":" << quote(s.sha256)
+              << ",\"campaign_id\":" << quote(s.campaign_id) << ",\"source\":" << quote(s.source)
+              << ",\"workload_class\":" << quote(s.workload_class) << ",\"seed\":" << quote(s.path.string())
+              << ",\"round\":" << round << ",\"sample\":" << i << ",\"iterations\":1,\"elapsed_ns\":" << ns
+              << ",\"record_count\":" << s.record_count << ",\"draw_count\":" << s.draw_count
+              << ",\"draws_per_sec\":" << s.draw_count * 1e9 / ns
+              << ",\"ns_per_record\":" << ns / s.record_count << ",\"ns_per_draw\":" << ns / s.draw_count
+              << ",\"post_warmup_allocs\":" << runner.warmAllocs[selected == "direct-wire" ? 1 : 0]
+              << ",\"opened_passes\":" << runner.counters.openedPasses
+              << ",\"fused_clears\":" << runner.counters.pendingClearsFused
+              << ",\"raw_hazard_splits\":" << runner.counters.rawHazardSplits
+              << ",\"committed_sub_cbs\":" << runner.counters.committedSubCbs
+              << ",\"counter_scope\":\"separate-direct-fake-precheck\"}\n";
+        }
+      }
     }
-    json << ",\n    \"bridge_ops_per_1000_draws\": {\"value\":1,\"unit\":\"ops\"}\n  },\n"
-         << "  \"counter_scope\": \"native-admission-budget-not-live-bridge\",\n  \"counters\": "
-         << counters(workloads.front()) << "\n}\n";
-    if (output.empty()) std::cout << json.str();
-    else {
-      std::ofstream file(output);
-      if (!file || !(file << json.str())) throw std::runtime_error("cannot write output: " + output);
-    }
+    require(bool(out), "output failed");
     return 0;
-  } catch (const std::exception& error) {
-    std::cerr << "dxmt9-bench: " << error.what() << '\n';
+  } catch (const std::exception& e) {
+    countAllocations = false;
+    std::cerr << "dxmt9-bench: " << e.what() << '\n';
     return 1;
   }
 }

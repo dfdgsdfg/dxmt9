@@ -32,17 +32,34 @@ std::vector<Seed> loadSeeds(const std::filesystem::path& manifest,
   auto finish = [&] {
     if (!seed || fields["perf_corpus"] != "true") return;
     const auto path = std::filesystem::weakly_canonical(base / fields["file"]);
-    if (!selection.empty() && path != std::filesystem::weakly_canonical(selection)) return;
+    if (!selection.empty() && selection.string() != fields["seed_id"] &&
+        path != std::filesystem::weakly_canonical(selection)) return;
     if (fields["file"].empty() || fields["campaign_id"].empty() ||
         !std::regex_match(fields["sha256"], std::regex("[0-9a-f]{64}")))
       throw std::runtime_error("incomplete perf seed provenance");
     for (const auto& prior : result)
-      if (prior.path == path) throw std::runtime_error("duplicate perf seed");
+      if (prior.path == path || prior.seed_id == fields["seed_id"])
+        throw std::runtime_error("duplicate perf seed");
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     if (!file || file.tellg() <= 0 || file.tellg() > 32 * 1024 * 1024)
       throw std::runtime_error("missing, empty or oversized seed: " + path.string());
-    Seed entry{path, fields["sha256"], fields["campaign_id"],
-               fields.contains("workload_class") ? fields["workload_class"] : fields["kind"], {}};
+    Seed entry;
+    entry.seed_id = fields["seed_id"];
+    entry.source = fields["source"];
+    auto count = [&](const char* key) {
+      const auto& text = fields[key];
+      if (text.empty() || text.find_first_not_of("0123456789") != std::string::npos)
+        throw std::runtime_error("invalid seed count");
+      return std::stoull(text);
+    };
+    entry.record_count = count("record_count");
+    entry.draw_count = count("draw_count");
+    if (entry.seed_id.empty() || entry.source.empty() || !entry.record_count || !entry.draw_count)
+      throw std::runtime_error("missing seed counts or identity");
+    entry.path = path;
+    entry.sha256 = fields["sha256"];
+    entry.campaign_id = fields["campaign_id"];
+    entry.workload_class = fields["workload_class"];
     if (entry.workload_class.empty()) throw std::runtime_error("missing workload class");
     entry.bytes.resize(static_cast<std::size_t>(file.tellg()));
     file.seekg(0);
@@ -73,12 +90,18 @@ std::vector<Seed> loadSeeds(const std::filesystem::path& manifest,
       } else if (line.find("perf_corpus") != std::string::npos ||
                  line.find("sha256") != std::string::npos ||
                  line.find("campaign_id") != std::string::npos ||
-                 line.find("file =") != std::string::npos) {
+                 line.find("file") != std::string::npos ||
+                 line.find("seed_id") != std::string::npos ||
+                 line.find("source") != std::string::npos ||
+                 line.find("record_count") != std::string::npos ||
+                 line.find("draw_count") != std::string::npos ||
+                 line.find("workload_class") != std::string::npos) {
         throw std::runtime_error("unsupported seed provenance syntax");
       }
     }
   }
   finish();
+  if (result.empty()) throw std::runtime_error("manifest has no selected perf seeds");
   if (!selection.empty() && !matched) throw std::runtime_error("seed is not registered with perf_corpus = true");
   return result;
 }
