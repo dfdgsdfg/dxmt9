@@ -11,6 +11,8 @@
 
 namespace dxmt9::direct_wire {
 
+struct DirectWireHandleRef;
+
 struct DirectConstBankRange {
   std::uint32_t minDirtyReg = 0;
   std::uint32_t maxDirtyReg = 0;
@@ -90,10 +92,13 @@ struct DirectEncodeState {
   // Both APIs validate before mutating; fullSnapshot uses the same delta path.
   bool applySparseSections(std::span<const std::byte> payload,
       std::span<const core::Handle> resolvedHandles, bool fullSnapshot);
+  bool applySparseSections(std::span<const std::byte> payload,
+      std::span<const DirectWireHandleRef> resolvedHandles, bool fullSnapshot);
   bool applyConstantRecord(std::uint32_t recordType, std::span<const std::byte> payload);
 
  private:
-  bool sparse(std::span<const std::byte>, std::span<const core::Handle>, bool apply);
+  template<class HandleEntry>
+  bool sparse(std::span<const std::byte>, std::span<const HandleEntry>, bool apply);
   bool constants(unsigned bank, std::span<const std::byte>, bool apply);
   [[no_unique_address]] core::ThreadOwnershipToken ownership_{core::deferThreadOwnership};
 };

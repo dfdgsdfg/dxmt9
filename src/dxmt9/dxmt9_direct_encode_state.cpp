@@ -1,9 +1,11 @@
 #include "dxmt9_direct_encode_state.hpp"
+#include "dxmt9_direct_wire_storage.hpp"
 #include "../d3d9/device_c_chunk_schema.hpp"
 
 #include <algorithm>
 #include <bit>
 #include <cstring>
+#include <type_traits>
 
 namespace dxmt9::direct_wire {
 namespace {
@@ -186,8 +188,16 @@ bool DirectEncodeState::applySparseSections(std::span<const std::byte> payload,
   return sparse(payload, handles, false) && sparse(payload, handles, true);
 }
 
+bool DirectEncodeState::applySparseSections(std::span<const std::byte> payload,
+    std::span<const DirectWireHandleRef> handles, bool fullSnapshot) {
+  DXMT_ASSERT_OWNED_BY(ownership_);
+  (void)fullSnapshot;
+  return sparse(payload, handles, false) && sparse(payload, handles, true);
+}
+
+template<class HandleEntry>
 bool DirectEncodeState::sparse(std::span<const std::byte> payload,
-    std::span<const core::Handle> handles, bool apply) {
+    std::span<const HandleEntry> handles, bool apply) {
   using D = DirectDirtyMask;
   if (payload.size() < sizeof(D9CCommandChunkWireDrawHeader)) return false;
   const auto header = load<D9CCommandChunkWireDrawHeader>(payload);
@@ -207,7 +217,9 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
         (valid || index == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX);
   };
   auto handle = [&](unsigned index) -> core::Handle {
-    return index == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX ? core::Handle{} : handles[index];
+    if (index == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX) return {};
+    if constexpr (std::is_same_v<HandleEntry, core::Handle>) return handles[index];
+    else return handles[index].handle;
   };
   for (unsigned section = 0; section < header.sectionCount; ++section) {
     const auto desc = load<D9CCommandChunkWireSectionDesc>(payload,

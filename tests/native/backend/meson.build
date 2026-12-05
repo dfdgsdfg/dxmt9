@@ -1,4 +1,13 @@
 # Backend descriptor / pipeline / replay / hazard / capture / counter / render-pass specs.
+direct_wire_encode_spec = executable(
+  'dxmt9-direct-wire-encode-spec', 'direct_wire_encode_spec.cpp',
+  '../../../src/dxmt9/dxmt9_direct_metal_encoder_core.cpp',
+  '../../../src/dxmt9/dxmt9_direct_encode_state.cpp',
+  '../../../src/dxmt9/dxmt9_direct_wire_storage.cpp',
+  include_directories: dxmt9_inc,
+)
+test('dxmt9-direct-wire-encode-spec', direct_wire_encode_spec)
+
 direct_wire_queue_spec = executable(
   'dxmt9-direct-wire-queue-spec', 'direct_wire_queue_spec.cpp',
   '../../../src/dxmt9/dxmt9_direct_encode_queue.cpp',
