@@ -1,0 +1,91 @@
+#pragma once
+
+// Unix-only Metal contract shared by the direct pass/draw/ops/decoder TUs.
+// Never import this header into the pointer-free wire or PE boundary.
+#include "dxmt9_direct_metal_encoder.hpp"
+#include "dxmt9_command_queue.hpp"
+#include "dxmt9_format_convert.hpp"
+
+namespace dxmt9::direct_wire {
+
+class MetalDirectBackendOps final : public DirectMetalBackendOps {
+public:
+  explicit MetalDirectBackendOps(CommandQueue& queue) : queue_(queue) {}
+
+  bool openRenderPass(const std::array<core::Handle, 4>& rts, core::Handle ds,
+      const PendingClearState* pendingClear, ActivePassWriteTextures& writesOut) override;
+  void closeRenderPass() override;
+  bool emitImmediateClear(const D9CCommandChunkWireClear& clear,
+      std::span<const D9CRect> clearRects,
+      const std::array<core::Handle, 4>& rts, core::Handle ds,
+      const D9CViewport& viewport, const D9CRect& scissor,
+      bool scissorEnabled) override;
+  std::uint64_t resolveOwningTextureId(core::Handle surfaceOrTex) const override;
+  PendingClearEligibilityInput resolveAttachmentClearFacts(
+      const std::array<core::Handle, 4>& rts, core::Handle ds,
+      std::uint32_t clearFlags, const D9CViewport& viewport,
+      const D9CRect& scissor, bool scissorEnabled) const override;
+  bool flushDirtyBindingsAndDraw(DirectEncodeState& state,
+      const D9CCommandChunkWireDrawHeader& drawHeader,
+      std::span<const DirectWireHandleRef> resolvedHandles,
+      std::span<const DirectWireBufferSnapshot> bufferSnapshots,
+      std::span<const std::byte> upVertexBytes,
+      std::span<const std::byte> upIndexBytes) override;
+  bool emitSurfaceOp(std::uint32_t recordType, std::span<const std::byte> payload,
+      std::span<const DirectWireHandleRef> resolvedHandles) override;
+  bool emitQueryIssue(std::span<const std::byte> payload,
+      std::span<const DirectWireHandleRef> resolvedHandles,
+      std::uint64_t chunkSeqId) override;
+  bool emitReadback(std::span<const std::byte> payload,
+      std::span<const DirectWireHandleRef> resolvedHandles) override;
+  bool emitPresentTail(std::span<const std::byte> payload,
+      std::span<const DirectWireHandleRef> resolvedHandles,
+      std::uint64_t chunkSeqId, std::uint64_t presentOrdinal) override;
+  bool commitSubCommandBuffer(bool isTail, std::uint64_t chunkSeqId,
+      bool hasPresent, std::uint64_t presentOrdinal) override;
+  bool drainCommittedPrefixFence() override;
+
+  WMT::RenderCommandEncoder activeRenderEncoder() const noexcept { return activeRenderEncoder_; }
+  WMTPixelFormat activeColorFormat(std::size_t i) const noexcept {
+    return i < activeColorFormats_.size() ? activeColorFormats_[i] : WMTPixelFormatInvalid;
+  }
+  WMTPixelFormat activeDepthFormat() const noexcept { return activeDepthFormat_; }
+  WMTPixelFormat activeStencilFormat() const noexcept { return activeStencilFormat_; }
+  std::uint32_t activeSampleCount() const noexcept { return activeSampleCount_; }
+  std::uint32_t activeWidth() const noexcept { return activeWidth_; }
+  std::uint32_t activeHeight() const noexcept { return activeHeight_; }
+
+private:
+  // T11 owns allocation, initializer waits, submission, and failure drain.
+  bool ensureActiveCommandBuffer();
+
+  CommandQueue& queue_;
+  // Owning references accompany the cheap active views; T11 must reset both
+  // on commit. No autorelease-pool lifetime is assumed across callbacks.
+  WMT::Reference<WMT::CommandBuffer> activeCommandBufferOwner_{};
+  WMT::CommandBuffer activeCommandBuffer_{};
+  WMT::Reference<WMT::RenderCommandEncoder> activeRenderEncoderOwner_{};
+  WMT::RenderCommandEncoder activeRenderEncoder_{};
+  bool renderPassOpen_ = false;
+  ActivePassWriteTextures activeWriteTextures_{};
+  std::array<WMTPixelFormat, 4> activeColorFormats_{};
+  WMTPixelFormat activeDepthFormat_ = WMTPixelFormatInvalid;
+  WMTPixelFormat activeStencilFormat_ = WMTPixelFormatInvalid;
+  std::uint32_t activeSampleCount_ = 1;
+  std::uint32_t activeWidth_ = 0, activeHeight_ = 0;
+  std::array<core::Handle, 4> activeRts_{};
+  core::Handle activeDs_{};
+
+  std::uint32_t committedSubCbs_ = 0;
+  WMT::Reference<WMT::CommandBuffer> committedPrefixFence_{};
+  std::uint64_t activeSeqId_ = 0;
+  bool activeChunkHasPresent_ = false;
+  bool stagedPresentPending_ = false;
+  // Owned decoded present descriptor, never a borrowed wire payload span.
+  core::SwapDesc stagedPresentPayload_{};
+  bool failed_ = false;
+  bool countersEnabled_ = false;
+  bool signpostsEnabled_ = false;
+};
+
+} // namespace dxmt9::direct_wire
