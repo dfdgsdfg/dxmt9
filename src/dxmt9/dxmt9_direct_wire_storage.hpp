@@ -1,0 +1,145 @@
+#pragma once
+
+#include "dxmt9/core_constants.hpp"
+
+#include <cstddef>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <vector>
+
+namespace dxmt9::direct_wire {
+
+class DirectWireSlabPool;
+
+// Pool must outlive its handles. Reader scopes are exclusive to the Encode
+// consumer; raw data views must not escape beginRead()/endRead().
+class DirectWireSlab {
+public:
+  DirectWireSlab() = default;
+  ~DirectWireSlab();
+  DirectWireSlab(const DirectWireSlab&) = delete;
+  DirectWireSlab& operator=(const DirectWireSlab&) = delete;
+  DirectWireSlab(DirectWireSlab&& other) noexcept;
+  DirectWireSlab& operator=(DirectWireSlab&& other) noexcept;
+  std::byte* data() noexcept { return data_; }
+  const std::byte* data() const noexcept { return data_; }
+  std::size_t size() const noexcept { return size_; }
+  std::size_t capacity() const noexcept { return capacity_; }
+  std::size_t slabId() const noexcept { return id_; }
+  bool empty() const noexcept { return pool_ == nullptr; }
+  bool beginRead() noexcept;
+  bool endRead() noexcept;
+  bool finishDecode() noexcept;
+
+private:
+  friend class DirectWireSlabPool;
+  friend struct ValidatedWireChunk;
+  void reset() noexcept;
+  DirectWireSlabPool* pool_ = nullptr;
+  std::byte* data_ = nullptr;
+  std::size_t size_ = 0, capacity_ = 0, id_ = 0;
+  bool activeReader_ = false, decodeFinished_ = false;
+};
+
+class DirectWireSlabPool {
+public:
+  static constexpr std::size_t kDefaultSlabCount = 32; // kCommandChunkCount
+  explicit DirectWireSlabPool(std::size_t count = kDefaultSlabCount);
+  ~DirectWireSlabPool();
+  DirectWireSlabPool(const DirectWireSlabPool&) = delete;
+  DirectWireSlabPool& operator=(const DirectWireSlabPool&) = delete;
+  std::optional<DirectWireSlab> tryAcquire(std::size_t bytes);
+  // On rejection the caller retains ownership, including active reader state.
+  bool release(DirectWireSlab&& slab) noexcept;
+  std::size_t inUseCount() const;
+  std::size_t freeCount() const;
+  std::size_t allocationCount() const;
+
+private:
+  struct Slot {
+    std::unique_ptr<std::byte[]> bytes;
+    std::size_t capacity = 0;
+    bool inUse = false;
+  };
+  mutable std::mutex mutex_;
+  std::vector<Slot> slots_;
+  std::size_t inUse_ = 0, allocations_ = 0;
+};
+
+// Unix-only ownership token, never a PE pointer or a wire ABI field. Callback
+// must not throw. Moving disarms the source; pre-admission rollback is RAII.
+class DirectWireOwner {
+public:
+  using Release = void (*)(void*) noexcept;
+  DirectWireOwner() = default;
+  DirectWireOwner(void* token, Release release) noexcept : token_(token), release_(release) {}
+  ~DirectWireOwner() { reset(); }
+  DirectWireOwner(const DirectWireOwner&) = delete;
+  DirectWireOwner& operator=(const DirectWireOwner&) = delete;
+  DirectWireOwner(DirectWireOwner&& other) noexcept;
+  DirectWireOwner& operator=(DirectWireOwner&& other) noexcept;
+  void reset() noexcept;
+private:
+  void* token_ = nullptr;
+  Release release_ = nullptr;
+};
+
+struct DirectWireHandleRef {
+  core::Handle handle{};
+  std::uint32_t kind = 0, objectId = 0, generation = 0;
+  DirectWireOwner retainedOwner;
+};
+
+struct DirectWireBufferSnapshot {
+  core::Handle buffer{};
+  std::uint32_t objectId = 0, generation = 0;
+  std::uint64_t backingIdentity = 0, contentsAddress = 0;
+  std::uint64_t offset = 0, size = 0, contentRevision = 0;
+  DirectWireOwner residency;
+};
+
+struct ValidatedWireChunk;
+class DirectWireCompletionRecord {
+public:
+  DirectWireCompletionRecord() = default;
+  // Destroying or overwriting live GPU ownership is a fatal owner error,
+  // NOT an implicit successful completion. Call retire() after the fence.
+  ~DirectWireCompletionRecord();
+  DirectWireCompletionRecord(const DirectWireCompletionRecord&) = delete;
+  DirectWireCompletionRecord& operator=(const DirectWireCompletionRecord&) = delete;
+  DirectWireCompletionRecord(DirectWireCompletionRecord&& other) noexcept;
+  DirectWireCompletionRecord& operator=(DirectWireCompletionRecord&& other) noexcept;
+  bool retire(std::uint64_t completedSeqId) noexcept;
+  bool empty() const noexcept { return !pending_; }
+  std::span<const DirectWireHandleRef> handles() const noexcept { return handles_; }
+  std::span<const DirectWireBufferSnapshot> bufferSnapshots() const noexcept { return snapshots_; }
+  std::uint64_t chunkSeqId = 0, presentOrdinal = 0;
+  bool hasPresent = false, terminalFailure = false, prefixDrained = false;
+
+private:
+  friend struct ValidatedWireChunk;
+  std::vector<DirectWireHandleRef> handles_;
+  std::vector<DirectWireBufferSnapshot> snapshots_;
+  bool pending_ = false;
+};
+
+struct ValidatedWireChunk {
+  ValidatedWireChunk() = default;
+  ValidatedWireChunk(const ValidatedWireChunk&) = delete;
+  ValidatedWireChunk& operator=(const ValidatedWireChunk&) = delete;
+  ValidatedWireChunk(ValidatedWireChunk&&) noexcept = default;
+  ValidatedWireChunk& operator=(ValidatedWireChunk&&) noexcept = default;
+  DirectWireSlab slab;
+  // Ingress sizes/reuses these before capture; split swaps with an empty
+  // retired completion record so both sides can recycle capacity without malloc.
+  std::vector<DirectWireHandleRef> handles;
+  std::vector<DirectWireBufferSnapshot> bufferSnapshots;
+  std::uint64_t chunkSeqId = 0, presentOrdinal = 0;
+  bool hasPresent = false, hasReadback = false;
+  std::uint32_t recordCount = 0, handleCount = 0;
+  bool splitForCompletion(DirectWireCompletionRecord& destination) noexcept;
+  std::optional<DirectWireCompletionRecord> splitForCompletion() noexcept;
+};
+
+} // namespace dxmt9::direct_wire
