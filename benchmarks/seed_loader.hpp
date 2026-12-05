@@ -7,6 +7,9 @@
 
 namespace dxmt9::bench {
 struct Seed {
+  std::string seed_id;
+  std::string source;
+  std::size_t record_count = 0, draw_count = 0;
   std::filesystem::path path;
   std::string sha256;
   std::string campaign_id;
