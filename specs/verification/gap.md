@@ -44,6 +44,41 @@ behavior and unbounded wrap are excluded. Scheduler/GPU/fence fairness is an
 assumption. Native predicate binding, GPU readback, wild correctness and
 performance promotion remain open; the candidate remains default OFF.
 
+## Optional DirectMetalEncoder PBT (`R-VERIF-8.6`–`8.10`)
+
+The third active opt-in target, `direct-encoder`, directly links the portable
+production encoder core/state/slab storage and reuses the frozen native
+`FakeMetalBackendOps` / independent `SerialReferenceOracle`. Structured
+three-chunk programs cover all 21 active opcodes, A/B/A constants, reopened
+passes/sub-CBs, RT/DS aliases, partial/scissored and fused/flush clears,
+UP/fan draws, surface/query/readback/Present effects and all commit policies.
+Exact draw/control observations and final aspect memory are compared; an
+independent symbolic owner list checks RAW split counts. Backend fault sweeps
+check exact visible serial prefixes, zero successful tails, and drain iff
+some prefix committed. This binds bounded value/failure claims to
+`DirectWireStateRefinement` / `DirectWireEncodeLifecycle`, not a new proof.
+
+Seed 12345 passes **5,000 sequences / 15,000 chunks / 495,000 records /
+105,000 draws / 1,010 fault checks**, with **0 warm C++ allocation calls**
+during `encodeWireChunk` and **0 compiler warnings**. The calibrated hook
+includes ordinary and over-aligned C++ allocation, not libc malloc. LLVM
+coverage of `dxmt9_direct_metal_encoder_core.cpp` is **220/223 lines (98.65%)**,
+164/179 regions (91.62%), 131/156 branches (83.97%), 6/6 functions. The worst
+reported seed/case (12345/5) opens 24 passes and commits 24 sub-CBs for 99
+records. All three C smokes and Cargo tests/build pass, including an
+empty-chunk/input-rejection unit test; PBT runs separately from Cargo tests. Replay and coverage commands are in
+`tests/ephyra/README.md`; source baseline is
+`1b4fbccfef8f36bd10255e02616f0b76d11d74dc`.
+
+This closes the portable-core discovery target only: live queue/ingress,
+exact Metal bind/fallback budgets, NaN float comparison, sanitizer evidence,
+C++ memory order, multithread races, real canonicalization, GPU pixels and
+promotion remain open. The generator is deterministic seeded discovery with
+manual LLVM feedback, not upstream coverage-guided evolution or automatic
+minimization. No discovered bug, retained campaign/seed, graduation or clean
+benchmark timing is claimed. Broad linear pass/commit envelopes are budgets,
+not minimal-split proofs; exact RAW splits have a separate oracle.
+
 ## Aspect-qualified pending Clear fusion (`R-BACK-15.19`)
 
 The shared candidate predicate and `pending_clear_fusion_spec.cpp` provide
@@ -730,7 +765,7 @@ been qualified on the reuse policy.
 | DOD wire-schema acceptance | ⚠️ | Existing chunk tests cover many POD/layout and import validation cases; R-VERIF-7.1 now tracks full wire-schema acceptance for size/alignment, command IDs, version constants, offsets, and variable-tail rules |
 | PE/unix bridge ABI skew detection | ✅ deterministic codegen fingerprint / runtime pairing evidence separate | `gen_wine_bridge.py` fingerprints declaration-order bridge ordinals, generated argument-record fields, source POD record fields, and layout-affecting preprocessor context such as `#pragma pack` and ABI macro values. `dxmt9-bridge-codegen-abi-spec` proves deterministic output, repository-real record/opcode participation, and rejection of prototype-order, pointed-record-layout, packing, and array-extent mutations; generated bridge files remain custom-target outputs. The source schema is the pointer-width-independent cross-target layout contract, while generated native/WoW64 Args layouts have separate target-local static assertions; compiler-specific `sizeof`/`offsetof` values are intentionally outside the shared hash. Mixed PE/unix Wine load tests remain the runtime evidence layer. |
 | Queue observer / fake-backend verification | ⚠️ partial — selected serial binding complete, selected parallel binding open | R-VERIF-7.3 requires deterministic queue-facing evidence for chunk seq IDs, exact retained handles, replay categories, barrier/readback boundaries, and effective encoded command order without Metal timing. `dxmt9-producer-interleaving-spec` retains the real queue/pool concurrency evidence for sequence publication and mark/pin/reclaim. `dxmt9-encode-session-lifecycle-spec` now drives the real `encodeChunk` entry for Legacy and Arena storage and closes the selected-serial dispatch clauses: mixed Draw/Clear/Copy/Readback/Present metadata, exact shared-visitor resource spans including payload override/snapshot handles, DCE omission, permutation, explicit subranges, fragments, original ordinals, exact callback counts, and invalid-range zero callbacks. The production sink has one null gate per effective stream/fragment and the disabled instantiation performs no observer storage or resource walk. **Still open:** the test-only suppression fixture bypasses `tryEncodeParallelPass`, so no selected fake/recorded parallel batch pins effective-order callbacks after eligibility/proof gates and immediately before the first child effect. Do not infer that bounded parallel binding from serial coverage. The separate `ConcurrentProgressSignals` three-axis queue-observation gap also remains open. |
-| Optional coverage-guided inductive PBT layer (Ephyra, `R-VERIF-8.1`–`8.10`) | partial: two active opt-in targets, `v2_wire_validator` and `direct_state_differential` | The manifest pins external MIT upstream and inventories four targets; default pure-Python audits enforce provenance/seed parity without Rust. LLVM-covered C ABI libraries and native C smoke tests cover the production V2 validator and `DirectEncodeState`/`PendingClearState`/bounded RAW detection. The dependency-free offline direct-state runner compares every persistent domain and six constant banks against an independent serial value/attachment oracle, checks required dirty coverage on draw/reopen, fullSnapshot/sparse parity, canonical-owner aliases, clear preservation, zero warm C++ allocation calls with a calibrated hook, and monotonic constant dirty ranges. Seed 12345 passes 5,000 sequences / 1,220,000 steps / 390,000 draws / 15,000 hazards with zero warm allocations; production direct-state LLVM coverage is 333/337 lines (98.81%), 382/445 regions (85.84%), 302/402 branches (75.12%) and 18/18 functions. Usage and scratch isolation are documented in `tests/ephyra/README.md`; no campaign/seed graduation is claimed. | Full DirectMetalEncoder/queue integration, bind/fallback budgets, D3DBC/MSL lowering and buffer rename-ring targets remain open, as do upstream generator evolution, retained campaign/seed graduation, live-registry stale-generation ingress and sanitizer-qualified UB/OOB evidence. Direct libc allocation bypasses the C++ hook; real adapter canonicalization and GPU pixels are excluded. Validator steps remain input-size units, not an internal linear-cost proof, and duplicate-handle validation is pairwise. Frozen-seed `dxmt9-bench` adoption and clean timing remain separate `R-BENCH-8.x` work. |
+| Optional coverage-guided inductive PBT layer (Ephyra, `R-VERIF-8.1`–`8.10`) | partial: three active opt-in targets, `v2_wire_validator`, `direct_state_differential` and `direct-encoder` | The manifest pins external MIT upstream and inventories five targets; default pure-Python audits enforce provenance/seed parity without Rust. LLVM-covered C ABI libraries and native C smoke tests cover the production V2 validator and `DirectEncodeState`/`PendingClearState`/bounded RAW detection. The dependency-free offline direct-state runner compares every persistent domain and six constant banks against an independent serial value/attachment oracle, checks required dirty coverage on draw/reopen, fullSnapshot/sparse parity, canonical-owner aliases, clear preservation, zero warm C++ allocation calls with a calibrated hook, and monotonic constant dirty ranges. Seed 12345 passes 5,000 sequences / 1,220,000 steps / 390,000 draws / 15,000 hazards with zero warm allocations; production direct-state LLVM coverage is 333/337 lines (98.81%), 382/445 regions (85.84%), 302/402 branches (75.12%) and 18/18 functions. Usage and scratch isolation are documented in `tests/ephyra/README.md`; no campaign/seed graduation is claimed. | Portable DirectMetalEncoder core differential/budget evidence is recorded above; live queue integration, exact Metal bind/fallback budgets, D3DBC/MSL lowering and buffer rename-ring targets remain open, as do upstream generator evolution, retained campaign/seed graduation, live-registry stale-generation ingress and sanitizer-qualified UB/OOB evidence. Direct libc allocation bypasses the C++ hook; real adapter canonicalization and GPU pixels are excluded. Validator steps remain input-size units, not an internal linear-cost proof, and duplicate-handle validation is pairwise. Frozen-seed `dxmt9-bench` adoption and clean timing remain separate `R-BENCH-8.x` work. |
 | DXMT concept mapping acceptance | ⚠️ | README mapping exists; R-VERIF-7.4 requires explicit implementation-owner and test evidence for each hot-path concept before calling DXMT merge readiness complete |
 
 **The verification layer is partial for DXMT merge readiness.** Existing

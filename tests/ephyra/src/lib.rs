@@ -69,6 +69,34 @@ pub fn direct_sparse(kind: u32, slot: u32, selector: u32, value: u32, full: bool
 }
 pub fn direct_op(op: u32) -> DirectCommand { DirectCommand { op, ..Default::default() } }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct EncoderCommand {
+    pub opcode: u32, pub selector: u32, pub value: u32, pub flags: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct EncoderChunk {
+    pub first: u32, pub count: u32, pub policy: u32, pub cap: u32,
+    pub clipped: u32, pub fault_step: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EncoderResult {
+    pub chunks: u64, pub records: u64, pub draws: u64, pub opened_passes: u64,
+    pub fused_clears: u64, pub flushed_clears: u64, pub raw_splits: u64,
+    pub committed_sub_cbs: u64, pub warm_heap_allocs: u64, pub fault_checks: u64,
+    pub error: u32, pub failed_chunk: u32, pub failed_observation: u32, pub backend_steps: u32,
+}
+#[link(name = "dxmt9_ephyra_direct_encoder")]
+extern "C" {
+    fn dxmt9_ephyra_direct_encoder(commands: *const EncoderCommand, count: usize,
+        chunks: *const EncoderChunk, chunk_count: usize) -> EncoderResult;
+}
+pub fn encoder_sequence(commands: &[EncoderCommand], chunks: &[EncoderChunk]) -> EncoderResult {
+    unsafe { dxmt9_ephyra_direct_encoder(commands.as_ptr(), commands.len(), chunks.as_ptr(), chunks.len()) }
+}
+
 pub fn put(bytes: &mut [u8], offset: usize, value: u32) {
     bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
 }
