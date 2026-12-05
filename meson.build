@@ -69,6 +69,7 @@ if host_machine.system() == 'darwin'
   subdir('include')
   subdir('src')
   subdir('tools')
+  subdir('benchmarks')
   if get_option('build_tests')
     subdir('tests')
   endif
