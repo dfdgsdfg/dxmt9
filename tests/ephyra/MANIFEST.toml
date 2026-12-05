@@ -26,6 +26,20 @@ requirements = ["R-BACK-45.4", "R-BACK-45.8", "R-BACK-45.9", "R-BACK-45.10", "R-
 tla_models = ["DirectWireStateRefinement", "PendingClearRefinement"]
 exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixels"]
 
+# Production core/reference baseline: 1b4fbccfef8f36bd10255e02616f0b76d11d74dc.
+# Oracle: tests/native/backend/direct_wire_reference.hpp SerialReferenceOracle,
+# FakeMetalBackendOps symbolic attachment/draw observations; independent RAW list.
+# Invariants: DrawBindingMatchesReference, ObservedAttachmentsMatchReference,
+# NoActivePassRawRead, PostEffectDrainSafety; warm allocation budget = 0.
+[[target]]
+id = "direct-encoder"
+status = "active"
+abi_entry = "dxmt9_ephyra_direct_encoder"
+oracle_kind = "differential-serial-fake-metal"
+requirements = ["R-BACK-45.6", "R-BACK-45.7", "R-BACK-45.8", "R-BACK-45.9", "R-BACK-45.10", "R-BACK-45.11", "R-VERIF-8.6", "R-VERIF-8.7", "R-VERIF-8.8", "R-VERIF-8.9", "R-VERIF-8.10"]
+tla_models = ["DirectWireStateRefinement", "DirectWireEncodeLifecycle"]
+exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixels", "live-ingress-registry", "libc-malloc", "nan-float-equality", "upstream-generator-evolution", "benchmark-timing"]
+
 [[target]]
 id = "d3dbc_msl_lowering"
 status = "planned"

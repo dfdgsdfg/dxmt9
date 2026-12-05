@@ -60,8 +60,9 @@ registry ingress target and cannot be classified stale by wire validation alone.
 
 These tests do not prove C++ memory ordering, scheduling, concurrency/liveness,
 Metal behavior, GPU pixels, exhaustive correctness, linear execution cost, or
-benchmark performance. Full DirectMetalEncoder/queue integration, D3DBC/MSL
-lowering and rename-ring targets remain planned. No discovery receipts/seeds are
+benchmark performance. Real queue integration, D3DBC/MSL lowering and
+rename-ring targets remain planned; the portable DirectMetalEncoder core is
+covered by the third target below. No discovery receipts/seeds are
 retained yet.
 
 ## Direct state differential and budgets
@@ -119,6 +120,74 @@ Traceability: `R-VERIF-8.1`–`8.10`, `R-BACK-45.4`, `R-BACK-45.8`–`45.11`,
 `DirectWireStateRefinement`, `PendingClearRefinement`. Sanitizer, live adapter
 canonicalization, invalid-wire rejection, real Metal and arbitrary concurrency
 remain separate gates; a passing seeded run is discovery evidence only.
+
+## Direct encoder differential and cost budgets
+
+`direct-encoder` links the production portable encoder core, direct state and
+wire slab storage directly. Its POD C ABI constructs bounded V2 programs before
+the measured call and reuses `tests/native/backend/direct_wire_reference.hpp`:
+`FakeMetalBackendOps` records actual draws/effects, while `SerialReferenceOracle`
+interprets the identical chunk independently with immediate aspect clears.
+Observations include complete effective draw-state/payload digests, attachment
+contents at each draw/control boundary, all six surface operations, query,
+readback, Present and successful tail. Final attachment memory is also compared.
+A separate symbolic owner/pass list checks RAW split counts, including adjacent
+RT/DS view aliases. Persistent state and symbolic contents survive chunk ends.
+
+`direct_encoder_pbt` generates three-chunk A/B/A constant sequences, all 21
+active opcodes, partial/scissored and fused/flush clears, target switches,
+UP/indexed-UP/TriangleFan payloads, shader changes, clean and aliased reads,
+all three commit policies and caps including zero. The first 30 cases sweep
+every backend failure ordinal with a committed-prefix policy: visible events
+must be an exact serial prefix, tails must be zero, and prefix draining is
+required iff a prefix committed. No retry or compatibility path is present.
+The fake sink's float-bank equality is IEEE equality, so generated float bits
+exclude NaNs (NaN bit-equivalence is not tested).
+
+Preparation, reference interpretation and test-recorder capacity warming are
+outside the allocation window. A persistent independent warm encoder executes
+the same programs; the measured encoder is never copied (its thread ownership
+is noncopyable). Calibrated ordinary/over-aligned C++ allocation hooks count
+the entire `encodeWireChunk`, including the reserved fake recorder: budget **0**.
+Direct libc allocation is not hooked. Linear deterministic envelopes bound
+passes by twice record count, draws/fused clears by record count, and commits
+by record count plus one. These are broad architectural bounds, not optimal
+bind counts or proof of minimal pass splitting; exact RAW splits are checked
+separately. The runner reports the worst pass-plus-sub-CB cost and replay seed /
+case, not elapsed-time performance. Failure codes, chunk/observation index and
+structured program dumps support deterministic manual reduction; no automated
+upstream Ephyra minimizer or coverage evolution is claimed.
+
+```sh
+meson compile -C build-ephyra dxmt9-ephyra-direct-encoder dxmt9-ephyra-direct-encoder-smoke
+RUSTFLAGS="-L native=$PWD/build-ephyra/tests/ephyra -C link-arg=-Wl,-rpath,$PWD/build-ephyra/tests/ephyra" \
+  LLVM_PROFILE_FILE="$PWD/tests/ephyra/out/encoder-%p.profraw" \
+  cargo run --offline --manifest-path tests/ephyra/Cargo.toml \
+  --bin direct_encoder_pbt -- 12345 5000
+xcrun llvm-profdata merge -sparse tests/ephyra/out/encoder-*.profraw \
+  -o tests/ephyra/out/encoder.profdata
+xcrun llvm-cov report build-ephyra/tests/ephyra/libdxmt9_ephyra_direct_encoder.dylib \
+  -instr-profile=tests/ephyra/out/encoder.profdata \
+  src/dxmt9/dxmt9_direct_metal_encoder_core.cpp
+```
+
+Observed seed 12345: **5,000 sequences / 15,000 chunks / 495,000 records /
+105,000 draws**, **1,010 fault checks**, **0 warm allocations**, **0 compiler
+warnings**. Worst cost is case 5: 24 opened passes + 24 committed sub-CBs = 48
+for 99 records. LLVM core coverage is **220/223 lines (98.65%)**, 164/179
+regions (91.62%), 131/156 branches (83.97%), and 6/6 functions. All three C
+smokes and Cargo compilation/tests pass, including the empty-chunk/input-reject
+unit test; the PBT binary is run explicitly. The source baseline is
+`1b4fbccfef8f36bd10255e02616f0b76d11d74dc`; this is a local seeded campaign,
+not a retained discovery receipt or graduated counterexample. No production,
+native reference, queue, Metal, bridge or benchmark files are changed.
+
+Traceability: `R-BACK-45.6`–`45.11`, `R-VERIF-8.6`–`8.10`,
+`DirectWireStateRefinement` and `DirectWireEncodeLifecycle`. The portable core
+has no `ChunkSlot`/legacy replay dependency, but live queue activity, ingress
+validation, real attachment canonicalization, exact Metal bind budgets,
+sanitizers, C++ memory order, concurrency/liveness, driver behavior and GPU
+pixels remain separate gates. Instrumented cost counters are not benchmarks.
 
 ## Graduate discoveries
 

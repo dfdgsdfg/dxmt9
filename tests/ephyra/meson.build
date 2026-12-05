@@ -37,3 +37,24 @@ direct_smoke = executable(
   install: false,
 )
 test('dxmt9-ephyra-direct-state-smoke', direct_smoke)
+
+direct_encoder = shared_library(
+  'dxmt9_ephyra_direct_encoder',
+  ['direct_encoder_abi.cpp', '../../src/dxmt9/dxmt9_direct_metal_encoder_core.cpp',
+   '../../src/dxmt9/dxmt9_direct_encode_state.cpp', '../../src/dxmt9/dxmt9_direct_wire_storage.cpp'],
+  include_directories: [dxmt9_inc],
+  cpp_args: coverage_args,
+  link_args: ['-fprofile-instr-generate'],
+  install: false,
+)
+# Meson library target spelling uses underscores, like the other two ABI libraries.
+# Alias supplies the public hyphenated compile target without changing the FFI name.
+alias_target('dxmt9-ephyra-direct-encoder', direct_encoder)
+encoder_smoke_source = configure_file(input: 'direct_encoder_abi.h', output: 'direct_encoder_smoke.c', copy: true)
+encoder_smoke = executable(
+  'dxmt9-ephyra-direct-encoder-smoke', encoder_smoke_source,
+  c_args: ['-DDXMT9_EPHYRA_SMOKE_MAIN'],
+  link_with: direct_encoder,
+  install: false,
+)
+test('dxmt9-ephyra-direct-encoder-smoke', encoder_smoke)
