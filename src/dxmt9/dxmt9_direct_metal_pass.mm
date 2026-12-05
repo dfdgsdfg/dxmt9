@@ -1,6 +1,7 @@
 #include "dxmt9_direct_metal_backend_internal.hpp"
 
 #include "dxmt9_blit_encoders.hpp"
+#include "dxmt9_direct_wire_query_adapter.hpp"
 
 #include <algorithm>
 
@@ -123,8 +124,31 @@ bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rt
     }
   }
   if (!any || !ensureActiveCommandBuffer()) return false;
+  auto scope = getDirectWireActiveOcclusionScope(queue_);
+  OcclusionContribution contribution;
+  if (scope && scope->count) {
+    WMTBufferInfo bufferInfo{};
+    bufferInfo.length = sizeof(std::uint64_t);
+    bufferInfo.options = WMTResourceStorageModeShared;
+    contribution.buffer = queue_.device().newBuffer(bufferInfo);
+    contribution.samples = static_cast<std::uint64_t*>(bufferInfo.memory.ptr);
+    if (!contribution.buffer || !contribution.samples) {
+      scope->fail();
+      return false;
+    }
+    *contribution.samples = 0;
+    contribution.scope = scope;
+    info.visibility_buffer = contribution.buffer.handle;
+    occlusionContributions_.reserve(occlusionContributions_.size() + 1);
+  }
   auto encoder = activeCommandBuffer_.renderCommandEncoder(info);
   if (!encoder) return false; // nil is terminal to the caller, never retried.
+  if (contribution.scope) {
+    encoder.setVisibilityResultMode(WMTVisibilityResultModeCounting, 0);
+    for (std::size_t i = 0; i < scope->count; ++i)
+      scope->results[i]->pending.fetch_add(1, std::memory_order_relaxed);
+    occlusionContributions_.push_back(std::move(contribution));
+  }
   activeRenderEncoderOwner_ = WMT::Reference<WMT::RenderCommandEncoder>(encoder);
   activeRenderEncoder_ = encoder;
   activeColorFormats_ = formats;
