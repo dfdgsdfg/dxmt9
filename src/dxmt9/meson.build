@@ -63,6 +63,7 @@ dxmt9_runtime_srcs = files(
   'dxmt9_archive_prewarm.cpp',
   'dxmt9_argbuf_hybrid.cpp',
   'dxmt9_command_queue.cpp',
+  'dxmt9_direct_wire_storage.cpp',
   'dxmt9_cpu_supply_trace.cpp',
   'dxmt9_append_diag.cpp',
   'dxmt9_wait_trace.cpp',
