@@ -1,0 +1,305 @@
+#include "direct_wire_reference.hpp"
+
+#include <cassert>
+#include <cstdlib>
+#include <cstdio>
+#include <new>
+
+static std::size_t allocations = 0;
+static bool countAllocations = false;
+void* operator new(std::size_t size) {
+  if (countAllocations) ++allocations;
+  if (void* p = std::malloc(size ? size : 1)) return p;
+  throw std::bad_alloc();
+}
+void* operator new[](std::size_t size) { return ::operator new(size); }
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete[](void* p) noexcept { std::free(p); }
+
+using namespace dxmt9;
+using namespace dxmt9::direct_wire;
+using namespace dxmt9::direct_wire::test;
+namespace {
+unsigned checks = 0;
+void require(bool value) {
+  ++checks;
+  if (!value) { std::fprintf(stderr, "check %u failed\n", checks); std::abort(); }
+}
+template<class T> std::vector<std::byte> bytes(const T& v) {
+  std::vector<std::byte> out(sizeof(v));
+  std::memcpy(out.data(), &v, sizeof(v));
+  return out;
+}
+struct Section { unsigned kind, width, count; std::vector<std::byte> data; };
+template<class T> Section section(unsigned kind, T value) {
+  return {kind, sizeof(T), 1, bytes(value)};
+}
+std::vector<std::byte> draw(std::vector<Section> sections = {}, unsigned topology = 4) {
+  std::sort(sections.begin(), sections.end(), [](auto& a, auto& b) { return a.kind < b.kind; });
+  D9CCommandChunkWireDrawHeader h{};
+  h.primitiveType = topology; h.primitiveCount = 1;
+  h.sectionCount = sections.size(); h.sectionTableOffset = sizeof(h);
+  h.sectionPayloadOffset = sizeof(h) + sections.size() * sizeof(D9CCommandChunkWireSectionDesc);
+  auto out = bytes(h);
+  out.resize(h.sectionPayloadOffset);
+  for (unsigned i = 0; i < sections.size(); ++i) {
+    auto& s = sections[i];
+    while (out.size() % 4) out.push_back(std::byte{});
+    D9CCommandChunkWireSectionDesc d{static_cast<std::uint16_t>(s.kind),
+        static_cast<std::uint16_t>(s.width), s.count, static_cast<unsigned>(out.size()),
+        static_cast<unsigned>(s.data.size())};
+    std::memcpy(out.data() + h.sectionTableOffset + i * sizeof(d), &d, sizeof(d));
+    out.insert(out.end(), s.data.begin(), s.data.end());
+  }
+  return out;
+}
+struct Builder {
+  DirectWireSlabPool pool{1};
+  ValidatedWireChunk chunk;
+  std::vector<D9CCommandChunkWireRecordHeader> records;
+  std::vector<std::byte> arena;
+  Builder() {
+    chunk.chunkSeqId = 17;
+    for (unsigned i = 0; i < 12; ++i) {
+      DirectWireHandleRef ref; ref.handle = core::Handle{2 + i};
+      chunk.handles.push_back(std::move(ref));
+    }
+  }
+  ~Builder() {
+    if (!chunk.slab.empty()) {
+      require(chunk.slab.finishDecode());
+      require(pool.release(std::move(chunk.slab)));
+    }
+  }
+  void add(unsigned type, std::vector<std::byte> payload) {
+    while (arena.size() % 8) arena.push_back(std::byte{});
+    records.push_back({type, 0, static_cast<unsigned>(arena.size()),
+        static_cast<unsigned>(payload.size()), 0, 0, 0, 0});
+    arena.insert(arena.end(), payload.begin(), payload.end());
+    if (type == 21) { chunk.hasPresent = true; chunk.presentOrdinal = 9; }
+  }
+  void seal() {
+    D9CCommandChunkWireHeader h{2, 48, 32, 16, 48, static_cast<unsigned>(records.size()),
+        0, 0, static_cast<unsigned>(48 + records.size() * 32),
+        static_cast<unsigned>(arena.size()), 0, 0};
+    auto slab = pool.tryAcquire(h.payloadArenaOffset + arena.size());
+    require(slab.has_value()); chunk.slab = std::move(*slab);
+    std::memcpy(chunk.slab.data(), &h, sizeof(h));
+    std::memcpy(chunk.slab.data() + 48, records.data(), records.size() * 32);
+    std::memcpy(chunk.slab.data() + h.payloadArenaOffset, arena.data(), arena.size());
+    chunk.recordCount = records.size(); chunk.handleCount = chunk.handles.size();
+  }
+  void bind() {
+    add(28, draw({section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, 0, 0}),
+        section(8, D9CCommandChunkWireDepthStencilBinding{1, 2})}));
+  }
+  void constant(unsigned bank, unsigned value) {
+    auto p = bytes(D9CCommandChunkWireSetConst{0, 1});
+    unsigned width = bank % 3 == 2 ? 4 : 16;
+    p.resize(8 + width);
+    for (unsigned i = 0; i < width; ++i) p[8 + i] = std::byte(value);
+    add(14 + bank, p);
+  }
+  void clear(unsigned flags = 7, unsigned color = 123, bool partial = false) {
+    auto p = bytes(D9CCommandChunkWireClear{flags, color, 0.25f, color, partial ? 1u : 0u,
+        partial ? 24u : 0u});
+    if (partial) p.resize(24 + sizeof(D9CRect));
+    add(20, p);
+  }
+};
+DirectEncodeChunkResult differential(Builder& b, DirectEncodeChunkOptions options = {},
+    bool clipped = false) {
+  SerialReferenceOracle reference;
+  reference.clipped = clipped; reference.run(b.chunk);
+  DirectMetalEncoder encoder; encoder.state().bindToCurrentThread();
+  FakeMetalBackendOps fake; fake.clipped = clipped;
+  auto result = encoder.encodeWireChunk(b.chunk, fake, options);
+  require(result.succeeded && !result.terminalFailure);
+  require(fake.semantic.observations == reference.semantic.observations);
+  require(fake.tails == 1 && !fake.passOpen && fake.bindingsMatch);
+  return result;
+}
+void coverage() {
+  Builder b; b.bind();
+  for (unsigned bank = 0; bank < 6; ++bank) b.constant(bank, bank + 1);
+  for (unsigned type = 1; type <= 4; ++type) b.add(type, draw({}, 6));
+  b.clear(); b.clear(2, 456);
+  b.add(22, bytes(D9CCommandChunkWireStretchRect{}));
+  b.add(23, bytes(D9CCommandChunkWireColorFill{}));
+  b.add(24, bytes(D9CCommandChunkWireUpdateTexture{}));
+  b.add(25, bytes(D9CCommandChunkWireUpdateSurface{}));
+  b.add(26, bytes(D9CCommandChunkWireQueryIssue{}));
+  b.add(27, bytes(D9CCommandChunkWireReadback{}));
+  b.add(29, bytes(D9CCommandChunkWireReszDepthResolve{}));
+  b.add(30, bytes(D9CCommandChunkWireGenerateMipmaps{}));
+  b.add(21, bytes(D9CCommandChunkWirePresent{})); b.seal();
+  std::array<bool, 31> covered{};
+  for (auto r : b.records) covered[r.type] = true;
+  require(std::count(covered.begin(), covered.end(), true) == 21);
+  for (auto policy : {MidChunkCommitPolicy::Off, MidChunkCommitPolicy::PerRenderPass,
+      MidChunkCommitPolicy::PerNRecords}) differential(b, {policy, 2});
+}
+void constantsAndFailure() {
+  Builder b; b.bind();
+  for (unsigned generation : {1u, 2u, 1u}) {
+    for (unsigned bank = 0; bank < 6; ++bank) b.constant(bank, generation);
+    b.add(1, draw());
+    b.add(26, bytes(D9CCommandChunkWireQueryIssue{}));
+  }
+  b.seal();
+  differential(b, {MidChunkCommitPolicy::PerNRecords, 1});
+  differential(b, {MidChunkCommitPolicy::PerRenderPass, 1});
+  FakeMetalBackendOps baseline;
+  DirectMetalEncoder encoder; encoder.state().bindToCurrentThread();
+  auto result = encoder.encodeWireChunk(b.chunk, baseline, {MidChunkCommitPolicy::PerNRecords, 1});
+  require(result.succeeded);
+  for (auto mask : baseline.drawDirty) require(mask == kAllEncoderDirtyBits);
+  for (auto ranges : baseline.drawRanges)
+    for (auto range : ranges) require(range.maxDirtyReg > 0);
+  for (std::size_t fault = 0; fault < baseline.steps; ++fault) {
+    DirectMetalEncoder failing; failing.state().bindToCurrentThread();
+    FakeMetalBackendOps fake; fake.failAt = fault;
+    auto r = failing.encodeWireChunk(b.chunk, fake, {MidChunkCommitPolicy::PerNRecords, 1});
+    require(!r.succeeded && r.terminalFailure && fake.tails == 0);
+    require(r.prefixDrained == (r.committedSubCbs != 0));
+    require(fake.steps == fault + 1);
+    require(!fake.passOpen);
+  }
+}
+void clears() {
+  for (unsigned barrier : {0u, 21u, 22u, 26u, 27u}) {
+    Builder b; b.bind(); b.clear(1, 3); b.clear(6, 7); b.clear(1, 9);
+    if (barrier) b.add(barrier, std::vector<std::byte>(64));
+    b.seal();
+    auto r = differential(b);
+    require(r.pendingClearsFused == 3 && r.pendingClearsFlushed == 1);
+  }
+  for (bool clipped : {false, true}) {
+    Builder b; b.bind(); b.clear(7, 3, !clipped); b.add(1, draw()); b.seal();
+    auto r = differential(b, {}, clipped);
+    require(r.pendingClearsFused == 0);
+  }
+  Builder changed; changed.bind(); changed.clear();
+  changed.add(28, draw({section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, 4, 0})}));
+  changed.clear(1, 19); changed.seal();
+  require(differential(changed).pendingClearsFlushed == 2);
+}
+void hazardAndUp() {
+  Builder b; b.bind(); b.add(1, draw());
+  b.add(1, draw({section(2, D9CCommandChunkWireTextureBinding{0, 1, 1, 0})}));
+  Section indices{24, 1, 6, std::vector<std::byte>(6, std::byte{3})};
+  Section vertices{25, 1, 36, std::vector<std::byte>(36, std::byte{7})};
+  b.add(3, draw({vertices}, 6)); b.add(4, draw({indices, vertices}, 6));
+  b.add(1, draw()); b.seal();
+  require(differential(b, {MidChunkCommitPolicy::Off, 0}).rawHazardSplits == 4);
+  // Non-alias UP -> ordinary draws must restore transient bindings.
+  Builder up; up.bind(); up.add(3, draw({vertices})); up.add(1, draw());
+  up.add(4, draw({indices, vertices})); up.add(2, draw()); up.seal();
+  FakeMetalBackendOps fake; DirectMetalEncoder encoder; encoder.state().bindToCurrentThread();
+  require(encoder.encodeWireChunk(up.chunk, fake, {MidChunkCommitPolicy::Off, 0}).succeeded);
+  require((fake.drawDirty[1] & DirectDirtyMask::Streams) != DirectDirtyMask::None);
+  require((fake.drawDirty[3] & DirectDirtyMask::IndexBuffer) != DirectDirtyMask::None);
+  differential(up);
+}
+void shaderAndAllocation() {
+  Builder b; b.bind(); b.add(1, draw());
+  b.add(1, draw({section(4, D9CCommandChunkWireShaderBinding{0, 1, 7, 0})}));
+  b.seal();
+  DirectMetalEncoder encoder; encoder.state().bindToCurrentThread(); FakeMetalBackendOps fake;
+  require(encoder.encodeWireChunk(b.chunk, fake, {MidChunkCommitPolicy::Off, 0}).succeeded);
+  const auto mask = fake.drawDirty[1];
+  for (auto bit : {DirectDirtyMask::Streams, DirectDirtyMask::Textures, DirectDirtyMask::Samplers,
+      DirectDirtyMask::VsConstF, DirectDirtyMask::PsConstB})
+    require((mask & bit) != DirectDirtyMask::None);
+  countAllocations = true;
+  auto r = encoder.encodeWireChunk(b.chunk, fake, {MidChunkCommitPolicy::Off, 0});
+  countAllocations = false;
+  require(r.succeeded && allocations == 0);
+  differential(b);
+}
+void policies() {
+  Builder b; b.bind();
+  for (unsigned i = 0; i < 5; ++i) b.add(1, draw());
+  b.seal();
+  require(differential(b, {MidChunkCommitPolicy::Off, 1}).committedSubCbs == 1);
+  require(differential(b, {MidChunkCommitPolicy::PerNRecords, 2}).committedSubCbs == 3);
+  require(differential(b, {MidChunkCommitPolicy::PerNRecords, 0}).committedSubCbs == 1);
+  Builder passes; passes.bind();
+  for (unsigned i = 0; i < 5; ++i) {
+    passes.add(1, draw()); passes.add(26, bytes(D9CCommandChunkWireQueryIssue{}));
+  }
+  passes.seal();
+  require(differential(passes, {MidChunkCommitPolicy::PerRenderPass, 2}).committedSubCbs == 3);
+  FakeMetalBackendOps fake; fake.failAt = 3; fake.drainSucceeds = false;
+  DirectMetalEncoder encoder; encoder.state().bindToCurrentThread();
+  auto r = encoder.encodeWireChunk(b.chunk, fake, {MidChunkCommitPolicy::PerNRecords, 1});
+  require(r.terminalFailure && !r.prefixDrained && r.committedSubCbs == 1 && !fake.tails);
+}
+void modelStateTraces() {
+  // Replay the bounded distinguishing grammar from DirectWireStateRefinement:
+  // A/B/A, each reopen cause, alias read, aspect merge, target switch, barrier,
+  // partial clear, draw and clear-only tail. All masks/values are enumerated.
+  for (unsigned boundary = 0; boundary < 4; ++boundary) {
+    for (unsigned mask = 1; mask <= 7; ++mask) {
+      for (unsigned value = 0; value < 2; ++value) {
+        Builder b; b.bind();
+        for (unsigned generation : {0u, 1u, 0u}) {
+          b.constant(0, generation); b.add(1, draw());
+        }
+        if (boundary == 0)
+          b.add(28, draw({section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, 4, 0})}));
+        else if (boundary >= 2) b.add(22, bytes(D9CCommandChunkWireStretchRect{}));
+        b.add(1, draw());
+        b.add(1, draw({section(2, D9CCommandChunkWireTextureBinding{
+            0, 1, boundary == 0 ? 5u : 1u, 0})}));
+        b.clear(mask, value); b.clear(2, 1 - value);
+        b.add(28, draw({section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, 6, 0})}));
+        b.clear(mask, value); b.add(27, bytes(D9CCommandChunkWireReadback{}));
+        b.add(1, draw()); b.clear(mask, value); b.clear(mask, value);
+        b.clear(mask, 1 - value, true); b.add(1, draw());
+        b.clear(mask, value); b.add(1, draw()); b.clear(mask, value);
+        b.seal();
+        auto r = differential(b, {boundary == 1 ? MidChunkCommitPolicy::PerNRecords :
+            MidChunkCommitPolicy::Off, 1});
+        require(r.rawHazardSplits >= 1 || boundary == 1);
+      }
+    }
+  }
+}
+void sparseDomains() {
+  Builder b;
+  D9CDrawPacketTransform transform{}; transform.state = 256; transform.matrix.m[0] = 9;
+  D9CLight light{}; light.type = 1;
+  b.add(28, draw({
+      section(1, D9CCommandChunkWireRenderState{174, 1}),
+      section(2, D9CCommandChunkWireTextureBinding{3, 1, 8, 0}),
+      section(3, D9CCommandChunkWireStreamBinding{1, 1, 3, 8, 12, 1, 0}),
+      section(4, D9CCommandChunkWireShaderBinding{0, 1, 7, 0}),
+      section(5, D9CCommandChunkWireVertexInput{1, 0, 0x112, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX}),
+      section(6, D9CCommandChunkWireIndexBinding{1, 4}),
+      section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, 0, 0}),
+      section(8, D9CCommandChunkWireDepthStencilBinding{1, 2}),
+      section(9, D9CViewport{0, 0, 64, 64, 0, 1}),
+      section(10, D9CRect{1, 2, 30, 40}), section(11, D9CMaterial{}),
+      section(12, D9CCommandChunkWireClipPlane{1, 0, {1, 2, 3, 4}}),
+      section(13, D9CDrawPacketTextureStageState{0, 1, 2}),
+      section(14, D9CDrawPacketSamplerState{2, 1, 3}), section(15, transform),
+      section(16, D9CCommandChunkWireLight{0, 0, light}),
+      section(17, D9CCommandChunkWireLightEnable{0, 1})}));
+  b.add(1, draw()); b.seal(); differential(b);
+}
+void lifecycleNegativeTraces() {
+  // Companion lifecycle model faults belong to ingress/queue/storage, not the
+  // decoder. Pin rejection predicates here; owner tests exercise actual FIFO,
+  // generation capture and slab transactions.
+  require(!canReleaseWireSlabAfterDecode(false, true)); // PrematureSlab
+  require(!canExecuteDirectWireFifoItem(1, 2, false)); // MutationReorder
+  require(!canAdmitDirectWireIngress(true, false, true, false, false)); // StaleSnapshot
+  require(!canRetireChunkCompletion(0, 17, true, false)); // SkipDrain
+}
+} // namespace
+int main() {
+  coverage(); constantsAndFailure(); clears(); hazardAndUp(); shaderAndAllocation();
+  lifecycleNegativeTraces(); policies(); modelStateTraces(); sparseDomains();
+  std::printf("%u checks passed; warm encode allocations: %zu\n", checks, allocations);
+}

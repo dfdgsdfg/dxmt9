@@ -63,13 +63,15 @@ public:
       ActivePassWriteTextures& writesOut) = 0;
   virtual void closeRenderPass() = 0;
   virtual bool emitImmediateClear(const D9CCommandChunkWireClear& clear,
+      std::span<const D9CRect> clearRects,
       const std::array<core::Handle, 4>& rts, core::Handle ds,
-      const D9CViewport& viewport, const D9CRect& scissor) = 0;
+      const D9CViewport& viewport, const D9CRect& scissor,
+      bool scissorEnabled) = 0;
   virtual std::uint64_t resolveOwningTextureId(core::Handle surfaceOrTex) const = 0;
   virtual PendingClearEligibilityInput resolveAttachmentClearFacts(
       const std::array<core::Handle, 4>& rts, core::Handle ds,
       std::uint32_t clearFlags, const D9CViewport& viewport,
-      const D9CRect& scissor) const = 0;
+      const D9CRect& scissor, bool scissorEnabled) const = 0;
 
   // T09: draw/constant/binding adapter. Apply state deltas before this call;
   // consume stateDirty | encoderDirty, clearing only successfully bound domains.

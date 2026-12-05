@@ -60,6 +60,7 @@ dxmt9_shader_pipeline_srcs = files(
 )
 
 dxmt9_runtime_srcs = files(
+  'dxmt9_direct_metal_encoder_core.cpp',
   'dxmt9_direct_encode_state.cpp',
   'dxmt9_archive_prewarm.cpp',
   'dxmt9_argbuf_hybrid.cpp',
