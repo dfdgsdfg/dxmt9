@@ -1,0 +1,82 @@
+#pragma once
+
+#include "dxmt9_direct_wire_predicates.hpp"
+#include "dxmt9_direct_wire_storage.hpp"
+
+#include <condition_variable>
+#include <map>
+#include <variant>
+
+namespace dxmt9::direct_wire {
+
+struct DirectManagedMutationTask {
+  DirectManagedMutationTask() = default;
+  DirectManagedMutationTask(const DirectManagedMutationTask&) = delete;
+  DirectManagedMutationTask& operator=(const DirectManagedMutationTask&) = delete;
+  DirectManagedMutationTask(DirectManagedMutationTask&&) noexcept = default;
+  DirectManagedMutationTask& operator=(DirectManagedMutationTask&&) noexcept = default;
+  core::Handle buffer{};
+  std::vector<std::byte> stagedBytes;
+  std::uint64_t offset = 0, size = 0;
+  bool (*applyFn)(void* ctx, const DirectManagedMutationTask&) noexcept = nullptr;
+  void* applyCtx = nullptr;
+  DirectWireOwner residencyLease;
+};
+
+struct DirectQueueItem {
+  std::variant<ValidatedWireChunk, DirectManagedMutationTask> payload;
+  std::uint64_t fifoOrdinal = 0;
+  std::size_t chargedBytes = 0;
+};
+
+struct DirectQueueProgress {
+  std::uint64_t lastAdmittedOrdinal = 0, encodedOrdinal = 0;
+  std::uint64_t lastAdmittedSeqId = 0, lastPresentOrdinal = 0;
+  std::uint64_t completedSeqId = 0, presentCompletedSeqId = 0;
+  std::size_t queuedItems = 0, queuedBytes = 0, pendingCompletions = 0;
+  bool stopped = false, failStop = false;
+};
+
+// Queue-shared (R-BACK-43.4). One Encode consumer, one FIFO drain fence.
+// Shutdown/fail-stop never fabricates GPU completion: the owner MUST drain and
+// retire pending completion records before destruction (as for storage owners).
+class DirectEncodeQueue {
+public:
+  static constexpr std::size_t kDefaultMaxItems = 31;
+  static constexpr std::size_t kDefaultMaxBytes = 64u * 1024u * 1024u;
+  explicit DirectEncodeQueue(std::size_t maxItems = kDefaultMaxItems,
+      std::size_t maxBytes = kDefaultMaxBytes);
+  DirectEncodeQueue(const DirectEncodeQueue&) = delete;
+  DirectEncodeQueue& operator=(const DirectEncodeQueue&) = delete;
+  // Consumes ownership even on rejection; sequence identities change only on success.
+  bool enqueueWireChunk(ValidatedWireChunk&& chunk, bool waitIfFull);
+  bool enqueueManagedMutation(DirectManagedMutationTask&& task, bool waitIfFull);
+  bool dequeueNext(DirectQueueItem& out, bool waitIfEmpty);
+  bool markItemEncoded(std::uint64_t fifoOrdinal);
+  // On rejection ownership stays with the caller; never drops live GPU leases.
+  bool recordPendingCompletion(DirectWireCompletionRecord&& completion);
+  bool markFailedPrefixDrained(std::uint64_t chunkSeqId);
+  bool advanceWaterlineAndRetire(std::uint64_t completedSeqId,
+      std::uint64_t presentCompletedSeqId);
+  bool waitDrained();
+  bool waitOrdinalEncoded(std::uint64_t targetOrdinal);
+  void enterFailStop();
+  void requestShutdown();
+  DirectQueueProgress progress() const;
+
+private:
+  bool enqueue(DirectQueueItem&& item, bool waitIfFull);
+  bool waitOrdinalLocked(std::unique_lock<std::mutex>& lock, std::uint64_t target);
+  void broadcast();
+  const std::size_t maxBytes_;
+  mutable std::mutex mutex_;
+  std::condition_variable admissionCv_, consumerCv_, drainCv_;
+  std::vector<std::optional<DirectQueueItem>> ring_;
+  std::size_t head_ = 0;
+  std::uint64_t nextExecuteOrdinal_ = 1, executingOrdinal_ = 0;
+  std::uint64_t failedSeqId_ = 0; // Never advance success across a failed tail.
+  DirectQueueProgress progress_;
+  std::map<std::uint64_t, DirectWireCompletionRecord> pending_;
+};
+
+} // namespace dxmt9::direct_wire
