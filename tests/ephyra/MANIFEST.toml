@@ -1,0 +1,48 @@
+# R-VERIF-8.6: external reference only; no upstream source is vendored.
+# Pin resolved with git ls-remote https://github.com/datadog-labs/ephyra HEAD.
+[upstream]
+name = "ephyra"
+upstream_url = "https://github.com/datadog-labs/ephyra"
+upstream_commit = "28159097507ef770f1273020985460d2886969a1"
+license = "MIT"
+license_scope = "external-not-vendored"
+notice_path = ""
+
+[[target]]
+id = "v2_wire_validator"
+status = "active"
+abi_entry = "dxmt9_ephyra_v2_validator"
+oracle_kind = "parser-memory-safety"
+requirements = ["R-BACK-2.9", "R-BACK-2.10", "R-BACK-45.5"]
+tla_models = ["WireObjectRegistry"]
+exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixels", "live-registry-stale-generation", "measured-linear-cost", "unsanitized-ub-proof"]
+
+[[target]]
+id = "direct_wire_differential"
+status = "planned"
+abi_entry = "dxmt9_ephyra_run_direct_wire"
+oracle_kind = "differential-serial-fake-metal"
+requirements = ["R-BACK-45.4", "R-BACK-45.8", "R-BACK-45.9", "R-BACK-45.10", "R-BACK-45.11"]
+tla_models = ["DirectWireStateRefinement"]
+exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixels"]
+
+[[target]]
+id = "d3dbc_msl_lowering"
+status = "planned"
+abi_entry = "dxmt9_ephyra_run_d3dbc_msl"
+oracle_kind = "cost-budget-invariant"
+requirements = ["R-BACK-4.1", "R-BACK-4.9", "R-BACK-12.*"]
+tla_models = ["not-applicable-pure-translation"]
+exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixels"]
+
+[[target]]
+id = "buffer_rename_ring"
+status = "planned"
+abi_entry = "dxmt9_ephyra_run_buffer_rename_ring"
+oracle_kind = "invariant-tla-mirror"
+requirements = ["R-BACK-5.8", "R-BACK-5.11", "R-BACK-5.12"]
+tla_models = ["BufferBackingVersioning", "NoOverwriteByteRange"]
+exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixels"]
+
+# No retained discovery receipts or counterexamples yet. A deterministic local
+# campaign is not a discovered bug, a graduated regression, or a benchmark.

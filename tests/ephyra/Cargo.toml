@@ -1,0 +1,16 @@
+[package]
+name = "dxmt9-ephyra"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "v2_validator_pbt"
+path = "src/bin/v2_validator_pbt.rs"
+
+# Intentionally no dependencies: offline seed replay needs only rustc/Cargo.
+[workspace]

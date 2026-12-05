@@ -85,6 +85,15 @@ test('dxmt9-command-binding-plan-pair', python3,
 test('dxmt9-d3d9-pe-process-vertices-split-audit', python3,
      args: [join_paths(meson.project_source_root(), 'scripts/check/audit_d3d9_pe_process_vertices_split.py')])
 
+test('dxmt9-ephyra-manifest-check', python3,
+     args: [join_paths(meson.project_source_root(), 'scripts/check/check_ephyra_manifest.py')])
+test('dxmt9-test-check-ephyra-manifest', python3,
+     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_check_ephyra_manifest.py')])
+
+if get_option('dxmt9_ephyra')
+  subdir('ephyra')
+endif
+
 subdir('native/core')
 subdir('native/shader')
 subdir('native/backend')

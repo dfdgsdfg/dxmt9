@@ -1,4 +1,11 @@
 option(
+  'dxmt9_ephyra',
+  type: 'boolean',
+  value: false,
+  description: 'Build offline Ephyra C-ABI targets with LLVM coverage (no Rust required).',
+)
+
+option(
   'build_tests',
   type: 'boolean',
   value: true,

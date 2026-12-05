@@ -3,6 +3,11 @@
 build/
 build-*/
 builddir/
+# Offline Ephyra campaign scratch and Rust build artifacts.
+tests/ephyra/out/
+tests/ephyra/target/
+tests/ephyra/**/*.profraw
+tests/ephyra/**/*.profdata
 meson-logs/
 meson-private/
 compile_commands.json
