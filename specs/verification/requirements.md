@@ -764,8 +764,56 @@ blob or state sequence) and added to the permanent `tests/native/` Meson suite
 the defect is marked fixed. Normal `meson test` runs must preserve every
 discovered regression guard without executing Ephyra.
 
-**R-VERIF-8.6 (License and campaign provenance)** Any vendored or integrated
-Ephyra harness files must preserve MIT license compatibility and notices. Any
-campaign summary cited in specs or gap records must record the target commit
-hash, coverage build flags, oracle identity, coverage delta, and links to any
-graduated `tests/native/` regression tests.
+**R-VERIF-8.6 (Normalized upstream and campaign provenance)** Ephyra integration
+must separate and machine-record two provenance tiers using closed enumerations
+aligned with `R-TEST-9.1`:
+- **Upstream tool provenance** (`[upstream]` in `tests/ephyra/MANIFEST.toml`):
+  `upstream_url`, pinned `upstream_commit` (full git SHA), `license = "MIT"`,
+  `license_scope` (`external-not-vendored | third-party-mit`), and `notice_path`
+  when vendored or mirrored.
+- **Campaign and seed provenance** (`[[campaign]]` / `[[seed]]` in
+  `tests/ephyra/MANIFEST.toml`): `campaign_id`, `dxmt9_commit`,
+  `ephyra_commit`, `target_id`, `build_flags` (coverage and sanitizer flags),
+  `oracle_kind` (`differential-serial-fake-metal | invariant-tla-mirror |
+  parser-memory-safety | cost-budget-invariant`), `coverage_before`,
+  `coverage_after`, `counterexample_sha256`, `oracle_date` (`YYYY-MM-DD`), and
+  `graduated_regressions`.
+
+**R-VERIF-8.7 (Machine-readable manifest and pure-Python audit gate)**
+`tests/ephyra/MANIFEST.toml` must inventory every Ephyra target, retained
+campaign receipt, and minimized seed under `tests/ephyra/` with explicit status
+(`planned | active | graduated | retired`), requirement IDs, and TLA+ invariant
+references. Adding, removing, or renaming a target or committed seed without
+atomically updating `tests/ephyra/MANIFEST.toml` must fail a pure-Python
+manifest audit (`scripts/check/check_ephyra_manifest.py`) runnable inside the
+default `meson test` suite with zero Rust/Cargo dependency.
+
+**R-VERIF-8.8 (Oracle independence and bidirectional graduation traceability)**
+Consistent with `R-TEST-9.4`, an Ephyra property must never treat the system
+under test's own unverified output as its oracle; differential targets must
+compare against an independent serial reference interpreter, mathematical/ABI
+specification, or TLA+-derived invariant. Every graduated regression in
+`tests/native/` (or adversarial benchmark workload under `R-BENCH-8.2`) must
+carry a machine-readable provenance comment citing its originating
+`campaign_id` and minimized seed SHA-256, and `tests/ephyra/MANIFEST.toml` must
+link back to that file; stale or dangling links are audit failures.
+
+**R-VERIF-8.9 (Committed artifacts versus local scratch boundary)** Only
+`tests/ephyra/MANIFEST.toml`, compact normalized campaign receipts, target
+definitions/generators, and minimized counterexample or adversarial perf seeds
+may be committed to git. Raw LLVM `.profraw`/`.profdata` profiles, transient
+hill-climbing logs, and unminimized corpus dumps must stay untracked and
+gitignored.
+
+**R-VERIF-8.10 (Deterministic performance-invariant properties)** Ephyra
+properties may assert deterministic, timing-independent architectural cost and
+budget invariants against production C++ code—including zero warm-path heap
+allocations (`R-BACK-2.3`), bridge-op and compatibility-fallback budgets
+(`R-BENCH-2.3`–`2.5`), bounded redundant Metal binds relative to dirty bits
+(`R-BACK-45.9`), zero spurious render-pass splits when active-pass hazards are
+clean (`R-BACK-45.11`), zero `ChunkSlot`/Replay activity on `R-BACK-45.x`, and
+absence of super-linear handle/state scan cliffs (`R-BACK-43.7`). Seeds that
+maximize cost counters or expose worst-case churn may be frozen and graduated
+into the clean release benchmark suite (`R-BENCH-8.1`–`8.5`), but timing from a
+coverage-instrumented or sanitizer-enabled Ephyra run must never be reported as
+benchmark performance evidence (`R-BENCH-1.3`).

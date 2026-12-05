@@ -323,40 +323,106 @@ receipt/Tape/queue/production-loop tests under the x86_64 build.
 
 ### 1.5 Optional coverage-guided inductive PBT layer (Ephyra)
 
-`R-VERIF-8.1`–`R-VERIF-8.6` integrate `datadog-labs/ephyra` (MIT-licensed,
+`R-VERIF-8.1`–`R-VERIF-8.10` integrate `datadog-labs/ephyra` (MIT-licensed,
 Rust-based coverage-guided inductive property-based testing) as an **optional
-offline bug-finding layer** between TLA+ models and deterministic GPU/wild
-gates.
+offline discovery layer** between TLA+ models and deterministic GPU/wild gates,
+while sharing frozen worst-case seeds with the clean release benchmark harness
+(`R-BENCH-8.1`–`8.5`).
 
 ```mermaid
 flowchart LR
   TLA["TLA+ Specs & Requirements\n(Invariants & Serial Oracle)"] --> Gen["tests/ephyra/\nStructured Generators\n(Rust, opt-in)"]
-  Gen -->|"C ABI call"| Target["Opt-in C++ Harness Target\n(-fprofile-instr-generate\n-fcoverage-mapping)"]
-  Target -->|"Differential / Invariant Check"| Oracle["Deterministic Oracle\n(Serial Reference / Fake Metal)"]
-  Target -->|"LLVM Coverage Feedback"| Gen
-  Oracle -->|"Bug found -> Minimize"| Seed["Minimized Counterexample\n(Wire Blob / Sequence Seed)"]
-  Seed -->|"Graduate permanently"| Native["tests/native/\n(Default meson test suite)"]
+  Gen -->|"C ABI call"| Target["Opt-in C++ Harness Target\n(-fprofile-instr-generate\n-fcoverage-mapping\n+ optional ASan/UBSan)"]
+  Target -->|"Correctness & Cost-Budget Checks"| Oracle["Deterministic Oracle\n(Serial Reference / Fake Metal /\nBudget Counters)"]
+  Target -->|"LLVM Coverage & Cost Feedback"| Gen
+  Oracle -->|"Correctness or budget bug -> Minimize"| Seed["Minimized Seed + Provenance\n(tests/ephyra/MANIFEST.toml)"]
+  Seed -->|"Graduate regression (R-VERIF-8.5)"| Native["tests/native/\n(Default meson test suite)"]
+  Seed -->|"Graduate worst-case workload (R-BENCH-8.2)"| Bench["dxmt9-bench\n(Clean release/O3, zero instrumentation)"]
 ```
 
-#### Ownership and Build Isolation (`R-VERIF-8.2`)
+#### Ownership and Build Isolation (`R-VERIF-8.2`, `R-VERIF-8.9`)
 
-| Component | Location | Build / CI Scope | Role |
+| Component | Location | Build / CI / Git Scope | Role |
 |---|---|---|---|
-| Production C++ / ObjC++ runtime | `src/` | Default Meson build | Unchanged; zero Rust or Ephyra dependency. |
-| Thin C-ABI coverage harness targets | `tests/native/` or dedicated opt-in Meson library target | Opt-in Meson flag only (`-fprofile-instr-generate -fcoverage-mapping`) | Exposes deterministic entry points into production validators, state machines, encoders, and translators without Wine or Metal timing. |
-| Ephyra generators & campaign scripts | `tests/ephyra/` | Offline / opt-in only (excluded from default `meson test`) | Houses structured generators, coverage-feedback hill-climbing campaigns, and campaign provenance summaries. |
-| Graduated regression fixtures | `tests/native/` (and `tests/shader_runner/` when GPU-visible) | Default `meson test` | Permanent deterministic regression pins derived from minimized Ephyra counterexamples (`R-VERIF-8.5`). |
+| Production C++ / ObjC++ runtime | `src/` | Default Meson build (committed) | Unchanged; zero Rust or Ephyra dependency. |
+| Thin C-ABI coverage harness targets | `tests/ephyra/` C++ sources built via opt-in Meson option | Opt-in `-Ddxmt9_ephyra=true` only (`-fprofile-instr-generate -fcoverage-mapping`, optional ASan/UBSan) | Exposes deterministic entry points into production validators, state machines, encoders, and translators without Wine or Metal timing. |
+| Manifest & provenance registry | `tests/ephyra/MANIFEST.toml` + minimized `seeds/` + compact receipts | Committed; audited by pure-Python `scripts/check/check_ephyra_manifest.py` in default `meson test` | Authoritative inventory of upstream Ephyra pin, targets, campaigns, and bidirectional graduation links. |
+| Ephyra Rust crate & generators | `tests/ephyra/` | Offline / opt-in only (excluded from default `meson test`) | Houses structured generators, coverage/cost hill-climbing campaigns, and FFI drivers. |
+| Transient coverage & campaign logs | `tests/ephyra/out/` (`.profraw`, `.profdata`, raw logs) | Local scratch only (gitignored, never committed) | Ephemeral campaign working outputs. |
+| Graduated regression fixtures | `tests/native/` (and `tests/shader_runner/` when GPU-visible) | Default `meson test` (committed) | Permanent deterministic regression pins citing `campaign_id` and seed SHA-256 (`R-VERIF-8.5`, `R-VERIF-8.8`). |
+| Graduated adversarial perf workloads | `benchmarks/` driven by `dxmt9-bench` | Clean release/O3 build on demand (committed seeds/baselines) | Uninstrumented wall/CPU latency and differential lane timing (`R-BENCH-8.1`–`8.5`). |
 
-#### Priority Target Matrix (`R-VERIF-8.3`)
+#### Manifest and Two-Tier Provenance Schema (`R-VERIF-8.6`–`8.8`)
 
-| Target | Generated Domain | Oracle / Invariant | Requirement / TLA+ Traceability |
+`tests/ephyra/MANIFEST.toml` uses the following normalized schema:
+
+```toml
+[upstream]
+name = "ephyra"
+upstream_url = "https://github.com/datadog-labs/ephyra"
+upstream_commit = "<40-char git SHA>"
+license = "MIT"
+license_scope = "external-not-vendored"   # external-not-vendored | third-party-mit
+notice_path = ""                          # required when third-party-mit
+
+[[target]]
+id = "direct_wire_differential"
+status = "planned"                        # planned | active | graduated | retired
+abi_entry = "dxmt9_ephyra_run_direct_wire"
+oracle_kind = "differential-serial-fake-metal"  # differential-serial-fake-metal | invariant-tla-mirror | parser-memory-safety | cost-budget-invariant
+requirements = ["R-BACK-45.4", "R-BACK-45.8", "R-BACK-45.9", "R-BACK-45.10", "R-BACK-45.11"]
+tla_models = ["DirectWireStateRefinement"]
+exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixels"]
+
+[[campaign]]
+campaign_id = "ephyra-direct-wire-2026-12-05-01"
+target_id = "direct_wire_differential"
+dxmt9_commit = "<git SHA>"
+ephyra_commit = "<git SHA>"
+oracle_date = "2026-12-05"
+build_flags = ["-fprofile-instr-generate", "-fcoverage-mapping", "-fsanitize=address,undefined"]
+coverage_before = { lines_pct = 0.0, branches_pct = 0.0 }
+coverage_after = { lines_pct = 0.0, branches_pct = 0.0 }
+seeds_discovered = ["seeds/direct_wire_clear_alias_01.bin"]
+
+[[seed]]
+file = "seeds/direct_wire_clear_alias_01.bin"
+sha256 = "<64-char hex>"
+campaign_id = "ephyra-direct-wire-2026-12-05-01"
+target_id = "direct_wire_differential"
+kind = "correctness-counterexample"       # correctness-counterexample | budget-violation | adversarial-perf
+perf_corpus = false                       # true when graduated to R-BENCH-8.2 dxmt9-bench
+graduated_to = ["tests/native/backend/direct_wire_encode_spec.cpp"]
+```
+
+Every graduated native test or benchmark workload must include an adjacent
+provenance comment referencing the manifest entry:
+
+```cpp
+// [ephyra-provenance]
+// campaign_id: ephyra-direct-wire-2026-12-05-01
+// seed: tests/ephyra/seeds/direct_wire_clear_alias_01.bin
+// seed_sha256: <64-char hex>
+```
+
+`scripts/check/check_ephyra_manifest.py` verifies:
+1. closed enum validity (`license_scope`, `status`, `oracle_kind`, `kind`),
+2. 1:1 parity between `tests/ephyra/seeds/*` on disk and `[[seed]]` entries,
+3. exact SHA-256 match for every committed seed file,
+4. existence of every `graduated_to` target file and its matching
+   `[ephyra-provenance]` back-reference (`R-VERIF-8.8`), and
+5. non-empty `exclusions` on every `[[target]]` (`R-VERIF-8.4`).
+
+#### Priority Target Matrix (`R-VERIF-8.3`, `R-VERIF-8.10`)
+
+| Target | Generated Domain | Correctness & Cost-Budget Oracles | Requirement / TLA+ Traceability |
 |---|---|---|---|
-| Direct Wire-to-Metal Encode | Valid V2 wire chunks (`DRAW_*`, `DRAW_*_UP`, `APPLY_STATE`, `SET_*_CONST_*`, full/partial/aspect `CLEAR`, RT/DS switches, aliased textures, `QUERY_ISSUE`, `READBACK`, `PRESENT`) | Differential equivalence between `DirectMetalEncoder` (dirty bitmasks + `PendingClearState` + O(1) hazard) and a serial fake-Metal reference interpreter | `R-BACK-45.4`, `R-BACK-45.8`–`45.12`, `DirectWireStateRefinement.tla` |
-| V2 Wire Validator & Ingress | Boundary, truncated, overlapping-section, stale-handle, and max-cap wire blobs | Zero UB/OOB and clean pre-effect rejection with zero leaked retains/leases | `R-BACK-2.9`–`2.10`, `R-BACK-45.5`, `WireObjectRegistry.tla` |
-| D3DBC → MSL & FFP Lowering | Structured D3DBC bytecode and FFP render/stage/vertex-decl combinations | Translator invariants (no crash/assert, deterministic key hashing, valid MSL source emission) | `R-BACK-4.1`, `R-BACK-4.9`, `R-BACK-12.*` |
-| Buffer Rename Ring & Lock Ranges | Deterministic `LOCK`/`UNLOCK`/`DISCARD`/`NOOVERWRITE`/draw/reclaim sequences | Exact byte-range visibility, monotonic watermark, and no premature backing reuse | `R-BACK-5.8`, `R-BACK-5.11`–`5.12`, `BufferBackingVersioning.tla`, `NoOverwriteByteRange.tla` |
+| Direct Wire-to-Metal Encode | Valid V2 wire chunks (`DRAW_*`, `DRAW_*_UP`, `APPLY_STATE`, `SET_*_CONST_*`, full/partial/aspect `CLEAR`, RT/DS switches, aliased textures, `QUERY_ISSUE`, `READBACK`, `PRESENT`) | Differential equivalence vs serial fake-Metal reference + budget properties (zero warm heap allocs, zero `ChunkSlot`/Replay activity, bounded binds vs dirty count, zero spurious pass splits) | `R-BACK-45.4`, `R-BACK-45.8`–`45.12`, `DirectWireStateRefinement.tla`, `R-BENCH-8.2` |
+| V2 Wire Validator & Ingress | Boundary, truncated, overlapping-section, stale-handle, and max-cap wire blobs | Zero UB/OOB (ASan/UBSan), clean pre-effect rejection with zero leaked retains/leases, linear validation cost bound | `R-BACK-2.9`–`2.10`, `R-BACK-45.5`, `WireObjectRegistry.tla` |
+| D3DBC → MSL & FFP Lowering | Structured D3DBC bytecode and FFP render/stage/vertex-decl combinations | Translator invariants (no crash/assert, deterministic key hashing, valid MSL source emission, bounded output growth) | `R-BACK-4.1`, `R-BACK-4.9`, `R-BACK-12.*` |
+| Buffer Rename Ring & Lock Ranges | Deterministic `LOCK`/`UNLOCK`/`DISCARD`/`NOOVERWRITE`/draw/reclaim sequences | Exact byte-range visibility, monotonic watermark, no premature backing reuse, bounded ring growth | `R-BACK-5.8`, `R-BACK-5.11`–`5.12`, `BufferBackingVersioning.tla`, `NoOverwriteByteRange.tla` |
 
-#### Explicit Exclusions (`R-VERIF-8.1`, `R-VERIF-8.4`)
+#### Explicit Exclusions (`R-VERIF-8.1`, `R-VERIF-8.4`, `R-VERIF-8.10`)
 
 - Ephyra does **not** run against live Wine/Rosetta processes or wild
   applications; slow nondeterministic targets defeat high-rate coverage
@@ -364,6 +430,10 @@ flowchart LR
 - Ephyra does **not** replace TLA+ concurrency/liveness proofs, C++ atomic
   memory-order / TSan interleaving harnesses, or concrete Metal GPU readback
   oracles (`shader_runner_dxmt9`).
+- Wall-clock timings observed during coverage-instrumented or sanitizer-enabled
+  Ephyra runs are **never** valid benchmark results; performance timing belongs
+  exclusively to clean release/O3 `dxmt9-bench` runs over frozen seeds
+  (`R-BENCH-8.1`–`8.5`).
 - A clean Ephyra campaign reports explored coverage and non-reproduction of
   tested invariants; it must never be summarized as "formally verified."
 

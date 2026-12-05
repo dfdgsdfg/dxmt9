@@ -250,3 +250,51 @@ coverage. Existing schemas retain their default one-group behavior and output.
 Reduced diagnostic drains are not a production CPU optimization. Record total
 row process CPU, unfiltered parent and tail scopes, and same-image repeatability
 before using this lane to judge small implementation changes.
+
+---
+
+## 8. Property-Driven Adversarial and Differential Native Workloads
+
+Traceability: `R-BENCH-1.1`–`1.3`, `R-BENCH-2.1`–`2.6`, `R-VERIF-8.6`–`8.10`,
+`R-BACK-45.14`
+
+**R-BENCH-8.1 (Shared frozen-seed corpus with strict execution isolation)**
+`dxmt9-bench` may execute frozen, deterministic command-chunk or state-sequence
+seeds registered in `tests/ephyra/MANIFEST.toml` (`perf_corpus = true`) as
+first-class native benchmark workloads. To preserve `R-BENCH-1.3`, benchmark
+timing runs must execute exclusively on clean release/O3 uninstrumented builds
+with LLVM coverage instrumentation, ASan/UBSan, differential oracles, and
+per-draw diagnostic observers compiled or gated OFF. Timings observed inside an
+Ephyra discovery run must never be reported as benchmark evidence.
+
+**R-BENCH-8.2 (Adversarial worst-case workload graduation)** Pathological
+sequences discovered by Ephyra cost-budget properties (`R-VERIF-8.10`)—such as
+worst-case render-state churn, aspect-clear churn, RT-to-texture alias hazards,
+or bind amplification—may be frozen as immutable binary seeds and graduated into
+`dxmt9-bench` alongside the synthetic workloads in `R-BENCH-2.2`. Each graduated
+benchmark workload must record its `campaign_id`, seed file path, exact SHA-256
+digest, and workload class in both `tests/ephyra/MANIFEST.toml` and the
+benchmark result JSON.
+
+**R-BENCH-8.3 (Same-input provider differential timing)** `dxmt9-bench` must
+support executing identical frozen V2 wire-chunk workloads across selectable
+backend execution lanes (for example, `DirectMetalEncoder` under `R-BACK-45.x`
+versus `SerialFinalSlotThread`) in alternating order within the same host
+session, discarding warm-up iterations and reporting unfiltered per-iteration
+`P50`, `P95`, `P99`, `draws/sec`, and `ns/draw` per provider lane.
+
+**R-BENCH-8.4 (Separation of architectural counter pass and timing pass)**
+Architectural budget counters required by `R-BENCH-2.3`–`2.6` and `R-VERIF-8.10`
+(`d3d9_ops`, `chunk_commits`, `compat_fallback_ops`, `metal_binds`,
+`render_passes`, `warm_heap_allocs`, and `replay_carrier_bytes`) must be
+collected in a dedicated counter-verification pass (or zero-cost outside-loop
+totals) and must not contaminate observer-disabled latency distributions
+(`R-BENCH-7.2`).
+
+**R-BENCH-8.5 (Baseline provenance and non-substitution for wild evidence)**
+Graduated property-driven benchmark workloads follow the JSON baseline and 5%
+regression rules in `R-BENCH-4.1`–`4.2` and `R-BENCH-5.1`–`5.3`, extended with
+`seed_sha256`, `campaign_id`, and `provider_lane` provenance fields. Native
+adversarial or differential benchmark speedups complement, and must never
+substitute for, supervised wild application ABBA promotion evidence
+(`R-BACK-42.8`, `R-VERIF-1.8`).
