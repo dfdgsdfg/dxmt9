@@ -1,0 +1,607 @@
+#include "dxmt9_direct_metal_backend_internal.hpp"
+#include "dxmt9_direct_wire_draw_adapter.hpp"
+#include "dxmt9_draw_state.hpp"
+#include "dxmt9_ffp_shaders.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <mutex>
+#include <unordered_map>
+
+namespace dxmt9::direct_wire {
+namespace {
+using u32 = std::uint32_t;
+using u64 = std::uint64_t;
+using namespace core;
+
+std::mutex adapterMutex;
+std::unordered_map<const CommandQueue*, DirectDrawResourceAdapter> adapters;
+
+bool has(DirectDirtyMask mask, DirectDirtyMask bit) {
+  return (mask & bit) != DirectDirtyMask::None;
+}
+void clean(DirectEncodeState& s, DirectDirtyMask bits) {
+  const auto keep = ~static_cast<u32>(bits);
+  s.stateDirty = static_cast<DirectDirtyMask>(static_cast<u32>(s.stateDirty) & keep);
+  s.encoderDirty = static_cast<DirectDirtyMask>(static_cast<u32>(s.encoderDirty) & keep);
+}
+u64 mix(u64 seed, u64 value) { return (seed ^ value) * 1099511628211ull; }
+
+// Match the canonical FFP key's field-wise FNV projection, including fields
+// which are not read by the currently selected source variant.
+FfpVertexKey vertexKey(const DirectEncodeState& s) {
+  const auto& r = s.renderStates;
+  FfpVertexKey k;
+  k.lightingEnabled = r[RS_LIGHTING] != 0;
+  k.specularEnabled = r[RS_SPECULAR_ENABLE] != 0;
+  k.normalizeNormals = r[RS_NORMALIZE_NORMALS] != 0;
+  k.localViewer = r[RS_LOCAL_VIEWER] != 0;
+  k.colorVertexEnabled = r[141] != 0;
+  for (unsigned i = 0; i < kMaxLights; ++i) {
+    k.lightEnabled[i] = s.lights[i].enabled;
+    k.lightType[i] = s.lights[i].light.type;
+  }
+  const u32 materialSources[]{RS_EMISSIVE_MATERIAL_SOURCE, RS_AMBIENT_MATERIAL_SOURCE,
+      RS_DIFFUSE_MATERIAL_SOURCE, RS_SPECULAR_MATERIAL_SOURCE};
+  for (unsigned i = 0; i < 4; ++i)
+    k.colorMaterialMode[i] = k.colorVertexEnabled ? r[materialSources[i]] : 0;
+  k.fogMode = static_cast<FogMode>(r[RS_FOG_TABLE_MODE] ? r[RS_FOG_TABLE_MODE] : r[RS_FOG_FROM_VERTEX]);
+  k.fogFromVertex = r[RS_FOG_FROM_VERTEX] != 0;
+  k.rangeFog = r[RS_RANGE_FOG] != 0;
+  for (unsigned i = 0; i < kMaxTextureStages; ++i) {
+    k.texCoordGen[i] = s.textureStageStates[i][TSS_TEXCOORD_INDEX];
+    k.texTransformFlags[i] = s.textureStageStates[i][TSS_TEXTURE_TRANSFORM_FLAGS];
+  }
+  k.vertexBlend = r[RS_VERTEX_BLEND];
+  k.indexedVertexBlend = r[RS_INDEXED_VERTEX_BLEND_ENABLE] != 0;
+  k.clipPlaneMask = r[RS_CLIP_PLANE_ENABLE];
+  k.pointSpriteEnable = r[RS_POINT_SPRITE_ENABLE] != 0;
+  k.pointScaleEnable = r[RS_POINT_SCALE_ENABLE] != 0;
+  u64 h = 1469598103934665603ull;
+  for (bool b : {k.lightingEnabled, k.specularEnabled, k.normalizeNormals,
+                k.localViewer, k.colorVertexEnabled}) h = mix(h, b);
+  for (auto v : k.lightEnabled) h = mix(h, v);
+  for (auto v : k.lightType) h = mix(h, v);
+  for (auto v : k.colorMaterialMode) h = mix(h, v);
+  h = mix(h, static_cast<u32>(k.fogMode));
+  h = mix(h, k.fogFromVertex); h = mix(h, k.rangeFog);
+  for (auto v : k.texCoordGen) h = mix(h, v);
+  for (auto v : k.texTransformFlags) h = mix(h, v);
+  h = mix(h, k.vertexBlend); h = mix(h, k.indexedVertexBlend);
+  h = mix(h, k.clipPlaneMask); h = mix(h, k.pointSpriteEnable);
+  k.hash = mix(h, k.pointScaleEnable);
+  return k;
+}
+FfpPixelKey pixelKey(const DirectEncodeState& s, resources::Pool& pool) {
+  FfpPixelKey k;
+  u64 h = 1469598103934665603ull;
+  for (unsigned i = 0; i < kMaxTextureStages; ++i) {
+    const auto& t = s.textureStageStates[i];
+    auto& v = k.stages[i];
+    v.colorOp = t[TSS_COLOR_OP]; v.colorArg1 = t[TSS_COLOR_ARG1];
+    v.colorArg2 = t[TSS_COLOR_ARG2]; v.colorArg0 = t[TSS_COLOR_ARG0];
+    v.alphaOp = t[TSS_ALPHA_OP]; v.alphaArg1 = t[TSS_ALPHA_ARG1];
+    v.alphaArg2 = t[TSS_ALPHA_ARG2]; v.alphaArg0 = t[TSS_ALPHA_ARG0];
+    v.resultArg = t[TSS_RESULT_ARG];
+    if (const auto* texture = pool.findTexture(s.textures[i].value))
+      v.texType = static_cast<u32>(texture->desc.type);
+    v.texCoordIndex = t[TSS_TEXCOORD_INDEX];
+    for (auto n : {v.colorOp, v.colorArg1, v.colorArg2, v.colorArg0,
+                  v.alphaOp, v.alphaArg1, v.alphaArg2, v.alphaArg0,
+                  v.resultArg, v.texType, v.texCoordIndex}) h = mix(h, n);
+  }
+  const auto& r = s.renderStates;
+  k.fogMode = static_cast<FogMode>(r[RS_FOG_TABLE_MODE] ? r[RS_FOG_TABLE_MODE] : r[RS_FOG_FROM_VERTEX]);
+  k.alphaTestEnable = r[RS_ALPHA_TEST_ENABLE] != 0;
+  k.alphaTestFunc = r[RS_ALPHA_FUNC];
+  k.pointSpriteEnable = r[RS_POINT_SPRITE_ENABLE] != 0;
+  h = mix(h, static_cast<u32>(k.fogMode)); h = mix(h, k.alphaTestEnable);
+  h = mix(h, k.alphaTestFunc); k.hash = mix(h, k.pointSpriteEnable);
+  return k;
+}
+
+Matrix4x4 matrix(const D9CMatrix& m) {
+  Matrix4x4 out;
+  std::copy_n(m.m, 16, out.m.begin());
+  return out;
+}
+Matrix4x4 product(const Matrix4x4& a, const Matrix4x4& b) {
+  Matrix4x4 out;
+  for (unsigned r = 0; r < 4; ++r)
+    for (unsigned c = 0; c < 4; ++c)
+      for (unsigned i = 0; i < 4; ++i) out.m[r * 4 + c] += a.m[r * 4 + i] * b.m[i * 4 + c];
+  return out;
+}
+bool inverse(const Matrix4x4& m, Matrix4x4& out) {
+  double a[4][8]{};
+  for (unsigned r = 0; r < 4; ++r)
+    for (unsigned c = 0; c < 4; ++c) { a[r][c] = m.m[r * 4 + c]; a[r][c + 4] = r == c; }
+  for (unsigned c = 0; c < 4; ++c) {
+    unsigned p = c;
+    for (unsigned r = c + 1; r < 4; ++r)
+      if (std::abs(a[r][c]) > std::abs(a[p][c])) p = r;
+    if (std::abs(a[p][c]) < 1.0e-20) return false;
+    for (unsigned i = 0; i < 8; ++i) std::swap(a[p][i], a[c][i]);
+    const double scale = 1.0 / a[c][c];
+    for (auto& v : a[c]) v *= scale;
+    for (unsigned r = 0; r < 4; ++r) {
+      if (r == c) continue;
+      const double f = a[r][c];
+      if (f == 0) continue;
+      for (unsigned i = 0; i < 8; ++i) a[r][i] -= f * a[c][i];
+    }
+  }
+  for (unsigned r = 0; r < 4; ++r)
+    for (unsigned c = 0; c < 4; ++c) out.m[r * 4 + c] = static_cast<float>(a[r][c + 4]);
+  return true;
+}
+using Rows = std::array<std::array<float, 4>, 4>;
+Rows rows(const Matrix4x4& m, bool transpose = false) {
+  Rows out;
+  for (unsigned r = 0; r < 4; ++r)
+    for (unsigned c = 0; c < 4; ++c) out[r][c] = m.m[transpose ? c * 4 + r : r * 4 + c];
+  return out;
+}
+std::array<float, 4> color(const D9CColorRGBA& c) { return {c.r, c.g, c.b, c.a}; }
+std::array<float, 4> argb(u32 v) {
+  return {float((v >> 16) & 255) / 255, float((v >> 8) & 255) / 255,
+          float(v & 255) / 255, float(v >> 24) / 255};
+}
+state::FfpVsConsts ffpVertexConstants(const DirectEncodeState& s) {
+  state::FfpVsConsts out;
+  const auto view = matrix(s.transforms[XFORM_VIEW]);
+  const auto projection = matrix(s.transforms[XFORM_PROJECTION]);
+  for (unsigned i = 0; i < 4; ++i) {
+    const auto wv = product(matrix(s.transforms[XFORM_WORLD_BASE + i]), view);
+    out.ffpBlendWorldView[i] = rows(wv);
+    out.ffpBlendWorldViewProj[i] = rows(product(wv, projection));
+    Matrix4x4 inv;
+    if (inverse(wv, inv)) out.ffpBlendNormalMatrix[i] = rows(inv, true);
+    else {
+      out.ffpBlendNormalMatrix[i] = {};
+      for (unsigned j = 0; j < 4; ++j) out.ffpBlendNormalMatrix[i][j][j] = 1;
+    }
+  }
+  out.ffpWorldView = out.ffpBlendWorldView[0];
+  out.ffpWorldViewProj = out.ffpBlendWorldViewProj[0];
+  out.ffpNormalMatrix = out.ffpBlendNormalMatrix[0];
+  out.materialEmissive = color(s.material.emissive); out.materialAmbient = color(s.material.ambient);
+  out.materialDiffuse = color(s.material.diffuse); out.materialSpecular = color(s.material.specular);
+  out.materialPower = {s.material.power, 0, 0, 0}; out.globalAmbient = argb(s.renderStates[RS_AMBIENT]);
+  for (unsigned i = 0; i < kMaxLights; ++i) {
+    const auto& l = s.lights[i].light;
+    out.lightDiffuse[i] = color(l.diffuse); out.lightAmbient[i] = color(l.ambient);
+    out.lightSpecular[i] = color(l.specular);
+    float length = 0;
+    for (unsigned c = 0; c < 3; ++c) {
+      float dir = 0, pos = view.m[12 + c];
+      for (unsigned r = 0; r < 3; ++r) {
+        dir += l.direction[r] * view.m[r * 4 + c]; pos += l.position[r] * view.m[r * 4 + c];
+      }
+      out.lightDirection[i][c] = dir; length += dir * dir;
+      out.lightPosition[i][c] = pos;
+    }
+    if (std::sqrt(length) > 1.0e-8f)
+      for (unsigned c = 0; c < 3; ++c) out.lightDirection[i][c] /= std::sqrt(length);
+    out.lightPosition[i][3] = l.range;
+    out.lightAttenuation[i] = {l.attenuation0, l.attenuation1, l.attenuation2, l.falloff};
+    out.lightSpotCone[i] = {std::cos(l.theta * 0.5f), std::cos(l.phi * 0.5f), 0, 0};
+  }
+  for (unsigned i = 0; i < kMaxTextureStages; ++i)
+    out.ffpTextureTransforms[i] = rows(matrix(s.transforms[XFORM_TEXTURE_BASE + i]));
+  Matrix4x4 inv;
+  const bool transformPlanes = !s.vertexShader && inverse(product(view, projection), inv);
+  out.clipPlaneMask = s.renderStates[RS_CLIPPING] ? s.renderStates[RS_CLIP_PLANE_ENABLE] : 0;
+  for (unsigned i = 0; i < kMaxClipPlanes; ++i) {
+    if (!(out.clipPlaneMask & (1u << i))) continue;
+    out.clipPlanes[i] = s.clipPlanes[i];
+    if (transformPlanes)
+      for (unsigned r = 0; r < 4; ++r) {
+        out.clipPlanes[i][r] = 0;
+        for (unsigned c = 0; c < 4; ++c) out.clipPlanes[i][r] += inv.m[r * 4 + c] * s.clipPlanes[i][c];
+      }
+  }
+  out.halfPixelFixup = s.viewport.width && s.viewport.height
+      ? std::array<float, 2>{1.0f / s.viewport.width, 1.0f / s.viewport.height}
+      : std::array<float, 2>{};
+  out.viewportOrigin = {float(s.viewport.x), float(s.viewport.y)};
+  out.viewportSize = {float(std::max(1u, s.viewport.width)), float(std::max(1u, s.viewport.height))};
+  auto f = [&](u32 key) { return std::bit_cast<float>(s.renderStates[key]); };
+  out.fogStart = f(RS_FOG_START); out.fogEnd = f(RS_FOG_END); out.fogDensity = f(RS_FOG_DENSITY);
+  out.fogMode = s.renderStates[RS_FOG_FROM_VERTEX]; out.rangeFog = s.renderStates[RS_RANGE_FOG] != 0;
+  out.pointSize = f(RS_POINTSIZE); out.pointSizeMin = f(RS_POINTSIZE_MIN); out.pointSizeMax = f(RS_POINTSIZE_MAX);
+  out.pointScaleA = f(RS_POINTSCALE_A); out.pointScaleB = f(RS_POINTSCALE_B); out.pointScaleC = f(RS_POINTSCALE_C);
+  return out;
+}
+
+// A captured entry is authoritative, including failure: never substitute the
+// mutable rename-ring mirror when a captured identity is missing or invalid.
+struct BufferView { WMT::Buffer buffer{}; u64 offset = 0, size = 0; const std::byte* contents = nullptr; };
+bool bufferView(resources::Pool& pool, Handle handle,
+    std::span<const DirectWireBufferSnapshot> snapshots, BufferView& out) {
+  for (const auto& b : snapshots) {
+    if (b.buffer != handle) continue;
+    if (!b.backingIdentity || b.offset > std::numeric_limits<u64>::max() - b.size) return false;
+    out = {WMT::Buffer{b.backingIdentity}, b.offset, b.size,
+        reinterpret_cast<const std::byte*>(b.contentsAddress)};
+    return true;
+  }
+  const auto* b = pool.findBuffer(handle.value);
+  if (!b || !b->buffer || b->hasVersionedBacking()) return false;
+  out = {WMT::Buffer{b->buffer.handle}, 0, b->desc.size, static_cast<const std::byte*>(b->contents)};
+  return true;
+}
+u64 vertexCount(u32 type, u32 primitives) {
+  switch (type) {
+    case 1: return primitives;
+    case 2: return u64(primitives) * 2;
+    case 3: return u64(primitives) + 1;
+    case 4: return u64(primitives) * 3;
+    case 5: case 6: return u64(primitives) + 2;
+    default: return 0;
+  }
+}
+} // namespace
+
+void registerDirectDrawResourceAdapter(const CommandQueue& queue, DirectDrawResourceAdapter adapter) {
+  std::lock_guard lock(adapterMutex);
+  adapters.insert_or_assign(&queue, adapter);
+}
+void unregisterDirectDrawResourceAdapter(const CommandQueue& queue) noexcept {
+  std::lock_guard lock(adapterMutex);
+  adapters.erase(&queue);
+}
+DirectDrawResourceAdapter lookupDirectDrawResourceAdapter(const CommandQueue& queue) noexcept {
+  std::lock_guard lock(adapterMutex);
+  const auto it = adapters.find(&queue);
+  return it == adapters.end() ? DirectDrawResourceAdapter{} : it->second;
+}
+
+bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
+    u32 recordType, const D9CCommandChunkWireDrawHeader& draw,
+    std::span<const DirectWireHandleRef> resolvedHandles,
+    std::span<const DirectWireBufferSnapshot> snapshots,
+    std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes) {
+  (void)resolvedHandles;
+  if (failed_ || !renderPassOpen_ || !activeRenderEncoder_) return false;
+  // Draw-header addressing is per-record even without a sparse state delta.
+  s.encoderDirty = s.encoderDirty | DirectDirtyMask::DrawVolatile;
+  // Backing captures are chunk-scoped, not D3D state. Even an unchanged
+  // stream handle can name a different DISCARD allocation in the next chunk.
+  // Until a backing is bound for this capture, its encoder binding is dirty.
+  if (!snapshots.empty()) {
+    s.encoderDirty = s.encoderDirty | DirectDirtyMask::Streams | DirectDirtyMask::IndexBuffer;
+    s.dirtyStreamMask = 0xffff;
+  }
+  const DirectDirtyMask dirty = effectiveDrawDirtyMask(s.stateDirty, s.encoderDirty);
+  const bool up = recordType == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
+      recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP;
+  const bool indexed = recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE ||
+      recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP;
+  if (recordType < D9C_COMMAND_RECORD_DRAW_PRIMITIVE ||
+      recordType > D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) return false;
+  const u64 count = vertexCount(draw.primitiveType, draw.primitiveCount);
+  if (!count || count > std::numeric_limits<u32>::max()) return false;
+  const auto topology = static_cast<PrimitiveType>(draw.primitiveType - 1);
+  auto encoder = activeRenderEncoder_;
+  auto& pool = queue_.pool();
+  auto& cache = queue_.pipelineCache();
+  auto device = WMT::Reference<WMT::Device>(queue_.device());
+  const auto adapter = lookupDirectDrawResourceAdapter(queue_);
+  DrawShaderLayoutContext layout;
+  if (s.vertexShader || s.pixelShader || s.vertexDeclaration) {
+    const auto& a = adapter;
+    if (s.vertexShader && (!a.resolveVertexShader ||
+        !a.resolveVertexShader(a.userdata, s.vertexShader, layout.vertexShader))) return false;
+    if (s.pixelShader && (!a.resolvePixelShader ||
+        !a.resolvePixelShader(a.userdata, s.pixelShader, layout.pixelShader))) return false;
+    if (s.vertexDeclaration && (!a.resolveVertexDecl ||
+        !a.resolveVertexDecl(a.userdata, s.vertexDeclaration, layout.vertexDecl))) return false;
+  }
+  if (!s.vertexDeclaration) layout.vertexDecl.fvf = s.fvf;
+  if (!s.vertexShader) {
+    layout.vertexShader.kind = ShaderRef::Kind::FixedFunctionVertex;
+    layout.vertexShader.vertexKey = vertexKey(s);
+    layout.vertexShader.hash = layout.vertexShader.vertexKey->hash;
+  }
+  if (!s.pixelShader) {
+    layout.pixelShader.kind = ShaderRef::Kind::FixedFunctionPixel;
+    layout.pixelShader.pixelKey = pixelKey(s, pool);
+    layout.pixelShader.hash = layout.pixelShader.pixelKey->hash;
+  }
+  layout.clipPlaneMask = s.renderStates[RS_CLIPPING] ? s.renderStates[RS_CLIP_PLANE_ENABLE] : 0;
+  // Only the value views needed by existing pure key/uniform primitives are
+  // projected. No legacy draw, canonical snapshot, or uniform payload exists.
+  FlatDrawStateRecord hot;
+  // Include zero values too: the key primitives' absent-state defaults are
+  // not generally zero (blend, fog, alpha, and material source states).
+  constexpr u32 renderKeys[]{7, 8, 9, 14, 15, 16, 19, 20, 22, 23, 24, 25, 26, 27,
+      28, 29, 34, 35, 36, 37, 38, 48, 52, 53, 54, 55, 56, 57, 58, 59, 60,
+      128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 139, 140, 141, 142,
+      143, 145, 146, 147, 148, 151, 152, 154, 155, 156, 157, 158, 159, 160,
+      161, 162, 163, 166, 167, 168, 170, 171, 172, 173, 174, 175, 176, 178,
+      179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192,
+      193, 194, 195, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209};
+  for (auto i : renderKeys) hot.renderStates.entries[hot.renderStates.count++] = {i, s.renderStates[i]};
+  for (unsigned i = 0; i < kMaxTextureStages; ++i) {
+    auto& target = hot.textureStageStates[i];
+    // Reserve one entry for the internal texture dimensionality key (63).
+    for (u32 j = 1; j < s.textureStageStates[i].size(); ++j)
+      if (j != 12) target.entries[target.count++] = {j, s.textureStageStates[i][j]};
+    const auto* texture = pool.findTexture(s.textures[i].value);
+    target.entries[target.count++] = {TSS_TEXTURE_TYPE,
+        static_cast<u32>(texture ? texture->desc.type : TextureType::TwoD)};
+  }
+  for (unsigned i = 0; i < kMaxTextures; ++i) {
+    hot.textures[i] = s.textures[i];
+    if (s.textures[i]) hot.textureMask |= 1u << i;
+    auto& sampler = hot.samplerStates[i];
+    for (u32 j = 1; j < s.samplerStates[i].size(); ++j)
+      sampler.entries[sampler.count++] = {j, s.samplerStates[i][j]};
+    if (s.textures[i]) {
+      const auto& a = adapter;
+      u32 lod = 0;
+      if (a.resolveTextureLod && a.resolveTextureLod(a.userdata, s.textures[i], lod))
+        hot.textureLods[i] = lod;
+    }
+  }
+  for (unsigned i = 0; i < kMaxStreams; ++i) {
+    const auto& stream = s.streams[i];
+    hot.streamBuffers[i] = stream.handle; hot.streamOffsets[i] = stream.offset;
+    hot.streamStrides[i] = stream.stride; hot.streamFrequencies[i] = stream.frequency;
+    layout.vertexDecl.streams[i].offset = stream.offset;
+    layout.vertexDecl.streams[i].stride = up && i == 0 ? draw.stride : stream.stride;
+    if (stream.handle) hot.streamMask |= 1u << i;
+  }
+  hot.clipPlaneMask = layout.clipPlaneMask;
+  hot.viewport.viewport = {s.viewport.x, s.viewport.y, s.viewport.width, s.viewport.height,
+                           s.viewport.minZ, s.viewport.maxZ};
+  hot.depthStencil.handle = s.depthStencil;
+  for (unsigned i = 0; i < 4; ++i) {
+    hot.colorAttachments[i].handle = s.renderTargets[i];
+    hot.colorAttachments[i].sampleCount = activeSampleCount();
+  }
+  FlatDrawStateView view{&hot, &layout, nullptr, nullptr};
+  if (has(dirty, DirectDirtyMask::Pipeline)) {
+    std::array<u32, 4> formats;
+    auto blend = pipeline::detail::makeBlendAttachmentKeys(view);
+    for (unsigned i = 0; i < 4; ++i) {
+      formats[i] = activeColorFormat(i); blend[i].pixelFormat = formats[i];
+      blend[i] = pipeline::detail::canonicalizeBlendAttachmentKey(blend[i]);
+    }
+    auto key = pipeline::makeShaderVariantKey(view, formats, blend,
+        activeDepthFormat(), activeStencilFormat(), false);
+    key.sampleCount = activeSampleCount();
+    key.fetch4SamplerMask = pipeline::fetch4SamplerMaskForDraw(pool, view, key.textureMask);
+    if (key.fetch4SamplerMask) key.hash = mix(mix(key.hash, 0x666574636834ull), key.fetch4SamplerMask);
+    key.sampledDepthTextureMask = pipeline::sampledDepthTextureMaskForDraw(pool, view,
+        key.textureMask, key.fetch4SamplerMask);
+    if (key.sampledDepthTextureMask)
+      key.hash = mix(mix(key.hash, 0x64657074685f6d61ull), key.sampledDepthTextureMask);
+    auto source = drawshader::makeShaderSourceContext(layout, hot);
+    source.fetch4SamplerMask = key.fetch4SamplerMask;
+    source.sampledDepthTextureMask = key.sampledDepthTextureMask;
+    source.samplerLodBias = key.samplerLodBias;
+    auto& archive = queue_.shaderArchive();
+    auto pso = cache.getOrBuildDrawPipeline(device, key, std::move(source),
+        &archive.reference(), &archive.path()).get();
+    if (!pso) return false;
+    encoder.setRenderPipelineState(pso);
+    clean(s, DirectDirtyMask::Pipeline);
+  }
+  if (has(dirty, DirectDirtyMask::DepthStencil)) {
+    auto d = queue_.device();
+    auto dss = cache.depthStencilStateFor(d, state::makeDepthStencilKey(view));
+    if (!dss) return false;
+    encoder.setDepthStencilState(dss, static_cast<std::uint8_t>(s.renderStates[RS_STENCIL_REF]));
+    clean(s, DirectDirtyMask::DepthStencil);
+  }
+  if (has(dirty, DirectDirtyMask::CullRasterizer)) {
+    float bias = 0;
+    if (const auto* ds = pool.findSurface(s.depthStencil.value);
+        ds && ds->desc.depthStencil && convert::formatHasDepthAspect(ds->desc.format))
+      bias = convert::toMetalDepthBiasConstant(std::bit_cast<float>(s.renderStates[RS_DEPTH_BIAS]),
+          ds->desc.format, activeDepthFormat());
+    encoder.setRasterizerState(s.renderStates[RS_FILL_MODE] == 2 ? WMTTriangleFillModeLines : WMTTriangleFillModeFill,
+        convert::toCullMode(s.renderStates[RS_CULL_MODE]), WMTDepthClipModeClip, WMTWindingClockwise,
+        bias, std::bit_cast<float>(s.renderStates[RS_SLOPE_SCALE_DEPTH_BIAS]), 0);
+    clean(s, DirectDirtyMask::CullRasterizer);
+  }
+  if (has(dirty, DirectDirtyMask::Viewport)) {
+    encoder.setViewport({double(s.viewport.x), double(s.viewport.y), double(s.viewport.width),
+        double(s.viewport.height), s.viewport.minZ, s.viewport.maxZ});
+    clean(s, DirectDirtyMask::Viewport);
+  }
+  if (has(dirty, DirectDirtyMask::Scissor)) {
+    const bool enabled = s.renderStates[RS_SCISSOR_TEST_ENABLE] != 0;
+    const auto& r = s.scissorRect;
+    const u64 left = enabled ? std::clamp<std::int64_t>(r.left, 0, activeWidth()) : 0;
+    const u64 top = enabled ? std::clamp<std::int64_t>(r.top, 0, activeHeight()) : 0;
+    const u64 right = enabled ? std::clamp<std::int64_t>(r.right, left, activeWidth()) : activeWidth();
+    const u64 bottom = enabled ? std::clamp<std::int64_t>(r.bottom, top, activeHeight()) : activeHeight();
+    encoder.setScissorRect({left, top, right - left, bottom - top});
+    clean(s, DirectDirtyMask::Scissor);
+  }
+  if (has(dirty, DirectDirtyMask::StencilRef)) {
+    encoder.setStencilReferenceValue(static_cast<std::uint8_t>(s.renderStates[RS_STENCIL_REF]));
+    clean(s, DirectDirtyMask::StencilRef);
+  }
+  if (has(dirty, DirectDirtyMask::BlendFactor)) {
+    const auto c = argb(s.renderStates[RS_BLEND_FACTOR]);
+    encoder.setBlendColorAndStencilRef(c[0], c[1], c[2], c[3],
+        static_cast<std::uint8_t>(s.renderStates[RS_STENCIL_REF]));
+    clean(s, DirectDirtyMask::BlendFactor);
+  }
+  // The shader ABI packs F/I/B into one stage buffer. A changed bank requires
+  // a fresh complete slice so unchanged registers survive the binding switch.
+  auto constants = [&](bool vertex) {
+    const auto bits = vertex ? DirectDirtyMask::VsConstF | DirectDirtyMask::VsConstI | DirectDirtyMask::VsConstB
+        : DirectDirtyMask::PsConstF | DirectDirtyMask::PsConstI | DirectDirtyMask::PsConstB;
+    if (!has(dirty, bits)) return true;
+    constexpr unsigned capacities[]{256, 16, 16, 224, 16, 16};
+    for (unsigned i = vertex ? 0 : 3; i < (vertex ? 3u : 6u); ++i) {
+      const auto& range = s.constDirtyRanges[i];
+      if (range.minDirtyReg > range.maxDirtyReg || range.maxDirtyReg > capacities[i]) return false;
+    }
+    const auto bytes = vertex ? sizeof(state::VsConsts) : sizeof(state::PsConsts);
+    auto reservation = queue_.reserveTransientBuffer(bytes, state::kConstantBufferOffsetAlignment, activeSeqId_);
+    if (!reservation.contents) return false;
+    auto* dst = static_cast<std::byte*>(reservation.contents);
+    if (vertex) {
+      std::memcpy(dst, s.vsConstF.data(), sizeof(s.vsConstF));
+      std::memcpy(dst + offsetof(state::VsConsts, vsIntConst), s.vsConstI.data(), sizeof(s.vsConstI));
+      std::memcpy(dst + offsetof(state::VsConsts, vsBoolConst), s.vsConstB.data(), sizeof(s.vsConstB));
+    } else {
+      std::memcpy(dst, s.psConstF.data(), sizeof(s.psConstF));
+      std::memcpy(dst + offsetof(state::PsConsts, psIntConst), s.psConstI.data(), sizeof(s.psConstI));
+      std::memcpy(dst + offsetof(state::PsConsts, psBoolConst), s.psConstB.data(), sizeof(s.psConstB));
+    }
+    if (vertex) encoder.setVertexBuffer(reservation.slice.buffer, reservation.slice.offset, 0);
+    else encoder.setFragmentBuffer(reservation.slice.buffer, reservation.slice.offset, 0);
+    for (unsigned i = vertex ? 0 : 3; i < (vertex ? 3u : 6u); ++i) s.constDirtyRanges[i].clear();
+    clean(s, bits);
+    return true;
+  };
+  if (!constants(true) || !constants(false)) return false;
+  if (has(dirty, DirectDirtyMask::FfpVs)) {
+    const auto c = ffpVertexConstants(s);
+    encoder.setVertexBytes(&c, sizeof(c), 3);
+    clean(s, DirectDirtyMask::FfpVs);
+  }
+  if (has(dirty, DirectDirtyMask::FfpPs)) {
+    const auto c = state::buildFfpPsConsts(view);
+    encoder.setFragmentBytes(&c, sizeof(c), 3);
+    clean(s, DirectDirtyMask::FfpPs);
+  }
+  if (has(dirty, DirectDirtyMask::Samplers)) {
+    const auto bias = state::buildSamplerLodBias(view);
+    encoder.setFragmentBytes(&bias, sizeof(bias), 4);
+  }
+  for (unsigned i = 0; i < kMaxTextures; ++i) {
+    const bool textureDirty = has(dirty, DirectDirtyMask::Textures) &&
+        ((s.dirtyTextureMask & (1u << i)) || has(s.encoderDirty, DirectDirtyMask::Textures));
+    const bool samplerDirty = has(dirty, DirectDirtyMask::Samplers) &&
+        ((s.dirtySamplerMask & (1u << i)) || has(s.encoderDirty, DirectDirtyMask::Samplers));
+    if (textureDirty) {
+      WMT::Texture texture;
+      if (const auto* t = pool.findTexture(s.textures[i].value))
+        texture = resources::textureForShaderRead(*t, s.samplerStates[i][SAMP_SRGB_TEXTURE] != 0);
+      if (i < kMaxFragmentSamplers) encoder.setFragmentTexture(texture, i);
+      else encoder.setVertexTexture(texture, i - kMaxFragmentSamplers);
+      s.dirtyTextureMask &= ~(1u << i);
+    }
+    if (samplerDirty) {
+      auto sampler = cache.samplerStateFor(device, hot.samplerStates[i], float(hot.textureLods[i]), false);
+      if (!sampler) return false;
+      if (i < kMaxFragmentSamplers) encoder.setFragmentSamplerState(sampler, i);
+      else encoder.setVertexSamplerState(sampler, i - kMaxFragmentSamplers);
+      s.dirtySamplerMask &= ~(1u << i);
+    }
+  }
+  clean(s, dirty & (DirectDirtyMask::Textures | DirectDirtyMask::Samplers));
+  u32 consumedStreams = 0;
+  for (const auto& element : layout.vertexDecl.elements)
+    if (element.stream < kMaxStreams) consumedStreams |= 1u << element.stream;
+  if (!consumedStreams) consumedStreams = 1;
+  BufferView vertex;
+  if (up) {
+    if (upVertexBytes.empty() || !draw.stride ||
+        (!indexed && count > upVertexBytes.size() / draw.stride)) return false;
+    auto b = queue_.reserveTransientBuffer(upVertexBytes.size(), 16, activeSeqId_);
+    if (!b.contents) return false;
+    std::memcpy(b.contents, upVertexBytes.data(), upVertexBytes.size());
+    vertex = {b.slice.buffer, b.slice.offset, upVertexBytes.size(), static_cast<const std::byte*>(b.contents)};
+    encoder.setVertexBuffer(vertex.buffer, vertex.offset, 1);
+  }
+  if (has(dirty, DirectDirtyMask::Streams)) {
+    for (unsigned i = 0; i < kMaxStreams; ++i) {
+      if (!(consumedStreams & (1u << i)) || (up && i == 0)) continue;
+      if (!(s.dirtyStreamMask & (1u << i)) && !has(s.encoderDirty, DirectDirtyMask::Streams)) continue;
+      BufferView b;
+      if (s.streams[i].handle && (!bufferView(pool, s.streams[i].handle, snapshots, b) ||
+          s.streams[i].offset > b.size)) return false;
+      const unsigned slot = ffp::vertexShaderStreamBufferSlot(i);
+      encoder.setVertexBuffer(b.buffer, b.offset + s.streams[i].offset, slot);
+      s.dirtyStreamMask &= ~(1u << i);
+    }
+    clean(s, DirectDirtyMask::Streams);
+  }
+  BufferView indices;
+  IndexType type = IndexType::UInt16;
+  if (indexed) {
+    if (up) {
+      type = draw.indexFormat == 102 ? IndexType::UInt32 : IndexType::UInt16;
+      if (upIndexBytes.empty()) return false;
+      auto b = queue_.reserveTransientBuffer(upIndexBytes.size(), 16, activeSeqId_);
+      if (!b.contents) return false;
+      std::memcpy(b.contents, upIndexBytes.data(), upIndexBytes.size());
+      indices = {b.slice.buffer, b.slice.offset, upIndexBytes.size(), static_cast<const std::byte*>(b.contents)};
+    } else {
+      const auto* b = pool.findBuffer(s.indexBuffer.value);
+      if (!b || !bufferView(pool, s.indexBuffer, snapshots, indices)) return false;
+      const auto& a = adapter;
+      if (!a.resolveIndexType || !a.resolveIndexType(a.userdata, s.indexBuffer, type)) return false;
+    }
+    const u64 width = type == IndexType::UInt32 ? 4 : 2;
+    if (u64(draw.startIndex) * width > indices.size || count * width > indices.size - u64(draw.startIndex) * width)
+      return false;
+  }
+  // Vertex pulling applies base/start through slot 5, not Metal baseVertex.
+  const std::int32_t base = indexed ? draw.baseVertex : static_cast<std::int32_t>(draw.startVertex);
+  const auto fixedLayout = ffp::decodeFixedFunctionVertexLayout(layout.vertexDecl);
+  const u32 stride = up ? draw.stride : (s.streams[0].stride ? s.streams[0].stride :
+      (fixedLayout ? fixedLayout->stride : ffp::computeVertexDeclStride(layout.vertexDecl)));
+  const auto vol = state::buildDrawVolatile(base, 0, stride, hot.streamFrequencies);
+  if (has(dirty, DirectDirtyMask::DrawVolatile)) {
+    encoder.setVertexBytes(&vol, sizeof(vol), 5);
+    const auto fs = state::buildFsVolatile(view);
+    encoder.setFragmentBytes(&fs, sizeof(fs), 5);
+    clean(s, DirectDirtyMask::DrawVolatile);
+  }
+  u32 instances = 1;
+  for (const auto& stream : s.streams)
+    if (stream.frequency & 0x40000000u) instances = std::max(instances, stream.frequency & 0x3fffffffu);
+  if (draw.primitiveType == 6) {
+    if (indexed && !indices.contents) return false;
+    const u64 triangleIndices = u64(draw.primitiveCount) * 3;
+    if (triangleIndices > std::numeric_limits<std::size_t>::max() / 4) return false;
+    auto b = queue_.reserveTransientBuffer(triangleIndices * 4, 16, activeSeqId_);
+    if (!b.contents) return false;
+    auto* dst = static_cast<std::byte*>(b.contents);
+    auto sourceIndex = [&](u32 i) {
+      u32 value = i;
+      if (indexed) {
+        const auto width = type == IndexType::UInt32 ? 4u : 2u;
+        value = 0;
+        std::memcpy(&value, indices.contents + (up ? 0 : indices.offset) +
+            (u64(draw.startIndex) + i) * width, width);
+      }
+      return value;
+    };
+    for (u32 i = 0; i < draw.primitiveCount; ++i) {
+      const u32 tri[]{sourceIndex(0), sourceIndex(i + 1), sourceIndex(i + 2)};
+      std::memcpy(dst + u64(i) * sizeof(tri), tri, sizeof(tri));
+    }
+    encoder.drawIndexedPrimitives(WMTPrimitiveTypeTriangle, WMTIndexTypeUInt32, triangleIndices,
+        b.slice.buffer, b.slice.offset, instances, 0, 0);
+  } else if (indexed) {
+    encoder.drawIndexedPrimitives(convert::toPrimitiveType(topology),
+        convert::toIndexType(type), count, indices.buffer,
+        indices.offset + u64(draw.startIndex) * (type == IndexType::UInt32 ? 4 : 2), instances, 0, 0);
+  } else {
+    encoder.drawPrimitives(convert::toPrimitiveType(topology),
+        0, static_cast<u32>(count), instances);
+  }
+  clean(s, dirty & (DirectDirtyMask::IndexBuffer | DirectDirtyMask::RenderTargets));
+  if (up) {
+    s.dirtyStreamMask |= 1;
+    s.encoderDirty = s.encoderDirty | DirectDirtyMask::Streams;
+    if (indexed) s.encoderDirty = s.encoderDirty | DirectDirtyMask::IndexBuffer;
+  }
+  return true;
+}
+
+} // namespace dxmt9::direct_wire

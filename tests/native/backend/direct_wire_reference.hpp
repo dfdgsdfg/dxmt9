@@ -132,6 +132,7 @@ public:
     return {0, clipped, !clipped, true, static_cast<std::uint8_t>(flags), backing, false, true};
   }
   bool flushDirtyBindingsAndDraw(DirectEncodeState& s,
+      std::uint32_t,
       const D9CCommandChunkWireDrawHeader& d, std::span<const DirectWireHandleRef>,
       std::span<const DirectWireBufferSnapshot>, std::span<const std::byte> vertex,
       std::span<const std::byte> index) override {

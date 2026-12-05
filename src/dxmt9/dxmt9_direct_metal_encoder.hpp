@@ -77,6 +77,7 @@ public:
   // consume stateDirty | encoderDirty, clearing only successfully bound domains.
   // Versioned buffers use captured snapshots, never mutable current backings.
   virtual bool flushDirtyBindingsAndDraw(DirectEncodeState& state,
+      std::uint32_t recordType,
       const D9CCommandChunkWireDrawHeader& drawHeader,
       std::span<const DirectWireHandleRef> resolvedHandles,
       std::span<const DirectWireBufferSnapshot> bufferSnapshots,

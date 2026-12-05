@@ -26,6 +26,7 @@ public:
       std::uint32_t clearFlags, const D9CViewport& viewport,
       const D9CRect& scissor, bool scissorEnabled) const override;
   bool flushDirtyBindingsAndDraw(DirectEncodeState& state,
+      std::uint32_t recordType,
       const D9CCommandChunkWireDrawHeader& drawHeader,
       std::span<const DirectWireHandleRef> resolvedHandles,
       std::span<const DirectWireBufferSnapshot> bufferSnapshots,
