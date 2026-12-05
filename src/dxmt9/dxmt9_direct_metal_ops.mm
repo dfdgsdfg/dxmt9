@@ -1,0 +1,340 @@
+#include "dxmt9_direct_metal_backend_internal.hpp"
+#include "dxmt9_direct_wire_query_adapter.hpp"
+#include "dxmt9_blit_encoders.hpp"
+
+#include <algorithm>
+#include <cstring>
+#include <limits>
+#include <mutex>
+#include <unordered_map>
+#include <utility>
+
+namespace dxmt9::direct_wire {
+namespace {
+std::mutex adapterMutex;
+std::unordered_map<const CommandQueue*, DirectQueryIssueAdapter> queryAdapters;
+std::unordered_map<const CommandQueue*, DirectPresentDescAdapter> presentAdapters;
+std::unordered_map<const CommandQueue*, query::OcclusionScopeRef> activeScopes;
+
+template<typename T>
+bool decode(std::span<const std::byte> bytes, T& value) {
+  if (bytes.size() < sizeof(T)) return false;
+  std::memcpy(&value, bytes.data(), sizeof(T));
+  return true;
+}
+core::Handle handleAt(std::span<const DirectWireHandleRef> handles,
+    std::uint32_t index, std::uint32_t kind) {
+  return index < handles.size() && handles[index].kind == kind
+      ? handles[index].handle : core::Handle{};
+}
+core::Rect rect(const D9CRect& r) { return {r.left, r.top, r.right, r.bottom}; }
+core::Rect fullRect(const resources::SurfaceRecord& s) {
+  return {0, 0, static_cast<std::int32_t>(s.desc.width), static_cast<std::int32_t>(s.desc.height)};
+}
+bool validRect(const core::Rect& r, const resources::SurfaceRecord& s) {
+  return r.left >= 0 && r.top >= 0 && r.right > r.left && r.bottom > r.top &&
+      std::uint64_t(r.right) <= s.desc.width && std::uint64_t(r.bottom) <= s.desc.height;
+}
+bool validSurface(const resources::SurfaceRecord* s) {
+  return s && s->texture && s->desc.width && s->desc.height &&
+      s->desc.width <= std::uint32_t(std::numeric_limits<std::int32_t>::max()) &&
+      s->desc.height <= std::uint32_t(std::numeric_limits<std::int32_t>::max());
+}
+void useSurfaceHeap(WMT::BlitCommandEncoder blit, resources::Pool& pool,
+    const resources::SurfaceRecord& s) {
+  if (auto* t = pool.findTexture(s.aliasTexture.value); t && t->isHeapBacked && t->heap.handle)
+    blit.useHeap(t->heap);
+}
+bool copySurface(WMT::CommandBuffer cb, resources::Pool& pool,
+    const resources::SurfaceRecord& src, const resources::SurfaceRecord& dst,
+    const core::Rect& from, const core::Rect& to, bool resolve = false) {
+  if (!validRect(from, src) || !validRect(to, dst) || src.desc.format != dst.desc.format ||
+      from.right - from.left != to.right - to.left || from.bottom - from.top != to.bottom - to.top ||
+      core::sampleCount(dst.desc.multiSampleType) > 1 ||
+      (!resolve && core::sampleCount(src.desc.multiSampleType) > 1) ||
+      (resolve && core::sampleCount(src.desc.multiSampleType) > 1 && !src.resolveTexture)) return false;
+  auto blit = cb.blitCommandEncoder();
+  if (!blit) return false;
+  useSurfaceHeap(blit, pool, src);
+  useSurfaceHeap(blit, pool, dst);
+  blit.copyFromTextureToTexture(
+      WMT::Texture{resolve && src.resolveTexture ? src.resolveTexture.handle : src.texture.handle},
+      src.slice, src.level, {std::uint64_t(from.left), std::uint64_t(from.top), 0},
+      {std::uint64_t(from.right - from.left), std::uint64_t(from.bottom - from.top), 1},
+      WMT::Texture{dst.texture.handle}, dst.slice, dst.level,
+      {std::uint64_t(to.left), std::uint64_t(to.top), 0});
+  blit.endEncoding();
+  return true;
+}
+} // namespace
+
+void registerDirectQueryIssueAdapter(const CommandQueue& q, DirectQueryIssueAdapter a) {
+  std::lock_guard lock(adapterMutex);
+  queryAdapters[&q] = a;
+}
+void unregisterDirectQueryIssueAdapter(const CommandQueue& q) noexcept {
+  std::lock_guard lock(adapterMutex);
+  queryAdapters.erase(&q);
+}
+DirectQueryIssueAdapter lookupDirectQueryIssueAdapter(const CommandQueue& q) noexcept {
+  std::lock_guard lock(adapterMutex);
+  const auto i = queryAdapters.find(&q);
+  return i == queryAdapters.end() ? DirectQueryIssueAdapter{} : i->second;
+}
+void registerDirectPresentDescAdapter(const CommandQueue& q, DirectPresentDescAdapter a) {
+  std::lock_guard lock(adapterMutex);
+  presentAdapters[&q] = a;
+}
+void unregisterDirectPresentDescAdapter(const CommandQueue& q) noexcept {
+  std::lock_guard lock(adapterMutex);
+  presentAdapters.erase(&q);
+}
+DirectPresentDescAdapter lookupDirectPresentDescAdapter(const CommandQueue& q) noexcept {
+  std::lock_guard lock(adapterMutex);
+  const auto i = presentAdapters.find(&q);
+  return i == presentAdapters.end() ? DirectPresentDescAdapter{} : i->second;
+}
+void setDirectWireActiveOcclusionScope(const CommandQueue& q, query::OcclusionScopeRef scope) {
+  std::lock_guard lock(adapterMutex);
+  activeScopes[&q] = std::move(scope);
+}
+query::OcclusionScopeRef getDirectWireActiveOcclusionScope(const CommandQueue& q) {
+  std::lock_guard lock(adapterMutex);
+  const auto i = activeScopes.find(&q);
+  return i == activeScopes.end() ? query::OcclusionScopeRef{} : i->second;
+}
+void clearDirectWireActiveOcclusionScope(const CommandQueue& q) noexcept {
+  std::lock_guard lock(adapterMutex);
+  activeScopes.erase(&q);
+}
+
+bool MetalDirectBackendOps::emitQueryIssue(std::span<const std::byte> payload,
+    std::span<const DirectWireHandleRef> handles, std::uint64_t seq) {
+  D9CCommandChunkWireQueryIssue issue{};
+  if (failed_ || renderPassOpen_ || !decode(payload, issue)) return false;
+  auto h = handleAt(handles, issue.queryHandleIndex, D9C_CHUNK_HANDLE_KIND_QUERY);
+  if (!h || !seq || !ensureActiveCommandBuffer() || !activeCommandBuffer_) return false;
+  const auto adapter = lookupDirectQueryIssueAdapter(queue_);
+  if (!adapter.issue) return false;
+  auto outcome = adapter.issue(adapter.userdata, h.value, issue.flags, seq);
+  if (!outcome.ok) return false;
+  if (outcome.occlusionScopeChanged)
+    setDirectWireActiveOcclusionScope(queue_, std::move(outcome.activeOcclusionScope));
+  return true;
+}
+
+bool MetalDirectBackendOps::emitReadback(std::span<const std::byte> payload,
+    std::span<const DirectWireHandleRef> handles) {
+  D9CCommandChunkWireReadback wire{};
+  if (failed_ || renderPassOpen_ || !decode(payload, wire)) return false;
+  auto* src = queue_.pool().findSurface(handleAt(handles, wire.srcHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE).value);
+  auto* dst = queue_.pool().findSurface(handleAt(handles, wire.dstHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE).value);
+  if (!validSurface(src) || !validSurface(dst) || !ensureActiveCommandBuffer() || !activeCommandBuffer_) return false;
+  // The producer waits on the chunk tail; this copy must not commit a separate
+  // CB or publish completion ahead of the direct queue's successful waterline.
+  return copySurface(activeCommandBuffer_, queue_.pool(), *src, *dst, fullRect(*src), fullRect(*dst), true);
+}
+
+bool MetalDirectBackendOps::emitPresentTail(std::span<const std::byte> payload,
+    std::span<const DirectWireHandleRef> handles, std::uint64_t seq, std::uint64_t ordinal) {
+  D9CCommandChunkWirePresent wire{};
+  if (failed_ || renderPassOpen_ || stagedPresentPending_ || !seq || !ordinal || !decode(payload, wire)) return false;
+  core::Handle source{};
+  const bool legacyNoSource = handles.empty() && wire.sourceHandleIndex == 0;
+  if (!legacyNoSource && wire.sourceHandleIndex != D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX) {
+    source = handleAt(handles, wire.sourceHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE);
+    if (!source || !validSurface(queue_.pool().findSurface(source.value))) return false;
+  }
+  const auto adapter = lookupDirectPresentDescAdapter(queue_);
+  core::SwapDesc desc{};
+  if (!adapter.buildSwapDesc || !adapter.buildSwapDesc(adapter.userdata, wire, source, seq, ordinal, desc) ||
+      !desc.presentId || !desc.sourceSurface || !desc.width || !desc.height ||
+      !desc.backBufferCount || !desc.maxFrameLatency ||
+      !validSurface(queue_.pool().findSurface(desc.sourceSurface.value)) ||
+      (source && desc.sourceSurface != source)) return false;
+  stagedPresentPayload_ = std::move(desc);
+  stagedPresentPending_ = true;
+  activeChunkHasPresent_ = true;
+  activeSeqId_ = seq;
+  return true;
+}
+
+bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
+    std::span<const std::byte> payload, std::span<const DirectWireHandleRef> handles) {
+  if (failed_ || renderPassOpen_) return false;
+  auto& pool = queue_.pool();
+  auto surface = [&](std::uint32_t i) {
+    return pool.findSurface(handleAt(handles, i, D9C_CHUNK_HANDLE_KIND_SURFACE).value);
+  };
+  auto texture = [&](std::uint32_t i) {
+    return pool.findTexture(handleAt(handles, i, D9C_CHUNK_HANDLE_KIND_TEXTURE).value);
+  };
+  auto ready = [&] { return ensureActiveCommandBuffer() && bool(activeCommandBuffer_); };
+  if (type == D9C_COMMAND_RECORD_GENERATE_MIPMAPS) {
+    D9CCommandChunkWireGenerateMipmaps w{};
+    if (!decode(payload, w)) return false;
+    auto h = handleAt(handles, w.textureHandleIndex, D9C_CHUNK_HANDLE_KIND_TEXTURE);
+    return h && ready() && encoders::encodeGenerateMipmaps(activeCommandBuffer_, pool, {h});
+  }
+  if (type == D9C_COMMAND_RECORD_UPDATE_TEXTURE) {
+    D9CCommandChunkWireUpdateTexture w{};
+    if (!decode(payload, w)) return false;
+    auto* src = texture(w.srcHandleIndex);
+    auto* dst = texture(w.dstHandleIndex);
+    if (!src || !dst || !src->texture || !dst->texture || src->desc.format != dst->desc.format ||
+        src->desc.type != dst->desc.type || src->desc.width != dst->desc.width ||
+        src->desc.height != dst->desc.height || src->desc.depth != dst->desc.depth ||
+        !src->desc.levels || !dst->desc.levels || src->desc.levels > 32 || dst->desc.levels > 32 ||
+        !ready()) return false;
+    auto blit = activeCommandBuffer_.blitCommandEncoder();
+    if (!blit) return false;
+    if (src->isHeapBacked && src->heap.handle) blit.useHeap(src->heap);
+    if (dst->isHeapBacked && dst->heap.handle) blit.useHeap(dst->heap);
+    WMT::Texture from{src->texture.handle}, to{dst->texture.handle};
+    const auto levels = std::min({src->desc.levels, dst->desc.levels,
+        src->physicalMipLevels, dst->physicalMipLevels});
+    const auto slices = src->desc.type == core::TextureType::Cube ? 6u : 1u;
+    for (std::uint32_t s = 0; s < slices; ++s)
+      for (std::uint32_t l = 0; l < levels; ++l)
+        blit.copyFromTextureToTexture(from, s, l, {0, 0, 0},
+            {std::max(1u, src->desc.width >> l), std::max(1u, src->desc.height >> l),
+             std::max(1u, src->desc.depth >> l)}, to, s, l, {0, 0, 0});
+    blit.endEncoding();
+    if (dst->desc.usage & core::UsageAutoGenMipmap)
+      return encoders::encodeGenerateMipmaps(activeCommandBuffer_, pool,
+          {handleAt(handles, w.dstHandleIndex, D9C_CHUNK_HANDLE_KIND_TEXTURE)});
+    return true;
+  }
+  if (type == D9C_COMMAND_RECORD_UPDATE_SURFACE) {
+    D9CCommandChunkWireUpdateSurface w{};
+    if (!decode(payload, w)) return false;
+    auto* src = surface(w.srcHandleIndex); auto* dst = surface(w.dstHandleIndex);
+    if (!validSurface(src) || !validSurface(dst)) return false;
+    auto from = w.hasSrcRect ? rect(w.srcRect) : core::Rect{0, 0,
+        std::int32_t(std::min(src->desc.width, dst->desc.width)),
+        std::int32_t(std::min(src->desc.height, dst->desc.height))};
+    if (!validRect(from, *src)) return false;
+    const std::int64_t x = w.hasDstPoint ? w.dstPoint.left : 0;
+    const std::int64_t y = w.hasDstPoint ? w.dstPoint.top : 0;
+    const auto right = x + from.right - from.left, bottom = y + from.bottom - from.top;
+    if (x < 0 || y < 0 || right > dst->desc.width || bottom > dst->desc.height || !ready()) return false;
+    return copySurface(activeCommandBuffer_, pool, *src, *dst, from,
+        {std::int32_t(x), std::int32_t(y), std::int32_t(right), std::int32_t(bottom)});
+  }
+  if (type == D9C_COMMAND_RECORD_RESZ_DEPTH_RESOLVE) {
+    D9CCommandChunkWireReszDepthResolve w{};
+    if (!decode(payload, w)) return false;
+    auto* src = surface(w.msaaDepthHandleIndex);
+    auto* dst = texture(w.intzDestHandleIndex);
+    if (!validSurface(src) || !dst || !dst->texture || !src->desc.depthStencil ||
+        dst->desc.type != core::TextureType::TwoD ||
+        !convert::formatHasDepthAspect(src->desc.format) || !convert::formatHasDepthAspect(dst->desc.format) ||
+        core::sampleCount(src->desc.multiSampleType) <= 1 ||
+        src->desc.width != dst->desc.width || src->desc.height != dst->desc.height || !ready()) return false;
+    WMTRenderPassInfo info{};
+    info.depth.texture = src->texture.handle;
+    info.depth.load_action = WMTLoadActionLoad;
+    info.depth.store_action = WMTStoreActionStoreAndMultisampleResolve;
+    info.depth.resolve_texture = dst->texture.handle;
+    info.depth.resolve_filter = WMTMultisampleDepthResolveFilterSample;
+    auto encoder = activeCommandBuffer_.renderCommandEncoder(info);
+    if (!encoder) return false;
+    encoder.endEncoding();
+    return true;
+  }
+  if (type == D9C_COMMAND_RECORD_COLOR_FILL) {
+    D9CCommandChunkWireColorFill w{};
+    if (!decode(payload, w)) return false;
+    auto* dst = surface(w.surfaceHandleIndex);
+    if (!validSurface(dst) || dst->desc.depthStencil || !ready()) return false;
+    const auto r = w.hasRect ? rect(w.rect) : fullRect(*dst);
+    if (!validRect(r, *dst)) return false;
+    constexpr float k = 1.0f / 255.0f;
+    core::ColorRGBA color{float((w.colorARGB >> 16) & 255) * k,
+        float((w.colorARGB >> 8) & 255) * k, float(w.colorARGB & 255) * k, float(w.colorARGB >> 24) * k};
+    auto& archive = queue_.shaderArchive();
+    WMT::RenderPipelineState pipeline{};
+    if (w.hasRect) {
+      pipeline = queue_.pipelineCache().getOrBuildFillPipeline(WMT::Reference<WMT::Device>(queue_.device()),
+          color, WMT::Texture{dst->texture.handle}.pixelFormat(), &archive.reference(), &archive.path(),
+          std::max(1u, core::sampleCount(dst->desc.multiSampleType))).get();
+      if (!pipeline) return false;
+    }
+    WMTRenderPassInfo info{};
+    info.colors[0].texture = dst->texture.handle;
+    info.colors[0].load_action = w.hasRect ? WMTLoadActionLoad : WMTLoadActionClear;
+    info.colors[0].store_action = encoders::clearColorStoreAction(bool(dst->resolveTexture));
+    info.colors[0].resolve_texture = dst->resolveTexture.handle;
+    info.colors[0].clear_color = {color.r, color.g, color.b, color.a};
+    auto encoder = activeCommandBuffer_.renderCommandEncoder(info);
+    if (!encoder) return false;
+    if (w.hasRect) {
+      encoder.setRenderPipelineState(pipeline);
+      encoder.setViewport({0, 0, double(dst->desc.width), double(dst->desc.height), 0, 1});
+      encoder.setScissorRect({std::uint64_t(r.left), std::uint64_t(r.top),
+          std::uint64_t(r.right - r.left), std::uint64_t(r.bottom - r.top)});
+      encoder.drawPrimitives(WMTPrimitiveTypeTriangle, 0, 3);
+    }
+    encoder.endEncoding();
+    return true;
+  }
+  if (type == D9C_COMMAND_RECORD_STRETCH_RECT) {
+    D9CCommandChunkWireStretchRect w{};
+    if (!decode(payload, w)) return false;
+    auto* src = surface(w.srcHandleIndex); auto* dst = surface(w.dstHandleIndex);
+    if (!validSurface(src) || !validSurface(dst)) return false;
+    const auto from = w.hasSrcRect ? rect(w.srcRect) : fullRect(*src);
+    const auto to = w.hasDstRect ? rect(w.dstRect) : fullRect(*dst);
+    if (!validRect(from, *src) || !validRect(to, *dst) || !ready()) return false;
+    if (src->desc.format == dst->desc.format && from.right - from.left == to.right - to.left &&
+        from.bottom - from.top == to.bottom - to.top && !src->resolveTexture && !dst->resolveTexture &&
+        core::sampleCount(src->desc.multiSampleType) <= 1 && core::sampleCount(dst->desc.multiSampleType) <= 1)
+      return copySurface(activeCommandBuffer_, pool, *src, *dst, from, to);
+    if (src->desc.depthStencil || dst->desc.depthStencil) return false;
+    core::StretchRectDesc stretch{};
+    stretch.source = handleAt(handles, w.srcHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE);
+    stretch.destination = handleAt(handles, w.dstHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE);
+    stretch.sourceRect = from; stretch.destinationRect = to; stretch.linear = w.filter == 2;
+    stretch.sourceSampleCount = std::max(1u, core::sampleCount(src->desc.multiSampleType));
+    stretch.destinationSampleCount = std::max(1u, core::sampleCount(dst->desc.multiSampleType));
+    if (stretch.sourceSampleCount > 1 && !src->resolveTexture) return false;
+    auto device = WMT::Reference<WMT::Device>(queue_.device());
+    auto& archive = queue_.shaderArchive();
+    auto pipeline = queue_.pipelineCache().getOrBuildStretchPipeline(device, stretch,
+        WMT::Texture{dst->texture.handle}.pixelFormat(), &archive.reference(), &archive.path()).get();
+    if (!pipeline) return false;
+    WMTSamplerInfo samplerInfo{};
+    samplerInfo.min_filter = samplerInfo.mag_filter = stretch.linear ? WMTSamplerMinMagFilterLinear : WMTSamplerMinMagFilterNearest;
+    samplerInfo.mip_filter = WMTSamplerMipFilterNotMipmapped;
+    samplerInfo.max_anisotroy = 1;
+    samplerInfo.s_address_mode = samplerInfo.t_address_mode = samplerInfo.r_address_mode = WMTSamplerAddressModeClampToEdge;
+    samplerInfo.normalized_coords = true;
+    auto sampler = device.newSamplerState(samplerInfo);
+    if (!sampler) return false;
+    WMTRenderPassInfo info{};
+    info.colors[0].texture = dst->texture.handle;
+    info.colors[0].load_action = WMTLoadActionLoad;
+    info.colors[0].store_action = encoders::clearColorStoreAction(bool(dst->resolveTexture));
+    info.colors[0].resolve_texture = dst->resolveTexture.handle;
+    auto encoder = activeCommandBuffer_.renderCommandEncoder(info);
+    if (!encoder) return false;
+    encoder.setRenderPipelineState(pipeline);
+    encoder.setFragmentTexture(WMT::Texture{src->resolveTexture ? src->resolveTexture.handle : src->texture.handle}, 0);
+    encoder.setFragmentSamplerState(sampler, 0);
+    // The shared fullscreen stretch shader has fixed [0,1] UVs. Map its
+    // viewport to the source subrectangle, then clip to the destination; this
+    // preserves the existing shader primitive without dropping wire rects.
+    const double scaleX = double(to.right - to.left) / (from.right - from.left);
+    const double scaleY = double(to.bottom - to.top) / (from.bottom - from.top);
+    encoder.setViewport({to.left - from.left * scaleX, to.top - from.top * scaleY,
+        src->desc.width * scaleX, src->desc.height * scaleY, 0, 1});
+    encoder.setScissorRect({std::uint64_t(to.left), std::uint64_t(to.top),
+        std::uint64_t(to.right - to.left), std::uint64_t(to.bottom - to.top)});
+    encoder.drawPrimitives(WMTPrimitiveTypeTriangle, 0, 3);
+    encoder.endEncoding();
+    return true;
+  }
+  return false;
+}
+
+} // namespace dxmt9::direct_wire
