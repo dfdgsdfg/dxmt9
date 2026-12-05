@@ -31,6 +31,8 @@ normal_models=(
   DirectSlotCapacityProvisioning
   DirectSlotDeniedOwnership
   DirectSourceLifecycle
+  DirectWireEncodeLifecycle
+  DirectWireStateRefinement
   DrawPsoIdentity
   DrawableToken
   EncodeSchedulingProgress
@@ -84,15 +86,16 @@ normal_models=(
   WsiPresenterReplacement
 )
 
-expected_normal_count=72
-expected_progress_count=8
-expected_counterexample_count=181
-expected_cfg_count=261
+expected_normal_count=74
+expected_progress_count=9
+expected_counterexample_count=188
+expected_cfg_count=271
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
   CpuPipelineLifecycle.progress
   DirectSourceLifecycle.progress
+  DirectWireEncodeLifecycle.progress
   QueryReplayReceipt.progress
   RenderTapeExactEventWait.progress
   RenderTapeControlledCpuConsumer.progress
@@ -138,6 +141,13 @@ trap cleanup EXIT
 # selects `<model>.tla`; the suffix selects `<model><suffix>.cfg`, so one model
 # may carry several independent broken premises.
 counterexample_models=(
+  "DirectWireEncodeLifecycle|.premature-slab-reuse.counterexample|Invariant SlabReadSafety is violated"
+  "DirectWireEncodeLifecycle|.mutation-reorder.counterexample|Invariant MutationBeforeDraw is violated"
+  "DirectWireEncodeLifecycle|.post-effect-skip-drain.counterexample|Invariant PostEffectDrainSafety is violated"
+  "DirectWireEncodeLifecycle|.stale-snapshot.counterexample|Invariant SnapshotLeaseSafety is violated"
+  "DirectWireStateRefinement|.missing-reopen-dirty.counterexample|Invariant DrawBindingMatchesReference is violated"
+  "DirectWireStateRefinement|.lost-pending-clear.counterexample|Invariant ObservedAttachmentsMatchReference is violated"
+  "DirectWireStateRefinement|.missed-raw-hazard.counterexample|Invariant NoActivePassRawRead is violated"
   "DirectPrefixPrepare|.foreign.counterexample|Invariant ReferenceSound is violated"
   "DirectPrefixPrepare|.generation.counterexample|Invariant IdentityFresh is violated"
   "DirectPrefixPrepare|.repeat.counterexample|Invariant ConsumeOnce is violated"

@@ -8,6 +8,42 @@ tags: [specs, gap, verification]
 
 Domain-owned implementation and evidence gap tracker. Use the [root gap index](../gap.md) for cross-domain rollup.
 
+## Direct wire-to-Metal Stage 1 (`R-BACK-45.5`–`45.12`, `R-VERIF-1.5`)
+
+`DirectWireEncodeLifecycle` and `DirectWireStateRefinement` are registered in
+`scripts/check/verify_tla.sh` with a separate lifecycle weak-fair progress
+configuration and seven independently targeted expected-failure configurations.
+TLC 2.19 (revision `5a47802`) checks lifecycle safety and progress at **5,443
+distinct / 10,559 generated** states each; state refinement checks **1,680
+distinct / 1,680 generated** states. The full gate exits zero with **74 safety
++ 9 progress + 188 expected failures = 271 configurations**, superseding the
+historical inventory totals below without changing their historical evidence.
+
+Lifecycle safety covers pre-effect local rejection, monotonic seq/Present
+identity and completion, unified Managed-mutation FIFO, current-generation
+snapshot/residency capture, recycled-slab read/exclusivity, tail completion,
+retained-handle/lease retirement and same-queue committed-prefix failure drain
+without inline completion or retry. Weak fairness proves eventual settlement,
+failure fail-stop and Present completion or explicit failure. State refinement
+covers A→B→A, fresh-encoder re-emission, draw and boundary attachment
+observations, aspect-qualified deferred clears and canonical alias RAW splits.
+The seven controls fail on `SlabReadSafety`, `MutationBeforeDraw`,
+`PostEffectDrainSafety`, `SnapshotLeaseSafety`,
+`DrawBindingMatchesReference`, `ObservedAttachmentsMatchReference` and
+`NoActivePassRawRead`, respectively. Exact configuration counts and names are
+in the [owning gap](../backend/direct-wire-encode/gap.md#stage-1-tlc-results).
+
+These are bounded abstract models, not runtime implementation or model/code
+binding. Lifecycle bounds are two ingress attempts, two slabs/backings, one
+mutation and two sub-CBs; validation/capture are atomic abstractions. State
+refinement uses one binding domain, two textures, color/depth/stencil aspects,
+two regions and symbolic values over a fixed distinguishing grammar, not all
+possible wire streams. C++ memory order, allocator internals, parser bytes,
+shader ABI, concrete resource/pixel values, floating point, MSAA, Metal-driver
+behavior and unbounded wrap are excluded. Scheduler/GPU/fence fairness is an
+assumption. Native predicate binding, GPU readback, wild correctness and
+performance promotion remain open; the candidate remains default OFF.
+
 ## Aspect-qualified pending Clear fusion (`R-BACK-15.19`)
 
 The shared candidate predicate and `pending_clear_fusion_spec.cpp` provide
