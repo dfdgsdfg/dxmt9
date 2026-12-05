@@ -1,0 +1,366 @@
+#include "dxmt9_direct_encode_state.hpp"
+#include "../d3d9/device_c_chunk_schema.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <cstring>
+
+namespace dxmt9::direct_wire {
+namespace {
+template<class T> T load(std::span<const std::byte> bytes, std::size_t offset = 0) {
+  T value;
+  std::memcpy(&value, bytes.data() + offset, sizeof(value));
+  return value;
+}
+bool fits(std::size_t size, std::uint64_t offset, std::uint64_t count) {
+  return offset <= size && count <= size - offset;
+}
+constexpr std::array<unsigned, 6> capacities{256, 16, 16, 224, 16, 16};
+constexpr std::array<DirectDirtyMask, 6> constBits{
+  DirectDirtyMask::VsConstF, DirectDirtyMask::VsConstI, DirectDirtyMask::VsConstB,
+  DirectDirtyMask::PsConstF, DirectDirtyMask::PsConstI, DirectDirtyMask::PsConstB};
+DirectDirtyMask renderBits(unsigned state) {
+  using D = DirectDirtyMask;
+  switch (state) {
+    case 7: case 14: case 23: case 52: case 53: case 54: case 55:
+    case 56: case 58: case 59: case 185: case 186: case 187: case 188: case 189:
+      return D::DepthStencil;
+    case 57: return D::StencilRef;
+    case 193: return D::BlendFactor;
+    case 8: case 22: case 175: case 195: return D::CullRasterizer;
+    case 174: return D::CullRasterizer | D::Scissor;
+    // The FFP/PSO key depends on many scalar render states. Conservatively
+    // dirty those domains, but never force unrelated resource rebinding.
+    default: return D::Pipeline | D::FfpVs | D::FfpPs | D::DrawVolatile;
+  }
+}
+} // namespace
+
+void DirectConstBankRange::include(std::uint32_t start, std::uint32_t count) noexcept {
+  if (!count) return;
+  minDirtyReg = maxDirtyReg == 0 ? start : std::min(minDirtyReg, start);
+  maxDirtyReg = std::max(maxDirtyReg, start + count);
+}
+
+bool PendingClearState::canCoalesce(const PendingClearEligibilityInput& input,
+    const std::array<core::Handle, 4>& rts, core::Handle ds) const noexcept {
+  return canCoalescePendingClear(input) &&
+      (!aspects || (renderTargets == rts && depthStencil == ds));
+}
+bool PendingClearState::coalesce(const PendingClearEligibilityInput& input,
+    const D9CCommandChunkWireClear& clear,
+    const std::array<core::Handle, 4>& rts, core::Handle ds) noexcept {
+  if (clear.rectCount != input.rectCount || clear.flags != input.requestedAspects ||
+      !canCoalesce(input, rts, ds)) return false;
+  if (input.requestedAspects & 1) colorARGB = clear.colorARGB;
+  if (input.requestedAspects & 2) z = clear.z;
+  if (input.requestedAspects & 4) stencil = clear.stencil;
+  aspects |= input.requestedAspects;
+  renderTargets = rts;
+  depthStencil = ds;
+  return true;
+}
+bool PendingClearState::mustFlushBefore(PendingClearFlushReason reason,
+    bool preservedAttachment) const noexcept {
+  return mustFlushPendingClearBefore(reason, aspects != 0, preservedAttachment);
+}
+
+void DirectEncodeState::reset() noexcept {
+  DXMT_ASSERT_OWNED_BY(ownership_);
+  renderStates = {};
+  // Canonical D3D9 scalar defaults, including float-valued states as raw bits.
+  for (unsigned state : {7u, 14u, 16u, 136u, 137u, 141u, 142u, 161u}) renderStates[state] = 1;
+  for (unsigned state : {9u, 19u, 146u, 207u}) renderStates[state] = 2;
+  renderStates[8] = renderStates[22] = 3;
+  renderStates[23] = 4;
+  renderStates[20] = renderStates[145] = renderStates[208] = 1;
+  renderStates[25] = renderStates[56] = renderStates[189] = 8;
+  for (unsigned state : {53u, 54u, 55u, 171u, 186u, 187u, 188u, 209u}) renderStates[state] = 1;
+  for (unsigned state : {58u, 59u, 60u, 162u, 193u}) renderStates[state] = 0xffffffffu;
+  for (unsigned state : {168u, 190u, 191u, 192u}) renderStates[state] = 15;
+  for (unsigned state : {37u, 38u, 154u, 155u, 158u})
+    renderStates[state] = std::bit_cast<std::uint32_t>(1.0f);
+  renderStates[166] = std::bit_cast<std::uint32_t>(64.0f);
+  renderStates[163] = 0; // D3DPATCHEDGE_DISCRETE
+  renderStates[148] = 0;
+  renderStates[170] = 0; // indexed vertex blend
+  renderStates[172] = 3; // D3DDEGREE_CUBIC
+  renderStates[173] = 1; // D3DDEGREE_LINEAR
+  renderStates[178] = std::bit_cast<std::uint32_t>(1.0f);
+  renderStates[179] = std::bit_cast<std::uint32_t>(1.0f);
+  renderStates[182] = std::bit_cast<std::uint32_t>(1.0f);
+  viewport = {};
+  viewport.maxZ = 1.0f;
+  scissorRect = {};
+  streams = {};
+  indexBuffer = vertexShader = pixelShader = vertexDeclaration = {};
+  indexBufferIndex = D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX;
+  fvf = 0;
+  textures = {};
+  samplerStates = {};
+  for (auto& sampler : samplerStates) {
+    for (unsigned type : {1u, 2u, 3u, 5u, 6u, 10u}) sampler[type] = 1;
+  }
+  textureStageStates = {};
+  for (unsigned i = 0; i < textureStageStates.size(); ++i) {
+    auto& stage = textureStageStates[i];
+    stage[1] = i == 0 ? 4 : 1;
+    stage[4] = i == 0 ? 2 : 1;
+    stage[2] = stage[5] = 2;
+    stage[3] = stage[6] = stage[26] = stage[27] = stage[28] = 1;
+    stage[11] = i;
+  }
+  transforms = {};
+  for (auto& matrix : transforms)
+    for (unsigned i = 0; i < 4; ++i) matrix.m[i * 5] = 1.0f;
+  material = {};
+  material.diffuse = material.ambient = {1, 1, 1, 1};
+  lights = {};
+  clipPlanes = {};
+  renderTargets = {};
+  depthStencil = {};
+  vsConstF = {}; vsConstI = {}; vsConstB = {};
+  psConstF = {}; psConstI = {}; psConstB = {};
+  constDirtyRanges = {};
+  for (unsigned bank = 0; bank < 6; ++bank) constDirtyRanges[bank].include(0, capacities[bank]);
+  stateDirty = encoderDirty = kAllEncoderDirtyBits;
+  dirtyStreamMask = 0xffff;
+  dirtyTextureMask = dirtySamplerMask = 0xfffff;
+  pendingClear.reset();
+  onRenderPassClosed();
+}
+
+void DirectEncodeState::onRenderPassOpened(const std::array<core::Handle, 4>& rts,
+    core::Handle ds, const ActivePassWriteTextures& writes) noexcept {
+  DXMT_ASSERT_OWNED_BY(ownership_);
+  passOpen = true;
+  openRts = rts;
+  openDs = ds;
+  activeWriteTextures = writes;
+  encoderDirty = encoderDirtyAfterPassOpen();
+  dirtyStreamMask = 0xffff;
+  dirtyTextureMask = dirtySamplerMask = 0xfffff;
+  for (unsigned bank = 0; bank < 6; ++bank) constDirtyRanges[bank].include(0, capacities[bank]);
+}
+void DirectEncodeState::onRenderPassClosed() noexcept {
+  DXMT_ASSERT_OWNED_BY(ownership_);
+  passOpen = false;
+  openRts = {};
+  openDs = {};
+  activeWriteTextures = {};
+}
+bool DirectEncodeState::checkActivePassRawHazard(std::uint64_t sampledOwningTex) const noexcept {
+  DXMT_ASSERT_OWNED_BY(ownership_);
+  return passOpen && hasActivePassRawHazard(activeWriteTextures, sampledOwningTex);
+}
+
+bool DirectEncodeState::constants(unsigned bank, std::span<const std::byte> bytes, bool apply) {
+  if (bank >= 6 || bytes.size() < sizeof(D9CCommandChunkWireConstantRange)) return false;
+  const auto range = load<D9CCommandChunkWireConstantRange>(bytes);
+  const unsigned width = bank % 3 == 2 ? 4 : 16;
+  if (range.startRegister > capacities[bank] ||
+      range.registerCount > capacities[bank] - range.startRegister ||
+      bytes.size() != sizeof(range) + std::uint64_t(range.registerCount) * width) return false;
+  if (!apply || !range.registerCount) return true;
+  std::array<void*, 6> files{vsConstF.data(), vsConstI.data(), vsConstB.data(),
+                           psConstF.data(), psConstI.data(), psConstB.data()};
+  std::memcpy(static_cast<std::byte*>(files[bank]) + range.startRegister * width,
+      bytes.data() + sizeof(range), range.registerCount * width);
+  constDirtyRanges[bank].include(range.startRegister, range.registerCount);
+  stateDirty = stateDirty | constBits[bank];
+  return true;
+}
+bool DirectEncodeState::applyConstantRecord(std::uint32_t type,
+    std::span<const std::byte> payload) {
+  DXMT_ASSERT_OWNED_BY(ownership_);
+  if (type < D9C_COMMAND_RECORD_SET_VS_CONST_F || type > D9C_COMMAND_RECORD_SET_PS_CONST_B)
+    return false;
+  return constants(type - D9C_COMMAND_RECORD_SET_VS_CONST_F, payload, true);
+}
+
+bool DirectEncodeState::applySparseSections(std::span<const std::byte> payload,
+    std::span<const core::Handle> handles, bool fullSnapshot) {
+  DXMT_ASSERT_OWNED_BY(ownership_);
+  // Snapshot flags do not reset absent domains or take a legacy replay path.
+  (void)fullSnapshot;
+  return sparse(payload, handles, false) && sparse(payload, handles, true);
+}
+
+bool DirectEncodeState::sparse(std::span<const std::byte> payload,
+    std::span<const core::Handle> handles, bool apply) {
+  using D = DirectDirtyMask;
+  if (payload.size() < sizeof(D9CCommandChunkWireDrawHeader)) return false;
+  const auto header = load<D9CCommandChunkWireDrawHeader>(payload);
+  const auto tableEnd = std::uint64_t(header.sectionTableOffset) +
+      std::uint64_t(header.sectionCount) * sizeof(D9CCommandChunkWireSectionDesc);
+  if (header.reserved0 || header.sectionCount > D9C_COMMAND_CHUNK_SECTION_COUNT ||
+      header.sectionTableOffset < sizeof(header) || header.sectionTableOffset % 4 ||
+      !fits(payload.size(), header.sectionTableOffset,
+          std::uint64_t(header.sectionCount) * sizeof(D9CCommandChunkWireSectionDesc)) ||
+      header.sectionPayloadOffset < tableEnd || header.sectionPayloadOffset % 4 ||
+      header.sectionPayloadOffset > payload.size()) return false;
+  std::uint16_t previousKind = 0;
+  std::uint64_t previousEnd = header.sectionPayloadOffset;
+  auto mark = [&](D bit) { if (apply) stateDirty = stateDirty | bit; };
+  auto validHandle = [&](unsigned valid, unsigned index) {
+    return valid <= 1 && (index == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX || index < handles.size()) &&
+        (valid || index == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX);
+  };
+  auto handle = [&](unsigned index) -> core::Handle {
+    return index == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX ? core::Handle{} : handles[index];
+  };
+  for (unsigned section = 0; section < header.sectionCount; ++section) {
+    const auto desc = load<D9CCommandChunkWireSectionDesc>(payload,
+        header.sectionTableOffset + section * sizeof(D9CCommandChunkWireSectionDesc));
+    const auto* rule = d3d9::sectionRule(desc.kind);
+    if (!rule || desc.kind <= previousKind || desc.elementSize != rule->elementSize ||
+        desc.count > rule->maxCount || !desc.count || desc.payloadOffset < previousEnd ||
+        desc.payloadOffset % rule->payloadAlignment ||
+        !fits(payload.size(), desc.payloadOffset, desc.byteSize)) return false;
+    previousKind = desc.kind;
+    previousEnd = std::uint64_t(desc.payloadOffset) + desc.byteSize;
+    const auto bytes = payload.subspan(desc.payloadOffset, desc.byteSize);
+    if (rule->ruleFlags & d3d9::SectionRuleConstantRange) {
+      if (bytes.size() < sizeof(D9CCommandChunkWireConstantRange) ||
+          load<D9CCommandChunkWireConstantRange>(bytes).registerCount != desc.count ||
+          !constants(desc.kind - D9C_COMMAND_CHUNK_SECTION_VS_CONST_F, bytes, apply)) return false;
+      continue;
+    }
+    if (desc.byteSize != std::uint64_t(desc.count) * desc.elementSize) return false;
+    if (rule->ruleFlags & d3d9::SectionRuleRawBytes) continue;
+    std::uint32_t previousSlot = 0;
+    for (unsigned i = 0; i < desc.count; ++i) {
+      const auto element = bytes.subspan(i * desc.elementSize, desc.elementSize);
+      // Canonical slot sections must be strictly ordered, not duplicate writes.
+      const bool ordered = desc.kind == 2 || desc.kind == 3 || desc.kind == 4 ||
+          desc.kind == 7 || desc.kind == 12 || desc.kind == 16 || desc.kind == 17;
+      if (ordered) {
+        auto slot = load<std::uint32_t>(element);
+        if (i && slot <= previousSlot) return false;
+        previousSlot = slot;
+      }
+      switch (desc.kind) {
+        case D9C_COMMAND_CHUNK_SECTION_RENDER_STATE: {
+          auto v = load<D9CCommandChunkWireRenderState>(element);
+          if (v.state >= renderStates.size()) return false;
+          if (apply) renderStates[v.state] = v.value;
+          mark(renderBits(v.state));
+          break;
+        }
+        case D9C_COMMAND_CHUNK_SECTION_TEXTURE: {
+          auto v = load<D9CCommandChunkWireTextureBinding>(element);
+          if (v.slot >= textures.size() || v.reserved0 || !validHandle(v.valid, v.handleIndex)) return false;
+          if (!v.valid) break;
+          if (apply) { textures[v.slot] = handle(v.handleIndex); dirtyTextureMask |= 1u << v.slot; }
+          mark(D::Textures | D::FfpPs | D::Pipeline);
+          break;
+        }
+        case D9C_COMMAND_CHUNK_SECTION_STREAM: {
+          auto v = load<D9CCommandChunkWireStreamBinding>(element);
+          if (v.slot >= streams.size() || v.reserved0 || !validHandle(v.valid, v.handleIndex)) return false;
+          if (!v.valid) break;
+          if (apply) {
+            streams[v.slot] = {handle(v.handleIndex), v.handleIndex, v.offset, v.stride, v.frequency};
+            dirtyStreamMask |= 1u << v.slot;
+          }
+          mark(D::Streams);
+          break;
+        }
+        case D9C_COMMAND_CHUNK_SECTION_SHADER: {
+          auto v = load<D9CCommandChunkWireShaderBinding>(element);
+          if (v.stage > 1 || v.reserved0 || !validHandle(v.valid, v.handleIndex)) return false;
+          if (!v.valid) break;
+          if (apply) (v.stage ? pixelShader : vertexShader) = handle(v.handleIndex);
+          mark(D::Pipeline | D::DrawVolatile);
+          break;
+        }
+        case D9C_COMMAND_CHUNK_SECTION_VERTEX_INPUT: {
+          auto v = load<D9CCommandChunkWireVertexInput>(element);
+          if (v.kind > 1 || !validHandle(v.valid, v.handleIndex) ||
+              (!v.valid && v.value) || (!v.kind && v.handleIndex != D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX)) return false;
+          if (!v.valid) break;
+          if (apply) { fvf = v.value; vertexDeclaration = handle(v.handleIndex); }
+          mark(D::Pipeline | D::Streams | D::FfpVs);
+          break;
+        }
+        case D9C_COMMAND_CHUNK_SECTION_INDEX_BUFFER: {
+          auto v = load<D9CCommandChunkWireIndexBinding>(element);
+          if (!validHandle(v.valid, v.handleIndex)) return false;
+          if (!v.valid) break;
+          if (apply) { indexBuffer = handle(v.handleIndex); indexBufferIndex = v.handleIndex; }
+          mark(D::IndexBuffer);
+          break;
+        }
+        case D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET: {
+          auto v = load<D9CCommandChunkWireRenderTargetBinding>(element);
+          if (v.slot >= renderTargets.size() || v.reserved0 || !validHandle(v.valid, v.handleIndex)) return false;
+          if (!v.valid) break;
+          if (apply) renderTargets[v.slot] = handle(v.handleIndex);
+          mark(D::RenderTargets | D::Pipeline | D::Viewport | D::Scissor);
+          break;
+        }
+        case D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL: {
+          auto v = load<D9CCommandChunkWireDepthStencilBinding>(element);
+          if (!validHandle(v.valid, v.handleIndex)) return false;
+          if (!v.valid) break;
+          if (apply) depthStencil = handle(v.handleIndex);
+          mark(D::RenderTargets | D::Pipeline);
+          break;
+        }
+        case D9C_COMMAND_CHUNK_SECTION_VIEWPORT:
+          if (apply) viewport = load<D9CViewport>(element);
+          mark(D::Viewport | D::DrawVolatile); break;
+        case D9C_COMMAND_CHUNK_SECTION_SCISSOR:
+          if (apply) scissorRect = load<D9CRect>(element);
+          mark(D::Scissor); break;
+        case D9C_COMMAND_CHUNK_SECTION_MATERIAL:
+          if (apply) material = load<D9CMaterial>(element);
+          mark(D::FfpVs); break;
+        case D9C_COMMAND_CHUNK_SECTION_CLIP_PLANE: {
+          auto v = load<D9CCommandChunkWireClipPlane>(element);
+          if (v.slot >= clipPlanes.size() || v.reserved0) return false;
+          if (apply) std::copy_n(v.values, 4, clipPlanes[v.slot].begin());
+          mark(D::FfpVs | D::DrawVolatile); break;
+        }
+        case D9C_COMMAND_CHUNK_SECTION_TEXTURE_STAGE_STATE: {
+          auto v = load<D9CDrawPacketTextureStageState>(element);
+          if (v.stage >= textureStageStates.size() || v.type >= textureStageStates[0].size()) return false;
+          if (apply) textureStageStates[v.stage][v.type] = v.value;
+          mark(D::FfpVs | D::FfpPs | D::Pipeline); break;
+        }
+        case D9C_COMMAND_CHUNK_SECTION_SAMPLER_STATE: {
+          auto v = load<D9CDrawPacketSamplerState>(element);
+          if (v.sampler >= samplerStates.size() || v.type >= samplerStates[0].size()) return false;
+          if (apply) { samplerStates[v.sampler][v.type] = v.value; dirtySamplerMask |= 1u << v.sampler; }
+          mark(D::Samplers); break;
+        }
+        case D9C_COMMAND_CHUNK_SECTION_TRANSFORM: {
+          auto v = load<D9CDrawPacketTransform>(element);
+          if (v.reserved || !(v.state == 2 || v.state == 3 ||
+              (v.state >= 16 && v.state <= 23) || (v.state >= 256 && v.state <= 511))) return false;
+          if (apply) transforms[v.state] = v.matrix;
+          mark(D::FfpVs); break;
+        }
+        case D9C_COMMAND_CHUNK_SECTION_LIGHT: {
+          auto v = load<D9CCommandChunkWireLight>(element);
+          if (v.slot >= lights.size() || v.reserved0) return false;
+          if (apply) lights[v.slot].light = v.light;
+          mark(D::FfpVs | D::Pipeline); break;
+        }
+        case D9C_COMMAND_CHUNK_SECTION_LIGHT_ENABLE: {
+          auto v = load<D9CCommandChunkWireLightEnable>(element);
+          if (v.slot >= lights.size() || v.enabled > 1) return false;
+          if (apply) lights[v.slot].enabled = v.enabled;
+          mark(D::FfpVs | D::Pipeline); break;
+        }
+        // UP data is consumed by the draw interpreter, not persistent state.
+        case D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA:
+        case D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA: break;
+        default: return false;
+      }
+    }
+  }
+  return true;
+}
+
+} // namespace dxmt9::direct_wire
