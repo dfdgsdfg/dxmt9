@@ -304,3 +304,70 @@ getters, not shader consumption. The existing programmable pixel/refinement
 lanes and wild CPU/FPS checks remain separate acceptance layers.
 The setter-only pixel is intentionally the seed draw; changed setter state
 is qualified by getters, not subsequent visual consumption.
+
+---
+
+## 8. Property-Driven Adversarial and Differential Benchmarking (`R-BENCH-8.x`)
+
+Ephyra (`R-VERIF-8.1`–`8.10`) and `dxmt9-bench` share one normalized seed
+corpus (`tests/ephyra/MANIFEST.toml`) across a hard instrumentation firewall so
+coverage-guided discovery never contaminates benchmark timing (`R-BENCH-1.3`).
+
+```mermaid
+flowchart LR
+  subgraph ModeA["Mode A: Discovery (opt-in coverage + ASan/UBSan)"]
+    EPH["Ephyra Generator\n(tests/ephyra/)"] --> HARN["Instrumented C-ABI Target\n(Correctness + Cost Counters)"]
+    HARN -->|"coverage + cost-cliff feedback"| EPH
+    HARN -->|"freeze worst-case sequence"| MAN["tests/ephyra/MANIFEST.toml\n(seed + SHA-256 + campaign_id,\nperf_corpus = true)"]
+  end
+
+  subgraph ModeB["Mode B: Clean Timing (release/O3, zero instrumentation)"]
+    MAN -->|"immutable seed bytes"| BENCH["dxmt9-bench\n(alternating provider lanes:\nDirectMetalEncoder vs SerialFinalSlotThread)"]
+    BENCH --> TIMED["Observer-OFF Timing Pass\n(P50 / P95 / P99, draws/sec, ns/draw)"]
+    BENCH --> COUNT["Separate Counter Pass\n(bridge ops, binds, passes, warm allocs)"]
+    TIMED --> JSON["benchmarks/results/latest.json\n(+ seed_sha256, campaign_id, provider_lane)"]
+    COUNT --> JSON
+  end
+```
+
+### 8.1 Two-Pass Discipline (`R-BENCH-8.4`)
+
+1. **Counter pass (separate)**: Executes the frozen seed once after warm-up
+   with deterministic counters enabled to verify architectural invariants
+   (`warm_heap_allocs == 0`, `compat_fallback_ops == 0`, exact `chunk_commits`,
+   `render_passes`, `metal_binds`, and `replay_carrier_bytes`).
+2. **Timed pass (observer-disabled)**: Executes warm-up (`N_warm`) followed by
+   measured iterations (`N_meas`) on a clean release/O3 binary with coverage,
+   sanitizers, differential oracles, and per-draw counters disabled. For
+   provider-lane comparisons (`R-BENCH-8.3`), runs alternate (`A -> B -> B -> A`)
+   within one quiet host session.
+
+### 8.2 Extended Baseline JSON Provenance (`R-BENCH-8.5`)
+
+Each property-driven workload entry in `benchmarks/baselines/*.json` and
+`benchmarks/results/latest.json` extends the `R-BENCH-5.1` result object with:
+
+```json
+{
+  "direct_wire_adversarial_clear_alias": {
+    "value": 412000,
+    "unit": "draws/sec",
+    "p50_ms": 2.41,
+    "p95_ms": 2.52,
+    "p99_ms": 2.61,
+    "provider_lane": "direct_wire_encode",
+    "campaign_id": "ephyra-direct-wire-2026-12-05-01",
+    "seed": "tests/ephyra/seeds/direct_wire_clear_alias_01.bin",
+    "seed_sha256": "<64-char hex>"
+  }
+}
+```
+
+### 8.3 Audit and Non-Substitution Boundary
+
+- `scripts/check/check_ephyra_manifest.py` validates that every `perf_corpus = true`
+  seed in `tests/ephyra/MANIFEST.toml` has an intact SHA-256 and a matching
+  workload registration once `dxmt9-bench` adopts it.
+- Native property-driven benchmarks expose CPU/encode/bind bottlenecks rapidly
+  without Wine noise, but default-on backend promotion still requires the full
+  `R-VERIF-1.5`–`1.8` and `R-BACK-42.8` wild ABBA evidence ladder.
