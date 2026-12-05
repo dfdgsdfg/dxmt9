@@ -1,0 +1,134 @@
+#pragma once
+
+#include "dxmt9_direct_encode_state.hpp"
+#include "dxmt9_direct_wire_storage.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <span>
+
+namespace dxmt9 {
+class CommandQueue;
+}
+
+namespace dxmt9::direct_wire {
+
+// The legacy policy is TU-local in dxmt9_draw_encoder_chunk.mm, not exported
+// by dxmt9_draw_encoder.hpp. Keep its numeric projection without importing
+// the legacy Metal/ChunkSlot dependency graph into this pure C++ boundary.
+enum class MidChunkCommitPolicy : std::uint8_t {
+  Off = 0,
+  PerRenderPass = 1,
+  PerNRecords = 2,
+};
+
+struct DirectEncodeChunkOptions {
+  MidChunkCommitPolicy midChunkPolicy = MidChunkCommitPolicy::PerRenderPass;
+  std::uint32_t midChunkCap = 4;
+  // R-BACK-45.13: caller caches observer gates once at chunk entry. No runtime
+  // polling, diagnostic payload construction, or signpost entry per draw when off.
+  bool countersEnabled = false;
+  bool signpostsEnabled = false;
+};
+
+// Chunk-level outcome, never a per-draw observer token. Success means the tail
+// was submitted, not that GPU completion or resource retirement has occurred.
+struct DirectEncodeChunkResult {
+  bool succeeded = false;
+  bool terminalFailure = false;
+  bool prefixDrained = false;
+  std::uint32_t committedSubCbs = 0;
+  std::uint32_t encodedDraws = 0;
+  std::uint32_t openedPasses = 0;
+  std::uint32_t pendingClearsFused = 0;
+  std::uint32_t pendingClearsFlushed = 0;
+  std::uint32_t rawHazardSplits = 0;
+};
+
+// Worker-only backend boundary shared by the real Metal sink and deterministic
+// Fake-Metal recorders. All input references/spans are synchronous borrows;
+// implementations must not retain them or release chunk handles/backing leases.
+// False means encoding/submission failed: no legacy fallback or effect retry.
+class DirectMetalBackendOps {
+public:
+  virtual ~DirectMetalBackendOps() = default;
+
+  // T08: pass/clear/hazard adapter. Null pendingClear means ordinary loads;
+  // uncleared aspects Load, and stores remain conservative. writesOut contains
+  // at most five canonical owning texture identities, never surface/view IDs.
+  virtual bool openRenderPass(const std::array<core::Handle, 4>& rts,
+      core::Handle ds, const PendingClearState* pendingClear,
+      ActivePassWriteTextures& writesOut) = 0;
+  virtual void closeRenderPass() = 0;
+  virtual bool emitImmediateClear(const D9CCommandChunkWireClear& clear,
+      const std::array<core::Handle, 4>& rts, core::Handle ds,
+      const D9CViewport& viewport, const D9CRect& scissor) = 0;
+  virtual std::uint64_t resolveOwningTextureId(core::Handle surfaceOrTex) const = 0;
+  virtual PendingClearEligibilityInput resolveAttachmentClearFacts(
+      const std::array<core::Handle, 4>& rts, core::Handle ds,
+      std::uint32_t clearFlags, const D9CViewport& viewport,
+      const D9CRect& scissor) const = 0;
+
+  // T09: draw/constant/binding adapter. Apply state deltas before this call;
+  // consume stateDirty | encoderDirty, clearing only successfully bound domains.
+  // Versioned buffers use captured snapshots, never mutable current backings.
+  virtual bool flushDirtyBindingsAndDraw(DirectEncodeState& state,
+      const D9CCommandChunkWireDrawHeader& drawHeader,
+      std::span<const DirectWireHandleRef> resolvedHandles,
+      std::span<const DirectWireBufferSnapshot> bufferSnapshots,
+      std::span<const std::byte> upVertexBytes,
+      std::span<const std::byte> upIndexBytes) = 0;
+
+  // T10: non-draw adapters. Payload spans cover the entire record payload;
+  // resolved handles retain the wire handle table's indexing. Surface ops are
+  // STRETCH_RECT, COLOR_FILL, UPDATE_TEXTURE, UPDATE_SURFACE,
+  // RESZ_DEPTH_RESOLVE, and GENERATE_MIPMAPS.
+  virtual bool emitSurfaceOp(std::uint32_t recordType,
+      std::span<const std::byte> payload,
+      std::span<const DirectWireHandleRef> resolvedHandles) = 0;
+  virtual bool emitQueryIssue(std::span<const std::byte> payload,
+      std::span<const DirectWireHandleRef> resolvedHandles,
+      std::uint64_t chunkSeqId) = 0;
+  virtual bool emitReadback(std::span<const std::byte> payload,
+      std::span<const DirectWireHandleRef> resolvedHandles) = 0;
+  virtual bool emitPresentTail(std::span<const std::byte> payload,
+      std::span<const DirectWireHandleRef> resolvedHandles,
+      std::uint64_t chunkSeqId, std::uint64_t presentOrdinal) = 0;
+
+  // T11: sub-CB lifecycle. Only isTail may publish successful sequence/Present
+  // completion; prefix commits carry no completion waterline/frame-token effect.
+  virtual bool commitSubCommandBuffer(bool isTail, std::uint64_t chunkSeqId,
+      bool hasPresent, std::uint64_t presentOrdinal) = 0;
+  // True only after a same-queue fence drains committed work (including earlier
+  // chunks). Failure does not authorize lease release or successful completion.
+  virtual bool drainCommittedPrefixFence() = 0;
+};
+
+// R-BACK-43.4: worker-owned, one persistent state machine per device. The queue
+// binds state() to its Encode thread before use. Reset requires FIFO/GPU
+// quiescence; it is not a render-pass close or a completion-retirement operation.
+class DirectMetalEncoder {
+public:
+  DirectEncodeChunkResult encodeWireChunk(ValidatedWireChunk& chunk,
+      DirectMetalBackendOps& ops, const DirectEncodeChunkOptions& options);
+
+  DirectEncodeState& state() noexcept { return state_; }
+  const DirectEncodeState& state() const noexcept { return state_; }
+  void resetState() noexcept { state_.reset(); }
+
+private:
+  DirectEncodeState state_;
+};
+
+// Real implementation split: MetalDirectBackendOps' pass/clear/hazard methods
+// live in dxmt9_direct_metal_pass.mm (T08), draw/constant/binding methods in
+// dxmt9_direct_metal_draw.mm (T09), and non-draw methods in
+// dxmt9_direct_metal_ops.mm (T10). Its private Metal-bearing declaration stays
+// outside this header. dxmt9_direct_metal_encoder.mm (T11) owns the single-pass
+// decoder, sub-CB lifecycle methods, and this factory. Fake sinks need no factory
+// or Metal linkage. Queue lifetime must exceed that of the returned sink.
+std::unique_ptr<DirectMetalBackendOps> createMetalDirectBackendOps(dxmt9::CommandQueue& queue);
+
+} // namespace dxmt9::direct_wire
