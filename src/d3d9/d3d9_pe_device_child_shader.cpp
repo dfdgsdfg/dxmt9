@@ -26,7 +26,7 @@ class D3D9VertexShaderImpl final : public IDirect3DVertexShader9 {
   ULONG refs_ = 1;
   D9CShader *s_;
   IDirect3DDevice9 *device_;
-  D3D9PeShaderDeclarationContext *context_;
+  [[maybe_unused]] D3D9PeShaderDeclarationContext *context_;
   std::uint64_t hash_ = 0;
   dxmt9::d3d9::pe::ShaderRef wireObject_{};
 
@@ -41,8 +41,6 @@ public:
         dxmt9c_shader_get_wire_identity, wireObject_);
   }
   ~D3D9VertexShaderImpl() {
-    if (context_)
-      context_->NotifyRenderTapeObjectDestroyForChild(wireObject_);
     dxmt9c_shader_release(s_);
     if (device_)
       device_->Release();
@@ -101,7 +99,7 @@ class D3D9PixelShaderImpl final : public IDirect3DPixelShader9 {
   ULONG refs_ = 1;
   D9CShader *s_;
   IDirect3DDevice9 *device_;
-  D3D9PeShaderDeclarationContext *context_;
+  [[maybe_unused]] D3D9PeShaderDeclarationContext *context_;
   std::uint64_t hash_ = 0;
   dxmt9::d3d9::pe::ShaderRef wireObject_{};
 
@@ -116,8 +114,6 @@ public:
         dxmt9c_shader_get_wire_identity, wireObject_);
   }
   ~D3D9PixelShaderImpl() {
-    if (context_)
-      context_->NotifyRenderTapeObjectDestroyForChild(wireObject_);
     dxmt9c_shader_release(s_);
     if (device_)
       device_->Release();

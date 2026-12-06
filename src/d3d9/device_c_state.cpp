@@ -148,7 +148,6 @@ extern "C" int32_t dxmt9c_device_reset(D9CDevice* d, const D9CPresentParams* pp)
   }
   // The PE bridge wrapper drains deferred replay before entering this provider
   // reset path; cancel only after that ordering point is established.
-  dxmt9c_device_cancel_render_tape_present_capture(d);
   if (d && d->mutationCompositionObserver) {
     d->mutationCompositionObserver->observeGlobalBarrier(
         dxmt9::resources::mutation_observer::BarrierReason::DestroyReset);
@@ -169,7 +168,6 @@ extern "C" int32_t dxmt9c_device_reset_ex(D9CDevice* d, const D9CPresentParams* 
   }
   // The PE bridge wrapper drains deferred replay before entering this provider
   // reset path; cancel only after that ordering point is established.
-  dxmt9c_device_cancel_render_tape_present_capture(d);
   if (d && d->mutationCompositionObserver) {
     d->mutationCompositionObserver->observeGlobalBarrier(
         dxmt9::resources::mutation_observer::BarrierReason::DestroyReset);

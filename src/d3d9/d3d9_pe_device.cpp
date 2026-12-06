@@ -11,21 +11,22 @@
 
 #if defined(_WIN64)
 static_assert(sizeof(D3D9DeviceImpl) ==
-              106504 + sizeof(dxmt9::d3d9::pe::PeRecorderChunkTransaction));
+              106496 + sizeof(dxmt9::d3d9::pe::PeRecorderChunkTransaction));
 // Canonical artifact pins consumed by audit_d3d9_pe_abi_codegen.py. Keep the
 // expanded values beside the ownership-relative expression above so a change
 // to the transaction owner requires both PE ABI surfaces to be reviewed.
 // Stream offset/stride now live only in PeBindingView (128 bytes removed).
-static_assert(sizeof(D3D9DeviceImpl) == 106680);
+static_assert(sizeof(D3D9DeviceImpl) == 106672);
 static_assert(alignof(D3D9DeviceImpl) == 8);
 #elif defined(_WIN32)
 static_assert(sizeof(D3D9DeviceImpl) ==
-              105424 + sizeof(dxmt9::d3d9::pe::PeRecorderChunkTransaction));
+              105416 + sizeof(dxmt9::d3d9::pe::PeRecorderChunkTransaction));
 // The four-byte AUTOGEN mask consumes x64 padding; PE32 grows eight bytes
 // including alignment. No serialized or COM-vtable layout is affected.
-static_assert(sizeof(D3D9DeviceImpl) == 105544);
+static_assert(sizeof(D3D9DeviceImpl) == 105536);
 static_assert(alignof(D3D9DeviceImpl) == 8);
 #endif
+
 
 namespace {
 constexpr std::size_t kStableGenerateMipmapsCadenceBytes = 24u;
@@ -1207,14 +1208,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::PresentEx(const RECT* src, const RECT*
     PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
     // T2 device-lost gate.
     if (deviceNotReset_) {
-        if (peCaptureState_)
-            abortRenderTapeCapture("device_lost");
         return D3DERR_DEVICELOST;
     }
-    const bool renderTapeCaptureWasActive =
-        peCaptureState_ &&
-        peCaptureState_->renderTapeCapture.state() ==
-            dxmt9::d3d9::RenderTapeCaptureState::Capturing;
     D9CRect cs{}, cd{};
     if (src) cs = toR(*src); if (dst) cd = toR(*dst);
     const HRESULT flushHr = flushPeRecorder(PeRecorderFlushReason::Present);
@@ -1225,10 +1220,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::PresentEx(const RECT* src, const RECT*
     if (SUCCEEDED(hr)) {
         logPeRecorderStats("present_ex");
         markPePresentReturnedForCadence();
-        if (renderTapeCaptureWasActive)
-            finishRenderTapeCaptureAtPresentBoundary();
-        else if (peCaptureState_)
-            (void)armRenderTapeCaptureAtPresentBoundary();
     }
     return hr;
 }
@@ -1792,35 +1783,7 @@ void D3D9DeviceImpl::recordDrawIndexedPrimitiveUPCopy(std::uint32_t vertexBytes,
         });
 }
 
-bool D3D9DeviceImpl::chunkHasPresentRecord(const D9CCommandChunk& chunk) noexcept {
-    if (chunk.recordBytes < sizeof(D9CCommandChunkWireHeader) ||
-        d9cWireHandleValue(chunk.records) == 0u) {
-        return false;
-    }
-    const auto* bytes = reinterpret_cast<const std::byte*>(
-        static_cast<std::uintptr_t>(d9cWireHandleValue(chunk.records)));
-    D9CCommandChunkWireHeader header{};
-    std::memcpy(&header, bytes, sizeof(header));
-    if (header.recordCount != chunk.recordCount ||
-        header.recordHeaderSize != sizeof(D9CCommandChunkWireRecordHeader) ||
-        header.recordTableOffset > chunk.recordBytes ||
-        header.recordCount >
-            (chunk.recordBytes - header.recordTableOffset) /
-                sizeof(D9CCommandChunkWireRecordHeader)) {
-        return false;
-    }
-    for (std::uint32_t index = 0u; index < header.recordCount; ++index) {
-        D9CCommandChunkWireRecordHeader record{};
-        std::memcpy(&record,
-                    bytes + header.recordTableOffset +
-                        static_cast<std::size_t>(index) * sizeof(record),
-                    sizeof(record));
-        if (record.type == D9C_COMMAND_RECORD_PRESENT) {
-            return true;
-        }
-    }
-    return false;
-}
+
 
 HRESULT D3D9DeviceImpl::appendDrawPrimitiveRecord(D3DPRIMITIVETYPE type, UINT startVertex, UINT count) {
     Dxmt9PeAppendFamilyScope appendFamily(diagnostics_.get(), PeInterAppendCallFamily::Draw);
@@ -2343,39 +2306,7 @@ HRESULT D3D9DeviceImpl::AppendQueryIssueForChild(
     const HRESULT result = appendRecord(
         D9C_COMMAND_RECORD_QUERY_ISSUE,
         kStableQueryIssueCadenceBytes);
-    if (peCaptureState_ && SUCCEEDED(result)) {
-        auto *entry = findRenderTapeObject(query);
-        const bool captured = IsRenderTapeCaptureActiveForChild();
-        if (!entry || !dxmt9::d3d9::renderTapeAdvanceQueryCycle(
-                          entry->query, flags, captured)) {
-            dxmt9DeviceInfoLog(
-                "render_tape_capture query rejected reason=query_uncaptured_cycle "
-                "kind=%u generation=%u object_id=%llu registry_present=%d "
-                "query_type=%u issue_cycle=%llu active=%d captured_cycle=%d "
-                "flags=%u hr=0x%08x",
-                query.identity.kind, query.identity.generation,
-                static_cast<unsigned long long>(query.identity.objectId),
-                entry ? 1 : 0, entry ? entry->query.type : 0u,
-                static_cast<unsigned long long>(entry ? entry->query.issueCycle : 0u),
-                entry && entry->query.active ? 1 : 0,
-                entry && entry->query.capturedCycle ? 1 : 0,
-                flags, static_cast<unsigned>(result));
-            abortRenderTapeCapture("query_uncaptured_cycle");
-        } else if (!captured) {
-            dxmt9::d3d9::RenderTapeQueryDescriptorV4 descriptor{
-                .type = entry->query.type,
-                .dataBytes = dxmt9::d3d9::renderTapeQueryDataBytes(entry->query.type),
-                .initialState = static_cast<std::uint32_t>(
-                    dxmt9::d3d9::RenderTapeQueryInitialState::ClosedWithoutReplayResult),
-                .initialIssueCycle = entry->query.issueCycle,
-                .initialIssueOrdinal = entry->query.issueOrdinal};
-            if (entry->descriptor.size() != sizeof(descriptor)) {
-                abortRenderTapeCapture("query_descriptor");
-            } else {
-                std::memcpy(entry->descriptor.data(), &descriptor, sizeof(descriptor));
-            }
-        }
-    }
+
     return result;
 }
 
@@ -2385,92 +2316,7 @@ bool D3D9DeviceImpl::commandChunkReady() const noexcept {
         semanticBatchOwner()->constructionSucceeded();
 }
 
-PeRenderTapeChildResult D3D9DeviceImpl::GenerateMipmapsForChild(
-    const dxmt9::d3d9::pe::TextureRef &texture) noexcept {
-    if (!IsRenderTapeCaptureActiveForChild())
-        return {};
-    PeRenderTapeChildResult result{};
-    assertRecorderThreadConfined();
-    PeRecorderGuard recorderLock(
-        recorderState_.recorderMutex, recorderState_.recorderLockRequired);
-    if (!commandChunkReady())
-        return result;
-    result.handled = true;
 
-    // Isolate the explicit child command from a pending prefix. Once this
-    // route is selected, every later failure is terminal for this call: the
-    // old direct backend path must never duplicate an accepted bridge effect.
-    result.hr = flushPeRecorder(PeRecorderFlushReason::Child);
-    if (FAILED(result.hr)) return result;
-    // A preflush may have rejected/aborted the capture.  In that case the
-    // command was not yet selected for recording and the caller may retain its
-    // historical direct path.
-    if (!IsRenderTapeCaptureActiveForChild()) {
-        result.handled = false;
-        return result;
-    }
-    if (!texture.valid()) {
-        result.hr = D3DERR_INVALIDCALL;
-        return result;
-    }
-    PeRenderTapeCommitReceiptCollector collector{&result.receipt};
-    PeCaptureState *const captureState =
-        peCaptureState_ ? &*peCaptureState_ : nullptr;
-    if (!captureState)
-        return result;
-    PeRenderTapeCommitReceiptCollectorScope collectorScope(
-        captureState->renderTapeCommitCollector, collector);
-    armSemanticRecord(
-        dxmt9::d3d9::pe::PeSemanticProducerKind::GenerateMipmaps,
-        D9C_COMMAND_RECORD_GENERATE_MIPMAPS,
-        dxmt9::d3d9::pe::PeSemanticRecordInput{.texture0 = texture});
-    const HRESULT appendHr = appendRecord(
-        D9C_COMMAND_RECORD_GENERATE_MIPMAPS,
-        kStableGenerateMipmapsCadenceBytes);
-    const HRESULT flushHr = SUCCEEDED(appendHr)
-        ? flushPeRecorder(PeRecorderFlushReason::Child,
-                          PeRecorderFlushDisposition::Submit)
-        : appendHr;
-    result.hr = FAILED(appendHr) ? appendHr : flushHr;
-    // The scope deliberately remains active across CapacityPost and this
-    // empty/final flush.  appendRecord may have already accepted the isolated
-    // command before returning a later bookkeeping failure.
-    if (result.receipt.conflict) {
-        AbortRenderTapeCaptureForChild();
-        const HRESULT pendingHr = hr32(dxmt9c_device_wait_for_pending_work(dev_));
-        if (SUCCEEDED(result.hr)) result.hr = pendingHr;
-        return result;
-    }
-    if (result.receipt.hasAcceptedEvent()) {
-        const HRESULT waitHr = hr32(
-            dxmt9c_device_wait_render_tape_event_completion(
-                dev_, result.receipt.captureToken,
-                result.receipt.eventOrdinal));
-        if (FAILED(waitHr)) {
-            AbortRenderTapeCaptureForChild();
-            // Identity bookkeeping can fail after execution was accepted.
-            // Preserve the application fence without forging capture proof.
-            const HRESULT pendingHr = hr32(
-                dxmt9c_device_wait_for_pending_work(dev_));
-            if (SUCCEEDED(result.hr)) result.hr = pendingHr;
-            return result;
-        }
-        return result;
-    }
-    if (result.receipt.bridgeAccepted) {
-        // Capture metadata failed before an event identity could be stamped,
-        // but the runtime command may already have been accepted.  Abort the
-        // optional capture and drain normal device work without guessing an
-        // event ordinal; preserve any original recorder failure.
-        AbortRenderTapeCaptureForChild();
-        const HRESULT pendingHr = hr32(dxmt9c_device_wait_for_pending_work(dev_));
-        if (SUCCEEDED(result.hr)) result.hr = pendingHr;
-        return result;
-    }
-    AbortRenderTapeCaptureForChild();
-    if (SUCCEEDED(result.hr)) result.hr = D3DERR_DEVICELOST;
-    return result;
-}
 
 D3D9PeStateBlockContext *D3D9DeviceImpl::stateBlockContext() noexcept {
     return &stateBlockContext_;
