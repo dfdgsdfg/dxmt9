@@ -76,7 +76,7 @@ class D3D9VertexDeclImpl final : public IDirect3DVertexDeclaration9 {
   ULONG refs_ = 1;
   D9CVertexDecl *d_;
   IDirect3DDevice9 *device_;
-  D3D9PeShaderDeclarationContext *context_;
+  [[maybe_unused]] D3D9PeShaderDeclarationContext *context_;
   dxmt9::d3d9::pe::DeclarationRef wireObject_{};
 
 public:
@@ -90,8 +90,6 @@ public:
         dxmt9c_vdecl_get_wire_identity, wireObject_);
   }
   ~D3D9VertexDeclImpl() {
-    if (context_)
-      context_->NotifyRenderTapeObjectDestroyForChild(wireObject_);
     dxmt9c_vdecl_release(d_);
     if (device_)
       device_->Release();
@@ -164,8 +162,6 @@ class D3D9QueryImpl final : public IDirect3DQuery9 {
   D3D9PeQueryContext *context_;
   D3D9PeDiagnosticObserver *diagnostics_;
   dxmt9::d3d9::pe::QueryRef wireObject_{};
-  bool tapeTracking_ = false;
-  std::uint32_t tapeQueryType_ = 0u;
 
 public:
   D3D9QueryImpl(D9CQuery *q, IDirect3DDevice9 *device,
@@ -178,15 +174,8 @@ public:
     dxmt9::d3d9::pe::cacheWireObjectRef(
         q_,
         dxmt9c_query_get_wire_identity, wireObject_);
-    // Tracking is allocated once with the device, independently of arming.
-    // Capture-off GetData pays only the cached predicate below.
-    tapeTracking_ = context_ &&
-        context_->IsRenderTapeCaptureTrackingEnabledForChild();
-    if (tapeTracking_) tapeQueryType_ = dxmt9c_query_get_type(q_);
   }
   ~D3D9QueryImpl() {
-    if (context_)
-      context_->NotifyRenderTapeObjectDestroyForChild(wireObject_);
     dxmt9c_query_release(q_);
     if (device_)
       device_->Release();
@@ -271,36 +260,8 @@ public:
     const HRESULT flushHr = flushChildRecorder(context_);
     if (FAILED(flushHr))
       return flushHr;
-    if (tapeTracking_)
-      context_->BeginRenderTapeOrderedControlForChild(wireObject_.identity);
     const HRESULT hr = hr32(dxmt9c_query_get_data(q_, pData, size, flags));
-    if (tapeTracking_) {
-      const auto disposition =
-          hr == S_FALSE
-              ? dxmt9::d3d9::RenderTapeControlDisposition::Pending
-              : SUCCEEDED(hr)
-                    ? dxmt9::d3d9::RenderTapeControlDisposition::Completed
-                    : dxmt9::d3d9::RenderTapeControlDisposition::Failed;
-      dxmt9::d3d9::RenderTapeQueryGetDataControlV2 payload{
-          .flags = flags,
-          .hasOutput = pData != nullptr ? 1u : 0u,
-          .definedBytes = dxmt9::d3d9::renderTapeQueryDefinedBytes(
-              tapeQueryType_, static_cast<std::int32_t>(hr), pData != nullptr,
-              size),
-          .dataSize = size};
-      if (payload.definedBytes != 0u)
-        std::memcpy(payload.result.data(), pData, payload.definedBytes);
-      context_->NotifyRenderTapeOrderedControlForChild(
-          dxmt9::d3d9::RenderTapeOrderedControlHeader{
-              .identity = wireObject_.identity,
-              .kind = static_cast<std::uint32_t>(
-                  dxmt9::d3d9::RenderTapeControlKind::QueryGetData),
-              .disposition = static_cast<std::uint32_t>(disposition),
-              .resultCode = static_cast<std::int32_t>(hr),
-              .controlBytes = sizeof(payload)},
-          std::as_bytes(std::span(&payload, 1u)));
-      context_->EndRenderTapeExternalEffectForChild();
-    }
+
     return hr;
   }
 };

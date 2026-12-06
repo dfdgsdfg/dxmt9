@@ -692,12 +692,8 @@ bool D3D9DeviceImpl::clearPendingCommandChunk(
             dxmt9::d3d9::pe::RecorderCommitAction::DiscardAll;
     DXMT_ASSERT(discardAdmitted);
     if (!discardAdmitted) {
-        if (peCaptureState_) markRenderTapeInvalidOnce("commit_discard_settlement");
         return false;
     }
-    // Discarded chunks never acquire a tape ObjectDestroy event. Drain
-    // the logical pending refs before raw D9C retainer reset.
-    drainPendingRenderTapeChunk(false);
     // Discard path (device teardown, Reset, ResetEx): release the warm
     // retainer pins too, so nothing is still holding a unix object when
     // dxmt9c_device_reset* / dxmt9c_device_release runs.
@@ -746,8 +742,6 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
         poisonStateBlockTransaction();
         return D3DERR_DEVICELOST;
     }
-    PeCaptureState *const captureState =
-        peCaptureState_ ? &*peCaptureState_ : nullptr;
     std::int32_t injectedFaultHr = 0;
     // This seam is before any capture reservation and before entering the
     // unchanged C ABI call. Keep the sealed projection intact for retry.
@@ -761,32 +755,6 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
         }
         return static_cast<HRESULT>(injectedFaultHr);
     }
-            const bool capturePresent = captureState &&
-                captureState->renderTapeCapture.state() ==
-                    dxmt9::d3d9::RenderTapeCaptureState::Capturing &&
-                chunkHasPresentRecord(chunk);
-            bool presentMirrorReserved = false;
-            if (capturePresent) {
-                dxmt9DeviceInfoLog(
-                    "render_tape_capture captured_present_reserve_begin "
-                    "token=%llu",
-                    static_cast<unsigned long long>(
-                        captureState->renderTapeActiveCaptureToken));
-                const HRESULT reserveHr = hr32(
-                    dxmt9c_device_reserve_render_tape_present_capture(dev_));
-                dxmt9DeviceInfoLog(
-                    "render_tape_capture captured_present_reserve_end "
-                    "token=%llu hr=0x%08x disposition=%s",
-                    static_cast<unsigned long long>(
-                        captureState->renderTapeActiveCaptureToken),
-                    static_cast<unsigned>(reserveHr),
-                    SUCCEEDED(reserveHr) ? "reserved" : "failed");
-                if (SUCCEEDED(reserveHr)) {
-                    presentMirrorReserved = true;
-                } else {
-                    abortRenderTapeCapture("present_output_reserve");
-                }
-            }
             PeDiagnosticsState *const chunkDiagnostics =
                 dxmt9PeChunkCommitDiagnosticsEnabled()
                     ? diagnostics_.get()
@@ -806,46 +774,7 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
                 priorReturnNs =
                     chunkDiagnostics->peRecorderLastChunkReturnNs_;
             }
-            const bool captureWasActive = captureState &&
-                captureState->renderTapeCapture.state() ==
-                    dxmt9::d3d9::RenderTapeCaptureState::Capturing;
-            bool captureChunkPrepared = false;
-            bool captureDispositionFault = false;
-            if (captureWasActive) {
-                bool injectedCaptureThrow = false;
-                try {
-                    if (dxmt9PeConsumeRecorderFault(
-                            PeRecorderFaultPoint::CaptureThrow,
-                            injectedFaultHr)) {
-                        injectedCaptureThrow = true;
-                        throw std::bad_alloc();
-                    }
-                    captureChunkPrepared = prepareRenderTapeChunkCapture(
-                        chunk, info);
-                } catch (...) {
-                    abortRenderTapeCapture(injectedCaptureThrow
-                        ? "fault_capture_throw"
-                        : "capture_prepare_exception");
-                    captureChunkPrepared = false;
-                }
-            }
-            D9CCommandChunk submittedChunk = chunk;
-            if (captureChunkPrepared && captureState &&
-                captureState->renderTapeCapture.state() ==
-                    dxmt9::d3d9::RenderTapeCaptureState::Capturing &&
-                captureState->renderTapeActiveCaptureToken != 0u) {
-                submittedChunk.renderTapeCaptureToken =
-                    captureState->renderTapeActiveCaptureToken;
-                submittedChunk.renderTapeEventOrdinal =
-                    static_cast<std::uint64_t>(
-                        captureState->renderTapeCapture.eventCount()) + 1u;
-            }
-            if (!commitTransaction.recordCaptureReservation(
-                    captureState
-                        ? captureState->renderTapeActiveCaptureToken
-                        : 0u,
-                    submittedChunk.renderTapeEventOrdinal,
-                    presentMirrorReserved || captureChunkPrepared)) {
+            if (!commitTransaction.recordCaptureReservation(0u, 0u, false)) {
                 (void)commitTransaction.poison();
                 poisonStateBlockTransaction();
                 return D3DERR_DEVICELOST;
@@ -857,21 +786,8 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
                 segmented
                     ? dxmt9c_device_commit_chunk_segmented(
                           dev_, &segmented->transport)
-                    : dxmt9c_device_commit_chunk(dev_, &submittedChunk));
+                    : dxmt9c_device_commit_chunk(dev_, &chunk));
             if (peTraceActive) dxmt9PeTraceChunkEnd(dev_);
-            // This is the only authoritative PE-side acceptance point for a
-            // capture event. Stamp before any later capture settlement or
-            // diagnostics can fail; callers may then wait on this exact
-            // token/ordinal without predicting the next event.
-            if (captureState &&
-                captureState->renderTapeCommitCollector &&
-                SUCCEEDED(bridgeHr)) {
-                PeRenderTapeCommitReceipt accepted{};
-                accepted.bridgeAccepted = true;
-                accepted.captureToken = submittedChunk.renderTapeCaptureToken;
-                accepted.eventOrdinal = submittedChunk.renderTapeEventOrdinal;
-                captureState->renderTapeCommitCollector->observe(accepted);
-            }
             HRESULT hr = bridgeHr;
             // Once the C ABI call returned, the unchanged ABI cannot tell us
             // whether the provider published before reporting failure. Turn
@@ -900,9 +816,6 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
                 if (!commitTransaction.poison()) {
                     poisonStateBlockTransaction();
                     return D3DERR_DEVICELOST;
-                }
-                if (captureState) {
-                    markRenderTapeInvalidOnce("commit_bridge_settlement");
                 }
                 poisonStateBlockTransaction();
                 return D3DERR_DEVICELOST;
@@ -956,14 +869,6 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
                     tokens->bridgeEffectUnknown();
                 }
                 poisonStateBlockTransaction();
-                if (presentMirrorReserved) {
-                    dxmt9c_device_cancel_render_tape_present_capture(dev_);
-                }
-                if (captureState &&
-                    captureState->renderTapeCapture.state() ==
-                        dxmt9::d3d9::RenderTapeCaptureState::Capturing) {
-                    abortRenderTapeCapture("bridge_commit");
-                }
                 const bool bridgeSettled =
                     commitTransaction.recordBridgeResult(false);
                 if (!bridgeSettled || !commitTransaction.poisoned()) {
@@ -971,18 +876,6 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
                     return D3DERR_DEVICELOST;
                 }
                 return hr;
-            }
-            if (captureWasActive && dxmt9PeConsumeRecorderFault(
-                    PeRecorderFaultPoint::CaptureDisposition,
-                    injectedFaultHr)) {
-                // This is an accepted bridge, so the command remains
-                // irreversible; only the optional capture is rejected. Keep
-                // the capture token alive until the recorder transaction has
-                // settled the reserved token/ordinal below. Aborting here
-                // would clear that identity and turn an optional capture
-                // failure into a spurious device-loss result.
-                captureDispositionFault = true;
-                captureChunkPrepared = false;
             }
             const bool transactionBridgeSettled =
                 commitTransaction.recordBridgeResult(true);
@@ -996,17 +889,10 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
             auto settlementPhase = bridgePlan.next();
             const auto capturePlan = dxmt9::d3d9::pe::settleRecorderCommit({
                 .phase = settlementPhase,
-                .event = captureChunkPrepared
-                    ? dxmt9::d3d9::pe::RecorderCommitEvent::CaptureMaterialized
-                    : captureWasActive
-                        ? dxmt9::d3d9::pe::RecorderCommitEvent::CaptureRejected
-                        : dxmt9::d3d9::pe::RecorderCommitEvent::CaptureSkipped,
+                .event = dxmt9::d3d9::pe::RecorderCommitEvent::CaptureSkipped,
             });
             if (!capturePlan.valid()) {
                 DXMT_ASSERT(false && "invalid capture settlement");
-                if (captureState) {
-                    markRenderTapeInvalidOnce("commit_capture_settlement");
-                }
                 if (!commitTransaction.poison()) {
                     poisonStateBlockTransaction();
                     return D3DERR_DEVICELOST;
@@ -1014,17 +900,9 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
                 poisonStateBlockTransaction();
                 return D3DERR_DEVICELOST;
             } else {
-                const auto disposition = captureChunkPrepared
-                    ? dxmt9::d3d9::pe::RecorderChunkCaptureDisposition::Materialized
-                    : captureWasActive
-                            ? dxmt9::d3d9::pe::RecorderChunkCaptureDisposition::Rejected
-                            : dxmt9::d3d9::pe::RecorderChunkCaptureDisposition::Skipped;
-                if (!commitTransaction.captureReservationMatches(
-                        captureState
-                            ? captureState->renderTapeActiveCaptureToken
-                            : 0u,
-                        submittedChunk.renderTapeEventOrdinal,
-                        presentMirrorReserved || captureChunkPrepared)) {
+                const auto disposition =
+                    dxmt9::d3d9::pe::RecorderChunkCaptureDisposition::Skipped;
+                if (!commitTransaction.captureReservationMatches(0u, 0u, false)) {
                     (void)commitTransaction.poison();
                     poisonStateBlockTransaction();
                     return D3DERR_DEVICELOST;
@@ -1047,19 +925,13 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
                     return D3DERR_DEVICELOST;
                 }
                 if (auto* tokens = allFamilySemanticObserver()) {
-                    const auto disposition = captureChunkPrepared
-                        ? dxmt9::d3d9::pe::PeSemanticCaptureDisposition::Materialized
-                        : captureWasActive
-                            ? dxmt9::d3d9::pe::PeSemanticCaptureDisposition::Rejected
-                            : dxmt9::d3d9::pe::PeSemanticCaptureDisposition::Skipped;
+                    const auto disposition =
+                        dxmt9::d3d9::pe::PeSemanticCaptureDisposition::Skipped;
                     if (!tokens->settleCapture(disposition)) {
                         (void)commitTransaction.poison();
                         poisonStateBlockTransaction();
                         return D3DERR_DEVICELOST;
                     }
-                }
-                if (captureDispositionFault) {
-                    abortRenderTapeCapture("fault_capture_disposition");
                 }
             }
             if (settledPhase) {
@@ -1074,126 +946,6 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
                                         info.payloadBytes,
                                         info.handleCount, info.wireBytes,
                                         fillGapNs, activeFillNs, bridgeNs);
-                }
-                // Copy the exact sealed canonical bytes only after the
-                // bridge accepted them. The source remains valid until
-                // flushPendingCommandChunk resets its builder below.
-                if (captureChunkPrepared) {
-                    captureCommittedRenderTapeChunk(chunk, info);
-                } else if (captureState && !captureWasActive) {
-                    observeRenderTapeFirstAccessChunk(chunk, info);
-                }
-            }
-            if (presentMirrorReserved) {
-                if (FAILED(hr)) {
-                    dxmt9c_device_cancel_render_tape_present_capture(dev_);
-                } else if (captureState &&
-                           captureState->renderTapeCapture.state() ==
-                               dxmt9::d3d9::RenderTapeCaptureState::Capturing) {
-                    const auto outputBpp = captureState->renderTapeOutputDesc
-                        ? dxmt9::d3d9::renderTapeLinearBytesPerPixel(
-                              captureState->renderTapeOutputDesc->format)
-                        : 0u;
-                    const bool outputExtentFits = captureState->renderTapeOutputDesc &&
-                        outputBpp != 0u &&
-                        captureState->renderTapeOutputDesc->height != 0u &&
-                        captureState->renderTapeOutputDesc->width <=
-                            std::numeric_limits<std::uint64_t>::max() /
-                                captureState->renderTapeOutputDesc->height / outputBpp;
-                    const auto outputBytes = outputExtentFits
-                        ? static_cast<std::uint64_t>(
-                              captureState->renderTapeOutputDesc->width) *
-                              captureState->renderTapeOutputDesc->height * outputBpp
-                        : 0u;
-                    bool outputBufferReady = outputExtentFits &&
-                        outputBytes <=
-                            std::numeric_limits<std::size_t>::max();
-                    std::vector<std::byte> outputPixels;
-                    if (outputBufferReady) {
-                        try {
-                            outputPixels.resize(
-                                static_cast<std::size_t>(outputBytes));
-                        } catch (...) {
-                            outputBufferReady = false;
-                        }
-                    }
-                    if (!outputBufferReady) {
-                        dxmt9c_device_cancel_render_tape_present_capture(dev_);
-                        abortRenderTapeCapture("present_output_buffer");
-                        return hr;
-                    }
-                    D9CRenderTapePresentCaptureResult output{};
-                    const HRESULT finishHr = hr32(
-                        dxmt9c_device_finish_render_tape_present_capture(
-                            dev_, &output, outputPixels.data(),
-                            outputPixels.size()));
-                    std::vector<std::byte> sourcePixels;
-                    D9CRenderTapePresentSourceCaptureResult source{};
-                    HRESULT sourceFinishHr = D3DERR_NOTAVAILABLE;
-                    if (SUCCEEDED(finishHr) && outputBufferReady) {
-                        try {
-                            sourcePixels.resize(
-                                static_cast<std::size_t>(outputBytes));
-                            sourceFinishHr = hr32(
-                                dxmt9c_device_finish_render_tape_present_source_capture(
-                                    dev_, &source, sourcePixels.data(),
-                                    sourcePixels.size()));
-                        } catch (...) {
-                            sourceFinishHr = D3DERR_OUTOFVIDEOMEMORY;
-                        }
-                    }
-                    bool sourceDigestMatches = false;
-                    if (SUCCEEDED(sourceFinishHr) &&
-                        source.status ==
-                            D9C_RENDER_TAPE_PRESENT_SOURCE_CAPTURE_COMPLETE) {
-                        dxmt9::d3d9::RenderTapeDigest sourceDigest{};
-                        std::memcpy(sourceDigest.data(), source.sha256,
-                                    sourceDigest.size());
-                        sourceDigestMatches =
-                            dxmt9::d3d9::RenderTapeCaptureSession::sha256(
-                                sourcePixels) == sourceDigest;
-                    }
-                    if (SUCCEEDED(finishHr) &&
-                        output.status ==
-                            D9C_RENDER_TAPE_PRESENT_CAPTURE_COMPLETE &&
-                        outputExtentFits &&
-                        output.width == captureState->renderTapeOutputDesc->width &&
-                        output.height == captureState->renderTapeOutputDesc->height &&
-                        output.format == captureState->renderTapeOutputDesc->format &&
-                        output.byteCount == outputBytes &&
-                        SUCCEEDED(sourceFinishHr) &&
-                        source.status ==
-                            D9C_RENDER_TAPE_PRESENT_SOURCE_CAPTURE_COMPLETE &&
-                        source.width == captureState->renderTapeOutputDesc->width &&
-                        source.height == captureState->renderTapeOutputDesc->height &&
-                        source.format == captureState->renderTapeOutputDesc->format &&
-                        source.byteCount == outputBytes &&
-                        sourceDigestMatches) {
-                        dxmt9::d3d9::RenderTapeDigest digest{};
-                        std::memcpy(digest.data(), output.sha256,
-                                    digest.size());
-                        captureState->renderTapeExpectedDigest = digest;
-                        captureState->renderTapeExpectedPixels = std::move(outputPixels);
-                        captureState->renderTapeExpectedSourcePixels =
-                            std::move(sourcePixels);
-                    } else {
-                        dxmt9c_device_cancel_render_tape_present_capture(dev_);
-                        abortRenderTapeCapture("present_output_or_source_finish");
-                    }
-                } else {
-                    dxmt9c_device_cancel_render_tape_present_capture(dev_);
-                }
-            }
-            if (commitTransaction.phase() ==
-                    dxmt9::d3d9::pe::RecorderChunkTransactionPhase::BridgeAccepted) {
-                // A malformed capture settlement is handled by the existing
-                // fail-closed diagnostics path above; command publication is
-                // still complete and cannot be retracted.
-                if (!commitTransaction.recordCaptureResult(
-                        dxmt9::d3d9::pe::RecorderChunkCaptureDisposition::Rejected)) {
-                    (void)commitTransaction.poison();
-                    poisonStateBlockTransaction();
-                    return D3DERR_DEVICELOST;
                 }
             }
             return hr;
@@ -1272,13 +1024,9 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(
         return D3DERR_DEVICELOST;
     }
     const auto payloadBytes = semanticPayloadBytes;
-    // Render Tape consumes the owner-generated canonical contiguous blob on
-    // the PE side. Ordinary production may pass the same owner's immutable
-    // segmented regions directly; neither form uses a second builder.
     const bool useSegmented =
         recorderState_.commandChunkTransport ==
-            D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1 &&
-        peCaptureState_ == nullptr;
+            D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1;
     dxmt9::d3d9::pe::SegmentedCommandChunk segmented{};
     dxmt9::d3d9::pe::PeSemanticSegmentedEmission semanticSegmented{};
     dxmt9::d3d9::pe::PeSemanticExactFixedEmission semanticExact{};
@@ -1396,9 +1144,7 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(
             beginDrain.valid() &&
             beginDrain.action() ==
                 dxmt9::d3d9::pe::RecorderCommitAction::BeginDrain;
-        if (!beginDrainAdmitted && peCaptureState_) {
-            markRenderTapeInvalidOnce("commit_begin_drain_settlement");
-        }
+
         if (!beginDrainAdmitted) {
             (void)recorderState_.chunkTransaction.poison();
             poisonStateBlockTransaction();
@@ -1407,14 +1153,7 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(
         const auto drainPhase = beginDrainAdmitted
             ? beginDrain.next()
             : dxmt9::d3d9::pe::RecorderCommitPhase::Draining;
-        if (peCaptureState_) {
-            const bool recordDestroy =
-                peCaptureState_->renderTapeCapture.state() ==
-                    dxmt9::d3d9::RenderTapeCaptureState::Capturing;
-            // Capture materialization/rejection has settled before this
-            // call. Drain exactly once, then reset the builder.
-            drainPendingRenderTapeChunk(recordDestroy);
-        }
+
         const auto finishDrain = dxmt9::d3d9::pe::settleRecorderCommit({
             .phase = drainPhase,
             .event = dxmt9::d3d9::pe::RecorderCommitEvent::DrainComplete,
@@ -1455,10 +1194,7 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(
             poisonStateBlockTransaction();
             return D3DERR_DEVICELOST;
         }
-        if ((!finishDrainAdmitted || !resetAdmitted || !warmAdmitted) &&
-            peCaptureState_) {
-            markRenderTapeInvalidOnce("commit_cleanup_settlement");
-        }
+
         if (!recordCapacityPost(true)) {
             (void)recorderState_.chunkTransaction.poison();
             poisonStateBlockTransaction();

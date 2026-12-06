@@ -4,11 +4,10 @@
  * All methods delegate to the dxmt9c_* C API from dxmt9/device_c.h.
  *
  * This is a header rather than a TU so the cold subsystems (SWVP, PE
- * diagnostics, Render Tape capture, cold COM) can be compiled separately
+ * diagnostics, cold COM) can be compiled separately
  * while the hot recorder/append path stays visible for inlining. Everything
  * at namespace scope here is `inline`: a `static` would give each including
- * TU its own copy, and for the mutable state (the Render Tape producer /
- * publisher atomics, the PE call-tracking thread_locals) separate copies
+ * TU its own copy, and for mutable PE call-tracking thread_locals separate copies
  * would be a correctness bug, not just duplication. */
 
 #include <algorithm>
@@ -50,7 +49,6 @@
 #include "d3d9_pe_diagnostic_observer.hpp"
 #include "d3d9_pe_stateblock_shadow.hpp"
 #include "d3d9_pe_com_cache.hpp"
-#include "d3d9_pe_capture_state.hpp"
 #include "d3d9_pe_commit_transition.hpp"
 #include "d3d9_pe_chunk_builder.hpp"
 #include "d3d9_pe_retained_binding.hpp"
@@ -58,13 +56,6 @@
 #include "d3d9_pe_diagnostics_state.hpp"
 #include "d3d9_pe_fvf_transaction.hpp"
 #include "d3d9_pe_producer.hpp"
-#include "d3d9_pe_render_tape_publisher.hpp"
-#include "d3d9_pe_render_tape_capture.hpp"
-#include "device_c_render_tape_capture_layout.hpp"
-#include "device_c_render_tape_descriptors.hpp"
-#include "device_c_render_tape_first_access_locator.hpp"
-#include "device_c_render_tape_identity.hpp"
-#include "device_c_render_tape_origin_locator.hpp"
 #include "d3d9_pe_process_vertices.hpp"
 #include "d3d9_pe_public_allocation.hpp"
 #include "d3d9_pe_recorder.hpp"
@@ -97,12 +88,6 @@ using dxmt9::d3d9::pe::process_vertices::processFvfXyzbPosition;
 using dxmt9::d3d9::pe::process_vertices::processVertices;
 using dxmt9::d3d9::pe::process_vertices::ProcessShaderIo;
 using dxmt9::d3d9::pe::process_vertices::vertexElementTypeSize;
-using dxmt9::d3d9::RenderTapeQueryDescriptor;
-using dxmt9::d3d9::RenderTapeShaderDescriptor;
-using dxmt9::d3d9::RenderTapeInitialContentDisposition;
-using dxmt9::d3d9::RenderTapeTextureDimension;
-using dxmt9::d3d9::RenderTapeTextureDescriptorV2;
-using dxmt9::d3d9::RenderTapeVertexDeclDescriptor;
 
 inline D3DFORMAT exposeAdapterDisplayFormat(D3DFORMAT fmt) {
     if (fmt == D3DFMT_A8R8G8B8) return D3DFMT_X8R8G8B8;
@@ -212,77 +197,6 @@ inline bool dxmt9PeRecorderChunkLogEnabled() {
     return enabled;
 }
 
-inline bool dxmt9PeRenderTapeCaptureEnabled() {
-    static const bool enabled =
-        dxmt9::util::getenvFlag("DXMT9_RENDER_TAPE_CAPTURE") &&
-        [] {
-            const auto profile =
-                dxmt9::util::getenvString("DXMT9_RENDER_TAPE_PROFILE");
-            const auto actionProfile =
-                dxmt9::util::getenvString("DXMT9_RENDER_TAPE_ACTION_PROFILE");
-            return dxmt9PeRenderTapeCaptureEnabledFromText(
-                true, profile, actionProfile);
-        }();
-    return enabled;
-}
-
-inline std::uint32_t dxmt9PeRenderTapeCaptureProfile() {
-    if (!dxmt9PeRenderTapeCaptureEnabled()) {
-        return dxmt9::d3d9::kRenderTapeProfileFrame;
-    }
-    static const std::uint32_t profile = [] {
-        const auto value =
-            dxmt9::util::getenvString("DXMT9_RENDER_TAPE_PROFILE");
-        return dxmt9PeRenderTapeProfileFromText(value);
-    }();
-    return profile;
-}
-
-inline std::uint32_t dxmt9PeRenderTapeCaptureSkipPresents() {
-    if (!dxmt9PeRenderTapeCaptureEnabled()) {
-        return 0u;
-    }
-    static const std::uint32_t skip =
-        dxmt9::util::getenvU32("DXMT9_RENDER_TAPE_SKIP_PRESENTS").value_or(0u);
-    return skip;
-}
-
-inline dxmt9::d3d9::RenderTapeCaptureLimits
-dxmt9PeRenderTapeCaptureLimits(bool captureEnabled) {
-    if (!captureEnabled) return {};
-    return dxmt9PeRenderTapeCaptureLimitsFromText(true,
-        dxmt9::util::getenvString("DXMT9_RENDER_TAPE_MAX_EVENTS"),
-        dxmt9::util::getenvString("DXMT9_RENDER_TAPE_MAX_BLOB_ENTRIES"),
-        dxmt9::util::getenvString("DXMT9_RENDER_TAPE_MAX_BLOB_BYTES"));
-}
-
-inline std::atomic<D3D9PeRenderTapeBootstrapProducer>
-    dxmt9PeRenderTapeBootstrapProducer{nullptr};
-inline std::atomic<D3D9PeRenderTapeArtifactPublisher>
-    dxmt9PeRenderTapeArtifactPublisher{nullptr};
-
-inline void dxmt9PeSetRenderTapeBootstrapProducer(
-    D3D9PeRenderTapeBootstrapProducer producer) noexcept {
-    dxmt9PeRenderTapeBootstrapProducer.store(producer,
-                                             std::memory_order_release);
-}
-
-inline void dxmt9PeSetRenderTapeArtifactPublisher(
-    D3D9PeRenderTapeArtifactPublisher publisher) noexcept {
-    dxmt9PeRenderTapeArtifactPublisher.store(publisher,
-                                             std::memory_order_release);
-}
-
-// R-BACK-2.52 (Inline Const Delta, opt-in): read once at first use. Off
-// (default/unset) keeps every Draw* record on the pre-existing standalone
-// D9C_COMMAND_RECORD_SET_*_CONST_* + fixed-size record path verbatim
-// (R-BACK-2.52(a)). On, appendDrawPrimitiveRecord /
-// appendDrawIndexedPrimitiveRecord drain the six pending const shadows' merged
-// dirty ranges directly into canonical draw-record constant sections (R-BACK-2.52(b)).
-// Non-draw const consumers (ProcessVertices, chunkBarrierFlush's drain, the
-// UP draw variants — see appendDrawPrimitiveUPRecordWithFvf /
-// appendDrawIndexedPrimitiveUPRecordWithFvf) are untouched by this flag and
-// always use the standalone flush (R-BACK-2.52(e)).
 inline bool dxmt9PeInlineConstDeltaEnabled() {
     static const bool enabled = dxmt9::util::getenvFlag("DXMT9_PE_INLINE_CONST_DELTA");
     return enabled;
@@ -644,12 +558,6 @@ inline D9CRect toR(const RECT& r) {
 // table here avoids dragging core_format into the PE TU. Returns 0 for
 // unknown/unsupported formats; the caller must fall through to the
 // normal create path on 0.
-static_assert(
-    dxmt9::d3d9::render_tape_d3d_format::X4R4G4B4 ==
-    static_cast<std::uint32_t>(D3DFMT_X4R4G4B4));
-static_assert(
-    dxmt9::d3d9::render_tape_d3d_format::R32F ==
-    static_cast<std::uint32_t>(D3DFMT_R32F));
 
 /* =========================================================================
  * Shader bytecode + vertex declaration validators.
@@ -953,12 +861,7 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
     // keeps the large fixed arenas out of the COM object and makes allocation
     // failure a device-creation failure, never a legacy final-wire fallback.
     std::unique_ptr<PeProductionSemanticRecorderState> semanticRecorderState_{};
-    // The complete Render Tape lifecycle is cold. The nullable owner leaves
-    // only one pointer in the normal renderer and constructs no capture
-    // storage when capture/tracking is disabled.
-    std::unique_ptr<PeCaptureState> peCaptureState_{};
-    // Every optional PE diagnostic payload lives behind this one pointer.
-    // Capture correctness state remains in peCaptureState_, and recorder
+    // Recorder diagnostics are optional, and recorder
     // protocol accounting remains in recorderState_.
     std::unique_ptr<PeDiagnosticsState> diagnostics_{};
 
@@ -1183,7 +1086,7 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
     dxmt9::d3d9::pe::PeChunkContext currentChunkContext() const;
 
     // Value-owned sparse producer shared by ordinary draws, oversized batches,
-    // SWVP overrides, and Render Tape bootstrap snapshots.
+    // SWVP overrides.
     bool buildSparseStateForRecord(
         const dxmt9::d3d9::pe::PeDrawParams& params,
         bool forceFullSnapshot = false,
@@ -2008,169 +1911,6 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
     void recordDrawIndexedPrimitiveUPCopy(std::uint32_t vertexBytes,
                                           std::uint32_t indexBytes);
 
-    RenderTapeLiveObject *findRenderTapeObject(
-        const dxmt9::d3d9::pe::PeWireObjectRef &object) noexcept;
-
-    const RenderTapeLiveObject *findRenderTapeObject(
-        const dxmt9::d3d9::pe::PeWireObjectRef &object) const noexcept;
-
-    bool hasRenderTapeDeadObject(
-        const dxmt9::d3d9::pe::PeWireObjectRef &object) const noexcept;
-
-    void markRenderTapeInvalidOnce(
-        const char *reason,
-        const dxmt9::d3d9::pe::PeWireObjectRef *object = nullptr,
-        std::uint32_t subresource =
-            std::numeric_limits<std::uint32_t>::max(),
-        const dxmt9::d3d9::RenderTapeCaptureLayoutDiagnostic &diagnostic =
-            {}) noexcept;
-
-    void abortRenderTapeCapture(const char *reason) noexcept;
-    bool beginRenderTapeIdentityCaptureV4() noexcept;
-    bool finishRenderTapeIdentityCaptureV4(
-        std::uint64_t presentOrdinal) noexcept;
-    void cancelRenderTapeIdentityCaptureV4() noexcept;
-    bool beginRenderTapeJournalV4(std::uint64_t &ordinal) noexcept;
-    bool endRenderTapeJournalV4(std::uint64_t ordinal) noexcept;
-
-    RenderTapeObjectRegistration registerRenderTapeObject(
-        const dxmt9::d3d9::pe::PeWireObjectRef &object,
-        std::span<const std::byte> descriptor,
-        std::span<const std::byte> immutablePayload,
-        RenderTapeLiveObject::Role role = RenderTapeLiveObject::Role::Ordinary,
-        std::uint32_t replacementRestart = 0u) noexcept;
-
-    // Hand the PresentOutput role back before a new admission names a holder,
-    // and again whenever an arm attempt ends without an active interval. A
-    // retained holder is the r6 GT2 failure: every retry re-admitted a fresh
-    // back-buffer wrapper while the previous one stayed live and roled, so the
-    // arm saw two through eight present outputs, and a recycled wire object id
-    // then collided with the stale entry and marked the registry invalid for
-    // the rest of the process.
-    void releaseRenderTapePresentOutputRole(
-        const D9CWireObjectIdentity *next) noexcept;
-
-    bool admitRenderTapePresentOutput() noexcept;
-
-    bool unregisterRenderTapeObject(
-        const dxmt9::d3d9::pe::PeWireObjectRef &object) noexcept;
-
-    bool recordRenderTapeCpuBytes(
-        const dxmt9::d3d9::pe::PeWireObjectRef &object,
-        std::uint32_t subresource, std::uint64_t byteOffset,
-        std::span<const std::byte> bytes) noexcept;
-
-    bool renderTapeObjectSubresourceDesc(
-        const RenderTapeLiveObject &entry,
-        const dxmt9::d3d9::pe::PeWireObjectRef &object,
-        std::uint32_t subresource, D9CSurfaceDesc &out) const noexcept;
-
-    dxmt9::d3d9::RenderTapeBlockMutationStatus recordRenderTapeBlockBytes(
-        const dxmt9::d3d9::pe::PeWireObjectRef &object,
-        std::uint32_t subresource,
-        const dxmt9::d3d9::RenderTapeBlockLockLayout &layout,
-        std::span<const std::byte> bytes) noexcept;
-
-    dxmt9::d3d9::RenderTapeBlockMutationStatus recordRenderTapeLinearBytes(
-        const dxmt9::d3d9::pe::PeWireObjectRef &object,
-        std::uint32_t subresource,
-        const dxmt9::d3d9::RenderTapeLinearLockLayout &layout,
-        std::span<const std::byte> bytes) noexcept;
-
-    dxmt9::d3d9::RenderTapeBlockMutationStatus recordRenderTapeVolumeBytes(
-        const dxmt9::d3d9::pe::PeWireObjectRef &object,
-        std::uint32_t subresource,
-        const dxmt9::d3d9::RenderTapeVolumeLockLayout &layout,
-        std::span<const std::byte> bytes) noexcept;
-
-    void logRenderTapeMutationFailure(
-        const char *route,
-        dxmt9::d3d9::RenderTapeBlockMutationStatus status,
-        const dxmt9::d3d9::pe::PeWireObjectRef &object,
-        std::uint32_t subresource, std::uint32_t fullRowBytes,
-        std::uint32_t fullRows, std::uint32_t rowBytes,
-        std::uint32_t rows, std::uint32_t pitch,
-        std::span<const std::byte> bytes) const noexcept;
-
-    bool produceRenderTapeBootstrap(
-        dxmt9::d3d9::RenderTapeCaptureBootstrapSeed &seed) noexcept;
-
-    bool advanceRenderTapeArmBoundary(
-        dxmt9::d3d9::RenderTapeArmBoundaryPhase requested) noexcept;
-
-    bool snapshotRenderTapeResourcesAtArmBoundary() noexcept;
-
-    // An arm attempt that does not reach an active interval must hand the
-    // PresentOutput role back immediately. Deferring it to the next attempt
-    // leaves a stale live entry across the window in which the C-side wire
-    // registry can recycle its object id at a newer generation.
-    bool armRenderTapeCaptureAtPresentBoundary();
-
-    bool armRenderTapeCaptureAtPresentBoundaryInterval();
-
-    // Bounded capture-rejection attribution shared by the CpuUnlock append
-    // branches. Every field is already-owned session state; nothing here
-    // relaxes a predicate or raises a capacity.
-    void logRenderTapeMutationRejection(
-        const char *reason, const char *detail,
-        const dxmt9::d3d9::pe::PeWireObjectRef &object,
-        std::uint32_t subresource, std::uint64_t bytes,
-        dxmt9::d3d9::RenderTapeCaptureStatus status) noexcept;
-
-    // Append one CpuUnlock mutation event for an already-admitted object and
-    // attribute the exact failing branch. The r6 GT2 log reported only
-    // `first_abort reason=block_resource_mutation`, which cannot distinguish a
-    // missing registry entry, a subresource outside the admitted content
-    // shape, blob admission, and the mutation event itself. The two session
-    // steps are therefore driven separately here — `resourceMutationBytes`
-    // performs exactly this blob-register-then-mutate pair, so splitting it
-    // narrows attribution without changing what is admitted or when the tape
-    // fails closed.
-    bool appendRenderTapeUnlockMutation(
-        const dxmt9::d3d9::pe::PeWireObjectRef &object,
-        std::uint32_t subresource, const char *reason) noexcept;
-
-    bool renderTapeObjectAdmitted(
-        const D9CWireObjectIdentity &identity) const noexcept;
-
-    void removeRenderTapeObjectAdmitted(
-        const D9CWireObjectIdentity &identity) noexcept;
-
-    bool renderTapeNullRtReferenceAdmitted(
-        const D9CWireObjectIdentity &identity,
-        const dxmt9::d3d9::RenderTapeOriginLocator *originLocator,
-        const dxmt9::d3d9::ImportedChunkView *chunk) const noexcept;
-    bool materializeRenderTapeObjectForReference(
-        const D9CWireObjectIdentity &identity,
-        std::uint32_t handleIndex =
-            std::numeric_limits<std::uint32_t>::max(),
-        std::uint32_t recordIndex =
-            std::numeric_limits<std::uint32_t>::max(),
-        std::uint32_t recordType = 0u,
-        const dxmt9::d3d9::RenderTapeOriginLocator *originLocator =
-            nullptr,
-        const dxmt9::d3d9::ImportedChunkView *currentChunk = nullptr) noexcept;
-
-    bool admitRenderTapeChunkHandles(
-        const D9CCommandChunk &chunk,
-        const PeCommandChunkCommitInfo &info) noexcept;
-
-    void observeRenderTapeFirstAccessChunk(
-        const D9CCommandChunk &chunk,
-        const PeCommandChunkCommitInfo &info) noexcept;
-
-    bool prepareRenderTapeChunkCapture(
-        const D9CCommandChunk& chunk,
-        const PeCommandChunkCommitInfo& info) noexcept;
-
-    void captureCommittedRenderTapeChunk(
-        const D9CCommandChunk& chunk,
-        const PeCommandChunkCommitInfo& info) noexcept;
-
-    static bool chunkHasPresentRecord(const D9CCommandChunk& chunk) noexcept;
-
-    void finishRenderTapeCaptureAtPresentBoundary() noexcept;
-
     HRESULT commitPendingCommandChunk(
         PeRecorderFlushReason commitReason, const D9CCommandChunk& chunk,
         const PeCommandChunkCommitInfo& info,
@@ -2569,8 +2309,6 @@ public:
     // COM surface -- in the hot owning TU. Keep AddRef/Release inline.
 private:
     HRESULT FlushPeRecorderForChild() noexcept;
-    PeRenderTapeChildResult GenerateMipmapsForChild(
-        const dxmt9::d3d9::pe::TextureRef &) noexcept;
 
 public:
     void LockStateBlockOperationForChild() noexcept;
@@ -2580,121 +2318,6 @@ public:
     void PoisonStateBlockRecorderForChild() noexcept;
     HRESULT FlushPeRecorderForBufferHazardForChild(
         const dxmt9::d3d9::pe::BufferRef &buffer) noexcept;
-    void NotifyRenderTapeObjectDefineForChild(
-        const dxmt9::d3d9::pe::PeWireObjectRef &object,
-        std::span<const std::byte> descriptor,
-        std::span<const std::byte> immutablePayload = {}) noexcept;
-    bool IsRenderTapeCaptureActiveForChild() const noexcept;
-    bool IsRenderTapeCaptureTrackingEnabledForChild() const noexcept;
-    void BeginRenderTapeOrderedControlForChild(
-        const D9CWireObjectIdentity &identity) noexcept;
-    void BeginRenderTapeResourceMutationForChild(
-        const D9CWireObjectIdentity &identity) noexcept;
-    void EndRenderTapeExternalEffectForChild() noexcept;
-    void BeginRenderTapeVolumeUnlockForChild(
-        D9CTexture *texture, std::uint32_t subresource) noexcept;
-    void AbortRenderTapeCaptureForChild(
-        const char *origin = __builtin_FUNCTION(),
-        unsigned originLine = __builtin_LINE()) noexcept;
-    void RejectRenderTapeCaptureForChild(
-        dxmt9::d3d9::RenderTapeCaptureRejectionReason reason,
-        const dxmt9::d3d9::pe::PeWireObjectRef &object,
-        std::uint32_t subresource,
-        const dxmt9::d3d9::RenderTapeCaptureLayoutDiagnostic &diagnostic)
-        noexcept;
-    dxmt9::d3d9::RenderTapeFullSnapshotStatus
-    RenderTapeFullSnapshotStatusForChild(
-        const dxmt9::d3d9::pe::PeWireObjectRef &object,
-        std::uint32_t subresource, std::uint32_t fullRowBytes,
-        std::uint32_t fullRows, std::uint64_t fullBytes) const noexcept;
-    void NotifyRenderTapeBlockMutationForChild(
-        const dxmt9::d3d9::pe::PeWireObjectRef &object,
-        std::uint32_t subresource,
-        const dxmt9::d3d9::RenderTapeBlockLockLayout &layout,
-        std::span<const std::byte> bytes) noexcept;
-    void NotifyRenderTapeLinearMutationForChild(
-        const dxmt9::d3d9::pe::PeWireObjectRef &object,
-        std::uint32_t subresource,
-        const dxmt9::d3d9::RenderTapeLinearLockLayout &layout,
-        std::span<const std::byte> bytes) noexcept;
-
-    void NotifyRenderTapeVolumeLockForChild(
-        const dxmt9::d3d9::pe::PeWireObjectRef &object,
-        std::uint32_t subresource, std::uint32_t flags) noexcept;
-    bool FinishRenderTapeVolumeLockForChild(
-        const dxmt9::d3d9::pe::PeWireObjectRef &object,
-        std::uint32_t subresource, bool unlockSucceeded,
-        bool &writable) noexcept;
-    void NotifyRenderTapeVolumeSnapshotForChild(
-        const dxmt9::d3d9::pe::PeWireObjectRef &object,
-        std::uint32_t subresource,
-        const dxmt9::d3d9::RenderTapeVolumeLockLayout &layout,
-        std::span<const std::byte> bytes, bool writable) noexcept;
-
-    // UpdateTexture is a full-resource SYSTEMMEM -> DEFAULT copy. Keep the
-    // normal command record untouched, but use its successful append as the
-    // capture-only registry commit point. Before an interval, the resulting
-    // bytes become the destination's future exact seed. During an interval,
-    // only an already-admitted destination is safe: materializing an unseen
-    // destination with post-copy bytes would move the initial state across the
-    // command boundary and make replay depend on an unproven refinement. The
-    // successful copy is still retained for a later retry.
-    void applyRenderTapeUpdateTextureClosure(
-        const dxmt9::d3d9::pe::PeWireObjectRef &source,
-        const dxmt9::d3d9::pe::PeWireObjectRef &destination) noexcept;
-
-    void NotifyRenderTapeSurfaceAliasForChild(
-        const dxmt9::d3d9::pe::PeWireObjectRef &surface,
-        const dxmt9::d3d9::pe::PeWireObjectRef &parentTexture,
-        std::uint32_t subresource,
-        const D9CSurfaceDesc &descriptor) noexcept;
-    void NotifyRenderTapeStandaloneSurfaceForChild(
-        const dxmt9::d3d9::pe::PeWireObjectRef &surface,
-        const D9CSurfaceDesc &descriptor) noexcept;
-
-    bool retireRenderTapeObject(
-        const D9CWireObjectIdentity &identity, bool recordDestroy,
-        const char *failureReason) noexcept;
-
-    void retireRenderTapeAliasesForParent(
-        const D9CWireObjectIdentity &parent, bool recordDestroy = true) noexcept;
-
-    void drainPendingRenderTapeChunk(bool recordDestroy) noexcept;
-
-    void NotifyRenderTapeObjectDestroyForChild(
-        const dxmt9::d3d9::pe::PeWireObjectRef &object) noexcept;
-    void NotifyRenderTapeResourceMutationForChild(
-        const dxmt9::d3d9::pe::PeWireObjectRef &object,
-        dxmt9::d3d9::RenderTapeMutationKind kind, std::uint32_t subresource,
-        std::uint64_t byteOffset,
-        std::span<const std::byte> bytes,
-        dxmt9::d3d9::RenderTapeBufferMutationDisposition bufferDisposition)
-        noexcept;
-    void NotifyRenderTapeOrderedControlForChild(
-        const dxmt9::d3d9::RenderTapeOrderedControlHeader &fixed,
-        std::span<const std::byte> payload) noexcept;
-    void notifyRenderTapeCreatedObject(
-        const dxmt9::d3d9::pe::PeWireObjectRef &object,
-        std::span<const std::byte> descriptor,
-        std::span<const std::byte> immutablePayload = {}) noexcept;
-    void notifyRenderTapeCreatedBuffer(
-        D9CBuffer *buffer,
-        const dxmt9::d3d9::pe::PeWireObjectRef &object) noexcept;
-    void notifyRenderTapeCreatedTexture(
-        D9CTexture *texture,
-        const dxmt9::d3d9::pe::PeWireObjectRef &object,
-        dxmt9::d3d9::RenderTapeTextureDimension dimension) noexcept;
-    void notifyRenderTapeCreatedVertexDecl(
-        D9CVertexDecl *decl,
-        const dxmt9::d3d9::pe::PeWireObjectRef &object,
-        std::span<const std::byte> elements, std::size_t elementCount) noexcept;
-    void notifyRenderTapeCreatedQuery(
-        D9CQuery *query,
-        const dxmt9::d3d9::pe::PeWireObjectRef &object) noexcept;
-    void notifyRenderTapeCreatedShader(
-        D9CShader *shader,
-        const dxmt9::d3d9::pe::PeWireObjectRef &object,
-        uint32_t stage) noexcept;
     bool IsStateBlockRecordingForChild() const noexcept;
     void InvalidateStateBlockShadowForChild() noexcept;
     void AddDefaultPoolResourceRefForChild() noexcept;
@@ -2812,10 +2435,6 @@ public:
             : std::chrono::steady_clock::time_point{};
         assertRecorderThreadConfined();
         PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
-        const bool renderTapeCaptureWasActive =
-            peCaptureState_ &&
-            peCaptureState_->renderTapeCapture.state() ==
-                dxmt9::d3d9::RenderTapeCaptureState::Capturing;
         const auto presentTimingStart = recordPresentTiming
             ? std::chrono::steady_clock::now()
             : std::chrono::steady_clock::time_point{};
@@ -2823,8 +2442,6 @@ public:
         auto presentTimingAppendEnd = presentTimingStart;
         auto presentTimingFlushEnd = presentTimingStart;
         if (deviceNotReset_) {
-            if (peCaptureState_)
-                abortRenderTapeCapture("device_lost");
             return D3DERR_DEVICELOST;
         }
         dxmt9DeviceDebugLog("device_present device=%p wnd=%p src=%s dst=%s dirty=%p",
@@ -2931,11 +2548,6 @@ public:
             notePeStatsDecimationPresent();
             notePeThreadSamplerPresent();
             notePeCopyMaterializationPresent();
-            if (renderTapeCaptureWasActive) {
-                finishRenderTapeCaptureAtPresentBoundary();
-            } else if (peCaptureState_) {
-                (void)armRenderTapeCaptureAtPresentBoundary();
-            }
         }
         return flushHr;
     }

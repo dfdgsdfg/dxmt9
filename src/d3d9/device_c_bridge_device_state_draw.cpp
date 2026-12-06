@@ -20,6 +20,12 @@
     }                                                                   \
   } while (false)
 
+extern "C" int32_t dxmt9c_device_wait_for_pending_work(D9CDevice* device) {
+  if (!dxmt9::d3d9::drainDirectQueue(device))
+    return dxmt9::d3d9::DirectQueueFailure{};
+  return 0;
+}
+
 extern "C" void dxmt9c_device_addref(D9CDevice* arg0) {
   (void)dxmt9::d3d9::drainDirectQueue(arg0, "dxmt9c_device_addref");
   dxmt9p_device_addref(arg0);
@@ -296,65 +302,6 @@ extern "C" int32_t dxmt9c_device_commit_chunk_segmented(
     D9CDevice* arg0,
     const D9CCommandChunkSegmentedTransportV1* transport) {
   return dxmt9p_device_commit_chunk_segmented(arg0, transport);
-}
-
-extern "C" int32_t dxmt9c_device_classify_render_tape_primary_backbuffer(
-    D9CDevice* arg0, const D9CWireObjectIdentity* identity,
-    uint32_t* outIsPrimary) {
-  if (!outIsPrimary) return dxmt9::core::D3DERR_INVALIDCALL;
-  *outIsPrimary = 0u;
-  DXMT9_TERMINAL_OR_RETURN(arg0);
-  // Classification reads retained host metadata only. It must not settle a
-  // replay prefix or introduce an initializer/source publication boundary.
-  return dxmt9p_device_classify_render_tape_primary_backbuffer(
-      arg0, identity, outIsPrimary);
-}
-
-extern "C" int32_t dxmt9c_device_reserve_render_tape_present_capture(
-    D9CDevice* arg0) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_reserve_render_tape_present_capture");
-  return dxmt9p_device_reserve_render_tape_present_capture(arg0);
-}
-
-extern "C" int32_t dxmt9c_device_finish_render_tape_present_capture(
-    D9CDevice* arg0, D9CRenderTapePresentCaptureResult* out, void* bytes,
-    uint64_t capacity) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_finish_render_tape_present_capture");
-  return dxmt9p_device_finish_render_tape_present_capture(
-      arg0, out, bytes, capacity);
-}
-
-extern "C" int32_t
-dxmt9c_device_finish_render_tape_present_source_capture(
-    D9CDevice* arg0, D9CRenderTapePresentSourceCaptureResult* out,
-    void* bytes, uint64_t capacity) {
-  DXMT9_DRAIN_OR_RETURN(
-      arg0, "dxmt9c_device_finish_render_tape_present_source_capture");
-  return dxmt9p_device_finish_render_tape_present_source_capture(
-      arg0, out, bytes, capacity);
-}
-
-extern "C" void dxmt9c_device_cancel_render_tape_present_capture(
-    D9CDevice* arg0) {
-  if (arg0) dxmt9p_device_cancel_render_tape_present_capture(arg0);
-}
-
-extern "C" int32_t dxmt9c_device_capture_render_tape_d24x8_snapshot(
-    D9CDevice* arg0, const D9CRenderTapeD24X8SnapshotRequest* request,
-    D9CRenderTapeD24X8SnapshotResult* out, void* bytes, uint64_t capacity) {
-  DXMT9_DRAIN_OR_RETURN(
-      arg0, "dxmt9c_device_capture_render_tape_d24x8_snapshot");
-  return dxmt9p_device_capture_render_tape_d24x8_snapshot(
-      arg0, request, out, bytes, capacity);
-}
-
-extern "C" int32_t dxmt9c_device_capture_render_tape_color_snapshot(
-    D9CDevice* arg0, const D9CRenderTapeColorSnapshotRequest* request,
-    D9CRenderTapeColorSnapshotResult* out, void* bytes, uint64_t capacity) {
-  DXMT9_DRAIN_OR_RETURN(
-      arg0, "dxmt9c_device_capture_render_tape_color_snapshot");
-  return dxmt9p_device_capture_render_tape_color_snapshot(
-      arg0, request, out, bytes, capacity);
 }
 
 extern "C" int32_t dxmt9c_device_draw_indexed_primitive(D9CDevice* arg0, uint32_t type, int32_t baseVertex, uint32_t minVertex, uint32_t numVertices, uint32_t startIndex, uint32_t count) {

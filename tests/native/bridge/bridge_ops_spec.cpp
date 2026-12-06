@@ -69,15 +69,6 @@ void testCommandChunkBridgeOpsAreGenerated() {
                     dxmt9c_device_commit_chunk_segmented),
         "segmented transport opcode is generated");
   check(inRange(dxmt9::bridge::BridgeOpcode::
-                    dxmt9c_device_finish_render_tape_present_capture),
-        "capture-only PresentComplete finish opcode is generated");
-  check(inRange(dxmt9::bridge::BridgeOpcode::
-                    dxmt9c_device_finish_render_tape_present_source_capture),
-        "capture-only source-before-Present finish opcode is generated");
-  check(inRange(dxmt9::bridge::BridgeOpcode::
-                    dxmt9c_device_finish_render_tape_identity_capture),
-        "capture-only production identity finish opcode is generated");
-  check(inRange(dxmt9::bridge::BridgeOpcode::
                     dxmt9c_texture_get_wire_identity),
         "texture identity opcode is generated");
   check(inRange(dxmt9::bridge::BridgeOpcode::

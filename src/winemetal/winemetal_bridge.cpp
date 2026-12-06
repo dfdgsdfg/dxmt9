@@ -109,7 +109,6 @@ enum class BridgeDetail : std::size_t {
   ResourceUnlock,
   QueryGetData,
   FrameWait,
-  RenderTapePresentCapture,
   ShaderCompile,
   Count,
 };
@@ -217,7 +216,6 @@ const char* bridgeDetailName(BridgeDetail detail) {
   case BridgeDetail::ResourceUnlock: return "resource_unlock";
   case BridgeDetail::QueryGetData: return "query_get_data";
   case BridgeDetail::FrameWait: return "frame_wait_call";
-  case BridgeDetail::RenderTapePresentCapture: return "render_tape_present_capture";
   case BridgeDetail::ShaderCompile: return "shader_compile";
   case BridgeDetail::Count: break;
   }
@@ -335,26 +333,7 @@ BridgeClass classifyBridgeClass(unsigned int code) {
     return BridgeClass::Surface;
 
   case BridgeOpcode::dxmt9c_device_present:
-  case BridgeOpcode::dxmt9c_device_reserve_render_tape_present_capture:
-  case BridgeOpcode::dxmt9c_device_finish_render_tape_present_capture:
-  case BridgeOpcode::dxmt9c_device_finish_render_tape_present_source_capture:
-  case BridgeOpcode::dxmt9c_device_finish_render_tape_identity_capture:
-  case BridgeOpcode::dxmt9c_device_begin_render_tape_identity_capture_v3:
-  case BridgeOpcode::dxmt9c_device_note_render_tape_identity_cut_v3:
-  case BridgeOpcode::dxmt9c_device_finish_render_tape_identity_capture_v3:
-  case BridgeOpcode::dxmt9c_device_cancel_render_tape_identity_capture_v3:
-  case BridgeOpcode::dxmt9c_device_begin_render_tape_identity_capture_v4:
-  case BridgeOpcode::dxmt9c_device_note_render_tape_identity_cut_v4:
-  case BridgeOpcode::dxmt9c_device_finish_render_tape_identity_capture_v4:
-  case BridgeOpcode::dxmt9c_device_cancel_render_tape_identity_capture_v4:
-  case BridgeOpcode::dxmt9c_device_wait_render_tape_event_completion:
   case BridgeOpcode::dxmt9c_device_wait_for_pending_work:
-  case BridgeOpcode::dxmt9c_device_cancel_render_tape_present_capture:
-  case BridgeOpcode::dxmt9c_device_capture_render_tape_d24x8_snapshot:
-  case BridgeOpcode::dxmt9c_device_capture_render_tape_d24s8_snapshot:
-  case BridgeOpcode::dxmt9c_device_capture_render_tape_event_query_checkpoint:
-  case BridgeOpcode::dxmt9c_device_capture_render_tape_color_snapshot:
-  case BridgeOpcode::dxmt9c_device_classify_render_tape_primary_backbuffer:
   case BridgeOpcode::dxmt9c_swapchain_present:
   case BridgeOpcode::dxmt9c_device_get_swap_chain:
   case BridgeOpcode::dxmt9c_device_get_swap_chain_count:
@@ -498,19 +477,8 @@ bool classifyBridgeDetail(unsigned int code, BridgeDetail& detail) {
   case BridgeOpcode::dxmt9c_device_present:
     detail = BridgeDetail::Present;
     return true;
-  case BridgeOpcode::dxmt9c_device_reserve_render_tape_present_capture:
-  case BridgeOpcode::dxmt9c_device_finish_render_tape_present_capture:
-  case BridgeOpcode::dxmt9c_device_finish_render_tape_present_source_capture:
-  case BridgeOpcode::dxmt9c_device_finish_render_tape_identity_capture:
-  case BridgeOpcode::dxmt9c_device_wait_render_tape_event_completion:
   case BridgeOpcode::dxmt9c_device_wait_for_pending_work:
-  case BridgeOpcode::dxmt9c_device_cancel_render_tape_present_capture:
-  case BridgeOpcode::dxmt9c_device_capture_render_tape_d24x8_snapshot:
-  case BridgeOpcode::dxmt9c_device_capture_render_tape_d24s8_snapshot:
-  case BridgeOpcode::dxmt9c_device_capture_render_tape_event_query_checkpoint:
-  case BridgeOpcode::dxmt9c_device_capture_render_tape_color_snapshot:
-  case BridgeOpcode::dxmt9c_device_classify_render_tape_primary_backbuffer:
-    detail = BridgeDetail::RenderTapePresentCapture;
+    detail = BridgeDetail::Present;
     return true;
   case BridgeOpcode::dxmt9c_swapchain_present:
     detail = BridgeDetail::SwapchainPresent;

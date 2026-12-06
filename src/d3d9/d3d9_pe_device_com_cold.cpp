@@ -87,12 +87,6 @@ D3D9DeviceImpl::D3D9DeviceImpl(D9CDevice* dev, IDirect3D9Ex* factory,
     , extended_(extended)
     , semanticRecorderState_(
           std::make_unique<PeProductionSemanticRecorderState>())
-    , peCaptureState_(makePeCaptureState(
-          dxmt9PeRenderTapeCaptureEnabled(),
-          dxmt9PeRenderTapeCaptureLimits(
-              dxmt9PeRenderTapeCaptureEnabled()),
-          dxmt9PeRenderTapeCaptureProfile(),
-          dxmt9PeRenderTapeCaptureSkipPresents()))
     , diagnostics_(makePeDiagnosticsState(
           this, dxmt9PeResolvedDiagnosticsConfig()))
     , creationWindow_(window)
@@ -976,8 +970,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noex
         return D3DERR_DEVICELOST;
     }
     releaseRecordedStateBlockRefs();
-    if (peCaptureState_)
-        BeginRenderTapeOrderedControlForChild({});
     const HRESULT hr = hr32(dxmt9c_device_reset(dev_, &cpp));
     if (SUCCEEDED(hr)) {
         dxmt9PeReleaseWsiBindingAfterQuiescence(oldBinding);
@@ -1012,24 +1004,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noex
         }
         recorderState_.stateBlockTransaction.resetFailed();
     }
-    if (peCaptureState_ &&
-        peCaptureState_->renderTapeCapture.state() ==
-            dxmt9::d3d9::RenderTapeCaptureState::Capturing) {
-        const dxmt9::d3d9::RenderTapeResetControl payload{
-            .reclaimedGeneration = 0u, .terminal = 1u};
-        NotifyRenderTapeOrderedControlForChild(
-            dxmt9::d3d9::RenderTapeOrderedControlHeader{
-                .kind = static_cast<std::uint32_t>(
-                    dxmt9::d3d9::RenderTapeControlKind::Reset),
-                .disposition = static_cast<std::uint32_t>(
-                    SUCCEEDED(hr)
-                        ? dxmt9::d3d9::RenderTapeControlDisposition::Terminal
-                        : dxmt9::d3d9::RenderTapeControlDisposition::Failed),
-                .resultCode = static_cast<std::int32_t>(hr),
-                .controlBytes = sizeof(payload)},
-            std::as_bytes(std::span(&payload, 1u)));
-        abortRenderTapeCapture("reset");
-    }
+
     return hr;
 }
 
@@ -1130,45 +1105,13 @@ void    STDMETHODCALLTYPE D3D9DeviceImpl::SetGammaRamp(UINT swapChain, DWORD fla
                         this, swapChain, (unsigned)flags,
                         static_cast<const void*>(ramp));
     if (!ramp) return;
-    const bool captureGamma =
-        peCaptureState_ &&
-        peCaptureState_->renderTapeCapture.state() ==
-            dxmt9::d3d9::RenderTapeCaptureState::Capturing;
-    if (captureGamma) {
-        // A direct state mutation is an ordering boundary. Seal any
-        // pending draw/state chunk before journaling GammaRampSet so the
-        // provider cannot apply the new LUT ahead of older work.
-        const HRESULT flushHr =
-            flushPeRecorder(PeRecorderFlushReason::Barrier);
-        if (FAILED(flushHr)) {
-            abortRenderTapeCapture("gamma_ramp_barrier");
-        }
-    }
-    if (captureGamma)
-        BeginRenderTapeOrderedControlForChild({});
     // Byte-copy: D3DGAMMARAMP is a POD (3 * 256 * WORD). sizeof
     // is the safe shape regardless of any future struct growth.
     std::memcpy(&gammaRamp_, ramp, sizeof(D3DGAMMARAMP));
     if (dev_) {
         dxmt9c_device_set_gamma_ramp(dev_, reinterpret_cast<const uint16_t*>(ramp));
     }
-    if (captureGamma && peCaptureState_ &&
-        peCaptureState_->renderTapeCapture.state() ==
-            dxmt9::d3d9::RenderTapeCaptureState::Capturing) {
-        const auto *bytes = reinterpret_cast<const std::byte *>(ramp);
-        NotifyRenderTapeOrderedControlForChild(
-            dxmt9::d3d9::RenderTapeOrderedControlHeader{
-                .identity = {},
-                .kind = static_cast<std::uint32_t>(
-                    dxmt9::d3d9::RenderTapeControlKind::GammaRampSet),
-                .disposition = static_cast<std::uint32_t>(
-                    dxmt9::d3d9::RenderTapeControlDisposition::Completed),
-                .resultCode = 0,
-                .controlBytes = dxmt9::d3d9::kRenderTapeGammaRampBytes,
-            },
-            std::span<const std::byte>(
-                bytes, dxmt9::d3d9::kRenderTapeGammaRampBytes));
-    }
+
 }
 
 void    STDMETHODCALLTYPE D3D9DeviceImpl::GetGammaRamp(UINT swapChain, D3DGAMMARAMP* p) noexcept {
@@ -1238,9 +1181,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateTexture(UINT w, UINT h, UINT lev
     if (SUCCEEDED(D3D9PeValidateTexture(
             *ppTex, static_cast<IDirect3DDevice9*>(this),
             &validatedTexture))) {
-        notifyRenderTapeCreatedTexture(
-            t, validatedTexture.wire(),
-            dxmt9::d3d9::RenderTapeTextureDimension::Texture2D);
+
     }
     // Wine base_vidmem_accounting_policy expects a strictly-decreasing
     // budget on non-Ex devices; ex_vidmem_accounting_policy expects
@@ -1294,9 +1235,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateVolumeTexture(UINT w, UINT h, UI
     if (SUCCEEDED(D3D9PeValidateTexture(
             *ppTex, static_cast<IDirect3DDevice9*>(this),
             &validatedTexture))) {
-        notifyRenderTapeCreatedTexture(
-            t, validatedTexture.wire(),
-            dxmt9::d3d9::RenderTapeTextureDimension::Volume);
+
     }
     dxmt9DeviceDebugLog("device_create_volume_texture -> texture=%p", *ppTex);
     return S_OK;
@@ -1341,9 +1280,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateCubeTexture(UINT size, UINT leve
     if (SUCCEEDED(D3D9PeValidateTexture(
             *ppTex, static_cast<IDirect3DDevice9*>(this),
             &validatedTexture))) {
-        notifyRenderTapeCreatedTexture(
-            t, validatedTexture.wire(),
-            dxmt9::d3d9::RenderTapeTextureDimension::Cube);
+
     }
     dxmt9DeviceDebugLog("device_create_cube_texture -> texture=%p", *ppTex);
     return S_OK;
@@ -1381,7 +1318,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateVertexBuffer(UINT len, DWORD usa
     if (SUCCEEDED(D3D9PeValidateVertexBuffer(
             *ppBuf, static_cast<IDirect3DDevice9*>(this),
             &validatedBuffer))) {
-        notifyRenderTapeCreatedBuffer(b, validatedBuffer.wire());
+
     }
     dxmt9DeviceDebugLog("device_create_vertex_buffer -> buffer=%p", *ppBuf);
     return S_OK;
@@ -1420,7 +1357,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateIndexBuffer(UINT len, DWORD usag
     if (SUCCEEDED(D3D9PeValidateIndexBuffer(
             *ppBuf, static_cast<IDirect3DDevice9*>(this),
             &validatedBuffer))) {
-        notifyRenderTapeCreatedBuffer(b, validatedBuffer.wire());
+
     }
     dxmt9DeviceDebugLog("device_create_index_buffer -> buffer=%p", *ppBuf);
     return S_OK;
@@ -1682,7 +1619,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::UpdateTexture(IDirect3DBaseTexture9* s
     // destination remains unchanged; the normal command bytes are also
     // left on their existing failure path.
     if (SUCCEEDED(appendHr)) {
-        applyRenderTapeUpdateTextureClosure(sourceWire, destinationWire);
+
     }
     if (FAILED(appendHr) || !palettizedUpdate) {
         return appendHr;
@@ -2647,11 +2584,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateVertexDeclaration(
     if (SUCCEEDED(D3D9PeValidateVertexDecl(
             *ppVD, static_cast<IDirect3DDevice9*>(this),
             &validatedDeclaration))) {
-        notifyRenderTapeCreatedVertexDecl(
-            d, validatedDeclaration.wire(),
-            std::span<const std::byte>(
-                reinterpret_cast<const std::byte *>(tmp),
-                n * sizeof(tmp[0])), n);
+
     }
     return S_OK;
 }
@@ -2694,7 +2627,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateVertexShader(const DWORD* pFn,
     if (SUCCEEDED(D3D9PeValidateVertexShader(
             *ppVS, static_cast<IDirect3DDevice9*>(this),
             &validatedShader))) {
-        notifyRenderTapeCreatedShader(s, validatedShader.wire(), 0u);
+
     }
     return S_OK;
 }
@@ -2789,7 +2722,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreatePixelShader(const DWORD* pFn,
     if (SUCCEEDED(D3D9PeValidatePixelShader(
             *ppPS, static_cast<IDirect3DDevice9*>(this),
             &validatedShader))) {
-        notifyRenderTapeCreatedShader(s, validatedShader.wire(), 1u);
+
     }
     return S_OK;
 }
@@ -2906,7 +2839,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateQuery(D3DQUERYTYPE type,
     if (SUCCEEDED(D3D9PeValidateQuery(
             *ppQ, static_cast<IDirect3DDevice9*>(this),
             &validatedQuery))) {
-        notifyRenderTapeCreatedQuery(q, validatedQuery.wire());
+
     }
     return S_OK;
 }
@@ -2933,21 +2866,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::WaitForVBlank(UINT sc) noexcept {
     notePeDeviceCallAfterPresent("WaitForVBlank");
     assertRecorderThreadConfined();
     PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
-    if (peCaptureState_)
-        BeginRenderTapeOrderedControlForChild({});
     const HRESULT hr = hr32(dxmt9c_device_wait_for_vblank(dev_, sc));
-    const dxmt9::d3d9::RenderTapeFlushWaitControl payload{.waitedSeqId = 0u};
-    NotifyRenderTapeOrderedControlForChild(
-        dxmt9::d3d9::RenderTapeOrderedControlHeader{
-            .kind = static_cast<std::uint32_t>(
-                dxmt9::d3d9::RenderTapeControlKind::FlushWait),
-            .disposition = static_cast<std::uint32_t>(
-                SUCCEEDED(hr)
-                    ? dxmt9::d3d9::RenderTapeControlDisposition::Completed
-                    : dxmt9::d3d9::RenderTapeControlDisposition::Failed),
-            .resultCode = static_cast<std::int32_t>(hr),
-            .controlBytes = sizeof(payload)},
-        std::as_bytes(std::span(&payload, 1u)));
     return hr;
 }
 
@@ -3095,8 +3014,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ResetEx(D3DPRESENT_PARAMETERS* pPP,
         return D3DERR_DEVICELOST;
     }
     releaseRecordedStateBlockRefs();
-    if (peCaptureState_)
-        BeginRenderTapeOrderedControlForChild({});
     const HRESULT hr = hr32(dxmt9c_device_reset_ex(dev_, &cpp,
         pFsMode ? &cdme : nullptr));
     if (SUCCEEDED(hr)) {
@@ -3125,24 +3042,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ResetEx(D3DPRESENT_PARAMETERS* pPP,
         }
         recorderState_.stateBlockTransaction.resetFailed();
     }
-    if (peCaptureState_ &&
-        peCaptureState_->renderTapeCapture.state() ==
-            dxmt9::d3d9::RenderTapeCaptureState::Capturing) {
-        const dxmt9::d3d9::RenderTapeResetControl payload{
-            .reclaimedGeneration = 0u, .terminal = 1u};
-        NotifyRenderTapeOrderedControlForChild(
-            dxmt9::d3d9::RenderTapeOrderedControlHeader{
-                .kind = static_cast<std::uint32_t>(
-                    dxmt9::d3d9::RenderTapeControlKind::Reset),
-                .disposition = static_cast<std::uint32_t>(
-                    SUCCEEDED(hr)
-                        ? dxmt9::d3d9::RenderTapeControlDisposition::Terminal
-                        : dxmt9::d3d9::RenderTapeControlDisposition::Failed),
-                .resultCode = static_cast<std::int32_t>(hr),
-                .controlBytes = sizeof(payload)},
-            std::as_bytes(std::span(&payload, 1u)));
-        abortRenderTapeCapture("reset_ex");
-    }
+
     return hr;
 }
 
@@ -3208,11 +3108,7 @@ HRESULT D3D9DeviceImpl::resolveImplicitDeclForFvf(
                                     wrapper,
                                     static_cast<IDirect3DDevice9*>(this),
                                     &validated))) {
-                                notifyRenderTapeCreatedVertexDecl(
-                                    decl, validated.wire(),
-                                    std::span<const std::byte>(
-                                        reinterpret_cast<const std::byte *>(tmp),
-                                        n * sizeof(tmp[0])), n);
+
                             }
                         }
                         return wrapper;

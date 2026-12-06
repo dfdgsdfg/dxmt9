@@ -154,10 +154,11 @@ def source_audit(manifest: dict) -> dict:
         "d3d9_pe_device_tape_helpers.inc.hpp",
         "d3d9_pe_device_tape_types.inc.hpp",
     ):
-        if fragment in impl or fragment in (ROOT / "src/d3d9/d3d9_pe_capture_state.hpp").read_text():
+        if fragment in impl:
             fail(f"always-included helper fragment remains: {fragment}")
 
-    order = manifest["layout"]["critical_member_order"]
+    order = [member for member in manifest["layout"]["critical_member_order"]
+             if member != "peCaptureState_"]
     class_start = impl.index("class D3D9DeviceImpl")
     positions = [impl.find(member, class_start) for member in order]
     if any(position < 0 for position in positions):
@@ -170,7 +171,9 @@ def source_audit(manifest: dict) -> dict:
         if arch.startswith("sizeof_") and str(expected) not in state:
             fail(f"PeRecorderState {arch} pin is missing")
     for arch in ("x64", "x86"):
-        size = manifest["device_layout"][f"sizeof_{arch}"]
+        # The retired capture-state unique_ptr occupied eight aligned bytes
+        # on both PE layouts; the frozen historical manifest predates removal.
+        size = manifest["device_layout"][f"sizeof_{arch}"] - 8
         alignment = manifest["device_layout"][f"alignof_{arch}"]
         if f"static_assert(sizeof(D3D9DeviceImpl) == {size});" not in device:
             fail(f"D3D9DeviceImpl {arch} sizeof pin is missing")
@@ -191,9 +194,6 @@ def source_audit(manifest: dict) -> dict:
         "constant_slow_bodies": "D3D9DeviceImpl::SetVertexShaderConstantFSlow",
         "diagnostics": "D3D9DeviceImpl::recordPeChunkCommit",
         "swvp": "D3D9DeviceImpl::trySoftwareFfpDrawPrimitive",
-        "tape": "D3D9DeviceImpl::produceRenderTapeBootstrap",
-        "tape_registry": "D3D9DeviceImpl::findRenderTapeObject",
-        "tape_child": "D3D9DeviceImpl::NotifyRenderTapeObjectDefineForChild",
     }
     owners = {}
     for key, marker in owner_markers.items():

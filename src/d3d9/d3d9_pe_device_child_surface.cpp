@@ -30,33 +30,6 @@ T* peNewNoexcept(Args&&... args) noexcept {
   }
 }
 
-namespace rt_format = dxmt9::d3d9::render_tape_d3d_format;
-static_assert(rt_format::R8G8B8 == D3DFMT_R8G8B8);
-static_assert(rt_format::A8R8G8B8 == D3DFMT_A8R8G8B8);
-static_assert(rt_format::X8R8G8B8 == D3DFMT_X8R8G8B8);
-static_assert(rt_format::R5G6B5 == D3DFMT_R5G6B5);
-static_assert(rt_format::X1R5G5B5 == D3DFMT_X1R5G5B5);
-static_assert(rt_format::A1R5G5B5 == D3DFMT_A1R5G5B5);
-static_assert(rt_format::A4R4G4B4 == D3DFMT_A4R4G4B4);
-static_assert(rt_format::X4R4G4B4 == D3DFMT_X4R4G4B4);
-static_assert(rt_format::A8 == D3DFMT_A8);
-static_assert(rt_format::A8B8G8R8 == D3DFMT_A8B8G8R8);
-static_assert(rt_format::X8B8G8R8 == D3DFMT_X8B8G8R8);
-static_assert(rt_format::A16B16G16R16 == D3DFMT_A16B16G16R16);
-static_assert(rt_format::A32B32G32R32F == D3DFMT_A32B32G32R32F);
-static_assert(rt_format::A8P8 == D3DFMT_A8P8);
-static_assert(rt_format::P8 == D3DFMT_P8);
-static_assert(rt_format::L8 == D3DFMT_L8);
-static_assert(rt_format::A8L8 == D3DFMT_A8L8);
-static_assert(rt_format::V8U8 == D3DFMT_V8U8);
-static_assert(rt_format::Q8W8V8U8 == D3DFMT_Q8W8V8U8);
-static_assert(rt_format::L16 == D3DFMT_L16);
-static_assert(rt_format::DXT1 == D3DFMT_DXT1);
-static_assert(rt_format::DXT2 == D3DFMT_DXT2);
-static_assert(rt_format::DXT3 == D3DFMT_DXT3);
-static_assert(rt_format::DXT4 == D3DFMT_DXT4);
-static_assert(rt_format::DXT5 == D3DFMT_DXT5);
-
 // Wine's d3dkmthk.h is not in the llvm-mingw SDK; inline the minimum
 // surface needed for the D3DKMTCreateDCFromMemory call path used by
 // `ex_user_memory_getdc_dib_identity`. Layout matches Wine's
@@ -89,13 +62,7 @@ static void dxmt9DeviceDebugLog(const char *fmt, ...) {
   va_end(args);
 }
 
-static void dxmt9DeviceInfoLog(const char *fmt, ...) {
-  va_list args;
-  va_start(args, fmt);
-  dxmt9::util::vlogf(dxmt9::util::LogLevel::Info, "dxmt9-device", fmt,
-                     args);
-  va_end(args);
-}
+
 
 [[nodiscard]] static HRESULT setPrivateData(dxmt9::util::ComPrivateData &storage,
                               REFGUID guid, const void *data, DWORD size,
@@ -160,20 +127,6 @@ static D9CRect toR(const D3DBOX &b) {
   return recorder ? recorder->FlushPeRecorderForChild() : S_OK;
 }
 
-// User-memory locks have no D9C unlock call to provide the ordering barrier.
-// When capture tracking is active, publish the CPU mutation only after the
-// current PE command chunk has been materialized. Capture-off keeps the
-// caller-owned-memory path free of recorder work.
-[[nodiscard]] static HRESULT flushUserMemoryMutationOrdering(
-    D3D9PeSurfaceTextureContext *recorder, bool linearLock, DWORD lockFlags) {
-  if (!recorder || !linearLock || (lockFlags & D3DLOCK_READONLY) != 0u ||
-      !dxmt9::d3d9::renderTapeUserMemoryLockRequiresFlush(
-          recorder->IsRenderTapeCaptureTrackingEnabledForChild())) {
-    return S_OK;
-  }
-  return flushChildRecorder(recorder);
-}
-
 [[nodiscard]] static HRESULT textureLevelDesc(D9CTexture *texture, UINT level,
                                 D9CSurfaceDesc *desc) {
   if (!texture || !desc)
@@ -212,8 +165,8 @@ struct PeAutogenMipmapState {
 };
 
 static DWORD setTextureLod(
-    D3D9PeSurfaceTextureContext *recorder,
-    const dxmt9::d3d9::pe::PeWireObjectRef &object, D9CTexture *texture,
+    D3D9PeSurfaceTextureContext *,
+    const dxmt9::d3d9::pe::PeWireObjectRef &, D9CTexture *texture,
     DWORD &lod, DWORD value) {
   const bool managedTexture = textureIsManaged(texture);
   if (!managedTexture) {
@@ -223,19 +176,6 @@ static DWORD setTextureLod(
   const DWORD levelCount = dxmt9c_texture_get_level_count(texture);
   const DWORD effective =
       std::min<DWORD>(value, levelCount > 0 ? levelCount - 1 : 0);
-  // Keep the capture observer entirely out of ineffective SetLOD calls. The
-  // normal backend call below is retained for API-path parity, but no capture
-  // tracking query is needed when the effective resource state is unchanged.
-  const bool trackingEnabled =
-      previous != effective && recorder &&
-      recorder->IsRenderTapeCaptureTrackingEnabledForChild();
-  if (dxmt9::d3d9::renderTapeTextureLodMutationRequiresRejection(
-          trackingEnabled, managedTexture, previous, effective)) {
-    recorder->RejectRenderTapeCaptureForChild(
-        dxmt9::d3d9::RenderTapeCaptureRejectionReason::
-            UnsupportedTextureLodMutation,
-        object, std::numeric_limits<std::uint32_t>::max(), {});
-  }
   lod = effective;
   dxmt9c_texture_set_lod(texture, lod);
   return previous;
@@ -281,226 +221,6 @@ static bool boxWithinExtents(const D3DBOX *b, UINT width, UINT height,
 }
 
 static bool formatIsBlockCompressed(uint32_t fmt);
-
-static dxmt9::d3d9::RenderTapeCaptureLayoutDiagnostic
-renderTapeLayoutDiagnostic(const D9CSurfaceDesc &desc, LONG pitch,
-                           std::uint64_t bytes = 0u) noexcept {
-  return {
-      .format = desc.format,
-      .width = desc.width,
-      .height = desc.height,
-      .pitch = pitch,
-      .bytes = bytes,
-  };
-}
-
-static dxmt9::d3d9::RenderTapeCaptureRejectionReason
-renderTapeBlockLayoutRejection(
-    dxmt9::d3d9::RenderTapeBlockLayoutStatus status) noexcept {
-  using Reason = dxmt9::d3d9::RenderTapeCaptureRejectionReason;
-  using Status = dxmt9::d3d9::RenderTapeBlockLayoutStatus;
-  switch (status) {
-  case Status::UnsupportedFormat:
-    return Reason::UnsupportedLockFormat;
-  case Status::InvalidAlignment:
-    return Reason::InvalidBlockAlignment;
-  case Status::InvalidPitch:
-    return Reason::InvalidLockPitch;
-  case Status::Overflow:
-    return Reason::LockLayoutOverflow;
-  case Status::InvalidExtent:
-  case Status::Accepted:
-    return Reason::DescriptorMismatch;
-  }
-  return Reason::DescriptorMismatch;
-}
-
-static bool prepareRenderTapeBlockLock(
-    D3D9PeSurfaceTextureContext *recorder,
-    const dxmt9::d3d9::pe::PeWireObjectRef &object,
-    std::uint32_t subresource, const D9CSurfaceDesc &desc, LONG pitch,
-    const RECT *rect, dxmt9::d3d9::RenderTapeBlockLockLayout &out) noexcept {
-  if (!recorder || !recorder->IsRenderTapeCaptureTrackingEnabledForChild() ||
-      !formatIsBlockCompressed(desc.format)) {
-    return false;
-  }
-  dxmt9::d3d9::RenderTapeLockRect captureRect{};
-  if (rect) {
-    captureRect = {rect->left, rect->top, rect->right, rect->bottom};
-  }
-  const auto status = dxmt9::d3d9::renderTapeBlockLockLayout(
-      desc, pitch, rect ? &captureRect : nullptr, out);
-  if (status != dxmt9::d3d9::RenderTapeBlockLayoutStatus::Accepted) {
-    recorder->RejectRenderTapeCaptureForChild(
-        renderTapeBlockLayoutRejection(status), object, subresource,
-        renderTapeLayoutDiagnostic(desc, pitch));
-    out = {};
-    return false;
-  }
-  return true;
-}
-
-static bool prepareRenderTapeLinearLock(
-    D3D9PeSurfaceTextureContext *recorder,
-    const dxmt9::d3d9::pe::PeWireObjectRef &object,
-    std::uint32_t subresource, const D9CSurfaceDesc &desc, LONG pitch,
-    const RECT *rect, dxmt9::d3d9::RenderTapeLinearLockLayout &out) noexcept {
-  if (!recorder || !recorder->IsRenderTapeCaptureTrackingEnabledForChild() ||
-      formatIsBlockCompressed(desc.format)) {
-    return false;
-  }
-  dxmt9::d3d9::RenderTapeLockRect captureRect{};
-  if (rect)
-    captureRect = {rect->left, rect->top, rect->right, rect->bottom};
-  const auto status = dxmt9::d3d9::renderTapeLinearLockLayout(
-      desc, pitch, rect ? &captureRect : nullptr, out);
-  if (status != dxmt9::d3d9::RenderTapeLinearLayoutStatus::Accepted) {
-    using Reason = dxmt9::d3d9::RenderTapeCaptureRejectionReason;
-    const auto reason =
-        status == dxmt9::d3d9::RenderTapeLinearLayoutStatus::UnsupportedFormat
-            ? Reason::UnsupportedLockFormat
-            : status == dxmt9::d3d9::RenderTapeLinearLayoutStatus::InvalidPitch
-                  ? Reason::InvalidLockPitch
-                  : status == dxmt9::d3d9::RenderTapeLinearLayoutStatus::Overflow
-                        ? Reason::LockLayoutOverflow
-                        : Reason::DescriptorMismatch;
-    recorder->RejectRenderTapeCaptureForChild(
-        reason, object, subresource, renderTapeLayoutDiagnostic(desc, pitch));
-    out = {};
-    return false;
-  }
-  return true;
-}
-
-static void rejectUnrepresentedExplicitMipGeneration(
-    D3D9PeSurfaceTextureContext *recorder,
-    const dxmt9::d3d9::pe::PeWireObjectRef &object,
-    const D9CSurfaceDesc &desc) noexcept {
-  if (!recorder || !recorder->IsRenderTapeCaptureTrackingEnabledForChild())
-    return;
-  if (dxmt9::d3d9::renderTapeExplicitMipGenerationRequiresRejection(
-          true, (desc.usage & D3DUSAGE_AUTOGENMIPMAP) != 0u,
-          desc.width, desc.height, desc.depth)) {
-    recorder->RejectRenderTapeCaptureForChild(
-        dxmt9::d3d9::RenderTapeCaptureRejectionReason::UnsupportedExplicitMipGeneration,
-        object, 0u, renderTapeLayoutDiagnostic(desc, 0));
-  }
-}
-
-static void rejectRenderTapeFullSnapshot(
-    D3D9PeSurfaceTextureContext *recorder,
-    dxmt9::d3d9::RenderTapeCaptureRejectionReason reason,
-    const dxmt9::d3d9::pe::PeWireObjectRef &object,
-    std::uint32_t subresource, const D9CSurfaceDesc &desc, LONG pitch,
-    std::uint64_t bytes = 0u) noexcept {
-  if (recorder) {
-    recorder->RejectRenderTapeCaptureForChild(
-        reason, object, subresource, renderTapeLayoutDiagnostic(desc, pitch,
-                                                                 bytes));
-  }
-}
-
-static bool renderTapeIdentityMatches(
-    const dxmt9::d3d9::pe::PeWireObjectRef &object,
-    const D9CWireObjectIdentity &identity) noexcept {
-  return object.identity.kind == identity.kind &&
-         object.identity.generation == identity.generation &&
-         object.identity.objectId == identity.objectId;
-}
-
-static void logRenderTapeSurfaceSnapshot(
-    const char *phase, const dxmt9::d3d9::pe::PeWireObjectRef &object,
-    std::uint32_t subresource,
-    dxmt9::d3d9::RenderTapeFullSnapshotStatus status) noexcept {
-  dxmt9DeviceInfoLog(
-      "render_tape_capture surface_snapshot phase=%s status=%u kind=%u "
-      "generation=%u object_id=%llu subresource=%u",
-      phase, static_cast<unsigned>(status), object.identity.kind,
-      object.identity.generation,
-      static_cast<unsigned long long>(object.identity.objectId), subresource);
-}
-
-// A partial Texture::UnlockRect cannot establish a seed. Once the registry
-// proves that this exact texture generation/subresource is unseeded, take one
-// full CPU-visible lock through the same D9C texture handle and immediately
-// canonicalize its rows. A texture-derived Surface may call this helper only
-// after resolving its live container texture and proving that exact owner's
-// generation-qualified mutation identity; it must never guess the owner.
-static bool captureRenderTapeFullTextureSnapshot(
-    D3D9PeSurfaceTextureContext *recorder, D9CTexture *texture,
-    const dxmt9::d3d9::pe::PeWireObjectRef &object, std::uint32_t subresource,
-    const D9CSurfaceDesc &desc) noexcept {
-  if (!recorder || !texture)
-    return false;
-  D9CLockedRect locked{};
-  const HRESULT lockHr = hr32(dxmt9c_texture_lock_rect(
-      texture, subresource, &locked, nullptr, D3DLOCK_READONLY));
-  if (FAILED(lockHr)) {
-    rejectRenderTapeFullSnapshot(
-        recorder,
-        dxmt9::d3d9::RenderTapeCaptureRejectionReason::FullSnapshotLockFailed,
-        object, subresource, desc, locked.pitch);
-    return false;
-  }
-
-  std::vector<std::byte> tight;
-  bool copied = false;
-  bool block = formatIsBlockCompressed(desc.format);
-  dxmt9::d3d9::RenderTapeBlockLockLayout blockLayout{};
-  dxmt9::d3d9::RenderTapeLinearLockLayout linearLayout{};
-  if (block) {
-    copied =
-        dxmt9::d3d9::renderTapeBlockLockLayout(desc, locked.pitch, nullptr,
-                                               blockLayout) ==
-            dxmt9::d3d9::RenderTapeBlockLayoutStatus::Accepted &&
-        blockLayout.fullSubresource &&
-        dxmt9::d3d9::copyRenderTapeBlockRows(locked.bits, blockLayout, tight);
-  } else {
-    copied =
-        dxmt9::d3d9::renderTapeLinearLockLayout(desc, locked.pitch, nullptr,
-                                                linearLayout) ==
-            dxmt9::d3d9::RenderTapeLinearLayoutStatus::Accepted &&
-        linearLayout.fullSubresource &&
-        dxmt9::d3d9::copyRenderTapeLinearRows(locked.bits, linearLayout, tight);
-  }
-  const auto expectedBytes =
-      block ? blockLayout.tightBytes : linearLayout.tightBytes;
-  const auto validation = dxmt9::d3d9::renderTapeValidateFullSnapshot(
-      block ? blockLayout.fullSubresource : linearLayout.fullSubresource,
-      expectedBytes, copied ? std::span<const std::byte>(tight)
-                            : std::span<const std::byte>{});
-  const HRESULT unlockHr =
-      hr32(dxmt9c_texture_unlock_rect(texture, subresource));
-  if (FAILED(unlockHr)) {
-    rejectRenderTapeFullSnapshot(
-        recorder,
-        dxmt9::d3d9::RenderTapeCaptureRejectionReason::FullSnapshotUnlockFailed,
-        object, subresource, desc, locked.pitch,
-        copied ? tight.size() : 0u);
-    return false;
-  }
-  if (!copied || validation !=
-                     dxmt9::d3d9::RenderTapeFullSnapshotStatus::Accepted) {
-    rejectRenderTapeFullSnapshot(
-        recorder,
-        validation == dxmt9::d3d9::RenderTapeFullSnapshotStatus::InvalidBytes
-            ? dxmt9::d3d9::RenderTapeCaptureRejectionReason::
-                  FullSnapshotCopyFailed
-            : dxmt9::d3d9::RenderTapeCaptureRejectionReason::
-                  FullSnapshotExtentMismatch,
-        object, subresource, desc, locked.pitch,
-        copied ? tight.size() : 0u);
-    return false;
-  }
-  if (block) {
-    recorder->NotifyRenderTapeBlockMutationForChild(object, subresource,
-                                                     blockLayout, tight);
-  } else {
-    recorder->NotifyRenderTapeLinearMutationForChild(object, subresource,
-                                                      linearLayout, tight);
-  }
-  return true;
-}
 
 // D3DLOCK_DISCARD is only valid on textures created with D3DUSAGE_DYNAMIC.
 static bool lockDiscardIsValid(DWORD flags, DWORD usage) {
@@ -647,8 +367,6 @@ static uint32_t formatBytesPerPixel(uint32_t fmt) {
   const HRESULT flushHr = flushChildRecorder(recorder);
   if (FAILED(flushHr))
     return flushHr;
-  if (recorder && recorder->IsRenderTapeCaptureActiveForChild())
-    recorder->BeginRenderTapeVolumeUnlockForChild(texture, level);
   return hr32(dxmt9c_texture_unlock_rect(texture, level));
 }
 
@@ -658,107 +376,6 @@ static uint32_t formatBytesPerPixel(uint32_t fmt) {
 // different wrapper performs UnlockBox. After the real unlock succeeds, one
 // full same-owner lock supplies every byte, including untouched slices of a
 // first partial write. No synthetic padding becomes a complete seed.
-static void captureRenderTapeVolumeAfterUnlock(
-    D3D9PeSurfaceTextureContext *recorder, D9CTexture *texture,
-    const dxmt9::d3d9::pe::PeWireObjectRef &object, std::uint32_t subresource,
-    HRESULT userUnlockHr) noexcept {
-  if (!recorder)
-    return;
-  bool writable = false;
-  if (!recorder->FinishRenderTapeVolumeLockForChild(
-          object, subresource, SUCCEEDED(userUnlockHr), writable)) {
-    return;
-  }
-  using Reason = dxmt9::d3d9::RenderTapeCaptureRejectionReason;
-  D9CSurfaceDesc desc{};
-  D9CWireObjectIdentity identity{};
-  if (!texture || object.object != texture ||
-      !object.valid(D9C_CHUNK_HANDLE_KIND_TEXTURE) ||
-      FAILED(hr32(dxmt9c_texture_get_wire_identity(texture, &identity))) ||
-      !renderTapeIdentityMatches(object, identity) ||
-      FAILED(textureLevelDesc(texture, subresource, &desc))) {
-    rejectRenderTapeFullSnapshot(
-        recorder, Reason::FullSnapshotIdentityMismatch, object, subresource,
-        desc, 0);
-    return;
-  }
-  dxmt9::d3d9::RenderTapeVolumeLockLayout canonical{};
-  const auto contentStatus =
-      dxmt9::d3d9::renderTapeVolumeContentLayout(desc, canonical);
-  if (contentStatus != dxmt9::d3d9::RenderTapeVolumeLayoutStatus::Accepted) {
-    rejectRenderTapeFullSnapshot(
-        recorder,
-        contentStatus == dxmt9::d3d9::RenderTapeVolumeLayoutStatus::UnsupportedFormat
-            ? Reason::UnsupportedLockFormat
-            : contentStatus == dxmt9::d3d9::RenderTapeVolumeLayoutStatus::Overflow
-                  ? Reason::LockLayoutOverflow
-                  : Reason::FullSnapshotExtentMismatch,
-        object, subresource, desc, 0);
-    return;
-  }
-  D9CLockedRect locked{};
-  const HRESULT lockHr = hr32(dxmt9c_texture_lock_rect(
-      texture, subresource, &locked, nullptr, D3DLOCK_READONLY));
-  if (FAILED(lockHr)) {
-    rejectRenderTapeFullSnapshot(
-        recorder, Reason::FullSnapshotLockFailed, object, subresource, desc,
-        locked.pitch);
-    return;
-  }
-
-  // The C provider's native core storage is packed; WoW64 compressed
-  // multi-slice locks are explicitly shadowed even for a low native address
-  // so the PE32 result always has the exposed logical-height slice stride.
-  // The public LockBox SlicePitch is not a valid native compressed stride.
-#ifdef _WIN64
-  const auto slicePitch = static_cast<std::int64_t>(canonical.fullSliceBytes);
-#else
-  const auto slicePitch = static_cast<std::int64_t>(locked.pitch) * desc.height;
-#endif
-  dxmt9::d3d9::RenderTapeVolumeLockLayout layout{};
-  std::vector<std::byte> tight;
-  const auto layoutStatus = dxmt9::d3d9::renderTapeVolumeLockLayout(
-      desc, locked.pitch, slicePitch, nullptr, layout);
-  const bool copied =
-      layoutStatus == dxmt9::d3d9::RenderTapeVolumeLayoutStatus::Accepted &&
-      layout.fullSubresource && layout.fullBytes == canonical.fullBytes &&
-      dxmt9::d3d9::copyRenderTapeVolumeRows(locked.bits, layout, tight) &&
-      tight.size() == canonical.fullBytes;
-  // Always pair a successful internal lock, including layout/copy failures.
-  const HRESULT unlockHr =
-      hr32(dxmt9c_texture_unlock_rect(texture, subresource));
-  if (FAILED(unlockHr)) {
-    rejectRenderTapeFullSnapshot(
-        recorder, Reason::FullSnapshotUnlockFailed, object, subresource, desc,
-        locked.pitch, tight.size());
-    return;
-  }
-  if (!copied) {
-    dxmt9DeviceInfoLog(
-        "render_tape_capture volume_snapshot rejected layout_status=%u "
-        "kind=%u generation=%u object_id=%llu subresource=%u depth=%u "
-        "slice_pitch=%lld expected_bytes=%llu copied_bytes=%zu",
-        static_cast<unsigned>(layoutStatus), object.identity.kind,
-        object.identity.generation,
-        static_cast<unsigned long long>(object.identity.objectId), subresource,
-        desc.depth, static_cast<long long>(slicePitch),
-        static_cast<unsigned long long>(canonical.fullBytes), tight.size());
-    rejectRenderTapeFullSnapshot(
-        recorder,
-        layoutStatus == dxmt9::d3d9::RenderTapeVolumeLayoutStatus::Accepted
-            ? Reason::FullSnapshotCopyFailed
-            : layoutStatus == dxmt9::d3d9::RenderTapeVolumeLayoutStatus::InvalidPitch
-                  ? Reason::InvalidLockPitch
-                  : layoutStatus == dxmt9::d3d9::RenderTapeVolumeLayoutStatus::Overflow
-                        ? Reason::LockLayoutOverflow
-                        : Reason::FullSnapshotExtentMismatch,
-        object, subresource, desc, locked.pitch, tight.size());
-    return;
-  }
-  recorder->NotifyRenderTapeVolumeSnapshotForChild(
-      object, subresource, layout, tight, writable);
-}
-
 static bool loadSurfaceDesc(D9CSurface *surface, D9CSurfaceDesc &desc) {
   return surface && SUCCEEDED(hr32(dxmt9c_surface_get_desc(surface, &desc)));
 }
@@ -850,15 +467,8 @@ struct PeBorrowedSurfaceHandle {
   bool descValid = false;
 };
 
-// Level-surface handle sharing is disabled whenever Render Tape capture is
-// configured. The tape records one ObjectDefine / ObjectDestroy pair and one
-// surface-alias registration per wire identity, and a shared identity would
-// make those events ambiguous; the capture lane is a bounded diagnostic, so it
-// keeps the per-call owning path. Read once, like every other DXMT9_* knob.
-static bool peLevelSurfaceCacheEnabled() {
-  static const bool enabled =
-      !dxmt9::util::getenvFlag("DXMT9_RENDER_TAPE_CAPTURE");
-  return enabled;
+static constexpr bool peLevelSurfaceCacheEnabled() noexcept {
+  return true;
 }
 
 // One resolved (container, subresource) level surface. The handle is owned by
@@ -946,16 +556,8 @@ class D3D9SurfaceImpl final : public IDirect3DSurface9 {
   bool locked_ = false;
   DWORD lockFlags_ = 0u;
   void *lockBits_ = nullptr;
-  dxmt9::d3d9::RenderTapeBlockLockLayout blockLockLayout_{};
-  bool blockLock_ = false;
-  dxmt9::d3d9::RenderTapeLinearLockLayout linearLockLayout_{};
-  bool linearLock_ = false;
-  dxmt9::d3d9::RenderTapeLockBitsOrigin linearBitsOrigin_ =
-      dxmt9::d3d9::RenderTapeLockBitsOrigin::Rectangle;
   dxmt9::d3d9::pe::SurfaceRef wireObject_{};
   bool textureAlias_ = false;
-  dxmt9::d3d9::pe::PeWireObjectRef mutationObject_{};
-  std::uint32_t mutationSubresource_ = 0u;
   // Wine d3d9 conformance: surfaces obtained through
   // IDirect3DTexture9::GetSurfaceLevel share their lock state with the
   // owning texture and accept a redundant Unlock with S_OK (cube and
@@ -973,7 +575,7 @@ class D3D9SurfaceImpl final : public IDirect3DSurface9 {
   DWORD priorityShadow_ = 0;
   // False when s_ is owned by the containing texture wrapper's level cache.
   // A borrowed handle must not be released, unpublished from the wire-object
-  // cache, or reported to Render Tape as destroyed when this wrapper dies —
+  // cache when this wrapper dies —
   // the container still owns it and other wrappers may still be using it.
   bool ownsHandle_ = true;
   dxmt9::util::ComPrivateData privateData_{};
@@ -986,7 +588,7 @@ public:
                   void *userMemory = nullptr,
                   int32_t userMemoryPitch = 0,
                   const dxmt9::d3d9::pe::TextureRef *parentTexture = nullptr,
-                  std::uint32_t parentSubresource = 0u,
+                  std::uint32_t = 0u,
                   const PeBorrowedSurfaceHandle *borrowed = nullptr)
       : s_(s), device_(device), container_(container), context_(recorder),
         diagnostics_(diagnostics), textureAlias_(parentTexture != nullptr),
@@ -1009,35 +611,6 @@ public:
           dxmt9c_surface_get_wire_identity, wireObject_);
       descValid_ = loadSurfaceDesc(s_, desc_);
     }
-    // A texture level surface is a view of the parent's generation-qualified
-    // subresource for every format. Route its mutations to that parent so the
-    // capture registry never treats aliased bytes as independent surface
-    // content. Standalone surfaces retain their own identity and remain
-    // independently mutable.
-    const bool captureTextureAlias = parentTexture && descValid_;
-    const auto registrationRoute =
-        dxmt9::d3d9::renderTapeSurfaceRegistrationRoute(captureTextureAlias);
-    if (captureTextureAlias) {
-      mutationObject_ = static_cast<const dxmt9::d3d9::pe::PeWireObjectRef &>(
-          *parentTexture);
-    } else {
-      mutationObject_ = wireObject_;
-    }
-    mutationSubresource_ = captureTextureAlias ? parentSubresource : 0u;
-    if (context_ && captureTextureAlias) {
-      context_->NotifyRenderTapeSurfaceAliasForChild(
-          wireObject_, *parentTexture, parentSubresource, desc_);
-    } else if (context_ && descValid_ &&
-               registrationRoute ==
-                   dxmt9::d3d9::RenderTapeSurfaceRegistrationRoute::Standalone) {
-      // Every standalone PE surface wrapper is a possible command-chunk
-      // handle, including wrappers created by GetBackBuffer/GetRenderTarget/
-      // GetDepthStencilSurface. Register its exact generation-qualified
-      // identity before the wrapper can be admitted to a chunk. Explicit
-      // Create* callers use this same constructor hook, so they do not need a
-      // second wrapper-registration notification after construction.
-      context_->NotifyRenderTapeStandaloneSurfaceForChild(wireObject_, desc_);
-    }
     if (container_)
       container_->AddRef();
     if (container_) {
@@ -1058,8 +631,6 @@ public:
   bool peLocked() const { return locked_; }
 
   ~D3D9SurfaceImpl() {
-    if (context_ && ownsHandle_)
-      context_->NotifyRenderTapeObjectDestroyForChild(wireObject_);
     untrackDefaultPoolResource(context_, defaultPoolTracked_);
     if (dc_)
       DeleteDC(dc_);
@@ -1267,17 +838,6 @@ public:
                                        deviceIsExtended(device_))) {
           return D3DERR_INVALIDCALL;
         }
-        // Reject capture qualification before exposing writable NULL storage;
-        // the ordinary LockRect route and its HRESULT remain unchanged.
-        if (context_ &&
-            context_->IsRenderTapeCaptureTrackingEnabledForChild() &&
-            (flags & D3DLOCK_READONLY) == 0u &&
-            desc.format == dxmt9::d3d9::kRenderTapeNullRtD3DFormat) {
-          context_->RejectRenderTapeCaptureForChild(
-              dxmt9::d3d9::RenderTapeCaptureRejectionReason::UnsupportedLockFormat,
-              mutationObject_, mutationSubresource_,
-              renderTapeLayoutDiagnostic(desc, 0));
-        }
       }
     }
     // T4: if this surface aliases caller-owned memory (SYSTEMMEM
@@ -1286,54 +846,14 @@ public:
     // base pBits + format pitch even for partial rects in the
     // user-memory path, see test_user_memory).
     if (userMemory_) {
-      if (dxmt9::d3d9::renderTapeUserMemoryLockRequiresFlush(
-              context_ &&
-                  context_->IsRenderTapeCaptureTrackingEnabledForChild())) {
-        const HRESULT flushHr = flushChildRecorder(context_);
-        if (FAILED(flushHr))
-          return flushHr;
-      }
-      if (context_ && (flags & D3DLOCK_READONLY) != 0u)
-        context_->BeginRenderTapeOrderedControlForChild(mutationObject_.identity);
       pLR->Pitch = userMemoryPitch_;
       pLR->pBits = userMemory_;
       locked_ = true;
       lockFlags_ = flags;
       lockBits_ = userMemory_;
-      linearLock_ = prepareRenderTapeLinearLock(
-          context_, mutationObject_, mutationSubresource_, desc_,
-          userMemoryPitch_, pRect, linearLockLayout_);
-      linearBitsOrigin_ =
-          dxmt9::d3d9::RenderTapeLockBitsOrigin::Subresource;
-      if (context_ && context_->IsRenderTapeCaptureTrackingEnabledForChild() &&
-          !linearLock_ && formatIsBlockCompressed(desc_.format)) {
-        context_->RejectRenderTapeCaptureForChild(
-            dxmt9::d3d9::RenderTapeCaptureRejectionReason::UnsupportedLockFormat,
-            mutationObject_, mutationSubresource_,
-            renderTapeLayoutDiagnostic(desc_, userMemoryPitch_));
-      }
-      if (context_ && (flags & D3DLOCK_READONLY) != 0u) {
-        const dxmt9::d3d9::RenderTapeCpuReadControl payload{
-            .copyCount = 1u, .bytesRead = static_cast<std::uint32_t>(
-                std::min<std::uint64_t>(
-                    linearLock_ ? linearLockLayout_.tightBytes : 0u,
-                    0xffffffffu))};
-        context_->NotifyRenderTapeOrderedControlForChild(
-            dxmt9::d3d9::RenderTapeOrderedControlHeader{
-                .identity = mutationObject_.identity,
-                .kind = static_cast<std::uint32_t>(
-                    dxmt9::d3d9::RenderTapeControlKind::CpuRead),
-                .disposition = static_cast<std::uint32_t>(
-                    dxmt9::d3d9::RenderTapeControlDisposition::Completed),
-                .resultCode = static_cast<std::int32_t>(S_OK),
-                .controlBytes = sizeof(payload)},
-            std::as_bytes(std::span(&payload, 1u)));
-      }
       dxmt9DeviceDebugLog(
           "surface_lock_rect (user-memory) surface=%p pitch=%d bits=%p", this,
           userMemoryPitch_, userMemory_);
-      if (context_ && (flags & D3DLOCK_READONLY) != 0u)
-        context_->EndRenderTapeExternalEffectForChild();
       return S_OK;
     }
     const HRESULT flushHr = flushChildRecorder(context_);
@@ -1345,8 +865,6 @@ public:
     D9CRect cr{};
     if (pRect)
       cr = toR(*pRect);
-    if (context_ && (flags & D3DLOCK_READONLY) != 0u)
-      context_->BeginRenderTapeOrderedControlForChild(mutationObject_.identity);
     HRESULT hr =
         hr32(dxmt9c_surface_lock_rect(s_, &lr, pRect ? &cr : nullptr, flags));
     if (SUCCEEDED(hr)) {
@@ -1355,40 +873,11 @@ public:
       locked_ = true;
       lockFlags_ = flags;
       lockBits_ = lr.bits;
-      blockLock_ = prepareRenderTapeBlockLock(
-          context_, mutationObject_, mutationSubresource_, desc_, lr.pitch,
-          pRect, blockLockLayout_);
-      linearLock_ = !blockLock_ && prepareRenderTapeLinearLock(
-          context_, mutationObject_, mutationSubresource_, desc_, lr.pitch,
-          pRect, linearLockLayout_);
-      linearBitsOrigin_ =
-          dxmt9::d3d9::RenderTapeLockBitsOrigin::Rectangle;
-      if (context_ && (flags & D3DLOCK_READONLY) != 0u) {
-        const dxmt9::d3d9::RenderTapeCpuReadControl payload{
-            .copyCount = 1u, .bytesRead = static_cast<std::uint32_t>(
-                std::min<std::uint64_t>(
-                    blockLock_ ? blockLockLayout_.tightBytes
-                               : linearLock_ ? linearLockLayout_.tightBytes
-                                             : 0u,
-                                        0xffffffffu))};
-        context_->NotifyRenderTapeOrderedControlForChild(
-            dxmt9::d3d9::RenderTapeOrderedControlHeader{
-                .identity = mutationObject_.identity,
-                .kind = static_cast<std::uint32_t>(
-                    dxmt9::d3d9::RenderTapeControlKind::CpuRead),
-                .disposition = static_cast<std::uint32_t>(
-                    dxmt9::d3d9::RenderTapeControlDisposition::Completed),
-                .resultCode = static_cast<std::int32_t>(S_OK),
-                .controlBytes = sizeof(payload)},
-            std::as_bytes(std::span(&payload, 1u)));
-      }
       dxmt9DeviceDebugLog("surface_lock_rect -> pitch=%ld bits=%p",
                           (long)pLR->Pitch, pLR->pBits);
     } else {
       dxmt9DeviceDebugLog("surface_lock_rect -> hr=0x%08x", (unsigned)hr);
     }
-    if (context_ && (flags & D3DLOCK_READONLY) != 0u)
-      context_->EndRenderTapeExternalEffectForChild();
     return hr;
   }
   HRESULT STDMETHODCALLTYPE UnlockRect() noexcept override {
@@ -1398,38 +887,12 @@ public:
     if (userMemory_) {
       if (!locked_)
         return ownerIsTexture2D_ ? S_OK : D3DERR_INVALIDCALL;
-      if (context_ && linearLock_ &&
-          (lockFlags_ & D3DLOCK_READONLY) == 0u) {
-        std::vector<std::byte> mutationCopy;
-        if (dxmt9::d3d9::copyRenderTapeLinearRows(
-                lockBits_, linearLockLayout_, mutationCopy,
-                linearBitsOrigin_)) {
-          const HRESULT flushHr = flushUserMemoryMutationOrdering(
-              context_, linearLock_, lockFlags_);
-          if (FAILED(flushHr))
-            return flushHr;
-          context_->BeginRenderTapeResourceMutationForChild(mutationObject_.identity);
-          context_->NotifyRenderTapeLinearMutationForChild(
-              mutationObject_, mutationSubresource_, linearLockLayout_,
-              mutationCopy);
-          context_->EndRenderTapeExternalEffectForChild();
-        } else {
-          context_->RejectRenderTapeCaptureForChild(
-              dxmt9::d3d9::RenderTapeCaptureRejectionReason::LockCopyFailed,
-              mutationObject_, mutationSubresource_,
-              renderTapeLayoutDiagnostic(desc_, userMemoryPitch_,
-                                         linearLockLayout_.sourceBytes));
-        }
-      }
+
       locked_ = false;
       if ((lockFlags_ & D3DLOCK_READONLY) == 0u)
         D3D9PeMarkSurfaceAutogenDirty(this);
       lockBits_ = nullptr;
       lockFlags_ = 0u;
-      linearLock_ = false;
-      linearLockLayout_ = {};
-      linearBitsOrigin_ =
-          dxmt9::d3d9::RenderTapeLockBitsOrigin::Rectangle;
       return S_OK;
     }
     // Wine d3d9 conformance: Unlock-without-Lock returns INVALIDCALL
@@ -1443,136 +906,9 @@ public:
     if (!locked_ && !ownerIsTexture2D_) {
       return D3DERR_INVALIDCALL;
     }
-    std::vector<std::byte> mutationCopy;
-    bool mutationReady = (lockFlags_ & D3DLOCK_READONLY) != 0u;
-    if (!mutationReady) {
-      mutationReady = blockLock_
-          ? dxmt9::d3d9::copyRenderTapeBlockRows(
-                lockBits_, blockLockLayout_, mutationCopy)
-          : linearLock_
-                ? dxmt9::d3d9::copyRenderTapeLinearRows(
-                      lockBits_, linearLockLayout_, mutationCopy,
-                      linearBitsOrigin_)
-                : true;
-      if (!mutationReady && (blockLock_ || linearLock_)) {
-        context_->RejectRenderTapeCaptureForChild(
-            dxmt9::d3d9::RenderTapeCaptureRejectionReason::LockCopyFailed,
-            mutationObject_, mutationSubresource_,
-            renderTapeLayoutDiagnostic(
-                desc_, blockLock_ ? static_cast<LONG>(blockLockLayout_.pitch)
-                                  : static_cast<LONG>(linearLockLayout_.pitch),
-                blockLock_ ? blockLockLayout_.sourceBytes
-                           : linearLockLayout_.sourceBytes));
-      }
-    }
-    dxmt9::d3d9::RenderTapeFullSnapshotStatus snapshotStatus =
-        dxmt9::d3d9::RenderTapeFullSnapshotStatus::NotRequired;
-    D9CTexture *snapshotOwner = nullptr;
-    D9CSurfaceDesc snapshotDesc = desc_;
-    const bool partialMutation =
-        (blockLock_ && !blockLockLayout_.fullSubresource) ||
-        (linearLock_ && !linearLockLayout_.fullSubresource);
-    const bool snapshotCandidate =
-        partialMutation && mutationReady && !mutationCopy.empty();
-    const bool captureTracking =
-        snapshotCandidate && context_ &&
-        context_->IsRenderTapeCaptureTrackingEnabledForChild();
-    const auto surfaceRoute = captureTracking
-        ? dxmt9::d3d9::renderTapeClassifySurfaceSnapshotRoute(
-              true, ownerIsTexture2D_,
-              mutationObject_.identity.kind == D9C_CHUNK_HANDLE_KIND_TEXTURE,
-              partialMutation, true)
-        : dxmt9::d3d9::RenderTapeSurfaceSnapshotRoute::NotRequired;
-    if (surfaceRoute ==
-        dxmt9::d3d9::RenderTapeSurfaceSnapshotRoute::InvalidIdentity) {
-      snapshotStatus =
-          dxmt9::d3d9::RenderTapeFullSnapshotStatus::InvalidIdentity;
-      rejectRenderTapeFullSnapshot(
-          context_,
-          dxmt9::d3d9::RenderTapeCaptureRejectionReason::
-              FullSnapshotIdentityMismatch,
-          mutationObject_, mutationSubresource_, desc_,
-          blockLock_ ? static_cast<LONG>(blockLockLayout_.pitch)
-                    : static_cast<LONG>(linearLockLayout_.pitch),
-          mutationCopy.size());
-      logRenderTapeSurfaceSnapshot("preflight", mutationObject_,
-                                   mutationSubresource_, snapshotStatus);
-    } else if (surfaceRoute ==
-               dxmt9::d3d9::RenderTapeSurfaceSnapshotRoute::TextureDerived) {
-      // The wrapper's parent identity is only a routing hint. The unix
-      // surface owner and its generation-qualified identity are the proof.
-      snapshotOwner = dxmt9c_surface_get_container_texture(s_);
-      D9CWireObjectIdentity ownerIdentity{};
-      if (!snapshotOwner ||
-          FAILED(hr32(dxmt9c_texture_get_wire_identity(snapshotOwner,
-                                                       &ownerIdentity))) ||
-          !renderTapeIdentityMatches(mutationObject_, ownerIdentity)) {
-        snapshotStatus =
-            dxmt9::d3d9::RenderTapeFullSnapshotStatus::InvalidIdentity;
-        rejectRenderTapeFullSnapshot(
-            context_,
-            dxmt9::d3d9::RenderTapeCaptureRejectionReason::
-                FullSnapshotIdentityMismatch,
-            mutationObject_, mutationSubresource_, desc_,
-            blockLock_ ? static_cast<LONG>(blockLockLayout_.pitch)
-                      : static_cast<LONG>(linearLockLayout_.pitch),
-            mutationCopy.size());
-      } else if (FAILED(hr32(dxmt9c_texture_get_level_desc(
-                         snapshotOwner, mutationSubresource_, &snapshotDesc)))) {
-        snapshotStatus =
-            dxmt9::d3d9::RenderTapeFullSnapshotStatus::InvalidExtent;
-        rejectRenderTapeFullSnapshot(
-            context_,
-            dxmt9::d3d9::RenderTapeCaptureRejectionReason::
-                FullSnapshotExtentMismatch,
-            mutationObject_, mutationSubresource_, snapshotDesc,
-            blockLock_ ? static_cast<LONG>(blockLockLayout_.pitch)
-                      : static_cast<LONG>(linearLockLayout_.pitch),
-            mutationCopy.size());
-      } else {
-        const std::uint32_t fullRowBytes =
-            blockLock_ ? blockLockLayout_.fullRowBytes
-                       : linearLockLayout_.fullRowBytes;
-        const std::uint32_t fullRows =
-            blockLock_ ? blockLockLayout_.fullRows : linearLockLayout_.fullRows;
-        const std::uint64_t fullBytes =
-            blockLock_ ? blockLockLayout_.fullRowBytes *
-                              static_cast<std::uint64_t>(blockLockLayout_.fullRows)
-                       : linearLockLayout_.fullRowBytes *
-                              static_cast<std::uint64_t>(linearLockLayout_.fullRows);
-        snapshotStatus = context_->RenderTapeFullSnapshotStatusForChild(
-            mutationObject_, mutationSubresource_, fullRowBytes, fullRows,
-            fullBytes);
-        if (snapshotStatus ==
-                dxmt9::d3d9::RenderTapeFullSnapshotStatus::InvalidIdentity ||
-            snapshotStatus ==
-                dxmt9::d3d9::RenderTapeFullSnapshotStatus::InvalidExtent) {
-          rejectRenderTapeFullSnapshot(
-              context_,
-              snapshotStatus ==
-                      dxmt9::d3d9::RenderTapeFullSnapshotStatus::InvalidIdentity
-                  ? dxmt9::d3d9::RenderTapeCaptureRejectionReason::
-                        FullSnapshotIdentityMismatch
-                  : dxmt9::d3d9::RenderTapeCaptureRejectionReason::
-                        FullSnapshotExtentMismatch,
-              mutationObject_, mutationSubresource_, snapshotDesc,
-              blockLock_ ? static_cast<LONG>(blockLockLayout_.pitch)
-                        : static_cast<LONG>(linearLockLayout_.pitch),
-              mutationCopy.size());
-        }
-      }
-      logRenderTapeSurfaceSnapshot("preflight", mutationObject_,
-                                   mutationSubresource_, snapshotStatus);
-    } else if (surfaceRoute !=
-               dxmt9::d3d9::RenderTapeSurfaceSnapshotRoute::NotRequired) {
-      logRenderTapeSurfaceSnapshot("preflight", mutationObject_,
-                                   mutationSubresource_, snapshotStatus);
-    }
     const HRESULT flushHr = flushChildRecorder(context_);
     if (FAILED(flushHr))
       return flushHr;
-    if (context_ && mutationReady && !mutationCopy.empty())
-      context_->BeginRenderTapeResourceMutationForChild(mutationObject_.identity);
     HRESULT hr = hr32(dxmt9c_surface_unlock_rect(s_));
     // Wine d3d9 conformance: 2D-texture-derived surfaces accept a
     // redundant Unlock with S_OK (wined3d treats the per-level Unlock
@@ -1583,32 +919,6 @@ public:
       hr = S_OK;
     }
     if (SUCCEEDED(hr)) {
-      if (snapshotStatus ==
-          dxmt9::d3d9::RenderTapeFullSnapshotStatus::Required) {
-        const bool captured = snapshotOwner &&
-            captureRenderTapeFullTextureSnapshot(
-                context_, snapshotOwner, mutationObject_, mutationSubresource_,
-                snapshotDesc);
-        logRenderTapeSurfaceSnapshot(
-            captured ? "snapshot_accepted" : "snapshot_rejected",
-            mutationObject_, mutationSubresource_,
-            captured ? dxmt9::d3d9::RenderTapeFullSnapshotStatus::Accepted
-                     : dxmt9::d3d9::RenderTapeFullSnapshotStatus::InvalidBytes);
-      } else if (mutationReady && !mutationCopy.empty() &&
-                 snapshotStatus !=
-                     dxmt9::d3d9::RenderTapeFullSnapshotStatus::InvalidIdentity &&
-                 snapshotStatus !=
-                     dxmt9::d3d9::RenderTapeFullSnapshotStatus::InvalidExtent) {
-        if (blockLock_) {
-          context_->NotifyRenderTapeBlockMutationForChild(
-              mutationObject_, mutationSubresource_, blockLockLayout_,
-              mutationCopy);
-        } else if (linearLock_) {
-          context_->NotifyRenderTapeLinearMutationForChild(
-              mutationObject_, mutationSubresource_, linearLockLayout_,
-              mutationCopy);
-        }
-      }
       locked_ = false;
     }
     if (SUCCEEDED(hr)) {
@@ -1616,15 +926,7 @@ public:
         D3D9PeMarkSurfaceAutogenDirty(this);
       lockBits_ = nullptr;
       lockFlags_ = 0u;
-      blockLock_ = false;
-      blockLockLayout_ = {};
-      linearLock_ = false;
-      linearLockLayout_ = {};
-      linearBitsOrigin_ =
-          dxmt9::d3d9::RenderTapeLockBitsOrigin::Rectangle;
     }
-    if (context_ && !mutationCopy.empty())
-      context_->EndRenderTapeExternalEffectForChild();
     return hr;
   }
   HRESULT STDMETHODCALLTYPE GetDC(HDC *phdc) noexcept override {
@@ -1749,12 +1051,6 @@ class D3D9TextureImpl final : public IDirect3DTexture9 {
   dxmt9::d3d9::pe::TextureRef wireObject_{};
   void *lockBits_ = nullptr;
   DWORD lockFlags_ = 0u;
-  dxmt9::d3d9::RenderTapeBlockLockLayout blockLockLayout_{};
-  bool blockLock_ = false;
-  dxmt9::d3d9::RenderTapeLinearLockLayout linearLockLayout_{};
-  bool linearLock_ = false;
-  dxmt9::d3d9::RenderTapeLockBitsOrigin linearBitsOrigin_ =
-      dxmt9::d3d9::RenderTapeLockBitsOrigin::Rectangle;
   // T4 (D3D9Ex shared-handle, SYSTEMMEM partial): when non-null this
   // texture aliases caller-owned memory; LockRect (level 0) returns the
   // user pointer directly. Only level 0 is supported here because the
@@ -1787,8 +1083,6 @@ public:
                              textureIsDefaultPool(t_));
   }
   ~D3D9TextureImpl() {
-    if (context_)
-      context_->NotifyRenderTapeObjectDestroyForChild(wireObject_);
     untrackDefaultPoolResource(context_, defaultPoolTracked_);
     // Every borrower AddRef'd this container, so no surface wrapper can still
     // be alive here; the level handles may be released before the texture.
@@ -1901,16 +1195,7 @@ public:
       return;
     if ((sd.usage & D3DUSAGE_AUTOGENMIPMAP) == 0)
       return;
-    if (context_ && context_->IsRenderTapeCaptureActiveForChild() &&
-        (sd.width > 1u || sd.height > 1u || sd.depth > 1u)) {
-      const auto captured = context_->GenerateMipmapsForChild(wireObject_);
-      if (captured.handled) {
-        if (SUCCEEDED(captured.hr))
-          autogenState_.settleClean();
-        return;
-      }
-    }
-    rejectUnrepresentedExplicitMipGeneration(context_, wireObject_, sd);
+
     const HRESULT flushHr = flushChildRecorder(context_);
     if (FAILED(flushHr))
       return;
@@ -2033,69 +1318,21 @@ public:
           return D3DERR_INVALIDCALL;
         }
         // Descriptor-only NULL is never a source of CPU-writable color bytes.
-        if (context_ &&
-            context_->IsRenderTapeCaptureTrackingEnabledForChild() &&
-            (flags & D3DLOCK_READONLY) == 0u &&
-            desc.format == dxmt9::d3d9::kRenderTapeNullRtD3DFormat) {
-          context_->RejectRenderTapeCaptureForChild(
-              dxmt9::d3d9::RenderTapeCaptureRejectionReason::UnsupportedLockFormat,
-              wireObject_, level, renderTapeLayoutDiagnostic(desc, 0));
-        }
+
       }
     }
     // T4: user-memory aliasing path (SYSTEMMEM shared-handle). The
     // partial scope only creates level-1 textures, so level == 0 is the
     // only valid lock target.
     if (userMemory_ && level == 0) {
-      if (dxmt9::d3d9::renderTapeUserMemoryLockRequiresFlush(
-              context_ &&
-                  context_->IsRenderTapeCaptureTrackingEnabledForChild())) {
-        const HRESULT flushHr = flushChildRecorder(context_);
-        if (FAILED(flushHr))
-          return flushHr;
-      }
-      if (context_ && (flags & D3DLOCK_READONLY) != 0u)
-        context_->BeginRenderTapeOrderedControlForChild(wireObject_.identity);
+
       pLR->Pitch = userMemoryPitch_;
       pLR->pBits = userMemory_;
       lockBits_ = userMemory_;
       lockFlags_ = flags;
-      D9CSurfaceDesc userDesc{};
-      (void)textureLevelDesc(t_, level, &userDesc);
-      linearLock_ = prepareRenderTapeLinearLock(
-          context_, wireObject_, level, userDesc, userMemoryPitch_, pRect,
-          linearLockLayout_);
-      linearBitsOrigin_ =
-          dxmt9::d3d9::RenderTapeLockBitsOrigin::Subresource;
-      if (context_ && context_->IsRenderTapeCaptureTrackingEnabledForChild() &&
-          !linearLock_ && formatIsBlockCompressed(userDesc.format)) {
-        context_->RejectRenderTapeCaptureForChild(
-            dxmt9::d3d9::RenderTapeCaptureRejectionReason::UnsupportedLockFormat,
-            wireObject_, level,
-            renderTapeLayoutDiagnostic(userDesc, userMemoryPitch_));
-      }
-      if (context_ && (flags & D3DLOCK_READONLY) != 0u) {
-        const dxmt9::d3d9::RenderTapeCpuReadControl payload{
-            .copyCount = 1u, .bytesRead = static_cast<std::uint32_t>(
-                std::min<std::uint64_t>(
-                    linearLock_ ? linearLockLayout_.tightBytes : 0u,
-                    0xffffffffu))};
-        context_->NotifyRenderTapeOrderedControlForChild(
-            dxmt9::d3d9::RenderTapeOrderedControlHeader{
-                .identity = wireObject_.identity,
-                .kind = static_cast<std::uint32_t>(
-                    dxmt9::d3d9::RenderTapeControlKind::CpuRead),
-                .disposition = static_cast<std::uint32_t>(
-                    dxmt9::d3d9::RenderTapeControlDisposition::Completed),
-                .resultCode = static_cast<std::int32_t>(S_OK),
-                .controlBytes = sizeof(payload)},
-            std::as_bytes(std::span(&payload, 1u)));
-      }
       dxmt9DeviceDebugLog(
           "texture_lock_rect (user-memory) texture=%p pitch=%d bits=%p", this,
           userMemoryPitch_, userMemory_);
-      if (context_ && (flags & D3DLOCK_READONLY) != 0u)
-        context_->EndRenderTapeExternalEffectForChild();
       return S_OK;
     }
     const HRESULT flushHr = flushChildRecorder(context_);
@@ -2108,8 +1345,6 @@ public:
     D9CRect cr{};
     if (pRect)
       cr = toR(*pRect);
-    if (context_ && (flags & D3DLOCK_READONLY) != 0u)
-      context_->BeginRenderTapeOrderedControlForChild(wireObject_.identity);
     HRESULT hr = hr32(
         dxmt9c_texture_lock_rect(t_, level, &lr, pRect ? &cr : nullptr, flags));
     if (SUCCEEDED(hr)) {
@@ -2117,42 +1352,11 @@ public:
       pLR->pBits = lr.bits;
       lockBits_ = lr.bits;
       lockFlags_ = flags;
-      D9CSurfaceDesc lockDesc{};
-      (void)textureLevelDesc(t_, level, &lockDesc);
-      blockLock_ = prepareRenderTapeBlockLock(
-          context_, wireObject_, level, lockDesc, lr.pitch, pRect,
-          blockLockLayout_);
-      linearLock_ = !blockLock_ && prepareRenderTapeLinearLock(
-          context_, wireObject_, level, lockDesc, lr.pitch, pRect,
-          linearLockLayout_);
-      linearBitsOrigin_ =
-          dxmt9::d3d9::RenderTapeLockBitsOrigin::Rectangle;
-      if (context_ && (flags & D3DLOCK_READONLY) != 0u) {
-        const dxmt9::d3d9::RenderTapeCpuReadControl payload{
-            .copyCount = 1u, .bytesRead = static_cast<std::uint32_t>(
-                std::min<std::uint64_t>(
-                    blockLock_ ? blockLockLayout_.tightBytes
-                               : linearLock_ ? linearLockLayout_.tightBytes
-                                             : 0u,
-                                        0xffffffffu))};
-        context_->NotifyRenderTapeOrderedControlForChild(
-            dxmt9::d3d9::RenderTapeOrderedControlHeader{
-                .identity = wireObject_.identity,
-                .kind = static_cast<std::uint32_t>(
-                    dxmt9::d3d9::RenderTapeControlKind::CpuRead),
-                .disposition = static_cast<std::uint32_t>(
-                    dxmt9::d3d9::RenderTapeControlDisposition::Completed),
-                .resultCode = static_cast<std::int32_t>(S_OK),
-                .controlBytes = sizeof(payload)},
-            std::as_bytes(std::span(&payload, 1u)));
-      }
       dxmt9DeviceDebugLog("texture_lock_rect -> pitch=%ld bits=%p",
                           (long)pLR->Pitch, pLR->pBits);
     } else {
       dxmt9DeviceDebugLog("texture_lock_rect -> hr=0x%08x", (unsigned)hr);
     }
-    if (context_ && (flags & D3DLOCK_READONLY) != 0u)
-      context_->EndRenderTapeExternalEffectForChild();
     return hr;
   }
   HRESULT STDMETHODCALLTYPE UnlockRect(UINT level) noexcept override {
@@ -2162,130 +1366,11 @@ public:
       return D3DERR_INVALIDCALL;
     // T4: user-memory aliasing has no staging copy to flush.
     if (userMemory_ && level == 0) {
-      if (context_ && linearLock_ &&
-          (lockFlags_ & D3DLOCK_READONLY) == 0u) {
-        std::vector<std::byte> mutationCopy;
-        const bool mutationReady = dxmt9::d3d9::copyRenderTapeLinearRows(
-            lockBits_, linearLockLayout_, mutationCopy, linearBitsOrigin_);
-        if (!mutationReady) {
-          D9CSurfaceDesc userDesc{};
-          (void)textureLevelDesc(t_, level, &userDesc);
-          context_->RejectRenderTapeCaptureForChild(
-              dxmt9::d3d9::RenderTapeCaptureRejectionReason::LockCopyFailed,
-              wireObject_, level,
-              renderTapeLayoutDiagnostic(userDesc, userMemoryPitch_,
-                                         linearLockLayout_.sourceBytes));
-        } else if (!linearLockLayout_.fullSubresource) {
-          // Classify the capture-only closure before publishing any mutation
-          // so Required can remain full-only and stale identity/descriptor
-          // evidence is attributed to the typed full-snapshot diagnostic.
-          D9CSurfaceDesc userDesc{};
-          const HRESULT descHr = textureLevelDesc(t_, level, &userDesc);
-          dxmt9::d3d9::RenderTapeFullSnapshotStatus snapshotStatus =
-              dxmt9::d3d9::RenderTapeFullSnapshotStatus::InvalidExtent;
-          dxmt9::d3d9::RenderTapeLinearLockLayout fullLayout{};
-          if (SUCCEEDED(descHr)) {
-            const auto layoutStatus =
-                dxmt9::d3d9::renderTapeUserMemoryFullSeedLayout(
-                    userDesc, userMemoryPitch_, fullLayout);
-            if (layoutStatus ==
-                dxmt9::d3d9::RenderTapeLinearLayoutStatus::Accepted) {
-              snapshotStatus = context_->RenderTapeFullSnapshotStatusForChild(
-                  wireObject_, level, fullLayout.fullRowBytes,
-                  fullLayout.fullRows, fullLayout.tightBytes);
-            }
-          }
-          const auto snapshotRoute =
-              dxmt9::d3d9::renderTapeClassifyUserMemorySeedRoute(
-                  snapshotStatus);
-          if (snapshotStatus ==
-                  dxmt9::d3d9::RenderTapeFullSnapshotStatus::InvalidIdentity ||
-              snapshotStatus ==
-                  dxmt9::d3d9::RenderTapeFullSnapshotStatus::InvalidExtent) {
-            rejectRenderTapeFullSnapshot(
-                context_,
-                snapshotStatus ==
-                        dxmt9::d3d9::RenderTapeFullSnapshotStatus::InvalidIdentity
-                    ? dxmt9::d3d9::RenderTapeCaptureRejectionReason::
-                          FullSnapshotIdentityMismatch
-                    : dxmt9::d3d9::RenderTapeCaptureRejectionReason::
-                          FullSnapshotExtentMismatch,
-                wireObject_, level, userDesc, userMemoryPitch_,
-                mutationCopy.size());
-          } else if (snapshotRoute ==
-                     dxmt9::d3d9::RenderTapeUserMemorySeedRoute::FullOnly) {
-            // Required closure is full-only: do not publish the partial
-            // mutation first, since an admitted object could latch that
-            // incomplete seed before this capture-only copy is recorded.
-            std::vector<std::byte> fullCopy;
-            const bool fullCopied = dxmt9::d3d9::copyRenderTapeLinearRows(
-                userMemory_, fullLayout, fullCopy,
-                dxmt9::d3d9::RenderTapeLockBitsOrigin::Subresource);
-            const auto validation =
-                dxmt9::d3d9::renderTapeValidateFullSnapshot(
-                    fullLayout.fullSubresource, fullLayout.tightBytes,
-                    fullCopied ? std::span<const std::byte>(fullCopy)
-                               : std::span<const std::byte>{});
-            if (validation !=
-                dxmt9::d3d9::RenderTapeFullSnapshotStatus::Accepted) {
-              rejectRenderTapeFullSnapshot(
-                  context_,
-                  dxmt9::d3d9::RenderTapeCaptureRejectionReason::
-                      FullSnapshotCopyFailed,
-                  wireObject_, level, userDesc, userMemoryPitch_,
-                  fullCopied ? fullCopy.size() : 0u);
-            } else {
-              // `fullLayout` is deliberately full and zero-offset, so the
-              // existing mutation reducer publishes these exact rows as a
-              // complete seed rather than overlaying the partial write.
-              const HRESULT flushHr = flushUserMemoryMutationOrdering(
-                  context_, linearLock_, lockFlags_);
-              if (FAILED(flushHr))
-                return flushHr;
-              context_->BeginRenderTapeResourceMutationForChild(wireObject_.identity);
-              context_->NotifyRenderTapeLinearMutationForChild(
-                  wireObject_, level, fullLayout, fullCopy);
-              context_->EndRenderTapeExternalEffectForChild();
-            }
-          } else if (snapshotRoute ==
-                     dxmt9::d3d9::RenderTapeUserMemorySeedRoute::PartialOnly) {
-            // A complete seed already exists, so preserve the ordinary
-            // partial mutation event and its descriptor-relative overlay.
-            const HRESULT flushHr = flushUserMemoryMutationOrdering(
-                context_, linearLock_, lockFlags_);
-            if (FAILED(flushHr))
-              return flushHr;
-            context_->BeginRenderTapeResourceMutationForChild(wireObject_.identity);
-            context_->NotifyRenderTapeLinearMutationForChild(
-                wireObject_, level, linearLockLayout_, mutationCopy);
-            context_->EndRenderTapeExternalEffectForChild();
-          } else {
-            rejectRenderTapeFullSnapshot(
-                context_,
-                dxmt9::d3d9::RenderTapeCaptureRejectionReason::
-                    FullSnapshotCopyFailed,
-                wireObject_, level, userDesc, userMemoryPitch_,
-                mutationCopy.size());
-          }
-        } else {
-          const HRESULT flushHr = flushUserMemoryMutationOrdering(
-              context_, linearLock_, lockFlags_);
-          if (FAILED(flushHr))
-            return flushHr;
-          context_->BeginRenderTapeResourceMutationForChild(wireObject_.identity);
-          context_->NotifyRenderTapeLinearMutationForChild(
-              wireObject_, level, linearLockLayout_, mutationCopy);
-          context_->EndRenderTapeExternalEffectForChild();
-        }
-      }
+
       lockBits_ = nullptr;
       if ((lockFlags_ & D3DLOCK_READONLY) == 0u && level == 0u)
         autogenState_.markDirty();
       lockFlags_ = 0u;
-      linearLock_ = false;
-      linearLockLayout_ = {};
-      linearBitsOrigin_ =
-          dxmt9::d3d9::RenderTapeLockBitsOrigin::Rectangle;
       return S_OK;
     }
     const HRESULT flushHr = flushChildRecorder(context_);
@@ -2293,84 +1378,6 @@ public:
       return flushHr;
     dxmt9DeviceDebugLog("texture_unlock_rect texture=%p level=%u", this,
                         (unsigned)level);
-    std::vector<std::byte> mutationCopy;
-    bool mutationReady = (lockFlags_ & D3DLOCK_READONLY) != 0u;
-    if (!mutationReady) {
-      mutationReady = blockLock_
-          ? dxmt9::d3d9::copyRenderTapeBlockRows(
-                lockBits_, blockLockLayout_, mutationCopy)
-          : linearLock_
-                ? dxmt9::d3d9::copyRenderTapeLinearRows(
-                      lockBits_, linearLockLayout_, mutationCopy,
-                      linearBitsOrigin_)
-                : true;
-      if (!mutationReady && (blockLock_ || linearLock_)) {
-        D9CSurfaceDesc lockDesc{};
-        (void)textureLevelDesc(t_, level, &lockDesc);
-        context_->RejectRenderTapeCaptureForChild(
-            dxmt9::d3d9::RenderTapeCaptureRejectionReason::LockCopyFailed,
-            wireObject_, level,
-            renderTapeLayoutDiagnostic(
-                lockDesc,
-                blockLock_ ? static_cast<LONG>(blockLockLayout_.pitch)
-                           : static_cast<LONG>(linearLockLayout_.pitch),
-                blockLock_ ? blockLockLayout_.sourceBytes
-                           : linearLockLayout_.sourceBytes));
-      }
-    }
-    dxmt9::d3d9::RenderTapeFullSnapshotStatus snapshotStatus =
-        dxmt9::d3d9::RenderTapeFullSnapshotStatus::NotRequired;
-    D9CSurfaceDesc snapshotDesc{};
-    const bool partialLock =
-        (blockLock_ && !blockLockLayout_.fullSubresource) ||
-        (linearLock_ && !linearLockLayout_.fullSubresource);
-    if (mutationReady && !mutationCopy.empty() && partialLock && context_ &&
-        context_->IsRenderTapeCaptureTrackingEnabledForChild()) {
-      if (FAILED(textureLevelDesc(t_, level, &snapshotDesc))) {
-        snapshotStatus =
-            dxmt9::d3d9::RenderTapeFullSnapshotStatus::InvalidExtent;
-        rejectRenderTapeFullSnapshot(
-            context_,
-            dxmt9::d3d9::RenderTapeCaptureRejectionReason::
-                FullSnapshotExtentMismatch,
-            wireObject_, level, snapshotDesc,
-            blockLock_ ? static_cast<LONG>(blockLockLayout_.pitch)
-                       : static_cast<LONG>(linearLockLayout_.pitch),
-            mutationCopy.size());
-      } else {
-        const auto fullRowBytes = blockLock_
-            ? blockLockLayout_.fullRowBytes
-            : linearLockLayout_.fullRowBytes;
-        const auto fullRows = blockLock_ ? blockLockLayout_.fullRows
-                                         : linearLockLayout_.fullRows;
-        const auto fullBytes = blockLock_
-            ? static_cast<std::uint64_t>(blockLockLayout_.fullRowBytes) *
-                  blockLockLayout_.fullRows
-            : static_cast<std::uint64_t>(linearLockLayout_.fullRowBytes) *
-                  linearLockLayout_.fullRows;
-        snapshotStatus = context_->RenderTapeFullSnapshotStatusForChild(
-            wireObject_, level, fullRowBytes, fullRows, fullBytes);
-        if (snapshotStatus ==
-                dxmt9::d3d9::RenderTapeFullSnapshotStatus::InvalidIdentity ||
-            snapshotStatus ==
-                dxmt9::d3d9::RenderTapeFullSnapshotStatus::InvalidExtent) {
-          rejectRenderTapeFullSnapshot(
-              context_,
-              snapshotStatus ==
-                      dxmt9::d3d9::RenderTapeFullSnapshotStatus::InvalidIdentity
-                  ? dxmt9::d3d9::RenderTapeCaptureRejectionReason::
-                        FullSnapshotIdentityMismatch
-                  : dxmt9::d3d9::RenderTapeCaptureRejectionReason::
-                        FullSnapshotExtentMismatch,
-              wireObject_, level, snapshotDesc,
-              blockLock_ ? static_cast<LONG>(blockLockLayout_.pitch)
-                         : static_cast<LONG>(linearLockLayout_.pitch),
-              mutationCopy.size());
-        }
-      }
-    }
-    if (context_ && mutationReady && !mutationCopy.empty())
-      context_->BeginRenderTapeResourceMutationForChild(wireObject_.identity);
     const HRESULT hr = hr32(dxmt9c_texture_unlock_rect(t_, level));
     if (FAILED(hr)) {
       dxmt9DeviceDebugLog("texture_unlock_rect -> hr=0x%08x", (unsigned)hr);
@@ -2378,42 +1385,9 @@ public:
     if (SUCCEEDED(hr)) {
       if ((lockFlags_ & D3DLOCK_READONLY) == 0u && level == 0u)
         autogenState_.markDirty();
-      if (snapshotStatus ==
-          dxmt9::d3d9::RenderTapeFullSnapshotStatus::Required) {
-        if (FAILED(textureLevelDesc(t_, level, &snapshotDesc))) {
-          rejectRenderTapeFullSnapshot(
-              context_,
-              dxmt9::d3d9::RenderTapeCaptureRejectionReason::
-                  FullSnapshotExtentMismatch,
-              wireObject_, level, snapshotDesc, 0, mutationCopy.size());
-        } else {
-          (void)captureRenderTapeFullTextureSnapshot(
-              context_, t_, wireObject_, level, snapshotDesc);
-        }
-      } else if (mutationReady && !mutationCopy.empty() &&
-                 snapshotStatus !=
-                     dxmt9::d3d9::RenderTapeFullSnapshotStatus::InvalidIdentity &&
-                 snapshotStatus !=
-                     dxmt9::d3d9::RenderTapeFullSnapshotStatus::InvalidExtent) {
-        if (blockLock_) {
-          context_->NotifyRenderTapeBlockMutationForChild(
-              wireObject_, level, blockLockLayout_, mutationCopy);
-        } else if (linearLock_) {
-          context_->NotifyRenderTapeLinearMutationForChild(
-              wireObject_, level, linearLockLayout_, mutationCopy);
-        }
-      }
       lockBits_ = nullptr;
       lockFlags_ = 0u;
-      blockLock_ = false;
-      blockLockLayout_ = {};
-      linearLock_ = false;
-      linearLockLayout_ = {};
-      linearBitsOrigin_ =
-          dxmt9::d3d9::RenderTapeLockBitsOrigin::Rectangle;
     }
-    if (context_ && !mutationCopy.empty())
-      context_->EndRenderTapeExternalEffectForChild();
     return hr;
   }
   HRESULT STDMETHODCALLTYPE AddDirtyRect(const RECT *pRect) noexcept override {
@@ -2443,15 +1417,6 @@ public:
  */
 
 class D3D9CubeTextureImpl final : public IDirect3DCubeTexture9 {
-  struct CaptureLock {
-    void *bits = nullptr;
-    DWORD flags = 0u;
-    dxmt9::d3d9::RenderTapeBlockLockLayout blockLayout{};
-    dxmt9::d3d9::RenderTapeLinearLockLayout linearLayout{};
-    bool block = false;
-    bool active = false;
-  };
-
   ULONG refs_ = 1;
   D9CTexture *t_;
   IDirect3DDevice9 *device_;
@@ -2461,7 +1426,6 @@ class D3D9CubeTextureImpl final : public IDirect3DCubeTexture9 {
   D3DTEXTUREFILTERTYPE autoGenFilter_ = D3DTEXF_LINEAR;
   bool defaultPoolTracked_ = false;
   dxmt9::d3d9::pe::TextureRef wireObject_{};
-  std::vector<CaptureLock> captureLocks_{};
   DWORD priorityShadow_ = 0;
   // Owns one unix D9CSurface handle per resolved face/level subresource; every
   // surface wrapper handed out by GetCubeMapSurface borrows from here.
@@ -2484,8 +1448,6 @@ public:
                              textureIsDefaultPool(t_));
   }
   ~D3D9CubeTextureImpl() {
-    if (context_)
-      context_->NotifyRenderTapeObjectDestroyForChild(wireObject_);
     untrackDefaultPoolResource(context_, defaultPoolTracked_);
     // Every borrower AddRef'd this container, so no surface wrapper can still
     // be alive here; the level handles may be released before the texture.
@@ -2603,16 +1565,7 @@ public:
       return;
     if ((sd.usage & D3DUSAGE_AUTOGENMIPMAP) == 0)
       return;
-    if (context_ && context_->IsRenderTapeCaptureActiveForChild() &&
-        (sd.width > 1u || sd.height > 1u || sd.depth > 1u)) {
-      const auto captured = context_->GenerateMipmapsForChild(wireObject_);
-      if (captured.handled) {
-        if (SUCCEEDED(captured.hr))
-          autogenState_.settleClean();
-        return;
-      }
-    }
-    rejectUnrepresentedExplicitMipGeneration(context_, wireObject_, sd);
+
     const HRESULT flushHr = flushChildRecorder(context_);
     if (FAILED(flushHr))
       return;
@@ -2737,43 +1690,7 @@ public:
     if (SUCCEEDED(hr)) {
       pLR->Pitch = lr.pitch;
       pLR->pBits = lr.bits;
-      if (context_ && context_->IsRenderTapeCaptureTrackingEnabledForChild()) {
-        D9CSurfaceDesc desc{};
-        if (FAILED(textureLevelDesc(t_, level, &desc))) {
-          context_->RejectRenderTapeCaptureForChild(
-              dxmt9::d3d9::RenderTapeCaptureRejectionReason::DescriptorMismatch,
-              wireObject_, idx, renderTapeLayoutDiagnostic(desc, lr.pitch));
-        } else {
-          dxmt9::d3d9::RenderTapeBlockLockLayout blockLayout{};
-          dxmt9::d3d9::RenderTapeLinearLockLayout linearLayout{};
-          const bool block = prepareRenderTapeBlockLock(
-              context_, wireObject_, idx, desc, lr.pitch, pRect, blockLayout);
-          const bool linear = !block && prepareRenderTapeLinearLock(
-              context_, wireObject_, idx, desc, lr.pitch, pRect, linearLayout);
-          if (block || linear) {
-            try {
-              if (captureLocks_.size() <= idx)
-                captureLocks_.resize(static_cast<std::size_t>(idx) + 1u);
-              captureLocks_[idx] = CaptureLock{
-                  .bits = lr.bits,
-                  .flags = flags,
-                  .blockLayout = blockLayout,
-                  .linearLayout = linearLayout,
-                  .block = block,
-                  .active = true,
-              };
-            } catch (...) {
-              context_->RejectRenderTapeCaptureForChild(
-                  dxmt9::d3d9::RenderTapeCaptureRejectionReason::LockCopyFailed,
-                  wireObject_, idx,
-                  renderTapeLayoutDiagnostic(
-                      desc, lr.pitch,
-                      block ? blockLayout.sourceBytes
-                            : linearLayout.sourceBytes));
-            }
-          }
-        }
-      }
+
     }
     return hr;
   }
@@ -2785,75 +1702,10 @@ public:
     UINT idx = 0;
     if (!subresourceIndex(face, level, idx))
       return D3DERR_INVALIDCALL;
-    CaptureLock capture{};
-    std::vector<std::byte> mutationCopy;
-    bool mutationReady = true;
-    if (idx < captureLocks_.size() && captureLocks_[idx].active) {
-      capture = captureLocks_[idx];
-      if ((capture.flags & D3DLOCK_READONLY) == 0u) {
-        mutationReady = capture.block
-            ? dxmt9::d3d9::copyRenderTapeBlockRows(
-                  capture.bits, capture.blockLayout, mutationCopy)
-            : dxmt9::d3d9::copyRenderTapeLinearRows(
-                  capture.bits, capture.linearLayout, mutationCopy);
-        if (!mutationReady) {
-          D9CSurfaceDesc desc{};
-          (void)textureLevelDesc(t_, level, &desc);
-          context_->RejectRenderTapeCaptureForChild(
-              dxmt9::d3d9::RenderTapeCaptureRejectionReason::LockCopyFailed,
-              wireObject_, idx,
-              renderTapeLayoutDiagnostic(
-                  desc,
-                  capture.block
-                      ? static_cast<LONG>(capture.blockLayout.pitch)
-                      : static_cast<LONG>(capture.linearLayout.pitch),
-                  capture.block ? capture.blockLayout.sourceBytes
-                                : capture.linearLayout.sourceBytes));
-        }
-      }
-    }
-    if (capture.active && context_) {
-      if ((capture.flags & D3DLOCK_READONLY) != 0u)
-        context_->BeginRenderTapeOrderedControlForChild(wireObject_.identity);
-      else if (mutationReady)
-        context_->BeginRenderTapeResourceMutationForChild(wireObject_.identity);
-    }
     const HRESULT hr = hr32(dxmt9c_texture_unlock_rect(t_, idx));
     if (SUCCEEDED(hr) && level == 0u)
       autogenState_.markDirty();
-    if (SUCCEEDED(hr) && capture.active) {
-      if ((capture.flags & D3DLOCK_READONLY) != 0u) {
-        const dxmt9::d3d9::RenderTapeCpuReadControl payload{
-            .copyCount = 1u,
-            .bytesRead = static_cast<std::uint32_t>(
-                std::min<std::uint64_t>(
-                    capture.block ? capture.blockLayout.tightBytes
-                                  : capture.linearLayout.tightBytes,
-                    0xffffffffu)),
-        };
-        context_->NotifyRenderTapeOrderedControlForChild(
-            dxmt9::d3d9::RenderTapeOrderedControlHeader{
-                .identity = wireObject_.identity,
-                .kind = static_cast<std::uint32_t>(
-                    dxmt9::d3d9::RenderTapeControlKind::CpuRead),
-                .disposition = static_cast<std::uint32_t>(
-                    dxmt9::d3d9::RenderTapeControlDisposition::Completed),
-                .resultCode = static_cast<std::int32_t>(S_OK),
-                .controlBytes = sizeof(payload)},
-            std::as_bytes(std::span(&payload, 1u)));
-      } else if (mutationReady) {
-        if (capture.block) {
-          context_->NotifyRenderTapeBlockMutationForChild(
-              wireObject_, idx, capture.blockLayout, mutationCopy);
-        } else {
-          context_->NotifyRenderTapeLinearMutationForChild(
-              wireObject_, idx, capture.linearLayout, mutationCopy);
-        }
-      }
-      captureLocks_[idx] = {};
-    }
-    if (capture.active && context_)
-      context_->EndRenderTapeExternalEffectForChild();
+
     return hr;
   }
   HRESULT STDMETHODCALLTYPE AddDirtyRect(D3DCUBEMAP_FACES,
@@ -2874,7 +1726,6 @@ class D3D9VolumeImpl final : public IDirect3DVolume9 {
   D3D9PeDiagnosticObserver *diagnostics_;
   UINT level_;
   bool defaultPoolTracked_ = false;
-  bool captureTrackingEnabled_ = false;
   dxmt9::d3d9::pe::TextureRef wireObject_{};
   dxmt9::util::ComPrivateData privateData_{};
 
@@ -2885,8 +1736,6 @@ public:
                  const dxmt9::d3d9::pe::TextureRef &ownerWireObject)
       : t_(t), device_(device), container_(container), context_(recorder),
         diagnostics_(diagnostics), level_(level), wireObject_(ownerWireObject) {
-    captureTrackingEnabled_ = context_ &&
-        context_->IsRenderTapeCaptureTrackingEnabledForChild();
     if (t_)
       dxmt9c_texture_addref(t_);
     if (device_)
@@ -2989,16 +1838,11 @@ public:
       diagnostics_->notifyFirstCallAfterPresent(
           "Volume::LockBox", DXMT9_PE_CALLSITE_PC());
     const HRESULT hr = lockTextureBox(t_, level_, locked, box, flags, context_);
-    if (SUCCEEDED(hr) && captureTrackingEnabled_)
-      context_->NotifyRenderTapeVolumeLockForChild(wireObject_, level_, flags);
     return hr;
   }
   HRESULT STDMETHODCALLTYPE UnlockBox() noexcept override {
     const HRESULT hr = unlockTextureBox(t_, level_, context_);
-    if (captureTrackingEnabled_) {
-      captureRenderTapeVolumeAfterUnlock(context_, t_, wireObject_, level_, hr);
-      context_->EndRenderTapeExternalEffectForChild();
-    }
+
     return hr;
   }
 };
@@ -3015,7 +1859,6 @@ class D3D9VolumeTextureImpl final : public IDirect3DVolumeTexture9 {
   DWORD lod_ = 0;
   D3DTEXTUREFILTERTYPE autoGenFilter_ = D3DTEXF_LINEAR;
   bool defaultPoolTracked_ = false;
-  bool captureTrackingEnabled_ = false;
   dxmt9::d3d9::pe::TextureRef wireObject_{};
   DWORD priorityShadow_ = 0;
   dxmt9::util::ComPrivateData privateData_{};
@@ -3027,8 +1870,6 @@ public:
                         D3D9PeDiagnosticObserver *diagnostics = nullptr)
       : t_(t), device_(device), context_(recorder),
         diagnostics_(diagnostics), autogenState_(t) {
-    captureTrackingEnabled_ = context_ &&
-        context_->IsRenderTapeCaptureTrackingEnabledForChild();
     if (device_)
       device_->AddRef();
     dxmt9::d3d9::pe::cacheWireObjectRef(
@@ -3038,8 +1879,6 @@ public:
                              textureIsDefaultPool(t_));
   }
   ~D3D9VolumeTextureImpl() {
-    if (context_)
-      context_->NotifyRenderTapeObjectDestroyForChild(wireObject_);
     untrackDefaultPoolResource(context_, defaultPoolTracked_);
     dxmt9c_texture_release(t_);
     if (device_)
@@ -3145,16 +1984,7 @@ public:
       return;
     if ((sd.usage & D3DUSAGE_AUTOGENMIPMAP) == 0)
       return;
-    if (context_ && context_->IsRenderTapeCaptureActiveForChild() &&
-        (sd.width > 1u || sd.height > 1u || sd.depth > 1u)) {
-      const auto captured = context_->GenerateMipmapsForChild(wireObject_);
-      if (captured.handled) {
-        if (SUCCEEDED(captured.hr))
-          autogenState_.settleClean();
-        return;
-      }
-    }
-    rejectUnrepresentedExplicitMipGeneration(context_, wireObject_, sd);
+
     const HRESULT flushHr = flushChildRecorder(context_);
     if (FAILED(flushHr))
       return;
@@ -3236,8 +2066,6 @@ public:
       }
     }
     const HRESULT hr = lockTextureBox(t_, level, locked, box, flags, context_);
-    if (SUCCEEDED(hr) && captureTrackingEnabled_)
-      context_->NotifyRenderTapeVolumeLockForChild(wireObject_, level, flags);
     return hr;
   }
   HRESULT STDMETHODCALLTYPE UnlockBox(UINT level) noexcept override {
@@ -3246,10 +2074,7 @@ public:
     const HRESULT hr = unlockTextureBox(t_, level, context_);
     if (SUCCEEDED(hr) && level == 0u)
       autogenState_.markDirty();
-    if (captureTrackingEnabled_) {
-      captureRenderTapeVolumeAfterUnlock(context_, t_, wireObject_, level, hr);
-      context_->EndRenderTapeExternalEffectForChild();
-    }
+
     return hr;
   }
   HRESULT STDMETHODCALLTYPE AddDirtyBox(const D3DBOX *) noexcept override {
