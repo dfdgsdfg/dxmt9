@@ -78,6 +78,9 @@ void DirectEncodeState::applyDefaults(const DirectEncodeDefaults& defaults) noex
 
 void DirectEncodeState::reset() noexcept {
   DXMT_ASSERT_OWNED_BY(ownership_);
+  ++vsConstVersion;
+  ++psConstVersion;
+  ++renderPassGeneration;
   renderStates = {};
   // Canonical D3D9 scalar defaults, including float-valued states as raw bits.
   for (unsigned state : {7u, 14u, 16u, 136u, 137u, 141u, 142u, 161u}) renderStates[state] = 1;
@@ -145,6 +148,7 @@ void DirectEncodeState::reset() noexcept {
 void DirectEncodeState::onRenderPassOpened(const std::array<core::Handle, 4>& rts,
     core::Handle ds, const ActivePassWriteTextures& writes) noexcept {
   DXMT_ASSERT_OWNED_BY(ownership_);
+  ++renderPassGeneration;
   passOpen = true;
   openRts = rts;
   openDs = ds;
@@ -176,10 +180,14 @@ bool DirectEncodeState::constants(unsigned bank, std::span<const std::byte> byte
   if (!apply || !range.registerCount) return true;
   std::array<void*, 6> files{vsConstF.data(), vsConstI.data(), vsConstB.data(),
                            psConstF.data(), psConstI.data(), psConstB.data()};
-  std::memcpy(static_cast<std::byte*>(files[bank]) + range.startRegister * width,
-      bytes.data() + sizeof(range), range.registerCount * width);
+  auto* dst = static_cast<std::byte*>(files[bank]) + range.startRegister * width;
+  if (std::memcmp(dst, bytes.data() + sizeof(range), range.registerCount * width) == 0)
+    return true;
+  std::memcpy(dst, bytes.data() + sizeof(range), range.registerCount * width);
   constDirtyRanges[bank].include(range.startRegister, range.registerCount);
   stateDirty = stateDirty | constBits[bank];
+  if (bank < 3) ++vsConstVersion;
+  else ++psConstVersion;
   return true;
 }
 bool DirectEncodeState::applyConstantRecord(std::uint32_t type,

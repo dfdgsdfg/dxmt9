@@ -81,6 +81,7 @@ struct DirectEncodeState {
   std::array<std::uint32_t, 16> psConstB{};
   // Wire order: VS F/I/B, PS F/I/B.
   std::array<DirectConstBankRange, 6> constDirtyRanges{};
+  std::uint64_t vsConstVersion = 1, psConstVersion = 1, renderPassGeneration = 0;
   DirectDirtyMask stateDirty = kAllEncoderDirtyBits;
   DirectDirtyMask encoderDirty = kAllEncoderDirtyBits;
   std::uint16_t dirtyStreamMask = 0xffff;

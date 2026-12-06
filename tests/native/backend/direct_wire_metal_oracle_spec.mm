@@ -400,6 +400,69 @@ int main() {
         direct.submit(restore);
       }
       {
+        // Grow a live VS prefix without a constant write, then exercise a
+        // dynamically indexed read from the same bank under Metal validation.
+        Fixture constantsFixture;
+        const std::array<unsigned, 12> vsSmall{
+            0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000,
+            0x03000014, 0xc00f0000, 0x90e40000, 0xa0e40000,
+            0x02000001, 0xd00f0000, 0xa0e40003, 0xffff};
+        auto vsLarge = vsSmall;
+        vsLarge[10] = 0xa0e4000f;
+        const std::array<unsigned, 16> vsIndexed{
+            0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000,
+            0x03000014, 0xc00f0000, 0x90e40000, 0xa0e40000,
+            0x0200002e, 0xb0010000, 0xa0000004,
+            0x03000001, 0xd00f0000, 0xa0e42000, 0xb0000000, 0xffff};
+        const std::array<unsigned, 8> psCode{
+            0xffff0200, 0x0200001f, 0x8000000a, 0x900f0000,
+            0x02000001, 0x800f0800, 0x90e40000, 0xffff};
+        auto* small = dxmt9c_device_create_vertex_shader(constantsFixture.device, vsSmall.data());
+        auto* large = dxmt9c_device_create_vertex_shader(constantsFixture.device, vsLarge.data());
+        auto* indexed = dxmt9c_device_create_vertex_shader(constantsFixture.device, vsIndexed.data());
+        auto* ps = dxmt9c_device_create_pixel_shader(constantsFixture.device, psCode.data());
+        check(small && large && indexed && ps, "constant-prefix shader variants");
+        Wire w;
+        bind(w, constantsFixture);
+        clear(w, 1, 0xff102030);
+        const auto psHandle = w.handle(ps->wireIdentity);
+        w.record(28, state({}, {section(4,
+            D9CCommandChunkWireShaderBinding{1, 1, psHandle, 0}),
+            section(5, D9CCommandChunkWireVertexInput{1, 0, 0x002, kNull}),
+            section(1, D9CCommandChunkWireRenderState{174, 1})}));
+        std::array<std::array<float, 4>, 16> values{};
+        for (unsigned i = 0; i < 4; ++i) values[i][i] = 1;
+        values[4][0] = 15;
+        values[15] = {1, 0, 0, 1};
+        std::vector<std::byte> payload;
+        append(payload, D9CCommandChunkWireSetConst{0, 16});
+        append(payload, values);
+        w.record(14, payload);
+        const auto emit = [&](D9CShader* vs, unsigned left, unsigned right) {
+          const auto handle = w.handle(vs->wireIdentity);
+          D9CCommandChunkWireDrawHeader h{};
+          h.primitiveType = 4;
+          h.primitiveCount = 1;
+          h.stride = 3 * sizeof(float);
+          auto vertices = arraySection(25, std::array<float, 9>{
+              -1, -1, .5f, 3, -1, .5f, -1, 3, .5f});
+          vertices.elementSize = 1;
+          vertices.count = vertices.bytes.size();
+          w.record(3, state(h, {section(4,
+              D9CCommandChunkWireShaderBinding{0, 1, handle, 0}),
+              section(10, D9CRect{static_cast<int>(left), 0,
+                  static_cast<int>(right), kSize}), std::move(vertices)}));
+        };
+        emit(small, 0, 4);
+        emit(large, 4, 10); // No intervening constant write.
+        emit(indexed, 10, kSize);
+        const auto pixels = verify("constant-prefix-growth-and-indexed-read", constantsFixture, w);
+        pixel(pixels, 2, 8, 0xff000000);
+        pixel(pixels, 7, 8, 0xffff0000);
+        pixel(pixels, 13, 8, 0xffff0000);
+        for (auto* shader : {small, large, indexed, ps}) dxmt9c_shader_release(shader);
+      }
+      {
         // Bound stage buffers/textures/samplers survive both program switches
         // and same-shape texture swaps in one encoder. Stripe readback retains
         // every intermediate result rather than observing only the final draw.

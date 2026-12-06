@@ -8,6 +8,8 @@
 #include "dxmt9_direct_wire_draw_adapter.hpp"
 #include "dxmt9_draw_state.hpp"
 
+#include <unordered_map>
+
 namespace dxmt9::direct_wire {
 
 class MetalDirectBackendOps final : public DirectMetalBackendOps {
@@ -66,6 +68,16 @@ public:
 private:
   // T11 owns allocation, initializer waits, submission, and failure drain.
   bool ensureActiveCommandBuffer();
+
+  core::ShaderConstantUsageBounds resolveShaderConstantUsage(
+      const core::ShaderRef& ref, bool vertex);
+  std::unordered_map<std::uint64_t, core::ShaderConstantUsageBounds> shaderConstUsageCache_;
+  std::uint64_t lastConstBoundPassGen_ = 0;
+  std::array<std::uint64_t, 2> boundConstVersion_{}, boundConstBytes_{},
+      uploadedConstVersion_{}, uploadedConstBytes_{}, uploadedConstSeq_{};
+  // Non-owning slices: reuse only in the sequence that owns the reservation.
+  std::array<WMT::Buffer, 2> uploadedConstBuffer_{};
+  std::array<std::uint64_t, 2> uploadedConstOffset_{};
 
   CommandQueue& queue_;
   // Ingress retains these identities through chunk completion. Never reuse
