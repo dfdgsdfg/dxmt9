@@ -15,34 +15,15 @@ normal_models=(
   TracingBatchTransport
   AutogenMipGeneration
   BufferBackingVersioning
-  BufferMutationOffload
   CommandQueue
   ConcurrentProgressSignals
-  CpuPipelineLifecycle
-  CpuPipelineOwnership
-  CpuReadyActiveHeadLookahead
-  CpuReadyEarlyPrefix
-  CpuReadySemanticTransfer
-  CpuReadySessionProgress
-  DceChunkLookahead
-  DirectChunkSlotContinuation
-  DirectPrefixPrepare
-  DirectSlotAggregateCapacityLease
-  DirectSlotCapacityProvisioning
-  DirectSlotDeniedOwnership
-  DirectSourceLifecycle
   DirectWireEncodeLifecycle
   DirectWireStateRefinement
   DrawPsoIdentity
   DrawableToken
-  EncodeSchedulingProgress
-  EncodeSessionCompletion
   EncoderLifecycle
-  MutationComposition
   LockScopeRefinement
   NoOverwriteByteRange
-  ParallelDrawBinding
-  ParallelPolicySelection
   PeRecorderCommit
   PeRecorderScalarProjection
   PeRecorderSemanticProjection
@@ -50,7 +31,6 @@ normal_models=(
   PeRecorderTransition
   PeStateBlockTransaction
   PeStateBlockValues
-  PostEncodePayloadRetirement
   PresentFrameLatency
   PresentIdAba
   ProducerMarkReclaim
@@ -60,46 +40,24 @@ normal_models=(
   QueryCoveredPending
   QueryReplayReceipt
   QueryInitializerFence
-  QueryEndCoalescing
   QueryOcclusionResults
   QueueLifecycleRefinement
-  QueueT2dReserveCopyCommit
-  RenderTapeCompletionSchedule
-  RenderTapeControlledCpuConsumer
-  RenderTapeEventCompletionBinding
-  RenderTapeExactEventWait
-  RenderTapeGroupedPublication
-  RenderTapeIdentitySegments
-  RenderTapeSingletonArenaRetirement
-  RenderTapeNormalHistoryRestore
-  RenderTapeNormalSetup
-  RenderTapeParallelJoin
   SegmentedTransportV1
-  ReplayEmissionPlanIslands
-  ReplayScopedDrain
-  ReplayProjectionTransaction
   ResourceLifetime
-  SessionCapacityLease
-  SessionAdmissionHysteresis
   StateBlockOrderedReplay
   WireObjectRegistry
   WsiPresenterReplacement
 )
 
-expected_normal_count=74
-expected_progress_count=9
-expected_counterexample_count=188
-expected_cfg_count=271
+expected_normal_count=37
+expected_progress_count=4
+expected_counterexample_count=98
+expected_cfg_count=139
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
-  CpuPipelineLifecycle.progress
-  DirectSourceLifecycle.progress
   DirectWireEncodeLifecycle.progress
   QueryReplayReceipt.progress
-  RenderTapeExactEventWait.progress
-  RenderTapeControlledCpuConsumer.progress
-  RenderTapeSingletonArenaRetirement.progress
 )
 
 # Generated TLA vocabulary modules are checked against their production enum
@@ -112,9 +70,6 @@ progress_configs=(
 "$repo_root/scripts/run_python.sh" "$repo_root/scripts/check/gen_pe_composed_tables.py" --check
 "$repo_root/scripts/run_python.sh" "$repo_root/scripts/check/gen_pe_composed_tables.py" --verify-generation
 "$repo_root/scripts/run_python.sh" "$repo_root/scripts/check/check_pe_scalar_projection_model.py"
-"$repo_root/scripts/run_python.sh" "$repo_root/scripts/check/check_direct_prefix_prepare.py"
-"$repo_root/scripts/run_python.sh" "$repo_root/scripts/check/gen_mutation_composition_table.py" --check
-"$repo_root/scripts/run_python.sh" "$repo_root/scripts/check/gen_pipeline_lifecycle_table.py" --check
 
 jar_dir=""
 inventory_dir=""
@@ -148,10 +103,6 @@ counterexample_models=(
   "DirectWireStateRefinement|.missing-reopen-dirty.counterexample|Invariant DrawBindingMatchesReference is violated"
   "DirectWireStateRefinement|.lost-pending-clear.counterexample|Invariant ObservedAttachmentsMatchReference is violated"
   "DirectWireStateRefinement|.missed-raw-hazard.counterexample|Invariant NoActivePassRawRead is violated"
-  "DirectPrefixPrepare|.foreign.counterexample|Invariant ReferenceSound is violated"
-  "DirectPrefixPrepare|.generation.counterexample|Invariant IdentityFresh is violated"
-  "DirectPrefixPrepare|.repeat.counterexample|Invariant ConsumeOnce is violated"
-  "DirectPrefixPrepare|.terminal.counterexample|Invariant TerminalStable is violated"
   "TracingGpuRetirement|.early-publication.counterexample|Invariant NoCompletionBeforePublication is violated"
   "TracingGpuRetirement|.stale-ticket.counterexample|Invariant NoStaleCompletion is violated"
   "TracingGpuRetirement|.early-reuse.counterexample|Invariant NoReuseBeforeConsumption is violated"
@@ -169,9 +120,6 @@ counterexample_models=(
   "QueryInitializerFence|.ignore-upload.counterexample|Invariant CompletionSafety is violated"
   "QueryInitializerFence|.signal-only.counterexample|Invariant CompletionSafety is violated"
   "QueryInitializerFence|.capacity.counterexample|Invariant CapacitySafety is violated"
-  "QueryEndCoalescing|.unbound.counterexample|Invariant CompletionSafety is violated"
-  "QueryEndCoalescing|.stale.counterexample|Invariant BindingIdentity is violated"
-  "QueryEndCoalescing|.pressure.counterexample|Temporal properties were violated"
   "QueryPublicationFence|.early-completion.counterexample|Invariant NoInventedCompletion is violated"
   "QueryCoveredPending|.early-request.counterexample|Invariant CoverageSound is violated"
   "QueryCoveredPending|.early-wake.counterexample|Invariant CoverageSound is violated"
@@ -190,157 +138,19 @@ counterexample_models=(
   "QueryReplayReceipt|.ignore-superseded.counterexample|Invariant SnapshotAdmissionIdentity is violated"
   "QueryReplayReceipt|.mutable-receipt.counterexample|Invariant PostSnapshotIssueStable is violated"
   "QueryReplayReceipt|.ignore-terminal-reset.counterexample|Invariant TerminalAndResetInvalidate is violated"
-  "SessionAdmissionHysteresis|.high-water-only.counterexample|Invariant NoClosedEmptySessionCycle is violated"
-  "DirectSourceLifecycle|.stale-witness.counterexample|Invariant WitnessIsFresh is violated"
-  "DirectSourceLifecycle|.duplicate-witness.counterexample|Invariant WitnessConsumedOnce is violated"
-  "DirectSourceLifecycle|.source-reorder.counterexample|Invariant ExactFifoSourceOrder is violated"
-  "DirectSourceLifecycle|.admission-reorder.counterexample|Invariant ProductionAdmissionFifo is violated"
-  "DirectSourceLifecycle|.double-emission.counterexample|Invariant ExactlyOnce is violated"
-  "DirectSourceLifecycle|.post-effect-retry.counterexample|Invariant NoFallbackAfterEffect is violated"
-  "DirectSourceLifecycle|.post-effect-destination.counterexample|Invariant DestinationStableAfterEffect is violated"
-  "DirectSourceLifecycle|.early-reclaim.counterexample|Invariant CompletionBeforeReclaim is violated"
-  "DirectSourceLifecycle|.phantom-credit.counterexample|Invariant CreditConservation is violated"
-  "DirectSourceLifecycle|.leaked-credit.counterexample|Invariant CreditConservation is violated"
-  "DirectSourceLifecycle|.missing-restore.counterexample|Invariant RestoreBeforeReclaim is violated"
-  "DirectSourceLifecycle|.partial-adoption.counterexample|Invariant AdoptionIsAtomic is violated"
-  "DirectSourceLifecycle|.poison-reclaim.counterexample|Invariant RestoreBeforeReclaim is violated"
-  "DirectSourceLifecycle|.duplicate-shared-credit.counterexample|Invariant SharedSlotCreditOwnedOnce is violated"
-  # Lease-span replay of one raw. Each row deletes exactly one of the three
-  # disciplines a divisible raw needs and that an indivisible one never did:
-  # the active-raw span witness, separation of its raw-local interval from the
-  # populated-slot aggregate, the post-separator fail-stop cut, and the
-  # explicit draw-run closure at a cut.
-  # Empty-slot storage provisioning. Removing provisioning restores exact-fit
-  # reservation, which is the measured HEAD regression: every adjacent source
-  # rotates and Direct publishes more often than a same-capacity serial
-  # reference. Removing the empty-only discipline buys capacity by
-  # reallocating an already published extent.
-  "DirectSlotCapacityProvisioning|.exact-fit.counterexample|Invariant BoundaryCreditsNotExceeded is violated"
-  "DirectSlotCapacityProvisioning|.grow-populated.counterexample|Invariant NoGrowWhilePopulated is violated"
-  # R-BACK-2.105 retained-capacity reuse. Three independent premises: adopting
-  # a sufficient reclaimed payload at all, requiring its retention to be
-  # complete in every dimension rather than sufficient by byte total, and
-  # requiring the aggregate ledger entry to still describe it exactly before
-  # reuse skips the lease.
-  "DirectSlotCapacityProvisioning|.no-reuse.counterexample|Invariant NoRedundantReprovision is violated"
-  "DirectSlotCapacityProvisioning|.detached-owner-storage.counterexample|Invariant ReuseRequiresCompleteRetention is violated"
-  "DirectSlotCapacityProvisioning|.stale-ledger-reuse.counterexample|Invariant ReuseIsLedgerQualified is violated"
-  "DirectSlotDeniedOwnership|.downgrade.counterexample|Invariant AuthorityPreserved is violated"
-  "DirectSlotDeniedOwnership|.unpriced-growth.counterexample|Invariant PhysicalCreditConserved is violated"
-  "DirectSlotDeniedOwnership|.early-reclaim.counterexample|Invariant CompletionBeforeReclaim is violated"
-  "DirectSlotDeniedOwnership|.late-witness.counterexample|Invariant ScopedWriteHasAuthority is violated"
-  "DirectSlotDeniedOwnership|.ordinary-growth.counterexample|Invariant PhysicalCreditConserved is violated"
-  "DirectSlotAggregateCapacityLease|.partial-adoption.counterexample|Invariant AdoptionIsAtomic is violated"
-  "DirectSlotAggregateCapacityLease|.leaked-credit.counterexample|Invariant RetainedCreditConserved is violated"
-  "ReplayEmissionPlanIslands|.span-identity.counterexample|Invariant EachRecordEmittedOnce is violated"
-  "ReplayEmissionPlanIslands|.raw-local-witness.counterexample|Invariant RawLocalWitnessSeparated is violated"
-  "ReplayEmissionPlanIslands|.separator-cut.counterexample|Invariant NoLegacyRetryAfterSeparator is violated"
-  "ReplayEmissionPlanIslands|.run-closure.counterexample|Invariant RunClosedAcrossSeparator is violated"
-  # Queue T2d is deferred, but its proposed reserve/copy/commit protocol is
-  # modelled before any production lock narrowing.  Publication of a
-  # half-constructed slot, reuse of a frozen reservation after generation
-  # advance, and lost-prefix rollback are independent expected failures.
-  "QueueT2dReserveCopyCommit|.half-appended-slot.counterexample|Invariant NoHalfAppendedSlot is violated"
-  "QueueT2dReserveCopyCommit|.stale-reservation.counterexample|Invariant NoStaleReservationWrite is violated"
-  "QueueT2dReserveCopyCommit|.lost-prefix-rollback.counterexample|Invariant RollbackRestoresPrefix is violated"
-  "RenderTapeCompletionSchedule|.premature-release.counterexample|Invariant NoReleaseBeforeSubmit is violated"
-  "RenderTapeCompletionSchedule|.duplicate-release.counterexample|Invariant NoDuplicateRelease is violated"
-  "RenderTapeControlledCpuConsumer|.missing-publication-wake.counterexample|Temporal properties were violated"
-  "RenderTapeEventCompletionBinding|.stale-identity.counterexample|Invariant Invariant is violated"
-  "RenderTapeEventCompletionBinding|.premature-reuse.counterexample|Invariant Invariant is violated"
-  "RenderTapeEventCompletionBinding|.premature-completion.counterexample|Invariant Invariant is violated"
-  "RenderTapeExactEventWait|.wrong-latest-lookup.counterexample|Invariant SelectedIdentityExact is violated"
-  "RenderTapeExactEventWait|.missing-release.counterexample|Temporal properties were violated"
-  "RenderTapeExactEventWait|.premature-acknowledgment.counterexample|Invariant NoAckWithoutSuccessfulWait is violated"
-  "RenderTapeGroupedPublication|.early-publish.counterexample|Invariant NoEarlyPublication is violated"
-  "RenderTapeGroupedPublication|.missing-draw.counterexample|Invariant OrderedDrawsExactlyOnce is violated"
-  "RenderTapeGroupedPublication|.wrong-range.counterexample|Invariant ExactRangeCoverage is violated"
-  "RenderTapeSingletonArenaRetirement|.premature-publish.counterexample|Invariant NoPrematurePublish is violated"
-  "RenderTapeSingletonArenaRetirement|.stale-receipt.counterexample|Invariant NoStaleReceiptAccepted is violated"
-  "RenderTapeSingletonArenaRetirement|.missing-transfer.counterexample|Temporal properties were violated"
-  "RenderTapeNormalHistoryRestore|.stale-boundary.counterexample|Invariant SafeCommit is violated"
-  "RenderTapeNormalHistoryRestore|.partial-mutation.counterexample|Invariant AtomicRestore is violated"
-  "RenderTapeNormalSetup|.temporary-alias.counterexample|Invariant StableAliasIdentity is violated"
-  "RenderTapeNormalSetup|.late-seed.counterexample|Invariant OriginalHistory is violated"
-  "RenderTapeNormalSetup|.early-arm.counterexample|Invariant ArmAfterRestoration is violated"
-  # The historical R15 shadow planner dropped the active render seed after
-  # retaining and restoring a Ready head, so it could never prove A|B|A.
-  "CpuReadyActiveHeadLookahead|.seedless.counterexample|Invariant ActiveSeedPreserved is violated"
-  # End-to-end CPU pipeline mutations are independent: reclaim must wake a
-  # parked admission, publication requires the complete assembler prefix,
-  # completion authority follows the child join, owner reclaim follows
-  # ordered completion, and skipped/reclaim-before-completion mechanisms are
-  # checked separately.
-  "CpuPipelineOwnership|.missing-wake.counterexample|Invariant AdmissionReleaseNotifies is violated"
-  "CpuPipelineOwnership|.premature-reclaim.counterexample|Invariant NoPrematureReclaim is violated"
-  "CpuPipelineOwnership|.skipped-completion.counterexample|Invariant NoSkippedCompletion is violated"
-  "CpuPipelineOwnership|.reclaim-before-completion.counterexample|Invariant NoReclaimBeforeCompletion is violated"
-  "CpuPipelineOwnership|.fabricated-gpu-milestone.counterexample|Invariant NoGpuTerminalIsTerminal is violated"
-  "CpuPipelineOwnership|.partial-publication.counterexample|Invariant PublicationIsComplete is violated"
-  "CpuPipelineOwnership|.completion-before-join.counterexample|Invariant CompletionAuthorityAfterJoin is violated"
-  "CpuPipelineLifecycle|.missing-wake.counterexample|Invariant WakeOnReclaim is violated"
-  "CpuPipelineLifecycle|.no-reset-generation.counterexample|Invariant ResetGenerationAdvances is violated"
-  "CpuPipelineLifecycle|.present-reclaim.counterexample|Invariant PresentSettledBeforeReclaim is violated"
-  "CpuPipelineLifecycle|.fabricated-gpu-milestone.counterexample|Invariant NoGpuMilestone is violated"
-  "CpuPipelineLifecycle|.owner-omission.counterexample|Invariant SelectedOwnerExact is violated"
-  "CpuPipelineLifecycle|.receipt-omission.counterexample|Invariant ReceiptAuthorityExact is violated"
-  "CpuPipelineLifecycle|.import-omission.counterexample|Invariant OwnersAreExplicit is violated"
-  "CpuPipelineLifecycle|.device-loss-omission.counterexample|Invariant OwnersAreExplicit is violated"
-  "CpuPipelineLifecycle|.duplicate-event-identity.counterexample|Invariant EndToEndSourceIdentityExact is violated"
-  "CpuPipelineLifecycle|.duplicate-source-identity.counterexample|Invariant EndToEndSourceIdentityExact is violated"
-  "CpuPipelineLifecycle|.partial-source-identity.counterexample|Invariant EndToEndSourceIdentityExact is violated"
-  # Full-shadow upload clobbers the in-flight NOOVERWRITE read range.
   "NoOverwriteByteRange|.counterexample|Invariant NoOverwriteReadPreserved is violated"
-  # The lock-scope refinement keeps logical handle generation, concrete
-  # backing, and pre-publication fences distinct.  These controls each remove
-  # one independently checked premise from R-BACK-SYNC-2/3.
   "LockScopeRefinement|.wrong-backing-collapse.counterexample|Invariant CapturedBackingExact is violated"
   "LockScopeRefinement|.missing-prepublish-flush.counterexample|Invariant PublicationRequiresFinalFlush is violated"
   "LockScopeRefinement|.unretained-input.counterexample|Invariant PreparationRequiresRetainedInput is violated"
   "LockScopeRefinement|.stale-destination.counterexample|Invariant EffectRequiresPostAcquireValidation is violated"
-  # Pin-ordering premise removed: a reclaim frees a record the producer's
-  # commit window still names. See
-  # docs/superpowers/specs/2026-08-20-producer-queue-concurrency-design.md §4.
   "ProducerMarkReclaim|.counterexample|Invariant NoUseAfterFree is violated"
-  # Re-stamp protocol removed: a concurrent force-publish moves the seq the
-  # replay worker's records land under after its lock-free ticket read, so the
-  # stamps sit below the chunk's final seq and the watermark passes them while
-  # that chunk is still pending. Design doc §9 step 1 (T2a').
   "ProducerMarkReclaim|.restamp.counterexample|Invariant NoUseAfterFree is violated"
-  # Same pin premise removed as the row above, but reported through the
-  # capture-side invariant: `captureChunkBufferBinding` publishing a snapshot of
-  # a record `gcArena` already released. This is what licenses T2b (capture off
-  # `CommandQueue::mutex_`); design doc §8 T2b.
   "ProducerMarkReclaim|.capture.counterexample|Invariant NoCaptureAfterFree is violated"
-  # Managed mutation offload, premise 1: mutation tasks on a SECOND queue,
-  # ordered among themselves but not against chunk replay. A later chunk is
-  # then replayed and encoded while the backing it captured still holds
-  # pre-mutation bytes. See specs/backend/buffer-mutation-offload/spec.md §4
-  # ("no second queue") and R-BACK-44.3.
-  "BufferMutationOffload|.counterexample|Invariant EncodeReadsAppliedBytes is violated"
-  # Same model, premise 2: the LOGICAL rename-ring rotation deferred to the
-  # worker instead of running between reserve and commit. A chunk committed
-  # after the unlock returned captures the pre-rotation backing/revision, so
-  # its draws render pre-unlock content self-consistently — invisible to the
-  # visibility invariant above. R-BACK-44.2 step 2.
-  "BufferMutationOffload|.rotation.counterexample|Invariant SnapshotRevisionIsCurrent is violated"
-  # Consuming a projection during Prepare loses it when append subsequently
-  # fails; production consumes only the accepted represented set.
   "PeRecorderTransition|.counterexample|Invariant NoLostPending is violated"
-  # A failed append must not publish a consumption witness. This independently
-  # guards OnlyAcceptedConsumes rather than relying on exact Accepted payloads.
   "PeRecorderTransition|.consume-witness.counterexample|Invariant OnlyAcceptedConsumes is violated"
-  # Accepted must witness every and only prepared qualified token. This is
-  # distinct from forbidding witnesses on non-Accepted transitions.
   "PeRecorderTransition|.accepted-witness.counterexample|Invariant AcceptedExactlyRepresented is violated"
-  # A live-phase prior-value operation produces a new ordinary state result;
-  # preserving the older pending value would replay stale state.
   "PeRecorderTransition|.prior-pending.counterexample|Invariant PendingMatchesLive is violated"
-  # Dropping the value from a durable key/token lets the model accept a stale
-  # payload even though the key and ordinal still look valid.
   "PeRecorderTransition|.stale.counterexample|Invariant DurableTokenMatchesPayload is violated"
-  # Scalar semantic projection must preserve exact value/source and bind one
-  # accepted record ordinal; each mutation is independent evidence.
   "PeRecorderScalarProjection|.no-token.counterexample|Invariant NoTokenIsExplicit is violated"
   "PeRecorderScalarProjection|.missing.counterexample|Invariant ExactProjection is violated"
   "PeRecorderScalarProjection|.duplicate.counterexample|Invariant ExactProjection is violated"
@@ -349,8 +159,6 @@ counterexample_models=(
   "PeRecorderScalarProjection|.record-ordinal.counterexample|Invariant ExactProjection is violated"
   "PeRecorderScalarProjection|.category.counterexample|Invariant ExactProjection is violated"
   "PeRecorderScalarProjection|.key.counterexample|Invariant ExactProjection is violated"
-  # Every heterogeneous producer family binds exact source/record ordinals,
-  # byte range, value or qualified identity, and fail-stop settlement.
   "PeRecorderSemanticProjection|.missing-source.counterexample|Invariant ExactProjection is violated"
   "PeRecorderSemanticProjection|.wrong-source.counterexample|Invariant ExactProjection is violated"
   "PeRecorderSemanticProjection|.aba.counterexample|Invariant ExactProjection is violated"
@@ -361,76 +169,31 @@ counterexample_models=(
   "PeRecorderSemanticProjection|.wrong-identity.counterexample|Invariant ExactProjection is violated"
   "PeRecorderSemanticProjection|.bridge-retry.counterexample|Invariant BridgeEffectUnknownFailStop is violated"
   "PeRecorderSemanticProjection|.capture-retract.counterexample|Invariant CaptureAfterAccept is violated"
-  # Parent destruction before alias retirement breaks the ordering contract.
   "PeRecorderCommit|.parent-before-alias.counterexample|Invariant AliasBeforeParent is violated"
-  # Builder reset while pending references remain breaks no-early-drain/reset.
   "PeRecorderCommit|.early-reset.counterexample|Invariant NoEarlyDrainReset is violated"
-  # The old success cycle left commandAccepted set in WarmAdvanced and could
-  # never prove return to a reusable Unsealed builder.
   "PeRecorderCommit|.stuck-success.counterexample|Temporal properties were violated"
-  # An entered bridge failure has unknown unix effect under the unchanged ABI
-  # and must poison instead of retrying the sealed projection.
   "PeRecorderSettlement|.bridge-retry.counterexample|Invariant BridgeEffectUnknownFailStop is violated"
-  # CapacityPre failure leaves the proposed record unattempted and cannot
-  # consume its qualified pending token.
   "PeRecorderSettlement|.capacity-pre-consume.counterexample|Invariant CapacityPreDoesNotConsume is violated"
-  # Capture settlement follows command acceptance and cannot retract it.
   "PeRecorderSettlement|.capture-retract.counterexample|Invariant CaptureAfterAccept is violated"
-  # Builder reset cannot precede pending/alias/parent drain.
   "PeRecorderSettlement|.early-reset.counterexample|Invariant NoEarlyDrainReset is violated"
-  # StateBlock Apply backend failure must poison before Reset recovery.
   "PeStateBlockTransaction|.no-poison.counterexample|Invariant NoStaleOpenAfterPostEffectFailure is violated"
-  # Every poisoned Apply path releases staged references before recovery.
   "PeStateBlockTransaction|.no-release.counterexample|Invariant FailedRefsReleased is violated"
-  # Leaving the recording candidate open after backend End consumption is a
-  # stale/open serial-domain regression distinct from generic no-poison Apply.
   "PeStateBlockTransaction|.stale-open.counterexample|Invariant NoStaleOpenAfterPostEffectFailure is violated"
-  # Treating retained COM identities as a set loses one AddRef/Release when the
-  # same object occupies multiple StateBlock categories or slots.
   "PeStateBlockTransaction|.lost-duplicate.counterexample|Invariant PreparedRefMultiplicity is violated"
-  # A generic fail-stop transition must clean both candidate and staged
-  # ownership before publishing the Poisoned phase.
   "PeStateBlockTransaction|.poison-leak.counterexample|Invariant PoisonOwnsNoCandidateOrRefs is violated"
-  # A capability retained across End/Reset must not write into the next
-  # monotonic recording epoch (the concrete ABA witness is also native).
   "PeStateBlockTransaction|.stale-capability.counterexample|Invariant NoStaleCapabilityWrite is violated"
-  # Capture refreshes the original frozen category-qualified key set only.
   "PeStateBlockValues|.mutable-tracked.counterexample|Invariant FrozenTrackedSet is violated"
-  # A failed Capture may not publish its candidate values.
   "PeStateBlockValues|.failed-capture.counterexample|Invariant FailedCapturePreservesSnapshot is violated"
-  # Apply must publish the latest successful captured ordinal and value.
   "PeStateBlockValues|.stale-apply.counterexample|Invariant LatestCapturedApplied is violated"
-  # Retained Initializer ownership removed: arena reclamation deallocates the
-  # destination while the pending upload still names it.
   "ResourceLifetime|.counterexample|Invariant NoUseAfterFree is violated"
-  # Reading the staged slot before its release publication breaks the
-  # segmented table's fail-closed lookup contract.
   "PsoSlotPublication|.counterexample|Invariant LookupFailClosed is violated"
-  # A worker that skips the FIFO head can complete ChunkB before StateBlock.
   "StateBlockOrderedReplay|.non-fifo.counterexample|Invariant CompletedIsAcceptedPrefix is violated"
-  # SegmentedTransportV1 fixes the role order ReserveAll -> AdoptAll ->
-  # ExactFixed.  These controls independently remove complete reservation,
-  # atomic adoption,
-  # pre-effect-only fallback, checkpoint restoration, exact ledger commit,
-  # and reclaim wake publication.
   "SegmentedTransportV1|.partial-reservation.counterexample|Invariant ReservationIsComplete is violated"
   "SegmentedTransportV1|.partial-adoption.counterexample|Invariant AdoptionIsAtomic is violated"
   "SegmentedTransportV1|.fallback-after-effect.counterexample|Invariant NoFallbackAfterEffect is violated"
   "SegmentedTransportV1|.lost-checkpoint.counterexample|Invariant RollbackRestoresCheckpoint is violated"
   "SegmentedTransportV1|.partial-ledger.counterexample|Invariant LedgerConserved is violated"
   "SegmentedTransportV1|.missing-wake.counterexample|Invariant WakeOnReclaim is violated"
-  # Source-wide replay projection keeps persistent state, working state, the
-  # representation-preserving effective stream, exact emission receipt, and
-  # publication as separate transaction facts.  Each negative control removes
-  # one gate and is expected to fail at the corresponding invariant.
-  "ReplayProjectionTransaction|.state-before-emission.counterexample|Invariant PersistentStateCommitsOnlyAfterReceipt is violated"
-  "ReplayProjectionTransaction|.partial-publish.counterexample|Invariant PublishedOnlyAfterCompleteReceipt is violated"
-  "ReplayProjectionTransaction|.optimizer-state.counterexample|Invariant WorkingStateMatchesProjection is violated"
-  "ReplayProjectionTransaction|.optimizer-without-proof.counterexample|Invariant OptimizerRequiresProof is violated"
-  "ReplayProjectionTransaction|.dedup-attribution.counterexample|Invariant DedupAttributionExact is violated"
-  "ReplayProjectionTransaction|.stale-generation.counterexample|Invariant WorkingGenerationQualified is violated"
-  "ReplayProjectionTransaction|.ordered-control-reorder.counterexample|Invariant EmittedIsExactSourcePrefix is violated"
-  "ReplayProjectionTransaction|.retry-after-effect.counterexample|Invariant NoRetryAfterEffect is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept
@@ -622,3 +385,5 @@ for row in "${counterexample_models[@]}"; do
   rm -rf "$metadir"
   unset metadir
 done
+
+echo "TLA verification passed: ${expected_normal_count} safety + ${expected_progress_count} progress + ${expected_counterexample_count} expected counterexamples = ${expected_cfg_count} configurations"

@@ -17,30 +17,25 @@ with a single-pass wire decoder directly on the Encode thread.
 
 ## 1. Architectural Shift and Ownership
 
-### 1.1 Pipeline Comparison
+### 1.1 Sole pipeline
+
+The serial final-slot, FrameGraph, RenderTape and ReplayOffload architectures
+are retired. Single-architecture cutover is in progress; T17 Wine correctness
+and T18 matched observer-off performance are the next qualification gates.
 
 ```mermaid
 flowchart LR
-  subgraph Current["Current 3-stage pipeline (SerialFinalSlotThread)"]
-    P1["App / PE Thread\nDeviceState + V2 Wire"] --> B1["Unix Ingress\nvalidate + copy"]
-    B1 --> R1["Replay Worker\nD9CDevice replay +\nSnapshot + ChunkSlot SoA"]
-    R1 --> E1["Encode Thread\nFrameGraph + DrawRun +\nRe-compare + Metal"]
-    E1 --> G1["GPU / Finish"]
-  end
-
-  subgraph Direct["Direct Wire-to-Metal pipeline (R-BACK-45.x)"]
-    P2["App / PE Thread\nDeviceState + V2 Wire\n(unchanged ABI)"] --> B2["Unix Ingress\nvalidate + capture +\nassign seqId"]
-    B2 -->|"Single bounded FIFO\n(ValidatedWireChunk +\nManagedMutationTask)"| E2["Encode Thread\n1-pass wire decode +\nDirty bitmask + Metal"]
-    E2 --> G2["GPU / Finish"]
-  end
+  PE[PE state + V2 wire] --> Ingress[Validate + own bytes + backing capture]
+  Ingress --> FIFO[Bounded chunk / mutation FIFO]
+  FIFO --> Encode[Encode thread: decode + dirty state + Metal]
+  Encode --> GPU[GPU / Finish waterlines]
 ```
 
 ### 1.2 Ownership Table
 
-All shared state adheres to the six-class taxonomy in
-`specs/backend/producer-concurrency/requirements.md` (`R-BACK-43.4`).
+Shared state has explicit producer, arena, queue, worker and completion owners.
 
-| Component / State | Owner | `R-BACK-43.4` Class | Responsibility |
+| Component / State | Owner | Ownership class | Responsibility |
 |---|---|---|---|
 | PE `DeviceState` & `PeSemanticBatchOwner` | PE `d3d9.dll` | `producer-owned` | D3D9 COM validation, Windows-visible state, delta V2 wire emission (`include/dxmt9/device_c.h`). Unchanged. |
 | `winemetal_dxmt9.dll` bridge | PE bridge | stateless | Single `WINE_UNIX_CALL` per committed chunk (`dxmt9c_device_commit_chunk`). Unchanged. |
@@ -128,7 +123,7 @@ Encode thread's 1-pass loop (`DirectMetalEncoder::encodeWireChunk`):
 | `D9C_COMMAND_RECORD_CLEAR` (20) | If eligible (full-surface, unclipped/full-viewport, matching active RT/DS aspects, no active un-cleared conflict), coalesce into `PendingClearState`. Otherwise flush any conflicting pending clear and emit immediate clear-pass / clear-quad. | Defers pass open when eligible; closes active pass if clearing an already-drawn attachment. |
 | `D9C_COMMAND_RECORD_PRESENT` (21) | Flush pending clear on present source if any; close active render pass; invoke `Presenter` present-tail encoding on the chunk's final command buffer. | Terminates active render pass; final CB only (`R-BACK-2.12`). |
 | `D9C_COMMAND_RECORD_STRETCH_RECT` (22), `COLOR_FILL` (23), `UPDATE_TEXTURE` (24), `UPDATE_SURFACE` (25), `RESZ_DEPTH_RESOLVE` (29), `GENERATE_MIPMAPS` (30) | Flush any pending clear affecting src/dst; close active render pass; encode Metal blit / render-stretch / resolve / mipmap op directly. | Barrier: closes active render pass before op. |
-| `D9C_COMMAND_RECORD_QUERY_ISSUE` (26) | Stamp query record with current `chunkSeqId` (for `EVENT`/timestamp) or open/close hardware occlusion visibility range on the active/current pass in submission order (`R-CORE-8.2`). | Preserves exact query-cut attachment stores when hardware occlusion is active (`R-BACK-15.8`–`15.9`). |
+| `D9C_COMMAND_RECORD_QUERY_ISSUE` (26) | Stamp query record with current `chunkSeqId` (for `EVENT`/timestamp) or open/close hardware occlusion visibility range on the active/current pass in submission order (`R-CORE-8.2`). | Preserves exact query-cut attachment stores when hardware occlusion is active . |
 | `D9C_COMMAND_RECORD_READBACK` (27) | Flush pending clear affecting src; close active render pass; encode blit from src texture to CPU-visible readback destination; commit chunk and signal completion for synchronous producer wait. | Barrier: closes active render pass and forces chunk tail commit. |
 
 Cold synchronous non-chunk state setters (e.g., bootstrap/test calls to
@@ -210,7 +205,7 @@ with TLA+ model-to-code tests under `R-VERIF-1.6`):
    full-attachment clear per D3D9 rules).
 4. Requested clear flags (`TARGET`, `ZBUFFER`, `STENCIL`) apply only to
    currently bound, backing-present attachments (respecting texture-backed
-   NullRt aliases per `R-BACK-15.19` and rejecting storage-free null targets).
+   NullRt aliases and rejecting storage-free null targets).
 5. If a render pass is currently open on the same attachments, the active pass
    is closed first (`endEncoding`) before recording the new pending clear
    (avoiding mid-pass overwrite of earlier draws' pending store unless the new
@@ -272,10 +267,10 @@ Because this lane changes execution topology, state-shadow ownership, lazy
 clear/pass boundaries, and resource-lease retirement, formal refinement is
 **required** as the first correctness layer (`R-VERIF-1.5`).
 
-| Evidence Layer | Artifact (Planned) | Requirements Covered | Explicit Scope / Exclusions |
+| Evidence Layer | Artifact / evidence role | Requirements Covered | Explicit Scope / Exclusions |
 |---|---|---|---|
 | **1. Formal TLA+ (Lifecycle & Ordering)** | `specs/verification/tla/DirectWireEncodeLifecycle.tla` + counterexample configs (`premature-slab-reuse`, `mutation-reorder`, `post-effect-skip-drain`, `stale-snapshot`) | `R-BACK-45.5`–`45.7`, `R-BACK-45.12`, `R-VERIF-1.5` | Proves FIFO ordering of chunks + Managed mutations, pre-effect rejection, monotonic `seqId`/present completion, slab/lease retirement safety, post-effect prefix drain, and liveness under weak fairness. **Does not prove** C++ memory order, shader ABI bytes, or Metal driver behavior. |
 | **2. Formal TLA+ (State & Clear Refinement)** | `specs/verification/tla/DirectWireStateRefinement.tla` + counterexample configs (`missing-reopen-dirty`, `lost-pending-clear`, `missed-raw-hazard`) | `R-BACK-45.8`–`45.11`, `R-VERIF-1.5` | Proves that dirty-bitmask filtering + encoder-boundary re-emission + pending-clear coalescing + O(1) active-pass hazard splitting refine serial D3D9 draw semantics over `A -> B -> A` state generations, multi-aspect clears, and aliased RT→Texture reads. **Does not prove** pixel values or floating-point precision. |
 | **3. Model-to-Code Binding & Native Tests** | Shared pure predicates (`dxmt9_direct_wire_predicates.hpp`) + `dxmt9-direct-wire-encode-spec` (truth tables, fake Metal backend, allocation-count test, observer-disabled disassembly/source audit); optionally reinforced by offline Ephyra coverage-guided differential PBT (`R-VERIF-8.1`–`8.6`) graduating minimized counterexamples into `tests/native/` | `R-BACK-45.2`–`45.4`, `R-BACK-45.8`–`45.13`, `R-VERIF-1.6`, `R-VERIF-8.3` | Binds C++ predicates directly to modeled transitions; verifies all 21 V2 opcodes, zero `ChunkSlot`/Replay activity, warm-path zero heap alloc, and disabled-observer cleanliness. Ephyra campaigns are optional discovery aids and do not replace TLA+ or GPU readback. |
-| **4. Deterministic GPU Oracle** | `shader_runner_dxmt9` corpus (FFP, SM2/3, UP, `TriangleFan`, partial/aspect Clear, MSAA, queries, surface ops) + same-input captured-scene pixel/readback parity vs `SerialFinalSlotThread` | `R-BACK-45.1`, `R-BACK-45.4`, `R-BACK-45.9`–`45.12`, `R-VERIF-1.7` | Proves concrete shader ABI bytes, constant upload offsets, Metal API bindings, resource contents, and exact pixel parity on Apple Silicon Metal. |
-| **5. Wild Correctness & Performance Gate** | Supervised no-gputrace runs + matched ABBA observer-off comparisons on 3DMark05 GT1/GT2/GT3, 3DMark06, SFIV, and S.T.A.L.K.E.R. CoP Day | `R-BACK-45.1`, `R-BACK-45.14`, `R-BACK-42.8`, `R-BENCH-2.3`–`2.5`, `R-VERIF-1.8` | Final integration and promotion gate: zero GPU errors, clean visuals, preserved bridge-op budget, and end-to-end CPU/FPS improvement across target workloads. |
+| **4. Deterministic GPU Oracle** | `shader_runner_dxmt9` corpus (FFP, SM2/3, UP, `TriangleFan`, partial/aspect Clear, MSAA, queries, surface ops) + same-input captured-scene pixel/readback parity vs an independent D3D9 semantic oracle | `R-BACK-45.1`, `R-BACK-45.4`, `R-BACK-45.9`–`45.12`, `R-VERIF-1.7` | Proves concrete shader ABI bytes, constant upload offsets, Metal API bindings, resource contents, and exact pixel parity on Apple Silicon Metal. |
+| **5. Wild Correctness & Performance Gate** | Supervised no-gputrace runs + matched ABBA observer-off comparisons on 3DMark05 GT1/GT2/GT3, 3DMark06, SFIV, and S.T.A.L.K.E.R. CoP Day | `R-BACK-45.1`, `R-BACK-45.14`, `R-BENCH-2.3`–`2.5`, `R-VERIF-1.8` | Final integration and promotion gate: zero GPU errors, clean visuals, preserved bridge-op budget, and end-to-end CPU/FPS improvement across target workloads. |

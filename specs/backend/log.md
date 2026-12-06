@@ -20,7 +20,7 @@ Domain-level maintenance history for `backend/` specs. Keep current implementati
 - Added `R-BACK-13.7` as the coverage/prior-colour contract. Non-diagnostic
   `DXMT9_TILE_FFP=auto` now resolves to portable; `force` is retained only for
   diagnostic fixtures. Current status stays in [gap](gap.md) and
-  [render-provider gap](render-provider/gap.md).
+  [DirectWireEncode gap](direct-wire-encode/gap.md).
 
 ## 2026-07-08
 

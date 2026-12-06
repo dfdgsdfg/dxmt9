@@ -1,254 +1,94 @@
 ---
 type: "Spec Requirements"
 title: "Backend Requirements"
-description: "Backend requirements and compatibility contracts."
+description: "DirectWireEncode and shared Metal translation contracts."
 tags: [specs, backend, requirements]
 ---
 
 # Backend Requirements
 
-The backend receives committed command chunks from the core and is responsible for
-translating their canonical draw state/run payloads (`CanonicalDrawState` plus
-`DrawRunDesc` and `DrawUniformPayload`, or imported `FlatDrawStateView`
-equivalents) and `ClearDesc` / `SwapDesc` payloads into correct Metal commands.
-It knows nothing about D3D9 COM objects. `fixture::DrawDesc` is a tests/offline
-helper only; it is not a production backend input contract.
-
-**Render-provider policy requirements `R-BACK-42.1`–`R-BACK-42.7` are owned by
-[`render-provider/requirements.md`](render-provider/requirements.md).** They
-classify stable provider modes, experimental candidates, diagnostics, and
-retired selectors independently from implementation and default state.
-
-**Bounded synchronization requirements `R-BACK-SYNC-1`–`R-BACK-SYNC-5` are
-owned by [lock-scope-refinement.md](lock-scope-refinement.md).** They constrain
-range-upload lock elision, captured-backing batches and immutable preparation;
-the experimental default-off candidate is not a provider promotion.
-
-**Direct wire-to-Metal encode requirements `R-BACK-45.1`–`R-BACK-45.14` are
-owned by [`direct-wire-encode/requirements.md`](direct-wire-encode/requirements.md).**
-They define the CPU-first two-stage `ExperimentalCandidate` (default OFF) lane
-that encodes validated V2 command-chunk wire streams directly on the Encode
-thread without an intermediate Replay worker or `ChunkSlot` SoA materialization.
-
----
+DirectWireEncode is the sole backend execution architecture. The single-architecture
+cutover is in progress; removing legacy specifications is not evidence that every
+runtime owner has already been removed or that Wine performance qualification passed.
+The detailed execution contract is [DirectWireEncode requirements](direct-wire-encode/requirements.md)
+(`R-BACK-45.1`–`R-BACK-45.14`). Shared contracts below remain applicable.
+Retired requirement numbers are not reassigned.
 
 ## 1. Correctness of Translation
 
-**R-BACK-1.1** Every production draw submitted by the core as
-`CanonicalDrawState` plus `DrawRunDesc`, or as an imported `FlatDrawStateView`
-equivalent, must produce rendering results that are equivalent to what a
-conformant D3D9 implementation on the same geometry and state would produce,
-within the precision limits of the Metal backend GPU.
+**R-BACK-1.1** Every valid V2 draw must produce D3D9-equivalent rendering within
+the precision limits of the Metal backend GPU.
 
-**R-BACK-1.2** The results of a recorded draw command must be visible in the render
-target before the next present command on the same swap chain commits.
+**R-BACK-1.2** Recorded writes must be visible before the next Present on the same swapchain.
 
-**R-BACK-1.3** Draw calls must execute in submission order with respect to the same
-render target. A draw call must not read stale color or depth data written by a prior
-draw call targeting the same surface.
+**R-BACK-1.3** Submission order and exact resource aliases must preserve observable
+read/write dependencies; a draw must not read stale attachment contents.
 
-**R-BACK-1.4** The backend must not reorder operations that produce observable
-side-effects on render targets, except where such reordering is invisible to the
-application (e.g., merging render passes with identical attachments).
-
----
+**R-BACK-1.4** Any pass fusion must preserve application-observable effects.
 
 ## 2. Command Encoding
 
-**R-BACK-2.1** The Wine/application thread must not block on Metal API calls during
-draw submission. In the stable `SerialFinalSlotThread` topology, Metal command
-encoding must occur on a dedicated encode thread. An explicitly selected,
-separately proven fused provider may place encoding on its Replay worker, but
-the application thread must never become the Metal owner.
+**R-BACK-2.1** Only the dedicated Encode thread may translate admitted wire records
+to Metal; the application thread performs synchronous ingress, not Metal encoding.
 
-**R-BACK-2.2** The application thread and the encode thread must synchronize only
-through a bounded queue. The maximum number of frames the application thread can
-outrun the encode thread is a configurable limit (default: 3).
+**R-BACK-2.2** Ingress and Encode must communicate through a bounded FIFO with
+explicit back-pressure, stop/failure wakeups and completion-based reclamation.
 
-**R-BACK-2.3** The encode thread must not allocate from the system heap during normal
-encoding. All per-frame memory (argument buffers, imported replay storage, temporary
-staging) must be drawn from pre-allocated ring allocators.
+**R-BACK-2.3** Warm-path encoding must reuse bounded storage rather than allocate
+per draw/state operation from the system heap.
 
-**R-BACK-2.4** The encode thread must group draw calls sharing the same render
-targets into a single `MTLRenderCommandEncoder` where exact retained-resource
-hazard tracking shows no read-after-write, write-after-write, or write-after-read
-conflict between them. Splitting into multiple encoders is correct but unnecessary
-when exact tracking is clean; the requirement is that merging must be considered.
+**R-BACK-2.4** Compatible consecutive draws may share a render encoder only when
+exact attachment and resource-hazard checks permit it.
 
-**R-BACK-2.5** A `Clear()` issued before any draw call on a render target must be
-expressed as `MTLLoadActionClear` on the render pass descriptor, not as a separate
-blit or draw. This is a performance requirement; the clear results must be identical
-to a mid-scene fill-rect clear.
+**R-BACK-2.5** Eligible full clears must fuse into load actions without changing
+D3D9 aspect/rectangle semantics; incompatible boundaries must flush pending clears.
 
-**R-BACK-2.6** A render target change (`SetRenderTarget`) during a scene must
-terminate the current `MTLRenderCommandEncoder` and begin a new one. The previous
-render target's store action defaults to `MTLStoreActionStore` and may be relaxed
-to `MTLStoreActionDontCare` only when the live-out proofs in
-`R-BACK-15.7` / `R-BACK-15.8` apply, the safety invariants in
-`specs/backend/render-pass-actions/requirements.md` section 5 are satisfied, and
-the application contract for the resource (lock, present source, MSAA resolve)
-does not require preservation. The encoder-split clause is unchanged: a render
-target change always terminates the current encoder and begins a new one.
+**R-BACK-2.6** Attachment changes and hazards must terminate the active encoder.
+Stores default to preservation; relaxation requires a separate explicit proof.
 
-**R-BACK-2.7** The default Wine runtime path must submit work to the backend as
-committed command chunks. Per-draw or per-state backend entry points may exist for
-tests or bootstrap, but they must not be the hot path.
+**R-BACK-2.7** Hot-path state, draw, clear and surface traffic must use committed chunks.
 
-**R-BACK-2.8** A committed command chunk must cross the Wine PE/unix boundary with
-one bridge operation. The backend must not require one `WINE_UNIX_CALL` per D3D9
-`Set*`, `Draw*`, or `Clear` call.
+**R-BACK-2.8** One committed chunk must require one PE/unix bridge operation, not
+one crossing per D3D9 state or draw call.
 
-**R-BACK-2.9** The unix-side importer must validate every command record before it
-is queued for encoding. Invalid record kinds, invalid payload sizes, stale handles,
-and malformed offsets must fail the chunk without dereferencing untrusted pointers.
+**R-BACK-2.9** Synchronous ingress must reject malformed records, ranges and stale
+handles before admission and before externally visible state mutation.
 
-**R-BACK-2.10** The command queue must enforce bounded chunk capacity by command
-count and byte size. If the PE side submits a chunk larger than the negotiated
-limits, the backend must reject it rather than allowing unbounded encode latency.
+**R-BACK-2.10** Negotiated command-count and byte limits must bound each chunk.
 
-**R-BACK-2.11** The bridge ABI for committed chunks must remain POD and versioned.
-The unix-side importer may translate validated records into queue-local replay
-actions or direct encoder operations, but C++ lambdas and process-local pointers
-must never cross the PE/unix boundary.
+**R-BACK-2.11** The wire ABI must remain POD, fixed-layout, versioned and pointer-free.
 
-**R-BACK-2.12** Present-bearing chunks must carry explicit present metadata through
-import, encoding, command-buffer commit, and completion. Non-present chunks advance
-the normal sequence timeline only; they must not allocate frame-latency tokens.
+**R-BACK-2.12** Present metadata, presentation and completion attach only to the
+chunk's tail command buffer; prefix completion cannot retire the logical chunk.
 
-**R-BACK-2.13** The command queue must own execution chunk lifecycle after import:
-queue-slot assignment, encode-thread dispatch, command-buffer commit tracking,
-finish-thread completion, allocator reclamation, sequence signaling, and
-present-frame-token signaling.
+**R-BACK-2.13** The queue owns admission, encode, submission, completion and reclaim.
+Retained resources and concrete backing leases survive until their sequence completes.
 
-**R-BACK-2.14** The importer must be the only backend stage that accepts raw
-committed chunk bytes from the bridge. It must translate them into compact imported
-records and retained backend handle references before the command queue may execute
-the chunk.
+**R-BACK-2.14** Only ingress may borrow PE wire memory, and only during the call.
 
-**R-BACK-2.15** Backend replay and encode code must consume imported records and
-explicit production state views (`FlatDrawStateView`, encoder state, resource
-binding state, allocator cursors, cache keys, etc.). It must not consume PE COM
-objects, PE `DeviceState` pointers, Objective-C objects from the bridge payload,
-or ad-hoc per-call mutable state that is not owned by the execution chunk or
-queue.
+**R-BACK-2.15** Encode must read unix-owned validated bytes and captured backing identities.
 
-**R-BACK-2.15.1** Large draw-uniform payloads (shader constants, fixed-function
-matrices, texture transforms, and clip planes) must be stored outside hot draw
-state records and referenced by stable queue-local handles or spans. Hot
-PSO/resource decisions must use hashes and compact flat records, not full constant
-arrays.
+**R-BACK-2.17** PE owns D3D9 semantics, bridge owns marshalling, unix ingress owns
+validation/capture, Encode owns effective state/Metal and Presenter owns drawables.
 
-**R-BACK-2.15.2** Synchronous Direct replay may borrow the already-derived
-fixed-uniform projection from the same refreshed snapshot as its full uniform
-payload. The projection must equal `makeDrawUniformFixedPayload(payload)`;
-the receiver must intern/copy it before returning and must not retain the
-borrow. This is value-projection reuse, not authority to reuse a Slot handle
-across draws, generations, rollback or Slot replacement. Hash-and-content
-deduplication, capacity failure and command ordering must remain unchanged.
+**R-BACK-2.18** Wire chunks must contain bounded header, record, handle and payload sections.
 
-**R-BACK-2.15.3** Snapshot-local work elimination must preserve complete flat
-state values, sorted order, zero-filled unused entries, full-table hash and
-overflow selection. A fitting `StateValueTable` needs no priority selection
-or duplicate search because its keys are unique and its iterator is ordered.
-Uniform matrix reuse within one snapshot must retain the original multiplication
-association and singular-normal fallback. Neither optimization grants reuse
-across calls or changes category-generation invalidation authority.
+**R-BACK-2.19** Headers must use fixed-width integer fields.
 
-**R-BACK-2.15.4** Uniform-hash attribution must separate dependency work from
-observation. A diagnostic may suppress child timing and hash-work counters,
-but must retain shader usage/generation checks, dirty-index synchronization,
-component hashes, payload values and the enclosing hash scope. Receipts must
-bind the observer mode; suppressed counters must not be interpreted as absent
-work or as a globally observer-free measurement.
+**R-BACK-2.20** Every range calculation must reject overflow and out-of-bounds access.
 
-**R-BACK-2.15.5** Known RenderState setters may preserve nonconstant-uniform
-generation only when a shared dependency predicate proves that their key
-cannot change the fixed payload. `RS_CLIPPING` and `RS_CLIP_PLANE_ENABLE`
-must invalidate it. Stable state, shader layout and aggregate uniform
-invalidation must remain unchanged. Generic mutable borrows (including a
-RenderState reason), StateBlock and reset must remain conservative. Reuse
-still requires the existing coordinate-space, validity and stage
-generation/usage witnesses; diagnostic equality must never grant authority.
-This dependency refinement is the unconditional implementation for known
-setters. The former runtime opt-out must not restore redundant invalidation.
-Bounded refinement, actual setter/cache binding and GPU exact regression
-coverage must remain; a conservative rebuild reference belongs in the test
-fixture, not a selectable production path. This consolidation accepts the
-demonstrated work reduction without claiming an FPS improvement or closing
-the separately recorded workload/performance evidence gaps.
+**R-BACK-2.21** Wire schemas must contain no process-local pointers or containers.
 
-**R-BACK-2.16** Replay transforms that derive encoder decisions from imported
-records (pass merge/split, deferred clear application, hazard classification, PSO
-key construction, argument-buffer layout) must be deterministic for identical
-imported input records, retained resource metadata, and explicit queue-local state.
-Backend caches may affect latency, but must not change the encoded command
-semantics.
+**R-BACK-2.22** References must use validated generation-qualified handle-table indices.
 
-**R-BACK-2.17** The backend ownership split must match the DXMT target shape:
-`CommandQueue` owns chunk execution, encode and finish threads, Metal command-buffer
-lifetime, sequence fences, and frame tokens; `Presenter` owns drawable acquisition
-and `presentDrawable` encoding; the importer owns validation and retention of POD
-records and backend handles.
+**R-BACK-2.24** Unsupported chunk versions must be rejected before effects.
 
-**R-BACK-2.18** A committed `CommandChunk` wire image must be composed of contiguous
-POD storage: one fixed `ChunkHeader`, one fixed-width command record header array,
-one payload arena, and one opaque handle table. Records must address variable data by
-offset and size into the payload arena, not by process-local pointers.
+**R-BACK-2.25** Reserved wire fields must be zero and validated.
 
-**R-BACK-2.19** Wire headers and imported record headers must use fixed-size integer
-fields with explicit ABI packing, alignment, and byte-order rules. The PE builder and
-unix importer must enforce static `sizeof`/`alignof` checks for every wire header and
-runtime checks for negotiated header sizes before any record payload is decoded.
+**R-BACK-2.26** Ordinary state/draw recording must append bounded POD records.
 
-**R-BACK-2.20** The importer must validate every payload range with overflow-safe
-arithmetic. `payloadOffset + payloadSize` and all nested payload-relative ranges must
-remain within the chunk payload arena and satisfy the alignment required by that
-record schema. Whole-chunk preflight, including nested UP index/vertex/constant
-sections, must complete before replay applies any state or dispatches any command.
-
-**R-BACK-2.21** Command record schemas must be POD and fixed-layout. Wire records and
-payloads must not contain COM pointers, Objective-C object pointers, unix-side object
-pointers, vtables, polymorphic objects, lambdas, `std::function`, allocator-owned
-containers, or any pointer that is meaningful only inside one process.
-
-**R-BACK-2.22** Resource references inside a committed chunk must use indices into
-the chunk handle table plus schema-defined kind information. The importer must reject
-out-of-range indices, kind mismatches, stale handles, and records whose declared
-handle ranges exceed the handle table before retaining any resource for execution.
-For each record, the non-null payload reference set and declared handle range must
-match in both directions; missing, extra, duplicate-substitution, and orphan table
-entries must reject the whole chunk.
-
-**R-BACK-2.23** Imported records must be stored in cache-friendly contiguous arrays or
-arena-backed POD storage owned by the execution chunk. The encode thread must be able
-to replay records by linear iteration without performing bridge-handle lookups or
-allocating one heap object per command.
-
-**R-BACK-2.24** The command chunk ABI must be versioned at the chunk header level.
-The importer must reject chunks with unsupported ABI versions. Unknown opcodes in a
-compatible version must be rejected unless the record is explicitly marked ignorable
-and its full payload and handle ranges validate without executing it.
-
-**R-BACK-2.25** Reserved fields in chunk headers, record headers, and fixed payload
-headers must be validated as zero on import. Non-zero reserved fields must reject the
-chunk so future ABI extensions are not silently misinterpreted by older importers.
-
-**R-BACK-2.26** PE-side recording must append ordinary draw/state commands into
-pre-reserved contiguous chunk storage. Exhausting command or payload capacity must
-seal/submit the current chunk or use a bounded slow path outside the steady-state draw
-hot path; it must not introduce per-command system heap allocation in normal
-recording.
-
-**R-BACK-2.27** Import, replay, and encode hot paths must use execution-slot storage
-or preallocated ring allocators for command records, retained handle references,
-argument buffers, staging, copy-temp, and imported replay storage. Cache misses may
-allocate cache objects, but steady-state CPU/GPU command replay must not allocate
-from the system heap.
-
-**R-BACK-2.28** Encoder split decisions for resource hazards must be based on exact
-read/write handle-set overlap. Probabilistic Bloom overlap checks may remain only as
-diagnostic counters for false-positive detection; Bloom false positives must not
-force a render-pass split in the default path.
+**R-BACK-2.28** Hazard decisions must use exact canonical resource identities,
+not probabilistic signals or timing.
 
 **R-BACK-2.29** A single committed `CommandChunk` may produce one or more
 `MTLCommandBuffer` instances chained in submission order on the same
@@ -307,173 +147,6 @@ per `docs/research/g-axis-tuning.md`) for a measurable encode-thread +
 drawable-acquire win on chain-rich frames, while the worst case stays bounded
 by R-BACK-2.33's cap.
 
-**Encode scheduling requirements `R-BACK-2.35`–`R-BACK-2.50` are owned by
-[`encode-scheduling/requirements.md`](encode-scheduling/requirements.md).**
-They distinguish CPU-ready source publication from partition, physical encoder,
-logical render-pass, and submission boundaries, and define overlap,
-`EncodeSession`, completion, and promotion contracts.
-
-**R-BACK-2.51** *(Commit-replay offload contract.)* The commit-replay
-offload path (`DXMT9_OFFLOAD_COMMIT_REPLAY`, **engine default ON since
-2026-07-10** — explicit `0` opts out) must (a) keep wire
-header/range validation and import synchronous on the app thread before any
-record is handed off. The default and Legacy lanes also keep the historical
-combined resource-mark/backing-capture step synchronous before handoff. An
-explicitly admitted CPU-ready Direct lane may instead persist canonical
-resource identities, backing snapshots, wrapper retention, and raw-residency
-tokens on the app thread, then apply the exact owning `seqId` resource mark
-after strict admission and before `Sealed -> Ready` visibility as required by
-`R-BACK-2.38` and `R-BACK-2.60`. StateOnly performs no resource mark; an
-opt-in planned Legacy lane marks before semantic replay. Disabling the
-CPU-ready gate must preserve the historical combined synchronous path and skip
-worker planning; (b) preserve record order
-by draining the raw-chunk queue through a single FIFO replay worker, never
-reordering or parallelizing replay across chunks; (c) pace present-bearing
-commits with a present-ordinal frame-latency boundary
-(`CommandQueue::waitPresentOrdinalBoundary`) that honors the resolved
-`BoundaryPolicy` and stays order-isomorphic to the inline present boundary;
-(d) before a direct (non-chunk) device call observes or mutates unix-side
-state, it must choose one of three ordered fences: (i) when the call has one
-ledger-classified target resource, canonicalized by underlying core-buffer
-identity rather than by one D3D wrapper, wait only while that resource's
-synchronously published `lastQueuedSeq` is greater than the replay worker's
-`lastReplayedSeq`; (ii) a valid `D3DLOCK_DISCARD` buffer lock may bypass replay
-waiting only when runtime dynamic renaming is enabled and can select a fresh
-or idle non-in-flight backing, and every chunk queued before the rename must
-hold raw-entry residency on, retain, and consume its synchronously captured
-pre-rename backing; or (iii) when the call is not completely
-classifiable to one target resource, is device-wide, spans multiple resources,
-performs readback, present, reset, shutdown, query, or state-block work, or
-observes a stopped or poisoned replay worker, it must use the existing global
-drain and propagate its fail-stop outcome before entering the provider as the
-conservative fallback; or (iv) a Managed plain writable buffer unlock admitted
-by the R-BACK-44 mutation-offload mode (`DXMT9_MANAGED_MUTATION_OFFLOAD`,
-`specs/backend/buffer-mutation-offload/requirements.md`) may substitute
-ordered FIFO-mutation admission for the pre-mutation wait: the unlock's
-reserve/rotate/commit transaction (R-BACK-44.2) fixes the mutation's FIFO
-ordinal before the logical rotation becomes visible, publishes it against the
-buffer's resource-scoped drain target, and the replay worker applies the byte
-materialization at exactly that position (R-BACK-44.3), so every consumer
-outside that order remains covered by fence (i) unchanged. A provider-facing
-call that is intentionally exempt
-from draining, including `BeginScene` and `EndScene`, must still acquire-check
-the device terminal replay state and must not enter the provider after stop or
-poison. Wrapper lifetime-only addref/release calls are the sole exception and
-must remain reachable after terminal publication so teardown can complete.
-This single-core-buffer allowlist is the conservative implemented special case;
-the generalized multi-resource conflict-prefix optimization is owned by
-`R-BACK-2.61`. A call outside the allowlist may use that optimization only when
-its complete canonical access summary and FIFO-prefix proof satisfy
-`R-BACK-2.61`; a missing, stale, global, or unknown summary selects the full
-drain.
-Replay failure must publish its terminal state, poison the ledger, and
-stop admission before publishing queue completion. A resource-scoped
-wait must not return while pending unreplayed work references its target, and
-the DISCARD lane must not weaken ordering for any non-DISCARD conflicting
-access; (e) fail-stop on a deferred replay
-failure — poisoning later commits and aborting pending present-ordinal
-waits — without synthesizing a per-record HRESULT for a chunk that failed
-after its synchronous validation phase already returned success; and (f)
-remain byte-identical to the inline (non-offload) replay path when the flag
-is explicitly set to `0` (the opt-out — unset resolves to ON since the
-2026-07-10 engine-default flip). (g) *(Per-present-context boundary suppression.)* Enabling the
-offload flag must not globally suppress `CommandQueue::submitPresent`'s
-inline seqId-based present boundary for every present in the process — only
-the specific present whose `core::SwapDesc::pacedByPresentOrdinal` was
-stamped by the D3D9 chunk-replay path that already paced that present through
-`waitPresentOrdinalBoundary` may skip the inline boundary
-(`dxmt9::resolvePresentBoundaryAction`). A present that does not flow through
-that path — a direct (non-chunk) COM caller in the same process, or a present
-replayed by the synchronous non-offload chunk-replay path — must keep the
-inline boundary and its own frame-latency pacing even while
-`DXMT9_OFFLOAD_COMMIT_REPLAY` is globally enabled for other, paced presents.
-(h) *(Cap honoring.)* The present-ordinal boundary's effective frame latency
-must honor `DXMT9_CAP_FRAME_LATENCY_TO_BACKBUFFERS` the same way the inline
-boundary's `presentBoundaryLatency()` does, using the committing chunk's
-swapchain `backBufferCount` (`dxmt9::cappedFrameLatency`).
-(i) *(Raw-queue entry immutability.)* A raw-chunk queue entry — the unix-owned
-wire copy plus its retained wrapper references — must be immutable from push
-until the replay worker consumes it, and must be consumed exactly once in FIFO
-order. No producer thread, direct device call, or diagnostic path may mutate a
-queued entry in place; any future scoped-drain or rename optimization that
-inspects queued entries must treat them as read-only.
-(j) *(Execution boundary and relocation.)* ABI entry is not worker publication:
-all synchronous Unix admission work remains application-thread work and must
-be attributed separately from Replay under R-ARCH-6.12–6.17. Clause (a)'s
-validation/import, backing safety, and lane-specific marking obligations remain
-in force; reducing them requires an explicit refinement preserving synchronous
-rejection versus deferred fail-stop, source order, resource byte identity, and
-drain/Present progress. Neither smaller transport batches nor earlier worker
-publication may implicitly create render-pass or command-buffer boundaries.
-Batch-cut safety must be independent of economy-policy predictions under
-R-ARCH-6.18–6.21; deterministic thresholds and offline model optima are not
-unconditional runtime performance guarantees.
-See `specs/backend/spec.md` §Commit-Replay Offload for the architecture.
-Existing clauses (a)–(i) have component evidence from
-`dxmt9-replay-offload-queue-spec` (raw-queue FIFO/bound/drain-fence
-rules), `dxmt9-present-ordinal-boundary-spec` (ordinal target math, planner
-policy mapping, capped-latency math, and the `PresentOrdinalGate` wait/abort
-mechanics), `dxmt9-present-boundary-policy-spec`
-(`resolvePresentBoundaryAction` per-present truth table), and the
-`PresentFrameLatency.tla` ordinal-variant invariants
-(`PresentOrdinalWaitIsomorphism`) checked by `dxmt9-verify-tla`. This is not
-automatic evidence for a relocation under clause (j); its acceptance obligations
-are tracked in the architecture gap. Clauses (g)
-and (h) close the two boundary-pacing gaps that previously blocked promoting
-this flag to an engine default; the third blocker — offload-forced crashes in
-the former imported-record harnesses that looked like a replay-worker
-resource-retention defect — was root-caused as a test-harness drain gap, not a
-production race (`cad446ce`). Those runtime harnesses were retired with the
-pointer-bearing producer/importer; current offload coverage uses the canonical
-format only.
-With all three
-resolved, the engine default
-flipped to ON on 2026-07-10 (`d45af067`) — see the `specs/backend/gap.md`
-"Commit-replay offload" row.
-
-**R-BACK-2.52** *(Inline const delta contract.)* The experimental-candidate
-inline-const-delta wire mode (`DXMT9_PE_INLINE_CONST_DELTA`, read once at first
-use) must
-(a) when the flag is unset, drain consumed dirty constant ranges as standalone
-canonical records before the draw, without adding inline constant sections;
-both modes use the same canonical wire schema and non-constant field layout;
-(b) when set, let eligible bound Draw/DrawIndexed records carry per-shadow merged
-constant-delta sections (VS/PS × float/int/bool, each `{valid, startRegister,
-registerCount}` plus payload, mirroring the `D9CCommandRecordSetConst`
-element-size rules) instead of emitting standalone
-`D9C_COMMAND_RECORD_SET_*_CONST_*` records for constants consumed by that
-draw; (c) validate every section at import — register range against the
-D3D9 register-file limits and payload length against the record header —
-before any state is applied or any handle is retained, rejecting the chunk on
-violation exactly like other malformed packets; (d) apply const sections with
-replay semantics observably equivalent to replaying the equivalent standalone
-const records immediately before the same draw, preserving chunk order;
-(e) preserve each consumer's authoritative state and ordering: chunk-barrier,
-chunk-end and UP/indexed-UP paths retain standalone constant drains;
-PE-local `ProcessVertices` must read the current live VS float/int/bool shadows
-without requiring their prior wire emission, and must not settle their pending
-recorder deltas merely by reading them. Folding may change representation, not
-the effective constant state available to this or a later consumer, including
-after a fixed-function/programmable shader switch; (f) not
-introduce new draw-run break classes: a const-bearing packet may break a
-coalesced run at most where the equivalent standalone const record breaks it
-today; and (g) preserve the canonical section grammar and PE/unix schema
-agreement enforced by `DXMT9_WINEMETAL_CALL_ABI_HASH`. Selecting this existing
-representation is not a schema change; any future layout change must update
-the schema and reject mixed builds. Verification must connect real PE owner
-emission to production replay in both current direct and compatibility paths,
-checking all six effective constant files at each ordered draw against an
-independent reference. Raw wire equality, decoder-only sinks and uniform
-handle/hash equality alone cannot establish this representation equivalence.
-Render Tape materialization must preserve the accepted representation's exact
-command bytes and ordered constant effects through capture and replay; OFF
-standalone and ON inline bundles are not required to be byte-identical to one
-another. Capture closure, wire shape, and actual output each require their own
-evidence. After canonical validation, origin discovery must not interpret an
-inline constant section as a fixed-stride resource-binding table. Its variable
-payload geometry does not by itself make a valid draw's resource origin
-malformed; canonical constant range/size rejection remains mandatory.
-
 **R-BACK-2.53** *(Retired wire grammar absent.)* Production PE and unix code
 must not declare, advertise, negotiate, produce, import, or replay the retired
 numeric wire version 1 envelope or records. Numeric wire version 1 and every
@@ -505,28 +178,15 @@ non-overlap, and schema-size validation. The importer must preflight the complet
 record/chunk, including UP index, vertex, and inline-constant sections, before
 applying any state.
 
-**R-BACK-2.56** *(Recorder/replay scratch ownership.)* Steady-state PE wrapper
-retention and unix replay staging must reuse capacity-preserving chunk/device or
-thread-local arenas. Per-record rollback must use checkpoints, and duplicate
-retains must be eliminated by an exact flat set or equivalent bounded
-structure. Draw-run parameters, binding overrides, payload views, pending
-submissions, and resolved core-handle lists must not allocate fresh containers
-for each replayed record or run after warm-up.
-
-**Encode scheduling requirements `R-BACK-2.57`–`R-BACK-2.66` are owned by
-[`encode-scheduling/requirements.md`](encode-scheduling/requirements.md).**
-They define immutable published storage, serial partition consumption,
-CPU-ready residency, scoped FIFO drains, production planning, parallel render
-encoding, Metal 4 segmented logical passes, deterministic admission
-headroom/session caps, and stable render scheduling provider modes.
+**R-BACK-2.56** PE retainers, ingress slabs and Encode scratch must preserve reusable capacity after warmup and use exact rollback checkpoints.
 
 ---
 
 ## 3. Pipeline State Objects
 
 **R-BACK-3.1** The backend must cache compiled `MTLRenderPipelineState` objects.
-Two production draw states (`CanonicalDrawState` / `FlatDrawStateView`) that
-produce the same PSO key must receive the same `MTLRenderPipelineState` object
+Two effective DirectWireEncode draw states that produce the same PSO key
+must receive the same `MTLRenderPipelineState` object
 without recompilation.
 
 **R-BACK-3.2** PSO compilation must not block draw submission on the hot path after

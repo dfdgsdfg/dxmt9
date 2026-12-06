@@ -7,10 +7,11 @@ tags: [specs, backend, direct-wire-encode, requirements]
 
 # Direct Wire-to-Metal Encode Requirements
 
-This topic defines a CPU-first backend execution lane that collapses the
-three-stage `PE -> Replay Worker (D9CDevice + ChunkSlot SoA) -> Encode Thread`
-pipeline into a two-stage `PE -> Validated Wire Stream -> Encode Thread`
-pipeline.
+DirectWireEncode is the sole backend execution architecture: PE recording,
+synchronous validated unix ingress, then a bounded FIFO consumed directly by
+the Encode thread. Single-architecture cutover is in progress; the former
+serial/FrameGraph/RenderTape/ReplayOffload providers are retired. T17 Wine
+correctness and T18 matched observer-off performance are the next gates.
 
 Motivating evidence:
 
@@ -36,13 +37,10 @@ data-oriented hot-path execution.
 
 ## 1. Provider Classification and Scope
 
-- **R-BACK-45.1 (Provider policy class and activation)** The direct
-  wire-to-Metal encode lane must be classified as `ExperimentalCandidate` under
-  `R-BACK-42.1` and must default to OFF until every applicable `R-VERIF-1.5`–`1.8`
-  correctness gate and `R-BACK-42.8` end-to-end workload promotion gate passes.
-  Selection must be device-creation scoped and immutable for the lifetime of the
-  device. The stable fallback is the existing `SerialFinalSlotThread` replay +
-  `ChunkSlot` lane; an explicit opt-out must preserve that fallback identically.
+- **R-BACK-45.1 (Single execution architecture)** Every device must use
+  DirectWireEncode after cutover; no serial, final-slot, replay-worker,
+  FrameGraph or tape provider may be selected as fallback. Removing those
+  providers does not waive `R-VERIF-1.5`–`1.8` or T17/T18 qualification.
 
 - **R-BACK-45.2 (No wire ABI break and no per-call bridge regression)** The lane
   must consume the existing canonical version-2 pointer-free command-chunk wire
@@ -77,12 +75,12 @@ data-oriented hot-path execution.
   1. validate header sizes, record bounds, section bounds, payload offsets, and
      handle-table indices without dereferencing untrusted pointers
      (`R-BACK-2.9`, `R-BACK-2.10`),
-  2. copy wire bytes into unix-owned bounded storage (`R-BACK-43.9`),
+  2. copy wire bytes into unix-owned bounded storage ,
   3. resolve every `D9CCommandChunkWireHandleEntry` to generation-qualified
      backend handles with retention,
   4. capture commit-time `ChunkBufferBindingSnapshot` entries and backing
      residency leases for every versioned/renamed buffer referenced by the chunk
-     under `HandleArena::inspect` (`R-BACK-43.4`, `R-BACK-43.9`), and
+     under `HandleArena::inspect`, and
   5. assign a strictly monotonic chunk `seqId` (and present ordinal when the
      chunk carries `D9C_COMMAND_RECORD_PRESENT`).
 
@@ -90,9 +88,7 @@ data-oriented hot-path execution.
   zero externally visible state mutation and full local release of retained
   handles and leases.
 
-- **R-BACK-45.6 (Unified FIFO ordering with managed buffer mutations)** When
-  `DXMT9_MANAGED_MUTATION_OFFLOAD` (`R-BACK-44.x`) is active on a direct
-  wire-to-Metal device, deferred Managed-buffer mutation tasks and validated
+- **R-BACK-45.6 (Unified FIFO ordering with managed buffer mutations)** Deferred Managed-buffer mutation tasks and validated
   wire chunks must share one strictly ordered FIFO execution stream on the
   Encode thread. A wire chunk submitted after a Managed unlock must observe that
   unlock's staged bytes applied to its leased backing before any draw in the
@@ -102,8 +98,7 @@ data-oriented hot-path execution.
   Every retained handle and captured backing lease owned by an admitted wire
   chunk must remain resident until `completedSeqId >= chunkSeqId` advances on
   the tail Metal command buffer's completion callback (`R-BACK-2.13`). Synchronous
-  bridge calls classified as `visibility-wait` or `ordering-fence` under
-  `R-BACK-43.1` (such as non-versioned buffer `Map`, `Reset`, or synchronous
+  bridge calls classified as `visibility-wait` or `ordering-fence` (such as non-versioned buffer `Map`, `Reset`, or synchronous
   `GetRenderTargetData`) must synchronize against the single Encode FIFO drain
   fence and/or sequence waterline; the lane must not introduce a second
   independent worker drain fence.
@@ -114,8 +109,7 @@ data-oriented hot-path execution.
 
 - **R-BACK-45.8 (Single worker-owned state machine with dirty bitmasks)** The
   Encode thread must own one flat, fixed-capacity `DirectEncodeState`
-  (`worker-owned` under `R-BACK-43.4`, guarded by debug thread-affinity
-  assertions under `R-BACK-43.5`). State-delta sections carried on `DRAW_*` and
+  (guarded by debug thread-affinity assertions). State-delta sections carried on `DRAW_*` and
   `APPLY_STATE` records and constant uploads carried on `SET_*_CONST_*` or
   inline constant sections must update `DirectEncodeState` in place and set
   fine-grained dirty bits (and dirty register ranges `[minReg, maxReg)` for
@@ -155,7 +149,7 @@ data-oriented hot-path execution.
   thread must terminate the current `MTLRenderCommandEncoder` and open a new
   one (`R-BACK-1.3`, `R-BACK-2.4`). Attachment store actions must default
   conservatively to `MTLStoreActionStore` unless an explicit, proven single-pass
-  relaxation rule (`R-BACK-15.7`–`15.8`) applies.
+  relaxation rule applies.
 
 - **R-BACK-45.12 (Sub-CB chaining, Present tail, and post-effect failure drain)**
   The Encode thread must preserve `R-BACK-2.29`–`R-BACK-2.34` (per-render-pass
@@ -180,9 +174,9 @@ data-oriented hot-path execution.
   construction on the disabled path. Any runtime enable flag must be cached once
   per chunk entry (or compiled out).
 
-- **R-BACK-45.14 (Evidence-first promotion ladder)** Default-on promotion of
-  the direct wire-to-Metal lane requires all five layers under
-  `R-VERIF-1.5`–`1.8` and `R-BACK-42.8`:
+- **R-BACK-45.14 (Evidence-first promotion ladder)** Qualification of
+  the sole direct wire-to-Metal architecture requires all five layers under
+  `R-VERIF-1.5`–`1.8`:
   1. Bounded TLA+ safety and liveness models with expected-failure
      counterexample configs covering (a) ingress-to-encode FIFO lifecycle,
      managed-mutation ordering, resource/backing lease retirement, and
@@ -193,7 +187,7 @@ data-oriented hot-path execution.
      re-emission, pending-clear flush boundaries, and surface-alias hazards.
   3. Deterministic Metal GPU readback oracles (including `shader_runner_dxmt9`
      and captured multi-pass scenes) proving bit/pixel equivalence against the
-     serial reference lane across FFP, SM2/3, UP draws, `TriangleFan`,
+     independent serial D3D9 semantic oracle across FFP, SM2/3, UP draws, `TriangleFan`,
      aspect-qualified clears, queries, and MSAA/surface ops.
   4. Supervised wild correctness passes (3DMark05 GT1/GT2/GT3, 3DMark06, SFIV,
      and S.T.A.L.K.E.R.: Call of Pripyat) with zero GPU errors and clean visual
