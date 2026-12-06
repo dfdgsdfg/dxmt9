@@ -83,6 +83,7 @@ bool DirectEncodeQueue::dequeueNext(DirectQueueItem& out, bool waitIfEmpty) {
     return progress_.stopped || progress_.failStop ||
         (progress_.queuedItems != 0 && executingOrdinal_ == 0);
   });
+  flushRequested_ = false;
   if (progress_.queuedItems == 0 || executingOrdinal_ != 0) return false;
   auto& item = *ring_[head_];
   if (!canExecuteDirectWireFifoItem(nextExecuteOrdinal_, item.fifoOrdinal,
@@ -95,6 +96,50 @@ bool DirectEncodeQueue::dequeueNext(DirectQueueItem& out, bool waitIfEmpty) {
   --progress_.queuedItems;
   admissionCv_.notify_all();
   return true;
+}
+
+void DirectEncodeQueue::requestFlush() {
+  std::lock_guard lock(mutex_);
+  flushRequested_ = true;
+  consumerCv_.notify_one();
+}
+
+bool DirectEncodeQueue::isFlushRequested() const {
+  std::lock_guard lock(mutex_);
+  return flushRequested_;
+}
+
+DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem& out,
+    std::chrono::milliseconds timeout) {
+  std::unique_lock lock(mutex_);
+  consumerCv_.wait_for(lock, timeout, [&] {
+    return progress_.stopped || progress_.failStop || flushRequested_ ||
+        (progress_.queuedItems != 0 && executingOrdinal_ == 0);
+  });
+  if (progress_.stopped || progress_.failStop) return DequeueStatus::Stopped;
+  if (progress_.queuedItems != 0 && executingOrdinal_ == 0) {
+    auto& item = *ring_[head_];
+    if (std::holds_alternative<DirectManagedMutationTask>(item.payload)) {
+      flushRequested_ = false;
+      return DequeueStatus::FlushRequested;
+    }
+    if (!canExecuteDirectWireFifoItem(nextExecuteOrdinal_, item.fifoOrdinal,
+        progress_.stopped || progress_.failStop)) return DequeueStatus::Stopped;
+    flushRequested_ = false;
+    executingOrdinal_ = item.fifoOrdinal;
+    progress_.queuedBytes -= item.chargedBytes;
+    out = std::move(item);
+    ring_[head_].reset();
+    head_ = (head_ + 1) % ring_.size();
+    --progress_.queuedItems;
+    admissionCv_.notify_all();
+    return DequeueStatus::Item;
+  }
+  if (flushRequested_) {
+    flushRequested_ = false;
+    return DequeueStatus::FlushRequested;
+  }
+  return DequeueStatus::Timeout;
 }
 
 bool DirectEncodeQueue::hasNextWireChunkReady() const {

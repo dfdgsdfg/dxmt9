@@ -3,6 +3,7 @@
 #include "dxmt9_direct_wire_predicates.hpp"
 #include "dxmt9_direct_wire_storage.hpp"
 
+#include <chrono>
 #include <condition_variable>
 #include <map>
 #include <variant>
@@ -28,6 +29,8 @@ struct DirectQueueItem {
   std::uint64_t fifoOrdinal = 0;
   std::size_t chargedBytes = 0;
 };
+
+enum class DequeueStatus { Item, FlushRequested, Timeout, Stopped };
 
 struct DirectQueueProgress {
   std::uint64_t lastAdmittedOrdinal = 0, encodedOrdinal = 0;
@@ -56,6 +59,10 @@ public:
   bool waitAdmission(std::size_t bytes);
   bool enqueueManagedMutation(DirectManagedMutationTask&& task, bool waitIfFull);
   bool dequeueNext(DirectQueueItem& out, bool waitIfEmpty);
+  void requestFlush();
+  bool isFlushRequested() const;
+  DequeueStatus dequeueNextWireChunkForDeferred(DirectQueueItem& out,
+      std::chrono::milliseconds timeout);
   bool hasNextWireChunkReady() const;
   bool markItemEncoded(std::uint64_t fifoOrdinal);
   // On rejection ownership stays with the caller; never drops live GPU leases.
@@ -80,6 +87,7 @@ private:
   std::condition_variable admissionCv_, consumerCv_, drainCv_;
   std::vector<std::optional<DirectQueueItem>> ring_;
   std::size_t head_ = 0;
+  bool flushRequested_ = false;
   std::uint64_t nextExecuteOrdinal_ = 1, executingOrdinal_ = 0;
   std::uint64_t failedSeqId_ = 0; // Never advance success across a failed tail.
   DirectQueueProgress progress_;

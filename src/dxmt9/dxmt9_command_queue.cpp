@@ -215,6 +215,7 @@ WMT::Reference<WMT::CommandBuffer> CommandQueue::newCommandBuffer() {
 
 
 bool CommandQueue::drainDirectEncodeQueue() {
+  directEncodeQueue_.requestFlush();
   const bool encoded = directEncodeQueue_.waitDrained();
   const auto progress = directEncodeQueue_.progress();
   if (!encoded || progress.failStop) return false;
@@ -222,6 +223,7 @@ bool CommandQueue::drainDirectEncodeQueue() {
   // Every admitted chunk commits a tail CB that publishes this waterline.
   // CPU-only managed mutations are already covered by waitDrained().
   if (completedSeqIdAcquire() < target) {
+    directEncodeQueue_.requestFlush();
     std::unique_lock lock(mutex_);
     presentCompletedCv_.wait(lock, [&] {
       return completedSeqIdAcquire() >= target || queryPendingTerminal_.load();
@@ -233,9 +235,12 @@ bool CommandQueue::drainDirectEncodeQueue() {
 bool CommandQueue::waitDirectEncodeSeq(std::uint64_t waitSeq) {
   if (!waitSeq || completedSeqIdAcquire() >= waitSeq)
     return !directEncodeQueue_.progress().failStop;
-  if (directEncodedSeqId_.load(std::memory_order_acquire) < waitSeq)
+  if (directEncodedSeqId_.load(std::memory_order_acquire) < waitSeq) {
+    directEncodeQueue_.requestFlush();
     (void)directEncodeQueue_.waitDrained();
+  }
   if (completedSeqIdAcquire() < waitSeq) {
+    directEncodeQueue_.requestFlush();
     std::unique_lock lock(mutex_);
     presentCompletedCv_.wait(lock, [&] {
       return completedSeqIdAcquire() >= waitSeq || queryPendingTerminal_.load();
@@ -260,6 +265,7 @@ void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present,
         present ? seq : progress.presentCompletedSeqId)) return;
     completedSeqId_.store(seq, std::memory_order_release);
     if (present) {
+      perf::countCompletedPresentOrdinal();
       presentCompletedSeqId_ = seq;
       completedPresentOrdinal_ = ordinal;
     }
@@ -286,7 +292,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
   direct_wire::DirectQueueItem item;
   std::uint64_t firstDeferredSeq = 0, lastDeferredSeq = 0;
   std::uint32_t chunksInOpenCb = 0, passesInOpenCb = 0;
-  constexpr std::uint32_t kMaxChunksPerCb = 4, kMaxPassesPerCb = 4;
+  constexpr std::uint32_t kMaxChunksPerCb = 16, kMaxPassesPerCb = 12;
   const auto retireFailed = [&](std::uint64_t first) {
     directEncodeQueue_.markFailedPrefixDrainedFrom(first);
     const auto progress = directEncodeQueue_.progress();
@@ -306,8 +312,19 @@ void CommandQueue::runDirectWireEncodeLoop() {
     return ok;
   };
   while (true) {
-    if (!directEncodeQueue_.dequeueNext(item, false)) {
-      if (!flushDeferred()) return;
+    if (lastDeferredSeq != 0) {
+      const auto dq = directEncodeQueue_.dequeueNextWireChunkForDeferred(
+          item, std::chrono::milliseconds(3));
+      if (dq == direct_wire::DequeueStatus::FlushRequested ||
+          dq == direct_wire::DequeueStatus::Timeout) {
+        if (!flushDeferred()) return;
+        continue;
+      }
+      if (dq == direct_wire::DequeueStatus::Stopped) {
+        (void)flushDeferred();
+        break;
+      }
+    } else {
       if (!directEncodeQueue_.dequeueNext(item, true)) break;
     }
     if (directEncodeResetPending_.exchange(false, std::memory_order_acq_rel)) {
@@ -364,7 +381,8 @@ void CommandQueue::runDirectWireEncodeLoop() {
       options.midChunkPolicy = direct_wire::MidChunkCommitPolicy::Off;
       const bool canDefer = !chunk.hasPresent && !chunk.hasReadback &&
           chunksInOpenCb + 1 < kMaxChunksPerCb && passesInOpenCb < kMaxPassesPerCb &&
-          directEncodeQueue_.hasNextWireChunkReady();
+          !directEncodeResetPending_.load(std::memory_order_acquire) &&
+          !directEncodeQueue_.isFlushRequested();
       ops.setDeferTailCommit(canDefer);
       ops.beginChunk(chunk.chunkSeqId, options.countersEnabled, options.signpostsEnabled);
       const auto result = encoder.encodeWireChunk(chunk, ops, options);

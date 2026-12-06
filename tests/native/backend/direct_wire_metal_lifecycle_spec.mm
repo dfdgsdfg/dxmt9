@@ -159,6 +159,7 @@ int main() {
     require(queue.directEncodeQueue().enqueueWireChunk(std::move(chunk), true));
     require(queue.directEncodeQueue().waitDrained());
     require(queue.directWireSlabPool().inUseCount() == 0);
+    require(queue.drainDirectEncodeQueue());
     const auto encodedCount = perf::snapshot().commandBuffers;
     require(queue.drainDirectEncodeQueue());
     require(perf::snapshot().commandBuffers == encodedCount);
@@ -264,6 +265,23 @@ int main() {
     require(coalescedLeases.load() == 0);
     require(coalesced.pendingCompletions == 0);
     require(queue.directWireSlabPool().inUseCount() == 0);
+
+    // Producer gaps shorter than the adaptive timeout retain the open CB.
+    const auto beforeGaps = perf::snapshot().commandBuffers;
+    const auto beforeGapSeq = queue.directEncodeQueue().progress().lastAdmittedSeqId;
+    for (unsigned i = 0; i < 3; ++i) {
+      require(queue.directEncodeQueue().enqueueWireChunk(makeClearChunk(), true));
+      require(queue.directEncodeQueue().waitDrained());
+      if (i != 2) std::this_thread::sleep_for(std::chrono::microseconds(500));
+    }
+    const auto drainStart = std::chrono::steady_clock::now();
+    require(queue.drainDirectEncodeQueue());
+    const auto drainElapsed = std::chrono::steady_clock::now() - drainStart;
+    require(drainElapsed < std::chrono::milliseconds(2));
+    require(perf::snapshot().commandBuffers == beforeGaps + 1);
+    coalesced = queue.directEncodeQueue().progress();
+    require(coalesced.completedSeqId == beforeGapSeq + 3);
+    require(coalesced.pendingCompletions == 0 && coalescedLeases.load() == 0);
 
     // The first chunk's unsubmitted GPU work is discarded on the second's
     // failure; both ownership records retire without publishing success.

@@ -65,6 +65,46 @@ void admissionAndPresentOrdinals() {
     assert(terminal.isStoppedOrFailStopped());
   }
 }
+void deferredDequeue() {
+  DirectWireSlabPool pool;
+  std::atomic<unsigned> releases{0};
+  DirectEncodeQueue queue;
+  DirectQueueItem item;
+  assert(queue.dequeueNextWireChunkForDeferred(item, 1ms) == DequeueStatus::Timeout);
+  auto waiter = std::async(std::launch::async, [&] {
+    return queue.dequeueNextWireChunkForDeferred(item, 1s);
+  });
+  assert(waiter.wait_for(20ms) == std::future_status::timeout);
+  queue.requestFlush();
+  assert(waiter.wait_for(200ms) == std::future_status::ready);
+  assert(waiter.get() == DequeueStatus::FlushRequested);
+  assert(!queue.isFlushRequested());
+  assert(queue.enqueueWireChunk(chunk(pool, releases), false));
+  queue.requestFlush();
+  assert(queue.dequeueNextWireChunkForDeferred(item, 1ms) == DequeueStatus::Item);
+  assert(!queue.isFlushRequested());
+  assert(item.fifoOrdinal == 1 && queue.progress().queuedBytes == 0);
+  assert(queue.markItemEncoded(1));
+  assert(queue.enqueueManagedMutation(mutation(releases), false));
+  assert(queue.dequeueNextWireChunkForDeferred(item, 1ms) == DequeueStatus::FlushRequested);
+  assert(queue.progress().queuedItems == 1 && queue.progress().encodedOrdinal == 1);
+  queue.requestFlush();
+  assert(queue.dequeueNext(item, false));
+  assert(!queue.isFlushRequested());
+  assert(item.fifoOrdinal == 2 && queue.markItemEncoded(2));
+  for (bool fail : {false, true}) {
+    DirectEncodeQueue terminal;
+    auto stopped = std::async(std::launch::async, [&] {
+      DirectQueueItem next;
+      return terminal.dequeueNextWireChunkForDeferred(next, 1s);
+    });
+    assert(stopped.wait_for(20ms) == std::future_status::timeout);
+    if (fail) terminal.enterFailStop();
+    else terminal.requestShutdown();
+    assert(stopped.wait_for(200ms) == std::future_status::ready);
+    assert(stopped.get() == DequeueStatus::Stopped);
+  }
+}
 void fifoAndDrain() {
   DirectWireSlabPool pool;
   std::atomic<unsigned> releases{0};
@@ -227,6 +267,7 @@ int main() {
   static_assert(!std::is_copy_constructible_v<DirectQueueItem>);
   static_assert(std::is_nothrow_move_constructible_v<DirectQueueItem>);
   admissionAndPresentOrdinals();
+  deferredDequeue();
   fifoAndDrain();
   backPressureAndRollback();
   terminalBroadcast(false);
