@@ -49,7 +49,8 @@ CommandQueue::TransientBufferReservation CommandQueue::reserveTransientBuffer(
   return transientArena_.reserveBuffer(size, alignment, seqId, completedSeqIdAcquire());
 }
 void* CommandQueue::mapBuffer(core::BufferHandle handle, std::uint32_t flags) {
-  if (pool_.mapWaitSeqId(handle, flags) && !drainDirectEncodeQueue()) return nullptr;
+  const auto waitSeq = pool_.mapWaitSeqId(handle, flags);
+  if (waitSeq && !waitDirectEncodeSeq(waitSeq)) return nullptr;
   return pool_.finalizeBufferMap(device_, handle, flags, completedSeqIdAcquire());
 }
 bool CommandQueue::readbackSurface(const core::ReadbackDesc& desc, core::ReadbackPixels& pixels) {
@@ -206,26 +207,32 @@ WMT::Reference<WMT::CommandBuffer> CommandQueue::newCommandBuffer() {
 
 bool CommandQueue::drainDirectEncodeQueue() {
   const bool encoded = directEncodeQueue_.waitDrained();
-  auto fence = newCommandBuffer();
-  if (!fence) {
-    util::logLine(util::LogLevel::Error, "dxmt9-direct-wire", "drain failed: no fence command buffer");
-    return false;
-  }
-  fence.commit();
-  fence.waitUntilCompleted();
-  std::unique_lock lock(mutex_);
-  const auto target = directEncodeQueue_.progress().lastAdmittedSeqId;
-  presentCompletedCv_.wait(lock, [&] {
-    return completedSeqIdAcquire() >= target || queryPendingTerminal_.load();
-  });
   const auto progress = directEncodeQueue_.progress();
-  const bool ok = encoded && !progress.failStop && fence.status() == WMTCommandBufferStatusCompleted;
-  if (!ok)
-    util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
-        "drain failed target=%llu completed=%llu encoded=%u failStop=%u fenceStatus=%u",
-        static_cast<unsigned long long>(target), static_cast<unsigned long long>(progress.completedSeqId),
-        encoded, progress.failStop, unsigned(fence.status()));
-  return ok;
+  if (!encoded || progress.failStop) return false;
+  const auto target = progress.lastAdmittedSeqId;
+  // Every admitted chunk commits a tail CB that publishes this waterline.
+  // CPU-only managed mutations are already covered by waitDrained().
+  if (completedSeqIdAcquire() < target) {
+    std::unique_lock lock(mutex_);
+    presentCompletedCv_.wait(lock, [&] {
+      return completedSeqIdAcquire() >= target || queryPendingTerminal_.load();
+    });
+  }
+  return !directEncodeQueue_.progress().failStop && completedSeqIdAcquire() >= target;
+}
+
+bool CommandQueue::waitDirectEncodeSeq(std::uint64_t waitSeq) {
+  if (!waitSeq || completedSeqIdAcquire() >= waitSeq)
+    return !directEncodeQueue_.progress().failStop;
+  if (directEncodedSeqId_.load(std::memory_order_acquire) < waitSeq)
+    (void)directEncodeQueue_.waitDrained();
+  if (completedSeqIdAcquire() < waitSeq) {
+    std::unique_lock lock(mutex_);
+    presentCompletedCv_.wait(lock, [&] {
+      return completedSeqIdAcquire() >= waitSeq || queryPendingTerminal_.load();
+    });
+  }
+  return !directEncodeQueue_.progress().failStop && completedSeqIdAcquire() >= waitSeq;
 }
 
 void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present,
@@ -268,15 +275,43 @@ void CommandQueue::runDirectWireEncodeLoop() {
     if (directEncodeResetPending_.exchange(false, std::memory_order_acq_rel))
       encoder.resetState();
     bool succeeded = false;
+    std::uint64_t encodedSeq = 0;
     if (auto* mutation = std::get_if<direct_wire::DirectManagedMutationTask>(&item.payload)) {
       succeeded = mutation->applyFn && mutation->applyFn(mutation->applyCtx, *mutation);
     } else {
       auto& chunk = std::get<direct_wire::ValidatedWireChunk>(item.payload);
+      // Stamp before encoding can commit a tail CB and race its completion.
+      // Captured backings, not the producer's possibly rotated active backing,
+      // own versioned uses (ProducerMarkReclaim / SeqIdSafety).
+      for (const auto& ref : chunk.handles) {
+        switch (ref.kind) {
+          case D9C_CHUNK_HANDLE_KIND_BUFFER:
+            if (std::none_of(chunk.bufferSnapshots.begin(), chunk.bufferSnapshots.end(),
+                [&](const auto& snapshot) { return snapshot.buffer == ref.handle; }))
+              pool_.markBufferUse(ref.handle, chunk.chunkSeqId);
+            break;
+          case D9C_CHUNK_HANDLE_KIND_TEXTURE:
+            pool_.markTextureUse(ref.handle, chunk.chunkSeqId);
+            break;
+          case D9C_CHUNK_HANDLE_KIND_SURFACE:
+            pool_.markSurfaceUse(ref.handle, chunk.chunkSeqId);
+            break;
+          default:
+            break;
+        }
+      }
+      for (const auto& snapshot : chunk.bufferSnapshots) {
+        pool_.markBufferSnapshotUse(snapshot.buffer,
+            core::DrawBufferBindingSnapshot{snapshot.backingIdentity,
+                snapshot.contentsAddress, snapshot.size, snapshot.contentRevision},
+            chunk.chunkSeqId);
+      }
       direct_wire::DirectEncodeChunkOptions options;
       options.countersEnabled = perf::enabled();
       ops.beginChunk(chunk.chunkSeqId, options.countersEnabled, options.signpostsEnabled);
       const auto result = encoder.encodeWireChunk(chunk, ops, options);
       const auto seq = chunk.chunkSeqId;
+      encodedSeq = seq;
       direct_wire::DirectWireCompletionRecord completion;
       succeeded = result.succeeded;
       const bool drained = succeeded || result.prefixDrained || ops.drainCommittedPrefixFence();
@@ -301,6 +336,8 @@ void CommandQueue::runDirectWireEncodeLoop() {
       completeDirectWireChunk(0, false, 0, false);
       return;
     }
+    if (encodedSeq)
+      directEncodedSeqId_.store(encodedSeq, std::memory_order_release);
   }
 }
 

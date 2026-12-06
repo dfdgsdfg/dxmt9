@@ -2,12 +2,16 @@
 
 #include "../../../src/dxmt9/dxmt9_command_queue.hpp"
 #include "dxmt9/device_c.h"
+#include "../../../src/dxmt9/dxmt9_perf_counters.hpp"
 
 #include <array>
 #include <atomic>
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <chrono>
+#include <future>
+#include <thread>
 
 using namespace dxmt9;
 using namespace dxmt9::direct_wire;
@@ -23,12 +27,16 @@ void require(bool value) {
 
 int main() {
   @autoreleasepool {
+    setenv("DXMT_PERF_COUNTERS", "1", 1);
     id<MTLDevice> native = MTLCreateSystemDefaultDevice();
     require(native != nil);
     WMT::Device device{reinterpret_cast<obj_handle_t>(native)};
     CommandQueue queue(device, {});
     require(queue.started());
     require(queue.executionLane() == ExecutionLane::DirectWireEncode);
+    const auto emptyCount = perf::snapshot().commandBuffers;
+    require(queue.drainDirectEncodeQueue());
+    require(perf::snapshot().commandBuffers == emptyCount);
     core::SurfaceDesc desc;
     desc.width = desc.height = 4;
     desc.renderTarget = true;
@@ -94,16 +102,74 @@ int main() {
     handle.kind = D9C_CHUNK_HANDLE_KIND_SURFACE;
     handle.retainedOwner = DirectWireOwner(&leases, releaseOwner);
     chunk.handles.push_back(std::move(handle));
+    // A captured managed backing must stamp that backing, even after the
+    // producer rotates its logical buffer to a new version. capture retains
+    // replayResidency until this scope exits, preventing premature reuse.
+    auto versioned = queue.pool().createBuffer(device, bufferDesc);
+    const auto captured = queue.pool().captureChunkBufferBinding(core::Handle{versioned.value});
+    require(captured.snapshot.valid());
+    DirectWireBufferSnapshot snapshot;
+    snapshot.buffer = core::Handle{versioned.value};
+    snapshot.backingIdentity = captured.snapshot.metalHandle;
+    snapshot.contentsAddress = captured.snapshot.contentsAddress;
+    snapshot.size = captured.snapshot.byteSize;
+    snapshot.contentRevision = captured.snapshot.contentRevision;
+    chunk.bufferSnapshots.push_back(std::move(snapshot));
+    DirectWireHandleRef versionedHandle;
+    versionedHandle.handle = core::Handle{versioned.value};
+    versionedHandle.kind = D9C_CHUNK_HANDLE_KIND_BUFFER;
+    chunk.handles.push_back(std::move(versionedHandle));
+    auto rotated = queue.pool().rotateManagedBufferForMutation(device, versioned.value, 0);
+    require(rotated.valid);
+    auto* versionedRecord = queue.pool().findBuffer(versioned.value);
+    require(versionedRecord->buffer.handle != captured.snapshot.metalHandle);
     require(queue.directEncodeQueue().enqueueWireChunk(std::move(chunk), true));
     require(queue.directEncodeQueue().waitDrained());
     require(queue.directWireSlabPool().inUseCount() == 0);
+    const auto encodedCount = perf::snapshot().commandBuffers;
     require(queue.drainDirectEncodeQueue());
+    require(perf::snapshot().commandBuffers == encodedCount);
+    require(versionedRecord->lastUsedSeqId == 1);
+    require(versionedRecord->renameRing[versionedRecord->renameActiveIndex].lastUsedSeqId == 0);
+    bool stampedCaptured = false;
+    for (const auto& backing : versionedRecord->renameRing)
+      if (backing.buffer.handle == captured.snapshot.metalHandle)
+        stampedCaptured = backing.lastUsedSeqId == 1;
+    require(stampedCaptured);
     require(static_cast<const std::byte*>(managedRecord->contents)[3] == std::byte{4});
     require(leases.load() == 0);
     const auto progress = queue.directEncodeQueue().progress();
     require(progress.completedSeqId == 1 && progress.pendingCompletions == 0);
     auto* surface = queue.pool().findSurface(rt.value);
-    require(surface != nullptr);
+    require(surface != nullptr && surface->lastUsedSeqId == 1);
+
+    // A completed resource wait must not drain unrelated CPU mutation work.
+    core::BufferDesc plainDesc;
+    plainDesc.size = 4;
+    auto plain = queue.pool().createBuffer(device, plainDesc);
+    queue.pool().markBufferUse(core::Handle{plain.value}, 1);
+    std::atomic<bool> entered{false}, release{false};
+    DirectManagedMutationTask blocked;
+    blocked.size = 1;
+    blocked.stagedBytes.resize(1);
+    blocked.applyCtx = &release;
+    blocked.applyFn = [](void* p, const DirectManagedMutationTask&) noexcept {
+      auto* gate = static_cast<std::atomic<bool>*>(p);
+      while (!gate->load()) std::this_thread::yield();
+      return true;
+    };
+    // FIFO ensures the gate is active before the map's completion is tested.
+    require(queue.directEncodeQueue().enqueueManagedMutation(std::move(blocked), true));
+    auto mapped = std::async(std::launch::async, [&] {
+      entered.store(true);
+      return queue.mapBuffer(plain, 0);
+    });
+    while (!entered.load()) std::this_thread::yield();
+    const bool scoped = mapped.wait_for(std::chrono::seconds(1)) == std::future_status::ready;
+    release.store(true);
+    require(mapped.get() != nullptr);
+    require(scoped);
+    require(queue.drainDirectEncodeQueue());
     // Private Pool render targets require a GPU blit into shared storage.
     WMTBufferInfo readInfo{};
     readInfo.length = 4 * 256;

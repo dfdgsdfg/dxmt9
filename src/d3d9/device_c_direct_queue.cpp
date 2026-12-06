@@ -3,6 +3,14 @@
 #include "../dxmt9/dxmt9_mutation_offload_predicates.hpp"
 
 namespace dxmt9::d3d9 {
+namespace {
+constexpr std::uint32_t kD3DPoolDefault = 0;
+constexpr std::uint32_t kD3DPoolManaged = 1;
+constexpr std::uint32_t kD3DUsageDynamic = 0x00000200u;
+constexpr std::uint32_t kD3DLockReadOnly = 0x00000010u;
+constexpr std::uint32_t kD3DLockNoOverwrite = 0x00001000u;
+constexpr std::uint32_t kD3DLockDiscard = 0x00002000u;
+} // namespace
 
 bool drainDirectQueue(D9CDevice* device) {
   if (!device) return true;
@@ -18,15 +26,47 @@ bool directQueueTerminal(D9CDevice* device) noexcept {
   return progress.stopped || progress.failStop;
 }
 
+bool drainDirectQueueForBufferLock(D9CBuffer* b, std::uint32_t lockFlags) {
+  if (!b || !b->device) return true;
+  if (directQueueTerminal(b->device)) return false;
+  const auto upper = b->obj ? b->obj->backend() : nullptr;
+  if ((lockFlags & kD3DLockReadOnly) != 0u ||
+      (b->desc.pool == kD3DPoolDefault &&
+       (lockFlags & kD3DLockNoOverwrite) != 0u) ||
+      (b->desc.pool == kD3DPoolDefault &&
+       (b->desc.usage & kD3DUsageDynamic) != 0u &&
+       (lockFlags & kD3DLockDiscard) != 0u && upper &&
+       upper->dynamicBufferRenameEnabled()) ||
+      (b->desc.pool == kD3DPoolManaged && b->obj && upper &&
+       upper->bufferHasVersionedBacking(b->obj->handle())))
+    return true;
+  return drainDirectQueue(b->device);
+}
+
 bool drainDirectQueueForBufferUnlock(D9CBuffer* b) {
   if (!b || !b->device) return true;
+  if (directQueueTerminal(b->device)) {
+    b->mutationOffloadPlanned = false;
+    return false;
+  }
   const auto upper = b->obj ? b->obj->backend() : nullptr;
-  b->mutationOffloadPlanned = upper && !directQueueTerminal(b->device) &&
+  b->mutationOffloadPlanned = upper &&
       b->lastLockSucceeded && b->obj->locked() &&
       resources::mutation_offload::admitsManagedMutationOffload(
           true, true, b->desc.pool, b->lastLockFlags,
           upper->bufferHasVersionedBacking(b->obj->handle()));
-  return b->mutationOffloadPlanned || drainDirectQueue(b->device);
+  if (b->mutationOffloadPlanned) return true;
+  if (b->lastLockSucceeded &&
+      (b->lastLockReadOnly ||
+       (b->desc.pool == kD3DPoolDefault &&
+        (b->lastLockFlags & kD3DLockNoOverwrite) != 0u) ||
+       (b->desc.pool == kD3DPoolDefault &&
+        (b->desc.usage & kD3DUsageDynamic) != 0u &&
+        (b->lastLockFlags & kD3DLockDiscard) != 0u && upper &&
+        upper->dynamicBufferRenameEnabled())))
+    return true;
+  // Managed NOOVERWRITE must serialize with earlier offloaded mutations.
+  return drainDirectQueue(b->device);
 }
 
 DirectMutationResult enqueueDirectManagedMutation(D9CBuffer* b) {

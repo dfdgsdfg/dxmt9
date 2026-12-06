@@ -6,6 +6,10 @@
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <atomic>
+#include <chrono>
+#include <future>
+#include <thread>
 
 using namespace dxmt9;
 using namespace dxmt9::direct_wire;
@@ -147,6 +151,77 @@ int main() {
   auto* record = upper->pool()->findBuffer(managed->obj->handle().value);
   assert(record && record->contents);
   assert(static_cast<const unsigned char*>(record->contents)[15] == 0x5a);
+  // Hold the encode worker on CPU-only work: bypasses return while a true
+  // drain waits. Always release the gate before asserting to keep failures bounded.
+  auto checkDrain = [&](auto operation, bool bypass) {
+    struct Gate { std::atomic<bool> entered{false}, release{false}; } gate;
+    DirectManagedMutationTask task;
+    task.size = 1;
+    task.stagedBytes.resize(1);
+    task.applyCtx = &gate;
+    task.applyFn = [](void* p, const DirectManagedMutationTask&) noexcept {
+      auto& g = *static_cast<Gate*>(p);
+      g.entered.store(true);
+      while (!g.release.load()) std::this_thread::yield();
+      return true;
+    };
+    assert(upper->directEncodeQueue()->enqueueManagedMutation(std::move(task), true));
+    while (!gate.entered.load()) std::this_thread::yield();
+    auto result = std::async(std::launch::async, operation);
+    const bool ready = result.wait_for(std::chrono::milliseconds(100)) == std::future_status::ready;
+    gate.release.store(true);
+    assert(result.get());
+    assert(ready == bypass);
+    assert(d3d9::drainDirectQueue(device));
+  };
+  auto* plain = dxmt9c_device_create_vertex_buffer(device, 16, 0, 0, 0);
+  auto* dynamic = dxmt9c_device_create_vertex_buffer(device, 16, 0x200, 0, 0);
+  assert(plain && dynamic);
+  assert(d3d9::drainDirectQueueForBufferLock(nullptr, 0));
+  assert(d3d9::drainDirectQueueForBufferUnlock(nullptr));
+  for (const auto flags : {0x10u, 0x1000u})
+    checkDrain([&] { return d3d9::drainDirectQueueForBufferLock(plain, flags); }, true);
+  checkDrain([&] { return d3d9::drainDirectQueueForBufferLock(dynamic, 0x2000); },
+      upper->dynamicBufferRenameEnabled());
+  checkDrain([&] { return d3d9::drainDirectQueueForBufferLock(managed, 0); }, true);
+  checkDrain([&] { return d3d9::drainDirectQueueForBufferLock(plain, 0); }, false);
+  checkDrain([&] { return d3d9::drainDirectQueueForBufferLock(plain, 0x2000); }, false);
+  for (const auto flags : {0x10u, 0x1000u, 0x2000u, 0u}) {
+    dynamic->lastLockSucceeded = true;
+    dynamic->lastLockReadOnly = flags == 0x10u;
+    dynamic->lastLockFlags = flags;
+    checkDrain([&] { return d3d9::drainDirectQueueForBufferUnlock(dynamic); },
+        flags == 0x10u || flags == 0x1000u ||
+        (flags == 0x2000u && upper->dynamicBufferRenameEnabled()));
+  }
+  dynamic->lastLockSucceeded = false;
+  checkDrain([&] { return d3d9::drainDirectQueueForBufferUnlock(dynamic); }, false);
+  managed->lastLockSucceeded = true;
+  managed->lastLockReadOnly = false;
+  managed->lastLockFlags = 0x1000;
+  checkDrain([&] { return d3d9::drainDirectQueueForBufferUnlock(managed); }, false);
+  // A real writable managed lock plans offload; neither helper drains it.
+  assert(dxmt9c_buffer_lock(managed, 0, 16, &mapped, 0) == core::D3D_OK);
+  checkDrain([&] { return d3d9::drainDirectQueueForBufferUnlock(managed); }, true);
+  assert(managed->mutationOffloadPlanned);
+  assert(dxmt9c_buffer_unlock(managed) == core::D3D_OK);
+  assert(d3d9::drainDirectQueue(device));
+  upper->directEncodeQueue()->enterFailStop();
+  for (const auto flags : {0u, 0x10u, 0x1000u, 0x2000u}) {
+    assert(!d3d9::drainDirectQueueForBufferLock(dynamic, flags));
+    dynamic->lastLockSucceeded = true;
+    dynamic->lastLockReadOnly = flags == 0x10u;
+    dynamic->lastLockFlags = flags;
+    dynamic->mutationOffloadPlanned = true;
+    assert(!d3d9::drainDirectQueueForBufferUnlock(dynamic));
+    assert(!dynamic->mutationOffloadPlanned);
+    mapped = dynamic;
+    assert(dxmt9c_buffer_lock(dynamic, 0, 16, &mapped, flags) == core::D3DERR_DEVICELOST);
+    assert(mapped == nullptr);
+    assert(dxmt9c_buffer_unlock(dynamic) == core::D3DERR_DEVICELOST);
+  }
+  dxmt9c_buffer_release(plain);
+  dxmt9c_buffer_release(dynamic);
   dxmt9c_buffer_release(managed);
   dxmt9c_query_release(query);
   dxmt9c_surface_release(rt);
