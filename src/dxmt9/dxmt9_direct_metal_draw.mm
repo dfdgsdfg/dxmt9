@@ -467,13 +467,19 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
   };
   if (!constants(true) || !constants(false)) return false;
   if (has(dirty, DirectDirtyMask::FfpVs)) {
+    // Metal rounds the struct's tail to its float4 alignment. Own and zero
+    // that padding rather than reading past the host value with a rounded size.
     const auto c = ffpVertexConstants(s);
-    encoder.setVertexBytes(&c, sizeof(c), 3);
+    std::array<std::byte, (sizeof(c) + 15u) & ~std::size_t{15u}> upload{};
+    std::memcpy(upload.data(), &c, sizeof(c));
+    encoder.setVertexBytes(upload.data(), upload.size(), 3);
     clean(s, DirectDirtyMask::FfpVs);
   }
   if (has(dirty, DirectDirtyMask::FfpPs)) {
     const auto c = state::buildFfpPsConsts(view);
-    encoder.setFragmentBytes(&c, sizeof(c), 3);
+    std::array<std::byte, (sizeof(c) + 15u) & ~std::size_t{15u}> upload{};
+    std::memcpy(upload.data(), &c, sizeof(c));
+    encoder.setFragmentBytes(upload.data(), upload.size(), 3);
     clean(s, DirectDirtyMask::FfpPs);
   }
   if (has(dirty, DirectDirtyMask::Samplers)) {
