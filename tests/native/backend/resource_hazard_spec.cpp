@@ -82,10 +82,13 @@ struct RecordedEvent {
 struct RecordingDxmt9Device final : dxmt9::Device {
   RecordingDxmt9Device()
       : limits_{},
-        queue_(WMT::Device{NULL_OBJECT_HANDLE}, limits_, false) {}
+        queue_(WMT::Device{NULL_OBJECT_HANDLE}, limits_) {}
 
   WMT::Device wmtDevice() override { return WMT::Device{NULL_OBJECT_HANDLE}; }
   dxmt9::CommandQueue& queue() override { return queue_; }
+  dxmt9::direct_wire::DirectEncodeQueue* directEncodeQueue() noexcept override {
+    return &queue_.directEncodeQueue();
+  }
   const BackendLimits& limits() const override { return limits_; }
   std::shared_ptr<BackendDevice> backend() override { return {}; }
 

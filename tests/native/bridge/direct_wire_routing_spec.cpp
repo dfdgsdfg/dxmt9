@@ -12,9 +12,9 @@ using namespace dxmt9::direct_wire;
 
 int main() {
   for (const char* value : std::array<const char*, 7>{nullptr, "", "serial", "0", "off", "false", "foo"})
-    assert(resolveExecutionLane(value, false) == ExecutionLane::SerialFinalSlotThread);
+    assert(resolveExecutionLane(value, false) == ExecutionLane::DirectWireEncode);
   assert(resolveExecutionLane("direct-wire", false) == ExecutionLane::DirectWireEncode);
-  assert(resolveExecutionLane("direct-wire", true) == ExecutionLane::SerialFinalSlotThread);
+  assert(resolveExecutionLane("direct-wire", true) == ExecutionLane::DirectWireEncode);
   unsetenv("DXMT9_EXECUTION_LANE");
   unsetenv("DXMT9_CPU_READY_TAPE");
   unsetenv("DXMT9_RENDER_TAPE_CAPTURE");
@@ -27,8 +27,8 @@ int main() {
   auto* factory = dxmt9c_factory_create();
   assert(factory);
   auto* legacy = dxmt9c_factory_create_device(factory, 0, &params, 0, nullptr);
-  assert(legacy && !legacy->directWireEnabled);
-  assert(legacy->dev().upperDevice()->executionLane() == ExecutionLane::SerialFinalSlotThread);
+  assert(legacy && legacy->directWireEnabled);
+  assert(legacy->dev().upperDevice()->executionLane() == ExecutionLane::DirectWireEncode);
   dxmt9c_device_release(legacy);
   dxmt9c_factory_release(factory);
 
@@ -36,7 +36,7 @@ int main() {
   factory = dxmt9c_factory_create();
   assert(factory);
   auto* device = dxmt9c_factory_create_device(factory, 0, &params, 0, nullptr);
-  assert(device && device->directWireEnabled && !device->replayOffload);
+  assert(device && device->directWireEnabled);
   auto upper = device->dev().upperDevice();
   assert(upper->executionLane() == ExecutionLane::DirectWireEncode);
   auto* rt = dxmt9c_device_get_render_target(device, 0);
@@ -115,7 +115,7 @@ int main() {
       validation.failedSectionIndex, validation.failedHandleIndex);
   assert(dxmt9c_device_commit_chunk(device, &chunk) == core::D3D_OK);
   assert(d3d9::drainDirectQueue(device, "routing-spec"));
-  assert(!device->replayOffload && device->directWireSlabPool->inUseCount() == 0);
+  assert(device->directWireSlabPool->inUseCount() == 0);
   assert(upper->directEncodeQueue()->progress().completedSeqId == 1);
   assert(query->obj->backendFence().sequence == 1);
   core::ReadbackDesc readback{};
@@ -144,7 +144,6 @@ int main() {
   std::memset(mapped, 0x5a, 16);
   assert(dxmt9c_buffer_unlock(managed) == core::D3D_OK);
   assert(d3d9::drainDirectQueue(device, "routing-managed-mutation"));
-  assert(!device->replayOffload);
   auto* record = upper->pool()->findBuffer(managed->obj->handle().value);
   assert(record && record->contents);
   assert(static_cast<const unsigned char*>(record->contents)[15] == 0x5a);
@@ -157,11 +156,11 @@ int main() {
   factory = dxmt9c_factory_create();
   assert(factory);
   auto* conflict = dxmt9c_factory_create_device(factory, 0, &params, 0, nullptr);
-  assert(conflict && !conflict->directWireEnabled);
-  assert(conflict->dev().upperDevice()->executionLane() == ExecutionLane::SerialFinalSlotThread);
+  assert(conflict && conflict->directWireEnabled);
+  assert(conflict->dev().upperDevice()->executionLane() == ExecutionLane::DirectWireEncode);
   dxmt9c_device_release(conflict);
   dxmt9c_factory_release(factory);
   unsetenv("DXMT9_RENDER_TAPE_CAPTURE");
   unsetenv("DXMT9_EXECUTION_LANE");
-  std::puts("PASS: selector, live legacy/direct routing, query fence, Metal clear/draw pixels, drain/reset/teardown");
+  std::puts("PASS: selector, unconditional DirectWire routing, query fence, Metal clear/draw pixels, drain/reset/teardown");
 }

@@ -9,11 +9,24 @@
 #include "dxmt9/core.hpp"
 #include "dxmt9_pipeline_cache.hpp"
 #include "dxmt9_resource_pool.hpp"
-#include "dxmt9_source_payload.hpp"
 #include "../winemetal/Metal.hpp"
 
 #include <optional>
 #include <string>
+
+namespace dxmt9::core {
+struct ClearCommandView {
+  std::array<RenderTargetAttachment, kMaxRenderTargets> colorAttachments{};
+  RenderTargetAttachment depthStencil{};
+  bool clearColor = false;
+  bool clearDepth = false;
+  bool clearStencil = false;
+  ColorRGBA color{};
+  f32 depth = 1.0f;
+  u32 stencil = 0;
+  std::span<const Rect> rects{};
+};
+}
 
 namespace dxmt9::encoders {
 
@@ -166,10 +179,7 @@ bool readbackSurface(CommandQueue& queue,
 // Cold raw DEFAULT A8R8G8B8/RGBA16Float texture checkpoint. Holds the existing
 // completion/exclusive producer lease through lookup, initializer/ordinary
 // drain, and exact same-format blit. Ordinary readback does not acquire this policy.
-bool captureRenderTapeColorTexture(CommandQueue& queue, resources::Pool& pool,
-                               WMT::Reference<WMT::Device> device,
-                               core::SurfaceHandle source,
-                               core::ReadbackPixels& pixels);
+
 
 // Capture-only D24X8 conversion. Both directions use an explicit shader
 // conversion to/from canonical float32 depth and validate the exact physical

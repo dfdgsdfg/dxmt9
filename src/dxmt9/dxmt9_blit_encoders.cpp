@@ -882,49 +882,6 @@ bool readbackSurface(CommandQueue& queue,
   return true;
 }
 
-bool captureRenderTapeColorTexture(CommandQueue& queue, resources::Pool& pool,
-                               WMT::Reference<WMT::Device> device,
-                               core::SurfaceHandle source,
-                               core::ReadbackPixels& pixels) {
-  pixels = {};
-  // This cold capture, unlike ordinary readbackSurface, establishes both
-  // initializer completion and producer exclusion, even for an empty writer.
-  // The lease already owns mutex_: lookup and heap traversal must not relock.
-  auto lease = queue.beginRenderTapeCheckpoint();
-  if (!device || !lease) return false;
-  const auto* record = pool.findSurface(source.value);
-  if (!record || !record->texture || record->resolveTexture ||
-      (record->desc.format != core::Format::A8R8G8B8 &&
-       record->desc.format != core::Format::A16B16G16R16F &&
-       record->desc.format != core::Format::R32F) ||
-      record->desc.pool != core::Pool::Default || !record->desc.renderTarget ||
-      record->desc.depthStencil ||
-      record->desc.multiSampleType != core::MultiSampleType::None ||
-      record->desc.width == 0u || record->desc.height == 0u ||
-      record->desc.height > std::numeric_limits<std::int32_t>::max())
-    return false;
-  const bool rgba16Float = record->desc.format == core::Format::A16B16G16R16F;
-  const bool r32Float = record->desc.format == core::Format::R32F;
-  const std::uint32_t bytesPerPixel = rgba16Float ? 8u : 4u;
-  const auto physicalFormat =
-      rgba16Float ? WMTPixelFormatRGBA16Float
-          : r32Float ? WMTPixelFormatR32Float : WMTPixelFormatBGRA8Unorm;
-  if (record->desc.width >
-      std::numeric_limits<std::int32_t>::max() / bytesPerPixel) return false;
-  WMT::Reference<WMT::Texture> texture = record->texture;
-  if (texture.pixelFormat() != physicalFormat ||
-      texture.textureType() != WMTTextureType2D || texture.depth() != 1u ||
-      texture.arrayLength() != 1u || texture.mipmapLevelCount() != 1u ||
-      texture.width() != record->desc.width || texture.height() != record->desc.height)
-    return false;
-  const core::Rect rectangle{0, 0, static_cast<std::int32_t>(record->desc.width),
-                                  static_cast<std::int32_t>(record->desc.height)};
-  // The exact retained backing and exclusive lease survive GPU completion
-  // and the host copy. No format conversion or numeric operation is involved.
-  return readbackRawColorTexture(queue, pool, device, source, texture,
-                                physicalFormat, rectangle, 0u, pixels);
-}
-
 namespace {
 
 struct D24X8ConversionPipelines {

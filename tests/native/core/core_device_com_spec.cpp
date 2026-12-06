@@ -192,8 +192,6 @@ void testComWrappersEx() {
     check(openedBuffer != nullptr, "open c shared vertex buffer");
     check(openedBuffer->obj == sharedBuffer->obj,
           "same-device shared buffer aliases core resource");
-    check(openedBuffer->replayDrainTarget == sharedBuffer->replayDrainTarget,
-          "same-device shared buffer aliases one replay-ledger target");
     checkEq(dxmt9c_buffer_release(openedBuffer), 0u, "release opened shared buffer");
     checkEq(dxmt9c_buffer_release(sharedBuffer), 0u, "release shared buffer creator");
 

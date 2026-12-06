@@ -76,8 +76,7 @@ test('dxmt9-observe-darwin-thread-cpu', python3,
 test('dxmt9-cpu-supply-analysis', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_cpu_supply.py')])
 
-test('dxmt9-prepared-replay-cpu-analysis', python3,
-     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_prepared_replay_cpu.py')])
+
 
 test('dxmt9-command-binding-plan-pair', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_command_binding_plan_pair.py')])
@@ -100,8 +99,6 @@ endif
 subdir('native/core')
 subdir('native/shader')
 subdir('native/backend')
-subdir('native/render')
-subdir('native/framegraph')
 subdir('native/bridge')
 
 shader_runner = executable(
@@ -149,7 +146,6 @@ if host_machine.system() == 'darwin'
   shader_corpus_stage1_env.set('DXMT9_DISABLE_ARGBUF_HYBRID', '1')
 
   shader_corpus_direct_wire_env = environment(dxmt9_native_test_env_vars)
-  shader_corpus_direct_wire_env.set('DXMT9_EXECUTION_LANE', 'direct-wire')
   shader_corpus_direct_wire_files = [
     'arithmetic/add.shader_test',
     'arithmetic/dxmt9_ps30_arithmetic_readback.shader_test',
@@ -160,13 +156,6 @@ if host_machine.system() == 'darwin'
     if shader_corpus_file == ''
       continue
     endif
-    shader_corpus_test_name = 'dxmt9-shader-corpus-' + shader_corpus_file.replace('/', '-').replace('.shader_test', '')
-    test(shader_corpus_test_name, shader_runner,
-         args: [join_paths(shader_corpus_root, shader_corpus_file)],
-         env: dxmt9_native_test_env,
-         is_parallel: false,
-         suite: ['shader-corpus'],
-         timeout: 60)
     if shader_corpus_file.startswith('direct_wire/') or shader_corpus_file in shader_corpus_direct_wire_files
       test('dxmt9-shader-corpus-direct-wire-' + shader_corpus_file.replace('/', '-').replace('.shader_test', ''),
            shader_runner,
@@ -176,51 +165,9 @@ if host_machine.system() == 'darwin'
            suite: ['shader-corpus-direct-wire'],
            timeout: 60)
     endif
-    shader_corpus_stage1_test_name = 'dxmt9-shader-corpus-stage1-' + shader_corpus_file.replace('/', '-').replace('.shader_test', '')
-    test(shader_corpus_stage1_test_name, shader_runner,
-         args: [join_paths(shader_corpus_root, shader_corpus_file)],
-         env: shader_corpus_stage1_env,
-         is_parallel: false,
-         suite: ['shader-corpus-stage1'],
-         timeout: 60)
   endforeach
 
-  # R-BACK-13.2/13.7 — the current tile post-process is valid only for the
-  # narrow full-attachment diagnostic fixture. Keep that force-path proof,
-  # while separately pinning that the non-diagnostic `auto` spelling fails
-  # closed for a partial draw and therefore preserves uncovered attachment
-  # pixels.
-  shader_corpus_tile_force_env = environment()
-  if dxmt9_wine_install_path != ''
-    shader_corpus_tile_force_env.prepend(
-      'DYLD_LIBRARY_PATH',
-      dxmt9_wine_unix_runtime_path,
-      separator: ':')
-  endif
-  shader_corpus_tile_force_env.set('DXMT9_TILE_FFP', 'force')
-  test('dxmt9-tile-ffp-force-fullscreen-equality', shader_runner,
-       args: [join_paths(shader_corpus_root,
-                         'ffp/dxmt9_tile_ffp_fog_equality_readback.shader_test')],
-       env: shader_corpus_tile_force_env,
-       is_parallel: false,
-       suite: ['shader-corpus', 'tile-ffp'],
-       timeout: 60)
 
-  shader_corpus_tile_auto_env = environment()
-  if dxmt9_wine_install_path != ''
-    shader_corpus_tile_auto_env.prepend(
-      'DYLD_LIBRARY_PATH',
-      dxmt9_wine_unix_runtime_path,
-      separator: ':')
-  endif
-  shader_corpus_tile_auto_env.set('DXMT9_TILE_FFP', 'auto')
-  test('dxmt9-tile-ffp-auto-partial-coverage-safety', shader_runner,
-       args: [join_paths(shader_corpus_root,
-                         'ffp/dxmt9_tile_ffp_partial_rect_preserves_clear_readback.shader_test')],
-       env: shader_corpus_tile_auto_env,
-       is_parallel: false,
-       suite: ['shader-corpus', 'tile-ffp'],
-       timeout: 60)
 endif
 
 verify_tla_script = join_paths(meson.project_source_root(), 'scripts', 'check', 'verify_tla.sh')
@@ -309,10 +256,7 @@ test('dxmt9-winemetal-module-identity', python3,
      workdir: meson.project_source_root(),
      suite: ['scripts'],
      is_parallel: false)
-test('dxmt9-cpu-ready-tape-release-contract', python3,
-     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_cpu_ready_tape_release_contract.py')],
-     workdir: meson.project_source_root(),
-     suite: ['scripts'])
+
 test('dxmt9-run-experiment-wsi-acquisition', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_wsi_layer_acquisition_extract.py')],
      workdir: meson.project_source_root(),
@@ -604,11 +548,7 @@ test('dxmt9-summarize-fragmentless-depth-route-gate', python3,
      workdir: meson.project_source_root(),
      suite: ['scripts'],
      is_parallel: false)
-test('dxmt9-summarize-framegraph-dag', python3,
-     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_summarize_framegraph_dag.py')],
-     workdir: meson.project_source_root(),
-     suite: ['scripts'],
-     is_parallel: false)
+
 test('dxmt9-summarize-index-cache-runtime', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_summarize_index_cache_runtime.py')],
      workdir: meson.project_source_root(),

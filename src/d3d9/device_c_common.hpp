@@ -186,8 +186,7 @@ struct D9CDevice {
   std::optional<dxmt9::core::DeviceState> stateBlockBaseState;
   std::unordered_set<uint32_t> stateBlockRenderStates;
   std::unordered_map<uint32_t, uint32_t> stateBlockRenderStateValues;
-  // Transitional compatibility sentinel; the legacy worker no longer exists.
-  static constexpr void* replayOffload = nullptr;
+  // Mock upper devices may omit the physical DirectWire queue.
   bool directWireEnabled = false;
   std::unique_ptr<dxmt9::direct_wire::DirectWireSlabPool> directWireSlabPool;
   std::mutex directMetadataMutex;

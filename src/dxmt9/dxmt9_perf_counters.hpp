@@ -64,17 +64,12 @@ struct SchedulingProgressFrontierSnapshot {
   std::uint64_t offloadReplayStage = 0;
 };
 
-void recordCpuReadyFirstLeaseEligibility(
-    render::FirstLeaseReadyHeadEligibility eligibility);
 void enterCpuReadyFirstLeaseWait(
     bool admissionPressure, bool serialProgressAvailable,
     std::uint64_t observedGeneration, std::uint64_t currentGeneration,
     std::uint64_t headSeq, std::uint64_t headSourceOrdinal);
 void updateCpuReadyFirstLeaseWaitGenerations(
     std::uint64_t observedGeneration, std::uint64_t currentGeneration);
-void exitCpuReadyFirstLeaseWait(
-    render::FirstLeaseCapacityWaitAction action);
-void countCpuReadyFirstLeaseCreditRearmed();
 void enterCpuReadyArenaAdmissionWait();
 void exitCpuReadyArenaAdmissionWait(bool retry);
 void enterOffloadDrainWait();
@@ -248,12 +243,6 @@ class ScopedD3D9SnapshotUniformBuildContext {
 // R-BACK-2.10 / 2.27: chunk admit/reject + ring arena heap fallback
 // counters. Aggregate values surface bridge backpressure and ring
 // exhaustion that R-BACK-2.6/2.13 invariants assume bounded.
-void countChunkAdmit();
-void countChunkReject();
-void countCommandChunkWire(std::uint32_t version, std::uint64_t records,
-                           std::uint64_t bytes,
-                           std::uint64_t registryResolutions = 0u);
-void countCommandChunkReject();
 // One gated observation per raw direct-replay classification. The three
 // payload axes intentionally remain separate so callers can compare raw,
 // record, and wire-byte populations without reconstructing them.
@@ -291,16 +280,6 @@ void recordDirectChunkSlotReplayDisposition(
 // admission/materialization; post-materialization fallback means the private
 // final-slot transaction was entered and then rolled back before compatibility
 // replay took ownership.
-void countDirectChunkSlotReplayCheapRejected();
-void countDirectChunkSlotReplayPostMaterializationFallback();
-void countDirectChunkSlotContinuationAttempted();
-void countDirectChunkSlotContinuationAdmitted();
-void countDirectChunkSlotContinuationCapacityRejected();
-void countDirectChunkSlotContinuationStructuralRejected();
-void countDirectChunkSlotContinuationIdentityRejected();
-void countDirectChunkSlotContinuationCommitted();
-void countDirectChunkSlotContinuationPopulatedFallback();
-void countDirectChunkSlotContinuationCapacityRotated();
 // Empty-slot storage provisioning (R-BACK-2.104). Count-only and perf-gated.
 // `provisionFailed` targets zero and means staged allocation did not publish;
 // `provisionSkippedNonEmpty` targets zero: a non-zero row means a slot carried
@@ -309,14 +288,6 @@ void countDirectChunkSlotContinuationCapacityRotated();
 // `sourceExceedsBudget` is the *expected* residual: a source whose own exact
 // plan is larger than the bounded slot budget, i.e. a genuine budget rotation
 // rather than an artefact of exact-fit reservation.
-void countDirectChunkSlotSlotProvisioned();
-void countDirectChunkSlotSlotProvisionFailed();
-void countDirectChunkSlotSlotProvisionSkippedNonEmpty();
-void countDirectChunkSlotSlotProvisionReused();
-void countDirectChunkSlotSlotProvisionReuseRejected();
-void countDirectChunkSlotSlotProvisionSourceExceedsBudget();
-void countDirectSlotCapacityLeaseDenied();
-void countDirectSlotExactFallback(bool accepted, bool reused);
 void recordDirectSlotCapacityLease(std::uint64_t retainedBytes,
                                    std::uint64_t stagedBytes,
                                    bool generationAdvanced,
@@ -325,17 +296,6 @@ void recordDirectSlotCapacityLease(std::uint64_t retainedBytes,
 // `ordinaryFallbackDraws` and `soaGrowthAfterReserve` both target zero, so a
 // non-zero row is the signal that a direct span degraded or that a reserved
 // destination grew inside its transaction.
-void countReplaySpanLease(std::uint64_t draws, std::uint64_t commands,
-                          std::uint64_t islands, std::uint64_t coordinators);
-void countReplaySpanOrderedControlCut();
-void countReplaySpanCompatibilityCut();
-void countReplaySpanOrdinaryFallbackDraws(std::uint64_t draws);
-void countReplaySpanSoaGrowthAfterReserve();
-void countReplaySpanStateProjections(std::uint64_t projections);
-void countReplaySpanSameRawAdmitted();
-void countReplaySpanSameRawRejected();
-void countReplaySpanPlanRejected();
-void countReplaySpanSeparatorFailStop();
 
 // Heavy opt-in source-planner attribution. The planner keeps this observation
 // in a file-local TLS aggregate and publishes it once per raw source, so the
@@ -373,22 +333,9 @@ void countCompatibilityDrawBatchDecision(
     core::CompatibilityDrawBatchCut cut);
 void countRingArenaHeapFallback(RingArenaKind kind, std::uint64_t bytes);
 
-void countSubmitDraw();
-void countSubmitClear();
-void countSubmitStretch();
 void countStretchBlitCopy();
 void countStretchRenderPass();
 void countStretchFullscreen();
-void countSubmitPresent();
-void countSubmitFlush();
-void countSubmitPresentCpuTime(std::uint64_t nanoseconds);
-void countSubmitPresentAcquireCpuTime(std::uint64_t nanoseconds);
-void countSubmitPresentCommitCpuTime(std::uint64_t nanoseconds);
-void countSubmitPresentBoundaryCpuTime(std::uint64_t nanoseconds);
-void countPrepareSlotForPublishCpuTime(std::uint64_t nanoseconds);
-void countPrepareSlotResourceMarkCpuTime(std::uint64_t nanoseconds);
-void countChunkPublishReason(ChunkPublishReason reason,
-                             std::uint64_t commandCount);
 // Tape-gated CPU-ready session join lane (DXMT9_CPU_READY_TAPE). Release
 // reasons are the ordered producer/queue-progress fences only — this lane
 // deliberately has no completion-wait or producer-quiescence release.
@@ -449,7 +396,6 @@ enum class CpuReadyRetainedHeadRejectReason : std::uint8_t {
   WritingSuccessorInvalid,
   ReservationRace,
 };
-void countCpuReadySessionPendingStarted();
 enum class CpuReadyEarlyPrefixFallback : std::uint8_t {
   AlreadyPublished = 0,
   NoTailCredit,
@@ -457,39 +403,12 @@ enum class CpuReadyEarlyPrefixFallback : std::uint8_t {
   Ineligible,
   Capacity,
 };
-void countCpuReadyEarlyPrefixCandidate();
-void countCpuReadyEarlyPrefixPublished();
-void countCpuReadyEarlyPrefixFallback(CpuReadyEarlyPrefixFallback reason);
-void countCpuReadyEarlyPrefixTailReserved();
-void countCpuReadyEarlyPrefixSessionParked();
-void countCpuReadyEarlyPrefixSessionJoined();
-void countCpuReadyEarlyPrefixSessionJoinFailedPreEffect();
-void countEncodePartitionPlan(bool explicitPlan,
-                              std::uint64_t rangeCount,
-                              std::uint64_t drawRangeCount,
-                              std::uint64_t drawCount,
-                              std::uint64_t subdividedDrawRuns,
-                              std::uint64_t mergePreservedIdentity,
-                              encoders::ProductionPartitionFallbackReason
-                                  fallbackReason,
-                              std::uint64_t plannerNanoseconds);
-void countRenderPartitionProvider(render::PartitionModeRequest requestedMode,
-                                  render::PartitionExecutionMode resolvedMode);
-void countParallelPassDecision(
-    const encoders::ParallelPassExecutionDecision& decision);
-void countParallelPassWorkerBatch(std::uint32_t tasks);
-void countParallelPassWorkerTaskBegin();
-void countParallelPassWorkerTaskEnd(std::uint64_t cpuNs);
-void countParallelPassWorkerWallTime(std::uint64_t wallNs);
 
 // Heavy opt-in per-child phase split, gated by
 // `encoders::parallelChildSplitPerfEnabled()`
 // (`DXMT9_PERF_PARALLEL_CHILD_SPLIT`). Callers must not read the clock or
 // call these unless that gate is enabled; see
 // `agents/rules/environment_variables_perf.rules.md`.
-void countParallelChildSetup(std::uint64_t cpuNs);
-void countParallelChildBody(std::uint64_t cpuNs);
-void countParallelChildEnd(std::uint64_t cpuNs);
 
 // Cold, typed evidence seam for the Render Tape parallel-join worker.  This
 // deliberately reads the existing raw counters instead of extending the
@@ -543,19 +462,6 @@ struct RenderTapeReplaySnapshot {
 
 RenderTapeReplaySnapshot snapshotRenderTapeReplay() noexcept;
 
-void countParallelPassBindingReject(
-    encoders::ParallelPassBindingRejectReason reason);
-void countParallelPassBindingSelected(
-    encoders::ParallelPassDirectBindingMode mode,
-    std::uint32_t childCount,
-    std::uint64_t drawCount);
-void countParallelPassEconomics(
-    const encoders::ParallelPassEconomicsSummary& summary,
-    const encoders::ParallelPassEconomicsDecision& decision);
-void countParallelPassShadow(
-    const encoders::SealedParallelPassSnapshotBatchResult& result);
-void countParallelPassAdapter(
-    const encoders::ParallelPassAdapterDecision& decision);
 
 // Typed breakdown of `parallel_pass_adapter_certificate_invalid`, keyed by
 // the `ParallelPassSemanticPlanFailure` checkpoint that rejected the
@@ -605,29 +511,9 @@ struct ParallelPassAdapterSelectionSnapshot {
 
 ParallelPassAdapterSelectionSnapshot
 snapshotParallelPassAdapterSelection() noexcept;
-void countCpuReadySessionHeadAppended(bool arenaSource);
-void countCpuReadySessionTailSubmitted();
-void countCompletionSpanShadowBuilt(std::uint64_t sourceCount);
-void countCompletionSpanShadowValidated();
-void countCompletionSpanShadowMismatch();
-void countPostEncodeRetireAttempt();
-void countPostEncodeRetireSuccess(bool arena);
-void countPostEncodeRetireIneligible(std::uint32_t reason);
-void countPostEncodeReceiptFailure(std::uint32_t result);
 void recordPostEncodeReceiptDepth(std::uint64_t depth,
                                   std::uint64_t peak);
-void countPostEncodeResidencyCreditReleased(std::uint64_t pages,
-                                            std::uint64_t bytes);
-void countPostEncodeWorkCapClose();
 void recordGpuOutstandingCompletionSources(std::uint64_t count);
-void countCpuReadySessionReleased(CpuReadySessionReleaseReason reason);
-void countCpuReadySessionLeaseAcquired(
-    std::uint64_t reservedSources,
-    std::uint64_t reservedPages,
-    std::uint64_t reservedBytes,
-    std::uint64_t reservedDraws,
-    std::uint64_t successorHeadroomPages);
-void countCpuReadySessionLeaseDenied();
 void recordCpuReadySessionLeaseUsed(std::uint64_t usedSources,
                                     std::uint64_t usedPages,
                                     std::uint64_t usedBytes,
@@ -636,8 +522,6 @@ void recordCpuReadySessionLeaseUsed(std::uint64_t usedSources,
                                     std::uint64_t slackPages,
                                     std::uint64_t slackBytes,
                                     std::uint64_t slackDraws);
-void countCpuReadySessionLeaseReleased();
-void countCpuReadySessionCapRelease(CpuReadySessionCapDimension dimension);
 void recordCpuReadySessionCapRequirement(
     CpuReadySessionCapRequirementAxes axes,
     std::uint64_t predecessorSources,
@@ -647,29 +531,7 @@ void recordCpuReadySessionCapRequirement(
     std::uint64_t candidateRequiredPages,
     std::uint64_t requiredTotalSources,
     std::uint64_t requiredTotalPages);
-void countCpuReadySessionDisposition(CpuReadySessionDisposition disposition);
-void countCpuReadySessionIsolation(
-    CpuReadySessionIsolationReason reason);
-void countCpuReadyRetainedHeadAttempt(CpuReadyRetainedHeadFrontier frontier);
-void countCpuReadyRetainedHeadHeld(CpuReadyRetainedHeadFrontier frontier);
-void countCpuReadyRetainedHeadSuccessorReady(
-    CpuReadyRetainedHeadFrontier frontier);
-void countCpuReadyRetainedHeadFallback(
-    CpuReadyRetainedHeadFallbackReason reason);
-void countCpuReadyRetainedHeadRestoreFailure();
 void recordCpuReadyRetainedHeadWait(std::uint64_t nanoseconds);
-void countCpuReadyRetainedHeadRejected(
-    CpuReadyRetainedHeadRejectReason reason);
-void countCpuReadyNextSourceIntentArmed();
-void countCpuReadyNextSourceIntentCanceled();
-void countCpuReadyRetainedHeadIntentSelected();
-void countCpuReadyRetainedHeadIntentSuccessorReady();
-void countCpuReadyTerminalSuffixPrefix(
-    CpuReadyTerminalSuffixFrontier frontier);
-void countCpuReadyTerminalSuffixJoined(
-    CpuReadyTerminalSuffixFrontier frontier);
-void countCpuReadyTerminalSuffixNaturalDrain(
-    CpuReadyTerminalSuffixFrontier frontier);
 enum class CpuReadyMultiSourceFallbackReason : std::uint8_t {
   Eligibility,
   NaturalPlan,
@@ -720,19 +582,6 @@ struct CpuReadyMultiSourceSeedMergeAttribution {
   std::uint64_t emptyIntervening = 0;
   bool missing = false;
 };
-void countCpuReadyMultiSourceWindowAttempted();
-void countCpuReadyMultiSourceWindowPlanned(std::uint64_t sources,
-                                           std::uint64_t commands,
-                                           std::uint64_t runs);
-void countCpuReadyMultiSourceWindowFallback(
-    CpuReadyMultiSourceFallbackReason reason);
-void countCpuReadyMultiSourceSourceLocalFallbackStarted(
-    CpuReadyMultiSourceSourceLocalFallback disposition,
-    std::uint64_t sources);
-void countCpuReadyMultiSourceSourceLocalFallbackCompleted(
-    CpuReadyMultiSourceSourceLocalFallback disposition);
-void countCpuReadyMultiSourceEligibilityFallback(
-    CpuReadyMultiSourceEligibilityReason reason);
 void recordCpuReadyMultiSourcePlannerOutcome(
     CpuReadyMultiSourcePlannerOutcome outcome,
     CpuReadyMultiSourcePlannerMerge merge,
@@ -740,124 +589,14 @@ void recordCpuReadyMultiSourcePlannerOutcome(
     CpuReadyMultiSourceSeedMergeAttribution seedAttribution,
     bool seedSecondNonDraw,
     bool seedBlockedCycle);
-void countCpuReadyMultiSourcePostEffectFatal(
-    CpuReadyMultiSourceFatalReason reason);
 void recordCpuReadyMultiSourceCompletionRegistration(
     std::uint64_t sources, bool fifoValid);
-void countRenderPassNaturalFallbackBegin();
-void countRenderPassNaturalFallbackReentryDistance(
-    std::uint32_t interveningPasses, bool sameWindow);
-void countActiveSeedMergeTicketIssued(std::uint64_t count = 1);
-void countActiveSeedMergeTicketMatched(std::uint64_t count = 1);
-void countActiveSeedMergeTicketContinued(std::uint64_t count = 1);
-void countActiveSeedMergeTicketMismatch(std::uint64_t count = 1);
-void countActiveSeedMergeTicketUnconsumed(std::uint64_t count = 1);
-void countActiveSeedMergeWitnessOverflow(std::uint64_t count = 1);
-void countActiveSeedMergeWitnessMismatch(std::uint64_t count = 1);
-void countActiveSeedInstanceUnavailable(std::uint64_t count = 1);
-void countActiveSeedInstanceStale(std::uint64_t count = 1);
-void countRenderPassActiveSeedBridgeReentryDistance(
-    std::uint32_t interveningPasses);
-void countRenderPassFinalCloseCause(
-    encoders::SessionFinalizeCause cause);
-void countRenderPassCloseLedgerAdjacentCause(
-    encoders::SessionFinalizeCause cause);
-void countRenderPassNaturalShortCrossPriorClose(EncoderSplitReason reason);
-void countRenderPassNaturalShortCrossPriorCloseMissing(
-    std::uint64_t count = 1);
-void countRenderPassCloseLedgerRecorded(std::uint64_t count = 1);
-void countRenderPassCloseLedgerMissing(std::uint64_t count = 1);
-void countRenderPassCloseLedgerTerminalAdjacent(std::uint64_t count = 1);
-void countRenderPassCloseLedgerTerminalNonAdjacent(std::uint64_t count = 1);
-void countRenderPassCloseLedgerTerminalNotReopenedBeforePresent(
-    std::uint64_t count = 1);
-void countRenderPassFinalCloseLedgerRecorded(std::uint64_t count = 1);
-void countRenderPassFinalCloseLedgerMissing(std::uint64_t count = 1);
-void countRenderPassFinalCloseLedgerTerminalAdjacent(
-    std::uint64_t count = 1);
-void countRenderPassFinalCloseLedgerTerminalNonAdjacent(
-    std::uint64_t count = 1);
-void countRenderPassFinalCloseLedgerTerminalNotReopenedBeforePresent(
-    std::uint64_t count = 1);
-void countChunkPublishPresentPrePresentOpportunityTail(
-    ChunkPublishTailCommandKind kind, bool drawOnly);
-void countChunkPublishSlotResidency(ChunkPublishReason reason,
-                                    std::uint64_t nanoseconds);
-void countChunkPublishPresentPrePresentOpportunity(std::uint64_t commandCount,
-                                                   std::uint64_t drawRunCount,
-                                                   std::uint64_t drawItemCount,
-                                                   std::uint64_t nonDrawCommandCount,
-                                                   std::uint64_t payloadBytes,
-                                                   std::uint64_t residencyNanoseconds,
-                                                   bool presentIsTail);
-void countEncodeSlotPsoPrefetchCpuTime(std::uint64_t nanoseconds);
-void countEncodeSlotPsoPrefetchInvocation();
-void countEncodeSlotPsoPrefetchCommands(std::uint64_t count);
-void countEncodeSlotPsoPrefetchCandidates(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchTileCandidates(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchArgbufStage2Candidates(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchArgbufResourceArrayCandidates(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchStateCopyCpuTime(std::uint64_t nanoseconds);
-void countEncodeSlotPsoPrefetchDepthLookupCpuTime(std::uint64_t nanoseconds);
-void countEncodeSlotPsoPrefetchTileSelectCpuTime(std::uint64_t nanoseconds);
-void countEncodeSlotPsoPrefetchTileBaseLookupCpuTime(std::uint64_t nanoseconds);
-void countEncodeSlotPsoPrefetchTileDrawLookupCpuTime(std::uint64_t nanoseconds);
-void countEncodeSlotPsoPrefetchArgbufSelectCpuTime(std::uint64_t nanoseconds);
-void countEncodeSlotPsoPrefetchDrawKeyResolveCpuTime(std::uint64_t nanoseconds);
 void countEncodeSlotPsoPrefetchDrawResolveFormatCpuTime(std::uint64_t nanoseconds);
 void countEncodeSlotPsoPrefetchDrawResolveVariantKeyCpuTime(std::uint64_t nanoseconds);
 void countEncodeSlotPsoPrefetchDrawResolveShaderContextCpuTime(std::uint64_t nanoseconds);
 void countEncodeSlotPsoPrefetchDrawResolveX8AlphaCpuTime(std::uint64_t nanoseconds);
 void countEncodeSlotPsoPrefetchDrawResolveVsoutLayoutCpuTime(std::uint64_t nanoseconds);
 void countEncodeSlotPsoPrefetchDrawResolveFragmentlessCpuTime(std::uint64_t nanoseconds);
-void countEncodeSlotPsoPrefetchDrawLookupCpuTime(std::uint64_t nanoseconds);
-void countEncodeSlotPsoPrefetchDrawSemanticKeyCpuTime(std::uint64_t nanoseconds);
-void countEncodeSlotPsoPrefetchDrawSemanticProbeCpuTime(std::uint64_t nanoseconds);
-void countEncodeSlotPsoPrefetchDrawSemanticStoreCpuTime(std::uint64_t nanoseconds);
-void countEncodeSlotPsoPrefetchDrawSemanticMemoHits(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawSemanticMemoMisses(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawSemanticMemoOverflow(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawSemanticMissProbeKeyHits(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawSemanticMissProbeKeySameSemantic(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawSemanticMissProbeKeyDiffArgbufSelector(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawSemanticMissProbeKeyDiffVertexDecl(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawSemanticMissProbeKeyDiffShader(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawSemanticMissProbeKeyDiffRenderState(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawSemanticMissProbeKeyDiffTextureHandles(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawSemanticMissProbeKeyDiffTextureLod(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawSemanticMissProbeKeyDiffTextureStage(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawSemanticMissProbeKeyDiffSampler(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawSemanticMissProbeKeyDiffAttachment(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawSemanticMissProbeKeyDiffClipPlane(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawSemanticMissProbeKeyDiffConstantUsage(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawSemanticMissProbeKeyDiffSingleField(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawSemanticMissProbeKeyDiffMultiField(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawSemanticMissProbeKeyDiffTextureHandlesOnly(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawSemanticMissProbeKeyDiffTextureHandlesWithOthers(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawSemanticMissProbeKeyDiffHashOnly(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawSemanticMissProbeKeyDiffUnknown(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawResourceShapeMemoCandidates(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawResourceShapeMemoHits(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawResourceShapeMemoMisses(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawResourceShapeMemoOverflow(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawResourceShapeMemoStores(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawResourceShapeMemoValidatedHits(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawResourceShapeMemoValidatedMisses(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawResourceShapeMemoMismatchTextureMask(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawResourceShapeMemoMismatchTextureTypes(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawResourceShapeMemoMismatchX8Alpha(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawResourceShapeMemoMismatchAttachment(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawResourceShapeMemoMismatchSamplerLodBias(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawResourceShapeMemoMismatchVsOut(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawResourceShapeMemoMismatchOther(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawProbeKeyMemoHits(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawProbeKeyMemoMisses(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawProbeKeyMemoOverflow(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawHandleAdjacentCandidates(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawHandleAdjacentHits(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawHandleSlotRepeatHits(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawHandleSlotUnique(std::uint64_t count = 1);
-void countEncodeSlotPsoPrefetchDrawHandleSlotOverflow(std::uint64_t count = 1);
 void countCommandBuffer();
 // R-BACK-2.29..2.32: a single chunk may commit through a chain of
 // MTLCommandBuffer instances. countSubCommandBufferCommit() fires once per
@@ -866,8 +605,6 @@ void countCommandBuffer();
 // count is folded into chunkSubCBCountMax at the chunk's exit so the
 // table surfaces both total mid-chunk commits and the worst-case per-chunk
 // chain length.
-void countSubCommandBufferCommit();
-void countSubCommandBufferSplitSuppressedByCap();
 // R-BACK-2.29..2.32 — fold a chunk's local sub-CB chain length into the
 // chunkSubCBCountMax atomic via updateMax. Encode thread calls this once
 // at encodeChunk exit; not a counting-style helper, so it is excluded from
@@ -883,18 +620,6 @@ void countMetalBuffer(std::size_t bytes);
 // on-device (no L1 callsite, would fail audit_perf_counter_callsites.py):
 // framegraph_icb_* and
 // framegraph_virtual_attachment_misclassification_stale_persistent.
-void countFramegraphPassesBuilt(std::uint64_t passes);
-void countFramegraphPassesCoalesced(std::uint64_t passes);
-void countFramegraphPassesDead(std::uint64_t passes);
-void countFramegraphResourcesMemoryless(std::uint64_t resources);
-void countFramegraphDagDumpWritten();
-void countFramegraphDceDropped(std::uint64_t passes);
-void countFramegraphDcePreservedUnprovable(std::uint64_t passes);
-void countFramegraphDceCrossChunkProofResources(std::uint64_t resources);
-void countFramegraphDceReplayCommandsOmitted(std::uint64_t commands);
-void countFramegraphDceLookaheadPrefix(std::uint64_t commands);
-void countFramegraphDceLookaheadSelected();
-void countFramegraphDceLookaheadFailOpen();
 enum class FramegraphSourceProvenance : std::uint8_t {
   Unknown,
   Legacy,
@@ -961,8 +686,6 @@ enum class FramegraphActiveRenderSeedOutcome : std::uint8_t {
   FallbackDuplicateCommand,
   ReplayActivated,
 };
-void countFramegraphActiveRenderSeedOutcome(
-    FramegraphActiveRenderSeedOutcome outcome, std::uint64_t count = 1);
 void countPipelineBuild();
 void countPipelineCacheHit(PipelineKind kind);
 void countPipelineCacheMiss(PipelineKind kind);
@@ -1033,24 +756,7 @@ void countPipelineBuildFailDraw();
 void countPipelineBuildFailLibrary();
 void countPipelineBuildFailFunction();
 void countPipelineBuildFailPso();
-void countDrawSkippedNoPipeline();
 void countShaderVariantKeyHashCpuTime(std::uint64_t nanoseconds);
-void countRenderPassBegin();
-void countRenderPassEnd(EncoderSplitReason reason);
-void countHazardProbe(bool bloomOverlap, bool exactOverlap);
-void countPreparedSerialRead(bool consumed);
-void countPreparedSerialBuildTime(std::uint64_t nanoseconds);
-void countSubmitDrawRunBatchInputRuns(std::uint64_t runs);
-void countSubmitDrawRunBatchCall();
-void countSubmitDrawRunBatchEmittedRun();
-void countSubmitDrawRunBatchSegment();
-void countSubmitDrawRunBatchResourceMarkUniqueEntries(std::uint64_t entries);
-void countSubmitDrawRunBindingSnapshotCpuTime(std::uint64_t nanoseconds);
-void countSubmitDrawRunPayloadBytesCpuTime(std::uint64_t nanoseconds);
-void countSubmitDrawRunSlotPrepareCpuTime(std::uint64_t nanoseconds);
-void countSubmitDrawRunResourceMarkCpuTime(std::uint64_t nanoseconds);
-void countSubmitDrawRunAppendCpuTime(std::uint64_t nanoseconds);
-void countSubmitDrawRunChunkCommitCpuTime(std::uint64_t nanoseconds);
 void countD3D9DrawStateCacheLookup(bool hit, bool includeIndexBuffer);
 void countD3D9DrawStateCacheDirectLookup(bool hit, bool includeIndexBuffer);
 void countD3D9DrawStateCacheBatchLookup(bool hit);
@@ -1161,86 +867,10 @@ void countD3D9SnapshotUniformBuildVsConstHashFullIndexedBool();
 void countD3D9SnapshotUniformBuildPsConstHashFullIndexedBool();
 void countD3D9SnapshotUniformBuildVsConstHashBytes(std::uint64_t bytes);
 void countD3D9SnapshotUniformBuildPsConstHashBytes(std::uint64_t bytes);
-void countDrawUniformPayloadLookupCandidateHit();
-void countDrawUniformPayloadLookupLastHit();
-void countDrawUniformPayloadLookupBucketHit();
-void countDrawUniformPayloadLookupBucketMiss();
-void countDrawUniformPayloadLookupLinearHit();
-void countDrawUniformPayloadLookupBucketProbe(std::uint64_t probes);
-void countDrawUniformPayloadLookupBucketCollision(std::uint64_t collisions);
-void countDrawUniformPayloadLookupHashCollision(std::uint64_t collisions);
-void countDrawUniformPayloadLookupSemanticHashMiss(std::uint64_t bytes);
-void countDrawUniformPayloadLookupCpuTime(std::uint64_t nanoseconds);
-void countDrawUniformPayloadLookupBucketCpuTime(std::uint64_t nanoseconds);
-void countDrawUniformPayloadAppend();
-void countDrawUniformPayloadAppendBytes(std::uint64_t bytes);
-void countDrawUniformFixedPayloadAppend();
-void countDrawUniformFixedPayloadAppendBytes(std::uint64_t bytes);
-void countDrawUniformVertexConstantsAppend();
-void countDrawUniformVertexConstantsAppendBytes(std::uint64_t bytes);
-void countDrawUniformPixelConstantsAppend();
-void countDrawUniformPixelConstantsAppendBytes(std::uint64_t bytes);
-void countDrawUniformPayloadAppendFixedFindCpuTime(std::uint64_t nanoseconds);
-void countDrawUniformPayloadAppendVertexFindCpuTime(std::uint64_t nanoseconds);
-void countDrawUniformPayloadAppendPixelFindCpuTime(std::uint64_t nanoseconds);
-void countDrawUniformPayloadAppendFixedAppendCpuTime(std::uint64_t nanoseconds);
-void countDrawUniformPayloadAppendVertexAppendCpuTime(std::uint64_t nanoseconds);
-void countDrawUniformPayloadAppendPixelAppendCpuTime(std::uint64_t nanoseconds);
-void countDrawUniformPayloadMaterialized(DrawUniformPayloadMaterializeSite site,
-                                         std::uint64_t bytes);
-void countDrawUniformPayloadMaterializeFallback(
-    DrawUniformPayloadMaterializeSite site);
-void countDrawUniformPayloadMaterializeCpuTime(
-    DrawUniformPayloadMaterializeSite site,
-    std::uint64_t nanoseconds);
-void countDrawUniformPayloadAppendReserveCpuTime(std::uint64_t nanoseconds);
-void countDrawUniformPayloadAppendCopyCpuTime(std::uint64_t nanoseconds);
-void countDrawUniformPayloadAppendLinkCpuTime(std::uint64_t nanoseconds);
-void countDrawCall(std::uint32_t primitiveType,
-                   std::uint32_t primitiveCount,
-                   std::uint64_t vertexCount,
-                   bool indexed,
-                   bool expandedIndexed,
-                   std::size_t userVertexBytes,
-                   std::size_t userIndexBytes);
-void countBaseStateBind(std::uint32_t textureBinds,
-                        std::uint32_t samplerBinds,
-                        std::uint32_t vertexBufferBinds,
-                        std::uint32_t indexBufferBinds,
-                        std::uint32_t uniformBufferBinds,
-                        std::uint32_t pipelineBinds,
-                        std::uint32_t depthStateBinds,
-                        std::uint32_t viewportBinds,
-                        std::uint32_t scissorBinds,
-                        std::uint32_t rasterizerBinds);
-void countBaseStateBindSkip(std::uint32_t textureBinds,
-                            std::uint32_t samplerBinds);
 // Extended skip-tracking for the seven bind classes that previously had
 // no _skipped counter. Added 2026-06-05 per the present-pacing
 // encode-budget attribution; the encoder calls these from each
 // `set*Cached` lambda when the shadow check returns a hit.
-void countBaseStateBindSkipExtended(std::uint32_t vertexBufferBinds,
-                                    std::uint32_t indexBufferBinds,
-                                    std::uint32_t pipelineBinds,
-                                    std::uint32_t depthStateBinds,
-                                    std::uint32_t viewportBinds,
-                                    std::uint32_t scissorBinds,
-                                    std::uint32_t rasterizerBinds);
-void countDrawShaderBucket(std::uint64_t vertexShaderHash,
-                           std::uint64_t pixelShaderHash,
-                           std::uint64_t variantHash);
-void countDrawGeometryDiagnostics(bool fixedFunctionPath,
-                                  bool indexed,
-                                  bool index32,
-                                  bool direct,
-                                  bool up,
-                                  bool expanded,
-                                  bool nonZeroBaseVertex,
-                                  bool nonZeroStartIndex,
-                                  bool nonZeroStream0Offset,
-                                  std::uint32_t stream0Stride,
-                                  std::uint64_t vertexDeclHash);
-void countSubmitDrawCpuTime(std::uint64_t nanoseconds);
 // M4 — per-command-buffer GPU time (MTLCommandBuffer.GPUEndTime -
 // GPUStartTime) in nanoseconds. Driver-returned 0/non-monotonic values
 // must be filtered at the call site.
@@ -1250,313 +880,9 @@ void countGpuCommandBufferTime(std::uint64_t nanoseconds);
 // as the first DOD buckets. passType is the MetalCommandKind-aligned render
 // helper bucket; psoHandle is (generation << 32) | slot when the encoder
 // carries a resolved PsoHandle.
-void countRenderEncoderGpuTime(std::uint64_t nanoseconds,
-                               std::uint32_t passType,
-                               std::uint64_t rtHandle,
-                               std::uint64_t depthHandle,
-                               std::uint64_t psoHandle);
-void countEncodeChunkCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawPipelineLookupCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawUniformBuildCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawFvfDecodeCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawBindingPacketCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawBindingPacketPlanCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawBindingPacketPlanFragmentCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawBindingPacketPlanVertexCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawBindingPacketPlanExtraStreamCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawBindingPacketPlanRasterCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawBindingPacketCacheCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawBindingPacketCacheKeyCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawBindingPacketCacheHashCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawBindingPacketCacheProbeCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawBindingPacketCacheStoreCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawBindingPacketCacheHits(std::uint64_t hits);
-void countEncodeDrawCommandBindingPlan(bool reused);
-void countEncodeDrawBindingPacketCacheMisses(std::uint64_t misses);
-void countEncodeDrawBindingPacketCacheCollisions(std::uint64_t collisions);
-void countEncodeDrawBindingPacketTextureRecordCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufSetupCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufOpenCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufOpenCallCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufReopenPostCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufReopenTableProbeCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufReopenTableShadowStoreCpuTime(
-    std::uint64_t nanoseconds);
-void countEncodeDrawArgbufReopenByteAccountCpuTime(
-    std::uint64_t nanoseconds);
-void countEncodeDrawArgbufReopenCbufCacheProbeCpuTime(
-    std::uint64_t nanoseconds);
-void countEncodeDrawArgbufReopenCbufDirtyScanCpuTime(
-    std::uint64_t nanoseconds);
-void countEncodeDrawArgbufReopenCbufForceDirtyCpuTime(
-    std::uint64_t nanoseconds);
-void countEncodeDrawArgbufOpenReserveCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufOpenSetArgumentBufferCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufTableBindCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufTableBindCalls(std::uint64_t calls);
-void countEncodeDrawArgbufTableBindSkipped(std::uint64_t skips);
-void countEncodeDrawArgbufCbufUpdateCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufUpdateCalls(std::uint64_t calls);
-void countEncodeDrawArgbufCbufUpdateDirtyCalls(std::uint64_t calls);
-void countEncodeDrawArgbufCbufUpdateSkippedClean(std::uint64_t skips);
-void countEncodeDrawArgbufCbufUpdateWriteCalls(std::uint64_t calls);
-void countEncodeDrawArgbufCbufBuildCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufUploadCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufSetBufferCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufBuildVsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufBuildPsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufBuildFfpVsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufBuildFfpPsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufUploadVsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufUploadPsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufUploadFfpVsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufUploadFfpPsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufSetBufferVsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufSetBufferPsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufSetBufferFfpVsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufSetBufferFfpPsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufUploadPlanCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufUploadPlanVsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufUploadPlanPsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufBindingWriteCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufBindingWriteVsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufBindingWritePsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufBindingWriteFfpVsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufBindingWriteFfpPsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufObserverCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufObserverVsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufObserverPsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufObserverFfpVsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufObserverFfpPsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufCacheMergeCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufCachedRepointCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufFullRepointCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufCachedRepointVsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufCachedRepointPsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufCachedRepointFfpVsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufCachedRepointFfpPsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufCachedRepointCalls(std::uint64_t calls);
-void countEncodeDrawArgbufCbufCachedRepointBytes(std::uint64_t bytes);
-void countEncodeDrawArgbufCbufCachedRepointVsCalls(std::uint64_t calls);
-void countEncodeDrawArgbufCbufCachedRepointPsCalls(std::uint64_t calls);
-void countEncodeDrawArgbufCbufCachedRepointFfpVsCalls(std::uint64_t calls);
-void countEncodeDrawArgbufCbufCachedRepointFfpPsCalls(std::uint64_t calls);
-void countEncodeDrawArgbufCbufCachedRepointVsBytes(std::uint64_t bytes);
-void countEncodeDrawArgbufCbufCachedRepointPsBytes(std::uint64_t bytes);
-void countEncodeDrawArgbufCbufCachedRepointFfpVsBytes(std::uint64_t bytes);
-void countEncodeDrawArgbufCbufCachedRepointFfpPsBytes(std::uint64_t bytes);
-void countEncodeDrawArgbufCbufContentProbeCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufContentProbeVsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufContentProbePsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufContentProbeFfpPsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufContentProbeCalls(std::uint64_t calls);
-void countEncodeDrawArgbufCbufContentProbeVsHits(std::uint64_t hits);
-void countEncodeDrawArgbufCbufContentProbeVsMisses(std::uint64_t misses);
-void countEncodeDrawArgbufCbufContentProbePsHits(std::uint64_t hits);
-void countEncodeDrawArgbufCbufContentProbePsMisses(std::uint64_t misses);
-void countEncodeDrawArgbufCbufContentProbeFfpPsHits(std::uint64_t hits);
-void countEncodeDrawArgbufCbufContentProbeFfpPsMisses(std::uint64_t misses);
-void countEncodeDrawArgbufCbufReopenFullRepointCalls(std::uint64_t calls);
-void countEncodeDrawArgbufCbufReopenNoDirtyHashMismatch(std::uint64_t calls);
-void countEncodeDrawArgbufCbufReopenPartialCandidates(std::uint64_t calls);
-void countEncodeDrawArgbufCbufReopenDirtyVs(std::uint64_t calls);
-void countEncodeDrawArgbufCbufReopenDirtyPs(std::uint64_t calls);
-void countEncodeDrawArgbufCbufReopenDirtyFfpVs(std::uint64_t calls);
-void countEncodeDrawArgbufCbufReopenDirtyFfpPs(std::uint64_t calls);
-void countEncodeDrawArgbufCbufUpdateVsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufUpdatePsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufUpdateFfpVsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufUpdateFfpPsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawArgbufCbufUpdateVsCalls(std::uint64_t calls);
-void countEncodeDrawArgbufCbufUpdatePsCalls(std::uint64_t calls);
-void countEncodeDrawArgbufCbufUpdateFfpVsCalls(std::uint64_t calls);
-void countEncodeDrawArgbufCbufUpdateFfpPsCalls(std::uint64_t calls);
-void countEncodeDrawArgbufCbufUpdateVsBytes(std::uint64_t bytes);
-void countEncodeDrawArgbufCbufUpdatePsBytes(std::uint64_t bytes);
-void countEncodeDrawArgbufCbufUpdateFfpVsBytes(std::uint64_t bytes);
-void countEncodeDrawArgbufCbufUpdateFfpPsBytes(std::uint64_t bytes);
-void countEncodeDrawArgbufCbufDirtyVsIdentityProbeCalls(std::uint64_t calls);
-void countEncodeDrawArgbufCbufDirtyVsIdentityHits(std::uint64_t hits);
-void countEncodeDrawArgbufCbufDirtyVsIdentityMisses(std::uint64_t misses);
-void countEncodeDrawArgbufCbufDirtyVsIdentityNoCache(std::uint64_t calls);
-void countEncodeDrawArgbufCbufDirtyVsIdentityHitBytes(std::uint64_t bytes);
-void countEncodeDrawArgbufCbufDirtyVsIdentityMissBytes(std::uint64_t bytes);
-void countEncodeDrawArgbufPayloadDeltaProbeCalls(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaFirst(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaSame(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaChanged(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaChangedVs(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaChangedPs(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaChangedVsPs(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaChangedNonConstOnly(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaChangedVsFloat(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaChangedVsInt(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaChangedVsBool(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaChangedPsFloat(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaChangedPsInt(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaChangedPsBool(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaChangedVsFloatRegs(std::uint64_t regs);
-void countEncodeDrawArgbufPayloadDeltaChangedVsFloatRegsMax(std::uint64_t regs);
-void countEncodeDrawArgbufPayloadDeltaChangedVsFloatRegsLe1(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaChangedVsFloatRegsLe4(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaChangedVsFloatRegsLe16(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaChangedVsFloatRegsLe64(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaChangedVsFloatRegsGt64(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaChangedVsFloatRegsLe1Sum(std::uint64_t regs);
-void countEncodeDrawArgbufPayloadDeltaChangedVsFloatRegsLe4Sum(std::uint64_t regs);
-void countEncodeDrawArgbufPayloadDeltaChangedVsFloatRegsLe16Sum(std::uint64_t regs);
-void countEncodeDrawArgbufPayloadDeltaChangedVsFloatRegsLe64Sum(std::uint64_t regs);
-void countEncodeDrawArgbufPayloadDeltaChangedVsFloatRegsGt64Sum(std::uint64_t regs);
-void countEncodeDrawArgbufPayloadDeltaChangedVsFloatPrefixRegs(std::uint64_t regs);
-void countEncodeDrawArgbufPayloadDeltaChangedVsFloatPrefixRegsMax(std::uint64_t regs);
-void countEncodeDrawArgbufPayloadDeltaChangedVsFloatSpanRegs(std::uint64_t regs);
-void countEncodeDrawArgbufPayloadDeltaChangedVsFloatSpanRegsMax(std::uint64_t regs);
-void countEncodeDrawArgbufPayloadDeltaChangedVsFloatFullPrefix(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaChangedVsFloatFullPrefixRegs(std::uint64_t regs);
-void countEncodeDrawArgbufPayloadDeltaChangedPsFloatRegs(std::uint64_t regs);
-void countEncodeDrawArgbufPayloadDeltaChangedPsFloatRegsMax(std::uint64_t regs);
-void countEncodeDrawArgbufPayloadDeltaChangedPsFloatRegsLe1(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaChangedPsFloatRegsLe4(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaChangedPsFloatRegsLe16(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaChangedPsFloatRegsLe64(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaChangedPsFloatRegsGt64(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaChangedPsFloatRegsLe1Sum(std::uint64_t regs);
-void countEncodeDrawArgbufPayloadDeltaChangedPsFloatRegsLe4Sum(std::uint64_t regs);
-void countEncodeDrawArgbufPayloadDeltaChangedPsFloatRegsLe16Sum(std::uint64_t regs);
-void countEncodeDrawArgbufPayloadDeltaChangedPsFloatRegsLe64Sum(std::uint64_t regs);
-void countEncodeDrawArgbufPayloadDeltaChangedPsFloatRegsGt64Sum(std::uint64_t regs);
-void countEncodeDrawArgbufPayloadDeltaReopenFirst(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaReopenPayloadChanged(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaReopenPayloadSame(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaReopenResourceArray(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaReopenCbufOnly(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaReopenCbufOnlyFirst(std::uint64_t calls);
-void countEncodeDrawArgbufPayloadDeltaReopenCbufOnlyPayloadChanged(
-    std::uint64_t calls);
-void countEncodeDrawStreamBindCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawStreamBindRasterPhaseCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawStreamBindRasterPhaseCalls(std::uint64_t calls);
-void countEncodeDrawStreamBindFfpStreamCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawStreamBindFfpStreamCalls(std::uint64_t calls);
-void countEncodeDrawStreamBindShaderStreamCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawStreamBindShaderStreamCalls(std::uint64_t calls);
-void countEncodeDrawStreamBindTexturePhaseCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawStreamBindTexturePhaseCalls(std::uint64_t calls);
-void countEncodeDrawStreamBindIndexPhaseCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawStreamBindIndexPhaseCalls(std::uint64_t calls);
-void countEncodeDrawTextureSamplerFragmentResolveCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawTextureSamplerFragmentResolveCalls(std::uint64_t calls);
-void countEncodeDrawTextureSamplerFragmentResolveTextureCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawTextureSamplerFragmentResolveTextureCalls(std::uint64_t calls);
-void countEncodeDrawTextureSamplerFragmentResourceArrayCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawTextureSamplerFragmentResourceArrayCalls(std::uint64_t calls);
-void countEncodeDrawTextureSamplerFragmentDirectCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawTextureSamplerFragmentDirectCalls(std::uint64_t calls);
-void countEncodeDrawTextureSamplerFragmentDirectTextureCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawTextureSamplerFragmentDirectTextureCalls(std::uint64_t calls);
-void countEncodeDrawTextureSamplerFragmentDirectTextureSetCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawTextureSamplerFragmentDirectTextureSetCalls(std::uint64_t calls);
-void countEncodeDrawTextureSamplerFragmentDirectSamplerCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawTextureSamplerFragmentDirectSamplerCalls(std::uint64_t calls);
-void countEncodeDrawTextureSamplerFragmentDirectSamplerSetCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawTextureSamplerFragmentDirectSamplerSetCalls(std::uint64_t calls);
-void countEncodeDrawTextureSamplerSamplerLookupCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawTextureSamplerSamplerLookupCalls(std::uint64_t calls);
-void countEncodeDrawTextureSamplerSamplerLookupSkippedPrehandle(std::uint64_t skips);
-void countEncodeDrawTextureSamplerLodBiasCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawTextureSamplerLodBiasCalls(std::uint64_t calls);
-void countEncodeDrawTextureSamplerVertexResolveCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawTextureSamplerVertexResolveCalls(std::uint64_t calls);
-void countEncodeDrawTextureSamplerVertexDirectCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawTextureSamplerVertexDirectCalls(std::uint64_t calls);
-void countEncodeDrawRasterStateCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawVertexStreamBindCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawTextureSamplerBindCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawIndexSetupCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawIndexSourceResolveCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawIndexCacheLookupCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawIndexCacheCandidateCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawIndexCacheOriginalMeasureCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawIndexCacheCandidateBuildCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawIndexCacheCandidateReadCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawIndexCacheCandidateAdjacencyCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawIndexCacheCandidateSelectCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawIndexCacheCandidateWriteCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawIndexCacheCandidateSelectVolume(std::uint64_t calls,
-                                                    std::uint64_t slots,
-                                                    std::uint64_t scored,
-                                                    std::uint64_t skipped,
-                                                    std::uint64_t maxCandidates);
-void countEncodeDrawIndexCacheCandidateMeasureCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawIndexCacheGateCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawIndexCacheApplyCpuTime(std::uint64_t nanoseconds);
 inline constexpr std::size_t kCompatibleIndexedDrawMergeRejectCount = 10u;
 inline constexpr std::size_t
     kCompatibleIndexedDrawMergeRelaxationSetCount = 8u;
-void countCompatibleIndexedDrawMergeTelemetry(
-    std::uint64_t pairAttempts,
-    std::uint64_t compatiblePairs,
-    std::uint64_t multipleRejectPairs,
-    std::uint64_t selectedPairs,
-    const std::array<std::uint64_t,
-                     kCompatibleIndexedDrawMergeRejectCount>& rejectPairs,
-    const std::array<std::uint64_t,
-                     kCompatibleIndexedDrawMergeRejectCount>& onlyRejectPairs,
-    const std::array<std::uint64_t,
-                     kCompatibleIndexedDrawMergeRelaxationSetCount>&
-        exactRelaxationSetPairs,
-    std::uint64_t otherRelaxationSetPairs);
-void countIndexedCacheOptCandidate(bool available,
-                                   std::uint64_t bytes,
-                                   std::uint64_t originalMiss16,
-                                   std::uint64_t originalMiss32,
-                                   std::uint64_t originalMiss64,
-                                   std::uint64_t candidateMiss16,
-                                   std::uint64_t candidateMiss32,
-                                   std::uint64_t candidateMiss64);
-void countIndexedCacheOptCandidateGate(bool passed,
-                                       std::uint64_t primitiveCount,
-                                       bool opaqueDepth,
-                                       bool screenBlend);
-void countIndexedCacheOptCandidatePreEligibility(bool eligible);
-void countIndexedCacheOptCandidateBudgetAbort(
-    std::uint8_t reason);
-void countReorderedIndexCacheLookup(bool hit,
-                                    bool rejected,
-                                    bool created,
-                                    std::uint64_t createdBytes);
-void countEncodeDrawIssueCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawStreamBindViewportCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawStreamBindFfpCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawStreamBindVsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawStreamBindTextureCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawStreamBindIndexCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawFvfDecodeDeclCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawFvfDecodeBytesCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawFvfDecodeExpandedCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawUniformBuildMainCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawUniformBuildFfpCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawUniformBuildVsCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawPhaseSetupCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawPhaseArgbufUniformCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawPhaseStreamPrepCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawPhaseFfpVertexCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawPhaseVertexBindCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawPhaseBaseStateCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawPhaseTileFfpFallthroughCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawPhaseRemainderCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawIssueIndexedCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawIssueNonIndexedCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawIssueExpandedIndexedCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawIssueSplitIndexedCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawIssueMetalCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawIssueVisibilityCpuTime(std::uint64_t nanoseconds);
-void countEncodeDrawPsoPrefetch(bool handleAvailable,
-                                bool usedHandle,
-                                bool hasBindingOverride,
-                                bool bindingOverrideCompatible,
-                                bool bypassProbe);
 void countTransientUploadCpuTime(std::uint64_t nanoseconds, std::size_t bytes);
 void countD3D9BufferLock(std::uint64_t nanoseconds,
                          std::uint64_t bytes,
@@ -1588,12 +914,8 @@ void countD3D9BufferUnlock(std::uint64_t nanoseconds,
 // `rotateNanoseconds` times the synchronous logical backing rotation (step 2).
 // A deferred unlock never reaches `uploadBufferData`, so it contributes to
 // neither `d3d9_buffer_upload_full_*` nor `managed_buffer_upload_bytes`.
-void countD3D9BufferUnlockDeferred(std::uint64_t stagedBytes,
-                                   std::uint64_t stageNanoseconds,
-                                   std::uint64_t rotateNanoseconds);
 // R-BACK-44.2 step-1 failure: admitted class, reserve/stage rejected, nothing
 // rotated, no lock state cleared, retryable HRESULT returned to the app.
-void countD3D9BufferUnlockDeferredRejected();
 // Buffer::unlock backend-call split (present-pacing-bridge-crossing-decomposition.237
 // R-237.4: decomposes d3d9_buffer_unlock_core_ms, the b->obj->unlock() span above,
 // into its three backend calls in src/d3d9/core_buffer.cpp). Full/range uploads are
@@ -1644,11 +966,6 @@ void countD3D9TextureLockRect(std::uint64_t coreNanoseconds,
 // render targets) — that is a separate storage class outside the scope of
 // this task and remains uninstrumented.
 void countTextureLockDiscardFillCpuTime(std::uint64_t nanoseconds, std::uint64_t bytes);
-void countUniformVsConsts(std::size_t bytes);
-void countUniformPsConsts(std::size_t bytes);
-void countUniformFfpVs(std::size_t bytes);
-void countUniformFfpPs(std::size_t bytes);
-void countUniformVolatilePush();
 // R-BACK-5.7. Bumps only on the discrete (non-unified-memory) blit path.
 void countManagedTextureUploadBlit(std::uint64_t bytes);
 void countTexturePixelFormatViewSuppressedRt(std::uint64_t bytes);
@@ -1671,19 +988,7 @@ void countSurfaceLockShadowPoolHit();
 void countSurfaceLockShadowPoolMiss();
 void countSurfaceLockShadowPoolEviction();
 // R-BACK-13.* — Tile-Shader FFP counters.
-void countTileFfpPass();
-void countPortableFfpPass();
-void countTileFfpFallbackPrecision();
-void countTileFfpFallbackUnsupportedState();
-void countTileFfpFallbackGpuFamily();
-void countTileFfpFallbackMidPassIneligible();
-void countTileFfpMidPassResplit();
 // R-BACK-12.22~12.26 — Stage 2 Argbuf hybrid counters.
-void countArgbufHybridEncoder();
-void countStage1Encoder();
-void countArgbufHybridFallback();
-void countArgbufHybridBytes(std::uint64_t bytes);
-void countStage1Bytes(std::uint64_t bytes);
 // D3DBC bytecode safe-rejection counters. The shader decoder
 // (translateD3DBytecodeToSpirv) treats malformed bytecode as input,
 // not as an internal invariant violation: it returns an empty
@@ -1995,44 +1300,6 @@ void countPrewarmSaveSkippedDebugEnv();
 // `action` is the raw WMTLoadAction / WMTStoreAction enum value. Callers
 // cast `static_cast<std::uint32_t>(load_action)`; we keep the API decoupled
 // from winemetal.h so dxmt9_perf_counters.hpp stays lightweight.
-void countRenderPassLoadActionColor(std::uint32_t action);
-void countRenderPassLoadActionDepth(std::uint32_t action);
-void countRenderPassLoadActionStencil(std::uint32_t action);
-void countRenderPassStoreActionColor(std::uint32_t action);
-void countRenderPassStoreActionDepth(std::uint32_t action);
-void countRenderPassStoreActionStencil(std::uint32_t action);
-void countRenderPassTilePreservationBytes(std::uint64_t bytes);
-void countRenderPassSameKeyAdjacent();
-void countRenderPassSameKeyReentry();
-void countRenderPassSameKeyReentryDistance(std::uint32_t interveningPasses);
-void countRenderPassSameKeyReentryDistance1Shape(bool sameColor,
-                                                 bool sameDepth,
-                                                 std::uint64_t bytes);
-void countRenderPassSameKeyReentryPreservationBytes(std::uint64_t bytes);
-void countRenderPassSameKeyReentryColorPreservationBytes(std::uint64_t bytes);
-void countRenderPassSameKeyReentryDepthPreservationBytes(std::uint64_t bytes);
-void countRenderPassShortReentryDisposition(std::uint32_t interveningPasses,
-                                            std::uint8_t disposition);
-void countRenderPassShortReentrySourceShape(std::uint32_t interveningPasses,
-                                            std::uint8_t sourceShape);
-void countRenderPassShortReentryPriorClose(EncoderSplitReason reason);
-void countRenderPassShortReentryPriorCloseMissing();
-void countRenderPassShortReentryClearOpenTarget(
-    bool naturalCross,
-    std::uint64_t priorStoreBytes,
-    std::uint64_t currentLoadBytes);
-void countRenderPassTransitionRtChangeSameDepth();
-void countRenderPassTransitionSameRtDepthChange();
-void countRenderPassTransitionRtDepthChange();
-void countRenderPassColorStoreProof(RenderPassColorStoreProof proof);
-void countRenderPassDepthStoreProof(RenderPassDepthStoreProof proof);
-void countRenderPassNoLookaheadCause(RenderPassNoLookaheadCause cause);
-void countRenderPassLateStoreUnknown(RenderPassLateStoreAspect aspect);
-void countRenderPassLateStoreResolution(
-    RenderPassLateStoreAspect aspect,
-    RenderPassLateStoreResolutionCause cause);
-void countCommandBufferCreateCpuTime(std::uint64_t nanoseconds);
-void countCommandBufferCommitCpuTime(std::uint64_t nanoseconds);
 // R-VERIF / command-chunk boundary B2 — wall-clock latency of one
 // commit_chunk()
 // round trip (PE -> unix import/replay/queue submit -> return). Sampled
@@ -2040,15 +1307,12 @@ void countCommandBufferCommitCpuTime(std::uint64_t nanoseconds);
 // asynchronous encode and GPU work after the call returns, but includes
 // importer validation, handle/resource marking, record replay, and queued
 // draw submission construction.
-void countBridgeCommitLatencyNs(std::uint64_t nanoseconds);
 // Commit-replay offload path (DXMT9_OFFLOAD_COMMIT_REPLAY): CPU cost of the
 // deferred replayRawChunk() call on the ReplayOffloadWorker thread. See
 // device_c_replay_offload.{hpp,cpp} and the commit-chunk offload branch in
 // device_c_chunk_replay.cpp.
-void countOffloadReplayCpuTime(std::uint64_t nanoseconds);
 // ReplayOffloadQueue::depth() sampled just before each push(), mirroring
 // countEncodeDequeueReadyDepth's "depth before pop" convention.
-void countOffloadReplayQueueDepth(std::uint64_t depthBeforePush);
 // Drain-fence prologue (drainDeferredReplay in device_c_replay_offload.cpp):
 // every direct (non-commit_chunk) dxmt9c_device_* bridge call fences on a
 // non-empty ReplayOffloadQueue before issuing its own PE-side effect, so app
@@ -2056,23 +1320,15 @@ void countOffloadReplayQueueDepth(std::uint64_t depthBeforePush);
 // on the non-empty-queue path (queue().depth() == 0 is a plain return with
 // no counter touch), mirroring countPresentBoundaryDeferredWait's
 // count-only-when-actually-waited convention.
-void countOffloadDrainFenceWait();
-void countOffloadDrainFenceCpuTime(std::uint64_t nanoseconds);
 // Offload backpressure attribution (count-only-when-actually-waited for the
 // push/idle pair; commit-app is the app thread's full offload-branch wall).
-void countOffloadCommitAppCpuTime(std::uint64_t nanoseconds);
 // Heavy opt-in phase split of that same wall (DXMT9_PERF_COMMIT_CHUNK_PHASE_SPLIT).
 // presentWait is broken out because the parent timer includes a blocking wait;
 // leaving it lumped overstates the CPU terms.
-void countCommitChunkPhaseCall();
-void countCommitChunkPhasePrepareCpuTime(std::uint64_t nanoseconds);
-void countCommitChunkPhaseImportCpuTime(std::uint64_t nanoseconds);
-void countCommitChunkPhaseMarkCpuTime(std::uint64_t nanoseconds);
 // Of that mark phase, how much was spent acquiring the CommandQueue mutex.
 // Wired into both the legacy markChunkResources path and the default
 // markChunkResourcesAndCaptureBufferBindings path (2026-08-20; the latter was
 // previously unwired and always reported 0 for this counter).
-void countCommitChunkPhaseMarkLockCpuTime(std::uint64_t nanoseconds);
 // Sub-phase split of commit_chunk_phase_mark_cpu_ms itself, attributing the
 // mark phase's ~56.5us/call (GT2, 62% of the sync half) to its three PE-side
 // owners: the resolved-handle dedup loop, the upperDevice mark/capture call
@@ -2081,140 +1337,29 @@ void countCommitChunkPhaseMarkLockCpuTime(std::uint64_t nanoseconds);
 // timer because the parent also covers persistResolvedResourcesAndCaptureBindings's
 // own bookkeeping around them (raw.resourceEntries assignment, branch/return
 // plumbing) — small relative to the three, but real.
-void countCommitChunkPhaseMarkDedupCpuTime(std::uint64_t nanoseconds);
-void countCommitChunkPhaseMarkCoreCpuTime(std::uint64_t nanoseconds);
-void countCommitChunkPhaseMarkSortCpuTime(std::uint64_t nanoseconds);
 // Per-call denominators so dedup/core/sort cost can be divided into a
 // per-handle / per-buffer figure. Same env gate as the phase timers above.
-void countCommitChunkPhaseMarkHandles(std::uint64_t handleCount);
-void countCommitChunkPhaseMarkBuffers(std::uint64_t bufferCount);
 // Opt-in bounded overlap ledger for the ingress handle walk versus the final
 // slot publish scan. The normal path only evaluates its cached enable flag at
 // the caller; no identity or storage is created while disabled.
-void countResourceMarkOverlapIngress(std::uint64_t entries = 1);
-void countResourceMarkOverlapPublish(std::uint64_t entries = 1);
-void countResourceMarkOverlapUnique();
-void countResourceMarkOverlapIngressDuplicate();
-void countResourceMarkOverlapPublishDuplicate();
-void countResourceMarkOverlapCovered();
-void countResourceMarkOverlapStale();
-void countResourceMarkOverlapNoIngress();
-void countResourceMarkOverlapCollisionProbes(std::uint64_t probes);
-void countResourceMarkOverlapOverflow();
-void countCommitChunkPhaseEnqueueCpuTime(std::uint64_t nanoseconds);
-void countCommitChunkPhasePresentWaitTime(std::uint64_t nanoseconds);
 // R-BACK-43.6 — frozen-ticket re-stamp observability. Called once per
 // `restampIfTicketAdvancedLocked` with whether the ticket had moved, so
 // `mark_ticket_restamp_fires / mark_ticket_restamp_checks` measures how often
 // a concurrent publish really lands inside a lock-free mark window. Always on:
 // two gated atomic adds on a path that already holds `CommandQueue::mutex_`.
-void countMarkTicketRestamp(bool restamped);
-void countOffloadPushBackpressureWait();
-void countOffloadPushBackpressureWaitNs(std::uint64_t nanoseconds);
-void countOffloadWorkerIdleWaitNs(std::uint64_t nanoseconds);
 // R-BACK-44.3 — one Managed buffer mutation task applied on the offload worker
 // at its reserved FIFO position. `copyForwardBytes` is the untouched region
 // copied from the pool CPU shadow into the leased backing; `patchBytes` is the
 // staged dirty span written into both the leased backing and the shadow.
-void countOffloadBufferMutationApplied(std::uint64_t nanoseconds,
-                                       std::uint64_t copyForwardBytes,
-                                       std::uint64_t patchBytes);
 // R-BACK-44.7 — a queued mutation task released without application by a
 // teardown/fail-stop drain. Its draws are discarded on the same paths.
-void countOffloadBufferMutationDiscarded();
-void countCompletionEnqueue(std::uint64_t pendingDepthAfterPush,
-                            bool whileWaiting,
-                            bool hasPresent);
-void countCompletionDequeue(std::uint64_t ageNanoseconds,
-                            std::uint64_t pendingDepthAfterPop,
-                            std::uint64_t commandBufferStatus);
-void countCompletionWaitStatus(std::uint64_t nanoseconds,
-                               std::uint64_t commandBufferStatus);
-void countCompletionWaitOverlap(std::uint64_t nanoseconds,
-                                std::uint64_t enqueuesDuringWait,
-                                bool hasPresent);
-void countCompletionSignalDelay(std::uint64_t nanoseconds);
-void countCompletionWaitCommitChunkEntry();
-void countCompletionWaitCommitChunkReplayStart();
-void countCompletionWaitCommitChunkReplayEnd(std::uint64_t replayNanoseconds);
-void countCompletionWaitCommitPublish();
-void countCompletionWaitEncodeDequeue();
-void countCompletionWaitCommandBufferCommit();
-void countCompletionWaitStagePublishToEncodeDequeue(std::uint64_t nanoseconds);
-void countCompletionWaitStageEncodeDequeueToCommandBufferCommit(
-    std::uint64_t nanoseconds);
-void countCompletionNoEnqueueWaitToCommitChunkEntry(std::uint64_t nanoseconds);
-void countCompletionNoEnqueueWaitToCommitChunkReplayStart(std::uint64_t nanoseconds);
-void countCompletionNoEnqueueWaitToCommitChunkReplayEnd(std::uint64_t nanoseconds);
-void countCompletionNoEnqueueWaitToCommitPublish(std::uint64_t nanoseconds);
-void countCompletionNoEnqueueWaitToEncodeDequeue(std::uint64_t nanoseconds);
-void countCompletionNoEnqueueWaitToCommandBufferCommit(std::uint64_t nanoseconds);
-void countEncodeDequeueReadyDepth(std::uint64_t readyDepthBeforePop);
-void countCompletionNoEnqueueCommitChunksBeforePublish(std::uint64_t entries,
-                                                       std::uint64_t replayStarts,
-                                                       std::uint64_t replayEnds);
-void countCompletionNoEnqueueCommitChunkCompletedReplayCpuBeforePublish(
-    std::uint64_t nanoseconds);
-void countCompletionNoEnqueueCommitChunkActiveReplayCpuBeforePublish(
-    std::uint64_t nanoseconds);
-void countCompletionNoEnqueueCommitChunkInterReplayGapBeforePublish(
-    std::uint64_t nanoseconds);
-void countCompletionNoEnqueueCommitPublishWaitBeforePublish(
-    std::uint64_t nanoseconds);
-void countCompletionNoEnqueueCommitPublishOnBeforePublishCpu(
-    std::uint64_t nanoseconds);
-void countCompletionNoEnqueueCommitChunkRecordShapeBeforePublish(
-    std::uint64_t recordCount,
-    std::uint64_t drawRecords,
-    std::uint64_t constRecords,
-    std::uint64_t applyStateRecords,
-    std::uint64_t clearRecords,
-    std::uint64_t presentRecords,
-    std::uint64_t surfaceRecords,
-    std::uint64_t queryRecords,
-    std::uint64_t otherRecords);
-void countCompletionNoEnqueueFirstPublishSlotShape(
-    std::uint64_t commandCount,
-    std::uint64_t drawRunCommands,
-    std::uint64_t drawItems,
-    std::uint64_t nonDrawCommands,
-    std::uint64_t payloadBytes,
-    std::uint64_t presentCommands,
-    std::uint64_t prePresentCommands,
-    std::uint64_t prePresentDrawRunCommands,
-    std::uint64_t prePresentDrawItems,
-    std::uint64_t prePresentNonDrawCommands,
-    std::uint64_t prePresentPayloadBytes,
-    std::uint64_t postPresentCommands,
-    std::uint64_t presentTailSlots,
-    std::uint64_t presentNonTailSlots);
-void countCompletionNoEnqueueStageCommitEntryToPublish(std::uint64_t nanoseconds);
-void countCompletionNoEnqueueStagePublishToEncodeDequeue(std::uint64_t nanoseconds);
-void countCompletionNoEnqueueStageEncodeDequeueToCommandBufferCommit(std::uint64_t nanoseconds);
-void countCompletionNoEnqueueWaitToNextEnqueue(std::uint64_t nanoseconds,
-                                               bool hasPresent);
-void countCompletionWait(std::uint64_t nanoseconds,
-                         bool hasDraw,
-                         bool hasPresent,
-                         bool hasBlit,
-                         bool hasStretchRect,
-                         std::uint32_t compatFlags,
-                         std::uint64_t vertexShaderHash,
-                         std::uint64_t pixelShaderHash,
-                         std::uint64_t shaderVariantHash);
 void countSyncWait(std::uint64_t nanoseconds);
-void countQueueWriterWait(std::uint64_t nanoseconds);
-void countQueueCommitWait(std::uint64_t nanoseconds);
-void countQueueSequenceWait(std::uint64_t nanoseconds);
 void recordCpuReadyTapeStats(std::uint64_t residentSources,
                              std::uint64_t residentPages,
                              std::uint64_t readyEntries,
                              std::uint64_t admissionCloses,
                              std::uint64_t admissionReopens,
                              std::uint64_t wrapPaddingPages);
-void countCpuReadyTapeAdmissionWait(std::uint64_t nanoseconds);
-void countCpuReadyTapeLegacyOversizeBypass();
-void countCpuReadyTapeReclaimWakeup();
 
 // Source-qualified supply timing for the CPU-ready tape.  These are
 // observation-only counters: the queue pairs a bounded SourceRef/control
@@ -2234,38 +1379,21 @@ enum class CpuReadySupplyStage : std::uint8_t {
 void recordCpuReadySupplyLatency(CpuReadySupplyClass sourceClass,
                                  CpuReadySupplyStage stage,
                                  std::uint64_t nanoseconds);
-void countCpuReadySupplyAttributionMiss(CpuReadySupplyClass sourceClass,
-                                        CpuReadySupplyStage stage);
-void countCpuReadySupplyLedgerOverflow();
-void countMapBufferWait(std::uint64_t totalNanoseconds,
-                        std::uint64_t mutexNanoseconds,
-                        std::uint64_t sequenceNanoseconds,
-                        std::uint32_t flags,
-                        bool waited);
 // R-BACK-5.11 — MANAGED buffer CPU-shadow upload/backing-version outcomes.
 void countManagedBufferUpload(std::uint64_t bytes);
 void countManagedBufferBackingInPlace();
 void countManagedBufferBackingReuse();
 void countManagedBufferBackingFresh();
-void countPresentBoundaryApplied();
-void countPresentBoundarySkipped();
-void countPresentBoundaryDeferred();
-void countPresentBoundaryDeferredWait();
-void countPresentBoundaryWait(std::uint64_t nanoseconds);
 // Commit-replay offload present-ordinal boundary (TLA+: PresentFrameLatency
 // ordinal variant). Split into two calls (unlike countPresentBoundaryWait)
 // to match CommandQueue::waitPresentOrdinalBoundary's pre-wait/post-wait
 // call sites.
-void countPresentOrdinalBoundaryWait();
-void countPresentOrdinalBoundaryWaitNs(std::uint64_t nanoseconds);
 // Incremented once per present retired in drainCompletedSequence, alongside
 // presentCompletedSeqId — the ordinal counterpart consumed by
 // waitPresentOrdinalBoundary.
-void countCompletedPresentOrdinal();
 void countPresentEncoded();
 void countPresentSkipped();
 void countPresentFullscreen();
-void countPresentSourceSelection(bool explicitSource, bool isCurrentBackBuffer);
 void countPresentSourceResolved(bool hasSurface,
                                 bool hasTexture,
                                 bool hasResolveTexture,
@@ -2282,9 +1410,6 @@ void countPresentPass(std::uint32_t sourceWidth,
                       std::uint64_t targetHeight);
 void countPresentSchedule(bool requestedDisplaySync, double minimumPresentDuration);
 void countPresentAcquireWait(std::uint64_t nanoseconds);
-void countPresentAsyncAcquireRequest();
-void countPresentAsyncAcquireIssued();
-void countPresentAsyncAcquireFallback();
 void countPresentAsyncAcquireWait(std::uint64_t nanoseconds);
 void countPresentTokenWait(std::uint64_t nanoseconds);
 void countPresentPreAcquireRequest();

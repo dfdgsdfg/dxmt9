@@ -394,7 +394,17 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
   }
   if (has(dirty, DirectDirtyMask::DepthStencil)) {
     auto d = queue_.device();
-    auto dss = cache.depthStencilStateFor(d, state::makeDepthStencilKey(view));
+    auto depthKey = state::makeDepthStencilKey(view);
+    if (activeDepthFormat() == WMTPixelFormatInvalid) {
+      depthKey.depthEnable = false;
+      depthKey.depthWrite = false;
+      depthKey.depthFunc = static_cast<u32>(CompareFunc::Always);
+    }
+    if (activeStencilFormat() == WMTPixelFormatInvalid) {
+      depthKey.front.enabled = false;
+      depthKey.back.enabled = false;
+    }
+    auto dss = cache.depthStencilStateFor(d, depthKey);
     if (!dss) return false;
     encoder.setDepthStencilState(dss, static_cast<std::uint8_t>(s.renderStates[RS_STENCIL_REF]));
     clean(s, DirectDirtyMask::DepthStencil);

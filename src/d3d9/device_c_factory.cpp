@@ -317,8 +317,8 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
   auto* d = *outDevice;
   auto upper = d->dev().upperDevice();
   if (upper && upper->directEncodeQueue()) {
-    using namespace dxmt9;
     d->directWireEnabled = true;
+    using namespace dxmt9;
     d->directWireSlabPool = std::make_unique<direct_wire::DirectWireSlabPool>();
     direct_wire::DirectDrawResourceAdapter draw;
     draw.userdata = d;

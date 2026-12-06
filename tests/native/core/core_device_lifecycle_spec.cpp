@@ -827,7 +827,7 @@ void testQueryFlushPresentResetSequenceBoundaries() {
 class QueryFenceDevice final : public dxmt9::Device {
  public:
   std::shared_ptr<RecordingBackend> renderer = std::make_shared<RecordingBackend>();
-  dxmt9::CommandQueue unused{dxmt9::CommandQueue::ArenaLeaseTestQueueTag{}, {}};
+  dxmt9::CommandQueue unused{WMT::Device{}, {}};
   BackendLimits caps{};
   dxmt9::query::Progress progress{41, 0, 0, false};
   u64 requests = 0;

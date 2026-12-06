@@ -18,10 +18,10 @@ namespace dxmt9::direct_wire {
 // a separate axis). Stop/failure prevents admission and retry after effects.
 // These are ownership contracts, not wire ABI or concrete queue/storage types.
 
-enum class ExecutionLane : std::uint8_t { SerialFinalSlotThread = 0, DirectWireEncode = 1 };
+enum class ExecutionLane : std::uint8_t { DirectWireEncode = 1 };
 
 struct ExecutionLaneParseResult {
-  ExecutionLane lane = ExecutionLane::SerialFinalSlotThread;
+  ExecutionLane lane = ExecutionLane::DirectWireEncode;
   bool unknown = false;
 };
 
@@ -30,14 +30,11 @@ struct ExecutionLaneParseResult {
 constexpr ExecutionLaneParseResult parseExecutionLane(std::string_view value) noexcept {
   if (value.empty() || value == "serial") return {};
   if (value == "direct-wire") return {ExecutionLane::DirectWireEncode, false};
-  return {ExecutionLane::SerialFinalSlotThread, true};
+  return {ExecutionLane::DirectWireEncode, true};
 }
 
-constexpr ExecutionLane resolveExecutionLane(const char* rawValue,
-    bool hasConflictingFeature) noexcept {
-  return !hasConflictingFeature && rawValue &&
-      std::string_view(rawValue) == "direct-wire"
-      ? ExecutionLane::DirectWireEncode : ExecutionLane::SerialFinalSlotThread;
+constexpr ExecutionLane resolveExecutionLane(const char*, bool) noexcept {
+  return ExecutionLane::DirectWireEncode;
 }
 
 enum class DirectWireOpcodeClass : std::uint8_t {

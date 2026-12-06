@@ -366,32 +366,8 @@ std::optional<std::uint64_t> Initializer::publishQueryPrefixUnlocked() {
 
 Initializer::QueryProgress Initializer::queryProgressUnlocked() noexcept {
   const auto signaled = event_ ? WMT::SharedEvent{event_.handle}.signaledValue() : 0;
-  const auto tapeSink = queue_->tapeRuntimeObserverLocked();
-  if (!tapeSink && (tapeUploadCount_ || tapeUploadFailed_)) {
-    for (auto& upload : tapeUploads_) upload = {};
-    tapeUploadHead_ = tapeUploadCount_ = 0u;
-    tapeUploadFailed_ = false;
-  } else if (tapeSink) {
-    while (tapeUploadCount_) {
-      auto& upload = tapeUploads_[tapeUploadHead_];
-      const auto status = upload.buffer.status();
-      if (status == WMTCommandBufferStatusError) {
-        tapeUploadFailed_ = true;
-        tapeSink.fn(tapeSink.context, {.edge = render::TapeRuntimeEdge::Failed});
-        break;
-      }
-      if (!render::tapeRuntimeUploadCompleted(status == WMTCommandBufferStatusCompleted,
-              status == WMTCommandBufferStatusError)) break;
-      tapeSink.fn(tapeSink.context, {
-          .edge = render::TapeRuntimeEdge::InitializerComplete,
-          .sequence = upload.sequence, .completedSequence = upload.sequence});
-      upload = {};
-      tapeUploadHead_ = (tapeUploadHead_ + 1u) % tapeUploads_.size();
-      --tapeUploadCount_;
-    }
-  }
   if (!queryTrackingEnabled_) {
-    return {lastSignaledValue_, signaled, queryUploads_.failed() || tapeUploadFailed_};
+    return {lastSignaledValue_, signaled, queryUploads_.failed()};
   }
   const auto completed = queryUploads_.poll(signaled, [](auto& buffer) {
     const auto status = buffer.status();
@@ -399,17 +375,8 @@ Initializer::QueryProgress Initializer::queryProgressUnlocked() noexcept {
         status == WMTCommandBufferStatusCompleted ? query::UploadStatus::Complete :
                                                    query::UploadStatus::Pending;
   });
-  if (tapeSink && queryUploads_.failed())
-    tapeSink.fn(tapeSink.context, {.edge = render::TapeRuntimeEdge::Failed});
   if (queryUploads_.failed()) queue_->requestSchedulingStopLocked();
   return {lastSignaledValue_, completed, queryUploads_.failed()};
-}
-
-bool Initializer::refreshTapeRuntimeCompletionsUnlocked() noexcept {
-  if (!queue_->tapeRuntimeObserverLocked()) return false;
-  const auto progress = queryProgressUnlocked();
-  return render::tapeRuntimeInitializerCompletionAdmitted(
-      hasPendingUploadsUnlocked(), progress.failed || tapeUploadFailed_, tapeUploadCount_);
 }
 
 void Initializer::failTextureUploadUnlocked() noexcept {
@@ -417,7 +384,6 @@ void Initializer::failTextureUploadUnlocked() noexcept {
   // must not authenticate a prefix which silently lost an upload before it
   // acquired any pending/submission receipt.
   queryUploads_.fail();
-  tapeUploadFailed_ = true;
 }
 
 void Initializer::enqueuePendingUploadUnlocked(Pool::StagingCopy staging) {
@@ -429,17 +395,13 @@ void Initializer::enqueuePendingUploadUnlocked(Pool::StagingCopy staging) {
   // that never carry a destination at all -- including the empty placeholder
   // `{}` that dxmt9-encode-scheduling-progress-spec enqueues to exercise the
   // empty-to-non-empty wake hook, which the duplicate aborted on.
-  const bool wasEmpty = pendingUploads_.empty();
   try {
     pendingUploads_.push_back(std::move(staging));
   } catch (...) {
     failTextureUploadUnlocked();
     throw;
   }
-  if (render::initializerPendingTransitionNeedsWake(
-          wasEmpty, pendingUploads_.empty())) {
-    queue_->noteInitializerPendingUploads();
-  }
+
 }
 
 Initializer::FlushResult Initializer::flushToWaitUnlocked() {
@@ -537,23 +499,6 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
   if (queryTrackingEnabled_ && !queryUploads_.append(commandBuffer, value))
     queue_->requestSchedulingStopLocked();
   lastSignaledValue_ = value;
-  const auto tapeSink = queue_->tapeRuntimeObserverLocked();
-  if (tapeSink) {
-    tapeSink.fn(tapeSink.context, {
-        .edge = render::TapeRuntimeEdge::InitializerPublish,
-        .sequence = value});
-    tapeSink.fn(tapeSink.context, {
-        .edge = render::TapeRuntimeEdge::InitializerSubmit,
-        .sequence = value});
-    if (tapeUploadCount_ == tapeUploads_.size()) {
-      tapeUploadFailed_ = true;
-      tapeSink.fn(tapeSink.context, {.edge = render::TapeRuntimeEdge::Failed});
-    } else {
-      tapeUploads_[(tapeUploadHead_ + tapeUploadCount_) % tapeUploads_.size()] =
-          {commandBuffer, value};
-      ++tapeUploadCount_;
-    }
-  }
   pendingUploads_.clear();
   result.value = value;
   result.didFlush = true;

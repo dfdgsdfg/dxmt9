@@ -695,10 +695,7 @@ TileFfpSelection selectTileFfpForPass(core::FlatDrawStateView state, bool suppor
 // capability gate holds. CPU-side argbuf descriptor and encoder-recorder tests
 // pin the typed texture/sampler ids; shader-corpus texture probes provide the
 // live sampling evidence on capable devices.
-enum class ArgbufHybridDecision : std::uint8_t { Stage1, Stage2 };
 
-ArgbufHybridDecision selectArgbufHybridForPass(core::FlatDrawStateView state,
-                                                bool argbufHybridEnabled);
 // Stage 2b direct-cbuf is the default for constants-only Stage 2 draws.
 // An explicitly present empty value or "0" is the rollback escape hatch;
 // any other non-empty value enables it. A null value represents an unset
