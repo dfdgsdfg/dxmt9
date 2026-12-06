@@ -74,7 +74,8 @@ class Device {
   virtual void registerDirectAdapters(direct_wire::DirectDrawResourceAdapter,
       direct_wire::DirectQueryIssueAdapter, direct_wire::DirectPresentDescAdapter) {}
   virtual void unregisterDirectAdapters() noexcept {}
-  virtual void resetDirectEncodeState() {}
+  virtual void resetDirectEncodeState() { resetDirectEncodeState({}); }
+  virtual void resetDirectEncodeState(const direct_wire::DirectEncodeDefaults&) {}
 
   // Capability limits queried at construction.
   virtual const core::BackendLimits& limits() const = 0;
@@ -301,6 +302,8 @@ struct DEVICE_DESC {
                        // device returned by WMT::CopyAllDevices()).
   core::BackendLimits limits{};
 };
+
+direct_wire::DirectEncodeDefaults directEncodeDefaultsFromDevice(const core::Device& dev);
 
 std::unique_ptr<Device> CreateDXMT9Device(const DEVICE_DESC& desc);
 

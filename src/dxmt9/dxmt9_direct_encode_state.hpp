@@ -13,6 +13,14 @@ namespace dxmt9::direct_wire {
 
 struct DirectWireHandleRef;
 
+struct DirectEncodeDefaults {
+  core::Handle renderTarget0{};
+  core::Handle depthStencil{};
+  D9CViewport viewport{0, 0, 0, 0, 0.0f, 1.0f};
+  D9CRect scissorRect{0, 0, 0, 0};
+  bool zEnable = true;
+};
+
 struct DirectConstBankRange {
   std::uint32_t minDirtyReg = 0;
   std::uint32_t maxDirtyReg = 0;
@@ -85,6 +93,7 @@ struct DirectEncodeState {
 
   void bindToCurrentThread() noexcept { ownership_.bindToCurrentThread(); }
   void reset() noexcept;
+  void applyDefaults(const DirectEncodeDefaults& defaults) noexcept;
   void onRenderPassOpened(const std::array<core::Handle, 4>& rts,
       core::Handle ds, const ActivePassWriteTextures& writes) noexcept;
   void onRenderPassClosed() noexcept;

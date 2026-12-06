@@ -260,9 +260,13 @@ void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present,
   presentCompletedCv_.notify_all();
 }
 
-void CommandQueue::resetDirectEncodeState() {
+void CommandQueue::resetDirectEncodeState(const direct_wire::DirectEncodeDefaults& defaults) {
   if (!drainDirectEncodeQueue()) return;
   direct_wire::clearDirectWireActiveOcclusionScope(*this);
+  {
+    std::lock_guard lock(mutex_);
+    directEncodeDefaults_ = defaults;
+  }
   directEncodeResetPending_.store(true, std::memory_order_release);
 }
 
@@ -299,7 +303,13 @@ void CommandQueue::runDirectWireEncodeLoop() {
     }
     if (directEncodeResetPending_.exchange(false, std::memory_order_acq_rel)) {
       if (!flushDeferred()) return;
+      direct_wire::DirectEncodeDefaults defaults;
+      {
+        std::lock_guard lock(mutex_);
+        defaults = directEncodeDefaults_;
+      }
       encoder.resetState();
+      encoder.state().applyDefaults(defaults);
     }
     bool succeeded = false;
     std::uint64_t encodedSeq = 0;
@@ -328,6 +338,12 @@ void CommandQueue::runDirectWireEncodeLoop() {
             break;
         }
       }
+      // Inherited bindings (notably implicit swapchain defaults) need not
+      // appear in this chunk's handle table. Stamp before any tail commits.
+      for (const auto rt : encoder.state().renderTargets)
+        if (rt) pool_.markSurfaceUse(rt, chunk.chunkSeqId);
+      if (const auto ds = encoder.state().depthStencil)
+        pool_.markSurfaceUse(ds, chunk.chunkSeqId);
       for (const auto& snapshot : chunk.bufferSnapshots) {
         pool_.markBufferSnapshotUse(snapshot.buffer,
             core::DrawBufferBindingSnapshot{snapshot.backingIdentity,

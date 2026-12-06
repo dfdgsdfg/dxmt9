@@ -4,6 +4,7 @@
 // callbacks advance the GPU waterline before any backing can be reclaimed.
 #include "../winemetal/Metal.hpp"
 #include "dxmt9_direct_encode_queue.hpp"
+#include "dxmt9_direct_encode_state.hpp"
 #include "dxmt9_hud.hpp"
 #include "dxmt9_pipeline_cache.hpp"
 #include "dxmt9_presenter.hpp"
@@ -236,7 +237,8 @@ class CommandQueue {
   direct_wire::DirectWireSlabPool& directWireSlabPool() noexcept { return directWireSlabPool_; }
   direct_wire::DirectEncodeQueue& directEncodeQueue() noexcept { return directEncodeQueue_; }
   bool drainDirectEncodeQueue();
-  void resetDirectEncodeState();
+  void resetDirectEncodeState() { resetDirectEncodeState({}); }
+  void resetDirectEncodeState(const direct_wire::DirectEncodeDefaults& defaults);
   void runDirectWireEncodeLoop();
   void completeDirectWireChunk(std::uint64_t seq, bool present,
       std::uint64_t ordinal, bool succeeded);
@@ -302,6 +304,7 @@ class CommandQueue {
   // Queue progress exposes FIFO ordinals (including CPU mutations), not
   // encoded chunk sequences. Publish the latter only after tail submission.
   std::atomic<std::uint64_t> directEncodedSeqId_{0};
+  direct_wire::DirectEncodeDefaults directEncodeDefaults_{}; // Protected by mutex_.
   std::atomic<bool> directEncodeResetPending_{false};
   std::atomic<bool> queryPendingTerminal_{false};
   std::condition_variable presentCompletedCv_;

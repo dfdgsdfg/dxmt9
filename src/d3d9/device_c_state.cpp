@@ -33,7 +33,8 @@ namespace {
 
 void clearBoundRenderTargetCache(D9CDevice* d) {
   if (d->directWireEnabled) {
-    if (auto upper = d->dev().upperDevice()) upper->resetDirectEncodeState();
+    if (auto upper = d->dev().upperDevice())
+      upper->resetDirectEncodeState(dxmt9::directEncodeDefaultsFromDevice(d->dev()));
   }
   d->renderTargets.fill(nullptr);
   d->renderTargetExplicit.fill(false);

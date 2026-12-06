@@ -34,7 +34,17 @@ int main() {
     CommandQueue queue(device, {});
     require(queue.started());
     require(queue.executionLane() == ExecutionLane::DirectWireEncode);
+    DirectEncodeDefaults initialDefaults;
+    initialDefaults.viewport = {0, 0, 4, 4, 0, 1};
+    initialDefaults.scissorRect = {0, 0, 4, 4};
+    initialDefaults.zEnable = false;
+    DirectEncodeState state;
+    state.applyDefaults(initialDefaults);
+    require(state.viewport.width == 4 && state.scissorRect.right == 4);
+    require(state.renderStates[core::RS_Z_ENABLE] == 0);
+    require(state.stateDirty == kAllEncoderDirtyBits && state.encoderDirty == kAllEncoderDirtyBits);
     const auto emptyCount = perf::snapshot().commandBuffers;
+    queue.resetDirectEncodeState(initialDefaults);
     require(queue.drainDirectEncodeQueue());
     require(perf::snapshot().commandBuffers == emptyCount);
     core::SurfaceDesc desc;
@@ -165,6 +175,12 @@ int main() {
     require(progress.completedSeqId == 1 && progress.pendingCompletions == 0);
     auto* surface = queue.pool().findSurface(rt.value);
     require(surface != nullptr && surface->lastUsedSeqId == 1);
+
+    // Re-seeding after completion must not emit an empty command buffer.
+    initialDefaults.renderTarget0 = core::Handle{rt.value};
+    const auto beforeReset = perf::snapshot().commandBuffers;
+    queue.resetDirectEncodeState(initialDefaults);
+    require(perf::snapshot().commandBuffers == beforeReset);
 
     // A completed resource wait must not drain unrelated CPU mutation work.
     core::BufferDesc plainDesc;

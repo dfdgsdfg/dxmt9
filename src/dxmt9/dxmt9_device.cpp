@@ -19,6 +19,21 @@
 
 namespace dxmt9 {
 
+direct_wire::DirectEncodeDefaults directEncodeDefaultsFromDevice(const core::Device& dev) {
+  direct_wire::DirectEncodeDefaults defaults;
+  if (auto chain = dev.swapChain(0)) {
+    if (auto bb = chain->backBuffer()) defaults.renderTarget0 = bb->handle();
+    if (auto ds = chain->depthStencilSurface()) defaults.depthStencil = ds->handle();
+  }
+  const auto& pp = dev.presentParameters();
+  const auto w = std::max(1u, pp.backBufferWidth);
+  const auto h = std::max(1u, pp.backBufferHeight);
+  defaults.viewport = {0, 0, w, h, 0.0f, 1.0f};
+  defaults.scissorRect = {0, 0, static_cast<int32_t>(w), static_cast<int32_t>(h)};
+  defaults.zEnable = pp.enableAutoDepthStencil;
+  return defaults;
+}
+
 namespace {
 
 WMTMetalVersion selectMetalVersion(WMT::Device device) {
@@ -150,7 +165,9 @@ class DeviceImpl final : public Device {
     direct_wire::unregisterDirectQueryIssueAdapter(queue_);
     direct_wire::unregisterDirectPresentDescAdapter(queue_);
   }
-  void resetDirectEncodeState() override { queue_.resetDirectEncodeState(); }
+  void resetDirectEncodeState(const direct_wire::DirectEncodeDefaults& defaults) override {
+    queue_.resetDirectEncodeState(defaults);
+  }
   const core::BackendLimits& limits() const override { return limits_; }
   const DeviceCapabilities& capabilities() const override { return capabilities_; }
   // backend() stays nullptr in production. Tests observe through
