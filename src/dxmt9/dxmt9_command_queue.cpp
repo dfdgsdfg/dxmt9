@@ -7,6 +7,7 @@
 #include "dxmt9_perf_counters.hpp"
 #include "dxmt9_metal_labels.hpp"
 #include "dxmt9/assert.hpp"
+#include "util/log/log.hpp"
 #include <algorithm>
 #include <chrono>
 
@@ -206,7 +207,10 @@ WMT::Reference<WMT::CommandBuffer> CommandQueue::newCommandBuffer() {
 bool CommandQueue::drainDirectEncodeQueue() {
   const bool encoded = directEncodeQueue_.waitDrained();
   auto fence = newCommandBuffer();
-  if (!fence) return false;
+  if (!fence) {
+    util::logLine(util::LogLevel::Error, "dxmt9-direct-wire", "drain failed: no fence command buffer");
+    return false;
+  }
   fence.commit();
   fence.waitUntilCompleted();
   std::unique_lock lock(mutex_);
@@ -214,14 +218,23 @@ bool CommandQueue::drainDirectEncodeQueue() {
   presentCompletedCv_.wait(lock, [&] {
     return completedSeqIdAcquire() >= target || queryPendingTerminal_.load();
   });
-  return encoded && !directEncodeQueue_.progress().failStop &&
-      fence.status() == WMTCommandBufferStatusCompleted;
+  const auto progress = directEncodeQueue_.progress();
+  const bool ok = encoded && !progress.failStop && fence.status() == WMTCommandBufferStatusCompleted;
+  if (!ok)
+    util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
+        "drain failed target=%llu completed=%llu encoded=%u failStop=%u fenceStatus=%u",
+        static_cast<unsigned long long>(target), static_cast<unsigned long long>(progress.completedSeqId),
+        encoded, progress.failStop, unsigned(fence.status()));
+  return ok;
 }
 
 void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present,
     std::uint64_t ordinal, bool succeeded) {
   std::lock_guard lock(mutex_);
   if (!succeeded) {
+    util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
+        "completion failed seq=%llu present=%u ordinal=%llu",
+        static_cast<unsigned long long>(seq), present, static_cast<unsigned long long>(ordinal));
     directEncodeQueue_.enterFailStop();
     queryPendingTerminal_.store(true, std::memory_order_release);
     presentOrdinalAborted_ = true;
@@ -269,6 +282,10 @@ void CommandQueue::runDirectWireEncodeLoop() {
       const bool drained = succeeded || result.prefixDrained || ops.drainCommittedPrefixFence();
       if (!chunk.splitForCompletion(completion)) std::terminate();
       if (!succeeded) {
+        util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
+            "worker encode failed seq=%llu prefixDrained=%u committed=%u draws=%u passes=%u",
+            static_cast<unsigned long long>(seq), drained, result.committedSubCbs,
+            result.encodedDraws, result.openedPasses);
         completion.terminalFailure = true;
         completion.prefixDrained = drained;
       }

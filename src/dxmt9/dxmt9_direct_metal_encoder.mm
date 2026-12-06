@@ -2,6 +2,7 @@
 
 #include "dxmt9_direct_metal_backend_internal.hpp"
 #include "dxmt9_presenter.hpp"
+#include "dxmt9_direct_wire_error.hpp"
 
 namespace dxmt9::direct_wire {
 
@@ -21,14 +22,14 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters, bool si
 }
 
 bool MetalDirectBackendOps::ensureActiveCommandBuffer() {
-  if (failed_) return false;
+  if (failed_) return logDirectWireFailure(activeSeqId_);
   if (activeCommandBuffer_) return true;
   const auto uploads = queue_.flushInitializerUploads();
   activeCommandBufferOwner_ = queue_.newCommandBuffer();
   activeCommandBuffer_ = WMT::CommandBuffer{activeCommandBufferOwner_.handle};
   if (!activeCommandBuffer_) {
     failed_ = true;
-    return false;
+    return logDirectWireFailure(activeSeqId_);
   }
   if (uploads.event && uploads.value)
     activeCommandBuffer_.encodeWaitForEvent(WMT::Event{uploads.event.handle}, uploads.value);
@@ -54,10 +55,18 @@ void MetalDirectBackendOps::submitOcclusionContributions() {
 
 bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
     bool present, std::uint64_t ordinal) {
-  if (failed_ || renderPassOpen_) return false;
+  if (failed_ || renderPassOpen_) return logDirectWireFailure(seq);
   if (!tail) {
     if (activeCommandBuffer_) {
       submitOcclusionContributions();
+      id<MTLCommandBuffer> native = (__bridge id<MTLCommandBuffer>)(void*)activeCommandBuffer_.handle;
+      [native addCompletedHandler:^(id<MTLCommandBuffer> completed) {
+        if (completed.status != MTLCommandBufferStatusCompleted)
+          util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
+              "GPU prefix failed seq=%llu status=%lu reason=%s",
+              static_cast<unsigned long long>(seq), static_cast<unsigned long>(completed.status),
+              completed.error.description.UTF8String);
+      }];
       activeCommandBuffer_.commit();
       committedPrefixFence_ = activeCommandBufferOwner_;
       ++committedSubCbs_;
@@ -66,7 +75,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
     }
     return true;
   }
-  if (!ensureActiveCommandBuffer()) return false;
+  if (!ensureActiveCommandBuffer()) return logDirectWireFailure(seq);
   if (stagedPresentPending_) {
     auto& desc = stagedPresentPayload_;
     queue_.notePresentDequeued(seq);
@@ -79,6 +88,12 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
   const auto prefix = committedPrefixFence_;
   id<MTLCommandBuffer> native = (__bridge id<MTLCommandBuffer>)(void*)activeCommandBuffer_.handle;
   [native addCompletedHandler:^(id<MTLCommandBuffer> completed) {
+    if (completed.status != MTLCommandBufferStatusCompleted)
+      util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
+          "GPU tail failed seq=%llu present=%u ordinal=%llu status=%lu reason=%s",
+          static_cast<unsigned long long>(seq), present,
+          static_cast<unsigned long long>(ordinal), static_cast<unsigned long>(completed.status),
+          completed.error.description.UTF8String);
     queue->completeDirectWireChunk(seq, present, ordinal,
         completed.status == MTLCommandBufferStatusCompleted &&
         (!prefix || WMT::CommandBuffer{prefix.handle}.status() == WMTCommandBufferStatusCompleted));
@@ -105,7 +120,7 @@ bool MetalDirectBackendOps::drainCommittedPrefixFence() {
   auto fence = committedPrefixFence_;
   if (!fence) {
     fence = queue_.newCommandBuffer();
-    if (!fence) return false;
+    if (!fence) return logDirectWireFailure(activeSeqId_);
     fence.commit();
   }
   fence.waitUntilCompleted();
