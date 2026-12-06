@@ -1,0 +1,20 @@
+; [provenance]
+; source: dxmt9
+; source_kind: project-authored
+; license: MIT
+; license_scope: project-mit
+; oracle: D3D9 full clears and scissored clear/draw preserve pixels outside the scissor
+; oracle-date: 2026-12-06
+
+[test]
+clear rgba(1, 0, 0, 1)
+dxmt9-sequence clear 0 0 1 1
+dxmt9-sequence draw up 0 0 16 64
+dxmt9-sequence scissor 1 24 16 56 48
+dxmt9-sequence clear 1 0 0 1
+dxmt9-sequence draw up 32 24 48 40
+probe (8, 32) rgba(0, 1, 0, 1) 0
+probe (20, 32) rgba(0, 0, 1, 1) 0
+probe (28, 20) rgba(1, 0, 0, 1) 0
+probe (40, 32) rgba(0, 1, 0, 1) 0
+probe (60, 32) rgba(0, 0, 1, 1) 0

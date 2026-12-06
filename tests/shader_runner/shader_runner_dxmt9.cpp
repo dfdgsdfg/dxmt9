@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -24,6 +25,8 @@
 #include "dxmt9/com.hpp"
 #include "dxmt9/core.hpp"
 #include "dxmt9/winemetal.h"
+#include "device_c_common.hpp"
+#include "dxmt9/dxmt9_device.hpp"
 
 using namespace dxmt9::core;
 
@@ -154,6 +157,7 @@ struct TexturedQuadTex3Draw {
 
 struct CorpusTest {
   std::string path;
+  std::vector<std::string> sequenceCommands;
   std::optional<ShaderSection> vertexShader;
   std::optional<ShaderSection> pixelShader;
   std::vector<SourceExpectation> sourceExpectations;
@@ -1983,6 +1987,11 @@ void parseTestLine(CorpusTest& test, std::string_view rawLine) {
     } else if (line.starts_with("; oracle:")) {
       test.oracleSeen = true;
     }
+    return;
+  }
+
+  if (line.starts_with("dxmt9-sequence ")) {
+    test.sequenceCommands.emplace_back(line.substr(15));
     return;
   }
 
@@ -4151,6 +4160,8 @@ void expectContains(const std::string& haystack, const std::string& needle, cons
   }
 }
 
+#include "direct_wire_shader_runner.cpp"
+
 void runCorpusFile(const std::string& path) {
   auto test = parseCorpusFile(path);
 
@@ -4234,6 +4245,11 @@ void runCorpusFile(const std::string& path) {
                             test.cullMode.has_value() ||
                             test.clearDepth.has_value() || test.alphaTestEnable;
   if (!needsRuntime) {
+    return;
+  }
+  const char* executionLane = std::getenv("DXMT9_EXECUTION_LANE");
+  if (executionLane && std::string_view(executionLane) == "direct-wire") {
+    runDirectWire(test);
     return;
   }
   const bool needsDepthStencil = test.clearDepth.has_value() || test.drawDxmt9ODepthOverlap ||
@@ -4871,6 +4887,8 @@ void runCorpusFile(const std::string& path) {
   if (test.drawDxmt9ReszIntzSample) {
     drawDxmt9ReszIntzSample(*device, backBuffer, params.backBufferWidth, params.backBufferHeight);
   }
+
+  runSerialSequence(*device, test);
 
   if (!test.probes.empty()) {
     std::array<std::shared_ptr<Surface>, kMaxRenderTargets> probeSurfaces{};

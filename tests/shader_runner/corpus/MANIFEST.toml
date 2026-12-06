@@ -3141,3 +3141,51 @@ models = ["vs_1_1", "ps_3_0"]
 opcodes = ["DCL", "MOV"]
 oracle = "Wine d3d9 visual.c fog_with_shader_test behavior, reduced to vs_1_1 oFog driving vertex fog"
 oracle-date = "2026-05-17"
+
+[[test]]
+file = "direct_wire/aba_const_rebind.shader_test"
+status = "passing"
+source = "dxmt9"
+source_kind = "project-authored"
+license = "MIT"
+license_scope = "project-mit"
+models = ["vs_2_0", "ps_2_0"]
+opcodes = ["DCL", "MOV", "MUL"]
+oracle = "D3D9 ordered VS/PS A/B/A constant updates preserve independent rectangle colors"
+oracle-date = "2026-12-06"
+
+[[test]]
+file = "direct_wire/clear_fusion_and_scissor.shader_test"
+status = "passing"
+source = "dxmt9"
+source_kind = "project-authored"
+license = "MIT"
+license_scope = "project-mit"
+models = ["ffp"]
+opcodes = ["TEX"]
+oracle = "D3D9 full clears and scissored clear/draw preserve pixels outside the scissor"
+oracle-date = "2026-12-06"
+
+[[test]]
+file = "direct_wire/up_and_triangle_fan.shader_test"
+status = "passing"
+source = "dxmt9"
+source_kind = "project-authored"
+license = "MIT"
+license_scope = "project-mit"
+models = ["ffp"]
+opcodes = ["TEX"]
+oracle = "D3D9 UP fan expansion indexed UP and subsequent bound stream re-emission"
+oracle-date = "2026-12-06"
+
+[[test]]
+file = "direct_wire/ffp_and_sm2_sm3_switch.shader_test"
+status = "passing"
+source = "dxmt9"
+source_kind = "project-authored"
+license = "MIT"
+license_scope = "project-mit"
+models = ["ffp", "vs_2_0", "ps_3_0"]
+opcodes = ["DCL", "MOV", "TEX"]
+oracle = "D3D9 FFP to VS2 PS3 and back preserves texture and vertex input bindings"
+oracle-date = "2026-12-06"

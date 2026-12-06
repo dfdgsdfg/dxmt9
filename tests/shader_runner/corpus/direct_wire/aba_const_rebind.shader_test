@@ -1,0 +1,31 @@
+; [provenance]
+; source: dxmt9
+; source_kind: project-authored
+; license: MIT
+; license_scope: project-mit
+; oracle: D3D9 ordered VS/PS A/B/A constant updates preserve independent rectangle colors
+; oracle-date: 2026-12-06
+
+[vertex shader d3dbc-hex]
+fffe0200 0200001f 80000000 900f0000 02000001 c00f0000 90e40000
+02000001 d00f0000 a0e40000 0000ffff
+
+[pixel shader d3dbc-hex]
+ffff0200 03000005 800f0800 90e40000 a0e40000 0000ffff
+
+[test]
+clear rgba(0, 0, 0, 1)
+dxmt9-sequence const vs 0 1 0 0 1
+dxmt9-sequence const ps 0 1 0 0 1
+dxmt9-sequence draw up 0 0 20 64
+dxmt9-sequence clear 0 0 0 1
+dxmt9-sequence draw up 0 0 20 64
+dxmt9-sequence const vs 0 0 1 0 1
+dxmt9-sequence const ps 0 0 1 0 1
+dxmt9-sequence draw up 20 0 44 64
+dxmt9-sequence const vs 0 1 0 0 1
+dxmt9-sequence const ps 0 1 0 0 1
+dxmt9-sequence draw bound 44 0 64 64
+probe (10, 32) rgba(1, 0, 0, 1) 0
+probe (32, 32) rgba(0, 1, 0, 1) 0
+probe (54, 32) rgba(1, 0, 0, 1) 0
