@@ -4,6 +4,9 @@
 #include "dxmt9_draw_state.hpp"
 #include "dxmt9_ffp_shaders.hpp"
 #include "dxmt9_debug_trace.hpp"
+#include "dxmt9_shader_decoder.hpp"
+#include "dxmt9_uniform_dirty.hpp"
+#include "dxmt9_perf_counters.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -12,6 +15,15 @@
 #include <limits>
 #include <mutex>
 #include <unordered_map>
+
+// Existing counter implementation entry points are not exposed by the header.
+namespace dxmt9::perf {
+void countUniformVsConsts(std::size_t bytes);
+void countUniformPsConsts(std::size_t bytes);
+void countDrawCall(std::uint32_t primitiveType, std::uint32_t primitiveCount,
+    std::uint64_t vertexCount, bool indexed, bool expandedIndexed,
+    std::size_t userVertexBytes, std::size_t userIndexBytes);
+}
 
 namespace dxmt9::direct_wire {
 namespace {
@@ -263,6 +275,30 @@ DirectDrawResourceAdapter lookupDirectDrawResourceAdapter(const CommandQueue& qu
   std::lock_guard lock(adapterMutex);
   const auto it = adapters.find(&queue);
   return it == adapters.end() ? DirectDrawResourceAdapter{} : it->second;
+}
+
+core::ShaderConstantUsageBounds MetalDirectBackendOps::resolveShaderConstantUsage(
+    const core::ShaderRef& ref, bool vertex) {
+  if (ref.kind != core::ShaderRef::Kind::Bytecode) return {.unknown = false};
+  const auto key = ref.hash ^ (vertex ? 0x5653ull : 0x5053ull);
+  if (const auto it = shaderConstUsageCache_.find(key); it != shaderConstUsageCache_.end())
+    return it->second;
+  core::ShaderConstantUsageBounds bounds;
+  const auto module = translator::detail_::translateD3DBytecodeToSpirv(ref, vertex, {});
+  if (!ref.bytecode.bytes.empty() && !module.words.empty()) {
+    const auto usage = translator::detail_::collectConstantUsage(module);
+    bounds.floatCount = static_cast<std::uint16_t>(std::min(usage.floatCount, 65535u));
+    bounds.intCount = static_cast<std::uint16_t>(std::min(usage.intCount, 65535u));
+    bounds.boolCount = static_cast<std::uint16_t>(std::min(usage.boolCount, 65535u));
+    bounds.indexedFloat = usage.hasIndexedFloat;
+    bounds.indexedInt = usage.hasIndexedInt;
+    bounds.indexedBool = usage.hasIndexedBool;
+    bounds.unknown = usage.mutableConstants || usage.hasIndexedFloat ||
+        usage.hasIndexedInt || usage.hasIndexedBool;
+  }
+  if (shaderConstUsageCache_.size() > 4096) shaderConstUsageCache_.clear();
+  shaderConstUsageCache_.emplace(key, bounds);
+  return bounds;
 }
 
 bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
@@ -540,30 +576,74 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
   }
   // The shader ABI packs F/I/B into one stage buffer. A changed bank requires
   // a fresh complete slice so unchanged registers survive the binding switch.
+  if (s.renderPassGeneration != lastConstBoundPassGen_) {
+    boundConstVersion_ = {};
+    boundConstBytes_ = {};
+    lastConstBoundPassGen_ = s.renderPassGeneration;
+  }
   auto constants = [&](bool vertex) {
     const auto bits = vertex ? DirectDirtyMask::VsConstF | DirectDirtyMask::VsConstI | DirectDirtyMask::VsConstB
         : DirectDirtyMask::PsConstF | DirectDirtyMask::PsConstI | DirectDirtyMask::PsConstB;
-    if (!has(dirty, bits)) return true;
-    constexpr unsigned capacities[]{256, 16, 16, 224, 16, 16};
-    for (unsigned i = vertex ? 0 : 3; i < (vertex ? 3u : 6u); ++i) {
-      const auto& range = s.constDirtyRanges[i];
-      if (range.minDirtyReg > range.maxDirtyReg || range.maxDirtyReg > capacities[i]) return logDirectWireFailure(activeSeqId_);
+    const unsigned stage = vertex ? 0 : 1;
+    const ShaderRef emptyRef{};
+    const auto& ref = vertex ? (s.vertexShader ? cachedVsRef_ : emptyRef)
+        : (s.pixelShader ? cachedPsRef_ : emptyRef);
+    const auto usage = resolveShaderConstantUsage(ref, vertex);
+    const auto bytes = vertex
+        ? uniform::vsConstantUploadBytes(uniform::makeVsConstantUploadPlan({}, usage))
+        : uniform::psConstantUploadBytes(uniform::makePsConstantUploadPlan({}, usage));
+    const auto version = vertex ? s.vsConstVersion : s.psConstVersion;
+    const bool zeroUsage = !usage.unknown && !usage.indexedFloat &&
+        !usage.indexedInt && !usage.indexedBool && !usage.floatCount &&
+        !usage.intCount && !usage.boolCount;
+    if (!has(dirty, bits) && boundConstBytes_[stage] >= bytes &&
+        (zeroUsage || boundConstVersion_[stage] == version)) return true;
+    if (has(dirty, bits)) {
+      constexpr unsigned capacities[]{256, 16, 16, 224, 16, 16};
+      for (unsigned i = vertex ? 0 : 3; i < (vertex ? 3u : 6u); ++i) {
+        const auto& range = s.constDirtyRanges[i];
+        if (range.minDirtyReg > range.maxDirtyReg || range.maxDirtyReg > capacities[i])
+          return logDirectWireFailure(activeSeqId_);
+      }
     }
-    const auto bytes = vertex ? sizeof(state::VsConsts) : sizeof(state::PsConsts);
-    auto reservation = queue_.reserveTransientBuffer(bytes, state::kConstantBufferOffsetAlignment, activeSeqId_);
-    if (!reservation.contents) return logDirectWireFailure(activeSeqId_);
-    auto* dst = static_cast<std::byte*>(reservation.contents);
-    if (vertex) {
-      std::memcpy(dst, s.vsConstF.data(), sizeof(s.vsConstF));
-      std::memcpy(dst + offsetof(state::VsConsts, vsIntConst), s.vsConstI.data(), sizeof(s.vsConstI));
-      std::memcpy(dst + offsetof(state::VsConsts, vsBoolConst), s.vsConstB.data(), sizeof(s.vsConstB));
-    } else {
-      std::memcpy(dst, s.psConstF.data(), sizeof(s.psConstF));
-      std::memcpy(dst + offsetof(state::PsConsts, psIntConst), s.psConstI.data(), sizeof(s.psConstI));
-      std::memcpy(dst + offsetof(state::PsConsts, psBoolConst), s.psConstB.data(), sizeof(s.psConstB));
+    if (boundConstBytes_[stage] < bytes ||
+        (!zeroUsage && boundConstVersion_[stage] != version)) {
+      if (uploadedConstSeq_[stage] != activeSeqId_ ||
+          uploadedConstVersion_[stage] != version || uploadedConstBytes_[stage] < bytes ||
+          !uploadedConstBuffer_[stage]) {
+        auto reservation = queue_.reserveTransientBuffer(bytes,
+            state::kConstantBufferOffsetAlignment, activeSeqId_);
+        if (!reservation.contents) return logDirectWireFailure(activeSeqId_);
+        auto* dst = static_cast<std::byte*>(reservation.contents);
+        std::memset(dst, 0, bytes);
+        const auto copy = [&](std::size_t offset, const auto& source) {
+          if (offset < bytes)
+            std::memcpy(dst + offset, source.data(), std::min<u64>(bytes - offset, sizeof(source)));
+        };
+        if (vertex) {
+          copy(offsetof(state::VsConsts, vsFloatConst), s.vsConstF);
+          copy(offsetof(state::VsConsts, vsIntConst), s.vsConstI);
+          copy(offsetof(state::VsConsts, vsBoolConst), s.vsConstB);
+        } else {
+          copy(offsetof(state::PsConsts, psFloatConst), s.psConstF);
+          copy(offsetof(state::PsConsts, psIntConst), s.psConstI);
+          copy(offsetof(state::PsConsts, psBoolConst), s.psConstB);
+        }
+        uploadedConstBuffer_[stage] = reservation.slice.buffer;
+        uploadedConstOffset_[stage] = reservation.slice.offset;
+        uploadedConstVersion_[stage] = version;
+        uploadedConstBytes_[stage] = bytes;
+        uploadedConstSeq_[stage] = activeSeqId_;
+        if (countersEnabled_) {
+          if (vertex) perf::countUniformVsConsts(bytes);
+          else perf::countUniformPsConsts(bytes);
+        }
+      }
+      if (vertex) encoder.setVertexBuffer(uploadedConstBuffer_[stage], uploadedConstOffset_[stage], 0);
+      else encoder.setFragmentBuffer(uploadedConstBuffer_[stage], uploadedConstOffset_[stage], 0);
+      boundConstVersion_[stage] = version;
+      boundConstBytes_[stage] = uploadedConstBytes_[stage];
     }
-    if (vertex) encoder.setVertexBuffer(reservation.slice.buffer, reservation.slice.offset, 0);
-    else encoder.setFragmentBuffer(reservation.slice.buffer, reservation.slice.offset, 0);
     for (unsigned i = vertex ? 0 : 3; i < (vertex ? 3u : 6u); ++i) s.constDirtyRanges[i].clear();
     clean(s, bits);
     return true;
@@ -753,6 +833,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     encoder.drawPrimitives(convert::toPrimitiveType(topology),
         0, static_cast<u32>(count), instances);
   }
+  if (countersEnabled_) perf::countDrawCall(draw.primitiveType, draw.primitiveCount,
+      count, indexed, draw.primitiveType == 6, upVertexBytes.size(), upIndexBytes.size());
   clean(s, dirty & (DirectDirtyMask::IndexBuffer | DirectDirtyMask::RenderTargets));
   if (up) {
     s.dirtyStreamMask |= 1;

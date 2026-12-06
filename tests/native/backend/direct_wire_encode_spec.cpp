@@ -139,6 +139,42 @@ void coverage() {
   for (auto policy : {MidChunkCommitPolicy::Off, MidChunkCommitPolicy::PerRenderPass,
       MidChunkCommitPolicy::PerNRecords}) differential(b, {policy, 2});
 }
+void constantVersions() {
+  DirectEncodeState s;
+  s.bindToCurrentThread();
+  for (unsigned bank = 0; bank < 6; ++bank) {
+    auto payload = bytes(D9CCommandChunkWireConstantRange{3, 1});
+    payload.resize(payload.size() + (bank % 3 == 2 ? 4 : 16));
+    s.stateDirty = DirectDirtyMask::None;
+    s.constDirtyRanges = {};
+    const auto vs = s.vsConstVersion, ps = s.psConstVersion;
+    require(s.applyConstantRecord(14 + bank, payload));
+    require(s.vsConstVersion == vs && s.psConstVersion == ps);
+    require(s.stateDirty == DirectDirtyMask::None);
+    require(s.constDirtyRanges[bank].maxDirtyReg == 0);
+    payload.back() = std::byte{1};
+    require(s.applyConstantRecord(14 + bank, payload));
+    require(s.vsConstVersion == vs + (bank < 3));
+    require(s.psConstVersion == ps + (bank >= 3));
+    require(s.stateDirty == static_cast<DirectDirtyMask>(
+        static_cast<unsigned>(DirectDirtyMask::VsConstF) << bank));
+    require(s.constDirtyRanges[bank].minDirtyReg == 3 &&
+        s.constDirtyRanges[bank].maxDirtyReg == 4);
+    const auto dirty = s.stateDirty;
+    require(s.applyConstantRecord(14 + bank, payload));
+    require(s.stateDirty == dirty && s.vsConstVersion == vs + (bank < 3) &&
+        s.psConstVersion == ps + (bank >= 3));
+  }
+  const auto generation = s.renderPassGeneration;
+  s.onRenderPassOpened({}, {}, {});
+  require(s.renderPassGeneration == generation + 1);
+  s.onRenderPassClosed();
+  require(s.renderPassGeneration == generation + 1);
+  const auto vs = s.vsConstVersion, ps = s.psConstVersion;
+  s.reset();
+  require(s.renderPassGeneration == generation + 2);
+  require(s.vsConstVersion == vs + 1 && s.psConstVersion == ps + 1);
+}
 void constantsAndFailure() {
   Builder b; b.bind();
   for (unsigned generation : {1u, 2u, 1u}) {
@@ -342,7 +378,7 @@ void lifecycleNegativeTraces() {
 }
 } // namespace
 int main() {
-  coverage(); constantsAndFailure(); clears(); hazardAndUp(); shaderAndAllocation();
+  constantVersions(); coverage(); constantsAndFailure(); clears(); hazardAndUp(); shaderAndAllocation();
   sparseNoOpsAndTextureMask();
   lifecycleNegativeTraces(); policies(); modelStateTraces(); sparseDomains();
   std::printf("%u checks passed; warm encode allocations: %zu\n", checks, allocations);
