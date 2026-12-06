@@ -175,7 +175,7 @@ extern "C" int32_t dxmt9c_buffer_get_wire_identity(
 }
 
 extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* arg0, uint32_t offset, uint32_t size, void** data, uint32_t flags) {
-  if (!dxmt9::d3d9::drainDirectQueue(arg0)) {
+  if (!dxmt9::d3d9::drainDirectQueueForBufferLock(arg0, flags)) {
     if (data) *data = nullptr;
     return dxmt9::core::D3DERR_DEVICELOST;
   }

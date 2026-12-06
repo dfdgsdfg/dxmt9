@@ -28,6 +28,7 @@ template <typename T> bool directQueueTerminal(T* object) noexcept {
 enum class DirectMutationResult : std::uint8_t {
   NotAdmitted, RejectedPreEffect, Committed,
 };
+bool drainDirectQueueForBufferLock(D9CBuffer* buffer, std::uint32_t lockFlags);
 bool drainDirectQueueForBufferUnlock(D9CBuffer* buffer);
 DirectMutationResult enqueueDirectManagedMutation(D9CBuffer* buffer);
 

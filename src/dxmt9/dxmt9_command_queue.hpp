@@ -296,8 +296,12 @@ class CommandQueue {
   core::metalhud::SubmissionDiagnosticsController submissionDiagnostics_;
 
  private:
+  bool waitDirectEncodeSeq(std::uint64_t waitSeq);
   direct_wire::DirectWireSlabPool directWireSlabPool_;
   direct_wire::DirectEncodeQueue directEncodeQueue_{kMaxQueuedChunks};
+  // Queue progress exposes FIFO ordinals (including CPU mutations), not
+  // encoded chunk sequences. Publish the latter only after tail submission.
+  std::atomic<std::uint64_t> directEncodedSeqId_{0};
   std::atomic<bool> directEncodeResetPending_{false};
   std::atomic<bool> queryPendingTerminal_{false};
   std::condition_variable presentCompletedCv_;
