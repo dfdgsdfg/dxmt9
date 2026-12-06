@@ -55,6 +55,7 @@ struct DirectEncodeState {
   std::uint32_t indexBufferIndex = D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX;
   std::uint32_t fvf = 0;
   std::array<core::Handle, 20> textures{};
+  std::uint32_t nonNullTextureMask = 0;
   std::array<std::array<std::uint32_t, 14>, 20> samplerStates{};
   std::array<std::array<std::uint32_t, 33>, 8> textureStageStates{};
   // Identity indexed by D3DTRANSFORMSTATETYPE; includes all 256 world matrices.

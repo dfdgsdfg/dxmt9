@@ -1531,6 +1531,21 @@ Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
                                       archive, archivePath).future;
 }
 
+WMT::Reference<WMT::RenderPipelineState>
+Cache::findCachedDrawPipeline(const ShaderVariantKey& key) {
+  const auto probeKey = makeShaderVariantProbeKey(key);
+  std::lock_guard lock(mutex);
+  const auto probe = drawProbe.find(probeKey);
+  if (probe == drawProbe.end()) return {};
+  const auto it = draw.find(probe->second);
+  if (it == draw.end() || !it->second.future.valid() ||
+      it->second.future.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return {};
+  if (perf::psoCacheDiagnosticsEnabled())
+    perf::recordPsoCacheProbeLookup(perf::PsoCacheLookupDisposition::Hit);
+  perf::countPipelineCacheHit(perf::PipelineKind::Draw);
+  return it->second.future.get();
+}
+
 DrawPipelineLookup
 Cache::getOrBuildDrawPipelineHandle(WMT::Reference<WMT::Device> device,
                                     const ShaderVariantKey& key,

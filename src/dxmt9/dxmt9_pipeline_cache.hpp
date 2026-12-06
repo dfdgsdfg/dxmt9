@@ -461,6 +461,9 @@ class Cache {
                           WMT::Reference<WMT::BinaryArchive>* archive,
                           const std::string* archivePath);
 
+  WMT::Reference<WMT::RenderPipelineState>
+  findCachedDrawPipeline(const ShaderVariantKey& key);
+
   DrawPipelineLookup
   getOrBuildDrawPipelineHandle(WMT::Reference<WMT::Device> device,
                                const ShaderVariantKey& key,

@@ -1,5 +1,6 @@
 #include "dxmt9_direct_metal_encoder.hpp"
 
+#include <bit>
 #include <cstring>
 #include <source_location>
 #include "../util/log/log.hpp"
@@ -93,28 +94,26 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
       const auto oldFvf = state_.fvf;
       if (!state_.applySparseSections(payload, std::span<const DirectWireHandleRef>(chunk.handles),
           (draw.flags & D9C_COMMAND_CHUNK_DRAW_FLAG_FULL_SNAPSHOT) != 0)) return fail();
-      // Shader/layout metadata belongs to the sink. Conservatively invalidate
-      // every potentially newly consumed slot/bank on a program/layout change.
-      if (oldVs != state_.vertexShader || oldPs != state_.pixelShader ||
-          oldDecl != state_.vertexDeclaration || oldFvf != state_.fvf ||
-          (state_.stateDirty & DirectDirtyMask::Pipeline) != DirectDirtyMask::None) {
-        state_.stateDirty = state_.stateDirty | DirectDirtyMask::Streams |
-            DirectDirtyMask::Textures | DirectDirtyMask::Samplers |
-            DirectDirtyMask::VsConstF | DirectDirtyMask::VsConstI | DirectDirtyMask::VsConstB |
-            DirectDirtyMask::PsConstF | DirectDirtyMask::PsConstI | DirectDirtyMask::PsConstB;
+      // Metal preserves resource bindings across pipeline switches. Only a
+      // layout change can expose streams that were not previously consumed.
+      if (oldDecl != state_.vertexDeclaration || oldFvf != state_.fvf) {
+        state_.stateDirty = state_.stateDirty | DirectDirtyMask::Streams;
         state_.dirtyStreamMask = 0xffff;
-        state_.dirtyTextureMask = state_.dirtySamplerMask = 0xfffff;
-        constexpr std::array<unsigned, 6> capacities{256, 16, 16, 224, 16, 16};
-        for (unsigned bank = 0; bank < 6; ++bank)
-          state_.constDirtyRanges[bank].include(0, capacities[bank]);
       }
+      if (oldVs != state_.vertexShader && !state_.vertexShader)
+        state_.stateDirty = state_.stateDirty | DirectDirtyMask::FfpVs;
+      if (oldPs != state_.pixelShader && !state_.pixelShader)
+        state_.stateDirty = state_.stateDirty | DirectDirtyMask::FfpPs;
       if (kind == DirectWireOpcodeClass::Draw) {
         bool hazard = false;
-        // No active-use mask is exposed by the portable sink contract. Testing
-        // every bound slot is conservative (extra splits, never missed aliases).
-        for (const auto texture : state_.textures)
-          if (texture && state_.checkActivePassRawHazard(ops.resolveOwningTextureId(texture)))
-            hazard = true;
+        if (state_.passOpen && state_.activeWriteTextures.count != 0) {
+          auto mask = state_.nonNullTextureMask;
+          while (mask && !hazard) {
+            const auto slot = std::countr_zero(mask);
+            mask &= mask - 1;
+            hazard = state_.checkActivePassRawHazard(ops.resolveOwningTextureId(state_.textures[slot]));
+          }
+        }
         const bool changed = state_.passOpen &&
             (state_.openRts != state_.renderTargets || state_.openDs != state_.depthStencil);
         if (hazard || changed) {

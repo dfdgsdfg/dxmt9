@@ -6,6 +6,7 @@
 #include "dxmt9_command_queue.hpp"
 #include "dxmt9_format_convert.hpp"
 #include "dxmt9_direct_wire_draw_adapter.hpp"
+#include "dxmt9_draw_state.hpp"
 
 namespace dxmt9::direct_wire {
 
@@ -77,6 +78,16 @@ private:
   core::IndexType cachedIbType_ = core::IndexType::UInt16;
   std::array<core::Handle, core::kMaxTextures> cachedTexLodHandles_{};
   std::array<std::uint32_t, core::kMaxTextures> cachedTexLods_{};
+  std::array<std::uint8_t, core::kMaxTextures> boundTexShapes_{};
+  WMT::RenderPipelineState lastBoundPso_{};
+  bool hasBoundDepthState_ = false;
+  pipeline::DepthStencilKey lastDepthKey_{};
+  std::uint8_t lastStencilRef_ = 0;
+  bool hasBoundLodBias_ = false;
+  state::SamplerLodBias lastLodBias_{};
+  bool hasBoundVolatile_ = false;
+  state::DrawVolatile lastDrawVolatile_{};
+  state::FsVolatile lastFsVolatile_{};
   // Owning references accompany the cheap active views; T11 must reset both
   // on commit. No autorelease-pool lifetime is assumed across callbacks.
   WMT::Reference<WMT::CommandBuffer> activeCommandBufferOwner_{};
