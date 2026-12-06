@@ -80,6 +80,13 @@ bool DirectEncodeQueue::dequeueNext(DirectQueueItem& out, bool waitIfEmpty) {
   return true;
 }
 
+bool DirectEncodeQueue::hasNextWireChunkReady() const {
+  std::lock_guard lock(mutex_);
+  return progress_.queuedItems > 0 && !progress_.stopped && !progress_.failStop &&
+      ring_[head_].has_value() &&
+      std::holds_alternative<ValidatedWireChunk>(ring_[head_]->payload);
+}
+
 bool DirectEncodeQueue::markItemEncoded(std::uint64_t fifoOrdinal) {
   std::lock_guard lock(mutex_);
   if (progress_.stopped || progress_.failStop || fifoOrdinal == 0 ||
@@ -121,6 +128,18 @@ bool DirectEncodeQueue::markFailedPrefixDrained(std::uint64_t chunkSeqId) {
   if (it == pending_.end() || !it->second.terminalFailure) return false;
   it->second.prefixDrained = true;
   return true;
+}
+
+void DirectEncodeQueue::markFailedPrefixDrainedFrom(std::uint64_t firstSeqId) {
+  std::lock_guard lock(mutex_);
+  failedSeqId_ = failedSeqId_ == 0 ? firstSeqId : std::min(failedSeqId_, firstSeqId);
+  progress_.failStop = true;
+  for (auto& [seq, record] : pending_) {
+    if (seq < firstSeqId) continue;
+    record.terminalFailure = true;
+    record.prefixDrained = true;
+  }
+  broadcast();
 }
 
 bool DirectEncodeQueue::advanceWaterlineAndRetire(std::uint64_t completedSeqId,

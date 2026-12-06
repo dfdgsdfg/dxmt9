@@ -150,6 +150,10 @@ bool DirectWireCompletionRecord::retire(std::uint64_t completedSeqId) noexcept {
   if (!canRetireChunkCompletion(completedSeqId, chunkSeqId, terminalFailure, prefixDrained))
     return false;
   handles_.clear();
+  for (auto& snapshot : snapshots_) {
+    snapshot.residency.reset();
+    snapshot.sharedResidency.reset();
+  }
   snapshots_.clear();
   pending_ = false;
   return true;

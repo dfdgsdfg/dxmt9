@@ -13,6 +13,9 @@ class MetalDirectBackendOps final : public DirectMetalBackendOps {
 public:
   explicit MetalDirectBackendOps(CommandQueue& queue) : queue_(queue) {}
   void beginChunk(std::uint64_t seq, bool counters, bool signposts);
+  void setDeferTailCommit(bool defer) noexcept { deferTailCommit_ = defer; }
+  bool flushDeferredTail(std::uint64_t seq);
+  bool hasDeferredTail() const noexcept { return deferredTailSeq_ != 0; }
 
 
   bool openRenderPass(const std::array<core::Handle, 4>& rts, core::Handle ds,
@@ -97,6 +100,8 @@ private:
   std::array<core::Handle, 4> activeRts_{};
   core::Handle activeDs_{};
 
+  bool deferTailCommit_ = false;
+  std::uint64_t deferredTailSeq_ = 0;
   std::uint32_t committedSubCbs_ = 0;
   WMT::Reference<WMT::CommandBuffer> committedPrefixFence_{};
   std::uint64_t activeSeqId_ = 0;

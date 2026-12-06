@@ -20,25 +20,74 @@ void releaseWrapper(void* token) noexcept {
   std::unique_ptr<WrapperLease> lease(static_cast<WrapperLease*>(token));
   lease->release(lease->kind, lease->object);
 }
-void releaseBacking(void* token) noexcept {
-  delete static_cast<std::shared_ptr<void>*>(token);
+void directRelease(std::uint32_t kind, void* object) noexcept;
+void directReleaseTexture(void* p) noexcept { dxmt9c_texture_release(static_cast<D9CTexture*>(p)); }
+void directReleaseSurface(void* p) noexcept { dxmt9c_surface_release(static_cast<D9CSurface*>(p)); }
+void directReleaseBuffer(void* p) noexcept { dxmt9c_buffer_release(static_cast<D9CBuffer*>(p)); }
+void directReleaseShader(void* p) noexcept { dxmt9c_shader_release(static_cast<D9CShader*>(p)); }
+void directReleaseVdecl(void* p) noexcept { dxmt9c_vdecl_release(static_cast<D9CVertexDecl*>(p)); }
+void directReleaseQuery(void* p) noexcept { dxmt9c_query_release(static_cast<D9CQuery*>(p)); }
+DirectWireOwner::Release thunkForKind(std::uint32_t kind) noexcept {
+  switch (kind) {
+  case D9C_CHUNK_HANDLE_KIND_TEXTURE: return directReleaseTexture;
+  case D9C_CHUNK_HANDLE_KIND_SURFACE: return directReleaseSurface;
+  case D9C_CHUNK_HANDLE_KIND_BUFFER: return directReleaseBuffer;
+  case D9C_CHUNK_HANDLE_KIND_SHADER: return directReleaseShader;
+  case D9C_CHUNK_HANDLE_KIND_VERTEX_DECL: return directReleaseVdecl;
+  case D9C_CHUNK_HANDLE_KIND_QUERY: return directReleaseQuery;
+  default: return nullptr;
+  }
 }
+struct IngressScratch {
+  std::vector<void*> objects;
+  std::vector<core::ChunkHandleEntry> resources;
+  std::vector<core::ChunkBufferBindingSnapshot> snapshots;
+  std::vector<std::size_t> bufferIndices;
+  template<typename T> static void clear(std::vector<T>& v) noexcept {
+    v.clear();
+    if (v.capacity() > 4096) std::vector<T>{}.swap(v);
+  }
+  void clear() noexcept {
+    clear(objects);
+    clear(resources);
+    clear(snapshots);
+    clear(bufferIndices);
+  }
+};
+struct ScratchScope {
+  IngressScratch& scratch;
+  ~ScratchScope() { scratch.clear(); }
+};
 DirectWireIngressStatus capture(const ImportedChunkView& view,
     const WireObjectRegistry& registry, const DirectWireIngressHooks& hooks,
     DirectWireSlabPool& pool, ValidatedWireChunk& out) {
+  ValidatedWireChunk candidate;
   for (const auto& record : view.records) {
     if (!isValidDirectWireV2Opcode(record.type)) return DirectWireIngressStatus::InvalidWire;
+    candidate.hasPresent |= record.type == D9C_COMMAND_RECORD_PRESENT;
+    candidate.hasReadback |= record.type == D9C_COMMAND_RECORD_READBACK;
   }
   if (!hooks.retain || !hooks.release || !hooks.project)
     return DirectWireIngressStatus::UnresolvedHandle;
 
-  ValidatedWireChunk candidate;
+  thread_local IngressScratch scratch;
+  ScratchScope scope{scratch};
+  auto& objects = scratch.objects;
+  auto& resources = scratch.resources;
+  auto& snapshots = scratch.snapshots;
+  auto& bufferIndices = scratch.bufferIndices;
   const auto bytes = static_cast<std::size_t>(view.header.payloadArenaOffset) +
       view.header.payloadArenaSize;
   auto slab = pool.tryAcquire(bytes);
   if (!slab) return DirectWireIngressStatus::NoStorage;
   candidate.slab = std::move(*slab);
-  std::memset(candidate.slab.data(), 0, bytes);
+  const auto zeroGap = [&](std::size_t begin, std::size_t end) {
+    if (end > begin) std::memset(candidate.slab.data() + begin, 0, end - begin);
+  };
+  zeroGap(sizeof(view.header), view.header.recordTableOffset);
+  zeroGap(view.header.recordTableOffset + view.records.size_bytes(), view.header.handleTableOffset);
+  zeroGap(view.header.handleTableOffset + view.handles.size_bytes(), view.header.payloadArenaOffset);
+  zeroGap(view.header.payloadArenaOffset + view.payloadArena.size(), bytes);
   std::memcpy(candidate.slab.data(), &view.header, sizeof(view.header));
   const auto copy = [&](std::size_t offset, const void* data, std::size_t size) {
     if (size) std::memcpy(candidate.slab.data() + offset, data, size);
@@ -48,21 +97,32 @@ DirectWireIngressStatus capture(const ImportedChunkView& view,
   copy(view.header.payloadArenaOffset, view.payloadArena.data(), view.payloadArena.size());
 
   candidate.handles.resize(view.handles.size());
-  std::vector<void*> objects(view.handles.size());
+  objects.resize(view.handles.size());
+  const bool direct = hooks.release == directRelease;
   std::vector<std::unique_ptr<WrapperLease>> leases;
-  leases.reserve(view.handles.size());
-  for (const auto& entry : view.handles)
-    leases.push_back(std::make_unique<WrapperLease>(WrapperLease{entry.kind, nullptr, hooks.release}));
+  if (direct) {
+    for (const auto& entry : view.handles)
+      if (!thunkForKind(entry.kind)) return DirectWireIngressStatus::UnresolvedHandle;
+  } else {
+    leases.reserve(view.handles.size());
+    for (const auto& entry : view.handles)
+      leases.push_back(std::make_unique<WrapperLease>(WrapperLease{entry.kind, nullptr, hooks.release}));
+  }
   if (!registry.resolveAndRetain(view.handles, objects, hooks.retain))
     return DirectWireIngressStatus::UnresolvedHandle;
   // Everything below this point is guarded, including projection/capture and
   // allocation failures. Installing the preallocated leases cannot throw.
   for (std::size_t i = 0; i < objects.size(); ++i) {
-    leases[i]->object = objects[i];
-    candidate.handles[i].retainedOwner = DirectWireOwner(leases[i].release(), releaseWrapper);
+    if (direct) {
+      if (objects[i]) candidate.handles[i].retainedOwner =
+          DirectWireOwner(objects[i], thunkForKind(view.handles[i].kind));
+    } else {
+      leases[i]->object = objects[i];
+      candidate.handles[i].retainedOwner = DirectWireOwner(leases[i].release(), releaseWrapper);
+    }
   }
-  std::vector<core::ChunkHandleEntry> resources;
   resources.reserve(objects.size());
+  bufferIndices.reserve(objects.size());
   for (std::size_t i = 0; i < objects.size(); ++i) {
     if (!objects[i]) return DirectWireIngressStatus::UnresolvedHandle;
     auto& ref = candidate.handles[i];
@@ -70,6 +130,7 @@ DirectWireIngressStatus capture(const ImportedChunkView& view,
     ref.objectId = static_cast<std::uint32_t>(view.handles[i].objectId);
     ref.generation = view.handles[i].generation;
     ref.handle = hooks.project(ref.kind, objects[i]);
+    if (ref.kind == D9C_CHUNK_HANDLE_KIND_BUFFER) bufferIndices.push_back(i);
     const bool arenaResource = ref.kind == D9C_CHUNK_HANDLE_KIND_TEXTURE ||
         ref.kind == D9C_CHUNK_HANDLE_KIND_SURFACE || ref.kind == D9C_CHUNK_HANDLE_KIND_BUFFER;
     if (arenaResource && !ref.handle.value) return DirectWireIngressStatus::UnresolvedHandle;
@@ -83,10 +144,10 @@ DirectWireIngressStatus capture(const ImportedChunkView& view,
   resources.erase(std::unique(resources.begin(), resources.end(), [](const auto& a, const auto& b) {
     return a.handle == b.handle && a.kind == b.kind;
   }), resources.end());
-  std::vector<core::ChunkBufferBindingSnapshot> snapshots;
-  const bool hasBuffer = std::any_of(view.handles.begin(), view.handles.end(), [](const auto& h) {
-    return h.kind == D9C_CHUNK_HANDLE_KIND_BUFFER;
+  std::sort(bufferIndices.begin(), bufferIndices.end(), [&](auto a, auto b) {
+    return candidate.handles[a].handle.value < candidate.handles[b].handle.value;
   });
+  const bool hasBuffer = !bufferIndices.empty();
   if ((!hooks.capture && hasBuffer) || (hooks.capture &&
       hooks.capture(hooks.context, resources, snapshots) ==
           core::ChunkBufferBindingCaptureResult::MissingRequired))
@@ -107,25 +168,21 @@ DirectWireIngressStatus capture(const ImportedChunkView& view,
       return DirectWireIngressStatus::MissingSnapshot;
     DirectWireBufferSnapshot ref;
     ref.buffer = snapshot.buffer;
-    const auto handle = std::find_if(candidate.handles.begin(), candidate.handles.end(),
-        [&](const auto& h) { return h.kind == D9C_CHUNK_HANDLE_KIND_BUFFER && h.handle == ref.buffer; });
-    if (handle == candidate.handles.end()) return DirectWireIngressStatus::MissingSnapshot;
-    ref.objectId = handle->objectId;
-    ref.generation = handle->generation;
+    const auto index = std::lower_bound(bufferIndices.begin(), bufferIndices.end(), ref.buffer.value,
+        [&](auto i, auto value) { return candidate.handles[i].handle.value < value; });
+    if (index == bufferIndices.end() || candidate.handles[*index].handle != ref.buffer)
+      return DirectWireIngressStatus::MissingSnapshot;
+    ref.objectId = candidate.handles[*index].objectId;
+    ref.generation = candidate.handles[*index].generation;
     ref.backingIdentity = snapshot.snapshot.metalHandle;
     ref.contentsAddress = snapshot.snapshot.contentsAddress;
     ref.size = snapshot.snapshot.byteSize;
     ref.contentRevision = snapshot.snapshot.contentRevision;
-    if (snapshot.backingResidency)
-      ref.residency = DirectWireOwner(new std::shared_ptr<void>(snapshot.backingResidency), releaseBacking);
+    ref.sharedResidency = snapshot.backingResidency;
     candidate.bufferSnapshots.push_back(std::move(ref));
   }
   candidate.recordCount = view.header.recordCount;
   candidate.handleCount = view.header.handleCount;
-  for (const auto& record : view.records) {
-    candidate.hasPresent |= record.type == D9C_COMMAND_RECORD_PRESENT;
-    candidate.hasReadback |= record.type == D9C_COMMAND_RECORD_READBACK;
-  }
   out = std::move(candidate);
   return DirectWireIngressStatus::Accepted;
 }

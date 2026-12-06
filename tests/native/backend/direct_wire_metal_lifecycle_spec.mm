@@ -96,6 +96,29 @@ int main() {
     std::memcpy(payload + draw.sectionPayloadOffset, &binding, sizeof(binding));
     std::memcpy(payload + draw.sectionPayloadOffset + sizeof(binding), &viewport, sizeof(viewport));
     std::memcpy(payload + drawBytes, &clear, sizeof(clear));
+    std::atomic<unsigned> coalescedLeases{0};
+    const std::vector<std::byte> clearBytes(bytes, bytes + chunk.slab.size());
+    const auto makeClearChunk = [&](bool invalid = false) {
+      ValidatedWireChunk next;
+      auto storage = queue.directWireSlabPool().tryAcquire(clearBytes.size());
+      require(storage.has_value());
+      next.slab = std::move(*storage);
+      std::memcpy(next.slab.data(), clearBytes.data(), clearBytes.size());
+      if (invalid) {
+        auto bad = records[0];
+        bad.type = 5; // Internal malformed chunk fails before any successful tail.
+        std::memcpy(next.slab.data() + header.recordTableOffset, &bad, sizeof(bad));
+      }
+      next.recordCount = 2;
+      next.handleCount = 1;
+      DirectWireHandleRef ref;
+      ref.handle = core::Handle{rt.value};
+      ref.kind = D9C_CHUNK_HANDLE_KIND_SURFACE;
+      coalescedLeases.fetch_add(1);
+      ref.retainedOwner = DirectWireOwner(&coalescedLeases, releaseOwner);
+      next.handles.push_back(std::move(ref));
+      return next;
+    };
     std::atomic<unsigned> leases{1};
     DirectWireHandleRef handle;
     handle.handle = core::Handle{rt.value};
@@ -193,7 +216,56 @@ int main() {
         const auto* p = pixels + y * 256 + x * 4;
         require(p[0] == 0x99 && p[1] == 0x66 && p[2] == 0x33 && p[3] == 0xff);
       }
-    std::puts("PASS: direct Metal clear RGBA=(51,102,153,255), slab recycled, leases retired");
+    // Gate the worker so all compatible chunks are ready before it starts.
+    const auto enqueueGated = [&](unsigned count, bool failLast) {
+      struct Gate { std::atomic<bool> entered{false}, release{false}; } gate;
+      DirectManagedMutationTask task;
+      task.size = 1;
+      task.stagedBytes.resize(1);
+      task.applyCtx = &gate;
+      task.applyFn = [](void* p, const DirectManagedMutationTask&) noexcept {
+        auto& g = *static_cast<Gate*>(p);
+        g.entered.store(true);
+        while (!g.release.load()) std::this_thread::yield();
+        return true;
+      };
+      require(queue.directEncodeQueue().enqueueManagedMutation(std::move(task), true));
+      while (!gate.entered.load()) std::this_thread::yield();
+      for (unsigned i = 0; i < count; ++i)
+        require(queue.directEncodeQueue().enqueueWireChunk(makeClearChunk(failLast && i + 1 == count), true));
+      gate.release.store(true);
+      // Keep the stack gate alive until the mutation has returned.
+      const auto ordinal = queue.directEncodeQueue().progress().lastAdmittedOrdinal - count;
+      require(queue.directEncodeQueue().waitOrdinalEncoded(ordinal));
+    };
+    const auto baseline = queue.directEncodeQueue().progress().completedSeqId;
+    const auto beforeCoalescing = perf::snapshot().commandBuffers;
+    enqueueGated(4, false);
+    require(queue.drainDirectEncodeQueue());
+    require(perf::snapshot().commandBuffers - beforeCoalescing < 4);
+    auto coalesced = queue.directEncodeQueue().progress();
+    require(coalesced.completedSeqId >= baseline + 4);
+    require(coalescedLeases.load() == 0);
+    require(coalesced.pendingCompletions == 0);
+    require(queue.directWireSlabPool().inUseCount() == 0);
+
+    // The first chunk's unsubmitted GPU work is discarded on the second's
+    // failure; both ownership records retire without publishing success.
+    const auto beforeFailure = coalesced.completedSeqId;
+    enqueueGated(2, true);
+    require(!queue.drainDirectEncodeQueue());
+    // waitDrained wakes at fail-stop publication, before retirement completes.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    do {
+      coalesced = queue.directEncodeQueue().progress();
+      if (coalesced.pendingCompletions == 0) break;
+      std::this_thread::yield();
+    } while (std::chrono::steady_clock::now() < deadline);
+    require(coalesced.failStop && coalesced.pendingCompletions == 0);
+    require(coalesced.completedSeqId == beforeFailure);
+    require(coalescedLeases.load() == 0);
+    require(queue.directWireSlabPool().inUseCount() == 0);
+    std::puts("PASS: direct Metal pixels, coalesced tails, failure drain, slab recycling and retirement");
     [native release];
   }
 }
