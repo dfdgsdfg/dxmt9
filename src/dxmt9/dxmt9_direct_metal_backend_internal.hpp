@@ -5,6 +5,7 @@
 #include "dxmt9_direct_metal_encoder.hpp"
 #include "dxmt9_command_queue.hpp"
 #include "dxmt9_format_convert.hpp"
+#include "dxmt9_direct_wire_draw_adapter.hpp"
 
 namespace dxmt9::direct_wire {
 
@@ -63,6 +64,16 @@ private:
   bool ensureActiveCommandBuffer();
 
   CommandQueue& queue_;
+  // Ingress retains these identities through chunk completion. Never reuse
+  // metadata across beginChunk: handles and texture LOD can change there.
+  DirectDrawResourceAdapter cachedDrawAdapter_{};
+  bool chunkSnapshotsBound_ = false;
+  core::Handle cachedVsHandle_{}, cachedPsHandle_{}, cachedDeclHandle_{}, cachedIbHandle_{};
+  core::ShaderRef cachedVsRef_{}, cachedPsRef_{};
+  core::VertexDeclSnapshot cachedDeclSnapshot_{};
+  core::IndexType cachedIbType_ = core::IndexType::UInt16;
+  std::array<core::Handle, core::kMaxTextures> cachedTexLodHandles_{};
+  std::array<std::uint32_t, core::kMaxTextures> cachedTexLods_{};
   // Owning references accompany the cheap active views; T11 must reset both
   // on commit. No autorelease-pool lifetime is assumed across callbacks.
   WMT::Reference<WMT::CommandBuffer> activeCommandBufferOwner_{};

@@ -356,6 +356,56 @@ int main() {
               "known FFP diffuse pixel rejects a vacuous black image");
         }
       }
+      {
+        // Bounded A/B/A refinement oracle: compare partial-dirty draws in
+        // one pass against re-projecting the complete binding state each draw.
+        // Each stripe preserves an intermediate observation, not just the tail.
+        const std::array<unsigned, 5> code{
+            0xffff0200, 0x02000001, 0x800f0800, 0xa0e40000, 0xffff};
+        auto* ps = dxmt9c_device_create_pixel_shader(direct.device, code.data());
+        check(ps, "partial-dirty pixel shader");
+        std::vector<unsigned char> reference;
+        for (bool full : {true, false}) {
+          Wire w;
+          bind(w, direct);
+          clear(w, 1, 0xff102030);
+          for (unsigned step = 0; step < 8; ++step) {
+            if (full) bind(w, direct);
+            // FFP -> PS -> FFP, including constant-only and sampler-only
+            // changes while the shader and captured VB remain unchanged.
+            const bool programmable = step >= 2 && step < 6;
+            if (full || step == 0 || step == 2 || step == 6) {
+              const auto shader = programmable ? w.handle(ps->wireIdentity) : kNull;
+              w.record(28, state({}, {section(4,
+                  D9CCommandChunkWireShaderBinding{1, 1, shader, 0})}));
+            }
+            if (full || step == 0 || step == 4 || step == 5)
+              w.record(28, state({}, {section(14,
+                  D9CDrawPacketSamplerState{0, 5, step == 4 ? 2u : 1u})}));
+            std::vector<std::byte> constants;
+            append(constants, D9CCommandChunkWireSetConst{0, 1});
+            append(constants, step == 3 ? std::array<float, 4>{0, 1, 0, 1} :
+                std::array<float, 4>{1, 0, 0, 1});
+            if (full || step == 2 || step == 3 || step == 4) w.record(17, constants);
+            w.record(28, state({}, {
+                section(1, D9CCommandChunkWireRenderState{174, 1}),
+                section(10, D9CRect{int(step * 2), 0, int(step * 2 + 2), int(kSize)})}));
+            if (full || step == 0) draw(w, direct, 1);
+            else {
+              D9CCommandChunkWireDrawHeader h{};
+              h.primitiveType = 4; h.primitiveCount = 1;
+              w.record(1, state(h, {}));
+            }
+          }
+          auto bytes = verify(full ? "partial-dirty-reference" : "partial-dirty-cached", direct, w);
+          for (unsigned step = 0; step < 8; ++step)
+            pixel(bytes, step * 2, 0, step < 2 || step >= 6 ? 0xff336699 :
+                (step == 3 ? 0xff00ff00 : 0xffff0000));
+          if (full) reference = std::move(bytes);
+          else check(bytes == reference, "partial-dirty full-state pixel parity");
+        }
+        dxmt9c_shader_release(ps);
+      }
       for (bool wide : {false, true}) {
         Wire b;
         bind(b, direct);
