@@ -1,0 +1,19 @@
+; [provenance]
+; source: dxmt9
+; source_kind: project-authored
+; license: MIT
+; license_scope: project-mit
+; oracle: D3D9 UP fan expansion indexed UP and subsequent bound stream re-emission
+; oracle-date: 2026-12-06
+
+[test]
+clear rgba(0, 0, 0, 1)
+dxmt9-sequence draw bound 0 0 16 56
+dxmt9-sequence draw fan 16 0 32 56
+dxmt9-sequence draw indexed 32 0 48 56
+dxmt9-sequence draw bound 48 0 64 56
+probe (8, 32) rgba(0, 1, 0, 1) 0
+probe (24, 32) rgba(0, 1, 0, 1) 0
+probe (40, 32) rgba(0, 1, 0, 1) 0
+probe (56, 32) rgba(0, 1, 0, 1) 0
+probe (32, 60) rgba(0, 0, 0, 1) 0

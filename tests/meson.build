@@ -107,7 +107,7 @@ subdir('native/bridge')
 shader_runner = executable(
   'shader_runner_dxmt9',
   'shader_runner/shader_runner_dxmt9.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, include_directories('../src/d3d9')],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -148,6 +148,14 @@ if host_machine.system() == 'darwin'
   endif
   shader_corpus_stage1_env.set('DXMT9_DISABLE_ARGBUF_HYBRID', '1')
 
+  shader_corpus_direct_wire_env = environment(dxmt9_native_test_env_vars)
+  shader_corpus_direct_wire_env.set('DXMT9_EXECUTION_LANE', 'direct-wire')
+  shader_corpus_direct_wire_files = [
+    'arithmetic/add.shader_test',
+    'arithmetic/dxmt9_ps30_arithmetic_readback.shader_test',
+    'texture/dxmt9_ffp_pixel_texture_readback.shader_test',
+  ]
+
   foreach shader_corpus_file : shader_corpus_files
     if shader_corpus_file == ''
       continue
@@ -159,6 +167,15 @@ if host_machine.system() == 'darwin'
          is_parallel: false,
          suite: ['shader-corpus'],
          timeout: 60)
+    if shader_corpus_file.startswith('direct_wire/') or shader_corpus_file in shader_corpus_direct_wire_files
+      test('dxmt9-shader-corpus-direct-wire-' + shader_corpus_file.replace('/', '-').replace('.shader_test', ''),
+           shader_runner,
+           args: [join_paths(shader_corpus_root, shader_corpus_file)],
+           env: shader_corpus_direct_wire_env,
+           is_parallel: false,
+           suite: ['shader-corpus-direct-wire'],
+           timeout: 60)
+    endif
     shader_corpus_stage1_test_name = 'dxmt9-shader-corpus-stage1-' + shader_corpus_file.replace('/', '-').replace('.shader_test', '')
     test(shader_corpus_stage1_test_name, shader_runner,
          args: [join_paths(shader_corpus_root, shader_corpus_file)],

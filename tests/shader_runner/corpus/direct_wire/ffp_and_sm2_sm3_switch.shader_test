@@ -1,0 +1,32 @@
+; [provenance]
+; source: dxmt9
+; source_kind: project-authored
+; license: MIT
+; license_scope: project-mit
+; oracle: D3D9 FFP to VS2 PS3 and back preserves texture and vertex input bindings
+; oracle-date: 2026-12-06
+
+[vertex shader d3dbc-hex]
+fffe0200 0200001f 80000000 900f0000 0200001f 8000000a 900f0001
+02000001 c00f0000 90e40000 02000001 d00f0000 90e40001 0000ffff
+
+[pixel shader d3dbc-hex]
+ffff0300 0200001f 8000000a 900f0000 02000001 800f0800 90e40000 0000ffff
+
+[test]
+clear rgba(0, 0, 0, 1)
+dxmt9-texture 0 1 1 A8R8G8B8 blue
+dxmt9-bind-texture 0 0
+dxmt9-texture-stage 0 color_op=selectarg1 alpha_op=selectarg1 color_arg1=texture alpha_arg1=texture texcoord_index=0
+dxmt9-sequence vs 0
+dxmt9-sequence ps 0
+dxmt9-sequence draw up 0 0 20 64
+dxmt9-sequence vs 1
+dxmt9-sequence ps 1
+dxmt9-sequence draw up 20 0 44 64
+dxmt9-sequence vs 0
+dxmt9-sequence ps 0
+dxmt9-sequence draw bound 44 0 64 64
+probe (10, 32) rgba(0, 0, 1, 1) 0
+probe (32, 32) rgba(0, 1, 0, 1) 0
+probe (54, 32) rgba(0, 0, 1, 1) 0
