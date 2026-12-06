@@ -66,6 +66,13 @@ struct Fixture {
 void equivalence(Fixture& fixture, WireObjectRegistry& registry,
     DirectWireIngressHooks hooks, DirectWireSlabPool& pool) {
   ValidatedWireChunk a, b;
+  // Reused slabs contain unrelated prior payloads; ingress must overwrite all
+  // logical bytes and canonical padding without relying on zeroed allocation.
+  {
+    auto dirty = pool.tryAcquire(fixture.bytes.size());
+    assert(dirty);
+    std::memset(dirty->data(), 0xa5, dirty->size());
+  }
   const auto validation = validateCommandChunk(fixture.bytes, fixture.envelope);
   if (!validation.valid()) std::cerr << "invalid fixture opcode " <<
       reinterpret_cast<const D9CCommandChunkWireRecordHeader*>(fixture.bytes.data() + fixture.header.recordTableOffset)->type <<
@@ -90,15 +97,31 @@ void equivalence(Fixture& fixture, WireObjectRegistry& registry,
   transport.records = token(records.data(), records.size());
   transport.handles = token(handles.data(), handles.size());
   transport.payload = token(payload.data(), payload.size());
+  {
+    auto dirty = pool.tryAcquire(fixture.bytes.size());
+    assert(dirty);
+    std::memset(dirty->data(), 0x5a, dirty->size());
+  }
   assert(prepareDirectWireChunk(transport, records, handles, payload, registry, hooks, pool, b) == DirectWireIngressStatus::Accepted);
   assert(a.slab.size() == b.slab.size());
   assert(std::memcmp(a.slab.data(), b.slab.data(), a.slab.size()) == 0);
+  assert(std::memcmp(a.slab.data(), fixture.bytes.data(), a.slab.size()) == 0);
   assert(a.hasPresent == b.hasPresent && a.hasReadback == b.hasReadback);
   assert(a.bufferSnapshots.size() == b.bufferSnapshots.size());
   if (!a.bufferSnapshots.empty()) {
     assert(a.bufferSnapshots.size() == 1);
     assert(a.bufferSnapshots[0].backingIdentity == 77);
     assert(a.bufferSnapshots[0].generation == b.bufferSnapshots[0].generation);
+    std::weak_ptr<void> residency = a.bufferSnapshots[0].sharedResidency;
+    assert(!residency.expired());
+    a.chunkSeqId = 1;
+    auto completion = a.splitForCompletion();
+    assert(completion && !residency.expired());
+    DirectWireCompletionRecord moved = std::move(*completion);
+    assert(completion->empty() && !moved.retire(0));
+    assert(!residency.expired());
+    assert(moved.retire(1));
+    assert(residency.expired());
   }
 }
 } // namespace

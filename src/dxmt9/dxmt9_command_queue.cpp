@@ -271,12 +271,40 @@ void CommandQueue::runDirectWireEncodeLoop() {
   encoder.state().bindToCurrentThread();
   direct_wire::MetalDirectBackendOps ops(*this);
   direct_wire::DirectQueueItem item;
-  while (directEncodeQueue_.dequeueNext(item, true)) {
-    if (directEncodeResetPending_.exchange(false, std::memory_order_acq_rel))
+  std::uint64_t firstDeferredSeq = 0, lastDeferredSeq = 0;
+  std::uint32_t chunksInOpenCb = 0, passesInOpenCb = 0;
+  constexpr std::uint32_t kMaxChunksPerCb = 4, kMaxPassesPerCb = 4;
+  const auto retireFailed = [&](std::uint64_t first) {
+    directEncodeQueue_.markFailedPrefixDrainedFrom(first);
+    const auto progress = directEncodeQueue_.progress();
+    directEncodeQueue_.advanceWaterlineAndRetire(progress.completedSeqId,
+        progress.presentCompletedSeqId);
+  };
+  const auto flushDeferred = [&]() -> bool {
+    if (!lastDeferredSeq) return true;
+    const auto first = firstDeferredSeq;
+    const bool ok = ops.flushDeferredTail(lastDeferredSeq);
+    firstDeferredSeq = lastDeferredSeq = 0;
+    chunksInOpenCb = passesInOpenCb = 0;
+    if (!ok) {
+      if (ops.drainCommittedPrefixFence()) retireFailed(first);
+      completeDirectWireChunk(0, false, 0, false);
+    }
+    return ok;
+  };
+  while (true) {
+    if (!directEncodeQueue_.dequeueNext(item, false)) {
+      if (!flushDeferred()) return;
+      if (!directEncodeQueue_.dequeueNext(item, true)) break;
+    }
+    if (directEncodeResetPending_.exchange(false, std::memory_order_acq_rel)) {
+      if (!flushDeferred()) return;
       encoder.resetState();
+    }
     bool succeeded = false;
     std::uint64_t encodedSeq = 0;
     if (auto* mutation = std::get_if<direct_wire::DirectManagedMutationTask>(&item.payload)) {
+      if (!flushDeferred()) return;
       succeeded = mutation->applyFn && mutation->applyFn(mutation->applyCtx, *mutation);
     } else {
       auto& chunk = std::get<direct_wire::ValidatedWireChunk>(item.payload);
@@ -308,6 +336,11 @@ void CommandQueue::runDirectWireEncodeLoop() {
       }
       direct_wire::DirectEncodeChunkOptions options;
       options.countersEnabled = perf::enabled();
+      options.midChunkPolicy = direct_wire::MidChunkCommitPolicy::Off;
+      const bool canDefer = !chunk.hasPresent && !chunk.hasReadback &&
+          chunksInOpenCb + 1 < kMaxChunksPerCb && passesInOpenCb < kMaxPassesPerCb &&
+          directEncodeQueue_.hasNextWireChunkReady();
+      ops.setDeferTailCommit(canDefer);
       ops.beginChunk(chunk.chunkSeqId, options.countersEnabled, options.signpostsEnabled);
       const auto result = encoder.encodeWireChunk(chunk, ops, options);
       const auto seq = chunk.chunkSeqId;
@@ -325,20 +358,29 @@ void CommandQueue::runDirectWireEncodeLoop() {
         completion.prefixDrained = drained;
       }
       if (!directEncodeQueue_.recordPendingCompletion(std::move(completion))) std::terminate();
-      if (!succeeded && drained) {
-        directEncodeQueue_.markFailedPrefixDrained(seq);
-        directEncodeQueue_.advanceWaterlineAndRetire(
-            directEncodeQueue_.progress().completedSeqId,
-            directEncodeQueue_.progress().presentCompletedSeqId);
+      if (!succeeded) {
+        if (drained) retireFailed(firstDeferredSeq ? firstDeferredSeq : seq);
+        firstDeferredSeq = lastDeferredSeq = 0;
+        chunksInOpenCb = passesInOpenCb = 0;
+      } else if (canDefer) {
+        if (!firstDeferredSeq) firstDeferredSeq = seq;
+        lastDeferredSeq = seq;
+        ++chunksInOpenCb;
+        passesInOpenCb += result.openedPasses;
+      } else {
+        firstDeferredSeq = lastDeferredSeq = 0;
+        chunksInOpenCb = passesInOpenCb = 0;
       }
     }
     if (!succeeded || !directEncodeQueue_.markItemEncoded(item.fifoOrdinal)) {
+      if (!flushDeferred()) return;
       completeDirectWireChunk(0, false, 0, false);
       return;
     }
     if (encodedSeq)
       directEncodedSeqId_.store(encodedSeq, std::memory_order_release);
   }
+  (void)flushDeferred();
 }
 
 

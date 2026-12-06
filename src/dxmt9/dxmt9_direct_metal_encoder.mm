@@ -4,6 +4,8 @@
 #include "dxmt9_presenter.hpp"
 #include "dxmt9_direct_wire_error.hpp"
 
+#include <algorithm>
+
 namespace dxmt9::direct_wire {
 
 std::unique_ptr<DirectMetalBackendOps> createMetalDirectBackendOps(CommandQueue& queue) {
@@ -26,7 +28,23 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters, bool si
   activeChunkHasPresent_ = false;
   stagedPresentPending_ = false;
   failed_ = false;
-  committedPrefixFence_ = {};
+  if (!deferredTailSeq_) {
+    committedPrefixFence_ = {};
+    activeCommandBuffer_ = {};
+    activeCommandBufferOwner_ = {};
+  } else if (activeCommandBuffer_) {
+    // A later chunk may introduce freshly initialized resources even though
+    // it reuses the earlier chunk's command buffer. Order those uploads too.
+    const auto uploads = queue_.flushInitializerUploads();
+    if (uploads.event && uploads.value)
+      activeCommandBuffer_.encodeWaitForEvent(WMT::Event{uploads.event.handle}, uploads.value);
+  }
+}
+
+bool MetalDirectBackendOps::flushDeferredTail(std::uint64_t seq) {
+  if (!deferredTailSeq_) return true;
+  deferTailCommit_ = false;
+  return commitSubCommandBuffer(true, std::max(seq, deferredTailSeq_), false, 0);
 }
 
 bool MetalDirectBackendOps::ensureActiveCommandBuffer() {
@@ -83,6 +101,10 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
     }
     return true;
   }
+  if (deferTailCommit_ && !present && !stagedPresentPending_) {
+    deferredTailSeq_ = seq;
+    return true;
+  }
   if (!ensureActiveCommandBuffer()) return logDirectWireFailure(seq);
   if (stagedPresentPending_) {
     auto& desc = stagedPresentPayload_;
@@ -110,11 +132,14 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
   activeCommandBuffer_ = {};
   activeCommandBufferOwner_ = {};
   committedPrefixFence_ = {};
+  deferredTailSeq_ = 0;
   ++committedSubCbs_;
   return true;
 }
 
 bool MetalDirectBackendOps::drainCommittedPrefixFence() {
+  deferredTailSeq_ = 0;
+  deferTailCommit_ = false;
   for (const auto& c : occlusionContributions_) {
     c.scope->fail();
     for (std::size_t i = 0; i < c.scope->count; ++i)

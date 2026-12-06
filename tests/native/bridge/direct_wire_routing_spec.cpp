@@ -127,7 +127,7 @@ int main() {
   core::ReadbackPixels pixels;
   assert(upper->readbackSurface(readback, pixels));
   assert(pixels.bytes.size() >= pixels.pitch * 4);
-  bool sawClear = false, sawDraw = false;
+  [[maybe_unused]] bool sawClear = false, sawDraw = false;
   for (unsigned y = 0; y < 4; ++y) {
     for (unsigned x = 0; x < 4; ++x) {
       const auto* p = pixels.bytes.data() + y * pixels.pitch + x * 4;
@@ -148,12 +148,12 @@ int main() {
   std::memset(mapped, 0x5a, 16);
   assert(dxmt9c_buffer_unlock(managed) == core::D3D_OK);
   assert(d3d9::drainDirectQueue(device, "routing-managed-mutation"));
-  auto* record = upper->pool()->findBuffer(managed->obj->handle().value);
+  [[maybe_unused]] auto* record = upper->pool()->findBuffer(managed->obj->handle().value);
   assert(record && record->contents);
   assert(static_cast<const unsigned char*>(record->contents)[15] == 0x5a);
   // Hold the encode worker on CPU-only work: bypasses return while a true
   // drain waits. Always release the gate before asserting to keep failures bounded.
-  auto checkDrain = [&](auto operation, bool bypass) {
+  auto checkDrain = [&](auto operation, [[maybe_unused]] bool bypass) {
     struct Gate { std::atomic<bool> entered{false}, release{false}; } gate;
     DirectManagedMutationTask task;
     task.size = 1;
@@ -168,7 +168,7 @@ int main() {
     assert(upper->directEncodeQueue()->enqueueManagedMutation(std::move(task), true));
     while (!gate.entered.load()) std::this_thread::yield();
     auto result = std::async(std::launch::async, operation);
-    const bool ready = result.wait_for(std::chrono::milliseconds(100)) == std::future_status::ready;
+    [[maybe_unused]] const bool ready = result.wait_for(std::chrono::milliseconds(100)) == std::future_status::ready;
     gate.release.store(true);
     assert(result.get());
     assert(ready == bypass);

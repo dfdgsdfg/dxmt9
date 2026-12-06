@@ -52,10 +52,12 @@ public:
   bool enqueueWireChunk(ValidatedWireChunk&& chunk, bool waitIfFull);
   bool enqueueManagedMutation(DirectManagedMutationTask&& task, bool waitIfFull);
   bool dequeueNext(DirectQueueItem& out, bool waitIfEmpty);
+  bool hasNextWireChunkReady() const;
   bool markItemEncoded(std::uint64_t fifoOrdinal);
   // On rejection ownership stays with the caller; never drops live GPU leases.
   bool recordPendingCompletion(DirectWireCompletionRecord&& completion);
   bool markFailedPrefixDrained(std::uint64_t chunkSeqId);
+  void markFailedPrefixDrainedFrom(std::uint64_t firstSeqId);
   bool advanceWaterlineAndRetire(std::uint64_t completedSeqId,
       std::uint64_t presentCompletedSeqId);
   bool waitDrained();

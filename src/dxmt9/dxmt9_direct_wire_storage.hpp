@@ -97,6 +97,7 @@ struct DirectWireBufferSnapshot {
   std::uint64_t backingIdentity = 0, contentsAddress = 0;
   std::uint64_t offset = 0, size = 0, contentRevision = 0;
   DirectWireOwner residency;
+  std::shared_ptr<void> sharedResidency;
 };
 
 struct ValidatedWireChunk;
