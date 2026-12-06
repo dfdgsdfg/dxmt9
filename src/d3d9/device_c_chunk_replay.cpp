@@ -1,10 +1,34 @@
 #include "device_c_provider.hpp"
 #include "device_c_direct_wire_ingress.hpp"
 #include "dxmt9/dxmt9_device.hpp"
+#include "util/log/log.hpp"
+
+#ifdef __APPLE__
+#include <pthread.h>
+#endif
+
+namespace {
+
+void logCommitChunkEntry(D9CDevice* device, std::uint32_t recordCount,
+                         std::uint32_t handleCount) {
+  if (!dxmt9::util::shouldLog(dxmt9::util::LogLevel::Debug)) return;
+  std::uint64_t nativeTid = 0;
+#ifdef __APPLE__
+  (void)pthread_threadid_np(nullptr, &nativeTid);
+#endif
+  dxmt9::util::logf(dxmt9::util::LogLevel::Debug, "dxmt9-device",
+      "unix_commit_chunk_entry device=%p native_tid=0x%llx "
+      "recordCount=%u handleCount=%u",
+      static_cast<void*>(device), static_cast<unsigned long long>(nativeTid),
+      recordCount, handleCount);
+}
+
+} // namespace
 
 extern "C" int32_t dxmt9c_device_commit_chunk(
     D9CDevice* d, const D9CCommandChunk* chunk) {
   if (!d || !chunk) return dxmt9::core::D3DERR_INVALIDCALL;
+  logCommitChunkEntry(d, chunk->recordCount, chunk->handleCount);
   const auto upper = d->dev().upperDevice();
   if (!upper || !upper->directEncodeQueue())
     return dxmt9::core::D3DERR_DEVICELOST;
@@ -18,6 +42,7 @@ extern "C" int32_t dxmt9c_device_commit_chunk_segmented(
   if (!d || !transport ||
       d->commandChunkTransport != D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1)
     return dxmt9::core::D3DERR_INVALIDCALL;
+  logCommitChunkEntry(d, transport->header.recordCount, transport->header.handleCount);
   const auto upper = d->dev().upperDevice();
   if (!upper || !upper->directEncodeQueue())
     return dxmt9::core::D3DERR_DEVICELOST;

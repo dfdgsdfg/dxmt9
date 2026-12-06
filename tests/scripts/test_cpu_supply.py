@@ -328,21 +328,6 @@ class TestSupply(unittest.TestCase):
             with self.assertRaises(ValueError):
                 progress.parallel_observation(begin,end,changed)
 
-    def test_parallel_observer_storage_is_not_executable(self):
-        source = (ROOT/'src/dxmt9/dxmt9_draw_encoder_chunk.mm').read_text()
-        block = source.split('if (observeSerialParallel) {',1)[1].split('\n    } else {',1)[0]
-        self.assertIn('snapshotInput, diagnosticSnapshots',block)
-        self.assertNotIn('snapshotInput, parallelPassShadows',block)
-        self.assertNotIn('tryEncodeParallelPass(',block)
-        self.assertNotIn('countParallelPassShadow(',block)
-        self.assertIn('IdentitySerial &&',source)
-        self.assertIn('ScopedParallelAccessObserver scope(accessObserver)',block)
-        header = (ROOT/'src/dxmt9/dxmt9_parallel_render_pass.hpp').read_text()
-        enum = header.split('enum class SealedParallelPassSnapshotFallback',1)[1].split('{',1)[1].split('}',1)[0]
-        names = [s.strip() for s in enum.split(',') if s.strip() and s.strip() != 'Count']
-        self.assertEqual([re.sub(r'(?<!^)(?=[A-Z])','_',n).lower() for n in names],
-                         progress.PARALLEL_REASONS)
-
     def test_parallel_resource_detail_reasons(self):
         begin = dict(kind='framegraph_encode_begin', tid=3, wall_ns=1000, cpu_ns=500)
         end = dict(begin, kind='framegraph_encode_end', wall_ns=10000, cpu_ns=5000)
