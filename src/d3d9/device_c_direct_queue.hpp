@@ -1,0 +1,34 @@
+#pragma once
+
+#include "device_c_common.hpp"
+
+namespace dxmt9::d3d9 {
+
+struct DirectQueueFailure {
+  operator std::int32_t() const noexcept { return core::D3DERR_DEVICELOST; }
+  operator std::uint32_t() const noexcept { return 0u; }
+  template <typename T> operator T*() const noexcept { return nullptr; }
+};
+
+bool drainDirectQueue(D9CDevice* device);
+bool directQueueTerminal(D9CDevice* device) noexcept;
+
+inline D9CDevice* directQueueOwner(D9CDevice* d) { return d; }
+inline D9CDevice* directQueueOwner(D9CSwapChain* s) { return s ? s->owner : nullptr; }
+template <typename T> D9CDevice* directQueueOwner(T* object) {
+  return object ? object->device : nullptr;
+}
+template <typename T> bool drainDirectQueue(T* object, const char* = nullptr) {
+  return drainDirectQueue(directQueueOwner(object));
+}
+template <typename T> bool directQueueTerminal(T* object) noexcept {
+  return directQueueTerminal(directQueueOwner(object));
+}
+
+enum class DirectMutationResult : std::uint8_t {
+  NotAdmitted, RejectedPreEffect, Committed,
+};
+bool drainDirectQueueForBufferUnlock(D9CBuffer* buffer);
+DirectMutationResult enqueueDirectManagedMutation(D9CBuffer* buffer);
+
+} // namespace dxmt9::d3d9

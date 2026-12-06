@@ -1,5 +1,5 @@
 #include "device_c_provider.hpp"
-#include "device_c_replay_offload.hpp"
+#include "device_c_direct_queue.hpp"
 #include "dxmt9/dxmt9_perf_counters.hpp"
 #include "dxmt9/dxmt9_device.hpp"
 #include "util/log/log.hpp"
@@ -1164,7 +1164,7 @@ extern "C" uint32_t dxmt9c_texture_set_lod(D9CTexture* t, uint32_t lod) {
     return 0;
   }
   if (t->device && t->device->directWireEnabled) {
-    if (!dxmt9::d3d9::drainDeferredReplay(t->device, "direct-set-lod")) return t->obj->lod();
+    if (!dxmt9::d3d9::drainDirectQueue(t->device, "direct-set-lod")) return t->obj->lod();
     std::lock_guard lock(t->device->directMetadataMutex);
     const auto previous = t->obj->setLod(lod);
     t->device->directTextureLods[t->obj->handle().value] = t->obj->lod();
@@ -1383,9 +1383,8 @@ extern "C" int32_t dxmt9c_buffer_unlock(D9CBuffer* b) {
   }
   if (offloadPlanned) {
     const auto coreStart = std::chrono::steady_clock::now();
-    const auto offloaded = dxmt9::d3d9::offloadManagedBufferMutation(
-        b, writebackNs);
-    if (offloaded == dxmt9::d3d9::BufferMutationOffloadResult::
+    const auto offloaded = dxmt9::d3d9::enqueueDirectManagedMutation(b);
+    if (offloaded == dxmt9::d3d9::DirectMutationResult::
                          RejectedPreEffect) {
       // Step-1 failure. Nothing rotated, nothing enqueued, and NO lock state
       // cleared on any layer — PE `lastLock*`, the wow64 shadow lock, and the
@@ -1396,7 +1395,7 @@ extern "C" int32_t dxmt9c_buffer_unlock(D9CBuffer* b) {
       return dxmt9::core::D3DERR_INVALIDCALL;
     }
     if (offloaded ==
-        dxmt9::d3d9::BufferMutationOffloadResult::Committed) {
+        dxmt9::d3d9::DirectMutationResult::Committed) {
       // Step 3 has published the task. Only now is it safe to clear lock state
       // on every layer.
       if (shadowActive) {
@@ -1431,7 +1430,7 @@ extern "C" int32_t dxmt9c_buffer_unlock(D9CBuffer* b) {
     if (shadowActive) {
       clearShadowLockState(b->wow64Lock);
     }
-    if (!dxmt9::d3d9::drainDeferredReplay(
+    if (!dxmt9::d3d9::drainDirectQueue(
             b->device, "dxmt9c_buffer_unlock_offload_fallback")) {
       return dxmt9::core::D3DERR_DEVICELOST;
     }

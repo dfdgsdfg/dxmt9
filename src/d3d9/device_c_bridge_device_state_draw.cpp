@@ -1,34 +1,34 @@
 #include "device_c_provider_api.hpp"
-#include "device_c_replay_offload.hpp"
+#include "device_c_direct_queue.hpp"
 
 #define DXMT9_DRAIN_OR_RETURN(...)                                      \
   do {                                                                  \
-    if (!dxmt9::d3d9::drainDeferredReplay(__VA_ARGS__)) {               \
-      return dxmt9::d3d9::ReplayDrainFailure{};                         \
+    if (!dxmt9::d3d9::drainDirectQueue(__VA_ARGS__)) {               \
+      return dxmt9::d3d9::DirectQueueFailure{};                         \
     }                                                                   \
   } while (false)
 #define DXMT9_DRAIN_OR_RETURN_VOID(...)                                 \
   do {                                                                  \
-    if (!dxmt9::d3d9::drainDeferredReplay(__VA_ARGS__)) {               \
+    if (!dxmt9::d3d9::drainDirectQueue(__VA_ARGS__)) {               \
       return;                                                           \
     }                                                                   \
   } while (false)
 #define DXMT9_TERMINAL_OR_RETURN(device)                                 \
   do {                                                                  \
-    if (dxmt9::d3d9::replayTerminal(device)) {                           \
-      return dxmt9::d3d9::ReplayDrainFailure{};                         \
+    if (dxmt9::d3d9::directQueueTerminal(device)) {                           \
+      return dxmt9::d3d9::DirectQueueFailure{};                         \
     }                                                                   \
   } while (false)
 
 extern "C" void dxmt9c_device_addref(D9CDevice* arg0) {
-  (void)dxmt9::d3d9::drainDeferredReplay(arg0, "dxmt9c_device_addref");
+  (void)dxmt9::d3d9::drainDirectQueue(arg0, "dxmt9c_device_addref");
   dxmt9p_device_addref(arg0);
 }
 
 extern "C" uint32_t dxmt9c_device_release(D9CDevice* arg0) {
   // Teardown must remain reachable after fail-stop; it observes the terminal
   // result but still enters the provider solely to release device ownership.
-  (void)dxmt9::d3d9::drainDeferredReplay(arg0, "dxmt9c_device_release");
+  (void)dxmt9::d3d9::drainDirectQueue(arg0, "dxmt9c_device_release");
   return dxmt9p_device_release(arg0);
 }
 

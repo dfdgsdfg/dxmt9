@@ -1,10 +1,10 @@
 #include "device_c_provider_api.hpp"
-#include "device_c_replay_offload.hpp"
+#include "device_c_direct_queue.hpp"
 
 #define DXMT9_TERMINAL_OR_RETURN(owner)                                 \
   do {                                                                  \
-    if (dxmt9::d3d9::replayTerminal(owner)) {                            \
-      return dxmt9::d3d9::ReplayDrainFailure{};                         \
+    if (dxmt9::d3d9::directQueueTerminal(owner)) {                            \
+      return dxmt9::d3d9::DirectQueueFailure{};                         \
     }                                                                   \
   } while (false)
 

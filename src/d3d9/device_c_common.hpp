@@ -12,13 +12,7 @@
 
 #include "device_c_chunk_registry.hpp"
 #include "../dxmt9/dxmt9_direct_wire_storage.hpp"
-#include "device_c_render_tape_identity.hpp"
-#include "device_c_render_tape_runtime_identity_v3.hpp"
-#include "device_c_render_tape_runtime_identity_v4.hpp"
-#include "device_c_render_tape_runtime_binding_v4.hpp"
-#include "device_c_replay_offload.hpp"
-#include "device_c_query_poll_policy.hpp"
-#include "device_c_render_tape_query_checkpoint.hpp"
+
 #include "dxmt9/device_c.h"
 #include "dxmt9/com.hpp"
 #include "dxmt9/core.hpp"
@@ -183,23 +177,6 @@ struct D9CFactory {
   }
 };
 
-namespace dxmt9 {
-class PresentMirrorTicket;
-}
-
-struct D9CRenderTapePresentCaptureLease {
-  // Retained independently of the mirror: the Present mirror proves the
-  // post-compositor output, while this source is the exact backbuffer fed to
-  // Present. Both are read only after the current Present drains.
-  std::shared_ptr<dxmt9::core::Surface> source;
-  std::shared_ptr<dxmt9::core::Surface> mirror;
-  std::shared_ptr<dxmt9::PresentMirrorTicket> ticket;
-  uint32_t width = 0u;
-  uint32_t height = 0u;
-  uint32_t coreFormat = 0u;
-  uint32_t d3dFormat = 0u;
-};
-
 struct D9CDevice {
   dxmt9::com::IDirect3DDevice9Ex* iface;
   std::atomic<uint32_t> refs{1};
@@ -209,11 +186,8 @@ struct D9CDevice {
   std::optional<dxmt9::core::DeviceState> stateBlockBaseState;
   std::unordered_set<uint32_t> stateBlockRenderStates;
   std::unordered_map<uint32_t, uint32_t> stateBlockRenderStateValues;
-  dxmt9::d3d9::ReplayDrainLedger replayDrainLedger;
-  // Declared before replayOffload so reverse member destruction tears the
-  // worker down before any queued region lease can outlive its recycle pool.
-  dxmt9::d3d9::SegmentedCommandChunkRegionPool commandChunkRegionPool;
-  std::unique_ptr<dxmt9::d3d9::ReplayOffloadWorker> replayOffload;
+  // Transitional compatibility sentinel; the legacy worker no longer exists.
+  static constexpr void* replayOffload = nullptr;
   bool directWireEnabled = false;
   std::unique_ptr<dxmt9::direct_wire::DirectWireSlabPool> directWireSlabPool;
   std::mutex directMetadataMutex;
@@ -228,22 +202,6 @@ struct D9CDevice {
   std::unique_ptr<dxmt9::resources::mutation_observer::MutationCompositionObserver>
       mutationCompositionObserver;
   dxmt9::d3d9::WireObjectRegistry wireObjects;
-  std::optional<D9CRenderTapePresentCaptureLease> renderTapePresentCapture;
-  dxmt9::d3d9::RenderTapeProductionIdentityLedger renderTapeIdentityCapture;
-  std::unique_ptr<dxmt9::d3d9::RenderTapeRuntimeIdentityV3>
-      renderTapeRuntimeIdentityV3;
-  // Only atomic shared_ptr operations access this member: replay may retain an
-  // old arm concurrently with optional-capture cancel/reset. Binding state is
-  // serialized separately and is never read by replay/Encode observers.
-  std::shared_ptr<dxmt9::d3d9::RenderTapeRuntimeIdentityV4>
-      renderTapeRuntimeIdentityV4;
-  // A successful V4 arm permanently selects route-neutral capture for this
-  // device. Revoked/mismatched old tags never regain V2 route authority.
-  std::atomic<bool> renderTapeRuntimeV4Selected{false};
-  std::mutex renderTapeRuntimeIdentityV4Mutex;
-  std::unique_ptr<dxmt9::d3d9::RenderTapeRuntimeBindingV4State>
-      renderTapeRuntimeBindingV4;
-  std::uint64_t presentOrdinal = 0;  // present-bearing commits, offload pacing
   // Latched by the one-time PE/unix negotiation. A segmented entry is
   // rejected unless this device explicitly selected SegmentedTransportV1.
   bool commandChunkNegotiated = false;
@@ -261,9 +219,7 @@ struct D9CDevice {
           dxmt9::resources::mutation_observer::MutationCompositionObserver>();
     }
   }
-  // Defined out-of-line in device_c_state.cpp, next to
-  // dxmt9c_device_release(), so the replayOffload drain/stop ordering lives
-  // with the rest of the device teardown path.
+  // Drains the direct queue before releasing the provider.
   ~D9CDevice();
 
   dxmt9::core::Device& dev() { return iface->coreDevice(); }
@@ -277,7 +233,7 @@ struct D9CSwapChain {
   // device_c_swapchain_query_stateblock.cpp) right after construction.
   // D9CSwapChain has no other reachable D9CDevice* -- only the PE-side
   // `iface` -- so this backpointer exists solely to let
-  // dxmt9c_swapchain_present fence via drainDeferredReplay() without a
+  // dxmt9c_swapchain_present fence via drainDirectQueue() without a
   // round-trip through PE COM.
   D9CDevice* owner = nullptr;
 
@@ -351,21 +307,12 @@ struct D9CBuffer {
   uint32_t lastLockSize = 0;
   uint32_t lastLockFlags = 0;
   bool lastLockSucceeded = false;
-  // R-BACK-44.1/44.2 — set by `drainDeferredReplayForBufferUnlock` when it
-  // skipped the pre-mutation drain because this unlock is taking the ordered
-  // FIFO-mutation admission path instead, and consumed (and cleared) by the
-  // provider unlock body. One decision, one owner: re-deriving admission in
-  // the body would open a window where the fence was skipped and the
-  // synchronous upload ran anyway. Always false with the mode off.
+  // Admission is decided once before the unlock mutates backing storage.
   bool mutationOffloadPlanned = false;
-  std::shared_ptr<dxmt9::d3d9::ReplayDrainTarget> replayDrainTarget;
 
   explicit D9CBuffer(std::shared_ptr<dxmt9::core::Buffer> o,
                      D9CDevice* d = nullptr)
       : obj(std::move(o)), device(d) {
-    replayDrainTarget = device && obj
-        ? device->replayDrainLedger.targetForCoreBuffer(obj->handle().value)
-        : std::make_shared<dxmt9::d3d9::ReplayDrainTarget>();
     if (device) {
       wireIdentity = device->wireObjects.insert(
           D9C_CHUNK_HANDLE_KIND_BUFFER, this);
@@ -473,20 +420,10 @@ struct D9CVertexDecl {
   }
 };
 
-// Cold, opt-in Unix ownership. Replay publishes before releasing its raw's
-// ledger completion. Poll copies under ledger -> snapshot lock order; neither
-// lock is held during backend polling. No public Query mutation on the reader.
+// Direct query issue publishes an owned snapshot before queue completion.
 struct D9CQueryPollState {
   std::mutex mutex;
   dxmt9::core::QueryPollSnapshot snapshot;
-  std::uint64_t rawOrdinal = 0;
-  bool checkpointTracking = false;
-  bool checkpointMappingValid = true;
-  dxmt9::d3d9::RenderTapeQueryCycleState checkpointCycle{};
-  std::uint64_t checkpointEpoch = 0u;
-  bool runtimeTapeTracking = false;
-  bool runtimeTapeMappingValid = true;
-  dxmt9::d3d9::RenderTapeQueryCycleState runtimeTapeCycle{};
 };
 
 struct D9CQuery {
@@ -494,20 +431,13 @@ struct D9CQuery {
   D9CDevice* device{nullptr};
   D9CWireObjectIdentity wireIdentity{};
   std::atomic<uint32_t> refs{1};
-  std::shared_ptr<dxmt9::d3d9::ReplayDrainTarget> replayDrainTarget;
   std::unique_ptr<D9CQueryPollState> pollState;
 
   D9CQuery() = default;
 
   D9CQuery(std::shared_ptr<dxmt9::core::Query> o, D9CDevice* d)
       : obj(std::move(o)), device(d) {
-    replayDrainTarget = std::make_shared<dxmt9::d3d9::ReplayDrainTarget>();
     pollState = std::make_unique<D9CQueryPollState>();
-    pollState->checkpointTracking = obj &&
-        obj->type() == dxmt9::core::QueryType::Event &&
-        dxmt9::d3d9::renderTapeEventQueryCheckpointTrackingEnabled();
-    pollState->runtimeTapeTracking =
-        dxmt9::d3d9::renderTapeEventQueryCheckpointTrackingEnabled();
     if (device) {
       wireIdentity = device->wireObjects.insert(
           D9C_CHUNK_HANDLE_KIND_QUERY, this);
@@ -534,3 +464,7 @@ struct D9CStateBlock {
   D9CDevice* device;
   std::atomic<uint32_t> refs{1};
 };
+
+namespace dxmt9::d3d9 {
+bool drainDirectQueue(D9CDevice* device);
+} // namespace dxmt9::d3d9

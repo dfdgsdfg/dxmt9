@@ -1,18 +1,18 @@
 #include "device_c_provider_api.hpp"
-#include "device_c_replay_offload.hpp"
+#include "device_c_direct_queue.hpp"
 #include "device_c_query_poll_observer.hpp"
 #include "device_c_query_poll_policy.hpp"
 
 #define DXMT9_DRAIN_OR_RETURN(...)                                      \
   do {                                                                  \
-    if (!dxmt9::d3d9::drainDeferredReplay(__VA_ARGS__)) {               \
-      return dxmt9::d3d9::ReplayDrainFailure{};                         \
+    if (!dxmt9::d3d9::drainDirectQueue(__VA_ARGS__)) {               \
+      return dxmt9::d3d9::DirectQueueFailure{};                         \
     }                                                                   \
   } while (false)
 #define DXMT9_TERMINAL_OR_RETURN(owner)                                 \
   do {                                                                  \
-    if (dxmt9::d3d9::replayTerminal(owner)) {                            \
-      return dxmt9::d3d9::ReplayDrainFailure{};                         \
+    if (dxmt9::d3d9::directQueueTerminal(owner)) {                            \
+      return dxmt9::d3d9::DirectQueueFailure{};                         \
     }                                                                   \
   } while (false)
 
@@ -91,7 +91,7 @@ extern "C" uint32_t dxmt9c_swapchain_release(D9CSwapChain* arg0) {
 extern "C" int32_t dxmt9c_swapchain_present(D9CSwapChain* arg0, const D9CRect* src, const D9CRect* dst, uint64_t destWindow, const void* dirtyRegion, uint32_t flags) {
   // D9CSwapChain is opaque here (this TU only sees the ABI-facing
   // dxmt9/device_c.h), so this calls the D9CSwapChain* overload of
-  // drainDeferredReplay -- defined in device_c_replay_offload.cpp, which
+  // drainDirectQueue -- defined in device_c_replay_offload.cpp, which
   // resolves the `owner` backpointer set at swapchain creation (see
   // device_c_common.hpp) and fences through it. GT1's PE path presents via
   // the PRESENT record (already ordered in-queue by commit_chunk), so this
@@ -135,20 +135,6 @@ extern "C" int32_t dxmt9c_query_issue(D9CQuery* arg0, uint32_t flags) {
 }
 
 extern "C" int32_t dxmt9c_query_get_data(D9CQuery* arg0, void* data, uint32_t size, uint32_t flags) {
-  try {
-    if (auto result = dxmt9::d3d9::tryPollQueryReceipt(arg0, data, size, flags))
-      return *result;
-  } catch (...) {
-    return dxmt9::d3d9::ReplayDrainFailure{};
-  }
-  if (dxmt9::d3d9::query_poll_diag::enabled()) {
-    namespace diag = dxmt9::d3d9::query_poll_diag;
-    return diag::observeCall(diag::ledger(), flags,
-        static_cast<int32_t>(dxmt9::d3d9::ReplayDrainFailure{}),
-        [&] { return dxmt9::d3d9::drainDeferredReplay(arg0, "dxmt9c_query_get_data"); },
-        [&] { return dxmt9p_query_get_data(arg0, data, size, flags); },
-        diag::nowNs);
-  }
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_query_get_data");
   return dxmt9p_query_get_data(arg0, data, size, flags);
 }
@@ -177,7 +163,8 @@ extern "C" int32_t dxmt9c_stateblock_capture(D9CStateBlock* arg0) {
 }
 
 extern "C" int32_t dxmt9c_stateblock_apply(D9CStateBlock* arg0) {
-  return dxmt9::d3d9::enqueueStateBlockApply(arg0);
+  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_stateblock_apply");
+  return dxmt9p_stateblock_apply(arg0);
 }
 
 #undef DXMT9_TERMINAL_OR_RETURN

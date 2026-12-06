@@ -1,10 +1,11 @@
+#include "device_c_direct_queue.hpp"
 // Same canonical V2 records, independent production devices, exact active-row
 // bytes. Hashes are provenance only; equality never relies on a digest.
 #import <Metal/Metal.h>
 
 #include "device_c_common.hpp"
 #include "device_c_chunk_validate.hpp"
-#include "device_c_chunk_replay.hpp"
+#include "device_c_direct_wire_ingress.hpp"
 #include "dxmt9/dxmt9_device.hpp"
 #include "dxmt9/dxmt9_command_queue.hpp"
 
@@ -199,7 +200,7 @@ struct Fixture {
       result = dxmt9c_device_commit_chunk(device, &chunk);
     }
     check(result == 0, "commit canonical input");
-    check(d3d9::drainDeferredReplay(device, "same-input-metal-oracle"), "FIFO drain");
+    check(d3d9::drainDirectQueue(device, "same-input-metal-oracle"), "FIFO drain");
     upper()->flush();
     if (device->directWireEnabled) {
       check(!device->replayOffload, "no mid-chunk fallback");

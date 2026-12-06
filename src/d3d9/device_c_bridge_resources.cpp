@@ -1,16 +1,16 @@
 #include "device_c_provider_api.hpp"
-#include "device_c_replay_offload.hpp"
+#include "device_c_direct_queue.hpp"
 
 #define DXMT9_DRAIN_OR_RETURN(...)                                      \
   do {                                                                  \
-    if (!dxmt9::d3d9::drainDeferredReplay(__VA_ARGS__)) {               \
-      return dxmt9::d3d9::ReplayDrainFailure{};                         \
+    if (!dxmt9::d3d9::drainDirectQueue(__VA_ARGS__)) {               \
+      return dxmt9::d3d9::DirectQueueFailure{};                         \
     }                                                                   \
   } while (false)
 #define DXMT9_TERMINAL_OR_RETURN(owner)                                 \
   do {                                                                  \
-    if (dxmt9::d3d9::replayTerminal(owner)) {                            \
-      return dxmt9::d3d9::ReplayDrainFailure{};                         \
+    if (dxmt9::d3d9::directQueueTerminal(owner)) {                            \
+      return dxmt9::d3d9::DirectQueueFailure{};                         \
     }                                                                   \
   } while (false)
 
@@ -175,7 +175,7 @@ extern "C" int32_t dxmt9c_buffer_get_wire_identity(
 }
 
 extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* arg0, uint32_t offset, uint32_t size, void** data, uint32_t flags) {
-  if (!dxmt9::d3d9::drainDeferredReplayForBufferLock(arg0, flags)) {
+  if (!dxmt9::d3d9::drainDirectQueue(arg0)) {
     if (data) *data = nullptr;
     return dxmt9::core::D3DERR_DEVICELOST;
   }
@@ -183,7 +183,7 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* arg0, uint32_t offset, uint32_t
 }
 
 extern "C" int32_t dxmt9c_buffer_unlock(D9CBuffer* arg0) {
-  if (!dxmt9::d3d9::drainDeferredReplayForBufferUnlock(arg0)) {
+  if (!dxmt9::d3d9::drainDirectQueueForBufferUnlock(arg0)) {
     return dxmt9::core::D3DERR_DEVICELOST;
   }
   return dxmt9p_buffer_unlock(arg0);
