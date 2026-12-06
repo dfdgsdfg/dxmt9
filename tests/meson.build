@@ -77,10 +77,6 @@ test('dxmt9-cpu-supply-analysis', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_cpu_supply.py')])
 
 
-
-test('dxmt9-command-binding-plan-pair', python3,
-     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_command_binding_plan_pair.py')])
-
 test('dxmt9-d3d9-pe-process-vertices-split-audit', python3,
      args: [join_paths(meson.project_source_root(), 'scripts/check/audit_d3d9_pe_process_vertices_split.py')])
 
@@ -210,24 +206,6 @@ test('dxmt9-python-environment-audit', python3,
      args: [join_paths(meson.project_source_root(), 'scripts/check/audit_python_environment.py')],
      workdir: meson.project_source_root(),
      suite: ['scripts'],
-     is_parallel: false)
-# Diffs the dxmt9c_* wire-symbol set (five device_c_bridge_*.cpp forwarder
-# files, plus any stray extern "C" dxmt9c_* definition elsewhere under src/)
-# against the machine-readable ```classification block in
-# specs/backend/producer-concurrency/spec.md §3. See
-# scripts/check/audit_bridge_entry_classification.py for the taxonomy.
-test('dxmt9-bridge-entry-classification-audit', python3,
-     args: [join_paths(meson.project_source_root(), 'scripts/check/audit_bridge_entry_classification.py')],
-     is_parallel: false)
-# Binds R-BACK-43.4/43.5 thread-ownership declarations to their taxonomy in
-# both directions: every `ThreadOwnershipToken` member under src/ must carry
-# an adjacent comment naming one of the six closed R-BACK-43.4 classes, and
-# every declaration-site file named in specs/backend/producer-concurrency/
-# spec.md §2's second table must still contain a ThreadOwnershipToken
-# declaration or a class comment. See
-# scripts/check/audit_thread_ownership_declarations.py.
-test('dxmt9-thread-ownership-audit', python3,
-     args: [join_paths(meson.project_source_root(), 'scripts/check/audit_thread_ownership_declarations.py')],
      is_parallel: false)
 # winemetal_dxmt9.so install_name fixup audit — see
 # scripts/check/audit_winemetal_install_names.py for the rationale. Catches

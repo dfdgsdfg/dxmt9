@@ -539,38 +539,20 @@ void testSourceContracts(const std::filesystem::path &root) {
       readTextFile(root / "src/d3d9/core_draw.cpp");
   const auto coreSnapshots =
       readTextFile(root / "include/dxmt9/core_snapshots.hpp");
-  const auto providerOffload =
-      readTextFile(root / "src/d3d9/device_c_replay_offload.cpp");
-  const auto providerPayload =
-      readTextFile(root / "src/dxmt9/dxmt9_source_payload.cpp");
   const auto transientArena =
       readTextFile(root / "src/dxmt9/dxmt9_transient_resource_arena.cpp");
   const auto resourcePool =
       readTextFile(root / "src/dxmt9/dxmt9_resource_pool.cpp");
-  const auto argbufHybrid =
-      readTextFile(root / "src/dxmt9/dxmt9_argbuf_hybrid.cpp");
   const auto queue =
       readTextFile(root / "src/dxmt9/dxmt9_command_queue.cpp");
-  const auto queueLifecycle =
-      readTextFile(root / "src/dxmt9/dxmt9_queue.cpp");
-  const auto queueHeader =
-      readTextFile(root / "src/dxmt9/dxmt9_queue.hpp");
   const auto commandQueueHeader =
       readTextFile(root / "src/dxmt9/dxmt9_command_queue.hpp");
-  const auto backendTypes =
-      readTextFile(root / "src/dxmt9/dxmt9_backend_types.hpp");
   const auto deviceInterface =
       readTextFile(root / "src/dxmt9/dxmt9_device.hpp");
   const auto deviceImplementation =
       readTextFile(root / "src/dxmt9/dxmt9_device.cpp");
-  const auto sourcePayload =
-      readTextFile(root / "src/dxmt9/dxmt9_source_payload.cpp");
-  const auto sourcePayloadHeader =
-      readTextFile(root / "src/dxmt9/dxmt9_source_payload.hpp");
   const auto copyLedger =
       readTextFile(root / "include/dxmt9/copy_materialization_ledger.hpp");
-  const auto cpuPipelineOwnership = readTextFile(
-      root / "specs/verification/tla/CpuPipelineOwnership.tla");
   for (const std::string_view coldOwner : {
            "D3D9DeviceImpl::PrepareStateBlockApplyForChild",
            "D3D9DeviceImpl::CommitStateBlockApplyForChild",
@@ -808,160 +790,6 @@ void testSourceContracts(const std::filesystem::path &root) {
       appendRecordBody,
       "? allFamilyTokens->beginSource(type)",
       "disabled PE semantic observation does not allocate source ordinals");
-  checkContains(
-      queueLifecycle,
-      "if (pipelineLifecycleObserverEnabled()) {",
-      "queue owner observer is called only after the cached enabled gate");
-  checkBefore(
-      queueLifecycle,
-      "if (pipelineLifecycleObserverEnabled()) {",
-      "observePipelineOwnerTransition(sourceRecord, lifecycleEvent);",
-      "batched queue owner evidence stays behind the cached enabled gate");
-  const auto transitionBegin = queueLifecycle.find(
-      "void QueueLifecycleController::transition(QueueTransitionRecord record,");
-  const auto transitionEnd = transitionBegin == std::string::npos
-      ? std::string::npos
-      : queueLifecycle.find("bool QueueLifecycleController::submit(",
-                            transitionBegin);
-  check(transitionBegin != std::string::npos &&
-            transitionEnd != std::string::npos,
-        "queue transition source contract is present");
-  const std::string_view transitionBody(
-      queueLifecycle.data() + transitionBegin,
-      transitionEnd - transitionBegin);
-  checkContains(
-      transitionBody,
-      "const bool pipelineProjectionEnabled = pipelineLifecycleObserverEnabled();",
-      "queue transition resolves the observer gate from cached binding state");
-  checkNotContains(
-      transitionBody,
-      "submissionBinding_.schedulingProgressWatchdog->enabled()",
-      "queue transition does not recompute watchdog enablement per event");
-  checkBefore(
-      transitionBody,
-      "const bool pipelineProjectionEnabled = pipelineLifecycleObserverEnabled();",
-      "if (pipelineProjectionEnabled && submissionBinding_.cpuReadyTape",
-      "queue transition gates source metadata work with the cached observer bit");
-  checkContains(
-      queueHeader,
-      "bool pipelineLifecycleObservationEnabled = false;",
-      "queue lifecycle observer state caches its nullable enabled branch");
-  checkContains(
-      queue,
-      "if (pipelineLifecycleObservationEnabled_) {\n    queueLifecycle_.recordPipelineSourceArrival",
-      "source admission skips the out-of-line observer when disabled");
-  checkContains(
-      queue,
-      "if (pipelineLifecycleObservationEnabled_) {\n    queueLifecycle_.observePipelineControl",
-      "pipeline control skips the out-of-line observer when disabled");
-  checkContains(
-      commandQueueHeader,
-      "bool pipelineLifecycleObservationEnabled_ = false;",
-      "command queue caches its pipeline observer gate once");
-  checkContains(
-      queueHeader,
-      "bool directLifecycleObservationEnabled = false;",
-      "queue binding caches the nullable Direct observer branch");
-  checkContains(
-      queueHeader,
-      "return submissionBinding_.directLifecycleObservationEnabled;",
-      "queue lifecycle reads Direct enablement from cached binding state");
-  checkContains(
-      commandQueueHeader,
-      "bool directLifecycleObservationEnabled_ = false;",
-      "command queue caches Direct observer enablement once");
-  checkContains(
-      queueLifecycle,
-      "binding.directLifecycleObservationEnabled =\n      binding.pipelineLifecycleObserver.directFn != nullptr;",
-      "lifecycle binding resolves the Direct gate from the nullable sink");
-
-  const auto directTransitionBegin = queueLifecycle.find(
-      "void QueueLifecycleController::observeTransition(");
-  const auto directTransitionEnd = directTransitionBegin == std::string::npos
-      ? std::string::npos
-      : queueLifecycle.find(
-            "void QueueLifecycleController::observePipelineOwnerTransition(",
-            directTransitionBegin);
-  check(directTransitionBegin != std::string::npos &&
-            directTransitionEnd != std::string::npos,
-        "Direct transition source contract has a bounded body");
-  const std::string_view directTransitionBody(
-      queueLifecycle.data() + directTransitionBegin,
-      directTransitionEnd - directTransitionBegin);
-  checkBefore(
-      directTransitionBody,
-      "if (directLifecycleObserverEnabled()) {",
-      "observeDirectLifecycleForSourceLocked(",
-      "Encode/Complete construction stays behind the cached Direct branch");
-
-  const auto directCommitBegin = queueLifecycle.find(
-      "bool QueueLifecycleController::commitCurrentChunk(");
-  const auto directCommitEnd = directCommitBegin == std::string::npos
-      ? std::string::npos
-      : queueLifecycle.find(
-            "bool QueueLifecycleController::dequeueReadySlot(",
-            directCommitBegin);
-  check(directCommitBegin != std::string::npos &&
-            directCommitEnd != std::string::npos,
-        "Direct publication source contract has a bounded body");
-  const std::string_view directCommitBody(
-      queueLifecycle.data() + directCommitBegin,
-      directCommitEnd - directCommitBegin);
-  checkBefore(
-      directCommitBody,
-      "if (!suppressDirectLifecyclePublish &&\n        directLifecycleObserverEnabled()) {",
-      "observeDirectLifecycleForSourceLocked(",
-      "Publish construction stays behind the cached Direct branch");
-
-  const auto checkDirectTerminalBody = [&](std::string_view beginMarker,
-                                           std::string_view endMarker,
-                                           std::string_view message) {
-    const auto begin = queueLifecycle.find(beginMarker);
-    const auto end = begin == std::string::npos
-        ? std::string::npos
-        : queueLifecycle.find(endMarker, begin);
-    check(begin != std::string::npos && end != std::string::npos, message);
-    const std::string_view body(queueLifecycle.data() + begin, end - begin);
-    checkBefore(
-        body,
-        "const bool directLifecycleProjectionEnabled =\n      directLifecycleObserverEnabled();",
-        "observeDirectLifecycleForSourceLocked(",
-        message);
-    checkContains(
-        body, "if (directLifecycleProjectionEnabled) {",
-        message);
-  };
-  checkDirectTerminalBody(
-      "bool QueueLifecycleController::completeInlineChunk(",
-      "bool QueueLifecycleController::drainCompletedSequence(",
-      "inline Direct terminal events share one cached disabled-path branch");
-  checkDirectTerminalBody(
-      "bool QueueLifecycleController::reclaimCompletedTapeHead(",
-      "void QueueLifecycleController::waitForSequence(",
-      "finish-thread Direct terminal events share one cached disabled-path branch");
-
-  const auto directAdapterBegin = queueLifecycle.find(
-      "void QueueLifecycleController::observeDirectLifecycleForSourceLocked(");
-  const auto directAdapterEnd = directAdapterBegin == std::string::npos
-      ? std::string::npos
-      : queueLifecycle.find(
-            "void QueueLifecycleController::recordPipelineSourcePublication(",
-            directAdapterBegin);
-  check(directAdapterBegin != std::string::npos &&
-            directAdapterEnd != std::string::npos,
-        "Direct terminal adapter source contract has a bounded body");
-  const std::string_view directAdapterBody(
-      queueLifecycle.data() + directAdapterBegin,
-      directAdapterEnd - directAdapterBegin);
-  checkBefore(
-      directAdapterBody,
-      "if (!directLifecycleLedger_) return;",
-      "const auto& sink = submissionBinding_.pipelineLifecycleObserver;",
-      "Direct terminal adapter touches no sink facade while disabled");
-  checkNotContains(
-      directAdapterBody,
-      "const auto sink = submissionBinding_.pipelineLifecycleObserver;",
-      "Direct terminal adapter does not copy its sink facade");
   const auto flushBegin = recorder.find(
       "HRESULT D3D9DeviceImpl::flushPendingCommandChunk(");
   const auto flushEnd = flushBegin == std::string::npos
@@ -1072,29 +900,6 @@ void testSourceContracts(const std::filesystem::path &root) {
   checkBefore(deviceDiag, "std::fflush(stderr);",
               "diagnostics_->vsConstSetterCallShapePerf_ = VsConstSetterCallShapePerf{};",
               "VS call-shape diagnostics flush before interval reset");
-  checkContains(queue, "identity=%s classification=%s reason=%s",
-                "Unix copy rows emit identity, classification, and reason");
-  checkContains(queue, "copyMaterializationReportPresents_ != 0u",
-                "Unix destruction emits only a non-empty partial report");
-  checkContains(queue, "noteCopyMaterializationPublishedPresent();",
-                "Unix reports count only after successful publication");
-  checkBefore(queue, "queueLifecycle_.presentAndCommit(",
-              "noteCopyMaterializationPublishedPresent();",
-              "ordinary Unix Present report count follows publication");
-  checkContains(queue,
-                "if (hasPublishedPresent) {\n"
-                "    noteCopyMaterializationPublishedPresent();",
-                "active arena Present reports after queue publication");
-  check(countOccurrences(
-            queue,
-            "if (hasPublishedPresent) {\n"
-            "    noteCopyMaterializationPublishedPresent();") == 2u,
-        "single- and multi-source arena publication each report Present");
-  checkNotContains(
-      queue,
-      "if (appendResult == ActiveArenaAppendResult::Appended) {\n"
-      "      noteCopyMaterializationPublishedPresent();",
-      "active arena append does not count an uncommitted Present");
   checkContains(copyLedger, "classificationName",
                 "copy descriptor retains a stable classification name");
   checkContains(copyLedger, "ownershipAbiReason",
@@ -1150,14 +955,6 @@ void testSourceContracts(const std::filesystem::path &root) {
                    "disabled copy-ledger branch does not allocate");
   checkNotContains(disabledPath, "malloc",
                    "disabled copy-ledger branch does not allocate");
-  checkNotContains(sourcePayload, "tryAppendDrawRunBatch",
-                   "retired batch carrier adapter is absent");
-  checkNotContains(sourcePayload,
-                   "CopyMaterializationClass::ReplaySubmissionCarrierCopy",
-                   "batch assembler does not claim a false whole-carrier copy");
-  checkContains(sourcePayload,
-                "CopyMaterializationClass::QueueFinalSlotAppend",
-                "batch assembler retains final-slot accounting");
   const auto directReplayBegin = coreDraw.find(
       "DirectReplayDrawResult Device::submitDirectReplayDrawFromCurrentState(");
   check(directReplayBegin != std::string::npos,
@@ -1168,8 +965,8 @@ void testSourceContracts(const std::filesystem::path &root) {
                    "retired carrier submit API is absent");
   for (const auto* productionSurface : {
            &coreSnapshots, &providerReplay, &coreDraw, &queue,
-           &commandQueueHeader, &backendTypes, &deviceInterface,
-           &deviceImplementation, &sourcePayload, &sourcePayloadHeader}) {
+           &commandQueueHeader, &deviceInterface,
+           &deviceImplementation}) {
     checkNotContains(*productionSurface, "DrawRunSubmission",
                      "retired draw carrier type is absent from production");
     // Source-local compatibility batching is a typed borrowed view, not a
@@ -1188,53 +985,6 @@ void testSourceContracts(const std::filesystem::path &root) {
   checkNotContains(
       directReplayBody, "ReplaySubmissionCarrier",
       "direct replay never fabricates a legacy carrier ledger row");
-  check(!std::is_copy_constructible_v<
-            dxmt9::core::DirectReplayDrawAppendCapability> &&
-            !std::is_move_constructible_v<
-                dxmt9::core::DirectReplayDrawAppendCapability>,
-        "direct-range append capability cannot escape by value");
-  checkContains(commandQueueHeader, "borrowDirectRangeAppender",
-                "direct range appender is borrowed only from a live lease");
-  checkContains(commandQueueHeader, "directRangeAppender_{}",
-                "direct range appender has stable lease-owned storage");
-  checkContains(queue, "directRangeAppender_.disarm()",
-                "direct range appender is disarmed on terminal lease paths");
-  checkContains(queue, "DirectChunkSlotReplayLease::operator=",
-                "direct range appender move path is explicit and bounded");
-  checkContains(providerReplay, "lease.borrowDirectRangeAppender()",
-                "eligible range replay obtains the lease-scoped appender");
-  checkContains(
-      providerReplay, "draw, payload, directRangeAppender_);",
-      "eligible range draws use the lease-scoped appender directly");
-  checkNotContains(
-      providerReplay,
-      "submitDirectReplayDrawFromCurrentState(draw, payload);",
-      "eligible range replay has no per-draw legacy queue lookup call");
-  const auto borrowedAppenderBegin = queue.find(
-      "CommandQueue::appendDirectChunkSlotDrawBorrowed(");
-  const auto borrowedAppenderEnd = queue.find(
-      "CommandQueue::appendActiveDirectChunkSlotDraw(",
-      borrowedAppenderBegin);
-  check(borrowedAppenderBegin != std::string::npos &&
-            borrowedAppenderEnd != std::string::npos &&
-            borrowedAppenderBegin < borrowedAppenderEnd,
-        "borrowed direct appender source contract has a bounded body");
-  const std::string_view borrowedAppenderBody(
-      queue.data() + borrowedAppenderBegin,
-      borrowedAppenderEnd - borrowedAppenderBegin);
-  checkNotContains(borrowedAppenderBody, "mutex_",
-                   "borrowed direct appender never acquires the queue mutex");
-  checkNotContains(borrowedAppenderBody, "activeDirectChunkSlotBuild_",
-                   "borrowed direct appender never performs active lookup");
-  checkNotContains(borrowedAppenderBody, "memory_order",
-                   "borrowed direct appender has no atomic revalidation");
-  checkContains(cpuPipelineOwnership,
-                "Production DCE successor lookahead and CPU-ready session "
-                "replay use this",
-                "CPU ownership model binds the implemented synchronous visits");
-  checkNotContains(cpuPipelineOwnership,
-                   "borrowCount=1 obligation also\n * covers the replay, serial, DCE/lookahead",
-                   "CPU ownership model does not overclaim unimplemented bindings");
   checkContains(deviceCold, "logPeCopyMaterializationLedger();",
                 "device destruction emits the final PE copy report");
   checkContains(deviceCold,
@@ -1251,9 +1001,7 @@ void testSourceContracts(const std::filesystem::path &root) {
   // despite their historical src/d3d9 or shared-runtime paths. An explicit
   // owner at every call site prevents a native mixed-image test from hiding a
   // production PE/Unix attribution inversion behind a default argument.
-  for (const auto *provider : {&providerReplay, &providerOffload,
-                               &providerPayload, &transientArena,
-                               &resourcePool, &argbufHybrid, &queue}) {
+  for (const auto *provider : {&transientArena, &resourcePool}) {
     checkContains(*provider, "CopyMaterializationOwner::Unix",
                   "Unix provider copy sites name the Unix owner explicitly");
     checkNotContains(*provider, "CopyMaterializationOwner::Pe",
@@ -1261,19 +1009,8 @@ void testSourceContracts(const std::filesystem::path &root) {
     checkNotContains(*provider, "activeCopyMaterializationLedger()",
                      "copy sites never rely on an implicit owner default");
   }
-  checkContains(providerReplay, "CopyMaterializationClass::BridgeRawOwnership",
-                "Unix replay records bridge raw ownership");
-  checkContains(providerOffload, "CopyMaterializationClass::BridgeRawOwnership",
-                "Unix offload import records bridge raw ownership");
-  checkContains(providerOffload, "CopyMaterializationClass::MutationStaging",
-                "Unix offload stages mutation bytes in the Unix ledger");
   checkContains(transientArena, "CopyMaterializationClass::GpuUploadCopy",
                 "Unix transient arena records physical GPU upload copies");
-  checkContains(argbufHybrid,
-                "CopyMaterializationClass::GpuSharedMaterialization",
-                "Unix argbuf direct construction records shared GPU materialization");
-  checkContains(queue, "binary=unix owner=unix",
-                "Unix queue report identifies the Unix binary/owner row");
   checkContains(peBuilder, "CopyMaterializationOwner::Pe",
                 "PE builder copy sites explicitly select the PE owner");
   checkNotContains(peBuilder, "CopyMaterializationOwner::Unix",

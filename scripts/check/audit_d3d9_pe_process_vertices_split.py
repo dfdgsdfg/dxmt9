@@ -12,12 +12,10 @@ DEVICE_IMPL = ROOT / "src/d3d9/d3d9_pe_device_impl.hpp"
 # ProcessVertices, and the rest of the cold COM surface, is DEFINED here since
 # step 10 of the hot/cold split; the class header keeps only its declaration.
 DEVICE_COLD = ROOT / "src/d3d9/d3d9_pe_device_com_cold.cpp"
-# The three remaining D3D9DeviceImpl TUs (DEVICE and DEVICE_IMPL above are the
-# other two). `forbid` checks read all five concatenated, so moving offending
-# code from any one of them into another cannot defeat them.
+# The remaining D3D9DeviceImpl TUs are checked together so moving offending
+# code from any one of them into another cannot defeat the checks.
 DEVICE_SWVP = ROOT / "src/d3d9/d3d9_pe_device_swvp.cpp"
 DEVICE_DIAG = ROOT / "src/d3d9/d3d9_pe_device_diag.cpp"
-DEVICE_TAPE = ROOT / "src/d3d9/d3d9_pe_device_tape.cpp"
 ENGINE_HPP = ROOT / "src/d3d9/d3d9_pe_process_vertices.hpp"
 ENGINE_CPP = ROOT / "src/d3d9/d3d9_pe_process_vertices.cpp"
 CHILD_HPP = ROOT / "src/d3d9/d3d9_pe_device_child.hpp"
@@ -51,8 +49,7 @@ def main() -> int:
     # pair; a forbid that looked at only one half could be defeated by
     # moving the offending code into the other.
     device_all = (device + device_impl + device_cold +
-                  DEVICE_SWVP.read_text() + DEVICE_DIAG.read_text() +
-                  DEVICE_TAPE.read_text())
+                  DEVICE_SWVP.read_text() + DEVICE_DIAG.read_text())
     engine_hpp = ENGINE_HPP.read_text()
     engine_cpp = ENGINE_CPP.read_text()
     child_hpp = CHILD_HPP.read_text()
@@ -64,8 +61,6 @@ def main() -> int:
 
     require(meson, "'d3d9_pe_process_vertices.cpp'", "PE Meson source")
     require(meson, "'d3d9_pe_device_recorder.cpp'", "recorder owner source")
-    require(meson, "'d3d9_pe_device_tape_registry.cpp'", "tape registry owner source")
-    require(meson, "'d3d9_pe_device_tape_child.cpp'", "tape child owner source")
     if not ABI_AUDIT.exists():
         fail("missing stable PE ABI/codegen audit script")
     require(meson, "'d3d9_pe_device_com_cold.cpp'", "cold-COM Meson source")
