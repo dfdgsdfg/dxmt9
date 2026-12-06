@@ -55,8 +55,14 @@ bool DirectWireSlab::finishDecode() noexcept {
 DirectWireSlabPool::DirectWireSlabPool(std::size_t count) : slots_(count) {}
 DirectWireSlabPool::~DirectWireSlabPool() { requireOwnership(inUse_ == 0); }
 std::optional<DirectWireSlab> DirectWireSlabPool::tryAcquire(std::size_t bytes) {
-  if (bytes == 0 || bytes > D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES) return std::nullopt;
-  std::lock_guard lock(mutex_);
+  DirectWireSlab slab;
+  if (tryAcquire(bytes, slab) != SlabAcquireStatus::Acquired) return std::nullopt;
+  return slab;
+}
+SlabAcquireStatus DirectWireSlabPool::tryAcquire(std::size_t bytes, DirectWireSlab& out) {
+  if (bytes == 0 || bytes > D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES)
+    return SlabAcquireStatus::InvalidSize;
+  std::unique_lock lock(mutex_);
   // Prefer an already-large-enough free slab, avoiding cold growth caused
   // merely by a different release order.
   std::size_t chosen = slots_.size();
@@ -65,11 +71,11 @@ std::optional<DirectWireSlab> DirectWireSlabPool::tryAcquire(std::size_t bytes) 
     if (chosen == slots_.size()) chosen = i;
     if (slots_[i].capacity >= bytes) { chosen = i; break; }
   }
-  if (chosen == slots_.size()) return std::nullopt;
+  if (chosen == slots_.size()) return SlabAcquireStatus::Exhausted;
   auto& slot = slots_[chosen];
   if (slot.capacity < bytes) {
     std::unique_ptr<std::byte[]> storage(new (std::nothrow) std::byte[bytes]);
-    if (!storage) return std::nullopt;
+    if (!storage) return SlabAcquireStatus::AllocationFailed;
     slot.bytes = std::move(storage);
     slot.capacity = bytes;
     ++allocations_;
@@ -82,7 +88,14 @@ std::optional<DirectWireSlab> DirectWireSlabPool::tryAcquire(std::size_t bytes) 
   slab.size_ = bytes;
   slab.capacity_ = slot.capacity;
   slab.id_ = chosen;
-  return slab;
+  lock.unlock();
+  out = std::move(slab);
+  return SlabAcquireStatus::Acquired;
+}
+bool DirectWireSlabPool::waitForFreeSlot(std::chrono::milliseconds timeout) {
+  std::unique_lock lock(mutex_);
+  freeCv_.wait_for(lock, timeout, [&] { return inUse_ < slots_.size(); });
+  return inUse_ < slots_.size();
 }
 bool DirectWireSlabPool::release(DirectWireSlab&& slab) noexcept {
   std::lock_guard lock(mutex_);
@@ -92,6 +105,7 @@ bool DirectWireSlabPool::release(DirectWireSlab&& slab) noexcept {
   if (!slot.inUse || slot.bytes.get() != slab.data_) return false;
   slot.inUse = false;
   --inUse_;
+  freeCv_.notify_all();
   slab.pool_ = nullptr;
   slab.data_ = nullptr;
   slab.size_ = slab.capacity_ = slab.id_ = 0;

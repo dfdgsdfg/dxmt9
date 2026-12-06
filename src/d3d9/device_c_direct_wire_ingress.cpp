@@ -2,6 +2,7 @@
 #include "dxmt9/dxmt9_device.hpp"
 #include <limits>
 #include "device_c_direct_wire_ingress.hpp"
+#include "util/log/log.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -78,9 +79,12 @@ DirectWireIngressStatus capture(const ImportedChunkView& view,
   auto& bufferIndices = scratch.bufferIndices;
   const auto bytes = static_cast<std::size_t>(view.header.payloadArenaOffset) +
       view.header.payloadArenaSize;
-  auto slab = pool.tryAcquire(bytes);
-  if (!slab) return DirectWireIngressStatus::NoStorage;
-  candidate.slab = std::move(*slab);
+  switch (pool.tryAcquire(bytes, candidate.slab)) {
+  case SlabAcquireStatus::Acquired: break;
+  case SlabAcquireStatus::InvalidSize: return DirectWireIngressStatus::InvalidWire;
+  case SlabAcquireStatus::Exhausted: return DirectWireIngressStatus::NoStorage;
+  case SlabAcquireStatus::AllocationFailed: return DirectWireIngressStatus::AllocationFailed;
+  }
   const auto zeroGap = [&](std::size_t begin, std::size_t end) {
     if (end > begin) std::memset(candidate.slab.data() + begin, 0, end - begin);
   };
@@ -216,9 +220,10 @@ DirectWireIngressStatus prepareDirectWireChunk(
   } catch (...) { return DirectWireIngressStatus::AllocationFailed; }
 }
 DirectWireIngressStatus submitDirectWireChunk(direct_wire::ValidatedWireChunk&& chunk,
-    direct_wire::DirectEncodeQueue& queue, bool waitIfFull) noexcept {
+    direct_wire::DirectEncodeQueue& queue, bool waitIfFull,
+    std::uint64_t* outPresentOrdinal) noexcept {
   try {
-    return queue.enqueueWireChunk(std::move(chunk), waitIfFull)
+    return queue.enqueueWireChunk(std::move(chunk), waitIfFull, outPresentOrdinal)
         ? DirectWireIngressStatus::Accepted : DirectWireIngressStatus::QueueRejected;
   } catch (...) { return DirectWireIngressStatus::AllocationFailed; }
 }
@@ -310,37 +315,86 @@ std::span<const std::byte> directSpan(const D9CWireHandle& token, std::uint32_t 
   const auto* ptr = reinterpret_cast<const std::byte*>(static_cast<std::uintptr_t>(address));
   return ptr ? std::span<const std::byte>(ptr, size) : std::span<const std::byte>{};
 }
+template<typename Prepare>
+std::int32_t commitPrepared(std::size_t wireBytes, direct_wire::DirectWireSlabPool& pool,
+    direct_wire::DirectEncodeQueue& queue, bool waitIfFull,
+    std::uint64_t* outPresentOrdinal, Prepare prepare) noexcept {
+  direct_wire::ValidatedWireChunk owned;
+  DirectWireIngressStatus status;
+  for (;;) {
+    if (waitIfFull && !queue.waitAdmission(wireBytes)) {
+      status = queue.isStoppedOrFailStopped() ||
+          (wireBytes != 0 && wireBytes <= queue.maxBytes())
+          ? DirectWireIngressStatus::QueueRejected : DirectWireIngressStatus::InvalidWire;
+      break;
+    }
+    status = prepare(owned);
+    if (!waitIfFull || status != DirectWireIngressStatus::NoStorage || pool.slotCount() == 0)
+      break;
+    if (queue.isStoppedOrFailStopped()) {
+      status = DirectWireIngressStatus::QueueRejected;
+      break;
+    }
+    pool.waitForFreeSlot(std::chrono::milliseconds(1));
+  }
+  if (status == DirectWireIngressStatus::Accepted)
+    status = submitDirectWireChunk(std::move(owned), queue, waitIfFull, outPresentOrdinal);
+  if (status != DirectWireIngressStatus::Accepted) {
+    const auto p = queue.progress();
+    util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
+        "ingress status=%u wireBytes=%zu poolInUse=%zu poolSlots=%zu "
+        "queuedItems=%zu queuedBytes=%zu pendingCompletions=%zu "
+        "admitted=%llu encoded=%llu seq=%llu present=%llu completed=%llu "
+        "presentCompleted=%llu stopped=%u failStop=%u",
+        static_cast<unsigned>(status), wireBytes, pool.inUseCount(), pool.slotCount(),
+        p.queuedItems, p.queuedBytes, p.pendingCompletions,
+        static_cast<unsigned long long>(p.lastAdmittedOrdinal),
+        static_cast<unsigned long long>(p.encodedOrdinal),
+        static_cast<unsigned long long>(p.lastAdmittedSeqId),
+        static_cast<unsigned long long>(p.lastPresentOrdinal),
+        static_cast<unsigned long long>(p.completedSeqId),
+        static_cast<unsigned long long>(p.presentCompletedSeqId),
+        static_cast<unsigned>(p.stopped), static_cast<unsigned>(p.failStop));
+  }
+  return directResult(status);
+}
 } // namespace
 
 std::int32_t commitDirectWireChunk(D9CDevice* device, const D9CCommandChunk& chunk,
     direct_wire::DirectWireSlabPool& pool, direct_wire::DirectEncodeQueue& queue,
-    bool waitIfFull) noexcept {
+    bool waitIfFull, std::uint64_t* outPresentOrdinal) noexcept {
   if (!device || chunk.version != D9C_COMMAND_CHUNK_VERSION ||
       wireHandleValue(chunk.handles) || !chunk.recordBytes ||
       chunk.recordBytes > D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES)
     return core::D3DERR_INVALIDCALL;
-  direct_wire::ValidatedWireChunk owned;
   const CommandChunkEnvelope envelope{chunk.version, chunk.recordCount,
       chunk.handleCount, chunk.producerIdentity};
-  auto status = prepareDirectWireChunk(directSpan(chunk.records, chunk.recordBytes),
-      envelope, device->wireObjects, directHooks(device), pool, owned);
-  if (status == DirectWireIngressStatus::Accepted)
-    status = submitDirectWireChunk(std::move(owned), queue, waitIfFull);
-  return directResult(status);
+  const auto blob = directSpan(chunk.records, chunk.recordBytes);
+  if (!validateCommandChunk(blob, envelope).valid()) return core::D3DERR_INVALIDCALL;
+  return commitPrepared(chunk.recordBytes, pool, queue, waitIfFull, outPresentOrdinal,
+      [&](auto& owned) {
+        return prepareDirectWireChunk(blob, envelope, device->wireObjects,
+            directHooks(device), pool, owned);
+      });
 }
 std::int32_t commitDirectWireChunk(D9CDevice* device,
     const D9CCommandChunkSegmentedTransportV1& transport,
     direct_wire::DirectWireSlabPool& pool, direct_wire::DirectEncodeQueue& queue,
-    bool waitIfFull) noexcept {
+    bool waitIfFull, std::uint64_t* outPresentOrdinal) noexcept {
   if (!device) return core::D3DERR_INVALIDCALL;
-  direct_wire::ValidatedWireChunk owned;
-  auto status = prepareDirectWireChunk(transport,
-      directSpan(transport.records, transport.recordBytes),
-      directSpan(transport.handles, transport.handleBytes),
-      directSpan(transport.payload, transport.payloadBytes), device->wireObjects,
-      directHooks(device), pool, owned);
-  if (status == DirectWireIngressStatus::Accepted)
-    status = submitDirectWireChunk(std::move(owned), queue, waitIfFull);
-  return directResult(status);
+  const auto records = directSpan(transport.records, transport.recordBytes);
+  const auto handles = directSpan(transport.handles, transport.handleBytes);
+  const auto payload = directSpan(transport.payload, transport.payloadBytes);
+  const CommandChunkEnvelope envelope{D9C_COMMAND_CHUNK_VERSION,
+      transport.header.recordCount, transport.header.handleCount, transport.producerIdentity};
+  if (!validateSegmentedCommandChunk(transport, records, handles, payload, envelope).valid())
+    return core::D3DERR_INVALIDCALL;
+  const auto wireBytes = static_cast<std::size_t>(transport.header.payloadArenaOffset) +
+      transport.header.payloadArenaSize;
+  return commitPrepared(wireBytes, pool, queue, waitIfFull, outPresentOrdinal,
+      [&](auto& owned) {
+        return prepareDirectWireChunk(transport, records, handles, payload,
+            device->wireObjects, directHooks(device), pool, owned);
+      });
 }
 } // namespace dxmt9::d3d9

@@ -1,6 +1,8 @@
 #include "../../../src/dxmt9/dxmt9_direct_wire_storage.hpp"
 #include "dxmt9/device_c.h"
 
+#include <chrono>
+#include <future>
 #include <cstdlib>
 #include <iostream>
 #include <type_traits>
@@ -14,6 +16,26 @@ void check(bool value, const char* message) {
   if (!value) { std::cerr << "FAIL: " << message << '\n'; std::exit(1); }
 }
 void released(void* counter) noexcept { ++*static_cast<unsigned*>(counter); }
+
+void slabWaits() {
+  using namespace std::chrono_literals;
+  dw::DirectWireSlabPool pool(1), empty(0);
+  check(pool.slotCount() == 1 && empty.slotCount() == 0, "fixed slot counts");
+  dw::DirectWireSlab slab, rejected;
+  check(pool.tryAcquire(0, rejected) == dw::SlabAcquireStatus::InvalidSize,
+      "detailed invalid size");
+  check(pool.tryAcquire(8, slab) == dw::SlabAcquireStatus::Acquired,
+      "detailed acquire");
+  check(pool.tryAcquire(8, rejected) == dw::SlabAcquireStatus::Exhausted,
+      "exhaustion distinct from allocation failure");
+  check(!pool.waitForFreeSlot(10ms), "full pool times out");
+  auto waiter = std::async(std::launch::async, [&] { return pool.waitForFreeSlot(2s); });
+  check(waiter.wait_for(20ms) == std::future_status::timeout, "wait parks while full");
+  check(slab.finishDecode() && pool.release(std::move(slab)), "release wakes waiter");
+  check(waiter.wait_for(200ms) == std::future_status::ready && waiter.get(),
+      "free slot wakes promptly");
+  check(pool.waitForFreeSlot(0ms) && !empty.waitForFreeSlot(0ms), "immediate predicate");
+}
 
 void slabs() {
   dw::DirectWireSlabPool pool(2), wrongPool(1);
@@ -171,6 +193,7 @@ int main() {
   static_assert(!std::is_copy_constructible_v<dw::DirectWireCompletionRecord>);
   static_assert(std::is_nothrow_move_constructible_v<dw::ValidatedWireChunk>);
   static_assert(std::is_nothrow_move_constructible_v<dw::DirectWireCompletionRecord>);
+  slabWaits();
   slabs();
   chunks();
   std::cout << "direct wire storage: " << checks << " checks passed\n";
