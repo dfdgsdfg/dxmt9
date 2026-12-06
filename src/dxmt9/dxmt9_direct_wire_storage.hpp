@@ -2,6 +2,8 @@
 
 #include "dxmt9/core_constants.hpp"
 
+#include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <memory>
 #include <mutex>
@@ -42,6 +44,8 @@ private:
   bool activeReader_ = false, decodeFinished_ = false;
 };
 
+enum class SlabAcquireStatus { Acquired, InvalidSize, Exhausted, AllocationFailed };
+
 class DirectWireSlabPool {
 public:
   static constexpr std::size_t kDefaultSlabCount = 32; // kCommandChunkCount
@@ -50,6 +54,9 @@ public:
   DirectWireSlabPool(const DirectWireSlabPool&) = delete;
   DirectWireSlabPool& operator=(const DirectWireSlabPool&) = delete;
   std::optional<DirectWireSlab> tryAcquire(std::size_t bytes);
+  SlabAcquireStatus tryAcquire(std::size_t bytes, DirectWireSlab& out);
+  std::size_t slotCount() const noexcept { return slots_.size(); }
+  bool waitForFreeSlot(std::chrono::milliseconds timeout);
   // On rejection the caller retains ownership, including active reader state.
   bool release(DirectWireSlab&& slab) noexcept;
   std::size_t inUseCount() const;
@@ -63,6 +70,7 @@ private:
     bool inUse = false;
   };
   mutable std::mutex mutex_;
+  std::condition_variable freeCv_;
   std::vector<Slot> slots_;
   std::size_t inUse_ = 0, allocations_ = 0;
 };

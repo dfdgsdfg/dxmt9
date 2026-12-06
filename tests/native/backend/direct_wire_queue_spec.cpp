@@ -35,6 +35,36 @@ ValidatedWireChunk chunk(DirectWireSlabPool& pool, std::atomic<unsigned>& releas
   result.handles.push_back(std::move(handle));
   return result;
 }
+void admissionAndPresentOrdinals() {
+  DirectWireSlabPool pool;
+  std::atomic<unsigned> releases{0};
+  DirectEncodeQueue queue(1, 8);
+  assert(queue.maxBytes() == 8);
+  assert(!queue.waitAdmission(0) && !queue.waitAdmission(9));
+  DirectEncodeQueue empty(0, 8);
+  assert(!empty.waitAdmission(1));
+  for (std::uint64_t i = 0; i < 3; ++i) {
+    std::uint64_t ordinal = 99;
+    assert(queue.enqueueWireChunk(chunk(pool, releases, i != 0), false, &ordinal));
+    assert(ordinal == i);
+    auto waiter = std::async(std::launch::async, [&] { return queue.waitAdmission(8); });
+    assert(waiter.wait_for(20ms) == std::future_status::timeout);
+    DirectQueueItem item;
+    assert(queue.dequeueNext(item, false));
+    assert(waiter.get());
+    assert(queue.markItemEncoded(i + 1));
+  }
+  for (bool fail : {false, true}) {
+    DirectEncodeQueue terminal(1, 8);
+    assert(terminal.enqueueWireChunk(chunk(pool, releases), false));
+    auto waiter = std::async(std::launch::async, [&] { return terminal.waitAdmission(8); });
+    assert(waiter.wait_for(20ms) == std::future_status::timeout);
+    if (fail) terminal.enterFailStop();
+    else terminal.requestShutdown();
+    assert(waiter.wait_for(200ms) == std::future_status::ready && !waiter.get());
+    assert(terminal.isStoppedOrFailStopped());
+  }
+}
 void fifoAndDrain() {
   DirectWireSlabPool pool;
   std::atomic<unsigned> releases{0};
@@ -196,6 +226,7 @@ int main() {
   static_assert(!std::is_copy_constructible_v<DirectManagedMutationTask>);
   static_assert(!std::is_copy_constructible_v<DirectQueueItem>);
   static_assert(std::is_nothrow_move_constructible_v<DirectQueueItem>);
+  admissionAndPresentOrdinals();
   fifoAndDrain();
   backPressureAndRollback();
   terminalBroadcast(false);

@@ -49,7 +49,11 @@ public:
   DirectEncodeQueue(const DirectEncodeQueue&) = delete;
   DirectEncodeQueue& operator=(const DirectEncodeQueue&) = delete;
   // Consumes ownership even on rejection; sequence identities change only on success.
-  bool enqueueWireChunk(ValidatedWireChunk&& chunk, bool waitIfFull);
+  bool enqueueWireChunk(ValidatedWireChunk&& chunk, bool waitIfFull,
+      std::uint64_t* outPresentOrdinal = nullptr);
+  std::size_t maxBytes() const noexcept { return maxBytes_; }
+  bool isStoppedOrFailStopped() const;
+  bool waitAdmission(std::size_t bytes);
   bool enqueueManagedMutation(DirectManagedMutationTask&& task, bool waitIfFull);
   bool dequeueNext(DirectQueueItem& out, bool waitIfEmpty);
   bool hasNextWireChunkReady() const;
@@ -67,7 +71,8 @@ public:
   DirectQueueProgress progress() const;
 
 private:
-  bool enqueue(DirectQueueItem&& item, bool waitIfFull);
+  bool enqueue(DirectQueueItem&& item, bool waitIfFull,
+      std::uint64_t* outPresentOrdinal = nullptr);
   bool waitOrdinalLocked(std::unique_lock<std::mutex>& lock, std::uint64_t target);
   void broadcast();
   const std::size_t maxBytes_;

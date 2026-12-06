@@ -9,13 +9,14 @@ namespace dxmt9::direct_wire {
 DirectEncodeQueue::DirectEncodeQueue(std::size_t maxItems, std::size_t maxBytes)
     : maxBytes_(maxBytes), ring_(std::min(maxItems, kDefaultMaxItems)) {}
 
-bool DirectEncodeQueue::enqueueWireChunk(ValidatedWireChunk&& chunk, bool waitIfFull) {
+bool DirectEncodeQueue::enqueueWireChunk(ValidatedWireChunk&& chunk, bool waitIfFull,
+    std::uint64_t* outPresentOrdinal) {
   DirectQueueItem item;
   item.chargedBytes = chunk.slab.size();
   item.payload = std::move(chunk);
   const auto& wire = std::get<ValidatedWireChunk>(item.payload);
   if (wire.slab.empty() || wire.chunkSeqId != 0 || wire.presentOrdinal != 0) return false;
-  return enqueue(std::move(item), waitIfFull);
+  return enqueue(std::move(item), waitIfFull, outPresentOrdinal);
 }
 
 bool DirectEncodeQueue::enqueueManagedMutation(DirectManagedMutationTask&& task,
@@ -30,7 +31,22 @@ bool DirectEncodeQueue::enqueueManagedMutation(DirectManagedMutationTask&& task,
   return enqueue(std::move(item), waitIfFull);
 }
 
-bool DirectEncodeQueue::enqueue(DirectQueueItem&& item, bool waitIfFull) {
+bool DirectEncodeQueue::isStoppedOrFailStopped() const {
+  std::lock_guard lock(mutex_);
+  return progress_.stopped || progress_.failStop;
+}
+bool DirectEncodeQueue::waitAdmission(std::size_t bytes) {
+  std::unique_lock lock(mutex_);
+  if (bytes == 0 || bytes > maxBytes_ || ring_.empty()) return false;
+  admissionCv_.wait(lock, [&] {
+    return progress_.stopped || progress_.failStop ||
+        (progress_.queuedItems < ring_.size() && bytes <= maxBytes_ - progress_.queuedBytes);
+  });
+  return !progress_.stopped && !progress_.failStop;
+}
+
+bool DirectEncodeQueue::enqueue(DirectQueueItem&& item, bool waitIfFull,
+    std::uint64_t* outPresentOrdinal) {
   std::unique_lock lock(mutex_);
   if (item.chargedBytes == 0 || item.chargedBytes > maxBytes_ || ring_.empty()) return false;
   const auto full = [&] {
@@ -53,6 +69,7 @@ bool DirectEncodeQueue::enqueue(DirectQueueItem&& item, bool waitIfFull) {
     wire->chunkSeqId = ++progress_.lastAdmittedSeqId;
     if (wire->hasPresent) wire->presentOrdinal = ++progress_.lastPresentOrdinal;
   }
+  if (outPresentOrdinal) *outPresentOrdinal = wire ? wire->presentOrdinal : 0;
   progress_.queuedBytes += item.chargedBytes;
   ring_[(head_ + progress_.queuedItems) % ring_.size()].emplace(std::move(item));
   ++progress_.queuedItems;

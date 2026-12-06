@@ -40,6 +40,7 @@ CommandQueue::CommandQueue(WMT::Device device, core::BackendLimits limits)
   directEncodeThread_ = std::thread([this] { runDirectWireEncodeLoop(); });
 }
 CommandQueue::~CommandQueue() {
+  abortPresentOrdinalWaits();
   if (queue_) (void)drainDirectEncodeQueue();
   directEncodeQueue_.requestShutdown();
   if (directEncodeThread_.joinable()) directEncodeThread_.join();
@@ -73,12 +74,20 @@ query::Poll CommandQueue::pollQueryFence(const query::EndReceipt& receipt, bool 
 }
 void CommandQueue::waitPresentOrdinalBoundary(std::uint64_t ordinal,
     std::uint32_t latency, std::uint32_t, bool displaySyncEnabled) {
-  if (!displaySyncEnabled && latency == core::kDefaultFrameLatency) latency = 1;
-  const auto target = ordinal > latency ? ordinal - latency : 0;
+  const std::uint32_t effectiveLatency =
+      (!displaySyncEnabled && latency == core::kDefaultFrameLatency) ? 1u : latency;
+  const auto target = presentOrdinalBoundaryTarget(ordinal, effectiveLatency);
+  if (target == 0) return;
   std::unique_lock lock(mutex_);
+  if (completedPresentOrdinal_ >= target || presentOrdinalAborted_ || stop_) return;
+  perf::countPresentOrdinalBoundaryWait();
+  const auto begin = std::chrono::steady_clock::now();
   presentCompletedCv_.wait(lock, [&] {
     return completedPresentOrdinal_ >= target || presentOrdinalAborted_ || stop_;
   });
+  perf::countPresentOrdinalBoundaryWaitNs(static_cast<std::uint64_t>(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(
+          std::chrono::steady_clock::now() - begin).count()));
 }
 void CommandQueue::abortPresentOrdinalWaits() {
   std::lock_guard lock(mutex_);

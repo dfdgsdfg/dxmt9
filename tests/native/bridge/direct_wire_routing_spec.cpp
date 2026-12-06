@@ -1,4 +1,6 @@
 #include "device_c_direct_queue.hpp"
+#include "device_c_direct_wire_ingress.hpp"
+#include "dxmt9/dxmt9_command_queue.hpp"
 #include "device_c_common.hpp"
 #include "device_c_chunk_validate.hpp"
 #include "dxmt9/dxmt9_device.hpp"
@@ -174,6 +176,92 @@ int main() {
     assert(ready == bypass);
     assert(d3d9::drainDirectQueue(device));
   };
+  // More than the entire slab pool must survive a stalled encode consumer.
+  std::atomic<unsigned> accepted{0};
+  checkDrain([&] {
+    for (unsigned i = 0; i < 36; ++i) {
+      if (dxmt9c_device_commit_chunk(device, &chunk) != core::D3D_OK) return false;
+      ++accepted;
+    }
+    return true;
+  }, false);
+  assert(accepted == 36);
+
+  // Exercise the slab-wait branch independently of admission (a different
+  // producer can consume the last slab between admission and capture).
+  for (bool segmented : {false, true}) {
+    DirectWireSlabPool fullPool(1);
+    auto held = fullPool.tryAcquire(8);
+    DirectEncodeQueue queue;
+    D9CCommandChunkSegmentedTransportV1 transport{};
+    transport.header = header;
+    transport.recordBytes = sizeof(records);
+    transport.handleBytes = sizeof(handles);
+    transport.payloadBytes = header.payloadArenaSize;
+    const auto token = [](const void* p) {
+      const auto a = reinterpret_cast<std::uintptr_t>(p);
+      return D9CWireHandle{static_cast<std::uint32_t>(a), static_cast<std::uint32_t>(a >> 32)};
+    };
+    transport.records = token(blob.data() + header.recordTableOffset);
+    transport.handles = token(blob.data() + header.handleTableOffset);
+    transport.payload = token(payload);
+    auto producer = std::async(std::launch::async, [&] {
+      return segmented ? d3d9::commitDirectWireChunk(device, transport, fullPool, queue, true)
+          : d3d9::commitDirectWireChunk(device, chunk, fullPool, queue, true);
+    });
+    const auto blocked = producer.wait_for(std::chrono::milliseconds(50));
+    // A malformed wire must reject without joining this otherwise blocked wait.
+    auto malformed = chunk;
+    malformed.recordCount = 0;
+    assert(d3d9::commitDirectWireChunk(device, malformed, fullPool, queue, true) ==
+        core::D3DERR_INVALIDCALL);
+    queue.enterFailStop();
+    assert(blocked == std::future_status::timeout);
+    assert(producer.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
+    assert(producer.get() == core::D3DERR_DEVICELOST);
+  }
+
+  {
+    DirectWireSlabPool pool(1), empty(0);
+    DirectEncodeQueue queue;
+    auto held = pool.tryAcquire(8);
+    auto producer = std::async(std::launch::async, [&] {
+      return d3d9::commitDirectWireChunk(device, chunk, pool, queue, true);
+    });
+    const auto blocked = producer.wait_for(std::chrono::milliseconds(50));
+    held.reset();
+    assert(blocked == std::future_status::timeout);
+    assert(producer.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
+    assert(producer.get() == core::D3D_OK);
+    DirectQueueItem item;
+    assert(queue.dequeueNext(item, false));
+    assert(queue.markItemEncoded(item.fifoOrdinal));
+    assert(d3d9::commitDirectWireChunk(device, chunk, empty, queue, true) == core::E_OUTOFMEMORY);
+  }
+
+  // Null-Metal queue isolates ordinal wake policy from driver timing.
+  {
+    DirectWireSlabPool pool;
+    CommandQueue queue(WMT::Device{}, {});
+    ValidatedWireChunk wire;
+    wire.slab = std::move(*pool.tryAcquire(8));
+    wire.hasPresent = true;
+    assert(queue.directEncodeQueue().enqueueWireChunk(std::move(wire), false));
+    auto paced = std::async(std::launch::async, [&] {
+      queue.waitPresentOrdinalBoundary(2, 1, 1, true);
+    });
+    assert(paced.wait_for(std::chrono::milliseconds(50)) == std::future_status::timeout);
+    queue.completeDirectWireChunk(1, true, 1, true);
+    assert(paced.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
+    paced.get();
+    auto aborted = std::async(std::launch::async, [&] {
+      queue.waitPresentOrdinalBoundary(3, 1, 1, true);
+    });
+    assert(aborted.wait_for(std::chrono::milliseconds(50)) == std::future_status::timeout);
+    queue.abortPresentOrdinalWaits();
+    assert(aborted.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
+    aborted.get();
+  }
   auto* plain = dxmt9c_device_create_vertex_buffer(device, 16, 0, 0, 0);
   auto* dynamic = dxmt9c_device_create_vertex_buffer(device, 16, 0x200, 0, 0);
   assert(plain && dynamic);

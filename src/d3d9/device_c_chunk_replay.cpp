@@ -33,8 +33,15 @@ extern "C" int32_t dxmt9c_device_commit_chunk(
   if (!upper || !upper->directEncodeQueue())
     return dxmt9::core::D3DERR_DEVICELOST;
   if (!d->directWireSlabPool) return dxmt9::core::D3DERR_INVALIDCALL;
-  return dxmt9::d3d9::commitDirectWireChunk(d, *chunk,
-      *d->directWireSlabPool, *upper->directEncodeQueue(), true);
+  std::uint64_t presentOrdinal = 0;
+  const auto hr = dxmt9::d3d9::commitDirectWireChunk(d, *chunk,
+      *d->directWireSlabPool, *upper->directEncodeQueue(), true, &presentOrdinal);
+  if (hr == dxmt9::core::D3D_OK && presentOrdinal != 0) {
+    const auto& pp = d->dev().presentParameters();
+    upper->waitPresentOrdinalBoundary(presentOrdinal, pp.backBufferCount,
+        pp.presentationInterval != dxmt9::core::PresentInterval::Immediate);
+  }
+  return hr;
 }
 
 extern "C" int32_t dxmt9c_device_commit_chunk_segmented(
@@ -47,6 +54,13 @@ extern "C" int32_t dxmt9c_device_commit_chunk_segmented(
   if (!upper || !upper->directEncodeQueue())
     return dxmt9::core::D3DERR_DEVICELOST;
   if (!d->directWireSlabPool) return dxmt9::core::D3DERR_INVALIDCALL;
-  return dxmt9::d3d9::commitDirectWireChunk(d, *transport,
-      *d->directWireSlabPool, *upper->directEncodeQueue(), true);
+  std::uint64_t presentOrdinal = 0;
+  const auto hr = dxmt9::d3d9::commitDirectWireChunk(d, *transport,
+      *d->directWireSlabPool, *upper->directEncodeQueue(), true, &presentOrdinal);
+  if (hr == dxmt9::core::D3D_OK && presentOrdinal != 0) {
+    const auto& pp = d->dev().presentParameters();
+    upper->waitPresentOrdinalBoundary(presentOrdinal, pp.backBufferCount,
+        pp.presentationInterval != dxmt9::core::PresentInterval::Immediate);
+  }
+  return hr;
 }
