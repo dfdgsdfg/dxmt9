@@ -20,15 +20,6 @@ shader_bytecode_word_count_spec = executable(
 test('dxmt9-shader-bytecode-word-count-spec', shader_bytecode_word_count_spec,
      env: dxmt9_native_test_env)
 
-render_tape_event_checkpoint_authority_spec = executable(
-  'dxmt9-render-tape-event-checkpoint-authority-spec',
-  'render_tape_event_checkpoint_authority_spec.cpp',
-  include_directories: [dxmt9_inc, include_directories('../../../src/d3d9')],
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
-  link_args: dxmt9_test_link_args,
-)
-test('dxmt9-render-tape-event-checkpoint-authority-spec',
-     render_tape_event_checkpoint_authority_spec, env: dxmt9_native_test_env)
 
 pe_retainer_spec = executable(
   'dxmt9-pe-retainer-spec',
@@ -197,27 +188,7 @@ test('dxmt9-pe-buffer-lock-order-spec',
 # snapshot record is self-contained and the delta record is a subset of it. See
 # the header comment in the spec source for what this covers, and for what the
 # earlier mirror-based version covered that this does not.
-pe_full_snapshot_equivalence_spec = executable(
-  'dxmt9-pe-full-snapshot-equivalence-spec',
-  [
-    'pe_full_snapshot_equivalence_spec.cpp',
-    '../../../src/d3d9/d3d9_pe_producer.cpp',
-    '../../../src/d3d9/d3d9_pe_tape_bootstrap.cpp',
-    '../../../src/d3d9/d3d9_pe_chunk_builder.cpp',
-    '../../../src/d3d9/d3d9_pe_chunk_draw.cpp',
-  ],
-  include_directories: [
-    dxmt9_inc,
-    include_directories('../../../src/d3d9'),
-  ],
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
-  cpp_args: ['-DDXMT9_PE_SHADOW_TEST_SEAM=1'],
-  link_args: dxmt9_test_link_args,
-)
 
-test('dxmt9-pe-full-snapshot-equivalence-spec',
-     pe_full_snapshot_equivalence_spec,
-     env: dxmt9_native_test_env)
 
 # Host coverage for the pure core of DXMT9_PE_THREAD_SAMPLER: module-range
 # normalization, PC -> module classification, the bounded self-PC histogram,
@@ -415,105 +386,21 @@ texture_lock_shadow_spec = executable(
 
 test('dxmt9-texture-lock-shadow-spec', texture_lock_shadow_spec)
 
-# The provider spec creates and retires several native Metal devices in one
-# process.  Metal's shader-binary archive can race teardown of those short-lived
-# devices on macOS (including an objc_retain fault in Metal.DeviceArray), which
-# otherwise presents as an unbounded native-test hang.  Provider replay is
-# intentionally hermetic, so disable archive persistence for this test lane.
-render_tape_provider_test_env = environment()
-render_tape_provider_test_env.set('DXMT9_UPDATE_PE_PRODUCER_GOLDEN', '0')
-render_tape_provider_test_env.set('DXMT_DEBUG_DISABLE_SHADER_ARCHIVE', '1')
-if host_machine.system() == 'darwin'
-  if dxmt9_wine_install_path != ''
-    render_tape_provider_test_env.set(
-      'DYLD_LIBRARY_PATH', dxmt9_wine_unix_runtime_path)
-  endif
-endif
-
-# R-BACK-2.54 / R-BACK-2.55 command-chunk canonical ABI scaffolds. A1 pins the
-# layout/schema; later plan waves replace the focused behavior-test bodies.
 foreach spec : [
   ['chunk-record-layout', 'chunk_record_layout_spec.cpp'],
   ['chunk-record-registry', 'chunk_record_registry_spec.cpp'],
   ['chunk-record-validation', 'chunk_record_validation_spec.cpp'],
   ['direct-wire-ingress', 'direct_wire_ingress_spec.cpp'],
-  ['render-tape', 'render_tape_spec.cpp'],
-  ['render-tape-capture', 'render_tape_capture_spec.cpp'],
-  ['render-tape-arm-request', 'render_tape_arm_request_spec.cpp'],
-  ['render-tape-identity-v3', 'render_tape_identity_v3_spec.cpp'],
-  ['render-tape-identity-v4', 'render_tape_identity_v4_spec.cpp'],
-  ['render-tape-identity-v4-query', 'render_tape_identity_v4_query_spec.cpp'],
-  ['render-tape-execution-topology-v1', 'render_tape_execution_topology_v1_spec.cpp'],
-  ['render-tape-volume-layout', 'render_tape_volume_layout_spec.cpp'],
-  ['render-tape-projection', 'render_tape_projection_spec.cpp'],
-  ['render-tape-provider', 'render_tape_provider_spec.cpp'],
-  ['render-tape-source-plan', 'render_tape_source_plan_spec.cpp'],
-  ['render-tape-source-plan-v3', 'render_tape_source_plan_v3_spec.cpp'],
-  ['render-tape-source-plan-v4', 'render_tape_source_plan_v4_spec.cpp'],
-  ['render-tape-semantic-mapping-v4', 'render_tape_semantic_mapping_v4_spec.cpp'],
-  ['render-tape-identity-transfer-v3', 'render_tape_identity_transfer_v3_spec.cpp'],
-  ['render-tape-identity-transfer-v4', 'render_tape_identity_transfer_v4_spec.cpp'],
-  ['render-tape-snapshot-budget', 'render_tape_snapshot_budget_spec.cpp'],
-  ['render-tape-snapshot-budget-transfer', 'render_tape_snapshot_budget_transfer_spec.cpp'],
-  ['render-tape-snapshot-staging', 'render_tape_snapshot_staging_spec.cpp'],
 ]
-  sources = [spec[1]]
-  if spec[0] == 'render-tape-capture'
-    sources += [
-      '../../../src/d3d9/d3d9_pe_chunk_builder.cpp',
-      '../../../src/d3d9/d3d9_pe_chunk_nondraw.cpp',
-    ]
-  endif
-  dependencies = [dxmt9_dep, dxmt9_frontend_dep]
-  if spec[0] == 'render-tape-provider'
-    dependencies += [dxmt9_winemetal_dep]
-  endif
-  target = executable(
-    'dxmt9-' + spec[0] + '-spec',
-    sources,
+  target = executable('dxmt9-' + spec[0] + '-spec', spec[1],
     include_directories: dxmt9_inc,
-    dependencies: dependencies,
-    link_args: dxmt9_test_link_args,
-  )
-  if spec[0] == 'render-tape-provider'
-    test('dxmt9-' + spec[0] + '-spec', target,
-         env: render_tape_provider_test_env,
-         timeout: 60)
-  elif spec[0] == 'render-tape-snapshot-staging'
-    test('dxmt9-' + spec[0] + '-spec', target,
-         args: [join_paths(meson.project_source_root(),
-                          'src/d3d9/device_c_render_tape_present_capture.cpp')],
-         env: dxmt9_native_test_env)
-  else
-    test('dxmt9-' + spec[0] + '-spec', target,
-         env: dxmt9_native_test_env)
-  endif
-  if spec[0] == 'render-tape'
-    render_tape_fixture_spec = target
-  elif spec[0] == 'render-tape-capture'
-    render_tape_capture_fixture_spec = target
-  elif spec[0] == 'render-tape-identity-v3'
-    render_tape_identity_v3_fixture_spec = target
-  elif spec[0] == 'render-tape-identity-v4'
-    render_tape_identity_v4_fixture_spec = target
-  elif spec[0] == 'render-tape-projection'
-    render_tape_projection_fixture_spec = target
-  elif spec[0] == 'render-tape-provider'
-    render_tape_provider_fixture_spec = target
-  endif
+    dependencies: [dxmt9_dep, dxmt9_frontend_dep],
+    link_args: dxmt9_test_link_args)
+  test('dxmt9-' + spec[0] + '-spec', target, env: dxmt9_native_test_env)
 endforeach
 
 # Private, single-run original-input V4 qualification. This executable is not
 # registered as a routine test: the authenticated workload bundle is external.
-render_tape_v4_capture_diagnostic = executable(
-  'dxmt9-render-tape-v4-capture-diagnostic',
-  ['render_tape_v4_capture_diagnostic.cpp', '../backend/render_tape_encode_destination.mm'],
-  include_directories: dxmt9_inc,
-  objcpp_args: ['-fobjc-arc'],
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep,
-    dependency('appleframeworks', modules: ['Foundation', 'Metal'])],
-  link_args: dxmt9_test_link_args,
-)
 test('dxmt9-render-tape-cpu-v4-semantics-cli-spec', python3,
   args: [join_paths(meson.project_source_root(),
                    'scripts/check/test_render_tape_cpu_v4_semantics.py')],
@@ -558,47 +445,12 @@ render_tape_d24s8_test_env.set('MTL_DEBUG_LAYER', '1')
 if host_machine.system() == 'darwin' and dxmt9_wine_install_path != ''
   render_tape_d24s8_test_env.set('DYLD_LIBRARY_PATH', dxmt9_wine_unix_runtime_path)
 endif
-test('dxmt9-render-tape-d24s8-provider-metal-oracle',
-     render_tape_provider_fixture_spec,
-     args: ['--test-d24s8-oracle'],
-     env: render_tape_d24s8_test_env,
-     is_parallel: false,
-     timeout: 60)
-test('dxmt9-render-tape-rgba16f-metal-oracle',
-     render_tape_provider_fixture_spec,
-     args: ['--test-rgba16f-oracle'],
-     env: render_tape_d24s8_test_env,
-     is_parallel: false,
-     timeout: 60)
-test('dxmt9-render-tape-a8r8g8b8-metal-oracle',
-     render_tape_provider_fixture_spec,
-     args: ['--test-a8r8g8b8-oracle'],
-     env: render_tape_d24s8_test_env,
-     is_parallel: false,
-     timeout: 60)
-test('dxmt9-render-tape-r32f-metal-oracle',
-     render_tape_provider_fixture_spec,
-     args: ['--test-r32f-oracle'],
-     env: render_tape_d24s8_test_env,
-     is_parallel: false,
-     timeout: 60)
-test('dxmt9-render-tape-df24-produced-metal-oracle',
-     render_tape_provider_fixture_spec,
-     args: ['--test-df24-produced-oracle'],
-     env: render_tape_d24s8_test_env,
-     is_parallel: false,
-     timeout: 120)
 render_tape_query_test_env.set('DXMT9_UPDATE_PE_PRODUCER_GOLDEN', '0')
 render_tape_query_test_env.set('DXMT_DEBUG_DISABLE_SHADER_ARCHIVE', '1')
 render_tape_query_test_env.set('DXMT9_METAL_OCCLUSION', '1')
 if host_machine.system() == 'darwin' and dxmt9_wine_install_path != ''
   render_tape_query_test_env.set('DYLD_LIBRARY_PATH', dxmt9_wine_unix_runtime_path)
 endif
-test('dxmt9-render-tape-query-metal-oracle',
-     render_tape_provider_fixture_spec,
-     args: ['--test-query-oracle'],
-     env: render_tape_query_test_env,
-     timeout: 120)
 render_tape_event_checkpoint_test_env = environment()
 render_tape_event_checkpoint_test_env.set('DXMT9_UPDATE_PE_PRODUCER_GOLDEN', '0')
 render_tape_event_checkpoint_test_env.set('DXMT_DEBUG_DISABLE_SHADER_ARCHIVE', '1')
@@ -608,22 +460,6 @@ render_tape_event_checkpoint_test_env.set('MTL_DEBUG_LAYER', '1')
 if host_machine.system() == 'darwin' and dxmt9_wine_install_path != ''
   render_tape_event_checkpoint_test_env.set('DYLD_LIBRARY_PATH', dxmt9_wine_unix_runtime_path)
 endif
-test('dxmt9-render-tape-event-checkpoint-metal-oracle',
-     render_tape_provider_fixture_spec,
-     args: ['--test-event-checkpoint-oracle'],
-     env: render_tape_event_checkpoint_test_env,
-     is_parallel: false,
-     timeout: 60)
-test('dxmt9-render-tape-volume-metal-oracle',
-     render_tape_provider_fixture_spec,
-     args: ['--test-volume-oracle'],
-     env: render_tape_query_test_env,
-     timeout: 120)
-test('dxmt9-render-tape-retained-query-budget',
-     render_tape_provider_fixture_spec,
-     args: ['--test-retained-query-budget'],
-     env: render_tape_query_test_env,
-     timeout: 120)
 
 render_tape_seed_reference_env = environment()
 render_tape_seed_reference_env.set('DXMT9_UPDATE_PE_PRODUCER_GOLDEN', '0')
@@ -632,122 +468,22 @@ render_tape_seed_reference_env.set('DXMT9_ASYNC_QUERY_FENCES', '0')
 if host_machine.system() == 'darwin' and dxmt9_wine_install_path != ''
   render_tape_seed_reference_env.set('DYLD_LIBRARY_PATH', dxmt9_wine_unix_runtime_path)
 endif
-test('dxmt9-render-tape-seed-reference-rejection',
-     render_tape_provider_fixture_spec,
-     args: ['--test-seed-reference-rejection'],
-     env: render_tape_seed_reference_env,
-     timeout: 120)
 
 test('dxmt9-render-tape-query-receipts', python3,
      args: [join_paths(meson.project_source_root(),
                       'scripts/check/test_render_tape_query_receipts.py')],
      env: dxmt9_native_test_env)
 
-render_tape_origin_locator_spec = executable(
-  'dxmt9-render-tape-origin-locator-spec',
-  'render_tape_origin_locator_spec.cpp',
-  include_directories: dxmt9_inc,
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
-  link_args: dxmt9_test_link_args,
-)
 
-test('dxmt9-render-tape-origin-locator-spec',
-     render_tape_origin_locator_spec,
-     env: dxmt9_native_test_env)
 
-render_tape_first_access_locator_spec = executable(
-  'dxmt9-render-tape-first-access-locator-spec',
-  'render_tape_first_access_locator_spec.cpp',
-  include_directories: dxmt9_inc,
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
-  link_args: dxmt9_test_link_args,
-)
 
-test('dxmt9-render-tape-first-access-locator-spec',
-     render_tape_first_access_locator_spec,
-     env: dxmt9_native_test_env)
 
-test('dxmt9-render-tape-cli-spec', python3,
-     args: [
-       join_paths(meson.project_source_root(),
-                  'scripts/check/test_render_tape_cli.py'),
-       render_tape_fixture_spec,
-       dxmt9_render_tape_tool,
-       join_paths(meson.project_source_root(),
-                  'scripts/tools/run_dxmt9_render_tape.py'),
-     ],
-     env: dxmt9_native_test_env)
 
-test('dxmt9-render-tape-identity-v3-cli-spec', python3,
-     args: [
-       join_paths(meson.project_source_root(),
-                  'scripts/check/test_render_tape_identity_v3_cli.py'),
-       render_tape_identity_v3_fixture_spec,
-       dxmt9_render_tape_tool,
-       join_paths(meson.project_source_root(),
-                  'scripts/tools/run_dxmt9_render_tape.py'),
-     ],
-     env: dxmt9_native_test_env)
 
-test('dxmt9-render-tape-identity-v4-cli-spec', python3,
-     args: [
-       join_paths(meson.project_source_root(),
-                  'scripts/check/test_render_tape_identity_v4_cli.py'),
-       render_tape_identity_v4_fixture_spec,
-       dxmt9_render_tape_tool,
-       join_paths(meson.project_source_root(),
-                  'scripts/tools/run_dxmt9_render_tape.py'),
-     ],
-     env: dxmt9_native_test_env)
 
-test('dxmt9-render-tape-capture-cli-spec', python3,
-     args: [
-       join_paths(meson.project_source_root(),
-                  'scripts/check/test_render_tape_capture_cli.py'),
-       render_tape_capture_fixture_spec,
-       dxmt9_render_tape_tool,
-       join_paths(meson.project_source_root(),
-                  'scripts/tools/run_dxmt9_render_tape.py'),
-       join_paths(meson.project_source_root(),
-                  'scripts/tools/run_dxmt9_render_tape_capture_fixture.py'),
-     ],
-     env: dxmt9_native_test_env)
 
-test('dxmt9-render-tape-projection-cli-spec', python3,
-     args: [
-       join_paths(meson.project_source_root(),
-                  'scripts/check/test_render_tape_projection_cli.py'),
-       render_tape_projection_fixture_spec,
-       dxmt9_render_tape_tool,
-       join_paths(meson.project_source_root(),
-                  'scripts/tools/run_dxmt9_render_tape.py'),
-       render_tape_provider_fixture_spec,
-       dxmt9_render_tape_provider_tool,
-     ],
-     env: render_tape_provider_test_env,
-     timeout: 120)
 
-test('dxmt9-render-tape-policy-cli-spec', python3,
-     args: [
-       join_paths(meson.project_source_root(),
-                  'scripts/check/test_render_tape_policy_cli.py'),
-       render_tape_projection_fixture_spec,
-       dxmt9_render_tape_tool,
-       join_paths(meson.project_source_root(),
-                  'scripts/tools/run_dxmt9_render_tape.py'),
-     ],
-     env: dxmt9_native_test_env)
 
-render_tape_primary_backbuffer_classification_spec = executable(
-  'dxmt9-render-tape-primary-backbuffer-classification-spec',
-  'render_tape_primary_backbuffer_classification_spec.cpp',
-  include_directories: dxmt9_inc,
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep],
-  link_args: dxmt9_test_link_args,
-)
-test('dxmt9-render-tape-primary-backbuffer-classification-spec',
-     render_tape_primary_backbuffer_classification_spec,
-     env: dxmt9_native_test_env)
 
 test('dxmt9-render-tape-primary-backbuffer-alias-pe-spec', python3,
      args: [join_paths(meson.project_source_root(),
@@ -759,105 +495,22 @@ test('dxmt9-render-tape-snapshot-budget-pe-spec', python3,
                       'scripts/check/test_render_tape_snapshot_budget_pe.py')],
      env: dxmt9_native_test_env)
 
-test('dxmt9-render-tape-provider-cli-spec', python3,
-     args: [
-       join_paths(meson.project_source_root(),
-                  'scripts/check/test_render_tape_provider_cli.py'),
-       render_tape_provider_fixture_spec,
-       dxmt9_render_tape_provider_tool,
-       dxmt9_render_tape_tool,
-       join_paths(meson.project_source_root(),
-                  'scripts/tools/run_dxmt9_render_tape.py'),
-     ],
-     env: render_tape_provider_test_env,
-     timeout: 120)
 
-test('dxmt9-render-tape-cpu-source-projection-spec', python3,
-     args: [join_paths(meson.project_source_root(),
-                      'scripts/check/test_render_tape_cpu_source_projection.py')],
-     env: render_tape_provider_test_env)
-test('dxmt9-render-tape-cpu-source-projection-cli-spec', python3,
-     args: [join_paths(meson.project_source_root(),
-                      'scripts/check/test_render_tape_cpu_source_projection_cli.py'),
-            cpu_ready_production_routing_spec, dxmt9_render_tape_tool,
-            join_paths(meson.project_source_root(), 'scripts/tools/run_dxmt9_render_tape.py')],
-     env: render_tape_provider_test_env,
-     timeout: 90)
 
 test('dxmt9-render-tape-cpu-policy-python-spec', python3,
      args: [join_paths(meson.project_source_root(),
                       'scripts/check/test_render_tape_cpu_policy.py')],
      env: dxmt9_native_test_env)
 
-test('dxmt9-render-tape-cpu-policy-cli-spec', python3,
-     args: [join_paths(meson.project_source_root(),
-                      'scripts/check/test_render_tape_cpu_policy_cli.py'),
-            cpu_ready_production_routing_spec, dxmt9_render_tape_tool,
-            join_paths(meson.project_source_root(), 'scripts/tools/run_dxmt9_render_tape.py')],
-     env: dxmt9_native_test_env,
-     timeout: 120)
 
 test('dxmt9-render-tape-gpu-policy-python-spec', python3,
      args: [join_paths(meson.project_source_root(),
                       'scripts/check/test_render_tape_gpu_policy.py')],
      env: dxmt9_native_test_env)
 
-test('dxmt9-render-tape-gpu-policy-cli-spec', python3,
-     args: [join_paths(meson.project_source_root(),
-                      'scripts/check/test_render_tape_gpu_policy_cli.py'),
-            render_tape_provider_fixture_spec,
-            cpu_ready_production_routing_spec,
-            dxmt9_render_tape_provider_tool,
-            dxmt9_render_tape_tool,
-            join_paths(meson.project_source_root(),
-                       'scripts/tools/run_dxmt9_render_tape.py')],
-     env: render_tape_provider_test_env,
-     timeout: 300)
 
-test('dxmt9-render-tape-compilation-lineage-spec', python3,
-     args: [join_paths(meson.project_source_root(),
-                      'scripts/check/test_render_tape_compilation_lineage.py'),
-            render_tape_provider_fixture_spec, dxmt9_render_tape_provider_tool,
-            dxmt9_render_tape_tool,
-            join_paths(meson.project_source_root(),
-                       'scripts/tools/run_dxmt9_render_tape.py')],
-     env: render_tape_provider_test_env,
-     is_parallel: false,
-     timeout: 120)
 
-test('dxmt9-render-tape-cpu-experiment-cli-spec', python3,
-     args: [
-       join_paths(meson.project_source_root(),
-                  'scripts/check/test_render_tape_cpu_experiment_cli.py'),
-       cpu_ready_production_routing_spec,
-       dxmt9_render_tape_tool,
-       join_paths(meson.project_source_root(),
-                  'scripts/tools/run_dxmt9_render_tape.py'),
-     ],
-     env: dxmt9_native_test_env,
-     timeout: 120)
 
-render_tape_publisher_spec = executable(
-  'dxmt9-render-tape-publisher-spec',
-  [
-    'render_tape_publisher_spec.cpp',
-    '../../../src/d3d9/d3d9_pe_render_tape_publisher.cpp',
-  ],
-  include_directories: [
-    dxmt9_inc,
-    include_directories('../../../src/d3d9'),
-  ],
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
-  link_args: dxmt9_test_link_args,
-)
-test('dxmt9-render-tape-publisher-spec',
-     render_tape_publisher_spec,
-     env: dxmt9_native_test_env)
-test('dxmt9-render-tape-publisher-identity-spec', python3,
-     args: [join_paths(meson.project_source_root(),
-                       'scripts/check/test_render_tape_publisher_identity.py'),
-            render_tape_identity_v3_fixture_spec, render_tape_publisher_spec],
-     env: dxmt9_native_test_env)
 
 pe_chunk_record_value_spec = executable(
   'dxmt9-pe-chunk-record-value-spec',

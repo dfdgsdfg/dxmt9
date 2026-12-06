@@ -316,8 +316,7 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
   *outDevice = new D9CDevice(dev);
   auto* d = *outDevice;
   auto upper = d->dev().upperDevice();
-  if (upper && upper->executionLane() ==
-      dxmt9::direct_wire::ExecutionLane::DirectWireEncode) {
+  if (upper && upper->directEncodeQueue()) {
     using namespace dxmt9;
     d->directWireEnabled = true;
     d->directWireSlabPool = std::make_unique<direct_wire::DirectWireSlabPool>();
@@ -404,7 +403,6 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
     if (auto upper = (*outDevice)->dev().upperDevice())
       (void)dxmt9::tracing::attach_metal_device(upper->wmtDevice().handle);
     dxmt9::tracing::register_owner(*outDevice);
-    dxmt9::tracing::register_owner(&(*outDevice)->replayDrainLedger);
   }
   return dxmt9::core::D3D_OK;
 }

@@ -178,20 +178,6 @@ test('dxmt9-query-poll-receipt-timeline-spec', query_poll_receipt_bridge_spec,
        'DXMT9_QUERY_OBSERVER=1', 'DXMT9_QUERY_OBSERVER_END_STRIDE=1',
        'DXMT_DEBUG_DISABLE_SHADER_ARCHIVE=1'], timeout: 30)
 
-provider_replay_observation_v4_spec = executable(
-  'dxmt9-render-tape-provider-observation-v4-spec',
-  'provider_replay_observation_v4_spec.cpp',
-  '../../../src/d3d9/d3d9_pe_chunk_builder.cpp',
-  '../../../src/d3d9/d3d9_pe_chunk_nondraw.cpp',
-  include_directories: [dxmt9_inc, include_directories('../../../src'),
-                        include_directories('../../../src/d3d9')],
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep],
-  link_args: dxmt9_test_link_args,
-)
-test('dxmt9-render-tape-provider-observation-v4-spec',
-     provider_replay_observation_v4_spec,
-     env: dxmt9_native_test_env_vars + ['DXMT_DEBUG_DISABLE_SHADER_ARCHIVE=1'],
-     timeout: 30)
 
 query_replay_receipt_spec = executable(
   'dxmt9-query-replay-receipt-spec', 'query_replay_receipt_spec.cpp',
@@ -754,13 +740,6 @@ session_release_event_spec = executable(
 test('dxmt9-session-release-event-spec',
      session_release_event_spec)
 
-replay_emission_plan_spec = executable(
-  'dxmt9-replay-emission-plan-spec',
-  'replay_emission_plan_spec.cpp',
-  include_directories: dxmt9_inc,
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
-  link_args: dxmt9_test_link_args,
-)
 
 prepared_encode_plan_spec = executable(
   'dxmt9-prepared-encode-plan-spec',
@@ -799,9 +778,6 @@ test('dxmt9-prepared-encode-shadow-analysis', python3,
      depends: prepared_encode_plan_spec,
      env: dxmt9_native_test_env)
 
-test('dxmt9-replay-emission-plan-spec',
-     replay_emission_plan_spec,
-     env: dxmt9_native_test_env)
 
 # Binds `specs/verification/tla/ReplayEmissionPlanIslands.tla` to the C++
 # predicate in `src/dxmt9/dxmt9_cpu_ready_tape.hpp`
@@ -823,17 +799,7 @@ test('dxmt9-replay-emission-plan-islands-spec',
      replay_emission_plan_islands_spec,
      env: dxmt9_native_test_env)
 
-cpu_ready_plan_spec = executable(
-  'dxmt9-cpu-ready-plan-spec',
-  'cpu_ready_plan_spec.cpp',
-  include_directories: dxmt9_inc,
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
-  link_args: dxmt9_test_link_args,
-)
 
-test('dxmt9-cpu-ready-plan-spec',
-     cpu_ready_plan_spec,
-     env: dxmt9_native_test_env)
 
 direct_slot_provisioning_spec = executable(
   'dxmt9-direct-slot-provisioning-spec',
@@ -925,17 +891,7 @@ direct_prefix_prepare_spec = executable(
 test('dxmt9-direct-prefix-prepare-spec', direct_prefix_prepare_spec,
      env: dxmt9_native_test_env)
 
-replay_projection_transaction_spec = executable(
-  'dxmt9-replay-projection-transaction-spec',
-  'replay_projection_transaction_spec.cpp',
-  include_directories: dxmt9_inc,
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
-  link_args: dxmt9_test_link_args,
-)
 
-test('dxmt9-replay-projection-transaction-spec',
-     replay_projection_transaction_spec,
-     env: dxmt9_native_test_env)
 
 cpu_ready_arena_lease_spec = executable(
   'dxmt9-cpu-ready-arena-lease-spec',
@@ -963,155 +919,11 @@ test('dxmt9-cpu-ready-arena-capture-observer-spec',
      cpu_ready_arena_lease_spec,
      env: capture_color_observer_test_env)
 
-cpu_ready_production_routing_spec = executable(
-  'dxmt9-cpu-ready-production-routing-spec',
-  [
-    'cpu_ready_production_routing_spec.cpp',
-    'render_tape_test_metal_device.mm',
-    '../../../src/d3d9/d3d9_pe_producer.cpp',
-    '../../../src/d3d9/d3d9_pe_tape_bootstrap.cpp',
-    '../../../src/d3d9/d3d9_pe_chunk_builder.cpp',
-    '../../../src/d3d9/d3d9_pe_chunk_draw.cpp',
-  ],
-  include_directories: dxmt9_inc,
-  dependencies: [
-    dxmt9_dep,
-    dxmt9_frontend_dep,
-    dxmt9_winemetal_dep,
-    dependency('appleframeworks', modules: ['Foundation', 'Metal']),
-  ],
-  link_args: dxmt9_test_link_args,
-)
 
-test('dxmt9-cpu-ready-production-routing-spec',
-     cpu_ready_production_routing_spec,
-     env: dxmt9_native_test_env_vars + [
-       'DXMT9_OFFLOAD_COMMIT_REPLAY=1',
-     ])
-test('dxmt9-render-tape-controlled-cpu-v4-queue-spec',
-     cpu_ready_production_routing_spec,
-     args: ['--controlled-cpu-v4-consumer-spec'],
-     env: dxmt9_native_test_env,
-     timeout: 60)
-test('dxmt9-render-tape-controlled-cpu-v4-integration-spec',
-     cpu_ready_production_routing_spec,
-     args: ['--controlled-cpu-v4-integration-spec'],
-     env: dxmt9_native_test_env,
-     timeout: 60)
-test('dxmt9-render-tape-controlled-cpu-v4-progress-spec',
-     cpu_ready_production_routing_spec,
-     args: ['--controlled-cpu-v4-progress-spec'],
-     env: dxmt9_native_test_env,
-     timeout: 60)
-foreach grouping_limit : ['0', '3', '64']
-  test('dxmt9-render-tape-controlled-cpu-v4-grouping-' + grouping_limit + '-spec',
-       cpu_ready_production_routing_spec,
-       args: ['--controlled-cpu-v4-grouping-spec', grouping_limit],
-       env: dxmt9_native_test_env,
-       timeout: 60)
-endforeach
-test('dxmt9-render-tape-controlled-cpu-v4-executor-spec',
-     cpu_ready_production_routing_spec,
-     args: ['--controlled-cpu-v4-executor-spec'],
-     env: dxmt9_native_test_env,
-     timeout: 60)
-test('dxmt9-render-tape-cpu-query-transcript-spec',
-     cpu_ready_production_routing_spec,
-     args: ['--general-cpu-query-spec'],
-     env: dxmt9_native_test_env)
 
-test('dxmt9-render-tape-controlled-cpu-v4-route-spec',
-     cpu_ready_production_routing_spec,
-     args: ['--controlled-cpu-v4-route-spec'],
-     env: dxmt9_native_test_env)
-test('dxmt9-render-tape-controlled-cpu-v4-execute-spec',
-     cpu_ready_production_routing_spec,
-     args: ['--controlled-cpu-v4-execute-spec'],
-     env: dxmt9_native_test_env)
-test('dxmt9-render-tape-cpu-event-checkpoint-spec',
-     cpu_ready_production_routing_spec,
-     args: ['--general-cpu-event-checkpoint-spec'],
-     env: dxmt9_native_test_env)
-test('dxmt9-render-tape-cpu-volume-spec',
-     cpu_ready_production_routing_spec,
-     args: ['--general-cpu-volume-spec'],
-     env: dxmt9_native_test_env)
-test('dxmt9-render-tape-cpu-bootstrap-pages-spec',
-     cpu_ready_production_routing_spec,
-     args: ['--general-cpu-bootstrap-pages-spec'],
-     env: dxmt9_native_test_env)
-test('dxmt9-render-tape-cpu-d24s8-spec',
-     cpu_ready_production_routing_spec,
-     args: ['--general-cpu-d24s8-spec'],
-     env: dxmt9_native_test_env,
-     is_parallel: false)
-test('dxmt9-deferred-ingress-routing-spec',
-     cpu_ready_production_routing_spec,
-     env: dxmt9_native_test_env_vars + [
-       'DXMT9_OFFLOAD_COMMIT_REPLAY=1',
-       # A retired OFF setting cannot restore producer-side marking.
-       'DXMT9_DEFER_INGRESS_RESOURCE_MARKS=0',
-     ])
-test('dxmt9-direct-slot-headroom-ownership-spec',
-     cpu_ready_production_routing_spec,
-     args: ['--headroom-ownership-spec'],
-     env: dxmt9_native_test_env)
-test('dxmt9-qualified-ordinary-growth-spec',
-     cpu_ready_production_routing_spec,
-     args: ['--qualified-ordinary-growth-spec'],
-     env: dxmt9_native_test_env)
-test('dxmt9-render-tape-cpu-destroy-window-spec',
-     cpu_ready_production_routing_spec,
-     args: ['--general-cpu-destroy-spec'],
-     env: dxmt9_native_test_env)
-test('dxmt9-render-tape-cpu-mipmap-window-spec',
-     cpu_ready_production_routing_spec,
-     args: ['--general-cpu-mipmap-spec'],
-     env: dxmt9_native_test_env)
-test('dxmt9-render-tape-cpu-mutation-window-spec',
-     cpu_ready_production_routing_spec,
-     args: ['--general-cpu-mutation-spec'],
-     env: dxmt9_native_test_env,
-     timeout: 30)
-test('dxmt9-render-tape-cpu-reset-qualification-spec',
-     cpu_ready_production_routing_spec,
-     args: ['--general-cpu-reset-spec'],
-     env: dxmt9_native_test_env,
-     timeout: 30)
-test('dxmt9-render-tape-cpu-alias-after-parent-destroy-spec',
-     cpu_ready_production_routing_spec,
-     args: ['--general-cpu-alias-spec'],
-     env: dxmt9_native_test_env,
-     timeout: 30)
-test('dxmt9-render-tape-cpu-two-pending-production-sources-spec',
-     cpu_ready_production_routing_spec,
-     args: ['--two-pending-production-sources-spec'],
-     env: dxmt9_native_test_env,
-     timeout: 30)
-test('dxmt9-render-tape-cpu-phase-ledger-spec',
-     cpu_ready_production_routing_spec,
-     args: ['--cpu-tape-phase-ledger-spec'],
-     env: dxmt9_native_test_env)
-test('dxmt9-render-tape-capture-source-policy-spec',
-     cpu_ready_production_routing_spec,
-     args: ['--capture-source-policy-spec'],
-     env: dxmt9_native_test_env,
-     timeout: 30)
 
-test('dxmt9-render-tape-cpu-measurement-spec',
-     cpu_ready_production_routing_spec,
-     args: ['--general-cpu-measurement-spec'],
-     env: dxmt9_native_test_env)
 
-test('dxmt9-render-tape-capture-source-v3-policy-spec',
-     cpu_ready_production_routing_spec,
-     args: ['--capture-source-v3-policy-spec'],
-     env: dxmt9_native_test_env)
 
-test('dxmt9-render-tape-cpu-attachment-spec',
-     cpu_ready_production_routing_spec,
-     args: ['--general-cpu-attachment-spec'],
-     env: dxmt9_native_test_env)
 
 cpu_policy_spec = executable(
   'dxmt9-render-tape-cpu-policy-spec',
@@ -1143,29 +955,9 @@ test('dxmt9-render-tape-cpu-source-admission-spec',
 # production PE producer/semantic owner into ExactFixed, then uses the real
 # offload preparation/replay and SourcePayloadView to compare six constant
 # families at each logical draw under both direct-slot and compatibility paths.
-inline_constant_replay_spec = executable(
-  'dxmt9-inline-constant-replay-spec',
-  [
-    'inline_constant_replay_spec.cpp',
-    '../../../src/d3d9/d3d9_pe_producer.cpp',
-  ],
-  include_directories: dxmt9_inc,
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep],
-  cpp_args: ['-DDXMT9_PE_SHADOW_TEST_SEAM=1'],
-  link_args: dxmt9_test_link_args,
-)
 
-test('dxmt9-inline-constant-replay-spec', inline_constant_replay_spec,
-     env: dxmt9_native_test_env_vars + [
-       'DXMT9_OFFLOAD_COMMIT_REPLAY=1',
-     ])
 
 # Retired selector must not restore the legacy invalidation path.
-test('dxmt9-precise-uniform-invalidation-spec', inline_constant_replay_spec,
-     env: dxmt9_native_test_env_vars + [
-       'DXMT9_OFFLOAD_COMMIT_REPLAY=1',
-       'DXMT9_REPLAY_PRECISE_UNIFORM_INVALIDATION=0',
-     ])
 
 uniform_invalidation_metal_spec = executable(
   'dxmt9-uniform-invalidation-metal-spec',
@@ -1182,55 +974,15 @@ test('dxmt9-uniform-invalidation-metal-spec', python3,
      is_parallel: false,
      timeout: 150)
 
-cpu_ready_session_join_spec = executable(
-  'dxmt9-cpu-ready-session-join-spec',
-  'cpu_ready_session_join_spec.cpp',
-  include_directories: dxmt9_inc,
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep],
-  link_args: dxmt9_test_link_args,
-)
 
-test('dxmt9-cpu-ready-session-join-spec',
-     cpu_ready_session_join_spec,
-     env: dxmt9_native_test_env_vars + [
-       'DXMT9_OFFLOAD_COMMIT_REPLAY=1',
-     ])
 
-test('dxmt9-cpu-ready-session-physical-cap-spec', cpu_ready_session_join_spec,
-     env: dxmt9_native_test_env_vars + [
-       'DXMT9_OFFLOAD_COMMIT_REPLAY=1', 'DXMT9_SESSION_JOIN_CAPACITY_CASE=1'])
 
-test('dxmt9-cpu-ready-closed-prefix-spec', cpu_ready_session_join_spec,
-     env: dxmt9_native_test_env_vars + [
-       'DXMT9_OFFLOAD_COMMIT_REPLAY=1', 'DXMT9_QUERY_SCOPE_RANGES=1',
-       'DXMT9_METAL_OCCLUSION=1',
-       'DXMT9_SESSION_JOIN_CLOSED_PREFIX_CASE=1'])
 
-test('dxmt9-cpu-ready-session-join-p0-composition-spec',
-     cpu_ready_session_join_spec,
-     env: dxmt9_native_test_env_vars + [
-       'DXMT9_OFFLOAD_COMMIT_REPLAY=1',
-       'DXMT9_SESSION_JOIN_P0_COMPOSITION_CASE=1',
-     ])
 
-test('dxmt9-cpu-ready-session-join-perf-off-spec',
-     cpu_ready_session_join_spec,
-     env: dxmt9_native_test_env_vars + [
-       'DXMT9_OFFLOAD_COMMIT_REPLAY=1',
-       'DXMT9_SESSION_JOIN_PERF_OFF_CASE=1',
-     ])
 
 # The split policy is read once per process. Re-run the focused repeated-source
 # transaction in a separate process so PerNRecords must carry its threshold
 # across fragment calls (three one-record fragments, threshold=3).
-test('dxmt9-cpu-ready-session-join-per-n-records-spec',
-     cpu_ready_session_join_spec,
-     env: dxmt9_native_test_env_vars + [
-       'DXMT9_OFFLOAD_COMMIT_REPLAY=1',
-       'DXMT9_SESSION_JOIN_SPLIT_POLICY_CASE=per-n-records',
-       'DXMT9_MID_CHUNK_COMMIT_POLICY=per-n-records',
-       'DXMT9_MID_CHUNK_COMMIT_RECORDS=3',
-     ])
 
 encode_partition_snapshot_spec = executable(
   'dxmt9-encode-partition-snapshot-spec',
@@ -1363,50 +1115,13 @@ test('dxmt9-render-tape-d24x8-snapshot-metal-spec',
 
 # Independent dual-plane D24S8 capability and actual Unix/bridge checkpoint
 # path: exact D32FloatS8 copies, both-aspect pixels, and exclusive queue fence.
-render_tape_d24s8_checkpoint_metal_spec = executable(
-  'dxmt9-render-tape-d24s8-checkpoint-metal-spec',
-  'render_tape_d24s8_checkpoint_metal_spec.mm',
-  include_directories: dxmt9_inc,
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep,
-                 dependency('appleframeworks', modules: ['Foundation', 'Metal'])],
-  link_args: dxmt9_test_link_args,
-)
 
-test('dxmt9-render-tape-d24s8-checkpoint-metal-spec',
-     render_tape_d24s8_checkpoint_metal_spec,
-     env: dxmt9_native_test_env_vars + ['MTL_DEBUG_LAYER=1', 'DXMT9_ASYNC_QUERY_FENCES=1'],
-     is_parallel: false,
-     timeout: 30)
 
 # Production ordinary Direct ChunkSlot replay oracle. Each child selects the
 # cached resolver with an explicit env value, proves the Direct commit seam,
 # then compares the same offscreen Metal readback against Legacy.
-direct_chunk_slot_metal_oracle_spec = executable(
-  'dxmt9-direct-chunk-slot-metal-oracle-spec',
-  'direct_chunk_slot_metal_oracle_spec.mm',
-  include_directories: dxmt9_inc,
-  dependencies: [
-    dxmt9_dep,
-    dxmt9_frontend_dep,
-    dxmt9_winemetal_dep,
-    dependency('appleframeworks', modules: ['Foundation', 'Metal']),
-  ],
-  link_args: dxmt9_test_link_args,
-)
 
-test('dxmt9-direct-chunk-slot-metal-oracle-spec',
-     direct_chunk_slot_metal_oracle_spec,
-     env: dxmt9_native_test_env_vars + ['MTL_DEBUG_LAYER=1'],
-     is_parallel: false,
-     timeout: 30)
 
-test('dxmt9-capture-color-observer-metal-spec', python3,
-     args: [join_paths(meson.project_source_root(),
-                      'scripts/check/test_capture_color_observer_metal.py'),
-            direct_chunk_slot_metal_oracle_spec],
-     env: dxmt9_native_test_env_vars,
-     is_parallel: false,
-     timeout: 90)
 
 encode_session_lifecycle_spec = executable(
   'dxmt9-encode-session-lifecycle-spec',
@@ -1691,37 +1406,13 @@ test('dxmt9-heap-pooling-spec', heap_pooling_spec)
 # that link against winemetal's NSObject_release; the spec only
 # constructs default-initialized references (handle == 0) so no actual
 # release call ever executes.
-dynamic_rename_ring_spec = executable(
-  'dxmt9-dynamic-rename-ring-spec',
-  'dynamic_rename_ring_spec.cpp',
-  include_directories: dxmt9_inc,
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep],
-  link_args: dxmt9_test_link_args,
-)
 
-test('dxmt9-dynamic-rename-ring-spec', dynamic_rename_ring_spec)
 
 # R-BACK-5.8 / R-BACK-43.4 — real Metal-resource lifetime oracle. This
 # Objective-C++ fixture allocates Shared MTLBuffers and exercises Pool's
 # capture/rotation/reuse path without submitting a command buffer; it skips
 # on hosts without a Metal device and makes no GPU/pixel claim.
-render_tape_buffer_lifetime_metal_spec = executable(
-  'dxmt9-render-tape-buffer-lifetime-metal-spec',
-  'render_tape_buffer_lifetime_metal_spec.mm',
-  include_directories: dxmt9_inc,
-  dependencies: [
-    dxmt9_dep,
-    dxmt9_winemetal_dep,
-    dependency('appleframeworks', modules: ['Foundation', 'Metal']),
-  ],
-  link_args: dxmt9_test_link_args,
-)
 
-test('dxmt9-render-tape-buffer-lifetime-metal-spec',
-     render_tape_buffer_lifetime_metal_spec,
-     env: dxmt9_native_test_env_vars + ['MTL_DEBUG_LAYER=1'],
-     is_parallel: false,
-     timeout: 30)
 
 # R-BACK-13.* — Tile-shader FFP selector + MSL emit specs.
 tile_ffp_selector_spec = executable(
@@ -1816,40 +1507,9 @@ argbuf_populator_spec = executable(
 test('dxmt9-argbuf-populator-spec', argbuf_populator_spec,
      env: dxmt9_native_test_env)
 
-replay_offload_queue_spec = executable(
-  'dxmt9-replay-offload-queue-spec',
-  'replay_offload_queue_spec.cpp',
-  include_directories: dxmt9_inc,
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep],
-  link_args: dxmt9_test_link_args,
-)
 
-test('dxmt9-replay-offload-queue-spec', replay_offload_queue_spec,
-     env: dxmt9_native_test_env)
 
-wait_trace_spec = executable(
-  'dxmt9-wait-trace-spec', 'wait_trace_spec.cpp',
-  include_directories: dxmt9_inc,
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep],
-  link_args: dxmt9_test_link_args,
-)
-test('dxmt9-wait-trace-spec', python3,
-  args: [join_paths(meson.project_source_root(), 'tests/scripts/test_wait_trace.py'),
-         wait_trace_spec.full_path(),
-         join_paths(meson.project_source_root(), 'scripts/tools/summarize_wait_trace.py')],
-  depends: wait_trace_spec,
-  env: dxmt9_native_test_env)
 
-cpu_supply_trace_spec = executable(
-  'dxmt9-cpu-supply-trace-spec', 'cpu_supply_trace_spec.cpp',
-  include_directories: dxmt9_inc,
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep],
-  link_args: dxmt9_test_link_args,
-)
-test('dxmt9-cpu-supply-trace-spec', python3,
-  args: [join_paths(meson.project_source_root(), 'tests/scripts/test_cpu_supply_trace.py'),
-         cpu_supply_trace_spec.full_path()], depends: cpu_supply_trace_spec,
-  env: dxmt9_native_test_env)
 
 cpu_ready_early_prefix_spec = executable(
   'dxmt9-cpu-ready-early-prefix-spec',
@@ -1964,49 +1624,16 @@ test('dxmt9-mutation-composition-observer-spec',
 # default is ON (2026-08-25 promotion), so the rollback registration pins
 # the explicit `0` lane (must resolve to the synchronous path) and the
 # `-mode-on` one covers the mode itself.
-managed_mutation_offload_transaction_spec = executable(
-  'dxmt9-managed-mutation-offload-transaction-spec',
-  'managed_mutation_offload_transaction_spec.cpp',
-  include_directories: dxmt9_inc,
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep],
-  link_args: dxmt9_test_link_args,
-)
 
-test('dxmt9-managed-mutation-offload-transaction-spec',
-     managed_mutation_offload_transaction_spec,
-     env: dxmt9_native_test_env_vars + ['DXMT9_MANAGED_MUTATION_OFFLOAD=0'])
 
-test('dxmt9-managed-mutation-offload-transaction-spec-mode-on',
-     managed_mutation_offload_transaction_spec,
-     env: dxmt9_native_test_env_vars + ['DXMT9_MANAGED_MUTATION_OFFLOAD=1'])
 
 # R-HARN-REPLAY-8.4 cold schedule binding: fixed Tape-event rows are
 # authenticated and bounded before effects, then bind real qualified queue
 # source identities only at production publication time. This is deliberately
 # separate from the CPU provider runner so its negative controls cannot pass
 # through a requested route or fabricated source identity.
-render_tape_completion_plan_spec = executable(
-  'dxmt9-render-tape-completion-plan-spec',
-  'render_tape_completion_plan_spec.cpp',
-  include_directories: dxmt9_inc,
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
-  link_args: dxmt9_test_link_args,
-)
 
-test('dxmt9-render-tape-completion-plan-spec',
-     render_tape_completion_plan_spec,
-     env: dxmt9_native_test_env)
 
-render_tape_event_completion_binding_spec = executable(
-  'dxmt9-render-tape-event-completion-binding-spec',
-  'render_tape_event_completion_binding_spec.cpp',
-  include_directories: dxmt9_inc,
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
-  link_args: dxmt9_test_link_args,
-)
-test('dxmt9-render-tape-event-completion-binding-spec',
-     render_tape_event_completion_binding_spec,
-     env: dxmt9_native_test_env)
 
 texture_upload_outcome_spec = executable(
   'dxmt9-texture-upload-outcome-spec',
@@ -2018,26 +1645,8 @@ texture_upload_outcome_spec = executable(
 test('dxmt9-texture-upload-outcome-spec', texture_upload_outcome_spec,
      env: dxmt9_native_test_env)
 
-render_tape_publication_spec = executable(
-  'dxmt9-render-tape-publication-spec',
-  'render_tape_publication_spec.cpp',
-  include_directories: dxmt9_inc,
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
-  link_args: dxmt9_test_link_args,
-)
-test('dxmt9-render-tape-publication-spec',
-     render_tape_publication_spec,
-     env: dxmt9_native_test_env)
 
-foreach spec : ['render_tape_runtime_identity_v3', 'render_tape_runtime_identity_v4',
-                'render_tape_runtime_binding_v4', 'render_tape_attachment_restore', 'render_tape_ordinary_coordinator',
-                'render_tape_replay_observer', 'render_tape_emission_observer',
-                'render_tape_execution_v3', 'render_tape_execution_v4',
-                'render_tape_initial_setup_v4',
-                'render_tape_mutation_admission_v4',
-                'render_tape_provider_v4',
-                'render_tape_topology_observer', 'render_tape_topology_scope',
-                'render_tape_capture_attachment', 'render_tape_action_profile']
+foreach spec : ['render_tape_attachment_restore', 'render_tape_emission_observer', 'render_tape_topology_observer', 'render_tape_topology_scope', 'render_tape_capture_attachment', 'render_tape_action_profile']
   target_name = 'dxmt9-' + spec.replace('_', '-') + '-spec'
   spec_dependencies = [dxmt9_dep, dxmt9_frontend_dep]
   if spec in ['render_tape_runtime_identity_v3', 'render_tape_runtime_binding_v4', 'render_tape_attachment_restore',
@@ -2092,21 +1701,8 @@ test('dxmt9-render-tape-cpu-general-grammar-spec',
      render_tape_cpu_general_grammar_spec,
      env: dxmt9_native_test_env)
 
-executable('dxmt9-render-tape-cpu-v4-input-diagnostic',
-  'render_tape_cpu_v4_input_diagnostic.cpp',
-  include_directories: dxmt9_inc,
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
-  link_args: dxmt9_test_link_args,
-)
 
-foreach spec : ['render-tape-cpu-initial-setup-v4', 'render-tape-cpu-v4-consumer',
-                'render-tape-cpu-v4-admission',
-                'render-tape-cpu-producer-resource-ledger-v4',
-                'render-tape-cpu-resource-observation', 'render-tape-cpu-resource-context',
-                'render-tape-cpu-semantic-location', 'render-tape-cpu-source-rows',
-                'render-tape-cpu-v4-surface-roles',
-                'render-tape-cpu-v4-logical-semantics',
-                'render-tape-encode-original-context']
+foreach spec : ['render-tape-cpu-initial-setup-v4', 'render-tape-cpu-v4-consumer', 'render-tape-cpu-v4-admission', 'render-tape-cpu-producer-resource-ledger-v4', 'render-tape-cpu-resource-observation', 'render-tape-cpu-resource-context', 'render-tape-cpu-semantic-location', 'render-tape-cpu-source-rows', 'render-tape-cpu-v4-surface-roles', 'render-tape-cpu-v4-logical-semantics', 'render-tape-encode-original-context']
   target_name = 'dxmt9-' + spec + '-spec'
   target = executable(target_name,
     spec.replace('-', '_') + '_spec.cpp',
@@ -2128,14 +1724,6 @@ test('dxmt9-render-tape-cpu-snapshot-proof-spec',
      render_tape_cpu_snapshot_proof_spec,
      env: dxmt9_native_test_env)
 
-render_tape_cpu_work_boundary_spec = executable(
-  'dxmt9-render-tape-cpu-work-boundary-spec',
-  'render_tape_cpu_work_boundary_spec.cpp',
-  include_directories: dxmt9_inc,
-)
-test('dxmt9-render-tape-cpu-work-boundary-spec',
-     render_tape_cpu_work_boundary_spec,
-     env: dxmt9_native_test_env)
 
 render_tape_cpu_mutation_boundary_spec = executable(
   'dxmt9-render-tape-cpu-mutation-boundary-spec',
@@ -2166,39 +1754,7 @@ test('dxmt9-producer-interleaving-spec', producer_interleaving_spec,
      timeout: 300)
 
 # R-BACK-2.54 / R-BACK-2.56 command-chunk canonical replay/lifetime scaffolds.
-foreach spec : [
-  ['chunk-record-replay', 'chunk_record_replay_spec.cpp'],
-]
-  target = executable(
-    'dxmt9-' + spec[0] + '-spec',
-    spec[1],
-    include_directories: dxmt9_inc,
-    dependencies: [dxmt9_dep, dxmt9_frontend_dep],
-    link_args: dxmt9_test_link_args,
-  )
-  test('dxmt9-' + spec[0] + '-spec', target,
-       env: dxmt9_native_test_env)
-endforeach
 
-chunk_record_allocation_spec = executable(
-  'dxmt9-chunk-record-allocation-spec',
-  [
-    'chunk_record_allocation_spec.cpp',
-    '../../../src/d3d9/d3d9_pe_chunk_builder.cpp',
-    '../../../src/d3d9/d3d9_pe_chunk_draw.cpp',
-    '../../../src/d3d9/d3d9_pe_chunk_nondraw.cpp',
-    '../../../src/d3d9/d3d9_pe_producer.cpp',
-  ],
-  include_directories: [
-    dxmt9_inc,
-    include_directories('../../../src/d3d9'),
-  ],
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
-  link_args: dxmt9_test_link_args,
-)
-test('dxmt9-chunk-record-allocation-spec',
-     chunk_record_allocation_spec,
-     env: dxmt9_native_test_env)
 
 # Pure parsing, admission and exact-identity checks shared with the opt-in
 # draw-texture diagnostic observer.

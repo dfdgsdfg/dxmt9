@@ -1,3 +1,6 @@
+#include "device_c_provider.hpp"
+#include "dxmt9/dxmt9_device.hpp"
+#include <limits>
 #include "device_c_direct_wire_ingress.hpp"
 
 #include <algorithm>
@@ -161,5 +164,126 @@ DirectWireIngressStatus submitDirectWireChunk(direct_wire::ValidatedWireChunk&& 
     return queue.enqueueWireChunk(std::move(chunk), waitIfFull)
         ? DirectWireIngressStatus::Accepted : DirectWireIngressStatus::QueueRejected;
   } catch (...) { return DirectWireIngressStatus::AllocationFailed; }
+}
+} // namespace dxmt9::d3d9
+
+namespace dxmt9::d3d9 {
+namespace {
+void retainWrapper(std::uint32_t kind, void* object) noexcept {
+  if (!object) return;
+  switch (kind) {
+  case D9C_CHUNK_HANDLE_KIND_TEXTURE:
+    dxmt9c_texture_addref(static_cast<D9CTexture*>(object));
+    break;
+  case D9C_CHUNK_HANDLE_KIND_SURFACE:
+    dxmt9c_surface_addref(static_cast<D9CSurface*>(object));
+    break;
+  case D9C_CHUNK_HANDLE_KIND_BUFFER:
+    dxmt9c_buffer_addref(static_cast<D9CBuffer*>(object));
+    break;
+  case D9C_CHUNK_HANDLE_KIND_SHADER:
+    dxmt9c_shader_addref(static_cast<D9CShader*>(object));
+    break;
+  case D9C_CHUNK_HANDLE_KIND_VERTEX_DECL:
+    dxmt9c_vdecl_addref(static_cast<D9CVertexDecl*>(object));
+    break;
+  case D9C_CHUNK_HANDLE_KIND_QUERY:
+    dxmt9c_query_addref(static_cast<D9CQuery*>(object));
+    break;
+  default:
+    break;
+  }
+}
+std::uint64_t wireHandleValue(const D9CWireHandle& handle) noexcept {
+  return (static_cast<std::uint64_t>(handle.hi) << 32u) | handle.lo;
+}
+void directRelease(std::uint32_t kind, void* object) noexcept {
+  switch (kind) {
+  case D9C_CHUNK_HANDLE_KIND_TEXTURE: dxmt9c_texture_release(static_cast<D9CTexture*>(object)); break;
+  case D9C_CHUNK_HANDLE_KIND_SURFACE: dxmt9c_surface_release(static_cast<D9CSurface*>(object)); break;
+  case D9C_CHUNK_HANDLE_KIND_BUFFER: dxmt9c_buffer_release(static_cast<D9CBuffer*>(object)); break;
+  case D9C_CHUNK_HANDLE_KIND_SHADER: dxmt9c_shader_release(static_cast<D9CShader*>(object)); break;
+  case D9C_CHUNK_HANDLE_KIND_VERTEX_DECL: dxmt9c_vdecl_release(static_cast<D9CVertexDecl*>(object)); break;
+  case D9C_CHUNK_HANDLE_KIND_QUERY: dxmt9c_query_release(static_cast<D9CQuery*>(object)); break;
+  default: break;
+  }
+}
+core::Handle directProject(std::uint32_t kind, void* object) noexcept {
+  switch (kind) {
+  case D9C_CHUNK_HANDLE_KIND_TEXTURE: {
+    auto* wrapper = static_cast<D9CTexture*>(object);
+    return wrapper->obj ? wrapper->obj->handle() : core::Handle{};
+  }
+  case D9C_CHUNK_HANDLE_KIND_SURFACE: {
+    auto* wrapper = static_cast<D9CSurface*>(object);
+    return wrapper->obj ? wrapper->obj->handle() : core::Handle{};
+  }
+  case D9C_CHUNK_HANDLE_KIND_BUFFER: {
+    auto* wrapper = static_cast<D9CBuffer*>(object);
+    return wrapper->obj ? wrapper->obj->handle() : core::Handle{};
+  }
+  default:
+    // These wrappers have no core arena handle. Keep their retained Unix
+    // identity available to the decoder, never a PE or borrowed wire pointer.
+    return core::Handle{reinterpret_cast<std::uintptr_t>(object)};
+  }
+}
+core::ChunkBufferBindingCaptureResult directCapture(void* context,
+    std::span<const core::ChunkHandleEntry> resources,
+    std::vector<core::ChunkBufferBindingSnapshot>& snapshots) {
+  auto* device = static_cast<D9CDevice*>(context);
+  const auto upper = device->dev().upperDevice();
+  return upper ? upper->captureChunkBufferBindings(resources, snapshots)
+      : core::ChunkBufferBindingCaptureResult::MissingRequired;
+}
+DirectWireIngressHooks directHooks(D9CDevice* device) noexcept {
+  return {retainWrapper, directRelease, directProject, directCapture, device};
+}
+std::int32_t directResult(DirectWireIngressStatus status) noexcept {
+  if (status == DirectWireIngressStatus::Accepted) return core::D3D_OK;
+  if (status == DirectWireIngressStatus::AllocationFailed ||
+      status == DirectWireIngressStatus::NoStorage) return core::E_OUTOFMEMORY;
+  if (status == DirectWireIngressStatus::QueueRejected) return core::D3DERR_DEVICELOST;
+  return core::D3DERR_INVALIDCALL;
+}
+std::span<const std::byte> directSpan(const D9CWireHandle& token, std::uint32_t size) noexcept {
+  if (!size) return {};
+  const auto address = wireHandleValue(token);
+  if (address > std::numeric_limits<std::uintptr_t>::max() - size) return {};
+  const auto* ptr = reinterpret_cast<const std::byte*>(static_cast<std::uintptr_t>(address));
+  return ptr ? std::span<const std::byte>(ptr, size) : std::span<const std::byte>{};
+}
+} // namespace
+
+std::int32_t commitDirectWireChunk(D9CDevice* device, const D9CCommandChunk& chunk,
+    direct_wire::DirectWireSlabPool& pool, direct_wire::DirectEncodeQueue& queue,
+    bool waitIfFull) noexcept {
+  if (!device || chunk.version != D9C_COMMAND_CHUNK_VERSION ||
+      wireHandleValue(chunk.handles) || !chunk.recordBytes ||
+      chunk.recordBytes > D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES)
+    return core::D3DERR_INVALIDCALL;
+  direct_wire::ValidatedWireChunk owned;
+  const CommandChunkEnvelope envelope{chunk.version, chunk.recordCount,
+      chunk.handleCount, chunk.producerIdentity};
+  auto status = prepareDirectWireChunk(directSpan(chunk.records, chunk.recordBytes),
+      envelope, device->wireObjects, directHooks(device), pool, owned);
+  if (status == DirectWireIngressStatus::Accepted)
+    status = submitDirectWireChunk(std::move(owned), queue, waitIfFull);
+  return directResult(status);
+}
+std::int32_t commitDirectWireChunk(D9CDevice* device,
+    const D9CCommandChunkSegmentedTransportV1& transport,
+    direct_wire::DirectWireSlabPool& pool, direct_wire::DirectEncodeQueue& queue,
+    bool waitIfFull) noexcept {
+  if (!device) return core::D3DERR_INVALIDCALL;
+  direct_wire::ValidatedWireChunk owned;
+  auto status = prepareDirectWireChunk(transport,
+      directSpan(transport.records, transport.recordBytes),
+      directSpan(transport.handles, transport.handleBytes),
+      directSpan(transport.payload, transport.payloadBytes), device->wireObjects,
+      directHooks(device), pool, owned);
+  if (status == DirectWireIngressStatus::Accepted)
+    status = submitDirectWireChunk(std::move(owned), queue, waitIfFull);
+  return directResult(status);
 }
 } // namespace dxmt9::d3d9

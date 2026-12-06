@@ -398,7 +398,7 @@ void runDirectWire(const CorpusTest& test) {
     parityCheck(!in.fail(), "malformed direct sequence command");
   }
   wire.commit();
-  parityCheck(dxmt9::d3d9::drainDeferredReplay(device, "shader-parity"), "direct lane drain failed");
+  parityCheck(dxmt9::d3d9::drainDirectQueue(device), "direct lane drain failed");
   const auto progress = upper->directEncodeQueue()->progress();
   // encodedOrdinal is the existing cold progress counter (not encodedItems).
   parityCheck(device->directWireEnabled && !device->replayOffload &&

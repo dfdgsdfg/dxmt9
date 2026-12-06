@@ -1,3 +1,4 @@
+#include "device_c_direct_queue.hpp"
 #include "device_c_common.hpp"
 #include "device_c_chunk_validate.hpp"
 #include "dxmt9/dxmt9_device.hpp"
@@ -113,7 +114,7 @@ int main() {
       static_cast<unsigned>(validation.status), validation.failedRecordIndex,
       validation.failedSectionIndex, validation.failedHandleIndex);
   assert(dxmt9c_device_commit_chunk(device, &chunk) == core::D3D_OK);
-  assert(d3d9::drainDeferredReplay(device, "routing-spec"));
+  assert(d3d9::drainDirectQueue(device, "routing-spec"));
   assert(!device->replayOffload && device->directWireSlabPool->inUseCount() == 0);
   assert(upper->directEncodeQueue()->progress().completedSeqId == 1);
   assert(query->obj->backendFence().sequence == 1);
@@ -133,7 +134,7 @@ int main() {
   assert(sawClear && sawDraw);
   upper->resetDirectEncodeState();
   assert(dxmt9c_device_commit_chunk(device, &chunk) == core::D3D_OK);
-  assert(d3d9::drainDeferredReplay(device, "routing-after-reset"));
+  assert(d3d9::drainDirectQueue(device, "routing-after-reset"));
   assert(upper->directEncodeQueue()->progress().completedSeqId == 2);
   assert(query->obj->backendFence().sequence == 2);
   auto* managed = dxmt9c_device_create_vertex_buffer(device, 16, 0, 0, 1);
@@ -142,7 +143,7 @@ int main() {
   assert(dxmt9c_buffer_lock(managed, 0, 16, &mapped, 0) == core::D3D_OK);
   std::memset(mapped, 0x5a, 16);
   assert(dxmt9c_buffer_unlock(managed) == core::D3D_OK);
-  assert(d3d9::drainDeferredReplay(device, "routing-managed-mutation"));
+  assert(d3d9::drainDirectQueue(device, "routing-managed-mutation"));
   assert(!device->replayOffload);
   auto* record = upper->pool()->findBuffer(managed->obj->handle().value);
   assert(record && record->contents);
