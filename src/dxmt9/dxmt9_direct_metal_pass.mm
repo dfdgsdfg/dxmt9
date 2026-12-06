@@ -3,6 +3,7 @@
 
 #include "dxmt9_blit_encoders.hpp"
 #include "dxmt9_direct_wire_query_adapter.hpp"
+#include "util/log/log.hpp"
 
 #include <algorithm>
 
@@ -135,7 +136,18 @@ bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rt
       info.stencil.clear_stencil = clear ? clear->stencil : 0;
     }
   }
-  if (!any || !ensureActiveCommandBuffer()) return logDirectWireFailure(activeSeqId_);
+  if (!any) {
+    util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
+        "openRenderPass has no attachments seq=%llu rts=[%llu,%llu,%llu,%llu] ds=%llu",
+        static_cast<unsigned long long>(activeSeqId_),
+        static_cast<unsigned long long>(rts[0].value),
+        static_cast<unsigned long long>(rts[1].value),
+        static_cast<unsigned long long>(rts[2].value),
+        static_cast<unsigned long long>(rts[3].value),
+        static_cast<unsigned long long>(ds.value));
+    return logDirectWireFailure(activeSeqId_);
+  }
+  if (!ensureActiveCommandBuffer()) return logDirectWireFailure(activeSeqId_);
   info.render_target_width = width;
   info.render_target_height = height;
   auto scope = getDirectWireActiveOcclusionScope(queue_);

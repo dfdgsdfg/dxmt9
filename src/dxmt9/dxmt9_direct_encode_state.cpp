@@ -67,6 +67,15 @@ bool PendingClearState::mustFlushBefore(PendingClearFlushReason reason,
   return mustFlushPendingClearBefore(reason, aspects != 0, preservedAttachment);
 }
 
+void DirectEncodeState::applyDefaults(const DirectEncodeDefaults& defaults) noexcept {
+  renderTargets[0] = defaults.renderTarget0;
+  depthStencil = defaults.depthStencil;
+  viewport = defaults.viewport;
+  scissorRect = defaults.scissorRect;
+  renderStates[core::RS_Z_ENABLE] = defaults.zEnable ? 1u : 0u;
+  stateDirty = encoderDirty = kAllEncoderDirtyBits;
+}
+
 void DirectEncodeState::reset() noexcept {
   DXMT_ASSERT_OWNED_BY(ownership_);
   renderStates = {};

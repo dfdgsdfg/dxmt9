@@ -319,6 +319,61 @@ int main() {
           "DXMT_TRACE_RENDER", "DXMT9_RENDER_PARTITION_MODE"}) unsetenv(name);
       setenv("DXMT9_OFFLOAD_COMMIT_REPLAY", "0", 1);
       setenv("DXMT9_METAL_OCCLUSION", "1", 1);
+      {
+        Fixture implicit;
+        // No RT/DS/viewport/scissor sections: CreateDevice must supply them.
+        const auto render = [&](unsigned color, unsigned clearFlags) {
+          Wire w;
+          w.record(28, state({}, {
+              arraySection(1, std::array<D9CCommandChunkWireRenderState, 2>{{
+                  {22, 1}, {137, 0}}}),
+              section(5, D9CCommandChunkWireVertexInput{1, 0, 0x44, kNull})}));
+          clear(w, clearFlags, 0xff102030);
+          draw(w, implicit, 3, color);
+          implicit.submit(w);
+          pixel(implicit.pixels(), 0, 0, color);
+          const auto seq = implicit.upper()->directEncodeQueue()->progress().completedSeqId;
+          check(implicit.upper()->pool()->findSurface(implicit.target->obj->handle().value)
+              ->lastUsedSeqId == seq, "implicit RT stamped without wire handle");
+        };
+        render(0xff336699, 1);
+        for (unsigned i = 0; i < 2; ++i) {
+          auto* next = dxmt9c_device_create_render_target(implicit.device,
+              kSize, kSize, 21, 0, 0, 0, nullptr);
+          check(next, "replacement implicit target");
+          direct_wire::DirectEncodeDefaults defaults;
+          defaults.renderTarget0 = next->obj->handle();
+          defaults.depthStencil = implicit.depth->obj->handle();
+          defaults.viewport = {0, 0, kSize, kSize, 0, 1};
+          defaults.scissorRect = {0, 0, kSize, kSize};
+          implicit.upper()->queue().resetDirectEncodeState(defaults);
+          dxmt9c_surface_release(implicit.target);
+          implicit.target = next;
+          render(i ? 0xff996633 : 0xff669933, 3);
+          const auto seq = implicit.upper()->directEncodeQueue()->progress().completedSeqId;
+          check(implicit.upper()->pool()->findSurface(defaults.depthStencil.value)
+              ->lastUsedSeqId == seq, "implicit DS stamped without wire handle");
+        }
+        const D9CPresentParams params{
+            .backBufferWidth = kSize, .backBufferHeight = kSize,
+            .backBufferFormat = 21, .backBufferCount = 1, .swapEffect = 1,
+            .windowed = 1, .enableAutoDepthStencil = 1,
+            .autoDepthStencilFormat = 75, .presentationInterval = 0x80000000u};
+        for (unsigned ex = 0; ex < 2; ++ex) {
+          dxmt9c_surface_release(implicit.target);
+          implicit.target = nullptr;
+          check((ex ? dxmt9c_device_reset_ex(implicit.device, &params, nullptr) :
+              dxmt9c_device_reset(implicit.device, &params)) == 0, "implicit reset");
+          implicit.target = dxmt9c_device_get_render_target(implicit.device, 0);
+          check(implicit.target, "reset backbuffer");
+          render(ex ? 0xff996699 : 0xff663399, 3);
+          const auto defaults = directEncodeDefaultsFromDevice(implicit.device->dev());
+          check(bool(defaults.depthStencil), "reset auto depth stencil");
+          check(implicit.upper()->pool()->findSurface(defaults.depthStencil.value)
+              ->lastUsedSeqId == implicit.upper()->directEncodeQueue()->progress().completedSeqId,
+              "reset auto depth stencil stamped");
+        }
+      }
       Fixture direct;
       {
         // GT1 bloom: the full-size depth surface remains bound across smaller

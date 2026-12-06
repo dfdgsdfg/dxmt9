@@ -398,6 +398,7 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
       } catch (...) { return false; }
     };
     upper->registerDirectAdapters(draw, query, present);
+    upper->resetDirectEncodeState(directEncodeDefaultsFromDevice(d->dev()));
   }
   if (tracingConfigured) {
     if (auto upper = (*outDevice)->dev().upperDevice())
