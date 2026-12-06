@@ -21,6 +21,11 @@
 #include <utility>
 #include <vector>
 
+namespace dxmt9::queue {
+enum class PipelineControl : std::uint8_t { Reset, Teardown };
+enum class PipelineDisposition : std::uint8_t { Reset, Teardown };
+}
+
 namespace dxmt9 {
 
 namespace resources { struct Pool; }
@@ -62,7 +67,7 @@ class Device {
   virtual CommandQueue& queue() = 0;
 
   virtual direct_wire::ExecutionLane executionLane() const noexcept {
-    return direct_wire::ExecutionLane::SerialFinalSlotThread;
+    return direct_wire::ExecutionLane::DirectWireEncode;
   }
   virtual direct_wire::DirectEncodeQueue* directEncodeQueue() noexcept { return nullptr; }
   virtual bool drainDirectEncodeQueue() { return true; }
@@ -203,10 +208,6 @@ class Device {
     snapshots.clear();
     return core::ChunkBufferBindingCaptureResult::Unsupported;
   }
-  virtual bool supportsCpuReadyArenaReplay() const noexcept { return false; }
-  // The ordinary synchronous replay lane may use a transactional
-  // final-ChunkSlot destination when the backend advertises it.
-  virtual bool supportsDirectChunkSlotReplay() const noexcept { return false; }
   virtual bool dynamicBufferRenameEnabled() const noexcept { return false; }
   // Phase 14: chunk importer toggles per-draw markDrawResources off
   // around the record-iteration block so bulk markChunkResources is the
@@ -229,8 +230,7 @@ class Device {
     }
     return true;
   }
-  // Direct replay borrows Device cache values synchronously and materializes
-  // them once in the final Arena/ChunkSlot destination before returning.
+  // Mockable core ingress; physical rendering uses validated wire chunks.
   virtual core::DirectReplayDrawDisposition submitDirectReplayDraw(
       const core::DirectReplayDrawInput&) noexcept {
     return core::DirectReplayDrawDisposition::LegacyUnsupported;
@@ -301,44 +301,6 @@ struct DEVICE_DESC {
                        // device returned by WMT::CopyAllDevices()).
   core::BackendLimits limits{};
 };
-
-constexpr bool resolveCpuReadyTapeDirectReplayEnabled(
-    const char* value) noexcept {
-  return value && value[0] != '\0' &&
-         !(value[0] == '0' && value[1] == '\0');
-}
-
-// Isolated ordinary replay-to-ChunkSlot production selector. Keep this
-// provider configuration transform out of the D3D9 replay planner so the
-// Metal/backend device layer never depends on a frontend-private header.
-// Promotion is deliberately one policy-line change after R-BACK-2.87 closes;
-// an explicit `0` remains the rollback independently of this default.
-inline constexpr bool kDirectChunkSlotReplayDefaultEnabled = true;
-
-constexpr bool resolveDirectChunkSlotReplayEnabled(
-    const char* value, bool traceRender) noexcept {
-  if (traceRender) return false;
-  if (!value || value[0] == '\0') {
-    return kDirectChunkSlotReplayDefaultEnabled;
-  }
-  return !(value[0] == '0' && value[1] == '\0');
-}
-
-constexpr bool resolveRenderTapePublisherCaptureEnabled(
-    const char* renderTapeCapture,
-    const char* renderTapeOutputRoot) noexcept {
-  return resolveCpuReadyTapeDirectReplayEnabled(renderTapeCapture) &&
-         renderTapeOutputRoot && renderTapeOutputRoot[0] != '\0';
-}
-
-constexpr bool resolveCpuReadyTapeDirectReplayEnabled(
-    const char* value, const char* /*renderTapeCapture*/,
-    const char* /*renderTapeOutputRoot*/) noexcept {
-  // The capture observer follows the independently selected source provider.
-  // Preserve the combined resolver's callers without giving publication
-  // configuration authority over ordinary replay routing.
-  return resolveCpuReadyTapeDirectReplayEnabled(value);
-}
 
 std::unique_ptr<Device> CreateDXMT9Device(const DEVICE_DESC& desc);
 

@@ -3,12 +3,8 @@
 #include "dxmt9_cpu_supply_trace.hpp"
 #include "dxmt9_wait_trace.hpp"
 
-#include "dxmt9_encode_partition.hpp"
-#include "dxmt9_parallel_render_pass.hpp"
 #include "dxmt9_perf_counters_internal.hpp"
 #include "dxmt9_process_memory_observer.hpp"
-#include "dxmt9_render_scheduling.hpp"
-#include "render/encode_scheduling_progress.hpp"
 
 #include "dxmt9/core.hpp"
 
@@ -919,152 +915,11 @@ void countCpuReadyEarlyPrefixSessionJoinFailedPreEffect() {
   add(counters().cpuReadyEarlyPrefixSessionJoinFailedPreEffect);
 }
 
-void countEncodePartitionPlan(bool explicitPlan,
-                              std::uint64_t rangeCount,
-                              std::uint64_t drawRangeCount,
-                              std::uint64_t drawCount,
-                              std::uint64_t subdividedDrawRuns,
-                              std::uint64_t mergePreservedIdentity,
-                              encoders::ProductionPartitionFallbackReason
-                                  fallbackReason,
-                              std::uint64_t plannerNanoseconds) {
-  using Fallback = encoders::ProductionPartitionFallbackReason;
-  static_assert(static_cast<std::uint8_t>(Fallback::Count) == 8u);
-  auto& c = counters();
-  add(explicitPlan ? c.encodePartitionExplicitSelections
-                   : c.encodePartitionIdentitySelections);
-  add(c.encodePartitionExplicitRanges, rangeCount);
-  add(c.encodePartitionExplicitDrawRanges, drawRangeCount);
-  add(c.encodePartitionExplicitDraws, drawCount);
-  add(c.encodePartitionSubdividedDrawRuns, subdividedDrawRuns);
-  add(c.encodePartitionMergePreservedIdentity, mergePreservedIdentity);
-  switch (fallbackReason) {
-  case Fallback::None:
-    break;
-  case Fallback::NoEligibleDrawRun:
-    add(c.encodePartitionFallbackNoEligible);
-    break;
-  case Fallback::ReplayStreamInvalid:
-  case Fallback::ReplayStreamTooLarge:
-    add(c.encodePartitionFallbackInvalidReplay);
-    break;
-  case Fallback::RangeCapacity:
-    add(c.encodePartitionFallbackCapacity);
-    break;
-  case Fallback::SnapshotInvalid:
-    add(c.encodePartitionFallbackSnapshot);
-    break;
-  case Fallback::MergePreservation:
-    add(c.encodePartitionFallbackMergePreservation);
-    break;
-  case Fallback::ValidationFailed:
-  case Fallback::Count:
-    add(c.encodePartitionFallbackValidation);
-    break;
-  }
-  add(c.encodePartitionPlannerCpuNs, plannerNanoseconds);
-  updateMax(c.encodePartitionPlannerCpuMaxNs, plannerNanoseconds);
-}
 
-void countRenderPartitionProvider(render::PartitionModeRequest requestedMode,
-                                  render::PartitionExecutionMode resolvedMode) {
-  using Request = render::PartitionModeRequest;
-  using Resolved = render::PartitionExecutionMode;
-  static_assert(static_cast<std::uint8_t>(Request::Count) == 5u);
-  static_assert(static_cast<std::uint8_t>(Resolved::Count) == 3u);
-  auto& c = counters();
-  switch (requestedMode) {
-  case Request::Default:
-    add(c.renderPartitionRequestedDefault);
-    break;
-  case Request::Identity:
-    add(c.renderPartitionRequestedIdentity);
-    break;
-  case Request::Serial:
-    add(c.renderPartitionRequestedSerial);
-    break;
-  case Request::Parallel:
-    add(c.renderPartitionRequestedParallel);
-    break;
-  case Request::Invalid:
-  case Request::Count:
-    add(c.renderPartitionRequestedInvalid);
-    break;
-  }
-  switch (resolvedMode) {
-  case Resolved::IdentitySerial:
-    add(c.renderPartitionResolvedIdentity);
-    break;
-  case Resolved::ExplicitSerial:
-    add(c.renderPartitionResolvedSerial);
-    break;
-  case Resolved::ExplicitParallel:
-    add(c.renderPartitionResolvedParallel);
-    break;
-  case Resolved::Count:
-    break;
-  }
-}
 
-void countParallelPassDecision(
-    const encoders::ParallelPassExecutionDecision& decision) {
-  using Fallback = encoders::ParallelPassFallbackReason;
-  static_assert(static_cast<std::uint8_t>(Fallback::Count) == 30u);
-  auto& c = counters();
-  if (decision.considered) {
-    add(c.parallelPassConsidered);
-  }
-  if (decision.eligible) {
-    add(c.parallelPassEligible);
-  }
-  if (decision.selected) {
-    add(c.parallelPassSelected);
-  }
-  switch (decision.fallback) {
-  case Fallback::None:
-  case Fallback::NotRequested:
-    break;
-  case Fallback::NoExplicitPlan:
-  case Fallback::PlanNotValidated:
-    add(c.parallelPassFallbackNoPlan);
-    break;
-  case Fallback::PassNotSealed:
-    add(c.parallelPassFallbackUnsealed);
-    break;
-  case Fallback::ParallelEncoderUnavailable:
-    add(c.parallelPassFallbackUnavailable);
-    break;
-  case Fallback::InvalidCompletionOrder:
-  case Fallback::ParentPreparationFailed:
-  case Fallback::ChildCreationFailed:
-  case Fallback::ChildRangeInvalid:
-  case Fallback::ChildRangeOrderInvalid:
-  case Fallback::ChildOrdinalInvalid:
-  case Fallback::LocalShadowInvalid:
-  case Fallback::FirstDrawProvenanceInvalid:
-  case Fallback::FullFirstDrawBindingRequired:
-  case Fallback::BindingPsoMissing:
-  case Fallback::BindingStage2ArgumentTable:
-  case Fallback::BindingResourceArray:
-  case Fallback::BindingMixedAbi:
-  case Fallback::BindingOverrideRebuild:
-    add(c.parallelPassFallbackPreEffect);
-    break;
-  case Fallback::TooFewChildren:
-  case Fallback::ChildCapacity:
-  case Fallback::CoordinatorCommand:
-  case Fallback::Query:
-  case Fallback::Clear:
-  case Fallback::SidecarObservation:
-  case Fallback::InitializerWait:
-  case Fallback::Present:
-  case Fallback::UnresolvedHazard:
-  case Fallback::FirstDrawSnapshotMissing:
-  case Fallback::Count:
-    add(c.parallelPassFallbackIneligible);
-    break;
-  }
-}
+
+
+
 
 void countParallelPassWorkerBatch(std::uint32_t tasks) {
   auto& c = counters();
@@ -1107,25 +962,7 @@ void countParallelChildEnd(std::uint64_t cpuNs) {
   add(c.parallelChildEndSamples);
 }
 
-RenderTapeParallelJoinSnapshot snapshotRenderTapeParallelJoin() noexcept {
-  const Counters& c = counters();
-  return RenderTapeParallelJoinSnapshot{
-      .selected = load(c.parallelPassSelected),
-      .children = load(c.parallelPassEconomicsAcceptedChildren),
-      .draws = load(c.parallelPassEconomicsAcceptedDraws),
-      .workerBatches = load(c.parallelPassWorkerBatches),
-      .workerTasks = load(c.parallelPassWorkerTasks),
-      .workerCpuNs = load(c.parallelPassWorkerCpuNs),
-      .workerWallNs = load(c.parallelPassWorkerWallNs),
-      .workerActivePeak = load(c.parallelPassWorkerActivePeak),
-      // parallelPassFallbackPreEffect is the canonical aggregate for all
-      // pre-effect ParallelPassFallbackReason values, including binding
-      // rejects. Do not add the per-reason binding counters here: they are
-      // diagnostic sub-buckets of the same fallback event.
-      .preEffectFallbacks = load(c.parallelPassFallbackPreEffect),
-      .gpuCommandBufferErrors = load(c.gpuCommandBufferErrors),
-  };
-}
+
 
 RenderTapeReplaySnapshot snapshotRenderTapeReplay() noexcept {
   const Counters& c = counters();
@@ -1163,340 +1000,19 @@ RenderTapeReplaySnapshot snapshotRenderTapeReplay() noexcept {
   return result;
 }
 
-void countParallelPassBindingReject(
-    encoders::ParallelPassBindingRejectReason reason) {
-  using Reason = encoders::ParallelPassBindingRejectReason;
-  static_assert(static_cast<std::uint8_t>(Reason::Count) == 6u);
-  auto& c = counters();
-  switch (reason) {
-  case Reason::None:
-    break;
-  case Reason::MissingPso:
-    add(c.parallelPassBindingRejectPsoMissing);
-    break;
-  case Reason::Stage2ArgumentTable:
-    add(c.parallelPassBindingRejectStage2Table);
-    break;
-  case Reason::ResourceArray:
-    add(c.parallelPassBindingRejectResourceArray);
-    break;
-  case Reason::MixedAbi:
-    add(c.parallelPassBindingRejectMixedAbi);
-    break;
-  case Reason::OverrideRebuild:
-    add(c.parallelPassBindingRejectOverrideRebuild);
-    break;
-  case Reason::Count:
-    break;
-  }
-}
 
-void countParallelPassBindingSelected(
-    encoders::ParallelPassDirectBindingMode mode,
-    std::uint32_t childCount,
-    std::uint64_t drawCount) {
-  using Mode = encoders::ParallelPassDirectBindingMode;
-  auto& c = counters();
-  switch (mode) {
-  case Mode::Stage1Direct:
-    add(c.parallelPassBindingStage1Selected);
-    break;
-  case Mode::Stage2DirectCbuf:
-    add(c.parallelPassBindingStage2bSelected);
-    add(c.parallelPassStage2bChildren, childCount);
-    add(c.parallelPassStage2bDraws, drawCount);
-    break;
-  case Mode::Count:
-    break;
-  }
-}
 
-void countParallelPassEconomics(
-    const encoders::ParallelPassEconomicsSummary& summary,
-    const encoders::ParallelPassEconomicsDecision& decision) {
-  using Reason = encoders::ParallelPassEconomicsRejectReason;
-  static_assert(static_cast<std::uint8_t>(Reason::Count) == 7u);
-  auto& c = counters();
-  const auto accounting = encoders::accountParallelPassEconomics(decision);
-  add(c.parallelPassEconomicsConsidered, accounting.considered);
-  add(c.parallelPassEconomicsAccepted, accounting.accepted);
-  add(c.parallelPassEconomicsSerialFallback, accounting.serialFallback);
-  add(c.parallelPassEconomicsStage1Draws, summary.stage1Draws);
-  add(c.parallelPassEconomicsStage2bDraws, summary.stage2bDraws);
-  add(c.parallelPassEconomicsForcedStage1Draws,
-      summary.forcedStage1Draws);
-  add(c.parallelPassEconomicsPsoBoundaryTransitions,
-      summary.psoBoundaryTransitions);
-  add(c.parallelPassEconomicsUniformBoundaryTransitions,
-      summary.uniformBoundaryTransitions);
-  add(c.parallelPassEconomicsMinChildDraws,
-      summary.minimumChildDraws);
-  add(c.parallelPassEconomicsMaxChildDraws,
-      summary.maximumChildDraws);
-  if (summary.maximumChildDraws >= summary.minimumChildDraws) {
-    add(c.parallelPassEconomicsChildDrawImbalance,
-        summary.maximumChildDraws - summary.minimumChildDraws);
-  }
-  if (accounting.accepted != 0u) {
-    add(c.parallelPassEconomicsAcceptedDraws, summary.totalDraws);
-    add(c.parallelPassEconomicsAcceptedChildren, summary.childCount);
-  } else if (accounting.serialFallback != 0u) {
-    add(c.parallelPassEconomicsSerialFallbackDraws, summary.totalDraws);
-    add(c.parallelPassEconomicsSerialFallbackChildren, summary.childCount);
-  }
-  auto rejected = [&](Reason reason) {
-    return accounting.rejectionCounts[static_cast<std::size_t>(reason)];
-  };
-  add(c.parallelPassEconomicsRejectForcedStage1,
-      rejected(Reason::ForcedStage1));
-  add(c.parallelPassEconomicsRejectThinChild,
-      rejected(Reason::ThinChild));
-  add(c.parallelPassEconomicsRejectUnbalancedChild,
-      rejected(Reason::UnbalancedChild));
-  add(c.parallelPassEconomicsRejectPsoFirstBind,
-      rejected(Reason::PsoFirstBindAmplification));
-  add(c.parallelPassEconomicsRejectUniformFirstBind,
-      rejected(Reason::UniformFirstBindAmplification));
-  add(c.parallelPassEconomicsRejectInvalidOverflow,
-      rejected(Reason::InvalidOrOverflow));
-  if (summary.minimumChildDraws != 0u) {
-    if (summary.minimumChildDraws < 32u) {
-      add(c.parallelPassEconomicsMinChildUnder32);
-    } else if (summary.minimumChildDraws < 64u) {
-      add(c.parallelPassEconomicsMinChild32To63);
-    } else if (summary.minimumChildDraws < 128u) {
-      add(c.parallelPassEconomicsMinChild64To127);
-    } else {
-      add(c.parallelPassEconomicsMinChild128Plus);
-    }
-  }
-  if (summary.childCount == 2u) {
-    add(c.parallelPassEconomicsChildren2);
-  } else if (summary.childCount >= 3u && summary.childCount <= 4u) {
-    add(c.parallelPassEconomicsChildren3To4);
-  } else if (summary.childCount >= 5u && summary.childCount <= 8u) {
-    add(c.parallelPassEconomicsChildren5To8);
-  } else if (summary.childCount >= 9u &&
-             summary.childCount <=
-                 encoders::kParallelRenderPassChildCapacity) {
-    add(c.parallelPassEconomicsChildren9To16);
-  }
-}
 
-void countParallelPassShadow(
-    const encoders::SealedParallelPassSnapshotBatchResult& result) {
-  using Fallback = encoders::SealedParallelPassSnapshotFallback;
-  static_assert(static_cast<std::uint8_t>(Fallback::Count) == 28u);
-  // Resource detail reasons overlap the retained ResourceSetIncomplete bucket;
-  // do not add them again to the production rejection totals below.
-  auto& c = counters();
-  auto rejected = [&](Fallback fallback) {
-    return static_cast<std::uint64_t>(
-        result.rejectionCounts[static_cast<std::size_t>(fallback)]);
-  };
-  if (result.considered) {
-    add(c.parallelPassShadowAttempts);
-  }
-  add(c.parallelPassShadowCandidates, result.candidateCount);
-  updateMax(c.parallelPassShadowCandidatesMax, result.candidateCount);
-  add(c.parallelPassShadowSealed, result.sealedCount);
-  add(c.parallelPassShadowEligible, result.eligibleCount);
-  updateMax(c.parallelPassShadowEligibleMax, result.eligibleCountMax);
-  add(c.parallelPassShadowChildren, result.childCount);
-  updateMax(c.parallelPassShadowChildrenMax, result.childCountMax);
-  add(c.parallelPassShadowDraws, result.drawCount);
-  updateMax(c.parallelPassShadowDrawsMax, result.drawCountMax);
-  add(c.parallelPassShadowRejectPlan,
-      rejected(Fallback::PlanMissing) +
-          rejected(Fallback::PlanNotValidated) +
-          rejected(Fallback::ReplayInvalid));
-  add(c.parallelPassShadowRejectBoundary,
-      rejected(Fallback::UnsealedStart) +
-          rejected(Fallback::UnsealedEnd));
-  add(c.parallelPassShadowRejectCommand,
-      rejected(Fallback::CoordinatorCommand) +
-          rejected(Fallback::NonChildDrawRun) +
-          rejected(Fallback::QueryState) +
-          rejected(Fallback::UpdateTextureState) +
-          rejected(Fallback::CaptureState) +
-          rejected(Fallback::InitializerState) +
-          rejected(Fallback::OrderedControlState) +
-          rejected(Fallback::SidecarState));
-  add(c.parallelPassShadowRejectNoTwoChildWork,
-      rejected(Fallback::NoTwoChildWork));
-  add(c.parallelPassShadowRejectPlannerInvariant,
-      rejected(Fallback::PlannerInvariant));
-  add(c.parallelPassShadowRejectChildCapacity,
-      rejected(Fallback::ChildCapacity));
-  add(c.parallelPassShadowRejectPassCapacity,
-      rejected(Fallback::PassCapacity));
-  add(c.parallelPassShadowRejectAttachment,
-      rejected(Fallback::AttachmentMismatch));
-  add(c.parallelPassShadowRejectHazard,
-      rejected(Fallback::ResourceSetIncomplete) +
-          rejected(Fallback::ResourceIdentityProof) +
-          rejected(Fallback::ResourceHazard) +
-          rejected(Fallback::PassActionEpoch));
-  add(c.parallelPassShadowRejectSnapshot,
-      rejected(Fallback::RenderRoute) +
-          rejected(Fallback::FirstDrawSnapshot));
-  add(c.parallelPassShadowCoordinatorBoundaries,
-      result.coordinatorBoundaries);
-  add(c.parallelPassShadowCoordinatorSplits, result.coordinatorSplits);
-  using Bucket = encoders::SealedPassDrawBucket;
-  auto bucket = [&](Bucket b) {
-    return static_cast<std::uint64_t>(
-        result.sealedDrawBuckets[static_cast<std::size_t>(b)]);
-  };
-  add(c.parallelPassShadowSealedDrawsUnder8, bucket(Bucket::Under8));
-  add(c.parallelPassShadowSealedDraws8To15, bucket(Bucket::From8To15));
-  add(c.parallelPassShadowSealedDraws16To31, bucket(Bucket::From16To31));
-  add(c.parallelPassShadowSealedDraws32To63, bucket(Bucket::From32To63));
-  add(c.parallelPassShadowSealedDraws64To127, bucket(Bucket::From64To127));
-  add(c.parallelPassShadowSealedDraws128To255, bucket(Bucket::From128To255));
-  add(c.parallelPassShadowSealedDraws256Plus, bucket(Bucket::From256Plus));
-}
 
-void countParallelPassAdapter(
-    const encoders::ParallelPassAdapterDecision& decision) {
-  const auto accounting = encoders::accountParallelPassAdapter(decision);
-  auto& c = counters();
-  add(c.parallelPassAdapterConsidered, accounting.considered);
-  add(c.parallelPassAdapterCertificateValid, accounting.certificateValid);
-  add(c.parallelPassAdapterCertificateInvalid, accounting.certificateInvalid);
-  add(c.parallelPassAdapterSelected, accounting.selected);
-  add(c.parallelPassAdapterSerialFallback, accounting.serialFallback);
-  if (accounting.certificateInvalid != 0u) {
-    // The typed reason is a per-checkpoint breakdown of the aggregate
-    // `certificateInvalid` count above: exactly one reason counter
-    // increments per invalid certificate, and their sum equals the
-    // aggregate (`dxmt9-parallel-render-pass-spec` pins the conservation).
-    // Each kind stays distinct rather than merged into a coarser bucket,
-    // because each one is a separate checkpoint in
-    // `validateParallelPassSemanticPlan` with a real diagnostic difference
-    // (missing input vs. identity/epoch proof vs. coordinator/attachment/
-    // resource proof vs. first-draw proof vs. capacity/plan-shape vs. exact
-    // coverage vs. the reserved arithmetic overflow checkpoint).
-    using Failure = encoders::ParallelPassSemanticPlanFailure;
-    static_assert(static_cast<std::uint8_t>(Failure::Count) == 12u);
-    switch (decision.certificate) {
-    case Failure::None:
-      break;
-    case Failure::MissingSnapshot:
-      add(c.parallelPassAdapterCertificateInvalidMissingSnapshot);
-      break;
-    case Failure::SourceIdentity:
-      add(c.parallelPassAdapterCertificateInvalidSourceIdentity);
-      break;
-    case Failure::PassIdentity:
-      add(c.parallelPassAdapterCertificateInvalidPassIdentity);
-      break;
-    case Failure::CoordinatorProof:
-      add(c.parallelPassAdapterCertificateInvalidCoordinatorProof);
-      break;
-    case Failure::AttachmentProof:
-      add(c.parallelPassAdapterCertificateInvalidAttachmentProof);
-      break;
-    case Failure::ResourceProof:
-      add(c.parallelPassAdapterCertificateInvalidResourceProof);
-      break;
-    case Failure::FirstDrawProof:
-      add(c.parallelPassAdapterCertificateInvalidFirstDrawProof);
-      break;
-    case Failure::ChildCapacity:
-      add(c.parallelPassAdapterCertificateInvalidChildCapacity);
-      break;
-    case Failure::ChildPlan:
-      add(c.parallelPassAdapterCertificateInvalidChildPlan);
-      break;
-    case Failure::Coverage:
-      add(c.parallelPassAdapterCertificateInvalidCoverage);
-      break;
-    case Failure::Arithmetic:
-      add(c.parallelPassAdapterCertificateInvalidArithmetic);
-      break;
-    case Failure::Count:
-      break;
-    }
-  }
-  // Typed breakdown of candidates whose certificate was valid but the
-  // proof-core selector still rejected them: this is the seam the
-  // certificate breakdown above cannot see, because a certificate-invalid
-  // decision never reaches the selector and its `.selection` field stays at
-  // the default `Empty` sentinel. Guarding on `certificateValid()` keeps
-  // that default from being misread as a real `Empty` selection failure.
-  if (decision.certificateValid() && !decision.selected()) {
-    using SelectionFailure = encoders::ParallelPassCandidateSelectionFailure;
-    static_assert(static_cast<std::uint8_t>(SelectionFailure::Count) == 7u);
-    switch (decision.selection) {
-    case SelectionFailure::None:
-      // Selected==false with failure==None cannot happen by construction of
-      // `selectParallelPassCandidate`; leave unattributed rather than guess.
-      break;
-    case SelectionFailure::Empty:
-      add(c.parallelPassAdapterSelectionEmpty);
-      break;
-    case SelectionFailure::InvalidPlan:
-      add(c.parallelPassAdapterSelectionInvalidPlan);
-      break;
-    case SelectionFailure::InvalidEconomics:
-      add(c.parallelPassAdapterSelectionInvalidEconomics);
-      break;
-    case SelectionFailure::NonPositiveBenefit:
-      add(c.parallelPassAdapterSelectionNonPositiveBenefit);
-      break;
-    case SelectionFailure::Arithmetic:
-      add(c.parallelPassAdapterSelectionArithmetic);
-      break;
-    case SelectionFailure::InvalidCandidateOrdinal:
-      add(c.parallelPassAdapterSelectionInvalidCandidateOrdinal);
-      break;
-    case SelectionFailure::Count:
-      break;
-    }
-  }
-}
 
-ParallelPassAdapterCertificateInvalidSnapshot
-snapshotParallelPassAdapterCertificateInvalid() noexcept {
-  const Counters& c = counters();
-  return ParallelPassAdapterCertificateInvalidSnapshot{
-      .missingSnapshot =
-          load(c.parallelPassAdapterCertificateInvalidMissingSnapshot),
-      .sourceIdentity =
-          load(c.parallelPassAdapterCertificateInvalidSourceIdentity),
-      .passIdentity =
-          load(c.parallelPassAdapterCertificateInvalidPassIdentity),
-      .coordinatorProof =
-          load(c.parallelPassAdapterCertificateInvalidCoordinatorProof),
-      .attachmentProof =
-          load(c.parallelPassAdapterCertificateInvalidAttachmentProof),
-      .resourceProof =
-          load(c.parallelPassAdapterCertificateInvalidResourceProof),
-      .firstDrawProof =
-          load(c.parallelPassAdapterCertificateInvalidFirstDrawProof),
-      .childCapacity =
-          load(c.parallelPassAdapterCertificateInvalidChildCapacity),
-      .childPlan = load(c.parallelPassAdapterCertificateInvalidChildPlan),
-      .coverage = load(c.parallelPassAdapterCertificateInvalidCoverage),
-      .arithmetic = load(c.parallelPassAdapterCertificateInvalidArithmetic),
-  };
-}
 
-ParallelPassAdapterSelectionSnapshot
-snapshotParallelPassAdapterSelection() noexcept {
-  const Counters& c = counters();
-  return ParallelPassAdapterSelectionSnapshot{
-      .empty = load(c.parallelPassAdapterSelectionEmpty),
-      .invalidPlan = load(c.parallelPassAdapterSelectionInvalidPlan),
-      .invalidEconomics = load(c.parallelPassAdapterSelectionInvalidEconomics),
-      .nonPositiveBenefit =
-          load(c.parallelPassAdapterSelectionNonPositiveBenefit),
-      .arithmetic = load(c.parallelPassAdapterSelectionArithmetic),
-      .invalidCandidateOrdinal =
-          load(c.parallelPassAdapterSelectionInvalidCandidateOrdinal),
-  };
-}
+
+
+
+
+
+
+
 
 void countCpuReadySessionHeadAppended(bool arenaSource) {
   auto& c = counters();
@@ -1800,26 +1316,7 @@ void countCpuReadySessionLeaseDenied() {
   add(counters().cpuReadySessionLeaseDenials);
 }
 
-void recordCpuReadyFirstLeaseEligibility(
-    render::FirstLeaseReadyHeadEligibility eligibility) {
-  auto& c = counters();
-  switch (eligibility) {
-  case render::FirstLeaseReadyHeadEligibility::Eligible:
-    break;
-  case render::FirstLeaseReadyHeadEligibility::NonArena:
-    add(c.cpuReadyFirstLeaseIneligibleNonArena);
-    break;
-  case render::FirstLeaseReadyHeadEligibility::Present:
-    add(c.cpuReadyFirstLeaseIneligiblePresent);
-    break;
-  case render::FirstLeaseReadyHeadEligibility::OrdinaryCapacity:
-    add(c.cpuReadyFirstLeaseIneligibleOrdinaryCapacity);
-    break;
-  case render::FirstLeaseReadyHeadEligibility::HighWater:
-    add(c.cpuReadyFirstLeaseIneligibleHighWater);
-    break;
-  }
-}
+
 
 void enterCpuReadyFirstLeaseWait(
     bool admissionPressure, bool serialProgressAvailable,
@@ -1854,43 +1351,7 @@ void updateCpuReadyFirstLeaseWaitGenerations(
   store(c.cpuReadyFirstLeaseCurrentGeneration, currentGeneration);
 }
 
-void exitCpuReadyFirstLeaseWait(
-    render::FirstLeaseCapacityWaitAction action) {
-  if (!enabled()) {
-    return;
-  }
-  auto& c = counters();
-  auto current = c.cpuReadyFirstLeaseWaitCurrent.load(
-      std::memory_order_relaxed);
-  while (current != 0u &&
-         !c.cpuReadyFirstLeaseWaitCurrent.compare_exchange_weak(
-             current, current - 1u, std::memory_order_relaxed)) {
-  }
-  c.cpuReadyFirstLeaseHeadSeq.store(0u, std::memory_order_relaxed);
-  c.cpuReadyFirstLeaseHeadSourceOrdinal.store(0u,
-                                               std::memory_order_relaxed);
-  switch (action) {
-  case render::FirstLeaseCapacityWaitAction::RetryLease:
-    c.cpuReadyFirstLeaseActionRetryGeneration.fetch_add(
-        1u, std::memory_order_relaxed);
-    break;
-  case render::FirstLeaseCapacityWaitAction::
-      ExecuteOneSourceSerialForAdmissionPressure:
-    c.cpuReadyFirstLeaseActionPressureSerial.fetch_add(
-        1u, std::memory_order_relaxed);
-    break;
-  case render::FirstLeaseCapacityWaitAction::
-      ExecuteOneSourceSerialForProducerSequenceWait:
-    c.cpuReadyFirstLeaseActionProducerWaitSerial.fetch_add(
-        1u, std::memory_order_relaxed);
-    break;
-  case render::FirstLeaseCapacityWaitAction::Stop:
-    c.cpuReadyFirstLeaseActionStop.fetch_add(1u, std::memory_order_relaxed);
-    break;
-  case render::FirstLeaseCapacityWaitAction::Wait:
-    break;
-  }
-}
+
 
 void countCpuReadyFirstLeaseCreditRearmed() {
   add(counters().cpuReadyFirstLeaseCreditRearmed);
@@ -6399,55 +5860,9 @@ void countRenderPassActiveSeedBridgeReentryDistance(
   }
 }
 
-void countRenderPassFinalCloseCause(
-    encoders::SessionFinalizeCause cause) {
-  auto& c = counters();
-  switch (cause) {
-  case encoders::SessionFinalizeCause::SessionCap:
-    add(c.renderPassFinalCloseSessionCap);
-    break;
-  case encoders::SessionFinalizeCause::Independent:
-    add(c.renderPassFinalCloseIndependent);
-    break;
-  case encoders::SessionFinalizeCause::Initializer:
-    add(c.renderPassFinalCloseInitializer);
-    break;
-  case encoders::SessionFinalizeCause::ProducerWait:
-    add(c.renderPassFinalCloseProducerWait);
-    break;
-  case encoders::SessionFinalizeCause::Drain:
-    add(c.renderPassFinalCloseDrain);
-    break;
-  case encoders::SessionFinalizeCause::FailOrOther:
-    add(c.renderPassFinalCloseFailOther);
-    break;
-  }
-}
 
-void countRenderPassCloseLedgerAdjacentCause(
-    encoders::SessionFinalizeCause cause) {
-  auto& c = counters();
-  switch (cause) {
-  case encoders::SessionFinalizeCause::SessionCap:
-    add(c.renderPassCloseAdjacentSessionCap);
-    break;
-  case encoders::SessionFinalizeCause::Independent:
-    add(c.renderPassCloseAdjacentIndependent);
-    break;
-  case encoders::SessionFinalizeCause::Initializer:
-    add(c.renderPassCloseAdjacentInitializer);
-    break;
-  case encoders::SessionFinalizeCause::ProducerWait:
-    add(c.renderPassCloseAdjacentProducerWait);
-    break;
-  case encoders::SessionFinalizeCause::Drain:
-    add(c.renderPassCloseAdjacentDrain);
-    break;
-  case encoders::SessionFinalizeCause::FailOrOther:
-    add(c.renderPassCloseAdjacentFailOther);
-    break;
-  }
-}
+
+
 
 void countRenderPassNaturalShortCrossPriorClose(
     EncoderSplitReason reason) {
@@ -7052,127 +6467,9 @@ void countOffloadBufferMutationDiscarded() {
   add(counters().offloadBufferMutationDiscarded);
 }
 
-SchedulingProgressFrontierSnapshot snapshotSchedulingProgressFrontier() {
-  const auto& c = counters();
-  return {
-      .cpuReadyFirstLeaseWaitEnter =
-          load(c.cpuReadyFirstLeaseWaitEnter),
-      .cpuReadyFirstLeaseWaitCurrent =
-          load(c.cpuReadyFirstLeaseWaitCurrent),
-      .cpuReadyFirstLeaseActionRetryGeneration =
-          load(c.cpuReadyFirstLeaseActionRetryGeneration),
-      .cpuReadyFirstLeaseActionPressureSerial =
-          load(c.cpuReadyFirstLeaseActionPressureSerial),
-      .cpuReadyFirstLeaseActionProducerWaitSerial =
-          load(c.cpuReadyFirstLeaseActionProducerWaitSerial),
-      .cpuReadyFirstLeaseActionStop =
-          load(c.cpuReadyFirstLeaseActionStop),
-      .cpuReadyFirstLeaseWaitNoAdmissionPressure =
-          load(c.cpuReadyFirstLeaseWaitNoAdmissionPressure),
-      .cpuReadyFirstLeaseWaitCreditExhausted =
-          load(c.cpuReadyFirstLeaseWaitCreditExhausted),
-      .cpuReadyFirstLeaseIneligibleNonArena =
-          load(c.cpuReadyFirstLeaseIneligibleNonArena),
-      .cpuReadyFirstLeaseIneligiblePresent =
-          load(c.cpuReadyFirstLeaseIneligiblePresent),
-      .cpuReadyFirstLeaseIneligibleOrdinaryCapacity =
-          load(c.cpuReadyFirstLeaseIneligibleOrdinaryCapacity),
-      .cpuReadyFirstLeaseIneligibleHighWater =
-          load(c.cpuReadyFirstLeaseIneligibleHighWater),
-      .cpuReadyFirstLeaseCreditRearmed =
-          load(c.cpuReadyFirstLeaseCreditRearmed),
-      .cpuReadyFirstLeaseObservedGeneration =
-          load(c.cpuReadyFirstLeaseObservedGeneration),
-      .cpuReadyFirstLeaseCurrentGeneration =
-          load(c.cpuReadyFirstLeaseCurrentGeneration),
-      .cpuReadyFirstLeaseHeadSeq = load(c.cpuReadyFirstLeaseHeadSeq),
-      .cpuReadyFirstLeaseHeadSourceOrdinal =
-          load(c.cpuReadyFirstLeaseHeadSourceOrdinal),
-      .cpuReadyArenaAdmissionWaitEnter =
-          load(c.cpuReadyArenaAdmissionWaitEnter),
-      .cpuReadyArenaAdmissionWaitCurrent =
-          load(c.cpuReadyArenaAdmissionWaitCurrent),
-      .cpuReadyArenaAdmissionExitRetry =
-          load(c.cpuReadyArenaAdmissionExitRetry),
-      .cpuReadyArenaAdmissionExitStop =
-          load(c.cpuReadyArenaAdmissionExitStop),
-      .offloadDrainWaitCurrent = load(c.offloadDrainWaitCurrent),
-      .offloadPushWaitCurrent = load(c.offloadPushWaitCurrent),
-      .offloadReplayInflightRaw = load(c.offloadReplayInflightRaw),
-      .offloadReplayStage = load(c.offloadReplayStage),
-  };
-}
 
-void reportSchedulingProgressThreshold() {
-  if (!enabled()) {
-    return;
-  }
-  const auto s = snapshotSchedulingProgressFrontier();
-  std::fprintf(
-      stderr,
-      "[dxmt9-scheduling-progress] "
-      "cpu_ready_first_lease_wait_enter=%llu "
-      "cpu_ready_first_lease_wait_current=%llu "
-      "cpu_ready_first_lease_action_retry_generation=%llu "
-      "cpu_ready_first_lease_action_pressure_serial=%llu "
-      "cpu_ready_first_lease_action_producer_wait_serial=%llu "
-      "cpu_ready_first_lease_action_stop=%llu "
-      "cpu_ready_first_lease_wait_no_admission_pressure=%llu "
-      "cpu_ready_first_lease_wait_credit_exhausted=%llu "
-      "cpu_ready_first_lease_ineligible_non_arena=%llu "
-      "cpu_ready_first_lease_ineligible_present=%llu "
-      "cpu_ready_first_lease_ineligible_ordinary_capacity=%llu "
-      "cpu_ready_first_lease_ineligible_high_water=%llu "
-      "cpu_ready_first_lease_credit_rearmed=%llu "
-      "cpu_ready_first_lease_observed_generation=%llu "
-      "cpu_ready_first_lease_current_generation=%llu "
-      "cpu_ready_first_lease_head_seq=%llu "
-      "cpu_ready_first_lease_head_source_ordinal=%llu "
-      "cpu_ready_arena_admission_wait_enter=%llu "
-      "cpu_ready_arena_admission_wait_current=%llu "
-      "cpu_ready_arena_admission_exit_retry=%llu "
-      "cpu_ready_arena_admission_exit_stop=%llu "
-      "offload_drain_wait_current=%llu offload_push_wait_current=%llu "
-      "offload_replay_inflight_raw=%llu offload_replay_stage=%llu\n",
-      static_cast<unsigned long long>(s.cpuReadyFirstLeaseWaitEnter),
-      static_cast<unsigned long long>(s.cpuReadyFirstLeaseWaitCurrent),
-      static_cast<unsigned long long>(
-          s.cpuReadyFirstLeaseActionRetryGeneration),
-      static_cast<unsigned long long>(
-          s.cpuReadyFirstLeaseActionPressureSerial),
-      static_cast<unsigned long long>(
-          s.cpuReadyFirstLeaseActionProducerWaitSerial),
-      static_cast<unsigned long long>(s.cpuReadyFirstLeaseActionStop),
-      static_cast<unsigned long long>(
-          s.cpuReadyFirstLeaseWaitNoAdmissionPressure),
-      static_cast<unsigned long long>(
-          s.cpuReadyFirstLeaseWaitCreditExhausted),
-      static_cast<unsigned long long>(
-          s.cpuReadyFirstLeaseIneligibleNonArena),
-      static_cast<unsigned long long>(
-          s.cpuReadyFirstLeaseIneligiblePresent),
-      static_cast<unsigned long long>(
-          s.cpuReadyFirstLeaseIneligibleOrdinaryCapacity),
-      static_cast<unsigned long long>(
-          s.cpuReadyFirstLeaseIneligibleHighWater),
-      static_cast<unsigned long long>(s.cpuReadyFirstLeaseCreditRearmed),
-      static_cast<unsigned long long>(
-          s.cpuReadyFirstLeaseObservedGeneration),
-      static_cast<unsigned long long>(
-          s.cpuReadyFirstLeaseCurrentGeneration),
-      static_cast<unsigned long long>(s.cpuReadyFirstLeaseHeadSeq),
-      static_cast<unsigned long long>(
-          s.cpuReadyFirstLeaseHeadSourceOrdinal),
-      static_cast<unsigned long long>(s.cpuReadyArenaAdmissionWaitEnter),
-      static_cast<unsigned long long>(s.cpuReadyArenaAdmissionWaitCurrent),
-      static_cast<unsigned long long>(s.cpuReadyArenaAdmissionExitRetry),
-      static_cast<unsigned long long>(s.cpuReadyArenaAdmissionExitStop),
-      static_cast<unsigned long long>(s.offloadDrainWaitCurrent),
-      static_cast<unsigned long long>(s.offloadPushWaitCurrent),
-      static_cast<unsigned long long>(s.offloadReplayInflightRaw),
-      static_cast<unsigned long long>(s.offloadReplayStage));
-  std::fflush(stderr);
-}
+
+
 
 void countCompletionEnqueue(std::uint64_t pendingDepthAfterPush,
                             bool whileWaiting,

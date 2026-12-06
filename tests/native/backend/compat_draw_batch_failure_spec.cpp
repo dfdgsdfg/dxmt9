@@ -27,7 +27,7 @@ struct FailingUpper final : dxmt9::Device {
   enum class BatchFailure { None, Reject, Allocate };
 
   FailingUpper()
-      : queue_(WMT::Device{NULL_OBJECT_HANDLE}, limits_, false) {}
+      : queue_(WMT::Device{NULL_OBJECT_HANDLE}, limits_) {}
 
   WMT::Device wmtDevice() override { return WMT::Device{NULL_OBJECT_HANDLE}; }
   dxmt9::CommandQueue& queue() override { return queue_; }

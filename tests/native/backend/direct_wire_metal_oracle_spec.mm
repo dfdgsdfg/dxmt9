@@ -1,6 +1,6 @@
 #include "device_c_direct_queue.hpp"
-// Same canonical V2 records, independent production devices, exact active-row
-// bytes. Hashes are provenance only; equality never relies on a digest.
+// Standalone DirectWire Metal oracle: canonical V2 records, deterministic
+// expected pixels and GPU queries. Hashes are diagnostic provenance only.
 #import <Metal/Metal.h>
 
 #include "device_c_common.hpp"
@@ -125,8 +125,7 @@ struct Fixture {
   D9CBuffer* ib32 = nullptr;
   D9CQuery* event = nullptr;
   D9CQuery* occlusion = nullptr;
-  explicit Fixture(bool direct) {
-    setenv("DXMT9_EXECUTION_LANE", direct ? "direct-wire" : "serial", 1);
+  Fixture() {
     factory = dxmt9c_factory_create();
     check(factory, "factory");
     const D9CPresentParams params{
@@ -134,11 +133,9 @@ struct Fixture {
         .backBufferFormat = 21, .backBufferCount = 1, .swapEffect = 1,
         .windowed = 1, .presentationInterval = 0x80000000u};
     device = dxmt9c_factory_create_device(factory, 0, &params, 0, nullptr);
-    check(device && device->directWireEnabled == direct, "device lane selected explicitly");
-    check(!direct || !device->replayOffload, "direct has no Replay worker");
-    check(upper()->executionLane() == (direct ?
-        direct_wire::ExecutionLane::DirectWireEncode :
-        direct_wire::ExecutionLane::SerialFinalSlotThread), "upper lane proof");
+    check(device && device->directWireEnabled, "device lane selected explicitly");
+    check(upper()->executionLane() == direct_wire::ExecutionLane::DirectWireEncode,
+        "DirectWire sole architecture");
     D9CCommandChunkNegotiation negotiation{};
     negotiation.peSupportedVersions = D9C_COMMAND_CHUNK_CAP_CURRENT;
     negotiation.pePreferredVersion = 2;
@@ -203,7 +200,6 @@ struct Fixture {
     check(d3d9::drainDirectQueue(device, "same-input-metal-oracle"), "FIFO drain");
     upper()->flush();
     if (device->directWireEnabled) {
-      check(!device->replayOffload, "no mid-chunk fallback");
       check(upper()->directEncodeQueue()->progress().completedSeqId > 0,
           "direct GPU completion progress proof");
     }
@@ -293,30 +289,23 @@ std::uint64_t hash(std::span<const unsigned char> bytes) {
   return h;
 }
 unsigned scenarios = 0;
-std::vector<unsigned char> compare(const char* name, Fixture& serial, Fixture& direct,
-                                 const Wire& a, const Wire& b, bool segmented = false) {
-  // Wire identities are device-local; assert the canonical semantic payload and
-  // record table are literally equal, rather than silently varying inputs.
-  check(a.payload == b.payload, "identical canonical payloads");
-  check(a.records.size() == b.records.size(), "same record count");
-  serial.submit(a);
-  direct.submit(b, segmented);
-  const auto x = serial.pixels();
-  const auto y = direct.pixels();
-  std::printf("%s serialHash=%016llx directHash=%016llx directWireEnabled=1 replayOffload=null completedSeq=%llu\n",
-      name, static_cast<unsigned long long>(hash(x)), static_cast<unsigned long long>(hash(y)),
-      static_cast<unsigned long long>(direct.upper()->directEncodeQueue()->progress().completedSeqId));
-  if (x != y) {
-    for (std::size_t i = 0; i < x.size(); i += 4) if (std::memcmp(x.data()+i, y.data()+i, 4)) {
-      std::fprintf(stderr, "pixel=%zu serial BGRA=%u,%u,%u,%u direct BGRA=%u,%u,%u,%u\n",
-          i/4, x[i], x[i+1], x[i+2], x[i+3], y[i], y[i+1], y[i+2], y[i+3]);
-      break;
-    }
-  }
-  check(x == y, "exact serial/direct pixel parity");
+std::vector<unsigned char> verify(const char* name, Fixture& direct,
+    const Wire& wire, bool segmented = false) {
+  direct.submit(wire, segmented);
+  const auto pixels = direct.pixels();
+  check(pixels.size() == kSize * kSize * 4, "complete active pixel rows");
   ++scenarios;
-  std::printf("PASS: %s\n", name);
-  return x;
+  std::printf("PASS: %s directHash=%016llx completedSeq=%llu\n", name,
+      static_cast<unsigned long long>(hash(pixels)),
+      static_cast<unsigned long long>(direct.upper()->directEncodeQueue()->progress().completedSeqId));
+  return pixels;
+}
+void pixel(const std::vector<unsigned char>& bytes, unsigned x, unsigned y,
+    unsigned color) {
+  const auto i = (y * kSize + x) * 4;
+  check(bytes[i] == (color & 255) && bytes[i+1] == ((color >> 8) & 255) &&
+      bytes[i+2] == ((color >> 16) & 255) && bytes[i+3] == (color >> 24),
+      "deterministic expected BGRA pixel");
 }
 } // namespace
 int main() {
@@ -330,30 +319,28 @@ int main() {
           "DXMT_TRACE_RENDER", "DXMT9_RENDER_PARTITION_MODE"}) unsetenv(name);
       setenv("DXMT9_OFFLOAD_COMMIT_REPLAY", "0", 1);
       setenv("DXMT9_METAL_OCCLUSION", "1", 1);
-      Fixture serial(false), direct(true);
+      Fixture direct;
       for (unsigned opcode : {3u, 1u, 2u, 4u}) {
         for (bool fan : {false, true}) {
-          Wire a, b;
-          bind(a, serial); bind(b, direct);
-          clear(a, 1, 0xff102030); clear(b, 1, 0xff102030);
-          draw(a, serial, opcode, 0xff336699, fan);
+          Wire b;
+          bind(b, direct);
+          clear(b, 1, 0xff102030);
           draw(b, direct, opcode, 0xff336699, fan);
           const auto label = std::string("draw-") + std::to_string(opcode) + (fan ? "-fan" : "-list");
-          const auto bytes = compare(label.c_str(), serial, direct, a, b, opcode == 4);
+          const auto bytes = verify(label.c_str(), direct, b, opcode == 4);
           check(bytes[0] == 0x99 && bytes[1] == 0x66 && bytes[2] == 0x33 && bytes[3] == 0xff,
               "known FFP diffuse pixel rejects a vacuous black image");
         }
       }
       for (bool wide : {false, true}) {
-        Wire a, b;
-        bind(a, serial); bind(b, direct);
-        clear(a, 1, 0); clear(b, 1, 0);
-        draw(a, serial, 2, 0xff336699, false, wide);
+        Wire b;
+        bind(b, direct);
+        clear(b, 1, 0);
         draw(b, direct, 2, 0xff336699, false, wide);
-        compare(wide ? "IB32" : "IB16", serial, direct, a, b);
+        pixel(verify(wide ? "IB32" : "IB16", direct, b), 0, 0, 0xff336699);
       }
       for (unsigned mode = 0; mode < 5; ++mode) {
-        Wire a, b;
+        Wire b;
         const auto scene = [&](Wire& w, Fixture& f) {
           bind(w, f);
           clear(w, 1, 0xff102030);
@@ -378,9 +365,13 @@ int main() {
             draw(w, f);
           }
         };
-        scene(a, serial); scene(b, direct);
+        scene(b, direct);
         const auto label = "clear-preservation-" + std::to_string(mode);
-        const auto pixels = compare(label.c_str(), serial, direct, a, b);
+        const auto pixels = verify(label.c_str(), direct, b);
+        if (mode == 1) pixel(pixels, 0, 0, 0xffabcdef);
+        if (mode == 2) pixel(pixels, 8, 8, 0xff336699);
+        if (mode == 3) pixel(pixels, 0, 0, 0xff102030);
+        if (mode == 4) pixel(pixels, 0, 0, 0xffabcdef);
         if (mode == 0) {
           check(pixels[0] == 0x30 && pixels[1] == 0x20 && pixels[2] == 0x10,
               "partial clear preserves outside");
@@ -390,7 +381,7 @@ int main() {
         }
       }
       for (unsigned mode : {0u, 1u}) {
-        Wire a, b;
+        Wire b;
         const auto scene = [&](Wire& w, Fixture& f) {
           bind(w, f);
           clear(w, 1, 0xff102030);
@@ -404,8 +395,8 @@ int main() {
             draw(w, f);
           }
         };
-        scene(a, serial); scene(b, direct);
-        const auto bytes = compare(mode ? "scissored-draw" : "viewport-clear", serial, direct, a, b);
+        scene(b, direct);
+        const auto bytes = verify(mode ? "scissored-draw" : "viewport-clear", direct, b);
         check(bytes[0] == 0x30, "outside viewport/scissor preserved");
         check(bytes[(8 * kSize + 8) * 4] == (mode ? 0x99 : 0xef), "inside region changed");
       }
@@ -414,10 +405,9 @@ int main() {
         // deliberately restore A after B across COLOR_FILL pass barriers.
         const std::array<unsigned, 5> code{
             0xffff0000u | (model << 8), 0x02000001, 0x800f0800, 0xa0e40000, 0xffff};
-        auto* psA = dxmt9c_device_create_pixel_shader(serial.device, code.data());
         auto* psB = dxmt9c_device_create_pixel_shader(direct.device, code.data());
-        check(psA && psB, "SM2/3 pixel shader");
-        Wire a, b;
+        check(psB, "SM2/3 pixel shader");
+        Wire b;
         const auto scene = [&](Wire& w, Fixture& f, D9CShader* ps) {
           bind(w, f);
           const auto shader = w.handle(ps->wireIdentity);
@@ -434,32 +424,28 @@ int main() {
             draw(w, f);
           }
         };
-        scene(a, serial, psA); scene(b, direct, psB);
-        const auto bytes = compare(model == 2 ? "SM2-A-B-A-reopen" : "SM3-A-B-A-reopen",
-            serial, direct, a, b);
+        scene(b, direct, psB);
+        const auto bytes = verify(model == 2 ? "SM2-A-B-A-reopen" : "SM3-A-B-A-reopen",
+            direct, b);
         check(bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 255, "PS A restored");
-        dxmt9c_shader_release(psA); dxmt9c_shader_release(psB);
+        dxmt9c_shader_release(psB);
       }
       {
-        Wire a, b;
+        Wire b;
         const auto scene = [&](Wire& w, Fixture& f) {
           bind(w, f); clear(w, 1, 0xff102030);
           w.record(28, state({}, {section(9, D9CViewport{4, 4, 8, 8, 0, 1})}));
           clear(w, 1, 0xffabcdef);
         };
-        scene(a, serial); scene(b, direct);
-        serial.submit(a); direct.submit(b);
-        const auto s = serial.pixels(), d = direct.pixels();
-        check(s != d && s[0] == 0xef && d[0] == 0x30 &&
-            d[(8*kSize+8)*4] == 0xef, "known serial viewport-only Clear limitation");
-        std::printf("KNOWN-SERIAL-LIMITATION: viewport-only-clear serialHash=%016llx directHash=%016llx directViewportCorrect=1\n",
-            static_cast<unsigned long long>(hash(s)), static_cast<unsigned long long>(hash(d)));
+        scene(b, direct);
+        const auto bytes = verify("viewport-only-clear", direct, b);
+        pixel(bytes, 0, 0, 0xff102030);
+        pixel(bytes, 8, 8, 0xffabcdef);
       }
       {
-        auto* st = dxmt9c_device_create_render_target(serial.device, kSize, kSize, 21, 0, 0, 0, nullptr);
         auto* dt = dxmt9c_device_create_render_target(direct.device, kSize, kSize, 21, 0, 0, 0, nullptr);
-        check(st && dt, "blit intermediate targets");
-        Wire a, b;
+        check(dt, "blit intermediate targets");
+        Wire b;
         const auto scene = [&](Wire& w, Fixture& f, D9CSurface* temp) {
           bind(w, f); clear(w, 1, 0xff102030);
           const auto fill = w.handle(temp->wireIdentity);
@@ -469,19 +455,19 @@ int main() {
           w.record(22, D9CCommandChunkWireStretchRect{src, dst, 1, 1, 1, 0,
               {0, 0, 8, 8}, {4, 4, 12, 12}});
         };
-        scene(a, serial, st); scene(b, direct, dt);
-        compare("color-fill-scaled-stretch", serial, direct, a, b);
-        dxmt9c_surface_release(st); dxmt9c_surface_release(dt);
+        scene(b, direct, dt);
+        const auto pixels = verify("color-fill-scaled-stretch", direct, b);
+        pixel(pixels, 0, 0, 0xff102030);
+        pixel(pixels, 8, 8, 0xffabcdef);
+        dxmt9c_surface_release(dt);
       }
       {
-        auto* st = dxmt9c_device_create_texture(serial.device, kSize, kSize, 0, 0x401, 21, 0);
         auto* dt = dxmt9c_device_create_texture(direct.device, kSize, kSize, 0, 0x401, 21, 0);
-        check(st && dt, "alias textures");
-        auto* ss = dxmt9c_texture_get_surface_level(st, 0);
+        check(dt, "alias textures");
         auto* ds = dxmt9c_texture_get_surface_level(dt, 0);
-        check(ss && ds, "mip-zero surface aliases");
+        check(ds, "mip-zero surface aliases");
         struct TexturedVertex { float x, y, z, rhw; unsigned color; float u, v; };
-        Wire a, b;
+        Wire b;
         const auto scene = [&](Wire& w, Fixture& f, D9CTexture* texture, D9CSurface* alias) {
           bind(w, f);
           const auto rt = w.handle(alias->wireIdentity);
@@ -510,11 +496,11 @@ int main() {
           const auto mip = w.handle(texture->wireIdentity);
           w.record(30, D9CCommandChunkWireGenerateMipmaps{mip});
         };
-        scene(a, serial, st, ss); scene(b, direct, dt, ds);
-        const auto bytes = compare("alias-RT-to-texture-FFP-mipmaps", serial, direct, a, b);
+        scene(b, direct, dt, ds);
+        const auto bytes = verify("alias-RT-to-texture-FFP-mipmaps", direct, b);
         check(bytes[0] != bytes[(8*kSize+8)*4], "sampled nonuniform texture pattern");
-        dxmt9c_surface_release(ss); dxmt9c_surface_release(ds);
-        dxmt9c_texture_release(st); dxmt9c_texture_release(dt);
+        dxmt9c_surface_release(ds);
+        dxmt9c_texture_release(dt);
       }
       {
         const auto resources = [](Fixture& f) {
@@ -531,14 +517,12 @@ int main() {
           check(dxmt9c_texture_unlock_rect(textures[0], 0) == 0, "source texture unlock");
           return textures;
         };
-        const auto s = resources(serial), d = resources(direct);
-        auto* ss = dxmt9c_texture_get_surface_level(s[0], 0);
+        const auto d = resources(direct);
         auto* ds = dxmt9c_texture_get_surface_level(d[0], 0);
-        auto* sd = dxmt9c_texture_get_surface_level(s[1], 0);
         auto* dd = dxmt9c_texture_get_surface_level(d[1], 0);
-        check(ss && ds && sd && dd, "update surface levels");
+        check(ds && dd, "update surface levels");
         for (unsigned type : {24u, 25u}) {
-          Wire a, b;
+          Wire b;
           const auto scene = [&](Wire& w, Fixture& f, const std::array<D9CTexture*, 2>& textures,
                                  D9CSurface* source, D9CSurface* destination) {
             bind(w, f); clear(w, 1, 0);
@@ -555,16 +539,17 @@ int main() {
               w.record(25, D9CCommandChunkWireUpdateSurface{src, dst, 0, 0, {}, {}});
             }
           };
-          scene(a, serial, s, ss, sd); scene(b, direct, d, ds, dd);
-          compare(type == 24 ? "update-texture" : "update-surface", serial, direct, a, b);
+          scene(b, direct, d, ds, dd);
+          const auto pixels = verify(type == 24 ? "update-texture" : "update-surface", direct, b);
+          pixel(pixels, 2, 8, 0xff123456);
+          pixel(pixels, 12, 8, 0xffabcdef);
         }
-        for (auto* surface : {ss, ds, sd, dd}) dxmt9c_surface_release(surface);
-        for (auto* texture : s) dxmt9c_texture_release(texture);
+        for (auto* surface : {ds, dd}) dxmt9c_surface_release(surface);
         for (auto* texture : d) dxmt9c_texture_release(texture);
       }
       // Query scopes use real Metal visibility storage, not a CPU draw count.
       {
-        Wire a, b;
+        Wire b;
         const auto scene = [&](Wire& w, Fixture& f) {
           bind(w, f);
           clear(w, 1, 0);
@@ -576,28 +561,23 @@ int main() {
           const auto event = w.handle(f.event->wireIdentity);
           w.record(26, D9CCommandChunkWireQueryIssue{event, 1});
         };
-        scene(a, serial); scene(b, direct);
-        compare("event-occlusion", serial, direct, a, b);
-        unsigned se = 0, de = 0, so = 0, dO = 0;
-        const auto ser = dxmt9c_query_get_data(serial.event, &se, sizeof(se), 1);
-        const auto der = dxmt9c_query_get_data(direct.event, &de, sizeof(de), 1);
-        std::printf("event statuses=%x,%x values=%u,%u\n", ser, der, se, de);
-        check(ser == 0 && der == 0 && se == de, "event exact completion");
-        check(dxmt9c_query_get_data(serial.occlusion, &so, sizeof(so), 1) == 0 &&
-            dxmt9c_query_get_data(direct.occlusion, &dO, sizeof(dO), 1) == 0 && so == dO && so != 0,
-            "occlusion exact nonzero GPU sample count");
-        std::printf("PASS: queries serialEvent=%u directEvent=%u serialSamples=%u directSamples=%u\n",
-            se, de, so, dO);
+        scene(b, direct);
+        pixel(verify("event-occlusion", direct, b), 8, 8, 0xff336699);
+        unsigned event = 0, samples = 0;
+        check(dxmt9c_query_get_data(direct.event, &event, sizeof(event), 1) == 0 &&
+            event == 0, "event completion preserves reference output contract");
+        check(dxmt9c_query_get_data(direct.occlusion, &samples, sizeof(samples), 1) == 0 &&
+            samples == kSize * kSize, "exact full-screen GPU visibility count");
       }
       // This changes admitted input, not readback bytes: the same comparator
       // must reject the mutated full-screen diffuse draw on two consecutive runs.
       Wire original, mutated;
-      bind(original, serial); bind(mutated, direct);
+      bind(original, direct); bind(mutated, direct);
       clear(original, 1, 0); clear(mutated, 1, 0);
-      draw(original, serial, 3, 0xff336699);
+      draw(original, direct, 3, 0xff336699);
       draw(mutated, direct, 3, 0xffaa7722);
-      serial.submit(original);
-      const auto baseline = serial.pixels();
+      direct.submit(original);
+      const auto baseline = direct.pixels();
       for (unsigned repeat = 0; repeat < 2; ++repeat) {
         direct.submit(mutated);
         const auto changed = direct.pixels();
@@ -606,7 +586,7 @@ int main() {
             repeat, static_cast<unsigned long long>(hash(baseline)),
             static_cast<unsigned long long>(hash(changed)));
       }
-      std::printf("PASS: %u same-input scenarios\n", scenarios);
+      std::printf("PASS: %u standalone DirectWire scenarios\n", scenarios);
     }
     return 0;
   } catch (const std::exception& e) {

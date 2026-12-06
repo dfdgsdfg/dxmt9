@@ -2363,18 +2363,6 @@ TileFfpSelection selectTileFfpForPass(core::FlatDrawStateView state, bool suppor
   return classifyTileFfpForPass(state, supportsApple3);
 }
 
-ArgbufHybridDecision selectArgbufHybridForPass(core::FlatDrawStateView,
-                                                 bool argbufHybridEnabled) {
-  // Tier-2 argbuf + Apple3 is cached as a single bool on the pool. When
-  // the gate fails the pass commits to Stage 1 and never switches
-  // (R-BACK-12.22). When the gate holds, texture-free and texture-bound
-  // draws use Stage 2 for uniform bindings. Texture/sampler resources stay
-  // on the direct render-encoder lane.
-  if (!argbufHybridEnabled) {
-    return ArgbufHybridDecision::Stage1;
-  }
-  return ArgbufHybridDecision::Stage2;
-}
 
 bool resolveArgbufDirectCbufEnabled(const char* envValue) noexcept {
   if (!envValue) {
@@ -2516,3 +2504,98 @@ ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
 }
 
 }  // namespace dxmt9::pipeline
+
+namespace dxmt9::encoders {
+using namespace core;
+u32 samplerStateOr(const core::FlatStateSet<core::kMaxSamplerStates>& states,
+                   u32 state,
+                   u32 fallback) {
+  return core::flatStateOr(states, state, fallback);
+}
+WMTSamplerAddressMode resolveSamplerAddressMode(u32 value) {
+  switch (value) {
+    case 1u: return WMTSamplerAddressModeRepeat;
+    case 2u: return WMTSamplerAddressModeMirrorRepeat;
+    case 5u: return WMTSamplerAddressModeMirrorClampToEdge;
+    case 4u: return WMTSamplerAddressModeClampToBorderColor;
+    case 3u:
+    default: return WMTSamplerAddressModeClampToEdge;
+  }
+}
+WMTSamplerBorderColor resolveSamplerBorderColor(u32 value) {
+  switch (value) {
+    case 0x00000000u: return WMTSamplerBorderColorTransparentBlack;
+    case 0xff000000u: return WMTSamplerBorderColorOpaqueBlack;
+    case 0xffffffffu: return WMTSamplerBorderColorOpaqueWhite;
+    default: return (value >> 24) == 0u ? WMTSamplerBorderColorTransparentBlack : WMTSamplerBorderColorOpaqueBlack;
+  }
+}
+WMTSamplerMinMagFilter resolveSamplerMinMagFilter(u32 value) {
+  // D3DTEXF_POINT is 1, LINEAR is 2, and ANISOTROPIC is 3. Metal controls
+  // anisotropy separately through max_anisotroy, but still requires the
+  // min/mag filter to be linear. Treat every supported value above POINT as
+  // linear so D3DTEXF_ANISOTROPIC does not silently degrade to nearest.
+  return value > 1u ? WMTSamplerMinMagFilterLinear
+                    : WMTSamplerMinMagFilterNearest;
+}
+WMTSamplerInfo makeSamplerInfo(const core::FlatStateSet<core::kMaxSamplerStates>& states,
+                               float lodMinClamp) {
+  const auto minFilter = samplerStateOr(states, SAMP_MIN_FILTER, 0u);
+  const auto magFilter = samplerStateOr(states, SAMP_MAG_FILTER, 0u);
+  const auto mipFilter = samplerStateOr(states, SAMP_MIP_FILTER, 0u);
+  const auto addressU = samplerStateOr(states, SAMP_ADDRESS_U, 1u);
+  const auto addressV = samplerStateOr(states, SAMP_ADDRESS_V, 1u);
+  const auto addressW = samplerStateOr(states, SAMP_ADDRESS_W, 1u);
+  const auto borderColor = samplerStateOr(states, SAMP_BORDER_COLOR, 0u);
+  const auto maxAnisotropy = samplerStateOr(states, SAMP_MAX_ANISOTROPY, 0u);
+  const auto maxMipLevel = samplerStateOr(states, SAMP_MAX_MIP_LEVEL, 0u);
+  WMTSamplerInfo info{};
+  info.min_filter = resolveSamplerMinMagFilter(minFilter);
+  info.mag_filter = resolveSamplerMinMagFilter(magFilter);
+  switch (mipFilter) {
+    case 2u: info.mip_filter = WMTSamplerMipFilterLinear; break;
+    case 1u: info.mip_filter = WMTSamplerMipFilterNearest; break;
+    default: info.mip_filter = WMTSamplerMipFilterNotMipmapped; break;
+  }
+  info.s_address_mode = resolveSamplerAddressMode(addressU);
+  info.t_address_mode = resolveSamplerAddressMode(addressV);
+  info.r_address_mode = resolveSamplerAddressMode(addressW);
+  if (info.s_address_mode == WMTSamplerAddressModeClampToBorderColor ||
+      info.t_address_mode == WMTSamplerAddressModeClampToBorderColor ||
+      info.r_address_mode == WMTSamplerAddressModeClampToBorderColor) {
+    info.border_color = resolveSamplerBorderColor(borderColor);
+  }
+  // See FlatStateSet sibling above: combine D3DSAMP_MAXMIPLEVEL with SetLOD
+  // (encoded in `lodMinClamp`) as max — Wine d3d9 visual.c maxmip_test.
+  // Base-level selection follows wined3d/stateblock.c (`mip_base_level`), which
+  // the Wine visual.c maxmip_test pins: under MIPFILTER=NONE the base level is
+  // SetLOD ALONE -- "with mipmapping disabled, the max mip level is ignored,
+  // only level 0 is used" (visual.c:4795) -- and only with a real mip filter is
+  // it max(MAXMIPLEVEL, SetLOD). Folding MAXMIPLEVEL in unconditionally makes
+  // NONE + MAXMIPLEVEL=N sample level N where D3D9 samples level 0.
+  const bool mipFilterNone =
+      info.mip_filter == WMTSamplerMipFilterNotMipmapped;
+  info.lod_min_clamp = mipFilterNone
+                           ? lodMinClamp
+                           : std::max(lodMinClamp, static_cast<float>(maxMipLevel));
+  info.lod_max_clamp = 1e9f;
+  // The other half of the same knob problem: MIPFILTER=NONE means "do not filter
+  // BETWEEN mips", SetLOD means "the most-detailed level is N", and
+  // MTLSamplerMipFilterNotMipmapped expresses only the first -- Metal ignores
+  // lodMinClamp there and always samples level 0. Pin to the single requested
+  // level instead; nearest selection with min == max cannot filter between mips,
+  // so both semantics hold. See specs/d3d9/gap.md 2026-08-02.
+  if (mipFilterNone && info.lod_min_clamp > 0.0f) {
+    info.mip_filter = WMTSamplerMipFilterNearest;
+    info.lod_max_clamp = info.lod_min_clamp;
+  }
+  info.max_anisotroy = maxAnisotropy;
+  info.normalized_coords = true;
+  // R-BACK-12.22..12.26 (resource-array sub-mode): samplers that ride the
+  // slot-30 argbuf need supportArgumentBuffers=YES for a valid gpuResourceID
+  // (else .sample() page-faults). Gated on the opt-in lane; default
+  // direct-bind path is byte-identical.
+  info.support_argument_buffers = false;
+  return info;
+}
+}  // namespace dxmt9::encoders

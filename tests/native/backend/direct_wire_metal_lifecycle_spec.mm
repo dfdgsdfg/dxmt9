@@ -26,9 +26,8 @@ int main() {
     id<MTLDevice> native = MTLCreateSystemDefaultDevice();
     require(native != nil);
     WMT::Device device{reinterpret_cast<obj_handle_t>(native)};
-    CommandQueue queue(device, {}, false, false, {},
-        render::kStableOwnedRawSlotTopology, ExecutionLane::DirectWireEncode);
-    require(queue.valid());
+    CommandQueue queue(device, {});
+    require(queue.started());
     require(queue.executionLane() == ExecutionLane::DirectWireEncode);
     core::SurfaceDesc desc;
     desc.width = desc.height = 4;

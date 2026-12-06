@@ -346,8 +346,8 @@ int main() {
   // Exercise the production float32/stencil8 fallback on Apple Silicon,
   // which does not expose the desktop-only packed depth24/stencil8 format.
   limits.supportsDepth24Stencil8 = false;
-  dxmt9::CommandQueue queue(device, limits, false);
-  check(queue.valid() && queue.started(), "native queue starts on the Metal device");
+  dxmt9::CommandQueue queue(device, limits);
+  check(queue.started(), "native queue starts on the Metal device");
   testMrtAndMultipleClippedRects(queue);
   testMipAliasAndMsaaLoadPreservation(queue);
   testDepthStencilAspectPreservation(queue);

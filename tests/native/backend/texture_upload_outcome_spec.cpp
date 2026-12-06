@@ -99,7 +99,7 @@ void flattenedSubresourceBoundsStayExact() {
 void productionFailureCannotQualifyAnEmptyNontrackingPrefix() {
   for (const bool zeroInitialize : {false, true}) {
     for (const bool missingDestination : {false, true}) {
-      dxmt9::CommandQueue queue(dxmt9::CommandQueue::ArenaLeaseTestQueueTag{},
+      dxmt9::CommandQueue queue(WMT::Device{},
           dxmt9::core::BackendLimits{});
       dxmt9::resources::Pool pool;
       dxmt9::resources::Initializer initializer(queue, pool, {});

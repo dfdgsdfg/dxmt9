@@ -4,7 +4,6 @@
 #include "dxmt9_blit_encoders.hpp"
 #include "dxmt9_perf_counters.hpp"
 #include "dxmt9_query_policy.hpp"
-#include "dxmt9_render_scheduling.hpp"
 #include "dxmt9_upload_arena_lock_diag.hpp"
 #include "util/config/config.hpp"
 #include "util/log/log.hpp"
@@ -43,38 +42,6 @@ bool shouldInitializeTextureWithZero(const core::TextureDesc& desc) {
   return desc.pool == core::Pool::Default &&
          (desc.usage & core::UsageRenderTarget) != 0u &&
          (desc.usage & core::UsageDepthStencil) == 0u;
-}
-
-bool cpuReadyTapeDirectReplayEnabled() noexcept {
-  static const bool enabled = [] {
-    return resolveCpuReadyTapeDirectReplayEnabled(
-        std::getenv("DXMT9_CPU_READY_TAPE"));
-  }();
-  return enabled;
-}
-
-bool directChunkSlotReplayEnabled() noexcept {
-  static const bool enabled = [] {
-    return resolveDirectChunkSlotReplayEnabled(
-        std::getenv("DXMT9_DIRECT_CHUNK_SLOT_REPLAY"),
-        util::getenvFlag("DXMT_TRACE_RENDER"));
-  }();
-  return enabled;
-}
-
-bool renderTapePublisherCaptureEnabled() noexcept {
-  static const bool enabled = resolveRenderTapePublisherCaptureEnabled(
-      std::getenv("DXMT9_RENDER_TAPE_CAPTURE"),
-      std::getenv("DXMT9_RENDER_TAPE_OUTPUT_ROOT"));
-  return enabled;
-}
-
-render::RenderPartitionConfig renderPartitionConfig() noexcept {
-  const char* value = std::getenv("DXMT9_RENDER_PARTITION_MODE");
-  auto config = render::resolveRenderPartitionConfig(value);
-  config.sourceIdentity = render::resolveSourceIdentityConfig(
-      std::getenv("DXMT9_RENDER_IDENTITY_MODE"));
-  return config;
 }
 
 // M6 — sampled once at device init and logged so triage on a bug report
@@ -155,36 +122,8 @@ class DeviceImpl final : public Device {
         metalVersion_(selectMetalVersion(wmt_device_)),
         limits_(finalizeLimits(desc.limits, wmt_device_)),
         capabilities_(probeCapabilities(wmt_device_)),
-        renderTapePublisherCaptureEnabled_(
-            renderTapePublisherCaptureEnabled()),
-        cpuReadyTapeDirectReplayEnabled_(cpuReadyTapeDirectReplayEnabled()),
-        directChunkSlotReplayEnabled_(directChunkSlotReplayEnabled()),
         metalOcclusionEnabled_(query::metalOcclusionEnabled()),
-        renderPartitionConfig_(renderPartitionConfig()),
-        executionLane_(direct_wire::resolveExecutionLane(
-            std::getenv("DXMT9_EXECUTION_LANE"),
-            util::getenvFlag("DXMT9_RENDER_TAPE_CAPTURE") ||
-            cpuReadyTapeDirectReplayEnabled_ ||
-            util::getenvFlag("DXMT_TRACE_RENDER") ||
-            renderPartitionConfig_.resolved != render::PartitionExecutionMode::IdentitySerial)),
-        queue_(wmt_device_, limits_, cpuReadyTapeDirectReplayEnabled_,
-               renderTapePublisherCaptureEnabled_, renderPartitionConfig_,
-               render::kStableOwnedRawSlotTopology, executionLane_) {
-    const auto level = renderPartitionConfig_.fallback ==
-            render::PartitionModeFallback::None
-        ? util::LogLevel::Info
-        : util::LogLevel::Warn;
-    util::logf(level, "dxmt9-device",
-               "render partition requested=%s resolved=%s fallback=%u",
-               render::partitionModeRequestName(
-                   renderPartitionConfig_.requested),
-               render::partitionModeName(renderPartitionConfig_.resolved),
-               static_cast<unsigned>(renderPartitionConfig_.fallback));
-    if (perf::enabled()) {
-      perf::countRenderPartitionProvider(
-          renderPartitionConfig_.requested, renderPartitionConfig_.resolved);
-    }
-  }
+        queue_(wmt_device_, limits_) {}
 
   // queue_ destructs first (last-declared) — joins worker threads,
   // then queue-owned pool/cache/archive destruct in member-reverse
@@ -194,10 +133,9 @@ class DeviceImpl final : public Device {
   WMT::Device wmtDevice() override { return wmt_device_; }
   WMTMetalVersion metalVersion() const override { return metalVersion_; }
   CommandQueue& queue() override { return queue_; }
-  direct_wire::ExecutionLane executionLane() const noexcept override { return executionLane_; }
+  direct_wire::ExecutionLane executionLane() const noexcept override { return direct_wire::ExecutionLane::DirectWireEncode; }
   direct_wire::DirectEncodeQueue* directEncodeQueue() noexcept override {
-    return executionLane_ == direct_wire::ExecutionLane::DirectWireEncode
-        ? &queue_.directEncodeQueue() : nullptr;
+    return &queue_.directEncodeQueue();
   }
   bool drainDirectEncodeQueue() override { return queue_.drainDirectEncodeQueue(); }
   void registerDirectAdapters(direct_wire::DirectDrawResourceAdapter draw,
@@ -381,77 +319,13 @@ class DeviceImpl final : public Device {
     return queue_.generateTextureMipSublevels(handle);
   }
 
-  void submitDrawRun(core::CanonicalDrawState state,
-                     const core::DrawUniformPayload& uniforms,
-                     std::span<const core::DrawParam> draws,
-                     std::span<const core::DrawParamPayloadView> payloads) override {
-    queue_.submitDrawRun(std::move(state), uniforms, draws, payloads);
-  }
-  bool submitDrawRunBatch(
-      std::span<const core::DrawRunBatchEntry> entries) override {
-    return queue_.submitDrawRunBatch(entries);
-  }
-  core::DirectReplayDrawDisposition submitDirectReplayDraw(
-      const core::DirectReplayDrawInput& input) noexcept override {
-    return queue_.submitDirectReplayDraw(input);
-  }
-  void markChunkResources(std::span<const core::ChunkHandleEntry> entries) override {
-    queue_.markChunkResources(entries);
-  }
-  core::ChunkBufferBindingCaptureResult
-  markChunkResourcesAndCaptureBufferBindings(
-      std::span<const core::ChunkHandleEntry> entries,
-      std::vector<core::ChunkBufferBindingSnapshot>& snapshots) override {
-    return queue_.markChunkResourcesAndCaptureBufferBindings(entries,
-                                                             snapshots);
-  }
   core::ChunkBufferBindingCaptureResult captureChunkBufferBindings(
       std::span<const core::ChunkHandleEntry> entries,
       std::vector<core::ChunkBufferBindingSnapshot>& snapshots) override {
-    return queue_.captureChunkBufferBindings(entries, snapshots);
-  }
-  bool supportsCpuReadyArenaReplay() const noexcept override {
-    return cpuReadyTapeDirectReplayEnabled_;
-  }
-  bool supportsDirectChunkSlotReplay() const noexcept override {
-    return directChunkSlotReplayEnabled_;
+    return queue_.pool().captureChunkBufferBindings(entries, snapshots);
   }
   bool dynamicBufferRenameEnabled() const noexcept override {
     return resources::dynamicBufferRenameEnabled();
-  }
-  void setSkipDrawResourceMarking(bool skip) override {
-    queue_.setSkipDrawResourceMarking(skip);
-  }
-  void submitClear(const core::ClearDesc& desc) override { queue_.submitClear(desc); }
-  void submitSurfaceCopy(const core::SurfaceCopyDesc& desc) override {
-    queue_.submitSurfaceCopy(desc);
-  }
-  void submitStretchRect(const core::StretchRectDesc& desc) override {
-    queue_.submitStretchRect(desc);
-  }
-  void submitReadback(const core::ReadbackDesc& desc) override {
-    queue_.submitReadback(desc);
-  }
-  void submitColorFill(const core::ColorFillDesc& desc) override {
-    queue_.submitColorFill(desc);
-  }
-  void submitDepthResolve(const core::DepthResolveDesc& desc) override {
-    queue_.submitDepthResolve(desc);
-  }
-  void submitGenerateMipmaps(const core::GenerateMipmapsDesc& desc) override {
-    queue_.submitGenerateMipmaps(desc);
-  }
-  void present(const core::SwapDesc& desc) override {
-    // Inject the per-present back-channels the queue's encode thread
-    // would otherwise need a Device* to reach. Lifetime is safe: queue_
-    // is the last-declared member, so its dtor (which joins the encode
-    // thread) runs before `this` is destroyed.
-    core::SwapDesc augmented = desc;
-    augmented.maxFrameLatency = maxFrameLatency_;
-    augmented.notifyPresentationStatus = [this](bool occluded) {
-      notifyPresentationStatus(occluded);
-    };
-    queue_.submitPresent(augmented);
   }
   void waitPresentOrdinalBoundary(std::uint64_t ordinal,
                                   std::uint32_t backBufferCount,
@@ -460,20 +334,12 @@ class DeviceImpl final : public Device {
         ordinal, maxFrameLatency_, backBufferCount, displaySyncEnabled);
   }
   void abortPresentOrdinalWaits() override { queue_.abortPresentOrdinalWaits(); }
-  void observePipelineControl(
-      queue::PipelineControl control,
-      queue::PipelineDisposition disposition) noexcept override {
-    queue_.observePipelineControl(control, disposition);
-  }
   void flush() override { queue_.submitFlush(); }
   bool usesAsyncQueryFences() const noexcept override {
     return query::asynchronousFencesEnabled();
   }
   bool usesMetalOcclusion() const noexcept override {
     return metalOcclusionEnabled_;
-  }
-  bool setOcclusionScope(query::OcclusionScopeRef scope) noexcept override {
-    return metalOcclusionEnabled_ && queue_.setOcclusionScope(std::move(scope));
   }
   query::EndReceipt publishQueryEnd() noexcept override {
     return queue_.publishQueryEnd();
@@ -508,18 +374,6 @@ class DeviceImpl final : public Device {
         queue_, queue_.pool(), wmt_device_, limits_, destination, depth);
   }
   bool supportsGpuReadback() const override { return true; }
-  bool captureCanonicalD24S8DepthStencil(
-      core::SurfaceHandle source,
-      core::CanonicalD24S8DepthStencil& checkpoint) override {
-    return encoders::captureCanonicalD24S8DepthStencil(
-        queue_, queue_.pool(), wmt_device_, source, checkpoint);
-  }
-  bool seedCanonicalD24S8DepthStencil(
-      core::SurfaceHandle destination,
-      const core::CanonicalD24S8DepthStencil& checkpoint) override {
-    return encoders::seedCanonicalD24S8DepthStencil(
-        queue_, queue_.pool(), wmt_device_, destination, checkpoint);
-  }
   AttachmentContentOwner attachmentContentOwner() const noexcept override {
     return AttachmentContentOwner::BackendCommands;
   }
@@ -537,12 +391,7 @@ class DeviceImpl final : public Device {
   core::BackendDevice::DeviceLostObserver deviceLostObserver_{};
   core::BackendDevice::PresentationStatusObserver presentationStatusObserver_{};
   std::uint32_t maxFrameLatency_ = core::kDefaultFrameLatency;
-  bool renderTapePublisherCaptureEnabled_ = false;
-  bool cpuReadyTapeDirectReplayEnabled_ = false;
-  bool directChunkSlotReplayEnabled_ = false;
   bool metalOcclusionEnabled_ = false;
-  render::RenderPartitionConfig renderPartitionConfig_{};
-  const direct_wire::ExecutionLane executionLane_;
   CommandQueue queue_;
 };
 

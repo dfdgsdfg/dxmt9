@@ -16,7 +16,7 @@ class SnapshotUpper final : public dxmt9::Device {
  public:
   explicit SnapshotUpper(std::shared_ptr<BackendDevice> backend)
       : limits_{}, backend_(std::move(backend)),
-        queue_(dxmt9::CommandQueue::ArenaLeaseTestQueueTag{}, {}) {}
+        queue_(WMT::Device{}, {}) {}
 
   WMT::Device wmtDevice() override { return WMT::Device{NULL_OBJECT_HANDLE}; }
   dxmt9::CommandQueue& queue() override { return queue_; }

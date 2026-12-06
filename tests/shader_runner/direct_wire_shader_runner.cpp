@@ -24,90 +24,7 @@ void parityCheck(bool condition, const char* message) {
   if (!condition) fail(message);
 }
 
-void runSerialSequence(Device& device, const CorpusTest& test) {
-  bool vs = test.vertexShader.has_value();
-  std::optional<Rect> activeScissor;
-  for (const auto& command : test.sequenceCommands) {
-    device.flushCompatibilityReplayDrawBatch();
-    std::istringstream in(command);
-    std::string op;
-    in >> op;
-    if (op == "ps" || op == "vs") {
-      u32 on;
-      in >> on;
-      const auto& shader = op == "vs" ? test.vertexShader : test.pixelShader;
-      parityCheck(!on || shader.has_value(), "sequence shader missing");
-      auto ref = on ? makeShaderRef(*shader) : ShaderRef{};
-      if (op == "vs") {
-        vs = on;
-        device.setVertexShader(ref);
-      } else device.setPixelShader(ref);
-    } else if (op == "const") {
-      std::string stage;
-      u32 index;
-      std::array<float, 4> value{};
-      in >> stage >> index >> value[0] >> value[1] >> value[2] >> value[3];
-      std::span<std::array<float, 4>> constants = stage == "vs"
-          ? std::span<std::array<float, 4>>(device.mutableVertexShaderFloatConstantsState(index, 1).vsConst.float4)
-          : std::span<std::array<float, 4>>(device.mutablePixelShaderFloatConstantsState(index, 1).psConst.float4);
-      parityCheck(index < constants.size(), "sequence constant out of range");
-      constants[index] = value;
-    } else if (op == "clear") {
-      ClearDesc clear{};
-      clear.clearColor = true;
-      in >> clear.color.r >> clear.color.g >> clear.color.b >> clear.color.a;
-      auto rt = device.swapChain()->backBuffer();
-      clear.colorAttachments[0] = {rt->handle(), rt->level(), rt->multiSampleCount()};
-      if (activeScissor) clear.rects.push_back(*activeScissor);
-      parityCheck(device.clear(clear) == D3D_OK, "sequence clear failed");
-    } else if (op == "scissor") {
-      u32 on;
-      Rect rect{};
-      in >> on >> rect.left >> rect.top >> rect.right >> rect.bottom;
-      activeScissor = on ? std::optional(rect) : std::nullopt;
-      device.setScissorRect(rect);
-      device.setRenderState(RS_SCISSOR_TEST_ENABLE, on);
-    } else if (op == "draw") {
-      std::string mode;
-      float l, t, r, b;
-      in >> mode >> l >> t >> r >> b;
-      parityCheck(mode == "fan" || mode == "up" || mode == "bound" || mode == "indexed",
-                  "unknown sequence draw mode");
-      const bool fan = mode == "fan";
-      auto vertices = parityVertices(l, t, r, b, vs, fan);
-      device.setFVF((vs ? kFvfXyzw : kFvfXyzrhw) | kFvfDiffuse | kFvfTex1);
-      if (vs) device.setVertexDeclaration({
-          {0, 0, kDeclTypeFloat4, 0, kDeclUsagePosition, 0},
-          {0, 16, kDeclTypeD3DColor, 0, kDeclUsageColor, 0},
-          {0, 20, 1, 0, 5, 0}});
-      auto type = fan ? PrimitiveType::TriangleFan : PrimitiveType::TriangleList;
-      if (mode == "bound") {
-        auto buffer = device.createBuffer({static_cast<u32>(vertices.size() * sizeof(ParityVertex)),
-                                           Pool::Default, UsageVertexBuffer});
-        parityCheck(bool(buffer), "sequence buffer creation failed");
-        auto lock = buffer->lock(0, vertices.size() * sizeof(ParityVertex), 0);
-        parityCheck(lock.data != nullptr, "sequence buffer lock failed");
-        std::memcpy(lock.data, vertices.data(), vertices.size() * sizeof(ParityVertex));
-        buffer->unlock();
-        device.setStreamSource(0, buffer, 0, sizeof(ParityVertex));
-        parityCheck(device.drawPrimitive(type, 2) == D3D_OK, "sequence bound draw failed");
-      } else if (mode == "indexed") {
-        const std::array<u16, 6> indices{0, 1, 2, 3, 4, 5};
-        parityCheck(device.drawIndexedPrimitiveUP(type, 2,
-            std::span<const u8>(reinterpret_cast<const u8*>(vertices.data()),
-                                vertices.size() * sizeof(ParityVertex)),
-            std::span<const u8>(reinterpret_cast<const u8*>(indices.data()), sizeof(indices)),
-            IndexType::UInt16, sizeof(ParityVertex)) == D3D_OK, "sequence indexed draw failed");
-      } else {
-        parityCheck(device.drawPrimitiveUP(type, 2,
-            std::span<const u8>(reinterpret_cast<const u8*>(vertices.data()),
-                                vertices.size() * sizeof(ParityVertex)),
-            sizeof(ParityVertex)) == D3D_OK, "sequence UP draw failed");
-      }
-    } else fail("unknown sequence command");
-    parityCheck(!in.fail(), "malformed sequence command");
-  }
-}
+
 
 struct ParityWire {
   struct Section { u16 kind, size; u32 count; std::vector<std::byte> bytes; };
@@ -211,7 +128,7 @@ void runDirectWire(const CorpusTest& test) {
   auto factory = dxmt9c_factory_create();
   parityCheck(factory != nullptr, "parity factory creation failed");
   auto device = dxmt9c_factory_create_device(factory, 0, &params, 0, nullptr);
-  parityCheck(device && device->directWireEnabled && device->replayOffload == nullptr,
+  parityCheck(device && device->directWireEnabled,
               "direct-wire lane was not selected (or replay worker exists)");
   auto rt = dxmt9c_device_get_render_target(device, 0);
   auto upper = device->dev().upperDevice();
@@ -401,7 +318,7 @@ void runDirectWire(const CorpusTest& test) {
   parityCheck(dxmt9::d3d9::drainDirectQueue(device), "direct lane drain failed");
   const auto progress = upper->directEncodeQueue()->progress();
   // encodedOrdinal is the existing cold progress counter (not encodedItems).
-  parityCheck(device->directWireEnabled && !device->replayOffload &&
+  parityCheck(device->directWireEnabled &&
               progress.encodedOrdinal > 0 && !progress.failStop &&
               progress.encodedOrdinal == progress.lastAdmittedOrdinal &&
               progress.completedSeqId == progress.lastAdmittedSeqId && progress.completedSeqId > 0,

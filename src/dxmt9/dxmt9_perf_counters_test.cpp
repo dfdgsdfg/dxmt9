@@ -205,35 +205,7 @@ snapshotRenderPassNaturalFallbackAttribution() {
   };
 }
 
-RenderPassCloseAttributionSnapshot snapshotRenderPassCloseAttribution() {
-  const Counters& c = counters();
-  return RenderPassCloseAttributionSnapshot{
-      load(c.renderPassFinalCloseSessionCap),
-      load(c.renderPassFinalCloseIndependent),
-      load(c.renderPassFinalCloseInitializer),
-      load(c.renderPassFinalCloseProducerWait),
-      load(c.renderPassFinalCloseDrain),
-      load(c.renderPassFinalCloseFailOther),
-      load(c.renderPassCloseAdjacentSessionCap),
-      load(c.renderPassCloseAdjacentIndependent),
-      load(c.renderPassCloseAdjacentInitializer),
-      load(c.renderPassCloseAdjacentProducerWait),
-      load(c.renderPassCloseAdjacentDrain),
-      load(c.renderPassCloseAdjacentFailOther),
-      load(c.renderPassCloseLedgerRecorded),
-      load(c.renderPassCloseLedgerMissing),
-      load(c.renderPassCloseLedgerTerminalAdjacent),
-      load(c.renderPassCloseLedgerTerminalNonAdjacent),
-      load(c.renderPassCloseLedgerTerminalNotReopenedBeforePresent),
-      load(c.renderPassNaturalShortCrossCloseMatched),
-      load(c.renderPassNaturalShortCrossCloseMissing),
-      load(c.renderPassFinalCloseLedgerRecorded),
-      load(c.renderPassFinalCloseLedgerMissing),
-      load(c.renderPassFinalCloseLedgerTerminalAdjacent),
-      load(c.renderPassFinalCloseLedgerTerminalNonAdjacent),
-      load(c.renderPassFinalCloseLedgerTerminalNotReopenedBeforePresent),
-  };
-}
+
 
 RenderPassShortReentryAttributionSnapshot
 snapshotRenderPassShortReentryAttribution() {
