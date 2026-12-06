@@ -11,6 +11,14 @@ std::unique_ptr<DirectMetalBackendOps> createMetalDirectBackendOps(CommandQueue&
 }
 
 void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters, bool signposts) {
+  cachedDrawAdapter_ = lookupDirectDrawResourceAdapter(queue_);
+  chunkSnapshotsBound_ = false;
+  cachedVsHandle_ = cachedPsHandle_ = cachedDeclHandle_ = cachedIbHandle_ = {};
+  cachedVsRef_ = {};
+  cachedPsRef_ = {};
+  cachedDeclSnapshot_ = {};
+  cachedTexLodHandles_ = {};
+  cachedTexLods_ = {};
   activeSeqId_ = seq;
   countersEnabled_ = counters;
   signpostsEnabled_ = signposts;

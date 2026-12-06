@@ -273,7 +273,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
   // Backing captures are chunk-scoped, not D3D state. Even an unchanged
   // stream handle can name a different DISCARD allocation in the next chunk.
   // Until a backing is bound for this capture, its encoder binding is dirty.
-  if (!snapshots.empty()) {
+  if (!snapshots.empty() && !chunkSnapshotsBound_) {
+    chunkSnapshotsBound_ = true;
     s.encoderDirty = s.encoderDirty | DirectDirtyMask::Streams | DirectDirtyMask::IndexBuffer;
     s.dirtyStreamMask = 0xffff;
   }
@@ -291,81 +292,117 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
   auto& pool = queue_.pool();
   auto& cache = queue_.pipelineCache();
   auto device = WMT::Reference<WMT::Device>(queue_.device());
-  const auto adapter = lookupDirectDrawResourceAdapter(queue_);
-  DrawShaderLayoutContext layout;
-  if (s.vertexShader || s.pixelShader || s.vertexDeclaration) {
-    const auto& a = adapter;
-    if (s.vertexShader && (!a.resolveVertexShader ||
-        !a.resolveVertexShader(a.userdata, s.vertexShader, layout.vertexShader))) return logDirectWireFailure(activeSeqId_);
-    if (s.pixelShader && (!a.resolvePixelShader ||
-        !a.resolvePixelShader(a.userdata, s.pixelShader, layout.pixelShader))) return logDirectWireFailure(activeSeqId_);
-    if (s.vertexDeclaration && (!a.resolveVertexDecl ||
-        !a.resolveVertexDecl(a.userdata, s.vertexDeclaration, layout.vertexDecl))) return logDirectWireFailure(activeSeqId_);
+  const auto& adapter = cachedDrawAdapter_;
+  if (s.vertexShader && s.vertexShader != cachedVsHandle_) {
+    ShaderRef ref;
+    if (!adapter.resolveVertexShader ||
+        !adapter.resolveVertexShader(adapter.userdata, s.vertexShader, ref)) return logDirectWireFailure(activeSeqId_);
+    cachedVsRef_ = std::move(ref);
+    cachedVsHandle_ = s.vertexShader;
   }
-  if (!s.vertexDeclaration) layout.vertexDecl.fvf = s.fvf;
-  if (!s.vertexShader) {
-    layout.vertexShader.kind = ShaderRef::Kind::FixedFunctionVertex;
-    layout.vertexShader.vertexKey = vertexKey(s);
-    layout.vertexShader.hash = layout.vertexShader.vertexKey->hash;
+  if (s.pixelShader && s.pixelShader != cachedPsHandle_) {
+    ShaderRef ref;
+    if (!adapter.resolvePixelShader ||
+        !adapter.resolvePixelShader(adapter.userdata, s.pixelShader, ref)) return logDirectWireFailure(activeSeqId_);
+    cachedPsRef_ = std::move(ref);
+    cachedPsHandle_ = s.pixelShader;
   }
-  if (!s.pixelShader) {
-    layout.pixelShader.kind = ShaderRef::Kind::FixedFunctionPixel;
-    layout.pixelShader.pixelKey = pixelKey(s, pool);
-    layout.pixelShader.hash = layout.pixelShader.pixelKey->hash;
+  if (s.vertexDeclaration != cachedDeclHandle_) {
+    VertexDeclSnapshot decl;
+    if (s.vertexDeclaration && (!adapter.resolveVertexDecl ||
+        !adapter.resolveVertexDecl(adapter.userdata, s.vertexDeclaration, decl))) return logDirectWireFailure(activeSeqId_);
+    cachedDeclSnapshot_ = std::move(decl);
+    cachedDeclHandle_ = s.vertexDeclaration;
   }
-  layout.clipPlaneMask = s.renderStates[RS_CLIPPING] ? s.renderStates[RS_CLIP_PLANE_ENABLE] : 0;
-  // Only the value views needed by existing pure key/uniform primitives are
-  // projected. No legacy draw, canonical snapshot, or uniform payload exists.
-  FlatDrawStateRecord hot;
-  // Include zero values too: the key primitives' absent-state defaults are
-  // not generally zero (blend, fog, alpha, and material source states).
-  constexpr u32 renderKeys[]{7, 8, 9, 14, 15, 16, 19, 20, 22, 23, 24, 25, 26, 27,
-      28, 29, 34, 35, 36, 37, 38, 48, 52, 53, 54, 55, 56, 57, 58, 59, 60,
-      128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 139, 140, 141, 142,
-      143, 145, 146, 147, 148, 151, 152, 154, 155, 156, 157, 158, 159, 160,
-      161, 162, 163, 166, 167, 168, 170, 171, 172, 173, 174, 175, 176, 178,
-      179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192,
-      193, 194, 195, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209};
-  for (auto i : renderKeys) hot.renderStates.entries[hot.renderStates.count++] = {i, s.renderStates[i]};
-  for (unsigned i = 0; i < kMaxTextureStages; ++i) {
-    auto& target = hot.textureStageStates[i];
-    // Reserve one entry for the internal texture dimensionality key (63).
-    for (u32 j = 1; j < s.textureStageStates[i].size(); ++j)
-      if (j != 12) target.entries[target.count++] = {j, s.textureStageStates[i][j]};
-    const auto* texture = pool.findTexture(s.textures[i].value);
-    target.entries[target.count++] = {TSS_TEXTURE_TYPE,
-        static_cast<u32>(texture ? texture->desc.type : TextureType::TwoD)};
-  }
-  for (unsigned i = 0; i < kMaxTextures; ++i) {
-    hot.textures[i] = s.textures[i];
-    if (s.textures[i]) hot.textureMask |= 1u << i;
-    auto& sampler = hot.samplerStates[i];
-    for (u32 j = 1; j < s.samplerStates[i].size(); ++j)
-      sampler.entries[sampler.count++] = {j, s.samplerStates[i][j]};
-    if (s.textures[i]) {
-      const auto& a = adapter;
-      u32 lod = 0;
-      if (a.resolveTextureLod && a.resolveTextureLod(a.userdata, s.textures[i], lod))
-        hot.textureLods[i] = lod;
+  if (!s.vertexDeclaration) cachedDeclSnapshot_.fvf = s.fvf;
+  // Keep large value projections out of constant/stream-only draws. The
+  // canonical pure helpers remain the authority for keys and sampler probes.
+  std::optional<DrawShaderLayoutContext> layoutStorage;
+  std::optional<FlatDrawStateRecord> hotStorage;
+  if (has(dirty, DirectDirtyMask::Pipeline | DirectDirtyMask::DepthStencil |
+                 DirectDirtyMask::FfpPs | DirectDirtyMask::Samplers)) {
+    const auto clipMask = s.renderStates[RS_CLIPPING] ? s.renderStates[RS_CLIP_PLANE_ENABLE] : 0;
+    // Sampler bias's diagnostic override also consumes the pixel shader hash.
+    if (has(dirty, DirectDirtyMask::Pipeline | DirectDirtyMask::Samplers)) {
+      auto& layout = layoutStorage.emplace();
+      layout.vertexDecl = cachedDeclSnapshot_;
+      if (s.vertexShader) layout.vertexShader = cachedVsRef_;
+      if (s.pixelShader) layout.pixelShader = cachedPsRef_;
+      if (!s.vertexShader) {
+        layout.vertexShader.kind = ShaderRef::Kind::FixedFunctionVertex;
+        layout.vertexShader.vertexKey = vertexKey(s);
+        layout.vertexShader.hash = layout.vertexShader.vertexKey->hash;
+      }
+      if (!s.pixelShader) {
+        layout.pixelShader.kind = ShaderRef::Kind::FixedFunctionPixel;
+        layout.pixelShader.pixelKey = pixelKey(s, pool);
+        layout.pixelShader.hash = layout.pixelShader.pixelKey->hash;
+      }
+      layout.clipPlaneMask = clipMask;
+      for (unsigned i = 0; i < kMaxStreams; ++i) {
+        layout.vertexDecl.streams[i].offset = s.streams[i].offset;
+        layout.vertexDecl.streams[i].stride = up && i == 0 ? draw.stride : s.streams[i].stride;
+      }
+    }
+    // Include zero values too: the key primitives' absent-state defaults are
+    // not generally zero (blend, fog, alpha, and material source states).
+    auto& hot = hotStorage.emplace();
+    constexpr u32 renderKeys[]{7, 8, 9, 14, 15, 16, 19, 20, 22, 23, 24, 25, 26, 27,
+        28, 29, 34, 35, 36, 37, 38, 48, 52, 53, 54, 55, 56, 57, 58, 59, 60,
+        128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 139, 140, 141, 142,
+        143, 145, 146, 147, 148, 151, 152, 154, 155, 156, 157, 158, 159, 160,
+        161, 162, 163, 166, 167, 168, 170, 171, 172, 173, 174, 175, 176, 178,
+        179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192,
+        193, 194, 195, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209};
+    for (auto i : renderKeys) hot.renderStates.entries[hot.renderStates.count++] = {i, s.renderStates[i]};
+    for (unsigned i = 0; i < kMaxTextureStages; ++i) {
+      auto& target = hot.textureStageStates[i];
+      // Reserve one entry for the internal texture dimensionality key (63).
+      for (u32 j = 1; j < s.textureStageStates[i].size(); ++j)
+        if (j != 12) target.entries[target.count++] = {j, s.textureStageStates[i][j]};
+      const auto* texture = pool.findTexture(s.textures[i].value);
+      target.entries[target.count++] = {TSS_TEXTURE_TYPE,
+          static_cast<u32>(texture ? texture->desc.type : TextureType::TwoD)};
+    }
+    for (unsigned i = 0; i < kMaxTextures; ++i) {
+      hot.textures[i] = s.textures[i];
+      if (s.textures[i]) hot.textureMask |= 1u << i;
+      auto& sampler = hot.samplerStates[i];
+      for (u32 j = 1; j < s.samplerStates[i].size(); ++j)
+        sampler.entries[sampler.count++] = {j, s.samplerStates[i][j]};
+      if (s.textures[i]) {
+        if (cachedTexLodHandles_[i] != s.textures[i]) {
+          u32 lod = 0;
+          // Failed optional resolution keeps the historical zero fallback and
+          // is retried, rather than turning a transient failure into a hit.
+          if (adapter.resolveTextureLod &&
+              adapter.resolveTextureLod(adapter.userdata, s.textures[i], lod)) {
+            cachedTexLodHandles_[i] = s.textures[i];
+            cachedTexLods_[i] = lod;
+          } else {
+            continue;
+          }
+        }
+        hot.textureLods[i] = cachedTexLods_[i];
+      }
+    }
+    for (unsigned i = 0; i < kMaxStreams; ++i) {
+      const auto& stream = s.streams[i];
+      hot.streamBuffers[i] = stream.handle; hot.streamOffsets[i] = stream.offset;
+      hot.streamStrides[i] = stream.stride; hot.streamFrequencies[i] = stream.frequency;
+      if (stream.handle) hot.streamMask |= 1u << i;
+    }
+    hot.clipPlaneMask = clipMask;
+    hot.viewport.viewport = {s.viewport.x, s.viewport.y, s.viewport.width, s.viewport.height,
+                             s.viewport.minZ, s.viewport.maxZ};
+    hot.depthStencil.handle = s.depthStencil;
+    for (unsigned i = 0; i < 4; ++i) {
+      hot.colorAttachments[i].handle = s.renderTargets[i];
+      hot.colorAttachments[i].sampleCount = activeSampleCount();
     }
   }
-  for (unsigned i = 0; i < kMaxStreams; ++i) {
-    const auto& stream = s.streams[i];
-    hot.streamBuffers[i] = stream.handle; hot.streamOffsets[i] = stream.offset;
-    hot.streamStrides[i] = stream.stride; hot.streamFrequencies[i] = stream.frequency;
-    layout.vertexDecl.streams[i].offset = stream.offset;
-    layout.vertexDecl.streams[i].stride = up && i == 0 ? draw.stride : stream.stride;
-    if (stream.handle) hot.streamMask |= 1u << i;
-  }
-  hot.clipPlaneMask = layout.clipPlaneMask;
-  hot.viewport.viewport = {s.viewport.x, s.viewport.y, s.viewport.width, s.viewport.height,
-                           s.viewport.minZ, s.viewport.maxZ};
-  hot.depthStencil.handle = s.depthStencil;
-  for (unsigned i = 0; i < 4; ++i) {
-    hot.colorAttachments[i].handle = s.renderTargets[i];
-    hot.colorAttachments[i].sampleCount = activeSampleCount();
-  }
-  FlatDrawStateView view{&hot, &layout, nullptr, nullptr};
+  FlatDrawStateView view{hotStorage ? &*hotStorage : nullptr,
+      layoutStorage ? &*layoutStorage : nullptr, nullptr, nullptr};
   if (has(dirty, DirectDirtyMask::Pipeline)) {
     std::array<u32, 4> formats;
     auto blend = pipeline::detail::makeBlendAttachmentKeys(view);
@@ -382,7 +419,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
         key.textureMask, key.fetch4SamplerMask);
     if (key.sampledDepthTextureMask)
       key.hash = mix(mix(key.hash, 0x64657074685f6d61ull), key.sampledDepthTextureMask);
-    auto source = drawshader::makeShaderSourceContext(layout, hot);
+    auto source = drawshader::makeShaderSourceContext(*layoutStorage, *hotStorage);
     source.fetch4SamplerMask = key.fetch4SamplerMask;
     source.sampledDepthTextureMask = key.sampledDepthTextureMask;
     source.samplerLodBias = key.samplerLodBias;
@@ -497,30 +534,33 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     const auto bias = state::buildSamplerLodBias(view);
     encoder.setFragmentBytes(&bias, sizeof(bias), 4);
   }
-  for (unsigned i = 0; i < kMaxTextures; ++i) {
-    const bool textureDirty = has(dirty, DirectDirtyMask::Textures) &&
-        ((s.dirtyTextureMask & (1u << i)) || has(s.encoderDirty, DirectDirtyMask::Textures));
-    const bool samplerDirty = has(dirty, DirectDirtyMask::Samplers) &&
-        ((s.dirtySamplerMask & (1u << i)) || has(s.encoderDirty, DirectDirtyMask::Samplers));
-    if (textureDirty) {
-      WMT::Texture texture;
-      if (const auto* t = pool.findTexture(s.textures[i].value))
-        texture = resources::textureForShaderRead(*t, s.samplerStates[i][SAMP_SRGB_TEXTURE] != 0);
-      if (i < kMaxFragmentSamplers) encoder.setFragmentTexture(texture, i);
-      else encoder.setVertexTexture(texture, i - kMaxFragmentSamplers);
-      s.dirtyTextureMask &= ~(1u << i);
+  if (has(dirty, DirectDirtyMask::Textures | DirectDirtyMask::Samplers)) {
+    for (unsigned i = 0; i < kMaxTextures; ++i) {
+      const bool textureDirty = has(dirty, DirectDirtyMask::Textures) &&
+          ((s.dirtyTextureMask & (1u << i)) || has(s.encoderDirty, DirectDirtyMask::Textures));
+      const bool samplerDirty = has(dirty, DirectDirtyMask::Samplers) &&
+          ((s.dirtySamplerMask & (1u << i)) || has(s.encoderDirty, DirectDirtyMask::Samplers));
+      if (textureDirty) {
+        WMT::Texture texture;
+        if (const auto* t = pool.findTexture(s.textures[i].value))
+          texture = resources::textureForShaderRead(*t, s.samplerStates[i][SAMP_SRGB_TEXTURE] != 0);
+        if (i < kMaxFragmentSamplers) encoder.setFragmentTexture(texture, i);
+        else encoder.setVertexTexture(texture, i - kMaxFragmentSamplers);
+        s.dirtyTextureMask &= ~(1u << i);
+      }
+      if (samplerDirty) {
+        auto sampler = cache.samplerStateFor(device, hotStorage->samplerStates[i],
+            float(hotStorage->textureLods[i]), false);
+        if (!sampler) return logDirectWireFailure(activeSeqId_);
+        if (i < kMaxFragmentSamplers) encoder.setFragmentSamplerState(sampler, i);
+        else encoder.setVertexSamplerState(sampler, i - kMaxFragmentSamplers);
+        s.dirtySamplerMask &= ~(1u << i);
+      }
     }
-    if (samplerDirty) {
-      auto sampler = cache.samplerStateFor(device, hot.samplerStates[i], float(hot.textureLods[i]), false);
-      if (!sampler) return logDirectWireFailure(activeSeqId_);
-      if (i < kMaxFragmentSamplers) encoder.setFragmentSamplerState(sampler, i);
-      else encoder.setVertexSamplerState(sampler, i - kMaxFragmentSamplers);
-      s.dirtySamplerMask &= ~(1u << i);
-    }
+    clean(s, dirty & (DirectDirtyMask::Textures | DirectDirtyMask::Samplers));
   }
-  clean(s, dirty & (DirectDirtyMask::Textures | DirectDirtyMask::Samplers));
   u32 consumedStreams = 0;
-  for (const auto& element : layout.vertexDecl.elements)
+  for (const auto& element : cachedDeclSnapshot_.elements)
     if (element.stream < kMaxStreams) consumedStreams |= 1u << element.stream;
   if (!consumedStreams) consumedStreams = 1;
   BufferView vertex;
@@ -557,10 +597,13 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
       std::memcpy(b.contents, upIndexBytes.data(), upIndexBytes.size());
       indices = {b.slice.buffer, b.slice.offset, upIndexBytes.size(), static_cast<const std::byte*>(b.contents)};
     } else {
-      const auto* b = pool.findBuffer(s.indexBuffer.value);
-      if (!b || !bufferView(pool, s.indexBuffer, snapshots, indices)) return logDirectWireFailure(activeSeqId_);
-      const auto& a = adapter;
-      if (!a.resolveIndexType || !a.resolveIndexType(a.userdata, s.indexBuffer, type)) return logDirectWireFailure(activeSeqId_);
+      if (!s.indexBuffer || !bufferView(pool, s.indexBuffer, snapshots, indices)) return logDirectWireFailure(activeSeqId_);
+      if (s.indexBuffer != cachedIbHandle_) {
+        if (!adapter.resolveIndexType ||
+            !adapter.resolveIndexType(adapter.userdata, s.indexBuffer, cachedIbType_)) return logDirectWireFailure(activeSeqId_);
+        cachedIbHandle_ = s.indexBuffer;
+      }
+      type = cachedIbType_;
     }
     const u64 width = type == IndexType::UInt32 ? 4 : 2;
     if (u64(draw.startIndex) * width > indices.size || count * width > indices.size - u64(draw.startIndex) * width)
@@ -568,13 +611,23 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
   }
   // Vertex pulling applies base/start through slot 5, not Metal baseVertex.
   const std::int32_t base = indexed ? draw.baseVertex : static_cast<std::int32_t>(draw.startVertex);
-  const auto fixedLayout = ffp::decodeFixedFunctionVertexLayout(layout.vertexDecl);
-  const u32 stride = up ? draw.stride : (s.streams[0].stride ? s.streams[0].stride :
-      (fixedLayout ? fixedLayout->stride : ffp::computeVertexDeclStride(layout.vertexDecl)));
-  const auto vol = state::buildDrawVolatile(base, 0, stride, hot.streamFrequencies);
+  u32 stride = up ? draw.stride : s.streams[0].stride;
+  if (!up && !stride) {
+    for (unsigned i = 0; i < kMaxStreams; ++i) {
+      cachedDeclSnapshot_.streams[i].offset = s.streams[i].offset;
+      cachedDeclSnapshot_.streams[i].stride = s.streams[i].stride;
+    }
+    const auto fixedLayout = ffp::decodeFixedFunctionVertexLayout(cachedDeclSnapshot_);
+    stride = fixedLayout ? fixedLayout->stride : ffp::computeVertexDeclStride(cachedDeclSnapshot_);
+  }
+  std::array<u32, kMaxStreams> frequencies;
+  for (unsigned i = 0; i < kMaxStreams; ++i) frequencies[i] = s.streams[i].frequency;
+  const auto vol = state::buildDrawVolatile(base, 0, stride, frequencies);
   if (has(dirty, DirectDirtyMask::DrawVolatile)) {
     encoder.setVertexBytes(&vol, sizeof(vol), 5);
-    const auto fs = state::buildFsVolatile(view);
+    const auto fs = state::makeFsVolatile(s.renderStates[RS_ALPHA_TEST_ENABLE],
+        s.renderStates[RS_ALPHA_FUNC], s.renderStates[RS_ALPHA_REF],
+        activeSampleCount() > 1 ? s.renderStates[RS_MULTISAMPLE_MASK] : 0xffffffffu);
     encoder.setFragmentBytes(&fs, sizeof(fs), 5);
     clean(s, DirectDirtyMask::DrawVolatile);
   }
