@@ -1,4 +1,5 @@
 #include "dxmt9_direct_metal_backend_internal.hpp"
+#include "dxmt9_perf_counters.hpp"
 #include "dxmt9_direct_wire_error.hpp"
 
 #include "dxmt9_blit_encoders.hpp"
@@ -187,11 +188,15 @@ bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rt
   hasBoundDepthState_ = hasBoundLodBias_ = hasBoundVolatile_ = false;
   lastStencilRef_ = 0;
   renderPassOpen_ = true;
+  if (countersEnabled_) perf::countRenderPassBegin();
   return true;
 }
 
 void MetalDirectBackendOps::closeRenderPass() {
-  if (renderPassOpen_ && activeRenderEncoder_) activeRenderEncoder_.endEncoding();
+  if (renderPassOpen_) {
+    if (activeRenderEncoder_) activeRenderEncoder_.endEncoding();
+    if (countersEnabled_) perf::countRenderPassEnd(perf::EncoderSplitReason::Final);
+  }
   activeRenderEncoder_ = {};
   activeRenderEncoderOwner_ = {};
   activeWriteTextures_ = {};

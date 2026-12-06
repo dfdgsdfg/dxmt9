@@ -757,6 +757,8 @@ void countPipelineBuildFailLibrary();
 void countPipelineBuildFailFunction();
 void countPipelineBuildFailPso();
 void countShaderVariantKeyHashCpuTime(std::uint64_t nanoseconds);
+void countRenderPassBegin();
+void countRenderPassEnd(EncoderSplitReason reason);
 void countD3D9DrawStateCacheLookup(bool hit, bool includeIndexBuffer);
 void countD3D9DrawStateCacheDirectLookup(bool hit, bool includeIndexBuffer);
 void countD3D9DrawStateCacheBatchLookup(bool hit);
@@ -1388,6 +1390,7 @@ void countManagedBufferBackingFresh();
 // ordinal variant). Split into two calls (unlike countPresentBoundaryWait)
 // to match CommandQueue::waitPresentOrdinalBoundary's pre-wait/post-wait
 // call sites.
+void countCompletedPresentOrdinal();
 void countPresentOrdinalBoundaryWait();
 void countPresentOrdinalBoundaryWaitNs(std::uint64_t nanoseconds);
 // Incremented once per present retired in drainCompletedSequence, alongside

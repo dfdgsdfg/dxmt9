@@ -3,6 +3,7 @@
 #include "dxmt9_direct_metal_backend_internal.hpp"
 #include "dxmt9_presenter.hpp"
 #include "dxmt9_direct_wire_error.hpp"
+#include "dxmt9_perf_counters.hpp"
 
 #include <algorithm>
 
@@ -111,6 +112,19 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
     queue_.notePresentDequeued(seq);
     encodePresent(activeCommandBuffer_, queue_.pool(), queue_.lookupPresenter(desc.presentId),
         queue_.takeDrawableToken(desc.presentId), desc, desc.sourceSurface, seq);
+    if (perf::enabled() && perf::frameSamplingEnabled()) {
+      static thread_local const MetalDirectBackendOps* lastOps = nullptr;
+      static thread_local bool hasPrev = false;
+      static thread_local perf::CounterSnapshot prev{};
+      if (lastOps != this) {
+        lastOps = this;
+        hasPrev = false;
+      }
+      const auto curr = perf::snapshot();
+      if (hasPrev) perf::emitFrameDelta(ordinal, prev, curr);
+      prev = curr;
+      hasPrev = true;
+    }
     stagedPresentPending_ = false;
   }
   submitOcclusionContributions();

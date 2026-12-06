@@ -176,6 +176,21 @@ int main() {
     assert(ready == bypass);
     assert(d3d9::drainDirectQueue(device));
   };
+  D9CCaps caps{};
+  checkDrain([&] { return dxmt9c_device_get_caps(device, &caps) == core::D3D_OK; }, true);
+  checkDrain([&] {
+    return dxmt9c_device_check_device_multisample(device, 21, 0, 1) == core::D3D_OK;
+  }, true);
+  checkDrain([&] { return dxmt9c_device_get_maximum_frame_latency(device) != 0; }, true);
+  checkDrain([&] { return dxmt9c_device_test_cooperative_level(device) == core::D3D_OK; }, true);
+  checkDrain([&] { return dxmt9c_device_check_device_state(device, 0) == core::D3D_OK; }, true);
+  checkDrain([&] { return dxmt9c_device_get_swap_chain_count(device) == 1; }, true);
+  checkDrain([&] {
+    auto* swapchain = dxmt9c_device_get_swap_chain(device, 0);
+    if (!swapchain) return false;
+    dxmt9c_swapchain_release(swapchain);
+    return true;
+  }, true);
   // More than the entire slab pool must survive a stalled encode consumer.
   std::atomic<unsigned> accepted{0};
   checkDrain([&] {
@@ -295,6 +310,13 @@ int main() {
   assert(dxmt9c_buffer_unlock(managed) == core::D3D_OK);
   assert(d3d9::drainDirectQueue(device));
   upper->directEncodeQueue()->enterFailStop();
+  assert(dxmt9c_device_get_caps(device, &caps) == core::D3DERR_DEVICELOST);
+  assert(dxmt9c_device_check_device_multisample(device, 21, 0, 1) == core::D3DERR_DEVICELOST);
+  assert(dxmt9c_device_get_maximum_frame_latency(device) == 0);
+  assert(dxmt9c_device_test_cooperative_level(device) == core::D3DERR_DEVICELOST);
+  assert(dxmt9c_device_check_device_state(device, 0) == core::D3DERR_DEVICELOST);
+  assert(dxmt9c_device_get_swap_chain_count(device) == 0);
+  assert(dxmt9c_device_get_swap_chain(device, 0) == nullptr);
   for (const auto flags : {0u, 0x10u, 0x1000u, 0x2000u}) {
     assert(!d3d9::drainDirectQueueForBufferLock(dynamic, flags));
     dynamic->lastLockSucceeded = true;

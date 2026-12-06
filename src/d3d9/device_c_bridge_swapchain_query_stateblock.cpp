@@ -18,7 +18,7 @@
 
 extern "C" D9CSwapChain* dxmt9c_device_get_swap_chain(D9CDevice* arg0, uint32_t index) {
   try {
-    DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_get_swap_chain");
+    DXMT9_TERMINAL_OR_RETURN(arg0);
     return dxmt9p_device_get_swap_chain(arg0, index);
   } catch (...) {
     return nullptr;
@@ -26,7 +26,7 @@ extern "C" D9CSwapChain* dxmt9c_device_get_swap_chain(D9CDevice* arg0, uint32_t 
 }
 
 extern "C" uint32_t dxmt9c_device_get_swap_chain_count(D9CDevice* arg0) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_get_swap_chain_count");
+  DXMT9_TERMINAL_OR_RETURN(arg0);
   return dxmt9p_device_get_swap_chain_count(arg0);
 }
 

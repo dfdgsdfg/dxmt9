@@ -45,17 +45,17 @@ extern "C" int32_t dxmt9c_device_negotiate_command_chunk(
 }
 
 extern "C" int32_t dxmt9c_device_get_caps(D9CDevice* arg0, D9CCaps* out) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_get_caps");
+  DXMT9_TERMINAL_OR_RETURN(arg0);
   return dxmt9p_device_get_caps(arg0, out);
 }
 
 extern "C" int32_t dxmt9c_device_test_cooperative_level(D9CDevice* arg0) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_test_cooperative_level");
+  DXMT9_TERMINAL_OR_RETURN(arg0);
   return dxmt9p_device_test_cooperative_level(arg0);
 }
 
 extern "C" int32_t dxmt9c_device_check_device_state(D9CDevice* arg0, uint64_t destWindow) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_check_device_state");
+  DXMT9_TERMINAL_OR_RETURN(arg0);
   return dxmt9p_device_check_device_state(arg0, destWindow);
 }
 
@@ -350,7 +350,7 @@ extern "C" int32_t dxmt9c_device_set_maximum_frame_latency(D9CDevice* arg0, uint
 }
 
 extern "C" uint32_t dxmt9c_device_get_maximum_frame_latency(D9CDevice* arg0) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_get_maximum_frame_latency");
+  DXMT9_TERMINAL_OR_RETURN(arg0);
   return dxmt9p_device_get_maximum_frame_latency(arg0);
 }
 
@@ -360,7 +360,7 @@ extern "C" int32_t dxmt9c_device_wait_for_vblank(D9CDevice* arg0, uint32_t swapC
 }
 
 extern "C" int32_t dxmt9c_device_check_device_multisample(D9CDevice* arg0, uint32_t fmt, uint32_t msType, uint32_t windowed) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_check_device_multisample");
+  DXMT9_TERMINAL_OR_RETURN(arg0);
   return dxmt9p_device_check_device_multisample(arg0, fmt, msType, windowed);
 }
 
