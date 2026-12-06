@@ -252,7 +252,8 @@ void runDirectWire(const CorpusTest& test) {
   };
   auto vertexShader = shader(test.vertexShader), pixelShader = shader(test.pixelShader);
   auto bindShader = [&](bool vs, D9CShader* object) {
-    wire.section(4, D9CCommandChunkWireShaderBinding{vs ? 0u : 1u, object ? 1u : 0u,
+    // valid=0 leaves a slot unchanged; explicit FFP unbinding is valid + null.
+    wire.section(4, D9CCommandChunkWireShaderBinding{vs ? 0u : 1u, 1u,
         object ? wire.handle(object, 3) : D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX, 0});
     wire.state();
   };
@@ -299,10 +300,18 @@ void runDirectWire(const CorpusTest& test) {
     wire.section(13, D9CDrawPacketTextureStageState{setup.stage, state, value});
     wire.state();
   }
+  std::optional<D9CRect> activeScissor;
   auto clear = [&](ColorRGBA color) {
     const auto bgra = toBGRA(color);
     const u32 argb = u32(bgra[0]) | (u32(bgra[1]) << 8) | (u32(bgra[2]) << 16) | (u32(bgra[3]) << 24);
-    wire.fixed(20, D9CCommandChunkWireClear{1, argb, 1, 0, 0, sizeof(D9CCommandChunkWireClear)});
+    const D9CCommandChunkWireClear header{1, argb, 1, 0, activeScissor ? 1u : 0u,
+        sizeof(D9CCommandChunkWireClear)};
+    if (activeScissor) {
+      // Sequence clears explicitly use the active rectangle; D3D9 Clear itself
+      // ignores draw scissor state, so it must travel as a trailing clearRect.
+      struct Payload { D9CCommandChunkWireClear clear; D9CRect rect; };
+      wire.fixed(20, Payload{header, *activeScissor});
+    } else wire.fixed(20, header);
   };
   clear(test.clearColor.value_or(ColorRGBA{0, 0, 0, 1}));
   bool vs = vertexShader != nullptr;
@@ -376,6 +385,7 @@ void runDirectWire(const CorpusTest& test) {
       u32 on;
       D9CRect rect{};
       in >> on >> rect.left >> rect.top >> rect.right >> rect.bottom;
+      activeScissor = on ? std::optional(rect) : std::nullopt;
       wire.section(10, rect);
       wire.state();
       renderState(RS_SCISSOR_TEST_ENABLE, on);
