@@ -1,4 +1,5 @@
 #include "dxmt9_direct_metal_backend_internal.hpp"
+#include "dxmt9_direct_wire_error.hpp"
 
 #include "dxmt9_blit_encoders.hpp"
 #include "dxmt9_direct_wire_query_adapter.hpp"
@@ -72,7 +73,7 @@ PendingClearEligibilityInput MetalDirectBackendOps::resolveAttachmentClearFacts(
 bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rts,
     core::Handle ds, const PendingClearState* clear, ActivePassWriteTextures& writesOut) {
   writesOut = {};
-  if (failed_ || renderPassOpen_) return false;
+  if (failed_ || renderPassOpen_) return logDirectWireFailure(activeSeqId_);
   WMTRenderPassInfo info{};
   std::array<WMTPixelFormat, 4> formats{};
   WMTPixelFormat depthFormat = WMTPixelFormatInvalid, stencilFormat = WMTPixelFormatInvalid;
@@ -81,7 +82,8 @@ bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rt
   ActivePassWriteTextures writes{};
   auto include = [&](const resources::SurfaceRecord& s, core::Handle h) {
     const auto n = std::max(1u, core::sampleCount(s.desc.multiSampleType));
-    if (any && (n != samples || width != s.desc.width || height != s.desc.height)) return false;
+    if (any && (n != samples || width != s.desc.width || height != s.desc.height))
+      return logDirectWireFailure(activeSeqId_);
     any = true;
     width = s.desc.width; height = s.desc.height; samples = n;
     writes.owningTextures[writes.count++] = resolveOwningTextureId(h);
@@ -91,10 +93,10 @@ bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rt
   for (std::size_t i = 0; i < rts.size(); ++i) {
     const auto* s = queue_.pool().findSurface(rts[i].value);
     if (!s || !s->texture) {
-      if (rts[i] && (!s || s->desc.format != core::Format::NullRt)) return false;
+      if (rts[i] && (!s || s->desc.format != core::Format::NullRt)) return logDirectWireFailure(activeSeqId_);
       continue;
     }
-    if (s->desc.depthStencil || !include(*s, rts[i])) return false;
+    if (s->desc.depthStencil || !include(*s, rts[i])) return logDirectWireFailure(activeSeqId_);
     auto& a = info.colors[i];
     a.texture = s->texture.handle;
     formats[i] = WMT::Texture{s->texture.handle}.pixelFormat();
@@ -106,7 +108,17 @@ bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rt
   }
   if (ds) {
     const auto* s = queue_.pool().findSurface(ds.value);
-    if (!s || !s->texture || !s->desc.depthStencil || !include(*s, ds)) return false;
+    if (!s || !s->texture || !s->desc.depthStencil) return logDirectWireFailure(activeSeqId_);
+    // D3D9 permits a depth/stencil larger than the color targets (GT1 keeps
+    // its full-size depth buffer bound while drawing downsampled bloom).
+    // Colors still agree exactly; depth must cover the render area and match
+    // its sample count. Explicit Metal render dimensions preserve that area.
+    const auto depthSamples = std::max(1u, core::sampleCount(s->desc.multiSampleType));
+    if (any) {
+      if (depthSamples != samples || s->desc.width < width || s->desc.height < height)
+        return logDirectWireFailure(activeSeqId_);
+      writes.owningTextures[writes.count++] = resolveOwningTextureId(ds);
+    } else if (!include(*s, ds)) return logDirectWireFailure(activeSeqId_);
     const bool match = clear && clear->depthStencil == ds;
     if (convert::formatHasDepthAspect(s->desc.format)) {
       depthFormat = WMT::Texture{s->texture.handle}.pixelFormat();
@@ -123,7 +135,9 @@ bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rt
       info.stencil.clear_stencil = clear ? clear->stencil : 0;
     }
   }
-  if (!any || !ensureActiveCommandBuffer()) return false;
+  if (!any || !ensureActiveCommandBuffer()) return logDirectWireFailure(activeSeqId_);
+  info.render_target_width = width;
+  info.render_target_height = height;
   auto scope = getDirectWireActiveOcclusionScope(queue_);
   OcclusionContribution contribution;
   if (scope && scope->count) {
@@ -134,7 +148,7 @@ bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rt
     contribution.samples = static_cast<std::uint64_t*>(bufferInfo.memory.ptr);
     if (!contribution.buffer || !contribution.samples) {
       scope->fail();
-      return false;
+      return logDirectWireFailure(activeSeqId_);
     }
     *contribution.samples = 0;
     contribution.scope = scope;
@@ -142,7 +156,7 @@ bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rt
     occlusionContributions_.reserve(occlusionContributions_.size() + 1);
   }
   auto encoder = activeCommandBuffer_.renderCommandEncoder(info);
-  if (!encoder) return false; // nil is terminal to the caller, never retried.
+  if (!encoder) return logDirectWireFailure(activeSeqId_); // Nil is terminal.
   if (contribution.scope) {
     encoder.setVisibilityResultMode(WMTVisibilityResultModeCounting, 0);
     for (std::size_t i = 0; i < scope->count; ++i)
@@ -176,7 +190,7 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
     std::span<const D9CRect> clearRects, const std::array<core::Handle, 4>& rts,
     core::Handle ds, const D9CViewport& viewport, const D9CRect& scissor,
     bool scissorEnabled) {
-  if (failed_ || clearRects.size() != clear.rectCount) return false;
+  if (failed_ || clearRects.size() != clear.rectCount) return logDirectWireFailure(activeSeqId_);
   closeRenderPass();
   const auto facts = resolveAttachmentClearFacts(rts, ds, clear.flags, viewport, scissor, scissorEnabled);
   if (clearRects.empty() && canCoalescePendingClear(facts)) {
@@ -185,14 +199,14 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
     pending.colorARGB = clear.colorARGB; pending.z = clear.z; pending.stencil = clear.stencil;
     pending.renderTargets = rts; pending.depthStencil = ds;
     ActivePassWriteTextures writes{};
-    if (!openRenderPass(rts, ds, &pending, writes)) return false;
+    if (!openRenderPass(rts, ds, &pending, writes)) return logDirectWireFailure(activeSeqId_);
     closeRenderPass();
     return true;
   }
   // Legacy clipped-clear strategy: one exact-format/sample-count pass per
   // attachment, Load/Store and a fullscreen triangle clipped per rectangle.
   // Unlike the void legacy helper, every pipeline/encoder failure propagates.
-  if (!ensureActiveCommandBuffer()) return false;
+  if (!ensureActiveCommandBuffer()) return logDirectWireFailure(activeSeqId_);
   const auto color = clearColor(clear.colorARGB);
   auto device = WMT::Reference<WMT::Device>(queue_.device());
   auto& cache = queue_.pipelineCache();
@@ -223,14 +237,14 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
       const auto samples = std::max(1u, core::sampleCount(s->desc.multiSampleType));
       auto pipeline = cache.getOrBuildFillPipeline(device, color, WMT::Texture{s->texture.handle}.pixelFormat(),
           &archive.reference(), &archive.path(), samples).get();
-      if (!pipeline) return false;
+      if (!pipeline) return logDirectWireFailure(activeSeqId_);
       WMTRenderPassInfo info{};
       info.colors[0].texture = s->texture.handle;
       info.colors[0].load_action = WMTLoadActionLoad;
       info.colors[0].store_action = encoders::clearColorStoreAction(bool(s->resolveTexture));
       info.colors[0].resolve_texture = s->resolveTexture.handle;
       auto encoder = activeCommandBuffer_.renderCommandEncoder(info);
-      if (!encoder) return false;
+      if (!encoder) return logDirectWireFailure(activeSeqId_);
       encoder.setRenderPipelineState(pipeline);
       drawRects(encoder, *s);
       encoder.endEncoding();
@@ -248,7 +262,7 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
       hasStencil ? WMT::Texture{s->texture.handle}.pixelFormat() : 0u,
       std::max(1u, core::sampleCount(s->desc.multiSampleType)), writeDepth, writeStencil,
       &archive.reference(), &archive.path()).get();
-  if (!pipeline) return false;
+  if (!pipeline) return logDirectWireFailure(activeSeqId_);
   WMTDepthStencilInfo state{};
   state.depth_compare_function = WMTCompareFunctionAlways;
   state.depth_write_enabled = writeDepth;
@@ -258,7 +272,7 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
   state.front_stencil.write_mask = state.front_stencil.read_mask = 0xffu;
   state.back_stencil = state.front_stencil;
   auto dss = device.newDepthStencilState(state);
-  if (!dss) return false;
+  if (!dss) return logDirectWireFailure(activeSeqId_);
   WMTRenderPassInfo info{};
   if (hasDepth) {
     info.depth.texture = s->texture.handle; info.depth.load_action = WMTLoadActionLoad;
@@ -269,7 +283,7 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
     info.stencil.store_action = WMTStoreActionStore;
   }
   auto encoder = activeCommandBuffer_.renderCommandEncoder(info);
-  if (!encoder) return false;
+  if (!encoder) return logDirectWireFailure(activeSeqId_);
   encoder.setRenderPipelineState(pipeline);
   encoder.setDepthStencilState(dss, static_cast<std::uint8_t>(clear.stencil & 0xffu));
   drawRects(encoder, *s);

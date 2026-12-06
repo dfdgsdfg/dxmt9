@@ -1,4 +1,5 @@
 #include "dxmt9_direct_metal_backend_internal.hpp"
+#include "dxmt9_direct_wire_error.hpp"
 #include "dxmt9_direct_wire_draw_adapter.hpp"
 #include "dxmt9_draw_state.hpp"
 #include "dxmt9_ffp_shaders.hpp"
@@ -266,7 +267,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     std::span<const DirectWireBufferSnapshot> snapshots,
     std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes) {
   (void)resolvedHandles;
-  if (failed_ || !renderPassOpen_ || !activeRenderEncoder_) return false;
+  if (failed_ || !renderPassOpen_ || !activeRenderEncoder_) return logDirectWireFailure(activeSeqId_);
   // Draw-header addressing is per-record even without a sparse state delta.
   s.encoderDirty = s.encoderDirty | DirectDirtyMask::DrawVolatile;
   // Backing captures are chunk-scoped, not D3D state. Even an unchanged
@@ -282,9 +283,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
   const bool indexed = recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE ||
       recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP;
   if (recordType < D9C_COMMAND_RECORD_DRAW_PRIMITIVE ||
-      recordType > D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) return false;
+      recordType > D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) return logDirectWireFailure(activeSeqId_);
   const u64 count = vertexCount(draw.primitiveType, draw.primitiveCount);
-  if (!count || count > std::numeric_limits<u32>::max()) return false;
+  if (!count || count > std::numeric_limits<u32>::max()) return logDirectWireFailure(activeSeqId_);
   const auto topology = static_cast<PrimitiveType>(draw.primitiveType - 1);
   auto encoder = activeRenderEncoder_;
   auto& pool = queue_.pool();
@@ -295,11 +296,11 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
   if (s.vertexShader || s.pixelShader || s.vertexDeclaration) {
     const auto& a = adapter;
     if (s.vertexShader && (!a.resolveVertexShader ||
-        !a.resolveVertexShader(a.userdata, s.vertexShader, layout.vertexShader))) return false;
+        !a.resolveVertexShader(a.userdata, s.vertexShader, layout.vertexShader))) return logDirectWireFailure(activeSeqId_);
     if (s.pixelShader && (!a.resolvePixelShader ||
-        !a.resolvePixelShader(a.userdata, s.pixelShader, layout.pixelShader))) return false;
+        !a.resolvePixelShader(a.userdata, s.pixelShader, layout.pixelShader))) return logDirectWireFailure(activeSeqId_);
     if (s.vertexDeclaration && (!a.resolveVertexDecl ||
-        !a.resolveVertexDecl(a.userdata, s.vertexDeclaration, layout.vertexDecl))) return false;
+        !a.resolveVertexDecl(a.userdata, s.vertexDeclaration, layout.vertexDecl))) return logDirectWireFailure(activeSeqId_);
   }
   if (!s.vertexDeclaration) layout.vertexDecl.fvf = s.fvf;
   if (!s.vertexShader) {
@@ -388,7 +389,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     auto& archive = queue_.shaderArchive();
     auto pso = cache.getOrBuildDrawPipeline(device, key, std::move(source),
         &archive.reference(), &archive.path()).get();
-    if (!pso) return false;
+    if (!pso) return logDirectWireFailure(activeSeqId_);
     encoder.setRenderPipelineState(pso);
     clean(s, DirectDirtyMask::Pipeline);
   }
@@ -405,7 +406,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
       depthKey.back.enabled = false;
     }
     auto dss = cache.depthStencilStateFor(d, depthKey);
-    if (!dss) return false;
+    if (!dss) return logDirectWireFailure(activeSeqId_);
     encoder.setDepthStencilState(dss, static_cast<std::uint8_t>(s.renderStates[RS_STENCIL_REF]));
     clean(s, DirectDirtyMask::DepthStencil);
   }
@@ -454,11 +455,11 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     constexpr unsigned capacities[]{256, 16, 16, 224, 16, 16};
     for (unsigned i = vertex ? 0 : 3; i < (vertex ? 3u : 6u); ++i) {
       const auto& range = s.constDirtyRanges[i];
-      if (range.minDirtyReg > range.maxDirtyReg || range.maxDirtyReg > capacities[i]) return false;
+      if (range.minDirtyReg > range.maxDirtyReg || range.maxDirtyReg > capacities[i]) return logDirectWireFailure(activeSeqId_);
     }
     const auto bytes = vertex ? sizeof(state::VsConsts) : sizeof(state::PsConsts);
     auto reservation = queue_.reserveTransientBuffer(bytes, state::kConstantBufferOffsetAlignment, activeSeqId_);
-    if (!reservation.contents) return false;
+    if (!reservation.contents) return logDirectWireFailure(activeSeqId_);
     auto* dst = static_cast<std::byte*>(reservation.contents);
     if (vertex) {
       std::memcpy(dst, s.vsConstF.data(), sizeof(s.vsConstF));
@@ -475,7 +476,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     clean(s, bits);
     return true;
   };
-  if (!constants(true) || !constants(false)) return false;
+  if (!constants(true) || !constants(false)) return logDirectWireFailure(activeSeqId_);
   if (has(dirty, DirectDirtyMask::FfpVs)) {
     // Metal rounds the struct's tail to its float4 alignment. Own and zero
     // that padding rather than reading past the host value with a rounded size.
@@ -511,7 +512,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     }
     if (samplerDirty) {
       auto sampler = cache.samplerStateFor(device, hot.samplerStates[i], float(hot.textureLods[i]), false);
-      if (!sampler) return false;
+      if (!sampler) return logDirectWireFailure(activeSeqId_);
       if (i < kMaxFragmentSamplers) encoder.setFragmentSamplerState(sampler, i);
       else encoder.setVertexSamplerState(sampler, i - kMaxFragmentSamplers);
       s.dirtySamplerMask &= ~(1u << i);
@@ -525,9 +526,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
   BufferView vertex;
   if (up) {
     if (upVertexBytes.empty() || !draw.stride ||
-        (!indexed && count > upVertexBytes.size() / draw.stride)) return false;
+        (!indexed && count > upVertexBytes.size() / draw.stride)) return logDirectWireFailure(activeSeqId_);
     auto b = queue_.reserveTransientBuffer(upVertexBytes.size(), 16, activeSeqId_);
-    if (!b.contents) return false;
+    if (!b.contents) return logDirectWireFailure(activeSeqId_);
     std::memcpy(b.contents, upVertexBytes.data(), upVertexBytes.size());
     vertex = {b.slice.buffer, b.slice.offset, upVertexBytes.size(), static_cast<const std::byte*>(b.contents)};
     encoder.setVertexBuffer(vertex.buffer, vertex.offset, 1);
@@ -538,7 +539,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
       if (!(s.dirtyStreamMask & (1u << i)) && !has(s.encoderDirty, DirectDirtyMask::Streams)) continue;
       BufferView b;
       if (s.streams[i].handle && (!bufferView(pool, s.streams[i].handle, snapshots, b) ||
-          s.streams[i].offset > b.size)) return false;
+          s.streams[i].offset > b.size)) return logDirectWireFailure(activeSeqId_);
       const unsigned slot = ffp::vertexShaderStreamBufferSlot(i);
       encoder.setVertexBuffer(b.buffer, b.offset + s.streams[i].offset, slot);
       s.dirtyStreamMask &= ~(1u << i);
@@ -550,20 +551,20 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
   if (indexed) {
     if (up) {
       type = draw.indexFormat == 102 ? IndexType::UInt32 : IndexType::UInt16;
-      if (upIndexBytes.empty()) return false;
+      if (upIndexBytes.empty()) return logDirectWireFailure(activeSeqId_);
       auto b = queue_.reserveTransientBuffer(upIndexBytes.size(), 16, activeSeqId_);
-      if (!b.contents) return false;
+      if (!b.contents) return logDirectWireFailure(activeSeqId_);
       std::memcpy(b.contents, upIndexBytes.data(), upIndexBytes.size());
       indices = {b.slice.buffer, b.slice.offset, upIndexBytes.size(), static_cast<const std::byte*>(b.contents)};
     } else {
       const auto* b = pool.findBuffer(s.indexBuffer.value);
-      if (!b || !bufferView(pool, s.indexBuffer, snapshots, indices)) return false;
+      if (!b || !bufferView(pool, s.indexBuffer, snapshots, indices)) return logDirectWireFailure(activeSeqId_);
       const auto& a = adapter;
-      if (!a.resolveIndexType || !a.resolveIndexType(a.userdata, s.indexBuffer, type)) return false;
+      if (!a.resolveIndexType || !a.resolveIndexType(a.userdata, s.indexBuffer, type)) return logDirectWireFailure(activeSeqId_);
     }
     const u64 width = type == IndexType::UInt32 ? 4 : 2;
     if (u64(draw.startIndex) * width > indices.size || count * width > indices.size - u64(draw.startIndex) * width)
-      return false;
+      return logDirectWireFailure(activeSeqId_);
   }
   // Vertex pulling applies base/start through slot 5, not Metal baseVertex.
   const std::int32_t base = indexed ? draw.baseVertex : static_cast<std::int32_t>(draw.startVertex);
@@ -581,11 +582,11 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
   for (const auto& stream : s.streams)
     if (stream.frequency & 0x40000000u) instances = std::max(instances, stream.frequency & 0x3fffffffu);
   if (draw.primitiveType == 6) {
-    if (indexed && !indices.contents) return false;
+    if (indexed && !indices.contents) return logDirectWireFailure(activeSeqId_);
     const u64 triangleIndices = u64(draw.primitiveCount) * 3;
-    if (triangleIndices > std::numeric_limits<std::size_t>::max() / 4) return false;
+    if (triangleIndices > std::numeric_limits<std::size_t>::max() / 4) return logDirectWireFailure(activeSeqId_);
     auto b = queue_.reserveTransientBuffer(triangleIndices * 4, 16, activeSeqId_);
-    if (!b.contents) return false;
+    if (!b.contents) return logDirectWireFailure(activeSeqId_);
     auto* dst = static_cast<std::byte*>(b.contents);
     auto sourceIndex = [&](u32 i) {
       u32 value = i;

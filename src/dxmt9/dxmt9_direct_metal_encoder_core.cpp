@@ -1,6 +1,8 @@
 #include "dxmt9_direct_metal_encoder.hpp"
 
 #include <cstring>
+#include <source_location>
+#include "../util/log/log.hpp"
 
 namespace dxmt9::direct_wire {
 namespace {
@@ -26,7 +28,20 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
     state_.onRenderPassClosed();
     state_.encoderDirty = kAllEncoderDirtyBits;
   };
-  auto fail = [&] {
+  std::uint32_t i = 0;
+  auto fail = [&](std::source_location where = std::source_location::current()) {
+    // Decode diagnostic context only on failure; no observer state per record.
+    std::uint32_t opcode = 0;
+    if (chunk.slab.size() >= sizeof(D9CCommandChunkWireHeader)) {
+      const auto h = load<D9CCommandChunkWireHeader>(chunk.slab.data());
+      if (i < h.recordCount)
+        opcode = load<D9CCommandChunkWireRecordHeader>(chunk.slab.data() +
+            h.recordTableOffset + i * sizeof(D9CCommandChunkWireRecordHeader)).type;
+    }
+    util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
+        "encode failed seq=%llu record=%u opcode=%u reason=%s:%u committed=%u",
+        static_cast<unsigned long long>(chunk.chunkSeqId), i, opcode,
+        where.file_name(), where.line(), result.committedSubCbs);
     close();
     state_.pendingClear.reset();
     result.terminalFailure = true;
@@ -62,7 +77,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
   };
   if (chunk.slab.size() < sizeof(D9CCommandChunkWireHeader)) return fail();
   const auto header = load<D9CCommandChunkWireHeader>(chunk.slab.data());
-  for (std::uint32_t i = 0; i < header.recordCount; ++i) {
+  for (; i < header.recordCount; ++i) {
     const auto record = load<D9CCommandChunkWireRecordHeader>(chunk.slab.data() +
         header.recordTableOffset + i * sizeof(D9CCommandChunkWireRecordHeader));
     const std::span<const std::byte> payload(chunk.slab.data() + header.payloadArenaOffset + record.payloadOffset,

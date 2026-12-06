@@ -320,6 +320,30 @@ int main() {
       setenv("DXMT9_OFFLOAD_COMMIT_REPLAY", "0", 1);
       setenv("DXMT9_METAL_OCCLUSION", "1", 1);
       Fixture direct;
+      {
+        // GT1 bloom: the full-size depth surface remains bound across smaller
+        // color targets. D3D9 requires coverage, not equal dimensions.
+        auto* largeDepth = dxmt9c_device_create_depth_stencil(direct.device,
+            kSize * 2, kSize * 2, 75, 0, 0, 0, nullptr);
+        check(largeDepth, "larger GT1 depth surface");
+        Wire w;
+        bind(w, direct);
+        const auto ds = w.handle(largeDepth->wireIdentity);
+        w.record(28, state({}, {
+            section(8, D9CCommandChunkWireDepthStencilBinding{1, ds}),
+            arraySection(1, std::array<D9CCommandChunkWireRenderState, 2>{{
+                {7, 1}, {14, 1}}})}));
+        clear(w, 3, 0xff102030, .75f);
+        draw(w, direct, 1, 0xff336699, true);
+        direct.submit(w);
+        pixel(direct.pixels(), 0, 0, 0xff336699);
+        dxmt9c_surface_release(largeDepth);
+        // Restore the depth binding before subsequent fixtures.
+        Wire restore;
+        restore.record(28, state({}, {
+            section(8, D9CCommandChunkWireDepthStencilBinding{1, kNull})}));
+        direct.submit(restore);
+      }
       for (unsigned opcode : {3u, 1u, 2u, 4u}) {
         for (bool fan : {false, true}) {
           Wire b;

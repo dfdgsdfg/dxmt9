@@ -26,6 +26,7 @@ direct_wire_encode_spec = executable(
   '../../../src/dxmt9/dxmt9_direct_encode_state.cpp',
   '../../../src/dxmt9/dxmt9_direct_wire_storage.cpp',
   include_directories: dxmt9_inc,
+  dependencies: dxmt9_util_dep,
 )
 test('dxmt9-direct-wire-encode-spec', direct_wire_encode_spec)
 
