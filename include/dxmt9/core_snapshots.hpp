@@ -2413,6 +2413,8 @@ class Device : public std::enable_shared_from_this<Device> {
   HResult checkDeviceMultiSampleType(Format format, MultiSampleType type) const;
 
   HResult issueQuery(const std::shared_ptr<Query>& query, bool begin);
+  HResult issueDirectWireQuery(const std::shared_ptr<Query>& query, bool begin,
+      u64 chunkSeqId, bool& scopeChanged, query::OcclusionScopeRef& scope);
   HResult getQueryData(const std::shared_ptr<Query>& query, void* output, size_t size,
                        u32 flags);
   [[nodiscard]] QueryPollSnapshot captureQueryPollSnapshot(

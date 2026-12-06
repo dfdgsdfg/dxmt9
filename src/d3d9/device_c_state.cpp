@@ -1,5 +1,6 @@
 #include "dxmt9/dxmt9_trace_bindings.hpp"
 #include "device_c_provider.hpp"
+#include "dxmt9/dxmt9_device.hpp"
 #include "device_c_replay_offload.hpp"
 #include "dxmt9/mutation_composition_observer.hpp"
 
@@ -18,6 +19,13 @@ using namespace dxmt9::d3d9::devicec;
 // ~ReplayOffloadWorker(), idempotently) would otherwise let the worker
 // thread race iface->Release() below.
 D9CDevice::~D9CDevice() {
+  if (directWireEnabled) {
+    if (auto upper = dev().upperDevice()) {
+      upper->drainDirectEncodeQueue();
+      upper->unregisterDirectAdapters();
+    }
+    directWireSlabPool.reset();
+  }
   if (replayOffload) {
     replayOffload->queue().waitDrained();
     replayOffload->stop();
@@ -44,6 +52,9 @@ D9CDevice::~D9CDevice() {
 namespace {
 
 void clearBoundRenderTargetCache(D9CDevice* d) {
+  if (d->directWireEnabled) {
+    if (auto upper = d->dev().upperDevice()) upper->resetDirectEncodeState();
+  }
   d->renderTargets.fill(nullptr);
   d->renderTargetExplicit.fill(false);
 }
@@ -163,6 +174,8 @@ extern "C" int32_t dxmt9c_device_reset(D9CDevice* d, const D9CPresentParams* pp)
     d->mutationCompositionObserver->observeGlobalBarrier(
         dxmt9::resources::mutation_observer::BarrierReason::DestroyReset);
   }
+  if (d->directWireEnabled && !dxmt9::d3d9::drainDeferredReplay(d, "direct-reset"))
+    return dxmt9::core::D3DERR_DEVICELOST;
   const int32_t hr = d->iface->Reset(ppFromC(*pp));
   if (hr == dxmt9::core::D3D_OK) {
     clearBoundRenderTargetCache(d);
@@ -183,6 +196,8 @@ extern "C" int32_t dxmt9c_device_reset_ex(D9CDevice* d, const D9CPresentParams* 
     d->mutationCompositionObserver->observeGlobalBarrier(
         dxmt9::resources::mutation_observer::BarrierReason::DestroyReset);
   }
+  if (d->directWireEnabled && !dxmt9::d3d9::drainDeferredReplay(d, "direct-reset-ex"))
+    return dxmt9::core::D3DERR_DEVICELOST;
   auto params = ppFromC(*pp);
   if (dm) {
     auto dmex = dmExFromC(*dm);

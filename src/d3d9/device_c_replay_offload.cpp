@@ -1460,6 +1460,10 @@ bool drainDeferredReplay(D9CDevice* d, const char* site) {
   if (!d) {
     return true;
   }
+  if (d->directWireEnabled) {
+    const auto upper = d->dev().upperDevice();
+    return upper && upper->drainDirectEncodeQueue();
+  }
   if (d->replayDrainLedger.terminal()) {
     noteDrainFenceMode(DrainFenceMode::Terminal);
     return false;
@@ -1500,6 +1504,12 @@ bool drainDeferredReplay(D9CDevice* d, const char* site) {
 }
 
 bool replayTerminal(D9CDevice* d) noexcept {
+  if (d && d->directWireEnabled) {
+    const auto upper = d->dev().upperDevice();
+    if (!upper || !upper->directEncodeQueue()) return true;
+    const auto progress = upper->directEncodeQueue()->progress();
+    return progress.stopped || progress.failStop || d->replayDrainLedger.terminal();
+  }
   return d && d->replayDrainLedger.terminal();
 }
 
@@ -1546,6 +1556,8 @@ bool bufferLockClassBypassesReplay(const D9CBufferDesc& desc,
 
 bool drainDeferredReplayForBufferLock(D9CBuffer* b,
                                       std::uint32_t lockFlags) {
+  if (b && b->device && b->device->directWireEnabled)
+    return drainDeferredReplay(b->device, "direct-buffer-lock");
   if (!b || !b->device) {
     return true;
   }
@@ -1637,9 +1649,12 @@ bool admitsManagedMutationOffload(D9CBuffer* b) noexcept {
     return false;
   }
   auto* worker = b->device->replayOffload.get();
-  const bool offloadReplayActive =
+  const bool directActive = b->device->directWireEnabled &&
+      upper->directEncodeQueue() && !upper->directEncodeQueue()->progress().stopped &&
+      !upper->directEncodeQueue()->progress().failStop;
+  const bool offloadReplayActive = directActive || (
       offloadCommitReplayEnabled() && worker != nullptr && !worker->failed() &&
-      !worker->queue().stopped() && !b->device->replayDrainLedger.terminal();
+      !worker->queue().stopped() && !b->device->replayDrainLedger.terminal());
   if (!offloadReplayActive) {
     return false;
   }
@@ -1702,6 +1717,7 @@ int32_t enqueueStateBlockApply(D9CStateBlock* stateBlock) noexcept {
       return dxmt9::core::D3DERR_DEVICELOST;
     }
   };
+  if (device->directWireEnabled) return synchronousFallback();
   try {
     if (!device->replayOffload) {
       auto worker = std::make_unique<ReplayOffloadWorker>();
@@ -1771,6 +1787,48 @@ int32_t applyBufferMutationTask(D9CDevice* d, BufferMutationTask& task) {
 
 BufferMutationOffloadResult offloadManagedBufferMutation(
     D9CBuffer* b, std::uint64_t wow64WritebackNs) noexcept {
+  if (b && b->obj && b->device && b->device->directWireEnabled) {
+    const auto upper = b->obj->backend();
+    if (!upper || !upper->directEncodeQueue()) return BufferMutationOffloadResult::NotAdmitted;
+    try {
+      auto owner = std::make_unique<BufferMutationTask>();
+      owner->coreBuffer = b->obj;
+      const auto bytes = b->obj->bytes();
+      const auto offset = std::min<std::size_t>(b->obj->lockedOffset(), bytes.size());
+      const auto length = std::min<std::size_t>(b->obj->lockedSize(), bytes.size() - offset);
+      owner->lockedOffset = offset;
+      if (length == 0 || length > dxmt9::direct_wire::DirectEncodeQueue::kDefaultMaxBytes)
+        return BufferMutationOffloadResult::NotAdmitted;
+      dxmt9::direct_wire::DirectManagedMutationTask task;
+      task.buffer = b->obj->handle();
+      task.offset = offset;
+      task.size = length;
+      task.stagedBytes.resize(length);
+      std::memcpy(task.stagedBytes.data(), bytes.data() + offset, length);
+      task.applyCtx = owner.get();
+      task.applyFn = [](void* ctx, const dxmt9::direct_wire::DirectManagedMutationTask& direct) noexcept {
+        auto* mutation = static_cast<BufferMutationTask*>(ctx);
+        const auto runtime = mutation->coreBuffer->backend();
+        return runtime && runtime->applyManagedBufferMutation(
+            mutation->coreBuffer->handle(), mutation->lease, mutation->lockedOffset,
+            std::span<const std::uint8_t>(
+                reinterpret_cast<const std::uint8_t*>(direct.stagedBytes.data()),
+                direct.stagedBytes.size())).applied;
+      };
+      owner->lease = upper->rotateManagedBufferForMutation(b->obj->handle());
+      if (!owner->lease.valid) return BufferMutationOffloadResult::RejectedPreEffect;
+      task.residencyLease = dxmt9::direct_wire::DirectWireOwner(owner.release(),
+          [](void* ctx) noexcept { delete static_cast<BufferMutationTask*>(ctx); });
+      if (!upper->directEncodeQueue()->enqueueManagedMutation(std::move(task), true)) {
+        b->device->replayDrainLedger.poison();
+        upper->directEncodeQueue()->enterFailStop();
+        // The caller's conservative fallback drain observes fail-stop and
+        // returns DEVICELOST without copying or claiming a successful unlock.
+        return BufferMutationOffloadResult::NotAdmitted;
+      }
+      return BufferMutationOffloadResult::Committed;
+    } catch (...) { return BufferMutationOffloadResult::RejectedPreEffect; }
+  }
   if (!b || !b->obj || !b->device || !b->device->replayOffload) {
     return BufferMutationOffloadResult::NotAdmitted;
   }
@@ -1911,6 +1969,10 @@ BufferMutationOffloadResult offloadManagedBufferMutation(
 }
 
 bool drainDeferredReplayForBufferUnlock(D9CBuffer* b) {
+  if (b && b->device && b->device->directWireEnabled) {
+    b->mutationOffloadPlanned = admitsManagedMutationOffload(b);
+    return b->mutationOffloadPlanned || drainDeferredReplay(b->device, "direct-buffer-unlock");
+  }
   if (!b || !b->device) {
     return true;
   }

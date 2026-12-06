@@ -1,5 +1,15 @@
 # Wine/PE bridge chunk-record, ops-dispatch, and setBytes wiring specs.
 
+direct_wire_routing_spec = executable(
+  'dxmt9-direct-wire-routing-spec',
+  'direct_wire_routing_spec.cpp',
+  include_directories: [dxmt9_inc, include_directories('../../../src/d3d9')],
+  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
+  link_args: dxmt9_test_link_args,
+)
+test('dxmt9-direct-wire-routing-spec', direct_wire_routing_spec,
+     env: dxmt9_native_test_env, is_parallel: false)
+
 shader_bytecode_word_count_spec = executable(
   'dxmt9-shader-bytecode-word-count-spec',
   'shader_bytecode_word_count_spec.cpp',

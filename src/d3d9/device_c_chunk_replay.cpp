@@ -4644,6 +4644,13 @@ static int32_t dxmt9c_device_commit_chunk_impl(
 extern "C" int32_t dxmt9c_device_commit_chunk(
     D9CDevice* d, const D9CCommandChunk* chunk) {
   try {
+    if (d && d->directWireEnabled) {
+      const auto upper = d->dev().upperDevice();
+      if (!chunk || !upper || !upper->directEncodeQueue() || !d->directWireSlabPool)
+        return dxmt9::core::D3DERR_INVALIDCALL;
+      return dxmt9::d3d9::commitDirectWireChunk(d, *chunk,
+          *d->directWireSlabPool, *upper->directEncodeQueue(), true);
+    }
     return dxmt9c_device_commit_chunk_impl(
         d, chunk, nullptr, std::chrono::steady_clock::now());
   } catch (const std::bad_alloc&) {
@@ -4668,6 +4675,13 @@ extern "C" int32_t dxmt9c_device_commit_chunk_segmented(
     if (!d || !transport ||
         d->commandChunkTransport != D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1) {
       return commitChunkFail("segmented-transport-not-negotiated");
+    }
+    if (d->directWireEnabled) {
+      const auto upper = d->dev().upperDevice();
+      if (!upper || !upper->directEncodeQueue() || !d->directWireSlabPool)
+        return dxmt9::core::D3DERR_INVALIDCALL;
+      return dxmt9::d3d9::commitDirectWireChunk(d, *transport,
+          *d->directWireSlabPool, *upper->directEncodeQueue(), true);
     }
     const auto spanFor = [](const D9CWireHandle& handle,
                             std::uint32_t bytes) {

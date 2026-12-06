@@ -43,6 +43,7 @@ complete.
 | Compatibility profile | `strict`, `progressive`, `aggressive` | Stable; strict/progressive implemented, aggressive planned | `progressive` default | `R-BACK-40.*` |
 | Semantic features | `passcoalesce`, `dce`, `memoryless`, `objectschedule`, `mesh`, `gpudriven`, `bindless` | Stable names; passcoalesce/dce implemented, remaining modes planned | passcoalesce default; dce opt-in; remaining unavailable | `R-BACK-31.3`–`31.4` |
 | Renderer fallback | `allow`, `strict` | Stable / planned | allow specified default, selector not implemented | `R-BACK-31.5`, `R-BACK-31.8` |
+| Direct wire execution lane | `serial`, `direct-wire` | serial stable; direct-wire ExperimentalCandidate / implemented | serial default; exact `DXMT9_EXECUTION_LANE=direct-wire` opt-in, immutable per upper Device | `R-BACK-45.1`–`45.14` |
 | Producer replay | `inline`, `offloaded` | Stable / implemented | offloaded default; inline rollback | `R-BACK-2.51` |
 | Opaque-depth index locality | original order, conservative LRU32 reorder | Stable fallback; reorder is bounded opt-in | original order default; `DXMT9_OPTIMIZE_OPAQUE_DEPTH_INDEX_CACHE=1` enables the reorder only for stable sources at ≥256 primitives, with whole-candidate frontier/work budgets and fail-open fallback | `R-BACK-2.51`, `R-BACK-42.8`–`42.11` |
 | Encode execution | `serial-final-slot-thread`, `serial-direct`, `long-session-direct`, `parallel-compact-soa` | serial-final-slot-thread stable/current; fused serial-direct and long-session-direct optional/experimental; parallel compact-SoA experimental | serial-final-slot-thread is the current default; fused and parallel candidates remain opt-in | `R-BACK-42.13`–`42.18`, `R-BACK-2.66` |
@@ -122,7 +123,28 @@ producer remains separate so source `N+1` can overlap Replay/materialization or
 Replay/encode of source `N`. Finish and completion workers remain queue
 infrastructure and are not counted as encode workers.
 
-### 2.2 Experimental candidates
+### 2.2 Direct wire execution selection
+
+`DXMT9_EXECUTION_LANE` is independent of renderer backend selection and immutable
+per upper Device. Absent, empty, `serial`, `0`, `off`, `false`, and unknown
+values select `SerialFinalSlotThread`. Only exact `direct-wire` selects
+`DirectWireEncode`. Tape capture, CPU-ready Tape, render tracing, and
+non-identity partition execution fail closed to serial before queue creation.
+FrameGraph backend defaults do not imply a conflict: direct execution bypasses
+its ChunkSlot/DAG optimizers without implicitly activating semantic features.
+There is no hybrid or mid-chunk fallback.
+
+Direct devices register queue-keyed retained shader/declaration, locked
+index-type/texture-LOD, query-issue, and Present descriptor adapters. Wire chunks
+and staged Managed mutations share one Encode FIFO and drain fence; no
+ReplayOffloadWorker is constructed. Reset drains first and requests a
+worker-owned encoder reset before the next item. Teardown drains before adapter
+unregistration and slab destruction. The bridge ABI remains V2.
+
+This is default-OFF `ExperimentalCandidate` implementation, not promotion:
+T15/T16 GPU parity and T17/T18 supervised wild/ABBA gates remain open.
+
+### 2.3 Experimental candidates
 
 These lanes are implemented, partial, or production-shaped plans, but are not
 compatibility promises:
@@ -151,7 +173,7 @@ compatibility promises:
 it is a correctness-blocked candidate, not a usable opt-in provider.
 `DXMT9_TILE_FFP=force` is diagnostic only.
 
-### 2.3 Diagnostic and retired surfaces
+### 2.4 Diagnostic and retired surfaces
 
 The 2026-09-17 implementation consolidation retires four runtime selectors:
 

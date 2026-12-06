@@ -161,8 +161,15 @@ class DeviceImpl final : public Device {
         directChunkSlotReplayEnabled_(directChunkSlotReplayEnabled()),
         metalOcclusionEnabled_(query::metalOcclusionEnabled()),
         renderPartitionConfig_(renderPartitionConfig()),
+        executionLane_(direct_wire::resolveExecutionLane(
+            std::getenv("DXMT9_EXECUTION_LANE"),
+            util::getenvFlag("DXMT9_RENDER_TAPE_CAPTURE") ||
+            cpuReadyTapeDirectReplayEnabled_ ||
+            util::getenvFlag("DXMT_TRACE_RENDER") ||
+            renderPartitionConfig_.resolved != render::PartitionExecutionMode::IdentitySerial)),
         queue_(wmt_device_, limits_, cpuReadyTapeDirectReplayEnabled_,
-               renderTapePublisherCaptureEnabled_, renderPartitionConfig_) {
+               renderTapePublisherCaptureEnabled_, renderPartitionConfig_,
+               render::kStableOwnedRawSlotTopology, executionLane_) {
     const auto level = renderPartitionConfig_.fallback ==
             render::PartitionModeFallback::None
         ? util::LogLevel::Info
@@ -187,6 +194,25 @@ class DeviceImpl final : public Device {
   WMT::Device wmtDevice() override { return wmt_device_; }
   WMTMetalVersion metalVersion() const override { return metalVersion_; }
   CommandQueue& queue() override { return queue_; }
+  direct_wire::ExecutionLane executionLane() const noexcept override { return executionLane_; }
+  direct_wire::DirectEncodeQueue* directEncodeQueue() noexcept override {
+    return executionLane_ == direct_wire::ExecutionLane::DirectWireEncode
+        ? &queue_.directEncodeQueue() : nullptr;
+  }
+  bool drainDirectEncodeQueue() override { return queue_.drainDirectEncodeQueue(); }
+  void registerDirectAdapters(direct_wire::DirectDrawResourceAdapter draw,
+      direct_wire::DirectQueryIssueAdapter query,
+      direct_wire::DirectPresentDescAdapter present) override {
+    direct_wire::registerDirectDrawResourceAdapter(queue_, draw);
+    direct_wire::registerDirectQueryIssueAdapter(queue_, query);
+    direct_wire::registerDirectPresentDescAdapter(queue_, present);
+  }
+  void unregisterDirectAdapters() noexcept override {
+    direct_wire::unregisterDirectDrawResourceAdapter(queue_);
+    direct_wire::unregisterDirectQueryIssueAdapter(queue_);
+    direct_wire::unregisterDirectPresentDescAdapter(queue_);
+  }
+  void resetDirectEncodeState() override { queue_.resetDirectEncodeState(); }
   const core::BackendLimits& limits() const override { return limits_; }
   const DeviceCapabilities& capabilities() const override { return capabilities_; }
   // backend() stays nullptr in production. Tests observe through
@@ -516,6 +542,7 @@ class DeviceImpl final : public Device {
   bool directChunkSlotReplayEnabled_ = false;
   bool metalOcclusionEnabled_ = false;
   render::RenderPartitionConfig renderPartitionConfig_{};
+  const direct_wire::ExecutionLane executionLane_;
   CommandQueue queue_;
 };
 

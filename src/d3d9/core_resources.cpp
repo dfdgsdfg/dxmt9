@@ -915,6 +915,46 @@ HResult Device::clear(const ClearDesc &desc) {
   return submitClearInternal(snapshot);
 }
 
+HResult Device::issueDirectWireQuery(const std::shared_ptr<Query>& value,
+    bool begin, u64 chunkSeqId, bool& scopeChanged,
+    query::OcclusionScopeRef& scope) {
+  scopeChanged = false;
+  if (!value || !upperDevice_ || !chunkSeqId ||
+      value->issueOrdinal_ == std::numeric_limits<u64>::max())
+    return D3DERR_INVALIDCALL;
+  if (value->type() == QueryType::Occlusion) {
+    auto next = std::make_shared<query::OcclusionScope>();
+    if (activeGpuOcclusionScope_) {
+      for (std::size_t i = 0; i < activeGpuOcclusionScope_->count; ++i) {
+        const auto& result = activeGpuOcclusionScope_->results[i];
+        if (result != value->occlusionResult_ &&
+            !result->abandoned.load(std::memory_order_acquire))
+          next->results[next->count++] = result;
+      }
+    }
+    auto result = value->occlusionResult_;
+    if (begin || !result || result->epoch != queryDeviceEpoch_)
+      result = std::make_shared<query::OcclusionResult>(
+          value->identity_, value->issueOrdinal_ + 1, queryDeviceEpoch_);
+    if (begin) {
+      if (next->count == query::OcclusionScope::capacity) return E_OUTOFMEMORY;
+      next->results[next->count++] = result;
+    }
+    activeGpuOcclusionScope_ = next->count ? next : nullptr;
+    value->occlusionResult_ = std::move(result);
+    scope = activeGpuOcclusionScope_;
+    scopeChanged = true;
+  }
+  if (begin) value->begin(chunkSeqId);
+  else value->end(chunkSeqId);
+  value->issueDeviceEpoch_ = queryDeviceEpoch_;
+  if (!begin) {
+    value->backendFence_ = {upperDevice_->queue().queryQueueIdentity(), chunkSeqId};
+    if (value->type() == QueryType::Timestamp) value->resolve(chunkSeqId);
+  }
+  return D3D_OK;
+}
+
 HResult Device::issueQuery(const std::shared_ptr<Query> &query, bool begin) {
   if (!query) {
     return D3DERR_INVALIDCALL;
