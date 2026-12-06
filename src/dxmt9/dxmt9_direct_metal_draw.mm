@@ -3,6 +3,7 @@
 #include "dxmt9_direct_wire_draw_adapter.hpp"
 #include "dxmt9_draw_state.hpp"
 #include "dxmt9_ffp_shaders.hpp"
+#include "dxmt9_debug_trace.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -153,6 +154,7 @@ std::array<float, 4> argb(u32 v) {
 }
 state::FfpVsConsts ffpVertexConstants(const DirectEncodeState& s) {
   state::FfpVsConsts out;
+  if (!s.vertexShader) {
   const auto view = matrix(s.transforms[XFORM_VIEW]);
   const auto projection = matrix(s.transforms[XFORM_PROJECTION]);
   for (unsigned i = 0; i < 4; ++i) {
@@ -193,8 +195,10 @@ state::FfpVsConsts ffpVertexConstants(const DirectEncodeState& s) {
   }
   for (unsigned i = 0; i < kMaxTextureStages; ++i)
     out.ffpTextureTransforms[i] = rows(matrix(s.transforms[XFORM_TEXTURE_BASE + i]));
+  }
   Matrix4x4 inv;
-  const bool transformPlanes = !s.vertexShader && inverse(product(view, projection), inv);
+  const bool transformPlanes = !s.vertexShader &&
+      inverse(product(matrix(s.transforms[XFORM_VIEW]), matrix(s.transforms[XFORM_PROJECTION])), inv);
   out.clipPlaneMask = s.renderStates[RS_CLIPPING] ? s.renderStates[RS_CLIP_PLANE_ENABLE] : 0;
   for (unsigned i = 0; i < kMaxClipPlanes; ++i) {
     if (!(out.clipPlaneMask & (1u << i))) continue;
@@ -278,7 +282,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     s.encoderDirty = s.encoderDirty | DirectDirtyMask::Streams | DirectDirtyMask::IndexBuffer;
     s.dirtyStreamMask = 0xffff;
   }
-  const DirectDirtyMask dirty = effectiveDrawDirtyMask(s.stateDirty, s.encoderDirty);
+  DirectDirtyMask dirty = effectiveDrawDirtyMask(s.stateDirty, s.encoderDirty);
   const bool up = recordType == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
       recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP;
   const bool indexed = recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE ||
@@ -315,15 +319,36 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     cachedDeclHandle_ = s.vertexDeclaration;
   }
   if (!s.vertexDeclaration) cachedDeclSnapshot_.fvf = s.fvf;
+  std::array<const resources::TextureRecord*, kMaxTextures> lookedUpTextures{};
+  if (has(dirty, DirectDirtyMask::Textures)) {
+    auto mask = has(s.encoderDirty, DirectDirtyMask::Textures) ? 0xfffffu : s.dirtyTextureMask;
+    while (mask) {
+      const auto i = std::countr_zero(mask);
+      mask &= mask - 1;
+      const auto* t = lookedUpTextures[i] = pool.findTexture(s.textures[i].value);
+      std::uint8_t shape = 0;
+      if (t) {
+        const auto format = t->desc.format;
+        const bool depth = format == Format::INTZ || format == Format::DF16 || format == Format::DF24;
+        const bool fetch4 = depth || format == Format::R16F || format == Format::R32F ||
+            format == Format::A8 || format == Format::L8 || format == Format::L16;
+        shape = 1u | (static_cast<std::uint8_t>(t->desc.type) << 1) |
+            (depth ? 0x40u : 0u) | (fetch4 ? 0x80u : 0u);
+      }
+      if (shape != boundTexShapes_[i]) {
+        boundTexShapes_[i] = shape;
+        dirty = dirty | DirectDirtyMask::Pipeline;
+        if (!s.pixelShader) dirty = dirty | DirectDirtyMask::FfpPs;
+      }
+    }
+  }
   // Keep large value projections out of constant/stream-only draws. The
   // canonical pure helpers remain the authority for keys and sampler probes.
   std::optional<DrawShaderLayoutContext> layoutStorage;
   std::optional<FlatDrawStateRecord> hotStorage;
-  if (has(dirty, DirectDirtyMask::Pipeline | DirectDirtyMask::DepthStencil |
-                 DirectDirtyMask::FfpPs | DirectDirtyMask::Samplers)) {
+  if (has(dirty, DirectDirtyMask::Pipeline | DirectDirtyMask::FfpPs)) {
     const auto clipMask = s.renderStates[RS_CLIPPING] ? s.renderStates[RS_CLIP_PLANE_ENABLE] : 0;
-    // Sampler bias's diagnostic override also consumes the pixel shader hash.
-    if (has(dirty, DirectDirtyMask::Pipeline | DirectDirtyMask::Samplers)) {
+    if (has(dirty, DirectDirtyMask::Pipeline)) {
       auto& layout = layoutStorage.emplace();
       layout.vertexDecl = cachedDeclSnapshot_;
       if (s.vertexShader) layout.vertexShader = cachedVsRef_;
@@ -370,21 +395,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
       auto& sampler = hot.samplerStates[i];
       for (u32 j = 1; j < s.samplerStates[i].size(); ++j)
         sampler.entries[sampler.count++] = {j, s.samplerStates[i][j]};
-      if (s.textures[i]) {
-        if (cachedTexLodHandles_[i] != s.textures[i]) {
-          u32 lod = 0;
-          // Failed optional resolution keeps the historical zero fallback and
-          // is retried, rather than turning a transient failure into a hit.
-          if (adapter.resolveTextureLod &&
-              adapter.resolveTextureLod(adapter.userdata, s.textures[i], lod)) {
-            cachedTexLodHandles_[i] = s.textures[i];
-            cachedTexLods_[i] = lod;
-          } else {
-            continue;
-          }
-        }
-        hot.textureLods[i] = cachedTexLods_[i];
-      }
+
     }
     for (unsigned i = 0; i < kMaxStreams; ++i) {
       const auto& stream = s.streams[i];
@@ -419,20 +430,57 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
         key.textureMask, key.fetch4SamplerMask);
     if (key.sampledDepthTextureMask)
       key.hash = mix(mix(key.hash, 0x64657074685f6d61ull), key.sampledDepthTextureMask);
-    auto source = drawshader::makeShaderSourceContext(*layoutStorage, *hotStorage);
-    source.fetch4SamplerMask = key.fetch4SamplerMask;
-    source.sampledDepthTextureMask = key.sampledDepthTextureMask;
-    source.samplerLodBias = key.samplerLodBias;
-    auto& archive = queue_.shaderArchive();
-    auto pso = cache.getOrBuildDrawPipeline(device, key, std::move(source),
-        &archive.reference(), &archive.path()).get();
+    auto pso = cache.findCachedDrawPipeline(key);
+    if (!pso) {
+      auto source = drawshader::makeShaderSourceContext(*layoutStorage, *hotStorage);
+      source.fetch4SamplerMask = key.fetch4SamplerMask;
+      source.sampledDepthTextureMask = key.sampledDepthTextureMask;
+      source.samplerLodBias = key.samplerLodBias;
+      auto& archive = queue_.shaderArchive();
+      pso = cache.getOrBuildDrawPipeline(device, key, std::move(source),
+          &archive.reference(), &archive.path()).get();
+    }
     if (!pso) return logDirectWireFailure(activeSeqId_);
-    encoder.setRenderPipelineState(pso);
+    if (pso.handle != lastBoundPso_.handle) {
+      encoder.setRenderPipelineState(pso);
+      lastBoundPso_ = WMT::RenderPipelineState{pso.handle};
+    }
     clean(s, DirectDirtyMask::Pipeline);
   }
   if (has(dirty, DirectDirtyMask::DepthStencil)) {
     auto d = queue_.device();
-    auto depthKey = state::makeDepthStencilKey(view);
+    pipeline::DepthStencilKey depthKey;
+    const auto& r = s.renderStates;
+    if (!debug::forceVisibleDraw()) {
+      const bool scopedWrite = debug::probeDisableDepthWriteRow().enabled ||
+          debug::probeDisableDepthWriteRows().enabled ||
+          debug::probeDisableDepthWriteClassFilter() != debug::IndexedTriangleClassFilter::Any ||
+          debug::probeDisableDepthWriteClassFilters().count != 0;
+      const bool scopedFunc = debug::probeDepthFuncAlwaysRow().enabled ||
+          debug::probeDepthFuncAlwaysRows().enabled ||
+          debug::probeDepthFuncAlwaysClassFilter() != debug::IndexedTriangleClassFilter::Any ||
+          debug::probeDepthFuncAlwaysClassFilters().count != 0;
+      depthKey.depthEnable = r[RS_Z_ENABLE] != 0;
+      depthKey.depthWrite = depthKey.depthEnable && r[RS_Z_WRITE_ENABLE] != 0 &&
+          !(debug::probeDisableDepthWrite() && !scopedWrite);
+      depthKey.depthFunc = depthKey.depthEnable && !(debug::probeDepthFuncAlways() && !scopedFunc)
+          ? r[RS_Z_FUNC] : static_cast<u32>(CompareFunc::Always);
+      auto& front = depthKey.front;
+      front.enabled = r[RS_STENCIL_ENABLE] != 0;
+      front.compareFunction = r[RS_STENCIL_FUNC];
+      front.failureOperation = r[RS_STENCIL_FAIL];
+      front.depthFailureOperation = r[RS_STENCIL_ZFAIL];
+      front.passOperation = r[RS_STENCIL_PASS];
+      front.readMask = r[RS_STENCIL_MASK];
+      front.writeMask = r[RS_STENCIL_WRITEMASK];
+      depthKey.back = front;
+      if (r[RS_TWO_SIDED_STENCIL_MODE]) {
+        depthKey.back.compareFunction = r[RS_STENCIL_CCW_FUNC];
+        depthKey.back.failureOperation = r[RS_STENCIL_CCW_FAIL];
+        depthKey.back.depthFailureOperation = r[RS_STENCIL_CCW_ZFAIL];
+        depthKey.back.passOperation = r[RS_STENCIL_CCW_PASS];
+      }
+    }
     if (activeDepthFormat() == WMTPixelFormatInvalid) {
       depthKey.depthEnable = false;
       depthKey.depthWrite = false;
@@ -442,9 +490,15 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
       depthKey.front.enabled = false;
       depthKey.back.enabled = false;
     }
-    auto dss = cache.depthStencilStateFor(d, depthKey);
-    if (!dss) return logDirectWireFailure(activeSeqId_);
-    encoder.setDepthStencilState(dss, static_cast<std::uint8_t>(s.renderStates[RS_STENCIL_REF]));
+    const auto stencilRef = static_cast<std::uint8_t>(s.renderStates[RS_STENCIL_REF]);
+    if (!hasBoundDepthState_ || depthKey != lastDepthKey_ || stencilRef != lastStencilRef_) {
+      auto dss = cache.depthStencilStateFor(d, depthKey);
+      if (!dss) return logDirectWireFailure(activeSeqId_);
+      encoder.setDepthStencilState(dss, stencilRef);
+      lastDepthKey_ = depthKey;
+      lastStencilRef_ = stencilRef;
+      hasBoundDepthState_ = true;
+    }
     clean(s, DirectDirtyMask::DepthStencil);
   }
   if (has(dirty, DirectDirtyMask::CullRasterizer)) {
@@ -474,13 +528,14 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     clean(s, DirectDirtyMask::Scissor);
   }
   if (has(dirty, DirectDirtyMask::StencilRef)) {
-    encoder.setStencilReferenceValue(static_cast<std::uint8_t>(s.renderStates[RS_STENCIL_REF]));
+    lastStencilRef_ = static_cast<std::uint8_t>(s.renderStates[RS_STENCIL_REF]);
+    encoder.setStencilReferenceValue(lastStencilRef_);
     clean(s, DirectDirtyMask::StencilRef);
   }
   if (has(dirty, DirectDirtyMask::BlendFactor)) {
     const auto c = argb(s.renderStates[RS_BLEND_FACTOR]);
-    encoder.setBlendColorAndStencilRef(c[0], c[1], c[2], c[3],
-        static_cast<std::uint8_t>(s.renderStates[RS_STENCIL_REF]));
+    lastStencilRef_ = static_cast<std::uint8_t>(s.renderStates[RS_STENCIL_REF]);
+    encoder.setBlendColorAndStencilRef(c[0], c[1], c[2], c[3], lastStencilRef_);
     clean(s, DirectDirtyMask::BlendFactor);
   }
   // The shader ABI packs F/I/B into one stage buffer. A changed bank requires
@@ -531,8 +586,23 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     clean(s, DirectDirtyMask::FfpPs);
   }
   if (has(dirty, DirectDirtyMask::Samplers)) {
-    const auto bias = state::buildSamplerLodBias(view);
-    encoder.setFragmentBytes(&bias, sizeof(bias), 4);
+    state::SamplerLodBias bias;
+    for (unsigned i = 0; i < kMaxTextureStages; ++i) {
+      const auto raw = s.samplerStates[i][SAMP_MIPMAP_LOD_BIAS];
+      bias.bias[i] = raw == kFourCcGet4 || raw == kFourCcGet1 ? 0.0f : std::bit_cast<float>(raw);
+    }
+    const auto probePs = debug::probeForceSamplerMipNonePixelShaderHash();
+    const auto probeStage = debug::probeForceSamplerMipNoneStage();
+    const auto probeBias = debug::probeForceSamplerLodBias();
+    if (probePs && probeStage && probeBias && *probeStage < kMaxTextureStages) {
+      const auto psHash = s.pixelShader ? cachedPsRef_.hash : pixelKey(s, pool).hash;
+      if (*probePs == psHash) bias.bias[*probeStage] = static_cast<float>(*probeBias);
+    }
+    if (!hasBoundLodBias_ || std::memcmp(&bias, &lastLodBias_, sizeof(bias)) != 0) {
+      encoder.setFragmentBytes(&bias, sizeof(bias), 4);
+      lastLodBias_ = bias;
+      hasBoundLodBias_ = true;
+    }
   }
   if (has(dirty, DirectDirtyMask::Textures | DirectDirtyMask::Samplers)) {
     for (unsigned i = 0; i < kMaxTextures; ++i) {
@@ -542,15 +612,26 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
           ((s.dirtySamplerMask & (1u << i)) || has(s.encoderDirty, DirectDirtyMask::Samplers));
       if (textureDirty) {
         WMT::Texture texture;
-        if (const auto* t = pool.findTexture(s.textures[i].value))
+        if (const auto* t = lookedUpTextures[i])
           texture = resources::textureForShaderRead(*t, s.samplerStates[i][SAMP_SRGB_TEXTURE] != 0);
         if (i < kMaxFragmentSamplers) encoder.setFragmentTexture(texture, i);
         else encoder.setVertexTexture(texture, i - kMaxFragmentSamplers);
         s.dirtyTextureMask &= ~(1u << i);
       }
       if (samplerDirty) {
-        auto sampler = cache.samplerStateFor(device, hotStorage->samplerStates[i],
-            float(hotStorage->textureLods[i]), false);
+        core::FlatStateSet<core::kMaxSamplerStates> samplerStates;
+        for (u32 j = 1; j < s.samplerStates[i].size(); ++j)
+          samplerStates.entries[samplerStates.count++] = {j, s.samplerStates[i][j]};
+        u32 lod = 0;
+        if (s.textures[i]) {
+          if (cachedTexLodHandles_[i] == s.textures[i]) lod = cachedTexLods_[i];
+          else if (adapter.resolveTextureLod &&
+              adapter.resolveTextureLod(adapter.userdata, s.textures[i], lod)) {
+            cachedTexLodHandles_[i] = s.textures[i];
+            cachedTexLods_[i] = lod;
+          }
+        }
+        auto sampler = cache.samplerStateFor(device, samplerStates, float(lod), false);
         if (!sampler) return logDirectWireFailure(activeSeqId_);
         if (i < kMaxFragmentSamplers) encoder.setFragmentSamplerState(sampler, i);
         else encoder.setVertexSamplerState(sampler, i - kMaxFragmentSamplers);
@@ -624,11 +705,18 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
   for (unsigned i = 0; i < kMaxStreams; ++i) frequencies[i] = s.streams[i].frequency;
   const auto vol = state::buildDrawVolatile(base, 0, stride, frequencies);
   if (has(dirty, DirectDirtyMask::DrawVolatile)) {
-    encoder.setVertexBytes(&vol, sizeof(vol), 5);
+    if (!hasBoundVolatile_ || std::memcmp(&vol, &lastDrawVolatile_, sizeof(vol)) != 0) {
+      encoder.setVertexBytes(&vol, sizeof(vol), 5);
+      lastDrawVolatile_ = vol;
+    }
     const auto fs = state::makeFsVolatile(s.renderStates[RS_ALPHA_TEST_ENABLE],
         s.renderStates[RS_ALPHA_FUNC], s.renderStates[RS_ALPHA_REF],
         activeSampleCount() > 1 ? s.renderStates[RS_MULTISAMPLE_MASK] : 0xffffffffu);
-    encoder.setFragmentBytes(&fs, sizeof(fs), 5);
+    if (!hasBoundVolatile_ || std::memcmp(&fs, &lastFsVolatile_, sizeof(fs)) != 0) {
+      encoder.setFragmentBytes(&fs, sizeof(fs), 5);
+      lastFsVolatile_ = fs;
+    }
+    hasBoundVolatile_ = true;
     clean(s, DirectDirtyMask::DrawVolatile);
   }
   u32 instances = 1;

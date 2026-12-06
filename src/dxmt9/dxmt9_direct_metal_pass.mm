@@ -170,6 +170,10 @@ bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rt
   activeWidth_ = width; activeHeight_ = height; activeSampleCount_ = samples;
   activeRts_ = rts; activeDs_ = ds;
   writesOut = activeWriteTextures_ = writes;
+  boundTexShapes_ = {};
+  lastBoundPso_ = {};
+  hasBoundDepthState_ = hasBoundLodBias_ = hasBoundVolatile_ = false;
+  lastStencilRef_ = 0;
   renderPassOpen_ = true;
   return true;
 }

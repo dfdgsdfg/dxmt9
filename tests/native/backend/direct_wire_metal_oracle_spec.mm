@@ -344,6 +344,139 @@ int main() {
             section(8, D9CCommandChunkWireDepthStencilBinding{1, kNull})}));
         direct.submit(restore);
       }
+      {
+        // Bound stage buffers/textures/samplers survive both program switches
+        // and same-shape texture swaps in one encoder. Stripe readback retains
+        // every intermediate result rather than observing only the final draw.
+        const std::array<unsigned, 19> psCode{
+            0xffff0200, 0x0200001f, 0x80000000, 0xb0030000,
+            0x0200001f, 0x90000000, 0xa00f0800,
+            0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40800,
+            0x03000005, 0x800f0000, 0x80e40000, 0xa0e40000,
+            0x02000001, 0x800f0800, 0x80e40000, 0xffff};
+        const std::array<unsigned, 11> vsCode{
+            0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000,
+            0x02000001, 0xc00f0000, 0x90e40000,
+            0x02000001, 0xe00f0000, 0xa0e40001, 0xffff};
+        // add oPos,v0,c0 (c0 is zero), then preserve constant texcoords.
+        const std::vector<unsigned> vsCodeB{0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000,
+            0x03000002, 0xc00f0000, 0x90e40000, 0xa0e40000,
+            0x02000001, 0xe00f0000, 0xa0e40001, 0xffff};
+        auto* vsA = dxmt9c_device_create_vertex_shader(direct.device, vsCode.data());
+        auto* vsB = dxmt9c_device_create_vertex_shader(direct.device, vsCodeB.data());
+        auto* psA = dxmt9c_device_create_pixel_shader(direct.device, psCode.data());
+        auto psCodeB = std::vector<unsigned>(psCode.begin(), psCode.end() - 1);
+        psCodeB.insert(psCodeB.end(), {0x02000001, 0x800f0800, 0x80e40000, 0xffff});
+        auto* psB = dxmt9c_device_create_pixel_shader(direct.device, psCodeB.data());
+        check(vsA && vsB && psA && psB, "resource-preserving program variants");
+        std::array<D9CTexture*, 2> textures{};
+        const std::array<unsigned, 2> colors{0xffff0000, 0xff00ff00};
+        for (unsigned i = 0; i < textures.size(); ++i) {
+          textures[i] = dxmt9c_device_create_texture(direct.device, 1, 1, 1, 0, 21, 1);
+          check(textures[i], "same-shape textures");
+          D9CLockedRect lock{};
+          check(dxmt9c_texture_lock_rect(textures[i], 0, &lock, nullptr, 0) == 0, "texture lock");
+          std::memcpy(lock.bits, &colors[i], 4);
+          check(dxmt9c_texture_unlock_rect(textures[i], 0) == 0, "texture unlock");
+        }
+        Wire w;
+        bind(w, direct);
+        clear(w, 1, 0xff102030);
+        const auto vs = w.handle(vsA->wireIdentity);
+        const auto ps = w.handle(psA->wireIdentity);
+        const auto tex = w.handle(textures[0]->wireIdentity);
+        w.record(28, state({}, {
+            arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{{
+                {0, 1, vs, 0}, {1, 1, ps, 0}}}),
+            section(2, D9CCommandChunkWireTextureBinding{0, 1, tex, 0}),
+            section(5, D9CCommandChunkWireVertexInput{1, 0, 0x144, kNull}),
+            section(14, D9CDrawPacketSamplerState{0, 1, 3})}));
+        std::vector<std::byte> constants;
+        append(constants, D9CCommandChunkWireSetConst{0, 2});
+        append(constants, std::array<float, 8>{0, 0, 0, 0, .5f, .5f, 0, 1});
+        w.record(14, constants);
+        constants.clear();
+        append(constants, D9CCommandChunkWireSetConst{0, 1});
+        append(constants, std::array<float, 4>{1, 1, 1, 1});
+        w.record(17, constants);
+        struct TexVertex { float x, y, z, w; unsigned color; float u, v; };
+        const auto emit = [&](Wire& wire) {
+          D9CCommandChunkWireDrawHeader h{};
+          h.primitiveType = 4; h.primitiveCount = 1; h.stride = sizeof(TexVertex);
+          auto vertices = arraySection(25, std::array<TexVertex, 3>{{
+              {-1, -1, .5f, 1, 0xffffffff, 0, 0},
+              {3, -1, .5f, 1, 0xffffffff, 0, 0},
+              {-1, 3, .5f, 1, 0xffffffff, 0, 0}}});
+          vertices.elementSize = 1; vertices.count = vertices.bytes.size();
+          wire.record(3, state(h, {vertices}));
+        };
+        for (unsigned step = 0; step < 4; ++step) {
+          if (step == 1) {
+            const auto nextVs = w.handle(vsB->wireIdentity);
+            const auto nextPs = w.handle(psB->wireIdentity);
+            w.record(28, state({}, {arraySection(4,
+                std::array<D9CCommandChunkWireShaderBinding, 2>{{
+                    {0, 1, nextVs, 0}, {1, 1, nextPs, 0}}})}));
+          }
+          if (step == 2 || step == 3) {
+            const auto next = w.handle(textures[step == 2 ? 1 : 0]->wireIdentity);
+            w.record(28, state({}, {section(2, D9CCommandChunkWireTextureBinding{0, 1, next, 0})}));
+          }
+          w.record(28, state({}, {
+              section(1, D9CCommandChunkWireRenderState{174, 1}),
+              section(10, D9CRect{int(step * 4), 0, int(step * 4 + 4), int(kSize)})}));
+          emit(w);
+        }
+        const auto bytes = verify("program-switch-preserves-resources-texture-A-B-A", direct, w);
+        for (unsigned step = 0; step < 4; ++step) pixel(bytes, step * 4 + 1, 8, colors[step == 2]);
+        // Color -> depth -> color changes the sampled texture ABI while
+        // keeping the shader bytecode and all constant banks unchanged.
+        auto* depthTexture = dxmt9c_device_create_texture(direct.device, kSize, kSize, 1,
+            2, 0x5a544e49, 0);
+        check(depthTexture, "INTZ shape-transition texture");
+        auto* depthSurface = dxmt9c_texture_get_surface_level(depthTexture, 0);
+        check(depthSurface, "INTZ surface");
+        Wire initDepth;
+        const auto depthHandle = initDepth.handle(depthSurface->wireIdentity);
+        initDepth.record(28, state({}, {section(8,
+            D9CCommandChunkWireDepthStencilBinding{1, depthHandle})}));
+        clear(initDepth, 2, 0, 1.0f);
+        initDepth.record(28, state({}, {section(8,
+            D9CCommandChunkWireDepthStencilBinding{1, kNull})}));
+        direct.submit(initDepth);
+        Wire shapes;
+        clear(shapes, 1, 0xff102030);
+        for (unsigned step = 0; step < 2; ++step) {
+          const auto texture = shapes.handle((step ? textures[0] : depthTexture)->wireIdentity);
+          shapes.record(28, state({}, {
+              section(2, D9CCommandChunkWireTextureBinding{0, 1, texture, 0}),
+              section(10, D9CRect{int(step * 8), 0, int(step * 8 + 8), int(kSize)})}));
+          emit(shapes);
+        }
+        const auto shapePixels = verify("programmable-2D-depth-2D-reselection", direct, shapes);
+        pixel(shapePixels, 3, 8, 0xffffffff);
+        pixel(shapePixels, 12, 8, colors[0]);
+        dxmt9c_surface_release(depthSurface);
+        dxmt9c_texture_release(depthTexture);
+        // Same programmable tail, now with a clip plane. The left half must
+        // retain the clear while the right half uses the preserved texture.
+        Wire clip;
+        clear(clip, 1, 0xff102030);
+        clip.record(28, state({}, {
+            arraySection(1, std::array<D9CCommandChunkWireRenderState, 3>{{
+                {136, 1}, {152, 1}, {174, 0}}}),
+            section(12, D9CCommandChunkWireClipPlane{0, 0, {1, 0, 0, 0.5f}})}));
+        emit(clip);
+        const auto clipped = verify("programmable-VS-halfpixel-clip-tail", direct, clip);
+        pixel(clipped, 3, 8, 0xff102030);
+        pixel(clipped, 12, 8, colors[0]);
+        Wire restore;
+        restore.record(28, state({}, {section(1, D9CCommandChunkWireRenderState{152, 0})}));
+        bind(restore, direct);
+        direct.submit(restore);
+        for (auto* texture : textures) dxmt9c_texture_release(texture);
+        for (auto* shader : {vsA, vsB, psA, psB}) dxmt9c_shader_release(shader);
+      }
       for (unsigned opcode : {3u, 1u, 2u, 4u}) {
         for (bool fan : {false, true}) {
           Wire b;

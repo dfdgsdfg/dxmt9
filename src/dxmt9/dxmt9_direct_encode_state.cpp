@@ -99,6 +99,7 @@ void DirectEncodeState::reset() noexcept {
   indexBufferIndex = D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX;
   fvf = 0;
   textures = {};
+  nonNullTextureMask = 0;
   samplerStates = {};
   for (auto& sampler : samplerStates) {
     for (unsigned type : {1u, 2u, 3u, 5u, 6u, 10u}) sampler[type] = 1;
@@ -255,6 +256,7 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
         case D9C_COMMAND_CHUNK_SECTION_RENDER_STATE: {
           auto v = load<D9CCommandChunkWireRenderState>(element);
           if (v.state >= renderStates.size()) return false;
+          if (apply && renderStates[v.state] == v.value) break;
           if (apply) renderStates[v.state] = v.value;
           mark(renderBits(v.state));
           break;
@@ -263,8 +265,18 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
           auto v = load<D9CCommandChunkWireTextureBinding>(element);
           if (v.slot >= textures.size() || v.reserved0 || !validHandle(v.valid, v.handleIndex)) return false;
           if (!v.valid) break;
-          if (apply) { textures[v.slot] = handle(v.handleIndex); dirtyTextureMask |= 1u << v.slot; }
-          mark(D::Textures | D::FfpPs | D::Pipeline);
+          const auto newHandle = handle(v.handleIndex);
+          const auto oldHandle = textures[v.slot];
+          if (apply && oldHandle == newHandle) break;
+          if (apply) {
+            textures[v.slot] = newHandle;
+            dirtyTextureMask |= 1u << v.slot;
+            dirtySamplerMask |= 1u << v.slot;
+            if (newHandle) nonNullTextureMask |= 1u << v.slot;
+            else nonNullTextureMask &= ~(1u << v.slot);
+          }
+          mark(D::Textures | D::Samplers);
+          if (!pixelShader || (bool(oldHandle) != bool(newHandle))) mark(D::Pipeline | D::FfpPs);
           break;
         }
         case D9C_COMMAND_CHUNK_SECTION_STREAM: {
@@ -321,7 +333,7 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
         }
         case D9C_COMMAND_CHUNK_SECTION_VIEWPORT:
           if (apply) viewport = load<D9CViewport>(element);
-          mark(D::Viewport | D::DrawVolatile); break;
+          mark(D::Viewport | D::FfpVs | D::DrawVolatile); break;
         case D9C_COMMAND_CHUNK_SECTION_SCISSOR:
           if (apply) scissorRect = load<D9CRect>(element);
           mark(D::Scissor); break;
@@ -337,13 +349,27 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
         case D9C_COMMAND_CHUNK_SECTION_TEXTURE_STAGE_STATE: {
           auto v = load<D9CDrawPacketTextureStageState>(element);
           if (v.stage >= textureStageStates.size() || v.type >= textureStageStates[0].size()) return false;
+          if (apply && textureStageStates[v.stage][v.type] == v.value) break;
           if (apply) textureStageStates[v.stage][v.type] = v.value;
           mark(D::FfpVs | D::FfpPs | D::Pipeline); break;
         }
         case D9C_COMMAND_CHUNK_SECTION_SAMPLER_STATE: {
           auto v = load<D9CDrawPacketSamplerState>(element);
           if (v.sampler >= samplerStates.size() || v.type >= samplerStates[0].size()) return false;
+          const auto oldValue = samplerStates[v.sampler][v.type];
+          if (apply && oldValue == v.value) break;
           if (apply) { samplerStates[v.sampler][v.type] = v.value; dirtySamplerMask |= 1u << v.sampler; }
+          if (v.type == core::SAMP_SRGB_TEXTURE) {
+            mark(D::Textures);
+            if (apply) dirtyTextureMask |= 1u << v.sampler;
+          }
+          if ((v.type == core::SAMP_MIPMAP_LOD_BIAS || v.type == core::SAMP_MAG_FILTER) &&
+              (oldValue == core::kFourCcGet4 || v.value == core::kFourCcGet4)) mark(D::Pipeline);
+          // Bias presence and Fetch4's point-filter gate participate in the key.
+          if (v.type == core::SAMP_MIPMAP_LOD_BIAS ||
+              (v.type == core::SAMP_MAG_FILTER &&
+               samplerStates[v.sampler][core::SAMP_MIPMAP_LOD_BIAS] == core::kFourCcGet4))
+            mark(D::Pipeline);
           mark(D::Samplers); break;
         }
         case D9C_COMMAND_CHUNK_SECTION_TRANSFORM: {

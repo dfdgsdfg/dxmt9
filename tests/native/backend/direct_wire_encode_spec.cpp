@@ -204,18 +204,61 @@ void hazardAndUp() {
 void shaderAndAllocation() {
   Builder b; b.bind(); b.add(1, draw());
   b.add(1, draw({section(4, D9CCommandChunkWireShaderBinding{0, 1, 7, 0})}));
+  b.add(1, draw({section(5, D9CCommandChunkWireVertexInput{1, 0, 0x44,
+      D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX})}));
+  b.add(1, draw({section(5, D9CCommandChunkWireVertexInput{1, 1, 0, 7})}));
   b.seal();
   DirectMetalEncoder encoder; encoder.state().bindToCurrentThread(); FakeMetalBackendOps fake;
   require(encoder.encodeWireChunk(b.chunk, fake, {MidChunkCommitPolicy::Off, 0}).succeeded);
   const auto mask = fake.drawDirty[1];
+  require((mask & DirectDirtyMask::Pipeline) != DirectDirtyMask::None);
   for (auto bit : {DirectDirtyMask::Streams, DirectDirtyMask::Textures, DirectDirtyMask::Samplers,
       DirectDirtyMask::VsConstF, DirectDirtyMask::PsConstB})
-    require((mask & bit) != DirectDirtyMask::None);
+    require((mask & bit) == DirectDirtyMask::None);
+  require((fake.drawDirty[2] & DirectDirtyMask::Streams) != DirectDirtyMask::None);
+  require((fake.drawDirty[3] & DirectDirtyMask::Streams) != DirectDirtyMask::None);
   countAllocations = true;
   auto r = encoder.encodeWireChunk(b.chunk, fake, {MidChunkCommitPolicy::Off, 0});
   countAllocations = false;
   require(r.succeeded && allocations == 0);
   differential(b);
+}
+void sparseNoOpsAndTextureMask() {
+  DirectEncodeState state;
+  state.bindToCurrentThread();
+  state.reset();
+  const std::array<core::Handle, 2> handles{core::Handle{17}, core::Handle{19}};
+  auto apply = [&](Section value) {
+    const auto payload = draw({std::move(value)});
+    require(state.applySparseSections(payload, std::span<const core::Handle>(handles), false));
+  };
+  // Exhaust the A/B/A value grammar, checking the production sparse policy
+  // rather than a separate model of its no-op and non-null-mask decisions.
+  for (unsigned slot = 0; slot < core::kMaxTextures; ++slot) {
+    for (unsigned index : {0u, 1u, 0u, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX}) {
+      state.stateDirty = DirectDirtyMask::None;
+      apply(section(2, D9CCommandChunkWireTextureBinding{slot, 1, index, 0}));
+      require(state.nonNullTextureMask == (index == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX ? 0u : 1u << slot));
+      state.stateDirty = DirectDirtyMask::None;
+      apply(section(2, D9CCommandChunkWireTextureBinding{slot, 1, index, 0}));
+      require(state.stateDirty == DirectDirtyMask::None);
+    }
+  }
+  for (unsigned value : {0u, 1u, 0u}) {
+    for (unsigned domain = 0; domain < 3; ++domain) {
+      auto change = domain == 0 ? section(1, D9CCommandChunkWireRenderState{27, value}) :
+          domain == 1 ? section(13, D9CDrawPacketTextureStageState{0, 1, value}) :
+          section(14, D9CDrawPacketSamplerState{0, core::SAMP_SRGB_TEXTURE, value});
+      const bool changedSrgb = domain == 2 && state.samplerStates[0][core::SAMP_SRGB_TEXTURE] != value;
+      apply(change);
+      if (changedSrgb) require((state.stateDirty & DirectDirtyMask::Textures) != DirectDirtyMask::None);
+      state.stateDirty = DirectDirtyMask::None;
+      apply(change);
+      require(state.stateDirty == DirectDirtyMask::None);
+    }
+  }
+  state.reset();
+  require(state.nonNullTextureMask == 0);
 }
 void policies() {
   Builder b; b.bind();
@@ -300,6 +343,7 @@ void lifecycleNegativeTraces() {
 } // namespace
 int main() {
   coverage(); constantsAndFailure(); clears(); hazardAndUp(); shaderAndAllocation();
+  sparseNoOpsAndTextureMask();
   lifecycleNegativeTraces(); policies(); modelStateTraces(); sparseDomains();
   std::printf("%u checks passed; warm encode allocations: %zu\n", checks, allocations);
 }
