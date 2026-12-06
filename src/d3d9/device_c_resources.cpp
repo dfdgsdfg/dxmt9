@@ -733,6 +733,10 @@ extern "C" D9CBuffer* dxmt9c_device_create_index_buffer_shared(D9CDevice* d, uin
   out->desc.pool = pool;
   out->desc.fvf = 0;
   out->desc.format = fmt;
+  if (d->directWireEnabled) {
+    std::lock_guard lock(d->directMetadataMutex);
+    d->directIndexTypes[buf->handle().value] = idxTypeFromD3D(fmt);
+  }
   out->sharedOpened = static_cast<bool>(sharedSource);
   if (sharedHandle && *sharedHandle == 0u) {
     std::lock_guard lock(gSharedResourceMutex);
@@ -1158,6 +1162,13 @@ extern "C" int32_t dxmt9c_texture_generate_mip_sublevels(D9CTexture* t) {
 extern "C" uint32_t dxmt9c_texture_set_lod(D9CTexture* t, uint32_t lod) {
   if (!t || !t->obj) {
     return 0;
+  }
+  if (t->device && t->device->directWireEnabled) {
+    if (!dxmt9::d3d9::drainDeferredReplay(t->device, "direct-set-lod")) return t->obj->lod();
+    std::lock_guard lock(t->device->directMetadataMutex);
+    const auto previous = t->obj->setLod(lod);
+    t->device->directTextureLods[t->obj->handle().value] = t->obj->lod();
+    return previous;
   }
   return t->obj->setLod(lod);
 }

@@ -421,6 +421,7 @@ class CommandQueue {
   using DirectEncodeDispatch = std::function<bool(direct_wire::DirectQueueItem&)>;
   void installDirectEncodeDispatch(DirectEncodeDispatch dispatch);
   bool drainDirectEncodeQueue();
+  void resetDirectEncodeState();
   void completeDirectWireChunk(std::uint64_t seq, bool present,
       std::uint64_t ordinal, bool succeeded);
   void runDirectWireEncodeLoop();
@@ -1545,6 +1546,7 @@ class CommandQueue {
   direct_wire::DirectWireSlabPool directWireSlabPool_;
   direct_wire::DirectEncodeQueue directEncodeQueue_{kMaxQueuedChunks};
   DirectEncodeDispatch directEncodeDispatch_; // mutex_ protected, copied at loop entry
+  std::atomic<bool> directEncodeResetPending_{false};
 
   // R-BACK-43.4 `owner-published` (design T2c; was `queue-shared`).
   // PUBLICATION MECHANISM: the completion loop is the sole writer — one site,

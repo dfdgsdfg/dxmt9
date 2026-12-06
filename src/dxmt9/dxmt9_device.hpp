@@ -11,6 +11,8 @@
 #include "dxmt9/core.hpp"
 #include "dxmt9/attachment_contents.hpp"
 #include "dxmt9_command_queue.hpp"
+#include "dxmt9_direct_wire_draw_adapter.hpp"
+#include "dxmt9_direct_wire_query_adapter.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -58,6 +60,16 @@ class Device {
   // Matches dxmt::Device::queue() in public shape. Returns a null-valued
   // CommandQueue on test paths where no Metal device is available.
   virtual CommandQueue& queue() = 0;
+
+  virtual direct_wire::ExecutionLane executionLane() const noexcept {
+    return direct_wire::ExecutionLane::SerialFinalSlotThread;
+  }
+  virtual direct_wire::DirectEncodeQueue* directEncodeQueue() noexcept { return nullptr; }
+  virtual bool drainDirectEncodeQueue() { return true; }
+  virtual void registerDirectAdapters(direct_wire::DirectDrawResourceAdapter,
+      direct_wire::DirectQueryIssueAdapter, direct_wire::DirectPresentDescAdapter) {}
+  virtual void unregisterDirectAdapters() noexcept {}
+  virtual void resetDirectEncodeState() {}
 
   // Capability limits queried at construction.
   virtual const core::BackendLimits& limits() const = 0;

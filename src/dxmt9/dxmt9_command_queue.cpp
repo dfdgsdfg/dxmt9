@@ -10312,12 +10312,21 @@ void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present,
   presentCompletedCv_.notify_all();
 }
 
+void CommandQueue::resetDirectEncodeState() {
+  if (executionLane_ != direct_wire::ExecutionLane::DirectWireEncode) return;
+  if (!drainDirectEncodeQueue()) return;
+  direct_wire::clearDirectWireActiveOcclusionScope(*this);
+  directEncodeResetPending_.store(true, std::memory_order_release);
+}
+
 void CommandQueue::runDirectWireEncodeLoop() {
   direct_wire::DirectMetalEncoder encoder;
   encoder.state().bindToCurrentThread();
   direct_wire::MetalDirectBackendOps ops(*this);
   direct_wire::DirectQueueItem item;
   while (directEncodeQueue_.dequeueNext(item, true)) {
+    if (directEncodeResetPending_.exchange(false, std::memory_order_acq_rel))
+      encoder.resetState();
     bool succeeded = false;
     if (auto* mutation = std::get_if<direct_wire::DirectManagedMutationTask>(&item.payload)) {
       succeeded = mutation->applyFn && mutation->applyFn(mutation->applyCtx, *mutation);

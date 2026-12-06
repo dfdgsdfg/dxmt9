@@ -11,6 +11,7 @@
 // devicec namespace and the D9C* wrapper structs declared below.
 
 #include "device_c_chunk_registry.hpp"
+#include "../dxmt9/dxmt9_direct_wire_storage.hpp"
 #include "device_c_render_tape_identity.hpp"
 #include "device_c_render_tape_runtime_identity_v3.hpp"
 #include "device_c_render_tape_runtime_identity_v4.hpp"
@@ -213,6 +214,14 @@ struct D9CDevice {
   // worker down before any queued region lease can outlive its recycle pool.
   dxmt9::d3d9::SegmentedCommandChunkRegionPool commandChunkRegionPool;
   std::unique_ptr<dxmt9::d3d9::ReplayOffloadWorker> replayOffload;
+  bool directWireEnabled = false;
+  std::unique_ptr<dxmt9::direct_wire::DirectWireSlabPool> directWireSlabPool;
+  std::mutex directMetadataMutex;
+  std::unordered_map<std::uint64_t, dxmt9::core::IndexType> directIndexTypes;
+  std::unordered_map<std::uint64_t, std::uint32_t> directTextureLods;
+  std::unordered_map<std::uint64_t, D9CShader*> directShaders;
+  std::unordered_map<std::uint64_t, D9CVertexDecl*> directVertexDecls;
+  std::unordered_map<std::uint64_t, D9CQuery*> directQueries;
   // Cold, bounded composition observer. The owner is absent unless the
   // explicit diagnostic gate is set, preserving the ordinary D9C layout and
   // mutation transport when observation is disabled.
@@ -298,10 +307,18 @@ struct D9CTexture {
     if (device) {
       wireIdentity = device->wireObjects.insert(
           D9C_CHUNK_HANDLE_KIND_TEXTURE, this);
+      if (device->directWireEnabled && obj) {
+        std::lock_guard lock(device->directMetadataMutex);
+        device->directTextureLods[obj->handle().value] = obj->lod();
+      }
     }
   }
 
   ~D9CTexture() {
+    if (device && device->directWireEnabled && obj) {
+      std::lock_guard lock(device->directMetadataMutex);
+      device->directTextureLods.erase(obj->handle().value);
+    }
     if (device && wireIdentity.objectId != 0u) {
       device->wireObjects.erase(wireIdentity, this);
     }
@@ -356,6 +373,10 @@ struct D9CBuffer {
   }
 
   ~D9CBuffer() {
+    if (device && device->directWireEnabled && obj) {
+      std::lock_guard lock(device->directMetadataMutex);
+      device->directIndexTypes.erase(obj->handle().value);
+    }
     if (device && wireIdentity.objectId != 0u) {
       device->wireObjects.erase(wireIdentity, this);
     }
@@ -405,10 +426,18 @@ struct D9CShader {
     if (device) {
       wireIdentity = device->wireObjects.insert(
           D9C_CHUNK_HANDLE_KIND_SHADER, this);
+      if (device->directWireEnabled) {
+        std::lock_guard lock(device->directMetadataMutex);
+        device->directShaders.emplace(reinterpret_cast<std::uintptr_t>(this), this);
+      }
     }
   }
 
   ~D9CShader() {
+    if (device && device->directWireEnabled) {
+      std::lock_guard lock(device->directMetadataMutex);
+      device->directShaders.erase(reinterpret_cast<std::uintptr_t>(this));
+    }
     if (device && wireIdentity.objectId != 0u) {
       device->wireObjects.erase(wireIdentity, this);
     }
@@ -426,10 +455,18 @@ struct D9CVertexDecl {
     if (device) {
       wireIdentity = device->wireObjects.insert(
           D9C_CHUNK_HANDLE_KIND_VERTEX_DECL, this);
+      if (device->directWireEnabled) {
+        std::lock_guard lock(device->directMetadataMutex);
+        device->directVertexDecls.emplace(reinterpret_cast<std::uintptr_t>(this), this);
+      }
     }
   }
 
   ~D9CVertexDecl() {
+    if (device && device->directWireEnabled) {
+      std::lock_guard lock(device->directMetadataMutex);
+      device->directVertexDecls.erase(reinterpret_cast<std::uintptr_t>(this));
+    }
     if (device && wireIdentity.objectId != 0u) {
       device->wireObjects.erase(wireIdentity, this);
     }
@@ -474,10 +511,18 @@ struct D9CQuery {
     if (device) {
       wireIdentity = device->wireObjects.insert(
           D9C_CHUNK_HANDLE_KIND_QUERY, this);
+      if (device->directWireEnabled) {
+        std::lock_guard lock(device->directMetadataMutex);
+        device->directQueries.emplace(reinterpret_cast<std::uintptr_t>(this), this);
+      }
     }
   }
 
   ~D9CQuery() {
+    if (device && device->directWireEnabled) {
+      std::lock_guard lock(device->directMetadataMutex);
+      device->directQueries.erase(reinterpret_cast<std::uintptr_t>(this));
+    }
     if (device && wireIdentity.objectId != 0u) {
       device->wireObjects.erase(wireIdentity, this);
     }

@@ -10,12 +10,14 @@ tags: [specs, backend, direct-wire-encode, gap]
 Domain-owned tracker for [`requirements.md`](requirements.md) (`R-BACK-45.1`–`R-BACK-45.14`)
 and [`spec.md`](spec.md). Root backend rollup: [`../gap.md`](../gap.md).
 
-This lane has **bounded Stage 1 formal verification, native predicate binding
-(T03), and bounded unit-tested storage/state implementation (T04/T07a)**.
-The pure C++ encoder/backend sink contract is declared (T07b), but ingress,
-queue, and Metal encoder integration remain open (`ExperimentalCandidate`,
-default OFF, no runtime selector added to
-`agents/rules/environment_variables*.rules.md` per `R-BACK-42.7`).
+T03–T12 implementation is complete: shared predicates, bounded storage/FIFO,
+synchronous ingress, flat state, single-pass decoder, Metal draw/surface/query/
+Present operations, tail completion, and device-scoped opt-in routing/adapters.
+T13 native fake-backend coverage is also present. The lane remains
+`ExperimentalCandidate`, default OFF; `DXMT9_EXECUTION_LANE=direct-wire` is an
+explicit immutable per-device request with fail-closed serial fallback.
+The historical Stage 1 table below records bounded formal evidence, not GPU
+parity or default-on promotion.
 
 | Area | Status | Current evidence | Missing work | Requirements |
 |---|---|---|---|---|
@@ -48,7 +50,22 @@ contains a committed prefix still in flight, rather than only a pre-effect
 failure. Stage 1 does not authorize default-on promotion or substitute for
 native binding and GPU evidence.
 
-## Remaining implementation and promotion gates
+## Implementation closure and remaining promotion gates
+
+T12 adds `dxmt9-direct-wire-routing-spec`: default serial and opt-in live Metal
+devices, no Replay worker, canonical V2 ingress, Clear + UP Draw + Event Query,
+completion/readback, single drain, and clean reset/teardown. This small smoke
+is not the comprehensive deterministic GPU parity oracle (T15/T16). T17 wild
+correctness and T18 matched observer-off ABBA promotion remain open.
+
+Verification: the seven focused T12 routing/ingress/encode/lifecycle/predicate/
+retirement/reset tests pass, and the full `dxmt9-verify-tla` gate passes. The
+routing smoke also verifies a Managed buffer unlock's staged bytes, repeated
+submission after worker-owned reset, and capture-conflict serial fallback.
+
+The following earlier task rows are historical implementation planning; their
+implementation gaps are superseded by T03–T12 closure above. Their explicit
+scope limitations and GPU/promotion debts still apply.
 
 | Area | Status | Current evidence | Missing work | Requirements |
 |---|---|---|---|---|

@@ -314,6 +314,92 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
   }
   dxmt9DebugLog("factory_create_device ok iface=%p", static_cast<void*>(dev));
   *outDevice = new D9CDevice(dev);
+  auto* d = *outDevice;
+  auto upper = d->dev().upperDevice();
+  if (upper && upper->executionLane() ==
+      dxmt9::direct_wire::ExecutionLane::DirectWireEncode) {
+    using namespace dxmt9;
+    d->directWireEnabled = true;
+    d->directWireSlabPool = std::make_unique<direct_wire::DirectWireSlabPool>();
+    direct_wire::DirectDrawResourceAdapter draw;
+    draw.userdata = d;
+    draw.resolveVertexShader = [](void* ctx, core::Handle h, core::ShaderRef& out) noexcept {
+      if (!h) { out = {}; return true; }
+      auto* owner = static_cast<D9CDevice*>(ctx);
+      std::lock_guard lock(owner->directMetadataMutex);
+      const auto it = owner->directShaders.find(h.value);
+      if (it == owner->directShaders.end()) return false;
+      out = it->second->ref;
+      return true;
+    };
+    draw.resolvePixelShader = draw.resolveVertexShader;
+    draw.resolveVertexDecl = [](void* ctx, core::Handle h, core::VertexDeclSnapshot& out) noexcept {
+      if (!h) { out = {}; return true; }
+      auto* owner = static_cast<D9CDevice*>(ctx);
+      std::lock_guard lock(owner->directMetadataMutex);
+      const auto it = owner->directVertexDecls.find(h.value);
+      if (it == owner->directVertexDecls.end()) return false;
+      const auto& elements = it->second->elements;
+      if (elements.size() > core::kMaxVertexElements) return false;
+      out.elements.assign(elements);
+      return true;
+    };
+    draw.resolveIndexType = [](void* ctx, core::Handle h, core::IndexType& out) noexcept {
+      auto* owner = static_cast<D9CDevice*>(ctx);
+      std::lock_guard lock(owner->directMetadataMutex);
+      const auto it = owner->directIndexTypes.find(h.value);
+      if (it == owner->directIndexTypes.end()) return false;
+      out = it->second;
+      return true;
+    };
+    draw.resolveTextureLod = [](void* ctx, core::Handle h, std::uint32_t& out) noexcept {
+      auto* owner = static_cast<D9CDevice*>(ctx);
+      std::lock_guard lock(owner->directMetadataMutex);
+      const auto it = owner->directTextureLods.find(h.value);
+      if (it == owner->directTextureLods.end()) return false;
+      out = it->second;
+      return true;
+    };
+    direct_wire::DirectQueryIssueAdapter query;
+    query.userdata = d;
+    query.issue = [](void* ctx, std::uint64_t identity, std::uint32_t flags,
+        std::uint64_t seq) noexcept {
+      direct_wire::DirectQueryIssueOutcome out;
+      auto* owner = static_cast<D9CDevice*>(ctx);
+      D9CQuery* q = nullptr;
+      {
+        std::lock_guard lock(owner->directMetadataMutex);
+        const auto it = owner->directQueries.find(identity);
+        if (it == owner->directQueries.end()) return out;
+        q = it->second;
+      }
+      // Ingress retains every referenced wrapper through tail completion.
+      if (!q->obj || !q->pollState) return out;
+      try {
+        std::lock_guard lock(q->pollState->mutex);
+        out.ok = owner->dev().issueDirectWireQuery(q->obj, (flags & 2u) != 0,
+            seq, out.occlusionScopeChanged, out.activeOcclusionScope) >= 0;
+        q->pollState->snapshot = owner->dev().captureQueryPollSnapshot(q->obj);
+        q->pollState->snapshot.failed |= !out.ok;
+      } catch (...) { out.ok = false; }
+      return out;
+    };
+    direct_wire::DirectPresentDescAdapter present;
+    present.userdata = d;
+    present.buildSwapDesc = [](void* ctx, const D9CCommandChunkWirePresent& wire,
+        core::Handle source, std::uint64_t, std::uint64_t, core::SwapDesc& out) noexcept {
+      auto* owner = static_cast<D9CDevice*>(ctx);
+      try {
+        out = owner->dev().snapshotSwapDesc();
+        out.sourceSurface = source;
+        if (wire.hwnd) out.window = {wire.hwnd};
+        if (auto runtime = owner->dev().upperDevice())
+          out.maxFrameLatency = runtime->maxFrameLatency();
+        return true;
+      } catch (...) { return false; }
+    };
+    upper->registerDirectAdapters(draw, query, present);
+  }
   if (tracingConfigured) {
     if (auto upper = (*outDevice)->dev().upperDevice())
       (void)dxmt9::tracing::attach_metal_device(upper->wmtDevice().handle);

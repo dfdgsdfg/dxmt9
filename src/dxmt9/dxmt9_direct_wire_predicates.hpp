@@ -33,6 +33,13 @@ constexpr ExecutionLaneParseResult parseExecutionLane(std::string_view value) no
   return {ExecutionLane::SerialFinalSlotThread, true};
 }
 
+constexpr ExecutionLane resolveExecutionLane(const char* rawValue,
+    bool hasConflictingFeature) noexcept {
+  return !hasConflictingFeature && rawValue &&
+      std::string_view(rawValue) == "direct-wire"
+      ? ExecutionLane::DirectWireEncode : ExecutionLane::SerialFinalSlotThread;
+}
+
 enum class DirectWireOpcodeClass : std::uint8_t {
   Invalid, Draw, ConstantUpload, Clear, Present, SurfaceOp, Query, Readback, ApplyState,
 };
