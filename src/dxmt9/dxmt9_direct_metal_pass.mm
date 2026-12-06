@@ -203,10 +203,8 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
       std::int64_t right = left + viewport.width, bottom = top + viewport.height;
       if (r) { left = std::max(left, std::int64_t(r->left)); top = std::max(top, std::int64_t(r->top));
         right = std::min(right, std::int64_t(r->right)); bottom = std::min(bottom, std::int64_t(r->bottom)); }
-      if (scissorEnabled) {
-        left = std::max(left, std::int64_t(scissor.left)); top = std::max(top, std::int64_t(scissor.top));
-        right = std::min(right, std::int64_t(scissor.right)); bottom = std::min(bottom, std::int64_t(scissor.bottom));
-      }
+      // D3D9 Clear ignores the draw scissor; only viewport and pRects clip it.
+      // The conservative fusion predicate may still route scissored state here.
       left = std::max<std::int64_t>(0, left); top = std::max<std::int64_t>(0, top);
       right = std::min<std::int64_t>(s.desc.width, right); bottom = std::min<std::int64_t>(s.desc.height, bottom);
       if (right <= left || bottom <= top) return;

@@ -96,6 +96,9 @@ DirectWireIngressStatus capture(const ImportedChunkView& view,
   }), snapshots.end());
   candidate.bufferSnapshots.reserve(snapshots.size());
   for (const auto& snapshot : snapshots) {
+    // Non-versioned buffers have no captured backing; the encoder resolves
+    // their retained pool record. An empty entry would mask that valid record.
+    if (!snapshot.requiresCapturedBacking && !snapshot.snapshot.valid()) continue;
     if (snapshot.requiresCapturedBacking &&
         (!snapshot.snapshot.valid() || !snapshot.backingResidency))
       return DirectWireIngressStatus::MissingSnapshot;

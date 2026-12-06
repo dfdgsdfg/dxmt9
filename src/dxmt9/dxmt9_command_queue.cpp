@@ -9554,6 +9554,10 @@ query::EndReceipt CommandQueue::publishQueryEnd() noexcept {
 }
 
 query::Progress CommandQueue::queryProgress() noexcept {
+  if (executionLane_ == direct_wire::ExecutionLane::DirectWireEncode) {
+    const auto p = directEncodeQueue_.progress();
+    return {queryQueueIdentity_, p.lastAdmittedSeqId, p.completedSeqId, p.failStop};
+  }
   std::lock_guard lock(mutex_);
   const auto uploads = initializer_ ? initializer_->queryProgressUnlocked()
       : resources::Initializer::QueryProgress{};
@@ -9597,6 +9601,14 @@ query::Poll CommandQueue::pollQueryFenceImpl(const query::EndReceipt& receipt,
                                             bool flush) noexcept {
   namespace diag = query::polldiag;
   try {
+    if (executionLane_ == direct_wire::ExecutionLane::DirectWireEncode) {
+      // Direct receipts name the direct FIFO, never the legacy slot cursor.
+      // FLUSH waits its single drain fence; it must not publish a legacy slot.
+      if (flush && !drainDirectEncodeQueue()) return query::Poll::Failed;
+      const auto p = directEncodeQueue_.progress();
+      return query::classifyEnd(receipt, {queryQueueIdentity_,
+          p.lastAdmittedSeqId, p.completedSeqId, p.failStop});
+    }
     auto lock = waittrace::enabled() && waittrace::inWindow()
         ? waittrace::queryLock(mutex_, queryQueueIdentity_, receipt.prefix.sequence,
                               receipt.prefix.initializer, receipt.prefix.queue)
