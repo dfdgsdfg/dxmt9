@@ -382,6 +382,46 @@ int main() {
         }
     }
 
+    // Regression test: completion retirement callbacks (such as ~D9CTexture ->
+    // DeviceImpl::destroyTexture) may lock CommandQueue::mutex_ and query
+    // DirectEncodeQueue::progress(). Retiring without queue locks avoids
+    // self-deadlock while keeping pendingCompletions non-zero until done.
+    {
+      struct ReentrantProbe {
+        CommandQueue* queue;
+        std::atomic<unsigned>* leases;
+        std::atomic<bool> reentered{false};
+        std::atomic<bool> observedPending{false};
+      };
+      ReentrantProbe probe{&queue, &coalescedLeases};
+      auto reentrantChunk = makeClearChunk();
+      DirectWireHandleRef extra;
+      extra.handle = core::Handle{rt.value};
+      extra.kind = D9C_CHUNK_HANDLE_KIND_SURFACE;
+      coalescedLeases.fetch_add(1);
+      extra.retainedOwner = DirectWireOwner(&probe, [](void* p) noexcept {
+        auto* state = static_cast<ReentrantProbe*>(p);
+        state->queue->abortPresentOrdinalWaits();
+        const auto pWhileRetiring = state->queue->directEncodeQueue().progress();
+        state->observedPending.store(pWhileRetiring.pendingCompletions >= 1);
+        state->leases->fetch_sub(1);
+        state->reentered.store(true);
+      });
+      reentrantChunk.handles.push_back(std::move(extra));
+      require(queue.directEncodeQueue().enqueueWireChunk(std::move(reentrantChunk), true));
+      require(queue.drainDirectEncodeQueue());
+      const auto reentrantDeadline =
+          std::chrono::steady_clock::now() + std::chrono::seconds(5);
+      do {
+        coalesced = queue.directEncodeQueue().progress();
+        if (coalesced.pendingCompletions == 0 && probe.reentered.load()) break;
+        std::this_thread::yield();
+      } while (std::chrono::steady_clock::now() < reentrantDeadline);
+      require(probe.reentered.load());
+      require(probe.observedPending.load());
+      require(coalesced.pendingCompletions == 0);
+    }
+
     // The first chunk's unsubmitted GPU work is discarded on the second's
     // failure; both ownership records retire without publishing success.
     const auto beforeFailure = coalesced.completedSeqId;

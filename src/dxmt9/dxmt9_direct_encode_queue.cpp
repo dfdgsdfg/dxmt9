@@ -162,14 +162,20 @@ bool DirectEncodeQueue::markItemEncoded(std::uint64_t fifoOrdinal) {
 }
 
 bool DirectEncodeQueue::recordPendingCompletion(DirectWireCompletionRecord&& completion) {
-  std::lock_guard lock(mutex_);
+  std::unique_lock lock(mutex_);
   if (completion.empty() || completion.chunkSeqId == 0 ||
       completion.chunkSeqId > progress_.lastAdmittedSeqId || pending_.contains(completion.chunkSeqId))
     return false;
   // Tail callbacks may publish before Encode transfers its ownership record.
   if (completion.chunkSeqId <= progress_.completedSeqId) {
     if (completion.terminalFailure) return false;
-    return completion.retire(progress_.completedSeqId);
+    const auto completed = progress_.completedSeqId;
+    ++retiringCompletions_;
+    lock.unlock();
+    const bool ok = completion.retire(completed);
+    lock.lock();
+    --retiringCompletions_;
+    return ok;
   }
   const auto seq = completion.chunkSeqId;
   // Allocate the map node BEFORE moving live ownership (allocation may throw).
@@ -206,7 +212,8 @@ void DirectEncodeQueue::markFailedPrefixDrainedFrom(std::uint64_t firstSeqId) {
 
 bool DirectEncodeQueue::advanceWaterlineAndRetire(std::uint64_t completedSeqId,
     std::uint64_t presentCompletedSeqId) {
-  std::lock_guard lock(mutex_);
+  std::vector<DirectWireCompletionRecord> toRetire;
+  std::unique_lock lock(mutex_);
   if (!directWireWaterlinesValid(presentCompletedSeqId, completedSeqId,
       progress_.lastAdmittedSeqId) || completedSeqId < progress_.completedSeqId ||
       presentCompletedSeqId < progress_.presentCompletedSeqId ||
@@ -214,12 +221,24 @@ bool DirectEncodeQueue::advanceWaterlineAndRetire(std::uint64_t completedSeqId,
   progress_.completedSeqId = completedSeqId;
   progress_.presentCompletedSeqId = presentCompletedSeqId;
   for (auto it = pending_.begin(); it != pending_.end();) {
-    auto& record = it->second;
-    if (canRetireChunkCompletion(completedSeqId, record.chunkSeqId,
-        record.terminalFailure, record.prefixDrained) && record.retire(completedSeqId))
+    if (canRetireChunkCompletion(completedSeqId, it->second.chunkSeqId,
+        it->second.terminalFailure, it->second.prefixDrained)) {
+      toRetire.push_back(std::move(it->second));
       it = pending_.erase(it);
-    else
+    } else {
       ++it;
+    }
+  }
+  retiringCompletions_ += toRetire.size();
+  lock.unlock();
+  // Retire outside queue locks: ~D9CTexture/~D9CBuffer destroy hooks re-enter
+  // CommandQueue::mutex_ via DeviceImpl::destroy*().
+  for (auto& record : toRetire) {
+    (void)record.retire(completedSeqId);
+  }
+  if (!toRetire.empty()) {
+    lock.lock();
+    retiringCompletions_ -= toRetire.size();
   }
   return true;
 }
@@ -257,7 +276,7 @@ void DirectEncodeQueue::requestShutdown() {
 DirectQueueProgress DirectEncodeQueue::progress() const {
   std::lock_guard lock(mutex_);
   auto result = progress_;
-  result.pendingCompletions = pending_.size();
+  result.pendingCompletions = pending_.size() + retiringCompletions_;
   return result;
 }
 
