@@ -349,8 +349,25 @@ void testShaderUsageAwareUploadPlanIsConservative() {
           "VS upload int count covers shader usage when it exceeds dirty range");
   checkEq(plan.boolCount, 1u,
           "VS upload bool count covers dirty range when usage is lower");
-  checkEq(dxmt9::uniform::vsConstantUploadBytes(plan), 4356u,
-          "VS bool usage requires a prefix reaching the last used bool slot");
+  checkEq(dxmt9::uniform::vsConstantUploadBytes(plan), 4144u,
+          "VS buffer-0 prefix covers only float/int ranges (bools travel via DrawVolatile)");
+
+  DirtyState boolAndFloatDirty{};
+  dxmt9::uniform::applyConstantSetVsF(boolAndFloatDirty, 2, 2);
+  dxmt9::uniform::applyConstantSetVsB(boolAndFloatDirty, 0, 16);
+  ShaderConstantUsageBounds boolAndFloatUsage{};
+  boolAndFloatUsage.unknown = false;
+  boolAndFloatUsage.floatCount = 6;
+  boolAndFloatUsage.boolCount = 16;
+  const auto boolAndFloatVsPlan =
+      dxmt9::uniform::makeVsConstantUploadPlan(boolAndFloatDirty, boolAndFloatUsage);
+  checkEq(dxmt9::uniform::vsConstantUploadBytes(boolAndFloatVsPlan), 96u,
+          "VS bool usage does not expand buffer-0 float prefix");
+
+  const auto boolAndFloatPsPlan =
+      dxmt9::uniform::makePsConstantUploadPlan(boolAndFloatDirty, boolAndFloatUsage);
+  checkEq(dxmt9::uniform::psConstantUploadBytes(boolAndFloatPsPlan), 96u,
+          "PS bool usage does not expand buffer-0 float prefix");
 
   DirtyState floatOnlyDirty{};
   dxmt9::uniform::applyConstantSetVsF(floatOnlyDirty, 2, 2);
@@ -392,6 +409,20 @@ void testShaderUsageAwareUploadPlanFallsBackForUnknownOrIndexedUse() {
           "indexed PS float usage expands to full pixel constant capacity");
   checkEq(dxmt9::uniform::psConstantUploadBytes(indexedPlan), 3904u,
           "indexed PS usage uploads the full PsConsts struct");
+
+  DirtyState floatDirty{};
+  dxmt9::uniform::applyConstantSetPsF(floatDirty, 0, 4);
+  dxmt9::uniform::applyConstantSetPsB(floatDirty, 0, 16);
+  ShaderConstantUsageBounds indexedBoolUsage{};
+  indexedBoolUsage.unknown = false;
+  indexedBoolUsage.floatCount = 4;
+  indexedBoolUsage.indexedBool = true;
+  const auto indexedBoolPlan =
+      dxmt9::uniform::makePsConstantUploadPlan(floatDirty, indexedBoolUsage);
+  check(!indexedBoolPlan.fullStructRequired,
+        "indexed bool reads via volatile mask do not force full buffer-0 uploads");
+  checkEq(dxmt9::uniform::psConstantUploadBytes(indexedBoolPlan), 64u,
+          "indexed PS bool usage stays at the float4 prefix size");
 }
 
 // R-BACK-12.24 / R-BACK-12.26 — direct-cbuf must recreate the argbuf-table

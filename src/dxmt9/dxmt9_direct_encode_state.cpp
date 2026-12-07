@@ -80,6 +80,8 @@ void DirectEncodeState::reset() noexcept {
   DXMT_ASSERT_OWNED_BY(ownership_);
   ++vsConstVersion;
   ++psConstVersion;
+  ++vsBufferConstVersion;
+  ++psBufferConstVersion;
   ++renderPassGeneration;
   renderStates = {};
   // Canonical D3D9 scalar defaults, including float-valued states as raw bits.
@@ -188,6 +190,8 @@ bool DirectEncodeState::constants(unsigned bank, std::span<const std::byte> byte
   stateDirty = stateDirty | constBits[bank];
   if (bank < 3) ++vsConstVersion;
   else ++psConstVersion;
+  if (bank == 0 || bank == 1) ++vsBufferConstVersion;
+  else if (bank == 3 || bank == 4) ++psBufferConstVersion;
   return true;
 }
 bool DirectEncodeState::applyConstantRecord(std::uint32_t type,

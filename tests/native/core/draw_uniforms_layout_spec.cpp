@@ -109,12 +109,12 @@ static_assert(offsetof(FfpPsConsts, fogColor) == 368);
 static_assert(offsetof(DrawVolatile, vertexBaseIndex) == 0);
 static_assert(offsetof(DrawVolatile, vertexStreamOffset) == 4);
 static_assert(offsetof(DrawVolatile, vertexStreamStride) == 8);
-static_assert(offsetof(DrawVolatile, _pad) == 12);
+static_assert(offsetof(DrawVolatile, vsBoolMask) == 12);
 static_assert(offsetof(DrawVolatile, streamInstanceDivisors) == 16);
 static_assert(offsetof(FsVolatile, alphaTest) == 0);
 static_assert(offsetof(FsVolatile, alphaRef) == 4);
 static_assert(offsetof(FsVolatile, sampleMask) == 8);
-static_assert(offsetof(FsVolatile, _pad) == 12);
+static_assert(offsetof(FsVolatile, psBoolMask) == 12);
 
 // --- R-BACK-12.16: MSL prelude string parity --------------------------------
 
@@ -209,10 +209,11 @@ void checkMslPreludeContainsStructDecls() {
   requireSubstring(prelude, "int vertexBaseIndex", "DrawVolatile.vertexBaseIndex");
   requireSubstring(prelude, "uint vertexStreamOffset", "DrawVolatile.vertexStreamOffset");
   requireSubstring(prelude, "uint vertexStreamStride", "DrawVolatile.vertexStreamStride");
-  requireSubstring(prelude, "uint _pad", "DrawVolatile._pad");
+  requireSubstring(prelude, "uint vsBoolMask", "DrawVolatile.vsBoolMask");
   requireSubstring(prelude, "uint streamInstanceDivisors[16]",
                    "DrawVolatile.streamInstanceDivisors");
   requireSubstring(prelude, "uint sampleMask", "FsVolatile.sampleMask");
+  requireSubstring(prelude, "uint psBoolMask", "FsVolatile.psBoolMask");
 }
 
 }  // namespace

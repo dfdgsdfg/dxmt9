@@ -51,12 +51,13 @@ constexpr std::uint64_t kBoolBytes = 4u;
 std::uint64_t constantUploadBytes(
     ShaderConstantUploadPlan plan,
     std::uint16_t maxFloatCount,
-    std::uint16_t maxIntCount,
     std::uint64_t fullStructBytes) noexcept {
   if (plan.fullStructRequired) {
     return fullStructBytes;
   }
 
+  // Bool constants travel in DrawVolatile.vsBoolMask / FsVolatile.psBoolMask
+  // (slot 5), so buffer 0 never needs to extend into trailing bools.
   const std::uint64_t floatEnd =
       static_cast<std::uint64_t>(plan.floatCount) * kFloat4Bytes;
   const std::uint64_t intBase =
@@ -64,12 +65,7 @@ std::uint64_t constantUploadBytes(
   const std::uint64_t intEnd = plan.intCount == 0
       ? 0
       : intBase + static_cast<std::uint64_t>(plan.intCount) * kInt4Bytes;
-  const std::uint64_t boolBase =
-      intBase + static_cast<std::uint64_t>(maxIntCount) * kInt4Bytes;
-  const std::uint64_t boolEnd = plan.boolCount == 0
-      ? 0
-      : boolBase + static_cast<std::uint64_t>(plan.boolCount) * kBoolBytes;
-  const std::uint64_t prefixBytes = std::max({floatEnd, intEnd, boolEnd});
+  const std::uint64_t prefixBytes = std::max(floatEnd, intEnd);
   // The generated MSL binds VsConsts/PsConsts as pointer-like ABI entries
   // and may form a reference before dead-code elimination removes unused
   // reads. Keep a tiny valid backing slab even for known-zero usage.
@@ -86,7 +82,7 @@ ShaderConstantUploadPlan makeConstantUploadPlan(
     std::uint16_t maxBoolCount) {
   static const bool forceFullCbufUploads =
       dxmt9::util::getenvFlag("DXMT9_FORCE_FULL_CBUF_UPLOADS");
-  if (usage.unknown || usage.indexedFloat || usage.indexedInt || usage.indexedBool) {
+  if (usage.unknown || usage.indexedFloat || usage.indexedInt) {
     return ShaderConstantUploadPlan{
         .floatCount = maxFloatCount,
         .intCount = maxIntCount,
@@ -310,7 +306,6 @@ std::uint64_t vsConstantUploadBytes(ShaderConstantUploadPlan plan) noexcept {
   return constantUploadBytes(
       plan,
       static_cast<std::uint16_t>(core::kMaxVertexConstants),
-      static_cast<std::uint16_t>(core::kMaxIntegerConstants),
       static_cast<std::uint64_t>(core::kMaxVertexConstants) * kFloat4Bytes +
           static_cast<std::uint64_t>(core::kMaxIntegerConstants) * kInt4Bytes +
           static_cast<std::uint64_t>(core::kMaxBoolConstants) * kBoolBytes);
@@ -320,7 +315,6 @@ std::uint64_t psConstantUploadBytes(ShaderConstantUploadPlan plan) noexcept {
   return constantUploadBytes(
       plan,
       static_cast<std::uint16_t>(core::kMaxPixelConstants),
-      static_cast<std::uint16_t>(core::kMaxIntegerConstants),
       static_cast<std::uint64_t>(core::kMaxPixelConstants) * kFloat4Bytes +
           static_cast<std::uint64_t>(core::kMaxIntegerConstants) * kInt4Bytes +
           static_cast<std::uint64_t>(core::kMaxBoolConstants) * kBoolBytes);

@@ -38,6 +38,9 @@ using u64 = std::uint64_t;
 // Shader-source identity that is orthogonal to D3D9 input state. Bump the
 // emitter/layout versions when MSL text or host-visible source layout changes;
 // debugEnvKey covers source-affecting env toggles for the current process.
+// v7/layout v4: DrawVolatile.vsBoolMask / FsVolatile.psBoolMask carry bool
+// constants (b0..b15) so constant-buffer-0 uploads never need the trailing
+// bool array.
 // v6: D3D9 RCP/RSQ preserve signed/zero edge semantics without epsilon clamps.
 // v5: D3DSPDM_PARTIALPRECISION remains decoded metadata but no longer forces
 // an eager float4(half4(...)) destination conversion.
@@ -49,8 +52,8 @@ using u64 = std::uint64_t;
 // bit is gone.
 // Debug-env schema v3 retires four rejected translated-VS/VSOut diagnostic
 // axes; the remaining key covers only live source-affecting env surfaces.
-inline constexpr u32 kShaderEmitterVersion = 6u;
-inline constexpr u32 kShaderSourceLayoutVersion = 3u;
+inline constexpr u32 kShaderEmitterVersion = 7u;
+inline constexpr u32 kShaderSourceLayoutVersion = 4u;
 inline constexpr u32 kShaderDebugEnvSchemaVersion = 4u;
 
 struct BlendAttachmentKey {
