@@ -4,6 +4,9 @@
 #include "dxmt9/dxmt9_device.hpp"
 #include "../winemetal/Metal.hpp"
 
+#include <cstring>
+#include <new>
+
 using namespace dxmt9::d3d9::devicec;
 
 namespace {
@@ -319,6 +322,28 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
   if (upper && upper->directEncodeQueue()) {
     d->directWireEnabled = true;
     using namespace dxmt9;
+    {
+      auto low = allocateLow4GB(std::max<std::size_t>(sizeof(D9CSharedQueueProgress), 64u));
+      if (low.ptr) {
+        std::memset(low.ptr, 0, sizeof(D9CSharedQueueProgress));
+        d->sharedQueueProgress = static_cast<D9CSharedQueueProgress*>(low.ptr);
+        d->sharedQueueProgressOwner = std::shared_ptr<void>(
+            low.ptr, [low](void*) noexcept { freeLow4GB(low); });
+      } else if constexpr (sizeof(void*) == 8u) {
+        auto* fallback = new (std::align_val_t{64}, std::nothrow) D9CSharedQueueProgress{};
+        if (fallback) {
+          d->sharedQueueProgress = fallback;
+          d->sharedQueueProgressOwner = std::shared_ptr<void>(
+              fallback, [](void* p) noexcept {
+                ::operator delete(p, std::align_val_t{64});
+              });
+        }
+      }
+      if (d->sharedQueueProgress) {
+        upper->directEncodeQueue()->setSharedProgress(
+            d->sharedQueueProgress, d->sharedQueueProgressOwner);
+      }
+    }
     d->directWireSlabPool = std::make_unique<direct_wire::DirectWireSlabPool>();
     direct_wire::DirectDrawResourceAdapter draw;
     draw.userdata = d;

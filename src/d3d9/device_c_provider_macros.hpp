@@ -20,6 +20,7 @@
 #define dxmt9c_device_addref dxmt9p_device_addref
 #define dxmt9c_device_release dxmt9p_device_release
 #define dxmt9c_device_negotiate_command_chunk dxmt9p_device_negotiate_command_chunk
+#define dxmt9c_device_get_shared_progress dxmt9p_device_get_shared_progress
 #define dxmt9c_device_get_caps dxmt9p_device_get_caps
 #define dxmt9c_device_test_cooperative_level dxmt9p_device_test_cooperative_level
 #define dxmt9c_device_check_device_state dxmt9p_device_check_device_state
@@ -151,6 +152,7 @@
 #define dxmt9c_query_get_wire_identity dxmt9p_query_get_wire_identity
 #define dxmt9c_query_issue dxmt9p_query_issue
 #define dxmt9c_query_get_data dxmt9p_query_get_data
+#define dxmt9c_query_get_data_wait_hint dxmt9p_query_get_data_wait_hint
 #define dxmt9c_query_get_data_size dxmt9p_query_get_data_size
 #define dxmt9c_query_get_type dxmt9p_query_get_type
 #define dxmt9c_stateblock_addref dxmt9p_stateblock_addref

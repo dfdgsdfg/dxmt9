@@ -44,6 +44,12 @@ extern "C" int32_t dxmt9c_device_negotiate_command_chunk(
   return dxmt9p_device_negotiate_command_chunk(arg0, arg1);
 }
 
+extern "C" int32_t dxmt9c_device_get_shared_progress(D9CDevice* arg0,
+                                                     uint64_t* outAddress) {
+  DXMT9_TERMINAL_OR_RETURN(arg0);
+  return dxmt9p_device_get_shared_progress(arg0, outAddress);
+}
+
 extern "C" int32_t dxmt9c_device_get_caps(D9CDevice* arg0, D9CCaps* out) {
   DXMT9_TERMINAL_OR_RETURN(arg0);
   return dxmt9p_device_get_caps(arg0, out);

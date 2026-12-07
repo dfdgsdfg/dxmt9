@@ -2330,6 +2330,7 @@ public:
     bool IsChunkRecorderEnabledForChild() const noexcept;
     bool PendingChunkReferencesQueryForChild(
         const dxmt9::d3d9::pe::QueryRef& query) noexcept;
+    const D9CSharedQueueProgress* SharedQueueProgressForChild() const noexcept;
 
     HRESULT AppendQueryIssueForChild(
         std::uint32_t flags,

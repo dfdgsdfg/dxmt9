@@ -23,8 +23,7 @@ bool directQueueTerminal(D9CDevice* device) noexcept {
   if (!device) return false;
   const auto upper = device->dev().upperDevice();
   if (!upper || !upper->directEncodeQueue()) return true;
-  const auto progress = upper->directEncodeQueue()->progress();
-  return progress.stopped || progress.failStop;
+  return upper->directEncodeQueue()->isStoppedOrFailStoppedFast();
 }
 
 bool drainDirectQueueForBufferLock(D9CBuffer* b, std::uint32_t lockFlags) {
@@ -179,6 +178,17 @@ DirectMutationResult enqueueDirectManagedMutation(D9CBuffer* b) {
 
 std::int32_t pollDirectWireQueryData(D9CQuery* query, void* data,
                                      std::uint32_t size, std::uint32_t flags) {
+  return pollDirectWireQueryDataWithHint(
+      query, data, size, flags, nullptr, nullptr, nullptr);
+}
+
+std::int32_t pollDirectWireQueryDataWithHint(
+    D9CQuery* query, void* data, std::uint32_t size, std::uint32_t flags,
+    std::uint64_t* outWaitTarget, std::uint32_t* outWaitKind,
+    std::uint32_t* outEpoch) {
+  if (outWaitTarget) *outWaitTarget = 0u;
+  if (outWaitKind) *outWaitKind = 0u;
+  if (outEpoch) *outEpoch = 0u;
   if (!query || !query->device || !query->obj || !query->pollState) {
     return core::D3DERR_INVALIDCALL;
   }
@@ -198,6 +208,8 @@ std::int32_t pollDirectWireQueryData(D9CQuery* query, void* data,
     }
     return fallbackGetData();
   }
+  auto* const directQueue = upper->directEncodeQueue();
+  const auto epochBefore = directQueue->sharedProgressEpochFast();
   if (!query->pollState->isConstant && query::asynchronousFencesEnabled()) {
     const auto encoded =
         query->pollState->encodedIssueCount.load(std::memory_order_acquire);
@@ -205,8 +217,14 @@ std::int32_t pollDirectWireQueryData(D9CQuery* query, void* data,
         query->pollState->admittedIssueCount.load(std::memory_order_acquire);
     if (encoded < admitted) {
       if ((flags & core::QUERY_GETDATA_FLUSH) != 0u) {
-        upper->directEncodeQueue()->requestFlushThroughSeq(
-            upper->directEncodeQueue()->lastAdmittedSeqFast());
+        directQueue->requestFlushThroughSeq(directQueue->lastAdmittedSeqFast());
+      }
+      const auto maxOrd =
+          query->pollState->admittedMaxOrdinal.load(std::memory_order_acquire);
+      if (maxOrd != 0u && maxOrd > directQueue->encodedOrdinalFast()) {
+        if (outWaitTarget) *outWaitTarget = maxOrd;
+        if (outWaitKind) *outWaitKind = 1u;
+        if (outEpoch) *outEpoch = epochBefore;
       }
       return core::S_FALSE;
     }
@@ -238,8 +256,16 @@ std::int32_t pollDirectWireQueryData(D9CQuery* query, void* data,
         }
         return query->device->dev().pollQuerySnapshot(snapshot, data, size, flags);
       }
-      upper->directEncodeQueue()->requestFlushThroughSeq(
-          upper->directEncodeQueue()->lastAdmittedSeqFast());
+      directQueue->requestFlushThroughSeq(directQueue->lastAdmittedSeqFast());
+    }
+    if (query::asynchronousFencesEnabled()) {
+      const auto maxOrd =
+          query->pollState->admittedMaxOrdinal.load(std::memory_order_acquire);
+      if (maxOrd != 0u && maxOrd > directQueue->encodedOrdinalFast()) {
+        if (outWaitTarget) *outWaitTarget = maxOrd;
+        if (outWaitKind) *outWaitKind = 1u;
+        if (outEpoch) *outEpoch = epochBefore;
+      }
     }
     return core::S_FALSE;
   }
@@ -249,7 +275,18 @@ std::int32_t pollDirectWireQueryData(D9CQuery* query, void* data,
     }
     return fallbackGetData();
   }
-  return query->device->dev().pollQuerySnapshot(snapshot, data, size, flags);
+  const auto result =
+      query->device->dev().pollQuerySnapshot(snapshot, data, size, flags);
+  if (result == core::S_FALSE && !snapshot.active &&
+      snapshot.backendFence.valid()) {
+    const auto targetSeq = snapshot.backendFence.snapshot().sequence;
+    if (targetSeq != 0u) {
+      if (outWaitTarget) *outWaitTarget = targetSeq;
+      if (outWaitKind) *outWaitKind = 2u;
+      if (outEpoch) *outEpoch = epochBefore;
+    }
+  }
+  return result;
 }
 
 } // namespace dxmt9::d3d9

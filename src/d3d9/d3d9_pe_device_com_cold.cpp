@@ -111,11 +111,12 @@ D3D9DeviceImpl::D3D9DeviceImpl(D9CDevice* dev, IDirect3D9Ex* factory,
             D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1;
         const char* segmentedTransport =
             std::getenv("DXMT9_PE_SEGMENTED_TRANSPORT");
-        negotiation.pePreferredTransport =
-            segmentedTransport && segmentedTransport[0] != '\0' &&
-                    segmentedTransport[0] != '0'
-                ? D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1
-                : D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
+        const bool useSegmented =
+            !segmentedTransport || segmentedTransport[0] == '\0' ||
+            segmentedTransport[0] != '0';
+        negotiation.pePreferredTransport = useSegmented
+            ? D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1
+            : D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
         const HRESULT negotiationHr =
             hr32(dxmt9c_device_negotiate_command_chunk(
                 dev_, &negotiation));
@@ -145,6 +146,16 @@ D3D9DeviceImpl::D3D9DeviceImpl(D9CDevice* dev, IDirect3D9Ex* factory,
                 negotiation.selectedTransport,
                 negotiation.unixSupportedVersions,
                 negotiation.unixSupportedTransports);
+        }
+        std::uint64_t sharedProgressAddr = 0u;
+        if (semanticRecorderState_ &&
+            SUCCEEDED(hr32(dxmt9c_device_get_shared_progress(
+                dev_, &sharedProgressAddr))) &&
+            sharedProgressAddr != 0u &&
+            (sizeof(void*) == 8u || sharedProgressAddr <= 0xffffffffull)) {
+            semanticRecorderState_->sharedQueueProgress =
+                reinterpret_cast<const D9CSharedQueueProgress*>(
+                    static_cast<std::uintptr_t>(sharedProgressAddr));
         }
     }
     // T2: Initialize viewport/scissor PE shadow from the implicit

@@ -10,13 +10,43 @@ DirectEncodeQueue::DirectEncodeQueue(std::size_t maxItems, std::size_t maxBytes)
     : maxBytes_(maxBytes), ring_(std::min(maxItems, kDefaultMaxItems)) {}
 
 bool DirectEncodeQueue::enqueueWireChunk(ValidatedWireChunk&& chunk, bool waitIfFull,
-    std::uint64_t* outPresentOrdinal) {
+    std::uint64_t* outPresentOrdinal, std::uint64_t* outFifoOrdinal) {
   DirectQueueItem item;
   item.chargedBytes = chunk.slab.size();
   item.payload = std::move(chunk);
   const auto& wire = std::get<ValidatedWireChunk>(item.payload);
   if (wire.slab.empty() || wire.chunkSeqId != 0 || wire.presentOrdinal != 0) return false;
-  return enqueue(std::move(item), waitIfFull, outPresentOrdinal);
+  return enqueue(std::move(item), waitIfFull, outPresentOrdinal, outFifoOrdinal);
+}
+
+void DirectEncodeQueue::setSharedProgress(D9CSharedQueueProgress* ptr,
+    std::shared_ptr<void> lifetimeOwner) noexcept {
+  std::lock_guard lock(mutex_);
+  sharedProgressOwner_ = std::move(lifetimeOwner);
+  sharedProgress_ = ptr;
+  if (sharedProgress_) {
+    __atomic_store_n(&sharedProgress_->completedSeqId, progress_.completedSeqId,
+                     __ATOMIC_RELEASE);
+    __atomic_store_n(&sharedProgress_->encodedOrdinal, progress_.encodedOrdinal,
+                     __ATOMIC_RELEASE);
+    __atomic_store_n(&sharedProgress_->lastAdmittedOrdinal,
+                     progress_.lastAdmittedOrdinal, __ATOMIC_RELEASE);
+    __atomic_store_n(&sharedProgress_->deviceEpoch,
+                     deviceEpochAtomic_.load(std::memory_order_acquire),
+                     __ATOMIC_RELEASE);
+    __atomic_store_n(&sharedProgress_->failStopOrLost,
+                     (progress_.stopped || progress_.failStop) ? 1u : 0u,
+                     __ATOMIC_RELEASE);
+  }
+}
+
+void DirectEncodeQueue::bumpSharedProgressEpoch() noexcept {
+  std::lock_guard lock(mutex_);
+  const std::uint32_t next =
+      deviceEpochAtomic_.fetch_add(1u, std::memory_order_acq_rel) + 1u;
+  if (sharedProgress_) {
+    __atomic_store_n(&sharedProgress_->deviceEpoch, next, __ATOMIC_RELEASE);
+  }
 }
 
 bool DirectEncodeQueue::enqueueManagedMutation(DirectManagedMutationTask&& task,
@@ -46,7 +76,7 @@ bool DirectEncodeQueue::waitAdmission(std::size_t bytes) {
 }
 
 bool DirectEncodeQueue::enqueue(DirectQueueItem&& item, bool waitIfFull,
-    std::uint64_t* outPresentOrdinal) {
+    std::uint64_t* outPresentOrdinal, std::uint64_t* outFifoOrdinal) {
   std::unique_lock lock(mutex_);
   if (item.chargedBytes == 0 || item.chargedBytes > maxBytes_ || ring_.empty()) return false;
   const auto full = [&] {
@@ -65,6 +95,11 @@ bool DirectEncodeQueue::enqueue(DirectQueueItem&& item, bool waitIfFull,
       (progress_.lastAdmittedSeqId == max || (wire->hasPresent && progress_.lastPresentOrdinal == max))))
     return false;
   item.fifoOrdinal = ++progress_.lastAdmittedOrdinal;
+  lastAdmittedOrdinalAtomic_.store(item.fifoOrdinal, std::memory_order_release);
+  if (sharedProgress_) {
+    __atomic_store_n(&sharedProgress_->lastAdmittedOrdinal, item.fifoOrdinal,
+                     __ATOMIC_RELEASE);
+  }
   if (wire) {
     wire->chunkSeqId = ++progress_.lastAdmittedSeqId;
     lastAdmittedSeqAtomic_.store(progress_.lastAdmittedSeqId,
@@ -72,6 +107,7 @@ bool DirectEncodeQueue::enqueue(DirectQueueItem&& item, bool waitIfFull,
     if (wire->hasPresent) wire->presentOrdinal = ++progress_.lastPresentOrdinal;
   }
   if (outPresentOrdinal) *outPresentOrdinal = wire ? wire->presentOrdinal : 0;
+  if (outFifoOrdinal) *outFifoOrdinal = item.fifoOrdinal;
   progress_.queuedBytes += item.chargedBytes;
   ring_[(head_ + progress_.queuedItems) % ring_.size()].emplace(std::move(item));
   ++progress_.queuedItems;
@@ -200,6 +236,11 @@ bool DirectEncodeQueue::markItemEncoded(std::uint64_t fifoOrdinal) {
   if (progress_.stopped || progress_.failStop || fifoOrdinal == 0 ||
       fifoOrdinal != executingOrdinal_ || fifoOrdinal != progress_.encodedOrdinal + 1) return false;
   progress_.encodedOrdinal = fifoOrdinal;
+  encodedOrdinalAtomic_.store(fifoOrdinal, std::memory_order_release);
+  if (sharedProgress_) {
+    __atomic_store_n(&sharedProgress_->encodedOrdinal, fifoOrdinal,
+                     __ATOMIC_RELEASE);
+  }
   nextExecuteOrdinal_ = fifoOrdinal + 1;
   executingOrdinal_ = 0;
   drainCv_.notify_all();
@@ -232,6 +273,9 @@ bool DirectEncodeQueue::recordPendingCompletion(DirectWireCompletionRecord&& com
     failedSeqId_ = failedSeqId_ == 0 ? seq : std::min(failedSeqId_, seq);
     progress_.failStop = true;
     failStopAtomic_.store(true, std::memory_order_release);
+    if (sharedProgress_) {
+      __atomic_store_n(&sharedProgress_->failStopOrLost, 1u, __ATOMIC_RELEASE);
+    }
     broadcast();
   }
   return true;
@@ -250,6 +294,9 @@ void DirectEncodeQueue::markFailedPrefixDrainedFrom(std::uint64_t firstSeqId) {
   failedSeqId_ = failedSeqId_ == 0 ? firstSeqId : std::min(failedSeqId_, firstSeqId);
   progress_.failStop = true;
   failStopAtomic_.store(true, std::memory_order_release);
+  if (sharedProgress_) {
+    __atomic_store_n(&sharedProgress_->failStopOrLost, 1u, __ATOMIC_RELEASE);
+  }
   for (auto& [seq, record] : pending_) {
     if (seq < firstSeqId) continue;
     record.terminalFailure = true;
@@ -268,6 +315,10 @@ bool DirectEncodeQueue::advanceWaterlineAndRetire(std::uint64_t completedSeqId,
       (failedSeqId_ != 0 && completedSeqId >= failedSeqId_)) return false;
   progress_.completedSeqId = completedSeqId;
   completedSeqAtomic_.store(completedSeqId, std::memory_order_release);
+  if (sharedProgress_) {
+    __atomic_store_n(&sharedProgress_->completedSeqId, completedSeqId,
+                     __ATOMIC_RELEASE);
+  }
   progress_.presentCompletedSeqId = presentCompletedSeqId;
   for (auto it = pending_.begin(); it != pending_.end();) {
     if (canRetireChunkCompletion(completedSeqId, it->second.chunkSeqId,
@@ -316,11 +367,18 @@ void DirectEncodeQueue::enterFailStop() {
   std::lock_guard lock(mutex_);
   progress_.failStop = true;
   failStopAtomic_.store(true, std::memory_order_release);
+  if (sharedProgress_) {
+    __atomic_store_n(&sharedProgress_->failStopOrLost, 1u, __ATOMIC_RELEASE);
+  }
   broadcast();
 }
 void DirectEncodeQueue::requestShutdown() {
   std::lock_guard lock(mutex_);
   progress_.stopped = true;
+  stoppedAtomic_.store(true, std::memory_order_release);
+  if (sharedProgress_) {
+    __atomic_store_n(&sharedProgress_->failStopOrLost, 1u, __ATOMIC_RELEASE);
+  }
   broadcast();
 }
 DirectQueueProgress DirectEncodeQueue::progress() const {

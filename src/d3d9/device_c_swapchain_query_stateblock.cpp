@@ -282,6 +282,15 @@ extern "C" int32_t dxmt9c_query_get_data(D9CQuery* q, void* data, uint32_t size,
   return q->device->iface->GetQueryData(q->obj, data, size, flags);
 }
 
+extern "C" int32_t dxmt9c_query_get_data_wait_hint(
+    D9CQuery* q, void* data, uint32_t size, uint32_t flags,
+    uint64_t* outWaitTarget, uint32_t* outWaitKind, uint32_t* outEpoch) {
+  if (outWaitTarget) *outWaitTarget = 0u;
+  if (outWaitKind) *outWaitKind = 0u;
+  if (outEpoch) *outEpoch = 0u;
+  return q->device->iface->GetQueryData(q->obj, data, size, flags);
+}
+
 extern "C" uint32_t dxmt9c_query_get_data_size(D9CQuery* q) {
   switch (q->obj->type()) {
     case dxmt9::core::QueryType::Occlusion:

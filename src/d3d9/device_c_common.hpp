@@ -210,6 +210,8 @@ struct D9CDevice {
   std::uint32_t commandChunkPePreferredTransport = 0u;
   std::uint32_t commandChunkTransport =
       D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
+  D9CSharedQueueProgress* sharedQueueProgress = nullptr;
+  std::shared_ptr<void> sharedQueueProgressOwner;
 
   explicit D9CDevice(dxmt9::com::IDirect3DDevice9Ex* i) : iface(i) {
     const char* enabled = std::getenv("DXMT9_MUTATION_COMPOSITION_OBSERVER");
@@ -427,6 +429,7 @@ struct D9CQueryPollState {
   dxmt9::core::QueryPollSnapshot snapshot;
   std::atomic<std::uint64_t> admittedIssueCount{0};
   std::atomic<std::uint64_t> encodedIssueCount{0};
+  std::atomic<std::uint64_t> admittedMaxOrdinal{0};
   bool isConstant = false;
 };
 

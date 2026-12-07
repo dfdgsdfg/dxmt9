@@ -2376,6 +2376,13 @@ bool D3D9DeviceImpl::PendingChunkReferencesQueryForChild(
     return owner && owner->referencesQuery(query);
 }
 
+const D9CSharedQueueProgress*
+D3D9DeviceImpl::SharedQueueProgressForChild() const noexcept {
+    return semanticRecorderState_
+        ? semanticRecorderState_->sharedQueueProgress
+        : nullptr;
+}
+
 HRESULT D3D9DeviceImpl::AppendQueryIssueForChild(
     std::uint32_t flags,
     const dxmt9::d3d9::pe::QueryRef& query) noexcept {
@@ -2516,9 +2523,14 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetDepthStencilSurface(IDirect3DSurfac
             if (dsRaw && rtRaw) {
                 D9CSurfaceDesc dsDesc{};
                 D9CSurfaceDesc rtDesc{};
-                if (SUCCEEDED(hr32(dxmt9c_surface_get_desc(dsRaw, &dsDesc)))
-                        && SUCCEEDED(hr32(dxmt9c_surface_get_desc(rtRaw, &rtDesc)))
-                        && dsDesc.multiSampleType != rtDesc.multiSampleType) {
+                const bool haveDsDesc =
+                    D3D9PeGetCachedSurfaceDesc(pSurf, &dsDesc) ||
+                    SUCCEEDED(hr32(dxmt9c_surface_get_desc(dsRaw, &dsDesc)));
+                const bool haveRtDesc =
+                    D3D9PeGetCachedSurfaceDesc(rtSlots_[0], &rtDesc) ||
+                    SUCCEEDED(hr32(dxmt9c_surface_get_desc(rtRaw, &rtDesc)));
+                if (haveDsDesc && haveRtDesc &&
+                    dsDesc.multiSampleType != rtDesc.multiSampleType) {
                     return D3DERR_INVALIDCALL;
                 }
             }

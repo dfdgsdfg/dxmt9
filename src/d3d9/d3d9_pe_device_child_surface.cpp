@@ -635,6 +635,11 @@ public:
   }
 
   bool peLocked() const { return locked_; }
+  bool cachedDesc(D9CSurfaceDesc *out) const noexcept {
+    if (!descValid_ || !out) return false;
+    *out = desc_;
+    return true;
+  }
 
   ~D3D9SurfaceImpl() {
     untrackDefaultPoolResource(context_, defaultPoolTracked_);
@@ -2299,6 +2304,16 @@ HRESULT D3D9PeValidateSurface(
       impl->peLocked() ? 1u : 0u,
       dxmt9::d3d9::pe::PeConcreteObjectKind::Surface);
   return S_OK;
+}
+
+bool D3D9PeGetCachedSurfaceDesc(
+    IDirect3DSurface9* object, D9CSurfaceDesc* out) noexcept {
+  if (!object || !out) return false;
+  auto* impl = dynamic_cast<D3D9SurfaceImpl*>(object);
+  if (!impl || static_cast<IDirect3DSurface9*>(impl) != object) {
+    return false;
+  }
+  return impl->cachedDesc(out);
 }
 
 namespace {

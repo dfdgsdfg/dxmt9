@@ -164,6 +164,11 @@ class D3D9QueryImpl final : public IDirect3DQuery9 {
   dxmt9::d3d9::pe::QueryRef wireObject_{};
   D3DQUERYTYPE type_ = static_cast<D3DQUERYTYPE>(0);
   DWORD dataSize_ = 0;
+  const D9CSharedQueueProgress *sharedProgress_ = nullptr;
+  std::uint64_t waitTarget_ = 0u;
+  std::uint32_t waitKind_ = 0u;
+  std::uint32_t waitEpoch_ = 0u;
+  bool flushedForCurrentIssue_ = false;
 
   bool isConstantQuery() const noexcept {
     return type_ == D3DQUERYTYPE_TIMESTAMPFREQ ||
@@ -175,7 +180,9 @@ public:
                 D3D9PeQueryContext *recorder = nullptr,
                 D3D9PeDiagnosticObserver *diagnostics = nullptr)
       : q_(q), device_(device), context_(recorder),
-        diagnostics_(diagnostics) {
+        diagnostics_(diagnostics),
+        sharedProgress_(recorder ? recorder->SharedQueueProgressForChild()
+                                 : nullptr) {
     if (device_)
       device_->AddRef();
     if (q_) {
@@ -250,6 +257,9 @@ public:
     // PE caller doesn't wait. Chunk-record path keeps it ordered
     // with surrounding draws within the same chunk; legacy path
     // falls back to flush+bridge.
+    waitKind_ = 0u;
+    waitTarget_ = 0u;
+    flushedForCurrentIssue_ = false;
     if (context_ && context_->IsChunkRecorderEnabledForChild()) {
       return context_->AppendQueryIssueForChild(
           static_cast<std::uint32_t>(flags), wireObject());
@@ -274,10 +284,48 @@ public:
         return S_FALSE;
       }
       const HRESULT flushHr = flushChildRecorder(context_);
-      if (FAILED(flushHr))
+      if (FAILED(flushHr)) {
+        waitKind_ = 0u;
+        waitTarget_ = 0u;
+        flushedForCurrentIssue_ = false;
         return flushHr;
+      }
     }
-    return hr32(dxmt9c_query_get_data(q_, pData, size, flags));
+    if (!isConstantQuery() && sharedProgress_ && waitKind_ != 0u &&
+        ((flags & D3DGETDATA_FLUSH) == 0u || flushedForCurrentIssue_)) {
+      const auto failStop =
+          __atomic_load_n(&sharedProgress_->failStopOrLost, __ATOMIC_ACQUIRE);
+      const auto epoch =
+          __atomic_load_n(&sharedProgress_->deviceEpoch, __ATOMIC_ACQUIRE);
+      if (failStop == 0u && epoch == waitEpoch_) {
+        if (waitKind_ == 1u &&
+            __atomic_load_n(&sharedProgress_->encodedOrdinal,
+                            __ATOMIC_ACQUIRE) < waitTarget_) {
+          return S_FALSE;
+        }
+        if (waitKind_ == 2u &&
+            __atomic_load_n(&sharedProgress_->completedSeqId,
+                            __ATOMIC_ACQUIRE) < waitTarget_) {
+          return S_FALSE;
+        }
+      }
+    }
+    waitKind_ = 0u;
+    waitTarget_ = 0u;
+    std::uint64_t nextTarget = 0u;
+    std::uint32_t nextKind = 0u;
+    std::uint32_t nextEpoch = 0u;
+    const HRESULT hr = hr32(dxmt9c_query_get_data_wait_hint(
+        q_, pData, size, flags, &nextTarget, &nextKind, &nextEpoch));
+    if (hr == S_FALSE) {
+      waitTarget_ = nextTarget;
+      waitKind_ = nextKind;
+      waitEpoch_ = nextEpoch;
+      flushedForCurrentIssue_ |= ((flags & D3DGETDATA_FLUSH) != 0u);
+    } else {
+      flushedForCurrentIssue_ = false;
+    }
+    return hr;
   }
 };
 
