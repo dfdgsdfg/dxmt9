@@ -2,11 +2,13 @@
 
 #include "dxmt9_direct_wire_predicates.hpp"
 #include "dxmt9_direct_wire_storage.hpp"
+#include "dxmt9/device_c.h"
 
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <map>
+#include <memory>
 #include <variant>
 
 namespace dxmt9::direct_wire {
@@ -59,7 +61,14 @@ public:
   DirectEncodeQueue& operator=(const DirectEncodeQueue&) = delete;
   // Consumes ownership even on rejection; sequence identities change only on success.
   bool enqueueWireChunk(ValidatedWireChunk&& chunk, bool waitIfFull,
-      std::uint64_t* outPresentOrdinal = nullptr);
+      std::uint64_t* outPresentOrdinal = nullptr,
+      std::uint64_t* outFifoOrdinal = nullptr);
+  void setSharedProgress(D9CSharedQueueProgress* ptr,
+      std::shared_ptr<void> lifetimeOwner) noexcept;
+  void bumpSharedProgressEpoch() noexcept;
+  std::uint32_t sharedProgressEpochFast() const noexcept {
+    return deviceEpochAtomic_.load(std::memory_order_acquire);
+  }
   std::size_t maxBytes() const noexcept { return maxBytes_; }
   bool isStoppedOrFailStopped() const;
   bool waitAdmission(std::size_t bytes);
@@ -95,10 +104,21 @@ public:
   std::uint64_t lastAdmittedSeqFast() const noexcept {
     return lastAdmittedSeqAtomic_.load(std::memory_order_acquire);
   }
+  std::uint64_t lastAdmittedOrdinalFast() const noexcept {
+    return lastAdmittedOrdinalAtomic_.load(std::memory_order_acquire);
+  }
+  std::uint64_t encodedOrdinalFast() const noexcept {
+    return encodedOrdinalAtomic_.load(std::memory_order_acquire);
+  }
+  bool isStoppedOrFailStoppedFast() const noexcept {
+    return stoppedAtomic_.load(std::memory_order_acquire) ||
+        failStopAtomic_.load(std::memory_order_acquire);
+  }
 
 private:
   bool enqueue(DirectQueueItem&& item, bool waitIfFull,
-      std::uint64_t* outPresentOrdinal = nullptr);
+      std::uint64_t* outPresentOrdinal = nullptr,
+      std::uint64_t* outFifoOrdinal = nullptr);
   bool waitOrdinalLocked(std::unique_lock<std::mutex>& lock, std::uint64_t target);
   void broadcast();
   const std::size_t maxBytes_;
@@ -113,10 +133,16 @@ private:
   std::uint64_t failedSeqId_ = 0; // Never advance success across a failed tail.
   std::size_t retiringCompletions_ = 0;
   std::atomic<std::uint64_t> lastAdmittedSeqAtomic_{0};
+  std::atomic<std::uint64_t> lastAdmittedOrdinalAtomic_{0};
+  std::atomic<std::uint64_t> encodedOrdinalAtomic_{0};
   std::atomic<std::uint64_t> completedSeqAtomic_{0};
   std::atomic<std::uint64_t> committedSeqAtomic_{0};
   std::atomic<std::uint64_t> flushThroughSeqAtomic_{0};
+  std::atomic<std::uint32_t> deviceEpochAtomic_{0};
   std::atomic<bool> failStopAtomic_{false};
+  std::atomic<bool> stoppedAtomic_{false};
+  std::shared_ptr<void> sharedProgressOwner_;
+  D9CSharedQueueProgress* sharedProgress_ = nullptr;
   DirectQueueProgress progress_;
   std::map<std::uint64_t, DirectWireCompletionRecord> pending_;
 };

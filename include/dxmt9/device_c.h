@@ -464,6 +464,15 @@ typedef struct D9CWireObjectIdentity {
     uint64_t objectId;
 } D9CWireObjectIdentity;
 
+typedef struct D9CSharedQueueProgress {
+    uint64_t completedSeqId;
+    uint64_t encodedOrdinal;
+    uint64_t lastAdmittedOrdinal;
+    uint32_t deviceEpoch;
+    uint32_t failStopOrLost;
+    uint64_t reserved[4];
+} D9CSharedQueueProgress;
+
 /* One-time per-device PE/unix command-chunk negotiation. Each side fills its
  * supported/preferred pair for the canonical wire version and independently
  * for transport. A forced preference must be selected exactly or device
@@ -975,6 +984,8 @@ uint32_t dxmt9c_device_release(D9CDevice*);
 
 DXMT9_NODISCARD int32_t dxmt9c_device_negotiate_command_chunk(
     D9CDevice*, D9CCommandChunkNegotiation*);
+DXMT9_NODISCARD int32_t dxmt9c_device_get_shared_progress(
+    D9CDevice*, uint64_t* outAddress);
 
 DXMT9_NODISCARD int32_t  dxmt9c_device_get_caps(D9CDevice*, D9CCaps* out);
 DXMT9_NODISCARD int32_t  dxmt9c_device_test_cooperative_level(D9CDevice*);
@@ -1247,6 +1258,9 @@ DXMT9_NODISCARD int32_t dxmt9c_query_get_wire_identity(
     D9CQuery*, D9CWireObjectIdentity* out);
 DXMT9_NODISCARD int32_t  dxmt9c_query_issue(D9CQuery*, uint32_t flags);
 DXMT9_NODISCARD int32_t  dxmt9c_query_get_data(D9CQuery*, void* data, uint32_t size, uint32_t flags);
+DXMT9_NODISCARD int32_t  dxmt9c_query_get_data_wait_hint(D9CQuery*, void* data, uint32_t size,
+                                           uint32_t flags, uint64_t* outWaitTarget,
+                                           uint32_t* outWaitKind, uint32_t* outEpoch);
 uint32_t dxmt9c_query_get_data_size(D9CQuery*);
 uint32_t dxmt9c_query_get_type(D9CQuery*);
 

@@ -158,6 +158,9 @@ extern "C" int32_t dxmt9c_device_reset(D9CDevice* d, const D9CPresentParams* pp)
   const int32_t hr = d->iface->Reset(ppFromC(*pp));
   if (hr == dxmt9::core::D3D_OK) {
     clearBoundRenderTargetCache(d);
+    if (auto upper = d->dev().upperDevice(); upper && upper->directEncodeQueue()) {
+      upper->directEncodeQueue()->bumpSharedProgressEpoch();
+    }
   }
   return hr;
 }
@@ -181,14 +184,34 @@ extern "C" int32_t dxmt9c_device_reset_ex(D9CDevice* d, const D9CPresentParams* 
     const int32_t hr = d->iface->ResetEx(params, &dmex);
     if (hr == dxmt9::core::D3D_OK) {
       clearBoundRenderTargetCache(d);
+      if (auto upper = d->dev().upperDevice(); upper && upper->directEncodeQueue()) {
+        upper->directEncodeQueue()->bumpSharedProgressEpoch();
+      }
     }
     return hr;
   }
   const int32_t hr = d->iface->ResetEx(params, nullptr);
   if (hr == dxmt9::core::D3D_OK) {
     clearBoundRenderTargetCache(d);
+    if (auto upper = d->dev().upperDevice(); upper && upper->directEncodeQueue()) {
+      upper->directEncodeQueue()->bumpSharedProgressEpoch();
+    }
   }
   return hr;
+}
+
+extern "C" int32_t dxmt9c_device_get_shared_progress(D9CDevice* d,
+                                                     uint64_t* outAddress) {
+  if (!outAddress) {
+    return dxmt9::core::D3DERR_INVALIDCALL;
+  }
+  if (!d) {
+    *outAddress = 0u;
+    return dxmt9::core::D3DERR_INVALIDCALL;
+  }
+  *outAddress = static_cast<uint64_t>(
+      reinterpret_cast<std::uintptr_t>(d->sharedQueueProgress));
+  return dxmt9::core::D3D_OK;
 }
 
 extern "C" int32_t dxmt9c_device_set_viewport(D9CDevice* d, const D9CViewport* vp) {

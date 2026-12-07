@@ -20,6 +20,7 @@
 #undef dxmt9c_device_addref
 #undef dxmt9c_device_release
 #undef dxmt9c_device_negotiate_command_chunk
+#undef dxmt9c_device_get_shared_progress
 #undef dxmt9c_device_get_caps
 #undef dxmt9c_device_test_cooperative_level
 #undef dxmt9c_device_check_device_state
@@ -151,6 +152,7 @@
 #undef dxmt9c_query_get_wire_identity
 #undef dxmt9c_query_issue
 #undef dxmt9c_query_get_data
+#undef dxmt9c_query_get_data_wait_hint
 #undef dxmt9c_query_get_data_size
 #undef dxmt9c_query_get_type
 #undef dxmt9c_stateblock_addref

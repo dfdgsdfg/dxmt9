@@ -273,6 +273,7 @@ BridgeClass classifyBridgeClass(unsigned int code) {
   case BridgeOpcode::dxmt9c_device_set_gamma_ramp:
   case BridgeOpcode::dxmt9c_device_check_device_multisample:
   case BridgeOpcode::dxmt9c_device_negotiate_command_chunk:
+  case BridgeOpcode::dxmt9c_device_get_shared_progress:
     return BridgeClass::Lifecycle;
 
   case BridgeOpcode::dxmt9c_device_set_viewport:
@@ -410,6 +411,7 @@ BridgeClass classifyBridgeClass(unsigned int code) {
   case BridgeOpcode::dxmt9c_query_release:
   case BridgeOpcode::dxmt9c_query_issue:
   case BridgeOpcode::dxmt9c_query_get_data:
+  case BridgeOpcode::dxmt9c_query_get_data_wait_hint:
   case BridgeOpcode::dxmt9c_query_get_data_size:
   case BridgeOpcode::dxmt9c_query_get_type:
   case BridgeOpcode::dxmt9c_query_get_wire_identity:
@@ -513,6 +515,7 @@ bool classifyBridgeDetail(unsigned int code, BridgeDetail& detail) {
     detail = BridgeDetail::ResourceUnlock;
     return true;
   case BridgeOpcode::dxmt9c_query_get_data:
+  case BridgeOpcode::dxmt9c_query_get_data_wait_hint:
     detail = BridgeDetail::QueryGetData;
     return true;
   case BridgeOpcode::dxmt9c_device_set_maximum_frame_latency:

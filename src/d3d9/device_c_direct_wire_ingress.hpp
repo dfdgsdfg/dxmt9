@@ -38,7 +38,8 @@ DirectWireIngressStatus prepareDirectWireChunk(
     direct_wire::ValidatedWireChunk& out) noexcept;
 DirectWireIngressStatus submitDirectWireChunk(direct_wire::ValidatedWireChunk&& chunk,
     direct_wire::DirectEncodeQueue& queue, bool waitIfFull,
-    std::uint64_t* outPresentOrdinal = nullptr) noexcept;
+    std::uint64_t* outPresentOrdinal = nullptr,
+    std::uint64_t* outFifoOrdinal = nullptr) noexcept;
 
 // Explicit internal lane seam for T12. No environment selector or device-global
 // mutable lane switch; ordinary exported commits continue using legacy replay.

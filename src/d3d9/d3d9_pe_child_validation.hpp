@@ -8,6 +8,8 @@ HRESULT D3D9PeValidateSurface(
     IDirect3DSurface9 *, const void *, D3D9PeValidatedSurface *,
     dxmt9::d3d9::pe::PeSurfaceQualification =
         dxmt9::d3d9::pe::PeSurfaceQualification::Any) noexcept;
+bool D3D9PeGetCachedSurfaceDesc(
+    IDirect3DSurface9 *, D9CSurfaceDesc *out) noexcept;
 HRESULT D3D9PeValidateTexture(
     IDirect3DBaseTexture9 *, const void *, D3D9PeValidatedTexture *) noexcept;
 constexpr bool D3D9PeValidatedTextureAutogenEnabled(

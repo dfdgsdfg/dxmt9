@@ -319,6 +319,28 @@ void perSeqFlushAndCommit() {
   assert(fastQueue.advanceWaterlineAndRetire(2, 0));
   auto fast2 = fastQueue.queryProgressFast();
   assert(fast2.completedSeqId == 2);
+
+  // Shared progress table mirrors lastAdmittedOrdinal, encodedOrdinal, completedSeqId,
+  // deviceEpoch, failStopOrLost, and lock-free isStoppedOrFailStoppedFast().
+  DirectEncodeQueue sharedQueue;
+  auto shared = std::make_shared<D9CSharedQueueProgress>();
+  sharedQueue.setSharedProgress(shared.get(), shared);
+  assert(!sharedQueue.isStoppedOrFailStoppedFast());
+  assert(shared->deviceEpoch == 0 && shared->failStopOrLost == 0);
+  std::uint64_t fifoOrd = 0;
+  assert(sharedQueue.enqueueWireChunk(chunk(pool, releases), false, nullptr, &fifoOrd));
+  assert(fifoOrd == 1 && shared->lastAdmittedOrdinal == 1);
+  assert(sharedQueue.lastAdmittedOrdinalFast() == 1);
+  assert(sharedQueue.dequeueNext(item, false));
+  assert(sharedQueue.markItemEncoded(fifoOrd));
+  assert(shared->encodedOrdinal == 1 && sharedQueue.encodedOrdinalFast() == 1);
+  assert(sharedQueue.advanceWaterlineAndRetire(1, 0));
+  assert(shared->completedSeqId == 1);
+  sharedQueue.bumpSharedProgressEpoch();
+  assert(shared->deviceEpoch == 1 && sharedQueue.sharedProgressEpochFast() == 1);
+  sharedQueue.enterFailStop();
+  assert(sharedQueue.isStoppedOrFailStoppedFast());
+  assert(shared->failStopOrLost == 1);
 }
 } // namespace
 

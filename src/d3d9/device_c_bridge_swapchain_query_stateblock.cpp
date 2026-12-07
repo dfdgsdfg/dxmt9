@@ -142,6 +142,13 @@ extern "C" int32_t dxmt9c_query_get_data(D9CQuery* arg0, void* data, uint32_t si
   return dxmt9::d3d9::pollDirectWireQueryData(arg0, data, size, flags);
 }
 
+extern "C" int32_t dxmt9c_query_get_data_wait_hint(
+    D9CQuery* arg0, void* data, uint32_t size, uint32_t flags,
+    uint64_t* outWaitTarget, uint32_t* outWaitKind, uint32_t* outEpoch) {
+  return dxmt9::d3d9::pollDirectWireQueryDataWithHint(
+      arg0, data, size, flags, outWaitTarget, outWaitKind, outEpoch);
+}
+
 extern "C" uint32_t dxmt9c_query_get_data_size(D9CQuery* arg0) {
   DXMT9_TERMINAL_OR_RETURN(arg0);
   return dxmt9p_query_get_data_size(arg0);

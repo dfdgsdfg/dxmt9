@@ -158,4 +158,5 @@ struct PeProductionSemanticRecorderState {
   // payload bytes. Changing cadence is a locality policy, not a promotion
   // side effect.
   std::size_t cadenceBytes = 0u;
+  const D9CSharedQueueProgress* sharedQueueProgress = nullptr;
 };

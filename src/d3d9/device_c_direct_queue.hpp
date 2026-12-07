@@ -37,5 +37,9 @@ bool drainDirectQueueForSurfaceUnlock(D9CSurface* surface);
 DirectMutationResult enqueueDirectManagedMutation(D9CBuffer* buffer);
 std::int32_t pollDirectWireQueryData(D9CQuery* query, void* data,
                                      std::uint32_t size, std::uint32_t flags);
+std::int32_t pollDirectWireQueryDataWithHint(
+    D9CQuery* query, void* data, std::uint32_t size, std::uint32_t flags,
+    std::uint64_t* outWaitTarget, std::uint32_t* outWaitKind,
+    std::uint32_t* outEpoch);
 
 } // namespace dxmt9::d3d9

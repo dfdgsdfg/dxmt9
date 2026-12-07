@@ -1101,6 +1101,10 @@ extern "C" int32_t dxmt9c_texture_unlock_rect(D9CTexture* t, uint32_t level) {
                     static_cast<void*>(t), level, shadow.nativePtr, shadow.shadow.ptr,
                     shadow.rowBytes, shadow.rows, shadow.slices);
     }
+    if ((t->obj->desc().usage & dxmt9::core::UsageDynamic) == 0u) {
+      releaseShadowLock(shadow);
+      t->wow64Locks.erase(it);
+    }
   }
   dxmt9DebugLog("texture_unlock_rect texture=%p level=%u", static_cast<void*>(t), level);
   t->obj->unlockRect(level);
@@ -1743,6 +1747,15 @@ extern "C" int32_t dxmt9c_surface_unlock_rect(D9CSurface* s) {
       dxmt9DebugLog("surface_unlock_rect shadow surface=%p native=%p shadow=%p rowBytes=%u rows=%u bytes=%zu",
                     static_cast<void*>(s), shadow->nativePtr, shadow->shadow.ptr,
                     shadow->rowBytes, shadow->rows, bytes);
+    }
+    const bool isDynamic = s->ownerTex
+        ? (s->ownerTex->obj->desc().usage & dxmt9::core::UsageDynamic) != 0u
+        : (s->obj->desc().usage & dxmt9::core::UsageDynamic) != 0u;
+    if (!isDynamic) {
+      releaseShadowLock(*shadow);
+      if (s->ownerTex) {
+        s->ownerTex->wow64Locks.erase(s->ownerLevel);
+      }
     }
   }
   dxmt9DebugLog("surface_unlock_rect surface=%p", static_cast<void*>(s));

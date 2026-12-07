@@ -142,18 +142,18 @@ bool WireObjectRegistry::resolveAndRetain(
   }
 
   std::lock_guard lock(mutex_);
-  for (const auto& entry : entries) {
-    const auto* slot = findLocked(entry.objectId);
-    if (!slot || !identityMatches(*slot, entry.kind, entry.generation)) {
+  for (std::size_t i = 0; i < entries.size(); ++i) {
+    const auto* slot = findLocked(entries[i].objectId);
+    if (!slot || !identityMatches(*slot, entries[i].kind, entries[i].generation)) {
+      std::fill(objects.begin(), objects.begin() + i, nullptr);
       return false;
     }
+    objects[i] = slot->object;
   }
 
   WireRegistryRetainCallbackScope callbackScope;
   for (std::size_t i = 0; i < entries.size(); ++i) {
-    const auto* slot = findLocked(entries[i].objectId);
-    objects[i] = slot->object;
-    retain(entries[i].kind, slot->object);
+    retain(entries[i].kind, objects[i]);
   }
   return true;
 }

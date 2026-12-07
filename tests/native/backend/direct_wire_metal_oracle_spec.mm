@@ -1037,6 +1037,52 @@ int main() {
         }
         check(hrOcc2 == 0 && samples2 == 0,
             "re-issued empty occlusion query resolves to 0 samples");
+
+        // Shared progress + wait hint contract: pending polls return valid hint,
+        // and shared progress reaching target leads to S_OK on re-query.
+        uint64_t sharedAddr = 0;
+        check(dxmt9c_device_get_shared_progress(asyncFixture.device, &sharedAddr) == 0 &&
+            sharedAddr != 0,
+            "device exposes shared progress table address");
+        const auto* sharedProgress = reinterpret_cast<const D9CSharedQueueProgress*>(
+            static_cast<std::uintptr_t>(sharedAddr));
+        Wire hintDraw;
+        bind(hintDraw, asyncFixture);
+        clear(hintDraw, 1, 0);
+        const auto beginHint = hintDraw.handle(asyncFixture.occlusion->wireIdentity);
+        hintDraw.record(26, D9CCommandChunkWireQueryIssue{beginHint, 2});
+        draw(hintDraw, asyncFixture);
+        const auto endHint = hintDraw.handle(asyncFixture.occlusion->wireIdentity);
+        hintDraw.record(26, D9CCommandChunkWireQueryIssue{endHint, 1});
+        asyncFixture.commitAsync(hintDraw);
+
+        uint64_t waitTarget = 0;
+        uint32_t waitKind = 0;
+        uint32_t waitEpoch = 0;
+        unsigned hintSamples = 0;
+        int hrHint = dxmt9c_query_get_data_wait_hint(
+            asyncFixture.occlusion, &hintSamples, sizeof(hintSamples), 1,
+            &waitTarget, &waitKind, &waitEpoch);
+        check(hrHint == 0 || hrHint == 1, "wait_hint returns S_OK or S_FALSE");
+        if (hrHint == 1) {
+          check(waitKind == 1u || waitKind == 2u, "pending wait_hint sets waitKind");
+          check(waitTarget != 0u, "pending wait_hint sets nonzero waitTarget");
+          for (unsigned spin = 0; spin < 10000; ++spin) {
+            const uint64_t cur = waitKind == 1u
+                ? __atomic_load_n(&sharedProgress->encodedOrdinal, __ATOMIC_ACQUIRE)
+                : __atomic_load_n(&sharedProgress->completedSeqId, __ATOMIC_ACQUIRE);
+            if (cur >= waitTarget && hrHint == 1) {
+              hrHint = dxmt9c_query_get_data_wait_hint(
+                  asyncFixture.occlusion, &hintSamples, sizeof(hintSamples), 1,
+                  &waitTarget, &waitKind, &waitEpoch);
+              if (hrHint == 0) break;
+            }
+            if (hrHint == 0) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+          }
+        }
+        check(hrHint == 0 && hintSamples == kSize * kSize,
+            "wait_hint + shared progress resolves exact occlusion sample count");
       }
       {
         // Unused texture slot aliasing active RT must NOT split render pass,
