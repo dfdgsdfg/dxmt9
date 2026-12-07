@@ -320,6 +320,7 @@ void pixel(const std::vector<unsigned char>& bytes, unsigned x, unsigned y,
 } // namespace
 int main() {
   setenv("DXMT_PERF_COUNTERS", "1", 1);
+  setenv("DXMT9_DYNAMIC_BUFFER_DIRECT_MAP", "1", 1);
   try {
     @autoreleasepool {
       id<MTLDevice> metal = MTLCreateSystemDefaultDevice();

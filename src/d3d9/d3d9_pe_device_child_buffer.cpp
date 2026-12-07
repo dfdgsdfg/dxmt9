@@ -9,6 +9,7 @@
 #include "d3d9_pe_buffer_readonly_cache.hpp"
 #include "d3d9_pe_buffer_hazard.hpp"
 #include "util/com/com_private_data.hpp"
+#include "util/config/config.hpp"
 #include "util/log/log.hpp"
 
 #include <cstdarg>
@@ -27,6 +28,12 @@ T* peNewNoexcept(Args&&... args) noexcept {
 #include <vector>
 
 static inline HRESULT hr32(int32_t r) { return (HRESULT)r; }
+
+static bool directMapDynamicBuffersPeEnabled() noexcept {
+  static const bool enabled =
+      dxmt9::util::getenvFlag("DXMT9_DYNAMIC_BUFFER_DIRECT_MAP");
+  return enabled;
+}
 
 static void dxmt9DeviceDebugLog(const char *fmt, ...) {
   va_list args;
@@ -154,6 +161,7 @@ struct D3D9PeBufferLockState {
   bool locked = false;
   bool servedFromReadonlyCache = false;
   bool servedFromDirectMap = false;
+  bool directMapRejected = false;
   bool descValid = false;
   D9CBufferDesc desc{};
   DWORD flags = 0;
@@ -219,6 +227,7 @@ lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
   }
 
   const bool directDynamicEligible =
+      directMapDynamicBuffersPeEnabled() && !state.directMapRejected &&
       descValid && desc.pool == D3DPOOL_DEFAULT &&
       (desc.usage & D3DUSAGE_DYNAMIC) != 0u &&
       (desc.usage & D3DUSAGE_WRITEONLY) != 0u &&
@@ -270,6 +279,7 @@ lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
       return S_OK;
     }
     state.directMappedBase = nullptr;
+    state.directMapRejected = true;
   } else {
     state.directMappedBase = nullptr;
   }

@@ -153,7 +153,9 @@ bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rt
   info.render_target_width = width;
   info.render_target_height = height;
   auto scope = getDirectWireActiveOcclusionScope(queue_);
-  const bool attachVisibility = (scope && scope->count) || deviceUsesOcclusionQueries_;
+  const bool attachVisibility =
+      (scope && scope->count) ||
+      (inPassOcclusionEnabled() && deviceUsesOcclusionQueries_);
   std::size_t visSlot = 0;
   bool reserveVisSlot = false;
   if (attachVisibility) {

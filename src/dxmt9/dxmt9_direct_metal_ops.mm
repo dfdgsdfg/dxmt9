@@ -129,6 +129,8 @@ bool MetalDirectBackendOps::emitQueryIssue(std::span<const std::byte> payload,
 InPassQueryResult MetalDirectBackendOps::tryEmitInPassQueryIssue(
     std::span<const std::byte> payload,
     std::span<const DirectWireHandleRef> handles, std::uint64_t seq) {
+  if (!inPassOcclusionEnabled())
+    return InPassQueryResult::NeedsPassClose;
   if (failed_ || !renderPassOpen_ || !activeRenderEncoder_)
     return InPassQueryResult::NeedsPassClose;
   if (!activePassHasVisibilityBuffer_ ||

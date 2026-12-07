@@ -37,13 +37,8 @@ bool dynamicBufferRenameEnabled() noexcept {
 }
 
 bool directMapDynamicBuffersEnabled() noexcept {
-  static const bool enabled = []() {
-    const char* env = std::getenv("DXMT9_DYNAMIC_BUFFER_DIRECT_MAP");
-    if (!env || !*env) {
-      return true;
-    }
-    return dxmt9::util::getenvFlag("DXMT9_DYNAMIC_BUFFER_DIRECT_MAP");
-  }();
+  static const bool enabled =
+      dxmt9::util::getenvFlag("DXMT9_DYNAMIC_BUFFER_DIRECT_MAP");
   return enabled;
 }
 

@@ -190,6 +190,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
           payload, chunk.handles, chunk.chunkSeqId);
       if (inPass == InPassQueryResult::Failed) return fail();
       if (inPass == InPassQueryResult::Handled) {
+        ++result.inPassQueryIssues;
         ++recordsInWindow;
         if (!split(more, false)) return fail();
       } else {
