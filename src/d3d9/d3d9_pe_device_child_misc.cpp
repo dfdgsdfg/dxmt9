@@ -164,7 +164,6 @@ class D3D9QueryImpl final : public IDirect3DQuery9 {
   dxmt9::d3d9::pe::QueryRef wireObject_{};
   D3DQUERYTYPE type_ = static_cast<D3DQUERYTYPE>(0);
   DWORD dataSize_ = 0;
-  std::uint32_t consecutivePendingPolls_ = 0;
 
   bool isConstantQuery() const noexcept {
     return type_ == D3DQUERYTYPE_TIMESTAMPFREQ ||
@@ -251,7 +250,6 @@ public:
     // PE caller doesn't wait. Chunk-record path keeps it ordered
     // with surrounding draws within the same chunk; legacy path
     // falls back to flush+bridge.
-    consecutivePendingPolls_ = 0u;
     if (context_ && context_->IsChunkRecorderEnabledForChild()) {
       return context_->AppendQueryIssueForChild(
           static_cast<std::uint32_t>(flags), wireObject());
@@ -276,24 +274,10 @@ public:
         return S_FALSE;
       }
       const HRESULT flushHr = flushChildRecorder(context_);
-      if (FAILED(flushHr)) {
-        consecutivePendingPolls_ = 0u;
+      if (FAILED(flushHr))
         return flushHr;
-      }
     }
-    const HRESULT hr = hr32(dxmt9c_query_get_data(q_, pData, size, flags));
-    if (hr == S_FALSE) {
-      ++consecutivePendingPolls_;
-#ifdef _WIN32
-      if (consecutivePendingPolls_ >= 8u &&
-          (consecutivePendingPolls_ & 3u) == 0u) {
-        ::SwitchToThread();
-      }
-#endif
-    } else {
-      consecutivePendingPolls_ = 0u;
-    }
-    return hr;
+    return hr32(dxmt9c_query_get_data(q_, pData, size, flags));
   }
 };
 
