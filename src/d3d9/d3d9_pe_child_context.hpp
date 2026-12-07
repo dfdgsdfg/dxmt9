@@ -43,6 +43,11 @@ struct D3D9PeBufferContext {
 struct D3D9PeSurfaceTextureContext {
   D3D9DeviceImpl *device = nullptr;
   HRESULT FlushPeRecorderForChild() noexcept;
+  HRESULT FlushPeRecorderForTextureHazardForChild(
+      const dxmt9::d3d9::pe::TextureRef &) noexcept;
+  HRESULT FlushPeRecorderForSurfaceHazardForChild(
+      const dxmt9::d3d9::pe::SurfaceRef &,
+      const dxmt9::d3d9::pe::TextureRef &) noexcept;
   void AddDefaultPoolResourceRefForChild() noexcept;
   void ReleaseDefaultPoolResourceRefForChild() noexcept;
 };

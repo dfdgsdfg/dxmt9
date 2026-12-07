@@ -352,6 +352,36 @@ class DeviceImpl final : public Device {
   }
   void abortPresentOrdinalWaits() override { queue_.abortPresentOrdinalWaits(); }
   void flush() override { queue_.submitFlush(); }
+  bool waitForTextureGpuIdle(core::TextureHandle handle) override {
+    auto& dq = queue_.directEncodeQueue();
+    const auto progress = dq.progress();
+    if (progress.stopped || progress.failStop) {
+      return false;
+    }
+    if (progress.encodedOrdinal < progress.lastAdmittedOrdinal &&
+        !dq.waitDrained()) {
+      return false;
+    }
+    const auto waitSeq = queue_.pool().textureLastUsedSeqId(handle);
+    return waitForResourceSeqIdle(waitSeq);
+  }
+  bool waitForSurfaceGpuIdle(core::SurfaceHandle surface,
+                             core::TextureHandle ownerTex) override {
+    auto& dq = queue_.directEncodeQueue();
+    const auto progress = dq.progress();
+    if (progress.stopped || progress.failStop) {
+      return false;
+    }
+    if (progress.encodedOrdinal < progress.lastAdmittedOrdinal &&
+        !dq.waitDrained()) {
+      return false;
+    }
+    auto waitSeq = surface ? queue_.pool().surfaceLastUsedSeqId(surface) : 0u;
+    if (ownerTex) {
+      waitSeq = std::max(waitSeq, queue_.pool().textureLastUsedSeqId(ownerTex));
+    }
+    return waitForResourceSeqIdle(waitSeq);
+  }
   bool usesAsyncQueryFences() const noexcept override {
     return query::asynchronousFencesEnabled();
   }
@@ -398,6 +428,12 @@ class DeviceImpl final : public Device {
   bool ready() const noexcept { return queue_.started(); }
 
  private:
+  bool waitForResourceSeqIdle(std::uint64_t waitSeq) {
+    if (waitSeq == 0 || queue_.completedSeqIdAcquire() >= waitSeq) {
+      return !queue_.directEncodeQueue().isStoppedOrFailStopped();
+    }
+    return queue_.waitDirectEncodeSeq(waitSeq);
+  }
   // Pool / pipeline cache / shader archive / allocators all live INSIDE
   // CommandQueue (matches upstream dxmt). DeviceImpl forwards the
   // virtual accessors above to queue_'s queue-owned members.

@@ -270,6 +270,7 @@ class CommandQueue {
   void* mapBuffer(core::BufferHandle handle, std::uint32_t flags);
   bool readbackSurface(const core::ReadbackDesc&, core::ReadbackPixels&);
   void submitFlush();
+  bool waitDirectEncodeSeq(std::uint64_t waitSeq);
   core::HResult waitForVBlank();
   std::uint64_t queryQueueIdentity() const noexcept { return queryQueueIdentity_; }
   query::Progress queryProgress() noexcept;
@@ -298,7 +299,6 @@ class CommandQueue {
   core::metalhud::SubmissionDiagnosticsController submissionDiagnostics_;
 
  private:
-  bool waitDirectEncodeSeq(std::uint64_t waitSeq);
   direct_wire::DirectWireSlabPool directWireSlabPool_;
   direct_wire::DirectEncodeQueue directEncodeQueue_{kMaxQueuedChunks};
   // Queue progress exposes FIFO ordinals (including CPU mutations), not

@@ -392,6 +392,16 @@ void CommandQueue::runDirectWireEncodeLoop() {
         if (rt) pool_.markSurfaceUse(rt, chunk.chunkSeqId);
       if (const auto ds = encoder.state().depthStencil)
         pool_.markSurfaceUse(ds, chunk.chunkSeqId);
+      {
+        std::uint32_t boundTexMask = encoder.state().nonNullTextureMask;
+        while (boundTexMask != 0u) {
+          const auto slot = static_cast<std::size_t>(__builtin_ctz(boundTexMask));
+          boundTexMask &= boundTexMask - 1u;
+          if (slot < encoder.state().textures.size() && encoder.state().textures[slot]) {
+            pool_.markTextureUse(encoder.state().textures[slot], chunk.chunkSeqId);
+          }
+        }
+      }
       for (const auto& snapshot : chunk.bufferSnapshots) {
         pool_.markBufferSnapshotUse(snapshot.buffer,
             core::DrawBufferBindingSnapshot{snapshot.backingIdentity,

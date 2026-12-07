@@ -1423,9 +1423,34 @@ void Pool::markTextureUse(core::Handle handle, u64 seqId) {
 
 void Pool::markSurfaceUse(core::Handle handle, u64 seqId) {
   if (!handle) return;
-  surfaceArena_.update(handle.value, [seqId](SurfaceRecord& rec) {
+  core::Handle aliasTex{};
+  surfaceArena_.update(handle.value, [seqId, &aliasTex](SurfaceRecord& rec) {
     rec.lastUsedSeqId = markStampUpper(rec.lastUsedSeqId, seqId);
+    aliasTex = rec.aliasTexture;
   });
+  if (aliasTex) {
+    markTextureUse(aliasTex, seqId);
+  }
+}
+
+u64 Pool::textureLastUsedSeqId(core::Handle handle) const noexcept {
+  if (!handle) return 0;
+  u64 seq = 0;
+  textureArena_.inspect(handle.value, [&seq](const TextureRecord& rec) {
+    seq = rec.lastUsedSeqId;
+  });
+  return seq;
+}
+
+u64 Pool::surfaceLastUsedSeqId(core::Handle handle) const noexcept {
+  if (!handle) return 0;
+  u64 seq = 0;
+  core::Handle aliasTex{};
+  surfaceArena_.inspect(handle.value, [&seq, &aliasTex](const SurfaceRecord& rec) {
+    seq = rec.lastUsedSeqId;
+    aliasTex = rec.aliasTexture;
+  });
+  return aliasTex ? std::max(seq, textureLastUsedSeqId(aliasTex)) : seq;
 }
 
 void Pool::markDrawResources(const core::FlatDrawStateRecord& hot, u64 seqId) {

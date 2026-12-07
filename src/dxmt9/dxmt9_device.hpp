@@ -265,6 +265,10 @@ class Device {
   // in waitPresentOrdinalBoundary must be released instead of hanging.
   virtual void abortPresentOrdinalWaits() {}
   virtual void flush() {}
+  virtual bool waitForTextureGpuIdle(core::TextureHandle) { return true; }
+  virtual bool waitForSurfaceGpuIdle(core::SurfaceHandle, core::TextureHandle) {
+    return true;
+  }
   virtual bool usesAsyncQueryFences() const noexcept { return false; }
   // GPU occlusion is an opt-in provider. The default keeps stub/test devices
   // on the existing query implementation and owns no queue scope.

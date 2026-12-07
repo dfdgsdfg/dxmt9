@@ -256,6 +256,7 @@ struct D9CTexture {
   bool sharedOpened = false;
   std::vector<std::vector<uint8_t>> p8Levels;
   std::array<uint32_t, 256> p8Palette{};
+  std::atomic<bool> everAdmittedToDirectWire{false};
 
   D9CTexture(std::shared_ptr<dxmt9::core::Texture> o, D9CDevice* d)
       : obj(std::move(o)), device(d) {
@@ -339,6 +340,7 @@ struct D9CSurface {
   dxmt9::d3d9::devicec::ShadowLock wow64Lock;
   bool locked = false;
   bool sharedOpened = false;
+  std::atomic<bool> everAdmittedToDirectWire{false};
 
   explicit D9CSurface(std::shared_ptr<dxmt9::core::Surface> o,
                       D9CTexture* owner = nullptr,

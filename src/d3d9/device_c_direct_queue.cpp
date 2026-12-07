@@ -70,6 +70,67 @@ bool drainDirectQueueForBufferUnlock(D9CBuffer* b) {
   return drainDirectQueue(b->device);
 }
 
+bool drainDirectQueueForTextureLock(D9CTexture* texture, std::uint32_t) {
+  if (!texture || !texture->device) return true;
+  if (directQueueTerminal(texture->device)) return false;
+  if (!texture->obj) return true;
+  const auto& desc = texture->obj->desc();
+  if ((desc.usage & (core::UsageRenderTarget | core::UsageDepthStencil)) != 0u) {
+    return drainDirectQueue(texture->device);
+  }
+  return true;
+}
+
+bool drainDirectQueueForTextureUnlock(D9CTexture* texture) {
+  if (!texture || !texture->device) return true;
+  if (directQueueTerminal(texture->device)) return false;
+  if (!texture->obj) return true;
+  if (!texture->everAdmittedToDirectWire.load(std::memory_order_acquire)) {
+    return true;
+  }
+  const auto upper = texture->device->dev().upperDevice();
+  if (!texture->device->directWireEnabled || !upper ||
+      !upper->directEncodeQueue()) {
+    return drainDirectQueue(texture->device);
+  }
+  return upper->waitForTextureGpuIdle(texture->obj->handle());
+}
+
+bool drainDirectQueueForSurfaceLock(D9CSurface* surface, std::uint32_t) {
+  if (!surface || !surface->device) return true;
+  if (directQueueTerminal(surface->device)) return false;
+  if (!surface->obj) return true;
+  const auto& desc = surface->obj->desc();
+  if (desc.renderTarget || desc.depthStencil ||
+      (desc.usage & (core::UsageRenderTarget | core::UsageDepthStencil)) != 0u) {
+    return drainDirectQueue(surface->device);
+  }
+  return true;
+}
+
+bool drainDirectQueueForSurfaceUnlock(D9CSurface* surface) {
+  if (!surface || !surface->device) return true;
+  if (directQueueTerminal(surface->device)) return false;
+  if (!surface->obj) return true;
+  if (!surface->ownerTex) {
+    return true;
+  }
+  if (!surface->everAdmittedToDirectWire.load(std::memory_order_acquire) &&
+      !surface->ownerTex->everAdmittedToDirectWire.load(
+          std::memory_order_acquire)) {
+    return true;
+  }
+  const auto upper = surface->device->dev().upperDevice();
+  if (!surface->device->directWireEnabled || !upper ||
+      !upper->directEncodeQueue()) {
+    return drainDirectQueue(surface->device);
+  }
+  return upper->waitForSurfaceGpuIdle(
+      surface->obj->handle(),
+      surface->ownerTex->obj ? surface->ownerTex->obj->handle()
+                             : core::TextureHandle{});
+}
+
 DirectMutationResult enqueueDirectManagedMutation(D9CBuffer* b) {
   if (!b || !b->obj || !b->device) return DirectMutationResult::NotAdmitted;
   const auto upper = b->obj->backend();
