@@ -69,6 +69,11 @@ public:
       const D9CViewport& viewport, const D9CRect& scissor,
       bool scissorEnabled) = 0;
   virtual std::uint64_t resolveOwningTextureId(core::Handle surfaceOrTex) const = 0;
+  // Bitmask of D3D9 texture slots (bits 0..15 fragment, 16..19 vertex)
+  // sampled by the active shaders/FFP stages; fake sinks default conservatively.
+  virtual std::uint32_t resolveSampledTextureMask(const DirectEncodeState& state) {
+    return state.nonNullTextureMask;
+  }
   virtual PendingClearEligibilityInput resolveAttachmentClearFacts(
       const std::array<core::Handle, 4>& rts, core::Handle ds,
       std::uint32_t clearFlags, const D9CViewport& viewport,

@@ -431,10 +431,50 @@ void lifecycleNegativeTraces() {
   require(!canAdmitDirectWireIngress(true, false, true, false, false)); // StaleSnapshot
   require(!canRetireChunkCompletion(0, 17, true, false)); // SkipDrain
 }
+void sampledTextureHazardMask() {
+  DirectEncodeChunkOptions options;
+  options.midChunkPolicy = MidChunkCommitPolicy::Off;
+  options.deferEndOfChunkClose = true;
+
+  DirectMetalEncoder encoder;
+  encoder.state().bindToCurrentThread();
+  FakeMetalBackendOps fake;
+  fake.sampledMaskOverride = 1u; // Only s0 is sampled; s3 is unused.
+
+  Builder first;
+  first.bind(); // RT handle index 0 (core::Handle{2}), DS index 2 (core::Handle{4})
+  std::vector<std::byte> texPair(2 * sizeof(D9CCommandChunkWireTextureBinding));
+  const std::array<D9CCommandChunkWireTextureBinding, 2> bindings{{
+      {0, 1, 8, 0}, // s0 -> handle 10 (no alias)
+      {3, 1, 0, 0}, // s3 -> handle 2 (aliases active RT!)
+  }};
+  std::memcpy(texPair.data(), bindings.data(), texPair.size());
+  first.add(28, draw({{2, sizeof(D9CCommandChunkWireTextureBinding), 2, texPair}}));
+  first.add(1, draw());
+  first.seal();
+  const auto r1 = encoder.encodeWireChunk(first.chunk, fake, options);
+  require(r1.succeeded && r1.openedPasses == 1 && r1.rawHazardSplits == 0);
+
+  // Second draw keeps s3 bound to RT handle 2 while shader still only samples s0.
+  Builder second;
+  second.add(1, draw());
+  second.seal();
+  const auto r2 = encoder.encodeWireChunk(second.chunk, fake, options);
+  require(r2.succeeded && r2.openedPasses == 0 && r2.rawHazardSplits == 0);
+
+  // Third draw uses a shader that actually samples s3 -> must split and reopen!
+  fake.sampledMaskOverride = (1u << 3);
+  Builder third;
+  third.add(1, draw());
+  third.seal();
+  const auto r3 = encoder.encodeWireChunk(third.chunk, fake, options);
+  require(r3.succeeded && r3.openedPasses == 1 && r3.rawHazardSplits == 1);
+  require(encoder.finishDeferredPass(fake));
+}
 } // namespace
 int main() {
   constantVersions(); coverage(); constantsAndFailure(); clears(); hazardAndUp(); shaderAndAllocation();
   sparseNoOpsAndTextureMask();
-  deferredPasses(); lifecycleNegativeTraces(); policies(); modelStateTraces(); sparseDomains();
+  deferredPasses(); lifecycleNegativeTraces(); sampledTextureHazardMask(); policies(); modelStateTraces(); sparseDomains();
   std::printf("%u checks passed; warm encode allocations: %zu\n", checks, allocations);
 }

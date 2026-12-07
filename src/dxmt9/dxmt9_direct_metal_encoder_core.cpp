@@ -108,8 +108,9 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
         state_.stateDirty = state_.stateDirty | DirectDirtyMask::FfpPs;
       if (kind == DirectWireOpcodeClass::Draw) {
         bool hazard = false;
-        if (state_.passOpen && state_.activeWriteTextures.count != 0) {
-          auto mask = state_.nonNullTextureMask;
+        if (state_.passOpen && state_.activeWriteTextures.count != 0 &&
+            state_.nonNullTextureMask != 0) {
+          auto mask = state_.nonNullTextureMask & ops.resolveSampledTextureMask(state_);
           while (mask && !hazard) {
             const auto slot = std::countr_zero(mask);
             mask &= mask - 1;

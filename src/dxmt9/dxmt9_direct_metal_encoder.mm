@@ -94,13 +94,21 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
   if (!tail) {
     if (activeCommandBuffer_) {
       submitOcclusionContributions();
+      const bool recordPerf = countersEnabled_;
       id<MTLCommandBuffer> native = (__bridge id<MTLCommandBuffer>)(void*)activeCommandBuffer_.handle;
       [native addCompletedHandler:^(id<MTLCommandBuffer> completed) {
-        if (completed.status != MTLCommandBufferStatusCompleted)
+        if (completed.status != MTLCommandBufferStatusCompleted) {
+          perf::countGpuCommandBufferError();
           util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
               "GPU prefix failed seq=%llu status=%lu reason=%s",
               static_cast<unsigned long long>(seq), static_cast<unsigned long>(completed.status),
               completed.error.description.UTF8String);
+        } else if (recordPerf) {
+          const double gpuStart = completed.GPUStartTime;
+          const double gpuEnd = completed.GPUEndTime;
+          if (gpuStart > 0.0 && gpuEnd > gpuStart)
+            perf::countGpuCommandBufferTime(static_cast<std::uint64_t>((gpuEnd - gpuStart) * 1.0e9));
+        }
       }];
       activeCommandBuffer_.commit();
       committedPrefixFence_ = activeCommandBufferOwner_;
@@ -134,14 +142,22 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
   submitOcclusionContributions();
   CommandQueue* queue = &queue_;
   const auto prefix = committedPrefixFence_;
+  const bool recordPerf = countersEnabled_;
   id<MTLCommandBuffer> native = (__bridge id<MTLCommandBuffer>)(void*)activeCommandBuffer_.handle;
   [native addCompletedHandler:^(id<MTLCommandBuffer> completed) {
-    if (completed.status != MTLCommandBufferStatusCompleted)
+    if (completed.status != MTLCommandBufferStatusCompleted) {
+      perf::countGpuCommandBufferError();
       util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
           "GPU tail failed seq=%llu present=%u ordinal=%llu status=%lu reason=%s",
           static_cast<unsigned long long>(seq), present,
           static_cast<unsigned long long>(ordinal), static_cast<unsigned long>(completed.status),
           completed.error.description.UTF8String);
+    } else if (recordPerf) {
+      const double gpuStart = completed.GPUStartTime;
+      const double gpuEnd = completed.GPUEndTime;
+      if (gpuStart > 0.0 && gpuEnd > gpuStart)
+        perf::countGpuCommandBufferTime(static_cast<std::uint64_t>((gpuEnd - gpuStart) * 1.0e9));
+    }
     queue->completeDirectWireChunk(seq, present, ordinal,
         completed.status == MTLCommandBufferStatusCompleted &&
         (!prefix || WMT::CommandBuffer{prefix.handle}.status() == WMTCommandBufferStatusCompleted));
