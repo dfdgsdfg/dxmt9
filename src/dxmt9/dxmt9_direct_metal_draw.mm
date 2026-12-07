@@ -35,6 +35,13 @@ std::array<std::uint64_t, 2> directWireUniformUploadBytesForTest() noexcept {
   return {counters.uniformVsConstsBytes.load(std::memory_order_relaxed),
       counters.uniformPsConstsBytes.load(std::memory_order_relaxed)};
 }
+__attribute__((visibility("default")))
+std::array<std::uint64_t, 3> directWireRenderPassAndGpuStatsForTest() noexcept {
+  const auto& counters = perf::detail::counters();
+  return {counters.renderPassBegin.load(std::memory_order_relaxed),
+      counters.gpuCommandBufferTimeSamples.load(std::memory_order_relaxed),
+      counters.gpuCommandBufferErrors.load(std::memory_order_relaxed)};
+}
 
 namespace {
 using u32 = std::uint32_t;
@@ -287,13 +294,18 @@ DirectDrawResourceAdapter lookupDirectDrawResourceAdapter(const CommandQueue& qu
   return it == adapters.end() ? DirectDrawResourceAdapter{} : it->second;
 }
 
-core::ShaderConstantUsageBounds MetalDirectBackendOps::resolveShaderConstantUsage(
+MetalDirectBackendOps::CachedShaderUsage MetalDirectBackendOps::resolveShaderUsage(
     const core::ShaderRef& ref, bool vertex) {
-  if (ref.kind != core::ShaderRef::Kind::Bytecode) return {.unknown = false};
+  constexpr std::uint32_t kAllFragmentMask = (1u << kMaxFragmentSamplers) - 1u;
+  constexpr std::uint32_t kAllVertexMask =
+      ((1u << kMaxVertexTextureSamplers) - 1u) << kVertexTextureSampler0;
+  if (ref.kind != core::ShaderRef::Kind::Bytecode) return {{.unknown = false}, 0u};
   const auto key = ref.hash ^ (vertex ? 0x5653ull : 0x5053ull);
-  if (const auto it = shaderConstUsageCache_.find(key); it != shaderConstUsageCache_.end())
+  if (const auto it = shaderUsageCache_.find(key); it != shaderUsageCache_.end())
     return it->second;
-  core::ShaderConstantUsageBounds bounds;
+  CachedShaderUsage result{};
+  auto& bounds = result.constants;
+  result.samplerMask = vertex ? kAllVertexMask : kAllFragmentMask;
   const auto module = translator::detail_::translateD3DBytecodeToSpirv(ref, vertex, {});
   if (!ref.bytecode.bytes.empty() && !module.words.empty()) {
     const auto usage = translator::detail_::collectConstantUsage(module);
@@ -306,6 +318,21 @@ core::ShaderConstantUsageBounds MetalDirectBackendOps::resolveShaderConstantUsag
     bounds.indexedBool |= usage.hasIndexedBool;
     using namespace translator::detail_;
     using namespace d3d9bc;
+    std::uint32_t samplerMask = 0;
+    if (!vertex) {
+      const auto samplers = collectPixelSamplerUsage(module, {});
+      const std::size_t limit = std::min<std::size_t>(samplers.size(), kMaxFragmentSamplers);
+      for (std::size_t s = 0; s < limit; ++s)
+        if (samplers[s]) samplerMask |= (1u << s);
+    } else {
+      for (const auto& instruction : module.instructions) {
+        if (!isTextureSampleOpcode(instruction.opcode)) continue;
+        const u32 s = textureSamplerIndex(instruction, module.stage);
+        if (s < kMaxVertexTextureSamplers)
+          samplerMask |= (1u << (kVertexTextureSampler0 + s));
+      }
+    }
+    result.samplerMask = samplerMask;
     std::array<bool, 256> defFloat{};
     std::array<bool, 16> defInt{};
     std::array<bool, 16> defBool{};
@@ -393,9 +420,51 @@ core::ShaderConstantUsageBounds MetalDirectBackendOps::resolveShaderConstantUsag
     if (!bounds.indexedBool && !usage.boolRuntimeWrite)
       bounds.boolCount = static_cast<std::uint16_t>(std::min(hostReads.boolCount, 65535u));
   }
-  if (shaderConstUsageCache_.size() > 4096) shaderConstUsageCache_.clear();
-  shaderConstUsageCache_.emplace(key, bounds);
-  return bounds;
+  if (shaderUsageCache_.size() > 4096) shaderUsageCache_.clear();
+  shaderUsageCache_.emplace(key, result);
+  return result;
+}
+
+core::ShaderConstantUsageBounds MetalDirectBackendOps::resolveShaderConstantUsage(
+    const core::ShaderRef& ref, bool vertex) {
+  return resolveShaderUsage(ref, vertex).constants;
+}
+
+std::uint32_t MetalDirectBackendOps::resolveSampledTextureMask(const DirectEncodeState& s) {
+  constexpr std::uint32_t kAllFragmentMask = (1u << kMaxFragmentSamplers) - 1u;
+  constexpr std::uint32_t kAllVertexMask =
+      ((1u << kMaxVertexTextureSamplers) - 1u) << kVertexTextureSampler0;
+  std::uint32_t fragMask = 0;
+  if (s.pixelShader) {
+    if (s.pixelShader != cachedPsHandle_) {
+      ShaderRef ref;
+      if (!cachedDrawAdapter_.resolvePixelShader ||
+          !cachedDrawAdapter_.resolvePixelShader(cachedDrawAdapter_.userdata, s.pixelShader, ref))
+        return kAllFragmentMask | (s.vertexShader ? kAllVertexMask : 0u);
+      cachedPsRef_ = std::move(ref);
+      cachedPsHandle_ = s.pixelShader;
+    }
+    fragMask = resolveShaderUsage(cachedPsRef_, false).samplerMask;
+  } else {
+    for (unsigned stage = 0; stage < kMaxTextureStages; ++stage) {
+      if (s.textureStageStates[stage][TSS_COLOR_OP] != static_cast<u32>(TextureOp::Disable) ||
+          s.textureStageStates[stage][TSS_ALPHA_OP] != static_cast<u32>(TextureOp::Disable))
+        fragMask |= (1u << stage);
+    }
+  }
+  std::uint32_t vertMask = 0;
+  if (s.vertexShader) {
+    if (s.vertexShader != cachedVsHandle_) {
+      ShaderRef ref;
+      if (!cachedDrawAdapter_.resolveVertexShader ||
+          !cachedDrawAdapter_.resolveVertexShader(cachedDrawAdapter_.userdata, s.vertexShader, ref))
+        return fragMask | kAllVertexMask;
+      cachedVsRef_ = std::move(ref);
+      cachedVsHandle_ = s.vertexShader;
+    }
+    vertMask = resolveShaderUsage(cachedVsRef_, true).samplerMask;
+  }
+  return fragMask | vertMask;
 }
 
 bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
@@ -782,6 +851,10 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     }
   }
   if (has(dirty, DirectDirtyMask::Textures | DirectDirtyMask::Samplers)) {
+    const std::uint32_t sampledMask =
+        has(dirty, DirectDirtyMask::Textures) && activeWriteTextures_.count != 0
+            ? resolveSampledTextureMask(s)
+            : 0xffffffffu;
     for (unsigned i = 0; i < kMaxTextures; ++i) {
       const bool textureDirty = has(dirty, DirectDirtyMask::Textures) &&
           ((s.dirtyTextureMask & (1u << i)) || has(s.encoderDirty, DirectDirtyMask::Textures));
@@ -789,7 +862,12 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
           ((s.dirtySamplerMask & (1u << i)) || has(s.encoderDirty, DirectDirtyMask::Samplers));
       if (textureDirty) {
         WMT::Texture texture;
-        if (const auto* t = lookedUpTextures[i])
+        // Skip binding an active render attachment into an unsampled slot so
+        // Metal validation sees no attachment/sampled-texture aliasing.
+        const bool suppressUnusedAlias = !(sampledMask & (1u << i)) &&
+            activeWriteTextures_.count != 0 &&
+            hasActivePassRawHazard(activeWriteTextures_, resolveOwningTextureId(s.textures[i]));
+        if (const auto* t = lookedUpTextures[i]; t && !suppressUnusedAlias)
           texture = resources::textureForShaderRead(*t, s.samplerStates[i][SAMP_SRGB_TEXTURE] != 0);
         if (i < kMaxFragmentSamplers) encoder.setFragmentTexture(texture, i);
         else encoder.setVertexTexture(texture, i - kMaxFragmentSamplers);

@@ -21,6 +21,7 @@
 
 namespace dxmt9::direct_wire {
 std::array<std::uint64_t, 2> directWireUniformUploadBytesForTest() noexcept;
+std::array<std::uint64_t, 3> directWireRenderPassAndGpuStatsForTest() noexcept;
 }
 
 namespace {
@@ -959,6 +960,156 @@ int main() {
             event == 0, "event completion preserves reference output contract");
         check(dxmt9c_query_get_data(direct.occlusion, &samples, sizeof(samples), 1) == 0 &&
             samples == kSize * kSize, "exact full-screen GPU visibility count");
+      }
+      {
+        // Unused texture slot aliasing active RT must NOT split render pass,
+        // while sampling that aliased slot MUST split cleanly.
+        Fixture aliasFixture;
+        auto* rtTex = dxmt9c_device_create_texture(aliasFixture.device, kSize, kSize, 1, 0x401, 21, 0);
+        auto* texOther = dxmt9c_device_create_texture(aliasFixture.device, 1, 1, 1, 0, 21, 1);
+        check(rtTex && texOther, "sampled-mask hazard test textures");
+        auto* rtSurf = dxmt9c_texture_get_surface_level(rtTex, 0);
+        check(rtSurf, "sampled-mask hazard RT surface");
+        D9CLockedRect lock{};
+        check(dxmt9c_texture_lock_rect(texOther, 0, &lock, nullptr, 0) == 0, "other tex lock");
+        const unsigned green = 0xff00ff00u;
+        std::memcpy(lock.bits, &green, 4);
+        check(dxmt9c_texture_unlock_rect(texOther, 0) == 0, "other tex unlock");
+
+        // psS0 samples only s0 (`dcl t0; dcl_2d s0; texld r0, t0, s0; mov oC0, r0`).
+        const std::array<unsigned, 15> psS0Code{
+            0xffff0200,
+            0x0200001f, 0x80000000, 0xb0030000,
+            0x0200001f, 0x90000000, 0xa00f0800,
+            0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40800,
+            0x02000001, 0x800f0800, 0x80e40000, 0xffff};
+        // psS3 samples s3 (`dcl t0; dcl_2d s3; texld r0, t0, s3; mov oC0, r0`).
+        const std::array<unsigned, 15> psS3Code{
+            0xffff0200,
+            0x0200001f, 0x80000000, 0xb0030000,
+            0x0200001f, 0x90000000, 0xa00f0803,
+            0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40803,
+            0x02000001, 0x800f0800, 0x80e40000, 0xffff};
+        const std::array<unsigned, 11> vsNoTexCode{
+            0xfffe0300,
+            0x0200001f, 0x80000000, 0x900f0000,
+            0x0200001f, 0x80000000, 0xe00f0000,
+            0x02000001, 0xe00f0000, 0x90e40000,
+            0x0000ffff};
+        const std::array<unsigned, 21> vsTexS0Code{
+            0xfffe0300,
+            0x0200001f, 0x80000000, 0x900f0000,
+            0x0200001f, 0x80000005, 0x900f0001,
+            0x0200001f, 0x90000000, 0xa00f0800,
+            0x0200001f, 0x80000000, 0xe00f0000,
+            0x0300005f, 0x800f0000, 0x90e40001, 0xa0e40800,
+            0x02000001, 0xe00f0000, 0x90e40000,
+            0x0000ffff};
+        auto* psS0 = dxmt9c_device_create_pixel_shader(aliasFixture.device, psS0Code.data());
+        auto* psS3 = dxmt9c_device_create_pixel_shader(aliasFixture.device, psS3Code.data());
+        auto* vsNoTex = dxmt9c_device_create_vertex_shader(aliasFixture.device, vsNoTexCode.data());
+        auto* vsTexS0 = dxmt9c_device_create_vertex_shader(aliasFixture.device, vsTexS0Code.data());
+        check(psS0 && psS3 && vsNoTex && vsTexS0, "sampled-mask test shaders");
+
+        struct TexVertex { float x, y, z, rhw; unsigned color; float u, v; };
+        const auto emitQuad = [&](Wire& w, int left, int right) {
+          D9CCommandChunkWireDrawHeader h{};
+          h.primitiveType = 4; h.primitiveCount = 1; h.stride = sizeof(TexVertex);
+          auto vertices = arraySection(25, std::array<TexVertex, 3>{{
+              {-1, -1, .5f, 1, 0xffffffff, 0, 0},
+              {33, -1, .5f, 1, 0xffffffff, 2, 0},
+              {-1, 33, .5f, 1, 0xffffffff, 0, 2}}});
+          vertices.elementSize = 1; vertices.count = vertices.bytes.size();
+          w.record(28, state({}, {
+              section(1, D9CCommandChunkWireRenderState{174, 1}),
+              section(10, D9CRect{left, 0, right, int(kSize)})}));
+          w.record(3, state(h, {vertices}));
+        };
+
+        // Case 1: psS0 + FFP disabled stage 1 + vsNoTex with rtTex in unused s3 and s16 -> NO split (1 pass).
+        Wire wNoSplit;
+        bind(wNoSplit, aliasFixture);
+        const auto rtH = wNoSplit.handle(rtSurf->wireIdentity);
+        const auto rtTexH = wNoSplit.handle(rtTex->wireIdentity);
+        const auto otherH = wNoSplit.handle(texOther->wireIdentity);
+        const auto ps0H = wNoSplit.handle(psS0->wireIdentity);
+        const auto vsNoTexH = wNoSplit.handle(vsNoTex->wireIdentity);
+        wNoSplit.record(28, state({}, {
+            section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, rtH, 0}),
+            arraySection(2, std::array<D9CCommandChunkWireTextureBinding, 3>{{
+                {0, 1, otherH, 0}, {3, 1, rtTexH, 0}, {16, 1, rtTexH, 0}}}),
+            section(5, D9CCommandChunkWireVertexInput{1, 0, 0x144, kNull}),
+            arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{{
+                {0, 1, vsNoTexH, 0}, {1, 1, ps0H, 0}}})}));
+        clear(wNoSplit, 1, 0xff112233);
+        emitQuad(wNoSplit, 0, 8);
+        // Second draw in same pass with s3 + s16 still bound to rtTex -> must NOT split.
+        emitQuad(wNoSplit, 8, int(kSize));
+        // FFP draw with stage 1 disabled (ColorOp=Disable, AlphaOp=Disable) -> also must NOT split.
+        const auto rtTexH_ffp = wNoSplit.handle(rtTex->wireIdentity);
+        wNoSplit.record(28, state({}, {
+            section(4, D9CCommandChunkWireShaderBinding{1, 1, kNull, 0}),
+            section(2, D9CCommandChunkWireTextureBinding{1, 1, rtTexH_ffp, 0}),
+            arraySection(13, std::array<D9CDrawPacketTextureStageState, 4>{{
+                {0, 1, 2}, {0, 4, 2}, {1, 1, 1}, {1, 4, 1}}})}));
+        emitQuad(wNoSplit, 0, 4);
+        const auto sBefore = direct_wire::directWireRenderPassAndGpuStatsForTest();
+        aliasFixture.submit(wNoSplit);
+        const auto sAfter = direct_wire::directWireRenderPassAndGpuStatsForTest();
+        const auto noSplitPasses = sAfter[0] - sBefore[0];
+        check(noSplitPasses == 1, "unused aliased s3/s16/disabled-FFP draws keep 1 render pass");
+        check(sAfter[1] > sBefore[1], "DirectWire GPU CB timing counter recorded samples");
+        check(sAfter[2] == sBefore[2], "zero GPU CB errors");
+
+        // Case 2: Draw sampling s3 + draw with vsTexS0 sampling s16 while rtTex is in s3/s16 -> MUST split!
+        Wire wSplit;
+        bind(wSplit, aliasFixture);
+        const auto rtH2 = wSplit.handle(rtSurf->wireIdentity);
+        const auto rtTexH2 = wSplit.handle(rtTex->wireIdentity);
+        const auto otherH2 = wSplit.handle(texOther->wireIdentity);
+        const auto ps0H2 = wSplit.handle(psS0->wireIdentity);
+        const auto vsNoTexH2 = wSplit.handle(vsNoTex->wireIdentity);
+        wSplit.record(28, state({}, {
+            section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, rtH2, 0}),
+            arraySection(2, std::array<D9CCommandChunkWireTextureBinding, 3>{{
+                {0, 1, otherH2, 0}, {3, 1, rtTexH2, 0}, {16, 1, rtTexH2, 0}}}),
+            section(5, D9CCommandChunkWireVertexInput{1, 0, 0x144, kNull}),
+            arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{{
+                {0, 1, vsNoTexH2, 0}, {1, 1, ps0H2, 0}}})}));
+        clear(wSplit, 1, 0xff112233);
+        emitQuad(wSplit, 0, 8);
+        // Switch PS to psS3 (samples s3 == rtTex) -> split #1.
+        const auto ps3H2 = wSplit.handle(psS3->wireIdentity);
+        wSplit.record(28, state({}, {section(4, D9CCommandChunkWireShaderBinding{1, 1, ps3H2, 0})}));
+        emitQuad(wSplit, 8, 12);
+        // Switch back to psS0 and enable vsTexS0 (samples vertex s16 == rtTex) -> split #2.
+        const auto vsTexH2 = wSplit.handle(vsTexS0->wireIdentity);
+        const auto ps0H2_again = wSplit.handle(psS0->wireIdentity);
+        wSplit.record(28, state({}, {arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{{
+            {0, 1, vsTexH2, 0}, {1, 1, ps0H2_again, 0}}})}));
+        emitQuad(wSplit, 12, int(kSize));
+        const auto sBeforeSplit = direct_wire::directWireRenderPassAndGpuStatsForTest();
+        aliasFixture.submit(wSplit);
+        const auto sAfterSplit = direct_wire::directWireRenderPassAndGpuStatsForTest();
+        const auto splitPasses = sAfterSplit[0] - sBeforeSplit[0];
+        check(splitPasses == 3, "sampled aliased s3 and vertex s16 each trigger RAW hazard split");
+
+        // Restore target before releasing fixture resources.
+        Wire restoreAlias;
+        bind(restoreAlias, aliasFixture);
+        aliasFixture.submit(restoreAlias);
+        std::printf("PASS: sampled-texture-hazard-mask noSplitPasses=%llu splitPasses=%llu gpuSamples=%llu\n",
+            static_cast<unsigned long long>(noSplitPasses),
+            static_cast<unsigned long long>(splitPasses),
+            static_cast<unsigned long long>(sAfter[1] - sBefore[1]));
+        ++scenarios;
+        dxmt9c_shader_release(psS0);
+        dxmt9c_shader_release(psS3);
+        dxmt9c_shader_release(vsNoTex);
+        dxmt9c_shader_release(vsTexS0);
+        dxmt9c_surface_release(rtSurf);
+        dxmt9c_texture_release(rtTex);
+        dxmt9c_texture_release(texOther);
       }
       // This changes admitted input, not readback bytes: the same comparator
       // must reject the mutated full-screen diffuse draw on two consecutive runs.

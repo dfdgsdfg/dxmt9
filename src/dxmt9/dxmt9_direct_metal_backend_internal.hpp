@@ -31,6 +31,7 @@ public:
       const D9CViewport& viewport, const D9CRect& scissor,
       bool scissorEnabled) override;
   std::uint64_t resolveOwningTextureId(core::Handle surfaceOrTex) const override;
+  std::uint32_t resolveSampledTextureMask(const DirectEncodeState& state) override;
   PendingClearEligibilityInput resolveAttachmentClearFacts(
       const std::array<core::Handle, 4>& rts, core::Handle ds,
       std::uint32_t clearFlags, const D9CViewport& viewport,
@@ -70,9 +71,14 @@ private:
   // T11 owns allocation, initializer waits, submission, and failure drain.
   bool ensureActiveCommandBuffer();
 
+  struct CachedShaderUsage {
+    core::ShaderConstantUsageBounds constants{};
+    std::uint32_t samplerMask = 0;
+  };
+  CachedShaderUsage resolveShaderUsage(const core::ShaderRef& ref, bool vertex);
   core::ShaderConstantUsageBounds resolveShaderConstantUsage(
       const core::ShaderRef& ref, bool vertex);
-  std::unordered_map<std::uint64_t, core::ShaderConstantUsageBounds> shaderConstUsageCache_;
+  std::unordered_map<std::uint64_t, CachedShaderUsage> shaderUsageCache_;
   std::uint64_t lastConstBoundPassGen_ = 0;
   std::array<std::uint64_t, 2> boundConstVersion_{}, boundConstBytes_{},
       uploadedConstVersion_{}, uploadedConstBytes_{}, uploadedConstSeq_{};

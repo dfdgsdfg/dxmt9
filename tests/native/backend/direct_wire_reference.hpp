@@ -88,6 +88,7 @@ public:
   bool bindingsMatch = true;
   std::array<core::Handle, 4> passTargets{};
   core::Handle passDepth{};
+  std::uint32_t sampledMaskOverride = 0xffffffffu;
   FakeMetalBackendOps() {
     events.reserve(16384); drawDirty.reserve(4096); drawRanges.reserve(4096);
   }
@@ -123,6 +124,9 @@ public:
   }
   // Adjacent surface/view IDs alias the same canonical owner.
   std::uint64_t resolveOwningTextureId(core::Handle h) const override { return h.value / 2; }
+  std::uint32_t resolveSampledTextureMask(const DirectEncodeState&) override {
+    return sampledMaskOverride;
+  }
   bool clipped = false;
   PendingClearEligibilityInput resolveAttachmentClearFacts(
       const std::array<core::Handle, 4>& rts, core::Handle ds,
