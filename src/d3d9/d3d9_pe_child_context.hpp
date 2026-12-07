@@ -19,6 +19,9 @@ struct D3D9PeStateBlockContext {
   void LockStateBlockOperationForChild() noexcept;
   void UnlockStateBlockOperationForChild() noexcept;
   bool IsStateBlockRecorderPoisonedForChild() const noexcept;
+  bool IsChunkRecorderEnabledForChild() const noexcept;
+  HRESULT EnsureStateBlockApplyCapacityForChild(
+      const D3D9StateBlockShadow &) noexcept;
   HRESULT PrepareStateBlockApplyForChild(const D3D9StateBlockShadow &) noexcept;
   void CommitStateBlockApplyForChild(
       const D3D9StateBlockShadow &, StateBlockCaptureDisposition) noexcept;
