@@ -1,6 +1,7 @@
 #include "dxmt9_command_queue.hpp"
 #include "dxmt9_direct_metal_backend_internal.hpp"
 #include "dxmt9_direct_wire_query_adapter.hpp"
+#include "dxmt9_query_policy.hpp"
 #include "dxmt9_archive_prewarm.hpp"
 #include "dxmt9_blit_encoders.hpp"
 #include "dxmt9_resource_initializer.hpp"
@@ -69,7 +70,16 @@ query::EndReceipt CommandQueue::publishQueryEnd() noexcept {
   return {queryQueueIdentity_, p.lastAdmittedSeqId, 0};
 }
 query::Poll CommandQueue::pollQueryFence(const query::EndReceipt& receipt, bool flush) noexcept {
-  if (flush && !drainDirectEncodeQueue()) return query::Poll::Failed;
+  if (flush && receipt.valid() && receipt.prefix.queue == queryQueueIdentity_) {
+    const auto targetSeq = receipt.snapshot().sequence;
+    if (targetSeq != 0) {
+      if (!query::asynchronousFencesEnabled()) {
+        if (!waitDirectEncodeSeq(targetSeq)) return query::Poll::Failed;
+      } else {
+        directEncodeQueue_.requestFlushThroughSeq(targetSeq);
+      }
+    }
+  }
   return query::classifyEnd(receipt, queryProgress());
 }
 void CommandQueue::waitPresentOrdinalBoundary(std::uint64_t ordinal,
@@ -310,6 +320,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
   const auto flushDeferred = [&]() -> bool {
     if (!lastDeferredSeq) return true;
     const auto first = firstDeferredSeq;
+    const auto committedSeq = lastDeferredSeq;
     const bool passOk = encoder.finishDeferredPass(ops);
     const bool ok = passOk && ops.flushDeferredTail(lastDeferredSeq);
     firstDeferredSeq = lastDeferredSeq = 0;
@@ -319,12 +330,13 @@ void CommandQueue::runDirectWireEncodeLoop() {
       completeDirectWireChunk(0, false, 0, false);
       return false;
     }
+    directEncodeQueue_.markSeqCommitted(committedSeq);
     return true;
   };
   while (true) {
     if (lastDeferredSeq != 0) {
       const auto dq = directEncodeQueue_.dequeueNextWireChunkForDeferred(
-          item, std::chrono::milliseconds(3));
+          item, std::chrono::milliseconds(3), lastDeferredSeq);
       if (dq == direct_wire::DequeueStatus::FlushRequested ||
           dq == direct_wire::DequeueStatus::Timeout) {
         if (!flushDeferred()) return;
@@ -392,7 +404,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
       const bool canDefer = !chunk.hasPresent && !chunk.hasReadback &&
           chunksInOpenCb + 1 < kMaxChunksPerCb && passesInOpenCb < kMaxPassesPerCb &&
           !directEncodeResetPending_.load(std::memory_order_acquire) &&
-          !directEncodeQueue_.isFlushRequested();
+          !directEncodeQueue_.isFlushRequestedForSeq(chunk.chunkSeqId);
       options.deferEndOfChunkClose = canDefer;
       ops.setDeferTailCommit(canDefer);
       ops.beginChunk(chunk.chunkSeqId, options.countersEnabled, options.signpostsEnabled);
@@ -426,6 +438,9 @@ void CommandQueue::runDirectWireEncodeLoop() {
       } else {
         firstDeferredSeq = lastDeferredSeq = 0;
         chunksInOpenCb = passesInOpenCb = 0;
+        if (succeeded) {
+          directEncodeQueue_.markSeqCommitted(seq);
+        }
       }
     }
     if (!succeeded || !directEncodeQueue_.markItemEncoded(item.fifoOrdinal)) {

@@ -31,5 +31,7 @@ enum class DirectMutationResult : std::uint8_t {
 bool drainDirectQueueForBufferLock(D9CBuffer* buffer, std::uint32_t lockFlags);
 bool drainDirectQueueForBufferUnlock(D9CBuffer* buffer);
 DirectMutationResult enqueueDirectManagedMutation(D9CBuffer* buffer);
+std::int32_t pollDirectWireQueryData(D9CQuery* query, void* data,
+                                     std::uint32_t size, std::uint32_t flags);
 
 } // namespace dxmt9::d3d9

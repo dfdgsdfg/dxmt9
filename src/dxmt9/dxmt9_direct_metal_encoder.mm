@@ -66,19 +66,26 @@ bool MetalDirectBackendOps::ensureActiveCommandBuffer() {
   return true;
 }
 
+void MetalDirectBackendOps::resolveOcclusionContributions(
+    const std::vector<OcclusionContribution>& contributions,
+    bool completedOk) noexcept {
+  for (const auto& c : contributions) {
+    if (!completedOk) c.scope->fail();
+    for (std::size_t i = 0; i < c.scope->count; ++i) {
+      if (completedOk)
+        c.scope->results[i]->add(*c.samples);
+      c.scope->results[i]->pending.fetch_sub(1, std::memory_order_release);
+    }
+  }
+}
+
 void MetalDirectBackendOps::submitOcclusionContributions() {
   if (occlusionContributions_.empty()) return;
   const auto contributions = std::move(occlusionContributions_);
   id<MTLCommandBuffer> native = (__bridge id<MTLCommandBuffer>)(void*)activeCommandBuffer_.handle;
   [native addCompletedHandler:^(id<MTLCommandBuffer> completed) {
-    for (const auto& c : contributions) {
-      if (completed.status != MTLCommandBufferStatusCompleted) c.scope->fail();
-      for (std::size_t i = 0; i < c.scope->count; ++i) {
-        if (completed.status == MTLCommandBufferStatusCompleted)
-          c.scope->results[i]->add(*c.samples);
-        c.scope->results[i]->pending.fetch_sub(1, std::memory_order_release);
-      }
-    }
+    resolveOcclusionContributions(
+        contributions, completed.status == MTLCommandBufferStatusCompleted);
   }];
   occlusionContributions_.clear();
 }
@@ -139,13 +146,16 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
     }
     stagedPresentPending_ = false;
   }
-  submitOcclusionContributions();
+  const auto contributions = std::move(occlusionContributions_);
+  occlusionContributions_.clear();
   CommandQueue* queue = &queue_;
   const auto prefix = committedPrefixFence_;
   const bool recordPerf = countersEnabled_;
   id<MTLCommandBuffer> native = (__bridge id<MTLCommandBuffer>)(void*)activeCommandBuffer_.handle;
   [native addCompletedHandler:^(id<MTLCommandBuffer> completed) {
-    if (completed.status != MTLCommandBufferStatusCompleted) {
+    const bool selfOk = completed.status == MTLCommandBufferStatusCompleted;
+    resolveOcclusionContributions(contributions, selfOk);
+    if (!selfOk) {
       perf::countGpuCommandBufferError();
       util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
           "GPU tail failed seq=%llu present=%u ordinal=%llu status=%lu reason=%s",
@@ -159,7 +169,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
         perf::countGpuCommandBufferTime(static_cast<std::uint64_t>((gpuEnd - gpuStart) * 1.0e9));
     }
     queue->completeDirectWireChunk(seq, present, ordinal,
-        completed.status == MTLCommandBufferStatusCompleted &&
+        selfOk &&
         (!prefix || WMT::CommandBuffer{prefix.handle}.status() == WMTCommandBufferStatusCompleted));
   }];
   activeCommandBuffer_.commit();

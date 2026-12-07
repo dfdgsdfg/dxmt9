@@ -61,8 +61,11 @@ public:
   bool dequeueNext(DirectQueueItem& out, bool waitIfEmpty);
   void requestFlush();
   bool isFlushRequested() const;
+  void requestFlushThroughSeq(std::uint64_t targetSeqId);
+  void markSeqCommitted(std::uint64_t committedSeqId);
+  bool isFlushRequestedForSeq(std::uint64_t seqId) const;
   DequeueStatus dequeueNextWireChunkForDeferred(DirectQueueItem& out,
-      std::chrono::milliseconds timeout);
+      std::chrono::milliseconds timeout, std::uint64_t lastDeferredSeq = 0);
   bool hasNextWireChunkReady() const;
   bool markItemEncoded(std::uint64_t fifoOrdinal);
   // On rejection ownership stays with the caller; never drops live GPU leases.
@@ -88,6 +91,8 @@ private:
   std::vector<std::optional<DirectQueueItem>> ring_;
   std::size_t head_ = 0;
   bool flushRequested_ = false;
+  std::uint64_t flushThroughSeqId_ = 0;
+  std::uint64_t committedSeqId_ = 0;
   std::uint64_t nextExecuteOrdinal_ = 1, executingOrdinal_ = 0;
   std::uint64_t failedSeqId_ = 0; // Never advance success across a failed tail.
   std::size_t retiringCompletions_ = 0;

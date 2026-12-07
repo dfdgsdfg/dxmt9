@@ -11,12 +11,14 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace dxmt9::direct_wire {
@@ -173,7 +175,7 @@ struct Fixture {
     check(dxmt9c_buffer_unlock(b) == 0, "buffer unlock");
   }
   Device* upper() { return device->dev().upperDevice().get(); }
-  void submit(const Wire& wire, bool segmented = false) {
+  void commitAsync(const Wire& wire, bool segmented = false) {
     const auto bytes = wire.blob();
     const auto valid = d3d9::validateCommandChunk(bytes,
         {D9C_COMMAND_CHUNK_VERSION, static_cast<unsigned>(wire.records.size()),
@@ -202,6 +204,9 @@ struct Fixture {
       result = dxmt9c_device_commit_chunk(device, &chunk);
     }
     check(result == 0, "commit canonical input");
+  }
+  void submit(const Wire& wire, bool segmented = false) {
+    commitAsync(wire, segmented);
     check(d3d9::drainDirectQueue(device, "same-input-metal-oracle"), "FIFO drain");
     upper()->flush();
     if (device->directWireEnabled) {
@@ -960,6 +965,78 @@ int main() {
             event == 0, "event completion preserves reference output contract");
         check(dxmt9c_query_get_data(direct.occlusion, &samples, sizeof(samples), 1) == 0 &&
             samples == kSize * kSize, "exact full-screen GPU visibility count");
+      }
+      // Non-blocking query poll: FLUSH makes forward progress without manual drainDirectQueue,
+      // and re-issuing an occlusion query never exposes the prior issue's stale result.
+      {
+        Fixture asyncFixture;
+        Wire fullDraw;
+        bind(fullDraw, asyncFixture);
+        clear(fullDraw, 1, 0);
+        const auto begin1 = fullDraw.handle(asyncFixture.occlusion->wireIdentity);
+        fullDraw.record(26, D9CCommandChunkWireQueryIssue{begin1, 2});
+        draw(fullDraw, asyncFixture);
+        const auto end1 = fullDraw.handle(asyncFixture.occlusion->wireIdentity);
+        fullDraw.record(26, D9CCommandChunkWireQueryIssue{end1, 1});
+        const auto ev1 = fullDraw.handle(asyncFixture.event->wireIdentity);
+        fullDraw.record(26, D9CCommandChunkWireQueryIssue{ev1, 1});
+        asyncFixture.commitAsync(fullDraw);
+
+        unsigned samples = 0xdeadbeefu, ev = 0xbaadf00du;
+        int hrOcc = 1, hrEv = 1;
+        for (unsigned spin = 0; spin < 10000 && (hrOcc == 1 || hrEv == 1); ++spin) {
+          if (hrOcc == 1) {
+            samples = 0xdeadbeefu;
+            hrOcc = dxmt9c_query_get_data(asyncFixture.occlusion, &samples, sizeof(samples), 1);
+            if (hrOcc == 1) check(samples == 0xdeadbeefu, "async occlusion S_FALSE preserves out");
+          }
+          if (hrEv == 1) {
+            ev = 0xbaadf00du;
+            hrEv = dxmt9c_query_get_data(asyncFixture.event, &ev, sizeof(ev), 1);
+            if (hrEv == 1) check(ev == 0xbaadf00du, "async event S_FALSE preserves out");
+          }
+          if (hrOcc == 1 || hrEv == 1) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+          }
+        }
+        check(hrOcc == 0 && samples == kSize * kSize,
+            "async FLUSH poll resolves full-screen occlusion without manual drain");
+        check(hrEv == 0 && ev == 0xbaadf00du,
+            "async FLUSH poll resolves event and preserves caller storage");
+
+        // Re-issue the SAME occlusion query with 0 draws; poll without flush first to ensure
+        // pending re-issue does not leak the prior issue's kSize * kSize sample count.
+        Wire emptyDraw;
+        bind(emptyDraw, asyncFixture);
+        clear(emptyDraw, 1, 0);
+        const auto begin2 = emptyDraw.handle(asyncFixture.occlusion->wireIdentity);
+        emptyDraw.record(26, D9CCommandChunkWireQueryIssue{begin2, 2});
+        const auto end2 = emptyDraw.handle(asyncFixture.occlusion->wireIdentity);
+        emptyDraw.record(26, D9CCommandChunkWireQueryIssue{end2, 1});
+        asyncFixture.commitAsync(emptyDraw);
+
+        unsigned early = 0xdeadbeefu;
+        const int hrNoFlush = dxmt9c_query_get_data(
+            asyncFixture.occlusion, &early, sizeof(early), 0);
+        if (hrNoFlush == 1) {
+          check(early == 0xdeadbeefu, "re-issued non-flush S_FALSE preserves caller sentinel");
+        } else {
+          check(hrNoFlush == 0 && early == 0,
+              "re-issued completed poll never leaks prior issue samples");
+        }
+        unsigned samples2 = 0xdeadbeefu;
+        int hrOcc2 = 1;
+        for (unsigned spin = 0; spin < 10000 && hrOcc2 == 1; ++spin) {
+          samples2 = 0xdeadbeefu;
+          hrOcc2 = dxmt9c_query_get_data(
+              asyncFixture.occlusion, &samples2, sizeof(samples2), 1);
+          if (hrOcc2 == 1) {
+            check(samples2 == 0xdeadbeefu, "re-issued FLUSH S_FALSE preserves out");
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+          }
+        }
+        check(hrOcc2 == 0 && samples2 == 0,
+            "re-issued empty occlusion query resolves to 0 samples");
       }
       {
         // Unused texture slot aliasing active RT must NOT split render pass,

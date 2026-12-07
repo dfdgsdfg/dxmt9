@@ -2323,6 +2323,8 @@ public:
     void AddDefaultPoolResourceRefForChild() noexcept;
     void ReleaseDefaultPoolResourceRefForChild() noexcept;
     bool IsChunkRecorderEnabledForChild() const noexcept;
+    bool PendingChunkReferencesQueryForChild(
+        const dxmt9::d3d9::pe::QueryRef& query) noexcept;
 
     HRESULT AppendQueryIssueForChild(
         std::uint32_t flags,

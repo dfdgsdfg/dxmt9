@@ -2292,6 +2292,18 @@ bool D3D9DeviceImpl::IsChunkRecorderEnabledForChild() const noexcept {
     return true;
 }
 
+bool D3D9DeviceImpl::PendingChunkReferencesQueryForChild(
+    const dxmt9::d3d9::pe::QueryRef& query) noexcept {
+    if (!query.valid()) {
+        return false;
+    }
+    assertRecorderThreadConfined();
+    PeRecorderGuard recorderLock(recorderState_.recorderMutex,
+                                 recorderState_.recorderLockRequired);
+    const auto* const owner = semanticBatchOwner();
+    return owner && owner->referencesQuery(query);
+}
+
 HRESULT D3D9DeviceImpl::AppendQueryIssueForChild(
     std::uint32_t flags,
     const dxmt9::d3d9::pe::QueryRef& query) noexcept {

@@ -51,6 +51,8 @@ struct D3D9PeQueryContext {
   D3D9DeviceImpl *device = nullptr;
   HRESULT FlushPeRecorderForChild() noexcept;
   bool IsChunkRecorderEnabledForChild() const noexcept;
+  bool PendingChunkReferencesQueryForChild(
+      const dxmt9::d3d9::pe::QueryRef &) noexcept;
   HRESULT AppendQueryIssueForChild(
       std::uint32_t, const dxmt9::d3d9::pe::QueryRef &) noexcept;
 };

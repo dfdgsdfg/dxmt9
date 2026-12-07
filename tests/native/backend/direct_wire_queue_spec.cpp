@@ -260,6 +260,42 @@ void completionRetirement() {
   assert(queue.progress().completedSeqId == 2);
   assert(!queue.waitDrained());
 }
+void perSeqFlushAndCommit() {
+  DirectWireSlabPool pool;
+  std::atomic<unsigned> releases{0};
+  DirectEncodeQueue queue;
+  DirectQueueItem item;
+
+  // Already-committed or completed seq flush requests do not wake deferred wait.
+  queue.markSeqCommitted(2);
+  queue.requestFlushThroughSeq(1);
+  queue.requestFlushThroughSeq(2);
+  assert(!queue.isFlushRequestedForSeq(3));
+  assert(queue.dequeueNextWireChunkForDeferred(item, 1ms, 2) == DequeueStatus::Timeout);
+
+  // Target seq ahead of committed boundary wakes deferred wait once lastDeferredSeq covers it.
+  queue.requestFlushThroughSeq(4);
+  assert(!queue.isFlushRequestedForSeq(3));
+  assert(queue.isFlushRequestedForSeq(4));
+  assert(queue.isFlushRequestedForSeq(5));
+  assert(queue.dequeueNextWireChunkForDeferred(item, 1s, 4) == DequeueStatus::FlushRequested);
+
+  // When a target chunk is queued ahead of lastDeferredSeq, Item dequeues first.
+  assert(queue.enqueueWireChunk(chunk(pool, releases), false)); // seq=1
+  assert(queue.enqueueWireChunk(chunk(pool, releases), false)); // seq=2
+  DirectEncodeQueue seqQueue;
+  assert(seqQueue.enqueueWireChunk(chunk(pool, releases), false)); // seq=1
+  assert(seqQueue.enqueueWireChunk(chunk(pool, releases), false)); // seq=2
+  assert(seqQueue.dequeueNext(item, false));
+  assert(seqQueue.markItemEncoded(1));
+  seqQueue.requestFlushThroughSeq(2);
+  assert(seqQueue.dequeueNextWireChunkForDeferred(item, 1ms, 1) == DequeueStatus::Item);
+  assert(std::get<ValidatedWireChunk>(item.payload).chunkSeqId == 2);
+  assert(seqQueue.markItemEncoded(2));
+  seqQueue.markSeqCommitted(2);
+  assert(!seqQueue.isFlushRequestedForSeq(3));
+  assert(seqQueue.dequeueNextWireChunkForDeferred(item, 1ms, 2) == DequeueStatus::Timeout);
+}
 } // namespace
 
 int main() {
@@ -274,5 +310,6 @@ int main() {
   terminalBroadcast(true);
   completionRetirement();
   validationAndLateCompletion();
+  perSeqFlushAndCommit();
   std::cout << "direct wire queue: FIFO, rollback, back-pressure, drain and retirement passed\n";
 }

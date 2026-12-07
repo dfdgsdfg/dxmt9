@@ -380,6 +380,9 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
             seq, out.occlusionScopeChanged, out.activeOcclusionScope) >= 0;
         q->pollState->snapshot = owner->dev().captureQueryPollSnapshot(q->obj);
         q->pollState->snapshot.failed |= !out.ok;
+        if (q->pollState->encodedIssueCount < q->pollState->admittedIssueCount) {
+          ++q->pollState->encodedIssueCount;
+        }
       } catch (...) { out.ok = false; }
       return out;
     };
