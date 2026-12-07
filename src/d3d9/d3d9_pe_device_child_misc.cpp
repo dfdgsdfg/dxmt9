@@ -460,7 +460,13 @@ public:
         diagnostics_->notifyStateBlockFault(false, injectedHr);
       return hr32(injectedHr);
     }
-    const HRESULT flushHr = flushChildRecorder(context_);
+    const bool peOnlyApply =
+        context_ && context_->IsChunkRecorderEnabledForChild() &&
+        stateBlockApplyPublication(captureDisposition_) ==
+            StateBlockApplyPublication::PeReplayRequired;
+    const HRESULT flushHr = peOnlyApply
+        ? context_->EnsureStateBlockApplyCapacityForChild(saved_)
+        : flushChildRecorder(context_);
     if (FAILED(flushHr))
       return flushHr;
     if (dxmt9PeConsumeStateBlockFault(
@@ -482,7 +488,10 @@ public:
         return prepareHr;
       }
     }
-    const HRESULT hr = hr32(dxmt9c_stateblock_apply(sb_));
+    HRESULT hr = S_OK;
+    if (!peOnlyApply) {
+      hr = hr32(dxmt9c_stateblock_apply(sb_));
+    }
     if (context_ && SUCCEEDED(hr) &&
         dxmt9PeConsumeStateBlockEnteredFault(
             PeStateBlockFaultPoint::ApplyEntered, injectedHr)) {

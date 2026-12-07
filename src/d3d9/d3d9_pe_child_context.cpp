@@ -15,6 +15,13 @@ void D3D9PeStateBlockContext::UnlockStateBlockOperationForChild() noexcept {
 bool D3D9PeStateBlockContext::IsStateBlockRecorderPoisonedForChild() const noexcept {
   return device && device->IsStateBlockRecorderPoisonedForChild();
 }
+bool D3D9PeStateBlockContext::IsChunkRecorderEnabledForChild() const noexcept {
+  return device && device->IsChunkRecorderEnabledForChild();
+}
+HRESULT D3D9PeStateBlockContext::EnsureStateBlockApplyCapacityForChild(
+    const D3D9StateBlockShadow &shadow) noexcept {
+  return device ? device->EnsureStateBlockApplyCapacityForChild(shadow) : S_OK;
+}
 HRESULT D3D9PeStateBlockContext::PrepareStateBlockApplyForChild(
     const D3D9StateBlockShadow &shadow) noexcept {
   return device ? device->PrepareStateBlockApplyForChild(shadow) : E_FAIL;

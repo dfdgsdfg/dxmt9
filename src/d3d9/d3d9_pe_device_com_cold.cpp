@@ -3132,6 +3132,44 @@ HRESULT D3D9DeviceImpl::resolveImplicitDeclForFvf(
         }
     }
 
+HRESULT D3D9DeviceImpl::EnsureStateBlockApplyCapacityForChild(
+        const D3D9StateBlockShadow& shadow) noexcept {
+        assertRecorderThreadConfined();
+        PeRecorderGuard recorderLock(
+            recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+        if (recorderState_.stateBlockTransaction.isPoisoned()) {
+            return D3DERR_DEVICELOST;
+        }
+        const auto snapshot = shadow.snapshot();
+        const auto& pending = recorderState_.peState;
+        const bool exceedsPendingCaps =
+            pending.pendingRenderStatesTyped().size() +
+                    snapshot.renderStates().size() >
+                D9C_DRAW_PACKET_MAX_RENDER_STATES ||
+            pending.pendingTssTyped().size() +
+                    snapshot.textureStageStates().size() >
+                D9C_DRAW_PACKET_MAX_TSS ||
+            pending.pendingSamplerStatesTyped().size() +
+                    snapshot.samplerStates().size() >
+                D9C_DRAW_PACKET_MAX_SAMPLER ||
+            pending.pendingTransformsTyped().size() +
+                    snapshot.transforms().size() >
+                D9C_DRAW_PACKET_MAX_TRANSFORMS;
+        bool exceedsSemanticTokens = false;
+        if (auto* const semanticTokens = scalarSemanticObserver()) {
+            const std::size_t addedTokens =
+                static_cast<std::size_t>(snapshot.renderStates().size()) +
+                static_cast<std::size_t>(snapshot.textureStageStates().size()) +
+                static_cast<std::size_t>(snapshot.samplerStates().size());
+            exceedsSemanticTokens =
+                semanticTokens->size() + addedTokens > semanticTokens->capacity;
+        }
+        if (exceedsPendingCaps || exceedsSemanticTokens) {
+            return chunkBarrierFlush();
+        }
+        return S_OK;
+    }
+
 HRESULT D3D9DeviceImpl::PrepareStateBlockApplyForChild(
         const D3D9StateBlockShadow& shadow) noexcept {
         if (recorderState_.stateBlockTransaction.isPoisoned()) return D3DERR_DEVICELOST;

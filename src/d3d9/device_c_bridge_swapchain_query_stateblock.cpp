@@ -63,18 +63,22 @@ extern "C" D9CQuery* dxmt9c_device_create_query(D9CDevice* arg0, uint32_t type) 
   return dxmt9p_device_create_query(arg0, type);
 }
 
+// StateBlock provider operations update only producer-thread CPU mirrors
+// (`core::Device::state()`, `stateBlockRecording`, `stateBlockBaseState`),
+// which DirectWire's worker/Metal encoder never reads. Terminal check suffices;
+// draining the Metal GPU queue here stalls every StateBlock::Apply().
 extern "C" D9CStateBlock* dxmt9c_device_create_state_block(D9CDevice* arg0, uint32_t type) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_create_state_block");
+  DXMT9_TERMINAL_OR_RETURN(arg0);
   return dxmt9p_device_create_state_block(arg0, type);
 }
 
 extern "C" int32_t dxmt9c_device_begin_state_block(D9CDevice* arg0) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_begin_state_block");
+  DXMT9_TERMINAL_OR_RETURN(arg0);
   return dxmt9p_device_begin_state_block(arg0);
 }
 
 extern "C" int32_t dxmt9c_device_end_state_block(D9CDevice* arg0, D9CStateBlock** arg1) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_end_state_block");
+  DXMT9_TERMINAL_OR_RETURN(arg0);
   return dxmt9p_device_end_state_block(arg0, arg1);
 }
 
@@ -158,12 +162,12 @@ extern "C" uint32_t dxmt9c_stateblock_release(D9CStateBlock* arg0) {
 }
 
 extern "C" int32_t dxmt9c_stateblock_capture(D9CStateBlock* arg0) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_stateblock_capture");
+  DXMT9_TERMINAL_OR_RETURN(arg0);
   return dxmt9p_stateblock_capture(arg0);
 }
 
 extern "C" int32_t dxmt9c_stateblock_apply(D9CStateBlock* arg0) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_stateblock_apply");
+  DXMT9_TERMINAL_OR_RETURN(arg0);
   return dxmt9p_stateblock_apply(arg0);
 }
 

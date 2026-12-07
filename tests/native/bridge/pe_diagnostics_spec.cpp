@@ -1166,7 +1166,7 @@ void testSourceContracts(const std::filesystem::path &root) {
               "generic bridge pre-effect fault precedes Capture entry");
   check(countOccurrences(misc, "dxmt9c_stateblock_capture(sb_)") == 1u,
         "Capture has one backend call site");
-  checkBefore(misc, "const HRESULT hr = hr32(dxmt9c_stateblock_apply(sb_));",
+  checkBefore(misc, "hr = hr32(dxmt9c_stateblock_apply(sb_));",
               "dxmt9PeConsumeStateBlockEnteredFault(",
               "ApplyEntered is sampled only after the backend call");
   const auto applyBegin = misc.find("HRESULT STDMETHODCALLTYPE Apply()");

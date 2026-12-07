@@ -2787,6 +2787,9 @@ public:
     HRESULT resolveImplicitDeclForFvf(
         DWORD fvf, IDirect3DVertexDeclaration9** out) noexcept;
 
+    HRESULT EnsureStateBlockApplyCapacityForChild(
+        const D3D9StateBlockShadow& shadow) noexcept;
+
     HRESULT PrepareStateBlockApplyForChild(
         const D3D9StateBlockShadow& shadow) noexcept;
 
