@@ -3,6 +3,7 @@
 #include "../../../src/dxmt9/dxmt9_command_queue.hpp"
 #include "dxmt9/device_c.h"
 #include "../../../src/dxmt9/dxmt9_perf_counters.hpp"
+#include "../../../src/dxmt9/dxmt9_direct_metal_backend_internal.hpp"
 
 #include <array>
 #include <atomic>
@@ -11,6 +12,7 @@
 #include <cstring>
 #include <chrono>
 #include <future>
+#include <source_location>
 #include <thread>
 
 using namespace dxmt9;
@@ -20,8 +22,11 @@ namespace {
 void releaseOwner(void* p) noexcept {
   static_cast<std::atomic<unsigned>*>(p)->fetch_sub(1);
 }
-void require(bool value) {
-  if (!value) std::abort();
+void require(bool value, std::source_location where = std::source_location::current()) {
+  if (!value) {
+    std::fprintf(stderr, "check failed at %s:%u\n", where.file_name(), where.line());
+    std::abort();
+  }
 }
 }
 
@@ -277,11 +282,105 @@ int main() {
     const auto drainStart = std::chrono::steady_clock::now();
     require(queue.drainDirectEncodeQueue());
     const auto drainElapsed = std::chrono::steady_clock::now() - drainStart;
-    require(drainElapsed < std::chrono::milliseconds(2));
+    // Finishing a deferred clear now creates the pass here; Metal validation
+    // setup is not bounded by the old two-millisecond CPU-only flush budget.
+    require(drainElapsed < std::chrono::seconds(1));
     require(perf::snapshot().commandBuffers == beforeGaps + 1);
     coalesced = queue.directEncodeQueue().progress();
     require(coalesced.completedSeqId == beforeGapSeq + 3);
     require(coalesced.pendingCompletions == 0 && coalescedLeases.load() == 0);
+
+    // Exercise the real sink synchronously so producer scheduling cannot hide
+    // a pass reopen, and inspect the exact pixels after its deferred tail.
+    const auto makeDrawChunk = [&] {
+      struct Vertex { float x, y, z, rhw; unsigned color; };
+      const std::array<Vertex, 3> vertices{{
+          {-1, -1, .5f, 1, 0xff224488}, {9, -1, .5f, 1, 0xff224488},
+          {-1, 9, .5f, 1, 0xff224488}}};
+      D9CCommandChunkWireDrawHeader h{};
+      h.primitiveType = 4; h.primitiveCount = 1;
+      h.stride = sizeof(Vertex);
+      h.sectionCount = 3; h.sectionTableOffset = sizeof(h);
+      h.sectionPayloadOffset = sizeof(h) + 3 * sizeof(D9CCommandChunkWireSectionDesc);
+      const D9CCommandChunkWireRenderState cull{core::RS_CULL_MODE, 1};
+      const D9CCommandChunkWireVertexInput input{1, 0, 0x44, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX};
+      std::vector<std::byte> payload(h.sectionPayloadOffset);
+      std::memcpy(payload.data(), &h, sizeof(h));
+      unsigned sectionIndex = 0;
+      const auto append = [&](unsigned kind, unsigned width, unsigned count,
+          const void* data, unsigned size) {
+        const D9CCommandChunkWireSectionDesc s{static_cast<std::uint16_t>(kind),
+            static_cast<std::uint16_t>(width), count, static_cast<unsigned>(payload.size()), size};
+        std::memcpy(payload.data() + h.sectionTableOffset + sectionIndex++ * sizeof(s), &s, sizeof(s));
+        const auto old = payload.size();
+        payload.resize(old + size);
+        std::memcpy(payload.data() + old, data, size);
+      };
+      append(1, sizeof(cull), 1, &cull, sizeof(cull));
+      append(5, sizeof(input), 1, &input, sizeof(input));
+      append(25, 1, sizeof(vertices), vertices.data(), sizeof(vertices));
+      D9CCommandChunkWireHeader wire{2, 48, 32, 16, 48, 1, 80, 0, 80,
+          static_cast<unsigned>(payload.size()), 0, 0};
+      D9CCommandChunkWireRecordHeader record{3, 0, 0,
+          static_cast<unsigned>(payload.size()), 0, 0, 0, 0};
+      ValidatedWireChunk next;
+      auto storage = queue.directWireSlabPool().tryAcquire(80 + payload.size());
+      require(storage.has_value());
+      next.slab = std::move(*storage);
+      std::memcpy(next.slab.data(), &wire, sizeof(wire));
+      std::memcpy(next.slab.data() + 48, &record, sizeof(record));
+      std::memcpy(next.slab.data() + 80, payload.data(), payload.size());
+      next.recordCount = 1;
+      return next;
+    };
+    core::TextureDesc uploadDesc;
+    uploadDesc.width = uploadDesc.height = 4;
+    auto upload = queue.pool().createTexture(device, {}, uploadDesc);
+    require(bool(upload));
+    for (bool insertUpload : {false, true}) {
+      DirectMetalEncoder encoder;
+      encoder.state().bindToCurrentThread();
+      encoder.state().applyDefaults(initialDefaults);
+      MetalDirectBackendOps ops(queue);
+      DirectEncodeChunkOptions options;
+      options.midChunkPolicy = MidChunkCommitPolicy::Off;
+      options.deferEndOfChunkClose = true;
+      const auto before = perf::snapshot();
+      for (unsigned i = 0; i < 3; ++i) {
+        if (insertUpload && i == 1) {
+          const std::array<std::uint8_t, 64> texels{};
+          queue.uploadTextureLevel(upload, 0, 4, 4, 1, 16, 64, texels);
+        }
+        ops.setDeferTailCommit(true);
+        ops.beginChunk(i + 1, true, false);
+        if (encoder.state().passOpen && !ops.hasOpenRenderPass())
+          encoder.noteExternalRenderPassClosed();
+        auto next = makeDrawChunk();
+        next.chunkSeqId = i + 1;
+        const auto result = encoder.encodeWireChunk(next, ops, options);
+        require(result.succeeded && result.openedPasses == (i == 0 || (insertUpload && i == 1)));
+        require(next.slab.finishDecode());
+        require(queue.directWireSlabPool().release(std::move(next.slab)));
+      }
+      require(encoder.finishDeferredPass(ops));
+      require(!ops.hasOpenRenderPass() && ops.flushDeferredTail(3));
+      const auto after = perf::snapshot();
+      require(after.renderPassBegin - before.renderPassBegin == (insertUpload ? 2u : 1u));
+      if (!insertUpload) require(after.commandBuffers - before.commandBuffers == 1);
+      auto readCb = queue.newCommandBuffer();
+      auto readBlit = readCb.blitCommandEncoder();
+      id<MTLBlitCommandEncoder> reader = (__bridge id<MTLBlitCommandEncoder>)(void*)readBlit.handle;
+      [reader copyFromTexture:texture sourceSlice:0 sourceLevel:0
+          sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(4, 4, 1)
+          toBuffer:buffer destinationOffset:0 destinationBytesPerRow:256 destinationBytesPerImage:1024];
+      readBlit.endEncoding(); readCb.commit(); readCb.waitUntilCompleted();
+      require(readCb.status() == WMTCommandBufferStatusCompleted);
+      for (unsigned y = 0; y < 4; ++y)
+        for (unsigned x = 0; x < 4; ++x) {
+          const auto* p = pixels + y * 256 + x * 4;
+          require(p[0] == 0x88 && p[1] == 0x44 && p[2] == 0x22 && p[3] == 0xff);
+        }
+    }
 
     // The first chunk's unsubmitted GPU work is discarded on the second's
     // failure; both ownership records retire without publishing success.

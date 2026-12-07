@@ -17,6 +17,7 @@ public:
   explicit MetalDirectBackendOps(CommandQueue& queue) : queue_(queue) {}
   void beginChunk(std::uint64_t seq, bool counters, bool signposts);
   void setDeferTailCommit(bool defer) noexcept { deferTailCommit_ = defer; }
+  bool hasOpenRenderPass() const noexcept { return renderPassOpen_; }
   bool flushDeferredTail(std::uint64_t seq);
   bool hasDeferredTail() const noexcept { return deferredTailSeq_ != 0; }
 
