@@ -259,9 +259,14 @@ struct D9CTexture {
   std::vector<std::vector<uint8_t>> p8Levels;
   std::array<uint32_t, 256> p8Palette{};
   std::atomic<bool> everAdmittedToDirectWire{false};
+  uint64_t writtenLevelMask = 0u;
 
   D9CTexture(std::shared_ptr<dxmt9::core::Texture> o, D9CDevice* d)
       : obj(std::move(o)), device(d) {
+    if (obj && (obj->desc().usage &
+                (dxmt9::core::UsageRenderTarget | dxmt9::core::UsageDepthStencil)) != 0u) {
+      writtenLevelMask = ~0ull;
+    }
     if (device) {
       wireIdentity = device->wireObjects.insert(
           D9C_CHUNK_HANDLE_KIND_TEXTURE, this);
@@ -305,6 +310,7 @@ struct D9CBuffer {
   D9CBufferDesc desc{};
   bool lastLockReadOnly = false;
   bool sharedOpened = false;
+  bool everDirectMapped = false;
   uint32_t lastLockOffset = 0;
   uint32_t lastLockSize = 0;
   uint32_t lastLockFlags = 0;

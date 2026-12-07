@@ -4,6 +4,7 @@
 
 #include "dxmt9_blit_encoders.hpp"
 #include "dxmt9_direct_wire_query_adapter.hpp"
+#include "dxmt9_metal_labels.hpp"
 #include "util/log/log.hpp"
 
 #include <algorithm>
@@ -152,29 +153,42 @@ bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rt
   info.render_target_width = width;
   info.render_target_height = height;
   auto scope = getDirectWireActiveOcclusionScope(queue_);
-  OcclusionContribution contribution;
-  if (scope && scope->count) {
-    WMTBufferInfo bufferInfo{};
-    bufferInfo.length = sizeof(std::uint64_t);
-    bufferInfo.options = WMTResourceStorageModeShared;
-    contribution.buffer = queue_.device().newBuffer(bufferInfo);
-    contribution.samples = static_cast<std::uint64_t*>(bufferInfo.memory.ptr);
-    if (!contribution.buffer || !contribution.samples) {
-      scope->fail();
+  const bool attachVisibility = (scope && scope->count) || deviceUsesOcclusionQueries_;
+  std::size_t visSlot = 0;
+  bool reserveVisSlot = false;
+  if (attachVisibility) {
+    if (scope && scope->count) {
+      deviceUsesOcclusionQueries_ = true;
+      reserveVisSlot = true;
+    }
+    if (!ensureCbVisibilityBuffer()) {
+      if (scope) scope->fail();
       return logDirectWireFailure(activeSeqId_);
     }
-    *contribution.samples = 0;
-    contribution.scope = scope;
-    info.visibility_buffer = contribution.buffer.handle;
-    occlusionContributions_.reserve(occlusionContributions_.size() + 1);
+    if (reserveVisSlot) {
+      visSlot = activeCbVisibilityNextSlot_++;
+      activeCbVisibility_.ptr[visSlot] = 0;
+    }
+    info.visibility_buffer = activeCbVisibility_.buffer.handle;
+    if (reserveVisSlot) {
+      occlusionContributions_.reserve(occlusionContributions_.size() + 1);
+    }
   }
   auto encoder = activeCommandBuffer_.renderCommandEncoder(info);
-  if (!encoder) return logDirectWireFailure(activeSeqId_); // Nil is terminal.
-  if (contribution.scope) {
-    encoder.setVisibilityResultMode(WMTVisibilityResultModeCounting, 0);
+  if (!encoder) {
+    if (scope) scope->fail();
+    return logDirectWireFailure(activeSeqId_); // Nil is terminal.
+  }
+  activePassHasVisibilityBuffer_ = attachVisibility;
+  activePassVisibilityBufferHandle_ =
+      attachVisibility ? activeCbVisibility_.buffer.handle : NULL_OBJECT_HANDLE;
+  if (reserveVisSlot) {
+    encoder.setVisibilityResultMode(
+        WMTVisibilityResultModeCounting, visSlot * sizeof(std::uint64_t));
     for (std::size_t i = 0; i < scope->count; ++i)
       scope->results[i]->pending.fetch_add(1, std::memory_order_relaxed);
-    occlusionContributions_.push_back(std::move(contribution));
+    occlusionContributions_.push_back(
+        {std::move(scope), &activeCbVisibility_.ptr[visSlot]});
   }
   activeRenderEncoderOwner_ = WMT::Reference<WMT::RenderCommandEncoder>(encoder);
   activeRenderEncoder_ = encoder;
@@ -192,6 +206,36 @@ bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rt
   return true;
 }
 
+bool MetalDirectBackendOps::ensureCbVisibilityBuffer() {
+  if (activeCbVisibility_.buffer &&
+      activeCbVisibilityNextSlot_ < kVisibilitySlotsPerBuffer) {
+    return true;
+  }
+  VisibilityBufferSlice next{};
+  if (visibilityPool_) {
+    std::lock_guard lock(visibilityPool_->mutex);
+    if (!visibilityPool_->freeList.empty()) {
+      next = std::move(visibilityPool_->freeList.back());
+      visibilityPool_->freeList.pop_back();
+    }
+  }
+  if (!next.buffer) {
+    WMTBufferInfo bufferInfo{};
+    bufferInfo.length = kVisibilitySlotsPerBuffer * sizeof(std::uint64_t);
+    bufferInfo.options = WMTResourceStorageModeShared;
+    next.buffer = queue_.device().newBuffer(bufferInfo);
+    next.ptr = static_cast<std::uint64_t*>(bufferInfo.memory.ptr);
+    if (!next.buffer || !next.ptr) {
+      return false;
+    }
+    next.buffer.setLabel(labels::makeLabelStringFmt("direct_wire_visibility_pool"));
+  }
+  cbVisibilityBuffers_.push_back(next);
+  activeCbVisibility_ = std::move(next);
+  activeCbVisibilityNextSlot_ = 0;
+  return true;
+}
+
 void MetalDirectBackendOps::closeRenderPass() {
   if (renderPassOpen_) {
     if (activeRenderEncoder_) activeRenderEncoder_.endEncoding();
@@ -204,6 +248,8 @@ void MetalDirectBackendOps::closeRenderPass() {
   activeDepthFormat_ = activeStencilFormat_ = WMTPixelFormatInvalid;
   activeWidth_ = activeHeight_ = 0; activeSampleCount_ = 1;
   activeRts_ = {}; activeDs_ = {};
+  activePassHasVisibilityBuffer_ = false;
+  activePassVisibilityBufferHandle_ = NULL_OBJECT_HANDLE;
   renderPassOpen_ = false;
 }
 

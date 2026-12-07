@@ -738,6 +738,27 @@ extern "C" obj_handle_t MTLDevice_newBuffer(obj_handle_t device, struct WMTBuffe
   return (obj_handle_t)buf;
 }
 
+extern "C" obj_handle_t MTLDevice_newBufferNoCopy(
+    obj_handle_t device, void *bytes, uint64_t length, uint64_t options,
+    WMTBufferDeallocator deallocator, void *context, uint64_t *out_gpu_address) {
+  if (!device || !bytes || length == 0) return NULL_OBJECT_HANDLE;
+  id<MTLDevice> d = (id<MTLDevice>)device;
+  MTLResourceOptions opts = (MTLResourceOptions)options;
+  id<MTLBuffer> buf = [d newBufferWithBytesNoCopy:bytes
+                                           length:(NSUInteger)length
+                                          options:opts
+                                      deallocator:^(void *pointer, NSUInteger len) {
+                                        if (deallocator) {
+                                          deallocator(pointer, (uint64_t)len, context);
+                                        }
+                                      }];
+  if (!buf) return NULL_OBJECT_HANDLE;
+  if (out_gpu_address) {
+    *out_gpu_address = (uint64_t)[buf gpuAddress];
+  }
+  return (obj_handle_t)buf;
+}
+
 extern "C" void MTLBuffer_didModifyRange(obj_handle_t buffer, uint64_t start, uint64_t length) {
   if (!buffer) return;
   [(id<MTLBuffer>)buffer didModifyRange:NSMakeRange((NSUInteger)start, (NSUInteger)length)];

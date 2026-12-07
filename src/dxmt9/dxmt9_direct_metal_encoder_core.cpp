@@ -184,6 +184,21 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
         if (!flushClear() || !ops.emitImmediateClear(clear, clearRects, state_.renderTargets,
             state_.depthStencil, state_.viewport, state_.scissorRect, scissorEnabled)) return fail();
       }
+    } else if (kind == DirectWireOpcodeClass::Query && state_.passOpen &&
+               !state_.pendingClear.aspects) {
+      const auto inPass = ops.tryEmitInPassQueryIssue(
+          payload, chunk.handles, chunk.chunkSeqId);
+      if (inPass == InPassQueryResult::Failed) return fail();
+      if (inPass == InPassQueryResult::Handled) {
+        ++recordsInWindow;
+        if (!split(more, false)) return fail();
+      } else {
+        const bool boundary = state_.passOpen || state_.pendingClear.aspects;
+        close();
+        if (!flushClear()) return fail();
+        if (!split(more, boundary)) return fail();
+        if (!ops.emitQueryIssue(payload, chunk.handles, chunk.chunkSeqId)) return fail();
+      }
     } else {
       const bool boundary = state_.passOpen || state_.pendingClear.aspects;
       close();

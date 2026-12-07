@@ -340,6 +340,7 @@ extern "C" int32_t dxmt9c_device_update_texture(D9CDevice* d, D9CTexture* src,
   }
 
   if (!src->palettized) {
+    dst->writtenLevelMask = ~0ull;
     return d->iface->UpdateTexture(src->obj, dst->obj);
   }
   if (!src->obj || !dst->obj || !src->obj->valid() || !dst->obj->valid()) {

@@ -131,6 +131,7 @@
 #undef dxmt9c_buffer_release
 #undef dxmt9c_buffer_get_wire_identity
 #undef dxmt9c_buffer_lock
+#undef dxmt9c_buffer_lock_direct
 #undef dxmt9c_buffer_unlock
 #undef dxmt9c_buffer_get_desc
 #undef dxmt9c_surface_addref

@@ -153,10 +153,12 @@ static void untrackDefaultPoolResource(D3D9PeBufferContext *recorder,
 struct D3D9PeBufferLockState {
   bool locked = false;
   bool servedFromReadonlyCache = false;
+  bool servedFromDirectMap = false;
   bool descValid = false;
   D9CBufferDesc desc{};
   DWORD flags = 0;
   void *data = nullptr;
+  void *directMappedBase = nullptr;
   UINT offset = 0;
   UINT size = 0;
   D3D9PeBufferReadonlyCache readonlyCache{};
@@ -206,6 +208,29 @@ lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
     *pp = state.readonlyCache.dataFor(off);
     state.locked = true;
     state.servedFromReadonlyCache = true;
+    state.servedFromDirectMap = false;
+    state.descValid = descValid;
+    state.desc = desc;
+    state.flags = flags;
+    state.data = *pp;
+    state.offset = off;
+    state.size = size != 0u ? size : desc.size - off;
+    return S_OK;
+  }
+
+  const bool directDynamicEligible =
+      descValid && desc.pool == D3DPOOL_DEFAULT &&
+      (desc.usage & D3DUSAGE_DYNAMIC) != 0u &&
+      (desc.usage & D3DUSAGE_WRITEONLY) != 0u &&
+      (flags & D3DLOCK_READONLY) == 0u;
+  if (directDynamicEligible &&
+      (flags & D3DLOCK_NOOVERWRITE) != 0u &&
+      (flags & D3DLOCK_DISCARD) == 0u &&
+      state.directMappedBase != nullptr) {
+    *pp = static_cast<std::byte *>(state.directMappedBase) + off;
+    state.locked = true;
+    state.servedFromReadonlyCache = false;
+    state.servedFromDirectMap = true;
     state.descValid = descValid;
     state.desc = desc;
     state.flags = flags;
@@ -220,6 +245,35 @@ lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
   if (FAILED(flushHr))
     return flushHr;
 
+  if (directDynamicEligible) {
+    std::uint64_t dataAddr = 0u;
+    std::uint64_t baseAddr = 0u;
+    const HRESULT directHr = hr32(dxmt9c_buffer_lock_direct(
+        buffer, off, size, flags, &dataAddr, &baseAddr));
+    if (FAILED(directHr))
+      return directHr;
+    if (directHr == S_OK && baseAddr != 0u && dataAddr != 0u &&
+        (sizeof(void *) == 8u || baseAddr <= 0xffffffffull)) {
+      state.directMappedBase = reinterpret_cast<void *>(
+          static_cast<std::uintptr_t>(baseAddr));
+      *pp = reinterpret_cast<void *>(
+          static_cast<std::uintptr_t>(dataAddr));
+      state.locked = true;
+      state.servedFromReadonlyCache = false;
+      state.servedFromDirectMap = true;
+      state.descValid = descValid;
+      state.desc = desc;
+      state.flags = flags;
+      state.data = *pp;
+      state.offset = off;
+      state.size = size != 0u ? size : desc.size - off;
+      return S_OK;
+    }
+    state.directMappedBase = nullptr;
+  } else {
+    state.directMappedBase = nullptr;
+  }
+
   // Fill the PE READONLY cache from the complete managed backing. The public
   // lock range was validated above and remains the range reported to capture
   // and diagnostics; only the internal cache-fill lock is widened.
@@ -230,6 +284,7 @@ lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
   if (SUCCEEDED(lockHr)) {
     state.locked = true;
     state.servedFromReadonlyCache = false;
+    state.servedFromDirectMap = false;
     state.descValid = descValid;
     state.desc = desc;
     state.flags = flags;
@@ -262,9 +317,10 @@ unlockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
                D3D9PeBufferLockState &state) noexcept {
   if (!state.locked)
     return D3DERR_INVALIDCALL;
-  if (state.servedFromReadonlyCache) {
+  if (state.servedFromReadonlyCache || state.servedFromDirectMap) {
     state.locked = false;
     state.servedFromReadonlyCache = false;
+    state.servedFromDirectMap = false;
     state.descValid = false;
     state.desc = {};
     state.flags = 0;
@@ -281,6 +337,7 @@ unlockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
   if (SUCCEEDED(unlockHr)) {
     state.locked = false;
     state.servedFromReadonlyCache = false;
+    state.servedFromDirectMap = false;
     state.descValid = false;
     state.desc = {};
     state.flags = 0;

@@ -231,7 +231,12 @@ struct WMTBufferInfo {
 
 STATIC_ASSERT(sizeof(WMTBufferInfo) == 32);
 
+typedef void (*WMTBufferDeallocator)(void *pointer, uint64_t length, void *context);
+
 WINEMETAL_API obj_handle_t MTLDevice_newBuffer(obj_handle_t device, struct WMTBufferInfo *info);
+WINEMETAL_API obj_handle_t MTLDevice_newBufferNoCopy(
+    obj_handle_t device, void *bytes, uint64_t length, uint64_t options,
+    WMTBufferDeallocator deallocator, void *context, uint64_t *out_gpu_address);
 
 enum WMTSamplerBorderColor : uint8_t {
   WMTSamplerBorderColorTransparentBlack = 0,

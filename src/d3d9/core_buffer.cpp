@@ -83,6 +83,13 @@ LockedRegion Buffer::lock(u64 offset, u64 size, u32 flags) {
   return {storage_.data() + offset, static_cast<u32>(size)};
 }
 
+void* Buffer::mapDirect(u32 flags) {
+  if (!valid_ || !backend_ || !handle_) {
+    return nullptr;
+  }
+  return backend_->mapBuffer(handle_, flags);
+}
+
 void Buffer::unlock(bool upload) {
   if (upload && backend_ && handle_) {
     const bool exactNoOverwrite =

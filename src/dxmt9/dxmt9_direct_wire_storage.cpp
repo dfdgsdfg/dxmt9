@@ -94,7 +94,12 @@ SlabAcquireStatus DirectWireSlabPool::tryAcquire(std::size_t bytes, DirectWireSl
 }
 bool DirectWireSlabPool::waitForFreeSlot(std::chrono::milliseconds timeout) {
   std::unique_lock lock(mutex_);
+  if (inUse_ < slots_.size()) {
+    return true;
+  }
+  ++waiters_;
   freeCv_.wait_for(lock, timeout, [&] { return inUse_ < slots_.size(); });
+  --waiters_;
   return inUse_ < slots_.size();
 }
 bool DirectWireSlabPool::release(DirectWireSlab&& slab) noexcept {
@@ -105,7 +110,9 @@ bool DirectWireSlabPool::release(DirectWireSlab&& slab) noexcept {
   if (!slot.inUse || slot.bytes.get() != slab.data_) return false;
   slot.inUse = false;
   --inUse_;
-  freeCv_.notify_all();
+  if (waiters_ > 0u) {
+    freeCv_.notify_all();
+  }
   slab.pool_ = nullptr;
   slab.data_ = nullptr;
   slab.size_ = slab.capacity_ = slab.id_ = 0;

@@ -116,12 +116,70 @@ void handleArenaGenerationAndSlotAbaSafety() {
         "HandleArena slot reuse leaves the sibling mapping unchanged");
 }
 
+void handleArenaMarkDestroyAndReclaimTrackedPending() {
+  using Arena = dxmt9::resources::detail::HandleArena<
+      ArenaRecord, dxmt9::resources::detail::ResourceHandleKind::Surface>;
+
+  Arena arena;
+  const auto ready = arena.insert(ArenaRecord{.identity = 101, .lastUsedSeqId = 3});
+  const auto inFlight = arena.insert(ArenaRecord{.identity = 102, .lastUsedSeqId = 8});
+  const auto kept = arena.insert(ArenaRecord{.identity = 103, .lastUsedSeqId = 9});
+  check(ready && inFlight && kept, "HandleArena tracked pending handles valid");
+
+  std::size_t readyReclaimedCount = 0;
+  bool wasReclaimed = false;
+  check(arena.markDestroyAndTryReclaim(
+            ready.value, 5,
+            [&](const ArenaRecord& rec) {
+              check(rec.identity == 101, "O(1) immediate reclaim sees right record");
+              ++readyReclaimedCount;
+            },
+            &wasReclaimed) &&
+            wasReclaimed && readyReclaimedCount == 1u,
+        "HandleArena immediately reclaims record already behind completedSeqId");
+  check(arena.find(ready.value) == nullptr && !arena.hasPendingDestroy(),
+        "HandleArena has no pending list entry after immediate reclaim");
+
+  std::size_t deferredReclaimedCount = 0;
+  wasReclaimed = true;
+  check(arena.markDestroyAndTryReclaim(
+            inFlight.value, 5,
+            [&](const ArenaRecord&) { ++deferredReclaimedCount; },
+            &wasReclaimed) &&
+            !wasReclaimed && deferredReclaimedCount == 0u &&
+            arena.hasPendingDestroy(),
+        "HandleArena tracks in-flight destroy without immediate reclaim");
+
+  // Duplicate mark keeps a single pending slot and still preserves it before watermark.
+  check(arena.markDestroyAndTryReclaim(
+            inFlight.value, 5,
+            [&](const ArenaRecord&) { ++deferredReclaimedCount; },
+            &wasReclaimed) &&
+            !wasReclaimed,
+        "Duplicate markDestroyAndTryReclaim preserves pending record");
+
+  arena.reclaimTrackedPending(7, [&](const ArenaRecord&) { ++deferredReclaimedCount; });
+  check(deferredReclaimedCount == 0u && arena.hasPendingDestroy() &&
+            arena.find(inFlight.value) != nullptr,
+        "reclaimTrackedPending keeps record before completedSeqId reaches lastUsedSeqId");
+
+  arena.reclaimTrackedPending(8, [&](const ArenaRecord& rec) {
+    check(rec.identity == 102, "reclaimTrackedPending frees tracked occupant");
+    ++deferredReclaimedCount;
+  });
+  check(deferredReclaimedCount == 1u && !arena.hasPendingDestroy() &&
+            arena.find(inFlight.value) == nullptr &&
+            arena.find(kept.value) != nullptr,
+        "reclaimTrackedPending clears pending state cleanly and preserves live sibling");
+}
+
 }  // namespace
 
 int main() {
   try {
     resourceLifetimePredicateTruthTables();
     handleArenaGenerationAndSlotAbaSafety();
+    handleArenaMarkDestroyAndReclaimTrackedPending();
   } catch (const TestFailure& failure) {
     std::cerr << "resource_lifetime_spec failed: " << failure.what() << '\n';
     return 1;

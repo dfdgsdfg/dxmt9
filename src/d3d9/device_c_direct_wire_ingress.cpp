@@ -149,37 +149,47 @@ DirectWireIngressStatus capture(const ImportedChunkView& view,
     if (arenaResource && !ref.handle.value) return DirectWireIngressStatus::UnresolvedHandle;
     if (direct) {
       if (ref.kind == D9C_CHUNK_HANDLE_KIND_TEXTURE) {
-        static_cast<D9CTexture*>(objects[i])->everAdmittedToDirectWire.store(
-            true, std::memory_order_release);
+        auto& flag = static_cast<D9CTexture*>(objects[i])->everAdmittedToDirectWire;
+        if (!flag.load(std::memory_order_relaxed)) {
+          flag.store(true, std::memory_order_release);
+        }
       } else if (ref.kind == D9C_CHUNK_HANDLE_KIND_SURFACE) {
         auto* surf = static_cast<D9CSurface*>(objects[i]);
-        surf->everAdmittedToDirectWire.store(true, std::memory_order_release);
+        if (!surf->everAdmittedToDirectWire.load(std::memory_order_relaxed)) {
+          surf->everAdmittedToDirectWire.store(true, std::memory_order_release);
+        }
         if (surf->ownerTex) {
-          surf->ownerTex->everAdmittedToDirectWire.store(
-              true, std::memory_order_release);
+          auto& ownerFlag = surf->ownerTex->everAdmittedToDirectWire;
+          if (!ownerFlag.load(std::memory_order_relaxed)) {
+            ownerFlag.store(true, std::memory_order_release);
+          }
         }
       }
     }
   }
   const bool hasBuffer = !bufferIndices.empty();
   if (hasBuffer) {
-    std::sort(resources.begin(), resources.end(), [](const auto& a, const auto& b) {
-      return a.handle.value < b.handle.value ||
-          (a.handle == b.handle && a.kind < b.kind);
-    });
-    resources.erase(std::unique(resources.begin(), resources.end(), [](const auto& a, const auto& b) {
-      return a.handle == b.handle && a.kind == b.kind;
-    }), resources.end());
-    std::sort(bufferIndices.begin(), bufferIndices.end(), [&](auto a, auto b) {
-      return candidate.handles[a].handle.value < candidate.handles[b].handle.value;
-    });
+    if (resources.size() > 1u) {
+      std::sort(resources.begin(), resources.end(), [](const auto& a, const auto& b) {
+        return a.handle.value < b.handle.value ||
+            (a.handle == b.handle && a.kind < b.kind);
+      });
+      resources.erase(std::unique(resources.begin(), resources.end(), [](const auto& a, const auto& b) {
+        return a.handle == b.handle && a.kind == b.kind;
+      }), resources.end());
+    }
+    if (bufferIndices.size() > 1u) {
+      std::sort(bufferIndices.begin(), bufferIndices.end(), [&](auto a, auto b) {
+        return candidate.handles[a].handle.value < candidate.handles[b].handle.value;
+      });
+    }
   }
   if (!hooks.capture ||
       hooks.capture(hooks.context, resources, snapshots) ==
           core::ChunkBufferBindingCaptureResult::MissingRequired) {
     return DirectWireIngressStatus::MissingSnapshot;
   }
-  if (!snapshots.empty()) {
+  if (snapshots.size() > 1u) {
     std::sort(snapshots.begin(), snapshots.end(), [](const auto& a, const auto& b) {
       return a.buffer.value < b.buffer.value;
     });
@@ -377,7 +387,11 @@ std::int32_t commitPrepared(std::size_t wireBytes, direct_wire::DirectWireSlabPo
     direct_wire::DirectEncodeQueue& queue, bool waitIfFull,
     std::uint64_t* outPresentOrdinal, Prepare prepare) noexcept {
   direct_wire::ValidatedWireChunk owned;
-  QueryIssueBatch queryIssues;
+  thread_local QueryIssueBatch queryIssues;
+  struct QueryBatchScope {
+    QueryIssueBatch& batch;
+    ~QueryBatchScope() { batch.clear(); }
+  } queryBatchScope{queryIssues};
   DirectWireIngressStatus status;
   for (;;) {
     if (waitIfFull && !queue.waitAdmission(wireBytes)) {

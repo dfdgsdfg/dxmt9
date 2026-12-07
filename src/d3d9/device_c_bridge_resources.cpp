@@ -218,6 +218,18 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* arg0, uint32_t offset, uint32_t
   return dxmt9p_buffer_lock(arg0, offset, size, data, flags);
 }
 
+extern "C" int32_t dxmt9c_buffer_lock_direct(D9CBuffer* arg0, uint32_t offset, uint32_t size,
+                                             uint32_t flags, uint64_t* outDataAddress,
+                                             uint64_t* outDirectBaseAddress) {
+  if (!dxmt9::d3d9::drainDirectQueueForBufferLock(arg0, flags)) {
+    if (outDataAddress) *outDataAddress = 0u;
+    if (outDirectBaseAddress) *outDirectBaseAddress = 0u;
+    return dxmt9::core::D3DERR_DEVICELOST;
+  }
+  return dxmt9p_buffer_lock_direct(arg0, offset, size, flags,
+                                   outDataAddress, outDirectBaseAddress);
+}
+
 extern "C" int32_t dxmt9c_buffer_unlock(D9CBuffer* arg0) {
   if (!dxmt9::d3d9::drainDirectQueueForBufferUnlock(arg0)) {
     return dxmt9::core::D3DERR_DEVICELOST;

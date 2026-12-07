@@ -2,6 +2,7 @@
 #include "device_c_direct_queue.hpp"
 #include "dxmt9/dxmt9_perf_counters.hpp"
 #include "dxmt9/dxmt9_device.hpp"
+#include "util/config/config.hpp"
 #include "util/log/log.hpp"
 
 #include <algorithm>
@@ -1052,7 +1053,25 @@ extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* t, uint32_t level, D9CLo
     shadow.rows = rows;
     shadow.slices = levelDepth;
     shadow.active = true;
-    copyNativeToShadow(shadow);
+    const bool isReadOnly = (flags & kD3DLockReadOnly) != 0u;
+    const bool isDiscard = (flags & kD3DLockDiscard) != 0u;
+    const bool unwrittenStaticLevel =
+        !isReadOnly && r == nullptr && !t->sharedOpened &&
+        !t->everAdmittedToDirectWire.load(std::memory_order_acquire) &&
+        (desc.usage & (dxmt9::core::UsageRenderTarget | dxmt9::core::UsageDepthStencil)) == 0u &&
+        level < 64u && (t->writtenLevelMask & (1ull << level)) == 0ull;
+    if (!isReadOnly && isDiscard) {
+      // Caller discards prior contents.
+    } else if (unwrittenStaticLevel) {
+      const size_t fillBytes = shadow.slices <= 1u
+          ? static_cast<size_t>(shadow.nativePitch) * static_cast<size_t>(shadow.rows)
+          : static_cast<size_t>(shadow.shadowSlicePitch) * static_cast<size_t>(shadow.slices);
+      if (fillBytes != 0) {
+        std::memset(shadow.shadow.ptr, 0, fillBytes);
+      }
+    } else {
+      copyNativeToShadow(shadow);
+    }
     out->pitch = static_cast<int32_t>(shadow.nativePitch);
     out->bits = shadow.shadow.ptr;
     dxmt9DebugLog("texture_lock_rect shadow texture=%p level=%u nativeBits=%p shadowBits=%p pitch=%u rowBytes=%u rows=%u slices=%u nativeSlicePitch=%zu shadowSlicePitch=%zu bytes=%zu",
@@ -1108,6 +1127,9 @@ extern "C" int32_t dxmt9c_texture_unlock_rect(D9CTexture* t, uint32_t level) {
   }
   dxmt9DebugLog("texture_unlock_rect texture=%p level=%u", static_cast<void*>(t), level);
   t->obj->unlockRect(level);
+  if (level < 64u) {
+    t->writtenLevelMask |= (1ull << level);
+  }
   return dxmt9::core::D3D_OK;
 }
 
@@ -1160,6 +1182,7 @@ extern "C" int32_t dxmt9c_texture_generate_mip_sublevels(D9CTexture* t) {
   if (!t) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
+  t->writtenLevelMask = ~0ull;
   return t->obj->generateMipSubLevels();
 }
 
@@ -1277,6 +1300,11 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
   }
   const auto start = std::chrono::steady_clock::now();
   auto lock = b->obj->lock(offset, actualSize, lockFlagsToCore(flags));
+  if (lock.data && b->everDirectMapped && (flags & kD3DLockDiscard) == 0u) {
+    if (const void* directBase = b->obj->mapDirect(dxmt9::core::UsageReadOnly)) {
+      std::memcpy(lock.data, static_cast<const uint8_t*>(directBase) + offset, actualSize);
+    }
+  }
   *data = lock.data;
   bool shadowCopy = false;
   std::uint64_t shadowAllocNs = 0;
@@ -1351,6 +1379,61 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
         b->obj->handle().value,
         dxmt9::resources::mutation_observer::ObserverKind::CpuObserver);
   }
+  return dxmt9::core::D3D_OK;
+}
+
+extern "C" int32_t dxmt9c_buffer_lock_direct(D9CBuffer* b, uint32_t offset, uint32_t size,
+                                             uint32_t flags, uint64_t* outDataAddress,
+                                             uint64_t* outDirectBaseAddress) {
+  if (outDataAddress) {
+    *outDataAddress = 0u;
+  }
+  if (outDirectBaseAddress) {
+    *outDirectBaseAddress = 0u;
+  }
+  if (!b || !b->obj || !outDataAddress || !outDirectBaseAddress) {
+    return dxmt9::core::D3DERR_INVALIDCALL;
+  }
+  const auto& desc = b->obj->desc();
+  if (offset > desc.size || (size != 0u && size > desc.size - offset)) {
+    return dxmt9::core::D3DERR_INVALIDCALL;
+  }
+  static const bool directMapEnabled = []() {
+    const char* env = std::getenv("DXMT9_DYNAMIC_BUFFER_DIRECT_MAP");
+    return (!env || !*env) ? true : dxmt9::util::getenvFlag("DXMT9_DYNAMIC_BUFFER_DIRECT_MAP");
+  }();
+  if (!directMapEnabled ||
+      desc.pool != dxmt9::core::Pool::Default ||
+      (desc.usage & dxmt9::core::UsageDynamic) == 0u ||
+      (desc.usage & dxmt9::core::UsageWriteOnly) == 0u ||
+      (flags & kD3DLockReadOnly) != 0u) {
+    return 1;
+  }
+  const auto start = std::chrono::steady_clock::now();
+  void* base = b->obj->mapDirect(lockFlagsToCore(flags));
+  if (!base ||
+      (requiresWow64PointerShadow() && !pointerFits32Bit(base))) {
+    return 1;
+  }
+  b->everDirectMapped = true;
+  const uintptr_t baseAddr = reinterpret_cast<uintptr_t>(base);
+  const uintptr_t dataAddr = baseAddr + offset;
+  *outDirectBaseAddress = static_cast<uint64_t>(baseAddr);
+  *outDataAddress = static_cast<uint64_t>(dataAddr);
+  const uint32_t actualSize =
+      size != 0u ? size : desc.size - offset;
+  const auto elapsedNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+      std::chrono::steady_clock::now() - start).count();
+  dxmt9::perf::countD3D9BufferLock(
+      static_cast<std::uint64_t>(elapsedNs),
+      actualSize,
+      0u,
+      0u,
+      flags,
+      b->desc.usage,
+      static_cast<std::uint32_t>(b->desc.pool),
+      offset == 0u && actualSize == desc.size,
+      false);
   return dxmt9::core::D3D_OK;
 }
 
@@ -1686,13 +1769,32 @@ extern "C" int32_t dxmt9c_surface_lock_rect(D9CSurface* s, D9CLockedRect* out, c
       shadow.rowBytes = rowBytes;
       shadow.rows = rows;
       shadow.active = true;
-      const auto copyStart = std::chrono::steady_clock::now();
-      copyNativeToShadow(shadow);
-      dxmt9::perf::countSurfaceLockShadowCopy(
-          static_cast<std::uint64_t>(
-              std::chrono::duration_cast<std::chrono::nanoseconds>(
-                  std::chrono::steady_clock::now() - copyStart).count()),
-          static_cast<std::uint64_t>(shadow.rowBytes) * shadow.rows);
+      const bool isReadOnly = (flags & kD3DLockReadOnly) != 0u;
+      const bool isDiscard = (flags & kD3DLockDiscard) != 0u;
+      const bool unwrittenStaticLevel =
+          !isReadOnly && r == nullptr && s->ownerTex != nullptr &&
+          !s->ownerTex->sharedOpened &&
+          !s->ownerTex->everAdmittedToDirectWire.load(std::memory_order_acquire) &&
+          !desc.renderTarget && !desc.depthStencil &&
+          s->ownerLevel < 64u &&
+          (s->ownerTex->writtenLevelMask & (1ull << s->ownerLevel)) == 0ull;
+      if (!isReadOnly && isDiscard) {
+        // Caller discards prior contents.
+      } else if (unwrittenStaticLevel) {
+        const size_t fillBytes =
+            static_cast<size_t>(shadow.nativePitch) * static_cast<size_t>(shadow.rows);
+        if (fillBytes != 0) {
+          std::memset(shadow.shadow.ptr, 0, fillBytes);
+        }
+      } else {
+        const auto copyStart = std::chrono::steady_clock::now();
+        copyNativeToShadow(shadow);
+        dxmt9::perf::countSurfaceLockShadowCopy(
+            static_cast<std::uint64_t>(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    std::chrono::steady_clock::now() - copyStart).count()),
+            static_cast<std::uint64_t>(shadow.rowBytes) * shadow.rows);
+      }
       out->bits = shadow.shadow.ptr;
       dxmt9DebugLog("surface_lock_rect shadow surface=%p native=%p shadow=%p pitch=%u rowBytes=%u rows=%u bytes=%zu",
                     static_cast<void*>(s), lock.data, out->bits, nativePitch,
@@ -1760,6 +1862,9 @@ extern "C" int32_t dxmt9c_surface_unlock_rect(D9CSurface* s) {
   }
   dxmt9DebugLog("surface_unlock_rect surface=%p", static_cast<void*>(s));
   s->obj->unlockRect();
+  if (s->ownerTex && s->ownerLevel < 64u) {
+    s->ownerTex->writtenLevelMask |= (1ull << s->ownerLevel);
+  }
   return dxmt9::core::D3D_OK;
 }
 
