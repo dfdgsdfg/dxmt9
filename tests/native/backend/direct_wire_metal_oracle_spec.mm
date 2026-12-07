@@ -19,6 +19,10 @@
 #include <string>
 #include <vector>
 
+namespace dxmt9::direct_wire {
+std::array<std::uint64_t, 2> directWireUniformUploadBytesForTest() noexcept;
+}
+
 namespace {
 using namespace dxmt9;
 constexpr unsigned kSize = 16;
@@ -309,6 +313,7 @@ void pixel(const std::vector<unsigned char>& bytes, unsigned x, unsigned y,
 }
 } // namespace
 int main() {
+  setenv("DXMT_PERF_COUNTERS", "1", 1);
   try {
     @autoreleasepool {
       id<MTLDevice> metal = MTLCreateSystemDefaultDevice();
@@ -461,6 +466,67 @@ int main() {
         pixel(pixels, 7, 8, 0xffff0000);
         pixel(pixels, 13, 8, 0xffff0000);
         for (auto* shader : {small, large, indexed, ps}) dxmt9c_shader_release(shader);
+      }
+      {
+        // High DEF registers are immutable locals, not host upload bounds.
+        // Both stages also read c0; the pixel result depends on all four values.
+        Fixture literals;
+        const std::array<unsigned, 18> vsCode{
+            0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000,
+            0x05000051, 0xa00f00c8, 0x3f000000, 0x3f000000, 0x3f000000, 0x3f000000,
+            0x02000001, 0xc00f0000, 0x90e40000,
+            0x03000005, 0xd00f0000, 0xa0e40000, 0xa0e400c8,
+            0x0000ffff};
+        const std::array<unsigned, 19> psCode{
+            0xffff0200, 0x0200001f, 0x8000000a, 0x900f0000,
+            0x05000051, 0xa00f001f, 0x3e800000, 0x3e800000, 0x3e800000, 0x3e800000,
+            0x03000002, 0x800f0000, 0x90e40000, 0xa0e40000,
+            0x03000002, 0x800f0800, 0x80e40000, 0xa0e4001f, 0xffff};
+        auto* vs = dxmt9c_device_create_vertex_shader(literals.device, vsCode.data());
+        auto* ps = dxmt9c_device_create_pixel_shader(literals.device, psCode.data());
+        check(vs && ps, "high DEF shader variants");
+        Wire w;
+        bind(w, literals);
+        clear(w, 1, 0xff102030);
+        const auto vsHandle = w.handle(vs->wireIdentity);
+        const auto psHandle = w.handle(ps->wireIdentity);
+        w.record(28, state({}, {
+            arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{{
+                {0, 1, vsHandle, 0}, {1, 1, psHandle, 0}}}),
+            section(5, D9CCommandChunkWireVertexInput{1, 0, 0x002, kNull})}));
+        std::vector<std::byte> constants;
+        append(constants, D9CCommandChunkWireSetConst{0, 1});
+        append(constants, std::array<float, 4>{.5f, .5f, .5f, 1});
+        w.record(14, constants);
+        constants.clear();
+        append(constants, D9CCommandChunkWireSetConst{0, 1});
+        append(constants, std::array<float, 4>{.5f, 0, .5f, .25f});
+        w.record(17, constants);
+        D9CCommandChunkWireDrawHeader h{};
+        h.primitiveType = 4;
+        h.primitiveCount = 1;
+        h.stride = 3 * sizeof(float);
+        auto vertices = arraySection(25, std::array<float, 9>{
+            -1, -1, .5f, 3, -1, .5f, -1, 3, .5f});
+        vertices.elementSize = 1;
+        vertices.count = vertices.bytes.size();
+        w.record(3, state(h, {std::move(vertices)}));
+        // The public frame snapshot omits uniform bytes; use the narrow native
+        // oracle seam rather than changing the frozen diagnostics interface.
+        const auto before = direct_wire::directWireUniformUploadBytesForTest();
+        const auto pixels = verify("hoisted-def-host-constant-prefix", literals, w);
+        const auto after = direct_wire::directWireUniformUploadBytesForTest();
+        const auto vsBytes = after[0] - before[0];
+        const auto psBytes = after[1] - before[1];
+        std::printf("DEF host uploads: VS=%llu PS=%llu bytes\n",
+            static_cast<unsigned long long>(vsBytes), static_cast<unsigned long long>(psBytes));
+        check(psBytes > 0 && psBytes <= 64, "PS c31 DEF excluded from host upload");
+        check(vsBytes > 0 && vsBytes <= 64, "VS c200 DEF excluded from host upload");
+        // Ignore the rasterization boundary affected by the D3D9 half-pixel fixup.
+        for (unsigned y = 1; y + 1 < kSize; ++y)
+          for (unsigned x = 1; x + 1 < kSize; ++x) pixel(pixels, x, y, 0xffff80ff);
+        dxmt9c_shader_release(vs);
+        dxmt9c_shader_release(ps);
       }
       {
         // Bound stage buffers/textures/samplers survive both program switches

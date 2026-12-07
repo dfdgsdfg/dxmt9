@@ -7,8 +7,10 @@
 #include "dxmt9_shader_decoder.hpp"
 #include "dxmt9_uniform_dirty.hpp"
 #include "dxmt9_perf_counters.hpp"
+#include "dxmt9_perf_counters_internal.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -26,6 +28,14 @@ void countDrawCall(std::uint32_t primitiveType, std::uint32_t primitiveCount,
 }
 
 namespace dxmt9::direct_wire {
+// Native oracle seam: keep the production diagnostics interfaces unchanged.
+__attribute__((visibility("default")))
+std::array<std::uint64_t, 2> directWireUniformUploadBytesForTest() noexcept {
+  const auto& counters = perf::detail::counters();
+  return {counters.uniformVsConstsBytes.load(std::memory_order_relaxed),
+      counters.uniformPsConstsBytes.load(std::memory_order_relaxed)};
+}
+
 namespace {
 using u32 = std::uint32_t;
 using u64 = std::uint64_t;
@@ -290,11 +300,98 @@ core::ShaderConstantUsageBounds MetalDirectBackendOps::resolveShaderConstantUsag
     bounds.floatCount = static_cast<std::uint16_t>(std::min(usage.floatCount, 65535u));
     bounds.intCount = static_cast<std::uint16_t>(std::min(usage.intCount, 65535u));
     bounds.boolCount = static_cast<std::uint16_t>(std::min(usage.boolCount, 65535u));
-    bounds.indexedFloat = usage.hasIndexedFloat;
-    bounds.indexedInt = usage.hasIndexedInt;
-    bounds.indexedBool = usage.hasIndexedBool;
-    bounds.unknown = usage.mutableConstants || usage.hasIndexedFloat ||
-        usage.hasIndexedInt || usage.hasIndexedBool;
+    bounds.unknown = false;
+    bounds.indexedFloat |= usage.hasIndexedFloat;
+    bounds.indexedInt |= usage.hasIndexedInt;
+    bounds.indexedBool |= usage.hasIndexedBool;
+    using namespace translator::detail_;
+    using namespace d3d9bc;
+    std::array<bool, 256> defFloat{};
+    std::array<bool, 16> defInt{};
+    std::array<bool, 16> defBool{};
+    for (const auto& instruction : module.instructions) {
+      if (instruction.operands.empty()) continue;
+      const auto dst = decodeRegisterRef(instruction.operands[0], module.stage);
+      // Match the emitter's indexed-destination promotion, not just indexed reads.
+      if (opcodeWritesFirstOperand(instruction.opcode) &&
+          !instruction.relAddrTokens.empty() && instruction.relAddrTokens[0] != 0u) {
+        switch (dst.kind) {
+          case D3DRegisterKind::ConstFloat: bounds.indexedFloat = true; break;
+          case D3DRegisterKind::ConstInt: bounds.indexedInt = true; break;
+          case D3DRegisterKind::ConstBool: bounds.indexedBool = true; break;
+          default: break;
+        }
+      }
+      if (instruction.opcode == kD3DSIO_DEF && instruction.operands.size() >= 5 &&
+          dst.kind == D3DRegisterKind::ConstFloat && dst.index < defFloat.size())
+        defFloat[dst.index] = true;
+      if (instruction.opcode == kD3DSIO_DEFI && instruction.operands.size() >= 5 &&
+          dst.kind == D3DRegisterKind::ConstInt && dst.index < defInt.size())
+        defInt[dst.index] = true;
+      if (instruction.opcode == kD3DSIO_DEFB && instruction.operands.size() >= 2 &&
+          dst.kind == D3DRegisterKind::ConstBool && dst.index < defBool.size())
+        defBool[dst.index] = true;
+    }
+    ConstantUsage hostReads;
+    const auto noteHostRead = [&](D3DRegisterKind kind, u32 index) {
+      switch (kind) {
+        case D3DRegisterKind::ConstFloat:
+          if (index < defFloat.size() && defFloat[index]) return;
+          break;
+        case D3DRegisterKind::ConstInt:
+          if (index < defInt.size() && defInt[index]) return;
+          break;
+        case D3DRegisterKind::ConstBool:
+          if (index < defBool.size() && defBool[index]) return;
+          break;
+        default: return;
+      }
+      noteConstantUsage(hostReads, kind, index);
+    };
+    for (const auto& instruction : module.instructions) {
+      // Keep source classification identical to collectConstantUsage: control
+      // flow can read operand zero, while DEF operands are literal bits.
+      std::size_t sourceBegin = 1;
+      switch (instruction.opcode) {
+        case kD3DSIO_IF:
+        case kD3DSIO_IFC:
+        case kD3DSIO_BREAKP:
+        case kD3DSIO_TEXDEPTH:
+        case kD3DSIO_REP:
+          sourceBegin = 0;
+          break;
+        case kD3DSIO_LOOP:
+          sourceBegin = instruction.operands.size() > 1 ? 1u : 0u;
+          break;
+        case kD3DSIO_DEF:
+        case kD3DSIO_DEFI:
+        case kD3DSIO_DEFB:
+        case kD3DSIO_DCL:
+        case kD3DSIO_LABEL:
+        case kD3DSIO_CALL:
+          sourceBegin = instruction.operands.size();
+          break;
+        default: break;
+      }
+      for (std::size_t i = sourceBegin; i < instruction.operands.size(); ++i) {
+        const auto src = decodeRegisterRef(instruction.operands[i], module.stage);
+        noteHostRead(src.kind, src.index);
+      }
+      const auto rows = matrixConstantRows(instruction.opcode);
+      if (rows > 1 && instruction.operands.size() > 2) {
+        const auto base = decodeRegisterRef(instruction.operands[2], module.stage);
+        if (base.kind == D3DRegisterKind::ConstFloat)
+          for (u32 r = 0; r < rows; ++r) noteHostRead(base.kind, base.index + r);
+      }
+    }
+    // H226 hoists DEF-only banks into immutable locals. Runtime-written banks
+    // still copy the entire usage prefix from the host buffer before execution.
+    if (!bounds.indexedFloat && !usage.floatRuntimeWrite)
+      bounds.floatCount = static_cast<std::uint16_t>(std::min(hostReads.floatCount, 65535u));
+    if (!bounds.indexedInt && !usage.intRuntimeWrite)
+      bounds.intCount = static_cast<std::uint16_t>(std::min(hostReads.intCount, 65535u));
+    if (!bounds.indexedBool && !usage.boolRuntimeWrite)
+      bounds.boolCount = static_cast<std::uint16_t>(std::min(hostReads.boolCount, 65535u));
   }
   if (shaderConstUsageCache_.size() > 4096) shaderConstUsageCache_.clear();
   shaderConstUsageCache_.emplace(key, bounds);
