@@ -109,14 +109,51 @@ bool DirectEncodeQueue::isFlushRequested() const {
   return flushRequested_;
 }
 
+void DirectEncodeQueue::requestFlushThroughSeq(std::uint64_t targetSeqId) {
+  std::lock_guard lock(mutex_);
+  if (targetSeqId == 0 || targetSeqId <= committedSeqId_ ||
+      targetSeqId <= progress_.completedSeqId) {
+    return;
+  }
+  if (targetSeqId > flushThroughSeqId_) {
+    flushThroughSeqId_ = targetSeqId;
+  }
+  consumerCv_.notify_one();
+}
+
+void DirectEncodeQueue::markSeqCommitted(std::uint64_t committedSeqId) {
+  std::lock_guard lock(mutex_);
+  if (committedSeqId > committedSeqId_) {
+    committedSeqId_ = committedSeqId;
+  }
+}
+
+bool DirectEncodeQueue::isFlushRequestedForSeq(std::uint64_t seqId) const {
+  std::lock_guard lock(mutex_);
+  if (flushRequested_) return true;
+  return flushThroughSeqId_ > committedSeqId_ &&
+      flushThroughSeqId_ > progress_.completedSeqId &&
+      seqId >= flushThroughSeqId_;
+}
+
 DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem& out,
-    std::chrono::milliseconds timeout) {
+    std::chrono::milliseconds timeout, std::uint64_t lastDeferredSeq) {
   std::unique_lock lock(mutex_);
+  const auto seqFlushPending = [&] {
+    return flushThroughSeqId_ > committedSeqId_ &&
+        flushThroughSeqId_ > progress_.completedSeqId;
+  };
   consumerCv_.wait_for(lock, timeout, [&] {
     return progress_.stopped || progress_.failStop || flushRequested_ ||
+        (seqFlushPending() &&
+         (lastDeferredSeq >= flushThroughSeqId_ || progress_.queuedItems == 0)) ||
         (progress_.queuedItems != 0 && executingOrdinal_ == 0);
   });
   if (progress_.stopped || progress_.failStop) return DequeueStatus::Stopped;
+  if (lastDeferredSeq != 0 && seqFlushPending() &&
+      lastDeferredSeq >= flushThroughSeqId_) {
+    return DequeueStatus::FlushRequested;
+  }
   if (progress_.queuedItems != 0 && executingOrdinal_ == 0) {
     auto& item = *ring_[head_];
     if (std::holds_alternative<DirectManagedMutationTask>(item.payload)) {
@@ -135,7 +172,7 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
     admissionCv_.notify_all();
     return DequeueStatus::Item;
   }
-  if (flushRequested_) {
+  if (flushRequested_ || (seqFlushPending() && progress_.queuedItems == 0)) {
     flushRequested_ = false;
     return DequeueStatus::FlushRequested;
   }

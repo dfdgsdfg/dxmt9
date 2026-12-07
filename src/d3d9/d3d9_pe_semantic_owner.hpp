@@ -3327,6 +3327,18 @@ class PeSemanticBatchOwner final {
     return true;
   }
 
+  bool referencesQuery(const QueryRef& ref) const noexcept {
+    if (!ref.valid()) return false;
+    std::size_t pin = 0u;
+    bool found = false;
+    if (!checkedPinHit(storage_->queryPinIndex, storage_->queries,
+                       queryCount_, ref.identity, ref.object, found, pin) ||
+        !found) {
+      return false;
+    }
+    return true;
+  }
+
   template <typename Visit>
     requires std::is_nothrow_invocable_r_v<
         bool, Visit&, const CommittedPendingChunkLease&>

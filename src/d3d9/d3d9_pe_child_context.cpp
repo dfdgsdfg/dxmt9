@@ -106,6 +106,11 @@ bool D3D9PeQueryContext::IsChunkRecorderEnabledForChild() const noexcept {
   return device && device->IsChunkRecorderEnabledForChild();
 }
 
+bool D3D9PeQueryContext::PendingChunkReferencesQueryForChild(
+    const dxmt9::d3d9::pe::QueryRef &query) noexcept {
+  return device && device->PendingChunkReferencesQueryForChild(query);
+}
+
 HRESULT D3D9PeQueryContext::AppendQueryIssueForChild(
     std::uint32_t flags, const dxmt9::d3d9::pe::QueryRef &query) noexcept {
   return device ? device->AppendQueryIssueForChild(flags, query) : E_FAIL;

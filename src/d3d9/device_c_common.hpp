@@ -423,6 +423,8 @@ struct D9CVertexDecl {
 struct D9CQueryPollState {
   std::mutex mutex;
   dxmt9::core::QueryPollSnapshot snapshot;
+  std::uint64_t admittedIssueCount = 0;
+  std::uint64_t encodedIssueCount = 0;
 };
 
 struct D9CQuery {
@@ -430,13 +432,16 @@ struct D9CQuery {
   D9CDevice* device{nullptr};
   D9CWireObjectIdentity wireIdentity{};
   std::atomic<uint32_t> refs{1};
-  std::unique_ptr<D9CQueryPollState> pollState;
+  std::shared_ptr<D9CQueryPollState> pollState;
 
   D9CQuery() = default;
 
   D9CQuery(std::shared_ptr<dxmt9::core::Query> o, D9CDevice* d)
       : obj(std::move(o)), device(d) {
-    pollState = std::make_unique<D9CQueryPollState>();
+    pollState = std::make_shared<D9CQueryPollState>();
+    if (device && obj) {
+      pollState->snapshot = device->dev().captureQueryPollSnapshot(obj);
+    }
     if (device) {
       wireIdentity = device->wireObjects.insert(
           D9C_CHUNK_HANDLE_KIND_QUERY, this);

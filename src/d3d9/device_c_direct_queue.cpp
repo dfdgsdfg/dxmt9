@@ -1,6 +1,7 @@
 #include "device_c_direct_queue.hpp"
 #include "dxmt9/dxmt9_device.hpp"
 #include "../dxmt9/dxmt9_mutation_offload_predicates.hpp"
+#include "../dxmt9/dxmt9_query_policy.hpp"
 
 namespace dxmt9::d3d9 {
 namespace {
@@ -113,6 +114,67 @@ DirectMutationResult enqueueDirectManagedMutation(D9CBuffer* b) {
     }
     return DirectMutationResult::Committed;
   } catch (...) { return DirectMutationResult::RejectedPreEffect; }
+}
+
+std::int32_t pollDirectWireQueryData(D9CQuery* query, void* data,
+                                     std::uint32_t size, std::uint32_t flags) {
+  if (!query || !query->device || !query->obj || !query->pollState) {
+    return core::D3DERR_INVALIDCALL;
+  }
+  if (directQueueTerminal(query->device)) {
+    return core::D3DERR_DEVICELOST;
+  }
+  const auto fallbackGetData = [&]() -> std::int32_t {
+    if (!query->device->iface) {
+      return core::D3DERR_INVALIDCALL;
+    }
+    return query->device->iface->GetQueryData(query->obj, data, size, flags);
+  };
+  const auto upper = query->device->dev().upperDevice();
+  if (!query->device->directWireEnabled || !upper || !upper->directEncodeQueue()) {
+    if (!drainDirectQueue(query->device)) {
+      return core::D3DERR_DEVICELOST;
+    }
+    return fallbackGetData();
+  }
+  core::QueryPollSnapshot snapshot;
+  bool issuePendingEncode = false;
+  {
+    std::lock_guard lock(query->pollState->mutex);
+    snapshot = query->pollState->snapshot;
+    issuePendingEncode =
+        query->pollState->encodedIssueCount < query->pollState->admittedIssueCount;
+  }
+  if (snapshot.constant()) {
+    return query->device->dev().pollQuerySnapshot(snapshot, data, size, flags);
+  }
+  if (issuePendingEncode) {
+    if ((flags & core::QUERY_GETDATA_FLUSH) != 0u) {
+      if (!query::asynchronousFencesEnabled()) {
+        if (!drainDirectQueue(query->device)) {
+          return core::D3DERR_DEVICELOST;
+        }
+        {
+          std::lock_guard lock(query->pollState->mutex);
+          snapshot = query->pollState->snapshot;
+        }
+        if (!snapshot.eligible) {
+          return fallbackGetData();
+        }
+        return query->device->dev().pollQuerySnapshot(snapshot, data, size, flags);
+      }
+      upper->directEncodeQueue()->requestFlushThroughSeq(
+          upper->directEncodeQueue()->progress().lastAdmittedSeqId);
+    }
+    return core::S_FALSE;
+  }
+  if (!snapshot.eligible) {
+    if (!drainDirectQueue(query->device)) {
+      return core::D3DERR_DEVICELOST;
+    }
+    return fallbackGetData();
+  }
+  return query->device->dev().pollQuerySnapshot(snapshot, data, size, flags);
 }
 
 } // namespace dxmt9::d3d9

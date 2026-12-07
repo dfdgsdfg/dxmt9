@@ -120,6 +120,9 @@ private:
     std::uint64_t* samples = nullptr;
   };
   std::vector<OcclusionContribution> occlusionContributions_;
+  static void resolveOcclusionContributions(
+      const std::vector<OcclusionContribution>& contributions,
+      bool completedOk) noexcept;
   void submitOcclusionContributions();
   ActivePassWriteTextures activeWriteTextures_{};
   std::array<WMTPixelFormat, 4> activeColorFormats_{};

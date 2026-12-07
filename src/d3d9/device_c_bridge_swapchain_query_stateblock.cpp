@@ -59,7 +59,7 @@ extern "C" int32_t dxmt9c_swapchain_teardown_wsi_surface(D9CSwapChain* arg0) {
 }
 
 extern "C" D9CQuery* dxmt9c_device_create_query(D9CDevice* arg0, uint32_t type) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_create_query");
+  DXMT9_TERMINAL_OR_RETURN(arg0);
   return dxmt9p_device_create_query(arg0, type);
 }
 
@@ -139,8 +139,7 @@ extern "C" int32_t dxmt9c_query_issue(D9CQuery* arg0, uint32_t flags) {
 }
 
 extern "C" int32_t dxmt9c_query_get_data(D9CQuery* arg0, void* data, uint32_t size, uint32_t flags) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_query_get_data");
-  return dxmt9p_query_get_data(arg0, data, size, flags);
+  return dxmt9::d3d9::pollDirectWireQueryData(arg0, data, size, flags);
 }
 
 extern "C" uint32_t dxmt9c_query_get_data_size(D9CQuery* arg0) {

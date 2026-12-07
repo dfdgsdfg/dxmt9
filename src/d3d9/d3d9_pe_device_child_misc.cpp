@@ -162,6 +162,13 @@ class D3D9QueryImpl final : public IDirect3DQuery9 {
   D3D9PeQueryContext *context_;
   D3D9PeDiagnosticObserver *diagnostics_;
   dxmt9::d3d9::pe::QueryRef wireObject_{};
+  D3DQUERYTYPE type_ = static_cast<D3DQUERYTYPE>(0);
+  DWORD dataSize_ = 0;
+
+  bool isConstantQuery() const noexcept {
+    return type_ == D3DQUERYTYPE_TIMESTAMPFREQ ||
+           type_ == D3DQUERYTYPE_TIMESTAMPDISJOINT;
+  }
 
 public:
   D3D9QueryImpl(D9CQuery *q, IDirect3DDevice9 *device,
@@ -171,6 +178,10 @@ public:
         diagnostics_(diagnostics) {
     if (device_)
       device_->AddRef();
+    if (q_) {
+      type_ = static_cast<D3DQUERYTYPE>(dxmt9c_query_get_type(q_));
+      dataSize_ = dxmt9c_query_get_data_size(q_);
+    }
     dxmt9::d3d9::pe::cacheWireObjectRef(
         q_,
         dxmt9c_query_get_wire_identity, wireObject_);
@@ -222,13 +233,13 @@ public:
     if (diagnostics_)
       diagnostics_->notifyFirstCallAfterPresent(
           "Query::GetType", DXMT9_PE_CALLSITE_PC());
-    return (D3DQUERYTYPE)dxmt9c_query_get_type(q_);
+    return type_;
   }
   DWORD STDMETHODCALLTYPE GetDataSize() noexcept override {
     if (diagnostics_)
       diagnostics_->notifyFirstCallAfterPresent(
           "Query::GetDataSize", DXMT9_PE_CALLSITE_PC());
-    return dxmt9c_query_get_data_size(q_);
+    return dataSize_;
   }
   HRESULT STDMETHODCALLTYPE Issue(DWORD flags) noexcept override {
     if (diagnostics_)
@@ -257,12 +268,16 @@ public:
     if (diagnostics_)
       diagnostics_->notifyFirstCallAfterPresent(
           "Query::GetData", DXMT9_PE_CALLSITE_PC());
-    const HRESULT flushHr = flushChildRecorder(context_);
-    if (FAILED(flushHr))
-      return flushHr;
-    const HRESULT hr = hr32(dxmt9c_query_get_data(q_, pData, size, flags));
-
-    return hr;
+    if (!isConstantQuery() && context_ &&
+        context_->PendingChunkReferencesQueryForChild(wireObject())) {
+      if ((flags & D3DGETDATA_FLUSH) == 0u) {
+        return S_FALSE;
+      }
+      const HRESULT flushHr = flushChildRecorder(context_);
+      if (FAILED(flushHr))
+        return flushHr;
+    }
+    return hr32(dxmt9c_query_get_data(q_, pData, size, flags));
   }
 };
 
