@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <limits>
 #include <memory>
 
@@ -16,14 +17,17 @@ namespace dxmt9::core {
 
 namespace {
 
-// R-237.5 (present-pacing-bridge-crossing-decomposition.237): experimental
-// candidate that routes a Default+Dynamic+DISCARD unlock through the range
-// upload instead of the full upload. Default off (unset/"0"/empty), which is
-// byte-identical current behavior; read once and cached, matching the
-// dynamicBufferRenameEnabled()-style resolvers elsewhere in this codebase.
+// R-237.5 (present-pacing-bridge-crossing-decomposition.237): route
+// Default+Dynamic+DISCARD unlocks through range upload instead of full upload.
+// Default ON; set DXMT9_DISCARD_RANGE_UPLOAD=0 to restore full-buffer upload.
 bool discardRangeUploadEnabled() noexcept {
-  static const bool enabled =
-      dxmt9::util::getenvFlag("DXMT9_DISCARD_RANGE_UPLOAD");
+  static const bool enabled = []() {
+    const char* env = std::getenv("DXMT9_DISCARD_RANGE_UPLOAD");
+    if (!env || !*env) {
+      return true;
+    }
+    return dxmt9::util::getenvFlag("DXMT9_DISCARD_RANGE_UPLOAD");
+  }();
   return enabled;
 }
 
@@ -56,7 +60,15 @@ LockedRegion Buffer::lock(u64 offset, u64 size, u32 flags) {
         std::numeric_limits<std::size_t>::max()) {
       return {};
     }
-    storage_.assign(static_cast<size_t>(std::max<u64>(size, desc_.size)), 0);
+    const size_t targetSize =
+        static_cast<size_t>(std::max<u64>(size, desc_.size));
+    if (discardRangeUploadEnabled() && desc_.pool == Pool::Default) {
+      if (storage_.size() < targetSize) {
+        storage_.resize(targetSize);
+      }
+    } else {
+      storage_.assign(targetSize, 0);
+    }
     offset = 0;
   } else if (storage_.size() < offset + size) {
     storage_.resize(static_cast<size_t>(end));
@@ -111,6 +123,36 @@ void Buffer::unlock(bool upload) {
           fullNs, static_cast<std::uint64_t>(storage_.size()),
           static_cast<std::uint32_t>(desc_.pool));
     }
+  }
+  finishDeferredUnlock();
+}
+
+bool Buffer::canDirectUnlockRange(size_t rangeSize) const noexcept {
+  if (!locked_ || !backend_ || !handle_ || desc_.pool != Pool::Default ||
+      (desc_.usage & UsageDynamic) == 0 ||
+      (desc_.usage & UsageWriteOnly) == 0 || rangeSize != lockedSize_ ||
+      lockedOffset_ > storage_.size() ||
+      lockedSize_ > storage_.size() - lockedOffset_) {
+    return false;
+  }
+  const bool exactNoOverwrite =
+      (lockedFlags_ & UsageNoOverwrite) != 0 &&
+      (lockedFlags_ & UsageDiscard) == 0;
+  const bool discardRange =
+      discardRangeUploadEnabled() && (lockedFlags_ & UsageDiscard) != 0;
+  return exactNoOverwrite || discardRange;
+}
+
+void Buffer::unlockDirectRange(std::span<const u8> writtenRange) {
+  if (backend_ && handle_) {
+    const bool discardRange = (lockedFlags_ & UsageDiscard) != 0;
+    const auto rangeStart = std::chrono::steady_clock::now();
+    backend_->uploadBufferDataSlice(handle_, lockedOffset_, writtenRange);
+    const auto rangeNs = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - rangeStart).count());
+    dxmt9::perf::countD3D9BufferUploadRange(
+        rangeNs, static_cast<std::uint64_t>(writtenRange.size()), discardRange);
   }
   finishDeferredUnlock();
 }

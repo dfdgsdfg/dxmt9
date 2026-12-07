@@ -149,7 +149,7 @@ namespace {
 using namespace dxmt9::d3d9::pe;
 using Owner = PeSemanticBatchOwner<22u, 8u, 128u, 8u, 8u>;
 using DefaultOwner = PeSemanticBatchOwner<>;
-using ProductionOwner = PeSemanticBatchOwner<256u, 256u, 1310720u, 1024u, 2048u>;
+using ProductionOwner = PeSemanticBatchOwner<512u, 512u, 2621440u, 1024u, 4096u>;
 
 template <typename T, typename = void>
 struct HasPublicPreparedAppendAuthority : std::false_type {};
@@ -7290,7 +7290,7 @@ void productionAndScopedOwnerLedgerPolicies() {
                                         ProductionCopyMaterializationLedgerAccess>;
   static_assert(sizeof(LiveOwner) == sizeof(Owner));
   static_assert(std::is_same_v<PeProductionSemanticBatchOwner,
-      PeSemanticBatchOwner<256u, 256u, 1310720u, 1024u, 2048u,
+      PeSemanticBatchOwner<512u, 512u, 2621440u, 1024u, 4096u,
                            ProductionCopyMaterializationLedgerAccess>>);
   constexpr auto admission = CopyMaterializationClass::PeSemanticOwnerAdmission;
   constexpr auto finalWire = CopyMaterializationClass::PeWireFinal;
@@ -8524,6 +8524,55 @@ void compactFinalizerFusesLexicalQualification() {
 // occurrence count. This uses an ordinary indexed draw rather than a snapshot
 // or a hand-built SparseStatePlan, so plan selection, destination finalization,
 // compact admission, and the generic builder oracle consume live shadows.
+void framePacedRetainerEpochAndSafetyValve() {
+  using Tiny = PeSemanticBatchOwner<2u, 2u, 128u, 1u, 1u>;
+  Tiny owner;
+  D9CSurface s0, s1, s2;
+  auto r0 = base(PeSemanticProducerKind::Present, 1u, 1u);
+  r0.surface0 = localRef<D9C_CHUNK_HANDLE_KIND_SURFACE>(&s0, 0x951u);
+  check(owner.admit(r0) && owner.settle(false) &&
+            owner.retainedCount() == 1u && s0.refs == 2u,
+        "mid-frame settle(false) keeps warm pin");
+
+  auto r1 = base(PeSemanticProducerKind::Present, 2u, 2u);
+  r1.surface0 = localRef<D9C_CHUNK_HANDLE_KIND_SURFACE>(&s1, 0x952u);
+  check(owner.admit(r1) && owner.settle(false) &&
+            owner.retainedCount() == 2u && s0.refs == 2u && s1.refs == 2u,
+        "repeated mid-frame settle(false) avoids premature expiry");
+
+  // With warmRetainerCapacity == 6 and kMidFrameReserveHeadroom == 2, retaining
+  // 3 more novel pins hits headroom < 2 so settle(false) must fire the safety
+  // valve and advance the retainer epoch automatically.
+  D9CSurface s3, s4;
+  auto r2 = base(PeSemanticProducerKind::Present, 3u, 3u);
+  r2.surface0 = localRef<D9C_CHUNK_HANDLE_KIND_SURFACE>(&s2, 0x953u);
+  r2.surface1 = localRef<D9C_CHUNK_HANDLE_KIND_SURFACE>(&s3, 0x954u);
+  check(owner.admit(r2) && owner.settle(false) &&
+            owner.retainedCount() == 4u && s0.refs == 2u && s1.refs == 2u,
+        "safety valve has not fired while headroom remains sufficient");
+  auto r3 = base(PeSemanticProducerKind::Present, 4u, 4u);
+  r3.surface0 = localRef<D9C_CHUNK_HANDLE_KIND_SURFACE>(&s4, 0x955u);
+  check(owner.admit(r3) && owner.settle(false),
+        "safety-valve chunk settles cleanly when approaching capacity");
+  // `r3` pushes occupancy to 5/6 (headroom 1 < 2), firing the safety valve
+  // (`epoch_ 0 -> 1`). Under `kWarmEpochs == 1`, entries touched in epoch 0
+  // stay warm across one idle epoch (`1 - 0 <= 1`) and expire on the next
+  // epoch boundary (`2 - 0 > 1`) unless refreshed (`s4`).
+  auto r4 = base(PeSemanticProducerKind::Present, 5u, 5u);
+  r4.surface0 = localRef<D9C_CHUNK_HANDLE_KIND_SURFACE>(&s4, 0x955u);
+  check(owner.admit(r4) && owner.settle(true) && s0.refs == 2u && s4.refs == 2u,
+        "first Present settle(true) preserves one-idle-epoch warm pins");
+  auto r5 = base(PeSemanticProducerKind::Present, 6u, 6u);
+  r5.surface0 = localRef<D9C_CHUNK_HANDLE_KIND_SURFACE>(&s4, 0x955u);
+  check(owner.admit(r5) && owner.settle(true) && s0.refs == 1u &&
+            s1.refs == 1u && s2.refs == 1u && s3.refs == 1u && s4.refs == 2u,
+        "second Present settle(true) expires cold mid-frame pins and keeps hot pin");
+  owner.reset();
+  check(owner.retainedCount() == 0u && s0.refs == 1u && s1.refs == 1u &&
+            s2.refs == 1u && s3.refs == 1u && s4.refs == 1u,
+        "reset releases all remaining retainer pins");
+}
+
 void realCompactSparseMaxFamilyDifferentialAndRollback(bool allDistinct,
                                                         bool faultChild = false) {
   using RealOwner = PeSemanticBatchOwner<4u, 64u, 1u << 20u, 16u, 128u>;
@@ -9154,6 +9203,7 @@ int main(int argc, char** argv) {
     semanticRetryPredicateTruthTable();
     productionCapacityMatchesLegacyCadence();
     warmRetainerCapacityDistinguishesNovelObjects();
+    framePacedRetainerEpochAndSafetyValve();
     settledOwnerCannotExposePriorRanges();
     emptyOwnerStartsAtZeroCadence();
     emissionFrontierDifferential();

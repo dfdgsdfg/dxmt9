@@ -738,8 +738,8 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
     // together: the frozen stable cadence estimates make the byte precheck
     // bind near 53 draw records at the old byte cap, so raising only
     // the record cap is inert.
-    static constexpr UINT kDefaultMaxPendingCommandRecords = 256;
-    static constexpr size_t kDefaultMaxPendingCommandBytes = 1310720;
+    static constexpr UINT kDefaultMaxPendingCommandRecords = 512;
+    static constexpr size_t kDefaultMaxPendingCommandBytes = 2621440;
     static constexpr UINT kAbsoluteMaxPendingCommandRecords = 4096;
     static constexpr size_t kAbsoluteMaxPendingCommandBytes = 16 * 1024 * 1024;
     static UINT maxPendingCommandRecords() {

@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 
@@ -37,6 +38,10 @@ constexpr std::uint32_t kLockNoOverwrite = 0x00001000u;
 constexpr std::uint32_t kLockReadOnly = 0x00000010u;
 
 bool discardRangeUploadEnvSet() {
+  const char* env = std::getenv("DXMT9_DISCARD_RANGE_UPLOAD");
+  if (!env || !*env) {
+    return true;
+  }
   return getenvFlag("DXMT9_DISCARD_RANGE_UPLOAD");
 }
 
@@ -307,6 +312,47 @@ void testReadonlyDiscardUnlockUploadsNothingRegardlessOfEnv() {
           "release readonly DISCARD env-independence factory");
 }
 
+void testDirectUnlockRangeRoutesSliceWithoutTouchingStorage() {
+  using namespace dxmt9::com;
+
+  auto backend = std::make_shared<RecordingBackend>();
+  auto* d3d = Direct3DCreate9Ex(D3D_SDK_VERSION, backend);
+  check(d3d != nullptr, "factory for direct unlock range");
+
+  PresentParameters params{};
+  params.backBufferWidth = 320;
+  params.backBufferHeight = 240;
+  params.windowed = true;
+  auto* device = d3d->CreateDeviceEx(0, params, nullptr);
+  check(device != nullptr, "device for direct unlock range");
+
+  {
+    auto buf = device->coreDevice().createBuffer(
+        {256u, Pool::Default, UsageDynamic | UsageWriteOnly});
+    check(buf != nullptr, "create Default+Dynamic+WriteOnly core buffer");
+    auto region = buf->lock(64u, 32u, UsageNoOverwrite);
+    check(region.data != nullptr, "lock NOOVERWRITE succeeds");
+    check(buf->canDirectUnlockRange(32u),
+          "canDirectUnlockRange accepts Default+Dynamic+WriteOnly NOOVERWRITE");
+    check(!buf->canDirectUnlockRange(16u),
+          "canDirectUnlockRange rejects mismatched size");
+    std::array<std::uint8_t, 32u> patch{};
+    patch.fill(0x7bu);
+    buf->unlockDirectRange(patch);
+    check(!buf->locked(), "unlockDirectRange clears locked state");
+    checkEq(backend->bufferSliceUploads.size(), size_t{1},
+            "unlockDirectRange calls uploadBufferDataSlice");
+    checkEq(backend->bufferSliceUploads.back().offset, std::uint64_t{64},
+            "unlockDirectRange preserves locked offset");
+    checkEq(backend->bufferSliceUploads.back().bytes.size(), size_t{32},
+            "unlockDirectRange preserves slice size");
+    check(buf->bytes()[64] == 0u,
+          "unlockDirectRange avoids copying back into core storage_");
+  }
+  checkEq(device->Release(), 0u, "release direct unlock range device");
+  checkEq(d3d->Release(), 0u, "release direct unlock range factory");
+}
+
 }  // namespace
 
 int main() {
@@ -316,6 +362,7 @@ int main() {
     testManagedDiscardRoutingUnaffectedByEnv();
     testPlainDefaultDiscardRoutingUnaffectedByEnv();
     testReadonlyDiscardUnlockUploadsNothingRegardlessOfEnv();
+    testDirectUnlockRangeRoutesSliceWithoutTouchingStorage();
   } catch (const TestFailure& error) {
     std::cerr << error.what() << '\n';
     return EXIT_FAILURE;

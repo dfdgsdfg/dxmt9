@@ -71,7 +71,10 @@ discard_range_upload_spec = executable(
 )
 
 test('dxmt9-discard-range-upload-off-spec', discard_range_upload_spec,
-     env: dxmt9_native_test_env_vars + ['DXMT_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
+     env: dxmt9_native_test_env_vars + [
+       'DXMT_DEBUG_DISABLE_SHADER_ARCHIVE=1',
+       'DXMT9_DISCARD_RANGE_UPLOAD=0',
+     ])
 test('dxmt9-discard-range-upload-on-spec', discard_range_upload_spec,
      env: dxmt9_native_test_env_vars + [
        'DXMT_DEBUG_DISABLE_SHADER_ARCHIVE=1',

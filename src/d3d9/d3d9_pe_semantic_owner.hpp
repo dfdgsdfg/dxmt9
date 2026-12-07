@@ -2185,7 +2185,11 @@ class PeSemanticBatchOwner final {
   static constexpr std::size_t maxSemanticBytes = MaxSemanticBytes;
   static constexpr std::size_t storageBytes = sizeof(Storage);
   static constexpr std::size_t warmRetainerCapacity =
-      MaxPins * (D3D9PePendingCommandRetainer::kWarmEpochs + 2u);
+      MaxPins >= 256u
+          ? std::max<std::size_t>(
+                MaxPins * (D3D9PePendingCommandRetainer::kWarmEpochs + 2u),
+                8192u)
+          : MaxPins * (D3D9PePendingCommandRetainer::kWarmEpochs + 2u);
 
   // Native tests use this tag to exercise the unavailable-owner contract
   // deterministically, without depending on host memory pressure.
@@ -3236,37 +3240,44 @@ class PeSemanticBatchOwner final {
     clearChunkState();
   }
 
-  // Successful settlement closes one chunk epoch while preserving recently
-  // used retainer entries. The typed slots and arenas are still cleared, so a
-  // later chunk reacquires its own slot; the retainer index refreshes the warm
-  // entry without another AddRef. This keeps settlement O(1) in owner state
-  // plus the retainer's bounded epoch sweep, matching CommandChunkBuilder.
-  bool settle() noexcept {
-    if (phaseObserver_) return settleObserved();
-    return settleUnobserved();
+  // Successful settlement closes one chunk and clears per-chunk arenas so a
+  // later chunk reacquires its own slots; the retainer index refreshes warm
+  // entries without another AddRef. Mid-frame flushes can pass
+  // `advanceRetainerEpoch == false` to keep the warm set live until Present
+  // unless headroom drops below a single chunk's worst-case retention delta.
+  bool settle(bool advanceRetainerEpoch = true) noexcept {
+    if (phaseObserver_) return settleObserved(advanceRetainerEpoch);
+    return settleUnobserved(advanceRetainerEpoch);
   }
 
   template <bool Observe>
-  bool settleBody() noexcept {
+  bool settleBody(bool advanceRetainerEpoch) noexcept {
+    constexpr std::size_t kMidFrameReserveHeadroom =
+        MaxPins * 6u < warmRetainerCapacity ? MaxPins * 6u : MaxPins;
+    const bool doAdvanceEpoch =
+        advanceRetainerEpoch ||
+        !retainer_.hasHeadroom(kMidFrameReserveHeadroom, warmRetainerCapacity);
     if constexpr (Observe) {
       auto settlePhase = phaseObserver_->beginOperation(
           PeSemanticOwnerPhase::SettleClear);
       if (!ready_ || recordCount_ == 0u) return false;
-      if (settlePhase.sampled()) {
-        // The snapshots are cold and sit outside the child timer.  The
-        // unsampled branch below contains no snapshot construction at all.
-        const auto retainerBefore = retainer_.epochSnapshot();
-        {
+      if (doAdvanceEpoch) {
+        if (settlePhase.sampled()) {
+          // The snapshots are cold and sit outside the child timer.  The
+          // unsampled branch below contains no snapshot construction at all.
+          const auto retainerBefore = retainer_.epochSnapshot();
+          {
+            auto retainerPhase = phaseObserver_->child(
+                PeSemanticOwnerPhase::SettleRetainerEpoch);
+            retainer_.endEpoch();
+          }
+          const auto retainerAfter = retainer_.epochSnapshot();
+          phaseObserver_->recordRetainerEpoch(retainerBefore, retainerAfter);
+        } else {
           auto retainerPhase = phaseObserver_->child(
               PeSemanticOwnerPhase::SettleRetainerEpoch);
           retainer_.endEpoch();
         }
-        const auto retainerAfter = retainer_.epochSnapshot();
-        phaseObserver_->recordRetainerEpoch(retainerBefore, retainerAfter);
-      } else {
-        auto retainerPhase = phaseObserver_->child(
-            PeSemanticOwnerPhase::SettleRetainerEpoch);
-        retainer_.endEpoch();
       }
       {
         auto ownerResetPhase = phaseObserver_->child(
@@ -3277,14 +3288,20 @@ class PeSemanticBatchOwner final {
       return true;
     }
     if (!ready_ || recordCount_ == 0u) return false;
-    retainer_.endEpoch();
+    if (doAdvanceEpoch) {
+      retainer_.endEpoch();
+    }
     clearChunkState();
     ++settledChunks_;
     return true;
   }
 
-  bool settleObserved() noexcept { return settleBody<true>(); }
-  bool settleUnobserved() noexcept { return settleBody<false>(); }
+  bool settleObserved(bool advanceRetainerEpoch = true) noexcept {
+    return settleBody<true>(advanceRetainerEpoch);
+  }
+  bool settleUnobserved(bool advanceRetainerEpoch = true) noexcept {
+    return settleBody<false>(advanceRetainerEpoch);
+  }
 
  private:
   void clearChunkState() noexcept {

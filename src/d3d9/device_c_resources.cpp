@@ -1296,11 +1296,21 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
     b->wow64Lock.rowBytes = actualSize;
     b->wow64Lock.rows = 1;
     b->wow64Lock.active = true;
-    const auto copyStart = std::chrono::steady_clock::now();
-    std::memcpy(b->wow64Lock.shadow.ptr, lock.data, actualSize);
-    shadowCopyNs += static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now() - copyStart).count());
+    const bool isDynamic = (b->desc.usage & 0x00000200u) != 0u;
+    const bool isWriteOnly = (b->desc.usage & 0x00000008u) != 0u;
+    const bool isDiscard = (flags & kD3DLockDiscard) != 0u;
+    const bool isNoOverwrite = (flags & kD3DLockNoOverwrite) != 0u;
+    const bool isReadOnly = (flags & kD3DLockReadOnly) != 0u;
+    const bool skipShadowPreCopy =
+        !isReadOnly && isDynamic &&
+        (isDiscard || (isWriteOnly && isNoOverwrite));
+    if (!skipShadowPreCopy) {
+      const auto copyStart = std::chrono::steady_clock::now();
+      std::memcpy(b->wow64Lock.shadow.ptr, lock.data, actualSize);
+      shadowCopyNs += static_cast<std::uint64_t>(
+          std::chrono::duration_cast<std::chrono::nanoseconds>(
+              std::chrono::steady_clock::now() - copyStart).count());
+    }
     shadowCopy = true;
     *data = b->wow64Lock.shadow.ptr;
     dxmt9DebugLog("buffer_lock shadow buffer=%p native=%p shadow=%p size=%u",
@@ -1356,17 +1366,32 @@ extern "C" int32_t dxmt9c_buffer_unlock(D9CBuffer* b) {
   const bool wasReadOnly = b->lastLockReadOnly;
   std::uint64_t writebackNs = 0;
   std::uint64_t writebackBytes = 0;
+  std::uint64_t coreNs = 0;
+  bool directRangeUnlocked = false;
   if (b->wow64Lock.active) {
     if (!b->lastLockReadOnly) {
-      const auto writebackStart = std::chrono::steady_clock::now();
-      std::memcpy(b->wow64Lock.nativePtr, b->wow64Lock.shadow.ptr, b->wow64Lock.rowBytes);
-      writebackNs = static_cast<std::uint64_t>(
-          std::chrono::duration_cast<std::chrono::nanoseconds>(
-              std::chrono::steady_clock::now() - writebackStart).count());
-      writebackBytes = b->wow64Lock.rowBytes;
-      dxmt9DebugLog("buffer_unlock shadow writeback buffer=%p native=%p shadow=%p size=%u",
-                    static_cast<void*>(b), b->wow64Lock.nativePtr, b->wow64Lock.shadow.ptr,
+      if (!offloadPlanned &&
+          b->obj->canDirectUnlockRange(b->wow64Lock.rowBytes)) {
+        const auto coreStart = std::chrono::steady_clock::now();
+        b->obj->unlockDirectRange(std::span<const std::uint8_t>(
+            static_cast<const std::uint8_t*>(b->wow64Lock.shadow.ptr),
+            b->wow64Lock.rowBytes));
+        coreNs = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now() - coreStart).count());
+        directRangeUnlocked = true;
+      } else {
+        const auto writebackStart = std::chrono::steady_clock::now();
+        std::memcpy(b->wow64Lock.nativePtr, b->wow64Lock.shadow.ptr,
                     b->wow64Lock.rowBytes);
+        writebackNs = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now() - writebackStart).count());
+        writebackBytes = b->wow64Lock.rowBytes;
+        dxmt9DebugLog("buffer_unlock shadow writeback buffer=%p native=%p shadow=%p size=%u",
+                      static_cast<void*>(b), b->wow64Lock.nativePtr, b->wow64Lock.shadow.ptr,
+                      b->wow64Lock.rowBytes);
+      }
     } else {
       dxmt9DebugLog("buffer_unlock shadow readonly buffer=%p native=%p shadow=%p size=%u",
                     static_cast<void*>(b), b->wow64Lock.nativePtr, b->wow64Lock.shadow.ptr,
@@ -1381,7 +1406,7 @@ extern "C" int32_t dxmt9c_buffer_unlock(D9CBuffer* b) {
       clearShadowLockState(b->wow64Lock);
     }
   }
-  if (offloadPlanned) {
+  if (!directRangeUnlocked && offloadPlanned) {
     const auto coreStart = std::chrono::steady_clock::now();
     const auto offloaded = dxmt9::d3d9::enqueueDirectManagedMutation(b);
     if (offloaded == dxmt9::d3d9::DirectMutationResult::
@@ -1435,11 +1460,13 @@ extern "C" int32_t dxmt9c_buffer_unlock(D9CBuffer* b) {
       return dxmt9::core::D3DERR_DEVICELOST;
     }
   }
-  const auto coreStart = std::chrono::steady_clock::now();
-  b->obj->unlock(!b->lastLockReadOnly);
-  const auto coreNs = static_cast<std::uint64_t>(
-      std::chrono::duration_cast<std::chrono::nanoseconds>(
-          std::chrono::steady_clock::now() - coreStart).count());
+  if (!directRangeUnlocked) {
+    const auto coreStart = std::chrono::steady_clock::now();
+    b->obj->unlock(!b->lastLockReadOnly);
+    coreNs = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - coreStart).count());
+  }
   if (!wasReadOnly && b->obj->desc().pool == dxmt9::core::Pool::Managed &&
       b->device &&
       b->device->mutationCompositionObserver) {

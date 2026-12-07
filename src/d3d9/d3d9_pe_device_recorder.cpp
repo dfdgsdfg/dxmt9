@@ -1207,7 +1207,9 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(
             poisonStateBlockTransaction();
             return D3DERR_DEVICELOST;
         }
-        (void)semanticOwner->settle();
+        const bool advanceRetainerEpoch =
+            reason == PeRecorderFlushReason::Present;
+        (void)semanticOwner->settle(advanceRetainerEpoch);
         if (semanticRecorderState_) semanticRecorderState_->cadenceBytes = 0u;
         recorderState_.chunkTransaction.discard();
     }

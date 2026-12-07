@@ -67,6 +67,8 @@ bool DirectEncodeQueue::enqueue(DirectQueueItem&& item, bool waitIfFull,
   item.fifoOrdinal = ++progress_.lastAdmittedOrdinal;
   if (wire) {
     wire->chunkSeqId = ++progress_.lastAdmittedSeqId;
+    lastAdmittedSeqAtomic_.store(progress_.lastAdmittedSeqId,
+                                 std::memory_order_release);
     if (wire->hasPresent) wire->presentOrdinal = ++progress_.lastPresentOrdinal;
   }
   if (outPresentOrdinal) *outPresentOrdinal = wire ? wire->presentOrdinal : 0;
@@ -110,14 +112,20 @@ bool DirectEncodeQueue::isFlushRequested() const {
 }
 
 void DirectEncodeQueue::requestFlushThroughSeq(std::uint64_t targetSeqId) {
-  std::lock_guard lock(mutex_);
-  if (targetSeqId == 0 || targetSeqId <= committedSeqId_ ||
-      targetSeqId <= progress_.completedSeqId) {
+  if (targetSeqId == 0 ||
+      targetSeqId <= committedSeqAtomic_.load(std::memory_order_acquire) ||
+      targetSeqId <= completedSeqAtomic_.load(std::memory_order_acquire) ||
+      targetSeqId <= flushThroughSeqAtomic_.load(std::memory_order_acquire)) {
     return;
   }
-  if (targetSeqId > flushThroughSeqId_) {
-    flushThroughSeqId_ = targetSeqId;
+  std::lock_guard lock(mutex_);
+  if (targetSeqId <= committedSeqId_ ||
+      targetSeqId <= progress_.completedSeqId ||
+      targetSeqId <= flushThroughSeqId_) {
+    return;
   }
+  flushThroughSeqId_ = targetSeqId;
+  flushThroughSeqAtomic_.store(targetSeqId, std::memory_order_release);
   consumerCv_.notify_one();
 }
 
@@ -125,6 +133,7 @@ void DirectEncodeQueue::markSeqCommitted(std::uint64_t committedSeqId) {
   std::lock_guard lock(mutex_);
   if (committedSeqId > committedSeqId_) {
     committedSeqId_ = committedSeqId;
+    committedSeqAtomic_.store(committedSeqId_, std::memory_order_release);
   }
 }
 
@@ -222,6 +231,7 @@ bool DirectEncodeQueue::recordPendingCompletion(DirectWireCompletionRecord&& com
   if (it->second.terminalFailure) {
     failedSeqId_ = failedSeqId_ == 0 ? seq : std::min(failedSeqId_, seq);
     progress_.failStop = true;
+    failStopAtomic_.store(true, std::memory_order_release);
     broadcast();
   }
   return true;
@@ -239,6 +249,7 @@ void DirectEncodeQueue::markFailedPrefixDrainedFrom(std::uint64_t firstSeqId) {
   std::lock_guard lock(mutex_);
   failedSeqId_ = failedSeqId_ == 0 ? firstSeqId : std::min(failedSeqId_, firstSeqId);
   progress_.failStop = true;
+  failStopAtomic_.store(true, std::memory_order_release);
   for (auto& [seq, record] : pending_) {
     if (seq < firstSeqId) continue;
     record.terminalFailure = true;
@@ -256,6 +267,7 @@ bool DirectEncodeQueue::advanceWaterlineAndRetire(std::uint64_t completedSeqId,
       presentCompletedSeqId < progress_.presentCompletedSeqId ||
       (failedSeqId_ != 0 && completedSeqId >= failedSeqId_)) return false;
   progress_.completedSeqId = completedSeqId;
+  completedSeqAtomic_.store(completedSeqId, std::memory_order_release);
   progress_.presentCompletedSeqId = presentCompletedSeqId;
   for (auto it = pending_.begin(); it != pending_.end();) {
     if (canRetireChunkCompletion(completedSeqId, it->second.chunkSeqId,
@@ -303,6 +315,7 @@ void DirectEncodeQueue::broadcast() {
 void DirectEncodeQueue::enterFailStop() {
   std::lock_guard lock(mutex_);
   progress_.failStop = true;
+  failStopAtomic_.store(true, std::memory_order_release);
   broadcast();
 }
 void DirectEncodeQueue::requestShutdown() {

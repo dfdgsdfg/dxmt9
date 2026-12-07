@@ -1724,6 +1724,13 @@ class BackendDevice {
     (void)byteCount;
     uploadBufferData(handle, fullBytes);
   }
+  virtual void uploadBufferDataSlice(BufferHandle handle,
+                                     u64 offset,
+                                     std::span<const u8> rangeBytes) {
+    (void)handle;
+    (void)offset;
+    (void)rangeBytes;
+  }
   virtual void uploadTextureLevel(TextureHandle handle, u32 level, u32 width, u32 height,
                                   u32 depth, u32 pitch, u32 slicePitch,
                                   std::span<const u8> bytes) {
@@ -1883,6 +1890,8 @@ class Buffer {
   std::shared_ptr<Device> device() const noexcept { return owner_.lock(); }
   LockedRegion lock(u64 offset, u64 size, u32 flags);
   void unlock(bool upload = true);
+  bool canDirectUnlockRange(size_t rangeSize) const noexcept;
+  void unlockDirectRange(std::span<const u8> writtenRange);
   void invalidate();
   std::span<const u8> bytes() const noexcept { return storage_; }
 

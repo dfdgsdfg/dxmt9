@@ -128,6 +128,12 @@ public:
     if (backend_)
       backend_->uploadBufferDataRange(handle, fullBytes, offset, byteCount);
   }
+  void uploadBufferDataSlice(
+      BufferHandle handle, std::uint64_t offset,
+      std::span<const std::uint8_t> rangeBytes) override {
+    if (backend_)
+      backend_->uploadBufferDataSlice(handle, offset, rangeBytes);
+  }
   void uploadTextureLevel(TextureHandle handle, std::uint32_t level,
                           std::uint32_t w, std::uint32_t h,
                           std::uint32_t depth, std::uint32_t pitch,
