@@ -309,6 +309,79 @@ int main() {
   assert(managed->mutationOffloadPlanned);
   assert(dxmt9c_buffer_unlock(managed) == core::D3D_OK);
   assert(d3d9::drainDirectQueue(device));
+  checkDrain([&] {
+    auto* t = dxmt9c_device_create_texture(device, 4, 4, 1, 0, 21, 1);
+    if (!t) return false;
+    dxmt9c_texture_release(t);
+    return true;
+  }, true);
+  checkDrain([&] {
+    auto* s = dxmt9c_device_create_offscreen_surface(device, 4, 4, 21, 2, nullptr);
+    if (!s) return false;
+    dxmt9c_surface_release(s);
+    return true;
+  }, true);
+  checkDrain([&] {
+    auto* b = dxmt9c_device_create_vertex_buffer(device, 16, 0, 0, 0);
+    if (!b) return false;
+    dxmt9c_buffer_release(b);
+    return true;
+  }, true);
+  auto* managedTex = dxmt9c_device_create_texture(device, 4, 4, 1, 0, 21, 1);
+  auto* managedSurf = managedTex ? dxmt9c_texture_get_surface_level(managedTex, 0) : nullptr;
+  auto* sysmemSurf = dxmt9c_device_create_offscreen_surface(device, 4, 4, 21, 2, nullptr);
+  assert(managedTex && managedSurf && sysmemSurf);
+  D9CLockedRect texLr{};
+  checkDrain([&] { return dxmt9c_texture_lock_rect(managedTex, 0, &texLr, nullptr, 0) == core::D3D_OK; }, true);
+  checkDrain([&] { return dxmt9c_texture_unlock_rect(managedTex, 0) == core::D3D_OK; }, true);
+  checkDrain([&] { return dxmt9c_surface_lock_rect(managedSurf, &texLr, nullptr, 0) == core::D3D_OK; }, true);
+  checkDrain([&] { return dxmt9c_surface_unlock_rect(managedSurf) == core::D3D_OK; }, true);
+  checkDrain([&] { return dxmt9c_surface_lock_rect(sysmemSurf, &texLr, nullptr, 0) == core::D3D_OK; }, true);
+  checkDrain([&] { return dxmt9c_surface_unlock_rect(sysmemSurf) == core::D3D_OK; }, true);
+  checkDrain([&] {
+    if (dxmt9c_surface_lock_rect(rt, &texLr, nullptr, 0) != core::D3D_OK) return false;
+    return true;
+  }, false);
+  checkDrain([&] { return dxmt9c_surface_unlock_rect(rt) == core::D3D_OK; }, true);
+  // Admitting managedTex in a chunk arms per-resource GPU idle gating on unlock.
+  {
+    D9CCommandChunkWireDrawHeader bindState{};
+    bindState.sectionCount = 1;
+    bindState.sectionTableOffset = sizeof(bindState);
+    bindState.sectionPayloadOffset = sizeof(bindState) + sizeof(D9CCommandChunkWireSectionDesc);
+    const D9CCommandChunkWireTextureBinding texBind{0, 1, 0, 0};
+    const D9CCommandChunkWireSectionDesc texSec{
+        2, sizeof(texBind), 1, bindState.sectionPayloadOffset, sizeof(texBind)};
+    const auto bindBytes = bindState.sectionPayloadOffset + sizeof(texBind);
+    const D9CCommandChunkWireRecordHeader bindRec{28, 0, 0, static_cast<unsigned>(bindBytes), 0, 1, 0, 0};
+    const D9CCommandChunkWireHandleEntry texHandle{
+        D9C_CHUNK_HANDLE_KIND_TEXTURE, managedTex->wireIdentity.generation, managedTex->wireIdentity.objectId};
+    const D9CCommandChunkWireHeader bindHeader{2, 48, 32, 16, 48, 1,
+        48 + sizeof(bindRec), 1, 48 + sizeof(bindRec) + sizeof(texHandle),
+        static_cast<unsigned>(bindBytes), 0, 0};
+    std::vector<std::byte> texBlob(bindHeader.payloadArenaOffset + bindHeader.payloadArenaSize);
+    std::memcpy(texBlob.data(), &bindHeader, sizeof(bindHeader));
+    std::memcpy(texBlob.data() + bindHeader.recordTableOffset, &bindRec, sizeof(bindRec));
+    std::memcpy(texBlob.data() + bindHeader.handleTableOffset, &texHandle, sizeof(texHandle));
+    auto* bp = texBlob.data() + bindHeader.payloadArenaOffset;
+    std::memcpy(bp, &bindState, sizeof(bindState));
+    std::memcpy(bp + bindState.sectionTableOffset, &texSec, sizeof(texSec));
+    std::memcpy(bp + bindState.sectionPayloadOffset, &texBind, sizeof(texBind));
+    const auto bindAddr = reinterpret_cast<std::uintptr_t>(texBlob.data());
+    D9CCommandChunk bindChunk{};
+    bindChunk.version = D9C_COMMAND_CHUNK_VERSION;
+    bindChunk.recordCount = 1;
+    bindChunk.handleCount = 1;
+    bindChunk.recordBytes = texBlob.size();
+    bindChunk.records = {static_cast<std::uint32_t>(bindAddr), static_cast<std::uint32_t>(bindAddr >> 32)};
+    assert(dxmt9c_device_commit_chunk(device, &bindChunk) == core::D3D_OK);
+    assert(d3d9::drainDirectQueue(device, "admit-managed-tex"));
+  }
+  assert(managedTex->everAdmittedToDirectWire.load());
+  checkDrain([&] { return d3d9::drainDirectQueueForTextureLock(managedTex, 0); }, true);
+  checkDrain([&] { return d3d9::drainDirectQueueForTextureUnlock(managedTex); }, false);
+  checkDrain([&] { return d3d9::drainDirectQueueForSurfaceLock(managedSurf, 0); }, true);
+  checkDrain([&] { return d3d9::drainDirectQueueForSurfaceUnlock(managedSurf); }, false);
   upper->directEncodeQueue()->enterFailStop();
   assert(dxmt9c_device_get_caps(device, &caps) == core::D3DERR_DEVICELOST);
   assert(dxmt9c_device_check_device_multisample(device, 21, 0, 1) == core::D3DERR_DEVICELOST);
@@ -330,6 +403,16 @@ int main() {
     assert(mapped == nullptr);
     assert(dxmt9c_buffer_unlock(dynamic) == core::D3DERR_DEVICELOST);
   }
+  assert(dxmt9c_device_create_texture(device, 4, 4, 1, 0, 21, 1) == nullptr);
+  texLr.bits = managedTex;
+  assert(dxmt9c_texture_lock_rect(managedTex, 0, &texLr, nullptr, 0) == core::D3DERR_DEVICELOST);
+  assert(texLr.bits == nullptr && texLr.pitch == 0);
+  texLr.bits = sysmemSurf;
+  assert(dxmt9c_surface_lock_rect(sysmemSurf, &texLr, nullptr, 0) == core::D3DERR_DEVICELOST);
+  assert(texLr.bits == nullptr && texLr.pitch == 0);
+  dxmt9c_surface_release(sysmemSurf);
+  dxmt9c_surface_release(managedSurf);
+  dxmt9c_texture_release(managedTex);
   dxmt9c_buffer_release(plain);
   dxmt9c_buffer_release(dynamic);
   dxmt9c_buffer_release(managed);

@@ -70,6 +70,18 @@ void D3D9PeBufferContext::ReleaseDefaultPoolResourceRefForChild() noexcept {
 HRESULT D3D9PeSurfaceTextureContext::FlushPeRecorderForChild() noexcept {
   return device ? device->FlushPeRecorderForChild() : S_OK;
 }
+HRESULT D3D9PeSurfaceTextureContext::FlushPeRecorderForTextureHazardForChild(
+    const dxmt9::d3d9::pe::TextureRef &texture) noexcept {
+  return device ? device->FlushPeRecorderForTextureHazardForChild(texture)
+                : S_OK;
+}
+HRESULT D3D9PeSurfaceTextureContext::FlushPeRecorderForSurfaceHazardForChild(
+    const dxmt9::d3d9::pe::SurfaceRef &surface,
+    const dxmt9::d3d9::pe::TextureRef &ownerTexture) noexcept {
+  return device ? device->FlushPeRecorderForSurfaceHazardForChild(surface,
+                                                                  ownerTexture)
+                : S_OK;
+}
 
 
 

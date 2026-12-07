@@ -322,9 +322,10 @@ static uint32_t formatBytesPerPixel(uint32_t fmt) {
       return D3DERR_INVALIDCALL;
     }
   }
-  const HRESULT flushHr = flushChildRecorder(recorder);
-  if (FAILED(flushHr))
-    return flushHr;
+  // Box locks target volume textures (never render targets / depth stencils).
+  // No pre-lock PE chunk flush is needed; UnlockBox flushes selectively when
+  // the owning texture is referenced by the open PE chunk or active bindings.
+  (void)recorder;
 
   D9CLockedRect lockedRect{};
   D9CRect rect{};
@@ -362,11 +363,16 @@ static uint32_t formatBytesPerPixel(uint32_t fmt) {
   return S_OK;
 }
 
-[[nodiscard]] static HRESULT unlockTextureBox(D9CTexture *texture, UINT level,
-                                D3D9PeSurfaceTextureContext *recorder) {
-  const HRESULT flushHr = flushChildRecorder(recorder);
-  if (FAILED(flushHr))
-    return flushHr;
+[[nodiscard]] static HRESULT unlockTextureBox(
+    D9CTexture *texture, UINT level,
+    const dxmt9::d3d9::pe::TextureRef &wireObject,
+    D3D9PeSurfaceTextureContext *recorder) {
+  if (recorder) {
+    const HRESULT flushHr =
+        recorder->FlushPeRecorderForTextureHazardForChild(wireObject);
+    if (FAILED(flushHr))
+      return flushHr;
+  }
   return hr32(dxmt9c_texture_unlock_rect(texture, level));
 }
 
@@ -557,6 +563,7 @@ class D3D9SurfaceImpl final : public IDirect3DSurface9 {
   DWORD lockFlags_ = 0u;
   void *lockBits_ = nullptr;
   dxmt9::d3d9::pe::SurfaceRef wireObject_{};
+  dxmt9::d3d9::pe::TextureRef parentTextureWire_{};
   bool textureAlias_ = false;
   // Wine d3d9 conformance: surfaces obtained through
   // IDirect3DTexture9::GetSurfaceLevel share their lock state with the
@@ -591,7 +598,10 @@ public:
                   std::uint32_t = 0u,
                   const PeBorrowedSurfaceHandle *borrowed = nullptr)
       : s_(s), device_(device), container_(container), context_(recorder),
-        diagnostics_(diagnostics), textureAlias_(parentTexture != nullptr),
+        diagnostics_(diagnostics),
+        parentTextureWire_(parentTexture ? *parentTexture
+                                         : dxmt9::d3d9::pe::TextureRef{}),
+        textureAlias_(parentTexture != nullptr),
         userMemory_(userMemory), userMemoryPitch_(userMemoryPitch),
         ownsHandle_(borrowed == nullptr) {
     if (device_)
@@ -820,9 +830,13 @@ public:
     // keeps a malformed Lock from committing pending records.
     if (locked_)
       return D3DERR_INVALIDCALL;
+    bool isRtOrDs = descValid_ &&
+        (desc_.usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) != 0u;
     {
       D9CSurfaceDesc desc{};
       if (SUCCEEDED(cachedSurfaceDescOrFetch(s_, desc_, descValid_, desc))) {
+        isRtOrDs =
+            (desc.usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) != 0u;
         if (pRect && !rectWithinExtents(pRect, desc.width, desc.height))
           return D3DERR_INVALIDCALL;
         // Wine d3d9 test_resource_access (base-pool variant,
@@ -856,9 +870,11 @@ public:
           userMemoryPitch_, userMemory_);
       return S_OK;
     }
-    const HRESULT flushHr = flushChildRecorder(context_);
-    if (FAILED(flushHr))
-      return flushHr;
+    if (isRtOrDs) {
+      const HRESULT flushHr = flushChildRecorder(context_);
+      if (FAILED(flushHr))
+        return flushHr;
+    }
     dxmt9DeviceDebugLog("surface_lock_rect surface=%p flags=0x%x rect=%s", this,
                         (unsigned)flags, pRect ? "<custom>" : "<full>");
     D9CLockedRect lr{};
@@ -906,9 +922,12 @@ public:
     if (!locked_ && !ownerIsTexture2D_) {
       return D3DERR_INVALIDCALL;
     }
-    const HRESULT flushHr = flushChildRecorder(context_);
-    if (FAILED(flushHr))
-      return flushHr;
+    if (!(locked_ && (lockFlags_ & D3DLOCK_READONLY) != 0u) && context_) {
+      const HRESULT flushHr = context_->FlushPeRecorderForSurfaceHazardForChild(
+          wireObject_, parentTextureWire_);
+      if (FAILED(flushHr))
+        return flushHr;
+    }
     HRESULT hr = hr32(dxmt9c_surface_unlock_rect(s_));
     // Wine d3d9 conformance: 2D-texture-derived surfaces accept a
     // redundant Unlock with S_OK (wined3d treats the per-level Unlock
@@ -1301,9 +1320,12 @@ public:
     // authoritative for the in-flight state.
     if (level >= dxmt9c_texture_get_level_count(t_))
       return D3DERR_INVALIDCALL;
+    bool isRtOrDs = false;
     {
       D9CSurfaceDesc desc{};
       if (SUCCEEDED(textureLevelDesc(t_, level, &desc))) {
+        isRtOrDs =
+            (desc.usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) != 0u;
         if (!rectWithinExtents(pRect, desc.width, desc.height))
           return D3DERR_INVALIDCALL;
         if (!lockDiscardIsValid(flags, desc.usage))
@@ -1335,9 +1357,11 @@ public:
           userMemoryPitch_, userMemory_);
       return S_OK;
     }
-    const HRESULT flushHr = flushChildRecorder(context_);
-    if (FAILED(flushHr))
-      return flushHr;
+    if (isRtOrDs) {
+      const HRESULT flushHr = flushChildRecorder(context_);
+      if (FAILED(flushHr))
+        return flushHr;
+    }
     dxmt9DeviceDebugLog(
         "texture_lock_rect texture=%p level=%u flags=0x%x rect=%s", this,
         (unsigned)level, (unsigned)flags, pRect ? "<custom>" : "<full>");
@@ -1373,9 +1397,12 @@ public:
       lockFlags_ = 0u;
       return S_OK;
     }
-    const HRESULT flushHr = flushChildRecorder(context_);
-    if (FAILED(flushHr))
-      return flushHr;
+    if (context_) {
+      const HRESULT flushHr =
+          context_->FlushPeRecorderForTextureHazardForChild(wireObject_);
+      if (FAILED(flushHr))
+        return flushHr;
+    }
     dxmt9DeviceDebugLog("texture_unlock_rect texture=%p level=%u", this,
                         (unsigned)level);
     const HRESULT hr = hr32(dxmt9c_texture_unlock_rect(t_, level));
@@ -1675,9 +1702,15 @@ public:
           "CubeTexture::LockRect", DXMT9_PE_CALLSITE_PC());
     if (!pLR)
       return D3DERR_INVALIDCALL;
-    const HRESULT flushHr = flushChildRecorder(context_);
-    if (FAILED(flushHr))
-      return flushHr;
+    {
+      D9CSurfaceDesc desc{};
+      if (SUCCEEDED(textureLevelDesc(t_, level, &desc)) &&
+          (desc.usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) != 0u) {
+        const HRESULT flushHr = flushChildRecorder(context_);
+        if (FAILED(flushHr))
+          return flushHr;
+      }
+    }
     UINT idx = 0;
     if (!subresourceIndex(face, level, idx))
       return D3DERR_INVALIDCALL;
@@ -1696,9 +1729,12 @@ public:
   }
   HRESULT STDMETHODCALLTYPE UnlockRect(D3DCUBEMAP_FACES face,
                                        UINT level) noexcept override {
-    const HRESULT flushHr = flushChildRecorder(context_);
-    if (FAILED(flushHr))
-      return flushHr;
+    if (context_) {
+      const HRESULT flushHr =
+          context_->FlushPeRecorderForTextureHazardForChild(wireObject_);
+      if (FAILED(flushHr))
+        return flushHr;
+    }
     UINT idx = 0;
     if (!subresourceIndex(face, level, idx))
       return D3DERR_INVALIDCALL;
@@ -1841,7 +1877,7 @@ public:
     return hr;
   }
   HRESULT STDMETHODCALLTYPE UnlockBox() noexcept override {
-    const HRESULT hr = unlockTextureBox(t_, level_, context_);
+    const HRESULT hr = unlockTextureBox(t_, level_, wireObject_, context_);
 
     return hr;
   }
@@ -2071,7 +2107,7 @@ public:
   HRESULT STDMETHODCALLTYPE UnlockBox(UINT level) noexcept override {
     if (level >= dxmt9c_texture_get_level_count(t_))
       return D3DERR_INVALIDCALL;
-    const HRESULT hr = unlockTextureBox(t_, level, context_);
+    const HRESULT hr = unlockTextureBox(t_, level, wireObject_, context_);
     if (SUCCEEDED(hr) && level == 0u)
       autogenState_.markDirty();
 

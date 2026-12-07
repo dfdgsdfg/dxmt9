@@ -2318,6 +2318,11 @@ public:
     void PoisonStateBlockRecorderForChild() noexcept;
     HRESULT FlushPeRecorderForBufferHazardForChild(
         const dxmt9::d3d9::pe::BufferRef &buffer) noexcept;
+    HRESULT FlushPeRecorderForTextureHazardForChild(
+        const dxmt9::d3d9::pe::TextureRef &texture) noexcept;
+    HRESULT FlushPeRecorderForSurfaceHazardForChild(
+        const dxmt9::d3d9::pe::SurfaceRef &surface,
+        const dxmt9::d3d9::pe::TextureRef &ownerTexture) noexcept;
     bool IsStateBlockRecordingForChild() const noexcept;
     void InvalidateStateBlockShadowForChild() noexcept;
     void AddDefaultPoolResourceRefForChild() noexcept;

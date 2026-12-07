@@ -19,81 +19,109 @@
 // hold queued chunks that write or read the same resource, and a direct call
 // that skips the fence observes them out of program order.
 //
-// Fence:      lock/unlock (both halves -- unlock is where a write publishes),
-//             mip generation, direct sampling, palette upload, LOD clamp
-//             (it notifies the owner), and resource creation.
-// Do not drain: wire-identity and desc/level/container getters. They read
-//             wrapper-cached metadata the replay never touches, but still
-//             acquire-check terminal state. Addref/release alone remain
-//             reachable after fail-stop so wrapper teardown cannot leak.
-//
-// The fence used to cover create_* and buffer_lock only, which reads as a list
-// rather than a rule; the lock/unlock pairs below were unfenced with no
-// exemption note (contrast the measured one on begin/end_scene in
-// device_c_bridge_device_state_draw.cpp).
+// Fence:      unlock (via per-resource GPU idle wait when admitted to DirectWire),
+//             RT/DS lock, shared open (sharedHandle && *sharedHandle != 0),
+//             mip generation, direct sampling, palette upload, and LOD clamp.
+// Do not drain: fresh non-shared resource creation (Pool uses HandleArena locks),
+//             non-RT/DS LockRect (writes CPU shadow until unlock), standalone
+//             Surface UnlockRect, wire-identity, and desc/level/container getters.
+//             Terminal state is still checked on all non-refcount entry points;
+//             addref/release remain reachable after fail-stop so teardown cannot leak.
 
 extern "C" D9CTexture* dxmt9c_device_create_texture(D9CDevice* arg0, uint32_t w, uint32_t h, uint32_t levels, uint32_t usage, uint32_t fmt, uint32_t pool) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_create_texture");
+  DXMT9_TERMINAL_OR_RETURN(arg0);
   return dxmt9p_device_create_texture(arg0, w, h, levels, usage, fmt, pool);
 }
 
 extern "C" D9CTexture* dxmt9c_device_create_texture_shared(D9CDevice* arg0, uint32_t w, uint32_t h, uint32_t levels, uint32_t usage, uint32_t fmt, uint32_t pool, uint64_t* sharedHandle) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_create_texture_shared");
+  if (sharedHandle && *sharedHandle != 0u) {
+    DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_create_texture_shared");
+  } else {
+    DXMT9_TERMINAL_OR_RETURN(arg0);
+  }
   return dxmt9p_device_create_texture_shared(arg0, w, h, levels, usage, fmt, pool, sharedHandle);
 }
 
 extern "C" D9CTexture* dxmt9c_device_create_cube_texture(D9CDevice* arg0, uint32_t size, uint32_t levels, uint32_t usage, uint32_t fmt, uint32_t pool) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_create_cube_texture");
+  DXMT9_TERMINAL_OR_RETURN(arg0);
   return dxmt9p_device_create_cube_texture(arg0, size, levels, usage, fmt, pool);
 }
 
 extern "C" D9CTexture* dxmt9c_device_create_cube_texture_shared(D9CDevice* arg0, uint32_t size, uint32_t levels, uint32_t usage, uint32_t fmt, uint32_t pool, uint64_t* sharedHandle) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_create_cube_texture_shared");
+  if (sharedHandle && *sharedHandle != 0u) {
+    DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_create_cube_texture_shared");
+  } else {
+    DXMT9_TERMINAL_OR_RETURN(arg0);
+  }
   return dxmt9p_device_create_cube_texture_shared(arg0, size, levels, usage, fmt, pool, sharedHandle);
 }
 
 extern "C" D9CTexture* dxmt9c_device_create_volume_texture(D9CDevice* arg0, uint32_t w, uint32_t h, uint32_t d, uint32_t levels, uint32_t usage, uint32_t fmt, uint32_t pool) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_create_volume_texture");
+  DXMT9_TERMINAL_OR_RETURN(arg0);
   return dxmt9p_device_create_volume_texture(arg0, w, h, d, levels, usage, fmt, pool);
 }
 
 extern "C" D9CTexture* dxmt9c_device_create_volume_texture_shared(D9CDevice* arg0, uint32_t w, uint32_t h, uint32_t d, uint32_t levels, uint32_t usage, uint32_t fmt, uint32_t pool, uint64_t* sharedHandle) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_create_volume_texture_shared");
+  if (sharedHandle && *sharedHandle != 0u) {
+    DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_create_volume_texture_shared");
+  } else {
+    DXMT9_TERMINAL_OR_RETURN(arg0);
+  }
   return dxmt9p_device_create_volume_texture_shared(arg0, w, h, d, levels, usage, fmt, pool, sharedHandle);
 }
 
 extern "C" D9CBuffer* dxmt9c_device_create_vertex_buffer(D9CDevice* arg0, uint32_t length, uint32_t usage, uint32_t fvf, uint32_t pool) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_create_vertex_buffer");
+  DXMT9_TERMINAL_OR_RETURN(arg0);
   return dxmt9p_device_create_vertex_buffer(arg0, length, usage, fvf, pool);
 }
 
 extern "C" D9CBuffer* dxmt9c_device_create_vertex_buffer_shared(D9CDevice* arg0, uint32_t length, uint32_t usage, uint32_t fvf, uint32_t pool, uint64_t* sharedHandle) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_create_vertex_buffer_shared");
+  if (sharedHandle && *sharedHandle != 0u) {
+    DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_create_vertex_buffer_shared");
+  } else {
+    DXMT9_TERMINAL_OR_RETURN(arg0);
+  }
   return dxmt9p_device_create_vertex_buffer_shared(arg0, length, usage, fvf, pool, sharedHandle);
 }
 
 extern "C" D9CBuffer* dxmt9c_device_create_index_buffer(D9CDevice* arg0, uint32_t length, uint32_t usage, uint32_t fmt, uint32_t pool) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_create_index_buffer");
+  DXMT9_TERMINAL_OR_RETURN(arg0);
   return dxmt9p_device_create_index_buffer(arg0, length, usage, fmt, pool);
 }
 
 extern "C" D9CBuffer* dxmt9c_device_create_index_buffer_shared(D9CDevice* arg0, uint32_t length, uint32_t usage, uint32_t fmt, uint32_t pool, uint64_t* sharedHandle) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_create_index_buffer_shared");
+  if (sharedHandle && *sharedHandle != 0u) {
+    DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_create_index_buffer_shared");
+  } else {
+    DXMT9_TERMINAL_OR_RETURN(arg0);
+  }
   return dxmt9p_device_create_index_buffer_shared(arg0, length, usage, fmt, pool, sharedHandle);
 }
 
 extern "C" D9CSurface* dxmt9c_device_create_render_target(D9CDevice* arg0, uint32_t w, uint32_t h, uint32_t fmt, uint32_t msType, uint32_t msQuality, uint32_t lockable, uint64_t* sharedHandle) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_create_render_target");
+  if (sharedHandle && *sharedHandle != 0u) {
+    DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_create_render_target");
+  } else {
+    DXMT9_TERMINAL_OR_RETURN(arg0);
+  }
   return dxmt9p_device_create_render_target(arg0, w, h, fmt, msType, msQuality, lockable, sharedHandle);
 }
 
 extern "C" D9CSurface* dxmt9c_device_create_depth_stencil(D9CDevice* arg0, uint32_t w, uint32_t h, uint32_t fmt, uint32_t msType, uint32_t msQuality, uint32_t discard, uint64_t* sharedHandle) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_create_depth_stencil");
+  if (sharedHandle && *sharedHandle != 0u) {
+    DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_create_depth_stencil");
+  } else {
+    DXMT9_TERMINAL_OR_RETURN(arg0);
+  }
   return dxmt9p_device_create_depth_stencil(arg0, w, h, fmt, msType, msQuality, discard, sharedHandle);
 }
 
 extern "C" D9CSurface* dxmt9c_device_create_offscreen_surface(D9CDevice* arg0, uint32_t w, uint32_t h, uint32_t fmt, uint32_t pool, uint64_t* sharedHandle) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_create_offscreen_surface");
+  if (sharedHandle && *sharedHandle != 0u) {
+    DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_create_offscreen_surface");
+  } else {
+    DXMT9_TERMINAL_OR_RETURN(arg0);
+  }
   return dxmt9p_device_create_offscreen_surface(arg0, w, h, fmt, pool, sharedHandle);
 }
 
@@ -112,12 +140,20 @@ extern "C" int32_t dxmt9c_texture_get_wire_identity(
 }
 
 extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* arg0, uint32_t level, D9CLockedRect* out, const D9CRect* arg3, uint32_t flags) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_texture_lock_rect");
+  if (!dxmt9::d3d9::drainDirectQueueForTextureLock(arg0, flags)) {
+    if (out) {
+      out->pitch = 0;
+      out->bits = nullptr;
+    }
+    return dxmt9::core::D3DERR_DEVICELOST;
+  }
   return dxmt9p_texture_lock_rect(arg0, level, out, arg3, flags);
 }
 
 extern "C" int32_t dxmt9c_texture_unlock_rect(D9CTexture* arg0, uint32_t level) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_texture_unlock_rect");
+  if (!dxmt9::d3d9::drainDirectQueueForTextureUnlock(arg0)) {
+    return dxmt9::core::D3DERR_DEVICELOST;
+  }
   return dxmt9p_texture_unlock_rect(arg0, level);
 }
 
@@ -209,12 +245,20 @@ extern "C" int32_t dxmt9c_surface_get_wire_identity(
 }
 
 extern "C" int32_t dxmt9c_surface_lock_rect(D9CSurface* arg0, D9CLockedRect* arg1, const D9CRect* arg2, uint32_t flags) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_surface_lock_rect");
+  if (!dxmt9::d3d9::drainDirectQueueForSurfaceLock(arg0, flags)) {
+    if (arg1) {
+      arg1->pitch = 0;
+      arg1->bits = nullptr;
+    }
+    return dxmt9::core::D3DERR_DEVICELOST;
+  }
   return dxmt9p_surface_lock_rect(arg0, arg1, arg2, flags);
 }
 
 extern "C" int32_t dxmt9c_surface_unlock_rect(D9CSurface* arg0) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_surface_unlock_rect");
+  if (!dxmt9::d3d9::drainDirectQueueForSurfaceUnlock(arg0)) {
+    return dxmt9::core::D3DERR_DEVICELOST;
+  }
   return dxmt9p_surface_unlock_rect(arg0);
 }
 

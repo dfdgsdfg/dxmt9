@@ -1189,6 +1189,90 @@ int main() {
         dxmt9c_texture_release(texOther);
       }
       {
+        // WAR hazard test: an async GPU draw reading MANAGED texture `tex` followed
+        // immediately by LockRect/UnlockRect overwrite must wait for `tex`'s GPU
+        // completion before publishing the new bytes.
+        Fixture warFixture;
+        auto* tex = dxmt9c_device_create_texture(warFixture.device, 1, 1, 1, 0, 21, 1);
+        auto* rtA = dxmt9c_device_create_render_target(
+            warFixture.device, kSize, kSize, 21, 0, 0, 0, nullptr);
+        auto* rtB = dxmt9c_device_create_render_target(
+            warFixture.device, kSize, kSize, 21, 0, 0, 0, nullptr);
+        check(tex && rtA && rtB, "WAR hazard test resources");
+        const std::array<unsigned, 15> psTex0{
+            0xffff0200,
+            0x0200001f, 0x80000000, 0xb0030000,
+            0x0200001f, 0x90000000, 0xa00f0800,
+            0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40800,
+            0x02000001, 0x800f0800, 0x80e40000, 0xffff};
+        const std::array<unsigned, 11> vsPass{
+            0xfffe0300,
+            0x0200001f, 0x80000000, 0x900f0000,
+            0x0200001f, 0x80000000, 0xe00f0000,
+            0x02000001, 0xe00f0000, 0x90e40000,
+            0x0000ffff};
+        auto* ps = dxmt9c_device_create_pixel_shader(warFixture.device, psTex0.data());
+        auto* vs = dxmt9c_device_create_vertex_shader(warFixture.device, vsPass.data());
+        check(ps && vs, "WAR hazard shaders");
+
+        auto writeTex = [&](unsigned color) {
+          D9CLockedRect lr{};
+          check(dxmt9c_texture_lock_rect(tex, 0, &lr, nullptr, 0) == 0 && lr.bits,
+              "WAR tex lock");
+          std::memcpy(lr.bits, &color, sizeof(color));
+          check(dxmt9c_texture_unlock_rect(tex, 0) == 0, "WAR tex unlock");
+        };
+        struct TexVertex { float x, y, z, rhw; unsigned color; float u, v; };
+        auto buildSampleDraw = [&](D9CSurface* rt) {
+          Wire w;
+          bind(w, warFixture);
+          const auto rtH = w.handle(rt->wireIdentity);
+          const auto texH = w.handle(tex->wireIdentity);
+          const auto vsH = w.handle(vs->wireIdentity);
+          const auto psH = w.handle(ps->wireIdentity);
+          w.record(28, state({}, {
+              section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, rtH, 0}),
+              section(2, D9CCommandChunkWireTextureBinding{0, 1, texH, 0}),
+              section(5, D9CCommandChunkWireVertexInput{1, 0, 0x144, kNull}),
+              arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{{
+                  {0, 1, vsH, 0}, {1, 1, psH, 0}}})}));
+          clear(w, 1, 0xff000000u);
+          D9CCommandChunkWireDrawHeader h{};
+          h.primitiveType = 4; h.primitiveCount = 1; h.stride = sizeof(TexVertex);
+          auto vertices = arraySection(25, std::array<TexVertex, 3>{{
+              {-1, -1, .5f, 1, 0xffffffff, 0, 0},
+              {33, -1, .5f, 1, 0xffffffff, 2, 0},
+              {-1, 33, .5f, 1, 0xffffffff, 0, 2}}});
+          vertices.elementSize = 1; vertices.count = vertices.bytes.size();
+          w.record(3, state(h, {vertices}));
+          return w;
+        };
+
+        writeTex(0xffff0000u); // RED
+        warFixture.commitAsync(buildSampleDraw(rtA));
+        // Overwrite immediately without manual drainDirectQueue: unlock must serialize after rtA draw.
+        writeTex(0xff00ff00u); // GREEN
+        warFixture.submit(buildSampleDraw(rtB));
+
+        auto verifySurfaceColor = [&](D9CSurface* rt, unsigned expected) {
+          core::ReadbackPixels rb;
+          check(warFixture.upper()->readbackSurface({.source = rt->obj->handle()}, rb),
+              "WAR readback");
+          check(rb.bytes.size() >= rb.pitch * kSize, "WAR readback size");
+          const auto* p = rb.bytes.data() + 8 * rb.pitch + 8 * 4;
+          const unsigned actual = unsigned(p[0]) | (unsigned(p[1]) << 8) |
+              (unsigned(p[2]) << 16) | (unsigned(p[3]) << 24);
+          check(actual == expected, "WAR texture sample preserved per-draw color");
+        };
+        verifySurfaceColor(rtA, 0xffff0000u);
+        verifySurfaceColor(rtB, 0xff00ff00u);
+        dxmt9c_shader_release(ps);
+        dxmt9c_shader_release(vs);
+        dxmt9c_surface_release(rtB);
+        dxmt9c_surface_release(rtA);
+        dxmt9c_texture_release(tex);
+      }
+      {
         // Bool constants (vs_2_0 / ps_2_0 `if b0`) travel through
         // DrawVolatile.vsBoolMask / FsVolatile.psBoolMask without forcing
         // full buffer-0 constant uploads.

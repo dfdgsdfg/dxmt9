@@ -2267,6 +2267,78 @@ HRESULT D3D9DeviceImpl::FlushPeRecorderForBufferHazardForChild(
     return flushPeRecorder(PeRecorderFlushReason::Child);
 }
 
+namespace {
+template <typename Ref>
+bool sameWireRef(const Ref& a, const Ref& b) noexcept {
+    return a.valid() && b.valid() && a.object == b.object &&
+        a.identity.kind == b.identity.kind &&
+        a.identity.generation == b.identity.generation &&
+        a.identity.objectId == b.identity.objectId;
+}
+} // namespace
+
+HRESULT D3D9DeviceImpl::FlushPeRecorderForTextureHazardForChild(
+    const dxmt9::d3d9::pe::TextureRef &texture) noexcept {
+    if (!texture.valid()) {
+        return S_OK;
+    }
+    assertRecorderThreadConfined();
+    PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+    const auto* const owner = semanticBatchOwner();
+    if (!owner || owner->size() == 0u) {
+        return S_OK;
+    }
+    bool hazard = owner->referencesTexture(texture);
+    if (!hazard) {
+        for (const auto& bound : recorderState_.peBindingView.textures) {
+            if (sameWireRef(bound, texture)) {
+                hazard = true;
+                break;
+            }
+        }
+    }
+    return hazard ? flushPeRecorder(PeRecorderFlushReason::Child) : S_OK;
+}
+
+HRESULT D3D9DeviceImpl::FlushPeRecorderForSurfaceHazardForChild(
+    const dxmt9::d3d9::pe::SurfaceRef &surface,
+    const dxmt9::d3d9::pe::TextureRef &ownerTexture) noexcept {
+    if (!surface.valid() && !ownerTexture.valid()) {
+        return S_OK;
+    }
+    assertRecorderThreadConfined();
+    PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+    const auto* const owner = semanticBatchOwner();
+    if (!owner || owner->size() == 0u) {
+        return S_OK;
+    }
+    bool hazard =
+        (surface.valid() && owner->referencesSurface(surface)) ||
+        (ownerTexture.valid() && owner->referencesTexture(ownerTexture));
+    if (!hazard && surface.valid()) {
+        if (sameWireRef(recorderState_.peBindingView.depthStencil, surface)) {
+            hazard = true;
+        }
+        if (!hazard) {
+            for (const auto& rt : recorderState_.peBindingView.renderTargets) {
+                if (sameWireRef(rt, surface)) {
+                    hazard = true;
+                    break;
+                }
+            }
+        }
+    }
+    if (!hazard && ownerTexture.valid()) {
+        for (const auto& bound : recorderState_.peBindingView.textures) {
+            if (sameWireRef(bound, ownerTexture)) {
+                hazard = true;
+                break;
+            }
+        }
+    }
+    return hazard ? flushPeRecorder(PeRecorderFlushReason::Child) : S_OK;
+}
+
 bool D3D9DeviceImpl::IsStateBlockRecordingForChild() const noexcept {
     return recorderState_.stateBlockTransaction.isRecording();
 }

@@ -3339,6 +3339,30 @@ class PeSemanticBatchOwner final {
     return true;
   }
 
+  bool referencesTexture(const TextureRef& ref) const noexcept {
+    if (!ref.valid()) return false;
+    std::size_t pin = 0u;
+    bool found = false;
+    if (!checkedPinHit(storage_->texturePinIndex, storage_->textures,
+                       textureCount_, ref.identity, ref.object, found, pin) ||
+        !found) {
+      return false;
+    }
+    return true;
+  }
+
+  bool referencesSurface(const SurfaceRef& ref) const noexcept {
+    if (!ref.valid()) return false;
+    std::size_t pin = 0u;
+    bool found = false;
+    if (!checkedPinHit(storage_->surfacePinIndex, storage_->surfaces,
+                       surfaceCount_, ref.identity, ref.object, found, pin) ||
+        !found) {
+      return false;
+    }
+    return true;
+  }
+
   template <typename Visit>
     requires std::is_nothrow_invocable_r_v<
         bool, Visit&, const CommittedPendingChunkLease&>

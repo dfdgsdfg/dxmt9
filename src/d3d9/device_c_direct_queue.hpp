@@ -30,6 +30,10 @@ enum class DirectMutationResult : std::uint8_t {
 };
 bool drainDirectQueueForBufferLock(D9CBuffer* buffer, std::uint32_t lockFlags);
 bool drainDirectQueueForBufferUnlock(D9CBuffer* buffer);
+bool drainDirectQueueForTextureLock(D9CTexture* texture, std::uint32_t lockFlags);
+bool drainDirectQueueForTextureUnlock(D9CTexture* texture);
+bool drainDirectQueueForSurfaceLock(D9CSurface* surface, std::uint32_t lockFlags);
+bool drainDirectQueueForSurfaceUnlock(D9CSurface* surface);
 DirectMutationResult enqueueDirectManagedMutation(D9CBuffer* buffer);
 std::int32_t pollDirectWireQueryData(D9CQuery* query, void* data,
                                      std::uint32_t size, std::uint32_t flags);

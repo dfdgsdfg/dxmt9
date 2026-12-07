@@ -1033,6 +1033,8 @@ struct Pool {
                                    u64 seqId);
   void markTextureUse(core::Handle handle, u64 seqId);
   void markSurfaceUse(core::Handle handle, u64 seqId);
+  u64 textureLastUsedSeqId(core::Handle handle) const noexcept;
+  u64 surfaceLastUsedSeqId(core::Handle handle) const noexcept;
   void markBufferUsesBatch(std::span<const core::Handle> handles, u64 seqId);
   void markTextureUsesBatch(std::span<const core::Handle> handles, u64 seqId);
   void markSurfaceUsesBatch(std::span<const core::Handle> handles, u64 seqId);

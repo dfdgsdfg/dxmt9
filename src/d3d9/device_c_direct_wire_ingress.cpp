@@ -146,6 +146,19 @@ DirectWireIngressStatus capture(const ImportedChunkView& view,
     if (arenaResource && !ref.handle.value) return DirectWireIngressStatus::UnresolvedHandle;
     if (arenaResource)
       resources.push_back({static_cast<core::ChunkHandleKind>(ref.kind), ref.handle});
+    if (direct) {
+      if (ref.kind == D9C_CHUNK_HANDLE_KIND_TEXTURE) {
+        static_cast<D9CTexture*>(objects[i])->everAdmittedToDirectWire.store(
+            true, std::memory_order_release);
+      } else if (ref.kind == D9C_CHUNK_HANDLE_KIND_SURFACE) {
+        auto* surf = static_cast<D9CSurface*>(objects[i]);
+        surf->everAdmittedToDirectWire.store(true, std::memory_order_release);
+        if (surf->ownerTex) {
+          surf->ownerTex->everAdmittedToDirectWire.store(
+              true, std::memory_order_release);
+        }
+      }
+    }
   }
   std::sort(resources.begin(), resources.end(), [](const auto& a, const auto& b) {
     return a.handle.value < b.handle.value ||
