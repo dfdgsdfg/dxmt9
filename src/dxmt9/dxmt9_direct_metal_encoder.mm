@@ -37,8 +37,11 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters, bool si
     // A later chunk may introduce freshly initialized resources even though
     // it reuses the earlier chunk's command buffer. Order those uploads too.
     const auto uploads = queue_.flushInitializerUploads();
-    if (uploads.event && uploads.value)
+    // No new uploads means this CB already waits on the returned old value.
+    if (uploads.didFlush && uploads.event && uploads.value) {
+      if (renderPassOpen_) closeRenderPass();
       activeCommandBuffer_.encodeWaitForEvent(WMT::Event{uploads.event.handle}, uploads.value);
+    }
   }
 }
 
@@ -82,7 +85,12 @@ void MetalDirectBackendOps::submitOcclusionContributions() {
 
 bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
     bool present, std::uint64_t ordinal) {
-  if (failed_ || renderPassOpen_) return logDirectWireFailure(seq);
+  if (failed_) return logDirectWireFailure(seq);
+  if (tail && deferTailCommit_ && !present && !stagedPresentPending_) {
+    deferredTailSeq_ = seq;
+    return true;
+  }
+  if (renderPassOpen_) return logDirectWireFailure(seq);
   if (!tail) {
     if (activeCommandBuffer_) {
       submitOcclusionContributions();
@@ -100,10 +108,6 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       activeCommandBuffer_ = {};
       activeCommandBufferOwner_ = {};
     }
-    return true;
-  }
-  if (deferTailCommit_ && !present && !stagedPresentPending_) {
-    deferredTailSeq_ = seq;
     return true;
   }
   if (!ensureActiveCommandBuffer()) return logDirectWireFailure(seq);
@@ -152,6 +156,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
 }
 
 bool MetalDirectBackendOps::drainCommittedPrefixFence() {
+  if (renderPassOpen_) closeRenderPass();
   deferredTailSeq_ = 0;
   deferTailCommit_ = false;
   for (const auto& c : occlusionContributions_) {

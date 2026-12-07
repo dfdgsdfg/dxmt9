@@ -21,8 +21,10 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
   (void)countersEnabled;
   (void)signpostsEnabled;
   DirectEncodeChunkResult result;
-  // This ownership-checked transition also asserts affinity for empty chunks.
-  state_.onRenderPassClosed();
+  // Both ownership-checked paths assert affinity even for empty chunks;
+  // the read-only hazard check preserves an already-open pass.
+  if (!state_.passOpen) state_.onRenderPassClosed();
+  else (void)state_.checkActivePassRawHazard(0);
   std::uint32_t recordsInWindow = 0;
   auto close = [&] {
     if (state_.passOpen) ops.closeRenderPass();
@@ -202,13 +204,36 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
       if (!ok) return fail();
     }
   }
-  close();
-  if (!flushClear()) return fail();
+  if (!options.deferEndOfChunkClose || chunk.hasPresent || chunk.hasReadback) {
+    close();
+    if (!flushClear()) return fail();
+  }
   if (!ops.commitSubCommandBuffer(true, chunk.chunkSeqId, chunk.hasPresent, chunk.presentOrdinal))
     return fail();
   ++result.committedSubCbs;
   result.succeeded = true;
   return result;
+}
+
+void DirectMetalEncoder::noteExternalRenderPassClosed() noexcept {
+  state_.onRenderPassClosed();
+  state_.encoderDirty = kAllEncoderDirtyBits;
+}
+
+bool DirectMetalEncoder::finishDeferredPass(DirectMetalBackendOps& ops) {
+  if (state_.passOpen) {
+    ops.closeRenderPass();
+    noteExternalRenderPassClosed();
+  }
+  if (state_.pendingClear.aspects) {
+    ActivePassWriteTextures writes;
+    if (!ops.openRenderPass(state_.pendingClear.renderTargets,
+        state_.pendingClear.depthStencil, &state_.pendingClear, writes)) return false;
+    ops.closeRenderPass();
+    state_.pendingClear.reset();
+    state_.encoderDirty = kAllEncoderDirtyBits;
+  }
+  return true;
 }
 
 } // namespace dxmt9::direct_wire

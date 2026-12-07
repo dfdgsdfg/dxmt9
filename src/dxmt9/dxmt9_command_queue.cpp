@@ -302,14 +302,16 @@ void CommandQueue::runDirectWireEncodeLoop() {
   const auto flushDeferred = [&]() -> bool {
     if (!lastDeferredSeq) return true;
     const auto first = firstDeferredSeq;
-    const bool ok = ops.flushDeferredTail(lastDeferredSeq);
+    const bool passOk = encoder.finishDeferredPass(ops);
+    const bool ok = passOk && ops.flushDeferredTail(lastDeferredSeq);
     firstDeferredSeq = lastDeferredSeq = 0;
     chunksInOpenCb = passesInOpenCb = 0;
-    if (!ok) {
+    if (!passOk || !ok) {
       if (ops.drainCommittedPrefixFence()) retireFailed(first);
       completeDirectWireChunk(0, false, 0, false);
+      return false;
     }
-    return ok;
+    return true;
   };
   while (true) {
     if (lastDeferredSeq != 0) {
@@ -383,8 +385,11 @@ void CommandQueue::runDirectWireEncodeLoop() {
           chunksInOpenCb + 1 < kMaxChunksPerCb && passesInOpenCb < kMaxPassesPerCb &&
           !directEncodeResetPending_.load(std::memory_order_acquire) &&
           !directEncodeQueue_.isFlushRequested();
+      options.deferEndOfChunkClose = canDefer;
       ops.setDeferTailCommit(canDefer);
       ops.beginChunk(chunk.chunkSeqId, options.countersEnabled, options.signpostsEnabled);
+      if (encoder.state().passOpen && !ops.hasOpenRenderPass())
+        encoder.noteExternalRenderPassClosed();
       const auto result = encoder.encodeWireChunk(chunk, ops, options);
       const auto seq = chunk.chunkSeqId;
       encodedSeq = seq;

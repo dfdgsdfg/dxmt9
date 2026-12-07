@@ -367,6 +367,61 @@ void sparseDomains() {
       section(17, D9CCommandChunkWireLightEnable{0, 1})}));
   b.add(1, draw()); b.seal(); differential(b);
 }
+void deferredPasses() {
+  DirectEncodeChunkOptions options;
+  options.midChunkPolicy = MidChunkCommitPolicy::Off;
+  options.deferEndOfChunkClose = true;
+  // Exhaust the cross-chunk continuation / target switch / RAW / clear grammar.
+  for (unsigned boundary = 0; boundary < 4; ++boundary) {
+    Builder first; first.bind(); first.add(1, draw()); first.seal();
+    Builder second;
+    if (boundary == 1)
+      second.add(28, draw({section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, 4, 0})}));
+    if (boundary == 2)
+      second.add(28, draw({section(2, D9CCommandChunkWireTextureBinding{0, 1, 1, 0})}));
+    if (boundary == 3) second.clear(1, 19, true);
+    second.add(1, draw()); second.seal();
+    DirectMetalEncoder encoder; encoder.state().bindToCurrentThread();
+    FakeMetalBackendOps fake;
+    auto a = encoder.encodeWireChunk(first.chunk, fake, options);
+    require(a.succeeded && a.openedPasses == 1 && fake.passOpen && encoder.state().passOpen);
+    const auto generation = encoder.state().renderPassGeneration;
+    auto b = encoder.encodeWireChunk(second.chunk, fake, options);
+    require(b.succeeded && b.openedPasses == (boundary != 0));
+    require(b.rawHazardSplits == (boundary == 2));
+    require(encoder.state().renderPassGeneration == generation + (boundary != 0));
+    require(fake.passOpen && fake.bindingsMatch);
+    require(encoder.finishDeferredPass(fake));
+    require(!fake.passOpen && !encoder.state().passOpen);
+    require(encoder.state().encoderDirty == kAllEncoderDirtyBits);
+    const auto events = fake.events.size();
+    require(encoder.finishDeferredPass(fake) && fake.events.size() == events);
+  }
+  Builder clear; clear.bind(); clear.clear(); clear.seal();
+  DirectMetalEncoder encoder; encoder.state().bindToCurrentThread();
+  FakeMetalBackendOps fake;
+  auto result = encoder.encodeWireChunk(clear.chunk, fake, options);
+  require(result.succeeded && result.openedPasses == 0 && encoder.state().pendingClear.aspects);
+  fake.failAt = fake.steps;
+  require(!encoder.finishDeferredPass(fake) && encoder.state().pendingClear.aspects);
+  fake.failAt = std::numeric_limits<std::size_t>::max();
+  require(encoder.finishDeferredPass(fake));
+  require(fake.fusedOpens == 1 && !fake.passOpen && !encoder.state().pendingClear.aspects);
+
+  Builder first; first.bind(); first.add(1, draw()); first.seal();
+  require(encoder.encodeWireChunk(first.chunk, fake, options).succeeded);
+  fake.closeRenderPass();
+  encoder.noteExternalRenderPassClosed();
+  require(!encoder.state().passOpen && encoder.state().encoderDirty == kAllEncoderDirtyBits);
+  require(encoder.encodeWireChunk(first.chunk, fake, options).openedPasses == 1);
+  require(encoder.finishDeferredPass(fake));
+  for (bool present : {false, true}) {
+    first.chunk.hasPresent = present;
+    first.chunk.hasReadback = !present;
+    require(encoder.encodeWireChunk(first.chunk, fake, options).succeeded);
+    require(!fake.passOpen && !encoder.state().passOpen);
+  }
+}
 void lifecycleNegativeTraces() {
   // Companion lifecycle model faults belong to ingress/queue/storage, not the
   // decoder. Pin rejection predicates here; owner tests exercise actual FIFO,
@@ -380,6 +435,6 @@ void lifecycleNegativeTraces() {
 int main() {
   constantVersions(); coverage(); constantsAndFailure(); clears(); hazardAndUp(); shaderAndAllocation();
   sparseNoOpsAndTextureMask();
-  lifecycleNegativeTraces(); policies(); modelStateTraces(); sparseDomains();
+  deferredPasses(); lifecycleNegativeTraces(); policies(); modelStateTraces(); sparseDomains();
   std::printf("%u checks passed; warm encode allocations: %zu\n", checks, allocations);
 }

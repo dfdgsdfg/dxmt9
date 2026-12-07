@@ -31,6 +31,7 @@ struct DirectEncodeChunkOptions {
   // polling, diagnostic payload construction, or signpost entry per draw when off.
   bool countersEnabled = false;
   bool signpostsEnabled = false;
+  bool deferEndOfChunkClose = false;
 };
 
 // Chunk-level outcome, never a per-draw observer token. Success means the tail
@@ -116,6 +117,9 @@ class DirectMetalEncoder {
 public:
   DirectEncodeChunkResult encodeWireChunk(ValidatedWireChunk& chunk,
       DirectMetalBackendOps& ops, const DirectEncodeChunkOptions& options);
+
+  bool finishDeferredPass(DirectMetalBackendOps& ops);
+  void noteExternalRenderPassClosed() noexcept;
 
   DirectEncodeState& state() noexcept { return state_; }
   const DirectEncodeState& state() const noexcept { return state_; }
