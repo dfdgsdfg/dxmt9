@@ -149,7 +149,7 @@ namespace {
 using namespace dxmt9::d3d9::pe;
 using Owner = PeSemanticBatchOwner<22u, 8u, 128u, 8u, 8u>;
 using DefaultOwner = PeSemanticBatchOwner<>;
-using ProductionOwner = PeSemanticBatchOwner<512u, 512u, 2621440u, 1024u, 4096u>;
+using ProductionOwner = PeSemanticBatchOwner<256u, 256u, 1310720u, 1024u, 2048u>;
 
 template <typename T, typename = void>
 struct HasPublicPreparedAppendAuthority : std::false_type {};
@@ -7290,7 +7290,7 @@ void productionAndScopedOwnerLedgerPolicies() {
                                         ProductionCopyMaterializationLedgerAccess>;
   static_assert(sizeof(LiveOwner) == sizeof(Owner));
   static_assert(std::is_same_v<PeProductionSemanticBatchOwner,
-      PeSemanticBatchOwner<512u, 512u, 2621440u, 1024u, 4096u,
+      PeSemanticBatchOwner<256u, 256u, 1310720u, 1024u, 2048u,
                            ProductionCopyMaterializationLedgerAccess>>);
   constexpr auto admission = CopyMaterializationClass::PeSemanticOwnerAdmission;
   constexpr auto finalWire = CopyMaterializationClass::PeWireFinal;
