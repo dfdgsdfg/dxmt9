@@ -119,9 +119,63 @@ bool MetalDirectBackendOps::emitQueryIssue(std::span<const std::byte> payload,
   if (!adapter.issue) return logDirectWireFailure(seq);
   auto outcome = adapter.issue(adapter.userdata, h.value, issue.flags, seq);
   if (!outcome.ok) return logDirectWireFailure(seq);
-  if (outcome.occlusionScopeChanged)
+  if (outcome.occlusionScopeChanged) {
+    deviceUsesOcclusionQueries_ = true;
     setDirectWireActiveOcclusionScope(queue_, std::move(outcome.activeOcclusionScope));
+  }
   return true;
+}
+
+InPassQueryResult MetalDirectBackendOps::tryEmitInPassQueryIssue(
+    std::span<const std::byte> payload,
+    std::span<const DirectWireHandleRef> handles, std::uint64_t seq) {
+  if (failed_ || !renderPassOpen_ || !activeRenderEncoder_)
+    return InPassQueryResult::NeedsPassClose;
+  if (!activePassHasVisibilityBuffer_ ||
+      activePassVisibilityBufferHandle_ != activeCbVisibility_.buffer.handle ||
+      !activeCbVisibility_.ptr ||
+      activeCbVisibilityNextSlot_ >= kVisibilitySlotsPerBuffer) {
+    return InPassQueryResult::NeedsPassClose;
+  }
+  D9CCommandChunkWireQueryIssue issue{};
+  if (!decode(payload, issue)) {
+    logDirectWireFailure(activeSeqId_);
+    return InPassQueryResult::Failed;
+  }
+  auto h = handleAt(handles, issue.queryHandleIndex, D9C_CHUNK_HANDLE_KIND_QUERY);
+  if (!h || !seq) {
+    logDirectWireFailure(seq);
+    return InPassQueryResult::Failed;
+  }
+  const auto adapter = lookupDirectQueryIssueAdapter(queue_);
+  if (!adapter.issue) {
+    logDirectWireFailure(seq);
+    return InPassQueryResult::Failed;
+  }
+  auto outcome = adapter.issue(adapter.userdata, h.value, issue.flags, seq);
+  if (!outcome.ok) {
+    logDirectWireFailure(seq);
+    return InPassQueryResult::Failed;
+  }
+  if (outcome.occlusionScopeChanged) {
+    deviceUsesOcclusionQueries_ = true;
+    auto scope = outcome.activeOcclusionScope;
+    setDirectWireActiveOcclusionScope(queue_, scope);
+    if (scope && scope->count) {
+      const std::size_t slot = activeCbVisibilityNextSlot_++;
+      activeCbVisibility_.ptr[slot] = 0;
+      activeRenderEncoder_.setVisibilityResultMode(
+          WMTVisibilityResultModeCounting, slot * sizeof(std::uint64_t));
+      for (std::size_t i = 0; i < scope->count; ++i)
+        scope->results[i]->pending.fetch_add(1, std::memory_order_relaxed);
+      occlusionContributions_.push_back(
+          {std::move(scope), &activeCbVisibility_.ptr[slot]});
+    } else {
+      activeRenderEncoder_.setVisibilityResultMode(
+          WMTVisibilityResultModeDisabled, 0);
+    }
+  }
+  return InPassQueryResult::Handled;
 }
 
 bool MetalDirectBackendOps::emitReadback(std::span<const std::byte> payload,

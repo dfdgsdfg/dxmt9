@@ -72,7 +72,7 @@ private:
   mutable std::mutex mutex_;
   std::condition_variable freeCv_;
   std::vector<Slot> slots_;
-  std::size_t inUse_ = 0, allocations_ = 0;
+  std::size_t inUse_ = 0, allocations_ = 0, waiters_ = 0;
 };
 
 // Unix-only ownership token, never a PE pointer or a wire ABI field. Callback

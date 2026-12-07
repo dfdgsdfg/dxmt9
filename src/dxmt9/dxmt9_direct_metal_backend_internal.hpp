@@ -8,7 +8,9 @@
 #include "dxmt9_direct_wire_draw_adapter.hpp"
 #include "dxmt9_draw_state.hpp"
 
+#include <mutex>
 #include <unordered_map>
+#include <vector>
 
 namespace dxmt9::direct_wire {
 
@@ -48,6 +50,9 @@ public:
   bool emitQueryIssue(std::span<const std::byte> payload,
       std::span<const DirectWireHandleRef> resolvedHandles,
       std::uint64_t chunkSeqId) override;
+  InPassQueryResult tryEmitInPassQueryIssue(std::span<const std::byte> payload,
+      std::span<const DirectWireHandleRef> resolvedHandles,
+      std::uint64_t chunkSeqId) override;
   bool emitReadback(std::span<const std::byte> payload,
       std::span<const DirectWireHandleRef> resolvedHandles) override;
   bool emitPresentTail(std::span<const std::byte> payload,
@@ -70,6 +75,7 @@ public:
 private:
   // T11 owns allocation, initializer waits, submission, and failure drain.
   bool ensureActiveCommandBuffer();
+  bool ensureCbVisibilityBuffer();
 
   struct CachedShaderUsage {
     core::ShaderConstantUsageBounds constants{};
@@ -114,16 +120,34 @@ private:
   WMT::Reference<WMT::RenderCommandEncoder> activeRenderEncoderOwner_{};
   WMT::RenderCommandEncoder activeRenderEncoder_{};
   bool renderPassOpen_ = false;
+  static constexpr std::size_t kVisibilitySlotsPerBuffer = 512u;
+  struct VisibilityBufferSlice {
+    WMT::Reference<WMT::Buffer> buffer;
+    std::uint64_t* ptr = nullptr;
+  };
+  struct VisibilityBufferPool {
+    std::mutex mutex;
+    std::vector<VisibilityBufferSlice> freeList;
+  };
   struct OcclusionContribution {
     query::OcclusionScopeRef scope;
-    WMT::Reference<WMT::Buffer> buffer;
     std::uint64_t* samples = nullptr;
   };
+  std::shared_ptr<VisibilityBufferPool> visibilityPool_ =
+      std::make_shared<VisibilityBufferPool>();
+  bool deviceUsesOcclusionQueries_ = false;
+  VisibilityBufferSlice activeCbVisibility_{};
+  std::size_t activeCbVisibilityNextSlot_ = 0;
+  bool activePassHasVisibilityBuffer_ = false;
+  obj_handle_t activePassVisibilityBufferHandle_ = NULL_OBJECT_HANDLE;
+  std::vector<VisibilityBufferSlice> cbVisibilityBuffers_;
   std::vector<OcclusionContribution> occlusionContributions_;
   static void resolveOcclusionContributions(
       const std::vector<OcclusionContribution>& contributions,
       bool completedOk) noexcept;
-  void submitOcclusionContributions();
+  static void returnVisibilityBuffersToPool(
+      const std::shared_ptr<VisibilityBufferPool>& pool,
+      std::vector<VisibilityBufferSlice>&& buffers) noexcept;
   ActivePassWriteTextures activeWriteTextures_{};
   std::array<WMTPixelFormat, 4> activeColorFormats_{};
   WMTPixelFormat activeDepthFormat_ = WMTPixelFormatInvalid;

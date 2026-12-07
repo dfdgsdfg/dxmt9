@@ -131,6 +131,7 @@
 #define dxmt9c_buffer_release dxmt9p_buffer_release
 #define dxmt9c_buffer_get_wire_identity dxmt9p_buffer_get_wire_identity
 #define dxmt9c_buffer_lock dxmt9p_buffer_lock
+#define dxmt9c_buffer_lock_direct dxmt9p_buffer_lock_direct
 #define dxmt9c_buffer_unlock dxmt9p_buffer_unlock
 #define dxmt9c_buffer_get_desc dxmt9p_buffer_get_desc
 #define dxmt9c_surface_addref dxmt9p_surface_addref

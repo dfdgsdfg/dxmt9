@@ -1254,6 +1254,14 @@ public:
     return Reference<Buffer>(MTLDevice_newBuffer(handle, &info));
   }
 
+  Reference<Buffer>
+  newBufferNoCopy(void *bytes, uint64_t length, WMTResourceOptions options,
+                  WMTBufferDeallocator deallocator, void *context,
+                  uint64_t *outGpuAddress = nullptr) {
+    return Reference<Buffer>(MTLDevice_newBufferNoCopy(
+        handle, bytes, length, options, deallocator, context, outGpuAddress));
+  }
+
   Reference<SamplerState>
   newSamplerState(WMTSamplerInfo &info) {
     return Reference<SamplerState>(MTLDevice_newSamplerState(handle, &info));

@@ -79,15 +79,18 @@ void MetalDirectBackendOps::resolveOcclusionContributions(
   }
 }
 
-void MetalDirectBackendOps::submitOcclusionContributions() {
-  if (occlusionContributions_.empty()) return;
-  const auto contributions = std::move(occlusionContributions_);
-  id<MTLCommandBuffer> native = (__bridge id<MTLCommandBuffer>)(void*)activeCommandBuffer_.handle;
-  [native addCompletedHandler:^(id<MTLCommandBuffer> completed) {
-    resolveOcclusionContributions(
-        contributions, completed.status == MTLCommandBufferStatusCompleted);
-  }];
-  occlusionContributions_.clear();
+void MetalDirectBackendOps::returnVisibilityBuffersToPool(
+    const std::shared_ptr<VisibilityBufferPool>& pool,
+    std::vector<VisibilityBufferSlice>&& buffers) noexcept {
+  if (!pool || buffers.empty()) return;
+  constexpr std::size_t kMaxPooledVisibilityBuffers = 16u;
+  std::lock_guard lock(pool->mutex);
+  for (auto& buf : buffers) {
+    if (pool->freeList.size() >= kMaxPooledVisibilityBuffers) break;
+    if (buf.buffer && buf.ptr) {
+      pool->freeList.push_back(std::move(buf));
+    }
+  }
 }
 
 bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
@@ -100,11 +103,25 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
   if (renderPassOpen_) return logDirectWireFailure(seq);
   if (!tail) {
     if (activeCommandBuffer_) {
-      submitOcclusionContributions();
+      const auto contributions = std::move(occlusionContributions_);
+      occlusionContributions_.clear();
+      auto visBuffers = std::move(cbVisibilityBuffers_);
+      cbVisibilityBuffers_.clear();
+      activeCbVisibility_ = {};
+      activeCbVisibilityNextSlot_ = 0;
+      const auto visPool = visibilityPool_;
       const bool recordPerf = countersEnabled_;
       id<MTLCommandBuffer> native = (__bridge id<MTLCommandBuffer>)(void*)activeCommandBuffer_.handle;
       [native addCompletedHandler:^(id<MTLCommandBuffer> completed) {
-        if (completed.status != MTLCommandBufferStatusCompleted) {
+        const bool ok = completed.status == MTLCommandBufferStatusCompleted;
+        if (!contributions.empty()) {
+          resolveOcclusionContributions(contributions, ok);
+        }
+        if (!visBuffers.empty()) {
+          auto owned = visBuffers;
+          returnVisibilityBuffersToPool(visPool, std::move(owned));
+        }
+        if (!ok) {
           perf::countGpuCommandBufferError();
           util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
               "GPU prefix failed seq=%llu status=%lu reason=%s",
@@ -148,13 +165,24 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
   }
   const auto contributions = std::move(occlusionContributions_);
   occlusionContributions_.clear();
+  auto visBuffers = std::move(cbVisibilityBuffers_);
+  cbVisibilityBuffers_.clear();
+  activeCbVisibility_ = {};
+  activeCbVisibilityNextSlot_ = 0;
+  const auto visPool = visibilityPool_;
   CommandQueue* queue = &queue_;
   const auto prefix = committedPrefixFence_;
   const bool recordPerf = countersEnabled_;
   id<MTLCommandBuffer> native = (__bridge id<MTLCommandBuffer>)(void*)activeCommandBuffer_.handle;
   [native addCompletedHandler:^(id<MTLCommandBuffer> completed) {
     const bool selfOk = completed.status == MTLCommandBufferStatusCompleted;
-    resolveOcclusionContributions(contributions, selfOk);
+    if (!contributions.empty()) {
+      resolveOcclusionContributions(contributions, selfOk);
+    }
+    if (!visBuffers.empty()) {
+      auto owned = visBuffers;
+      returnVisibilityBuffersToPool(visPool, std::move(owned));
+    }
     if (!selfOk) {
       perf::countGpuCommandBufferError();
       util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
@@ -191,6 +219,9 @@ bool MetalDirectBackendOps::drainCommittedPrefixFence() {
       c.scope->results[i]->pending.fetch_sub(1, std::memory_order_release);
   }
   occlusionContributions_.clear();
+  cbVisibilityBuffers_.clear();
+  activeCbVisibility_ = {};
+  activeCbVisibilityNextSlot_ = 0;
   activeCommandBuffer_ = {};
   activeCommandBufferOwner_ = {};
   // A fresh same-queue fence also covers earlier chunks when this chunk

@@ -1449,6 +1449,107 @@ int main() {
         ++scenarios;
         std::printf("PASS: completion-drop-last-texture-ref\n");
       }
+      {
+        // In-pass Metal occlusion coalescing (#1): once occlusion queries are
+        // active on a device, sequential BEGIN/END queries inside a pass switch
+        // visibility slots without closing the render pass.
+        Fixture occFixture;
+        auto* q2 = dxmt9c_device_create_query(occFixture.device, 9);
+        check(q2, "second occlusion query");
+        auto submitCoalescedQueries = [&](unsigned color1, unsigned color2) {
+          Wire w;
+          bind(w, occFixture);
+          clear(w, 1, 0xff000000u);
+          draw(w, occFixture, 3, 0xff112233u); // Ensure pass is already open before Q1 BEGIN.
+          const auto q1BeginH = w.handle(occFixture.occlusion->wireIdentity);
+          w.record(26, D9CCommandChunkWireQueryIssue{q1BeginH, 2});
+          w.record(28, state({}, {
+              section(1, D9CCommandChunkWireRenderState{174, 1}),
+              section(10, D9CRect{0, 0, int(kSize), int(kSize)})}));
+          draw(w, occFixture, 3, color1);
+          const auto q1EndH = w.handle(occFixture.occlusion->wireIdentity);
+          w.record(26, D9CCommandChunkWireQueryIssue{q1EndH, 1});
+          const auto q2BeginH = w.handle(q2->wireIdentity);
+          w.record(26, D9CCommandChunkWireQueryIssue{q2BeginH, 2});
+          w.record(28, state({}, {
+              section(1, D9CCommandChunkWireRenderState{174, 1}),
+              section(10, D9CRect{0, 0, int(kSize / 2), int(kSize)})}));
+          draw(w, occFixture, 3, color2);
+          const auto q2EndH = w.handle(q2->wireIdentity);
+          w.record(26, D9CCommandChunkWireQueryIssue{q2EndH, 1});
+          return verify("in-pass-occlusion-coalescing", occFixture, w);
+        };
+        (void)submitCoalescedQueries(0xff336699u, 0xff44aa55u);
+        const auto pixels = submitCoalescedQueries(0xff336699u, 0xff44aa55u);
+        unsigned s1 = 0, s2 = 0;
+        check(dxmt9c_query_get_data(occFixture.occlusion, &s1, sizeof(s1), 1) == 0 &&
+            s1 == kSize * kSize, "in-pass Q1 visibility sample count");
+        check(dxmt9c_query_get_data(q2, &s2, sizeof(s2), 1) == 0 &&
+            s2 == (kSize / 2) * kSize, "in-pass Q2 scissored visibility sample count");
+        pixel(pixels, 2, 2, 0xff44aa55u);
+        pixel(pixels, kSize - 2, 2, 0xff336699u);
+        dxmt9c_query_release(q2);
+        ++scenarios;
+        std::printf("PASS: in-pass-occlusion-coalescing q1=%u q2=%u\n", s1, s2);
+      }
+      {
+        // Direct-mapped dynamic write-only vertex buffer (#2): dxmt9c_buffer_lock_direct
+        // returns Metal NoCopy backing pointer; DISCARD + NOOVERWRITE writes reach GPU.
+        Fixture dynFixture;
+        constexpr unsigned kUsageDynamicWriteOnly = 0x208u; // D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY
+        auto* dynVb = dxmt9c_device_create_vertex_buffer(
+            dynFixture.device, 8 * sizeof(Vertex), kUsageDynamicWriteOnly, 0x44, 0);
+        check(dynVb, "create dynamic write-only vb");
+        std::uint64_t dataAddr = 0, baseAddr = 0;
+        const int32_t directHr = dxmt9c_buffer_lock_direct(
+            dynVb, 0, 4 * sizeof(Vertex), 0x2000u, &dataAddr, &baseAddr);
+        check(directHr == 0 && baseAddr != 0 && dataAddr == baseAddr,
+            "dxmt9c_buffer_lock_direct DISCARD returns direct Metal pointer");
+        const auto vertsGreen = Fixture::vertices(0xff00ff00u);
+        std::memcpy(reinterpret_cast<void*>(static_cast<std::uintptr_t>(dataAddr)),
+            vertsGreen.data(), sizeof(vertsGreen));
+
+        // Simulate zero-bridge NOOVERWRITE write into upper slice at baseAddr + 4 * sizeof(Vertex).
+        std::uint64_t noOverwriteData = 0, noOverwriteBase = 0;
+        const int32_t noOverwriteHr = dxmt9c_buffer_lock_direct(
+            dynVb, 4 * sizeof(Vertex), 4 * sizeof(Vertex), 0x1000u,
+            &noOverwriteData, &noOverwriteBase);
+        check(noOverwriteHr == 0 && noOverwriteBase == baseAddr &&
+            noOverwriteData == baseAddr + 4 * sizeof(Vertex),
+            "NOOVERWRITE reuses same direct base address");
+        const auto vertsRed = Fixture::vertices(0xffff0000u);
+        std::memcpy(reinterpret_cast<void*>(static_cast<std::uintptr_t>(noOverwriteData)),
+            vertsRed.data(), sizeof(vertsRed));
+
+        auto* savedVb = dynFixture.vb;
+        dynFixture.vb = dynVb;
+        Wire w;
+        bind(w, dynFixture);
+        clear(w, 1, 0);
+        D9CCommandChunkWireDrawHeader h{};
+        h.primitiveType = 4;
+        h.primitiveCount = 1;
+        w.record(28, state({}, {
+            section(1, D9CCommandChunkWireRenderState{174, 1}),
+            section(10, D9CRect{0, 0, int(kSize / 2), int(kSize)})}));
+        const auto vbH1 = w.handle(dynVb->wireIdentity);
+        w.record(1, state(h, {section(3, D9CCommandChunkWireStreamBinding{
+            0, 1, vbH1, 0, sizeof(Vertex), 1, 0})}));
+        w.record(28, state({}, {
+            section(1, D9CCommandChunkWireRenderState{174, 1}),
+            section(10, D9CRect{int(kSize / 2), 0, int(kSize), int(kSize)})}));
+        const auto vbH2 = w.handle(dynVb->wireIdentity);
+        w.record(1, state(h, {section(3, D9CCommandChunkWireStreamBinding{
+            0, 1, vbH2, 4 * sizeof(Vertex), sizeof(Vertex), 1, 0})}));
+        const auto pixels = verify("direct-map-dynamic-buffer-nocopy", dynFixture, w);
+        dynFixture.vb = savedVb;
+        pixel(pixels, 2, 2, 0xff00ff00u);
+        pixel(pixels, kSize - 2, 2, 0xffff0000u);
+        dxmt9c_buffer_release(dynVb);
+        ++scenarios;
+        std::printf("PASS: direct-map-dynamic-buffer-nocopy base=0x%llx\n",
+            static_cast<unsigned long long>(baseAddr));
+      }
       // This changes admitted input, not readback bytes: the same comparator
       // must reject the mutated full-screen diffuse draw on two consecutive runs.
       Wire original, mutated;

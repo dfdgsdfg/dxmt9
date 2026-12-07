@@ -48,6 +48,12 @@ struct DirectEncodeChunkResult {
   std::uint32_t rawHazardSplits = 0;
 };
 
+enum class InPassQueryResult : std::uint8_t {
+  NeedsPassClose = 0,
+  Handled = 1,
+  Failed = 2,
+};
+
 // Worker-only backend boundary shared by the real Metal sink and deterministic
 // Fake-Metal recorders. All input references/spans are synchronous borrows;
 // implementations must not retain them or release chunk handles/backing leases.
@@ -100,6 +106,15 @@ public:
   virtual bool emitQueryIssue(std::span<const std::byte> payload,
       std::span<const DirectWireHandleRef> resolvedHandles,
       std::uint64_t chunkSeqId) = 0;
+  virtual InPassQueryResult tryEmitInPassQueryIssue(
+      std::span<const std::byte> payload,
+      std::span<const DirectWireHandleRef> resolvedHandles,
+      std::uint64_t chunkSeqId) {
+    (void)payload;
+    (void)resolvedHandles;
+    (void)chunkSeqId;
+    return InPassQueryResult::NeedsPassClose;
+  }
   virtual bool emitReadback(std::span<const std::byte> payload,
       std::span<const DirectWireHandleRef> resolvedHandles) = 0;
   virtual bool emitPresentTail(std::span<const std::byte> payload,

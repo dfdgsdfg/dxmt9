@@ -159,6 +159,7 @@
 #include "dxmt9_upload_arena_lock_diag.hpp"
 #include "../winemetal/Metal.hpp"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -243,6 +244,7 @@ struct BufferRenameRingEntry {
   WMT::Reference<WMT::Buffer> buffer;
   void* contents = nullptr;  // shared-mode CPU pointer
   u64 lastUsedSeqId = 0;
+  bool isDirectMapped = false;
   // One reference belongs to this ring entry; admitted raw chunks copy it
   // into ChunkBufferBindingSnapshot. A use_count above one therefore means
   // replay has not consumed every immutable snapshot of this backing yet.
@@ -328,6 +330,7 @@ struct BufferRecord {
   // watermarks and replay residency retain their independent obligations.
   bool isDynamicRename = false;
   bool isManagedVersioned = false;
+  bool isDirectMapped = false;
   u32 renameActiveIndex = 0;
   std::vector<BufferRenameRingEntry> renameRing;
   std::vector<ReorderedIndexBufferCacheEntry> reorderedIndexCache;
@@ -547,6 +550,87 @@ class HandleArena {
                           });
   }
 
+  bool hasPendingDestroy() const noexcept {
+    return pendingDestroyCount_.load(std::memory_order_acquire) != 0u;
+  }
+
+  template <typename BeforeErase>
+  bool markDestroyAndTryReclaim(u64 handleValue, u64 completedSeqId,
+                                BeforeErase&& beforeErase,
+                                bool* outReclaimed = nullptr) {
+    if (outReclaimed) {
+      *outReclaimed = false;
+    }
+    const auto decoded = decode(handleValue);
+    if (!decoded) {
+      return false;
+    }
+    return withExclusiveLock(UploadLockOperation::Reclaim, [&]() {
+      auto* record = findUnlocked(handleValue);
+      if (!record) {
+        return false;
+      }
+      record->destroyPending = true;
+      auto& slot = slots_[decoded->index];
+      if (canReclaimRecord(record->destroyPending, record->lastUsedSeqId,
+                           completedSeqId)) {
+        beforeErase(*record);
+        releaseSlot(decoded->index);
+        if (outReclaimed) {
+          *outReclaimed = true;
+        }
+        return true;
+      }
+      if (!slot.pendingDestroyTracked) {
+        slot.pendingDestroyTracked = true;
+        pendingDestroySlots_.push_back(decoded->index);
+        pendingDestroyCount_.store(pendingDestroySlots_.size(),
+                                   std::memory_order_release);
+      }
+      return true;
+    });
+  }
+
+  template <typename BeforeErase>
+  std::size_t reclaimTrackedPending(u64 completedSeqId,
+                                    BeforeErase&& beforeErase) {
+    if (pendingDestroyCount_.load(std::memory_order_acquire) == 0u) {
+      return 0u;
+    }
+    return withExclusiveLock(UploadLockOperation::Reclaim, [&]() {
+      std::size_t reclaimedCount = 0u;
+      std::size_t i = 0u;
+      while (i < pendingDestroySlots_.size()) {
+        const u32 index = pendingDestroySlots_[i];
+        if (index >= slots_.size()) {
+          pendingDestroySlots_[i] = pendingDestroySlots_.back();
+          pendingDestroySlots_.pop_back();
+          continue;
+        }
+        auto& slot = slots_[index];
+        if (!slot.record || !slot.record->destroyPending) {
+          slot.pendingDestroyTracked = false;
+          pendingDestroySlots_[i] = pendingDestroySlots_.back();
+          pendingDestroySlots_.pop_back();
+          continue;
+        }
+        if (canReclaimRecord(slot.record->destroyPending,
+                             slot.record->lastUsedSeqId, completedSeqId)) {
+          beforeErase(*slot.record);
+          releaseSlot(index);
+          pendingDestroySlots_[i] = pendingDestroySlots_.back();
+          pendingDestroySlots_.pop_back();
+          ++reclaimedCount;
+          continue;
+        }
+        ++i;
+      }
+      pendingDestroyCount_.store(pendingDestroySlots_.size(),
+                                 std::memory_order_release);
+      return reclaimedCount;
+    });
+  }
+
   template <typename BeforeErase>
   void reclaimCompleted(u64 completedSeqId, BeforeErase&& beforeErase) {
     withExclusiveLock(UploadLockOperation::Reclaim,
@@ -573,6 +657,8 @@ class HandleArena {
     std::unique_lock lock(mutex_);
     slots_.clear();
     freeList_.clear();
+    pendingDestroySlots_.clear();
+    pendingDestroyCount_.store(0u, std::memory_order_release);
   }
 
  private:
@@ -612,6 +698,7 @@ class HandleArena {
   struct Slot {
     std::optional<Record> record;
     u32 generation = 1;
+    bool pendingDestroyTracked = false;
   };
 
   Record* findUnlocked(u64 handleValue) noexcept {
@@ -688,6 +775,7 @@ class HandleArena {
   void releaseSlot(u32 index) noexcept {
     auto& slot = slots_[index];
     slot.record.reset();
+    slot.pendingDestroyTracked = false;
     slot.generation = nextGeneration(slot.generation);
     freeList_.push_back(index);
   }
@@ -710,6 +798,8 @@ class HandleArena {
   mutable std::shared_mutex mutex_;
   std::deque<Slot> slots_;
   std::vector<u32> freeList_;
+  std::vector<u32> pendingDestroySlots_;
+  std::atomic<std::size_t> pendingDestroyCount_{0};
 
   static_assert(std::is_same_v<decltype(slots_), std::deque<Slot>>,
                 "HandleArena::slots_ must be std::deque — R-VERIF-3.4 "
