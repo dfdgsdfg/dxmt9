@@ -198,13 +198,27 @@ std::int32_t pollDirectWireQueryData(D9CQuery* query, void* data,
     }
     return fallbackGetData();
   }
+  if (!query->pollState->isConstant && query::asynchronousFencesEnabled()) {
+    const auto encoded =
+        query->pollState->encodedIssueCount.load(std::memory_order_acquire);
+    const auto admitted =
+        query->pollState->admittedIssueCount.load(std::memory_order_acquire);
+    if (encoded < admitted) {
+      if ((flags & core::QUERY_GETDATA_FLUSH) != 0u) {
+        upper->directEncodeQueue()->requestFlushThroughSeq(
+            upper->directEncodeQueue()->lastAdmittedSeqFast());
+      }
+      return core::S_FALSE;
+    }
+  }
   core::QueryPollSnapshot snapshot;
   bool issuePendingEncode = false;
   {
     std::lock_guard lock(query->pollState->mutex);
     snapshot = query->pollState->snapshot;
     issuePendingEncode =
-        query->pollState->encodedIssueCount < query->pollState->admittedIssueCount;
+        query->pollState->encodedIssueCount.load(std::memory_order_acquire) <
+        query->pollState->admittedIssueCount.load(std::memory_order_acquire);
   }
   if (snapshot.constant()) {
     return query->device->dev().pollQuerySnapshot(snapshot, data, size, flags);
@@ -225,7 +239,7 @@ std::int32_t pollDirectWireQueryData(D9CQuery* query, void* data,
         return query->device->dev().pollQuerySnapshot(snapshot, data, size, flags);
       }
       upper->directEncodeQueue()->requestFlushThroughSeq(
-          upper->directEncodeQueue()->progress().lastAdmittedSeqId);
+          upper->directEncodeQueue()->lastAdmittedSeqFast());
     }
     return core::S_FALSE;
   }

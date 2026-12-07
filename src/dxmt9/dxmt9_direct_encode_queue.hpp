@@ -3,6 +3,7 @@
 #include "dxmt9_direct_wire_predicates.hpp"
 #include "dxmt9_direct_wire_storage.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <map>
@@ -32,6 +33,11 @@ struct DirectQueueItem {
 
 enum class DequeueStatus { Item, FlushRequested, Timeout, Stopped };
 
+struct DirectQueryFastProgress {
+  std::uint64_t lastAdmittedSeqId = 0;
+  std::uint64_t completedSeqId = 0;
+  bool failStop = false;
+};
 struct DirectQueueProgress {
   std::uint64_t lastAdmittedOrdinal = 0, encodedOrdinal = 0;
   std::uint64_t lastAdmittedSeqId = 0, lastPresentOrdinal = 0;
@@ -79,6 +85,16 @@ public:
   void enterFailStop();
   void requestShutdown();
   DirectQueueProgress progress() const;
+  DirectQueryFastProgress queryProgressFast() const noexcept {
+    return {
+        lastAdmittedSeqAtomic_.load(std::memory_order_acquire),
+        completedSeqAtomic_.load(std::memory_order_acquire),
+        failStopAtomic_.load(std::memory_order_acquire),
+    };
+  }
+  std::uint64_t lastAdmittedSeqFast() const noexcept {
+    return lastAdmittedSeqAtomic_.load(std::memory_order_acquire);
+  }
 
 private:
   bool enqueue(DirectQueueItem&& item, bool waitIfFull,
@@ -96,6 +112,11 @@ private:
   std::uint64_t nextExecuteOrdinal_ = 1, executingOrdinal_ = 0;
   std::uint64_t failedSeqId_ = 0; // Never advance success across a failed tail.
   std::size_t retiringCompletions_ = 0;
+  std::atomic<std::uint64_t> lastAdmittedSeqAtomic_{0};
+  std::atomic<std::uint64_t> completedSeqAtomic_{0};
+  std::atomic<std::uint64_t> committedSeqAtomic_{0};
+  std::atomic<std::uint64_t> flushThroughSeqAtomic_{0};
+  std::atomic<bool> failStopAtomic_{false};
   DirectQueueProgress progress_;
   std::map<std::uint64_t, DirectWireCompletionRecord> pending_;
 };

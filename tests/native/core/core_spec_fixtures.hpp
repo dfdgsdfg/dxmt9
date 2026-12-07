@@ -523,6 +523,12 @@ struct RecordingBackend final : BackendDevice {
                          fullBytes.begin() + static_cast<size_t>(offset + byteCount))});
   }
 
+  void uploadBufferDataSlice(BufferHandle handle,
+                             u64 offset,
+                             std::span<const u8> rangeBytes) override {
+    bufferSliceUploads.push_back(
+        {handle, offset, std::vector<u8>(rangeBytes.begin(), rangeBytes.end())});
+  }
   void uploadTextureLevel(TextureHandle handle, u32 level, u32 width, u32 height,
                           u32 depth, u32 pitch, u32 slicePitch,
                           std::span<const u8> bytes) override {
@@ -635,6 +641,7 @@ struct RecordingBackend final : BackendDevice {
   std::vector<BufferHandle> unmappedBuffers;
   std::vector<std::pair<BufferHandle, std::vector<u8>>> bufferUploads;
   std::vector<BufferRangeUploadRecord> bufferRangeUploads;
+  std::vector<BufferRangeUploadRecord> bufferSliceUploads;
   std::vector<TextureUploadRecord> textureUploads;
   std::vector<RecordedDrawRun> drawRuns;
   std::vector<RecordedDraw> draws;

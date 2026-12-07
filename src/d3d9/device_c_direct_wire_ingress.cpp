@@ -422,14 +422,12 @@ std::int32_t commitPrepared(std::size_t wireBytes, direct_wire::DirectWireSlabPo
   }
   if (status == DirectWireIngressStatus::Accepted) {
     for (const auto& [state, count] : queryIssues) {
-      std::lock_guard lock(state->mutex);
-      state->admittedIssueCount += count;
+      state->admittedIssueCount.fetch_add(count, std::memory_order_release);
     }
     status = submitDirectWireChunk(std::move(owned), queue, waitIfFull, outPresentOrdinal);
     if (status != DirectWireIngressStatus::Accepted) {
       for (const auto& [state, count] : queryIssues) {
-        std::lock_guard lock(state->mutex);
-        state->admittedIssueCount -= count;
+        state->admittedIssueCount.fetch_sub(count, std::memory_order_release);
       }
     }
   }

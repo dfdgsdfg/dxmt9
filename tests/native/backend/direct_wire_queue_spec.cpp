@@ -295,6 +295,30 @@ void perSeqFlushAndCommit() {
   seqQueue.markSeqCommitted(2);
   assert(!seqQueue.isFlushRequestedForSeq(3));
   assert(seqQueue.dequeueNextWireChunkForDeferred(item, 1ms, 2) == DequeueStatus::Timeout);
+
+  // Lock-free query fast-progress & idempotent flush request checks.
+  DirectEncodeQueue fastQueue;
+  auto fast0 = fastQueue.queryProgressFast();
+  assert(fast0.lastAdmittedSeqId == 0 && fast0.completedSeqId == 0 && !fast0.failStop);
+  assert(fastQueue.lastAdmittedSeqFast() == 0);
+  assert(fastQueue.enqueueWireChunk(chunk(pool, releases), false)); // seq=1
+  assert(fastQueue.enqueueWireChunk(chunk(pool, releases), false)); // seq=2
+  assert(fastQueue.lastAdmittedSeqFast() == 2);
+  auto fast1 = fastQueue.queryProgressFast();
+  assert(fast1.lastAdmittedSeqId == 2 && fast1.completedSeqId == 0 && !fast1.failStop);
+  fastQueue.requestFlushThroughSeq(2);
+  fastQueue.requestFlushThroughSeq(1);
+  fastQueue.requestFlushThroughSeq(2);
+  assert(fastQueue.isFlushRequestedForSeq(2));
+  assert(fastQueue.dequeueNext(item, false));
+  assert(fastQueue.markItemEncoded(1));
+  assert(fastQueue.dequeueNext(item, false));
+  assert(fastQueue.markItemEncoded(2));
+  fastQueue.markSeqCommitted(2);
+  assert(!fastQueue.isFlushRequestedForSeq(3));
+  assert(fastQueue.advanceWaterlineAndRetire(2, 0));
+  auto fast2 = fastQueue.queryProgressFast();
+  assert(fast2.completedSeqId == 2);
 }
 } // namespace
 

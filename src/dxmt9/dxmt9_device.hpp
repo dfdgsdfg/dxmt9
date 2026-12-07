@@ -150,6 +150,13 @@ class Device {
     (void)byteCount;
     uploadBufferData(handle, fullBytes);
   }
+  virtual void uploadBufferDataSlice(core::BufferHandle handle,
+                                     std::uint64_t offset,
+                                     std::span<const std::uint8_t> rangeBytes) {
+    (void)handle;
+    (void)offset;
+    (void)rangeBytes;
+  }
   // R-BACK-44.x — Managed buffer mutation offload. Defaulted to "not
   // available" so every stub/test backend keeps the synchronous upload path:
   // `bufferHasVersionedBacking` returning false makes the shared admission

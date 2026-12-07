@@ -149,10 +149,12 @@ static bool textureIsAutogen(D9CTexture *texture) {
 struct PeAutogenMipmapState {
   dxmt9::d3d9::pe::AutogenMipmapState value{};
 
-  explicit PeAutogenMipmapState(D9CTexture *texture) noexcept {
-    value.enabled = textureIsAutogen(texture);
-    value.dirty = value.enabled;
+  explicit PeAutogenMipmapState(bool enabled) noexcept {
+    value.enabled = enabled;
+    value.dirty = enabled;
   }
+  explicit PeAutogenMipmapState(D9CTexture *texture) noexcept
+      : PeAutogenMipmapState(textureIsAutogen(texture)) {}
 
   void markDirty() noexcept {
     value = dxmt9::d3d9::pe::transitionAutogenMipmap(
@@ -167,13 +169,15 @@ struct PeAutogenMipmapState {
 static DWORD setTextureLod(
     D3D9PeSurfaceTextureContext *,
     const dxmt9::d3d9::pe::PeWireObjectRef &, D9CTexture *texture,
+    const D9CSurfaceDesc &level0Desc, bool level0DescValid, DWORD levelCount,
     DWORD &lod, DWORD value) {
-  const bool managedTexture = textureIsManaged(texture);
+  const bool managedTexture =
+      level0DescValid ? level0Desc.pool == D3DPOOL_MANAGED
+                      : textureIsManaged(texture);
   if (!managedTexture) {
     return 0;
   }
   const DWORD previous = lod;
-  const DWORD levelCount = dxmt9c_texture_get_level_count(texture);
   const DWORD effective =
       std::min<DWORD>(value, levelCount > 0 ? levelCount - 1 : 0);
   lod = effective;
@@ -403,14 +407,6 @@ static bool textureIsDefaultPool(D9CTexture *texture) {
 // the new value but still return the previous shadow.
 static bool surfacePriorityWriteable(const D9CSurfaceDesc &desc, bool valid) {
   return valid && desc.pool == D3DPOOL_MANAGED;
-}
-
-static bool texturePriorityWriteable(D9CTexture *texture) {
-  if (!texture)
-    return false;
-  D9CSurfaceDesc desc{};
-  return SUCCEEDED(textureLevelDesc(texture, 0, &desc)) &&
-         desc.pool == D3DPOOL_MANAGED;
 }
 
 static void trackDefaultPoolResource(D3D9PeSurfaceTextureContext *recorder,
@@ -1081,6 +1077,9 @@ class D3D9TextureImpl final : public IDirect3DTexture9 {
   // wrapper handed out by GetSurfaceLevel borrows from here.
   PeLevelSurfaceCache levelSurfaces_{};
   dxmt9::util::ComPrivateData privateData_{};
+  D9CSurfaceDesc level0Desc_{};
+  bool level0DescValid_ = false;
+  DWORD levelCount_ = 0u;
   PeAutogenMipmapState autogenState_;
 
 public:
@@ -1092,14 +1091,18 @@ public:
       : t_(t), device_(device), context_(recorder),
         diagnostics_(diagnostics),
         userMemory_(userMemory), userMemoryPitch_(userMemoryPitch),
-        autogenState_(t) {
+        level0DescValid_(t_ && SUCCEEDED(textureLevelDesc(t_, 0, &level0Desc_))),
+        levelCount_(t_ ? dxmt9c_texture_get_level_count(t_) : 0u),
+        autogenState_(level0DescValid_ &&
+                      (level0Desc_.usage & D3DUSAGE_AUTOGENMIPMAP) != 0u) {
     if (device_)
       device_->AddRef();
     dxmt9::d3d9::pe::cacheWireObjectRef(
         t_,
         dxmt9c_texture_get_wire_identity, wireObject_);
     trackDefaultPoolResource(context_, defaultPoolTracked_,
-                             textureIsDefaultPool(t_));
+                             level0DescValid_ &&
+                                 level0Desc_.pool == D3DPOOL_DEFAULT);
   }
   ~D3D9TextureImpl() {
     untrackDefaultPoolResource(context_, defaultPoolTracked_);
@@ -1170,7 +1173,7 @@ public:
   }
   DWORD STDMETHODCALLTYPE SetPriority(DWORD newPriority) noexcept override {
     const DWORD previous = priorityShadow_;
-    if (texturePriorityWriteable(t_))
+    if (level0DescValid_ && level0Desc_.pool == D3DPOOL_MANAGED)
       priorityShadow_ = newPriority;
     return previous;
   }
@@ -1184,13 +1187,14 @@ public:
     return D3DRTYPE_TEXTURE;
   }
   DWORD STDMETHODCALLTYPE SetLOD(DWORD lod) noexcept override {
-    return setTextureLod(context_, wireObject_, t_, lod_, lod);
+    return setTextureLod(context_, wireObject_, t_, level0Desc_,
+                         level0DescValid_, levelCount_, lod_, lod);
   }
   DWORD STDMETHODCALLTYPE GetLOD() noexcept override {
-    return textureIsManaged(t_) ? lod_ : 0;
+    return (level0DescValid_ && level0Desc_.pool == D3DPOOL_MANAGED) ? lod_ : 0;
   }
   DWORD STDMETHODCALLTYPE GetLevelCount() noexcept override {
-    return dxmt9c_texture_get_level_count(t_);
+    return levelCount_;
   }
   HRESULT STDMETHODCALLTYPE
   SetAutoGenFilterType(D3DTEXTUREFILTERTYPE filter) noexcept override {
@@ -1209,10 +1213,7 @@ public:
     // no-op (Wine emits no WARN here, just returns). The backend
     // dxmt9c_texture_generate_mip_sublevels does not enforce this flag for
     // its internal unlockRect-driven path, so we gate at the COM vtable.
-    D9CSurfaceDesc sd{};
-    if (FAILED(hr32(dxmt9c_texture_get_level_desc(t_, 0, &sd))))
-      return;
-    if ((sd.usage & D3DUSAGE_AUTOGENMIPMAP) == 0)
+    if (!level0DescValid_ || (level0Desc_.usage & D3DUSAGE_AUTOGENMIPMAP) == 0)
       return;
 
     const HRESULT flushHr = flushChildRecorder(context_);
@@ -1232,7 +1233,12 @@ public:
     if (!pD)
       return finishPeCall(D3DERR_INVALIDCALL);
     D9CSurfaceDesc sd{};
-    HRESULT hr = hr32(dxmt9c_texture_get_level_desc(t_, level, &sd));
+    HRESULT hr = S_OK;
+    if (level == 0u && level0DescValid_) {
+      sd = level0Desc_;
+    } else {
+      hr = hr32(dxmt9c_texture_get_level_desc(t_, level, &sd));
+    }
     if (SUCCEEDED(hr)) {
       pD->Format = (D3DFORMAT)sd.format;
       // Wine d3d9: level descriptor is a surface.
@@ -1318,12 +1324,16 @@ public:
     // non-D3DUSAGE_DYNAMIC texture before reaching the recorder
     // flush. The C-side double-lock check (lockedLevels) remains
     // authoritative for the in-flight state.
-    if (level >= dxmt9c_texture_get_level_count(t_))
+    if (level >= levelCount_)
       return D3DERR_INVALIDCALL;
     bool isRtOrDs = false;
     {
       D9CSurfaceDesc desc{};
-      if (SUCCEEDED(textureLevelDesc(t_, level, &desc))) {
+      const bool haveDesc =
+          (level == 0u && level0DescValid_)
+              ? ((desc = level0Desc_), true)
+              : SUCCEEDED(textureLevelDesc(t_, level, &desc));
+      if (haveDesc) {
         isRtOrDs =
             (desc.usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) != 0u;
         if (!rectWithinExtents(pRect, desc.width, desc.height))
@@ -1386,7 +1396,7 @@ public:
   HRESULT STDMETHODCALLTYPE UnlockRect(UINT level) noexcept override {
     // Wine d3d9 conformance: Unlock-with-invalid-level returns
     // INVALIDCALL before reaching the recorder flush.
-    if (level >= dxmt9c_texture_get_level_count(t_))
+    if (level >= levelCount_)
       return D3DERR_INVALIDCALL;
     // T4: user-memory aliasing has no staging copy to flush.
     if (userMemory_ && level == 0) {
@@ -1421,10 +1431,9 @@ public:
     // visual_add_dirty_rect_policy: AddDirtyRect is only valid for
     // D3DPOOL_MANAGED textures (and SYSTEMMEM-backed Ex-defaultpool). For
     // DEFAULT-pool textures, Wine returns D3DERR_INVALIDCALL.
-    D9CSurfaceDesc desc{};
-    if (SUCCEEDED(textureLevelDesc(t_, 0, &desc))
-        && desc.pool != D3DPOOL_MANAGED
-        && desc.pool != D3DPOOL_SYSTEMMEM) {
+    if (level0DescValid_
+        && level0Desc_.pool != D3DPOOL_MANAGED
+        && level0Desc_.pool != D3DPOOL_SYSTEMMEM) {
       return D3DERR_INVALIDCALL;
     }
     // Inverted / empty rect rejection (Wine d3d9: AddDirtyRect validates
@@ -1458,6 +1467,9 @@ class D3D9CubeTextureImpl final : public IDirect3DCubeTexture9 {
   // surface wrapper handed out by GetCubeMapSurface borrows from here.
   PeLevelSurfaceCache levelSurfaces_{};
   dxmt9::util::ComPrivateData privateData_{};
+  D9CSurfaceDesc level0Desc_{};
+  bool level0DescValid_ = false;
+  DWORD levelCount_ = 0u;
   PeAutogenMipmapState autogenState_;
 
 public:
@@ -1465,14 +1477,19 @@ public:
                       D3D9PeSurfaceTextureContext *recorder = nullptr,
                       D3D9PeDiagnosticObserver *diagnostics = nullptr)
       : t_(t), device_(device), context_(recorder),
-        diagnostics_(diagnostics), autogenState_(t) {
+        diagnostics_(diagnostics),
+        level0DescValid_(t_ && SUCCEEDED(textureLevelDesc(t_, 0, &level0Desc_))),
+        levelCount_(t_ ? dxmt9c_texture_get_level_count(t_) : 0u),
+        autogenState_(level0DescValid_ &&
+                      (level0Desc_.usage & D3DUSAGE_AUTOGENMIPMAP) != 0u) {
     if (device_)
       device_->AddRef();
     dxmt9::d3d9::pe::cacheWireObjectRef(
         t_,
         dxmt9c_texture_get_wire_identity, wireObject_);
     trackDefaultPoolResource(context_, defaultPoolTracked_,
-                             textureIsDefaultPool(t_));
+                             level0DescValid_ &&
+                                 level0Desc_.pool == D3DPOOL_DEFAULT);
   }
   ~D3D9CubeTextureImpl() {
     untrackDefaultPoolResource(context_, defaultPoolTracked_);
@@ -1492,11 +1509,10 @@ public:
   PeAutogenMipmapState &autogenState() noexcept { return autogenState_; }
 
   bool subresourceIndex(D3DCUBEMAP_FACES face, UINT level, UINT &out) const {
-    const UINT mipCount = dxmt9c_texture_get_level_count(t_);
-    if (static_cast<UINT>(face) >= 6u || level >= mipCount) {
+    if (static_cast<UINT>(face) >= 6u || level >= levelCount_) {
       return false;
     }
-    out = static_cast<UINT>(face) * mipCount + level;
+    out = static_cast<UINT>(face) * levelCount_ + level;
     return true;
   }
 
@@ -1551,7 +1567,7 @@ public:
   }
   DWORD STDMETHODCALLTYPE SetPriority(DWORD newPriority) noexcept override {
     const DWORD previous = priorityShadow_;
-    if (texturePriorityWriteable(t_))
+    if (level0DescValid_ && level0Desc_.pool == D3DPOOL_MANAGED)
       priorityShadow_ = newPriority;
     return previous;
   }
@@ -1565,13 +1581,14 @@ public:
     return D3DRTYPE_CUBETEXTURE;
   }
   DWORD STDMETHODCALLTYPE SetLOD(DWORD lod) noexcept override {
-    return setTextureLod(context_, wireObject_, t_, lod_, lod);
+    return setTextureLod(context_, wireObject_, t_, level0Desc_,
+                         level0DescValid_, levelCount_, lod_, lod);
   }
   DWORD STDMETHODCALLTYPE GetLOD() noexcept override {
-    return textureIsManaged(t_) ? lod_ : 0;
+    return (level0DescValid_ && level0Desc_.pool == D3DPOOL_MANAGED) ? lod_ : 0;
   }
   DWORD STDMETHODCALLTYPE GetLevelCount() noexcept override {
-    return dxmt9c_texture_get_level_count(t_);
+    return levelCount_;
   }
   HRESULT STDMETHODCALLTYPE
   SetAutoGenFilterType(D3DTEXTUREFILTERTYPE filter) noexcept override {
@@ -1587,10 +1604,7 @@ public:
     // gating only fires for D3DUSAGE_AUTOGENMIPMAP textures. Mirror that
     // contract here before forwarding to the C ABI (which is type-agnostic
     // and would otherwise rebuild mips for any cube with mipLevels > 1).
-    D9CSurfaceDesc sd{};
-    if (FAILED(hr32(dxmt9c_texture_get_level_desc(t_, 0, &sd))))
-      return;
-    if ((sd.usage & D3DUSAGE_AUTOGENMIPMAP) == 0)
+    if (!level0DescValid_ || (level0Desc_.usage & D3DUSAGE_AUTOGENMIPMAP) == 0)
       return;
 
     const HRESULT flushHr = flushChildRecorder(context_);
@@ -1610,7 +1624,12 @@ public:
     if (!pD)
       return finishPeCall(D3DERR_INVALIDCALL);
     D9CSurfaceDesc sd{};
-    HRESULT hr = hr32(dxmt9c_texture_get_level_desc(t_, level, &sd));
+    HRESULT hr = S_OK;
+    if (level == 0u && level0DescValid_) {
+      sd = level0Desc_;
+    } else {
+      hr = hr32(dxmt9c_texture_get_level_desc(t_, level, &sd));
+    }
     if (SUCCEEDED(hr)) {
       pD->Format = (D3DFORMAT)sd.format;
       // Wine d3d9: cube level descriptor is a surface.
@@ -1704,7 +1723,11 @@ public:
       return D3DERR_INVALIDCALL;
     {
       D9CSurfaceDesc desc{};
-      if (SUCCEEDED(textureLevelDesc(t_, level, &desc)) &&
+      const bool haveDesc =
+          (level == 0u && level0DescValid_)
+              ? ((desc = level0Desc_), true)
+              : SUCCEEDED(textureLevelDesc(t_, level, &desc));
+      if (haveDesc &&
           (desc.usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) != 0u) {
         const HRESULT flushHr = flushChildRecorder(context_);
         if (FAILED(flushHr))
@@ -1898,6 +1921,9 @@ class D3D9VolumeTextureImpl final : public IDirect3DVolumeTexture9 {
   dxmt9::d3d9::pe::TextureRef wireObject_{};
   DWORD priorityShadow_ = 0;
   dxmt9::util::ComPrivateData privateData_{};
+  D9CSurfaceDesc level0Desc_{};
+  bool level0DescValid_ = false;
+  DWORD levelCount_ = 0u;
   PeAutogenMipmapState autogenState_;
 
 public:
@@ -1905,14 +1931,19 @@ public:
                         D3D9PeSurfaceTextureContext *recorder = nullptr,
                         D3D9PeDiagnosticObserver *diagnostics = nullptr)
       : t_(t), device_(device), context_(recorder),
-        diagnostics_(diagnostics), autogenState_(t) {
+        diagnostics_(diagnostics),
+        level0DescValid_(t_ && SUCCEEDED(textureLevelDesc(t_, 0, &level0Desc_))),
+        levelCount_(t_ ? dxmt9c_texture_get_level_count(t_) : 0u),
+        autogenState_(level0DescValid_ &&
+                      (level0Desc_.usage & D3DUSAGE_AUTOGENMIPMAP) != 0u) {
     if (device_)
       device_->AddRef();
     dxmt9::d3d9::pe::cacheWireObjectRef(
         t_,
         dxmt9c_texture_get_wire_identity, wireObject_);
     trackDefaultPoolResource(context_, defaultPoolTracked_,
-                             textureIsDefaultPool(t_));
+                             level0DescValid_ &&
+                                 level0Desc_.pool == D3DPOOL_DEFAULT);
   }
   ~D3D9VolumeTextureImpl() {
     untrackDefaultPoolResource(context_, defaultPoolTracked_);
@@ -1980,7 +2011,7 @@ public:
   }
   DWORD STDMETHODCALLTYPE SetPriority(DWORD newPriority) noexcept override {
     const DWORD previous = priorityShadow_;
-    if (texturePriorityWriteable(t_))
+    if (level0DescValid_ && level0Desc_.pool == D3DPOOL_MANAGED)
       priorityShadow_ = newPriority;
     return previous;
   }
@@ -1994,13 +2025,14 @@ public:
     return D3DRTYPE_VOLUMETEXTURE;
   }
   DWORD STDMETHODCALLTYPE SetLOD(DWORD lod) noexcept override {
-    return setTextureLod(context_, wireObject_, t_, lod_, lod);
+    return setTextureLod(context_, wireObject_, t_, level0Desc_,
+                         level0DescValid_, levelCount_, lod_, lod);
   }
   DWORD STDMETHODCALLTYPE GetLOD() noexcept override {
-    return textureIsManaged(t_) ? lod_ : 0;
+    return (level0DescValid_ && level0Desc_.pool == D3DPOOL_MANAGED) ? lod_ : 0;
   }
   DWORD STDMETHODCALLTYPE GetLevelCount() noexcept override {
-    return dxmt9c_texture_get_level_count(t_);
+    return levelCount_;
   }
   HRESULT STDMETHODCALLTYPE
   SetAutoGenFilterType(D3DTEXTUREFILTERTYPE filter) noexcept override {
@@ -2015,10 +2047,7 @@ public:
     // shares the same d3d9_texture_gen_auto_mipmap path as the 2D and cube
     // variants. Volume textures honour the D3DUSAGE_AUTOGENMIPMAP gate
     // identically; non-AUTOGENMIPMAP volume textures are a no-op.
-    D9CSurfaceDesc sd{};
-    if (FAILED(hr32(dxmt9c_texture_get_level_desc(t_, 0, &sd))))
-      return;
-    if ((sd.usage & D3DUSAGE_AUTOGENMIPMAP) == 0)
+    if (!level0DescValid_ || (level0Desc_.usage & D3DUSAGE_AUTOGENMIPMAP) == 0)
       return;
 
     const HRESULT flushHr = flushChildRecorder(context_);
@@ -2039,7 +2068,12 @@ public:
     if (!pD)
       return finishPeCall(D3DERR_INVALIDCALL);
     D9CSurfaceDesc sd{};
-    const HRESULT hr = hr32(dxmt9c_texture_get_level_desc(t_, level, &sd));
+    HRESULT hr = S_OK;
+    if (level == 0u && level0DescValid_) {
+      sd = level0Desc_;
+    } else {
+      hr = hr32(dxmt9c_texture_get_level_desc(t_, level, &sd));
+    }
     if (FAILED(hr))
       return finishPeCall(hr);
     pD->Format = static_cast<D3DFORMAT>(sd.format);
@@ -2064,7 +2098,7 @@ public:
     if (!ppVolume)
       return finishPeCall(D3DERR_INVALIDCALL);
     *ppVolume = nullptr;
-    if (level >= dxmt9c_texture_get_level_count(t_))
+    if (level >= levelCount_)
       return finishPeCall(D3DERR_INVALIDCALL);
     *ppVolume = peNewNoexcept<D3D9VolumeImpl>(t_, device_,
                        static_cast<IDirect3DBaseTexture9 *>(this), context_,
@@ -2082,7 +2116,7 @@ public:
           "VolumeTexture::LockBox", DXMT9_PE_CALLSITE_PC());
     if (!locked)
       return D3DERR_INVALIDCALL;
-    if (level >= dxmt9c_texture_get_level_count(t_))
+    if (level >= levelCount_)
       return D3DERR_INVALIDCALL;
     // Wine d3d9 conformance:
     //  - check_volume_lock_policy: reject inverted/out-of-bounds box
@@ -2091,7 +2125,11 @@ public:
     //    volume is rejected with INVALIDCALL.
     {
       D9CSurfaceDesc desc{};
-      if (SUCCEEDED(textureLevelDesc(t_, level, &desc))) {
+      const bool haveDesc =
+          (level == 0u && level0DescValid_)
+              ? ((desc = level0Desc_), true)
+              : SUCCEEDED(textureLevelDesc(t_, level, &desc));
+      if (haveDesc) {
         if (!boxWithinExtents(box, desc.width, desc.height, desc.depth))
           return D3DERR_INVALIDCALL;
         if (!lockDiscardIsValid(flags, desc.usage))
@@ -2105,7 +2143,7 @@ public:
     return hr;
   }
   HRESULT STDMETHODCALLTYPE UnlockBox(UINT level) noexcept override {
-    if (level >= dxmt9c_texture_get_level_count(t_))
+    if (level >= levelCount_)
       return D3DERR_INVALIDCALL;
     const HRESULT hr = unlockTextureBox(t_, level, wireObject_, context_);
     if (SUCCEEDED(hr) && level == 0u)

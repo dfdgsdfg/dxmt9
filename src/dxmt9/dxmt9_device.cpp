@@ -294,6 +294,14 @@ class DeviceImpl final : public Device {
                                         static_cast<std::size_t>(byteCount),
                                         /*completedSeqId=*/0u);
   }
+  void uploadBufferDataSlice(
+      core::BufferHandle handle, std::uint64_t offset,
+      std::span<const std::uint8_t> rangeBytes) override {
+    queue_.pool().uploadBufferDataRange(
+        wmt_device_, handle.value, offset,
+        rangeBytes.empty() ? nullptr : rangeBytes.data(), rangeBytes.size(),
+        /*completedSeqId=*/0u);
+  }
   bool bufferHasVersionedBacking(core::BufferHandle handle) override {
     return queue_.pool().bufferHasVersionedBacking(handle.value);
   }

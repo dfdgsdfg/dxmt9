@@ -62,7 +62,7 @@ bool CommandQueue::readbackSurface(const core::ReadbackDesc& desc, core::Readbac
 void CommandQueue::submitFlush() { (void)drainDirectEncodeQueue(); }
 core::HResult CommandQueue::waitForVBlank() { submitFlush(); return core::D3D_OK; }
 query::Progress CommandQueue::queryProgress() noexcept {
-  const auto p = directEncodeQueue_.progress();
+  const auto p = directEncodeQueue_.queryProgressFast();
   return {queryQueueIdentity_, p.lastAdmittedSeqId, p.completedSeqId, p.failStop};
 }
 query::EndReceipt CommandQueue::publishQueryEnd() noexcept {
