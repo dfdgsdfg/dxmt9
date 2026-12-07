@@ -514,18 +514,20 @@ bool anySamplerLodBiasNonzero(core::FlatDrawStateView state) {
 }
 
 DrawVolatile buildDrawVolatile(i32 vertexBaseIndex, u32 vertexStreamOffset,
-                               u32 vertexStreamStride) {
+                               u32 vertexStreamStride, u32 vsBoolMask) {
   return buildDrawVolatile(vertexBaseIndex, vertexStreamOffset,
-                           vertexStreamStride, {});
+                           vertexStreamStride, {}, vsBoolMask);
 }
 
 DrawVolatile buildDrawVolatile(
     i32 vertexBaseIndex, u32 vertexStreamOffset, u32 vertexStreamStride,
-    const std::array<u32, core::kMaxStreams>& streamFrequencies) {
+    const std::array<u32, core::kMaxStreams>& streamFrequencies,
+    u32 vsBoolMask) {
   DrawVolatile out;
   out.vertexBaseIndex = vertexBaseIndex;
   out.vertexStreamOffset = vertexStreamOffset;
   out.vertexStreamStride = vertexStreamStride;
+  out.vsBoolMask = vsBoolMask;
   for (u32 stream = 1; stream < core::kMaxStreams; ++stream) {
     const u32 frequency = streamFrequencies[stream];
     if ((frequency & core::kStreamSourceInstanceData) != 0) {
@@ -537,7 +539,8 @@ DrawVolatile buildDrawVolatile(
 }
 
 FsVolatile makeFsVolatile(u32 alphaTestEnable, u32 alphaTestFunc,
-                          u32 alphaTestRefRaw, u32 sampleMask) {
+                          u32 alphaTestRefRaw, u32 sampleMask,
+                          u32 psBoolMask) {
   // H228 — mirrors fillFfpPsConsts exactly: DXMT_DISABLE_ALPHA_TEST forces
   // the runtime state off (the debug strip also removes the generated tail),
   // alphaRef is the raw D3DRS_ALPHAREF byte scaled by 1/255, and the func
@@ -546,6 +549,7 @@ FsVolatile makeFsVolatile(u32 alphaTestEnable, u32 alphaTestFunc,
   // switch). alphaTest folds enable+func: 0 = off, else the D3DCMPFUNC.
   FsVolatile out;
   out.sampleMask = sampleMask;
+  out.psBoolMask = psBoolMask;
   if (!debug::disableAlphaTest() && alphaTestEnable != 0u) {
     out.alphaTest = alphaTestFunc;
     out.alphaRef = static_cast<f32>(alphaTestRefRaw) / 255.0f;
@@ -559,12 +563,16 @@ FsVolatile buildFsVolatile(core::FlatDrawStateView state) {
                              ? core::flatStateOr(
                                    rs, core::RS_MULTISAMPLE_MASK, 0xffffffffu)
                              : 0xffffffffu;
+  const u32 psBoolMask = state.hasUniformPayload()
+                             ? packBoolConstantMask(state.uniformPayload().psConst.bools)
+                             : 0u;
   return makeFsVolatile(
       fragmentAlphaTestEnabled(rs) ? 1u : 0u,
       core::flatStateOr(rs, RS_ALPHA_FUNC,
                         static_cast<u32>(CompareFunc::Always)),
       core::flatStateOr(rs, RS_ALPHA_REF, 0u),
-      sampleMask);
+      sampleMask,
+      psBoolMask);
 }
 
 pipeline::DepthStencilKey makeDepthStencilKey(core::FlatDrawStateView state) {

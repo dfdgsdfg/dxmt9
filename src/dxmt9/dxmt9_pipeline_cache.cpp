@@ -825,24 +825,50 @@ u64 makeShaderSourceDebugEnvKey(bool trimUnusedVaryings,
 
 u64 currentShaderSourceDebugEnvKey(
     std::optional<bool> forceTextureWhiteOverride) noexcept {
-  const char* fragmentMode = std::getenv("DXMT_DEBUG_FRAGMENT_MODE");
-  return makeShaderSourceDebugEnvKey(
-      envFlag("DXMT9_TRIM_UNUSED_VARYINGS"),
-      envFlag("DXMT_DEBUG_FORCE_FULLSCREEN_VERTEX"),
-      envFlag("DXMT_DEBUG_FLIP_VERTEX_Y"),
-      envFlag("DXMT_DEBUG_FORCE_FRAGMENT_COLOR"),
-      envFlag("DXMT_DISABLE_ALPHA_TEST"),
-      envFlag("DXMT_DISABLE_FOG"),
-      forceTextureWhiteOverride.value_or(envFlag("DXMT_FORCE_TEXTURE_WHITE")),
-      debug::forceTextureWhiteSamplerMask(),
-      envFlag("DXMT_FORCE_SAMPLED_DEPTH_WHITE"),
-      fragmentMode ? std::string_view(fragmentMode) : std::string_view{},
-      envFlag("DXMT_DEBUG_FORCE_PIXEL_V_FLIP"),
-      envFlag("DXMT_DEBUG_FFP_UV"),
-      envFlag("DXMT_DEBUG_FFP_TEXTURE"),
-      envFlag("DXMT_DEBUG_FFP_ALPHA"),
-      envFlag("DXMT9_PROBE_HALF_VSOUT"),
-      debug::probeFragmentlessDepthOnlyKeepVSOut());
+  struct CachedKeys {
+    u64 keyDefault;
+    u64 keyForceWhiteFalse;
+    u64 keyForceWhiteTrue;
+  };
+  static const CachedKeys kCached = []() noexcept {
+    const char* fragmentMode = std::getenv("DXMT_DEBUG_FRAGMENT_MODE");
+    const std::string_view fragmentModeView =
+        fragmentMode ? std::string_view(fragmentMode) : std::string_view{};
+    const bool trimUnusedVaryings = envFlag("DXMT9_TRIM_UNUSED_VARYINGS");
+    const bool forceFullscreenVertex = envFlag("DXMT_DEBUG_FORCE_FULLSCREEN_VERTEX");
+    const bool flipVertexY = envFlag("DXMT_DEBUG_FLIP_VERTEX_Y");
+    const bool forceFragmentColor = envFlag("DXMT_DEBUG_FORCE_FRAGMENT_COLOR");
+    const bool disableAlphaTest = envFlag("DXMT_DISABLE_ALPHA_TEST");
+    const bool disableFog = envFlag("DXMT_DISABLE_FOG");
+    const bool forceTextureWhiteEnv = envFlag("DXMT_FORCE_TEXTURE_WHITE");
+    const u32 forceTextureWhiteMask = debug::forceTextureWhiteSamplerMask();
+    const bool forceSampledDepthWhite = envFlag("DXMT_FORCE_SAMPLED_DEPTH_WHITE");
+    const bool forcePixelVFlip = envFlag("DXMT_DEBUG_FORCE_PIXEL_V_FLIP");
+    const bool debugFfpUv = envFlag("DXMT_DEBUG_FFP_UV");
+    const bool debugFfpTexture = envFlag("DXMT_DEBUG_FFP_TEXTURE");
+    const bool debugFfpAlpha = envFlag("DXMT_DEBUG_FFP_ALPHA");
+    const bool probeHalfVSOut = envFlag("DXMT9_PROBE_HALF_VSOUT");
+    const bool probeFragmentlessKeepVSOut = debug::probeFragmentlessDepthOnlyKeepVSOut();
+    auto compute = [&](bool forceTextureWhite) noexcept {
+      return makeShaderSourceDebugEnvKey(
+          trimUnusedVaryings, forceFullscreenVertex, flipVertexY,
+          forceFragmentColor, disableAlphaTest, disableFog,
+          forceTextureWhite, forceTextureWhiteMask, forceSampledDepthWhite,
+          fragmentModeView, forcePixelVFlip, debugFfpUv, debugFfpTexture,
+          debugFfpAlpha, probeHalfVSOut, probeFragmentlessKeepVSOut);
+    };
+    const u64 keyFalse = compute(false);
+    const u64 keyTrue = compute(true);
+    return CachedKeys{
+        .keyDefault = forceTextureWhiteEnv ? keyTrue : keyFalse,
+        .keyForceWhiteFalse = keyFalse,
+        .keyForceWhiteTrue = keyTrue,
+    };
+  }();
+  if (!forceTextureWhiteOverride.has_value()) {
+    return kCached.keyDefault;
+  }
+  return *forceTextureWhiteOverride ? kCached.keyForceWhiteTrue : kCached.keyForceWhiteFalse;
 }
 
 u64 currentShaderSourceDebugEnvKey() noexcept {

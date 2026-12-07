@@ -354,7 +354,7 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
   out << "  int vertexBaseIndex;\n";
   out << "  uint vertexStreamOffset;\n";
   out << "  uint vertexStreamStride;\n";
-  out << "  uint _pad;\n";
+  out << "  uint vsBoolMask;\n";
   out << "  uint streamInstanceDivisors[16];\n";
   out << "};\n";
   // H228 — per-draw fragment alpha-test immediate (host struct
@@ -365,7 +365,7 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
   out << "  uint alphaTest;\n";
   out << "  float alphaRef;\n";
   out << "  uint sampleMask;\n";
-  out << "  uint _pad;\n";
+  out << "  uint psBoolMask;\n";
   out << "};\n";
   out << "struct VSOut {\n";
   out << "  float4 position [[position, invariant]];\n";

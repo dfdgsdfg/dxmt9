@@ -1111,6 +1111,107 @@ int main() {
         dxmt9c_texture_release(rtTex);
         dxmt9c_texture_release(texOther);
       }
+      {
+        // Bool constants (vs_2_0 / ps_2_0 `if b0`) travel through
+        // DrawVolatile.vsBoolMask / FsVolatile.psBoolMask without forcing
+        // full buffer-0 constant uploads.
+        Fixture boolFixture;
+        // vs_2_0: dcl_position v0; if b0; mov r0, c0; else; mov r0, c1; endif;
+        // mov oPos, v0; mov oD0, r0; end
+        const std::array<unsigned, 21> vsBoolCode{
+            0xfffe0200,
+            0x0200001f, 0x80000000, 0x900f0000,
+            0x01000028, 0xe0e40800,
+            0x02000001, 0x800f0000, 0xa0e40000,
+            0x0000002a,
+            0x02000001, 0x800f0000, 0xa0e40001,
+            0x0000002b,
+            0x02000001, 0xc00f0000, 0x90e40000,
+            0x02000001, 0xd00f0000, 0x80e40000,
+            0x0000ffff};
+        // ps_2_0: dcl v0; if b0; mov oC0, v0; else; mov oC0, c0; endif; end
+        const std::array<unsigned, 15> psBoolCode{
+            0xffff0200,
+            0x0200001f, 0x80000000, 0x900f0000,
+            0x01000028, 0xe0e40800,
+            0x02000001, 0x800f0800, 0x90e40000,
+            0x0000002a,
+            0x02000001, 0x800f0800, 0xa0e40000,
+            0x0000002b,
+            0x0000ffff};
+        auto* vsBool = dxmt9c_device_create_vertex_shader(boolFixture.device, vsBoolCode.data());
+        auto* psBool = dxmt9c_device_create_pixel_shader(boolFixture.device, psBoolCode.data());
+        check(vsBool && psBool, "bool-mask test shaders");
+
+        // All 3 draws share one chunk/render-pass so only the volatile bool
+        // masks change between draws while buffer-0 floats stay bound once.
+        Wire w;
+        bind(w, boolFixture);
+        clear(w, 1, 0xff102030);
+        const auto vsH = w.handle(vsBool->wireIdentity);
+        const auto psH = w.handle(psBool->wireIdentity);
+        w.record(28, state({}, {
+            arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{{
+                {0, 1, vsH, 0}, {1, 1, psH, 0}}}),
+            section(5, D9CCommandChunkWireVertexInput{1, 0, 0x002, kNull}),
+            section(1, D9CCommandChunkWireRenderState{174, 1})}));
+        std::vector<std::byte> constants;
+        append(constants, D9CCommandChunkWireSetConst{0, 2});
+        append(constants, std::array<float, 4>{1.0f, 0.0f, 0.0f, 1.0f});
+        append(constants, std::array<float, 4>{0.0f, 1.0f, 0.0f, 1.0f});
+        w.record(14, constants);
+        constants.clear();
+        append(constants, D9CCommandChunkWireSetConst{0, 1});
+        append(constants, std::array<float, 4>{0.0f, 0.0f, 1.0f, 1.0f});
+        w.record(17, constants);
+
+        auto emitStripe = [&](int left, int right, std::optional<unsigned> vsB0,
+                              std::optional<unsigned> psB0) {
+          if (vsB0) {
+            constants.clear();
+            append(constants, D9CCommandChunkWireSetConst{0, 1});
+            append(constants, *vsB0);
+            w.record(16, constants);
+          }
+          if (psB0) {
+            constants.clear();
+            append(constants, D9CCommandChunkWireSetConst{0, 1});
+            append(constants, *psB0);
+            w.record(19, constants);
+          }
+          w.record(28, state({}, {section(10, D9CRect{left, 0, right, int(kSize)})}));
+          D9CCommandChunkWireDrawHeader h{};
+          h.primitiveType = 4;
+          h.primitiveCount = 1;
+          h.stride = 3 * sizeof(float);
+          auto vertices = arraySection(25, std::array<float, 9>{
+              -1, -1, .5f, 3, -1, .5f, -1, 3, .5f});
+          vertices.elementSize = 1;
+          vertices.count = vertices.bytes.size();
+          w.record(3, state(h, {std::move(vertices)}));
+        };
+
+        // Stripe 1: vsB0=1, psB0=1 -> red; Stripe 2: vsB0=0 -> green; Stripe 3: psB0=0 -> blue.
+        emitStripe(0, 4, 1u, 1u);
+        emitStripe(4, 8, 0u, std::nullopt);
+        emitStripe(8, 12, std::nullopt, 0u);
+
+        const auto before = direct_wire::directWireUniformUploadBytesForTest();
+        const auto pixels = verify("bool-mask-oracle", boolFixture, w);
+        const auto after = direct_wire::directWireUniformUploadBytesForTest();
+        const auto vsBytes = after[0] - before[0];
+        const auto psBytes = after[1] - before[1];
+        std::printf("PASS: bool-mask-oracle uploads VS=%llu PS=%llu bytes\n",
+            static_cast<unsigned long long>(vsBytes),
+            static_cast<unsigned long long>(psBytes));
+        check(vsBytes == 32u, "VS bool shader uploads 32 B float prefix once across toggles");
+        check(psBytes == 16u, "PS bool shader uploads 16 B float prefix once across toggles");
+        pixel(pixels, 2, 4, 0xffff0000u);
+        pixel(pixels, 6, 4, 0xff00ff00u);
+        pixel(pixels, 10, 4, 0xff0000ffu);
+        dxmt9c_shader_release(vsBool);
+        dxmt9c_shader_release(psBool);
+      }
       // This changes admitted input, not readback bytes: the same comparator
       // must reject the mutated full-screen diffuse draw on two consecutive runs.
       Wire original, mutated;

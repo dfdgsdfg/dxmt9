@@ -748,8 +748,11 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     lastConstBoundPassGen_ = s.renderPassGeneration;
   }
   auto constants = [&](bool vertex) {
-    const auto bits = vertex ? DirectDirtyMask::VsConstF | DirectDirtyMask::VsConstI | DirectDirtyMask::VsConstB
-        : DirectDirtyMask::PsConstF | DirectDirtyMask::PsConstI | DirectDirtyMask::PsConstB;
+    // Bools travel via DrawVolatile.vsBoolMask / FsVolatile.psBoolMask (slot 5),
+    // so buffer 0 only tracks float and int constant dirty/upload state.
+    const auto bits = vertex
+        ? (DirectDirtyMask::VsConstF | DirectDirtyMask::VsConstI)
+        : (DirectDirtyMask::PsConstF | DirectDirtyMask::PsConstI);
     const unsigned stage = vertex ? 0 : 1;
     const ShaderRef emptyRef{};
     const auto& ref = vertex ? (s.vertexShader ? cachedVsRef_ : emptyRef)
@@ -758,15 +761,14 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     const auto bytes = vertex
         ? uniform::vsConstantUploadBytes(uniform::makeVsConstantUploadPlan({}, usage))
         : uniform::psConstantUploadBytes(uniform::makePsConstantUploadPlan({}, usage));
-    const auto version = vertex ? s.vsConstVersion : s.psConstVersion;
+    const auto version = vertex ? s.vsBufferConstVersion : s.psBufferConstVersion;
     const bool zeroUsage = !usage.unknown && !usage.indexedFloat &&
-        !usage.indexedInt && !usage.indexedBool && !usage.floatCount &&
-        !usage.intCount && !usage.boolCount;
+        !usage.indexedInt && !usage.floatCount && !usage.intCount;
     if (!has(dirty, bits) && boundConstBytes_[stage] >= bytes &&
         (zeroUsage || boundConstVersion_[stage] == version)) return true;
     if (has(dirty, bits)) {
       constexpr unsigned capacities[]{256, 16, 16, 224, 16, 16};
-      for (unsigned i = vertex ? 0 : 3; i < (vertex ? 3u : 6u); ++i) {
+      for (unsigned i = vertex ? 0 : 3; i < (vertex ? 2u : 5u); ++i) {
         const auto& range = s.constDirtyRanges[i];
         if (range.minDirtyReg > range.maxDirtyReg || range.maxDirtyReg > capacities[i])
           return logDirectWireFailure(activeSeqId_);
@@ -780,8 +782,22 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
         auto reservation = queue_.reserveTransientBuffer(bytes,
             state::kConstantBufferOffsetAlignment, activeSeqId_);
         if (!reservation.contents) return logDirectWireFailure(activeSeqId_);
+        static_assert(offsetof(state::VsConsts, vsFloatConst) == 0);
+        static_assert(offsetof(state::VsConsts, vsIntConst) == sizeof(state::VsConsts::vsFloatConst));
+        static_assert(offsetof(state::VsConsts, vsBoolConst) ==
+            offsetof(state::VsConsts, vsIntConst) + sizeof(state::VsConsts::vsIntConst));
+        static_assert(sizeof(state::VsConsts) ==
+            sizeof(state::VsConsts::vsFloatConst) + sizeof(state::VsConsts::vsIntConst) +
+            sizeof(state::VsConsts::vsBoolConst));
+        static_assert(offsetof(state::PsConsts, psFloatConst) == 0);
+        static_assert(offsetof(state::PsConsts, psIntConst) == sizeof(state::PsConsts::psFloatConst));
+        static_assert(offsetof(state::PsConsts, psBoolConst) ==
+            offsetof(state::PsConsts, psIntConst) + sizeof(state::PsConsts::psIntConst));
+        static_assert(sizeof(state::PsConsts) ==
+            sizeof(state::PsConsts::psFloatConst) + sizeof(state::PsConsts::psIntConst) +
+            sizeof(state::PsConsts::psBoolConst));
+        DXMT_ASSERT(bytes <= (vertex ? sizeof(state::VsConsts) : sizeof(state::PsConsts)));
         auto* dst = static_cast<std::byte*>(reservation.contents);
-        std::memset(dst, 0, bytes);
         const auto copy = [&](std::size_t offset, const auto& source) {
           if (offset < bytes)
             std::memcpy(dst + offset, source.data(), std::min<u64>(bytes - offset, sizeof(source)));
@@ -810,7 +826,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
       boundConstVersion_[stage] = version;
       boundConstBytes_[stage] = uploadedConstBytes_[stage];
     }
-    for (unsigned i = vertex ? 0 : 3; i < (vertex ? 3u : 6u); ++i) s.constDirtyRanges[i].clear();
+    for (unsigned i = vertex ? 0 : 3; i < (vertex ? 2u : 5u); ++i) s.constDirtyRanges[i].clear();
     clean(s, bits);
     return true;
   };
@@ -956,17 +972,34 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     const auto fixedLayout = ffp::decodeFixedFunctionVertexLayout(cachedDeclSnapshot_);
     stride = fixedLayout ? fixedLayout->stride : ffp::computeVertexDeclStride(cachedDeclSnapshot_);
   }
+  if (has(dirty, DirectDirtyMask::VsConstB)) {
+    const auto& r = s.constDirtyRanges[2];
+    if (r.minDirtyReg > r.maxDirtyReg || r.maxDirtyReg > 16u)
+      return logDirectWireFailure(activeSeqId_);
+    s.constDirtyRanges[2].clear();
+    clean(s, DirectDirtyMask::VsConstB);
+  }
+  if (has(dirty, DirectDirtyMask::PsConstB)) {
+    const auto& r = s.constDirtyRanges[5];
+    if (r.minDirtyReg > r.maxDirtyReg || r.maxDirtyReg > 16u)
+      return logDirectWireFailure(activeSeqId_);
+    s.constDirtyRanges[5].clear();
+    clean(s, DirectDirtyMask::PsConstB);
+  }
   std::array<u32, kMaxStreams> frequencies;
   for (unsigned i = 0; i < kMaxStreams; ++i) frequencies[i] = s.streams[i].frequency;
-  const auto vol = state::buildDrawVolatile(base, 0, stride, frequencies);
+  const u32 vsBoolMask = state::packBoolConstantMask(s.vsConstB);
+  const auto vol = state::buildDrawVolatile(base, 0, stride, frequencies, vsBoolMask);
   if (has(dirty, DirectDirtyMask::DrawVolatile)) {
     if (!hasBoundVolatile_ || std::memcmp(&vol, &lastDrawVolatile_, sizeof(vol)) != 0) {
       encoder.setVertexBytes(&vol, sizeof(vol), 5);
       lastDrawVolatile_ = vol;
     }
+    const u32 psBoolMask = state::packBoolConstantMask(s.psConstB);
     const auto fs = state::makeFsVolatile(s.renderStates[RS_ALPHA_TEST_ENABLE],
         s.renderStates[RS_ALPHA_FUNC], s.renderStates[RS_ALPHA_REF],
-        activeSampleCount() > 1 ? s.renderStates[RS_MULTISAMPLE_MASK] : 0xffffffffu);
+        activeSampleCount() > 1 ? s.renderStates[RS_MULTISAMPLE_MASK] : 0xffffffffu,
+        psBoolMask);
     if (!hasBoundVolatile_ || std::memcmp(&fs, &lastFsVolatile_, sizeof(fs)) != 0) {
       encoder.setFragmentBytes(&fs, sizeof(fs), 5);
       lastFsVolatile_ = fs;

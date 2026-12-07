@@ -552,9 +552,10 @@ struct ConstantAccess {
   bool selectFloatDefs = false;
   bool selectIntDefs = false;
   bool selectBoolDefs = false;
+  bool useMaterializedBool = false;
   std::string floatBuffer;  // e.g. "psConsts.psFloatConst"
   std::string intBuffer;
-  std::string boolBuffer;
+  std::string boolMaskExpr;  // e.g. "drawVolatile.vsBoolMask" or "fsVolatile.psBoolMask"
   // DEF'd register index → formatted literal (last DEF wins, matching the
   // array-overwrite order of the legacy emission).
   std::map<u32, std::string> floatDefs;
@@ -567,6 +568,13 @@ struct ConstantAccess {
   bool hoistedFloatDefs() const { return directFloat || selectFloatDefs; }
   bool hoistedIntDefs() const { return directInt || selectIntDefs; }
   bool hoistedBoolDefs() const { return directBool || selectBoolDefs; }
+
+  std::string boolMaskBit(u32 index) const {
+    return "((" + boolMaskExpr + " >> " + std::to_string(index) + "u) & 1u)";
+  }
+  std::string boolMaskBitDynamic(const std::string& indexExpr) const {
+    return "((" + boolMaskExpr + " >> uint(" + indexExpr + ")) & 1u)";
+  }
 
   // Static-index read expressions. Non-direct categories keep the local
   // cFloat/cInt/cBool register file emitted by emitConstantBindings.
@@ -592,8 +600,8 @@ struct ConstantAccess {
     if (hoistedBoolDefs() && boolDefs.count(index) != 0) {
       return boolDefLocalName(index);
     }
-    if (directBool) {
-      return boolBuffer + "[" + std::to_string(index) + "]";
+    if (!useMaterializedBool) {
+      return boolMaskBit(index);
     }
     return "cBool[" + std::to_string(index) + "]";
   }
@@ -603,7 +611,6 @@ struct ConstantAccess {
   // defensive fallback valid MSL shape.
   std::string floatPrefix() const { return directFloat ? floatBuffer : "cFloat"; }
   std::string intPrefix() const { return directInt ? intBuffer : "cInt"; }
-  std::string boolPrefix() const { return directBool ? boolBuffer : "cBool"; }
 
   // Relative-index read expressions. `indexExpr` is the clamped dynamic
   // index; it is bound to a lambda-local once (the LIT lowering already
@@ -623,18 +630,19 @@ struct ConstantAccess {
     return defSelect("int4", "dxmt9_cii", indexExpr, intDefs, intDefLocalName, intPrefix());
   }
   std::string boolRelative(const std::string& indexExpr) const {
+    const std::string fallback =
+        useMaterializedBool ? ("cBool[" + indexExpr + "]") : boolMaskBitDynamic(indexExpr);
     if (!selectBoolDefs) {
-      return boolPrefix() + "[" + indexExpr + "]";
+      return fallback;
     }
-    return defSelect("uint", "dxmt9_cbi", indexExpr, boolDefs, boolDefLocalName, boolPrefix());
+    return defSelectWithFallback(indexExpr, boolDefs, boolDefLocalName, fallback);
   }
 
 private:
-  static std::string defSelect(const char* returnType, const char* indexLocal,
-                               const std::string& indexExpr,
-                               const std::map<u32, std::string>& defs,
-                               std::string (*defLocalName)(u32),
-                               const std::string& arrayPrefix) {
+  static std::string defSelectWithFallback(const std::string& indexExpr,
+                                           const std::map<u32, std::string>& defs,
+                                           std::string (*defLocalName)(u32),
+                                           const std::string& fallbackExpr) {
     // Emitted as a plain nested-ternary expression rather than an
     // immediately-invoked lambda: a lambda capturing the `constant`-space
     // alias by reference is a form this translator has never shipped on the
@@ -642,18 +650,26 @@ private:
     // emit a preceding statement to bind the index. `indexExpr` is therefore
     // repeated per comparison; it is a `clamp()` over `a0`/`aL`, which is
     // cheap and trivially common-subexpression-eliminated.
-    (void)indexLocal;
-    (void)returnType;
     std::ostringstream out;
     for (const auto& def : defs) {
       out << "((" << indexExpr << ") == " << def.first << " ? "
           << defLocalName(def.first) << " : ";
     }
-    out << arrayPrefix << "[" << indexExpr << "]";
+    out << fallbackExpr;
     for (std::size_t i = 0; i < defs.size(); ++i) {
       out << ")";
     }
     return out.str();
+  }
+  static std::string defSelect(const char* returnType, const char* indexLocal,
+                               const std::string& indexExpr,
+                               const std::map<u32, std::string>& defs,
+                               std::string (*defLocalName)(u32),
+                               const std::string& arrayPrefix) {
+    (void)indexLocal;
+    (void)returnType;
+    return defSelectWithFallback(indexExpr, defs, defLocalName,
+                                 arrayPrefix + "[" + indexExpr + "]");
   }
 };
 
@@ -663,7 +679,7 @@ ConstantAccess makeConstantAccess(const SpirvModule& module, bool vertexStage,
   const char* container = vertexStage ? "vsConsts" : "psConsts";
   access.floatBuffer = std::string(container) + (vertexStage ? ".vsFloatConst" : ".psFloatConst");
   access.intBuffer = std::string(container) + (vertexStage ? ".vsIntConst" : ".psIntConst");
-  access.boolBuffer = std::string(container) + (vertexStage ? ".vsBoolConst" : ".psBoolConst");
+  access.boolMaskExpr = vertexStage ? "drawVolatile.vsBoolMask" : "fsVolatile.psBoolMask";
   access.directFloat = !usage.hasIndexedFloat && !usage.floatRuntimeWrite;
   access.directInt = !usage.hasIndexedInt && !usage.intRuntimeWrite;
   access.directBool = !usage.hasIndexedBool && !usage.boolRuntimeWrite;
@@ -726,6 +742,9 @@ ConstantAccess makeConstantAccess(const SpirvModule& module, bool vertexStage,
   access.selectBoolDefs = !access.directBool && !usage.boolRuntimeWrite &&
                           !access.boolDefs.empty() &&
                           access.boolDefs.size() <= kMaxDefSelectRegisters;
+  access.useMaterializedBool =
+      !access.directBool && !access.selectBoolDefs &&
+      (usage.boolDefWrite || usage.boolRuntimeWrite);
   return access;
 }
 
@@ -1013,7 +1032,6 @@ void emitConstantBindings(std::ostringstream& out, bool vertexStage, const Const
   const char* container = vertexStage ? "vsConsts" : "psConsts";
   const char* floatMember = vertexStage ? "vsFloatConst" : "psFloatConst";
   const char* intMember = vertexStage ? "vsIntConst" : "psIntConst";
-  const char* boolMember = vertexStage ? "vsBoolConst" : "psBoolConst";
 
   const u32 floatCount = usage.hasIndexedFloat
                              ? constantRegisterMaxIndex(D3DRegisterKind::ConstFloat, vertexStage) + 1u
@@ -1053,19 +1071,14 @@ void emitConstantBindings(std::ostringstream& out, bool vertexStage, const Const
     out << "  for (uint i = 0; i < " << intCount << "; ++i) { cInt[i] = "
         << container << "." << intMember << "[i]; }\n";
   }
-  if (access.directBool) {
-    for (const auto& [index, literal] : access.boolDefs) {
-      out << "  const uint " << boolDefLocalName(index) << " = " << literal << ";\n";
-    }
-  } else if (access.selectBoolDefs || (!usage.boolDefWrite && !usage.boolRuntimeWrite)) {
-    out << "  constant uint* cBool = " << container << "." << boolMember << ";\n";
+  if (!access.useMaterializedBool) {
     for (const auto& [index, literal] : access.boolDefs) {
       out << "  const uint " << boolDefLocalName(index) << " = " << literal << ";\n";
     }
   } else {
     out << "  uint cBool[" << std::max(1u, boolCount) << "];\n";
-    out << "  for (uint i = 0; i < " << boolCount << "; ++i) { cBool[i] = "
-        << container << "." << boolMember << "[i]; }\n";
+    out << "  for (uint i = 0; i < " << boolCount << "; ++i) { cBool[i] = ("
+        << access.boolMaskExpr << " >> i) & 1u; }\n";
   }
 }
 

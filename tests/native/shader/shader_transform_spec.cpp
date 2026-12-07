@@ -1944,7 +1944,7 @@ void testPs30PredicatedInstructionLowersGuard() {
   const auto source = translatePixel(makePs30DecodeFixtureBytecode());
   checkContains(source, "bool p[16];", "predicated instruction declares predicate register storage");
   checkContains(source, "if ((p[0])) {", "predicated instruction lowers to a p0 guard");
-  checkContains(source, "outColor[1] = (psConsts.psBoolConst[2] != 0u ? float4(1.0f) : float4(0.0f));",
+  checkContains(source, "outColor[1] = (((fsVolatile.psBoolMask >> 2u) & 1u) != 0u ? float4(1.0f) : float4(0.0f));",
                 "predicated MOV body remains inside translated source");
 }
 
@@ -2874,7 +2874,7 @@ void testPs30MissingSourceModifierCoverage() {
                 "ps_3_0 dw source modifier lowers to w-projected vector");
   checkContains(source,
                 "r[6] = select(float4(1.0f), float4(0.0f), "
-                "((psConsts.psBoolConst[0] != 0u ? float4(1.0f) : float4(0.0f))) != float4(0.0f));",
+                "((((fsVolatile.psBoolMask >> 0u) & 1u) != 0u ? float4(1.0f) : float4(0.0f))) != float4(0.0f));",
                 "ps_3_0 not source modifier lowers boolean-like source to inverted 0/1 float mask");
   checkContains(source, "r[8] = (psConsts.psFloatConst[8] - float4(0.5f));",
                 "ps_3_0 bias source modifier lowers to src-0.5");
@@ -3018,7 +3018,7 @@ void testPs30CallLabelRetFlowControlTranslation() {
 void testPs30CallnzLabelRetFlowControlTranslation() {
   const auto source = translatePixel(makePs30CallnzLabelRetBytecode());
   checkContains(source,
-                "if (((psConsts.psBoolConst[0] != 0u ? float4(1.0f) : float4(0.0f))).x != 0.0f) {",
+                "if (((((fsVolatile.psBoolMask >> 0u) & 1u) != 0u ? float4(1.0f) : float4(0.0f))).x != 0.0f) {",
                 "ps_3_0 CALLNZ guards the inlined call body with a bool-source nonzero test");
   checkContains(source, "r[0] = psConsts.psFloatConst[4];", "ps_3_0 CALLNZ/LABEL body is translated");
   checkContains(source, "outColor[0] = r[0];", "ps_3_0 CALLNZ/LABEL/RET result reaches color output");
@@ -3050,7 +3050,7 @@ void testPs30PredicatedFlowControlTranslation() {
 
   const auto callnzSource = translatePixel(makePs30PredicatedCallnzLabelRetBytecode());
   checkContains(callnzSource,
-                "if (((p[0])) && (((psConsts.psBoolConst[0] != 0u ? float4(1.0f) : float4(0.0f))).x != 0.0f)) {",
+                "if (((p[0])) && (((((fsVolatile.psBoolMask >> 0u) & 1u) != 0u ? float4(1.0f) : float4(0.0f))).x != 0.0f)) {",
                 "predicated CALLNZ combines p0 with the CALLNZ source condition");
 }
 
@@ -3899,16 +3899,16 @@ void testRelativeIntAndBoolConstReadsSelectDefLiterals() {
                    "ps_3_0 relative int read plus DEFI must not materialize the int file");
 
   const auto boolSource = translatePixel(makePs30RelativeBoolConstReadWithDefbBytecode());
-  checkContains(boolSource, "constant uint* cBool = psConsts.psBoolConst;",
-                "ps_3_0 relative bool read plus DEFB aliases the bound bool buffer");
+  checkNotContains(boolSource, "psConsts.psBoolConst",
+                   "ps_3_0 relative bool read uses FsVolatile.psBoolMask instead of psBoolConst");
   checkContains(boolSource, "const uint dxmt9_cdefb1 = 1u;",
                 "ps_3_0 relative bool read plus DEFB hoists the DEFB literal");
   checkContains(boolSource,
                 "((clamp(a0.x + 0, 0, 15)) == 1 ? dxmt9_cdefb1"
-                " : cBool[clamp(a0.x + 0, 0, 15)])",
+                " : ((fsVolatile.psBoolMask >> uint(clamp(a0.x + 0, 0, 15))) & 1u))",
                 "ps_3_0 relative bool read selects the DEFB literal on a dynamic hit");
-  checkNotContains(boolSource, "uint cBool[16];",
-                   "ps_3_0 relative bool read plus DEFB must not materialize the bool file");
+  checkNotContains(boolSource, "cBool",
+                   "ps_3_0 relative bool read plus DEFB must not materialize cBool");
 }
 
 void testShaderFloatLiteralFormattingIsBitClassifiedAndDeterministic() {
