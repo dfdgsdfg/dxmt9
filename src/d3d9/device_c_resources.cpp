@@ -1398,10 +1398,8 @@ extern "C" int32_t dxmt9c_buffer_lock_direct(D9CBuffer* b, uint32_t offset, uint
   if (offset > desc.size || (size != 0u && size > desc.size - offset)) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
-  static const bool directMapEnabled = []() {
-    const char* env = std::getenv("DXMT9_DYNAMIC_BUFFER_DIRECT_MAP");
-    return (!env || !*env) ? true : dxmt9::util::getenvFlag("DXMT9_DYNAMIC_BUFFER_DIRECT_MAP");
-  }();
+  static const bool directMapEnabled =
+      dxmt9::util::getenvFlag("DXMT9_DYNAMIC_BUFFER_DIRECT_MAP");
   if (!directMapEnabled ||
       desc.pool != dxmt9::core::Pool::Default ||
       (desc.usage & dxmt9::core::UsageDynamic) == 0u ||

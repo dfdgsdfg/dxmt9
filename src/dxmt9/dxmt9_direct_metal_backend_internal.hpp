@@ -7,12 +7,25 @@
 #include "dxmt9_format_convert.hpp"
 #include "dxmt9_direct_wire_draw_adapter.hpp"
 #include "dxmt9_draw_state.hpp"
+#include "util/config/config.hpp"
 
+#include <cstdlib>
 #include <mutex>
 #include <unordered_map>
 #include <vector>
 
 namespace dxmt9::direct_wire {
+
+inline bool inPassOcclusionEnabled() noexcept {
+  static const bool enabled = []() {
+    const char* env = std::getenv("DXMT9_IN_PASS_OCCLUSION");
+    if (!env || !*env) {
+      return true;
+    }
+    return dxmt9::util::getenvFlag("DXMT9_IN_PASS_OCCLUSION");
+  }();
+  return enabled;
+}
 
 class MetalDirectBackendOps final : public DirectMetalBackendOps {
 public:

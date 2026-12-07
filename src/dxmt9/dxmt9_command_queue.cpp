@@ -309,8 +309,9 @@ void CommandQueue::runDirectWireEncodeLoop() {
   direct_wire::MetalDirectBackendOps ops(*this);
   direct_wire::DirectQueueItem item;
   std::uint64_t firstDeferredSeq = 0, lastDeferredSeq = 0;
-  std::uint32_t chunksInOpenCb = 0, passesInOpenCb = 0;
-  constexpr std::uint32_t kMaxChunksPerCb = 16, kMaxPassesPerCb = 12;
+  std::uint32_t chunksInOpenCb = 0, passesInOpenCb = 0, inPassQueriesInOpenCb = 0;
+  constexpr std::uint32_t kMaxChunksPerCb = 16, kMaxPassesPerCb = 12,
+                            kMaxInPassQueriesPerCb = 16;
   const auto retireFailed = [&](std::uint64_t first) {
     directEncodeQueue_.markFailedPrefixDrainedFrom(first);
     const auto progress = directEncodeQueue_.progress();
@@ -324,7 +325,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
     const bool passOk = encoder.finishDeferredPass(ops);
     const bool ok = passOk && ops.flushDeferredTail(lastDeferredSeq);
     firstDeferredSeq = lastDeferredSeq = 0;
-    chunksInOpenCb = passesInOpenCb = 0;
+    chunksInOpenCb = passesInOpenCb = inPassQueriesInOpenCb = 0;
     if (!passOk || !ok) {
       if (ops.drainCommittedPrefixFence()) retireFailed(first);
       completeDirectWireChunk(0, false, 0, false);
@@ -412,7 +413,9 @@ void CommandQueue::runDirectWireEncodeLoop() {
       options.countersEnabled = perf::enabled();
       options.midChunkPolicy = direct_wire::MidChunkCommitPolicy::Off;
       const bool canDefer = !chunk.hasPresent && !chunk.hasReadback &&
-          chunksInOpenCb + 1 < kMaxChunksPerCb && passesInOpenCb < kMaxPassesPerCb &&
+          chunksInOpenCb + 1 < kMaxChunksPerCb &&
+          passesInOpenCb < kMaxPassesPerCb &&
+          inPassQueriesInOpenCb < kMaxInPassQueriesPerCb &&
           !directEncodeResetPending_.load(std::memory_order_acquire) &&
           !directEncodeQueue_.isFlushRequestedForSeq(chunk.chunkSeqId);
       options.deferEndOfChunkClose = canDefer;
@@ -439,15 +442,19 @@ void CommandQueue::runDirectWireEncodeLoop() {
       if (!succeeded) {
         if (drained) retireFailed(firstDeferredSeq ? firstDeferredSeq : seq);
         firstDeferredSeq = lastDeferredSeq = 0;
-        chunksInOpenCb = passesInOpenCb = 0;
+        chunksInOpenCb = passesInOpenCb = inPassQueriesInOpenCb = 0;
       } else if (canDefer) {
         if (!firstDeferredSeq) firstDeferredSeq = seq;
         lastDeferredSeq = seq;
         ++chunksInOpenCb;
         passesInOpenCb += result.openedPasses;
+        inPassQueriesInOpenCb += result.inPassQueryIssues;
+        if (inPassQueriesInOpenCb >= kMaxInPassQueriesPerCb) {
+          if (!flushDeferred()) return;
+        }
       } else {
         firstDeferredSeq = lastDeferredSeq = 0;
-        chunksInOpenCb = passesInOpenCb = 0;
+        chunksInOpenCb = passesInOpenCb = inPassQueriesInOpenCb = 0;
         if (succeeded) {
           directEncodeQueue_.markSeqCommitted(seq);
         }

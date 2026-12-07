@@ -46,6 +46,7 @@ struct DirectEncodeChunkResult {
   std::uint32_t pendingClearsFused = 0;
   std::uint32_t pendingClearsFlushed = 0;
   std::uint32_t rawHazardSplits = 0;
+  std::uint32_t inPassQueryIssues = 0;
 };
 
 enum class InPassQueryResult : std::uint8_t {
