@@ -1212,6 +1212,36 @@ int main() {
         dxmt9c_shader_release(vsBool);
         dxmt9c_shader_release(psBool);
       }
+      {
+        // Dropping the caller's last D9CTexture ref while the chunk is still in
+        // flight forces ~D9CTexture -> DeviceImpl::destroyTexture on Metal's
+        // completion callback thread; must not deadlock on CommandQueue::mutex_.
+        Fixture dropFixture;
+        auto* tempTex = dxmt9c_device_create_texture(dropFixture.device, 1, 1, 1, 0, 21, 1);
+        check(tempTex, "temp texture for completion release");
+        Wire w;
+        bind(w, dropFixture);
+        const auto texH = w.handle(tempTex->wireIdentity);
+        w.record(28, state({}, {
+            section(2, D9CCommandChunkWireTextureBinding{0, 1, texH, 0})}));
+        clear(w, 1, 0xff224466);
+        const auto bytes = w.blob();
+        D9CCommandChunk chunk{};
+        chunk.version = D9C_COMMAND_CHUNK_VERSION;
+        chunk.recordCount = w.records.size();
+        chunk.handleCount = w.handles.size();
+        chunk.recordBytes = bytes.size();
+        chunk.records = address(bytes.data());
+        check(dxmt9c_device_commit_chunk(dropFixture.device, &chunk) == 0,
+            "commit temp texture chunk");
+        // Drop caller ref before Metal completion retires the chunk handle (returns 1 if still retained by chunk, 0 if already retired).
+        check(dxmt9c_texture_release(tempTex) <= 1u, "caller drops tempTex ref");
+        check(d3d9::drainDirectQueue(dropFixture.device, "completion-drop-reentrant"),
+            "completion callback destroys texture without deadlock");
+        dropFixture.upper()->flush();
+        ++scenarios;
+        std::printf("PASS: completion-drop-last-texture-ref\n");
+      }
       // This changes admitted input, not readback bytes: the same comparator
       // must reject the mutated full-screen diffuse draw on two consecutive runs.
       Wire original, mutated;

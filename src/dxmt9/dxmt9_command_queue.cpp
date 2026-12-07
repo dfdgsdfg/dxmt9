@@ -251,23 +251,31 @@ bool CommandQueue::waitDirectEncodeSeq(std::uint64_t waitSeq) {
 
 void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present,
     std::uint64_t ordinal, bool succeeded) {
-  std::lock_guard lock(mutex_);
   if (!succeeded) {
+    std::lock_guard lock(mutex_);
     util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
         "completion failed seq=%llu present=%u ordinal=%llu",
         static_cast<unsigned long long>(seq), present, static_cast<unsigned long long>(ordinal));
     directEncodeQueue_.enterFailStop();
     queryPendingTerminal_.store(true, std::memory_order_release);
     presentOrdinalAborted_ = true;
-  } else {
-    const auto progress = directEncodeQueue_.progress();
-    if (!directEncodeQueue_.advanceWaterlineAndRetire(seq,
-        present ? seq : progress.presentCompletedSeqId)) return;
-    completedSeqId_.store(seq, std::memory_order_release);
+    presentCompletedCv_.notify_all();
+    return;
+  }
+  const auto progress = directEncodeQueue_.progress();
+  if (!directEncodeQueue_.advanceWaterlineAndRetire(seq,
+      present ? seq : progress.presentCompletedSeqId)) {
+    return;
+  }
+  {
+    std::lock_guard lock(mutex_);
+    if (seq > completedSeqId_.load(std::memory_order_acquire)) {
+      completedSeqId_.store(seq, std::memory_order_release);
+    }
     if (present) {
       perf::countCompletedPresentOrdinal();
-      presentCompletedSeqId_ = seq;
-      completedPresentOrdinal_ = ordinal;
+      presentCompletedSeqId_ = std::max(presentCompletedSeqId_, seq);
+      completedPresentOrdinal_ = std::max(completedPresentOrdinal_, ordinal);
     }
     pool_.reclaimCompleted(seq);
     transientArena_.reclaim(seq);

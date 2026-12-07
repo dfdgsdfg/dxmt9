@@ -90,6 +90,7 @@ private:
   bool flushRequested_ = false;
   std::uint64_t nextExecuteOrdinal_ = 1, executingOrdinal_ = 0;
   std::uint64_t failedSeqId_ = 0; // Never advance success across a failed tail.
+  std::size_t retiringCompletions_ = 0;
   DirectQueueProgress progress_;
   std::map<std::uint64_t, DirectWireCompletionRecord> pending_;
 };
