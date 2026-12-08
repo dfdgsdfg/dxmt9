@@ -1,10 +1,13 @@
 /* src/d3d9/d3d9_pe_factory.cpp — PE-side IDirect3D9 / IDirect3D9Ex COM wrapper.
  * All methods delegate to the dxmt9c_factory_* C API. */
 
+#include <array>
 #include <cstdarg>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <new>
+#include <unordered_map>
 #include "d3d9_pe.hpp"
 #include "d3d9_pe_wsi.hpp"
 
@@ -384,6 +387,50 @@ class D3D9FactoryImpl final : public IDirect3D9Ex {
     // `adapter >= adapterCount()` guards below plus the public getter.
     UINT        adapterCountCache_ = 0;
 
+    struct CachedDisplayMode {
+        uint32_t w = 0, h = 0, refresh = 0, f = 0;
+        bool valid = false;
+    };
+    struct CachedEnumMode {
+        HRESULT hr = E_FAIL;
+        uint32_t w = 0, h = 0, refresh = 0, f = 0;
+    };
+    struct QuadKey {
+        uint32_t a, b, c, d;
+        bool operator==(const QuadKey&) const noexcept = default;
+    };
+    struct TripleKey {
+        uint32_t a, b, c;
+        bool operator==(const TripleKey&) const noexcept = default;
+    };
+    struct TupleKeyHash {
+        template <typename K>
+        std::size_t operator()(const K& k) const noexcept {
+            std::uint64_t h = 14695981039346656037ull;
+            const auto* p = reinterpret_cast<const std::byte*>(&k);
+            for (std::size_t i = 0; i < sizeof(K); ++i) {
+                h ^= static_cast<std::uint8_t>(p[i]);
+                h *= 1099511628211ull;
+            }
+            return static_cast<std::size_t>(h ^ (h >> 33));
+        }
+    };
+    std::mutex cacheMutex_;
+    bool adapterCapsValid_ = false;
+    D9CCaps adapterCapsCache_{};
+    bool adapterIdValid_ = false;
+    D9CAdapterIdentifier adapterIdCache_{};
+    CachedDisplayMode displayModeCache_{};
+    bool adapterMonitorValid_ = false;
+    HMONITOR adapterMonitorCache_ = nullptr;
+    bool adapterLuidValid_ = false;
+    LUID adapterLuidCache_{};
+    std::unordered_map<QuadKey, HRESULT, TupleKeyHash> checkDeviceFormatCache_;
+    std::unordered_map<QuadKey, HRESULT, TupleKeyHash> checkDeviceTypeCache_;
+    std::unordered_map<QuadKey, HRESULT, TupleKeyHash> checkDeviceMsCache_;
+    std::unordered_map<std::uint64_t, UINT> modeCountCache_;
+    std::unordered_map<TripleKey, CachedEnumMode, TupleKeyHash> enumModeCache_;
+
 public:
     explicit D3D9FactoryImpl(D9CFactory* f, bool extended) : f_(f), extended_(extended) {
         dxmt9FactoryDebugLog("ctor this=%p factory=%p extended=%u", this, f_, extended_ ? 1u : 0u);
@@ -441,7 +488,19 @@ public:
         if (!pId) return D3DERR_INVALIDCALL;
         dxmt9FactoryDebugLog("GetAdapterIdentifier adapter=%u", adapter);
         D9CAdapterIdentifier ci{};
-        HRESULT hr = hr32(dxmt9c_factory_get_adapter_identifier(f_, adapter, &ci));
+        HRESULT hr = S_OK;
+        {
+            std::lock_guard<std::mutex> lock(cacheMutex_);
+            if (adapter == 0u && adapterCountCache_ > 0u && adapterIdValid_) {
+                ci = adapterIdCache_;
+            } else {
+                hr = hr32(dxmt9c_factory_get_adapter_identifier(f_, adapter, &ci));
+                if (SUCCEEDED(hr) && adapter == 0u) {
+                    adapterIdCache_ = ci;
+                    adapterIdValid_ = true;
+                }
+            }
+        }
         if (FAILED(hr)) return hr;
         memcpy(pId->Driver,      ci.driver,      sizeof(pId->Driver));
         memcpy(pId->Description, ci.description, sizeof(pId->Description));
@@ -472,8 +531,18 @@ public:
         if (!isSupportedAdapterModeFormat(fmt)) {
             return 0;
         }
-        return dxmt9c_factory_get_adapter_mode_count(f_, adapter,
-                                                      (uint32_t)fmt);
+        if (adapter >= adapterCount()) {
+            return dxmt9c_factory_get_adapter_mode_count(f_, adapter, (uint32_t)fmt);
+        }
+        const std::uint64_t key =
+            (static_cast<std::uint64_t>(adapter) << 32) | static_cast<uint32_t>(fmt);
+        std::lock_guard<std::mutex> lock(cacheMutex_);
+        if (const auto it = modeCountCache_.find(key); it != modeCountCache_.end()) {
+            return it->second;
+        }
+        const UINT count = dxmt9c_factory_get_adapter_mode_count(f_, adapter, (uint32_t)fmt);
+        modeCountCache_.emplace(key, count);
+        return count;
     }
 
     HRESULT STDMETHODCALLTYPE EnumAdapterModes(UINT adapter, D3DFORMAT fmt,
@@ -484,9 +553,28 @@ public:
         if (!isSupportedAdapterModeFormat(fmt)) {
             return D3DERR_INVALIDCALL;
         }
-        uint32_t w, h, refresh, f;
-        HRESULT hr = hr32(dxmt9c_factory_enum_adapter_modes(
-            f_, adapter, (uint32_t)fmt, mode, &w, &h, &refresh, &f));
+        uint32_t w = 0, h = 0, refresh = 0, f = 0;
+        HRESULT hr = S_OK;
+        {
+            const TripleKey key{adapter, static_cast<uint32_t>(fmt), mode};
+            std::lock_guard<std::mutex> lock(cacheMutex_);
+            if (adapter < adapterCount()) {
+                if (const auto it = enumModeCache_.find(key); it != enumModeCache_.end()) {
+                    hr = it->second.hr;
+                    w = it->second.w;
+                    h = it->second.h;
+                    refresh = it->second.refresh;
+                    f = it->second.f;
+                    goto cached_enum_done;
+                }
+            }
+            hr = hr32(dxmt9c_factory_enum_adapter_modes(
+                f_, adapter, (uint32_t)fmt, mode, &w, &h, &refresh, &f));
+            if (adapter < adapterCount()) {
+                enumModeCache_.emplace(key, CachedEnumMode{hr, w, h, refresh, f});
+            }
+        }
+    cached_enum_done:
         if (FAILED(hr)) return hr;
         pMode->Width = w; pMode->Height = h;
         pMode->RefreshRate = refresh; pMode->Format = exposeAdapterDisplayFormat((D3DFORMAT)f);
@@ -501,9 +589,23 @@ public:
         if (!pMode) return D3DERR_INVALIDCALL;
         dxmt9FactoryDebugLog("GetAdapterDisplayMode adapter=%u", adapter);
         if (adapter >= adapterCount()) return D3DERR_INVALIDCALL;
-        uint32_t w, h, refresh, f;
-        HRESULT hr = hr32(dxmt9c_factory_get_adapter_display_mode(
-            f_, adapter, &w, &h, &refresh, &f));
+        uint32_t w = 0, h = 0, refresh = 0, f = 0;
+        HRESULT hr = S_OK;
+        {
+            std::lock_guard<std::mutex> lock(cacheMutex_);
+            if (adapter == 0u && displayModeCache_.valid) {
+                w = displayModeCache_.w;
+                h = displayModeCache_.h;
+                refresh = displayModeCache_.refresh;
+                f = displayModeCache_.f;
+            } else {
+                hr = hr32(dxmt9c_factory_get_adapter_display_mode(
+                    f_, adapter, &w, &h, &refresh, &f));
+                if (SUCCEEDED(hr) && adapter == 0u) {
+                    displayModeCache_ = {w, h, refresh, f, true};
+                }
+            }
+        }
         if (FAILED(hr)) return hr;
         pMode->Width = w; pMode->Height = h;
         pMode->RefreshRate = refresh; pMode->Format = exposeAdapterDisplayFormat((D3DFORMAT)f);
@@ -535,10 +637,21 @@ public:
             dxmt9FactoryDebugLog("CheckDeviceType -> unsupported fullscreen display fmt=%u", (unsigned)adapterFmt);
             return D3DERR_NOTAVAILABLE;
         }
-        const HRESULT hr = hr32(dxmt9c_factory_check_device_type(
-            f_, adapter, kD9CDeviceTypeHal,
-            (uint32_t)adapterFmt, (uint32_t)backFmt,
-            windowed ? 1u : 0u));
+        const QuadKey key{adapter, static_cast<uint32_t>(adapterFmt),
+                          static_cast<uint32_t>(backFmt), windowed ? 1u : 0u};
+        HRESULT hr = S_OK;
+        {
+            std::lock_guard<std::mutex> lock(cacheMutex_);
+            if (const auto it = checkDeviceTypeCache_.find(key); it != checkDeviceTypeCache_.end()) {
+                hr = it->second;
+            } else {
+                hr = hr32(dxmt9c_factory_check_device_type(
+                    f_, adapter, kD9CDeviceTypeHal,
+                    (uint32_t)adapterFmt, (uint32_t)backFmt,
+                    windowed ? 1u : 0u));
+                checkDeviceTypeCache_.emplace(key, hr);
+            }
+        }
         dxmt9FactoryDebugLog("CheckDeviceType -> hr=0x%08x", (unsigned)hr);
         return hr;
     }
@@ -613,8 +726,19 @@ public:
                                  (unsigned)fmt);
             return D3DERR_NOTAVAILABLE;
         }
-        HRESULT hr = hr32(dxmt9c_factory_check_device_format2(
-            f_, adapter, (uint32_t)fmt, usage, (uint32_t)rtype));
+        HRESULT hr = S_OK;
+        {
+            const QuadKey key{adapter, static_cast<uint32_t>(fmt), usage,
+                              static_cast<uint32_t>(rtype)};
+            std::lock_guard<std::mutex> lock(cacheMutex_);
+            if (const auto it = checkDeviceFormatCache_.find(key); it != checkDeviceFormatCache_.end()) {
+                hr = it->second;
+            } else {
+                hr = hr32(dxmt9c_factory_check_device_format2(
+                    f_, adapter, (uint32_t)fmt, usage, (uint32_t)rtype));
+                checkDeviceFormatCache_.emplace(key, hr);
+            }
+        }
         /* A successful AUTOGENMIPMAP query is real support: the public
          * texture exposes level 0 while the unix provider allocates and
          * generates the complete hidden Metal mip pyramid. Unsupported
@@ -660,9 +784,20 @@ public:
             dxmt9FactoryDebugLog("CheckDeviceMultiSampleType -> NONE quality=1");
             return D3D_OK;
         }
-        HRESULT hr = hr32(dxmt9c_factory_check_device_multisample(
-            f_, adapter, (uint32_t)fmt, (uint32_t)msType,
-            windowed ? 1u : 0u));
+        HRESULT hr = S_OK;
+        {
+            const QuadKey key{adapter, static_cast<uint32_t>(fmt),
+                              static_cast<uint32_t>(msType), windowed ? 1u : 0u};
+            std::lock_guard<std::mutex> lock(cacheMutex_);
+            if (const auto it = checkDeviceMsCache_.find(key); it != checkDeviceMsCache_.end()) {
+                hr = it->second;
+            } else {
+                hr = hr32(dxmt9c_factory_check_device_multisample(
+                    f_, adapter, (uint32_t)fmt, (uint32_t)msType,
+                    windowed ? 1u : 0u));
+                checkDeviceMsCache_.emplace(key, hr);
+            }
+        }
         if (pQuality) *pQuality = SUCCEEDED(hr) ? 1u : 0u;
         dxmt9FactoryDebugLog("CheckDeviceMultiSampleType -> hr=0x%08x quality=%u",
                              (unsigned)hr, pQuality ? (unsigned)*pQuality : 0u);
@@ -724,7 +859,19 @@ public:
             return D3DERR_NOTAVAILABLE;
         }
         D9CCaps cc{};
-        HRESULT hr = hr32(dxmt9c_factory_get_caps(f_, adapter, &cc));
+        HRESULT hr = S_OK;
+        {
+            std::lock_guard<std::mutex> lock(cacheMutex_);
+            if (adapter == 0u && adapterCountCache_ > 0u && adapterCapsValid_) {
+                cc = adapterCapsCache_;
+            } else {
+                hr = hr32(dxmt9c_factory_get_caps(f_, adapter, &cc));
+                if (SUCCEEDED(hr) && adapter == 0u) {
+                    adapterCapsCache_ = cc;
+                    adapterCapsValid_ = true;
+                }
+            }
+        }
         if (SUCCEEDED(hr)) {
             fillD3DCaps9(cc, pCaps);
             pCaps->DeviceType = deviceType;
@@ -748,6 +895,17 @@ public:
 
     HMONITOR STDMETHODCALLTYPE GetAdapterMonitor(UINT adapter) noexcept override {
         dxmt9FactoryDebugLog("GetAdapterMonitor adapter=%u", adapter);
+        if (adapter == 0u && adapterCountCache_ > 0u) {
+            std::lock_guard<std::mutex> lock(cacheMutex_);
+            if (adapterMonitorValid_) {
+                return adapterMonitorCache_;
+            }
+            const HMONITOR mon =
+                (HMONITOR)(uintptr_t)dxmt9c_factory_get_adapter_monitor(f_, adapter);
+            adapterMonitorCache_ = mon;
+            adapterMonitorValid_ = true;
+            return mon;
+        }
         return (HMONITOR)(uintptr_t)dxmt9c_factory_get_adapter_monitor(f_,
                                                                          adapter);
     }
@@ -854,11 +1012,25 @@ public:
                                                        D3DDISPLAYROTATION* pRot) noexcept override {
         if (!pMode) return D3DERR_INVALIDCALL;
         if (pMode->Size != sizeof(D3DDISPLAYMODEEX)) return D3DERR_INVALIDCALL;
-        uint32_t w, h, refresh, f;
+        uint32_t w = 0, h = 0, refresh = 0, f = 0;
         dxmt9FactoryDebugLog("GetAdapterDisplayModeEx adapter=%u", adapter);
         if (adapter >= adapterCount()) return D3DERR_INVALIDCALL;
-        HRESULT hr = hr32(dxmt9c_factory_get_adapter_display_mode(
-            f_, adapter, &w, &h, &refresh, &f));
+        HRESULT hr = S_OK;
+        {
+            std::lock_guard<std::mutex> lock(cacheMutex_);
+            if (adapter == 0u && displayModeCache_.valid) {
+                w = displayModeCache_.w;
+                h = displayModeCache_.h;
+                refresh = displayModeCache_.refresh;
+                f = displayModeCache_.f;
+            } else {
+                hr = hr32(dxmt9c_factory_get_adapter_display_mode(
+                    f_, adapter, &w, &h, &refresh, &f));
+                if (SUCCEEDED(hr) && adapter == 0u) {
+                    displayModeCache_ = {w, h, refresh, f, true};
+                }
+            }
+        }
         if (FAILED(hr)) return hr;
         pMode->Size             = sizeof(D3DDISPLAYMODEEX);
         pMode->Width            = w;
@@ -972,6 +1144,22 @@ public:
         if (adapter >= adapterCount()) {
             dxmt9FactoryDebugLog("GetAdapterLUID -> invalid adapter=%u", adapter);
             return D3DERR_INVALIDCALL;
+        }
+        if (adapter == 0u) {
+            std::lock_guard<std::mutex> lock(cacheMutex_);
+            if (adapterLuidValid_) {
+                *pLuid = adapterLuidCache_;
+                return S_OK;
+            }
+            uint32_t lo = 0; int32_t hi = 0;
+            HRESULT hr = hr32(dxmt9c_factory_get_adapter_luid(f_, adapter, &lo, &hi));
+            if (SUCCEEDED(hr)) {
+                adapterLuidCache_.LowPart = lo;
+                adapterLuidCache_.HighPart = hi;
+                adapterLuidValid_ = true;
+                *pLuid = adapterLuidCache_;
+            }
+            return hr;
         }
         uint32_t lo; int32_t hi;
         HRESULT hr = hr32(dxmt9c_factory_get_adapter_luid(f_, adapter, &lo, &hi));

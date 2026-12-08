@@ -135,6 +135,18 @@ static D9CRect toR(const D3DBOX &b) {
   return hr32(dxmt9c_texture_get_level_desc(texture, level, desc));
 }
 
+[[nodiscard]] static bool deriveTextureLevelDesc(
+    bool level0DescValid, const D9CSurfaceDesc &level0Desc, UINT levelCount,
+    UINT level, D9CSurfaceDesc *out) noexcept {
+  if (!level0DescValid || !out || level >= levelCount)
+    return false;
+  *out = level0Desc;
+  const UINT shift = std::min<UINT>(level, 31u);
+  out->width = std::max<uint32_t>(1u, level0Desc.width >> shift);
+  out->height = std::max<uint32_t>(1u, level0Desc.height >> shift);
+  return true;
+}
+
 static bool textureIsManaged(D9CTexture *texture) {
   D9CSurfaceDesc desc{};
   return SUCCEEDED(textureLevelDesc(texture, 0, &desc)) &&
@@ -1245,8 +1257,8 @@ public:
       return finishPeCall(D3DERR_INVALIDCALL);
     D9CSurfaceDesc sd{};
     HRESULT hr = S_OK;
-    if (level == 0u && level0DescValid_) {
-      sd = level0Desc_;
+    if (deriveTextureLevelDesc(level0DescValid_, level0Desc_, levelCount_, level, &sd)) {
+      hr = S_OK;
     } else {
       hr = hr32(dxmt9c_texture_get_level_desc(t_, level, &sd));
     }
@@ -1341,9 +1353,8 @@ public:
     {
       D9CSurfaceDesc desc{};
       const bool haveDesc =
-          (level == 0u && level0DescValid_)
-              ? ((desc = level0Desc_), true)
-              : SUCCEEDED(textureLevelDesc(t_, level, &desc));
+          deriveTextureLevelDesc(level0DescValid_, level0Desc_, levelCount_, level, &desc) ||
+          SUCCEEDED(textureLevelDesc(t_, level, &desc));
       if (haveDesc) {
         isRtOrDs =
             (desc.usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) != 0u;
@@ -1636,8 +1647,8 @@ public:
       return finishPeCall(D3DERR_INVALIDCALL);
     D9CSurfaceDesc sd{};
     HRESULT hr = S_OK;
-    if (level == 0u && level0DescValid_) {
-      sd = level0Desc_;
+    if (deriveTextureLevelDesc(level0DescValid_, level0Desc_, levelCount_, level, &sd)) {
+      hr = S_OK;
     } else {
       hr = hr32(dxmt9c_texture_get_level_desc(t_, level, &sd));
     }
@@ -1735,9 +1746,8 @@ public:
     {
       D9CSurfaceDesc desc{};
       const bool haveDesc =
-          (level == 0u && level0DescValid_)
-              ? ((desc = level0Desc_), true)
-              : SUCCEEDED(textureLevelDesc(t_, level, &desc));
+          deriveTextureLevelDesc(level0DescValid_, level0Desc_, levelCount_, level, &desc) ||
+          SUCCEEDED(textureLevelDesc(t_, level, &desc));
       if (haveDesc &&
           (desc.usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) != 0u) {
         const HRESULT flushHr = flushChildRecorder(context_);
@@ -2080,8 +2090,8 @@ public:
       return finishPeCall(D3DERR_INVALIDCALL);
     D9CSurfaceDesc sd{};
     HRESULT hr = S_OK;
-    if (level == 0u && level0DescValid_) {
-      sd = level0Desc_;
+    if (deriveTextureLevelDesc(level0DescValid_, level0Desc_, levelCount_, level, &sd)) {
+      hr = S_OK;
     } else {
       hr = hr32(dxmt9c_texture_get_level_desc(t_, level, &sd));
     }
@@ -2137,9 +2147,8 @@ public:
     {
       D9CSurfaceDesc desc{};
       const bool haveDesc =
-          (level == 0u && level0DescValid_)
-              ? ((desc = level0Desc_), true)
-              : SUCCEEDED(textureLevelDesc(t_, level, &desc));
+          deriveTextureLevelDesc(level0DescValid_, level0Desc_, levelCount_, level, &desc) ||
+          SUCCEEDED(textureLevelDesc(t_, level, &desc));
       if (haveDesc) {
         if (!boxWithinExtents(box, desc.width, desc.height, desc.depth))
           return D3DERR_INVALIDCALL;
