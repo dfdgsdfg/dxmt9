@@ -235,9 +235,11 @@ lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
       descValid && desc.pool == D3DPOOL_DEFAULT &&
       (desc.usage & D3DUSAGE_DYNAMIC) != 0u &&
       (flags & D3DLOCK_READONLY) == 0u;
+  const bool dynamicWriteOnly =
+      dynamicMutable && (desc.usage & D3DUSAGE_WRITEONLY) != 0u;
   const UINT actualSize =
       descValid ? (size != 0u ? size : desc.size - off) : size;
-  if (dynamicMutable &&
+  if (dynamicWriteOnly &&
       !directMapDynamicBuffersPeEnabled() &&
       recorder != nullptr &&
       wireObject.valid() &&
@@ -265,13 +267,15 @@ lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
     }
   }
 
-  if (dynamicMutable &&
+  constexpr UINT kPeDiscardWholeBufferMaxBytes = 512u * 1024u;
+  if (dynamicWriteOnly &&
       !directMapDynamicBuffersPeEnabled() &&
       recorder != nullptr &&
       wireObject.valid() &&
       (flags & D3DLOCK_DISCARD) != 0u &&
       (flags & D3DLOCK_NOOVERWRITE) == 0u &&
-      actualSize > 0u) {
+      actualSize > 0u &&
+      (size != 0u || actualSize <= kPeDiscardWholeBufferMaxBytes)) {
     const HRESULT hazardHr =
         flushChildRecorderForBufferLock(recorder, wireObject, flags);
     if (FAILED(hazardHr))
@@ -482,7 +486,8 @@ class D3D9VertexBufferImpl final : public IDirect3DVertexBuffer9 {
 public:
   D3D9VertexBufferImpl(D9CBuffer *b, IDirect3DDevice9 *device,
                        D3D9PeBufferContext *recorder = nullptr,
-                       D3D9PeDiagnosticObserver *diagnostics = nullptr)
+                       D3D9PeDiagnosticObserver *diagnostics = nullptr,
+                       const D9CBufferDesc *seededDesc = nullptr)
       : b_(b), device_(device), context_(recorder),
         diagnostics_(diagnostics) {
     if (device_)
@@ -490,7 +495,12 @@ public:
     dxmt9::d3d9::pe::cacheWireObjectRef(
         b_,
         dxmt9c_buffer_get_wire_identity, wireObject_);
-    descValid_ = loadBufferDesc(b_, desc_);
+    if (seededDesc && b_) {
+      desc_ = *seededDesc;
+      descValid_ = true;
+    } else {
+      descValid_ = loadBufferDesc(b_, desc_);
+    }
     trackDefaultPoolResource(context_, defaultPoolTracked_,
                              bufferIsDefaultPool(desc_, descValid_));
   }
@@ -629,7 +639,8 @@ class D3D9IndexBufferImpl final : public IDirect3DIndexBuffer9 {
 public:
   D3D9IndexBufferImpl(D9CBuffer *b, IDirect3DDevice9 *device,
                       D3D9PeBufferContext *recorder = nullptr,
-                      D3D9PeDiagnosticObserver *diagnostics = nullptr)
+                      D3D9PeDiagnosticObserver *diagnostics = nullptr,
+                      const D9CBufferDesc *seededDesc = nullptr)
       : b_(b), device_(device), context_(recorder),
         diagnostics_(diagnostics) {
     if (device_)
@@ -637,7 +648,12 @@ public:
     dxmt9::d3d9::pe::cacheWireObjectRef(
         b_,
         dxmt9c_buffer_get_wire_identity, wireObject_);
-    descValid_ = loadBufferDesc(b_, desc_);
+    if (seededDesc && b_) {
+      desc_ = *seededDesc;
+      descValid_ = true;
+    } else {
+      descValid_ = loadBufferDesc(b_, desc_);
+    }
     trackDefaultPoolResource(context_, defaultPoolTracked_,
                              bufferIsDefaultPool(desc_, descValid_));
   }
@@ -763,17 +779,19 @@ public:
 IDirect3DVertexBuffer9 *CreatePeVertexBuffer(D9CBuffer *buffer,
                                              IDirect3DDevice9 *device,
                                              D3D9PeBufferContext *recorder,
-                                             D3D9PeDiagnosticObserver *diagnostics) noexcept {
+                                             D3D9PeDiagnosticObserver *diagnostics,
+                                             const D9CBufferDesc *seededDesc) noexcept {
   return peNewNoexcept<D3D9VertexBufferImpl>(buffer, device, recorder,
-                                             diagnostics);
+                                             diagnostics, seededDesc);
 }
 
 IDirect3DIndexBuffer9 *CreatePeIndexBuffer(D9CBuffer *buffer,
                                            IDirect3DDevice9 *device,
                                            D3D9PeBufferContext *recorder,
-                                           D3D9PeDiagnosticObserver *diagnostics) noexcept {
+                                           D3D9PeDiagnosticObserver *diagnostics,
+                                           const D9CBufferDesc *seededDesc) noexcept {
   return peNewNoexcept<D3D9IndexBufferImpl>(buffer, device, recorder,
-                                            diagnostics);
+                                            diagnostics, seededDesc);
 }
 
 namespace {

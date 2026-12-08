@@ -198,6 +198,9 @@ static DWORD setTextureLod(
   const DWORD previous = lod;
   const DWORD effective =
       std::min<DWORD>(value, levelCount > 0 ? levelCount - 1 : 0);
+  if (effective == previous) {
+    return previous;
+  }
   lod = effective;
   dxmt9c_texture_set_lod(texture, lod);
   return previous;
@@ -510,7 +513,8 @@ using PeLevelSurfaceCache =
 // cacheable window" (re-cross on the owning path).
 static const PeLevelSurfaceEntry *resolveCachedLevelSurface(
     D9CTexture *texture, PeLevelSurfaceCache &cache, std::uint32_t index,
-    bool &levelMissing) {
+    bool &levelMissing, const D9CSurfaceDesc *level0Desc = nullptr,
+    DWORD levelCount = 0u, std::uint32_t mipLevel = 0u) {
   levelMissing = false;
   if (const auto *hit = cache.find(index)) {
     return hit;
@@ -527,7 +531,14 @@ static const PeLevelSurfaceEntry *resolveCachedLevelSurface(
   dxmt9::d3d9::pe::cacheWireObjectRef(
       entry.handle,
       dxmt9c_surface_get_wire_identity, entry.wire);
-  entry.descValid = loadSurfaceDesc(entry.handle, entry.desc);
+  if (level0Desc &&
+      deriveTextureLevelDesc(true, *level0Desc, levelCount, mipLevel, &entry.desc)) {
+    entry.desc.resourceType = D3DRTYPE_SURFACE;
+    entry.desc.depth = 1u;
+    entry.descValid = true;
+  } else {
+    entry.descValid = loadSurfaceDesc(entry.handle, entry.desc);
+  }
   const auto *stored = cache.store(index, entry);
   if (!stored || stored->handle != entry.handle) {
     // Storage refused the entry, or a duplicate raced us into the slot. Either
@@ -610,7 +621,8 @@ public:
                   int32_t userMemoryPitch = 0,
                   const dxmt9::d3d9::pe::TextureRef *parentTexture = nullptr,
                   std::uint32_t = 0u,
-                  const PeBorrowedSurfaceHandle *borrowed = nullptr)
+                  const PeBorrowedSurfaceHandle *borrowed = nullptr,
+                  const D9CSurfaceDesc *seededDesc = nullptr)
       : s_(s), device_(device), container_(container), context_(recorder),
         diagnostics_(diagnostics),
         parentTextureWire_(parentTexture ? *parentTexture
@@ -633,7 +645,12 @@ public:
       dxmt9::d3d9::pe::cacheWireObjectRef(
           s_,
           dxmt9c_surface_get_wire_identity, wireObject_);
-      descValid_ = loadSurfaceDesc(s_, desc_);
+      if (seededDesc && s_) {
+        desc_ = *seededDesc;
+        descValid_ = true;
+      } else {
+        descValid_ = loadSurfaceDesc(s_, desc_);
+      }
     }
     if (container_)
       container_->AddRef();
@@ -1110,12 +1127,18 @@ public:
                   D3D9PeSurfaceTextureContext *recorder = nullptr,
                   D3D9PeDiagnosticObserver *diagnostics = nullptr,
                   void *userMemory = nullptr,
-                  int32_t userMemoryPitch = 0)
+                  int32_t userMemoryPitch = 0,
+                  const D9CSurfaceDesc *seededDesc = nullptr,
+                  DWORD seededLevelCount = 0u)
       : t_(t), device_(device), context_(recorder),
         diagnostics_(diagnostics),
         userMemory_(userMemory), userMemoryPitch_(userMemoryPitch),
-        level0DescValid_(t_ && SUCCEEDED(textureLevelDesc(t_, 0, &level0Desc_))),
-        levelCount_(t_ ? dxmt9c_texture_get_level_count(t_) : 0u),
+        level0Desc_(seededDesc ? *seededDesc : D9CSurfaceDesc{}),
+        level0DescValid_(t_ && (seededDesc != nullptr ||
+                                SUCCEEDED(textureLevelDesc(t_, 0, &level0Desc_)))),
+        levelCount_(seededLevelCount != 0u
+                        ? seededLevelCount
+                        : (t_ ? dxmt9c_texture_get_level_count(t_) : 0u)),
         autogenState_(level0DescValid_ &&
                       (level0Desc_.usage & D3DUSAGE_AUTOGENMIPMAP) != 0u) {
     if (device_)
@@ -1292,7 +1315,9 @@ public:
     if (peLevelSurfaceCacheEnabled()) {
       bool levelMissing = false;
       const auto *entry =
-          resolveCachedLevelSurface(t_, levelSurfaces_, level, levelMissing);
+          resolveCachedLevelSurface(t_, levelSurfaces_, level, levelMissing,
+                                    level0DescValid_ ? &level0Desc_ : nullptr,
+                                    levelCount_, level);
       if (entry) {
         const PeBorrowedSurfaceHandle borrowed{&entry->wire, &entry->desc,
                                                entry->descValid};
@@ -1497,11 +1522,17 @@ class D3D9CubeTextureImpl final : public IDirect3DCubeTexture9 {
 public:
   D3D9CubeTextureImpl(D9CTexture *t, IDirect3DDevice9 *device,
                       D3D9PeSurfaceTextureContext *recorder = nullptr,
-                      D3D9PeDiagnosticObserver *diagnostics = nullptr)
+                      D3D9PeDiagnosticObserver *diagnostics = nullptr,
+                      const D9CSurfaceDesc *seededDesc = nullptr,
+                      DWORD seededLevelCount = 0u)
       : t_(t), device_(device), context_(recorder),
         diagnostics_(diagnostics),
-        level0DescValid_(t_ && SUCCEEDED(textureLevelDesc(t_, 0, &level0Desc_))),
-        levelCount_(t_ ? dxmt9c_texture_get_level_count(t_) : 0u),
+        level0Desc_(seededDesc ? *seededDesc : D9CSurfaceDesc{}),
+        level0DescValid_(t_ && (seededDesc != nullptr ||
+                                SUCCEEDED(textureLevelDesc(t_, 0, &level0Desc_)))),
+        levelCount_(seededLevelCount != 0u
+                        ? seededLevelCount
+                        : (t_ ? dxmt9c_texture_get_level_count(t_) : 0u)),
         autogenState_(level0DescValid_ &&
                       (level0Desc_.usage & D3DUSAGE_AUTOGENMIPMAP) != 0u) {
     if (device_)
@@ -1692,7 +1723,9 @@ public:
     if (peLevelSurfaceCacheEnabled()) {
       bool levelMissing = false;
       const auto *entry =
-          resolveCachedLevelSurface(t_, levelSurfaces_, idx, levelMissing);
+          resolveCachedLevelSurface(t_, levelSurfaces_, idx, levelMissing,
+                                    level0DescValid_ ? &level0Desc_ : nullptr,
+                                    levelCount_, level);
       if (entry) {
         const PeBorrowedSurfaceHandle borrowed{&entry->wire, &entry->desc,
                                                entry->descValid};
@@ -1950,11 +1983,17 @@ class D3D9VolumeTextureImpl final : public IDirect3DVolumeTexture9 {
 public:
   D3D9VolumeTextureImpl(D9CTexture *t, IDirect3DDevice9 *device,
                         D3D9PeSurfaceTextureContext *recorder = nullptr,
-                        D3D9PeDiagnosticObserver *diagnostics = nullptr)
+                        D3D9PeDiagnosticObserver *diagnostics = nullptr,
+                        const D9CSurfaceDesc *seededDesc = nullptr,
+                        DWORD seededLevelCount = 0u)
       : t_(t), device_(device), context_(recorder),
         diagnostics_(diagnostics),
-        level0DescValid_(t_ && SUCCEEDED(textureLevelDesc(t_, 0, &level0Desc_))),
-        levelCount_(t_ ? dxmt9c_texture_get_level_count(t_) : 0u),
+        level0Desc_(seededDesc ? *seededDesc : D9CSurfaceDesc{}),
+        level0DescValid_(t_ && (seededDesc != nullptr ||
+                                SUCCEEDED(textureLevelDesc(t_, 0, &level0Desc_)))),
+        levelCount_(seededLevelCount != 0u
+                        ? seededLevelCount
+                        : (t_ ? dxmt9c_texture_get_level_count(t_) : 0u)),
         autogenState_(level0DescValid_ &&
                       (level0Desc_.usage & D3DUSAGE_AUTOGENMIPMAP) != 0u) {
     if (device_)
@@ -2259,10 +2298,11 @@ IDirect3DSurface9 *CreatePeSurface(D9CSurface *surface,
                                    D3D9PeDiagnosticObserver *diagnostics,
                                    bool trackDefaultPool,
                                    void *userMemory,
-                                   int32_t userMemoryPitch) noexcept {
+                                   int32_t userMemoryPitch,
+                                   const D9CSurfaceDesc *seededDesc) noexcept {
   return peNewNoexcept<D3D9SurfaceImpl>(
       surface, device, container, recorder, diagnostics, trackDefaultPool,
-      userMemory, userMemoryPitch);
+      userMemory, userMemoryPitch, nullptr, 0u, nullptr, seededDesc);
 }
 
 void D3D9PeBackBufferCacheCredit::acquire(IDirect3DSurface9* object) noexcept {
@@ -2278,25 +2318,32 @@ IDirect3DTexture9 *CreatePeTexture(D9CTexture *texture,
                                    D3D9PeSurfaceTextureContext *recorder,
                                    D3D9PeDiagnosticObserver *diagnostics,
                                    void *userMemory,
-                                   int32_t userMemoryPitch) noexcept {
+                                   int32_t userMemoryPitch,
+                                   const D9CSurfaceDesc *seededDesc,
+                                   DWORD seededLevelCount) noexcept {
   return peNewNoexcept<D3D9TextureImpl>(
-      texture, device, recorder, diagnostics, userMemory, userMemoryPitch);
+      texture, device, recorder, diagnostics, userMemory, userMemoryPitch,
+      seededDesc, seededLevelCount);
 }
 
 IDirect3DVolumeTexture9 *CreatePeVolumeTexture(D9CTexture *texture,
                                                IDirect3DDevice9 *device,
                                                D3D9PeSurfaceTextureContext *recorder,
-                                               D3D9PeDiagnosticObserver *diagnostics) noexcept {
+                                               D3D9PeDiagnosticObserver *diagnostics,
+                                               const D9CSurfaceDesc *seededDesc,
+                                               DWORD seededLevelCount) noexcept {
   return peNewNoexcept<D3D9VolumeTextureImpl>(
-      texture, device, recorder, diagnostics);
+      texture, device, recorder, diagnostics, seededDesc, seededLevelCount);
 }
 
 IDirect3DCubeTexture9 *CreatePeCubeTexture(D9CTexture *texture,
                                            IDirect3DDevice9 *device,
                                            D3D9PeSurfaceTextureContext *recorder,
-                                           D3D9PeDiagnosticObserver *diagnostics) noexcept {
+                                           D3D9PeDiagnosticObserver *diagnostics,
+                                           const D9CSurfaceDesc *seededDesc,
+                                           DWORD seededLevelCount) noexcept {
   return peNewNoexcept<D3D9CubeTextureImpl>(
-      texture, device, recorder, diagnostics);
+      texture, device, recorder, diagnostics, seededDesc, seededLevelCount);
 }
 
 HRESULT D3D9PeValidateSurface(

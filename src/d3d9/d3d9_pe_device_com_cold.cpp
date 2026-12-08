@@ -71,6 +71,55 @@ inline uint32_t userMemoryBytesPerPixel(D3DFORMAT fmt) {
             return 0;
     }
 }
+
+DWORD seedTextureLevelCount(UINT levels, DWORD usage, UINT w, UINT h, UINT d) noexcept {
+    if (levels != 0u) return levels;
+    if ((usage & D3DUSAGE_AUTOGENMIPMAP) != 0u) return 1u;
+    UINT dim = std::max({w, h, d});
+    DWORD count = 1u;
+    while (dim > 1u) {
+        dim >>= 1u;
+        ++count;
+    }
+    return count;
+}
+
+uint32_t maskSurfaceUsage(DWORD usage) noexcept {
+    constexpr uint32_t kMask =
+        D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL |
+        D3DUSAGE_WRITEONLY | D3DUSAGE_DYNAMIC | D3DUSAGE_AUTOGENMIPMAP;
+    return static_cast<uint32_t>(usage) & kMask;
+}
+
+D9CSurfaceDesc makeSeededTextureDesc(uint32_t rtype, UINT w, UINT h, UINT d,
+                                     DWORD usage, D3DFORMAT fmt,
+                                     D3DPOOL pool) noexcept {
+    D9CSurfaceDesc desc{};
+    desc.format = static_cast<uint32_t>(fmt);
+    desc.resourceType = rtype;
+    desc.usage = maskSurfaceUsage(usage);
+    desc.pool = static_cast<uint32_t>(pool);
+    desc.width = w;
+    desc.height = h;
+    desc.depth = d;
+    return desc;
+}
+
+D9CSurfaceDesc makeSeededSurfaceDesc(UINT w, UINT h, DWORD usage, D3DFORMAT fmt,
+                                     D3DPOOL pool,
+                                     D3DMULTISAMPLE_TYPE ms) noexcept {
+    D9CSurfaceDesc desc{};
+    desc.format = static_cast<uint32_t>(fmt);
+    desc.resourceType = D3DRTYPE_SURFACE;
+    desc.usage = maskSurfaceUsage(usage);
+    desc.pool = static_cast<uint32_t>(pool);
+    desc.multiSampleType = static_cast<uint32_t>(ms);
+    desc.multiSampleQuality = (ms == D3DMULTISAMPLE_NONE) ? 0u : 1u;
+    desc.width = w;
+    desc.height = h;
+    desc.depth = 1u;
+    return desc;
+}
 }  // namespace
 
 D3D9DeviceImpl::D3D9DeviceImpl(D9CDevice* dev, IDirect3D9Ex* factory,
@@ -1184,8 +1233,11 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateTexture(UINT w, UINT h, UINT lev
                                                   (uint32_t)pool,
                                                   providerShared);
     if (!t) return D3DERR_INVALIDCALL;
+    const D9CSurfaceDesc seededDesc = makeSeededTextureDesc(
+        D3DRTYPE_TEXTURE, w, h, 1u, usage, fmt, pool);
+    const DWORD seededLevels = seedTextureLevelCount(levels, usage, w, h, 1u);
     *ppTex = CreatePeTexture(t, this, surfaceTextureContext(), diagnosticObserverForChild(),
-                             userPtr, userPitch);
+                             userPtr, userPitch, &seededDesc, seededLevels);
     if (!*ppTex) {
         dxmt9c_texture_release(t);
         return E_OUTOFMEMORY;
@@ -1238,8 +1290,12 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateVolumeTexture(UINT w, UINT h, UI
                                                          (uint32_t)pool,
                                                          providerShared);
     if (!t) return D3DERR_INVALIDCALL;
+    const D9CSurfaceDesc seededDesc = makeSeededTextureDesc(
+        D3DRTYPE_VOLUMETEXTURE, w, h, d, usage, fmt, pool);
+    const DWORD seededLevels = seedTextureLevelCount(levels, usage, w, h, d);
     *ppTex = CreatePeVolumeTexture(t, this, surfaceTextureContext(),
-                                   diagnosticObserverForChild());
+                                   diagnosticObserverForChild(),
+                                   &seededDesc, seededLevels);
     if (!*ppTex) {
         dxmt9c_texture_release(t);
         return E_OUTOFMEMORY;
@@ -1283,8 +1339,12 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateCubeTexture(UINT size, UINT leve
                                                        (uint32_t)pool,
                                                        providerShared);
     if (!t) return D3DERR_INVALIDCALL;
+    const D9CSurfaceDesc seededDesc = makeSeededTextureDesc(
+        D3DRTYPE_CUBETEXTURE, size, size, 1u, usage, fmt, pool);
+    const DWORD seededLevels = seedTextureLevelCount(levels, usage, size, size, 1u);
     *ppTex = CreatePeCubeTexture(t, this, surfaceTextureContext(),
-                                 diagnosticObserverForChild());
+                                 diagnosticObserverForChild(),
+                                 &seededDesc, seededLevels);
     if (!*ppTex) {
         dxmt9c_texture_release(t);
         return E_OUTOFMEMORY;
@@ -1321,8 +1381,11 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateVertexBuffer(UINT len, DWORD usa
                                                        fvf, (uint32_t)pool,
                                                        providerShared);
     if (!b) return D3DERR_INVALIDCALL;
+    const D9CBufferDesc seededDesc{
+        len, static_cast<uint32_t>(usage), static_cast<uint32_t>(pool),
+        static_cast<uint32_t>(fvf), 0u};
     *ppBuf = CreatePeVertexBuffer(b, this, bufferContext(),
-                                  diagnosticObserverForChild());
+                                  diagnosticObserverForChild(), &seededDesc);
     if (!*ppBuf) {
         dxmt9c_buffer_release(b);
         return E_OUTOFMEMORY;
@@ -1360,8 +1423,11 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateIndexBuffer(UINT len, DWORD usag
                                                       (uint32_t)pool,
                                                       providerShared);
     if (!b) return D3DERR_INVALIDCALL;
+    const D9CBufferDesc seededDesc{
+        len, static_cast<uint32_t>(usage), static_cast<uint32_t>(pool),
+        0u, static_cast<uint32_t>(fmt)};
     *ppBuf = CreatePeIndexBuffer(b, this, bufferContext(),
-                                 diagnosticObserverForChild());
+                                 diagnosticObserverForChild(), &seededDesc);
     if (!*ppBuf) {
         dxmt9c_buffer_release(b);
         return E_OUTOFMEMORY;
@@ -1428,8 +1494,11 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateRenderTarget(UINT w, UINT h, D3D
                                                         lockable ? 1u : 0u,
                                                         providerShared);
     if (!s) return D3DERR_INVALIDCALL;
+    const D9CSurfaceDesc seededDesc = makeSeededSurfaceDesc(
+        w, h, D3DUSAGE_RENDERTARGET, fmt, D3DPOOL_DEFAULT, ms);
     *ppS = CreatePeSurface(s, this, nullptr, surfaceTextureContext(),
-                           diagnosticObserverForChild());
+                           diagnosticObserverForChild(), true, nullptr, 0,
+                           &seededDesc);
     if (!*ppS) {
         dxmt9c_surface_release(s);
         return E_OUTOFMEMORY;
@@ -1470,8 +1539,11 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateDepthStencilSurface(UINT w, UINT
                                                         discard ? 1u : 0u,
                                                         providerShared);
     if (!s) return D3DERR_INVALIDCALL;
+    const D9CSurfaceDesc seededDesc = makeSeededSurfaceDesc(
+        w, h, D3DUSAGE_DEPTHSTENCIL, fmt, D3DPOOL_DEFAULT, ms);
     *ppS = CreatePeSurface(s, this, nullptr, surfaceTextureContext(),
-                           diagnosticObserverForChild());
+                           diagnosticObserverForChild(), true, nullptr, 0,
+                           &seededDesc);
     if (!*ppS) {
         dxmt9c_surface_release(s);
         return E_OUTOFMEMORY;
@@ -1946,9 +2018,11 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateOffscreenPlainSurface(UINT w, UI
                                                             (uint32_t)pool,
                                                             providerShared);
     if (!s) return D3DERR_INVALIDCALL;
+    const D9CSurfaceDesc seededDesc = makeSeededSurfaceDesc(
+        w, h, 0u, fmt, pool, D3DMULTISAMPLE_NONE);
     *ppS = CreatePeSurface(s, this, nullptr, surfaceTextureContext(),
                            diagnosticObserverForChild(), true, userPtr,
-                           userPitch);
+                           userPitch, &seededDesc);
     if (!*ppS) {
         dxmt9c_surface_release(s);
         return E_OUTOFMEMORY;
@@ -2023,13 +2097,32 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetDepthStencilSurface(IDirect3DSurfac
                             this, static_cast<void*>(*ppS));
         return S_OK;
     }
+    if (semanticRecorderState_) {
+        if (semanticRecorderState_->implicitDepthStencilSurface) {
+            semanticRecorderState_->implicitDepthStencilSurface->AddRef();
+            *ppS = semanticRecorderState_->implicitDepthStencilSurface;
+            return S_OK;
+        }
+        if (semanticRecorderState_->implicitDepthStencilAbsent) {
+            *ppS = nullptr;
+            return D3DERR_NOTFOUND;
+        }
+    }
     D9CSurface* s = dxmt9c_device_get_depth_stencil(dev_);
     *ppS = s ? CreatePeSurface(s, this, nullptr, surfaceTextureContext(),
-                               diagnosticObserverForChild())
+                               diagnosticObserverForChild(), false)
              : nullptr;
     if (s && !*ppS) {
         dxmt9c_surface_release(s);
         return E_OUTOFMEMORY;
+    }
+    if (semanticRecorderState_) {
+        if (*ppS) {
+            D3D9PeBackBufferCacheCredit::acquire(*ppS);
+            semanticRecorderState_->implicitDepthStencilSurface = *ppS;
+        } else {
+            semanticRecorderState_->implicitDepthStencilAbsent = true;
+        }
     }
     dxmt9DeviceDebugLog("device_get_depth_stencil_surface device=%p -> surface=%p",
                         this, ppS ? static_cast<void*>(*ppS) : nullptr);

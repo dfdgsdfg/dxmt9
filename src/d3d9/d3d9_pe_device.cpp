@@ -950,9 +950,33 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Clear(DWORD count, const D3DRECT* pRec
         return finishPeCall(D3DERR_INVALIDCALL);
     }
     if ((flags & D3DCLEAR_ZBUFFER) && !dsSurfaceExplicit_) {
-        D9CSurface* s = dxmt9c_device_get_depth_stencil(dev_);
-        if (!s) return finishPeCall(D3DERR_INVALIDCALL);
-        dxmt9c_surface_release(s);
+        if (semanticRecorderState_ &&
+            semanticRecorderState_->implicitDepthStencilAbsent) {
+            return finishPeCall(D3DERR_INVALIDCALL);
+        }
+        if (!semanticRecorderState_ ||
+            !semanticRecorderState_->implicitDepthStencilSurface) {
+            D9CSurface* s = dxmt9c_device_get_depth_stencil(dev_);
+            if (!s) {
+                if (semanticRecorderState_) {
+                    semanticRecorderState_->implicitDepthStencilAbsent = true;
+                }
+                return finishPeCall(D3DERR_INVALIDCALL);
+            }
+            if (semanticRecorderState_) {
+                if (IDirect3DSurface9* cached = CreatePeSurface(
+                        s, this, nullptr, surfaceTextureContext(),
+                        diagnosticObserverForChild(), false)) {
+                    D3D9PeBackBufferCacheCredit::acquire(cached);
+                    semanticRecorderState_->implicitDepthStencilSurface = cached;
+                    cached->Release();
+                } else {
+                    dxmt9c_surface_release(s);
+                }
+            } else {
+                dxmt9c_surface_release(s);
+            }
+        }
     } else if ((flags & D3DCLEAR_ZBUFFER) && dsSurfaceExplicit_ && !dsSurface_) {
         return finishPeCall(D3DERR_INVALIDCALL);
     }
@@ -1427,6 +1451,14 @@ D9CSwapChain* D3D9DeviceImpl::borrowSwapChainHandle(UINT index) {
 
 void D3D9DeviceImpl::releaseAllBound() {
     cachedBackBuffer0_ = nullptr;
+    if (semanticRecorderState_) {
+        if (IDirect3DSurface9* cachedDs =
+                semanticRecorderState_->implicitDepthStencilSurface) {
+            semanticRecorderState_->implicitDepthStencilSurface = nullptr;
+            D3D9PeBackBufferCacheCredit::release(cachedDs);
+        }
+        semanticRecorderState_->implicitDepthStencilAbsent = false;
+    }
     boundAutogenTextureSlots_.clear();
     for (auto& t : textures_)   setRef(t, (IDirect3DBaseTexture9*)nullptr);
     setRef(vs_, (IDirect3DVertexShader9*)nullptr);

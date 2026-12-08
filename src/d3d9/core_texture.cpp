@@ -107,13 +107,15 @@ LockedRegion Texture::lockRect(u32 subresource, const Rect *rect, u32 flags) {
     // instrumentation-only pass.
     const size_t fillBytes = static_cast<size_t>(storage.slicePitch) *
                              static_cast<size_t>(storage.depth);
-    const auto fillStart = std::chrono::steady_clock::now();
-    storage.bytes.assign(fillBytes, 0);
-    const auto fillNs = static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now() - fillStart).count());
-    dxmt9::perf::countTextureLockDiscardFillCpuTime(fillNs,
-                                                     static_cast<std::uint64_t>(fillBytes));
+    if (storage.bytes.size() != fillBytes) {
+      const auto fillStart = std::chrono::steady_clock::now();
+      storage.bytes.assign(fillBytes, 0);
+      const auto fillNs = static_cast<std::uint64_t>(
+          std::chrono::duration_cast<std::chrono::nanoseconds>(
+              std::chrono::steady_clock::now() - fillStart).count());
+      dxmt9::perf::countTextureLockDiscardFillCpuTime(fillNs,
+                                                       static_cast<std::uint64_t>(fillBytes));
+    }
   }
   locked_ = true;
   if (storage.pitch == 0 || storage.bytes.empty()) {
