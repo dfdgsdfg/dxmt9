@@ -237,6 +237,14 @@ extern "C" int32_t dxmt9c_buffer_unlock(D9CBuffer* arg0) {
   return dxmt9p_buffer_unlock(arg0);
 }
 
+extern "C" int32_t dxmt9c_device_upload_buffer_ranges(
+    D9CDevice* arg0, const D9CBufferRangeUpload* ranges, uint32_t rangeCount,
+    const void* data, uint32_t dataBytes) {
+  DXMT9_TERMINAL_OR_RETURN(arg0);
+  return dxmt9p_device_upload_buffer_ranges(arg0, ranges, rangeCount, data,
+                                           dataBytes);
+}
+
 extern "C" int32_t dxmt9c_buffer_get_desc(D9CBuffer* arg0, D9CBufferDesc* arg1) {
   DXMT9_TERMINAL_OR_RETURN(arg0);
   return dxmt9p_buffer_get_desc(arg0, arg1);

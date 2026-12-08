@@ -32,6 +32,9 @@ class WireObjectRegistry {
 
   bool contains(const D9CWireObjectIdentity& identity,
                 const void* object = nullptr) const;
+  bool resolveBorrowedBatch(std::uint32_t kind,
+                            std::span<const D9CBufferRangeUpload> entries,
+                            std::span<void*> objects) const;
 
   // Validates the complete entry array first, then fills `objects` and calls
   // retain for every entry while registry mutation remains excluded. A

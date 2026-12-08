@@ -6,12 +6,14 @@
 #include "util/log/log.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdarg>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <mutex>
+#include <span>
 #include <unordered_map>
 
 using namespace dxmt9::d3d9::devicec;
@@ -335,6 +337,23 @@ void copyNativeToShadow(ShadowLock& shadow) {
   const size_t shadowSlicePitch = shadow.shadowSlicePitch
                                       ? shadow.shadowSlicePitch
                                       : static_cast<size_t>(shadow.nativePitch) * shadow.rows;
+  if (shadow.rowBytes == shadow.nativePitch) {
+    const size_t sliceBytes =
+        static_cast<size_t>(shadow.nativePitch) * shadow.rows;
+    if (slices == 1u ||
+        (nativeSlicePitch == sliceBytes && shadowSlicePitch == sliceBytes)) {
+      if (sliceBytes != 0u) {
+        std::memcpy(dst, src, sliceBytes * slices);
+      }
+      return;
+    }
+    for (uint32_t slice = 0; slice < slices; ++slice) {
+      std::memcpy(dst + static_cast<size_t>(slice) * shadowSlicePitch,
+                  src + static_cast<size_t>(slice) * nativeSlicePitch,
+                  sliceBytes);
+    }
+    return;
+  }
   for (uint32_t slice = 0; slice < slices; ++slice) {
     for (uint32_t row = 0; row < shadow.rows; ++row) {
       std::memcpy(dst + static_cast<size_t>(slice) * shadowSlicePitch +
@@ -356,6 +375,23 @@ void copyShadowToNative(const ShadowLock& shadow) {
   const size_t shadowSlicePitch = shadow.shadowSlicePitch
                                       ? shadow.shadowSlicePitch
                                       : static_cast<size_t>(shadow.nativePitch) * shadow.rows;
+  if (shadow.rowBytes == shadow.nativePitch) {
+    const size_t sliceBytes =
+        static_cast<size_t>(shadow.nativePitch) * shadow.rows;
+    if (slices == 1u ||
+        (nativeSlicePitch == sliceBytes && shadowSlicePitch == sliceBytes)) {
+      if (sliceBytes != 0u) {
+        std::memcpy(dst, src, sliceBytes * slices);
+      }
+      return;
+    }
+    for (uint32_t slice = 0; slice < slices; ++slice) {
+      std::memcpy(dst + static_cast<size_t>(slice) * nativeSlicePitch,
+                  src + static_cast<size_t>(slice) * shadowSlicePitch,
+                  sliceBytes);
+    }
+    return;
+  }
   for (uint32_t slice = 0; slice < slices; ++slice) {
     for (uint32_t row = 0; row < shadow.rows; ++row) {
       std::memcpy(dst + static_cast<size_t>(slice) * nativeSlicePitch +
@@ -1619,6 +1655,77 @@ extern "C" int32_t dxmt9c_buffer_unlock(D9CBuffer* b) {
       writebackBytes,
       !wasReadOnly,
       shadowActive);
+  return dxmt9::core::D3D_OK;
+}
+
+extern "C" int32_t dxmt9c_device_upload_buffer_ranges(
+    D9CDevice* device, const D9CBufferRangeUpload* ranges, uint32_t rangeCount,
+    const void* data, uint32_t dataBytes) {
+  if (!device) {
+    return dxmt9::core::D3DERR_INVALIDCALL;
+  }
+  if (rangeCount == 0u) {
+    return dxmt9::core::D3D_OK;
+  }
+  if (!ranges || (dataBytes != 0u && !data)) {
+    return dxmt9::core::D3DERR_INVALIDCALL;
+  }
+  const auto upper = device->dev().upperDevice();
+  if (!upper) {
+    return dxmt9::core::D3DERR_INVALIDCALL;
+  }
+  const auto start = std::chrono::steady_clock::now();
+  constexpr std::size_t kStackCap = 64u;
+  std::array<void*, kStackCap> stackObjects{};
+  std::array<dxmt9::core::BufferRangeUploadSpec, kStackCap>
+      stackSpecs{};
+  std::vector<void*> heapObjects;
+  std::vector<dxmt9::core::BufferRangeUploadSpec> heapSpecs;
+  std::span<void*> objectsSpan;
+  std::span<dxmt9::core::BufferRangeUploadSpec> specsSpan;
+  if (rangeCount <= kStackCap) {
+    objectsSpan = std::span<void*>(stackObjects.data(), rangeCount);
+    specsSpan = std::span<dxmt9::core::BufferRangeUploadSpec>(
+        stackSpecs.data(), rangeCount);
+  } else {
+    heapObjects.resize(rangeCount);
+    heapSpecs.resize(rangeCount);
+    objectsSpan = heapObjects;
+    specsSpan = heapSpecs;
+  }
+  const std::span<const D9CBufferRangeUpload> rangeSpan(ranges, rangeCount);
+  if (!device->wireObjects.resolveBorrowedBatch(
+          D9C_CHUNK_HANDLE_KIND_BUFFER, rangeSpan, objectsSpan)) {
+    return dxmt9::core::D3DERR_INVALIDCALL;
+  }
+  std::uint64_t totalBytes = 0u;
+  for (uint32_t i = 0u; i < rangeCount; ++i) {
+    auto* buf = static_cast<D9CBuffer*>(objectsSpan[i]);
+    if (!buf || !buf->obj) {
+      return dxmt9::core::D3DERR_INVALIDCALL;
+    }
+    const auto& r = ranges[i];
+    if (r.srcOffset > dataBytes || r.size > dataBytes - r.srcOffset) {
+      return dxmt9::core::D3DERR_INVALIDCALL;
+    }
+    specsSpan[i] = {
+        .handleValue = buf->obj->handle().value,
+        .dstOffset = r.dstOffset,
+        .srcOffset = r.srcOffset,
+        .size = r.size,
+    };
+    totalBytes += r.size;
+  }
+  const auto* byteData = static_cast<const std::uint8_t*>(data);
+  const std::span<const std::uint8_t> dataSpan(
+      byteData, byteData ? static_cast<std::size_t>(dataBytes) : 0u);
+  if (!upper->uploadBufferDataRanges(specsSpan, dataSpan)) {
+    return dxmt9::core::D3DERR_INVALIDCALL;
+  }
+  const auto elapsedNs = static_cast<std::uint64_t>(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(
+          std::chrono::steady_clock::now() - start).count());
+  dxmt9::perf::countD3D9BufferUploadRange(elapsedNs, totalBytes, false);
   return dxmt9::core::D3D_OK;
 }
 

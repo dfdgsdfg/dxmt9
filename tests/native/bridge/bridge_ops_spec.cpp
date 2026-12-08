@@ -47,7 +47,7 @@ void testBridgeOpcodeCountMatchesEnumSpan() {
           "device_c bridge starts after shader unix-call slots");
   // SegmentedTransportV1 is an additional bridge operation; canonical D9C V2
   // remains the payload grammar used by both commit entries.
-  checkEq(dxmt9::bridge::kBridgeOpcodeCount, 166u,
+  checkEq(dxmt9::bridge::kBridgeOpcodeCount, 167u,
           "generated bridge opcode count");
   check(last >= first, "bridge opcode enum is monotonic");
   checkEq(last - first + 1u, dxmt9::bridge::kBridgeOpcodeCount,
@@ -77,6 +77,9 @@ void testCommandChunkBridgeOpsAreGenerated() {
   check(inRange(dxmt9::bridge::BridgeOpcode::
                     dxmt9c_device_commit_chunk_segmented),
         "segmented transport opcode is generated");
+  check(inRange(dxmt9::bridge::BridgeOpcode::
+                    dxmt9c_device_upload_buffer_ranges),
+        "batched buffer range upload opcode is generated");
   check(inRange(dxmt9::bridge::BridgeOpcode::
                     dxmt9c_texture_get_wire_identity),
         "texture identity opcode is generated");

@@ -1551,6 +1551,62 @@ int main() {
         std::printf("PASS: direct-map-dynamic-buffer-nocopy base=0x%llx\n",
             static_cast<unsigned long long>(baseAddr));
       }
+      {
+        // Batched buffer range upload (#1): dxmt9c_device_upload_buffer_ranges
+        // uploads two disjoint dynamic slices in one call and draws both.
+        Fixture batchFixture;
+        constexpr unsigned kUsageDynamicWriteOnly = 0x208u; // D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY
+        auto* batchVb = dxmt9c_device_create_vertex_buffer(
+            batchFixture.device, 8 * sizeof(Vertex), kUsageDynamicWriteOnly, 0x44, 0);
+        check(batchVb, "create batched dynamic write-only vb");
+        D9CWireObjectIdentity wireId{};
+        check(dxmt9c_buffer_get_wire_identity(batchVb, &wireId) == 0,
+            "query wire identity for batched vb");
+        const auto vertsGreen = Fixture::vertices(0xff00ff00u);
+        const auto vertsRed = Fixture::vertices(0xffff0000u);
+        std::vector<std::byte> stagedData(sizeof(vertsGreen) + sizeof(vertsRed));
+        std::memcpy(stagedData.data(), vertsGreen.data(), sizeof(vertsGreen));
+        std::memcpy(stagedData.data() + sizeof(vertsGreen), vertsRed.data(), sizeof(vertsRed));
+        const std::array<D9CBufferRangeUpload, 2> ranges{{
+            {wireId.objectId, wireId.generation, 0u, 0u, sizeof(vertsGreen)},
+            {wireId.objectId, wireId.generation, 4u * sizeof(Vertex),
+             sizeof(vertsGreen), sizeof(vertsRed)},
+        }};
+        check(dxmt9c_device_upload_buffer_ranges(
+                  batchFixture.device, ranges.data(),
+                  static_cast<uint32_t>(ranges.size()),
+                  stagedData.data(),
+                  static_cast<uint32_t>(stagedData.size())) == 0,
+            "dxmt9c_device_upload_buffer_ranges succeeds");
+
+        auto* savedVb = batchFixture.vb;
+        batchFixture.vb = batchVb;
+        Wire w;
+        bind(w, batchFixture);
+        clear(w, 1, 0);
+        D9CCommandChunkWireDrawHeader h{};
+        h.primitiveType = 4;
+        h.primitiveCount = 1;
+        w.record(28, state({}, {
+            section(1, D9CCommandChunkWireRenderState{174, 1}),
+            section(10, D9CRect{0, 0, int(kSize / 2), int(kSize)})}));
+        const auto vbH1 = w.handle(batchVb->wireIdentity);
+        w.record(1, state(h, {section(3, D9CCommandChunkWireStreamBinding{
+            0, 1, vbH1, 0, sizeof(Vertex), 1, 0})}));
+        w.record(28, state({}, {
+            section(1, D9CCommandChunkWireRenderState{174, 1}),
+            section(10, D9CRect{int(kSize / 2), 0, int(kSize), int(kSize)})}));
+        const auto vbH2 = w.handle(batchVb->wireIdentity);
+        w.record(1, state(h, {section(3, D9CCommandChunkWireStreamBinding{
+            0, 1, vbH2, 4 * sizeof(Vertex), sizeof(Vertex), 1, 0})}));
+        const auto pixels = verify("batched-buffer-range-upload", batchFixture, w);
+        batchFixture.vb = savedVb;
+        pixel(pixels, 2, 2, 0xff00ff00u);
+        pixel(pixels, kSize - 2, 2, 0xffff0000u);
+        dxmt9c_buffer_release(batchVb);
+        ++scenarios;
+        std::printf("PASS: batched-buffer-range-upload\n");
+      }
       // This changes admitted input, not readback bytes: the same comparator
       // must reject the mutated full-screen diffuse draw on two consecutive runs.
       Wire original, mutated;

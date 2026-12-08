@@ -302,6 +302,12 @@ class DeviceImpl final : public Device {
         rangeBytes.empty() ? nullptr : rangeBytes.data(), rangeBytes.size(),
         /*completedSeqId=*/0u);
   }
+  bool uploadBufferDataRanges(
+      std::span<const core::BufferRangeUploadSpec> ranges,
+      std::span<const std::uint8_t> data) override {
+    return queue_.pool().uploadBufferDataRanges(
+        ranges, data.empty() ? nullptr : data.data(), data.size());
+  }
   bool bufferHasVersionedBacking(core::BufferHandle handle) override {
     return queue_.pool().bufferHasVersionedBacking(handle.value);
   }

@@ -548,6 +548,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
   // canonical pure helpers remain the authority for keys and sampler probes.
   std::optional<DrawShaderLayoutContext> layoutStorage;
   std::optional<FlatDrawStateRecord> hotStorage;
+  const bool needFullTssAndSamplers =
+      !s.pixelShader || has(dirty, DirectDirtyMask::FfpPs);
   if (has(dirty, DirectDirtyMask::Pipeline | DirectDirtyMask::FfpPs)) {
     const auto clipMask = s.renderStates[RS_CLIPPING] ? s.renderStates[RS_CLIP_PLANE_ENABLE] : 0;
     if (has(dirty, DirectDirtyMask::Pipeline)) {
@@ -584,20 +586,30 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     for (auto i : renderKeys) hot.renderStates.entries[hot.renderStates.count++] = {i, s.renderStates[i]};
     for (unsigned i = 0; i < kMaxTextureStages; ++i) {
       auto& target = hot.textureStageStates[i];
-      // Reserve one entry for the internal texture dimensionality key (63).
-      for (u32 j = 1; j < s.textureStageStates[i].size(); ++j)
-        if (j != 12) target.entries[target.count++] = {j, s.textureStageStates[i][j]};
-      const auto* texture = pool.findTexture(s.textures[i].value);
-      target.entries[target.count++] = {TSS_TEXTURE_TYPE,
-          static_cast<u32>(texture ? texture->desc.type : TextureType::TwoD)};
+      if (needFullTssAndSamplers) {
+        // Reserve one entry for the internal texture dimensionality key (63).
+        for (u32 j = 1; j < s.textureStageStates[i].size(); ++j)
+          if (j != 12) target.entries[target.count++] = {j, s.textureStageStates[i][j]};
+      }
+      const std::uint8_t shape = boundTexShapes_[i];
+      const auto texType = (shape & 1u) != 0u
+          ? static_cast<TextureType>((shape >> 1) & 0x7u)
+          : TextureType::TwoD;
+      target.entries[target.count++] = {TSS_TEXTURE_TYPE, static_cast<u32>(texType)};
     }
     for (unsigned i = 0; i < kMaxTextures; ++i) {
       hot.textures[i] = s.textures[i];
       if (s.textures[i]) hot.textureMask |= 1u << i;
       auto& sampler = hot.samplerStates[i];
-      for (u32 j = 1; j < s.samplerStates[i].size(); ++j)
-        sampler.entries[sampler.count++] = {j, s.samplerStates[i][j]};
-
+      if (needFullTssAndSamplers) {
+        for (u32 j = 1; j < s.samplerStates[i].size(); ++j)
+          sampler.entries[sampler.count++] = {j, s.samplerStates[i][j]};
+      } else {
+        const u32 rawBias = s.samplerStates[i][SAMP_MIPMAP_LOD_BIAS];
+        if (rawBias != 0u) {
+          sampler.entries[sampler.count++] = {SAMP_MIPMAP_LOD_BIAS, rawBias};
+        }
+      }
     }
     for (unsigned i = 0; i < kMaxStreams; ++i) {
       const auto& stream = s.streams[i];
@@ -626,14 +638,46 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     auto key = pipeline::makeShaderVariantKey(view, formats, blend,
         activeDepthFormat(), activeStencilFormat(), false);
     key.sampleCount = activeSampleCount();
-    key.fetch4SamplerMask = pipeline::fetch4SamplerMaskForDraw(pool, view, key.textureMask);
+    u32 fetch4Mask = 0u;
+    u32 depthMask = 0u;
+    for (u32 stage = 0; stage < core::kMaxFragmentSamplers; ++stage) {
+      const u32 bit = 1u << stage;
+      if ((key.textureMask & bit) == 0u) continue;
+      const std::uint8_t shape = boundTexShapes_[stage];
+      if ((shape & 1u) == 0u) continue;
+      const auto type = static_cast<TextureType>((shape >> 1) & 0x7u);
+      if ((shape & 0x80u) != 0u &&
+          (type == TextureType::TwoD || type == TextureType::Array2D) &&
+          s.samplerStates[stage][SAMP_MIPMAP_LOD_BIAS] == kFourCcGet4 &&
+          s.samplerStates[stage][SAMP_MAG_FILTER] == 1u) {
+        fetch4Mask |= bit;
+      } else if ((shape & 0x40u) != 0u && type == TextureType::TwoD) {
+        depthMask |= bit;
+      }
+    }
+    key.fetch4SamplerMask = fetch4Mask;
     if (key.fetch4SamplerMask) key.hash = mix(mix(key.hash, 0x666574636834ull), key.fetch4SamplerMask);
-    key.sampledDepthTextureMask = pipeline::sampledDepthTextureMaskForDraw(pool, view,
-        key.textureMask, key.fetch4SamplerMask);
+    key.sampledDepthTextureMask = depthMask;
     if (key.sampledDepthTextureMask)
       key.hash = mix(mix(key.hash, 0x64657074685f6d61ull), key.sampledDepthTextureMask);
     auto pso = cache.findCachedDrawPipeline(key);
     if (!pso) {
+      if (!needFullTssAndSamplers) {
+        for (unsigned i = 0; i < kMaxTextureStages; ++i) {
+          auto& target = hotStorage->textureStageStates[i];
+          const auto texTypeEntry = target.entries[0];
+          target.count = 0;
+          for (u32 j = 1; j < s.textureStageStates[i].size(); ++j)
+            if (j != 12) target.entries[target.count++] = {j, s.textureStageStates[i][j]};
+          target.entries[target.count++] = texTypeEntry;
+        }
+        for (unsigned i = 0; i < kMaxTextures; ++i) {
+          auto& sampler = hotStorage->samplerStates[i];
+          sampler.count = 0;
+          for (u32 j = 1; j < s.samplerStates[i].size(); ++j)
+            sampler.entries[sampler.count++] = {j, s.samplerStates[i][j]};
+        }
+      }
       auto source = drawshader::makeShaderSourceContext(*layoutStorage, *hotStorage);
       source.fetch4SamplerMask = key.fetch4SamplerMask;
       source.sampledDepthTextureMask = key.sampledDepthTextureMask;
@@ -776,55 +820,86 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     }
     if (boundConstBytes_[stage] < bytes ||
         (!zeroUsage && boundConstVersion_[stage] != version)) {
-      if (uploadedConstSeq_[stage] != activeSeqId_ ||
-          uploadedConstVersion_[stage] != version || uploadedConstBytes_[stage] < bytes ||
-          !uploadedConstBuffer_[stage]) {
-        auto reservation = queue_.reserveTransientBuffer(bytes,
-            state::kConstantBufferOffsetAlignment, activeSeqId_);
-        if (!reservation.contents) return logDirectWireFailure(activeSeqId_);
-        static_assert(offsetof(state::VsConsts, vsFloatConst) == 0);
-        static_assert(offsetof(state::VsConsts, vsIntConst) == sizeof(state::VsConsts::vsFloatConst));
-        static_assert(offsetof(state::VsConsts, vsBoolConst) ==
-            offsetof(state::VsConsts, vsIntConst) + sizeof(state::VsConsts::vsIntConst));
-        static_assert(sizeof(state::VsConsts) ==
-            sizeof(state::VsConsts::vsFloatConst) + sizeof(state::VsConsts::vsIntConst) +
-            sizeof(state::VsConsts::vsBoolConst));
-        static_assert(offsetof(state::PsConsts, psFloatConst) == 0);
-        static_assert(offsetof(state::PsConsts, psIntConst) == sizeof(state::PsConsts::psFloatConst));
-        static_assert(offsetof(state::PsConsts, psBoolConst) ==
-            offsetof(state::PsConsts, psIntConst) + sizeof(state::PsConsts::psIntConst));
-        static_assert(sizeof(state::PsConsts) ==
-            sizeof(state::PsConsts::psFloatConst) + sizeof(state::PsConsts::psIntConst) +
-            sizeof(state::PsConsts::psBoolConst));
-        DXMT_ASSERT(bytes <= (vertex ? sizeof(state::VsConsts) : sizeof(state::PsConsts)));
-        auto* dst = static_cast<std::byte*>(reservation.contents);
-        const auto copy = [&](std::size_t offset, const auto& source) {
-          if (offset < bytes)
-            std::memcpy(dst + offset, source.data(), std::min<u64>(bytes - offset, sizeof(source)));
-        };
-        if (vertex) {
-          copy(offsetof(state::VsConsts, vsFloatConst), s.vsConstF);
-          copy(offsetof(state::VsConsts, vsIntConst), s.vsConstI);
-          copy(offsetof(state::VsConsts, vsBoolConst), s.vsConstB);
-        } else {
-          copy(offsetof(state::PsConsts, psFloatConst), s.psConstF);
-          copy(offsetof(state::PsConsts, psIntConst), s.psConstI);
-          copy(offsetof(state::PsConsts, psBoolConst), s.psConstB);
+      if (bytes == 0u) {
+        boundConstVersion_[stage] = version;
+        boundConstBytes_[stage] = 0u;
+      } else {
+        if (uploadedConstSeq_[stage] != activeSeqId_ ||
+            uploadedConstVersion_[stage] != version || uploadedConstBytes_[stage] < bytes ||
+            !uploadedConstBuffer_[stage]) {
+          constexpr std::size_t kConstAlign = state::kConstantBufferOffsetAlignment;
+          constexpr std::size_t kConstValidationTail =
+              std::max(sizeof(state::VsConsts), sizeof(state::PsConsts));
+          constexpr std::size_t kConstBumpMinChunk = 4096u;
+          constexpr std::size_t kConstBumpMaxChunk = 16384u;
+          const std::size_t alignedBytes = std::max<std::size_t>(
+              kConstAlign,
+              (static_cast<std::size_t>(bytes) + kConstAlign - 1u) & ~(kConstAlign - 1u));
+          if (constBumpSeq_ != activeSeqId_) {
+            constBumpNextChunk_ = kConstBumpMinChunk;
+          }
+          if (constBumpSeq_ != activeSeqId_ || !constBumpContents_ ||
+              alignedBytes > constBumpUsable_ - constBumpCursor_) {
+            const std::size_t usable = std::max(constBumpNextChunk_, alignedBytes);
+            auto reservation = queue_.reserveTransientBuffer(usable, kConstAlign, activeSeqId_);
+            if (!reservation.contents) return logDirectWireFailure(activeSeqId_);
+            if (reservation.backingLength <
+                reservation.slice.offset + usable + kConstValidationTail) {
+              reservation = queue_.reserveTransientBuffer(
+                  usable + kConstValidationTail, kConstAlign, activeSeqId_);
+              if (!reservation.contents) return logDirectWireFailure(activeSeqId_);
+            }
+            constBumpSeq_ = activeSeqId_;
+            constBumpBuffer_ = reservation.slice.buffer;
+            constBumpBaseOffset_ = reservation.slice.offset;
+            constBumpContents_ = static_cast<std::byte*>(reservation.contents);
+            constBumpCursor_ = 0;
+            constBumpUsable_ = usable;
+            constBumpNextChunk_ = std::min(kConstBumpMaxChunk, constBumpNextChunk_ * 2u);
+          }
+          auto* dst = constBumpContents_ + constBumpCursor_;
+          const u64 dstOffset = constBumpBaseOffset_ + constBumpCursor_;
+          constBumpCursor_ += alignedBytes;
+          const auto copy = [&](std::size_t offset, const auto& source) {
+            if (offset < bytes)
+              std::memcpy(dst + offset, source.data(), std::min<u64>(bytes - offset, sizeof(source)));
+          };
+          static_assert(offsetof(state::VsConsts, vsFloatConst) == 0 &&
+                        sizeof(s.vsConstF) == sizeof(state::VsConsts::vsFloatConst));
+          static_assert(offsetof(state::PsConsts, psFloatConst) == 0 &&
+                        sizeof(s.psConstF) == sizeof(state::PsConsts::psFloatConst));
+          if (vertex) {
+            if (bytes <= sizeof(s.vsConstF)) {
+              std::memcpy(dst, s.vsConstF.data(), bytes);
+            } else {
+              copy(offsetof(state::VsConsts, vsFloatConst), s.vsConstF);
+              copy(offsetof(state::VsConsts, vsIntConst), s.vsConstI);
+              copy(offsetof(state::VsConsts, vsBoolConst), s.vsConstB);
+            }
+          } else {
+            if (bytes <= sizeof(s.psConstF)) {
+              std::memcpy(dst, s.psConstF.data(), bytes);
+            } else {
+              copy(offsetof(state::PsConsts, psFloatConst), s.psConstF);
+              copy(offsetof(state::PsConsts, psIntConst), s.psConstI);
+              copy(offsetof(state::PsConsts, psBoolConst), s.psConstB);
+            }
+          }
+          uploadedConstBuffer_[stage] = constBumpBuffer_;
+          uploadedConstOffset_[stage] = dstOffset;
+          uploadedConstVersion_[stage] = version;
+          uploadedConstBytes_[stage] = bytes;
+          uploadedConstSeq_[stage] = activeSeqId_;
+          if (countersEnabled_) {
+            if (vertex) perf::countUniformVsConsts(bytes);
+            else perf::countUniformPsConsts(bytes);
+          }
         }
-        uploadedConstBuffer_[stage] = reservation.slice.buffer;
-        uploadedConstOffset_[stage] = reservation.slice.offset;
-        uploadedConstVersion_[stage] = version;
-        uploadedConstBytes_[stage] = bytes;
-        uploadedConstSeq_[stage] = activeSeqId_;
-        if (countersEnabled_) {
-          if (vertex) perf::countUniformVsConsts(bytes);
-          else perf::countUniformPsConsts(bytes);
-        }
+        if (vertex) encoder.setVertexBuffer(uploadedConstBuffer_[stage], uploadedConstOffset_[stage], 0);
+        else encoder.setFragmentBuffer(uploadedConstBuffer_[stage], uploadedConstOffset_[stage], 0);
+        boundConstVersion_[stage] = version;
+        boundConstBytes_[stage] = uploadedConstBytes_[stage];
       }
-      if (vertex) encoder.setVertexBuffer(uploadedConstBuffer_[stage], uploadedConstOffset_[stage], 0);
-      else encoder.setFragmentBuffer(uploadedConstBuffer_[stage], uploadedConstOffset_[stage], 0);
-      boundConstVersion_[stage] = version;
-      boundConstBytes_[stage] = uploadedConstBytes_[stage];
     }
     for (unsigned i = vertex ? 0 : 3; i < (vertex ? 2u : 5u); ++i) s.constDirtyRanges[i].clear();
     clean(s, bits);

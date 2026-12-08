@@ -310,8 +310,11 @@ void CommandQueue::runDirectWireEncodeLoop() {
   direct_wire::DirectQueueItem item;
   std::uint64_t firstDeferredSeq = 0, lastDeferredSeq = 0;
   std::uint32_t chunksInOpenCb = 0, passesInOpenCb = 0, inPassQueriesInOpenCb = 0;
-  constexpr std::uint32_t kMaxChunksPerCb = 16, kMaxPassesPerCb = 12,
-                            kMaxInPassQueriesPerCb = 16;
+  constexpr std::uint32_t kMaxChunksPerCb = 16, kMaxPassesPerCb = 12;
+  static const std::uint32_t kMaxInPassQueriesPerCb = []() -> std::uint32_t {
+    const auto val = dxmt9::util::getenvU32("DXMT9_MAX_IN_PASS_QUERIES_PER_CB");
+    return (val && *val >= 1u) ? *val : 16u;
+  }();
   const auto retireFailed = [&](std::uint64_t first) {
     directEncodeQueue_.markFailedPrefixDrainedFrom(first);
     const auto progress = directEncodeQueue_.progress();

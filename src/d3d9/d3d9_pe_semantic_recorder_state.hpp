@@ -1,11 +1,14 @@
 #pragma once
 
 #include "d3d9_pe_semantic_owner.hpp"
+#include "dxmt9/device_c.h"
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <new>
 #include <span>
+#include <vector>
 
 enum class PeSemanticStagingFamily : std::uint8_t {
   None,
@@ -159,4 +162,9 @@ struct PeProductionSemanticRecorderState {
   // side effect.
   std::size_t cadenceBytes = 0u;
   const D9CSharedQueueProgress* sharedQueueProgress = nullptr;
+  std::unique_ptr<std::byte[]> peStagedUploadBuf{};
+  std::size_t peStagedUploadSize = 0u;
+  std::size_t peStagedUploadCapacity = 0u;
+  std::vector<D9CBufferRangeUpload> peStagedUploadRanges{};
+  std::uint32_t peStagedActiveLocks = 0u;
 };

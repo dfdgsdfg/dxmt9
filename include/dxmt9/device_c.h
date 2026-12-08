@@ -386,6 +386,14 @@ enum {
 #define D9C_COMMAND_CHUNK_SEGMENTED_TRANSPORT_V1 1u
 #define D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES (32u * 1024u * 1024u)
 
+typedef struct D9CBufferRangeUpload {
+    uint64_t objectId;
+    uint32_t generation;
+    uint32_t dstOffset;
+    uint32_t srcOffset;
+    uint32_t size;
+} D9CBufferRangeUpload;
+
 typedef struct D9CCommandChunkWireHeader {
     uint32_t version;
     uint32_t headerSize;
@@ -1075,6 +1083,9 @@ DXMT9_NODISCARD int32_t  dxmt9c_device_draw_primitive(D9CDevice*, uint32_t type,
 DXMT9_NODISCARD int32_t  dxmt9c_device_commit_chunk(D9CDevice*, const D9CCommandChunk*);
 DXMT9_NODISCARD int32_t  dxmt9c_device_commit_chunk_segmented(
     D9CDevice*, const D9CCommandChunkSegmentedTransportV1*);
+DXMT9_NODISCARD int32_t  dxmt9c_device_upload_buffer_ranges(
+    D9CDevice*, const D9CBufferRangeUpload* ranges, uint32_t rangeCount,
+    const void* data, uint32_t dataBytes);
 /* Optional diagnostic host-clock probe. It emits no trace event. */
 int32_t dxmt9c_device_diagnostic_report(D9CDevice*, const D9CDiagnosticReport* report);
 

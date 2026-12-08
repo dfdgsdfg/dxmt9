@@ -521,6 +521,15 @@ class HandleArena {
   }
 
   template <typename Fn>
+  bool runExclusiveBatch(UploadLockOperation op, Fn&& fn) {
+    return withExclusiveLock(op, [&]() {
+      return fn([this](u64 handleValue) -> Record* {
+        return findUnlocked(handleValue);
+      });
+    });
+  }
+
+  template <typename Fn>
   bool inspect(u64 handleValue, Fn&& fn) const {
     return withSharedLock(UploadLockOperation::Inspect,
                           [&]() {
@@ -905,6 +914,10 @@ struct Pool {
                              const std::uint8_t* bytes,
                              std::size_t byteCount,
                              u64 completedSeqId);
+  bool uploadBufferDataRanges(
+      std::span<const core::BufferRangeUploadSpec> ranges,
+      const std::uint8_t* data,
+      std::size_t dataBytes);
 
   // R-BACK-44.1 — the pool record's own rename-ring test, exposed so the
   // producer can evaluate the shared admission predicate
