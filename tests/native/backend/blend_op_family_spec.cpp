@@ -212,6 +212,19 @@ void testPipelineKeyDifferentiatesBlendOps() {
         "separate alpha lane override yields different BlendAttachmentKey hash");
 }
 
+void testShaderSourceDebugEnvDefaultMatchesDefaultVsOutTrim() {
+  check(dxmt9::pipeline::shaderSourceDebugEnvIsDefault(),
+        "shaderSourceDebugEnvIsDefault must be true with default-on VSOut trimming");
+  const auto keyTrimOn = dxmt9::pipeline::makeShaderSourceDebugEnvKey(
+      true, false, false, false, false, false, false, 0u, false, {}, false,
+      false, false, false, false, false);
+  const auto keyTrimOff = dxmt9::pipeline::makeShaderSourceDebugEnvKey(
+      false, false, false, false, false, false, false, 0u, false, {}, false,
+      false, false, false, false, false);
+  check(keyTrimOn != keyTrimOff,
+        "makeShaderSourceDebugEnvKey distinguishes trimUnusedVaryings on vs off");
+}
+
 }  // namespace
 
 int main() {
@@ -222,6 +235,7 @@ int main() {
     testSeparateAlphaGateHonored();
     testBlendOpWmtMapping();
     testPipelineKeyDifferentiatesBlendOps();
+    testShaderSourceDebugEnvDefaultMatchesDefaultVsOutTrim();
   } catch (const TestFailure& failure) {
     std::cerr << "blend_op_family_spec failed: " << failure.what() << '\n';
     return 1;

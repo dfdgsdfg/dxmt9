@@ -878,7 +878,7 @@ u64 currentShaderSourceDebugEnvKey() noexcept {
 
 bool shaderSourceDebugEnvIsDefault() noexcept {
   static const u64 kDefaultKey = makeShaderSourceDebugEnvKey(
-      /*trimUnusedVaryings=*/false,
+      /*trimUnusedVaryings=*/true,
       /*forceFullscreenVertex=*/false, /*flipTranslatedVertexY=*/false,
       /*forceFragmentShaderColor=*/false, /*disableAlphaTest=*/false,
       /*disableFog=*/false, /*forceTextureWhite=*/false,
