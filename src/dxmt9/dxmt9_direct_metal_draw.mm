@@ -1,3 +1,5 @@
+#import <Metal/Metal.h>
+
 #include "dxmt9_direct_metal_backend_internal.hpp"
 #include "dxmt9_direct_wire_error.hpp"
 #include "dxmt9_direct_wire_draw_adapter.hpp"
@@ -8,6 +10,7 @@
 #include "dxmt9_uniform_dirty.hpp"
 #include "dxmt9_perf_counters.hpp"
 #include "dxmt9_perf_counters_internal.hpp"
+#include "../winemetal/unix/winemetal_sampling_lineage.hpp"
 
 #include <algorithm>
 #include <array>
@@ -17,6 +20,12 @@
 #include <limits>
 #include <mutex>
 #include <unordered_map>
+
+#if __has_feature(objc_arc)
+#define DXMT9_UNSAFE_UNRETAINED __unsafe_unretained
+#else
+#define DXMT9_UNSAFE_UNRETAINED
+#endif
 
 // Existing counter implementation entry points are not exposed by the header.
 namespace dxmt9::perf {
@@ -47,6 +56,196 @@ namespace {
 using u32 = std::uint32_t;
 using u64 = std::uint64_t;
 using namespace core;
+
+struct DirectRenderEncoder {
+  WMT::RenderCommandEncoder wmt{};
+  DXMT9_UNSAFE_UNRETAINED id<MTLRenderCommandEncoder> mtl = nil;
+
+  DirectRenderEncoder(WMT::RenderCommandEncoder enc, bool useDirectMtl) noexcept
+      : wmt(enc),
+        mtl(useDirectMtl && enc.handle
+                ? (__bridge id<MTLRenderCommandEncoder>)(void*)enc.handle
+                : nil) {}
+
+  void setRenderPipelineState(WMT::RenderPipelineState pso) {
+    if (mtl) {
+      [mtl setRenderPipelineState:(__bridge id<MTLRenderPipelineState>)(void*)pso.handle];
+    } else {
+      wmt.setRenderPipelineState(pso);
+    }
+  }
+
+  void setDepthStencilState(WMT::DepthStencilState dss, std::uint8_t stencilRef) {
+    if (mtl) {
+      [mtl setDepthStencilState:(__bridge id<MTLDepthStencilState>)(void*)dss.handle];
+      [mtl setStencilReferenceValue:stencilRef];
+    } else {
+      wmt.setDepthStencilState(dss, stencilRef);
+    }
+  }
+
+  void setStencilReferenceValue(std::uint8_t stencilRef) {
+    if (mtl) {
+      [mtl setStencilReferenceValue:stencilRef];
+    } else {
+      wmt.setStencilReferenceValue(stencilRef);
+    }
+  }
+
+  void setBlendColorAndStencilRef(float r, float g, float b, float a, std::uint8_t stencilRef) {
+    if (mtl) {
+      [mtl setBlendColorRed:r green:g blue:b alpha:a];
+      [mtl setStencilReferenceValue:stencilRef];
+    } else {
+      wmt.setBlendColorAndStencilRef(r, g, b, a, stencilRef);
+    }
+  }
+
+  void setRasterizerState(WMTTriangleFillMode fillMode, WMTCullMode cullMode,
+      WMTDepthClipMode clipMode, WMTWinding winding,
+      float depthBias, float slopeScale, float depthBiasClamp) {
+    if (mtl) {
+      [mtl setTriangleFillMode:static_cast<MTLTriangleFillMode>(fillMode)];
+      [mtl setCullMode:static_cast<MTLCullMode>(cullMode)];
+      [mtl setDepthClipMode:static_cast<MTLDepthClipMode>(clipMode)];
+      [mtl setDepthBias:depthBias slopeScale:slopeScale clamp:depthBiasClamp];
+      [mtl setFrontFacingWinding:static_cast<MTLWinding>(winding)];
+    } else {
+      wmt.setRasterizerState(fillMode, cullMode, clipMode, winding,
+          depthBias, slopeScale, depthBiasClamp);
+    }
+  }
+
+  void setViewport(const WMTViewport& vp) {
+    if (mtl) {
+      [mtl setViewport:MTLViewport{vp.originX, vp.originY, vp.width, vp.height, vp.znear, vp.zfar}];
+    } else {
+      wmt.setViewport(vp);
+    }
+  }
+
+  void setScissorRect(const WMTScissorRect& sr) {
+    if (mtl) {
+      [mtl setScissorRect:MTLScissorRect{
+          static_cast<NSUInteger>(sr.x), static_cast<NSUInteger>(sr.y),
+          static_cast<NSUInteger>(sr.width), static_cast<NSUInteger>(sr.height)}];
+    } else {
+      wmt.setScissorRect(sr);
+    }
+  }
+
+  void setVertexBuffer(WMT::Buffer buf, u64 off, u32 idx) {
+    if (mtl) {
+      [mtl setVertexBuffer:(__bridge id<MTLBuffer>)(void*)buf.handle
+                    offset:static_cast<NSUInteger>(off)
+                   atIndex:idx];
+    } else {
+      wmt.setVertexBuffer(buf, off, static_cast<std::uint8_t>(idx));
+    }
+  }
+
+  void setVertexBufferOffset(WMT::Buffer buf, u64 off, u32 idx) {
+    if (mtl) {
+      [mtl setVertexBufferOffset:static_cast<NSUInteger>(off) atIndex:idx];
+    } else {
+      wmt.setVertexBuffer(buf, off, static_cast<std::uint8_t>(idx));
+    }
+  }
+
+  void setFragmentBuffer(WMT::Buffer buf, u64 off, u32 idx) {
+    if (mtl) {
+      [mtl setFragmentBuffer:(__bridge id<MTLBuffer>)(void*)buf.handle
+                      offset:static_cast<NSUInteger>(off)
+                     atIndex:idx];
+    } else {
+      wmt.setFragmentBuffer(buf, off, static_cast<std::uint8_t>(idx));
+    }
+  }
+
+  void setFragmentBufferOffset(WMT::Buffer buf, u64 off, u32 idx) {
+    if (mtl) {
+      [mtl setFragmentBufferOffset:static_cast<NSUInteger>(off) atIndex:idx];
+    } else {
+      wmt.setFragmentBuffer(buf, off, static_cast<std::uint8_t>(idx));
+    }
+  }
+
+  void setVertexBytes(const void* ptr, std::size_t len, u32 idx) {
+    if (mtl) {
+      [mtl setVertexBytes:ptr length:static_cast<NSUInteger>(len) atIndex:idx];
+    } else {
+      wmt.setVertexBytes(ptr, len, static_cast<std::uint8_t>(idx));
+    }
+  }
+
+  void setFragmentBytes(const void* ptr, std::size_t len, u32 idx) {
+    if (mtl) {
+      [mtl setFragmentBytes:ptr length:static_cast<NSUInteger>(len) atIndex:idx];
+    } else {
+      wmt.setFragmentBytes(ptr, len, static_cast<std::uint8_t>(idx));
+    }
+  }
+
+  void setFragmentTexture(WMT::Texture tex, u32 idx) {
+    if (mtl) {
+      [mtl setFragmentTexture:(__bridge id<MTLTexture>)(void*)tex.handle atIndex:idx];
+    } else {
+      wmt.setFragmentTexture(tex, static_cast<std::uint8_t>(idx));
+    }
+  }
+
+  void setVertexTexture(WMT::Texture tex, u32 idx) {
+    if (mtl) {
+      [mtl setVertexTexture:(__bridge id<MTLTexture>)(void*)tex.handle atIndex:idx];
+    } else {
+      wmt.setVertexTexture(tex, static_cast<std::uint8_t>(idx));
+    }
+  }
+
+  void setFragmentSamplerState(WMT::SamplerState samp, u32 idx) {
+    if (mtl) {
+      [mtl setFragmentSamplerState:(__bridge id<MTLSamplerState>)(void*)samp.handle atIndex:idx];
+    } else {
+      wmt.setFragmentSamplerState(samp, static_cast<std::uint8_t>(idx));
+    }
+  }
+
+  void setVertexSamplerState(WMT::SamplerState samp, u32 idx) {
+    if (mtl) {
+      [mtl setVertexSamplerState:(__bridge id<MTLSamplerState>)(void*)samp.handle atIndex:idx];
+    } else {
+      wmt.setVertexSamplerState(samp, static_cast<std::uint8_t>(idx));
+    }
+  }
+
+  void drawIndexedPrimitives(WMTPrimitiveType prim, WMTIndexType idxType, u64 count,
+      WMT::Buffer ib, u64 ibOff, u32 instances, std::int32_t baseVertex, u32 baseInstance) {
+    if (mtl) {
+      [mtl drawIndexedPrimitives:static_cast<MTLPrimitiveType>(prim)
+                      indexCount:static_cast<NSUInteger>(count)
+                       indexType:static_cast<MTLIndexType>(idxType)
+                     indexBuffer:(__bridge id<MTLBuffer>)(void*)ib.handle
+               indexBufferOffset:static_cast<NSUInteger>(ibOff)
+                   instanceCount:static_cast<NSUInteger>(instances)
+                      baseVertex:static_cast<NSInteger>(baseVertex)
+                    baseInstance:static_cast<NSUInteger>(baseInstance)];
+    } else {
+      wmt.drawIndexedPrimitives(prim, idxType, count, ib, ibOff, instances, baseVertex, baseInstance);
+    }
+  }
+
+  void drawPrimitives(WMTPrimitiveType prim, u32 vertexStart, u32 count, u32 instances) {
+    if (mtl) {
+      [mtl drawPrimitives:static_cast<MTLPrimitiveType>(prim)
+              vertexStart:static_cast<NSUInteger>(vertexStart)
+              vertexCount:static_cast<NSUInteger>(count)
+            instanceCount:static_cast<NSUInteger>(instances)
+             baseInstance:0];
+    } else {
+      wmt.drawPrimitives(prim, vertexStart, count, instances, 0);
+    }
+  }
+};
 
 std::mutex adapterMutex;
 std::unordered_map<const CommandQueue*, DirectDrawResourceAdapter> adapters;
@@ -502,7 +701,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
   const u64 count = vertexCount(draw.primitiveType, draw.primitiveCount);
   if (!count || count > std::numeric_limits<u32>::max()) return logDirectWireFailure(activeSeqId_);
   const auto topology = static_cast<PrimitiveType>(draw.primitiveType - 1);
-  auto encoder = activeRenderEncoder_;
+  const bool useDirectMtl = !dxmt9::diagnostics::metalSamplingLineageEnabled();
+  DirectRenderEncoder encoder(activeRenderEncoder_, useDirectMtl);
   auto& pool = queue_.pool();
   auto& cache = queue_.pipelineCache();
   const auto& adapter = cachedDrawAdapter_;
@@ -685,42 +885,64 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     key.sampledDepthTextureMask = depthMask;
     if (key.sampledDepthTextureMask)
       key.hash = mix(mix(key.hash, 0x64657074685f6d61ull), key.sampledDepthTextureMask);
-    auto pso = cache.findCachedDrawPipeline(key);
-    if (!pso) {
-      if (!needFullTssAndSamplers) {
-        for (unsigned i = 0; i < kMaxTextureStages; ++i) {
-          auto& target = hotStorage->textureStageStates[i];
-          const auto texTypeEntry = target.entries[0];
-          target.count = 0;
-          for (u32 j = 1; j < s.textureStageStates[i].size(); ++j)
-            if (j != 12) target.entries[target.count++] = {j, s.textureStageStates[i][j]};
-          target.entries[target.count++] = texTypeEntry;
+    const auto probeKey = pipeline::makeShaderVariantProbeKey(key);
+    if (hasLastPsoKey_ && lastBoundPso_ && lastPsoKey_ == probeKey) {
+      if (perf::psoCacheDiagnosticsEnabled())
+        perf::recordPsoCacheProbeLookup(perf::PsoCacheLookupDisposition::Hit);
+      perf::countPipelineCacheHit(perf::PipelineKind::Draw);
+      clean(s, DirectDirtyMask::Pipeline);
+    } else {
+      WMT::RenderPipelineState pso{};
+      WMT::Reference<WMT::RenderPipelineState> builtPso{};
+      if (auto it = localPsoCache_.find(probeKey); it != localPsoCache_.end()) {
+        if (perf::psoCacheDiagnosticsEnabled())
+          perf::recordPsoCacheProbeLookup(perf::PsoCacheLookupDisposition::Hit);
+        perf::countPipelineCacheHit(perf::PipelineKind::Draw);
+        pso = WMT::RenderPipelineState{it->second.handle};
+      } else {
+        builtPso = cache.findCachedDrawPipeline(key);
+        if (!builtPso) {
+          if (!needFullTssAndSamplers) {
+            for (unsigned i = 0; i < kMaxTextureStages; ++i) {
+              auto& target = hotStorage->textureStageStates[i];
+              const auto texTypeEntry = target.entries[0];
+              target.count = 0;
+              for (u32 j = 1; j < s.textureStageStates[i].size(); ++j)
+                if (j != 12) target.entries[target.count++] = {j, s.textureStageStates[i][j]};
+              target.entries[target.count++] = texTypeEntry;
+            }
+            for (unsigned i = 0; i < kMaxTextures; ++i) {
+              auto& sampler = hotStorage->samplerStates[i];
+              sampler.count = 0;
+              for (u32 j = 1; j < s.samplerStates[i].size(); ++j)
+                sampler.entries[sampler.count++] = {j, s.samplerStates[i][j]};
+            }
+          }
+          auto source = drawshader::makeShaderSourceContext(*layoutStorage, *hotStorage);
+          source.fetch4SamplerMask = key.fetch4SamplerMask;
+          source.sampledDepthTextureMask = key.sampledDepthTextureMask;
+          source.samplerLodBias = key.samplerLodBias;
+          auto& archive = queue_.shaderArchive();
+          auto device = WMT::Reference<WMT::Device>(queue_.device());
+          builtPso = cache.getOrBuildDrawPipeline(device, key, std::move(source),
+              &archive.reference(), &archive.path()).get();
         }
-        for (unsigned i = 0; i < kMaxTextures; ++i) {
-          auto& sampler = hotStorage->samplerStates[i];
-          sampler.count = 0;
-          for (u32 j = 1; j < s.samplerStates[i].size(); ++j)
-            sampler.entries[sampler.count++] = {j, s.samplerStates[i][j]};
+        if (builtPso) {
+          pso = WMT::RenderPipelineState{builtPso.handle};
+          localPsoCache_.emplace(probeKey, std::move(builtPso));
         }
       }
-      auto source = drawshader::makeShaderSourceContext(*layoutStorage, *hotStorage);
-      source.fetch4SamplerMask = key.fetch4SamplerMask;
-      source.sampledDepthTextureMask = key.sampledDepthTextureMask;
-      source.samplerLodBias = key.samplerLodBias;
-      auto& archive = queue_.shaderArchive();
-      auto device = WMT::Reference<WMT::Device>(queue_.device());
-      pso = cache.getOrBuildDrawPipeline(device, key, std::move(source),
-          &archive.reference(), &archive.path()).get();
+      if (!pso) return logDirectWireFailure(activeSeqId_);
+      if (pso.handle != lastBoundPso_.handle) {
+        encoder.setRenderPipelineState(pso);
+        lastBoundPso_ = WMT::RenderPipelineState{pso.handle};
+      }
+      lastPsoKey_ = probeKey;
+      hasLastPsoKey_ = true;
+      clean(s, DirectDirtyMask::Pipeline);
     }
-    if (!pso) return logDirectWireFailure(activeSeqId_);
-    if (pso.handle != lastBoundPso_.handle) {
-      encoder.setRenderPipelineState(pso);
-      lastBoundPso_ = WMT::RenderPipelineState{pso.handle};
-    }
-    clean(s, DirectDirtyMask::Pipeline);
   }
   if (has(dirty, DirectDirtyMask::DepthStencil)) {
-    auto d = queue_.device();
     pipeline::DepthStencilKey depthKey;
     const auto& r = s.renderStates;
     if (!debug::forceVisibleDraw()) {
@@ -764,8 +986,16 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     }
     const auto stencilRef = static_cast<std::uint8_t>(s.renderStates[RS_STENCIL_REF]);
     if (!hasBoundDepthState_ || depthKey != lastDepthKey_ || stencilRef != lastStencilRef_) {
-      auto dss = cache.depthStencilStateFor(d, depthKey);
-      if (!dss) return logDirectWireFailure(activeSeqId_);
+      WMT::DepthStencilState dss{};
+      if (auto it = localDepthStencilCache_.find(depthKey); it != localDepthStencilCache_.end()) {
+        dss = WMT::DepthStencilState{it->second.handle};
+      } else {
+        auto d = queue_.device();
+        auto builtDss = cache.depthStencilStateFor(d, depthKey);
+        if (!builtDss) return logDirectWireFailure(activeSeqId_);
+        dss = WMT::DepthStencilState{builtDss.handle};
+        localDepthStencilCache_.emplace(depthKey, std::move(builtDss));
+      }
       encoder.setDepthStencilState(dss, stencilRef);
       lastDepthKey_ = depthKey;
       lastStencilRef_ = stencilRef;
@@ -779,14 +1009,32 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
         ds && ds->desc.depthStencil && convert::formatHasDepthAspect(ds->desc.format))
       bias = convert::toMetalDepthBiasConstant(std::bit_cast<float>(s.renderStates[RS_DEPTH_BIAS]),
           ds->desc.format, activeDepthFormat());
-    encoder.setRasterizerState(s.renderStates[RS_FILL_MODE] == 2 ? WMTTriangleFillModeLines : WMTTriangleFillModeFill,
-        convert::toCullMode(s.renderStates[RS_CULL_MODE]), WMTDepthClipModeClip, WMTWindingClockwise,
-        bias, std::bit_cast<float>(s.renderStates[RS_SLOPE_SCALE_DEPTH_BIAS]), 0);
+    const auto fillMode = s.renderStates[RS_FILL_MODE] == 2
+        ? WMTTriangleFillModeLines
+        : WMTTriangleFillModeFill;
+    const auto cullMode = convert::toCullMode(s.renderStates[RS_CULL_MODE]);
+    const float slopeBias = std::bit_cast<float>(s.renderStates[RS_SLOPE_SCALE_DEPTH_BIAS]);
+    if (!hasBoundRasterizer_ || fillMode != lastFillMode_ || cullMode != lastCullMode_ ||
+        std::bit_cast<u32>(bias) != std::bit_cast<u32>(lastDepthBias_) ||
+        std::bit_cast<u32>(slopeBias) != std::bit_cast<u32>(lastSlopeBias_)) {
+      encoder.setRasterizerState(fillMode, cullMode, WMTDepthClipModeClip, WMTWindingClockwise,
+          bias, slopeBias, 0);
+      lastFillMode_ = fillMode;
+      lastCullMode_ = cullMode;
+      lastDepthBias_ = bias;
+      lastSlopeBias_ = slopeBias;
+      hasBoundRasterizer_ = true;
+    }
     clean(s, DirectDirtyMask::CullRasterizer);
   }
   if (has(dirty, DirectDirtyMask::Viewport)) {
-    encoder.setViewport({double(s.viewport.x), double(s.viewport.y), double(s.viewport.width),
-        double(s.viewport.height), s.viewport.minZ, s.viewport.maxZ});
+    const WMTViewport vp{double(s.viewport.x), double(s.viewport.y), double(s.viewport.width),
+        double(s.viewport.height), s.viewport.minZ, s.viewport.maxZ};
+    if (!hasBoundViewport_ || std::memcmp(&vp, &lastViewport_, sizeof(vp)) != 0) {
+      encoder.setViewport(vp);
+      lastViewport_ = vp;
+      hasBoundViewport_ = true;
+    }
     clean(s, DirectDirtyMask::Viewport);
   }
   if (has(dirty, DirectDirtyMask::Scissor)) {
@@ -796,7 +1044,12 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     const u64 top = enabled ? std::clamp<std::int64_t>(r.top, 0, activeHeight()) : 0;
     const u64 right = enabled ? std::clamp<std::int64_t>(r.right, left, activeWidth()) : activeWidth();
     const u64 bottom = enabled ? std::clamp<std::int64_t>(r.bottom, top, activeHeight()) : activeHeight();
-    encoder.setScissorRect({left, top, right - left, bottom - top});
+    const WMTScissorRect sr{left, top, right - left, bottom - top};
+    if (!hasBoundScissor_ || std::memcmp(&sr, &lastScissor_, sizeof(sr)) != 0) {
+      encoder.setScissorRect(sr);
+      lastScissor_ = sr;
+      hasBoundScissor_ = true;
+    }
     clean(s, DirectDirtyMask::Scissor);
   }
   if (has(dirty, DirectDirtyMask::StencilRef)) {
@@ -920,8 +1173,21 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
             else perf::countUniformPsConsts(bytes);
           }
         }
-        if (vertex) encoder.setVertexBuffer(uploadedConstBuffer_[stage], uploadedConstOffset_[stage], 0);
-        else encoder.setFragmentBuffer(uploadedConstBuffer_[stage], uploadedConstOffset_[stage], 0);
+        const obj_handle_t constHandle = uploadedConstBuffer_[stage].handle;
+        const u64 constOffset = uploadedConstOffset_[stage];
+        if (boundConstBufferHandle_[stage] == constHandle &&
+            constHandle != NULL_OBJECT_HANDLE) {
+          if (boundConstOffset_[stage] != constOffset) {
+            if (vertex) encoder.setVertexBufferOffset(uploadedConstBuffer_[stage], constOffset, 0);
+            else encoder.setFragmentBufferOffset(uploadedConstBuffer_[stage], constOffset, 0);
+            boundConstOffset_[stage] = constOffset;
+          }
+        } else {
+          if (vertex) encoder.setVertexBuffer(uploadedConstBuffer_[stage], constOffset, 0);
+          else encoder.setFragmentBuffer(uploadedConstBuffer_[stage], constOffset, 0);
+          boundConstBufferHandle_[stage] = constHandle;
+          boundConstOffset_[stage] = constOffset;
+        }
         boundConstVersion_[stage] = version;
         boundConstBytes_[stage] = uploadedConstBytes_[stage];
       }
@@ -988,15 +1254,23 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
             hasActivePassRawHazard(activeWriteTextures_, resolveOwningTextureId(s.textures[i]));
         if (const auto* t = lookedUpTextures[i]; t && !suppressUnusedAlias)
           texture = resources::textureForShaderRead(*t, s.samplerStates[i][SAMP_SRGB_TEXTURE] != 0);
-        if (i < kMaxFragmentSamplers) encoder.setFragmentTexture(texture, i);
-        else encoder.setVertexTexture(texture, i - kMaxFragmentSamplers);
+        if (i < kMaxFragmentSamplers) {
+          if (!boundFragTexValid_[i] || boundFragTexHandle_[i] != texture.handle) {
+            encoder.setFragmentTexture(texture, i);
+            boundFragTexHandle_[i] = texture.handle;
+            boundFragTexValid_[i] = true;
+          }
+        } else {
+          const unsigned vi = i - kMaxFragmentSamplers;
+          if (!boundVertTexValid_[vi] || boundVertTexHandle_[vi] != texture.handle) {
+            encoder.setVertexTexture(texture, vi);
+            boundVertTexHandle_[vi] = texture.handle;
+            boundVertTexValid_[vi] = true;
+          }
+        }
         s.dirtyTextureMask &= ~bit;
       }
       if (sampDirtyMask & bit) {
-        if (!samplerDevice) samplerDevice.emplace(queue_.device());
-        core::FlatStateSet<core::kMaxSamplerStates> samplerStates;
-        for (u32 j = 1; j < s.samplerStates[i].size(); ++j)
-          samplerStates.entries[samplerStates.count++] = {j, s.samplerStates[i][j]};
         u32 lod = 0;
         if (s.textures[i]) {
           if (cachedTexLodHandles_[i] == s.textures[i]) lod = cachedTexLods_[i];
@@ -1006,10 +1280,35 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
             cachedTexLods_[i] = lod;
           }
         }
-        auto sampler = cache.samplerStateFor(*samplerDevice, samplerStates, float(lod), false);
-        if (!sampler) return logDirectWireFailure(activeSeqId_);
-        if (i < kMaxFragmentSamplers) encoder.setFragmentSamplerState(sampler, i);
-        else encoder.setVertexSamplerState(sampler, i - kMaxFragmentSamplers);
+        DirectSamplerKey skey{};
+        for (u32 j = 1; j < s.samplerStates[i].size(); ++j)
+          skey.states[j - 1] = s.samplerStates[i][j];
+        skey.lodBits = std::bit_cast<u32>(float(lod));
+        WMT::SamplerState sampler{};
+        if (auto it = localSamplerCache_.find(skey); it != localSamplerCache_.end()) {
+          sampler = WMT::SamplerState{it->second.handle};
+        } else {
+          if (!samplerDevice) samplerDevice.emplace(queue_.device());
+          core::FlatStateSet<core::kMaxSamplerStates> samplerStates;
+          for (u32 j = 1; j < s.samplerStates[i].size(); ++j)
+            samplerStates.entries[samplerStates.count++] = {j, s.samplerStates[i][j]};
+          auto builtSampler = cache.samplerStateFor(*samplerDevice, samplerStates, float(lod), false);
+          if (!builtSampler) return logDirectWireFailure(activeSeqId_);
+          sampler = WMT::SamplerState{builtSampler.handle};
+          localSamplerCache_.emplace(skey, std::move(builtSampler));
+        }
+        if (i < kMaxFragmentSamplers) {
+          if (boundFragSampHandle_[i] != sampler.handle) {
+            encoder.setFragmentSamplerState(sampler, i);
+            boundFragSampHandle_[i] = sampler.handle;
+          }
+        } else {
+          const unsigned vi = i - kMaxFragmentSamplers;
+          if (boundVertSampHandle_[vi] != sampler.handle) {
+            encoder.setVertexSamplerState(sampler, vi);
+            boundVertSampHandle_[vi] = sampler.handle;
+          }
+        }
         s.dirtySamplerMask &= ~bit;
       }
     }
@@ -1024,7 +1323,19 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     if (!b.contents) return logDirectWireFailure(activeSeqId_);
     std::memcpy(b.contents, upVertexBytes.data(), upVertexBytes.size());
     vertex = {b.slice.buffer, b.slice.offset, upVertexBytes.size(), static_cast<const std::byte*>(b.contents)};
-    encoder.setVertexBuffer(vertex.buffer, vertex.offset, 1);
+    const obj_handle_t upVertHandle = vertex.buffer.handle;
+    if (boundStreamValid_[0] && boundStreamBufferHandle_[0] == upVertHandle &&
+        upVertHandle != NULL_OBJECT_HANDLE) {
+      if (boundStreamOffset_[0] != vertex.offset) {
+        encoder.setVertexBufferOffset(vertex.buffer, vertex.offset, 1);
+        boundStreamOffset_[0] = vertex.offset;
+      }
+    } else {
+      encoder.setVertexBuffer(vertex.buffer, vertex.offset, 1);
+      boundStreamBufferHandle_[0] = upVertHandle;
+      boundStreamOffset_[0] = vertex.offset;
+      boundStreamValid_[0] = true;
+    }
   }
   if (has(dirty, DirectDirtyMask::Streams)) {
     for (unsigned i = 0; i < kMaxStreams; ++i) {
@@ -1034,7 +1345,19 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
       if (s.streams[i].handle && (!bufferView(pool, s.streams[i].handle, snapshots, b) ||
           s.streams[i].offset > b.size)) return logDirectWireFailure(activeSeqId_);
       const unsigned slot = ffp::vertexShaderStreamBufferSlot(i);
-      encoder.setVertexBuffer(b.buffer, b.offset + s.streams[i].offset, slot);
+      const obj_handle_t streamHandle = b.buffer.handle;
+      const u64 streamOffset = b.offset + s.streams[i].offset;
+      if (boundStreamValid_[i] && boundStreamBufferHandle_[i] == streamHandle) {
+        if (streamHandle != NULL_OBJECT_HANDLE && boundStreamOffset_[i] != streamOffset) {
+          encoder.setVertexBufferOffset(b.buffer, streamOffset, slot);
+          boundStreamOffset_[i] = streamOffset;
+        }
+      } else {
+        encoder.setVertexBuffer(b.buffer, streamOffset, slot);
+        boundStreamBufferHandle_[i] = streamHandle;
+        boundStreamOffset_[i] = streamOffset;
+        boundStreamValid_[i] = true;
+      }
       s.dirtyStreamMask &= ~(1u << i);
     }
     clean(s, DirectDirtyMask::Streams);

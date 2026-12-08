@@ -9,8 +9,11 @@
 #include "dxmt9_draw_state.hpp"
 #include "util/config/config.hpp"
 
+#include <array>
 #include <cstdlib>
+#include <cstring>
 #include <mutex>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -35,7 +38,11 @@ inline bool deferredDsStoreActionEnabled() noexcept {
 
 class MetalDirectBackendOps final : public DirectMetalBackendOps {
 public:
-  explicit MetalDirectBackendOps(CommandQueue& queue) : queue_(queue) {}
+  explicit MetalDirectBackendOps(CommandQueue& queue) : queue_(queue) {
+    localPsoCache_.reserve(256u);
+    localSamplerCache_.reserve(64u);
+    localDepthStencilCache_.reserve(64u);
+  }
   void beginChunk(std::uint64_t seq, bool counters, bool signposts);
   void setDeferTailCommit(bool defer) noexcept { deferTailCommit_ = defer; }
   bool hasOpenRenderPass() const noexcept { return renderPassOpen_; }
@@ -151,7 +158,38 @@ private:
   std::array<core::Handle, core::kMaxTextures> cachedTexLodHandles_{};
   std::array<std::uint32_t, core::kMaxTextures> cachedTexLods_{};
   std::array<std::uint8_t, core::kMaxTextures> boundTexShapes_{};
+  void resetPerPassEncoderBindings() noexcept;
+
+  struct DirectSamplerKey {
+    std::array<std::uint32_t, 13> states{};
+    std::uint32_t lodBits = 0;
+    bool operator==(const DirectSamplerKey&) const = default;
+  };
+  static_assert(
+      std::tuple_size_v<decltype(DirectEncodeState::samplerStates)::value_type> == 14u,
+      "DirectSamplerKey assumes 13 sampler state indices (1..13)");
+  struct DirectSamplerKeyHash {
+    std::size_t operator()(const DirectSamplerKey& k) const noexcept {
+      std::uint64_t h = 1469598103934665603ull;
+      for (std::uint32_t v : k.states) {
+        h ^= v;
+        h *= 1099511628211ull;
+      }
+      h ^= k.lodBits;
+      h *= 1099511628211ull;
+      return static_cast<std::size_t>(h ^ (h >> 33));
+    }
+  };
+  std::unordered_map<pipeline::ShaderVariantKey, WMT::Reference<WMT::RenderPipelineState>,
+      pipeline::ShaderVariantKeyHash> localPsoCache_;
+  std::unordered_map<DirectSamplerKey, WMT::Reference<WMT::SamplerState>, DirectSamplerKeyHash>
+      localSamplerCache_;
+  std::unordered_map<pipeline::DepthStencilKey, WMT::Reference<WMT::DepthStencilState>,
+      pipeline::DepthStencilKeyHash> localDepthStencilCache_;
+
   WMT::RenderPipelineState lastBoundPso_{};
+  bool hasLastPsoKey_ = false;
+  pipeline::ShaderVariantKey lastPsoKey_{};
   bool hasBoundDepthState_ = false;
   pipeline::DepthStencilKey lastDepthKey_{};
   std::uint8_t lastStencilRef_ = 0;
@@ -160,6 +198,26 @@ private:
   bool hasBoundVolatile_ = false;
   state::DrawVolatile lastDrawVolatile_{};
   state::FsVolatile lastFsVolatile_{};
+  std::array<obj_handle_t, 2> boundConstBufferHandle_{};
+  std::array<std::uint64_t, 2> boundConstOffset_{};
+  std::array<obj_handle_t, core::kMaxStreams> boundStreamBufferHandle_{};
+  std::array<std::uint64_t, core::kMaxStreams> boundStreamOffset_{};
+  std::array<bool, core::kMaxStreams> boundStreamValid_{};
+  std::array<obj_handle_t, core::kMaxFragmentSamplers> boundFragTexHandle_{};
+  std::array<bool, core::kMaxFragmentSamplers> boundFragTexValid_{};
+  std::array<obj_handle_t, core::kMaxTextures - core::kMaxFragmentSamplers> boundVertTexHandle_{};
+  std::array<bool, core::kMaxTextures - core::kMaxFragmentSamplers> boundVertTexValid_{};
+  std::array<obj_handle_t, core::kMaxFragmentSamplers> boundFragSampHandle_{};
+  std::array<obj_handle_t, core::kMaxTextures - core::kMaxFragmentSamplers> boundVertSampHandle_{};
+  bool hasBoundRasterizer_ = false;
+  WMTTriangleFillMode lastFillMode_ = WMTTriangleFillModeFill;
+  WMTCullMode lastCullMode_ = WMTCullModeNone;
+  float lastDepthBias_ = 0.0f;
+  float lastSlopeBias_ = 0.0f;
+  bool hasBoundViewport_ = false;
+  WMTViewport lastViewport_{};
+  bool hasBoundScissor_ = false;
+  WMTScissorRect lastScissor_{};
   // Owning references accompany the cheap active views; T11 must reset both
   // on commit. No autorelease-pool lifetime is assumed across callbacks.
   WMT::Reference<WMT::CommandBuffer> activeCommandBufferOwner_{};

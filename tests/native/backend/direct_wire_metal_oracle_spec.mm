@@ -1607,6 +1607,263 @@ int main() {
         ++scenarios;
         std::printf("PASS: batched-buffer-range-upload\n");
       }
+      {
+        // Wave 1 GPU oracle: verify per-pass binding shadows, set*BufferOffset:,
+        // UP->VB stream rebind, lock-free PSO/Sampler/DSS caches, and A->B->A
+        // transitions both within one render pass and across pass reopens.
+        Fixture wave1;
+        // 1) Stream VB offset advance + A -> B -> UP -> A within ONE render pass.
+        auto* vbTwo = dxmt9c_device_create_vertex_buffer(
+            wave1.device, 8 * sizeof(Vertex), 0, 0x44, 0);
+        auto* vbRed = dxmt9c_device_create_vertex_buffer(
+            wave1.device, 4 * sizeof(Vertex), 0, 0x44, 0);
+        check(vbTwo && vbRed, "wave1 vertex buffers");
+        std::array<Vertex, 8> twoQuads{};
+        const auto qGreen = Fixture::vertices(0xff00ff00u);
+        const auto qBlue = Fixture::vertices(0xff0000ffu);
+        std::copy_n(qGreen.data(), 4, twoQuads.data());
+        std::copy_n(qBlue.data(), 4, twoQuads.data() + 4);
+        Fixture::upload(vbTwo, twoQuads);
+        Fixture::upload(vbRed, Fixture::vertices(0xffff0000u));
+
+        // Programmable VS (oPos = v0, oD0 = c0 / c1) and PS (oC0 = c0 / v0)
+        // for testing constant buffer offset updates & PSO A -> B -> A.
+        // VS A: dcl_position v0; mov oPos, v0; mov oD0, c0; end
+        const std::array<unsigned, 11> vsConstOut{
+            0xfffe0200,
+            0x0200001f, 0x80000000, 0x900f0000,
+            0x02000001, 0xc00f0000, 0x90e40000,
+            0x02000001, 0xd00f0000, 0xa0e40000,
+            0x0000ffff};
+        // VS B: dcl_position v0; mov oPos, v0; mov oD0, c1; end
+        const std::array<unsigned, 11> vsConstC1{
+            0xfffe0200,
+            0x0200001f, 0x80000000, 0x900f0000,
+            0x02000001, 0xc00f0000, 0x90e40000,
+            0x02000001, 0xd00f0000, 0xa0e40001,
+            0x0000ffff};
+        // PS A: mov oC0, c0; end
+        const std::array<unsigned, 5> psConstC0{
+            0xffff0200, 0x02000001, 0x800f0800, 0xa0e40000, 0x0000ffff};
+        // PS B: dcl v0; mov oC0, v0; end
+        const std::array<unsigned, 8> psDiffuseV0{
+            0xffff0200, 0x0200001f, 0x80000000, 0x900f0000,
+            0x02000001, 0x800f0800, 0x90e40000, 0x0000ffff};
+        auto* vsA = dxmt9c_device_create_vertex_shader(wave1.device, vsConstOut.data());
+        auto* vsB = dxmt9c_device_create_vertex_shader(wave1.device, vsConstC1.data());
+        auto* psA = dxmt9c_device_create_pixel_shader(wave1.device, psConstC0.data());
+        auto* psB = dxmt9c_device_create_pixel_shader(wave1.device, psDiffuseV0.data());
+        check(vsA && vsB && psA && psB, "wave1 shaders");
+
+        // Test 1: Same-pass Stream VB offset advance + VB A -> B -> UP -> A + FFP.
+        // 5 vertical stripes across x=[0..16]: [0..3], [3..6], [6..9], [9..12], [12..16].
+        {
+          Wire w;
+          bind(w, wave1);
+          {
+            const auto hIb = w.handle(wave1.ib16->wireIdentity);
+            w.record(28, state({}, {section(6, D9CCommandChunkWireIndexBinding{1, hIb})}));
+          }
+          clear(w, 1, 0xff000000u);
+          const auto drawStream = [&](unsigned x0, unsigned x1, D9CBuffer* vbObj, unsigned offset) {
+            D9CCommandChunkWireDrawHeader h{};
+            h.primitiveType = 4; h.primitiveCount = 2; h.numVertices = 4;
+            w.record(28, state({}, {
+                section(1, D9CCommandChunkWireRenderState{174, 1}),
+                section(10, D9CRect{int(x0), 0, int(x1), int(kSize)})}));
+            const auto vbHandle = w.handle(vbObj->wireIdentity);
+            w.record(2, state(h, {section(3, D9CCommandChunkWireStreamBinding{
+                0, 1, vbHandle, offset, sizeof(Vertex), 1, 0})}));
+          };
+          drawStream(0, 3, vbTwo, 0u);                        // Green (vbTwo @ 0)
+          drawStream(3, 6, vbTwo, 4u * sizeof(Vertex));       // Blue  (same vbTwo @ offset -> setVertexBufferOffset)
+          drawStream(6, 9, vbRed, 0u);                        // Red   (vbRed @ 0)
+          // UP draw in slot 0 (Cyan) without closing pass:
+          w.record(28, state({}, {
+              section(1, D9CCommandChunkWireRenderState{174, 1}),
+              section(10, D9CRect{9, 0, 12, int(kSize)})}));
+          draw(w, wave1, 3, 0xff00ffffu);                     // Cyan (UP overwrites metal buffer slot 1)
+          // Immediately rebind vbTwo @ 0 in same pass (must invalidate slot 0 UP binding):
+          drawStream(12, 16, vbTwo, 0u);                      // Green
+          const auto px = verify("wave1-stream-offset-and-up-rebind", wave1, w);
+          pixel(px, 1, 8, 0xff00ff00u);
+          pixel(px, 4, 8, 0xff0000ffu);
+          pixel(px, 7, 8, 0xffff0000u);
+          pixel(px, 10, 8, 0xff00ffffu);
+          pixel(px, 14, 8, 0xff00ff00u);
+        }
+
+        // Test 2: Same-pass Constant bump offset (setFragmentBufferOffset / setVertexBufferOffset),
+        // PSO A -> B -> A, Scissor A -> B -> A, Viewport A -> B -> A,
+        // and cross-pass rebind in a second chunk.
+        {
+          Wire w;
+          bind(w, wave1);
+          clear(w, 1, 0xff101010u);
+          {
+            const auto hVsA = w.handle(vsA->wireIdentity);
+            const auto hPsA = w.handle(psA->wireIdentity);
+            const auto hVb = w.handle(vbTwo->wireIdentity);
+            const auto hIb = w.handle(wave1.ib16->wireIdentity);
+            w.record(28, state({}, {
+                arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{{
+                    {0, 1, hVsA, 0}, {1, 1, hPsA, 0}}}),
+                section(3, D9CCommandChunkWireStreamBinding{0, 1, hVb, 0, sizeof(Vertex), 1, 0}),
+                section(6, D9CCommandChunkWireIndexBinding{1, hIb}),
+                section(1, D9CCommandChunkWireRenderState{174, 1})}));
+          }
+          auto setVsC = [&](unsigned reg, std::array<float, 4> c) {
+            std::vector<std::byte> b;
+            append(b, D9CCommandChunkWireSetConst{reg, 1});
+            append(b, c);
+            w.record(14, b);
+          };
+          auto setPsC = [&](unsigned reg, std::array<float, 4> c) {
+            std::vector<std::byte> b;
+            append(b, D9CCommandChunkWireSetConst{reg, 1});
+            append(b, c);
+            w.record(17, b);
+          };
+          auto drawQuad = [&]() {
+            D9CCommandChunkWireDrawHeader h{};
+            h.primitiveType = 4; h.primitiveCount = 2; h.numVertices = 4;
+            w.record(2, state(h, {}));
+          };
+          // Stripe 0 [0..4]: PSO A (PS c0 = Red), Scissor=[0..4]
+          setPsC(0, {1, 0, 0, 1});
+          w.record(28, state({}, {section(10, D9CRect{0, 0, 4, int(kSize)})}));
+          drawQuad();
+          // Stripe 1 [4..8]: PSO B (VS c1 -> oD0 = Green, PS B outputs v0), Scissor=[4..8]
+          // Also updates VS constant while keeping same bump buffer (setVertexBufferOffset).
+          setVsC(1, {0, 1, 0, 1});
+          {
+            const auto hVsB = w.handle(vsB->wireIdentity);
+            const auto hPsB = w.handle(psB->wireIdentity);
+            w.record(28, state({}, {
+                arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{{
+                    {0, 1, hVsB, 0}, {1, 1, hPsB, 0}}}),
+                section(10, D9CRect{4, 0, 8, int(kSize)})}));
+          }
+          drawQuad();
+          // Stripe 2 [8..12]: Back to PSO A (PS c0 = Blue -> setFragmentBufferOffset)
+          setPsC(0, {0, 0, 1, 1});
+          {
+            const auto hVsA2 = w.handle(vsA->wireIdentity);
+            const auto hPsA2 = w.handle(psA->wireIdentity);
+            w.record(28, state({}, {
+                arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{{
+                    {0, 1, hVsA2, 0}, {1, 1, hPsA2, 0}}}),
+                section(10, D9CRect{8, 0, 12, int(kSize)})}));
+          }
+          drawQuad();
+          // Stripe 3 [12..14]: Scissor full [0..16], Viewport [12,0,4,16], PS c0 = Yellow.
+          setPsC(0, {1, 1, 0, 1}); // Yellow (0xffffff00)
+          w.record(28, state({}, {
+              section(9, D9CViewport{12, 0, 4, kSize, 0.0f, 1.0f}),
+              section(10, D9CRect{0, 0, int(kSize), int(kSize)})}));
+          drawQuad();
+          // Restore viewport [0,0,16,16] and scissor [14,0,16,16] inside same pass for stripe [14..16] = Magenta.
+          setPsC(0, {1, 0, 1, 1}); // Magenta (0xffff00ff)
+          w.record(28, state({}, {
+              section(9, D9CViewport{0, 0, kSize, kSize, 0.0f, 1.0f}),
+              section(10, D9CRect{14, 0, 16, int(kSize)})}));
+          drawQuad();
+          const auto px = verify("wave1-pso-const-offset-viewport-scissor-ABA", wave1, w);
+          pixel(px, 2, 8, 0xffff0000u);
+          pixel(px, 6, 8, 0xff00ff00u);
+          pixel(px, 10, 8, 0xff0000ffu);
+          pixel(px, 13, 8, 0xffffff00u);
+          pixel(px, 15, 8, 0xffff00ffu);
+
+          // Cross-pass rebind in a NEW chunk without re-issuing PSO/VB/IB: clear overwrites,
+          // then unchanged PS/VS draw must rebind PSO + buffer(0) cleanly in the fresh render pass.
+          Wire w2;
+          clear(w2, 1, 0xff101010u);
+          {
+            std::vector<std::byte> b;
+            append(b, D9CCommandChunkWireSetConst{0, 1});
+            append(b, std::array<float, 4>{0, 1, 1, 1}); // Cyan (0xff00ffff)
+            w2.record(17, b);
+          }
+          w2.record(28, state({}, {section(10, D9CRect{0, 0, int(kSize), int(kSize)})}));
+          D9CCommandChunkWireDrawHeader h{};
+          h.primitiveType = 4; h.primitiveCount = 2; h.numVertices = 4;
+          w2.record(2, state(h, {}));
+          const auto px2 = verify("wave1-cross-pass-const-rebind", wave1, w2);
+          pixel(px2, 8, 8, 0xff00ffffu);
+        }
+
+        // Test 3: Lock-free Sampler cache & per-pass sampler dedup (WRAP -> CLAMP -> WRAP).
+        {
+          // Create 2x1 texture: texel 0 = Red (0xffff0000), texel 1 = Green (0xff00ff00).
+          auto* tex = dxmt9c_device_create_texture(wave1.device, 2, 1, 1, 0, 21, 1);
+          check(tex, "wave1 2x1 sampler test texture");
+          D9CLockedRect lock{};
+          check(dxmt9c_texture_lock_rect(tex, 0, &lock, nullptr, 0) == 0, "lock 2x1");
+          const std::array<unsigned, 2> texels{0xffff0000u, 0xff00ff00u};
+          std::memcpy(lock.bits, texels.data(), sizeof(texels));
+          check(dxmt9c_texture_unlock_rect(tex, 0) == 0, "unlock 2x1");
+          // VS outputs fixed u=1.25, v=0.5 (c0={1.25, 0.5, 0, 0}), PS samples tex0 at v0:
+          const std::array<unsigned, 11> vsTex125{
+              0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000,
+              0x02000001, 0xc00f0000, 0x90e40000,
+              0x02000001, 0xe00f0000, 0xa0e40000, 0x0000ffff};
+          const std::array<unsigned, 15> psSample0Valid{
+              0xffff0200,
+              0x0200001f, 0x80000000, 0xb0030000,
+              0x0200001f, 0x90000000, 0xa00f0800,
+              0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40800,
+              0x02000001, 0x800f0800, 0x80e40000,
+              0x0000ffff};
+          auto* vsT = dxmt9c_device_create_vertex_shader(wave1.device, vsTex125.data());
+          auto* psT = dxmt9c_device_create_pixel_shader(wave1.device, psSample0Valid.data());
+          check(vsT && psT, "wave1 sampler shaders");
+          Wire w;
+          bind(w, wave1);
+          clear(w, 1, 0xff000000u);
+          const auto hVsT = w.handle(vsT->wireIdentity);
+          const auto hPsT = w.handle(psT->wireIdentity);
+          const auto hTex = w.handle(tex->wireIdentity);
+          const auto hVb = w.handle(vbTwo->wireIdentity);
+          const auto hIb = w.handle(wave1.ib16->wireIdentity);
+          w.record(28, state({}, {
+              arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{{
+                  {0, 1, hVsT, 0}, {1, 1, hPsT, 0}}}),
+              section(2, D9CCommandChunkWireTextureBinding{0, 1, hTex, 0}),
+              section(3, D9CCommandChunkWireStreamBinding{0, 1, hVb, 0, sizeof(Vertex), 1, 0}),
+              section(6, D9CCommandChunkWireIndexBinding{1, hIb}),
+              section(1, D9CCommandChunkWireRenderState{174, 1}),
+              arraySection(14, std::array<D9CDrawPacketSamplerState, 2>{{
+                  {0, 5, 1}, {0, 6, 1}}})})); // POINT mag/min
+          std::vector<std::byte> cb;
+          append(cb, D9CCommandChunkWireSetConst{0, 1});
+          append(cb, std::array<float, 4>{1.25f, 0.5f, 0.0f, 1.0f});
+          w.record(14, cb);
+          // 3 stripes: ADDRESSU = WRAP (1 -> frac(1.25)=0.25 -> Red),
+          //            CLAMP (3 -> clamp(1.25)=1.0 -> Green),
+          //            WRAP (1 -> Red) + repeat draw to hit localSamplerCache_ & dedup!
+          const std::array<unsigned, 3> addrU{1u, 3u, 1u};
+          for (unsigned s = 0; s < 3; ++s) {
+            w.record(28, state({}, {
+                section(14, D9CDrawPacketSamplerState{0, 1, addrU[s]}),
+                section(10, D9CRect{int(s * 5), 0, int(s * 5 + 5), int(kSize)})}));
+            D9CCommandChunkWireDrawHeader h{};
+            h.primitiveType = 4; h.primitiveCount = 2; h.numVertices = 4;
+            w.record(2, state(h, {}));
+          }
+          const auto px = verify("wave1-sampler-cache-ABA", wave1, w);
+          pixel(px, 2, 8, 0xffff0000u);  // WRAP -> Red
+          pixel(px, 7, 8, 0xff00ff00u);  // CLAMP -> Green
+          pixel(px, 12, 8, 0xffff0000u); // WRAP -> Red
+          dxmt9c_shader_release(vsT);
+          dxmt9c_shader_release(psT);
+          dxmt9c_texture_release(tex);
+        }
+
+        for (auto* sh : {vsA, vsB, psA, psB}) dxmt9c_shader_release(sh);
+        dxmt9c_buffer_release(vbRed);
+        dxmt9c_buffer_release(vbTwo);
+      }
       // This changes admitted input, not readback bytes: the same comparator
       // must reject the mutated full-screen diffuse draw on two consecutive runs.
       Wire original, mutated;
