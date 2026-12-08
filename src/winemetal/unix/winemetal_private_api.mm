@@ -313,32 +313,11 @@ extern "C" void MacdrvMetalDevice_release(obj_handle_t device) {
   }
 }
 
-extern "C" uint64_t MTLDevice_recommendedMaxWorkingSetSize(obj_handle_t device) {
-  if (!device) {
-    return 0;
-  }
-  return [(id<MTLDevice>)device recommendedMaxWorkingSetSize];
-}
-
-extern "C" uint64_t MTLDevice_currentAllocatedSize(obj_handle_t device) {
-  if (!device) {
-    return 0;
-  }
-  return [(id<MTLDevice>)device currentAllocatedSize];
-}
-
 extern "C" obj_handle_t MTLDevice_name(obj_handle_t device) {
   if (!device) {
     return NULL_OBJECT_HANDLE;
   }
   return (obj_handle_t)[(id<MTLDevice>)device name];
-}
-
-extern "C" uint64_t MTLDevice_registryID(obj_handle_t device) {
-  if (!device) {
-    return 0;
-  }
-  return [(id<MTLDevice>)device registryID];
 }
 
 extern "C" obj_handle_t MTLDevice_newCommandQueue(obj_handle_t device, uint64_t maxCommandBufferCount) {
@@ -406,13 +385,6 @@ extern "C" int64_t NSError_code(obj_handle_t err) {
   return (int64_t)[(NSError *)err code];
 }
 
-extern "C" obj_handle_t NSError_domain(obj_handle_t err) {
-  if (!err) {
-    return NULL_OBJECT_HANDLE;
-  }
-  return (obj_handle_t)[(NSError *)err domain];
-}
-
 extern "C" obj_handle_t NSString_string(const char *data, enum WMTStringEncoding encoding) {
   if (!data) {
     return NULL_OBJECT_HANDLE;
@@ -425,10 +397,6 @@ extern "C" obj_handle_t NSString_alloc_init(const char *data, enum WMTStringEnco
     return NULL_OBJECT_HANDLE;
   }
   return (obj_handle_t)[[NSString alloc] initWithCString:data encoding:(NSStringEncoding)encoding];
-}
-
-extern "C" obj_handle_t NSAutoreleasePool_alloc_init() {
-  return (obj_handle_t)[[NSAutoreleasePool alloc] init];
 }
 
 extern "C" obj_handle_t DeveloperHUDProperties_instance() {
@@ -454,14 +422,6 @@ extern "C" void DeveloperHUDProperties_updateLabel(obj_handle_t obj, obj_handle_
   }
   const auto update_fn = reinterpret_cast<void (*)(id, SEL, id, id)>(objc_msgSend);
   update_fn((id)obj, @selector(updateLabel:value:), (id)label, (id)value);
-}
-
-extern "C" void DeveloperHUDProperties_remove(obj_handle_t obj, obj_handle_t label) {
-  if (!obj || !label) {
-    return;
-  }
-  const auto remove_fn = reinterpret_cast<void (*)(id, SEL, id)>(objc_msgSend);
-  remove_fn((id)obj, @selector(remove:), (id)label);
 }
 
 extern "C" obj_handle_t MetalDrawable_texture(obj_handle_t drawable) {
@@ -592,21 +552,6 @@ extern "C" void MetalLayer_setProps(obj_handle_t layer, const struct WMTLayerPro
   });
 }
 
-extern "C" void MetalLayer_getProps(obj_handle_t layer, struct WMTLayerProps *props) {
-  if (!layer || !props) {
-    return;
-  }
-  CAMetalLayer *metal_layer = (CAMetalLayer *)layer;
-  props->device = (obj_handle_t)metal_layer.device;
-  props->contents_scale = metal_layer.contentsScale;
-  props->drawable_width = metal_layer.drawableSize.width;
-  props->drawable_height = metal_layer.drawableSize.height;
-  props->opaque = metal_layer.opaque;
-  props->display_sync_enabled = metal_layer.displaySyncEnabled;
-  props->framebuffer_only = metal_layer.framebufferOnly;
-  props->pixel_format = (WMTPixelFormat)metal_layer.pixelFormat;
-}
-
 extern "C" void MetalLayer_setMaximumDrawableCount(obj_handle_t layer, uint32_t count) {
   if (!layer) {
     return;
@@ -734,30 +679,9 @@ extern "C" bool MTLDevice_supportsFamily(obj_handle_t device, enum WMTGPUFamily 
   return [(id<MTLDevice>)device supportsFamily:(MTLGPUFamily)gpu_family];
 }
 
-extern "C" bool MTLDevice_supportsBCTextureCompression(obj_handle_t device) {
-  if (!device) return false;
-  return [(id<MTLDevice>)device supportsBCTextureCompression];
-}
-
-extern "C" bool MTLDevice_supportsTextureSampleCount(obj_handle_t device, uint8_t sample_count) {
-  if (!device) return false;
-  return [(id<MTLDevice>)device supportsTextureSampleCount:sample_count];
-}
-
 extern "C" bool MTLDevice_hasUnifiedMemory(obj_handle_t device) {
   if (!device) return false;
   return [(id<MTLDevice>)device hasUnifiedMemory];
-}
-
-extern "C" void MTLDevice_setShouldMaximizeConcurrentCompilation(obj_handle_t device, bool value) {
-  if (!device) return;
-  [(id<MTLDevice>)device setShouldMaximizeConcurrentCompilation:value];
-}
-
-extern "C" uint64_t MTLDevice_minimumLinearTextureAlignmentForPixelFormat(obj_handle_t device,
-                                                                           enum WMTPixelFormat format) {
-  if (!device) return 0;
-  return [(id<MTLDevice>)device minimumLinearTextureAlignmentForPixelFormat:to_metal_pixel_format(format)];
 }
 
 // -- Buffer creation --
@@ -801,19 +725,6 @@ extern "C" obj_handle_t MTLDevice_newBufferNoCopy(
   return (obj_handle_t)buf;
 }
 
-extern "C" void MTLBuffer_didModifyRange(obj_handle_t buffer, uint64_t start, uint64_t length) {
-  if (!buffer) return;
-  [(id<MTLBuffer>)buffer didModifyRange:NSMakeRange((NSUInteger)start, (NSUInteger)length)];
-}
-
-extern "C" void MTLBuffer_updateContents(obj_handle_t buffer, uint64_t offset,
-                                          struct WMTConstMemoryPointer data, uint64_t length) {  // NOLINT
-  if (!buffer || !data.ptr) return;
-  memcpy((char *)[(id<MTLBuffer>)buffer contents] + offset, (const void *)data.ptr, (size_t)length);
-  if ([(id<MTLBuffer>)buffer storageMode] == MTLStorageModeManaged)
-    [(id<MTLBuffer>)buffer didModifyRange:NSMakeRange((NSUInteger)offset, (NSUInteger)length)];
-}
-
 // -- Texture creation --
 
 extern "C" obj_handle_t MTLDevice_newTexture(obj_handle_t device, struct WMTTextureInfo *info) {
@@ -821,33 +732,6 @@ extern "C" obj_handle_t MTLDevice_newTexture(obj_handle_t device, struct WMTText
   MTLTextureDescriptor *desc = [[MTLTextureDescriptor alloc] init];
   fill_texture_descriptor(desc, info);
   id<MTLTexture> tex = [(id<MTLDevice>)device newTextureWithDescriptor:desc];
-  [desc release];
-  if (!tex) return NULL_OBJECT_HANDLE;
-  info->gpu_resource_id = [tex gpuResourceID]._impl;
-  info->mach_port = 0;
-  return (obj_handle_t)tex;
-}
-
-extern "C" obj_handle_t MTLDevice_newSharedTexture(obj_handle_t device, struct WMTTextureInfo *info) {
-  if (!device || !info) return NULL_OBJECT_HANDLE;
-  MTLTextureDescriptor *desc = [[MTLTextureDescriptor alloc] init];
-  fill_texture_descriptor(desc, info);
-  id<MTLTexture> tex = [(id<MTLDevice>)device newSharedTextureWithDescriptor:desc];
-  [desc release];
-  if (!tex) return NULL_OBJECT_HANDLE;
-  info->gpu_resource_id = [tex gpuResourceID]._impl;
-  info->mach_port = 0;
-  return (obj_handle_t)tex;
-}
-
-extern "C" obj_handle_t MTLBuffer_newTexture(obj_handle_t buffer, struct WMTTextureInfo *info,
-                                              uint64_t offset, uint64_t bytes_per_row) {
-  if (!buffer || !info) return NULL_OBJECT_HANDLE;
-  MTLTextureDescriptor *desc = [[MTLTextureDescriptor alloc] init];
-  fill_texture_descriptor(desc, info);
-  id<MTLTexture> tex = [(id<MTLBuffer>)buffer newTextureWithDescriptor:desc
-                                                               offset:(NSUInteger)offset
-                                                          bytesPerRow:(NSUInteger)bytes_per_row];
   [desc release];
   if (!tex) return NULL_OBJECT_HANDLE;
   info->gpu_resource_id = [tex gpuResourceID]._impl;
@@ -904,14 +788,6 @@ extern "C" uint64_t MTLTexture_width(obj_handle_t texture) {
 
 extern "C" uint64_t MTLTexture_height(obj_handle_t texture) {
   return texture ? (uint64_t)[(id<MTLTexture>)texture height] : 0;
-}
-
-extern "C" uint64_t MTLTexture_depth(obj_handle_t texture) {
-  return texture ? (uint64_t)[(id<MTLTexture>)texture depth] : 0;
-}
-
-extern "C" uint64_t MTLTexture_arrayLength(obj_handle_t texture) {
-  return texture ? (uint64_t)[(id<MTLTexture>)texture arrayLength] : 0;
 }
 
 extern "C" uint64_t MTLTexture_mipmapLevelCount(obj_handle_t texture) {
@@ -1351,19 +1227,6 @@ dxmt9::diagnostics::prepareVertexPositionProbePipeline(std::uint64_t original) n
   return result;
 }
 
-extern "C" obj_handle_t DispatchData_alloc_init(uint64_t native_ptr, uint64_t length) {
-  return (obj_handle_t)dispatch_data_create((const void *)native_ptr, (size_t)length, NULL, NULL);
-}
-
-extern "C" obj_handle_t MTLDevice_newLibrary(obj_handle_t device, obj_handle_t data, obj_handle_t *err_out) {
-  if (!device || !data) return NULL_OBJECT_HANDLE;
-  NSError *err = nil;
-  id<MTLLibrary> lib = [(id<MTLDevice>)device newLibraryWithData:(dispatch_data_t)data error:&err];
-  invalidateLineage(lib, &librarySourceLineageKey);
-  if (err_out) *err_out = err ? (obj_handle_t)CFBridgingRetain(err) : NULL_OBJECT_HANDLE;
-  return (obj_handle_t)lib;
-}
-
 extern "C" obj_handle_t MTLDevice_newLibraryFromSource(obj_handle_t device, const char *source,
                                                         obj_handle_t *err_out) {
   if (!device || !source) return NULL_OBJECT_HANDLE;
@@ -1422,27 +1285,6 @@ extern "C" obj_handle_t MTLLibrary_newFunction(obj_handle_t library, const char 
   id<MTLFunction> function = [(id<MTLLibrary>)library newFunctionWithName:ns_name];
   maybeAttachFunctionLineage((id)library, function);
   return (obj_handle_t)function;
-}
-
-extern "C" obj_handle_t MTLLibrary_newFunctionWithConstants(obj_handle_t library, const char *name,
-                                                             const struct WMTFunctionConstant *constants,
-                                                             uint32_t num_constants,
-                                                             obj_handle_t *err_out) {
-  if (!library || !name) return NULL_OBJECT_HANDLE;
-  NSError *err = nil;
-  NSString *ns_name = [NSString stringWithUTF8String:name];
-  MTLFunctionConstantValues *values = [[MTLFunctionConstantValues alloc] init];
-  for (uint32_t i = 0; i < num_constants; i++) {
-    [values setConstantValue:(const void *)constants[i].data.ptr
-                       type:(MTLDataType)constants[i].type
-                    atIndex:constants[i].index];
-  }
-  id<MTLFunction> fn = [(id<MTLLibrary>)library newFunctionWithName:ns_name
-                                                     constantValues:values error:&err];
-  invalidateLineage(fn, &functionSourceLineageKey);
-  [values release];
-  if (err_out) *err_out = err ? (obj_handle_t)CFBridgingRetain(err) : NULL_OBJECT_HANDLE;
-  return (obj_handle_t)fn;
 }
 
 // -- Pipeline states --
@@ -1640,49 +1482,6 @@ extern "C" obj_handle_t MTLDevice_newRenderPipelineState(obj_handle_t device,
   }
 }
 
-extern "C" obj_handle_t MTLDevice_newComputePipelineState(obj_handle_t device,
-                                                           const struct WMTComputePipelineInfo *info,
-                                                           obj_handle_t *err_out) {
-  if (!device || !info) return NULL_OBJECT_HANDLE;
-  MTLComputePipelineDescriptor *desc = [[MTLComputePipelineDescriptor alloc] init];
-  desc.computeFunction = (id<MTLFunction>)info->compute_function;
-  desc.threadGroupSizeIsMultipleOfThreadExecutionWidth = info->tgsize_is_multiple_of_sgwidth;
-  for (unsigned i = 0; i < 31; i++) {
-    if (info->immutable_buffers & (1u << i)) desc.buffers[i].mutability = MTLMutabilityImmutable;
-  }
-  if (info->num_binary_archives_for_lookup && info->binary_archives_for_lookup.ptr)
-    desc.binaryArchives = [NSArray arrayWithObjects:(id<MTLBinaryArchive> *)info->binary_archives_for_lookup.ptr
-                                             count:info->num_binary_archives_for_lookup];
-  MTLPipelineOption opts = info->fail_on_binary_archive_miss
-                             ? MTLPipelineOptionFailOnBinaryArchiveMiss
-                             : MTLPipelineOptionNone;
-  __block id<MTLComputePipelineState> pso = nil;
-  __block NSError *err = nil;
-  dispatch_semaphore_t sem = dispatch_semaphore_create(0);
-  [(id<MTLDevice>)device
-      newComputePipelineStateWithDescriptor:desc
-                                    options:opts
-                          completionHandler:^(id<MTLComputePipelineState> pipelineState,
-                                              MTLComputePipelineReflection *reflection,
-                                              NSError *error) {
-                            (void)reflection;
-                            pso = [pipelineState retain];
-                            err = [error retain];
-                            dispatch_semaphore_signal(sem);
-                          }];
-  dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
-  dispatch_release(sem);
-  if (!err && info->binary_archive_for_serialization) {
-    NSError *archErr = nil;
-    std::lock_guard<std::mutex> archive_lock(binary_archive_mutex());
-    [(id<MTLBinaryArchive>)info->binary_archive_for_serialization
-        addComputePipelineFunctionsWithDescriptor:desc error:&archErr];
-  }
-  [desc release];
-  transferRetainedError(err, err_out);
-  return (obj_handle_t)pso;
-}
-
 // Tile-stage pipeline factory (R-BACK-13.* prerequisite). Tile-FFP only
 // needs a minimal subset of MTLTileRenderPipelineDescriptor — see the
 // matching descriptor in winemetal.h for the rationale.
@@ -1765,31 +1564,10 @@ extern "C" uint64_t MTLRenderCommandEncoder_tileHeight(obj_handle_t encoder) {
   return (uint64_t)[(id<MTLRenderCommandEncoder>)encoder tileHeight];
 }
 
-// -- Fence / Event --
-
-extern "C" obj_handle_t MTLDevice_newFence(obj_handle_t device) {
-  return device ? (obj_handle_t)[(id<MTLDevice>)device newFence] : NULL_OBJECT_HANDLE;
-}
-
-extern "C" obj_handle_t MTLDevice_newEvent(obj_handle_t device) {
-  return device ? (obj_handle_t)[(id<MTLDevice>)device newEvent] : NULL_OBJECT_HANDLE;
-}
+// -- Event --
 
 extern "C" uint64_t MTLSharedEvent_signaledValue(obj_handle_t event) {
   return event ? [(id<MTLSharedEvent>)event signaledValue] : 0;
-}
-
-extern "C" void MTLSharedEvent_signalValue(obj_handle_t event, uint64_t value) {
-  if (event) [(id<MTLSharedEvent>)event setSignaledValue:value];
-}
-
-extern "C" mach_port_t MTLSharedEvent_createMachPort(obj_handle_t event) {
-  if (!event) return MACH_PORT_NULL;
-  MTLSharedEventListener *listener = [[MTLSharedEventListener alloc] init];
-  // Return the underlying dispatch semaphore's mach port via the listener's queue
-  // For simplicity, use the existing waitUntilSignaledValue approach instead
-  [listener release];
-  return MACH_PORT_NULL;
 }
 
 extern "C" bool MTLSharedEvent_waitUntilSignaledValue(obj_handle_t event, uint64_t value,
@@ -1826,12 +1604,6 @@ extern "C" void MTLCommandBuffer_encodeSignalEvent(obj_handle_t cmdbuf, obj_hand
                                                     uint64_t value) {
   if (!cmdbuf || !event) return;
   [(id<MTLCommandBuffer>)cmdbuf encodeSignalEvent:(id<MTLSharedEvent>)event value:value];
-}
-
-extern "C" void MTLCommandBuffer_encodeWaitForEvent(obj_handle_t cmdbuf, obj_handle_t event,
-                                                     uint64_t value) {
-  if (!cmdbuf || !event) return;
-  [(id<MTLCommandBuffer>)cmdbuf encodeWaitForEvent:(id<MTLSharedEvent>)event value:value];
 }
 
 extern "C" obj_handle_t MTLDevice_newResidencySet(obj_handle_t device, const char *label,
@@ -1918,12 +1690,6 @@ extern "C" obj_handle_t MTLCommandBuffer_blitCommandEncoder(obj_handle_t cmdbuf)
   return cmdbuf ? (obj_handle_t)[(id<MTLCommandBuffer>)cmdbuf blitCommandEncoder] : NULL_OBJECT_HANDLE;
 }
 
-extern "C" obj_handle_t MTLCommandBuffer_computeCommandEncoder(obj_handle_t cmdbuf, bool concurrent) {
-  if (!cmdbuf) return NULL_OBJECT_HANDLE;
-  MTLDispatchType dt = concurrent ? MTLDispatchTypeConcurrent : MTLDispatchTypeSerial;
-  return (obj_handle_t)[(id<MTLCommandBuffer>)cmdbuf computeCommandEncoderWithDispatchType:dt];
-}
-
 static MTLRenderPassDescriptor *makeRenderPassDescriptor(
     struct WMTRenderPassInfo *info) {
   if (!info) return nil;
@@ -2007,25 +1773,6 @@ extern "C" obj_handle_t MTLCommandBuffer_renderCommandEncoder(obj_handle_t cmdbu
   return (obj_handle_t)enc;
 }
 
-extern "C" obj_handle_t MTLCommandBuffer_parallelRenderCommandEncoder(
-    obj_handle_t cmdbuf, struct WMTRenderPassInfo *info) {
-  if (!cmdbuf || !info) return NULL_OBJECT_HANDLE;
-  MTLRenderPassDescriptor *desc = makeRenderPassDescriptor(info);
-  if (!desc) return NULL_OBJECT_HANDLE;
-  id<MTLParallelRenderCommandEncoder> enc = [(id<MTLCommandBuffer>)cmdbuf
-      parallelRenderCommandEncoderWithDescriptor:desc];
-  [desc release];
-  return (obj_handle_t)enc;
-}
-
-extern "C" obj_handle_t
-MTLParallelRenderCommandEncoder_renderCommandEncoder(obj_handle_t encoder) {
-  return encoder
-      ? (obj_handle_t)[(id<MTLParallelRenderCommandEncoder>)encoder
-            renderCommandEncoder]
-      : NULL_OBJECT_HANDLE;
-}
-
 extern "C" void MTLRenderCommandEncoder_setColorStoreAction(
     obj_handle_t encoder, enum WMTStoreAction action,
     uint32_t color_attachment_index) {
@@ -2075,10 +1822,6 @@ extern "C" void MTLTexture_setLabel(obj_handle_t texture, obj_handle_t label) {
   if (texture && label) [(id<MTLTexture>)texture setLabel:(NSString *)label];
 }
 
-extern "C" void MTLCommandQueue_setLabel(obj_handle_t queue, obj_handle_t label) {
-  if (queue && label) [(id<MTLCommandQueue>)queue setLabel:(NSString *)label];
-}
-
 extern "C" void MTLCommandBuffer_setLabel(obj_handle_t cmdbuf, obj_handle_t label) {
   if (cmdbuf && label) [(id<MTLCommandBuffer>)cmdbuf setLabel:(NSString *)label];
 }
@@ -2089,24 +1832,6 @@ extern "C" void MTLRenderPipelineState_setLabel(obj_handle_t pso, obj_handle_t l
   if ([obj respondsToSelector:@selector(setLabel:)]) {
     [obj setLabel:(NSString *)label];
   }
-}
-
-extern "C" void MTLComputePipelineState_setLabel(obj_handle_t pso, obj_handle_t label) {
-  if (!pso || !label) return;
-  id obj = (id)pso;
-  if ([obj respondsToSelector:@selector(setLabel:)]) {
-    [obj setLabel:(NSString *)label];
-  }
-}
-
-// M2 — pushDebugGroup / popDebugGroup. Both selectors are MTLCommandEncoder
-// protocol surface; null-guard the encoder handle and the name.
-extern "C" void MTLCommandEncoder_pushDebugGroup(obj_handle_t encoder, obj_handle_t name) {
-  if (encoder && name) [(id<MTLCommandEncoder>)encoder pushDebugGroup:(NSString *)name];
-}
-
-extern "C" void MTLCommandEncoder_popDebugGroup(obj_handle_t encoder) {
-  if (encoder) [(id<MTLCommandEncoder>)encoder popDebugGroup];
 }
 
 // M6 — counter-sampling capability probe. The protocol method is
@@ -2613,89 +2338,6 @@ extern "C" void MTLBlitCommandEncoder_encodeCommands(obj_handle_t encoder,
   }
 }
 
-// -- Compute command encoder dispatch --
-
-extern "C" void MTLComputeCommandEncoder_encodeCommands(obj_handle_t encoder,
-                                                         const struct wmtcmd_base *cmd_head) {
-  if (!encoder || !cmd_head) return;
-  id<MTLComputeCommandEncoder> enc = (id<MTLComputeCommandEncoder>)encoder;
-  MTLSize threadgroup_size = {1, 1, 1};
-  const struct wmtcmd_base *next = cmd_head;
-  while (next) {
-    switch ((enum WMTComputeCommandType)next->type) {
-    default: break;
-    case WMTComputeCommandNop: break;
-    case WMTComputeCommandSetPSO: {
-      const struct wmtcmd_compute_setpso *b = (const struct wmtcmd_compute_setpso *)next;
-      [enc setComputePipelineState:(id<MTLComputePipelineState>)b->pso];
-      threadgroup_size = MTLSizeMake(b->threadgroup_size.width, b->threadgroup_size.height,
-                                     b->threadgroup_size.depth);
-      break;
-    }
-    case WMTComputeCommandSetBuffer: {
-      const struct wmtcmd_compute_setbuffer *b = (const struct wmtcmd_compute_setbuffer *)next;
-      [enc setBuffer:(id<MTLBuffer>)b->buffer offset:b->offset atIndex:b->index];
-      break;
-    }
-    case WMTComputeCommandSetBufferOffset: {
-      const struct wmtcmd_compute_setbufferoffset *b = (const struct wmtcmd_compute_setbufferoffset *)next;
-      [enc setBufferOffset:b->offset atIndex:b->index];
-      break;
-    }
-    case WMTComputeCommandSetTexture: {
-      const struct wmtcmd_compute_settexture *b = (const struct wmtcmd_compute_settexture *)next;
-      [enc setTexture:(id<MTLTexture>)b->texture atIndex:b->index];
-      break;
-    }
-    case WMTComputeCommandSetBytes: {
-      const struct wmtcmd_compute_setbytes *b = (const struct wmtcmd_compute_setbytes *)next;
-      [enc setBytes:(const void *)b->bytes.ptr length:(NSUInteger)b->length atIndex:b->index];
-      break;
-    }
-    case WMTComputeCommandUseResource: {
-      const struct wmtcmd_compute_useresource *b = (const struct wmtcmd_compute_useresource *)next;
-      [enc useResource:(id<MTLResource>)b->resource usage:(MTLResourceUsage)b->usage];
-      break;
-    }
-    case WMTComputeCommandDispatch: {
-      const struct wmtcmd_compute_dispatch *b = (const struct wmtcmd_compute_dispatch *)next;
-      [enc dispatchThreadgroups:MTLSizeMake(b->size.width, b->size.height, b->size.depth)
-          threadsPerThreadgroup:threadgroup_size];
-      break;
-    }
-    case WMTComputeCommandDispatchThreads: {
-      const struct wmtcmd_compute_dispatch *b = (const struct wmtcmd_compute_dispatch *)next;
-      [enc dispatchThreads:MTLSizeMake(b->size.width, b->size.height, b->size.depth)
-          threadsPerThreadgroup:threadgroup_size];
-      break;
-    }
-    case WMTComputeCommandDispatchIndirect: {
-      const struct wmtcmd_compute_dispatch_indirect *b = (const struct wmtcmd_compute_dispatch_indirect *)next;
-      [enc dispatchThreadgroupsWithIndirectBuffer:(id<MTLBuffer>)b->indirect_args_buffer
-                             indirectBufferOffset:(NSUInteger)b->indirect_args_offset
-                            threadsPerThreadgroup:threadgroup_size];
-      break;
-    }
-    case WMTComputeCommandWaitForFence: {
-      const struct wmtcmd_compute_fence_op *b = (const struct wmtcmd_compute_fence_op *)next;
-      [enc waitForFence:(id<MTLFence>)b->fence];
-      break;
-    }
-    case WMTComputeCommandUpdateFence: {
-      const struct wmtcmd_compute_fence_op *b = (const struct wmtcmd_compute_fence_op *)next;
-      [enc updateFence:(id<MTLFence>)b->fence];
-      break;
-    }
-    case WMTComputeCommandMemoryBarrier: {
-      const struct wmtcmd_compute_memory_barrier *b = (const struct wmtcmd_compute_memory_barrier *)next;
-      [enc memoryBarrierWithScope:(MTLBarrierScope)b->scope];
-      break;
-    }
-    }
-    next = (const struct wmtcmd_base *)next->next.ptr;
-  }
-}
-
 // -- Binary archive --
 
 extern "C" obj_handle_t MTLDevice_newBinaryArchive(obj_handle_t device, const char *url,
@@ -2731,22 +2373,6 @@ extern "C" void MTLBinaryArchive_serialize(obj_handle_t archive, const char *url
       [(id<MTLBinaryArchive>)archive serializeToURL:nsurl error:&err];
     }
     if (err_out) *err_out = err ? (obj_handle_t)CFBridgingRetain(err) : NULL_OBJECT_HANDLE;
-  }
-}
-
-// -- Shader cache path --
-
-extern "C" void WMTGetShaderCachePath(char *out, uint64_t capacity) {
-  if (!out || !capacity) return;
-  @autoreleasepool {
-    NSArray<NSString *> *caches =
-        NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
-    NSString *base = caches.count > 0 ? caches[0] : NSTemporaryDirectory();
-    NSString *dir  = [base stringByAppendingPathComponent:@"dxmt9"];
-    [[NSFileManager defaultManager] createDirectoryAtPath:dir
-                              withIntermediateDirectories:YES attributes:nil error:nil];
-    NSString *full = [dir stringByAppendingPathComponent:@"shader-archive.metallib"];
-    [full getCString:out maxLength:(NSUInteger)capacity encoding:NSUTF8StringEncoding];
   }
 }
 
@@ -2867,11 +2493,6 @@ extern "C" obj_handle_t MTLHeap_makeTexture(obj_handle_t heap, struct WMTTexture
   return (obj_handle_t)tex;
 }
 
-extern "C" uint64_t MTLHeap_size(obj_handle_t heap) {
-  if (!heap) return 0;
-  return (uint64_t)[(id<MTLHeap>)heap size];
-}
-
 extern "C" uint64_t MTLHeap_usedSize(obj_handle_t heap) {
   if (!heap) return 0;
   return (uint64_t)[(id<MTLHeap>)heap usedSize];
@@ -2891,23 +2512,6 @@ extern "C" void MTLHeap_setLabel(obj_handle_t heap, const char *label) {
   }
 }
 
-extern "C" void MTLRenderCommandEncoder_useHeap(obj_handle_t encoder, obj_handle_t heap) {
-  if (!encoder || !heap) return;
-  // Apple deprecated bare useHeap: in macOS 13 in favour of useHeap:stages:.
-  // Prefer the stages-aware variant when present; default to "all stages"
-  // since the dxmt9 caller has not yet split heap residency by stage.
-  id<MTLRenderCommandEncoder> enc = (id<MTLRenderCommandEncoder>)encoder;
-  if ([enc respondsToSelector:@selector(useHeap:stages:)]) {
-    [enc useHeap:(id<MTLHeap>)heap stages:(MTLRenderStageVertex | MTLRenderStageFragment)];
-  } else {
-    // Pre-macOS-13 fallback: dispatch the deprecated bare useHeap: via
-    // objc_msgSend so we don't trip -Wdeprecated-declarations on builds
-    // targeting modern SDKs.
-    const auto fn = reinterpret_cast<void (*)(id, SEL, id)>(objc_msgSend);
-    fn(enc, @selector(useHeap:), (id<MTLHeap>)heap);
-  }
-}
-
 extern "C" void MTLBlitCommandEncoder_useHeap(obj_handle_t encoder, obj_handle_t heap) {
   if (!encoder || !heap) return;
   // MTLBlitCommandEncoder does not expose useHeap on all OS versions; gate
@@ -2921,17 +2525,7 @@ extern "C" void MTLBlitCommandEncoder_useHeap(obj_handle_t encoder, obj_handle_t
   }
 }
 
-extern "C" void MTLComputeCommandEncoder_useHeap(obj_handle_t encoder, obj_handle_t heap) {
-  if (!encoder || !heap) return;
-  [(id<MTLComputeCommandEncoder>)encoder useHeap:(id<MTLHeap>)heap];
-}
-
 // -- Argument buffer / argument encoder --
-
-extern "C" enum WMTArgumentBuffersTier MTLDevice_argumentBuffersSupport(obj_handle_t device) {
-  if (!device) return WMTArgumentBuffersTier1;
-  return (enum WMTArgumentBuffersTier)[(id<MTLDevice>)device argumentBuffersSupport];
-}
 
 extern "C" obj_handle_t MTLDevice_newArgumentEncoder(obj_handle_t device,
                                                       const struct WMTArgumentDescriptor *descriptors,
@@ -2974,31 +2568,11 @@ extern "C" uint64_t MTLArgumentEncoder_encodedLength(obj_handle_t encoder) {
   return (uint64_t)[(id<MTLArgumentEncoder>)encoder encodedLength];
 }
 
-extern "C" uint64_t MTLArgumentEncoder_alignment(obj_handle_t encoder) {
-  if (!encoder) return 0;
-  return (uint64_t)[(id<MTLArgumentEncoder>)encoder alignment];
-}
-
 extern "C" void MTLArgumentEncoder_setArgumentBuffer(obj_handle_t encoder, obj_handle_t buffer, uint64_t offset) {
   if (!encoder) return;
   [(id<MTLArgumentEncoder>)encoder setArgumentBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset];
   if (dxmt9::diagnostics::metalSamplingLineageEnabled())
     dxmt9::diagnostics::noteMetalArgumentTable(encoder, buffer, offset);
-}
-
-extern "C" void MTLArgumentEncoder_setBuffer(obj_handle_t encoder, obj_handle_t buffer, uint64_t offset,
-                                              uint32_t index) {
-  if (!encoder) return;
-  if (dxmt9::diagnostics::metalSamplingLineageEnabled()) {
-    dxmt9::diagnostics::prepareMetalArgumentWrite(encoder);
-    [(id<MTLArgumentEncoder>)encoder setBuffer:(id<MTLBuffer>)buffer
-                                       offset:(NSUInteger)offset atIndex:(NSUInteger)index];
-    dxmt9::diagnostics::noteMetalArgumentWrite(encoder, buffer, index, 0u);
-    return;
-  }
-  [(id<MTLArgumentEncoder>)encoder setBuffer:(id<MTLBuffer>)buffer
-                                     offset:(NSUInteger)offset
-                                    atIndex:(NSUInteger)index];
 }
 
 extern "C" void MTLArgumentEncoder_setTexture(obj_handle_t encoder, obj_handle_t texture, uint32_t index) {

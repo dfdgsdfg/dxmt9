@@ -1,6 +1,7 @@
 #import <Metal/Metal.h>
 
 #include "dxmt9_direct_metal_backend_internal.hpp"
+#include "dxmt9_metal_direct.hpp"
 #include "dxmt9_direct_wire_error.hpp"
 #include "dxmt9_direct_wire_draw_adapter.hpp"
 #include "dxmt9_draw_state.hpp"
@@ -534,56 +535,66 @@ bool MetalDirectBackendOps::reserveConstBump(std::size_t bytes, std::size_t alig
 }
 
 bool MetalDirectBackendOps::ensureArgbufDummyResources() {
-  auto dev = queue_.device();
+  id<MTLDevice> dev = metal_direct::mtlDevice(queue_.device());
   if (!argbufTier2Checked_) {
     argbufTier2Checked_ = true;
     argbufTier2Supported_ =
-        dev && dev.argumentBuffersSupport() == WMTArgumentBuffersTier2;
+        dev && [dev argumentBuffersSupport] == MTLArgumentBuffersTier2;
   }
   if (!argbufTier2Supported_) return false;
   if (!argbufDummyBuffer_) {
-    WMTBufferInfo bufInfo{};
-    bufInfo.length = std::max({sizeof(state::VsConsts), sizeof(state::FfpVsConsts),
-                               sizeof(state::PsConsts), sizeof(state::FfpPsConsts)});
-    bufInfo.options = WMTResourceStorageModeShared;
-    argbufDummyBuffer_ = dev.newBuffer(bufInfo);
-    if (!argbufDummyBuffer_) return false;
-    if (bufInfo.memory.ptr) {
-      std::memset(bufInfo.memory.ptr, 0, bufInfo.length);
+    const std::size_t bufLen = std::max({sizeof(state::VsConsts), sizeof(state::FfpVsConsts),
+                                         sizeof(state::PsConsts), sizeof(state::FfpPsConsts)});
+    id<MTLBuffer> buf = [dev newBufferWithLength:bufLen options:MTLResourceStorageModeShared];
+    if (!buf) return false;
+    if (void* ptr = [buf contents]) {
+      std::memset(ptr, 0, bufLen);
     }
-    argbufDummyBuffer_.setLabel(labels::makeLabelStringFmt("direct_wire_argbuf_dummy_cb"));
+    [buf setLabel:@"direct_wire_argbuf_dummy_cb"];
+    argbufDummyBuffer_ = metal_direct::adoptNewRetained<WMT::Buffer>(buf);
   }
   if (!argbufDummyTexture_) {
-    WMTTextureInfo texInfo{};
-    texInfo.type = WMTTextureType2D;
-    texInfo.pixel_format = WMTPixelFormatRGBA8Unorm;
-    texInfo.width = 1u;
-    texInfo.height = 1u;
-    texInfo.depth = 1u;
-    texInfo.mipmap_level_count = 1u;
-    texInfo.sample_count = 1u;
-    texInfo.array_length = 1u;
-    texInfo.options = WMTResourceStorageModeShared;
-    texInfo.usage = WMTTextureUsageShaderRead;
-    argbufDummyTexture_ = dev.newTexture(texInfo);
+    @autoreleasepool {
+      MTLTextureDescriptor* texDesc =
+          [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                           width:1u
+                                                          height:1u
+                                                       mipmapped:NO];
+      if (texDesc) {
+        texDesc.storageMode = MTLStorageModeShared;
+        texDesc.usage = MTLTextureUsageShaderRead;
+        id<MTLTexture> tex = [dev newTextureWithDescriptor:texDesc];
+        if (tex) {
+          const std::uint8_t zeroRgba[4]{0u, 0u, 0u, 0u};
+          [tex replaceRegion:MTLRegionMake2D(0, 0, 1, 1)
+                 mipmapLevel:0
+                   withBytes:zeroRgba
+                 bytesPerRow:4u];
+          [tex setLabel:@"direct_wire_argbuf_dummy_tex"];
+          argbufDummyTexture_ = metal_direct::adoptNewRetained<WMT::Texture>(tex);
+        }
+      }
+    }
     if (!argbufDummyTexture_) return false;
-    const std::uint8_t zeroRgba[4]{0u, 0u, 0u, 0u};
-    argbufDummyTexture_.replaceRegion(
-        WMTOrigin{0u, 0u, 0u}, WMTSize{1u, 1u, 1u}, 0u, 0u, zeroRgba, 4u, 4u);
-    argbufDummyTexture_.setLabel(labels::makeLabelStringFmt("direct_wire_argbuf_dummy_tex"));
   }
   if (!argbufDummySampler_) {
-    WMTSamplerInfo sampInfo{};
-    sampInfo.min_filter = WMTSamplerMinMagFilterNearest;
-    sampInfo.mag_filter = WMTSamplerMinMagFilterNearest;
-    sampInfo.mip_filter = WMTSamplerMipFilterNotMipmapped;
-    sampInfo.max_anisotroy = 1u;
-    sampInfo.s_address_mode = WMTSamplerAddressModeClampToEdge;
-    sampInfo.t_address_mode = WMTSamplerAddressModeClampToEdge;
-    sampInfo.r_address_mode = WMTSamplerAddressModeClampToEdge;
-    sampInfo.normalized_coords = true;
-    sampInfo.support_argument_buffers = true;
-    argbufDummySampler_ = dev.newSamplerState(sampInfo);
+    @autoreleasepool {
+      MTLSamplerDescriptor* sDesc = [[MTLSamplerDescriptor alloc] init];
+      if (sDesc) {
+        sDesc.minFilter = MTLSamplerMinMagFilterNearest;
+        sDesc.magFilter = MTLSamplerMinMagFilterNearest;
+        sDesc.mipFilter = MTLSamplerMipFilterNotMipmapped;
+        sDesc.maxAnisotropy = 1u;
+        sDesc.sAddressMode = MTLSamplerAddressModeClampToEdge;
+        sDesc.tAddressMode = MTLSamplerAddressModeClampToEdge;
+        sDesc.rAddressMode = MTLSamplerAddressModeClampToEdge;
+        sDesc.normalizedCoordinates = YES;
+        sDesc.supportArgumentBuffers = YES;
+        id<MTLSamplerState> samp = [dev newSamplerStateWithDescriptor:sDesc];
+        [sDesc release];
+        argbufDummySampler_ = metal_direct::adoptNewRetained<WMT::SamplerState>(samp);
+      }
+    }
     if (!argbufDummySampler_) return false;
   }
   return true;
@@ -592,12 +603,13 @@ bool MetalDirectBackendOps::ensureArgbufDummyResources() {
 bool MetalDirectBackendOps::ensureStaticFanIndexBuffer(std::uint32_t primitiveCount) {
   if (primitiveCount == 0u || primitiveCount > kStaticFanMaxU16Prims) return false;
   if (staticFanIndexBuffer_ && staticFanCapacityPrims_ >= primitiveCount) return true;
-  WMTBufferInfo info{};
-  info.length = std::size_t{kStaticFanMaxU16Prims} * 3u * sizeof(std::uint16_t);
-  info.options = WMTResourceStorageModeShared;
-  staticFanIndexBuffer_ = queue_.device().newBuffer(info);
-  auto* dst = static_cast<std::uint16_t*>(info.memory.ptr);
-  if (!staticFanIndexBuffer_ || !dst) {
+  const std::size_t len = std::size_t{kStaticFanMaxU16Prims} * 3u * sizeof(std::uint16_t);
+  id<MTLBuffer> buf = [metal_direct::mtlDevice(queue_.device())
+      newBufferWithLength:len
+                  options:MTLResourceStorageModeShared];
+  auto* dst = buf ? static_cast<std::uint16_t*>([buf contents]) : nullptr;
+  if (!buf || !dst) {
+    if (buf) [buf release];
     staticFanIndexBuffer_ = {};
     staticFanCapacityPrims_ = 0;
     return false;
@@ -607,7 +619,8 @@ bool MetalDirectBackendOps::ensureStaticFanIndexBuffer(std::uint32_t primitiveCo
     dst[i * 3u + 1u] = static_cast<std::uint16_t>(i + 1u);
     dst[i * 3u + 2u] = static_cast<std::uint16_t>(i + 2u);
   }
-  staticFanIndexBuffer_.setLabel(labels::makeLabelStringFmt("direct_wire_static_fan_ib"));
+  [buf setLabel:@"direct_wire_static_fan_ib"];
+  staticFanIndexBuffer_ = metal_direct::adoptNewRetained<WMT::Buffer>(buf);
   staticFanCapacityPrims_ = kStaticFanMaxU16Prims;
   return true;
 }
@@ -1823,7 +1836,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
       if (!reserveConstBump(abufBytes, 16u, abufBytes, abuf, abufOffset, abufPtr)) {
         return logDirectWireFailure(activeSeqId_);
       }
-      WMT::DirectArgbufWriter writer(abufPtr);
+      metal_direct::DirectArgbufWriterObjC writer(abufPtr);
       for (u32 i = 0; i < 4; ++i) {
         writer.writeBuffer(i, cbufs[i], coffs[i]);
         lastArgbufCbufHandles_[i] = cbufs[i].handle;
