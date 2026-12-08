@@ -2412,8 +2412,12 @@ void* Pool::finalizeBufferMap(WMT::Device device,
     // its fresh/idle backing is selected only when writable unlock uploads.
     if ((flags & core::UsageDiscard) != 0 && !record.isManagedVersioned) {
       ++record.contentRevision;
-      if (!record.isDirectMapped ||
-          (record.desc.usage & core::UsageWriteOnly) == 0u) {
+      const bool skipDiscardZeroFill =
+          record.desc.pool == core::Pool::Default &&
+          (record.desc.usage & core::UsageDynamic) != 0u &&
+          (record.desc.usage & core::UsageWriteOnly) != 0u &&
+          record.contents != nullptr;
+      if (!skipDiscardZeroFill) {
         std::fill(record.shadow.begin(), record.shadow.end(), 0);
         if (record.contents) {
           std::memset(record.contents, 0,
