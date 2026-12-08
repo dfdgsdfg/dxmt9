@@ -3603,11 +3603,20 @@ void D3D9DeviceImpl::CommitStateBlockApplyForChild(
                                     static_cast<IDirect3DDevice9*>(this),
                                     &validated);
                             })) return;
+                        const auto wire = validated.wire();
                         recorderState_.peBindingView.streams[slot] = {
-                            .buffer = validated.wire(),
+                            .buffer = wire,
                             .offset = staged.offset,
                             .stride = staged.stride,
                         };
+                        if (semanticRecorderState_) {
+                            if (wire.object != nullptr) {
+                                semanticRecorderState_->nonNullStreamMask |= 1u << slot;
+                            } else {
+                                semanticRecorderState_->nonNullStreamMask &= ~(1u << slot);
+                            }
+                            semanticRecorderState_->chunkRetainedStreamMask &= ~(1u << slot);
+                        }
                         if (replayThroughPe) {
                             recorderState_.peState.maintenance().pendingStreamMask() |=
                                 1u << slot;

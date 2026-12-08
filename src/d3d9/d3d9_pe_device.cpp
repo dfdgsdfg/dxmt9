@@ -1038,6 +1038,15 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawPrimitiveUP(D3DPRIMITIVETYPE type,
         const HRESULT barrierHr = chunkBarrierFlush();
         if (FAILED(barrierHr)) return finishPeCall(barrierHr);
     }
+    if (!softwareVertexProcessing_) {
+        const HRESULT mipHr = generateBoundAutogenMipmaps();
+        if (FAILED(mipHr)) return finishPeCall(mipHr);
+        const HRESULT hr = appendDrawPrimitiveUPRecord(type, count, pData, stride);
+        if (SUCCEEDED(hr)) {
+            markBoundRenderTargetsAutogenDirty();
+        }
+        return finishPeCall(hr);
+    }
     SoftwareFfpDrawData swvpDraw{};
     HRESULT hr = prepareSoftwareDrawCandidate([&] {
         HRESULT candidateHr = trySoftwareFfpDrawPrimitiveUP(
@@ -1111,6 +1120,16 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawIndexedPrimitiveUP(D3DPRIMITIVETYP
     if (recorderState_.peState.pendingRenderStatesTyped().size() > D9C_DRAW_PACKET_MAX_RENDER_STATES) {
         const HRESULT barrierHr = chunkBarrierFlush();
         if (FAILED(barrierHr)) return finishPeCall(barrierHr);
+    }
+    if (!softwareVertexProcessing_) {
+        const HRESULT mipHr = generateBoundAutogenMipmaps();
+        if (FAILED(mipHr)) return finishPeCall(mipHr);
+        const HRESULT hr = appendDrawIndexedPrimitiveUPRecord(
+            type, minVertex, numVertices, count, pIdxData, idxFmt, pVtxData, stride);
+        if (SUCCEEDED(hr)) {
+            markBoundRenderTargetsAutogenDirty();
+        }
+        return finishPeCall(hr);
     }
     SoftwareFfpDrawData swvpDraw{};
     std::vector<std::uint8_t> swvpIndices{};
@@ -1469,6 +1488,10 @@ bool D3D9DeviceImpl::clearPeStateTracking() {
     }
     submittedIndexBufferWireValue_ = 0;
     submittedIndexBufferKnown_ = false;
+    if (semanticRecorderState_) {
+        semanticRecorderState_->nonNullStreamMask = 0u;
+        semanticRecorderState_->chunkRetainedStreamMask = 0u;
+    }
     fvf_ = 0;
     // D3D9 default stream-source frequency divider is 1 (not 0,
     // which encodes an invalid value -- a zero divider with no

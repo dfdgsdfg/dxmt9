@@ -507,23 +507,41 @@ constexpr const RecordRule* recordRule(std::uint32_t type) {
   return nullptr;
 }
 
-constexpr const SectionRule* sectionRule(std::uint16_t kind) {
-  for (const auto& rule : kSectionRules) {
-    if (rule.kind == kind) {
-      return &rule;
-    }
+static_assert([] {
+  for (std::size_t i = 0; i < kSectionRules.size(); ++i) {
+    if (kSectionRules[i].kind != i + 1u) return false;
   }
-  return nullptr;
+  return true;
+}(), "kSectionRules must remain densely indexed by section kind 1..N");
+
+inline constexpr std::array<std::int8_t, D9C_COMMAND_CHUNK_SECTION_COUNT + 1>
+    kSectionHandleFieldRuleIndex = [] {
+      std::array<std::int8_t, D9C_COMMAND_CHUNK_SECTION_COUNT + 1> map{};
+      map.fill(-1);
+      for (std::size_t i = 0; i < kSectionHandleFieldRules.size(); ++i) {
+        const auto kind = kSectionHandleFieldRules[i].sectionKind;
+        if (kind >= 1u && kind <= D9C_COMMAND_CHUNK_SECTION_COUNT) {
+          map[kind] = static_cast<std::int8_t>(i);
+        }
+      }
+      return map;
+    }();
+
+constexpr const SectionRule* sectionRule(std::uint16_t kind) {
+  if (kind == 0u || kind > kSectionRules.size()) {
+    return nullptr;
+  }
+  return &kSectionRules[kind - 1u];
 }
 
 constexpr const SectionHandleFieldRule* sectionHandleFieldRule(
     std::uint16_t kind) {
-  for (const auto& rule : kSectionHandleFieldRules) {
-    if (rule.sectionKind == kind) {
-      return &rule;
-    }
+  if (kind == 0u || kind > D9C_COMMAND_CHUNK_SECTION_COUNT) {
+    return nullptr;
   }
-  return nullptr;
+  const auto index = kSectionHandleFieldRuleIndex[kind];
+  return index >= 0 ? &kSectionHandleFieldRules[static_cast<std::size_t>(index)]
+                    : nullptr;
 }
 
 constexpr bool recordSchemaComplete() {

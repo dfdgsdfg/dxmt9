@@ -1227,38 +1227,54 @@ inline bool preparePeSemanticSparsePlanLayout(
       (source.lightEnableMask != 0u &&
        !typed(D9C_COMMAND_CHUNK_SECTION_LIGHT_ENABLE,
               std::popcount(source.lightEnableMask),
-              sizeof(D9CCommandChunkWireLightEnable), 16u)) ||
-      (source.vsFloatConstants.present()
-           ? !constant(D9C_COMMAND_CHUNK_SECTION_VS_CONST_F,
-                       source.vsFloatConstants)
-           : (source.vsFloatConstants.startRegister != 0u ||
-              !source.vsFloatConstants.registerBytes.empty())) ||
-      (source.vsIntConstants.present()
-           ? !constant(D9C_COMMAND_CHUNK_SECTION_VS_CONST_I,
-                       source.vsIntConstants)
-           : (source.vsIntConstants.startRegister != 0u ||
-              !source.vsIntConstants.registerBytes.empty())) ||
-      (source.vsBoolConstants.present()
-           ? !constant(D9C_COMMAND_CHUNK_SECTION_VS_CONST_B,
-                       source.vsBoolConstants)
-           : (source.vsBoolConstants.startRegister != 0u ||
-              !source.vsBoolConstants.registerBytes.empty())) ||
-      (source.psFloatConstants.present()
-           ? !constant(D9C_COMMAND_CHUNK_SECTION_PS_CONST_F,
-                       source.psFloatConstants)
-           : (source.psFloatConstants.startRegister != 0u ||
-              !source.psFloatConstants.registerBytes.empty())) ||
-      (source.psIntConstants.present()
-           ? !constant(D9C_COMMAND_CHUNK_SECTION_PS_CONST_I,
-                       source.psIntConstants)
-           : (source.psIntConstants.startRegister != 0u ||
-              !source.psIntConstants.registerBytes.empty())) ||
-      (source.psBoolConstants.present()
-           ? !constant(D9C_COMMAND_CHUNK_SECTION_PS_CONST_B,
-                       source.psBoolConstants)
-           : (source.psBoolConstants.startRegister != 0u ||
-              !source.psBoolConstants.registerBytes.empty())) ||
-      (!source.payloads.upIndex.empty() &&
+              sizeof(D9CCommandChunkWireLightEnable), 16u))) return false;
+  const bool anyInlineConst =
+      ((source.vsFloatConstants.registerCount | source.vsFloatConstants.startRegister |
+        source.vsFloatConstants.registerBytes.size() |
+        source.vsIntConstants.registerCount | source.vsIntConstants.startRegister |
+        source.vsIntConstants.registerBytes.size() |
+        source.vsBoolConstants.registerCount | source.vsBoolConstants.startRegister |
+        source.vsBoolConstants.registerBytes.size() |
+        source.psFloatConstants.registerCount | source.psFloatConstants.startRegister |
+        source.psFloatConstants.registerBytes.size() |
+        source.psIntConstants.registerCount | source.psIntConstants.startRegister |
+        source.psIntConstants.registerBytes.size() |
+        source.psBoolConstants.registerCount | source.psBoolConstants.startRegister |
+        source.psBoolConstants.registerBytes.size()) != 0u);
+  if (anyInlineConst &&
+      ((source.vsFloatConstants.present()
+            ? !constant(D9C_COMMAND_CHUNK_SECTION_VS_CONST_F,
+                        source.vsFloatConstants)
+            : (source.vsFloatConstants.startRegister != 0u ||
+               !source.vsFloatConstants.registerBytes.empty())) ||
+       (source.vsIntConstants.present()
+            ? !constant(D9C_COMMAND_CHUNK_SECTION_VS_CONST_I,
+                        source.vsIntConstants)
+            : (source.vsIntConstants.startRegister != 0u ||
+               !source.vsIntConstants.registerBytes.empty())) ||
+       (source.vsBoolConstants.present()
+            ? !constant(D9C_COMMAND_CHUNK_SECTION_VS_CONST_B,
+                        source.vsBoolConstants)
+            : (source.vsBoolConstants.startRegister != 0u ||
+               !source.vsBoolConstants.registerBytes.empty())) ||
+       (source.psFloatConstants.present()
+            ? !constant(D9C_COMMAND_CHUNK_SECTION_PS_CONST_F,
+                        source.psFloatConstants)
+            : (source.psFloatConstants.startRegister != 0u ||
+               !source.psFloatConstants.registerBytes.empty())) ||
+       (source.psIntConstants.present()
+            ? !constant(D9C_COMMAND_CHUNK_SECTION_PS_CONST_I,
+                        source.psIntConstants)
+            : (source.psIntConstants.startRegister != 0u ||
+               !source.psIntConstants.registerBytes.empty())) ||
+       (source.psBoolConstants.present()
+            ? !constant(D9C_COMMAND_CHUNK_SECTION_PS_CONST_B,
+                        source.psBoolConstants)
+            : (source.psBoolConstants.startRegister != 0u ||
+               !source.psBoolConstants.registerBytes.empty())))) {
+    return false;
+  }
+  if ((!source.payloads.upIndex.empty() &&
        !append(D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA,
                source.payloads.upIndex.size(), source.payloads.upIndex.size(),
                std::numeric_limits<std::size_t>::max())) ||

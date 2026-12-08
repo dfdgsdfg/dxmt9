@@ -296,7 +296,8 @@ HRESULT D3D9DeviceImpl::appendSemanticRecordPrepared(
                                           const auto transactionTicket,
                                           const auto currentTicket,
                                           bool indexKnown,
-                                          std::uint64_t indexWire)
+                                          std::uint64_t indexWire,
+                                          std::uint32_t candidateStreamMask)
                       __attribute__((always_inline)) noexcept {
                     dxmt9::d3d9::pe::PeChunkContext chunk{};
                     chunk.indexBufferKnown = indexKnown;
@@ -309,8 +310,25 @@ HRESULT D3D9DeviceImpl::appendSemanticRecordPrepared(
                         };
                     return dxmt9::d3d9::pe::finalizeSparseStatePlanChunkContext(
                         access, chunk, plan, retained,
-                        transactionTicket, currentTicket);
+                        transactionTicket, currentTicket, candidateStreamMask);
                   };
+                  const std::uint32_t candidateStreamMask =
+                      semanticRecorderState_->nonNullStreamMask &
+                      ~semanticRecorderState_->chunkRetainedStreamMask;
+#ifndef NDEBUG
+                  for (std::uint32_t slot = 0u;
+                       slot < D9C_DRAW_PACKET_MAX_STREAMS; ++slot) {
+                    const auto& buf =
+                        recorderState_.peBindingView.streams[slot].buffer;
+                    const bool isNonNull = buf.object != nullptr;
+                    DXMT_ASSERT(((semanticRecorderState_->nonNullStreamMask >> slot) & 1u) ==
+                                (isNonNull ? 1u : 0u));
+                    if ((semanticRecorderState_->chunkRetainedStreamMask & (1u << slot)) != 0u) {
+                      DXMT_ASSERT(isNonNull &&
+                                  semanticOwner->referencesBuffer(buf));
+                    }
+                  }
+#endif
                   if (diagnostics_ && diagnostics_->config.statsDecimationN != 0u) {
                     return dxmt9PeObserveCompactScope(
                         diagnostics_->peDrawPacketContextDecimatedStats_,
@@ -319,14 +337,16 @@ HRESULT D3D9DeviceImpl::appendSemanticRecordPrepared(
                                          transactionTicket,
                                          recorderState_.peState.pendingTicket(),
                                          submittedIndexBufferKnown_,
-                                         submittedIndexBufferWireValue_);
+                                         submittedIndexBufferWireValue_,
+                                         candidateStreamMask);
                         });
                   }
                   return resolve(access, plan, semanticOwner,
                                  transactionTicket,
                                  recorderState_.peState.pendingTicket(),
                                  submittedIndexBufferKnown_,
-                                 submittedIndexBufferWireValue_);
+                                 submittedIndexBufferWireValue_,
+                                 candidateStreamMask);
                 });
         } else {
             preparation.setDestination(type, source, record);
@@ -638,6 +658,13 @@ HRESULT D3D9DeviceImpl::appendSemanticRecordPrepared(
         submittedIndexBufferWireValue_ = indexedReceiptWire;
         submittedIndexBufferKnown_ = indexedReceiptBound;
     }
+    if (admitted &&
+        (type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE ||
+         type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE) &&
+        semanticRecorderState_) {
+        semanticRecorderState_->chunkRetainedStreamMask |=
+            semanticRecorderState_->nonNullStreamMask;
+    }
     semanticRecorderState_->cadenceBytes = appendedPayloadBytes;
     return willFlushAfterAppend
         ? flushPendingCommandChunk(PeRecorderFlushReason::CapacityPost)
@@ -713,6 +740,9 @@ bool D3D9DeviceImpl::clearPendingCommandChunk(
     // dxmt9c_device_reset* / dxmt9c_device_release runs.
     if (!semanticOwner) return false;
     semanticOwner->reset();
+    if (semanticRecorderState_) {
+        semanticRecorderState_->chunkRetainedStreamMask = 0u;
+    }
     if (semanticRecorderState_) {
         semanticRecorderState_->cadenceBytes = 0u;
         clearSemanticRecordInput();
@@ -1369,6 +1399,7 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(
         const bool advanceRetainerEpoch =
             reason == PeRecorderFlushReason::Present;
         (void)semanticOwner->settle(advanceRetainerEpoch);
+        if (semanticRecorderState_) semanticRecorderState_->chunkRetainedStreamMask = 0u;
         if (semanticRecorderState_) semanticRecorderState_->cadenceBytes = 0u;
         recorderState_.chunkTransaction.discard();
     }

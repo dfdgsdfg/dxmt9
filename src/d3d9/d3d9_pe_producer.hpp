@@ -97,16 +97,31 @@ bool finalizeSparseStatePlanChunkContext(
 // or an indexed buffer whose known/changed/selected predicates did not already
 // force emission. CapacityPre therefore re-resolves fresh each time.
 template <typename Retention>
-  requires std::is_nothrow_invocable_r_v<
-      bool, Retention&, std::uint32_t, const BufferRef&>
+  requires SparseStreamRetentionFn<Retention>
 bool finalizeSparseStatePlanChunkContext(
     const RecorderLockCapability& access, const PeChunkContext& chunk,
     SparseStatePlan& plan, Retention&& retained,
-    PendingDeltaTicket transactionTicket, PendingDeltaTicket currentTicket) noexcept;
+    PendingDeltaTicket transactionTicket, PendingDeltaTicket currentTicket,
+    std::uint32_t candidateStreamMask) noexcept;
 
 template <typename Retention>
-  requires std::is_nothrow_invocable_r_v<
-      bool, Retention&, std::uint32_t, const BufferRef&>
+  requires SparseStreamRetentionFn<Retention>
+bool finalizeSparseStatePlanChunkContext(
+    const RecorderLockCapability& access, const PeChunkContext& chunk,
+    SparseStatePlan& plan, Retention&& retained,
+    PendingDeltaTicket transactionTicket,
+    PendingDeltaTicket currentTicket) noexcept {
+  constexpr std::uint32_t kAllStreamsMask =
+      D9C_DRAW_PACKET_MAX_STREAMS >= 32u
+          ? 0xffffffffu
+          : (1u << D9C_DRAW_PACKET_MAX_STREAMS) - 1u;
+  return finalizeSparseStatePlanChunkContext(
+      access, chunk, plan, std::forward<Retention>(retained),
+      transactionTicket, currentTicket, kAllStreamsMask);
+}
+
+template <typename Retention>
+  requires SparseStreamRetentionFn<Retention>
 bool finalizeSparseStatePlanChunkContext(
     const RecorderLockCapability& access, const PeChunkContext& chunk,
     SparseStatePlan& plan, Retention&& retained) noexcept {
@@ -120,12 +135,12 @@ bool finalizeSparseStatePlanChunkContext(
 // The caller reads both tickets inside its recorder guard. Actual source
 // qualification and the post-retention callback check remain mandatory.
 template <typename Retention>
-  requires std::is_nothrow_invocable_r_v<
-      bool, Retention&, std::uint32_t, const BufferRef&>
+  requires SparseStreamRetentionFn<Retention>
 bool finalizeSparseStatePlanChunkContext(
     const RecorderLockCapability& access, const PeChunkContext& chunk,
     SparseStatePlan& plan, Retention&& retained,
-    PendingDeltaTicket transactionTicket, PendingDeltaTicket currentTicket) noexcept {
+    PendingDeltaTicket transactionTicket, PendingDeltaTicket currentTicket,
+    std::uint32_t candidateStreamMask) noexcept {
   bool finalized = false;
   const bool invoked = plan.withQualifiedSources(
       access,
@@ -140,7 +155,7 @@ bool finalizeSparseStatePlanChunkContext(
         plan.destination_.streamMask = source.fullSnapshot
             ? source.selectedStreamMask
             : resolveSparseStreamMask(source.selectedStreamMask, bindings,
-                                      retained);
+                                      retained, candidateStreamMask);
         if (source.draw.recordType ==
             D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE) {
           const std::uint64_t wire = d9cWireHandleValue(

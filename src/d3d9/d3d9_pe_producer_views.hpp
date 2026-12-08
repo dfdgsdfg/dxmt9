@@ -108,17 +108,21 @@ struct PeChunkContext {
 // source-selected mask, binding presence, and all non-retention index reasons
 // have been resolved.
 template <typename Retention>
-  requires std::is_nothrow_invocable_r_v<
-      bool, Retention&, std::uint32_t, const BufferRef&>
+concept SparseStreamRetentionFn =
+    std::is_nothrow_invocable_r_v<
+        bool, Retention&, std::uint32_t, const BufferRef&>;
+
+template <typename Retention>
+  requires SparseStreamRetentionFn<Retention>
 std::uint32_t resolveSparseStreamMask(
     std::uint32_t selectedStreamMask, const PeBindingView& bindings,
-    Retention&& retained) noexcept {
+    Retention&& retained,
+    std::uint32_t candidateStreamMask =
+        (D9C_DRAW_PACKET_MAX_STREAMS >= 32u
+             ? 0xffffffffu
+             : (1u << D9C_DRAW_PACKET_MAX_STREAMS) - 1u)) noexcept {
   std::uint32_t result = selectedStreamMask;
-  std::uint32_t candidates =
-      (D9C_DRAW_PACKET_MAX_STREAMS >= 32u
-           ? 0xffffffffu
-           : (1u << D9C_DRAW_PACKET_MAX_STREAMS) - 1u) &
-      ~selectedStreamMask;
+  std::uint32_t candidates = candidateStreamMask & ~selectedStreamMask;
   while (candidates != 0u) {
     const auto slot = static_cast<std::uint32_t>(
         std::countr_zero(candidates));
@@ -430,17 +434,16 @@ struct SparseStatePlan {
       const RecorderLockCapability&, const PeChunkContext&,
       SparseStatePlan&) noexcept;
   template <typename Retention>
-    requires std::is_nothrow_invocable_r_v<
-        bool, Retention&, std::uint32_t, const BufferRef&>
+    requires SparseStreamRetentionFn<Retention>
   friend bool finalizeSparseStatePlanChunkContext(
       const RecorderLockCapability&, const PeChunkContext&, SparseStatePlan&,
       Retention&&) noexcept;
   template <typename Retention>
-    requires std::is_nothrow_invocable_r_v<
-        bool, Retention&, std::uint32_t, const BufferRef&>
+    requires SparseStreamRetentionFn<Retention>
   friend bool finalizeSparseStatePlanChunkContext(
       const RecorderLockCapability&, const PeChunkContext&, SparseStatePlan&,
-      Retention&&, PendingDeltaTicket, PendingDeltaTicket) noexcept;
+      Retention&&, PendingDeltaTicket, PendingDeltaTicket,
+      std::uint32_t) noexcept;
 };
 
 inline std::uint32_t sparseStatePlanSectionCount(
