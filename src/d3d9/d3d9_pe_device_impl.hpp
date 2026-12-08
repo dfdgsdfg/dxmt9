@@ -738,8 +738,8 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
     // together: the frozen stable cadence estimates make the byte precheck
     // bind near 53 draw records at the old byte cap, so raising only
     // the record cap is inert.
-    static constexpr UINT kDefaultMaxPendingCommandRecords = 256;
-    static constexpr size_t kDefaultMaxPendingCommandBytes = 1310720;
+    static constexpr UINT kDefaultMaxPendingCommandRecords = 512;
+    static constexpr size_t kDefaultMaxPendingCommandBytes = 2621440;
     static constexpr UINT kAbsoluteMaxPendingCommandRecords = 4096;
     static constexpr size_t kAbsoluteMaxPendingCommandBytes = 16 * 1024 * 1024;
     static UINT maxPendingCommandRecords() {
@@ -2973,6 +2973,10 @@ public:
                 setRef(streamSrc_[stream],
                        static_cast<IDirect3DVertexBuffer9*>(nullptr));
                 recorderState_.peBindingView.streams[stream].buffer = {};
+                if (semanticRecorderState_) {
+                    semanticRecorderState_->nonNullStreamMask &= ~(1u << stream);
+                    semanticRecorderState_->chunkRetainedStreamMask &= ~(1u << stream);
+                }
             });
             hotSetter.markDirty();
             return finishPeCall(S_OK);
@@ -3004,11 +3008,20 @@ public:
         }
         recorderState_.peState.transition().bindStream(stream, [&]() noexcept {
             setRef(streamSrc_[stream], pBuf);
+            const auto wire = validatedBuffer.wire();
             recorderState_.peBindingView.streams[stream] = {
-                .buffer = validatedBuffer.wire(),
+                .buffer = wire,
                 .offset = offset,
                 .stride = stride,
             };
+            if (semanticRecorderState_) {
+                if (wire.object != nullptr) {
+                    semanticRecorderState_->nonNullStreamMask |= 1u << stream;
+                } else {
+                    semanticRecorderState_->nonNullStreamMask &= ~(1u << stream);
+                }
+                semanticRecorderState_->chunkRetainedStreamMask &= ~(1u << stream);
+            }
         });
         hotSetter.markDirty();
         return finishPeCall(S_OK);
@@ -3079,6 +3092,19 @@ public:
         if (recorderState_.peState.pendingRenderStatesTyped().size() > D9C_DRAW_PACKET_MAX_RENDER_STATES) {
             const HRESULT barrierHr = chunkBarrierFlush();
             if (FAILED(barrierHr)) return finishPeCall(barrierHr);
+        }
+        if (!softwareVertexProcessing_) {
+            const HRESULT mipHr = generateBoundAutogenMipmaps();
+            if (FAILED(mipHr)) return finishPeCall(mipHr);
+            auto drawRecordPhase = peCall.phase(
+                &PeDiagnosticsState::peDrawPhaseRecordDecimatedStats_);
+            const HRESULT hr = appendDrawPrimitiveRecord(type, startVertex, count);
+            drawRecordPhase.stop();
+            if (SUCCEEDED(hr)) {
+                markBoundRenderTargetsAutogenDirty();
+            }
+            notePeCurrentCallReturnForInterAppendSplit();
+            return finishPeCall(hr);
         }
         auto drawSwvpPhase = peCall.phase(
             &PeDiagnosticsState::peDrawPhaseSwvpDecimatedStats_);
@@ -3158,6 +3184,20 @@ public:
         if (recorderState_.peState.pendingRenderStatesTyped().size() > D9C_DRAW_PACKET_MAX_RENDER_STATES) {
             const HRESULT barrierHr = chunkBarrierFlush();
             if (FAILED(barrierHr)) return finishPeCall(barrierHr);
+        }
+        if (!softwareVertexProcessing_) {
+            const HRESULT mipHr = generateBoundAutogenMipmaps();
+            if (FAILED(mipHr)) return finishPeCall(mipHr);
+            auto drawRecordPhase = peCall.phase(
+                &PeDiagnosticsState::peDrawPhaseRecordDecimatedStats_);
+            const HRESULT hr = appendDrawIndexedPrimitiveRecord(
+                type, baseVertex, minVertex, numVertices, startIndex, count);
+            drawRecordPhase.stop();
+            if (SUCCEEDED(hr)) {
+                markBoundRenderTargetsAutogenDirty();
+            }
+            notePeCurrentCallReturnForInterAppendSplit();
+            return finishPeCall(hr);
         }
         auto drawSwvpPhase = peCall.phase(
             &PeDiagnosticsState::peDrawPhaseSwvpDecimatedStats_);

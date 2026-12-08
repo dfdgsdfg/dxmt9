@@ -828,6 +828,56 @@ void fullSnapshotScalarSettlementRoutes() {
         "discarded full snapshot settlement preserves semantic state");
 }
 
+void candidateStreamMaskAndSchemaLookupMatchFullScan() {
+  pe::PeBindingView bindings{};
+  int d0 = 0, d2 = 0, d5 = 0;
+  bindings.streams[0].buffer.identity = {D9C_CHUNK_HANDLE_KIND_BUFFER, 1u, 100u};
+  bindings.streams[0].buffer.object = &d0;
+  bindings.streams[2].buffer.identity = {D9C_CHUNK_HANDLE_KIND_BUFFER, 2u, 200u};
+  bindings.streams[2].buffer.object = &d2;
+  bindings.streams[5].buffer.identity = {D9C_CHUNK_HANDLE_KIND_BUFFER, 3u, 300u};
+  bindings.streams[5].buffer.object = &d5;
+
+  const std::uint32_t selected = 1u << 0;
+  const std::uint32_t nonNullMask = (1u << 0) | (1u << 2) | (1u << 5);
+  const std::uint32_t retainedMask = (1u << 0) | (1u << 2);
+  auto isRetained = [&](std::uint32_t slot, const pe::BufferRef&) noexcept {
+    return (retainedMask & (1u << slot)) != 0u;
+  };
+  const std::uint32_t fullScan =
+      pe::resolveSparseStreamMask(selected, bindings, isRetained);
+  std::uint32_t callbackCalls = 0u;
+  auto countedRetained = [&](std::uint32_t slot,
+                             const pe::BufferRef& ref) noexcept {
+    ++callbackCalls;
+    return isRetained(slot, ref);
+  };
+  const std::uint32_t candidateMask = nonNullMask & ~retainedMask;
+  const std::uint32_t fastScan = pe::resolveSparseStreamMask(
+      selected, bindings, countedRetained, candidateMask);
+  check(fullScan == ((1u << 0) | (1u << 5)) && fastScan == fullScan &&
+            callbackCalls == 1u,
+        "candidateStreamMask matches full scan while skipping already-retained slots");
+
+  check(dxmt9::d3d9::sectionRule(0u) == nullptr &&
+            dxmt9::d3d9::sectionRule(D9C_COMMAND_CHUNK_SECTION_COUNT + 1u) ==
+                nullptr,
+        "sectionRule rejects out-of-range section kinds");
+  for (std::uint16_t kind = 1u; kind <= D9C_COMMAND_CHUNK_SECTION_COUNT;
+       ++kind) {
+    const auto* rule = dxmt9::d3d9::sectionRule(kind);
+    check(rule != nullptr && rule->kind == kind,
+          "O(1) sectionRule matches every valid section kind");
+    const auto* handleRule = dxmt9::d3d9::sectionHandleFieldRule(kind);
+    const bool expectHandle =
+        kind >= D9C_COMMAND_CHUNK_SECTION_TEXTURE &&
+        kind <= D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL;
+    check(expectHandle ? (handleRule != nullptr && handleRule->sectionKind == kind)
+                       : (handleRule == nullptr),
+          "O(1) sectionHandleFieldRule matches handle-bearing sections");
+  }
+}
+
 int main() {
   try {
     viewsAreTriviallyCopyable();
@@ -847,6 +897,7 @@ int main() {
     scalarProjectionRejectsDuplicateAndOrderMismatchAtomically();
     oversizedScalarProjectionConservesTokensAcrossBatches();
     fullSnapshotScalarSettlementRoutes();
+    candidateStreamMaskAndSchemaLookupMatchFullScan();
   } catch (const TestFailure& failure) {
     std::cerr << "pe_producer_views_spec FAILED: " << failure.what() << "\n";
     return 1;

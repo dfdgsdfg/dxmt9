@@ -133,7 +133,7 @@ inline void stagePeSemanticConstantInput(
 // optional diagnostics and capture owners: every negotiated PE device has one
 // transaction, while observers remain nullable and cold.
 using PeProductionSemanticBatchOwner = dxmt9::d3d9::pe::PeSemanticBatchOwner<
-    256u, 256u, 1310720u, 1024u, 2048u,
+    512u, 512u, 2621440u, 2048u, 4096u,
     dxmt9::core::ProductionCopyMaterializationLedgerAccess>;
 
 struct PeProductionSemanticRecorderState {
@@ -157,6 +157,8 @@ struct PeProductionSemanticRecorderState {
   std::uint64_t sourceOrdinalHint = 0u;
   PeSemanticStagingFamily stagedFamily = PeSemanticStagingFamily::None;
   bool inputValid = false;
+  std::uint16_t nonNullStreamMask = 0u;
+  std::uint16_t chunkRetainedStreamMask = 0u;
   // Stable size-hint cadence is deliberately separate from exact semantic
   // payload bytes. Changing cadence is a locality policy, not a promotion
   // side effect.
