@@ -26,10 +26,12 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
   if (!state_.passOpen) state_.onRenderPassClosed();
   else (void)state_.checkActivePassRawHazard(0);
   std::uint32_t recordsInWindow = 0;
+  bool passHazardFree = false;
   auto close = [&] {
     if (state_.passOpen) ops.closeRenderPass();
     state_.onRenderPassClosed();
     state_.encoderDirty = kAllEncoderDirtyBits;
+    passHazardFree = false;
   };
   std::uint32_t i = 0;
   auto fail = [&](std::source_location where = std::source_location::current()) {
@@ -108,14 +110,20 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
         state_.stateDirty = state_.stateDirty | DirectDirtyMask::FfpPs;
       if (kind == DirectWireOpcodeClass::Draw) {
         bool hazard = false;
+        const bool mayIntroduceHazard =
+            ((state_.stateDirty | state_.encoderDirty) &
+             (DirectDirtyMask::Textures | DirectDirtyMask::Pipeline |
+              DirectDirtyMask::FfpPs)) != DirectDirtyMask::None;
         if (state_.passOpen && state_.activeWriteTextures.count != 0 &&
-            state_.nonNullTextureMask != 0) {
+            state_.nonNullTextureMask != 0 &&
+            (!passHazardFree || mayIntroduceHazard)) {
           auto mask = state_.nonNullTextureMask & ops.resolveSampledTextureMask(state_);
           while (mask && !hazard) {
             const auto slot = std::countr_zero(mask);
             mask &= mask - 1;
             hazard = state_.checkActivePassRawHazard(ops.resolveOwningTextureId(state_.textures[slot]));
           }
+          passHazardFree = !hazard;
         }
         const bool changed = state_.passOpen &&
             (state_.openRts != state_.renderTargets || state_.openDs != state_.depthStencil);

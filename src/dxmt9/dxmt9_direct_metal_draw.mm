@@ -436,15 +436,19 @@ std::uint32_t MetalDirectBackendOps::resolveSampledTextureMask(const DirectEncod
       ((1u << kMaxVertexTextureSamplers) - 1u) << kVertexTextureSampler0;
   std::uint32_t fragMask = 0;
   if (s.pixelShader) {
-    if (s.pixelShader != cachedPsHandle_) {
-      ShaderRef ref;
-      if (!cachedDrawAdapter_.resolvePixelShader ||
-          !cachedDrawAdapter_.resolvePixelShader(cachedDrawAdapter_.userdata, s.pixelShader, ref))
-        return kAllFragmentMask | (s.vertexShader ? kAllVertexMask : 0u);
-      cachedPsRef_ = std::move(ref);
-      cachedPsHandle_ = s.pixelShader;
+    if (s.pixelShader != cachedPsHandle_ || !cachedPsUsageValid_) {
+      if (s.pixelShader != cachedPsHandle_) {
+        ShaderRef ref;
+        if (!cachedDrawAdapter_.resolvePixelShader ||
+            !cachedDrawAdapter_.resolvePixelShader(cachedDrawAdapter_.userdata, s.pixelShader, ref))
+          return kAllFragmentMask | (s.vertexShader ? kAllVertexMask : 0u);
+        cachedPsRef_ = std::move(ref);
+        cachedPsHandle_ = s.pixelShader;
+      }
+      cachedPsUsage_ = resolveShaderUsage(cachedPsRef_, false);
+      cachedPsUsageValid_ = true;
     }
-    fragMask = resolveShaderUsage(cachedPsRef_, false).samplerMask;
+    fragMask = cachedPsUsage_.samplerMask;
   } else {
     for (unsigned stage = 0; stage < kMaxTextureStages; ++stage) {
       if (s.textureStageStates[stage][TSS_COLOR_OP] != static_cast<u32>(TextureOp::Disable) ||
@@ -454,15 +458,19 @@ std::uint32_t MetalDirectBackendOps::resolveSampledTextureMask(const DirectEncod
   }
   std::uint32_t vertMask = 0;
   if (s.vertexShader) {
-    if (s.vertexShader != cachedVsHandle_) {
-      ShaderRef ref;
-      if (!cachedDrawAdapter_.resolveVertexShader ||
-          !cachedDrawAdapter_.resolveVertexShader(cachedDrawAdapter_.userdata, s.vertexShader, ref))
-        return fragMask | kAllVertexMask;
-      cachedVsRef_ = std::move(ref);
-      cachedVsHandle_ = s.vertexShader;
+    if (s.vertexShader != cachedVsHandle_ || !cachedVsUsageValid_) {
+      if (s.vertexShader != cachedVsHandle_) {
+        ShaderRef ref;
+        if (!cachedDrawAdapter_.resolveVertexShader ||
+            !cachedDrawAdapter_.resolveVertexShader(cachedDrawAdapter_.userdata, s.vertexShader, ref))
+          return fragMask | kAllVertexMask;
+        cachedVsRef_ = std::move(ref);
+        cachedVsHandle_ = s.vertexShader;
+      }
+      cachedVsUsage_ = resolveShaderUsage(cachedVsRef_, true);
+      cachedVsUsageValid_ = true;
     }
-    vertMask = resolveShaderUsage(cachedVsRef_, true).samplerMask;
+    vertMask = cachedVsUsage_.samplerMask;
   }
   return fragMask | vertMask;
 }
@@ -497,21 +505,28 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
   auto encoder = activeRenderEncoder_;
   auto& pool = queue_.pool();
   auto& cache = queue_.pipelineCache();
-  auto device = WMT::Reference<WMT::Device>(queue_.device());
   const auto& adapter = cachedDrawAdapter_;
-  if (s.vertexShader && s.vertexShader != cachedVsHandle_) {
-    ShaderRef ref;
-    if (!adapter.resolveVertexShader ||
-        !adapter.resolveVertexShader(adapter.userdata, s.vertexShader, ref)) return logDirectWireFailure(activeSeqId_);
-    cachedVsRef_ = std::move(ref);
-    cachedVsHandle_ = s.vertexShader;
+  if (s.vertexShader && (s.vertexShader != cachedVsHandle_ || !cachedVsUsageValid_)) {
+    if (s.vertexShader != cachedVsHandle_) {
+      ShaderRef ref;
+      if (!adapter.resolveVertexShader ||
+          !adapter.resolveVertexShader(adapter.userdata, s.vertexShader, ref)) return logDirectWireFailure(activeSeqId_);
+      cachedVsRef_ = std::move(ref);
+      cachedVsHandle_ = s.vertexShader;
+    }
+    cachedVsUsage_ = resolveShaderUsage(cachedVsRef_, true);
+    cachedVsUsageValid_ = true;
   }
-  if (s.pixelShader && s.pixelShader != cachedPsHandle_) {
-    ShaderRef ref;
-    if (!adapter.resolvePixelShader ||
-        !adapter.resolvePixelShader(adapter.userdata, s.pixelShader, ref)) return logDirectWireFailure(activeSeqId_);
-    cachedPsRef_ = std::move(ref);
-    cachedPsHandle_ = s.pixelShader;
+  if (s.pixelShader && (s.pixelShader != cachedPsHandle_ || !cachedPsUsageValid_)) {
+    if (s.pixelShader != cachedPsHandle_) {
+      ShaderRef ref;
+      if (!adapter.resolvePixelShader ||
+          !adapter.resolvePixelShader(adapter.userdata, s.pixelShader, ref)) return logDirectWireFailure(activeSeqId_);
+      cachedPsRef_ = std::move(ref);
+      cachedPsHandle_ = s.pixelShader;
+    }
+    cachedPsUsage_ = resolveShaderUsage(cachedPsRef_, false);
+    cachedPsUsageValid_ = true;
   }
   if (s.vertexDeclaration != cachedDeclHandle_) {
     VertexDeclSnapshot decl;
@@ -519,11 +534,21 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
         !adapter.resolveVertexDecl(adapter.userdata, s.vertexDeclaration, decl))) return logDirectWireFailure(activeSeqId_);
     cachedDeclSnapshot_ = std::move(decl);
     cachedDeclHandle_ = s.vertexDeclaration;
+    u32 consumed = 0u;
+    for (const auto& element : cachedDeclSnapshot_.elements)
+      if (element.stream < kMaxStreams) consumed |= 1u << element.stream;
+    cachedConsumedStreams_ = consumed ? consumed : 1u;
   }
-  if (!s.vertexDeclaration) cachedDeclSnapshot_.fvf = s.fvf;
-  std::array<const resources::TextureRecord*, kMaxTextures> lookedUpTextures{};
-  if (has(dirty, DirectDirtyMask::Textures)) {
-    auto mask = has(s.encoderDirty, DirectDirtyMask::Textures) ? 0xfffffu : s.dirtyTextureMask;
+  if (!s.vertexDeclaration) {
+    cachedDeclSnapshot_.fvf = s.fvf;
+    cachedConsumedStreams_ = 1u;
+  }
+  std::array<const resources::TextureRecord*, kMaxTextures> lookedUpTextures;
+  const u32 texDirtyMask = has(dirty, DirectDirtyMask::Textures)
+      ? ((has(s.encoderDirty, DirectDirtyMask::Textures) ? 0xfffffu : s.dirtyTextureMask) & 0xfffffu)
+      : 0u;
+  if (texDirtyMask) {
+    u32 mask = texDirtyMask;
     while (mask) {
       const auto i = std::countr_zero(mask);
       mask &= mask - 1;
@@ -683,6 +708,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
       source.sampledDepthTextureMask = key.sampledDepthTextureMask;
       source.samplerLodBias = key.samplerLodBias;
       auto& archive = queue_.shaderArchive();
+      auto device = WMT::Reference<WMT::Device>(queue_.device());
       pso = cache.getOrBuildDrawPipeline(device, key, std::move(source),
           &archive.reference(), &archive.path()).get();
     }
@@ -798,10 +824,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
         ? (DirectDirtyMask::VsConstF | DirectDirtyMask::VsConstI)
         : (DirectDirtyMask::PsConstF | DirectDirtyMask::PsConstI);
     const unsigned stage = vertex ? 0 : 1;
-    const ShaderRef emptyRef{};
-    const auto& ref = vertex ? (s.vertexShader ? cachedVsRef_ : emptyRef)
-        : (s.pixelShader ? cachedPsRef_ : emptyRef);
-    const auto usage = resolveShaderConstantUsage(ref, vertex);
+    const ShaderConstantUsageBounds usage = vertex
+        ? (s.vertexShader ? cachedVsUsage_.constants : ShaderConstantUsageBounds{})
+        : (s.pixelShader ? cachedPsUsage_.constants : ShaderConstantUsageBounds{});
     const auto bytes = vertex
         ? uniform::vsConstantUploadBytes(uniform::makeVsConstantUploadPlan({}, usage))
         : uniform::psConstantUploadBytes(uniform::makePsConstantUploadPlan({}, usage));
@@ -941,30 +966,34 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
       hasBoundLodBias_ = true;
     }
   }
-  if (has(dirty, DirectDirtyMask::Textures | DirectDirtyMask::Samplers)) {
+  const u32 sampDirtyMask = has(dirty, DirectDirtyMask::Samplers)
+      ? ((has(s.encoderDirty, DirectDirtyMask::Samplers) ? 0xfffffu : s.dirtySamplerMask) & 0xfffffu)
+      : 0u;
+  if (u32 tsMask = texDirtyMask | sampDirtyMask; tsMask != 0u) {
     const std::uint32_t sampledMask =
-        has(dirty, DirectDirtyMask::Textures) && activeWriteTextures_.count != 0
+        texDirtyMask && activeWriteTextures_.count != 0
             ? resolveSampledTextureMask(s)
             : 0xffffffffu;
-    for (unsigned i = 0; i < kMaxTextures; ++i) {
-      const bool textureDirty = has(dirty, DirectDirtyMask::Textures) &&
-          ((s.dirtyTextureMask & (1u << i)) || has(s.encoderDirty, DirectDirtyMask::Textures));
-      const bool samplerDirty = has(dirty, DirectDirtyMask::Samplers) &&
-          ((s.dirtySamplerMask & (1u << i)) || has(s.encoderDirty, DirectDirtyMask::Samplers));
-      if (textureDirty) {
+    std::optional<WMT::Reference<WMT::Device>> samplerDevice;
+    while (tsMask) {
+      const unsigned i = std::countr_zero(tsMask);
+      tsMask &= tsMask - 1;
+      const u32 bit = 1u << i;
+      if (texDirtyMask & bit) {
         WMT::Texture texture;
         // Skip binding an active render attachment into an unsampled slot so
         // Metal validation sees no attachment/sampled-texture aliasing.
-        const bool suppressUnusedAlias = !(sampledMask & (1u << i)) &&
+        const bool suppressUnusedAlias = !(sampledMask & bit) &&
             activeWriteTextures_.count != 0 &&
             hasActivePassRawHazard(activeWriteTextures_, resolveOwningTextureId(s.textures[i]));
         if (const auto* t = lookedUpTextures[i]; t && !suppressUnusedAlias)
           texture = resources::textureForShaderRead(*t, s.samplerStates[i][SAMP_SRGB_TEXTURE] != 0);
         if (i < kMaxFragmentSamplers) encoder.setFragmentTexture(texture, i);
         else encoder.setVertexTexture(texture, i - kMaxFragmentSamplers);
-        s.dirtyTextureMask &= ~(1u << i);
+        s.dirtyTextureMask &= ~bit;
       }
-      if (samplerDirty) {
+      if (sampDirtyMask & bit) {
+        if (!samplerDevice) samplerDevice.emplace(queue_.device());
         core::FlatStateSet<core::kMaxSamplerStates> samplerStates;
         for (u32 j = 1; j < s.samplerStates[i].size(); ++j)
           samplerStates.entries[samplerStates.count++] = {j, s.samplerStates[i][j]};
@@ -977,19 +1006,16 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
             cachedTexLods_[i] = lod;
           }
         }
-        auto sampler = cache.samplerStateFor(device, samplerStates, float(lod), false);
+        auto sampler = cache.samplerStateFor(*samplerDevice, samplerStates, float(lod), false);
         if (!sampler) return logDirectWireFailure(activeSeqId_);
         if (i < kMaxFragmentSamplers) encoder.setFragmentSamplerState(sampler, i);
         else encoder.setVertexSamplerState(sampler, i - kMaxFragmentSamplers);
-        s.dirtySamplerMask &= ~(1u << i);
+        s.dirtySamplerMask &= ~bit;
       }
     }
     clean(s, dirty & (DirectDirtyMask::Textures | DirectDirtyMask::Samplers));
   }
-  u32 consumedStreams = 0;
-  for (const auto& element : cachedDeclSnapshot_.elements)
-    if (element.stream < kMaxStreams) consumedStreams |= 1u << element.stream;
-  if (!consumedStreams) consumedStreams = 1;
+  const u32 consumedStreams = cachedConsumedStreams_;
   BufferView vertex;
   if (up) {
     if (upVertexBytes.empty() || !draw.stride ||
@@ -1024,11 +1050,25 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
       std::memcpy(b.contents, upIndexBytes.data(), upIndexBytes.size());
       indices = {b.slice.buffer, b.slice.offset, upIndexBytes.size(), static_cast<const std::byte*>(b.contents)};
     } else {
-      if (!s.indexBuffer || !bufferView(pool, s.indexBuffer, snapshots, indices)) return logDirectWireFailure(activeSeqId_);
-      if (s.indexBuffer != cachedIbHandle_) {
-        if (!adapter.resolveIndexType ||
-            !adapter.resolveIndexType(adapter.userdata, s.indexBuffer, cachedIbType_)) return logDirectWireFailure(activeSeqId_);
-        cachedIbHandle_ = s.indexBuffer;
+      if (!s.indexBuffer) return logDirectWireFailure(activeSeqId_);
+      if (!cachedIbViewValid_ || s.indexBuffer != cachedIbHandle_ ||
+          has(dirty, DirectDirtyMask::IndexBuffer)) {
+        if (!bufferView(pool, s.indexBuffer, snapshots, indices))
+          return logDirectWireFailure(activeSeqId_);
+        if (s.indexBuffer != cachedIbHandle_) {
+          if (!adapter.resolveIndexType ||
+              !adapter.resolveIndexType(adapter.userdata, s.indexBuffer, cachedIbType_))
+            return logDirectWireFailure(activeSeqId_);
+          cachedIbHandle_ = s.indexBuffer;
+        }
+        cachedIbBuffer_ = WMT::Buffer{indices.buffer.handle};
+        cachedIbOffset_ = indices.offset;
+        cachedIbSize_ = indices.size;
+        cachedIbContents_ = indices.contents;
+        cachedIbViewValid_ = true;
+      } else {
+        indices = {WMT::Buffer{cachedIbBuffer_.handle}, cachedIbOffset_, cachedIbSize_,
+            cachedIbContents_};
       }
       type = cachedIbType_;
     }
@@ -1052,39 +1092,58 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     if (r.minDirtyReg > r.maxDirtyReg || r.maxDirtyReg > 16u)
       return logDirectWireFailure(activeSeqId_);
     s.constDirtyRanges[2].clear();
+    cachedVsBoolMask_ = state::packBoolConstantMask(s.vsConstB);
+    cachedVsBoolValid_ = true;
     clean(s, DirectDirtyMask::VsConstB);
+  } else if (!cachedVsBoolValid_) {
+    cachedVsBoolMask_ = state::packBoolConstantMask(s.vsConstB);
+    cachedVsBoolValid_ = true;
   }
   if (has(dirty, DirectDirtyMask::PsConstB)) {
     const auto& r = s.constDirtyRanges[5];
     if (r.minDirtyReg > r.maxDirtyReg || r.maxDirtyReg > 16u)
       return logDirectWireFailure(activeSeqId_);
     s.constDirtyRanges[5].clear();
+    cachedPsBoolMask_ = state::packBoolConstantMask(s.psConstB);
+    cachedPsBoolValid_ = true;
     clean(s, DirectDirtyMask::PsConstB);
+  } else if (!cachedPsBoolValid_) {
+    cachedPsBoolMask_ = state::packBoolConstantMask(s.psConstB);
+    cachedPsBoolValid_ = true;
   }
-  std::array<u32, kMaxStreams> frequencies;
-  for (unsigned i = 0; i < kMaxStreams; ++i) frequencies[i] = s.streams[i].frequency;
-  const u32 vsBoolMask = state::packBoolConstantMask(s.vsConstB);
-  const auto vol = state::buildDrawVolatile(base, 0, stride, frequencies, vsBoolMask);
+  if (!cachedStreamFreqValid_ || has(dirty, DirectDirtyMask::Streams)) {
+    u32 maxInst = 1u;
+    for (unsigned i = 0; i < kMaxStreams; ++i) {
+      const u32 freq = s.streams[i].frequency;
+      cachedStreamFrequencies_[i] = freq;
+      if (freq & 0x40000000u)
+        maxInst = std::max(maxInst, freq & 0x3fffffffu);
+    }
+    cachedInstances_ = maxInst;
+    cachedStreamFreqValid_ = true;
+  }
   if (has(dirty, DirectDirtyMask::DrawVolatile)) {
+    const auto vol = state::buildDrawVolatile(
+        base, 0, stride, cachedStreamFrequencies_, cachedVsBoolMask_);
     if (!hasBoundVolatile_ || std::memcmp(&vol, &lastDrawVolatile_, sizeof(vol)) != 0) {
       encoder.setVertexBytes(&vol, sizeof(vol), 5);
       lastDrawVolatile_ = vol;
     }
-    const u32 psBoolMask = state::packBoolConstantMask(s.psConstB);
-    const auto fs = state::makeFsVolatile(s.renderStates[RS_ALPHA_TEST_ENABLE],
-        s.renderStates[RS_ALPHA_FUNC], s.renderStates[RS_ALPHA_REF],
-        activeSampleCount() > 1 ? s.renderStates[RS_MULTISAMPLE_MASK] : 0xffffffffu,
-        psBoolMask);
-    if (!hasBoundVolatile_ || std::memcmp(&fs, &lastFsVolatile_, sizeof(fs)) != 0) {
-      encoder.setFragmentBytes(&fs, sizeof(fs), 5);
-      lastFsVolatile_ = fs;
+    if (!hasBoundVolatile_ ||
+        has(dirty, DirectDirtyMask::Pipeline | DirectDirtyMask::PsConstB)) {
+      const auto fs = state::makeFsVolatile(s.renderStates[RS_ALPHA_TEST_ENABLE],
+          s.renderStates[RS_ALPHA_FUNC], s.renderStates[RS_ALPHA_REF],
+          activeSampleCount() > 1 ? s.renderStates[RS_MULTISAMPLE_MASK] : 0xffffffffu,
+          cachedPsBoolMask_);
+      if (!hasBoundVolatile_ || std::memcmp(&fs, &lastFsVolatile_, sizeof(fs)) != 0) {
+        encoder.setFragmentBytes(&fs, sizeof(fs), 5);
+        lastFsVolatile_ = fs;
+      }
     }
     hasBoundVolatile_ = true;
     clean(s, DirectDirtyMask::DrawVolatile);
   }
-  u32 instances = 1;
-  for (const auto& stream : s.streams)
-    if (stream.frequency & 0x40000000u) instances = std::max(instances, stream.frequency & 0x3fffffffu);
+  const u32 instances = cachedInstances_;
   if (draw.primitiveType == 6) {
     if (indexed && !indices.contents) return logDirectWireFailure(activeSeqId_);
     const u64 triangleIndices = u64(draw.primitiveCount) * 3;

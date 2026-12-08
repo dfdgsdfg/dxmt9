@@ -136,6 +136,19 @@ bool presentCompletionEnvDefaultOn(const char* env) {
   }
   return std::strcmp(env, "0") != 0;
 }
+
+bool layerFramebufferOnlyEnabled() noexcept {
+  // Affects only the CAMetalLayer drawable; the D3D9 backbuffer remains a
+  // separate texture so D3D9 Lock()/GetRenderTargetData() stay unaffected while
+  // enabling Apple's direct-display / tile-only fast path and avoiding
+  // WindowServer GPU compositing. Set `DXMT9_LAYER_FRAMEBUFFER_ONLY=0` to opt
+  // out.
+  static const bool enabled = [] {
+    const char* env = std::getenv("DXMT9_LAYER_FRAMEBUFFER_ONLY");
+    return !env || env[0] == '\0' || std::strcmp(env, "0") != 0;
+  }();
+  return enabled;
+}
 }  // namespace
 
 BoundaryPolicy resolveBoundaryPolicy(const char* disableEnv,
@@ -350,21 +363,7 @@ void Presenter::configureLayer(const AcquireParams& params) {
   props.device = device_.handle;
   props.pixel_format = WMTPixelFormatBGRA8Unorm;
   props.opaque = true;
-  // `framebuffer_only=false` disables Apple's tile-only fast path on
-  // CAMetalLayer. With false, the drawable backing is system-memory
-  // resident (so D3D9 Lock() / GetRenderTargetData() on the backbuffer
-  // can read it) and WindowServer compositing reads from system memory
-  // — measured at ~15.8 s GPU per 20 s xctrace window on SFIV (alongside
-  // SFIV's own 19.9 s fragment, the compositor multiplies on-die GPU
-  // pressure). `DXMT9_LAYER_FRAMEBUFFER_ONLY=1` flips it to the
-  // direct-display fast path: Apple can keep the drawable in tile
-  // memory and skip the system-memory round-trip. Apps that rely on
-  // backbuffer readback will break, so default stays false.
-  static const bool fbOnly = [] {
-    const char* env = std::getenv("DXMT9_LAYER_FRAMEBUFFER_ONLY");
-    return env && env[0] != '\0' && std::strcmp(env, "0") != 0;
-  }();
-  props.framebuffer_only = fbOnly;
+  props.framebuffer_only = layerFramebufferOnlyEnabled();
   props.drawable_width = std::max(1u, params.width);
   props.drawable_height = std::max(1u, params.height);
   // Match upstream dxmt: keep CAMetalLayer out of present pacing by
@@ -713,41 +712,6 @@ Presenter::EncodeResult Presenter::encodeCommands(WMT::CommandBuffer& commandBuf
   DXMT_ASSERT((outputTarget.texture || drawable) &&
               "Presenter::encodeCommands reached Metal encode with null target");
   auto drawableTex = output_ ? outputTarget.texture : drawable.texture();
-  WMTRenderPassInfo passInfo{};
-  passInfo.colors[0].texture = drawableTex.handle;
-  passInfo.colors[0].load_action = resolvePresentLoadAction(
-      static_cast<bool>(output_),
-      output_ ? outputTarget.loadPolicy : PresentOutputLoadPolicy::DontCare);
-  if (passInfo.colors[0].load_action == WMTLoadActionClear) {
-    // Keep the output oracle independent of allocator/driver residue at the
-    // rasterization fringe.  The shader overwrites the covered pixels; the
-    // zero clear only defines pixels a full-screen triangle does not touch.
-    passInfo.colors[0].clear_color = WMTClearColor{0.0, 0.0, 0.0, 0.0};
-  }
-  passInfo.colors[0].store_action = WMTStoreActionStore;
-  attachCounterSampleBuffers(passInfo, params.sampleBufferAttachments);
-
-  auto encoder = commandBuffer.renderCommandEncoder(passInfo);
-  if (!encoder) {
-    presentimpl::traceEvent("encoder.nil", params.seqId, hwnd_);
-    return result;
-  }
-  encoder.setLabel(labels::makeLabelStringFmt(
-      "Present[seq=%llu]", static_cast<unsigned long long>(params.seqId)));
-
-  encoder.setRenderPipelineState(pipeline);
-  encoder.setFragmentTexture(params.source, 0);
-  if (sampler_) {
-    encoder.setFragmentSamplerState(sampler_, 0);
-  }
-  if (applyGamma) {
-    // setFragmentBytes is bounded to 4 KB inline; the 1.5 KB ramp fits
-    // comfortably and the payload lives on the encoder's command buffer
-    // for the encoder's lifetime, so we can borrow SwapDesc::gammaRamp
-    // directly without owning a copy.
-    encoder.setFragmentBytes(params.gammaRamp, sizeof(core::GammaRamp), 0);
-  }
-
   const auto drawableWidth = output_ ? outputTarget.width : drawableTex.width();
   const auto drawableHeight = output_ ? outputTarget.height : drawableTex.height();
   const auto fallbackWidth =
@@ -756,12 +720,70 @@ Presenter::EncodeResult Presenter::encodeCommands(WMT::CommandBuffer& commandBuf
       static_cast<std::uint64_t>(std::max<uint32_t>(1u, params.height));
   const auto targetWidth = drawableWidth ? drawableWidth : fallbackWidth;
   const auto targetHeight = drawableHeight ? drawableHeight : fallbackHeight;
-  const double width = static_cast<double>(targetWidth);
-  const double height = static_cast<double>(targetHeight);
-  encoder.setViewport(WMTViewport{0.0, 0.0, width, height, 0.0, 1.0});
-  encoder.setScissorRect(WMTScissorRect{0, 0, targetWidth, targetHeight});
-  encoder.drawPrimitives(WMTPrimitiveTypeTriangle, 0, 3);
-  encoder.endEncoding();
+
+  bool encodedPrimary = false;
+  auto sourceTex = WMT::Texture{params.source.handle};
+  if (!output_ && !layerFramebufferOnlyEnabled() && !applyGamma &&
+      !params.opaqueAlpha && params.sampleBufferAttachments.empty() &&
+      sourceTex && drawableTex &&
+      sourceTex.width() == targetWidth &&
+      sourceTex.height() == targetHeight &&
+      sourceTex.pixelFormat() == drawableTex.pixelFormat()) {
+    if (auto blit = commandBuffer.blitCommandEncoder()) {
+      blit.setLabel(labels::makeLabelStringFmt(
+          "PresentBlit[seq=%llu]", static_cast<unsigned long long>(params.seqId)));
+      blit.copyFromTextureToTexture(
+          sourceTex, 0, 0, WMTOrigin{0, 0, 0},
+          WMTSize{targetWidth, targetHeight, 1},
+          drawableTex, 0, 0, WMTOrigin{0, 0, 0});
+      blit.endEncoding();
+      encodedPrimary = true;
+    }
+  }
+
+  if (!encodedPrimary) {
+    WMTRenderPassInfo passInfo{};
+    passInfo.colors[0].texture = drawableTex.handle;
+    passInfo.colors[0].load_action = resolvePresentLoadAction(
+        static_cast<bool>(output_),
+        output_ ? outputTarget.loadPolicy : PresentOutputLoadPolicy::DontCare);
+    if (passInfo.colors[0].load_action == WMTLoadActionClear) {
+      // Keep the output oracle independent of allocator/driver residue at the
+      // rasterization fringe.  The shader overwrites the covered pixels; the
+      // zero clear only defines pixels a full-screen triangle does not touch.
+      passInfo.colors[0].clear_color = WMTClearColor{0.0, 0.0, 0.0, 0.0};
+    }
+    passInfo.colors[0].store_action = WMTStoreActionStore;
+    attachCounterSampleBuffers(passInfo, params.sampleBufferAttachments);
+
+    auto encoder = commandBuffer.renderCommandEncoder(passInfo);
+    if (!encoder) {
+      presentimpl::traceEvent("encoder.nil", params.seqId, hwnd_);
+      return result;
+    }
+    encoder.setLabel(labels::makeLabelStringFmt(
+        "Present[seq=%llu]", static_cast<unsigned long long>(params.seqId)));
+
+    encoder.setRenderPipelineState(pipeline);
+    encoder.setFragmentTexture(params.source, 0);
+    if (sampler_) {
+      encoder.setFragmentSamplerState(sampler_, 0);
+    }
+    if (applyGamma) {
+      // setFragmentBytes is bounded to 4 KB inline; the 1.5 KB ramp fits
+      // comfortably and the payload lives on the encoder's command buffer
+      // for the encoder's lifetime, so we can borrow SwapDesc::gammaRamp
+      // directly without owning a copy.
+      encoder.setFragmentBytes(params.gammaRamp, sizeof(core::GammaRamp), 0);
+    }
+
+    const double width = static_cast<double>(targetWidth);
+    const double height = static_cast<double>(targetHeight);
+    encoder.setViewport(WMTViewport{0.0, 0.0, width, height, 0.0, 1.0});
+    encoder.setScissorRect(WMTScissorRect{0, 0, targetWidth, targetHeight});
+    encoder.drawPrimitives(WMTPrimitiveTypeTriangle, 0, 3);
+    encoder.endEncoding();
+  }
 
   PresentOutputTarget mirrorTarget{};
   std::shared_ptr<PresentMirrorTicket> mirrorTicket;

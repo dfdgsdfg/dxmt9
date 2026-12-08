@@ -438,6 +438,9 @@ class HandleArena {
   }
 
   Record* find(u64 handleValue) noexcept {
+    if (!decode(handleValue)) {
+      return nullptr;
+    }
     // The lock protects decoding and slot resolution only. Pointer-stable
     // deque storage plus the resource-lifetime protocol keeps the returned
     // address valid; callers do not retain this shared lock while reading.
@@ -446,6 +449,9 @@ class HandleArena {
   }
 
   const Record* find(u64 handleValue) const noexcept {
+    if (!decode(handleValue)) {
+      return nullptr;
+    }
     std::shared_lock lock(mutex_);
     return findUnlocked(handleValue);
   }
