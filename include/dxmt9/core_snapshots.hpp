@@ -1970,6 +1970,7 @@ class Texture : public std::enable_shared_from_this<Texture> {
   u32 mipLevelForSubresource(u32 subresource) const noexcept;
   LockedRegion lockRect(u32 subresource, const Rect* rect, u32 flags);
   void unlockRect(u32 subresource);
+  void unlockRectReadOnly(u32 subresource);
   std::shared_ptr<Surface> surfaceLevel(u32 subresource);
   std::span<const u8> levelBytes(u32 subresource) const;
   void fillColor(u32 subresource, const Rect* rect, ColorRGBA color);
@@ -2054,6 +2055,7 @@ class Surface : public std::enable_shared_from_this<Surface> {
   u32 level() const noexcept { return level_; }
   LockedRegion lockRect(const Rect* rect, u32 flags);
   void unlockRect();
+  void unlockRectReadOnly();
   void fillColor(const Rect* rect, ColorRGBA color);
   void copyFrom(const Surface& src);
   void invalidate();

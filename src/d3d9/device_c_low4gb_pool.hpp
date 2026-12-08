@@ -52,21 +52,21 @@ class Low4GBBlockPool {
   // simple index computed from `size` — never a search over a range of
   // sizes.
   static constexpr size_t kMinBucketBytes = 64u * 1024u;         // 64 KiB
-  static constexpr size_t kMaxBucketBytes = 8u * 1024u * 1024u;  // 8 MiB
-  static constexpr size_t kNumBuckets = 8;  // 64K,128K,256K,512K,1M,2M,4M,8M
+  static constexpr size_t kMaxBucketBytes = 16u * 1024u * 1024u; // 16 MiB
+  static constexpr size_t kNumBuckets = 9;  // 64K..16M
 
   // Per-bucket block cap. A workload that locks many same-size fresh
   // surfaces in a burst should not be starved after a handful of
   // releases, but this is a recycle pool, not a cache of everything ever
   // freed — bound it.
-  static constexpr size_t kMaxBlocksPerBucket = 8;
+  static constexpr size_t kMaxBlocksPerBucket = 24;
 
-  // Total resident-byte cap across every bucket. At 8 buckets x 8 blocks
+  // Total resident-byte cap across every bucket. At 9 buckets x 24 blocks
   // the theoretical maximum is far above this; the byte cap is the real
   // limit so the pool cannot hoard a large fraction of the scarce
   // sub-4GB address range even under a pathological mix of large
   // buckets. `tryRelease` treats exceeding this as an eviction.
-  static constexpr size_t kMaxTotalBytes = 64u * 1024u * 1024u;  // 64 MiB
+  static constexpr size_t kMaxTotalBytes = 128u * 1024u * 1024u;  // 128 MiB
 
   // Bucket capacity (exact size the pool will ask the OS for) for a
   // request of `size` bytes, or 0 when `size` is 0 or exceeds

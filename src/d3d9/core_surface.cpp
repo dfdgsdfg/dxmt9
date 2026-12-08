@@ -112,6 +112,15 @@ void Surface::unlockRect() {
   locked_ = false;
 }
 
+void Surface::unlockRectReadOnly() {
+  if (containerKind_ == ContainerKind::Texture) {
+    if (auto tex = textureContainer_.lock()) {
+      tex->unlockRectReadOnly(level_);
+    }
+  }
+  locked_ = false;
+}
+
 void Surface::fillColor(const Rect *rect, ColorRGBA color) {
   if (!valid_) {
     return;

@@ -231,14 +231,13 @@ lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
     return S_OK;
   }
 
-  const bool dynamicWriteOnly =
+  const bool dynamicMutable =
       descValid && desc.pool == D3DPOOL_DEFAULT &&
       (desc.usage & D3DUSAGE_DYNAMIC) != 0u &&
-      (desc.usage & D3DUSAGE_WRITEONLY) != 0u &&
       (flags & D3DLOCK_READONLY) == 0u;
   const UINT actualSize =
       descValid ? (size != 0u ? size : desc.size - off) : size;
-  if (dynamicWriteOnly &&
+  if (dynamicMutable &&
       !directMapDynamicBuffersPeEnabled() &&
       recorder != nullptr &&
       wireObject.valid() &&
@@ -266,7 +265,7 @@ lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
     }
   }
 
-  if (dynamicWriteOnly &&
+  if (dynamicMutable &&
       !directMapDynamicBuffersPeEnabled() &&
       recorder != nullptr &&
       wireObject.valid() &&
@@ -301,7 +300,7 @@ lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
 
   const bool directDynamicEligible =
       directMapDynamicBuffersPeEnabled() && !state.directMapRejected &&
-      dynamicWriteOnly;
+      dynamicMutable && (desc.usage & D3DUSAGE_WRITEONLY) != 0u;
   if (directDynamicEligible &&
       (flags & D3DLOCK_NOOVERWRITE) != 0u &&
       (flags & D3DLOCK_DISCARD) == 0u &&

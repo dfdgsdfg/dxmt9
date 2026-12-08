@@ -145,6 +145,11 @@ void Texture::unlockRect(u32 subresource) {
   locked_ = false;
 }
 
+void Texture::unlockRectReadOnly(u32 subresource) {
+  (void)subresource;
+  locked_ = false;
+}
+
 std::shared_ptr<Surface> Texture::surfaceLevel(u32 subresource) {
   if (subresource >= levels_.size()) {
     return {};

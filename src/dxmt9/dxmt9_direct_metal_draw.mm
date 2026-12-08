@@ -502,15 +502,14 @@ bool MetalDirectBackendOps::reserveConstBump(std::size_t bytes, std::size_t alig
     std::size_t validationTail, WMT::Buffer& outBuffer,
     std::uint64_t& outOffset, std::byte*& outContents) {
   constexpr std::size_t kConstBumpMinChunk = 4096u;
-  constexpr std::size_t kConstBumpMaxChunk = 16384u;
+  constexpr std::size_t kConstBumpMaxChunk = 131072u;
   const std::size_t alignedBytes =
       std::max<std::size_t>(align, (bytes + align - 1u) & ~(align - 1u));
-  if (constBumpSeq_ != activeSeqId_) {
-    constBumpNextChunk_ = kConstBumpMinChunk;
-  }
   if (constBumpSeq_ != activeSeqId_ || !constBumpContents_ ||
       alignedBytes > constBumpUsable_ - constBumpCursor_) {
-    const std::size_t usable = std::max(constBumpNextChunk_, alignedBytes);
+    const std::size_t usable = std::max(
+        constBumpNextChunk_ ? constBumpNextChunk_ : kConstBumpMinChunk,
+        alignedBytes);
     auto reservation = queue_.reserveTransientBuffer(usable, align, activeSeqId_);
     if (!reservation.contents) return false;
     if (reservation.backingLength <
@@ -525,7 +524,7 @@ bool MetalDirectBackendOps::reserveConstBump(std::size_t bytes, std::size_t alig
     constBumpContents_ = static_cast<std::byte*>(reservation.contents);
     constBumpCursor_ = 0;
     constBumpUsable_ = usable;
-    constBumpNextChunk_ = std::min(kConstBumpMaxChunk, constBumpNextChunk_ * 2u);
+    constBumpNextChunk_ = std::min(kConstBumpMaxChunk, usable * 2u);
   }
   outBuffer = constBumpBuffer_;
   outOffset = constBumpBaseOffset_ + constBumpCursor_;
@@ -1410,9 +1409,18 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     const ShaderConstantUsageBounds usage = vertex
         ? (s.vertexShader ? cachedVsUsage_.constants : ShaderConstantUsageBounds{})
         : (s.pixelShader ? cachedPsUsage_.constants : ShaderConstantUsageBounds{});
-    const auto bytes = vertex
-        ? uniform::vsConstantUploadBytes(uniform::makeVsConstantUploadPlan({}, usage))
-        : uniform::psConstantUploadBytes(uniform::makePsConstantUploadPlan({}, usage));
+    const auto bytes = [&]() noexcept -> u64 {
+      if (vertex) {
+        if (usage.indexedFloat && !usage.indexedInt && !usage.unknown && usage.intCount == 0u) {
+          return sizeof(s.vsConstF);
+        }
+        return uniform::vsConstantUploadBytes(uniform::makeVsConstantUploadPlan({}, usage));
+      }
+      if (usage.indexedFloat && !usage.indexedInt && !usage.unknown && usage.intCount == 0u) {
+        return sizeof(s.psConstF);
+      }
+      return uniform::psConstantUploadBytes(uniform::makePsConstantUploadPlan({}, usage));
+    }();
     const auto version = vertex ? s.vsBufferConstVersion : s.psBufferConstVersion;
     const bool zeroUsage = !usage.unknown && !usage.indexedFloat &&
         !usage.indexedInt && !usage.floatCount && !usage.intCount;
@@ -1428,8 +1436,36 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
           return logDirectWireFailure(activeSeqId_);
       }
     }
-    if (needSeqRefresh || boundConstBytes_[stage] < bytes ||
-        (!zeroUsage && boundConstVersion_[stage] != version)) {
+    bool skipUploadOutOfRange = false;
+    u64 shrunkValidBytes = boundConstBytes_[stage];
+    if (!needSeqRefresh && !zeroUsage && bytes > 0u &&
+        boundConstBytes_[stage] >= bytes &&
+        (!useArgbuf || uploadedConstSeq_[stage] == activeSeqId_) &&
+        has(dirty, bits) && boundConstVersion_[stage] != version &&
+        !usage.unknown && !usage.indexedFloat && !usage.indexedInt) {
+      const unsigned fBank = vertex ? 0u : 3u;
+      const unsigned iBank = vertex ? 1u : 4u;
+      const auto& fRange = s.constDirtyRanges[fBank];
+      const auto& iRange = s.constDirtyRanges[iBank];
+      u64 limit = boundConstBytes_[stage];
+      if (fRange.maxDirtyReg != 0u) {
+        limit = std::min(limit, static_cast<u64>(fRange.minDirtyReg) * 16u);
+      }
+      if (iRange.maxDirtyReg != 0u) {
+        const u64 floatBankBytes = vertex ? sizeof(s.vsConstF) : sizeof(s.psConstF);
+        limit = std::min(limit, floatBankBytes + static_cast<u64>(iRange.minDirtyReg) * 16u);
+      }
+      if (limit >= bytes) {
+        skipUploadOutOfRange = true;
+        shrunkValidBytes = limit;
+      }
+    }
+    if (skipUploadOutOfRange) {
+      boundConstBytes_[stage] = shrunkValidBytes;
+      uploadedConstBytes_[stage] = std::min(uploadedConstBytes_[stage], shrunkValidBytes);
+      boundConstVersion_[stage] = version;
+    } else if (needSeqRefresh || boundConstBytes_[stage] < bytes ||
+               (!zeroUsage && boundConstVersion_[stage] != version)) {
       if (bytes == 0u) {
         boundConstVersion_[stage] = version;
         boundConstBytes_[stage] = 0u;
