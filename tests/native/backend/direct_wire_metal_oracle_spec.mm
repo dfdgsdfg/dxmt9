@@ -1943,6 +1943,67 @@ int main() {
         dxmt9c_buffer_release(vbRed);
         dxmt9c_buffer_release(vbTwo);
       }
+      {
+        // Wave 4 GPU oracle: eager TBDR depth/stencil store elision (DontCare on
+        // full clear ahead, Store preserved across partial clear & chunk end).
+        Fixture elision;
+        auto drawZ = [&](Wire& w, float z, unsigned color) {
+          D9CCommandChunkWireDrawHeader h{};
+          h.primitiveType = 4;
+          h.primitiveCount = 1;
+          h.stride = sizeof(Vertex);
+          const std::array<Vertex, 3> tri{{
+              {-1, -1, z, 1, color},
+              {33, -1, z, 1, color},
+              {-1, 33, z, 1, color},
+          }};
+          auto sec = arraySection(25, tri);
+          sec.elementSize = 1;
+          sec.count = sec.bytes.size();
+          w.record(3, state(h, {sec}));
+        };
+        auto setDepthTest = [&](Wire& w) {
+          const auto ds = w.handle(elision.depth->wireIdentity);
+          w.record(28, state({}, {
+              arraySection(1, std::array<D9CCommandChunkWireRenderState, 3>{{
+                  {7, 1}, {14, 1}, {23, 2}}}),
+              section(8, D9CCommandChunkWireDepthStencilBinding{1, ds})}));
+        };
+
+        // 1) Full clear after Draw triggers eager DontCare; second draw at z=0.5
+        // must succeed because full clear reset depth back to 1.0.
+        {
+          Wire w;
+          bind(w, elision);
+          setDepthTest(w);
+          clear(w, 7, 0xff000000u, 1.0f);
+          drawZ(w, 0.2f, 0xff00ff00u);
+          clear(w, 7, 0xff000000u, 1.0f);
+          drawZ(w, 0.5f, 0xff0000ffu);
+          const auto px = verify("wave4-eager-ds-store-elision-full-clear", elision, w);
+          pixel(px, 8, 8, 0xff0000ffu);
+        }
+
+        // 2) Partial clear + chunk end must preserve depth outside partial rect [4..12).
+        {
+          Wire w1;
+          bind(w1, elision);
+          setDepthTest(w1);
+          clear(w1, 7, 0xff000000u, 1.0f);
+          drawZ(w1, 0.2f, 0xff00ff00u);
+          clear(w1, 7, 0xff000000u, 1.0f, 0u, /*partial=*/true);
+          elision.submit(w1);
+
+          Wire w2;
+          bind(w2, elision);
+          setDepthTest(w2);
+          clear(w2, 1, 0xff000000u, 1.0f);
+          drawZ(w2, 0.5f, 0xffff0000u);
+          const auto px2 = verify("wave4-eager-ds-store-preserved-partial-and-chunk", elision, w2);
+          pixel(px2, 8, 8, 0xffff0000u);
+          pixel(px2, 2, 2, 0xff000000u);
+        }
+      }
       // This changes admitted input, not readback bytes: the same comparator
       // must reject the mutated full-screen diffuse draw on two consecutive runs.
       Wire original, mutated;

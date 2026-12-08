@@ -598,11 +598,77 @@ void deferredDepthStencilStoreDiscard() {
     require(fake.closeDiscards.size() == 2 && fake.closeDiscards[0] == 0u && fake.closeDiscards[1] == 0u);
   }
 }
+
+void eagerDepthStencilStoreElision() {
+  DirectEncodeChunkOptions options;
+  options.midChunkPolicy = MidChunkCommitPolicy::PerRenderPass;
+
+  // 1) Draw(DS) -> Const -> FullClear(Z|S): openRenderPass receives eagerDiscard=6 once.
+  {
+    DirectMetalEncoder encoder;
+    encoder.state().bindToCurrentThread();
+    FakeMetalBackendOps fake;
+    Builder b;
+    b.bind();
+    b.add(1, draw());
+    b.add(14, bytes(D9CCommandChunkWireSetConst{0, 0}));
+    b.clear(6u);
+    b.add(1, draw());
+    b.seal();
+    const auto r = encoder.encodeWireChunk(b.chunk, fake, options);
+    require(r.succeeded && r.discardedDepthStores == 1 && r.discardedStencilStores == 1);
+    require(fake.openEagerDiscards.size() == 2 &&
+            fake.openEagerDiscards[0] == 6u && fake.openEagerDiscards[1] == 0u);
+    require(allocations == 0);
+  }
+  // 2) Partial rect / scissor clip / DS switch / RAW hazard / chunk end -> eager=0.
+  for (int scenario = 0; scenario < 5; ++scenario) {
+    DirectMetalEncoder encoder;
+    encoder.state().bindToCurrentThread();
+    FakeMetalBackendOps fake;
+    if (scenario == 1) fake.clipped = true;
+    Builder b;
+    b.bind();
+    b.add(1, draw());
+    if (scenario == 0) b.clear(6u, 0u, true);
+    else if (scenario == 1) b.clear(6u);
+    else if (scenario == 2) {
+      b.add(28, draw({section(8, D9CCommandChunkWireDepthStencilBinding{1, 3})}));
+      b.clear(6u);
+    } else if (scenario == 3) {
+      // Handle index 2 is DS0 in Builder; binding it as texture triggers RAW split.
+      b.add(28, draw({section(2, D9CCommandChunkWireTextureBinding{0, 1, 2, 0})}));
+      b.add(1, draw());
+      b.clear(6u);
+    }
+    b.seal();
+    const auto r = encoder.encodeWireChunk(b.chunk, fake, options);
+    require(r.succeeded);
+    require(!fake.openEagerDiscards.empty() && fake.openEagerDiscards[0] == 0u);
+  }
+  // 3) PerNRecords split before Clear -> openRenderPass must NOT discard eagerly.
+  {
+    DirectEncodeChunkOptions perN;
+    perN.midChunkPolicy = MidChunkCommitPolicy::PerNRecords;
+    perN.midChunkCap = 1;
+    DirectMetalEncoder encoder;
+    encoder.state().bindToCurrentThread();
+    FakeMetalBackendOps fake;
+    Builder b;
+    b.bind();
+    b.add(1, draw());
+    b.clear(6u);
+    b.seal();
+    const auto r = encoder.encodeWireChunk(b.chunk, fake, perN);
+    require(r.succeeded && !fake.openEagerDiscards.empty() && fake.openEagerDiscards[0] == 0u);
+  }
+}
 } // namespace
 int main() {
   constantVersions(); coverage(); constantsAndFailure(); clears(); hazardAndUp(); shaderAndAllocation();
   sparseNoOpsAndTextureMask();
-  deferredPasses(); lifecycleNegativeTraces(); sampledTextureHazardMask(); deferredDepthStencilStoreDiscard();
+  deferredPasses(); lifecycleNegativeTraces(); sampledTextureHazardMask();
+  deferredDepthStencilStoreDiscard(); eagerDepthStencilStoreElision();
   policies(); modelStateTraces(); sparseDomains();
   std::printf("%u checks passed; warm encode allocations: %zu\n", checks, allocations);
 }

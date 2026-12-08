@@ -74,7 +74,8 @@ PendingClearEligibilityInput MetalDirectBackendOps::resolveAttachmentClearFacts(
 }
 
 bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rts,
-    core::Handle ds, const PendingClearState* clear, ActivePassWriteTextures& writesOut) {
+    core::Handle ds, const PendingClearState* clear, ActivePassWriteTextures& writesOut,
+    std::uint8_t eagerDiscardAspects) {
   writesOut = {};
   if (failed_ || renderPassOpen_) return logDirectWireFailure(activeSeqId_);
   WMTRenderPassInfo info{};
@@ -110,6 +111,7 @@ bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rt
     a.clear_color = {color.r, color.g, color.b, color.a};
   }
   bool depthStorePending = false, stencilStorePending = false;
+  bool depthEagerDiscard = false, stencilEagerDiscard = false;
   if (ds) {
     const auto* s = queue_.pool().findSurface(ds.value);
     if (!s || !s->texture || !s->desc.depthStencil) return logDirectWireFailure(activeSeqId_);
@@ -129,7 +131,10 @@ bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rt
       depthFormat = WMT::Texture{s->texture.handle}.pixelFormat();
       info.depth.texture = s->texture.handle;
       info.depth.load_action = match && (clear->aspects & 2u) ? WMTLoadActionClear : WMTLoadActionLoad;
-      info.depth.store_action = deferStore ? WMTStoreActionUnknown : WMTStoreActionStore;
+      depthEagerDiscard = !deferStore && ((eagerDiscardAspects & 2u) != 0u);
+      info.depth.store_action = deferStore
+          ? WMTStoreActionUnknown
+          : (depthEagerDiscard ? WMTStoreActionDontCare : WMTStoreActionStore);
       depthStorePending = deferStore;
       info.depth.clear_depth = clear ? clear->z : 1.0;
     }
@@ -137,7 +142,10 @@ bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rt
       stencilFormat = WMT::Texture{s->texture.handle}.pixelFormat();
       info.stencil.texture = s->texture.handle;
       info.stencil.load_action = match && (clear->aspects & 4u) ? WMTLoadActionClear : WMTLoadActionLoad;
-      info.stencil.store_action = deferStore ? WMTStoreActionUnknown : WMTStoreActionStore;
+      stencilEagerDiscard = !deferStore && ((eagerDiscardAspects & 4u) != 0u);
+      info.stencil.store_action = deferStore
+          ? WMTStoreActionUnknown
+          : (stencilEagerDiscard ? WMTStoreActionDontCare : WMTStoreActionStore);
       stencilStorePending = deferStore;
       info.stencil.clear_stencil = clear ? clear->stencil : 0;
     }
@@ -208,6 +216,8 @@ bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rt
   renderPassOpen_ = true;
   activeDepthStorePending_ = depthStorePending;
   activeStencilStorePending_ = stencilStorePending;
+  activeDepthEagerDiscard_ = depthEagerDiscard;
+  activeStencilEagerDiscard_ = stencilEagerDiscard;
   if (countersEnabled_) perf::countRenderPassBegin();
   return true;
 }
@@ -266,7 +276,8 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
         if (countersEnabled_)
           perf::countRenderPassStoreActionDepth(static_cast<std::uint32_t>(depthAction));
       } else if (activeDepthFormat_ != WMTPixelFormatInvalid && countersEnabled_) {
-        perf::countRenderPassStoreActionDepth(static_cast<std::uint32_t>(WMTStoreActionStore));
+        perf::countRenderPassStoreActionDepth(static_cast<std::uint32_t>(
+            activeDepthEagerDiscard_ ? WMTStoreActionDontCare : WMTStoreActionStore));
       }
       if (activeStencilStorePending_) {
         const WMTStoreAction stencilAction =
@@ -275,7 +286,8 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
         if (countersEnabled_)
           perf::countRenderPassStoreActionStencil(static_cast<std::uint32_t>(stencilAction));
       } else if (activeStencilFormat_ != WMTPixelFormatInvalid && countersEnabled_) {
-        perf::countRenderPassStoreActionStencil(static_cast<std::uint32_t>(WMTStoreActionStore));
+        perf::countRenderPassStoreActionStencil(static_cast<std::uint32_t>(
+            activeStencilEagerDiscard_ ? WMTStoreActionDontCare : WMTStoreActionStore));
       }
       activeRenderEncoder_.endEncoding();
     }
@@ -293,6 +305,8 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
   activePassVisibilityBufferHandle_ = NULL_OBJECT_HANDLE;
   activeDepthStorePending_ = false;
   activeStencilStorePending_ = false;
+  activeDepthEagerDiscard_ = false;
+  activeStencilEagerDiscard_ = false;
   renderPassOpen_ = false;
 }
 

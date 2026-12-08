@@ -52,7 +52,8 @@ public:
 
 
   bool openRenderPass(const std::array<core::Handle, 4>& rts, core::Handle ds,
-      const PendingClearState* pendingClear, ActivePassWriteTextures& writesOut) override;
+      const PendingClearState* pendingClear, ActivePassWriteTextures& writesOut,
+      std::uint8_t eagerDiscardAspects = 0u) override;
   void closeRenderPass() override;
   void closeRenderPassWithDiscard(std::uint8_t discardAspects) override;
   bool emitImmediateClear(const D9CCommandChunkWireClear& clear,
@@ -208,6 +209,8 @@ private:
   bool renderPassOpen_ = false;
   bool activeDepthStorePending_ = false;
   bool activeStencilStorePending_ = false;
+  bool activeDepthEagerDiscard_ = false;
+  bool activeStencilEagerDiscard_ = false;
   static constexpr std::size_t kVisibilitySlotsPerBuffer = 512u;
   struct VisibilityBufferSlice {
     WMT::Reference<WMT::Buffer> buffer;

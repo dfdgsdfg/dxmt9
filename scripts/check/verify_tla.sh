@@ -26,6 +26,7 @@ normal_models=(
   EncoderLifecycle
   LockScopeRefinement
   NoOverwriteByteRange
+  PassStoreElisionRefinement
   PeRecorderCommit
   PeRecorderScalarProjection
   PeRecorderSemanticProjection
@@ -51,10 +52,10 @@ normal_models=(
   WsiPresenterReplacement
 )
 
-expected_normal_count=39
+expected_normal_count=40
 expected_progress_count=4
-expected_counterexample_count=102
-expected_cfg_count=145
+expected_counterexample_count=104
+expected_cfg_count=148
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -109,6 +110,8 @@ counterexample_models=(
   "DirectWireStateRefinement|.missed-raw-hazard.counterexample|Invariant NoActivePassRawRead is violated"
   "DynamicBufferStagedRingRefinement|.missing-hazard-flush.counterexample|Invariant DrawsObserveCommittedBytes is violated"
   "DynamicBufferStagedRingRefinement|.reuse-in-flight-backing.counterexample|Invariant NoOverwriteInFlightBacking is violated"
+  "PassStoreElisionRefinement|.chunk-end-discard.counterexample|Invariant ObservedDepthStencilMatchesReference is violated"
+  "PassStoreElisionRefinement|.partial-clear-discard.counterexample|Invariant ObservedDepthStencilMatchesReference is violated"
   "TracingGpuRetirement|.early-publication.counterexample|Invariant NoCompletionBeforePublication is violated"
   "TracingGpuRetirement|.stale-ticket.counterexample|Invariant NoStaleCompletion is violated"
   "TracingGpuRetirement|.early-reuse.counterexample|Invariant NoReuseBeforeConsumption is violated"
