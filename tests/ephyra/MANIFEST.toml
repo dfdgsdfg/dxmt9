@@ -95,13 +95,31 @@ tla_models = ["DrawPsoIdentity", "PsoSlotPublication"]
 exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixels", "libc-malloc", "nan-float-equality", "upstream-generator-evolution", "benchmark-timing"]
 
 [[target]]
-id = "buffer_rename_ring"
-status = "planned"
-abi_entry = "dxmt9_ephyra_run_buffer_rename_ring"
+id = "resource-lifetime-reclaim"
+status = "active"
+abi_entry = "dxmt9_ephyra_resource_lifetime_reclaim"
 oracle_kind = "invariant-tla-mirror"
-requirements = ["R-BACK-5.8", "R-BACK-5.11", "R-BACK-5.12"]
-tla_models = ["BufferBackingVersioning", "NoOverwriteByteRange"]
-exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixels"]
+requirements = ["R-BACK-5.*", "R-VERIF-8.6", "R-VERIF-8.7"]
+tla_models = ["ResourceLifetime", "ProducerMarkReclaim", "LockScopeRefinement"]
+exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixels", "libc-malloc", "nan-float-equality", "upstream-generator-evolution", "benchmark-timing"]
+
+[[target]]
+id = "segmented-transport-registry"
+status = "active"
+abi_entry = "dxmt9_ephyra_segmented_transport_registry"
+oracle_kind = "invariant-tla-mirror"
+requirements = ["R-CORE-REC-7.6", "R-VERIF-2.24", "R-VERIF-8.6", "R-VERIF-8.7"]
+tla_models = ["SegmentedTransportV1", "WireObjectRegistry"]
+exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixels", "libc-malloc", "nan-float-equality", "upstream-generator-evolution", "benchmark-timing"]
+
+[[target]]
+id = "present-wsi-tokens"
+status = "active"
+abi_entry = "dxmt9_ephyra_present_wsi_tokens"
+oracle_kind = "invariant-tla-mirror"
+requirements = ["R-BACK-2.51", "R-VERIF-8.6", "R-VERIF-8.7"]
+tla_models = ["PresentFrameLatency", "PresentIdAba", "DrawableToken", "WsiPresenterReplacement"]
+exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixels", "libc-malloc", "nan-float-equality", "upstream-generator-evolution", "benchmark-timing"]
 
 # No retained discovery receipts or counterexamples yet. A deterministic local
 # campaign is not a discovered bug, a graduated regression, or a benchmark.

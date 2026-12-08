@@ -212,3 +212,86 @@ d3dbc_smoke = executable(
   install: false,
 )
 test('dxmt9-ephyra-d3dbc-msl-lowering-smoke', d3dbc_smoke)
+
+resource_lifetime_reclaim = shared_library(
+  'dxmt9_ephyra_resource_lifetime_reclaim',
+  ['resource_lifetime_reclaim_abi.cpp'],
+  include_directories: [
+    dxmt9_inc,
+    include_directories('../../src/dxmt9'),
+    include_directories('../../src/d3d9'),
+  ],
+  cpp_args: coverage_args,
+  link_args: ['-fprofile-instr-generate'],
+  install: false,
+)
+alias_target('dxmt9-ephyra-resource-lifetime-reclaim', resource_lifetime_reclaim)
+rl_smoke_source = configure_file(
+  input: 'resource_lifetime_reclaim_abi.h',
+  output: 'resource_lifetime_reclaim_smoke.c',
+  copy: true,
+)
+rl_smoke = executable(
+  'dxmt9-ephyra-resource-lifetime-reclaim-smoke',
+  rl_smoke_source,
+  c_args: ['-DDXMT9_EPHYRA_SMOKE_MAIN'],
+  link_with: resource_lifetime_reclaim,
+  install: false,
+)
+test('dxmt9-ephyra-resource-lifetime-reclaim-smoke', rl_smoke)
+
+segmented_transport_registry = shared_library(
+  'dxmt9_ephyra_segmented_transport_registry',
+  [
+    'segmented_transport_registry_abi.cpp',
+    '../../src/d3d9/device_c_chunk_registry.cpp',
+    '../../src/d3d9/device_c_chunk_validate.cpp',
+  ],
+  include_directories: [
+    dxmt9_inc,
+    include_directories('../../src'),
+    include_directories('../../src/d3d9'),
+    include_directories('../../src/dxmt9'),
+  ],
+  dependencies: [dxmt9_util_dep],
+  cpp_args: coverage_args,
+  link_args: ['-fprofile-instr-generate'],
+  install: false,
+)
+alias_target('dxmt9-ephyra-segmented-transport-registry', segmented_transport_registry)
+str_smoke_source = configure_file(
+  input: 'segmented_transport_registry_abi.h',
+  output: 'segmented_transport_registry_smoke.c',
+  copy: true,
+)
+str_smoke = executable(
+  'dxmt9-ephyra-segmented-transport-registry-smoke',
+  str_smoke_source,
+  c_args: ['-DDXMT9_EPHYRA_SMOKE_MAIN'],
+  link_with: segmented_transport_registry,
+  install: false,
+)
+test('dxmt9-ephyra-segmented-transport-registry-smoke', str_smoke)
+
+present_wsi_tokens = shared_library(
+  'dxmt9_ephyra_present_wsi_tokens',
+  ['present_wsi_tokens_abi.cpp'],
+  include_directories: [dxmt9_inc, include_directories('../../src/dxmt9')],
+  cpp_args: coverage_args,
+  link_args: ['-fprofile-instr-generate'],
+  install: false,
+)
+alias_target('dxmt9-ephyra-present-wsi-tokens', present_wsi_tokens)
+pwt_smoke_source = configure_file(
+  input: 'present_wsi_tokens_abi.h',
+  output: 'present_wsi_tokens_smoke.c',
+  copy: true,
+)
+pwt_smoke = executable(
+  'dxmt9-ephyra-present-wsi-tokens-smoke',
+  pwt_smoke_source,
+  c_args: ['-DDXMT9_EPHYRA_SMOKE_MAIN'],
+  link_with: present_wsi_tokens,
+  install: false,
+)
+test('dxmt9-ephyra-present-wsi-tokens-smoke', pwt_smoke)
