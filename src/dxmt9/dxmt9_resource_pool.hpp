@@ -155,6 +155,7 @@
 #include "dxmt9_heap_manager.hpp"
 #include "dxmt9_managed_mutation_lease.hpp"
 #include "dxmt9_mark_reclaim_predicates.hpp"
+#include "dxmt9_residency_set.hpp"
 #include "dxmt9_resource_lifetime.hpp"
 #include "dxmt9_upload_arena_lock_diag.hpp"
 #include "../winemetal/Metal.hpp"
@@ -668,12 +669,22 @@ class HandleArena {
                       });
   }
 
-  void clear() noexcept {
+  template <typename BeforeErase>
+  void clear(BeforeErase&& beforeErase) noexcept {
     std::unique_lock lock(mutex_);
+    for (auto& slot : slots_) {
+      if (slot.record) {
+        beforeErase(*slot.record);
+      }
+    }
     slots_.clear();
     freeList_.clear();
     pendingDestroySlots_.clear();
     pendingDestroyCount_.store(0u, std::memory_order_release);
+  }
+
+  void clear() noexcept {
+    clear([](const Record&) {});
   }
 
  private:
@@ -863,6 +874,10 @@ struct Pool {
   HeapManager& heapManager() noexcept { return heapManager_; }
   const HeapManager& heapManager() const noexcept { return heapManager_; }
 
+  ResidencySetTracker* residencySet_ = nullptr;
+  void setResidencySet(ResidencySetTracker* tracker) noexcept { residencySet_ = tracker; }
+  ResidencySetTracker* residencySet() const noexcept { return residencySet_; }
+
   // Lookup helpers — return nullptr on miss. Safe to call from the
   // encoder thread without holding the queue mutex; the returned
   // pointer remains valid for the duration of a single encodeChunk
@@ -887,16 +902,7 @@ struct Pool {
   bool markSurfaceDestroyAndGc(u64 handleValue, u64 completedSeqId);
 
   // Drop ALL records (teardown path; bypasses destroyPending / seq checks).
-  void purgeAll() noexcept {
-    bufferArena_.clear();
-    textureArena_.clear();
-    surfaceArena_.clear();
-    // R-BACK-14.* — drop all heap instances after the records that
-    // referenced them are gone. Order matters: arena.clear releases the
-    // WMT::Reference<Buffer/Texture> suballocations first; only then is
-    // it safe to drop the owning MTLHeaps.
-    heapManager_.purgeAll();
-  }
+  void purgeAll() noexcept;
 
   // Record a CPU-visible write to a buffer. MANAGED writes rotate to an idle
   // or fresh Shared Metal backing before the full CPU shadow is copied;

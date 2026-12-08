@@ -178,6 +178,7 @@ bool readbackRawColorTexture(CommandQueue& queue, resources::Pool& pool,
                 static_cast<std::uint64_t>(sourceRect.top), 0u},
       WMTSize{width, height, 1u}, buffer, 0u, pitch, byteCount);
   blit.endEncoding();
+  queue.commitResidencySetIfDirty();
   command.commit();
   const auto started = std::chrono::steady_clock::now();
   command.waitUntilCompleted();
@@ -834,6 +835,7 @@ bool readbackSurface(CommandQueue& queue,
                                 srcOrigin, srcSize,
                                 WMT::Texture{stagingTexture.handle}, 0, 0, dstOrigin);
   blit.endEncoding();
+  queue.commitResidencySetIfDirty();
   commandBuffer.commit();
   const auto copyStarted = std::chrono::steady_clock::now();
   commandBuffer.waitUntilCompleted();
@@ -871,6 +873,7 @@ bool readbackSurface(CommandQueue& queue,
                                       0, pixels.pitch, 0);
         blit2.endEncoding();
       }
+      queue.commitResidencySetIfDirty();
       cmdBuf2.commit();
       const auto readStarted = std::chrono::steady_clock::now();
       cmdBuf2.waitUntilCompleted();
@@ -965,8 +968,10 @@ bool checkedD24X8Layout(std::uint32_t width, std::uint32_t height,
   return bytes != 0u;
 }
 
-bool commandBufferCompleted(WMT::Reference<WMT::CommandBuffer>& commandBuffer) {
+bool commandBufferCompleted(CommandQueue& queue,
+                            WMT::Reference<WMT::CommandBuffer>& commandBuffer) {
   if (!commandBuffer) return false;
+  queue.commitResidencySetIfDirty();
   commandBuffer.commit();
   const auto started = std::chrono::steady_clock::now();
   commandBuffer.waitUntilCompleted();
@@ -1043,7 +1048,7 @@ bool captureCanonicalD24X8Depth(CommandQueue& queue,
       canonical, 0u, 0u, WMTOrigin{0u, 0u, 0u},
       WMTSize{desc.width, desc.height, 1u}, buffer, 0u, pitch, byteCount);
   blit.endEncoding();
-  if (!commandBufferCompleted(commandBuffer)) return false;
+  if (!commandBufferCompleted(queue, commandBuffer)) return false;
 
   try {
     depth.bytes.resize(byteCount);
@@ -1119,7 +1124,7 @@ bool seedCanonicalD24X8Depth(CommandQueue& queue,
   encoder.setFragmentTexture(upload, 0u);
   encoder.drawPrimitives(WMTPrimitiveTypeTriangle, 0u, 3u);
   encoder.endEncoding();
-  return commandBufferCompleted(commandBuffer);
+  return commandBufferCompleted(queue, commandBuffer);
 }
 
 }  // namespace dxmt9::encoders

@@ -47,10 +47,12 @@ CommandQueue::CommandQueue(WMT::Device device, core::BackendLimits limits)
   queue_ = device_.newCommandQueue(0);
   if (!queue_) return;
   queueView_ = WMT::CommandQueue{queue_.handle};
-  transientArena_.init(device_);
+  residencySet_.init(device_, queueView_);
+  transientArena_.init(device_, &residencySet_);
   pool_.setHasUnifiedMemory(device_.hasUnifiedMemory());
   pool_.setSupportsApple3(device_.supportsFamily(WMTGPUFamilyApple3));
-  pool_.heapManager().init(device_, pool_.hasUnifiedMemory_, queueView_);
+  pool_.setResidencySet(&residencySet_);
+  pool_.heapManager().init(device_, pool_.hasUnifiedMemory_, queueView_, &residencySet_);
   initializer_ = std::make_unique<resources::Initializer>(*this, pool_, device_);
   directEncodeThread_ = std::thread([this] { runDirectWireEncodeLoop(); });
 }
@@ -59,6 +61,10 @@ CommandQueue::~CommandQueue() {
   if (queue_) (void)drainDirectEncodeQueue();
   directEncodeQueue_.requestShutdown();
   if (directEncodeThread_.joinable()) directEncodeThread_.join();
+  initializer_.reset();
+  transientArena_.purgeAll();
+  pool_.purgeAll();
+  residencySet_.shutdown();
 }
 CommandQueue::TransientBufferReservation CommandQueue::reserveTransientBuffer(
     std::size_t size, std::size_t alignment, std::uint64_t seqId) {
@@ -203,6 +209,7 @@ core::HResult CommandQueue::generateTextureMipSublevels(core::TextureHandle hand
   }
   blit.generateMipmaps(WMT::Texture{texture.handle});
   blit.endEncoding();
+  commitResidencySetIfDirty();
   commandBuffer.commit();
   const auto started = std::chrono::steady_clock::now();
   commandBuffer.waitUntilCompleted();

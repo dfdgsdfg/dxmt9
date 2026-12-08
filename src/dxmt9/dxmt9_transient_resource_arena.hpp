@@ -9,6 +9,10 @@
 #include <span>
 #include <vector>
 
+namespace dxmt9 {
+class ResidencySetTracker;
+}
+
 namespace dxmt9::transient {
 
 struct BufferSlice {
@@ -36,10 +40,12 @@ struct BufferReservation {
 class ResourceArena {
  public:
   ResourceArena() = default;
+  ~ResourceArena();
   ResourceArena(const ResourceArena&) = delete;
   ResourceArena& operator=(const ResourceArena&) = delete;
 
-  void init(WMT::Device device) noexcept;
+  void init(WMT::Device device, ResidencySetTracker* residencySet = nullptr) noexcept;
+  void purgeAll() noexcept;
 
   BufferSlice uploadBuffer(std::span<const std::byte> bytes,
                            std::size_t alignment,
@@ -81,6 +87,7 @@ class ResourceArena {
   void reclaimUnlocked(std::uint64_t completedSeqId);
 
   WMT::Device device_{};
+  ResidencySetTracker* residencySet_ = nullptr;
   std::mutex mutex_{};
   WMT::Reference<WMT::Buffer> slab_{};
   std::byte* slabContents_ = nullptr;

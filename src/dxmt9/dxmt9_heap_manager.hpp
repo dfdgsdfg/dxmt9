@@ -48,6 +48,7 @@
 
 #include "dxmt9/core.hpp"
 #include "dxmt9/core_constants.hpp"
+#include "dxmt9_residency_set.hpp"
 #include "../winemetal/Metal.hpp"
 
 #include <array>
@@ -91,12 +92,14 @@ class HeapManager {
   HeapManager(const HeapManager&) = delete;
   HeapManager& operator=(const HeapManager&) = delete;
 
-  // Bind to the queue's WMT device + cached unified-memory probe. When `queue`
-  // is non-null on macOS 15+, also attach a queue-scoped MTLResidencySet so
-  // heaps stay resident across command buffers without per-encoder useHeap().
-  void init(WMT::Device device, bool hasUnifiedMemory, WMT::CommandQueue queue = {}) noexcept;
+  // Bind to the queue's WMT device + cached unified-memory probe. When `sharedResidency`
+  // is active, heaps share the queue-wide MTLResidencySet instead of attaching a second set.
+  void init(WMT::Device device, bool hasUnifiedMemory, WMT::CommandQueue queue = {},
+            ResidencySetTracker* sharedResidency = nullptr) noexcept;
 
-  bool usesResidencySet() const noexcept { return bool(residencySet_); }
+  bool usesResidencySet() const noexcept {
+    return bool(residencySet_) || (sharedResidency_ && sharedResidency_->active());
+  }
 
   // R-BACK-14.2: classify a hypothetical allocation. Returns eligibility
   // + family. Inputs match what the resource pool already has at create
@@ -183,6 +186,7 @@ class HeapManager {
   WMT::Device device_{};
   WMT::CommandQueue queue_{};
   WMT::Reference<WMT::ResidencySet> residencySet_{};
+  ResidencySetTracker* sharedResidency_ = nullptr;
   bool hasUnifiedMemory_ = false;
   bool initialized_ = false;
 };

@@ -94,6 +94,7 @@ dxmt9_runtime_srcs = files(
   'dxmt9_perf_counters_test.cpp',
   'dxmt9_presenter.mm',
   'dxmt9_presenter_macdrv.cpp',
+  'dxmt9_residency_set.mm',
   'dxmt9_signposts.cpp',
   'dxmt9_transient_resource_arena.cpp',
   'dxmt9_upload_arena_lock_diag.cpp',
