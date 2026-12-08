@@ -1,6 +1,7 @@
 #import <Metal/Metal.h>
 
 #include "dxmt9_direct_metal_backend_internal.hpp"
+#include "dxmt9_metal_direct.hpp"
 #include "dxmt9_presenter.hpp"
 #include "dxmt9_direct_wire_error.hpp"
 #include "dxmt9_perf_counters.hpp"
@@ -57,7 +58,9 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters, bool si
     // No new uploads means this CB already waits on the returned old value.
     if (uploads.didFlush && uploads.event && uploads.value) {
       if (renderPassOpen_) closeRenderPass();
-      activeCommandBuffer_.encodeWaitForEvent(WMT::Event{uploads.event.handle}, uploads.value);
+      [metal_direct::mtlCommandBuffer(activeCommandBuffer_)
+          encodeWaitForEvent:metal_direct::mtlEvent(uploads.event.handle)
+                       value:uploads.value];
     }
   }
 }
@@ -78,8 +81,11 @@ bool MetalDirectBackendOps::ensureActiveCommandBuffer() {
     failed_ = true;
     return logDirectWireFailure(activeSeqId_);
   }
-  if (uploads.event && uploads.value)
-    activeCommandBuffer_.encodeWaitForEvent(WMT::Event{uploads.event.handle}, uploads.value);
+  if (uploads.event && uploads.value) {
+    [metal_direct::mtlCommandBuffer(activeCommandBuffer_)
+        encodeWaitForEvent:metal_direct::mtlEvent(uploads.event.handle)
+                     value:uploads.value];
+  }
   return true;
 }
 
@@ -151,7 +157,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
             perf::countGpuCommandBufferTime(static_cast<std::uint64_t>((gpuEnd - gpuStart) * 1.0e9));
         }
       }];
-      activeCommandBuffer_.commit();
+      [native commit];
       committedPrefixFence_ = activeCommandBufferOwner_;
       ++committedSubCbs_;
       activeCommandBuffer_ = {};
@@ -215,9 +221,11 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
     }
     queue->completeDirectWireChunk(seq, present, ordinal,
         selfOk &&
-        (!prefix || WMT::CommandBuffer{prefix.handle}.status() == WMTCommandBufferStatusCompleted));
+        (!prefix ||
+         [metal_direct::mtlCommandBuffer(WMT::CommandBuffer{prefix.handle}) status] ==
+             MTLCommandBufferStatusCompleted));
   }];
-  activeCommandBuffer_.commit();
+  [native commit];
   activeCommandBuffer_ = {};
   activeCommandBufferOwner_ = {};
   committedPrefixFence_ = {};
@@ -247,11 +255,12 @@ bool MetalDirectBackendOps::drainCommittedPrefixFence() {
   if (!fence) {
     fence = queue_.newCommandBuffer();
     if (!fence) return logDirectWireFailure(activeSeqId_);
-    fence.commit();
+    [metal_direct::mtlCommandBuffer(fence) commit];
   }
-  fence.waitUntilCompleted();
+  id<MTLCommandBuffer> mtlFence = metal_direct::mtlCommandBuffer(fence);
+  [mtlFence waitUntilCompleted];
   committedPrefixFence_ = {};
-  return fence.status() == WMTCommandBufferStatusCompleted;
+  return [mtlFence status] == MTLCommandBufferStatusCompleted;
 }
 
 } // namespace dxmt9::direct_wire

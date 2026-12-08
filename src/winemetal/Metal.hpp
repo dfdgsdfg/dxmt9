@@ -219,23 +219,11 @@ Object::description() {
 
 class Error : public Object {
 public:
-  // Underlying NSError code (NSInteger). Meaningful only relative to
-  // `domain()`. Returns 0 when this Error is empty / nil.
+  // Underlying NSError code (NSInteger). Returns 0 when this Error is empty / nil.
   int64_t
   code() {
     return NSError_code(handle);
   }
-
-  // Underlying NSErrorDomain handle (NSString*). Returns NULL_OBJECT_HANDLE
-  // when this Error is empty / nil.
-  obj_handle_t
-  domain() {
-    return NSError_domain(handle);
-  }
-};
-
-class DispatchData : public Object {
-public:
 };
 
 class Event : public Object {
@@ -249,24 +237,10 @@ public:
     return MTLSharedEvent_signaledValue(handle);
   }
 
-  void
-  signalValue(uint64_t value) {
-    MTLSharedEvent_signalValue(handle, value);
-  }
-
-  mach_port_t
-  createMachPort() {
-    return MTLSharedEvent_createMachPort(handle);
-  }
-
   bool
   waitUntilSignaledValue(uint64_t value, uint64_t timeout) {
     return MTLSharedEvent_waitUntilSignaledValue(handle, value, timeout);
   }
-};
-
-class Fence : public Object {
-public:
 };
 
 class CounterSampleBuffer : public Object {
@@ -320,16 +294,6 @@ public:
   }
 
   uint64_t
-  depth() {
-    return MTLTexture_depth(handle);
-  }
-
-  uint64_t
-  arrayLength() {
-    return MTLTexture_arrayLength(handle);
-  }
-
-  uint64_t
   mipmapLevelCount() {
     return MTLTexture_mipmapLevelCount(handle);
   }
@@ -355,23 +319,6 @@ public:
   void
   setLabel(String label) {
     MTLBuffer_setLabel(handle, label);
-  }
-
-  Reference<Texture>
-  newTexture(WMTTextureInfo &info, uint64_t offset, uint64_t bytes_per_row) {
-    return Reference<Texture>(MTLBuffer_newTexture(handle, &info, offset, bytes_per_row));
-  }
-
-  void
-  didModifyRange(uint64_t start, uint64_t length) {
-    MTLBuffer_didModifyRange(handle, start, length);
-  }
-
-  void
-  updateContents(uint64_t offset, const void *data, uint64_t length) {
-    WMTConstMemoryPointer ptr;
-    ptr.set(data);
-    MTLBuffer_updateContents(handle, offset, ptr, length);
   }
 
   uint64_t
@@ -447,11 +394,6 @@ public:
   }
 
   uint64_t
-  size() const {
-    return MTLHeap_size(handle);
-  }
-
-  uint64_t
   usedSize() const {
     return MTLHeap_usedSize(handle);
   }
@@ -472,26 +414,6 @@ public:
   void
   setLabel(String label) {
     MTLCommandEncoder_setLabel(handle, label);
-  }
-
-  // M2 — debug-group push/pop. Use DebugGroupScope (below) for matched
-  // RAII at logical render-pass / blit / draw boundaries.
-  void
-  pushDebugGroup(String name) {
-    MTLCommandEncoder_pushDebugGroup(handle, name);
-  }
-
-  void
-  popDebugGroup() {
-    MTLCommandEncoder_popDebugGroup(handle);
-  }
-};
-
-class ComputePipelineState : public Object {
-public:
-  void
-  setLabel(String label) {
-    MTLComputePipelineState_setLabel(handle, label);
   }
 };
 
@@ -592,13 +514,6 @@ public:
     MTLRenderCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
   };
 
-  // R-BACK-5.x / R-BACK-14.* — mark every heap-suballocated resource as
-  // resident on this encoder.
-  void
-  useHeap(Heap heap) {
-    MTLRenderCommandEncoder_useHeap(handle, heap.handle);
-  }
-
   void
   setRenderPipelineState(RenderPipelineState pso) {
     struct wmtcmd_render_setpso cmd;
@@ -674,26 +589,6 @@ public:
     cmd.viewport_count = 1;
     MTLRenderCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
   };
-
-  void
-  waitForFence(Fence fence, WMTRenderStages before) {
-    struct wmtcmd_render_fence_op cmd;
-    cmd.type = WMTRenderCommandWaitForFence;
-    cmd.next.set(nullptr);
-    cmd.fence = fence.handle;
-    cmd.stages = before;
-    MTLRenderCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  }
-
-  void
-  updateFence(Fence fence, WMTRenderStages after) {
-    struct wmtcmd_render_fence_op cmd;
-    cmd.type = WMTRenderCommandUpdateFence;
-    cmd.next.set(nullptr);
-    cmd.fence = fence.handle;
-    cmd.stages = after;
-    MTLRenderCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  }
 
   void
   setDepthStencilState(DepthStencilState dsso, uint8_t stencil_ref = 0) {
@@ -854,38 +749,11 @@ public:
   }
 };
 
-class ParallelRenderCommandEncoder : public CommandEncoder {
-public:
-  RenderCommandEncoder
-  renderCommandEncoder() {
-    return RenderCommandEncoder{
-        MTLParallelRenderCommandEncoder_renderCommandEncoder(handle)};
-  }
-};
-
 class BlitCommandEncoder : public CommandEncoder {
 public:
   void
   encodeCommands(const wmtcmd_blit_nop *cmd_head) {
     MTLBlitCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)cmd_head);
-  }
-
-  void
-  waitForFence(Fence fence) {
-    struct wmtcmd_blit_fence_op cmd;
-    cmd.type = WMTBlitCommandWaitForFence;
-    cmd.next.set(nullptr);
-    cmd.fence = fence.handle;
-    MTLBlitCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  }
-
-  void
-  updateFence(Fence fence) {
-    struct wmtcmd_blit_fence_op cmd;
-    cmd.type = WMTBlitCommandUpdateFence;
-    cmd.next.set(nullptr);
-    cmd.fence = fence.handle;
-    MTLBlitCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
   }
 
   void
@@ -970,39 +838,6 @@ public:
   }
 };
 
-class ComputeCommandEncoder : public CommandEncoder {
-public:
-  void
-  encodeCommands(const wmtcmd_compute_nop *cmd_head) {
-    MTLComputeCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)cmd_head);
-  }
-
-  void
-  waitForFence(Fence fence) {
-    struct wmtcmd_compute_fence_op cmd;
-    cmd.type = WMTComputeCommandWaitForFence;
-    cmd.next.set(nullptr);
-    cmd.fence = fence.handle;
-    MTLComputeCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  }
-
-  void
-  updateFence(Fence fence) {
-    struct wmtcmd_compute_fence_op cmd;
-    cmd.type = WMTComputeCommandUpdateFence;
-    cmd.next.set(nullptr);
-    cmd.fence = fence.handle;
-    MTLComputeCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  }
-
-  // R-BACK-5.x / R-BACK-14.* — mark every heap-suballocated resource as
-  // resident on this encoder.
-  void
-  useHeap(Heap heap) {
-    MTLComputeCommandEncoder_useHeap(handle, heap.handle);
-  }
-};
-
 class MetalDrawable : public Object {
 public:
   Texture
@@ -1029,27 +864,9 @@ public:
   };
 
   void
-  getProps(WMTLayerProps &props) {
-    MetalLayer_getProps(handle, &props);
-  };
-
-  void
   setMaximumDrawableCount(uint32_t count) {
     MetalLayer_setMaximumDrawableCount(handle, count);
   }
-
-  bool
-  setColorSpace(WMTColorSpace colorspace) {
-    return MetalLayer_setColorSpace(handle, colorspace);
-  };
-};
-
-class FXTemporalScaler : public Object {
-public:
-};
-
-class FXSpatialScaler : public Object {
-public:
 };
 
 class LogContainer : public Object {
@@ -1116,35 +933,14 @@ public:
     return MTLCommandBuffer_encodeSignalEvent(handle, event.handle, value);
   }
 
-  void
-  encodeWaitForEvent(Event event, uint64_t value) {
-    return MTLCommandBuffer_encodeWaitForEvent(handle, event.handle, value);
-  }
-
   RenderCommandEncoder
   renderCommandEncoder(WMTRenderPassInfo &info) {
     return RenderCommandEncoder{MTLCommandBuffer_renderCommandEncoder(handle, &info)};
   }
 
-  ParallelRenderCommandEncoder
-  parallelRenderCommandEncoder(WMTRenderPassInfo &info) {
-    return ParallelRenderCommandEncoder{
-        MTLCommandBuffer_parallelRenderCommandEncoder(handle, &info)};
-  }
-
   BlitCommandEncoder
   blitCommandEncoder() {
     return BlitCommandEncoder{MTLCommandBuffer_blitCommandEncoder(handle)};
-  }
-
-  BlitCommandEncoder
-  blitCommandEncoderWithSampleBuffers(WMTSampleBufferAttachmentInfo *attachments, uint64_t num_attachments) {
-    return BlitCommandEncoder{MTLCommandBuffer_blitCommandEncoderWithSampleBuffers(handle, attachments, num_attachments)};
-  }
-
-  ComputeCommandEncoder
-  computeCommandEncoder(bool concurrent) {
-    return ComputeCommandEncoder{MTLCommandBuffer_computeCommandEncoder(handle, concurrent)};
   }
 
   void
@@ -1155,19 +951,6 @@ public:
   void
   presentDrawableAfterMinimumDuration(MetalDrawable drawable, double after) {
     MTLCommandBuffer_presentDrawableAfterMinimumDuration(handle, drawable, after);
-  }
-
-  void
-  encodeSpatialScale(FXSpatialScaler scaler, Texture color, Texture output, Fence fence) {
-    MTLCommandBuffer_encodeSpatialScale(handle, scaler, color, output, fence);
-  }
-
-  void
-  encodeTemporalScale(
-      FXTemporalScaler scaler, Texture color, Texture output, Texture depth, Texture motion, Texture exposure,
-      Fence fence, const WMTFXTemporalScalerProps &props
-  ) {
-    MTLCommandBuffer_encodeTemporalScale(handle, scaler, color, output, depth, motion, exposure, fence, &props);
   }
 };
 
@@ -1216,11 +999,6 @@ public:
 
 class CommandQueue : public Object {
 public:
-  void
-  setLabel(String label) {
-    MTLCommandQueue_setLabel(handle, label);
-  }
-
   CommandBuffer
   commandBuffer() {
     return CommandBuffer{MTLCommandQueue_commandBuffer(handle)};
@@ -1250,15 +1028,6 @@ public:
   newFunction(const char *name) {
     return Reference<Function>(MTLLibrary_newFunction(handle, name));
   }
-
-  Reference<Function>
-  newFunctionWithConstants(
-      const char *name, const WMTFunctionConstant *constants, uint32_t num_constants, Error &error
-  ) {
-    return Reference<Function>(
-        MTLLibrary_newFunctionWithConstants(handle, name, constants, num_constants, &error.handle)
-    );
-  }
 };
 
 class BinaryArchive : public Object {
@@ -1276,19 +1045,9 @@ public:
     return MTLArgumentEncoder_encodedLength(handle);
   }
 
-  uint64_t
-  alignment() {
-    return MTLArgumentEncoder_alignment(handle);
-  }
-
   void
   setArgumentBuffer(Buffer buffer, uint64_t offset) {
     MTLArgumentEncoder_setArgumentBuffer(handle, buffer.handle, offset);
-  }
-
-  void
-  setBuffer(Buffer buffer, uint64_t offset, uint32_t index) {
-    MTLArgumentEncoder_setBuffer(handle, buffer.handle, offset, index);
   }
 
   void
@@ -1304,24 +1063,9 @@ public:
 
 class Device : public Object {
 public:
-  uint64_t
-  recommendedMaxWorkingSetSize() const {
-    return MTLDevice_recommendedMaxWorkingSetSize(handle);
-  }
-
-  uint64_t
-  currentAllocatedSize() const {
-    return MTLDevice_currentAllocatedSize(handle);
-  }
-
   String
   name() const {
     return String{MTLDevice_name(handle)};
-  }
-
-  uint64_t
-  registryID() const {
-    return MTLDevice_registryID(handle);
   }
 
   Reference<CommandQueue>
@@ -1332,11 +1076,6 @@ public:
   Reference<SharedEvent>
   newSharedEvent() {
     return Reference<SharedEvent>(MTLDevice_newSharedEvent(handle));
-  }
-
-  Reference<SharedEvent>
-  newSharedEventWithMachPort(mach_port_t mach_port) {
-    return Reference<SharedEvent>(MTLDevice_newSharedEventWithMachPort(handle, mach_port));
   }
 
   Reference<Buffer>
@@ -1367,92 +1106,15 @@ public:
     return Reference<Texture>(MTLDevice_newTexture(handle, &info));
   }
 
-  Reference<Library>
-  newLibrary(const void *bytecode, uint64_t bytecode_length, Error &error) {
-    auto data = DispatchData_alloc_init((uint64_t)bytecode, bytecode_length);
-    auto ret = Reference<Library>(MTLDevice_newLibrary(handle, data, &error.handle));
-    NSObject_release(data);
-    return ret;
-  }
-
-  Reference<Library>
-  newLibraryFromNativeBuffer(uint64_t bytecode, uint64_t bytecode_length, Error &error) {
-    auto data = DispatchData_alloc_init(bytecode, bytecode_length);
-    auto ret = Reference<Library>(MTLDevice_newLibrary(handle, data, &error.handle));
-    NSObject_release(data);
-    return ret;
-  }
-
-  Reference<Library>
-  newLibrary(DispatchData data, Error &error) {
-    return Reference<Library>(MTLDevice_newLibrary(handle, data, &error.handle));
-  }
-
-  Reference<ComputePipelineState>
-  newComputePipelineState(const Function &compute_function, Error &error) {
-    WMTComputePipelineInfo info;
-    info.compute_function = compute_function;
-    info.tgsize_is_multiple_of_sgwidth = false;
-    info.immutable_buffers = 0;
-    info.binary_archive_for_serialization = NULL_OBJECT_HANDLE;
-    info.binary_archives_for_lookup.set(nullptr);
-    info.num_binary_archives_for_lookup = 0;
-    info.fail_on_binary_archive_miss = false;
-    return Reference<ComputePipelineState>(MTLDevice_newComputePipelineState(handle, &info, &error.handle));
-  }
-
-  Reference<ComputePipelineState>
-  newComputePipelineState(const Function &compute_function, bool tgsize_is_multiple_of_sgwidth, Error &error) {
-    WMTComputePipelineInfo info;
-    info.compute_function = compute_function;
-    info.tgsize_is_multiple_of_sgwidth = tgsize_is_multiple_of_sgwidth;
-    info.immutable_buffers = 0;
-    info.binary_archive_for_serialization = NULL_OBJECT_HANDLE;
-    info.binary_archives_for_lookup.set(nullptr);
-    info.num_binary_archives_for_lookup = 0;
-    info.fail_on_binary_archive_miss = false;
-    return Reference<ComputePipelineState>(MTLDevice_newComputePipelineState(handle, &info, &error.handle));
-  }
-
   Reference<RenderPipelineState>
   newRenderPipelineState(const WMTRenderPipelineInfo &info, Error &error) {
     return Reference<RenderPipelineState>(MTLDevice_newRenderPipelineState(handle, &info, &error.handle));
-  }
-
-  Reference<ComputePipelineState>
-  newComputePipelineState(const WMTComputePipelineInfo &info, Error &error) {
-    return Reference<ComputePipelineState>(MTLDevice_newComputePipelineState(handle, &info, &error.handle));
-  }
-
-  Reference<RenderPipelineState>
-  newRenderPipelineState(const WMTMeshRenderPipelineInfo &info, Error &error) {
-    return Reference<RenderPipelineState>(MTLDevice_newMeshRenderPipelineState(handle, &info, &error.handle));
-  }
-
-  Reference<RenderPipelineState>
-  newRenderPipelineState(const WMTTileRenderPipelineInfo &info, Error &error) {
-    return Reference<RenderPipelineState>(MTLDevice_newTileRenderPipelineState(handle, &info, &error.handle));
   }
 
   Reference<RenderPipelineState>
   newRenderPipelineState(const WMTTileRenderPipelineDescriptor &desc, Error &error) {
     return Reference<RenderPipelineState>(
         MTLDevice_newRenderPipelineStateWithTileDescriptor(handle, &desc, &error.handle));
-  }
-
-  Reference<Fence>
-  newFence() {
-    return Reference<Fence>(MTLDevice_newFence(handle));
-  }
-
-  Reference<Event>
-  newEvent() {
-    return Reference<Event>(MTLDevice_newEvent(handle));
-  }
-
-  uint64_t
-  minimumLinearTextureAlignmentForPixelFormat(WMTPixelFormat format) {
-    return MTLDevice_minimumLinearTextureAlignmentForPixelFormat(handle, format);
   }
 
   bool
@@ -1463,16 +1125,6 @@ public:
   bool
   supportsCounterSampling(WMTCounterSamplingPoint point) {
     return MTLDevice_supportsCounterSampling(handle, point);
-  }
-
-  bool
-  supportsBCTextureCompression() {
-    return MTLDevice_supportsBCTextureCompression(handle);
-  }
-
-  bool
-  supportsTextureSampleCount(uint8_t sample_count) {
-    return MTLDevice_supportsTextureSampleCount(handle, sample_count);
   }
 
   bool
@@ -1490,39 +1142,9 @@ public:
     return Reference<Library>(MTLDevice_newLibraryFromSource(handle, source, &error.handle));
   }
 
-  Reference<FXTemporalScaler>
-  newTemporalScaler(const WMTFXTemporalScalerInfo &info) {
-    return Reference<FXTemporalScaler>(MTLDevice_newTemporalScaler(handle, &info));
-  }
-
-  Reference<FXSpatialScaler>
-  newSpatialScaler(const WMTFXSpatialScalerInfo &info) {
-    return Reference<FXSpatialScaler>(MTLDevice_newSpatialScaler(handle, &info));
-  }
-
   Reference<BinaryArchive>
   newBinaryArchive(const char *url, Error &error) {
     return Reference<BinaryArchive>(MTLDevice_newBinaryArchive(handle, url, &error.handle));
-  }
-
-  bool
-  supportsFXSpatialScaler() {
-    return MTLDevice_supportsFXSpatialScaler(handle);
-  }
-
-  bool
-  supportsFXTemporalScaler() {
-    return MTLDevice_supportsFXTemporalScaler(handle);
-  }
-
-  void
-  setShouldMaximizeConcurrentCompilation(bool value) {
-    MTLDevice_setShouldMaximizeConcurrentCompilation(handle, value);
-  }
-
-  Reference<Texture>
-  newSharedTexture(WMTTextureInfo &info) {
-    return Reference<Texture>(MTLDevice_newSharedTexture(handle, &info));
   }
 
   Reference<CounterSampleBuffer>
@@ -1536,11 +1158,6 @@ public:
   Reference<Heap>
   newHeapWithDescriptor(WMTHeapDescriptor &desc) {
     return Reference<Heap>(MTLDevice_newHeapWithDescriptor(handle, &desc));
-  }
-
-  WMTArgumentBuffersTier
-  argumentBuffersSupport() {
-    return MTLDevice_argumentBuffersSupport(handle);
   }
 
   Reference<ArgumentEncoder>
@@ -1594,69 +1211,11 @@ public:
   updateLabel(String label, String value) {
     DeveloperHUDProperties_updateLabel(handle, label, value);
   }
-
-  void
-  remove(String label) {
-    DeveloperHUDProperties_remove(handle, label);
-  }
 };
-
-class CacheReader : public Object {
-public:
-  static Reference<CacheReader>
-  alloc_init(const char *path, uint64_t version) {
-    return Reference<CacheReader>(CacheReader_alloc_init(path, version));
-  };
-
-  Reference<DispatchData>
-  get(const void *key, uint64_t length) {
-    return Reference<DispatchData>(CacheReader_get(handle, key, length));
-  };
-
-  template <typename K>
-  Reference<DispatchData>
-  get(const K &key) {
-    return Reference<DispatchData>(CacheReader_get(handle, reinterpret_cast<const void *>(&key), sizeof(key)));
-  };
-};
-
-class CacheWriter : public Object {
-public:
-  static Reference<CacheWriter>
-  alloc_init(const char *path, uint64_t version) {
-    return Reference<CacheWriter>(CacheWriter_alloc_init(path, version));
-  };
-
-  void
-  set(const void *key, uint64_t key_length, DispatchData value) {
-    CacheWriter_set(handle, key, key_length, value);
-  };
-
-  template <typename K>
-  void
-  set(const K &key, DispatchData value) {
-    set(reinterpret_cast<const void *>(&key), sizeof(key), value);
-  };
-};
-
-inline Reference<Object>
-MakeAutoreleasePool() {
-  return Reference<Object>(NSAutoreleasePool_alloc_init());
-}
 
 inline Reference<String>
 MakeString(const char *data, WMTStringEncoding encoding) {
   return Reference<String>(NSString_alloc_init(data, encoding));
-}
-
-inline Reference<DispatchData>
-MakeDispatchData(uint64_t native_ptr, uint64_t length) {
-  return Reference<DispatchData>(DispatchData_alloc_init(native_ptr, length));
-}
-
-inline Reference<DispatchData>
-MakeDispatchData(void *native_ptr, uint64_t length) {
-  return Reference<DispatchData>(DispatchData_alloc_init((uint64_t)native_ptr, length));
 }
 
 inline MacdrvMetalDevice
@@ -1722,69 +1281,6 @@ InitializeRenderPipelineInfo(WMTRenderPipelineInfo &info) {
   info.fragment_function = NULL_OBJECT_HANDLE;
   info.immutable_vertex_buffers = 0;
   info.immutable_fragment_buffers = 0;
-  info.binary_archive_for_serialization = NULL_OBJECT_HANDLE;
-  info.binary_archives_for_lookup.set(nullptr);
-  info.num_binary_archives_for_lookup = 0;
-  info.fail_on_binary_archive_miss = false;
-}
-
-inline void
-InitializeComputePipelineInfo(WMTComputePipelineInfo &info) {
-  info.compute_function = NULL_OBJECT_HANDLE;
-  info.binary_archive_for_serialization = NULL_OBJECT_HANDLE;
-  info.binary_archives_for_lookup.set(nullptr);
-  info.num_binary_archives_for_lookup = 0;
-  info.fail_on_binary_archive_miss = false;
-  info.tgsize_is_multiple_of_sgwidth = false;
-  info.immutable_buffers = 0;
-}
-
-inline void
-InitializeMeshRenderPipelineInfo(WMTMeshRenderPipelineInfo &info) {
-  for (unsigned i = 0; i < 8; i++) {
-    info.colors[i].pixel_format = WMTPixelFormatInvalid;
-    info.colors[i].write_mask = WMTColorWriteMaskAll;
-    info.colors[i].blending_enabled = false;
-    info.colors[i].alpha_blend_operation = WMTBlendOperationAdd;
-    info.colors[i].rgb_blend_operation = WMTBlendOperationAdd;
-    info.colors[i].dst_alpha_blend_factor = WMTBlendFactorZero;
-    info.colors[i].dst_rgb_blend_factor = WMTBlendFactorZero;
-    info.colors[i].src_alpha_blend_factor = WMTBlendFactorOne;
-    info.colors[i].src_rgb_blend_factor = WMTBlendFactorOne;
-  }
-  info.alpha_to_coverage_enabled = false;
-  info.rasterization_enabled = true;
-  info.raster_sample_count = 1;
-  info.depth_pixel_format = WMTPixelFormatInvalid;
-  info.stencil_pixel_format = WMTPixelFormatInvalid;
-  info.logic_operation_enabled = false;
-  info.logic_operation = WMTLogicOperationClear;
-
-  info.object_function = NULL_OBJECT_HANDLE;
-  info.mesh_function = NULL_OBJECT_HANDLE;
-  info.fragment_function = NULL_OBJECT_HANDLE;
-  info.immutable_object_buffers = 0;
-  info.immutable_mesh_buffers = 0;
-  info.immutable_fragment_buffers = 0;
-  info.payload_memory_length = 0;
-  info.mesh_tgsize_is_multiple_of_sgwidth = 0;
-  info.object_tgsize_is_multiple_of_sgwidth = 0;
-  info.binary_archive_for_serialization = NULL_OBJECT_HANDLE;
-  info.binary_archives_for_lookup.set(nullptr);
-  info.num_binary_archives_for_lookup = 0;
-  info.fail_on_binary_archive_miss = false;
-}
-
-inline void
-InitializeTileRenderPipelineInfo(WMTTileRenderPipelineInfo &info) {
-  for (unsigned i = 0; i < 8; i++) {
-    info.color_formats[i] = WMTPixelFormatInvalid;
-  }
-  info.tile_function = NULL_OBJECT_HANDLE;
-  info.immutable_tile_buffers = 0;
-  info.raster_sample_count = 1;
-  info.tgsize_matches_tile_size = 0;
-
   info.binary_archive_for_serialization = NULL_OBJECT_HANDLE;
   info.binary_archives_for_lookup.set(nullptr);
   info.num_binary_archives_for_lookup = 0;

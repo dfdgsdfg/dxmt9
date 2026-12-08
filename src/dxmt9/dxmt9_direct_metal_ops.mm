@@ -1,4 +1,5 @@
 #include "dxmt9_direct_metal_backend_internal.hpp"
+#include "dxmt9_metal_direct.hpp"
 #include "dxmt9_direct_wire_error.hpp"
 #include "dxmt9_direct_wire_query_adapter.hpp"
 #include "dxmt9_blit_encoders.hpp"
@@ -41,11 +42,11 @@ bool validSurface(const resources::SurfaceRecord* s) {
       s->desc.width <= std::uint32_t(std::numeric_limits<std::int32_t>::max()) &&
       s->desc.height <= std::uint32_t(std::numeric_limits<std::int32_t>::max());
 }
-void useSurfaceHeap(WMT::BlitCommandEncoder blit, resources::Pool& pool,
+void useSurfaceHeap(id<MTLBlitCommandEncoder> blit, resources::Pool& pool,
     const resources::SurfaceRecord& s) {
   if (pool.heapManager().usesResidencySet()) return;
   if (auto* t = pool.findTexture(s.aliasTexture.value); t && t->isHeapBacked && t->heap.handle)
-    blit.useHeap(t->heap);
+    metal_direct::blitUseHeap(blit, metal_direct::mtlHeap(t->heap));
 }
 bool copySurface(WMT::CommandBuffer cb, resources::Pool& pool,
     const resources::SurfaceRecord& src, const resources::SurfaceRecord& dst,
@@ -55,18 +56,30 @@ bool copySurface(WMT::CommandBuffer cb, resources::Pool& pool,
       core::sampleCount(dst.desc.multiSampleType) > 1 ||
       (!resolve && core::sampleCount(src.desc.multiSampleType) > 1) ||
       (resolve && core::sampleCount(src.desc.multiSampleType) > 1 && !src.resolveTexture)) return false;
-  auto blit = cb.blitCommandEncoder();
-  if (!blit) return false;
-  useSurfaceHeap(blit, pool, src);
-  useSurfaceHeap(blit, pool, dst);
-  blit.copyFromTextureToTexture(
-      WMT::Texture{resolve && src.resolveTexture ? src.resolveTexture.handle : src.texture.handle},
-      src.slice, src.level, {std::uint64_t(from.left), std::uint64_t(from.top), 0},
-      {std::uint64_t(from.right - from.left), std::uint64_t(from.bottom - from.top), 1},
-      WMT::Texture{dst.texture.handle}, dst.slice, dst.level,
-      {std::uint64_t(to.left), std::uint64_t(to.top), 0});
-  blit.endEncoding();
-  return true;
+  bool ok = false;
+  @autoreleasepool {
+    id<MTLBlitCommandEncoder> blit = [metal_direct::mtlCommandBuffer(cb) blitCommandEncoder];
+    if (blit) {
+      useSurfaceHeap(blit, pool, src);
+      useSurfaceHeap(blit, pool, dst);
+      id<MTLTexture> srcTex = metal_direct::mtlTexture(
+          WMT::Texture{resolve && src.resolveTexture ? src.resolveTexture.handle : src.texture.handle});
+      id<MTLTexture> dstTex = metal_direct::mtlTexture(WMT::Texture{dst.texture.handle});
+      [blit copyFromTexture:srcTex
+                sourceSlice:src.slice
+                sourceLevel:src.level
+               sourceOrigin:MTLOriginMake(std::uint64_t(from.left), std::uint64_t(from.top), 0)
+                 sourceSize:MTLSizeMake(std::uint64_t(from.right - from.left),
+                                        std::uint64_t(from.bottom - from.top), 1)
+                  toTexture:dstTex
+           destinationSlice:dst.slice
+           destinationLevel:dst.level
+          destinationOrigin:MTLOriginMake(std::uint64_t(to.left), std::uint64_t(to.top), 0)];
+      [blit endEncoding];
+      ok = true;
+    }
+  }
+  return ok;
 }
 } // namespace
 
@@ -167,15 +180,17 @@ InPassQueryResult MetalDirectBackendOps::tryEmitInPassQueryIssue(
     if (scope && scope->count) {
       const std::size_t slot = activeCbVisibilityNextSlot_++;
       activeCbVisibility_.ptr[slot] = 0;
-      activeRenderEncoder_.setVisibilityResultMode(
-          WMTVisibilityResultModeCounting, slot * sizeof(std::uint64_t));
+      [metal_direct::mtlRenderEncoder(activeRenderEncoder_)
+          setVisibilityResultMode:MTLVisibilityResultModeCounting
+                           offset:slot * sizeof(std::uint64_t)];
       for (std::size_t i = 0; i < scope->count; ++i)
         scope->results[i]->pending.fetch_add(1, std::memory_order_relaxed);
       occlusionContributions_.push_back(
           {std::move(scope), &activeCbVisibility_.ptr[slot]});
     } else {
-      activeRenderEncoder_.setVisibilityResultMode(
-          WMTVisibilityResultModeDisabled, 0);
+      [metal_direct::mtlRenderEncoder(activeRenderEncoder_)
+          setVisibilityResultMode:MTLVisibilityResultModeDisabled
+                           offset:0];
     }
   }
   return InPassQueryResult::Handled;
@@ -252,22 +267,40 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
         src->desc.height != dst->desc.height || src->desc.depth != dst->desc.depth ||
         !src->desc.levels || !dst->desc.levels || src->desc.levels > 32 || dst->desc.levels > 32 ||
         !ready()) return logDirectWireFailure(activeSeqId_);
-    auto blit = activeCommandBuffer_.blitCommandEncoder();
-    if (!blit) return logDirectWireFailure(activeSeqId_);
-    if (!pool.heapManager().usesResidencySet()) {
-      if (src->isHeapBacked && src->heap.handle) blit.useHeap(src->heap);
-      if (dst->isHeapBacked && dst->heap.handle) blit.useHeap(dst->heap);
+    bool blitOk = false;
+    @autoreleasepool {
+      id<MTLBlitCommandEncoder> blit =
+          [metal_direct::mtlCommandBuffer(activeCommandBuffer_) blitCommandEncoder];
+      if (blit) {
+        if (!pool.heapManager().usesResidencySet()) {
+          if (src->isHeapBacked && src->heap.handle)
+            metal_direct::blitUseHeap(blit, metal_direct::mtlHeap(src->heap));
+          if (dst->isHeapBacked && dst->heap.handle)
+            metal_direct::blitUseHeap(blit, metal_direct::mtlHeap(dst->heap));
+        }
+        id<MTLTexture> from = metal_direct::mtlTexture(WMT::Texture{src->texture.handle});
+        id<MTLTexture> to = metal_direct::mtlTexture(WMT::Texture{dst->texture.handle});
+        const auto levels = std::min({src->desc.levels, dst->desc.levels,
+            src->physicalMipLevels, dst->physicalMipLevels});
+        const auto slices = src->desc.type == core::TextureType::Cube ? 6u : 1u;
+        for (std::uint32_t s = 0; s < slices; ++s)
+          for (std::uint32_t l = 0; l < levels; ++l)
+            [blit copyFromTexture:from
+                      sourceSlice:s
+                      sourceLevel:l
+                     sourceOrigin:MTLOriginMake(0, 0, 0)
+                       sourceSize:MTLSizeMake(std::max(1u, src->desc.width >> l),
+                                              std::max(1u, src->desc.height >> l),
+                                              std::max(1u, src->desc.depth >> l))
+                        toTexture:to
+                 destinationSlice:s
+                 destinationLevel:l
+                destinationOrigin:MTLOriginMake(0, 0, 0)];
+        [blit endEncoding];
+        blitOk = true;
+      }
     }
-    WMT::Texture from{src->texture.handle}, to{dst->texture.handle};
-    const auto levels = std::min({src->desc.levels, dst->desc.levels,
-        src->physicalMipLevels, dst->physicalMipLevels});
-    const auto slices = src->desc.type == core::TextureType::Cube ? 6u : 1u;
-    for (std::uint32_t s = 0; s < slices; ++s)
-      for (std::uint32_t l = 0; l < levels; ++l)
-        blit.copyFromTextureToTexture(from, s, l, {0, 0, 0},
-            {std::max(1u, src->desc.width >> l), std::max(1u, src->desc.height >> l),
-             std::max(1u, src->desc.depth >> l)}, to, s, l, {0, 0, 0});
-    blit.endEncoding();
+    if (!blitOk) return logDirectWireFailure(activeSeqId_);
     if (dst->desc.usage & core::UsageAutoGenMipmap)
       return encoders::encodeGenerateMipmaps(activeCommandBuffer_, pool,
           {handleAt(handles, w.dstHandleIndex, D9C_CHUNK_HANDLE_KIND_TEXTURE)});
@@ -299,16 +332,25 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
         !convert::formatHasDepthAspect(src->desc.format) || !convert::formatHasDepthAspect(dst->desc.format) ||
         core::sampleCount(src->desc.multiSampleType) <= 1 ||
         src->desc.width != dst->desc.width || src->desc.height != dst->desc.height || !ready()) return logDirectWireFailure(activeSeqId_);
-    WMTRenderPassInfo info{};
-    info.depth.texture = src->texture.handle;
-    info.depth.load_action = WMTLoadActionLoad;
-    info.depth.store_action = WMTStoreActionStoreAndMultisampleResolve;
-    info.depth.resolve_texture = dst->texture.handle;
-    info.depth.resolve_filter = WMTMultisampleDepthResolveFilterSample;
-    auto encoder = activeCommandBuffer_.renderCommandEncoder(info);
-    if (!encoder) return logDirectWireFailure(activeSeqId_);
-    encoder.endEncoding();
-    return true;
+    bool ok = false;
+    @autoreleasepool {
+      MTLRenderPassDescriptor* desc = [[MTLRenderPassDescriptor alloc] init];
+      if (desc) {
+        desc.depthAttachment.texture = metal_direct::mtlTexture(WMT::Texture{src->texture.handle});
+        desc.depthAttachment.loadAction = MTLLoadActionLoad;
+        desc.depthAttachment.storeAction = MTLStoreActionStoreAndMultisampleResolve;
+        desc.depthAttachment.resolveTexture = metal_direct::mtlTexture(WMT::Texture{dst->texture.handle});
+        desc.depthAttachment.depthResolveFilter = MTLMultisampleDepthResolveFilterSample0;
+        id<MTLRenderCommandEncoder> encoder =
+            [metal_direct::mtlCommandBuffer(activeCommandBuffer_) renderCommandEncoderWithDescriptor:desc];
+        [desc release];
+        if (encoder) {
+          [encoder endEncoding];
+          ok = true;
+        }
+      }
+    }
+    return ok ? true : logDirectWireFailure(activeSeqId_);
   }
   if (type == D9C_COMMAND_RECORD_COLOR_FILL) {
     D9CCommandChunkWireColorFill w{};
@@ -321,30 +363,44 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
     core::ColorRGBA color{float((w.colorARGB >> 16) & 255) * k,
         float((w.colorARGB >> 8) & 255) * k, float(w.colorARGB & 255) * k, float(w.colorARGB >> 24) * k};
     auto& archive = queue_.shaderArchive();
+    id<MTLTexture> dstTex = metal_direct::mtlTexture(WMT::Texture{dst->texture.handle});
     WMT::RenderPipelineState pipeline{};
     if (w.hasRect) {
       pipeline = queue_.pipelineCache().getOrBuildFillPipeline(WMT::Reference<WMT::Device>(queue_.device()),
-          color, WMT::Texture{dst->texture.handle}.pixelFormat(), &archive.reference(), &archive.path(),
+          color, static_cast<WMTPixelFormat>([dstTex pixelFormat]), &archive.reference(), &archive.path(),
           std::max(1u, core::sampleCount(dst->desc.multiSampleType))).get();
       if (!pipeline) return logDirectWireFailure(activeSeqId_);
     }
-    WMTRenderPassInfo info{};
-    info.colors[0].texture = dst->texture.handle;
-    info.colors[0].load_action = w.hasRect ? WMTLoadActionLoad : WMTLoadActionClear;
-    info.colors[0].store_action = encoders::clearColorStoreAction(bool(dst->resolveTexture));
-    info.colors[0].resolve_texture = dst->resolveTexture.handle;
-    info.colors[0].clear_color = {color.r, color.g, color.b, color.a};
-    auto encoder = activeCommandBuffer_.renderCommandEncoder(info);
-    if (!encoder) return logDirectWireFailure(activeSeqId_);
-    if (w.hasRect) {
-      encoder.setRenderPipelineState(pipeline);
-      encoder.setViewport({0, 0, double(dst->desc.width), double(dst->desc.height), 0, 1});
-      encoder.setScissorRect({std::uint64_t(r.left), std::uint64_t(r.top),
-          std::uint64_t(r.right - r.left), std::uint64_t(r.bottom - r.top)});
-      encoder.drawPrimitives(WMTPrimitiveTypeTriangle, 0, 3);
+    bool ok = false;
+    @autoreleasepool {
+      MTLRenderPassDescriptor* desc = [[MTLRenderPassDescriptor alloc] init];
+      if (desc) {
+        MTLRenderPassColorAttachmentDescriptor* ca = desc.colorAttachments[0];
+        ca.texture = dstTex;
+        ca.loadAction = w.hasRect ? MTLLoadActionLoad : MTLLoadActionClear;
+        ca.storeAction = static_cast<MTLStoreAction>(
+            encoders::clearColorStoreAction(bool(dst->resolveTexture)));
+        if (dst->resolveTexture) {
+          ca.resolveTexture = metal_direct::mtlTexture(WMT::Texture{dst->resolveTexture.handle});
+        }
+        ca.clearColor = MTLClearColorMake(color.r, color.g, color.b, color.a);
+        id<MTLRenderCommandEncoder> encoder =
+            [metal_direct::mtlCommandBuffer(activeCommandBuffer_) renderCommandEncoderWithDescriptor:desc];
+        [desc release];
+        if (encoder) {
+          if (w.hasRect) {
+            [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipeline)];
+            [encoder setViewport:MTLViewport{0, 0, double(dst->desc.width), double(dst->desc.height), 0, 1}];
+            [encoder setScissorRect:MTLScissorRect{std::uint64_t(r.left), std::uint64_t(r.top),
+                std::uint64_t(r.right - r.left), std::uint64_t(r.bottom - r.top)}];
+            [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+          }
+          [encoder endEncoding];
+          ok = true;
+        }
+      }
     }
-    encoder.endEncoding();
-    return true;
+    return ok ? true : logDirectWireFailure(activeSeqId_);
   }
   if (type == D9C_COMMAND_RECORD_STRETCH_RECT) {
     D9CCommandChunkWireStretchRect w{};
@@ -368,43 +424,73 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
     if (stretch.sourceSampleCount > 1 && !src->resolveTexture) return logDirectWireFailure(activeSeqId_);
     auto device = WMT::Reference<WMT::Device>(queue_.device());
     auto& archive = queue_.shaderArchive();
+    id<MTLTexture> dstTex = metal_direct::mtlTexture(WMT::Texture{dst->texture.handle});
     auto pipeline = queue_.pipelineCache().getOrBuildStretchPipeline(device, stretch,
-        WMT::Texture{dst->texture.handle}.pixelFormat(), &archive.reference(), &archive.path()).get();
+        static_cast<WMTPixelFormat>([dstTex pixelFormat]), &archive.reference(), &archive.path()).get();
     if (!pipeline) return logDirectWireFailure(activeSeqId_);
     const std::size_t samplerIdx = stretch.linear ? 1u : 0u;
     auto& cachedSampler = stretchSamplers_[samplerIdx];
     if (!cachedSampler) {
-      WMTSamplerInfo samplerInfo{};
-      samplerInfo.min_filter = samplerInfo.mag_filter = stretch.linear ? WMTSamplerMinMagFilterLinear : WMTSamplerMinMagFilterNearest;
-      samplerInfo.mip_filter = WMTSamplerMipFilterNotMipmapped;
-      samplerInfo.max_anisotroy = 1;
-      samplerInfo.s_address_mode = samplerInfo.t_address_mode = samplerInfo.r_address_mode = WMTSamplerAddressModeClampToEdge;
-      samplerInfo.normalized_coords = true;
-      cachedSampler = device.newSamplerState(samplerInfo);
+      @autoreleasepool {
+        MTLSamplerDescriptor* sDesc = [[MTLSamplerDescriptor alloc] init];
+        if (sDesc) {
+          const MTLSamplerMinMagFilter f =
+              stretch.linear ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;
+          sDesc.minFilter = f;
+          sDesc.magFilter = f;
+          sDesc.mipFilter = MTLSamplerMipFilterNotMipmapped;
+          sDesc.maxAnisotropy = 1;
+          sDesc.sAddressMode = MTLSamplerAddressModeClampToEdge;
+          sDesc.tAddressMode = MTLSamplerAddressModeClampToEdge;
+          sDesc.rAddressMode = MTLSamplerAddressModeClampToEdge;
+          sDesc.normalizedCoordinates = YES;
+          id<MTLSamplerState> samp =
+              [metal_direct::mtlDevice(queue_.device()) newSamplerStateWithDescriptor:sDesc];
+          [sDesc release];
+          cachedSampler = metal_direct::adoptNewRetained<WMT::SamplerState>(samp);
+        }
+      }
       if (!cachedSampler) return logDirectWireFailure(activeSeqId_);
     }
-    WMTRenderPassInfo info{};
-    info.colors[0].texture = dst->texture.handle;
-    info.colors[0].load_action = WMTLoadActionLoad;
-    info.colors[0].store_action = encoders::clearColorStoreAction(bool(dst->resolveTexture));
-    info.colors[0].resolve_texture = dst->resolveTexture.handle;
-    auto encoder = activeCommandBuffer_.renderCommandEncoder(info);
-    if (!encoder) return logDirectWireFailure(activeSeqId_);
-    encoder.setRenderPipelineState(pipeline);
-    encoder.setFragmentTexture(WMT::Texture{src->resolveTexture ? src->resolveTexture.handle : src->texture.handle}, 0);
-    encoder.setFragmentSamplerState(WMT::SamplerState{cachedSampler.handle}, 0);
-    // The shared fullscreen stretch shader has fixed [0,1] UVs. Map its
-    // viewport to the source subrectangle, then clip to the destination; this
-    // preserves the existing shader primitive without dropping wire rects.
-    const double scaleX = double(to.right - to.left) / (from.right - from.left);
-    const double scaleY = double(to.bottom - to.top) / (from.bottom - from.top);
-    encoder.setViewport({to.left - from.left * scaleX, to.top - from.top * scaleY,
-        src->desc.width * scaleX, src->desc.height * scaleY, 0, 1});
-    encoder.setScissorRect({std::uint64_t(to.left), std::uint64_t(to.top),
-        std::uint64_t(to.right - to.left), std::uint64_t(to.bottom - to.top)});
-    encoder.drawPrimitives(WMTPrimitiveTypeTriangle, 0, 3);
-    encoder.endEncoding();
-    return true;
+    bool ok = false;
+    @autoreleasepool {
+      MTLRenderPassDescriptor* desc = [[MTLRenderPassDescriptor alloc] init];
+      if (desc) {
+        MTLRenderPassColorAttachmentDescriptor* ca = desc.colorAttachments[0];
+        ca.texture = dstTex;
+        ca.loadAction = MTLLoadActionLoad;
+        ca.storeAction = static_cast<MTLStoreAction>(
+            encoders::clearColorStoreAction(bool(dst->resolveTexture)));
+        if (dst->resolveTexture) {
+          ca.resolveTexture = metal_direct::mtlTexture(WMT::Texture{dst->resolveTexture.handle});
+        }
+        id<MTLRenderCommandEncoder> encoder =
+            [metal_direct::mtlCommandBuffer(activeCommandBuffer_) renderCommandEncoderWithDescriptor:desc];
+        [desc release];
+        if (encoder) {
+          [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipeline)];
+          [encoder setFragmentTexture:metal_direct::mtlTexture(
+              WMT::Texture{src->resolveTexture ? src->resolveTexture.handle : src->texture.handle})
+                              atIndex:0];
+          [encoder setFragmentSamplerState:metal_direct::mtlSampler(
+              WMT::SamplerState{cachedSampler.handle})
+                                   atIndex:0];
+          // The shared fullscreen stretch shader has fixed [0,1] UVs. Map its
+          // viewport to the source subrectangle, then clip to the destination; this
+          // preserves the existing shader primitive without dropping wire rects.
+          const double scaleX = double(to.right - to.left) / (from.right - from.left);
+          const double scaleY = double(to.bottom - to.top) / (from.bottom - from.top);
+          [encoder setViewport:MTLViewport{to.left - from.left * scaleX, to.top - from.top * scaleY,
+              src->desc.width * scaleX, src->desc.height * scaleY, 0, 1}];
+          [encoder setScissorRect:MTLScissorRect{std::uint64_t(to.left), std::uint64_t(to.top),
+              std::uint64_t(to.right - to.left), std::uint64_t(to.bottom - to.top)}];
+          [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+          [encoder endEncoding];
+          ok = true;
+        }
+      }
+    }
+    return ok ? true : logDirectWireFailure(activeSeqId_);
   }
   return logDirectWireFailure(activeSeqId_);
 }
