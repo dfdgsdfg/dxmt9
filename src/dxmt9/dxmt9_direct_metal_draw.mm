@@ -10,6 +10,7 @@
 #include "dxmt9_uniform_dirty.hpp"
 #include "dxmt9_perf_counters.hpp"
 #include "dxmt9_perf_counters_internal.hpp"
+#include "dxmt9_metal_labels.hpp"
 #include "../winemetal/unix/winemetal_sampling_lineage.hpp"
 
 #include <algorithm>
@@ -380,6 +381,69 @@ std::array<float, 4> argb(u32 v) {
   return {float((v >> 16) & 255) / 255, float((v >> 8) & 255) / 255,
           float(v & 255) / 255, float(v >> 24) / 255};
 }
+} // namespace
+
+bool MetalDirectBackendOps::reserveUpTransient(std::size_t bytes, std::size_t align,
+    WMT::Buffer& outBuffer, std::uint64_t& outOffset, std::byte*& outContents) {
+  align = std::max<std::size_t>(align, 16u);
+  const std::size_t alignedBytes = (bytes + align - 1u) & ~(align - 1u);
+  constexpr std::size_t kUpBumpMinChunk = 16384u;
+  constexpr std::size_t kUpBumpMaxChunk = 262144u;
+  if (alignedBytes > kUpBumpMaxChunk) {
+    auto b = queue_.reserveTransientBuffer(bytes, align, activeSeqId_);
+    if (!b.contents) return false;
+    outBuffer = b.slice.buffer;
+    outOffset = b.slice.offset;
+    outContents = static_cast<std::byte*>(b.contents);
+    return true;
+  }
+  if (upBumpSeq_ != activeSeqId_) {
+    upBumpNextChunk_ = kUpBumpMinChunk;
+  }
+  if (upBumpSeq_ != activeSeqId_ || !upBumpContents_ ||
+      alignedBytes > upBumpUsable_ - upBumpCursor_) {
+    const std::size_t usable = std::max(upBumpNextChunk_, alignedBytes);
+    auto reservation = queue_.reserveTransientBuffer(usable, align, activeSeqId_);
+    if (!reservation.contents) return false;
+    upBumpSeq_ = activeSeqId_;
+    upBumpBuffer_ = reservation.slice.buffer;
+    upBumpBaseOffset_ = reservation.slice.offset;
+    upBumpContents_ = static_cast<std::byte*>(reservation.contents);
+    upBumpCursor_ = 0;
+    upBumpUsable_ = usable;
+    upBumpNextChunk_ = std::min(kUpBumpMaxChunk, upBumpNextChunk_ * 2u);
+  }
+  outBuffer = upBumpBuffer_;
+  outOffset = upBumpBaseOffset_ + upBumpCursor_;
+  outContents = upBumpContents_ + upBumpCursor_;
+  upBumpCursor_ += alignedBytes;
+  return true;
+}
+
+bool MetalDirectBackendOps::ensureStaticFanIndexBuffer(std::uint32_t primitiveCount) {
+  if (primitiveCount == 0u || primitiveCount > kStaticFanMaxU16Prims) return false;
+  if (staticFanIndexBuffer_ && staticFanCapacityPrims_ >= primitiveCount) return true;
+  WMTBufferInfo info{};
+  info.length = std::size_t{kStaticFanMaxU16Prims} * 3u * sizeof(std::uint16_t);
+  info.options = WMTResourceStorageModeShared;
+  staticFanIndexBuffer_ = queue_.device().newBuffer(info);
+  auto* dst = static_cast<std::uint16_t*>(info.memory.ptr);
+  if (!staticFanIndexBuffer_ || !dst) {
+    staticFanIndexBuffer_ = {};
+    staticFanCapacityPrims_ = 0;
+    return false;
+  }
+  for (std::uint32_t i = 0; i < kStaticFanMaxU16Prims; ++i) {
+    dst[i * 3u + 0u] = 0u;
+    dst[i * 3u + 1u] = static_cast<std::uint16_t>(i + 1u);
+    dst[i * 3u + 2u] = static_cast<std::uint16_t>(i + 2u);
+  }
+  staticFanIndexBuffer_.setLabel(labels::makeLabelStringFmt("direct_wire_static_fan_ib"));
+  staticFanCapacityPrims_ = kStaticFanMaxU16Prims;
+  return true;
+}
+
+namespace {
 state::FfpVsConsts ffpVertexConstants(const DirectEncodeState& s) {
   state::FfpVsConsts out;
   if (!s.vertexShader) {
@@ -1301,10 +1365,13 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
   if (up) {
     if (upVertexBytes.empty() || !draw.stride ||
         (!indexed && count > upVertexBytes.size() / draw.stride)) return logDirectWireFailure(activeSeqId_);
-    auto b = queue_.reserveTransientBuffer(upVertexBytes.size(), 16, activeSeqId_);
-    if (!b.contents) return logDirectWireFailure(activeSeqId_);
-    std::memcpy(b.contents, upVertexBytes.data(), upVertexBytes.size());
-    vertex = {b.slice.buffer, b.slice.offset, upVertexBytes.size(), static_cast<const std::byte*>(b.contents)};
+    WMT::Buffer upBuf{};
+    u64 upOff = 0;
+    std::byte* upPtr = nullptr;
+    if (!reserveUpTransient(upVertexBytes.size(), 16, upBuf, upOff, upPtr))
+      return logDirectWireFailure(activeSeqId_);
+    std::memcpy(upPtr, upVertexBytes.data(), upVertexBytes.size());
+    vertex = {upBuf, upOff, upVertexBytes.size(), upPtr};
     const auto upAction =
         bindingShadow_.decideStreamBind(0u, vertex.buffer.handle, vertex.offset);
     if (upAction == BufferBindAction::SetOffset) {
@@ -1339,10 +1406,13 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     if (up) {
       type = draw.indexFormat == 102 ? IndexType::UInt32 : IndexType::UInt16;
       if (upIndexBytes.empty()) return logDirectWireFailure(activeSeqId_);
-      auto b = queue_.reserveTransientBuffer(upIndexBytes.size(), 16, activeSeqId_);
-      if (!b.contents) return logDirectWireFailure(activeSeqId_);
-      std::memcpy(b.contents, upIndexBytes.data(), upIndexBytes.size());
-      indices = {b.slice.buffer, b.slice.offset, upIndexBytes.size(), static_cast<const std::byte*>(b.contents)};
+      WMT::Buffer upIbBuf{};
+      u64 upIbOff = 0;
+      std::byte* upIbPtr = nullptr;
+      if (!reserveUpTransient(upIndexBytes.size(), 16, upIbBuf, upIbOff, upIbPtr))
+        return logDirectWireFailure(activeSeqId_);
+      std::memcpy(upIbPtr, upIndexBytes.data(), upIndexBytes.size());
+      indices = {upIbBuf, upIbOff, upIndexBytes.size(), upIbPtr};
     } else {
       if (!s.indexBuffer) return logDirectWireFailure(activeSeqId_);
       if (!cachedIbViewValid_ || s.indexBuffer != cachedIbHandle_ ||
@@ -1439,28 +1509,52 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
   }
   const u32 instances = cachedInstances_;
   if (draw.primitiveType == 6) {
-    if (indexed && !indices.contents) return logDirectWireFailure(activeSeqId_);
-    const u64 triangleIndices = u64(draw.primitiveCount) * 3;
-    if (triangleIndices > std::numeric_limits<std::size_t>::max() / 4) return logDirectWireFailure(activeSeqId_);
-    auto b = queue_.reserveTransientBuffer(triangleIndices * 4, 16, activeSeqId_);
-    if (!b.contents) return logDirectWireFailure(activeSeqId_);
-    auto* dst = static_cast<std::byte*>(b.contents);
-    auto sourceIndex = [&](u32 i) {
-      u32 value = i;
-      if (indexed) {
-        const auto width = type == IndexType::UInt32 ? 4u : 2u;
-        value = 0;
-        std::memcpy(&value, indices.contents + (up ? 0 : indices.offset) +
-            (u64(draw.startIndex) + i) * width, width);
+    if (!indexed && draw.primitiveCount <= kStaticFanMaxU16Prims &&
+        ensureStaticFanIndexBuffer(draw.primitiveCount)) {
+      encoder.drawIndexedPrimitives(WMTPrimitiveTypeTriangle, WMTIndexTypeUInt16,
+          u64(draw.primitiveCount) * 3u, WMT::Buffer{staticFanIndexBuffer_.handle}, 0,
+          instances, 0, 0);
+    } else {
+      if (indexed && !indices.contents) return logDirectWireFailure(activeSeqId_);
+      const u64 triangleIndices = u64(draw.primitiveCount) * 3;
+      const bool useU16 = indexed && type == IndexType::UInt16;
+      const std::size_t indexSize = useU16 ? sizeof(std::uint16_t) : sizeof(std::uint32_t);
+      if (triangleIndices > std::numeric_limits<std::size_t>::max() / indexSize)
+        return logDirectWireFailure(activeSeqId_);
+      WMT::Buffer fanBuf{};
+      u64 fanOff = 0;
+      std::byte* dst = nullptr;
+      if (!reserveUpTransient(triangleIndices * indexSize, 16, fanBuf, fanOff, dst))
+        return logDirectWireFailure(activeSeqId_);
+      auto sourceIndex = [&](u32 i) {
+        u32 value = i;
+        if (indexed) {
+          const auto width = type == IndexType::UInt32 ? 4u : 2u;
+          value = 0;
+          std::memcpy(&value, indices.contents + (up ? 0 : indices.offset) +
+              (u64(draw.startIndex) + i) * width, width);
+        }
+        return value;
+      };
+      if (useU16) {
+        for (u32 i = 0; i < draw.primitiveCount; ++i) {
+          const std::uint16_t tri[]{
+              static_cast<std::uint16_t>(sourceIndex(0)),
+              static_cast<std::uint16_t>(sourceIndex(i + 1)),
+              static_cast<std::uint16_t>(sourceIndex(i + 2))};
+          std::memcpy(dst + u64(i) * sizeof(tri), tri, sizeof(tri));
+        }
+        encoder.drawIndexedPrimitives(WMTPrimitiveTypeTriangle, WMTIndexTypeUInt16,
+            triangleIndices, fanBuf, fanOff, instances, 0, 0);
+      } else {
+        for (u32 i = 0; i < draw.primitiveCount; ++i) {
+          const u32 tri[]{sourceIndex(0), sourceIndex(i + 1), sourceIndex(i + 2)};
+          std::memcpy(dst + u64(i) * sizeof(tri), tri, sizeof(tri));
+        }
+        encoder.drawIndexedPrimitives(WMTPrimitiveTypeTriangle, WMTIndexTypeUInt32,
+            triangleIndices, fanBuf, fanOff, instances, 0, 0);
       }
-      return value;
-    };
-    for (u32 i = 0; i < draw.primitiveCount; ++i) {
-      const u32 tri[]{sourceIndex(0), sourceIndex(i + 1), sourceIndex(i + 2)};
-      std::memcpy(dst + u64(i) * sizeof(tri), tri, sizeof(tri));
     }
-    encoder.drawIndexedPrimitives(WMTPrimitiveTypeTriangle, WMTIndexTypeUInt32, triangleIndices,
-        b.slice.buffer, b.slice.offset, instances, 0, 0);
   } else if (indexed) {
     encoder.drawIndexedPrimitives(convert::toPrimitiveType(topology),
         convert::toIndexType(type), count, indices.buffer,

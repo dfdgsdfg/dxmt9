@@ -132,6 +132,26 @@ private:
   std::size_t constBumpUsable_ = 0;
   std::size_t constBumpNextChunk_ = 4096u;
 
+  // Per-sequence sub-allocator carved from transientArena_ for UP
+  // vertex/index uploads and overflow fan expansions.
+  std::uint64_t upBumpSeq_ = 0;
+  WMT::Buffer upBumpBuffer_{};
+  std::uint64_t upBumpBaseOffset_ = 0;
+  std::byte* upBumpContents_ = nullptr;
+  std::size_t upBumpCursor_ = 0;
+  std::size_t upBumpUsable_ = 0;
+  std::size_t upBumpNextChunk_ = 16384u;
+  bool reserveUpTransient(std::size_t bytes, std::size_t align,
+      WMT::Buffer& outBuffer, std::uint64_t& outOffset, std::byte*& outContents);
+
+  // Shared static triangle-fan index buffer for non-indexed draws up to
+  // kStaticFanMaxU16Prims primitives, eliminating per-draw transient allocations
+  // and CPU index generation.
+  static constexpr std::uint32_t kStaticFanMaxU16Prims = 1024u;
+  WMT::Reference<WMT::Buffer> staticFanIndexBuffer_{};
+  std::uint32_t staticFanCapacityPrims_ = 0;
+  bool ensureStaticFanIndexBuffer(std::uint32_t primitiveCount);
+
   CommandQueue& queue_;
   // Ingress retains these identities through chunk completion. Never reuse
   // metadata across beginChunk: handles and texture LOD can change there.
