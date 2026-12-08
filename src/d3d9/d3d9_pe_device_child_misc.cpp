@@ -15,6 +15,7 @@
 #include "util/config/config.hpp"
 #include "util/log/log.hpp"
 
+#include <array>
 #include <atomic>
 #include <cstdarg>
 #include <cstdint>
@@ -169,6 +170,10 @@ class D3D9QueryImpl final : public IDirect3DQuery9 {
   std::uint32_t waitKind_ = 0u;
   std::uint32_t waitEpoch_ = 0u;
   bool flushedForCurrentIssue_ = false;
+  bool resolved_ = false;
+  std::uint32_t resolvedEpoch_ = 0u;
+  std::array<std::uint8_t, 8> resolvedBytes_{};
+  DWORD resolvedSize_ = 0u;
 
   bool isConstantQuery() const noexcept {
     return type_ == D3DQUERYTYPE_TIMESTAMPFREQ ||
@@ -260,6 +265,9 @@ public:
     waitKind_ = 0u;
     waitTarget_ = 0u;
     flushedForCurrentIssue_ = false;
+    resolved_ = false;
+    resolvedEpoch_ = 0u;
+    resolvedSize_ = 0u;
     if (context_ && context_->IsChunkRecorderEnabledForChild()) {
       return context_->AppendQueryIssueForChild(
           static_cast<std::uint32_t>(flags), wireObject());
@@ -278,6 +286,19 @@ public:
     if (diagnostics_)
       diagnostics_->notifyFirstCallAfterPresent(
           "Query::GetData", DXMT9_PE_CALLSITE_PC());
+    if (resolved_ && (size == 0u || pData != nullptr)) {
+      const bool epochValid = isConstantQuery() ||
+          (sharedProgress_ != nullptr &&
+           __atomic_load_n(&sharedProgress_->failStopOrLost, __ATOMIC_ACQUIRE) == 0u &&
+           __atomic_load_n(&sharedProgress_->deviceEpoch, __ATOMIC_ACQUIRE) == resolvedEpoch_);
+      if (epochValid) {
+        if (resolvedSize_ > 0u && pData != nullptr && size >= resolvedSize_) {
+          std::memcpy(pData, resolvedBytes_.data(), resolvedSize_);
+        }
+        return S_OK;
+      }
+      resolved_ = false;
+    }
     if (!isConstantQuery() && context_ &&
         context_->PendingChunkReferencesQueryForChild(wireObject())) {
       if ((flags & D3DGETDATA_FLUSH) == 0u) {
@@ -291,22 +312,34 @@ public:
         return flushHr;
       }
     }
-    if (!isConstantQuery() && sharedProgress_ && waitKind_ != 0u &&
-        ((flags & D3DGETDATA_FLUSH) == 0u || flushedForCurrentIssue_)) {
+    if (!isConstantQuery() && sharedProgress_ && waitKind_ != 0u) {
       const auto failStop =
           __atomic_load_n(&sharedProgress_->failStopOrLost, __ATOMIC_ACQUIRE);
       const auto epoch =
           __atomic_load_n(&sharedProgress_->deviceEpoch, __ATOMIC_ACQUIRE);
       if (failStop == 0u && epoch == waitEpoch_) {
         if (waitKind_ == 1u &&
+            ((flags & D3DGETDATA_FLUSH) == 0u || flushedForCurrentIssue_) &&
             __atomic_load_n(&sharedProgress_->encodedOrdinal,
                             __ATOMIC_ACQUIRE) < waitTarget_) {
           return S_FALSE;
         }
-        if (waitKind_ == 2u &&
-            __atomic_load_n(&sharedProgress_->completedSeqId,
-                            __ATOMIC_ACQUIRE) < waitTarget_) {
-          return S_FALSE;
+        if (waitKind_ == 2u) {
+          const auto completedSeq =
+              __atomic_load_n(&sharedProgress_->completedSeqId, __ATOMIC_ACQUIRE);
+          if (completedSeq < waitTarget_) {
+            if ((flags & D3DGETDATA_FLUSH) == 0u || flushedForCurrentIssue_) {
+              return S_FALSE;
+            }
+          } else if (type_ == D3DQUERYTYPE_EVENT && (size == 0u || pData != nullptr)) {
+            resolved_ = true;
+            resolvedEpoch_ = epoch;
+            resolvedSize_ = 0u;
+            waitKind_ = 0u;
+            waitTarget_ = 0u;
+            flushedForCurrentIssue_ = false;
+            return S_OK;
+          }
         }
       }
     }
@@ -324,6 +357,22 @@ public:
       flushedForCurrentIssue_ |= ((flags & D3DGETDATA_FLUSH) != 0u);
     } else {
       flushedForCurrentIssue_ = false;
+      if (hr == S_OK &&
+          (type_ == D3DQUERYTYPE_EVENT ||
+           (pData != nullptr && size >= dataSize_ &&
+            dataSize_ <= resolvedBytes_.size()))) {
+        if (dataSize_ > 0u && pData != nullptr &&
+            dataSize_ <= resolvedBytes_.size()) {
+          std::memcpy(resolvedBytes_.data(), pData, dataSize_);
+          resolvedSize_ = dataSize_;
+        } else {
+          resolvedSize_ = 0u;
+        }
+        resolvedEpoch_ = sharedProgress_
+            ? __atomic_load_n(&sharedProgress_->deviceEpoch, __ATOMIC_ACQUIRE)
+            : 0u;
+        resolved_ = isConstantQuery() || (sharedProgress_ != nullptr);
+      }
     }
     return hr;
   }

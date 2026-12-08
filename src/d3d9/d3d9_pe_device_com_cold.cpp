@@ -694,6 +694,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetDirect3D(IDirect3D9** ppD3D) noexce
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetDeviceCaps(D3DCAPS9* pCaps) noexcept {
     if (!pCaps) return D3DERR_INVALIDCALL;
+    if (factory_) {
+        return factory_->GetDeviceCaps(adapter_, deviceType_, pCaps);
+    }
     D9CCaps cc{};
     HRESULT hr = hr32(dxmt9c_device_get_caps(dev_, &cc));
     if (SUCCEEDED(hr)) {

@@ -920,8 +920,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::EndScene()   noexcept {
     // T2 device-lost gate.
     if (deviceNotReset_) return finishPeCall(D3DERR_DEVICELOST);
     dxmt9DeviceDebugLog("device_end_scene device=%p", this);
-    const HRESULT flushHr = flushPeRecorder();
-    if (FAILED(flushHr)) return finishPeCall(flushHr);
     const HRESULT hr = hr32(dxmt9c_device_end_scene(dev_));
     dxmt9DeviceDebugLog("device_end_scene -> hr=0x%08x", (unsigned)hr);
     return finishPeCall(hr);
