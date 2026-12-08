@@ -43,6 +43,7 @@ direct_encoder = shared_library(
   ['direct_encoder_abi.cpp', '../../src/dxmt9/dxmt9_direct_metal_encoder_core.cpp',
    '../../src/dxmt9/dxmt9_direct_encode_state.cpp', '../../src/dxmt9/dxmt9_direct_wire_storage.cpp'],
   include_directories: [dxmt9_inc],
+  dependencies: dxmt9_util_dep,
   cpp_args: coverage_args,
   link_args: ['-fprofile-instr-generate'],
   install: false,
@@ -58,3 +59,26 @@ encoder_smoke = executable(
   install: false,
 )
 test('dxmt9-ephyra-direct-encoder-smoke', encoder_smoke)
+
+direct_binding_shadow = shared_library(
+  'dxmt9_ephyra_direct_binding_shadow',
+  ['direct_binding_shadow_abi.cpp'],
+  include_directories: [dxmt9_inc],
+  cpp_args: coverage_args,
+  link_args: ['-fprofile-instr-generate'],
+  install: false,
+)
+alias_target('dxmt9-ephyra-direct-binding-shadow', direct_binding_shadow)
+shadow_smoke_source = configure_file(
+  input: 'direct_binding_shadow_abi.h',
+  output: 'direct_binding_shadow_smoke.c',
+  copy: true,
+)
+shadow_smoke = executable(
+  'dxmt9-ephyra-direct-binding-shadow-smoke',
+  shadow_smoke_source,
+  c_args: ['-DDXMT9_EPHYRA_SMOKE_MAIN'],
+  link_with: direct_binding_shadow,
+  install: false,
+)
+test('dxmt9-ephyra-direct-binding-shadow-smoke', shadow_smoke)

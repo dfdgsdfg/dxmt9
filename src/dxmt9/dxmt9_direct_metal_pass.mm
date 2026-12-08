@@ -243,33 +243,13 @@ bool MetalDirectBackendOps::ensureCbVisibilityBuffer() {
 }
 
 void MetalDirectBackendOps::resetPerPassEncoderBindings() noexcept {
-  lastBoundPso_ = {};
+  bindingShadow_.resetPass();
   hasLastPsoKey_ = false;
   lastPsoKey_ = {};
   hasBoundDepthState_ = false;
   hasBoundLodBias_ = false;
   hasBoundVolatile_ = false;
   lastStencilRef_ = 0;
-  boundConstBufferHandle_ = {};
-  boundConstOffset_ = {};
-  boundStreamBufferHandle_ = {};
-  boundStreamOffset_ = {};
-  boundStreamValid_ = {};
-  boundFragTexHandle_ = {};
-  boundFragTexValid_ = {};
-  boundVertTexHandle_ = {};
-  boundVertTexValid_ = {};
-  boundFragSampHandle_ = {};
-  boundVertSampHandle_ = {};
-  hasBoundRasterizer_ = false;
-  lastFillMode_ = WMTTriangleFillModeFill;
-  lastCullMode_ = WMTCullModeNone;
-  lastDepthBias_ = 0.0f;
-  lastSlopeBias_ = 0.0f;
-  hasBoundViewport_ = false;
-  lastViewport_ = {};
-  hasBoundScissor_ = false;
-  lastScissor_ = {};
 }
 
 void MetalDirectBackendOps::closeRenderPass() {

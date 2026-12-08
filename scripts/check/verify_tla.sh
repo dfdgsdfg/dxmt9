@@ -17,6 +17,7 @@ normal_models=(
   BufferBackingVersioning
   CommandQueue
   ConcurrentProgressSignals
+  DirectBindingShadowRefinement
   DirectWireEncodeLifecycle
   DirectWireStateRefinement
   DrawPsoIdentity
@@ -49,10 +50,10 @@ normal_models=(
   WsiPresenterReplacement
 )
 
-expected_normal_count=37
+expected_normal_count=38
 expected_progress_count=4
-expected_counterexample_count=98
-expected_cfg_count=139
+expected_counterexample_count=100
+expected_cfg_count=142
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -96,6 +97,8 @@ trap cleanup EXIT
 # selects `<model>.tla`; the suffix selects `<model><suffix>.cfg`, so one model
 # may carry several independent broken premises.
 counterexample_models=(
+  "DirectBindingShadowRefinement|.stale-pass-reopen.counterexample|Invariant DrawBindingsMatchReference is violated"
+  "DirectBindingShadowRefinement|.stale-up-stream0.counterexample|Invariant DrawBindingsMatchReference is violated"
   "DirectWireEncodeLifecycle|.premature-slab-reuse.counterexample|Invariant SlabReadSafety is violated"
   "DirectWireEncodeLifecycle|.mutation-reorder.counterexample|Invariant MutationBeforeDraw is violated"
   "DirectWireEncodeLifecycle|.post-effect-skip-drain.counterexample|Invariant PostEffectDrainSafety is violated"
