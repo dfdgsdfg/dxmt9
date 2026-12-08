@@ -13,6 +13,6 @@ struct CompileProfile {
   bool preserveInvariance;
 };
 
-inline constexpr CompileProfile kCompileProfile{1u, (2u << 16u) + 4u, 2u, 0u, false};
+inline constexpr CompileProfile kCompileProfile{2u, (3u << 16u) + 2u, 2u, 0u, false};
 
 }  // namespace dxmt9::shader

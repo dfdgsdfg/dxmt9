@@ -35,17 +35,24 @@ void transferRetainedError(NSError *err, obj_handle_t *err_out) {
 MTLCompileOptions* newShaderCompileOptions() {
   constexpr auto profile = dxmt9::shader::kCompileProfile;
   MTLCompileOptions* options = [MTLCompileOptions new];
-  options.languageVersion = static_cast<MTLLanguageVersion>(profile.languageVersion);
-  options.preserveInvariance = profile.preserveInvariance;
   if (@available(macOS 15.0, *)) {
+    options.languageVersion = static_cast<MTLLanguageVersion>(profile.languageVersion);
     options.mathMode = static_cast<MTLMathMode>(profile.mathMode);
     options.mathFloatingPointFunctions = static_cast<MTLMathFloatingPointFunctions>(profile.mathFunctions);
   } else {
+    if (@available(macOS 14.0, *)) {
+      options.languageVersion = MTLLanguageVersion3_1;
+    } else if (@available(macOS 13.0, *)) {
+      options.languageVersion = MTLLanguageVersion3_0;
+    } else {
+      options.languageVersion = MTLLanguageVersion2_4;
+    }
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
     options.fastMathEnabled = YES;
 #pragma clang diagnostic pop
   }
+  options.preserveInvariance = profile.preserveInvariance;
   return options;
 }
 
