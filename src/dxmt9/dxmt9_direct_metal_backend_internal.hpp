@@ -221,6 +221,13 @@ private:
   std::uint8_t lastStencilRef_ = 0;
   bool hasBoundLodBias_ = false;
   state::SamplerLodBias lastLodBias_{};
+  bool lastBoundSamplerLodBias_ = false;
+  bool hasBoundFfpVs_ = false;
+  std::array<std::byte, (sizeof(state::FfpVsConsts) + 15u) & ~std::size_t{15u}>
+      lastFfpVsUpload_{};
+  bool hasBoundFfpPs_ = false;
+  std::array<std::byte, (sizeof(state::FfpPsConsts) + 15u) & ~std::size_t{15u}>
+      lastFfpPsUpload_{};
   bool hasBoundVolatile_ = false;
   state::DrawVolatile lastDrawVolatile_{};
   state::FsVolatile lastFsVolatile_{};

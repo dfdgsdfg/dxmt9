@@ -218,6 +218,7 @@ ResolvedFragmentFog resolveFragmentFog(const core::RenderStateSnapshot& renderSt
 // upload time — the coarse "could fog apply" signal the fog variant keys on.
 bool fragmentFogCouldApply(const core::FlatRenderStateSet& renderStates);
 bool fragmentFogCouldApply(const core::RenderStateSnapshot& renderStates);
+bool fragmentFogCouldApply(std::span<const u32> rawRenderStates);
 
 DrawVolatile buildDrawVolatile(i32 vertexBaseIndex, u32 vertexStreamOffset,
                                u32 vertexStreamStride, u32 vsBoolMask = 0);

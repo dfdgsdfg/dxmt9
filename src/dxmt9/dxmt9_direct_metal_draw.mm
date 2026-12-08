@@ -197,11 +197,35 @@ struct DirectRenderEncoder {
     }
   }
 
+  void setFragmentTextures(const WMT::Texture* texs, u32 start, u32 count) {
+    if (mtl) {
+      DXMT9_UNSAFE_UNRETAINED id<MTLTexture> objs[core::kMaxFragmentSamplers];
+      for (u32 i = 0; i < count; ++i)
+        objs[i] = (__bridge id<MTLTexture>)(void*)texs[start + i].handle;
+      [mtl setFragmentTextures:objs withRange:NSMakeRange(start, count)];
+    } else {
+      for (u32 i = 0; i < count; ++i)
+        wmt.setFragmentTexture(texs[start + i], static_cast<std::uint8_t>(start + i));
+    }
+  }
+
   void setVertexTexture(WMT::Texture tex, u32 idx) {
     if (mtl) {
       [mtl setVertexTexture:(__bridge id<MTLTexture>)(void*)tex.handle atIndex:idx];
     } else {
       wmt.setVertexTexture(tex, static_cast<std::uint8_t>(idx));
+    }
+  }
+
+  void setVertexTextures(const WMT::Texture* texs, u32 start, u32 count) {
+    if (mtl) {
+      DXMT9_UNSAFE_UNRETAINED id<MTLTexture> objs[core::kMaxVertexTextureSamplers];
+      for (u32 i = 0; i < count; ++i)
+        objs[i] = (__bridge id<MTLTexture>)(void*)texs[start + i].handle;
+      [mtl setVertexTextures:objs withRange:NSMakeRange(start, count)];
+    } else {
+      for (u32 i = 0; i < count; ++i)
+        wmt.setVertexTexture(texs[start + i], static_cast<std::uint8_t>(start + i));
     }
   }
 
@@ -213,11 +237,35 @@ struct DirectRenderEncoder {
     }
   }
 
+  void setFragmentSamplerStates(const WMT::SamplerState* samps, u32 start, u32 count) {
+    if (mtl) {
+      DXMT9_UNSAFE_UNRETAINED id<MTLSamplerState> objs[core::kMaxFragmentSamplers];
+      for (u32 i = 0; i < count; ++i)
+        objs[i] = (__bridge id<MTLSamplerState>)(void*)samps[start + i].handle;
+      [mtl setFragmentSamplerStates:objs withRange:NSMakeRange(start, count)];
+    } else {
+      for (u32 i = 0; i < count; ++i)
+        wmt.setFragmentSamplerState(samps[start + i], static_cast<std::uint8_t>(start + i));
+    }
+  }
+
   void setVertexSamplerState(WMT::SamplerState samp, u32 idx) {
     if (mtl) {
       [mtl setVertexSamplerState:(__bridge id<MTLSamplerState>)(void*)samp.handle atIndex:idx];
     } else {
       wmt.setVertexSamplerState(samp, static_cast<std::uint8_t>(idx));
+    }
+  }
+
+  void setVertexSamplerStates(const WMT::SamplerState* samps, u32 start, u32 count) {
+    if (mtl) {
+      DXMT9_UNSAFE_UNRETAINED id<MTLSamplerState> objs[core::kMaxVertexTextureSamplers];
+      for (u32 i = 0; i < count; ++i)
+        objs[i] = (__bridge id<MTLSamplerState>)(void*)samps[start + i].handle;
+      [mtl setVertexSamplerStates:objs withRange:NSMakeRange(start, count)];
+    } else {
+      for (u32 i = 0; i < count; ++i)
+        wmt.setVertexSamplerState(samps[start + i], static_cast<std::uint8_t>(start + i));
     }
   }
 
@@ -851,9 +899,13 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
   // canonical pure helpers remain the authority for keys and sampler probes.
   std::optional<DrawShaderLayoutContext> layoutStorage;
   std::optional<FlatDrawStateRecord> hotStorage;
-  const bool needFullTssAndSamplers =
-      !s.pixelShader || has(dirty, DirectDirtyMask::FfpPs);
-  if (has(dirty, DirectDirtyMask::Pipeline | DirectDirtyMask::FfpPs)) {
+  const bool psNeedsFfpPs = !s.pixelShader || cachedPsUsage_.readsFfpPs ||
+      state::fragmentFogCouldApply(s.renderStates);
+  const bool flushFfpPs =
+      psNeedsFfpPs && (has(dirty, DirectDirtyMask::FfpPs) || !hasBoundFfpPs_);
+  const bool needFullTssAndSamplers = !s.pixelShader || flushFfpPs;
+  bool lodBiasBecameActive = false;
+  if (has(dirty, DirectDirtyMask::Pipeline) || flushFfpPs) {
     const auto clipMask = s.renderStates[RS_CLIPPING] ? s.renderStates[RS_CLIP_PLANE_ENABLE] : 0;
     if (has(dirty, DirectDirtyMask::Pipeline)) {
       auto& layout = layoutStorage.emplace();
@@ -980,6 +1032,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     if (key.sampledDepthTextureMask)
       key.hash = mix(mix(key.hash, 0x64657074685f6d61ull), key.sampledDepthTextureMask);
     const auto probeKey = pipeline::makeShaderVariantProbeKey(key);
+    lodBiasBecameActive = key.samplerLodBias && !lastBoundSamplerLodBias_;
+    lastBoundSamplerLodBias_ = key.samplerLodBias;
     if (hasLastPsoKey_ && bindingShadow_.lastBoundPsoHandle != 0 &&
         lastPsoKey_ == probeKey) {
       if (perf::psoCacheDiagnosticsEnabled())
@@ -1280,23 +1334,34 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     return true;
   };
   if (!constants(true) || !constants(false)) return logDirectWireFailure(activeSeqId_);
-  if (has(dirty, DirectDirtyMask::FfpVs)) {
+  if (has(dirty, DirectDirtyMask::FfpVs) || !hasBoundFfpVs_) {
     // Metal rounds the struct's tail to its float4 alignment. Own and zero
     // that padding rather than reading past the host value with a rounded size.
     const auto c = ffpVertexConstants(s);
     std::array<std::byte, (sizeof(c) + 15u) & ~std::size_t{15u}> upload{};
     std::memcpy(upload.data(), &c, sizeof(c));
-    encoder.setVertexBytes(upload.data(), upload.size(), 3);
+    if (!hasBoundFfpVs_ ||
+        std::memcmp(upload.data(), lastFfpVsUpload_.data(), upload.size()) != 0) {
+      encoder.setVertexBytes(upload.data(), upload.size(), 3);
+      lastFfpVsUpload_ = upload;
+    }
+    hasBoundFfpVs_ = true;
     clean(s, DirectDirtyMask::FfpVs);
   }
-  if (has(dirty, DirectDirtyMask::FfpPs)) {
+  if (flushFfpPs) {
     const auto c = state::buildFfpPsConsts(view);
     std::array<std::byte, (sizeof(c) + 15u) & ~std::size_t{15u}> upload{};
     std::memcpy(upload.data(), &c, sizeof(c));
-    encoder.setFragmentBytes(upload.data(), upload.size(), 3);
+    if (!hasBoundFfpPs_ ||
+        std::memcmp(upload.data(), lastFfpPsUpload_.data(), upload.size()) != 0) {
+      encoder.setFragmentBytes(upload.data(), upload.size(), 3);
+      lastFfpPsUpload_ = upload;
+    }
+    hasBoundFfpPs_ = true;
     clean(s, DirectDirtyMask::FfpPs);
   }
-  if (has(dirty, DirectDirtyMask::Samplers)) {
+  if (lastBoundSamplerLodBias_ &&
+      (has(dirty, DirectDirtyMask::Samplers) || !hasBoundLodBias_ || lodBiasBecameActive)) {
     state::SamplerLodBias bias;
     for (unsigned i = 0; i < kMaxTextureStages; ++i) {
       const auto raw = s.samplerStates[i][SAMP_MIPMAP_LOD_BIAS];
@@ -1324,6 +1389,14 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
             ? resolveSampledTextureMask(s)
             : 0xffffffffu;
     std::optional<WMT::Reference<WMT::Device>> samplerDevice;
+    std::array<WMT::Texture, kMaxFragmentSamplers> fragTexToBind{};
+    std::array<WMT::Texture, kMaxVertexTextureSamplers> vertTexToBind{};
+    std::array<WMT::SamplerState, kMaxFragmentSamplers> fragSampToBind{};
+    std::array<WMT::SamplerState, kMaxVertexTextureSamplers> vertSampToBind{};
+    u32 fragTexBindMask = 0u;
+    u32 vertTexBindMask = 0u;
+    u32 fragSampBindMask = 0u;
+    u32 vertSampBindMask = 0u;
     while (tsMask) {
       const unsigned i = std::countr_zero(tsMask);
       tsMask &= tsMask - 1;
@@ -1339,12 +1412,14 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
           texture = resources::textureForShaderRead(*t, s.samplerStates[i][SAMP_SRGB_TEXTURE] != 0);
         if (i < kMaxFragmentSamplers) {
           if (bindingShadow_.decideFragTexBind(i, texture.handle)) {
-            encoder.setFragmentTexture(texture, i);
+            fragTexToBind[i] = texture;
+            fragTexBindMask |= 1u << i;
           }
         } else {
           const unsigned vi = i - kMaxFragmentSamplers;
           if (bindingShadow_.decideVertTexBind(vi, texture.handle)) {
-            encoder.setVertexTexture(texture, vi);
+            vertTexToBind[vi] = texture;
+            vertTexBindMask |= 1u << vi;
           }
         }
         s.dirtyTextureMask &= ~bit;
@@ -1378,17 +1453,54 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
         }
         if (i < kMaxFragmentSamplers) {
           if (bindingShadow_.decideFragSampBind(i, sampler.handle)) {
-            encoder.setFragmentSamplerState(sampler, i);
+            fragSampToBind[i] = sampler;
+            fragSampBindMask |= 1u << i;
           }
         } else {
           const unsigned vi = i - kMaxFragmentSamplers;
           if (bindingShadow_.decideVertSampBind(vi, sampler.handle)) {
-            encoder.setVertexSamplerState(sampler, vi);
+            vertSampToBind[vi] = sampler;
+            vertSampBindMask |= 1u << vi;
           }
         }
         s.dirtySamplerMask &= ~bit;
       }
     }
+    const auto flushRanges = [](u32 mask, auto&& emitSingle, auto&& emitRange) {
+      while (mask != 0u) {
+        const u32 start = static_cast<u32>(std::countr_zero(mask));
+        u32 shifted = mask >> start;
+        const u32 len = static_cast<u32>(std::countr_one(shifted));
+        const u32 runBits = ((1u << len) - 1u) << start;
+        mask &= ~runBits;
+        if (len == 1u) emitSingle(start);
+        else emitRange(start, len);
+      }
+    };
+    flushRanges(
+        fragTexBindMask,
+        [&](u32 idx) { encoder.setFragmentTexture(fragTexToBind[idx], idx); },
+        [&](u32 start, u32 len) {
+          encoder.setFragmentTextures(fragTexToBind.data(), start, len);
+        });
+    flushRanges(
+        vertTexBindMask,
+        [&](u32 idx) { encoder.setVertexTexture(vertTexToBind[idx], idx); },
+        [&](u32 start, u32 len) {
+          encoder.setVertexTextures(vertTexToBind.data(), start, len);
+        });
+    flushRanges(
+        fragSampBindMask,
+        [&](u32 idx) { encoder.setFragmentSamplerState(fragSampToBind[idx], idx); },
+        [&](u32 start, u32 len) {
+          encoder.setFragmentSamplerStates(fragSampToBind.data(), start, len);
+        });
+    flushRanges(
+        vertSampBindMask,
+        [&](u32 idx) { encoder.setVertexSamplerState(vertSampToBind[idx], idx); },
+        [&](u32 start, u32 len) {
+          encoder.setVertexSamplerStates(vertSampToBind.data(), start, len);
+        });
     clean(s, dirty & (DirectDirtyMask::Textures | DirectDirtyMask::Samplers));
   }
   const u32 consumedStreams = cachedConsumedStreams_;

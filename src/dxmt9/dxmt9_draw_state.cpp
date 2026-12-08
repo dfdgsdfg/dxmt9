@@ -398,6 +398,12 @@ bool fragmentFogCouldApply(const core::RenderStateSnapshot& renderStates) {
   return resolveFragmentFog(renderStates).fogMode != static_cast<u32>(FogMode::None);
 }
 
+bool fragmentFogCouldApply(std::span<const u32> rawRenderStates) {
+  return resolveFragmentFogImpl([&](u32 key, u32 fallback) {
+           return key < rawRenderStates.size() ? rawRenderStates[key] : fallback;
+         }).fogMode != static_cast<u32>(FogMode::None);
+}
+
 static void fillFfpPsConsts(core::FlatDrawStateView state, FfpPsConsts& out) {
   const auto& rs = state.hot->renderStates;
   if (const auto* textureFactor = core::findFlatState(rs, RS_TEXTURE_FACTOR)) {
