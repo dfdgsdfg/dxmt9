@@ -8,6 +8,7 @@
 // destructor. The present pipeline + sampler are owned here too — dxmt's
 // "fatter" Presenter shape.
 
+#include "dxmt9_present_policy.hpp"
 #include "dxmt9_presenter_macdrv.hpp"
 #include "dxmt9_drawable_token_state.hpp"
 #include "dxmt9_resource_pool.hpp"
@@ -182,15 +183,7 @@ AcquirePolicy resolveAcquirePolicyFromEnv();
 // Like AcquirePolicy, this remains an A/B policy surface until a workload
 // class has enough latency/stutter/drawable-wait data to justify a new
 // default. Env overrides are the app-class escape hatch.
-enum class BoundaryPolicy : uint32_t {
-  Default = 0,         // wait on presentDequeuedSeqId_ — note dequeued before encode.
-  AfterAcquire,        // DXMT9_PRESENT_BOUNDARY_AFTER_ACQUIRE — same wait, note after encode.
-  Completion,          // DXMT9_PRESENT_BOUNDARY_COMPLETION — wait on completedSeqId_.
-  PresentCompletion,   // DXMT9_PRESENT_BOUNDARY_PRESENT_COMPLETION (default on) — wait on presentCompletedSeqId_.
-  // DXMT9_PRESENT_BOUNDARY_DEFERRED — defer present-completion wait until next Present tail.
-  DeferredPresentCompletion,
-  Disabled,            // DXMT9_DISABLE_PRESENT_BOUNDARY — skip the boundary altogether.
-};
+// Upper-runtime BoundaryPolicy enum is defined in dxmt9_present_policy.hpp.
 
 // Pure resolver — takes explicit env strings (nullptr / "" / "0"
 // count as "not set"). Used by CommandQueue and the spec test. Note

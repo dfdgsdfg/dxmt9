@@ -326,6 +326,122 @@ pub fn d3dbc_msl_lowering_sequence(commands: &[ShaderLoweringCommand]) -> Shader
     unsafe { dxmt9_ephyra_run_d3dbc_msl(commands.as_ptr(), commands.len()) }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ResourceLifetimeCommand {
+    pub op: u32,
+    pub slot: u32,
+    pub size: u32,
+    pub flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ResourceLifetimeResult {
+    pub steps: u64,
+    pub marks: u64,
+    pub reclaims: u64,
+    pub pool_hits: u64,
+    pub pool_misses: u64,
+    pub pool_evictions: u64,
+    pub init_checks: u64,
+    pub warm_heap_allocs: u64,
+    pub error: u32,
+    pub failed_step: u32,
+}
+
+#[link(name = "dxmt9_ephyra_resource_lifetime_reclaim")]
+extern "C" {
+    fn dxmt9_ephyra_resource_lifetime_reclaim(
+        commands: *const ResourceLifetimeCommand,
+        count: usize,
+    ) -> ResourceLifetimeResult;
+}
+
+pub fn resource_lifetime_reclaim_sequence(
+    commands: &[ResourceLifetimeCommand],
+) -> ResourceLifetimeResult {
+    unsafe { dxmt9_ephyra_resource_lifetime_reclaim(commands.as_ptr(), commands.len()) }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WireRegistryCommand {
+    pub op: u32,
+    pub slot: u32,
+    pub kind: u32,
+    pub mutate_mode: u32,
+    pub value: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WireRegistryResult {
+    pub steps: u64,
+    pub inserts: u64,
+    pub erases: u64,
+    pub retains: u64,
+    pub snapshots: u64,
+    pub aba_rejects: u64,
+    pub reentrant_guards: u64,
+    pub segmented_valid: u64,
+    pub segmented_rejected: u64,
+    pub slot_table_appends: u64,
+    pub error: u32,
+    pub failed_step: u32,
+}
+
+#[link(name = "dxmt9_ephyra_segmented_transport_registry")]
+extern "C" {
+    fn dxmt9_ephyra_segmented_transport_registry(
+        commands: *const WireRegistryCommand,
+        count: usize,
+    ) -> WireRegistryResult;
+}
+
+pub fn segmented_transport_registry_sequence(
+    commands: &[WireRegistryCommand],
+) -> WireRegistryResult {
+    unsafe { dxmt9_ephyra_segmented_transport_registry(commands.as_ptr(), commands.len()) }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PresentWsiCommand {
+    pub op: u32,
+    pub slot: u32,
+    pub latency: u32,
+    pub backbuffers: u32,
+    pub flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PresentWsiResult {
+    pub steps: u64,
+    pub policy_checks: u64,
+    pub token_stashes: u64,
+    pub token_takes: u64,
+    pub token_fulfills: u64,
+    pub presenter_ops: u64,
+    pub aba_null_hits: u64,
+    pub warm_heap_allocs: u64,
+    pub error: u32,
+    pub failed_step: u32,
+}
+
+#[link(name = "dxmt9_ephyra_present_wsi_tokens")]
+extern "C" {
+    fn dxmt9_ephyra_present_wsi_tokens(
+        commands: *const PresentWsiCommand,
+        count: usize,
+    ) -> PresentWsiResult;
+}
+
+pub fn present_wsi_tokens_sequence(commands: &[PresentWsiCommand]) -> PresentWsiResult {
+    unsafe { dxmt9_ephyra_present_wsi_tokens(commands.as_ptr(), commands.len()) }
+}
+
 pub fn put(bytes: &mut [u8], offset: usize, value: u32) {
     bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
 }
