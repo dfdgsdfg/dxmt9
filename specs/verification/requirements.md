@@ -446,3 +446,70 @@ maximize cost counters or expose worst-case churn may be frozen and graduated
 into the clean release benchmark suite (`R-BENCH-8.1`–`8.5`), but timing from a
 coverage-instrumented or sanitizer-enabled Ephyra run must never be reported as
 benchmark performance evidence (`R-BENCH-1.3`).
+
+---
+
+## 9. Offline AGX Machine-Code Verification (Apple G13 Disassembly)
+
+Traceability: `R-VERIF-1.7`, `R-CORE-SHADER-8.12`, `R-CORE-SHADER-8.3`
+
+**R-VERIF-9.1 (Verification role and non-substitutable boundary)** Offline
+Metal-to-AGX disassembly (`subprojects/applegpu/`, BSD-3-Clause) is an
+analytical compiler-shape verification layer positioned between source-contract
+tests (`R-CORE-SHADER-8.1`–`8.2`) and runtime GPU/Xcode evidence
+(`R-VERIF-1.7`–`1.8`, `R-CORE-SHADER-8.3`). It inspects compiled
+`MTLBinaryArchive` payloads to verify whether Apple's Metal compiler preserves
+intended backend shapes (zero `sp` stack spills, uniform prolog promotion,
+absence of unconditional `sample_mask`/`zs_emit`, scalar SFU/`.sat`, and FP16
+instruction emission). It does not prove D3D9 pixel correctness, runtime cache
+or bandwidth behavior, or non-G13 hardware extensions, and must never substitute
+for `shader_runner_dxmt9`, Wine conformance, or Xcode GPU encoder counter gates.
+
+**R-VERIF-9.2 (Build, license, and upstream pin isolation)** The vendored
+`dougallj/applegpu` artifacts must reside unmodified under
+`subprojects/applegpu/` with verbatim `LICENSE`, `NOTICE.dxmt9`, and
+`PINNED.md` recording the upstream URL, commit SHA, and per-file SHA-256
+digests. It must be configured only for native macOS dev/test verification,
+never on Windows/cross builds, and never linked into `d3d9.dll`,
+`winemetal_dxmt9.dll`, or `winemetal_dxmt9.so`. A pure-Python pin audit
+(`scripts/check/check_applegpu_pin.py`, Meson test `dxmt9-applegpu-pin`) must
+fail immediately on any digest, commit, or notice mismatch.
+
+**R-VERIF-9.3 (Manifest, disk parity, and live-emitter parity)**
+`tests/native/shader/agx/MANIFEST.toml` must inventory upstream provenance
+(`upstream_commit`, `license = "BSD-3-Clause"`,
+`license_scope = "third-party-bsd3-dev-only"`), explicit policy exclusions,
+every committed control fixture under `tests/native/shader/agx/fixtures/`, and
+every live dxmt9 case emitted by `dxmt9-agx-case-emitter`. Pure-Python audit
+`scripts/check/check_shader_agx_manifest.py` (Meson tests
+`dxmt9-shader-agx-manifest-check` and `dxmt9-test-check-shader-agx-manifest`)
+must enforce closed enums, SHA-256 disk parity for fixtures, emitter case-ID
+parity when `--emitter` is supplied, and retention of at least one active
+negative spill control and one active live production case.
+
+**R-VERIF-9.4 (Positive and negative controls on production shader paths)** The
+live AGX audit (`dxmt9-shader-agx-audit`) must execute against both:
+- committed MSL controls covering stack spill (`stack_store`/`stack_load >= 1`),
+  FP16 retention (`fmadd16` / `r*l`), and alpha-test `sample_mask` emission; and
+- live MSL generated directly by `dxmt9::drawshader::makeDrawShaderSource` +
+  `resolveVSOutLayoutForShaderPair` (`dxmt9-agx-case-emitter`), including DEF
+  + relative-addressed vertex shaders (zero stack ops), opaque scalar SFU/`.sat`
+  shaders (zero `sample_mask`/`zs_emit`), alpha-tested shaders (`sample_mask >= 1`),
+  and opaque FFP pairs.
+
+**R-VERIF-9.5 (Normalized provenance receipt)** Every manifest audit run must
+verify the upstream pin (`check_applegpu_pin.py`) and manifest parity
+(`check_shader_agx_manifest.py`) before compilation, and emit a normalized JSON
+receipt (`dxmt9.agx_audit_receipt.v1`) recording `dxmt9_commit`,
+`applegpu_commit`, `applegpu_pin_verified`, `manifest_sha256`, host GPU
+provenance (`device_name`, `gpu_family`, `is_apple_gpu`, `macos_version`), and
+per-case MSL/archive SHA-256 digests, requirement/exclusion tags, extracted
+instruction metrics, and assertion outcomes.
+
+**R-VERIF-9.6 (Host capability gating)** On hosts without an Apple Silicon Metal
+device (such as headless CI or non-Apple GPUs), `dxmt9-shader-agx-audit` must
+probe host capabilities and exit with Meson skip status (`77`) while leaving
+`dxmt9-applegpu-pin`, `dxmt9-shader-agx-manifest-check`, and
+`dxmt9-test-check-shader-agx-manifest` unconditional. On Apple Silicon hosts
+with Metal available, skipping is forbidden and every active manifest case must
+compile, disassemble, and pass its bounds.

@@ -16,9 +16,11 @@ compiler pipeline, shader prologs/epilogs, and varying layout) and
 ## Scope
 
 This note captures the Apple G13 (M1 / A14) hardware execution model and ISA
-documented by `dougallj/applegpu` — an **external** reverse-engineering
-reference and toolset not vendored in this repository — and maps those mechanics
-directly to dxmt9's D3D9-to-MSL translation choices.
+documented by `dougallj/applegpu` — vendored solely for native macOS dev/test
+disassembly verification under `subprojects/applegpu/` (BSD-3-Clause, pinned in
+`subprojects/applegpu/PINNED.md` and never linked into PE or unix runtime
+binaries) — and maps those mechanics directly to dxmt9's D3D9-to-MSL
+translation choices.
 
 The ownership boundary remains strict:
 
@@ -206,26 +208,46 @@ the Metal compiler lowers the array onto the `sp` stack:
 
 ---
 
-## Offline Metal-to-AGX Disassembly Workflow (External Tool)
+## Offline Metal-to-AGX Disassembly Workflow (`subprojects/applegpu/`)
 
-Unlike black-box profiling alone, Apple's Xcode compiler tools combined with the
-external `dougallj/applegpu` disassembler (`compiler_explorer.py` /
-`disassemble.py`) allow inspecting the actual AGX instructions produced for an
-emitted MSL shader before running a full `.gputrace` capture:
+Unlike black-box profiling alone, Apple's Metal framework (`MTLBinaryArchive`)
+combined with the pinned `subprojects/applegpu/` disassembler
+(`compiler_explorer_tools/metal-archive-extractor.cpp`, `disassemble.py`) lets
+dxmt9 inspect the actual AGX machine code emitted for translated and FFP MSL
+shaders before running a full `.gputrace` capture.
+
+### Automated Manifest Audit (`meson test`)
+
+The repository wires a manifest-driven AGX verification suite on Apple Silicon
+hosts (see `specs/verification/spec.md` and `tests/native/shader/agx/MANIFEST.toml`):
 
 ```sh
-# 1. Compile emitted MSL (e.g., from DXMT_DUMP_SHADER) to a Metal library
-xcrun metal shader.metal -o shader.metallib
+# Pure-Python upstream pin & manifest parity checks (run anywhere):
+meson test -C build dxmt9-applegpu-pin dxmt9-shader-agx-manifest-check dxmt9-test-check-shader-agx-manifest
 
-# 2. Lower to a G13 binary archive using a pipeline descriptor JSON
-xcrun metal-tt -arch applegpu_g13g -o shader.bin pipeline.mtlp-json shader.metallib
-
-# 3. Disassemble with external dougallj/applegpu
-python3 /path/to/applegpu/compiler_explorer.py shader.bin
+# Full Metal -> MTLBinaryArchive -> AGX disassembly audit + JSON provenance receipt:
+meson test -C build dxmt9-shader-agx-audit
 ```
 
-On Apple Silicon hosts, `python3 /path/to/applegpu/compiler_explorer.py shader.metal`
-can also compile and disassemble directly via `compiler_explorer_tools`.
+### Ad-Hoc Inspection of Dumped MSL or Saved Archives
+
+`xcrun metal-tt` is absent from current default macOS Xcode toolchains, so the
+primary M1/Metal 4 workflow compiles MSL to an `MTLBinaryArchive` via Metal API
+(`tests/native/shader/agx_archive_compile.mm`) and extracts/disassembles it via
+`scripts/tools/audit_shader_agx.py`:
+
+```sh
+scripts/run_python.sh scripts/tools/audit_shader_agx.py \
+  --extractor build/subprojects/applegpu/dxmt9-applegpu-archive-extractor \
+  --compiler build/tests/native/shader/dxmt9-agx-archive-compile \
+  --vs vs_shader.metal --fs fs_shader.metal --dump-asm
+```
+
+Saved `.bin` `MTLBinaryArchive` files can also be inspected directly with
+`--archive shader.bin --dump-asm`. On Apple Silicon M1 / Metal 4 hosts, the
+pinned `28dd80468d4a6c94fa4dac34ed488196f5fedc5f` disassembler decodes all
+instructions across dxmt9's smoke/audit shaders with zero `TODO.` / unknown
+opcodes.
 
 ### What to Check in Disassembly
 
@@ -262,7 +284,7 @@ can also compile and disassemble directly via `compiler_explorer_tools`.
 | Source | Location | Notes |
 |---|---|---|
 | Apple G13 GPU Architecture Reference (external) | https://dougallj.github.io/applegpu/docs.html | Reverse-engineered M1/G13 ISA reference (`genhtml.py` / `applegpu.py`). |
-| `dougallj/applegpu` repository (external) | https://github.com/dougallj/applegpu | `compiler_explorer.py`, `disassemble.py`, `assemble.py`, `hwtest.py`. |
+| `dougallj/applegpu` repository / pinned subproject | https://github.com/dougallj/applegpu (`subprojects/applegpu/PINNED.md`) | Pinned dev/test disassembler (`disassemble.py`, `metal-archive-extractor.cpp`, `metal-compile-tool.m`). |
 | Asahi AGX shader research | [shader-translation-asahi-agx.md](shader-translation-asahi-agx.md) | Mesa NIR→AGX compiler pipeline, prologs/epilogs, UVS/varying layout. |
 | Shader IR and Translator Spec | [../../specs/d3d9/shader/spec.md](../../specs/d3d9/shader/spec.md) | D3D9→MSL translator contract, perf log, and verification gates. |
 | Shader codegen rules | [../../agents/rules/shader_codegen.rules.md](../../agents/rules/shader_codegen.rules.md) | Spill-prevention, Early-Z/HSR, and AGX lowering rules. |

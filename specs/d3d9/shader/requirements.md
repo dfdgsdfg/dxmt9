@@ -619,3 +619,15 @@ clamp, and the reverse must add it.
 **R-CORE-SHADER-8.11** A requirement in this document that is not yet fully
 implemented or not yet fully evidenced must have a row in `specs/d3d9/gap.md`.
 TODOs must not be hidden inside `requirements.md` or `spec.md`.
+
+**R-CORE-SHADER-8.12** **Offline AGX backend-shape audit.** On Apple Silicon
+hosts, representative production shaders emitted by `makeDrawShaderSource` +
+`resolveVSOutLayoutForShaderPair` (covering DEF + relative constant reads,
+scalar SFU/`.sat`, opaque Early-Z/HSR, alpha-test `sample_mask`, and opaque
+FFP) plus committed positive/negative MSL control fixtures MUST pass the
+manifest-driven `MTLBinaryArchive` → AGX disassembly audit (`dxmt9-shader-agx-audit`,
+governed by `specs/verification/requirements.md` `R-VERIF-9.1`–`9.6`). The
+audit complements source-contract tests by verifying compiler-emitted machine
+code shape (zero stack spills, no unintended `sample_mask`/`zs_emit`, zero
+unrecognized opcodes) and does NOT substitute for `R-CORE-SHADER-8.3`'s
+runtime correctness oracle or Xcode GPU counter gates.

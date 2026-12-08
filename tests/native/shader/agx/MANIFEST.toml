@@ -1,0 +1,119 @@
+# R-VERIF-9.3: AGX disassembly verification manifest and upstream provenance.
+[upstream]
+name = "applegpu"
+upstream_url = "https://github.com/dougallj/applegpu"
+upstream_commit = "28dd80468d4a6c94fa4dac34ed488196f5fedc5f"
+license = "BSD-3-Clause"
+license_scope = "third-party-bsd3-dev-only"
+notice_path = "subprojects/applegpu/NOTICE.dxmt9"
+pin_doc = "subprojects/applegpu/PINNED.md"
+pin_script = "scripts/check/check_applegpu_pin.py"
+
+[policy]
+schema_version = "dxmt9.agx_audit_manifest.v1"
+receipt_schema_version = "dxmt9.agx_audit_receipt.v1"
+target_gpu_family = "applegpu_g13"
+exclusions = [
+  "runtime-bandwidth",
+  "gpu-pixels",
+  "non-g13-extensions",
+  "benchmark-timing",
+]
+
+[[case]]
+id = "control_spill_negative"
+kind = "control-msl"
+status = "active"
+file = "fixtures/control_spill_negative.metal"
+sha256 = "67bb0ab2f7f99ac1905594b2af3e40a7d8ab98038a430d9372481f4c70c7f353"
+pixel_format = "rgba8unorm"
+requirements = ["R-VERIF-9.4"]
+exclusions = ["runtime-bandwidth", "gpu-pixels", "non-g13-extensions", "benchmark-timing"]
+expect_max_todo_ops = 0
+expect_min_vs_stack_ops = 1
+
+[[case]]
+id = "control_half_fp16"
+kind = "control-msl"
+status = "active"
+file = "fixtures/control_half_fp16.metal"
+sha256 = "8703852253fd4fff7785f8e2b0c669e1d50527be18307291f0b81c3d5d5e81cd"
+pixel_format = "rgba8unorm"
+requirements = ["R-VERIF-9.4", "R-CORE-SHADER-8.12"]
+exclusions = ["runtime-bandwidth", "gpu-pixels", "non-g13-extensions", "benchmark-timing"]
+expect_max_todo_ops = 0
+expect_max_vs_stack_ops = 0
+expect_max_fs_stack_ops = 0
+expect_min_fs_fp16_ops = 1
+expect_max_fs_sample_mask_ops = 0
+expect_max_fs_zs_emit_ops = 0
+
+[[case]]
+id = "control_alphatest_discard"
+kind = "control-msl"
+status = "active"
+file = "fixtures/control_alphatest_discard.metal"
+sha256 = "a0976912a514e1897770c08f19cbde50991f9726c8480f5beb575cd869fac0d2"
+pixel_format = "rgba8unorm"
+requirements = ["R-VERIF-9.4", "R-CORE-SHADER-8.12"]
+exclusions = ["runtime-bandwidth", "gpu-pixels", "non-g13-extensions", "benchmark-timing"]
+expect_max_todo_ops = 0
+expect_max_vs_stack_ops = 0
+expect_max_fs_stack_ops = 0
+expect_min_fs_sample_mask_ops = 1
+expect_max_fs_zs_emit_ops = 0
+
+[[case]]
+id = "dxmt9_vs20_def_relative_no_spill"
+kind = "dxmt9-translated"
+status = "active"
+pixel_format = "rgba8unorm"
+requirements = ["R-VERIF-9.4", "R-CORE-SHADER-8.12", "R-CORE-SHADER-2.1"]
+exclusions = ["runtime-bandwidth", "gpu-pixels", "non-g13-extensions", "benchmark-timing"]
+expect_max_todo_ops = 0
+expect_max_vs_stack_ops = 0
+expect_max_fs_stack_ops = 0
+expect_max_fs_sample_mask_ops = 0
+expect_max_fs_zs_emit_ops = 0
+
+[[case]]
+id = "dxmt9_vs30_sincos_sat_opaque"
+kind = "dxmt9-translated"
+status = "active"
+pixel_format = "rgba8unorm"
+requirements = ["R-VERIF-9.4", "R-CORE-SHADER-8.12"]
+exclusions = ["runtime-bandwidth", "gpu-pixels", "non-g13-extensions", "benchmark-timing"]
+expect_max_todo_ops = 0
+expect_max_vs_stack_ops = 0
+expect_max_fs_stack_ops = 0
+expect_min_vs_sin_ops = 2
+expect_min_vs_sat_ops = 1
+expect_min_fs_sat_ops = 1
+expect_max_fs_sample_mask_ops = 0
+expect_max_fs_zs_emit_ops = 0
+
+[[case]]
+id = "dxmt9_ps20_alphatest_sample_mask"
+kind = "dxmt9-translated"
+status = "active"
+pixel_format = "rgba8unorm"
+requirements = ["R-VERIF-9.4", "R-CORE-SHADER-8.12"]
+exclusions = ["runtime-bandwidth", "gpu-pixels", "non-g13-extensions", "benchmark-timing"]
+expect_max_todo_ops = 0
+expect_max_vs_stack_ops = 0
+expect_max_fs_stack_ops = 0
+expect_min_fs_sample_mask_ops = 1
+expect_max_fs_zs_emit_ops = 0
+
+[[case]]
+id = "dxmt9_ffp_opaque_earlyz"
+kind = "dxmt9-ffp"
+status = "active"
+pixel_format = "rgba8unorm"
+requirements = ["R-VERIF-9.4", "R-CORE-SHADER-8.12"]
+exclusions = ["runtime-bandwidth", "gpu-pixels", "non-g13-extensions", "benchmark-timing"]
+expect_max_todo_ops = 0
+expect_max_vs_stack_ops = 0
+expect_max_fs_stack_ops = 0
+expect_max_fs_sample_mask_ops = 0
+expect_max_fs_zs_emit_ops = 0

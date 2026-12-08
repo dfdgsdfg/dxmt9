@@ -1,0 +1,8 @@
+Apple G13 GPU ISA Reference, Disassembler, and Metal Binary Archive Tools (dougallj/applegpu)
+Copyright (c) 2021, Dougall Johnson
+Additional floating-point FMA model in fma.py: Copyright (c) 2009-2019 The Go Authors.
+Licensed under the BSD 3-Clause License; see LICENSE.
+Source revision and exact file digests are recorded in PINNED.md.
+The vendored files are unmodified. Their embedded copyright/license notices remain
+part of this distribution. This subproject is for native macOS dev/test shader
+verification only and must never be linked into PE or unix runtime binaries.
