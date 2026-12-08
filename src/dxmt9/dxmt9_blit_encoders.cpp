@@ -123,7 +123,9 @@ void considerSurface(resources::Pool& pool, core::Handle handle, UsedHeapSet& se
   }
 }
 
-void emitUseHeap(WMT::BlitCommandEncoder& blit, const UsedHeapSet& set) {
+void emitUseHeap(WMT::BlitCommandEncoder& blit, const resources::Pool& pool,
+                 const UsedHeapSet& set) {
+  if (pool.heapManager().usesResidencySet()) return;
   for (std::size_t i = 0; i < set.count; ++i) {
     blit.useHeap(WMT::Heap{set.heaps[i]});
     perf::countUseHeap();
@@ -169,7 +171,7 @@ bool readbackRawColorTexture(CommandQueue& queue, resources::Pool& pool,
       static_cast<unsigned long long>(source.value)));
   UsedHeapSet set;
   considerSurface(pool, source, set);
-  emitUseHeap(blit, set);
+  emitUseHeap(blit, pool, set);
   blit.copyFromTextureToBuffer(
       sourceTexture, 0u, sourceLevel,
       WMTOrigin{static_cast<std::uint64_t>(sourceRect.left),
@@ -209,7 +211,7 @@ void encodeReadback(WMT::CommandBuffer& commandBuffer,
     UsedHeapSet set;
     considerSurface(pool, readback.source, set);
     considerSurface(pool, readback.destination, set);
-    emitUseHeap(blit, set);
+    emitUseHeap(blit, pool, set);
   }
   WMT::Texture sourceTexture{src->resolveTexture ? src->resolveTexture.handle : src->texture.handle};
   const uint32_t w =
@@ -256,7 +258,7 @@ void encodeStretchRect(WMT::CommandBuffer& commandBuffer,
       UsedHeapSet set;
       considerSurface(pool, stretch.source, set);
       considerSurface(pool, stretch.destination, set);
-      emitUseHeap(blit, set);
+      emitUseHeap(blit, pool, set);
     }
     const auto width = static_cast<uint32_t>(
         std::max(1, stretch.sourceRect.right - stretch.sourceRect.left));
@@ -348,7 +350,7 @@ void encodeSurfaceCopy(WMT::CommandBuffer& commandBuffer,
       UsedHeapSet set;
       considerSurface(pool, copy.source, set);
       considerSurface(pool, copy.destination, set);
-      emitUseHeap(blit, set);
+      emitUseHeap(blit, pool, set);
     }
     WMTOrigin srcOrigin{static_cast<uint64_t>(copy.sourceRect.left),
                          static_cast<uint64_t>(copy.sourceRect.top), 0};
@@ -393,7 +395,8 @@ bool encodeGenerateMipmaps(WMT::CommandBuffer& commandBuffer,
   blit.setLabel(labels::makeLabelStringFmt(
       "Blit[GenerateMipmaps texture=0x%llx]",
       static_cast<unsigned long long>(generate.texture.value)));
-  if (record->isHeapBacked && record->heap.handle != 0) {
+  if (!pool.heapManager().usesResidencySet() &&
+      record->isHeapBacked && record->heap.handle != 0) {
     blit.useHeap(record->heap);
     perf::countUseHeap();
   }
@@ -822,7 +825,7 @@ bool readbackSurface(CommandQueue& queue,
     // never heap-backed).
     UsedHeapSet set;
     considerSurface(pool, desc.source, set);
-    emitUseHeap(blit, set);
+    emitUseHeap(blit, pool, set);
   }
   WMTOrigin srcOrigin{(uint64_t)sourceRect.left, (uint64_t)sourceRect.top, 0};
   WMTSize srcSize{width, height, 1};
@@ -860,7 +863,7 @@ bool readbackSurface(CommandQueue& queue,
         // heap-backed, so no useHeap is required. The empty walk is
         // kept for symmetry with other blit sites in this file.
         UsedHeapSet set;
-        emitUseHeap(blit2, set);
+        emitUseHeap(blit2, pool, set);
         WMTOrigin origin{0, 0, 0};
         WMTSize size{width, height, 1};
         blit2.copyFromTextureToBuffer(WMT::Texture{stagingTexture.handle}, 0, 0,

@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 
 namespace dxmt9::resources {
 
@@ -51,15 +53,51 @@ bool usageBlocksHeap(u32 usage) noexcept {
          (usage & core::UsageDynamic) != 0;
 }
 
+bool residencySetDisabled() noexcept {
+  static const bool disabled = []() noexcept {
+    const char* value = std::getenv("DXMT9_DISABLE_RESIDENCY_SET");
+    return value && value[0] != '\0' && std::strcmp(value, "0") != 0;
+  }();
+  return disabled;
+}
+
 }  // namespace
 
-void HeapManager::init(WMT::Device device, bool hasUnifiedMemory) noexcept {
+HeapManager::~HeapManager() {
+  purgeAll();
+  if (residencySet_) {
+    if (queue_) {
+      queue_.removeResidencySet(WMT::ResidencySet{residencySet_.handle});
+    }
+    residencySet_.endResidency();
+    residencySet_ = nullptr;
+  }
+}
+
+void HeapManager::init(WMT::Device device, bool hasUnifiedMemory,
+                       WMT::CommandQueue queue) noexcept {
+  if (residencySet_) {
+    if (queue_) {
+      queue_.removeResidencySet(WMT::ResidencySet{residencySet_.handle});
+    }
+    residencySet_.endResidency();
+    residencySet_ = nullptr;
+  }
   device_ = device;
+  queue_ = queue;
   hasUnifiedMemory_ = hasUnifiedMemory;
   initialized_ = true;
   for (std::size_t i = 0; i < families_.size(); ++i) {
     families_[i].nextHeapBytes = kHeapInitialBytes;
     families_[i].storageOptions = familyStorageOptions(static_cast<HeapFamily>(i));
+  }
+  if (device_ && queue_ && !residencySetDisabled()) {
+    residencySet_ = device_.newResidencySet("dxmt9.heaps", 32u);
+    if (residencySet_) {
+      residencySet_.commit();
+      residencySet_.requestResidency();
+      queue_.addResidencySet(WMT::ResidencySet{residencySet_.handle});
+    }
   }
 }
 
@@ -156,6 +194,10 @@ HeapManager::Instance* HeapManager::growFamily(Family& family) {
                 static_cast<unsigned long long>(heap.handle),
                 static_cast<unsigned long long>(desc.size));
   WMT::Heap{heap.handle}.setLabel(labelBuf);
+  if (residencySet_) {
+    residencySet_.addAllocation(WMT::Heap{heap.handle});
+    residencySet_.commit();
+  }
   perf::countHeapInstance();
   Instance instance;
   instance.heap = std::move(heap);
@@ -298,6 +340,9 @@ u32 HeapManager::retireFreedHeaps(u64 completedSeqId) {
       // (member's seqId propagated to instance->lastUsedSeqId via
       // releaseHeapMember).
       if (it->liveMembers == 0 && it->lastUsedSeqId <= completedSeqId) {
+        if (residencySet_ && it->heap) {
+          residencySet_.removeAllocation(WMT::Heap{it->heap.handle});
+        }
         it = heaps.erase(it);
         perf::countHeapCompaction();
         ++retired;
@@ -306,10 +351,17 @@ u32 HeapManager::retireFreedHeaps(u64 completedSeqId) {
       ++it;
     }
   }
+  if (retired > 0 && residencySet_) {
+    residencySet_.commit();
+  }
   return retired;
 }
 
 void HeapManager::purgeAll() noexcept {
+  if (residencySet_) {
+    residencySet_.removeAllAllocations();
+    residencySet_.commit();
+  }
   for (auto& family : families_) {
     family.heaps.clear();
     family.nextHeapBytes = kHeapInitialBytes;

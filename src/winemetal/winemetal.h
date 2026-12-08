@@ -1973,6 +1973,26 @@ WINEMETAL_API void WMTQueryDisplaySettingForLayer(
 
 WINEMETAL_API void MTLCommandBuffer_encodeWaitForEvent(obj_handle_t cmdbuf, obj_handle_t event, uint64_t value);
 
+// -- macOS 15+ ResidencySet --
+WINEMETAL_API obj_handle_t MTLDevice_newResidencySet(obj_handle_t device, const char *label,
+                                                   uint32_t initial_capacity, obj_handle_t *err_out);
+
+WINEMETAL_API void MTLResidencySet_addAllocation(obj_handle_t set, obj_handle_t allocation);
+
+WINEMETAL_API void MTLResidencySet_removeAllocation(obj_handle_t set, obj_handle_t allocation);
+
+WINEMETAL_API void MTLResidencySet_removeAllAllocations(obj_handle_t set);
+
+WINEMETAL_API void MTLResidencySet_commit(obj_handle_t set);
+
+WINEMETAL_API void MTLResidencySet_requestResidency(obj_handle_t set);
+
+WINEMETAL_API void MTLResidencySet_endResidency(obj_handle_t set);
+
+WINEMETAL_API void MTLCommandQueue_addResidencySet(obj_handle_t queue, obj_handle_t set);
+
+WINEMETAL_API void MTLCommandQueue_removeResidencySet(obj_handle_t queue, obj_handle_t set);
+
 WINEMETAL_API void MTLSharedEvent_signalValue(obj_handle_t event, uint64_t value);
 
 WINEMETAL_API void MTLSharedEvent_setWin32EventAtValue(

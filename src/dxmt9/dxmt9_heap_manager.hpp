@@ -87,12 +87,16 @@ inline constexpr u64 kHeapMaxBytesPerFamily = 256ull * 1024ull * 1024ull;  // 25
 class HeapManager {
  public:
   HeapManager() = default;
+  ~HeapManager();
   HeapManager(const HeapManager&) = delete;
   HeapManager& operator=(const HeapManager&) = delete;
 
-  // Bind to the queue's WMT device + cached unified-memory probe. Called
-  // once from CommandQueue init, before any allocation.
-  void init(WMT::Device device, bool hasUnifiedMemory) noexcept;
+  // Bind to the queue's WMT device + cached unified-memory probe. When `queue`
+  // is non-null on macOS 15+, also attach a queue-scoped MTLResidencySet so
+  // heaps stay resident across command buffers without per-encoder useHeap().
+  void init(WMT::Device device, bool hasUnifiedMemory, WMT::CommandQueue queue = {}) noexcept;
+
+  bool usesResidencySet() const noexcept { return bool(residencySet_); }
 
   // R-BACK-14.2: classify a hypothetical allocation. Returns eligibility
   // + family. Inputs match what the resource pool already has at create
@@ -177,6 +181,8 @@ class HeapManager {
 
   std::array<Family, static_cast<std::size_t>(HeapFamily::Count)> families_{};
   WMT::Device device_{};
+  WMT::CommandQueue queue_{};
+  WMT::Reference<WMT::ResidencySet> residencySet_{};
   bool hasUnifiedMemory_ = false;
   bool initialized_ = false;
 };

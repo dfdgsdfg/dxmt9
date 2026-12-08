@@ -456,7 +456,7 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
   // of heaps within a family, so a fixed-size scan keeps this
   // allocation-free. Mirrors the render-encoder pattern in
   // beginRenderPass.
-  {
+  if (!pool_ || !pool_->heapManager().usesResidencySet()) {
     constexpr std::size_t kMaxFlushHeaps = 8;
     std::array<obj_handle_t, kMaxFlushHeaps> usedHeaps{};
     std::size_t usedHeapCount = 0;

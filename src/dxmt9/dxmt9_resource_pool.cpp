@@ -1192,7 +1192,7 @@ void Pool::uploadTextureLevel(WMT::Device device,
   // contributes its heap iff it was placed on one. Mirrors the
   // render-encoder dedup pattern in beginRenderPass — a single-element
   // walk here, no broad iteration over every live heap instance.
-  if (record->isHeapBacked && record->heap.handle != 0) {
+  if (!heapManager_.usesResidencySet() && record->isHeapBacked && record->heap.handle != 0) {
     blit.useHeap(record->heap);
     perf::countUseHeap();
   }
