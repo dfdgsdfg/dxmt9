@@ -50,6 +50,10 @@ struct DirectBindingShadow {
   std::array<double, 6> lastViewport{};
   bool hasBoundScissor = false;
   std::array<std::uint64_t, 4> lastScissor{};
+  bool hasBoundStencilRef = false;
+  std::uint8_t lastStencilRef = 0;
+  bool hasBoundBlendColor = false;
+  std::uint32_t lastBlendColorRaw = 0;
 
   void resetPass() noexcept { *this = {}; }
 
@@ -166,6 +170,24 @@ struct DirectBindingShadow {
     }
     lastScissor = next;
     hasBoundScissor = true;
+    return true;
+  }
+
+  [[nodiscard]] bool decideStencilRefBind(std::uint8_t stencilRef) noexcept {
+    if (hasBoundStencilRef && lastStencilRef == stencilRef) {
+      return false;
+    }
+    lastStencilRef = stencilRef;
+    hasBoundStencilRef = true;
+    return true;
+  }
+
+  [[nodiscard]] bool decideBlendColorBind(std::uint32_t rawArgb) noexcept {
+    if (hasBoundBlendColor && lastBlendColorRaw == rawArgb) {
+      return false;
+    }
+    lastBlendColorRaw = rawArgb;
+    hasBoundBlendColor = true;
     return true;
   }
 };

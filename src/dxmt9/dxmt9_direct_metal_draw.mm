@@ -1328,6 +1328,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
       encoder.setDepthStencilState(dss, stencilRef);
       lastDepthKey_ = depthKey;
       lastStencilRef_ = stencilRef;
+      (void)bindingShadow_.decideStencilRefBind(stencilRef);
       hasBoundDepthState_ = true;
     }
     clean(s, DirectDirtyMask::DepthStencil);
@@ -1375,14 +1376,21 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     clean(s, DirectDirtyMask::Scissor);
   }
   if (has(dirty, DirectDirtyMask::StencilRef)) {
-    lastStencilRef_ = static_cast<std::uint8_t>(s.renderStates[RS_STENCIL_REF]);
-    encoder.setStencilReferenceValue(lastStencilRef_);
+    const auto stencilRef = static_cast<std::uint8_t>(s.renderStates[RS_STENCIL_REF]);
+    if (bindingShadow_.decideStencilRefBind(stencilRef)) {
+      lastStencilRef_ = stencilRef;
+      encoder.setStencilReferenceValue(stencilRef);
+    }
     clean(s, DirectDirtyMask::StencilRef);
   }
   if (has(dirty, DirectDirtyMask::BlendFactor)) {
-    const auto c = argb(s.renderStates[RS_BLEND_FACTOR]);
-    lastStencilRef_ = static_cast<std::uint8_t>(s.renderStates[RS_STENCIL_REF]);
-    encoder.setBlendColorAndStencilRef(c[0], c[1], c[2], c[3], lastStencilRef_);
+    const u32 rawBlend = s.renderStates[RS_BLEND_FACTOR];
+    if (bindingShadow_.decideBlendColorBind(rawBlend)) {
+      const auto c = argb(rawBlend);
+      lastStencilRef_ = static_cast<std::uint8_t>(s.renderStates[RS_STENCIL_REF]);
+      (void)bindingShadow_.decideStencilRefBind(lastStencilRef_);
+      encoder.setBlendColorAndStencilRef(c[0], c[1], c[2], c[3], lastStencilRef_);
+    }
     clean(s, DirectDirtyMask::BlendFactor);
   }
   // The shader ABI packs F/I/B into one stage buffer. A changed bank requires
@@ -1608,7 +1616,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
         // Metal validation sees no attachment/sampled-texture aliasing.
         const bool suppressUnusedAlias = !(sampledMask & bit) &&
             activeWriteTextures_.count != 0 &&
-            hasActivePassRawHazard(activeWriteTextures_, resolveOwningTextureId(s.textures[i]));
+            hasActivePassRawHazard(activeWriteTextures_, s.textures[i].value);
         if (const auto* t = lookedUpTextures[i]; t && !suppressUnusedAlias)
           texture = resources::textureForShaderRead(*t, s.samplerStates[i][SAMP_SRGB_TEXTURE] != 0);
         if (i < kMaxFragmentSamplers) {

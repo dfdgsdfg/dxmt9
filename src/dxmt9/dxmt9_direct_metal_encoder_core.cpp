@@ -150,7 +150,8 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
           while (mask && !hazard) {
             const auto slot = std::countr_zero(mask);
             mask &= mask - 1;
-            hazard = state_.checkActivePassRawHazard(ops.resolveOwningTextureId(state_.textures[slot]));
+            hazard = state_.checkActivePassRawHazard(
+                ops.resolveSampledTextureOwningId(state_.textures[slot]));
           }
           passHazardFree = !hazard;
         }
