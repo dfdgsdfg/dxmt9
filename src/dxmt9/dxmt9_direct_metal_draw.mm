@@ -1032,8 +1032,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
   std::optional<FlatDrawStateRecord> hotStorage;
   const bool psNeedsFfpPs = !s.pixelShader || cachedPsUsage_.readsFfpPs ||
       state::fragmentFogCouldApply(s.renderStates);
-  const bool flushFfpPs =
-      psNeedsFfpPs && (has(dirty, DirectDirtyMask::FfpPs) || !hasBoundFfpPs_);
+  const bool flushFfpPs = psNeedsFfpPs &&
+      (has(dirty, DirectDirtyMask::FfpPs) || !hasBoundFfpPs_ ||
+       (useArgbuf && uploadedFfpPsSeq_ != activeSeqId_));
   const bool needFullTssAndSamplers = !s.pixelShader || flushFfpPs;
   bool lodBiasBecameActive = false;
   if (has(dirty, DirectDirtyMask::Pipeline) || flushFfpPs) {
@@ -1407,7 +1408,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     const auto version = vertex ? s.vsBufferConstVersion : s.psBufferConstVersion;
     const bool zeroUsage = !usage.unknown && !usage.indexedFloat &&
         !usage.indexedInt && !usage.floatCount && !usage.intCount;
-    if (!has(dirty, bits) && boundConstBytes_[stage] >= bytes &&
+    const bool needSeqRefresh =
+        useArgbuf && bytes > 0u && uploadedConstSeq_[stage] != activeSeqId_;
+    if (!has(dirty, bits) && !needSeqRefresh && boundConstBytes_[stage] >= bytes &&
         (zeroUsage || boundConstVersion_[stage] == version)) return true;
     if (has(dirty, bits)) {
       constexpr unsigned capacities[]{256, 16, 16, 224, 16, 16};
@@ -1417,7 +1420,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
           return logDirectWireFailure(activeSeqId_);
       }
     }
-    if (boundConstBytes_[stage] < bytes ||
+    if (needSeqRefresh || boundConstBytes_[stage] < bytes ||
         (!zeroUsage && boundConstVersion_[stage] != version)) {
       if (bytes == 0u) {
         boundConstVersion_[stage] = version;
@@ -1527,7 +1530,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     hasBoundFfpVs_ = true;
     clean(s, DirectDirtyMask::FfpVs);
   }
-  if (flushFfpPs || (useArgbuf && psNeedsFfpPs && uploadedFfpPsSeq_ != activeSeqId_)) {
+  if (flushFfpPs) {
     const auto c = state::buildFfpPsConsts(view);
     std::array<std::byte, (sizeof(c) + 15u) & ~std::size_t{15u}> upload{};
     std::memcpy(upload.data(), &c, sizeof(c));
