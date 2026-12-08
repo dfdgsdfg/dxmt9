@@ -4,6 +4,10 @@ Sources: Mesa Asahi driver documentation, Mesa `src/asahi/compiler` sources,
 Alyssa Rosenzweig's Asahi/M1 GPU writeups, and Dougall Johnson's Apple G13 GPU
 ISA notes.
 
+Sibling research note: [apple-gpu-g13-isa.md](apple-gpu-g13-isa.md) covers the
+Apple G13 ISA, register/uniform/stack/register-cache architecture, and offline
+Metal-to-AGX disassembly workflow in detail.
+
 ---
 
 ## Scope
@@ -21,10 +25,14 @@ The useful boundary is narrow:
   prologs/epilogs, varying packing, interpolation, register pressure, and
   vertex-stage backend storage.
 
-The current dxmt9 GT1 profiling evidence points at hidden Apple vertex /
-tiler / parameter storage, not explicit dxmt buffer writes. Asahi's shader and
-varying model helps explain why reducing vertex shader invocations can move
-that hidden bucket even when ordinary source-visible `VSOut` trimming does not.
+Historical GT1 profiling (`2026-06-04` baseline) initially pointed toward
+hidden Apple vertex / tiler / parameter storage for the ~`1.6 GiB`
+`VS Buffer Device Memory Bytes Written` bucket. Subsequent DEF-overlay codegen
+attribution (`H54`/`H55`, `2026-07-29`) proved that bucket was **per-invocation
+stack spill** (`4,096 B/thread` `float4 cFloat[256]` copy), reducing it to `0`
+while `Tiled Vertex Buffer Bytes` stayed flat (`~16.2 MiB`). Asahi's shader and
+varying model remains valuable for explaining post-transform vertex invocation
+work, prologs/epilogs, varying packing, and fragment writeout coupling.
 
 ---
 
@@ -158,70 +166,72 @@ selection below Metal.
 
 ## ISA-Level Observations
 
-Dougall Johnson's G13 notes and the Asahi compiler design give a few practical
-hardware facts:
+Dougall Johnson's G13 notes (`https://github.com/dougallj/applegpu`, detailed in
+[apple-gpu-g13-isa.md](apple-gpu-g13-isa.md)) and the Asahi compiler design
+establish several concrete hardware facts:
 
-- AGX has 32 threads per SIMD-group.
-- GPRs can be viewed as 32-bit registers or 16-bit halves.
-- uniform registers are separate and are constant across a shader invocation.
-- instructions are variable length and have compact encodings.
-- register usage affects occupancy; 16-bit use can reduce pressure when the
-  compiler can exploit it.
-- Asahi treats the compiler as mostly scalar with vector behavior at IO
-  boundaries.
+- AGX has 32 threads per SIMD-group, with a `pc`, `sp`, and 32-bit `exec_mask`
+  (tracked via nesting depth in `r0l`).
+- Up to 128 32-bit GPRs (`r0..r127`) per thread, also addressable as 16-bit
+  halves (`r*l`/`r*h`); physical register allocation determines occupancy.
+- Separate 256 32-bit uniform registers (`u0..u255`, `u*l`/`u*h`) shared across
+  the SIMD-group, populated by Metal's `_agc.main.constant_program` prolog.
+- A register cache sits in front of the GPR file with `.cache`/`.discard` operand
+  hints; `.discard` is unsafe for inactive lanes under conditional execution.
+- Exceeding GPR capacity or dynamically indexing local arrays spills onto the
+  `sp` device-memory stack (`stack_store` / `stack_load` + `wait`).
+- Device memory and texture reads are asynchronous and synchronize on explicit
+  `wait` scoreboard instructions; FP/int ALU supports native `.sat` saturation,
+  scalar SFU (`rcp`, `rsqrt`, `sin_pt_1`/`sin_pt_2`, `log2`, `exp2`),
+  branchless `fcmpsel`/`icmpsel`, and fragment `sample_mask`/`zs_emit` ops.
+- Instructions are variable length (2–12 bytes) and mostly scalar with vector
+  grouping at memory/IO boundaries.
 
-For dxmt9 this supports a cautious FP16/`half` hypothesis, but only as a
-measured Metal experiment. Asahi can use native 16-bit register and varying
-packing directly. dxmt9 can only influence Apple's compiler through MSL types,
-field layout, and pipeline state.
+For dxmt9 this supports a cautious FP16/`half` hypothesis alongside scalarized
+scratch and branchless lowering, verified both by offline AGX disassembly and
+measured Xcode counters. Asahi can emit native 16-bit registers and packed
+varyings directly; dxmt9 influences Apple's compiler through MSL types, layout,
+and pipeline state.
 
 ---
 
 ## dxmt9 Performance Interpretation
 
-The current GT1 data has three stable conclusions:
+The GT1/GT2 attribution evolved across two stages:
 
 | Finding | Interpretation |
 |---|---|
-| Top hot rows show about `1.6GiB` of Xcode `VS Buffer Device Memory Bytes Written`. | The owner is likely native vertex/tiler/parameter storage, not dxmt CPU-side uploads. |
-| Visible `VSOut` is much smaller, about `184B` per vertex in the hot programmable rows. | Ordinary MSL output width is not a sufficient explanation by itself. |
-| Reducing post-transform vertex shader invocations moves GPU time and Xcode VS-buffer writes. | Vertex locality is a real lever for the hidden backend bucket. |
+| `2026-06-04` GT1 baseline showed `~1.627 GiB` of `VS Buffer Device Memory Bytes Written` vs `0.444 MiB` CPU-side upload and `~184 B` visible `VSOut`. | Initially pointed at hidden vertex/tiler/parameter storage; cache-aware index reorder cut VS invocations `-12.29%`, VS buffer writes `-13.19%`, and GPU time `-13.86%`. |
+| `2026-07-29` `H54` / `H55` ([defselect.01](../perfomance/shader-codegen/shader-codegen-defselect.01.md), [defselect.02](../perfomance/shader-codegen/shader-codegen-defselect.02.md)) removed the DEF-overlay `float4 cFloat[256]` copy (`d63f7a65`). | **Resolved root owner:** `VS Buffer Device Memory Bytes Written` dropped `1,593,314,944 -> 0` on GT1 (`GPU Time 31.414 -> 4.044 ms`, `-87.13%`) and `7,371,414,784 -> 0` on GT2 (scene FPS `8.84 -> 18.58`, `+110%`), while `Tiled Vertex Buffer Bytes` stayed flat (`~16.2 MiB`). The `1.6 GiB` / `6.95 GiB` bucket was per-thread AGX `sp` stack spill. |
+| Subsequent AGX-aligned codegen passes (`20425cf4`, `d83237b6`). | Enabled pair-local `VSOut` trimming by default (`DXMT9_TRIM_UNUSED_VARYINGS=1`), scalarized non-indexed VS temps/texcoords via `collectVertexScratchUsage`, optimized scalar SFU/`sincos`/`.sat`/swizzle lowering, and kept `[[sample_mask]]`/`[[depth(any)]]` gated to preserve Early-Z/HSR. |
 
-The strongest accepted movement so far is cache-aware indexed locality:
+The accepted `2026-06-04` cache-aware index-locality movement remains valid as an
+orthogonal reduction on post-transform VS invocations and TVB/vertex traffic:
 
 | Scenario | Baseline | Candidate | Delta |
 |---|---:|---:|---:|
-| Combined opaque + screen-blend total GPU | `35.900ms` | `30.923ms` | `-13.86%` |
-| Combined top-three VS buffer write | `1627.338MiB` | `1412.612MiB` | `-13.19%` |
-| Combined target VS invocations | `1,178,584` | `1,033,772` | `-12.29%` |
+| Combined opaque + screen-blend total GPU (`2026-06-04`) | `35.900ms` | `30.923ms` | `-13.86%` |
+| Combined top-three VS buffer write (`2026-06-04`) | `1627.338MiB` | `1412.612MiB` | `-13.19%` |
+| Combined target VS invocations (`2026-06-04`) | `1,178,584` | `1,033,772` | `-12.29%` |
 
 The screen-blend proof uses an explicit `lsb1` semantic image policy
 (`739 / 786,432` pixels, max delta `1`). That should remain a proof artifact
 or profiling ceiling unless that tolerance is deliberately accepted for the
 run. The opaque-depth path is the cleaner production-shaped opt-in candidate.
 
-The key Asahi-aligned read is:
-
 ```mermaid
 flowchart TD
     Index["D3D9 indexed draws"] --> Cache["post-transform cache locality"]
     Cache --> VSInv["native VS invocations"]
-    VSInv --> UVS["UVS / varying / vertex backend payload"]
-    UVS --> Xcode["Xcode VS buffer write bucket"]
-    Xcode --> GPU["GT1 GPU time"]
-
-    VSOut["MSL VSOut field width"] -. "can matter, but not proven owner" .-> UVS
-    Upload["dxmt CPU writer bytes"] -. "too small in hot rows" .-> Xcode
+    VSInv --> TVB["TVB / UVS / varying payload"]
+    VSInv --> Spill["per-thread sp stack spill\n(0 when local arrays avoided)"]
+    TVB --> GPU["GT1/GT2 GPU time"]
+    Spill --> GPU
 ```
 
-This is why future shader/backend experiments should separate two metrics:
-
-- `VS invocations` or a dxmt-side finite-cache miss proxy;
-- `VS buffer bytes per invocation` or per cache miss.
-
-The accepted locality path mostly reduces invocation count. The remaining
-harder problem is bytes per invocation: the backend payload is still wider than
-the visible D3D9-to-MSL output would suggest.
+With per-thread constant-file stack spill eliminated, remaining vertex-stage
+experiments focus on `VS invocations` (index locality) and register/varying
+pressure (scalarization, pair-local `VSOut` trimming, and gated FP16).
 
 ---
 
@@ -318,11 +328,15 @@ GT1 fixes:
 ## Open Questions
 
 - Which MSL output layouts cause Apple's compiler to choose 16-bit varying
-  slots or smaller native stage-out payloads, if any?
+  slots or smaller native stage-out payloads, and what does offline G13
+  disassembly (`xcrun metal-tt` + external `dougallj/applegpu`
+  `compiler_explorer.py`, see [apple-gpu-g13-isa.md](apple-gpu-g13-isa.md)) show
+  for dxmt9's hot shaders?
 - Can a cheap runtime predicate identify sparse/no-final-color payloads where
   cache-aware reorder is exact-safe?
 - Do Metal `half` outputs or `half` temporaries reduce AGX register pressure in
-  the hot D3D9 shader classes, or does Apple's compiler widen them?
+  the hot D3D9 shader classes (emitted as `r*l`/`r*h` and `fmadd16` in offline
+  AGX disassembly), or does Apple's compiler widen them?
 - Which Xcode counters best correspond to Asahi glossary terms such as `UVS`,
   tiled vertex buffer, primitive blocks, and PBE writeout?
 - Can shader-part style thinking help dxmt9 split stable main MSL from dynamic
