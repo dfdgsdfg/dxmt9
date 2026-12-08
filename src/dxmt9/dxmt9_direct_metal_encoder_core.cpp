@@ -29,6 +29,21 @@ bool eagerDsStoreElisionEnabled() noexcept {
   }();
   return enabled;
 }
+
+bool hybridDsStoreElisionEnabled() noexcept {
+  static const bool enabled = []() {
+    if (dxmt9::util::getenvFlag("DXMT9_DEFERRED_DS_STORE_ACTION") ||
+        !eagerDsStoreElisionEnabled()) {
+      return false;
+    }
+    const char* env = std::getenv("DXMT9_HYBRID_DS_STORE_ELISION");
+    if (!env || !*env) {
+      return true;
+    }
+    return dxmt9::util::getenvFlag("DXMT9_HYBRID_DS_STORE_ELISION");
+  }();
+  return enabled;
+}
 } // namespace
 
 DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& chunk,
@@ -170,7 +185,8 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
           ActivePassWriteTextures writes;
           auto* pending = state_.pendingClear.aspects ? &state_.pendingClear : nullptr;
           std::uint8_t eagerDiscard = 0u;
-          if (state_.depthStencil && more && eagerDsStoreElisionEnabled()) {
+          bool deferDsStore = false;
+          if (state_.depthStencil && eagerDsStoreElisionEnabled()) {
             const bool perNEnabled =
                 options.midChunkPolicy == MidChunkCommitPolicy::PerNRecords &&
                 options.midChunkCap != 0u;
@@ -178,7 +194,9 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
                 perNEnabled && options.midChunkCap > recordsInWindow
                     ? (options.midChunkCap - recordsInWindow)
                     : 0u;
-            eagerDiscard = predictEagerDsDiscardAspects(
+            const bool chunkEndCanDefer =
+                options.deferEndOfChunkClose && !chunk.hasPresent && !chunk.hasReadback;
+            const auto prediction = predictEagerDsDiscardWithStatus(
                 std::span<const std::byte>(chunk.slab.data(), chunk.slab.size()),
                 std::span<const DirectWireHandleRef>(chunk.handles),
                 header.recordCount, i + 1u,
@@ -186,16 +204,19 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
                 state_.viewport, state_.scissorRect,
                 state_.renderStates[core::RS_SCISSOR_TEST_ENABLE] != 0u,
                 state_.textures,
-                perNEnabled, perNRemaining,
+                perNEnabled, perNRemaining, chunkEndCanDefer,
                 [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
                 [&](const std::array<core::Handle, 4>& rts, core::Handle ds,
                     std::uint32_t clearFlags, const D9CViewport& vp,
                     const D9CRect& sc, bool scEn) {
                   return ops.resolveAttachmentClearFacts(rts, ds, clearFlags, vp, sc, scEn);
                 });
+            eagerDiscard = prediction.discardMask;
+            deferDsStore = hybridDsStoreElisionEnabled() &&
+                prediction.undecided && eagerDiscard == 0u;
           }
           if (!ops.openRenderPass(state_.renderTargets, state_.depthStencil, pending,
-                                  writes, eagerDiscard))
+                                  writes, eagerDiscard, deferDsStore))
             return fail();
           activePassEagerDiscard = eagerDiscard;
           if ((eagerDiscard & 2u) != 0u) ++result.discardedDepthStores;

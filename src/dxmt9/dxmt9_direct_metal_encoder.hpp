@@ -71,7 +71,8 @@ public:
   virtual bool openRenderPass(const std::array<core::Handle, 4>& rts,
       core::Handle ds, const PendingClearState* pendingClear,
       ActivePassWriteTextures& writesOut,
-      std::uint8_t eagerDiscardAspects = 0u) = 0;
+      std::uint8_t eagerDiscardAspects = 0u,
+      bool deferDsStore = false) = 0;
   virtual void closeRenderPass() = 0;
   virtual void closeRenderPassWithDiscard(std::uint8_t discardAspects) {
     (void)discardAspects;

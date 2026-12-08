@@ -54,7 +54,8 @@ public:
 
   bool openRenderPass(const std::array<core::Handle, 4>& rts, core::Handle ds,
       const PendingClearState* pendingClear, ActivePassWriteTextures& writesOut,
-      std::uint8_t eagerDiscardAspects = 0u) override;
+      std::uint8_t eagerDiscardAspects = 0u,
+      bool deferDsStore = false) override;
   void closeRenderPass() override;
   void closeRenderPassWithDiscard(std::uint8_t discardAspects) override;
   bool emitImmediateClear(const D9CCommandChunkWireClear& clear,

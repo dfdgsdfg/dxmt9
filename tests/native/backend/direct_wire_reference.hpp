@@ -81,6 +81,7 @@ public:
   std::vector<BackendEvent> events;
   std::vector<std::uint8_t> closeDiscards;
   std::vector<std::uint8_t> openEagerDiscards;
+  std::vector<bool> openDeferredDsStores;
   std::vector<DirectDirtyMask> drawDirty;
   std::vector<std::array<DirectConstBankRange, 6>> drawRanges;
   std::size_t steps = 0, failAt = std::numeric_limits<std::size_t>::max();
@@ -92,7 +93,7 @@ public:
   core::Handle passDepth{};
   std::uint32_t sampledMaskOverride = 0xffffffffu;
   FakeMetalBackendOps() {
-    events.reserve(16384); closeDiscards.reserve(4096); openEagerDiscards.reserve(4096); drawDirty.reserve(4096); drawRanges.reserve(4096);
+    events.reserve(16384); closeDiscards.reserve(4096); openEagerDiscards.reserve(4096); openDeferredDsStores.reserve(4096); drawDirty.reserve(4096); drawRanges.reserve(4096);
   }
   bool step(BackendEvent event) {
     events.push_back(event);
@@ -100,9 +101,11 @@ public:
   }
   bool openRenderPass(const std::array<core::Handle, 4>& rts, core::Handle ds,
       const PendingClearState* pending, ActivePassWriteTextures& writes,
-      std::uint8_t eagerDiscardAspects = 0u) override {
+      std::uint8_t eagerDiscardAspects = 0u,
+      bool deferDsStore = false) override {
     if (!step(BackendEvent::Open)) return false;
     openEagerDiscards.push_back(eagerDiscardAspects);
+    openDeferredDsStores.push_back(deferDsStore);
     passOpen = true;
     passTargets = rts; passDepth = ds;
     bound.vsConstF = {}; bound.vsConstI = {}; bound.vsConstB = {};
