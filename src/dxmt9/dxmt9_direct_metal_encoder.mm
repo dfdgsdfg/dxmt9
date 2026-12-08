@@ -72,7 +72,7 @@ bool MetalDirectBackendOps::ensureActiveCommandBuffer() {
   if (failed_) return logDirectWireFailure(activeSeqId_);
   if (activeCommandBuffer_) return true;
   const auto uploads = queue_.flushInitializerUploads();
-  activeCommandBufferOwner_ = queue_.newCommandBuffer();
+  activeCommandBufferOwner_ = queue_.newUnretainedCommandBuffer();
   activeCommandBuffer_ = WMT::CommandBuffer{activeCommandBufferOwner_.handle};
   if (!activeCommandBuffer_) {
     failed_ = true;
