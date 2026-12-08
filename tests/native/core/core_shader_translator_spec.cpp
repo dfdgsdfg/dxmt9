@@ -25,8 +25,8 @@ void testShaderThunk() {
   checkContains(vertexSource, "vertex VSOut dxmt9_vs", "vertex shader source");
   checkContains(vertexSource, "def c0", "vertex shader decode comment");
   checkContains(vertexSource, "const float4 dxmt9_cdef0 = float4(1.0f, 2.0f, 3.0f, 4.0f)", "vertex shader constant define");
-  checkContains(vertexSource, "for (uint i = 0; i < 32u; ++i) { r[i] = float4(0.0f); }",
-                "vertex shader temp initialization");
+  checkNotContains(vertexSource, "float4 r[32];",
+                   "non-indexed vertex shader scalarizes temps instead of declaring float4 r[32]");
   checkContains(vertexSource, "outPosition = dxmt9_cdef0", "vertex shader mov translation");
   checkContains(vertexSource, "clip_distance", "vertex shader clip distance");
   dxmt9_winemetal_destroy_shader(vertexHandle);
@@ -40,8 +40,8 @@ void testShaderThunk() {
   const auto vertexTexcoordHandle = dxmt9_winemetal_compile_shader(&vertexTexcoordRequest);
   check(vertexTexcoordHandle != 0, "vertex texcoord shader thunk");
   const auto vertexTexcoordSource = shaderSourceToString(vertexTexcoordHandle);
-  checkContains(vertexTexcoordSource, "outTexcoord[1] = dxmt9_cdef0", "vertex texcoord oT1 write");
-  checkContains(vertexTexcoordSource, "out.texcoord1 = outTexcoord[1]", "vertex texcoord oT1 output");
+  checkContains(vertexTexcoordSource, "outTexcoord1 = dxmt9_cdef0", "vertex texcoord oT1 write");
+  checkContains(vertexTexcoordSource, "out.texcoord1 = outTexcoord1", "vertex texcoord oT1 output");
   dxmt9_winemetal_destroy_shader(vertexTexcoordHandle);
 
   WinemetalShaderCompileRequest pixelRequest{};
@@ -135,7 +135,7 @@ void testShaderThunk() {
   check(controlHandle != 0, "control flow shader thunk");
   const auto controlSource = shaderSourceToString(controlHandle);
   checkContains(controlSource, "vertex VSOut dxmt9_vs", "control flow vertex shader source");
-  checkContains(controlSource, "r[3] = dxmt9_sincos(", "control flow call body is inlined at call site");
+  checkContains(controlSource, "r3 = dxmt9_sincos(", "control flow call body is inlined at call site");
   checkContains(controlSource, "if ((dxmt9_cdef0).x != 0.0f)", "control flow if translation");
   checkContains(controlSource, "} else {", "control flow else translation");
   checkContains(controlSource, "for (int dxmt9_loop_", "control flow loop translation");
@@ -284,14 +284,14 @@ void testVertexShaderOutputSemanticTranslation() {
   const auto source = dxmt9::translator::makeTranslatedVertexSource(
       shader, dxmt9::drawshader::makeShaderSourceContext(desc));
   checkContains(source, "outPosition = vsConsts.vsFloatConst[0]", "vs_3_0 dcl_position o0 maps to Metal position");
-  checkContains(source, "outTexcoord[0] = vsConsts.vsFloatConst[1]", "vs_3_0 dcl_texcoord0 o1 maps by semantic index");
+  checkContains(source, "outTexcoord0 = vsConsts.vsFloatConst[1]", "vs_3_0 dcl_texcoord0 o1 maps by semantic index");
   checkContains(source, "outSecondaryColor = vsConsts.vsFloatConst[1]", "vs_3_0 dcl_color1 o2 maps to secondary color");
   checkContains(source, "float outPointSize = ffpVs.pointSize;",
                 "programmable VS without oPts starts from D3DRS_POINTSIZE");
   checkContains(source,
                 "out.pointSize = clamp(outPointSize, ffpVs.pointSizeMin, ffpVs.pointSizeMax);",
                 "programmable VS point size is clamped by render-state bounds");
-  check(source.find("outTexcoord[1] = vsConsts.vsFloatConst[1]") == std::string::npos,
+  check(source.find("outTexcoord1 = vsConsts.vsFloatConst[1]") == std::string::npos,
         "vs_3_0 output mapping ignores raw o-register index for texcoord semantic");
   if (getenvFlag("DXMT_DEBUG_FLIP_VERTEX_Y")) {
     checkContains(source, "out.position.y = -out.position.y", "vertex shader forced Y flip source contract");

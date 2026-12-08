@@ -109,6 +109,10 @@ private:
   struct CachedShaderUsage {
     core::ShaderConstantUsageBounds constants{};
     std::uint32_t samplerMask = 0;
+    bool readsFfpPs = false;
+    bool hasPsLiveness = false;
+    shaders::VSOutLayout psLivenessNoFog{};
+    shaders::VSOutLayout psLivenessWithFog{};
   };
   CachedShaderUsage resolveShaderUsage(const core::ShaderRef& ref, bool vertex);
   core::ShaderConstantUsageBounds resolveShaderConstantUsage(
