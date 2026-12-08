@@ -327,6 +327,7 @@ bool D3D9DeviceImpl::fragmentTextureStageSlot(DWORD stage, uint32_t& slot) noexc
 }
 
 HRESULT D3D9DeviceImpl::generateBoundAutogenMipmaps() noexcept {
+    if (!D3D9PeAnyAutogenTextureCreated()) return S_OK;
     const auto boundMask = boundAutogenTextureSlots_.mask();
     if (boundMask == 0u) return S_OK;
     std::array<IDirect3DBaseTexture9*, D9C_DRAW_PACKET_MAX_TEXTURES> pending{};
@@ -379,6 +380,7 @@ HRESULT D3D9DeviceImpl::generateBoundAutogenMipmaps() noexcept {
 }
 
 void D3D9DeviceImpl::markBoundRenderTargetsAutogenDirty() noexcept {
+    if (!D3D9PeAnyAutogenTextureCreated()) return;
     for (auto* surface : rtSlots_) {
         D3D9PeMarkSurfaceAutogenDirty(surface);
     }

@@ -1302,6 +1302,9 @@ void countPrewarmSaveSkippedDebugEnv();
 // `action` is the raw WMTLoadAction / WMTStoreAction enum value. Callers
 // cast `static_cast<std::uint32_t>(load_action)`; we keep the API decoupled
 // from winemetal.h so dxmt9_perf_counters.hpp stays lightweight.
+void countRenderPassStoreActionColor(std::uint32_t action);
+void countRenderPassStoreActionDepth(std::uint32_t action);
+void countRenderPassStoreActionStencil(std::uint32_t action);
 // R-VERIF / command-chunk boundary B2 — wall-clock latency of one
 // commit_chunk()
 // round trip (PE -> unix import/replay/queue submit -> return). Sampled

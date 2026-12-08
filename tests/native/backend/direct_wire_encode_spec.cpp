@@ -471,10 +471,138 @@ void sampledTextureHazardMask() {
   require(r3.succeeded && r3.openedPasses == 1 && r3.rawHazardSplits == 1);
   require(encoder.finishDeferredPass(fake));
 }
+void deferredDepthStencilStoreDiscard() {
+  // 1) Exhaustive truth-table verification over all 1024 predicate combinations.
+  for (unsigned dsMatch = 0; dsMatch < 2; ++dsMatch) {
+    for (unsigned zeroRect = 0; zeroRect < 2; ++zeroRect) {
+      for (unsigned vpCov = 0; vpCov < 2; ++vpCov) {
+        for (unsigned scEn = 0; scEn < 2; ++scEn) {
+          for (unsigned scCov = 0; scCov < 2; ++scCov) {
+            for (unsigned pres = 0; pres < 2; ++pres) {
+              for (unsigned req = 0; req < 8; ++req) {
+                for (unsigned back = 0; back < 8; ++back) {
+                  PendingClearEligibilityInput f{};
+                  f.scissorEnabled = scEn != 0;
+                  f.scissorCoversAttachment = scCov != 0;
+                  f.viewportCoversAttachment = vpCov != 0;
+                  f.requestedAspects = static_cast<std::uint8_t>(req);
+                  f.backingPresentAspects = static_cast<std::uint8_t>(back);
+                  f.preservesUnclearedAspects = pres != 0;
+                  const std::uint64_t openDs = 4u;
+                  const std::uint64_t boundDs = dsMatch ? 4u : 6u;
+                  const std::uint32_t rectCount = zeroRect ? 0u : 1u;
+                  const std::uint8_t expected =
+                      (dsMatch && zeroRect && vpCov && (!scEn || scCov) && pres)
+                          ? static_cast<std::uint8_t>((req & back) & (2u | 4u))
+                          : 0u;
+                  require(computePassCloseDiscardAspects(openDs, boundDs, f, rectCount) == expected);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  DirectEncodeChunkOptions options;
+  options.midChunkPolicy = MidChunkCommitPolicy::Off;
+
+  // 2) Draw(RT0, DS) -> FullClear(Z|S) -> Draw(RT0, DS): discards both D & S stores.
+  {
+    DirectMetalEncoder encoder;
+    encoder.state().bindToCurrentThread();
+    FakeMetalBackendOps fake;
+    Builder b;
+    b.bind();
+    b.add(1, draw());
+    b.clear(6u);
+    b.add(1, draw());
+    b.seal();
+    const auto r = encoder.encodeWireChunk(b.chunk, fake, options);
+    require(r.succeeded && r.discardedDepthStores == 1 && r.discardedStencilStores == 1);
+    require(fake.closeDiscards.size() == 2 && fake.closeDiscards[0] == 6u && fake.closeDiscards[1] == 0u);
+  }
+  // 3) Draw(RT0, DS) -> FullClear(Z only): discards D only (stencil still Stored).
+  {
+    DirectMetalEncoder encoder;
+    encoder.state().bindToCurrentThread();
+    FakeMetalBackendOps fake;
+    Builder b;
+    b.bind();
+    b.add(1, draw());
+    b.clear(2u);
+    b.seal();
+    const auto r = encoder.encodeWireChunk(b.chunk, fake, options);
+    require(r.succeeded && r.discardedDepthStores == 1 && r.discardedStencilStores == 0);
+    require(fake.closeDiscards.size() == 2 && fake.closeDiscards[0] == 2u && fake.closeDiscards[1] == 0u);
+  }
+  // 4) Partial rect clear or scissor-clipped clear -> must Store (discardAspects == 0).
+  for (int mode = 0; mode < 2; ++mode) {
+    DirectMetalEncoder encoder;
+    encoder.state().bindToCurrentThread();
+    FakeMetalBackendOps fake;
+    fake.clipped = (mode == 1);
+    Builder b;
+    b.bind();
+    b.add(1, draw());
+    b.clear(6u, 0u, mode == 0);
+    b.seal();
+    const auto r = encoder.encodeWireChunk(b.chunk, fake, options);
+    require(r.succeeded && r.discardedDepthStores == 0 && r.discardedStencilStores == 0);
+    require(fake.closeDiscards.size() == 1 && fake.closeDiscards[0] == 0u);
+  }
+  // 5) Draw(DS0) -> ApplyState(DS1) -> FullClear(DS1): DS0 not cleared, must Store!
+  {
+    DirectMetalEncoder encoder;
+    encoder.state().bindToCurrentThread();
+    FakeMetalBackendOps fake;
+    Builder b;
+    b.bind();
+    b.add(1, draw());
+    b.add(28, draw({section(8, D9CCommandChunkWireDepthStencilBinding{1, 3})}));
+    b.clear(6u);
+    b.seal();
+    const auto r = encoder.encodeWireChunk(b.chunk, fake, options);
+    require(r.succeeded && r.discardedDepthStores == 0 && r.discardedStencilStores == 0);
+    require(fake.closeDiscards.size() == 2 && fake.closeDiscards[0] == 0u && fake.closeDiscards[1] == 0u);
+  }
+  // 6) Draw(RT0, DS0) -> ApplyState(RT1, same DS0) -> FullClear(Z on DS0): discards Z!
+  {
+    DirectMetalEncoder encoder;
+    encoder.state().bindToCurrentThread();
+    FakeMetalBackendOps fake;
+    Builder b;
+    b.bind();
+    b.add(1, draw());
+    b.add(28, draw({section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, 4, 0})}));
+    b.clear(2u);
+    b.seal();
+    const auto r = encoder.encodeWireChunk(b.chunk, fake, options);
+    require(r.succeeded && r.discardedDepthStores == 1 && r.discardedStencilStores == 0);
+    require(fake.closeDiscards.size() == 2 && fake.closeDiscards[0] == 2u && fake.closeDiscards[1] == 0u);
+  }
+  // 7) Draw(DS0) -> SurfaceOp -> FullClear(DS0): SurfaceOp closes with Store first.
+  {
+    DirectMetalEncoder encoder;
+    encoder.state().bindToCurrentThread();
+    FakeMetalBackendOps fake;
+    Builder b;
+    b.bind();
+    b.add(1, draw());
+    b.add(23, bytes(D9CCommandChunkWireColorFill{}));
+    b.clear(6u);
+    b.seal();
+    const auto r = encoder.encodeWireChunk(b.chunk, fake, options);
+    require(r.succeeded && r.discardedDepthStores == 0 && r.discardedStencilStores == 0);
+    require(fake.closeDiscards.size() == 2 && fake.closeDiscards[0] == 0u && fake.closeDiscards[1] == 0u);
+  }
+}
 } // namespace
 int main() {
   constantVersions(); coverage(); constantsAndFailure(); clears(); hazardAndUp(); shaderAndAllocation();
   sparseNoOpsAndTextureMask();
-  deferredPasses(); lifecycleNegativeTraces(); sampledTextureHazardMask(); policies(); modelStateTraces(); sparseDomains();
+  deferredPasses(); lifecycleNegativeTraces(); sampledTextureHazardMask(); deferredDepthStencilStoreDiscard();
+  policies(); modelStateTraces(); sparseDomains();
   std::printf("%u checks passed; warm encode allocations: %zu\n", checks, allocations);
 }
