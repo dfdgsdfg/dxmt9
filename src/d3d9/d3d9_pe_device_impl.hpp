@@ -778,6 +778,9 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
     D3D9PeQueryContext queryContext_{};
     D3D9PePresentationContext presentationContext_{};
     D3D9PeShaderDeclarationContext shaderDeclarationContext_{};
+    static constexpr std::size_t kPeStagedUploadCapacity = 2u * 1024u * 1024u;
+    static constexpr std::size_t kPeStagedMaxSingleRange = 256u * 1024u;
+    HRESULT flushPeStagedBufferUploadsLocked() noexcept;
     // R-BACK-43.4 `producer-owned` (PE game thread) — the PE recorder, the
     // chunk builder it owns, and their retainer are written and read only on
     // the thread that constructed this device, EXCEPT under the documented
@@ -2318,6 +2321,18 @@ public:
     void PoisonStateBlockRecorderForChild() noexcept;
     HRESULT FlushPeRecorderForBufferHazardForChild(
         const dxmt9::d3d9::pe::BufferRef &buffer) noexcept;
+    bool TryAcquireStagedNoOverwriteForChild(
+        const dxmt9::d3d9::pe::BufferRef &buffer,
+        std::uint32_t dstOffset,
+        std::uint32_t size,
+        void **outPtr,
+        std::uint32_t &outSrcOffset) noexcept;
+    void CommitStagedNoOverwriteForChild(
+        const dxmt9::d3d9::pe::BufferRef &buffer,
+        std::uint32_t dstOffset,
+        std::uint32_t srcOffset,
+        std::uint32_t size) noexcept;
+    HRESULT FlushStagedBufferUploadsIfPendingForChild() noexcept;
     HRESULT FlushPeRecorderForTextureHazardForChild(
         const dxmt9::d3d9::pe::TextureRef &texture) noexcept;
     HRESULT FlushPeRecorderForSurfaceHazardForChild(

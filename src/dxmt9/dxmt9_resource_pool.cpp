@@ -517,7 +517,9 @@ core::BufferHandle Pool::createBuffer(WMT::Device device, const core::BufferDesc
       record.renameActiveIndex = 0;
     }
   }
-  if (!record.isDirectMapped) {
+  if (!record.isDirectMapped &&
+      !(record.isDynamicRename && (desc.usage & core::UsageWriteOnly) != 0u &&
+        record.contents != nullptr)) {
     record.shadow.resize(static_cast<std::size_t>(desc.size));
   }
   const auto handle = bufferArena_.insert(std::move(record));
@@ -2298,13 +2300,19 @@ bool Pool::uploadBufferDataRange(WMT::Device device,
     accepted = true;
     const auto rangeOffset = static_cast<std::size_t>(offset);
     ++record.contentRevision;
-    if (record.shadow.size() != static_cast<std::size_t>(record.desc.size)) {
+    const bool skipShadowMirror =
+        record.contents != nullptr &&
+        (record.desc.usage & core::UsageWriteOnly) != 0u;
+    if (!skipShadowMirror &&
+        record.shadow.size() != static_cast<std::size_t>(record.desc.size)) {
       record.shadow.resize(static_cast<std::size_t>(record.desc.size));
     }
     if (byteCount == 0u) {
       return;
     }
-    std::memcpy(record.shadow.data() + rangeOffset, bytes, byteCount);
+    if (!skipShadowMirror) {
+      std::memcpy(record.shadow.data() + rangeOffset, bytes, byteCount);
+    }
     if (record.contents) {
       auto* contents = static_cast<std::uint8_t*>(record.contents);
       if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
@@ -2319,6 +2327,67 @@ bool Pool::uploadBufferDataRange(WMT::Device device,
     }
   });
   return found && accepted;
+}
+
+bool Pool::uploadBufferDataRanges(
+    std::span<const core::BufferRangeUploadSpec> ranges,
+    const std::uint8_t* data,
+    std::size_t dataBytes) {
+  if (ranges.empty()) {
+    return true;
+  }
+  return bufferArena_.runExclusiveBatch(
+      UploadLockOperation::Update, [&](auto&& findByHandle) -> bool {
+        for (const auto& r : ranges) {
+          if (r.srcOffset > dataBytes || r.size > dataBytes - r.srcOffset ||
+              (r.size != 0u && data == nullptr)) {
+            return false;
+          }
+          auto* record = findByHandle(r.handleValue);
+          if (!record || record->desc.pool != core::Pool::Default ||
+              (record->desc.usage & core::UsageDynamic) == 0u ||
+              record->desc.size > std::numeric_limits<std::size_t>::max() ||
+              r.dstOffset > record->desc.size ||
+              r.size > static_cast<std::size_t>(record->desc.size - r.dstOffset)) {
+            return false;
+          }
+        }
+        std::size_t totalUploadBytes = 0u;
+        for (const auto& r : ranges) {
+          auto* record = findByHandle(r.handleValue);
+          ++record->contentRevision;
+          const bool skipShadowMirror =
+              record->contents != nullptr &&
+              (record->desc.usage & core::UsageWriteOnly) != 0u;
+          if (!skipShadowMirror &&
+              record->shadow.size() !=
+                  static_cast<std::size_t>(record->desc.size)) {
+            record->shadow.resize(static_cast<std::size_t>(record->desc.size));
+          }
+          if (r.size == 0u) {
+            continue;
+          }
+          const auto dstOffset = static_cast<std::size_t>(r.dstOffset);
+          const auto* srcBytes = data + r.srcOffset;
+          if (!skipShadowMirror) {
+            std::memcpy(record->shadow.data() + dstOffset, srcBytes, r.size);
+          }
+          if (record->contents) {
+            auto* contents = static_cast<std::uint8_t*>(record->contents);
+            std::memcpy(contents + dstOffset, srcBytes, r.size);
+            totalUploadBytes += r.size;
+          }
+        }
+        if (totalUploadBytes != 0u) {
+          if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
+                  dxmt9::core::CopyMaterializationOwner::Unix)) {
+            dxmt9::core::CopyMaterializationEvent uploadEvent(
+                ledger, dxmt9::core::CopyMaterializationClass::GpuUploadCopy,
+                totalUploadBytes);
+          }
+        }
+        return true;
+      });
 }
 
 void* Pool::finalizeBufferMap(WMT::Device device,

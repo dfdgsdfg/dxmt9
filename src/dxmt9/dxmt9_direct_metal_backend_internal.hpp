@@ -104,6 +104,17 @@ private:
   // Non-owning slices: reuse only in the sequence that owns the reservation.
   std::array<WMT::Buffer, 2> uploadedConstBuffer_{};
   std::array<std::uint64_t, 2> uploadedConstOffset_{};
+  // Per-sequence sub-allocator carved from transientArena_ for VS/PS constant
+  // uploads. Amortizes mutex/clock/slab-allocation overhead while retaining at
+  // least max(sizeof(VsConsts), sizeof(PsConsts)) bytes past each bound offset
+  // so Metal API Validation always observes a full constant struct backing.
+  std::uint64_t constBumpSeq_ = 0;
+  WMT::Buffer constBumpBuffer_{};
+  std::uint64_t constBumpBaseOffset_ = 0;
+  std::byte* constBumpContents_ = nullptr;
+  std::size_t constBumpCursor_ = 0;
+  std::size_t constBumpUsable_ = 0;
+  std::size_t constBumpNextChunk_ = 4096u;
 
   CommandQueue& queue_;
   // Ingress retains these identities through chunk completion. Never reuse

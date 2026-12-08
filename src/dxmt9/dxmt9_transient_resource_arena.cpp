@@ -442,6 +442,7 @@ BufferReservation ResourceArena::reserveBuffer(std::size_t size,
         .size = size,
     };
     r.contents = static_cast<std::byte*>(info.memory.ptr);
+    r.backingLength = size;
     recordUploadTime();
     return r;
   };
@@ -503,6 +504,7 @@ BufferReservation ResourceArena::reserveBuffer(std::size_t size,
       .size = size,
   };
   reservation.contents = slabContents_ + offset;
+  reservation.backingLength = slabCapacity_;
   recordUploadTime();
   return reservation;
 }

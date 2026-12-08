@@ -161,6 +161,7 @@ struct D3D9PeBufferLockState {
   bool locked = false;
   bool servedFromReadonlyCache = false;
   bool servedFromDirectMap = false;
+  bool servedFromStagedNoOverwrite = false;
   bool directMapRejected = false;
   bool descValid = false;
   D9CBufferDesc desc{};
@@ -169,6 +170,7 @@ struct D3D9PeBufferLockState {
   void *directMappedBase = nullptr;
   UINT offset = 0;
   UINT size = 0;
+  std::uint32_t stagedSrcOffset = 0;
   D3D9PeBufferReadonlyCache readonlyCache{};
 };
 
@@ -217,21 +219,54 @@ lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
     state.locked = true;
     state.servedFromReadonlyCache = true;
     state.servedFromDirectMap = false;
+    state.servedFromStagedNoOverwrite = false;
     state.descValid = descValid;
     state.desc = desc;
     state.flags = flags;
     state.data = *pp;
     state.offset = off;
     state.size = size != 0u ? size : desc.size - off;
+    state.stagedSrcOffset = 0u;
     return S_OK;
   }
 
-  const bool directDynamicEligible =
-      directMapDynamicBuffersPeEnabled() && !state.directMapRejected &&
+  const bool dynamicWriteOnly =
       descValid && desc.pool == D3DPOOL_DEFAULT &&
       (desc.usage & D3DUSAGE_DYNAMIC) != 0u &&
       (desc.usage & D3DUSAGE_WRITEONLY) != 0u &&
       (flags & D3DLOCK_READONLY) == 0u;
+  const UINT actualSize =
+      descValid ? (size != 0u ? size : desc.size - off) : size;
+  if (dynamicWriteOnly &&
+      !directMapDynamicBuffersPeEnabled() &&
+      recorder != nullptr &&
+      wireObject.valid() &&
+      (flags & D3DLOCK_NOOVERWRITE) != 0u &&
+      (flags & D3DLOCK_DISCARD) == 0u &&
+      actualSize > 0u) {
+    std::uint32_t stagedSrcOffset = 0u;
+    void *stagedPtr = nullptr;
+    if (recorder->TryAcquireStagedNoOverwriteForChild(
+            wireObject, off, actualSize, &stagedPtr, stagedSrcOffset)) {
+      *pp = stagedPtr;
+      state.locked = true;
+      state.servedFromReadonlyCache = false;
+      state.servedFromDirectMap = false;
+      state.servedFromStagedNoOverwrite = true;
+      state.descValid = descValid;
+      state.desc = desc;
+      state.flags = flags;
+      state.data = stagedPtr;
+      state.offset = off;
+      state.size = actualSize;
+      state.stagedSrcOffset = stagedSrcOffset;
+      return S_OK;
+    }
+  }
+
+  const bool directDynamicEligible =
+      directMapDynamicBuffersPeEnabled() && !state.directMapRejected &&
+      dynamicWriteOnly;
   if (directDynamicEligible &&
       (flags & D3DLOCK_NOOVERWRITE) != 0u &&
       (flags & D3DLOCK_DISCARD) == 0u &&
@@ -240,12 +275,14 @@ lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
     state.locked = true;
     state.servedFromReadonlyCache = false;
     state.servedFromDirectMap = true;
+    state.servedFromStagedNoOverwrite = false;
     state.descValid = descValid;
     state.desc = desc;
     state.flags = flags;
     state.data = *pp;
     state.offset = off;
-    state.size = size != 0u ? size : desc.size - off;
+    state.size = actualSize;
+    state.stagedSrcOffset = 0u;
     return S_OK;
   }
 
@@ -253,6 +290,12 @@ lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
       flushChildRecorderForBufferLock(recorder, wireObject, flags);
   if (FAILED(flushHr))
     return flushHr;
+  if (recorder) {
+    const HRESULT stagedFlushHr =
+        recorder->FlushStagedBufferUploadsIfPendingForChild();
+    if (FAILED(stagedFlushHr))
+      return stagedFlushHr;
+  }
 
   if (directDynamicEligible) {
     std::uint64_t dataAddr = 0u;
@@ -327,16 +370,36 @@ unlockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
                D3D9PeBufferLockState &state) noexcept {
   if (!state.locked)
     return D3DERR_INVALIDCALL;
-  if (state.servedFromReadonlyCache || state.servedFromDirectMap) {
+  if (state.servedFromStagedNoOverwrite) {
+    if (recorder) {
+      recorder->CommitStagedNoOverwriteForChild(
+          wireObject, state.offset, state.stagedSrcOffset, state.size);
+    }
     state.locked = false;
     state.servedFromReadonlyCache = false;
     state.servedFromDirectMap = false;
+    state.servedFromStagedNoOverwrite = false;
     state.descValid = false;
     state.desc = {};
     state.flags = 0;
     state.data = nullptr;
     state.offset = 0;
     state.size = 0;
+    state.stagedSrcOffset = 0;
+    return S_OK;
+  }
+  if (state.servedFromReadonlyCache || state.servedFromDirectMap) {
+    state.locked = false;
+    state.servedFromReadonlyCache = false;
+    state.servedFromDirectMap = false;
+    state.servedFromStagedNoOverwrite = false;
+    state.descValid = false;
+    state.desc = {};
+    state.flags = 0;
+    state.data = nullptr;
+    state.offset = 0;
+    state.size = 0;
+    state.stagedSrcOffset = 0;
     return S_OK;
   }
   const HRESULT flushHr =
@@ -391,6 +454,9 @@ public:
                              bufferIsDefaultPool(desc_, descValid_));
   }
   ~D3D9VertexBufferImpl() {
+    if (context_) {
+      (void)context_->FlushStagedBufferUploadsIfPendingForChild();
+    }
     untrackDefaultPoolResource(context_, defaultPoolTracked_);
     dxmt9c_buffer_release(b_);
     if (device_)
@@ -535,6 +601,9 @@ public:
                              bufferIsDefaultPool(desc_, descValid_));
   }
   ~D3D9IndexBufferImpl() {
+    if (context_) {
+      (void)context_->FlushStagedBufferUploadsIfPendingForChild();
+    }
     untrackDefaultPoolResource(context_, defaultPoolTracked_);
     dxmt9c_buffer_release(b_);
     if (device_)

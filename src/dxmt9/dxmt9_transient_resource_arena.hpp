@@ -22,6 +22,7 @@ struct BufferSlice {
 struct BufferReservation {
   BufferSlice slice{};
   std::byte* contents = nullptr;
+  std::size_t backingLength = 0;
 
   explicit operator bool() const noexcept {
     return contents != nullptr && static_cast<bool>(slice);

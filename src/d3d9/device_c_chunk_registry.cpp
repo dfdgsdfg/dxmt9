@@ -130,6 +130,24 @@ bool WireObjectRegistry::contains(const D9CWireObjectIdentity& identity,
          (!object || slot->object == object);
 }
 
+bool WireObjectRegistry::resolveBorrowedBatch(
+    std::uint32_t kind,
+    std::span<const D9CBufferRangeUpload> entries,
+    std::span<void*> objects) const {
+  if (wireRegistryRetainCallbackActive() || objects.size() != entries.size()) {
+    return false;
+  }
+  std::lock_guard lock(mutex_);
+  for (std::size_t i = 0; i < entries.size(); ++i) {
+    const auto* slot = findLocked(entries[i].objectId);
+    if (!slot || !identityMatches(*slot, kind, entries[i].generation)) {
+      return false;
+    }
+    objects[i] = slot->object;
+  }
+  return true;
+}
+
 bool WireObjectRegistry::resolveAndRetain(
     std::span<const D9CCommandChunkWireHandleEntry> entries,
     std::span<void*> objects,

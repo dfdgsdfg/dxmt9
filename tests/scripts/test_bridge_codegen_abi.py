@@ -169,12 +169,12 @@ void dxmt9c_read(D9CDevice *device, D9CTestRecord *output);
         )
         canonical = GENERATOR.canonicalize_schema(protos, records)
 
-        self.assertEqual(len(protos), 166)
+        self.assertEqual(len(protos), 167)
         self.assertEqual(protos[0].name, "dxmt9c_factory_create")
         self.assertEqual(protos[-1].name, "dxmt9c_vdecl_get_declaration")
         self.assertIn("op|ordinal=0|dxmt9c_factory_create|", canonical)
         self.assertIn(
-            "op|ordinal=165|dxmt9c_vdecl_get_declaration|", canonical
+            "op|ordinal=166|dxmt9c_vdecl_get_declaration|", canonical
         )
         record_names = {record.name for record in records}
         self.assertIn("D9CCommandChunk", record_names)
@@ -192,11 +192,13 @@ void dxmt9c_read(D9CDevice *device, D9CTestRecord *output);
         self.assertIn("dxmt9c_device_get_shared_progress", names)
         self.assertIn("dxmt9c_query_get_data_wait_hint", names)
         self.assertIn("dxmt9c_buffer_lock_direct", names)
+        self.assertIn("dxmt9c_device_upload_buffer_ranges", names)
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary) / "completion-dispatch.cpp"
             GENERATOR.write_server_cpp(output, "ops.h", protos)
             generated = output.read_text()
         self.assertIn("thunk_wow64_dxmt9c_device_wait_for_pending_work", generated)
+        self.assertIn("thunk_wow64_dxmt9c_device_upload_buffer_ranges", generated)
 
     def test_segmented_transport_uses_custom_wow64_adapter(self) -> None:
         device_header = GENERATOR.DEVICE_C_HEADER

@@ -9,7 +9,21 @@
 #include "d3d9_pe_append_preparation.hpp"
 #include "d3d9_pe_trace.hpp"
 
+#include <cstdlib>
 #include <new>
+
+namespace {
+bool dxmt9PeStageNoOverwriteBuffersEnabled() noexcept {
+  static const bool enabled = []() {
+    const char* env = std::getenv("DXMT9_PE_STAGE_NOOVERWRITE_BUFFERS");
+    if (!env || !*env) {
+      return true;
+    }
+    return dxmt9::util::getenvFlag("DXMT9_PE_STAGE_NOOVERWRITE_BUFFERS");
+  }();
+  return enabled;
+}
+}  // namespace
 
 PeProductionSemanticBatchOwner* D3D9DeviceImpl::semanticBatchOwner() noexcept {
     return semanticRecorderState_ ? &semanticRecorderState_->owner : nullptr;
@@ -951,6 +965,138 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
             return hr;
 }
 
+HRESULT D3D9DeviceImpl::flushPeStagedBufferUploadsLocked() noexcept {
+    if (!semanticRecorderState_) {
+        return S_OK;
+    }
+    auto& stagedRanges = semanticRecorderState_->peStagedUploadRanges;
+    const auto activeLocks = semanticRecorderState_->peStagedActiveLocks;
+    if (stagedRanges.empty()) {
+        if (activeLocks == 0u) {
+            semanticRecorderState_->peStagedUploadSize = 0u;
+        }
+        return S_OK;
+    }
+    const HRESULT hr = static_cast<HRESULT>(dxmt9c_device_upload_buffer_ranges(
+        dev_, stagedRanges.data(),
+        static_cast<std::uint32_t>(stagedRanges.size()),
+        semanticRecorderState_->peStagedUploadBuf.get(),
+        static_cast<std::uint32_t>(semanticRecorderState_->peStagedUploadSize)));
+    stagedRanges.clear();
+    if (activeLocks == 0u) {
+        semanticRecorderState_->peStagedUploadSize = 0u;
+    }
+    return hr;
+}
+
+bool D3D9DeviceImpl::TryAcquireStagedNoOverwriteForChild(
+    const dxmt9::d3d9::pe::BufferRef& buffer,
+    std::uint32_t dstOffset,
+    std::uint32_t size,
+    void** outPtr,
+    std::uint32_t& outSrcOffset) noexcept {
+    (void)dstOffset;
+    if (!dxmt9PeStageNoOverwriteBuffersEnabled() || !outPtr ||
+        size == 0u || size > kPeStagedMaxSingleRange || !buffer.valid() ||
+        !semanticRecorderState_) {
+        return false;
+    }
+    assertRecorderThreadConfined();
+    PeRecorderGuard recorderLock(recorderState_.recorderMutex,
+                                 recorderState_.recorderLockRequired);
+    if (!recorderState_.commandChunkNegotiated) {
+        return false;
+    }
+    auto& stagedBuf = semanticRecorderState_->peStagedUploadBuf;
+    auto& stagedSize = semanticRecorderState_->peStagedUploadSize;
+    auto& stagedCapacity = semanticRecorderState_->peStagedUploadCapacity;
+    auto& stagedRanges = semanticRecorderState_->peStagedUploadRanges;
+    auto& activeLocks = semanticRecorderState_->peStagedActiveLocks;
+    try {
+        if (!stagedBuf) {
+            stagedBuf.reset(new (std::nothrow) std::byte[kPeStagedUploadCapacity]);
+            if (!stagedBuf) {
+                return false;
+            }
+            stagedCapacity = kPeStagedUploadCapacity;
+            stagedRanges.reserve(256u);
+        }
+        if (stagedSize + size > stagedCapacity) {
+            if (activeLocks != 0u) {
+                return false;
+            }
+            if (FAILED(flushPeStagedBufferUploadsLocked())) {
+                return false;
+            }
+        }
+        const std::size_t offset = stagedSize;
+        stagedSize += size;
+        ++activeLocks;
+        outSrcOffset = static_cast<std::uint32_t>(offset);
+        *outPtr = stagedBuf.get() + offset;
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+void D3D9DeviceImpl::CommitStagedNoOverwriteForChild(
+    const dxmt9::d3d9::pe::BufferRef& buffer,
+    std::uint32_t dstOffset,
+    std::uint32_t srcOffset,
+    std::uint32_t size) noexcept {
+    if (!semanticRecorderState_) {
+        return;
+    }
+    assertRecorderThreadConfined();
+    PeRecorderGuard recorderLock(recorderState_.recorderMutex,
+                                 recorderState_.recorderLockRequired);
+    const std::size_t stagedSize = semanticRecorderState_->peStagedUploadSize;
+    auto& stagedRanges = semanticRecorderState_->peStagedUploadRanges;
+    auto& activeLocks = semanticRecorderState_->peStagedActiveLocks;
+    if (activeLocks > 0u) {
+        --activeLocks;
+    }
+    if (!buffer.valid() || size == 0u ||
+        srcOffset > stagedSize ||
+        size > stagedSize - srcOffset) {
+        return;
+    }
+    try {
+        if (!stagedRanges.empty()) {
+            auto& last = stagedRanges.back();
+            if (last.objectId == buffer.identity.objectId &&
+                last.generation == buffer.identity.generation &&
+                last.dstOffset + last.size == dstOffset &&
+                last.srcOffset + last.size == srcOffset) {
+                last.size += size;
+                return;
+            }
+        }
+        stagedRanges.push_back(D9CBufferRangeUpload{
+            .objectId = buffer.identity.objectId,
+            .generation = buffer.identity.generation,
+            .dstOffset = dstOffset,
+            .srcOffset = srcOffset,
+            .size = size,
+        });
+    } catch (...) {
+        (void)flushPeStagedBufferUploadsLocked();
+    }
+}
+
+HRESULT D3D9DeviceImpl::FlushStagedBufferUploadsIfPendingForChild() noexcept {
+    assertRecorderThreadConfined();
+    PeRecorderGuard recorderLock(recorderState_.recorderMutex,
+                                 recorderState_.recorderLockRequired);
+    if (!semanticRecorderState_) {
+        return S_OK;
+    }
+    return semanticRecorderState_->peStagedUploadRanges.empty()
+        ? S_OK
+        : flushPeStagedBufferUploadsLocked();
+}
+
 HRESULT D3D9DeviceImpl::flushPendingCommandChunk(
     PeRecorderFlushReason reason, PeRecorderFlushDisposition disposition) {
     assertRecorderThreadConfined();
@@ -958,6 +1104,12 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(
     const auto flushAction = planPeRecorderFlush(
         disposition, recorderState_.stateBlockTransaction.isPoisoned());
     if (flushAction == PeRecorderFlushAction::Discard) {
+        if (semanticRecorderState_) {
+            semanticRecorderState_->peStagedUploadRanges.clear();
+            if (semanticRecorderState_->peStagedActiveLocks == 0u) {
+                semanticRecorderState_->peStagedUploadSize = 0u;
+            }
+        }
         if (!clearPendingCommandChunk(
             reason == PeRecorderFlushReason::Reset
                 ? dxmt9::d3d9::pe::RecorderCommitEvent::DeviceReset
@@ -972,6 +1124,13 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(
         // owned until Reset/teardown explicitly discards them; ordinary flush
         // traffic must never submit that same command a second time.
         return D3DERR_DEVICELOST;
+    }
+    if (semanticRecorderState_ &&
+        !semanticRecorderState_->peStagedUploadRanges.empty()) {
+        const HRESULT stagedHr = flushPeStagedBufferUploadsLocked();
+        if (FAILED(stagedHr)) {
+            return stagedHr;
+        }
     }
     // A generic bridge_pre fault preserves the already-sealed transaction.
     // The bounded owner emission is the retry-byte witness. Re-enter the
