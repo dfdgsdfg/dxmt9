@@ -47,6 +47,8 @@ struct DirectEncodeChunkResult {
   std::uint32_t pendingClearsFlushed = 0;
   std::uint32_t rawHazardSplits = 0;
   std::uint32_t inPassQueryIssues = 0;
+  std::uint32_t discardedDepthStores = 0;
+  std::uint32_t discardedStencilStores = 0;
 };
 
 enum class InPassQueryResult : std::uint8_t {
@@ -70,6 +72,10 @@ public:
       core::Handle ds, const PendingClearState* pendingClear,
       ActivePassWriteTextures& writesOut) = 0;
   virtual void closeRenderPass() = 0;
+  virtual void closeRenderPassWithDiscard(std::uint8_t discardAspects) {
+    (void)discardAspects;
+    closeRenderPass();
+  }
   virtual bool emitImmediateClear(const D9CCommandChunkWireClear& clear,
       std::span<const D9CRect> clearRects,
       const std::array<core::Handle, 4>& rts, core::Handle ds,

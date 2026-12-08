@@ -27,8 +27,16 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
   else (void)state_.checkActivePassRawHazard(0);
   std::uint32_t recordsInWindow = 0;
   bool passHazardFree = false;
-  auto close = [&] {
-    if (state_.passOpen) ops.closeRenderPass();
+  auto close = [&](std::uint8_t discardAspects = 0u) {
+    if (state_.passOpen) {
+      if (discardAspects != 0u) {
+        ops.closeRenderPassWithDiscard(discardAspects);
+        if ((discardAspects & 2u) != 0u) ++result.discardedDepthStores;
+        if ((discardAspects & 4u) != 0u) ++result.discardedStencilStores;
+      } else {
+        ops.closeRenderPass();
+      }
+    }
     state_.onRenderPassClosed();
     state_.encoderDirty = kAllEncoderDirtyBits;
     passHazardFree = false;
@@ -170,9 +178,6 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
       }
     } else if (kind == DirectWireOpcodeClass::Clear) {
       const auto clear = load<D9CCommandChunkWireClear>(payload.data());
-      const bool wasOpen = state_.passOpen;
-      close();
-      if (wasOpen && !split(more, true)) return fail();
       if (clear.rectOffset > payload.size() ||
           clear.rectCount > (payload.size() - clear.rectOffset) / sizeof(D9CRect)) return fail();
       const std::span<const D9CRect> clearRects(
@@ -182,6 +187,13 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
           state_.depthStencil, clear.flags, state_.viewport, state_.scissorRect, scissorEnabled);
       facts.rectCount = clear.rectCount;
       facts.activePassOpen = false;
+      const bool wasOpen = state_.passOpen;
+      const std::uint8_t discardAspects = wasOpen
+          ? computePassCloseDiscardAspects(
+                state_.openDs.value, state_.depthStencil.value, facts, clear.rectCount)
+          : 0u;
+      close(discardAspects);
+      if (wasOpen && !split(more, true)) return fail();
       if (canCoalescePendingClear(facts)) {
         if (!state_.pendingClear.canCoalesce(facts, state_.renderTargets, state_.depthStencil))
           if (!flushClear()) return fail();

@@ -131,7 +131,6 @@ DirectWireIngressStatus capture(const ImportedChunkView& view,
       candidate.handles[i].retainedOwner = DirectWireOwner(leases[i].release(), releaseWrapper);
     }
   }
-  resources.reserve(objects.size());
   bufferIndices.reserve(objects.size());
   for (std::size_t i = 0; i < objects.size(); ++i) {
     if (!objects[i]) return DirectWireIngressStatus::UnresolvedHandle;
@@ -142,7 +141,6 @@ DirectWireIngressStatus capture(const ImportedChunkView& view,
     ref.handle = hooks.project(ref.kind, objects[i]);
     if (ref.kind == D9C_CHUNK_HANDLE_KIND_BUFFER) {
       bufferIndices.push_back(i);
-      resources.push_back({core::ChunkHandleKind::Buffer, ref.handle});
     }
     const bool arenaResource = ref.kind == D9C_CHUNK_HANDLE_KIND_TEXTURE ||
         ref.kind == D9C_CHUNK_HANDLE_KIND_SURFACE || ref.kind == D9C_CHUNK_HANDLE_KIND_BUFFER;
@@ -169,19 +167,17 @@ DirectWireIngressStatus capture(const ImportedChunkView& view,
   }
   const bool hasBuffer = !bufferIndices.empty();
   if (hasBuffer) {
-    if (resources.size() > 1u) {
-      std::sort(resources.begin(), resources.end(), [](const auto& a, const auto& b) {
-        return a.handle.value < b.handle.value ||
-            (a.handle == b.handle && a.kind < b.kind);
-      });
-      resources.erase(std::unique(resources.begin(), resources.end(), [](const auto& a, const auto& b) {
-        return a.handle == b.handle && a.kind == b.kind;
-      }), resources.end());
-    }
     if (bufferIndices.size() > 1u) {
       std::sort(bufferIndices.begin(), bufferIndices.end(), [&](auto a, auto b) {
         return candidate.handles[a].handle.value < candidate.handles[b].handle.value;
       });
+    }
+    resources.reserve(bufferIndices.size());
+    for (const auto idx : bufferIndices) {
+      const auto h = candidate.handles[idx].handle;
+      if (resources.empty() || resources.back().handle != h) {
+        resources.push_back({core::ChunkHandleKind::Buffer, h});
+      }
     }
   }
   if (!hooks.capture ||
@@ -190,14 +186,24 @@ DirectWireIngressStatus capture(const ImportedChunkView& view,
     return DirectWireIngressStatus::MissingSnapshot;
   }
   if (snapshots.size() > 1u) {
-    std::sort(snapshots.begin(), snapshots.end(), [](const auto& a, const auto& b) {
-      return a.buffer.value < b.buffer.value;
-    });
-    snapshots.erase(std::unique(snapshots.begin(), snapshots.end(), [](const auto& a, const auto& b) {
-      return a.buffer == b.buffer;
-    }), snapshots.end());
+    bool strictlySorted = true;
+    for (std::size_t i = 1; i < snapshots.size(); ++i) {
+      if (snapshots[i - 1].buffer.value >= snapshots[i].buffer.value) {
+        strictlySorted = false;
+        break;
+      }
+    }
+    if (!strictlySorted) {
+      std::sort(snapshots.begin(), snapshots.end(), [](const auto& a, const auto& b) {
+        return a.buffer.value < b.buffer.value;
+      });
+      snapshots.erase(std::unique(snapshots.begin(), snapshots.end(), [](const auto& a, const auto& b) {
+        return a.buffer == b.buffer;
+      }), snapshots.end());
+    }
   }
   candidate.bufferSnapshots.reserve(snapshots.size());
+  std::size_t bufCursor = 0u;
   for (const auto& snapshot : snapshots) {
     // Non-versioned buffers have no captured backing; the encoder resolves
     // their retained pool record. An empty entry would mask that valid record.
@@ -207,12 +213,16 @@ DirectWireIngressStatus capture(const ImportedChunkView& view,
       return DirectWireIngressStatus::MissingSnapshot;
     DirectWireBufferSnapshot ref;
     ref.buffer = snapshot.buffer;
-    const auto index = std::lower_bound(bufferIndices.begin(), bufferIndices.end(), ref.buffer.value,
-        [&](auto i, auto value) { return candidate.handles[i].handle.value < value; });
-    if (index == bufferIndices.end() || candidate.handles[*index].handle != ref.buffer)
+    while (bufCursor < bufferIndices.size() &&
+           candidate.handles[bufferIndices[bufCursor]].handle.value < ref.buffer.value) {
+      ++bufCursor;
+    }
+    if (bufCursor == bufferIndices.size() ||
+        candidate.handles[bufferIndices[bufCursor]].handle != ref.buffer)
       return DirectWireIngressStatus::MissingSnapshot;
-    ref.objectId = candidate.handles[*index].objectId;
-    ref.generation = candidate.handles[*index].generation;
+    const auto matchedIdx = bufferIndices[bufCursor];
+    ref.objectId = candidate.handles[matchedIdx].objectId;
+    ref.generation = candidate.handles[matchedIdx].generation;
     ref.backingIdentity = snapshot.snapshot.metalHandle;
     ref.contentsAddress = snapshot.snapshot.contentsAddress;
     ref.size = snapshot.snapshot.byteSize;

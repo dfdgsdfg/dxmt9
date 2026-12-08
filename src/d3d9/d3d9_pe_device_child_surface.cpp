@@ -15,6 +15,7 @@
 #include "util/log/log.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdarg>
 #include <cstdint>
 #include <limits>
@@ -146,12 +147,17 @@ static bool textureIsAutogen(D9CTexture *texture) {
          (desc.usage & D3DUSAGE_AUTOGENMIPMAP) != 0u;
 }
 
+static std::atomic<bool> gAnyPeAutogenTextureCreated{false};
+
 struct PeAutogenMipmapState {
   dxmt9::d3d9::pe::AutogenMipmapState value{};
 
   explicit PeAutogenMipmapState(bool enabled) noexcept {
     value.enabled = enabled;
     value.dirty = enabled;
+    if (enabled) {
+      gAnyPeAutogenTextureCreated.store(true, std::memory_order_release);
+    }
   }
   explicit PeAutogenMipmapState(D9CTexture *texture) noexcept
       : PeAutogenMipmapState(textureIsAutogen(texture)) {}
@@ -2198,11 +2204,15 @@ bool withPeAutogenTexture(IDirect3DBaseTexture9 *texture, Fn &&fn) noexcept {
 
 } // namespace
 
+bool D3D9PeAnyAutogenTextureCreated() noexcept {
+  return gAnyPeAutogenTextureCreated.load(std::memory_order_acquire);
+}
+
 bool D3D9PeGetDirtyAutogenTexture(
     IDirect3DBaseTexture9 *texture, D9CTexture **out) noexcept {
   if (out)
     *out = nullptr;
-  if (!out)
+  if (!out || !D3D9PeAnyAutogenTextureCreated())
     return false;
   bool dirty = false;
   withPeAutogenTexture(texture, [&](auto &impl) noexcept {
@@ -2215,12 +2225,16 @@ bool D3D9PeGetDirtyAutogenTexture(
 }
 
 void D3D9PeSetAutogenTextureClean(IDirect3DBaseTexture9 *texture) noexcept {
+  if (!D3D9PeAnyAutogenTextureCreated())
+    return;
   withPeAutogenTexture(texture, [](auto &impl) noexcept {
     impl.autogenState().settleClean();
   });
 }
 
 void D3D9PeMarkSurfaceAutogenDirty(IDirect3DSurface9 *surface) noexcept {
+  if (!D3D9PeAnyAutogenTextureCreated())
+    return;
   auto *impl = dynamic_cast<D3D9SurfaceImpl *>(surface);
   if (!impl || static_cast<IDirect3DSurface9 *>(impl) != surface)
     return;

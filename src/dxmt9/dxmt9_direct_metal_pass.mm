@@ -109,6 +109,7 @@ bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rt
     a.resolve_texture = s->resolveTexture.handle;
     a.clear_color = {color.r, color.g, color.b, color.a};
   }
+  bool depthStorePending = false, stencilStorePending = false;
   if (ds) {
     const auto* s = queue_.pool().findSurface(ds.value);
     if (!s || !s->texture || !s->desc.depthStencil) return logDirectWireFailure(activeSeqId_);
@@ -123,18 +124,21 @@ bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rt
       writes.owningTextures[writes.count++] = resolveOwningTextureId(ds);
     } else if (!include(*s, ds)) return logDirectWireFailure(activeSeqId_);
     const bool match = clear && clear->depthStencil == ds;
+    const bool deferStore = deferredDsStoreActionEnabled();
     if (convert::formatHasDepthAspect(s->desc.format)) {
       depthFormat = WMT::Texture{s->texture.handle}.pixelFormat();
       info.depth.texture = s->texture.handle;
       info.depth.load_action = match && (clear->aspects & 2u) ? WMTLoadActionClear : WMTLoadActionLoad;
-      info.depth.store_action = WMTStoreActionStore;
+      info.depth.store_action = deferStore ? WMTStoreActionUnknown : WMTStoreActionStore;
+      depthStorePending = deferStore;
       info.depth.clear_depth = clear ? clear->z : 1.0;
     }
     if (convert::formatHasStencilAspect(s->desc.format)) {
       stencilFormat = WMT::Texture{s->texture.handle}.pixelFormat();
       info.stencil.texture = s->texture.handle;
       info.stencil.load_action = match && (clear->aspects & 4u) ? WMTLoadActionClear : WMTLoadActionLoad;
-      info.stencil.store_action = WMTStoreActionStore;
+      info.stencil.store_action = deferStore ? WMTStoreActionUnknown : WMTStoreActionStore;
+      stencilStorePending = deferStore;
       info.stencil.clear_stencil = clear ? clear->stencil : 0;
     }
   }
@@ -204,6 +208,8 @@ bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rt
   hasBoundDepthState_ = hasBoundLodBias_ = hasBoundVolatile_ = false;
   lastStencilRef_ = 0;
   renderPassOpen_ = true;
+  activeDepthStorePending_ = depthStorePending;
+  activeStencilStorePending_ = stencilStorePending;
   if (countersEnabled_) perf::countRenderPassBegin();
   return true;
 }
@@ -239,8 +245,32 @@ bool MetalDirectBackendOps::ensureCbVisibilityBuffer() {
 }
 
 void MetalDirectBackendOps::closeRenderPass() {
+  closeRenderPassWithDiscard(0u);
+}
+
+void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspects) {
   if (renderPassOpen_) {
-    if (activeRenderEncoder_) activeRenderEncoder_.endEncoding();
+    if (activeRenderEncoder_) {
+      if (activeDepthStorePending_) {
+        const WMTStoreAction depthAction =
+            (discardAspects & 2u) ? WMTStoreActionDontCare : WMTStoreActionStore;
+        activeRenderEncoder_.setDepthStoreAction(depthAction);
+        if (countersEnabled_)
+          perf::countRenderPassStoreActionDepth(static_cast<std::uint32_t>(depthAction));
+      } else if (activeDepthFormat_ != WMTPixelFormatInvalid && countersEnabled_) {
+        perf::countRenderPassStoreActionDepth(static_cast<std::uint32_t>(WMTStoreActionStore));
+      }
+      if (activeStencilStorePending_) {
+        const WMTStoreAction stencilAction =
+            (discardAspects & 4u) ? WMTStoreActionDontCare : WMTStoreActionStore;
+        activeRenderEncoder_.setStencilStoreAction(stencilAction);
+        if (countersEnabled_)
+          perf::countRenderPassStoreActionStencil(static_cast<std::uint32_t>(stencilAction));
+      } else if (activeStencilFormat_ != WMTPixelFormatInvalid && countersEnabled_) {
+        perf::countRenderPassStoreActionStencil(static_cast<std::uint32_t>(WMTStoreActionStore));
+      }
+      activeRenderEncoder_.endEncoding();
+    }
     if (countersEnabled_) perf::countRenderPassEnd(perf::EncoderSplitReason::Final);
   }
   activeRenderEncoder_ = {};
@@ -252,6 +282,8 @@ void MetalDirectBackendOps::closeRenderPass() {
   activeRts_ = {}; activeDs_ = {};
   activePassHasVisibilityBuffer_ = false;
   activePassVisibilityBufferHandle_ = NULL_OBJECT_HANDLE;
+  activeDepthStorePending_ = false;
+  activeStencilStorePending_ = false;
   renderPassOpen_ = false;
 }
 

@@ -79,6 +79,7 @@ class FakeMetalBackendOps final : public DirectMetalBackendOps {
 public:
   SemanticRecorder semantic;
   std::vector<BackendEvent> events;
+  std::vector<std::uint8_t> closeDiscards;
   std::vector<DirectDirtyMask> drawDirty;
   std::vector<std::array<DirectConstBankRange, 6>> drawRanges;
   std::size_t steps = 0, failAt = std::numeric_limits<std::size_t>::max();
@@ -90,7 +91,7 @@ public:
   core::Handle passDepth{};
   std::uint32_t sampledMaskOverride = 0xffffffffu;
   FakeMetalBackendOps() {
-    events.reserve(16384); drawDirty.reserve(4096); drawRanges.reserve(4096);
+    events.reserve(16384); closeDiscards.reserve(4096); drawDirty.reserve(4096); drawRanges.reserve(4096);
   }
   bool step(BackendEvent event) {
     events.push_back(event);
@@ -114,7 +115,12 @@ public:
     }
     return true;
   }
-  void closeRenderPass() override { events.push_back(BackendEvent::Close); passOpen = false; }
+  void closeRenderPass() override { closeRenderPassWithDiscard(0u); }
+  void closeRenderPassWithDiscard(std::uint8_t discardAspects) override {
+    events.push_back(BackendEvent::Close);
+    closeDiscards.push_back(discardAspects);
+    passOpen = false;
+  }
   bool emitImmediateClear(const D9CCommandChunkWireClear& c, std::span<const D9CRect>,
       const std::array<core::Handle, 4>& rts, core::Handle ds,
       const D9CViewport&, const D9CRect&, bool) override {

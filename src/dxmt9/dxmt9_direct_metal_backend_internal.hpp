@@ -27,6 +27,12 @@ inline bool inPassOcclusionEnabled() noexcept {
   return enabled;
 }
 
+inline bool deferredDsStoreActionEnabled() noexcept {
+  static const bool enabled =
+      dxmt9::util::getenvFlag("DXMT9_DEFERRED_DS_STORE_ACTION");
+  return enabled;
+}
+
 class MetalDirectBackendOps final : public DirectMetalBackendOps {
 public:
   explicit MetalDirectBackendOps(CommandQueue& queue) : queue_(queue) {}
@@ -40,6 +46,7 @@ public:
   bool openRenderPass(const std::array<core::Handle, 4>& rts, core::Handle ds,
       const PendingClearState* pendingClear, ActivePassWriteTextures& writesOut) override;
   void closeRenderPass() override;
+  void closeRenderPassWithDiscard(std::uint8_t discardAspects) override;
   bool emitImmediateClear(const D9CCommandChunkWireClear& clear,
       std::span<const D9CRect> clearRects,
       const std::array<core::Handle, 4>& rts, core::Handle ds,
@@ -160,6 +167,8 @@ private:
   WMT::Reference<WMT::RenderCommandEncoder> activeRenderEncoderOwner_{};
   WMT::RenderCommandEncoder activeRenderEncoder_{};
   bool renderPassOpen_ = false;
+  bool activeDepthStorePending_ = false;
+  bool activeStencilStorePending_ = false;
   static constexpr std::size_t kVisibilitySlotsPerBuffer = 512u;
   struct VisibilityBufferSlice {
     WMT::Reference<WMT::Buffer> buffer;

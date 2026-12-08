@@ -45,6 +45,7 @@ IDirect3DStateBlock9 *CreatePeStateBlock(
 // AUTOGEN is an object-local D3D9 semantic state. The device asks for the
 // generation-qualified raw texture only when a currently bound sampler is
 // dirty, then settles it clean after the ordered bridge operation succeeds.
+bool D3D9PeAnyAutogenTextureCreated() noexcept;
 bool D3D9PeGetDirtyAutogenTexture(
     IDirect3DBaseTexture9 *, D9CTexture **out) noexcept;
 void D3D9PeSetAutogenTextureClean(IDirect3DBaseTexture9 *) noexcept;

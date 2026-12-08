@@ -144,6 +144,22 @@ constexpr bool canCoalescePendingClear(const PendingClearEligibilityInput& f) no
       !f.activePassOpen && f.preservesUnclearedAspects;
 }
 
+// Deferred Depth/Stencil StoreActionDontCare: safe only when the active pass is
+// closing directly into a full-attachment Clear (no rects, full viewport/scissor,
+// compatible attachment preservation) targeting the exact open depth/stencil.
+constexpr std::uint8_t computePassCloseDiscardAspects(
+    std::uint64_t openDsHandle,
+    std::uint64_t boundDsHandle,
+    const PendingClearEligibilityInput& f,
+    std::uint32_t clearRectCount) noexcept {
+  if (!openDsHandle || openDsHandle != boundDsHandle || clearRectCount != 0u) return 0u;
+  if (!f.viewportCoversAttachment) return 0u;
+  if (f.scissorEnabled && !f.scissorCoversAttachment) return 0u;
+  if (!f.preservesUnclearedAspects) return 0u;
+  return static_cast<std::uint8_t>(
+      (f.requestedAspects & f.backingPresentAspects) & (2u | 4u));
+}
+
 enum class PendingClearFlushReason : std::uint8_t {
   CompatibleDraw, CompatibleClear, RenderTargetSwitch, Barrier, SurfaceOp,
   Readback, Present, IncompatiblePartialClear, ChunkEnd,

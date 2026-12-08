@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -2081,7 +2082,8 @@ template <std::size_t MaxRecords, std::size_t MaxPins,
           std::size_t MaxSemanticBytes, std::size_t MaxRects,
           std::size_t MaxSparseValues>
 struct PeSemanticBatchStorage {
-  static constexpr std::size_t pinIndexCapacity = MaxPins * 4u + 1u;
+  static constexpr std::size_t pinIndexCapacity =
+      std::bit_ceil(MaxPins * 4u < 8u ? 8u : MaxPins * 4u);
   std::array<PeSemanticRecordReceipt, MaxRecords> records{};
   std::array<PeSemanticPhysicalPin<D9CSurface, PeSemanticSurfaceIdentity>, MaxPins> surfaces{};
   std::array<PeSemanticPhysicalPin<D9CTexture, PeSemanticTextureIdentity>, MaxPins> textures{};
@@ -3811,7 +3813,9 @@ class PeSemanticBatchOwner final {
   // by this compile-time constant and never allocates. A nonzero generation
   // qualifies a live bucket, allowing reset/rollback to revoke an inactive
   // table without clearing its tail.
-  static constexpr std::size_t kPinIndexCapacity = MaxPins * 4u + 1u;
+  static constexpr std::size_t kPinIndexCapacity = Storage::pinIndexCapacity;
+  static_assert((kPinIndexCapacity & (kPinIndexCapacity - 1u)) == 0u &&
+                kPinIndexCapacity > MaxPins);
 
   static bool fitsStagedWire(std::size_t handleCount,
                              std::size_t payloadBytes) noexcept {
@@ -3917,8 +3921,14 @@ class PeSemanticBatchOwner final {
   }
 
   static std::size_t pinHash(const D9CWireObjectIdentity& identity) noexcept {
-    return static_cast<std::size_t>(
-        identity.objectId * 0x9e3779b185ebca87ull);
+    if constexpr (sizeof(std::size_t) <= 4u) {
+      const auto lo = static_cast<std::uint32_t>(identity.objectId);
+      const auto hi = static_cast<std::uint32_t>(identity.objectId >> 32u);
+      return static_cast<std::size_t>((lo ^ hi) * 0x9e3779b1u);
+    } else {
+      return static_cast<std::size_t>(
+          identity.objectId * 0x9e3779b185ebca87ull);
+    }
   }
 
   template <std::size_t N>
@@ -3927,7 +3937,10 @@ class PeSemanticBatchOwner final {
                            std::uint32_t generation,
                            std::size_t& out,
                            const PeSemanticPinIndexEntry*& outEntry) noexcept {
-    std::size_t cursor = pinHash(identity) % N;
+    constexpr bool kPow2 = (N & (N - 1u)) == 0u;
+    std::size_t cursor = kPow2
+        ? (pinHash(identity) & (N - 1u))
+        : (pinHash(identity) % N);
     for (std::size_t probe = 0u; probe < N; ++probe) {
       const auto& entry = index[cursor];
       if (entry.generation != generation) return false;
@@ -3939,10 +3952,11 @@ class PeSemanticBatchOwner final {
         outEntry = &entry;
         return true;
       }
-      if (cursor == N - 1u)
-        cursor = 0u;
-      else
-        ++cursor;
+      if constexpr (kPow2) {
+        cursor = (cursor + 1u) & (N - 1u);
+      } else {
+        cursor = cursor + 1u == N ? 0u : cursor + 1u;
+      }
     }
     return false;
   }
@@ -3952,7 +3966,10 @@ class PeSemanticBatchOwner final {
                              const D9CWireObjectIdentity& identity,
                              std::uint32_t pin,
                              std::uint32_t generation) noexcept {
-    std::size_t cursor = pinHash(identity) % N;
+    constexpr bool kPow2 = (N & (N - 1u)) == 0u;
+    std::size_t cursor = kPow2
+        ? (pinHash(identity) & (N - 1u))
+        : (pinHash(identity) % N);
     for (std::size_t probe = 0u; probe < N; ++probe) {
       auto& entry = index[cursor];
       if (entry.generation == 0u || entry.generation != generation ||
@@ -3962,10 +3979,11 @@ class PeSemanticBatchOwner final {
         entry.generation = generation;
         return true;
       }
-      if (cursor == N - 1u)
-        cursor = 0u;
-      else
-        ++cursor;
+      if constexpr (kPow2) {
+        cursor = (cursor + 1u) & (N - 1u);
+      } else {
+        cursor = cursor + 1u == N ? 0u : cursor + 1u;
+      }
     }
     return false;
   }
