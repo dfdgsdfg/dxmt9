@@ -285,9 +285,9 @@ std::string applySourceModifier(std::string expr, u32 modifier) {
     case 8:
       return "-(" + expr + " * float4(2.0f))";
     case 9:
-      return "(" + value + " / float4(" + value + ".z))";
+      return "dxmt9_div_z(" + expr + ")";
     case 10:
-      return "(" + value + " / float4(" + value + ".w))";
+      return "dxmt9_div_w(" + expr + ")";
     case 11:
       return "abs(" + expr + ")";
     case 12:
@@ -299,6 +299,53 @@ std::string applySourceModifier(std::string expr, u32 modifier) {
   }
 }
 
+bool hasReplicatedSwizzle(u32 token) {
+  const auto swizzle = decodeSwizzle(token);
+  return swizzle[0] == swizzle[1] && swizzle[1] == swizzle[2] && swizzle[2] == swizzle[3];
+}
+
+std::string applyScalarSourceModifier(std::string expr, u32 modifier) {
+  const std::string value = "(" + expr + ")";
+  switch (modifier) {
+    case 0:
+      return expr;
+    case 1:
+      return "-(" + expr + ")";
+    case 2:
+      return "(" + expr + " - 0.5f)";
+    case 3:
+      return "-((" + expr + ") - 0.5f)";
+    case 4:
+      return "(" + expr + " * 2.0f - 1.0f)";
+    case 5:
+      return "-(" + expr + " * 2.0f - 1.0f)";
+    case 6:
+      return "(1.0f - " + expr + ")";
+    case 7:
+      return "(" + expr + " * 2.0f)";
+    case 8:
+      return "-(" + expr + " * 2.0f)";
+    case 11:
+      return "abs(" + expr + ")";
+    case 12:
+      return "-abs(" + expr + ")";
+    case 13:
+      return "select(1.0f, 0.0f, " + value + " != 0.0f)";
+    default:
+      throw std::runtime_error("unsupported D3D scalar source modifier " + std::to_string(modifier));
+  }
+}
+
+std::string writeMaskSwizzle(u32 mask) {
+  std::string swz;
+  for (u32 component = 0; component < 4u; ++component) {
+    if ((mask & (1u << component)) != 0u) {
+      swz += componentName(component);
+    }
+  }
+  return swz;
+}
+
 std::string applyDestModifier(std::string expr, u32 modifier) {
   // D3DSPDM_PARTIALPRECISION is permission to use reduced precision, not a
   // requirement to quantize every destination write. Keep the decoded bit in
@@ -306,7 +353,7 @@ std::string applyDestModifier(std::string expr, u32 modifier) {
   // that plan explicitly selects a half-typed value. Eager float->half->float
   // conversion here amplified quantization in reflection-heavy shaders.
   if ((modifier & 0x1u) != 0u) {
-    expr = "clamp(" + expr + ", float4(0.0f), float4(1.0f))";
+    expr = "saturate(" + expr + ")";
   }
   return expr;
 }
@@ -322,12 +369,11 @@ std::string applySwizzle(const std::string& expr, const std::array<u8, 4>& swizz
   return out.str();
 }
 
-// D3D9 SINCOS consumes the scalar value replicated by the source swizzle and
-// writes cosine/sine to x/y. Keep the scalar extraction explicit so a
-// replicated source remains valid MSL (sin/cos on a float4 cannot initialize
-// a four-scalar constructor) and so both shader-model lowering paths agree.
-std::string makeSincosValue(const std::string& source) {
-  return "float4(cos((" + source + ").x), sin((" + source + ").x), 0.0f, 0.0f)";
+// D3D9 SINCOS consumes the scalar angle and writes (cos, sin, 0, 0) via
+// Metal's sincos() so AGX shares range reduction cleanly without duplicating
+// source expressions.
+std::string makeSincosValue(const std::string& scalarSource) {
+  return "dxmt9_sincos(" + scalarSource + ")";
 }
 
 std::string texkillMaskCondition(const std::string& value, u32 mask) {
@@ -1915,7 +1961,35 @@ std::string translateSpirvToMsl(const SpirvModule& module,
         return expr;
       };
 
+      auto readSrcScalar = [&](size_t index) {
+        if (index >= instruction.operands.size()) {
+          std::ostringstream message;
+          message << "missing D3D source operand"
+                  << " opcode=" << opcodeName(instruction.opcode)
+                  << " requestedIndex=" << index
+                  << " operandCount=" << instruction.operands.size();
+          throw std::runtime_error(message.str());
+        }
+        const auto token = instruction.operands[index];
+        const u32 mod = decodeSourceModifier(token);
+        if (hasReplicatedSwizzle(token) && mod != 9u && mod != 10u) {
+          auto reg = decodeOperandRegister(instruction, index, module.stage);
+          std::string expr = readOperandExpression(instruction, reg, "vin", "in", true,
+                                                   useVertexInputArray,
+                                                   "outPosition", "outColor", "outSecondaryColor", "outTexcoord",
+                                                   "outFogFactor", "outPointSize", "r", constantAccess,
+                                                   "p", &outputSemantics, tempCount - 1u,
+                                                   texcoordScratchMaxIndex);
+          expr = "(" + expr + ")." + componentName(decodeSwizzle(token)[0]);
+          return applyScalarSourceModifier(std::move(expr), mod);
+        }
+        return "(" + readSrc(index) + ").x";
+      };
+
 	    auto emitMaskedAssign = [&](const std::string& target, const std::string& value, u32 mask, bool scalar = false) {
+        if (!scalar && mask == 0u) {
+          return;
+        }
         const std::string finalValue =
             applyDestModifier(value, decodeDestModifier(instruction.operands.empty() ? 0u : instruction.operands[0]));
 	      if (scalar) {
@@ -1925,7 +1999,8 @@ std::string translateSpirvToMsl(const SpirvModule& module,
         if (mask == 0xfu) {
           out << "  " << target << " = " << finalValue << ";\n";
         } else {
-	        out << "  " << target << " = dxmt9_merge(" << target << ", " << finalValue << ", " << mask << "u);\n";
+          const auto swz = writeMaskSwizzle(mask);
+          out << "  " << target << "." << swz << " = (" << finalValue << ")." << swz << ";\n";
 	      }
 	    };
 	    auto pixelColorTarget = [](u32 index) {
@@ -2354,11 +2429,15 @@ std::string translateSpirvToMsl(const SpirvModule& module,
               break;
             case kD3DSIO_EXP:
             case kD3DSIO_EXPP:
-              value = "float4(exp2(" + readSrc(1) + "))";
+              value = hasReplicatedSwizzle(instruction.operands[1])
+                  ? "float4(exp2(" + readSrcScalar(1) + "))"
+                  : "float4(exp2(" + readSrc(1) + "))";
               break;
             case kD3DSIO_LOG:
             case kD3DSIO_LOGP:
-              value = "float4(log2(abs(" + readSrc(1) + ")))";
+              value = hasReplicatedSwizzle(instruction.operands[1])
+                  ? "float4(log2(abs(" + readSrcScalar(1) + ")))"
+                  : "float4(log2(abs(" + readSrc(1) + ")))";
               break;
             case kD3DSIO_LIT: {
               // D3D9 LIT: dst = (1, max(src.x, 0),
@@ -2374,30 +2453,21 @@ std::string translateSpirvToMsl(const SpirvModule& module,
               break;
             }
             case kD3DSIO_DST: {
-              // D3D9 DST (Distance Vector): dst = (1, src0.y * src1.y,
-              //                                    src0.z, src1.w).
-              // Mate of fixed-function attenuation helpers (DST and LIT
-              // typically appear together to build distance-falloff
-              // lighting). Source swizzles are honored by readSrc(); the
-              // write mask is applied downstream by the existing dstMask
-              // assignment site.
-              value = std::string("float4(1.0f, (") + readSrc(1) + ").y * (" + readSrc(2) + ").y, (" +
-                      readSrc(1) + ").z, (" + readSrc(2) + ").w)";
+              value = "dxmt9_dst(" + readSrc(1) + ", " + readSrc(2) + ")";
               break;
             }
             case kD3DSIO_SINCOS:
-              value = makeSincosValue(readSrc(1));
+              value = makeSincosValue(readSrcScalar(1));
               break;
             case kD3DSIO_M4x4: {
               const auto base = decodeRegisterRef(instruction.operands[2], module.stage);
               if (base.kind != D3DRegisterKind::ConstFloat) {
                 throw std::runtime_error("M4x4 requires a float constant matrix base");
               }
-              const auto src = readSrc(1);
-              value = "float4(dot(" + src + ", " + constantAccess.floatName(base.index + 0) + "), dot(" + src +
-                      ", " + constantAccess.floatName(base.index + 1) + "), dot(" + src + ", " +
-                      constantAccess.floatName(base.index + 2) + "), dot(" + src + ", " +
-                      constantAccess.floatName(base.index + 3) + "))";
+              value = "dxmt9_m4x4(" + readSrc(1) + ", " + constantAccess.floatName(base.index + 0) + ", " +
+                      constantAccess.floatName(base.index + 1) + ", " +
+                      constantAccess.floatName(base.index + 2) + ", " +
+                      constantAccess.floatName(base.index + 3) + ")";
               break;
             }
             case kD3DSIO_M4x3: {
@@ -2405,10 +2475,9 @@ std::string translateSpirvToMsl(const SpirvModule& module,
               if (base.kind != D3DRegisterKind::ConstFloat) {
                 throw std::runtime_error("M4x3 requires a float constant matrix base");
               }
-              const auto src = readSrc(1);
-              value = "float4(dot(" + src + ", " + constantAccess.floatName(base.index + 0) + "), dot(" + src +
-                      ", " + constantAccess.floatName(base.index + 1) + "), dot(" + src + ", " +
-                      constantAccess.floatName(base.index + 2) + "), 0.0f)";
+              value = "dxmt9_m4x3(" + readSrc(1) + ", " + constantAccess.floatName(base.index + 0) + ", " +
+                      constantAccess.floatName(base.index + 1) + ", " +
+                      constantAccess.floatName(base.index + 2) + ")";
               break;
             }
             case kD3DSIO_M3x4: {
@@ -2416,11 +2485,10 @@ std::string translateSpirvToMsl(const SpirvModule& module,
               if (base.kind != D3DRegisterKind::ConstFloat) {
                 throw std::runtime_error("M3x4 requires a float constant matrix base");
               }
-              const auto src = readSrc(1);
-              value = "float4(dot((" + src + ").xyz, " + constantAccess.floatName(base.index + 0) +
-                      ".xyz), dot((" + src + ").xyz, " + constantAccess.floatName(base.index + 1) +
-                      ".xyz), dot((" + src + ").xyz, " + constantAccess.floatName(base.index + 2) +
-                      ".xyz), dot((" + src + ").xyz, " + constantAccess.floatName(base.index + 3) + ".xyz))";
+              value = "dxmt9_m3x4(" + readSrc(1) + ", " + constantAccess.floatName(base.index + 0) + ", " +
+                      constantAccess.floatName(base.index + 1) + ", " +
+                      constantAccess.floatName(base.index + 2) + ", " +
+                      constantAccess.floatName(base.index + 3) + ")";
               break;
             }
             case kD3DSIO_M3x3: {
@@ -2428,11 +2496,9 @@ std::string translateSpirvToMsl(const SpirvModule& module,
               if (base.kind != D3DRegisterKind::ConstFloat) {
                 throw std::runtime_error("M3x3 requires a float constant matrix base");
               }
-              const auto src = readSrc(1);
-              value = "float4(dot((" + src + ").xyz, " + constantAccess.floatName(base.index + 0) +
-                      ".xyz), dot((" + src + ").xyz, " + constantAccess.floatName(base.index + 1) +
-                      ".xyz), dot((" + src + ").xyz, " + constantAccess.floatName(base.index + 2) +
-                      ".xyz), 0.0f)";
+              value = "dxmt9_m3x3(" + readSrc(1) + ", " + constantAccess.floatName(base.index + 0) + ", " +
+                      constantAccess.floatName(base.index + 1) + ", " +
+                      constantAccess.floatName(base.index + 2) + ")";
               break;
             }
             case kD3DSIO_M3x2: {
@@ -2440,22 +2506,25 @@ std::string translateSpirvToMsl(const SpirvModule& module,
               if (base.kind != D3DRegisterKind::ConstFloat) {
                 throw std::runtime_error("M3x2 requires a float constant matrix base");
               }
-              const auto src = readSrc(1);
-              value = "float4(dot((" + src + ").xyz, " + constantAccess.floatName(base.index + 0) +
-                      ".xyz), dot((" + src + ").xyz, " + constantAccess.floatName(base.index + 1) +
-                      ".xyz), 0.0f, 0.0f)";
+              value = "dxmt9_m3x2(" + readSrc(1) + ", " + constantAccess.floatName(base.index + 0) + ", " +
+                      constantAccess.floatName(base.index + 1) + ")";
               break;
             }
             case kD3DSIO_RCP:
               // D3D9 RCP preserves the operand sign and maps zero to
               // infinity. An epsilon clamp changes both contracts and makes
-              // values discontinuous as they cross zero.
-              value = "float4(1.0f) / " + readSrc(1);
+              // values discontinuous as they cross zero. Replicated-swizzle
+              // operands lower to 1 scalar rcp + broadcast.
+              value = hasReplicatedSwizzle(instruction.operands[1])
+                  ? "float4(1.0f / (" + readSrcScalar(1) + "))"
+                  : "float4(1.0f) / " + readSrc(1);
               break;
             case kD3DSIO_RSQ:
               // D3D9 RSQ takes the absolute value before the reciprocal
               // square root; zero likewise maps to infinity.
-              value = "rsqrt(abs(" + readSrc(1) + "))";
+              value = hasReplicatedSwizzle(instruction.operands[1])
+                  ? "float4(rsqrt(abs(" + readSrcScalar(1) + ")))"
+                  : "rsqrt(abs(" + readSrc(1) + "))";
               break;
             case kD3DSIO_FRC:
               value = "fract(" + readSrc(1) + ")";
@@ -2487,7 +2556,10 @@ std::string translateSpirvToMsl(const SpirvModule& module,
               // D3D9 POW is abs(src0)^src1. Passing a signed base directly
               // to MSL pow produces NaNs for negative, non-integral powers;
               // 3DMark06 HDR1's water VS uses precisely that shape.
-              value = "pow(abs(" + readSrc(1) + "), " + readSrc(2) + ")";
+              value = (hasReplicatedSwizzle(instruction.operands[1]) &&
+                       hasReplicatedSwizzle(instruction.operands[2]))
+                  ? "float4(pow(abs(" + readSrcScalar(1) + "), " + readSrcScalar(2) + "))"
+                  : "pow(abs(" + readSrc(1) + "), " + readSrc(2) + ")";
               break;
             case kD3DSIO_CRS:
               value = "float4(cross((" + readSrc(1) + ").xyz, (" + readSrc(2) + ").xyz), 0.0f)";
@@ -2758,7 +2830,8 @@ std::string translateSpirvToMsl(const SpirvModule& module,
   // per-fragment FfpPsConsts loads are emitted. The ffpPs param/alias itself
   // is dropped only when nothing else reads it: the legacy ps1.x bump-env ops
   // (TEXBEM/TEXBEML/BEM) read ffpPs.bumpEnvMat/bumpEnvLum.
-  const bool emitAlphaTestTail = !context.stripAlphaTestForDebug;
+  const bool emitAlphaTestTail = context.alphaTestActive && !context.stripAlphaTestForDebug;
+  const bool emitSampleMask = context.sampleCount > 1u;
   const bool emitFogTail = context.fogActive && !context.stripFogForDebug;
   const bool usesFfpBumpEnv = std::any_of(
       module.instructions.begin(), module.instructions.end(),
@@ -2776,19 +2849,34 @@ std::string translateSpirvToMsl(const SpirvModule& module,
     if (writesDepth) {
       out << "  float depth [[depth(any)]];\n";
     }
-    out << "  uint sampleMask [[sample_mask]];\n";
+    if (emitSampleMask) {
+      out << "  uint sampleMask [[sample_mask]];\n";
+    }
     out << "};\n";
-    out << "inline FSOut dxmt9_make_fs_out(float4 color, uint sampleMask) {\n";
-    out << "  FSOut result;\n";
-    for (u32 i = 0; i < colorOutputCount; ++i) {
-      out << "  result.color" << i << " = color;\n";
+    if (emitSampleMask) {
+      out << "inline FSOut dxmt9_make_fs_out(float4 color, uint sampleMask) {\n";
+      out << "  FSOut result;\n";
+      for (u32 i = 0; i < colorOutputCount; ++i) {
+        out << "  result.color" << i << " = color;\n";
+      }
+      if (writesDepth) {
+        out << "  result.depth = 0.0f;\n";
+      }
+      out << "  result.sampleMask = sampleMask;\n";
+      out << "  return result;\n";
+      out << "}\n";
+    } else {
+      out << "inline FSOut dxmt9_make_fs_out(float4 color) {\n";
+      out << "  FSOut result;\n";
+      for (u32 i = 0; i < colorOutputCount; ++i) {
+        out << "  result.color" << i << " = color;\n";
+      }
+      if (writesDepth) {
+        out << "  result.depth = 0.0f;\n";
+      }
+      out << "  return result;\n";
+      out << "}\n";
     }
-    if (writesDepth) {
-      out << "  result.depth = 0.0f;\n";
-    }
-    out << "  result.sampleMask = sampleMask;\n";
-    out << "  return result;\n";
-    out << "}\n";
   }
 
   // D3DSAMP_MIPMAPLODBIAS (gap_d3d9 B.3): per-sampler mip LOD bias is applied
@@ -2916,6 +3004,9 @@ std::string translateSpirvToMsl(const SpirvModule& module,
       out << ") {\n";
     }
   }
+  if (!emitAlphaTestTail && !emitSampleMask) {
+    out << "  (void)fsVolatile;\n";
+  }
   auto emitFragmentDebugReturn = [&](std::string_view valueExpr) {
     if (usesFragmentOutStruct) {
       out << "  FSOut result;\n";
@@ -2925,7 +3016,9 @@ std::string translateSpirvToMsl(const SpirvModule& module,
       if (writesDepth) {
         out << "  result.depth = in.position.z;\n";
       }
-      out << "  result.sampleMask = fsVolatile.sampleMask;\n";
+      if (emitSampleMask) {
+        out << "  result.sampleMask = fsVolatile.sampleMask;\n";
+      }
       out << "  return result;\n";
     } else {
       out << "  return " << valueExpr << ";\n";
@@ -3075,6 +3168,39 @@ std::string translateSpirvToMsl(const SpirvModule& module,
       expr = applySourceModifier(std::move(expr), decodeSourceModifier(token));
       return expr;
     };
+    auto readSrcScalar = [&](size_t index, bool clampSm1Constants = true) {
+      if (index >= instruction.operands.size()) {
+        std::ostringstream message;
+        message << "missing D3D source operand"
+                << " opcode=" << opcodeName(instruction.opcode)
+                << " requestedIndex=" << index
+                << " operandCount=" << instruction.operands.size();
+        throw std::runtime_error(message.str());
+      }
+      const auto token = instruction.operands[index];
+      const u32 mod = decodeSourceModifier(token);
+      if (hasReplicatedSwizzle(token) && mod != 9u && mod != 10u) {
+        auto reg = decodeOperandRegister(instruction, index, module.stage);
+        std::string expr;
+        if (module.major == 1u && module.minor < 4u && decodeRegisterType(token) == kD3DSPR_ADDR) {
+          expr = "outTexcoord[" + std::to_string(std::min<u32>(decodeRegisterIndex(token), kMaxTextureStages - 1u)) + "]";
+        } else if (reg.kind == D3DRegisterKind::Input) {
+          expr = readPixelInputExpression(token, "in", pixelInputSemantics,
+                                          context.enableHalfVSOut);
+        } else {
+          expr = readOperandExpression(instruction, reg, "float4(0.0f)", "in", false, false, "outPosition",
+                                       "outColor", "outSecondaryColor", "outTexcoord", "outFogFactor",
+                                       "outPointSize", "r", constantAccess, "p",
+                                       nullptr, tempCount - 1u);
+        }
+        if (clampSm1Constants && module.major == 1u && reg.kind == D3DRegisterKind::ConstFloat) {
+          expr = "clamp(" + expr + ", float4(-1.0f), float4(1.0f))";
+        }
+        expr = "(" + expr + ")." + componentName(decodeSwizzle(token)[0]);
+        return applyScalarSourceModifier(std::move(expr), mod);
+      }
+      return "(" + readSrc(index, clampSm1Constants) + ").x";
+    };
     auto sourceIsVPos = [&](size_t index) {
       if (index >= instruction.operands.size()) {
         return false;
@@ -3084,6 +3210,9 @@ std::string translateSpirvToMsl(const SpirvModule& module,
     };
 
     auto emitMaskedAssign = [&](const std::string& target, const std::string& value, u32 mask, bool scalar = false) {
+      if (!scalar && mask == 0u) {
+        return;
+      }
       const std::string finalValue =
           applyDestModifier(value, decodeDestModifier(instruction.operands.empty() ? 0u : instruction.operands[0]));
       if (scalar) {
@@ -3093,7 +3222,8 @@ std::string translateSpirvToMsl(const SpirvModule& module,
       if (mask == 0xfu) {
         out << "  " << target << " = " << finalValue << ";\n";
       } else {
-        out << "  " << target << " = dxmt9_merge(" << target << ", " << finalValue << ", " << mask << "u);\n";
+        const auto swz = writeMaskSwizzle(mask);
+        out << "  " << target << "." << swz << " = (" << finalValue << ")." << swz << ";\n";
       }
     };
     auto pixelColorTarget = [](u32 index) {
@@ -3150,7 +3280,7 @@ std::string translateSpirvToMsl(const SpirvModule& module,
       const bool projected = textureControls == kD3DSI_TEXLD_PROJECT &&
           textureType != TextureType::Cube;
       const std::string effectiveCoord = projected
-          ? "((" + coord + ") / float4((" + coord + ").w))"
+          ? "dxmt9_project_coord(" + coord + ")"
           : coord;
       if (forceTextureWhite(sampler) ||
           forceSampledDepthWhite(sampler)) {
@@ -3670,11 +3800,15 @@ std::string translateSpirvToMsl(const SpirvModule& module,
             break;
           case kD3DSIO_EXP:
           case kD3DSIO_EXPP:
-            value = "float4(exp2(" + readSrc(1) + "))";
+            value = hasReplicatedSwizzle(instruction.operands[1])
+                ? "float4(exp2(" + readSrcScalar(1) + "))"
+                : "float4(exp2(" + readSrc(1) + "))";
             break;
           case kD3DSIO_LOG:
           case kD3DSIO_LOGP:
-            value = "float4(log2(abs(" + readSrc(1) + ")))";
+            value = hasReplicatedSwizzle(instruction.operands[1])
+                ? "float4(log2(abs(" + readSrcScalar(1) + ")))"
+                : "float4(log2(abs(" + readSrc(1) + ")))";
             break;
           case kD3DSIO_LIT: {
             // D3D9 LIT: see the corresponding emit in the SM2+ branch
@@ -3692,25 +3826,21 @@ std::string translateSpirvToMsl(const SpirvModule& module,
             break;
           }
           case kD3DSIO_DST: {
-            // D3D9 DST mirror in the SM1 lowering branch — see the SM2+
-            // arm above for the canonical formula.
-            value = std::string("float4(1.0f, (") + readSrc(1) + ").y * (" + readSrc(2) + ").y, (" +
-                    readSrc(1) + ").z, (" + readSrc(2) + ").w)";
+            value = "dxmt9_dst(" + readSrc(1) + ", " + readSrc(2) + ")";
             break;
           }
           case kD3DSIO_SINCOS:
-            value = makeSincosValue(readSrc(1));
+            value = makeSincosValue(readSrcScalar(1));
             break;
           case kD3DSIO_M4x4: {
             const auto base = decodeRegisterRef(instruction.operands[2], module.stage);
             if (base.kind != D3DRegisterKind::ConstFloat) {
               throw std::runtime_error("M4x4 requires a float constant matrix base");
             }
-            const auto src = readSrc(1);
-            value = "float4(dot(" + src + ", " + constantAccess.floatName(base.index + 0) + "), dot(" + src +
-                    ", " + constantAccess.floatName(base.index + 1) + "), dot(" + src + ", " +
-                    constantAccess.floatName(base.index + 2) + "), dot(" + src + ", " +
-                    constantAccess.floatName(base.index + 3) + "))";
+            value = "dxmt9_m4x4(" + readSrc(1) + ", " + constantAccess.floatName(base.index + 0) + ", " +
+                    constantAccess.floatName(base.index + 1) + ", " +
+                    constantAccess.floatName(base.index + 2) + ", " +
+                    constantAccess.floatName(base.index + 3) + ")";
             break;
           }
           case kD3DSIO_M4x3: {
@@ -3718,10 +3848,9 @@ std::string translateSpirvToMsl(const SpirvModule& module,
             if (base.kind != D3DRegisterKind::ConstFloat) {
               throw std::runtime_error("M4x3 requires a float constant matrix base");
             }
-            const auto src = readSrc(1);
-            value = "float4(dot(" + src + ", " + constantAccess.floatName(base.index + 0) + "), dot(" + src +
-                    ", " + constantAccess.floatName(base.index + 1) + "), dot(" + src + ", " +
-                    constantAccess.floatName(base.index + 2) + "), 0.0f)";
+            value = "dxmt9_m4x3(" + readSrc(1) + ", " + constantAccess.floatName(base.index + 0) + ", " +
+                    constantAccess.floatName(base.index + 1) + ", " +
+                    constantAccess.floatName(base.index + 2) + ")";
             break;
           }
           case kD3DSIO_M3x4: {
@@ -3729,11 +3858,10 @@ std::string translateSpirvToMsl(const SpirvModule& module,
             if (base.kind != D3DRegisterKind::ConstFloat) {
               throw std::runtime_error("M3x4 requires a float constant matrix base");
             }
-            const auto src = readSrc(1);
-            value = "float4(dot((" + src + ").xyz, " + constantAccess.floatName(base.index + 0) +
-                    ".xyz), dot((" + src + ").xyz, " + constantAccess.floatName(base.index + 1) +
-                    ".xyz), dot((" + src + ").xyz, " + constantAccess.floatName(base.index + 2) +
-                    ".xyz), dot((" + src + ").xyz, " + constantAccess.floatName(base.index + 3) + ".xyz))";
+            value = "dxmt9_m3x4(" + readSrc(1) + ", " + constantAccess.floatName(base.index + 0) + ", " +
+                    constantAccess.floatName(base.index + 1) + ", " +
+                    constantAccess.floatName(base.index + 2) + ", " +
+                    constantAccess.floatName(base.index + 3) + ")";
             break;
           }
           case kD3DSIO_M3x3: {
@@ -3741,11 +3869,9 @@ std::string translateSpirvToMsl(const SpirvModule& module,
             if (base.kind != D3DRegisterKind::ConstFloat) {
               throw std::runtime_error("M3x3 requires a float constant matrix base");
             }
-            const auto src = readSrc(1);
-            value = "float4(dot((" + src + ").xyz, " + constantAccess.floatName(base.index + 0) +
-                    ".xyz), dot((" + src + ").xyz, " + constantAccess.floatName(base.index + 1) +
-                    ".xyz), dot((" + src + ").xyz, " + constantAccess.floatName(base.index + 2) +
-                    ".xyz), 0.0f)";
+            value = "dxmt9_m3x3(" + readSrc(1) + ", " + constantAccess.floatName(base.index + 0) + ", " +
+                    constantAccess.floatName(base.index + 1) + ", " +
+                    constantAccess.floatName(base.index + 2) + ")";
             break;
           }
           case kD3DSIO_M3x2: {
@@ -3753,19 +3879,21 @@ std::string translateSpirvToMsl(const SpirvModule& module,
             if (base.kind != D3DRegisterKind::ConstFloat) {
               throw std::runtime_error("M3x2 requires a float constant matrix base");
             }
-            const auto src = readSrc(1);
-            value = "float4(dot((" + src + ").xyz, " + constantAccess.floatName(base.index + 0) +
-                    ".xyz), dot((" + src + ").xyz, " + constantAccess.floatName(base.index + 1) +
-                    ".xyz), 0.0f, 0.0f)";
+            value = "dxmt9_m3x2(" + readSrc(1) + ", " + constantAccess.floatName(base.index + 0) + ", " +
+                    constantAccess.floatName(base.index + 1) + ")";
             break;
           }
           case kD3DSIO_RCP:
             // Keep the SM1/pixel path identical to the vertex path above:
             // preserve sign and the zero-to-infinity edge.
-            value = "float4(1.0f) / " + readSrc(1);
+            value = hasReplicatedSwizzle(instruction.operands[1])
+                ? "float4(1.0f / (" + readSrcScalar(1) + "))"
+                : "float4(1.0f) / " + readSrc(1);
             break;
           case kD3DSIO_RSQ:
-            value = "rsqrt(abs(" + readSrc(1) + "))";
+            value = hasReplicatedSwizzle(instruction.operands[1])
+                ? "float4(rsqrt(abs(" + readSrcScalar(1) + ")))"
+                : "rsqrt(abs(" + readSrc(1) + "))";
             break;
           case kD3DSIO_FRC:
             value = "fract(" + readSrc(1) + ")";
@@ -3794,7 +3922,10 @@ std::string translateSpirvToMsl(const SpirvModule& module,
             value = "float4(dot((" + readSrc(1) + ").xy, (" + readSrc(2) + ").xy) + (" + readSrc(3) + ").x)";
             break;
           case kD3DSIO_POW:
-            value = "pow(abs(" + readSrc(1) + "), " + readSrc(2) + ")";
+            value = (hasReplicatedSwizzle(instruction.operands[1]) &&
+                     hasReplicatedSwizzle(instruction.operands[2]))
+                ? "float4(pow(abs(" + readSrcScalar(1) + "), " + readSrcScalar(2) + "))"
+                : "pow(abs(" + readSrc(1) + "), " + readSrc(2) + ")";
             break;
           case kD3DSIO_CRS:
             value = "float4(cross((" + readSrc(1) + ").xyz, (" + readSrc(2) + ").xyz), 0.0f)";
@@ -4088,7 +4219,9 @@ std::string translateSpirvToMsl(const SpirvModule& module,
 		    if (writesDepth) {
 		      out << "  result.depth = outDepth;\n";
 		    }
-		    out << "  result.sampleMask = fsVolatile.sampleMask;\n";
+		    if (emitSampleMask) {
+		      out << "  result.sampleMask = fsVolatile.sampleMask;\n";
+		    }
 		    out << "  return result;\n";
 		  } else {
 	    out << "  return color;\n";

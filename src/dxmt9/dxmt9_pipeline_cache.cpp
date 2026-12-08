@@ -86,6 +86,7 @@ diagnostics::PsoCacheKeyAxes makePsoCacheKeyAxes(
   modeBits = mix(modeBits, static_cast<u64>(key.linear));
   modeBits = mix(modeBits, static_cast<u64>(key.clipPlanes));
   modeBits = mix(modeBits, static_cast<u64>(key.fogActive));
+  modeBits = mix(modeBits, static_cast<u64>(key.alphaTestActive));
   modeBits = mix(modeBits, static_cast<u64>(key.alphaToCoverage));
   modeBits = mix(modeBits, static_cast<u64>(key.tileFfpMode));
   modeBits = mix(modeBits, static_cast<u64>(key.tileFfpBaseColor));
@@ -898,12 +899,12 @@ ShaderVariantKey makeShaderVariantProbeKey(ShaderVariantKey key) noexcept {
 }
 
 bool fragmentlessDepthOnlyShaderSafe(const drawshader::ShaderSourceContext& shaderSource) {
+  // Alpha-test-active draws emit the runtime FsVolatile discard tail and would
+  // trip the discard scan on every shader; the probe path has already
+  // rejected alpha-test-enabled draw state before reaching this scan, so
+  // strip any tail discard from the scanned source; any remaining discard is a
+  // genuine shader side effect (e.g. TEXKILL).
   try {
-    // H228: the alpha-test tail is always emitted (single variant) and would
-    // trip the discard scan on every shader. The probe path has already
-    // rejected alpha-test-enabled draw state before reaching this scan, so
-    // strip the (runtime-off) tail from the scanned source; any remaining
-    // discard is a genuine shader side effect (e.g. TEXKILL).
     auto scanSource = shaderSource;
     scanSource.stripAlphaTestForDebug = true;
     auto fragment = drawshader::makeDrawShaderSource(scanSource, false);
@@ -1184,14 +1185,12 @@ std::size_t ShaderVariantKeyHash::operator()(const ShaderVariantKey& key) const 
   // Depth-as-texture stages use depth2d<float> declarations and scalar
   // sample widening; keep them in a distinct PSO cache lane.
   hash = mix(hash, key.sampledDepthTextureMask);
-  // H228: alpha test deliberately does NOT participate in the key hash —
-  // the alpha-test tail is a single variant reading per-draw FsVolatile
-  // immediates, so alpha-test render-state toggles map to the same PSO.
-  // H224: the fog-tail variant bit participates in the key hash so the
-  // fog-active (runtime-gated tail) and fog-inactive (tail omitted) variants
-  // of the same shader hit distinct PSO cache slots — including the probe key
-  // path, which drops only the actual source hashes.
+  // fogActive and alphaTestActive gate compile-time fragment tails (2x each):
+  // opaque draws omit discard_fragment() to keep AGX Early-Z / HSR active,
+  // while alpha-tested draws share one runtime fsVolatile.alphaTest switch
+  // across all 8 compare funcs.
   hash = mix(hash, static_cast<u64>(key.fogActive));
+  hash = mix(hash, static_cast<u64>(key.alphaTestActive));
   hash = mix(hash, static_cast<u64>(key.alphaToCoverage));
   // R-BACK-13.3: tile_ffp_mode participates in the PSO key hash so the
   // fragment-stage and tile-stage variants of the same FFPKeyPS hit
@@ -2501,13 +2500,12 @@ ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
   // PSOs must not fan out for min/mag filter changes.
   key.linear = false;
   key.clipPlanes = hot.clipPlaneMask != 0;
-  // H224 — compile-time fragment fog tail gate. Reads the same single-source
-  // predicate as makeShaderSourceContext and the FfpPsConsts upload
-  // (dxmt9_draw_state), so the emitted MSL, the PSO key, and the uploaded
-  // constants stay in lockstep. Alpha test intentionally sets NO key bit
-  // (H228): the tail is a single variant reading per-draw FsVolatile
-  // immediates, so alpha-test toggles reuse the same PSO.
+  // Compile-time fragment fog and alpha-test tail gates. Read the same
+  // single-source predicates as makeShaderSourceContext and state uploads
+  // (dxmt9_draw_state), so emitted MSL, PSO keys, and uploaded constants
+  // stay in lockstep. Alpha-test compare-func toggles reuse the alpha-active PSO.
   key.fogActive = state::fragmentFogCouldApply(hot.renderStates);
+  key.alphaTestActive = state::fragmentAlphaTestEnabled(hot.renderStates);
   // R-FORMAT-13: alpha-to-coverage is driven by the cross-vendor render-state
   // hack on D3DRS_ADAPTIVETESS_Y. Writing the ATOC FOURCC (or the ATI A2M1
   // alias) enables it; 0, the A2M0 alias, or any other value leaves it

@@ -18,7 +18,7 @@ ffff0200
 0000ffff
 
 [test]
-expect-source pixel contains "/ float4("
+expect-source pixel contains "dxmt9_project_coord("
 clear rgba(0.0, 0.0, 0.0, 1.0)
 dxmt9-texture 0 4 1 A8R8G8B8 red green blue white
 dxmt9-sampler 0 address_u=clamp address_v=clamp min_filter=point mag_filter=point mip_filter=point

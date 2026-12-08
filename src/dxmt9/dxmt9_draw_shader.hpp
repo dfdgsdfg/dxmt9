@@ -95,13 +95,14 @@ struct ShaderSourceContext {
   // conservative enabled default keeps bare contexts (offline
   // WinemetalShaderCompileRequest compiles) on the legacy full-tail shape.
   // The paired PSO-key bit is ShaderVariantKey::fogActive.
-  //
-  // H228 — alpha test is intentionally NOT a compile-time gate anymore: the
-  // alpha-test tail is a single always-emitted variant reading the per-draw
-  // FsVolatile immediate (fragment buffer 5), so per-draw alpha-test toggles
-  // never split the PSO. Only the DXMT_DISABLE_ALPHA_TEST debug strip
-  // (stripAlphaTestForDebug) and the tile base-colour strip remove it.
   bool fogActive = true;
+  // Compile-time fragment alpha-test gate resolved from D3DRS_ALPHATESTENABLE.
+  // Splits opaque draws (false: omit discard_fragment() and, when
+  // sampleCount <= 1, omit [[sample_mask]] so AGX keeps hardware Early-Z / HSR
+  // active) from alpha-tested draws (true: keep one shared runtime
+  // fsVolatile.alphaTest switch across all 8 compare funcs so func toggles do
+  // not split the PSO). Paired PSO-key bit: ShaderVariantKey::alphaTestActive.
+  bool alphaTestActive = false;
   // Diagnostic alpha-test source stripper. When DXMT_DISABLE_ALPHA_TEST is set,
   // generated fragment shaders omit the alpha-test discard path instead of only
   // guarding it with a runtime uniform. This isolates Metal backend shape
