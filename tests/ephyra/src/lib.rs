@@ -442,6 +442,45 @@ pub fn present_wsi_tokens_sequence(commands: &[PresentWsiCommand]) -> PresentWsi
     unsafe { dxmt9_ephyra_present_wsi_tokens(commands.as_ptr(), commands.len()) }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct QueueMipmapTracingCommand {
+    pub op: u32,
+    pub slot: u32,
+    pub size: u32,
+    pub flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct QueueMipmapTracingResult {
+    pub steps: u64,
+    pub chunks_enqueued: u64,
+    pub mutations_enqueued: u64,
+    pub items_encoded: u64,
+    pub completions_retired: u64,
+    pub rejected_enqueues: u64,
+    pub mipmap_transitions: u64,
+    pub tracing_transitions: u64,
+    pub leaked_owners: u64,
+    pub error: u32,
+    pub failed_step: u32,
+}
+
+#[link(name = "dxmt9_ephyra_queue_mipmap_tracing")]
+extern "C" {
+    fn dxmt9_ephyra_queue_mipmap_tracing(
+        commands: *const QueueMipmapTracingCommand,
+        count: usize,
+    ) -> QueueMipmapTracingResult;
+}
+
+pub fn queue_mipmap_tracing_sequence(
+    commands: &[QueueMipmapTracingCommand],
+) -> QueueMipmapTracingResult {
+    unsafe { dxmt9_ephyra_queue_mipmap_tracing(commands.as_ptr(), commands.len()) }
+}
+
 pub fn put(bytes: &mut [u8], offset: usize, value: u32) {
     bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
 }

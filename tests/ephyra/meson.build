@@ -295,3 +295,34 @@ pwt_smoke = executable(
   install: false,
 )
 test('dxmt9-ephyra-present-wsi-tokens-smoke', pwt_smoke)
+
+queue_mipmap_tracing = shared_library(
+  'dxmt9_ephyra_queue_mipmap_tracing',
+  [
+    'queue_mipmap_tracing_abi.cpp',
+    '../../src/dxmt9/dxmt9_direct_encode_queue.cpp',
+    '../../src/dxmt9/dxmt9_direct_wire_storage.cpp',
+  ],
+  include_directories: [
+    dxmt9_inc,
+    include_directories('../../src/dxmt9'),
+    include_directories('../../src/d3d9'),
+  ],
+  cpp_args: coverage_args,
+  link_args: ['-fprofile-instr-generate'],
+  install: false,
+)
+alias_target('dxmt9-ephyra-queue-mipmap-tracing', queue_mipmap_tracing)
+qmt_smoke_source = configure_file(
+  input: 'queue_mipmap_tracing_abi.h',
+  output: 'queue_mipmap_tracing_smoke.c',
+  copy: true,
+)
+qmt_smoke = executable(
+  'dxmt9-ephyra-queue-mipmap-tracing-smoke',
+  qmt_smoke_source,
+  c_args: ['-DDXMT9_EPHYRA_SMOKE_MAIN'],
+  link_with: queue_mipmap_tracing,
+  install: false,
+)
+test('dxmt9-ephyra-queue-mipmap-tracing-smoke', qmt_smoke)
