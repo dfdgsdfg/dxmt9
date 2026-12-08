@@ -258,6 +258,9 @@ void MetalDirectBackendOps::resetPerPassEncoderBindings() noexcept {
   lastPsoKey_ = {};
   hasBoundDepthState_ = false;
   hasBoundLodBias_ = false;
+  lastBoundSamplerLodBias_ = false;
+  hasBoundFfpVs_ = false;
+  hasBoundFfpPs_ = false;
   hasBoundVolatile_ = false;
   lastStencilRef_ = 0;
 }
