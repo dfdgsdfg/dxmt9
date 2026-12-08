@@ -2,6 +2,7 @@
 
 #include "dxmt9/assert.hpp"
 #include "dxmt9/copy_materialization_ledger.hpp"
+#include "dxmt9_buffer_rename_ring.hpp"
 #include "dxmt9_debug_trace.hpp"
 #include "dxmt9_format_convert.hpp"
 #include "dxmt9_metal_labels.hpp"
@@ -2001,41 +2002,42 @@ u64 Pool::mapWaitSeqId(core::BufferHandle handle, u32 flags) const noexcept {
 // record's lastUsedSeqId is an aggregate destruction watermark and must remain
 // monotonic; each ring entry owns the concrete backing reuse watermark.
 namespace {
-enum class BufferBackingSelection {
-  ActiveIdle,
-  ReusedIdle,
-  Fresh,
-};
-
 BufferBackingSelection rotateBufferBacking(WMT::Device device,
                                             BufferRecord& record,
                                             u64 completedSeqId) {
   DXMT_ASSERT(record.hasVersionedBacking());
   DXMT_ASSERT(record.renameActiveIndex < record.renameRing.size());
-  // Fast path: the active slot is itself idle. The DISCARD only needs
-  // a fresh write surface, not a different allocation — return without
-  // touching the ring shape. Zero-fill happens in finalizeBufferMap.
-  if (record.renameActiveIndex < record.renameRing.size() &&
-      record.renameRing[record.renameActiveIndex].lastUsedSeqId <= completedSeqId &&
-      !record.renameRing[record.renameActiveIndex].replayResident()) {
+  constexpr std::size_t kStackSlots = 32u;
+  std::array<RenameSlotMeta, kStackSlots> stackMeta{};
+  std::vector<RenameSlotMeta> heapMeta;
+  const std::size_t ringSize = record.renameRing.size();
+  std::span<RenameSlotMeta> metaSpan;
+  if (ringSize <= kStackSlots) {
+    metaSpan = std::span<RenameSlotMeta>(stackMeta.data(), ringSize);
+  } else {
+    heapMeta.resize(ringSize);
+    metaSpan = heapMeta;
+  }
+  for (std::size_t i = 0; i < ringSize; ++i) {
+    metaSpan[i] = RenameSlotMeta{
+        .lastUsedSeqId = record.renameRing[i].lastUsedSeqId,
+        .replayResident = record.renameRing[i].replayResident(),
+    };
+  }
+  const auto choice = selectDiscardRenameSlot(
+      metaSpan, static_cast<std::uint32_t>(record.renameActiveIndex),
+      completedSeqId);
+  if (choice.selection == BufferBackingSelection::ActiveIdle) {
     return BufferBackingSelection::ActiveIdle;
   }
-  // Look for any other idle entry to rotate into.
-  for (std::size_t i = 0; i < record.renameRing.size(); ++i) {
-    if (i == record.renameActiveIndex) {
-      continue;
-    }
-    if (record.renameRing[i].lastUsedSeqId <= completedSeqId &&
-        !record.renameRing[i].replayResident()) {
-      // TLA+: BufferBackingVersioning.NoUploadOverwriteInFlight.
-      DXMT_ASSERT(record.renameRing[i].lastUsedSeqId <= completedSeqId);
-      record.renameActiveIndex = static_cast<u32>(i);
-      auto& entry = record.renameRing[i];
-      record.buffer = entry.buffer;
-      record.contents = entry.contents;
-      record.isDirectMapped = entry.isDirectMapped;
-      return BufferBackingSelection::ReusedIdle;
-    }
+  if (choice.selection == BufferBackingSelection::ReusedIdle) {
+    DXMT_ASSERT(record.renameRing[choice.slotIndex].lastUsedSeqId <= completedSeqId);
+    record.renameActiveIndex = choice.slotIndex;
+    auto& entry = record.renameRing[choice.slotIndex];
+    record.buffer = entry.buffer;
+    record.contents = entry.contents;
+    record.isDirectMapped = entry.isDirectMapped;
+    return BufferBackingSelection::ReusedIdle;
   }
   // No idle entry anywhere — fresh-allocate per R-BACK-5.8. Do NOT
   // block on GPU completion; the spec explicitly requires growth over
@@ -2330,9 +2332,11 @@ bool Pool::uploadBufferDataRange(WMT::Device device,
 }
 
 bool Pool::uploadBufferDataRanges(
+    WMT::Device device,
     std::span<const core::BufferRangeUploadSpec> ranges,
     const std::uint8_t* data,
-    std::size_t dataBytes) {
+    std::size_t dataBytes,
+    u64 completedSeqId) {
   if (ranges.empty()) {
     return true;
   }
@@ -2340,7 +2344,8 @@ bool Pool::uploadBufferDataRanges(
       UploadLockOperation::Update, [&](auto&& findByHandle) -> bool {
         for (const auto& r : ranges) {
           if (r.srcOffset > dataBytes || r.size > dataBytes - r.srcOffset ||
-              (r.size != 0u && data == nullptr)) {
+              (r.size != 0u && data == nullptr) ||
+              (r.flags & ~1u) != 0u) {
             return false;
           }
           auto* record = findByHandle(r.handleValue);
@@ -2351,10 +2356,18 @@ bool Pool::uploadBufferDataRanges(
               r.size > static_cast<std::size_t>(record->desc.size - r.dstOffset)) {
             return false;
           }
+          if ((r.flags & 1u) != 0u &&
+              (!record->isDynamicRename || !dynamicBufferRenameEnabled() ||
+               record->renameRing.empty())) {
+            return false;
+          }
         }
         std::size_t totalUploadBytes = 0u;
         for (const auto& r : ranges) {
           auto* record = findByHandle(r.handleValue);
+          if ((r.flags & 1u) != 0u) {
+            rotateBufferBacking(device, *record, completedSeqId);
+          }
           ++record->contentRevision;
           const bool skipShadowMirror =
               record->contents != nullptr &&

@@ -778,8 +778,8 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
     D3D9PeQueryContext queryContext_{};
     D3D9PePresentationContext presentationContext_{};
     D3D9PeShaderDeclarationContext shaderDeclarationContext_{};
-    static constexpr std::size_t kPeStagedUploadCapacity = 2u * 1024u * 1024u;
-    static constexpr std::size_t kPeStagedMaxSingleRange = 256u * 1024u;
+    static constexpr std::size_t kPeStagedUploadCapacity = 4u * 1024u * 1024u;
+    static constexpr std::size_t kPeStagedMaxSingleRange = 1024u * 1024u;
     HRESULT flushPeStagedBufferUploadsLocked() noexcept;
     // R-BACK-43.4 `producer-owned` (PE game thread) — the PE recorder, the
     // chunk builder it owns, and their retainer are written and read only on
@@ -2321,6 +2321,19 @@ public:
     void PoisonStateBlockRecorderForChild() noexcept;
     HRESULT FlushPeRecorderForBufferHazardForChild(
         const dxmt9::d3d9::pe::BufferRef &buffer) noexcept;
+    bool TryAcquireStagedDynamicForChild(
+        const dxmt9::d3d9::pe::BufferRef &buffer,
+        std::uint32_t dstOffset,
+        std::uint32_t size,
+        bool isDiscard,
+        void **outPtr,
+        std::uint32_t &outSrcOffset) noexcept;
+    void CommitStagedDynamicForChild(
+        const dxmt9::d3d9::pe::BufferRef &buffer,
+        std::uint32_t dstOffset,
+        std::uint32_t srcOffset,
+        std::uint32_t size,
+        bool isDiscard) noexcept;
     bool TryAcquireStagedNoOverwriteForChild(
         const dxmt9::d3d9::pe::BufferRef &buffer,
         std::uint32_t dstOffset,

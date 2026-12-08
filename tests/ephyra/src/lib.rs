@@ -136,6 +136,46 @@ pub fn direct_binding_shadow_sequence(commands: &[ShadowCommand]) -> ShadowResul
     unsafe { dxmt9_ephyra_direct_binding_shadow(commands.as_ptr(), commands.len()) }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RenameCommand {
+    pub op: u32,
+    pub buf: u32,
+    pub offset: u32,
+    pub size: u32,
+    pub val: u32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RenameResult {
+    pub steps: u64,
+    pub staged_nooverwrite: u64,
+    pub staged_discard: u64,
+    pub coalesced_uploads: u64,
+    pub hazard_seals: u64,
+    pub active_idle_rotations: u64,
+    pub reused_idle_rotations: u64,
+    pub fresh_allocations: u64,
+    pub draws_checked: u64,
+    pub warm_heap_allocs: u64,
+    pub error: u32,
+    pub failed_step: u32,
+}
+
+#[link(name = "dxmt9_ephyra_buffer_rename_ring")]
+extern "C" {
+    fn dxmt9_ephyra_buffer_rename_ring(
+        commands: *const RenameCommand,
+        count: usize,
+    ) -> RenameResult;
+}
+
+pub fn buffer_rename_ring_sequence(commands: &[RenameCommand]) -> RenameResult {
+    unsafe { dxmt9_ephyra_buffer_rename_ring(commands.as_ptr(), commands.len()) }
+}
+
 pub fn put(bytes: &mut [u8], offset: usize, value: u32) {
     bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
 }

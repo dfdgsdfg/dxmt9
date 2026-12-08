@@ -36,6 +36,19 @@ struct D3D9PeBufferContext {
   HRESULT FlushPeRecorderForChild() noexcept;
   HRESULT FlushPeRecorderForBufferHazardForChild(
       const dxmt9::d3d9::pe::BufferRef &) noexcept;
+  bool TryAcquireStagedDynamicForChild(
+      const dxmt9::d3d9::pe::BufferRef &buffer,
+      std::uint32_t dstOffset,
+      std::uint32_t size,
+      bool isDiscard,
+      void **outPtr,
+      std::uint32_t &outSrcOffset) noexcept;
+  void CommitStagedDynamicForChild(
+      const dxmt9::d3d9::pe::BufferRef &buffer,
+      std::uint32_t dstOffset,
+      std::uint32_t srcOffset,
+      std::uint32_t size,
+      bool isDiscard) noexcept;
   bool TryAcquireStagedNoOverwriteForChild(
       const dxmt9::d3d9::pe::BufferRef &buffer,
       std::uint32_t dstOffset,

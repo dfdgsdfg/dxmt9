@@ -1568,9 +1568,11 @@ int main() {
         std::memcpy(stagedData.data(), vertsGreen.data(), sizeof(vertsGreen));
         std::memcpy(stagedData.data() + sizeof(vertsGreen), vertsRed.data(), sizeof(vertsRed));
         const std::array<D9CBufferRangeUpload, 2> ranges{{
-            {wireId.objectId, wireId.generation, 0u, 0u, sizeof(vertsGreen)},
+            {wireId.objectId, wireId.generation, 0u, 0u, sizeof(vertsGreen),
+             D9C_BUFFER_RANGE_UPLOAD_FLAG_NONE, 0u},
             {wireId.objectId, wireId.generation, 4u * sizeof(Vertex),
-             sizeof(vertsGreen), sizeof(vertsRed)},
+             sizeof(vertsGreen), sizeof(vertsRed),
+             D9C_BUFFER_RANGE_UPLOAD_FLAG_NONE, 0u},
         }};
         check(dxmt9c_device_upload_buffer_ranges(
                   batchFixture.device, ranges.data(),
@@ -1606,6 +1608,83 @@ int main() {
         dxmt9c_buffer_release(batchVb);
         ++scenarios;
         std::printf("PASS: batched-buffer-range-upload\n");
+      }
+      {
+        Fixture discardFixture;
+        constexpr unsigned kUsageDynamicWriteOnly = 0x208u;
+        auto* discardVb = dxmt9c_device_create_vertex_buffer(
+            discardFixture.device, 8 * sizeof(Vertex), kUsageDynamicWriteOnly, 0x45, 0);
+        check(discardVb, "create dynamic write-only vb for staged discard");
+        D9CWireObjectIdentity wireId{};
+        check(dxmt9c_buffer_get_wire_identity(discardVb, &wireId) == 0,
+            "query wire identity for staged discard vb");
+
+        const auto vertsGreen = Fixture::vertices(0xff00ff00u);
+        const auto vertsRed = Fixture::vertices(0xffff0000u);
+        std::vector<std::byte> batch1(sizeof(vertsGreen) + sizeof(vertsRed));
+        std::memcpy(batch1.data(), vertsGreen.data(), sizeof(vertsGreen));
+        std::memcpy(batch1.data() + sizeof(vertsGreen), vertsRed.data(), sizeof(vertsRed));
+        const std::array<D9CBufferRangeUpload, 2> ranges1{{
+            {wireId.objectId, wireId.generation, 0u, 0u, sizeof(vertsGreen),
+             D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD, 0u},
+            {wireId.objectId, wireId.generation, 4u * sizeof(Vertex),
+             sizeof(vertsGreen), sizeof(vertsRed),
+             D9C_BUFFER_RANGE_UPLOAD_FLAG_NONE, 0u},
+        }};
+        check(dxmt9c_device_upload_buffer_ranges(
+                  discardFixture.device, ranges1.data(),
+                  static_cast<uint32_t>(ranges1.size()),
+                  batch1.data(), static_cast<uint32_t>(batch1.size())) == 0,
+            "dxmt9c_device_upload_buffer_ranges DISCARD+NOOVERWRITE succeeds");
+
+        auto* savedVb = discardFixture.vb;
+        discardFixture.vb = discardVb;
+        Wire w1;
+        bind(w1, discardFixture);
+        clear(w1, 1, 0);
+        D9CCommandChunkWireDrawHeader h{};
+        h.primitiveType = 4;
+        h.primitiveCount = 1;
+        w1.record(28, state({}, {
+            section(1, D9CCommandChunkWireRenderState{174, 1}),
+            section(10, D9CRect{0, 0, int(kSize / 2), int(kSize)})}));
+        const auto vb1a = w1.handle(discardVb->wireIdentity);
+        w1.record(1, state(h, {section(3, D9CCommandChunkWireStreamBinding{
+            0, 1, vb1a, 0, sizeof(Vertex), 1, 0})}));
+        w1.record(28, state({}, {
+            section(1, D9CCommandChunkWireRenderState{174, 1}),
+            section(10, D9CRect{int(kSize / 2), 0, int(kSize), int(kSize)})}));
+        const auto vb1b = w1.handle(discardVb->wireIdentity);
+        w1.record(1, state(h, {section(3, D9CCommandChunkWireStreamBinding{
+            0, 1, vb1b, 4 * sizeof(Vertex), sizeof(Vertex), 1, 0})}));
+        const auto pixels1 = verify("batched-buffer-range-discard-1", discardFixture, w1);
+        pixel(pixels1, 2, 2, 0xff00ff00u);
+        pixel(pixels1, kSize - 2, 2, 0xffff0000u);
+
+        // Rotate again via DISCARD flag with blue vertices and verify fresh draw.
+        const auto vertsBlue = Fixture::vertices(0xff0000ffu);
+        const std::array<D9CBufferRangeUpload, 1> ranges2{{
+            {wireId.objectId, wireId.generation, 0u, 0u, sizeof(vertsBlue),
+             D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD, 0u},
+        }};
+        check(dxmt9c_device_upload_buffer_ranges(
+                  discardFixture.device, ranges2.data(), 1u,
+                  vertsBlue.data(), static_cast<uint32_t>(sizeof(vertsBlue))) == 0,
+            "dxmt9c_device_upload_buffer_ranges second DISCARD succeeds");
+
+        Wire w2;
+        bind(w2, discardFixture);
+        clear(w2, 1, 0);
+        const auto vb2 = w2.handle(discardVb->wireIdentity);
+        w2.record(1, state(h, {section(3, D9CCommandChunkWireStreamBinding{
+            0, 1, vb2, 0, sizeof(Vertex), 1, 0})}));
+        const auto pixels2 = verify("batched-buffer-range-discard-2", discardFixture, w2);
+        pixel(pixels2, kSize / 2, kSize / 2, 0xff0000ffu);
+
+        discardFixture.vb = savedVb;
+        dxmt9c_buffer_release(discardVb);
+        ++scenarios;
+        std::printf("PASS: batched-buffer-range-discard-and-nooverwrite\n");
       }
       {
         // Wave 1 GPU oracle: verify per-pass binding shadows, set*BufferOffset:,

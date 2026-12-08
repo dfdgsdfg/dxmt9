@@ -921,9 +921,11 @@ struct Pool {
                              std::size_t byteCount,
                              u64 completedSeqId);
   bool uploadBufferDataRanges(
+      WMT::Device device,
       std::span<const core::BufferRangeUploadSpec> ranges,
       const std::uint8_t* data,
-      std::size_t dataBytes);
+      std::size_t dataBytes,
+      u64 completedSeqId = 0u);
 
   // R-BACK-44.1 — the pool record's own rename-ring test, exposed so the
   // producer can evaluate the shared admission predicate

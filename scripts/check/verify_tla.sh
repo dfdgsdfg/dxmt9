@@ -22,6 +22,7 @@ normal_models=(
   DirectWireStateRefinement
   DrawPsoIdentity
   DrawableToken
+  DynamicBufferStagedRingRefinement
   EncoderLifecycle
   LockScopeRefinement
   NoOverwriteByteRange
@@ -50,10 +51,10 @@ normal_models=(
   WsiPresenterReplacement
 )
 
-expected_normal_count=38
+expected_normal_count=39
 expected_progress_count=4
-expected_counterexample_count=100
-expected_cfg_count=142
+expected_counterexample_count=102
+expected_cfg_count=145
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -106,6 +107,8 @@ counterexample_models=(
   "DirectWireStateRefinement|.missing-reopen-dirty.counterexample|Invariant DrawBindingMatchesReference is violated"
   "DirectWireStateRefinement|.lost-pending-clear.counterexample|Invariant ObservedAttachmentsMatchReference is violated"
   "DirectWireStateRefinement|.missed-raw-hazard.counterexample|Invariant NoActivePassRawRead is violated"
+  "DynamicBufferStagedRingRefinement|.missing-hazard-flush.counterexample|Invariant DrawsObserveCommittedBytes is violated"
+  "DynamicBufferStagedRingRefinement|.reuse-in-flight-backing.counterexample|Invariant NoOverwriteInFlightBacking is violated"
   "TracingGpuRetirement|.early-publication.counterexample|Invariant NoCompletionBeforePublication is violated"
   "TracingGpuRetirement|.stale-ticket.counterexample|Invariant NoStaleCompletion is violated"
   "TracingGpuRetirement|.early-reuse.counterexample|Invariant NoReuseBeforeConsumption is violated"
