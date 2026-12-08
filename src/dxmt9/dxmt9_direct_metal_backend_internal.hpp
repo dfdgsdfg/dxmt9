@@ -271,6 +271,8 @@ private:
       const std::shared_ptr<VisibilityBufferPool>& pool,
       std::vector<VisibilityBufferSlice>&& buffers) noexcept;
   ActivePassWriteTextures activeWriteTextures_{};
+  std::array<WMT::Reference<WMT::DepthStencilState>, 4> clearDepthStencilStates_{};
+  std::array<WMT::Reference<WMT::SamplerState>, 2> stretchSamplers_{};
   std::array<WMTPixelFormat, 4> activeColorFormats_{};
   WMTPixelFormat activeDepthFormat_ = WMTPixelFormatInvalid;
   WMTPixelFormat activeStencilFormat_ = WMTPixelFormatInvalid;

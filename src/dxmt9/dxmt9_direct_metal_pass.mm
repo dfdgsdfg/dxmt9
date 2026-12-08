@@ -390,16 +390,20 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
       std::max(1u, core::sampleCount(s->desc.multiSampleType)), writeDepth, writeStencil,
       &archive.reference(), &archive.path()).get();
   if (!pipeline) return logDirectWireFailure(activeSeqId_);
-  WMTDepthStencilInfo state{};
-  state.depth_compare_function = WMTCompareFunctionAlways;
-  state.depth_write_enabled = writeDepth;
-  state.front_stencil.enabled = writeStencil;
-  state.front_stencil.stencil_compare_function = WMTCompareFunctionAlways;
-  state.front_stencil.depth_stencil_pass_op = WMTStencilOperationReplace;
-  state.front_stencil.write_mask = state.front_stencil.read_mask = 0xffu;
-  state.back_stencil = state.front_stencil;
-  auto dss = device.newDepthStencilState(state);
-  if (!dss) return logDirectWireFailure(activeSeqId_);
+  const std::size_t dssIdx = (writeDepth ? 1u : 0u) | (writeStencil ? 2u : 0u);
+  auto& cachedDss = clearDepthStencilStates_[dssIdx];
+  if (!cachedDss) {
+    WMTDepthStencilInfo state{};
+    state.depth_compare_function = WMTCompareFunctionAlways;
+    state.depth_write_enabled = writeDepth;
+    state.front_stencil.enabled = writeStencil;
+    state.front_stencil.stencil_compare_function = WMTCompareFunctionAlways;
+    state.front_stencil.depth_stencil_pass_op = WMTStencilOperationReplace;
+    state.front_stencil.write_mask = state.front_stencil.read_mask = 0xffu;
+    state.back_stencil = state.front_stencil;
+    cachedDss = device.newDepthStencilState(state);
+    if (!cachedDss) return logDirectWireFailure(activeSeqId_);
+  }
   WMTRenderPassInfo info{};
   if (hasDepth) {
     info.depth.texture = s->texture.handle; info.depth.load_action = WMTLoadActionLoad;
@@ -412,7 +416,8 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
   auto encoder = activeCommandBuffer_.renderCommandEncoder(info);
   if (!encoder) return logDirectWireFailure(activeSeqId_);
   encoder.setRenderPipelineState(pipeline);
-  encoder.setDepthStencilState(dss, static_cast<std::uint8_t>(clear.stencil & 0xffu));
+  encoder.setDepthStencilState(WMT::DepthStencilState{cachedDss.handle},
+      static_cast<std::uint8_t>(clear.stencil & 0xffu));
   drawRects(encoder, *s);
   encoder.endEncoding();
   return true;

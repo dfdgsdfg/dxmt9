@@ -353,6 +353,16 @@ extern "C" obj_handle_t MTLCommandQueue_commandBuffer(obj_handle_t queue) {
   return (obj_handle_t)[(id<MTLCommandQueue>)queue commandBuffer];
 }
 
+extern "C" obj_handle_t MTLCommandQueue_commandBufferWithUnretainedReferences(obj_handle_t queue) {
+  if (!queue) {
+    return NULL_OBJECT_HANDLE;
+  }
+  @autoreleasepool {
+    id<MTLCommandBuffer> cb = [(id<MTLCommandQueue>)queue commandBufferWithUnretainedReferences];
+    return cb ? (obj_handle_t)[cb retain] : NULL_OBJECT_HANDLE;
+  }
+}
+
 extern "C" obj_handle_t MTLDevice_newSharedEvent(obj_handle_t device) {
   if (!device) {
     return NULL_OBJECT_HANDLE;
@@ -465,7 +475,15 @@ extern "C" void MTLCommandBuffer_presentDrawable(obj_handle_t cmdbuf, obj_handle
   if (!cmdbuf || !drawable) {
     return;
   }
-  [(id<MTLCommandBuffer>)cmdbuf presentDrawable:(id<CAMetalDrawable>)drawable];
+  id<MTLCommandBuffer> cb = (id<MTLCommandBuffer>)cmdbuf;
+  id<CAMetalDrawable> dr = (id<CAMetalDrawable>)drawable;
+  if (!cb.retainedReferences) {
+    [cb addCompletedHandler:^(id<MTLCommandBuffer> _Nonnull completedCb) {
+      (void)completedCb;
+      (void)dr;
+    }];
+  }
+  [cb presentDrawable:dr];
 }
 
 extern "C" void MTLCommandBuffer_presentDrawableAfterMinimumDuration(obj_handle_t cmdbuf,
@@ -474,7 +492,15 @@ extern "C" void MTLCommandBuffer_presentDrawableAfterMinimumDuration(obj_handle_
   if (!cmdbuf || !drawable) {
     return;
   }
-  [(id<MTLCommandBuffer>)cmdbuf presentDrawable:(id<CAMetalDrawable>)drawable afterMinimumDuration:after];
+  id<MTLCommandBuffer> cb = (id<MTLCommandBuffer>)cmdbuf;
+  id<CAMetalDrawable> dr = (id<CAMetalDrawable>)drawable;
+  if (!cb.retainedReferences) {
+    [cb addCompletedHandler:^(id<MTLCommandBuffer> _Nonnull completedCb) {
+      (void)completedCb;
+      (void)dr;
+    }];
+  }
+  [cb presentDrawable:dr afterMinimumDuration:after];
 }
 
 extern "C" void MTLCommandBuffer_waitUntilCompleted(obj_handle_t cmdbuf) {

@@ -220,22 +220,52 @@ CommandQueue::InitializerFlush CommandQueue::flushInitializerUploads() {
   return {result.event, result.value, result.didFlush};
 }
 
+namespace {
+
+bool unretainedCommandBufferEnabled() noexcept {
+  static const bool enabled = []() noexcept {
+    const char* value = std::getenv("DXMT9_UNRETAINED_CB");
+    return !value || value[0] == '\0' || std::strcmp(value, "0") != 0;
+  }();
+  return enabled;
+}
+
+void finalizeNewCommandBuffer(WMT::Reference<WMT::CommandBuffer>& commandBuffer) {
+  if (!commandBuffer) {
+    return;
+  }
+  perf::countCommandBuffer();
+  // M1: monotonic counter — newCommandBuffer is called from multiple
+  // sites (chunk encode, transfers, present split). Mixing a sequence
+  // ID would be more meaningful but it isn't available at this site.
+  const auto id = gCommandBufferLabelCounter.fetch_add(1, std::memory_order_relaxed);
+  WMT::CommandBuffer view{commandBuffer.handle};
+  view.setLabel(labels::makeLabelStringFmt("cb_seq_%llu",
+      static_cast<unsigned long long>(id)));
+}
+
+}  // namespace
+
 WMT::Reference<WMT::CommandBuffer> CommandQueue::newCommandBuffer() {
   if (!queue_) {
     return {};
   }
 
-  auto commandBuffer = queue_.commandBuffer();
-  if (commandBuffer) {
-    perf::countCommandBuffer();
-    // M1: monotonic counter — newCommandBuffer is called from multiple
-    // sites (chunk encode, transfers, present split). Mixing a sequence
-    // ID would be more meaningful but it isn't available at this site.
-    const auto id = gCommandBufferLabelCounter.fetch_add(1, std::memory_order_relaxed);
-    WMT::CommandBuffer view{commandBuffer.handle};
-    view.setLabel(labels::makeLabelStringFmt("cb_seq_%llu",
-        static_cast<unsigned long long>(id)));
+  WMT::Reference<WMT::CommandBuffer> commandBuffer = queue_.commandBuffer();
+  finalizeNewCommandBuffer(commandBuffer);
+  return commandBuffer;
+}
+
+WMT::Reference<WMT::CommandBuffer> CommandQueue::newUnretainedCommandBuffer() {
+  if (!queue_) {
+    return {};
   }
+  if (!unretainedCommandBufferEnabled()) {
+    return newCommandBuffer();
+  }
+
+  auto commandBuffer = queue_.commandBufferWithUnretainedReferences();
+  finalizeNewCommandBuffer(commandBuffer);
   return commandBuffer;
 }
 

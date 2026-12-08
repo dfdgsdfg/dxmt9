@@ -1150,6 +1150,11 @@ public:
   commandBuffer() {
     return CommandBuffer{MTLCommandQueue_commandBuffer(handle)};
   }
+
+  Reference<CommandBuffer>
+  commandBufferWithUnretainedReferences() {
+    return Reference<CommandBuffer>(MTLCommandQueue_commandBufferWithUnretainedReferences(handle));
+  }
 };
 
 class Function : public Object {};

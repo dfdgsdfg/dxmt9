@@ -368,14 +368,18 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
     auto pipeline = queue_.pipelineCache().getOrBuildStretchPipeline(device, stretch,
         WMT::Texture{dst->texture.handle}.pixelFormat(), &archive.reference(), &archive.path()).get();
     if (!pipeline) return logDirectWireFailure(activeSeqId_);
-    WMTSamplerInfo samplerInfo{};
-    samplerInfo.min_filter = samplerInfo.mag_filter = stretch.linear ? WMTSamplerMinMagFilterLinear : WMTSamplerMinMagFilterNearest;
-    samplerInfo.mip_filter = WMTSamplerMipFilterNotMipmapped;
-    samplerInfo.max_anisotroy = 1;
-    samplerInfo.s_address_mode = samplerInfo.t_address_mode = samplerInfo.r_address_mode = WMTSamplerAddressModeClampToEdge;
-    samplerInfo.normalized_coords = true;
-    auto sampler = device.newSamplerState(samplerInfo);
-    if (!sampler) return logDirectWireFailure(activeSeqId_);
+    const std::size_t samplerIdx = stretch.linear ? 1u : 0u;
+    auto& cachedSampler = stretchSamplers_[samplerIdx];
+    if (!cachedSampler) {
+      WMTSamplerInfo samplerInfo{};
+      samplerInfo.min_filter = samplerInfo.mag_filter = stretch.linear ? WMTSamplerMinMagFilterLinear : WMTSamplerMinMagFilterNearest;
+      samplerInfo.mip_filter = WMTSamplerMipFilterNotMipmapped;
+      samplerInfo.max_anisotroy = 1;
+      samplerInfo.s_address_mode = samplerInfo.t_address_mode = samplerInfo.r_address_mode = WMTSamplerAddressModeClampToEdge;
+      samplerInfo.normalized_coords = true;
+      cachedSampler = device.newSamplerState(samplerInfo);
+      if (!cachedSampler) return logDirectWireFailure(activeSeqId_);
+    }
     WMTRenderPassInfo info{};
     info.colors[0].texture = dst->texture.handle;
     info.colors[0].load_action = WMTLoadActionLoad;
@@ -385,7 +389,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
     if (!encoder) return logDirectWireFailure(activeSeqId_);
     encoder.setRenderPipelineState(pipeline);
     encoder.setFragmentTexture(WMT::Texture{src->resolveTexture ? src->resolveTexture.handle : src->texture.handle}, 0);
-    encoder.setFragmentSamplerState(sampler, 0);
+    encoder.setFragmentSamplerState(WMT::SamplerState{cachedSampler.handle}, 0);
     // The shared fullscreen stretch shader has fixed [0,1] UVs. Map its
     // viewport to the source subrectangle, then clip to the destination; this
     // preserves the existing shader primitive without dropping wire rects.

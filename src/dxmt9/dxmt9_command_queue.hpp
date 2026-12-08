@@ -57,6 +57,7 @@ class CommandQueue {
   WMT::Device device() const noexcept { return device_; }
   WMT::CommandQueue& raw() noexcept { return queueView_; }
   WMT::Reference<WMT::CommandBuffer> newCommandBuffer();
+  WMT::Reference<WMT::CommandBuffer> newUnretainedCommandBuffer();
   resources::Pool& pool() noexcept { return pool_; }
   pipeline::Cache& pipelineCache() noexcept { return pipelineCache_; }
   shaders::Archive& shaderArchive() noexcept { return shaderArchive_; }
