@@ -1872,6 +1872,68 @@ int main() {
           pixel(px2, 8, 8, 0xff00ffffu);
         }
 
+        // Test 2b (Wave 3): Out-of-range dirty VS constant filter + ABA prefix shrink re-upload.
+        // 1) Draw stripe [0..5] with vsA (reads c0=Red) and psB (outputs v0).
+        // 2) Mutate c100 = Green; draw stripe [5..10] with vsA (still c0=Red) -> skips VS upload, draws Red.
+        // 3) Switch to vsC100 (reads c100) for stripe [10..16] -> shrunk valid prefix < 101*16 forces upload -> draws Green.
+        {
+          const std::array<unsigned, 11> vsConstC100{
+              0xfffe0200,
+              0x0200001f, 0x80000000, 0x900f0000,
+              0x02000001, 0xc00f0000, 0x90e40000,
+              0x02000001, 0xd00f0000, 0xa0e40064,
+              0x0000ffff};
+          auto* vsC100 = dxmt9c_device_create_vertex_shader(wave1.device, vsConstC100.data());
+          check(vsC100, "wave3 vsConstC100 shader");
+          Wire w;
+          bind(w, wave1);
+          clear(w, 1, 0xff101010u);
+          auto setVsC = [&](unsigned reg, std::array<float, 4> c) {
+            std::vector<std::byte> b;
+            append(b, D9CCommandChunkWireSetConst{reg, 1});
+            append(b, c);
+            w.record(14, b);
+          };
+          auto drawQuad = [&]() {
+            D9CCommandChunkWireDrawHeader h{};
+            h.primitiveType = 4; h.primitiveCount = 2; h.numVertices = 4;
+            w.record(2, state(h, {}));
+          };
+          setVsC(0, {1, 0, 0, 1});     // c0 = Red
+          setVsC(100, {0, 0, 1, 1});   // c100 = Blue initially
+          {
+            const auto hVsA = w.handle(vsA->wireIdentity);
+            const auto hPsB = w.handle(psB->wireIdentity);
+            const auto hVb = w.handle(vbTwo->wireIdentity);
+            const auto hIb = w.handle(wave1.ib16->wireIdentity);
+            w.record(28, state({}, {
+                arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{{
+                    {0, 1, hVsA, 0}, {1, 1, hPsB, 0}}}),
+                section(3, D9CCommandChunkWireStreamBinding{0, 1, hVb, 0, sizeof(Vertex), 1, 0}),
+                section(6, D9CCommandChunkWireIndexBinding{1, hIb}),
+                section(1, D9CCommandChunkWireRenderState{174, 1}),
+                section(10, D9CRect{0, 0, 5, int(kSize)})}));
+          }
+          drawQuad();
+          // Mutate c100 only (out-of-range for vsA which only reads c0) -> draw vsA on [5..10].
+          setVsC(100, {0, 1, 0, 1});   // c100 = Green
+          w.record(28, state({}, {section(10, D9CRect{5, 0, 10, int(kSize)})}));
+          drawQuad();
+          // Now switch to vsC100 (reads c100) on [10..16] -> must re-upload updated c100=Green.
+          {
+            const auto hVs100 = w.handle(vsC100->wireIdentity);
+            w.record(28, state({}, {
+                section(4, D9CCommandChunkWireShaderBinding{0, 1, hVs100, 0}),
+                section(10, D9CRect{10, 0, int(kSize), int(kSize)})}));
+          }
+          drawQuad();
+          const auto px = verify("wave3-vs-const-out-of-range-aba", wave1, w);
+          pixel(px, 2, 8, 0xffff0000u);
+          pixel(px, 7, 8, 0xffff0000u);
+          pixel(px, 13, 8, 0xff00ff00u);
+          dxmt9c_shader_release(vsC100);
+        }
+
         // Test 3: Lock-free Sampler cache & per-pass sampler dedup (WRAP -> CLAMP -> WRAP).
         {
           // Create 2x1 texture: texel 0 = Red (0xffff0000), texel 1 = Green (0xff00ff00).

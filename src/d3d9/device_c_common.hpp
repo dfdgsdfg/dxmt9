@@ -54,6 +54,7 @@ struct ShadowLock {
   uint32_t rows = 0;
   uint32_t slices = 0;
   bool active = false;
+  bool readOnly = false;
   Low4GBAllocation shadow{};
 };
 
@@ -253,6 +254,7 @@ struct D9CTexture {
   std::atomic<uint32_t> refs{1};
   std::unordered_map<uint32_t, dxmt9::d3d9::devicec::ShadowLock> wow64Locks;
   std::unordered_set<uint32_t> lockedLevels;
+  std::unordered_set<uint32_t> readOnlyLockedLevels;
   uint32_t d3dFormat = 0;
   bool palettized = false;
   bool sharedOpened = false;
@@ -315,6 +317,7 @@ struct D9CBuffer {
   uint32_t lastLockSize = 0;
   uint32_t lastLockFlags = 0;
   bool lastLockSucceeded = false;
+  bool written = false;
   // Admission is decided once before the unlock mutates backing storage.
   bool mutationOffloadPlanned = false;
 
@@ -347,6 +350,8 @@ struct D9CSurface {
   std::atomic<uint32_t> refs{1};
   dxmt9::d3d9::devicec::ShadowLock wow64Lock;
   bool locked = false;
+  bool readOnlyLocked = false;
+  bool written = false;
   bool sharedOpened = false;
   std::atomic<bool> everAdmittedToDirectWire{false};
 

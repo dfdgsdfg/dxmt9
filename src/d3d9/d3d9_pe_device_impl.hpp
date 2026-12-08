@@ -778,8 +778,8 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
     D3D9PeQueryContext queryContext_{};
     D3D9PePresentationContext presentationContext_{};
     D3D9PeShaderDeclarationContext shaderDeclarationContext_{};
-    static constexpr std::size_t kPeStagedUploadCapacity = 4u * 1024u * 1024u;
-    static constexpr std::size_t kPeStagedMaxSingleRange = 1024u * 1024u;
+    static constexpr std::size_t kPeStagedUploadCapacity = 8u * 1024u * 1024u;
+    static constexpr std::size_t kPeStagedMaxSingleRange = 4u * 1024u * 1024u;
     HRESULT flushPeStagedBufferUploadsLocked() noexcept;
     // R-BACK-43.4 `producer-owned` (PE game thread) — the PE recorder, the
     // chunk builder it owns, and their retainer are written and read only on
