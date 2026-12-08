@@ -217,7 +217,10 @@ std::int32_t pollDirectWireQueryDataWithHint(
         query->pollState->admittedIssueCount.load(std::memory_order_acquire);
     if (encoded < admitted) {
       if ((flags & core::QUERY_GETDATA_FLUSH) != 0u) {
-        directQueue->requestFlushThroughSeq(directQueue->lastAdmittedSeqFast());
+        const auto targetSeq =
+            query->pollState->admittedMaxSeq.load(std::memory_order_acquire);
+        directQueue->requestFlushThroughSeq(
+            targetSeq ? targetSeq : directQueue->lastAdmittedSeqFast());
       }
       const auto maxOrd =
           query->pollState->admittedMaxOrdinal.load(std::memory_order_acquire);
@@ -256,7 +259,10 @@ std::int32_t pollDirectWireQueryDataWithHint(
         }
         return query->device->dev().pollQuerySnapshot(snapshot, data, size, flags);
       }
-      directQueue->requestFlushThroughSeq(directQueue->lastAdmittedSeqFast());
+      const auto targetSeq =
+          query->pollState->admittedMaxSeq.load(std::memory_order_acquire);
+      directQueue->requestFlushThroughSeq(
+          targetSeq ? targetSeq : directQueue->lastAdmittedSeqFast());
     }
     if (query::asynchronousFencesEnabled()) {
       const auto maxOrd =

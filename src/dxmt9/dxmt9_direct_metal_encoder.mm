@@ -157,6 +157,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
             perf::countGpuCommandBufferTime(static_cast<std::uint64_t>((gpuEnd - gpuStart) * 1.0e9));
         }
       }];
+      retireConstRingCbSpans(seq, false, false);
       [native commit];
       committedPrefixFence_ = activeCommandBufferOwner_;
       ++committedSubCbs_;
@@ -225,6 +226,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
          [metal_direct::mtlCommandBuffer(WMT::CommandBuffer{prefix.handle}) status] ==
              MTLCommandBufferStatusCompleted));
   }];
+  retireConstRingCbSpans(seq, true, false);
   [native commit];
   activeCommandBuffer_ = {};
   activeCommandBufferOwner_ = {};
@@ -249,6 +251,7 @@ bool MetalDirectBackendOps::drainCommittedPrefixFence() {
   activeCbVisibilityNextSlot_ = 0;
   activeCommandBuffer_ = {};
   activeCommandBufferOwner_ = {};
+  retireConstRingCbSpans(0u, false, true);
   // A fresh same-queue fence also covers earlier chunks when this chunk
   // failed before its first prefix. It never publishes a successful tail.
   auto fence = committedPrefixFence_;

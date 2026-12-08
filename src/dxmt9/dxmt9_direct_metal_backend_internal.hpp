@@ -13,6 +13,7 @@
 #include <array>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <mutex>
 #include <tuple>
 #include <unordered_map>
@@ -122,23 +123,38 @@ private:
   core::ShaderConstantUsageBounds resolveShaderConstantUsage(
       const core::ShaderRef& ref, bool vertex);
   std::unordered_map<std::uint64_t, CachedShaderUsage> shaderUsageCache_;
+  std::uint64_t activeCbEpoch_ = 1u;
   std::uint64_t lastConstBoundPassGen_ = 0;
   std::array<std::uint64_t, 2> boundConstVersion_{}, boundConstBytes_{},
       uploadedConstVersion_{}, uploadedConstBytes_{}, uploadedConstSeq_{};
-  // Non-owning slices: reuse only in the sequence that owns the reservation.
+  // Non-owning slices: reuse only in the CB epoch that owns the reservation.
   std::array<WMT::Buffer, 2> uploadedConstBuffer_{};
   std::array<std::uint64_t, 2> uploadedConstOffset_{};
-  // Per-sequence sub-allocator carved from transientArena_ for VS/PS constant
-  // uploads. Amortizes mutex/clock/slab-allocation overhead while retaining at
-  // least max(sizeof(VsConsts), sizeof(PsConsts)) bytes past each bound offset
-  // so Metal API Validation always observes a full constant struct backing.
-  std::uint64_t constBumpSeq_ = 0;
-  WMT::Buffer constBumpBuffer_{};
-  std::uint64_t constBumpBaseOffset_ = 0;
-  std::byte* constBumpContents_ = nullptr;
-  std::size_t constBumpCursor_ = 0;
-  std::size_t constBumpUsable_ = 0;
-  std::size_t constBumpNextChunk_ = 4096u;
+  // Persistent CB-watermark constant ring owned directly by DirectWire backend
+  // ops so consecutive chunks/CBs suballocate constants with zero transient
+  // arena churn while retaining validationTail bytes past each bound offset.
+  struct ConstRingSpan {
+    std::size_t begin = 0;
+    std::size_t end = 0;
+    std::uint64_t seqId = 0;
+  };
+  struct RetiredConstRing {
+    WMT::Reference<WMT::Buffer> buffer{};
+    std::uint64_t seqId = 0;
+  };
+  WMT::Reference<WMT::Buffer> constRingBuffer_{};
+  std::byte* constRingContents_ = nullptr;
+  std::size_t constRingCapacity_ = 0;
+  std::size_t constRingCursor_ = 0;
+  std::size_t constRingCbStart_ = 0;
+  bool constRingCbHasSpan_ = false;
+  std::uint64_t lastConstRingCommittedSeq_ = 0;
+  std::vector<ConstRingSpan> constRingCurrentCbSpans_{};
+  std::deque<ConstRingSpan> constRingInFlight_{};
+  std::vector<WMT::Reference<WMT::Buffer>> constRingCurrentCbRetired_{};
+  std::deque<RetiredConstRing> constRingRetired_{};
+  void retireConstRingCbSpans(std::uint64_t committedSeq,
+      bool tailCommit, bool drainedCompleted) noexcept;
   bool reserveConstBump(std::size_t bytes, std::size_t align,
       std::size_t validationTail, WMT::Buffer& outBuffer,
       std::uint64_t& outOffset, std::byte*& outContents);
