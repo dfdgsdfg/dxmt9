@@ -695,6 +695,61 @@ void eagerDepthStencilStoreElision() {
     require(fake.openEagerDiscards.size() == 3 && fake.openEagerDiscards[0] == 0u &&
             fake.openEagerDiscards[1] == 6u && fake.openEagerDiscards[2] == 0u);
   }
+  // 6) Hybrid cross-chunk DS elision: Chunk1 Draw -> chunk end opens with deferDsStore=true
+  //    (eagerDiscard=0), Chunk2 FullClear(Z|S) closes with DontCare (discard=6).
+  {
+    DirectEncodeChunkOptions deferred;
+    deferred.midChunkPolicy = MidChunkCommitPolicy::Off;
+    deferred.deferEndOfChunkClose = true;
+    DirectMetalEncoder encoder;
+    encoder.state().bindToCurrentThread();
+    FakeMetalBackendOps fake;
+
+    Builder c1;
+    c1.bind();
+    c1.add(1, draw());
+    c1.seal();
+    const auto r1 = encoder.encodeWireChunk(c1.chunk, fake, deferred);
+    require(r1.succeeded && fake.passOpen && encoder.state().passOpen);
+    require(fake.openEagerDiscards.size() == 1 && fake.openEagerDiscards[0] == 0u);
+    require(fake.openDeferredDsStores.size() == 1 && fake.openDeferredDsStores[0]);
+
+    Builder c2;
+    c2.clear(6u);
+    c2.seal();
+    const auto r2 = encoder.encodeWireChunk(c2.chunk, fake, deferred);
+    require(r2.succeeded && r2.discardedDepthStores == 1 && r2.discardedStencilStores == 1);
+    require(fake.closeDiscards.size() == 1 && fake.closeDiscards[0] == 6u);
+    require(encoder.finishDeferredPass(fake));
+  }
+  // 7) Hybrid deferral when lookahead hits an in-pass Query or when deferEndOfChunkClose=false.
+  {
+    DirectEncodeChunkOptions nonDeferred;
+    nonDeferred.midChunkPolicy = MidChunkCommitPolicy::Off;
+    nonDeferred.deferEndOfChunkClose = false;
+    DirectMetalEncoder encoder;
+    encoder.state().bindToCurrentThread();
+    FakeMetalBackendOps fake;
+
+    Builder c1;
+    c1.bind();
+    c1.add(1, draw());
+    c1.seal();
+    const auto r1 = encoder.encodeWireChunk(c1.chunk, fake, nonDeferred);
+    require(r1.succeeded && !fake.passOpen);
+    require(fake.openDeferredDsStores.size() == 1 && !fake.openDeferredDsStores[0]);
+
+    Builder c2;
+    c2.bind();
+    c2.add(1, draw());
+    c2.add(26, bytes(D9CCommandChunkWireQueryIssue{}));
+    c2.clear(6u);
+    c2.seal();
+    const auto r2 = encoder.encodeWireChunk(c2.chunk, fake, nonDeferred);
+    require(r2.succeeded && !fake.passOpen);
+    require(fake.openDeferredDsStores.size() == 3 && !fake.openDeferredDsStores[0] &&
+            fake.openDeferredDsStores[1] && !fake.openDeferredDsStores[2]);
+  }
 }
 } // namespace
 int main() {

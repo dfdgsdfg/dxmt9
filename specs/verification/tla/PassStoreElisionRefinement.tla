@@ -11,7 +11,7 @@
 EXTENDS Naturals, Sequences
 
 CONSTANT Mode
-ASSUME Mode \in {"Normal", "ChunkEndDiscard", "PartialClearDiscard"}
+ASSUME Mode \in {"Normal", "ChunkEndDiscard", "PartialClearDiscard", "Hybrid"}
 
 Regions == {"Full", "Edge"}
 Vals == {0, 1, 2, 9}  (* 9 = Garbage discarded by TBDR DontCare *)
@@ -35,6 +35,14 @@ PredictDiscard(seq, idx) ==
           ELSE IF op = "PartialClear" THEN (Mode = "PartialClearDiscard")
           ELSE FALSE
 
+RECURSIVE PredictDeferUnknown(_, _)
+PredictDeferUnknown(seq, idx) ==
+  IF idx > Len(seq) THEN
+    (Mode = "Hybrid")
+  ELSE LET op == seq[idx]
+       IN IF op = "Draw1" THEN PredictDeferUnknown(seq, idx + 1)
+          ELSE FALSE
+
 TwoOpPlans == { <<a, b>> : a \in Ops, b \in Ops }
 ThreeOpPlans == { <<a, b, c>> : a \in Ops, b \in Ops, c \in Ops }
 
@@ -47,6 +55,7 @@ Init ==
     cursor |-> 1,
     passOpen |-> FALSE,
     activeEagerDiscard |-> FALSE,
+    activeDeferUnknown |-> FALSE,
     tile |-> [r \in Regions |-> 0],
     refTile |-> [r \in Regions |-> 0],
     sutMem |-> [r \in Regions |-> 0],
@@ -59,6 +68,7 @@ TypeOK ==
   /\ s.cursor \in 1..4
   /\ s.passOpen \in BOOLEAN
   /\ s.activeEagerDiscard \in BOOLEAN
+  /\ s.activeDeferUnknown \in BOOLEAN
   /\ s.tile \in [Regions -> Vals]
   /\ s.refTile \in [Regions -> Vals]
   /\ s.sutMem \in [Regions -> Vals]
@@ -67,7 +77,7 @@ TypeOK ==
 
 StartChunk(p) ==
   /\ s.chunk < 2
-  /\ ~s.passOpen
+  /\ (~s.passOpen \/ (Mode = "Hybrid" /\ s.activeDeferUnknown))
   /\ s.cursor > Len(s.plan)
   /\ s' = [s EXCEPT
        !.chunk = s.chunk + 1,
@@ -93,6 +103,7 @@ StepOp ==
           ELSE
             (* Open new pass on D1 and load current sutMem vs refMem *)
             LET eager == PredictDiscard(s.plan, s.cursor + 1)
+                deferUnknown == ~eager /\ PredictDeferUnknown(s.plan, s.cursor + 1)
                 badLoad == (s.sutMem # s.refMem)
                 nextTile == [r \in Regions |-> 1]
                 nextRef == [r \in Regions |-> 1]
@@ -100,14 +111,17 @@ StepOp ==
                  !.cursor = s.cursor + 1,
                  !.passOpen = TRUE,
                  !.activeEagerDiscard = eager,
+                 !.activeDeferUnknown = deferUnknown,
                  !.tile = nextTile,
                  !.refTile = nextRef,
                  !.mismatch = s.mismatch \/ badLoad
                ]
         ELSE
-          (* Close active pass first if open; StoreActionDontCare drops D1 to Garbage(9) *)
-          LET closedSut == IF s.passOpen
-                             THEN (IF s.activeEagerDiscard
+          (* Close active pass first if open; FullClear can also elide deferred Unknown store *)
+          LET canElideOnClose ==
+                s.activeEagerDiscard \/ (s.activeDeferUnknown /\ op = "FullClear")
+              closedSut == IF s.passOpen
+                             THEN (IF canElideOnClose
                                      THEN [r \in Regions |-> 9]
                                      ELSE s.tile)
                              ELSE s.sutMem
@@ -117,6 +131,7 @@ StepOp ==
                  !.cursor = s.cursor + 1,
                  !.passOpen = FALSE,
                  !.activeEagerDiscard = FALSE,
+                 !.activeDeferUnknown = FALSE,
                  !.sutMem = closedSut,
                  !.refMem = closedRef
                ]
@@ -126,6 +141,7 @@ StepOp ==
                     !.cursor = s.cursor + 1,
                     !.passOpen = FALSE,
                     !.activeEagerDiscard = FALSE,
+                    !.activeDeferUnknown = FALSE,
                     !.sutMem = closedSut,
                     !.refMem = closedRef,
                     !.mismatch = s.mismatch \/ badRead
@@ -136,6 +152,7 @@ StepOp ==
                     !.cursor = s.cursor + 1,
                     !.passOpen = FALSE,
                     !.activeEagerDiscard = FALSE,
+                    !.activeDeferUnknown = FALSE,
                     !.sutMem = cleared,
                     !.refMem = cleared
                   ]
@@ -146,11 +163,27 @@ StepOp ==
                     !.cursor = s.cursor + 1,
                     !.passOpen = FALSE,
                     !.activeEagerDiscard = FALSE,
+                    !.activeDeferUnknown = FALSE,
                     !.sutMem = newSut,
                     !.refMem = newRef
                   ]
 
+MidBoundaryClose ==
+  /\ Mode = "Hybrid"
+  /\ s.chunk > 0
+  /\ s.passOpen
+  /\ s.activeDeferUnknown
+  /\ s.cursor > Len(s.plan)
+  /\ s' = [s EXCEPT
+       !.passOpen = FALSE,
+       !.activeEagerDiscard = FALSE,
+       !.activeDeferUnknown = FALSE,
+       !.sutMem = s.tile,
+       !.refMem = s.refTile
+     ]
+
 EndChunk ==
+  /\ Mode # "Hybrid"
   /\ s.chunk > 0
   /\ s.cursor > Len(s.plan)
   /\ s.passOpen
@@ -161,6 +194,7 @@ EndChunk ==
      IN s' = [s EXCEPT
           !.passOpen = FALSE,
           !.activeEagerDiscard = FALSE,
+          !.activeDeferUnknown = FALSE,
           !.sutMem = closedSut,
           !.refMem = closedRef
         ]
@@ -168,6 +202,7 @@ EndChunk ==
 Next ==
   \/ \E p \in TwoOpPlans : StartChunk(p)
   \/ StepOp
+  \/ MidBoundaryClose
   \/ EndChunk
 
 Spec == Init /\ [][Next]_s

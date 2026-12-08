@@ -2065,6 +2065,42 @@ int main() {
           pixel(px2, 8, 8, 0xffff0000u);
           pixel(px2, 2, 2, 0xff000000u);
         }
+
+        // 3) Hybrid cross-chunk deferral: Draw(DS) ends Chunk1 open (Unknown store),
+        //    Chunk2 FullClear elides store (DontCare) and subsequent draw still passes z test.
+        {
+          Wire w1;
+          bind(w1, elision);
+          setDepthTest(w1);
+          clear(w1, 7, 0xff000000u, 1.0f);
+          drawZ(w1, 0.2f, 0xff00ff00u);
+          elision.commitAsync(w1);
+
+          Wire w2;
+          clear(w2, 7, 0xff000000u, 1.0f);
+          drawZ(w2, 0.5f, 0xff334455u);
+          const auto px3 = verify("wave-c-hybrid-cross-chunk-full-clear", elision, w2);
+          pixel(px3, 8, 8, 0xff334455u);
+        }
+
+        // 4) Hybrid cross-chunk deferral with async finishDeferredPass between chunks:
+        //    must resolve Unknown -> Store so Chunk2's depth test sees Chunk1's z=0.2.
+        {
+          Wire w1;
+          bind(w1, elision);
+          setDepthTest(w1);
+          clear(w1, 7, 0xff000000u, 1.0f);
+          drawZ(w1, 0.2f, 0xff00ff00u);
+          elision.submit(w1);
+
+          Wire w2;
+          bind(w2, elision);
+          setDepthTest(w2);
+          clear(w2, 1, 0xff000000u, 1.0f);
+          drawZ(w2, 0.5f, 0xffff0000u);
+          const auto px4 = verify("wave-c-hybrid-cross-chunk-store-preserved", elision, w2);
+          pixel(px4, 8, 8, 0xff000000u);
+        }
       }
       // This changes admitted input, not readback bytes: the same comparator
       // must reject the mutated full-screen diffuse draw on two consecutive runs.

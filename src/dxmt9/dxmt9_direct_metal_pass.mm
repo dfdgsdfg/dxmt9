@@ -76,7 +76,7 @@ PendingClearEligibilityInput MetalDirectBackendOps::resolveAttachmentClearFacts(
 
 bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rts,
     core::Handle ds, const PendingClearState* clear, ActivePassWriteTextures& writesOut,
-    std::uint8_t eagerDiscardAspects) {
+    std::uint8_t eagerDiscardAspects, bool deferDsStore) {
   writesOut = {};
   if (failed_ || renderPassOpen_) return logDirectWireFailure(activeSeqId_);
   std::array<WMTPixelFormat, 4> formats{};
@@ -137,7 +137,7 @@ bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rt
     dsMtlTex = metal_direct::mtlTexture(s->texture);
     const WMTPixelFormat dsFmt = static_cast<WMTPixelFormat>([dsMtlTex pixelFormat]);
     const bool match = clear && clear->depthStencil == ds;
-    const bool deferStore = deferredDsStoreActionEnabled();
+    const bool deferStore = deferDsStore || deferredDsStoreActionEnabled();
     if (convert::formatHasDepthAspect(s->desc.format)) {
       dsHasDepth = true;
       depthFormat = dsFmt;
