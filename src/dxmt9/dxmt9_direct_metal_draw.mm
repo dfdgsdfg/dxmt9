@@ -316,7 +316,7 @@ std::unordered_map<const CommandQueue*, DirectDrawResourceAdapter> adapters;
 bool directArgbufEnabled() noexcept {
   static const bool enabled = []() noexcept {
     const char* value = std::getenv("DXMT9_DIRECT_ARGBUF");
-    return !value || value[0] == '\0' || std::strcmp(value, "0") != 0;
+    return value && value[0] != '\0' && std::strcmp(value, "0") != 0;
   }();
   return enabled;
 }
