@@ -22,26 +22,35 @@ const float4 dxmt9_cdef0 = float4(0.0f, 0.0f, 0.0f, 1.0f);
 ... psConsts.psFloatConst[136] ...   // non-DEF registers read in place
 ```
 
-A `float4 arr[N]` local beyond the register budget is silently spilled to
-stack (= device memory) by the Metal compiler: SFIV paid 5.6GB/frame of
-fragment buffer writes, 90% integer ALU (copy-loop addressing), and
-Sync-Wait-Memory-dominated profiles — three fullscreen quads at ~30ms each,
+A `float4 arr[N]` local beyond the 128-GPR (`r0`..`r127`) budget — or any
+dynamically indexed local array — is lowered onto the G13 `sp` device-memory
+stack (`stack_store` / `stack_load` + scoreboard `wait`, see
+`docs/research/apple-gpu-g13-isa.md`). In SFIV (H226), this generated
+5.6GB/frame of fragment buffer writes, 90% integer ALU (copy-loop addressing),
+and Sync-Wait-Memory-dominated profiles — three fullscreen quads at ~30ms each,
 while the source diff looked like one harmless `for` line. Result of the fix:
-SFIV CB GPU p50 `73 -> 2.4ms`, presents `1,740 -> 5,100`.
+SFIV CB GPU p50 `73 -> 2.4ms`, presents `1,740 -> 5,100`. In 3DMark05 GT1/GT2
+(H54/H55, `d63f7a65`), removing the same `float4 cFloat[256]` DEF-overlay copy
+in vertex shaders dropped `VS Buffer Device Memory Bytes Written` from
+`1.59 GiB` / `7.37 GB` to `0` (`GT1 GPU Time 31.414 -> 4.044 ms`, `GT2 FPS
+8.84 -> 18.58`).
 
 **Rules:**
-- Emit per-use in-place reads from `constant` buffers instead of copying
-  register files; hoist compile-time immediates (DEF/DEFI/DEFB) to immutable
-  scalars/vector locals. Materialize an array only when the shader provably
-  needs it (relative addressing over a def-overlaid range, runtime writes to
-  the constant file), and regression-pin that fallback with a source-contract
+- Emit per-use in-place reads from `constant` buffers (`vsConsts` / `psConsts`)
+  so Apple's `_agc.main.constant_program` prolog can promote buffer bases and
+  static reads into uniform registers (`u0`..`u255`) instead of copying register
+  files per thread; hoist compile-time immediates (`DEF`/`DEFI`/`DEFB`) to
+  immutable scalar/vector locals or nested ternary selects over relative reads.
+  Materialize a local array only when the shader provably needs runtime writes
+  to the constant file, and regression-pin that fallback with a source-contract
   test.
 - Any translator change that introduces a local array sized by a *shader
   property* (max register index, declared temps, output slots) must justify
-  the worst-case size against spill risk. The pure max-index and output-usage
-  analyses remain available, but translated VS `r[]` and `outTexcoord[]` keep
-  their conservative default sizes after the rejected runtime trims were
-  retired — do not add new members of this class.
+  the worst-case size against spill risk. `collectVertexScratchUsage` in
+  `src/dxmt9/dxmt9_shader_metal_ir.cpp` scalarizes non-indexed VS temps (`r0`,
+  ...) and texcoord outputs (`outTexcoord0`, ...), materializing `r[]` or
+  `outTexcoord[]` arrays only when relative indexing requires them; do not
+  regress non-indexed paths back to conservative arrays.
 - Source-contract tests prove *shape*, not *cost*. For emission-pattern
   changes, pair them with a GPU-counter gate (Xcode encoder counters or
   xctrace `metal-gpu-intervals`): watch stage "Buffer Bytes Written",
@@ -53,9 +62,34 @@ SFIV CB GPU p50 `73 -> 2.4ms`, presents `1,740 -> 5,100`.
   wait/load/integer-dominated mix means "prologue data motion", not "the
   function is slow" — inspect what the prologue materializes.
 
+## Rule: align MSL lowering with AGX ISA and inspect non-trivial changes offline
+
+- Prefer scalar SFU/transcendental emission (`rcp`, `rsqrt`, `sincos()`) on
+  replicated swizzles and native `saturate()` (which fuses into the AGX `.sat`
+  ALU modifier) over redundant per-lane vector math or manual clamps.
+- Prefer branchless `select()` / ternary operators (which lower to `fcmpsel` /
+  `icmpsel`) over short divergent `if` blocks when semantically equivalent, so
+  shaders avoid `r0l`/`exec_mask` stack manipulation and preserve register-cache
+  `.discard` reuse across threads.
+- Gate `[[sample_mask]]` and `[[depth(any)]]` strictly on draw states that
+  actually require alpha-test, nontrivial `RS_MULTISAMPLE_MASK`, or shader
+  `oDepth`. Unconditional emission lowers to `sample_mask` / `zs_emit` and
+  disables hardware Early-Z / HSR.
+- For non-trivial lowering or precision changes, inspect emitted AGX assembly
+  offline via `xcrun metal` + `xcrun metal-tt -arch applegpu_g13g` and the
+  external `dougallj/applegpu` `compiler_explorer.py` tool (see
+  `docs/research/apple-gpu-g13-isa.md`) to confirm zero `stack_store` /
+  `stack_load` spills, `_agc.main.constant_program` uniform promotion, and
+  expected FP16/SFU/`.sat` emission — then confirm runtime behavior with
+  source-contract tests and Xcode GPU counter gates.
+
 ## Related
 
-- `docs/perfomance/present-pacing/log.md` rows H224-H226 — the full
-  attribution chain (variant tails → in-place constant reads).
+- `docs/research/apple-gpu-g13-isa.md` — Apple G13 ISA, register/uniform/stack
+  model, and offline Metal→AGX disassembly workflow.
+- `specs/d3d9/shader/spec.md` — D3D9→MSL translator spec and verification gates.
+- `docs/perfomance/shader-codegen/shader-codegen-defselect.01.md` and
+  `docs/perfomance/present-pacing/log.md` rows H224-H226 — stack-spill
+  attribution chains.
 - `agents/rules/debug_xcode_metal.rules.md` — counter export discipline.
 - `agents/rules/environment_variables_encoder.rules.md` — the trim knobs.

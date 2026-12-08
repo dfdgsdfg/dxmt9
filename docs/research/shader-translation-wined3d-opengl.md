@@ -4,7 +4,8 @@ Sources: Wine source tree (`dlls/wined3d/`, `dlls/d3d9/`), WineHQ developer
 documentation, OpenGL 3.x / 4.x specifications, GL_ARB_get_program_binary.
 
 Sibling research notes: `shader-translation-asahi-agx.md` (Apple AGX native
-model), `shader-translation-vkd3d-moltenvk.md` (SPIR-V detour for Metal),
+model), `apple-gpu-g13-isa.md` (Apple G13 ISA and offline disassembly),
+`shader-translation-vkd3d-moltenvk.md` (SPIR-V detour for Metal),
 `wine-d3d9.md` (Wine present / buffering path).
 
 For a Metal implementation beneath this OpenGL path, see

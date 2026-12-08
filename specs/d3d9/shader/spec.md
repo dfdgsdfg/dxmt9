@@ -418,17 +418,18 @@ Each is a pure function over `const SpirvModule&`:
 | `collectPixelSamplerUsage` | per-slot `bool` | sampler binding minimisation |
 | `collectConstantUsage` | `ConstantUsage` | constant-buffer slot range |
 | `shaderUsesPredicateRegisters` | `bool` | predicate emission |
-| `maxTempIndex` (inside `ConstantUsage`) | `u32` | sizes fragment `r[]`; advisory for conservative vertex `r[]` |
-| `collectVertexOutputScratchUsage` | max index + indexed-access bit | advisory output-use analysis; vertex `outTexcoord[]` remains conservatively sized |
+| `maxTempIndex` (inside `ConstantUsage`) | `u32` | sizes fragment `r[]`; fallback bound when vertex `r[]` is indexed |
+| `collectVertexOutputScratchUsage` | max index + indexed-access bit | advisory output-use analysis; fallback bound when vertex `outTexcoord[]` is indexed |
+| `collectVertexScratchUsage` (`dxmt9_shader_metal_ir.cpp`) | `VertexScratchUsage` (temp/texcoord masks + indexed bits) | scalarizes non-indexed VS temps (`r0`, ...) and texcoord outputs (`outTexcoord0`, ...) |
 
 These passes are the minimum set required for a correct default emit
 (R-CORE-SHADER-4.5).
 
 ### 5.2 Optional Passes
 
-| Pass | Current opt-in | Status | gap.md row |
+| Pass | Current control | Status | gap.md row |
 |---|---|---|---|
-| VSOut liveness | `DXMT9_TRIM_UNUSED_VARYINGS` | implemented, opt-in | tracked |
+| VSOut liveness | `DXMT9_TRIM_UNUSED_VARYINGS` | implemented, default enabled (`1`; `0` opts out) | tracked |
 | Precision inference (§4) | (target: new IR-level opt-in; supersedes the removed `DXMT9_FS_HALF_PRECISION` text-rewrite) | not implemented | new row |
 
 Each optional pass produces a value-type plan and participates in the cache
@@ -447,7 +448,8 @@ The pass walks every VS instruction that writes an `oT*`, `oD*`, `oFog`, or
 `oPts` register and intersects the writer set with the FS reader set. A
 field is emitted only when both sides reference it.
 
-`DXMT9_TRIM_UNUSED_VARYINGS` is the current opt-in surface.
+`DXMT9_TRIM_UNUSED_VARYINGS` defaults to enabled (`1`; set `0` to opt out,
+matching `agents/rules/environment_variables_encoder.rules.md`).
 `minimalVSOutLayout` and `positionOnlyVSOutLayout` remain pure layout helpers;
 the latter is also used by the fragmentless depth-only route.
 
@@ -640,6 +642,33 @@ now-retired point-size / diagnostic position-only variants, plus the surviving
 `minimalVSOutLayout` and `positionOnlyVSOutLayout` helpers. It did not move the
 counter at the GT1 baseline scale.
 
+### 8.1a Resolution Update (2026-07-29 H54/H55 and AGX Lowering)
+
+Subsequent attribution (`H54` / `H55`,
+`docs/perfomance/shader-codegen/shader-codegen-defselect.01.md` and `.02.md`,
+`docs/research/apple-gpu-g13-isa.md`) resolved the owner of the `1.6 GiB`
+(GT1) / `6.95 GiB` (GT2) `VS Buffer Device Memory Bytes Written` bucket:
+
+- **Root cause was per-invocation AGX `sp` stack spill, not TVB/UVS storage.**
+  Shaders combining relative constant addressing (`c[a0.x + k]`) with a `DEF`
+  literal previously copied `float4 cFloat[256]` (4,096 B/thread) onto the
+  device-memory stack before applying the `DEF` overwrite.
+- **Measured result (`d63f7a65`):** Replacing the copy with read-only
+  `constant` aliases and nested ternary `DEF` selects dropped
+  `VS Buffer Device Memory Bytes Written` `1,593,314,944 -> 0` on GT1 (frame
+  GPU time `31.414 -> 4.044 ms`, `-87.13%`) and `7,371,414,784 -> 0` on GT2
+  (scene FPS `8.84 -> 18.58`, `+110%`), while `Tiled Vertex Buffer Bytes` stayed
+  flat (`~16.2 MiB` on GT1) and VS invocations / primitives remained identical.
+- **Index-cache locality stays orthogonal:** Reordering index buffers still
+  reduces post-transform VS invocations and TVB/vertex traffic independently of
+  stack spill.
+- **Subsequent AGX-aligned codegen updates (`20425cf4`, `d83237b6`):** Added
+  scalar SFU/`sincos`/`.sat`/swizzle lowering, gated `[[sample_mask]]` /
+  `[[depth(any)]]` emission to preserve Early-Z/HSR, promoted pair-local `VSOut`
+  trimming (`DXMT9_TRIM_UNUSED_VARYINGS=1` default), and scalarized
+  non-indexed VS `r[]` temps and `outTexcoord[]` scratch via
+  `collectVertexScratchUsage`.
+
 ### 8.2 Rejected Hypotheses
 
 Probes that were tested against the GT1 baseline and rejected as primary
@@ -707,12 +736,16 @@ The shader layer must:
    stability. The Asahi research notes
    (`docs/research/shader-translation-asahi-agx.md` §"ISA-Level
    Observations" and §"Open Questions") raise this risk explicitly:
-   `half` is a *request*, not a *guarantee*, and the AGX hardware that
-   would consume the request is downstream of the Metal compiler that
-   dxmt9 cannot inspect from the outside. Without measured counter
-   movement, an FP16 default-on promotion is therefore the worst of
-   both worlds: correctness debt at every cast site, zero performance
-   payoff, and a permanent maintenance burden on the precision pass.
+   `half` is a *request*, not a *guarantee*. While offline AGX disassembly
+   (`xcrun metal` + `xcrun metal-tt` + external `dougallj/applegpu`
+   `compiler_explorer.py`, see `docs/research/apple-gpu-g13-isa.md`) *can*
+   directly verify whether Metal emits 16-bit registers (`r*l`/`r*h`,
+   `fmadd16`/`fadd16`/`fmul16`) or widens them to 32-bit, disassembly checks
+   compiler emission shape rather than runtime cache, tiling, and bandwidth
+   impact. Without measured counter movement, an FP16 default-on promotion is
+   therefore the worst of both worlds: correctness debt at every cast site,
+   zero performance payoff, and a permanent maintenance burden on the precision
+   pass.
 
 ### 8.5 Out of Scope for the IR Layer
 
@@ -926,17 +959,18 @@ is the natural starting point.
 
 ### 11.2 MSL Varying Layouts and AGX 16-Bit Slots
 
-The Asahi research note's open questions include: which MSL output
-layouts cause Apple's Metal compiler to choose 16-bit varying slots,
-and which keep everything at 32-bit. The IR-level precision pass (§4)
-expresses *intent* for VSOut precision, but it cannot prove that the
-Metal compiler honours that intent.
+The Asahi and Apple G13 research notes (`docs/research/shader-translation-asahi-agx.md`,
+`docs/research/apple-gpu-g13-isa.md`) call out native 16-bit registers
+(`r*l`/`r*h`) and packed 16-bit varying slots, while noting that Apple's Metal
+compiler may widen `half` back to 32-bit. The IR-level precision pass (§4)
+expresses *intent* for VSOut precision, and offline G13 disassembly
+(`xcrun metal-tt` + external `dougallj/applegpu` `compiler_explorer.py`)
+provides a zero-capture check of whether a candidate MSL layout actually emits
+16-bit instructions and registers.
 
-Open: what is the smallest MSL difference observable in the Xcode
-counters that flips an output between a 32-bit and a 16-bit varying
-slot? An answer would let the §4.4 VS-first strategy gate promotion
-on a directly observable Metal-side signal instead of inferring it
-from `VS Buffer Device Memory Bytes Written` movement.
+Open: which smallest MSL layout changes consistently preserve 16-bit varying
+slots and move Xcode's runtime vertex/fragment counters (`VS Buffer Device Memory
+Bytes Written` / `Tiled Vertex Buffer Bytes` / GPU time) at §8.1 baseline scale?
 
 ### 11.3 Wined3d State-Key Bit Audit
 
