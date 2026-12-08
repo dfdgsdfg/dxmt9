@@ -2,6 +2,7 @@
 #import <Metal/Metal.h>
 
 #include "../../../src/winemetal/winemetal.h"
+#include "../../../src/winemetal/Metal.hpp"
 #include "../../../src/winemetal/unix/winemetal_shader_compile_profile.hpp"
 
 #include <array>
@@ -85,8 +86,90 @@ static void checkVertexPositionProfile(id<MTLDevice> device) {
   }
 }
 
+static void checkDirectArgbufOracle(id<MTLDevice> device) {
+  if (@available(macOS 15.0, *)) {
+    if (device.argumentBuffersSupport != MTLArgumentBuffersTier2) {
+      return;
+    }
+    constexpr const char* source =
+        "#include <metal_stdlib>\nusing namespace metal;\n"
+        "struct DirectArgBuf {\n"
+        "  device const uint* buf;\n"
+        "  texture2d<float> tex;\n"
+        "  sampler samp;\n"
+        "};\n"
+        "kernel void argbuf_oracle(constant DirectArgBuf& args [[buffer(0)]],\n"
+        "                          device uint* out [[buffer(1)]]) {\n"
+        "  float4 c = args.tex.sample(args.samp, float2(0.5f, 0.5f), level(0.0f));\n"
+        "  out[0] = args.buf[0];\n"
+        "  out[1] = static_cast<uint>(c.r * 255.0f + 0.5f);\n"
+        "  out[2] = static_cast<uint>(c.g * 255.0f + 0.5f);\n"
+        "  out[3] = static_cast<uint>(c.b * 255.0f + 0.5f);\n"
+        "}\n";
+    obj_handle_t error = 0;
+    id<MTLLibrary> library = CFBridgingRelease((CFTypeRef)MTLDevice_newLibraryFromSource(
+        (obj_handle_t)(__bridge void*)device, source, &error));
+    CHECK(library && !error);
+    id<MTLFunction> function = CFBridgingRelease((CFTypeRef)MTLLibrary_newFunction(
+        (obj_handle_t)(__bridge void*)library, "argbuf_oracle"));
+    CHECK(function);
+    NSError* failure = nil;
+    id<MTLComputePipelineState> pipeline =
+        [device newComputePipelineStateWithFunction:function error:&failure];
+    CHECK(pipeline && !failure);
+
+    const uint32_t payloadValue = 0x12345678u;
+    id<MTLBuffer> srcBuf = [device newBufferWithBytes:&payloadValue
+                                               length:sizeof(payloadValue)
+                                              options:MTLResourceStorageModeShared];
+    auto* td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                                  width:1 height:1 mipmapped:NO];
+    td.storageMode = MTLStorageModeShared;
+    td.usage = MTLTextureUsageShaderRead;
+    id<MTLTexture> tex = [device newTextureWithDescriptor:td];
+    const uint8_t rgba[4] = {12u, 34u, 56u, 255u};
+    [tex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:rgba bytesPerRow:4];
+
+    auto* sd = [MTLSamplerDescriptor new];
+    sd.minFilter = MTLSamplerMinMagFilterNearest;
+    sd.magFilter = MTLSamplerMinMagFilterNearest;
+    sd.supportArgumentBuffers = YES;
+    id<MTLSamplerState> samp = [device newSamplerStateWithDescriptor:sd];
+
+    id<MTLBuffer> argBuf = [device newBufferWithLength:sizeof(uint64_t) * 3
+                                               options:MTLResourceStorageModeShared];
+    id<MTLBuffer> outBuf = [device newBufferWithLength:sizeof(uint32_t) * 4
+                                               options:MTLResourceStorageModeShared];
+    CHECK(srcBuf && tex && samp && argBuf && outBuf);
+    std::memset(outBuf.contents, 0, sizeof(uint32_t) * 4);
+
+    WMT::DirectArgbufWriter writer(argBuf.contents);
+    writer.writeBuffer(0u, WMT::Buffer{(obj_handle_t)(__bridge void*)srcBuf});
+    writer.writeTexture(1u, WMT::Texture{(obj_handle_t)(__bridge void*)tex});
+    writer.writeSampler(2u, WMT::SamplerState{(obj_handle_t)(__bridge void*)samp});
+
+    id<MTLCommandQueue> queue = [device newCommandQueue];
+    id<MTLCommandBuffer> command = [queue commandBuffer];
+    id<MTLComputeCommandEncoder> encoder = [command computeCommandEncoder];
+    [encoder setComputePipelineState:pipeline];
+    [encoder setBuffer:argBuf offset:0 atIndex:0];
+    [encoder setBuffer:outBuf offset:0 atIndex:1];
+    [encoder useResource:srcBuf usage:MTLResourceUsageRead];
+    [encoder useResource:tex usage:MTLResourceUsageRead];
+    [encoder dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
+    [encoder endEncoding];
+    [command commit];
+    [command waitUntilCompleted];
+    CHECK(command.status == MTLCommandBufferStatusCompleted && !command.error);
+
+    const auto* out = static_cast<const uint32_t*>(outBuf.contents);
+    CHECK(out[0] == 0x12345678u);
+    CHECK(out[1] == 12u && out[2] == 34u && out[3] == 56u);
+  }
+}
+
 int main() {
-  static_assert(dxmt9::shader::kCompileProfile.languageVersion == MTLLanguageVersion2_4);
+  static_assert(dxmt9::shader::kCompileProfile.languageVersion == MTLLanguageVersion3_2);
   static_assert(dxmt9::shader::kCompileProfile.mathMode == MTLMathModeFast);
   static_assert(dxmt9::shader::kCompileProfile.mathFunctions == MTLMathFloatingPointFunctionsFast);
   @autoreleasepool {
@@ -132,9 +215,10 @@ int main() {
     CHECK(command.status == MTLCommandBufferStatusCompleted && !command.error);
     const auto* values = static_cast<const uint32_t*>(output.contents);
     std::printf("production MSL=%u, mad=0x%08x, fma=0x%08x\n", values[0], values[1], values[2]);
-    CHECK(values[0] == 240u);
+    CHECK(values[0] == 320u);
     CHECK(values[1] == 0xa8800000u);
     CHECK(values[2] == 0xa8800000u);
     checkVertexPositionProfile(device);
+    checkDirectArgbufOracle(device);
   }
 }

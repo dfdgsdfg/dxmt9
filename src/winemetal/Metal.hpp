@@ -388,6 +388,38 @@ public:
   }
 };
 
+// Metal 3 Direct Argument Buffer writer (Tier 2): writes 8-byte gpuAddress /
+// MTLResourceID slots directly into a shared MTLBuffer backing without
+// creating an MTLArgumentEncoder.
+struct DirectArgbufWriter {
+  uint8_t *base = nullptr;
+
+  explicit DirectArgbufWriter(void *contents) noexcept
+      : base(static_cast<uint8_t *>(contents)) {}
+
+  void
+  writeSlot(uint32_t slotIndex, uint64_t value) const noexcept {
+    if (!base) return;
+    std::memcpy(base + static_cast<size_t>(slotIndex) * sizeof(uint64_t),
+                &value, sizeof(value));
+  }
+
+  void
+  writeBuffer(uint32_t slotIndex, Buffer buffer, uint64_t offset = 0) const noexcept {
+    writeSlot(slotIndex, buffer.handle ? (buffer.gpuResourceID() + offset) : 0u);
+  }
+
+  void
+  writeTexture(uint32_t slotIndex, Texture texture) const noexcept {
+    writeSlot(slotIndex, texture.handle ? texture.gpuResourceID() : 0u);
+  }
+
+  void
+  writeSampler(uint32_t slotIndex, SamplerState sampler) const noexcept {
+    writeSlot(slotIndex, sampler.handle ? sampler.gpuResourceID() : 0u);
+  }
+};
+
 class DepthStencilState : public Object {
 public:
 };

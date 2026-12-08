@@ -38,6 +38,7 @@ using u64 = std::uint64_t;
 // Shader-source identity that is orthogonal to D3D9 input state. Bump the
 // emitter/layout versions when MSL text or host-visible source layout changes;
 // debugEnvKey covers source-affecting env toggles for the current process.
+// v10: MSL 3.2 compile profile upgrade (MTLLanguageVersion3_2 on macOS 15+).
 // v9: Default-on pair-local VSOut trimming + scalarized non-indexed VS temps/texcoords.
 // v8: AGX scalar SFU/sincos/saturate/swizzle lowering + conditional Early-Z
 // sample_mask and alphaTestActive gating.
@@ -55,7 +56,7 @@ using u64 = std::uint64_t;
 // bit is gone.
 // Debug-env schema v3 retires four rejected translated-VS/VSOut diagnostic
 // axes; the remaining key covers only live source-affecting env surfaces.
-inline constexpr u32 kShaderEmitterVersion = 9u;
+inline constexpr u32 kShaderEmitterVersion = 10u;
 inline constexpr u32 kShaderSourceLayoutVersion = 4u;
 inline constexpr u32 kShaderDebugEnvSchemaVersion = 4u;
 
