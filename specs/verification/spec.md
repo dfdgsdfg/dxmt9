@@ -176,3 +176,33 @@ allocator behavior, Metal driver/API semantics, concrete shader bytes, pixels
 or performance. Deterministic GPU/Wine evidence and T17/T18 remain separately
 required by [requirements.md](requirements.md) and the
 [DirectWireEncode evidence tracker](../backend/direct-wire-encode/gap.md).
+
+## Offline AGX shader verification
+
+Traceability: `R-VERIF-9.1`–`9.6`, `R-CORE-SHADER-8.12`.
+
+- **Pinned disassembler isolation:** `subprojects/applegpu/` vendors the
+  unmodified BSD-3-Clause `dougallj/applegpu` disassembler and archive extractor
+  (`28dd80468d4a6c94fa4dac34ed488196f5fedc5f`), verified by
+  `scripts/check/check_applegpu_pin.py` (`dxmt9-applegpu-pin`). It is built
+  only on native darwin dev/test runs and never linked into PE or unix runtime
+  binaries.
+- **Manifest and parity audit:** `tests/native/shader/agx/MANIFEST.toml`
+  inventories upstream provenance, policy exclusions, committed control
+  fixtures under `tests/native/shader/agx/fixtures/`, and live `dxmt9` cases.
+  `scripts/check/check_shader_agx_manifest.py` (`dxmt9-shader-agx-manifest-check`
+  plus negative tests in `dxmt9-test-check-shader-agx-manifest`) enforces
+  SHA-256 disk parity and emitter case-ID parity without Metal/GPU dependencies.
+- **Live audit and provenance receipt:** `scripts/tools/audit_shader_agx.py`
+  (`dxmt9-shader-agx-audit`) chains `dxmt9-agx-case-emitter` (production
+  `makeDrawShaderSource` + `resolveVSOutLayoutForShaderPair`),
+  `dxmt9-agx-archive-compile` (`MTLBinaryArchive` compilation),
+  `dxmt9-applegpu-archive-extractor`, and `disassemble.py`, emitting a
+  `dxmt9.agx_audit_receipt.v1` JSON receipt (`agx_audit_receipt.json` under
+  the test build dir).
+- **Explicit exclusions:** Offline G13 disassembly verifies Metal-compiled
+  instruction and register shape (`stack_store`/`stack_load`, `uniform_store`,
+  `sample_mask`, `zs_emit`, `sin_pt_1`/`sin_pt_2`, `.sat`, `fmadd16`). It does
+  not prove D3D9 pixel parity, runtime memory bandwidth, or non-G13 hardware
+  variants, and does not replace `shader_runner_dxmt9` or Xcode encoder
+  counters.

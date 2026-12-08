@@ -737,9 +737,9 @@ The shader layer must:
    (`docs/research/shader-translation-asahi-agx.md` §"ISA-Level
    Observations" and §"Open Questions") raise this risk explicitly:
    `half` is a *request*, not a *guarantee*. While offline AGX disassembly
-   (`xcrun metal` + `xcrun metal-tt` + external `dougallj/applegpu`
-   `compiler_explorer.py`, see `docs/research/apple-gpu-g13-isa.md`) *can*
-   directly verify whether Metal emits 16-bit registers (`r*l`/`r*h`,
+   (`meson test -C build dxmt9-shader-agx-audit` / `scripts/tools/audit_shader_agx.py`
+   backed by pinned `subprojects/applegpu/`, see `docs/research/apple-gpu-g13-isa.md`)
+   *can* directly verify whether Metal emits 16-bit registers (`r*l`/`r*h`,
    `fmadd16`/`fadd16`/`fmul16`) or widens them to 32-bit, disassembly checks
    compiler emission shape rather than runtime cache, tiling, and bandwidth
    impact. Without measured counter movement, an FP16 default-on promotion is
@@ -911,6 +911,7 @@ refactoring; pinning it as a property forecloses that drift.
 | R-CORE-SHADER-6.1..6.4 | shader-archive load/save test; env-var-flip cache-miss test |
 | R-CORE-SHADER-7.1..7.4 | env-var documentation audit; dump-shader path exercised by `scripts/tools/finalize_3dmark05_perf_probe.sh` shader-dump matching |
 | R-CORE-SHADER-8.1..8.11 | meson `dxmt9-shader-*` targets above; formal/property suites in §9.5 (including SM 1.x clamp gating 8.10); `specs/d3d9/gap.md` rows for any unimplemented item |
+| R-CORE-SHADER-8.12 | `dxmt9-applegpu-pin`, `dxmt9-shader-agx-manifest-check`, `dxmt9-test-check-shader-agx-manifest`, and `dxmt9-shader-agx-audit` (`tests/native/shader/agx/MANIFEST.toml`, `subprojects/applegpu/`), emitting `agx_audit_receipt.json` (`dxmt9.agx_audit_receipt.v1`) |
 | Cache observability cross-link | The backend / perf-attribution layer must surface `pipeline_build_*`, `pipeline_hit`, `pipeline_miss`, and `cold_compile_count_after_warm` counters keyed by the cache hash composed in §7.1. The shader spec defines the key composition; the backend spec defines counter publication. A backend change that breaks attribution from a hash bucket back to the spec axis that produced it is a regression. |
 
 Open gaps (live in `specs/d3d9/gap.md`):
@@ -964,7 +965,7 @@ The Asahi and Apple G13 research notes (`docs/research/shader-translation-asahi-
 (`r*l`/`r*h`) and packed 16-bit varying slots, while noting that Apple's Metal
 compiler may widen `half` back to 32-bit. The IR-level precision pass (§4)
 expresses *intent* for VSOut precision, and offline G13 disassembly
-(`xcrun metal-tt` + external `dougallj/applegpu` `compiler_explorer.py`)
+(`scripts/tools/audit_shader_agx.py` via pinned `subprojects/applegpu/`)
 provides a zero-capture check of whether a candidate MSL layout actually emits
 16-bit instructions and registers.
 

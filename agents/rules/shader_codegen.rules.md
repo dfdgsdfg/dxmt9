@@ -75,13 +75,15 @@ in vertex shaders dropped `VS Buffer Device Memory Bytes Written` from
   actually require alpha-test, nontrivial `RS_MULTISAMPLE_MASK`, or shader
   `oDepth`. Unconditional emission lowers to `sample_mask` / `zs_emit` and
   disables hardware Early-Z / HSR.
-- For non-trivial lowering or precision changes, inspect emitted AGX assembly
-  offline via `xcrun metal` + `xcrun metal-tt -arch applegpu_g13g` and the
-  external `dougallj/applegpu` `compiler_explorer.py` tool (see
-  `docs/research/apple-gpu-g13-isa.md`) to confirm zero `stack_store` /
-  `stack_load` spills, `_agc.main.constant_program` uniform promotion, and
-  expected FP16/SFU/`.sat` emission — then confirm runtime behavior with
-  source-contract tests and Xcode GPU counter gates.
+- For non-trivial lowering or precision changes, run the offline AGX audit
+  (`meson test -C build dxmt9-shader-agx-audit`) or inspect specific shaders
+  with `scripts/tools/audit_shader_agx.py` backed by `subprojects/applegpu/`
+  (native macOS dev/test only, never linked into PE or unix runtime binaries;
+  see `docs/research/apple-gpu-g13-isa.md`) to confirm zero `stack_store` /
+  `stack_load` spills, `_agc.main.constant_program` uniform promotion, absence
+  of unexpected `sample_mask`/`zs_emit`, and expected FP16/SFU/`.sat` emission
+  — then confirm runtime behavior with source-contract tests and Xcode GPU
+  counter gates.
 
 ## Related
 

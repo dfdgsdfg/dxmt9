@@ -591,3 +591,10 @@ test('dxmt9-tracing-gpu-retirement-binding', python3,
 
 test('dxmt9-tracing-sdk-pin', python3,
      args: [join_paths(meson.project_source_root(), 'scripts/check/check_tracing_sdk_pin.py')])
+
+test('dxmt9-applegpu-pin', python3,
+     args: [join_paths(meson.project_source_root(), 'scripts/check/check_applegpu_pin.py')])
+test('dxmt9-shader-agx-manifest-check', python3,
+     args: [join_paths(meson.project_source_root(), 'scripts/check/check_shader_agx_manifest.py')])
+test('dxmt9-test-check-shader-agx-manifest', python3,
+     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_check_shader_agx_manifest.py')])

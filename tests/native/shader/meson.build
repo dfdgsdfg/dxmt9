@@ -20,3 +20,41 @@ shader_opcode_audit_spec = executable(
 
 test('dxmt9-shader-opcode-audit-spec', shader_opcode_audit_spec)
 test('dxmt9-opcode-audit-spec', shader_opcode_audit_spec)
+
+if host_machine.system() == 'darwin' and not meson.is_cross_build()
+  applegpu_sub = subproject('applegpu')
+  applegpu_extractor = applegpu_sub.get_variable('metal_archive_extractor')
+
+  agx_case_emitter = executable(
+    'dxmt9-agx-case-emitter',
+    'agx_case_emitter.cpp',
+    include_directories: dxmt9_inc,
+    dependencies: [dxmt9_dep, dxmt9_frontend_dep],
+    link_args: dxmt9_test_link_args,
+    install: false,
+  )
+
+  agx_archive_compile = executable(
+    'dxmt9-agx-archive-compile',
+    'agx_archive_compile.mm',
+    objc_args: ['-fobjc-arc'],
+    objcpp_args: ['-fobjc-arc'],
+    dependencies: [dependency('appleframeworks', modules: ['Foundation', 'Metal'])],
+    install: false,
+  )
+
+  test('dxmt9-shader-agx-audit', python3,
+       args: [
+         join_paths(meson.project_source_root(), 'scripts/tools/audit_shader_agx.py'),
+         '--manifest', join_paths(meson.project_source_root(), 'tests/native/shader/agx/MANIFEST.toml'),
+         '--extractor', applegpu_extractor.full_path(),
+         '--compiler', agx_archive_compile.full_path(),
+         '--emitter', agx_case_emitter.full_path(),
+         '--receipt-out', join_paths(meson.current_build_dir(), 'agx_audit_receipt.json'),
+         '--meson-test',
+       ],
+       depends: [applegpu_extractor, agx_archive_compile, agx_case_emitter],
+       suite: ['shader', 'agx'],
+       is_parallel: false,
+       timeout: 60)
+endif
