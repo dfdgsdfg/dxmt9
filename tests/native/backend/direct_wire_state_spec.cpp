@@ -197,8 +197,13 @@ void transitions() {
   }
   Payload snapshot(1, D9CCommandChunkWireRenderState{57, 11});
   clean(s);
-  CHECK(s.applySparseSections(snapshot.bytes, handles, true) && dirty(s, D::StencilRef));
+  CHECK(s.applySparseSections(snapshot.bytes, handles, true) && !dirty(s, D::StencilRef));
   CHECK(s.samplerStates[0][1] == 1); // absent state is not reset
+  Payload changedSnapshot(1, D9CCommandChunkWireRenderState{57, 33});
+  CHECK(s.applySparseSections(changedSnapshot.bytes, handles, true) &&
+        dirty(s, D::StencilRef) && s.renderStates[57] == 33);
+  CHECK(s.samplerStates[0][1] == 1); // absent state is not reset
+  apply(s, 1, D9CCommandChunkWireRenderState{57, 11}, D::StencilRef);
   clean(s);
   ActivePassWriteTextures writes{{0, 77, 88, 99, 100}, 5};
   s.onRenderPassOpened(s.renderTargets, s.depthStencil, writes);
