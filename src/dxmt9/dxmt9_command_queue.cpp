@@ -326,7 +326,14 @@ void CommandQueue::runDirectWireEncodeLoop() {
   direct_wire::DirectQueueItem item;
   std::uint64_t firstDeferredSeq = 0, lastDeferredSeq = 0;
   std::uint32_t chunksInOpenCb = 0, passesInOpenCb = 0, inPassQueriesInOpenCb = 0;
-  constexpr std::uint32_t kMaxChunksPerCb = 16, kMaxPassesPerCb = 12;
+  static const std::uint32_t kMaxChunksPerCb = []() -> std::uint32_t {
+    const auto val = dxmt9::util::getenvU32("DXMT9_MAX_CHUNKS_PER_CB");
+    return (val && *val >= 1u) ? *val : 32u;
+  }();
+  static const std::uint32_t kMaxPassesPerCb = []() -> std::uint32_t {
+    const auto val = dxmt9::util::getenvU32("DXMT9_MAX_PASSES_PER_CB");
+    return (val && *val >= 1u) ? *val : 24u;
+  }();
   static const std::uint32_t kMaxInPassQueriesPerCb = []() -> std::uint32_t {
     const auto val = dxmt9::util::getenvU32("DXMT9_MAX_IN_PASS_QUERIES_PER_CB");
     return (val && *val >= 1u) ? *val : 16u;
@@ -392,8 +399,9 @@ void CommandQueue::runDirectWireEncodeLoop() {
       for (const auto& ref : chunk.handles) {
         switch (ref.kind) {
           case D9C_CHUNK_HANDLE_KIND_BUFFER:
-            if (std::none_of(chunk.bufferSnapshots.begin(), chunk.bufferSnapshots.end(),
-                [&](const auto& snapshot) { return snapshot.buffer == ref.handle; }))
+            if (chunk.bufferSnapshots.empty() ||
+                std::none_of(chunk.bufferSnapshots.begin(), chunk.bufferSnapshots.end(),
+                    [&](const auto& snapshot) { return snapshot.buffer == ref.handle; }))
               pool_.markBufferUse(ref.handle, chunk.chunkSeqId);
             break;
           case D9C_CHUNK_HANDLE_KIND_TEXTURE:

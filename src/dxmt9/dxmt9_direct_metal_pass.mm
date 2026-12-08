@@ -204,9 +204,7 @@ bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rt
   activeRts_ = rts; activeDs_ = ds;
   writesOut = activeWriteTextures_ = writes;
   boundTexShapes_ = {};
-  lastBoundPso_ = {};
-  hasBoundDepthState_ = hasBoundLodBias_ = hasBoundVolatile_ = false;
-  lastStencilRef_ = 0;
+  resetPerPassEncoderBindings();
   renderPassOpen_ = true;
   activeDepthStorePending_ = depthStorePending;
   activeStencilStorePending_ = stencilStorePending;
@@ -244,6 +242,36 @@ bool MetalDirectBackendOps::ensureCbVisibilityBuffer() {
   return true;
 }
 
+void MetalDirectBackendOps::resetPerPassEncoderBindings() noexcept {
+  lastBoundPso_ = {};
+  hasLastPsoKey_ = false;
+  lastPsoKey_ = {};
+  hasBoundDepthState_ = false;
+  hasBoundLodBias_ = false;
+  hasBoundVolatile_ = false;
+  lastStencilRef_ = 0;
+  boundConstBufferHandle_ = {};
+  boundConstOffset_ = {};
+  boundStreamBufferHandle_ = {};
+  boundStreamOffset_ = {};
+  boundStreamValid_ = {};
+  boundFragTexHandle_ = {};
+  boundFragTexValid_ = {};
+  boundVertTexHandle_ = {};
+  boundVertTexValid_ = {};
+  boundFragSampHandle_ = {};
+  boundVertSampHandle_ = {};
+  hasBoundRasterizer_ = false;
+  lastFillMode_ = WMTTriangleFillModeFill;
+  lastCullMode_ = WMTCullModeNone;
+  lastDepthBias_ = 0.0f;
+  lastSlopeBias_ = 0.0f;
+  hasBoundViewport_ = false;
+  lastViewport_ = {};
+  hasBoundScissor_ = false;
+  lastScissor_ = {};
+}
+
 void MetalDirectBackendOps::closeRenderPass() {
   closeRenderPassWithDiscard(0u);
 }
@@ -275,6 +303,7 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
   }
   activeRenderEncoder_ = {};
   activeRenderEncoderOwner_ = {};
+  resetPerPassEncoderBindings();
   activeWriteTextures_ = {};
   activeColorFormats_ = {};
   activeDepthFormat_ = activeStencilFormat_ = WMTPixelFormatInvalid;
