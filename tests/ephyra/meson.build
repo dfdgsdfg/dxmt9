@@ -129,3 +129,86 @@ elision_smoke = executable(
   install: false,
 )
 test('dxmt9-ephyra-pass-store-elision-smoke', elision_smoke)
+
+pe_recorder_stateblock = shared_library(
+  'dxmt9_ephyra_pe_recorder_stateblock',
+  ['pe_recorder_stateblock_abi.cpp'],
+  include_directories: [
+    dxmt9_inc,
+    include_directories('../../src'),
+    include_directories('../../src/d3d9'),
+  ],
+  dependencies: [dxmt9_util_dep],
+  cpp_args: coverage_args,
+  link_args: ['-fprofile-instr-generate'],
+  install: false,
+)
+alias_target('dxmt9-ephyra-pe-recorder-stateblock', pe_recorder_stateblock)
+pe_sb_smoke_source = configure_file(
+  input: 'pe_recorder_stateblock_abi.h',
+  output: 'pe_recorder_stateblock_smoke.c',
+  copy: true,
+)
+pe_sb_smoke = executable(
+  'dxmt9-ephyra-pe-recorder-stateblock-smoke',
+  pe_sb_smoke_source,
+  c_args: ['-DDXMT9_EPHYRA_SMOKE_MAIN'],
+  link_with: pe_recorder_stateblock,
+  install: false,
+)
+test('dxmt9-ephyra-pe-recorder-stateblock-smoke', pe_sb_smoke)
+
+query_lifecycle = shared_library(
+  'dxmt9_ephyra_query_lifecycle',
+  ['query_lifecycle_abi.cpp'],
+  include_directories: [dxmt9_inc],
+  cpp_args: coverage_args,
+  link_args: ['-fprofile-instr-generate'],
+  install: false,
+)
+alias_target('dxmt9-ephyra-query-lifecycle', query_lifecycle)
+query_smoke_source = configure_file(
+  input: 'query_lifecycle_abi.h',
+  output: 'query_lifecycle_smoke.c',
+  copy: true,
+)
+query_smoke = executable(
+  'dxmt9-ephyra-query-lifecycle-smoke',
+  query_smoke_source,
+  c_args: ['-DDXMT9_EPHYRA_SMOKE_MAIN'],
+  link_with: query_lifecycle,
+  install: false,
+)
+test('dxmt9-ephyra-query-lifecycle-smoke', query_smoke)
+
+d3dbc_msl_lowering = shared_library(
+  'dxmt9_ephyra_d3dbc_msl_lowering',
+  [
+    'd3dbc_msl_lowering_abi.cpp',
+    '../../src/dxmt9/dxmt9_draw_shader.cpp',
+    '../../src/dxmt9/dxmt9_ffp_shaders.cpp',
+    '../../src/dxmt9/dxmt9_shader_decoder.cpp',
+    '../../src/dxmt9/dxmt9_shader_metal_ir.cpp',
+    '../../src/dxmt9/dxmt9_shader_request.cpp',
+    '../../src/dxmt9/dxmt9_shader_sources.cpp',
+  ],
+  include_directories: [dxmt9_inc, include_directories('../../src/dxmt9')],
+  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
+  cpp_args: coverage_args,
+  link_args: ['-fprofile-instr-generate'],
+  install: false,
+)
+alias_target('dxmt9-ephyra-d3dbc-msl-lowering', d3dbc_msl_lowering)
+d3dbc_smoke_source = configure_file(
+  input: 'd3dbc_msl_lowering_abi.h',
+  output: 'd3dbc_msl_lowering_smoke.c',
+  copy: true,
+)
+d3dbc_smoke = executable(
+  'dxmt9-ephyra-d3dbc-msl-lowering-smoke',
+  d3dbc_smoke_source,
+  c_args: ['-DDXMT9_EPHYRA_SMOKE_MAIN'],
+  link_with: d3dbc_msl_lowering,
+  install: false,
+)
+test('dxmt9-ephyra-d3dbc-msl-lowering-smoke', d3dbc_smoke)
