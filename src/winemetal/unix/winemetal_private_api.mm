@@ -1827,6 +1827,86 @@ extern "C" void MTLCommandBuffer_encodeWaitForEvent(obj_handle_t cmdbuf, obj_han
   [(id<MTLCommandBuffer>)cmdbuf encodeWaitForEvent:(id<MTLSharedEvent>)event value:value];
 }
 
+extern "C" obj_handle_t MTLDevice_newResidencySet(obj_handle_t device, const char *label,
+                                                   uint32_t initial_capacity, obj_handle_t *err_out) {
+  if (!device) return NULL_OBJECT_HANDLE;
+  if (@available(macOS 15.0, *)) {
+    @autoreleasepool {
+      MTLResidencySetDescriptor *desc = [[MTLResidencySetDescriptor alloc] init];
+      if (label && label[0] != '\0') {
+        NSString *nsLabel = [NSString stringWithUTF8String:label];
+        if (nsLabel) desc.label = nsLabel;
+      }
+      desc.initialCapacity = (NSUInteger)initial_capacity;
+      NSError *err = nil;
+      id<MTLResidencySet> set = [(id<MTLDevice>)device newResidencySetWithDescriptor:desc error:&err];
+      [desc release];
+      if (err_out) *err_out = err ? (obj_handle_t)CFBridgingRetain(err) : NULL_OBJECT_HANDLE;
+      return set ? (obj_handle_t)set : NULL_OBJECT_HANDLE;
+    }
+  }
+  (void)label;
+  (void)initial_capacity;
+  if (err_out) *err_out = NULL_OBJECT_HANDLE;
+  return NULL_OBJECT_HANDLE;
+}
+
+extern "C" void MTLResidencySet_addAllocation(obj_handle_t set, obj_handle_t allocation) {
+  if (!set || !allocation) return;
+  if (@available(macOS 15.0, *)) {
+    [(id<MTLResidencySet>)set addAllocation:(id<MTLAllocation>)allocation];
+  }
+}
+
+extern "C" void MTLResidencySet_removeAllocation(obj_handle_t set, obj_handle_t allocation) {
+  if (!set || !allocation) return;
+  if (@available(macOS 15.0, *)) {
+    [(id<MTLResidencySet>)set removeAllocation:(id<MTLAllocation>)allocation];
+  }
+}
+
+extern "C" void MTLResidencySet_removeAllAllocations(obj_handle_t set) {
+  if (!set) return;
+  if (@available(macOS 15.0, *)) {
+    [(id<MTLResidencySet>)set removeAllAllocations];
+  }
+}
+
+extern "C" void MTLResidencySet_commit(obj_handle_t set) {
+  if (!set) return;
+  if (@available(macOS 15.0, *)) {
+    [(id<MTLResidencySet>)set commit];
+  }
+}
+
+extern "C" void MTLResidencySet_requestResidency(obj_handle_t set) {
+  if (!set) return;
+  if (@available(macOS 15.0, *)) {
+    [(id<MTLResidencySet>)set requestResidency];
+  }
+}
+
+extern "C" void MTLResidencySet_endResidency(obj_handle_t set) {
+  if (!set) return;
+  if (@available(macOS 15.0, *)) {
+    [(id<MTLResidencySet>)set endResidency];
+  }
+}
+
+extern "C" void MTLCommandQueue_addResidencySet(obj_handle_t queue, obj_handle_t set) {
+  if (!queue || !set) return;
+  if (@available(macOS 15.0, *)) {
+    [(id<MTLCommandQueue>)queue addResidencySet:(id<MTLResidencySet>)set];
+  }
+}
+
+extern "C" void MTLCommandQueue_removeResidencySet(obj_handle_t queue, obj_handle_t set) {
+  if (!queue || !set) return;
+  if (@available(macOS 15.0, *)) {
+    [(id<MTLCommandQueue>)queue removeResidencySet:(id<MTLResidencySet>)set];
+  }
+}
+
 extern "C" obj_handle_t MTLCommandBuffer_blitCommandEncoder(obj_handle_t cmdbuf) {
   return cmdbuf ? (obj_handle_t)[(id<MTLCommandBuffer>)cmdbuf blitCommandEncoder] : NULL_OBJECT_HANDLE;
 }

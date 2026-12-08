@@ -43,6 +43,7 @@ bool validSurface(const resources::SurfaceRecord* s) {
 }
 void useSurfaceHeap(WMT::BlitCommandEncoder blit, resources::Pool& pool,
     const resources::SurfaceRecord& s) {
+  if (pool.heapManager().usesResidencySet()) return;
   if (auto* t = pool.findTexture(s.aliasTexture.value); t && t->isHeapBacked && t->heap.handle)
     blit.useHeap(t->heap);
 }
@@ -253,8 +254,10 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
         !ready()) return logDirectWireFailure(activeSeqId_);
     auto blit = activeCommandBuffer_.blitCommandEncoder();
     if (!blit) return logDirectWireFailure(activeSeqId_);
-    if (src->isHeapBacked && src->heap.handle) blit.useHeap(src->heap);
-    if (dst->isHeapBacked && dst->heap.handle) blit.useHeap(dst->heap);
+    if (!pool.heapManager().usesResidencySet()) {
+      if (src->isHeapBacked && src->heap.handle) blit.useHeap(src->heap);
+      if (dst->isHeapBacked && dst->heap.handle) blit.useHeap(dst->heap);
+    }
     WMT::Texture from{src->texture.handle}, to{dst->texture.handle};
     const auto levels = std::min({src->desc.levels, dst->desc.levels,
         src->physicalMipLevels, dst->physicalMipLevels});

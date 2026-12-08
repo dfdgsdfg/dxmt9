@@ -50,7 +50,7 @@ CommandQueue::CommandQueue(WMT::Device device, core::BackendLimits limits)
   transientArena_.init(device_);
   pool_.setHasUnifiedMemory(device_.hasUnifiedMemory());
   pool_.setSupportsApple3(device_.supportsFamily(WMTGPUFamilyApple3));
-  pool_.heapManager().init(device_, pool_.hasUnifiedMemory_);
+  pool_.heapManager().init(device_, pool_.hasUnifiedMemory_, queueView_);
   initializer_ = std::make_unique<resources::Initializer>(*this, pool_, device_);
   directEncodeThread_ = std::thread([this] { runDirectWireEncodeLoop(); });
 }
@@ -197,7 +197,7 @@ core::HResult CommandQueue::generateTextureMipSublevels(core::TextureHandle hand
   if (!blit) {
     return core::D3DERR_INVALIDCALL;
   }
-  if (isHeapBacked && heap.handle != 0) {
+  if (!pool_.heapManager().usesResidencySet() && isHeapBacked && heap.handle != 0) {
     blit.useHeap(heap);
     perf::countUseHeap();
   }

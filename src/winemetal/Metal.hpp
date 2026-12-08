@@ -1139,6 +1139,49 @@ public:
   }
 };
 
+class ResidencySet : public Object {
+public:
+  void
+  addAllocation(Heap heap) {
+    MTLResidencySet_addAllocation(handle, heap.handle);
+  }
+
+  void
+  addAllocation(Resource resource) {
+    MTLResidencySet_addAllocation(handle, resource.handle);
+  }
+
+  void
+  removeAllocation(Heap heap) {
+    MTLResidencySet_removeAllocation(handle, heap.handle);
+  }
+
+  void
+  removeAllocation(Resource resource) {
+    MTLResidencySet_removeAllocation(handle, resource.handle);
+  }
+
+  void
+  removeAllAllocations() {
+    MTLResidencySet_removeAllAllocations(handle);
+  }
+
+  void
+  commit() {
+    MTLResidencySet_commit(handle);
+  }
+
+  void
+  requestResidency() {
+    MTLResidencySet_requestResidency(handle);
+  }
+
+  void
+  endResidency() {
+    MTLResidencySet_endResidency(handle);
+  }
+};
+
 class CommandQueue : public Object {
 public:
   void
@@ -1154,6 +1197,16 @@ public:
   Reference<CommandBuffer>
   commandBufferWithUnretainedReferences() {
     return Reference<CommandBuffer>(MTLCommandQueue_commandBufferWithUnretainedReferences(handle));
+  }
+
+  void
+  addResidencySet(ResidencySet set) {
+    MTLCommandQueue_addResidencySet(handle, set.handle);
+  }
+
+  void
+  removeResidencySet(ResidencySet set) {
+    MTLCommandQueue_removeResidencySet(handle, set.handle);
   }
 };
 
@@ -1461,6 +1514,12 @@ public:
   Reference<ArgumentEncoder>
   newArgumentEncoder(const WMTArgumentDescriptor *descriptors, uint32_t descriptor_count) {
     return Reference<ArgumentEncoder>(MTLDevice_newArgumentEncoder(handle, descriptors, descriptor_count));
+  }
+
+  Reference<ResidencySet>
+  newResidencySet(const char *label, uint32_t initialCapacity, Reference<Error> *err = nullptr) {
+    return Reference<ResidencySet>(
+        MTLDevice_newResidencySet(handle, label, initialCapacity, err ? &err->handle : nullptr));
   }
 };
 
