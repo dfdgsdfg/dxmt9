@@ -3,6 +3,7 @@
 // Unix-only Metal contract shared by the direct pass/draw/ops/decoder TUs.
 // Never import this header into the pointer-free wire or PE boundary.
 #include "dxmt9_direct_metal_encoder.hpp"
+#include "dxmt9_direct_binding_shadow.hpp"
 #include "dxmt9_command_queue.hpp"
 #include "dxmt9_format_convert.hpp"
 #include "dxmt9_direct_wire_draw_adapter.hpp"
@@ -187,7 +188,7 @@ private:
   std::unordered_map<pipeline::DepthStencilKey, WMT::Reference<WMT::DepthStencilState>,
       pipeline::DepthStencilKeyHash> localDepthStencilCache_;
 
-  WMT::RenderPipelineState lastBoundPso_{};
+  DirectBindingShadow bindingShadow_{};
   bool hasLastPsoKey_ = false;
   pipeline::ShaderVariantKey lastPsoKey_{};
   bool hasBoundDepthState_ = false;
@@ -198,26 +199,6 @@ private:
   bool hasBoundVolatile_ = false;
   state::DrawVolatile lastDrawVolatile_{};
   state::FsVolatile lastFsVolatile_{};
-  std::array<obj_handle_t, 2> boundConstBufferHandle_{};
-  std::array<std::uint64_t, 2> boundConstOffset_{};
-  std::array<obj_handle_t, core::kMaxStreams> boundStreamBufferHandle_{};
-  std::array<std::uint64_t, core::kMaxStreams> boundStreamOffset_{};
-  std::array<bool, core::kMaxStreams> boundStreamValid_{};
-  std::array<obj_handle_t, core::kMaxFragmentSamplers> boundFragTexHandle_{};
-  std::array<bool, core::kMaxFragmentSamplers> boundFragTexValid_{};
-  std::array<obj_handle_t, core::kMaxTextures - core::kMaxFragmentSamplers> boundVertTexHandle_{};
-  std::array<bool, core::kMaxTextures - core::kMaxFragmentSamplers> boundVertTexValid_{};
-  std::array<obj_handle_t, core::kMaxFragmentSamplers> boundFragSampHandle_{};
-  std::array<obj_handle_t, core::kMaxTextures - core::kMaxFragmentSamplers> boundVertSampHandle_{};
-  bool hasBoundRasterizer_ = false;
-  WMTTriangleFillMode lastFillMode_ = WMTTriangleFillModeFill;
-  WMTCullMode lastCullMode_ = WMTCullModeNone;
-  float lastDepthBias_ = 0.0f;
-  float lastSlopeBias_ = 0.0f;
-  bool hasBoundViewport_ = false;
-  WMTViewport lastViewport_{};
-  bool hasBoundScissor_ = false;
-  WMTScissorRect lastScissor_{};
   // Owning references accompany the cheap active views; T11 must reset both
   // on commit. No autorelease-pool lifetime is assumed across callbacks.
   WMT::Reference<WMT::CommandBuffer> activeCommandBufferOwner_{};

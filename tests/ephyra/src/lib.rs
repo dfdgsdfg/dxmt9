@@ -97,6 +97,45 @@ pub fn encoder_sequence(commands: &[EncoderCommand], chunks: &[EncoderChunk]) ->
     unsafe { dxmt9_ephyra_direct_encoder(commands.as_ptr(), commands.len(), chunks.as_ptr(), chunks.len()) }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ShadowCommand {
+    pub op: u32,
+    pub slot: u32,
+    pub handle: u64,
+    pub offset: u64,
+    pub a: u32,
+    pub b: u32,
+    pub c: u32,
+    pub d: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShadowResult {
+    pub steps: u64,
+    pub passes: u64,
+    pub draws: u64,
+    pub set_buffer_ops: u64,
+    pub set_offset_ops: u64,
+    pub skip_ops: u64,
+    pub warm_heap_allocs: u64,
+    pub error: u32,
+    pub failed_step: u32,
+}
+
+#[link(name = "dxmt9_ephyra_direct_binding_shadow")]
+extern "C" {
+    fn dxmt9_ephyra_direct_binding_shadow(
+        commands: *const ShadowCommand,
+        count: usize,
+    ) -> ShadowResult;
+}
+
+pub fn direct_binding_shadow_sequence(commands: &[ShadowCommand]) -> ShadowResult {
+    unsafe { dxmt9_ephyra_direct_binding_shadow(commands.as_ptr(), commands.len()) }
+}
+
 pub fn put(bytes: &mut [u8], offset: usize, value: u32) {
     bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
 }

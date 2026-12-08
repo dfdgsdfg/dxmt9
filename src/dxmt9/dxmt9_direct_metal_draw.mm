@@ -886,7 +886,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     if (key.sampledDepthTextureMask)
       key.hash = mix(mix(key.hash, 0x64657074685f6d61ull), key.sampledDepthTextureMask);
     const auto probeKey = pipeline::makeShaderVariantProbeKey(key);
-    if (hasLastPsoKey_ && lastBoundPso_ && lastPsoKey_ == probeKey) {
+    if (hasLastPsoKey_ && bindingShadow_.lastBoundPsoHandle != 0 &&
+        lastPsoKey_ == probeKey) {
       if (perf::psoCacheDiagnosticsEnabled())
         perf::recordPsoCacheProbeLookup(perf::PsoCacheLookupDisposition::Hit);
       perf::countPipelineCacheHit(perf::PipelineKind::Draw);
@@ -933,9 +934,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
         }
       }
       if (!pso) return logDirectWireFailure(activeSeqId_);
-      if (pso.handle != lastBoundPso_.handle) {
+      if (bindingShadow_.decidePsoBind(pso.handle)) {
         encoder.setRenderPipelineState(pso);
-        lastBoundPso_ = WMT::RenderPipelineState{pso.handle};
       }
       lastPsoKey_ = probeKey;
       hasLastPsoKey_ = true;
@@ -1014,26 +1014,21 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
         : WMTTriangleFillModeFill;
     const auto cullMode = convert::toCullMode(s.renderStates[RS_CULL_MODE]);
     const float slopeBias = std::bit_cast<float>(s.renderStates[RS_SLOPE_SCALE_DEPTH_BIAS]);
-    if (!hasBoundRasterizer_ || fillMode != lastFillMode_ || cullMode != lastCullMode_ ||
-        std::bit_cast<u32>(bias) != std::bit_cast<u32>(lastDepthBias_) ||
-        std::bit_cast<u32>(slopeBias) != std::bit_cast<u32>(lastSlopeBias_)) {
+    if (bindingShadow_.decideRasterizerBind(
+            static_cast<std::uint32_t>(fillMode),
+            static_cast<std::uint32_t>(cullMode),
+            std::bit_cast<u32>(bias), std::bit_cast<u32>(slopeBias))) {
       encoder.setRasterizerState(fillMode, cullMode, WMTDepthClipModeClip, WMTWindingClockwise,
           bias, slopeBias, 0);
-      lastFillMode_ = fillMode;
-      lastCullMode_ = cullMode;
-      lastDepthBias_ = bias;
-      lastSlopeBias_ = slopeBias;
-      hasBoundRasterizer_ = true;
     }
     clean(s, DirectDirtyMask::CullRasterizer);
   }
   if (has(dirty, DirectDirtyMask::Viewport)) {
     const WMTViewport vp{double(s.viewport.x), double(s.viewport.y), double(s.viewport.width),
         double(s.viewport.height), s.viewport.minZ, s.viewport.maxZ};
-    if (!hasBoundViewport_ || std::memcmp(&vp, &lastViewport_, sizeof(vp)) != 0) {
+    if (bindingShadow_.decideViewportBind(
+            vp.originX, vp.originY, vp.width, vp.height, vp.znear, vp.zfar)) {
       encoder.setViewport(vp);
-      lastViewport_ = vp;
-      hasBoundViewport_ = true;
     }
     clean(s, DirectDirtyMask::Viewport);
   }
@@ -1045,10 +1040,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     const u64 right = enabled ? std::clamp<std::int64_t>(r.right, left, activeWidth()) : activeWidth();
     const u64 bottom = enabled ? std::clamp<std::int64_t>(r.bottom, top, activeHeight()) : activeHeight();
     const WMTScissorRect sr{left, top, right - left, bottom - top};
-    if (!hasBoundScissor_ || std::memcmp(&sr, &lastScissor_, sizeof(sr)) != 0) {
+    if (bindingShadow_.decideScissorBind(sr.x, sr.y, sr.width, sr.height)) {
       encoder.setScissorRect(sr);
-      lastScissor_ = sr;
-      hasBoundScissor_ = true;
     }
     clean(s, DirectDirtyMask::Scissor);
   }
@@ -1173,20 +1166,15 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
             else perf::countUniformPsConsts(bytes);
           }
         }
-        const obj_handle_t constHandle = uploadedConstBuffer_[stage].handle;
         const u64 constOffset = uploadedConstOffset_[stage];
-        if (boundConstBufferHandle_[stage] == constHandle &&
-            constHandle != NULL_OBJECT_HANDLE) {
-          if (boundConstOffset_[stage] != constOffset) {
-            if (vertex) encoder.setVertexBufferOffset(uploadedConstBuffer_[stage], constOffset, 0);
-            else encoder.setFragmentBufferOffset(uploadedConstBuffer_[stage], constOffset, 0);
-            boundConstOffset_[stage] = constOffset;
-          }
-        } else {
+        const auto action = bindingShadow_.decideConstBind(
+            stage, uploadedConstBuffer_[stage].handle, constOffset);
+        if (action == BufferBindAction::SetOffset) {
+          if (vertex) encoder.setVertexBufferOffset(uploadedConstBuffer_[stage], constOffset, 0);
+          else encoder.setFragmentBufferOffset(uploadedConstBuffer_[stage], constOffset, 0);
+        } else if (action == BufferBindAction::SetBuffer) {
           if (vertex) encoder.setVertexBuffer(uploadedConstBuffer_[stage], constOffset, 0);
           else encoder.setFragmentBuffer(uploadedConstBuffer_[stage], constOffset, 0);
-          boundConstBufferHandle_[stage] = constHandle;
-          boundConstOffset_[stage] = constOffset;
         }
         boundConstVersion_[stage] = version;
         boundConstBytes_[stage] = uploadedConstBytes_[stage];
@@ -1255,17 +1243,13 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
         if (const auto* t = lookedUpTextures[i]; t && !suppressUnusedAlias)
           texture = resources::textureForShaderRead(*t, s.samplerStates[i][SAMP_SRGB_TEXTURE] != 0);
         if (i < kMaxFragmentSamplers) {
-          if (!boundFragTexValid_[i] || boundFragTexHandle_[i] != texture.handle) {
+          if (bindingShadow_.decideFragTexBind(i, texture.handle)) {
             encoder.setFragmentTexture(texture, i);
-            boundFragTexHandle_[i] = texture.handle;
-            boundFragTexValid_[i] = true;
           }
         } else {
           const unsigned vi = i - kMaxFragmentSamplers;
-          if (!boundVertTexValid_[vi] || boundVertTexHandle_[vi] != texture.handle) {
+          if (bindingShadow_.decideVertTexBind(vi, texture.handle)) {
             encoder.setVertexTexture(texture, vi);
-            boundVertTexHandle_[vi] = texture.handle;
-            boundVertTexValid_[vi] = true;
           }
         }
         s.dirtyTextureMask &= ~bit;
@@ -1298,15 +1282,13 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
           localSamplerCache_.emplace(skey, std::move(builtSampler));
         }
         if (i < kMaxFragmentSamplers) {
-          if (boundFragSampHandle_[i] != sampler.handle) {
+          if (bindingShadow_.decideFragSampBind(i, sampler.handle)) {
             encoder.setFragmentSamplerState(sampler, i);
-            boundFragSampHandle_[i] = sampler.handle;
           }
         } else {
           const unsigned vi = i - kMaxFragmentSamplers;
-          if (boundVertSampHandle_[vi] != sampler.handle) {
+          if (bindingShadow_.decideVertSampBind(vi, sampler.handle)) {
             encoder.setVertexSamplerState(sampler, vi);
-            boundVertSampHandle_[vi] = sampler.handle;
           }
         }
         s.dirtySamplerMask &= ~bit;
@@ -1323,18 +1305,12 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     if (!b.contents) return logDirectWireFailure(activeSeqId_);
     std::memcpy(b.contents, upVertexBytes.data(), upVertexBytes.size());
     vertex = {b.slice.buffer, b.slice.offset, upVertexBytes.size(), static_cast<const std::byte*>(b.contents)};
-    const obj_handle_t upVertHandle = vertex.buffer.handle;
-    if (boundStreamValid_[0] && boundStreamBufferHandle_[0] == upVertHandle &&
-        upVertHandle != NULL_OBJECT_HANDLE) {
-      if (boundStreamOffset_[0] != vertex.offset) {
-        encoder.setVertexBufferOffset(vertex.buffer, vertex.offset, 1);
-        boundStreamOffset_[0] = vertex.offset;
-      }
-    } else {
+    const auto upAction =
+        bindingShadow_.decideStreamBind(0u, vertex.buffer.handle, vertex.offset);
+    if (upAction == BufferBindAction::SetOffset) {
+      encoder.setVertexBufferOffset(vertex.buffer, vertex.offset, 1);
+    } else if (upAction == BufferBindAction::SetBuffer) {
       encoder.setVertexBuffer(vertex.buffer, vertex.offset, 1);
-      boundStreamBufferHandle_[0] = upVertHandle;
-      boundStreamOffset_[0] = vertex.offset;
-      boundStreamValid_[0] = true;
     }
   }
   if (has(dirty, DirectDirtyMask::Streams)) {
@@ -1345,18 +1321,13 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
       if (s.streams[i].handle && (!bufferView(pool, s.streams[i].handle, snapshots, b) ||
           s.streams[i].offset > b.size)) return logDirectWireFailure(activeSeqId_);
       const unsigned slot = ffp::vertexShaderStreamBufferSlot(i);
-      const obj_handle_t streamHandle = b.buffer.handle;
       const u64 streamOffset = b.offset + s.streams[i].offset;
-      if (boundStreamValid_[i] && boundStreamBufferHandle_[i] == streamHandle) {
-        if (streamHandle != NULL_OBJECT_HANDLE && boundStreamOffset_[i] != streamOffset) {
-          encoder.setVertexBufferOffset(b.buffer, streamOffset, slot);
-          boundStreamOffset_[i] = streamOffset;
-        }
-      } else {
+      const auto streamAction =
+          bindingShadow_.decideStreamBind(i, b.buffer.handle, streamOffset);
+      if (streamAction == BufferBindAction::SetOffset) {
+        encoder.setVertexBufferOffset(b.buffer, streamOffset, slot);
+      } else if (streamAction == BufferBindAction::SetBuffer) {
         encoder.setVertexBuffer(b.buffer, streamOffset, slot);
-        boundStreamBufferHandle_[i] = streamHandle;
-        boundStreamOffset_[i] = streamOffset;
-        boundStreamValid_[i] = true;
       }
       s.dirtyStreamMask &= ~(1u << i);
     }
