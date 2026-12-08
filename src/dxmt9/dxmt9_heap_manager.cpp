@@ -72,10 +72,12 @@ HeapManager::~HeapManager() {
     residencySet_.endResidency();
     residencySet_ = nullptr;
   }
+  sharedResidency_ = nullptr;
 }
 
 void HeapManager::init(WMT::Device device, bool hasUnifiedMemory,
-                       WMT::CommandQueue queue) noexcept {
+                       WMT::CommandQueue queue,
+                       ResidencySetTracker* sharedResidency) noexcept {
   if (residencySet_) {
     if (queue_) {
       queue_.removeResidencySet(WMT::ResidencySet{residencySet_.handle});
@@ -85,13 +87,14 @@ void HeapManager::init(WMT::Device device, bool hasUnifiedMemory,
   }
   device_ = device;
   queue_ = queue;
+  sharedResidency_ = sharedResidency;
   hasUnifiedMemory_ = hasUnifiedMemory;
   initialized_ = true;
   for (std::size_t i = 0; i < families_.size(); ++i) {
     families_[i].nextHeapBytes = kHeapInitialBytes;
     families_[i].storageOptions = familyStorageOptions(static_cast<HeapFamily>(i));
   }
-  if (device_ && queue_ && !residencySetDisabled()) {
+  if (!sharedResidency_ && device_ && queue_ && !residencySetDisabled()) {
     residencySet_ = device_.newResidencySet("dxmt9.heaps", 32u);
     if (residencySet_) {
       residencySet_.commit();
@@ -194,7 +197,9 @@ HeapManager::Instance* HeapManager::growFamily(Family& family) {
                 static_cast<unsigned long long>(heap.handle),
                 static_cast<unsigned long long>(desc.size));
   WMT::Heap{heap.handle}.setLabel(labelBuf);
-  if (residencySet_) {
+  if (sharedResidency_ && sharedResidency_->active()) {
+    sharedResidency_->addAllocation(heap.handle);
+  } else if (residencySet_) {
     residencySet_.addAllocation(WMT::Heap{heap.handle});
     residencySet_.commit();
   }
@@ -340,8 +345,12 @@ u32 HeapManager::retireFreedHeaps(u64 completedSeqId) {
       // (member's seqId propagated to instance->lastUsedSeqId via
       // releaseHeapMember).
       if (it->liveMembers == 0 && it->lastUsedSeqId <= completedSeqId) {
-        if (residencySet_ && it->heap) {
-          residencySet_.removeAllocation(WMT::Heap{it->heap.handle});
+        if (it->heap) {
+          if (sharedResidency_ && sharedResidency_->active()) {
+            sharedResidency_->removeAllocation(it->heap.handle);
+          } else if (residencySet_) {
+            residencySet_.removeAllocation(WMT::Heap{it->heap.handle});
+          }
         }
         it = heaps.erase(it);
         perf::countHeapCompaction();
@@ -361,6 +370,15 @@ void HeapManager::purgeAll() noexcept {
   if (residencySet_) {
     residencySet_.removeAllAllocations();
     residencySet_.commit();
+  }
+  if (sharedResidency_ && sharedResidency_->active()) {
+    for (const auto& family : families_) {
+      for (const auto& instance : family.heaps) {
+        if (instance.heap) {
+          sharedResidency_->removeAllocation(instance.heap.handle);
+        }
+      }
+    }
   }
   for (auto& family : families_) {
     family.heaps.clear();

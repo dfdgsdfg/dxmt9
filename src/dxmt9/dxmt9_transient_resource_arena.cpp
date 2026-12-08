@@ -2,6 +2,7 @@
 
 #include "dxmt9/copy_materialization_ledger.hpp"
 #include "dxmt9_perf_counters.hpp"
+#include "dxmt9_residency_set.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -58,8 +59,35 @@ bool forceDedicatedTransientUploads() {
 
 }  // namespace
 
-void ResourceArena::init(WMT::Device device) noexcept {
+ResourceArena::~ResourceArena() {
+  purgeAll();
+}
+
+void ResourceArena::init(WMT::Device device,
+                         ResidencySetTracker* residencySet) noexcept {
   device_ = device;
+  residencySet_ = residencySet;
+}
+
+void ResourceArena::purgeAll() noexcept {
+  std::lock_guard lock(mutex_);
+  if (residencySet_) {
+    if (slab_) {
+      residencySet_->removeAllocation(slab_.handle);
+    }
+    for (const auto& rb : retainedBuffers_) {
+      if (rb.buffer) {
+        residencySet_->removeAllocation(rb.buffer.handle);
+      }
+    }
+  }
+  slabAllocations_.clear();
+  slab_ = nullptr;
+  slabContents_ = nullptr;
+  slabCapacity_ = 0;
+  slabCursor_ = 0;
+  retainedBuffers_.clear();
+  retainedSamplers_.clear();
 }
 
 void ResourceArena::reclaimUnlocked(std::uint64_t completedSeqId) {
@@ -73,6 +101,9 @@ void ResourceArena::reclaimUnlocked(std::uint64_t completedSeqId) {
 
   while (!retainedBuffers_.empty() &&
          retainedBuffers_.front().seqId <= completedSeqId) {
+    if (residencySet_ && retainedBuffers_.front().buffer) {
+      residencySet_->removeAllocation(retainedBuffers_.front().buffer.handle);
+    }
     retainedBuffers_.pop_front();
   }
 
@@ -111,6 +142,9 @@ bool ResourceArena::ensureSlabUnlocked(std::size_t minimumCapacity) {
                                      capacity));
   }
   slab_ = std::move(buffer);
+  if (residencySet_ && slab_) {
+    residencySet_->addAllocation(slab_.handle);
+  }
   slabContents_ = static_cast<std::byte*>(info.memory.ptr);
   slabCapacity_ = capacity;
   slabCursor_ = 0;
@@ -125,6 +159,9 @@ bool ResourceArena::rotateSlabUnlocked(std::size_t minimumCapacity, std::uint64_
           .seqId = seqId,
       });
     } else {
+      if (residencySet_) {
+        residencySet_->removeAllocation(slab_.handle);
+      }
       slab_ = nullptr;
     }
   }
@@ -183,6 +220,9 @@ BufferSlice ResourceArena::uploadBuffer(std::span<const std::byte> bytes,
         .buffer = std::move(buffer),
         .seqId = seqId,
     });
+    if (residencySet_ && retainedBuffers_.back().buffer) {
+      residencySet_->addAllocation(retainedBuffers_.back().buffer.handle);
+    }
     auto slice = BufferSlice{
         .buffer = WMT::Buffer{retainedBuffers_.back().buffer.handle},
         .offset = 0,
@@ -334,6 +374,9 @@ std::vector<BufferSlice> ResourceArena::uploadBufferBatch(
       }
       retainedBuffers_.push_back(RetainedBuffer{
           .buffer = std::move(buffer), .seqId = seqId});
+      if (residencySet_ && retainedBuffers_.back().buffer) {
+        residencySet_->addAllocation(retainedBuffers_.back().buffer.handle);
+      }
       return BufferSlice{
           .buffer = WMT::Buffer{retainedBuffers_.back().buffer.handle},
           .offset = 0,
@@ -435,6 +478,9 @@ BufferReservation ResourceArena::reserveBuffer(std::size_t size,
         .buffer = std::move(buffer),
         .seqId = seqId,
     });
+    if (residencySet_ && retainedBuffers_.back().buffer) {
+      residencySet_->addAllocation(retainedBuffers_.back().buffer.handle);
+    }
     BufferReservation r{};
     r.slice = BufferSlice{
         .buffer = WMT::Buffer{retainedBuffers_.back().buffer.handle},

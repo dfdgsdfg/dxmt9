@@ -44,7 +44,9 @@ public:
     localPsoCache_.reserve(256u);
     localSamplerCache_.reserve(64u);
     localDepthStencilCache_.reserve(64u);
+    visibilityPool_->residencySet = &queue_.residencySet();
   }
+  ~MetalDirectBackendOps() override;
   void beginChunk(std::uint64_t seq, bool counters, bool signposts);
   void setDeferTailCommit(bool defer) noexcept { deferTailCommit_ = defer; }
   bool hasOpenRenderPass() const noexcept { return renderPassOpen_; }
@@ -303,6 +305,7 @@ private:
   struct VisibilityBufferPool {
     std::mutex mutex;
     std::vector<VisibilityBufferSlice> freeList;
+    ResidencySetTracker* residencySet = nullptr;
   };
   struct OcclusionContribution {
     query::OcclusionScopeRef scope;

@@ -109,9 +109,10 @@ void MetalDirectBackendOps::returnVisibilityBuffersToPool(
   constexpr std::size_t kMaxPooledVisibilityBuffers = 16u;
   std::lock_guard lock(pool->mutex);
   for (auto& buf : buffers) {
-    if (pool->freeList.size() >= kMaxPooledVisibilityBuffers) break;
-    if (buf.buffer && buf.ptr) {
+    if (pool->freeList.size() < kMaxPooledVisibilityBuffers && buf.buffer && buf.ptr) {
       pool->freeList.push_back(std::move(buf));
+    } else if (pool->residencySet && buf.buffer) {
+      pool->residencySet->removeAllocation(buf.buffer.handle);
     }
   }
 }
@@ -158,6 +159,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
         }
       }];
       retireConstRingCbSpans(seq, false, false);
+      queue_.commitResidencySetIfDirty();
       [native commit];
       committedPrefixFence_ = activeCommandBufferOwner_;
       ++committedSubCbs_;
@@ -227,6 +229,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
              MTLCommandBufferStatusCompleted));
   }];
   retireConstRingCbSpans(seq, true, false);
+  queue_.commitResidencySetIfDirty();
   [native commit];
   activeCommandBuffer_ = {};
   activeCommandBufferOwner_ = {};

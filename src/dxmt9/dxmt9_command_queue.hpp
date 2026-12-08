@@ -9,6 +9,7 @@
 #include "dxmt9_pipeline_cache.hpp"
 #include "dxmt9_present_policy.hpp"
 #include "dxmt9_presenter.hpp"
+#include "dxmt9_residency_set.hpp"
 #include "dxmt9_resource_pool.hpp"
 #include "dxmt9_shader_archive.hpp"
 #include "dxmt9_transient_resource_arena.hpp"
@@ -61,6 +62,9 @@ class CommandQueue {
   resources::Pool& pool() noexcept { return pool_; }
   pipeline::Cache& pipelineCache() noexcept { return pipelineCache_; }
   shaders::Archive& shaderArchive() noexcept { return shaderArchive_; }
+  ResidencySetTracker& residencySet() noexcept { return residencySet_; }
+  bool usesFullResidencySet() const noexcept { return residencySet_.active(); }
+  void commitResidencySetIfDirty() noexcept { residencySet_.commitIfDirty(); }
   const core::BackendLimits& limits() const noexcept { return limits_; }
 
   struct InitializerFlush {
@@ -130,6 +134,7 @@ class CommandQueue {
   WMT::Reference<WMT::CommandQueue> queue_;
   WMT::CommandQueue queueView_{};
   core::BackendLimits limits_;
+  ResidencySetTracker residencySet_{};
   resources::Pool pool_;
   pipeline::Cache pipelineCache_;
   shaders::Archive shaderArchive_;

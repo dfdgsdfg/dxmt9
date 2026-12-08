@@ -164,6 +164,7 @@ void dumpTextureSnapshotUnlocked(CommandQueue& queue,
   blit.copyFromTextureToTexture(srcTex, 0, 0, origin, size,
                                 WMT::Texture{stagingTexture.handle}, 0, 0, origin);
   blit.endEncoding();
+  queue.commitResidencySetIfDirty();
   commandBuffer.commit();
   const auto dumpCopyStarted = std::chrono::steady_clock::now();
   commandBuffer.waitUntilCompleted();
@@ -198,6 +199,7 @@ void dumpTextureSnapshotUnlocked(CommandQueue& queue,
                                       0, pitch, 0);
         blit2.endEncoding();
       }
+      queue.commitResidencySetIfDirty();
       cmdBuf2.commit();
       const auto dumpReadStarted = std::chrono::steady_clock::now();
       cmdBuf2.waitUntilCompleted();
@@ -494,6 +496,9 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
   const std::uint64_t value = nextEventValue_++;
   if (event_) {
     commandBuffer.encodeSignalEvent(WMT::Event{event_.handle}, value);
+  }
+  if (queue_) {
+    queue_->commitResidencySetIfDirty();
   }
   commandBuffer.commit();
   if (queryTrackingEnabled_ && !queryUploads_.append(commandBuffer, value))

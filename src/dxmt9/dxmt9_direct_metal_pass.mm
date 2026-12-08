@@ -11,6 +11,25 @@
 #include <algorithm>
 
 namespace dxmt9::direct_wire {
+
+MetalDirectBackendOps::~MetalDirectBackendOps() {
+  auto& residency = queue_.residencySet();
+  auto untrackBuf = [&](obj_handle_t h) {
+    if (h) residency.removeAllocation(h);
+  };
+  untrackBuf(constRingBuffer_.handle);
+  for (const auto& buf : constRingCurrentCbRetired_) untrackBuf(buf.handle);
+  for (const auto& retired : constRingRetired_) untrackBuf(retired.buffer.handle);
+  untrackBuf(staticFanIndexBuffer_.handle);
+  untrackBuf(argbufDummyBuffer_.handle);
+  untrackBuf(argbufDummyTexture_.handle);
+  untrackBuf(activeCbVisibility_.buffer.handle);
+  for (const auto& v : cbVisibilityBuffers_) untrackBuf(v.buffer.handle);
+  if (visibilityPool_) {
+    std::lock_guard lock(visibilityPool_->mutex);
+    for (const auto& v : visibilityPool_->freeList) untrackBuf(v.buffer.handle);
+  }
+}
 namespace {
 core::ColorRGBA clearColor(std::uint32_t argb) {
   constexpr float scale = 1.0f / 255.0f;
@@ -298,6 +317,7 @@ bool MetalDirectBackendOps::ensureCbVisibilityBuffer() {
       return false;
     }
     next.buffer = metal_direct::adoptNewRetained<WMT::Buffer>(visBuf);
+    queue_.residencySet().addAllocation(next.buffer.handle);
   }
   cbVisibilityBuffers_.push_back(next);
   activeCbVisibility_ = std::move(next);

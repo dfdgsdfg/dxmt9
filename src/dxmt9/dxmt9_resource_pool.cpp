@@ -366,11 +366,64 @@ void releaseHeapIfBacked(HeapManager* heapManager, const TextureRecord& record) 
   }
 }
 
+template <typename Record>
+void untrackRecordResidency(ResidencySetTracker* /*residencySet*/,
+                            const Record& /*record*/) noexcept {}
+
+void untrackRecordResidency(ResidencySetTracker* residencySet,
+                            const BufferRecord& record) noexcept {
+  if (!residencySet) {
+    return;
+  }
+  for (const auto& cached : record.reorderedIndexCache) {
+    if (cached.buffer) {
+      residencySet->removeAllocation(cached.buffer.handle);
+    }
+  }
+  if (record.isHeapBacked) {
+    return;
+  }
+  if (record.renameRing.empty()) {
+    if (record.buffer) {
+      residencySet->removeAllocation(record.buffer.handle);
+    }
+    return;
+  }
+  for (const auto& entry : record.renameRing) {
+    if (entry.buffer) {
+      residencySet->removeAllocation(entry.buffer.handle);
+    }
+  }
+}
+
+void untrackRecordResidency(ResidencySetTracker* residencySet,
+                            const TextureRecord& record) noexcept {
+  if (residencySet && !record.isHeapBacked && record.texture) {
+    residencySet->removeAllocation(record.texture.handle);
+  }
+}
+
+void untrackRecordResidency(ResidencySetTracker* residencySet,
+                            const SurfaceRecord& record) noexcept {
+  if (!residencySet) {
+    return;
+  }
+  if (record.texture) {
+    residencySet->removeAllocation(record.texture.handle);
+  }
+  if (record.resolveTexture) {
+    residencySet->removeAllocation(record.resolveTexture.handle);
+  }
+}
+
 template <typename Arena>
-void reclaimArenaPending(Arena& arena, u64 completedSeqId, HeapManager* heapManager) {
-  arena.reclaimTrackedPending(completedSeqId, [heapManager, completedSeqId](const auto& record) {
+void reclaimArenaPending(Arena& arena, u64 completedSeqId,
+                         HeapManager* heapManager,
+                         ResidencySetTracker* residencySet) {
+  arena.reclaimTrackedPending(completedSeqId, [heapManager, residencySet, completedSeqId](const auto& record) {
     (void)completedSeqId;
     DXMT_ASSERT(record.lastUsedSeqId <= completedSeqId);
+    untrackRecordResidency(residencySet, record);
     releaseHeapIfBacked(heapManager, record);
   });
 }
@@ -380,14 +433,27 @@ void Pool::reclaimCompleted(u64 completedSeqId) {
   if (bufferArena_.hasPendingDestroy() ||
       textureArena_.hasPendingDestroy() ||
       surfaceArena_.hasPendingDestroy()) {
-    reclaimArenaPending(bufferArena_, completedSeqId, &heapManager_);
-    reclaimArenaPending(textureArena_, completedSeqId, &heapManager_);
-    reclaimArenaPending(surfaceArena_, completedSeqId, nullptr);
+    reclaimArenaPending(bufferArena_, completedSeqId, &heapManager_, residencySet_);
+    reclaimArenaPending(textureArena_, completedSeqId, &heapManager_, residencySet_);
+    reclaimArenaPending(surfaceArena_, completedSeqId, nullptr, residencySet_);
   }
   // R-BACK-14.4 / 14.5 — retire heap instances whose live-member count
   // reached zero AND whose final member's lastUsedSeqId has been
   // GPU-completed. Each retirement bumps `heap_compaction_count`.
   heapManager_.retireFreedHeaps(completedSeqId);
+}
+
+void Pool::purgeAll() noexcept {
+  bufferArena_.clear([&](const BufferRecord& record) {
+    untrackRecordResidency(residencySet_, record);
+  });
+  textureArena_.clear([&](const TextureRecord& record) {
+    untrackRecordResidency(residencySet_, record);
+  });
+  surfaceArena_.clear([&](const SurfaceRecord& record) {
+    untrackRecordResidency(residencySet_, record);
+  });
+  heapManager_.purgeAll();
 }
 
 bool Pool::markBufferDestroyAndGc(u64 handleValue, u64 completedSeqId) {
@@ -398,6 +464,7 @@ bool Pool::markBufferDestroyAndGc(u64 handleValue, u64 completedSeqId) {
         if (record.isHeapBacked && record.heap.handle != 0) {
           heapRetired = true;
         }
+        untrackRecordResidency(residencySet_, record);
         releaseHeapIfBacked(&heapManager_, record);
       });
   if (!found) {
@@ -421,6 +488,7 @@ bool Pool::markTextureDestroyAndGc(u64 handleValue, u64 completedSeqId) {
         if (record.isHeapBacked && record.heap.handle != 0) {
           heapRetired = true;
         }
+        untrackRecordResidency(residencySet_, record);
         releaseHeapIfBacked(&heapManager_, record);
       });
   if (!found) {
@@ -438,7 +506,9 @@ bool Pool::markTextureDestroyAndGc(u64 handleValue, u64 completedSeqId) {
 
 bool Pool::markSurfaceDestroyAndGc(u64 handleValue, u64 completedSeqId) {
   const bool found = surfaceArena_.markDestroyAndTryReclaim(
-      handleValue, completedSeqId, [](const SurfaceRecord&) {});
+      handleValue, completedSeqId, [&](const SurfaceRecord& record) {
+        untrackRecordResidency(residencySet_, record);
+      });
   if (!found) {
     return false;
   }
@@ -531,6 +601,8 @@ core::BufferHandle Pool::createBuffer(WMT::Device device, const core::BufferDesc
         static_cast<unsigned long long>(desc.size)));
     if (stored->isHeapBacked) {
       heapManager_.retainHeapMember(stored->heap.handle, 0);
+    } else if (residencySet_) {
+      residencySet_->addAllocation(stored->buffer.handle);
     }
   }
   return handle;
@@ -569,6 +641,9 @@ core::BufferHandle Pool::importSharedBuffer(const core::BufferDesc& desc,
         "pool_shared_buf_h0x%llx_len%llu",
         static_cast<unsigned long long>(handle.value),
         static_cast<unsigned long long>(desc.size)));
+    if (residencySet_) {
+      residencySet_->addAllocation(stored->buffer.handle);
+    }
   }
   return handle;
 }
@@ -697,6 +772,8 @@ core::TextureHandle Pool::createTexture(WMT::Device device,
   }
   if (stored && stored->isHeapBacked) {
     heapManager_.retainHeapMember(stored->heap.handle, 0);
+  } else if (stored && stored->texture && residencySet_) {
+    residencySet_->addAllocation(stored->texture.handle);
   }
   traceTextureCreate(handle, desc, stored && stored->texture,
                      stored ? stored->needsStagingBlit : false,
@@ -734,6 +811,9 @@ core::TextureHandle Pool::importSharedTexture(const core::TextureDesc& desc,
         "pool_shared_tex_h0x%llx_fmt%u",
         static_cast<unsigned long long>(handle.value),
         static_cast<unsigned>(desc.format)));
+    if (residencySet_) {
+      residencySet_->addAllocation(stored->texture.handle);
+    }
   }
   return handle;
 }
@@ -817,6 +897,14 @@ core::SurfaceHandle Pool::createSurface(WMT::Device device,
           std::max(1u, desc.width),
           std::max(1u, desc.height)));
     }
+    if (residencySet_) {
+      if (stored->texture) {
+        residencySet_->addAllocation(stored->texture.handle);
+      }
+      if (stored->resolveTexture) {
+        residencySet_->addAllocation(stored->resolveTexture.handle);
+      }
+    }
   }
   traceSurfaceCreate(handle, desc, stored && stored->texture);
   return handle;
@@ -842,6 +930,16 @@ core::SurfaceHandle Pool::importSharedSurface(const core::SurfaceDesc& desc,
   record.srgbTexture = backing.srgbTexture;
   record.resolveTexture = backing.resolveTexture;
   const auto handle = surfaceArena_.insert(std::move(record));
+  if (residencySet_) {
+    if (auto* stored = surfaceArena_.find(handle.value)) {
+      if (stored->texture) {
+        residencySet_->addAllocation(stored->texture.handle);
+      }
+      if (stored->resolveTexture) {
+        residencySet_->addAllocation(stored->resolveTexture.handle);
+      }
+    }
+  }
   traceSurfaceCreate(handle, desc, static_cast<bool>(backing.texture));
   return handle;
 }
@@ -1201,6 +1299,9 @@ void Pool::uploadTextureLevel(WMT::Device device,
   blit.copyFromTextureToTexture(WMT::Texture{stagingTexture.handle}, 0, 0,
                                  origin, size, texture, slice, mipLevel, origin);
   blit.endEncoding();
+  if (residencySet_) {
+    residencySet_->commitIfDirty();
+  }
   commandBuffer.commit();
   const auto started = std::chrono::steady_clock::now();
   commandBuffer.waitUntilCompleted();
@@ -1780,9 +1881,14 @@ ReorderedIndexBufferLookup Pool::findReorderedIndexBuffer(
     auto& entries = record.reorderedIndexCache;
     entries.erase(
         std::remove_if(entries.begin(), entries.end(), [&](const auto& entry) {
-          return ((!entry.buffer && !entry.rejected) ||
-                  entry.key.sourceRevision != record.contentRevision) &&
-                 entry.lastUsedSeqId <= completedSeqId;
+          const bool evict =
+              ((!entry.buffer && !entry.rejected) ||
+               entry.key.sourceRevision != record.contentRevision) &&
+              entry.lastUsedSeqId <= completedSeqId;
+          if (evict && residencySet_ && entry.buffer) {
+            residencySet_->removeAllocation(entry.buffer.handle);
+          }
+          return evict;
         }),
         entries.end());
 
@@ -1819,9 +1925,14 @@ bool Pool::rememberRejectedReorderedIndexBuffer(
     auto& entries = record.reorderedIndexCache;
     entries.erase(
         std::remove_if(entries.begin(), entries.end(), [&](const auto& entry) {
-          return ((!entry.buffer && !entry.rejected) ||
-                  entry.key.sourceRevision != record.contentRevision) &&
-                 entry.lastUsedSeqId <= completedSeqId;
+          const bool evict =
+              ((!entry.buffer && !entry.rejected) ||
+               entry.key.sourceRevision != record.contentRevision) &&
+              entry.lastUsedSeqId <= completedSeqId;
+          if (evict && residencySet_ && entry.buffer) {
+            residencySet_->removeAllocation(entry.buffer.handle);
+          }
+          return evict;
         }),
         entries.end());
 
@@ -1898,9 +2009,14 @@ ReorderedIndexBufferLookup Pool::getOrCreateReorderedIndexBuffer(
     auto& entries = record.reorderedIndexCache;
     entries.erase(
         std::remove_if(entries.begin(), entries.end(), [&](const auto& entry) {
-          return ((!entry.buffer && !entry.rejected) ||
-                  entry.key.sourceRevision != record.contentRevision) &&
-                 entry.lastUsedSeqId <= completedSeqId;
+          const bool evict =
+              ((!entry.buffer && !entry.rejected) ||
+               entry.key.sourceRevision != record.contentRevision) &&
+              entry.lastUsedSeqId <= completedSeqId;
+          if (evict && residencySet_ && entry.buffer) {
+            residencySet_->removeAllocation(entry.buffer.handle);
+          }
+          return evict;
         }),
         entries.end());
 
@@ -1949,6 +2065,9 @@ ReorderedIndexBufferLookup Pool::getOrCreateReorderedIndexBuffer(
     auto& targetEntry = rejectedEntry ? *rejectedEntry : entry;
     targetEntry.key = key;
     targetEntry.buffer = std::move(buffer);
+    if (residencySet_ && targetEntry.buffer) {
+      residencySet_->addAllocation(targetEntry.buffer.handle);
+    }
     targetEntry.byteCount = static_cast<u64>(bytes.size());
     targetEntry.lastUsedSeqId = seqId;
     targetEntry.rejected = false;
@@ -2004,7 +2123,8 @@ u64 Pool::mapWaitSeqId(core::BufferHandle handle, u32 flags) const noexcept {
 namespace {
 BufferBackingSelection rotateBufferBacking(WMT::Device device,
                                             BufferRecord& record,
-                                            u64 completedSeqId) {
+                                            u64 completedSeqId,
+                                            ResidencySetTracker* residencySet) {
   DXMT_ASSERT(record.hasVersionedBacking());
   DXMT_ASSERT(record.renameActiveIndex < record.renameRing.size());
   constexpr std::size_t kStackSlots = 32u;
@@ -2063,6 +2183,9 @@ BufferBackingSelection rotateBufferBacking(WMT::Device device,
   if (entry.buffer) {
     perf::countMetalBuffer(static_cast<std::size_t>(record.desc.size));
     perf::countUseResource();
+    if (residencySet) {
+      residencySet->addAllocation(entry.buffer.handle);
+    }
   }
   record.renameRing.push_back(std::move(entry));
   record.renameActiveIndex = static_cast<u32>(record.renameRing.size() - 1);
@@ -2086,7 +2209,7 @@ bool Pool::uploadBufferData(WMT::Device device,
   return bufferArena_.update(handleValue, [&](BufferRecord& record) {
     if (record.isManagedVersioned && !record.renameRing.empty()) {
       const auto selection =
-          rotateBufferBacking(device, record, completedSeqId);
+          rotateBufferBacking(device, record, completedSeqId, residencySet_);
       // TLA+: BufferBackingVersioning.NoUploadOverwriteInFlight.
       DXMT_ASSERT(record.renameActiveIndex < record.renameRing.size());
       DXMT_ASSERT(record.renameRing[record.renameActiveIndex].lastUsedSeqId <=
@@ -2148,7 +2271,7 @@ ManagedBufferMutationLease Pool::rotateManagedBufferForMutation(
     if (!record.isManagedVersioned || record.renameRing.empty()) {
       return;
     }
-    const auto selection = rotateBufferBacking(device, record, completedSeqId);
+    const auto selection = rotateBufferBacking(device, record, completedSeqId, residencySet_);
     // TLA+: BufferBackingVersioning.NoUploadOverwriteInFlight — unchanged by
     // deferring the copy, because the selection logic itself is unchanged and
     // the task's residency lease keeps the chosen entry out of the next
@@ -2366,7 +2489,7 @@ bool Pool::uploadBufferDataRanges(
         for (const auto& r : ranges) {
           auto* record = findByHandle(r.handleValue);
           if ((r.flags & 1u) != 0u) {
-            rotateBufferBacking(device, *record, completedSeqId);
+            rotateBufferBacking(device, *record, completedSeqId, residencySet_);
           }
           ++record->contentRevision;
           const bool skipShadowMirror =
@@ -2418,7 +2541,7 @@ void* Pool::finalizeBufferMap(WMT::Device device,
     if ((flags & core::UsageDiscard) != 0 && record.isDynamicRename &&
         dynamicBufferRenameEnabled() &&
         !record.renameRing.empty()) {
-      rotateBufferBacking(device, record, completedSeqId);
+      rotateBufferBacking(device, record, completedSeqId, residencySet_);
     }
     // MANAGED DISCARD still operates on the CPU-authoritative core shadow.
     // Touching the live Metal contents here would corrupt an in-flight draw;

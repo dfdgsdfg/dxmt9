@@ -503,6 +503,9 @@ void MetalDirectBackendOps::retireConstRingCbSpans(std::uint64_t committedSeq,
     bool tailCommit, bool drainedCompleted) noexcept {
   if (drainedCompleted) {
     constRingCurrentCbSpans_.clear();
+    for (const auto& buf : constRingCurrentCbRetired_) {
+      queue_.residencySet().removeAllocation(buf.handle);
+    }
     constRingCurrentCbRetired_.clear();
     constRingCbStart_ = constRingCursor_;
     constRingCbHasSpan_ = false;
@@ -557,6 +560,7 @@ bool MetalDirectBackendOps::reserveConstBump(std::size_t bytes, std::size_t alig
   }
   while (!constRingRetired_.empty() &&
          constRingRetired_.front().seqId <= completedSeq) {
+    queue_.residencySet().removeAllocation(constRingRetired_.front().buffer.handle);
     constRingRetired_.pop_front();
   }
   const auto alignUp = [align](std::size_t v) noexcept -> std::size_t {
@@ -617,12 +621,15 @@ bool MetalDirectBackendOps::reserveConstBump(std::size_t bytes, std::size_t alig
             : lastConstRingCommittedSeq_;
         if (retireSeq > completedSeq) {
           constRingRetired_.push_back({std::move(constRingBuffer_), retireSeq});
+        } else {
+          queue_.residencySet().removeAllocation(constRingBuffer_.handle);
         }
       }
     }
     constRingInFlight_.clear();
     constRingCurrentCbSpans_.clear();
     constRingBuffer_ = metal_direct::adoptNewRetained<WMT::Buffer>(newBuf);
+    queue_.residencySet().addAllocation(constRingBuffer_.handle);
     constRingContents_ = static_cast<std::byte*>(newPtr);
     constRingCapacity_ = newCap;
     constRingCursor_ = 0u;
@@ -659,6 +666,7 @@ bool MetalDirectBackendOps::ensureArgbufDummyResources() {
     }
     [buf setLabel:@"direct_wire_argbuf_dummy_cb"];
     argbufDummyBuffer_ = metal_direct::adoptNewRetained<WMT::Buffer>(buf);
+    queue_.residencySet().addAllocation(argbufDummyBuffer_.handle);
   }
   if (!argbufDummyTexture_) {
     @autoreleasepool {
@@ -679,6 +687,7 @@ bool MetalDirectBackendOps::ensureArgbufDummyResources() {
                  bytesPerRow:4u];
           [tex setLabel:@"direct_wire_argbuf_dummy_tex"];
           argbufDummyTexture_ = metal_direct::adoptNewRetained<WMT::Texture>(tex);
+          queue_.residencySet().addAllocation(argbufDummyTexture_.handle);
         }
       }
     }
@@ -728,6 +737,7 @@ bool MetalDirectBackendOps::ensureStaticFanIndexBuffer(std::uint32_t primitiveCo
   }
   [buf setLabel:@"direct_wire_static_fan_ib"];
   staticFanIndexBuffer_ = metal_direct::adoptNewRetained<WMT::Buffer>(buf);
+  queue_.residencySet().addAllocation(staticFanIndexBuffer_.handle);
   staticFanCapacityPrims_ = kStaticFanMaxU16Prims;
   return true;
 }
@@ -1949,8 +1959,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
         lastArgbufCbufHandles_[i] = cbufs[i].handle;
         lastArgbufCbufOffsets_[i] = coffs[i];
       }
+      const bool skipUseResource = queue_.usesFullResidencySet();
       const auto ensureUsedBuffer = [&](obj_handle_t h) {
-        if (!h) return;
+        if (!h || skipUseResource) return;
         for (obj_handle_t existing : usedArgbufBuffers_) {
           if (existing == h) return;
         }
@@ -1958,10 +1969,12 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
         encoder.useResource(h, WMTResourceUsageRead,
             static_cast<WMTRenderStages>(WMTRenderStageVertex | WMTRenderStageFragment));
       };
-      for (u32 i = 0; i < 4; ++i) ensureUsedBuffer(cbufs[i].handle);
+      if (!skipUseResource) {
+        for (u32 i = 0; i < 4; ++i) ensureUsedBuffer(cbufs[i].handle);
+      }
       if (drawUsesResourceArray) {
         const auto ensureUsedTexture = [&](obj_handle_t h) {
-          if (!h) return;
+          if (!h || skipUseResource) return;
           for (obj_handle_t existing : usedArgbufTextures_) {
             if (existing == h) return;
           }
