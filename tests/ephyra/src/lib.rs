@@ -176,6 +176,47 @@ pub fn buffer_rename_ring_sequence(commands: &[RenameCommand]) -> RenameResult {
     unsafe { dxmt9_ephyra_buffer_rename_ring(commands.as_ptr(), commands.len()) }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ElisionCommand {
+    pub op: u32,
+    pub ds: u32,
+    pub aspects: u32,
+    pub rect_count: u32,
+    pub scissor_en: u32,
+    pub full_clip: u32,
+    pub value: u32,
+    pub aux: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ElisionResult {
+    pub steps: u64,
+    pub chunks: u64,
+    pub passes: u64,
+    pub draws: u64,
+    pub eager_depth_discards: u64,
+    pub eager_stencil_discards: u64,
+    pub partial_kept: u64,
+    pub boundary_kept: u64,
+    pub warm_heap_allocs: u64,
+    pub error: u32,
+    pub failed_step: u32,
+}
+
+#[link(name = "dxmt9_ephyra_pass_store_elision")]
+extern "C" {
+    fn dxmt9_ephyra_pass_store_elision(
+        commands: *const ElisionCommand,
+        count: usize,
+    ) -> ElisionResult;
+}
+
+pub fn pass_store_elision_sequence(commands: &[ElisionCommand]) -> ElisionResult {
+    unsafe { dxmt9_ephyra_pass_store_elision(commands.as_ptr(), commands.len()) }
+}
+
 pub fn put(bytes: &mut [u8], offset: usize, value: u32) {
     bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
 }

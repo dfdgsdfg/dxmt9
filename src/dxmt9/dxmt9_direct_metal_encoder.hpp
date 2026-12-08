@@ -70,7 +70,8 @@ public:
   // at most five canonical owning texture identities, never surface/view IDs.
   virtual bool openRenderPass(const std::array<core::Handle, 4>& rts,
       core::Handle ds, const PendingClearState* pendingClear,
-      ActivePassWriteTextures& writesOut) = 0;
+      ActivePassWriteTextures& writesOut,
+      std::uint8_t eagerDiscardAspects = 0u) = 0;
   virtual void closeRenderPass() = 0;
   virtual void closeRenderPassWithDiscard(std::uint8_t discardAspects) {
     (void)discardAspects;

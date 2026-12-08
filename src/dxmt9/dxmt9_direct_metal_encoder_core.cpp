@@ -1,8 +1,11 @@
 #include "dxmt9_direct_metal_encoder.hpp"
+#include "dxmt9_pass_store_elision.hpp"
 
 #include <bit>
+#include <cstdlib>
 #include <cstring>
 #include <source_location>
+#include "../util/config/config.hpp"
 #include "../util/log/log.hpp"
 
 namespace dxmt9::direct_wire {
@@ -11,6 +14,20 @@ template<class T> T load(const std::byte* bytes) {
   T value;
   std::memcpy(&value, bytes, sizeof(value));
   return value;
+}
+
+bool eagerDsStoreElisionEnabled() noexcept {
+  static const bool enabled = []() {
+    if (dxmt9::util::getenvFlag("DXMT9_DEFERRED_DS_STORE_ACTION")) {
+      return false;
+    }
+    const char* env = std::getenv("DXMT9_EAGER_DS_STORE_ELISION");
+    if (!env || !*env) {
+      return true;
+    }
+    return dxmt9::util::getenvFlag("DXMT9_EAGER_DS_STORE_ELISION");
+  }();
+  return enabled;
 }
 } // namespace
 
@@ -27,16 +44,20 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
   else (void)state_.checkActivePassRawHazard(0);
   std::uint32_t recordsInWindow = 0;
   bool passHazardFree = false;
+  std::uint8_t activePassEagerDiscard = 0u;
   auto close = [&](std::uint8_t discardAspects = 0u) {
     if (state_.passOpen) {
       if (discardAspects != 0u) {
         ops.closeRenderPassWithDiscard(discardAspects);
-        if ((discardAspects & 2u) != 0u) ++result.discardedDepthStores;
-        if ((discardAspects & 4u) != 0u) ++result.discardedStencilStores;
+        const std::uint8_t uncounted = static_cast<std::uint8_t>(
+            discardAspects & ~activePassEagerDiscard);
+        if ((uncounted & 2u) != 0u) ++result.discardedDepthStores;
+        if ((uncounted & 4u) != 0u) ++result.discardedStencilStores;
       } else {
         ops.closeRenderPass();
       }
     }
+    activePassEagerDiscard = 0u;
     state_.onRenderPassClosed();
     state_.encoderDirty = kAllEncoderDirtyBits;
     passHazardFree = false;
@@ -147,8 +168,37 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
         if (!state_.passOpen) {
           ActivePassWriteTextures writes;
           auto* pending = state_.pendingClear.aspects ? &state_.pendingClear : nullptr;
-          if (!ops.openRenderPass(state_.renderTargets, state_.depthStencil, pending, writes))
+          std::uint8_t eagerDiscard = 0u;
+          if (state_.depthStencil && more && eagerDsStoreElisionEnabled()) {
+            const bool perNEnabled =
+                options.midChunkPolicy == MidChunkCommitPolicy::PerNRecords &&
+                options.midChunkCap != 0u;
+            const std::uint32_t perNRemaining =
+                perNEnabled && options.midChunkCap > recordsInWindow
+                    ? (options.midChunkCap - recordsInWindow)
+                    : 0u;
+            eagerDiscard = predictEagerDsDiscardAspects(
+                std::span<const std::byte>(chunk.slab.data(), chunk.slab.size()),
+                std::span<const DirectWireHandleRef>(chunk.handles),
+                header.recordCount, i + 1u,
+                state_.renderTargets, state_.depthStencil,
+                state_.viewport, state_.scissorRect,
+                state_.renderStates[core::RS_SCISSOR_TEST_ENABLE] != 0u,
+                state_.textures,
+                perNEnabled, perNRemaining,
+                [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
+                [&](const std::array<core::Handle, 4>& rts, core::Handle ds,
+                    std::uint32_t clearFlags, const D9CViewport& vp,
+                    const D9CRect& sc, bool scEn) {
+                  return ops.resolveAttachmentClearFacts(rts, ds, clearFlags, vp, sc, scEn);
+                });
+          }
+          if (!ops.openRenderPass(state_.renderTargets, state_.depthStencil, pending,
+                                  writes, eagerDiscard))
             return fail();
+          activePassEagerDiscard = eagerDiscard;
+          if ((eagerDiscard & 2u) != 0u) ++result.discardedDepthStores;
+          if ((eagerDiscard & 4u) != 0u) ++result.discardedStencilStores;
           if (pending) ++result.pendingClearsFlushed;
           state_.pendingClear.reset();
           state_.onRenderPassOpened(state_.renderTargets, state_.depthStencil, writes);

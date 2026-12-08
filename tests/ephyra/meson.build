@@ -105,3 +105,27 @@ rename_smoke = executable(
   install: false,
 )
 test('dxmt9-ephyra-buffer-rename-ring-smoke', rename_smoke)
+
+pass_store_elision = shared_library(
+  'dxmt9_ephyra_pass_store_elision',
+  ['pass_store_elision_abi.cpp', '../../src/dxmt9/dxmt9_direct_encode_state.cpp',
+   '../../src/dxmt9/dxmt9_direct_wire_storage.cpp'],
+  include_directories: [dxmt9_inc],
+  cpp_args: coverage_args,
+  link_args: ['-fprofile-instr-generate'],
+  install: false,
+)
+alias_target('dxmt9-ephyra-pass-store-elision', pass_store_elision)
+elision_smoke_source = configure_file(
+  input: 'pass_store_elision_abi.h',
+  output: 'pass_store_elision_smoke.c',
+  copy: true,
+)
+elision_smoke = executable(
+  'dxmt9-ephyra-pass-store-elision-smoke',
+  elision_smoke_source,
+  c_args: ['-DDXMT9_EPHYRA_SMOKE_MAIN'],
+  link_with: pass_store_elision,
+  install: false,
+)
+test('dxmt9-ephyra-pass-store-elision-smoke', elision_smoke)
