@@ -110,6 +110,7 @@ private:
     core::ShaderConstantUsageBounds constants{};
     std::uint32_t samplerMask = 0;
     bool readsFfpPs = false;
+    bool hasNon2dOrHighSampler = false;
     bool hasPsLiveness = false;
     shaders::VSOutLayout psLivenessNoFog{};
     shaders::VSOutLayout psLivenessWithFog{};
@@ -135,6 +136,38 @@ private:
   std::size_t constBumpCursor_ = 0;
   std::size_t constBumpUsable_ = 0;
   std::size_t constBumpNextChunk_ = 4096u;
+  bool reserveConstBump(std::size_t bytes, std::size_t align,
+      std::size_t validationTail, WMT::Buffer& outBuffer,
+      std::uint64_t& outOffset, std::byte*& outContents);
+
+  // Lazy dummy backing objects and per-pass tracking for Metal 3 Direct
+  // Argument Buffer binding at slot 30 (`DirectArgbufWriter`).
+  bool ensureArgbufDummyResources();
+  WMT::Reference<WMT::Buffer> argbufDummyBuffer_{};
+  WMT::Reference<WMT::Texture> argbufDummyTexture_{};
+  WMT::Reference<WMT::SamplerState> argbufDummySampler_{};
+  bool argbufTier2Checked_ = false;
+  bool argbufTier2Supported_ = false;
+  std::uint64_t uploadedFfpVsSeq_ = 0;
+  WMT::Buffer uploadedFfpVsBuffer_{};
+  std::uint64_t uploadedFfpVsOffset_ = 0;
+  std::uint64_t uploadedFfpPsSeq_ = 0;
+  WMT::Buffer uploadedFfpPsBuffer_{};
+  std::uint64_t uploadedFfpPsOffset_ = 0;
+  std::array<WMT::Texture, shaders::kArgbufResourceArrayStageCount> currentArgbufFragTex_{};
+  std::array<WMT::SamplerState, shaders::kArgbufResourceArrayStageCount> currentArgbufFragSamp_{};
+  std::array<obj_handle_t, 4> lastArgbufCbufHandles_{};
+  std::array<std::uint64_t, 4> lastArgbufCbufOffsets_{};
+  std::array<obj_handle_t, shaders::kArgbufResourceArrayStageCount> lastArgbufTexHandles_{};
+  std::array<obj_handle_t, shaders::kArgbufResourceArrayStageCount> lastArgbufSampHandles_{};
+  std::uint32_t lastArgbufSlotCount_ = 0;
+  bool hasBoundArgbuf_ = false;
+  bool lastDrawUsedResourceArray_ = false;
+  bool lastPsoArgbufResourceArray_ = false;
+  obj_handle_t boundArgbufVsBuffer_ = NULL_OBJECT_HANDLE;
+  obj_handle_t boundArgbufFsBuffer_ = NULL_OBJECT_HANDLE;
+  std::vector<obj_handle_t> usedArgbufBuffers_{};
+  std::vector<obj_handle_t> usedArgbufTextures_{};
 
   // Per-sequence sub-allocator carved from transientArena_ for UP
   // vertex/index uploads and overflow fan expansions.

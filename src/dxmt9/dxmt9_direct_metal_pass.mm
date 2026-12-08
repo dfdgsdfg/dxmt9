@@ -256,12 +256,22 @@ void MetalDirectBackendOps::resetPerPassEncoderBindings() noexcept {
   bindingShadow_.resetPass();
   hasLastPsoKey_ = false;
   lastPsoKey_ = {};
+  lastPsoArgbufResourceArray_ = false;
   hasBoundDepthState_ = false;
   hasBoundLodBias_ = false;
   lastBoundSamplerLodBias_ = false;
   hasBoundFfpVs_ = false;
   hasBoundFfpPs_ = false;
   hasBoundVolatile_ = false;
+  hasBoundArgbuf_ = false;
+  lastArgbufSlotCount_ = 0;
+  lastDrawUsedResourceArray_ = false;
+  boundArgbufVsBuffer_ = NULL_OBJECT_HANDLE;
+  boundArgbufFsBuffer_ = NULL_OBJECT_HANDLE;
+  currentArgbufFragTex_ = {};
+  currentArgbufFragSamp_ = {};
+  usedArgbufBuffers_.clear();
+  usedArgbufTextures_.clear();
   lastStencilRef_ = 0;
 }
 
