@@ -8,23 +8,27 @@ IDirect3DSurface9 *CreatePeSurface(
     D9CSurface *, IDirect3DDevice9 *, IUnknown *,
     D3D9PeSurfaceTextureContext * = nullptr,
     D3D9PeDiagnosticObserver * = nullptr, bool = true, void * = nullptr,
-    int32_t = 0) noexcept;
+    int32_t = 0, const D9CSurfaceDesc * = nullptr) noexcept;
 IDirect3DTexture9 *CreatePeTexture(
     D9CTexture *, IDirect3DDevice9 *, D3D9PeSurfaceTextureContext * = nullptr,
     D3D9PeDiagnosticObserver * = nullptr, void * = nullptr,
-    int32_t = 0) noexcept;
+    int32_t = 0, const D9CSurfaceDesc * = nullptr, DWORD = 0u) noexcept;
 IDirect3DVolumeTexture9 *CreatePeVolumeTexture(
     D9CTexture *, IDirect3DDevice9 *, D3D9PeSurfaceTextureContext * = nullptr,
-    D3D9PeDiagnosticObserver * = nullptr) noexcept;
+    D3D9PeDiagnosticObserver * = nullptr,
+    const D9CSurfaceDesc * = nullptr, DWORD = 0u) noexcept;
 IDirect3DCubeTexture9 *CreatePeCubeTexture(
     D9CTexture *, IDirect3DDevice9 *, D3D9PeSurfaceTextureContext * = nullptr,
-    D3D9PeDiagnosticObserver * = nullptr) noexcept;
+    D3D9PeDiagnosticObserver * = nullptr,
+    const D9CSurfaceDesc * = nullptr, DWORD = 0u) noexcept;
 IDirect3DVertexBuffer9 *CreatePeVertexBuffer(
     D9CBuffer *, IDirect3DDevice9 *, D3D9PeBufferContext * = nullptr,
-    D3D9PeDiagnosticObserver * = nullptr) noexcept;
+    D3D9PeDiagnosticObserver * = nullptr,
+    const D9CBufferDesc * = nullptr) noexcept;
 IDirect3DIndexBuffer9 *CreatePeIndexBuffer(
     D9CBuffer *, IDirect3DDevice9 *, D3D9PeBufferContext * = nullptr,
-    D3D9PeDiagnosticObserver * = nullptr) noexcept;
+    D3D9PeDiagnosticObserver * = nullptr,
+    const D9CBufferDesc * = nullptr) noexcept;
 IDirect3DVertexShader9 *CreatePeVertexShader(
     D9CShader *, IDirect3DDevice9 *, std::uint64_t,
     D3D9PeShaderDeclarationContext * = nullptr) noexcept;

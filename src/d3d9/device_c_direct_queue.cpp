@@ -80,10 +80,13 @@ bool drainDirectQueueForTextureLock(D9CTexture* texture, std::uint32_t) {
   return true;
 }
 
-bool drainDirectQueueForTextureUnlock(D9CTexture* texture) {
+bool drainDirectQueueForTextureUnlock(D9CTexture* texture, std::uint32_t level) {
   if (!texture || !texture->device) return true;
   if (directQueueTerminal(texture->device)) return false;
   if (!texture->obj) return true;
+  if (texture->readOnlyLockedLevels.contains(level)) {
+    return true;
+  }
   if (!texture->everAdmittedToDirectWire.load(std::memory_order_acquire)) {
     return true;
   }
@@ -111,6 +114,13 @@ bool drainDirectQueueForSurfaceUnlock(D9CSurface* surface) {
   if (!surface || !surface->device) return true;
   if (directQueueTerminal(surface->device)) return false;
   if (!surface->obj) return true;
+  if (surface->ownerTex) {
+    if (surface->ownerTex->readOnlyLockedLevels.contains(surface->ownerLevel)) {
+      return true;
+    }
+  } else if (surface->readOnlyLocked) {
+    return true;
+  }
   if (!surface->ownerTex) {
     return true;
   }

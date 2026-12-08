@@ -1437,7 +1437,10 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(
             return D3DERR_DEVICELOST;
         }
         const bool advanceRetainerEpoch =
-            reason == PeRecorderFlushReason::Present;
+            reason == PeRecorderFlushReason::StateBlock ||
+            (reason == PeRecorderFlushReason::Present &&
+             (!semanticRecorderState_ ||
+              (semanticRecorderState_->presentEpochCounter++ & 63u) == 0u));
         (void)semanticOwner->settle(advanceRetainerEpoch);
         if (semanticRecorderState_) semanticRecorderState_->chunkRetainedStreamMask = 0u;
         if (semanticRecorderState_) semanticRecorderState_->cadenceBytes = 0u;

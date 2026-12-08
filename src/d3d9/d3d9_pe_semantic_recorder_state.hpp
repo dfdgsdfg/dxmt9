@@ -169,4 +169,7 @@ struct PeProductionSemanticRecorderState {
   std::size_t peStagedUploadCapacity = 0u;
   std::vector<D9CBufferRangeUpload> peStagedUploadRanges{};
   std::uint32_t peStagedActiveLocks = 0u;
+  std::uint64_t presentEpochCounter = 0u;
+  IDirect3DSurface9* implicitDepthStencilSurface = nullptr;
+  bool implicitDepthStencilAbsent = false;
 };

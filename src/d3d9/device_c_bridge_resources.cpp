@@ -151,7 +151,7 @@ extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* arg0, uint32_t level, D9
 }
 
 extern "C" int32_t dxmt9c_texture_unlock_rect(D9CTexture* arg0, uint32_t level) {
-  if (!dxmt9::d3d9::drainDirectQueueForTextureUnlock(arg0)) {
+  if (!dxmt9::d3d9::drainDirectQueueForTextureUnlock(arg0, level)) {
     return dxmt9::core::D3DERR_DEVICELOST;
   }
   return dxmt9p_texture_unlock_rect(arg0, level);
