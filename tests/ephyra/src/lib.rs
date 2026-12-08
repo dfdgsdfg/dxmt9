@@ -217,6 +217,115 @@ pub fn pass_store_elision_sequence(commands: &[ElisionCommand]) -> ElisionResult
     unsafe { dxmt9_ephyra_pass_store_elision(commands.as_ptr(), commands.len()) }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PeStateBlockCommand {
+    pub op: u32,
+    pub bank: u32,
+    pub start: u32,
+    pub count: u32,
+    pub value: u32,
+    pub flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PeStateBlockResult {
+    pub steps: u64,
+    pub commit_transitions: u64,
+    pub stateblock_transitions: u64,
+    pub const_writes: u64,
+    pub const_flushes: u64,
+    pub leaked_refs: u64,
+    pub warm_heap_allocs: u64,
+    pub error: u32,
+    pub failed_step: u32,
+}
+
+#[link(name = "dxmt9_ephyra_pe_recorder_stateblock")]
+extern "C" {
+    fn dxmt9_ephyra_pe_recorder_stateblock(
+        commands: *const PeStateBlockCommand,
+        count: usize,
+    ) -> PeStateBlockResult;
+}
+
+pub fn pe_recorder_stateblock_sequence(commands: &[PeStateBlockCommand]) -> PeStateBlockResult {
+    unsafe { dxmt9_ephyra_pe_recorder_stateblock(commands.as_ptr(), commands.len()) }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct QueryCommand {
+    pub op: u32,
+    pub query: u32,
+    pub value: u32,
+    pub flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct QueryResult {
+    pub steps: u64,
+    pub begins: u64,
+    pub ends: u64,
+    pub scope_samples: u64,
+    pub flush_polls: u64,
+    pub ready_reads: u64,
+    pub saturated_checks: u64,
+    pub warm_heap_allocs: u64,
+    pub error: u32,
+    pub failed_step: u32,
+}
+
+#[link(name = "dxmt9_ephyra_query_lifecycle")]
+extern "C" {
+    fn dxmt9_ephyra_query_lifecycle(commands: *const QueryCommand, count: usize) -> QueryResult;
+}
+
+pub fn query_lifecycle_sequence(commands: &[QueryCommand]) -> QueryResult {
+    unsafe { dxmt9_ephyra_query_lifecycle(commands.as_ptr(), commands.len()) }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ShaderLoweringCommand {
+    pub op: u32,
+    pub stage: u32,
+    pub major: u32,
+    pub opcode_kind: u32,
+    pub reg_index: u32,
+    pub flags: u32,
+    pub seed: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShaderLoweringResult {
+    pub steps: u64,
+    pub vertex_translations: u64,
+    pub fragment_translations: u64,
+    pub paired_translations: u64,
+    pub adversarial_inputs: u64,
+    pub adversarial_rejected: u64,
+    pub pso_slots_published: u64,
+    pub max_msl_bytes: u64,
+    pub error: u32,
+    pub failed_step: u32,
+}
+
+#[link(name = "dxmt9_ephyra_d3dbc_msl_lowering")]
+extern "C" {
+    fn dxmt9_ephyra_run_d3dbc_msl(
+        commands: *const ShaderLoweringCommand,
+        count: usize,
+    ) -> ShaderLoweringResult;
+}
+
+pub fn d3dbc_msl_lowering_sequence(commands: &[ShaderLoweringCommand]) -> ShaderLoweringResult {
+    unsafe { dxmt9_ephyra_run_d3dbc_msl(commands.as_ptr(), commands.len()) }
+}
+
 pub fn put(bytes: &mut [u8], offset: usize, value: u32) {
     bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
 }
