@@ -1675,6 +1675,7 @@ struct BufferRangeUploadSpec {
   u64 dstOffset = 0;
   u32 srcOffset = 0;
   u32 size = 0;
+  u32 flags = 0;
 };
 
 class BackendDevice {

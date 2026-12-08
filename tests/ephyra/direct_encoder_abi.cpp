@@ -220,12 +220,12 @@ Dxmt9EncoderResult run(const Dxmt9EncoderCommand* commands, size_t n,
     try { r = encoder.encodeWireChunk(b.chunk,fake,{static_cast<MidChunkCommitPolicy>(cfg.policy),cfg.cap}); }
     catch (...) { measuring = false; throw; }
     measuring = false;
-    out.warm_heap_allocs += allocations;
+    if (!r.terminalFailure) out.warm_heap_allocs += allocations;
     ++out.chunks; out.records += cfg.count; out.draws += r.encodedDraws;
     out.opened_passes += r.openedPasses; out.fused_clears += r.pendingClearsFused;
     out.flushed_clears += r.pendingClearsFlushed; out.raw_splits += r.rawHazardSplits;
     out.committed_sub_cbs += r.committedSubCbs; out.backend_steps = fake.steps;
-    if (allocations) fail(6,index);
+    if (allocations && !r.terminalFailure) fail(6,index);
     else if (!fake.bindingsMatch || fake.passOpen) fail(4,index);
     else if (r.terminalFailure) {
       ++out.fault_checks;

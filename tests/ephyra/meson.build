@@ -82,3 +82,26 @@ shadow_smoke = executable(
   install: false,
 )
 test('dxmt9-ephyra-direct-binding-shadow-smoke', shadow_smoke)
+
+buffer_rename_ring = shared_library(
+  'dxmt9_ephyra_buffer_rename_ring',
+  ['buffer_rename_ring_abi.cpp'],
+  include_directories: [dxmt9_inc],
+  cpp_args: coverage_args,
+  link_args: ['-fprofile-instr-generate'],
+  install: false,
+)
+alias_target('dxmt9-ephyra-buffer-rename-ring', buffer_rename_ring)
+rename_smoke_source = configure_file(
+  input: 'buffer_rename_ring_abi.h',
+  output: 'buffer_rename_ring_smoke.c',
+  copy: true,
+)
+rename_smoke = executable(
+  'dxmt9-ephyra-buffer-rename-ring-smoke',
+  rename_smoke_source,
+  c_args: ['-DDXMT9_EPHYRA_SMOKE_MAIN'],
+  link_with: buffer_rename_ring,
+  install: false,
+)
+test('dxmt9-ephyra-buffer-rename-ring-smoke', rename_smoke)

@@ -1705,7 +1705,8 @@ extern "C" int32_t dxmt9c_device_upload_buffer_ranges(
       return dxmt9::core::D3DERR_INVALIDCALL;
     }
     const auto& r = ranges[i];
-    if (r.srcOffset > dataBytes || r.size > dataBytes - r.srcOffset) {
+    if ((r.flags & ~D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) != 0u ||
+        r.srcOffset > dataBytes || r.size > dataBytes - r.srcOffset) {
       return dxmt9::core::D3DERR_INVALIDCALL;
     }
     specsSpan[i] = {
@@ -1713,6 +1714,7 @@ extern "C" int32_t dxmt9c_device_upload_buffer_ranges(
         .dstOffset = r.dstOffset,
         .srcOffset = r.srcOffset,
         .size = r.size,
+        .flags = r.flags,
     };
     totalBytes += r.size;
   }

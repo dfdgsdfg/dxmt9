@@ -386,12 +386,17 @@ enum {
 #define D9C_COMMAND_CHUNK_SEGMENTED_TRANSPORT_V1 1u
 #define D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES (32u * 1024u * 1024u)
 
+#define D9C_BUFFER_RANGE_UPLOAD_FLAG_NONE 0u
+#define D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD 0x00000001u
+
 typedef struct D9CBufferRangeUpload {
     uint64_t objectId;
     uint32_t generation;
     uint32_t dstOffset;
     uint32_t srcOffset;
     uint32_t size;
+    uint32_t flags;
+    uint32_t reserved;
 } D9CBufferRangeUpload;
 
 typedef struct D9CCommandChunkWireHeader {

@@ -305,8 +305,21 @@ class DeviceImpl final : public Device {
   bool uploadBufferDataRanges(
       std::span<const core::BufferRangeUploadSpec> ranges,
       std::span<const std::uint8_t> data) override {
+    bool hasDiscard = false;
+    for (const auto& r : ranges) {
+      if ((r.flags & 1u) != 0u) {
+        hasDiscard = true;
+        break;
+      }
+    }
+    uint64_t completedSeqId = 0u;
+    if (hasDiscard) {
+      std::lock_guard lock(queue_.mutex_);
+      completedSeqId = queue_.completedSeqId_;
+    }
     return queue_.pool().uploadBufferDataRanges(
-        ranges, data.empty() ? nullptr : data.data(), data.size());
+        wmt_device_, ranges, data.empty() ? nullptr : data.data(), data.size(),
+        completedSeqId);
   }
   bool bufferHasVersionedBacking(core::BufferHandle handle) override {
     return queue_.pool().bufferHasVersionedBacking(handle.value);

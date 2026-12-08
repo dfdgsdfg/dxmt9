@@ -23,6 +23,17 @@ bool dxmt9PeStageNoOverwriteBuffersEnabled() noexcept {
   }();
   return enabled;
 }
+
+bool dxmt9PeStageDiscardBuffersEnabled() noexcept {
+  static const bool enabled = []() {
+    const char* env = std::getenv("DXMT9_PE_STAGE_DISCARD_BUFFERS");
+    if (!env || !*env) {
+      return true;
+    }
+    return dxmt9::util::getenvFlag("DXMT9_PE_STAGE_DISCARD_BUFFERS");
+  }();
+  return enabled;
+}
 }  // namespace
 
 PeProductionSemanticBatchOwner* D3D9DeviceImpl::semanticBatchOwner() noexcept {
@@ -1019,14 +1030,18 @@ HRESULT D3D9DeviceImpl::flushPeStagedBufferUploadsLocked() noexcept {
     return hr;
 }
 
-bool D3D9DeviceImpl::TryAcquireStagedNoOverwriteForChild(
+bool D3D9DeviceImpl::TryAcquireStagedDynamicForChild(
     const dxmt9::d3d9::pe::BufferRef& buffer,
     std::uint32_t dstOffset,
     std::uint32_t size,
+    bool isDiscard,
     void** outPtr,
     std::uint32_t& outSrcOffset) noexcept {
     (void)dstOffset;
-    if (!dxmt9PeStageNoOverwriteBuffersEnabled() || !outPtr ||
+    const bool pathEnabled = isDiscard
+        ? dxmt9PeStageDiscardBuffersEnabled()
+        : dxmt9PeStageNoOverwriteBuffersEnabled();
+    if (!pathEnabled || !outPtr ||
         size == 0u || size > kPeStagedMaxSingleRange || !buffer.valid() ||
         !semanticRecorderState_) {
         return false;
@@ -1070,11 +1085,12 @@ bool D3D9DeviceImpl::TryAcquireStagedNoOverwriteForChild(
     }
 }
 
-void D3D9DeviceImpl::CommitStagedNoOverwriteForChild(
+void D3D9DeviceImpl::CommitStagedDynamicForChild(
     const dxmt9::d3d9::pe::BufferRef& buffer,
     std::uint32_t dstOffset,
     std::uint32_t srcOffset,
-    std::uint32_t size) noexcept {
+    std::uint32_t size,
+    bool isDiscard) noexcept {
     if (!semanticRecorderState_) {
         return;
     }
@@ -1092,8 +1108,11 @@ void D3D9DeviceImpl::CommitStagedNoOverwriteForChild(
         size > stagedSize - srcOffset) {
         return;
     }
+    const std::uint32_t uploadFlags = isDiscard
+        ? D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD
+        : D9C_BUFFER_RANGE_UPLOAD_FLAG_NONE;
     try {
-        if (!stagedRanges.empty()) {
+        if (!isDiscard && !stagedRanges.empty()) {
             auto& last = stagedRanges.back();
             if (last.objectId == buffer.identity.objectId &&
                 last.generation == buffer.identity.generation &&
@@ -1109,10 +1128,31 @@ void D3D9DeviceImpl::CommitStagedNoOverwriteForChild(
             .dstOffset = dstOffset,
             .srcOffset = srcOffset,
             .size = size,
+            .flags = uploadFlags,
+            .reserved = 0u,
         });
     } catch (...) {
         (void)flushPeStagedBufferUploadsLocked();
     }
+}
+
+bool D3D9DeviceImpl::TryAcquireStagedNoOverwriteForChild(
+    const dxmt9::d3d9::pe::BufferRef& buffer,
+    std::uint32_t dstOffset,
+    std::uint32_t size,
+    void** outPtr,
+    std::uint32_t& outSrcOffset) noexcept {
+    return TryAcquireStagedDynamicForChild(
+        buffer, dstOffset, size, /*isDiscard=*/false, outPtr, outSrcOffset);
+}
+
+void D3D9DeviceImpl::CommitStagedNoOverwriteForChild(
+    const dxmt9::d3d9::pe::BufferRef& buffer,
+    std::uint32_t dstOffset,
+    std::uint32_t srcOffset,
+    std::uint32_t size) noexcept {
+    CommitStagedDynamicForChild(
+        buffer, dstOffset, srcOffset, size, /*isDiscard=*/false);
 }
 
 HRESULT D3D9DeviceImpl::FlushStagedBufferUploadsIfPendingForChild() noexcept {

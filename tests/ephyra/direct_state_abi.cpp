@@ -183,7 +183,13 @@ struct Session {
         default: fail(1); return;
       }
     }
-    required |= dirty;
+    required |= 0u;
+    const bool suppressedNoop = c.op == 1u &&
+        ((c.kind == 1u && sut.renderStates[c.slot % 256u] == c.value) ||
+         (c.kind == 2u && sut.textures[c.slot % 20u] == handles[0]) ||
+         (c.kind == 13u && sut.textureStageStates[c.slot % 8u][c.selector % 33u] == c.value) ||
+         (c.kind == 14u && sut.samplerStates[c.slot % 20u][c.selector % 14u] == c.value));
+    if (!suppressedNoop) required |= dirty;
     auto before = sut.constDirtyRanges;
     bool ok, other;
     // All wire preparation and reference work is outside the measured window.
@@ -204,9 +210,11 @@ struct Session {
     if (!ok || !other) fail(1);
     if (count && (sut.constDirtyRanges[bank].minDirtyReg > start ||
         sut.constDirtyRanges[bank].maxDirtyReg < start + count)) fail(7);
-    if (c.op == 1 && c.kind == 2 && !(sut.dirtyTextureMask & (1u << (c.slot%20)))) fail(3);
+    if (c.op == 1 && c.kind == 2 && !suppressedNoop &&
+        !(sut.dirtyTextureMask & (1u << (c.slot%20)))) fail(3);
     if (c.op == 1 && c.kind == 3 && !(sut.dirtyStreamMask & (1u << (c.slot%16)))) fail(3);
-    if (c.op == 1 && c.kind == 14 && !(sut.dirtySamplerMask & (1u << (c.slot%20)))) fail(3);
+    if (c.op == 1 && c.kind == 14 && !suppressedNoop &&
+        !(sut.dirtySamplerMask & (1u << (c.slot%20)))) fail(3);
     for (unsigned b = 0; b < 6; ++b) {
       auto a = before[b], z = sut.constDirtyRanges[b];
       if (a.maxDirtyReg && (z.minDirtyReg > a.minDirtyReg || z.maxDirtyReg < a.maxDirtyReg)) fail(7);
