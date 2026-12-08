@@ -435,12 +435,16 @@ std::string readVertexOutputMapping(const VertexOutputMapping& mapping,
                                     const std::string& outTexcoord,
                                     const std::string& outFogFactor,
                                     const std::string& outPointSize,
-                                    u32 maxTexcoordIndex = kMaxTextureStages - 1u) {
+                                    u32 maxTexcoordIndex = kMaxTextureStages - 1u,
+                                    bool texcoordArray = true) {
   switch (mapping.target) {
     case VertexOutputMapping::Target::Position:
       return outPosition;
-    case VertexOutputMapping::Target::Texcoord:
-      return outTexcoord + "[" + std::to_string(std::min<u32>(mapping.index, maxTexcoordIndex)) + "]";
+    case VertexOutputMapping::Target::Texcoord: {
+      const u32 idx = std::min<u32>(mapping.index, maxTexcoordIndex);
+      return texcoordArray ? (outTexcoord + "[" + std::to_string(idx) + "]")
+                           : (outTexcoord + std::to_string(idx));
+    }
     case VertexOutputMapping::Target::Color:
       return outColor;
     case VertexOutputMapping::Target::SecondaryColor:
@@ -508,7 +512,10 @@ std::string constantDestinationTarget(const D3DRegisterRef& dst, bool vertexStag
          + std::to_string(constantRegisterMaxIndex(dst.kind, vertexStage)) + ")]";
 }
 
-std::string tempDestinationTarget(const D3DRegisterRef& dst, u32 maxIndex) {
+std::string tempDestinationTarget(const D3DRegisterRef& dst, u32 maxIndex, bool tempArray = true) {
+  if (!tempArray && dst.relAddrToken == 0u) {
+    return "r" + std::to_string(dst.index);
+  }
   if (dst.relAddrToken == 0u) {
     return "r[" + std::to_string(dst.index) + "]";
   }
@@ -516,7 +523,12 @@ std::string tempDestinationTarget(const D3DRegisterRef& dst, u32 maxIndex) {
          ", 0, " + std::to_string(maxIndex) + ")]";
 }
 
-std::string texcoordDestinationTarget(const D3DRegisterRef& dst, u32 maxIndex = kMaxTextureStages - 1u) {
+std::string texcoordDestinationTarget(const D3DRegisterRef& dst,
+                                      u32 maxIndex = kMaxTextureStages - 1u,
+                                      bool texcoordArray = true) {
+  if (!texcoordArray && dst.relAddrToken == 0u) {
+    return "outTexcoord" + std::to_string(std::min<u32>(dst.index, maxIndex));
+  }
   if (dst.relAddrToken == 0u) {
     return "outTexcoord[" + std::to_string(std::min<u32>(dst.index, maxIndex)) + "]";
   }
@@ -882,6 +894,64 @@ VertexOutputScratchUsage collectVertexOutputScratchUsage(
   return usage;
 }
 
+struct VertexScratchUsage {
+  u32 tempMask = 0;
+  u32 texcoordMask = 0;
+  bool tempIndexed = false;
+  bool texcoordIndexed = false;
+};
+
+VertexScratchUsage collectVertexScratchUsage(
+    const SpirvModule& module,
+    const VertexOutputSemantics& outputSemantics) {
+  VertexScratchUsage usage{};
+  if (module.stage != D3DShaderStage::Vertex) {
+    return usage;
+  }
+  for (const auto& instruction : module.instructions) {
+    if (instruction.opcode == kD3DSIO_DCL ||
+        instruction.opcode == kD3DSIO_COMMENT ||
+        instruction.opcode == kD3DSIO_PHASE) {
+      continue;
+    }
+    for (size_t i = 0; i < instruction.operands.size(); ++i) {
+      if ((instruction.opcode == kD3DSIO_DEF ||
+           instruction.opcode == kD3DSIO_DEFI ||
+           instruction.opcode == kD3DSIO_DEFB) &&
+          i > 0) {
+        continue;
+      }
+      if ((instruction.opcode == kD3DSIO_LABEL ||
+           instruction.opcode == kD3DSIO_CALL ||
+           instruction.opcode == kD3DSIO_CALLNZ) &&
+          i == 0) {
+        continue;
+      }
+      const auto reg = decodeOperandRegister(instruction, i, module.stage);
+      if (reg.kind == D3DRegisterKind::Temp) {
+        if (reg.relAddrToken != 0u || reg.index >= 32u) {
+          usage.tempIndexed = true;
+        } else {
+          usage.tempMask |= (1u << reg.index);
+        }
+      } else if (reg.kind == D3DRegisterKind::TexCoordOut) {
+        if (reg.relAddrToken != 0u) {
+          usage.texcoordIndexed = true;
+        } else if (auto mapped = vertexOutputMapping(reg, &outputSemantics)) {
+          if (mapped->target == VertexOutputMapping::Target::Texcoord) {
+            usage.texcoordMask |=
+                (1u << std::min<u32>(mapped->index, kMaxTextureStages - 1u));
+          }
+        } else {
+          usage.texcoordMask |=
+              (1u << std::min<u32>(reg.index, kMaxTextureStages - 1u));
+        }
+      }
+    }
+  }
+  return usage;
+}
+
 VertexInputReadUsage collectVertexInputReadUsage(const SpirvModule& module) {
   VertexInputReadUsage usage{};
   if (module.stage != D3DShaderStage::Vertex) {
@@ -929,10 +999,15 @@ std::string readOperandExpression(const D3DDecodedInstruction& instruction, cons
                                   const std::string& predicatePrefix,
                                   const VertexOutputSemantics* vertexOutputSemantics = nullptr,
                                   u32 maxTempIndex = 31u,
-                                  u32 maxTexcoordIndex = kMaxTextureStages - 1u) {
+                                  u32 maxTexcoordIndex = kMaxTextureStages - 1u,
+                                  bool tempArray = true,
+                                  bool texcoordArray = true) {
   (void)instruction;
   switch (reg.kind) {
     case D3DRegisterKind::Temp:
+      if (!tempArray && reg.relAddrToken == 0u) {
+        return tempPrefix + std::to_string(reg.index);
+      }
       if (reg.relAddrToken != 0u) {
         return tempPrefix + "[clamp(" + relAddrExpression(reg.relAddrToken) + " + " +
                std::to_string(reg.index) + ", 0, " + std::to_string(maxTempIndex) + ")]";
@@ -1012,8 +1087,11 @@ std::string readOperandExpression(const D3DDecodedInstruction& instruction, cons
         if (auto mapped = vertexOutputMapping(reg, vertexOutputSemantics)) {
           return readVertexOutputMapping(*mapped, outPosition, outColor, outSecondaryColor,
                                          outTexcoord, outFogFactor, outPointSize,
-                                         maxTexcoordIndex);
+                                         maxTexcoordIndex, texcoordArray);
         }
+      }
+      if (!texcoordArray && reg.relAddrToken == 0u) {
+        return outTexcoord + std::to_string(std::min<u32>(reg.index, maxTexcoordIndex));
       }
       return outTexcoord + "[" + std::to_string(std::min<u32>(reg.index, maxTexcoordIndex)) + "]";
     case D3DRegisterKind::ColorOut:
@@ -1341,7 +1419,8 @@ size_t sourceOperandBegin(const D3DDecodedInstruction& instruction) {
   return sourceBegin;
 }
 
-shaders::VSOutLayout collectFragmentVaryingLiveness(const SpirvModule& module) {
+shaders::VSOutLayout collectFragmentVaryingLiveness(const SpirvModule& module,
+                                                       bool includeFogTail = true) {
   auto layout = shaders::minimalVSOutLayout();
   // texcoord0 stays present so dxmt9_select_texcoord's fallback lane is always
   // valid even when an emitted helper is present but no shader body calls it.
@@ -1362,10 +1441,10 @@ shaders::VSOutLayout collectFragmentVaryingLiveness(const SpirvModule& module) {
     }
   }
 
-  // The translated fragment tail always emits runtime D3D9 alpha/fog handling
-  // and passes in.fogFactor to dxmt9_apply_fog. Even when ffpPs.fogMode is zero
-  // at runtime, Metal must type-check the field.
-  layout.fogFactor = true;
+  // Only keep fogFactor for the fragment tail when fog can actually be emitted.
+  if (includeFogTail) {
+    layout.fogFactor = true;
+  }
 
   if (const char* mode = std::getenv("DXMT_DEBUG_FRAGMENT_MODE");
       mode && mode[0] != '\0') {
@@ -1648,6 +1727,9 @@ std::string translateSpirvToMsl(const SpirvModule& module,
     const auto outputSemantics = collectVertexOutputSemantics(module);
     [[maybe_unused]] const auto outputScratchUsage =
         collectVertexOutputScratchUsage(module, outputSemantics, context.vsOutLayout);
+    const auto scratchUsage = collectVertexScratchUsage(module, outputSemantics);
+    const bool useTempArray = scratchUsage.tempIndexed;
+    const bool useTexcoordArray = scratchUsage.texcoordIndexed;
     const u32 texcoordScratchCount = kMaxTextureStages;
     const u32 texcoordScratchMaxIndex = texcoordScratchCount - 1u;
     const auto vertexSamplerUsage = collectVertexSamplerUsage(module);
@@ -1729,9 +1811,17 @@ std::string translateSpirvToMsl(const SpirvModule& module,
     out << "  float4 outPosition = float4(dxmt9_positions[vid % 3], 0.0, 1.0);\n";
     out << "  float4 outColor = float4(1.0f);\n";
     out << "  float4 outSecondaryColor = float4(0.0f);\n";
-    out << "  float4 outTexcoord[" << texcoordScratchCount << "];\n";
-    out << "  for (uint i = 0; i < " << texcoordScratchCount
-        << "u; ++i) { outTexcoord[i] = float4(0.0f, 0.0f, 0.0f, 1.0f); }\n";
+    if (useTexcoordArray) {
+      out << "  float4 outTexcoord[" << texcoordScratchCount << "];\n";
+      out << "  for (uint i = 0; i < " << texcoordScratchCount
+          << "u; ++i) { outTexcoord[i] = float4(0.0f, 0.0f, 0.0f, 1.0f); }\n";
+    } else {
+      for (u32 i = 0; i < texcoordScratchCount; ++i) {
+        if ((scratchUsage.texcoordMask & (1u << i)) != 0u) {
+          out << "  float4 outTexcoord" << i << " = float4(0.0f, 0.0f, 0.0f, 1.0f);\n";
+        }
+      }
+    }
     out << "  float4 ignoredTexcoord = float4(0.0f);\n";
     out << "  float outFogFactor = 1.0f;\n";
     // D3D9 applies D3DRS_POINTSIZE when the programmable VS does not
@@ -1749,8 +1839,11 @@ std::string translateSpirvToMsl(const SpirvModule& module,
       }
       for (size_t i = 0; i < kMaxTextureStages; ++i) {
         if (!shaders::vsoutEmitTexcoord(context.vsOutLayout, i)) continue;
+        const std::string srcExpr =
+            useTexcoordArray ? ("outTexcoord[" + std::to_string(i) + "]")
+                             : "float4(0.0f, 0.0f, 0.0f, 1.0f)";
         out << "  out.texcoord" << i << " = "
-            << vsoutFloat4Write(context, "outTexcoord[" + std::to_string(i) + "]")
+            << vsoutFloat4Write(context, srcExpr)
             << ";\n";
       }
       if (shaders::vsoutEmitFogFactor(context.vsOutLayout)) {
@@ -1902,14 +1995,21 @@ std::string translateSpirvToMsl(const SpirvModule& module,
       auto constantUsage = collectConstantUsage(module);
       promoteIndexedConstantDestinations(constantUsage, module, true);
       const auto constantAccess = makeConstantAccess(module, true, constantUsage);
-      // R-SHADER-AIR-SIZE: VS keeps the conservative full 32-temp array. FS
-      // sizing is always-on, but the rejected VS trim regressed SFIV
-      // stage-transition overlays. Keep collecting maxTempIndex as a pure
-      // analysis result without changing the default VS source shape.
+      // Scalarize non-indexed VS temps (`float4 r0 = float4(0.0f);`) so AGX can
+      // promote every register into SSA without 512-byte stack frames; fall
+      // back to `float4 r[32]` only when dynamic relative indexing exists.
       const u32 tempCount = 32u;
-	    out << "  float4 r[" << tempCount << "];\n";
-	    out << "  for (uint i = 0; i < " << tempCount
-	        << "u; ++i) { r[i] = float4(0.0f); }\n";
+      if (useTempArray) {
+        out << "  float4 r[" << tempCount << "];\n";
+        out << "  for (uint i = 0; i < " << tempCount
+            << "u; ++i) { r[i] = float4(0.0f); }\n";
+      } else {
+        for (u32 i = 0; i < tempCount; ++i) {
+          if ((scratchUsage.tempMask & (1u << i)) != 0u) {
+            out << "  float4 r" << i << " = float4(0.0f);\n";
+          }
+        }
+      }
 	    emitConstantBindings(out, true, constantUsage, constantAccess);
     emitPredicateBindings(out, shaderUsesPredicateRegisters(module));
     std::vector<FlowBlock> controlStack;
@@ -1955,7 +2055,7 @@ std::string translateSpirvToMsl(const SpirvModule& module,
                                                  "outPosition", "outColor", "outSecondaryColor", "outTexcoord",
                                                  "outFogFactor", "outPointSize", "r", constantAccess,
                                                  "p", &outputSemantics, tempCount - 1u,
-                                                 texcoordScratchMaxIndex);
+                                                 texcoordScratchMaxIndex, useTempArray, useTexcoordArray);
         expr = applySwizzle(expr, decodeSwizzle(token));
         expr = applySourceModifier(std::move(expr), decodeSourceModifier(token));
         return expr;
@@ -1979,7 +2079,7 @@ std::string translateSpirvToMsl(const SpirvModule& module,
                                                    "outPosition", "outColor", "outSecondaryColor", "outTexcoord",
                                                    "outFogFactor", "outPointSize", "r", constantAccess,
                                                    "p", &outputSemantics, tempCount - 1u,
-                                                   texcoordScratchMaxIndex);
+                                                   texcoordScratchMaxIndex, useTempArray, useTexcoordArray);
           expr = "(" + expr + ")." + componentName(decodeSwizzle(token)[0]);
           return applyScalarSourceModifier(std::move(expr), mod);
         }
@@ -2013,7 +2113,8 @@ std::string translateSpirvToMsl(const SpirvModule& module,
 	      if (index >= texcoordScratchCount) {
 	        return std::string("ignoredTexcoord");
 	      }
-	      return std::string("outTexcoord[") + std::to_string(index) + "]";
+	      return useTexcoordArray ? (std::string("outTexcoord[") + std::to_string(index) + "]")
+	                              : (std::string("outTexcoord") + std::to_string(index));
 	    };
       auto sampleCoord = [&](u32 sampler, const std::string& coord) {
         return sampleCoordExpression(samplerTextureType(module, context, sampler), coord, false);
@@ -2270,7 +2371,7 @@ std::string translateSpirvToMsl(const SpirvModule& module,
           const auto value = readSrc(1);
           switch (dst.kind) {
             case D3DRegisterKind::Temp:
-              emitMaskedAssign(tempDestinationTarget(dst, tempCount - 1u), value, dstMask);
+              emitMaskedAssign(tempDestinationTarget(dst, tempCount - 1u, useTempArray), value, dstMask);
               break;
             case D3DRegisterKind::RastOut:
               if (dst.index == 0) {
@@ -2294,9 +2395,9 @@ std::string translateSpirvToMsl(const SpirvModule& module,
               break;
             case D3DRegisterKind::TexCoordOut:
               if (dst.relAddrToken != 0u) {
-                emitMaskedAssign(texcoordDestinationTarget(dst, texcoordScratchMaxIndex), value, dstMask);
+                emitMaskedAssign(texcoordDestinationTarget(dst, texcoordScratchMaxIndex, useTexcoordArray), value, dstMask);
               } else if (!emitVertexOutputAssign(dst, value, dstMask)) {
-                emitMaskedAssign(texcoordDestinationTarget(dst, texcoordScratchMaxIndex), value, dstMask);
+                emitMaskedAssign(texcoordDestinationTarget(dst, texcoordScratchMaxIndex, useTexcoordArray), value, dstMask);
               }
               break;
             case D3DRegisterKind::ColorOut:
@@ -2600,7 +2701,7 @@ std::string translateSpirvToMsl(const SpirvModule& module,
           }
           switch (dst.kind) {
             case D3DRegisterKind::Temp:
-              emitMaskedAssign(tempDestinationTarget(dst, tempCount - 1u), value, dstMask);
+              emitMaskedAssign(tempDestinationTarget(dst, tempCount - 1u, useTempArray), value, dstMask);
               break;
             case D3DRegisterKind::RastOut:
               if (dst.index == 0) {
@@ -2624,9 +2725,9 @@ std::string translateSpirvToMsl(const SpirvModule& module,
               break;
             case D3DRegisterKind::TexCoordOut:
               if (dst.relAddrToken != 0u) {
-                emitMaskedAssign(texcoordDestinationTarget(dst, texcoordScratchMaxIndex), value, dstMask);
+                emitMaskedAssign(texcoordDestinationTarget(dst, texcoordScratchMaxIndex, useTexcoordArray), value, dstMask);
               } else if (!emitVertexOutputAssign(dst, value, dstMask)) {
-                emitMaskedAssign(texcoordDestinationTarget(dst, texcoordScratchMaxIndex), value, dstMask);
+                emitMaskedAssign(texcoordDestinationTarget(dst, texcoordScratchMaxIndex, useTexcoordArray), value, dstMask);
               }
               break;
             case D3DRegisterKind::ColorOut:
@@ -2753,8 +2854,13 @@ std::string translateSpirvToMsl(const SpirvModule& module,
     {
       for (size_t i = 0; i < kMaxTextureStages; ++i) {
         if (!shaders::vsoutEmitTexcoord(context.vsOutLayout, i)) continue;
+        const std::string srcExpr =
+            useTexcoordArray ? ("outTexcoord[" + std::to_string(i) + "]")
+                             : ((scratchUsage.texcoordMask & (1u << i)) != 0u
+                                    ? ("outTexcoord" + std::to_string(i))
+                                    : "float4(0.0f, 0.0f, 0.0f, 1.0f)");
         out << "  out.texcoord" << i << " = "
-            << vsoutFloat4Write(context, "outTexcoord[" + std::to_string(i) + "]")
+            << vsoutFloat4Write(context, srcExpr)
             << ";\n";
       }
     }
@@ -4261,7 +4367,14 @@ std::string makeTranslatedFragmentSource(const ::dxmt9::core::ShaderRef& shader,
     const ::dxmt9::core::ShaderRef& shader,
     const ::dxmt9::drawshader::ShaderSourceContext& context) {
   auto module = detail_::translateD3DBytecodeToSpirv(shader, /*vertex=*/false, context);
-  return detail_::collectFragmentVaryingLiveness(module);
+  return detail_::collectFragmentVaryingLiveness(
+      module, context.fogActive && !context.stripFogForDebug);
+}
+
+::dxmt9::shaders::VSOutLayout collectTranslatedFragmentVaryingLiveness(
+    const ::dxmt9::d3d9bc::SpirvModule& module,
+    bool includeFogTail) {
+  return detail_::collectFragmentVaryingLiveness(module, includeFogTail);
 }
 
 namespace test {

@@ -156,10 +156,16 @@ std::uint32_t activeFragmentTextureMaskForShader(
     std::uint32_t textureMask);
 
 // Returns the VSOut layout that the current VS/FS pair must share. With
-// DXMT9_TRIM_UNUSED_VARYINGS disabled this is the full legacy layout. With it
-// enabled, the layout keeps only fields that the emitted fragment MSL can read
-// (plus texcoord0 as the helper fallback lane).
+// DXMT9_TRIM_UNUSED_VARYINGS=0 this is the full legacy layout. By default,
+// the layout keeps only fields that the emitted fragment MSL can read
+// (plus texcoord0 as the helper fallback lane and fogFactor when fogActive).
 shaders::VSOutLayout resolveVSOutLayoutForShaderPair(const ShaderSourceContext& context);
+shaders::VSOutLayout resolveFfpPixelVaryingLiveness(
+    const core::FfpPixelKey& key,
+    std::uint32_t textureMask,
+    bool fogActive,
+    bool stripFogForDebug = false);
+bool vsoutTrimAllowlistMatches(std::uint64_t vsHash, std::uint64_t psHash);
 
 // Returns a complete MSL translation unit for either the vertex or pixel
 // shader corresponding to `context`. Also writes the source to

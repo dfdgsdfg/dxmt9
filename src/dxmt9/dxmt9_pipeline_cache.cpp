@@ -835,7 +835,7 @@ u64 currentShaderSourceDebugEnvKey(
     const char* fragmentMode = std::getenv("DXMT_DEBUG_FRAGMENT_MODE");
     const std::string_view fragmentModeView =
         fragmentMode ? std::string_view(fragmentMode) : std::string_view{};
-    const bool trimUnusedVaryings = envFlag("DXMT9_TRIM_UNUSED_VARYINGS");
+    const bool trimUnusedVaryings = shaders::vsoutTrimEnabled();
     const bool forceFullscreenVertex = envFlag("DXMT_DEBUG_FORCE_FULLSCREEN_VERTEX");
     const bool flipVertexY = envFlag("DXMT_DEBUG_FLIP_VERTEX_Y");
     const bool forceFragmentColor = envFlag("DXMT_DEBUG_FORCE_FRAGMENT_COLOR");

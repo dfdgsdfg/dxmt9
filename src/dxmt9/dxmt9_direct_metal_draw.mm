@@ -7,6 +7,8 @@
 #include "dxmt9_ffp_shaders.hpp"
 #include "dxmt9_debug_trace.hpp"
 #include "dxmt9_shader_decoder.hpp"
+#include "dxmt9_shader_translator.hpp"
+#include "dxmt9_draw_shader.hpp"
 #include "dxmt9_uniform_dirty.hpp"
 #include "dxmt9_perf_counters.hpp"
 #include "dxmt9_perf_counters_internal.hpp"
@@ -587,6 +589,18 @@ MetalDirectBackendOps::CachedShaderUsage MetalDirectBackendOps::resolveShaderUsa
       const std::size_t limit = std::min<std::size_t>(samplers.size(), kMaxFragmentSamplers);
       for (std::size_t s = 0; s < limit; ++s)
         if (samplers[s]) samplerMask |= (1u << s);
+      result.readsFfpPs = std::any_of(
+          module.instructions.begin(), module.instructions.end(),
+          [](const auto& instruction) {
+            return instruction.opcode == kD3DSIO_TEXBEM ||
+                   instruction.opcode == kD3DSIO_TEXBEML ||
+                   instruction.opcode == kD3DSIO_BEM;
+          });
+      result.psLivenessNoFog =
+          translator::collectTranslatedFragmentVaryingLiveness(module, false);
+      result.psLivenessWithFog =
+          translator::collectTranslatedFragmentVaryingLiveness(module, true);
+      result.hasPsLiveness = true;
     } else {
       for (const auto& instruction : module.instructions) {
         if (!isTextureSampleOpcode(instruction.opcode)) continue;
@@ -927,6 +941,22 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     auto key = pipeline::makeShaderVariantKey(view, formats, blend,
         activeDepthFormat(), activeStencilFormat(), false);
     key.sampleCount = activeSampleCount();
+    shaders::VSOutLayout resolvedVsOut = shaders::fullVSOutLayout();
+    if (layoutStorage && shaders::vsoutTrimEnabled() &&
+        drawshader::vsoutTrimAllowlistMatches(
+            layoutStorage->vertexShader.hash, layoutStorage->pixelShader.hash)) {
+      if (s.pixelShader && cachedPsUsage_.hasPsLiveness) {
+        resolvedVsOut = (key.fogActive && !debug::disableFog())
+            ? cachedPsUsage_.psLivenessWithFog
+            : cachedPsUsage_.psLivenessNoFog;
+        resolvedVsOut.pointSize = true;
+      } else if (!s.pixelShader && layoutStorage->pixelShader.pixelKey.has_value()) {
+        resolvedVsOut = drawshader::resolveFfpPixelVaryingLiveness(
+            *layoutStorage->pixelShader.pixelKey, hotStorage->textureMask,
+            key.fogActive, debug::disableFog());
+      }
+    }
+    key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
     u32 fetch4Mask = 0u;
     u32 depthMask = 0u;
     for (u32 stage = 0; stage < core::kMaxFragmentSamplers; ++stage) {
@@ -984,6 +1014,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
             }
           }
           auto source = drawshader::makeShaderSourceContext(*layoutStorage, *hotStorage);
+          source.vsOutLayout = resolvedVsOut;
           source.fetch4SamplerMask = key.fetch4SamplerMask;
           source.sampledDepthTextureMask = key.sampledDepthTextureMask;
           source.samplerLodBias = key.samplerLodBias;

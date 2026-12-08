@@ -36,6 +36,9 @@ std::string makeTranslatedFragmentSource(const core::ShaderRef& shader,
 shaders::VSOutLayout collectTranslatedFragmentVaryingLiveness(
     const core::ShaderRef& shader,
     const drawshader::ShaderSourceContext& context);
+shaders::VSOutLayout collectTranslatedFragmentVaryingLiveness(
+    const d3d9bc::SpirvModule& module,
+    bool includeFogTail);
 
 namespace test {
 

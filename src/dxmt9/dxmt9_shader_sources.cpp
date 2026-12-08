@@ -14,11 +14,8 @@
 namespace dxmt9::shaders {
 
 bool vsoutTrimEnabled() {
-  static const bool value = [] {
-    const char* env = std::getenv("DXMT9_TRIM_UNUSED_VARYINGS");
-    return env && env[0] != '\0' && std::strcmp(env, "0") != 0;
-  }();
-  return value;
+  const char* env = std::getenv("DXMT9_TRIM_UNUSED_VARYINGS");
+  return !env || env[0] == '\0' || std::strcmp(env, "0") != 0;
 }
 
 bool vsoutProbeHalfEnabled() {

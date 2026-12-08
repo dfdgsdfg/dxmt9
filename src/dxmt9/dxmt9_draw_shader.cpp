@@ -125,11 +125,11 @@ bool hashListContains(const char* text, std::uint64_t hash) {
   return false;
 }
 
-bool trimAllowlistMatches(const ShaderSourceContext& context) {
+bool trimAllowlistMatches(std::uint64_t vsHash, std::uint64_t psHash) {
   const char* vsHashes = std::getenv("DXMT9_TRIM_UNUSED_VARYINGS_VS_HASHES");
   const char* psHashes = std::getenv("DXMT9_TRIM_UNUSED_VARYINGS_PS_HASHES");
-  return hashListContains(vsHashes, context.vertexShader.hash) &&
-         hashListContains(psHashes, context.pixelShader.hash);
+  return hashListContains(vsHashes, vsHash) &&
+         hashListContains(psHashes, psHash);
 }
 
 void keepTexcoord(shaders::VSOutLayout& layout, std::uint32_t index) {
@@ -138,21 +138,18 @@ void keepTexcoord(shaders::VSOutLayout& layout, std::uint32_t index) {
   }
 }
 
-shaders::VSOutLayout ffpPixelVaryingLiveness(const ShaderSourceContext& context) {
+shaders::VSOutLayout ffpPixelVaryingLivenessImpl(
+    const core::FfpPixelKey& key,
+    std::uint32_t textureMask,
+    bool fogActive,
+    bool stripFogForDebug) {
   auto layout = shaders::minimalVSOutLayout();
   keepTexcoord(layout, 0u);
-  if (context.pixelShader.kind != ShaderRef::Kind::FixedFunctionPixel ||
-      !context.pixelShader.pixelKey.has_value()) {
-    return layout;
-  }
-
-  const auto& key = *context.pixelShader.pixelKey;
   // makeFfpPixelSource currently materializes these unconditionally as
   // `color`, `current`, `diffuse`, and `specular`.
   layout.color = true;
   layout.secondaryColor = true;
-  if (!context.stripFogAlphaTestForTileBase && !context.stripFogForDebug &&
-      key.fogMode != FogMode::None) {
+  if (fogActive && !stripFogForDebug && key.fogMode != FogMode::None) {
     layout.fogFactor = true;
   }
 
@@ -168,7 +165,7 @@ shaders::VSOutLayout ffpPixelVaryingLiveness(const ShaderSourceContext& context)
     const bool stageEnabled =
         stageKey.colorOp != static_cast<u32>(TextureOp::Disable) ||
         stageKey.alphaOp != static_cast<u32>(TextureOp::Disable);
-    if (!stageEnabled || !context.textures[stage]) {
+    if (!stageEnabled || (textureMask & (1u << stage)) == 0u) {
       continue;
     }
     if (!key.pointSpriteEnable || debugFfpTexture || debugFfpAlpha ||
@@ -181,8 +178,23 @@ shaders::VSOutLayout ffpPixelVaryingLiveness(const ShaderSourceContext& context)
 
 }  // namespace
 
+bool vsoutTrimAllowlistMatches(std::uint64_t vsHash, std::uint64_t psHash) {
+  return trimAllowlistMatches(vsHash, psHash);
+}
+
+shaders::VSOutLayout resolveFfpPixelVaryingLiveness(
+    const core::FfpPixelKey& key,
+    std::uint32_t textureMask,
+    bool fogActive,
+    bool stripFogForDebug) {
+  auto layout = ffpPixelVaryingLivenessImpl(key, textureMask, fogActive, stripFogForDebug);
+  layout.pointSize = true;
+  return layout;
+}
+
 shaders::VSOutLayout resolveVSOutLayoutForShaderPair(const ShaderSourceContext& context) {
-  if (!shaders::vsoutTrimEnabled() || !trimAllowlistMatches(context)) {
+  if (!shaders::vsoutTrimEnabled() ||
+      !trimAllowlistMatches(context.vertexShader.hash, context.pixelShader.hash)) {
     return shaders::fullVSOutLayout();
   }
 
@@ -192,7 +204,17 @@ shaders::VSOutLayout resolveVSOutLayoutForShaderPair(const ShaderSourceContext& 
         context.pixelShader, context);
   } else if (context.pixelShader.kind == ShaderRef::Kind::FixedFunctionPixel &&
              context.pixelShader.pixelKey.has_value()) {
-    layout = ffpPixelVaryingLiveness(context);
+    std::uint32_t textureMask = 0u;
+    for (std::size_t stage = 0; stage < core::kMaxTextureStages; ++stage) {
+      if (context.textures[stage]) {
+        textureMask |= 1u << stage;
+      }
+    }
+    layout = ffpPixelVaryingLivenessImpl(
+        *context.pixelShader.pixelKey,
+        textureMask,
+        context.fogActive && !context.stripFogAlphaTestForTileBase,
+        context.stripFogForDebug);
   }
   // point_size is consumed by rasterization rather than the fragment shader.
   // It must survive fragment-input liveness trimming so a programmable VS

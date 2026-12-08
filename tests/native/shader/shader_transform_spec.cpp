@@ -2425,8 +2425,8 @@ void testPairLocalVaryingLivenessKeepsHighTexcoordAndFog() {
         "FS liveness keeps texcoord7 when the pixel shader reads it");
   check((layout.texcoordMask & (1u << 5u)) == 0u,
         "FS liveness does not keep unrelated texcoord5");
-  check(layout.fogFactor,
-        "translated fragment liveness keeps fogFactor for the emitted D3D9 fog tail");
+  check(!layout.fogFactor,
+        "opaque fog-disabled fragment liveness trims fogFactor");
 
   context.vsOutLayout = layout;
   const auto source = dxmt9::translator::makeTranslatedFragmentSource(shader, context);
@@ -2434,10 +2434,19 @@ void testPairLocalVaryingLivenessKeepsHighTexcoordAndFog() {
                 "pair-local VSOut declares the high texcoord read by FS");
   checkNotContains(source, "float4 texcoord5;",
                    "pair-local VSOut trims unrelated high texcoords");
-  checkContains(source, "float fogFactor",
-                "pair-local VSOut keeps fogFactor for the emitted fog tail");
+  checkNotContains(source, "float fogFactor",
+                   "pair-local VSOut trims fogFactor when fog is inactive");
   checkContains(source, "in.texcoord7",
                 "fragment source reads the preserved high texcoord");
+
+  DrawDesc fogDesc = desc;
+  fogDesc.rs.values[RS_FOG_ENABLE] = 1u;
+  fogDesc.rs.values[RS_FOG_TABLE_MODE] = static_cast<u32>(FogMode::Linear);
+  auto fogContext = dxmt9::drawshader::makeShaderSourceContext(fogDesc);
+  const auto fogLayout =
+      dxmt9::translator::collectTranslatedFragmentVaryingLiveness(shader, fogContext);
+  check(fogLayout.fogFactor,
+        "fog-active translated fragment liveness keeps fogFactor for the fog tail");
 }
 
 void testPs30TexkillLoweringContract() {
@@ -2466,42 +2475,43 @@ void testPs20ColorInputUsesLegacyInputMapping() {
 void testVs30OutputSemanticMappingBySemanticIndex() {
   const auto source = translateVertex(makeVs30OutputSemanticBytecode());
   checkContains(source, "outPosition = vsConsts.vsFloatConst[0]", "vs_3_0 position semantic maps to Metal position output");
-  checkContains(source, "outTexcoord[2] = vsConsts.vsFloatConst[1]",
+  checkContains(source, "outTexcoord2 = vsConsts.vsFloatConst[1]",
                 "vs_3_0 texcoord semantic maps by semantic index rather than o-register index");
   checkContains(source, "outSecondaryColor = vsConsts.vsFloatConst[2]", "vs_3_0 color1 semantic maps to secondary color output");
-  checkNotContains(source, "outTexcoord[1] = vsConsts.vsFloatConst[1]",
+  checkNotContains(source, "outTexcoord1 = vsConsts.vsFloatConst[1]",
                    "vs_3_0 texcoord semantic does not fall back to raw output register index");
 }
 
 void testVsTempAnalysisPreservesConservativeDefault() {
   const auto noTempSource = translateVertex(makeVs30OutputSemanticBytecode());
-  checkContains(noTempSource, "float4 r[32];",
-                "vertex temp array remains conservative when no temps are used");
+  checkNotContains(noTempSource, "float4 r[32];",
+                   "non-indexed VS without temps omits float4 r[32]");
 
   const auto tempFiveSource = translateVertex(makeVs30TempFiveOutputBytecode());
-  checkContains(tempFiveSource, "float4 r[32];",
-                "vertex temp array remains conservative with observed temp use");
-  checkContains(tempFiveSource, "r[5]",
-                "max-temp analysis preserves the highest observed temp reference");
+  checkNotContains(tempFiveSource, "float4 r[32];",
+                   "non-indexed VS with r5 scalarizes temps instead of declaring float4 r[32]");
+  checkContains(tempFiveSource, "float4 r5 = float4(0.0f);",
+                "non-indexed VS declares scalarized local for referenced temp r5");
+  checkContains(tempFiveSource, "r5",
+                "scalarized temp analysis preserves the referenced temp register");
 }
 
 void testVsOutputScratchAnalysisPreservesConservativeDefault() {
   const auto minimalLayout = dxmt9::shaders::minimalVSOutLayout();
   const auto noTexcoordSource =
       translateVertexWithVSOutLayout(makeVs30TempFiveOutputBytecode(), minimalLayout);
-  checkContains(noTexcoordSource, "float4 outTexcoord[8];",
-                "vertex output scratch remains conservative without texcoord output");
+  checkNotContains(noTexcoordSource, "float4 outTexcoord[8];",
+                   "non-indexed VS without texcoord output omits float4 outTexcoord[8]");
 
   const auto texcoordTwoSource =
       translateVertexWithVSOutLayout(makeVs30OutputSemanticBytecode(), minimalLayout);
-  checkContains(texcoordTwoSource, "float4 outTexcoord[8];",
-                "vertex output scratch remains conservative with mapped texcoord output");
-  checkContains(texcoordTwoSource, "outTexcoord[2] = vsConsts.vsFloatConst[1]",
-                "output liveness analysis preserves the highest mapped texcoord reference");
+  checkNotContains(texcoordTwoSource, "float4 outTexcoord[8];",
+                   "non-indexed VS scalarizes outTexcoord writes");
+  checkContains(texcoordTwoSource, "outTexcoord2 = vsConsts.vsFloatConst[1]",
+                "scalarized output mapping preserves the highest mapped texcoord reference");
 }
 
 void testVsOutTrimHashAllowlistScopesPairLiveness() {
-  const ScopedSetEnv trim("DXMT9_TRIM_UNUSED_VARYINGS", "1");
   const auto vertex = makeShader(makeVs30OutputSemanticBytecode());
   const auto pixel = makeShader(makePs20ColorInputBytecode());
 
@@ -2509,6 +2519,13 @@ void testVsOutTrimHashAllowlistScopesPairLiveness() {
   desc.vertexShader = vertex;
   desc.pixelShader = pixel;
   auto context = dxmt9::drawshader::makeShaderSourceContext(desc);
+
+  {
+    const ScopedSetEnv disableTrim("DXMT9_TRIM_UNUSED_VARYINGS", "0");
+    const auto layout = dxmt9::drawshader::resolveVSOutLayoutForShaderPair(context);
+    checkEqual(dxmt9::shaders::vsoutLayoutKey(layout), 0xfffu,
+               "explicit DXMT9_TRIM_UNUSED_VARYINGS=0 opt-out keeps full VSOut");
+  }
 
   {
     const ScopedSetEnv nonMatchingVs("DXMT9_TRIM_UNUSED_VARYINGS_VS_HASHES",
@@ -2538,10 +2555,10 @@ void testVsOutTrimHashAllowlistScopesPairLiveness() {
                                   matchingPsHash.c_str());
     const auto layout = dxmt9::drawshader::resolveVSOutLayoutForShaderPair(context);
     check(dxmt9::shaders::vsoutLayoutKey(layout) != 0xfffu,
-          "matching VS/PS trim allowlist enables pair-local VSOut trim");
+          "default-enabled VSOut trim with matching allowlist narrows pair layout");
     check(layout.color, "color-input PS keeps color varying");
     check(!layout.secondaryColor, "color-input PS drops unread secondary color");
-    check(layout.fogFactor, "translated PS tail keeps fogFactor type-checked");
+    check(!layout.fogFactor, "opaque fog-disabled PS trims fogFactor");
   }
 }
 
@@ -2641,13 +2658,13 @@ void testVs30HighOutputRegisterSemanticMapping() {
                 "high-output VS loads TEXCOORD1 from stream1 offset 20");
   checkContains(source, "outPosition = vin0",
                 "POSITION semantic maps to Metal position despite high o-register index");
-  checkContains(source, "outTexcoord[0] = vin1",
+  checkContains(source, "outTexcoord0 = vin1",
                 "TEXCOORD0 semantic maps by semantic index, not output register 3");
-  checkContains(source, "outTexcoord[1] = vin2",
+  checkContains(source, "outTexcoord1 = vin2",
                 "TEXCOORD1 semantic maps by semantic index, not output register 4");
-  checkNotContains(source, "outTexcoord[3] = vin1",
+  checkNotContains(source, "outTexcoord3 = vin1",
                    "TEXCOORD0 must not fall back to raw output register 3");
-  checkNotContains(source, "outTexcoord[4] = vin2",
+  checkNotContains(source, "outTexcoord4 = vin2",
                    "TEXCOORD1 must not fall back to raw output register 4");
 }
 
@@ -2709,7 +2726,7 @@ void testVs30VertexDeclarationUDec3Load() {
 
   checkContains(source, "dxmt9_load_udec3(stream0, base + 12u)",
                 "UDEC3 vertex declaration type loads through the dedicated unpack helper");
-  checkContains(source, "outTexcoord[2] = vin3",
+  checkContains(source, "outTexcoord2 = vin3",
                 "UDEC3 TEXCOORD input remains visible through the programmable VS output");
 }
 
@@ -2738,7 +2755,7 @@ void testVs30MaterializesOnlyReadInputs() {
                 "programmable VS materializes the sparse input register that is actually read");
   checkContains(source, "vin7 = float4(dxmt9_load_f32x2(stream0, base + 16u), 0.0f, 1.0f);",
                 "programmable VS loads the sparse read input from the declaration binding");
-  checkContains(source, "outTexcoord[0] = vin7;",
+  checkContains(source, "outTexcoord0 = vin7;",
                 "sparse input local remains visible to VS output mapping");
   checkNotContains(source, "vin0",
                    "declared but unread input registers are not materialized");
@@ -2979,10 +2996,10 @@ void testD3DBCDestModifierPartialPrecisionUsesFullPrecision() {
                    "ps_3_0 _pp does not eagerly quantize destination values");
 
   const auto vertexSource = translateVertex(makeVs20DestModifierCoverageBytecode());
-  checkContains(vertexSource, "r[0] = vsConsts.vsFloatConst[0];",
+  checkContains(vertexSource, "r0 = vsConsts.vsFloatConst[0];",
                 "vs_2_0 _pp remains full precision without a proved half plan");
   checkContains(vertexSource,
-                "r[1] = saturate((vsConsts.vsFloatConst[1] + vsConsts.vsFloatConst[2]));",
+                "r1 = saturate((vsConsts.vsFloatConst[1] + vsConsts.vsFloatConst[2]));",
                 "vs_2_0 combined _sat/_pp keeps saturation at full precision");
   checkNotContains(vertexSource, "half4(",
                    "vs_2_0 _pp does not eagerly quantize destination values");
@@ -3224,7 +3241,7 @@ void testVs11FixedFunctionOutputLoweringContract() {
                 "vs_1_1 oD0 writes lower to the primary color output");
   checkContains(source, "outSecondaryColor = vsConsts.vsFloatConst[1];",
                 "vs_1_1 oD1 writes lower to the secondary color output");
-  checkContains(source, "outTexcoord[3] = vsConsts.vsFloatConst[2];",
+  checkContains(source, "outTexcoord3 = vsConsts.vsFloatConst[2];",
                 "vs_1_1 oT3 writes lower to the matching texcoord output");
   checkContains(source, "out.position = outPosition;",
                 "vs_1_1 translated source returns the lowered position");
@@ -3354,7 +3371,7 @@ void testVs30MissingInputDefaultsToZero() {
   const auto source = translateVertex(makeVs30MissingInputBytecode());
   checkContains(source, "float4 vin5 = float4(0.0f);",
                 "vs_3_0 missing input read gets an explicit zero-default local");
-  checkContains(source, "outTexcoord[0] = vin5;",
+  checkContains(source, "outTexcoord0 = vin5;",
                 "undeclared vs_3_0 input reads preserve the zero-default source");
 }
 
@@ -3695,9 +3712,9 @@ void testVs20DefConstantsHoistToImmutableLocalsAndWinAtUseSites() {
   const auto source = translateVertex(makeVs20DefAndRuntimeConstBytecode());
   checkContains(source, "const float4 dxmt9_cdef0 = float4(1.0f, 2.0f, 3.0f, 4.0f);",
                 "vs_2_0 DEF hoists to an immutable float4 local");
-  checkContains(source, "r[0] = dxmt9_cdef0;",
+  checkContains(source, "r0 = dxmt9_cdef0;",
                 "vs_2_0 DEF'd register use site references the def local (defs win)");
-  checkContains(source, "r[0] = (r[0] + vsConsts.vsFloatConst[5]);",
+  checkContains(source, "r0 = (r0 + vsConsts.vsFloatConst[5]);",
                 "vs_2_0 non-DEF'd register use site reads the bound constant buffer in place");
   checkNotContains(source, "cFloat",
                    "vs_2_0 DEF-only float file must not materialize a cFloat local");
@@ -3873,7 +3890,7 @@ void testVs20RelativeConstReadWithDefSelectsDefLiteralInPlace() {
                 "((clamp(a0.x + 5, 0, 255)) == 6 ? dxmt9_cdef6"
                 " : cFloat[clamp(a0.x + 5, 0, 255)])",
                 "vs_2_0 relative constant read selects the DEF literal on a dynamic hit");
-  checkContains(source, "r[0] = (r[0] + dxmt9_cdef6);",
+  checkContains(source, "r0 = (r0 + dxmt9_cdef6);",
                 "vs_2_0 static read of the DEF'd register resolves to the hoisted literal");
   checkNotContains(source, "float4 cFloat[256];",
                    "vs_2_0 relative addressing plus DEF must not materialize the register file");
