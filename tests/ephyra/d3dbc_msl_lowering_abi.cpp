@@ -498,6 +498,7 @@ Dxmt9ShaderLoweringResult dxmt9_ephyra_run_d3dbc_msl(
         key.textureMask = cmd.reg_index & 0xffu;
         key.sampledDepthTextureMask = (cmd.flags >> 1u) & 0xfu;
         key.fogActive = (cmd.flags & 8u) != 0u;
+        key.alphaTestActive = (cmd.flags & 1u) != 0u;
         key.tileFfpMode = (cmd.flags & 16u) != 0u;
         key.tileFfpBaseColor = !key.tileFfpMode && ((cmd.flags & 32u) != 0u);
         key.argbufHybridMode = (cmd.flags & 64u) != 0u;
@@ -508,7 +509,9 @@ Dxmt9ShaderLoweringResult dxmt9_ephyra_run_d3dbc_msl(
             probe.debugEnvKey != key.debugEnvKey || probe.textured != key.textured ||
             probe.textureMask != key.textureMask ||
             probe.sampledDepthTextureMask != key.sampledDepthTextureMask ||
-            probe.fogActive != key.fogActive || probe.tileFfpMode != key.tileFfpMode ||
+            probe.fogActive != key.fogActive ||
+            probe.alphaTestActive != key.alphaTestActive ||
+            probe.tileFfpMode != key.tileFfpMode ||
             probe.tileFfpBaseColor != key.tileFfpBaseColor ||
             probe.argbufHybridMode != key.argbufHybridMode) {
           res.error = kErrProbeKeyInvariant;

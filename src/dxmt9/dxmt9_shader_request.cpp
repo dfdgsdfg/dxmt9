@@ -26,6 +26,7 @@ std::string makeShaderSourceFromRequestInternal(const WinemetalShaderCompileRequ
   ShaderSourceContext context{};
   context.sampleCount = std::max<u32>(1u, request.sampleCount);
   context.clipPlaneMask = request.clipPlaneMask;
+  context.alphaTestActive = request.alphaTestEnable != 0;
   context.textures[0] = request.textured != 0;
 
   std::vector<u8> bytecode;

@@ -38,6 +38,8 @@ using u64 = std::uint64_t;
 // Shader-source identity that is orthogonal to D3D9 input state. Bump the
 // emitter/layout versions when MSL text or host-visible source layout changes;
 // debugEnvKey covers source-affecting env toggles for the current process.
+// v8: AGX scalar SFU/sincos/saturate/swizzle lowering + conditional Early-Z
+// sample_mask and alphaTestActive gating.
 // v7/layout v4: DrawVolatile.vsBoolMask / FsVolatile.psBoolMask carry bool
 // constants (b0..b15) so constant-buffer-0 uploads never need the trailing
 // bool array.
@@ -52,7 +54,7 @@ using u64 = std::uint64_t;
 // bit is gone.
 // Debug-env schema v3 retires four rejected translated-VS/VSOut diagnostic
 // axes; the remaining key covers only live source-affecting env surfaces.
-inline constexpr u32 kShaderEmitterVersion = 7u;
+inline constexpr u32 kShaderEmitterVersion = 8u;
 inline constexpr u32 kShaderSourceLayoutVersion = 4u;
 inline constexpr u32 kShaderDebugEnvSchemaVersion = 4u;
 
@@ -124,11 +126,11 @@ struct ShaderVariantKey {
   // the dxmt9_apply_fog tail and its per-fragment FfpPsConsts loads; when
   // set, the tail keeps the historical runtime ffpPs.fogMode switch. Fog
   // params stay runtime uniform loads, bounding the fog fan-out at 2x per
-  // shader. Alpha test deliberately has NO key bit (H228): the alpha-test
-  // tail is a single always-emitted variant evaluated from the per-draw
-  // FsVolatile immediate, so alpha-test render-state toggles never split the
-  // PSO and draw runs / submission batches can span them.
+  // shader. alphaTestActive likewise splits only on enabled vs disabled (2x)
+  // so opaque draws omit discard_fragment() for AGX Early-Z/HSR, while all 8
+  // compare funcs share one runtime fsVolatile.alphaTest switch.
   bool fogActive = false;
+  bool alphaTestActive = false;
   bool alphaToCoverage = false;
   // R-BACK-13.3 — tile-FFP-mode bit. Two draws with the same FFPKeyPS
   // but different tile-mode selection compile separate pipeline states

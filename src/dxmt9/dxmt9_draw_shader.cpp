@@ -223,12 +223,13 @@ ShaderSourceContext makeShaderSourceContext(const DrawShaderLayoutContext& layou
   context.clipPlaneMask = layout.clipPlaneMask;
   context.unboundTextureFallback = true;
   context.enableHalfVSOut = shaders::vsoutProbeHalfEnabled();
-  // H224 — resolve the compile-time fog tail gate from the same flat render
-  // state that feeds the FfpPsConsts upload (single-source predicate in
-  // dxmt9_draw_state), keeping the emitted MSL, the PSO key bit, and the
-  // uploaded constants in lockstep. Alpha test has no gate here (H228): the
-  // tail is a single variant reading per-draw FsVolatile immediates.
+  // H224 + Early-Z gating — resolve the compile-time fog and alpha-test tail
+  // gates from the same flat render state that feeds FfpPsConsts / FsVolatile
+  // uploads (single-source predicates in dxmt9_draw_state), keeping emitted MSL,
+  // PSO key bits, and uploaded constants in lockstep. Alpha-test compare func
+  // stays runtime-evaluated via FsVolatile so func changes share one PSO.
   context.fogActive = state::fragmentFogCouldApply(hot.renderStates);
+  context.alphaTestActive = state::fragmentAlphaTestEnabled(hot.renderStates);
   return context;
 }
 
@@ -246,10 +247,11 @@ ShaderSourceContext makeShaderSourceContext(const fixture::DrawDesc& desc) {
   context.sampleCount = std::max(1u, desc.rts.color[0].sampleCount);
   context.clipPlaneMask = layout.clipPlaneMask;
   context.enableHalfVSOut = shaders::vsoutProbeHalfEnabled();
-  // H224 — mirror the production flat-state overload so fixture-generated
-  // sources carry the same compile-time fog tail gate for the same logical
-  // draw state (alpha test is variant-free per H228).
+  // Mirror the production flat-state overload so fixture-generated sources
+  // carry the same compile-time fog and alpha-test tail gates for the same
+  // logical draw state.
   context.fogActive = state::fragmentFogCouldApply(desc.rs);
+  context.alphaTestActive = state::fragmentAlphaTestEnabled(desc.rs);
   return context;
 }
 

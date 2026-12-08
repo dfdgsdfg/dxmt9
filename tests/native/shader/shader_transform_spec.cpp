@@ -294,10 +294,12 @@ std::string translatePixelWithAlphaTestStrip(std::span<const u32> words) {
 // overload does.
 std::string translatePixelWithRenderStates(
     std::span<const u32> words,
-    std::initializer_list<std::pair<u32, u32>> renderStates) {
+    std::initializer_list<std::pair<u32, u32>> renderStates,
+    u32 sampleCount = 1u) {
   const auto shader = makeShader(words);
   DrawDesc desc{};
   desc.pixelShader = shader;
+  desc.rts.color[0].sampleCount = sampleCount;
   for (const auto& [state, value] : renderStates) {
     desc.rs.values[state] = value;
   }
@@ -1796,21 +1798,19 @@ void testPixelShaderOutputReceivesFixedFunctionFog() {
 }
 
 void testTranslatedFragmentTailsSingleAlphaVariantAndFogVariant() {
-  // H228 — the alpha-test tail is a SINGLE shader variant: always emitted,
-  // reading the per-draw FsVolatile immediate (fragment buffer 5) instead of
-  // ffpPs, and identical across alpha-test render-state values so alpha-test
-  // toggles never split the PSO. Fog stays the H224 compile-time variant.
+  // AGX Early-Z/HSR recovery: opaque single-sample draws (alphaTestActive == false)
+  // omit discard_fragment() and [[sample_mask]] so AGX keeps hardware Early-Z / HSR
+  // enabled. Alpha-test-active draws share one runtime fsVolatile.alphaTest switch
+  // across all 8 compare funcs, and MSAA (sampleCount > 1) emits [[sample_mask]].
   const auto inactive = translatePixel(makePs20ColorInputBytecode());
   checkContains(inactive, "constant FsVolatile& fsVolatile [[buffer(5)]]",
-                "translated PS always declares the FsVolatile immediate param");
-  checkContains(inactive, "if (fsVolatile.alphaTest != 0u)",
-                "translated PS always emits the runtime alpha-test guard");
-  checkContains(inactive, "switch (fsVolatile.alphaTest)",
-                "translated PS alpha-test switch reads the immediate func");
-  checkContains(inactive, "pass = color.a >= fsVolatile.alphaRef",
-                "translated PS alpha-test compares against the immediate ref");
-  checkContains(inactive, "discard_fragment()",
-                "translated PS keeps the discard tail");
+                "translated PS still accepts the FsVolatile immediate param");
+  checkNotContains(inactive, "if (fsVolatile.alphaTest != 0u)",
+                   "opaque single-sample PS omits the runtime alpha-test guard for Early-Z");
+  checkNotContains(inactive, "discard_fragment()",
+                   "opaque single-sample PS omits discard_fragment() for Early-Z");
+  checkNotContains(inactive, "[[sample_mask]]",
+                   "opaque single-sample PS omits [[sample_mask]] for Early-Z");
   checkNotContains(inactive, "ffpPs.alphaTestEnable",
                    "translated PS no longer reads alpha-test state from ffpPs");
   checkNotContains(inactive, "dxmt9_apply_fog(color, ffpPs",
@@ -1820,8 +1820,32 @@ void testTranslatedFragmentTailsSingleAlphaVariantAndFogVariant() {
 
   const auto alphaOnly = translatePixelWithRenderStates(
       makePs20ColorInputBytecode(), {{RS_ALPHA_TEST_ENABLE, 1u}});
-  checkEqual(alphaOnly, inactive,
-             "alpha-test enable produces byte-identical translated fragment source (single variant)");
+  checkContains(alphaOnly, "if (fsVolatile.alphaTest != 0u)",
+                "alpha-tested PS emits the runtime alpha-test guard");
+  checkContains(alphaOnly, "switch (fsVolatile.alphaTest)",
+                "alpha-tested PS switch reads the immediate func");
+  checkContains(alphaOnly, "pass = color.a >= fsVolatile.alphaRef",
+                "alpha-tested PS compares against the immediate ref");
+  checkContains(alphaOnly, "discard_fragment()",
+                "alpha-tested PS emits the discard tail");
+  checkNotContains(alphaOnly, "[[sample_mask]]",
+                   "single-sample alpha-tested PS still omits [[sample_mask]]");
+
+  const auto alphaLess = translatePixelWithRenderStates(
+      makePs20ColorInputBytecode(),
+      {{RS_ALPHA_TEST_ENABLE, 1u},
+       {RS_ALPHA_FUNC, static_cast<u32>(CompareFunc::Less)}});
+  checkEqual(alphaLess, alphaOnly,
+             "alpha compare-func toggle produces byte-identical translated fragment source");
+
+  const auto msaaOpaque = translatePixelWithRenderStates(
+      makePs20ColorInputBytecode(), {}, 4u);
+  checkContains(msaaOpaque, "uint sampleMask [[sample_mask]]",
+                "MSAA PS (sampleCount > 1) emits [[sample_mask]]");
+  checkContains(msaaOpaque, "fsVolatile.sampleMask",
+                "MSAA PS forwards fsVolatile.sampleMask");
+  checkNotContains(msaaOpaque, "discard_fragment()",
+                   "MSAA opaque PS still omits discard_fragment()");
 
   const auto fogVertexOnly = translatePixelWithRenderStates(
       makePs20ColorInputBytecode(),
@@ -1830,8 +1854,8 @@ void testTranslatedFragmentTailsSingleAlphaVariantAndFogVariant() {
   checkContains(fogVertexOnly,
                 "dxmt9_apply_fog(color, ffpPs, in.position.z, in.fogFactor)",
                 "vertex-fog draw state keeps the fog tail (mirrors the ffpPs.fogMode fallback)");
-  checkContains(fogVertexOnly, "if (fsVolatile.alphaTest != 0u)",
-                "fog-active PS keeps the single-variant alpha-test tail");
+  checkNotContains(fogVertexOnly, "discard_fragment()",
+                   "fog-only opaque PS omits alpha-test discard");
 
   // A fog mode without RS_FOG_ENABLE can never produce a non-zero
   // ffpPs.fogMode at upload time (buildFfpPsConsts zeroes it), so the
@@ -1852,9 +1876,9 @@ void testTranslatedLegacyBumpEnvRetainsFfpPsWithoutTails() {
   checkContains(source, "ffpPs.bumpEnvMat[0]",
                 "legacy bump-env PS still reads the bump matrix");
   checkNotContains(source, "ffpPs.alphaTestEnable",
-                   "legacy bump-env PS alpha test does not read ffpPs (H228 immediates)");
-  checkContains(source, "if (fsVolatile.alphaTest != 0u)",
-                "legacy bump-env PS keeps the single-variant alpha-test tail");
+                   "legacy bump-env PS alpha test does not read ffpPs");
+  checkNotContains(source, "if (fsVolatile.alphaTest != 0u)",
+                   "opaque legacy bump-env PS omits the alpha-test tail for Early-Z");
 }
 
 void testFfpFogTailIsCompileTimeGated() {
@@ -1994,10 +2018,10 @@ void testPs20TexldpProjectsCoordinatesBeforeSampling() {
   using namespace dxmt9::d3d9bc;
   const auto source = translatePixel(
       makePs20TexturedBytecode(7, kD3DSI_TEXLD_PROJECT));
-  checkContains(source, "/ float4(",
-                "ps_2_0 TEXLDP divides the coordinate vector before sampling");
-  checkContains(source, ").w))",
-                "ps_2_0 TEXLDP uses the coordinate w component as divisor");
+  checkContains(source, "(dxmt9_project_coord(",
+                "ps_2_0 TEXLDP projects the coordinate vector before sampling");
+  checkContains(source, ".xy",
+                "ps_2_0 TEXLDP samples projected 2D coordinates");
   checkNotContains(source, "bias(",
                    "ps_2_0 TEXLDP does not acquire TEXLDB bias semantics");
 }
@@ -2006,12 +2030,12 @@ void testPs20TexldpSamplerDimensionality() {
   using namespace dxmt9::d3d9bc;
   const auto cubeSource = translatePixel(
       makePs20TexturedBytecode(7, kD3DSI_TEXLD_PROJECT, 3u));
-  checkNotContains(cubeSource, "/ float4(",
+  checkNotContains(cubeSource, "(dxmt9_project_coord(",
                    "ps_2_0 cube TEXLDP keeps its direction unprojected");
 
   const auto volumeSource = translatePixel(
       makePs20TexturedBytecode(7, kD3DSI_TEXLD_PROJECT, 4u));
-  checkContains(volumeSource, "/ float4(",
+  checkContains(volumeSource, "(dxmt9_project_coord(",
                 "ps_2_0 volume TEXLDP projects its coordinate");
   checkContains(volumeSource, ").xyz",
                 "ps_2_0 volume TEXLDP samples the projected xyz coordinate");
@@ -2025,7 +2049,7 @@ void testPs20TexldbUsesCoordinateWAsBias() {
                 "ps_2_0 TEXLDB emits a Metal bias sample");
   checkContains(source, ").w)",
                 "ps_2_0 TEXLDB takes its bias from coordinate w");
-  checkNotContains(source, "/ float4(",
+  checkNotContains(source, "(dxmt9_project_coord(",
                    "ps_2_0 TEXLDB does not acquire TEXLDP projection semantics");
 }
 
@@ -2303,22 +2327,27 @@ void testTranslatedAlphaTestDebugStripOmitsTailDiscard() {
                 "translated PS emits the FsVolatile runtime alpha-test guard");
   checkContains(normal, "discard_fragment()",
                 "translated PS emits the alpha-test discard tail");
-  checkContains(normal, "uint sampleMask [[sample_mask]]",
-                "translated PS returns the D3D9 sample mask semantic");
+  checkNotContains(normal, "uint sampleMask [[sample_mask]]",
+                   "single-sample translated PS omits [[sample_mask]]");
 
   const auto stripped = translatePixelWithAlphaTestStrip(makePs20ColorInputBytecode());
   checkNotContains(stripped, "fsVolatile.alphaTest",
                    "alpha-test debug strip removes translated PS alpha-test guard");
-  checkContains(stripped, "fsVolatile.sampleMask",
-                "alpha-test debug strip preserves translated PS sample-mask output");
   checkNotContains(stripped, "discard_fragment()",
                    "alpha-test debug strip removes translated PS alpha-test discard");
+
+  const auto msaaNormal = translatePixelWithRenderStates(
+      makePs20ColorInputBytecode(), {{RS_ALPHA_TEST_ENABLE, 1u}}, 4u);
+  checkContains(msaaNormal, "uint sampleMask [[sample_mask]]",
+                "MSAA translated PS returns the D3D9 sample mask semantic");
+  checkContains(msaaNormal, "fsVolatile.sampleMask",
+                "MSAA translated PS preserves sample-mask output");
 }
 
 void testFfpAlphaTestDebugStripOmitsDiscard() {
-  // H228: the FFP alpha-test tail no longer keys on FfpPixelKey — it is a
-  // single variant reading FsVolatile. The key's legacy alphaTestEnable bits
-  // are still set here to prove they do not change the emitted source.
+  // Alpha test in FFP reads FsVolatile on alphaTestActive=true draws (never
+  // FfpPixelKey::alphaTestEnable/alphaTestFunc per R-BACK-3.12). Single-sample
+  // draws omit [[sample_mask]], while MSAA (sampleCount > 1) emits it.
   FfpPixelKey key{};
   key.alphaTestEnable = true;
   key.alphaTestFunc = static_cast<u32>(CompareFunc::GreaterEqual);
@@ -2328,6 +2357,7 @@ void testFfpAlphaTestDebugStripOmitsDiscard() {
   desc.pixelShader.kind = ShaderRef::Kind::FixedFunctionPixel;
   desc.pixelShader.pixelKey = key;
   desc.textures[0].handle = Handle{1u};
+  desc.rs.values[RS_ALPHA_TEST_ENABLE] = 1u;
   auto context = dxmt9::drawshader::makeShaderSourceContext(desc);
 
   const auto normal = dxmt9::ffp::makeFfpPixelSource(key, context);
@@ -2337,8 +2367,8 @@ void testFfpAlphaTestDebugStripOmitsDiscard() {
                 "FFP PS emits the FsVolatile alpha-test function switch");
   checkContains(normal, "discard_fragment()",
                 "FFP PS emits alpha-test discard");
-  checkContains(normal, "uint sampleMask [[sample_mask]]",
-                "FFP PS returns the D3D9 sample mask semantic");
+  checkNotContains(normal, "uint sampleMask [[sample_mask]]",
+                   "single-sample FFP PS omits [[sample_mask]]");
   checkNotContains(normal, "ffpPs.alphaTestFunc",
                    "FFP PS no longer reads alpha-test state from ffpPs");
 
@@ -2347,16 +2377,33 @@ void testFfpAlphaTestDebugStripOmitsDiscard() {
   keyWithoutAlpha.alphaTestFunc = 0u;
   const auto sameVariant = dxmt9::ffp::makeFfpPixelSource(keyWithoutAlpha, context);
   checkEqual(sameVariant, normal,
-             "FfpPixelKey alpha-test bits do not change the emitted FFP source (single variant)");
+             "FfpPixelKey alpha-test bits do not change the emitted FFP source");
 
   context.stripAlphaTestForDebug = true;
   const auto stripped = dxmt9::ffp::makeFfpPixelSource(key, context);
   checkNotContains(stripped, "fsVolatile.alphaTest",
                    "alpha-test debug strip removes FFP alpha-test guard");
-  checkContains(stripped, "fsVolatile.sampleMask",
-                "alpha-test debug strip preserves FFP sample-mask output");
   checkNotContains(stripped, "discard_fragment()",
                    "alpha-test debug strip removes FFP alpha-test discard");
+
+  auto msaaContext = dxmt9::drawshader::makeShaderSourceContext(desc);
+  msaaContext.sampleCount = 4u;
+  const auto msaaNormal = dxmt9::ffp::makeFfpPixelSource(key, msaaContext);
+  checkContains(msaaNormal, "uint sampleMask [[sample_mask]]",
+                "MSAA FFP PS returns the D3D9 sample mask semantic");
+  msaaContext.stripAlphaTestForDebug = true;
+  const auto msaaStripped = dxmt9::ffp::makeFfpPixelSource(key, msaaContext);
+  checkContains(msaaStripped, "fsVolatile.sampleMask",
+                "alpha-test debug strip preserves MSAA FFP sample-mask output");
+
+  DrawDesc opaqueDesc = desc;
+  opaqueDesc.rs.values[RS_ALPHA_TEST_ENABLE] = 0u;
+  const auto opaque = dxmt9::ffp::makeFfpPixelSource(
+      key, dxmt9::drawshader::makeShaderSourceContext(opaqueDesc));
+  checkNotContains(opaque, "discard_fragment()",
+                   "opaque single-sample FFP PS omits discard_fragment() for Early-Z");
+  checkNotContains(opaque, "[[sample_mask]]",
+                   "opaque single-sample FFP PS omits [[sample_mask]] for Early-Z");
 }
 
 void testPs30InputSemanticTexcoordMapping() {
@@ -2850,11 +2897,13 @@ void testPs30WriteMaskSwizzleAndSourceModifiers() {
   const auto source = translatePixel(makePs30WriteMaskSwizzleModifierBytecode());
   checkContains(source, "r[0] = float4(psConsts.psFloatConst[0].w, psConsts.psFloatConst[0].z, psConsts.psFloatConst[0].y, psConsts.psFloatConst[0].x);",
                 "ps_3_0 source swizzle is preserved in MOV transform");
-  checkContains(source, "r[1] = dxmt9_merge(r[1],", "ps_3_0 partial write mask uses masked merge");
+  checkContains(source, "r[1].xz = (", "ps_3_0 partial write mask lowers to native swizzle assignment");
+  checkNotContains(source, "dxmt9_merge(r[1]",
+                   "ps_3_0 partial write mask avoids dxmt9_merge select helper");
   checkContains(source, "-(float4(r[0].y, r[0].x, r[0].w, r[0].z))",
                 "ps_3_0 negate source modifier wraps swizzled temp source");
   checkContains(source, "abs(psConsts.psFloatConst[1])", "ps_3_0 abs source modifier wraps constant source");
-  checkContains(source, ", 5u);", "ps_3_0 xz write mask is emitted as deterministic mask token");
+  checkContains(source, ").xz;", "ps_3_0 xz write mask selects matching RHS components");
   checkContains(source, "outColor[0] = r[1];", "ps_3_0 transformed masked result reaches color output");
 }
 
@@ -2868,10 +2917,10 @@ void testPs30MissingSourceModifierCoverage() {
                 "ps_3_0 x2 source modifier lowers to multiply by two");
   checkContains(source, "r[3] = -(psConsts.psFloatConst[3] * float4(2.0f));",
                 "ps_3_0 x2neg source modifier lowers to negated multiply by two");
-  checkContains(source, "r[4] = ((psConsts.psFloatConst[4]) / float4((psConsts.psFloatConst[4]).z));",
-                "ps_3_0 dz source modifier lowers to z-projected vector");
-  checkContains(source, "r[5] = ((psConsts.psFloatConst[5]) / float4((psConsts.psFloatConst[5]).w));",
-                "ps_3_0 dw source modifier lowers to w-projected vector");
+  checkContains(source, "r[4] = dxmt9_div_z(psConsts.psFloatConst[4]);",
+                "ps_3_0 dz source modifier lowers to single-eval dxmt9_div_z helper");
+  checkContains(source, "r[5] = dxmt9_div_w(psConsts.psFloatConst[5]);",
+                "ps_3_0 dw source modifier lowers to single-eval dxmt9_div_w helper");
   checkContains(source,
                 "r[6] = select(float4(1.0f), float4(0.0f), "
                 "((((fsVolatile.psBoolMask >> 0u) & 1u) != 0u ? float4(1.0f) : float4(0.0f))) != float4(0.0f));",
@@ -2924,7 +2973,7 @@ void testD3DBCDestModifierPartialPrecisionUsesFullPrecision() {
   checkContains(pixelSource, "r[0] = psConsts.psFloatConst[0];",
                 "ps_3_0 _pp remains full precision without a proved half plan");
   checkContains(pixelSource,
-                "r[1] = clamp((psConsts.psFloatConst[1] + psConsts.psFloatConst[2]), float4(0.0f), float4(1.0f));",
+                "r[1] = saturate((psConsts.psFloatConst[1] + psConsts.psFloatConst[2]));",
                 "ps_3_0 combined _sat/_pp keeps saturation at full precision");
   checkNotContains(pixelSource, "half4(",
                    "ps_3_0 _pp does not eagerly quantize destination values");
@@ -2933,7 +2982,7 @@ void testD3DBCDestModifierPartialPrecisionUsesFullPrecision() {
   checkContains(vertexSource, "r[0] = vsConsts.vsFloatConst[0];",
                 "vs_2_0 _pp remains full precision without a proved half plan");
   checkContains(vertexSource,
-                "r[1] = clamp((vsConsts.vsFloatConst[1] + vsConsts.vsFloatConst[2]), float4(0.0f), float4(1.0f));",
+                "r[1] = saturate((vsConsts.vsFloatConst[1] + vsConsts.vsFloatConst[2]));",
                 "vs_2_0 combined _sat/_pp keeps saturation at full precision");
   checkNotContains(vertexSource, "half4(",
                    "vs_2_0 _pp does not eagerly quantize destination values");
@@ -3080,10 +3129,10 @@ void testPs30TranscendentalOpcodeLoweringContracts() {
   checkContains(source, "r[0] = psConsts.psFloatConst[2];",
                 "SINCOS partial destination has an established z/w source value");
   checkContains(source,
-                "dxmt9_merge(r[0], float4(cos((float4(psConsts.psFloatConst[0].x, psConsts.psFloatConst[0].x, psConsts.psFloatConst[0].x, psConsts.psFloatConst[0].x)).x), sin((float4(psConsts.psFloatConst[0].x, psConsts.psFloatConst[0].x, psConsts.psFloatConst[0].x, psConsts.psFloatConst[0].x)).x), 0.0f, 0.0f), 3u)",
-                "SINCOS uses cosine/sine order and preserves z/w for replicated x source");
+                "r[0].xy = (dxmt9_sincos((psConsts.psFloatConst[0]).x)).xy;",
+                "SINCOS lowers to single-eval dxmt9_sincos helper and native .xy write");
   checkContains(source,
-                "dxmt9_merge(r[1], float4(cos((float4(psConsts.psFloatConst[0].y, psConsts.psFloatConst[0].y, psConsts.psFloatConst[0].y, psConsts.psFloatConst[0].y)).x), sin((float4(psConsts.psFloatConst[0].y, psConsts.psFloatConst[0].y, psConsts.psFloatConst[0].y, psConsts.psFloatConst[0].y)).x), 0.0f, 0.0f), 3u)",
+                "r[1].xy = (dxmt9_sincos((psConsts.psFloatConst[0]).y)).xy;",
                 "SINCOS applies the same scalar contract to a replicated non-x source");
   checkNotContains(source, "float4(sin(psConsts.psFloatConst[0]), cos(psConsts.psFloatConst[0]), 0.0f, 0.0f)",
                    "SINCOS does not construct vectors from vector-valued sin/cos calls");
@@ -3094,16 +3143,14 @@ void testPs30TranscendentalOpcodeLoweringContracts() {
 }
 
 void checkReciprocalEdgeLowering(std::string_view source, std::string_view constantPrefix) {
-  const auto rcpSource = std::string(constantPrefix) + "[0].y";
-  const auto rsqSource = std::string(constantPrefix) + "[1].z";
+  const auto rcpSource = "(" + std::string(constantPrefix) + "[0]).y";
+  const auto rsqSource = "(" + std::string(constantPrefix) + "[1]).z";
   checkContains(source,
-                "float4(1.0f) / float4(" + rcpSource + ", " + rcpSource + ", " +
-                    rcpSource + ", " + rcpSource + ")",
-                "RCP preserves signed reciprocal and the zero-to-infinity edge");
+                "float4(1.0f / (" + rcpSource + "))",
+                "RCP preserves signed scalar reciprocal and the zero-to-infinity edge");
   checkContains(source,
-                "rsqrt(abs(float4(" + rsqSource + ", " + rsqSource + ", " +
-                    rsqSource + ", " + rsqSource + ")))",
-                "RSQ takes abs without changing the zero-to-infinity edge");
+                "float4(rsqrt(abs(" + rsqSource + ")))",
+                "RSQ lowers replicated source to scalar rsqrt without changing the zero-to-infinity edge");
   checkNotContains(source, "float4(1.0e-8f)",
                    "reciprocal opcodes do not inject an epsilon clamp");
 }
@@ -3117,10 +3164,12 @@ void testReciprocalEdgeLoweringContracts() {
 
 void testPs30MatrixOpcodeLoweringContracts() {
   const auto source = translatePixel(makePs30MatrixOpcodeBytecode());
-  checkContains(source, "dot(psConsts.psFloatConst[0], psConsts.psFloatConst[4])", "M4x4 starts at the declared matrix constant base");
-  checkContains(source, "dot(psConsts.psFloatConst[0], psConsts.psFloatConst[7])", "M4x4 consumes four matrix rows from the base constant");
-  checkContains(source, "dot((psConsts.psFloatConst[1]).xyz, psConsts.psFloatConst[8].xyz)", "M3x3 starts at the declared matrix constant base");
-  checkContains(source, "dot((psConsts.psFloatConst[1]).xyz, psConsts.psFloatConst[10].xyz)", "M3x3 consumes three xyz matrix rows");
+  checkContains(source,
+                "dxmt9_m4x4(psConsts.psFloatConst[0], psConsts.psFloatConst[4], psConsts.psFloatConst[5], psConsts.psFloatConst[6], psConsts.psFloatConst[7])",
+                "M4x4 consumes four matrix rows via single-eval dxmt9_m4x4 helper");
+  checkContains(source,
+                "dxmt9_m3x3(psConsts.psFloatConst[1], psConsts.psFloatConst[8], psConsts.psFloatConst[9], psConsts.psFloatConst[10])",
+                "M3x3 consumes three matrix rows via single-eval dxmt9_m3x3 helper");
   checkContains(source, "outColor[0] = r[1];", "matrix opcode result reaches color output");
 }
 

@@ -1042,7 +1042,9 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
   // render-state toggles never split the PSO and stay run/batch-eligible.
   const bool emitFogAlphaTest = !context.stripFogAlphaTestForTileBase;
   const bool emitFog = emitFogAlphaTest && !context.stripFogForDebug;
-  const bool emitAlphaTest = emitFogAlphaTest && !context.stripAlphaTestForDebug;
+  const bool emitAlphaTest =
+      emitFogAlphaTest && context.alphaTestActive && !context.stripAlphaTestForDebug;
+  const bool emitSampleMask = context.sampleCount > 1u;
   shaders::ShaderPreludeOptions preludeOptions{};
   preludeOptions.withClipDistances = context.clipPlaneMask != 0;
   preludeOptions.vsOutLayout = context.vsOutLayout;
@@ -1057,14 +1059,31 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
   emitFfpTextureOpHelper(out);
   out << "struct FfpFsOut {\n";
   out << "  float4 color [[color(0)]];\n";
-  out << "  uint sampleMask [[sample_mask]];\n";
+  if (emitSampleMask) {
+    out << "  uint sampleMask [[sample_mask]];\n";
+  }
   out << "};\n";
-  out << "inline FfpFsOut dxmt9_make_ffp_fs_out(float4 color, uint sampleMask) {\n";
-  out << "  FfpFsOut result;\n";
-  out << "  result.color = color;\n";
-  out << "  result.sampleMask = sampleMask;\n";
-  out << "  return result;\n";
-  out << "}\n";
+  if (emitSampleMask) {
+    out << "inline FfpFsOut dxmt9_make_ffp_fs_out(float4 color, uint sampleMask) {\n";
+    out << "  FfpFsOut result;\n";
+    out << "  result.color = color;\n";
+    out << "  result.sampleMask = sampleMask;\n";
+    out << "  return result;\n";
+    out << "}\n";
+  } else {
+    out << "inline FfpFsOut dxmt9_make_ffp_fs_out(float4 color) {\n";
+    out << "  FfpFsOut result;\n";
+    out << "  result.color = color;\n";
+    out << "  return result;\n";
+    out << "}\n";
+  }
+  const auto emitFfpReturnOut = [&](const std::string& colorExpr) {
+    if (emitSampleMask) {
+      out << "  return dxmt9_make_ffp_fs_out(" << colorExpr << ", fsVolatile.sampleMask);\n";
+    } else {
+      out << "  return dxmt9_make_ffp_fs_out(" << colorExpr << ");\n";
+    }
+  };
   // D3DSAMP_MIPMAPLODBIAS (gap_d3d9 B.3): per-sampler mip LOD bias is applied
   // at sample time via `texture.sample(..., bias(b))`; Metal samplers carry no
   // LOD-bias field. The bias rides a dedicated fragment uniform bound at slot 4
@@ -1205,8 +1224,11 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
       out << "  (void)dxmt9_pointCoord;\n";
     }
   }
+  if (!emitAlphaTest && !emitSampleMask) {
+    out << "  (void)fsVolatile;\n";
+  }
   if (::dxmt9::debug::forceFragmentShaderColor()) {
-    out << "  return dxmt9_make_ffp_fs_out(float4(1.0f, 0.0f, 1.0f, 1.0f), fsVolatile.sampleMask);\n";
+    emitFfpReturnOut("float4(1.0f, 0.0f, 1.0f, 1.0f)");
     out << "}\n";
     out << "// ffp pixel hash " << key.hash << "\n";
     return out.str();
@@ -1265,10 +1287,11 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
   if (hasEnabledStages) {
     if (debugFfpUv) {
       if (key.pointSpriteEnable) {
-        out << "  return dxmt9_make_ffp_fs_out(float4(dxmt9_pointCoord.x, dxmt9_pointCoord.y, 0.0, 1.0), fsVolatile.sampleMask);\n";
+        emitFfpReturnOut("float4(dxmt9_pointCoord.x, dxmt9_pointCoord.y, 0.0, 1.0)");
       } else {
-        out << "  return dxmt9_make_ffp_fs_out(float4(fract(dxmt9_select_texcoord(in, 0u).x), "
-               "fract(dxmt9_select_texcoord(in, 0u).y), 0.0, 1.0), fsVolatile.sampleMask);\n";
+        emitFfpReturnOut(
+            "float4(fract(dxmt9_select_texcoord(in, 0u).x), "
+            "fract(dxmt9_select_texcoord(in, 0u).y), 0.0, 1.0)");
       }
       out << "}\n";
       out << "// ffp pixel hash " << key.hash << "\n";
@@ -1285,9 +1308,7 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
       // + a TEXTURE0 transform). conf-d3d9-intent-probe regression coverage:
       // `texcoord-index-matrix`.
       const u32 coordIndex = static_cast<u32>(stage);
-      out << "  return dxmt9_make_ffp_fs_out("
-          << sampleExpr(stage, sampleCoord(coordIndex))
-          << ", fsVolatile.sampleMask);\n";
+      emitFfpReturnOut(sampleExpr(stage, sampleCoord(coordIndex)));
       out << "}\n";
       out << "// ffp pixel hash " << key.hash << "\n";
       return out.str();
@@ -1299,7 +1320,7 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
       // `out.texcoord<stage>`.
       const u32 coordIndex = static_cast<u32>(stage);
       out << "  float alpha = " << sampleExpr(stage, sampleCoord(coordIndex)) << ".a;\n";
-      out << "  return dxmt9_make_ffp_fs_out(float4(alpha, alpha, alpha, 1.0), fsVolatile.sampleMask);\n";
+      emitFfpReturnOut("float4(alpha, alpha, alpha, 1.0)");
       out << "}\n";
       out << "// ffp pixel hash " << key.hash << "\n";
       return out.str();
@@ -1433,7 +1454,7 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
     out << "  color = dxmt9_apply_fog(color, ffpPs, fogDepth, "
         << stageInFloatRead(context, "fogFactor") << ");\n";
   }
-  out << "  return dxmt9_make_ffp_fs_out(color, fsVolatile.sampleMask);\n";
+  emitFfpReturnOut("color");
   out << "}\n";
   out << "// ffp pixel hash " << key.hash << "\n";
   return out.str();
