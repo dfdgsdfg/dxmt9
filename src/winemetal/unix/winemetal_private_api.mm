@@ -2,6 +2,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
+#import <dispatch/dispatch.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 
@@ -22,6 +23,14 @@
 #include <unistd.h>
 
 namespace {
+
+void transferRetainedError(NSError *err, obj_handle_t *err_out) {
+  if (err_out) {
+    *err_out = err ? (obj_handle_t)err : NULL_OBJECT_HANDLE;
+  } else if (err) {
+    [err release];
+  }
+}
 
 MTLCompileOptions* newShaderCompileOptions() {
   constexpr auto profile = dxmt9::shader::kCompileProfile;
@@ -1229,6 +1238,7 @@ bool dxmt9::diagnostics::copyMetalPipelineLineage(
 }
 
 namespace {
+
 void maybeRememberVertexProbeDescriptor(id<MTLRenderPipelineState> pipeline,
     MTLRenderPipelineDescriptor* descriptor, MTLPipelineOption options) noexcept {
   using namespace dxmt9::diagnostics;
@@ -1324,8 +1334,8 @@ extern "C" obj_handle_t MTLDevice_newLibrary(obj_handle_t device, obj_handle_t d
 extern "C" obj_handle_t MTLDevice_newLibraryFromSource(obj_handle_t device, const char *source,
                                                         obj_handle_t *err_out) {
   if (!device || !source) return NULL_OBJECT_HANDLE;
-  NSError *err = nil;
   NSString *src = [NSString stringWithUTF8String:source];
+  if (!src) return NULL_OBJECT_HANDLE;
   // Cold diagnostic, selected by the original bytes, never a production policy.
   // The dumped library/PSO lineage records the actual transformed source.
   static const std::string noContractSelection = []() noexcept {
@@ -1355,10 +1365,21 @@ extern "C" obj_handle_t MTLDevice_newLibraryFromSource(obj_handle_t device, cons
     }
   }
   MTLCompileOptions* options = newShaderCompileOptions();
-  id<MTLLibrary> lib = [(id<MTLDevice>)device newLibraryWithSource:src options:options error:&err];
+  __block id<MTLLibrary> lib = nil;
+  __block NSError *err = nil;
+  dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+  [(id<MTLDevice>)device newLibraryWithSource:src
+                                      options:options
+                            completionHandler:^(id<MTLLibrary> library, NSError *error) {
+                              lib = [library retain];
+                              err = [error retain];
+                              dispatch_semaphore_signal(sem);
+                            }];
+  dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
+  dispatch_release(sem);
   maybe_dump_compiled_shader((id<MTLDevice>)device, src, lib, options);
   [options release];
-  if (err_out) *err_out = err ? (obj_handle_t)CFBridgingRetain(err) : NULL_OBJECT_HANDLE;
+  transferRetainedError(err, err_out);
   return (obj_handle_t)lib;
 }
 
@@ -1513,7 +1534,6 @@ extern "C" obj_handle_t MTLDevice_newRenderPipelineState(obj_handle_t device,
   if (info->num_binary_archives_for_lookup && info->binary_archives_for_lookup.ptr)
     desc.binaryArchives = [NSArray arrayWithObjects:(id<MTLBinaryArchive> *)info->binary_archives_for_lookup.ptr
                                              count:info->num_binary_archives_for_lookup];
-  NSError *err = nil;
   MTLPipelineOption opts = info->fail_on_binary_archive_miss
                              ? MTLPipelineOptionFailOnBinaryArchiveMiss
                              : MTLPipelineOptionNone;
@@ -1550,8 +1570,22 @@ extern "C" obj_handle_t MTLDevice_newRenderPipelineState(obj_handle_t device,
             (unsigned long)opts);
     fflush(stderr);
   }
-  id<MTLRenderPipelineState> pso = [(id<MTLDevice>)device
-      newRenderPipelineStateWithDescriptor:desc options:opts reflection:nil error:&err];
+  __block id<MTLRenderPipelineState> pso = nil;
+  __block NSError *err = nil;
+  dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+  [(id<MTLDevice>)device
+      newRenderPipelineStateWithDescriptor:desc
+                                   options:opts
+                         completionHandler:^(id<MTLRenderPipelineState> pipelineState,
+                                             MTLRenderPipelineReflection *reflection,
+                                             NSError *error) {
+                           (void)reflection;
+                           pso = [pipelineState retain];
+                           err = [error retain];
+                           dispatch_semaphore_signal(sem);
+                         }];
+  dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
+  dispatch_release(sem);
   maybeAttachPipelineLineage(pso, desc, opts);
   maybeRememberVertexProbeDescriptor(pso, desc, opts);
   if (tracePso) {
@@ -1568,7 +1602,7 @@ extern "C" obj_handle_t MTLDevice_newRenderPipelineState(obj_handle_t device,
         addRenderPipelineFunctionsWithDescriptor:desc error:&archErr];
   }
   [desc release];
-  if (err_out) *err_out = err ? (obj_handle_t)CFBridgingRetain(err) : NULL_OBJECT_HANDLE;
+  transferRetainedError(err, err_out);
   return (obj_handle_t)pso;
   }
 }
@@ -1586,12 +1620,25 @@ extern "C" obj_handle_t MTLDevice_newComputePipelineState(obj_handle_t device,
   if (info->num_binary_archives_for_lookup && info->binary_archives_for_lookup.ptr)
     desc.binaryArchives = [NSArray arrayWithObjects:(id<MTLBinaryArchive> *)info->binary_archives_for_lookup.ptr
                                              count:info->num_binary_archives_for_lookup];
-  NSError *err = nil;
   MTLPipelineOption opts = info->fail_on_binary_archive_miss
                              ? MTLPipelineOptionFailOnBinaryArchiveMiss
                              : MTLPipelineOptionNone;
-  id<MTLComputePipelineState> pso = [(id<MTLDevice>)device
-      newComputePipelineStateWithDescriptor:desc options:opts reflection:nil error:&err];
+  __block id<MTLComputePipelineState> pso = nil;
+  __block NSError *err = nil;
+  dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+  [(id<MTLDevice>)device
+      newComputePipelineStateWithDescriptor:desc
+                                    options:opts
+                          completionHandler:^(id<MTLComputePipelineState> pipelineState,
+                                              MTLComputePipelineReflection *reflection,
+                                              NSError *error) {
+                            (void)reflection;
+                            pso = [pipelineState retain];
+                            err = [error retain];
+                            dispatch_semaphore_signal(sem);
+                          }];
+  dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
+  dispatch_release(sem);
   if (!err && info->binary_archive_for_serialization) {
     NSError *archErr = nil;
     std::lock_guard<std::mutex> archive_lock(binary_archive_mutex());
@@ -1599,7 +1646,7 @@ extern "C" obj_handle_t MTLDevice_newComputePipelineState(obj_handle_t device,
         addComputePipelineFunctionsWithDescriptor:desc error:&archErr];
   }
   [desc release];
-  if (err_out) *err_out = err ? (obj_handle_t)CFBridgingRetain(err) : NULL_OBJECT_HANDLE;
+  transferRetainedError(err, err_out);
   return (obj_handle_t)pso;
 }
 
@@ -1621,11 +1668,24 @@ extern "C" obj_handle_t MTLDevice_newRenderPipelineStateWithTileDescriptor(
   for (uint32_t i = 0; i < count; i++) {
     desc.colorAttachments[i].pixelFormat = to_metal_pixel_format(desc_in->color_attachment_pixel_formats[i]);
   }
-  NSError *err = nil;
-  id<MTLRenderPipelineState> pso = [(id<MTLDevice>)device
-      newRenderPipelineStateWithTileDescriptor:desc options:MTLPipelineOptionNone reflection:nil error:&err];
+  __block id<MTLRenderPipelineState> pso = nil;
+  __block NSError *err = nil;
+  dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+  [(id<MTLDevice>)device
+      newRenderPipelineStateWithTileDescriptor:desc
+                                       options:MTLPipelineOptionNone
+                             completionHandler:^(id<MTLRenderPipelineState> pipelineState,
+                                                 MTLRenderPipelineReflection *reflection,
+                                                 NSError *error) {
+                               (void)reflection;
+                               pso = [pipelineState retain];
+                               err = [error retain];
+                               dispatch_semaphore_signal(sem);
+                             }];
+  dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
+  dispatch_release(sem);
   [desc release];
-  if (err_out) *err_out = err ? (obj_handle_t)CFBridgingRetain(err) : NULL_OBJECT_HANDLE;
+  transferRetainedError(err, err_out);
   return (obj_handle_t)pso;
 }
 
@@ -2659,7 +2719,6 @@ extern "C" obj_handle_t MTLDevice_newHeapWithDescriptor(obj_handle_t device, str
       mtl_desc.storageMode        = to_metal_storage_mode(desc->storageMode);
       mtl_desc.cpuCacheMode       = to_metal_cpu_cache_mode(desc->cpuCacheMode);
       mtl_desc.hazardTrackingMode = to_metal_hazard_mode(desc->hazardTrackingMode);
-      mtl_desc.resourceOptions    = (MTLResourceOptions)desc->resourceOptions;
     } else {
       MTLStorageMode        storage;
       MTLCPUCacheMode       cache;
@@ -2668,7 +2727,6 @@ extern "C" obj_handle_t MTLDevice_newHeapWithDescriptor(obj_handle_t device, str
       mtl_desc.storageMode        = storage;
       mtl_desc.cpuCacheMode       = cache;
       mtl_desc.hazardTrackingMode = hazard;
-      mtl_desc.resourceOptions    = (MTLResourceOptions)desc->resourceOptions;
     }
 
     id<MTLHeap> heap = [(id<MTLDevice>)device newHeapWithDescriptor:mtl_desc];
