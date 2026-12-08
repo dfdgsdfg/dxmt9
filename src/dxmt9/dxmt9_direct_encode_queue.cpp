@@ -10,13 +10,14 @@ DirectEncodeQueue::DirectEncodeQueue(std::size_t maxItems, std::size_t maxBytes)
     : maxBytes_(maxBytes), ring_(std::min(maxItems, kDefaultMaxItems)) {}
 
 bool DirectEncodeQueue::enqueueWireChunk(ValidatedWireChunk&& chunk, bool waitIfFull,
-    std::uint64_t* outPresentOrdinal, std::uint64_t* outFifoOrdinal) {
+    std::uint64_t* outPresentOrdinal, std::uint64_t* outFifoOrdinal,
+    std::uint64_t* outChunkSeqId) {
   DirectQueueItem item;
   item.chargedBytes = chunk.slab.size();
   item.payload = std::move(chunk);
   const auto& wire = std::get<ValidatedWireChunk>(item.payload);
   if (wire.slab.empty() || wire.chunkSeqId != 0 || wire.presentOrdinal != 0) return false;
-  return enqueue(std::move(item), waitIfFull, outPresentOrdinal, outFifoOrdinal);
+  return enqueue(std::move(item), waitIfFull, outPresentOrdinal, outFifoOrdinal, outChunkSeqId);
 }
 
 void DirectEncodeQueue::setSharedProgress(D9CSharedQueueProgress* ptr,
@@ -76,7 +77,8 @@ bool DirectEncodeQueue::waitAdmission(std::size_t bytes) {
 }
 
 bool DirectEncodeQueue::enqueue(DirectQueueItem&& item, bool waitIfFull,
-    std::uint64_t* outPresentOrdinal, std::uint64_t* outFifoOrdinal) {
+    std::uint64_t* outPresentOrdinal, std::uint64_t* outFifoOrdinal,
+    std::uint64_t* outChunkSeqId) {
   std::unique_lock lock(mutex_);
   if (item.chargedBytes == 0 || item.chargedBytes > maxBytes_ || ring_.empty()) return false;
   const auto full = [&] {
@@ -108,6 +110,7 @@ bool DirectEncodeQueue::enqueue(DirectQueueItem&& item, bool waitIfFull,
   }
   if (outPresentOrdinal) *outPresentOrdinal = wire ? wire->presentOrdinal : 0;
   if (outFifoOrdinal) *outFifoOrdinal = item.fifoOrdinal;
+  if (outChunkSeqId) *outChunkSeqId = wire ? wire->chunkSeqId : 0;
   progress_.queuedBytes += item.chargedBytes;
   ring_[(head_ + progress_.queuedItems) % ring_.size()].emplace(std::move(item));
   ++progress_.queuedItems;
@@ -182,7 +185,8 @@ bool DirectEncodeQueue::isFlushRequestedForSeq(std::uint64_t seqId) const {
 }
 
 DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem& out,
-    std::chrono::milliseconds timeout, std::uint64_t lastDeferredSeq) {
+    std::chrono::milliseconds timeout, std::uint64_t lastDeferredSeq,
+    bool allowManagedMutation) {
   std::unique_lock lock(mutex_);
   const auto seqFlushPending = [&] {
     return flushThroughSeqId_ > committedSeqId_ &&
@@ -201,7 +205,8 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
   }
   if (progress_.queuedItems != 0 && executingOrdinal_ == 0) {
     auto& item = *ring_[head_];
-    if (std::holds_alternative<DirectManagedMutationTask>(item.payload)) {
+    if (!allowManagedMutation &&
+        std::holds_alternative<DirectManagedMutationTask>(item.payload)) {
       flushRequested_ = false;
       return DequeueStatus::FlushRequested;
     }

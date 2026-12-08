@@ -62,7 +62,8 @@ public:
   // Consumes ownership even on rejection; sequence identities change only on success.
   bool enqueueWireChunk(ValidatedWireChunk&& chunk, bool waitIfFull,
       std::uint64_t* outPresentOrdinal = nullptr,
-      std::uint64_t* outFifoOrdinal = nullptr);
+      std::uint64_t* outFifoOrdinal = nullptr,
+      std::uint64_t* outChunkSeqId = nullptr);
   void setSharedProgress(D9CSharedQueueProgress* ptr,
       std::shared_ptr<void> lifetimeOwner) noexcept;
   void bumpSharedProgressEpoch() noexcept;
@@ -80,7 +81,8 @@ public:
   void markSeqCommitted(std::uint64_t committedSeqId);
   bool isFlushRequestedForSeq(std::uint64_t seqId) const;
   DequeueStatus dequeueNextWireChunkForDeferred(DirectQueueItem& out,
-      std::chrono::milliseconds timeout, std::uint64_t lastDeferredSeq = 0);
+      std::chrono::milliseconds timeout, std::uint64_t lastDeferredSeq = 0,
+      bool allowManagedMutation = false);
   bool hasNextWireChunkReady() const;
   bool markItemEncoded(std::uint64_t fifoOrdinal);
   // On rejection ownership stays with the caller; never drops live GPU leases.
@@ -118,7 +120,8 @@ public:
 private:
   bool enqueue(DirectQueueItem&& item, bool waitIfFull,
       std::uint64_t* outPresentOrdinal = nullptr,
-      std::uint64_t* outFifoOrdinal = nullptr);
+      std::uint64_t* outFifoOrdinal = nullptr,
+      std::uint64_t* outChunkSeqId = nullptr);
   bool waitOrdinalLocked(std::unique_lock<std::mutex>& lock, std::uint64_t target);
   void broadcast();
   const std::size_t maxBytes_;

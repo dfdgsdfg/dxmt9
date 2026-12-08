@@ -476,15 +476,15 @@ bool MetalDirectBackendOps::reserveUpTransient(std::size_t bytes, std::size_t al
     outContents = static_cast<std::byte*>(b.contents);
     return true;
   }
-  if (upBumpSeq_ != activeSeqId_) {
+  if (upBumpSeq_ != activeCbEpoch_) {
     upBumpNextChunk_ = kUpBumpMinChunk;
   }
-  if (upBumpSeq_ != activeSeqId_ || !upBumpContents_ ||
+  if (upBumpSeq_ != activeCbEpoch_ || !upBumpContents_ ||
       alignedBytes > upBumpUsable_ - upBumpCursor_) {
     const std::size_t usable = std::max(upBumpNextChunk_, alignedBytes);
     auto reservation = queue_.reserveTransientBuffer(usable, align, activeSeqId_);
     if (!reservation.contents) return false;
-    upBumpSeq_ = activeSeqId_;
+    upBumpSeq_ = activeCbEpoch_;
     upBumpBuffer_ = reservation.slice.buffer;
     upBumpBaseOffset_ = reservation.slice.offset;
     upBumpContents_ = static_cast<std::byte*>(reservation.contents);
@@ -499,38 +499,145 @@ bool MetalDirectBackendOps::reserveUpTransient(std::size_t bytes, std::size_t al
   return true;
 }
 
+void MetalDirectBackendOps::retireConstRingCbSpans(std::uint64_t committedSeq,
+    bool tailCommit, bool drainedCompleted) noexcept {
+  if (drainedCompleted) {
+    constRingCurrentCbSpans_.clear();
+    constRingCurrentCbRetired_.clear();
+    constRingCbStart_ = constRingCursor_;
+    constRingCbHasSpan_ = false;
+    ++activeCbEpoch_;
+    return;
+  }
+  if (!tailCommit) {
+    if (constRingCbHasSpan_ && constRingCursor_ > constRingCbStart_) {
+      constRingCurrentCbSpans_.push_back({constRingCbStart_, constRingCursor_, 0u});
+    }
+    constRingCbStart_ = constRingCursor_;
+    constRingCbHasSpan_ = false;
+    ++activeCbEpoch_;
+    return;
+  }
+  if (committedSeq != 0u) {
+    for (auto& span : constRingCurrentCbSpans_) {
+      if (span.end > span.begin) {
+        constRingInFlight_.push_back({span.begin, span.end, committedSeq});
+      }
+    }
+    if (constRingCbHasSpan_ && constRingCursor_ > constRingCbStart_) {
+      constRingInFlight_.push_back({constRingCbStart_, constRingCursor_, committedSeq});
+    }
+    for (auto& oldBuf : constRingCurrentCbRetired_) {
+      if (oldBuf) {
+        constRingRetired_.push_back({std::move(oldBuf), committedSeq});
+      }
+    }
+    lastConstRingCommittedSeq_ =
+        std::max(lastConstRingCommittedSeq_, committedSeq);
+  }
+  constRingCurrentCbSpans_.clear();
+  constRingCurrentCbRetired_.clear();
+  constRingCbStart_ = constRingCursor_;
+  constRingCbHasSpan_ = false;
+  ++activeCbEpoch_;
+}
+
 bool MetalDirectBackendOps::reserveConstBump(std::size_t bytes, std::size_t align,
     std::size_t validationTail, WMT::Buffer& outBuffer,
     std::uint64_t& outOffset, std::byte*& outContents) {
-  constexpr std::size_t kConstBumpMinChunk = 4096u;
-  constexpr std::size_t kConstBumpMaxChunk = 131072u;
+  constexpr std::size_t kInitialConstRingCapacity = 2u * 1024u * 1024u;
+  align = std::max<std::size_t>(align, 16u);
   const std::size_t alignedBytes =
       std::max<std::size_t>(align, (bytes + align - 1u) & ~(align - 1u));
-  if (constBumpSeq_ != activeSeqId_ || !constBumpContents_ ||
-      alignedBytes > constBumpUsable_ - constBumpCursor_) {
-    const std::size_t usable = std::max(
-        constBumpNextChunk_ ? constBumpNextChunk_ : kConstBumpMinChunk,
-        alignedBytes);
-    auto reservation = queue_.reserveTransientBuffer(usable, align, activeSeqId_);
-    if (!reservation.contents) return false;
-    if (reservation.backingLength <
-        reservation.slice.offset + usable + validationTail) {
-      reservation = queue_.reserveTransientBuffer(
-          usable + validationTail, align, activeSeqId_);
-      if (!reservation.contents) return false;
-    }
-    constBumpSeq_ = activeSeqId_;
-    constBumpBuffer_ = reservation.slice.buffer;
-    constBumpBaseOffset_ = reservation.slice.offset;
-    constBumpContents_ = static_cast<std::byte*>(reservation.contents);
-    constBumpCursor_ = 0;
-    constBumpUsable_ = usable;
-    constBumpNextChunk_ = std::min(kConstBumpMaxChunk, usable * 2u);
+  const std::size_t requiredTail = std::max(alignedBytes, validationTail);
+  const auto completedSeq = queue_.completedSeqIdAcquire();
+  while (!constRingInFlight_.empty() &&
+         constRingInFlight_.front().seqId <= completedSeq) {
+    constRingInFlight_.pop_front();
   }
-  outBuffer = constBumpBuffer_;
-  outOffset = constBumpBaseOffset_ + constBumpCursor_;
-  outContents = constBumpContents_ + constBumpCursor_;
-  constBumpCursor_ += alignedBytes;
+  while (!constRingRetired_.empty() &&
+         constRingRetired_.front().seqId <= completedSeq) {
+    constRingRetired_.pop_front();
+  }
+  const auto alignUp = [align](std::size_t v) noexcept -> std::size_t {
+    return (v + align - 1u) & ~(align - 1u);
+  };
+  const auto overlapsAny = [&](std::size_t begin, std::size_t end) noexcept -> bool {
+    for (const auto& s : constRingInFlight_) {
+      if (begin < s.end && end > s.begin) return true;
+    }
+    for (const auto& s : constRingCurrentCbSpans_) {
+      if (begin < s.end && end > s.begin) return true;
+    }
+    if (constRingCbHasSpan_ && begin < constRingCursor_ && end > constRingCbStart_) {
+      return true;
+    }
+    return false;
+  };
+
+  std::size_t cand = alignUp(constRingCursor_);
+  bool needGrow = !constRingContents_ ||
+      cand > constRingCapacity_ ||
+      requiredTail > constRingCapacity_ - cand ||
+      overlapsAny(cand, cand + alignedBytes);
+  if (needGrow && constRingContents_ && requiredTail <= constRingCapacity_ &&
+      !overlapsAny(0u, alignedBytes)) {
+    if (constRingCbHasSpan_ && constRingCursor_ > constRingCbStart_) {
+      constRingCurrentCbSpans_.push_back({constRingCbStart_, constRingCursor_, 0u});
+    }
+    constRingCursor_ = 0u;
+    constRingCbStart_ = 0u;
+    constRingCbHasSpan_ = false;
+    cand = 0u;
+    needGrow = false;
+  }
+  if (needGrow) {
+    std::size_t newCap = std::max<std::size_t>(
+        kInitialConstRingCapacity,
+        constRingCapacity_ ? constRingCapacity_ * 2u : 0u);
+    while (newCap < requiredTail) {
+      newCap *= 2u;
+    }
+    id<MTLDevice> dev = metal_direct::mtlDevice(queue_.device());
+    id<MTLBuffer> newBuf = dev
+        ? [dev newBufferWithLength:newCap options:MTLResourceStorageModeShared]
+        : nil;
+    void* newPtr = newBuf ? [newBuf contents] : nullptr;
+    if (!newBuf || !newPtr) {
+      if (newBuf) [newBuf release];
+      return false;
+    }
+    [newBuf setLabel:@"direct_wire_const_ring"];
+    if (constRingBuffer_) {
+      if (constRingCbHasSpan_ || !constRingCurrentCbSpans_.empty()) {
+        constRingCurrentCbRetired_.push_back(std::move(constRingBuffer_));
+      } else {
+        const std::uint64_t retireSeq = !constRingInFlight_.empty()
+            ? constRingInFlight_.back().seqId
+            : lastConstRingCommittedSeq_;
+        if (retireSeq > completedSeq) {
+          constRingRetired_.push_back({std::move(constRingBuffer_), retireSeq});
+        }
+      }
+    }
+    constRingInFlight_.clear();
+    constRingCurrentCbSpans_.clear();
+    constRingBuffer_ = metal_direct::adoptNewRetained<WMT::Buffer>(newBuf);
+    constRingContents_ = static_cast<std::byte*>(newPtr);
+    constRingCapacity_ = newCap;
+    constRingCursor_ = 0u;
+    constRingCbStart_ = 0u;
+    constRingCbHasSpan_ = false;
+    cand = 0u;
+  }
+  if (!constRingCbHasSpan_) {
+    constRingCbStart_ = cand;
+    constRingCbHasSpan_ = true;
+  }
+  outBuffer = WMT::Buffer{constRingBuffer_.handle};
+  outOffset = cand;
+  outContents = constRingContents_ + cand;
+  constRingCursor_ = cand + alignedBytes;
   return true;
 }
 
@@ -1046,7 +1153,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
       state::fragmentFogCouldApply(s.renderStates);
   const bool flushFfpPs = psNeedsFfpPs &&
       (has(dirty, DirectDirtyMask::FfpPs) || !hasBoundFfpPs_ ||
-       (useArgbuf && uploadedFfpPsSeq_ != activeSeqId_));
+       (useArgbuf && uploadedFfpPsSeq_ != activeCbEpoch_));
   const bool needFullTssAndSamplers = !s.pixelShader || flushFfpPs;
   bool lodBiasBecameActive = false;
   if (has(dirty, DirectDirtyMask::Pipeline) || flushFfpPs) {
@@ -1438,7 +1545,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     const bool zeroUsage = !usage.unknown && !usage.indexedFloat &&
         !usage.indexedInt && !usage.floatCount && !usage.intCount;
     const bool needSeqRefresh =
-        useArgbuf && bytes > 0u && uploadedConstSeq_[stage] != activeSeqId_;
+        useArgbuf && bytes > 0u && uploadedConstSeq_[stage] != activeCbEpoch_;
     if (!has(dirty, bits) && !needSeqRefresh && boundConstBytes_[stage] >= bytes &&
         (zeroUsage || boundConstVersion_[stage] == version)) return true;
     if (has(dirty, bits)) {
@@ -1453,7 +1560,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     u64 shrunkValidBytes = boundConstBytes_[stage];
     if (!needSeqRefresh && !zeroUsage && bytes > 0u &&
         boundConstBytes_[stage] >= bytes &&
-        (!useArgbuf || uploadedConstSeq_[stage] == activeSeqId_) &&
+        (!useArgbuf || uploadedConstSeq_[stage] == activeCbEpoch_) &&
         has(dirty, bits) && boundConstVersion_[stage] != version &&
         !usage.unknown && !usage.indexedFloat && !usage.indexedInt) {
       const unsigned fBank = vertex ? 0u : 3u;
@@ -1483,7 +1590,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
         boundConstVersion_[stage] = version;
         boundConstBytes_[stage] = 0u;
       } else {
-        if (uploadedConstSeq_[stage] != activeSeqId_ ||
+        if (uploadedConstSeq_[stage] != activeCbEpoch_ ||
             uploadedConstVersion_[stage] != version || uploadedConstBytes_[stage] < bytes ||
             !uploadedConstBuffer_[stage]) {
           constexpr std::size_t kConstAlign = state::kConstantBufferOffsetAlignment;
@@ -1526,7 +1633,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
           uploadedConstOffset_[stage] = dstOffset;
           uploadedConstVersion_[stage] = version;
           uploadedConstBytes_[stage] = bytes;
-          uploadedConstSeq_[stage] = activeSeqId_;
+          uploadedConstSeq_[stage] = activeCbEpoch_;
           if (countersEnabled_) {
             if (vertex) perf::countUniformVsConsts(bytes);
             else perf::countUniformPsConsts(bytes);
@@ -1557,7 +1664,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
       sizeof(state::VsConsts), sizeof(state::FfpVsConsts),
       sizeof(state::PsConsts), sizeof(state::FfpPsConsts)});
   if (has(dirty, DirectDirtyMask::FfpVs) || !hasBoundFfpVs_ ||
-      (useArgbuf && uploadedFfpVsSeq_ != activeSeqId_)) {
+      (useArgbuf && uploadedFfpVsSeq_ != activeCbEpoch_)) {
     // Metal rounds the struct's tail to its float4 alignment. Own and zero
     // that padding rather than reading past the host value with a rounded size.
     const auto c = ffpVertexConstants(s);
@@ -1566,7 +1673,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     const bool bytesChanged = !hasBoundFfpVs_ ||
         std::memcmp(upload.data(), lastFfpVsUpload_.data(), upload.size()) != 0;
     if (useArgbuf) {
-      if (bytesChanged || uploadedFfpVsSeq_ != activeSeqId_ || !uploadedFfpVsBuffer_) {
+      if (bytesChanged || uploadedFfpVsSeq_ != activeCbEpoch_ || !uploadedFfpVsBuffer_) {
         WMT::Buffer buf{};
         u64 off = 0;
         std::byte* dst = nullptr;
@@ -1577,7 +1684,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
         std::memcpy(dst, upload.data(), upload.size());
         uploadedFfpVsBuffer_ = buf;
         uploadedFfpVsOffset_ = off;
-        uploadedFfpVsSeq_ = activeSeqId_;
+        uploadedFfpVsSeq_ = activeCbEpoch_;
         lastFfpVsUpload_ = upload;
       }
     } else if (bytesChanged) {
@@ -1594,7 +1701,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     const bool bytesChanged = !hasBoundFfpPs_ ||
         std::memcmp(upload.data(), lastFfpPsUpload_.data(), upload.size()) != 0;
     if (useArgbuf) {
-      if (bytesChanged || uploadedFfpPsSeq_ != activeSeqId_ || !uploadedFfpPsBuffer_) {
+      if (bytesChanged || uploadedFfpPsSeq_ != activeCbEpoch_ || !uploadedFfpPsBuffer_) {
         WMT::Buffer buf{};
         u64 off = 0;
         std::byte* dst = nullptr;
@@ -1605,7 +1712,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
         std::memcpy(dst, upload.data(), upload.size());
         uploadedFfpPsBuffer_ = buf;
         uploadedFfpPsOffset_ = off;
-        uploadedFfpPsSeq_ = activeSeqId_;
+        uploadedFfpPsSeq_ = activeCbEpoch_;
         lastFfpPsUpload_ = upload;
       }
     } else if (bytesChanged) {
@@ -1788,13 +1895,13 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
   if (useArgbuf) {
     const WMT::Buffer dummyBuf{argbufDummyBuffer_.handle};
     std::array<WMT::Buffer, 4> cbufs{
-        (uploadedConstSeq_[0] == activeSeqId_ && boundConstBytes_[0] > 0 && uploadedConstBuffer_[0])
+        (uploadedConstSeq_[0] == activeCbEpoch_ && boundConstBytes_[0] > 0 && uploadedConstBuffer_[0])
             ? uploadedConstBuffer_[0] : dummyBuf,
-        (uploadedFfpVsSeq_ == activeSeqId_ && hasBoundFfpVs_ && uploadedFfpVsBuffer_)
+        (uploadedFfpVsSeq_ == activeCbEpoch_ && hasBoundFfpVs_ && uploadedFfpVsBuffer_)
             ? uploadedFfpVsBuffer_ : dummyBuf,
-        (uploadedConstSeq_[1] == activeSeqId_ && boundConstBytes_[1] > 0 && uploadedConstBuffer_[1])
+        (uploadedConstSeq_[1] == activeCbEpoch_ && boundConstBytes_[1] > 0 && uploadedConstBuffer_[1])
             ? uploadedConstBuffer_[1] : dummyBuf,
-        (uploadedFfpPsSeq_ == activeSeqId_ && hasBoundFfpPs_ && uploadedFfpPsBuffer_)
+        (uploadedFfpPsSeq_ == activeCbEpoch_ && hasBoundFfpPs_ && uploadedFfpPsBuffer_)
             ? uploadedFfpPsBuffer_ : dummyBuf,
     };
     std::array<u64, 4> coffs{

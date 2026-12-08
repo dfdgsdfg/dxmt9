@@ -297,12 +297,19 @@ DirectWireIngressStatus prepareDirectWireChunk(
 }
 DirectWireIngressStatus submitDirectWireChunk(direct_wire::ValidatedWireChunk&& chunk,
     direct_wire::DirectEncodeQueue& queue, bool waitIfFull,
-    std::uint64_t* outPresentOrdinal, std::uint64_t* outFifoOrdinal) noexcept {
+    std::uint64_t* outPresentOrdinal, std::uint64_t* outFifoOrdinal,
+    std::uint64_t* outChunkSeqId) noexcept {
   try {
     return queue.enqueueWireChunk(std::move(chunk), waitIfFull,
-        outPresentOrdinal, outFifoOrdinal)
+        outPresentOrdinal, outFifoOrdinal, outChunkSeqId)
         ? DirectWireIngressStatus::Accepted : DirectWireIngressStatus::QueueRejected;
   } catch (...) { return DirectWireIngressStatus::AllocationFailed; }
+}
+DirectWireIngressStatus submitDirectWireChunk(direct_wire::ValidatedWireChunk&& chunk,
+    direct_wire::DirectEncodeQueue& queue, bool waitIfFull,
+    std::uint64_t* outPresentOrdinal, std::uint64_t* outFifoOrdinal) noexcept {
+  return submitDirectWireChunk(std::move(chunk), queue, waitIfFull,
+      outPresentOrdinal, outFifoOrdinal, nullptr);
 }
 } // namespace dxmt9::d3d9
 
@@ -425,14 +432,21 @@ std::int32_t commitPrepared(std::size_t wireBytes, direct_wire::DirectWireSlabPo
       state->admittedIssueCount.fetch_add(count, std::memory_order_release);
     }
     std::uint64_t admittedOrdinal = 0;
+    std::uint64_t admittedSeq = 0;
     status = submitDirectWireChunk(std::move(owned), queue, waitIfFull,
-        outPresentOrdinal, &admittedOrdinal);
+        outPresentOrdinal, &admittedOrdinal, &admittedSeq);
     if (status == DirectWireIngressStatus::Accepted) {
       for (const auto& [state, _] : queryIssues) {
         auto cur = state->admittedMaxOrdinal.load(std::memory_order_relaxed);
         while (cur < admittedOrdinal &&
                !state->admittedMaxOrdinal.compare_exchange_weak(
                    cur, admittedOrdinal, std::memory_order_release,
+                   std::memory_order_relaxed)) {
+        }
+        auto curSeq = state->admittedMaxSeq.load(std::memory_order_relaxed);
+        while (curSeq < admittedSeq &&
+               !state->admittedMaxSeq.compare_exchange_weak(
+                   curSeq, admittedSeq, std::memory_order_release,
                    std::memory_order_relaxed)) {
         }
       }

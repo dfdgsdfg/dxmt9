@@ -441,6 +441,7 @@ struct D9CQueryPollState {
   std::atomic<std::uint64_t> admittedIssueCount{0};
   std::atomic<std::uint64_t> encodedIssueCount{0};
   std::atomic<std::uint64_t> admittedMaxOrdinal{0};
+  std::atomic<std::uint64_t> admittedMaxSeq{0};
   bool isConstant = false;
 };
 
