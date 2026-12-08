@@ -31,6 +31,16 @@ DirectDirtyMask renderBits(unsigned state) {
     case 193: return D::BlendFactor;
     case 8: case 22: case 175: case 195: return D::CullRasterizer;
     case 174: return D::CullRasterizer | D::Scissor;
+    // Pure blend/color-write/sRGB-write states affect BlendAttachmentKey or
+    // ShaderVariantKey only, never FfpVs/FfpPs constant buffers or DrawVolatile.
+    case 19: case 20: case 27: case 168: case 171:
+    case 190: case 191: case 192: case 194:
+    case 206: case 207: case 208: case 209:
+      return D::Pipeline;
+    // Alpha-test and multisample mask affect FsVolatile, tile-FFP FfpPsConsts,
+    // and pipeline selection, never FfpVsConsts.
+    case 15: case 24: case 25: case 162:
+      return D::Pipeline | D::FfpPs | D::DrawVolatile;
     // The FFP/PSO key depends on many scalar render states. Conservatively
     // dirty those domains, but never force unrelated resource rebinding.
     default: return D::Pipeline | D::FfpVs | D::FfpPs | D::DrawVolatile;

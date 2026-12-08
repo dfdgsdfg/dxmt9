@@ -62,6 +62,9 @@ public:
       const D9CViewport& viewport, const D9CRect& scissor,
       bool scissorEnabled) override;
   std::uint64_t resolveOwningTextureId(core::Handle surfaceOrTex) const override;
+  std::uint64_t resolveSampledTextureOwningId(core::Handle tex) const noexcept override {
+    return tex.value;
+  }
   std::uint32_t resolveSampledTextureMask(const DirectEncodeState& state) override;
   PendingClearEligibilityInput resolveAttachmentClearFacts(
       const std::array<core::Handle, 4>& rts, core::Handle ds,

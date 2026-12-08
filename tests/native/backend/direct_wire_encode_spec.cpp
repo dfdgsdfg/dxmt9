@@ -662,6 +662,39 @@ void eagerDepthStencilStoreElision() {
     const auto r = encoder.encodeWireChunk(b.chunk, fake, perN);
     require(r.succeeded && !fake.openEagerDiscards.empty() && fake.openEagerDiscards[0] == 0u);
   }
+  // 4) Passes with >64 draws (up to 512 lookahead) and RT-change ApplyState right before Clear still elide DS store.
+  {
+    DirectMetalEncoder encoder;
+    encoder.state().bindToCurrentThread();
+    FakeMetalBackendOps fake;
+    Builder b;
+    b.bind();
+    for (unsigned i = 0; i < 80; ++i) b.add(1, draw());
+    b.add(28, draw({section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, 1, 0})}));
+    b.clear(6u);
+    b.seal();
+    const auto r = encoder.encodeWireChunk(b.chunk, fake, options);
+    require(r.succeeded && r.discardedDepthStores == 1 && r.discardedStencilStores == 1);
+    require(fake.openEagerDiscards.size() == 2 && fake.openEagerDiscards[0] == 6u &&
+            fake.openEagerDiscards[1] == 0u);
+  }
+  // 5) RT switch followed by a Draw splits the pass -> first pass must NOT discard DS eagerly.
+  {
+    DirectMetalEncoder encoder;
+    encoder.state().bindToCurrentThread();
+    FakeMetalBackendOps fake;
+    Builder b;
+    b.bind();
+    b.add(1, draw());
+    b.add(28, draw({section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, 1, 0})}));
+    b.add(1, draw());
+    b.clear(6u);
+    b.seal();
+    const auto r = encoder.encodeWireChunk(b.chunk, fake, options);
+    require(r.succeeded);
+    require(fake.openEagerDiscards.size() == 3 && fake.openEagerDiscards[0] == 0u &&
+            fake.openEagerDiscards[1] == 6u && fake.openEagerDiscards[2] == 0u);
+  }
 }
 } // namespace
 int main() {

@@ -13,7 +13,7 @@
 
 namespace dxmt9::direct_wire {
 
-inline constexpr std::uint32_t kMaxPassStoreElisionLookahead = 64u;
+inline constexpr std::uint32_t kMaxPassStoreElisionLookahead = 512u;
 
 enum class LookaheadOpKind : std::uint8_t {
   Continue = 0,
@@ -104,6 +104,7 @@ inline std::uint8_t predictEagerDsDiscardAspects(
   D9CViewport vp = initialViewport;
   D9CRect sc = initialScissor;
   bool scissorEnabled = initialScissorEnabled;
+  std::array<core::Handle, 4> currentRts = openRts;
 
   auto decodeHandle = [&](unsigned valid, unsigned index) noexcept -> core::Handle {
     if (valid > 1u ||
@@ -207,9 +208,8 @@ inline std::uint8_t predictEagerDsDiscardAspects(
               conflict = true;
               break;
             }
-            if (rt.valid && decodeHandle(rt.valid, rt.handleIndex) != openRts[rt.slot]) {
-              conflict = true;
-              break;
+            if (rt.valid) {
+              currentRts[rt.slot] = decodeHandle(rt.valid, rt.handleIndex);
             }
           }
         } else if (desc.kind == D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL) {
@@ -259,7 +259,8 @@ inline std::uint8_t predictEagerDsDiscardAspects(
         }
       }
 
-      if (opClass == DirectWireOpcodeClass::Draw && dsAliasedTexMask != 0u) {
+      if (opClass == DirectWireOpcodeClass::Draw &&
+          (currentRts != openRts || dsAliasedTexMask != 0u)) {
         conflict = true;
       }
       events[eventCount++] = LookaheadEvent{
@@ -282,7 +283,7 @@ inline std::uint8_t predictEagerDsDiscardAspects(
           clear.rectCount > (payload.size() - clear.rectOffset) / sizeof(D9CRect)) {
         break;
       }
-      auto facts = resolveClearFacts(openRts, openDs, clear.flags, vp, sc, scissorEnabled);
+      auto facts = resolveClearFacts(currentRts, openDs, clear.flags, vp, sc, scissorEnabled);
       facts.rectCount = clear.rectCount;
       facts.activePassOpen = false;
       events[eventCount++] = LookaheadEvent{

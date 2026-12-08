@@ -1,4 +1,5 @@
 #include "../../../src/dxmt9/dxmt9_direct_encode_state.hpp"
+#include "../../../src/dxmt9/dxmt9_direct_binding_shadow.hpp"
 #include "../../../src/d3d9/device_c_chunk_schema.hpp"
 
 #include <array>
@@ -205,6 +206,21 @@ void transitions() {
   CHECK(s.samplerStates[0][1] == 1); // absent state is not reset
   apply(s, 1, D9CCommandChunkWireRenderState{57, 11}, D::StencilRef);
   clean(s);
+  apply(s, 1, D9CCommandChunkWireRenderState{27, 1}, D::Pipeline);
+  CHECK(!dirty(s, D::FfpVs) && !dirty(s, D::FfpPs) && !dirty(s, D::DrawVolatile));
+  clean(s);
+  apply(s, 1, D9CCommandChunkWireRenderState{24, 128}, D::Pipeline | D::FfpPs | D::DrawVolatile);
+  CHECK(!dirty(s, D::FfpVs));
+  clean(s);
+  DirectBindingShadow shadow;
+  CHECK(shadow.decideStencilRefBind(5));
+  CHECK(!shadow.decideStencilRefBind(5));
+  CHECK(shadow.decideStencilRefBind(9));
+  CHECK(shadow.decideBlendColorBind(0x11223344u));
+  CHECK(!shadow.decideBlendColorBind(0x11223344u));
+  shadow.resetPass();
+  CHECK(shadow.decideStencilRefBind(9));
+  CHECK(shadow.decideBlendColorBind(0x11223344u));
   ActivePassWriteTextures writes{{0, 77, 88, 99, 100}, 5};
   s.onRenderPassOpened(s.renderTargets, s.depthStencil, writes);
   CHECK(s.encoderDirty == encoderDirtyAfterPassOpen() && s.stateDirty == D::None);
