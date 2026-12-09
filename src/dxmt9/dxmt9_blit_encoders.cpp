@@ -809,6 +809,16 @@ bool readbackSurface(CommandQueue& queue,
     return false;
   }
 
+  pixels.pitch = width * bpp;
+  pixels.bytes.resize(static_cast<std::size_t>(pixels.pitch) * height);
+  WMTBufferInfo bufInfo{};
+  bufInfo.length = static_cast<uint64_t>(pixels.pitch) * height;
+  bufInfo.options = WMTResourceStorageModeShared;
+  auto readbackBuf = device.newBuffer(bufInfo);
+  if (readbackBuf) {
+    perf::countMetalBuffer(static_cast<std::size_t>(bufInfo.length));
+  }
+
   auto commandBuffer = queue.newCommandBuffer();
   if (!commandBuffer) {
     return false;
@@ -818,11 +828,11 @@ bool readbackSurface(CommandQueue& queue,
     return false;
   }
   blit.setLabel(labels::makeLabelStringFmt(
-      "Blit[ReadbackSurface stage src=0x%llx]",
+      "Blit[ReadbackSurface stage+drain src=0x%llx]",
       static_cast<unsigned long long>(desc.source.value)));
   {
     // Source is a Pool surface that may alias a heap-backed parent
-    // texture; destination is an ephemeral staging texture (not pooled,
+    // texture; staging texture and readback buffer are ephemeral (not pooled,
     // never heap-backed).
     UsedHeapSet set;
     considerSurface(pool, desc.source, set);
@@ -834,6 +844,11 @@ bool readbackSurface(CommandQueue& queue,
   blit.copyFromTextureToTexture(WMT::Texture{sourceTexture.handle}, 0, sourceLevel,
                                 srcOrigin, srcSize,
                                 WMT::Texture{stagingTexture.handle}, 0, 0, dstOrigin);
+  if (readbackBuf) {
+    blit.copyFromTextureToBuffer(WMT::Texture{stagingTexture.handle}, 0, 0,
+                                 dstOrigin, srcSize, WMT::Buffer{readbackBuf.handle},
+                                 0, pixels.pitch, 0);
+  }
   blit.endEncoding();
   queue.commitResidencySetIfDirty();
   commandBuffer.commit();
@@ -842,48 +857,8 @@ bool readbackSurface(CommandQueue& queue,
   const auto copyElapsed = std::chrono::steady_clock::now() - copyStarted;
   perf::countSyncWait(
       static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(copyElapsed).count()));
-
-  pixels.pitch = width * bpp;
-  pixels.bytes.resize(static_cast<std::size_t>(pixels.pitch) * height);
-  WMTBufferInfo bufInfo{};
-  bufInfo.length = static_cast<uint64_t>(pixels.pitch) * height;
-  bufInfo.options = WMTResourceStorageModeShared;
-  auto readbackBuf = device.newBuffer(bufInfo);
-  if (readbackBuf) {
-    perf::countMetalBuffer(static_cast<std::size_t>(bufInfo.length));
-  }
-  if (readbackBuf) {
-    auto cmdBuf2 = queue.newCommandBuffer();
-    if (cmdBuf2) {
-      auto blit2 = cmdBuf2.blitCommandEncoder();
-      if (blit2) {
-        blit2.setLabel(labels::makeLabelStringFmt(
-            "Blit[ReadbackSurface drain src=0x%llx]",
-            static_cast<unsigned long long>(desc.source.value)));
-        // Both source (staging) and destination (readback buffer) are
-        // ephemeral, non-pooled allocations — neither can be
-        // heap-backed, so no useHeap is required. The empty walk is
-        // kept for symmetry with other blit sites in this file.
-        UsedHeapSet set;
-        emitUseHeap(blit2, pool, set);
-        WMTOrigin origin{0, 0, 0};
-        WMTSize size{width, height, 1};
-        blit2.copyFromTextureToBuffer(WMT::Texture{stagingTexture.handle}, 0, 0,
-                                      origin, size, WMT::Buffer{readbackBuf.handle},
-                                      0, pixels.pitch, 0);
-        blit2.endEncoding();
-      }
-      queue.commitResidencySetIfDirty();
-      cmdBuf2.commit();
-      const auto readStarted = std::chrono::steady_clock::now();
-      cmdBuf2.waitUntilCompleted();
-      const auto readElapsed = std::chrono::steady_clock::now() - readStarted;
-      perf::countSyncWait(
-          static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(readElapsed).count()));
-    }
-    if (bufInfo.memory.ptr) {
-      std::memcpy(pixels.bytes.data(), bufInfo.memory.ptr, pixels.bytes.size());
-    }
+  if (readbackBuf && bufInfo.memory.ptr) {
+    std::memcpy(pixels.bytes.data(), bufInfo.memory.ptr, pixels.bytes.size());
   }
   return true;
 }
