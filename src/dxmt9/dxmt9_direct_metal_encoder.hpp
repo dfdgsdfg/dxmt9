@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dxmt9_chunk_pass_dag.hpp"
 #include "dxmt9_direct_encode_state.hpp"
 #include "dxmt9_direct_wire_storage.hpp"
 
@@ -47,6 +48,7 @@ struct DirectEncodeChunkResult {
   std::uint32_t pendingClearsFlushed = 0;
   std::uint32_t rawHazardSplits = 0;
   std::uint32_t inPassQueryIssues = 0;
+  std::uint32_t discardedColorStores = 0;
   std::uint32_t discardedDepthStores = 0;
   std::uint32_t discardedStencilStores = 0;
 };
@@ -73,6 +75,15 @@ public:
       ActivePassWriteTextures& writesOut,
       std::uint8_t eagerDiscardAspects = 0u,
       bool deferDsStore = false) = 0;
+  virtual bool openRenderPassWithHints(const std::array<core::Handle, 4>& rts,
+      core::Handle ds, const PendingClearState* pendingClear,
+      ActivePassWriteTextures& writesOut,
+      const PassDagHints& hints,
+      bool& outStencilAttached) {
+    outStencilAttached = static_cast<bool>(ds);
+    return openRenderPass(rts, ds, pendingClear, writesOut,
+        hints.dsDiscardMask, hints.deferDsStore);
+  }
   virtual void closeRenderPass() = 0;
   virtual void closeRenderPassWithDiscard(std::uint8_t discardAspects) {
     (void)discardAspects;
@@ -91,6 +102,13 @@ public:
   // sampled by the active shaders/FFP stages; fake sinks default conservatively.
   virtual std::uint32_t resolveSampledTextureMask(const DirectEncodeState& state) {
     return state.nonNullTextureMask;
+  }
+  virtual std::uint32_t resolveSampledTextureMaskForShaders(
+      core::Handle vs, core::Handle ps, std::uint32_t ffpStageMask) {
+    (void)vs;
+    (void)ps;
+    (void)ffpStageMask;
+    return 0xfffffu;
   }
   virtual PendingClearEligibilityInput resolveAttachmentClearFacts(
       const std::array<core::Handle, 4>& rts, core::Handle ds,
@@ -159,6 +177,7 @@ public:
 
 private:
   DirectEncodeState state_;
+  ChunkPassDag passDag_{};
 };
 
 // Real implementation split: MetalDirectBackendOps' pass/clear/hazard methods

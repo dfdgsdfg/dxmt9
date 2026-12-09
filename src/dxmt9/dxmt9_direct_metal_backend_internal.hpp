@@ -59,6 +59,9 @@ public:
       const PendingClearState* pendingClear, ActivePassWriteTextures& writesOut,
       std::uint8_t eagerDiscardAspects = 0u,
       bool deferDsStore = false) override;
+  bool openRenderPassWithHints(const std::array<core::Handle, 4>& rts, core::Handle ds,
+      const PendingClearState* pendingClear, ActivePassWriteTextures& writesOut,
+      const PassDagHints& hints, bool& outStencilAttached) override;
   void closeRenderPass() override;
   void closeRenderPassWithDiscard(std::uint8_t discardAspects) override;
   bool emitImmediateClear(const D9CCommandChunkWireClear& clear,
@@ -71,6 +74,8 @@ public:
     return tex.value;
   }
   std::uint32_t resolveSampledTextureMask(const DirectEncodeState& state) override;
+  std::uint32_t resolveSampledTextureMaskForShaders(
+      core::Handle vs, core::Handle ps, std::uint32_t ffpStageMask) override;
   PendingClearEligibilityInput resolveAttachmentClearFacts(
       const std::array<core::Handle, 4>& rts, core::Handle ds,
       std::uint32_t clearFlags, const D9CViewport& viewport,
@@ -113,6 +118,9 @@ private:
   // T11 owns allocation, initializer waits, submission, and failure drain.
   bool ensureActiveCommandBuffer();
   bool ensureCbVisibilityBuffer();
+  bool openRenderPassImpl(const std::array<core::Handle, 4>& rts, core::Handle ds,
+      const PendingClearState* pendingClear, ActivePassWriteTextures& writesOut,
+      const PassDagHints& hints, bool& outStencilAttached);
 
   struct CachedShaderUsage {
     core::ShaderConstantUsageBounds constants{};

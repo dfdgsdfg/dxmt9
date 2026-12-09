@@ -640,3 +640,15 @@ direct_argbuf_cache_prop_spec = executable(
 )
 test('dxmt9-direct-argbuf-cache-prop-spec', direct_argbuf_cache_prop_spec,
      env: dxmt9_native_test_env)
+
+chunk_pass_dag_prop_spec = executable(
+  'dxmt9-chunk-pass-dag-prop-spec',
+  'chunk_pass_dag_prop_spec.cpp',
+  '../../../src/dxmt9/dxmt9_direct_metal_encoder_core.cpp',
+  '../../../src/dxmt9/dxmt9_direct_encode_state.cpp',
+  '../../../src/dxmt9/dxmt9_direct_wire_storage.cpp',
+  include_directories: [dxmt9_inc, include_directories('../../../src/dxmt9')],
+  dependencies: dxmt9_util_dep,
+)
+test('dxmt9-chunk-pass-dag-prop-spec', chunk_pass_dag_prop_spec,
+     env: dxmt9_native_test_env)
