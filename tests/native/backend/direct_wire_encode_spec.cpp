@@ -899,6 +899,64 @@ void omitUnusedDepthStencilPass() {
     require(spy.openDepths.size() == 1u && spy.openDepths[0] == core::Handle{4});
   }
 }
+
+bool deferredAcceptFn(std::span<const std::byte> slab, std::uint32_t recordCount,
+                      std::uint32_t handleCount,
+                      const D9CCommandChunkProducerIdentity&) noexcept {
+  return slab.size() >= sizeof(D9CCommandChunkWireHeader) &&
+         recordCount == 1u && handleCount == 12u;
+}
+bool deferredRejectFn(std::span<const std::byte>, std::uint32_t,
+                      std::uint32_t,
+                      const D9CCommandChunkProducerIdentity&) noexcept {
+  return false;
+}
+
+void deferredWorkerValidationHook() {
+  DirectEncodeChunkOptions options{MidChunkCommitPolicy::Off, 0};
+  // 1) sectionsValidated == false + accepting hook flips sectionsValidated and encodes.
+  {
+    DirectMetalEncoder encoder;
+    encoder.state().bindToCurrentThread();
+    FakeMetalBackendOps fake;
+    Builder b;
+    b.add(1, draw());
+    b.seal();
+    b.chunk.sectionsValidated = false;
+    b.chunk.deferredValidateFn = &deferredAcceptFn;
+    const auto r = encoder.encodeWireChunk(b.chunk, fake, options);
+    require(r.succeeded && !r.terminalFailure && b.chunk.sectionsValidated &&
+            !fake.semantic.observations.empty());
+  }
+  // 2) sectionsValidated == false + rejecting hook fails without emitting draw commands.
+  {
+    DirectMetalEncoder encoder;
+    encoder.state().bindToCurrentThread();
+    FakeMetalBackendOps fake;
+    Builder b;
+    b.add(1, draw());
+    b.seal();
+    b.chunk.sectionsValidated = false;
+    b.chunk.deferredValidateFn = &deferredRejectFn;
+    const auto r = encoder.encodeWireChunk(b.chunk, fake, options);
+    require(!r.succeeded && r.terminalFailure && !b.chunk.sectionsValidated &&
+            fake.semantic.observations.empty());
+  }
+  // 3) sectionsValidated == false + nullptr hook fails without emitting draw commands.
+  {
+    DirectMetalEncoder encoder;
+    encoder.state().bindToCurrentThread();
+    FakeMetalBackendOps fake;
+    Builder b;
+    b.add(1, draw());
+    b.seal();
+    b.chunk.sectionsValidated = false;
+    b.chunk.deferredValidateFn = nullptr;
+    const auto r = encoder.encodeWireChunk(b.chunk, fake, options);
+    require(!r.succeeded && r.terminalFailure && !b.chunk.sectionsValidated &&
+            fake.semantic.observations.empty());
+  }
+}
 } // namespace
 int main() {
   constantVersions(); coverage(); constantsAndFailure(); clears(); hazardAndUp(); shaderAndAllocation();
@@ -907,5 +965,6 @@ int main() {
   deferredDepthStencilStoreDiscard(); eagerDepthStencilStoreElision();
   policies(); modelStateTraces(); sparseDomains(); dirtyConstFloatMaskTracking();
   omitUnusedDepthStencilPass();
+  deferredWorkerValidationHook();
   std::printf("%u checks passed; warm encode allocations: %zu\n", checks, allocations);
 }

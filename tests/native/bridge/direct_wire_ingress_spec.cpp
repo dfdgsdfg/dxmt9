@@ -303,5 +303,59 @@ int main() {
   assert(registry.erase(identity, &object));
   assert(prepareDirectWireChunk(query.bytes, query.envelope, registry, hooks, pool, out) == DirectWireIngressStatus::UnresolvedHandle);
   assert(pool.inUseCount() == 0);
+
+  // Worker-deferred section validation: validateSegmentedChunkIngressHeader validates
+  // envelope, handles, canonical layout/padding, and fixed records synchronously
+  // while leaving sparse draw/apply section bodies for worker validation.
+  {
+    const auto& bh = bindings.header;
+    D9CCommandChunkSegmentedTransportV1 seg{};
+    seg.header = bh;
+    seg.recordBytes = bh.recordCount * sizeof(D9CCommandChunkWireRecordHeader);
+    seg.handleBytes = bh.handleCount * sizeof(D9CCommandChunkWireHandleEntry);
+    seg.payloadBytes = bh.payloadArenaSize;
+    std::vector<std::byte> corruptSparse = bindings.bytes;
+    // Corrupt sectionCount inside the APPLY_STATE draw header without altering wire record size.
+    auto* sparseHdr = reinterpret_cast<D9CCommandChunkWireDrawHeader*>(
+        corruptSparse.data() + bh.payloadArenaOffset);
+    sparseHdr->sectionCount = 99u;
+    const auto recSpan = std::span<const std::byte>(corruptSparse).subspan(bh.recordTableOffset, seg.recordBytes);
+    const auto hdlSpan = std::span<const std::byte>(corruptSparse).subspan(bh.handleTableOffset, seg.handleBytes);
+    const auto paySpan = std::span<const std::byte>(corruptSparse).subspan(bh.payloadArenaOffset, seg.payloadBytes);
+    ImportedChunkView hdrView{};
+    assert(validateSegmentedChunkIngressHeader(seg, recSpan, hdlSpan, paySpan, bindings.envelope, &hdrView).valid());
+    assert(!validateSegmentedCommandChunk(seg, recSpan, hdlSpan, paySpan, bindings.envelope).valid());
+    assert(!validateCommandChunk(corruptSparse, bindings.envelope).valid());
+
+    // Valid sparse chunk passes both ingress-header and full worker validation.
+    const auto okRec = std::span<const std::byte>(bindings.bytes).subspan(bh.recordTableOffset, seg.recordBytes);
+    const auto okHdl = std::span<const std::byte>(bindings.bytes).subspan(bh.handleTableOffset, seg.handleBytes);
+    const auto okPay = std::span<const std::byte>(bindings.bytes).subspan(bh.payloadArenaOffset, seg.payloadBytes);
+    assert(validateSegmentedChunkIngressHeader(seg, okRec, okHdl, okPay, bindings.envelope, &hdrView).valid());
+    assert(validateCommandChunk(bindings.bytes, bindings.envelope).valid());
+
+    // Fixed records (e.g. QueryIssue) are still validated synchronously on ingress.
+    const auto& qh = query.header;
+    D9CCommandChunkSegmentedTransportV1 qSeg{};
+    qSeg.header = qh;
+    qSeg.recordBytes = qh.recordCount * sizeof(D9CCommandChunkWireRecordHeader);
+    qSeg.handleBytes = qh.handleCount * sizeof(D9CCommandChunkWireHandleEntry);
+    qSeg.payloadBytes = qh.payloadArenaSize;
+    std::vector<std::byte> corruptQuery = query.bytes;
+    auto* qi = reinterpret_cast<D9CCommandChunkWireQueryIssue*>(
+        corruptQuery.data() + qh.payloadArenaOffset);
+    qi->queryHandleIndex = 77u;
+    assert(!validateSegmentedChunkIngressHeader(
+        qSeg,
+        std::span<const std::byte>(corruptQuery).subspan(qh.recordTableOffset, qSeg.recordBytes),
+        std::span<const std::byte>(corruptQuery).subspan(qh.handleTableOffset, qSeg.handleBytes),
+        std::span<const std::byte>(corruptQuery).subspan(qh.payloadArenaOffset, qSeg.payloadBytes),
+        query.envelope).valid());
+
+    // Duplicate handle entry or count mismatch still fails synchronously on ingress.
+    CommandChunkEnvelope badEnv = bindings.envelope;
+    badEnv.recordCount = 2;
+    assert(!validateSegmentedChunkIngressHeader(seg, okRec, okHdl, okPay, badEnv).valid());
+  }
   std::cout << "direct wire ingress transaction checks passed\n";
 }

@@ -795,7 +795,8 @@ CommandChunkValidationResult validateCanonicalRegions(
     std::span<const std::byte> handleBytes,
     std::span<const std::byte> payload,
     const CommandChunkEnvelope& envelope, ImportedChunkView* out,
-    CommandChunkValidationScratch& scratch) noexcept {
+    CommandChunkValidationScratch& scratch,
+    bool validateSparseSections = true) noexcept {
   if (out) *out = {};
   if (envelope.version != D9C_COMMAND_CHUNK_VERSION ||
       header.version != envelope.version) {
@@ -950,19 +951,22 @@ CommandChunkValidationResult validateCanonicalRegions(
       return failure(CommandChunkValidationStatus::NonZeroPadding, i, kNoIndex,
                      kNoIndex, static_cast<std::uint32_t>(expectedPayloadEnd));
     expectedPayloadEnd = payloadEndForRecord;
-    const auto recordPayload = candidate.payloadArena.subspan(
-        record.payloadOffset, record.payloadSize);
-    const auto recordResult =
-        (rule->ruleFlags & RecordRuleSparseState) != 0u
-            ? validateSparseRecord(recordPayload, i, record, candidate.handles,
-                                   scratch)
-            : validateFixedRecord(recordPayload, i, record, candidate.handles,
-                                  scratch);
-    if (!recordResult.valid()) return recordResult;
-    for (std::uint32_t handle = record.firstHandle; handle < handleEnd; ++handle) {
-      if (scratch.referencedHandles[handle] == 0u)
-        return failure(CommandChunkValidationStatus::HandleSliceMismatch, i,
-                       kNoIndex, handle);
+    const bool isSparseRule = (rule->ruleFlags & RecordRuleSparseState) != 0u;
+    if (!isSparseRule || validateSparseSections) {
+      const auto recordPayload = candidate.payloadArena.subspan(
+          record.payloadOffset, record.payloadSize);
+      const auto recordResult =
+          isSparseRule
+              ? validateSparseRecord(recordPayload, i, record, candidate.handles,
+                                     scratch)
+              : validateFixedRecord(recordPayload, i, record, candidate.handles,
+                                    scratch);
+      if (!recordResult.valid()) return recordResult;
+      for (std::uint32_t handle = record.firstHandle; handle < handleEnd; ++handle) {
+        if (scratch.referencedHandles[handle] == 0u)
+          return failure(CommandChunkValidationStatus::HandleSliceMismatch, i,
+                         kNoIndex, handle);
+      }
     }
   }
   if (expectedFirstHandle != candidate.handles.size())
@@ -1281,6 +1285,21 @@ CommandChunkValidationResult validateSegmentedCommandChunkEnvelope(
     const CommandChunkEnvelope& envelope) noexcept {
   return validateSegmentedEnvelopeGeometry(transport, records, handles,
                                            payload, envelope);
+}
+
+CommandChunkValidationResult validateSegmentedChunkIngressHeader(
+    const D9CCommandChunkSegmentedTransportV1& transport,
+    std::span<const std::byte> records, std::span<const std::byte> handles,
+    std::span<const std::byte> payload, const CommandChunkEnvelope& envelope,
+    ImportedChunkView* out) noexcept {
+  if (out) *out = {};
+  const auto envelopeResult = validateSegmentedEnvelopeGeometry(
+      transport, records, handles, payload, envelope);
+  if (!envelopeResult.valid()) return envelopeResult;
+  const auto& header = transport.header;
+  thread_local CommandChunkValidationScratch scratch;
+  return validateCanonicalRegions(header, records, handles, payload, envelope,
+                                  out, scratch, false);
 }
 
 bool importPrevalidatedSegmentedCommandChunk(

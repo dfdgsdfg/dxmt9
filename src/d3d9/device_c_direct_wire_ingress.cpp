@@ -498,6 +498,15 @@ DirectWireIngressStatus captureValidatedView(
   }
 }
 
+bool validateDeferredChunkSections(
+    std::span<const std::byte> slab, std::uint32_t recordCount,
+    std::uint32_t handleCount,
+    const D9CCommandChunkProducerIdentity& producerIdentity) noexcept {
+  const CommandChunkEnvelope envelope{D9C_COMMAND_CHUNK_VERSION, recordCount,
+      handleCount, producerIdentity};
+  return validateCommandChunk(slab, envelope).valid();
+}
+
 } // namespace
 
 std::int32_t commitDirectWireChunk(D9CDevice* device, const D9CCommandChunk& chunk,
@@ -537,6 +546,34 @@ std::int32_t commitDirectWireChunk(D9CDevice* device,
       [&](auto& owned, auto& queryIssues) {
         return captureValidatedView(view, device->wireObjects,
             directHooks(device), pool, owned, queryIssues);
+      });
+}
+std::int32_t commitDirectWireChunkSegmentedDeferredValidation(
+    D9CDevice* device,
+    const D9CCommandChunkSegmentedTransportV1& transport,
+    direct_wire::DirectWireSlabPool& pool, direct_wire::DirectEncodeQueue& queue,
+    bool waitIfFull, std::uint64_t* outPresentOrdinal) noexcept {
+  if (!device) return core::D3DERR_INVALIDCALL;
+  const auto records = directSpan(transport.records, transport.recordBytes);
+  const auto handles = directSpan(transport.handles, transport.handleBytes);
+  const auto payload = directSpan(transport.payload, transport.payloadBytes);
+  const CommandChunkEnvelope envelope{D9C_COMMAND_CHUNK_VERSION,
+      transport.header.recordCount, transport.header.handleCount, transport.producerIdentity};
+  ImportedChunkView view;
+  if (!validateSegmentedChunkIngressHeader(transport, records, handles, payload, envelope, &view).valid())
+    return core::D3DERR_INVALIDCALL;
+  const auto wireBytes = static_cast<std::size_t>(transport.header.payloadArenaOffset) +
+      transport.header.payloadArenaSize;
+  return commitPrepared(wireBytes, pool, queue, waitIfFull, outPresentOrdinal,
+      [&](auto& owned, auto& queryIssues) {
+        const auto status = captureValidatedView(view, device->wireObjects,
+            directHooks(device), pool, owned, queryIssues);
+        if (status == DirectWireIngressStatus::Accepted) {
+          owned.sectionsValidated = false;
+          owned.producerIdentity = transport.producerIdentity;
+          owned.deferredValidateFn = &validateDeferredChunkSections;
+        }
+        return status;
       });
 }
 } // namespace dxmt9::d3d9

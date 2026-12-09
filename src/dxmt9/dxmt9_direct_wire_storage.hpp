@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dxmt9/core_constants.hpp"
+#include "dxmt9/device_c.h"
 
 #include <chrono>
 #include <condition_variable>
@@ -8,6 +9,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace dxmt9::direct_wire {
@@ -147,6 +149,13 @@ struct ValidatedWireChunk {
   std::uint64_t chunkSeqId = 0, presentOrdinal = 0;
   bool hasPresent = false, hasReadback = false;
   std::uint32_t recordCount = 0, handleCount = 0;
+  using DeferredValidateFn = bool (*)(
+      std::span<const std::byte> slab, std::uint32_t recordCount,
+      std::uint32_t handleCount,
+      const D9CCommandChunkProducerIdentity& producerIdentity) noexcept;
+  bool sectionsValidated = true;
+  D9CCommandChunkProducerIdentity producerIdentity{};
+  DeferredValidateFn deferredValidateFn = nullptr;
   bool splitForCompletion(DirectWireCompletionRecord& destination) noexcept;
   std::optional<DirectWireCompletionRecord> splitForCompletion() noexcept;
 };

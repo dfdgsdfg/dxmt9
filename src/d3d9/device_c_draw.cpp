@@ -373,7 +373,7 @@ extern "C" int32_t dxmt9c_device_update_texture(D9CDevice* d, D9CTexture* src,
   for (size_t subresource = 0; subresource < count; ++subresource) {
     dst->p8Levels[subresource] = src->p8Levels[subresource];
     const auto level = static_cast<uint32_t>(subresource);
-    if (dst->lockedLevels.find(level) == dst->lockedLevels.end()) {
+    if (!dst->isLevelLocked(level)) {
       dxmt9c_expand_palettized_subresource(dst, level);
     }
   }

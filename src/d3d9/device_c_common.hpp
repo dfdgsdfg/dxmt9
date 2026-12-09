@@ -252,9 +252,85 @@ struct D9CTexture {
   D9CDevice* device;
   D9CWireObjectIdentity wireIdentity{};
   std::atomic<uint32_t> refs{1};
-  std::unordered_map<uint32_t, dxmt9::d3d9::devicec::ShadowLock> wow64Locks;
-  std::unordered_set<uint32_t> lockedLevels;
-  std::unordered_set<uint32_t> readOnlyLockedLevels;
+  dxmt9::d3d9::devicec::ShadowLock wow64Lock0{};
+  bool wow64Lock0Active = false;
+  uint64_t lockedLevelMask = 0u;
+  uint64_t readOnlyLockedLevelMask = 0u;
+  std::unordered_map<uint32_t, dxmt9::d3d9::devicec::ShadowLock> wow64LocksOverflow;
+  std::unordered_set<uint32_t> lockedLevelsOverflow;
+  std::unordered_set<uint32_t> readOnlyLockedLevelsOverflow;
+
+  bool isLevelLocked(uint32_t level) const noexcept {
+    return level < 64u ? (lockedLevelMask & (1ull << level)) != 0u
+                       : lockedLevelsOverflow.contains(level);
+  }
+  bool isLevelReadOnlyLocked(uint32_t level) const noexcept {
+    return level < 64u ? (readOnlyLockedLevelMask & (1ull << level)) != 0u
+                       : readOnlyLockedLevelsOverflow.contains(level);
+  }
+  void markLevelLocked(uint32_t level, bool readOnly) {
+    if (level < 64u) {
+      const uint64_t bit = 1ull << level;
+      lockedLevelMask |= bit;
+      if (readOnly) {
+        readOnlyLockedLevelMask |= bit;
+      } else {
+        readOnlyLockedLevelMask &= ~bit;
+      }
+      return;
+    }
+    lockedLevelsOverflow.insert(level);
+    if (readOnly) {
+      readOnlyLockedLevelsOverflow.insert(level);
+    } else {
+      readOnlyLockedLevelsOverflow.erase(level);
+    }
+  }
+  bool clearLevelLocked(uint32_t level, bool* outWasReadOnly = nullptr) {
+    if (level < 64u) {
+      const uint64_t bit = 1ull << level;
+      if ((lockedLevelMask & bit) == 0u) {
+        return false;
+      }
+      lockedLevelMask &= ~bit;
+      const bool wasReadOnly = (readOnlyLockedLevelMask & bit) != 0u;
+      readOnlyLockedLevelMask &= ~bit;
+      if (outWasReadOnly) {
+        *outWasReadOnly = wasReadOnly;
+      }
+      return true;
+    }
+    if (!lockedLevelsOverflow.erase(level)) {
+      return false;
+    }
+    const bool wasReadOnly = readOnlyLockedLevelsOverflow.erase(level) != 0u;
+    if (outWasReadOnly) {
+      *outWasReadOnly = wasReadOnly;
+    }
+    return true;
+  }
+  dxmt9::d3d9::devicec::ShadowLock* findWow64Lock(uint32_t level) noexcept {
+    if (level == 0u) {
+      return wow64Lock0Active ? &wow64Lock0 : nullptr;
+    }
+    auto it = wow64LocksOverflow.find(level);
+    return it != wow64LocksOverflow.end() ? &it->second : nullptr;
+  }
+  dxmt9::d3d9::devicec::ShadowLock& acquireWow64Lock(uint32_t level) {
+    if (level == 0u) {
+      wow64Lock0Active = true;
+      return wow64Lock0;
+    }
+    return wow64LocksOverflow[level];
+  }
+  void eraseWow64Lock(uint32_t level) noexcept {
+    if (level == 0u) {
+      wow64Lock0 = {};
+      wow64Lock0Active = false;
+    } else {
+      wow64LocksOverflow.erase(level);
+    }
+  }
   uint32_t d3dFormat = 0;
   bool palettized = false;
   bool sharedOpened = false;
