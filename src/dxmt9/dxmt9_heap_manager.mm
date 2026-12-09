@@ -1,6 +1,10 @@
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+
 #include "dxmt9_heap_manager.hpp"
 
 #include "dxmt9/assert.hpp"
+#include "dxmt9_metal_direct.hpp"
 #include "dxmt9_perf_counters.hpp"
 
 #include <algorithm>
@@ -170,17 +174,29 @@ HeapManager::Instance* HeapManager::growFamily(Family& family) {
   if (!initialized_) {
     return nullptr;
   }
-  WMTHeapDescriptor desc{};
-  desc.size = family.nextHeapBytes;
-  desc.type = WMTHeapTypeAutomatic;
-  // resourceOptions packs storage/cache/hazard bits in WMTResourceOptions
-  // numeric form; the unix-side prefers individual fields when any are
-  // non-default. We set both for clarity.
-  desc.resourceOptions = family.storageOptions;
-  desc.storageMode = storageModeOf(family.storageOptions);
-  desc.cpuCacheMode = WMTCpuCacheModeDefault;
-  desc.hazardTrackingMode = WMTHazardTrackingModeTracked;
-  auto heap = device_.newHeapWithDescriptor(desc);
+  WMT::Reference<WMT::Heap> heap{};
+  const auto heapSize = family.nextHeapBytes;
+  @autoreleasepool {
+    MTLHeapDescriptor* desc = [[MTLHeapDescriptor alloc] init];
+    if (desc) {
+      desc.size = static_cast<NSUInteger>(heapSize);
+      desc.type = MTLHeapTypeAutomatic;
+      desc.storageMode =
+          static_cast<MTLStorageMode>(storageModeOf(family.storageOptions));
+      desc.cpuCacheMode = MTLCPUCacheModeDefaultCache;
+      desc.hazardTrackingMode = MTLHazardTrackingModeTracked;
+      id<MTLHeap> mtlHeap = [metal_direct::mtlDevice(device_) newHeapWithDescriptor:desc];
+      [desc release];
+      if (mtlHeap) {
+        [mtlHeap setLabel:[NSString stringWithFormat:@"dxmt9_heap_f%u_h0x%llx_sz%llu",
+                                                     static_cast<unsigned>(&family - &families_[0]),
+                                                     static_cast<unsigned long long>(
+                                                         reinterpret_cast<std::uintptr_t>(mtlHeap)),
+                                                     static_cast<unsigned long long>(heapSize)]];
+        heap = metal_direct::adoptNewRetained<WMT::Heap>(mtlHeap);
+      }
+    }
+  }
   if (!heap) {
     // R-BACK-14.6 — newHeapWithDescriptor failure → caller falls through
     // to direct allocation. Counter advance lives at the call site (so
@@ -188,15 +204,6 @@ HeapManager::Instance* HeapManager::growFamily(Family& family) {
     perf::countHeapAllocFailure();
     return nullptr;
   }
-  // Heap::setLabel takes const char* directly (unlike Buffer/Texture
-  // which take WMT::String). Build the label into a stack buffer.
-  char labelBuf[96];
-  std::snprintf(labelBuf, sizeof(labelBuf),
-                "dxmt9_heap_f%u_h0x%llx_sz%llu",
-                static_cast<unsigned>(&family - &families_[0]),
-                static_cast<unsigned long long>(heap.handle),
-                static_cast<unsigned long long>(desc.size));
-  WMT::Heap{heap.handle}.setLabel(labelBuf);
   if (sharedResidency_ && sharedResidency_->active()) {
     sharedResidency_->addAllocation(heap.handle);
   } else if (residencySet_) {
@@ -222,6 +229,7 @@ WMT::Reference<WMT::Buffer> HeapManager::allocBuffer(HeapFamily f, u64 length,
     return {};
   }
   auto& family = familyRef(f);
+  const MTLResourceOptions mtlOpts = static_cast<MTLResourceOptions>(options);
   // R-BACK-14.5 — fragmentation walk: try every existing heap before
   // growing. heap.makeBuffer returning nil while usedSize <
   // currentAllocatedSize is the canonical fragmentation signal.
@@ -229,14 +237,16 @@ WMT::Reference<WMT::Buffer> HeapManager::allocBuffer(HeapFamily f, u64 length,
     if (!instance.heap) {
       continue;
     }
-    auto buf = instance.heap.makeBuffer(length, options);
+    id<MTLHeap> mtlHeap = metal_direct::mtlHeap(WMT::Heap{instance.heap.handle});
+    id<MTLBuffer> buf = [mtlHeap newBufferWithLength:static_cast<NSUInteger>(length)
+                                             options:mtlOpts];
     if (buf) {
       outHeap = WMT::Heap{instance.heap.handle};
       perf::countHeapAlloc(length);
-      return buf;
+      return metal_direct::adoptNewRetained<WMT::Buffer>(buf);
     }
-    const auto used = instance.heap.usedSize();
-    const auto current = instance.heap.currentAllocatedSize();
+    const auto used = [mtlHeap usedSize];
+    const auto current = [mtlHeap currentAllocatedSize];
     if (used < current) {
       perf::countHeapFragmentationFailure();
     }
@@ -246,7 +256,9 @@ WMT::Reference<WMT::Buffer> HeapManager::allocBuffer(HeapFamily f, u64 length,
   if (!fresh) {
     return {};
   }
-  auto buf = fresh->heap.makeBuffer(length, options);
+  id<MTLHeap> freshHeap = metal_direct::mtlHeap(WMT::Heap{fresh->heap.handle});
+  id<MTLBuffer> buf = [freshHeap newBufferWithLength:static_cast<NSUInteger>(length)
+                                             options:mtlOpts];
   if (!buf) {
     // Brand-new heap rejected the suballocation. Treat as alloc failure
     // (the caller will direct-allocate); leave the empty heap in place
@@ -256,7 +268,7 @@ WMT::Reference<WMT::Buffer> HeapManager::allocBuffer(HeapFamily f, u64 length,
   }
   outHeap = WMT::Heap{fresh->heap.handle};
   perf::countHeapAlloc(length);
-  return buf;
+  return metal_direct::adoptNewRetained<WMT::Buffer>(buf);
 }
 
 WMT::Reference<WMT::Texture> HeapManager::allocTexture(HeapFamily f,
@@ -266,28 +278,37 @@ WMT::Reference<WMT::Texture> HeapManager::allocTexture(HeapFamily f,
     return {};
   }
   auto& family = familyRef(f);
+  MTLTextureDescriptor* texDesc = metal_direct::newMtlTextureDescriptor(info);
+  if (!texDesc) {
+    return {};
+  }
   for (auto& instance : family.heaps) {
     if (!instance.heap) {
       continue;
     }
-    auto tex = instance.heap.makeTexture(info);
+    id<MTLHeap> mtlHeap = metal_direct::mtlHeap(WMT::Heap{instance.heap.handle});
+    id<MTLTexture> tex = [mtlHeap newTextureWithDescriptor:texDesc];
     if (tex) {
+      [texDesc release];
       outHeap = WMT::Heap{instance.heap.handle};
       perf::countHeapAlloc(info.width * info.height *
                            std::max<u64>(1u, info.depth));
-      return tex;
+      return metal_direct::adoptNewRetained<WMT::Texture>(tex);
     }
-    const auto used = instance.heap.usedSize();
-    const auto current = instance.heap.currentAllocatedSize();
+    const auto used = [mtlHeap usedSize];
+    const auto current = [mtlHeap currentAllocatedSize];
     if (used < current) {
       perf::countHeapFragmentationFailure();
     }
   }
   Instance* fresh = growFamily(family);
   if (!fresh) {
+    [texDesc release];
     return {};
   }
-  auto tex = fresh->heap.makeTexture(info);
+  id<MTLHeap> freshHeap = metal_direct::mtlHeap(WMT::Heap{fresh->heap.handle});
+  id<MTLTexture> tex = [freshHeap newTextureWithDescriptor:texDesc];
+  [texDesc release];
   if (!tex) {
     perf::countHeapAllocFailure();
     return {};
@@ -295,7 +316,7 @@ WMT::Reference<WMT::Texture> HeapManager::allocTexture(HeapFamily f,
   outHeap = WMT::Heap{fresh->heap.handle};
   perf::countHeapAlloc(info.width * info.height *
                        std::max<u64>(1u, info.depth));
-  return tex;
+  return metal_direct::adoptNewRetained<WMT::Texture>(tex);
 }
 
 HeapManager::Instance* HeapManager::findInstance(obj_handle_t heapHandle) noexcept {

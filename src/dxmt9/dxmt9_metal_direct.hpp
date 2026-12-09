@@ -4,6 +4,7 @@
 // Never include from headers reachable by Windows PE targets (src/d3d9/).
 
 #import <Metal/Metal.h>
+#import <QuartzCore/CAMetalLayer.h>
 #import <objc/message.h>
 
 #include "../winemetal/Metal.hpp"
@@ -72,6 +73,34 @@ inline id<MTLRenderPipelineState> mtlRenderPipeline(
 inline id<MTLDepthStencilState> mtlDepthStencil(
     WMT::DepthStencilState dss) noexcept {
   return (__bridge id<MTLDepthStencilState>)(void*)dss.handle;
+}
+
+inline id<MTLLibrary> mtlLibrary(WMT::Library lib) noexcept {
+  return (__bridge id<MTLLibrary>)(void*)lib.handle;
+}
+
+inline id<MTLFunction> mtlFunction(WMT::Function fn) noexcept {
+  return (__bridge id<MTLFunction>)(void*)fn.handle;
+}
+
+inline id<MTLBinaryArchive> mtlBinaryArchive(WMT::BinaryArchive arch) noexcept {
+  return (__bridge id<MTLBinaryArchive>)(void*)arch.handle;
+}
+
+inline id<MTLSharedEvent> mtlSharedEvent(WMT::SharedEvent ev) noexcept {
+  return (__bridge id<MTLSharedEvent>)(void*)ev.handle;
+}
+
+inline id<MTLResidencySet> mtlResidencySet(WMT::ResidencySet set) noexcept {
+  return (__bridge id<MTLResidencySet>)(void*)set.handle;
+}
+
+inline CAMetalLayer* mtlLayer(WMT::MetalLayer layer) noexcept {
+  return (__bridge CAMetalLayer*)(void*)layer.handle;
+}
+
+inline id<CAMetalDrawable> mtlDrawable(WMT::MetalDrawable drawable) noexcept {
+  return (__bridge id<CAMetalDrawable>)(void*)drawable.handle;
 }
 
 template <typename WmtType, typename ObjCType>
@@ -144,5 +173,123 @@ struct DirectArgbufWriterObjC {
                              [mtlSampler(sampler) gpuResourceID]._impl));
   }
 };
+
+inline MTLPixelFormat toMtlPixelFormat(enum WMTPixelFormat format) noexcept {
+  return static_cast<MTLPixelFormat>(format & ~WMTPixelFormatCustomSwizzle);
+}
+
+inline MTLTextureDescriptor* newMtlTextureDescriptor(
+    const WMTTextureInfo& info) noexcept {
+  MTLTextureDescriptor* desc = [[MTLTextureDescriptor alloc] init];
+  if (!desc) {
+    return nil;
+  }
+  desc.textureType = static_cast<MTLTextureType>(info.type);
+  desc.pixelFormat = toMtlPixelFormat(info.pixel_format);
+  desc.width = info.width;
+  desc.height = info.height;
+  desc.depth = info.depth;
+  desc.arrayLength = info.array_length;
+  desc.mipmapLevelCount = info.mipmap_level_count;
+  desc.sampleCount = info.sample_count;
+  desc.usage = static_cast<MTLTextureUsage>(info.usage);
+  desc.resourceOptions = static_cast<MTLResourceOptions>(info.options);
+  return desc;
+}
+
+inline WMT::Reference<WMT::Buffer> newBufferDirect(
+    WMT::Device device,
+    std::size_t length,
+    MTLResourceOptions options,
+    void** outContents = nullptr) noexcept {
+  if (!device) {
+    if (outContents) *outContents = nullptr;
+    return {};
+  }
+  id<MTLBuffer> buf = [mtlDevice(device)
+      newBufferWithLength:static_cast<NSUInteger>(length)
+                  options:options];
+  if (!buf) {
+    if (outContents) *outContents = nullptr;
+    return {};
+  }
+  if (outContents) {
+    *outContents = ([buf storageMode] == MTLStorageModePrivate) ? nullptr : [buf contents];
+  }
+  return adoptNewRetained<WMT::Buffer>(buf);
+}
+
+inline WMT::Reference<WMT::Buffer> newBufferWithBytesDirect(
+    WMT::Device device,
+    const void* bytes,
+    std::size_t length,
+    MTLResourceOptions options) noexcept {
+  if (!device || !bytes) {
+    return {};
+  }
+  id<MTLBuffer> buf = [mtlDevice(device)
+      newBufferWithBytes:bytes
+                  length:static_cast<NSUInteger>(length)
+                 options:options];
+  return adoptNewRetained<WMT::Buffer>(buf);
+}
+
+inline WMT::Reference<WMT::Texture> newTextureDirect(
+    WMT::Device device,
+    const WMTTextureInfo& info) noexcept {
+  if (!device) {
+    return {};
+  }
+  MTLTextureDescriptor* desc = newMtlTextureDescriptor(info);
+  if (!desc) {
+    return {};
+  }
+  id<MTLTexture> tex = [mtlDevice(device) newTextureWithDescriptor:desc];
+  [desc release];
+  return adoptNewRetained<WMT::Texture>(tex);
+}
+
+inline WMT::Reference<WMT::Texture> newTextureViewDirect(
+    WMT::Texture parent,
+    enum WMTPixelFormat format,
+    enum WMTTextureType textureType,
+    uint16_t levelStart,
+    uint16_t levelCount,
+    uint16_t sliceStart,
+    uint16_t sliceCount,
+    struct WMTTextureSwizzleChannels swizzle) noexcept {
+  if (!parent) {
+    return {};
+  }
+  MTLTextureSwizzleChannels mtlSwizzle = MTLTextureSwizzleChannelsMake(
+      static_cast<MTLTextureSwizzle>(swizzle.r),
+      static_cast<MTLTextureSwizzle>(swizzle.g),
+      static_cast<MTLTextureSwizzle>(swizzle.b),
+      static_cast<MTLTextureSwizzle>(swizzle.a));
+  if (format & WMTPixelFormatRGB1Swizzle) {
+    mtlSwizzle.alpha = MTLTextureSwizzleOne;
+  } else if (format & WMTPixelFormatR001Swizzle) {
+    mtlSwizzle = MTLTextureSwizzleChannelsMake(
+        static_cast<MTLTextureSwizzle>(swizzle.r),
+        MTLTextureSwizzleZero, MTLTextureSwizzleZero, MTLTextureSwizzleOne);
+  } else if (format & WMTPixelFormat0R01Swizzle) {
+    mtlSwizzle = MTLTextureSwizzleChannelsMake(
+        MTLTextureSwizzleOne, static_cast<MTLTextureSwizzle>(swizzle.r),
+        MTLTextureSwizzleOne, MTLTextureSwizzleOne);
+  } else if (format & WMTPixelFormatGBARSwizzle) {
+    mtlSwizzle = MTLTextureSwizzleChannelsMake(
+        static_cast<MTLTextureSwizzle>(swizzle.g),
+        static_cast<MTLTextureSwizzle>(swizzle.b),
+        static_cast<MTLTextureSwizzle>(swizzle.a),
+        static_cast<MTLTextureSwizzle>(swizzle.r));
+  }
+  id<MTLTexture> view = [mtlTexture(parent)
+      newTextureViewWithPixelFormat:toMtlPixelFormat(format)
+                        textureType:static_cast<MTLTextureType>(textureType)
+                             levels:NSMakeRange(levelStart, levelCount)
+                             slices:NSMakeRange(sliceStart, sliceCount)
+                            swizzle:mtlSwizzle];
+  return adoptNewRetained<WMT::Texture>(view);
+}
 
 }  // namespace dxmt9::metal_direct

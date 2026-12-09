@@ -540,11 +540,11 @@ void testSourceContracts(const std::filesystem::path &root) {
   const auto coreSnapshots =
       readTextFile(root / "include/dxmt9/core_snapshots.hpp");
   const auto transientArena =
-      readTextFile(root / "src/dxmt9/dxmt9_transient_resource_arena.cpp");
+      readTextFile(root / "src/dxmt9/dxmt9_transient_resource_arena.mm");
   const auto resourcePool =
-      readTextFile(root / "src/dxmt9/dxmt9_resource_pool.cpp");
+      readTextFile(root / "src/dxmt9/dxmt9_resource_pool.mm");
   const auto queue =
-      readTextFile(root / "src/dxmt9/dxmt9_command_queue.cpp");
+      readTextFile(root / "src/dxmt9/dxmt9_command_queue.mm");
   const auto commandQueueHeader =
       readTextFile(root / "src/dxmt9/dxmt9_command_queue.hpp");
   const auto deviceInterface =

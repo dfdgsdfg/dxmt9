@@ -1,5 +1,10 @@
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#import <QuartzCore/CAMetalLayer.h>
+
 #include "dxmt9_presenter.hpp"
 #include "dxmt9/assert.hpp"
+#include "dxmt9_metal_direct.hpp"
 #include "dxmt9_metal_labels.hpp"
 #include "dxmt9_perf_counters.hpp"
 #include "dxmt9_pipeline_cache.hpp"
@@ -403,7 +408,11 @@ std::shared_ptr<PresentDrawableToken> Presenter::acquireDrawable(const AcquirePa
 
   presentimpl::traceEvent("nextDrawable.submit.begin", params.seqId, hwnd_);
   const auto acquireStarted = std::chrono::steady_clock::now();
-  auto drawable = layer_.nextDrawableRetained();
+  WMT::Reference<WMT::MetalDrawable> drawable{};
+  @autoreleasepool {
+    drawable = metal_direct::adoptAutoreleasedRetained<WMT::MetalDrawable>(
+        [metal_direct::mtlLayer(layer_) nextDrawable]);
+  }
   const auto acquireElapsed = std::chrono::steady_clock::now() - acquireStarted;
   const auto acquireNs = static_cast<std::uint64_t>(
       std::chrono::duration_cast<std::chrono::nanoseconds>(acquireElapsed).count());
@@ -529,7 +538,11 @@ void Presenter::runAsyncAcquireLoop() {
 
       presentimpl::traceEvent("asyncAcquire.begin", request.params.seqId, hwnd_);
       const auto acquireStarted = std::chrono::steady_clock::now();
-      auto drawable = layer_.nextDrawableRetained();
+      WMT::Reference<WMT::MetalDrawable> drawable{};
+      @autoreleasepool {
+        drawable = metal_direct::adoptAutoreleasedRetained<WMT::MetalDrawable>(
+            [metal_direct::mtlLayer(layer_) nextDrawable]);
+      }
       const auto acquireElapsed = std::chrono::steady_clock::now() - acquireStarted;
       const auto acquireNs = static_cast<std::uint64_t>(
           std::chrono::duration_cast<std::chrono::nanoseconds>(acquireElapsed).count());
@@ -567,7 +580,11 @@ void Presenter::runPreAcquireLoop() {
 
     presentimpl::traceEvent("preAcquire.begin", seqId, hwnd_);
     const auto acquireStarted = std::chrono::steady_clock::now();
-    auto drawable = layer_.nextDrawableRetained();
+    WMT::Reference<WMT::MetalDrawable> drawable{};
+    @autoreleasepool {
+      drawable = metal_direct::adoptAutoreleasedRetained<WMT::MetalDrawable>(
+          [metal_direct::mtlLayer(layer_) nextDrawable]);
+    }
     const auto acquireElapsed = std::chrono::steady_clock::now() - acquireStarted;
     perf::countPresentPreAcquireWait(static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(acquireElapsed).count()));
@@ -693,7 +710,9 @@ Presenter::EncodeResult Presenter::encodeCommands(WMT::CommandBuffer& commandBuf
         perf::countPresentPreAcquireMiss();
       }
       if (!drawable) {
-        drawable = layer_.nextDrawable();
+        drawable = WMT::MetalDrawable{
+            static_cast<obj_handle_t>(reinterpret_cast<std::uintptr_t>(
+                [metal_direct::mtlLayer(layer_) nextDrawable]))};
       }
     }
   }
@@ -711,9 +730,18 @@ Presenter::EncodeResult Presenter::encodeCommands(WMT::CommandBuffer& commandBuf
 
   DXMT_ASSERT((outputTarget.texture || drawable) &&
               "Presenter::encodeCommands reached Metal encode with null target");
-  auto drawableTex = output_ ? outputTarget.texture : drawable.texture();
-  const auto drawableWidth = output_ ? outputTarget.width : drawableTex.width();
-  const auto drawableHeight = output_ ? outputTarget.height : drawableTex.height();
+  @autoreleasepool {
+  id<MTLCommandBuffer> mtlCb = metal_direct::mtlCommandBuffer(commandBuffer);
+  id<CAMetalDrawable> mtlDrawableObj = drawable ? metal_direct::mtlDrawable(drawable) : nil;
+  id<MTLTexture> drawableMtlTex = output_
+      ? metal_direct::mtlTexture(outputTarget.texture)
+      : [mtlDrawableObj texture];
+  const auto drawableWidth = output_
+      ? outputTarget.width
+      : static_cast<std::uint64_t>([drawableMtlTex width]);
+  const auto drawableHeight = output_
+      ? outputTarget.height
+      : static_cast<std::uint64_t>([drawableMtlTex height]);
   const auto fallbackWidth =
       static_cast<std::uint64_t>(std::max<uint32_t>(1u, params.width));
   const auto fallbackHeight =
@@ -722,102 +750,135 @@ Presenter::EncodeResult Presenter::encodeCommands(WMT::CommandBuffer& commandBuf
   const auto targetHeight = drawableHeight ? drawableHeight : fallbackHeight;
 
   bool encodedPrimary = false;
-  auto sourceTex = WMT::Texture{params.source.handle};
+  id<MTLTexture> sourceMtlTex = metal_direct::mtlTexture(params.source);
   if (!output_ && !layerFramebufferOnlyEnabled() && !applyGamma &&
       !params.opaqueAlpha && params.sampleBufferAttachments.empty() &&
-      sourceTex && drawableTex &&
-      sourceTex.width() == targetWidth &&
-      sourceTex.height() == targetHeight &&
-      sourceTex.pixelFormat() == drawableTex.pixelFormat()) {
-    if (auto blit = commandBuffer.blitCommandEncoder()) {
-      blit.setLabel(labels::makeLabelStringFmt(
-          "PresentBlit[seq=%llu]", static_cast<unsigned long long>(params.seqId)));
-      blit.copyFromTextureToTexture(
-          sourceTex, 0, 0, WMTOrigin{0, 0, 0},
-          WMTSize{targetWidth, targetHeight, 1},
-          drawableTex, 0, 0, WMTOrigin{0, 0, 0});
-      blit.endEncoding();
+      sourceMtlTex && drawableMtlTex &&
+      [sourceMtlTex width] == targetWidth &&
+      [sourceMtlTex height] == targetHeight &&
+      [sourceMtlTex pixelFormat] == [drawableMtlTex pixelFormat]) {
+    if (id<MTLBlitCommandEncoder> blit = [mtlCb blitCommandEncoder]) {
+      [blit setLabel:[NSString stringWithFormat:@"PresentBlit[seq=%llu]",
+                                                static_cast<unsigned long long>(params.seqId)]];
+      [blit copyFromTexture:sourceMtlTex
+                sourceSlice:0
+                sourceLevel:0
+               sourceOrigin:MTLOriginMake(0, 0, 0)
+                 sourceSize:MTLSizeMake(targetWidth, targetHeight, 1)
+                  toTexture:drawableMtlTex
+           destinationSlice:0
+           destinationLevel:0
+          destinationOrigin:MTLOriginMake(0, 0, 0)];
+      [blit endEncoding];
       encodedPrimary = true;
     }
   }
 
   if (!encodedPrimary) {
-    WMTRenderPassInfo passInfo{};
-    passInfo.colors[0].texture = drawableTex.handle;
-    passInfo.colors[0].load_action = resolvePresentLoadAction(
-        static_cast<bool>(output_),
-        output_ ? outputTarget.loadPolicy : PresentOutputLoadPolicy::DontCare);
-    if (passInfo.colors[0].load_action == WMTLoadActionClear) {
-      // Keep the output oracle independent of allocator/driver residue at the
-      // rasterization fringe.  The shader overwrites the covered pixels; the
-      // zero clear only defines pixels a full-screen triangle does not touch.
-      passInfo.colors[0].clear_color = WMTClearColor{0.0, 0.0, 0.0, 0.0};
+    id<MTLRenderCommandEncoder> mtlEncoder = nil;
+    WMT::Reference<WMT::RenderCommandEncoder> sampleEncoderOwner{};
+    if (params.sampleBufferAttachments.empty()) {
+      MTLRenderPassDescriptor* desc = [[MTLRenderPassDescriptor alloc] init];
+      if (desc) {
+        MTLRenderPassColorAttachmentDescriptor* ca = desc.colorAttachments[0];
+        ca.texture = drawableMtlTex;
+        const auto loadAct = resolvePresentLoadAction(
+            static_cast<bool>(output_),
+            output_ ? outputTarget.loadPolicy : PresentOutputLoadPolicy::DontCare);
+        ca.loadAction = static_cast<MTLLoadAction>(loadAct);
+        if (loadAct == WMTLoadActionClear) {
+          ca.clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
+        }
+        ca.storeAction = MTLStoreActionStore;
+        mtlEncoder = [mtlCb renderCommandEncoderWithDescriptor:desc];
+        [desc release];
+      }
+    } else {
+      WMTRenderPassInfo passInfo{};
+      passInfo.colors[0].texture = static_cast<obj_handle_t>(
+          reinterpret_cast<std::uintptr_t>((__bridge void*)drawableMtlTex));
+      passInfo.colors[0].load_action = resolvePresentLoadAction(
+          static_cast<bool>(output_),
+          output_ ? outputTarget.loadPolicy : PresentOutputLoadPolicy::DontCare);
+      if (passInfo.colors[0].load_action == WMTLoadActionClear) {
+        passInfo.colors[0].clear_color = WMTClearColor{0.0, 0.0, 0.0, 0.0};
+      }
+      passInfo.colors[0].store_action = WMTStoreActionStore;
+      attachCounterSampleBuffers(passInfo, params.sampleBufferAttachments);
+      sampleEncoderOwner = commandBuffer.renderCommandEncoder(passInfo);
+      mtlEncoder = metal_direct::mtlRenderEncoder(
+          WMT::RenderCommandEncoder{sampleEncoderOwner.handle});
     }
-    passInfo.colors[0].store_action = WMTStoreActionStore;
-    attachCounterSampleBuffers(passInfo, params.sampleBufferAttachments);
-
-    auto encoder = commandBuffer.renderCommandEncoder(passInfo);
-    if (!encoder) {
+    if (!mtlEncoder) {
       presentimpl::traceEvent("encoder.nil", params.seqId, hwnd_);
       return result;
     }
-    encoder.setLabel(labels::makeLabelStringFmt(
-        "Present[seq=%llu]", static_cast<unsigned long long>(params.seqId)));
-
-    encoder.setRenderPipelineState(pipeline);
-    encoder.setFragmentTexture(params.source, 0);
+    [mtlEncoder setLabel:[NSString stringWithFormat:@"Present[seq=%llu]",
+                                                    static_cast<unsigned long long>(params.seqId)]];
+    [mtlEncoder setRenderPipelineState:metal_direct::mtlRenderPipeline(
+                                           WMT::RenderPipelineState{pipeline.handle})];
+    [mtlEncoder setFragmentTexture:sourceMtlTex atIndex:0];
     if (sampler_) {
-      encoder.setFragmentSamplerState(sampler_, 0);
+      [mtlEncoder setFragmentSamplerState:metal_direct::mtlSampler(
+                                              WMT::SamplerState{sampler_.handle})
+                                  atIndex:0];
     }
     if (applyGamma) {
-      // setFragmentBytes is bounded to 4 KB inline; the 1.5 KB ramp fits
-      // comfortably and the payload lives on the encoder's command buffer
-      // for the encoder's lifetime, so we can borrow SwapDesc::gammaRamp
-      // directly without owning a copy.
-      encoder.setFragmentBytes(params.gammaRamp, sizeof(core::GammaRamp), 0);
+      [mtlEncoder setFragmentBytes:params.gammaRamp
+                            length:sizeof(core::GammaRamp)
+                           atIndex:0];
     }
 
     const double width = static_cast<double>(targetWidth);
     const double height = static_cast<double>(targetHeight);
-    encoder.setViewport(WMTViewport{0.0, 0.0, width, height, 0.0, 1.0});
-    encoder.setScissorRect(WMTScissorRect{0, 0, targetWidth, targetHeight});
-    encoder.drawPrimitives(WMTPrimitiveTypeTriangle, 0, 3);
-    encoder.endEncoding();
+    [mtlEncoder setViewport:MTLViewport{0.0, 0.0, width, height, 0.0, 1.0}];
+    [mtlEncoder setScissorRect:MTLScissorRect{0, 0, targetWidth, targetHeight}];
+    [mtlEncoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [mtlEncoder endEncoding];
   }
 
   PresentOutputTarget mirrorTarget{};
   std::shared_ptr<PresentMirrorTicket> mirrorTicket;
   if (takePresentMirror(mirrorTarget, mirrorTicket)) {
-    WMTRenderPassInfo mirrorPass{};
-    mirrorPass.colors[0].texture = mirrorTarget.texture.handle;
-    mirrorPass.colors[0].load_action = resolvePresentLoadAction(
-        true, mirrorTarget.loadPolicy);
-    if (mirrorPass.colors[0].load_action == WMTLoadActionClear) {
-      mirrorPass.colors[0].clear_color = WMTClearColor{0.0, 0.0, 0.0, 0.0};
+    id<MTLRenderCommandEncoder> mirrorEnc = nil;
+    MTLRenderPassDescriptor* mirrorDesc = [[MTLRenderPassDescriptor alloc] init];
+    if (mirrorDesc) {
+      MTLRenderPassColorAttachmentDescriptor* mca = mirrorDesc.colorAttachments[0];
+      mca.texture = metal_direct::mtlTexture(mirrorTarget.texture);
+      const auto mirrorLoad = resolvePresentLoadAction(true, mirrorTarget.loadPolicy);
+      mca.loadAction = static_cast<MTLLoadAction>(mirrorLoad);
+      if (mirrorLoad == WMTLoadActionClear) {
+        mca.clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
+      }
+      mca.storeAction = MTLStoreActionStore;
+      mirrorEnc = [mtlCb renderCommandEncoderWithDescriptor:mirrorDesc];
+      [mirrorDesc release];
     }
-    mirrorPass.colors[0].store_action = WMTStoreActionStore;
-    auto mirrorEncoder = commandBuffer.renderCommandEncoder(mirrorPass);
-    if (!mirrorEncoder) {
+    if (!mirrorEnc) {
       mirrorTicket->cancel();
       presentimpl::traceEvent("mirror.encoder.nil", params.seqId, hwnd_);
     } else {
-      mirrorEncoder.setLabel(labels::makeLabelStringFmt(
-          "PresentMirror[seq=%llu]", static_cast<unsigned long long>(params.seqId)));
-      mirrorEncoder.setRenderPipelineState(pipeline);
-      mirrorEncoder.setFragmentTexture(params.source, 0);
+      [mirrorEnc setLabel:[NSString stringWithFormat:@"PresentMirror[seq=%llu]",
+                                                     static_cast<unsigned long long>(params.seqId)]];
+      [mirrorEnc setRenderPipelineState:metal_direct::mtlRenderPipeline(
+                                            WMT::RenderPipelineState{pipeline.handle})];
+      [mirrorEnc setFragmentTexture:sourceMtlTex atIndex:0];
       if (sampler_) {
-        mirrorEncoder.setFragmentSamplerState(sampler_, 0);
+        [mirrorEnc setFragmentSamplerState:metal_direct::mtlSampler(
+                                               WMT::SamplerState{sampler_.handle})
+                                   atIndex:0];
       }
       if (applyGamma) {
-        mirrorEncoder.setFragmentBytes(params.gammaRamp, sizeof(core::GammaRamp), 0);
+        [mirrorEnc setFragmentBytes:params.gammaRamp
+                             length:sizeof(core::GammaRamp)
+                            atIndex:0];
       }
-      mirrorEncoder.setViewport(WMTViewport{
+      [mirrorEnc setViewport:MTLViewport{
           0.0, 0.0, static_cast<double>(mirrorTarget.width),
-          static_cast<double>(mirrorTarget.height), 0.0, 1.0});
-      mirrorEncoder.setScissorRect(
-          WMTScissorRect{0, 0, mirrorTarget.width, mirrorTarget.height});
-      mirrorEncoder.drawPrimitives(WMTPrimitiveTypeTriangle, 0, 3);
-      mirrorEncoder.endEncoding();
+          static_cast<double>(mirrorTarget.height), 0.0, 1.0}];
+      [mirrorEnc setScissorRect:MTLScissorRect{0, 0, mirrorTarget.width, mirrorTarget.height}];
+      [mirrorEnc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+      [mirrorEnc endEncoding];
       if (mirrorTicket->markEncoded()) {
         presentimpl::traceEvent("mirror.encoded", params.seqId, hwnd_);
       } else {
@@ -830,10 +891,11 @@ Presenter::EncodeResult Presenter::encodeCommands(WMT::CommandBuffer& commandBuf
   if (output_) {
     output_->schedule(commandBuffer, params.seqId);
   } else if (params.minimumPresentDuration > 0.0) {
-    commandBuffer.presentDrawableAfterMinimumDuration(drawable, params.minimumPresentDuration);
+    [mtlCb presentDrawable:mtlDrawableObj afterMinimumDuration:params.minimumPresentDuration];
   } else {
-    commandBuffer.presentDrawable(drawable);
+    [mtlCb presentDrawable:mtlDrawableObj];
   }
+  } // @autoreleasepool
 
   result.encoded = true;
   presentimpl::traceEvent("scheduled", params.seqId, hwnd_);

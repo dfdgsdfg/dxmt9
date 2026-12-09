@@ -272,7 +272,7 @@ class WsiLayerAcquisitionExtractTests(unittest.TestCase):
         self.assertIn("catch (...)", adopt)
 
         queue = (
-            REPO_ROOT / "src" / "dxmt9" / "dxmt9_command_queue.cpp"
+            REPO_ROOT / "src" / "dxmt9" / "dxmt9_command_queue.mm"
         ).read_text(encoding="utf-8")
         registration = queue[
             queue.index("CommandQueue::registerPresenter") :
