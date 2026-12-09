@@ -378,15 +378,15 @@ void CommandQueue::runDirectWireEncodeLoop() {
   }();
   static const std::uint32_t kMaxPassesPerCb = []() -> std::uint32_t {
     const auto val = dxmt9::util::getenvU32("DXMT9_MAX_PASSES_PER_CB");
-    return (val && *val >= 1u) ? *val : 64u;
+    return (val && *val >= 1u) ? *val : 24u;
   }();
   static const std::uint32_t kMaxInPassQueriesPerCb = []() -> std::uint32_t {
     const auto val = dxmt9::util::getenvU32("DXMT9_MAX_IN_PASS_QUERIES_PER_CB");
-    return (val && *val >= 1u) ? *val : 64u;
+    return (val && *val >= 1u) ? *val : 16u;
   }();
   static const std::uint32_t kDeferredCbTimeoutMs = []() -> std::uint32_t {
     const auto val = dxmt9::util::getenvU32("DXMT9_DEFERRED_CB_TIMEOUT_MS");
-    return (val && *val >= 1u) ? *val : 6u;
+    return (val && *val >= 1u) ? *val : 3u;
   }();
   const auto retireFailed = [&](std::uint64_t first) {
     directEncodeQueue_.markFailedPrefixDrainedFrom(first);
@@ -414,7 +414,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
     if (lastDeferredSeq != 0) {
       const auto dq = directEncodeQueue_.dequeueNextWireChunkForDeferred(
           item, std::chrono::milliseconds(kDeferredCbTimeoutMs),
-          lastDeferredSeq, true);
+          lastDeferredSeq, false);
       if (dq == direct_wire::DequeueStatus::FlushRequested ||
           dq == direct_wire::DequeueStatus::Timeout) {
         if (!flushDeferred()) return;
@@ -440,6 +440,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
     bool succeeded = false;
     std::uint64_t encodedSeq = 0;
     if (auto* mutation = std::get_if<direct_wire::DirectManagedMutationTask>(&item.payload)) {
+      if (!flushDeferred()) return;
       succeeded = mutation->applyFn && mutation->applyFn(mutation->applyCtx, *mutation);
     } else {
       auto& chunk = std::get<direct_wire::ValidatedWireChunk>(item.payload);

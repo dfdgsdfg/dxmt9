@@ -1781,7 +1781,6 @@ Cache::getOrBuildDrawPipelineHandle(WMT::Reference<WMT::Device> device,
           WMT::Error err{};
           perf::countPipelineBuild(perf::PipelineKind::Draw);
           perf::countColdCompileAfterWarm();
-          archive_prewarm::noteArchiveEntryCompiled();
           traceDrawPipelineBuild("before-tile-pso",
                                  sourceKey,
                                  sourceKey.tileSourceHash);
