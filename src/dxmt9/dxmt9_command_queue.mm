@@ -182,51 +182,8 @@ core::HResult CommandQueue::generateTextureMipSublevels(core::TextureHandle hand
   if (!handle || !queue_) {
     return core::D3DERR_INVALIDCALL;
   }
-
-  const auto flushResult = flushInitializerUploads();
-  if (flushResult.event && flushResult.value > 0) {
-    WMT::SharedEvent{flushResult.event.handle}.waitUntilSignaledValue(
-        flushResult.value, /*timeout-ms*/ 1000);
-  }
-
-  WMT::Reference<WMT::Texture> texture;
-  WMT::Heap heap{};
-  bool isHeapBacked = false;
-  {
-    std::lock_guard lock(mutex_);
-    auto* record = pool_.findTexture(handle.value);
-    if (!record || !record->texture || record->physicalMipLevels <= 1) {
-      return record ? core::D3D_OK : core::D3DERR_INVALIDCALL;
-    }
-    texture = record->texture;
-    heap = record->heap;
-    isHeapBacked = record->isHeapBacked;
-  }
-
-  auto commandBuffer = newCommandBuffer();
-  if (!commandBuffer) {
-    return core::D3DERR_INVALIDCALL;
-  }
-  @autoreleasepool {
-    id<MTLCommandBuffer> mtlCb =
-        metal_direct::mtlCommandBuffer(WMT::CommandBuffer{commandBuffer.handle});
-    id<MTLBlitCommandEncoder> blit = [mtlCb blitCommandEncoder];
-    if (!blit) {
-      return core::D3DERR_INVALIDCALL;
-    }
-    if (!pool_.heapManager().usesResidencySet() && isHeapBacked && heap.handle != 0) {
-      metal_direct::blitUseHeap(blit, metal_direct::mtlHeap(heap));
-      perf::countUseHeap();
-    }
-    [blit generateMipmapsForTexture:metal_direct::mtlTexture(WMT::Texture{texture.handle})];
-    [blit endEncoding];
-    commitResidencySetIfDirty();
-    [mtlCb commit];
-    const auto started = std::chrono::steady_clock::now();
-    [mtlCb waitUntilCompleted];
-    const auto elapsed = std::chrono::steady_clock::now() - started;
-    perf::countSyncWait(static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
+  if (initializer_) {
+    return initializer_->enqueueGenerateMipmaps(handle);
   }
   return core::D3D_OK;
 }
@@ -485,6 +442,9 @@ void CommandQueue::runDirectWireEncodeLoop() {
         }
         succeeded = false;
       }
+    } else if (auto* texUpload = std::get_if<direct_wire::DirectTextureUploadTask>(&item.payload)) {
+      if (!flushDeferred()) return;
+      succeeded = texUpload->applyFn && texUpload->applyFn(texUpload->applyCtx);
     } else {
       auto& chunk = std::get<direct_wire::ValidatedWireChunk>(item.payload);
       // Stamp before encoding can commit a tail CB and race its completion.

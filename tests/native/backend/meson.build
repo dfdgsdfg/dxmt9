@@ -672,3 +672,18 @@ vs_const_bank_split_prop_spec = executable(
 )
 test('dxmt9-vs-const-bank-split-prop-spec', vs_const_bank_split_prop_spec,
      env: dxmt9_native_test_env)
+
+surface_upload_ring_prop_spec = executable(
+  'dxmt9-surface-upload-ring-prop-spec',
+  'surface_upload_ring_prop_spec.cpp',
+  include_directories: [
+    dxmt9_inc,
+    include_directories('../../../src/d3d9'),
+    include_directories('../../../src/dxmt9'),
+  ],
+  dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep,
+                 dependency('threads')],
+  link_args: dxmt9_test_link_args,
+)
+test('dxmt9-surface-upload-ring-prop-spec', surface_upload_ring_prop_spec,
+     env: dxmt9_native_test_env)

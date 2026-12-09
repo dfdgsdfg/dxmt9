@@ -173,8 +173,14 @@ bool readbackRawColorTexture(CommandQueue& queue, resources::Pool& pool,
       device, static_cast<std::size_t>(byteCount), MTLResourceStorageModeShared, &bufferContents);
   if (!buffer || !bufferContents) return false;
   perf::countMetalBuffer(static_cast<std::size_t>(byteCount));
+  const auto uploads = queue.flushInitializerUploads();
   auto command = queue.newCommandBuffer();
   if (!command) return false;
+  if (uploads.event && uploads.value > 0) {
+    [metal_direct::mtlCommandBuffer(command)
+        encodeWaitForEvent:metal_direct::mtlEvent(uploads.event.handle)
+                     value:uploads.value];
+  }
   @autoreleasepool {
     id<MTLBlitCommandEncoder> blit = [metal_direct::mtlCommandBuffer(command) blitCommandEncoder];
     if (!blit) return false;
@@ -889,9 +895,15 @@ bool readbackSurface(CommandQueue& queue,
     perf::countMetalBuffer(static_cast<std::size_t>(readbackLen));
   }
 
+  const auto uploads = queue.flushInitializerUploads();
   auto commandBuffer = queue.newCommandBuffer();
   if (!commandBuffer) {
     return false;
+  }
+  if (uploads.event && uploads.value > 0) {
+    [metal_direct::mtlCommandBuffer(commandBuffer)
+        encodeWaitForEvent:metal_direct::mtlEvent(uploads.event.handle)
+                     value:uploads.value];
   }
   @autoreleasepool {
     id<MTLBlitCommandEncoder> blit =

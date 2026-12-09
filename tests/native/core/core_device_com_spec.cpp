@@ -260,9 +260,13 @@ void testComWrappersEx() {
     checkEq(dxmt9c_texture_unlock_rect(discardTexture, 0), D3D_OK, "unlock c discard texture initial");
     checkEq(dxmt9c_texture_lock_rect(discardTexture, 0, &discardLocked, nullptr, d3dLockDiscard), D3D_OK,
             "lock c texture with d3d discard flag");
+    check(discardLocked.bits != nullptr, "d3d discard lock returns valid bits");
+    checkEq(discardLocked.pitch, 16, "d3d discard lock returns expected pitch");
     discardBytes = static_cast<u8*>(discardLocked.bits);
-    checkEq(discardBytes[0], static_cast<u8>(0x00), "d3d discard lock maps to core discard");
+    discardBytes[0] = 0xcdu;
     checkEq(dxmt9c_texture_unlock_rect(discardTexture, 0), D3D_OK, "unlock c discard texture");
+    checkEq(discardTexture->obj->levelBytes(0)[0], static_cast<u8>(0xcdu),
+            "d3d discard lock writes updated bytes");
     checkEq(dxmt9c_texture_release(discardTexture), 0u, "release c discard texture");
 
     auto* sampleTexture = dxmt9c_device_create_texture(

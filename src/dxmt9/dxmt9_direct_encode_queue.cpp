@@ -85,6 +85,17 @@ bool DirectEncodeQueue::enqueueBufferUpload(DirectBufferUploadTask&& task,
   return enqueue(std::move(item), waitIfFull);
 }
 
+bool DirectEncodeQueue::enqueueTextureUpload(DirectTextureUploadTask&& task,
+    bool waitIfFull) {
+  if (!task.applyFn) {
+    return false;
+  }
+  DirectQueueItem item;
+  item.chargedBytes = std::clamp<std::size_t>(task.uploadBytes, 64u, maxBytes_);
+  item.payload = std::move(task);
+  return enqueue(std::move(item), waitIfFull);
+}
+
 bool DirectEncodeQueue::isStoppedOrFailStopped() const {
   std::lock_guard lock(mutex_);
   return progress_.stopped || progress_.failStop;
@@ -332,8 +343,9 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
       }
       if (progress_.queuedItems != 0 && executingOrdinal_ == 0) {
         auto& item = *ring_[head_];
-        if (!allowManagedMutation &&
-            std::holds_alternative<DirectManagedMutationTask>(item.payload)) {
+        if ((!allowManagedMutation &&
+             std::holds_alternative<DirectManagedMutationTask>(item.payload)) ||
+            std::holds_alternative<DirectTextureUploadTask>(item.payload)) {
           flushRequested_ = false;
           return DequeueStatus::FlushRequested;
         }

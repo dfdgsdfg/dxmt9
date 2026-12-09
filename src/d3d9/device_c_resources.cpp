@@ -46,6 +46,7 @@ void clearShadowLockState(ShadowLock& lock) noexcept {
   lock.slices = 0;
   lock.active = false;
   lock.readOnly = false;
+  lock.deferredNativeBacking = false;
 }
 constexpr uint32_t kD3DUsageAutoGenMipmap = 0x00000400u;
 constexpr uint32_t kD3DFmtA8R8G8B8 = 21u;
@@ -975,6 +976,7 @@ extern "C" uint32_t dxmt9c_texture_release(D9CTexture* t) {
   }
   const uint32_t refs = t->refs.fetch_sub(1) - 1;
   if (refs == 0) {
+    t->waitAllPendingUploads();
     if (t->wow64Lock0Active) {
       releaseShadowLock(t->wow64Lock0);
       t->wow64Lock0Active = false;
@@ -986,6 +988,125 @@ extern "C" uint32_t dxmt9c_texture_release(D9CTexture* t) {
   }
   return refs;
 }
+
+namespace {
+
+bool asyncSurfaceUploadEnabled() noexcept {
+  static const bool enabled = []() noexcept {
+    const char* env = std::getenv("DXMT9_ASYNC_SURFACE_UPLOAD");
+    return !env || env[0] == '\0' || std::strcmp(env, "0") != 0;
+  }();
+  return enabled;
+}
+
+constexpr std::size_t kMaxOffloadTextureUploadBytes = 16u * 1024u * 1024u;
+
+struct TextureUploadTaskState {
+  std::shared_ptr<dxmt9::core::Texture> texture;
+  std::shared_ptr<TextureUploadSyncState> sync;
+  uint32_t subresource = 0u;
+  bool hasShadow = false;
+  ShadowLock shadow{};
+  bool completed = false;
+
+  void markCompletedOnce() noexcept {
+    if (!completed && sync) {
+      completed = true;
+      sync->markCompleted(subresource);
+    }
+  }
+
+  ~TextureUploadTaskState() {
+    if (shadow.shadow) {
+      releaseLow4GB(shadow.shadow);
+      shadow.shadow = {};
+    }
+    markCompletedOnce();
+  }
+};
+
+bool executeTextureUploadTask(void* ctx) noexcept {
+  auto* state = static_cast<TextureUploadTaskState*>(ctx);
+  if (!state || !state->texture) {
+    if (state) {
+      state->markCompletedOnce();
+    }
+    return false;
+  }
+  if (state->hasShadow) {
+    if (state->shadow.deferredNativeBacking) {
+      state->shadow.nativePtr =
+          state->texture->ensureAndGetLevelData(state->subresource);
+      state->shadow.deferredNativeBacking = false;
+    }
+    if (state->shadow.nativePtr && state->shadow.shadow.ptr) {
+      copyShadowToNative(state->shadow);
+    }
+    if (state->shadow.shadow) {
+      releaseLow4GB(state->shadow.shadow);
+      state->shadow.shadow = {};
+    }
+  }
+  state->texture->finishOffloadedUnlock(state->subresource);
+  state->markCompletedOnce();
+  return true;
+}
+
+bool tryEnqueueOffloadedTextureUnlock(D9CTexture* tex,
+                                      uint32_t level,
+                                      ShadowLock* shadow,
+                                      bool isDynamic) {
+  if (!asyncSurfaceUploadEnabled() || !tex || !tex->obj || !tex->device ||
+      !tex->device->directWireEnabled || tex->palettized || tex->sharedOpened) {
+    return false;
+  }
+  const auto upper = tex->device->dev().upperDevice();
+  auto* encodeQueue = upper ? upper->directEncodeQueue() : nullptr;
+  if (!encodeQueue || encodeQueue->isStoppedOrFailStoppedFast()) {
+    return false;
+  }
+  const bool hasShadow = shadow != nullptr && shadow->active;
+  const std::size_t uploadBytes =
+      (hasShadow && shadow->shadow)
+          ? shadow->shadow.size
+          : tex->obj->levelExpectedByteSize(level);
+  if (uploadBytes == 0u || uploadBytes > kMaxOffloadTextureUploadBytes) {
+    return false;
+  }
+  auto sync = tex->ensureUploadSync();
+  auto state = std::make_shared<TextureUploadTaskState>();
+  state->texture = tex->obj;
+  state->sync = sync;
+  state->subresource = level;
+  state->hasShadow = hasShadow;
+  if (hasShadow) {
+    state->shadow = *shadow;
+    shadow->shadow = {};
+    clearShadowLockState(*shadow);
+    if (!isDynamic) {
+      tex->eraseWow64Lock(level);
+    }
+  }
+  tex->obj->unlockRectDeferred(level);
+  if (level < 64u) {
+    tex->writtenLevelMask |= (1ull << level);
+  }
+  sync->markPending(level);
+
+  dxmt9::direct_wire::DirectTextureUploadTask task;
+  task.applyFn = &executeTextureUploadTask;
+  task.applyCtx = state.get();
+  task.uploadBytes = uploadBytes;
+  task.stateOwner = state;
+  if (!encodeQueue->enqueueTextureUpload(std::move(task), /*waitIfFull=*/true)) {
+    // Queue transitioned to stop/fail-stop after the lock-free fast check:
+    // unlock is already finalized, so complete the upload synchronously now.
+    executeTextureUploadTask(state.get());
+  }
+  return true;
+}
+
+}  // namespace
 
 extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* t, uint32_t level, D9CLockedRect* out,
                                             const D9CRect* r, uint32_t flags) {
@@ -1051,14 +1172,36 @@ extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* t, uint32_t level, D9CLo
   // state-churn-encode-append-decomposition.24/.26: same core-vs-shadow
   // attribution as dxmt9c_surface_lock_rect above (shared opcode family /
   // cost shape).
+  t->waitPendingSubresourceUpload(level);
   if (t->obj && requiresWow64PointerShadow()) {
     tryPromoteTextureLevelLow4GBIfEligible(*t->obj, level, flags);
   }
+  const auto& textureDesc = t->obj->desc();
+  const uint32_t textureMipLevel = t->obj->mipLevelForSubresource(level);
+  const bool volume = textureDesc.type == dxmt9::core::TextureType::Volume;
+  const uint32_t textureLevelDepth = volume
+      ? mipDimension(textureDesc.depth, textureMipLevel) : 1u;
+  const bool isReadOnly = (flags & kD3DLockReadOnly) != 0u;
+  const bool isDiscard = (flags & kD3DLockDiscard) != 0u;
+  const bool deferredBacking =
+      requiresWow64PointerShadow() && !isReadOnly && r == nullptr &&
+      !t->sharedOpened &&
+      !t->everAdmittedToDirectWire.load(std::memory_order_acquire) &&
+      (textureDesc.usage & (dxmt9::core::UsageRenderTarget | dxmt9::core::UsageDepthStencil)) == 0u &&
+      level < 64u && (t->writtenLevelMask & (1ull << level)) == 0ull &&
+      !t->obj->isLevelLow4GBPromoted(level) && !t->obj->isLevelAllocated(level) &&
+      textureLockRequiresPointerShadow(
+          true, false, volume,
+          dxmt9::core::isCompressedFormat(textureDesc.format),
+          textureLevelDepth,
+          mipDimension(textureDesc.height, textureMipLevel));
   const bool perfEnabled = dxmt9::perf::enabled();
   const auto lockRectCoreStart =
       perfEnabled ? std::chrono::steady_clock::now()
                   : std::chrono::steady_clock::time_point{};
-  auto lock = t->obj->lockRect(level, rect, lockFlagsToCore(flags));
+  auto lock = deferredBacking
+      ? t->obj->lockRectDeferredBacking(level, lockFlagsToCore(flags))
+      : t->obj->lockRect(level, rect, lockFlagsToCore(flags));
   const auto lockRectCoreNs = perfEnabled
       ? static_cast<std::uint64_t>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -1066,23 +1209,19 @@ extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* t, uint32_t level, D9CLo
       : 0u;
   out->pitch = static_cast<int32_t>(lock.pitch);
   out->bits = lock.data;
-  if (!lock.data || lock.pitch == 0) {
+  if ((!deferredBacking && !lock.data) || lock.pitch == 0) {
     dxmt9DebugLog("texture_lock_rect failed texture=%p level=%u pitch=%u bits=%p",
                   static_cast<void*>(t), level, lock.pitch, lock.data);
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
   std::uint64_t lockRectShadowNs = 0;
   std::uint64_t lockRectBytes = 0;
-  const auto& textureDesc = t->obj->desc();
-  const uint32_t textureMipLevel = t->obj->mipLevelForSubresource(level);
-  const bool volume = textureDesc.type == dxmt9::core::TextureType::Volume;
-  const uint32_t textureLevelDepth = volume
-      ? mipDimension(textureDesc.depth, textureMipLevel) : 1u;
-  if (lock.data && textureLockRequiresPointerShadow(
+  if (deferredBacking ||
+      (lock.data && textureLockRequiresPointerShadow(
           requiresWow64PointerShadow(), pointerFits32Bit(lock.data), volume,
           dxmt9::core::isCompressedFormat(textureDesc.format),
           textureLevelDepth,
-          mipDimension(textureDesc.height, textureMipLevel))) {
+          mipDimension(textureDesc.height, textureMipLevel)))) {
     const auto shadowStart =
         perfEnabled ? std::chrono::steady_clock::now()
                     : std::chrono::steady_clock::time_point{};
@@ -1141,6 +1280,9 @@ extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* t, uint32_t level, D9CLo
     if (rowBytes == 0 || rows == 0) {
       dxmt9DebugLog("texture_lock_rect shadow alloc failed texture=%p level=%u nativeBits=%p rowBytes=%u rows=%u",
                     static_cast<void*>(t), level, lock.data, rowBytes, rows);
+      if (deferredBacking) {
+        t->obj->unlockRectDeferred(level);
+      }
       out->pitch = 0;
       out->bits = nullptr;
       return dxmt9::core::D3DERR_INVALIDCALL;
@@ -1152,6 +1294,9 @@ extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* t, uint32_t level, D9CLo
     if (!shadow.shadow) {
       dxmt9DebugLog("texture_lock_rect shadow alloc failed texture=%p level=%u nativeBits=%p rowBytes=%u rows=%u",
                     static_cast<void*>(t), level, lock.data, rowBytes, rows);
+      if (deferredBacking) {
+        t->obj->unlockRectDeferred(level);
+      }
       out->pitch = 0;
       out->bits = nullptr;
       return dxmt9::core::D3DERR_INVALIDCALL;
@@ -1164,14 +1309,14 @@ extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* t, uint32_t level, D9CLo
     shadow.rows = rows;
     shadow.slices = levelDepth;
     shadow.active = true;
-    const bool isReadOnly = (flags & kD3DLockReadOnly) != 0u;
     shadow.readOnly = isReadOnly;
-    const bool isDiscard = (flags & kD3DLockDiscard) != 0u;
+    shadow.deferredNativeBacking = deferredBacking;
     const bool unwrittenStaticLevel =
-        !isReadOnly && r == nullptr && !t->sharedOpened &&
-        !t->everAdmittedToDirectWire.load(std::memory_order_acquire) &&
-        (desc.usage & (dxmt9::core::UsageRenderTarget | dxmt9::core::UsageDepthStencil)) == 0u &&
-        level < 64u && (t->writtenLevelMask & (1ull << level)) == 0ull;
+        deferredBacking ||
+        (!isReadOnly && r == nullptr && !t->sharedOpened &&
+         !t->everAdmittedToDirectWire.load(std::memory_order_acquire) &&
+         (desc.usage & (dxmt9::core::UsageRenderTarget | dxmt9::core::UsageDepthStencil)) == 0u &&
+         level < 64u && (t->writtenLevelMask & (1ull << level)) == 0ull);
     if (!isReadOnly && isDiscard) {
       // Caller discards prior contents.
     } else if (unwrittenStaticLevel) {
@@ -1233,9 +1378,20 @@ extern "C" int32_t dxmt9c_texture_unlock_rect(D9CTexture* t, uint32_t level) {
                   static_cast<void*>(t), level, isReadOnly ? 1u : 0u);
     return dxmt9::core::D3D_OK;
   }
+  const bool isDynamic = (t->obj->desc().usage & dxmt9::core::UsageDynamic) != 0u;
+  if (!isReadOnly && tryEnqueueOffloadedTextureUnlock(
+                         t, level, t->findWow64Lock(level), isDynamic)) {
+    dxmt9DebugLog("texture_unlock_rect offloaded texture=%p level=%u",
+                  static_cast<void*>(t), level);
+    return dxmt9::core::D3D_OK;
+  }
   if (auto* shadow = t->findWow64Lock(level)) {
     if (shadow->active) {
       if (!isReadOnly && !shadow->readOnly) {
+        if (shadow->deferredNativeBacking) {
+          shadow->nativePtr = t->obj->ensureAndGetLevelData(level);
+          shadow->deferredNativeBacking = false;
+        }
         copyShadowToNative(*shadow);
         dxmt9DebugLog("texture_unlock_rect shadow texture=%p level=%u nativeBits=%p shadowBits=%p rowBytes=%u rows=%u slices=%u",
                       static_cast<void*>(t), level, shadow->nativePtr, shadow->shadow.ptr,
@@ -1243,8 +1399,9 @@ extern "C" int32_t dxmt9c_texture_unlock_rect(D9CTexture* t, uint32_t level) {
       }
       shadow->active = false;
       shadow->readOnly = false;
+      shadow->deferredNativeBacking = false;
     }
-    if ((t->obj->desc().usage & dxmt9::core::UsageDynamic) == 0u) {
+    if (!isDynamic) {
       releaseShadowLock(*shadow);
       t->eraseWow64Lock(level);
     }
@@ -1311,6 +1468,7 @@ extern "C" int32_t dxmt9c_texture_generate_mip_sublevels(D9CTexture* t) {
   if (!t) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
+  t->waitAllPendingUploads();
   t->writtenLevelMask = ~0ull;
   return t->obj->generateMipSubLevels();
 }
@@ -1319,6 +1477,7 @@ extern "C" uint32_t dxmt9c_texture_set_lod(D9CTexture* t, uint32_t lod) {
   if (!t || !t->obj) {
     return 0;
   }
+  t->waitAllPendingUploads();
   if (t->device && t->device->directWireEnabled) {
     if (!dxmt9::d3d9::drainDirectQueue(t->device, "direct-set-lod")) return t->obj->lod();
     std::lock_guard lock(t->device->directMetadataMutex);
@@ -1335,6 +1494,7 @@ extern "C" int32_t dxmt9c_texture_sample_2d(D9CTexture* t, uint32_t level,
   if (!t || !t->obj || !outRgba4) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
+  t->waitPendingSubresourceUpload(level);
   const auto& desc = t->obj->desc();
   if (desc.type != dxmt9::core::TextureType::TwoD ||
       dxmt9::core::bytesPerPixel(desc.format) != 4u ||
@@ -1372,6 +1532,7 @@ extern "C" int32_t dxmt9c_texture_set_palette(D9CTexture* t,
   if (!t || !t->palettized || !argbEntries || entryCount < 256u) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
+  t->waitAllPendingUploads();
   std::copy_n(argbEntries, 256u, t->p8Palette.begin());
   for (uint32_t subresource = 0; subresource < t->p8Levels.size(); ++subresource) {
     if (!t->isLevelLocked(subresource)) {
@@ -2068,6 +2229,9 @@ extern "C" int32_t dxmt9c_surface_lock_rect(D9CSurface* s, D9CLockedRect* out, c
     rectStorage = dxmt9::core::Rect{r->left, r->top, r->right, r->bottom};
     rect = &rectStorage;
   }
+  if (s->ownerTex) {
+    s->ownerTex->waitPendingSubresourceUpload(s->ownerLevel);
+  }
   // state-churn-encode-append-decomposition.24/.26: attribute
   // dxmt9c_surface_lock_rect's 1.33 ms/call cost between the core lockRect
   // body and the 32-bit wow64 pointer-shadow block below (GT2 is a 32-bit
@@ -2080,11 +2244,27 @@ extern "C" int32_t dxmt9c_surface_lock_rect(D9CSurface* s, D9CLockedRect* out, c
       tryPromoteStandaloneSurfaceLow4GBIfEligible(*s->obj, flags);
     }
   }
+  const auto& preDesc = s->obj->desc();
+  const bool isReadOnly = (flags & kD3DLockReadOnly) != 0u;
+  const bool isDiscard = (flags & kD3DLockDiscard) != 0u;
+  const bool deferredBacking =
+      requiresWow64PointerShadow() && s->ownerTex != nullptr &&
+      !s->ownerTex->palettized && !isReadOnly && r == nullptr &&
+      !s->ownerTex->sharedOpened &&
+      !s->ownerTex->everAdmittedToDirectWire.load(std::memory_order_acquire) &&
+      !preDesc.renderTarget && !preDesc.depthStencil &&
+      (preDesc.usage & (dxmt9::core::UsageRenderTarget | dxmt9::core::UsageDepthStencil)) == 0u &&
+      s->ownerLevel < 64u &&
+      (s->ownerTex->writtenLevelMask & (1ull << s->ownerLevel)) == 0ull &&
+      !s->ownerTex->obj->isLevelLow4GBPromoted(s->ownerLevel) &&
+      !s->ownerTex->obj->isLevelAllocated(s->ownerLevel);
   const bool perfEnabled = dxmt9::perf::enabled();
   const auto lockRectCoreStart =
       perfEnabled ? std::chrono::steady_clock::now()
                   : std::chrono::steady_clock::time_point{};
-  auto lock = s->obj->lockRect(rect, lockFlagsToCore(flags));
+  auto lock = deferredBacking
+      ? s->ownerTex->obj->lockRectDeferredBacking(s->ownerLevel, lockFlagsToCore(flags))
+      : s->obj->lockRect(rect, lockFlagsToCore(flags));
   const auto lockRectCoreNs = perfEnabled
       ? static_cast<std::uint64_t>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -2092,7 +2272,7 @@ extern "C" int32_t dxmt9c_surface_lock_rect(D9CSurface* s, D9CLockedRect* out, c
       : 0u;
   out->pitch = static_cast<int32_t>(lock.pitch);
   out->bits = lock.data;
-  if (!lock.data || lock.pitch == 0) {
+  if ((!deferredBacking && !lock.data) || lock.pitch == 0) {
     dxmt9DebugLog("surface_lock_rect failed surface=%p pitch=%u bits=%p",
                   static_cast<void*>(s), lock.pitch, lock.data);
     return dxmt9::core::D3DERR_INVALIDCALL;
@@ -2108,7 +2288,8 @@ extern "C" int32_t dxmt9c_surface_lock_rect(D9CSurface* s, D9CLockedRect* out, c
     lockRectBytes = static_cast<std::uint64_t>(std::abs(out->pitch)) *
                     static_cast<std::uint64_t>(reportedHeight);
   }
-  if (lock.data && requiresWow64PointerShadow() && !pointerFits32Bit(lock.data)) {
+  if (deferredBacking ||
+      (lock.data && requiresWow64PointerShadow() && !pointerFits32Bit(lock.data))) {
     const auto shadowStart =
         perfEnabled ? std::chrono::steady_clock::now()
                     : std::chrono::steady_clock::time_point{};
@@ -2154,6 +2335,9 @@ extern "C" int32_t dxmt9c_surface_lock_rect(D9CSurface* s, D9CLockedRect* out, c
         }
       }
       if (!shadow.shadow) {
+        if (deferredBacking) {
+          s->ownerTex->obj->unlockRectDeferred(s->ownerLevel);
+        }
         out->bits = nullptr;
         return dxmt9::core::D3DERR_INVALIDCALL;
       }
@@ -2162,18 +2346,18 @@ extern "C" int32_t dxmt9c_surface_lock_rect(D9CSurface* s, D9CLockedRect* out, c
       shadow.rowBytes = rowBytes;
       shadow.rows = rows;
       shadow.active = true;
-      const bool isReadOnly = (flags & kD3DLockReadOnly) != 0u;
       shadow.readOnly = isReadOnly;
-      const bool isDiscard = (flags & kD3DLockDiscard) != 0u;
+      shadow.deferredNativeBacking = deferredBacking;
       const bool unwrittenStaticLevel =
-          !isReadOnly && r == nullptr && !desc.renderTarget && !desc.depthStencil &&
-          (s->ownerTex != nullptr
-               ? (!s->ownerTex->sharedOpened &&
-                  !s->ownerTex->everAdmittedToDirectWire.load(std::memory_order_acquire) &&
-                  s->ownerLevel < 64u &&
-                  (s->ownerTex->writtenLevelMask & (1ull << s->ownerLevel)) == 0ull)
-               : (!s->written && !s->sharedOpened &&
-                  !s->everAdmittedToDirectWire.load(std::memory_order_acquire)));
+          deferredBacking ||
+          (!isReadOnly && r == nullptr && !desc.renderTarget && !desc.depthStencil &&
+           (s->ownerTex != nullptr
+                ? (!s->ownerTex->sharedOpened &&
+                   !s->ownerTex->everAdmittedToDirectWire.load(std::memory_order_acquire) &&
+                   s->ownerLevel < 64u &&
+                   (s->ownerTex->writtenLevelMask & (1ull << s->ownerLevel)) == 0ull)
+                : (!s->written && !s->sharedOpened &&
+                   !s->everAdmittedToDirectWire.load(std::memory_order_acquire))));
       if (!isReadOnly && isDiscard) {
         // Caller discards prior contents.
       } else if (unwrittenStaticLevel) {
@@ -2249,6 +2433,18 @@ extern "C" int32_t dxmt9c_surface_unlock_rect(D9CSurface* s) {
       ? ownerReadOnly
       : std::exchange(s->readOnlyLocked, false);
 
+  if (!isReadOnly && s->ownerTex && !s->ownerTex->palettized) {
+    const bool isDynamic =
+        (s->ownerTex->obj->desc().usage & dxmt9::core::UsageDynamic) != 0u;
+    if (tryEnqueueOffloadedTextureUnlock(
+            s->ownerTex, s->ownerLevel,
+            s->ownerTex->findWow64Lock(s->ownerLevel), isDynamic)) {
+      dxmt9DebugLog("surface_unlock_rect offloaded surface=%p level=%u",
+                    static_cast<void*>(s), s->ownerLevel);
+      return dxmt9::core::D3D_OK;
+    }
+  }
+
   auto* shadow = s->ownerTex
       ? s->ownerTex->findWow64Lock(s->ownerLevel)
       : &s->wow64Lock;
@@ -2256,6 +2452,10 @@ extern "C" int32_t dxmt9c_surface_unlock_rect(D9CSurface* s) {
     const size_t bytes =
         static_cast<size_t>(shadow->nativePitch) * static_cast<size_t>(shadow->rows);
     if (bytes != 0 && !isReadOnly && !shadow->readOnly) {
+      if (shadow->deferredNativeBacking && s->ownerTex) {
+        shadow->nativePtr = s->ownerTex->obj->ensureAndGetLevelData(s->ownerLevel);
+        shadow->deferredNativeBacking = false;
+      }
       copyShadowToNative(*shadow);
       dxmt9DebugLog("surface_unlock_rect shadow surface=%p native=%p shadow=%p rowBytes=%u rows=%u bytes=%zu",
                     static_cast<void*>(s), shadow->nativePtr, shadow->shadow.ptr,
@@ -2263,6 +2463,7 @@ extern "C" int32_t dxmt9c_surface_unlock_rect(D9CSurface* s) {
     }
     shadow->active = false;
     shadow->readOnly = false;
+    shadow->deferredNativeBacking = false;
     const bool isDynamic = s->ownerTex
         ? (s->ownerTex->obj->desc().usage & dxmt9::core::UsageDynamic) != 0u
         : (s->obj->desc().usage & dxmt9::core::UsageDynamic) != 0u;

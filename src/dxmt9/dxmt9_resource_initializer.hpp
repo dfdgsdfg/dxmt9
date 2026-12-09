@@ -48,6 +48,10 @@ class Initializer {
   // shared-mode textures are written immediately by Pool::stageTextureUpload.
   void initializeTextureZero(core::TextureHandle handle);
 
+  // Queue asynchronous GPU mipmap generation behind pending staging uploads
+  // for `handle`; flushed with SharedEvent before the next render chunk.
+  core::HResult enqueueGenerateMipmaps(core::TextureHandle handle);
+
   // Result of flushing any pending deferred uploads.
   //   event: the SharedEvent that will be signaled by our command
   //          buffer when the uploads finish on the GPU. Empty if the

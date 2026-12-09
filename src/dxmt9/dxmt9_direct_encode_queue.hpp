@@ -49,8 +49,22 @@ struct DirectBufferUploadTask {
   std::uint64_t totalBytes = 0u;
 };
 
+struct DirectTextureUploadTask {
+  DirectTextureUploadTask() = default;
+  DirectTextureUploadTask(const DirectTextureUploadTask&) = delete;
+  DirectTextureUploadTask& operator=(const DirectTextureUploadTask&) = delete;
+  DirectTextureUploadTask(DirectTextureUploadTask&&) noexcept = default;
+  DirectTextureUploadTask& operator=(DirectTextureUploadTask&&) noexcept = default;
+  std::shared_ptr<void> stateOwner;
+  bool (*applyFn)(void* ctx) noexcept = nullptr;
+  void* applyCtx = nullptr;
+  std::size_t uploadBytes = 0u;
+};
+
 struct DirectQueueItem {
-  std::variant<ValidatedWireChunk, DirectManagedMutationTask, DirectBufferUploadTask> payload;
+  std::variant<ValidatedWireChunk, DirectManagedMutationTask, DirectBufferUploadTask,
+               DirectTextureUploadTask>
+      payload;
   std::uint64_t fifoOrdinal = 0;
   std::size_t chargedBytes = 0;
 };
@@ -97,6 +111,7 @@ public:
   bool waitAdmission(std::size_t bytes);
   bool enqueueManagedMutation(DirectManagedMutationTask&& task, bool waitIfFull);
   bool enqueueBufferUpload(DirectBufferUploadTask&& task, bool waitIfFull);
+  bool enqueueTextureUpload(DirectTextureUploadTask&& task, bool waitIfFull);
   bool dequeueNext(DirectQueueItem& out, bool waitIfEmpty);
   void requestFlush();
   bool isFlushRequested() const;

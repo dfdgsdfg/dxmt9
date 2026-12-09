@@ -353,6 +353,24 @@ void Initializer::initializeTextureZero(core::TextureHandle handle) {
   }
 }
 
+core::HResult Initializer::enqueueGenerateMipmaps(core::TextureHandle handle) {
+  std::lock_guard lock(queue_->mutex_);
+  auto* record = pool_->findTexture(handle.value);
+  if (!record) {
+    return core::D3DERR_INVALIDCALL;
+  }
+  if (!record->texture || record->physicalMipLevels <= 1u) {
+    return core::D3D_OK;
+  }
+  Pool::StagingCopy op{};
+  op.isGenerateMipmaps = true;
+  op.destTexture = record->texture;
+  op.destIsHeapBacked = record->isHeapBacked;
+  op.destHeap = record->heap;
+  enqueuePendingUploadUnlocked(std::move(op));
+  return core::D3D_OK;
+}
+
 Initializer::FlushResult Initializer::flushToWait() {
   std::lock_guard lock(queue_->mutex_);
   return flushToWaitUnlocked();
@@ -477,16 +495,20 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
       for (const auto& u : pendingUploads_) {
         DXMT_ASSERT(lifetime::pendingInitializerReferenceSafe(
             true, u.destTexture.handle != 0));
-        const MTLSize size = MTLSizeMake(u.width, u.height, u.depth);
-        [blit copyFromTexture:metal_direct::mtlTexture(WMT::Texture{u.stagingTexture.handle})
-                  sourceSlice:0
-                  sourceLevel:0
-                 sourceOrigin:origin
-                   sourceSize:size
-                    toTexture:metal_direct::mtlTexture(u.destTexture)
-             destinationSlice:u.slice
-             destinationLevel:u.mipLevel
-            destinationOrigin:origin];
+        if (u.isGenerateMipmaps) {
+          [blit generateMipmapsForTexture:metal_direct::mtlTexture(u.destTexture)];
+        } else {
+          const MTLSize size = MTLSizeMake(u.width, u.height, u.depth);
+          [blit copyFromTexture:metal_direct::mtlTexture(WMT::Texture{u.stagingTexture.handle})
+                    sourceSlice:0
+                    sourceLevel:0
+                   sourceOrigin:origin
+                     sourceSize:size
+                      toTexture:metal_direct::mtlTexture(u.destTexture)
+               destinationSlice:u.slice
+               destinationLevel:u.mipLevel
+              destinationOrigin:origin];
+        }
       }
       [blit endEncoding];
       if (event_) {

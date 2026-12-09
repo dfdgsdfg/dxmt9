@@ -63,9 +63,8 @@ Texture::Texture(std::shared_ptr<Device> owner, TextureHandle handle,
     storage.pitch = formatRowPitch(desc_.format, storage.width);
     storage.slicePitch =
         formatByteSize(desc_.format, storage.width, storage.height);
-    storage.bytes.resize(static_cast<size_t>(storage.slicePitch) *
-                             static_cast<size_t>(storage.depth),
-                         0);
+    storage.expectedByteSize = static_cast<size_t>(storage.slicePitch) *
+                               static_cast<size_t>(storage.depth);
     levels_[subresource] = std::move(storage);
   }
 }
@@ -94,11 +93,22 @@ u32 Texture::mipLevelForSubresource(u32 subresource) const noexcept {
   return subresource;
 }
 
+void Texture::ensureLevelAllocated(u32 subresource) const {
+  if (subresource >= levels_.size()) {
+    return;
+  }
+  const auto& storage = levels_[subresource];
+  if (storage.bytes.empty() && storage.expectedByteSize != 0u) {
+    storage.bytes.resize(storage.expectedByteSize, 0u);
+  }
+}
+
 LockedRegion Texture::lockRect(u32 subresource, const Rect *rect, u32 flags) {
   if (!valid_ || subresource >= levels_.size()) {
     return {};
   }
   LevelStorage &storage = levels_[subresource];
+  ensureLevelAllocated(subresource);
   if ((flags & UsageDiscard) != 0) {
     // state-churn-encode-append-decomposition.24/.26: candidate (a) for
     // dxmt9c_surface_lock_rect's 1.33 ms/call cost. D3DLOCK_DISCARD does not
@@ -142,12 +152,42 @@ LockedRegion Texture::lockRect(u32 subresource, const Rect *rect, u32 flags) {
           storage.pitch};
 }
 
+LockedRegion Texture::lockRectDeferredBacking(u32 subresource, u32 flags) {
+  (void)flags;
+  if (!valid_ || subresource >= levels_.size()) {
+    return {};
+  }
+  LevelStorage& storage = levels_[subresource];
+  if (storage.pitch == 0 || storage.expectedByteSize == 0u) {
+    return {};
+  }
+  locked_ = true;
+  if (storage.lockCount < 255u) {
+    ++storage.lockCount;
+  }
+  return {nullptr, storage.pitch};
+}
+
 void Texture::unlockRect(u32 subresource) {
   if (subresource < levels_.size()) {
     levels_[subresource].dirty = true;
     syncLevelToBackend(subresource);
   }
   locked_ = false;
+}
+
+void Texture::unlockRectDeferred(u32 subresource) {
+  if (subresource < levels_.size()) {
+    levels_[subresource].dirty = true;
+  }
+  locked_ = false;
+}
+
+void Texture::finishOffloadedUnlock(u32 subresource) {
+  if (!valid_ || subresource >= levels_.size()) {
+    return;
+  }
+  syncLevelToBackend(subresource);
 }
 
 void Texture::unlockRectReadOnly(u32 subresource) {
@@ -199,8 +239,25 @@ std::span<const u8> Texture::levelBytes(u32 subresource) const {
   if (subresource >= levels_.size()) {
     return {};
   }
+  ensureLevelAllocated(subresource);
   const auto &storage = levels_[subresource];
   return std::span<const u8>(storage.bytes.data(), storage.bytes.size());
+}
+
+bool Texture::isLevelAllocated(u32 subresource) const noexcept {
+  return subresource < levels_.size() && !levels_[subresource].bytes.empty();
+}
+
+std::size_t Texture::levelExpectedByteSize(u32 subresource) const noexcept {
+  return subresource < levels_.size() ? levels_[subresource].expectedByteSize : 0u;
+}
+
+std::uint8_t* Texture::ensureAndGetLevelData(u32 subresource) {
+  if (!valid_ || subresource >= levels_.size()) {
+    return nullptr;
+  }
+  ensureLevelAllocated(subresource);
+  return levels_[subresource].bytes.data();
 }
 
 bool Texture::isLevelLow4GBPromoted(u32 subresource) const noexcept {
@@ -217,6 +274,7 @@ bool Texture::tryPromoteLevelToLow4GB(
   if (!valid_ || locked_ || subresource >= levels_.size()) {
     return false;
   }
+  ensureLevelAllocated(subresource);
   return levels_[subresource].bytes.tryPromoteToLow4GB(
       minCapacityBytes, preserveBytes, budgetCapBytes, budgetOverride);
 }
@@ -225,6 +283,7 @@ void Texture::fillColor(const Rect *rect, ColorRGBA color) {
   if (!valid_ || levels_.empty()) {
     return;
   }
+  ensureLevelAllocated(0u);
   auto &storage = levels_[0];
   fillBuffer(storage.bytes.span(), storage.pitch, storage.width, storage.height,
              desc_.format, rect, color);
@@ -236,6 +295,7 @@ void Texture::fillColor(u32 subresource, const Rect *rect, ColorRGBA color) {
   if (!valid_ || subresource >= levels_.size()) {
     return;
   }
+  ensureLevelAllocated(subresource);
   auto &storage = levels_[subresource];
   fillBuffer(storage.bytes.span(), storage.pitch, storage.width, storage.height,
              desc_.format, rect, color);
@@ -249,6 +309,8 @@ void Texture::copyFrom(const Texture &src) {
   }
   const size_t levels = std::min(levels_.size(), src.levels_.size());
   for (size_t i = 0; i < levels; ++i) {
+    src.ensureLevelAllocated(static_cast<u32>(i));
+    ensureLevelAllocated(static_cast<u32>(i));
     levels_[i].bytes.copyFrom(src.levels_[i].bytes.constSpan());
     levels_[i].dirty = true;
     syncLevelToBackend(static_cast<u32>(i));
@@ -293,6 +355,8 @@ HResult Texture::generateMipSubLevels() {
   for (u32 face = 0; face < faceCount; ++face) {
     const u32 baseSubresource = face * mipLevels;
     for (u32 level = 1; level < mipLevels; ++level) {
+      ensureLevelAllocated(baseSubresource + level - 1u);
+      ensureLevelAllocated(baseSubresource + level);
       auto& src = levels_[baseSubresource + level - 1u];
       auto& dst = levels_[baseSubresource + level];
       if (src.bytes.empty() || dst.bytes.empty() || src.width == 0 ||
