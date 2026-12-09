@@ -1,6 +1,10 @@
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+
 #include "dxmt9_transient_resource_arena.hpp"
 
 #include "dxmt9/copy_materialization_ledger.hpp"
+#include "dxmt9_metal_direct.hpp"
 #include "dxmt9_perf_counters.hpp"
 #include "dxmt9_residency_set.hpp"
 
@@ -125,27 +129,26 @@ bool ResourceArena::ensureSlabUnlocked(std::size_t minimumCapacity) {
 
   const std::size_t capacity =
       nextPowerOfTwo(std::max(kInitialSlabCapacity, minimumCapacity));
-  WMTBufferInfo info{};
-  info.length = capacity;
-  info.options = WMTResourceStorageModeShared;
-  auto buffer = device_.newBuffer(info);
-  if (!buffer || !info.memory.ptr) {
+  void* contents = nullptr;
+  auto buffer = metal_direct::newBufferDirect(
+      device_, capacity, MTLResourceStorageModeShared, &contents);
+  if (!buffer || !contents) {
     return false;
   }
 
   perf::countMetalBuffer(capacity);
-  {
+  @autoreleasepool {
     const auto id = gTransientLabelCounter.fetch_add(1, std::memory_order_relaxed);
-    WMT::Buffer view{buffer.handle};
-    view.setLabel(makeLabelStringFmt("dxmt9-transient-slab-%llu-cap%zu",
-                                     static_cast<unsigned long long>(id),
-                                     capacity));
+    [metal_direct::mtlBuffer(WMT::Buffer{buffer.handle})
+        setLabel:[NSString stringWithFormat:@"dxmt9-transient-slab-%llu-cap%zu",
+                                            static_cast<unsigned long long>(id),
+                                            capacity]];
   }
   slab_ = std::move(buffer);
   if (residencySet_ && slab_) {
     residencySet_->addAllocation(slab_.handle);
   }
-  slabContents_ = static_cast<std::byte*>(info.memory.ptr);
+  slabContents_ = static_cast<std::byte*>(contents);
   slabCapacity_ = capacity;
   slabCursor_ = 0;
   return true;
@@ -192,16 +195,13 @@ BufferSlice ResourceArena::uploadBuffer(std::span<const std::byte> bytes,
   reclaimUnlocked(completedSeqId);
 
   auto uploadDedicated = [&]() -> BufferSlice {
-    WMTBufferInfo info{};
-    info.length = bytes.size();
-    info.options = WMTResourceStorageModeShared;
-    info.memory.set((void*)bytes.data());
-    auto buffer = device_.newBuffer(info);
+    auto buffer = metal_direct::newBufferWithBytesDirect(
+        device_, bytes.data(), bytes.size(), MTLResourceStorageModeShared);
     if (!buffer) {
       recordUploadTime();
       return {};
     }
-    // `newBuffer(info)` performs the implicit byte transfer, but its
+    // `newBufferWithBytes` performs the implicit byte transfer, but its
     // duration also includes Metal allocation/driver work. Record bytes and
     // calls without attributing that API latency to copy_ns.
     if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
@@ -209,12 +209,12 @@ BufferSlice ResourceArena::uploadBuffer(std::span<const std::byte> bytes,
       ledger->record(dxmt9::core::CopyMaterializationClass::GpuUploadCopy,
                      bytes.size());
     }
-    perf::countMetalBuffer(static_cast<std::size_t>(info.length));
-    {
-      WMT::Buffer view{buffer.handle};
-      view.setLabel(makeLabelStringFmt("dxmt9-transient-dedicated-seq%llu-bytes%zu",
-                                       static_cast<unsigned long long>(seqId),
-                                       bytes.size()));
+    perf::countMetalBuffer(bytes.size());
+    @autoreleasepool {
+      [metal_direct::mtlBuffer(WMT::Buffer{buffer.handle})
+          setLabel:[NSString stringWithFormat:@"dxmt9-transient-dedicated-seq%llu-bytes%zu",
+                                              static_cast<unsigned long long>(seqId),
+                                              bytes.size()]];
     }
     retainedBuffers_.push_back(RetainedBuffer{
         .buffer = std::move(buffer),
@@ -352,11 +352,8 @@ std::vector<BufferSlice> ResourceArena::uploadBufferBatch(
     };
 
     auto uploadDedicated = [&]() -> BufferSlice {
-      WMTBufferInfo info{};
-      info.length = bytes.size();
-      info.options = WMTResourceStorageModeShared;
-      info.memory.set((void*)bytes.data());
-      auto buffer = device_.newBuffer(info);
+      auto buffer = metal_direct::newBufferWithBytesDirect(
+          device_, bytes.data(), bytes.size(), MTLResourceStorageModeShared);
       if (!buffer) return {};
       // See the single-upload path: the implicit Metal transfer is counted,
       // but allocation/driver latency is deliberately excluded from copy_ns.
@@ -365,12 +362,12 @@ std::vector<BufferSlice> ResourceArena::uploadBufferBatch(
         ledger->record(dxmt9::core::CopyMaterializationClass::GpuUploadCopy,
                        bytes.size());
       }
-      perf::countMetalBuffer(static_cast<std::size_t>(info.length));
-      {
-        WMT::Buffer view{buffer.handle};
-        view.setLabel(makeLabelStringFmt("dxmt9-transient-dedicated-seq%llu-bytes%zu",
-                                         static_cast<unsigned long long>(seqId),
-                                         bytes.size()));
+      perf::countMetalBuffer(bytes.size());
+      @autoreleasepool {
+        [metal_direct::mtlBuffer(WMT::Buffer{buffer.handle})
+            setLabel:[NSString stringWithFormat:@"dxmt9-transient-dedicated-seq%llu-bytes%zu",
+                                                static_cast<unsigned long long>(seqId),
+                                                bytes.size()]];
       }
       retainedBuffers_.push_back(RetainedBuffer{
           .buffer = std::move(buffer), .seqId = seqId});
@@ -459,20 +456,19 @@ BufferReservation ResourceArena::reserveBuffer(std::size_t size,
   const std::size_t alignedSize = alignUp(size, alignment);
 
   auto reserveDedicated = [&]() -> BufferReservation {
-    WMTBufferInfo info{};
-    info.length = size;
-    info.options = WMTResourceStorageModeShared;
-    auto buffer = device_.newBuffer(info);
-    if (!buffer || !info.memory.ptr) {
+    void* contents = nullptr;
+    auto buffer = metal_direct::newBufferDirect(
+        device_, size, MTLResourceStorageModeShared, &contents);
+    if (!buffer || !contents) {
       recordUploadTime();
       return {};
     }
-    perf::countMetalBuffer(static_cast<std::size_t>(info.length));
-    {
-      WMT::Buffer view{buffer.handle};
-      view.setLabel(makeLabelStringFmt("dxmt9-transient-reserved-seq%llu-bytes%zu",
-                                       static_cast<unsigned long long>(seqId),
-                                       size));
+    perf::countMetalBuffer(size);
+    @autoreleasepool {
+      [metal_direct::mtlBuffer(WMT::Buffer{buffer.handle})
+          setLabel:[NSString stringWithFormat:@"dxmt9-transient-reserved-seq%llu-bytes%zu",
+                                              static_cast<unsigned long long>(seqId),
+                                              size]];
     }
     retainedBuffers_.push_back(RetainedBuffer{
         .buffer = std::move(buffer),
@@ -487,7 +483,7 @@ BufferReservation ResourceArena::reserveBuffer(std::size_t size,
         .offset = 0,
         .size = size,
     };
-    r.contents = static_cast<std::byte*>(info.memory.ptr);
+    r.contents = static_cast<std::byte*>(contents);
     r.backingLength = size;
     recordUploadTime();
     return r;

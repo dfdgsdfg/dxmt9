@@ -1,3 +1,6 @@
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+
 #include "dxmt9_resource_pool.hpp"
 
 #include "dxmt9/assert.hpp"
@@ -5,6 +8,7 @@
 #include "dxmt9_buffer_rename_ring.hpp"
 #include "dxmt9_debug_trace.hpp"
 #include "dxmt9_format_convert.hpp"
+#include "dxmt9_metal_direct.hpp"
 #include "dxmt9_metal_labels.hpp"
 #include "dxmt9_perf_counters.hpp"
 #include "dxmt9_queue.hpp"
@@ -571,12 +575,13 @@ core::BufferHandle Pool::createBuffer(WMT::Device device, const core::BufferDesc
       }
     }
     if (!record.buffer) {
-      record.buffer = device.newBuffer(info);
+      record.buffer = metal_direct::newBufferDirect(
+          device, info.length, static_cast<MTLResourceOptions>(info.options),
+          &record.contents);
       if (record.buffer) {
         perf::countMetalBuffer(static_cast<std::size_t>(info.length));
         perf::countUseResource();
       }
-      record.contents = info.memory.ptr;
     }
     if (record.hasVersionedBacking()) {
       BufferRenameRingEntry entry;
@@ -595,10 +600,12 @@ core::BufferHandle Pool::createBuffer(WMT::Device device, const core::BufferDesc
   }
   const auto handle = bufferArena_.insert(std::move(record));
   if (auto* stored = bufferArena_.find(handle.value); stored && stored->buffer) {
-    stored->buffer.setLabel(labels::makeLabelStringFmt(
-        "pool_buf_h0x%llx_len%llu",
-        static_cast<unsigned long long>(handle.value),
-        static_cast<unsigned long long>(desc.size)));
+    @autoreleasepool {
+      [metal_direct::mtlBuffer(WMT::Buffer{stored->buffer.handle})
+          setLabel:[NSString stringWithFormat:@"pool_buf_h0x%llx_len%llu",
+                                              static_cast<unsigned long long>(handle.value),
+                                              static_cast<unsigned long long>(desc.size)]];
+    }
     if (stored->isHeapBacked) {
       heapManager_.retainHeapMember(stored->heap.handle, 0);
     } else if (residencySet_) {
@@ -715,25 +722,24 @@ core::TextureHandle Pool::createTexture(WMT::Device device,
       }
     }
     if (!record.texture) {
-      record.texture = device.newTexture(info);
+      record.texture = metal_direct::newTextureDirect(device, info);
     }
     if (record.texture && formatPolicy.needsShaderReadView) {
-      uint64_t gpuId = 0;
-      record.shaderReadTexture = record.texture.newTextureView(
-          info.pixel_format, info.type, 0, info.mipmap_level_count,
-          0, convert::toShaderReadViewSliceCount(desc.type),
-          formatPolicy.shaderReadSwizzle, gpuId);
+      record.shaderReadTexture = metal_direct::newTextureViewDirect(
+          WMT::Texture{record.texture.handle}, info.pixel_format, info.type,
+          0, info.mipmap_level_count, 0,
+          convert::toShaderReadViewSliceCount(desc.type),
+          formatPolicy.shaderReadSwizzle);
     }
     if (record.texture && formatPolicy.supportsSrgbView) {
-      uint64_t gpuId = 0;
-      record.srgbShaderReadTexture = record.texture.newTextureView(
-          formatPolicy.srgbPixelFormat, info.type, 0, info.mipmap_level_count,
-          0, convert::toShaderReadViewSliceCount(desc.type),
+      record.srgbShaderReadTexture = metal_direct::newTextureViewDirect(
+          WMT::Texture{record.texture.handle}, formatPolicy.srgbPixelFormat, info.type,
+          0, info.mipmap_level_count, 0,
+          convert::toShaderReadViewSliceCount(desc.type),
           formatPolicy.needsShaderReadView
               ? formatPolicy.shaderReadSwizzle
               : WMTTextureSwizzleChannels{WMTTextureSwizzleRed, WMTTextureSwizzleGreen,
-                                          WMTTextureSwizzleBlue, WMTTextureSwizzleAlpha},
-          gpuId);
+                                          WMTTextureSwizzleBlue, WMTTextureSwizzleAlpha});
     }
     // Both Private and Managed (discrete) reach the texture through a
     // staging-blit upload path — for Private because the CPU cannot
@@ -748,27 +754,29 @@ core::TextureHandle Pool::createTexture(WMT::Device device,
   }
   const auto handle = textureArena_.insert(std::move(record));
   auto* stored = textureArena_.find(handle.value);
-  if (stored && stored->texture) {
-    stored->texture.setLabel(labels::makeLabelStringFmt(
-        "pool_tex_h0x%llx_fmt%u_%ux%ux%u_l%u",
-        static_cast<unsigned long long>(handle.value),
-        static_cast<unsigned>(desc.format),
-        std::max(1u, desc.width),
-        std::max(1u, desc.height),
-        std::max(1u, desc.depth),
-        stored->physicalMipLevels));
-  }
-  if (stored && stored->shaderReadTexture) {
-    stored->shaderReadTexture.setLabel(labels::makeLabelStringFmt(
-        "pool_tex_shader_view_h0x%llx_fmt%u",
-        static_cast<unsigned long long>(handle.value),
-        static_cast<unsigned>(desc.format)));
-  }
-  if (stored && stored->srgbShaderReadTexture) {
-    stored->srgbShaderReadTexture.setLabel(labels::makeLabelStringFmt(
-        "pool_tex_srgb_shader_view_h0x%llx_fmt%u",
-        static_cast<unsigned long long>(handle.value),
-        static_cast<unsigned>(desc.format)));
+  @autoreleasepool {
+    if (stored && stored->texture) {
+      [metal_direct::mtlTexture(WMT::Texture{stored->texture.handle})
+          setLabel:[NSString stringWithFormat:@"pool_tex_h0x%llx_fmt%u_%ux%ux%u_l%u",
+                                              static_cast<unsigned long long>(handle.value),
+                                              static_cast<unsigned>(desc.format),
+                                              std::max(1u, desc.width),
+                                              std::max(1u, desc.height),
+                                              std::max(1u, desc.depth),
+                                              stored->physicalMipLevels]];
+    }
+    if (stored && stored->shaderReadTexture) {
+      [metal_direct::mtlTexture(WMT::Texture{stored->shaderReadTexture.handle})
+          setLabel:[NSString stringWithFormat:@"pool_tex_shader_view_h0x%llx_fmt%u",
+                                              static_cast<unsigned long long>(handle.value),
+                                              static_cast<unsigned>(desc.format)]];
+    }
+    if (stored && stored->srgbShaderReadTexture) {
+      [metal_direct::mtlTexture(WMT::Texture{stored->srgbShaderReadTexture.handle})
+          setLabel:[NSString stringWithFormat:@"pool_tex_srgb_shader_view_h0x%llx_fmt%u",
+                                              static_cast<unsigned long long>(handle.value),
+                                              static_cast<unsigned>(desc.format)]];
+    }
   }
   if (stored && stored->isHeapBacked) {
     heapManager_.retainHeapMember(stored->heap.handle, 0);
@@ -859,14 +867,16 @@ core::SurfaceHandle Pool::createSurface(WMT::Device device,
     // mode automatically.
     info.options = convert::toResourceOptions(desc.pool, desc.usage, hasUnifiedMemory_);
     info.usage = formatPolicy.usage;
-    record.texture = device.newTexture(info);
+    record.texture = metal_direct::newTextureDirect(device, info);
     if (record.texture && formatPolicy.supportsSrgbView) {
       WMTTextureSwizzleChannels swizzle{
           WMTTextureSwizzleRed, WMTTextureSwizzleGreen,
           WMTTextureSwizzleBlue, WMTTextureSwizzleAlpha};
-      uint64_t gpuId = 0;
-      record.srgbTexture = record.texture.newTextureView(
-          formatPolicy.srgbPixelFormat, record.texture.textureType(), 0, 1, 0, 1, swizzle, gpuId);
+      record.srgbTexture = metal_direct::newTextureViewDirect(
+          WMT::Texture{record.texture.handle}, formatPolicy.srgbPixelFormat,
+          static_cast<WMTTextureType>(
+              [metal_direct::mtlTexture(WMT::Texture{record.texture.handle}) textureType]),
+          0, 1, 0, 1, swizzle);
     }
     if (sc > 1) {
       WMTTextureInfo resolveInfo = info;
@@ -874,28 +884,30 @@ core::SurfaceHandle Pool::createSurface(WMT::Device device,
       resolveInfo.type = WMTTextureType2D;
       resolveInfo.usage =
           static_cast<WMTTextureUsage>(WMTTextureUsageShaderRead | WMTTextureUsageRenderTarget);
-      record.resolveTexture = device.newTexture(resolveInfo);
+      record.resolveTexture = metal_direct::newTextureDirect(device, resolveInfo);
     }
   }
   const auto handle = surfaceArena_.insert(std::move(record));
   auto* stored = surfaceArena_.find(handle.value);
   if (stored) {
-    if (stored->texture) {
-      stored->texture.setLabel(labels::makeLabelStringFmt(
-          "pool_rt_h0x%llx_fmt%u_%ux%u_msaa%u",
-          static_cast<unsigned long long>(handle.value),
-          static_cast<unsigned>(desc.format),
-          std::max(1u, desc.width),
-          std::max(1u, desc.height),
-          std::max(1u, core::sampleCount(desc.multiSampleType))));
-    }
-    if (stored->resolveTexture) {
-      stored->resolveTexture.setLabel(labels::makeLabelStringFmt(
-          "pool_rt_resolve_h0x%llx_fmt%u_%ux%u",
-          static_cast<unsigned long long>(handle.value),
-          static_cast<unsigned>(desc.format),
-          std::max(1u, desc.width),
-          std::max(1u, desc.height)));
+    @autoreleasepool {
+      if (stored->texture) {
+        [metal_direct::mtlTexture(WMT::Texture{stored->texture.handle})
+            setLabel:[NSString stringWithFormat:@"pool_rt_h0x%llx_fmt%u_%ux%u_msaa%u",
+                                                static_cast<unsigned long long>(handle.value),
+                                                static_cast<unsigned>(desc.format),
+                                                std::max(1u, desc.width),
+                                                std::max(1u, desc.height),
+                                                std::max(1u, core::sampleCount(desc.multiSampleType))]];
+      }
+      if (stored->resolveTexture) {
+        [metal_direct::mtlTexture(WMT::Texture{stored->resolveTexture.handle})
+            setLabel:[NSString stringWithFormat:@"pool_rt_resolve_h0x%llx_fmt%u_%ux%u",
+                                                static_cast<unsigned long long>(handle.value),
+                                                static_cast<unsigned>(desc.format),
+                                                std::max(1u, desc.width),
+                                                std::max(1u, desc.height)]];
+      }
     }
     if (residencySet_) {
       if (stored->texture) {
@@ -971,14 +983,15 @@ core::SurfaceHandle Pool::createSurfaceForTexture(core::TextureHandle textureHan
     WMTTextureSwizzleChannels swizzle{
         WMTTextureSwizzleRed, WMTTextureSwizzleGreen,
         WMTTextureSwizzleBlue, WMTTextureSwizzleAlpha};
-    uint64_t gpuId = 0;
+    id<MTLTexture> parentMtl = metal_direct::mtlTexture(parentTexture);
+    const auto parentType = static_cast<WMTTextureType>([parentMtl textureType]);
+    const auto parentFormat = static_cast<WMTPixelFormat>([parentMtl pixelFormat]);
     const auto viewType = textureRecord->desc.type == core::TextureType::Cube
                               ? WMTTextureType2D
-                              : parentTexture.textureType();
-    auto view = parentTexture.newTextureView(parentTexture.pixelFormat(),
-                                               viewType,
-                                               subresource.mipLevel, 1,
-                                               subresource.slice, 1, swizzle, gpuId);
+                              : parentType;
+    auto view = metal_direct::newTextureViewDirect(
+        parentTexture, parentFormat, viewType,
+        subresource.mipLevel, 1, subresource.slice, 1, swizzle);
     if (!view && textureRecord->desc.type == core::TextureType::Cube) {
       return {};
     }
@@ -986,18 +999,20 @@ core::SurfaceHandle Pool::createSurfaceForTexture(core::TextureHandle textureHan
     usedParentTexture = !view;
   }
   if (record.texture && desc.renderTarget) {
-    const auto srgbFormat = convert::toSrgbPixelFormat(parentTexture.pixelFormat());
-    if (srgbFormat != parentTexture.pixelFormat()) {
+    id<MTLTexture> parentMtl = metal_direct::mtlTexture(parentTexture);
+    const auto parentFormat = static_cast<WMTPixelFormat>([parentMtl pixelFormat]);
+    const auto srgbFormat = convert::toSrgbPixelFormat(parentFormat);
+    if (srgbFormat != parentFormat) {
       WMTTextureSwizzleChannels swizzle{
           WMTTextureSwizzleRed, WMTTextureSwizzleGreen,
           WMTTextureSwizzleBlue, WMTTextureSwizzleAlpha};
-      uint64_t gpuId = 0;
+      const auto parentType = static_cast<WMTTextureType>([parentMtl textureType]);
       const auto viewType = textureRecord->desc.type == core::TextureType::Cube
                                 ? WMTTextureType2D
-                                : parentTexture.textureType();
-      record.srgbTexture = parentTexture.newTextureView(
-          srgbFormat, viewType, subresource.mipLevel, 1,
-          subresource.slice, 1, swizzle, gpuId);
+                                : parentType;
+      record.srgbTexture = metal_direct::newTextureViewDirect(
+          parentTexture, srgbFormat, viewType,
+          subresource.mipLevel, 1, subresource.slice, 1, swizzle);
     }
   }
   const auto handle = surfaceArena_.insert(std::move(record));
@@ -1103,16 +1118,13 @@ Pool::stageTextureUpload(WMT::Device device,
       record->desc.type == core::TextureType::Volume ? imagePitch : 0u;
 
   if (!record->needsStagingBlit) {
-    // Shared-mode (DEFAULT+DYNAMIC, MANAGED on unified memory, etc.):
-    // CPU write straight to the destination; no blit and no counter
-    // increment. The Apple-Silicon MANAGED branch lands here per
-    // R-BACK-5.7 — `countManagedTextureUploadBlit` must remain 0.
-    WMTOrigin origin{0, 0, 0};
-    WMTSize size{mipWidth, mipHeight, mipDepth};
-    texture.replaceRegion(origin, size, mipLevel, slice, normalized.data(),
-                          pitch, uploadImagePitch);
-    // Metal performs the implicit transfer here; retain byte/call coverage
-    // without attributing API allocation/driver latency to copy_ns.
+    [metal_direct::mtlTexture(texture)
+        replaceRegion:MTLRegionMake3D(0, 0, 0, mipWidth, mipHeight, mipDepth)
+          mipmapLevel:mipLevel
+                slice:slice
+            withBytes:normalized.data()
+          bytesPerRow:pitch
+        bytesPerImage:uploadImagePitch];
     if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
             dxmt9::core::CopyMaterializationOwner::Unix)) {
       ledger->record(dxmt9::core::CopyMaterializationClass::GpuUploadCopy,
@@ -1121,21 +1133,15 @@ Pool::stageTextureUpload(WMT::Device device,
     return std::nullopt;
   }
 
-  // Staging-blit path: Private destinations always; Managed destinations
-  // on discrete-memory devices (R-BACK-5.7). We populate a Shared staging
-  // texture from CPU bytes and queue a blit into the destination — the
-  // Initializer flushes the batch before each render chunk.
-  // R-BACK-5.7 counter: managedTextureUploadBlitCount/Bytes advance only
-  // when the destination is Managed (discrete path); Private destinations
-  // (DEFAULT non-DYNAMIC) do not contribute to that counter.
   if (record->isManagedDiscrete) {
     perf::countManagedTextureUploadBlit(byteCount);
   }
+  id<MTLTexture> destMtlTex = metal_direct::mtlTexture(texture);
   WMTTextureInfo stagingInfo{};
   stagingInfo.type = record->desc.type == core::TextureType::Volume
                          ? WMTTextureType3D
                          : WMTTextureType2D;
-  stagingInfo.pixel_format = texture.pixelFormat();
+  stagingInfo.pixel_format = static_cast<WMTPixelFormat>([destMtlTex pixelFormat]);
   stagingInfo.width = mipWidth;
   stagingInfo.height = mipHeight;
   stagingInfo.depth = mipDepth;
@@ -1144,20 +1150,26 @@ Pool::stageTextureUpload(WMT::Device device,
   stagingInfo.array_length = 1;
   stagingInfo.options = WMTResourceStorageModeShared;
   stagingInfo.usage = WMTTextureUsageShaderRead;
-  auto stagingTexture = device.newTexture(stagingInfo);
+  auto stagingTexture = metal_direct::newTextureDirect(device, stagingInfo);
   if (!stagingTexture) {
     return std::nullopt;
   }
-  WMT::Texture{stagingTexture.handle}.setLabel(labels::makeLabelStringFmt(
-      "pool_staging_h0x%llx_l%u_%ux%u",
-      static_cast<unsigned long long>(record->texture.handle),
-      mipLevel, mipWidth, mipHeight));
+  id<MTLTexture> stagingMtlTex =
+      metal_direct::mtlTexture(WMT::Texture{stagingTexture.handle});
+  @autoreleasepool {
+    [stagingMtlTex setLabel:[NSString stringWithFormat:@"pool_staging_h0x%llx_l%u_%ux%u",
+                                                       static_cast<unsigned long long>(
+                                                           record->texture.handle),
+                                                       mipLevel, mipWidth, mipHeight]];
+  }
   {
-    WMTOrigin origin{0, 0, 0};
-    WMTSize size{mipWidth, mipHeight, mipDepth};
-    WMT::Texture{stagingTexture.handle}.replaceRegion(origin, size, 0, 0,
-                                                       normalized.data(), pitch,
-                                                       uploadImagePitch);
+    [stagingMtlTex
+        replaceRegion:MTLRegionMake3D(0, 0, 0, mipWidth, mipHeight, mipDepth)
+          mipmapLevel:0
+                slice:0
+            withBytes:normalized.data()
+          bytesPerRow:pitch
+        bytesPerImage:uploadImagePitch];
     if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
             dxmt9::core::CopyMaterializationOwner::Unix)) {
       ledger->record(dxmt9::core::CopyMaterializationClass::GpuUploadCopy,
@@ -1221,10 +1233,13 @@ void Pool::uploadTextureLevel(WMT::Device device,
       record->desc.type == core::TextureType::Volume ? imagePitch : 0u;
 
   if (!record->needsStagingBlit) {
-    WMTOrigin origin{0, 0, 0};
-    WMTSize size{mipWidth, mipHeight, mipDepth};
-    texture.replaceRegion(origin, size, mipLevel, slice, normalized.data(),
-                          pitch, uploadImagePitch);
+    [metal_direct::mtlTexture(texture)
+        replaceRegion:MTLRegionMake3D(0, 0, 0, mipWidth, mipHeight, mipDepth)
+          mipmapLevel:mipLevel
+                slice:slice
+            withBytes:normalized.data()
+          bytesPerRow:pitch
+        bytesPerImage:uploadImagePitch];
     if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
             dxmt9::core::CopyMaterializationOwner::Unix)) {
       ledger->record(dxmt9::core::CopyMaterializationClass::GpuUploadCopy,
@@ -1234,18 +1249,12 @@ void Pool::uploadTextureLevel(WMT::Device device,
   }
 
   // Staging-blit path (Private; or Managed on a discrete-memory device).
-  // Allocates a Shared staging texture, uploads CPU bytes into it, then
-  // blits to the destination synchronously on `queue`. This synchronous
-  // entry point is currently unused in production (the Initializer's
-  // batched flush is the sole caller path), but mirrors the deferred
-  // `stageTextureUpload` so the two stay aligned. The R-BACK-5.7 counter
-  // advance lives only on the deferred path which is what the encoder
-  // actually drives — adding it here would double-count.
+  id<MTLTexture> destMtlTex = metal_direct::mtlTexture(texture);
   WMTTextureInfo stagingInfo{};
   stagingInfo.type = record->desc.type == core::TextureType::Volume
                          ? WMTTextureType3D
                          : WMTTextureType2D;
-  stagingInfo.pixel_format = texture.pixelFormat();
+  stagingInfo.pixel_format = static_cast<WMTPixelFormat>([destMtlTex pixelFormat]);
   stagingInfo.width = mipWidth;
   stagingInfo.height = mipHeight;
   stagingInfo.depth = mipDepth;
@@ -1254,60 +1263,69 @@ void Pool::uploadTextureLevel(WMT::Device device,
   stagingInfo.array_length = 1;
   stagingInfo.options = WMTResourceStorageModeShared;
   stagingInfo.usage = WMTTextureUsageShaderRead;
-  auto stagingTexture = device.newTexture(stagingInfo);
+  auto stagingTexture = metal_direct::newTextureDirect(device, stagingInfo);
   if (!stagingTexture) {
     return;
   }
-  WMT::Texture{stagingTexture.handle}.setLabel(labels::makeLabelStringFmt(
-      "pool_staging_h0x%llx_l%u_%ux%u",
-      static_cast<unsigned long long>(record->texture.handle),
-      mipLevel, mipWidth, mipHeight));
+  id<MTLTexture> stagingMtlTex =
+      metal_direct::mtlTexture(WMT::Texture{stagingTexture.handle});
+  @autoreleasepool {
+    [stagingMtlTex setLabel:[NSString stringWithFormat:@"pool_staging_h0x%llx_l%u_%ux%u",
+                                                       static_cast<unsigned long long>(
+                                                           record->texture.handle),
+                                                       mipLevel, mipWidth, mipHeight]];
+  }
   {
-    WMTOrigin origin{0, 0, 0};
-    WMTSize size{mipWidth, mipHeight, mipDepth};
-    WMT::Texture{stagingTexture.handle}.replaceRegion(origin, size, 0, 0,
-                                                       normalized.data(), pitch,
-                                                       uploadImagePitch);
+    [stagingMtlTex
+        replaceRegion:MTLRegionMake3D(0, 0, 0, mipWidth, mipHeight, mipDepth)
+          mipmapLevel:0
+                slice:0
+            withBytes:normalized.data()
+          bytesPerRow:pitch
+        bytesPerImage:uploadImagePitch];
     if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
             dxmt9::core::CopyMaterializationOwner::Unix)) {
       ledger->record(dxmt9::core::CopyMaterializationClass::GpuUploadCopy,
                      normalized.size());
     }
   }
-  auto commandBuffer = queue.commandBuffer();
-  if (!commandBuffer) {
-    return;
+  @autoreleasepool {
+    id<MTLCommandBuffer> mtlCb =
+        [metal_direct::mtlCommandQueue(queue) commandBuffer];
+    if (!mtlCb) {
+      return;
+    }
+    perf::countCommandBuffer();
+    id<MTLBlitCommandEncoder> blit = [mtlCb blitCommandEncoder];
+    if (!blit) {
+      return;
+    }
+    if (!heapManager_.usesResidencySet() && record->isHeapBacked && record->heap.handle != 0) {
+      metal_direct::blitUseHeap(blit, metal_direct::mtlHeap(record->heap));
+      perf::countUseHeap();
+    }
+    const MTLOrigin origin = MTLOriginMake(0, 0, 0);
+    const MTLSize size = MTLSizeMake(mipWidth, mipHeight, mipDepth);
+    [blit copyFromTexture:stagingMtlTex
+              sourceSlice:0
+              sourceLevel:0
+             sourceOrigin:origin
+               sourceSize:size
+                toTexture:destMtlTex
+         destinationSlice:slice
+         destinationLevel:mipLevel
+        destinationOrigin:origin];
+    [blit endEncoding];
+    if (residencySet_) {
+      residencySet_->commitIfDirty();
+    }
+    [mtlCb commit];
+    const auto started = std::chrono::steady_clock::now();
+    [mtlCb waitUntilCompleted];
+    const auto elapsed = std::chrono::steady_clock::now() - started;
+    perf::countSyncWait(
+        static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
   }
-  perf::countCommandBuffer();
-  auto blit = commandBuffer.blitCommandEncoder();
-  if (!blit) {
-    return;
-  }
-  // R-BACK-14.3 — bound-resource walk: this synchronous blit references
-  // exactly one source (ephemeral staging texture, never heap-backed)
-  // and one destination (the Pool TextureRecord we already resolved).
-  // The source contributes nothing to the useHeap set; the destination
-  // contributes its heap iff it was placed on one. Mirrors the
-  // render-encoder dedup pattern in beginRenderPass — a single-element
-  // walk here, no broad iteration over every live heap instance.
-  if (!heapManager_.usesResidencySet() && record->isHeapBacked && record->heap.handle != 0) {
-    blit.useHeap(record->heap);
-    perf::countUseHeap();
-  }
-  WMTOrigin origin{0, 0, 0};
-  WMTSize size{mipWidth, mipHeight, mipDepth};
-  blit.copyFromTextureToTexture(WMT::Texture{stagingTexture.handle}, 0, 0,
-                                 origin, size, texture, slice, mipLevel, origin);
-  blit.endEncoding();
-  if (residencySet_) {
-    residencySet_->commitIfDirty();
-  }
-  commandBuffer.commit();
-  const auto started = std::chrono::steady_clock::now();
-  commandBuffer.waitUntilCompleted();
-  const auto elapsed = std::chrono::steady_clock::now() - started;
-  perf::countSyncWait(
-      static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
 }
 
 namespace {
@@ -2038,16 +2056,11 @@ ReorderedIndexBufferLookup Pool::getOrCreateReorderedIndexBuffer(
       }
     }
 
-    WMTBufferInfo info{};
-    info.length = static_cast<u64>(bytes.size());
-    info.options = WMTResourceStorageModeShared;
-    info.memory.set(const_cast<std::uint8_t*>(bytes.data()));
-    auto buffer = device.newBuffer(info);
+    auto buffer = metal_direct::newBufferWithBytesDirect(
+        device, bytes.data(), bytes.size(), MTLResourceStorageModeShared);
     if (!buffer) {
       return;
     }
-    // `newBuffer` consumed the supplied bytes, but its duration includes
-    // allocation/driver work; record coverage without charging copy_ns.
     if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
             dxmt9::core::CopyMaterializationOwner::Unix)) {
       ledger->record(dxmt9::core::CopyMaterializationClass::GpuUploadCopy,
@@ -2055,11 +2068,13 @@ ReorderedIndexBufferLookup Pool::getOrCreateReorderedIndexBuffer(
     }
     perf::countMetalBuffer(bytes.size());
     perf::countUseResource();
-    buffer.setLabel(labels::makeLabelStringFmt(
-        "pool_reordered_ib_h0x%llx_s%u_n%llu",
-        static_cast<unsigned long long>(sourceHandle),
-        key.startIndex,
-        static_cast<unsigned long long>(key.indexCount)));
+    @autoreleasepool {
+      [metal_direct::mtlBuffer(WMT::Buffer{buffer.handle})
+          setLabel:[NSString stringWithFormat:@"pool_reordered_ib_h0x%llx_s%u_n%llu",
+                                              static_cast<unsigned long long>(sourceHandle),
+                                              key.startIndex,
+                                              static_cast<unsigned long long>(key.indexCount)]];
+    }
 
     ReorderedIndexBufferCacheEntry entry{};
     auto& targetEntry = rejectedEntry ? *rejectedEntry : entry;
@@ -2173,11 +2188,8 @@ BufferBackingSelection rotateBufferBacking(WMT::Device device,
     }
   }
   if (!entry.buffer) {
-    WMTBufferInfo info{};
-    info.length = record.desc.size;
-    info.options = WMTResourceStorageModeShared;
-    entry.buffer = device.newBuffer(info);
-    entry.contents = info.memory.ptr;
+    entry.buffer = metal_direct::newBufferDirect(
+        device, record.desc.size, MTLResourceStorageModeShared, &entry.contents);
   }
   entry.lastUsedSeqId = 0;
   if (entry.buffer) {

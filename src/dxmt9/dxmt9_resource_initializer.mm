@@ -7,6 +7,7 @@
 #include "dxmt9_command_queue.hpp"
 #include "dxmt9_capture.hpp"
 #include "dxmt9_debug_trace.hpp"
+#include "dxmt9_metal_direct.hpp"
 #include "dxmt9_perf_counters.hpp"
 #include "dxmt9_query_policy.hpp"
 #include "dxmt9_queue.hpp"
@@ -276,7 +277,9 @@ void Initializer::uploadTextureLevel(core::TextureHandle handle,
     auto flushResult = flushToWaitUnlocked();
     if (flushResult.event && flushResult.value > 0) {
       // Wait synchronously (CPU-side) so the gpu-dump blit sees final data.
-      event_.waitUntilSignaledValue(flushResult.value, /*timeout-ms*/ 1000);
+      [metal_direct::mtlSharedEvent(WMT::SharedEvent{event_.handle})
+          waitUntilSignaledValue:flushResult.value
+                       timeoutMS:1000];
     }
     if (auto* rec = pool_->findTexture(handle.value); rec && rec->texture) {
       dumpTextureSnapshotUnlocked(*queue_, *pool_, device_, handle, rec->desc, rec->texture.handle);
@@ -438,8 +441,63 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
     result.value = lastSignaledValue_;
     return result;
   }
-  auto blit = commandBuffer.blitCommandEncoder();
-  if (!blit) {
+  const std::uint64_t value = nextEventValue_++;
+  bool ok = false;
+  @autoreleasepool {
+    id<MTLCommandBuffer> mtlCb =
+        metal_direct::mtlCommandBuffer(WMT::CommandBuffer{commandBuffer.handle});
+    id<MTLBlitCommandEncoder> blit = [mtlCb blitCommandEncoder];
+    if (blit) {
+      if (!pool_ || !pool_->heapManager().usesResidencySet()) {
+        constexpr std::size_t kMaxFlushHeaps = 8;
+        std::array<obj_handle_t, kMaxFlushHeaps> usedHeaps{};
+        std::size_t usedHeapCount = 0;
+        auto pushHeap = [&](obj_handle_t h) {
+          if (h == 0) return;
+          for (std::size_t i = 0; i < usedHeapCount; ++i) {
+            if (usedHeaps[i] == h) return;
+          }
+          if (usedHeapCount < usedHeaps.size()) {
+            usedHeaps[usedHeapCount++] = h;
+          }
+        };
+        for (const auto& u : pendingUploads_) {
+          if (u.destIsHeapBacked) {
+            pushHeap(u.destHeap.handle);
+          }
+        }
+        for (std::size_t i = 0; i < usedHeapCount; ++i) {
+          metal_direct::blitUseHeap(blit, metal_direct::mtlHeap(WMT::Heap{usedHeaps[i]}));
+          perf::countUseHeap();
+        }
+      }
+      const MTLOrigin origin = MTLOriginMake(0, 0, 0);
+      for (const auto& u : pendingUploads_) {
+        DXMT_ASSERT(lifetime::pendingInitializerReferenceSafe(
+            true, u.destTexture.handle != 0));
+        const MTLSize size = MTLSizeMake(u.width, u.height, u.depth);
+        [blit copyFromTexture:metal_direct::mtlTexture(WMT::Texture{u.stagingTexture.handle})
+                  sourceSlice:0
+                  sourceLevel:0
+                 sourceOrigin:origin
+                   sourceSize:size
+                    toTexture:metal_direct::mtlTexture(u.destTexture)
+             destinationSlice:u.slice
+             destinationLevel:u.mipLevel
+            destinationOrigin:origin];
+      }
+      [blit endEncoding];
+      if (event_) {
+        [mtlCb encodeSignalEvent:metal_direct::mtlEvent(event_.handle) value:value];
+      }
+      if (queue_) {
+        queue_->commitResidencySetIfDirty();
+      }
+      [mtlCb commit];
+      ok = true;
+    }
+  }
+  if (!ok) {
     if (queryTrackingEnabled_) {
       queryUploads_.fail();
       queue_->requestSchedulingStopLocked();
@@ -448,59 +506,6 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
     result.value = lastSignaledValue_;
     return result;
   }
-  // R-BACK-14.3 — per-encoder bound-resource walk. Each pendingUpload
-  // is a staging→destination blit. The staging texture is ephemeral
-  // (never heap-backed); the destination's heap-backed flag and heap
-  // handle were captured at staging time (StagingCopy::destIsHeapBacked
-  // / destHeap) so the walk runs without an extra Pool lookup. Dedup
-  // through a small inline buffer: a flush typically batches a few
-  // unrelated texture uploads, but they tend to share the same handful
-  // of heaps within a family, so a fixed-size scan keeps this
-  // allocation-free. Mirrors the render-encoder pattern in
-  // beginRenderPass.
-  if (!pool_ || !pool_->heapManager().usesResidencySet()) {
-    constexpr std::size_t kMaxFlushHeaps = 8;
-    std::array<obj_handle_t, kMaxFlushHeaps> usedHeaps{};
-    std::size_t usedHeapCount = 0;
-    auto pushHeap = [&](obj_handle_t h) {
-      if (h == 0) return;
-      for (std::size_t i = 0; i < usedHeapCount; ++i) {
-        if (usedHeaps[i] == h) return;
-      }
-      if (usedHeapCount < usedHeaps.size()) {
-        usedHeaps[usedHeapCount++] = h;
-      }
-    };
-    for (const auto& u : pendingUploads_) {
-      if (u.destIsHeapBacked) {
-        pushHeap(u.destHeap.handle);
-      }
-    }
-    for (std::size_t i = 0; i < usedHeapCount; ++i) {
-      blit.useHeap(WMT::Heap{usedHeaps[i]});
-      perf::countUseHeap();
-    }
-  }
-  for (const auto& u : pendingUploads_) {
-    // TLA+: ResourceLifetime!SubmitInitializerUpload. Keep the retained
-    // destination alive through encoding and commit; Metal then owns the
-    // encoded command-buffer reference until completion.
-    DXMT_ASSERT(lifetime::pendingInitializerReferenceSafe(
-        true, u.destTexture.handle != 0));
-    WMTOrigin origin{0, 0, 0};
-    WMTSize size{u.width, u.height, u.depth};
-    blit.copyFromTextureToTexture(WMT::Texture{u.stagingTexture.handle}, 0, 0,
-                                    origin, size, u.destTexture, u.slice, u.mipLevel, origin);
-  }
-  blit.endEncoding();
-  const std::uint64_t value = nextEventValue_++;
-  if (event_) {
-    commandBuffer.encodeSignalEvent(WMT::Event{event_.handle}, value);
-  }
-  if (queue_) {
-    queue_->commitResidencySetIfDirty();
-  }
-  commandBuffer.commit();
   if (queryTrackingEnabled_ && !queryUploads_.append(commandBuffer, value))
     queue_->requestSchedulingStopLocked();
   lastSignaledValue_ = value;

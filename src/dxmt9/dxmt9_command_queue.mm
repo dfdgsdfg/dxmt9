@@ -1,5 +1,9 @@
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+
 #include "dxmt9_command_queue.hpp"
 #include "dxmt9_direct_metal_backend_internal.hpp"
+#include "dxmt9_metal_direct.hpp"
 #include "dxmt9_direct_wire_query_adapter.hpp"
 #include "dxmt9_query_policy.hpp"
 #include "dxmt9_archive_prewarm.hpp"
@@ -201,23 +205,27 @@ core::HResult CommandQueue::generateTextureMipSublevels(core::TextureHandle hand
   if (!commandBuffer) {
     return core::D3DERR_INVALIDCALL;
   }
-  auto blit = commandBuffer.blitCommandEncoder();
-  if (!blit) {
-    return core::D3DERR_INVALIDCALL;
+  @autoreleasepool {
+    id<MTLCommandBuffer> mtlCb =
+        metal_direct::mtlCommandBuffer(WMT::CommandBuffer{commandBuffer.handle});
+    id<MTLBlitCommandEncoder> blit = [mtlCb blitCommandEncoder];
+    if (!blit) {
+      return core::D3DERR_INVALIDCALL;
+    }
+    if (!pool_.heapManager().usesResidencySet() && isHeapBacked && heap.handle != 0) {
+      metal_direct::blitUseHeap(blit, metal_direct::mtlHeap(heap));
+      perf::countUseHeap();
+    }
+    [blit generateMipmapsForTexture:metal_direct::mtlTexture(WMT::Texture{texture.handle})];
+    [blit endEncoding];
+    commitResidencySetIfDirty();
+    [mtlCb commit];
+    const auto started = std::chrono::steady_clock::now();
+    [mtlCb waitUntilCompleted];
+    const auto elapsed = std::chrono::steady_clock::now() - started;
+    perf::countSyncWait(static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
   }
-  if (!pool_.heapManager().usesResidencySet() && isHeapBacked && heap.handle != 0) {
-    blit.useHeap(heap);
-    perf::countUseHeap();
-  }
-  blit.generateMipmaps(WMT::Texture{texture.handle});
-  blit.endEncoding();
-  commitResidencySetIfDirty();
-  commandBuffer.commit();
-  const auto started = std::chrono::steady_clock::now();
-  commandBuffer.waitUntilCompleted();
-  const auto elapsed = std::chrono::steady_clock::now() - started;
-  perf::countSyncWait(static_cast<std::uint64_t>(
-      std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
   return core::D3D_OK;
 }
 
@@ -239,18 +247,18 @@ bool unretainedCommandBufferEnabled() noexcept {
   return enabled;
 }
 
-void finalizeNewCommandBuffer(WMT::Reference<WMT::CommandBuffer>& commandBuffer) {
-  if (!commandBuffer) {
-    return;
+WMT::Reference<WMT::CommandBuffer> finalizeNewCommandBufferDirect(
+    id<MTLCommandBuffer> mtlCb) noexcept {
+  if (!mtlCb) {
+    return {};
   }
   perf::countCommandBuffer();
   // M1: monotonic counter — newCommandBuffer is called from multiple
-  // sites (chunk encode, transfers, present split). Mixing a sequence
-  // ID would be more meaningful but it isn't available at this site.
+  // sites (chunk encode, transfers, present split).
   const auto id = gCommandBufferLabelCounter.fetch_add(1, std::memory_order_relaxed);
-  WMT::CommandBuffer view{commandBuffer.handle};
-  view.setLabel(labels::makeLabelStringFmt("cb_seq_%llu",
-      static_cast<unsigned long long>(id)));
+  [mtlCb setLabel:[NSString stringWithFormat:@"cb_seq_%llu",
+                             static_cast<unsigned long long>(id)]];
+  return metal_direct::adoptAutoreleasedRetained<WMT::CommandBuffer>(mtlCb);
 }
 
 }  // namespace
@@ -259,10 +267,9 @@ WMT::Reference<WMT::CommandBuffer> CommandQueue::newCommandBuffer() {
   if (!queue_) {
     return {};
   }
-
-  WMT::Reference<WMT::CommandBuffer> commandBuffer = queue_.commandBuffer();
-  finalizeNewCommandBuffer(commandBuffer);
-  return commandBuffer;
+  @autoreleasepool {
+    return finalizeNewCommandBufferDirect([metal_direct::mtlCommandQueue(queueView_) commandBuffer]);
+  }
 }
 
 WMT::Reference<WMT::CommandBuffer> CommandQueue::newUnretainedCommandBuffer() {
@@ -272,10 +279,10 @@ WMT::Reference<WMT::CommandBuffer> CommandQueue::newUnretainedCommandBuffer() {
   if (!unretainedCommandBufferEnabled()) {
     return newCommandBuffer();
   }
-
-  auto commandBuffer = queue_.commandBufferWithUnretainedReferences();
-  finalizeNewCommandBuffer(commandBuffer);
-  return commandBuffer;
+  @autoreleasepool {
+    return finalizeNewCommandBufferDirect(
+        [metal_direct::mtlCommandQueue(queueView_) commandBufferWithUnretainedReferences]);
+  }
 }
 
 
