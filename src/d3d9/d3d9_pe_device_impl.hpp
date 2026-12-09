@@ -198,7 +198,10 @@ inline bool dxmt9PeRecorderChunkLogEnabled() {
 }
 
 inline bool dxmt9PeInlineConstDeltaEnabled() {
-    static const bool enabled = dxmt9::util::getenvFlag("DXMT9_PE_INLINE_CONST_DELTA");
+    static const bool enabled = []() noexcept {
+        const char* env = std::getenv("DXMT9_PE_INLINE_CONST_DELTA");
+        return !env || env[0] == '\0' || std::strcmp(env, "0") != 0;
+    }();
     return enabled;
 }
 
@@ -738,8 +741,8 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
     // together: the frozen stable cadence estimates make the byte precheck
     // bind near 53 draw records at the old byte cap, so raising only
     // the record cap is inert.
-    static constexpr UINT kDefaultMaxPendingCommandRecords = 512;
-    static constexpr size_t kDefaultMaxPendingCommandBytes = 2621440;
+    static constexpr UINT kDefaultMaxPendingCommandRecords = 1024;
+    static constexpr size_t kDefaultMaxPendingCommandBytes = 5242880;
     static constexpr UINT kAbsoluteMaxPendingCommandRecords = 4096;
     static constexpr size_t kAbsoluteMaxPendingCommandBytes = 16 * 1024 * 1024;
     static UINT maxPendingCommandRecords() {
