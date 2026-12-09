@@ -1041,9 +1041,12 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
   // per-draw FsVolatile immediate at fragment buffer 5, so alpha-test-only
   // render-state toggles never split the PSO and stay run/batch-eligible.
   const bool emitFogAlphaTest = !context.stripFogAlphaTestForTileBase;
+  const bool fcEnabled = context.useFunctionConstants && emitFogAlphaTest;
+  const bool fcFogEligible =
+      fcEnabled && key.fogMode != FogMode::None && shaders::vsoutEmitFogFactor(context.vsOutLayout);
   const bool emitFog = emitFogAlphaTest && !context.stripFogForDebug;
   const bool emitAlphaTest =
-      emitFogAlphaTest && context.alphaTestActive && !context.stripAlphaTestForDebug;
+      emitFogAlphaTest && (fcEnabled || context.alphaTestActive) && !context.stripAlphaTestForDebug;
   const bool emitSampleMask = context.sampleCount > 1u;
   shaders::ShaderPreludeOptions preludeOptions{};
   preludeOptions.withClipDistances = context.clipPlaneMask != 0;
@@ -1095,7 +1098,12 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
     out << "  float bias[" << kMaxTextureStages << "];\n";
     out << "};\n";
   }
-  if (context.x8AlphaOneTextureMask != 0u) {
+  if (fcEnabled) {
+    out << "constant uint dxmt9_fc_x8_mask [[function_constant(0)]];\n";
+    out << "constant bool dxmt9_fc_alpha_test [[function_constant(1)]];\n";
+    out << "constant bool dxmt9_fc_fog [[function_constant(2)]];\n";
+  }
+  if (context.x8AlphaOneTextureMask != 0u || (fcEnabled && hasTextureParams)) {
     out << "inline float4 dxmt9_x8_alpha_one(float4 color) {\n";
     out << "  color.a = 1.0f;\n";
     out << "  return color;\n";
@@ -1279,7 +1287,10 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
         sample = "float4(float3(" + sample + "), 1.0f)";
       }
     }
-    if ((context.x8AlphaOneTextureMask & (1u << stage)) != 0u) {
+    if (fcEnabled) {
+      sample = "((dxmt9_fc_x8_mask & (1u << " + std::to_string(stage) +
+               "u)) != 0u ? dxmt9_x8_alpha_one(" + sample + ") : " + sample + ")";
+    } else if ((context.x8AlphaOneTextureMask & (1u << stage)) != 0u) {
       sample = "dxmt9_x8_alpha_one(" + sample + ")";
     }
     return sample;
@@ -1428,6 +1439,9 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
   // runtime-gated on the per-draw immediate, byte-identical comparison
   // semantics to the historical ffpPs.alphaTestFunc switch.
   if (emitAlphaTest) {
+    if (fcEnabled) {
+      out << "  if (dxmt9_fc_alpha_test) {\n";
+    }
     out << "  if (fsVolatile.alphaTest != 0u) {\n";
     out << "    bool pass = true;\n";
     out << "    switch (fsVolatile.alphaTest) {\n";
@@ -1442,6 +1456,9 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
     out << "    }\n";
     out << "    if (!pass) { discard_fragment(); }\n";
     out << "  }\n";
+    if (fcEnabled) {
+      out << "  }\n";
+    }
   }
   // H224 — the FfpPixelKey bakes a non-None fogMode whenever a fog
   // table/vertex mode render state is set even while D3DRS_FOGENABLE is off
@@ -1449,10 +1466,16 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
   // no-ops at runtime). context.fogActive carries the resolved could-apply
   // predicate, so a fog-disabled draw now omits the call and its per-fragment
   // ffpPs.fog* loads entirely instead of runtime-gating them.
-  if (emitFog && key.fogMode != FogMode::None && context.fogActive) {
+  if (emitFog && key.fogMode != FogMode::None && (fcFogEligible || context.fogActive)) {
+    if (fcFogEligible) {
+      out << "  if (dxmt9_fc_fog) {\n";
+    }
     out << "  float fogDepth = color.a;\n";
     out << "  color = dxmt9_apply_fog(color, ffpPs, fogDepth, "
         << stageInFloatRead(context, "fogFactor") << ");\n";
+    if (fcFogEligible) {
+      out << "  }\n";
+    }
   }
   emitFfpReturnOut("color");
   out << "}\n";

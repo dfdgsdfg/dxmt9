@@ -57,12 +57,12 @@ void testShaderThunk() {
   const auto pixelSource = shaderSourceToString(pixelHandle);
   checkContains(pixelSource, "fragment FSOut dxmt9_fs", "pixel shader source");
   checkContains(pixelSource, "def c0", "pixel shader decode comment");
-  checkContains(pixelSource, "float4 r[1];",
-                "pixel shader trims temp array to max-written register");
-  checkContains(pixelSource, "for (uint i = 0; i < 1u; ++i) { r[i] = float4(0.0f); }",
-                "pixel shader trimmed temp initialization");
+  checkContains(pixelSource, "float4 r0 = float4(0.0f);",
+                "pixel shader scalarizes live temp register");
+  checkNotContains(pixelSource, "float4 r[",
+                   "non-indexed pixel shader omits float4 r[] array");
   checkContains(pixelSource, "add r0, c0, c0", "pixel shader arithmetic comment");
-  checkContains(pixelSource, "r[0] = (dxmt9_cdef0 + dxmt9_cdef0)", "pixel shader arithmetic translation");
+  checkContains(pixelSource, "r0 = (dxmt9_cdef0 + dxmt9_cdef0)", "pixel shader arithmetic translation");
   checkContains(pixelSource, "discard_fragment()", "pixel shader alpha test");
   dxmt9_winemetal_destroy_shader(pixelHandle);
 
@@ -77,7 +77,7 @@ void testShaderThunk() {
   const auto pixelMrtSource = shaderSourceToString(pixelMrtHandle);
   checkContains(pixelMrtSource, "struct FSOut", "pixel mrt output struct");
   checkContains(pixelMrtSource, "float4 color1 [[color(1)]]", "pixel mrt color1 output");
-  checkContains(pixelMrtSource, "outColor[1] = dxmt9_cdef1", "pixel mrt color1 write");
+  checkContains(pixelMrtSource, "outColor1 = dxmt9_cdef1", "pixel mrt color1 write");
   dxmt9_winemetal_destroy_shader(pixelMrtHandle);
 
   DeviceState state;

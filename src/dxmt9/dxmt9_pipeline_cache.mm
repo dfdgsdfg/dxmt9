@@ -1209,6 +1209,9 @@ Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
     }
   }
 
+  shaderSource.enableIrOpt = true;
+  shaderSource.useFunctionConstants = !key.tileFfpMode && !key.tileFfpBaseColor;
+
   ShaderVariantKey sourceKey = key;
   // R-BACK-13.3 / 13.6: when the variant key carries tile_ffp_mode = true
   // the cache builds an MTLTileRenderPipelineState via
@@ -1385,7 +1388,16 @@ Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
               if (!vsLib || (!sourceKey.fragmentlessDepthOnly && !fsLib)) return;
               auto vs = metal_direct::newFunctionDirect(vsLib, "dxmt9_vs");
               WMT::Reference<WMT::Function> fs{};
-              if (!sourceKey.fragmentlessDepthOnly) fs = metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
+              if (!sourceKey.fragmentlessDepthOnly) {
+                const metal_direct::FragmentFunctionConstants fc{
+                    .x8AlphaOneTextureMask = sourceKey.x8AlphaOneTextureMask,
+                    .alphaTestActive = sourceKey.alphaTestActive,
+                    .fogActive = sourceKey.fogActive,
+                };
+                fs = (!sourceKey.tileFfpMode && !sourceKey.tileFfpBaseColor)
+                         ? metal_direct::newFunctionWithConstantsDirect(fsLib, "dxmt9_fs", fc)
+                         : metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
+              }
               if (!vs || (!sourceKey.fragmentlessDepthOnly && !fs)) return;
               WMTRenderPipelineInfo info{};
               fillDrawRenderPipelineInfo(
@@ -1422,7 +1434,14 @@ Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
             auto vs = metal_direct::newFunctionDirect(vsLib, "dxmt9_vs");
             WMT::Reference<WMT::Function> fs{};
             if (!sourceKey.fragmentlessDepthOnly) {
-              fs = metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
+              const metal_direct::FragmentFunctionConstants fc{
+                  .x8AlphaOneTextureMask = sourceKey.x8AlphaOneTextureMask,
+                  .alphaTestActive = sourceKey.alphaTestActive,
+                  .fogActive = sourceKey.fogActive,
+              };
+              fs = (!sourceKey.tileFfpMode && !sourceKey.tileFfpBaseColor)
+                       ? metal_direct::newFunctionWithConstantsDirect(fsLib, "dxmt9_fs", fc)
+                       : metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
             }
             if (!vs || (!sourceKey.fragmentlessDepthOnly && !fs)) {
               countPipelineBuildFailure(PipelineBuildFailureStage::Function);
@@ -1495,7 +1514,14 @@ Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
             auto vs = metal_direct::newFunctionDirect(vsLib, "dxmt9_vs");
             WMT::Reference<WMT::Function> fs{};
             if (!sourceKey.fragmentlessDepthOnly) {
-              fs = metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
+              const metal_direct::FragmentFunctionConstants fc{
+                  .x8AlphaOneTextureMask = sourceKey.x8AlphaOneTextureMask,
+                  .alphaTestActive = sourceKey.alphaTestActive,
+                  .fogActive = sourceKey.fogActive,
+              };
+              fs = (!sourceKey.tileFfpMode && !sourceKey.tileFfpBaseColor)
+                       ? metal_direct::newFunctionWithConstantsDirect(fsLib, "dxmt9_fs", fc)
+                       : metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
             }
             if (!vs || (!sourceKey.fragmentlessDepthOnly && !fs)) {
               countPipelineBuildFailure(PipelineBuildFailureStage::Function);

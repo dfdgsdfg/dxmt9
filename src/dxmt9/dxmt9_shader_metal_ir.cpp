@@ -5,6 +5,7 @@
 #include "dxmt9_draw_shader.hpp"
 #include "dxmt9_ffp_shaders.hpp"
 #include "dxmt9_shader_decoder.hpp"
+#include "dxmt9_shader_ir_opt.hpp"
 #include "dxmt9_shader_sources.hpp"
 #include "dxmt9/assert.hpp"
 
@@ -362,11 +363,12 @@ std::string applySwizzle(const std::string& expr, const std::array<u8, 4>& swizz
   if (swizzle[0] == 0 && swizzle[1] == 1 && swizzle[2] == 2 && swizzle[3] == 3) {
     return expr;
   }
-  std::ostringstream out;
-  out << "float4(" << expr << "." << componentName(swizzle[0]) << ", " << expr << "." << componentName(swizzle[1])
-      << ", " << expr << "." << componentName(swizzle[2]) << ", " << expr << "." << componentName(swizzle[3])
-      << ")";
-  return out.str();
+  std::string swz;
+  swz.reserve(4);
+  for (u32 i = 0; i < 4u; ++i) {
+    swz += componentName(swizzle[i]);
+  }
+  return "(" + expr + ")." + swz;
 }
 
 // D3D9 SINCOS consumes the scalar angle and writes (cos, sin, 0, 0) via
@@ -842,6 +844,56 @@ void requireSupportedDestinationAddressing(const D3DRegisterRef& dst) {
   throw std::runtime_error("destination relative addressing is only supported for temp, texcoord output, and constant registers");
 }
 
+struct PixelScratchUsage {
+  u32 tempMask = 0;
+  u32 colorMask = 0;
+  bool tempIndexed = false;
+};
+
+PixelScratchUsage collectPixelScratchUsage(const SpirvModule& module) {
+  PixelScratchUsage usage{};
+  if (module.stage != D3DShaderStage::Pixel) {
+    return usage;
+  }
+  if (module.major == 1u) {
+    usage.tempMask |= 1u;
+  } else {
+    usage.colorMask |= 1u;
+  }
+  for (const auto& instruction : module.instructions) {
+    if (instruction.opcode == kD3DSIO_DCL ||
+        instruction.opcode == kD3DSIO_COMMENT ||
+        instruction.opcode == kD3DSIO_PHASE) {
+      continue;
+    }
+    for (size_t i = 0; i < instruction.operands.size(); ++i) {
+      if ((instruction.opcode == kD3DSIO_DEF ||
+           instruction.opcode == kD3DSIO_DEFI ||
+           instruction.opcode == kD3DSIO_DEFB) &&
+          i > 0) {
+        continue;
+      }
+      if ((instruction.opcode == kD3DSIO_LABEL ||
+           instruction.opcode == kD3DSIO_CALL ||
+           instruction.opcode == kD3DSIO_CALLNZ) &&
+          i == 0) {
+        continue;
+      }
+      const auto reg = decodeOperandRegister(instruction, i, module.stage);
+      if (reg.kind == D3DRegisterKind::Temp) {
+        if (reg.relAddrToken != 0u || reg.index >= 32u) {
+          usage.tempIndexed = true;
+        } else {
+          usage.tempMask |= (1u << reg.index);
+        }
+      } else if (reg.kind == D3DRegisterKind::ColorOut && reg.index < kMaxRenderTargets) {
+        usage.colorMask |= (1u << reg.index);
+      }
+    }
+  }
+  return usage;
+}
+
 struct VertexInputReadUsage {
   std::array<bool, 16> reads{};
   bool indexedRead = false;
@@ -1114,7 +1166,7 @@ std::string readOperandExpression(const D3DDecodedInstruction& instruction, cons
       return outTexcoord + "[" + std::to_string(std::min<u32>(reg.index, maxTexcoordIndex)) + "]";
     case D3DRegisterKind::ColorOut:
       if (!vertexStage) {
-        return outColor + "[" + std::to_string(std::min<u32>(reg.index, kMaxRenderTargets - 1u)) + "]";
+        return outColor + std::to_string(std::min<u32>(reg.index, kMaxRenderTargets - 1u));
       }
       return outColor;
     case D3DRegisterKind::DepthOut:
@@ -2115,8 +2167,9 @@ std::string translateSpirvToMsl(const SpirvModule& module,
         if (!scalar && mask == 0u) {
           return;
         }
-        const std::string finalValue =
-            applyDestModifier(value, decodeDestModifier(instruction.operands.empty() ? 0u : instruction.operands[0]));
+        const std::string finalValue = instruction.foldedLiteral.has_value()
+            ? value
+            : applyDestModifier(value, decodeDestModifier(instruction.operands.empty() ? 0u : instruction.operands[0]));
 	      if (scalar) {
 	        out << "  " << target << " = " << finalValue << ".x;\n";
 	        return;
@@ -2393,7 +2446,9 @@ std::string translateSpirvToMsl(const SpirvModule& module,
         const auto dst = decodeOperandRegister(instruction, 0, module.stage);
         requireSupportedDestinationAddressing(dst);
           const auto dstMask = decodeWriteMask(instruction.operands[0]);
-          const auto value = readSrc(1);
+          const auto value = instruction.foldedLiteral.has_value()
+              ? formatFloatVec4(*instruction.foldedLiteral)
+              : readSrc(1);
           switch (dst.kind) {
             case D3DRegisterKind::Temp:
               emitMaskedAssign(tempDestinationTarget(dst, tempCount - 1u, useTempArray), value, dstMask);
@@ -2528,7 +2583,9 @@ std::string translateSpirvToMsl(const SpirvModule& module,
           requireSupportedDestinationAddressing(dst);
           const auto dstMask = decodeWriteMask(instruction.operands[0]);
           std::string value;
-          switch (instruction.opcode) {
+          if (instruction.foldedLiteral.has_value()) {
+            value = formatFloatVec4(*instruction.foldedLiteral);
+          } else switch (instruction.opcode) {
             case kD3DSIO_ADD:
               value = "(" + readSrc(1) + " + " + readSrc(2) + ")";
               break;
@@ -2961,9 +3018,14 @@ std::string translateSpirvToMsl(const SpirvModule& module,
   // per-fragment FfpPsConsts loads are emitted. The ffpPs param/alias itself
   // is dropped only when nothing else reads it: the legacy ps1.x bump-env ops
   // (TEXBEM/TEXBEML/BEM) read ffpPs.bumpEnvMat/bumpEnvLum.
-  const bool emitAlphaTestTail = context.alphaTestActive && !context.stripAlphaTestForDebug;
+  const bool fcEnabled = context.useFunctionConstants;
+  const bool fcFogEligible =
+      fcEnabled && !context.stripFogForDebug &&
+      shaders::vsoutEmitFogFactor(context.vsOutLayout) && argbufHybrid;
+  const bool emitAlphaTestTail =
+      (fcEnabled || context.alphaTestActive) && !context.stripAlphaTestForDebug;
   const bool emitSampleMask = context.sampleCount > 1u;
-  const bool emitFogTail = context.fogActive && !context.stripFogForDebug;
+  const bool emitFogTail = (fcFogEligible || context.fogActive) && !context.stripFogForDebug;
   const bool usesFfpBumpEnv = std::any_of(
       module.instructions.begin(), module.instructions.end(),
       [](const auto& instruction) {
@@ -3021,7 +3083,12 @@ std::string translateSpirvToMsl(const SpirvModule& module,
     out << "  float bias[" << kMaxTextureStages << "];\n";
     out << "};\n";
   }
-  if (context.x8AlphaOneTextureMask != 0u) {
+  if (fcEnabled) {
+    out << "constant uint dxmt9_fc_x8_mask [[function_constant(0)]];\n";
+    out << "constant bool dxmt9_fc_alpha_test [[function_constant(1)]];\n";
+    out << "constant bool dxmt9_fc_fog [[function_constant(2)]];\n";
+  }
+  if (context.x8AlphaOneTextureMask != 0u || (fcEnabled && textured)) {
     out << "inline float4 dxmt9_x8_alpha_one(float4 color) {\n";
     out << "  color.a = 1.0f;\n";
     out << "  return color;\n";
@@ -3200,14 +3267,20 @@ std::string translateSpirvToMsl(const SpirvModule& module,
   auto constantUsage = collectConstantUsage(module);
   promoteIndexedConstantDestinations(constantUsage, module, false);
   const auto constantAccess = makeConstantAccess(module, false, constantUsage);
-  const u32 tempCount =
-      static_cast<u32>(std::max<std::int32_t>(1, constantUsage.maxTempIndex + 1));
-  const u32 colorCount =
-      static_cast<u32>(std::max<std::int32_t>(1, constantUsage.maxColorIndex + 1));
+  const auto pixelScratchUsage = collectPixelScratchUsage(module);
+  const bool useTempArray = pixelScratchUsage.tempIndexed;
+  const u32 tempCount = useTempArray
+      ? 32u
+      : static_cast<u32>(std::max<std::int32_t>(1, constantUsage.maxTempIndex + 1));
+  u32 colorEmitMask = pixelScratchUsage.colorMask | 1u;
+  for (u32 i = 0; i < colorOutputCount && i < kMaxRenderTargets; ++i) {
+    colorEmitMask |= (1u << i);
+  }
   out << "  float4 color = float4(1.0f);\n";
-  out << "  float4 outColor[" << colorCount << "];\n";
-  for (u32 i = 0; i < colorCount; ++i) {
-    out << "  outColor[" << i << "] = float4(1.0f);\n";
+  for (u32 i = 0; i < kMaxRenderTargets; ++i) {
+    if ((colorEmitMask & (1u << i)) != 0u) {
+      out << "  float4 outColor" << i << " = float4(1.0f);\n";
+    }
   }
   out << "  float4 ignoredColor = float4(0.0f);\n";
   out << "  float4 outSecondaryColor = float4(0.0f);\n";
@@ -3236,9 +3309,17 @@ std::string translateSpirvToMsl(const SpirvModule& module,
   out << "  float outPointSize = 1.0f;\n";
 	  out << "  int a0 = 0;\n";
 	  out << "  int aL = 0;\n";
-	  out << "  float4 r[" << tempCount << "];\n";
-	  out << "  for (uint i = 0; i < " << tempCount
-	      << "u; ++i) { r[i] = float4(0.0f); }\n";
+	  if (useTempArray) {
+	    out << "  float4 r[" << tempCount << "];\n";
+	    out << "  for (uint i = 0; i < " << tempCount
+	        << "u; ++i) { r[i] = float4(0.0f); }\n";
+	  } else {
+	    for (u32 i = 0; i < 32u; ++i) {
+	      if ((pixelScratchUsage.tempMask & (1u << i)) != 0u) {
+	        out << "  float4 r" << i << " = float4(0.0f);\n";
+	      }
+	    }
+	  }
     emitConstantBindings(out, false, constantUsage, constantAccess);
     emitPredicateBindings(out, shaderUsesPredicateRegisters(module));
     std::vector<FlowBlock> controlStack;
@@ -3290,7 +3371,7 @@ std::string translateSpirvToMsl(const SpirvModule& module,
         expr = readOperandExpression(instruction, reg, "float4(0.0f)", "in", false, false, "outPosition",
                                      "outColor", "outSecondaryColor", "outTexcoord", "outFogFactor",
                                      "outPointSize", "r", constantAccess, "p",
-                                     nullptr, tempCount - 1u);
+                                     nullptr, tempCount - 1u, kMaxTextureStages - 1u, useTempArray, true);
       }
       if (clampSm1Constants && module.major == 1u && reg.kind == D3DRegisterKind::ConstFloat) {
         expr = "clamp(" + expr + ", float4(-1.0f), float4(1.0f))";
@@ -3322,7 +3403,7 @@ std::string translateSpirvToMsl(const SpirvModule& module,
           expr = readOperandExpression(instruction, reg, "float4(0.0f)", "in", false, false, "outPosition",
                                        "outColor", "outSecondaryColor", "outTexcoord", "outFogFactor",
                                        "outPointSize", "r", constantAccess, "p",
-                                       nullptr, tempCount - 1u);
+                                       nullptr, tempCount - 1u, kMaxTextureStages - 1u, useTempArray, true);
         }
         if (clampSm1Constants && module.major == 1u && reg.kind == D3DRegisterKind::ConstFloat) {
           expr = "clamp(" + expr + ", float4(-1.0f), float4(1.0f))";
@@ -3344,8 +3425,9 @@ std::string translateSpirvToMsl(const SpirvModule& module,
       if (!scalar && mask == 0u) {
         return;
       }
-      const std::string finalValue =
-          applyDestModifier(value, decodeDestModifier(instruction.operands.empty() ? 0u : instruction.operands[0]));
+      const std::string finalValue = instruction.foldedLiteral.has_value()
+          ? value
+          : applyDestModifier(value, decodeDestModifier(instruction.operands.empty() ? 0u : instruction.operands[0]));
       if (scalar) {
         out << "  " << target << " = " << finalValue << ".x;\n";
         return;
@@ -3361,10 +3443,12 @@ std::string translateSpirvToMsl(const SpirvModule& module,
       if (index >= kMaxRenderTargets) {
         return std::string("ignoredColor");
       }
-      return std::string("outColor[") + std::to_string(index) + "]";
+      return std::string("outColor") + std::to_string(index);
     };
     auto pixelColorWriteTarget = [&](u32 index) {
-      return module.major == 1u ? std::string("r[0]") : pixelColorTarget(index);
+      return module.major == 1u
+          ? std::string(useTempArray ? "r[0]" : "r0")
+          : pixelColorTarget(index);
     };
     auto texcoordTarget = [](u32 index) {
       if (index >= kMaxTextureStages) {
@@ -3384,6 +3468,10 @@ std::string translateSpirvToMsl(const SpirvModule& module,
       return sample;
     };
     auto wrapTextureSample = [&](u32 sampler, std::string sample) {
+      if (context.useFunctionConstants) {
+        return "((dxmt9_fc_x8_mask & (1u << " + std::to_string(sampler) +
+               "u)) != 0u ? dxmt9_x8_alpha_one(" + sample + ") : " + sample + ")";
+      }
       if ((context.x8AlphaOneTextureMask & (1u << sampler)) != 0u) {
         return "dxmt9_x8_alpha_one(" + sample + ")";
       }
@@ -3471,7 +3559,9 @@ std::string translateSpirvToMsl(const SpirvModule& module,
       const auto index = decodeRegisterIndex(token);
       switch (decodeRegisterType(token)) {
         case kD3DSPR_TEMP:
-          return "r[" + std::to_string(std::min<u32>(index, tempCount - 1u)) + "]";
+          return tempDestinationTarget(
+              D3DRegisterRef{D3DRegisterKind::Temp, std::min<u32>(index, tempCount - 1u), 0u},
+              tempCount - 1u, useTempArray);
         case kD3DSPR_ADDR:
           return index < kMaxTextureStages ? "outTexcoord[" + std::to_string(index) + "]"
                                            : std::string("ignoredTexcoord");
@@ -3480,7 +3570,9 @@ std::string translateSpirvToMsl(const SpirvModule& module,
         default: {
           const auto reg = decodeRegisterRef(token, module.stage);
           if (reg.kind == D3DRegisterKind::Temp) {
-            return "r[" + std::to_string(std::min<u32>(reg.index, tempCount - 1u)) + "]";
+            return tempDestinationTarget(
+                D3DRegisterRef{D3DRegisterKind::Temp, std::min<u32>(reg.index, tempCount - 1u), 0u},
+                tempCount - 1u, useTempArray);
           }
           if (reg.kind == D3DRegisterKind::ColorOut) {
             return pixelColorWriteTarget(reg.index);
@@ -3773,10 +3865,12 @@ std::string translateSpirvToMsl(const SpirvModule& module,
         const auto dst = decodeOperandRegister(instruction, 0, module.stage);
         requireSupportedDestinationAddressing(dst);
         const auto dstMask = decodeWriteMask(instruction.operands[0]);
-        const auto value = readSrc(1);
+        const auto value = instruction.foldedLiteral.has_value()
+            ? formatFloatVec4(*instruction.foldedLiteral)
+            : readSrc(1);
         switch (dst.kind) {
           case D3DRegisterKind::Temp:
-            emitMaskedAssign(tempDestinationTarget(dst, tempCount - 1u), value, dstMask);
+            emitMaskedAssign(tempDestinationTarget(dst, tempCount - 1u, useTempArray), value, dstMask);
             break;
           case D3DRegisterKind::ColorOut:
             emitMaskedAssign(pixelColorWriteTarget(dst.index), value, dstMask);
@@ -3854,7 +3948,7 @@ std::string translateSpirvToMsl(const SpirvModule& module,
           value = readOperandExpression(instruction, reg, "float4(0.0f)", "in", false, false, "outPosition",
                                         "outColor", "outSecondaryColor", "outTexcoord", "outFogFactor",
                                         "outPointSize", "r", constantAccess, "p",
-                                        nullptr, tempCount - 1u);
+                                        nullptr, tempCount - 1u, kMaxTextureStages - 1u, useTempArray, true);
         }
         out << "  if (" << texkillMaskCondition(value, decodeWriteMask(instruction.operands[0])) << ") {\n";
         out << "    discard_fragment();\n";
@@ -3904,7 +3998,9 @@ std::string translateSpirvToMsl(const SpirvModule& module,
         requireSupportedDestinationAddressing(dst);
         const auto dstMask = decodeWriteMask(instruction.operands[0]);
         std::string value;
-        switch (instruction.opcode) {
+        if (instruction.foldedLiteral.has_value()) {
+          value = formatFloatVec4(*instruction.foldedLiteral);
+        } else switch (instruction.opcode) {
           case kD3DSIO_ADD:
             value = "(" + readSrc(1) + " + " + readSrc(2) + ")";
             break;
@@ -4145,7 +4241,7 @@ std::string translateSpirvToMsl(const SpirvModule& module,
         }
         switch (dst.kind) {
           case D3DRegisterKind::Temp:
-            emitMaskedAssign(tempDestinationTarget(dst, tempCount - 1u), value, dstMask);
+            emitMaskedAssign(tempDestinationTarget(dst, tempCount - 1u, useTempArray), value, dstMask);
             break;
           case D3DRegisterKind::Input:
             if (module.major == 1u && decodeRegisterType(instruction.operands[0]) == kD3DSPR_ADDR) {
@@ -4307,11 +4403,14 @@ std::string translateSpirvToMsl(const SpirvModule& module,
     throw std::runtime_error("unbalanced internal D3D CALL frame");
   }
   if (module.major == 1u) {
-    out << "  color = r[0];\n";
+    out << "  color = " << (useTempArray ? "r[0]" : "r0") << ";\n";
   } else {
-    out << "  color = outColor[0];\n";
+    out << "  color = outColor0;\n";
   }
   if (emitAlphaTestTail) {
+    if (fcEnabled) {
+      out << "  if (dxmt9_fc_alpha_test) {\n";
+    }
     // H228 — single-variant alpha test: runtime-gated on the per-draw
     // FsVolatile immediate (0 = off, else D3DCMPFUNC). Comparison semantics
     // are byte-identical to the historical ffpPs.alphaTestFunc switch.
@@ -4331,21 +4430,30 @@ std::string translateSpirvToMsl(const SpirvModule& module,
     out << "      discard_fragment();\n";
     out << "    }\n";
     out << "  }\n";
+    if (fcEnabled) {
+      out << "  }\n";
+    }
   }
   if (emitFogTail) {
+    if (fcFogEligible) {
+      out << "  if (dxmt9_fc_fog) {\n";
+    }
 		  out << "  if (ffpPs.fogMode != 0u) {\n";
 		  out << "    color = dxmt9_apply_fog(color, ffpPs, in.position.z, "
           << stageInFloatRead(context, "in.fogFactor") << ");\n";
 		  out << "  }\n";
+    if (fcFogEligible) {
+      out << "  }\n";
+    }
   }
 	  if (sanitizeNonFiniteForDebug) {
 	    out << "  if (!all(isfinite(color))) color = float4(1.0f, 0.0f, 1.0f, 1.0f);\n";
 	  }
-		  out << "  outColor[0] = color;\n";
+		  out << "  outColor0 = color;\n";
 		  if (usesFragmentOutStruct) {
 		    out << "  FSOut result;\n";
 		    for (u32 i = 0; i < colorOutputCount; ++i) {
-		      out << "  result.color" << i << " = outColor[" << i << "];\n";
+		      out << "  result.color" << i << " = outColor" << i << ";\n";
 		    }
 		    if (writesDepth) {
 		      out << "  result.depth = outDepth;\n";
@@ -4362,16 +4470,29 @@ std::string translateSpirvToMsl(const SpirvModule& module,
   return out.str();
 }
 
+bool irOptDisabledByEnv() {
+  const char* env = std::getenv("DXMT_DISABLE_SHADER_IR_OPT");
+  return env != nullptr && env[0] != '\0' && std::strcmp(env, "0") != 0;
+}
+
 }  // namespace
 
 std::string makeTranslatedVertexSource(const ShaderRef& shader,
                                        const ShaderSourceContext& context) {
-  return translateSpirvToMsl(translateD3DBytecodeToSpirv(shader, true, context), context, true);
+  auto module = translateD3DBytecodeToSpirv(shader, true, context);
+  if (context.enableIrOpt && !irOptDisabledByEnv()) {
+    optimizeShaderIr(module);
+  }
+  return translateSpirvToMsl(module, context, true);
 }
 
 std::string makeTranslatedFragmentSource(const ShaderRef& shader,
                                          const ShaderSourceContext& context) {
-  return translateSpirvToMsl(translateD3DBytecodeToSpirv(shader, false, context), context, false);
+  auto module = translateD3DBytecodeToSpirv(shader, false, context);
+  if (context.enableIrOpt && !irOptDisabledByEnv()) {
+    optimizeShaderIr(module);
+  }
+  return translateSpirvToMsl(module, context, false);
 }
 
 }  // namespace dxmt9::translator::detail_
