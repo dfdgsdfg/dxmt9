@@ -1632,6 +1632,16 @@ public:
                pendingLightEnableValidMask_ != 0;
     }
 
+    bool hasHandleOrColdHotState() const noexcept {
+        return pendingTextureMask_ != 0 || pendingStreamMask_ != 0 ||
+               pendingFvf_ || pendingVs_ || pendingPs_ || pendingVdecl_ ||
+               pendingIb_ || pendingRtMask_ != 0 || pendingDs_ ||
+               pendingMaterial_ || pendingClipPlaneMask_ != 0 ||
+               !transforms_.empty() ||
+               pendingLightSlotMask_ != 0 ||
+               pendingLightEnableValidMask_ != 0;
+    }
+
 private:
     void clearHotState() noexcept {
         renderStates_.clear();
@@ -2799,6 +2809,10 @@ public:
 
     bool hasPendingHotState() const noexcept {
         return PendingDelta::hasHotState();
+    }
+
+    bool hasPendingHandleOrColdHotState() const noexcept {
+        return PendingDelta::hasHandleOrColdHotState();
     }
 
     bool renderStateEqualsTyped(RenderStateSlot state, std::uint32_t value) const noexcept {

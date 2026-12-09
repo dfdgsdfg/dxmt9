@@ -1819,6 +1819,8 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(
         }
     };
 
+    const bool inlineConstDelta = dxmt9PeInlineConstDeltaEnabled();
+
     if (!recorderState_.stateBlockTransaction.isPoisoned() &&
         recorderState_.commandChunkNegotiated &&
         !fullSnapshot && !faultsEnabled && !statsEnabled &&
@@ -1826,73 +1828,109 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(
         semanticOwner != nullptr && !semanticOwner->hasPhaseObserver() &&
         allFamilyTokens == nullptr && scalarTokens == nullptr &&
         !recorderState_.chunkTransaction.retryable() &&
-        !recorderState_.peState.hasPendingHotState() &&
-        !recorderState_.peConsts.anyDirty() &&
         (semanticRecorderState_->nonNullStreamMask &
          ~semanticRecorderState_->chunkRetainedStreamMask) == 0u &&
         (!isIndexed || semanticRecorderState_->chunkRetainedIndexBuffer)) {
-        const auto maxRecords = maxPendingCommandRecords();
-        const auto maxBytes = maxPendingCommandBytes();
-        const auto recordCountBefore = semanticOwner->size();
-        const auto payloadBytesBefore = semanticRecorderState_->cadenceBytes;
-        if (recordCountBefore + 1u < maxRecords &&
-            payloadBytesBefore + baseCadenceBytes < maxBytes) {
+        const auto commitDirectDraw =
+            [&](std::size_t cadenceBytes, auto&& appendFn) -> HRESULT {
+          const auto maxRecords = maxPendingCommandRecords();
+          const auto maxBytes = maxPendingCommandBytes();
+          const auto recordCountBefore = semanticOwner->size();
+          const auto payloadBytesBefore = semanticRecorderState_->cadenceBytes;
+          if (recordCountBefore + 1u >= maxRecords ||
+              payloadBytesBefore + cadenceBytes >= maxBytes) {
+            return S_FALSE;
+          }
 #ifndef NDEBUG
-            if (isIndexed) {
-                DXMT_ASSERT(submittedIndexBufferKnown_);
-                DXMT_ASSERT(semanticOwner->referencesBuffer(
-                    recorderState_.peBindingView.indexBuffer));
-            }
+          if (isIndexed) {
+            DXMT_ASSERT(submittedIndexBufferKnown_);
+            DXMT_ASSERT(semanticOwner->referencesBuffer(
+                recorderState_.peBindingView.indexBuffer));
+          }
 #endif
-            DxmtPeDecimatedScopeGuard appendDecimatedScope;
-            observeAppendScope(appendDecimatedScope, baseCadenceBytes);
-            std::size_t priorHandles = 0u;
-            std::size_t priorPayload = 0u;
-            if (!dxmt9::d3d9::pe::resolvePeSemanticCadenceFrontier(
-                    *semanticOwner, priorHandles, priorPayload)) {
-                priorHandles = priorPayload = 0u;
+          DxmtPeDecimatedScopeGuard appendDecimatedScope;
+          observeAppendScope(appendDecimatedScope, cadenceBytes);
+          std::size_t priorHandles = 0u;
+          std::size_t priorPayload = 0u;
+          if (!dxmt9::d3d9::pe::resolvePeSemanticCadenceFrontier(
+                  *semanticOwner, priorHandles, priorPayload)) {
+            priorHandles = priorPayload = 0u;
+          }
+          if (!recorderState_.prepareChunkRecord(
+                  recordType, cadenceBytes, false, recordCountBefore,
+                  priorHandles, priorPayload,
+                  semanticOwner->retainedCount())) {
+            poisonStateBlockTransaction();
+            clearSemanticRecordInput();
+            return D3DERR_DEVICELOST;
+          }
+          const auto sourceOrdinal = semanticOwner->nextSourceOrdinal();
+          const auto recordOrdinal = semanticOwner->nextRecordOrdinal();
+          if (appendFn(sourceOrdinal, recordOrdinal)) {
+            dxmt9::d3d9::pe::PeSemanticEmissionFrontier frontier{};
+            if (!semanticOwner->emissionFrontier(frontier) ||
+                !recorderState_.settleSemanticEmitter(
+                    true, semanticOwner->size(), frontier.handleCount,
+                    frontier.payloadBytes, semanticOwner->retainedCount())) {
+              (void)recorderState_.settleSemanticEmitter(
+                  false, semanticOwner->size(), priorHandles,
+                  priorPayload, semanticOwner->retainedCount());
+              (void)recorderState_.chunkTransaction.poison();
+              poisonStateBlockTransaction();
+              return D3DERR_DEVICELOST;
             }
-            if (!recorderState_.prepareChunkRecord(
-                    recordType, baseCadenceBytes, false, recordCountBefore,
-                    priorHandles, priorPayload,
-                    semanticOwner->retainedCount())) {
-                poisonStateBlockTransaction();
-                clearSemanticRecordInput();
-                return D3DERR_DEVICELOST;
-            }
-            const auto sourceOrdinal = semanticOwner->nextSourceOrdinal();
-            const auto recordOrdinal = semanticOwner->nextRecordOrdinal();
-            if (semanticOwner->tryAppendZeroDeltaDrawRecord(
-                    producer, recordType, zeroDeltaHeader, sourceOrdinal,
-                    recordOrdinal)) {
-                dxmt9::d3d9::pe::PeSemanticEmissionFrontier frontier{};
-                if (!semanticOwner->emissionFrontier(frontier) ||
-                    !recorderState_.settleSemanticEmitter(
-                        true, semanticOwner->size(), frontier.handleCount,
-                        frontier.payloadBytes, semanticOwner->retainedCount())) {
-                    (void)recorderState_.settleSemanticEmitter(
-                        false, semanticOwner->size(), priorHandles,
-                        priorPayload, semanticOwner->retainedCount());
-                    (void)recorderState_.chunkTransaction.poison();
-                    poisonStateBlockTransaction();
-                    return D3DERR_DEVICELOST;
-                }
-                semanticRecorderState_->cadenceBytes =
-                    payloadBytesBefore + baseCadenceBytes;
-                return S_OK;
-            }
-            if (!recorderState_.settleSemanticEmitter(
-                    false, semanticOwner->size(), priorHandles, priorPayload,
-                    semanticOwner->retainedCount())) {
-                (void)recorderState_.chunkTransaction.poison();
-                poisonStateBlockTransaction();
-                clearSemanticRecordInput();
-                return D3DERR_DEVICELOST;
-            }
+            semanticRecorderState_->cadenceBytes =
+                payloadBytesBefore + cadenceBytes;
+            return S_OK;
+          }
+          if (!recorderState_.settleSemanticEmitter(
+                  false, semanticOwner->size(), priorHandles, priorPayload,
+                  semanticOwner->retainedCount())) {
+            (void)recorderState_.chunkTransaction.poison();
+            poisonStateBlockTransaction();
+            clearSemanticRecordInput();
+            return D3DERR_DEVICELOST;
+          }
+          return S_FALSE;
+        };
+
+        if (!recorderState_.peState.hasPendingHotState() &&
+            !recorderState_.peConsts.anyDirty()) {
+          const HRESULT fastHr = commitDirectDraw(
+              baseCadenceBytes,
+              [&](std::uint64_t sourceOrd, std::uint64_t recordOrd) noexcept {
+                return semanticOwner->tryAppendZeroDeltaDrawRecord(
+                    producer, recordType, zeroDeltaHeader, sourceOrd, recordOrd);
+              });
+          if (fastHr != S_FALSE) return fastHr;
+        } else if (!recorderState_.peState.hasPendingHandleOrColdHotState() &&
+                   (inlineConstDelta || !recorderState_.peConsts.anyDirty())) {
+          std::size_t constBytes = 0u;
+          if (inlineConstDelta) {
+            const auto addConst = [&](const ConstShadow& s,
+                                      std::size_t elem) noexcept {
+              if (s.dirty()) {
+                constBytes += static_cast<std::size_t>(s.dirtyEnd - s.dirtyStart) * elem;
+              }
+            };
+            addConst(recorderState_.peConsts.vsConstF, 16u);
+            addConst(recorderState_.peConsts.vsConstI, 16u);
+            addConst(recorderState_.peConsts.vsConstB, 4u);
+            addConst(recorderState_.peConsts.psConstF, 16u);
+            addConst(recorderState_.peConsts.psConstI, 16u);
+            addConst(recorderState_.peConsts.psConstB, 4u);
+          }
+          const HRESULT fastHr = commitDirectDraw(
+              baseCadenceBytes + constBytes,
+              [&](std::uint64_t sourceOrd, std::uint64_t recordOrd) noexcept {
+                return semanticOwner->tryAppendHandleFreeDrawRecord(
+                    producer, recordType, zeroDeltaHeader, recorderState_.peState,
+                    recorderState_.peConsts, inlineConstDelta, sourceOrd, recordOrd);
+              });
+          if (fastHr != S_FALSE) return fastHr;
         }
     }
 
-    const bool inlineConstDelta = dxmt9PeInlineConstDeltaEnabled();
     if (!inlineConstDelta) {
         const HRESULT constHr = flushPendingConsts();
         if (FAILED(constHr)) return constHr;

@@ -987,11 +987,16 @@ extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* t, uint32_t level, D9CLo
   // state-churn-encode-append-decomposition.24/.26: same core-vs-shadow
   // attribution as dxmt9c_surface_lock_rect above (shared opcode family /
   // cost shape).
-  const auto lockRectCoreStart = std::chrono::steady_clock::now();
+  const bool perfEnabled = dxmt9::perf::enabled();
+  const auto lockRectCoreStart =
+      perfEnabled ? std::chrono::steady_clock::now()
+                  : std::chrono::steady_clock::time_point{};
   auto lock = t->obj->lockRect(level, rect, lockFlagsToCore(flags));
-  const auto lockRectCoreNs = static_cast<std::uint64_t>(
-      std::chrono::duration_cast<std::chrono::nanoseconds>(
-          std::chrono::steady_clock::now() - lockRectCoreStart).count());
+  const auto lockRectCoreNs = perfEnabled
+      ? static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now() - lockRectCoreStart).count())
+      : 0u;
   out->pitch = static_cast<int32_t>(lock.pitch);
   out->bits = lock.data;
   if (!lock.data || lock.pitch == 0) {
@@ -1011,7 +1016,9 @@ extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* t, uint32_t level, D9CLo
           dxmt9::core::isCompressedFormat(textureDesc.format),
           textureLevelDepth,
           mipDimension(textureDesc.height, textureMipLevel))) {
-    const auto shadowStart = std::chrono::steady_clock::now();
+    const auto shadowStart =
+        perfEnabled ? std::chrono::steady_clock::now()
+                    : std::chrono::steady_clock::time_point{};
     const auto& desc = t->obj->desc();
     const uint32_t mipLevel = t->obj->mipLevelForSubresource(level);
     const uint32_t levelWidth = mipDimension(desc.width, mipLevel);
@@ -1116,22 +1123,28 @@ extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* t, uint32_t level, D9CLo
                   static_cast<void*>(t), level, shadow.nativePtr, out->bits,
                   shadow.nativePitch, rowBytes, rows, shadow.slices,
                   shadow.nativeSlicePitch, shadow.shadowSlicePitch, shadowBytes);
-    lockRectShadowNs = static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now() - shadowStart).count());
+    if (perfEnabled) {
+      lockRectShadowNs = static_cast<std::uint64_t>(
+          std::chrono::duration_cast<std::chrono::nanoseconds>(
+              std::chrono::steady_clock::now() - shadowStart).count());
+    }
   } else {
-    const auto& desc = t->obj->desc();
-    const uint32_t levelHeight = std::max(1u, desc.height >> std::min(level, 31u));
-    const uint32_t reportedHeight = r
-        ? static_cast<uint32_t>(std::max<int32_t>(
-              0, std::clamp(r->bottom, 0, static_cast<int32_t>(levelHeight)) -
-                     std::clamp(r->top, 0, static_cast<int32_t>(levelHeight))))
-        : levelHeight;
-    lockRectBytes = static_cast<std::uint64_t>(std::abs(out->pitch)) *
-                    static_cast<std::uint64_t>(reportedHeight);
+    if (perfEnabled) {
+      const auto& desc = t->obj->desc();
+      const uint32_t levelHeight = std::max(1u, desc.height >> std::min(level, 31u));
+      const uint32_t reportedHeight = r
+          ? static_cast<uint32_t>(std::max<int32_t>(
+                0, std::clamp(r->bottom, 0, static_cast<int32_t>(levelHeight)) -
+                       std::clamp(r->top, 0, static_cast<int32_t>(levelHeight))))
+          : levelHeight;
+      lockRectBytes = static_cast<std::uint64_t>(std::abs(out->pitch)) *
+                      static_cast<std::uint64_t>(reportedHeight);
+    }
   }
-  dxmt9::perf::countD3D9TextureLockRect(lockRectCoreNs, lockRectShadowNs, lockRectBytes,
-                                        (flags & kD3DLockDiscard) != 0);
+  if (perfEnabled) {
+    dxmt9::perf::countD3D9TextureLockRect(lockRectCoreNs, lockRectShadowNs, lockRectBytes,
+                                          (flags & kD3DLockDiscard) != 0);
+  }
   t->lockedLevels.insert(level);
   if ((flags & kD3DLockReadOnly) != 0u) {
     t->readOnlyLockedLevels.insert(level);
@@ -1353,7 +1366,9 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
                    actualSize, flags, b->desc.size, b->desc.usage,
                    static_cast<uint32_t>(b->desc.pool), b->desc.fvf);
   }
-  const auto start = std::chrono::steady_clock::now();
+  const bool perfEnabled = dxmt9::perf::enabled();
+  const auto start = perfEnabled ? std::chrono::steady_clock::now()
+                                 : std::chrono::steady_clock::time_point{};
   auto lock = b->obj->lock(offset, actualSize, lockFlagsToCore(flags));
   if (lock.data && b->everDirectMapped && (flags & kD3DLockDiscard) == 0u) {
     if (const void* directBase = b->obj->mapDirect(dxmt9::core::UsageReadOnly)) {
@@ -1367,11 +1382,14 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
   if (lock.data && requiresWow64PointerShadow() && !pointerFits32Bit(lock.data)) {
     if (!b->wow64Lock.shadow || b->wow64Lock.shadow.size < actualSize) {
       releaseShadowLock(b->wow64Lock);
-      const auto allocStart = std::chrono::steady_clock::now();
+      const auto allocStart = perfEnabled ? std::chrono::steady_clock::now()
+                                          : std::chrono::steady_clock::time_point{};
       b->wow64Lock.shadow = acquireLow4GB(actualSize);
-      shadowAllocNs += static_cast<std::uint64_t>(
-          std::chrono::duration_cast<std::chrono::nanoseconds>(
-              std::chrono::steady_clock::now() - allocStart).count());
+      if (perfEnabled) {
+        shadowAllocNs += static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now() - allocStart).count());
+      }
     }
     if (!b->wow64Lock.shadow) {
       dxmt9DebugLog("buffer_lock shadow alloc failed buffer=%p native=%p size=%u",
@@ -1396,29 +1414,34 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
         (!isReadOnly && isDynamic &&
          (isDiscard || (isWriteOnly && isNoOverwrite)));
     if (!skipShadowPreCopy) {
-      const auto copyStart = std::chrono::steady_clock::now();
+      const auto copyStart = perfEnabled ? std::chrono::steady_clock::now()
+                                         : std::chrono::steady_clock::time_point{};
       std::memcpy(b->wow64Lock.shadow.ptr, lock.data, actualSize);
-      shadowCopyNs += static_cast<std::uint64_t>(
-          std::chrono::duration_cast<std::chrono::nanoseconds>(
-              std::chrono::steady_clock::now() - copyStart).count());
+      if (perfEnabled) {
+        shadowCopyNs += static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now() - copyStart).count());
+      }
     }
     shadowCopy = true;
     *data = b->wow64Lock.shadow.ptr;
     dxmt9DebugLog("buffer_lock shadow buffer=%p native=%p shadow=%p size=%u",
                   static_cast<void*>(b), lock.data, *data, actualSize);
   }
-  const auto elapsedNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
-      std::chrono::steady_clock::now() - start).count();
-  dxmt9::perf::countD3D9BufferLock(
-      static_cast<std::uint64_t>(elapsedNs),
-      actualSize,
-      shadowAllocNs,
-      shadowCopyNs,
-      flags,
-      b->desc.usage,
-      static_cast<std::uint32_t>(b->desc.pool),
-      offset == 0u && actualSize == desc.size,
-      shadowCopy);
+  if (perfEnabled) {
+    const auto elapsedNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now() - start).count();
+    dxmt9::perf::countD3D9BufferLock(
+        static_cast<std::uint64_t>(elapsedNs),
+        actualSize,
+        shadowAllocNs,
+        shadowCopyNs,
+        flags,
+        b->desc.usage,
+        static_cast<std::uint32_t>(b->desc.pool),
+        offset == 0u && actualSize == desc.size,
+        shadowCopy);
+  }
   dxmt9DebugLog("buffer_lock ok buffer=%p handle=0x%llx data=%p",
                 static_cast<void*>(b), static_cast<unsigned long long>(handle), *data);
   if (traceBuffer) {
@@ -1703,7 +1726,9 @@ extern "C" int32_t dxmt9c_device_upload_buffer_ranges(
   if (!upper) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
-  const auto start = std::chrono::steady_clock::now();
+  const bool perfEnabled = dxmt9::perf::enabled();
+  const auto start = perfEnabled ? std::chrono::steady_clock::now()
+                                 : std::chrono::steady_clock::time_point{};
   constexpr std::size_t kStackCap = 64u;
   std::array<void*, kStackCap> stackObjects{};
   std::array<dxmt9::core::BufferRangeUploadSpec, kStackCap>
@@ -1753,10 +1778,12 @@ extern "C" int32_t dxmt9c_device_upload_buffer_ranges(
   if (!upper->uploadBufferDataRanges(specsSpan, dataSpan)) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
-  const auto elapsedNs = static_cast<std::uint64_t>(
-      std::chrono::duration_cast<std::chrono::nanoseconds>(
-          std::chrono::steady_clock::now() - start).count());
-  dxmt9::perf::countD3D9BufferUploadRange(elapsedNs, totalBytes, false);
+  if (perfEnabled) {
+    const auto elapsedNs = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - start).count());
+    dxmt9::perf::countD3D9BufferUploadRange(elapsedNs, totalBytes, false);
+  }
   return dxmt9::core::D3D_OK;
 }
 
@@ -1834,11 +1861,16 @@ extern "C" int32_t dxmt9c_surface_lock_rect(D9CSurface* s, D9CLockedRect* out, c
   // dxmt9c_surface_lock_rect's 1.33 ms/call cost between the core lockRect
   // body and the 32-bit wow64 pointer-shadow block below (GT2 is a 32-bit
   // lane, so the shadow path is live there).
-  const auto lockRectCoreStart = std::chrono::steady_clock::now();
+  const bool perfEnabled = dxmt9::perf::enabled();
+  const auto lockRectCoreStart =
+      perfEnabled ? std::chrono::steady_clock::now()
+                  : std::chrono::steady_clock::time_point{};
   auto lock = s->obj->lockRect(rect, lockFlagsToCore(flags));
-  const auto lockRectCoreNs = static_cast<std::uint64_t>(
-      std::chrono::duration_cast<std::chrono::nanoseconds>(
-          std::chrono::steady_clock::now() - lockRectCoreStart).count());
+  const auto lockRectCoreNs = perfEnabled
+      ? static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now() - lockRectCoreStart).count())
+      : 0u;
   out->pitch = static_cast<int32_t>(lock.pitch);
   out->bits = lock.data;
   if (!lock.data || lock.pitch == 0) {
@@ -1848,7 +1880,7 @@ extern "C" int32_t dxmt9c_surface_lock_rect(D9CSurface* s, D9CLockedRect* out, c
   }
   std::uint64_t lockRectShadowNs = 0;
   std::uint64_t lockRectBytes = 0;
-  {
+  if (perfEnabled) {
     const auto& desc = s->obj->desc();
     const uint32_t reportedHeight = static_cast<uint32_t>(std::max<int32_t>(
         0, (r ? std::clamp(r->bottom, 0, static_cast<int32_t>(desc.height))
@@ -1858,7 +1890,9 @@ extern "C" int32_t dxmt9c_surface_lock_rect(D9CSurface* s, D9CLockedRect* out, c
                     static_cast<std::uint64_t>(reportedHeight);
   }
   if (lock.data && requiresWow64PointerShadow() && !pointerFits32Bit(lock.data)) {
-    const auto shadowStart = std::chrono::steady_clock::now();
+    const auto shadowStart =
+        perfEnabled ? std::chrono::steady_clock::now()
+                    : std::chrono::steady_clock::time_point{};
     const auto& desc = s->obj->desc();
     const uint32_t nativePitch = static_cast<uint32_t>(std::abs(out->pitch));
     const uint32_t rectHeight = static_cast<uint32_t>(std::max<int32_t>(
@@ -1887,14 +1921,18 @@ extern "C" int32_t dxmt9c_surface_lock_rect(D9CSurface* s, D9CLockedRect* out, c
     if (bytes != 0) {
       auto& shadow = s->ownerTex ? s->ownerTex->wow64Locks[s->ownerLevel] : s->wow64Lock;
       if (!shadow.shadow || shadow.shadow.size < bytes) {
-        const auto allocStart = std::chrono::steady_clock::now();
+        const auto allocStart =
+            perfEnabled ? std::chrono::steady_clock::now()
+                        : std::chrono::steady_clock::time_point{};
         releaseShadowLock(shadow);
         shadow.shadow = acquireLow4GB(bytes);
-        dxmt9::perf::countSurfaceLockShadowAlloc(
-            static_cast<std::uint64_t>(
-                std::chrono::duration_cast<std::chrono::nanoseconds>(
-                    std::chrono::steady_clock::now() - allocStart).count()),
-            static_cast<std::uint64_t>(bytes));
+        if (perfEnabled) {
+          dxmt9::perf::countSurfaceLockShadowAlloc(
+              static_cast<std::uint64_t>(
+                  std::chrono::duration_cast<std::chrono::nanoseconds>(
+                      std::chrono::steady_clock::now() - allocStart).count()),
+              static_cast<std::uint64_t>(bytes));
+        }
       }
       if (!shadow.shadow) {
         out->bits = nullptr;
@@ -1926,25 +1964,33 @@ extern "C" int32_t dxmt9c_surface_lock_rect(D9CSurface* s, D9CLockedRect* out, c
           std::memset(shadow.shadow.ptr, 0, fillBytes);
         }
       } else {
-        const auto copyStart = std::chrono::steady_clock::now();
+        const auto copyStart =
+            perfEnabled ? std::chrono::steady_clock::now()
+                        : std::chrono::steady_clock::time_point{};
         copyNativeToShadow(shadow);
-        dxmt9::perf::countSurfaceLockShadowCopy(
-            static_cast<std::uint64_t>(
-                std::chrono::duration_cast<std::chrono::nanoseconds>(
-                    std::chrono::steady_clock::now() - copyStart).count()),
-            static_cast<std::uint64_t>(shadow.rowBytes) * shadow.rows);
+        if (perfEnabled) {
+          dxmt9::perf::countSurfaceLockShadowCopy(
+              static_cast<std::uint64_t>(
+                  std::chrono::duration_cast<std::chrono::nanoseconds>(
+                      std::chrono::steady_clock::now() - copyStart).count()),
+              static_cast<std::uint64_t>(shadow.rowBytes) * shadow.rows);
+        }
       }
       out->bits = shadow.shadow.ptr;
       dxmt9DebugLog("surface_lock_rect shadow surface=%p native=%p shadow=%p pitch=%u rowBytes=%u rows=%u bytes=%zu",
                     static_cast<void*>(s), lock.data, out->bits, nativePitch,
                     rowBytes, rows, bytes);
     }
-    lockRectShadowNs = static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now() - shadowStart).count());
+    if (perfEnabled) {
+      lockRectShadowNs = static_cast<std::uint64_t>(
+          std::chrono::duration_cast<std::chrono::nanoseconds>(
+              std::chrono::steady_clock::now() - shadowStart).count());
+    }
   }
-  dxmt9::perf::countD3D9SurfaceLockRect(lockRectCoreNs, lockRectShadowNs, lockRectBytes,
-                                        (flags & kD3DLockDiscard) != 0);
+  if (perfEnabled) {
+    dxmt9::perf::countD3D9SurfaceLockRect(lockRectCoreNs, lockRectShadowNs, lockRectBytes,
+                                          (flags & kD3DLockDiscard) != 0);
+  }
   if (s->ownerTex) {
     s->ownerTex->lockedLevels.insert(s->ownerLevel);
     if ((flags & kD3DLockReadOnly) != 0u) {

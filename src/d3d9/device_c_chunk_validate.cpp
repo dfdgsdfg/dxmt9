@@ -59,9 +59,22 @@ bool zeroBytes(std::span<const std::byte> bytes, std::uint64_t begin,
   if (begin > end || !rangeValid(bytes.size(), begin, end - begin)) {
     return false;
   }
-  return std::all_of(bytes.begin() + static_cast<std::ptrdiff_t>(begin),
-                     bytes.begin() + static_cast<std::ptrdiff_t>(end),
-                     [](std::byte value) { return value == std::byte{0}; });
+  if (begin == end) {
+    return true;
+  }
+  const auto* ptr = bytes.data() + begin;
+  std::size_t remaining = static_cast<std::size_t>(end - begin);
+  while (remaining >= sizeof(std::uint64_t)) {
+    std::uint64_t word = 0u;
+    std::memcpy(&word, ptr, sizeof(word));
+    if (word != 0u) return false;
+    ptr += sizeof(std::uint64_t);
+    remaining -= sizeof(std::uint64_t);
+  }
+  while (remaining-- > 0u) {
+    if (*ptr++ != std::byte{0}) return false;
+  }
+  return true;
 }
 
 template <typename T>
@@ -311,11 +324,6 @@ CommandChunkValidationResult validateFixedRecord(
   return CommandChunkValidationResult{.status = CommandChunkValidationStatus::Valid};
 }
 
-bool sectionSlotAt(std::span<const std::byte> bytes, std::uint32_t offset,
-                   std::uint32_t& slot) {
-  return load(bytes, offset, slot);
-}
-
 CommandChunkValidationResult validateSectionElements(
     const D9CCommandChunkWireSectionDesc& desc,
     std::span<const std::byte> bytes,
@@ -323,9 +331,32 @@ CommandChunkValidationResult validateSectionElements(
     const D9CCommandChunkWireRecordHeader& record,
     std::span<const D9CCommandChunkWireHandleEntry> handles,
     CommandChunkValidationScratch& scratch) {
+  switch (desc.kind) {
+    case D9C_COMMAND_CHUNK_SECTION_RENDER_STATE:
+    case D9C_COMMAND_CHUNK_SECTION_VIEWPORT:
+    case D9C_COMMAND_CHUNK_SECTION_SCISSOR:
+    case D9C_COMMAND_CHUNK_SECTION_MATERIAL:
+    case D9C_COMMAND_CHUNK_SECTION_TEXTURE_STAGE_STATE:
+    case D9C_COMMAND_CHUNK_SECTION_SAMPLER_STATE:
+    case D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA:
+    case D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA:
+      return CommandChunkValidationResult{
+          .status = CommandChunkValidationStatus::Valid};
+    default:
+      break;
+  }
   const auto* handleRule = sectionHandleFieldRule(desc.kind);
   std::uint32_t previousSlot = 0u;
+  std::uint32_t lastSlot = 0u;
   bool havePreviousSlot = false;
+  const bool slotOrderedSection =
+      desc.kind == D9C_COMMAND_CHUNK_SECTION_TEXTURE ||
+      desc.kind == D9C_COMMAND_CHUNK_SECTION_STREAM ||
+      desc.kind == D9C_COMMAND_CHUNK_SECTION_SHADER ||
+      desc.kind == D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET ||
+      desc.kind == D9C_COMMAND_CHUNK_SECTION_CLIP_PLANE ||
+      desc.kind == D9C_COMMAND_CHUNK_SECTION_LIGHT ||
+      desc.kind == D9C_COMMAND_CHUNK_SECTION_LIGHT_ENABLE;
   for (std::uint32_t i = 0u; i < desc.count; ++i) {
     const auto elementOffset = static_cast<std::uint64_t>(i) * desc.elementSize;
     if (handleRule) {
@@ -483,26 +514,12 @@ CommandChunkValidationResult validateSectionElements(
         break;
     }
 
-    const bool slotOrderedSection =
-        desc.kind == D9C_COMMAND_CHUNK_SECTION_TEXTURE ||
-        desc.kind == D9C_COMMAND_CHUNK_SECTION_STREAM ||
-        desc.kind == D9C_COMMAND_CHUNK_SECTION_SHADER ||
-        desc.kind == D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET ||
-        desc.kind == D9C_COMMAND_CHUNK_SECTION_CLIP_PLANE ||
-        desc.kind == D9C_COMMAND_CHUNK_SECTION_LIGHT ||
-        desc.kind == D9C_COMMAND_CHUNK_SECTION_LIGHT_ENABLE;
     if (slotOrderedSection) {
-      if (havePreviousSlot && previousSlot <= [&] {
-            std::uint32_t prior = 0u;
-            sectionSlotAt(bytes,
-                          static_cast<std::uint32_t>((i - 1u) *
-                                                     desc.elementSize),
-                          prior);
-            return prior;
-          }()) {
+      if (havePreviousSlot && previousSlot <= lastSlot) {
         return failure(CommandChunkValidationStatus::InvalidSectionSchema, recordIndex,
                        sectionIndex);
       }
+      lastSlot = previousSlot;
       havePreviousSlot = true;
     }
   }
@@ -569,6 +586,28 @@ CommandChunkValidationResult validateSparseRecord(
       break;
     default:
       break;
+  }
+
+  if (draw.sectionCount == 0u) {
+    if (draw.sectionTableOffset != sizeof(draw) ||
+        draw.sectionPayloadOffset != sizeof(draw)) {
+      return failure(CommandChunkValidationStatus::InvalidSectionTable,
+                     recordIndex);
+    }
+    if (payload.size() != sizeof(draw)) {
+      return failure(CommandChunkValidationStatus::NonCanonicalPayloadLayout,
+                     recordIndex);
+    }
+    if ((draw.flags & D9C_COMMAND_CHUNK_DRAW_FLAG_FULL_SNAPSHOT) != 0u) {
+      return failure(CommandChunkValidationStatus::InvalidFullSnapshot,
+                     recordIndex);
+    }
+    if (record.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
+        record.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) {
+      return failure(CommandChunkValidationStatus::InvalidUpData, recordIndex);
+    }
+    return CommandChunkValidationResult{
+        .status = CommandChunkValidationStatus::Valid};
   }
 
   std::uint64_t tableBytes = 0u;
@@ -849,7 +888,7 @@ CommandChunkValidationResult validateCanonicalRegions(
         handleEnd > candidate.handles.size())
       return failure(CommandChunkValidationStatus::NonCanonicalHandleSlice, i);
     expectedFirstHandle = handleEnd;
-    if (record.handleCount <= 8u) {
+    if (record.handleCount > 1u && record.handleCount <= 8u) {
       for (std::uint32_t a = record.firstHandle; a < handleEnd; ++a) {
         for (std::uint32_t b = a + 1u; b < handleEnd; ++b) {
           const auto& left = candidate.handles[a];
@@ -860,7 +899,7 @@ CommandChunkValidationResult validateCanonicalRegions(
                            kNoIndex, b);
         }
       }
-    } else {
+    } else if (record.handleCount > 8u) {
       constexpr std::uint32_t kStackSlots = 128u;
       std::array<std::uint32_t, kStackSlots> stackTable;
       std::vector<std::uint32_t> heapTable;
