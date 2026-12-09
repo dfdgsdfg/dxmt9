@@ -1598,7 +1598,7 @@ void inlineConstDeltaAllSixRanges() {
   std::uint32_t seed = 1u;
   for (const auto& spec : specs) {
     spec.shadow->values.assign(spec.regs * spec.elemSize, 0u);
-    spec.shadow->dirtyElems.assign(spec.regs, 0u);
+    spec.shadow->dirtyWords = {};
     for (std::size_t i = 0; i < spec.shadow->values.size(); ++i) {
       spec.shadow->values[i] = static_cast<std::uint8_t>((i * seed) & 0xFFu);
     }
@@ -1616,7 +1616,7 @@ void inlineConstDeltaSingleRange() {
   f.inlineConstDelta = true;
   auto& sh = f.constants.vsConstF;
   sh.values.assign(256u * 16u, 0u);
-  sh.dirtyElems.assign(256u, 0u);
+  sh.dirtyWords = {};
   for (std::size_t i = 0; i < sh.values.size(); ++i) {
     sh.values[i] = static_cast<std::uint8_t>(i & 0xFFu);
   }
@@ -1712,7 +1712,7 @@ void productionOwnerPlanAllCategoryDifferential() {
     constant.shadow->values.assign(
         constant.registers * constant.elementBytes,
         static_cast<std::uint8_t>(seed));
-    constant.shadow->dirtyElems.assign(constant.registers, 0u);
+    constant.shadow->dirtyWords = {};
     constant.shadow->dirtyStart = seed % 2u;
     constant.shadow->dirtyEnd = constant.shadow->dirtyStart + 1u;
     ++seed;
@@ -1787,7 +1787,7 @@ Fixture inlineConstantMaskFixture(bool inlineConstDelta,
     // producer's borrowed source span.
     shadow.values.assign(elementBytes * 2u,
                          static_cast<std::uint8_t>(0x20u + family));
-    shadow.dirtyElems = {1u, 0u};
+    shadow.dirtyWords = {1ull << 0u, 0ull, 0ull, 0ull};
     shadow.dirtyStart = 0u;
     shadow.dirtyEnd = 1u;
   }
@@ -1880,11 +1880,8 @@ void productionOwnerInlineConstantRangeMaskMatrix() {
             (mask & (1u << family)) != 0u;
         check(shadow.dirty() == expectedDirty,
               "represented constant family clears while unrepresented stays dirty");
-        if (!shadow.dirtyElems.empty()) {
-          check(shadow.dirtyElems[0] == (expectedDirty ? 1u : 0u) &&
-                    shadow.dirtyElems[1] == 0u,
-                "mask matrix preserves exact per-element dirty membership");
-        }
+        check(shadow.isDirty(0u) == expectedDirty && !shadow.isDirty(1u),
+              "mask matrix preserves exact per-element dirty membership");
       }
       ++cases;
     }
@@ -1984,7 +1981,7 @@ void productionOwnerInlineConstantPlanReuseAndRangeRetries() {
       if (clearRange) {
         shadow.clear();
       } else {
-        shadow.dirtyElems = {0u, 1u};
+        shadow.dirtyWords = {1ull << 1u, 0ull, 0ull, 0ull};
         shadow.dirtyStart = 1u;
         shadow.dirtyEnd = 2u;
       }
@@ -2012,7 +2009,7 @@ void productionOwnerInlineConstantPlanReuseAndRangeRetries() {
             "stale or cleared represented family rejects atomically");
 
       // Repair the current source and retry through the same plan object.
-      shadow.dirtyElems = {1u, 0u};
+      shadow.dirtyWords = {1ull << 0u, 0ull, 0ull, 0ull};
       shadow.dirtyStart = 0u;
       shadow.dirtyEnd = 1u;
       check(guard.withCapability(
@@ -2643,7 +2640,7 @@ void inlineConstAppendFailurePreservesDirtyRange() {
                        D9C_COMMAND_RECORD_DRAW_PRIMITIVE);
   auto& range = f.constants.vsConstF;
   range.values.assign(16u, 0x5au);
-  range.dirtyElems.assign(1u, 1u);
+  range.dirtyWords = {1ull, 0ull, 0ull, 0ull};
   range.dirtyStart = 0u;
   range.dirtyEnd = 1u;
 
@@ -3034,7 +3031,7 @@ void productionOwnerRejectsMutatedSourcesAtomically() {
   constantFixture.shadow.writer().pendingRenderStatesTyped().set(
       renderStateSlotKey(4u), 44u);
   constantFixture.constants.vsConstF.values.assign(32u, 0x11u);
-  constantFixture.constants.vsConstF.dirtyElems.assign(2u, 1u);
+  constantFixture.constants.vsConstF.markDirtyRange(0u, 2u);
   constantFixture.constants.vsConstF.dirtyStart = 0u;
   constantFixture.constants.vsConstF.dirtyEnd = 1u;
 
@@ -3485,7 +3482,7 @@ void sparsePlanReuseClearsRichSourcesAndDestination() {
   for (const auto& range : ranges) {
     range.shadow->values.assign(range.registers * range.elementBytes,
                                 static_cast<std::uint8_t>(seed));
-    range.shadow->dirtyElems.assign(range.registers, 0u);
+    range.shadow->dirtyWords = {};
     range.shadow->dirtyStart = seed % 3u;
     range.shadow->dirtyEnd = range.shadow->dirtyStart + 2u;
     ++seed;
@@ -3596,7 +3593,7 @@ void sparsePlanConstantFamilyABA() {
   a.params.recordType = D9C_COMMAND_RECORD_APPLY_STATE;
   a.inlineConstDelta = true;
   a.constants.vsConstF.values.assign(64u, 0x11u);
-  a.constants.vsConstF.dirtyElems.assign(4u, 0u);
+  a.constants.vsConstF.dirtyWords = {};
   a.constants.vsConstF.dirtyStart = 1u;
   a.constants.vsConstF.dirtyEnd = 3u;
 
@@ -3605,7 +3602,7 @@ void sparsePlanConstantFamilyABA() {
   b.params.recordType = D9C_COMMAND_RECORD_APPLY_STATE;
   b.inlineConstDelta = true;
   b.constants.psConstB.values.assign(16u, 0x22u);
-  b.constants.psConstB.dirtyElems.assign(4u, 0u);
+  b.constants.psConstB.dirtyWords = {};
   b.constants.psConstB.dirtyStart = 2u;
   b.constants.psConstB.dirtyEnd = 4u;
 
@@ -3614,7 +3611,7 @@ void sparsePlanConstantFamilyABA() {
   aAgain.params.recordType = D9C_COMMAND_RECORD_APPLY_STATE;
   aAgain.inlineConstDelta = true;
   aAgain.constants.vsConstF.values.assign(64u, 0x33u);
-  aAgain.constants.vsConstF.dirtyElems.assign(4u, 0u);
+  aAgain.constants.vsConstF.dirtyWords = {};
   aAgain.constants.vsConstF.dirtyStart = 0u;
   aAgain.constants.vsConstF.dirtyEnd = 1u;
 
@@ -3695,7 +3692,7 @@ void sparsePlanFailedPreparationCleanRetry() {
   failed.bindings.vdecl =
       publishedRef(&vdecl0, D9C_CHUNK_HANDLE_KIND_VERTEX_DECL);
   failed.constants.vsConstF.values.assign(16u, 0x44u);
-  failed.constants.vsConstF.dirtyElems.assign(256u, 0u);
+  failed.constants.vsConstF.dirtyWords = {};
   failed.constants.vsConstF.dirtyStart = 256u;
   failed.constants.vsConstF.dirtyEnd = 257u;
   pe::SparseStatePlan plan{};

@@ -739,3 +739,18 @@ present_cb_split_prop_spec = executable(
 )
 test('dxmt9-present-cb-split-prop-spec', present_cb_split_prop_spec,
      env: dxmt9_native_test_env)
+
+lock_free_handle_cache_prop_spec = executable(
+  'dxmt9-lock-free-handle-cache-prop-spec',
+  'lock_free_handle_cache_prop_spec.cpp',
+  include_directories: [
+    dxmt9_inc,
+    include_directories('../../../src/d3d9'),
+    include_directories('../../../src/dxmt9'),
+  ],
+  dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep,
+                 dependency('threads')],
+  link_args: dxmt9_test_link_args,
+)
+test('dxmt9-lock-free-handle-cache-prop-spec', lock_free_handle_cache_prop_spec,
+     env: dxmt9_native_test_env)

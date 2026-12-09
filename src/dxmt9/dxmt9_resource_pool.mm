@@ -244,6 +244,30 @@ const SurfaceRecord* Pool::findSurface(u64 handle) const noexcept {
   return surfaceArena_.find(handle);
 }
 
+BufferRecord* Pool::findBuffer(u64 handle, BufferHandleCache& cache) noexcept {
+  return bufferArena_.findCached(handle, cache);
+}
+
+const BufferRecord* Pool::findBuffer(u64 handle, BufferHandleCache& cache) const noexcept {
+  return bufferArena_.findCached(handle, cache);
+}
+
+TextureRecord* Pool::findTexture(u64 handle, TextureHandleCache& cache) noexcept {
+  return textureArena_.findCached(handle, cache);
+}
+
+const TextureRecord* Pool::findTexture(u64 handle, TextureHandleCache& cache) const noexcept {
+  return textureArena_.findCached(handle, cache);
+}
+
+SurfaceRecord* Pool::findSurface(u64 handle, SurfaceHandleCache& cache) noexcept {
+  return surfaceArena_.findCached(handle, cache);
+}
+
+const SurfaceRecord* Pool::findSurface(u64 handle, SurfaceHandleCache& cache) const noexcept {
+  return surfaceArena_.findCached(handle, cache);
+}
+
 namespace {
 struct TextureSubresource {
   u32 mipLevel = 0;

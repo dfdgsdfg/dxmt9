@@ -576,16 +576,16 @@ void compactSectionGatingAndClosedConstantRollback() {
         values.fill(value);
         auto& ns = narrowConstants.*family.shadow;
         ns.values.assign(2u * family.bytes, static_cast<std::uint8_t>(value));
-        ns.dirtyElems = {0u, 1u};
+        ns.dirtyWords = {1ull << 1u, 0ull, 0ull, 0ull};
         ns.dirtyStart = 1u;
         ns.dirtyEnd = 2u;
         if (scenario == 1u) {
-          ns.dirtyElems = {1u, 0u};
+          ns.dirtyWords = {1ull << 0u, 0ull, 0ull, 0ull};
           ns.dirtyStart = 0u;
           ns.dirtyEnd = 1u;
         }
         fullConstants.*family.shadow = ns;
-        const auto dirtyBefore = ns.dirtyElems;
+        const auto dirtyBefore = ns.dirtyWords;
         PeSemanticConstantRecordInput input{};
         input.producer = family.producer;
         input.recordType = peSemanticRecordTypeForProducer(family.producer);
@@ -612,9 +612,9 @@ void compactSectionGatingAndClosedConstantRollback() {
                   surface.refs == 4u,
               "constant failure and success leave prefix pin ownership intact");
         const auto& fs = fullConstants.*family.shadow;
-        check(ns.values == fs.values && ns.dirtyElems == fs.dirtyElems &&
+        check(ns.values == fs.values && ns.dirtyWords == fs.dirtyWords &&
                   ns.dirtyStart == fs.dirtyStart && ns.dirtyEnd == fs.dirtyEnd &&
-                  (accepted ? !ns.dirty() : ns.dirtyElems == dirtyBefore),
+                  (accepted ? !ns.dirty() : ns.dirtyWords == dirtyBefore),
               "closed and full settlement preserve identical shadow effects");
         if (accepted) {
           check(appendSetConstants(canonical, input.recordType, 1u, 1u, input.constantBytes),
@@ -2856,7 +2856,7 @@ void realCompactQuotaDenialAndLayoutReference() {
   const auto seedConstant = [](ConstShadow& shadow, std::size_t bytes,
                                std::uint8_t value) {
     shadow.values.assign(bytes, value);
-    shadow.dirtyElems.assign(1u, 1u);
+    shadow.markDirtyRange(0u, 1u);
     shadow.dirtyStart = 0u;
     shadow.dirtyEnd = 1u;
   };
@@ -8080,7 +8080,7 @@ void compactAppendQuotaProofAndRollback() {
     PeConstShadowBlock constants{};
     if (variableBytes) {
       constants.vsConstF.values.assign(16u, 0x71u);
-      constants.vsConstF.dirtyElems.assign(1u, 1u);
+      constants.vsConstF.markDirtyRange(0u, 1u);
       constants.vsConstF.dirtyStart = 0u;
       constants.vsConstF.dirtyEnd = 1u;
     } else {
@@ -9357,19 +9357,19 @@ void handleFreeDrawFastPathDifferential() {
 
   auto populateConsts = [](PeConstShadowBlock& c) {
     c.vsConstF.values.assign(48u, 0x3cu);
-    c.vsConstF.dirtyElems.assign(3u, 1u);
+    c.vsConstF.markDirtyRange(0u, 3u);
     c.vsConstF.dirtyStart = 1u;
     c.vsConstF.dirtyEnd = 3u;
     c.vsConstI.values.assign(32u, 0x1au);
-    c.vsConstI.dirtyElems.assign(2u, 1u);
+    c.vsConstI.markDirtyRange(0u, 2u);
     c.vsConstI.dirtyStart = 0u;
     c.vsConstI.dirtyEnd = 2u;
     c.psConstF.values.assign(32u, 0x55u);
-    c.psConstF.dirtyElems.assign(2u, 1u);
+    c.psConstF.markDirtyRange(0u, 2u);
     c.psConstF.dirtyStart = 1u;
     c.psConstF.dirtyEnd = 2u;
     c.psConstB.values.assign(8u, 0x01u);
-    c.psConstB.dirtyElems.assign(2u, 1u);
+    c.psConstB.markDirtyRange(0u, 2u);
     c.psConstB.dirtyStart = 0u;
     c.psConstB.dirtyEnd = 2u;
   };
@@ -9509,7 +9509,7 @@ void handleFreeDrawFastPathDifferential() {
 
   // Exceed MaxSemanticBytes (128): 10 * 16B = 160B > 128B
   dirtyConst.vsConstF.values.assign(160u, 0x22u);
-  dirtyConst.vsConstF.dirtyElems.assign(10u, 1u);
+  dirtyConst.vsConstF.markDirtyRange(0u, 10u);
   dirtyConst.vsConstF.dirtyStart = 0u;
   dirtyConst.vsConstF.dirtyEnd = 10u;
   check(!small.tryAppendHandleFreeDrawRecord(
@@ -9613,11 +9613,11 @@ void directSparseDrawFastPathDifferential() {
     s.writer().pendingSamplerStatesTyped().set(samp, stype, 3u);
 
     c.vsConstF.values.assign(32u, 0x44u);
-    c.vsConstF.dirtyElems.assign(2u, 1u);
+    c.vsConstF.markDirtyRange(0u, 2u);
     c.vsConstF.dirtyStart = 0u;
     c.vsConstF.dirtyEnd = 2u;
     c.psConstF.values.assign(16u, 0x77u);
-    c.psConstF.dirtyElems.assign(1u, 1u);
+    c.psConstF.markDirtyRange(0u, 1u);
     c.psConstF.dirtyStart = 0u;
     c.psConstF.dirtyEnd = 1u;
   };

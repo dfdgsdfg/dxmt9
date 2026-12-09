@@ -17,6 +17,7 @@ struct DirectDrawResourceAdapter {
   bool (*resolveVertexDecl)(void*, core::Handle, core::VertexDeclSnapshot&) noexcept = nullptr;
   bool (*resolveIndexType)(void*, core::Handle, core::IndexType&) noexcept = nullptr;
   bool (*resolveTextureLod)(void*, core::Handle, std::uint32_t&) noexcept = nullptr;
+  std::uint64_t (*metadataEpoch)(void*) noexcept = nullptr;
   void* userdata = nullptr;
 };
 

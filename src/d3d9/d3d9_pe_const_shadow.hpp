@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -17,61 +18,71 @@
 #include <vector>
 
 struct ConstShadow {
+    static constexpr std::size_t kMaxRegisters = 256u;
     std::vector<std::uint8_t> values;
-    std::vector<std::uint8_t> dirtyElems;
+    std::array<std::uint64_t, 4> dirtyWords{};
     std::uint32_t dirtyStart = 0;
     std::uint32_t dirtyEnd = 0;
 
-    bool dirty() const {
+    bool isDirty(std::uint32_t reg) const noexcept {
+        return reg < kMaxRegisters &&
+               ((dirtyWords[reg >> 6] >> (reg & 63u)) & 1ull) != 0ull;
+    }
+    void markDirty(std::uint32_t reg) noexcept {
+        if (reg < kMaxRegisters) {
+            dirtyWords[reg >> 6] |= (std::uint64_t{1} << (reg & 63u));
+        }
+    }
+    void markDirtyRange(std::uint32_t start, std::uint32_t end) noexcept {
+        const std::uint32_t clampedEnd =
+            std::min<std::uint32_t>(end, static_cast<std::uint32_t>(kMaxRegisters));
+        if (start >= clampedEnd) return;
+        const std::uint32_t firstWord = start >> 6;
+        const std::uint32_t lastWord = (clampedEnd - 1u) >> 6;
+        for (std::uint32_t w = firstWord; w <= lastWord; ++w) {
+            const std::uint32_t lo = (w == firstWord) ? (start & 63u) : 0u;
+            const std::uint32_t hi = (w == lastWord) ? (((clampedEnd - 1u) & 63u) + 1u) : 64u;
+            const std::uint64_t mask = (hi == 64u)
+                ? (~std::uint64_t{0} << lo)
+                : (((std::uint64_t{1} << hi) - 1u) & (~std::uint64_t{0} << lo));
+            dirtyWords[w] |= mask;
+        }
+    }
+    std::uint32_t countDirtyInRange(std::uint32_t start, std::uint32_t end) const noexcept {
+        const std::uint32_t clampedEnd =
+            std::min<std::uint32_t>(end, static_cast<std::uint32_t>(kMaxRegisters));
+        if (start >= clampedEnd) return 0u;
+        std::uint32_t count = 0u;
+        const std::uint32_t firstWord = start >> 6;
+        const std::uint32_t lastWord = (clampedEnd - 1u) >> 6;
+        for (std::uint32_t w = firstWord; w <= lastWord; ++w) {
+            const std::uint32_t lo = (w == firstWord) ? (start & 63u) : 0u;
+            const std::uint32_t hi = (w == lastWord) ? (((clampedEnd - 1u) & 63u) + 1u) : 64u;
+            const std::uint64_t mask = (hi == 64u)
+                ? (~std::uint64_t{0} << lo)
+                : (((std::uint64_t{1} << hi) - 1u) & (~std::uint64_t{0} << lo));
+            count += static_cast<std::uint32_t>(std::popcount(dirtyWords[w] & mask));
+        }
+        return count;
+    }
+
+    bool dirty() const noexcept {
         return dirtyEnd > dirtyStart;
     }
-    void clear() {
-        if (!dirty()) {
-            dirtyStart = dirtyEnd = 0;
-            return;
-        }
-        // Every production writer grows this interval to contain each element
-        // it marks; clean holes inside the interval are valid. Keep the
-        // historical materialized extent untouched and settle only that
-        // bounded interval; the full dirtyElems vector may be much larger
-        // after a high-register write.
-        std::fill(dirtyElems.begin() + dirtyStart,
-                  dirtyElems.begin() + dirtyEnd, std::uint8_t{0});
+    void clear() noexcept {
+        dirtyWords = {};
         dirtyStart = dirtyEnd = 0;
     }
-    void reset() {
+    void reset() noexcept {
         values.clear();
-        dirtyElems.clear();
+        dirtyWords = {};
         dirtyStart = dirtyEnd = 0;
     }
 
     // Pre-allocate storage capacity (not size) to the caller-supplied
-    // D3D9 register-file cap, without changing values.size(),
-    // dirtyElems.size(), or dirty state.
-    //
-    // This must reserve() rather than resize(): values.size() is
-    // load-bearing outside this file as "how many registers have ever
-    // actually been touched" -- D3D9StateBlockShadow capture does
-    // `out.vsConstF = peConsts_.vsConstF.values` wholesale
-    // (d3d9_pe_device.cpp), and stateblock replay derives the restore
-    // count directly from that vector's size
-    // (`saved_.vsConstF.size() / kFloatVecSize` in the state-block Apply
-    // preparation path) to call
-    // `SetVertexShaderConstantF(0, data, count)`. If this pre-sized
-    // values up to the full register-file cap, every stateblock capture
-    // would restore the whole cap's worth of registers -- including ones
-    // the app never set, as zero -- instead of only the registers the app
-    // actually touched, which is an observable wire/behavior change.
-    // touchConstShadow's existing `if (values.size() < needed)
-    // values.resize(needed)` remains the sole path that grows size(); with
-    // capacity already reserved here, that resize no longer reallocates or
-    // copies for any span within the reserved cap, which is the actual hot
-    // cost this removes. reset() -> values.clear() drops size() back to 0
-    // but (per the standard) preserves capacity, so the reservation survives
-    // a stateblock End/reset cycle without re-establishing it.
-    void reserveCapacity(std::size_t byteCap, std::size_t elemCap) {
+    // D3D9 register-file cap, without changing values.size() or dirty state.
+    void reserveCapacity(std::size_t byteCap, std::size_t = 0u) {
         values.reserve(byteCap);
-        dirtyElems.reserve(elemCap);
     }
 };
 
@@ -504,15 +515,11 @@ inline void ValidatedConstWrite<ElemSize>::applyNonEmpty(
     const void* data) {
     const std::uint32_t count = end - start;
     const std::size_t needed = static_cast<std::size_t>(end) * ElemSize;
-    const std::size_t neededElems = end;
     if (shadow.values.size() < needed) shadow.values.resize(needed);
-    if (shadow.dirtyElems.size() < neededElems)
-        shadow.dirtyElems.resize(neededElems);
 
-    // Both stores are stable after materialization: the loop neither grows
+    // Storage is stable after materialization: the loop neither grows
     // storage nor calls out. Keep these borrows local to this one write.
     auto* const values = shadow.values.data();
-    auto* const dirtyElems = shadow.dirtyElems.data();
     const auto* source = static_cast<const std::uint8_t*>(data);
     std::uint32_t firstChanged = count;
     std::uint32_t lastChanged = 0u;
@@ -529,7 +536,7 @@ inline void ValidatedConstWrite<ElemSize>::applyNonEmpty(
         const auto* element = source + static_cast<std::size_t>(i) * ElemSize;
         constShadowFixedElemCopy<ElemSize>(values + offset,
                                            element);
-        dirtyElems[reg] = 1u;
+        shadow.markDirty(reg);
         firstChanged = std::min(firstChanged, i);
         lastChanged = i + 1u;
     }
@@ -590,13 +597,9 @@ inline ConstShadowTransitionResult reduceConstShadowTransitionUnobserved(
     }
     const std::uint64_t needed64 = end64 * elemSize;
     const std::size_t oldValueSize = shadow.values.size();
-    const std::size_t oldElemSize = shadow.dirtyElems.size();
     const std::size_t needed = static_cast<std::size_t>(needed64);
-    const std::size_t neededElems = static_cast<std::size_t>(end64);
     if (mode == ConstShadowTransitionMode::Apply) {
         if (shadow.values.size() < needed) shadow.values.resize(needed);
-        if (shadow.dirtyElems.size() < neededElems)
-            shadow.dirtyElems.resize(neededElems);
     }
 
     bool changed = false;
@@ -620,8 +623,7 @@ inline ConstShadowTransitionResult reduceConstShadowTransitionUnobserved(
                 .origin = dxmt9::d3d9::pe::WriteOrigin::ExplicitSet,
                 .liveContains = liveContains,
                 .liveEquals = equals,
-                .pendingContains =
-                    reg < oldElemSize && shadow.dirtyElems[reg] != 0u,
+                .pendingContains = shadow.isDirty(reg),
             });
         result.valid = result.valid && plan.valid();
         result.writeLive = result.writeLive || plan.writeLive();
@@ -634,7 +636,7 @@ inline ConstShadowTransitionResult reduceConstShadowTransitionUnobserved(
         }
         const auto* element = source + static_cast<std::size_t>(i) * elemSize;
         std::memcpy(shadow.values.data() + offset, element, elemSize);
-        shadow.dirtyElems[reg] = 1u;
+        shadow.markDirty(reg);
         changed = true;
         firstChanged = std::min(firstChanged, i);
         lastChanged = i + 1u;

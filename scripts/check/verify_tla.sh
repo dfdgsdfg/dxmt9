@@ -63,12 +63,13 @@ normal_models=(
   AsyncPsoPrefetch
   InlineTextureStaging
   PresentCbSplit
+  LockFreeHandleCache
 )
 
-expected_normal_count=53
+expected_normal_count=54
 expected_progress_count=4
-expected_counterexample_count=133
-expected_cfg_count=190
+expected_counterexample_count=135
+expected_cfg_count=193
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -245,6 +246,8 @@ counterexample_models=(
   "InlineTextureStaging|.skip-relock-wait.counterexample|Invariant NoConcurrentHostAndStagingRead is violated"
   "PresentCbSplit|.complete-before-offscreen.counterexample|Invariant CompleteOnlyAfterAllPrefixAndPresent is violated"
   "PresentCbSplit|.drop-prefix-error.counterexample|Invariant NoDroppedPrefixError is violated"
+  "LockFreeHandleCache|.stale-after-reclaim.counterexample|Invariant NoStaleRecordRead is violated"
+  "LockFreeHandleCache|.stale-after-rename.counterexample|Invariant ObservedBackingMatchesActive is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept

@@ -224,7 +224,7 @@ extern "C" Dxmt9PeStateBlockResult dxmt9_ephyra_pe_recorder_stateblock(
             [&](ConstShadow& sh, size_t family) -> int32_t {
               const size_t elemSz = kBankElemSize[family];
               for (uint32_t reg = sh.dirtyStart; reg < sh.dirtyEnd; ++reg) {
-                if (!sh.dirtyElems[reg]) continue;
+                if (!sh.isDirty(reg)) continue;
                 const size_t off = reg * elemSz;
                 if (sh.values.size() < off + elemSz ||
                     std::memcmp(sh.values.data() + off,

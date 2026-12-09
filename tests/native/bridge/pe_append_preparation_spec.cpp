@@ -260,7 +260,7 @@ void constantDifferentialAndSettlement() {
       values.fill(step == 1u ? std::byte{0x52} : std::byte{0x31});
       auto& shadow = constants.*family.shadow;
       shadow.values.assign(family.bytes, std::uint8_t{0x31});
-      shadow.dirtyElems = {1u};
+      shadow.dirtyWords = {1ull, 0ull, 0ull, 0ull};
       shadow.dirtyStart = 0u;
       shadow.dirtyEnd = 1u;
       referenceConstants.*family.shadow = shadow;
@@ -284,7 +284,7 @@ void constantDifferentialAndSettlement() {
       check(accepted == !fail && accepted == expected &&
                 actual.lastAdmissionFailure() == reference.lastAdmissionFailure() &&
                 shadow.dirty() == fail &&
-                shadow.dirtyElems == (referenceConstants.*family.shadow).dirtyElems &&
+                shadow.dirtyWords == (referenceConstants.*family.shadow).dirtyWords &&
                 wire(actual) == wire(reference),
             "six constant families preserve A/B/A, real settlement failure, retry and bytes");
       if (accepted)

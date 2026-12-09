@@ -539,6 +539,10 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
       out = it->second;
       return true;
     };
+    draw.metadataEpoch = [](void* ctx) noexcept {
+      auto* owner = static_cast<const D9CDevice*>(ctx);
+      return owner->directMetadataEpoch.load(std::memory_order_acquire);
+    };
     direct_wire::DirectQueryIssueAdapter query;
     query.userdata = d;
     query.issue = [](void* ctx, std::uint64_t identity, std::uint32_t flags,

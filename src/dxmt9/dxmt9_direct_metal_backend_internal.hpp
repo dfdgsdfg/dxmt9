@@ -257,9 +257,23 @@ private:
   bool ensureStaticFanIndexBuffer(std::uint32_t primitiveCount);
 
   CommandQueue& queue_;
-  // Ingress retains these identities through chunk completion. Never reuse
-  // metadata across beginChunk: handles and texture LOD can change there.
+  mutable resources::BufferHandleCache bufHandleCache_{};
+  mutable resources::TextureHandleCache texHandleCache_{};
+  mutable resources::SurfaceHandleCache surfHandleCache_{};
+  resources::BufferRecord* findCachedBuffer(std::uint64_t handle) const noexcept {
+    return queue_.pool().findBuffer(handle, bufHandleCache_);
+  }
+  resources::TextureRecord* findCachedTexture(std::uint64_t handle) const noexcept {
+    return queue_.pool().findTexture(handle, texHandleCache_);
+  }
+  resources::SurfaceRecord* findCachedSurface(std::uint64_t handle) const noexcept {
+    return queue_.pool().findSurface(handle, surfHandleCache_);
+  }
+  // Ingress retains these identities through chunk completion. Retain
+  // resolved metadata across chunks while the device metadata epoch is unchanged.
   DirectDrawResourceAdapter cachedDrawAdapter_{};
+  void* lastMetadataUserdata_ = nullptr;
+  std::uint64_t lastMetadataEpoch_ = 0u;
   bool chunkSnapshotsBound_ = false;
   core::Handle cachedVsHandle_{}, cachedPsHandle_{}, cachedDeclHandle_{}, cachedIbHandle_{};
   core::ShaderRef cachedVsRef_{}, cachedPsRef_{};
@@ -332,6 +346,7 @@ private:
   state::SamplerLodBias lastLodBias_{};
   bool lastBoundSamplerLodBias_ = false;
   bool hasBoundFfpVs_ = false;
+  bool lastFfpVsWasCompact_ = false;
   std::array<std::byte, (sizeof(state::FfpVsConsts) + 15u) & ~std::size_t{15u}>
       lastFfpVsUpload_{};
   bool hasBoundFfpPs_ = false;

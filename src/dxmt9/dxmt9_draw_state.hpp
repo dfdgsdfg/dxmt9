@@ -94,6 +94,19 @@ struct FfpVsConsts {
 static_assert(sizeof(FfpVsConsts) == 2632,
               "FfpVsConsts layout must match MSL prelude declaration");
 
+struct alignas(16) ProgVsFixupConsts {
+  std::array<core::ClipPlane, core::kMaxClipPlanes> clipPlanes{};
+  std::array<f32, 2> halfPixelFixup{};
+  u32 clipPlaneMask = 0;
+  f32 pointSize = 1.0f;
+  f32 pointSizeMin = 1.0f;
+  f32 pointSizeMax = 64.0f;
+  f32 _pad0 = 0.0f;
+  f32 _pad1 = 0.0f;
+};
+static_assert(sizeof(ProgVsFixupConsts) == 128,
+              "ProgVsFixupConsts layout must match MSL prelude declaration");
+
 struct FfpPsConsts {
   std::array<f32, 4> textureFactor{1.0f, 1.0f, 1.0f, 1.0f};
   std::array<std::array<f32, 4>, core::kMaxTextureStages> stageConstants{};

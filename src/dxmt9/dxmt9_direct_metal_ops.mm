@@ -43,12 +43,13 @@ bool validSurface(const resources::SurfaceRecord* s) {
       s->desc.height <= std::uint32_t(std::numeric_limits<std::int32_t>::max());
 }
 void useSurfaceHeap(id<MTLBlitCommandEncoder> blit, resources::Pool& pool,
-    const resources::SurfaceRecord& s) {
+    resources::TextureHandleCache& texCache, const resources::SurfaceRecord& s) {
   if (pool.heapManager().usesResidencySet()) return;
-  if (auto* t = pool.findTexture(s.aliasTexture.value); t && t->isHeapBacked && t->heap.handle)
+  if (auto* t = pool.findTexture(s.aliasTexture.value, texCache); t && t->isHeapBacked && t->heap.handle)
     metal_direct::blitUseHeap(blit, metal_direct::mtlHeap(t->heap));
 }
 bool copySurface(WMT::CommandBuffer cb, resources::Pool& pool,
+    resources::TextureHandleCache& texCache,
     const resources::SurfaceRecord& src, const resources::SurfaceRecord& dst,
     const core::Rect& from, const core::Rect& to, bool resolve = false) {
   if (!validRect(from, src) || !validRect(to, dst) || src.desc.format != dst.desc.format ||
@@ -60,8 +61,8 @@ bool copySurface(WMT::CommandBuffer cb, resources::Pool& pool,
   @autoreleasepool {
     id<MTLBlitCommandEncoder> blit = [metal_direct::mtlCommandBuffer(cb) blitCommandEncoder];
     if (blit) {
-      useSurfaceHeap(blit, pool, src);
-      useSurfaceHeap(blit, pool, dst);
+      useSurfaceHeap(blit, pool, texCache, src);
+      useSurfaceHeap(blit, pool, texCache, dst);
       id<MTLTexture> srcTex = metal_direct::mtlTexture(
           WMT::Texture{resolve && src.resolveTexture ? src.resolveTexture.handle : src.texture.handle});
       id<MTLTexture> dstTex = metal_direct::mtlTexture(WMT::Texture{dst.texture.handle});
@@ -201,12 +202,12 @@ bool MetalDirectBackendOps::emitReadback(std::span<const std::byte> payload,
     std::span<const DirectWireHandleRef> handles) {
   D9CCommandChunkWireReadback wire{};
   if (failed_ || renderPassOpen_ || !decode(payload, wire)) return logDirectWireFailure(activeSeqId_);
-  auto* src = queue_.pool().findSurface(handleAt(handles, wire.srcHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE).value);
-  auto* dst = queue_.pool().findSurface(handleAt(handles, wire.dstHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE).value);
+  auto* src = findCachedSurface(handleAt(handles, wire.srcHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE).value);
+  auto* dst = findCachedSurface(handleAt(handles, wire.dstHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE).value);
   if (!validSurface(src) || !validSurface(dst) || !ensureActiveCommandBuffer() || !activeCommandBuffer_) return logDirectWireFailure(activeSeqId_);
   // The producer waits on the chunk tail; this copy must not commit a separate
   // CB or publish completion ahead of the direct queue's successful waterline.
-  if (!copySurface(activeCommandBuffer_, queue_.pool(), *src, *dst, fullRect(*src), fullRect(*dst), true))
+  if (!copySurface(activeCommandBuffer_, queue_.pool(), texHandleCache_, *src, *dst, fullRect(*src), fullRect(*dst), true))
     return false;
   activeCbHasEncodedWork_ = true;
   return true;
@@ -220,14 +221,14 @@ bool MetalDirectBackendOps::emitPresentTail(std::span<const std::byte> payload,
   const bool legacyNoSource = handles.empty() && wire.sourceHandleIndex == 0;
   if (!legacyNoSource && wire.sourceHandleIndex != D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX) {
     source = handleAt(handles, wire.sourceHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE);
-    if (!source || !validSurface(queue_.pool().findSurface(source.value))) return logDirectWireFailure(seq);
+    if (!source || !validSurface(findCachedSurface(source.value))) return logDirectWireFailure(seq);
   }
   const auto adapter = lookupDirectPresentDescAdapter(queue_);
   core::SwapDesc desc{};
   if (!adapter.buildSwapDesc || !adapter.buildSwapDesc(adapter.userdata, wire, source, seq, ordinal, desc) ||
       !desc.presentId || !desc.sourceSurface || !desc.width || !desc.height ||
       !desc.backBufferCount || !desc.maxFrameLatency ||
-      !validSurface(queue_.pool().findSurface(desc.sourceSurface.value)) ||
+      !validSurface(findCachedSurface(desc.sourceSurface.value)) ||
       (source && desc.sourceSurface != source)) {
     util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
         "present descriptor invalid seq=%llu ordinal=%llu hwnd=%llu id=%llu source=%llu size=%ux%u buffers=%u latency=%u",
@@ -249,10 +250,10 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
   if (failed_ || renderPassOpen_) return logDirectWireFailure(activeSeqId_);
   auto& pool = queue_.pool();
   auto surface = [&](std::uint32_t i) {
-    return pool.findSurface(handleAt(handles, i, D9C_CHUNK_HANDLE_KIND_SURFACE).value);
+    return findCachedSurface(handleAt(handles, i, D9C_CHUNK_HANDLE_KIND_SURFACE).value);
   };
   auto texture = [&](std::uint32_t i) {
-    return pool.findTexture(handleAt(handles, i, D9C_CHUNK_HANDLE_KIND_TEXTURE).value);
+    return findCachedTexture(handleAt(handles, i, D9C_CHUNK_HANDLE_KIND_TEXTURE).value);
   };
   auto ready = [&] { return ensureActiveCommandBuffer() && bool(activeCommandBuffer_); };
   if (type == D9C_COMMAND_RECORD_GENERATE_MIPMAPS) {
@@ -327,7 +328,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
     const std::int64_t y = w.hasDstPoint ? w.dstPoint.top : 0;
     const auto right = x + from.right - from.left, bottom = y + from.bottom - from.top;
     if (x < 0 || y < 0 || right > dst->desc.width || bottom > dst->desc.height || !ready()) return logDirectWireFailure(activeSeqId_);
-    if (!copySurface(activeCommandBuffer_, pool, *src, *dst, from,
+    if (!copySurface(activeCommandBuffer_, pool, texHandleCache_, *src, *dst, from,
         {std::int32_t(x), std::int32_t(y), std::int32_t(right), std::int32_t(bottom)}))
       return false;
     activeCbHasEncodedWork_ = true;
@@ -379,7 +380,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
     WMT::RenderPipelineState pipeline{};
     if (w.hasRect) {
       pipeline = queue_.pipelineCache().getOrBuildFillPipeline(WMT::Reference<WMT::Device>(queue_.device()),
-          color, static_cast<WMTPixelFormat>([dstTex pixelFormat]), &archive.reference(), &archive.path(),
+          static_cast<WMTPixelFormat>([dstTex pixelFormat]), &archive.reference(), &archive.path(),
           std::max(1u, core::sampleCount(dst->desc.multiSampleType))).get();
       if (!pipeline) return logDirectWireFailure(activeSeqId_);
     }
@@ -401,7 +402,9 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
         [desc release];
         if (encoder) {
           if (w.hasRect) {
+            const float rgba[4] = {color.r, color.g, color.b, color.a};
             [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipeline)];
+            [encoder setFragmentBytes:rgba length:sizeof(rgba) atIndex:0];
             [encoder setViewport:MTLViewport{0, 0, double(dst->desc.width), double(dst->desc.height), 0, 1}];
             [encoder setScissorRect:MTLScissorRect{std::uint64_t(r.left), std::uint64_t(r.top),
                 std::uint64_t(r.right - r.left), std::uint64_t(r.bottom - r.top)}];
@@ -426,7 +429,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
     if (src->desc.format == dst->desc.format && from.right - from.left == to.right - to.left &&
         from.bottom - from.top == to.bottom - to.top && !src->resolveTexture && !dst->resolveTexture &&
         core::sampleCount(src->desc.multiSampleType) <= 1 && core::sampleCount(dst->desc.multiSampleType) <= 1) {
-      if (!copySurface(activeCommandBuffer_, pool, *src, *dst, from, to)) return false;
+      if (!copySurface(activeCommandBuffer_, pool, texHandleCache_, *src, *dst, from, to)) return false;
       activeCbHasEncodedWork_ = true;
       return true;
     }

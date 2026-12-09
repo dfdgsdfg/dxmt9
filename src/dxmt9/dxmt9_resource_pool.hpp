@@ -161,6 +161,7 @@
 #include "dxmt9_upload_arena_lock_diag.hpp"
 #include "../winemetal/Metal.hpp"
 
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -414,6 +415,32 @@ enum class ResourceHandleKind : u64 {
   Surface = 3,
 };
 
+template <typename Record>
+struct HandleEncodeCache {
+  struct Entry {
+    u64 handle = 0;
+    Record* record = nullptr;
+    u32 gen = 0;
+  };
+  static constexpr std::size_t kCapacity = 256u;
+  const void* ownerArena = nullptr;
+  u64 observedEpoch = 0;
+  u32 cacheGen = 1;
+  std::array<Entry, kCapacity> entries{};
+
+  static constexpr std::size_t slotIndex(u64 handleValue) noexcept {
+    return static_cast<std::size_t>(handleValue) & (kCapacity - 1u);
+  }
+
+  void invalidate() noexcept {
+    ++cacheGen;
+    if (cacheGen == 0u) {
+      entries.fill({});
+      cacheGen = 1u;
+    }
+  }
+};
+
 // Slot-reuse + per-slot 24-bit generation handle arena. The ABA-safety
 // invariants of this pattern (a stale handle whose slot has been
 // re-occupied resolves to nullptr rather than aliasing onto the new
@@ -429,6 +456,7 @@ class HandleArena {
 
   core::Handle insert(Record&& record) {
     std::unique_lock lock(mutex_);
+    EpochWriteGuard epochGuard(structureEpoch_);
     u32 index = 0;
     if (!freeList_.empty()) {
       index = freeList_.back();
@@ -466,6 +494,51 @@ class HandleArena {
     }
     std::shared_lock lock(mutex_);
     return findUnlocked(handleValue);
+  }
+
+  // Encode-thread fast path (verified in LockFreeHandleCache.tla). When no
+  // structural/reclaim/backing mutation has bumped `structureEpoch_`, hits
+  // resolve lock-free after pre/post even-epoch validation.
+  Record* findCached(u64 handleValue, HandleEncodeCache<Record>& cache) noexcept {
+    if (!decode(handleValue)) {
+      return nullptr;
+    }
+    if (cache.ownerArena == this) {
+      const u64 e0 = structureEpoch_.load(std::memory_order_acquire);
+      if ((e0 & 1u) == 0u && e0 == cache.observedEpoch) {
+        const auto& entry = cache.entries[HandleEncodeCache<Record>::slotIndex(handleValue)];
+        if (entry.gen == cache.cacheGen && entry.handle == handleValue) {
+          std::atomic_thread_fence(std::memory_order_acquire);
+          if (structureEpoch_.load(std::memory_order_acquire) == e0) {
+            return entry.record;
+          }
+        }
+      }
+    }
+    std::shared_lock lock(mutex_);
+    Record* rec = findUnlocked(handleValue);
+    const u64 eLocked = structureEpoch_.load(std::memory_order_acquire);
+    if (cache.ownerArena != this || eLocked != cache.observedEpoch) {
+      cache.invalidate();
+      cache.ownerArena = this;
+      cache.observedEpoch = eLocked;
+    }
+    if (rec && (eLocked & 1u) == 0u) {
+      auto& entry = cache.entries[HandleEncodeCache<Record>::slotIndex(handleValue)];
+      entry.handle = handleValue;
+      entry.record = rec;
+      entry.gen = cache.cacheGen;
+    }
+    return rec;
+  }
+
+  const Record* findCached(u64 handleValue,
+                           HandleEncodeCache<Record>& cache) const noexcept {
+    return const_cast<HandleArena*>(this)->findCached(handleValue, cache);
+  }
+
+  u64 structureEpoch() const noexcept {
+    return structureEpoch_.load(std::memory_order_acquire);
   }
 
   template <typename Fn>
@@ -683,6 +756,7 @@ class HandleArena {
   template <typename BeforeErase>
   void clear(BeforeErase&& beforeErase) noexcept {
     std::unique_lock lock(mutex_);
+    EpochWriteGuard epochGuard(structureEpoch_);
     for (auto& slot : slots_) {
       if (slot.record) {
         beforeErase(*slot.record);
@@ -699,6 +773,16 @@ class HandleArena {
   }
 
  private:
+  struct EpochWriteGuard {
+    std::atomic<u64>& epoch;
+    explicit EpochWriteGuard(std::atomic<u64>& e) noexcept : epoch(e) {
+      epoch.fetch_add(1u, std::memory_order_acq_rel);
+    }
+    ~EpochWriteGuard() {
+      epoch.fetch_add(1u, std::memory_order_release);
+    }
+  };
+
   template <typename Fn>
   decltype(auto) withExclusiveLock(UploadLockOperation operation, Fn&& fn) {
     if constexpr (Kind == ResourceHandleKind::Buffer) {
@@ -706,10 +790,12 @@ class HandleArena {
         UploadArenaUniqueLockScope lock(mutex_, UploadLockSite::BufferArena,
                                         operation,
                                         UploadLockMode::Exclusive);
+        EpochWriteGuard epochGuard(structureEpoch_);
         return std::forward<Fn>(fn)();
       }
     }
     std::unique_lock lock(mutex_);
+    EpochWriteGuard epochGuard(structureEpoch_);
     return std::forward<Fn>(fn)();
   }
 
@@ -833,6 +919,7 @@ class HandleArena {
   // tripping the TLC invariant in `ResourceLifetime.tla` would also
   // refuse to build.
   mutable std::shared_mutex mutex_;
+  std::atomic<u64> structureEpoch_{0};
   std::deque<Slot> slots_;
   std::vector<u32> freeList_;
   std::vector<u32> pendingDestroySlots_;
@@ -844,6 +931,12 @@ class HandleArena {
 };
 
 }  // namespace detail
+
+template <typename Record>
+using HandleEncodeCache = detail::HandleEncodeCache<Record>;
+using BufferHandleCache = HandleEncodeCache<BufferRecord>;
+using TextureHandleCache = HandleEncodeCache<TextureRecord>;
+using SurfaceHandleCache = HandleEncodeCache<SurfaceRecord>;
 
 // Pool container. The typed arenas are the only production storage path.
 struct Pool {
@@ -899,6 +992,12 @@ struct Pool {
   const TextureRecord* findTexture(u64 handle) const noexcept;
   SurfaceRecord* findSurface(u64 handle) noexcept;
   const SurfaceRecord* findSurface(u64 handle) const noexcept;
+  BufferRecord* findBuffer(u64 handle, BufferHandleCache& cache) noexcept;
+  const BufferRecord* findBuffer(u64 handle, BufferHandleCache& cache) const noexcept;
+  TextureRecord* findTexture(u64 handle, TextureHandleCache& cache) noexcept;
+  const TextureRecord* findTexture(u64 handle, TextureHandleCache& cache) const noexcept;
+  SurfaceRecord* findSurface(u64 handle, SurfaceHandleCache& cache) noexcept;
+  const SurfaceRecord* findSurface(u64 handle, SurfaceHandleCache& cache) const noexcept;
 
   // Free records whose destroyPending is set and lastUsedSeqId is ≤ the
   // GPU-completed watermark. Called from the finish thread under the queue
