@@ -318,6 +318,38 @@ struct DirectRenderEncoder {
     }
   }
 
+  void useResources(const obj_handle_t* resHandles, std::size_t count,
+                    WMTResourceUsage usage, WMTRenderStages stages) {
+    if (!resHandles || count == 0u) return;
+    if (mtl) {
+      id<MTLResource> objs[shaders::kArgbufResourceArrayStageCount];
+      std::size_t n = 0u;
+      for (std::size_t i = 0u; i < count; ++i) {
+        if (!resHandles[i]) continue;
+        objs[n++] = (__bridge id<MTLResource>)(void*)resHandles[i];
+        if (n == shaders::kArgbufResourceArrayStageCount) {
+          [mtl useResources:objs
+                      count:n
+                      usage:static_cast<MTLResourceUsage>(usage)
+                     stages:static_cast<MTLRenderStages>(stages)];
+          n = 0u;
+        }
+      }
+      if (n > 0u) {
+        [mtl useResources:objs
+                    count:n
+                    usage:static_cast<MTLResourceUsage>(usage)
+                   stages:static_cast<MTLRenderStages>(stages)];
+      }
+    } else {
+      for (std::size_t i = 0u; i < count; ++i) {
+        if (resHandles[i]) {
+          wmt.useResource(WMT::Resource{resHandles[i]}, usage, stages);
+        }
+      }
+    }
+  }
+
   void setVertexBytes(const void* ptr, std::size_t len, u32 idx) {
     if (mtl) {
       [mtl setVertexBytes:ptr length:static_cast<NSUInteger>(len) atIndex:idx];
@@ -449,7 +481,7 @@ std::unordered_map<const CommandQueue*, DirectDrawResourceAdapter> adapters;
 bool directArgbufEnabled() noexcept {
   static const bool enabled = []() noexcept {
     const char* value = std::getenv("DXMT9_DIRECT_ARGBUF");
-    return !value || value[0] == '\0' || std::strcmp(value, "0") != 0;
+    return value && value[0] != '\0' && std::strcmp(value, "0") != 0;
   }();
   return enabled;
 }
@@ -457,7 +489,7 @@ bool directArgbufEnabled() noexcept {
 bool directArgbufResourceArrayEnabled() noexcept {
   static const bool enabled = []() noexcept {
     const char* value = std::getenv("DXMT9_ARGBUF_RESOURCE_ARRAY");
-    return !value || value[0] == '\0' || std::strcmp(value, "0") != 0;
+    return value && value[0] != '\0' && std::strcmp(value, "0") != 0;
   }();
   return enabled;
 }
@@ -2462,19 +2494,32 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
               static_cast<WMTRenderStages>(WMTRenderStageVertex | WMTRenderStageFragment));
         };
         for (u32 i = 0; i < kCbufCount; ++i) ensureUsedBuffer(cbufs[i].handle);
-        if (drawUsesResourceArray) {
-          const auto ensureUsedTexture = [&](obj_handle_t h) {
-            if (!h) return;
-            for (obj_handle_t existing : usedArgbufTextures_) {
-              if (existing == h) return;
+      }
+      // MTLResidencySet only guarantees allocation residency; it does not
+      // perform Metal hazard tracking or Apple Silicon TBDR RT writeback /
+      // decompression coherence for textures sampled indirectly through an
+      // argument buffer. Declare each newly bound argbuf texture per pass even
+      // when usesFullResidencySet() is true.
+      if (drawUsesResourceArray) {
+        std::array<obj_handle_t, shaders::kArgbufResourceArrayStageCount> newTexHandles{};
+        std::size_t newTexCount = 0u;
+        for (u32 i = 0; i < shaders::kArgbufResourceArrayStageCount; ++i) {
+          const obj_handle_t h = argTex[i].handle;
+          if (!h) continue;
+          bool seen = false;
+          for (obj_handle_t existing : usedArgbufTextures_) {
+            if (existing == h) {
+              seen = true;
+              break;
             }
+          }
+          if (!seen) {
             usedArgbufTextures_.push_back(h);
-            encoder.useResource(h, WMTResourceUsageRead, WMTRenderStageFragment);
-          };
-          for (u32 i = 0; i < shaders::kArgbufResourceArrayStageCount; ++i) {
-            ensureUsedTexture(argTex[i].handle);
+            newTexHandles[newTexCount++] = h;
           }
         }
+        encoder.useResources(newTexHandles.data(), newTexCount,
+            WMTResourceUsageRead, WMTRenderStageFragment);
       }
       WMT::Buffer abuf{};
       u64 abufOffset = 0;

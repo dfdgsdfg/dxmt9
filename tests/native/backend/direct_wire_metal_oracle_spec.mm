@@ -2133,6 +2133,110 @@ int main() {
           pixel(px6, 8, 8, 0xff22aa44u);
         }
       }
+      // Multi-pass RT -> argbuf texture RAW hazard within one CB submission:
+      // skipping useResource under MTLResidencySet breaks TBDR RT writeback /
+      // hazard tracking on indirectly sampled render targets.
+      {
+        const std::array<unsigned, 11> vsCode{
+            0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000,
+            0x02000001, 0xc00f0000, 0x90e40000,
+            0x02000001, 0xe00f0000, 0xa0e40001, 0xffff};
+        const std::array<unsigned, 19> psCode{
+            0xffff0200, 0x0200001f, 0x80000000, 0xb0030000,
+            0x0200001f, 0x90000000, 0xa00f0800,
+            0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40800,
+            0x03000002, 0x800f0000, 0x80e40000, 0xa0e40000,
+            0x02000001, 0x800f0800, 0x80e40000, 0xffff};
+        auto* vs = dxmt9c_device_create_vertex_shader(direct.device, vsCode.data());
+        auto* ps = dxmt9c_device_create_pixel_shader(direct.device, psCode.data());
+        check(vs && ps, "multi-pass RT chain argbuf shaders");
+        constexpr unsigned kRtSize = kSize;
+        auto* rtA = dxmt9c_device_create_texture(direct.device, kRtSize, kRtSize, 1, 1, 21, 0);
+        auto* rtB = dxmt9c_device_create_texture(direct.device, kRtSize, kRtSize, 1, 1, 21, 0);
+        check(rtA && rtB, "multi-pass RT chain textures");
+        auto* rtASurf = dxmt9c_texture_get_surface_level(rtA, 0);
+        auto* rtBSurf = dxmt9c_texture_get_surface_level(rtB, 0);
+        check(rtASurf && rtBSurf, "multi-pass RT chain surfaces");
+
+        struct TexVertex { float x, y, z, rhw; unsigned color; float u, v; };
+        const auto emitQuad = [](Wire& wire, unsigned stride, const std::array<TexVertex, 3>& verts) {
+          D9CCommandChunkWireDrawHeader h{};
+          h.primitiveType = 4;
+          h.primitiveCount = 1;
+          h.stride = stride;
+          auto sectionVerts = arraySection(25, verts);
+          sectionVerts.elementSize = 1;
+          sectionVerts.count = sectionVerts.bytes.size();
+          wire.record(3, state(h, {std::move(sectionVerts)}));
+        };
+
+        Wire w;
+        bind(w, direct);
+
+        // Pass 1: FFP clear + solid draw into rtA (writes 0xff204060).
+        const auto rtAH = w.handle(rtASurf->wireIdentity);
+        w.record(28, state({}, {
+            section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, rtAH, 0}),
+            section(9, D9CViewport{0, 0, kRtSize, kRtSize, 0, 1}),
+            section(5, D9CCommandChunkWireVertexInput{1, 0, 0x44, kNull})}));
+        clear(w, 1, 0xff101010u);
+        draw(w, direct, 3, 0xff204060u);
+
+        // Setup programmable pipeline + VS c1=(0.5, 0.5, 0, 1) for passes 2 & 3.
+        std::vector<std::byte> constants;
+        append(constants, D9CCommandChunkWireSetConst{0, 2});
+        append(constants, std::array<float, 8>{0, 0, 0, 0, .5f, .5f, 0, 1});
+        w.record(14, constants);
+
+        // Pass 2: sample rtA -> write rtB with +64/255 on Red (0xff604060).
+        constants.clear();
+        append(constants, D9CCommandChunkWireSetConst{0, 1});
+        append(constants, std::array<float, 4>{64.0f / 255.0f, 0.0f, 0.0f, 0.0f});
+        w.record(17, constants);
+        const auto texAH = w.handle(rtA->wireIdentity);
+        const auto vsH = w.handle(vs->wireIdentity);
+        const auto psH = w.handle(ps->wireIdentity);
+        const auto rtBH = w.handle(rtBSurf->wireIdentity);
+        w.record(28, state({}, {
+            arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{{
+                {0, 1, vsH, 0}, {1, 1, psH, 0}}}),
+            section(2, D9CCommandChunkWireTextureBinding{0, 1, texAH, 0}),
+            section(5, D9CCommandChunkWireVertexInput{1, 0, 0x144, kNull}),
+            section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, rtBH, 0}),
+            section(9, D9CViewport{0, 0, kRtSize, kRtSize, 0, 1}),
+            arraySection(14, std::array<D9CDrawPacketSamplerState, 2>{{{0, 5, 1}, {0, 6, 1}}})}));
+        clear(w, 1, 0xff000000u);
+        emitQuad(w, sizeof(TexVertex), {{
+            {-1, -1, .5f, 1, 0xffffffff, 0, 0},
+            {3, -1, .5f, 1, 0xffffffff, 0, 0},
+            {-1, 3, .5f, 1, 0xffffffff, 0, 0}}});
+
+        // Pass 3: sample rtB -> write direct.target with +64/255 on Green (0xff608060).
+        constants.clear();
+        append(constants, D9CCommandChunkWireSetConst{0, 1});
+        append(constants, std::array<float, 4>{0.0f, 64.0f / 255.0f, 0.0f, 0.0f});
+        w.record(17, constants);
+        const auto texBH = w.handle(rtB->wireIdentity);
+        const auto dstH = w.handle(direct.target->wireIdentity);
+        w.record(28, state({}, {
+            section(2, D9CCommandChunkWireTextureBinding{0, 1, texBH, 0}),
+            section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, dstH, 0}),
+            section(9, D9CViewport{0, 0, kSize, kSize, 0, 1})}));
+        clear(w, 1, 0xff000000u);
+        emitQuad(w, sizeof(TexVertex), {{
+            {-1, -1, .5f, 1, 0xffffffff, 0, 0},
+            {3, -1, .5f, 1, 0xffffffff, 0, 0},
+            {-1, 3, .5f, 1, 0xffffffff, 0, 0}}});
+
+        const auto pixels = verify("multi-pass-rt-chain-argbuf-raw-hazard", direct, w);
+        pixel(pixels, kSize / 2, kSize / 2, 0xff608060u);
+        dxmt9c_surface_release(rtBSurf);
+        dxmt9c_surface_release(rtASurf);
+        dxmt9c_texture_release(rtB);
+        dxmt9c_texture_release(rtA);
+        dxmt9c_shader_release(ps);
+        dxmt9c_shader_release(vs);
+      }
       // This changes admitted input, not readback bytes: the same comparator
       // must reject the mutated full-screen diffuse draw on two consecutive runs.
       Wire original, mutated;

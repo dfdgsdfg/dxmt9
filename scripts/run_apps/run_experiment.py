@@ -1322,6 +1322,7 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
     cleanup_done = False
     process: subprocess.Popen[str] | None = None
     capture_error: str | None = None
+    capture_fallback_path: Path | None = None
     window_info: dict[str, Any] | None = None
     timed_out = False
     process_started_at: float | None = None
@@ -1548,8 +1549,10 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
                             window_info = capture_frontmost_window(actual_path, app.window_title, timeout_sec=10.0)
                     except Exception as exc:  # noqa: BLE001
                         capture_error = str(exc)
+                        fallback_path = output_dir / "capture_fallback.png"
                         try:
-                            window_info = capture_full_screen(actual_path)
+                            window_info = capture_full_screen(fallback_path)
+                            capture_fallback_path = fallback_path
                         except Exception:  # noqa: BLE001
                             pass
                 wait_timeout_sec = app.run_timeout_sec if args.timeout is None else args.timeout
@@ -1717,6 +1720,11 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
             "wine_bin": str(wine_bin),
             "returncode": process.returncode if process is not None else None,
             "capture_error": capture_error,
+            "capture_fallback": (
+                str(capture_fallback_path)
+                if capture_fallback_path is not None and capture_fallback_path.exists()
+                else None
+            ),
             "window_info": window_info,
             "failures": [],
             "timed_out": timed_out,
@@ -1806,7 +1814,7 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
         if process is not None and process.returncode != 0 and not (timed_out and app.allow_timeout):
             result["failures"].append({"type": "process_exit", "returncode": process.returncode})
 
-        if capture_error and not actual_dump_path.exists() and not actual_path.exists():
+        if capture_error and not actual_dump_path.exists():
             result["failures"].append({"type": "capture", "message": capture_error})
 
         if actual_path.exists():
@@ -1814,7 +1822,7 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
             result["image_metrics"] = metrics
             if metrics["mean_luma"] <= BLACK_LUMA_THRESHOLD and metrics["variance"] <= BLACK_VARIANCE_THRESHOLD:
                 result["failures"].append({"type": "black_screen", **metrics})
-        else:
+        elif not capture_error:
             result["failures"].append({"type": "missing_capture"})
 
         if app.reference_path.exists() and actual_path.exists():
