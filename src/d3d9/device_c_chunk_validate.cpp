@@ -1,8 +1,10 @@
 #include "device_c_chunk_validate.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <limits>
+#include <vector>
 
 namespace dxmt9::d3d9 {
 
@@ -847,14 +849,48 @@ CommandChunkValidationResult validateCanonicalRegions(
         handleEnd > candidate.handles.size())
       return failure(CommandChunkValidationStatus::NonCanonicalHandleSlice, i);
     expectedFirstHandle = handleEnd;
-    for (std::uint32_t a = record.firstHandle; a < handleEnd; ++a) {
-      for (std::uint32_t b = a + 1u; b < handleEnd; ++b) {
-        const auto& left = candidate.handles[a];
-        const auto& right = candidate.handles[b];
-        if (left.kind == right.kind && left.generation == right.generation &&
-            left.objectId == right.objectId)
-          return failure(CommandChunkValidationStatus::InvalidHandleEntry, i,
-                         kNoIndex, b);
+    if (record.handleCount <= 8u) {
+      for (std::uint32_t a = record.firstHandle; a < handleEnd; ++a) {
+        for (std::uint32_t b = a + 1u; b < handleEnd; ++b) {
+          const auto& left = candidate.handles[a];
+          const auto& right = candidate.handles[b];
+          if (left.kind == right.kind && left.generation == right.generation &&
+              left.objectId == right.objectId)
+            return failure(CommandChunkValidationStatus::InvalidHandleEntry, i,
+                           kNoIndex, b);
+        }
+      }
+    } else {
+      constexpr std::uint32_t kStackSlots = 128u;
+      std::array<std::uint32_t, kStackSlots> stackTable;
+      std::vector<std::uint32_t> heapTable;
+      std::uint32_t mask = kStackSlots - 1u;
+      std::uint32_t* table = stackTable.data();
+      if (record.handleCount * 2u > kStackSlots) {
+        std::uint32_t cap = 256u;
+        while (cap < record.handleCount * 2u) cap <<= 1u;
+        heapTable.assign(cap, kNoIndex);
+        table = heapTable.data();
+        mask = cap - 1u;
+      } else {
+        stackTable.fill(kNoIndex);
+      }
+      for (std::uint32_t b = record.firstHandle; b < handleEnd; ++b) {
+        const auto& h = candidate.handles[b];
+        std::uint64_t key = (static_cast<std::uint64_t>(h.objectId) * 11400714819323198485ull) ^
+                            (static_cast<std::uint64_t>(h.generation) * 0x9e3779b97f4a7c15ull) ^
+                            h.kind;
+        std::uint32_t slot = static_cast<std::uint32_t>((key ^ (key >> 32)) & mask);
+        while (table[slot] != kNoIndex) {
+          const auto& prev = candidate.handles[table[slot]];
+          if (prev.kind == h.kind && prev.generation == h.generation &&
+              prev.objectId == h.objectId) {
+            return failure(CommandChunkValidationStatus::InvalidHandleEntry, i,
+                           kNoIndex, b);
+          }
+          slot = (slot + 1u) & mask;
+        }
+        table[slot] = b;
       }
     }
     std::uint64_t alignedPayloadOffset = 0u;

@@ -1121,6 +1121,25 @@ struct Pool {
     bool destIsHeapBacked = false;
     WMT::Reference<WMT::Heap> destHeap;
   };
+  struct TextureUploadStageResult {
+    std::optional<StagingCopy> staging{};
+    bool destinationPresent = false;
+    bool physicalBackingPresent = false;
+    bool subresourceValid = false;
+    bool stagingRequired = false;
+    bool handleInvalid = false;
+  };
+  TextureUploadStageResult
+  stageTextureUploadWithOutcome(WMT::Device device,
+                                core::TextureHandle handle,
+                                u32 level,
+                                u32 width,
+                                u32 height,
+                                u32 depth,
+                                u32 pitch,
+                                u32 slicePitch,
+                                const std::uint8_t* bytes,
+                                std::size_t byteCount);
   std::optional<StagingCopy>
   stageTextureUpload(WMT::Device device,
                       core::TextureHandle handle,
@@ -1212,7 +1231,6 @@ struct Pool {
   detail::HandleArena<BufferRecord, detail::ResourceHandleKind::Buffer> bufferArena_;
   detail::HandleArena<TextureRecord, detail::ResourceHandleKind::Texture> textureArena_;
   detail::HandleArena<SurfaceRecord, detail::ResourceHandleKind::Surface> surfaceArena_;
-  std::vector<u8> textureUploadScratch_;
 };
 
 }  // namespace dxmt9::resources

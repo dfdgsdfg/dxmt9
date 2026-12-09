@@ -114,6 +114,7 @@ bool DirectEncodeQueue::enqueue(DirectQueueItem&& item, bool waitIfFull,
   progress_.queuedBytes += item.chargedBytes;
   ring_[(head_ + progress_.queuedItems) % ring_.size()].emplace(std::move(item));
   ++progress_.queuedItems;
+  lock.unlock();
   consumerCv_.notify_one();
   return true;
 }

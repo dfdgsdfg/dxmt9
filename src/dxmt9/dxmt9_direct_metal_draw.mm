@@ -499,6 +499,26 @@ bool MetalDirectBackendOps::reserveUpTransient(std::size_t bytes, std::size_t al
   return true;
 }
 
+void MetalDirectBackendOps::recomputeConstRingSafeEnd() noexcept {
+  if (!constRingContents_) {
+    constRingSafeEnd_ = 0u;
+    return;
+  }
+  std::size_t safeEnd = constRingCapacity_;
+  const auto clampSpan = [&](std::size_t begin, std::size_t end) noexcept {
+    if (end <= constRingCursor_) return;
+    const std::size_t limit = (begin <= constRingCursor_) ? constRingCursor_ : begin;
+    if (limit < safeEnd) safeEnd = limit;
+  };
+  for (const auto& s : constRingInFlight_) {
+    clampSpan(s.begin, s.end);
+  }
+  for (const auto& s : constRingCurrentCbSpans_) {
+    clampSpan(s.begin, s.end);
+  }
+  constRingSafeEnd_ = safeEnd;
+}
+
 void MetalDirectBackendOps::retireConstRingCbSpans(std::uint64_t committedSeq,
     bool tailCommit, bool drainedCompleted) noexcept {
   if (drainedCompleted) {
@@ -510,6 +530,7 @@ void MetalDirectBackendOps::retireConstRingCbSpans(std::uint64_t committedSeq,
     constRingCbStart_ = constRingCursor_;
     constRingCbHasSpan_ = false;
     ++activeCbEpoch_;
+    recomputeConstRingSafeEnd();
     return;
   }
   if (!tailCommit) {
@@ -519,6 +540,7 @@ void MetalDirectBackendOps::retireConstRingCbSpans(std::uint64_t committedSeq,
     constRingCbStart_ = constRingCursor_;
     constRingCbHasSpan_ = false;
     ++activeCbEpoch_;
+    recomputeConstRingSafeEnd();
     return;
   }
   if (committedSeq != 0u) {
@@ -543,6 +565,7 @@ void MetalDirectBackendOps::retireConstRingCbSpans(std::uint64_t committedSeq,
   constRingCbStart_ = constRingCursor_;
   constRingCbHasSpan_ = false;
   ++activeCbEpoch_;
+  recomputeConstRingSafeEnd();
 }
 
 bool MetalDirectBackendOps::reserveConstBump(std::size_t bytes, std::size_t align,
@@ -553,6 +576,23 @@ bool MetalDirectBackendOps::reserveConstBump(std::size_t bytes, std::size_t alig
   const std::size_t alignedBytes =
       std::max<std::size_t>(align, (bytes + align - 1u) & ~(align - 1u));
   const std::size_t requiredTail = std::max(alignedBytes, validationTail);
+  const auto alignUp = [align](std::size_t v) noexcept -> std::size_t {
+    return (v + align - 1u) & ~(align - 1u);
+  };
+  std::size_t cand = alignUp(constRingCursor_);
+  if (constRingContents_ && cand <= constRingSafeEnd_ &&
+      requiredTail <= constRingSafeEnd_ - cand) {
+    if (!constRingCbHasSpan_) {
+      constRingCbStart_ = cand;
+      constRingCbHasSpan_ = true;
+    }
+    outBuffer = WMT::Buffer{constRingBuffer_.handle};
+    outOffset = cand;
+    outContents = constRingContents_ + cand;
+    constRingCursor_ = cand + alignedBytes;
+    return true;
+  }
+
   const auto completedSeq = queue_.completedSeqIdAcquire();
   while (!constRingInFlight_.empty() &&
          constRingInFlight_.front().seqId <= completedSeq) {
@@ -563,9 +603,6 @@ bool MetalDirectBackendOps::reserveConstBump(std::size_t bytes, std::size_t alig
     queue_.residencySet().removeAllocation(constRingRetired_.front().buffer.handle);
     constRingRetired_.pop_front();
   }
-  const auto alignUp = [align](std::size_t v) noexcept -> std::size_t {
-    return (v + align - 1u) & ~(align - 1u);
-  };
   const auto overlapsAny = [&](std::size_t begin, std::size_t end) noexcept -> bool {
     for (const auto& s : constRingInFlight_) {
       if (begin < s.end && end > s.begin) return true;
@@ -579,7 +616,6 @@ bool MetalDirectBackendOps::reserveConstBump(std::size_t bytes, std::size_t alig
     return false;
   };
 
-  std::size_t cand = alignUp(constRingCursor_);
   bool needGrow = !constRingContents_ ||
       cand > constRingCapacity_ ||
       requiredTail > constRingCapacity_ - cand ||
@@ -645,6 +681,7 @@ bool MetalDirectBackendOps::reserveConstBump(std::size_t bytes, std::size_t alig
   outOffset = cand;
   outContents = constRingContents_ + cand;
   constRingCursor_ = cand + alignedBytes;
+  recomputeConstRingSafeEnd();
   return true;
 }
 

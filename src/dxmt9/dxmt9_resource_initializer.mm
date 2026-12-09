@@ -242,47 +242,49 @@ void Initializer::uploadTextureLevel(core::TextureHandle handle,
                                        std::uint32_t pitch,
                                        std::uint32_t slicePitch,
                                        std::span<const std::uint8_t> bytes) {
-  std::lock_guard lock(queue_->mutex_);
   if (debug::shouldTraceTexture(handle)) {
+    std::lock_guard lock(queue_->mutex_);
     emitUploadTrace(*pool_, handle, level, width, height, pitch, bytes);
   }
-  // stageTextureUpload either does an immediate replaceRegion (shared
-  // mode, returns nullopt) or allocates+populates a staging texture
-  // (private mode, returns StagingCopy that we queue for flush).
-  auto staging = pool_->stageTextureUpload(device_, handle, level, width,
-                                             height, depth, pitch, slicePitch,
-                                             bytes.data(), bytes.size());
-  const auto* record = pool_->findTexture(handle.value);
+  // stageTextureUploadWithOutcome either does an immediate replaceRegion
+  // (shared mode, returns nullopt staging) or allocates+populates a staging
+  // texture (private mode, returns StagingCopy) without holding queue_->mutex_.
+  auto staged = pool_->stageTextureUploadWithOutcome(
+      device_, handle, level, width, height, depth, pitch, slicePitch,
+      bytes.data(), bytes.size());
   const auto outcome = textureUploadStageOutcome({
-      .destinationPresent = record != nullptr,
-      .physicalBackingPresent = record && bool(record->texture),
-      .subresourceValid = record && textureUploadSubresourceValid(
-          record->desc.type, record->desc.levels, level),
+      .destinationPresent = staged.destinationPresent,
+      .physicalBackingPresent = staged.physicalBackingPresent,
+      .subresourceValid = staged.subresourceValid,
       .sourceNonempty = !bytes.empty(),
-      .stagingRequired = record && record->needsStagingBlit,
-      .stagingProduced = staging.has_value(),
+      .stagingRequired = staged.stagingRequired,
+      .stagingProduced = staged.staging.has_value(),
   });
-  if (outcome == TextureUploadStageOutcome::Failed) {
-    failTextureUploadUnlocked();
-    return;
-  }
-  if (outcome == TextureUploadStageOutcome::DeferredStaging) {
-    enqueuePendingUploadUnlocked(std::move(*staging));
-  }
-
-  // gpu-dump sidechannel: only meaningful after the destination is fully
-  // populated. Flush any pending deferred work synchronously so the
-  // snapshot sees the final GPU-side texture.
-  if (level == 0 && shouldDumpGpuTexture(handle)) {
-    auto flushResult = flushToWaitUnlocked();
-    if (flushResult.event && flushResult.value > 0) {
-      // Wait synchronously (CPU-side) so the gpu-dump blit sees final data.
-      [metal_direct::mtlSharedEvent(WMT::SharedEvent{event_.handle})
-          waitUntilSignaledValue:flushResult.value
-                       timeoutMS:1000];
+  if (outcome != TextureUploadStageOutcome::ImmediateShared ||
+      (level == 0 && shouldDumpGpuTexture(handle))) {
+    std::lock_guard lock(queue_->mutex_);
+    if (outcome == TextureUploadStageOutcome::Failed) {
+      failTextureUploadUnlocked();
+      return;
     }
-    if (auto* rec = pool_->findTexture(handle.value); rec && rec->texture) {
-      dumpTextureSnapshotUnlocked(*queue_, *pool_, device_, handle, rec->desc, rec->texture.handle);
+    if (outcome == TextureUploadStageOutcome::DeferredStaging) {
+      enqueuePendingUploadUnlocked(std::move(*staged.staging));
+    }
+
+    // gpu-dump sidechannel: only meaningful after the destination is fully
+    // populated. Flush any pending deferred work synchronously so the
+    // snapshot sees the final GPU-side texture.
+    if (level == 0 && shouldDumpGpuTexture(handle)) {
+      auto flushResult = flushToWaitUnlocked();
+      if (flushResult.event && flushResult.value > 0) {
+        // Wait synchronously (CPU-side) so the gpu-dump blit sees final data.
+        [metal_direct::mtlSharedEvent(WMT::SharedEvent{event_.handle})
+            waitUntilSignaledValue:flushResult.value
+                         timeoutMS:1000];
+      }
+      if (auto* rec = pool_->findTexture(handle.value); rec && rec->texture) {
+        dumpTextureSnapshotUnlocked(*queue_, *pool_, device_, handle, rec->desc, rec->texture.handle);
+      }
     }
   }
 }
