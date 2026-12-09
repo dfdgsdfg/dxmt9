@@ -131,6 +131,10 @@ CommandChunkValidationResult validateSegmentedChunkIngressHeader(
     std::span<const std::byte> payload, const CommandChunkEnvelope& envelope,
     ImportedChunkView* out = nullptr) noexcept;
 
+CommandChunkValidationResult validateContiguousChunkIngressHeader(
+    std::span<const std::byte> blob, const CommandChunkEnvelope& envelope,
+    ImportedChunkView* out = nullptr) noexcept;
+
 bool importPrevalidatedSegmentedCommandChunk(
     const D9CCommandChunkWireHeader& header,
     std::span<const std::byte> records, std::span<const std::byte> handles,

@@ -20,18 +20,27 @@ class DirectWireSlabPool;
 // consumer; raw data views must not escape beginRead()/endRead().
 class DirectWireSlab {
 public:
+  using ExternalReleaseFn = void (*)(void* ctx, std::size_t slotId) noexcept;
+
   DirectWireSlab() = default;
   ~DirectWireSlab();
   DirectWireSlab(const DirectWireSlab&) = delete;
   DirectWireSlab& operator=(const DirectWireSlab&) = delete;
   DirectWireSlab(DirectWireSlab&& other) noexcept;
   DirectWireSlab& operator=(DirectWireSlab&& other) noexcept;
+  static DirectWireSlab adoptExternal(std::byte* data,
+                                      std::size_t size,
+                                      std::size_t capacity,
+                                      std::size_t slotId,
+                                      ExternalReleaseFn releaseFn,
+                                      void* releaseCtx,
+                                      std::shared_ptr<void> lifetimeOwner) noexcept;
   std::byte* data() noexcept { return data_; }
   const std::byte* data() const noexcept { return data_; }
   std::size_t size() const noexcept { return size_; }
   std::size_t capacity() const noexcept { return capacity_; }
   std::size_t slabId() const noexcept { return id_; }
-  bool empty() const noexcept { return pool_ == nullptr; }
+  bool empty() const noexcept { return data_ == nullptr; }
   bool beginRead() noexcept;
   bool endRead() noexcept;
   bool finishDecode() noexcept;
@@ -43,6 +52,9 @@ private:
   DirectWireSlabPool* pool_ = nullptr;
   std::byte* data_ = nullptr;
   std::size_t size_ = 0, capacity_ = 0, id_ = 0;
+  ExternalReleaseFn externalReleaseFn_ = nullptr;
+  void* externalReleaseCtx_ = nullptr;
+  std::shared_ptr<void> externalOwner_{};
   bool activeReader_ = false, decodeFinished_ = false;
 };
 

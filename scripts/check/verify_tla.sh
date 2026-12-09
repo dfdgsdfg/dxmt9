@@ -49,6 +49,7 @@ normal_models=(
   QueryOcclusionResults
   QueueLifecycleRefinement
   SegmentedTransportV1
+  SharedCommandRing
   SharedQueryTable
   SharedUploadRing
   ResourceLifetime
@@ -57,10 +58,10 @@ normal_models=(
   WsiPresenterReplacement
 )
 
-expected_normal_count=45
+expected_normal_count=46
 expected_progress_count=4
-expected_counterexample_count=115
-expected_cfg_count=164
+expected_counterexample_count=117
+expected_cfg_count=167
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -219,6 +220,8 @@ counterexample_models=(
   "DirectMetalArgbufCache|.missing-residency.counterexample|Invariant EveryArgbufResourceResident is violated"
   "ChunkPassDagRefinement|.ignore-intervening-sample.counterexample|Invariant ObservedMemoryMatchesReference is violated"
   "ChunkPassDagRefinement|.chunk-end-color-discard.counterexample|Invariant ObservedMemoryMatchesReference is violated"
+  "SharedCommandRing|.early-release-before-decode.counterexample|Invariant NoOverwriteBeforeDecode is violated"
+  "SharedCommandRing|.overwrite-submitted-slot.counterexample|Invariant NoOverwriteBeforeDecode is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept

@@ -193,6 +193,14 @@ struct D9CSharedUploadRingStorage {
   std::shared_ptr<void> memoryOwner;
 };
 
+struct D9CSharedCommandRingStorage {
+  D9CSharedCommandRingHeader* header = nullptr;
+  std::uint8_t* data = nullptr;
+  std::uint32_t slotCount = 0u;
+  std::uint32_t slotCapacity = 0u;
+  std::shared_ptr<void> memoryOwner;
+};
+
 struct D9CDevice {
   dxmt9::com::IDirect3DDevice9Ex* iface;
   std::atomic<uint32_t> refs{1};
@@ -232,6 +240,7 @@ struct D9CDevice {
   std::mutex sharedQueryTableMutex;
   std::vector<std::uint32_t> sharedQueryFreeSlots;
   std::shared_ptr<D9CSharedUploadRingStorage> sharedUploadRing;
+  std::shared_ptr<D9CSharedCommandRingStorage> sharedCommandRing;
 
   std::uint32_t allocSharedQuerySlot() noexcept {
     if (!sharedQueryTable || !sharedQueryTable->slots) {

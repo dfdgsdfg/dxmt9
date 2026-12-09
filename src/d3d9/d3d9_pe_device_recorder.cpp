@@ -25,6 +25,17 @@ bool dxmt9SharedUploadRingEnabled() noexcept {
   return enabled;
 }
 
+bool dxmt9SharedCommandRingEnabled() noexcept {
+  static const bool enabled = []() {
+    const char* env = std::getenv("DXMT9_SHARED_COMMAND_RING");
+    if (!env || !*env) {
+      return true;
+    }
+    return dxmt9::util::getenvFlag("DXMT9_SHARED_COMMAND_RING");
+  }();
+  return enabled;
+}
+
 bool tryAllocSharedUploadRingAt(std::uint32_t writePos,
                                 std::uint32_t consumerPos,
                                 std::uint32_t capacity,
@@ -835,7 +846,8 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
     PeRecorderFlushReason commitReason, const D9CCommandChunk& chunk,
     const PeCommandChunkCommitInfo& info,
     dxmt9::d3d9::pe::RecorderCommitPhase* settledPhase,
-    const dxmt9::d3d9::pe::SegmentedCommandChunk* segmented) {
+    const dxmt9::d3d9::pe::SegmentedCommandChunk* segmented,
+    std::uint32_t sharedCommandSlotIndex) {
     auto& commitTransaction = recorderState_.chunkTransaction;
     // This is the same persistent owner started by appendRecord; commit does
     // not create a second local observer. The builder, retainer, and capture
@@ -904,11 +916,31 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
             const bool peTraceRequested = dxmt9PeTraceEnabled();
             const bool peTraceActive =
                 peTraceRequested && dxmt9PeTraceChunkBegin(dev_);
-            const HRESULT bridgeHr = hr32(
-                segmented
-                    ? dxmt9c_device_commit_chunk_segmented(
-                          dev_, &segmented->transport)
-                    : dxmt9c_device_commit_chunk(dev_, &chunk));
+            HRESULT bridgeHr = S_OK;
+            if (sharedCommandSlotIndex != D9C_SHARED_QUERY_INVALID_SLOT &&
+                semanticRecorderState_ &&
+                semanticRecorderState_->sharedCommandRingActive) {
+              auto* sr = semanticRecorderState_.get();
+              auto& slotMeta =
+                  sr->sharedCommandRingHeader->slots[sharedCommandSlotIndex];
+              slotMeta.byteSize = chunk.recordBytes;
+              slotMeta.recordCount = chunk.recordCount;
+              slotMeta.handleCount = chunk.handleCount;
+              slotMeta.seqToken = ++sr->sharedCommandRingSeqToken;
+              __atomic_store_n(&slotMeta.state, 1u, __ATOMIC_RELEASE);
+              sr->sharedCommandRingCursor =
+                  (sharedCommandSlotIndex + 1u) %
+                  sr->sharedCommandRingSlotCount;
+              bridgeHr = hr32(dxmt9c_device_commit_shared_command_slot(
+                  dev_, sharedCommandSlotIndex, chunk.recordBytes,
+                  &chunk.producerIdentity));
+            } else {
+              bridgeHr = hr32(
+                  segmented
+                      ? dxmt9c_device_commit_chunk_segmented(
+                            dev_, &segmented->transport)
+                      : dxmt9c_device_commit_chunk(dev_, &chunk));
+            }
             if (peTraceActive) dxmt9PeTraceChunkEnd(dev_);
             HRESULT hr = bridgeHr;
             // Once the C ABI call returned, the unchanged ABI cannot tell us
@@ -1445,16 +1477,77 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(
     dxmt9::d3d9::pe::SegmentedCommandChunk segmented{};
     dxmt9::d3d9::pe::PeSemanticSegmentedEmission semanticSegmented{};
     dxmt9::d3d9::pe::PeSemanticExactFixedEmission semanticExact{};
-    const bool emitted = useSegmented
-        ? semanticOwner->emitSegmented(semanticSegmented)
-        : semanticOwner->emitExactFixed(semanticExact);
-    if (useSegmented && emitted) {
+    std::uint32_t claimedCommandSlot = D9C_SHARED_QUERY_INVALID_SLOT;
+    bool emitted = false;
+    bool usedSharedCommandSlot = false;
+    if (useSegmented && semanticRecorderState_) {
+      auto* sr = semanticRecorderState_.get();
+      if (!sr->sharedCommandRingChecked) {
+        sr->sharedCommandRingChecked = true;
+        const auto* sp = sr->sharedQueueProgress;
+        if (dxmt9SharedCommandRingEnabled() && sp != nullptr &&
+            (__atomic_load_n(&sp->sharedFlags, __ATOMIC_ACQUIRE) &
+             D9C_SHARED_PROGRESS_FLAG_COMMAND_RING) != 0u &&
+            sp->sharedCommandRingAddr != 0u &&
+            (sizeof(void*) == 8u || sp->sharedCommandRingAddr <= 0xffffffffull) &&
+            sp->sharedCommandRingSlotCount != 0u &&
+            sp->sharedCommandRingSlotCapacity != 0u) {
+          auto* hdr = reinterpret_cast<D9CSharedCommandRingHeader*>(
+              static_cast<std::uintptr_t>(sp->sharedCommandRingAddr));
+          sr->sharedCommandRingHeader = hdr;
+          sr->sharedCommandRingData = reinterpret_cast<std::uint8_t*>(hdr + 1);
+          sr->sharedCommandRingSlotCount = sp->sharedCommandRingSlotCount;
+          sr->sharedCommandRingSlotCapacity = sp->sharedCommandRingSlotCapacity;
+          sr->sharedCommandRingCursor = 0u;
+          sr->sharedCommandRingActive = true;
+        }
+      }
+      if (sr->sharedCommandRingActive && sr->sharedCommandRingHeader &&
+          __atomic_load_n(&sr->sharedCommandRingHeader->failStop,
+                          __ATOMIC_ACQUIRE) == 0u) {
+        const auto layout = dxmt9::d3d9::pe::planExactCommandChunkLayout(
+            static_cast<std::uint32_t>(semanticOwner->size()),
+            static_cast<std::uint32_t>(semanticHandleCount),
+            static_cast<std::uint32_t>(semanticPayloadBytes));
+        if (layout.valid() &&
+            layout.totalBytes <= sr->sharedCommandRingSlotCapacity) {
+          for (std::uint32_t probe = 0u;
+               probe < sr->sharedCommandRingSlotCount; ++probe) {
+            const std::uint32_t idx =
+                (sr->sharedCommandRingCursor + probe) %
+                sr->sharedCommandRingSlotCount;
+            if (__atomic_load_n(&sr->sharedCommandRingHeader->slots[idx].state,
+                                __ATOMIC_ACQUIRE) == 0u) {
+              std::byte* slotPtr = reinterpret_cast<std::byte*>(
+                  sr->sharedCommandRingData +
+                  static_cast<std::size_t>(idx) *
+                      sr->sharedCommandRingSlotCapacity);
+              if (semanticOwner->emitExactFixed(
+                      std::span<std::byte>(slotPtr, layout.totalBytes),
+                      semanticExact) &&
+                  semanticExact.wireBytes == layout.totalBytes) {
+                claimedCommandSlot = idx;
+                emitted = true;
+                usedSharedCommandSlot = true;
+              }
+              break;
+            }
+          }
+        }
+      }
+    }
+    if (!usedSharedCommandSlot) {
+      emitted = useSegmented
+          ? semanticOwner->emitSegmented(semanticSegmented)
+          : semanticOwner->emitExactFixed(semanticExact);
+      if (useSegmented && emitted) {
         segmented.transport = semanticSegmented.transport;
         segmented.wireBytes = semanticSegmented.wireBytes;
+      }
     }
     // A rejected segmented descriptor is a failed seal, not permission to
     // submit the never-emitted ExactFixed alternative with zero record bytes.
-    if (!emitted || (useSegmented && !segmented.valid())) {
+    if (!emitted || (!usedSharedCommandSlot && useSegmented && !segmented.valid())) {
         const auto sealPlan = dxmt9::d3d9::pe::settleRecorderCommit({
             .phase = dxmt9::d3d9::pe::RecorderCommitPhase::Unsealed,
             .event = dxmt9::d3d9::pe::RecorderCommitEvent::SealFailed,
@@ -1464,8 +1557,9 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(
         if (!recordCapacityPost(false)) return D3DERR_DEVICELOST;
         return D3DERR_INVALIDCALL;
     }
-    if ((useSegmented && segmented.wireBytes > 0xffffffffull) ||
-        (!useSegmented && semanticExact.wireBytes > 0xffffffffull)) {
+    if ((usedSharedCommandSlot && semanticExact.wireBytes > 0xffffffffull) ||
+        (!usedSharedCommandSlot && useSegmented && segmented.wireBytes > 0xffffffffull) ||
+        (!usedSharedCommandSlot && !useSegmented && semanticExact.wireBytes > 0xffffffffull)) {
         const auto sealPlan = dxmt9::d3d9::pe::settleRecorderCommit({
             .phase = dxmt9::d3d9::pe::RecorderCommitPhase::Unsealed,
             .event = dxmt9::d3d9::pe::RecorderCommitEvent::SealFailed,
@@ -1520,10 +1614,12 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(
     }
     D9CCommandChunk chunk{};
     chunk.version = D9C_COMMAND_CHUNK_VERSION;
-    if (!useSegmented) {
+    if (!useSegmented || usedSharedCommandSlot) {
         chunk.recordCount = semanticExact.transport.header.recordCount;
         chunk.recordBytes = semanticExact.wireBytes;
-        chunk.records = toWireHandle(semanticExact.wire.data());
+        chunk.records = usedSharedCommandSlot
+            ? D9CWireHandle{}
+            : toWireHandle(semanticExact.wire.data());
         chunk.handleCount = semanticExact.transport.header.handleCount;
         chunk.producerIdentity = semanticExact.transport.producerIdentity;
     } else {
@@ -1545,8 +1641,10 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(
     dxmt9::d3d9::pe::RecorderCommitPhase settlementPhase =
         dxmt9::d3d9::pe::RecorderCommitPhase::Sealed;
     const HRESULT hr =
-        commitPendingCommandChunk(reason, chunk, info, &settlementPhase,
-                                  useSegmented ? &segmented : nullptr);
+        commitPendingCommandChunk(
+            reason, chunk, info, &settlementPhase,
+            (!usedSharedCommandSlot && useSegmented) ? &segmented : nullptr,
+            claimedCommandSlot);
     if (FAILED(hr) && !recordCapacityPost(false)) {
         return D3DERR_DEVICELOST;
     }

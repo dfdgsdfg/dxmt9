@@ -211,7 +211,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
       const auto oldVs = state_.vertexShader, oldPs = state_.pixelShader;
       const auto oldDecl = state_.vertexDeclaration;
       const auto oldFvf = state_.fvf;
-      if (!state_.applySparseSections(payload, std::span<const DirectWireHandleRef>(chunk.handles),
+      if (!state_.applyValidatedSparseSections(payload, std::span<const DirectWireHandleRef>(chunk.handles),
           (draw.flags & D9C_COMMAND_CHUNK_DRAW_FLAG_FULL_SNAPSHOT) != 0)) return fail();
       // Metal preserves resource bindings across pipeline switches. Only a
       // layout change can expose streams that were not previously consumed.

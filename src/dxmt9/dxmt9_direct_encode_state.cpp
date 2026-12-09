@@ -245,6 +245,13 @@ bool DirectEncodeState::applySparseSections(std::span<const std::byte> payload,
   return sparse(payload, handles, false) && sparse(payload, handles, true);
 }
 
+bool DirectEncodeState::applyValidatedSparseSections(std::span<const std::byte> payload,
+    std::span<const DirectWireHandleRef> handles, bool fullSnapshot) {
+  DXMT_ASSERT_OWNED_BY(ownership_);
+  (void)fullSnapshot;
+  return sparse(payload, handles, true);
+}
+
 template<class HandleEntry>
 bool DirectEncodeState::sparse(std::span<const std::byte> payload,
     std::span<const HandleEntry> handles, bool apply) {

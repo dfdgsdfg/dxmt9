@@ -319,6 +319,7 @@ BridgeClass classifyBridgeClass(unsigned int code) {
 
   case BridgeOpcode::dxmt9c_device_commit_chunk:
   case BridgeOpcode::dxmt9c_device_commit_chunk_segmented:
+  case BridgeOpcode::dxmt9c_device_commit_shared_command_slot:
   case BridgeOpcode::dxmt9c_device_draw_primitive:
   case BridgeOpcode::dxmt9c_device_draw_indexed_primitive:
   case BridgeOpcode::dxmt9c_device_draw_primitive_up:
@@ -466,6 +467,7 @@ bool classifyBridgeDetail(unsigned int code, BridgeDetail& detail) {
     return true;
   case BridgeOpcode::dxmt9c_device_commit_chunk:
   case BridgeOpcode::dxmt9c_device_commit_chunk_segmented:
+  case BridgeOpcode::dxmt9c_device_commit_shared_command_slot:
     detail = BridgeDetail::CommitChunk;
     return true;
   case BridgeOpcode::dxmt9c_device_draw_primitive:
