@@ -135,7 +135,7 @@ namespace dxmt9::core {
 
 u32 pitchForFormat(Format format, u32 width);
 
-void fillBuffer(std::vector<u8> &bytes, u32 pitch, u32 width, u32 height,
+void fillBuffer(std::span<u8> bytes, u32 pitch, u32 width, u32 height,
                 Format format, const Rect *rect, ColorRGBA color);
 
 bool copyPixels(std::vector<u8> &dst, u32 dstPitch, u32 dstWidth, u32 dstHeight,

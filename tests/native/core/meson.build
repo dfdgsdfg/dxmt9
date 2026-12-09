@@ -414,6 +414,21 @@ device_c_low4gb_pool_spec = executable(
 
 test('dxmt9-device-c-low4gb-pool-spec', device_c_low4gb_pool_spec)
 
+low4gb_texture_backing_prop_spec = executable(
+  'dxmt9-low4gb-texture-backing-prop-spec',
+  'low4gb_texture_backing_prop_spec.cpp',
+  include_directories: [
+    dxmt9_inc,
+    include_directories('../../../src'),
+    include_directories('../../../src/d3d9'),
+  ],
+  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
+  link_args: dxmt9_test_link_args,
+)
+
+test('dxmt9-low4gb-texture-backing-prop-spec', low4gb_texture_backing_prop_spec,
+     env: dxmt9_native_test_env_vars + ['DXMT_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
+
 # Wine D3D9 behavioral oracle: shared-handle / user-memory argument
 # validation (test_shared_handle_policy / test_ex_shared_handle_policy).
 # Pure value-level pins on the PE-side validators in

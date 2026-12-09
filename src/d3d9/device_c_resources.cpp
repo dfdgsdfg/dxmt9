@@ -1,5 +1,6 @@
 #include "device_c_provider.hpp"
 #include "device_c_direct_queue.hpp"
+#include "dxmt9/core_low4gb_backing.hpp"
 #include "dxmt9/dxmt9_perf_counters.hpp"
 #include "dxmt9/dxmt9_device.hpp"
 #include "util/config/config.hpp"
@@ -233,6 +234,51 @@ uint32_t resolveMipLevelCount(uint32_t levels,
 
 uint32_t mipDimension(uint32_t base, uint32_t level) {
   return std::max(1u, base >> std::min(level, 31u));
+}
+
+void tryPromoteTextureLevelLow4GBIfEligible(dxmt9::core::Texture& tex,
+                                            uint32_t level,
+                                            uint32_t flags) noexcept {
+  if (!dxmt9::core::low4GBTextureBackingEnabled() ||
+      tex.isLevelLow4GBPromoted(level)) {
+    return;
+  }
+  const auto& desc = tex.desc();
+  const uint32_t mipLevel = tex.mipLevelForSubresource(level);
+  const bool volume = desc.type == dxmt9::core::TextureType::Volume;
+  const uint32_t levelWidth = mipDimension(desc.width, mipLevel);
+  const uint32_t levelHeight = mipDimension(desc.height, mipLevel);
+  const uint32_t levelDepth = volume ? mipDimension(desc.depth, mipLevel) : 1u;
+  if (textureLockRequiresPointerShadow(
+          true, true, volume, dxmt9::core::isCompressedFormat(desc.format),
+          levelDepth, levelHeight)) {
+    return;
+  }
+  const uint32_t rowPitch = dxmt9::core::formatRowPitch(desc.format, levelWidth);
+  const uint32_t blockHeight = dxmt9::core::formatBlockHeight(desc.format);
+  const size_t perSliceMinCap =
+      computeShadowBytesUpperBound(rowPitch, levelHeight, blockHeight);
+  const size_t shadowSlicePitch =
+      static_cast<size_t>(rowPitch) * static_cast<size_t>(levelHeight);
+  const size_t minCap = computeShadowVolumeBytesUpperBound(
+      perSliceMinCap, shadowSlicePitch, levelDepth);
+  (void)tex.tryPromoteLevelToLow4GB(
+      level, minCap, (flags & kD3DLockDiscard) == 0u);
+}
+
+void tryPromoteStandaloneSurfaceLow4GBIfEligible(dxmt9::core::Surface& surf,
+                                                uint32_t flags) noexcept {
+  if (!dxmt9::core::low4GBTextureBackingEnabled() ||
+      surf.isStandaloneLow4GBPromoted()) {
+    return;
+  }
+  const auto& desc = surf.desc();
+  const uint32_t rowPitch = dxmt9::core::formatRowPitch(desc.format, desc.width);
+  const uint32_t blockHeight = dxmt9::core::formatBlockHeight(desc.format);
+  const size_t minCap =
+      computeShadowBytesUpperBound(rowPitch, desc.height, blockHeight);
+  (void)surf.tryPromoteStandaloneToLow4GB(
+      minCap, (flags & kD3DLockDiscard) == 0u);
 }
 
 bool isPalettizedD3DFormat(uint32_t format) {
@@ -991,6 +1037,9 @@ extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* t, uint32_t level, D9CLo
   // state-churn-encode-append-decomposition.24/.26: same core-vs-shadow
   // attribution as dxmt9c_surface_lock_rect above (shared opcode family /
   // cost shape).
+  if (t->obj && requiresWow64PointerShadow()) {
+    tryPromoteTextureLevelLow4GBIfEligible(*t->obj, level, flags);
+  }
   const bool perfEnabled = dxmt9::perf::enabled();
   const auto lockRectCoreStart =
       perfEnabled ? std::chrono::steady_clock::now()
@@ -1859,6 +1908,14 @@ extern "C" int32_t dxmt9c_surface_lock_rect(D9CSurface* s, D9CLockedRect* out, c
   // dxmt9c_surface_lock_rect's 1.33 ms/call cost between the core lockRect
   // body and the 32-bit wow64 pointer-shadow block below (GT2 is a 32-bit
   // lane, so the shadow path is live there).
+  if (requiresWow64PointerShadow()) {
+    if (s->ownerTex && s->ownerTex->obj && !s->ownerTex->palettized) {
+      tryPromoteTextureLevelLow4GBIfEligible(
+          *s->ownerTex->obj, s->ownerLevel, flags);
+    } else if (!s->ownerTex && s->obj) {
+      tryPromoteStandaloneSurfaceLow4GBIfEligible(*s->obj, flags);
+    }
+  }
   const bool perfEnabled = dxmt9::perf::enabled();
   const auto lockRectCoreStart =
       perfEnabled ? std::chrono::steady_clock::now()

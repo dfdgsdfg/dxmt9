@@ -131,8 +131,23 @@ void Surface::fillColor(const Rect *rect, ColorRGBA color) {
     }
     return;
   }
-  fillBuffer(standaloneBytes_, standalonePitch_, desc_.width, desc_.height,
+  fillBuffer(standaloneBytes_.span(), standalonePitch_, desc_.width, desc_.height,
              desc_.format, rect, color);
+}
+
+bool Surface::isStandaloneLow4GBPromoted() const noexcept {
+  return containerKind_ == ContainerKind::Device &&
+         standaloneBytes_.isLow4GBPromoted();
+}
+
+bool Surface::tryPromoteStandaloneToLow4GB(
+    std::size_t minCapacityBytes, bool preserveBytes,
+    std::size_t budgetCapBytes, Low4GBBackingBudget* budgetOverride) noexcept {
+  if (!valid_ || locked_ || containerKind_ != ContainerKind::Device) {
+    return false;
+  }
+  return standaloneBytes_.tryPromoteToLow4GB(
+      minCapacityBytes, preserveBytes, budgetCapBytes, budgetOverride);
 }
 
 void Surface::copyFrom(const Surface &src) {
@@ -154,14 +169,14 @@ void Surface::copyFrom(const Surface &src) {
       if (!srcTex->levelBytes(src.level_).empty()) {
         const auto bytes = srcTex->levelBytes(src.level_);
         const size_t count = std::min(bytes.size(), standaloneBytes_.size());
-        std::copy_n(bytes.begin(), count, standaloneBytes_.begin());
+        std::copy_n(bytes.begin(), count, standaloneBytes_.data());
       }
     }
     return;
   }
   const size_t count =
       std::min(standaloneBytes_.size(), src.standaloneBytes_.size());
-  std::copy_n(src.standaloneBytes_.begin(), count, standaloneBytes_.begin());
+  std::copy_n(src.standaloneBytes_.data(), count, standaloneBytes_.data());
 }
 
 void Surface::invalidate() {

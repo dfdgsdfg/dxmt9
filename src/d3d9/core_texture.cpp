@@ -200,12 +200,26 @@ std::span<const u8> Texture::levelBytes(u32 subresource) const {
   return std::span<const u8>(storage.bytes.data(), storage.bytes.size());
 }
 
+bool Texture::isLevelLow4GBPromoted(u32 subresource) const noexcept {
+  return subresource < levels_.size() && levels_[subresource].bytes.isLow4GBPromoted();
+}
+
+bool Texture::tryPromoteLevelToLow4GB(
+    u32 subresource, std::size_t minCapacityBytes, bool preserveBytes,
+    std::size_t budgetCapBytes, Low4GBBackingBudget* budgetOverride) noexcept {
+  if (!valid_ || locked_ || subresource >= levels_.size()) {
+    return false;
+  }
+  return levels_[subresource].bytes.tryPromoteToLow4GB(
+      minCapacityBytes, preserveBytes, budgetCapBytes, budgetOverride);
+}
+
 void Texture::fillColor(const Rect *rect, ColorRGBA color) {
   if (!valid_ || levels_.empty()) {
     return;
   }
   auto &storage = levels_[0];
-  fillBuffer(storage.bytes, storage.pitch, storage.width, storage.height,
+  fillBuffer(storage.bytes.span(), storage.pitch, storage.width, storage.height,
              desc_.format, rect, color);
   storage.dirty = true;
   syncLevelToBackend(0);
@@ -216,7 +230,7 @@ void Texture::fillColor(u32 subresource, const Rect *rect, ColorRGBA color) {
     return;
   }
   auto &storage = levels_[subresource];
-  fillBuffer(storage.bytes, storage.pitch, storage.width, storage.height,
+  fillBuffer(storage.bytes.span(), storage.pitch, storage.width, storage.height,
              desc_.format, rect, color);
   storage.dirty = true;
   syncLevelToBackend(subresource);
@@ -228,7 +242,7 @@ void Texture::copyFrom(const Texture &src) {
   }
   const size_t levels = std::min(levels_.size(), src.levels_.size());
   for (size_t i = 0; i < levels; ++i) {
-    levels_[i].bytes = src.levels_[i].bytes;
+    levels_[i].bytes.copyFrom(src.levels_[i].bytes.constSpan());
     levels_[i].dirty = true;
     syncLevelToBackend(static_cast<u32>(i));
   }
