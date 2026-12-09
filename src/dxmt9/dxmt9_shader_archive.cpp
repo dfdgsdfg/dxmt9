@@ -1,5 +1,6 @@
 #include "dxmt9_shader_archive.hpp"
 
+#include "dxmt9_metal_async_compile.hpp"
 #include "dxmt9_perf_counters.hpp"
 #include "dxmt9_shader_sources.hpp"
 #include "util/log/log.hpp"
@@ -7,6 +8,34 @@
 #include <utility>
 
 namespace dxmt9::shaders {
+
+namespace {
+
+void persistArchiveSerialized(WMT::Reference<WMT::BinaryArchive>& ref,
+                            const std::string& path) {
+  if (!ref || path.empty()) {
+    return;
+  }
+  if (!metal_async::useDirectAsyncMetalCompile()) {
+    persistShaderArchive(ref, path);
+    return;
+  }
+  const int lockFd = archive_prewarm::acquireArchiveWriteLock(path);
+  if (lockFd < 0) {
+    return;
+  }
+  std::string errMsg;
+  const bool ok = metal_async::serializeBinaryArchive(
+      WMT::BinaryArchive{ref.handle}, path, errMsg);
+  archive_prewarm::releaseArchiveWriteLock(lockFd);
+  if (!ok) {
+    dxmt9::util::logf(dxmt9::util::LogLevel::Warn, "dxmt9-archive",
+                      "serializeBinaryArchive failed: path=\"%s\" err=\"%s\"",
+                      path.c_str(), errMsg.empty() ? "unknown" : errMsg.c_str());
+  }
+}
+
+}  // namespace
 
 Archive::Archive(WMT::Device device, std::string path) : path_(std::move(path)) {
   if (path_.empty()) {
@@ -41,7 +70,7 @@ Archive::~Archive() {
                       path_.c_str());
     return;
   }
-  persistShaderArchive(ref_, path_);
+  persistArchiveSerialized(ref_, path_);
 }
 
 void Archive::beginAsyncFullLoad(WMT::Device device, std::string path) {
@@ -111,7 +140,7 @@ void Archive::triggerSave(const char* reason) {
     // and ref_ is never mutated again after the async-load attach for
     // the remaining lifetime of this Archive — so no concurrent writer
     // can race this read.
-    persistShaderArchive(ref_, path_);
+    persistArchiveSerialized(ref_, path_);
     dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9-archive",
                       "mid-session save: path=\"%s\" reason=%s",
                       path_.c_str(), reasonTag.c_str());

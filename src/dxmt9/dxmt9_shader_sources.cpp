@@ -2,6 +2,7 @@
 
 #include "dxmt9/core.hpp"
 #include "dxmt9_archive_prewarm.hpp"
+#include "util/log/log.hpp"
 
 #include <cstdlib>
 #include <cstring>
@@ -248,6 +249,11 @@ void persistShaderArchive(WMT::BinaryArchive& archive, const std::string& path) 
   WMT::Error err{};
   archive.serialize(path.c_str(), err);
   archive_prewarm::releaseArchiveWriteLock(lockFd);
+  if (err) {
+    dxmt9::util::logf(dxmt9::util::LogLevel::Warn, "dxmt9-archive",
+                      "persistShaderArchive failed: path=\"%s\" code=%lld",
+                      path.c_str(), static_cast<long long>(err.code()));
+  }
 }
 
 std::string makeShaderPrelude(const ShaderPreludeOptions& options) {

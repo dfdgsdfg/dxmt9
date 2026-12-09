@@ -6,6 +6,7 @@
 #include "dxmt9_draw_state.hpp"
 #include "dxmt9_ffp_shaders.hpp"
 #include "dxmt9_format_convert.hpp"
+#include "dxmt9_metal_async_compile.hpp"
 #include "dxmt9_metal_labels.hpp"
 #include "dxmt9_perf_counters.hpp"
 #include "dxmt9_pso_cache_diagnostics.hpp"
@@ -502,20 +503,28 @@ class CompileQueue {
 
   template <typename Fn>
   std::shared_future<Result> submit(Fn&& fn) {
-    std::packaged_task<Result()> task(std::forward<Fn>(fn));
-    auto future = task.get_future().share();
+    auto task = std::make_shared<std::packaged_task<Result()>>(std::forward<Fn>(fn));
+    auto future = task->get_future().share();
     {
       std::lock_guard lock(mutex_);
-      jobs_.push_back(std::move(task));
+      jobs_.push_back([task = std::move(task)]() mutable { (*task)(); });
     }
     cv_.notify_one();
     return future;
   }
 
+  void submitDetached(std::function<void()> fn) {
+    {
+      std::lock_guard lock(mutex_);
+      jobs_.push_back(std::move(fn));
+    }
+    cv_.notify_one();
+  }
+
  private:
   void run() {
     while (true) {
-      std::packaged_task<Result()> task;
+      std::function<void()> task;
       {
         std::unique_lock lock(mutex_);
         cv_.wait(lock, [this] { return stop_ || !jobs_.empty(); });
@@ -532,7 +541,7 @@ class CompileQueue {
   std::mutex mutex_{};
   std::condition_variable cv_{};
   bool stop_ = false;
-  std::deque<std::packaged_task<Result()>> jobs_{};
+  std::deque<std::function<void()>> jobs_{};
   std::vector<std::thread> workers_{};
 };
 
@@ -550,9 +559,70 @@ PipelineCompileQueue& pipelineCompileQueue() {
   return queue;
 }
 
+WMT::Reference<WMT::RenderPipelineState> compileRenderPipelineWithArchiveLookup(
+    WMT::Device device,
+    WMTRenderPipelineInfo& info,
+    WMT::BinaryArchive archive,
+    bool& outArchiveHit) {
+  outArchiveHit = false;
+  if (metal_async::useDirectAsyncMetalCompile()) {
+    return metal_async::compileRenderPipelineSync(device, info, archive, outArchiveHit);
+  }
+  WMT::Error err{};
+  if (archive) {
+    obj_handle_t lookupHandle = archive.handle;
+    WMTRenderPipelineInfo hitInfo = info;
+    hitInfo.binary_archive_for_serialization = NULL_OBJECT_HANDLE;
+    hitInfo.binary_archives_for_lookup.set(&lookupHandle);
+    hitInfo.num_binary_archives_for_lookup = 1u;
+    hitInfo.fail_on_binary_archive_miss = true;
+    auto hitPso = device.newRenderPipelineState(hitInfo, err);
+    if (hitPso) {
+      outArchiveHit = true;
+      return hitPso;
+    }
+    info.binary_archive_for_serialization = lookupHandle;
+    info.binary_archives_for_lookup.set(&lookupHandle);
+    info.num_binary_archives_for_lookup = 1u;
+    info.fail_on_binary_archive_miss = false;
+  }
+  return device.newRenderPipelineState(info, err);
+}
+
+void fillDrawRenderPipelineInfo(WMTRenderPipelineInfo& info,
+                                const ShaderVariantKey& sourceKey,
+                                obj_handle_t vertexFunction,
+                                obj_handle_t fragmentFunction) noexcept {
+  info.max_tessellation_factor = 1;
+  info.vertex_function = vertexFunction;
+  info.fragment_function = fragmentFunction;
+  info.raster_sample_count = std::max(1u, sourceKey.sampleCount);
+  info.alpha_to_coverage_enabled = sourceKey.alphaToCoverage;
+  info.depth_pixel_format = static_cast<WMTPixelFormat>(sourceKey.depthFormat);
+  info.stencil_pixel_format = static_cast<WMTPixelFormat>(sourceKey.stencilFormat);
+  info.rasterization_enabled = true;
+  for (std::size_t i = 0; i < core::kMaxRenderTargets; ++i) {
+    auto& ca = info.colors[i];
+    ca.pixel_format = static_cast<WMTPixelFormat>(sourceKey.colorFormats[i]);
+    ca.blending_enabled = sourceKey.blend[i].blendingEnabled;
+    ca.rgb_blend_operation = convert::toBlendOperation(sourceKey.blend[i].rgbBlendOperation);
+    ca.alpha_blend_operation =
+        convert::toBlendOperation(sourceKey.blend[i].alphaBlendOperation);
+    ca.src_rgb_blend_factor =
+        convert::toBlendFactor(sourceKey.blend[i].sourceRGBBlendFactor);
+    ca.dst_rgb_blend_factor =
+        convert::toBlendFactor(sourceKey.blend[i].destinationRGBBlendFactor);
+    ca.src_alpha_blend_factor =
+        convert::toBlendFactor(sourceKey.blend[i].sourceAlphaBlendFactor, true);
+    ca.dst_alpha_blend_factor =
+        convert::toBlendFactor(sourceKey.blend[i].destinationAlphaBlendFactor, true);
+    ca.write_mask = convert::toColorWriteMask(sourceKey.blend[i].colorWriteMask);
+  }
+}
+
 template <typename Fn>
 std::shared_future<WMT::Reference<WMT::RenderPipelineState>>
-submitPipelineBuild(Fn&& fn) {
+submitPipelineBuild(Fn&& fn, bool noteArchiveEntryOnSubmit = false) {
   if (synchronousPsoCompileEnabled()) {
     std::promise<WMT::Reference<WMT::RenderPipelineState>> promise;
     try {
@@ -562,22 +632,10 @@ submitPipelineBuild(Fn&& fn) {
     }
     return promise.get_future().share();
   }
-  // R-BACK-3.9 / R-BACK-3.10 — every submission here is a pipeline-cache
-  // compile-miss (the Cache::getOrBuild* callers only reach this after a
-  // cache-map miss), so it is exactly the R-BACK-3.10 "new archive entry"
-  // activity signal regardless of whether this particular job's archive
-  // pointer ends up empty (pending load) or attached.
-  archive_prewarm::noteArchiveEntryCompiled();
+  if (noteArchiveEntryOnSubmit) {
+    archive_prewarm::noteArchiveEntryCompiled();
+  }
   if (archive_prewarm::archiveLoadInFlight()) {
-    // `fn` may read an empty (not-yet-attached) archive handle inside its
-    // body and silently skip the addRenderPipelineFunctionsWithDescriptor:
-    // side effect (see the `if (archive && *archive)` guards throughout
-    // this file). Queue a copy to replay once the archive attaches so
-    // that compiled PSO is still preserved into it (R-BACK-3.9). The
-    // replay recompiles (discarding the resulting PSO) purely for the
-    // archive-add side effect — no cache map is touched by `fn` itself,
-    // only by the caller after this function returns, so re-running `fn`
-    // standalone cannot double-insert anything.
     if constexpr (std::is_copy_constructible_v<std::decay_t<Fn>>) {
       auto replay = fn;
       archive_prewarm::queueArchiveBackfill(
@@ -614,10 +672,21 @@ getOrSubmitSourceLibraryLocked(Cache& cache,
     return it->second.future;
   }
 
-  auto future = submitLibraryBuild(
-      [device, source]() mutable {
-        return shaders::makeLibrary(device, source);
-      });
+  std::shared_future<WMT::Reference<WMT::Library>> future;
+  if (!synchronousPsoCompileEnabled() && metal_async::useDirectAsyncMetalCompile()) {
+    auto promise = std::make_shared<std::promise<WMT::Reference<WMT::Library>>>();
+    future = promise->get_future().share();
+    metal_async::compileLibraryAsync(
+        device, source,
+        [promise = std::move(promise)](WMT::Reference<WMT::Library> lib) mutable {
+          promise->set_value(std::move(lib));
+        });
+  } else {
+    future = submitLibraryBuild(
+        [device, source]() mutable {
+          return shaders::makeLibrary(device, source);
+        });
+  }
   cache.sourceLibraries.emplace(sourceHash, SourceLibraryEntry{future});
   perf::recordPsoCacheSourceLibraryLookup(/*hit=*/false,
                                           /*insertion=*/true);
@@ -1428,10 +1497,14 @@ Cache::getOrBuildFillPipeline(WMT::Reference<WMT::Device> device,
     info.colors[0].write_mask = WMTColorWriteMaskAll;
     info.rasterization_enabled = true;
     info.raster_sample_count = sampleCountVal;
-    if (archive && *archive) info.binary_archive_for_serialization = (*archive).handle;
-    WMT::Error err{};
+    WMT::BinaryArchive archiveRef =
+        (archive && *archive) ? WMT::BinaryArchive{(*archive).handle} : WMT::BinaryArchive{};
     perf::countPipelineBuild(perf::PipelineKind::Fill);
-    auto pso = device.newRenderPipelineState(info, err);
+    bool archiveHit = false;
+    auto pso = compileRenderPipelineWithArchiveLookup(device, info, archiveRef, archiveHit);
+    if (pso && !archiveHit) {
+      archive_prewarm::noteArchiveEntryCompiled();
+    }
     if (pso) {
       const unsigned colorPacked =
           (static_cast<unsigned>(std::clamp(color.r, 0.0f, 1.0f) * 255) << 24) |
@@ -1483,12 +1556,14 @@ Cache::getOrBuildDepthStencilClearPipeline(
         info.depth_pixel_format = static_cast<WMTPixelFormat>(depthFormat);
         info.stencil_pixel_format = static_cast<WMTPixelFormat>(stencilFormat);
         info.rasterization_enabled = true;
-        if (archive && *archive) {
-          info.binary_archive_for_serialization = (*archive).handle;
-        }
-        WMT::Error err{};
+        WMT::BinaryArchive archiveRef =
+            (archive && *archive) ? WMT::BinaryArchive{(*archive).handle} : WMT::BinaryArchive{};
         perf::countPipelineBuild(perf::PipelineKind::Fill);
-        auto pso = device.newRenderPipelineState(info, err);
+        bool archiveHit = false;
+        auto pso = compileRenderPipelineWithArchiveLookup(device, info, archiveRef, archiveHit);
+        if (pso && !archiveHit) {
+          archive_prewarm::noteArchiveEntryCompiled();
+        }
         if (pso) {
           pso.setLabel(labels::makeLabelStringFmt(
               "pso_depth_stencil_clear_d%u_s%u_msaa%u",
@@ -1530,10 +1605,14 @@ Cache::getOrBuildStretchPipeline(WMT::Reference<WMT::Device> device,
     info.colors[0].pixel_format = static_cast<WMTPixelFormat>(pixelFormat);
     info.colors[0].write_mask = WMTColorWriteMaskAll;
     info.rasterization_enabled = true;
-    if (archive && *archive) info.binary_archive_for_serialization = (*archive).handle;
-    WMT::Error err{};
+    WMT::BinaryArchive archiveRef =
+        (archive && *archive) ? WMT::BinaryArchive{(*archive).handle} : WMT::BinaryArchive{};
     perf::countPipelineBuild(perf::PipelineKind::Stretch);
-    auto pso = device.newRenderPipelineState(info, err);
+    bool archiveHit = false;
+    auto pso = compileRenderPipelineWithArchiveLookup(device, info, archiveRef, archiveHit);
+    if (pso && !archiveHit) {
+      archive_prewarm::noteArchiveEntryCompiled();
+    }
     if (pso) {
       pso.setLabel(labels::makeLabelStringFmt(
           "pso_stretch_fmt%u_msaa%u",
@@ -1702,6 +1781,7 @@ Cache::getOrBuildDrawPipelineHandle(WMT::Reference<WMT::Device> device,
           WMT::Error err{};
           perf::countPipelineBuild(perf::PipelineKind::Draw);
           perf::countColdCompileAfterWarm();
+          archive_prewarm::noteArchiveEntryCompiled();
           traceDrawPipelineBuild("before-tile-pso",
                                  sourceKey,
                                  sourceKey.tileSourceHash);
@@ -1772,98 +1852,180 @@ Cache::getOrBuildDrawPipelineHandle(WMT::Reference<WMT::Device> device,
           getOrSubmitSourceLibraryLocked(*this, device, sources->fragmentHash, sources->fragment);
     }
     perf::countPipelineCacheMiss(perf::PipelineKind::Draw);
-    auto shared = submitPipelineBuild(
-        [device, sourceKey, vertexLibrary, fragmentLibrary, archive]() mutable {
-          auto vsLib = vertexLibrary.get();
-          WMT::Reference<WMT::Library> fsLib{};
-          if (!sourceKey.fragmentlessDepthOnly) {
-            fsLib = fragmentLibrary.get();
-          }
-          if (!vsLib || (!sourceKey.fragmentlessDepthOnly && !fsLib)) {
-            countPipelineBuildFailure(PipelineBuildFailureStage::Library);
-            logPipelineBuildFailureOnce(!vsLib ? "vertex-library" : "fragment-library",
-                                        sourceKey,
-                                        !vsLib ? sourceKey.vertexSourceHash
-                                               : sourceKey.fragmentSourceHash);
-            return WMT::Reference<WMT::RenderPipelineState>{};
-          }
-          auto vs = vsLib.newFunction("dxmt9_vs");
-          WMT::Reference<WMT::Function> fs{};
-          if (!sourceKey.fragmentlessDepthOnly) {
-            fs = fsLib.newFunction("dxmt9_fs");
-          }
-          if (!vs || (!sourceKey.fragmentlessDepthOnly && !fs)) {
-            countPipelineBuildFailure(PipelineBuildFailureStage::Function);
-            logPipelineBuildFailureOnce(!vs ? "vertex-function" : "fragment-function",
-                                        sourceKey,
-                                        !vs ? sourceKey.vertexSourceHash
-                                            : sourceKey.fragmentSourceHash);
-            return WMT::Reference<WMT::RenderPipelineState>{};
-          }
-          WMTRenderPipelineInfo info{};
-          info.max_tessellation_factor = 1;
-          info.vertex_function = vs.handle;
-          info.fragment_function =
-              sourceKey.fragmentlessDepthOnly ? NULL_OBJECT_HANDLE : fs.handle;
-          info.raster_sample_count = std::max(1u, sourceKey.sampleCount);
-          info.alpha_to_coverage_enabled = sourceKey.alphaToCoverage;
-          info.depth_pixel_format = static_cast<WMTPixelFormat>(sourceKey.depthFormat);
-          info.stencil_pixel_format = static_cast<WMTPixelFormat>(sourceKey.stencilFormat);
-          info.rasterization_enabled = true;
-          if (archive && *archive) {
-            info.binary_archive_for_serialization = (*archive).handle;
-          }
-          for (std::size_t i = 0; i < core::kMaxRenderTargets; ++i) {
-            auto& ca = info.colors[i];
-            ca.pixel_format = static_cast<WMTPixelFormat>(sourceKey.colorFormats[i]);
-            ca.blending_enabled = sourceKey.blend[i].blendingEnabled;
-            ca.rgb_blend_operation = convert::toBlendOperation(sourceKey.blend[i].rgbBlendOperation);
-            ca.alpha_blend_operation =
-                convert::toBlendOperation(sourceKey.blend[i].alphaBlendOperation);
-            ca.src_rgb_blend_factor =
-                convert::toBlendFactor(sourceKey.blend[i].sourceRGBBlendFactor);
-            ca.dst_rgb_blend_factor =
-                convert::toBlendFactor(sourceKey.blend[i].destinationRGBBlendFactor);
-            ca.src_alpha_blend_factor =
-                convert::toBlendFactor(sourceKey.blend[i].sourceAlphaBlendFactor, true);
-            ca.dst_alpha_blend_factor =
-                convert::toBlendFactor(sourceKey.blend[i].destinationAlphaBlendFactor, true);
-            ca.write_mask = convert::toColorWriteMask(sourceKey.blend[i].colorWriteMask);
-          }
-          WMT::Error err{};
-          perf::countPipelineBuild(perf::PipelineKind::Draw);
-          // R-BACK-3.8 — every Draw PSO that lands in this closure is a
-          // miss against the prewarmed archive. The counter starts at zero
-          // after a successful Full prewarm and stays low when the archive
-          // is hot; a high value indicates the prewarm path missed (file
-          // missing, schema drift, lock_busy, or content mismatch with the
-          // current emitter / variant key).
-          perf::countColdCompileAfterWarm();
-          traceDrawPipelineBuild("before-render-pso",
-                                 sourceKey,
-                                 sourceKey.vertexSourceHash ^
-                                     (sourceKey.fragmentSourceHash << 1u));
-          auto pso = device.newRenderPipelineState(info, err);
-          traceDrawPipelineBuild(pso ? "after-render-pso-ok" : "after-render-pso-fail",
-                                 sourceKey,
-                                 sourceKey.vertexSourceHash ^
-                                     (sourceKey.fragmentSourceHash << 1u));
-          if (!pso) {
-            countPipelineBuildFailure(PipelineBuildFailureStage::Pso);
-            logPipelineBuildFailureOnce("render-pso", sourceKey,
-                                        sourceKey.vertexSourceHash ^
-                                            (sourceKey.fragmentSourceHash << 1u));
-          }
-          if (pso) {
-            pso.setLabel(labels::makeLabelStringFmt(
-                "pso_draw_h0x%llx_vso0x%03x_msaa%u_color0fmt%u",
-                static_cast<unsigned long long>(sourceKey.hash),
-                static_cast<unsigned>(sourceKey.vsOutLayoutKey),
-                static_cast<unsigned>(std::max(1u, sourceKey.sampleCount)),
-                static_cast<unsigned>(sourceKey.colorFormats[0])));
-          }
-          return pso;
-        });
+    const bool useAsyncDirect =
+        !synchronousPsoCompileEnabled() && metal_async::useDirectAsyncMetalCompile();
+    WMT::Reference<WMT::BinaryArchive> archiveSnapshot =
+        (archive && *archive) ? *archive : WMT::Reference<WMT::BinaryArchive>{};
+    std::shared_future<WMT::Reference<WMT::RenderPipelineState>> shared;
+    if (useAsyncDirect) {
+      if (archive && !archiveSnapshot && archive_prewarm::archiveLoadInFlight()) {
+        archive_prewarm::queueArchiveBackfill(
+            [device, sourceKey, vertexLibrary, fragmentLibrary, archive]() mutable {
+              if (!archive || !*archive) return;
+              auto vsLib = vertexLibrary.get();
+              WMT::Reference<WMT::Library> fsLib{};
+              if (!sourceKey.fragmentlessDepthOnly) fsLib = fragmentLibrary.get();
+              if (!vsLib || (!sourceKey.fragmentlessDepthOnly && !fsLib)) return;
+              auto vs = vsLib.newFunction("dxmt9_vs");
+              WMT::Reference<WMT::Function> fs{};
+              if (!sourceKey.fragmentlessDepthOnly) fs = fsLib.newFunction("dxmt9_fs");
+              if (!vs || (!sourceKey.fragmentlessDepthOnly && !fs)) return;
+              WMTRenderPipelineInfo info{};
+              fillDrawRenderPipelineInfo(
+                  info, sourceKey, vs.handle,
+                  sourceKey.fragmentlessDepthOnly ? NULL_OBJECT_HANDLE : fs.handle);
+              bool archiveHit = false;
+              auto pso = compileRenderPipelineWithArchiveLookup(
+                  device, info, WMT::BinaryArchive{(*archive).handle}, archiveHit);
+              if (pso && !archiveHit) {
+                archive_prewarm::noteArchiveEntryCompiled();
+              }
+            });
+      }
+      auto promise =
+          std::make_shared<std::promise<WMT::Reference<WMT::RenderPipelineState>>>();
+      shared = promise->get_future().share();
+      pipelineCompileQueue().submitDetached(
+          [device, sourceKey, vertexLibrary, fragmentLibrary, archiveSnapshot,
+           promise = std::move(promise)]() mutable {
+            auto vsLib = vertexLibrary.get();
+            WMT::Reference<WMT::Library> fsLib{};
+            if (!sourceKey.fragmentlessDepthOnly) {
+              fsLib = fragmentLibrary.get();
+            }
+            if (!vsLib || (!sourceKey.fragmentlessDepthOnly && !fsLib)) {
+              countPipelineBuildFailure(PipelineBuildFailureStage::Library);
+              logPipelineBuildFailureOnce(!vsLib ? "vertex-library" : "fragment-library",
+                                          sourceKey,
+                                          !vsLib ? sourceKey.vertexSourceHash
+                                                 : sourceKey.fragmentSourceHash);
+              promise->set_value({});
+              return;
+            }
+            auto vs = vsLib.newFunction("dxmt9_vs");
+            WMT::Reference<WMT::Function> fs{};
+            if (!sourceKey.fragmentlessDepthOnly) {
+              fs = fsLib.newFunction("dxmt9_fs");
+            }
+            if (!vs || (!sourceKey.fragmentlessDepthOnly && !fs)) {
+              countPipelineBuildFailure(PipelineBuildFailureStage::Function);
+              logPipelineBuildFailureOnce(!vs ? "vertex-function" : "fragment-function",
+                                          sourceKey,
+                                          !vs ? sourceKey.vertexSourceHash
+                                              : sourceKey.fragmentSourceHash);
+              promise->set_value({});
+              return;
+            }
+            WMTRenderPipelineInfo info{};
+            fillDrawRenderPipelineInfo(
+                info, sourceKey, vs.handle,
+                sourceKey.fragmentlessDepthOnly ? NULL_OBJECT_HANDLE : fs.handle);
+            perf::countPipelineBuild(perf::PipelineKind::Draw);
+            traceDrawPipelineBuild("before-render-pso",
+                                   sourceKey,
+                                   sourceKey.vertexSourceHash ^
+                                       (sourceKey.fragmentSourceHash << 1u));
+            metal_async::compileRenderPipelineAsync(
+                device, std::move(vs), std::move(fs), info, archiveSnapshot,
+                [sourceKey, promise = std::move(promise)](
+                    WMT::Reference<WMT::RenderPipelineState> pso, bool archiveHit) mutable {
+                  if (!archiveHit) {
+                    perf::countColdCompileAfterWarm();
+                    if (pso) {
+                      archive_prewarm::noteArchiveEntryCompiled();
+                    }
+                  }
+                  traceDrawPipelineBuild(
+                      pso ? "after-render-pso-ok" : "after-render-pso-fail",
+                      sourceKey,
+                      sourceKey.vertexSourceHash ^
+                          (sourceKey.fragmentSourceHash << 1u));
+                  if (!pso) {
+                    countPipelineBuildFailure(PipelineBuildFailureStage::Pso);
+                    logPipelineBuildFailureOnce("render-pso", sourceKey,
+                                                sourceKey.vertexSourceHash ^
+                                                    (sourceKey.fragmentSourceHash << 1u));
+                  } else {
+                    pso.setLabel(labels::makeLabelStringFmt(
+                        "pso_draw_h0x%llx_vso0x%03x_msaa%u_color0fmt%u",
+                        static_cast<unsigned long long>(sourceKey.hash),
+                        static_cast<unsigned>(sourceKey.vsOutLayoutKey),
+                        static_cast<unsigned>(std::max(1u, sourceKey.sampleCount)),
+                        static_cast<unsigned>(sourceKey.colorFormats[0])));
+                  }
+                  promise->set_value(std::move(pso));
+                });
+          });
+    } else {
+      shared = submitPipelineBuild(
+          [device, sourceKey, vertexLibrary, fragmentLibrary, archive]() mutable {
+            auto vsLib = vertexLibrary.get();
+            WMT::Reference<WMT::Library> fsLib{};
+            if (!sourceKey.fragmentlessDepthOnly) {
+              fsLib = fragmentLibrary.get();
+            }
+            if (!vsLib || (!sourceKey.fragmentlessDepthOnly && !fsLib)) {
+              countPipelineBuildFailure(PipelineBuildFailureStage::Library);
+              logPipelineBuildFailureOnce(!vsLib ? "vertex-library" : "fragment-library",
+                                          sourceKey,
+                                          !vsLib ? sourceKey.vertexSourceHash
+                                                 : sourceKey.fragmentSourceHash);
+              return WMT::Reference<WMT::RenderPipelineState>{};
+            }
+            auto vs = vsLib.newFunction("dxmt9_vs");
+            WMT::Reference<WMT::Function> fs{};
+            if (!sourceKey.fragmentlessDepthOnly) {
+              fs = fsLib.newFunction("dxmt9_fs");
+            }
+            if (!vs || (!sourceKey.fragmentlessDepthOnly && !fs)) {
+              countPipelineBuildFailure(PipelineBuildFailureStage::Function);
+              logPipelineBuildFailureOnce(!vs ? "vertex-function" : "fragment-function",
+                                          sourceKey,
+                                          !vs ? sourceKey.vertexSourceHash
+                                              : sourceKey.fragmentSourceHash);
+              return WMT::Reference<WMT::RenderPipelineState>{};
+            }
+            WMTRenderPipelineInfo info{};
+            fillDrawRenderPipelineInfo(
+                info, sourceKey, vs.handle,
+                sourceKey.fragmentlessDepthOnly ? NULL_OBJECT_HANDLE : fs.handle);
+            perf::countPipelineBuild(perf::PipelineKind::Draw);
+            traceDrawPipelineBuild("before-render-pso",
+                                   sourceKey,
+                                   sourceKey.vertexSourceHash ^
+                                       (sourceKey.fragmentSourceHash << 1u));
+            WMT::BinaryArchive archiveRef =
+                (archive && *archive) ? WMT::BinaryArchive{(*archive).handle} : WMT::BinaryArchive{};
+            bool archiveHit = false;
+            auto pso = compileRenderPipelineWithArchiveLookup(
+                device, info, archiveRef, archiveHit);
+            if (!archiveHit) {
+              perf::countColdCompileAfterWarm();
+              if (pso) {
+                archive_prewarm::noteArchiveEntryCompiled();
+              }
+            }
+            traceDrawPipelineBuild(pso ? "after-render-pso-ok" : "after-render-pso-fail",
+                                   sourceKey,
+                                   sourceKey.vertexSourceHash ^
+                                       (sourceKey.fragmentSourceHash << 1u));
+            if (!pso) {
+              countPipelineBuildFailure(PipelineBuildFailureStage::Pso);
+              logPipelineBuildFailureOnce("render-pso", sourceKey,
+                                          sourceKey.vertexSourceHash ^
+                                              (sourceKey.fragmentSourceHash << 1u));
+            }
+            if (pso) {
+              pso.setLabel(labels::makeLabelStringFmt(
+                  "pso_draw_h0x%llx_vso0x%03x_msaa%u_color0fmt%u",
+                  static_cast<unsigned long long>(sourceKey.hash),
+                  static_cast<unsigned>(sourceKey.vsOutLayoutKey),
+                  static_cast<unsigned>(std::max(1u, sourceKey.sampleCount)),
+                  static_cast<unsigned>(sourceKey.colorFormats[0])));
+            }
+            return pso;
+          });
+    }
     auto [it, inserted] = this->draw.emplace(sourceKey, Entry{shared});
     if (inserted) {
       observeFinalPsoInsertion(sourceKey);
@@ -1932,10 +2094,14 @@ buildPresentPipeline(WMT::Reference<WMT::Device> device, bool opaqueAlpha,
     info.colors[0].pixel_format = WMTPixelFormatBGRA8Unorm;
     info.colors[0].write_mask = WMTColorWriteMaskAll;
     info.rasterization_enabled = true;
-    if (archive && *archive) info.binary_archive_for_serialization = (*archive).handle;
-    WMT::Error err{};
+    WMT::BinaryArchive archiveRef =
+        (archive && *archive) ? WMT::BinaryArchive{(*archive).handle} : WMT::BinaryArchive{};
     perf::countPipelineBuild(perf::PipelineKind::Present);
-    auto pso = device.newRenderPipelineState(info, err);
+    bool archiveHit = false;
+    auto pso = compileRenderPipelineWithArchiveLookup(device, info, archiveRef, archiveHit);
+    if (pso && !archiveHit) {
+      archive_prewarm::noteArchiveEntryCompiled();
+    }
     if (pso) {
       pso.setLabel(labels::makeLabelStringFmt("pso_present_%s",
                                                 opaqueAlpha ? "opaque" : "alpha"));
@@ -1965,10 +2131,14 @@ buildGammaApplyPresentPipeline(WMT::Reference<WMT::Device> device, bool opaqueAl
     info.colors[0].pixel_format = WMTPixelFormatBGRA8Unorm;
     info.colors[0].write_mask = WMTColorWriteMaskAll;
     info.rasterization_enabled = true;
-    if (archive && *archive) info.binary_archive_for_serialization = (*archive).handle;
-    WMT::Error err{};
+    WMT::BinaryArchive archiveRef =
+        (archive && *archive) ? WMT::BinaryArchive{(*archive).handle} : WMT::BinaryArchive{};
     perf::countPipelineBuild(perf::PipelineKind::Present);
-    auto pso = device.newRenderPipelineState(info, err);
+    bool archiveHit = false;
+    auto pso = compileRenderPipelineWithArchiveLookup(device, info, archiveRef, archiveHit);
+    if (pso && !archiveHit) {
+      archive_prewarm::noteArchiveEntryCompiled();
+    }
     if (pso) {
       pso.setLabel(labels::makeLabelStringFmt("pso_present_gamma_%s",
                                                 opaqueAlpha ? "opaque" : "alpha"));
