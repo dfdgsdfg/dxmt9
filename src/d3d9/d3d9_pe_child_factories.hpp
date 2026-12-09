@@ -54,6 +54,7 @@ bool D3D9PeGetDirtyAutogenTexture(
     IDirect3DBaseTexture9 *, D9CTexture **out) noexcept;
 void D3D9PeSetAutogenTextureClean(IDirect3DBaseTexture9 *) noexcept;
 void D3D9PeMarkSurfaceAutogenDirty(IDirect3DSurface9 *) noexcept;
+bool D3D9PeSurfaceHasAutogenTexture(IDirect3DSurface9 *) noexcept;
 IDirect3DSwapChain9Ex *CreatePeSwapChain(
     D9CSwapChain *, IDirect3DDevice9 *, D3D9PePresentationContext * = nullptr,
     D3D9PeDiagnosticObserver * = nullptr, bool = false,

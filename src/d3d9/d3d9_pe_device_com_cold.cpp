@@ -3815,6 +3815,9 @@ void D3D9DeviceImpl::CommitStateBlockApplyForChild(
                             })) return;
                         recorderState_.peBindingView.indexBuffer =
                             validated.wire();
+                        if (semanticRecorderState_) {
+                            semanticRecorderState_->chunkRetainedIndexBuffer = false;
+                        }
                         recorderState_.peState.maintenance().pendingIb() =
                             replayThroughPe;
                     });
@@ -3824,6 +3827,8 @@ void D3D9DeviceImpl::CommitStateBlockApplyForChild(
                         rtSlots_[slot] = recorderState_.stateBlockTransaction
                             .takeRenderTarget(
                                 stateBlockRenderTargetSlotKey(slot)).raw();
+                        updateBoundAutogenRtSlot(
+                            static_cast<std::uint32_t>(slot), rtSlots_[slot]);
                         D3D9PeValidatedSurface validated{};
                         if (!validateForCommit([&] {
                                 return D3D9PeValidateSurface(

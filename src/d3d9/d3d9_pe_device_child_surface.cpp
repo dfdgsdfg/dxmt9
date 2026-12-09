@@ -2291,6 +2291,19 @@ void D3D9PeMarkSurfaceAutogenDirty(IDirect3DSurface9 *surface) noexcept {
   });
 }
 
+bool D3D9PeSurfaceHasAutogenTexture(IDirect3DSurface9 *surface) noexcept {
+  if (!surface || !D3D9PeAnyAutogenTextureCreated())
+    return false;
+  auto *impl = dynamic_cast<D3D9SurfaceImpl *>(surface);
+  if (!impl || static_cast<IDirect3DSurface9 *>(impl) != surface)
+    return false;
+  bool hasAutogen = false;
+  withPeAutogenTexture(impl->textureContainer(), [&](auto &texture) noexcept {
+    hasAutogen = texture.autogenState().value.enabled;
+  });
+  return hasAutogen;
+}
+
 IDirect3DSurface9 *CreatePeSurface(D9CSurface *surface,
                                    IDirect3DDevice9 *device,
                                    IUnknown *container,

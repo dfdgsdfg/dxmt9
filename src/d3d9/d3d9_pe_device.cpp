@@ -35,10 +35,6 @@ constexpr std::size_t kStableGenerateMipmapsCadenceBytes = 24u;
 // Performance-critical state/draw definitions remain in this original device
 // compiler unit. This preserves the baseline inlining and emission decisions
 // for the hot COM surface and appendRecord specializations.
-void D3D9DeviceImpl::assertRecorderThreadConfined() const noexcept {
-    DXMT_ASSERT_OWNED_BY_OR_LOCKED(recorderState_.recorderOwnership,
-                                  recorderState_.recorderLockRequired);
-}
 
 template<typename HotSetter>
 HRESULT D3D9DeviceImpl::setRenderStateCore(D3DRENDERSTATETYPE state, DWORD value,
@@ -380,9 +376,11 @@ HRESULT D3D9DeviceImpl::generateBoundAutogenMipmaps() noexcept {
 }
 
 void D3D9DeviceImpl::markBoundRenderTargetsAutogenDirty() noexcept {
-    if (!D3D9PeAnyAutogenTextureCreated()) return;
-    for (auto* surface : rtSlots_) {
-        D3D9PeMarkSurfaceAutogenDirty(surface);
+    if (boundAutogenRtMask_ == 0u || !D3D9PeAnyAutogenTextureCreated()) return;
+    for (std::uint32_t slot = 0u; slot < 4u; ++slot) {
+        if ((boundAutogenRtMask_ & (1u << slot)) != 0u) {
+            D3D9PeMarkSurfaceAutogenDirty(rtSlots_[slot]);
+        }
     }
 }
 
@@ -775,6 +773,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetIndices(IDirect3DIndexBuffer9* pIBu
     recorderState_.peState.transition().bindIndexBuffer([&]() noexcept {
         setRef(indexBuf_, pIBuf);
         recorderState_.peBindingView.indexBuffer = validatedBuffer.wire();
+        if (semanticRecorderState_) {
+            semanticRecorderState_->chunkRetainedIndexBuffer = false;
+        }
     });
     hotSetter.markDirty();
     return finishPeCall(S_OK);
@@ -1021,7 +1022,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Clear(DWORD count, const D3DRECT* pRec
         D9C_COMMAND_RECORD_CLEAR,
         kStableClearCadenceBytes + rectBytes);
     if (SUCCEEDED(hr) && (flags & D3DCLEAR_TARGET) != 0u)
-        markBoundRenderTargetsAutogenDirty();
+        markBoundRenderTargetsAutogenDirtyIfNeeded();
     return finishPeCall(hr);
         });
 }
@@ -1061,11 +1062,11 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawPrimitiveUP(D3DPRIMITIVETYPE type,
         if (FAILED(barrierHr)) return finishPeCall(barrierHr);
     }
     if (!softwareVertexProcessing_) {
-        const HRESULT mipHr = generateBoundAutogenMipmaps();
+        const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
         if (FAILED(mipHr)) return finishPeCall(mipHr);
         const HRESULT hr = appendDrawPrimitiveUPRecord(type, count, pData, stride);
         if (SUCCEEDED(hr)) {
-            markBoundRenderTargetsAutogenDirty();
+            markBoundRenderTargetsAutogenDirtyIfNeeded();
         }
         return finishPeCall(hr);
     }
@@ -1083,7 +1084,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawPrimitiveUP(D3DPRIMITIVETYPE type,
         return candidateHr;
     });
     if (SUCCEEDED(hr)) {
-        const HRESULT mipHr = generateBoundAutogenMipmaps();
+        const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
         if (FAILED(mipHr)) return finishPeCall(mipHr);
     }
     bool appendedDraw = false;
@@ -1106,7 +1107,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawPrimitiveUP(D3DPRIMITIVETYPE type,
         appendedDraw = SUCCEEDED(hr);
     }
     if (SUCCEEDED(hr) && appendedDraw) {
-        markBoundRenderTargetsAutogenDirty();
+        markBoundRenderTargetsAutogenDirtyIfNeeded();
         if (!swvpDraw.vertices.empty()) {
             clearPendingHotState();
             recorderState_.peState.maintenance().pendingFvf() = true;
@@ -1144,12 +1145,12 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawIndexedPrimitiveUP(D3DPRIMITIVETYP
         if (FAILED(barrierHr)) return finishPeCall(barrierHr);
     }
     if (!softwareVertexProcessing_) {
-        const HRESULT mipHr = generateBoundAutogenMipmaps();
+        const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
         if (FAILED(mipHr)) return finishPeCall(mipHr);
         const HRESULT hr = appendDrawIndexedPrimitiveUPRecord(
             type, minVertex, numVertices, count, pIdxData, idxFmt, pVtxData, stride);
         if (SUCCEEDED(hr)) {
-            markBoundRenderTargetsAutogenDirty();
+            markBoundRenderTargetsAutogenDirtyIfNeeded();
         }
         return finishPeCall(hr);
     }
@@ -1196,7 +1197,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawIndexedPrimitiveUP(D3DPRIMITIVETYP
         return candidateHr;
     });
     if (SUCCEEDED(hr)) {
-        const HRESULT mipHr = generateBoundAutogenMipmaps();
+        const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
         if (FAILED(mipHr)) return finishPeCall(mipHr);
     }
     bool appendedDraw = false;
@@ -1231,7 +1232,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawIndexedPrimitiveUP(D3DPRIMITIVETYP
         appendedDraw = SUCCEEDED(hr);
     }
     if (SUCCEEDED(hr) && appendedDraw) {
-        markBoundRenderTargetsAutogenDirty();
+        markBoundRenderTargetsAutogenDirtyIfNeeded();
         if (!swvpDraw.vertices.empty()) {
             clearPendingHotState();
             recorderState_.peState.maintenance().pendingFvf() = true;
@@ -1477,6 +1478,7 @@ void D3D9DeviceImpl::releaseAllBound() {
     }
     fvfDeclCache_.clear();
     for (auto& rt : rtSlots_)   setRef(rt, (IDirect3DSurface9*)nullptr);
+    boundAutogenRtMask_ = 0u;
     for (auto& explicitRt : rtSlotExplicit_) explicitRt = false;
     setRef(dsSurface_, (IDirect3DSurface9*)nullptr);
     dsSurfaceExplicit_ = false;
@@ -1521,6 +1523,7 @@ bool D3D9DeviceImpl::clearPeStateTracking() {
     if (semanticRecorderState_) {
         semanticRecorderState_->nonNullStreamMask = 0u;
         semanticRecorderState_->chunkRetainedStreamMask = 0u;
+        semanticRecorderState_->chunkRetainedIndexBuffer = false;
     }
     fvf_ = 0;
     // D3D9 default stream-source frequency divider is 1 (not 0,
@@ -1840,151 +1843,10 @@ void D3D9DeviceImpl::recordDrawIndexedPrimitiveUPCopy(std::uint32_t vertexBytes,
 
 
 
-HRESULT D3D9DeviceImpl::appendDrawPrimitiveRecord(D3DPRIMITIVETYPE type, UINT startVertex, UINT count) {
-    Dxmt9PeAppendFamilyScope appendFamily(diagnostics_.get(), PeInterAppendCallFamily::Draw);
-    // Hold the recorder lock across the const-flush/fold + draw-record
-    // append pair: recorderState_.recorderMutex is recursive, so the nested per-append
-    // acquisitions below become cheap re-entries instead of repeated
-    // cold lock/unlock cycles on this hot path.
-    assertRecorderThreadConfined();
-    PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
-    const bool inlineConstDelta = dxmt9PeInlineConstDeltaEnabled();
-    if (!inlineConstDelta) {
-        // Drain any accumulated const dirty ranges into chunk records
-        // FIRST, so the chunk replays "consts → draw" in API order.
-        const HRESULT constHr = flushPendingConsts();
-        if (FAILED(constHr)) return constHr;
-    }
-    dxmt9::d3d9::pe::PeDrawParams params{};
-    params.recordType = D9C_COMMAND_RECORD_DRAW_PRIMITIVE;
-    params.primitiveType = static_cast<std::uint32_t>(type);
-    params.startVertex = startVertex;
-    params.primitiveCount = count;
-    // Under inlineConstDelta the const shadows are still dirty here. The
-    // producer prepares their constant-range sections; the emitter settles
-    // them only after appendSparseRecord accepts the record.
-    recorderState_.peSparsePayloads = dxmt9::d3d9::pe::PeDrawPayloads{};
-    if (dxmt9::d3d9::pe::dxmt9PeFullSnapshotEnabled()) {
-        if (!buildSparseStateForRecord(params, false, inlineConstDelta))
-            return D3DERR_INVALIDCALL;
-        armSemanticRecord(
-            dxmt9::d3d9::pe::PeSemanticProducerKind::DrawPrimitive,
-            D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
-            recorderState_.peSparseHeader, recorderState_.peSparseState);
-        return appendRecord(
-            D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
-            kStableDrawPrimitiveCadenceBytes +
-                dxmt9::d3d9::pe::peSemanticConstantPayloadBytes(
-                    inlineConstDelta, [&]() noexcept {
-                      return dxmt9::d3d9::pe::sparseStateInputConstantPayloadBytes(
-                          recorderState_.peSparseState);
-                    }));
-    }
-    std::size_t constantPayloadBytes = 0u;
-    const bool built = recorderLock.withCapability(
-        recorderState_.recorderOwnership,
-        recorderState_.stateBlockTransaction.capabilityEpoch(),
-        [&](const auto& access) noexcept {
-          if (!buildSparseStatePlanForRecord(access, params,
-                                              inlineConstDelta)) {
-            return false;
-          }
-          if (inlineConstDelta) {
-            const auto* const source =
-                semanticRecorderState_->stagedSparsePlan.source(access);
-            if (!source) return false;
-            constantPayloadBytes =
-                dxmt9::d3d9::pe::peSemanticConstantPayloadBytes(
-                    true, [&]() noexcept {
-                      return dxmt9::d3d9::pe::sparseStatePlanConstantPayloadBytes(
-                          *source);
-                    });
-          }
-          return true;
-        });
-    if (!built)
-        return D3DERR_INVALIDCALL;
-    armSemanticSparsePlan(
-        dxmt9::d3d9::pe::PeSemanticProducerKind::DrawPrimitive,
-        D9C_COMMAND_RECORD_DRAW_PRIMITIVE);
-    return appendRecord(
-        D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
-        kStableDrawPrimitiveCadenceBytes + constantPayloadBytes);
-}
-
-HRESULT D3D9DeviceImpl::appendDrawIndexedPrimitiveRecord(D3DPRIMITIVETYPE type,
-                                         INT baseVertex,
-                                         UINT minVertex,
-                                         UINT numVertices,
-                                         UINT startIndex,
-                                         UINT count) {
-    Dxmt9PeAppendFamilyScope appendFamily(diagnostics_.get(), PeInterAppendCallFamily::Draw);
-    // See appendDrawPrimitiveRecord: recursive re-entry on an
-    // already-held recorderState_.recorderMutex is cheaper than the repeated cold
-    // acquisitions the nested const-flush + draw appends would do.
-    assertRecorderThreadConfined();
-    PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
-    const bool inlineConstDelta = dxmt9PeInlineConstDeltaEnabled();
-    if (!inlineConstDelta) {
-        const HRESULT constHr = flushPendingConsts();
-        if (FAILED(constHr)) return constHr;
-    }
-    dxmt9::d3d9::pe::PeDrawParams params{};
-    params.recordType = D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE;
-    params.primitiveType = static_cast<std::uint32_t>(type);
-    params.baseVertex = baseVertex;
-    params.minVertex = minVertex;
-    params.numVertices = numVertices;
-    params.startIndex = startIndex;
-    params.primitiveCount = count;
-    recorderState_.peSparsePayloads = dxmt9::d3d9::pe::PeDrawPayloads{};
-    if (dxmt9::d3d9::pe::dxmt9PeFullSnapshotEnabled()) {
-        if (!buildSparseStateForRecord(params, false, inlineConstDelta))
-            return D3DERR_INVALIDCALL;
-        armSemanticRecord(
-            dxmt9::d3d9::pe::PeSemanticProducerKind::DrawIndexedPrimitive,
-            D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE,
-            recorderState_.peSparseHeader, recorderState_.peSparseState);
-        return appendRecord(
-            D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE,
-            kStableDrawIndexedPrimitiveCadenceBytes +
-                dxmt9::d3d9::pe::peSemanticConstantPayloadBytes(
-                    inlineConstDelta, [&]() noexcept {
-                      return dxmt9::d3d9::pe::sparseStateInputConstantPayloadBytes(
-                          recorderState_.peSparseState);
-                    }));
-    }
-    std::size_t constantPayloadBytes = 0u;
-    const bool built = recorderLock.withCapability(
-        recorderState_.recorderOwnership,
-        recorderState_.stateBlockTransaction.capabilityEpoch(),
-        [&](const auto& access) noexcept {
-          if (!buildSparseStatePlanForRecord(access, params,
-                                              inlineConstDelta)) {
-            return false;
-          }
-          if (inlineConstDelta) {
-            const auto* const source =
-                semanticRecorderState_->stagedSparsePlan.source(access);
-            if (!source) return false;
-            constantPayloadBytes =
-                dxmt9::d3d9::pe::peSemanticConstantPayloadBytes(
-                    true, [&]() noexcept {
-                      return dxmt9::d3d9::pe::sparseStatePlanConstantPayloadBytes(
-                          *source);
-                    });
-          }
-          return true;
-        });
-    if (!built)
-        return D3DERR_INVALIDCALL;
-    armSemanticSparsePlan(
-        dxmt9::d3d9::pe::PeSemanticProducerKind::DrawIndexedPrimitive,
-        D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE);
-    return appendRecord(
-        D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE,
-        kStableDrawIndexedPrimitiveCadenceBytes + constantPayloadBytes);
-}
+// appendDrawPrimitiveRecord and appendDrawIndexedPrimitiveRecord live in
+// d3d9_pe_device_recorder.cpp alongside appendSemanticRecordPrepared and
+// PeProductionSemanticBatchOwner so the fused/zero-delta draw path shares TU
+// inlining without cross-TU call overhead.
 
 bool D3D9DeviceImpl::pendingChunkReferencesBuffer(
     const dxmt9::d3d9::pe::BufferRef &buffer) const {
@@ -2533,7 +2395,10 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetRenderTarget(DWORD idx,
     if (valueChanged || !wasExplicit) {
         recorderState_.peState.transition().bindRenderTarget(idx, [&]() noexcept {
             rtSlotExplicit_[idx] = true;
-            if (valueChanged) setRef(rtSlots_[idx], pSurf);
+            if (valueChanged) {
+                setRef(rtSlots_[idx], pSurf);
+                updateBoundAutogenRtSlot(idx, pSurf);
+            }
             recorderState_.peBindingView.renderTargets[idx] =
                 validatedSurface.wire();
             recorderState_.peBindingView.rtExplicitMask =

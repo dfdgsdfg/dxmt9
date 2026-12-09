@@ -3017,6 +3017,118 @@ class PeSemanticBatchOwner final {
     return tryAppendConstantRecordUnobserved(input, settlement);
   }
 
+  bool hasPhaseObserver() const noexcept { return phaseObserver_ != nullptr; }
+
+  // Zero-delta fast path for DrawPrimitive / DrawIndexedPrimitive when no hot
+  // states, constants, streams, or (for indexed draws) index buffer need
+  // emitting in the destination chunk. Emits an exact zero-section
+  // D9CCommandChunkWireDrawHeader record without materializing
+  // PeSemanticProductionCompactPreparedRecord or identity witnesses.
+  bool tryAppendZeroDeltaDrawRecord(
+      PeSemanticProducerKind producer,
+      std::uint32_t recordType,
+      const D9CCommandChunkWireDrawHeader& drawHeader,
+      std::uint64_t sourceOrdinal,
+      std::uint64_t recordOrdinal) noexcept {
+    if (phaseObserver_ != nullptr) {
+      lastAdmissionFailure_ = AdmissionFailure::Unavailable;
+      return false;
+    }
+    return recordAdmission([&]() noexcept {
+      lastAdmissionFailure_ = AdmissionFailure::None;
+      if (!ready_) {
+        lastAdmissionFailure_ = AdmissionFailure::Unavailable;
+        return false;
+      }
+      if ((producer != PeSemanticProducerKind::DrawPrimitive &&
+           producer != PeSemanticProducerKind::DrawIndexedPrimitive) ||
+          (producer == PeSemanticProducerKind::DrawPrimitive &&
+           recordType != D9C_COMMAND_RECORD_DRAW_PRIMITIVE) ||
+          (producer == PeSemanticProducerKind::DrawIndexedPrimitive &&
+           recordType != D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE)) {
+        lastAdmissionFailure_ = AdmissionFailure::Header;
+        return false;
+      }
+      const auto* const rule = recordRule(recordType);
+      if (sourceOrdinal == 0u || recordOrdinal == 0u || rule == nullptr) {
+        lastAdmissionFailure_ = AdmissionFailure::Header;
+        return false;
+      }
+      if (recordCount_ >= MaxRecords ||
+          recordCount_ >= Storage::maxWireRecords) {
+        lastAdmissionFailure_ = AdmissionFailure::Capacity;
+        return false;
+      }
+      if (!validAdmissionEnvelope(producer, recordType,
+                                  D9C_COMMAND_CHUNK_RECORD_FLAG_NONE,
+                                  sourceOrdinal, recordOrdinal, rule, true)) {
+        lastAdmissionFailure_ = AdmissionFailure::Header;
+        return false;
+      }
+      constexpr std::size_t kPayloadBytes = sizeof(D9CCommandChunkWireDrawHeader);
+      std::size_t aligned = 0u;
+      if (emissionHandleCount_ > Storage::maxWireHandles ||
+          !alignEmission(emissionPayloadBytes_, rule->payloadAlignment, aligned) ||
+          aligned > Storage::maxWirePayloadBytes ||
+          kPayloadBytes > Storage::maxWirePayloadBytes - aligned ||
+          aligned > std::numeric_limits<std::uint32_t>::max() ||
+          kPayloadBytes > std::numeric_limits<std::size_t>::max() - aligned) {
+        lastAdmissionFailure_ = AdmissionFailure::Capacity;
+        return false;
+      }
+      const auto nextPayload = aligned + kPayloadBytes;
+      if (nextPayload > std::numeric_limits<std::uint32_t>::max() ||
+          !fitsStagedWire(emissionHandleCount_, nextPayload)) {
+        lastAdmissionFailure_ = AdmissionFailure::Capacity;
+        return false;
+      }
+      const auto layout = planExactCommandChunkLayout(
+          static_cast<std::uint32_t>(recordCount_ + 1u),
+          static_cast<std::uint32_t>(emissionHandleCount_),
+          static_cast<std::uint32_t>(nextPayload));
+      if (!layout.valid() ||
+          layout.totalBytes > D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES) {
+        lastAdmissionFailure_ = AdmissionFailure::Capacity;
+        return false;
+      }
+      std::fill(storage_->canonicalPayload.begin() + emissionPayloadBytes_,
+                storage_->canonicalPayload.begin() + aligned,
+                std::byte{0});
+      D9CCommandChunkWireDrawHeader wireHeader = drawHeader;
+      wireHeader.flags = 0u;
+      wireHeader.sectionCount = 0u;
+      wireHeader.sectionTableOffset =
+          static_cast<std::uint32_t>(sizeof(wireHeader));
+      wireHeader.sectionPayloadOffset =
+          static_cast<std::uint32_t>(sizeof(wireHeader));
+      wireHeader.reserved0 = 0u;
+      std::memcpy(storage_->canonicalPayload.data() + aligned, &wireHeader,
+                  kPayloadBytes);
+      storage_->wireRecords[recordCount_] = {
+          .type = recordType,
+          .flags = D9C_COMMAND_CHUNK_RECORD_FLAG_NONE,
+          .payloadOffset = static_cast<std::uint32_t>(aligned),
+          .payloadSize = static_cast<std::uint32_t>(kPayloadBytes),
+          .firstHandle = static_cast<std::uint32_t>(emissionHandleCount_),
+          .handleCount = 0u,
+          .reserved0 = 0u,
+          .reserved1 = 0u,
+      };
+      storage_->records[recordCount_] = {
+          .producer = producer,
+          .recordType = recordType,
+          .recordFlags = D9C_COMMAND_CHUNK_RECORD_FLAG_NONE,
+          .sourceOrdinal = sourceOrdinal,
+          .recordOrdinal = recordOrdinal,
+      };
+      ++recordCount_;
+      emissionPayloadBytes_ = nextPayload;
+      lastSourceOrdinal_ = sourceOrdinal;
+      lastRecordOrdinal_ = recordOrdinal;
+      return true;
+    });
+  }
+
   template <typename Commit>
     requires std::is_nothrow_invocable_r_v<bool, Commit&>
   bool tryAppendSparseStatePlan(
