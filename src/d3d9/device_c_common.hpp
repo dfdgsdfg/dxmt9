@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdlib>
 #include <cstdint>
@@ -55,6 +56,7 @@ struct ShadowLock {
   uint32_t slices = 0;
   bool active = false;
   bool readOnly = false;
+  bool deferredNativeBacking = false;
   Low4GBAllocation shadow{};
 };
 
@@ -306,6 +308,57 @@ struct D9CSwapChain {
   }
 };
 
+struct TextureUploadSyncState {
+  std::atomic<uint32_t> totalPending{0u};
+  std::mutex mutex;
+  std::condition_variable cv;
+  uint64_t pendingSubresourceMask = 0u;
+  uint32_t pendingOverflowCount = 0u;
+
+  void markPending(uint32_t subresource) noexcept {
+    std::lock_guard lock(mutex);
+    if (subresource < 64u) {
+      pendingSubresourceMask |= (1ull << subresource);
+    } else {
+      ++pendingOverflowCount;
+    }
+    totalPending.fetch_add(1u, std::memory_order_release);
+  }
+
+  void markCompleted(uint32_t subresource) noexcept {
+    {
+      std::lock_guard lock(mutex);
+      if (subresource < 64u) {
+        pendingSubresourceMask &= ~(1ull << subresource);
+      } else if (pendingOverflowCount != 0u) {
+        --pendingOverflowCount;
+      }
+      totalPending.fetch_sub(1u, std::memory_order_release);
+    }
+    cv.notify_all();
+  }
+
+  void waitSubresource(uint32_t subresource) noexcept {
+    if (totalPending.load(std::memory_order_acquire) == 0u) {
+      return;
+    }
+    std::unique_lock lock(mutex);
+    cv.wait(lock, [&] {
+      return subresource < 64u
+                 ? (pendingSubresourceMask & (1ull << subresource)) == 0u
+                 : pendingOverflowCount == 0u;
+    });
+  }
+
+  void waitAll() noexcept {
+    if (totalPending.load(std::memory_order_acquire) == 0u) {
+      return;
+    }
+    std::unique_lock lock(mutex);
+    cv.wait(lock, [&] { return totalPending.load(std::memory_order_acquire) == 0u; });
+  }
+};
+
 struct D9CTexture {
   std::shared_ptr<dxmt9::core::Texture> obj;
   D9CDevice* device;
@@ -397,6 +450,24 @@ struct D9CTexture {
   std::array<uint32_t, 256> p8Palette{};
   std::atomic<bool> everAdmittedToDirectWire{false};
   uint64_t writtenLevelMask = 0u;
+  std::shared_ptr<TextureUploadSyncState> uploadSync;
+
+  std::shared_ptr<TextureUploadSyncState> ensureUploadSync() {
+    if (!uploadSync) {
+      uploadSync = std::make_shared<TextureUploadSyncState>();
+    }
+    return uploadSync;
+  }
+  void waitPendingSubresourceUpload(uint32_t level) const noexcept {
+    if (uploadSync) {
+      uploadSync->waitSubresource(level);
+    }
+  }
+  void waitAllPendingUploads() const noexcept {
+    if (uploadSync) {
+      uploadSync->waitAll();
+    }
+  }
 
   D9CTexture(std::shared_ptr<dxmt9::core::Texture> o, D9CDevice* d)
       : obj(std::move(o)), device(d) {

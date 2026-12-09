@@ -245,6 +245,12 @@ extern "C" int32_t dxmt9c_device_update_surface(D9CDevice* d, D9CSurface* src,
                   static_cast<void*>(src), static_cast<void*>(dst));
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
+  if (src->ownerTex) {
+    src->ownerTex->waitPendingSubresourceUpload(src->ownerLevel);
+  }
+  if (dst->ownerTex) {
+    dst->ownerTex->waitPendingSubresourceUpload(dst->ownerLevel);
+  }
 
   // Palettized surface pairs are NOT routed through Device::updateSurface,
   // for the same reason dxmt9c_device_update_texture does not route through
@@ -332,6 +338,8 @@ extern "C" int32_t dxmt9c_device_update_texture(D9CDevice* d, D9CTexture* src,
   if (!d || !src || !dst) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
+  src->waitAllPendingUploads();
+  dst->waitAllPendingUploads();
   if (src->palettized != dst->palettized) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }

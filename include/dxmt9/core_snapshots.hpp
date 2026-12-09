@@ -1970,10 +1970,16 @@ class Texture : public std::enable_shared_from_this<Texture> {
   u32 subresourceCount() const noexcept { return static_cast<u32>(levels_.size()); }
   u32 mipLevelForSubresource(u32 subresource) const noexcept;
   LockedRegion lockRect(u32 subresource, const Rect* rect, u32 flags);
+  LockedRegion lockRectDeferredBacking(u32 subresource, u32 flags);
   void unlockRect(u32 subresource);
+  void unlockRectDeferred(u32 subresource);
+  void finishOffloadedUnlock(u32 subresource);
   void unlockRectReadOnly(u32 subresource);
   std::shared_ptr<Surface> surfaceLevel(u32 subresource);
   std::span<const u8> levelBytes(u32 subresource) const;
+  bool isLevelAllocated(u32 subresource) const noexcept;
+  std::size_t levelExpectedByteSize(u32 subresource) const noexcept;
+  std::uint8_t* ensureAndGetLevelData(u32 subresource);
   bool isLevelLow4GBPromoted(u32 subresource) const noexcept;
   u8 levelLockCount(u32 subresource) const noexcept;
   bool tryPromoteLevelToLow4GB(
@@ -1996,7 +2002,8 @@ class Texture : public std::enable_shared_from_this<Texture> {
     u32 depth = 1;
     u32 pitch = 0;
     u32 slicePitch = 0;
-    LevelByteStorage bytes;
+    std::size_t expectedByteSize = 0;
+    mutable LevelByteStorage bytes;
     u8 lockCount = 0;
     bool dirty = false;
   };
@@ -2011,6 +2018,7 @@ class Texture : public std::enable_shared_from_this<Texture> {
   bool valid_ = true;
   bool locked_ = false;
 
+  void ensureLevelAllocated(u32 subresource) const;
   void syncLevelToBackend(u32 level);
 };
 
