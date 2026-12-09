@@ -139,6 +139,13 @@ struct ShaderSourceContext {
   // when the backend binds the raw Metal texture instead of a swizzled
   // PixelFormatView.
   std::uint32_t x8AlphaOneTextureMask = 0;
+  // Enable lightweight SM2/SM3 decoded-IR optimization (constant folding,
+  // identity MOV elimination, component-granular DCE & write-mask narrowing).
+  bool enableIrOpt = false;
+  // Emit Metal [[function_constant(0..2)]] specialization points for
+  // x8AlphaOneTextureMask, alphaTestActive, and fogActive so distinct L2 PSO
+  // variants share one L1 MTLLibrary compilation.
+  bool useFunctionConstants = false;
 };
 
 ShaderSourceContext makeShaderSourceContext(const core::DrawShaderLayoutContext& layout,

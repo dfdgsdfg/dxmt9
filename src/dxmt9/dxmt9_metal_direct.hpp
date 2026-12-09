@@ -387,6 +387,12 @@ inline WMT::Reference<WMT::DepthStencilState> newDepthStencilStateDirect(
   return adoptNewRetained<WMT::DepthStencilState>(ds);
 }
 
+struct FragmentFunctionConstants {
+  std::uint32_t x8AlphaOneTextureMask = 0u;
+  bool alphaTestActive = false;
+  bool fogActive = false;
+};
+
 inline WMT::Reference<WMT::Function> newFunctionDirect(
     WMT::Library library,
     const char* name) noexcept {
@@ -396,6 +402,37 @@ inline WMT::Reference<WMT::Function> newFunctionDirect(
   @autoreleasepool {
     NSString* nsName = [NSString stringWithUTF8String:name];
     id<MTLFunction> fn = nsName ? [mtlLibrary(library) newFunctionWithName:nsName] : nil;
+    return adoptNewRetained<WMT::Function>(fn);
+  }
+}
+
+inline WMT::Reference<WMT::Function> newFunctionWithConstantsDirect(
+    WMT::Library library,
+    const char* name,
+    const FragmentFunctionConstants& fc) noexcept {
+  if (!library || !name) {
+    return {};
+  }
+  @autoreleasepool {
+    NSString* nsName = [NSString stringWithUTF8String:name];
+    if (!nsName) {
+      return {};
+    }
+    MTLFunctionConstantValues* cv = [[MTLFunctionConstantValues alloc] init];
+    if (!cv) {
+      return {};
+    }
+    const std::uint32_t x8Mask = fc.x8AlphaOneTextureMask;
+    const bool alphaTest = fc.alphaTestActive;
+    const bool fog = fc.fogActive;
+    [cv setConstantValue:&x8Mask type:MTLDataTypeUInt atIndex:0];
+    [cv setConstantValue:&alphaTest type:MTLDataTypeBool atIndex:1];
+    [cv setConstantValue:&fog type:MTLDataTypeBool atIndex:2];
+    NSError* error = nil;
+    id<MTLFunction> fn = [mtlLibrary(library) newFunctionWithName:nsName
+                                                   constantValues:cv
+                                                            error:&error];
+    [cv release];
     return adoptNewRetained<WMT::Function>(fn);
   }
 }
