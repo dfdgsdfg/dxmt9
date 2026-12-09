@@ -188,27 +188,24 @@ inline constexpr std::uint32_t kArgbufHybridBindSlot = 30u;
 // struct holds exactly four constant-buffer pointers; texture and
 // sampler resources are bound directly on the render encoder, not
 // through this argument buffer.
-inline constexpr std::uint32_t kArgbufHybridConstantBufferCount = 4u;
+inline constexpr std::uint32_t kArgbufVsBankCount = 8u;
+inline constexpr std::uint32_t kArgbufVsBankRegs = 32u;
+inline constexpr std::uint32_t kArgbufVsBankBaseId = 4u;
+inline constexpr std::uint32_t kArgbufHybridConstantBufferCount =
+    4u + kArgbufVsBankCount;  // 4 + 8 = 12
 inline constexpr std::uint32_t kArgbufHybridDescriptorCount =
     kArgbufHybridConstantBufferCount;
 
 // R-BACK-12.22..12.26 (resource-array sub-mode) — argbuf texture/sampler
-// array layout. The four constant-buffer pointers keep [[id(0..3)]]; the
-// texture array occupies the next kArgbufResourceArrayStageCount ids and
-// the sampler array the ids after that. Pinned here so the MSL ArgbufLayout
-// struct (emitted by makeShaderPreludeArgbufResourceArray) and the host
-// MTLArgumentEncoder descriptor table (buildResourceArrayArgumentDescriptors)
-// agree on every [[id(N)]] without a magic number on either side.
-//
-// 8 stages = the fixed-function texture-stage count (kMaxTextureStages) and
-// the DXBC s0..s7 fragment sampler range the FFP/IR emitters bind. Vertex
-// texture samplers (s8..) stay on the direct lane in this sub-mode.
+// array layout. The four constant-buffer pointers + 8 VS float banks occupy
+// [[id(0..11)]]; the texture array occupies the next
+// kArgbufResourceArrayStageCount ids and the sampler array the ids after that.
 inline constexpr std::uint32_t kArgbufResourceArrayStageCount = 8u;
 inline constexpr std::uint32_t kArgbufResourceArrayTextureBaseId =
-    kArgbufHybridConstantBufferCount;  // id 4
+    kArgbufHybridConstantBufferCount;  // id 12
 inline constexpr std::uint32_t kArgbufResourceArraySamplerBaseId =
-    kArgbufResourceArrayTextureBaseId + kArgbufResourceArrayStageCount;  // id 12
+    kArgbufResourceArrayTextureBaseId + kArgbufResourceArrayStageCount;  // id 20
 inline constexpr std::uint32_t kArgbufResourceArrayDescriptorCount =
-    kArgbufHybridConstantBufferCount + 2u * kArgbufResourceArrayStageCount;  // 4 + 8 + 8 = 20
+    kArgbufHybridConstantBufferCount + 2u * kArgbufResourceArrayStageCount;  // 12 + 8 + 8 = 28
 
 }  // namespace dxmt9::shaders

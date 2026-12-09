@@ -56,8 +56,8 @@ using u64 = std::uint64_t;
 // bit is gone.
 // Debug-env schema v3 retires four rejected translated-VS/VSOut diagnostic
 // axes; the remaining key covers only live source-affecting env surfaces.
-inline constexpr u32 kShaderEmitterVersion = 10u;
-inline constexpr u32 kShaderSourceLayoutVersion = 4u;
+inline constexpr u32 kShaderEmitterVersion = 11u;
+inline constexpr u32 kShaderSourceLayoutVersion = 5u;
 inline constexpr u32 kShaderDebugEnvSchemaVersion = 4u;
 
 struct BlendAttachmentKey {

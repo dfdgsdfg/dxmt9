@@ -971,15 +971,18 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
                    ((sr->presentEpochCounter & 63u) == 0u));
               const bool willAdvanceEpoch =
                   semanticOwner->willAdvanceRetainerEpoch(baseAdvanceEpoch);
-              const bool needDoorbell =
+              const bool needSyncDoorbell =
                   !dxmt9SharedCommandRingEventlessEnabled() ||
                   dxmt9PeRecorderFaultsEnabled() ||
                   syncRequired ||
                   willAdvanceEpoch ||
                   !reasonCanSkipCommandRingDoorbell(commitReason) ||
-                  workerSleeping ||
                   ringFailStop;
-              if (needDoorbell) {
+              if (needSyncDoorbell) {
+                bridgeHr = hr32(dxmt9c_device_commit_shared_command_slot(
+                    dev_, D9C_SHARED_COMMAND_RING_DOORBELL, 1u,
+                    &chunk.producerIdentity));
+              } else if (workerSleeping) {
                 bridgeHr = hr32(dxmt9c_device_commit_shared_command_slot(
                     dev_, D9C_SHARED_COMMAND_RING_DOORBELL, 0u,
                     &chunk.producerIdentity));
@@ -1571,7 +1574,7 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(
                   __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE)) {
             const D9CCommandChunkProducerIdentity dummyId{};
             (void)dxmt9c_device_commit_shared_command_slot(
-                dev_, D9C_SHARED_COMMAND_RING_DOORBELL, 0u, &dummyId);
+                dev_, D9C_SHARED_COMMAND_RING_DOORBELL, 1u, &dummyId);
           }
           if (__atomic_load_n(&hdr->slots[idx].state, __ATOMIC_ACQUIRE) == 0u) {
             std::byte* slotPtr = reinterpret_cast<std::byte*>(

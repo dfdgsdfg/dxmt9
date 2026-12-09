@@ -664,3 +664,11 @@ shared_command_ring_prop_spec = executable(
 )
 test('dxmt9-shared-command-ring-prop-spec', shared_command_ring_prop_spec,
      env: dxmt9_native_test_env)
+
+vs_const_bank_split_prop_spec = executable(
+  'dxmt9-vs-const-bank-split-prop-spec',
+  'vs_const_bank_split_prop_spec.cpp',
+  include_directories: [dxmt9_inc, include_directories('../../../src/dxmt9')],
+)
+test('dxmt9-vs-const-bank-split-prop-spec', vs_const_bank_split_prop_spec,
+     env: dxmt9_native_test_env)

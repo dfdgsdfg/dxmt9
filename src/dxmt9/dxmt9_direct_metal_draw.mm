@@ -12,6 +12,7 @@
 #include "dxmt9_draw_shader.hpp"
 #include "dxmt9_shader_sources.hpp"
 #include "dxmt9_uniform_dirty.hpp"
+#include "dxmt9_vs_const_banks.hpp"
 #include "dxmt9_perf_counters.hpp"
 #include "dxmt9_perf_counters_internal.hpp"
 #include "dxmt9_metal_labels.hpp"
@@ -448,7 +449,7 @@ std::unordered_map<const CommandQueue*, DirectDrawResourceAdapter> adapters;
 bool directArgbufEnabled() noexcept {
   static const bool enabled = []() noexcept {
     const char* value = std::getenv("DXMT9_DIRECT_ARGBUF");
-    return value && value[0] != '\0' && std::strcmp(value, "0") != 0;
+    return !value || value[0] == '\0' || std::strcmp(value, "0") != 0;
   }();
   return enabled;
 }
@@ -1856,11 +1857,23 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
   }
   // The shader ABI packs F/I/B into one stage buffer. A changed bank requires
   // a fresh complete slice so unchanged registers survive the binding switch.
+  if (s.resetGeneration != lastSeenResetGeneration_) {
+    lastSeenResetGeneration_ = s.resetGeneration;
+    everWrittenVsBankMask_ = 0u;
+    uploadedVsBankBuffer_ = {};
+    uploadedVsBankOffset_ = {};
+    uploadedVsBankGpuAddr_ = {};
+    uploadedVsBankBytes_ = {};
+    uploadedVsBankSeq_ = {};
+  }
   if (s.renderPassGeneration != lastConstBoundPassGen_) {
     boundConstVersion_ = {};
     boundConstBytes_ = {};
     lastConstBoundPassGen_ = s.renderPassGeneration;
   }
+  std::array<WMT::Buffer, shaders::kArgbufVsBankCount> activeVsBankBuf{};
+  std::array<u64, shaders::kArgbufVsBankCount> activeVsBankOff{};
+  std::array<u64, shaders::kArgbufVsBankCount> activeVsBankGpuAddr{};
   auto constants = [&](bool vertex) {
     // Bools travel via DrawVolatile.vsBoolMask / FsVolatile.psBoolMask (slot 5),
     // so buffer 0 only tracks float and int constant dirty/upload state.
@@ -1876,6 +1889,13 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
         : ShaderConstantUsageBounds{};
     const auto version = vertex ? s.vsBufferConstVersion : s.psBufferConstVersion;
     if (absorbedConstVersion_[stage] != version) {
+      if (vertex) {
+        for (u32 b = 0u; b < uniform::kVsConstBankCount; ++b) {
+          if (uniform::extractVsBankMask(s.dirtyConstFloatMask[0], b) != 0u) {
+            everWrittenVsBankMask_ |= static_cast<std::uint8_t>(1u << b);
+          }
+        }
+      }
       for (std::size_t w = 0; w < 4u; ++w) {
         staleConstFloatMask_[stage][w] |= s.dirtyConstFloatMask[stage][w];
         s.dirtyConstFloatMask[stage][w] = 0ull;
@@ -1883,6 +1903,99 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
       staleConstInt_[stage] = staleConstInt_[stage] || s.dirtyConstInt[stage];
       s.dirtyConstInt[stage] = false;
       absorbedConstVersion_[stage] = version;
+    }
+    if (has(dirty, bits)) {
+      constexpr unsigned capacities[]{256, 16, 16, 224, 16, 16};
+      for (unsigned i = vertex ? 0 : 3; i < (vertex ? 2u : 5u); ++i) {
+        const auto& range = s.constDirtyRanges[i];
+        if (range.minDirtyReg > range.maxDirtyReg || range.maxDirtyReg > capacities[i])
+          return logDirectWireFailure(activeSeqId_);
+      }
+    }
+    if (vertex && useArgbuf && s.vertexShader) {
+      const bool indexedOrUnknown =
+          usage.unknown || usage.indexedFloat || !shaderUsagePtr;
+      for (u32 b = 0u; b < uniform::kVsConstBankCount; ++b) {
+        const u32 bankUsedMask = indexedOrUnknown
+            ? 0xffffffffu
+            : uniform::extractVsBankMask(shaderUsagePtr->usedFloatMask, b);
+        const u32 bankStaleMask =
+            uniform::extractVsBankMask(staleConstFloatMask_[0], b);
+        const bool sliceValidInEpoch =
+            uploadedVsBankBuffer_[b] && uploadedVsBankSeq_[b] == activeCbEpoch_;
+        const auto dec = uniform::decideVsBankUpload(
+            bankUsedMask, bankStaleMask, indexedOrUnknown,
+            (everWrittenVsBankMask_ & (1u << b)) != 0u,
+            sliceValidInEpoch, uploadedVsBankBytes_[b]);
+        if (dec.useDummy) {
+          continue;
+        }
+        if (dec.needUpload) {
+          WMT::Buffer dstBuf{};
+          u64 dstOffset = 0;
+          std::byte* dst = nullptr;
+          if (!reserveConstBump(dec.uploadBytes, state::kConstantBufferOffsetAlignment,
+                                uniform::kVsConstBankMaxBytes, dstBuf, dstOffset, dst)) {
+            return logDirectWireFailure(activeSeqId_);
+          }
+          std::memcpy(dst, &s.vsConstF[b * uniform::kVsConstBankRegs], dec.uploadBytes);
+          uniform::clearVsBankMaskPrefix(staleConstFloatMask_[0], b, dec.floatCount);
+          uploadedVsBankBuffer_[b] = dstBuf;
+          uploadedVsBankOffset_[b] = dstOffset;
+          uploadedVsBankGpuAddr_[b] =
+              (dstBuf.handle == constRingBuffer_.handle && constRingGpuAddress_ != 0u)
+                  ? (constRingGpuAddress_ + dstOffset)
+                  : (metal_direct::bufferGpuAddress(dstBuf) + dstOffset);
+          uploadedVsBankBytes_[b] = dec.uploadBytes;
+          uploadedVsBankSeq_[b] = activeCbEpoch_;
+          if (countersEnabled_) {
+            perf::countUniformVsConsts(dec.uploadBytes);
+          }
+        }
+        activeVsBankBuf[b] = uploadedVsBankBuffer_[b];
+        activeVsBankOff[b] = uploadedVsBankOffset_[b];
+        activeVsBankGpuAddr[b] = uploadedVsBankGpuAddr_[b];
+      }
+      const bool needVsInt = usage.indexedInt || usage.intCount > 0u;
+      if (!needVsInt) {
+        boundConstVersion_[0] = version;
+        boundConstBytes_[0] = 0u;
+      } else {
+        const u64 intBytes = sizeof(state::VsConsts);
+        const bool intStale = staleConstInt_[0];
+        const bool intSliceFresh = uploadedConstBuffer_[0] &&
+            uploadedConstSeq_[0] == activeCbEpoch_ &&
+            uploadedConstBytes_[0] >= intBytes && !intStale;
+        if (!intSliceFresh) {
+          WMT::Buffer dstBuf{};
+          u64 dstOffset = 0;
+          std::byte* dst = nullptr;
+          if (!reserveConstBump(intBytes, state::kConstantBufferOffsetAlignment,
+                                sizeof(state::VsConsts), dstBuf, dstOffset, dst)) {
+            return logDirectWireFailure(activeSeqId_);
+          }
+          std::memcpy(dst + offsetof(state::VsConsts, vsIntConst),
+                      s.vsConstI.data(), sizeof(s.vsConstI));
+          std::memcpy(dst + offsetof(state::VsConsts, vsBoolConst),
+                      s.vsConstB.data(), sizeof(s.vsConstB));
+          staleConstInt_[0] = false;
+          uploadedConstBuffer_[0] = dstBuf;
+          uploadedConstOffset_[0] = dstOffset;
+          uploadedConstGpuAddr_[0] =
+              (dstBuf.handle == constRingBuffer_.handle && constRingGpuAddress_ != 0u)
+                  ? (constRingGpuAddress_ + dstOffset)
+                  : (metal_direct::bufferGpuAddress(dstBuf) + dstOffset);
+          uploadedConstVersion_[0] = version;
+          uploadedConstBytes_[0] = intBytes;
+          uploadedConstSeq_[0] = activeCbEpoch_;
+          if (countersEnabled_) perf::countUniformVsConsts(intBytes);
+        }
+        boundConstVersion_[0] = version;
+        boundConstBytes_[0] = uploadedConstBytes_[0];
+      }
+      for (unsigned i = 0; i < 2u; ++i) s.constDirtyRanges[i].clear();
+      clean(s, bits);
+      return true;
     }
     const auto bytes = [&]() noexcept -> u64 {
       if (vertex) {
@@ -1898,14 +2011,6 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     }();
     const bool zeroUsage = !usage.unknown && !usage.indexedFloat &&
         !usage.indexedInt && !usage.floatCount && !usage.intCount;
-    if (has(dirty, bits)) {
-      constexpr unsigned capacities[]{256, 16, 16, 224, 16, 16};
-      for (unsigned i = vertex ? 0 : 3; i < (vertex ? 2u : 5u); ++i) {
-        const auto& range = s.constDirtyRanges[i];
-        if (range.minDirtyReg > range.maxDirtyReg || range.maxDirtyReg > capacities[i])
-          return logDirectWireFailure(activeSeqId_);
-      }
-    }
     if (zeroUsage || bytes == 0u) {
       boundConstVersion_[stage] = version;
       boundConstBytes_[stage] = 0u;
@@ -2257,7 +2362,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
   lastDrawUsedResourceArray_ = drawUsesResourceArray;
   if (useArgbuf) {
     const WMT::Buffer dummyBuf{argbufDummyBuffer_.handle};
-    std::array<WMT::Buffer, 4> cbufs{
+    constexpr u32 kCbufCount = shaders::kArgbufHybridConstantBufferCount;
+    std::array<WMT::Buffer, kCbufCount> cbufs{
         (uploadedConstSeq_[0] == activeCbEpoch_ && boundConstBytes_[0] > 0 && uploadedConstBuffer_[0])
             ? uploadedConstBuffer_[0] : dummyBuf,
         (uploadedFfpVsSeq_ == activeCbEpoch_ && hasBoundFfpVs_ && uploadedFfpVsBuffer_)
@@ -2267,17 +2373,22 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
         (uploadedFfpPsSeq_ == activeCbEpoch_ && hasBoundFfpPs_ && uploadedFfpPsBuffer_)
             ? uploadedFfpPsBuffer_ : dummyBuf,
     };
-    std::array<u64, 4> coffs{
+    std::array<u64, kCbufCount> coffs{
         (cbufs[0].handle != dummyBuf.handle) ? uploadedConstOffset_[0] : 0u,
         (cbufs[1].handle != dummyBuf.handle) ? uploadedFfpVsOffset_ : 0u,
         (cbufs[2].handle != dummyBuf.handle) ? uploadedConstOffset_[1] : 0u,
         (cbufs[3].handle != dummyBuf.handle) ? uploadedFfpPsOffset_ : 0u,
     };
+    for (u32 b = 0u; b < shaders::kArgbufVsBankCount; ++b) {
+      const bool valid = activeVsBankBuf[b].handle != NULL_OBJECT_HANDLE;
+      cbufs[shaders::kArgbufVsBankBaseId + b] = valid ? activeVsBankBuf[b] : dummyBuf;
+      coffs[shaders::kArgbufVsBankBaseId + b] = valid ? activeVsBankOff[b] : 0u;
+    }
     const u32 slotCount = drawUsesResourceArray
         ? shaders::kArgbufResourceArrayDescriptorCount
         : shaders::kArgbufHybridConstantBufferCount;
     bool argbufChanged = !hasBoundArgbuf_ || lastArgbufSlotCount_ < slotCount;
-    for (u32 i = 0; i < 4 && !argbufChanged; ++i) {
+    for (u32 i = 0; i < kCbufCount && !argbufChanged; ++i) {
       if (lastArgbufCbufHandles_[i] != cbufs[i].handle ||
           lastArgbufCbufOffsets_[i] != coffs[i]) {
         argbufChanged = true;
@@ -2300,7 +2411,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     }
     if (argbufChanged) {
       std::array<std::uint64_t, DirectArgbufTableCache::kMaxSlots> slots{};
-      const std::array<std::uint64_t, 4> cbufGpuAddrs{
+      std::array<std::uint64_t, kCbufCount> cbufGpuAddrs{
           (cbufs[0].handle != dummyBuf.handle && uploadedConstGpuAddr_[0] != 0u)
               ? uploadedConstGpuAddr_[0] : argbufDummyBufferGpuAddr_,
           (cbufs[1].handle != dummyBuf.handle && uploadedFfpVsGpuAddr_ != 0u)
@@ -2310,7 +2421,13 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
           (cbufs[3].handle != dummyBuf.handle && uploadedFfpPsGpuAddr_ != 0u)
               ? uploadedFfpPsGpuAddr_ : argbufDummyBufferGpuAddr_,
       };
-      for (u32 i = 0; i < 4; ++i) {
+      for (u32 b = 0u; b < shaders::kArgbufVsBankCount; ++b) {
+        const bool valid = cbufs[shaders::kArgbufVsBankBaseId + b].handle != dummyBuf.handle &&
+            activeVsBankGpuAddr[b] != 0u;
+        cbufGpuAddrs[shaders::kArgbufVsBankBaseId + b] =
+            valid ? activeVsBankGpuAddr[b] : argbufDummyBufferGpuAddr_;
+      }
+      for (u32 i = 0; i < kCbufCount; ++i) {
         slots[i] = cbufGpuAddrs[i];
         lastArgbufCbufHandles_[i] = cbufs[i].handle;
         lastArgbufCbufOffsets_[i] = coffs[i];
@@ -2344,7 +2461,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
           encoder.useResource(h, WMTResourceUsageRead,
               static_cast<WMTRenderStages>(WMTRenderStageVertex | WMTRenderStageFragment));
         };
-        for (u32 i = 0; i < 4; ++i) ensureUsedBuffer(cbufs[i].handle);
+        for (u32 i = 0; i < kCbufCount; ++i) ensureUsedBuffer(cbufs[i].handle);
         if (drawUsesResourceArray) {
           const auto ensureUsedTexture = [&](obj_handle_t h) {
             if (!h) return;

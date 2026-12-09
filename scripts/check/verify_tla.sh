@@ -57,12 +57,13 @@ normal_models=(
   StateBlockOrderedReplay
   WireObjectRegistry
   WsiPresenterReplacement
+  VsConstantBankSplit
 )
 
-expected_normal_count=47
+expected_normal_count=48
 expected_progress_count=4
-expected_counterexample_count=119
-expected_cfg_count=170
+expected_counterexample_count=121
+expected_cfg_count=173
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -225,6 +226,8 @@ counterexample_models=(
   "SharedCommandRing|.overwrite-submitted-slot.counterexample|Invariant NoOverwriteBeforeDecode is violated"
   "SharedCommandRingDoorbell|.no-dekker-recheck.counterexample|Invariant NoLostWakeup is violated"
   "SharedCommandRingDoorbell|.barrier-without-ingest.counterexample|Invariant NoBarrierBypass is violated"
+  "VsConstantBankSplit|.skip-epoch-invalidation.counterexample|Invariant NoCrossCbBankReuse is violated"
+  "VsConstantBankSplit|.clear-ever-written-on-cb.counterexample|Invariant GpuReadsExactHostValues is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept

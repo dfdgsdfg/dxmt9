@@ -138,6 +138,7 @@ private:
   std::unordered_map<std::uint64_t, CachedShaderUsage> shaderUsageCache_;
   std::uint64_t activeCbEpoch_ = 1u;
   std::uint64_t lastConstBoundPassGen_ = 0;
+  std::uint64_t lastSeenResetGeneration_ = 0;
   std::array<std::uint64_t, 2> boundConstVersion_{}, boundConstBytes_{},
       uploadedConstVersion_{}, uploadedConstBytes_{}, uploadedConstSeq_{},
       absorbedConstVersion_{};
@@ -147,6 +148,12 @@ private:
   std::array<WMT::Buffer, 2> uploadedConstBuffer_{};
   std::array<std::uint64_t, 2> uploadedConstOffset_{};
   std::array<std::uint64_t, 2> uploadedConstGpuAddr_{};
+  std::array<WMT::Buffer, shaders::kArgbufVsBankCount> uploadedVsBankBuffer_{};
+  std::array<std::uint64_t, shaders::kArgbufVsBankCount> uploadedVsBankOffset_{};
+  std::array<std::uint64_t, shaders::kArgbufVsBankCount> uploadedVsBankGpuAddr_{};
+  std::array<std::size_t, shaders::kArgbufVsBankCount> uploadedVsBankBytes_{};
+  std::array<std::uint64_t, shaders::kArgbufVsBankCount> uploadedVsBankSeq_{};
+  std::uint8_t everWrittenVsBankMask_ = 0u;
   // Persistent CB-watermark constant ring owned directly by DirectWire backend
   // ops so consecutive chunks/CBs suballocate constants with zero transient
   // arena churn while retaining validationTail bytes past each bound offset.
@@ -203,8 +210,8 @@ private:
   std::array<WMT::SamplerState, shaders::kArgbufResourceArrayStageCount> currentArgbufFragSamp_{};
   std::array<std::uint64_t, shaders::kArgbufResourceArrayStageCount> currentArgbufFragSampGpuId_{};
   DirectArgbufTableCache argbufTableCache_{};
-  std::array<obj_handle_t, 4> lastArgbufCbufHandles_{};
-  std::array<std::uint64_t, 4> lastArgbufCbufOffsets_{};
+  std::array<obj_handle_t, shaders::kArgbufHybridConstantBufferCount> lastArgbufCbufHandles_{};
+  std::array<std::uint64_t, shaders::kArgbufHybridConstantBufferCount> lastArgbufCbufOffsets_{};
   std::array<obj_handle_t, shaders::kArgbufResourceArrayStageCount> lastArgbufTexHandles_{};
   std::array<obj_handle_t, shaders::kArgbufResourceArrayStageCount> lastArgbufSampHandles_{};
   std::uint32_t lastArgbufSlotCount_ = 0;

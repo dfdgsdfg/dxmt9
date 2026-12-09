@@ -84,6 +84,7 @@ struct DirectEncodeState {
   std::array<std::array<std::uint64_t, 4>, 2> dirtyConstFloatMask{};
   std::array<bool, 2> dirtyConstInt{};
   std::uint64_t vsConstVersion = 1, psConstVersion = 1, renderPassGeneration = 0;
+  std::uint64_t resetGeneration = 0;
   std::uint64_t vsBufferConstVersion = 1, psBufferConstVersion = 1;
   DirectDirtyMask stateDirty = kAllEncoderDirtyBits;
   DirectDirtyMask encoderDirty = kAllEncoderDirtyBits;

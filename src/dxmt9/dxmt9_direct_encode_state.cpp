@@ -93,6 +93,7 @@ void DirectEncodeState::reset() noexcept {
   ++vsBufferConstVersion;
   ++psBufferConstVersion;
   ++renderPassGeneration;
+  ++resetGeneration;
   renderStates = {};
   // Canonical D3D9 scalar defaults, including float-valued states as raw bits.
   for (unsigned state : {7u, 14u, 16u, 136u, 137u, 141u, 142u, 161u}) renderStates[state] = 1;
