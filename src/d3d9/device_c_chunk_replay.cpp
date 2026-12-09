@@ -79,3 +79,22 @@ extern "C" int32_t dxmt9c_device_commit_chunk_segmented(
   }
   return hr;
 }
+
+extern "C" int32_t dxmt9c_device_commit_shared_command_slot(
+    D9CDevice* d, uint32_t slotIndex, uint32_t wireBytes,
+    const D9CCommandChunkProducerIdentity* producerIdentity) {
+  if (!d || !producerIdentity) return dxmt9::core::D3DERR_INVALIDCALL;
+  const auto upper = d->dev().upperDevice();
+  if (!upper || !upper->directEncodeQueue())
+    return dxmt9::core::D3DERR_DEVICELOST;
+  std::uint64_t presentOrdinal = 0;
+  const auto hr = dxmt9::d3d9::commitDirectWireSharedCommandSlot(
+      d, slotIndex, wireBytes, *producerIdentity, *upper->directEncodeQueue(),
+      true, dxmt9ChunkWorkerValidateEnabled(), &presentOrdinal);
+  if (hr == dxmt9::core::D3D_OK && presentOrdinal != 0) {
+    const auto& pp = d->dev().presentParameters();
+    upper->waitPresentOrdinalBoundary(presentOrdinal, pp.backBufferCount,
+        pp.presentationInterval != dxmt9::core::PresentInterval::Immediate);
+  }
+  return hr;
+}

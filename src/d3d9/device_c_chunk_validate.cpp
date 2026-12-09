@@ -1109,9 +1109,10 @@ ImportedRecordView ImportedChunkView::record(
   return view;
 }
 
-CommandChunkValidationResult validateCommandChunk(
+CommandChunkValidationResult validateCommandChunkWithMode(
     std::span<const std::byte> blob, const CommandChunkEnvelope& envelope,
-    ImportedChunkView* out, CommandChunkValidationScratch& scratch) noexcept {
+    ImportedChunkView* out, CommandChunkValidationScratch& scratch,
+    bool validateSectionBodies) noexcept {
   if (out) {
     *out = {};
   }
@@ -1194,7 +1195,20 @@ CommandChunkValidationResult validateCommandChunk(
       blob.subspan(header.recordTableOffset, recordBytes),
       blob.subspan(header.handleTableOffset, handleBytes),
       blob.subspan(header.payloadArenaOffset, header.payloadArenaSize),
-      envelope, out, scratch);
+      envelope, out, scratch, validateSectionBodies);
+}
+
+CommandChunkValidationResult validateCommandChunk(
+    std::span<const std::byte> blob, const CommandChunkEnvelope& envelope,
+    ImportedChunkView* out, CommandChunkValidationScratch& scratch) noexcept {
+  return validateCommandChunkWithMode(blob, envelope, out, scratch, true);
+}
+
+CommandChunkValidationResult validateContiguousChunkIngressHeader(
+    std::span<const std::byte> blob, const CommandChunkEnvelope& envelope,
+    ImportedChunkView* out) noexcept {
+  thread_local CommandChunkValidationScratch scratch;
+  return validateCommandChunkWithMode(blob, envelope, out, scratch, false);
 }
 
 CommandChunkValidationResult validateCommandChunk(

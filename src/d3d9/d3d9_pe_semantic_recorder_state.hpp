@@ -177,6 +177,14 @@ struct PeProductionSemanticRecorderState {
   bool sharedUploadRingChecked = false;
   bool sharedUploadRingActive = false;
   bool sharedUploadRingNeedsConsumerAdvance = false;
+  D9CSharedCommandRingHeader* sharedCommandRingHeader = nullptr;
+  std::uint8_t* sharedCommandRingData = nullptr;
+  std::uint32_t sharedCommandRingSlotCount = 0u;
+  std::uint32_t sharedCommandRingSlotCapacity = 0u;
+  std::uint32_t sharedCommandRingCursor = 0u;
+  std::uint64_t sharedCommandRingSeqToken = 0u;
+  bool sharedCommandRingChecked = false;
+  bool sharedCommandRingActive = false;
   std::uint64_t presentEpochCounter = 0u;
   IDirect3DSurface9* implicitDepthStencilSurface = nullptr;
   bool implicitDepthStencilAbsent = false;

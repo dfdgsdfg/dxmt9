@@ -57,4 +57,14 @@ std::int32_t commitDirectWireChunkSegmentedDeferredValidation(
     direct_wire::DirectWireSlabPool& pool, direct_wire::DirectEncodeQueue& queue,
     bool waitIfFull, std::uint64_t* outPresentOrdinal = nullptr) noexcept;
 
+std::int32_t commitDirectWireSharedCommandSlot(
+    D9CDevice* device,
+    std::uint32_t slotIndex,
+    std::uint32_t wireBytes,
+    const D9CCommandChunkProducerIdentity& producerIdentity,
+    direct_wire::DirectEncodeQueue& queue,
+    bool waitIfFull,
+    bool deferredSectionValidation,
+    std::uint64_t* outPresentOrdinal = nullptr) noexcept;
+
 } // namespace dxmt9::d3d9

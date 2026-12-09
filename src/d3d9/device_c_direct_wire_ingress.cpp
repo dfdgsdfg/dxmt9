@@ -64,8 +64,9 @@ using QueryIssueBatch =
 
 DirectWireIngressStatus capture(const ImportedChunkView& view,
     const WireObjectRegistry& registry, const DirectWireIngressHooks& hooks,
-    DirectWireSlabPool& pool, ValidatedWireChunk& out,
-    QueryIssueBatch* outQueryIssues = nullptr) {
+    DirectWireSlabPool* pool, ValidatedWireChunk& out,
+    QueryIssueBatch* outQueryIssues = nullptr,
+    DirectWireSlab* preAdoptedSlab = nullptr) {
   ValidatedWireChunk candidate;
   bool hasQueryIssue = false;
   for (const auto& record : view.records) {
@@ -85,26 +86,32 @@ DirectWireIngressStatus capture(const ImportedChunkView& view,
   auto& bufferIndices = scratch.bufferIndices;
   const auto bytes = static_cast<std::size_t>(view.header.payloadArenaOffset) +
       view.header.payloadArenaSize;
-  switch (pool.tryAcquire(bytes, candidate.slab)) {
-  case SlabAcquireStatus::Acquired: break;
-  case SlabAcquireStatus::InvalidSize: return DirectWireIngressStatus::InvalidWire;
-  case SlabAcquireStatus::Exhausted: return DirectWireIngressStatus::NoStorage;
-  case SlabAcquireStatus::AllocationFailed: return DirectWireIngressStatus::AllocationFailed;
+  if (preAdoptedSlab && !preAdoptedSlab->empty()) {
+    if (preAdoptedSlab->size() != bytes) return DirectWireIngressStatus::InvalidWire;
+    candidate.slab = std::move(*preAdoptedSlab);
+  } else {
+    if (!pool) return DirectWireIngressStatus::NoStorage;
+    switch (pool->tryAcquire(bytes, candidate.slab)) {
+    case SlabAcquireStatus::Acquired: break;
+    case SlabAcquireStatus::InvalidSize: return DirectWireIngressStatus::InvalidWire;
+    case SlabAcquireStatus::Exhausted: return DirectWireIngressStatus::NoStorage;
+    case SlabAcquireStatus::AllocationFailed: return DirectWireIngressStatus::AllocationFailed;
+    }
+    const auto zeroGap = [&](std::size_t begin, std::size_t end) {
+      if (end > begin) std::memset(candidate.slab.data() + begin, 0, end - begin);
+    };
+    zeroGap(sizeof(view.header), view.header.recordTableOffset);
+    zeroGap(view.header.recordTableOffset + view.records.size_bytes(), view.header.handleTableOffset);
+    zeroGap(view.header.handleTableOffset + view.handles.size_bytes(), view.header.payloadArenaOffset);
+    zeroGap(view.header.payloadArenaOffset + view.payloadArena.size(), bytes);
+    std::memcpy(candidate.slab.data(), &view.header, sizeof(view.header));
+    const auto copy = [&](std::size_t offset, const void* data, std::size_t size) {
+      if (size) std::memcpy(candidate.slab.data() + offset, data, size);
+    };
+    copy(view.header.recordTableOffset, view.records.data(), view.records.size_bytes());
+    copy(view.header.handleTableOffset, view.handles.data(), view.handles.size_bytes());
+    copy(view.header.payloadArenaOffset, view.payloadArena.data(), view.payloadArena.size());
   }
-  const auto zeroGap = [&](std::size_t begin, std::size_t end) {
-    if (end > begin) std::memset(candidate.slab.data() + begin, 0, end - begin);
-  };
-  zeroGap(sizeof(view.header), view.header.recordTableOffset);
-  zeroGap(view.header.recordTableOffset + view.records.size_bytes(), view.header.handleTableOffset);
-  zeroGap(view.header.handleTableOffset + view.handles.size_bytes(), view.header.payloadArenaOffset);
-  zeroGap(view.header.payloadArenaOffset + view.payloadArena.size(), bytes);
-  std::memcpy(candidate.slab.data(), &view.header, sizeof(view.header));
-  const auto copy = [&](std::size_t offset, const void* data, std::size_t size) {
-    if (size) std::memcpy(candidate.slab.data() + offset, data, size);
-  };
-  copy(view.header.recordTableOffset, view.records.data(), view.records.size_bytes());
-  copy(view.header.handleTableOffset, view.handles.data(), view.handles.size_bytes());
-  copy(view.header.payloadArenaOffset, view.payloadArena.data(), view.payloadArena.size());
 
   const bool direct = hooks.release == directRelease;
   if (!view.handles.empty()) {
@@ -289,7 +296,7 @@ DirectWireIngressStatus prepareDirectWireChunk(std::span<const std::byte> blob,
     if (blob.empty() || blob.size() > D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES ||
         !validateCommandChunk(blob, envelope, &view).valid())
       return DirectWireIngressStatus::InvalidWire;
-    return capture(view, registry, hooks, pool, out);
+    return capture(view, registry, hooks, &pool, out);
   } catch (...) { return DirectWireIngressStatus::AllocationFailed; }
 }
 DirectWireIngressStatus prepareDirectWireChunk(
@@ -304,7 +311,7 @@ DirectWireIngressStatus prepareDirectWireChunk(
         transport.header.recordCount, transport.header.handleCount, transport.producerIdentity};
     if (!validateSegmentedCommandChunk(transport, records, handles, payload, envelope, &view).valid())
       return DirectWireIngressStatus::InvalidWire;
-    return capture(view, registry, hooks, pool, out);
+    return capture(view, registry, hooks, &pool, out);
   } catch (...) { return DirectWireIngressStatus::AllocationFailed; }
 }
 DirectWireIngressStatus submitDirectWireChunk(direct_wire::ValidatedWireChunk&& chunk,
@@ -412,7 +419,7 @@ std::span<const std::byte> directSpan(const D9CWireHandle& token, std::uint32_t 
   return ptr ? std::span<const std::byte>(ptr, size) : std::span<const std::byte>{};
 }
 template<typename Prepare>
-std::int32_t commitPrepared(std::size_t wireBytes, direct_wire::DirectWireSlabPool& pool,
+std::int32_t commitPrepared(std::size_t wireBytes, direct_wire::DirectWireSlabPool* pool,
     direct_wire::DirectEncodeQueue& queue, bool waitIfFull,
     std::uint64_t* outPresentOrdinal, Prepare prepare) noexcept {
   direct_wire::ValidatedWireChunk owned;
@@ -431,13 +438,14 @@ std::int32_t commitPrepared(std::size_t wireBytes, direct_wire::DirectWireSlabPo
     }
     queryIssues.clear();
     status = prepare(owned, queryIssues);
-    if (!waitIfFull || status != DirectWireIngressStatus::NoStorage || pool.slotCount() == 0)
+    if (!waitIfFull || !pool || status != DirectWireIngressStatus::NoStorage ||
+        pool->slotCount() == 0)
       break;
     if (queue.isStoppedOrFailStopped()) {
       status = DirectWireIngressStatus::QueueRejected;
       break;
     }
-    pool.waitForFreeSlot(std::chrono::milliseconds(1));
+    pool->waitForFreeSlot(std::chrono::milliseconds(1));
   }
   if (status == DirectWireIngressStatus::Accepted) {
     for (const auto& [state, count] : queryIssues) {
@@ -470,12 +478,14 @@ std::int32_t commitPrepared(std::size_t wireBytes, direct_wire::DirectWireSlabPo
   }
   if (status != DirectWireIngressStatus::Accepted) {
     const auto p = queue.progress();
+    const std::size_t poolInUse = pool ? pool->inUseCount() : 0u;
+    const std::size_t poolSlots = pool ? pool->slotCount() : 0u;
     util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
         "ingress status=%u wireBytes=%zu poolInUse=%zu poolSlots=%zu "
         "queuedItems=%zu queuedBytes=%zu pendingCompletions=%zu "
         "admitted=%llu encoded=%llu seq=%llu present=%llu completed=%llu "
         "presentCompleted=%llu stopped=%u failStop=%u",
-        static_cast<unsigned>(status), wireBytes, pool.inUseCount(), pool.slotCount(),
+        static_cast<unsigned>(status), wireBytes, poolInUse, poolSlots,
         p.queuedItems, p.queuedBytes, p.pendingCompletions,
         static_cast<unsigned long long>(p.lastAdmittedOrdinal),
         static_cast<unsigned long long>(p.encodedOrdinal),
@@ -489,13 +499,22 @@ std::int32_t commitPrepared(std::size_t wireBytes, direct_wire::DirectWireSlabPo
 }
 DirectWireIngressStatus captureValidatedView(
     const ImportedChunkView& view, const WireObjectRegistry& registry,
-    const DirectWireIngressHooks& hooks, DirectWireSlabPool& pool,
-    ValidatedWireChunk& out, QueryIssueBatch& queryIssues) noexcept {
+    const DirectWireIngressHooks& hooks, DirectWireSlabPool* pool,
+    ValidatedWireChunk& out, QueryIssueBatch& queryIssues,
+    DirectWireSlab* preAdoptedSlab = nullptr) noexcept {
   try {
-    return capture(view, registry, hooks, pool, out, &queryIssues);
+    return capture(view, registry, hooks, pool, out, &queryIssues, preAdoptedSlab);
   } catch (...) {
     return DirectWireIngressStatus::AllocationFailed;
   }
+}
+
+void releaseSharedCommandSlot(void* ctx, std::size_t slotIndex) noexcept {
+  auto* ring = static_cast<D9CSharedCommandRingStorage*>(ctx);
+  if (!ring || !ring->header || slotIndex >= ring->slotCount) {
+    return;
+  }
+  __atomic_store_n(&ring->header->slots[slotIndex].state, 0u, __ATOMIC_RELEASE);
 }
 
 bool validateDeferredChunkSections(
@@ -521,10 +540,10 @@ std::int32_t commitDirectWireChunk(D9CDevice* device, const D9CCommandChunk& chu
   const auto blob = directSpan(chunk.records, chunk.recordBytes);
   ImportedChunkView view;
   if (!validateCommandChunk(blob, envelope, &view).valid()) return core::D3DERR_INVALIDCALL;
-  return commitPrepared(chunk.recordBytes, pool, queue, waitIfFull, outPresentOrdinal,
+  return commitPrepared(chunk.recordBytes, &pool, queue, waitIfFull, outPresentOrdinal,
       [&](auto& owned, auto& queryIssues) {
         return captureValidatedView(view, device->wireObjects,
-            directHooks(device), pool, owned, queryIssues);
+            directHooks(device), &pool, owned, queryIssues);
       });
 }
 std::int32_t commitDirectWireChunk(D9CDevice* device,
@@ -542,10 +561,10 @@ std::int32_t commitDirectWireChunk(D9CDevice* device,
     return core::D3DERR_INVALIDCALL;
   const auto wireBytes = static_cast<std::size_t>(transport.header.payloadArenaOffset) +
       transport.header.payloadArenaSize;
-  return commitPrepared(wireBytes, pool, queue, waitIfFull, outPresentOrdinal,
+  return commitPrepared(wireBytes, &pool, queue, waitIfFull, outPresentOrdinal,
       [&](auto& owned, auto& queryIssues) {
         return captureValidatedView(view, device->wireObjects,
-            directHooks(device), pool, owned, queryIssues);
+            directHooks(device), &pool, owned, queryIssues);
       });
 }
 std::int32_t commitDirectWireChunkSegmentedDeferredValidation(
@@ -564,13 +583,67 @@ std::int32_t commitDirectWireChunkSegmentedDeferredValidation(
     return core::D3DERR_INVALIDCALL;
   const auto wireBytes = static_cast<std::size_t>(transport.header.payloadArenaOffset) +
       transport.header.payloadArenaSize;
-  return commitPrepared(wireBytes, pool, queue, waitIfFull, outPresentOrdinal,
+  return commitPrepared(wireBytes, &pool, queue, waitIfFull, outPresentOrdinal,
       [&](auto& owned, auto& queryIssues) {
         const auto status = captureValidatedView(view, device->wireObjects,
-            directHooks(device), pool, owned, queryIssues);
+            directHooks(device), &pool, owned, queryIssues);
         if (status == DirectWireIngressStatus::Accepted) {
           owned.sectionsValidated = false;
           owned.producerIdentity = transport.producerIdentity;
+          owned.deferredValidateFn = &validateDeferredChunkSections;
+        }
+        return status;
+      });
+}
+std::int32_t commitDirectWireSharedCommandSlot(
+    D9CDevice* device,
+    std::uint32_t slotIndex,
+    std::uint32_t wireBytes,
+    const D9CCommandChunkProducerIdentity& producerIdentity,
+    direct_wire::DirectEncodeQueue& queue,
+    bool waitIfFull,
+    bool deferredSectionValidation,
+    std::uint64_t* outPresentOrdinal) noexcept {
+  if (!device || !device->sharedCommandRing) return core::D3DERR_INVALIDCALL;
+  auto ring = device->sharedCommandRing;
+  if (!ring->header || !ring->data || slotIndex >= ring->slotCount ||
+      wireBytes == 0u || wireBytes > ring->slotCapacity) {
+    return core::D3DERR_INVALIDCALL;
+  }
+  auto& slotMeta = ring->header->slots[slotIndex];
+  if (__atomic_load_n(&slotMeta.state, __ATOMIC_ACQUIRE) != 1u ||
+      slotMeta.byteSize != wireBytes) {
+    return core::D3DERR_INVALIDCALL;
+  }
+  std::byte* slotPtr = reinterpret_cast<std::byte*>(
+      ring->data + static_cast<std::size_t>(slotIndex) * ring->slotCapacity);
+  DirectWireSlab adopted = DirectWireSlab::adoptExternal(
+      slotPtr, wireBytes, ring->slotCapacity, slotIndex,
+      &releaseSharedCommandSlot, ring.get(), ring);
+  if (adopted.empty()) {
+    releaseSharedCommandSlot(ring.get(), slotIndex);
+    return core::D3DERR_INVALIDCALL;
+  }
+  const std::span<const std::byte> blob(slotPtr, wireBytes);
+  const CommandChunkEnvelope envelope{
+      D9C_COMMAND_CHUNK_VERSION, slotMeta.recordCount, slotMeta.handleCount,
+      producerIdentity};
+  ImportedChunkView view;
+  const auto validRes = deferredSectionValidation
+      ? validateContiguousChunkIngressHeader(blob, envelope, &view)
+      : validateCommandChunk(blob, envelope, &view);
+  if (!validRes.valid()) {
+    return core::D3DERR_INVALIDCALL;
+  }
+  return commitPrepared(wireBytes, nullptr, queue, waitIfFull, outPresentOrdinal,
+      [&](auto& owned, auto& queryIssues) {
+        const auto status = captureValidatedView(
+            view, device->wireObjects, directHooks(device), nullptr,
+            owned, queryIssues, &adopted);
+        if (status == DirectWireIngressStatus::Accepted &&
+            deferredSectionValidation) {
+          owned.sectionsValidated = false;
+          owned.producerIdentity = producerIdentity;
           owned.deferredValidateFn = &validateDeferredChunkSections;
         }
         return status;

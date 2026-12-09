@@ -110,6 +110,8 @@ struct DirectEncodeState {
       std::span<const core::Handle> resolvedHandles, bool fullSnapshot);
   bool applySparseSections(std::span<const std::byte> payload,
       std::span<const DirectWireHandleRef> resolvedHandles, bool fullSnapshot);
+  bool applyValidatedSparseSections(std::span<const std::byte> payload,
+      std::span<const DirectWireHandleRef> resolvedHandles, bool fullSnapshot);
   bool applyConstantRecord(std::uint32_t recordType, std::span<const std::byte> payload);
 
  private:

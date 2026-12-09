@@ -479,7 +479,10 @@ typedef struct D9CWireObjectIdentity {
 
 #define D9C_SHARED_PROGRESS_FLAG_QUERY_TABLE 1u
 #define D9C_SHARED_PROGRESS_FLAG_UPLOAD_RING 2u
+#define D9C_SHARED_PROGRESS_FLAG_COMMAND_RING 4u
 #define D9C_SHARED_QUERY_INVALID_SLOT 0xffffffffu
+#define D9C_SHARED_COMMAND_RING_SLOTS 32u
+#define D9C_SHARED_COMMAND_RING_SLOT_SIZE (512u * 1024u)
 
 typedef struct D9CSharedQueueProgress {
     uint64_t completedSeqId;
@@ -492,6 +495,9 @@ typedef struct D9CSharedQueueProgress {
     uint32_t sharedFlags;
     uint64_t sharedUploadRingAddr;
     uint64_t sharedUploadRingCapacity;
+    uint64_t sharedCommandRingAddr;
+    uint32_t sharedCommandRingSlotCount;
+    uint32_t sharedCommandRingSlotCapacity;
 } D9CSharedQueueProgress;
 
 typedef struct D9CSharedQuerySlot {
@@ -511,6 +517,24 @@ typedef struct D9CSharedUploadRingHeader {
     uint32_t failStop;
     uint64_t reserved[6];
 } D9CSharedUploadRingHeader;
+
+typedef struct D9CSharedCommandSlotMeta {
+    uint32_t state;
+    uint32_t byteSize;
+    uint32_t recordCount;
+    uint32_t handleCount;
+    uint64_t seqToken;
+    uint64_t reserved[2];
+} D9CSharedCommandSlotMeta;
+
+typedef struct D9CSharedCommandRingHeader {
+    uint32_t slotCount;
+    uint32_t slotCapacity;
+    uint32_t failStop;
+    uint32_t reserved0;
+    uint64_t reserved[6];
+    D9CSharedCommandSlotMeta slots[D9C_SHARED_COMMAND_RING_SLOTS];
+} D9CSharedCommandRingHeader;
 
 /* One-time per-device PE/unix command-chunk negotiation. Each side fills its
  * supported/preferred pair for the canonical wire version and independently
@@ -1114,6 +1138,9 @@ DXMT9_NODISCARD int32_t  dxmt9c_device_draw_primitive(D9CDevice*, uint32_t type,
 DXMT9_NODISCARD int32_t  dxmt9c_device_commit_chunk(D9CDevice*, const D9CCommandChunk*);
 DXMT9_NODISCARD int32_t  dxmt9c_device_commit_chunk_segmented(
     D9CDevice*, const D9CCommandChunkSegmentedTransportV1*);
+DXMT9_NODISCARD int32_t  dxmt9c_device_commit_shared_command_slot(
+    D9CDevice*, uint32_t slotIndex, uint32_t wireBytes,
+    const D9CCommandChunkProducerIdentity* producerIdentity);
 DXMT9_NODISCARD int32_t  dxmt9c_device_upload_buffer_ranges(
     D9CDevice*, const D9CBufferRangeUpload* ranges, uint32_t rangeCount,
     const void* data, uint32_t dataBytes);

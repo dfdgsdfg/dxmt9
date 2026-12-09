@@ -310,6 +310,15 @@ extern "C" int32_t dxmt9c_device_commit_chunk_segmented(
   return dxmt9p_device_commit_chunk_segmented(arg0, transport);
 }
 
+extern "C" int32_t dxmt9c_device_commit_shared_command_slot(
+    D9CDevice* arg0,
+    uint32_t slotIndex,
+    uint32_t wireBytes,
+    const D9CCommandChunkProducerIdentity* producerIdentity) {
+  return dxmt9p_device_commit_shared_command_slot(
+      arg0, slotIndex, wireBytes, producerIdentity);
+}
+
 extern "C" int32_t dxmt9c_device_draw_indexed_primitive(D9CDevice* arg0, uint32_t type, int32_t baseVertex, uint32_t minVertex, uint32_t numVertices, uint32_t startIndex, uint32_t count) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_draw_indexed_primitive");
   return dxmt9p_device_draw_indexed_primitive(arg0, type, baseVertex, minVertex, numVertices, startIndex, count);

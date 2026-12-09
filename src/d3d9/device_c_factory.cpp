@@ -455,6 +455,43 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
             d->sharedQueueProgress->sharedFlags |= D9C_SHARED_PROGRESS_FLAG_UPLOAD_RING;
           }
         }
+        if (envDefaultEnabled("DXMT9_SHARED_COMMAND_RING")) {
+          const std::size_t cmdArenaBytes =
+              static_cast<std::size_t>(D9C_SHARED_COMMAND_RING_SLOTS) *
+              static_cast<std::size_t>(D9C_SHARED_COMMAND_RING_SLOT_SIZE);
+          const std::size_t cmdRingBytes =
+              sizeof(D9CSharedCommandRingHeader) + cmdArenaBytes;
+          auto cmdLow = allocateLow4GB(cmdRingBytes);
+          D9CSharedCommandRingHeader* rawCmdHdr = nullptr;
+          std::shared_ptr<void> cmdMemOwner;
+          if (cmdLow.ptr && pointerFits32Bit(cmdLow.ptr)) {
+            std::memset(cmdLow.ptr, 0, sizeof(D9CSharedCommandRingHeader));
+            rawCmdHdr = static_cast<D9CSharedCommandRingHeader*>(cmdLow.ptr);
+            cmdMemOwner = std::shared_ptr<void>(
+                cmdLow.ptr, [cmdLow](void*) noexcept { freeLow4GB(cmdLow); });
+          } else if (cmdLow) {
+            freeLow4GB(cmdLow);
+          }
+          if (rawCmdHdr && cmdMemOwner) {
+            rawCmdHdr->slotCount = D9C_SHARED_COMMAND_RING_SLOTS;
+            rawCmdHdr->slotCapacity = D9C_SHARED_COMMAND_RING_SLOT_SIZE;
+            rawCmdHdr->failStop = 0u;
+            auto cmdStorage = std::make_shared<D9CSharedCommandRingStorage>();
+            cmdStorage->header = rawCmdHdr;
+            cmdStorage->data = reinterpret_cast<std::uint8_t*>(rawCmdHdr + 1);
+            cmdStorage->slotCount = D9C_SHARED_COMMAND_RING_SLOTS;
+            cmdStorage->slotCapacity = D9C_SHARED_COMMAND_RING_SLOT_SIZE;
+            cmdStorage->memoryOwner = std::move(cmdMemOwner);
+            d->sharedCommandRing = std::move(cmdStorage);
+            d->sharedQueueProgress->sharedCommandRingAddr =
+                static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(rawCmdHdr));
+            d->sharedQueueProgress->sharedCommandRingSlotCount =
+                D9C_SHARED_COMMAND_RING_SLOTS;
+            d->sharedQueueProgress->sharedCommandRingSlotCapacity =
+                D9C_SHARED_COMMAND_RING_SLOT_SIZE;
+            d->sharedQueueProgress->sharedFlags |= D9C_SHARED_PROGRESS_FLAG_COMMAND_RING;
+          }
+        }
         upper->directEncodeQueue()->setSharedProgress(
             d->sharedQueueProgress, d->sharedQueueProgressOwner);
       }

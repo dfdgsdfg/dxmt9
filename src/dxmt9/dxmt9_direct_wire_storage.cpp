@@ -15,6 +15,28 @@ void requireOwnership(bool valid) noexcept {
 }
 } // namespace
 
+DirectWireSlab DirectWireSlab::adoptExternal(
+    std::byte* data,
+    std::size_t size,
+    std::size_t capacity,
+    std::size_t slotId,
+    ExternalReleaseFn releaseFn,
+    void* releaseCtx,
+    std::shared_ptr<void> lifetimeOwner) noexcept {
+  DirectWireSlab slab;
+  if (!data || size == 0u || size > capacity || !releaseFn) {
+    return slab;
+  }
+  slab.data_ = data;
+  slab.size_ = size;
+  slab.capacity_ = capacity;
+  slab.id_ = slotId;
+  slab.externalReleaseFn_ = releaseFn;
+  slab.externalReleaseCtx_ = releaseCtx;
+  slab.externalOwner_ = std::move(lifetimeOwner);
+  return slab;
+}
+
 DirectWireSlab::~DirectWireSlab() { reset(); }
 DirectWireSlab::DirectWireSlab(DirectWireSlab&& other) noexcept { *this = std::move(other); }
 DirectWireSlab& DirectWireSlab::operator=(DirectWireSlab&& other) noexcept {
@@ -25,16 +47,32 @@ DirectWireSlab& DirectWireSlab::operator=(DirectWireSlab&& other) noexcept {
   size_ = std::exchange(other.size_, 0);
   capacity_ = std::exchange(other.capacity_, 0);
   id_ = std::exchange(other.id_, 0);
+  externalReleaseFn_ = std::exchange(other.externalReleaseFn_, nullptr);
+  externalReleaseCtx_ = std::exchange(other.externalReleaseCtx_, nullptr);
+  externalOwner_ = std::move(other.externalOwner_);
   activeReader_ = std::exchange(other.activeReader_, false);
   decodeFinished_ = std::exchange(other.decodeFinished_, false);
   return *this;
 }
 void DirectWireSlab::reset() noexcept {
-  if (!pool_) return;
+  if (empty()) return;
   // Also handles synchronous ingress rollback, where decode never started.
   requireOwnership(!activeReader_);
   decodeFinished_ = true;
-  requireOwnership(pool_->release(std::move(*this)));
+  if (pool_) {
+    requireOwnership(pool_->release(std::move(*this)));
+    return;
+  }
+  const auto releaseFn = std::exchange(externalReleaseFn_, nullptr);
+  void* releaseCtx = std::exchange(externalReleaseCtx_, nullptr);
+  const auto slotId = id_;
+  auto owner = std::move(externalOwner_);
+  data_ = nullptr;
+  size_ = capacity_ = id_ = 0u;
+  activeReader_ = decodeFinished_ = false;
+  if (releaseFn) {
+    releaseFn(releaseCtx, slotId);
+  }
 }
 bool DirectWireSlab::beginRead() noexcept {
   if (empty() || activeReader_ || decodeFinished_) return false;
@@ -181,7 +219,11 @@ bool DirectWireCompletionRecord::retire(std::uint64_t completedSeqId) noexcept {
 }
 bool ValidatedWireChunk::splitForCompletion(DirectWireCompletionRecord& destination) noexcept {
   if (slab.empty() || !destination.empty() || !slab.finishDecode()) return false;
-  if (!slab.pool_->release(std::move(slab))) return false;
+  if (slab.pool_) {
+    if (!slab.pool_->release(std::move(slab))) return false;
+  } else {
+    slab.reset();
+  }
   destination.handles_.swap(handles);
   destination.snapshots_.swap(bufferSnapshots);
   destination.chunkSeqId = std::exchange(chunkSeqId, 0);
