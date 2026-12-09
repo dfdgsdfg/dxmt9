@@ -1,0 +1,748 @@
+#include "dxmt9_chunk_pass_dag.hpp"
+#include "dxmt9_direct_encode_state.hpp"
+#include "dxmt9_direct_metal_encoder.hpp"
+#include "dxmt9_direct_wire_storage.hpp"
+#include "../d3d9/device_c_chunk_schema.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <random>
+#include <vector>
+
+namespace {
+
+using namespace dxmt9;
+using namespace dxmt9::direct_wire;
+
+void require(bool cond, const char* msg) {
+  if (!cond) {
+    std::fprintf(stderr, "chunk_pass_dag_prop_spec failed: %s\n", msg);
+    std::abort();
+  }
+}
+
+template <class T>
+std::vector<std::byte> bytes(const T& v) {
+  std::vector<std::byte> out(sizeof(v));
+  std::memcpy(out.data(), &v, sizeof(v));
+  return out;
+}
+
+struct Section {
+  unsigned kind;
+  unsigned width;
+  unsigned count;
+  std::vector<std::byte> data;
+};
+
+template <class T>
+Section section(unsigned kind, T value) {
+  return {kind, sizeof(T), 1u, bytes(value)};
+}
+
+std::vector<std::byte> drawPacket(std::vector<Section> sections = {},
+                                  unsigned topology = 4u) {
+  std::sort(sections.begin(), sections.end(),
+            [](const Section& a, const Section& b) { return a.kind < b.kind; });
+  D9CCommandChunkWireDrawHeader h{};
+  h.primitiveType = topology;
+  h.primitiveCount = 1u;
+  h.sectionCount = static_cast<std::uint32_t>(sections.size());
+  h.sectionTableOffset = sizeof(h);
+  h.sectionPayloadOffset =
+      sizeof(h) +
+      static_cast<std::uint32_t>(sections.size()) *
+          sizeof(D9CCommandChunkWireSectionDesc);
+  auto out = bytes(h);
+  out.resize(h.sectionPayloadOffset);
+  for (std::size_t i = 0u; i < sections.size(); ++i) {
+    const auto& s = sections[i];
+    while (out.size() % 4u != 0u) out.push_back(std::byte{});
+    D9CCommandChunkWireSectionDesc d{
+        static_cast<std::uint16_t>(s.kind),
+        static_cast<std::uint16_t>(s.width),
+        s.count,
+        static_cast<std::uint32_t>(out.size()),
+        static_cast<std::uint32_t>(s.data.size())};
+    std::memcpy(out.data() + h.sectionTableOffset + i * sizeof(d), &d, sizeof(d));
+    out.insert(out.end(), s.data.begin(), s.data.end());
+  }
+  return out;
+}
+
+// Handle indices in ChunkBuilder:
+// 0: RT0 (h=2, owner=10)
+// 1: RT0_tex (h=3, owner=10)
+// 2: RT1 (h=4, owner=20)
+// 3: RT1_tex (h=5, owner=20)
+// 4: DS0 (h=6, owner=30)
+// 5: DS0_tex (h=7, owner=30)
+struct ChunkBuilder {
+  DirectWireSlabPool pool{1u};
+  ValidatedWireChunk chunk{};
+  std::vector<D9CCommandChunkWireRecordHeader> records;
+  std::vector<std::byte> arena;
+
+  ChunkBuilder() {
+    chunk.chunkSeqId = 1u;
+    for (std::uint64_t hVal : {2u, 3u, 4u, 5u, 6u, 7u}) {
+      DirectWireHandleRef ref;
+      ref.handle = core::Handle{hVal};
+      chunk.handles.push_back(std::move(ref));
+    }
+  }
+
+  ~ChunkBuilder() {
+    if (!chunk.slab.empty()) {
+      require(chunk.slab.finishDecode(), "finishDecode failed");
+      require(pool.release(std::move(chunk.slab)), "slab release failed");
+    }
+  }
+
+  void add(unsigned type, std::vector<std::byte> payload) {
+    while (arena.size() % 8u != 0u) arena.push_back(std::byte{});
+    records.push_back({type, 0u, static_cast<std::uint32_t>(arena.size()),
+                       static_cast<std::uint32_t>(payload.size()), 0u, 0u, 0u, 0u});
+    arena.insert(arena.end(), payload.begin(), payload.end());
+    if (type == D9C_COMMAND_RECORD_PRESENT) {
+      chunk.hasPresent = true;
+      chunk.presentOrdinal = 1u;
+    }
+    if (type == D9C_COMMAND_RECORD_READBACK) {
+      chunk.hasReadback = true;
+    }
+  }
+
+  void bindTargets(std::uint32_t rtIdx, std::uint32_t dsIdx) {
+    std::vector<Section> secs;
+    secs.push_back(section(7u, D9CCommandChunkWireRenderTargetBinding{
+                                   0u, 1u, rtIdx, 0u}));
+    secs.push_back(section(8u, D9CCommandChunkWireDepthStencilBinding{
+                                   1u, dsIdx}));
+    add(28u, drawPacket(std::move(secs)));
+  }
+
+  void setDepthStencilEnable(bool zEn, bool stEn) {
+    const std::array<D9CCommandChunkWireRenderState, 2> pair{{
+        {core::RS_Z_ENABLE, zEn ? 1u : 0u},
+        {core::RS_STENCIL_ENABLE, stEn ? 1u : 0u},
+    }};
+    add(28u, drawPacket({{1u, sizeof(D9CCommandChunkWireRenderState), 2u, bytes(pair)}}));
+  }
+
+  void bindTex0(std::uint32_t texIdx) {
+    add(28u, drawPacket({section(2u, D9CCommandChunkWireTextureBinding{0u, 1u, texIdx, 0u})}));
+  }
+
+  void draw() { add(1u, drawPacket()); }
+
+  void clear(std::uint32_t flags, std::uint32_t color = 0x11223344u,
+             bool partial = false) {
+    auto p = bytes(D9CCommandChunkWireClear{
+        flags, color, 0.5f, color, partial ? 1u : 0u, partial ? 24u : 0u});
+    if (partial) {
+      p.resize(24u + sizeof(D9CRect));
+    }
+    add(20u, std::move(p));
+  }
+
+  void seal() {
+    D9CCommandChunkWireHeader h{
+        2u, 48u, 32u, 16u, 48u, static_cast<std::uint32_t>(records.size()),
+        0u, 0u, static_cast<std::uint32_t>(48u + records.size() * 32u),
+        static_cast<std::uint32_t>(arena.size()), 0u, 0u};
+    auto slab = pool.tryAcquire(h.payloadArenaOffset + arena.size());
+    require(slab.has_value(), "slab acquire failed");
+    chunk.slab = std::move(*slab);
+    std::memcpy(chunk.slab.data(), &h, sizeof(h));
+    std::memcpy(chunk.slab.data() + 48u, records.data(), records.size() * 32u);
+    std::memcpy(chunk.slab.data() + h.payloadArenaOffset, arena.data(), arena.size());
+    chunk.recordCount = static_cast<std::uint32_t>(records.size());
+    chunk.handleCount = static_cast<std::uint32_t>(chunk.handles.size());
+  }
+};
+
+struct RegionVal {
+  std::uint32_t full = 0u;
+  std::uint32_t edge = 0u;
+  bool operator==(const RegionVal&) const = default;
+};
+
+static constexpr std::uint32_t kGarbage = 0xdead9999u;
+
+struct TbdrOracleOps final : public DirectMetalBackendOps {
+  // Surfaces: [0]=RT0, [1]=RT1, [2]=Depth, [3]=Stencil
+  std::array<RegionVal, 4> sutMem{};
+  std::array<RegionVal, 4> refMem{};
+  std::array<RegionVal, 4> tile{};
+  std::array<RegionVal, 4> refTile{};
+
+  bool passOpen = false;
+  std::array<core::Handle, 4> openRts{};
+  core::Handle openDs{};
+  PassDagHints activeHints{};
+  bool activeStencilAttached = false;
+  bool clipped = false;
+  std::uint32_t writeGen = 10u;
+
+  std::vector<PassDagHints> openedHints;
+  std::vector<bool> openedStencilAttached;
+  std::uint32_t colorDiscards = 0u;
+  std::uint32_t depthDiscards = 0u;
+  std::uint32_t stencilDiscards = 0u;
+  std::uint32_t stencilOmissions = 0u;
+
+  static int surfIndexForRt(core::Handle h) noexcept {
+    if (h.value == 2u) return 0;
+    if (h.value == 4u) return 1;
+    return -1;
+  }
+
+  bool isOpenWriteOwner(std::uint64_t owner) const noexcept {
+    for (auto rt : openRts) {
+      if (rt && resolveOwningTextureId(rt) == owner) return true;
+    }
+    if (openDs && resolveOwningTextureId(openDs) == owner) return true;
+    return false;
+  }
+
+  std::uint64_t resolveOwningTextureId(core::Handle h) const override {
+    switch (h.value) {
+      case 2u: case 3u: return 10u;
+      case 4u: case 5u: return 20u;
+      case 6u: case 7u: return 30u;
+      default: return h.value;
+    }
+  }
+
+  PendingClearEligibilityInput resolveAttachmentClearFacts(
+      const std::array<core::Handle, 4>& rts, core::Handle ds,
+      std::uint32_t flags, const D9CViewport&, const D9CRect&, bool) const override {
+    std::uint8_t backing = ds ? 6u : 0u;
+    if (rts[0]) backing |= 1u;
+    return {0u, clipped, !clipped, true,
+            static_cast<std::uint8_t>(flags), backing, false, true};
+  }
+
+  bool openRenderPass(const std::array<core::Handle, 4>& rts, core::Handle ds,
+                      const PendingClearState* pendingClear,
+                      ActivePassWriteTextures& writesOut,
+                      std::uint8_t eagerDiscardAspects,
+                      bool deferDsStore) override {
+    PassDagHints fallback{};
+    fallback.dsDiscardMask = eagerDiscardAspects;
+    fallback.deferDsStore = deferDsStore;
+    fallback.passUsesDepth = true;
+    fallback.passUsesStencil = true;
+    bool ignored = false;
+    return openRenderPassWithHints(
+        rts, ds, pendingClear, writesOut, fallback, ignored);
+  }
+
+  bool openRenderPassWithHints(const std::array<core::Handle, 4>& rts,
+                               core::Handle ds,
+                               const PendingClearState* pendingClear,
+                               ActivePassWriteTextures& writesOut,
+                               const PassDagHints& hints,
+                               bool& outStencilAttached) override {
+    require(!passOpen, "openRenderPassWithHints while already open");
+    writesOut = {};
+    for (auto rt : rts) {
+      if (rt) writesOut.owningTextures[writesOut.count++] = resolveOwningTextureId(rt);
+    }
+    if (ds) {
+      writesOut.owningTextures[writesOut.count++] = resolveOwningTextureId(ds);
+    }
+
+    const bool clearColor = pendingClear && (pendingClear->aspects & 1u) != 0u;
+    const bool clearDepth = pendingClear && (pendingClear->aspects & 2u) != 0u;
+    const bool clearStencil = pendingClear && (pendingClear->aspects & 4u) != 0u;
+    const bool omitStencil =
+        hints.valid && !hints.passUsesStencil && !clearStencil;
+    outStencilAttached = static_cast<bool>(ds) && !omitStencil;
+
+    if (ds && !outStencilAttached) {
+      ++stencilOmissions;
+    }
+    openedHints.push_back(hints);
+    openedStencilAttached.push_back(outStencilAttached);
+
+    passOpen = true;
+    openRts = rts;
+    openDs = ds;
+    activeHints = hints;
+    activeStencilAttached = outStencilAttached;
+
+    for (auto rt : rts) {
+      const int idx = surfIndexForRt(rt);
+      if (idx < 0) continue;
+      if (clearColor) {
+        const std::uint32_t v = ++writeGen;
+        tile[idx] = {v, v};
+        refTile[idx] = {v, v};
+      } else {
+        require(sutMem[idx] == refMem[idx], "color Load observed garbage");
+        tile[idx] = sutMem[idx];
+        refTile[idx] = refMem[idx];
+      }
+    }
+    if (ds) {
+      if (clearDepth) {
+        const std::uint32_t v = ++writeGen;
+        tile[2] = {v, v};
+        refTile[2] = {v, v};
+      } else {
+        require(sutMem[2] == refMem[2], "depth Load observed garbage");
+        tile[2] = sutMem[2];
+        refTile[2] = refMem[2];
+      }
+      if (activeStencilAttached) {
+        if (clearStencil) {
+          const std::uint32_t v = ++writeGen;
+          tile[3] = {v, v};
+          refTile[3] = {v, v};
+        } else {
+          require(sutMem[3] == refMem[3], "stencil Load observed garbage");
+          tile[3] = sutMem[3];
+          refTile[3] = refMem[3];
+        }
+      }
+    }
+    return true;
+  }
+
+  void closeRenderPass() override { closeRenderPassWithDiscard(0u); }
+
+  void closeRenderPassWithDiscard(std::uint8_t lateDiscardAspects) override {
+    if (!passOpen) return;
+    const std::uint8_t dsDiscard = static_cast<std::uint8_t>(
+        activeHints.dsDiscardMask | lateDiscardAspects);
+    for (std::size_t s = 0u; s < openRts.size(); ++s) {
+      const int idx = surfIndexForRt(openRts[s]);
+      if (idx < 0) continue;
+      if ((activeHints.colorDiscardMask & (1u << s)) != 0u) {
+        sutMem[idx] = {kGarbage, kGarbage};
+        ++colorDiscards;
+      } else {
+        sutMem[idx] = tile[idx];
+      }
+      refMem[idx] = refTile[idx];
+    }
+    if (openDs) {
+      if ((dsDiscard & 2u) != 0u) {
+        sutMem[2] = {kGarbage, kGarbage};
+        ++depthDiscards;
+      } else {
+        sutMem[2] = tile[2];
+      }
+      refMem[2] = refTile[2];
+      if (activeStencilAttached) {
+        if ((dsDiscard & 4u) != 0u) {
+          sutMem[3] = {kGarbage, kGarbage};
+          ++stencilDiscards;
+        } else {
+          sutMem[3] = tile[3];
+        }
+        refMem[3] = refTile[3];
+      }
+    }
+    passOpen = false;
+    openRts = {};
+    openDs = {};
+    activeHints = {};
+    activeStencilAttached = false;
+  }
+
+  bool emitImmediateClear(const D9CCommandChunkWireClear& clear,
+                          std::span<const D9CRect>,
+                          const std::array<core::Handle, 4>& rts,
+                          core::Handle ds, const D9CViewport&,
+                          const D9CRect&, bool) override {
+    require(!passOpen, "emitImmediateClear while passOpen");
+    const std::uint32_t v = ++writeGen;
+    auto applyClear = [&](int idx) {
+      if (clipped || clear.rectCount != 0u) {
+        require(sutMem[idx].edge == refMem[idx].edge,
+                "partial clear edge observed garbage");
+        sutMem[idx].full = v;
+        refMem[idx].full = v;
+      } else {
+        sutMem[idx] = {v, v};
+        refMem[idx] = {v, v};
+      }
+    };
+    if ((clear.flags & 1u) != 0u) {
+      for (auto rt : rts) {
+        const int idx = surfIndexForRt(rt);
+        if (idx >= 0) applyClear(idx);
+      }
+    }
+    if (ds) {
+      if ((clear.flags & 2u) != 0u) applyClear(2);
+      if ((clear.flags & 4u) != 0u) applyClear(3);
+    }
+    return true;
+  }
+
+  bool flushDirtyBindingsAndDraw(DirectEncodeState& state, std::uint32_t,
+                                   const D9CCommandChunkWireDrawHeader&,
+                                   std::span<const DirectWireHandleRef>,
+                                   std::span<const DirectWireBufferSnapshot>,
+                                   std::span<const std::byte>,
+                                   std::span<const std::byte>) override {
+    require(passOpen, "draw without open pass");
+    for (unsigned slot = 0u; slot < 20u; ++slot) {
+      if ((state.nonNullTextureMask & (1u << slot)) == 0u) continue;
+      const auto h = state.textures[slot];
+      const std::uint64_t owner = resolveOwningTextureId(h);
+      if (isOpenWriteOwner(owner)) continue;
+      if (owner == 10u) {
+        require(sutMem[0] == refMem[0], "sampled RT0 observed garbage");
+      } else if (owner == 20u) {
+        require(sutMem[1] == refMem[1], "sampled RT1 observed garbage");
+      } else if (owner == 30u) {
+        require(sutMem[2] == refMem[2], "sampled Depth observed garbage");
+      }
+    }
+    for (auto rt : openRts) {
+      const int idx = surfIndexForRt(rt);
+      if (idx < 0) continue;
+      const std::uint32_t v = ++writeGen;
+      tile[idx] = {v, v};
+      refTile[idx] = {v, v};
+    }
+    if (openDs) {
+      if (state.renderStates[core::RS_Z_ENABLE] != 0u) {
+        const std::uint32_t v = ++writeGen;
+        tile[2] = {v, v};
+        refTile[2] = {v, v};
+      }
+      if (state.renderStates[core::RS_STENCIL_ENABLE] != 0u) {
+        require(activeStencilAttached,
+                "draw enabled stencil without stencil attachment");
+        const std::uint32_t v = ++writeGen;
+        tile[3] = {v, v};
+        refTile[3] = {v, v};
+      }
+    }
+    state.stateDirty = state.encoderDirty = DirectDirtyMask::None;
+    return true;
+  }
+
+  void verifyAllSurfacesMatchReference(const char* where) const {
+    require(sutMem[0] == refMem[0], where);
+    require(sutMem[1] == refMem[1], where);
+    require(sutMem[2] == refMem[2], where);
+    require(sutMem[3] == refMem[3], where);
+  }
+
+  bool emitSurfaceOp(std::uint32_t, std::span<const std::byte>,
+                     std::span<const DirectWireHandleRef>) override {
+    verifyAllSurfacesMatchReference("SurfaceOp observed garbage");
+    return true;
+  }
+  bool emitQueryIssue(std::span<const std::byte>,
+                      std::span<const DirectWireHandleRef>,
+                      std::uint64_t) override {
+    return true;
+  }
+  bool emitReadback(std::span<const std::byte>,
+                    std::span<const DirectWireHandleRef>) override {
+    verifyAllSurfacesMatchReference("Readback observed garbage");
+    return true;
+  }
+  bool emitPresentTail(std::span<const std::byte>,
+                       std::span<const DirectWireHandleRef>,
+                       std::uint64_t, std::uint64_t) override {
+    verifyAllSurfacesMatchReference("Present observed garbage");
+    return true;
+  }
+  bool commitSubCommandBuffer(bool, std::uint64_t, bool, std::uint64_t) override {
+    return true;
+  }
+  bool drainCommittedPrefixFence() override { return true; }
+};
+
+void testCrossPassColorAndDsElision() {
+  DirectEncodeChunkOptions opts;
+  opts.midChunkPolicy = MidChunkCommitPolicy::Off;
+
+  // Pass 0 on (RT0, DS0) -> Pass 1 on (RT1, NoDS, no sample) -> FullClear(RT0, DS0)
+  DirectMetalEncoder enc;
+  enc.state().bindToCurrentThread();
+  TbdrOracleOps ops;
+  ChunkBuilder b;
+  b.bindTargets(0u, 4u);
+  b.setDepthStencilEnable(true, true);
+  b.draw();  // Pass 0
+  b.bindTargets(2u, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX);
+  b.draw();  // Pass 1 (intervening pass on RT1)
+  b.bindTargets(0u, 4u);
+  b.clear(7u);
+  b.draw();  // Pass 2
+  b.seal();
+
+  const auto r = enc.encodeWireChunk(b.chunk, ops, opts);
+  require(r.succeeded, "cross-pass test chunk encode failed");
+  require(ops.openedHints.size() == 3u, "expected 3 passes");
+  require(ops.openedHints[0].valid, "Pass 0 hints must be valid");
+  require(ops.openedHints[0].colorDiscardMask == 1u,
+          "Pass 0 RT0 color store must elide across intervening RT1 pass");
+  require(ops.openedHints[0].dsDiscardMask == 6u,
+          "Pass 0 DS0 depth+stencil store must elide across intervening RT1 pass");
+  require(r.discardedColorStores == 1u && r.discardedDepthStores == 1u &&
+              r.discardedStencilStores == 1u,
+          "result discard counts mismatch");
+  ops.verifyAllSurfacesMatchReference("post cross-pass mismatch");
+}
+
+void testInterveningSampleBlocksColorElisionOnly() {
+  DirectEncodeChunkOptions opts;
+  opts.midChunkPolicy = MidChunkCommitPolicy::Off;
+
+  DirectMetalEncoder enc;
+  enc.state().bindToCurrentThread();
+  TbdrOracleOps ops;
+  ChunkBuilder b;
+  b.bindTargets(0u, 4u);
+  b.setDepthStencilEnable(true, false);
+  b.draw();  // Pass 0 writes RT0, DS0
+  b.bindTargets(2u, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX);
+  b.bindTex0(1u);  // RT0_tex (owner=10)
+  b.draw();        // Pass 1 samples RT0!
+  b.bindTex0(D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX);
+  b.bindTargets(0u, 4u);
+  b.clear(7u);
+  b.draw();  // Pass 2
+  b.seal();
+
+  const auto r = enc.encodeWireChunk(b.chunk, ops, opts);
+  require(r.succeeded, "intervening sample chunk failed");
+  require(ops.openedHints.size() == 3u, "expected 3 passes in sample test");
+  require(ops.openedHints[0].colorDiscardMask == 0u,
+          "sampling RT0 in intervening Pass 1 must block RT0 color discard");
+  require(ops.openedHints[0].dsDiscardMask == 6u,
+          "DS0 was not sampled and is cleared later, so DS0 still discards");
+  ops.verifyAllSurfacesMatchReference("post intervening-sample mismatch");
+}
+
+void testUnusedStencilPruningAndInPassMerge() {
+  DirectEncodeChunkOptions opts;
+  opts.midChunkPolicy = MidChunkCommitPolicy::Off;
+
+  // 1) Z=1, S=0 pass omits stencil attachment
+  {
+    DirectMetalEncoder enc;
+    enc.state().bindToCurrentThread();
+    TbdrOracleOps ops;
+    ChunkBuilder b;
+    b.bindTargets(0u, 4u);
+    b.setDepthStencilEnable(true, false);
+    b.draw();
+    b.seal();
+    const auto r = enc.encodeWireChunk(b.chunk, ops, opts);
+    require(r.succeeded && ops.openedHints.size() == 1u, "stencil prune failed");
+    require(!ops.openedHints[0].passUsesStencil && !ops.openedStencilAttached[0],
+            "Z=1,S=0 must omit stencil attachment");
+  }
+
+  // 2) Draw(Z=1, S=0) followed by Draw(Z=1, S=1) in same pass keeps passUsesStencil=true
+  //    from pass open with ZERO mid-pass split.
+  {
+    DirectMetalEncoder enc;
+    enc.state().bindToCurrentThread();
+    TbdrOracleOps ops;
+    ChunkBuilder b;
+    b.bindTargets(0u, 4u);
+    b.setDepthStencilEnable(true, false);
+    b.draw();
+    b.setDepthStencilEnable(true, true);
+    b.draw();
+    b.seal();
+    const auto r = enc.encodeWireChunk(b.chunk, ops, opts);
+    require(r.succeeded && r.openedPasses == 1u && ops.openedHints.size() == 1u,
+            "S=0 -> S=1 in same DS pass must merge into 1 pass without split");
+    require(ops.openedHints[0].passUsesStencil && ops.openedStencilAttached[0],
+            "merged DS pass must attach stencil from pass open");
+    ops.verifyAllSurfacesMatchReference("post stencil merge mismatch");
+  }
+
+  // 3) Z=0, S=0 draws still omit entire DS attachment (Option A contract)
+  {
+    DirectMetalEncoder enc;
+    enc.state().bindToCurrentThread();
+    TbdrOracleOps ops;
+    ChunkBuilder b;
+    b.bindTargets(0u, 4u);
+    b.setDepthStencilEnable(false, false);
+    b.draw();
+    b.setDepthStencilEnable(true, false);
+    b.draw();
+    b.seal();
+    const auto r = enc.encodeWireChunk(b.chunk, ops, opts);
+    require(r.succeeded && r.openedPasses == 2u,
+            "Z=0,S=0 draw omits DS and splits cleanly on Z=1");
+  }
+}
+
+void testSafetyGuards() {
+  DirectEncodeChunkOptions opts;
+  opts.midChunkPolicy = MidChunkCommitPolicy::Off;
+
+  // 1) Partial clear prevents store elision
+  {
+    DirectMetalEncoder enc;
+    enc.state().bindToCurrentThread();
+    TbdrOracleOps ops;
+    ChunkBuilder b;
+    b.bindTargets(0u, 4u);
+    b.setDepthStencilEnable(true, true);
+    b.draw();
+    b.clear(7u, 0x1u, true);  // partial rect
+    b.seal();
+    const auto r = enc.encodeWireChunk(b.chunk, ops, opts);
+    require(r.succeeded && r.discardedColorStores == 0u &&
+                r.discardedDepthStores == 0u && r.discardedStencilStores == 0u,
+            "partial clear must block store elision");
+  }
+
+  // 2) SurfaceOp barrier blocks cross-barrier store elision
+  {
+    DirectMetalEncoder enc;
+    enc.state().bindToCurrentThread();
+    TbdrOracleOps ops;
+    ChunkBuilder b;
+    b.bindTargets(0u, 4u);
+    b.setDepthStencilEnable(true, true);
+    b.draw();
+    b.add(D9C_COMMAND_RECORD_COLOR_FILL, bytes(D9CCommandChunkWireColorFill{}));
+    b.clear(7u);
+    b.seal();
+    const auto r = enc.encodeWireChunk(b.chunk, ops, opts);
+    require(r.succeeded && ops.openedHints[0].colorDiscardMask == 0u &&
+                ops.openedHints[0].dsDiscardMask == 0u,
+            "SurfaceOp barrier must block prior store elision");
+  }
+
+  // 3) PerNRecords split suppresses eager store elision
+  {
+    DirectEncodeChunkOptions perN;
+    perN.midChunkPolicy = MidChunkCommitPolicy::PerNRecords;
+    perN.midChunkCap = 1u;
+    DirectMetalEncoder enc;
+    enc.state().bindToCurrentThread();
+    TbdrOracleOps ops;
+    ChunkBuilder b;
+    b.bindTargets(0u, 4u);
+    b.setDepthStencilEnable(true, true);
+    b.draw();
+    b.clear(7u);
+    b.seal();
+    const auto r = enc.encodeWireChunk(b.chunk, ops, perN);
+    require(r.succeeded && ops.openedHints[0].colorDiscardMask == 0u &&
+                ops.openedHints[0].dsDiscardMask == 0u,
+            "PerNRecords split must suppress eager discard");
+  }
+}
+
+void testRandomizedProperty() {
+  std::mt19937_64 rng(0x4d41474943444147ULL);
+  std::uint64_t totalColorDiscards = 0u;
+  std::uint64_t totalDepthDiscards = 0u;
+  std::uint64_t totalStencilDiscards = 0u;
+  std::uint64_t totalStencilOmissions = 0u;
+
+  for (int trial = 0; trial < 400; ++trial) {
+    DirectMetalEncoder enc;
+    enc.state().bindToCurrentThread();
+    TbdrOracleOps ops;
+    const bool deferChunkEnd = (rng() % 2u) == 0u;
+
+    for (int chunkIdx = 0; chunkIdx < 2; ++chunkIdx) {
+      ChunkBuilder b;
+      const std::size_t opCount = 4u + (rng() % 9u);
+      bool boundYet = false;
+      for (std::size_t k = 0u; k < opCount; ++k) {
+        const std::uint64_t act = !boundYet ? 0u : (rng() % 10u);
+        if (act == 0u || act == 1u) {
+          // Bind RT0 or RT1, optionally DS0 or Null
+          const std::uint32_t rtIdx = (rng() % 2u == 0u) ? 0u : 2u;
+          const std::uint32_t dsIdx =
+              (rng() % 5u == 0u) ? D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX : 4u;
+          b.bindTargets(rtIdx, dsIdx);
+          b.setDepthStencilEnable((rng() % 4u) != 0u, (rng() % 3u) == 0u);
+          // Bind or clear sampled texture
+          const std::uint64_t texRoll = rng() % 5u;
+          const std::uint32_t texIdx =
+              texRoll == 0u ? 1u
+              : texRoll == 1u ? 3u
+              : texRoll == 2u ? 5u
+                              : D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX;
+          b.bindTex0(texIdx);
+          b.draw();
+          boundYet = true;
+        } else if (act <= 4u) {
+          b.draw();
+        } else if (act == 5u) {
+          b.setDepthStencilEnable((rng() % 2u) != 0u, (rng() % 2u) != 0u);
+          b.draw();
+        } else if (act == 6u) {
+          const std::uint32_t flags = 1u + static_cast<std::uint32_t>(rng() % 7u);
+          const bool partial = (rng() % 4u) == 0u;
+          b.clear(flags, 0x55u, partial);
+        } else if (act == 7u) {
+          b.add(D9C_COMMAND_RECORD_QUERY_ISSUE, bytes(D9CCommandChunkWireQueryIssue{}));
+        } else if (act == 8u) {
+          b.add(D9C_COMMAND_RECORD_COLOR_FILL, bytes(D9CCommandChunkWireColorFill{}));
+        } else {
+          b.add(D9C_COMMAND_RECORD_READBACK, bytes(D9CCommandChunkWireReadback{}));
+        }
+      }
+      b.seal();
+
+      DirectEncodeChunkOptions opts;
+      opts.midChunkPolicy = (rng() % 5u == 0u)
+          ? MidChunkCommitPolicy::PerNRecords
+          : MidChunkCommitPolicy::Off;
+      opts.midChunkCap = 2u;
+      opts.deferEndOfChunkClose = deferChunkEnd;
+
+      const auto res = enc.encodeWireChunk(b.chunk, ops, opts);
+      require(res.succeeded, "randomized property trial encode failed");
+    }
+    require(enc.finishDeferredPass(ops), "finishDeferredPass failed");
+    ops.verifyAllSurfacesMatchReference("end of trial memory mismatch");
+
+    totalColorDiscards += ops.colorDiscards;
+    totalDepthDiscards += ops.depthDiscards;
+    totalStencilDiscards += ops.stencilDiscards;
+    totalStencilOmissions += ops.stencilOmissions;
+  }
+
+  require(totalColorDiscards > 0u, "expected positive color store discards");
+  require(totalDepthDiscards > 0u, "expected positive depth store discards");
+  require(totalStencilDiscards > 0u, "expected positive stencil store discards");
+  require(totalStencilOmissions > 0u, "expected positive stencil omissions");
+  std::printf(
+      "chunk_pass_dag_prop_spec: 400 trials passed (colorDiscards=%llu depthDiscards=%llu stencilDiscards=%llu stencilOmissions=%llu)\n",
+      static_cast<unsigned long long>(totalColorDiscards),
+      static_cast<unsigned long long>(totalDepthDiscards),
+      static_cast<unsigned long long>(totalStencilDiscards),
+      static_cast<unsigned long long>(totalStencilOmissions));
+}
+
+}  // namespace
+
+int main() {
+  testCrossPassColorAndDsElision();
+  testInterveningSampleBlocksColorElisionOnly();
+  testUnusedStencilPruningAndInPassMerge();
+  testSafetyGuards();
+  testRandomizedProperty();
+  return 0;
+}

@@ -1274,42 +1274,39 @@ core::ShaderConstantUsageBounds MetalDirectBackendOps::resolveShaderConstantUsag
   return resolveShaderUsage(ref, vertex).constants;
 }
 
-std::uint32_t MetalDirectBackendOps::resolveSampledTextureMask(const DirectEncodeState& s) {
+std::uint32_t MetalDirectBackendOps::resolveSampledTextureMaskForShaders(
+    core::Handle vs, core::Handle ps, std::uint32_t ffpStageMask) {
   constexpr std::uint32_t kAllFragmentMask = (1u << kMaxFragmentSamplers) - 1u;
   constexpr std::uint32_t kAllVertexMask =
       ((1u << kMaxVertexTextureSamplers) - 1u) << kVertexTextureSampler0;
   std::uint32_t fragMask = 0;
-  if (s.pixelShader) {
-    if (s.pixelShader != cachedPsHandle_ || !cachedPsUsageValid_) {
-      if (s.pixelShader != cachedPsHandle_) {
+  if (ps) {
+    if (ps != cachedPsHandle_ || !cachedPsUsageValid_) {
+      if (ps != cachedPsHandle_) {
         ShaderRef ref;
         if (!cachedDrawAdapter_.resolvePixelShader ||
-            !cachedDrawAdapter_.resolvePixelShader(cachedDrawAdapter_.userdata, s.pixelShader, ref))
-          return kAllFragmentMask | (s.vertexShader ? kAllVertexMask : 0u);
+            !cachedDrawAdapter_.resolvePixelShader(cachedDrawAdapter_.userdata, ps, ref))
+          return kAllFragmentMask | (vs ? kAllVertexMask : 0u);
         cachedPsRef_ = std::move(ref);
-        cachedPsHandle_ = s.pixelShader;
+        cachedPsHandle_ = ps;
       }
       cachedPsUsage_ = resolveShaderUsage(cachedPsRef_, false);
       cachedPsUsageValid_ = true;
     }
     fragMask = cachedPsUsage_.samplerMask;
   } else {
-    for (unsigned stage = 0; stage < kMaxTextureStages; ++stage) {
-      if (s.textureStageStates[stage][TSS_COLOR_OP] != static_cast<u32>(TextureOp::Disable) ||
-          s.textureStageStates[stage][TSS_ALPHA_OP] != static_cast<u32>(TextureOp::Disable))
-        fragMask |= (1u << stage);
-    }
+    fragMask = ffpStageMask;
   }
   std::uint32_t vertMask = 0;
-  if (s.vertexShader) {
-    if (s.vertexShader != cachedVsHandle_ || !cachedVsUsageValid_) {
-      if (s.vertexShader != cachedVsHandle_) {
+  if (vs) {
+    if (vs != cachedVsHandle_ || !cachedVsUsageValid_) {
+      if (vs != cachedVsHandle_) {
         ShaderRef ref;
         if (!cachedDrawAdapter_.resolveVertexShader ||
-            !cachedDrawAdapter_.resolveVertexShader(cachedDrawAdapter_.userdata, s.vertexShader, ref))
+            !cachedDrawAdapter_.resolveVertexShader(cachedDrawAdapter_.userdata, vs, ref))
           return fragMask | kAllVertexMask;
         cachedVsRef_ = std::move(ref);
-        cachedVsHandle_ = s.vertexShader;
+        cachedVsHandle_ = vs;
       }
       cachedVsUsage_ = resolveShaderUsage(cachedVsRef_, true);
       cachedVsUsageValid_ = true;
@@ -1317,6 +1314,18 @@ std::uint32_t MetalDirectBackendOps::resolveSampledTextureMask(const DirectEncod
     vertMask = cachedVsUsage_.samplerMask;
   }
   return fragMask | vertMask;
+}
+
+std::uint32_t MetalDirectBackendOps::resolveSampledTextureMask(const DirectEncodeState& s) {
+  std::uint32_t ffpStageMask = 0;
+  if (!s.pixelShader) {
+    for (unsigned stage = 0; stage < kMaxTextureStages; ++stage) {
+      if (s.textureStageStates[stage][TSS_COLOR_OP] != static_cast<u32>(TextureOp::Disable) ||
+          s.textureStageStates[stage][TSS_ALPHA_OP] != static_cast<u32>(TextureOp::Disable))
+        ffpStageMask |= (1u << stage);
+    }
+  }
+  return resolveSampledTextureMaskForShaders(s.vertexShader, s.pixelShader, ffpStageMask);
 }
 
 bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,

@@ -44,6 +44,26 @@ bool hybridDsStoreElisionEnabled() noexcept {
   }();
   return enabled;
 }
+bool chunkPassDagEnabled() noexcept {
+  static const bool enabled = []() {
+    const char* env = std::getenv("DXMT9_CHUNK_PASS_DAG");
+    if (!env || !*env) {
+      return true;
+    }
+    return dxmt9::util::getenvFlag("DXMT9_CHUNK_PASS_DAG");
+  }();
+  return enabled;
+}
+bool omitUnusedStencilEnabled() noexcept {
+  static const bool enabled = []() {
+    const char* env = std::getenv("DXMT9_PASS_DAG_OMIT_UNUSED_STENCIL");
+    if (!env || !*env) {
+      return true;
+    }
+    return dxmt9::util::getenvFlag("DXMT9_PASS_DAG_OMIT_UNUSED_STENCIL");
+  }();
+  return enabled;
+}
 bool drawNeedsDepthStencil(const DirectEncodeState& state) noexcept {
   return state.renderStates[core::RS_Z_ENABLE] != 0u ||
       state.renderStates[core::RS_STENCIL_ENABLE] != 0u;
@@ -154,6 +174,29 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
     chunk.sectionsValidated = true;
   }
   const auto header = load<D9CCommandChunkWireHeader>(chunk.slab.data());
+  passDag_.reset();
+  if (chunkPassDagEnabled() && eagerDsStoreElisionEnabled()) {
+    const bool perNEnabled =
+        options.midChunkPolicy == MidChunkCommitPolicy::PerNRecords &&
+        options.midChunkCap != 0u;
+    const bool chunkEndCanDefer =
+        options.deferEndOfChunkClose && !chunk.hasPresent && !chunk.hasReadback;
+    (void)passDag_.build(
+        std::span<const std::byte>(chunk.slab.data(), chunk.slab.size()),
+        std::span<const DirectWireHandleRef>(chunk.handles),
+        header.recordCount, state_, omitUnusedDsPassEnabled(),
+        perNEnabled, options.midChunkCap, chunkEndCanDefer,
+        [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
+        [&](core::Handle h) { return ops.resolveSampledTextureOwningId(h); },
+        [&](core::Handle vs, core::Handle ps, std::uint32_t ffpStageMask) {
+          return ops.resolveSampledTextureMaskForShaders(vs, ps, ffpStageMask);
+        },
+        [&](const std::array<core::Handle, 4>& rts, core::Handle ds,
+            std::uint32_t clearFlags, const D9CViewport& vp,
+            const D9CRect& sc, bool scEn) {
+          return ops.resolveAttachmentClearFacts(rts, ds, clearFlags, vp, sc, scEn);
+        });
+  }
   for (; i < header.recordCount; ++i) {
     const auto record = load<D9CCommandChunkWireRecordHeader>(chunk.slab.data() +
         header.recordTableOffset + i * sizeof(D9CCommandChunkWireRecordHeader));
@@ -198,9 +241,11 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
           }
           passHazardFree = !hazard;
         }
+        const bool stencilIncompatible = state_.openDs && !state_.openDsHasStencil &&
+            (state_.renderStates[core::RS_STENCIL_ENABLE] != 0u);
         const bool needDs = !omitUnusedDsPassEnabled() || drawNeedsDepthStencil(state_);
         const bool dsIncompatible = state_.openDs
-            ? (state_.openDs != state_.depthStencil)
+            ? (state_.openDs != state_.depthStencil || stencilIncompatible)
             : (needDs && static_cast<bool>(state_.depthStencil));
         const bool changed = state_.passOpen &&
             (state_.openRts != state_.renderTargets || dsIncompatible);
@@ -235,9 +280,21 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
               }
             }
           }
-          std::uint8_t eagerDiscard = 0u;
-          bool deferDsStore = false;
-          if (passDs && eagerDsStoreElisionEnabled()) {
+          PassDagHints effHints{};
+          if (const PassDagHints* dagHints = passDag_.findHintsForDrawRecord(i);
+              dagHints && dagHints->valid) {
+            effHints = *dagHints;
+            if (!passDs) {
+              effHints.dsDiscardMask = 0u;
+              effHints.deferDsStore = false;
+            }
+            if (!hybridDsStoreElisionEnabled()) {
+              effHints.deferDsStore = false;
+            }
+            if (!omitUnusedStencilEnabled()) {
+              effHints.passUsesStencil = true;
+            }
+          } else if (passDs && eagerDsStoreElisionEnabled()) {
             const bool perNEnabled =
                 options.midChunkPolicy == MidChunkCommitPolicy::PerNRecords &&
                 options.midChunkCap != 0u;
@@ -262,19 +319,31 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
                     const D9CRect& sc, bool scEn) {
                   return ops.resolveAttachmentClearFacts(rts, ds, clearFlags, vp, sc, scEn);
                 });
-            eagerDiscard = prediction.discardMask;
-            deferDsStore = hybridDsStoreElisionEnabled() &&
-                prediction.undecided && eagerDiscard == 0u;
+            effHints.dsDiscardMask = prediction.discardMask;
+            effHints.deferDsStore = hybridDsStoreElisionEnabled() &&
+                prediction.undecided && prediction.discardMask == 0u;
+            effHints.passUsesDepth = true;
+            effHints.passUsesStencil = true;
+          } else {
+            effHints.passUsesDepth = true;
+            effHints.passUsesStencil = true;
           }
-          if (!ops.openRenderPass(state_.renderTargets, passDs, pending,
-                                  writes, eagerDiscard, deferDsStore))
+          bool stencilAttached = static_cast<bool>(passDs);
+          if (!ops.openRenderPassWithHints(state_.renderTargets, passDs, pending,
+                                           writes, effHints, stencilAttached))
             return fail();
-          activePassEagerDiscard = eagerDiscard;
-          if ((eagerDiscard & 2u) != 0u) ++result.discardedDepthStores;
-          if ((eagerDiscard & 4u) != 0u) ++result.discardedStencilStores;
+          activePassEagerDiscard = effHints.dsDiscardMask;
+          for (std::size_t rtIdx = 0u; rtIdx < state_.renderTargets.size(); ++rtIdx) {
+            if (state_.renderTargets[rtIdx] &&
+                (effHints.colorDiscardMask & (1u << rtIdx)) != 0u) {
+              ++result.discardedColorStores;
+            }
+          }
+          if ((effHints.dsDiscardMask & 2u) != 0u) ++result.discardedDepthStores;
+          if ((effHints.dsDiscardMask & 4u) != 0u) ++result.discardedStencilStores;
           if (pending) ++result.pendingClearsFlushed;
           state_.pendingClear.reset();
-          state_.onRenderPassOpened(state_.renderTargets, passDs, writes);
+          state_.onRenderPassOpened(state_.renderTargets, passDs, writes, stencilAttached);
           ++result.openedPasses;
         }
         std::span<const std::byte> vertex, index;

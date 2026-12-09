@@ -15,6 +15,7 @@ normal_models=(
   TracingBatchTransport
   AutogenMipGeneration
   BufferBackingVersioning
+  ChunkPassDagRefinement
   CommandQueue
   ConcurrentProgressSignals
   DirectBindingShadowRefinement
@@ -56,10 +57,10 @@ normal_models=(
   WsiPresenterReplacement
 )
 
-expected_normal_count=44
+expected_normal_count=45
 expected_progress_count=4
-expected_counterexample_count=113
-expected_cfg_count=161
+expected_counterexample_count=115
+expected_cfg_count=164
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -216,6 +217,8 @@ counterexample_models=(
   "SharedUploadRing|.draw-before-copy.counterexample|Invariant DrawSeesUploadedBytes is violated"
   "DirectMetalArgbufCache|.stale-cross-cb-reuse.counterexample|Invariant NoCrossCbArgbufReuse is violated"
   "DirectMetalArgbufCache|.missing-residency.counterexample|Invariant EveryArgbufResourceResident is violated"
+  "ChunkPassDagRefinement|.ignore-intervening-sample.counterexample|Invariant ObservedMemoryMatchesReference is violated"
+  "ChunkPassDagRefinement|.chunk-end-color-discard.counterexample|Invariant ObservedMemoryMatchesReference is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept

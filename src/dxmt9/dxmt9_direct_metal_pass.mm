@@ -96,7 +96,27 @@ PendingClearEligibilityInput MetalDirectBackendOps::resolveAttachmentClearFacts(
 bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rts,
     core::Handle ds, const PendingClearState* clear, ActivePassWriteTextures& writesOut,
     std::uint8_t eagerDiscardAspects, bool deferDsStore) {
+  PassDagHints fallback{};
+  fallback.dsDiscardMask = eagerDiscardAspects;
+  fallback.deferDsStore = deferDsStore;
+  fallback.passUsesDepth = true;
+  fallback.passUsesStencil = true;
+  bool ignoredStencilAttached = false;
+  return openRenderPassImpl(
+      rts, ds, clear, writesOut, fallback, ignoredStencilAttached);
+}
+
+bool MetalDirectBackendOps::openRenderPassWithHints(const std::array<core::Handle, 4>& rts,
+    core::Handle ds, const PendingClearState* clear, ActivePassWriteTextures& writesOut,
+    const PassDagHints& hints, bool& outStencilAttached) {
+  return openRenderPassImpl(rts, ds, clear, writesOut, hints, outStencilAttached);
+}
+
+bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>& rts,
+    core::Handle ds, const PendingClearState* clear, ActivePassWriteTextures& writesOut,
+    const PassDagHints& hints, bool& outStencilAttached) {
   writesOut = {};
+  outStencilAttached = false;
   if (failed_ || renderPassOpen_) return logDirectWireFailure(activeSeqId_);
   std::array<WMTPixelFormat, 4> formats{};
   WMTPixelFormat depthFormat = WMTPixelFormatInvalid, stencilFormat = WMTPixelFormatInvalid;
@@ -156,21 +176,27 @@ bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rt
     dsMtlTex = metal_direct::mtlTexture(s->texture);
     const WMTPixelFormat dsFmt = static_cast<WMTPixelFormat>([dsMtlTex pixelFormat]);
     const bool match = clear && clear->depthStencil == ds;
-    const bool deferStore = deferDsStore || deferredDsStoreActionEnabled();
+    const bool deferStore = hints.deferDsStore || deferredDsStoreActionEnabled();
     if (convert::formatHasDepthAspect(s->desc.format)) {
       dsHasDepth = true;
       depthFormat = dsFmt;
       dsClearDepth = match && (clear->aspects & 2u);
-      depthEagerDiscard = !deferStore && ((eagerDiscardAspects & 2u) != 0u);
+      depthEagerDiscard = !deferStore && ((hints.dsDiscardMask & 2u) != 0u);
       depthStorePending = deferStore;
     }
     if (convert::formatHasStencilAspect(s->desc.format)) {
-      dsHasStencil = true;
-      stencilFormat = dsFmt;
-      dsClearStencil = match && (clear->aspects & 4u);
-      stencilEagerDiscard = !deferStore && ((eagerDiscardAspects & 4u) != 0u);
-      stencilStorePending = deferStore;
+      const bool candidateClearStencil = match && (clear->aspects & 4u);
+      const bool omitStencil =
+          hints.valid && !hints.passUsesStencil && !candidateClearStencil && dsHasDepth;
+      if (!omitStencil) {
+        dsHasStencil = true;
+        stencilFormat = dsFmt;
+        dsClearStencil = candidateClearStencil;
+        stencilEagerDiscard = !deferStore && ((hints.dsDiscardMask & 4u) != 0u);
+        stencilStorePending = deferStore;
+      }
     }
+    outStencilAttached = dsHasStencil;
   }
   if (!any) {
     util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
@@ -217,19 +243,30 @@ bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rt
       for (std::size_t i = 0; i < colorAttach.size(); ++i) {
         if (!colorAttach[i].tex) continue;
         MTLRenderPassColorAttachmentDescriptor* ca = desc.colorAttachments[i];
+        const MTLLoadAction colorLoad =
+            colorAttach[i].clearing ? MTLLoadActionClear : MTLLoadActionLoad;
+        const bool discardColor =
+            colorAttach[i].resolveTex == nil && ((hints.colorDiscardMask & (1u << i)) != 0u);
+        const MTLStoreAction colorStore = discardColor
+            ? MTLStoreActionDontCare
+            : static_cast<MTLStoreAction>(
+                  encoders::clearColorStoreAction(colorAttach[i].resolveTex != nil));
         ca.texture = colorAttach[i].tex;
-        ca.loadAction = colorAttach[i].clearing ? MTLLoadActionClear : MTLLoadActionLoad;
-        ca.storeAction = static_cast<MTLStoreAction>(
-            encoders::clearColorStoreAction(colorAttach[i].resolveTex != nil));
+        ca.loadAction = colorLoad;
+        ca.storeAction = colorStore;
         ca.resolveTexture = colorAttach[i].resolveTex;
         if (colorAttach[i].clearing) {
           ca.clearColor = mtlClearColor;
         }
+        if (countersEnabled_) {
+          perf::countRenderPassStoreActionColor(static_cast<std::uint32_t>(colorStore));
+        }
       }
       if (dsHasDepth) {
         MTLRenderPassDepthAttachmentDescriptor* da = desc.depthAttachment;
+        const MTLLoadAction depthLoad = dsClearDepth ? MTLLoadActionClear : MTLLoadActionLoad;
         da.texture = dsMtlTex;
-        da.loadAction = dsClearDepth ? MTLLoadActionClear : MTLLoadActionLoad;
+        da.loadAction = depthLoad;
         da.storeAction = depthStorePending
             ? MTLStoreActionUnknown
             : (depthEagerDiscard ? MTLStoreActionDontCare : MTLStoreActionStore);
@@ -237,8 +274,10 @@ bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rt
       }
       if (dsHasStencil) {
         MTLRenderPassStencilAttachmentDescriptor* sa = desc.stencilAttachment;
+        const MTLLoadAction stencilLoad =
+            dsClearStencil ? MTLLoadActionClear : MTLLoadActionLoad;
         sa.texture = dsMtlTex;
-        sa.loadAction = dsClearStencil ? MTLLoadActionClear : MTLLoadActionLoad;
+        sa.loadAction = stencilLoad;
         sa.storeAction = stencilStorePending
             ? MTLStoreActionUnknown
             : (stencilEagerDiscard ? MTLStoreActionDontCare : MTLStoreActionStore);
