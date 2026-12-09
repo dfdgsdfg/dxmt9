@@ -647,7 +647,25 @@ std::string makeShaderPreludeArgbufHybrid(const ShaderPreludeOptions& options) {
   out << "  constant FfpVsConsts* ffpVs    [[id(1)]];\n";
   out << "  constant PsConsts*    psConsts [[id(2)]];\n";
   out << "  constant FfpPsConsts* ffpPs    [[id(3)]];\n";
+  for (std::uint32_t bank = 0u; bank < kArgbufVsBankCount; ++bank) {
+    out << "  constant float4*      vsBank" << bank << " [[id("
+        << (kArgbufVsBankBaseId + bank) << ")]];\n";
+  }
   out << "};\n";
+  out << "inline float4 dxmt9_read_vs_bank(constant ArgbufLayout& abuf, uint idx) {\n";
+  out << "  const uint c = min(idx, 255u);\n";
+  out << "  const uint o = c & 31u;\n";
+  out << "  switch (c >> 5u) {\n";
+  out << "    case 0u: return abuf.vsBank0[o];\n";
+  out << "    case 1u: return abuf.vsBank1[o];\n";
+  out << "    case 2u: return abuf.vsBank2[o];\n";
+  out << "    case 3u: return abuf.vsBank3[o];\n";
+  out << "    case 4u: return abuf.vsBank4[o];\n";
+  out << "    case 5u: return abuf.vsBank5[o];\n";
+  out << "    case 6u: return abuf.vsBank6[o];\n";
+  out << "    default: return abuf.vsBank7[o];\n";
+  out << "  }\n";
+  out << "}\n";
   return out.str();
 }
 
@@ -687,11 +705,29 @@ std::string makeShaderPreludeArgbufResourceArray(const ShaderPreludeOptions& opt
   out << "  constant FfpVsConsts* ffpVs    [[id(1)]];\n";
   out << "  constant PsConsts*    psConsts [[id(2)]];\n";
   out << "  constant FfpPsConsts* ffpPs    [[id(3)]];\n";
+  for (std::uint32_t bank = 0u; bank < kArgbufVsBankCount; ++bank) {
+    out << "  constant float4*      vsBank" << bank << " [[id("
+        << (kArgbufVsBankBaseId + bank) << ")]];\n";
+  }
   out << "  array<texture2d<float>, " << kArgbufResourceArrayStageCount
       << "> textures [[id(" << kArgbufResourceArrayTextureBaseId << ")]];\n";
   out << "  array<sampler, " << kArgbufResourceArrayStageCount
       << "> samplers [[id(" << kArgbufResourceArraySamplerBaseId << ")]];\n";
   out << "};\n";
+  out << "inline float4 dxmt9_read_vs_bank(constant ArgbufLayout& abuf, uint idx) {\n";
+  out << "  const uint c = min(idx, 255u);\n";
+  out << "  const uint o = c & 31u;\n";
+  out << "  switch (c >> 5u) {\n";
+  out << "    case 0u: return abuf.vsBank0[o];\n";
+  out << "    case 1u: return abuf.vsBank1[o];\n";
+  out << "    case 2u: return abuf.vsBank2[o];\n";
+  out << "    case 3u: return abuf.vsBank3[o];\n";
+  out << "    case 4u: return abuf.vsBank4[o];\n";
+  out << "    case 5u: return abuf.vsBank5[o];\n";
+  out << "    case 6u: return abuf.vsBank6[o];\n";
+  out << "    default: return abuf.vsBank7[o];\n";
+  out << "  }\n";
+  out << "}\n";
   return out.str();
 }
 

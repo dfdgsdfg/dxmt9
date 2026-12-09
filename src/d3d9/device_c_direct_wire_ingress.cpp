@@ -761,6 +761,10 @@ std::int32_t commitDirectWireSharedCommandSlot(
   }
   if (slotIndex == D9C_SHARED_COMMAND_RING_DOORBELL) {
     __atomic_fetch_add(&ring->header->doorbellRings, 1ull, __ATOMIC_RELAXED);
+    if (wireBytes == 0u) {
+      queue.notifyConsumer();
+      return core::D3D_OK;
+    }
     const std::int32_t hr = ingestPendingSharedCommandSlots(
         device, waitIfFull, outPresentOrdinal, nullptr);
     queue.notifyConsumer();

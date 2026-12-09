@@ -611,6 +611,8 @@ struct ConstantAccess {
   bool selectIntDefs = false;
   bool selectBoolDefs = false;
   bool useMaterializedBool = false;
+  bool vsBankedFloat = false;
+  bool materializedFloat = false;
   std::string floatBuffer;  // e.g. "psConsts.psFloatConst"
   std::string intBuffer;
   std::string boolMaskExpr;  // e.g. "drawVolatile.vsBoolMask" or "fsVolatile.psBoolMask"
@@ -639,6 +641,10 @@ struct ConstantAccess {
   std::string floatName(u32 index) const {
     if (hoistedFloatDefs() && floatDefs.count(index) != 0) {
       return floatDefLocalName(index);
+    }
+    if (vsBankedFloat && !materializedFloat) {
+      return "abuf.vsBank" + std::to_string(index >> 5u) + "[" +
+             std::to_string(index & 31u) + "]";
     }
     if (directFloat) {
       return floatBuffer + "[" + std::to_string(index) + "]";
@@ -675,6 +681,13 @@ struct ConstantAccess {
   // relies on MSL's C++ lambda support) because relAddrExpression is not
   // trivial and would otherwise be repeated per DEF comparison.
   std::string floatRelative(const std::string& indexExpr) const {
+    if (vsBankedFloat && !materializedFloat) {
+      const std::string bankExpr = "dxmt9_read_vs_bank(abuf, " + indexExpr + ")";
+      if (!selectFloatDefs) {
+        return bankExpr;
+      }
+      return defSelectWithFallback(indexExpr, floatDefs, floatDefLocalName, bankExpr);
+    }
     if (!selectFloatDefs) {
       return floatPrefix() + "[" + indexExpr + "]";
     }
@@ -732,8 +745,10 @@ private:
 };
 
 ConstantAccess makeConstantAccess(const SpirvModule& module, bool vertexStage,
-                                  const ConstantUsage& usage) {
+                                  const ConstantUsage& usage,
+                                  bool vsBankedFloat = false) {
   ConstantAccess access;
+  access.vsBankedFloat = vertexStage && vsBankedFloat;
   const char* container = vertexStage ? "vsConsts" : "psConsts";
   access.floatBuffer = std::string(container) + (vertexStage ? ".vsFloatConst" : ".psFloatConst");
   access.intBuffer = std::string(container) + (vertexStage ? ".vsIntConst" : ".psIntConst");
@@ -803,6 +818,9 @@ ConstantAccess makeConstantAccess(const SpirvModule& module, bool vertexStage,
   access.useMaterializedBool =
       !access.directBool && !access.selectBoolDefs &&
       (usage.boolDefWrite || usage.boolRuntimeWrite);
+  access.materializedFloat =
+      !access.directFloat &&
+      !(access.selectFloatDefs || (!usage.floatDefWrite && !usage.floatRuntimeWrite));
   return access;
 }
 
@@ -1171,15 +1189,22 @@ void emitConstantBindings(std::ostringstream& out, bool vertexStage, const Const
     for (const auto& [index, literal] : access.floatDefs) {
       out << "  const float4 " << floatDefLocalName(index) << " = " << literal << ";\n";
     }
-  } else if (access.selectFloatDefs || (!usage.floatDefWrite && !usage.floatRuntimeWrite)) {
-    out << "  constant float4* cFloat = " << container << "." << floatMember << ";\n";
+  } else if (!access.materializedFloat) {
+    if (!access.vsBankedFloat) {
+      out << "  constant float4* cFloat = " << container << "." << floatMember << ";\n";
+    }
     for (const auto& [index, literal] : access.floatDefs) {
       out << "  const float4 " << floatDefLocalName(index) << " = " << literal << ";\n";
     }
   } else {
     out << "  float4 cFloat[" << std::max(1u, floatCount) << "];\n";
-    out << "  for (uint i = 0; i < " << floatCount << "; ++i) { cFloat[i] = "
-        << container << "." << floatMember << "[i]; }\n";
+    if (access.vsBankedFloat) {
+      out << "  for (uint i = 0; i < " << floatCount
+          << "; ++i) { cFloat[i] = dxmt9_read_vs_bank(abuf, i); }\n";
+    } else {
+      out << "  for (uint i = 0; i < " << floatCount << "; ++i) { cFloat[i] = "
+          << container << "." << floatMember << "[i]; }\n";
+    }
   }
   if (access.directInt) {
     for (const auto& [index, literal] : access.intDefs) {
@@ -1994,7 +2019,7 @@ std::string translateSpirvToMsl(const SpirvModule& module,
 	    out << "  int aL = 0;\n";
       auto constantUsage = collectConstantUsage(module);
       promoteIndexedConstantDestinations(constantUsage, module, true);
-      const auto constantAccess = makeConstantAccess(module, true, constantUsage);
+      const auto constantAccess = makeConstantAccess(module, true, constantUsage, argbufHybrid);
       // Scalarize non-indexed VS temps (`float4 r0 = float4(0.0f);`) so AGX can
       // promote every register into SSA without 512-byte stack frames; fall
       // back to `float4 r[32]` only when dynamic relative indexing exists.
