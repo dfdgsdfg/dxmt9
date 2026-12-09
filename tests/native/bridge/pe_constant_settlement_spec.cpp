@@ -64,18 +64,18 @@ constexpr std::array kFamilies{
 
 struct ShadowSnapshot {
   std::vector<std::uint8_t> values;
-  std::vector<std::uint8_t> dirtyElems;
+  std::array<std::uint64_t, 4> dirtyWords;
   std::uint32_t dirtyStart;
   std::uint32_t dirtyEnd;
 };
 
 ShadowSnapshot snapshot(const ConstShadow& shadow) {
-  return {shadow.values, shadow.dirtyElems, shadow.dirtyStart, shadow.dirtyEnd};
+  return {shadow.values, shadow.dirtyWords, shadow.dirtyStart, shadow.dirtyEnd};
 }
 
 bool same(const ConstShadow& shadow, const ShadowSnapshot& expected) {
   return shadow.values == expected.values &&
-         shadow.dirtyElems == expected.dirtyElems &&
+         shadow.dirtyWords == expected.dirtyWords &&
          shadow.dirtyStart == expected.dirtyStart &&
          shadow.dirtyEnd == expected.dirtyEnd;
 }
@@ -83,8 +83,8 @@ bool same(const ConstShadow& shadow, const ShadowSnapshot& expected) {
 void seed(ConstShadow& shadow, std::uint32_t start, std::uint32_t count,
           std::size_t elementBytes) {
   shadow.values.assign((start + count) * elementBytes, 0xa5u);
-  shadow.dirtyElems.assign(start + count, 0u);
-  std::fill(shadow.dirtyElems.begin() + start, shadow.dirtyElems.end(), 1u);
+  shadow.dirtyWords = {};
+  shadow.markDirtyRange(start, start + count);
   shadow.dirtyStart = start;
   shadow.dirtyEnd = start + count;
 }
@@ -119,9 +119,9 @@ void allSixFamiliesClearOnlySelectedShadow() {
           "success clears only selected dirty range state");
     check((constants.*family.shadow).values == before[familyIndex].values,
           "success preserves selected values");
-    check(std::all_of((constants.*family.shadow).dirtyElems.begin(),
-                      (constants.*family.shadow).dirtyElems.end(),
-                      [](auto bit) { return bit == 0u; }),
+    check(std::all_of((constants.*family.shadow).dirtyWords.begin(),
+                      (constants.*family.shadow).dirtyWords.end(),
+                      [](auto word) { return word == 0ull; }),
           "success clears every represented membership bit");
     for (std::size_t i = 0u; i < kFamilies.size(); ++i) {
       if (i == familyIndex) continue;

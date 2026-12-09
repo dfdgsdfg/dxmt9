@@ -48,7 +48,7 @@ bool scissorCovers(const D9CRect& r, const resources::SurfaceRecord& s) {
 
 std::uint64_t MetalDirectBackendOps::resolveOwningTextureId(core::Handle h) const {
   if (!h) return 0;
-  if (const auto* s = queue_.pool().findSurface(h.value); s && s->aliasTexture)
+  if (const auto* s = findCachedSurface(h.value); s && s->aliasTexture)
     return s->aliasTexture.value;
   // Texture handles already name their owning record; standalone surfaces
   // have no TextureRecord and use their generation-qualified surface identity.
@@ -77,13 +77,13 @@ PendingClearEligibilityInput MetalDirectBackendOps::resolveAttachmentClearFacts(
   bool hasColor = false, allColor = true;
   for (auto h : rts) {
     if (!h) continue;
-    const auto* s = queue_.pool().findSurface(h.value);
+    const auto* s = findCachedSurface(h.value);
     if (!s || !s->texture || s->desc.depthStencil) { allColor = false; continue; }
     hasColor = true;
     inspect(*s);
   }
   if (hasColor && allColor) f.backingPresentAspects |= 1u;
-  if (const auto* s = queue_.pool().findSurface(ds.value);
+  if (const auto* s = findCachedSurface(ds.value);
       s && s->texture && s->desc.depthStencil) {
     inspect(*s);
     if (convert::formatHasDepthAspect(s->desc.format)) f.backingPresentAspects |= 2u;
@@ -140,7 +140,7 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
   std::array<PendingColorAttach, 4> colorAttach{};
   const auto color = clearColor(clear ? clear->colorARGB : 0);
   for (std::size_t i = 0; i < rts.size(); ++i) {
-    const auto* s = queue_.pool().findSurface(rts[i].value);
+    const auto* s = findCachedSurface(rts[i].value);
     if (!s || !s->texture) {
       if (rts[i] && (!s || s->desc.format != core::Format::NullRt)) return logDirectWireFailure(activeSeqId_);
       continue;
@@ -161,7 +161,7 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
   double dsClearDepthVal = clear ? clear->z : 1.0;
   std::uint32_t dsClearStencilVal = clear ? clear->stencil : 0u;
   if (ds) {
-    const auto* s = queue_.pool().findSurface(ds.value);
+    const auto* s = findCachedSurface(ds.value);
     if (!s || !s->texture || !s->desc.depthStencil) return logDirectWireFailure(activeSeqId_);
     // D3D9 permits a depth/stencil larger than the color targets (GT1 keeps
     // its full-size depth buffer bound while drawing downsampled bloom).
@@ -382,6 +382,7 @@ void MetalDirectBackendOps::resetPerPassEncoderBindings() noexcept {
   hasBoundLodBias_ = false;
   lastBoundSamplerLodBias_ = false;
   hasBoundFfpVs_ = false;
+  lastFfpVsWasCompact_ = false;
   hasBoundFfpPs_ = false;
   hasBoundVolatile_ = false;
   hasBoundArgbuf_ = false;
@@ -510,11 +511,11 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
   id<MTLCommandBuffer> mtlCb = metal_direct::mtlCommandBuffer(activeCommandBuffer_);
   if (clear.flags & 1u) {
     for (auto h : rts) {
-      const auto* s = queue_.pool().findSurface(h.value);
+      const auto* s = findCachedSurface(h.value);
       if (!s || !s->texture) continue;
       const auto samples = std::max(1u, core::sampleCount(s->desc.multiSampleType));
       id<MTLTexture> mtlTex = metal_direct::mtlTexture(s->texture);
-      auto pipeline = cache.getOrBuildFillPipeline(device, color,
+      auto pipeline = cache.getOrBuildFillPipeline(device,
           static_cast<WMTPixelFormat>([mtlTex pixelFormat]),
           &archive.reference(), &archive.path(), samples).get();
       if (!pipeline) return logDirectWireFailure(activeSeqId_);
@@ -533,7 +534,9 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
           id<MTLRenderCommandEncoder> encoder = [mtlCb renderCommandEncoderWithDescriptor:desc];
           [desc release];
           if (encoder) {
+            const float rgba[4] = {color.r, color.g, color.b, color.a};
             [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipeline)];
+            [encoder setFragmentBytes:rgba length:sizeof(rgba) atIndex:0];
             drawRects(encoder, *s);
             [encoder endEncoding];
             activeCbHasEncodedWork_ = true;
@@ -544,7 +547,7 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
       if (!ok) return logDirectWireFailure(activeSeqId_);
     }
   }
-  const auto* s = queue_.pool().findSurface(ds.value);
+  const auto* s = findCachedSurface(ds.value);
   if (!s || !s->texture || !s->desc.depthStencil) return true;
   const bool hasDepth = convert::formatHasDepthAspect(s->desc.format);
   const bool hasStencil = convert::formatHasStencilAspect(s->desc.format);
@@ -553,7 +556,7 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
   if (!writeDepth && !writeStencil) return true;
   id<MTLTexture> dsTex = metal_direct::mtlTexture(s->texture);
   const WMTPixelFormat dsFmt = static_cast<WMTPixelFormat>([dsTex pixelFormat]);
-  auto pipeline = cache.getOrBuildDepthStencilClearPipeline(device, clear.z,
+  auto pipeline = cache.getOrBuildDepthStencilClearPipeline(device,
       hasDepth ? dsFmt : 0u,
       hasStencil ? dsFmt : 0u,
       std::max(1u, core::sampleCount(s->desc.multiSampleType)), writeDepth, writeStencil,
@@ -605,6 +608,10 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
         [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipeline)];
         [encoder setDepthStencilState:metal_direct::mtlDepthStencil(WMT::DepthStencilState{cachedDss.handle})];
         [encoder setStencilReferenceValue:static_cast<std::uint8_t>(clear.stencil & 0xffu)];
+        if (writeDepth) {
+          const float depthVal = clear.z;
+          [encoder setFragmentBytes:&depthVal length:sizeof(depthVal) atIndex:0];
+        }
         drawRects(encoder, *s);
         [encoder endEncoding];
         activeCbHasEncodedWork_ = true;

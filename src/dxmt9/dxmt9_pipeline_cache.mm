@@ -702,16 +702,11 @@ BlendAttachmentKey detail::canonicalizeBlendAttachmentKey(
   return key;
 }
 
-ShaderVariantKey detail::makeFillPipelineKey(const core::ColorRGBA& color,
-                                             u32 pixelFormat,
+ShaderVariantKey detail::makeFillPipelineKey(u32 pixelFormat,
                                              u32 sampleCount) noexcept {
   ShaderVariantKey key{};
   key.hash = kFnvOffset;
   key.hash = mix(key.hash, kFillPipelineKeyTag);
-  key.hash = mix(key.hash, static_cast<u64>(std::bit_cast<u32>(color.r)));
-  key.hash = mix(key.hash, static_cast<u64>(std::bit_cast<u32>(color.g)));
-  key.hash = mix(key.hash, static_cast<u64>(std::bit_cast<u32>(color.b)));
-  key.hash = mix(key.hash, static_cast<u64>(std::bit_cast<u32>(color.a)));
   key.hash = mix(key.hash, pixelFormat);
   key.hash = mix(key.hash, std::max(1u, sampleCount));
   key.colorFormats[0] = pixelFormat;
@@ -721,13 +716,12 @@ ShaderVariantKey detail::makeFillPipelineKey(const core::ColorRGBA& color,
 }
 
 ShaderVariantKey detail::makeDepthStencilClearPipelineKey(
-    float depth, u32 depthFormat, u32 stencilFormat, u32 sampleCount,
+    u32 depthFormat, u32 stencilFormat, u32 sampleCount,
     bool writeDepth, bool writeStencil) noexcept {
   constexpr u64 kDepthStencilClearPipelineKeyTag = 0x6473636c725f7073ull;
   ShaderVariantKey key{};
   key.hash = kFnvOffset;
   key.hash = mix(key.hash, kDepthStencilClearPipelineKeyTag);
-  key.hash = mix(key.hash, static_cast<u64>(std::bit_cast<u32>(depth)));
   key.hash = mix(key.hash, depthFormat);
   key.hash = mix(key.hash, stencilFormat);
   key.hash = mix(key.hash, std::max(1u, sampleCount));
@@ -736,8 +730,8 @@ ShaderVariantKey detail::makeDepthStencilClearPipelineKey(
   key.sampleCount = std::max(1u, sampleCount);
   key.depthFormat = depthFormat;
   key.stencilFormat = stencilFormat;
-  // Like the color-fill key, the exact embedded value and shader variant
-  // already identify the generated source. Keep this noexcept value transform
+  // Like the color-fill key, the write mask and attachment formats already
+  // identify the generated source. Keep this noexcept value transform
   // allocation-free; materialize MSL only on the cache-miss path.
   return key;
 }
@@ -953,13 +947,12 @@ Cache::samplerStateFor(WMT::Reference<WMT::Device> device,
 
 std::shared_future<WMT::Reference<WMT::RenderPipelineState>>
 Cache::getOrBuildFillPipeline(WMT::Reference<WMT::Device> device,
-                                const core::ColorRGBA& color,
                                 u32 pixelFormat,
                                 WMT::Reference<WMT::BinaryArchive>* archive,
                                 const std::string* archivePath,
                                 u32 sampleCount) {
   (void)archivePath;
-  const ShaderVariantKey key = detail::makeFillPipelineKey(color, pixelFormat, sampleCount);
+  const ShaderVariantKey key = detail::makeFillPipelineKey(pixelFormat, sampleCount);
   std::lock_guard lock(mutex);
   if (auto it = fill.find(key); it != fill.end()) {
     perf::countPipelineCacheHit(perf::PipelineKind::Fill);
@@ -967,9 +960,9 @@ Cache::getOrBuildFillPipeline(WMT::Reference<WMT::Device> device,
   }
   perf::countPipelineCacheMiss(perf::PipelineKind::Fill);
   const u32 sampleCountVal = key.sampleCount;
-  auto shared = submitPipelineBuild([device, color, pixelFormat, sampleCountVal, archive]() mutable {
+  auto shared = submitPipelineBuild([device, pixelFormat, sampleCountVal, archive]() mutable {
     auto vsLib = shaders::makeLibrary(device, shaders::makeGenericVertexSource(shaders::makeHash("fill")));
-    auto fsLib = shaders::makeLibrary(device, shaders::makeGenericFragmentSource(color, shaders::makeHash("fill")));
+    auto fsLib = shaders::makeLibrary(device, shaders::makeFillFragmentSource(shaders::makeHash("fill")));
     if (!vsLib || !fsLib) {
       return WMT::Reference<WMT::RenderPipelineState>{};
     }
@@ -992,16 +985,11 @@ Cache::getOrBuildFillPipeline(WMT::Reference<WMT::Device> device,
       archive_prewarm::noteArchiveEntryCompiled();
     }
     if (pso) {
-      const unsigned colorPacked =
-          (static_cast<unsigned>(std::clamp(color.r, 0.0f, 1.0f) * 255) << 24) |
-          (static_cast<unsigned>(std::clamp(color.g, 0.0f, 1.0f) * 255) << 16) |
-          (static_cast<unsigned>(std::clamp(color.b, 0.0f, 1.0f) * 255) <<  8) |
-          (static_cast<unsigned>(std::clamp(color.a, 0.0f, 1.0f) * 255));
       @autoreleasepool {
         metal_direct::setPipelineLabelDirect(
-            pso, [NSString stringWithFormat:@"pso_fill_fmt%u_rgba0x%08x",
+            pso, [NSString stringWithFormat:@"pso_fill_fmt%u_msaa%u",
                                             static_cast<unsigned>(pixelFormat),
-                                            colorPacked]);
+                                            static_cast<unsigned>(sampleCountVal)]);
       }
     }
     return pso;
@@ -1012,12 +1000,12 @@ Cache::getOrBuildFillPipeline(WMT::Reference<WMT::Device> device,
 
 std::shared_future<WMT::Reference<WMT::RenderPipelineState>>
 Cache::getOrBuildDepthStencilClearPipeline(
-    WMT::Reference<WMT::Device> device, float depth, u32 depthFormat,
+    WMT::Reference<WMT::Device> device, u32 depthFormat,
     u32 stencilFormat, u32 sampleCount, bool writeDepth, bool writeStencil,
     WMT::Reference<WMT::BinaryArchive>* archive, const std::string* archivePath) {
   (void)archivePath;
   const ShaderVariantKey key = detail::makeDepthStencilClearPipelineKey(
-      depth, depthFormat, stencilFormat, sampleCount, writeDepth, writeStencil);
+      depthFormat, stencilFormat, sampleCount, writeDepth, writeStencil);
   std::lock_guard lock(mutex);
   if (auto it = fill.find(key); it != fill.end()) {
     perf::countPipelineCacheHit(perf::PipelineKind::Fill);
@@ -1026,7 +1014,7 @@ Cache::getOrBuildDepthStencilClearPipeline(
   perf::countPipelineCacheMiss(perf::PipelineKind::Fill);
   const u32 sampleCountVal = key.sampleCount;
   const auto source = shaders::makeDepthStencilClearFragmentSource(
-      depth, writeDepth, key.hash);
+      writeDepth, key.hash);
   auto shared = submitPipelineBuild(
       [device, depthFormat, stencilFormat, sampleCountVal, source, archive]() mutable {
         auto vsLib = shaders::makeLibrary(

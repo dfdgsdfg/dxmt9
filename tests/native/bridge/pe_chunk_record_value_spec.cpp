@@ -803,10 +803,6 @@ void oldTouchConstShadow(ConstShadow& shadow, std::uint32_t start,
   const std::size_t needed = static_cast<std::size_t>(needed64);
   const bool alreadyCovered = shadow.values.size() >= needed;
   if (shadow.values.size() < needed) shadow.values.resize(needed);
-  const std::size_t neededElems = static_cast<std::size_t>(start) + count;
-  if (shadow.dirtyElems.size() < neededElems) {
-    shadow.dirtyElems.resize(neededElems);
-  }
   const auto* source = static_cast<const std::uint8_t*>(data);
   const std::size_t bytes = static_cast<std::size_t>(count) * elemSize;
   if (bytes == 0u || !source) return;
@@ -821,7 +817,7 @@ void oldTouchConstShadow(ConstShadow& shadow, std::uint32_t start,
     if (std::memcmp(destination + offset, source + offset, elemSize) == 0)
       continue;
     std::memcpy(destination + offset, source + offset, elemSize);
-    shadow.dirtyElems[static_cast<std::size_t>(start) + i] = 1u;
+    shadow.markDirty(start + i);
     changed = true;
     firstChanged = std::min(firstChanged, i);
     lastChanged = i + 1u;
@@ -855,8 +851,7 @@ OldConstTransitionResult oldConstTransition(
         .liveEquals = oldConstElemEquals(
             shadow, reg, source + static_cast<std::size_t>(i) * elemSize,
             elemSize),
-        .pendingContains = reg < shadow.dirtyElems.size() &&
-                           shadow.dirtyElems[reg] != 0u,
+        .pendingContains = shadow.isDirty(reg),
     });
     result.valid = result.valid && plan.valid();
     result.writeLive = result.writeLive || plan.writeLive();
@@ -874,7 +869,7 @@ void checkConstShadowEquivalent(const ConstShadow& expected,
                                 std::string_view label) {
   check(expected.values == actual.values,
         std::string(label) + ": bytes differ");
-  check(expected.dirtyElems == actual.dirtyElems,
+  check(expected.dirtyWords == actual.dirtyWords,
         std::string(label) + ": dirty elements differ");
   check(expected.dirtyStart == actual.dirtyStart &&
             expected.dirtyEnd == actual.dirtyEnd,
@@ -945,8 +940,7 @@ void testConstTransitionDifferential() {
     apply(0u, 1u, constTransitionBytes(elemSize, 4u, 1u),
           "short overwrite keeps longer live and dirty tail");
     check(fusedShadow.values.size() == elemSize * 2u &&
-              fusedShadow.dirtyElems.size() == 2u &&
-              fusedShadow.dirtyElems[1] == 1u,
+              fusedShadow.isDirty(1u),
           "short write neither truncates materialized values nor pending tail");
 
     oldShadow.clear();
@@ -1015,7 +1009,7 @@ void testConstTransitionBoundedStateSpace() {
         for (std::uint32_t dirty = 0u; dirty < (1u << extent); ++dirty) {
           ConstShadow initial;
           initial.values.resize(extent * elemSize);
-          initial.dirtyElems.resize(extent);
+          initial.dirtyWords = {};
           auto digits = values;
           for (std::uint32_t reg = 0u; reg < extent; ++reg) {
             const auto value = digits % 3u;
@@ -1026,7 +1020,7 @@ void testConstTransitionBoundedStateSpace() {
                           bytes.data(), elemSize);
             }
             if ((dirty & (1u << reg)) != 0u) {
-              initial.dirtyElems[reg] = 1u;
+              initial.markDirty(reg);
               if (!initial.dirty()) initial.dirtyStart = reg;
               initial.dirtyEnd = reg + 1u;
             }
@@ -1045,9 +1039,7 @@ void testConstTransitionBoundedStateSpace() {
                   ConstShadow fixed = initial;
                   if (fixedWidth) fixed.reserveCapacity(3u * elemSize, 3u);
                   const auto* valueStorage = actual.values.data();
-                  const auto* dirtyStorage = actual.dirtyElems.data();
                   const auto* fixedValueStorage = fixed.values.data();
-                  const auto* fixedDirtyStorage = fixed.dirtyElems.data();
                   const auto phase = recording
                       ? dxmt9::d3d9::pe::RecorderPhase::Recording
                       : dxmt9::d3d9::pe::RecorderPhase::Live;
@@ -1064,9 +1056,8 @@ void testConstTransitionBoundedStateSpace() {
                             result.writesRecorded() == oldResult.writeRecorded,
                         "bounded state-space reducer effects agree");
                   checkConstShadowEquivalent(expected, actual, "bounded state space");
-                  check(actual.values.data() == valueStorage &&
-                            actual.dirtyElems.data() == dirtyStorage,
-                        "bounded warm update does not reallocate either vector");
+                  check(actual.values.data() == valueStorage,
+                        "bounded warm update does not reallocate value vector");
                   if (!recording && fixedWidth) {
                     if (elemSize == 4u) {
                       applyConstShadowLiveFixedWidth<4u>(
@@ -1077,9 +1068,8 @@ void testConstTransitionBoundedStateSpace() {
                     }
                     checkConstShadowEquivalent(expected, fixed,
                                                "fixed Live/Apply state-space row");
-                    check(fixed.values.data() == fixedValueStorage &&
-                              fixed.dirtyElems.data() == fixedDirtyStorage,
-                          "fixed warm update does not reallocate either vector");
+                    check(fixed.values.data() == fixedValueStorage,
+                          "fixed warm update does not reallocate value vector");
                   }
                 }
               }
@@ -1317,19 +1307,18 @@ void testFixedConstLiveApplyCountThree() {
     shadow.reset();
     shadow.reserveCapacity(kExtent * kElemSize, kExtent);
     shadow.values.resize(kExtent * kElemSize);
-    shadow.dirtyElems.resize(kExtent);
+    shadow.dirtyWords = {};
     for (std::uint32_t reg = 0u; reg < kExtent; ++reg) {
       const auto pattern = reg >= kStart && reg < kStart + kCount
           ? 0u
           : reg % 4u;
       copyPattern(shadow.values.data() + reg * kElemSize, pattern);
-      shadow.dirtyElems[reg] =
-          (dirtyMask & (1u << reg)) != 0u ? std::uint8_t{1u} : std::uint8_t{0u};
+      if ((dirtyMask & (1u << reg)) != 0u) shadow.markDirty(reg);
     }
     shadow.dirtyStart = kExtent;
     shadow.dirtyEnd = 0u;
     for (std::uint32_t reg = 0u; reg < kExtent; ++reg) {
-      if (shadow.dirtyElems[reg] == 0u) continue;
+      if (!shadow.isDirty(reg)) continue;
       shadow.dirtyStart = std::min(shadow.dirtyStart, reg);
       shadow.dirtyEnd = std::max(shadow.dirtyEnd, reg + 1u);
     }
@@ -1391,9 +1380,7 @@ void testFixedConstLiveApplyCountThree() {
         seed(expected, dirtyMask);
         seed(actual, dirtyMask);
         const auto* expectedValues = expected.values.data();
-        const auto* expectedDirty = expected.dirtyElems.data();
         const auto* actualValues = actual.values.data();
-        const auto* actualDirty = actual.dirtyElems.data();
         const auto* source = sourceStorage.data() + sourceOffset;
         const auto oldResult = oldConstTransition(
             expected, dxmt9::d3d9::pe::RecorderPhase::Live, true, kStart,
@@ -1404,9 +1391,7 @@ void testFixedConstLiveApplyCountThree() {
         checkConstShadowEquivalent(expected, actual,
                                    "count-three changed-mask differential");
         check(expected.values.data() == expectedValues &&
-                  expected.dirtyElems.data() == expectedDirty &&
-                  actual.values.data() == actualValues &&
-                  actual.dirtyElems.data() == actualDirty,
+                  actual.values.data() == actualValues,
               "count-three warm row does not grow storage");
         for (std::uint32_t reg = 0u; reg < kExtent; ++reg) {
           if (reg >= kStart && reg < kStart + kCount) continue;
@@ -1524,7 +1509,7 @@ void testFixedConstLiveApplyCountThreeSourceGuardPages() {
     shadow.reset();
     shadow.reserveCapacity(kExtent * kElemSize, kExtent);
     shadow.values.resize(kExtent * kElemSize);
-    shadow.dirtyElems.resize(kExtent);
+    shadow.dirtyWords = {};
     for (std::uint32_t reg = 0u; reg < kExtent; ++reg) {
       const auto pattern = reg >= kStart && reg < kStart + kCount
           ? 0u
@@ -1595,15 +1580,13 @@ void testFixedConstLiveApplyCountThreeClearedSequences() {
     shadow.reset();
     shadow.reserveCapacity(kExtent * kElemSize, kExtent);
     shadow.values.resize(kExtent * kElemSize);
-    shadow.dirtyElems.resize(kExtent);
+    shadow.dirtyWords = {};
     for (std::uint32_t reg = 0u; reg < kExtent; ++reg) {
       const auto pattern = reg >= kStart && reg < kStart + kCount
           ? 0u
           : reg % 4u;
       copyPattern(shadow.values.data() + reg * kElemSize, pattern);
-      shadow.dirtyElems[reg] =
-          (kPriorDirtyMask & (1u << reg)) != 0u ? std::uint8_t{1u}
-                                                : std::uint8_t{0u};
+      if ((kPriorDirtyMask & (1u << reg)) != 0u) shadow.markDirty(reg);
     }
     shadow.dirtyStart = 0u;
     shadow.dirtyEnd = kExtent;
@@ -1619,7 +1602,7 @@ void testFixedConstLiveApplyCountThreeClearedSequences() {
                         actual.values.data() + reg * kElemSize,
                         kElemSize) == 0,
             std::string(label) + ": outside value changed");
-      check(expected.dirtyElems[reg] == actual.dirtyElems[reg],
+      check(expected.isDirty(reg) == actual.isDirty(reg),
             std::string(label) + ": outside dirty obligation changed");
     }
   };
@@ -1663,7 +1646,7 @@ void testFixedConstLiveApplyCountThreeClearedSequences() {
                   kStart + 1u + (31u - std::countl_zero(changedMask)),
           "count-three B dirty extent is the exact changed subset");
     for (std::uint32_t element = 0u; element < kCount; ++element) {
-      check(expected.dirtyElems[kStart + element] ==
+      check(expected.isDirty(kStart + element) ==
                 ((changedMask & (1u << element)) != 0u),
             "count-three B dirty elements are the exact changed subset");
     }
@@ -1679,7 +1662,7 @@ void testFixedConstLiveApplyCountThreeClearedSequences() {
                   kStart + 1u + (31u - std::countl_zero(changedMask)),
           "count-three restore dirty extent is the exact changed subset");
     for (std::uint32_t element = 0u; element < kCount; ++element) {
-      check(expected.dirtyElems[kStart + element] ==
+      check(expected.isDirty(kStart + element) ==
                 ((changedMask & (1u << element)) != 0u),
             "count-three restore dirty elements are the exact changed subset");
     }
@@ -1713,9 +1696,7 @@ void testFixedConstLiveApplyEdges() {
                              "fixed unaligned source equivalence");
 
   const auto* genericValues = generic.values.data();
-  const auto* genericDirty = generic.dirtyElems.data();
   const auto* fixedValues = fixed.values.data();
-  const auto* fixedDirty = fixed.dirtyElems.data();
   generic.clear();
   fixed.clear();
   const auto genericAlias = reduceConstShadowTransition(
@@ -1729,9 +1710,7 @@ void testFixedConstLiveApplyEdges() {
   checkConstShadowEquivalent(generic, fixed,
                              "fixed exact same-element alias equivalence");
   check(generic.values.data() == genericValues &&
-            generic.dirtyElems.data() == genericDirty &&
-            fixed.values.data() == fixedValues &&
-            fixed.dirtyElems.data() == fixedDirty,
+            fixed.values.data() == fixedValues,
         "fixed warm storage remains stable");
 
   const ConstShadow beforeNull = fixed;
@@ -1909,7 +1888,6 @@ void testValidatedConstWriteFamily(std::string_view family) {
   actual.reserveCapacity(static_cast<std::size_t>(MaxRegisters) * ElemSize,
                          MaxRegisters);
   const auto* warmValues = actual.values.data();
-  const auto* warmDirty = actual.dirtyElems.data();
   std::size_t validCallbacks = 0u;
   std::size_t emptyCallbacks = 0u;
   std::size_t invalidCallbacks = 0u;
@@ -1922,7 +1900,6 @@ void testValidatedConstWriteFamily(std::string_view family) {
     ++calls;
     const ConstShadow before = actual;
     const auto* beforeValues = actual.values.data();
-    const auto* beforeDirty = actual.dirtyElems.data();
     ConstShadow reference = actual;
     if (expected == ValidatedConstWritePath::Valid) {
       const auto result = oldConstTransition(
@@ -1968,8 +1945,7 @@ void testValidatedConstWriteFamily(std::string_view family) {
     } else {
       checkConstShadowEquivalent(before, actual, label);
     }
-    check(actual.values.data() == beforeValues &&
-              actual.dirtyElems.data() == beforeDirty,
+    check(actual.values.data() == beforeValues,
           std::string(family) + ": warm storage pointer moved");
   };
 
@@ -2064,7 +2040,7 @@ void testValidatedConstWriteFamily(std::string_view family) {
   invokeBytes(0u, 2u, a, ValidatedConstWritePath::Valid,
               std::string(family) + ": A-B-A");
   check(actual.dirtyStart == 0u && actual.dirtyEnd == 2u &&
-            actual.dirtyElems[0] != 0u && actual.dirtyElems[1] != 0u,
+            actual.isDirty(0u) && actual.isDirty(1u),
         std::string(family) + ": A-B-A dirty membership differs");
 
   // Sparse zero-extension must materialize the requested extent while
@@ -2076,7 +2052,7 @@ void testValidatedConstWriteFamily(std::string_view family) {
               std::string(family) + ": zero extension");
   check(actual.values.size() == static_cast<std::size_t>(MaxRegisters) *
                                      ElemSize &&
-            actual.dirtyElems.size() == MaxRegisters && !actual.dirty(),
+            !actual.dirty(),
         std::string(family) + ": zero extension extent/dirty differs");
 
   // Exact self-alias is safe because equality is checked before the fixed
@@ -2091,8 +2067,7 @@ void testValidatedConstWriteFamily(std::string_view family) {
          std::string(family) + ": exact self alias");
   checkConstShadowEquivalent(beforeAlias, actual,
                              std::string(family) + ": exact self alias state");
-  check(actual.values.data() == warmValues &&
-            actual.dirtyElems.data() == warmDirty,
+  check(actual.values.data() == warmValues,
         std::string(family) + ": warm pointers changed after all kernels");
 
   check(calls == 55u && validCallbacks + emptyCallbacks + invalidCallbacks == calls &&
@@ -2143,9 +2118,7 @@ void testValidatedConstWriteChangedAndDirtyMasks() {
     // reserved storage across repeated Live applies.
     const std::uint32_t initialExtent = warm ? start + kCount : start;
     expected.values.resize(static_cast<std::size_t>(initialExtent) * ElemSize);
-    expected.dirtyElems.resize(initialExtent);
     actual.values.resize(static_cast<std::size_t>(initialExtent) * ElemSize);
-    actual.dirtyElems.resize(initialExtent);
     for (std::uint32_t reg = 0u; reg < initialExtent; ++reg) {
       const auto initial = constMaskElement<ElemSize>(
           static_cast<std::uint8_t>(0x11u + reg));
@@ -2160,8 +2133,8 @@ void testValidatedConstWriteChangedAndDirtyMasks() {
     for (std::uint32_t bit = 0u; bit < kCount; ++bit) {
       if ((priorMask & (1u << bit)) == 0u) continue;
       const auto reg = dirtyBase + bit;
-      expected.dirtyElems[reg] = 1u;
-      actual.dirtyElems[reg] = 1u;
+      expected.markDirty(reg);
+      actual.markDirty(reg);
       if (!expected.dirty()) expected.dirtyStart = reg;
       expected.dirtyEnd = reg + 1u;
       if (!actual.dirty()) actual.dirtyStart = reg;
@@ -2169,7 +2142,6 @@ void testValidatedConstWriteChangedAndDirtyMasks() {
     }
 
     const auto* warmValues = actual.values.data();
-    const auto* warmDirty = actual.dirtyElems.data();
     std::vector<std::uint8_t> source(
         static_cast<std::size_t>(kCount) * ElemSize, 0u);
     for (std::uint32_t bit = 0u; bit < kCount; ++bit) {
@@ -2213,8 +2185,7 @@ void testValidatedConstWriteChangedAndDirtyMasks() {
     actual.clear();
     applyAndCompare("validated fixed-width repeated mask row");
     if (warm) {
-      check(actual.values.data() == warmValues &&
-                actual.dirtyElems.data() == warmDirty,
+      check(actual.values.data() == warmValues,
             "reserved warm mask row changed storage pointers");
     }
     ++matrixRows;
@@ -2278,21 +2249,20 @@ void testTouchConstShadowSemantics() {
     touchConstShadow(shadow, 0u, 4u, v2.data(), sizeof(float) * 4u);
     check(shadow.dirty() && shadow.dirtyStart == 1u && shadow.dirtyEnd == 3u,
           "(b) partial change merges to [firstChanged, lastChanged)");
-    check(shadow.dirtyElems.size() == 4u && shadow.dirtyElems[0] == 0u &&
-              shadow.dirtyElems[1] == 1u && shadow.dirtyElems[2] == 1u &&
-              shadow.dirtyElems[3] == 0u,
-          "(b) dirtyElems is set exactly at the changed indices");
+    check(!shadow.isDirty(0u) && shadow.isDirty(1u) && shadow.isDirty(2u) &&
+              !shadow.isDirty(3u),
+          "(b) dirtyWords is set exactly at the changed indices");
   }
 
   // (c) first-time set into a fresh region with nonzero data: whole range
-  // dirty, every touched dirtyElems entry set.
+  // dirty, every touched dirty bit set.
   {
     ConstShadow shadow;
     std::array<float, 8> v{1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f};
     touchConstShadow(shadow, 0u, 2u, v.data(), sizeof(float) * 4u);
     check(shadow.dirty() && shadow.dirtyStart == 0u && shadow.dirtyEnd == 2u,
           "(c) fresh nonzero set marks the whole range dirty");
-    check(shadow.dirtyElems[0] == 1u && shadow.dirtyElems[1] == 1u,
+    check(shadow.isDirty(0u) && shadow.isDirty(1u),
           "(c) every touched element is marked dirty");
   }
 
@@ -2307,9 +2277,8 @@ void testTouchConstShadowSemantics() {
     touchConstShadow(shadow, 0u, 2u, vz.data(), sizeof(float) * 4u);
     check(!shadow.dirty(),
           "(d) fresh all-zero set aliases the zero-fill and stays clean");
-    check(shadow.dirtyElems.size() == 2u && shadow.dirtyElems[0] == 0u &&
-              shadow.dirtyElems[1] == 0u,
-          "(d) no dirtyElems entries are marked for the all-zero set");
+    check(!shadow.isDirty(0u) && !shadow.isDirty(1u),
+          "(d) no dirty bits are marked for the all-zero set");
     check(shadow.values.size() == sizeof(float) * 4u * 2u,
           "(d) the shadow is still resized to cover the requested span");
   }
@@ -2328,7 +2297,7 @@ void testTouchConstShadowSemantics() {
     touchConstShadow(shadow, 0u, 2u, vext.data(), sizeof(float) * 4u);
     check(shadow.dirty() && shadow.dirtyStart == 1u && shadow.dirtyEnd == 2u,
           "(e) span extension only marks the newly-extended register dirty");
-    check(shadow.dirtyElems[0] == 0u && shadow.dirtyElems[1] == 1u,
+    check(!shadow.isDirty(0u) && shadow.isDirty(1u),
           "(e) the pre-existing matching register stays clean");
   }
 

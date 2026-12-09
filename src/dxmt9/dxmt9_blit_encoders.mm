@@ -500,10 +500,12 @@ void encodeColorFill(WMT::CommandBuffer& commandBuffer,
           static_cast<NSUInteger>(std::max(0, fill.rect.bottom - fill.rect.top))};
       [encoder setScissorRect:rect];
       const auto pixelFormat = static_cast<u32>(convert::toPixelFormat(surface->desc.format, limits));
-      auto pipeline = pipelineCache.getOrBuildFillPipeline(device, fill.color, pixelFormat,
+      auto pipeline = pipelineCache.getOrBuildFillPipeline(device, pixelFormat,
                                                             archive, archivePath).get();
       if (pipeline) {
+        const float rgba[4] = {fill.color.r, fill.color.g, fill.color.b, fill.color.a};
         [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipeline)];
+        [encoder setFragmentBytes:rgba length:sizeof(rgba) atIndex:0];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
       }
     }
@@ -552,7 +554,7 @@ void encodeClippedClearPass(
       const auto pixelFormat = static_cast<u32>(convert::toPixelFormat(surface->desc.format, limits));
       const auto sampleCount = std::max(1u, core::sampleCount(surface->desc.multiSampleType));
       auto pipeline = pipelineCache
-          .getOrBuildFillPipeline(device, clear.color, pixelFormat, archive, archivePath,
+          .getOrBuildFillPipeline(device, pixelFormat, archive, archivePath,
                                   sampleCount)
           .get();
       if (!pipeline) continue;
@@ -571,7 +573,9 @@ void encodeClippedClearPass(
         setEncoderLabelDirect(encoder, labels::makeLabelStringFmt(
             "ClearRect[color%zu=0x%llx]", i,
             static_cast<unsigned long long>(clear.colorAttachments[i].handle.value)));
+        const float rgba[4] = {clear.color.r, clear.color.g, clear.color.b, clear.color.a};
         [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipeline)];
+        [encoder setFragmentBytes:rgba length:sizeof(rgba) atIndex:0];
         for (const auto& rect : clear.rects) {
           if (const auto scissor = clippedClearScissor(rect, *surface)) {
             [encoder setScissorRect:MTLScissorRect{
@@ -608,7 +612,7 @@ void encodeClippedClearPass(
       ? static_cast<u32>(convert::toPixelFormat(depthSurface->desc.format, limits)) : 0u;
   const auto sampleCount = std::max(1u, core::sampleCount(depthSurface->desc.multiSampleType));
   auto pipeline = pipelineCache.getOrBuildDepthStencilClearPipeline(
-      device, clear.depth, depthFormat, stencilFormat, sampleCount, writeDepth, writeStencil,
+      device, depthFormat, stencilFormat, sampleCount, writeDepth, writeStencil,
       archive, archivePath).get();
   if (!pipeline) return;
   WMTRenderPassInfo passInfo{};
@@ -643,6 +647,10 @@ void encodeClippedClearPass(
     [encoder setDepthStencilState:metal_direct::mtlDepthStencil(depthStencilState)];
     [encoder setStencilReferenceValue:static_cast<std::uint8_t>(clear.stencil & 0xffu)];
     [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipeline)];
+    if (writeDepth) {
+      const float depthVal = clear.depth;
+      [encoder setFragmentBytes:&depthVal length:sizeof(depthVal) atIndex:0];
+    }
     setEncoderLabelDirect(encoder, labels::makeLabelStringFmt(
         "ClearRect[depth=0x%llx]",
         static_cast<unsigned long long>(clear.depthStencil.handle.value)));

@@ -16,16 +16,30 @@ std::unique_ptr<DirectMetalBackendOps> createMetalDirectBackendOps(CommandQueue&
 
 void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters, bool signposts) {
   cachedDrawAdapter_ = lookupDirectDrawResourceAdapter(queue_);
+  const std::uint64_t newEpoch = cachedDrawAdapter_.metadataEpoch
+      ? cachedDrawAdapter_.metadataEpoch(cachedDrawAdapter_.userdata)
+      : 0u;
+  const bool retainMetadata = newEpoch != 0u &&
+      newEpoch == lastMetadataEpoch_ &&
+      cachedDrawAdapter_.userdata == lastMetadataUserdata_;
+  lastMetadataUserdata_ = cachedDrawAdapter_.userdata;
+  lastMetadataEpoch_ = newEpoch;
   chunkSnapshotsBound_ = false;
-  cachedVsHandle_ = cachedPsHandle_ = cachedDeclHandle_ = cachedIbHandle_ = {};
-  cachedVsRef_ = {};
-  cachedPsRef_ = {};
-  cachedVsUsage_ = {};
-  cachedPsUsage_ = {};
-  cachedVsUsageValid_ = false;
-  cachedPsUsageValid_ = false;
-  cachedDeclSnapshot_ = {};
-  cachedConsumedStreams_ = 1u;
+  if (!retainMetadata) {
+    cachedVsHandle_ = cachedPsHandle_ = cachedDeclHandle_ = cachedIbHandle_ = {};
+    cachedVsRef_ = {};
+    cachedPsRef_ = {};
+    cachedVsUsage_ = {};
+    cachedPsUsage_ = {};
+    cachedVsUsageValid_ = false;
+    cachedPsUsageValid_ = false;
+    cachedDeclSnapshot_ = {};
+    cachedConsumedStreams_ = 1u;
+    cachedLastDeclLayoutValid_ = false;
+    cachedIbType_ = core::IndexType::UInt16;
+    cachedTexLodHandles_ = {};
+    cachedTexLods_ = {};
+  }
   cachedIbBuffer_ = {};
   cachedIbOffset_ = 0;
   cachedIbSize_ = 0;
@@ -38,8 +52,6 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters, bool si
   cachedPsBoolMask_ = 0u;
   cachedVsBoolValid_ = false;
   cachedPsBoolValid_ = false;
-  cachedTexLodHandles_ = {};
-  cachedTexLods_ = {};
   activeSeqId_ = seq;
   countersEnabled_ = counters;
   signpostsEnabled_ = signposts;

@@ -215,6 +215,7 @@ struct D9CDevice {
   bool directWireEnabled = false;
   std::unique_ptr<dxmt9::direct_wire::DirectWireSlabPool> directWireSlabPool;
   std::mutex directMetadataMutex;
+  std::atomic<std::uint64_t> directMetadataEpoch{1u};
   std::unordered_map<std::uint64_t, dxmt9::core::IndexType> directIndexTypes;
   std::unordered_map<std::uint64_t, std::uint32_t> directTextureLods;
   std::unordered_map<std::uint64_t, D9CShader*> directShaders;
@@ -469,6 +470,7 @@ struct D9CTexture {
       if (device->directWireEnabled && obj) {
         std::lock_guard lock(device->directMetadataMutex);
         device->directTextureLods[obj->handle().value] = obj->lod();
+        device->directMetadataEpoch.fetch_add(1u, std::memory_order_release);
       }
     }
   }
@@ -477,6 +479,7 @@ struct D9CTexture {
     if (device && device->directWireEnabled && obj) {
       std::lock_guard lock(device->directMetadataMutex);
       device->directTextureLods.erase(obj->handle().value);
+      device->directMetadataEpoch.fetch_add(1u, std::memory_order_release);
     }
     if (device && wireIdentity.objectId != 0u) {
       device->wireObjects.erase(wireIdentity, this);
@@ -528,6 +531,7 @@ struct D9CBuffer {
     if (device && device->directWireEnabled && obj) {
       std::lock_guard lock(device->directMetadataMutex);
       device->directIndexTypes.erase(obj->handle().value);
+      device->directMetadataEpoch.fetch_add(1u, std::memory_order_release);
     }
     if (device && wireIdentity.objectId != 0u) {
       device->wireObjects.erase(wireIdentity, this);
@@ -584,6 +588,7 @@ struct D9CShader {
       if (device->directWireEnabled) {
         std::lock_guard lock(device->directMetadataMutex);
         device->directShaders.emplace(reinterpret_cast<std::uintptr_t>(this), this);
+        device->directMetadataEpoch.fetch_add(1u, std::memory_order_release);
       }
     }
   }
@@ -592,6 +597,7 @@ struct D9CShader {
     if (device && device->directWireEnabled) {
       std::lock_guard lock(device->directMetadataMutex);
       device->directShaders.erase(reinterpret_cast<std::uintptr_t>(this));
+      device->directMetadataEpoch.fetch_add(1u, std::memory_order_release);
     }
     if (device && wireIdentity.objectId != 0u) {
       device->wireObjects.erase(wireIdentity, this);
@@ -613,6 +619,7 @@ struct D9CVertexDecl {
       if (device->directWireEnabled) {
         std::lock_guard lock(device->directMetadataMutex);
         device->directVertexDecls.emplace(reinterpret_cast<std::uintptr_t>(this), this);
+        device->directMetadataEpoch.fetch_add(1u, std::memory_order_release);
       }
     }
   }
@@ -621,6 +628,7 @@ struct D9CVertexDecl {
     if (device && device->directWireEnabled) {
       std::lock_guard lock(device->directMetadataMutex);
       device->directVertexDecls.erase(reinterpret_cast<std::uintptr_t>(this));
+      device->directMetadataEpoch.fetch_add(1u, std::memory_order_release);
     }
     if (device && wireIdentity.objectId != 0u) {
       device->wireObjects.erase(wireIdentity, this);

@@ -11,19 +11,19 @@
 
 #if defined(_WIN64)
 static_assert(sizeof(D3D9DeviceImpl) ==
-              106496 + sizeof(dxmt9::d3d9::pe::PeRecorderChunkTransaction));
+              106544 + sizeof(dxmt9::d3d9::pe::PeRecorderChunkTransaction));
 // Canonical artifact pins consumed by audit_d3d9_pe_abi_codegen.py. Keep the
 // expanded values beside the ownership-relative expression above so a change
 // to the transaction owner requires both PE ABI surfaces to be reviewed.
 // Stream offset/stride now live only in PeBindingView (128 bytes removed).
-static_assert(sizeof(D3D9DeviceImpl) == 106672);
+static_assert(sizeof(D3D9DeviceImpl) == 106720);
 static_assert(alignof(D3D9DeviceImpl) == 8);
 #elif defined(_WIN32)
 static_assert(sizeof(D3D9DeviceImpl) ==
-              105416 + sizeof(dxmt9::d3d9::pe::PeRecorderChunkTransaction));
+              105560 + sizeof(dxmt9::d3d9::pe::PeRecorderChunkTransaction));
 // The four-byte AUTOGEN mask consumes x64 padding; PE32 grows eight bytes
 // including alignment. No serialized or COM-vtable layout is affected.
-static_assert(sizeof(D3D9DeviceImpl) == 105536);
+static_assert(sizeof(D3D9DeviceImpl) == 105680);
 static_assert(alignof(D3D9DeviceImpl) == 8);
 #endif
 
@@ -2153,13 +2153,7 @@ VsConstRangeChange D3D9DeviceImpl::analyzeConstShadowChange(
 std::uint32_t D3D9DeviceImpl::countDirtyConstRegs(const ConstShadow& shadow,
                                          std::uint32_t start,
                                          std::uint32_t end) {
-    std::uint32_t count = 0u;
-    const std::uint32_t dirtyEnd = std::min<std::uint32_t>(
-        end, static_cast<std::uint32_t>(shadow.dirtyElems.size()));
-    for (std::uint32_t reg = start; reg < dirtyEnd; ++reg) {
-        count += shadow.dirtyElems[reg] != 0u ? 1u : 0u;
-    }
-    return count;
+    return shadow.countDirtyInRange(start, end);
 }
 
 void D3D9DeviceImpl::LockStateBlockOperationForChild() noexcept {

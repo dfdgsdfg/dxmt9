@@ -115,19 +115,31 @@ std::string makeGenericFragmentSource(const core::ColorRGBA& color, u64 variantH
   return out.str();
 }
 
-std::string makeDepthStencilClearFragmentSource(float depth, bool writeDepth,
+std::string makeFillFragmentSource(u64 variantHash) {
+  std::ostringstream out;
+  out << "#include <metal_stdlib>\nusing namespace metal;\n";
+  out << "struct VSOut { float4 position [[position, invariant]]; };\n";
+  out << "fragment float4 dxmt9_fs(VSOut in [[stage_in]],\n";
+  out << "                         constant float4& fillColor [[buffer(0)]]) {\n";
+  out << "  (void)in;\n";
+  out << "  return fillColor;\n";
+  out << "}\n";
+  out << "// variant " << variantHash << "\n";
+  return out.str();
+}
+
+std::string makeDepthStencilClearFragmentSource(bool writeDepth,
                                                 u64 variantHash) {
   std::ostringstream out;
-  out.imbue(std::locale::classic());
   out << "#include <metal_stdlib>\nusing namespace metal;\n";
   out << "struct VSOut { float4 position [[position, invariant]]; };\n";
   if (writeDepth) {
     out << "struct FSOut { float depth [[depth(any)]]; };\n";
-    out << "fragment FSOut dxmt9_fs(VSOut in [[stage_in]]) {\n";
+    out << "fragment FSOut dxmt9_fs(VSOut in [[stage_in]],\n";
+    out << "                        constant float& clearDepth [[buffer(0)]]) {\n";
     out << "  (void)in;\n";
     out << "  FSOut out;\n";
-    out << "  out.depth = " << std::setprecision(std::numeric_limits<float>::max_digits10)
-        << std::showpoint << depth << "f;\n";
+    out << "  out.depth = clearDepth;\n";
     out << "  return out;\n";
     out << "}\n";
   } else {
@@ -267,6 +279,16 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
   out << "  float pointScaleA;\n";
   out << "  float pointScaleB;\n";
   out << "  float pointScaleC;\n";
+  out << "};\n";
+  out << "struct ProgVsFixupConsts {\n";
+  out << "  float4 clipPlanes[" << kMaxClipPlanes << "];\n";
+  out << "  float2 halfPixelFixup;\n";
+  out << "  uint clipPlaneMask;\n";
+  out << "  float pointSize;\n";
+  out << "  float pointSizeMin;\n";
+  out << "  float pointSizeMax;\n";
+  out << "  float _pad0;\n";
+  out << "  float _pad1;\n";
   out << "};\n";
   out << "struct FfpPsConsts {\n";
   out << "  float4 textureFactor;\n";

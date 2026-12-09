@@ -316,17 +316,15 @@ BlendAttachmentKey canonicalizeBlendAttachmentKey(BlendAttachmentKey key) noexce
 u64 makeBackendShaderIdentityHash(const core::ShaderRef& shader,
                                   bool tileFfpMode) noexcept;
 
-// Fill PSOs embed the fill colour directly into the generated fragment source,
-// so every RGBA channel must participate in the immutable pipeline key.
-ShaderVariantKey makeFillPipelineKey(const core::ColorRGBA& color,
-                                     u32 pixelFormat,
+// Uniform-color fill PSOs read color from constant float4& fillColor [[buffer(0)]],
+// so the immutable pipeline key depends only on target pixel format and sample count.
+ShaderVariantKey makeFillPipelineKey(u32 pixelFormat,
                                      u32 sampleCount = 1u) noexcept;
 
-// Key for the clipped depth/stencil clear pipeline.  The clear depth is
-// source material (rather than a mutable binding), while the attachment
+// Key for the clipped depth/stencil clear pipeline. Clear depth is passed at
+// draw time via constant float& clearDepth [[buffer(0)]], while the attachment
 // formats/sample count and write masks are pipeline descriptor state.
-ShaderVariantKey makeDepthStencilClearPipelineKey(float depth,
-                                                  u32 depthFormat,
+ShaderVariantKey makeDepthStencilClearPipelineKey(u32 depthFormat,
                                                   u32 stencilFormat,
                                                   u32 sampleCount,
                                                   bool writeDepth,
@@ -409,23 +407,21 @@ class Cache {
                   float lodMinClamp,
                   bool supportArgumentBuffers);
 
-  // Look up or build a solid-color fill pipeline keyed by (color, pixelFormat).
+  // Look up or build a uniform-color fill pipeline keyed by (pixelFormat, sampleCount).
   // archive + archivePath are borrowed pointers for cache persistence; pass
   // nullptr to skip archive serialization.
   std::shared_future<WMT::Reference<WMT::RenderPipelineState>>
   getOrBuildFillPipeline(WMT::Reference<WMT::Device> device,
-                          const core::ColorRGBA& color,
                           u32 pixelFormat,
                           WMT::Reference<WMT::BinaryArchive>* archive,
                           const std::string* archivePath,
                           u32 sampleCount = 1u);
 
   // Build a depth/stencil-capable fullscreen clear pipeline.  The caller
-  // selects depth/stencil load actions and binds the matching depth-stencil
-  // state; this method only owns the render PSO and its cache identity.
+  // selects depth/stencil load actions, binds the matching depth-stencil
+  // state, and provides clearDepth at buffer(0) when writeDepth is true.
   std::shared_future<WMT::Reference<WMT::RenderPipelineState>>
   getOrBuildDepthStencilClearPipeline(WMT::Reference<WMT::Device> device,
-                                      float depth,
                                       u32 depthFormat,
                                       u32 stencilFormat,
                                       u32 sampleCount,

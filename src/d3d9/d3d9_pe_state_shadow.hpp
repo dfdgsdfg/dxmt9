@@ -146,7 +146,10 @@ private:
 
 template<std::size_t Rows, std::size_t Slots>
 struct FixedStateMatrix {
+    static_assert(Rows <= 32u,
+                  "FixedStateMatrix nonEmptyRowMask requires Rows <= 32");
     std::array<FixedStateTable<Slots>, Rows> rows{};
+    std::uint32_t nonEmptyRowMask = 0u;
     std::uint32_t count = 0;
 
     static constexpr bool valid(std::uint32_t row, std::uint32_t slot) noexcept {
@@ -176,6 +179,7 @@ struct FixedStateMatrix {
             ++count;
         }
         rows[row].set(slot, value);
+        nonEmptyRowMask |= (std::uint32_t{1} << row);
     }
     void erase(std::uint32_t row, std::uint32_t slot) noexcept {
         if (!contains(row, slot)) {
@@ -183,33 +187,48 @@ struct FixedStateMatrix {
         }
         rows[row].erase(slot);
         --count;
+        if (rows[row].empty()) {
+            nonEmptyRowMask &= ~(std::uint32_t{1} << row);
+        }
     }
     void clear() noexcept {
         if (count == 0u) {
             return;
         }
-        for (auto& row : rows) {
-            row.clear();
+        std::uint32_t mask = nonEmptyRowMask;
+        while (mask != 0u) {
+            const auto row = static_cast<std::uint32_t>(std::countr_zero(mask));
+            rows[row].clear();
+            mask &= mask - 1u;
         }
+        nonEmptyRowMask = 0u;
         count = 0;
     }
     template<typename Fn>
     void forEach(Fn&& fn) const {
-        for (std::uint32_t row = 0; row < Rows; ++row) {
+        std::uint32_t mask = nonEmptyRowMask;
+        while (mask != 0u) {
+            const auto row = static_cast<std::uint32_t>(std::countr_zero(mask));
             rows[row].forEach([&](std::uint32_t slot, std::uint32_t value) {
                 fn(row, slot, value);
             });
+            mask &= mask - 1u;
         }
     }
     bool popFirst(std::uint32_t& row,
                   std::uint32_t& slot,
                   std::uint32_t& value) noexcept {
-        for (std::uint32_t r = 0; r < Rows; ++r) {
+        while (nonEmptyRowMask != 0u) {
+            const auto r = static_cast<std::uint32_t>(std::countr_zero(nonEmptyRowMask));
             if (rows[r].popFirst(slot, value)) {
                 row = r;
                 --count;
+                if (rows[r].empty()) {
+                    nonEmptyRowMask &= ~(std::uint32_t{1} << r);
+                }
                 return true;
             }
+            nonEmptyRowMask &= ~(std::uint32_t{1} << r);
         }
         return false;
     }

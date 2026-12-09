@@ -3497,11 +3497,6 @@ void D3D9DeviceImpl::CommitStateBlockApplyForChild(
                     // PrepareStateBlockApplyForChild reserved this capacity;
                     // resize therefore cannot allocate in the commit phase.
                     if (live.values.size() < end) live.values.resize(end);
-                    if (live.dirtyElems.size() <
-                        static_cast<std::size_t>(start) + count) {
-                        live.dirtyElems.resize(
-                            static_cast<std::size_t>(start) + count);
-                    }
                     std::memcpy(live.values.data() + begin, bytes, end - begin);
                     return true;
                 });
@@ -3520,9 +3515,7 @@ void D3D9DeviceImpl::CommitStateBlockApplyForChild(
                 elemSize, [&](std::uint32_t start, std::uint32_t count,
                               const std::uint8_t*) {
                     const std::uint32_t end = start + count;
-                    std::fill(live.dirtyElems.begin() + start,
-                              live.dirtyElems.begin() + end,
-                              std::uint8_t{1});
+                    live.markDirtyRange(start, end);
                     if (!live.dirty()) {
                         live.dirtyStart = start;
                         live.dirtyEnd = end;

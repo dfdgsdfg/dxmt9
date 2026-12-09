@@ -130,20 +130,44 @@ struct DirectBindingShadow {
     return true;
   }
 
-  [[nodiscard]] bool decideRasterizerBind(
+  struct RasterizerBindDelta {
+    bool initClipWinding = false;
+    bool fillChanged = false;
+    bool cullChanged = false;
+    bool biasChanged = false;
+    [[nodiscard]] bool any() const noexcept {
+      return initClipWinding || fillChanged || cullChanged || biasChanged;
+    }
+  };
+
+  [[nodiscard]] RasterizerBindDelta decideRasterizerBindDelta(
       std::uint32_t fillMode, std::uint32_t cullMode,
       std::uint32_t depthBiasBits, std::uint32_t slopeBiasBits) noexcept {
-    if (hasBoundRasterizer && lastFillMode == fillMode &&
-        lastCullMode == cullMode && lastDepthBiasBits == depthBiasBits &&
-        lastSlopeBiasBits == slopeBiasBits) {
-      return false;
+    RasterizerBindDelta delta{};
+    if (!hasBoundRasterizer) {
+      delta.initClipWinding = true;
+      delta.fillChanged = true;
+      delta.cullChanged = true;
+      delta.biasChanged = true;
+    } else {
+      delta.fillChanged = (lastFillMode != fillMode);
+      delta.cullChanged = (lastCullMode != cullMode);
+      delta.biasChanged = (lastDepthBiasBits != depthBiasBits ||
+                           lastSlopeBiasBits != slopeBiasBits);
     }
     lastFillMode = fillMode;
     lastCullMode = cullMode;
     lastDepthBiasBits = depthBiasBits;
     lastSlopeBiasBits = slopeBiasBits;
     hasBoundRasterizer = true;
-    return true;
+    return delta;
+  }
+
+  [[nodiscard]] bool decideRasterizerBind(
+      std::uint32_t fillMode, std::uint32_t cullMode,
+      std::uint32_t depthBiasBits, std::uint32_t slopeBiasBits) noexcept {
+    return decideRasterizerBindDelta(
+        fillMode, cullMode, depthBiasBits, slopeBiasBits).any();
   }
 
   [[nodiscard]] bool decideViewportBind(

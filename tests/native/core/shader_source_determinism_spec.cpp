@@ -507,13 +507,22 @@ void testClearLiteralRoundtrip() {
           "clear literal preserves all float bits, including signed zero");
     cursor = end + 2u;
   }
-  for (const auto depth : {0.0f, 1.0f, 0.123456791f}) {
-    const auto text = dxmt9::shaders::makeDepthStencilClearFragmentSource(depth, true, 9u);
-    const auto first = text.find("out.depth = ") + std::string_view("out.depth = ").size();
-    const auto last = text.find('f', first);
-    check(std::bit_cast<u32>(std::stof(text.substr(first, last - first))) ==
-              std::bit_cast<u32>(depth), "depth clear literal preserves exact float value");
-  }
+  const auto fillSource = assertByteStable([&] {
+    return dxmt9::shaders::makeFillFragmentSource(7u);
+  }, "uniform fill fragment shader");
+  check(fillSource.find("constant float4& fillColor [[buffer(0)]]") != std::string::npos,
+        "uniform fill shader binds fillColor at buffer(0)");
+  check(fillSource.find("return fillColor;") != std::string::npos,
+        "uniform fill shader returns uniform fillColor");
+
+  const auto depthWrite = dxmt9::shaders::makeDepthStencilClearFragmentSource(true, 9u);
+  check(depthWrite.find("constant float& clearDepth [[buffer(0)]]") != std::string::npos,
+        "depth clear shader reads clearDepth from buffer(0)");
+  check(depthWrite.find("out.depth = clearDepth;") != std::string::npos,
+        "depth clear shader writes uniform clearDepth");
+  const auto stencilOnly = dxmt9::shaders::makeDepthStencilClearFragmentSource(false, 9u);
+  check(stencilOnly.find("fragment void dxmt9_fs") != std::string::npos,
+        "stencil-only clear shader emits void fragment entry");
 }
 
 }  // namespace

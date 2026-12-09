@@ -1820,14 +1820,14 @@ std::string translateSpirvToMsl(const SpirvModule& module,
       emitVertexTextureArguments(out, vertexSamplerUsage, module, context);
       out << "                     constant DrawVolatile& drawVolatile [[buffer(5)]]) {\n";
       out << "  constant VsConsts& vsConsts = *abuf.vsConsts;\n";
-      out << "  constant FfpVsConsts& ffpVs = *abuf.ffpVs;\n";
+      out << "  constant ProgVsFixupConsts& ffpVs = *reinterpret_cast<constant ProgVsFixupConsts*>(abuf.ffpVs);\n";
     } else {
       out << "vertex VSOut dxmt9_vs(uint vid [[vertex_id]],\n";
       out << "                     uint iid [[instance_id]],\n";
       out << "                     constant VsConsts& vsConsts [[buffer(0)]],\n";
       out << "                     device const uchar* stream0 [[buffer(1)]],\n";
       emitExtraVertexStreamParameters(out, inputLayout);
-      out << "                     constant FfpVsConsts& ffpVs [[buffer(3)]],\n";
+      out << "                     constant ProgVsFixupConsts& ffpVs [[buffer(3)]],\n";
       emitVertexTextureArguments(out, vertexSamplerUsage, module, context);
       out << "                     constant DrawVolatile& drawVolatile [[buffer(5)]]) {\n";
     }

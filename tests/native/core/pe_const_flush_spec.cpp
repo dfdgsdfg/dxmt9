@@ -21,8 +21,7 @@ void check(bool condition, std::string_view message) {
 
 void clearConstShadowReference(ConstShadow& shadow) {
   shadow.dirtyStart = shadow.dirtyEnd = 0u;
-  std::fill(shadow.dirtyElems.begin(), shadow.dirtyElems.end(),
-            std::uint8_t{0});
+  shadow.dirtyWords = {};
 }
 
 std::vector<std::uint8_t> constFlushTraceBytes(std::size_t elemSize,
@@ -93,25 +92,23 @@ struct ConstFlushDifferentialTrace {
       const auto& actual = constFlushTraceFamily(candidate, index);
       const auto& expected = constFlushTraceFamily(reference, index);
       check(actual.dirtyStart <= actual.dirtyEnd &&
-                actual.dirtyEnd <= actual.dirtyElems.size(),
+                actual.dirtyEnd <= ConstShadow::kMaxRegisters,
             "production writes preserve bounded dirty interval");
-      for (std::size_t reg = 0u; reg < actual.dirtyElems.size(); ++reg) {
-        check(actual.dirtyElems[reg] == 0u ||
+      for (std::uint32_t reg = 0u; reg < ConstShadow::kMaxRegisters; ++reg) {
+        check(!actual.isDirty(reg) ||
                   (actual.dirtyStart <= reg && reg < actual.dirtyEnd),
               "production dirty interval contains every pending bit");
       }
       check(actual.values == expected.values,
             "clear differential preserves materialized values");
-      check(actual.dirtyElems == expected.dirtyElems,
+      check(actual.dirtyWords == expected.dirtyWords,
             "clear differential preserves dirty bitmap membership");
       check(actual.dirtyStart == expected.dirtyStart &&
                 actual.dirtyEnd == expected.dirtyEnd,
             "clear differential preserves dirty interval");
-      check(actual.values.size() == expected.values.size() &&
-                actual.dirtyElems.size() == expected.dirtyElems.size(),
+      check(actual.values.size() == expected.values.size(),
             "clear differential preserves materialized extents");
-      check(actual.values.capacity() == expected.values.capacity() &&
-                actual.dirtyElems.capacity() == expected.dirtyElems.capacity(),
+      check(actual.values.capacity() == expected.values.capacity(),
             "clear differential preserves capacity");
     }
     check(candidateRecords == referenceRecords,
@@ -155,17 +152,11 @@ struct ConstFlushDifferentialTrace {
             const std::size_t begin = static_cast<std::size_t>(start) * elemSize;
             const std::size_t end = begin + static_cast<std::size_t>(count) * elemSize;
             if (shadow.values.size() < end) shadow.values.resize(end);
-            if (shadow.dirtyElems.size() <
-                static_cast<std::size_t>(start) + count) {
-              shadow.dirtyElems.resize(static_cast<std::size_t>(start) + count);
-            }
             // This is the production StateBlockApply commit shape: restored
             // ranges publish bytes first, then mark the complete tracked
             // range pending even when a byte equals the live value.
             std::memcpy(shadow.values.data() + begin, bytes, end - begin);
-            std::fill(shadow.dirtyElems.begin() + start,
-                      shadow.dirtyElems.begin() + start + count,
-                      std::uint8_t{1});
+            shadow.markDirtyRange(start, start + count);
             if (!shadow.dirty()) {
               shadow.dirtyStart = start;
               shadow.dirtyEnd = start + count;
@@ -227,25 +218,19 @@ void testConstShadowClearDifferential() {
                   constFlushTraceBytes(trace.elemSize, 3u, 1u), fixedWidth);
       const auto candidateValuesCapacity =
           constFlushTraceFamily(trace.candidate, family).values.capacity();
-      const auto candidateElemsCapacity =
-          constFlushTraceFamily(trace.candidate, family).dirtyElems.capacity();
       check(constFlushTraceFamily(trace.candidate, family).dirty(),
             "reset probe starts with pending high-register write");
       trace.candidate.reset();
       for (std::size_t resetFamily = 0u; resetFamily < 6u; ++resetFamily) {
         auto& reference = constFlushTraceFamily(trace.reference, resetFamily);
         reference.values.clear();
-        reference.dirtyElems.clear();
         clearConstShadowReference(reference);
       }
       trace.compare();
-      check(constFlushTraceFamily(trace.candidate, family).values.size() == 0u &&
-                constFlushTraceFamily(trace.candidate, family).dirtyElems.size() == 0u,
-            "reset while dirty clears both materialized extents");
+      check(constFlushTraceFamily(trace.candidate, family).values.size() == 0u,
+            "reset while dirty clears materialized extent");
       check(constFlushTraceFamily(trace.candidate, family).values.capacity() ==
-                candidateValuesCapacity &&
-                constFlushTraceFamily(trace.candidate, family).dirtyElems.capacity() ==
-                    candidateElemsCapacity,
+                candidateValuesCapacity,
             "reset while dirty retains capacity");
       trace.write(0u, 1u,
                   constFlushTraceBytes(trace.elemSize, 4u, 1u), fixedWidth);
@@ -332,12 +317,11 @@ void testConstShadowClearValidMasks() {
   for (unsigned mask = 0u; mask < (1u << 8u); ++mask) {
     ConstShadow candidate;
     candidate.values.resize(8u, 0x5au);
-    candidate.dirtyElems.resize(8u, 0u);
     std::uint32_t first = 8u;
     std::uint32_t last = 0u;
     for (std::uint32_t reg = 0u; reg < 8u; ++reg) {
       if ((mask & (1u << reg)) == 0u) continue;
-      candidate.dirtyElems[reg] = 1u;
+      candidate.markDirty(reg);
       first = std::min(first, reg);
       last = reg + 1u;
     }
@@ -350,10 +334,10 @@ void testConstShadowClearValidMasks() {
     clearConstShadowReference(reference);
     check(candidate.values == values && candidate.values == reference.values,
           "bounded clear preserves all materialized bytes");
-    check(candidate.dirtyElems == reference.dirtyElems,
+    check(candidate.dirtyWords == reference.dirtyWords,
           "bounded clear matches full-clear bitmap membership");
-    check(std::all_of(candidate.dirtyElems.begin(), candidate.dirtyElems.end(),
-                      [](std::uint8_t value) { return value == 0u; }),
+    check(std::all_of(candidate.dirtyWords.begin(), candidate.dirtyWords.end(),
+                      [](std::uint64_t value) { return value == 0ull; }),
           "bounded clear settles every valid membership mask");
     check(candidate.dirtyStart == 0u && candidate.dirtyEnd == 0u &&
               reference.dirtyStart == 0u && reference.dirtyEnd == 0u,
@@ -518,7 +502,7 @@ void testSerialRefinement() {
         if (mutation == 1u) {
           later.dirtyStart = 1u;
           later.dirtyEnd = 3u;
-          later.dirtyElems[1] = 1u;
+          later.markDirty(1u);
         } else {
           later.clear();
         }
@@ -547,7 +531,7 @@ void testSerialRefinement() {
     auto b = candidate.families();
     for (std::size_t family = 0u; family < a.size(); ++family) {
       check(a[family]->values == b[family]->values &&
-                a[family]->dirtyElems == b[family]->dirtyElems &&
+                a[family]->dirtyWords == b[family]->dirtyWords &&
                 a[family]->dirtyStart == b[family]->dirtyStart &&
                 a[family]->dirtyEnd == b[family]->dirtyEnd,
             "serial refinement preserves residual values and dirty state");
@@ -571,11 +555,11 @@ void testSerialRefinement() {
             auto& s = *list[family];
             const auto width = family == 2u || family == 5u ? 4u : 16u;
             s.values.resize(3u * width, static_cast<std::uint8_t>(family + 1u));
-            s.dirtyElems.resize(3u, 0u);
+            s.dirtyWords = {};
             if ((mask & (1u << family)) != 0u) {
               s.dirtyStart = 1u;
               s.dirtyEnd = 3u;
-              s.dirtyElems[1] = 1u;
+              s.markDirty(1u);
             }
           }
           Run candidate = reference;
