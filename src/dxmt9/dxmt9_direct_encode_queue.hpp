@@ -49,6 +49,18 @@ struct DirectBufferUploadTask {
   std::uint64_t totalBytes = 0u;
 };
 
+using DirectInlineTextureEncodeFn = bool (*)(
+    void* encoderCtx,
+    core::TextureHandle handle,
+    std::uint32_t level,
+    std::uint32_t width,
+    std::uint32_t height,
+    std::uint32_t depth,
+    std::uint32_t pitch,
+    std::uint32_t slicePitch,
+    const std::uint8_t* bytes,
+    std::size_t byteCount) noexcept;
+
 struct DirectTextureUploadTask {
   DirectTextureUploadTask() = default;
   DirectTextureUploadTask(const DirectTextureUploadTask&) = delete;
@@ -57,6 +69,8 @@ struct DirectTextureUploadTask {
   DirectTextureUploadTask& operator=(DirectTextureUploadTask&&) noexcept = default;
   std::shared_ptr<void> stateOwner;
   bool (*applyFn)(void* ctx) noexcept = nullptr;
+  bool (*inlineApplyFn)(void* ctx, DirectInlineTextureEncodeFn encodeFn,
+                        void* encoderCtx) noexcept = nullptr;
   void* applyCtx = nullptr;
   std::size_t uploadBytes = 0u;
 };

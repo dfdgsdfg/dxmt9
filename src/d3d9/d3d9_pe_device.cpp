@@ -1278,24 +1278,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::PresentEx(const RECT* src, const RECT*
                                      HWND wnd, const RGNDATA* dirty,
                                      DWORD flags) noexcept {
     dxmt9PeSetCurrentCallName("PresentEx");
-    assertRecorderThreadConfined();
-    PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
-    // T2 device-lost gate.
-    if (deviceNotReset_) {
-        return D3DERR_DEVICELOST;
-    }
-    D9CRect cs{}, cd{};
-    if (src) cs = toR(*src); if (dst) cd = toR(*dst);
-    const HRESULT flushHr = flushPeRecorder(PeRecorderFlushReason::Present);
-    if (FAILED(flushHr)) return flushHr;
-    const HRESULT hr = hr32(dxmt9c_device_present(dev_,
-        src ? &cs : nullptr, dst ? &cd : nullptr,
-        (uint64_t)(uintptr_t)wnd, dirty, flags));
-    if (SUCCEEDED(hr)) {
-        logPeRecorderStats("present_ex");
-        markPePresentReturnedForCadence();
-    }
-    return hr;
+    return presentRecordedChunk(src, dst, wnd, dirty, flags, "present_ex");
 }
 
 

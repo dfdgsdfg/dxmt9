@@ -12,6 +12,20 @@ constexpr std::uint32_t kD3DUsageDynamic = 0x00000200u;
 constexpr std::uint32_t kD3DLockReadOnly = 0x00000010u;
 constexpr std::uint32_t kD3DLockNoOverwrite = 0x00001000u;
 constexpr std::uint32_t kD3DLockDiscard = 0x00002000u;
+bool textureEligibleForInlineUnlockStaging(const D9CTexture* tex,
+                                           std::uint32_t level) noexcept {
+  if (!tex || !tex->obj || !tex->device ||
+      !tex->device->directWireEnabled || tex->palettized || tex->sharedOpened) {
+    return false;
+  }
+  const auto& desc = tex->obj->desc();
+  if ((desc.usage & (core::UsageRenderTarget | core::UsageDepthStencil)) != 0u) {
+    return false;
+  }
+  const auto expectedBytes = tex->obj->levelExpectedByteSize(level);
+  return expectedBytes > 0u && expectedBytes <= 16u * 1024u * 1024u;
+}
+
 } // namespace
 
 bool drainDirectQueue(D9CDevice* device) {
@@ -106,6 +120,10 @@ bool drainDirectQueueForTextureUnlock(D9CTexture* texture, std::uint32_t level) 
       !upper->directEncodeQueue()) {
     return drainDirectQueue(texture->device);
   }
+  if (textureEligibleForInlineUnlockStaging(texture, level) &&
+      !upper->directEncodeQueue()->isStoppedOrFailStoppedFast()) {
+    return true;
+  }
   return upper->waitForTextureGpuIdle(texture->obj->handle());
 }
 
@@ -146,6 +164,13 @@ bool drainDirectQueueForSurfaceUnlock(D9CSurface* surface) {
   if (!surface->device->directWireEnabled || !upper ||
       !upper->directEncodeQueue()) {
     return drainDirectQueue(surface->device);
+  }
+  const auto& sDesc = surface->obj->desc();
+  if (!sDesc.renderTarget && !sDesc.depthStencil &&
+      (sDesc.usage & (core::UsageRenderTarget | core::UsageDepthStencil)) == 0u &&
+      textureEligibleForInlineUnlockStaging(surface->ownerTex, surface->ownerLevel) &&
+      !upper->directEncodeQueue()->isStoppedOrFailStoppedFast()) {
+    return true;
   }
   return upper->waitForSurfaceGpuIdle(
       surface->obj->handle(),
@@ -319,6 +344,20 @@ std::int32_t pollDirectWireQueryDataWithHint(
     }
   }
   return result;
+}
+
+bool textureEligibleForInlineUnlockStaging(const D9CTexture* tex,
+                                           std::uint32_t level) noexcept {
+  if (!tex || !tex->obj || !tex->device ||
+      !tex->device->directWireEnabled || tex->palettized || tex->sharedOpened) {
+    return false;
+  }
+  const auto& desc = tex->obj->desc();
+  if ((desc.usage & (core::UsageRenderTarget | core::UsageDepthStencil)) != 0u) {
+    return false;
+  }
+  const auto expectedBytes = tex->obj->levelExpectedByteSize(level);
+  return expectedBytes > 0u && expectedBytes <= 16u * 1024u * 1024u;
 }
 
 } // namespace dxmt9::d3d9

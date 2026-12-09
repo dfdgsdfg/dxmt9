@@ -1153,7 +1153,8 @@ public:
                                 u32 pitch,
                                 u32 slicePitch,
                                 const std::uint8_t* bytes,
-                                std::size_t byteCount);
+                                std::size_t byteCount,
+                                bool forceStagingBlit = false);
   std::optional<StagingCopy>
   stageTextureUpload(WMT::Device device,
                       core::TextureHandle handle,

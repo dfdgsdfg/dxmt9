@@ -1112,7 +1112,8 @@ Pool::stageTextureUploadWithOutcome(WMT::Device device,
                                     u32 pitch,
                                     u32 slicePitch,
                                     const std::uint8_t* bytes,
-                                    std::size_t byteCount) {
+                                    std::size_t byteCount,
+                                    bool forceStagingBlit) {
   TextureUploadStageResult result{};
   core::TextureDesc desc{};
   WMT::Reference<WMT::Texture> textureRef{};
@@ -1130,7 +1131,7 @@ Pool::stageTextureUploadWithOutcome(WMT::Device device,
     isHeapBacked = rec.isHeapBacked;
     heap = rec.heap;
   });
-  result.stagingRequired = needsStagingBlit;
+  result.stagingRequired = needsStagingBlit || forceStagingBlit;
   result.subresourceValid =
       result.destinationPresent &&
       textureUploadSubresourceValid(desc.type, desc.levels, level);
@@ -1161,7 +1162,7 @@ Pool::stageTextureUploadWithOutcome(WMT::Device device,
   const u32 uploadImagePitch =
       desc.type == core::TextureType::Volume ? imagePitch : 0u;
 
-  if (!needsStagingBlit) {
+  if (!needsStagingBlit && !forceStagingBlit) {
     [metal_direct::mtlTexture(texture)
         replaceRegion:MTLRegionMake3D(0, 0, 0, mipWidth, mipHeight, mipDepth)
           mipmapLevel:mipLevel

@@ -735,6 +735,7 @@ class D3D9SwapChainImpl final : public IDirect3DSwapChain9Ex {
   D3D9PePresentationContext *context_;
   D3D9PeDiagnosticObserver *diagnostics_;
   bool extended_ = false;
+  bool isPrimary_ = false;
   // Wine d3d9 contract (test_swapchain_backbuffer_getter_policy +
   // test_additional_swapchain_backbuffer_bounds): repeated
   // GetBackBuffer(idx, *, &out) calls must return the same COM pointer
@@ -753,9 +754,11 @@ public:
                     D3D9PePresentationContext *recorder = nullptr,
                     D3D9PeDiagnosticObserver *diagnostics = nullptr,
                     bool extended = false,
-                    D3D9PeWsiBinding *wsiBinding = nullptr)
+                    D3D9PeWsiBinding *wsiBinding = nullptr,
+                    bool isPrimary = false)
       : sc_(sc), device_(device), context_(recorder),
-        diagnostics_(diagnostics), extended_(extended) {
+        diagnostics_(diagnostics), extended_(extended),
+        isPrimary_(isPrimary) {
     if (device_)
       device_->AddRef();
     if (wsiBinding)
@@ -828,6 +831,10 @@ public:
         "swapchain_present sc=%p wnd=%p flags=0x%x src=%s dst=%s dirty=%p",
         this, wnd, (unsigned)flags, src ? "<custom>" : "<full>",
         dst ? "<custom>" : "<full>", dirty);
+    if (isPrimary_ && context_ && dirty == nullptr) {
+      return context_->PresentPrimarySwapChainForChild(
+          src, dst, wnd, dirty, flags);
+    }
     D9CRect cs{}, cd{};
     if (src)
       cs = toR(*src);
@@ -1150,9 +1157,11 @@ IDirect3DSwapChain9Ex *CreatePeSwapChain(D9CSwapChain *swapChain,
                                          D3D9PeDiagnosticObserver *diagnostics,
                                          bool extended,
                                          DWORD presentFlagsShadow,
-                                         D3D9PeWsiBinding wsiBinding) noexcept {
+                                         D3D9PeWsiBinding wsiBinding,
+                                         bool isPrimary) noexcept {
   auto *impl = peNewNoexcept<D3D9SwapChainImpl>(
-      swapChain, device, recorder, diagnostics, extended, &wsiBinding);
+      swapChain, device, recorder, diagnostics, extended, &wsiBinding,
+      isPrimary);
   if (!impl) {
     dxmt9PeFinalizeAndReleaseWsiBinding(swapChain, wsiBinding);
     return nullptr;

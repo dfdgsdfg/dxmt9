@@ -938,7 +938,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetSwapChain(UINT index,
     const DWORD wrapperFlags = (index == 0) ? implicitSwapchainFlagsShadow_ : 0;
     auto* wrapper = CreatePeSwapChain(sc, this, presentationContext(),
                                       diagnosticObserverForChild(), extended_,
-                                      wrapperFlags);
+                                      wrapperFlags, {}, index == 0);
     if (!wrapper) {
         dxmt9c_swapchain_release(sc);
         return E_OUTOFMEMORY;

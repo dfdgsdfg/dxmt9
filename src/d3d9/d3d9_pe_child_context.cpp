@@ -193,3 +193,10 @@ D3D9PeSurfaceTextureContext *
 D3D9PePresentationContext::surfaceTextureContextForChild() noexcept {
   return device ? device->surfaceTextureContext() : nullptr;
 }
+HRESULT D3D9PePresentationContext::PresentPrimarySwapChainForChild(
+    const RECT *src, const RECT *dst, HWND wnd, const RGNDATA *dirty,
+    DWORD flags) noexcept {
+  return device ? device->presentRecordedChunk(
+                      src, dst, wnd, dirty, flags, "swapchain_present")
+                : E_FAIL;
+}
