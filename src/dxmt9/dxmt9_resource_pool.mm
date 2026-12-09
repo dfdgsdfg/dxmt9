@@ -2535,6 +2535,33 @@ bool Pool::uploadBufferDataRanges(
     const std::uint8_t* data,
     std::size_t dataBytes,
     u64 completedSeqId) {
+  return uploadBufferDataRangesImpl(
+      device, ranges, data, dataBytes, completedSeqId, nullptr, nullptr);
+}
+
+bool Pool::prepareOffloadedBufferDataRanges(
+    WMT::Device device,
+    std::span<const core::BufferRangeUploadSpec> ranges,
+    const std::uint8_t* ringData,
+    std::size_t ringCapacity,
+    u64 completedSeqId,
+    std::vector<direct_wire::DirectBufferUploadCopy>& outOffloadCopies,
+    std::uint64_t& outOffloadBytes) {
+  outOffloadCopies.clear();
+  outOffloadBytes = 0u;
+  return uploadBufferDataRangesImpl(
+      device, ranges, ringData, ringCapacity, completedSeqId,
+      &outOffloadCopies, &outOffloadBytes);
+}
+
+bool Pool::uploadBufferDataRangesImpl(
+    WMT::Device device,
+    std::span<const core::BufferRangeUploadSpec> ranges,
+    const std::uint8_t* data,
+    std::size_t dataBytes,
+    u64 completedSeqId,
+    std::vector<direct_wire::DirectBufferUploadCopy>* outOffloadCopies,
+    std::uint64_t* outOffloadBytes) {
   if (ranges.empty()) {
     return true;
   }
@@ -2555,9 +2582,13 @@ bool Pool::uploadBufferDataRanges(
     }
   } unlockedCopiesCleanup{unlockedCopies};
   unlockedCopies.clear();
-  if (unlockedCopies.capacity() < ranges.size()) {
+  if (!outOffloadCopies && unlockedCopies.capacity() < ranges.size()) {
     unlockedCopies.reserve(ranges.size());
   }
+  if (outOffloadCopies && outOffloadCopies->capacity() < ranges.size()) {
+    outOffloadCopies->reserve(ranges.size());
+  }
+  std::uint64_t offloadBytesAccum = 0u;
   const bool ok = bufferArena_.runExclusiveBatch(
       UploadLockOperation::Update, [&](auto&& findByHandle) -> bool {
         for (const auto& r : ranges) {
@@ -2602,12 +2633,31 @@ bool Pool::uploadBufferDataRanges(
           const auto* srcBytes = data + r.srcOffset;
           if (skipShadowMirror && record->buffer) {
             auto* contents = static_cast<std::uint8_t*>(record->contents);
-            unlockedCopies.push_back(UnlockedCopyTask{
-                .backing = record->buffer,
-                .dst = contents + dstOffset,
-                .src = srcBytes,
-                .size = r.size,
-            });
+            if (outOffloadCopies) {
+              std::shared_ptr<void> backingOwner;
+              if (record->renameActiveIndex < record->renameRing.size()) {
+                backingOwner =
+                    record->renameRing[record->renameActiveIndex].replayResidency;
+              }
+              if (!backingOwner) {
+                backingOwner =
+                    std::make_shared<WMT::Reference<WMT::Buffer>>(record->buffer);
+              }
+              outOffloadCopies->push_back(direct_wire::DirectBufferUploadCopy{
+                  .backingOwner = std::move(backingOwner),
+                  .dst = contents + dstOffset,
+                  .srcOffset = r.srcOffset,
+                  .size = r.size,
+              });
+              offloadBytesAccum += r.size;
+            } else {
+              unlockedCopies.push_back(UnlockedCopyTask{
+                  .backing = record->buffer,
+                  .dst = contents + dstOffset,
+                  .src = srcBytes,
+                  .size = r.size,
+              });
+            }
             continue;
           }
           if (!skipShadowMirror) {
@@ -2630,9 +2680,15 @@ bool Pool::uploadBufferDataRanges(
         return true;
       });
   if (!ok) {
+    if (outOffloadCopies) {
+      outOffloadCopies->clear();
+    }
     return false;
   }
-  if (!unlockedCopies.empty()) {
+  if (outOffloadBytes) {
+    *outOffloadBytes = offloadBytesAccum;
+  }
+  if (!outOffloadCopies && !unlockedCopies.empty()) {
     std::size_t unlockedUploadBytes = 0u;
     for (const auto& task : unlockedCopies) {
       std::memcpy(task.dst, task.src, task.size);

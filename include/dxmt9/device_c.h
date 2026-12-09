@@ -477,14 +477,40 @@ typedef struct D9CWireObjectIdentity {
     uint64_t objectId;
 } D9CWireObjectIdentity;
 
+#define D9C_SHARED_PROGRESS_FLAG_QUERY_TABLE 1u
+#define D9C_SHARED_PROGRESS_FLAG_UPLOAD_RING 2u
+#define D9C_SHARED_QUERY_INVALID_SLOT 0xffffffffu
+
 typedef struct D9CSharedQueueProgress {
     uint64_t completedSeqId;
     uint64_t encodedOrdinal;
     uint64_t lastAdmittedOrdinal;
     uint32_t deviceEpoch;
     uint32_t failStopOrLost;
-    uint64_t reserved[4];
+    uint64_t sharedQueryTableAddr;
+    uint32_t sharedQueryTableCount;
+    uint32_t sharedFlags;
+    uint64_t sharedUploadRingAddr;
+    uint64_t sharedUploadRingCapacity;
 } D9CSharedQueueProgress;
+
+typedef struct D9CSharedQuerySlot {
+    uint64_t activeToken;
+    uint64_t readyGen;
+    uint64_t endSeqId;
+    uint64_t resultValue;
+    uint32_t epoch;
+    uint32_t failed;
+    uint64_t reserved[3];
+} D9CSharedQuerySlot;
+
+typedef struct D9CSharedUploadRingHeader {
+    uint32_t capacity;
+    uint32_t consumerOffset;
+    uint32_t producerOffset;
+    uint32_t failStop;
+    uint64_t reserved[6];
+} D9CSharedUploadRingHeader;
 
 /* One-time per-device PE/unix command-chunk negotiation. Each side fills its
  * supported/preferred pair for the canonical wire version and independently
@@ -1091,6 +1117,9 @@ DXMT9_NODISCARD int32_t  dxmt9c_device_commit_chunk_segmented(
 DXMT9_NODISCARD int32_t  dxmt9c_device_upload_buffer_ranges(
     D9CDevice*, const D9CBufferRangeUpload* ranges, uint32_t rangeCount,
     const void* data, uint32_t dataBytes);
+DXMT9_NODISCARD int32_t  dxmt9c_device_upload_shared_ring_ranges(
+    D9CDevice*, const D9CBufferRangeUpload* ranges, uint32_t rangeCount,
+    uint32_t newProducerOffset);
 /* Optional diagnostic host-clock probe. It emits no trace event. */
 int32_t dxmt9c_device_diagnostic_report(D9CDevice*, const D9CDiagnosticReport* report);
 
@@ -1280,6 +1309,7 @@ DXMT9_NODISCARD int32_t  dxmt9c_query_get_data(D9CQuery*, void* data, uint32_t s
 DXMT9_NODISCARD int32_t  dxmt9c_query_get_data_wait_hint(D9CQuery*, void* data, uint32_t size,
                                            uint32_t flags, uint64_t* outWaitTarget,
                                            uint32_t* outWaitKind, uint32_t* outEpoch);
+DXMT9_NODISCARD uint32_t dxmt9c_query_get_shared_slot(D9CQuery*);
 uint32_t dxmt9c_query_get_data_size(D9CQuery*);
 uint32_t dxmt9c_query_get_type(D9CQuery*);
 

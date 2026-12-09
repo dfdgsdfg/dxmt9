@@ -317,6 +317,24 @@ class DeviceImpl final : public Device {
         wmt_device_, ranges, data.empty() ? nullptr : data.data(), data.size(),
         completedSeqId);
   }
+  bool prepareOffloadedBufferDataRanges(
+      std::span<const core::BufferRangeUploadSpec> ranges,
+      const std::uint8_t* ringData,
+      std::size_t ringCapacity,
+      std::vector<direct_wire::DirectBufferUploadCopy>& outOffloadCopies,
+      std::uint64_t& outOffloadBytes) override {
+    bool hasDiscard = false;
+    for (const auto& r : ranges) {
+      if ((r.flags & 1u) != 0u) {
+        hasDiscard = true;
+        break;
+      }
+    }
+    const uint64_t completedSeqId = hasDiscard ? queue_.completedSeqIdAcquire() : 0u;
+    return queue_.pool().prepareOffloadedBufferDataRanges(
+        wmt_device_, ranges, ringData, ringCapacity, completedSeqId,
+        outOffloadCopies, outOffloadBytes);
+  }
   bool bufferHasVersionedBacking(core::BufferHandle handle) override {
     return queue_.pool().bufferHasVersionedBacking(handle.value);
   }

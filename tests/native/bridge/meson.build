@@ -604,3 +604,13 @@ tracing_batch_spec = executable(
   include_directories: dxmt9_inc,
 )
 test('dxmt9-tracing-batch-spec', tracing_batch_spec)
+
+shared_query_table_prop_spec = executable(
+  'dxmt9-shared-query-table-prop-spec',
+  'shared_query_table_prop_spec.cpp',
+  include_directories: dxmt9_inc,
+  dependencies: dependency('threads'),
+  link_args: dxmt9_test_link_args,
+)
+test('dxmt9-shared-query-table-prop-spec', shared_query_table_prop_spec,
+     env: dxmt9_native_test_env)

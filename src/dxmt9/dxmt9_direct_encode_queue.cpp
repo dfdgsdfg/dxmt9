@@ -62,6 +62,29 @@ bool DirectEncodeQueue::enqueueManagedMutation(DirectManagedMutationTask&& task,
   return enqueue(std::move(item), waitIfFull);
 }
 
+bool DirectEncodeQueue::enqueueBufferUpload(DirectBufferUploadTask&& task,
+    bool waitIfFull) {
+  if (task.advanceConsumerOffset != 0xffffffffu &&
+      task.advanceConsumerOffset >= task.ringCapacity) {
+    return false;
+  }
+  for (const auto& c : task.copies) {
+    if (c.srcOffset > task.ringCapacity ||
+        c.size > task.ringCapacity - c.srcOffset ||
+        (c.size != 0u && (!c.dst || !task.ringData))) {
+      return false;
+    }
+  }
+  DirectQueueItem item;
+  item.chargedBytes = std::max<std::size_t>(
+      64u, task.copies.size() * sizeof(DirectBufferUploadCopy));
+  if (item.chargedBytes > maxBytes_) {
+    item.chargedBytes = maxBytes_;
+  }
+  item.payload = std::move(task);
+  return enqueue(std::move(item), waitIfFull);
+}
+
 bool DirectEncodeQueue::isStoppedOrFailStopped() const {
   std::lock_guard lock(mutex_);
   return progress_.stopped || progress_.failStop;

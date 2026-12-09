@@ -375,6 +375,86 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
         }
       }
       if (d->sharedQueueProgress) {
+        const auto envDefaultEnabled = [](const char* name) noexcept {
+          const char* v = std::getenv(name);
+          return !(v && v[0] == '0' && v[1] == '\0');
+        };
+        if (envDefaultEnabled("DXMT9_SHARED_QUERY_TABLE")) {
+          const std::size_t tableBytes =
+              sizeof(D9CSharedQuerySlot) * D9CSharedQueryTableStorage::kSlotCount;
+          auto tableLow = allocateLow4GB(tableBytes);
+          D9CSharedQuerySlot* rawSlots = nullptr;
+          std::shared_ptr<void> tableMemOwner;
+          if (tableLow.ptr && pointerFits32Bit(tableLow.ptr)) {
+            std::memset(tableLow.ptr, 0, tableBytes);
+            rawSlots = static_cast<D9CSharedQuerySlot*>(tableLow.ptr);
+            tableMemOwner = std::shared_ptr<void>(
+                tableLow.ptr, [tableLow](void*) noexcept { freeLow4GB(tableLow); });
+          } else {
+            if (tableLow) {
+              freeLow4GB(tableLow);
+            }
+            if constexpr (sizeof(void*) == 8u) {
+              void* fallbackMem = ::operator new(
+                  tableBytes, std::align_val_t{64}, std::nothrow);
+              if (fallbackMem) {
+                std::memset(fallbackMem, 0, tableBytes);
+                rawSlots = static_cast<D9CSharedQuerySlot*>(fallbackMem);
+                tableMemOwner = std::shared_ptr<void>(
+                    fallbackMem, [](void* p) noexcept {
+                      ::operator delete(p, std::align_val_t{64});
+                    });
+              }
+            }
+          }
+          if (rawSlots && tableMemOwner) {
+            auto storage = std::make_shared<D9CSharedQueryTableStorage>();
+            storage->slots = rawSlots;
+            storage->memoryOwner = std::move(tableMemOwner);
+            d->sharedQueryFreeSlots.reserve(D9CSharedQueryTableStorage::kSlotCount);
+            for (std::uint32_t i = D9CSharedQueryTableStorage::kSlotCount; i > 0u; --i) {
+              d->sharedQueryFreeSlots.push_back(i - 1u);
+            }
+            d->sharedQueryTable = std::move(storage);
+            d->sharedQueueProgress->sharedQueryTableAddr =
+                static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(rawSlots));
+            d->sharedQueueProgress->sharedQueryTableCount =
+                D9CSharedQueryTableStorage::kSlotCount;
+            d->sharedQueueProgress->sharedFlags |= D9C_SHARED_PROGRESS_FLAG_QUERY_TABLE;
+          }
+        }
+        if (envDefaultEnabled("DXMT9_SHARED_UPLOAD_RING")) {
+          const std::size_t ringBytes =
+              sizeof(D9CSharedUploadRingHeader) + D9CSharedUploadRingStorage::kDefaultCapacity;
+          auto ringLow = allocateLow4GB(ringBytes);
+          D9CSharedUploadRingHeader* rawHdr = nullptr;
+          std::shared_ptr<void> ringMemOwner;
+          if (ringLow.ptr && pointerFits32Bit(ringLow.ptr)) {
+            std::memset(ringLow.ptr, 0, sizeof(D9CSharedUploadRingHeader));
+            rawHdr = static_cast<D9CSharedUploadRingHeader*>(ringLow.ptr);
+            ringMemOwner = std::shared_ptr<void>(
+                ringLow.ptr, [ringLow](void*) noexcept { freeLow4GB(ringLow); });
+          } else if (ringLow) {
+            freeLow4GB(ringLow);
+          }
+          if (rawHdr && ringMemOwner) {
+            rawHdr->capacity = D9CSharedUploadRingStorage::kDefaultCapacity;
+            rawHdr->consumerOffset = 0u;
+            rawHdr->producerOffset = 0u;
+            rawHdr->failStop = 0u;
+            auto ringStorage = std::make_shared<D9CSharedUploadRingStorage>();
+            ringStorage->header = rawHdr;
+            ringStorage->data = reinterpret_cast<std::uint8_t*>(rawHdr + 1);
+            ringStorage->capacity = D9CSharedUploadRingStorage::kDefaultCapacity;
+            ringStorage->memoryOwner = std::move(ringMemOwner);
+            d->sharedUploadRing = std::move(ringStorage);
+            d->sharedQueueProgress->sharedUploadRingAddr =
+                static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(rawHdr));
+            d->sharedQueueProgress->sharedUploadRingCapacity =
+                D9CSharedUploadRingStorage::kDefaultCapacity;
+            d->sharedQueueProgress->sharedFlags |= D9C_SHARED_PROGRESS_FLAG_UPLOAD_RING;
+          }
+        }
         upper->directEncodeQueue()->setSharedProgress(
             d->sharedQueueProgress, d->sharedQueueProgressOwner);
       }
@@ -436,10 +516,72 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
       if (!q->obj || !q->pollState) return out;
       try {
         std::lock_guard lock(q->pollState->mutex);
-        out.ok = owner->dev().issueDirectWireQuery(q->obj, (flags & 2u) != 0,
+        const bool isBegin = (flags & 2u) != 0u;
+        out.ok = owner->dev().issueDirectWireQuery(q->obj, isBegin,
             seq, out.occlusionScopeChanged, out.activeOcclusionScope) >= 0;
         q->pollState->snapshot = owner->dev().captureQueryPollSnapshot(q->obj);
         q->pollState->snapshot.failed |= !out.ok;
+        if (q->sharedSlotIndex != D9C_SHARED_QUERY_INVALID_SLOT &&
+            owner->sharedQueryTable &&
+            q->sharedSlotIndex < D9CSharedQueryTableStorage::kSlotCount) {
+          auto& table = *owner->sharedQueryTable;
+          auto* slot = &table.slots[q->sharedSlotIndex];
+          auto* spin = &table.locks[q->sharedSlotIndex];
+          const auto runtimeUpper = owner->dev().upperDevice();
+          const std::uint32_t devEpoch = (runtimeUpper && runtimeUpper->directEncodeQueue())
+              ? runtimeUpper->directEncodeQueue()->sharedProgressEpochFast()
+              : static_cast<std::uint32_t>(q->pollState->snapshot.issueDeviceEpoch);
+          if (q->obj->type() == core::QueryType::Occlusion) {
+            if (isBegin) {
+              while (spin->test_and_set(std::memory_order_acquire)) {}
+              const auto tok =
+                  __atomic_load_n(&slot->activeToken, __ATOMIC_RELAXED) + 2u;
+              __atomic_store_n(&slot->activeToken, tok, __ATOMIC_RELEASE);
+              __atomic_store_n(&slot->readyGen, 0u, __ATOMIC_RELEASE);
+              spin->clear(std::memory_order_release);
+              if (out.ok && q->pollState->snapshot.occlusionResult) {
+                q->pollState->snapshot.occlusionResult->bindSharedSlot(
+                    slot, spin, owner->sharedQueryTable, tok,
+                    /*addBeginSentinel=*/true);
+                q->sharedBeginBound = true;
+              } else {
+                q->sharedBeginBound = false;
+              }
+            } else {
+              const std::uint64_t endGen = ++q->unixEndGen;
+              const auto occ = q->pollState->snapshot.occlusionResult;
+              if (q->sharedBeginBound && occ && occ->sharedSlot.slot == slot) {
+                q->sharedBeginBound = false;
+                occ->markSharedSlotEnd(endGen, seq, devEpoch, !out.ok,
+                                       /*hadBeginSentinel=*/true);
+              } else {
+                q->sharedBeginBound = false;
+                while (spin->test_and_set(std::memory_order_acquire)) {}
+                const auto tok =
+                    __atomic_load_n(&slot->activeToken, __ATOMIC_RELAXED) + 2u;
+                __atomic_store_n(&slot->activeToken, tok, __ATOMIC_RELEASE);
+                __atomic_store_n(&slot->endSeqId, seq, __ATOMIC_RELAXED);
+                __atomic_store_n(&slot->resultValue, 0u, __ATOMIC_RELAXED);
+                __atomic_store_n(&slot->epoch, devEpoch, __ATOMIC_RELAXED);
+                __atomic_store_n(&slot->failed, out.ok ? 0u : 1u, __ATOMIC_RELAXED);
+                __atomic_store_n(&slot->readyGen, endGen, __ATOMIC_RELEASE);
+                spin->clear(std::memory_order_release);
+              }
+            }
+          } else if (q->obj->type() == core::QueryType::Event && !isBegin) {
+            const std::uint64_t endGen = ++q->unixEndGen;
+            while (spin->test_and_set(std::memory_order_acquire)) {}
+            const auto tok =
+                __atomic_load_n(&slot->activeToken, __ATOMIC_RELAXED) + 2u;
+            __atomic_store_n(&slot->activeToken, tok, __ATOMIC_RELEASE);
+            __atomic_store_n(&slot->endSeqId, seq, __ATOMIC_RELAXED);
+            __atomic_store_n(&slot->resultValue, 1u, __ATOMIC_RELAXED);
+            __atomic_store_n(&slot->epoch, devEpoch, __ATOMIC_RELAXED);
+            __atomic_store_n(&slot->failed, out.ok ? 0u : 1u, __ATOMIC_RELAXED);
+            __atomic_store_n(&slot->readyGen, endGen, __ATOMIC_RELEASE);
+            spin->clear(std::memory_order_release);
+          }
+        }
         const auto encoded =
             q->pollState->encodedIssueCount.load(std::memory_order_relaxed);
         const auto admitted =

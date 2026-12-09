@@ -268,11 +268,28 @@ extern "C" uint32_t dxmt9c_query_release(D9CQuery* q) {
 }
 
 extern "C" int32_t dxmt9c_query_issue(D9CQuery* q, uint32_t flags) {
-  const auto result = q->device->iface->IssueQuery(q->obj, (flags & 2u) != 0);
+  const bool isBegin = (flags & 2u) != 0u;
+  const auto result = q->device->iface->IssueQuery(q->obj, isBegin);
   if (q->pollState) {
     auto snapshot = q->device->dev().captureQueryPollSnapshot(q->obj);
     snapshot.failed |= result < 0;
     std::lock_guard lock(q->pollState->mutex);
+    if (q->sharedSlotIndex != D9C_SHARED_QUERY_INVALID_SLOT &&
+        q->device && q->device->sharedQueryTable) {
+      auto& table = *q->device->sharedQueryTable;
+      auto* spin = &table.locks[q->sharedSlotIndex];
+      auto* slot = &table.slots[q->sharedSlotIndex];
+      while (spin->test_and_set(std::memory_order_acquire)) {}
+      const auto nextTok =
+          __atomic_load_n(&slot->activeToken, __ATOMIC_RELAXED) + 2u;
+      __atomic_store_n(&slot->activeToken, nextTok, __ATOMIC_RELEASE);
+      __atomic_store_n(&slot->readyGen, 0u, __ATOMIC_RELEASE);
+      spin->clear(std::memory_order_release);
+      q->sharedBeginBound = false;
+      if (!isBegin && result >= 0) {
+        ++q->unixEndGen;
+      }
+    }
     q->pollState->snapshot = std::move(snapshot);
   }
   return result;
@@ -289,6 +306,10 @@ extern "C" int32_t dxmt9c_query_get_data_wait_hint(
   if (outWaitKind) *outWaitKind = 0u;
   if (outEpoch) *outEpoch = 0u;
   return q->device->iface->GetQueryData(q->obj, data, size, flags);
+}
+
+extern "C" uint32_t dxmt9c_query_get_shared_slot(D9CQuery* q) {
+  return q ? q->sharedSlotIndex : D9C_SHARED_QUERY_INVALID_SLOT;
 }
 
 extern "C" uint32_t dxmt9c_query_get_data_size(D9CQuery* q) {

@@ -11,8 +11,57 @@
 
 #include <cstdlib>
 #include <new>
+#include <thread>
 
 namespace {
+bool dxmt9SharedUploadRingEnabled() noexcept {
+  static const bool enabled = []() {
+    const char* env = std::getenv("DXMT9_SHARED_UPLOAD_RING");
+    if (!env || !*env) {
+      return true;
+    }
+    return dxmt9::util::getenvFlag("DXMT9_SHARED_UPLOAD_RING");
+  }();
+  return enabled;
+}
+
+bool tryAllocSharedUploadRingAt(std::uint32_t writePos,
+                                std::uint32_t consumerPos,
+                                std::uint32_t capacity,
+                                std::uint32_t allocSize,
+                                std::uint32_t gap,
+                                std::uint32_t& outOffset,
+                                std::uint32_t& outNextWrite) noexcept {
+  if (capacity == 0u || allocSize + gap >= capacity) {
+    return false;
+  }
+  if (writePos >= consumerPos) {
+    if ((consumerPos == 0u && writePos + allocSize + gap <= capacity) ||
+        (consumerPos > 0u && writePos + allocSize < capacity)) {
+      outOffset = writePos;
+      outNextWrite = writePos + allocSize;
+      return true;
+    }
+    if (consumerPos > 0u && writePos + allocSize == capacity) {
+      outOffset = writePos;
+      outNextWrite = 0u;
+      return true;
+    }
+    if (allocSize + gap <= consumerPos) {
+      outOffset = 0u;
+      outNextWrite = allocSize;
+      return true;
+    }
+    return false;
+  }
+  if (writePos + allocSize + gap <= consumerPos) {
+    outOffset = writePos;
+    outNextWrite = writePos + allocSize;
+    return true;
+  }
+  return false;
+}
+
 bool dxmt9PeStageNoOverwriteBuffersEnabled() noexcept {
   static const bool enabled = []() {
     const char* env = std::getenv("DXMT9_PE_STAGE_NOOVERWRITE_BUFFERS");
@@ -1028,22 +1077,46 @@ HRESULT D3D9DeviceImpl::flushPeStagedBufferUploadsLocked() noexcept {
     if (!semanticRecorderState_) {
         return S_OK;
     }
-    auto& stagedRanges = semanticRecorderState_->peStagedUploadRanges;
-    const auto activeLocks = semanticRecorderState_->peStagedActiveLocks;
+    auto& state = *semanticRecorderState_;
+    auto& stagedRanges = state.peStagedUploadRanges;
+    const auto activeLocks = state.peStagedActiveLocks;
+    if (state.sharedUploadRingActive) {
+        if (stagedRanges.empty()) {
+            if (activeLocks == 0u && state.sharedUploadRingNeedsConsumerAdvance) {
+                const HRESULT hr = static_cast<HRESULT>(
+                    dxmt9c_device_upload_shared_ring_ranges(
+                        dev_, nullptr, 0u, state.sharedUploadRingWritePos));
+                if (SUCCEEDED(hr)) {
+                    state.sharedUploadRingNeedsConsumerAdvance = false;
+                }
+                return hr;
+            }
+            return S_OK;
+        }
+        const std::uint32_t producerArg =
+            (activeLocks == 0u) ? state.sharedUploadRingWritePos : 0xffffffffu;
+        const HRESULT hr = static_cast<HRESULT>(
+            dxmt9c_device_upload_shared_ring_ranges(
+                dev_, stagedRanges.data(),
+                static_cast<std::uint32_t>(stagedRanges.size()), producerArg));
+        stagedRanges.clear();
+        state.sharedUploadRingNeedsConsumerAdvance = (activeLocks > 0u);
+        return hr;
+    }
     if (stagedRanges.empty()) {
         if (activeLocks == 0u) {
-            semanticRecorderState_->peStagedUploadSize = 0u;
+            state.peStagedUploadSize = 0u;
         }
         return S_OK;
     }
     const HRESULT hr = static_cast<HRESULT>(dxmt9c_device_upload_buffer_ranges(
         dev_, stagedRanges.data(),
         static_cast<std::uint32_t>(stagedRanges.size()),
-        semanticRecorderState_->peStagedUploadBuf.get(),
-        static_cast<std::uint32_t>(semanticRecorderState_->peStagedUploadSize)));
+        state.peStagedUploadBuf.get(),
+        static_cast<std::uint32_t>(state.peStagedUploadSize)));
     stagedRanges.clear();
     if (activeLocks == 0u) {
-        semanticRecorderState_->peStagedUploadSize = 0u;
+        state.peStagedUploadSize = 0u;
     }
     return hr;
 }
@@ -1070,11 +1143,93 @@ bool D3D9DeviceImpl::TryAcquireStagedDynamicForChild(
     if (!recorderState_.commandChunkNegotiated) {
         return false;
     }
-    auto& stagedBuf = semanticRecorderState_->peStagedUploadBuf;
-    auto& stagedSize = semanticRecorderState_->peStagedUploadSize;
-    auto& stagedCapacity = semanticRecorderState_->peStagedUploadCapacity;
-    auto& stagedRanges = semanticRecorderState_->peStagedUploadRanges;
-    auto& activeLocks = semanticRecorderState_->peStagedActiveLocks;
+    auto& state = *semanticRecorderState_;
+    auto& stagedRanges = state.peStagedUploadRanges;
+    auto& activeLocks = state.peStagedActiveLocks;
+    if (!state.sharedUploadRingChecked) {
+        state.sharedUploadRingChecked = true;
+        const auto* sp = state.sharedQueueProgress;
+        if (dxmt9SharedUploadRingEnabled() && sp != nullptr &&
+            (__atomic_load_n(&sp->sharedFlags, __ATOMIC_ACQUIRE) &
+             D9C_SHARED_PROGRESS_FLAG_UPLOAD_RING) != 0u &&
+            sp->sharedUploadRingAddr != 0u &&
+            (sizeof(void*) == 8u || sp->sharedUploadRingAddr <= 0xffffffffull) &&
+            sp->sharedUploadRingCapacity >= 64u * 1024u) {
+            auto* hdr = reinterpret_cast<D9CSharedUploadRingHeader*>(
+                static_cast<std::uintptr_t>(sp->sharedUploadRingAddr));
+            state.sharedUploadRingHeader = hdr;
+            state.sharedUploadRingData = reinterpret_cast<std::byte*>(hdr + 1);
+            state.sharedUploadRingCapacity =
+                static_cast<std::uint32_t>(sp->sharedUploadRingCapacity);
+            state.sharedUploadRingWritePos = 0u;
+            state.sharedUploadRingActive = true;
+            try {
+                stagedRanges.reserve(256u);
+            } catch (...) {}
+        }
+    }
+    if (state.sharedUploadRingActive) {
+        constexpr std::uint32_t kGap = 64u;
+        const std::uint32_t allocSize = (size + 15u) & ~15u;
+        if (allocSize < size ||
+            allocSize + kGap >= state.sharedUploadRingCapacity / 2u) {
+            return false;
+        }
+        auto* hdr = state.sharedUploadRingHeader;
+        const auto* sp = state.sharedQueueProgress;
+        auto isFailStopped = [&]() noexcept {
+            return (hdr && __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u) ||
+                   (sp && __atomic_load_n(&sp->failStopOrLost, __ATOMIC_ACQUIRE) != 0u);
+        };
+        if (isFailStopped()) {
+            return false;
+        }
+        std::uint32_t off = 0u;
+        std::uint32_t nextW = 0u;
+        std::uint32_t r = __atomic_load_n(&hdr->consumerOffset, __ATOMIC_ACQUIRE);
+        if (!tryAllocSharedUploadRingAt(state.sharedUploadRingWritePos, r,
+                                        state.sharedUploadRingCapacity, allocSize,
+                                        kGap, off, nextW)) {
+            if (activeLocks != 0u) {
+                return false;
+            }
+            if (!stagedRanges.empty() || state.sharedUploadRingNeedsConsumerAdvance) {
+                if (FAILED(flushPeStagedBufferUploadsLocked())) {
+                    return false;
+                }
+            }
+            bool gotSpace = false;
+            for (std::uint32_t iter = 0u; iter < 4096u; ++iter) {
+                if (isFailStopped()) {
+                    return false;
+                }
+                r = __atomic_load_n(&hdr->consumerOffset, __ATOMIC_ACQUIRE);
+                if (tryAllocSharedUploadRingAt(state.sharedUploadRingWritePos, r,
+                                               state.sharedUploadRingCapacity,
+                                               allocSize, kGap, off, nextW)) {
+                    gotSpace = true;
+                    break;
+                }
+#if defined(__x86_64__) || defined(__i386__)
+                __builtin_ia32_pause();
+#endif
+                if ((iter & 63u) == 63u) {
+                    std::this_thread::yield();
+                }
+            }
+            if (!gotSpace) {
+                return false;
+            }
+        }
+        state.sharedUploadRingWritePos = nextW;
+        ++activeLocks;
+        outSrcOffset = off;
+        *outPtr = state.sharedUploadRingData + off;
+        return true;
+    }
+    auto& stagedBuf = state.peStagedUploadBuf;
+    auto& stagedSize = state.peStagedUploadSize;
+    auto& stagedCapacity = state.peStagedUploadCapacity;
     try {
         if (!stagedBuf) {
             stagedBuf.reset(new (std::nothrow) std::byte[kPeStagedUploadCapacity]);
@@ -1115,15 +1270,18 @@ void D3D9DeviceImpl::CommitStagedDynamicForChild(
     assertRecorderThreadConfined();
     PeRecorderGuard recorderLock(recorderState_.recorderMutex,
                                  recorderState_.recorderLockRequired);
-    const std::size_t stagedSize = semanticRecorderState_->peStagedUploadSize;
-    auto& stagedRanges = semanticRecorderState_->peStagedUploadRanges;
-    auto& activeLocks = semanticRecorderState_->peStagedActiveLocks;
+    auto& state = *semanticRecorderState_;
+    const std::size_t boundCapacity = state.sharedUploadRingActive
+        ? static_cast<std::size_t>(state.sharedUploadRingCapacity)
+        : state.peStagedUploadSize;
+    auto& stagedRanges = state.peStagedUploadRanges;
+    auto& activeLocks = state.peStagedActiveLocks;
     if (activeLocks > 0u) {
         --activeLocks;
     }
     if (!buffer.valid() || size == 0u ||
-        srcOffset > stagedSize ||
-        size > stagedSize - srcOffset) {
+        srcOffset > boundCapacity ||
+        size > boundCapacity - srcOffset) {
         return;
     }
     const std::uint32_t uploadFlags = isDiscard
@@ -1180,7 +1338,10 @@ HRESULT D3D9DeviceImpl::FlushStagedBufferUploadsIfPendingForChild() noexcept {
     if (!semanticRecorderState_) {
         return S_OK;
     }
-    return semanticRecorderState_->peStagedUploadRanges.empty()
+    const bool needAdvance = semanticRecorderState_->sharedUploadRingActive &&
+                             semanticRecorderState_->sharedUploadRingNeedsConsumerAdvance &&
+                             semanticRecorderState_->peStagedActiveLocks == 0u;
+    return (semanticRecorderState_->peStagedUploadRanges.empty() && !needAdvance)
         ? S_OK
         : flushPeStagedBufferUploadsLocked();
 }
@@ -1196,6 +1357,10 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(
             semanticRecorderState_->peStagedUploadRanges.clear();
             if (semanticRecorderState_->peStagedActiveLocks == 0u) {
                 semanticRecorderState_->peStagedUploadSize = 0u;
+            }
+            if (semanticRecorderState_->sharedUploadRingActive) {
+                semanticRecorderState_->sharedUploadRingNeedsConsumerAdvance = true;
+                (void)flushPeStagedBufferUploadsLocked();
             }
         }
         if (!clearPendingCommandChunk(
@@ -1214,7 +1379,10 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(
         return D3DERR_DEVICELOST;
     }
     if (semanticRecorderState_ &&
-        !semanticRecorderState_->peStagedUploadRanges.empty()) {
+        (!semanticRecorderState_->peStagedUploadRanges.empty() ||
+         (semanticRecorderState_->sharedUploadRingActive &&
+          semanticRecorderState_->sharedUploadRingNeedsConsumerAdvance &&
+          semanticRecorderState_->peStagedActiveLocks == 0u))) {
         const HRESULT stagedHr = flushPeStagedBufferUploadsLocked();
         if (FAILED(stagedHr)) {
             return stagedHr;

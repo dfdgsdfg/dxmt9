@@ -13,6 +13,7 @@
 #include "dxmt9_perf_counters.hpp"
 #include "dxmt9_metal_labels.hpp"
 #include "dxmt9/assert.hpp"
+#include "dxmt9/copy_materialization_ledger.hpp"
 #include "util/log/log.hpp"
 #include <algorithm>
 #include <chrono>
@@ -445,6 +446,45 @@ void CommandQueue::runDirectWireEncodeLoop() {
     if (auto* mutation = std::get_if<direct_wire::DirectManagedMutationTask>(&item.payload)) {
       if (!flushDeferred()) return;
       succeeded = mutation->applyFn && mutation->applyFn(mutation->applyCtx, *mutation);
+    } else if (auto* upload = std::get_if<direct_wire::DirectBufferUploadTask>(&item.payload)) {
+      bool valid = (upload->advanceConsumerOffset == 0xffffffffu ||
+                    upload->advanceConsumerOffset < upload->ringCapacity);
+      std::uint64_t copiedBytes = 0u;
+      if (valid) {
+        for (const auto& c : upload->copies) {
+          if (c.srcOffset > upload->ringCapacity ||
+              c.size > upload->ringCapacity - c.srcOffset ||
+              (c.size != 0u && (!c.dst || !upload->ringData))) {
+            valid = false;
+            break;
+          }
+          if (c.size != 0u) {
+            std::memcpy(c.dst, upload->ringData + c.srcOffset, c.size);
+            copiedBytes += c.size;
+          }
+        }
+      }
+      if (valid) {
+        if (copiedBytes != 0u) {
+          if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
+                  dxmt9::core::CopyMaterializationOwner::Unix)) {
+            dxmt9::core::CopyMaterializationEvent uploadEvent(
+                ledger, dxmt9::core::CopyMaterializationClass::GpuUploadCopy,
+                static_cast<std::size_t>(copiedBytes));
+          }
+        }
+        if (upload->ringHeader &&
+            upload->advanceConsumerOffset < upload->ringCapacity) {
+          __atomic_store_n(&upload->ringHeader->consumerOffset,
+                           upload->advanceConsumerOffset, __ATOMIC_RELEASE);
+        }
+        succeeded = true;
+      } else {
+        if (upload->ringHeader) {
+          __atomic_store_n(&upload->ringHeader->failStop, 1u, __ATOMIC_RELEASE);
+        }
+        succeeded = false;
+      }
     } else {
       auto& chunk = std::get<direct_wire::ValidatedWireChunk>(item.payload);
       // Stamp before encoding can commit a tail CB and race its completion.

@@ -47,16 +47,18 @@ normal_models=(
   QueryOcclusionResults
   QueueLifecycleRefinement
   SegmentedTransportV1
+  SharedQueryTable
+  SharedUploadRing
   ResourceLifetime
   StateBlockOrderedReplay
   WireObjectRegistry
   WsiPresenterReplacement
 )
 
-expected_normal_count=41
+expected_normal_count=43
 expected_progress_count=4
-expected_counterexample_count=107
-expected_cfg_count=152
+expected_counterexample_count=111
+expected_cfg_count=158
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -207,6 +209,10 @@ counterexample_models=(
   "SegmentedTransportV1|.lost-checkpoint.counterexample|Invariant RollbackRestoresCheckpoint is violated"
   "SegmentedTransportV1|.partial-ledger.counterexample|Invariant LedgerConserved is violated"
   "SegmentedTransportV1|.missing-wake.counterexample|Invariant WakeOnReclaim is violated"
+  "SharedQueryTable|.missing-pending-zero.counterexample|Invariant ReadExactSamples is violated"
+  "SharedQueryTable|.stale-gen-read.counterexample|Invariant NoStaleIssueRead is violated"
+  "SharedUploadRing|.overwrite-before-copy.counterexample|Invariant RingBytesPreserved is violated"
+  "SharedUploadRing|.draw-before-copy.counterexample|Invariant DrawSeesUploadedBytes is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept

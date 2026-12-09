@@ -621,3 +621,14 @@ tracing_batch_transport_spec = executable('dxmt9-tracing-batch-transport-spec',
   'tracing_batch_transport_spec.cpp', include_directories: [dxmt9_inc, include_directories('../../../src')],
   dependencies: dependency('threads'))
 test('dxmt9-tracing-batch-transport-spec', tracing_batch_transport_spec)
+
+shared_upload_ring_prop_spec = executable(
+  'dxmt9-shared-upload-ring-prop-spec',
+  'shared_upload_ring_prop_spec.cpp',
+  '../../../src/dxmt9/dxmt9_direct_encode_queue.cpp',
+  '../../../src/dxmt9/dxmt9_direct_wire_storage.cpp',
+  include_directories: [dxmt9_inc, include_directories('../../../src/dxmt9')],
+  dependencies: dependency('threads'),
+)
+test('dxmt9-shared-upload-ring-prop-spec', shared_upload_ring_prop_spec,
+     env: dxmt9_native_test_env)

@@ -30,6 +30,7 @@ namespace dxmt9 {
 
 namespace resources { struct Pool; }
 namespace pipeline { class Cache; }
+namespace direct_wire { struct DirectBufferUploadCopy; }
 
 // M6 — device capability snapshot. Computed once at device construction
 // from MTL probes (supportsFamily / supportsCounterSampling). Cached on
@@ -170,6 +171,14 @@ class Device {
                             data.subspan(range.srcOffset, range.size));
     }
     return true;
+  }
+  virtual bool prepareOffloadedBufferDataRanges(
+      std::span<const core::BufferRangeUploadSpec> /*ranges*/,
+      const std::uint8_t* /*ringData*/,
+      std::size_t /*ringCapacity*/,
+      std::vector<direct_wire::DirectBufferUploadCopy>& /*outOffloadCopies*/,
+      std::uint64_t& /*outOffloadBytes*/) {
+    return false;
   }
   // R-BACK-44.x — Managed buffer mutation offload. Defaulted to "not
   // available" so every stub/test backend keeps the synchronous upload path:

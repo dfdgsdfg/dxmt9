@@ -73,6 +73,7 @@
 #undef dxmt9c_device_commit_chunk
 #undef dxmt9c_device_commit_chunk_segmented
 #undef dxmt9c_device_upload_buffer_ranges
+#undef dxmt9c_device_upload_shared_ring_ranges
 #undef dxmt9c_device_draw_indexed_primitive
 #undef dxmt9c_device_draw_primitive_up
 #undef dxmt9c_device_draw_indexed_primitive_up
@@ -155,6 +156,7 @@
 #undef dxmt9c_query_issue
 #undef dxmt9c_query_get_data
 #undef dxmt9c_query_get_data_wait_hint
+#undef dxmt9c_query_get_shared_slot
 #undef dxmt9c_query_get_data_size
 #undef dxmt9c_query_get_type
 #undef dxmt9c_stateblock_addref

@@ -97,7 +97,10 @@ void MetalDirectBackendOps::resolveOcclusionContributions(
     for (std::size_t i = 0; i < c.scope->count; ++i) {
       if (completedOk)
         c.scope->results[i]->add(*c.samples);
-      c.scope->results[i]->pending.fetch_sub(1, std::memory_order_release);
+      if (c.scope->results[i]->pending.fetch_sub(
+              1, std::memory_order_acq_rel) == 1u) {
+        c.scope->results[i]->publishToSharedSlot();
+      }
     }
   }
 }

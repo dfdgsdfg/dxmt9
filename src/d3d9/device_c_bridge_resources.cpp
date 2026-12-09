@@ -245,6 +245,14 @@ extern "C" int32_t dxmt9c_device_upload_buffer_ranges(
                                            dataBytes);
 }
 
+extern "C" int32_t dxmt9c_device_upload_shared_ring_ranges(
+    D9CDevice* arg0, const D9CBufferRangeUpload* ranges, uint32_t rangeCount,
+    uint32_t newProducerOffset) {
+  DXMT9_TERMINAL_OR_RETURN(arg0);
+  return dxmt9p_device_upload_shared_ring_ranges(
+      arg0, ranges, rangeCount, newProducerOffset);
+}
+
 extern "C" int32_t dxmt9c_buffer_get_desc(D9CBuffer* arg0, D9CBufferDesc* arg1) {
   DXMT9_TERMINAL_OR_RETURN(arg0);
   return dxmt9p_buffer_get_desc(arg0, arg1);
