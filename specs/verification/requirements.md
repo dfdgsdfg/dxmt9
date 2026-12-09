@@ -133,8 +133,34 @@ Independent expected-failure configurations must expose partial adoption,
 fallback after effect, lost checkpoint, partial ledger, and missing wake. This
 model is protocol evidence only: it does not prove PE COM or bridge ABI bytes,
 allocator internals, Objective-C/Metal behavior, or final pixels. This remains
-active PE transport evidence, not a second rendering architecture; its native,
-GPU, locality and performance limitations remain explicit during cutover.
+transitional PE transport evidence during cutover to `SharedRingV1`, not a
+second rendering architecture.
+
+**R-VERIF-2.26** *(Shared-ring transport, conditional doorbell, and
+stream-ordered lifecycle.)* The `SharedRingTransport` formal model
+(`specs/verification/tla/SharedRingTransport.tla`) must prove bounded safety,
+weak-fair liveness, and expected-failure negative controls for DirectWireEncode
+over the Shared-Ring Flat Opcode Stream (`R-BACK-45.5`–`45.7`,
+`R-BACK-45.15`–`45.18`, `R-ARCH-6.24`–`6.25`):
+1. **Ring overwrite & forward-only `OP_WRAP` safety:** Producer writes never
+   overwrite unconsumed bytes (`tail - head <= ringSize`), and every `OP_WRAP`
+   advances `head`/`tail` strictly forward to the ring wrap boundary without
+   split packets or backward jumps.
+2. **Conditional doorbell lost-wakeup freedom:** When the Encode consumer sets
+   `consumerState = SLEEPING` and re-checks `tail` before blocking while PE
+   publishes `tail` before reading `consumerState`, no reachable state may
+   deadlock with `head < tail` and both threads idle.
+3. **Stream-ordered lifecycle & dual reclamation:** Hot Opcode Ring bytes
+   reclaim via `head` upon consumer copy/decode, while Bulk Transfer Pool slots,
+   `OP_BUFFER_REBIND` old backings, and deferred `OP_RELEASE_OBJECT` handles
+   remain valid until `completedSeqId >= lastUsedSeqId`.
+4. **Fail-stop & back-pressure liveness:** Ring-full or bulk-pool waits
+   eventually resume on `head`/`completedSeqId` advance or wake immediately on
+   `failStopOrLost = 1` with same-queue prefix drain.
+5. **Expected-failure controls:** Independent counterexample configs must fail
+   for lost-wakeup (reordered check/publish), ring overwrite, premature bulk-slot
+   reclaim before GPU waterline, premature `OP_RELEASE_OBJECT` before
+   `head`/`completedSeqId`, and split-packet wrap.
 
 ---
 

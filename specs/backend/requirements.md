@@ -7,12 +7,13 @@ tags: [specs, backend, requirements]
 
 # Backend Requirements
 
-DirectWireEncode is the sole backend execution architecture. The single-architecture
-cutover is in progress; removing legacy specifications is not evidence that every
-runtime owner has already been removed or that Wine performance qualification passed.
-The detailed execution contract is [DirectWireEncode requirements](direct-wire-encode/requirements.md)
-(`R-BACK-45.1`–`R-BACK-45.14`). Shared contracts below remain applicable.
-Retired requirement numbers are not reassigned.
+DirectWireEncode over a **Shared-Ring Flat Opcode Stream** is the sole target
+backend execution architecture (`docs/research/shared-ring-flat-opcode-stream.md`).
+`D9CCommandChunkSegmentedTransportV1` remains only as a temporary negotiated
+migration baseline under `D9CCommandChunkNegotiation`. Retired requirement
+numbers are never reassigned. The detailed execution contract is
+[DirectWireEncode requirements](direct-wire-encode/requirements.md)
+(`R-BACK-45.1`–`R-BACK-45.18`). Shared contracts below remain applicable.
 
 ## 1. Correctness of Translation
 
@@ -28,11 +29,14 @@ read/write dependencies; a draw must not read stale attachment contents.
 
 ## 2. Command Encoding
 
-**R-BACK-2.1** Only the dedicated Encode thread may translate admitted wire records
-to Metal; the application thread performs synchronous ingress, not Metal encoding.
+**R-BACK-2.1** Only the dedicated Encode thread may consume the shared-ring
+flat opcode stream and translate commands to Metal; the application thread writes
+flat POD opcodes and issues conditional wakes, never Metal encoding.
 
-**R-BACK-2.2** Ingress and Encode must communicate through a bounded FIFO with
-explicit back-pressure, stop/failure wakeups and completion-based reclamation.
+**R-BACK-2.2** Producer and Encode must communicate through a bounded
+shared-ring FIFO (`head`/`tail`) plus a bounded WoW64 Bulk Transfer Pool with
+explicit back-pressure, stop/failure wakeups, decode-time `head` reclamation,
+and GPU completion-based bulk/resource reclamation.
 
 **R-BACK-2.3** Warm-path encoding must reuse bounded storage rather than allocate
 per draw/state operation from the system heap.
@@ -46,32 +50,45 @@ D3D9 aspect/rectangle semantics; incompatible boundaries must flush pending clea
 **R-BACK-2.6** Attachment changes and hazards must terminate the active encoder.
 Stores default to preservation; relaxation requires a separate explicit proof.
 
-**R-BACK-2.7** Hot-path state, draw, clear and surface traffic must use committed chunks.
+**R-BACK-2.7** Hot-path state, draw, clear, and surface traffic must flow through
+the negotiated flat opcode stream (shared ring, or `SegmentedTransportV1` only
+during cutover).
 
-**R-BACK-2.8** One committed chunk must require one PE/unix bridge operation, not
-one crossing per D3D9 state or draw call.
+**R-BACK-2.8** Hot-path submission must elide `wine_unix_call` doorbells while
+the Encode consumer is active (`R-BACK-45.17`), achieving fewer than one bridge
+call per command batch rather than one crossing per D3D9 operation or chunk.
 
-**R-BACK-2.9** Synchronous ingress must reject malformed records, ranges and stale
-handles before admission and before externally visible state mutation.
+**R-BACK-2.9** The Encode consumer must copy each shared-ring packet once into
+private local storage before validating bounds, alignment, integer overflow,
+and handle identities (`R-BACK-45.18`), rejecting malformed input before any
+Metal effect.
 
-**R-BACK-2.10** Negotiated command-count and byte limits must bound each chunk.
+**R-BACK-2.10** Bounded ring capacity, packet size limits, and Bulk Transfer
+Pool budgets (`R-BACK-45.15`) must bound all inflight work.
 
 **R-BACK-2.11** The wire ABI must remain POD, fixed-layout, versioned and pointer-free.
 
 **R-BACK-2.12** Present metadata, presentation and completion attach only to the
-chunk's tail command buffer; prefix completion cannot retire the logical chunk.
+batch's tail command buffer; prefix completion cannot retire the logical batch.
 
-**R-BACK-2.13** The queue owns admission, encode, submission, completion and reclaim.
-Retained resources and concrete backing leases survive until their sequence completes.
+**R-BACK-2.13** The Encode/Queue layer owns stream consumption, submission,
+completion, and dual reclamation: Hot Opcode Ring bytes reclaim via `head` upon
+decode, while Bulk Transfer Pool slots, deferred `OP_RELEASE_OBJECT` handles,
+and concrete backing leases survive until `completedSeqId >= lastUsedSeqId`.
 
-**R-BACK-2.14** Only ingress may borrow PE wire memory, and only during the call.
+*Retired:* `R-BACK-2.14` (synchronous per-chunk borrowed-span ingress) is
+retired and superseded by `R-BACK-45.15`–`R-BACK-45.18`.
 
-**R-BACK-2.15** Encode must read unix-owned validated bytes and captured backing identities.
+**R-BACK-2.15** Encode must validate and execute solely from its single-read
+local copy of ring packets and stream-ordered backing identities (`R-BACK-45.5`).
 
-**R-BACK-2.17** PE owns D3D9 semantics, bridge owns marshalling, unix ingress owns
-validation/capture, Encode owns effective state/Metal and Presenter owns drawables.
+**R-BACK-2.17** PE owns D3D9 semantics, dirty-delta filtering, and flat opcode
+writing; bridge owns control/doorbell marshalling; Encode owns copy-once TOCTOU
+validation, stream-ordered lifecycle, effective state, and Metal encoding;
+Presenter owns drawables.
 
-**R-BACK-2.18** Wire chunks must contain bounded header, record, handle and payload sections.
+*Retired:* `R-BACK-2.18` (four-section per-chunk wire envelope) is retired for
+the target shared-ring lane and superseded by `R-BACK-45.15`–`R-BACK-45.16`.
 
 **R-BACK-2.19** Headers must use fixed-width integer fields.
 
@@ -79,13 +96,15 @@ validation/capture, Encode owns effective state/Metal and Presenter owns drawabl
 
 **R-BACK-2.21** Wire schemas must contain no process-local pointers or containers.
 
-**R-BACK-2.22** References must use validated generation-qualified handle-table indices.
+**R-BACK-2.22** Resource and object references must use generation-qualified
+`{kind, objectId, generation}` identities validated against `WireObjectRegistry`.
 
 **R-BACK-2.24** Unsupported chunk versions must be rejected before effects.
 
 **R-BACK-2.25** Reserved wire fields must be zero and validated.
 
-**R-BACK-2.26** Ordinary state/draw recording must append bounded POD records.
+**R-BACK-2.26** Ordinary state/draw recording must append bounded 8-byte aligned
+POD flat opcode packets (`RingPacketHeader` + payload) into the shared ring.
 
 **R-BACK-2.28** Hazard decisions must use exact canonical resource identities,
 not probabilistic signals or timing.
@@ -168,17 +187,18 @@ to the declared identity. A chunk must contain one wire version only, and
 PE/unix negotiation plus the ABI-hash handshake must reject unsupported or
 mixed-version builds.
 
-**R-BACK-2.55** *(Canonical sparse draw packets.)* A canonical numeric-version-2
-draw record must store fixed draw arguments plus a canonical, typed section-
-descriptor array. Only changed state sections and required draw/UP data may ride
-the payload; absent sections mean no delta, while explicit null handle indices
-mean unbind. Section kinds must be unique and sorted, and every
-`{offset, byteSize, elementSize, count}` must pass overflow-safe alignment,
-non-overlap, and schema-size validation. The importer must preflight the complete
-record/chunk, including UP index, vertex, and inline-constant sections, before
+**R-BACK-2.55** *(Canonical sparse draw packets.)* A canonical draw packet must
+store fixed draw arguments plus a canonical, typed section-descriptor array (or
+inline sparse payload). Only changed state sections and required draw/UP data
+may ride the packet or Bulk Transfer Pool slice; absent sections mean no delta,
+while explicit null identities mean unbind. Section kinds must be unique and
+sorted, and every `{offset, byteSize, elementSize, count}` must pass
+overflow-safe alignment, non-overlap, and schema-size validation before
 applying any state.
 
-**R-BACK-2.56** PE retainers, ingress slabs and Encode scratch must preserve reusable capacity after warmup and use exact rollback checkpoints.
+**R-BACK-2.56** PE ring/bulk writers and Encode local scratch must preserve
+bounded reusable capacity after warmup and use exact rollback or fail-stop
+boundaries.
 
 ---
 
@@ -652,14 +672,16 @@ interface.
 **R-BACK-8.3** All Metal object handles passed across the boundary must be opaque
 integer handles, not Objective-C object pointers.
 
-**R-BACK-8.4** The thunk mechanism must be used at chunk/resource granularity, not
-per D3D9 draw or state operation. The intended hot-path call shape is
-`commitChunk()` plus coarse resource lifecycle/map operations.
+**R-BACK-8.4** The thunk mechanism must be used for conditional ring doorbell
+wakes, coarse resource/lifecycle synchronization, oversized fallback transfers,
+and WSI control—never per D3D9 draw or state operation and never unconditionally
+per command batch when the Encode consumer is active (`R-BACK-45.17`).
 
 **R-BACK-8.5** The Wine bridge must expose diagnostic counters for bridge calls and
-time spent in each bridge class. At minimum this includes chunk commits, resource
-create/destroy/map/unmap calls, frame-token waits, shader compiler calls, and any
-compatibility per-call draw/state fallback.
+time spent in each bridge class. At minimum this includes ring doorbell wakes,
+elided wakes, ring-full waits, Bulk Transfer Pool allocations and oversized
+fallbacks, resource create/destroy/map/unmap calls, frame-token waits, shader
+compiler calls, and any compatibility fallback.
 
 ---
 

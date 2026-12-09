@@ -1,28 +1,27 @@
 ---
 type: "Spec Gap"
 title: "Direct Wire-to-Metal Encode Gaps"
-description: "Implementation and verification evidence gaps for the CPU-first direct wire-to-Metal encode lane (R-BACK-45.x)."
-tags: [specs, backend, direct-wire-encode, gap]
+description: "Implementation and verification evidence gaps for DirectWireEncode over Shared-Ring Flat Opcode Stream (R-BACK-45.x)."
+tags: [specs, backend, direct-wire-encode, shared-ring, gap]
 ---
 
 # Direct Wire-to-Metal Encode — Gaps
 
-Domain-owned tracker for [`requirements.md`](requirements.md) (`R-BACK-45.1`–`R-BACK-45.14`)
+Domain-owned tracker for [`requirements.md`](requirements.md) (`R-BACK-45.1`–`R-BACK-45.18`)
 and [`spec.md`](spec.md). Root backend rollup: [`../gap.md`](../gap.md).
 
-DirectWireEncode is the sole documented architecture. Single-architecture
-cutover is in progress; legacy serial/FrameGraph/RenderTape/ReplayOffload
-providers are retired rather than rollback choices. T03–T12 implementation
-and T13 native fake-backend coverage are present. Existing tests of historical
-opt-in routing do not establish completed runtime deletion or qualify Wine
-performance. T17 Wine wild correctness and T18 observer-off matched performance
-are next; deterministic GPU evidence remains separately required.
+DirectWireEncode over the Shared-Ring Flat Opcode Stream is the sole target
+execution architecture; `D9CCommandChunkSegmentedTransportV1` remains only as a
+temporary negotiated migration baseline under `D9CCommandChunkNegotiation`.
+Former serial/FrameGraph/RenderTape/ReplayOffload providers are retired.
 
 | Area | Status | Current evidence | Missing work | Requirements |
 |---|---|---|---|---|
-| Formal TLA+ lifecycle & ordering model | implemented (bounded Stage 1) | `DirectWireEncodeLifecycle.tla`: TLC safety and separate weak-fair progress each pass with **5,443 distinct / 10,559 generated** states; checks FIFO chunk/mutation execution, current-generation snapshot/lease capture, local pre-effect rejection, slab exclusivity/read lifetime, sequence/Present identity and monotonic waterlines, tail-only completion, lease retirement, same-queue failure drain and no retry/inline completion. Progress proves eventual admitted-chunk settlement, failure fail-stop, and Present completion or explicit failure. All four targeted negative controls fail as intended; registered in `scripts/check/verify_tla.sh` / `dxmt9-verify-tla`. | T03 native predicates bind admission, FIFO head selection, slab release, retirement/drain and waterline safety projections; runtime owner integration remains open. Bounds: two ingress attempts, two recycled slabs/backings, one Managed mutation, at most two sub-CBs. Structural validation and arena capture are abstract atomic transactions; no parser bytes, C++ memory ordering, allocation implementation, shader ABI, Metal driver, unbounded generation wrap or pixels are proved. Scheduler/GPU/fence fairness is assumed. | `R-BACK-45.5`–`45.7`, `R-BACK-45.12`, `R-VERIF-1.5` |
-| Formal TLA+ dirty-state, clear, & hazard refinement | implemented (bounded Stage 1) | `DirectWireStateRefinement.tla`: TLC passes **1,680 distinct / 1,680 generated** states (56 initial states), checking `DrawBindingMatchesReference`, `ObservedAttachmentsMatchReference`, `NoActivePassRawRead`, `EffectiveStateMatchesReference`, `PendingClearRefinement`, `ClosedPassHasNoWrites`, and `TypeOK`. Covers A→B→A, reopen without mutation, pass switch/sub-CB/barrier/post-blit boundaries, canonical texture aliases, independent color/depth/stencil, overlapping clear coalescing, draw load-action consumption, RT-switch/barrier/partial-clear/chunk-end flush. All three targeted negative controls fail; registered in the full gate. | T03 native predicates bind dirty-mask, pending-clear eligibility/flush and canonical hazard safety projections; full decoder/fake-backend integration remains open. Bounds: one binding domain/one-bit dirty masks, two canonical textures, two regions per aspect and symbolic 0/1 contents in a finite distinguishing grammar; not arbitrary opcode sequences, full binding masks, shader ABI, precision, concrete pixel values, MSAA, store relaxation, C++ memory ordering or Metal behavior. No liveness claim is needed for this synchronous interpreter. | `R-BACK-45.8`–`45.11`, `R-VERIF-1.5` |
-## Stage 1 TLC results
+| Formal TLA+ lifecycle & ordering model (baseline) | implemented (bounded Stage 1) | `DirectWireEncodeLifecycle.tla`: TLC safety and separate weak-fair progress each pass with **5,443 distinct / 10,559 generated** states; all four targeted negative controls fail as intended; registered in `scripts/check/verify_tla.sh` / `dxmt9-verify-tla`. | Covers `SegmentedTransportV1` slab ingress baseline; does not cover shared-ring `head`/`tail`, `OP_WRAP`, or conditional doorbell wakeups. | `R-BACK-45.5`–`45.7`, `R-BACK-45.12`, `R-VERIF-1.5` |
+| Formal TLA+ dirty-state, clear, & hazard refinement | implemented (bounded Stage 1) | `DirectWireStateRefinement.tla`: TLC passes **1,680 distinct / 1,680 generated** states (56 initial states); all three targeted negative controls fail; registered in `verify_tla.sh`. | Preserve model/code binding as decoder consumes shared-ring flat opcode packets and `OP_BUFFER_REBIND`. | `R-BACK-45.8`–`45.11`, `R-VERIF-1.5` |
+| Formal TLA+ shared-ring transport & wake protocol (`SharedRingTransport.tla`) | not started | None yet. | Model monotonic `head`/`tail`, forward-only `OP_WRAP`, `ACTIVE`/`SLEEPING` doorbell elision (lost-wakeup freedom), stream-ordered `OP_BUFFER_REBIND` / deferred `Release`, dual reclamation, and `failStopOrLost` drain + negative controls (`R-VERIF-2.26`). | `R-BACK-45.5`–`45.7`, `R-BACK-45.15`–`45.18`, `R-VERIF-2.26` |
+
+## Stage 1 TLC results (SegmentedTransportV1 baseline)
 
 Direct runs use TLC 2.19 (08 August 2024, revision `5a47802`), one worker, with `CHECK_DEADLOCK FALSE` in every
 configuration. Counts below are **distinct / generated**; expected failures
@@ -41,17 +40,12 @@ stop at their first targeted invariant violation and are not exhaustive graphs.
 | `lost-pending-clear.counterexample.cfg` | expected failure (exit 12) | 841 / 841 | `ObservedAttachmentsMatchReference` |
 | `missed-raw-hazard.counterexample.cfg` | expected failure (exit 12) | 561 / 785 | `NoActivePassRawRead` |
 
-The pruned full `bash scripts/check/verify_tla.sh` suite contains **37 safety +
-4 progress + 98 expected-failure configurations = 139**. The Stage 1 results
-above retain their original finite bounds; deleting legacy models adds no
-new GPU or performance evidence.
-
-## Remaining qualification gates
+## Remaining implementation and qualification gates
 
 | Area | Status | Current evidence | Missing work | Requirements |
 |---|---|---|---|---|
-| Runtime cutover | partial | Single-architecture specification and direct ingress/state/encode/completion implementation | Finish runtime owner deletion; no serial fallback or provider selector is part of the target architecture | `R-BACK-45.1`–`45.4` |
-| Native binding | partial | Shared predicates, storage/state tests and fake-backend coverage | Preserve full opcode, failure, warm-allocation and observer-disabled coverage through cutover | `R-BACK-45.2`–`45.13`, `R-VERIF-1.6` |
-| Deterministic GPU oracle | partial | Existing shader/readback and focused live routing smoke are narrower than complete parity | Complete FFP, SM2/3, UP, TriangleFan, aspect clears, query, MSAA and surface-op qualification against independent D3D9 semantics | `R-VERIF-1.7` |
-| T17 Wine wild correctness | not started | No full-workload closure claimed here | Supervised 3DMark05 GT1/GT2/GT3, 3DMark06, SFIV and S.T.A.L.K.E.R. CoP correctness with clean visuals and zero GPU errors | `R-BACK-45.14`, `R-VERIF-1.8` |
-| T18 performance | not started | No end-to-end performance verdict implied by cutover | Matched observer-off ABBA CPU/FPS and bridge-budget comparisons on the named workloads; record binary/config identity | `R-BACK-45.14`, `R-BENCH-2.3`–`2.5` |
+| `SharedRingV1` negotiation, Control Page, Hot Ring & WoW64 Bulk Pool | not started | `D9CCommandChunkNegotiation`, `D9CSharedQueueProgress`, and `Low4GBBackingBudget` exist as baseline primitives (`include/dxmt9/device_c.h`, `include/dxmt9/core_low4gb_backing.hpp`). | Add `SharedRingV1` transport capability negotiation, cache-line isolated 4 KiB Control Page, low-4GB 2–4 MiB power-of-two Hot Opcode Ring, bounded 8–16 MiB Bulk Transfer Pool, oversized fallback, and conditional doorbell wake (`ACTIVE`/`SLEEPING` + adaptive relax). | `R-BACK-45.1`–`45.4`, `R-BACK-45.15`–`45.17` |
+| Stream-ordered lifecycle (`OP_BUFFER_REBIND`, `OP_RELEASE_OBJECT`, lock-free `GetData`) | not started | Baseline synchronous ingress capture (`device_c_direct_wire_ingress.cpp`) exists for `SegmentedTransportV1`. | Replace hot-path `resolveAndRetain` / `ChunkBufferBindingSnapshot` capture with deferred `OP_RELEASE_OBJECT`, inline `OP_BUFFER_REBIND` on `Lock(DISCARD)`, `lastReferencedTail` drains on `Texture`/`Surface` `Lock`, and lock-free `D9CSharedQueueProgress::completedSeqId` polling in `GetData()`. | `R-BACK-45.5`–`45.7` |
+| Copy-once TOCTOU decoder & wrap/fuzz native suite | partial (baseline predicates exist) | `DirectWireSlabPool` + `kRecordRules` + fake-backend tests cover `SegmentedTransportV1`. | Implement single-pass copy-once ring reader (`OP_WRAP` forward-only wrap, integer-overflow checks, `failStopOrLost` terminal drain) and add concurrent TOCTOU-mutation, wraparound, and fuzz tests in `tests/native/`. | `R-BACK-45.16`, `R-BACK-45.18`, `R-VERIF-1.6` |
+| Deterministic GPU oracle | partial | Existing shader/readback and focused live routing smoke cover baseline draws. | Complete FFP, SM2/3, UP, TriangleFan, aspect clears, query, MSAA, and surface-op parity against independent D3D9 semantics on the shared-ring lane. | `R-VERIF-1.7` |
+| Wild correctness & boundary-isolated B1–B3 performance gate | not started | Baseline `SegmentedTransportV1` wiring exists. | Supervised 3DMark05 GT1/GT2/GT3, 3DMark06, SFIV, and S.T.A.L.K.E.R. CoP correctness plus matched observer-off ABBA FPS and boundary-isolated B1/B2/B3 (`docs/research/boundary-benchmarks.md`) proof before making `SharedRingV1` default. | `R-BACK-45.14`, `R-BENCH-2.3`–`2.5`, `R-VERIF-1.8` |

@@ -1,71 +1,78 @@
 ---
 type: "Spec"
 title: "Backend Specification"
-description: "Single-architecture wire-to-Metal execution and shared ownership."
-tags: [specs, backend, spec]
+description: "Single-architecture DirectWireEncode over Shared-Ring Flat Opcode Stream execution and shared ownership."
+tags: [specs, backend, shared-ring, spec]
 ---
 
 # Backend Specification
 
 ## Execution architecture
 
-[DirectWireEncode](direct-wire-encode/spec.md) is the sole backend architecture.
-The serial final-slot, replay-offload, FrameGraph, RenderTape, CPU-ready,
-EncodeSession and parallel-pass providers are retired, not fallback modes.
-Single-architecture cutover remains in progress; source deletion and T17/T18
-Wine correctness/performance qualification are separate gates.
+[DirectWireEncode](direct-wire-encode/spec.md) over a **Shared-Ring Flat Opcode
+Stream** is the sole target backend execution architecture. `SegmentedTransportV1`
+remains only as a temporary negotiated migration baseline under
+`D9CCommandChunkNegotiation`. The serial final-slot, replay-offload,
+FrameGraph, RenderTape, CPU-ready, EncodeSession, and parallel-pass providers
+are retired, not fallback modes.
+
+Prior art and design mapping are documented in
+[`docs/research/shared-ring-flat-opcode-stream.md`](../../docs/research/shared-ring-flat-opcode-stream.md).
 
 ```mermaid
 flowchart LR
-  PE[PE state and V2 recorder] --> Bridge[winemetal bridge]
-  Bridge --> Ingress[Validate / own bytes / capture backing leases]
-  Ingress --> FIFO[Bounded chunk + mutation FIFO]
-  FIFO --> Encode[Encode thread: state deltas / clear / hazards / Metal]
-  Encode --> GPU[Metal tail completion]
-  GPU --> Finish[Sequence waterlines / reclaim]
+  PE["PE state shadow + dirty-delta ring writer"] -->|"zero-copy write + atomic tail"| RING["Shared Control Page + Hot Opcode Ring + WoW64 Bulk Pool"]
+  PE -.->|"conditional wine_unix_call doorbell"| ENC["Encode thread: copy-once validate + DirectEncodeState + Metal"]
+  RING -->|"single-pass decode (reclaims head)"| ENC
+  ENC -->|"Metal CBs + GPU waterline"| GPU["GPU / Finish: reclaim bulk pool & OP_RELEASE_OBJECT"]
 ```
 
 ## Ownership and data boundaries
 
 | Owner | Responsibility |
 |---|---|
-| PE D3D9 | COM validation, getters, state blocks and pointer-free V2 recording |
-| PE bridge | ABI marshalling only; no Metal or Objective-C ownership |
-| Unix ingress | Complete bounds/handle validation, owned wire copy, concrete backing capture and retained leases |
-| Queue | FIFO admission, monotonic sequences, bounded residency and one drain fence |
-| Encode thread | Persistent flat state, dirty domains, constant uploads, lazy pass transitions, shaders/PSO/DSS and Metal calls |
-| Presenter | Drawable acquisition, layer policy and tail Present |
-| GPU/Finish | Ordered completion and safe resource/backing/slab reclamation |
+| PE D3D9 | COM validation, getters, state blocks, dirty-delta filtering, and flat POD `RingPacketHeader` + payload writes |
+| PE bridge | ABI marshalling only: negotiation, conditional doorbell wake, oversized fallback, hard sync drains, and WSI bootstrap |
+| Shared Ring + Bulk Pool | Cache-line split 4 KiB Control Page (`tail` vs `head` / `consumerState` / `D9CSharedQueueProgress`), 2–4 MiB low-4GB Hot Opcode Ring (`OP_WRAP`), and 8–16 MiB WoW64 Bulk Transfer Pool |
+| Encode thread | Copy-once TOCTOU validation, stream-ordered `OP_BUFFER_REBIND` / `OP_RELEASE_OBJECT`, persistent flat `DirectEncodeState`, dirty domains, lazy pass transitions, PSO/DSS, and Metal calls |
+| Presenter | Drawable acquisition, layer policy, and tail Present |
+| GPU/Finish | Ordered completion (`completedSeqId` / `presentCompletedSeqId`) and safe resource / bulk-pool / backing reclamation |
 
-Borrowed PE memory must not escape ingress. Raw wire slabs may recycle only
-after decoding stops reading; resource leases remain completion-owned.
-Managed mutations and chunks share FIFO order so later draws observe unlock bytes.
-The bridge ABI is unchanged and PE/unix generated tables still build in lockstep.
+Shared ring bytes are writable by PE until `tail` advances and are copied once
+into Encode-thread private scratch before validation and Metal encoding;
+validation never trusts in-place ring bytes across a second read. Hot Opcode
+Ring space (`head`) reclaims immediately on decode/copy; Bulk Transfer Pool
+slots, deferred `OP_RELEASE_OBJECT` handles, and backing leases remain
+completion-owned until `completedSeqId >= lastUsedSeqId`.
 
 ## Runtime ordering and failures
 
-Ingress rejects malformed/stale input before queue publication and releases local
-retention on rejection. Admission waits only on bounded capacity and wakes on
-completion, stop or failure. Encode applies records once in wire order, uses exact
-canonical attachment aliases, re-emits all required state after encoder reopen,
-and flushes pending clears at incompatible boundaries.
+PE writes flat packets contiguously (emitting forward-only `OP_WRAP` when
+trailing ring bytes are insufficient), publishes `tail` with release + seq_cst
+fence ordering, and skips `wine_unix_call` whenever `consumerState == ACTIVE`.
+The Encode thread spins briefly when empty, sets `consumerState = SLEEPING`,
+and re-checks `tail` before blocking.
 
-Only tail completion advances logical chunk/Present waterlines. A failure after
-prefix submission must drain that same-queue prefix before lease release, poison
-admission and wake waiters; it must never retry effects or report inline success.
-Reset/shutdown drain the FIFO and GPU before mutating worker-owned state.
+Any malformed header, integer overflow, invalid `OP_WRAP`, or stale handle
+triggers terminal `DirectEncodeQueue::enterFailStop()` and publishes
+`D9CSharedQueueProgress::failStopOrLost = 1` without executing Metal effects;
+any failure after prefix sub-CB submission drains that same-queue prefix before
+releasing leases, poisons admission, and wakes all waiters. `Reset`/shutdown
+drain the ring/FIFO and GPU before mutating worker-owned state.
 
 ## Shared contracts and verification
 
-- [Backend requirements](requirements.md): translation, shaders, PSO caches,
-  resources, presentation, multisampling and Wine boundary contracts.
+- [Backend requirements](requirements.md): translation, command encoding, PSO
+  caches, resources, presentation, multisampling, and Wine boundary contracts.
+- [DirectWireEncode spec](direct-wire-encode/spec.md): detailed memory layout,
+  `RingPacketHeader`, stream-ordered lifecycle, and opcode routing.
 - [Surface operations](surface-ops/spec.md): copy/fill/scale/readback semantics.
-- [Lock-scope refinement](lock-scope-refinement.md): retained preparation,
-  captured-backing stamps and upload synchronization; retained as a bounded
-  synchronization contract, not an alternative execution architecture.
-- [Verification suite](../verification/spec.md): active TLA+ inventory and its scope.
-- [DirectWireEncode gaps](direct-wire-encode/gap.md): native/GPU qualification and
-  the next T17 wild correctness / T18 observer-off performance gates.
+- [Lock-scope refinement](lock-scope-refinement.md): bounded synchronization
+  contract for texture/surface upload and lock scopes.
+- [Verification suite](../verification/spec.md): active TLA+ inventory and its
+  scope (`R-VERIF-2.26` tracks `SharedRingTransport.tla`).
+- [DirectWireEncode gaps](direct-wire-encode/gap.md): shared-ring migration
+  implementation, native TOCTOU/wrap tests, GPU oracle, and performance gates.
 
 No bounded formal model alone proves shader ABI bytes, Metal behavior, pixels,
-C++ memory ordering or end-to-end performance.
+C++ memory ordering, or end-to-end performance.
