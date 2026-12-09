@@ -687,3 +687,15 @@ surface_upload_ring_prop_spec = executable(
 )
 test('dxmt9-surface-upload-ring-prop-spec', surface_upload_ring_prop_spec,
      env: dxmt9_native_test_env)
+
+cross_chunk_render_graph_prop_spec = executable(
+  'dxmt9-cross-chunk-render-graph-prop-spec',
+  'cross_chunk_render_graph_prop_spec.cpp',
+  '../../../src/dxmt9/dxmt9_direct_metal_encoder_core.cpp',
+  '../../../src/dxmt9/dxmt9_direct_encode_state.cpp',
+  '../../../src/dxmt9/dxmt9_direct_wire_storage.cpp',
+  include_directories: [dxmt9_inc, include_directories('../../../src/dxmt9')],
+  dependencies: dxmt9_util_dep,
+)
+test('dxmt9-cross-chunk-render-graph-prop-spec', cross_chunk_render_graph_prop_spec,
+     env: dxmt9_native_test_env)

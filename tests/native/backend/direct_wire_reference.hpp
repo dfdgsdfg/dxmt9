@@ -121,8 +121,10 @@ public:
     }
     return true;
   }
-  void closeRenderPass() override { closeRenderPassWithDiscard(0u); }
-  void closeRenderPassWithDiscard(std::uint8_t discardAspects) override {
+  void closeRenderPass() override { closeRenderPassWithDiscard(0u, 0u); }
+  void closeRenderPassWithDiscard(std::uint8_t discardAspects,
+      std::uint8_t colorDiscardMask = 0u) override {
+    (void)colorDiscardMask;
     events.push_back(BackendEvent::Close);
     closeDiscards.push_back(discardAspects);
     passOpen = false;

@@ -129,6 +129,7 @@ public:
       std::chrono::milliseconds timeout, std::uint64_t lastDeferredSeq = 0,
       bool allowManagedMutation = false);
   bool hasNextWireChunkReady() const;
+  std::size_t peekQueuedWireChunkLookahead(std::span<ChunkLookaheadView> out) const noexcept;
   bool markItemEncoded(std::uint64_t fifoOrdinal);
   // On rejection ownership stays with the caller; never drops live GPU leases.
   bool recordPendingCompletion(DirectWireCompletionRecord&& completion);

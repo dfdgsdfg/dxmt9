@@ -172,4 +172,12 @@ struct ValidatedWireChunk {
   std::optional<DirectWireCompletionRecord> splitForCompletion() noexcept;
 };
 
+struct ChunkLookaheadView {
+  std::span<const std::byte> slab{};
+  std::span<const DirectWireHandleRef> handles{};
+  std::uint32_t recordCount = 0u;
+  bool hasPresent = false;
+  bool hasReadback = false;
+};
+
 } // namespace dxmt9::direct_wire

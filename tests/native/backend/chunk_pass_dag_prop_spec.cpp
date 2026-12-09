@@ -316,16 +316,18 @@ struct TbdrOracleOps final : public DirectMetalBackendOps {
     return true;
   }
 
-  void closeRenderPass() override { closeRenderPassWithDiscard(0u); }
+  void closeRenderPass() override { closeRenderPassWithDiscard(0u, 0u); }
 
-  void closeRenderPassWithDiscard(std::uint8_t lateDiscardAspects) override {
+  void closeRenderPassWithDiscard(std::uint8_t lateDiscardAspects,
+      std::uint8_t colorDiscardMask = 0u) override {
     if (!passOpen) return;
     const std::uint8_t dsDiscard = static_cast<std::uint8_t>(
         activeHints.dsDiscardMask | lateDiscardAspects);
     for (std::size_t s = 0u; s < openRts.size(); ++s) {
       const int idx = surfIndexForRt(openRts[s]);
       if (idx < 0) continue;
-      if ((activeHints.colorDiscardMask & (1u << s)) != 0u) {
+      if ((activeHints.colorDiscardMask & (1u << s)) != 0u ||
+          ((activeHints.deferColorStoreMask & colorDiscardMask & (1u << s)) != 0u)) {
         sutMem[idx] = {kGarbage, kGarbage};
         ++colorDiscards;
       } else {

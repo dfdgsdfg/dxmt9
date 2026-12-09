@@ -15,19 +15,20 @@
 namespace dxmt9::direct_wire {
 
 struct PassDagHints {
-  std::uint8_t colorDiscardMask = 0u;  // bits 0..3 -> RT0..RT3 MTLStoreActionDontCare
-  std::uint8_t dsDiscardMask = 0u;     // bit 1 (2u) = Depth, bit 2 (4u) = Stencil
+  std::uint8_t colorDiscardMask = 0u;     // bits 0..3 -> RT0..RT3 MTLStoreActionDontCare
+  std::uint8_t deferColorStoreMask = 0u;  // bits 0..3 -> RT0..RT3 MTLStoreActionUnknown
+  std::uint8_t dsDiscardMask = 0u;        // bit 1 (2u) = Depth, bit 2 (4u) = Stencil
   bool deferDsStore = false;
   bool passUsesDepth = true;
   bool passUsesStencil = true;
   bool valid = false;
 };
 
-// Zero-allocation per-chunk render-pass DAG and backward TBDR liveness analyzer.
+// Zero-allocation per-chunk and cross-chunk render-pass DAG and backward TBDR liveness analyzer.
 // One instance lives on DirectMetalEncoder so chunk decoding stays heap-free.
 class ChunkPassDag {
 public:
-  static constexpr std::size_t kMaxEvents = 128u;
+  static constexpr std::size_t kMaxEvents = 256u;
   static constexpr std::size_t kMaxTrackedTextures = 64u;
   static constexpr std::size_t kMaxPassSampledTex = 20u;
 
@@ -35,6 +36,7 @@ public:
     Pass = 0,
     Clear = 1,
     Barrier = 2,
+    Present = 3,
   };
 
   struct DagEvent {
@@ -44,6 +46,7 @@ public:
     std::array<std::uint64_t, 4> rtOwningTex{};
     std::uint64_t dsHandle = 0u;
     std::uint64_t dsOwningTex = 0u;
+    std::uint64_t presentSourceOwningTex = 0u;
     std::array<std::uint64_t, kMaxPassSampledTex> sampledTexIds{};
     std::uint8_t sampledTexCount = 0u;
     std::uint8_t pendingClearAspects = 0u;
@@ -55,6 +58,7 @@ public:
     bool hitQuery = false;
     bool readsAllTextures = false;
     bool openAtChunkEnd = false;
+    bool isLookahead = false;
     PassDagHints hints{};
   };
 
@@ -73,7 +77,7 @@ public:
     if (!valid_) return nullptr;
     while (lookupCursor_ < eventCount_) {
       const auto& ev = events_[lookupCursor_];
-      if (ev.kind == EventKind::Pass) {
+      if (ev.kind == EventKind::Pass && !ev.isLookahead) {
         if (ev.firstDrawRecordIndex == recordIndex) {
           ++lookupCursor_;
           return &ev.hints;
@@ -102,28 +106,12 @@ public:
              ResolveOwningTexIdFn&& resolveOwningTexId,
              ResolveSampledTexOwningIdFn&& resolveSampledTexOwningId,
              ResolveSampledMaskFn&& resolveSampledMaskForShaders,
-             ResolveClearFactsFn&& resolveClearFacts) noexcept {
+             ResolveClearFactsFn&& resolveClearFacts,
+             std::span<const ChunkLookaheadView> lookaheadChunks = {}) noexcept {
     reset();
     if (slab.size() < sizeof(D9CCommandChunkWireHeader) || recordCount == 0u) {
       return false;
     }
-    D9CCommandChunkWireHeader header{};
-    std::memcpy(&header, slab.data(), sizeof(header));
-    if (recordCount > header.recordCount) {
-      return false;
-    }
-
-    auto validHandleEntry = [&](unsigned validFlag, unsigned index) noexcept -> bool {
-      return validFlag <= 1u &&
-          (index == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX || index < handles.size()) &&
-          (validFlag || index == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX);
-    };
-    auto decodeHandle = [&](unsigned validFlag, unsigned index) noexcept -> core::Handle {
-      if (!validHandleEntry(validFlag, index) || index == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX) {
-        return {};
-      }
-      return handles[index].handle;
-    };
 
     // Track virtual state matching encodeWireChunk's pass-open/close transitions.
     std::array<core::Handle, 4> rts = initialState.renderTargets;
@@ -154,11 +142,23 @@ public:
     bool preexistingOpen = initialState.passOpen;
     std::array<core::Handle, 4> openRts = initialState.openRts;
     core::Handle openDs = initialState.openDs;
+    bool openDsHasStencil = initialState.openDsHasStencil;
     ActivePassWriteTextures openWrites = initialState.activeWriteTextures;
     std::uint32_t activePassEventIndex = kInvalidIndex;
-    std::uint32_t drawsInWindow = 0u;
     bool hasPresent = false;
     bool hasReadback = false;
+
+    if (initialState.passOpen) {
+      for (const auto openRt : initialState.openRts) {
+        if (openRt && !trackSurface(openRt.value, resolveOwningTexId(openRt))) {
+          return false;
+        }
+      }
+      if (initialState.openDs &&
+          !trackSurface(initialState.openDs.value, resolveOwningTexId(initialState.openDs))) {
+        return false;
+      }
+    }
 
     auto closeVirtualPass = [&](bool splitPerN, bool hitQuery) noexcept {
       if (activePassEventIndex != kInvalidIndex) {
@@ -170,6 +170,7 @@ public:
       preexistingOpen = false;
       openRts = {};
       openDs = {};
+      openDsHasStencil = false;
       openWrites = {};
       activePassEventIndex = kInvalidIndex;
     };
@@ -183,6 +184,36 @@ public:
       return idx;
     };
 
+    auto flushPendingClearEvent = [&]() noexcept -> bool {
+      if (!pendingClear.aspects) return true;
+      const core::Handle flushDs =
+          (omitUnusedDsPass && (pendingClear.aspects & (2u | 4u)) == 0u)
+              ? core::Handle{}
+              : pendingClear.depthStencil;
+      DagEvent flushEv{};
+      flushEv.kind = EventKind::Pass;
+      flushEv.firstDrawRecordIndex = kInvalidIndex;
+      flushEv.pendingClearAspects = pendingClear.aspects;
+      flushEv.usesDepth = static_cast<bool>(flushDs);
+      flushEv.usesStencil = static_cast<bool>(flushDs);
+      flushEv.isLookahead = true;
+      for (std::size_t s = 0u; s < pendingClear.renderTargets.size(); ++s) {
+        if (!pendingClear.renderTargets[s]) continue;
+        const std::uint64_t id = resolveOwningTexId(pendingClear.renderTargets[s]);
+        flushEv.rtHandles[s] = pendingClear.renderTargets[s].value;
+        flushEv.rtOwningTex[s] = id;
+        if (!trackSurface(pendingClear.renderTargets[s].value, id)) return false;
+      }
+      if (flushDs) {
+        const std::uint64_t dsId = resolveOwningTexId(flushDs);
+        flushEv.dsHandle = flushDs.value;
+        flushEv.dsOwningTex = dsId;
+        if (!trackSurface(flushDs.value, dsId)) return false;
+      }
+      pendingClear.reset();
+      return pushEvent(flushEv) != kInvalidIndex;
+    };
+
     auto recordSampledTextures = [&](DagEvent& passEv,
                                      std::uint32_t sampledMask) noexcept -> bool {
       auto m = sampledMask;
@@ -191,7 +222,9 @@ public:
         m &= (m - 1u);
         if (slot >= textures.size() || !textures[slot]) continue;
         const std::uint64_t texId = resolveSampledTexOwningId(textures[slot]);
-        if (!trackSurface(textures[slot].value, texId)) return false;
+        // Only track sampled textures whose owning texture was written by a render/clear
+        // node in this DAG; read-only asset textures never alias earlier attachments.
+        if (!isTrackedOwningId(texId)) continue;
         bool already = false;
         for (std::uint8_t k = 0u; k < passEv.sampledTexCount; ++k) {
           if (passEv.sampledTexIds[k] == texId) {
@@ -210,382 +243,498 @@ public:
       return true;
     };
 
-    for (std::uint32_t i = 0u; i < recordCount; ++i) {
-      const std::size_t recOff =
-          static_cast<std::size_t>(header.recordTableOffset) +
-          static_cast<std::size_t>(i) * sizeof(D9CCommandChunkWireRecordHeader);
-      if (recOff + sizeof(D9CCommandChunkWireRecordHeader) > slab.size()) {
+    auto scanChunk = [&](std::span<const std::byte> curSlab,
+                         std::span<const DirectWireHandleRef> curHandles,
+                         std::uint32_t curRecordCount,
+                         bool inLookahead) noexcept -> bool {
+      if (curSlab.size() < sizeof(D9CCommandChunkWireHeader) || curRecordCount == 0u) {
         return false;
       }
-      D9CCommandChunkWireRecordHeader rec{};
-      std::memcpy(&rec, slab.data() + recOff, sizeof(rec));
-      const std::size_t payOff =
-          static_cast<std::size_t>(header.payloadArenaOffset) + rec.payloadOffset;
-      if (payOff > slab.size() || rec.payloadSize > slab.size() - payOff) {
+      D9CCommandChunkWireHeader header{};
+      std::memcpy(&header, curSlab.data(), sizeof(header));
+      if (curRecordCount > header.recordCount) {
         return false;
       }
-      const std::span<const std::byte> payload(slab.data() + payOff, rec.payloadSize);
-      const auto kind = classifyDirectWireOpcode(rec.type);
 
-      if (kind == DirectWireOpcodeClass::ConstantUpload) {
-        continue;
-      }
+      auto validHandleEntry = [&](unsigned validFlag, unsigned index) noexcept -> bool {
+        return validFlag <= 1u &&
+            (index == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX || index < curHandles.size()) &&
+            (validFlag || index == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX);
+      };
+      auto decodeHandle = [&](unsigned validFlag, unsigned index) noexcept -> core::Handle {
+        if (!validHandleEntry(validFlag, index) || index == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX) {
+          return {};
+        }
+        return curHandles[index].handle;
+      };
 
-      if (kind == DirectWireOpcodeClass::ApplyState ||
-          kind == DirectWireOpcodeClass::Draw) {
-        if (payload.size() < sizeof(D9CCommandChunkWireDrawHeader)) {
+      std::uint32_t drawsInWindow = 0u;
+      for (std::uint32_t i = 0u; i < curRecordCount; ++i) {
+        const std::size_t recOff =
+            static_cast<std::size_t>(header.recordTableOffset) +
+            static_cast<std::size_t>(i) * sizeof(D9CCommandChunkWireRecordHeader);
+        if (recOff + sizeof(D9CCommandChunkWireRecordHeader) > curSlab.size()) {
           return false;
         }
-        D9CCommandChunkWireDrawHeader drawHdr{};
-        std::memcpy(&drawHdr, payload.data(), sizeof(drawHdr));
-        const std::uint64_t tableEnd =
-            static_cast<std::uint64_t>(drawHdr.sectionTableOffset) +
-            static_cast<std::uint64_t>(drawHdr.sectionCount) *
-                sizeof(D9CCommandChunkWireSectionDesc);
-        if (drawHdr.reserved0 ||
-            drawHdr.sectionCount > D9C_COMMAND_CHUNK_SECTION_COUNT ||
-            drawHdr.sectionTableOffset < sizeof(drawHdr) ||
-            drawHdr.sectionTableOffset % 4u ||
-            tableEnd > payload.size() ||
-            drawHdr.sectionPayloadOffset < tableEnd ||
-            drawHdr.sectionPayloadOffset % 4u ||
-            drawHdr.sectionPayloadOffset > payload.size()) {
+        D9CCommandChunkWireRecordHeader rec{};
+        std::memcpy(&rec, curSlab.data() + recOff, sizeof(rec));
+        const std::size_t payOff =
+            static_cast<std::size_t>(header.payloadArenaOffset) + rec.payloadOffset;
+        if (payOff > curSlab.size() || rec.payloadSize > curSlab.size() - payOff) {
           return false;
         }
+        const std::span<const std::byte> payload(curSlab.data() + payOff, rec.payloadSize);
+        const auto kind = classifyDirectWireOpcode(rec.type);
 
-        for (unsigned sec = 0u; sec < drawHdr.sectionCount; ++sec) {
-          D9CCommandChunkWireSectionDesc desc{};
-          std::memcpy(&desc,
-                      payload.data() + drawHdr.sectionTableOffset +
-                          sec * sizeof(desc),
-                      sizeof(desc));
-          const auto* rule = d3d9::sectionRule(desc.kind);
-          if (!rule || desc.elementSize != rule->elementSize ||
-              desc.count > rule->maxCount || !desc.count ||
-              desc.payloadOffset > payload.size() ||
-              desc.byteSize > payload.size() - desc.payloadOffset) {
-            return false;
-          }
-          if (rule->ruleFlags &
-              (d3d9::SectionRuleConstantRange | d3d9::SectionRuleRawBytes)) {
-            continue;
-          }
-          if (desc.byteSize != static_cast<std::uint64_t>(desc.count) * desc.elementSize) {
-            return false;
-          }
-          const auto secBytes = payload.subspan(desc.payloadOffset, desc.byteSize);
-          switch (desc.kind) {
-            case D9C_COMMAND_CHUNK_SECTION_RENDER_STATE: {
-              for (unsigned e = 0u; e < desc.count; ++e) {
-                D9CCommandChunkWireRenderState rs{};
-                std::memcpy(&rs, secBytes.data() + e * desc.elementSize, sizeof(rs));
-                if (rs.state == core::RS_Z_ENABLE) {
-                  zEnable = (rs.value != 0u);
-                } else if (rs.state == core::RS_STENCIL_ENABLE) {
-                  stencilEnable = (rs.value != 0u);
-                } else if (rs.state == core::RS_SCISSOR_TEST_ENABLE) {
-                  scissorEnabled = (rs.value != 0u);
-                }
-              }
-              break;
-            }
-            case D9C_COMMAND_CHUNK_SECTION_TEXTURE: {
-              for (unsigned e = 0u; e < desc.count; ++e) {
-                D9CCommandChunkWireTextureBinding tb{};
-                std::memcpy(&tb, secBytes.data() + e * desc.elementSize, sizeof(tb));
-                if (tb.slot >= textures.size() || tb.reserved0 ||
-                    !validHandleEntry(tb.valid, tb.handleIndex)) {
-                  return false;
-                }
-                if (!tb.valid) continue;
-                const auto h = decodeHandle(tb.valid, tb.handleIndex);
-                textures[tb.slot] = h;
-                if (h) nonNullTexMask |= (1u << tb.slot);
-                else nonNullTexMask &= ~(1u << tb.slot);
-              }
-              break;
-            }
-            case D9C_COMMAND_CHUNK_SECTION_SHADER: {
-              for (unsigned e = 0u; e < desc.count; ++e) {
-                D9CCommandChunkWireShaderBinding sb{};
-                std::memcpy(&sb, secBytes.data() + e * desc.elementSize, sizeof(sb));
-                if (sb.stage > 1u || sb.reserved0 ||
-                    !validHandleEntry(sb.valid, sb.handleIndex)) {
-                  return false;
-                }
-                if (!sb.valid) continue;
-                const auto h = decodeHandle(sb.valid, sb.handleIndex);
-                if (sb.stage == 0u) vs = h;
-                else ps = h;
-              }
-              break;
-            }
-            case D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET: {
-              for (unsigned e = 0u; e < desc.count; ++e) {
-                D9CCommandChunkWireRenderTargetBinding rtb{};
-                std::memcpy(&rtb, secBytes.data() + e * desc.elementSize, sizeof(rtb));
-                if (rtb.slot >= rts.size() || rtb.reserved0 ||
-                    !validHandleEntry(rtb.valid, rtb.handleIndex)) {
-                  return false;
-                }
-                if (!rtb.valid) continue;
-                rts[rtb.slot] = decodeHandle(rtb.valid, rtb.handleIndex);
-              }
-              break;
-            }
-            case D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL: {
-              for (unsigned e = 0u; e < desc.count; ++e) {
-                D9CCommandChunkWireDepthStencilBinding dsb{};
-                std::memcpy(&dsb, secBytes.data() + e * desc.elementSize, sizeof(dsb));
-                if (!validHandleEntry(dsb.valid, dsb.handleIndex)) {
-                  return false;
-                }
-                if (!dsb.valid) continue;
-                ds = decodeHandle(dsb.valid, dsb.handleIndex);
-              }
-              break;
-            }
-            case D9C_COMMAND_CHUNK_SECTION_VIEWPORT: {
-              std::memcpy(&vp, secBytes.data() + (desc.count - 1u) * desc.elementSize, sizeof(vp));
-              break;
-            }
-            case D9C_COMMAND_CHUNK_SECTION_SCISSOR: {
-              std::memcpy(&sc, secBytes.data() + (desc.count - 1u) * desc.elementSize, sizeof(sc));
-              break;
-            }
-            case D9C_COMMAND_CHUNK_SECTION_TEXTURE_STAGE_STATE: {
-              for (unsigned e = 0u; e < desc.count; ++e) {
-                D9CDrawPacketTextureStageState tss{};
-                std::memcpy(&tss, secBytes.data() + e * desc.elementSize, sizeof(tss));
-                if (tss.stage >= 8u) continue;
-                if (tss.type == core::TSS_COLOR_OP) {
-                  tssColorOp[tss.stage] = tss.value;
-                } else if (tss.type == core::TSS_ALPHA_OP) {
-                  tssAlphaOp[tss.stage] = tss.value;
-                } else {
-                  continue;
-                }
-                if (tssColorOp[tss.stage] != static_cast<std::uint32_t>(core::TextureOp::Disable) ||
-                    tssAlphaOp[tss.stage] != static_cast<std::uint32_t>(core::TextureOp::Disable)) {
-                  ffpStageMask |= (1u << tss.stage);
-                } else {
-                  ffpStageMask &= ~(1u << tss.stage);
-                }
-              }
-              break;
-            }
-            default:
-              break;
-          }
+        if (kind == DirectWireOpcodeClass::ConstantUpload) {
+          continue;
         }
 
-        if (kind == DirectWireOpcodeClass::Draw) {
-          const std::uint32_t sampledMask =
-              nonNullTexMask & resolveSampledMaskForShaders(vs, ps, ffpStageMask);
-          bool hazard = false;
-          if (passOpen && openWrites.count != 0u && sampledMask != 0u) {
-            auto mask = sampledMask;
-            while (mask != 0u && !hazard) {
-              const unsigned slot = static_cast<unsigned>(std::countr_zero(mask));
-              mask &= (mask - 1u);
-              hazard = hasActivePassRawHazard(
-                  openWrites, resolveSampledTexOwningId(textures[slot]));
+        if (kind == DirectWireOpcodeClass::ApplyState ||
+            kind == DirectWireOpcodeClass::Draw) {
+          if (payload.size() < sizeof(D9CCommandChunkWireDrawHeader)) {
+            return false;
+          }
+          D9CCommandChunkWireDrawHeader drawHdr{};
+          std::memcpy(&drawHdr, payload.data(), sizeof(drawHdr));
+          const std::uint64_t tableEnd =
+              static_cast<std::uint64_t>(drawHdr.sectionTableOffset) +
+              static_cast<std::uint64_t>(drawHdr.sectionCount) *
+                  sizeof(D9CCommandChunkWireSectionDesc);
+          if (drawHdr.reserved0 ||
+              drawHdr.sectionCount > D9C_COMMAND_CHUNK_SECTION_COUNT ||
+              drawHdr.sectionTableOffset < sizeof(drawHdr) ||
+              drawHdr.sectionTableOffset % 4u ||
+              tableEnd > payload.size() ||
+              drawHdr.sectionPayloadOffset < tableEnd ||
+              drawHdr.sectionPayloadOffset % 4u ||
+              drawHdr.sectionPayloadOffset > payload.size()) {
+            return false;
+          }
+
+          for (unsigned sec = 0u; sec < drawHdr.sectionCount; ++sec) {
+            D9CCommandChunkWireSectionDesc desc{};
+            std::memcpy(&desc,
+                        payload.data() + drawHdr.sectionTableOffset +
+                            sec * sizeof(desc),
+                        sizeof(desc));
+            const auto* rule = d3d9::sectionRule(desc.kind);
+            if (!rule || desc.elementSize != rule->elementSize ||
+                desc.count > rule->maxCount || !desc.count ||
+                desc.payloadOffset > payload.size() ||
+                desc.byteSize > payload.size() - desc.payloadOffset) {
+              return false;
+            }
+            if (rule->ruleFlags &
+                (d3d9::SectionRuleConstantRange | d3d9::SectionRuleRawBytes)) {
+              continue;
+            }
+            if (desc.byteSize != static_cast<std::uint64_t>(desc.count) * desc.elementSize) {
+              return false;
+            }
+            const auto secBytes = payload.subspan(desc.payloadOffset, desc.byteSize);
+            switch (desc.kind) {
+              case D9C_COMMAND_CHUNK_SECTION_RENDER_STATE: {
+                for (unsigned e = 0u; e < desc.count; ++e) {
+                  D9CCommandChunkWireRenderState rs{};
+                  std::memcpy(&rs, secBytes.data() + e * desc.elementSize, sizeof(rs));
+                  if (rs.state == core::RS_Z_ENABLE) {
+                    zEnable = (rs.value != 0u);
+                  } else if (rs.state == core::RS_STENCIL_ENABLE) {
+                    stencilEnable = (rs.value != 0u);
+                  } else if (rs.state == core::RS_SCISSOR_TEST_ENABLE) {
+                    scissorEnabled = (rs.value != 0u);
+                  }
+                }
+                break;
+              }
+              case D9C_COMMAND_CHUNK_SECTION_TEXTURE: {
+                for (unsigned e = 0u; e < desc.count; ++e) {
+                  D9CCommandChunkWireTextureBinding tb{};
+                  std::memcpy(&tb, secBytes.data() + e * desc.elementSize, sizeof(tb));
+                  if (tb.slot >= textures.size() || tb.reserved0 ||
+                      !validHandleEntry(tb.valid, tb.handleIndex)) {
+                    return false;
+                  }
+                  if (!tb.valid) continue;
+                  const auto h = decodeHandle(tb.valid, tb.handleIndex);
+                  textures[tb.slot] = h;
+                  if (h) nonNullTexMask |= (1u << tb.slot);
+                  else nonNullTexMask &= ~(1u << tb.slot);
+                }
+                break;
+              }
+              case D9C_COMMAND_CHUNK_SECTION_SHADER: {
+                for (unsigned e = 0u; e < desc.count; ++e) {
+                  D9CCommandChunkWireShaderBinding sb{};
+                  std::memcpy(&sb, secBytes.data() + e * desc.elementSize, sizeof(sb));
+                  if (sb.stage > 1u || sb.reserved0 ||
+                      !validHandleEntry(sb.valid, sb.handleIndex)) {
+                    return false;
+                  }
+                  if (!sb.valid) continue;
+                  const auto h = decodeHandle(sb.valid, sb.handleIndex);
+                  if (sb.stage == 0u) vs = h;
+                  else ps = h;
+                }
+                break;
+              }
+              case D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET: {
+                for (unsigned e = 0u; e < desc.count; ++e) {
+                  D9CCommandChunkWireRenderTargetBinding rtb{};
+                  std::memcpy(&rtb, secBytes.data() + e * desc.elementSize, sizeof(rtb));
+                  if (rtb.slot >= rts.size() || rtb.reserved0 ||
+                      !validHandleEntry(rtb.valid, rtb.handleIndex)) {
+                    return false;
+                  }
+                  if (!rtb.valid) continue;
+                  rts[rtb.slot] = decodeHandle(rtb.valid, rtb.handleIndex);
+                }
+                break;
+              }
+              case D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL: {
+                for (unsigned e = 0u; e < desc.count; ++e) {
+                  D9CCommandChunkWireDepthStencilBinding dsb{};
+                  std::memcpy(&dsb, secBytes.data() + e * desc.elementSize, sizeof(dsb));
+                  if (!validHandleEntry(dsb.valid, dsb.handleIndex)) {
+                    return false;
+                  }
+                  if (!dsb.valid) continue;
+                  ds = decodeHandle(dsb.valid, dsb.handleIndex);
+                }
+                break;
+              }
+              case D9C_COMMAND_CHUNK_SECTION_VIEWPORT: {
+                std::memcpy(&vp, secBytes.data() + (desc.count - 1u) * desc.elementSize, sizeof(vp));
+                break;
+              }
+              case D9C_COMMAND_CHUNK_SECTION_SCISSOR: {
+                std::memcpy(&sc, secBytes.data() + (desc.count - 1u) * desc.elementSize, sizeof(sc));
+                break;
+              }
+              case D9C_COMMAND_CHUNK_SECTION_TEXTURE_STAGE_STATE: {
+                for (unsigned e = 0u; e < desc.count; ++e) {
+                  D9CDrawPacketTextureStageState tss{};
+                  std::memcpy(&tss, secBytes.data() + e * desc.elementSize, sizeof(tss));
+                  if (tss.stage >= 8u) continue;
+                  if (tss.type == core::TSS_COLOR_OP) {
+                    tssColorOp[tss.stage] = tss.value;
+                  } else if (tss.type == core::TSS_ALPHA_OP) {
+                    tssAlphaOp[tss.stage] = tss.value;
+                  } else {
+                    continue;
+                  }
+                  if (tssColorOp[tss.stage] != static_cast<std::uint32_t>(core::TextureOp::Disable) ||
+                      tssAlphaOp[tss.stage] != static_cast<std::uint32_t>(core::TextureOp::Disable)) {
+                    ffpStageMask |= (1u << tss.stage);
+                  } else {
+                    ffpStageMask &= ~(1u << tss.stage);
+                  }
+                }
+                break;
+              }
+              default:
+                break;
             }
           }
-          const bool needDs = !omitUnusedDsPass || zEnable || stencilEnable;
-          const bool dsIncompatible = openDs
-              ? (openDs != ds)
-              : (needDs && static_cast<bool>(ds));
-          const bool changed = passOpen && (openRts != rts || dsIncompatible);
-          if (hazard || changed) {
-            closeVirtualPass(false, false);
-            if (perNRecordsEnabled && perNMidChunkCap) {
+
+          if (kind == DirectWireOpcodeClass::Draw) {
+            const std::uint32_t sampledMask =
+                nonNullTexMask & resolveSampledMaskForShaders(vs, ps, ffpStageMask);
+            bool hazard = false;
+            if (passOpen && openWrites.count != 0u && sampledMask != 0u) {
+              auto mask = sampledMask;
+              while (mask != 0u && !hazard) {
+                const unsigned slot = static_cast<unsigned>(std::countr_zero(mask));
+                mask &= (mask - 1u);
+                hazard = hasActivePassRawHazard(
+                    openWrites, resolveSampledTexOwningId(textures[slot]));
+              }
+            }
+            const bool stencilIncompatible =
+                preexistingOpen && openDs && !openDsHasStencil && stencilEnable;
+            const bool needDs = !omitUnusedDsPass || zEnable || stencilEnable;
+            const bool dsIncompatible = openDs
+                ? (openDs != ds || stencilIncompatible)
+                : (needDs && static_cast<bool>(ds));
+            const bool changed = passOpen && (openRts != rts || dsIncompatible);
+            if (hazard || changed) {
+              closeVirtualPass(false, false);
+              if (perNRecordsEnabled && perNMidChunkCap && drawsInWindow >= perNMidChunkCap) {
+                if (!flushPendingClearEvent()) return false;
+                drawsInWindow = 0u;
+              }
+            }
+            bool pendingClearHazard = false;
+            if (pendingClear.aspects && sampledMask != 0u) {
+              ActivePassWriteTextures clearWrites{};
+              if (pendingClear.aspects & 1u) {
+                for (auto rt : pendingClear.renderTargets) {
+                  if (rt && clearWrites.count < clearWrites.owningTextures.size()) {
+                    clearWrites.owningTextures[clearWrites.count++] = resolveOwningTexId(rt);
+                  }
+                }
+              }
+              if ((pendingClear.aspects & (2u | 4u)) && pendingClear.depthStencil &&
+                  clearWrites.count < clearWrites.owningTextures.size()) {
+                clearWrites.owningTextures[clearWrites.count++] =
+                    resolveOwningTexId(pendingClear.depthStencil);
+              }
+              if (clearWrites.count != 0u) {
+                auto mask = sampledMask;
+                while (mask != 0u && !pendingClearHazard) {
+                  const unsigned slot = static_cast<unsigned>(std::countr_zero(mask));
+                  mask &= (mask - 1u);
+                  pendingClearHazard = hasActivePassRawHazard(
+                      clearWrites, resolveSampledTexOwningId(textures[slot]));
+                }
+              }
+            }
+            if (pendingClear.aspects &&
+                (pendingClear.renderTargets != rts || pendingClear.depthStencil != ds ||
+                 pendingClearHazard)) {
+              if (!flushPendingClearEvent()) return false;
+            }
+            if (!passOpen) {
+              core::Handle passDs = ds;
+              const bool pendingNeedsDs =
+                  pendingClear.aspects != 0u && ((pendingClear.aspects & (2u | 4u)) != 0u);
+              if (passDs && !needDs && !pendingNeedsDs) {
+                bool hasAnyRtHandle = false;
+                for (auto rt : rts) {
+                  if (rt) {
+                    hasAnyRtHandle = true;
+                    break;
+                  }
+                }
+                if (hasAnyRtHandle) {
+                  const auto colorFacts = resolveClearFacts(rts, {}, 1u, vp, sc, false);
+                  if ((colorFacts.backingPresentAspects & 1u) != 0u) {
+                    passDs = {};
+                  }
+                }
+              }
+
+              DagEvent passEv{};
+              passEv.kind = EventKind::Pass;
+              passEv.firstDrawRecordIndex = i;
+              passEv.pendingClearAspects = pendingClear.aspects;
+              passEv.usesDepth = zEnable || ((pendingClear.aspects & 2u) != 0u);
+              passEv.usesStencil = stencilEnable || ((pendingClear.aspects & 4u) != 0u);
+              passEv.isLookahead = inLookahead;
+
+              ActivePassWriteTextures writes{};
+              for (std::size_t s = 0u; s < rts.size(); ++s) {
+                if (!rts[s]) continue;
+                const std::uint64_t id = resolveOwningTexId(rts[s]);
+                passEv.rtHandles[s] = rts[s].value;
+                passEv.rtOwningTex[s] = id;
+                if (!trackSurface(rts[s].value, id)) return false;
+                if (writes.count < writes.owningTextures.size()) {
+                  writes.owningTextures[writes.count++] = id;
+                }
+              }
+              if (passDs) {
+                const std::uint64_t dsId = resolveOwningTexId(passDs);
+                passEv.dsHandle = passDs.value;
+                passEv.dsOwningTex = dsId;
+                if (!trackSurface(passDs.value, dsId)) return false;
+                if (writes.count < writes.owningTextures.size()) {
+                  writes.owningTextures[writes.count++] = dsId;
+                }
+              }
+
+              const std::uint32_t evIdx = pushEvent(passEv);
+              if (evIdx == kInvalidIndex) return false;
+              activePassEventIndex = evIdx;
+              preexistingOpen = false;
+              passOpen = true;
+              openRts = rts;
+              openDs = passDs;
+              openWrites = writes;
+              pendingClear.reset();
+            } else if (activePassEventIndex != kInvalidIndex) {
+              auto& passEv = events_[activePassEventIndex];
+              passEv.usesDepth = passEv.usesDepth || zEnable;
+              passEv.usesStencil = passEv.usesStencil || stencilEnable;
+            }
+
+            if (activePassEventIndex != kInvalidIndex) {
+              if (!recordSampledTextures(events_[activePassEventIndex], sampledMask)) {
+                return false;
+              }
+            } else if (preexistingOpen && sampledMask != 0u) {
+              // Continuing an already-open pass from a previous chunk.
+            }
+
+            ++drawsInWindow;
+            const bool more = (i + 1u) < curRecordCount;
+            if (more && perNRecordsEnabled && perNMidChunkCap &&
+                drawsInWindow >= perNMidChunkCap) {
+              closeVirtualPass(true, false);
+              if (!flushPendingClearEvent()) return false;
               drawsInWindow = 0u;
             }
           }
-          if (pendingClear.aspects &&
-              (pendingClear.renderTargets != rts || pendingClear.depthStencil != ds)) {
-            pendingClear.reset();
+          continue;
+        }
+
+        if (kind == DirectWireOpcodeClass::Clear) {
+          if (payload.size() < sizeof(D9CCommandChunkWireClear)) return false;
+          D9CCommandChunkWireClear clear{};
+          std::memcpy(&clear, payload.data(), sizeof(clear));
+          if (clear.rectOffset > payload.size() ||
+              clear.rectCount > (payload.size() - clear.rectOffset) / sizeof(D9CRect)) {
+            return false;
           }
-          if (!passOpen) {
-            core::Handle passDs = ds;
-            const bool pendingNeedsDs =
-                pendingClear.aspects != 0u && ((pendingClear.aspects & (2u | 4u)) != 0u);
-            if (passDs && !needDs && !pendingNeedsDs) {
-              bool hasAnyRtHandle = false;
-              for (auto rt : rts) {
-                if (rt) {
-                  hasAnyRtHandle = true;
-                  break;
-                }
-              }
-              if (hasAnyRtHandle) {
-                const auto colorFacts = resolveClearFacts(rts, {}, 1u, vp, sc, false);
-                if ((colorFacts.backingPresentAspects & 1u) != 0u) {
-                  passDs = {};
-                }
-              }
-            }
-
-            DagEvent passEv{};
-            passEv.kind = EventKind::Pass;
-            passEv.firstDrawRecordIndex = i;
-            passEv.pendingClearAspects = pendingClear.aspects;
-            passEv.usesDepth = zEnable || ((pendingClear.aspects & 2u) != 0u);
-            passEv.usesStencil = stencilEnable || ((pendingClear.aspects & 4u) != 0u);
-
-            ActivePassWriteTextures writes{};
-            for (std::size_t s = 0u; s < rts.size(); ++s) {
-              if (!rts[s]) continue;
-              const std::uint64_t id = resolveOwningTexId(rts[s]);
-              passEv.rtHandles[s] = rts[s].value;
-              passEv.rtOwningTex[s] = id;
-              if (!trackSurface(rts[s].value, id)) return false;
-              if (writes.count < writes.owningTextures.size()) {
-                writes.owningTextures[writes.count++] = id;
-              }
-            }
-            if (passDs) {
-              const std::uint64_t dsId = resolveOwningTexId(passDs);
-              passEv.dsHandle = passDs.value;
-              passEv.dsOwningTex = dsId;
-              if (!trackSurface(passDs.value, dsId)) return false;
-              if (writes.count < writes.owningTextures.size()) {
-                writes.owningTextures[writes.count++] = dsId;
-              }
-            }
-
-            const std::uint32_t evIdx = pushEvent(passEv);
-            if (evIdx == kInvalidIndex) return false;
-            activePassEventIndex = evIdx;
-            preexistingOpen = false;
-            passOpen = true;
-            openRts = rts;
-            openDs = passDs;
-            openWrites = writes;
-            pendingClear.reset();
-          } else if (activePassEventIndex != kInvalidIndex) {
-            auto& passEv = events_[activePassEventIndex];
-            passEv.usesDepth = passEv.usesDepth || zEnable;
-            passEv.usesStencil = passEv.usesStencil || stencilEnable;
-          }
-
-          if (activePassEventIndex != kInvalidIndex) {
-            if (!recordSampledTextures(events_[activePassEventIndex], sampledMask)) {
-              return false;
-            }
-          } else if (preexistingOpen && sampledMask != 0u) {
-            // Record pre-existing chunk pass sampling via a synthetic pass read event
-            // if needed; no prior pass in THIS chunk precedes it, nothing to mark.
-          }
-
-          ++drawsInWindow;
-          const bool more = (i + 1u) < recordCount;
-          if (more && perNRecordsEnabled && perNMidChunkCap &&
+          auto facts = resolveClearFacts(rts, ds, clear.flags, vp, sc, scissorEnabled);
+          facts.rectCount = clear.rectCount;
+          facts.activePassOpen = false;
+          const bool wasOpen = passOpen;
+          closeVirtualPass(false, false);
+          const bool more = (i + 1u) < curRecordCount;
+          if (wasOpen && more && perNRecordsEnabled && perNMidChunkCap &&
               drawsInWindow >= perNMidChunkCap) {
-            closeVirtualPass(true, false);
+            if (!flushPendingClearEvent()) return false;
             drawsInWindow = 0u;
           }
-        }
-        continue;
-      }
 
-      if (kind == DirectWireOpcodeClass::Clear) {
-        if (payload.size() < sizeof(D9CCommandChunkWireClear)) return false;
-        D9CCommandChunkWireClear clear{};
-        std::memcpy(&clear, payload.data(), sizeof(clear));
-        if (clear.rectOffset > payload.size() ||
-            clear.rectCount > (payload.size() - clear.rectOffset) / sizeof(D9CRect)) {
-          return false;
+          const bool coalescable = canCoalescePendingClear(facts);
+          if (!coalescable || !pendingClear.canCoalesce(facts, rts, ds)) {
+            if (!flushPendingClearEvent()) return false;
+          }
+          if (coalescable) {
+            (void)pendingClear.coalesce(facts, clear, rts, ds);
+            continue;
+          }
+
+          DagEvent clearEv{};
+          clearEv.kind = EventKind::Clear;
+          clearEv.isLookahead = inLookahead;
+          for (std::size_t s = 0u; s < rts.size(); ++s) {
+            if (!rts[s]) continue;
+            const std::uint64_t id = resolveOwningTexId(rts[s]);
+            clearEv.rtHandles[s] = rts[s].value;
+            clearEv.rtOwningTex[s] = id;
+            if (!trackSurface(rts[s].value, id)) return false;
+          }
+          if (ds) {
+            const std::uint64_t dsId = resolveOwningTexId(ds);
+            clearEv.dsHandle = ds.value;
+            clearEv.dsOwningTex = dsId;
+            if (!trackSurface(ds.value, dsId)) return false;
+          }
+          const std::uint8_t fullDiscardable = static_cast<std::uint8_t>(
+              (facts.requestedAspects & facts.backingPresentAspects) & 7u);
+          const bool fullCover = clear.rectCount == 0u &&
+              facts.viewportCoversAttachment &&
+              (!facts.scissorEnabled || facts.scissorCoversAttachment) &&
+              facts.preservesUnclearedAspects;
+          if (fullCover) {
+            clearEv.clearFullCoverageMask = fullDiscardable;
+          } else {
+            clearEv.clearPartialReadMask =
+                static_cast<std::uint8_t>(clear.flags & 7u);
+          }
+          if (pushEvent(clearEv) == kInvalidIndex) return false;
+          continue;
         }
-        auto facts = resolveClearFacts(rts, ds, clear.flags, vp, sc, scissorEnabled);
-        facts.rectCount = clear.rectCount;
-        facts.activePassOpen = false;
+
+        if (kind == DirectWireOpcodeClass::Query) {
+          // Queries read only GPU occlusion/event state, never attachment pixels/depth.
+          // Close the virtual pass with hitQuery=true so any post-query Draw models a
+          // conservative Load if the backend splits on Query, while Query->Clear still
+          // proves exact store elision.
+          const bool boundary = passOpen || pendingClear.aspects != 0u;
+          closeVirtualPass(false, true);
+          if (!flushPendingClearEvent()) return false;
+          const bool more = (i + 1u) < curRecordCount;
+          if (more && boundary && perNRecordsEnabled && perNMidChunkCap &&
+              drawsInWindow >= perNMidChunkCap) {
+            drawsInWindow = 0u;
+          }
+          continue;
+        }
+
+        if (kind == DirectWireOpcodeClass::Present) {
+          if (!inLookahead) hasPresent = true;
+          closeVirtualPass(false, false);
+          if (!flushPendingClearEvent()) return false;
+          const bool more = (i + 1u) < curRecordCount;
+          if (more && perNRecordsEnabled && perNMidChunkCap &&
+              drawsInWindow >= perNMidChunkCap) {
+            drawsInWindow = 0u;
+          }
+          std::uint64_t presentSrcOwningId = 0u;
+          if (payload.size() >= sizeof(D9CCommandChunkWirePresent)) {
+            D9CCommandChunkWirePresent wirePresent{};
+            std::memcpy(&wirePresent, payload.data(), sizeof(wirePresent));
+            if (!curHandles.empty() &&
+                wirePresent.sourceHandleIndex != D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX &&
+                wirePresent.sourceHandleIndex < curHandles.size()) {
+              const core::Handle srcH = curHandles[wirePresent.sourceHandleIndex].handle;
+              if (srcH) {
+                presentSrcOwningId = resolveOwningTexId(srcH);
+              }
+            }
+          }
+          if (presentSrcOwningId != 0u) {
+            DagEvent presEv{};
+            presEv.kind = EventKind::Present;
+            presEv.presentSourceOwningTex = presentSrcOwningId;
+            presEv.isLookahead = inLookahead;
+            if (pushEvent(presEv) == kInvalidIndex) return false;
+          } else {
+            DagEvent barrier{};
+            barrier.kind = EventKind::Barrier;
+            barrier.isLookahead = inLookahead;
+            if (pushEvent(barrier) == kInvalidIndex) return false;
+          }
+          continue;
+        }
+
+        if (!inLookahead && kind == DirectWireOpcodeClass::Readback) {
+          hasReadback = true;
+        }
         closeVirtualPass(false, false);
-
-        DagEvent clearEv{};
-        clearEv.kind = EventKind::Clear;
-        for (std::size_t s = 0u; s < rts.size(); ++s) {
-          if (!rts[s]) continue;
-          const std::uint64_t id = resolveOwningTexId(rts[s]);
-          clearEv.rtHandles[s] = rts[s].value;
-          clearEv.rtOwningTex[s] = id;
-          if (!trackSurface(rts[s].value, id)) return false;
-        }
-        if (ds) {
-          const std::uint64_t dsId = resolveOwningTexId(ds);
-          clearEv.dsHandle = ds.value;
-          clearEv.dsOwningTex = dsId;
-          if (!trackSurface(ds.value, dsId)) return false;
-        }
-        const std::uint8_t fullDiscardable = static_cast<std::uint8_t>(
-            (facts.requestedAspects & facts.backingPresentAspects) & 7u);
-        const bool fullCover = clear.rectCount == 0u &&
-            facts.viewportCoversAttachment &&
-            (!facts.scissorEnabled || facts.scissorCoversAttachment) &&
-            facts.preservesUnclearedAspects;
-        if (fullCover) {
-          clearEv.clearFullCoverageMask = fullDiscardable;
-        } else {
-          clearEv.clearPartialReadMask =
-              static_cast<std::uint8_t>(clear.flags & 7u);
-        }
-        if (pushEvent(clearEv) == kInvalidIndex) return false;
-
-        const bool more = (i + 1u) < recordCount;
+        if (!flushPendingClearEvent()) return false;
+        const bool more = (i + 1u) < curRecordCount;
         if (more && perNRecordsEnabled && perNMidChunkCap &&
             drawsInWindow >= perNMidChunkCap) {
           drawsInWindow = 0u;
         }
-
-        if (canCoalescePendingClear(facts)) {
-          if (!pendingClear.canCoalesce(facts, rts, ds)) {
-            pendingClear.reset();
-          }
-          (void)pendingClear.coalesce(facts, clear, rts, ds);
-        } else {
-          pendingClear.reset();
-        }
-        continue;
+        DagEvent barrier{};
+        barrier.kind = EventKind::Barrier;
+        barrier.isLookahead = inLookahead;
+        if (pushEvent(barrier) == kInvalidIndex) return false;
       }
+      return true;
+    };
 
-      if (kind == DirectWireOpcodeClass::Query) {
-        if (passOpen && !pendingClear.aspects) {
-          if (activePassEventIndex != kInvalidIndex) {
-            events_[activePassEventIndex].hitQuery = true;
-          }
-          // Conservatively split virtual pass unless Query stays in-pass cleanly;
-          // setting hitQuery=true guarantees deferDsStore when appropriate and keeps
-          // any post-Query draws in their own Pass node for safe hint mapping.
-          // Note: if in-pass occlusion handled Query, no new Pass opens inside the chunk
-          // for draws that remained in that pass — however encodeWireChunk only looks up
-          // hints when `!state_.passOpen`! So a second Draw that stayed in-pass won't
-          // even query `findHintsForDrawRecord`! Still, keep `Barrier` conservative.
-          DagEvent barrier{};
-          barrier.kind = EventKind::Barrier;
-          if (pushEvent(barrier) == kInvalidIndex) return false;
-        } else {
-          closeVirtualPass(false, true);
-          pendingClear.reset();
-          DagEvent barrier{};
-          barrier.kind = EventKind::Barrier;
-          if (pushEvent(barrier) == kInvalidIndex) return false;
-        }
-        continue;
-      }
-
-      if (kind == DirectWireOpcodeClass::Present) hasPresent = true;
-      if (kind == DirectWireOpcodeClass::Readback) hasReadback = true;
-      closeVirtualPass(false, false);
-      pendingClear.reset();
-      DagEvent barrier{};
-      barrier.kind = EventKind::Barrier;
-      if (pushEvent(barrier) == kInvalidIndex) return false;
+    if (!scanChunk(slab, handles, recordCount, /*inLookahead=*/false)) {
+      return false;
     }
 
     if (activePassEventIndex != kInvalidIndex) {
       events_[activePassEventIndex].openAtChunkEnd =
           chunkEndCanDefer && !hasPresent && !hasReadback;
+    }
+    if (!chunkEndCanDefer || hasPresent || hasReadback) {
+      if (!flushPendingClearEvent()) return false;
+    }
+
+    if (!hasReadback && !lookaheadChunks.empty()) {
+      for (const auto& la : lookaheadChunks) {
+        if (la.slab.size() < sizeof(D9CCommandChunkWireHeader) || la.recordCount == 0u) {
+          break;
+        }
+        if (!scanChunk(la.slab, la.handles, la.recordCount, /*inLookahead=*/true)) {
+          break;
+        }
+        if (la.hasReadback) {
+          break;
+        }
+      }
     }
 
     runBackwardLiveness();
@@ -601,6 +750,14 @@ private:
     std::uint64_t owningId = 0u;
     std::uint8_t liveMask = 0x7u;
   };
+
+  bool isTrackedOwningId(std::uint64_t owningId) const noexcept {
+    if (owningId == 0u) return false;
+    for (std::uint32_t i = 0u; i < trackedCount_; ++i) {
+      if (tracked_[i].owningId == owningId) return true;
+    }
+    return false;
+  }
 
   bool trackSurface(std::uint64_t handleVal, std::uint64_t owningId) noexcept {
     if (handleVal == 0u && owningId == 0u) return true;
@@ -661,6 +818,10 @@ private:
     setAllLive();
     for (std::uint32_t rev = eventCount_; rev > 0u; --rev) {
       DagEvent& ev = events_[rev - 1u];
+      if (ev.kind == EventKind::Present) {
+        setLiveByOwningId(ev.presentSourceOwningTex, 1u);
+        continue;
+      }
       if (ev.kind == EventKind::Barrier) {
         setAllLive();
         continue;
@@ -688,7 +849,7 @@ private:
       ev.hints.passUsesDepth = ev.usesDepth;
       ev.hints.passUsesStencil = ev.usesStencil;
 
-      if (!ev.splitByPerN && !ev.hitQuery) {
+      if (!ev.splitByPerN) {
         for (std::size_t s = 0u; s < ev.rtHandles.size(); ++s) {
           const std::uint64_t rtH = ev.rtHandles[s];
           const std::uint64_t rtId = ev.rtOwningTex[s];
@@ -707,6 +868,16 @@ private:
       if (!ev.splitByPerN && ev.dsHandle != 0u &&
           ev.hints.dsDiscardMask == 0u && (ev.hitQuery || ev.openAtChunkEnd)) {
         ev.hints.deferDsStore = true;
+      }
+      if (!ev.splitByPerN && (ev.openAtChunkEnd || ev.hitQuery)) {
+        for (std::size_t s = 0u; s < ev.rtHandles.size(); ++s) {
+          const std::uint64_t rtH = ev.rtHandles[s];
+          const std::uint64_t rtId = ev.rtOwningTex[s];
+          if (rtH == 0u || isAliasedAttachment(ev, rtId)) continue;
+          if ((ev.hints.colorDiscardMask & (1u << s)) == 0u) {
+            ev.hints.deferColorStoreMask |= static_cast<std::uint8_t>(1u << s);
+          }
+        }
       }
 
       // Pre-pass liveness propagation (reads/loads + sampled textures):
