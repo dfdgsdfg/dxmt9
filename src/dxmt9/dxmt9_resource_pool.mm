@@ -12,6 +12,7 @@
 #include "dxmt9_metal_labels.hpp"
 #include "dxmt9_perf_counters.hpp"
 #include "dxmt9_queue.hpp"
+#include "dxmt9_texture_upload_outcome.hpp"
 #include "util/config/config.hpp"
 #include "util/dynamic_symbol.hpp"
 
@@ -1080,32 +1081,54 @@ std::span<const std::uint8_t> normalizeUploadBytes(core::Format format, u32 widt
 
 }  // namespace
 
-std::optional<Pool::StagingCopy>
-Pool::stageTextureUpload(WMT::Device device,
-                          core::TextureHandle handle,
-                          u32 level,
-                          u32 width,
-                          u32 height,
-                          u32 depth,
-                          u32 pitch,
-                          u32 slicePitch,
-                          const std::uint8_t* bytes,
-                          std::size_t byteCount) {
-  auto* record = findTexture(handle.value);
-  if (!record || !record->texture || byteCount == 0) {
-    return std::nullopt;
+Pool::TextureUploadStageResult
+Pool::stageTextureUploadWithOutcome(WMT::Device device,
+                                    core::TextureHandle handle,
+                                    u32 level,
+                                    u32 width,
+                                    u32 height,
+                                    u32 depth,
+                                    u32 pitch,
+                                    u32 slicePitch,
+                                    const std::uint8_t* bytes,
+                                    std::size_t byteCount) {
+  TextureUploadStageResult result{};
+  core::TextureDesc desc{};
+  WMT::Reference<WMT::Texture> textureRef{};
+  bool needsStagingBlit = false;
+  bool isManagedDiscrete = false;
+  bool isHeapBacked = false;
+  WMT::Heap heap{};
+  textureArena_.inspect(handle.value, [&](const TextureRecord& rec) {
+    result.destinationPresent = true;
+    result.physicalBackingPresent = static_cast<bool>(rec.texture);
+    desc = rec.desc;
+    textureRef = rec.texture;
+    needsStagingBlit = rec.needsStagingBlit;
+    isManagedDiscrete = rec.isManagedDiscrete;
+    isHeapBacked = rec.isHeapBacked;
+    heap = rec.heap;
+  });
+  result.stagingRequired = needsStagingBlit;
+  result.subresourceValid =
+      result.destinationPresent &&
+      textureUploadSubresourceValid(desc.type, desc.levels, level);
+  if (!result.destinationPresent || !result.physicalBackingPresent ||
+      !result.subresourceValid || byteCount == 0) {
+    return result;
   }
 
+  thread_local std::vector<u8> tlsScratch;
   const auto normalized =
-      normalizeUploadBytes(record->desc.format, width, height, depth, pitch,
-                           slicePitch, {bytes, byteCount},
-                           textureUploadScratch_);
+      normalizeUploadBytes(desc.format, width, height, depth, pitch,
+                           slicePitch, {bytes, byteCount}, tlsScratch);
 
-  const auto subresource = decodeTextureSubresource(record->desc, level);
+  const auto subresource = decodeTextureSubresource(desc, level);
   if (!subresource.valid) {
-    return std::nullopt;
+    result.subresourceValid = false;
+    return result;
   }
-  WMT::Texture texture{record->texture.handle};
+  WMT::Texture texture{textureRef.handle};
   const u32 mipLevel = subresource.mipLevel;
   const u32 slice = subresource.slice;
   const u32 mipWidth = std::max(1u, width);
@@ -1113,11 +1136,11 @@ Pool::stageTextureUpload(WMT::Device device,
   const u32 mipDepth = std::max(1u, depth);
   const u32 imagePitch =
       slicePitch != 0 ? slicePitch
-                      : pitch * core::formatRowCount(record->desc.format, height);
+                      : pitch * core::formatRowCount(desc.format, height);
   const u32 uploadImagePitch =
-      record->desc.type == core::TextureType::Volume ? imagePitch : 0u;
+      desc.type == core::TextureType::Volume ? imagePitch : 0u;
 
-  if (!record->needsStagingBlit) {
+  if (!needsStagingBlit) {
     [metal_direct::mtlTexture(texture)
         replaceRegion:MTLRegionMake3D(0, 0, 0, mipWidth, mipHeight, mipDepth)
           mipmapLevel:mipLevel
@@ -1130,15 +1153,15 @@ Pool::stageTextureUpload(WMT::Device device,
       ledger->record(dxmt9::core::CopyMaterializationClass::GpuUploadCopy,
                      normalized.size());
     }
-    return std::nullopt;
+    return result;
   }
 
-  if (record->isManagedDiscrete) {
+  if (isManagedDiscrete) {
     perf::countManagedTextureUploadBlit(byteCount);
   }
   id<MTLTexture> destMtlTex = metal_direct::mtlTexture(texture);
   WMTTextureInfo stagingInfo{};
-  stagingInfo.type = record->desc.type == core::TextureType::Volume
+  stagingInfo.type = desc.type == core::TextureType::Volume
                          ? WMTTextureType3D
                          : WMTTextureType2D;
   stagingInfo.pixel_format = static_cast<WMTPixelFormat>([destMtlTex pixelFormat]);
@@ -1152,14 +1175,14 @@ Pool::stageTextureUpload(WMT::Device device,
   stagingInfo.usage = WMTTextureUsageShaderRead;
   auto stagingTexture = metal_direct::newTextureDirect(device, stagingInfo);
   if (!stagingTexture) {
-    return std::nullopt;
+    return result;
   }
   id<MTLTexture> stagingMtlTex =
       metal_direct::mtlTexture(WMT::Texture{stagingTexture.handle});
   @autoreleasepool {
     [stagingMtlTex setLabel:[NSString stringWithFormat:@"pool_staging_h0x%llx_l%u_%ux%u",
                                                        static_cast<unsigned long long>(
-                                                           record->texture.handle),
+                                                           textureRef.handle),
                                                        mipLevel, mipWidth, mipHeight]];
   }
   {
@@ -1178,7 +1201,7 @@ Pool::stageTextureUpload(WMT::Device device,
   }
   StagingCopy out;
   out.stagingTexture = std::move(stagingTexture);
-  out.destTexture = texture;
+  out.destTexture = textureRef;
   // TLA+: ResourceLifetime!StageInitializerUpload / NoUseAfterFree.
   // The initializer upload is outside the chunk seqId timeline, so its
   // retained destination is the production owner represented by
@@ -1190,9 +1213,26 @@ Pool::stageTextureUpload(WMT::Device device,
   out.width = mipWidth;
   out.height = mipHeight;
   out.depth = mipDepth;
-  out.destIsHeapBacked = record->isHeapBacked;
-  out.destHeap = record->heap;
-  return out;
+  out.destIsHeapBacked = isHeapBacked;
+  out.destHeap = heap;
+  result.staging = std::move(out);
+  return result;
+}
+
+std::optional<Pool::StagingCopy>
+Pool::stageTextureUpload(WMT::Device device,
+                          core::TextureHandle handle,
+                          u32 level,
+                          u32 width,
+                          u32 height,
+                          u32 depth,
+                          u32 pitch,
+                          u32 slicePitch,
+                          const std::uint8_t* bytes,
+                          std::size_t byteCount) {
+  return stageTextureUploadWithOutcome(device, handle, level, width, height, depth,
+                                       pitch, slicePitch, bytes, byteCount)
+      .staging;
 }
 
 void Pool::uploadTextureLevel(WMT::Device device,
@@ -1211,10 +1251,11 @@ void Pool::uploadTextureLevel(WMT::Device device,
     return;
   }
 
+  thread_local std::vector<u8> tlsScratch;
   const auto normalized =
       normalizeUploadBytes(record->desc.format, width, height, depth, pitch,
                            slicePitch, {bytes, byteCount},
-                           textureUploadScratch_);
+                           tlsScratch);
 
   const auto subresource = decodeTextureSubresource(record->desc, level);
   if (!subresource.valid) {
@@ -1832,9 +1873,28 @@ void Pool::markTextureUsesBatch(std::span<const core::Handle> handles,
 
 void Pool::markSurfaceUsesBatch(std::span<const core::Handle> handles,
                                 u64 seqId) {
-  surfaceArena_.updateMany(handles, [seqId](SurfaceRecord& rec) {
+  if (handles.empty()) {
+    return;
+  }
+  std::array<core::Handle, 64> stackAliases{};
+  std::size_t stackCount = 0u;
+  std::vector<core::Handle> overflowAliases;
+  surfaceArena_.updateMany(handles, [seqId, &stackAliases, &stackCount, &overflowAliases](SurfaceRecord& rec) {
     rec.lastUsedSeqId = markStampUpper(rec.lastUsedSeqId, seqId);
+    if (rec.aliasTexture) {
+      if (stackCount < stackAliases.size()) {
+        stackAliases[stackCount++] = rec.aliasTexture;
+      } else {
+        overflowAliases.push_back(rec.aliasTexture);
+      }
+    }
   });
+  if (stackCount != 0u) {
+    markTextureUsesBatch({stackAliases.data(), stackCount}, seqId);
+  }
+  if (!overflowAliases.empty()) {
+    markTextureUsesBatch(overflowAliases, seqId);
+  }
 }
 
 void Pool::markClearResources(const core::ClearDesc& desc, u64 seqId) {
@@ -2475,7 +2535,15 @@ bool Pool::uploadBufferDataRanges(
   if (ranges.empty()) {
     return true;
   }
-  return bufferArena_.runExclusiveBatch(
+  struct UnlockedCopyTask {
+    WMT::Reference<WMT::Buffer> backing{};
+    std::uint8_t* dst = nullptr;
+    const std::uint8_t* src = nullptr;
+    std::size_t size = 0;
+  };
+  std::vector<UnlockedCopyTask> unlockedCopies;
+  unlockedCopies.reserve(ranges.size());
+  const bool ok = bufferArena_.runExclusiveBatch(
       UploadLockOperation::Update, [&](auto&& findByHandle) -> bool {
         for (const auto& r : ranges) {
           if (r.srcOffset > dataBytes || r.size > dataBytes - r.srcOffset ||
@@ -2497,7 +2565,7 @@ bool Pool::uploadBufferDataRanges(
             return false;
           }
         }
-        std::size_t totalUploadBytes = 0u;
+        std::size_t lockedUploadBytes = 0u;
         for (const auto& r : ranges) {
           auto* record = findByHandle(r.handleValue);
           if ((r.flags & 1u) != 0u) {
@@ -2517,25 +2585,54 @@ bool Pool::uploadBufferDataRanges(
           }
           const auto dstOffset = static_cast<std::size_t>(r.dstOffset);
           const auto* srcBytes = data + r.srcOffset;
+          if (skipShadowMirror && record->buffer) {
+            auto* contents = static_cast<std::uint8_t*>(record->contents);
+            unlockedCopies.push_back(UnlockedCopyTask{
+                .backing = record->buffer,
+                .dst = contents + dstOffset,
+                .src = srcBytes,
+                .size = r.size,
+            });
+            continue;
+          }
           if (!skipShadowMirror) {
             std::memcpy(record->shadow.data() + dstOffset, srcBytes, r.size);
           }
           if (record->contents) {
             auto* contents = static_cast<std::uint8_t*>(record->contents);
             std::memcpy(contents + dstOffset, srcBytes, r.size);
-            totalUploadBytes += r.size;
+            lockedUploadBytes += r.size;
           }
         }
-        if (totalUploadBytes != 0u) {
+        if (lockedUploadBytes != 0u) {
           if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
                   dxmt9::core::CopyMaterializationOwner::Unix)) {
             dxmt9::core::CopyMaterializationEvent uploadEvent(
                 ledger, dxmt9::core::CopyMaterializationClass::GpuUploadCopy,
-                totalUploadBytes);
+                lockedUploadBytes);
           }
         }
         return true;
       });
+  if (!ok) {
+    return false;
+  }
+  if (!unlockedCopies.empty()) {
+    std::size_t unlockedUploadBytes = 0u;
+    for (const auto& task : unlockedCopies) {
+      std::memcpy(task.dst, task.src, task.size);
+      unlockedUploadBytes += task.size;
+    }
+    if (unlockedUploadBytes != 0u) {
+      if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
+              dxmt9::core::CopyMaterializationOwner::Unix)) {
+        dxmt9::core::CopyMaterializationEvent uploadEvent(
+            ledger, dxmt9::core::CopyMaterializationClass::GpuUploadCopy,
+            unlockedUploadBytes);
+      }
+    }
+  }
+  return true;
 }
 
 void* Pool::finalizeBufferMap(WMT::Device device,

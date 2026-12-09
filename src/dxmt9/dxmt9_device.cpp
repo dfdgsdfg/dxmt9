@@ -312,11 +312,7 @@ class DeviceImpl final : public Device {
         break;
       }
     }
-    uint64_t completedSeqId = 0u;
-    if (hasDiscard) {
-      std::lock_guard lock(queue_.mutex_);
-      completedSeqId = queue_.completedSeqId_;
-    }
+    const uint64_t completedSeqId = hasDiscard ? queue_.completedSeqIdAcquire() : 0u;
     return queue_.pool().uploadBufferDataRanges(
         wmt_device_, ranges, data.empty() ? nullptr : data.data(), data.size(),
         completedSeqId);

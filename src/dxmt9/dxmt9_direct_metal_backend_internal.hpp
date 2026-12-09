@@ -149,6 +149,7 @@ private:
   std::byte* constRingContents_ = nullptr;
   std::size_t constRingCapacity_ = 0;
   std::size_t constRingCursor_ = 0;
+  std::size_t constRingSafeEnd_ = 0;
   std::size_t constRingCbStart_ = 0;
   bool constRingCbHasSpan_ = false;
   std::uint64_t lastConstRingCommittedSeq_ = 0;
@@ -156,6 +157,7 @@ private:
   std::deque<ConstRingSpan> constRingInFlight_{};
   std::vector<WMT::Reference<WMT::Buffer>> constRingCurrentCbRetired_{};
   std::deque<RetiredConstRing> constRingRetired_{};
+  void recomputeConstRingSafeEnd() noexcept;
   void retireConstRingCbSpans(std::uint64_t committedSeq,
       bool tailCommit, bool drainedCompleted) noexcept;
   bool reserveConstBump(std::size_t bytes, std::size_t align,

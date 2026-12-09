@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
+#include "dxmt9_buffer_use_batch.hpp"
 #include "dxmt9_command_queue.hpp"
 #include "dxmt9_direct_metal_backend_internal.hpp"
 #include "dxmt9_metal_direct.hpp"
@@ -370,6 +371,8 @@ void CommandQueue::runDirectWireEncodeLoop() {
   encoder.state().bindToCurrentThread();
   direct_wire::MetalDirectBackendOps ops(*this);
   direct_wire::DirectQueueItem item;
+  std::vector<core::Handle> markBufs, markTexs, markSurfs;
+  resources::BufferUseStampBatch markSnaps;
   std::uint64_t firstDeferredSeq = 0, lastDeferredSeq = 0;
   std::uint32_t chunksInOpenCb = 0, passesInOpenCb = 0, inPassQueriesInOpenCb = 0;
   static const std::uint32_t kMaxChunksPerCb = []() -> std::uint32_t {
@@ -447,19 +450,24 @@ void CommandQueue::runDirectWireEncodeLoop() {
       // Stamp before encoding can commit a tail CB and race its completion.
       // Captured backings, not the producer's possibly rotated active backing,
       // own versioned uses (ProducerMarkReclaim / SeqIdSafety).
+      markBufs.clear();
+      markTexs.clear();
+      markSurfs.clear();
+      markSnaps.clear();
       for (const auto& ref : chunk.handles) {
         switch (ref.kind) {
           case D9C_CHUNK_HANDLE_KIND_BUFFER:
             if (chunk.bufferSnapshots.empty() ||
                 std::none_of(chunk.bufferSnapshots.begin(), chunk.bufferSnapshots.end(),
-                    [&](const auto& snapshot) { return snapshot.buffer == ref.handle; }))
-              pool_.markBufferUse(ref.handle, chunk.chunkSeqId);
+                    [&](const auto& snapshot) { return snapshot.buffer == ref.handle; })) {
+              markBufs.push_back(ref.handle);
+            }
             break;
           case D9C_CHUNK_HANDLE_KIND_TEXTURE:
-            pool_.markTextureUse(ref.handle, chunk.chunkSeqId);
+            markTexs.push_back(ref.handle);
             break;
           case D9C_CHUNK_HANDLE_KIND_SURFACE:
-            pool_.markSurfaceUse(ref.handle, chunk.chunkSeqId);
+            markSurfs.push_back(ref.handle);
             break;
           default:
             break;
@@ -467,25 +475,44 @@ void CommandQueue::runDirectWireEncodeLoop() {
       }
       // Inherited bindings (notably implicit swapchain defaults) need not
       // appear in this chunk's handle table. Stamp before any tail commits.
-      for (const auto rt : encoder.state().renderTargets)
-        if (rt) pool_.markSurfaceUse(rt, chunk.chunkSeqId);
-      if (const auto ds = encoder.state().depthStencil)
-        pool_.markSurfaceUse(ds, chunk.chunkSeqId);
+      for (const auto rt : encoder.state().renderTargets) {
+        if (rt) markSurfs.push_back(rt);
+      }
+      if (const auto ds = encoder.state().depthStencil) {
+        markSurfs.push_back(ds);
+      }
       {
         std::uint32_t boundTexMask = encoder.state().nonNullTextureMask;
         while (boundTexMask != 0u) {
           const auto slot = static_cast<std::size_t>(__builtin_ctz(boundTexMask));
           boundTexMask &= boundTexMask - 1u;
           if (slot < encoder.state().textures.size() && encoder.state().textures[slot]) {
-            pool_.markTextureUse(encoder.state().textures[slot], chunk.chunkSeqId);
+            markTexs.push_back(encoder.state().textures[slot]);
           }
         }
       }
+      if (!markBufs.empty()) pool_.markBufferUsesBatch(markBufs, chunk.chunkSeqId);
+      if (!markTexs.empty()) pool_.markTextureUsesBatch(markTexs, chunk.chunkSeqId);
+      if (!markSurfs.empty()) pool_.markSurfaceUsesBatch(markSurfs, chunk.chunkSeqId);
       for (const auto& snapshot : chunk.bufferSnapshots) {
-        pool_.markBufferSnapshotUse(snapshot.buffer,
-            core::DrawBufferBindingSnapshot{snapshot.backingIdentity,
-                snapshot.contentsAddress, snapshot.size, snapshot.contentRevision},
-            chunk.chunkSeqId);
+        if (!snapshot.buffer) continue;
+        if (!markSnaps.append(snapshot.buffer, snapshot.backingIdentity)) {
+          if (!markSnaps.empty()) {
+            pool_.markBufferSnapshotUsesBatch(markSnaps, chunk.chunkSeqId);
+            markSnaps.clear();
+          }
+          if (snapshot.backingIdentity == 0 ||
+              !markSnaps.append(snapshot.buffer, snapshot.backingIdentity)) {
+            pool_.markBufferSnapshotUse(snapshot.buffer,
+                core::DrawBufferBindingSnapshot{snapshot.backingIdentity,
+                    snapshot.contentsAddress, snapshot.size, snapshot.contentRevision},
+                chunk.chunkSeqId);
+          }
+        }
+      }
+      if (!markSnaps.empty()) {
+        pool_.markBufferSnapshotUsesBatch(markSnaps, chunk.chunkSeqId);
+        markSnaps.clear();
       }
       direct_wire::DirectEncodeChunkOptions options;
       options.countersEnabled = perf::enabled();
