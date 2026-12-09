@@ -9072,6 +9072,207 @@ void runRealCompactRetainFaultChild(const char* executable) {
             WEXITSTATUS(status) == 0,
         "real compact final depth-stencil retain fault child succeeds");
 }
+
+void zeroDeltaDrawFastPathDifferential() {
+  using SmallOwner = PeSemanticBatchOwner<4u, 8u, 1024u, 8u, 8u>;
+  D9CBuffer vb{};
+  D9CBuffer ib{};
+  const auto vbWire = localRef<D9C_CHUNK_HANDLE_KIND_BUFFER>(&vb, 0xa101u);
+  const auto ibWire = localRef<D9C_CHUNK_HANDLE_KIND_BUFFER>(&ib, 0xa102u);
+
+  auto makeFirstDraw = [&](auto& owner, PeHotStateShadow& shadow,
+                           PeConstShadowBlock& constants,
+                           PeBindingView& bindings) {
+    bindings.streams[0].buffer = vbWire;
+    bindings.streams[0].stride = 32u;
+    bindings.indexBuffer = ibWire;
+    shadow.writer().pendingStreamMask() = 1u;
+    shadow.writer().pendingIb() = true;
+    dxmt9::core::ThreadOwnershipToken ownerThread;
+    ownerThread.bindToCurrentThread();
+    std::recursive_mutex mutex;
+    RecorderLockGuard guard(mutex, false);
+    const std::uint64_t epoch = 1u;
+    SparseStatePlan plan;
+    PeDrawPayloads payloads{};
+    PeDrawParams p1{
+        .recordType = D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE,
+        .primitiveType = 4u,
+        .baseVertex = 10,
+        .minVertex = 2u,
+        .numVertices = 40u,
+        .startIndex = 6u,
+        .primitiveCount = 12u,
+    };
+    const bool ok = guard.withCapability(
+        ownerThread, epoch, [&](const auto& access) noexcept {
+          PeChunkContext chunk{};
+          chunk.indexBufferKnown = false;
+          if (!buildSparseStatePlan(access, shadow, constants, bindings, payloads,
+                                    p1, false, true, plan))
+            return false;
+          if (!finalizeSparseStatePlanChunkContext(access, chunk, plan))
+            return false;
+          const auto acc = settleRecorderAppend(
+              {.phase = AppendSettlement::Prepared, .appendSucceeded = true});
+          return owner.tryAppendSparseStatePlan(
+              access, plan, PeSemanticProducerKind::DrawIndexedPrimitive,
+              p1.recordType, D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u, 1u,
+              [&]() noexcept {
+                return acceptSparseStatePlan(access, shadow, constants, plan,
+                                             acc, nullptr, 1u);
+              });
+        });
+    check(ok && owner.size() == 1u, "first state-bearing draw admits cleanly");
+  };
+
+  auto appendZeroSparse = [&](auto& owner, PeHotStateShadow& shadow,
+                              PeConstShadowBlock& constants,
+                              const PeBindingView& bindings,
+                              PeSemanticProducerKind prod,
+                              const PeDrawParams& p, std::uint64_t ord) {
+    dxmt9::core::ThreadOwnershipToken ownerThread;
+    ownerThread.bindToCurrentThread();
+    std::recursive_mutex mutex;
+    RecorderLockGuard guard(mutex, false);
+    SparseStatePlan plan;
+    PeDrawPayloads payloads{};
+    const bool ok = guard.withCapability(
+        ownerThread, 1u, [&](const auto& access) noexcept {
+          PeChunkContext chunk{};
+          chunk.indexBufferKnown = true;
+          chunk.submittedIndexBufferWire = d9cWireHandleValue(toWireHandle(ibWire.object));
+          chunk.indexBufferRetained = true;
+          chunk.retainedStreamMask = 1u;
+          if (!buildSparseStatePlan(access, shadow, constants, bindings, payloads,
+                                    p, false, true, plan))
+            return false;
+          if (!finalizeSparseStatePlanChunkContext(access, chunk, plan))
+            return false;
+          const auto acc = settleRecorderAppend(
+              {.phase = AppendSettlement::Prepared, .appendSucceeded = true});
+          return owner.tryAppendSparseStatePlan(
+              access, plan, prod, p.recordType,
+              D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, ord, ord, [&]() noexcept {
+                return acceptSparseStatePlan(access, shadow, constants, plan,
+                                             acc, nullptr, ord);
+              });
+        });
+    check(ok, "sparse-plan reference zero-delta draw admits");
+  };
+
+  PeProductionSemanticBatchOwner refOwner;
+  PeProductionSemanticBatchOwner fastOwner;
+  PeHotStateShadow refShadow{}, fastShadow{};
+  PeConstShadowBlock refConst{}, fastConst{};
+  PeBindingView refBind{}, fastBind{};
+  makeFirstDraw(refOwner, refShadow, refConst, refBind);
+  makeFirstDraw(fastOwner, fastShadow, fastConst, fastBind);
+
+  const PeDrawParams dp{
+      .recordType = D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
+      .primitiveType = 4u,
+      .startVertex = 8u,
+      .primitiveCount = 4u,
+  };
+  const PeDrawParams dip{
+      .recordType = D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE,
+      .primitiveType = 4u,
+      .baseVertex = -3,
+      .minVertex = 5u,
+      .numVertices = 99u,
+      .startIndex = 18u,
+      .primitiveCount = 24u,
+  };
+  appendZeroSparse(refOwner, refShadow, refConst, refBind,
+                   PeSemanticProducerKind::DrawPrimitive, dp, 2u);
+  appendZeroSparse(refOwner, refShadow, refConst, refBind,
+                   PeSemanticProducerKind::DrawIndexedPrimitive, dip, 3u);
+
+  D9CCommandChunkWireDrawHeader dpHdr{};
+  dpHdr.primitiveType = dp.primitiveType;
+  dpHdr.startVertex = dp.startVertex;
+  dpHdr.primitiveCount = dp.primitiveCount;
+  check(fastOwner.tryAppendZeroDeltaDrawRecord(
+            PeSemanticProducerKind::DrawPrimitive, dp.recordType, dpHdr,
+            2u, 2u),
+        "fast zero-delta DrawPrimitive admits");
+
+  D9CCommandChunkWireDrawHeader dipHdr{};
+  dipHdr.primitiveType = dip.primitiveType;
+  dipHdr.baseVertex = dip.baseVertex;
+  dipHdr.minVertex = dip.minVertex;
+  dipHdr.numVertices = dip.numVertices;
+  dipHdr.startIndex = dip.startIndex;
+  dipHdr.primitiveCount = dip.primitiveCount;
+  check(fastOwner.tryAppendZeroDeltaDrawRecord(
+            PeSemanticProducerKind::DrawIndexedPrimitive, dip.recordType, dipHdr,
+            3u, 3u),
+        "fast zero-delta DrawIndexedPrimitive admits");
+
+  PeSemanticExactFixedEmission refExact{}, fastExact{};
+  PeSemanticSegmentedEmission refSeg{}, fastSeg{};
+  PeSemanticEmissionFrontier refFrontier{}, fastFrontier{};
+  check(refOwner.emitExactFixed(refExact) && fastOwner.emitExactFixed(fastExact),
+        "both owners emit exact fixed wire");
+  check(refExact.wireBytes == fastExact.wireBytes &&
+            std::equal(refExact.wire.begin(), refExact.wire.end(),
+                       fastExact.wire.begin()),
+        "zero-delta fast path matches sparse-plan wire bytes identically");
+  check(refOwner.emitSegmented(refSeg) && fastOwner.emitSegmented(fastSeg) &&
+            ownerSegmentedRolesEqualExact(fastExact, fastSeg) &&
+            ownerSegmentedRolesEqualExact(refExact, refSeg),
+        "zero-delta fast path preserves segmented wire roles");
+  check(refOwner.emissionFrontier(refFrontier) &&
+            fastOwner.emissionFrontier(fastFrontier) &&
+            refFrontier.handleCount == fastFrontier.handleCount &&
+            refFrontier.payloadBytes == fastFrontier.payloadBytes,
+        "zero-delta fast path matches emission frontier");
+  refOwner.reset();
+  fastOwner.reset();
+
+  // Negative & capacity bounds on SmallOwner (MaxRecords=4)
+  SmallOwner small;
+  PeSemanticOwnerPhaseObserver observer(2u);
+  small.setPhaseObserver(&observer);
+  check(!small.tryAppendZeroDeltaDrawRecord(
+            PeSemanticProducerKind::DrawPrimitive, dp.recordType, dpHdr, 1u, 1u) &&
+            small.lastAdmissionFailure() ==
+                SmallOwner::AdmissionFailure::Unavailable,
+        "zero-delta fast path rejects when phase observer is attached");
+  small.setPhaseObserver(nullptr);
+  check(!small.tryAppendZeroDeltaDrawRecord(
+            PeSemanticProducerKind::DrawPrimitive,
+            D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE, dipHdr, 1u, 1u) &&
+            small.lastAdmissionFailure() == SmallOwner::AdmissionFailure::Header,
+        "zero-delta fast path rejects mismatched producer/recordType");
+  check(!small.tryAppendZeroDeltaDrawRecord(
+            PeSemanticProducerKind::DrawPrimitive, dp.recordType, dpHdr, 0u, 1u) &&
+            small.lastAdmissionFailure() == SmallOwner::AdmissionFailure::Header,
+        "zero-delta fast path rejects zero sourceOrdinal");
+  for (std::uint64_t ord = 1u; ord <= 4u; ++ord) {
+    check(small.tryAppendZeroDeltaDrawRecord(
+              PeSemanticProducerKind::DrawIndexedPrimitive, dip.recordType,
+              dipHdr, ord, ord),
+          "small owner fills up to MaxRecords");
+  }
+  PeSemanticExactFixedEmission beforeFull{};
+  check(small.emitExactFixed(beforeFull), "full small owner emits cleanly");
+  check(!small.tryAppendZeroDeltaDrawRecord(
+            PeSemanticProducerKind::DrawIndexedPrimitive, dip.recordType,
+            dipHdr, 5u, 5u) &&
+            small.lastAdmissionFailure() ==
+                SmallOwner::AdmissionFailure::Capacity &&
+            small.size() == 4u,
+        "zero-delta fast path fails pre-effect on MaxRecords capacity");
+  PeSemanticExactFixedEmission afterFull{};
+  check(small.emitExactFixed(afterFull) &&
+            afterFull.wireBytes == beforeFull.wireBytes &&
+            std::equal(beforeFull.wire.begin(), beforeFull.wire.end(),
+                       afterFull.wire.begin()),
+        "failed capacity probe leaves owner wire bytes unchanged");
+  small.reset();
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -9226,6 +9427,7 @@ int main(int argc, char** argv) {
     realCompactSparseMaxFamilyDifferentialAndRollback(true);
     realCompactSparseMaxFamilyDifferentialAndRollback(false);
     runRealCompactRetainFaultChild(argv[0]);
+    zeroDeltaDrawFastPathDifferential();
   } catch (const Failure& failure) {
     std::cerr << "pe_semantic_owner_spec failed: " << failure.what() << '\n';
     return 1;

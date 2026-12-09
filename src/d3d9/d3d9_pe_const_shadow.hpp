@@ -107,6 +107,11 @@ struct PeConstShadowBlock {
         psConstI.reset();
         psConstB.reset();
     }
+
+    bool anyDirty() const noexcept {
+        return vsConstF.dirty() || vsConstI.dirty() || vsConstB.dirty() ||
+               psConstF.dirty() || psConstI.dirty() || psConstB.dirty();
+    }
 };
 
 // R-CORE-REC-7.43: empty flush dispatch is observable only through the

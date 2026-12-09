@@ -159,6 +159,7 @@ struct PeProductionSemanticRecorderState {
   bool inputValid = false;
   std::uint16_t nonNullStreamMask = 0u;
   std::uint16_t chunkRetainedStreamMask = 0u;
+  bool chunkRetainedIndexBuffer = false;
   // Stable size-hint cadence is deliberately separate from exact semantic
   // payload bytes. Changing cadence is a locality policy, not a promotion
   // side effect.

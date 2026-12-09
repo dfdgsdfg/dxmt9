@@ -863,6 +863,7 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
     // production draw/APPLY_STATE variant synchronously transfers those typed
     // views into the mandatory semantic owner before the recorder guard ends.
     bool dsSurfaceExplicit_ = false;
+    std::uint8_t boundAutogenRtMask_ = 0u;
     // The production all-family transaction is mandatory. Its heap owner
     // keeps the large fixed arenas out of the COM object and makes allocation
     // failure a device-creation failure, never a legacy final-wire fallback.
@@ -1042,7 +1043,8 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
     HRESULT appendSemanticRecordPrepared(
         std::uint32_t type, std::size_t bytes,
         PeProductionSemanticBatchOwner* semanticOwner,
-        Preparation& preparation);
+        Preparation& preparation,
+        const dxmt9::d3d9::pe::RecorderLockCapability* heldAccess = nullptr);
     HRESULT retryPendingSemanticChunk();
     HRESULT appendSemanticRecordBoundary(std::uint32_t type,
                                          std::size_t bytes,
@@ -2070,6 +2072,13 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
         return semanticHr;
     }
 
+    HRESULT appendDrawRecordFast(
+        dxmt9::d3d9::pe::PeSemanticProducerKind producer,
+        std::uint32_t recordType,
+        std::size_t baseCadenceBytes,
+        const dxmt9::d3d9::pe::PeDrawParams& params,
+        const D9CCommandChunkWireDrawHeader& zeroDeltaHeader);
+
     // Non-indexed draw: fold or flush pending constants, then emit one sparse
     // canonical draw record through the appendRecord envelope.
     HRESULT appendDrawPrimitiveRecord(D3DPRIMITIVETYPE type, UINT startVertex, UINT count);
@@ -2415,7 +2424,10 @@ public:
     // R-BACK-43.5 shape (c): `recorderState_.recorderLockRequired` is the lock witness —
     // when it is set, recorderState_.recorderMutex (not thread confinement) is what makes
     // the recorder safe, so any thread may proceed.
-    void assertRecorderThreadConfined() const noexcept;
+    void assertRecorderThreadConfined() const noexcept {
+        DXMT_ASSERT_OWNED_BY_OR_LOCKED(recorderState_.recorderOwnership,
+                                      recorderState_.recorderLockRequired);
+    }
 
     ~D3D9DeviceImpl();
 
@@ -2744,6 +2756,24 @@ public:
     // replay, generates the pyramid, and only then records the draw.
     HRESULT generateBoundAutogenMipmaps() noexcept;
     void markBoundRenderTargetsAutogenDirty() noexcept;
+    HRESULT ensureBoundAutogenMipmapsGenerated() noexcept {
+        if (boundAutogenTextureSlots_.mask() == 0u) return S_OK;
+        return generateBoundAutogenMipmaps();
+    }
+    void markBoundRenderTargetsAutogenDirtyIfNeeded() noexcept {
+        if (boundAutogenRtMask_ != 0u) {
+            markBoundRenderTargetsAutogenDirty();
+        }
+    }
+    void updateBoundAutogenRtSlot(std::uint32_t slot, IDirect3DSurface9* surface) noexcept {
+        if (slot >= 4u) return;
+        const auto bit = static_cast<std::uint8_t>(1u << slot);
+        if (surface && D3D9PeSurfaceHasAutogenTexture(surface)) {
+            boundAutogenRtMask_ |= bit;
+        } else {
+            boundAutogenRtMask_ &= static_cast<std::uint8_t>(~bit);
+        }
+    }
 
     /* ── render states ── */
     template<typename HotSetter>
@@ -3110,16 +3140,18 @@ public:
             if (FAILED(barrierHr)) return finishPeCall(barrierHr);
         }
         if (!softwareVertexProcessing_) {
-            const HRESULT mipHr = generateBoundAutogenMipmaps();
+            const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
             if (FAILED(mipHr)) return finishPeCall(mipHr);
             auto drawRecordPhase = peCall.phase(
                 &PeDiagnosticsState::peDrawPhaseRecordDecimatedStats_);
             const HRESULT hr = appendDrawPrimitiveRecord(type, startVertex, count);
             drawRecordPhase.stop();
             if (SUCCEEDED(hr)) {
-                markBoundRenderTargetsAutogenDirty();
+                markBoundRenderTargetsAutogenDirtyIfNeeded();
             }
-            notePeCurrentCallReturnForInterAppendSplit();
+            if (diagnostics_ && dxmt9PeRecorderStatsEnabled()) {
+                notePeCurrentCallReturnForInterAppendSplit();
+            }
             return finishPeCall(hr);
         }
         auto drawSwvpPhase = peCall.phase(
@@ -3139,7 +3171,7 @@ public:
         });
         drawSwvpPhase.stop();
         if (SUCCEEDED(hr)) {
-            const HRESULT mipHr = generateBoundAutogenMipmaps();
+            const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
             if (FAILED(mipHr)) return finishPeCall(mipHr);
         }
         bool appendedDraw = false;
@@ -3165,7 +3197,7 @@ public:
             appendedDraw = SUCCEEDED(hr);
         }
         if (SUCCEEDED(hr) && appendedDraw) {
-            markBoundRenderTargetsAutogenDirty();
+            markBoundRenderTargetsAutogenDirtyIfNeeded();
             if (!swvpDraw.vertices.empty()) {
                 clearPendingHotState();
                 recorderState_.peState.maintenance().pendingFvf() = true;
@@ -3173,7 +3205,9 @@ public:
                 if (swvpDraw.bypassVertexShader) recorderState_.peState.maintenance().pendingVs() = true;
             }
         }
-        notePeCurrentCallReturnForInterAppendSplit();
+        if (diagnostics_ && dxmt9PeRecorderStatsEnabled()) {
+            notePeCurrentCallReturnForInterAppendSplit();
+        }
         return finishPeCall(hr);
     }
 
@@ -3202,7 +3236,7 @@ public:
             if (FAILED(barrierHr)) return finishPeCall(barrierHr);
         }
         if (!softwareVertexProcessing_) {
-            const HRESULT mipHr = generateBoundAutogenMipmaps();
+            const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
             if (FAILED(mipHr)) return finishPeCall(mipHr);
             auto drawRecordPhase = peCall.phase(
                 &PeDiagnosticsState::peDrawPhaseRecordDecimatedStats_);
@@ -3210,9 +3244,11 @@ public:
                 type, baseVertex, minVertex, numVertices, startIndex, count);
             drawRecordPhase.stop();
             if (SUCCEEDED(hr)) {
-                markBoundRenderTargetsAutogenDirty();
+                markBoundRenderTargetsAutogenDirtyIfNeeded();
             }
-            notePeCurrentCallReturnForInterAppendSplit();
+            if (diagnostics_ && dxmt9PeRecorderStatsEnabled()) {
+                notePeCurrentCallReturnForInterAppendSplit();
+            }
             return finishPeCall(hr);
         }
         auto drawSwvpPhase = peCall.phase(
@@ -3237,7 +3273,7 @@ public:
         });
         drawSwvpPhase.stop();
         if (SUCCEEDED(hr)) {
-            const HRESULT mipHr = generateBoundAutogenMipmaps();
+            const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
             if (FAILED(mipHr)) return finishPeCall(mipHr);
         }
         bool appendedDraw = false;
@@ -3269,7 +3305,7 @@ public:
             appendedDraw = SUCCEEDED(hr);
         }
         if (SUCCEEDED(hr) && appendedDraw) {
-            markBoundRenderTargetsAutogenDirty();
+            markBoundRenderTargetsAutogenDirtyIfNeeded();
             if (!swvpDraw.vertices.empty()) {
                 clearPendingHotState();
                 recorderState_.peState.maintenance().pendingFvf() = true;
@@ -3278,7 +3314,9 @@ public:
                 if (swvpDraw.bypassVertexShader) recorderState_.peState.maintenance().pendingVs() = true;
             }
         }
-        notePeCurrentCallReturnForInterAppendSplit();
+        if (diagnostics_ && dxmt9PeRecorderStatsEnabled()) {
+            notePeCurrentCallReturnForInterAppendSplit();
+        }
         return finishPeCall(hr);
             });
     }
