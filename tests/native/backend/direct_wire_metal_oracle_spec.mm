@@ -2102,6 +2102,36 @@ int main() {
           const auto px4 = verify("wave-c-hybrid-cross-chunk-store-preserved", elision, w2);
           pixel(px4, 8, 8, 0xff000000u);
         }
+
+        // 5) Wave K GPU oracle: omitting unused DS on color-only clear and
+        //    Z/stencil-disabled passes preserves depth buffer and color across splits.
+        {
+          Wire w1;
+          bind(w1, elision);
+          setDepthTest(w1);
+          clear(w1, 7, 0xff000000u, 1.0f);
+          drawZ(w1, 0.25f, 0xff00ff00u);
+          elision.submit(w1);
+
+          Wire w2;
+          bind(w2, elision);
+          clear(w2, 1, 0xff000000u, 1.0f);
+          w2.record(28, state({}, {arraySection(1, std::array<D9CCommandChunkWireRenderState, 2>{{
+              {7, 0}, {52, 0}}})}));
+          drawZ(w2, 0.10f, 0xff445566u);
+          setDepthTest(w2);
+          drawZ(w2, 0.30f, 0xffff0000u);
+          const auto px5 = verify("wave-k-omit-unused-ds-preserves-depth-and-color", elision, w2);
+          pixel(px5, 8, 8, 0xff445566u);
+
+          Wire w3;
+          bind(w3, elision);
+          setDepthTest(w3);
+          clear(w3, 1, 0xff000000u, 1.0f);
+          drawZ(w3, 0.20f, 0xff22aa44u);
+          const auto px6 = verify("wave-k-z0-draw-did-not-overwrite-depth", elision, w3);
+          pixel(px6, 8, 8, 0xff22aa44u);
+        }
       }
       // This changes admitted input, not readback bytes: the same comparator
       // must reject the mutated full-screen diffuse draw on two consecutive runs.

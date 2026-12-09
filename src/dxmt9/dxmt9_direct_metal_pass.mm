@@ -410,7 +410,11 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
     pending.colorARGB = clear.colorARGB; pending.z = clear.z; pending.stencil = clear.stencil;
     pending.renderTargets = rts; pending.depthStencil = ds;
     ActivePassWriteTextures writes{};
-    if (!openRenderPass(rts, ds, &pending, writes)) return logDirectWireFailure(activeSeqId_);
+    const core::Handle clearDs =
+        (omitUnusedDsPassEnabled() && (pending.aspects & (2u | 4u)) == 0u)
+            ? core::Handle{}
+            : ds;
+    if (!openRenderPass(rts, clearDs, &pending, writes)) return logDirectWireFailure(activeSeqId_);
     closeRenderPass();
     return true;
   }

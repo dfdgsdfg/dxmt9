@@ -168,6 +168,8 @@ private:
 // outside this header. dxmt9_direct_metal_encoder.mm (T11) owns the single-pass
 // decoder, sub-CB lifecycle methods, and this factory. Fake sinks need no factory
 // or Metal linkage. Queue lifetime must exceed that of the returned sink.
+bool omitUnusedDsPassEnabled() noexcept;
+
 std::unique_ptr<DirectMetalBackendOps> createMetalDirectBackendOps(dxmt9::CommandQueue& queue);
 
 } // namespace dxmt9::direct_wire

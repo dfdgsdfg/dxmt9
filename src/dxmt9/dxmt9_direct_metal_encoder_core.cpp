@@ -44,7 +44,22 @@ bool hybridDsStoreElisionEnabled() noexcept {
   }();
   return enabled;
 }
+bool drawNeedsDepthStencil(const DirectEncodeState& state) noexcept {
+  return state.renderStates[core::RS_Z_ENABLE] != 0u ||
+      state.renderStates[core::RS_STENCIL_ENABLE] != 0u;
+}
 } // namespace
+
+bool omitUnusedDsPassEnabled() noexcept {
+  static const bool enabled = []() {
+    const char* env = std::getenv("DXMT9_OMIT_UNUSED_DS_PASS");
+    if (!env || !*env) {
+      return true;
+    }
+    return dxmt9::util::getenvFlag("DXMT9_OMIT_UNUSED_DS_PASS");
+  }();
+  return enabled;
+}
 
 DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& chunk,
     DirectMetalBackendOps& ops, const DirectEncodeChunkOptions& options) {
@@ -102,7 +117,11 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
     auto& pending = state_.pendingClear;
     if (!pending.aspects) return true;
     ActivePassWriteTextures writes;
-    if (!ops.openRenderPass(pending.renderTargets, pending.depthStencil, &pending, writes))
+    const core::Handle flushDs =
+        (omitUnusedDsPassEnabled() && (pending.aspects & (2u | 4u)) == 0u)
+            ? core::Handle{}
+            : pending.depthStencil;
+    if (!ops.openRenderPass(pending.renderTargets, flushDs, &pending, writes))
       return false;
     ++result.openedPasses;
     ++result.pendingClearsFlushed;
@@ -170,8 +189,12 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
           }
           passHazardFree = !hazard;
         }
+        const bool needDs = !omitUnusedDsPassEnabled() || drawNeedsDepthStencil(state_);
+        const bool dsIncompatible = state_.openDs
+            ? (state_.openDs != state_.depthStencil)
+            : (needDs && static_cast<bool>(state_.depthStencil));
         const bool changed = state_.passOpen &&
-            (state_.openRts != state_.renderTargets || state_.openDs != state_.depthStencil);
+            (state_.openRts != state_.renderTargets || dsIncompatible);
         if (hazard || changed) {
           close();
           if (hazard) ++result.rawHazardSplits;
@@ -184,9 +207,28 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
         if (!state_.passOpen) {
           ActivePassWriteTextures writes;
           auto* pending = state_.pendingClear.aspects ? &state_.pendingClear : nullptr;
+          core::Handle passDs = state_.depthStencil;
+          const bool pendingNeedsDs = pending && ((pending->aspects & (2u | 4u)) != 0u);
+          if (passDs && !needDs && !pendingNeedsDs) {
+            bool hasAnyRtHandle = false;
+            for (auto rt : state_.renderTargets) {
+              if (rt) {
+                hasAnyRtHandle = true;
+                break;
+              }
+            }
+            if (hasAnyRtHandle) {
+              const auto colorFacts = ops.resolveAttachmentClearFacts(
+                  state_.renderTargets, core::Handle{}, 1u,
+                  state_.viewport, state_.scissorRect, false);
+              if ((colorFacts.backingPresentAspects & 1u) != 0u) {
+                passDs = core::Handle{};
+              }
+            }
+          }
           std::uint8_t eagerDiscard = 0u;
           bool deferDsStore = false;
-          if (state_.depthStencil && eagerDsStoreElisionEnabled()) {
+          if (passDs && eagerDsStoreElisionEnabled()) {
             const bool perNEnabled =
                 options.midChunkPolicy == MidChunkCommitPolicy::PerNRecords &&
                 options.midChunkCap != 0u;
@@ -200,7 +242,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
                 std::span<const std::byte>(chunk.slab.data(), chunk.slab.size()),
                 std::span<const DirectWireHandleRef>(chunk.handles),
                 header.recordCount, i + 1u,
-                state_.renderTargets, state_.depthStencil,
+                state_.renderTargets, passDs,
                 state_.viewport, state_.scissorRect,
                 state_.renderStates[core::RS_SCISSOR_TEST_ENABLE] != 0u,
                 state_.textures,
@@ -215,7 +257,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
             deferDsStore = hybridDsStoreElisionEnabled() &&
                 prediction.undecided && eagerDiscard == 0u;
           }
-          if (!ops.openRenderPass(state_.renderTargets, state_.depthStencil, pending,
+          if (!ops.openRenderPass(state_.renderTargets, passDs, pending,
                                   writes, eagerDiscard, deferDsStore))
             return fail();
           activePassEagerDiscard = eagerDiscard;
@@ -223,7 +265,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
           if ((eagerDiscard & 4u) != 0u) ++result.discardedStencilStores;
           if (pending) ++result.pendingClearsFlushed;
           state_.pendingClear.reset();
-          state_.onRenderPassOpened(state_.renderTargets, state_.depthStencil, writes);
+          state_.onRenderPassOpened(state_.renderTargets, passDs, writes);
           ++result.openedPasses;
         }
         std::span<const std::byte> vertex, index;
@@ -336,8 +378,12 @@ bool DirectMetalEncoder::finishDeferredPass(DirectMetalBackendOps& ops) {
   }
   if (state_.pendingClear.aspects) {
     ActivePassWriteTextures writes;
+    const core::Handle flushDs =
+        (omitUnusedDsPassEnabled() && (state_.pendingClear.aspects & (2u | 4u)) == 0u)
+            ? core::Handle{}
+            : state_.pendingClear.depthStencil;
     if (!ops.openRenderPass(state_.pendingClear.renderTargets,
-        state_.pendingClear.depthStencil, &state_.pendingClear, writes)) return false;
+        flushDs, &state_.pendingClear, writes)) return false;
     ops.closeRenderPass();
     state_.pendingClear.reset();
     state_.encoderDirty = kAllEncoderDirtyBits;
