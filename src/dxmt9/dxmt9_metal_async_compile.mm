@@ -245,7 +245,7 @@ void compileRenderPipelineAsync(
                                                NSError* error) {
                              (void)reflection;
                              (void)error;
-                             if (pso && ctx->archive) {
+                             if (pso && ctx->archive && ctx->descriptor.vertexFunction != nil) {
                                NSError* archErr = nil;
                                std::lock_guard<std::mutex> archiveLock(binaryArchiveMutex());
                                id<MTLBinaryArchive> mtlArchive =
@@ -303,7 +303,7 @@ WMT::Reference<WMT::RenderPipelineState> compileRenderPipelineSync(
                                              reflection:nil
                                                   error:&compileError];
 
-    if (compiledPso && archive) {
+    if (compiledPso && archive && desc.vertexFunction != nil) {
       NSError* archErr = nil;
       std::lock_guard<std::mutex> archiveLock(binaryArchiveMutex());
       id<MTLBinaryArchive> mtlArchive = (__bridge id<MTLBinaryArchive>)(void*)archive.handle;
