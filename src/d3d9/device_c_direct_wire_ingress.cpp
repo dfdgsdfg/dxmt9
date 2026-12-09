@@ -106,60 +106,62 @@ DirectWireIngressStatus capture(const ImportedChunkView& view,
   copy(view.header.handleTableOffset, view.handles.data(), view.handles.size_bytes());
   copy(view.header.payloadArenaOffset, view.payloadArena.data(), view.payloadArena.size());
 
-  candidate.handles.resize(view.handles.size());
-  objects.resize(view.handles.size());
   const bool direct = hooks.release == directRelease;
-  std::vector<std::unique_ptr<WrapperLease>> leases;
-  if (direct) {
-    for (const auto& entry : view.handles)
-      if (!thunkForKind(entry.kind)) return DirectWireIngressStatus::UnresolvedHandle;
-  } else {
-    leases.reserve(view.handles.size());
-    for (const auto& entry : view.handles)
-      leases.push_back(std::make_unique<WrapperLease>(WrapperLease{entry.kind, nullptr, hooks.release}));
-  }
-  if (!registry.resolveAndRetain(view.handles, objects, hooks.retain))
-    return DirectWireIngressStatus::UnresolvedHandle;
-  // Everything below this point is guarded, including projection/capture and
-  // allocation failures. Installing the preallocated leases cannot throw.
-  for (std::size_t i = 0; i < objects.size(); ++i) {
+  if (!view.handles.empty()) {
+    candidate.handles.resize(view.handles.size());
+    objects.resize(view.handles.size());
+    std::vector<std::unique_ptr<WrapperLease>> leases;
     if (direct) {
-      if (objects[i]) candidate.handles[i].retainedOwner =
-          DirectWireOwner(objects[i], thunkForKind(view.handles[i].kind));
+      for (const auto& entry : view.handles)
+        if (!thunkForKind(entry.kind)) return DirectWireIngressStatus::UnresolvedHandle;
     } else {
-      leases[i]->object = objects[i];
-      candidate.handles[i].retainedOwner = DirectWireOwner(leases[i].release(), releaseWrapper);
+      leases.reserve(view.handles.size());
+      for (const auto& entry : view.handles)
+        leases.push_back(std::make_unique<WrapperLease>(WrapperLease{entry.kind, nullptr, hooks.release}));
     }
-  }
-  bufferIndices.reserve(objects.size());
-  for (std::size_t i = 0; i < objects.size(); ++i) {
-    if (!objects[i]) return DirectWireIngressStatus::UnresolvedHandle;
-    auto& ref = candidate.handles[i];
-    ref.kind = view.handles[i].kind;
-    ref.objectId = static_cast<std::uint32_t>(view.handles[i].objectId);
-    ref.generation = view.handles[i].generation;
-    ref.handle = hooks.project(ref.kind, objects[i]);
-    if (ref.kind == D9C_CHUNK_HANDLE_KIND_BUFFER) {
-      bufferIndices.push_back(i);
+    if (!registry.resolveAndRetain(view.handles, objects, hooks.retain))
+      return DirectWireIngressStatus::UnresolvedHandle;
+    // Everything below this point is guarded, including projection/capture and
+    // allocation failures. Installing the preallocated leases cannot throw.
+    for (std::size_t i = 0; i < objects.size(); ++i) {
+      if (direct) {
+        if (objects[i]) candidate.handles[i].retainedOwner =
+            DirectWireOwner(objects[i], thunkForKind(view.handles[i].kind));
+      } else {
+        leases[i]->object = objects[i];
+        candidate.handles[i].retainedOwner = DirectWireOwner(leases[i].release(), releaseWrapper);
+      }
     }
-    const bool arenaResource = ref.kind == D9C_CHUNK_HANDLE_KIND_TEXTURE ||
-        ref.kind == D9C_CHUNK_HANDLE_KIND_SURFACE || ref.kind == D9C_CHUNK_HANDLE_KIND_BUFFER;
-    if (arenaResource && !ref.handle.value) return DirectWireIngressStatus::UnresolvedHandle;
-    if (direct) {
-      if (ref.kind == D9C_CHUNK_HANDLE_KIND_TEXTURE) {
-        auto& flag = static_cast<D9CTexture*>(objects[i])->everAdmittedToDirectWire;
-        if (!flag.load(std::memory_order_relaxed)) {
-          flag.store(true, std::memory_order_release);
-        }
-      } else if (ref.kind == D9C_CHUNK_HANDLE_KIND_SURFACE) {
-        auto* surf = static_cast<D9CSurface*>(objects[i]);
-        if (!surf->everAdmittedToDirectWire.load(std::memory_order_relaxed)) {
-          surf->everAdmittedToDirectWire.store(true, std::memory_order_release);
-        }
-        if (surf->ownerTex) {
-          auto& ownerFlag = surf->ownerTex->everAdmittedToDirectWire;
-          if (!ownerFlag.load(std::memory_order_relaxed)) {
-            ownerFlag.store(true, std::memory_order_release);
+    bufferIndices.reserve(objects.size());
+    for (std::size_t i = 0; i < objects.size(); ++i) {
+      if (!objects[i]) return DirectWireIngressStatus::UnresolvedHandle;
+      auto& ref = candidate.handles[i];
+      ref.kind = view.handles[i].kind;
+      ref.objectId = static_cast<std::uint32_t>(view.handles[i].objectId);
+      ref.generation = view.handles[i].generation;
+      ref.handle = hooks.project(ref.kind, objects[i]);
+      if (ref.kind == D9C_CHUNK_HANDLE_KIND_BUFFER) {
+        bufferIndices.push_back(i);
+      }
+      const bool arenaResource = ref.kind == D9C_CHUNK_HANDLE_KIND_TEXTURE ||
+          ref.kind == D9C_CHUNK_HANDLE_KIND_SURFACE || ref.kind == D9C_CHUNK_HANDLE_KIND_BUFFER;
+      if (arenaResource && !ref.handle.value) return DirectWireIngressStatus::UnresolvedHandle;
+      if (direct) {
+        if (ref.kind == D9C_CHUNK_HANDLE_KIND_TEXTURE) {
+          auto& flag = static_cast<D9CTexture*>(objects[i])->everAdmittedToDirectWire;
+          if (!flag.load(std::memory_order_relaxed)) {
+            flag.store(true, std::memory_order_release);
+          }
+        } else if (ref.kind == D9C_CHUNK_HANDLE_KIND_SURFACE) {
+          auto* surf = static_cast<D9CSurface*>(objects[i]);
+          if (!surf->everAdmittedToDirectWire.load(std::memory_order_relaxed)) {
+            surf->everAdmittedToDirectWire.store(true, std::memory_order_release);
+          }
+          if (surf->ownerTex) {
+            auto& ownerFlag = surf->ownerTex->everAdmittedToDirectWire;
+            if (!ownerFlag.load(std::memory_order_relaxed)) {
+              ownerFlag.store(true, std::memory_order_release);
+            }
           }
         }
       }
@@ -168,9 +170,19 @@ DirectWireIngressStatus capture(const ImportedChunkView& view,
   const bool hasBuffer = !bufferIndices.empty();
   if (hasBuffer) {
     if (bufferIndices.size() > 1u) {
-      std::sort(bufferIndices.begin(), bufferIndices.end(), [&](auto a, auto b) {
-        return candidate.handles[a].handle.value < candidate.handles[b].handle.value;
-      });
+      bool nonDecreasing = true;
+      for (std::size_t i = 1; i < bufferIndices.size(); ++i) {
+        if (candidate.handles[bufferIndices[i - 1]].handle.value >
+            candidate.handles[bufferIndices[i]].handle.value) {
+          nonDecreasing = false;
+          break;
+        }
+      }
+      if (!nonDecreasing) {
+        std::sort(bufferIndices.begin(), bufferIndices.end(), [&](auto a, auto b) {
+          return candidate.handles[a].handle.value < candidate.handles[b].handle.value;
+        });
+      }
     }
     resources.reserve(bufferIndices.size());
     for (const auto idx : bufferIndices) {

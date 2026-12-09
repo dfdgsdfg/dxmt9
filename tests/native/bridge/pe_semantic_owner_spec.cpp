@@ -9273,6 +9273,255 @@ void zeroDeltaDrawFastPathDifferential() {
         "failed capacity probe leaves owner wire bytes unchanged");
   small.reset();
 }
+
+void handleFreeDrawFastPathDifferential() {
+  using SmallOwner = PeSemanticBatchOwner<4u, 8u, 128u, 8u, 8u>;
+  D9CBuffer vb{};
+  D9CBuffer ib{};
+  const auto vbWire = localRef<D9C_CHUNK_HANDLE_KIND_BUFFER>(&vb, 0xb101u);
+  const auto ibWire = localRef<D9C_CHUNK_HANDLE_KIND_BUFFER>(&ib, 0xb102u);
+
+  auto makeFirstDraw = [&](auto& owner, PeHotStateShadow& shadow,
+                           PeConstShadowBlock& constants,
+                           PeBindingView& bindings) {
+    bindings.streams[0].buffer = vbWire;
+    bindings.streams[0].stride = 32u;
+    bindings.indexBuffer = ibWire;
+    shadow.writer().pendingStreamMask() = 1u;
+    shadow.writer().pendingIb() = true;
+    dxmt9::core::ThreadOwnershipToken ownerThread;
+    ownerThread.bindToCurrentThread();
+    std::recursive_mutex mutex;
+    RecorderLockGuard guard(mutex, false);
+    SparseStatePlan plan;
+    PeDrawPayloads payloads{};
+    PeDrawParams p1{
+        .recordType = D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE,
+        .primitiveType = 4u,
+        .primitiveCount = 4u,
+    };
+    const bool ok = guard.withCapability(
+        ownerThread, 1u, [&](const auto& access) noexcept {
+          PeChunkContext chunk{};
+          if (!buildSparseStatePlan(access, shadow, constants, bindings, payloads,
+                                    p1, false, true, plan) ||
+              !finalizeSparseStatePlanChunkContext(access, chunk, plan))
+            return false;
+          const auto acc = settleRecorderAppend(
+              {.phase = AppendSettlement::Prepared, .appendSucceeded = true});
+          return owner.tryAppendSparseStatePlan(
+              access, plan, PeSemanticProducerKind::DrawIndexedPrimitive,
+              p1.recordType, D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u, 1u,
+              [&]() noexcept {
+                return acceptSparseStatePlan(access, shadow, constants, plan,
+                                             acc, nullptr, 1u);
+              });
+        });
+    check(ok && owner.size() == 1u, "handle-free baseline draw admits");
+  };
+
+  auto appendRefSparse = [&](auto& owner, PeHotStateShadow& shadow,
+                             PeConstShadowBlock& constants,
+                             const PeBindingView& bindings,
+                             PeSemanticProducerKind prod,
+                             const PeDrawParams& p, std::uint64_t ord) {
+    dxmt9::core::ThreadOwnershipToken ownerThread;
+    ownerThread.bindToCurrentThread();
+    std::recursive_mutex mutex;
+    RecorderLockGuard guard(mutex, false);
+    SparseStatePlan plan;
+    PeDrawPayloads payloads{};
+    const bool ok = guard.withCapability(
+        ownerThread, 1u, [&](const auto& access) noexcept {
+          PeChunkContext chunk{};
+          chunk.indexBufferKnown = true;
+          chunk.submittedIndexBufferWire =
+              d9cWireHandleValue(toWireHandle(ibWire.object));
+          chunk.indexBufferRetained = true;
+          chunk.retainedStreamMask = 1u;
+          if (!buildSparseStatePlan(access, shadow, constants, bindings, payloads,
+                                    p, false, true, plan) ||
+              !finalizeSparseStatePlanChunkContext(access, chunk, plan))
+            return false;
+          const auto acc = settleRecorderAppend(
+              {.phase = AppendSettlement::Prepared, .appendSucceeded = true});
+          return owner.tryAppendSparseStatePlan(
+              access, plan, prod, p.recordType,
+              D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, ord, ord, [&]() noexcept {
+                return acceptSparseStatePlan(access, shadow, constants, plan,
+                                             acc, nullptr, ord);
+              });
+        });
+    check(ok, "handle-free sparse reference draw admits");
+  };
+
+  auto populateConsts = [](PeConstShadowBlock& c) {
+    c.vsConstF.values.assign(48u, 0x3cu);
+    c.vsConstF.dirtyElems.assign(3u, 1u);
+    c.vsConstF.dirtyStart = 1u;
+    c.vsConstF.dirtyEnd = 3u;
+    c.vsConstI.values.assign(32u, 0x1au);
+    c.vsConstI.dirtyElems.assign(2u, 1u);
+    c.vsConstI.dirtyStart = 0u;
+    c.vsConstI.dirtyEnd = 2u;
+    c.psConstF.values.assign(32u, 0x55u);
+    c.psConstF.dirtyElems.assign(2u, 1u);
+    c.psConstF.dirtyStart = 1u;
+    c.psConstF.dirtyEnd = 2u;
+    c.psConstB.values.assign(8u, 0x01u);
+    c.psConstB.dirtyElems.assign(2u, 1u);
+    c.psConstB.dirtyStart = 0u;
+    c.psConstB.dirtyEnd = 2u;
+  };
+  auto populateScalars = [](PeHotStateShadow& s) {
+    s.writer().pendingRenderStatesTyped().set(renderStateSlotKey(14u), 0u);
+    s.writer().pendingRenderStatesTyped().set(renderStateSlotKey(27u), 1u);
+    s.writer().viewportShadow() = D9CViewport{
+        .x = 0u, .y = 0u, .width = 1280u, .height = 720u,
+        .minZ = 0.0f, .maxZ = 1.0f};
+    s.writer().pendingViewport() = true;
+    s.writer().scissorShadow() = D9CRect{10, 20, 300, 400};
+    s.writer().pendingScissor() = true;
+    s.writer().pendingTssTyped().set(textureStageIndexKey(0u),
+                                     textureStageStateTypeKey(1u), 4u);
+    SamplerIndex samp{};
+    SamplerStateType stype{};
+    check(samplerIndexKey(0u, samp) && samplerStateTypeKey(1u, stype),
+          "sampler key constructs");
+    s.writer().pendingSamplerStatesTyped().set(samp, stype, 2u);
+  };
+
+  PeProductionSemanticBatchOwner refOwner;
+  PeProductionSemanticBatchOwner fastOwner;
+  PeHotStateShadow refShadow{}, fastShadow{};
+  PeConstShadowBlock refConst{}, fastConst{};
+  PeBindingView refBind{}, fastBind{};
+  makeFirstDraw(refOwner, refShadow, refConst, refBind);
+  makeFirstDraw(fastOwner, fastShadow, fastConst, fastBind);
+
+  const PeDrawParams dipConst{
+      .recordType = D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE,
+      .primitiveType = 4u,
+      .baseVertex = -2,
+      .minVertex = 4u,
+      .numVertices = 80u,
+      .startIndex = 12u,
+      .primitiveCount = 20u,
+  };
+  D9CCommandChunkWireDrawHeader dipConstHdr{};
+  dipConstHdr.primitiveType = dipConst.primitiveType;
+  dipConstHdr.baseVertex = dipConst.baseVertex;
+  dipConstHdr.minVertex = dipConst.minVertex;
+  dipConstHdr.numVertices = dipConst.numVertices;
+  dipConstHdr.startIndex = dipConst.startIndex;
+  dipConstHdr.primitiveCount = dipConst.primitiveCount;
+
+  // (a) Const-only
+  populateConsts(refConst);
+  populateConsts(fastConst);
+  appendRefSparse(refOwner, refShadow, refConst, refBind,
+                  PeSemanticProducerKind::DrawIndexedPrimitive, dipConst, 2u);
+  check(fastOwner.tryAppendHandleFreeDrawRecord(
+            PeSemanticProducerKind::DrawIndexedPrimitive, dipConst.recordType,
+            dipConstHdr, fastShadow, fastConst, true, 2u, 2u) &&
+            !fastShadow.hasPendingHotState() && !fastConst.anyDirty(),
+        "const-only handle-free draw admits and settles constants");
+
+  // (b) Scalar-only on DrawPrimitive
+  const PeDrawParams dpScalar{
+      .recordType = D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
+      .primitiveType = 4u,
+      .startVertex = 16u,
+      .primitiveCount = 8u,
+  };
+  D9CCommandChunkWireDrawHeader dpScalarHdr{};
+  dpScalarHdr.primitiveType = dpScalar.primitiveType;
+  dpScalarHdr.startVertex = dpScalar.startVertex;
+  dpScalarHdr.primitiveCount = dpScalar.primitiveCount;
+  populateScalars(refShadow);
+  populateScalars(fastShadow);
+  appendRefSparse(refOwner, refShadow, refConst, refBind,
+                  PeSemanticProducerKind::DrawPrimitive, dpScalar, 3u);
+  check(fastOwner.tryAppendHandleFreeDrawRecord(
+            PeSemanticProducerKind::DrawPrimitive, dpScalar.recordType,
+            dpScalarHdr, fastShadow, fastConst, true, 3u, 3u) &&
+            !fastShadow.hasPendingHotState() && !fastConst.anyDirty(),
+        "scalar-only handle-free draw admits and settles scalars");
+
+  // (c) Combined scalar + constants on DrawIndexedPrimitive
+  populateScalars(refShadow);
+  populateScalars(fastShadow);
+  populateConsts(refConst);
+  populateConsts(fastConst);
+  appendRefSparse(refOwner, refShadow, refConst, refBind,
+                  PeSemanticProducerKind::DrawIndexedPrimitive, dipConst, 4u);
+  check(fastOwner.tryAppendHandleFreeDrawRecord(
+            PeSemanticProducerKind::DrawIndexedPrimitive, dipConst.recordType,
+            dipConstHdr, fastShadow, fastConst, true, 4u, 4u) &&
+            !fastShadow.hasPendingHotState() && !fastConst.anyDirty(),
+        "combined scalar+const handle-free draw admits and settles");
+
+  // (d) Exact wire + segmented + frontier equality
+  PeSemanticExactFixedEmission refExact{}, fastExact{};
+  PeSemanticSegmentedEmission refSeg{}, fastSeg{};
+  PeSemanticEmissionFrontier refFrontier{}, fastFrontier{};
+  check(refOwner.emitExactFixed(refExact) && fastOwner.emitExactFixed(fastExact) &&
+            refExact.wireBytes == fastExact.wireBytes &&
+            std::equal(refExact.wire.begin(), refExact.wire.end(),
+                       fastExact.wire.begin()),
+        "handle-free draw fast path matches sparse-plan wire bytes identically");
+  check(refOwner.emitSegmented(refSeg) && fastOwner.emitSegmented(fastSeg) &&
+            ownerSegmentedRolesEqualExact(fastExact, fastSeg) &&
+            ownerSegmentedRolesEqualExact(refExact, refSeg),
+        "handle-free draw fast path preserves segmented wire roles");
+  check(refOwner.emissionFrontier(refFrontier) &&
+            fastOwner.emissionFrontier(fastFrontier) &&
+            refFrontier.handleCount == fastFrontier.handleCount &&
+            refFrontier.payloadBytes == fastFrontier.payloadBytes,
+        "handle-free draw fast path matches emission frontier");
+  refOwner.reset();
+  fastOwner.reset();
+
+  // Negative & pre-effect bounds on SmallOwner (MaxRecords=4, MaxSemanticBytes=128)
+  SmallOwner small;
+  PeHotStateShadow dirtyShadow{};
+  PeConstShadowBlock dirtyConst{};
+  dirtyShadow.writer().pendingTextureMask() = 1u;
+  check(!small.tryAppendHandleFreeDrawRecord(
+            PeSemanticProducerKind::DrawIndexedPrimitive, dipConst.recordType,
+            dipConstHdr, dirtyShadow, dirtyConst, true, 1u, 1u) &&
+            small.lastAdmissionFailure() == SmallOwner::AdmissionFailure::Header &&
+            dirtyShadow.hasPendingHotState(),
+        "handle-free rejects handle-bearing shadow without consuming state");
+  dirtyShadow.writer().pendingTextureMask() = 0u;
+
+  populateScalars(dirtyShadow);
+  PeSemanticOwnerPhaseObserver observer(2u);
+  small.setPhaseObserver(&observer);
+  check(!small.tryAppendHandleFreeDrawRecord(
+            PeSemanticProducerKind::DrawIndexedPrimitive, dipConst.recordType,
+            dipConstHdr, dirtyShadow, dirtyConst, true, 1u, 1u) &&
+            small.lastAdmissionFailure() ==
+                SmallOwner::AdmissionFailure::Unavailable &&
+            dirtyShadow.hasPendingHotState(),
+        "handle-free rejects when phase observer is attached pre-effect");
+  small.setPhaseObserver(nullptr);
+
+  // Exceed MaxSemanticBytes (128): 10 * 16B = 160B > 128B
+  dirtyConst.vsConstF.values.assign(160u, 0x22u);
+  dirtyConst.vsConstF.dirtyElems.assign(10u, 1u);
+  dirtyConst.vsConstF.dirtyStart = 0u;
+  dirtyConst.vsConstF.dirtyEnd = 10u;
+  check(!small.tryAppendHandleFreeDrawRecord(
+            PeSemanticProducerKind::DrawIndexedPrimitive, dipConst.recordType,
+            dipConstHdr, dirtyShadow, dirtyConst, true, 1u, 1u) &&
+            small.lastAdmissionFailure() ==
+                SmallOwner::AdmissionFailure::Capacity &&
+            small.size() == 0u && dirtyShadow.hasPendingHotState() &&
+            dirtyConst.anyDirty(),
+        "handle-free rejects pre-effect on MaxSemanticBytes capacity");
+  small.reset();
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -9428,6 +9677,7 @@ int main(int argc, char** argv) {
     realCompactSparseMaxFamilyDifferentialAndRollback(false);
     runRealCompactRetainFaultChild(argv[0]);
     zeroDeltaDrawFastPathDifferential();
+    handleFreeDrawFastPathDifferential();
   } catch (const Failure& failure) {
     std::cerr << "pe_semantic_owner_spec failed: " << failure.what() << '\n';
     return 1;

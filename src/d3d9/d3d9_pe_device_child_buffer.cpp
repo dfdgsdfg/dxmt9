@@ -267,7 +267,7 @@ lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
     }
   }
 
-  constexpr UINT kPeDiscardWholeBufferMaxBytes = 512u * 1024u;
+  constexpr UINT kPeDiscardWholeBufferMaxBytes = 2u * 1024u * 1024u;
   if (dynamicWriteOnly &&
       !directMapDynamicBuffersPeEnabled() &&
       recorder != nullptr &&

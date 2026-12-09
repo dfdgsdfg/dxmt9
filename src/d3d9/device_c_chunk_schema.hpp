@@ -498,13 +498,34 @@ constexpr const RecordTopologyRule* recordTopology(std::uint32_t type) {
   return nullptr;
 }
 
-constexpr const RecordRule* recordRule(std::uint32_t type) {
-  for (const auto& rule : kRecordRules) {
-    if (rule.type == type) {
-      return &rule;
+inline constexpr std::array<std::int8_t, 32> kRecordRuleIndex = [] {
+  std::array<std::int8_t, 32> map{};
+  map.fill(-1);
+  for (std::size_t i = 0; i < kRecordRules.size(); ++i) {
+    const auto t = kRecordRules[i].type;
+    if (t < map.size()) {
+      map[t] = static_cast<std::int8_t>(i);
     }
   }
-  return nullptr;
+  return map;
+}();
+
+static_assert([] {
+  for (std::size_t i = 0; i < kRecordRules.size(); ++i) {
+    const auto t = kRecordRules[i].type;
+    if (t >= kRecordRuleIndex.size() || kRecordRuleIndex[t] != static_cast<std::int8_t>(i)) {
+      return false;
+    }
+  }
+  return true;
+}(), "kRecordRuleIndex must densely map all kRecordRules");
+
+constexpr const RecordRule* recordRule(std::uint32_t type) {
+  if (type >= kRecordRuleIndex.size()) {
+    return nullptr;
+  }
+  const auto index = kRecordRuleIndex[type];
+  return index >= 0 ? &kRecordRules[static_cast<std::size_t>(index)] : nullptr;
 }
 
 static_assert([] {

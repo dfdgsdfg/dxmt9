@@ -781,7 +781,7 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
     D3D9PeQueryContext queryContext_{};
     D3D9PePresentationContext presentationContext_{};
     D3D9PeShaderDeclarationContext shaderDeclarationContext_{};
-    static constexpr std::size_t kPeStagedUploadCapacity = 8u * 1024u * 1024u;
+    static constexpr std::size_t kPeStagedUploadCapacity = 16u * 1024u * 1024u;
     static constexpr std::size_t kPeStagedMaxSingleRange = 4u * 1024u * 1024u;
     HRESULT flushPeStagedBufferUploadsLocked() noexcept;
     // R-BACK-43.4 `producer-owned` (PE game thread) — the PE recorder, the
@@ -3128,6 +3128,28 @@ public:
     __attribute__((always_inline))
     HRESULT drawPrimitiveCore(D3DPRIMITIVETYPE type, UINT startVertex,
                               UINT count, CallScope& peCall) noexcept {
+        if constexpr (std::is_same_v<CallScope, PeNullCallScope>) {
+            if (__builtin_expect(!deviceNotReset_ &&
+                                     !softwareVertexProcessing_ &&
+                                     !dxmt9DeviceDebugLogEnabled(),
+                                 1)) {
+                if (__builtin_expect(
+                        recorderState_.peState.pendingRenderStatesTyped().size() >
+                            D9C_DRAW_PACKET_MAX_RENDER_STATES,
+                        0)) {
+                    const HRESULT barrierHr = chunkBarrierFlush();
+                    if (FAILED(barrierHr)) return barrierHr;
+                }
+                const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
+                if (__builtin_expect(FAILED(mipHr), 0)) return mipHr;
+                const HRESULT hr =
+                    appendDrawPrimitiveRecord(type, startVertex, count);
+                if (__builtin_expect(SUCCEEDED(hr), 1)) {
+                    markBoundRenderTargetsAutogenDirtyIfNeeded();
+                }
+                return hr;
+            }
+        }
         const auto finishPeCall = [&](HRESULT hr) noexcept {
             return peCall.finish("DrawPrimitive", hr);
         };
@@ -3219,6 +3241,26 @@ public:
                                                     UINT minVertex, UINT numVertices,
                                                     UINT startIndex,
                                                     UINT count) noexcept override {
+        if (__builtin_expect(diagnostics_ == nullptr && !deviceNotReset_ &&
+                                 !softwareVertexProcessing_ &&
+                                 !dxmt9DeviceDebugLogEnabled(),
+                             1)) {
+            if (__builtin_expect(
+                    recorderState_.peState.pendingRenderStatesTyped().size() >
+                        D9C_DRAW_PACKET_MAX_RENDER_STATES,
+                    0)) {
+                const HRESULT barrierHr = chunkBarrierFlush();
+                if (FAILED(barrierHr)) return barrierHr;
+            }
+            const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
+            if (__builtin_expect(FAILED(mipHr), 0)) return mipHr;
+            const HRESULT hr = appendDrawIndexedPrimitiveRecord(
+                type, baseVertex, minVertex, numVertices, startIndex, count);
+            if (__builtin_expect(SUCCEEDED(hr), 1)) {
+                markBoundRenderTargetsAutogenDirtyIfNeeded();
+            }
+            return hr;
+        }
         return withPeCallScope(
             "DrawIndexedPrimitive", DXMT9_PE_CALLSITE_PC(),
             &PeDiagnosticsState::peEntryDrawDecimatedStats_,
