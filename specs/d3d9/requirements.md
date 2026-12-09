@@ -654,9 +654,11 @@ swap chains produced by an Ex-created device may expose
 
 ## 11. Hot-Path Command Recording and Frame Pacing
 
-The core must follow the upstream DXMT performance shape: D3D API calls record work
-on the PE side, while unix-side Metal execution happens from committed command
-chunks.
+The core must follow the DXMT-shaped performance boundary: D3D9 API calls
+record dirty-delta state and emit flat POD opcodes on the PE side directly into
+the negotiated shared-memory ring (or `SegmentedTransportV1` only during
+cutover), while unix-side Metal execution runs asynchronously on the Encode
+thread.
 
 The detailed PE state-domain, append/commit, identity, observer, and evidence
 contracts are owned by
@@ -664,7 +666,8 @@ contracts are owned by
 
 **R-CORE-11.1** D3D9 hot-path calls must not cross the Wine PE/unix boundary one
 call at a time. `Set*`, `Draw*`, `Clear`, and ordinary surface operations must be
-handled by PE-side state tracking and command recording.
+handled by PE-side state tracking and flat opcode emission into the shared ring
+with conditional doorbell wakes (`R-BACK-45.17`).
 
 **R-CORE-11.2** `SetRenderState`, `SetTextureStageState`, `SetSamplerState`,
 `SetTexture`, `SetStreamSource`, `SetIndices`, `SetFVF`, `SetVertexDeclaration`,
@@ -673,25 +676,26 @@ and render-target binding calls must update the core shadow state and dirty bits
 They must not emit a backend bridge call solely because state changed.
 
 **R-CORE-11.3** Each recorded draw must resolve to a complete effective state before
-encoding. The canonical bridge packet may carry only a state delta plus draw
-payload, but ordered replay against the server-side shadow must produce the same
-effective state the D3D9 device had at record time. Later state changes must not
-affect an already recorded draw. The recorded draw owns this effective state by
-record ordering and replay semantics; it is not required to contain a full
-self-contained state snapshot in the canonical packet.
+encoding. The flat opcode stream carries only state deltas plus draw payloads,
+and ordered decoding on the Encode thread against `DirectEncodeState` must
+produce the exact effective state the D3D9 device had at record time. Later state
+changes must not affect an already emitted draw.
 
-**R-CORE-11.4** Recorded command chunks must contain only POD command records and
-opaque backend handles. They must not contain D3D9 COM pointers, Objective-C object
-pointers, unix-side C++ object pointers, or lambdas.
+**R-CORE-11.4** Ring packets and bulk-pool descriptors must contain only POD
+command payloads and generation-qualified object identities. They must not
+contain D3D9 COM pointers, Objective-C object pointers, unix C++ object
+pointers, or lambdas.
 
-**R-CORE-11.5** The command recorder must commit the current chunk when any of the
-following occurs: `Present` / `PresentEx`, synchronous readback, event query
-ordering, explicit flush, chunk command-count limit, chunk byte-size limit, or a
-resource lifetime hazard that cannot be represented inside the current chunk.
+**R-CORE-11.5** The PE ring producer must publish `tail` and issue conditional
+doorbell wakes (only when `consumerState == SLEEPING` or required by sync
+rules) on `Present` / `PresentEx`, synchronous readbacks, `D3DGETDATA_FLUSH`
+queries, explicit flushes, ring/bulk-pool back-pressure, or `OP_WRAP` batch
+boundaries.
 
-**R-CORE-11.6** Command-count and byte-size limits must be configurable and must
-have bounded defaults. The defaults must prevent unbounded draw-only chunks from
-creating multi-frame tail latency even when the application does not call `Present`.
+**R-CORE-11.6** Hot Opcode Ring capacity (2–4 MiB) and Bulk Transfer Pool
+budgets (8–16 MiB) must be bounded by default so draw-heavy workloads cannot
+accumulate unbounded in-flight work or exhaust WoW64 low-4GB virtual address
+space even when an application does not call `Present`.
 
 **R-CORE-11.7** `Present` / `PresentEx` must obtain a frame token from the backend
 queue or presenter for the committed present-bearing chunk. The core must not pace
@@ -711,26 +715,27 @@ shadow state. `GetRenderState`, `GetTexture`, `GetStreamSource`, and
 to observe ordinary mutable state.
 
 **R-CORE-11.11** `DrawPrimitiveUP` and `DrawIndexedPrimitiveUP` must copy
-caller-owned vertex/index memory into recorder-owned chunk payload or staging memory
-before returning to the application. Recorded UP draws must never retain pointers to
-application memory.
+caller-owned vertex/index memory into Bulk Transfer Pool staging slots (or
+inline ring/synchronous fallback storage) before returning to the application.
+Recorded UP draws must never retain pointers to application memory.
 
-**R-CORE-11.12** Resource handles referenced by a recorded chunk must remain valid
-until the backend reports completion for that chunk. Application `Release()` calls may
-drop COM references, but they must not invalidate handles already captured by
-in-flight command records.
+**R-CORE-11.12** Resource handles referenced by in-flight ring packets must
+remain valid until both the Encode thread passes their ring position (`head`)
+and GPU completion advances past their last use (`completedSeqId`). Application
+`Release()` calls may drop COM references and emit `OP_RELEASE_OBJECT`, but must
+not synchronously invalidate handles needed by earlier in-flight ring packets.
 
-**R-CORE-11.13** Developer builds must expose diagnostics that count PE/unix bridge
-operations by class: committed chunks, coarse resource operations, frame-token waits,
-and any compatibility per-call fallback. This is required so the hot path can be
-verified not to regress to one bridge call per D3D9 state or draw call.
+**R-CORE-11.13** Developer builds must expose diagnostics that count PE/unix
+bridge and ring operations by class: ring doorbell wakes, elided wakes,
+ring-full waits, Bulk Transfer Pool allocations and oversized fallbacks, coarse
+resource operations, frame-token waits, and any compatibility fallback.
 
 **R-CORE-11.14** The D3D9 hot-path architecture must preserve the DXMT-shaped
-ownership boundary: PE `DeviceImpl` owns COM validation and the authoritative
-`DeviceState`; `CommandRecorder` / `CommandChunk` own POD packet construction;
-and the unix-side `CommandQueue` owns ordered import, backend shadow replay,
-Metal encoding, and presentation pacing. Data-oriented helper functions must not
-move those ownership responsibilities across the boundary.
+ownership boundary: PE `DeviceImpl` owns COM validation and authoritative
+`DeviceState`; the PE ring writer owns dirty-delta flat POD emission; and the
+unix Encode thread owns copy-once TOCTOU validation, stream-ordered lifecycle,
+`DirectEncodeState`, Metal encoding, and presentation pacing. Data-oriented
+helpers must not cross those ownership boundaries.
 
 **R-CORE-11.15** `DeviceState` in the PE frontend remains the authoritative source
 for D3D9 mutable state. Backend shadows, dirty masks, packet-local normalized
@@ -746,10 +751,10 @@ transforms must produce the same packets, derived keys, diagnostics, and errors
 without reading live COM objects, mutating `DeviceState`, issuing bridge calls,
 or depending on backend execution state.
 
-**R-CORE-11.17** Resource retention for a `CommandChunk` must be derived from the
-serialized packet data and inline payload metadata. The retention list may be
-cached for efficiency, but it must not carry independent semantics or require
-walking live D3D9 COM bindings after the packet stream is built.
+**R-CORE-11.17** Resource retention across the PE/unix boundary must follow
+stream order in the flat opcode stream (`OP_RELEASE_OBJECT`, `OP_BUFFER_REBIND`)
+and GPU `completedSeqId` waterlines without walking live D3D9 COM bindings or
+taking per-chunk synchronous retention locks on the game thread.
 
 **R-CORE-11.18** Stateless shader and packet transforms must have unit-testable
 inputs and outputs. Tests must be able to exercise them with synthetic

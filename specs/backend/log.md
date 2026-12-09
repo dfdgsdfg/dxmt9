@@ -9,6 +9,22 @@ tags: [specs, log, backend]
 
 Domain-level maintenance history for `backend/` specs. Keep current implementation and evidence status in [gap](gap.md), and use this log for structural edits, migrations, and older detail that should not stay in the current overview.
 
+## 2026-12-09
+
+- Migrated `specs/backend/` and `specs/backend/direct-wire-encode/` to
+  **DirectWireEncode over Shared-Ring Flat Opcode Stream**
+  (`R-BACK-45.15`–`45.18`), incorporating stream-ordered lifecycle
+  (`OP_BUFFER_REBIND`, `OP_RELEASE_OBJECT`, targeted `Texture`/`Surface` lock
+  drains, lock-free `Query->GetData`), cache-line isolated Control Page +
+  low-4GB 2–4 MiB Hot Opcode Ring + 8–16 MiB WoW64 Bulk Transfer Pool +
+  oversized sync fallback, 8-byte aligned `RingPacketHeader` with forward-only
+  `OP_WRAP`, conditional doorbell elision (`ACTIVE`/`SLEEPING` + adaptive relax),
+  and copy-once TOCTOU validation with `failStopOrLost` fail-stop.
+- Retired `R-BACK-2.14` (synchronous per-chunk borrowed-span ingress) and
+  `R-BACK-2.18` (four-section per-chunk wire envelope) for the target lane;
+  `D9CCommandChunkSegmentedTransportV1` remains only as a temporary negotiated
+  migration baseline under `D9CCommandChunkNegotiation`.
+
 ## 2026-08-11
 
 - Reclassified tile-FFP from "correct; performance pending" to a
