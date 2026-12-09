@@ -174,6 +174,11 @@ class D3D9QueryImpl final : public IDirect3DQuery9 {
   std::uint32_t resolvedEpoch_ = 0u;
   std::array<std::uint8_t, 8> resolvedBytes_{};
   DWORD resolvedSize_ = 0u;
+  const D9CSharedQuerySlot* sharedSlot_ = nullptr;
+  std::uint64_t peEndGenCounter_ = 0u;
+  std::uint64_t peEndGen_ = 0u;
+  std::uint32_t peIssueEpoch_ = 0u;
+  bool inBeginOnly_ = false;
 
   bool isConstantQuery() const noexcept {
     return type_ == D3DQUERYTYPE_TIMESTAMPFREQ ||
@@ -197,6 +202,20 @@ public:
     dxmt9::d3d9::pe::cacheWireObjectRef(
         q_,
         dxmt9c_query_get_wire_identity, wireObject_);
+    if (q_ && sharedProgress_ &&
+        (type_ == D3DQUERYTYPE_OCCLUSION || type_ == D3DQUERYTYPE_EVENT) &&
+        (__atomic_load_n(&sharedProgress_->sharedFlags, __ATOMIC_ACQUIRE) &
+         D9C_SHARED_PROGRESS_FLAG_QUERY_TABLE) != 0u &&
+        sharedProgress_->sharedQueryTableAddr != 0u &&
+        (sizeof(void*) == 8u ||
+         sharedProgress_->sharedQueryTableAddr <= 0xffffffffull)) {
+      const std::uint32_t slotIdx = dxmt9c_query_get_shared_slot(q_);
+      if (slotIdx < sharedProgress_->sharedQueryTableCount) {
+        sharedSlot_ = reinterpret_cast<const D9CSharedQuerySlot*>(
+            static_cast<std::uintptr_t>(sharedProgress_->sharedQueryTableAddr)) +
+            slotIdx;
+      }
+    }
   }
   ~D3D9QueryImpl() {
     dxmt9c_query_release(q_);
@@ -268,18 +287,32 @@ public:
     resolved_ = false;
     resolvedEpoch_ = 0u;
     resolvedSize_ = 0u;
+    HRESULT hr = S_OK;
     if (context_ && context_->IsChunkRecorderEnabledForChild()) {
-      return context_->AppendQueryIssueForChild(
-          static_cast<std::uint32_t>(flags), wireObject());
+      hr = context_->AppendQueryIssueForChild(
+          static_cast<std::uint32_t>(flags), wireObject_);
+    } else {
+      const HRESULT flushHr = flushChildRecorder(context_);
+      if (FAILED(flushHr)) {
+        (void)planPeStateBlockTransition(
+            {PeStateBlockPhase::Idle,
+             PeStateBlockEvent::CapturePreEffectFailed});
+        return flushHr;
+      }
+      hr = hr32(dxmt9c_query_issue(q_, flags));
     }
-    const HRESULT flushHr = flushChildRecorder(context_);
-    if (FAILED(flushHr)) {
-      (void)planPeStateBlockTransition(
-          {PeStateBlockPhase::Idle,
-           PeStateBlockEvent::CapturePreEffectFailed});
-      return flushHr;
+    if (SUCCEEDED(hr)) {
+      if ((flags & D3DISSUE_BEGIN) != 0u) {
+        inBeginOnly_ = true;
+      } else if ((flags & D3DISSUE_END) != 0u) {
+        inBeginOnly_ = false;
+        peEndGen_ = ++peEndGenCounter_;
+        peIssueEpoch_ = sharedProgress_
+            ? __atomic_load_n(&sharedProgress_->deviceEpoch, __ATOMIC_ACQUIRE)
+            : 0u;
+      }
     }
-    return hr32(dxmt9c_query_issue(q_, flags));
+    return hr;
   }
   HRESULT STDMETHODCALLTYPE GetData(void *pData, DWORD size,
                                     DWORD flags) noexcept override {
@@ -310,6 +343,65 @@ public:
         waitTarget_ = 0u;
         flushedForCurrentIssue_ = false;
         return flushHr;
+      }
+    }
+    if (sharedSlot_ != nullptr && sharedProgress_ != nullptr &&
+        peEndGen_ > 0u && !inBeginOnly_ &&
+        (size == 0u || (pData != nullptr && size >= dataSize_)) &&
+        (flags & ~D3DGETDATA_FLUSH) == 0u) {
+      const auto failStop =
+          __atomic_load_n(&sharedProgress_->failStopOrLost, __ATOMIC_ACQUIRE);
+      const auto devEpoch =
+          __atomic_load_n(&sharedProgress_->deviceEpoch, __ATOMIC_ACQUIRE);
+      if (failStop == 0u && devEpoch == peIssueEpoch_) {
+        const auto readyGen =
+            __atomic_load_n(&sharedSlot_->readyGen, __ATOMIC_ACQUIRE);
+        if (readyGen == peEndGen_) {
+          const auto slotEpoch =
+              __atomic_load_n(&sharedSlot_->epoch, __ATOMIC_RELAXED);
+          const auto slotFailed =
+              __atomic_load_n(&sharedSlot_->failed, __ATOMIC_RELAXED);
+          const auto slotEndSeq =
+              __atomic_load_n(&sharedSlot_->endSeqId, __ATOMIC_RELAXED);
+          const auto slotVal =
+              __atomic_load_n(&sharedSlot_->resultValue, __ATOMIC_RELAXED);
+          if (slotEpoch == devEpoch && slotFailed == 0u) {
+            const auto completedSeq =
+                __atomic_load_n(&sharedProgress_->completedSeqId,
+                                __ATOMIC_ACQUIRE);
+            if (completedSeq >= slotEndSeq) {
+              if (type_ == D3DQUERYTYPE_OCCLUSION) {
+                const DWORD pixels = static_cast<DWORD>(
+                    std::min<std::uint64_t>(
+                        slotVal, std::numeric_limits<DWORD>::max()));
+                std::memcpy(resolvedBytes_.data(), &pixels, sizeof(pixels));
+                resolvedSize_ = sizeof(pixels);
+                if (pData != nullptr && size >= sizeof(pixels)) {
+                  std::memcpy(pData, &pixels, sizeof(pixels));
+                }
+              } else {
+                const BOOL signaled = TRUE;
+                std::memcpy(resolvedBytes_.data(), &signaled, sizeof(signaled));
+                resolvedSize_ = sizeof(signaled);
+                if (pData != nullptr && size >= sizeof(signaled)) {
+                  std::memcpy(pData, &signaled, sizeof(signaled));
+                }
+              }
+              resolved_ = true;
+              resolvedEpoch_ = devEpoch;
+              waitKind_ = 0u;
+              waitTarget_ = 0u;
+              flushedForCurrentIssue_ = false;
+              return S_OK;
+            }
+            if ((flags & D3DGETDATA_FLUSH) == 0u || flushedForCurrentIssue_) {
+              return S_FALSE;
+            }
+          }
+        } else if ((flags & D3DGETDATA_FLUSH) == 0u ||
+                   flushedForCurrentIssue_) {
+          return S_FALSE;
+        }
       }
     }
     if (!isConstantQuery() && sharedProgress_ && waitKind_ != 0u) {

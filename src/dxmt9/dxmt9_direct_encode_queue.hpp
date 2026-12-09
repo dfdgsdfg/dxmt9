@@ -27,8 +27,30 @@ struct DirectManagedMutationTask {
   DirectWireOwner residencyLease;
 };
 
+struct DirectBufferUploadCopy {
+  std::shared_ptr<void> backingOwner;
+  std::uint8_t* dst = nullptr;
+  std::uint32_t srcOffset = 0u;
+  std::uint32_t size = 0u;
+};
+
+struct DirectBufferUploadTask {
+  DirectBufferUploadTask() = default;
+  DirectBufferUploadTask(const DirectBufferUploadTask&) = delete;
+  DirectBufferUploadTask& operator=(const DirectBufferUploadTask&) = delete;
+  DirectBufferUploadTask(DirectBufferUploadTask&&) noexcept = default;
+  DirectBufferUploadTask& operator=(DirectBufferUploadTask&&) noexcept = default;
+  std::shared_ptr<void> ringOwner;
+  D9CSharedUploadRingHeader* ringHeader = nullptr;
+  const std::uint8_t* ringData = nullptr;
+  std::uint32_t ringCapacity = 0u;
+  std::uint32_t advanceConsumerOffset = 0xffffffffu;
+  std::vector<DirectBufferUploadCopy> copies;
+  std::uint64_t totalBytes = 0u;
+};
+
 struct DirectQueueItem {
-  std::variant<ValidatedWireChunk, DirectManagedMutationTask> payload;
+  std::variant<ValidatedWireChunk, DirectManagedMutationTask, DirectBufferUploadTask> payload;
   std::uint64_t fifoOrdinal = 0;
   std::size_t chargedBytes = 0;
 };
@@ -74,6 +96,7 @@ public:
   bool isStoppedOrFailStopped() const;
   bool waitAdmission(std::size_t bytes);
   bool enqueueManagedMutation(DirectManagedMutationTask&& task, bool waitIfFull);
+  bool enqueueBufferUpload(DirectBufferUploadTask&& task, bool waitIfFull);
   bool dequeueNext(DirectQueueItem& out, bool waitIfEmpty);
   void requestFlush();
   bool isFlushRequested() const;

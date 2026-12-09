@@ -152,6 +152,7 @@
 #include "dxmt9/core.hpp"
 #include "dxmt9_buffer_read_proof.hpp"
 #include "dxmt9_buffer_use_batch.hpp"
+#include "dxmt9_direct_encode_queue.hpp"
 #include "dxmt9_heap_manager.hpp"
 #include "dxmt9_managed_mutation_lease.hpp"
 #include "dxmt9_mark_reclaim_predicates.hpp"
@@ -932,6 +933,25 @@ struct Pool {
       const std::uint8_t* data,
       std::size_t dataBytes,
       u64 completedSeqId = 0u);
+  bool prepareOffloadedBufferDataRanges(
+      WMT::Device device,
+      std::span<const core::BufferRangeUploadSpec> ranges,
+      const std::uint8_t* ringData,
+      std::size_t ringCapacity,
+      u64 completedSeqId,
+      std::vector<direct_wire::DirectBufferUploadCopy>& outOffloadCopies,
+      std::uint64_t& outOffloadBytes);
+
+private:
+  bool uploadBufferDataRangesImpl(
+      WMT::Device device,
+      std::span<const core::BufferRangeUploadSpec> ranges,
+      const std::uint8_t* data,
+      std::size_t dataBytes,
+      u64 completedSeqId,
+      std::vector<direct_wire::DirectBufferUploadCopy>* outOffloadCopies,
+      std::uint64_t* outOffloadBytes);
+public:
 
   // R-BACK-44.1 — the pool record's own rename-ring test, exposed so the
   // producer can evaluate the shared admission predicate

@@ -1,5 +1,6 @@
 #include "device_c_provider.hpp"
 #include "device_c_direct_queue.hpp"
+#include "dxmt9/copy_materialization_ledger.hpp"
 #include "dxmt9/core_low4gb_backing.hpp"
 #include "dxmt9/dxmt9_perf_counters.hpp"
 #include "dxmt9/dxmt9_device.hpp"
@@ -1765,6 +1766,48 @@ extern "C" int32_t dxmt9c_buffer_unlock(D9CBuffer* b) {
   return dxmt9::core::D3D_OK;
 }
 
+namespace {
+
+bool resolveBufferRangeUploadSpecs(
+    D9CDevice* device,
+    const D9CBufferRangeUpload* ranges,
+    uint32_t rangeCount,
+    uint32_t dataBytes,
+    bool dataPtrPresent,
+    std::span<void*> objectsSpan,
+    std::span<dxmt9::core::BufferRangeUploadSpec> specsSpan,
+    std::uint64_t& outTotalBytes) {
+  const std::span<const D9CBufferRangeUpload> rangeSpan(ranges, rangeCount);
+  if (!device->wireObjects.resolveBorrowedBatch(
+          D9C_CHUNK_HANDLE_KIND_BUFFER, rangeSpan, objectsSpan)) {
+    return false;
+  }
+  outTotalBytes = 0u;
+  for (uint32_t i = 0u; i < rangeCount; ++i) {
+    auto* buf = static_cast<D9CBuffer*>(objectsSpan[i]);
+    if (!buf || !buf->obj) {
+      return false;
+    }
+    const auto& r = ranges[i];
+    if ((r.flags & ~D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) != 0u ||
+        r.srcOffset > dataBytes || r.size > dataBytes - r.srcOffset ||
+        (r.size != 0u && !dataPtrPresent)) {
+      return false;
+    }
+    specsSpan[i] = {
+        .handleValue = buf->obj->handle().value,
+        .dstOffset = r.dstOffset,
+        .srcOffset = r.srcOffset,
+        .size = r.size,
+        .flags = r.flags,
+    };
+    outTotalBytes += r.size;
+  }
+  return true;
+}
+
+}  // namespace
+
 extern "C" int32_t dxmt9c_device_upload_buffer_ranges(
     D9CDevice* device, const D9CBufferRangeUpload* ranges, uint32_t rangeCount,
     const void* data, uint32_t dataBytes) {
@@ -1802,36 +1845,128 @@ extern "C" int32_t dxmt9c_device_upload_buffer_ranges(
     objectsSpan = heapObjects;
     specsSpan = heapSpecs;
   }
-  const std::span<const D9CBufferRangeUpload> rangeSpan(ranges, rangeCount);
-  if (!device->wireObjects.resolveBorrowedBatch(
-          D9C_CHUNK_HANDLE_KIND_BUFFER, rangeSpan, objectsSpan)) {
-    return dxmt9::core::D3DERR_INVALIDCALL;
-  }
   std::uint64_t totalBytes = 0u;
-  for (uint32_t i = 0u; i < rangeCount; ++i) {
-    auto* buf = static_cast<D9CBuffer*>(objectsSpan[i]);
-    if (!buf || !buf->obj) {
-      return dxmt9::core::D3DERR_INVALIDCALL;
-    }
-    const auto& r = ranges[i];
-    if ((r.flags & ~D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) != 0u ||
-        r.srcOffset > dataBytes || r.size > dataBytes - r.srcOffset) {
-      return dxmt9::core::D3DERR_INVALIDCALL;
-    }
-    specsSpan[i] = {
-        .handleValue = buf->obj->handle().value,
-        .dstOffset = r.dstOffset,
-        .srcOffset = r.srcOffset,
-        .size = r.size,
-        .flags = r.flags,
-    };
-    totalBytes += r.size;
+  if (!resolveBufferRangeUploadSpecs(
+          device, ranges, rangeCount, dataBytes, data != nullptr,
+          objectsSpan, specsSpan, totalBytes)) {
+    return dxmt9::core::D3DERR_INVALIDCALL;
   }
   const auto* byteData = static_cast<const std::uint8_t*>(data);
   const std::span<const std::uint8_t> dataSpan(
       byteData, byteData ? static_cast<std::size_t>(dataBytes) : 0u);
   if (!upper->uploadBufferDataRanges(specsSpan, dataSpan)) {
     return dxmt9::core::D3DERR_INVALIDCALL;
+  }
+  if (perfEnabled) {
+    const auto elapsedNs = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - start).count());
+    dxmt9::perf::countD3D9BufferUploadRange(elapsedNs, totalBytes, false);
+  }
+  return dxmt9::core::D3D_OK;
+}
+
+extern "C" int32_t dxmt9c_device_upload_shared_ring_ranges(
+    D9CDevice* device, const D9CBufferRangeUpload* ranges, uint32_t rangeCount,
+    uint32_t newProducerOffset) {
+  if (!device || !device->sharedUploadRing || !device->sharedUploadRing->header ||
+      !device->sharedUploadRing->data) {
+    return dxmt9::core::D3DERR_INVALIDCALL;
+  }
+  const auto& ring = device->sharedUploadRing;
+  if (newProducerOffset != 0xffffffffu && newProducerOffset >= ring->capacity) {
+    return dxmt9::core::D3DERR_INVALIDCALL;
+  }
+  const auto upper = device->dev().upperDevice();
+  if (!upper) {
+    return dxmt9::core::D3DERR_INVALIDCALL;
+  }
+  auto* encodeQueue = upper->directEncodeQueue();
+  if (rangeCount == 0u) {
+    if (newProducerOffset < ring->capacity) {
+      if (encodeQueue && !encodeQueue->isStoppedOrFailStoppedFast()) {
+        dxmt9::direct_wire::DirectBufferUploadTask task;
+        task.ringOwner = ring;
+        task.ringHeader = ring->header;
+        task.ringData = ring->data;
+        task.ringCapacity = ring->capacity;
+        task.advanceConsumerOffset = newProducerOffset;
+        if (!encodeQueue->enqueueBufferUpload(std::move(task), true)) {
+          __atomic_store_n(&ring->header->consumerOffset, newProducerOffset,
+                           __ATOMIC_RELEASE);
+        }
+      } else {
+        __atomic_store_n(&ring->header->consumerOffset, newProducerOffset,
+                         __ATOMIC_RELEASE);
+      }
+    }
+    return dxmt9::core::D3D_OK;
+  }
+  if (!ranges) {
+    return dxmt9::core::D3DERR_INVALIDCALL;
+  }
+  const bool perfEnabled = dxmt9::perf::enabled();
+  const auto start = perfEnabled ? std::chrono::steady_clock::now()
+                                 : std::chrono::steady_clock::time_point{};
+  constexpr std::size_t kStackCap = 64u;
+  std::array<void*, kStackCap> stackObjects{};
+  std::array<dxmt9::core::BufferRangeUploadSpec, kStackCap> stackSpecs{};
+  std::vector<void*> heapObjects;
+  std::vector<dxmt9::core::BufferRangeUploadSpec> heapSpecs;
+  std::span<void*> objectsSpan;
+  std::span<dxmt9::core::BufferRangeUploadSpec> specsSpan;
+  if (rangeCount <= kStackCap) {
+    objectsSpan = std::span<void*>(stackObjects.data(), rangeCount);
+    specsSpan = std::span<dxmt9::core::BufferRangeUploadSpec>(
+        stackSpecs.data(), rangeCount);
+  } else {
+    heapObjects.resize(rangeCount);
+    heapSpecs.resize(rangeCount);
+    objectsSpan = heapObjects;
+    specsSpan = heapSpecs;
+  }
+  std::uint64_t totalBytes = 0u;
+  if (!resolveBufferRangeUploadSpecs(
+          device, ranges, rangeCount, ring->capacity, true,
+          objectsSpan, specsSpan, totalBytes)) {
+    return dxmt9::core::D3DERR_INVALIDCALL;
+  }
+  std::vector<dxmt9::direct_wire::DirectBufferUploadCopy> copies;
+  std::uint64_t offloadBytes = 0u;
+  if (!upper->prepareOffloadedBufferDataRanges(
+          specsSpan, ring->data, ring->capacity, copies, offloadBytes)) {
+    return dxmt9::core::D3DERR_INVALIDCALL;
+  }
+  bool offloaded = false;
+  if (encodeQueue && !encodeQueue->isStoppedOrFailStoppedFast()) {
+    dxmt9::direct_wire::DirectBufferUploadTask task;
+    task.ringOwner = ring;
+    task.ringHeader = ring->header;
+    task.ringData = ring->data;
+    task.ringCapacity = ring->capacity;
+    task.advanceConsumerOffset = newProducerOffset;
+    task.copies = std::move(copies);
+    task.totalBytes = offloadBytes;
+    offloaded = encodeQueue->enqueueBufferUpload(std::move(task), true);
+  }
+  if (!offloaded) {
+    for (const auto& c : copies) {
+      if (c.size != 0u) {
+        std::memcpy(c.dst, ring->data + c.srcOffset, c.size);
+      }
+    }
+    if (offloadBytes != 0u) {
+      if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
+              dxmt9::core::CopyMaterializationOwner::Unix)) {
+        dxmt9::core::CopyMaterializationEvent uploadEvent(
+            ledger, dxmt9::core::CopyMaterializationClass::GpuUploadCopy,
+            static_cast<std::size_t>(offloadBytes));
+      }
+    }
+    if (newProducerOffset < ring->capacity) {
+      __atomic_store_n(&ring->header->consumerOffset, newProducerOffset,
+                       __ATOMIC_RELEASE);
+    }
   }
   if (perfEnabled) {
     const auto elapsedNs = static_cast<std::uint64_t>(

@@ -149,6 +149,13 @@ extern "C" int32_t dxmt9c_query_get_data_wait_hint(
       arg0, data, size, flags, outWaitTarget, outWaitKind, outEpoch);
 }
 
+extern "C" uint32_t dxmt9c_query_get_shared_slot(D9CQuery* arg0) {
+  if (!arg0 || dxmt9::d3d9::directQueueTerminal(arg0)) {
+    return D9C_SHARED_QUERY_INVALID_SLOT;
+  }
+  return dxmt9p_query_get_shared_slot(arg0);
+}
+
 extern "C" uint32_t dxmt9c_query_get_data_size(D9CQuery* arg0) {
   DXMT9_TERMINAL_OR_RETURN(arg0);
   return dxmt9p_query_get_data_size(arg0);

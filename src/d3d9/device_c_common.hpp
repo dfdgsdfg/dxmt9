@@ -178,6 +178,21 @@ struct D9CFactory {
   }
 };
 
+struct D9CSharedQueryTableStorage {
+  static constexpr std::uint32_t kSlotCount = 2048u;
+  D9CSharedQuerySlot* slots = nullptr;
+  std::array<std::atomic_flag, kSlotCount> locks{};
+  std::shared_ptr<void> memoryOwner;
+};
+
+struct D9CSharedUploadRingStorage {
+  static constexpr std::uint32_t kDefaultCapacity = 16u * 1024u * 1024u;
+  D9CSharedUploadRingHeader* header = nullptr;
+  std::uint8_t* data = nullptr;
+  std::uint32_t capacity = 0u;
+  std::shared_ptr<void> memoryOwner;
+};
+
 struct D9CDevice {
   dxmt9::com::IDirect3DDevice9Ex* iface;
   std::atomic<uint32_t> refs{1};
@@ -213,6 +228,40 @@ struct D9CDevice {
       D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
   D9CSharedQueueProgress* sharedQueueProgress = nullptr;
   std::shared_ptr<void> sharedQueueProgressOwner;
+  std::shared_ptr<D9CSharedQueryTableStorage> sharedQueryTable;
+  std::mutex sharedQueryTableMutex;
+  std::vector<std::uint32_t> sharedQueryFreeSlots;
+  std::shared_ptr<D9CSharedUploadRingStorage> sharedUploadRing;
+
+  std::uint32_t allocSharedQuerySlot() noexcept {
+    if (!sharedQueryTable || !sharedQueryTable->slots) {
+      return D9C_SHARED_QUERY_INVALID_SLOT;
+    }
+    std::lock_guard lock(sharedQueryTableMutex);
+    if (sharedQueryFreeSlots.empty()) {
+      return D9C_SHARED_QUERY_INVALID_SLOT;
+    }
+    const std::uint32_t idx = sharedQueryFreeSlots.back();
+    sharedQueryFreeSlots.pop_back();
+    return idx;
+  }
+
+  void releaseSharedQuerySlot(std::uint32_t idx) noexcept {
+    if (!sharedQueryTable || !sharedQueryTable->slots ||
+        idx >= D9CSharedQueryTableStorage::kSlotCount) {
+      return;
+    }
+    auto* spin = &sharedQueryTable->locks[idx];
+    while (spin->test_and_set(std::memory_order_acquire)) {}
+    auto* slot = &sharedQueryTable->slots[idx];
+    const auto nextTok =
+        __atomic_load_n(&slot->activeToken, __ATOMIC_RELAXED) + 2u;
+    __atomic_store_n(&slot->activeToken, nextTok, __ATOMIC_RELEASE);
+    __atomic_store_n(&slot->readyGen, 0u, __ATOMIC_RELEASE);
+    spin->clear(std::memory_order_release);
+    std::lock_guard lock(sharedQueryTableMutex);
+    sharedQueryFreeSlots.push_back(idx);
+  }
 
   explicit D9CDevice(dxmt9::com::IDirect3DDevice9Ex* i) : iface(i) {
     const char* enabled = std::getenv("DXMT9_MUTATION_COMPOSITION_OBSERVER");
@@ -527,6 +576,9 @@ struct D9CQuery {
   D9CWireObjectIdentity wireIdentity{};
   std::atomic<uint32_t> refs{1};
   std::shared_ptr<D9CQueryPollState> pollState;
+  std::uint32_t sharedSlotIndex = D9C_SHARED_QUERY_INVALID_SLOT;
+  std::uint64_t unixEndGen = 0u;
+  bool sharedBeginBound = false;
 
   D9CQuery() = default;
 
@@ -541,6 +593,11 @@ struct D9CQuery {
       wireIdentity = device->wireObjects.insert(
           D9C_CHUNK_HANDLE_KIND_QUERY, this);
       if (device->directWireEnabled) {
+        if (device->sharedQueryTable && obj &&
+            (obj->type() == dxmt9::core::QueryType::Occlusion ||
+             obj->type() == dxmt9::core::QueryType::Event)) {
+          sharedSlotIndex = device->allocSharedQuerySlot();
+        }
         std::lock_guard lock(device->directMetadataMutex);
         device->directQueries.emplace(reinterpret_cast<std::uintptr_t>(this), this);
       }
@@ -551,6 +608,10 @@ struct D9CQuery {
     if (device && device->directWireEnabled) {
       std::lock_guard lock(device->directMetadataMutex);
       device->directQueries.erase(reinterpret_cast<std::uintptr_t>(this));
+    }
+    if (device && sharedSlotIndex != D9C_SHARED_QUERY_INVALID_SLOT) {
+      device->releaseSharedQuerySlot(sharedSlotIndex);
+      sharedSlotIndex = D9C_SHARED_QUERY_INVALID_SLOT;
     }
     if (device && wireIdentity.objectId != 0u) {
       device->wireObjects.erase(wireIdentity, this);

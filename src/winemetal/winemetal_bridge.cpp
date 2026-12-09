@@ -384,6 +384,7 @@ BridgeClass classifyBridgeClass(unsigned int code) {
   case BridgeOpcode::dxmt9c_buffer_lock_direct:
   case BridgeOpcode::dxmt9c_buffer_unlock:
   case BridgeOpcode::dxmt9c_device_upload_buffer_ranges:
+  case BridgeOpcode::dxmt9c_device_upload_shared_ring_ranges:
   case BridgeOpcode::dxmt9c_buffer_get_desc:
   case BridgeOpcode::dxmt9c_buffer_get_wire_identity:
   case BridgeOpcode::dxmt9c_surface_addref:
@@ -414,6 +415,7 @@ BridgeClass classifyBridgeClass(unsigned int code) {
   case BridgeOpcode::dxmt9c_query_issue:
   case BridgeOpcode::dxmt9c_query_get_data:
   case BridgeOpcode::dxmt9c_query_get_data_wait_hint:
+  case BridgeOpcode::dxmt9c_query_get_shared_slot:
   case BridgeOpcode::dxmt9c_query_get_data_size:
   case BridgeOpcode::dxmt9c_query_get_type:
   case BridgeOpcode::dxmt9c_query_get_wire_identity:
@@ -515,6 +517,7 @@ bool classifyBridgeDetail(unsigned int code, BridgeDetail& detail) {
   case BridgeOpcode::dxmt9c_texture_unlock_rect:
   case BridgeOpcode::dxmt9c_buffer_unlock:
   case BridgeOpcode::dxmt9c_device_upload_buffer_ranges:
+  case BridgeOpcode::dxmt9c_device_upload_shared_ring_ranges:
   case BridgeOpcode::dxmt9c_surface_unlock_rect:
     detail = BridgeDetail::ResourceUnlock;
     return true;
