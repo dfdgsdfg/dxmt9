@@ -3,6 +3,7 @@
 #include "dxmt9/assert.hpp"
 #include "dxmt9/core_compat_draw_batch.hpp"
 #include "dxmt9/core_constants.hpp"
+#include "dxmt9/core_low4gb_backing.hpp"
 #include "dxmt9/query_end_marker.hpp"
 #include "dxmt9/query_occlusion.hpp"
 #include "dxmt9/query_poll_snapshot.hpp"
@@ -1973,6 +1974,11 @@ class Texture : public std::enable_shared_from_this<Texture> {
   void unlockRectReadOnly(u32 subresource);
   std::shared_ptr<Surface> surfaceLevel(u32 subresource);
   std::span<const u8> levelBytes(u32 subresource) const;
+  bool isLevelLow4GBPromoted(u32 subresource) const noexcept;
+  bool tryPromoteLevelToLow4GB(
+      u32 subresource, std::size_t minCapacityBytes, bool preserveBytes,
+      std::size_t budgetCapBytes = low4GBTextureBackingBudgetBytes(),
+      Low4GBBackingBudget* budgetOverride = nullptr) noexcept;
   void fillColor(u32 subresource, const Rect* rect, ColorRGBA color);
   void fillColor(const Rect* rect, ColorRGBA color);
   void copyFrom(const Texture& src);
@@ -1989,7 +1995,7 @@ class Texture : public std::enable_shared_from_this<Texture> {
     u32 depth = 1;
     u32 pitch = 0;
     u32 slicePitch = 0;
-    std::vector<u8> bytes;
+    LevelByteStorage bytes;
     bool dirty = false;
   };
 
@@ -2053,6 +2059,11 @@ class Surface : public std::enable_shared_from_this<Surface> {
   std::shared_ptr<Texture> textureContainer() const noexcept { return textureContainer_.lock(); }
   std::shared_ptr<Device> deviceContainer() const noexcept { return owner_.lock(); }
   u32 level() const noexcept { return level_; }
+  bool isStandaloneLow4GBPromoted() const noexcept;
+  bool tryPromoteStandaloneToLow4GB(
+      std::size_t minCapacityBytes, bool preserveBytes,
+      std::size_t budgetCapBytes = low4GBTextureBackingBudgetBytes(),
+      Low4GBBackingBudget* budgetOverride = nullptr) noexcept;
   LockedRegion lockRect(const Rect* rect, u32 flags);
   void unlockRect();
   void unlockRectReadOnly();
@@ -2071,7 +2082,7 @@ class Surface : public std::enable_shared_from_this<Surface> {
   u32 level_ = 0;
   ContainerKind containerKind_ = ContainerKind::None;
   bool valid_ = true;
-  std::vector<u8> standaloneBytes_;
+  LevelByteStorage standaloneBytes_;
   u32 standalonePitch_ = 0;
   bool locked_ = false;
 };

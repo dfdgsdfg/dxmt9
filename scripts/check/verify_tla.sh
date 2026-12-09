@@ -25,6 +25,7 @@ normal_models=(
   DynamicBufferStagedRingRefinement
   EncoderLifecycle
   LockScopeRefinement
+  Low4GBTextureBacking
   NoOverwriteByteRange
   PassStoreElisionRefinement
   PeRecorderCommit
@@ -52,10 +53,10 @@ normal_models=(
   WsiPresenterReplacement
 )
 
-expected_normal_count=40
+expected_normal_count=41
 expected_progress_count=4
-expected_counterexample_count=104
-expected_cfg_count=148
+expected_counterexample_count=107
+expected_cfg_count=152
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -152,6 +153,9 @@ counterexample_models=(
   "LockScopeRefinement|.missing-prepublish-flush.counterexample|Invariant PublicationRequiresFinalFlush is violated"
   "LockScopeRefinement|.unretained-input.counterexample|Invariant PreparationRequiresRetainedInput is violated"
   "LockScopeRefinement|.stale-destination.counterexample|Invariant EffectRequiresPostAcquireValidation is violated"
+  "Low4GBTextureBacking|.premature-free.counterexample|Invariant NoUseAfterFree is violated"
+  "Low4GBTextureBacking|.budget-overflow.counterexample|Invariant BudgetBounded is violated"
+  "Low4GBTextureBacking|.discard-copy-loss.counterexample|Invariant BytesMatchReference is violated"
   "ProducerMarkReclaim|.counterexample|Invariant NoUseAfterFree is violated"
   "ProducerMarkReclaim|.restamp.counterexample|Invariant NoUseAfterFree is violated"
   "ProducerMarkReclaim|.capture.counterexample|Invariant NoCaptureAfterFree is violated"
@@ -180,7 +184,7 @@ counterexample_models=(
   "PeRecorderSemanticProjection|.capture-retract.counterexample|Invariant CaptureAfterAccept is violated"
   "PeRecorderCommit|.parent-before-alias.counterexample|Invariant AliasBeforeParent is violated"
   "PeRecorderCommit|.early-reset.counterexample|Invariant NoEarlyDrainReset is violated"
-  "PeRecorderCommit|.stuck-success.counterexample|Temporal properties were violated"
+  "PeRecorderCommit|.stuck-success.counterexample|Temporal propert(ies were|y ReusableWarmCompletion was) violated"
   "PeRecorderSettlement|.bridge-retry.counterexample|Invariant BridgeEffectUnknownFailStop is violated"
   "PeRecorderSettlement|.capacity-pre-consume.counterexample|Invariant CapacityPreDoesNotConsume is violated"
   "PeRecorderSettlement|.capture-retract.counterexample|Invariant CaptureAfterAccept is violated"
@@ -376,15 +380,15 @@ for row in "${counterexample_models[@]}"; do
     -config "$counterexample_cfg" "$counterexample_spec" >"$counterexample_log" 2>&1
   status=$?
   set -e
-  if [[ "$status" -eq 0 ]] || ! grep -q "$expected" "$counterexample_log"; then
+  if [[ "$status" -eq 0 ]] || ! grep -Eq "$expected" "$counterexample_log"; then
     cat "$counterexample_log"
     echo "expected $model$cfg_suffix counterexample was not observed" >&2
     exit 1
   fi
   if [[ "$model" == "ResourceLifetime" ]] &&
-     { ! grep -Fq "<StageInitializerUpload " "$counterexample_log" ||
-       ! grep -Fq "<DestroyResource " "$counterexample_log" ||
-       ! grep -Fq "<FreeResource " "$counterexample_log"; }; then
+     { ! grep -Eq "<StageInitializerUpload[ (]" "$counterexample_log" ||
+       ! grep -Eq "<DestroyResource[ (]" "$counterexample_log" ||
+       ! grep -Eq "<FreeResource[ (]" "$counterexample_log"; }; then
     cat "$counterexample_log"
     echo "expected ResourceLifetime historical trace was not observed" >&2
     exit 1

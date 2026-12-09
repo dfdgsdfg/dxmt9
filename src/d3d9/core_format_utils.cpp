@@ -267,9 +267,9 @@ bool writeBmpScreenshot(const std::string &path, Format format, u32 width,
   return dxmt9::util::writeBmp(path, format, width, height, pitch, bytes);
 }
 
-void fillBuffer(std::vector<u8> &bytes, u32 pitch, u32 width, u32 height,
+void fillBuffer(std::span<u8> bytes, u32 pitch, u32 width, u32 height,
                 Format format, const Rect *rect, ColorRGBA color) {
-  if (!encodeColor(format, color, bytes.data())) {
+  if (bytes.empty() || !encodeColor(format, color, bytes.data())) {
     return;
   }
 

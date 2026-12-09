@@ -1,3 +1,4 @@
+#include "dxmt9/core_low4gb_backing.hpp"
 #include "dxmt9/dxmt9_trace_bindings.hpp"
 #include "device_c_provider.hpp"
 
@@ -5,11 +6,44 @@
 #include "../winemetal/Metal.hpp"
 
 #include <cstring>
+#include <mutex>
 #include <new>
 
 using namespace dxmt9::d3d9::devicec;
 
 namespace {
+
+void registerLow4GBTextureBackingOpsOnce() noexcept {
+  static std::once_flag once;
+  std::call_once(once, []() noexcept {
+    dxmt9::core::setLow4GBBackingOps(dxmt9::core::Low4GBBackingOps{
+        .acquire = [](std::size_t bytes,
+                      dxmt9::core::Low4GBBackingBlock& out) noexcept -> bool {
+          const auto alloc = allocateLow4GB(bytes);
+          if (!alloc || !pointerFits32Bit(alloc.ptr) || alloc.size < bytes) {
+            if (alloc) freeLow4GB(alloc);
+            return false;
+          }
+          out.ptr = alloc.ptr;
+          out.capacity = alloc.size;
+          out.opaque0 = (alloc.viaNt ? 1ull : 0ull) |
+                        (alloc.viaHeap ? 2ull : 0ull);
+          out.opaque1 = 0u;
+          return true;
+        },
+        .release = [](dxmt9::core::Low4GBBackingBlock& block) noexcept {
+          if (!block.ptr || block.capacity == 0u) return;
+          Low4GBAllocation alloc{};
+          alloc.ptr = block.ptr;
+          alloc.size = block.capacity;
+          alloc.viaNt = (block.opaque0 & 1ull) != 0ull;
+          alloc.viaHeap = (block.opaque0 & 2ull) != 0ull;
+          freeLow4GB(alloc);
+          block = {};
+        },
+    });
+  });
+}
 
 constexpr uint32_t kD3DFmtA8P8 = 40u;
 constexpr uint32_t kD3DFmtP8 = 41u;
@@ -302,6 +336,7 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
       adapter, pp->windowed, pp->backBufferWidth, pp->backBufferHeight, pp->backBufferFormat,
       static_cast<unsigned long long>(pp->deviceWindow), behaviorFlags, fullscreen ? 1 : 0);
   const bool tracingConfigured = dxmt9::tracing::initialize_from_environment();
+  registerLow4GBTextureBackingOpsOnce();
   auto params = ppFromC(*pp);
   dxmt9::com::IDirect3DDevice9Ex* dev = nullptr;
 
