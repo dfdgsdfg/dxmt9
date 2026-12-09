@@ -117,6 +117,18 @@ public:
       const std::array<core::Handle, 4>& rts, core::Handle ds,
       std::uint32_t clearFlags, const D9CViewport& viewport,
       const D9CRect& scissor, bool scissorEnabled) const = 0;
+  virtual void prefetchLookaheadShaders(
+      std::span<const std::byte> currentSlab,
+      std::span<const DirectWireHandleRef> currentHandles,
+      std::uint32_t currentRecordCount,
+      const DirectEncodeState& currentState,
+      std::span<const ChunkLookaheadView> lookaheadChunks) {
+    (void)currentSlab;
+    (void)currentHandles;
+    (void)currentRecordCount;
+    (void)currentState;
+    (void)lookaheadChunks;
+  }
 
   // T09: draw/constant/binding adapter. Apply state deltas before this call;
   // consume stateDirty | encoderDirty, clearing only successfully bound domains.

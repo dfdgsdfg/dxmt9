@@ -1,4 +1,7 @@
+#import <Metal/Metal.h>
+
 #include "dxmt9_device.hpp"
+#include "dxmt9_metal_direct.hpp"
 #include "../winemetal/Metal.hpp"
 #include "dxmt9_archive_prewarm.hpp"
 #include "dxmt9_blit_encoders.hpp"
@@ -40,15 +43,20 @@ WMTMetalVersion selectMetalVersion(WMT::Device device) {
   // Conservative default without an OS-version probe: Apple GPUs get
   // Metal 3.2, everything else caps at 3.1 (matching dxmt's fallback for
   // non-Apple-family devices where 3.2 features aren't available).
-  if (device && device.supportsFamily(WMTGPUFamilyApple7)) {
+  id<MTLDevice> mtlDev = metal_direct::mtlDevice(device);
+  if (mtlDev && [mtlDev supportsFamily:MTLGPUFamilyApple7]) {
     return WMTMetal320;
   }
   return WMTMetal310;
 }
 
 core::BackendLimits finalizeLimits(core::BackendLimits base, WMT::Device device) {
-  if (device) {
-    base.supportsDepth24Stencil8 = device.supportsDepth24Stencil8();
+  id<MTLDevice> mtlDev = metal_direct::mtlDevice(device);
+  if (mtlDev) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    base.supportsDepth24Stencil8 = [mtlDev isDepth24Stencil8PixelFormatSupported] != NO;
+#pragma clang diagnostic pop
   }
   return base;
 }
@@ -64,22 +72,28 @@ bool shouldInitializeTextureWithZero(const core::TextureDesc& desc) {
 // device exposes. Cheap: ~10 selector dispatches at process start.
 DeviceCapabilities probeCapabilities(WMT::Device device) {
   DeviceCapabilities caps{};
-  if (!device) {
+  id<MTLDevice> mtlDev = metal_direct::mtlDevice(device);
+  if (!mtlDev) {
     return caps;
   }
-  caps.supportsApple7 = device.supportsFamily(WMTGPUFamilyApple7);
-  caps.supportsApple8 = device.supportsFamily(WMTGPUFamilyApple8);
-  caps.supportsApple9 = device.supportsFamily(WMTGPUFamilyApple9);
+  caps.supportsApple7 = [mtlDev supportsFamily:MTLGPUFamilyApple7] != NO;
+  caps.supportsApple8 = [mtlDev supportsFamily:MTLGPUFamilyApple8] != NO;
+  caps.supportsApple9 = [mtlDev supportsFamily:MTLGPUFamilyApple9] != NO;
+  const bool hasCounterSampling =
+      [mtlDev respondsToSelector:@selector(supportsCounterSampling:)];
+  auto supportsCounter = [&](MTLCounterSamplingPoint pt) -> bool {
+    return hasCounterSampling && ([mtlDev supportsCounterSampling:pt] != NO);
+  };
   caps.counterSamplingAtStageBoundary =
-      device.supportsCounterSampling(WMTCounterSamplingPointAtStageBoundary);
+      supportsCounter(MTLCounterSamplingPointAtStageBoundary);
   caps.counterSamplingAtDrawBoundary =
-      device.supportsCounterSampling(WMTCounterSamplingPointAtDrawBoundary);
+      supportsCounter(MTLCounterSamplingPointAtDrawBoundary);
   caps.counterSamplingAtBlitBoundary =
-      device.supportsCounterSampling(WMTCounterSamplingPointAtBlitBoundary);
+      supportsCounter(MTLCounterSamplingPointAtBlitBoundary);
   caps.counterSamplingAtDispatchBoundary =
-      device.supportsCounterSampling(WMTCounterSamplingPointAtDispatchBoundary);
+      supportsCounter(MTLCounterSamplingPointAtDispatchBoundary);
   caps.counterSamplingAtTileDispatchBoundary =
-      device.supportsCounterSampling(WMTCounterSamplingPointAtTileDispatchBoundary);
+      supportsCounter(MTLCounterSamplingPointAtTileDispatchBoundary);
   return caps;
 }
 

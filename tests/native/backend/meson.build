@@ -707,3 +707,12 @@ cross_chunk_render_graph_prop_spec = executable(
 )
 test('dxmt9-cross-chunk-render-graph-prop-spec', cross_chunk_render_graph_prop_spec,
      env: dxmt9_native_test_env)
+
+async_pso_prefetch_prop_spec = executable(
+  'dxmt9-async-pso-prefetch-prop-spec',
+  'async_pso_prefetch_prop_spec.cpp',
+  include_directories: [dxmt9_inc, include_directories('../../../src/dxmt9')],
+  dependencies: dependency('threads'),
+)
+test('dxmt9-async-pso-prefetch-prop-spec', async_pso_prefetch_prop_spec,
+     env: dxmt9_native_test_env)

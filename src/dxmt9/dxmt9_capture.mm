@@ -1,5 +1,9 @@
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+
 #include "dxmt9_capture.hpp"
 
+#include "dxmt9_metal_direct.hpp"
 #include "../winemetal/Metal.hpp"
 #include "util/util_bmp.hpp"
 #include "util/log/log.hpp"
@@ -188,46 +192,61 @@ bool perDrawDebugGroupsEnabled() {
 }
 
 bool startMetalCapture(const WMT::Device& device, const MetalCaptureRequest& request) {
-  if (!device) {
+  id<MTLDevice> mtlDev = metal_direct::mtlDevice(WMT::Device{device.handle});
+  if (!mtlDev) {
     return false;
   }
   if (request.destination == WMTCaptureDestinationGPUTraceDocument && request.path.empty()) {
     return false;
   }
 
-  auto captureManager = WMT::CaptureManager::sharedCaptureManager();
-  if (!captureManager) {
-    dxmt9::util::logf(dxmt9::util::LogLevel::Warn, "dxmt9-capture",
-                      "Metal capture frame=%llu seq=%llu unavailable: no capture manager",
-                      static_cast<unsigned long long>(request.frame),
-                      static_cast<unsigned long long>(request.seqId));
-    return false;
-  }
+  @autoreleasepool {
+    MTLCaptureManager* captureManager = [MTLCaptureManager sharedCaptureManager];
+    if (!captureManager) {
+      dxmt9::util::logf(dxmt9::util::LogLevel::Warn, "dxmt9-capture",
+                        "Metal capture frame=%llu seq=%llu unavailable: no capture manager",
+                        static_cast<unsigned long long>(request.frame),
+                        static_cast<unsigned long long>(request.seqId));
+      return false;
+    }
 
-  WMTCaptureInfo info{};
-  info.capture_object = device.handle;
-  info.destination = request.destination;
-  if (request.destination == WMTCaptureDestinationGPUTraceDocument) {
-    info.output_url.set(request.path.c_str());
+    MTLCaptureDescriptor* desc = [[MTLCaptureDescriptor alloc] init];
+    desc.captureObject = mtlDev;
+    desc.destination = static_cast<MTLCaptureDestination>(request.destination);
+    if (request.destination == WMTCaptureDestinationGPUTraceDocument) {
+      if (NSString* nsPath = [NSString stringWithUTF8String:request.path.c_str()]) {
+        desc.outputURL = [NSURL fileURLWithPath:nsPath];
+      }
+    }
+    NSError* error = nil;
+    const bool started = [captureManager startCaptureWithDescriptor:desc error:&error] != NO;
+    [desc release];
+    if (!started && error) {
+      dxmt9::util::logf(dxmt9::util::LogLevel::Warn,
+                        "dxmt9-capture",
+                        "Metal capture startCapture failed domain=%s code=%ld msg=%s",
+                        error.domain ? [error.domain UTF8String] : "(none)",
+                        static_cast<long>(error.code),
+                        error.localizedDescription ? [error.localizedDescription UTF8String] : "");
+    }
+    dxmt9::util::logf(started ? dxmt9::util::LogLevel::Info : dxmt9::util::LogLevel::Warn,
+                      "dxmt9-capture",
+                      "Metal capture frame=%llu seq=%llu destination=%u %s path=%s",
+                      static_cast<unsigned long long>(request.frame),
+                      static_cast<unsigned long long>(request.seqId),
+                      static_cast<unsigned>(request.destination),
+                      started ? "started" : "failed",
+                      request.path.c_str());
+    return started;
   }
-  const bool started = captureManager.startCapture(info);
-  dxmt9::util::logf(started ? dxmt9::util::LogLevel::Info : dxmt9::util::LogLevel::Warn,
-                    "dxmt9-capture",
-                    "Metal capture frame=%llu seq=%llu destination=%u %s path=%s",
-                    static_cast<unsigned long long>(request.frame),
-                    static_cast<unsigned long long>(request.seqId),
-                    static_cast<unsigned>(request.destination),
-                    started ? "started" : "failed",
-                    request.path.c_str());
-  return started;
 }
 
 void stopMetalCapture(const MetalCaptureRequest& request) {
-  auto captureManager = WMT::CaptureManager::sharedCaptureManager();
+  MTLCaptureManager* captureManager = [MTLCaptureManager sharedCaptureManager];
   if (!captureManager) {
     return;
   }
-  captureManager.stopCapture();
+  [captureManager stopCapture];
   dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9-capture",
                     "Metal capture frame=%llu seq=%llu destination=%u stopped path=%s",
                     static_cast<unsigned long long>(request.frame),

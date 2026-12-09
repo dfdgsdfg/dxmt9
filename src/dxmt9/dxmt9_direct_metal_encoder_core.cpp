@@ -206,6 +206,10 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
         },
         options.lookaheadChunks);
   }
+  ops.prefetchLookaheadShaders(
+      std::span<const std::byte>(chunk.slab.data(), chunk.slab.size()),
+      std::span<const DirectWireHandleRef>(chunk.handles),
+      header.recordCount, state_, options.lookaheadChunks);
   for (; i < header.recordCount; ++i) {
     const auto record = load<D9CCommandChunkWireRecordHeader>(chunk.slab.data() +
         header.recordTableOffset + i * sizeof(D9CCommandChunkWireRecordHeader));

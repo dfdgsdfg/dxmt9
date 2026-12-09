@@ -988,8 +988,14 @@ fragment DepthOut dxmt9_d24x8_seed_fs(
 }
 )msl";
   D24X8ConversionPipelines result;
-  WMT::Error error{};
-  result.library = device.newLibraryFromSource(kSource, error);
+  @autoreleasepool {
+    NSError* error = nil;
+    id<MTLLibrary> lib = [metal_direct::mtlDevice(device)
+        newLibraryWithSource:[NSString stringWithUTF8String:kSource]
+                     options:nil
+                       error:&error];
+    result.library = metal_direct::adoptNewRetained<WMT::Library>(lib);
+  }
   if (!result.library) return {};
   auto vertex = metal_direct::newFunctionDirect(result.library, "dxmt9_d24x8_snapshot_vs");
   auto capture = metal_direct::newFunctionDirect(result.library, "dxmt9_d24x8_capture_fs");
@@ -1072,7 +1078,8 @@ bool captureCanonicalD24X8Depth(CommandQueue& queue,
   const auto physicalFormat = convert::toPixelFormat(core::Format::D24X8, limits);
   if (!device || desc.format != core::Format::D24X8 || !desc.depthStencil ||
       desc.renderTarget || desc.multiSampleType != core::MultiSampleType::None ||
-      sourceTexture.pixelFormat() != physicalFormat ||
+      static_cast<WMTPixelFormat>([metal_direct::mtlTexture(sourceTexture) pixelFormat]) !=
+          physicalFormat ||
       !canonicalD24X8PhysicalFormatSupported(physicalFormat)) {
     return false;
   }
@@ -1163,7 +1170,8 @@ bool seedCanonicalD24X8Depth(CommandQueue& queue,
   std::size_t byteCount = 0u;
   if (!device || desc.format != core::Format::D24X8 || !desc.depthStencil ||
       desc.renderTarget || desc.multiSampleType != core::MultiSampleType::None ||
-      destinationTexture.pixelFormat() != physicalFormat ||
+      static_cast<WMTPixelFormat>([metal_direct::mtlTexture(destinationTexture) pixelFormat]) !=
+          physicalFormat ||
       depth.version != core::kCanonicalD24X8DepthVersion1 ||
       depth.width != desc.width || depth.height != desc.height ||
       !canonicalD24X8PhysicalFormatSupported(physicalFormat) ||

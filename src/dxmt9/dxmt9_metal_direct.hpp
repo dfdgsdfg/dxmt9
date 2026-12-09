@@ -512,6 +512,15 @@ inline MTLRenderPassDescriptor* newMtlRenderPassDescriptor(
   return desc;
 }
 
+inline void setPipelineLabelDirect(WMT::RenderPipelineState pso,
+                                   NSString* label) noexcept {
+  if (!pso.handle || !label) return;
+  id obj = (__bridge id)(void*)pso.handle;
+  if ([obj respondsToSelector:@selector(setLabel:)]) {
+    [obj setLabel:label];
+  }
+}
+
 inline id<MTLRenderCommandEncoder> renderCommandEncoderDirect(
     WMT::CommandBuffer cmd,
     const WMTRenderPassInfo& info) noexcept {

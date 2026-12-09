@@ -1361,6 +1361,299 @@ std::uint32_t MetalDirectBackendOps::resolveSampledTextureMask(const DirectEncod
   return resolveSampledTextureMaskForShaders(s.vertexShader, s.pixelShader, ffpStageMask);
 }
 
+void MetalDirectBackendOps::prefetchLookaheadShaders(
+    std::span<const std::byte> currentSlab,
+    std::span<const DirectWireHandleRef> currentHandles,
+    std::uint32_t currentRecordCount,
+    const DirectEncodeState& currentState,
+    std::span<const ChunkLookaheadView> lookaheadChunks) {
+  if (!cachedDrawAdapter_.resolveVertexShader ||
+      !cachedDrawAdapter_.resolvePixelShader) {
+    return;
+  }
+  if (prefetchedShaderHandles_.size() > 4096u) {
+    prefetchedShaderHandles_.clear();
+  }
+  if (prefetchedPsoKeys_.size() > 4096u) {
+    prefetchedPsoKeys_.clear();
+  }
+
+  constexpr u32 kMaxNewShadersPerChunk = 8u;
+  constexpr u32 kMaxPrefetchedPsosPerChunk = 4u;
+  constexpr u32 kMaxRecordsPerChunk = 32u;
+  u32 newShadersResolved = 0u;
+  u32 prefetchedPsos = 0u;
+
+  auto& pool = queue_.pool();
+  auto& cache = queue_.pipelineCache();
+  const bool useDirectMtl = !dxmt9::diagnostics::metalSamplingLineageEnabled();
+  const bool useArgbuf = useDirectMtl && directArgbufEnabled();
+
+  auto scanChunkForPrefetch = [&](std::span<const std::byte> slab,
+                                  std::span<const DirectWireHandleRef> handles,
+                                  u32 recordCount,
+                                  bool allowSpeculativePso) {
+    if (slab.size() < sizeof(D9CCommandChunkWireHeader) || recordCount == 0u) {
+      return;
+    }
+    D9CCommandChunkWireHeader header{};
+    std::memcpy(&header, slab.data(), sizeof(header));
+    const u32 limit = std::min(recordCount, std::min(header.recordCount, kMaxRecordsPerChunk));
+
+    bool canBuildPso = allowSpeculativePso && renderPassOpen_ &&
+        currentState.vertexDeclaration == cachedDeclHandle_;
+    Handle specVs = currentState.vertexShader;
+    Handle specPs = currentState.pixelShader;
+
+    for (u32 recIdx = 0u; recIdx < limit; ++recIdx) {
+      if (newShadersResolved >= kMaxNewShadersPerChunk && !canBuildPso) {
+        return;
+      }
+      const std::size_t recOff =
+          static_cast<std::size_t>(header.recordTableOffset) +
+          static_cast<std::size_t>(recIdx) * sizeof(D9CCommandChunkWireRecordHeader);
+      if (recOff + sizeof(D9CCommandChunkWireRecordHeader) > slab.size()) {
+        return;
+      }
+      D9CCommandChunkWireRecordHeader rec{};
+      std::memcpy(&rec, slab.data() + recOff, sizeof(rec));
+      const std::size_t payOff =
+          static_cast<std::size_t>(header.payloadArenaOffset) + rec.payloadOffset;
+      if (payOff > slab.size() || rec.payloadSize > slab.size() - payOff) {
+        return;
+      }
+      const auto kind = classifyDirectWireOpcode(rec.type);
+      if (kind != DirectWireOpcodeClass::ApplyState && kind != DirectWireOpcodeClass::Draw) {
+        if (kind != DirectWireOpcodeClass::ConstantUpload) {
+          canBuildPso = false;
+        }
+        continue;
+      }
+      const std::span<const std::byte> payload(slab.data() + payOff, rec.payloadSize);
+      if (payload.size() < sizeof(D9CCommandChunkWireDrawHeader)) {
+        return;
+      }
+      D9CCommandChunkWireDrawHeader drawHdr{};
+      std::memcpy(&drawHdr, payload.data(), sizeof(drawHdr));
+      const std::uint64_t tableEnd =
+          static_cast<std::uint64_t>(drawHdr.sectionTableOffset) +
+          static_cast<std::uint64_t>(drawHdr.sectionCount) *
+              sizeof(D9CCommandChunkWireSectionDesc);
+      if (drawHdr.reserved0 ||
+          drawHdr.sectionCount > D9C_COMMAND_CHUNK_SECTION_COUNT ||
+          drawHdr.sectionTableOffset < sizeof(drawHdr) ||
+          (drawHdr.sectionTableOffset % 4u) != 0u ||
+          tableEnd > payload.size() ||
+          drawHdr.sectionPayloadOffset < tableEnd ||
+          drawHdr.sectionPayloadOffset > payload.size()) {
+        return;
+      }
+
+      bool shaderChangedThisRecord = false;
+      for (u32 sec = 0u; sec < drawHdr.sectionCount; ++sec) {
+        const std::size_t descOff =
+            static_cast<std::size_t>(drawHdr.sectionTableOffset) +
+            static_cast<std::size_t>(sec) * sizeof(D9CCommandChunkWireSectionDesc);
+        D9CCommandChunkWireSectionDesc desc{};
+        std::memcpy(&desc, payload.data() + descOff, sizeof(desc));
+        if (desc.payloadOffset < drawHdr.sectionPayloadOffset ||
+            desc.payloadOffset > payload.size() ||
+            desc.byteSize > payload.size() - desc.payloadOffset) {
+          return;
+        }
+        // Any RT/DS/RS/vertex-input/stream-stride/UP mutation stops speculative
+        // PSO guessing for later records while still decoding cold shader IR.
+        if (desc.kind == 1u || desc.kind == 5u || desc.kind == 7u ||
+            desc.kind == 8u || desc.kind == 12u || desc.kind == 13u ||
+            desc.kind == 14u) {
+          canBuildPso = false;
+        }
+        if (desc.kind != 4u) {
+          continue;
+        }
+        const std::size_t count = desc.byteSize / sizeof(D9CCommandChunkWireShaderBinding);
+        for (std::size_t b = 0u; b < count; ++b) {
+          D9CCommandChunkWireShaderBinding binding{};
+          std::memcpy(&binding,
+              payload.data() + desc.payloadOffset + b * sizeof(D9CCommandChunkWireShaderBinding),
+              sizeof(binding));
+          Handle h{};
+          if (binding.valid && binding.handleIndex != D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX &&
+              binding.handleIndex < handles.size()) {
+            h = handles[binding.handleIndex].handle;
+          }
+          if (binding.stage == 0u) {
+            specVs = h;
+            shaderChangedThisRecord = true;
+          } else if (binding.stage == 1u) {
+            specPs = h;
+            shaderChangedThisRecord = true;
+          }
+          if (!h) continue;
+          const u64 tagged = (h.value << 1u) | (binding.stage == 0u ? 0ull : 1ull);
+          if (newShadersResolved < kMaxNewShadersPerChunk &&
+              prefetchedShaderHandles_.insert(tagged).second) {
+            ShaderRef ref;
+            const bool isVs = (binding.stage == 0u);
+            const bool ok = isVs
+                ? cachedDrawAdapter_.resolveVertexShader(cachedDrawAdapter_.userdata, h, ref)
+                : cachedDrawAdapter_.resolvePixelShader(cachedDrawAdapter_.userdata, h, ref);
+            if (ok) {
+              (void)resolveShaderUsage(ref, isVs);
+              ++newShadersResolved;
+            }
+          }
+        }
+      }
+
+      if (canBuildPso && shaderChangedThisRecord && specVs && specPs &&
+          prefetchedPsos < kMaxPrefetchedPsosPerChunk && drawHdr.primitiveCount != 0u &&
+          kind == DirectWireOpcodeClass::Draw && (drawHdr.flags & 1u) == 0u) {
+        ShaderRef vsRef, psRef;
+        if (!cachedDrawAdapter_.resolveVertexShader(cachedDrawAdapter_.userdata, specVs, vsRef) ||
+            !cachedDrawAdapter_.resolvePixelShader(cachedDrawAdapter_.userdata, specPs, psRef)) {
+          continue;
+        }
+        const auto vsUsage = resolveShaderUsage(vsRef, true);
+        const auto psUsage = resolveShaderUsage(psRef, false);
+        const auto declHash = ffp::hashVertexDeclaration(cachedDeclSnapshot_);
+        const auto clipMask = currentState.renderStates[RS_CLIPPING]
+            ? currentState.renderStates[RS_CLIP_PLANE_ENABLE] : 0u;
+        std::array<u32, 4> formats{activeColorFormat(0), activeColorFormat(1),
+            activeColorFormat(2), activeColorFormat(3)};
+        pipeline::DirectShaderVariantKeyInput keyInput{};
+        keyInput.renderStates = currentState.renderStates;
+        keyInput.samplerStates = &currentState.samplerStates;
+        keyInput.boundTexShapes = &boundTexShapes_;
+        keyInput.nonNullTextureMask = currentState.nonNullTextureMask;
+        keyInput.vertexShader = vsRef;
+        keyInput.pixelShader = psRef;
+        keyInput.declLayoutHash = declHash;
+        keyInput.fvf = cachedDeclSnapshot_.fvf;
+        keyInput.clipPlaneMask = clipMask;
+        keyInput.depthFormat = activeDepthFormat();
+        keyInput.stencilFormat = activeStencilFormat();
+        keyInput.sampleCount = activeSampleCount();
+        keyInput.colorFormats = formats;
+        auto key = pipeline::makeDirectShaderVariantKey(keyInput);
+        shaders::VSOutLayout resolvedVsOut = shaders::fullVSOutLayout();
+        if (shaders::vsoutTrimEnabled() &&
+            drawshader::vsoutTrimAllowlistMatches(vsRef.hash, psRef.hash) &&
+            psUsage.hasPsLiveness) {
+          resolvedVsOut = (key.fogActive && !debug::disableFog())
+              ? psUsage.psLivenessWithFog
+              : psUsage.psLivenessNoFog;
+          resolvedVsOut.pointSize = true;
+        }
+        key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
+        u32 fetch4Mask = 0u;
+        u32 depthMask = 0u;
+        for (u32 stage = 0; stage < core::kMaxFragmentSamplers; ++stage) {
+          const u32 bit = 1u << stage;
+          if ((key.textureMask & bit) == 0u) continue;
+          const std::uint8_t shape = boundTexShapes_[stage];
+          if ((shape & 1u) == 0u) continue;
+          const auto type = static_cast<TextureType>((shape >> 1) & 0x7u);
+          if ((shape & 0x80u) != 0u &&
+              (type == TextureType::TwoD || type == TextureType::Array2D) &&
+              currentState.samplerStates[stage][SAMP_MIPMAP_LOD_BIAS] == kFourCcGet4 &&
+              currentState.samplerStates[stage][SAMP_MAG_FILTER] == 1u) {
+            fetch4Mask |= bit;
+          } else if ((shape & 0x40u) != 0u && type == TextureType::TwoD) {
+            depthMask |= bit;
+          }
+        }
+        key.fetch4SamplerMask = fetch4Mask;
+        if (key.fetch4SamplerMask) key.hash = mix(mix(key.hash, 0x666574636834ull), key.fetch4SamplerMask);
+        key.sampledDepthTextureMask = depthMask;
+        if (key.sampledDepthTextureMask) key.hash = mix(mix(key.hash, 0x64657074685f6d61ull), key.sampledDepthTextureMask);
+        bool drawUsesResourceArray = false;
+        if (useArgbuf && directArgbufResourceArrayEnabled() &&
+            key.sampledDepthTextureMask == 0u && key.fetch4SamplerMask == 0u &&
+            !psUsage.hasNon2dOrHighSampler && psUsage.samplerMask != 0u) {
+          bool all2d = true;
+          u32 scan = psUsage.samplerMask;
+          while (scan != 0u) {
+            const u32 st = std::countr_zero(scan);
+            scan &= scan - 1u;
+            if (st >= shaders::kArgbufResourceArrayStageCount) { all2d = false; break; }
+            const std::uint8_t shape = boundTexShapes_[st];
+            if (shape & 1u) {
+              const auto type = static_cast<TextureType>((shape >> 1) & 0x7u);
+              if ((type != TextureType::TwoD && type != TextureType::Array2D) ||
+                  (shape & 0x40u) != 0u) {
+                all2d = false;
+                break;
+              }
+            }
+          }
+          drawUsesResourceArray = all2d;
+        }
+        key.argbufHybridMode = useArgbuf;
+        key.argbufResourceArray = drawUsesResourceArray;
+        key.argbufDirectCbufMode = false;
+        const auto probeKey = pipeline::makeShaderVariantProbeKey(key);
+        if (localPsoCache_.find(probeKey) == localPsoCache_.end() &&
+            !cache.findCachedDrawPipeline(key) &&
+            prefetchedPsoKeys_.insert(probeKey).second) {
+          (void)vsUsage;
+          (void)pool;
+          DrawShaderLayoutContext layout{};
+          layout.vertexDecl = cachedDeclSnapshot_;
+          layout.vertexShader = vsRef;
+          layout.pixelShader = psRef;
+          layout.clipPlaneMask = clipMask;
+          for (unsigned sidx = 0; sidx < kMaxStreams; ++sidx) {
+            layout.vertexDecl.streams[sidx].offset = currentState.streams[sidx].offset;
+            layout.vertexDecl.streams[sidx].stride = currentState.streams[sidx].stride;
+          }
+          FlatDrawStateRecord hot{};
+          for (u32 rs : std::array<u32, 12>{7, 14, 15, 22, 23, 24, 25, 27, 28, 35, 137, 140}) {
+            hot.renderStates.entries[hot.renderStates.count++] = {rs, currentState.renderStates[rs]};
+          }
+          hot.colorAttachments[0].sampleCount = activeSampleCount();
+          for (unsigned t = 0; t < kMaxTextureStages; ++t) {
+            const std::uint8_t shape = boundTexShapes_[t];
+            const auto texType = (shape & 1u) != 0u
+                ? static_cast<TextureType>((shape >> 1) & 0x7u)
+                : TextureType::TwoD;
+            hot.textureStageStates[t].entries[hot.textureStageStates[t].count++] = {
+                TSS_TEXTURE_TYPE, static_cast<u32>(texType)};
+          }
+          for (unsigned t = 0; t < kMaxTextures; ++t) {
+            hot.textures[t] = currentState.textures[t];
+            if (currentState.textures[t]) hot.textureMask |= 1u << t;
+            const u32 rawBias = currentState.samplerStates[t][SAMP_MIPMAP_LOD_BIAS];
+            if (rawBias != 0u) {
+              hot.samplerStates[t].entries[hot.samplerStates[t].count++] = {
+                  SAMP_MIPMAP_LOD_BIAS, rawBias};
+            }
+          }
+          auto source = drawshader::makeShaderSourceContext(layout, hot);
+          source.vsOutLayout = resolvedVsOut;
+          source.fetch4SamplerMask = key.fetch4SamplerMask;
+          source.sampledDepthTextureMask = key.sampledDepthTextureMask;
+          source.samplerLodBias = key.samplerLodBias;
+          source.argbufHybridMode = key.argbufHybridMode;
+          source.argbufResourceArray = key.argbufResourceArray;
+          source.argbufDirectCbufMode = false;
+          auto& archive = queue_.shaderArchive();
+          auto dev = WMT::Reference<WMT::Device>(queue_.device());
+          if (cache.prefetchDrawPipeline(dev, key, std::move(source), &archive.reference())) {
+            ++prefetchedPsos;
+          }
+        }
+      }
+    }
+  };
+
+  scanChunkForPrefetch(currentSlab, currentHandles, currentRecordCount, /*allowSpeculativePso=*/true);
+  for (const auto& la : lookaheadChunks) {
+    if (newShadersResolved >= kMaxNewShadersPerChunk) break;
+    scanChunkForPrefetch(la.slab, la.handles, la.recordCount, /*allowSpeculativePso=*/false);
+  }
+}
+
 bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     u32 recordType, const D9CCommandChunkWireDrawHeader& draw,
     std::span<const DirectWireHandleRef> resolvedHandles,

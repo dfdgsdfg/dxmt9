@@ -60,12 +60,13 @@ normal_models=(
   VsConstantBankSplit
   SurfaceUploadRing
   CrossChunkRenderGraph
+  AsyncPsoPrefetch
 )
 
-expected_normal_count=50
+expected_normal_count=51
 expected_progress_count=4
-expected_counterexample_count=125
-expected_cfg_count=179
+expected_counterexample_count=129
+expected_cfg_count=184
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -234,6 +235,10 @@ counterexample_models=(
   "SurfaceUploadRing|.skip-raii-cleanup.counterexample|Invariant ShutdownUnblocksWaiters is violated"
   "CrossChunkRenderGraph|.discard-before-cross-chunk-sample.counterexample|Invariant ObservedMemoryMatchesReference is violated"
   "CrossChunkRenderGraph|.discard-present-source.counterexample|Invariant ObservedMemoryMatchesReference is violated"
+  "AsyncPsoPrefetch|.duplicate-compile.counterexample|Invariant SingleFlight is violated"
+  "AsyncPsoPrefetch|.prefetch-overflow.counterexample|Invariant PrefetchCapBounded is violated"
+  "AsyncPsoPrefetch|.fifo-starves-urgent.counterexample|Invariant UrgentNoHeadOfLineBlock is violated"
+  "AsyncPsoPrefetch|.admit-after-shutdown.counterexample|Invariant NoAdmitAfterShutdown is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept

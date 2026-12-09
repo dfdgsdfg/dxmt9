@@ -17,7 +17,7 @@ MUTATION = (
 def main() -> int:
     repo = Path(__file__).resolve().parents[2]
     sources = [
-        repo / "src/dxmt9/dxmt9_queue.cpp",
+        repo / "src/dxmt9/dxmt9_queue.mm",
         repo / "src/dxmt9/dxmt9_command_queue.mm",
     ]
     forbidden = re.compile(

@@ -70,10 +70,16 @@ bool residencySetDisabled() noexcept {
 HeapManager::~HeapManager() {
   purgeAll();
   if (residencySet_) {
-    if (queue_) {
-      queue_.removeResidencySet(WMT::ResidencySet{residencySet_.handle});
+    if (@available(macOS 15.0, *)) {
+      @autoreleasepool {
+        id<MTLResidencySet> set =
+            metal_direct::mtlResidencySet(WMT::ResidencySet{residencySet_.handle});
+        if (queue_) {
+          [metal_direct::mtlCommandQueue(queue_) removeResidencySet:set];
+        }
+        [set endResidency];
+      }
     }
-    residencySet_.endResidency();
     residencySet_ = nullptr;
   }
   sharedResidency_ = nullptr;
@@ -83,10 +89,16 @@ void HeapManager::init(WMT::Device device, bool hasUnifiedMemory,
                        WMT::CommandQueue queue,
                        ResidencySetTracker* sharedResidency) noexcept {
   if (residencySet_) {
-    if (queue_) {
-      queue_.removeResidencySet(WMT::ResidencySet{residencySet_.handle});
+    if (@available(macOS 15.0, *)) {
+      @autoreleasepool {
+        id<MTLResidencySet> set =
+            metal_direct::mtlResidencySet(WMT::ResidencySet{residencySet_.handle});
+        if (queue_) {
+          [metal_direct::mtlCommandQueue(queue_) removeResidencySet:set];
+        }
+        [set endResidency];
+      }
     }
-    residencySet_.endResidency();
     residencySet_ = nullptr;
   }
   device_ = device;
@@ -99,11 +111,25 @@ void HeapManager::init(WMT::Device device, bool hasUnifiedMemory,
     families_[i].storageOptions = familyStorageOptions(static_cast<HeapFamily>(i));
   }
   if (!sharedResidency_ && device_ && queue_ && !residencySetDisabled()) {
-    residencySet_ = device_.newResidencySet("dxmt9.heaps", 32u);
-    if (residencySet_) {
-      residencySet_.commit();
-      residencySet_.requestResidency();
-      queue_.addResidencySet(WMT::ResidencySet{residencySet_.handle});
+    if (@available(macOS 15.0, *)) {
+      @autoreleasepool {
+        MTLResidencySetDescriptor* desc = [[MTLResidencySetDescriptor alloc] init];
+        if (desc) {
+          desc.label = @"dxmt9.heaps";
+          desc.initialCapacity = 32u;
+          NSError* error = nil;
+          id<MTLResidencySet> set = [metal_direct::mtlDevice(device_)
+              newResidencySetWithDescriptor:desc
+                                      error:&error];
+          [desc release];
+          if (set) {
+            [set commit];
+            [set requestResidency];
+            [metal_direct::mtlCommandQueue(queue_) addResidencySet:set];
+            residencySet_ = metal_direct::adoptNewRetained<WMT::ResidencySet>(set);
+          }
+        }
+      }
     }
   }
 }
@@ -207,8 +233,12 @@ HeapManager::Instance* HeapManager::growFamily(Family& family) {
   if (sharedResidency_ && sharedResidency_->active()) {
     sharedResidency_->addAllocation(heap.handle);
   } else if (residencySet_) {
-    residencySet_.addAllocation(WMT::Heap{heap.handle});
-    residencySet_.commit();
+    if (@available(macOS 15.0, *)) {
+      id<MTLResidencySet> set =
+          metal_direct::mtlResidencySet(WMT::ResidencySet{residencySet_.handle});
+      [set addAllocation:metal_direct::mtlHeap(WMT::Heap{heap.handle})];
+      [set commit];
+    }
   }
   perf::countHeapInstance();
   Instance instance;
@@ -370,7 +400,11 @@ u32 HeapManager::retireFreedHeaps(u64 completedSeqId) {
           if (sharedResidency_ && sharedResidency_->active()) {
             sharedResidency_->removeAllocation(it->heap.handle);
           } else if (residencySet_) {
-            residencySet_.removeAllocation(WMT::Heap{it->heap.handle});
+            if (@available(macOS 15.0, *)) {
+              id<MTLResidencySet> set =
+                  metal_direct::mtlResidencySet(WMT::ResidencySet{residencySet_.handle});
+              [set removeAllocation:metal_direct::mtlHeap(WMT::Heap{it->heap.handle})];
+            }
           }
         }
         it = heaps.erase(it);
@@ -382,15 +416,21 @@ u32 HeapManager::retireFreedHeaps(u64 completedSeqId) {
     }
   }
   if (retired > 0 && residencySet_) {
-    residencySet_.commit();
+    if (@available(macOS 15.0, *)) {
+      [metal_direct::mtlResidencySet(WMT::ResidencySet{residencySet_.handle}) commit];
+    }
   }
   return retired;
 }
 
 void HeapManager::purgeAll() noexcept {
   if (residencySet_) {
-    residencySet_.removeAllAllocations();
-    residencySet_.commit();
+    if (@available(macOS 15.0, *)) {
+      id<MTLResidencySet> set =
+          metal_direct::mtlResidencySet(WMT::ResidencySet{residencySet_.handle});
+      [set removeAllAllocations];
+      [set commit];
+    }
   }
   if (sharedResidency_ && sharedResidency_->active()) {
     for (const auto& family : families_) {

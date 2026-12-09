@@ -143,10 +143,10 @@ static void checkDirectArgbufOracle(id<MTLDevice> device) {
     CHECK(srcBuf && tex && samp && argBuf && outBuf);
     std::memset(outBuf.contents, 0, sizeof(uint32_t) * 4);
 
-    WMT::DirectArgbufWriter writer(argBuf.contents);
-    writer.writeBuffer(0u, WMT::Buffer{(obj_handle_t)(__bridge void*)srcBuf});
-    writer.writeTexture(1u, WMT::Texture{(obj_handle_t)(__bridge void*)tex});
-    writer.writeSampler(2u, WMT::SamplerState{(obj_handle_t)(__bridge void*)samp});
+    auto* argSlots = static_cast<uint64_t*>(argBuf.contents);
+    argSlots[0] = static_cast<uint64_t>(srcBuf.gpuAddress);
+    argSlots[1] = static_cast<uint64_t>(tex.gpuResourceID._impl);
+    argSlots[2] = static_cast<uint64_t>(samp.gpuResourceID._impl);
 
     id<MTLCommandQueue> queue = [device newCommandQueue];
     id<MTLCommandBuffer> command = [queue commandBuffer];

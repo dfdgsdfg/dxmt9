@@ -70,11 +70,6 @@ NtFreeVmFn resolvePoolNtFreeVm() noexcept {
   return fn;
 }
 
-struct DirectDynamicBackingCtx {
-  size_t alignedSize = 0;
-  bool viaNt = false;
-};
-
 constexpr size_t kMaxSingleDirectMapBytes = 16u * 1024u * 1024u;
 constexpr size_t kMaxTotalDirectMapBytes = 128u * 1024u * 1024u;
 std::atomic<size_t> g_activeDirectMapBytes{0u};
@@ -97,17 +92,6 @@ void releaseDirectDynamicBackingMem(void* ptr, size_t alignedSize, bool viaNt) n
                        static_cast<mach_vm_size_t>(alignedSize));
   }
   g_activeDirectMapBytes.fetch_sub(alignedSize, std::memory_order_relaxed);
-}
-
-void directDynamicMetalDeallocator(void* pointer, uint64_t /*length*/, void* context) {
-  auto* ctx = static_cast<DirectDynamicBackingCtx*>(context);
-  if (!ctx) {
-    return;
-  }
-  const size_t alignedSize = ctx->alignedSize;
-  const bool viaNt = ctx->viaNt;
-  delete ctx;
-  releaseDirectDynamicBackingMem(pointer, alignedSize, viaNt);
 }
 #endif
 
@@ -216,22 +200,19 @@ WMT::Reference<WMT::Buffer> allocateDirectDynamicBuffer(
     return {};
   }
 
-  auto* ctx = new (std::nothrow) DirectDynamicBackingCtx{alignedSize, viaNt};
-  if (!ctx) {
-    releaseDirectDynamicBackingMem(ptr, alignedSize, viaNt);
-    return {};
-  }
-  uint64_t gpuAddr = 0;
-  auto buf = device.newBufferNoCopy(
-      ptr, alignedSize, WMTResourceStorageModeShared,
-      directDynamicMetalDeallocator, ctx, &gpuAddr);
-  if (!buf) {
-    delete ctx;
+  id<MTLBuffer> mtlBuf = [metal_direct::mtlDevice(device)
+      newBufferWithBytesNoCopy:ptr
+                        length:static_cast<NSUInteger>(alignedSize)
+                       options:MTLResourceStorageModeShared
+                   deallocator:^(void* pointer, NSUInteger /*len*/) {
+                     releaseDirectDynamicBackingMem(pointer, alignedSize, viaNt);
+                   }];
+  if (!mtlBuf) {
     releaseDirectDynamicBackingMem(ptr, alignedSize, viaNt);
     return {};
   }
   outContents = ptr;
-  return buf;
+  return metal_direct::adoptNewRetained<WMT::Buffer>(mtlBuf);
 #else
   (void)device;
   (void)size;
@@ -655,10 +636,12 @@ core::BufferHandle Pool::importSharedBuffer(const core::BufferDesc& desc,
   }
   const auto handle = bufferArena_.insert(std::move(record));
   if (auto* stored = bufferArena_.find(handle.value); stored && stored->buffer) {
-    stored->buffer.setLabel(labels::makeLabelStringFmt(
-        "pool_shared_buf_h0x%llx_len%llu",
-        static_cast<unsigned long long>(handle.value),
-        static_cast<unsigned long long>(desc.size)));
+    @autoreleasepool {
+      [metal_direct::mtlBuffer(stored->buffer)
+          setLabel:[NSString stringWithFormat:@"pool_shared_buf_h0x%llx_len%llu",
+                                              static_cast<unsigned long long>(handle.value),
+                                              static_cast<unsigned long long>(desc.size)]];
+    }
     if (residencySet_) {
       residencySet_->addAllocation(stored->buffer.handle);
     }
@@ -846,10 +829,12 @@ core::TextureHandle Pool::importSharedTexture(const core::TextureDesc& desc,
       WMT::Texture{record.srgbShaderReadTexture.handle});
   const auto handle = textureArena_.insert(std::move(record));
   if (auto* stored = textureArena_.find(handle.value); stored && stored->texture) {
-    stored->texture.setLabel(labels::makeLabelStringFmt(
-        "pool_shared_tex_h0x%llx_fmt%u",
-        static_cast<unsigned long long>(handle.value),
-        static_cast<unsigned>(desc.format)));
+    @autoreleasepool {
+      [metal_direct::mtlTexture(stored->texture)
+          setLabel:[NSString stringWithFormat:@"pool_shared_tex_h0x%llx_fmt%u",
+                                              static_cast<unsigned long long>(handle.value),
+                                              static_cast<unsigned>(desc.format)]];
+    }
     if (residencySet_) {
       residencySet_->addAllocation(stored->texture.handle);
       if (stored->shaderReadTexture) {

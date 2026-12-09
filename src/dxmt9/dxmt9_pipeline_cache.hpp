@@ -16,6 +16,8 @@
 #include "../winemetal/Metal.hpp"
 
 #include <array>
+#include <atomic>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <future>
@@ -425,8 +427,11 @@ using SamplerMap =
 class Cache {
  public:
   Cache() = default;
+  ~Cache() { shutdown(); }
   Cache(const Cache&) = delete;
   Cache& operator=(const Cache&) = delete;
+
+  void shutdown() noexcept;
 
   // Look up or construct the depth/stencil state for a given D3D9 key.
   // Thread-safe; builds the WMT state object under `mutex`.
@@ -495,6 +500,11 @@ class Cache {
 
   WMT::Reference<WMT::RenderPipelineState>
   findCachedDrawPipeline(const ShaderVariantKey& key);
+
+  bool prefetchDrawPipeline(WMT::Reference<WMT::Device> device,
+                            const ShaderVariantKey& key,
+                            drawshader::ShaderSourceContext shaderSource,
+                            WMT::Reference<WMT::BinaryArchive>* archive);
 
   DrawPipelineLookup
   getOrBuildDrawPipelineHandle(WMT::Reference<WMT::Device> device,
@@ -617,6 +627,10 @@ class Cache {
   std::shared_ptr<const std::vector<DepthStencilSlot>> depthSlotSnapshot =
       std::make_shared<const std::vector<DepthStencilSlot>>();
   SamplerMap sampler{};
+  std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
+  std::mutex prefetchWaitMutex_{};
+  std::condition_variable prefetchWaitCv_{};
+  std::size_t activePrefetches_ = 0u;
 };
 
 // Build the textured blit (present) pipeline on a background task. Used by

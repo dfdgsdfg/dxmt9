@@ -1,5 +1,9 @@
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+
 #include "dxmt9_archive_prewarm.hpp"
 
+#include "dxmt9_metal_direct.hpp"
 #include "dxmt9_perf_counters.hpp"
 #include "util/log/log.hpp"
 
@@ -186,9 +190,12 @@ std::string resolveCacheRoot() {
 
 std::string sanitizeGpuFamilyToken(WMT::Device device) {
   std::string raw;
-  if (device) {
-    auto name = device.name();
-    raw = name.getUTF8String();
+  if (id<MTLDevice> mtlDev = metal_direct::mtlDevice(device)) {
+    @autoreleasepool {
+      if (NSString* name = [mtlDev name]) {
+        raw = [name UTF8String];
+      }
+    }
   }
   if (raw.empty()) {
     return std::string("unknown_gpu");
@@ -411,11 +418,33 @@ WMT::Reference<WMT::BinaryArchive> run(WMT::Device device,
   // the failure table calls for — no separate reset needed. We keep the
   // probe inside the same shared-lock scope for cross-process
   // consistency.
-  WMT::Error probeError{};
-  auto archiveProbe = device.newBinaryArchive(archivePath.c_str(), probeError);
+  WMT::Reference<WMT::BinaryArchive> archiveProbe;
+  int64_t probeErrorCode = 0;
+  if (id<MTLDevice> mtlDev = metal_direct::mtlDevice(device)) {
+    @autoreleasepool {
+      MTLBinaryArchiveDescriptor* desc = [[MTLBinaryArchiveDescriptor alloc] init];
+      if (desc) {
+        if (!archivePath.empty()) {
+          desc.url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:archivePath.c_str()]];
+        }
+        NSError* probeError = nil;
+        id<MTLBinaryArchive> arch = [mtlDev newBinaryArchiveWithDescriptor:desc error:&probeError];
+        if (probeError) {
+          probeErrorCode = static_cast<int64_t>([probeError code]);
+        }
+        if (!arch && !archivePath.empty()) {
+          desc.url = nil;
+          NSError* fallbackError = nil;
+          arch = [mtlDev newBinaryArchiveWithDescriptor:desc error:&fallbackError];
+        }
+        [desc release];
+        archiveProbe = metal_direct::adoptNewRetained<WMT::BinaryArchive>(arch);
+      }
+    }
+  }
   bool classifiedFailure = false;
   {
-    const auto failure = classifyArchiveError(probeError.code());
+    const auto failure = classifyArchiveError(probeErrorCode);
     if (failure == FailureClass::Corrupt) {
       perf::countPrewarmFailureCorrupt();
       renameAside(archivePath, ".corrupt");

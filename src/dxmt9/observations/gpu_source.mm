@@ -70,8 +70,11 @@ bool hasCounterSource(obj_handle_t handle) noexcept {
 GpuEndpoints commandBufferEndpoints(obj_handle_t handle) noexcept {
   if (!handle) return {};
   auto acquire = [&] {
-    WMT::CommandBuffer buffer{handle};
-    return GpuEndpoints{buffer.gpuStartTime(), buffer.gpuEndTime()};
+    id<MTLCommandBuffer> cb = (__bridge id<MTLCommandBuffer>)(void*)handle;
+    return GpuEndpoints{
+        static_cast<std::uint64_t>([cb GPUStartTime] * 1e9),
+        static_cast<std::uint64_t>([cb GPUEndTime] * 1e9),
+    };
   };
   auto* storage = existing(handle);
   return storage ? storage->commandBuffer.read(acquire) : acquire();
@@ -84,8 +87,16 @@ GpuEndpoints counterPairEndpoints(obj_handle_t handle,
   if (!storage || firstIndex / 2 >= storage->pairCount) return {};
   return storage->pairs[firstIndex / 2].read([&] {
     std::uint64_t values[2]{};
-    WMT::CounterSampleBuffer buffer{handle};
-    buffer.resolveCounterRange(firstIndex, 2, values, sizeof(values));
+    @autoreleasepool {
+      id<MTLCounterSampleBuffer> buf = (__bridge id<MTLCounterSampleBuffer>)(void*)handle;
+      NSData* data = [buf resolveCounterRange:NSMakeRange(firstIndex, 2)];
+      if (data && [data length] >= 2u * sizeof(MTLCounterResultTimestamp)) {
+        const auto* timestamps =
+            reinterpret_cast<const MTLCounterResultTimestamp*>([data bytes]);
+        values[0] = timestamps[0].timestamp;
+        values[1] = timestamps[1].timestamp;
+      }
+    }
     return GpuEndpoints{values[0], values[1]};
   });
 }

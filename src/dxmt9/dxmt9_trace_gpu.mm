@@ -3,6 +3,7 @@
 
 #include "../winemetal/Metal.hpp"
 
+#include "dxmt9_metal_direct.hpp"
 #import <Metal/Metal.h>
 
 #include <array>
@@ -19,6 +20,45 @@
 namespace dxmt9::trace::gpu {
 
 namespace {
+
+bool supportsCounterSamplingDirect(id<MTLDevice> dev, MTLCounterSamplingPoint point) noexcept {
+  if (!dev || ![dev respondsToSelector:@selector(supportsCounterSampling:)]) {
+    return false;
+  }
+  return [dev supportsCounterSampling:point] != NO;
+}
+
+WMT::Reference<WMT::CounterSampleBuffer> newTimestampCounterBufferDirect(
+    id<MTLDevice> dev, uint32_t sampleCount, bool shared) noexcept {
+  if (!dev || sampleCount == 0u ||
+      ![dev respondsToSelector:@selector(counterSets)] ||
+      ![dev respondsToSelector:@selector(newCounterSampleBufferWithDescriptor:error:)]) {
+    return {};
+  }
+  @autoreleasepool {
+    id<MTLCounterSet> timestampSet = nil;
+    for (id<MTLCounterSet> counterSet in [dev counterSets]) {
+      if ([[counterSet name] isEqualToString:MTLCommonCounterSetTimestamp]) {
+        timestampSet = counterSet;
+        break;
+      }
+    }
+    if (!timestampSet) {
+      return {};
+    }
+    MTLCounterSampleBufferDescriptor* desc = [[MTLCounterSampleBufferDescriptor alloc] init];
+    if (!desc) {
+      return {};
+    }
+    desc.counterSet = timestampSet;
+    desc.sampleCount = sampleCount;
+    desc.storageMode = shared ? MTLStorageModeShared : MTLStorageModePrivate;
+    NSError* err = nil;
+    id<MTLCounterSampleBuffer> buf = [dev newCounterSampleBufferWithDescriptor:desc error:&err];
+    [desc release];
+    return metal_direct::adoptNewRetained<WMT::CounterSampleBuffer>(buf);
+  }
+}
 
 struct StageSlot {
   enum State : std::uint8_t { Free, Reserving, Reserved, Resolving, Resolved };
@@ -264,9 +304,10 @@ StageSampleBuffer& StageSampleBuffer::operator=(StageSampleBuffer&& other) noexc
 bool StageSampleBuffer::start(WMT::Device& device,
                               std::uint64_t sessionGeneration,
                               std::uint32_t pairCapacity) noexcept {
+  id<MTLDevice> mtlDev = metal_direct::mtlDevice(device);
   if (sessionGeneration == 0 || pairCapacity == 0 ||
       pairCapacity > kMaxStagePairs ||
-      !device.supportsCounterSampling(WMTCounterSamplingPointAtStageBoundary)) {
+      !supportsCounterSamplingDirect(mtlDev, MTLCounterSamplingPointAtStageBoundary)) {
     return false;
   }
   if (!closeCallGateBounded(callGate_)) return false;
@@ -299,7 +340,7 @@ bool StageSampleBuffer::start(WMT::Device& device,
     reopen();
     return false;
   }
-  next->buffer = device.newCounterSampleBuffer(pairCapacity * 2u, true);
+  next->buffer = newTimestampCounterBufferDirect(mtlDev, pairCapacity * 2u, true);
   if (!next->buffer || !observations::prepareCounterSource(next->buffer.handle)) {
     gStageImplCount.fetch_sub(1, std::memory_order_release);
     reopen();
@@ -470,11 +511,12 @@ bool sampleClockAnchor(WMT::Device& device, ClockAnchor& anchor) noexcept {
 }
 
 Capabilities queryCapabilities(WMT::Device& device) noexcept {
+  id<MTLDevice> mtlDev = metal_direct::mtlDevice(device);
   const bool stageSamplingSupported =
-      device.supportsCounterSampling(WMTCounterSamplingPointAtStageBoundary);
+      supportsCounterSamplingDirect(mtlDev, MTLCounterSamplingPointAtStageBoundary);
   bool hasTimestampBuffer = false;
   if (stageSamplingSupported) {
-    auto probe = device.newCounterSampleBuffer(2, true);
+    auto probe = newTimestampCounterBufferDirect(mtlDev, 2u, true);
     hasTimestampBuffer = static_cast<bool>(probe);
   }
   return Capabilities{
@@ -482,20 +524,20 @@ Capabilities queryCapabilities(WMT::Device& device) noexcept {
       .stageBoundary = hasTimestampBuffer
           ? Support::Supported
           : Support::Unsupported,
-      .drawBoundary = device.supportsCounterSampling(
-                          WMTCounterSamplingPointAtDrawBoundary)
+      .drawBoundary = supportsCounterSamplingDirect(
+                          mtlDev, MTLCounterSamplingPointAtDrawBoundary)
           ? Support::Supported
           : Support::Unsupported,
-      .blitBoundary = device.supportsCounterSampling(
-                          WMTCounterSamplingPointAtBlitBoundary)
+      .blitBoundary = supportsCounterSamplingDirect(
+                          mtlDev, MTLCounterSamplingPointAtBlitBoundary)
           ? Support::Supported
           : Support::Unsupported,
-      .dispatchBoundary = device.supportsCounterSampling(
-                              WMTCounterSamplingPointAtDispatchBoundary)
+      .dispatchBoundary = supportsCounterSamplingDirect(
+                              mtlDev, MTLCounterSamplingPointAtDispatchBoundary)
           ? Support::Supported
           : Support::Unsupported,
-      .tileDispatchBoundary = device.supportsCounterSampling(
-                                  WMTCounterSamplingPointAtTileDispatchBoundary)
+      .tileDispatchBoundary = supportsCounterSamplingDirect(
+                                  mtlDev, MTLCounterSamplingPointAtTileDispatchBoundary)
           ? Support::Supported
           : Support::Unsupported,
   };
