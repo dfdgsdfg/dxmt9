@@ -1,5 +1,6 @@
 #include "dxmt9/dxmt9_trace_bindings.hpp"
 #include "device_c_provider.hpp"
+#include "device_c_direct_wire_ingress.hpp"
 #include "dxmt9/dxmt9_device.hpp"
 #include "device_c_direct_queue.hpp"
 #include "dxmt9/mutation_composition_observer.hpp"
@@ -12,7 +13,11 @@ using namespace dxmt9::d3d9::devicec;
 // Queue work must settle while adapters and core device are still alive.
 D9CDevice::~D9CDevice() {
   if (directWireEnabled) {
+    (void)dxmt9::d3d9::ingestPendingSharedCommandSlots(this, true);
     if (auto upper = dev().upperDevice()) {
+      if (auto* q = upper->directEncodeQueue()) {
+        q->clearSharedCommandIngestCallback();
+      }
       upper->drainDirectEncodeQueue();
       upper->unregisterDirectAdapters();
     }

@@ -241,6 +241,7 @@ struct D9CDevice {
   std::vector<std::uint32_t> sharedQueryFreeSlots;
   std::shared_ptr<D9CSharedUploadRingStorage> sharedUploadRing;
   std::shared_ptr<D9CSharedCommandRingStorage> sharedCommandRing;
+  std::mutex sharedCommandIngestMutex;
 
   std::uint32_t allocSharedQuerySlot() noexcept {
     if (!sharedQueryTable || !sharedQueryTable->slots) {

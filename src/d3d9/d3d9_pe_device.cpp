@@ -60,6 +60,21 @@ HRESULT D3D9DeviceImpl::setRenderStateCore(D3DRENDERSTATETYPE state, DWORD value
     std::uint32_t liveValue = 0u;
     const bool liveContains =
         recorderState_.peState.renderStateShadowTyped().get(renderKey, liveValue);
+    auto* const semanticTokens = scalarSemanticObserver();
+    if (!recorderState_.stateBlockTransaction.isRecording() && !semanticTokens) {
+        if (liveContains && liveValue == value) {
+            return S_OK;
+        }
+        if (!recorderState_.peState.pendingRenderStatesTyped().contains(renderKey) &&
+            recorderState_.peState.pendingRenderStatesTyped().size() >=
+                D9C_DRAW_PACKET_MAX_RENDER_STATES) {
+            const HRESULT barrierHr = chunkBarrierFlush();
+            if (FAILED(barrierHr)) return barrierHr;
+        }
+        recorderState_.peState.transition().setRenderState(renderKey, value);
+        hotSetter.markDirty();
+        return S_OK;
+    }
     const StateWritePlan plan = planRecorderStateWrite(StateWriteFacts{
         .phase = recorderState_.stateBlockTransaction.isRecording() ? RecorderPhase::Recording
                                       : RecorderPhase::Live,
@@ -73,7 +88,7 @@ HRESULT D3D9DeviceImpl::setRenderStateCore(D3DRENDERSTATETYPE state, DWORD value
         plan.kind() == StateWriteKind::RetainPending) {
         return S_OK;
     }
-    // Phase 31: cap check — if a NEW state would push the pending
+    // Phase 34: cap check — if a NEW state would push the pending
     // table past the per-packet cap, drain pending state into the chunk
     // via chunkBarrierFlush() so the next packet starts fresh.
     if (plan.writePending() &&
@@ -82,7 +97,6 @@ HRESULT D3D9DeviceImpl::setRenderStateCore(D3DRENDERSTATETYPE state, DWORD value
         const HRESULT barrierHr = chunkBarrierFlush();
         if (FAILED(barrierHr)) return barrierHr;
     }
-    auto* const semanticTokens = scalarSemanticObserver();
     if (plan.writePending() && semanticTokens &&
         !semanticTokens->canRecord(
             ScalarSemanticCategory::RenderState, stateKey, 0u)) {
@@ -251,6 +265,23 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetSamplerState(DWORD sampler,
     std::uint32_t liveValue = 0u;
     const bool liveContains = recorderState_.peState.samplerStateShadowTyped().get(
         samplerIndexKeyVal, stateTypeKeyVal, liveValue);
+    auto* const semanticTokens = scalarSemanticObserver();
+    if (!recorderState_.stateBlockTransaction.isRecording() && !semanticTokens) {
+        if (liveContains && liveValue == value) {
+            return S_OK;
+        }
+        if (!recorderState_.peState.pendingSamplerStatesTyped().contains(
+                samplerIndexKeyVal, stateTypeKeyVal) &&
+            recorderState_.peState.pendingSamplerStatesTyped().size() >=
+                D9C_DRAW_PACKET_MAX_SAMPLER) {
+            const HRESULT barrierHr = chunkBarrierFlush();
+            if (FAILED(barrierHr)) return barrierHr;
+        }
+        recorderState_.peState.transition().setSamplerState(
+            samplerIndexKeyVal, stateTypeKeyVal, value);
+        hotSetter.markDirty();
+        return S_OK;
+    }
     const StateWritePlan plan = planRecorderStateWrite(StateWriteFacts{
         .phase = recorderState_.stateBlockTransaction.isRecording() ? RecorderPhase::Recording
                                       : RecorderPhase::Live,
@@ -272,7 +303,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetSamplerState(DWORD sampler,
         const HRESULT barrierHr = chunkBarrierFlush();
         if (FAILED(barrierHr)) return barrierHr;
     }
-    auto* const semanticTokens = scalarSemanticObserver();
     if (plan.writePending() && semanticTokens &&
         !semanticTokens->canRecord(
             ScalarSemanticCategory::SamplerState,

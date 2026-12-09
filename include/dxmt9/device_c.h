@@ -483,6 +483,8 @@ typedef struct D9CWireObjectIdentity {
 #define D9C_SHARED_QUERY_INVALID_SLOT 0xffffffffu
 #define D9C_SHARED_COMMAND_RING_SLOTS 32u
 #define D9C_SHARED_COMMAND_RING_SLOT_SIZE (512u * 1024u)
+#define D9C_SHARED_COMMAND_RING_DOORBELL 0xffffffffu
+#define D9C_SHARED_COMMAND_SLOT_FLAG_SYNC_REQUIRED 1u
 
 typedef struct D9CSharedQueueProgress {
     uint64_t completedSeqId;
@@ -524,15 +526,19 @@ typedef struct D9CSharedCommandSlotMeta {
     uint32_t recordCount;
     uint32_t handleCount;
     uint64_t seqToken;
-    uint64_t reserved[2];
+    uint64_t flags;
+    D9CCommandChunkProducerIdentity producerIdentity;
 } D9CSharedCommandSlotMeta;
 
 typedef struct D9CSharedCommandRingHeader {
     uint32_t slotCount;
     uint32_t slotCapacity;
     uint32_t failStop;
-    uint32_t reserved0;
-    uint64_t reserved[6];
+    uint32_t consumerSleeping;
+    uint64_t producerSeq;
+    uint64_t consumerSeq;
+    uint64_t doorbellRings;
+    uint64_t reserved[3];
     D9CSharedCommandSlotMeta slots[D9C_SHARED_COMMAND_RING_SLOTS];
 } D9CSharedCommandRingHeader;
 

@@ -99,6 +99,55 @@ bool DirectEncodeQueue::waitAdmission(std::size_t bytes) {
   return !progress_.stopped && !progress_.failStop;
 }
 
+bool DirectEncodeQueue::hasAdmissionRoom(std::size_t bytes) const noexcept {
+  if (bytes == 0 || bytes > maxBytes_) return false;
+  std::lock_guard lock(mutex_);
+  return !progress_.stopped && !progress_.failStop && !ring_.empty() &&
+      progress_.queuedItems < ring_.size() &&
+      bytes <= maxBytes_ - progress_.queuedBytes;
+}
+
+void DirectEncodeQueue::setSharedCommandIngestCallback(
+    SharedCommandIngestFn fn, void* ctx, D9CSharedCommandRingHeader* hdr) noexcept {
+  {
+    std::lock_guard lock(ingestCallbackMutex_);
+    ingestFn_ = fn;
+    ingestCtx_ = ctx;
+    sharedRingHeaderAtomic_.store(hdr, std::memory_order_release);
+  }
+  notifyConsumer();
+}
+
+void DirectEncodeQueue::clearSharedCommandIngestCallback() noexcept {
+  sharedRingHeaderAtomic_.store(nullptr, std::memory_order_release);
+  notifyConsumer();
+  std::lock_guard lock(ingestCallbackMutex_);
+  ingestFn_ = nullptr;
+  ingestCtx_ = nullptr;
+}
+
+bool DirectEncodeQueue::pollSharedCommandIngest() noexcept {
+  auto* hdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire);
+  if (!hdr) return false;
+  if (__atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE) <=
+      __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE)) {
+    return false;
+  }
+  std::lock_guard lock(ingestCallbackMutex_);
+  if (!ingestFn_ || !ingestCtx_ || !sharedRingHeaderAtomic_.load(std::memory_order_acquire)) {
+    return false;
+  }
+  return ingestFn_(ingestCtx_);
+}
+
+void DirectEncodeQueue::notifyConsumer() noexcept {
+  std::lock_guard lock(mutex_);
+  if (auto* hdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire)) {
+    __atomic_store_n(&hdr->consumerSleeping, 0u, __ATOMIC_RELEASE);
+  }
+  consumerCv_.notify_one();
+}
+
 bool DirectEncodeQueue::enqueue(DirectQueueItem&& item, bool waitIfFull,
     std::uint64_t* outPresentOrdinal, std::uint64_t* outFifoOrdinal,
     std::uint64_t* outChunkSeqId) {
@@ -143,24 +192,81 @@ bool DirectEncodeQueue::enqueue(DirectQueueItem&& item, bool waitIfFull,
 }
 
 bool DirectEncodeQueue::dequeueNext(DirectQueueItem& out, bool waitIfEmpty) {
-  std::unique_lock lock(mutex_);
-  if (waitIfEmpty) consumerCv_.wait(lock, [&] {
-    return progress_.stopped || progress_.failStop ||
-        (progress_.queuedItems != 0 && executingOrdinal_ == 0);
-  });
-  flushRequested_ = false;
-  if (progress_.queuedItems == 0 || executingOrdinal_ != 0) return false;
-  auto& item = *ring_[head_];
-  if (!canExecuteDirectWireFifoItem(nextExecuteOrdinal_, item.fifoOrdinal,
-      progress_.stopped || progress_.failStop)) return false;
-  executingOrdinal_ = item.fifoOrdinal;
-  progress_.queuedBytes -= item.chargedBytes;
-  out = std::move(item);
-  ring_[head_].reset();
-  head_ = (head_ + 1) % ring_.size();
-  --progress_.queuedItems;
-  admissionCv_.notify_all();
-  return true;
+  for (;;) {
+    {
+      std::unique_lock lock(mutex_);
+      if (progress_.stopped || progress_.failStop) {
+        flushRequested_ = false;
+        return false;
+      }
+      if (progress_.queuedItems != 0 && executingOrdinal_ == 0) {
+        flushRequested_ = false;
+        auto& item = *ring_[head_];
+        if (!canExecuteDirectWireFifoItem(nextExecuteOrdinal_, item.fifoOrdinal,
+            progress_.stopped || progress_.failStop)) return false;
+        executingOrdinal_ = item.fifoOrdinal;
+        progress_.queuedBytes -= item.chargedBytes;
+        out = std::move(item);
+        ring_[head_].reset();
+        head_ = (head_ + 1) % ring_.size();
+        --progress_.queuedItems;
+        admissionCv_.notify_all();
+        return true;
+      }
+      if (!waitIfEmpty) {
+        flushRequested_ = false;
+        return false;
+      }
+    }
+    if (pollSharedCommandIngest()) {
+      continue;
+    }
+    std::unique_lock lock(mutex_);
+    if (progress_.stopped || progress_.failStop) {
+      flushRequested_ = false;
+      return false;
+    }
+    if (progress_.queuedItems != 0 && executingOrdinal_ == 0) {
+      continue;
+    }
+    auto* hdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire);
+    if (hdr != nullptr && executingOrdinal_ == 0) {
+      const auto prod = __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE);
+      const auto cons = __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE);
+      if (prod > cons) {
+        consumerCv_.wait_for(lock, std::chrono::milliseconds(1), [&] {
+          return progress_.stopped || progress_.failStop ||
+              (progress_.queuedItems != 0 && executingOrdinal_ == 0) ||
+              sharedRingHeaderAtomic_.load(std::memory_order_acquire) != hdr;
+        });
+        continue;
+      }
+      __atomic_store_n(&hdr->consumerSleeping, 1u, __ATOMIC_SEQ_CST);
+      const auto prod2 = __atomic_load_n(&hdr->producerSeq, __ATOMIC_SEQ_CST);
+      const auto cons2 = __atomic_load_n(&hdr->consumerSeq, __ATOMIC_SEQ_CST);
+      if (prod2 > cons2 ||
+          (progress_.queuedItems != 0 && executingOrdinal_ == 0) ||
+          progress_.stopped || progress_.failStop) {
+        __atomic_store_n(&hdr->consumerSleeping, 0u, __ATOMIC_RELEASE);
+        continue;
+      }
+      consumerCv_.wait(lock, [&] {
+        return progress_.stopped || progress_.failStop ||
+            (progress_.queuedItems != 0 && executingOrdinal_ == 0) ||
+            __atomic_load_n(&hdr->consumerSleeping, __ATOMIC_ACQUIRE) == 0u ||
+            __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE) >
+                __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE) ||
+            sharedRingHeaderAtomic_.load(std::memory_order_acquire) != hdr;
+      });
+      __atomic_store_n(&hdr->consumerSleeping, 0u, __ATOMIC_RELEASE);
+      continue;
+    }
+    consumerCv_.wait(lock, [&] {
+      return progress_.stopped || progress_.failStop ||
+          (progress_.queuedItems != 0 && executingOrdinal_ == 0) ||
+          sharedRingHeaderAtomic_.load(std::memory_order_acquire) != hdr;
+    });
+  }
 }
 
 void DirectEncodeQueue::requestFlush() {
@@ -211,46 +317,126 @@ bool DirectEncodeQueue::isFlushRequestedForSeq(std::uint64_t seqId) const {
 DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem& out,
     std::chrono::milliseconds timeout, std::uint64_t lastDeferredSeq,
     bool allowManagedMutation) {
-  std::unique_lock lock(mutex_);
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
   const auto seqFlushPending = [&] {
     return flushThroughSeqId_ > committedSeqId_ &&
         flushThroughSeqId_ > progress_.completedSeqId;
   };
-  consumerCv_.wait_for(lock, timeout, [&] {
-    return progress_.stopped || progress_.failStop || flushRequested_ ||
-        (seqFlushPending() &&
-         (lastDeferredSeq >= flushThroughSeqId_ || progress_.queuedItems == 0)) ||
-        (progress_.queuedItems != 0 && executingOrdinal_ == 0);
-  });
-  if (progress_.stopped || progress_.failStop) return DequeueStatus::Stopped;
-  if (lastDeferredSeq != 0 && seqFlushPending() &&
-      lastDeferredSeq >= flushThroughSeqId_) {
-    return DequeueStatus::FlushRequested;
-  }
-  if (progress_.queuedItems != 0 && executingOrdinal_ == 0) {
-    auto& item = *ring_[head_];
-    if (!allowManagedMutation &&
-        std::holds_alternative<DirectManagedMutationTask>(item.payload)) {
+  for (;;) {
+    {
+      std::unique_lock lock(mutex_);
+      if (progress_.stopped || progress_.failStop) return DequeueStatus::Stopped;
+      if (lastDeferredSeq != 0 && seqFlushPending() &&
+          lastDeferredSeq >= flushThroughSeqId_) {
+        return DequeueStatus::FlushRequested;
+      }
+      if (progress_.queuedItems != 0 && executingOrdinal_ == 0) {
+        auto& item = *ring_[head_];
+        if (!allowManagedMutation &&
+            std::holds_alternative<DirectManagedMutationTask>(item.payload)) {
+          flushRequested_ = false;
+          return DequeueStatus::FlushRequested;
+        }
+        if (!canExecuteDirectWireFifoItem(nextExecuteOrdinal_, item.fifoOrdinal,
+            progress_.stopped || progress_.failStop)) return DequeueStatus::Stopped;
+        flushRequested_ = false;
+        executingOrdinal_ = item.fifoOrdinal;
+        progress_.queuedBytes -= item.chargedBytes;
+        out = std::move(item);
+        ring_[head_].reset();
+        head_ = (head_ + 1) % ring_.size();
+        --progress_.queuedItems;
+        admissionCv_.notify_all();
+        return DequeueStatus::Item;
+      }
+      if (flushRequested_ || (seqFlushPending() && progress_.queuedItems == 0)) {
+        flushRequested_ = false;
+        return DequeueStatus::FlushRequested;
+      }
+    }
+    if (pollSharedCommandIngest()) {
+      continue;
+    }
+    if (std::chrono::steady_clock::now() >= deadline) {
+      return DequeueStatus::Timeout;
+    }
+    std::unique_lock lock(mutex_);
+    if (progress_.stopped || progress_.failStop) return DequeueStatus::Stopped;
+    if (lastDeferredSeq != 0 && seqFlushPending() &&
+        lastDeferredSeq >= flushThroughSeqId_) {
+      return DequeueStatus::FlushRequested;
+    }
+    if (progress_.queuedItems != 0 && executingOrdinal_ == 0) {
+      continue;
+    }
+    if (flushRequested_ || (seqFlushPending() && progress_.queuedItems == 0)) {
       flushRequested_ = false;
       return DequeueStatus::FlushRequested;
     }
-    if (!canExecuteDirectWireFifoItem(nextExecuteOrdinal_, item.fifoOrdinal,
-        progress_.stopped || progress_.failStop)) return DequeueStatus::Stopped;
-    flushRequested_ = false;
-    executingOrdinal_ = item.fifoOrdinal;
-    progress_.queuedBytes -= item.chargedBytes;
-    out = std::move(item);
-    ring_[head_].reset();
-    head_ = (head_ + 1) % ring_.size();
-    --progress_.queuedItems;
-    admissionCv_.notify_all();
-    return DequeueStatus::Item;
+    auto* hdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire);
+    bool timedOut = false;
+    if (hdr != nullptr && executingOrdinal_ == 0) {
+      const auto prod = __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE);
+      const auto cons = __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE);
+      if (prod > cons) {
+        const auto wakeDeadline = std::min(
+            deadline, std::chrono::steady_clock::now() + std::chrono::milliseconds(1));
+        timedOut = !consumerCv_.wait_until(lock, wakeDeadline, [&] {
+          return progress_.stopped || progress_.failStop || flushRequested_ ||
+              (seqFlushPending() &&
+               (lastDeferredSeq >= flushThroughSeqId_ || progress_.queuedItems == 0)) ||
+              (progress_.queuedItems != 0 && executingOrdinal_ == 0) ||
+              sharedRingHeaderAtomic_.load(std::memory_order_acquire) != hdr;
+        });
+        if (!timedOut || std::chrono::steady_clock::now() < deadline) continue;
+        return DequeueStatus::Timeout;
+      }
+      __atomic_store_n(&hdr->consumerSleeping, 1u, __ATOMIC_SEQ_CST);
+      const auto prod2 = __atomic_load_n(&hdr->producerSeq, __ATOMIC_SEQ_CST);
+      const auto cons2 = __atomic_load_n(&hdr->consumerSeq, __ATOMIC_SEQ_CST);
+      if (prod2 > cons2 ||
+          progress_.stopped || progress_.failStop || flushRequested_ ||
+          (seqFlushPending() &&
+           (lastDeferredSeq >= flushThroughSeqId_ || progress_.queuedItems == 0)) ||
+          (progress_.queuedItems != 0 && executingOrdinal_ == 0)) {
+        __atomic_store_n(&hdr->consumerSleeping, 0u, __ATOMIC_RELEASE);
+        continue;
+      }
+      timedOut = !consumerCv_.wait_until(lock, deadline, [&] {
+        return progress_.stopped || progress_.failStop || flushRequested_ ||
+            (seqFlushPending() &&
+             (lastDeferredSeq >= flushThroughSeqId_ || progress_.queuedItems == 0)) ||
+            (progress_.queuedItems != 0 && executingOrdinal_ == 0) ||
+            __atomic_load_n(&hdr->consumerSleeping, __ATOMIC_ACQUIRE) == 0u ||
+            __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE) >
+                __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE) ||
+            sharedRingHeaderAtomic_.load(std::memory_order_acquire) != hdr;
+      });
+      __atomic_store_n(&hdr->consumerSleeping, 0u, __ATOMIC_RELEASE);
+    } else {
+      timedOut = !consumerCv_.wait_until(lock, deadline, [&] {
+        return progress_.stopped || progress_.failStop || flushRequested_ ||
+            (seqFlushPending() &&
+             (lastDeferredSeq >= flushThroughSeqId_ || progress_.queuedItems == 0)) ||
+            (progress_.queuedItems != 0 && executingOrdinal_ == 0) ||
+            sharedRingHeaderAtomic_.load(std::memory_order_acquire) != hdr;
+      });
+    }
+    if (progress_.stopped || progress_.failStop) return DequeueStatus::Stopped;
+    if (lastDeferredSeq != 0 && seqFlushPending() &&
+        lastDeferredSeq >= flushThroughSeqId_) {
+      return DequeueStatus::FlushRequested;
+    }
+    if (progress_.queuedItems != 0 && executingOrdinal_ == 0) continue;
+    if (flushRequested_ || (seqFlushPending() && progress_.queuedItems == 0)) {
+      flushRequested_ = false;
+      return DequeueStatus::FlushRequested;
+    }
+    if (timedOut) {
+      if (pollSharedCommandIngest()) continue;
+      return DequeueStatus::Timeout;
+    }
   }
-  if (flushRequested_ || (seqFlushPending() && progress_.queuedItems == 0)) {
-    flushRequested_ = false;
-    return DequeueStatus::FlushRequested;
-  }
-  return DequeueStatus::Timeout;
 }
 
 bool DirectEncodeQueue::hasNextWireChunkReady() const {

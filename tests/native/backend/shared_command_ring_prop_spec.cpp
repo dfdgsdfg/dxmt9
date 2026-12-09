@@ -304,6 +304,279 @@ void testSpscStressAndFallback() {
       static_cast<unsigned long long>(fallbackUsed.load()));
 }
 
+void releaseRingSlotCas(void* ctx, std::size_t slotIdx) noexcept {
+  auto* mem = static_cast<SharedRingMem*>(ctx);
+  if (!mem || slotIdx >= D9C_SHARED_COMMAND_RING_SLOTS) return;
+  std::uint32_t expected = 2u;
+  __atomic_compare_exchange_n(&mem->header.slots[slotIdx].state, &expected, 0u,
+                              false, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+}
+
+void testEventlessDoorbellAndDekkerStress() {
+  struct Context {
+    std::shared_ptr<SharedRingMem> mem = std::make_shared<SharedRingMem>();
+    DirectEncodeQueue queue;
+    DirectWireSlabPool fallbackPool{64u};
+    std::mutex ingestMutex;
+    std::atomic<std::uint64_t> eventlessSubmitted{0u};
+    std::atomic<std::uint64_t> doorbellWakes{0u};
+    std::atomic<std::uint64_t> fallbackSubmitted{0u};
+    std::atomic<std::uint64_t> barrierIngests{0u};
+    std::atomic<std::uint64_t> verifiedCount{0u};
+    std::atomic<std::uint64_t> lastVerifiedTag{0u};
+  } ctx;
+
+  ctx.mem->header.slotCount = D9C_SHARED_COMMAND_RING_SLOTS;
+  ctx.mem->header.slotCapacity = ctx.mem->slotCapacity;
+  ctx.mem->arena.resize(
+      static_cast<std::size_t>(D9C_SHARED_COMMAND_RING_SLOTS) *
+      ctx.mem->slotCapacity);
+
+  auto ingest = [&](bool waitIfFull, std::size_t* outIngested = nullptr) -> bool {
+    if (outIngested) *outIngested = 0u;
+    auto& hdr = ctx.mem->header;
+    if (__atomic_load_n(&hdr.producerSeq, __ATOMIC_ACQUIRE) <=
+        __atomic_load_n(&hdr.consumerSeq, __ATOMIC_ACQUIRE)) {
+      return true;
+    }
+    std::unique_lock<std::mutex> lock(ctx.ingestMutex, std::defer_lock);
+    if (waitIfFull) {
+      lock.lock();
+    } else if (!lock.try_lock()) {
+      return true;
+    }
+    for (;;) {
+      const std::uint64_t cons = __atomic_load_n(&hdr.consumerSeq, __ATOMIC_ACQUIRE);
+      const std::uint64_t prod = __atomic_load_n(&hdr.producerSeq, __ATOMIC_ACQUIRE);
+      if (cons >= prod) break;
+      const std::uint32_t idx =
+          static_cast<std::uint32_t>(cons % hdr.slotCount);
+      auto& meta = hdr.slots[idx];
+      require(__atomic_load_n(&meta.state, __ATOMIC_ACQUIRE) == 1u,
+              "FIFO slot must be Published before ingest");
+      require(meta.seqToken == cons + 1u,
+              "FIFO slot seqToken mismatch");
+      const std::uint32_t bytes = meta.byteSize;
+      if (!ctx.queue.hasAdmissionRoom(bytes)) {
+        if (!waitIfFull) break;
+        lock.unlock();
+        require(ctx.queue.waitAdmission(bytes), "waitAdmission failed");
+        lock.lock();
+        continue;
+      }
+      std::byte* slotPtr =
+          ctx.mem->arena.data() + static_cast<std::size_t>(idx) * ctx.mem->slotCapacity;
+      ValidatedWireChunk chunk;
+      chunk.slab = DirectWireSlab::adoptExternal(
+          slotPtr, bytes, ctx.mem->slotCapacity, idx,
+          &releaseRingSlotCas, ctx.mem.get(), ctx.mem);
+      chunk.recordCount = meta.recordCount;
+      __atomic_store_n(&meta.state, 2u, __ATOMIC_RELEASE);
+      if (!ctx.queue.enqueueWireChunk(std::move(chunk), waitIfFull)) {
+        if (!waitIfFull && !ctx.queue.isStoppedOrFailStoppedFast()) {
+          __atomic_store_n(&meta.state, 1u, __ATOMIC_RELEASE);
+          break;
+        }
+        return false;
+      }
+      __atomic_store_n(&hdr.consumerSeq, cons + 1u, __ATOMIC_RELEASE);
+      if (outIngested) ++(*outIngested);
+    }
+    return true;
+  };
+
+  struct WorkerHook {
+    decltype(ingest)* fn;
+  } hook{&ingest};
+
+  auto workerPoll = [](void* raw) noexcept -> bool {
+    auto* h = static_cast<WorkerHook*>(raw);
+    std::size_t ingested = 0u;
+    (*h->fn)(false, &ingested);
+    return ingested > 0u;
+  };
+  ctx.queue.setSharedCommandIngestCallback(workerPoll, &hook, &ctx.mem->header);
+
+  std::mutex retireMutex;
+  std::condition_variable retireCv;
+  std::uint64_t encodedHighSeq = 0u;
+  std::uint64_t retiredHighSeq = 0u;
+  bool workerDone = false;
+
+  std::thread gpuRetireThread([&]() {
+    for (;;) {
+      std::uint64_t target = 0u;
+      {
+        std::unique_lock lock(retireMutex);
+        retireCv.wait(lock, [&]() {
+          return workerDone || encodedHighSeq > retiredHighSeq;
+        });
+        target = encodedHighSeq;
+        if (workerDone && target <= retiredHighSeq) break;
+      }
+      require(ctx.queue.advanceWaterlineAndRetire(target, 0u),
+              "advanceWaterlineAndRetire failed in gpuRetireThread");
+      {
+        std::lock_guard lock(retireMutex);
+        retiredHighSeq = target;
+      }
+    }
+  });
+
+  constexpr std::uint32_t kTotal = 5000u;
+  std::thread workerThread([&]() {
+    DirectQueueItem item;
+    std::uint64_t lastDeferredSeq = 0u;
+    std::uint64_t step = 0u;
+    for (;;) {
+      bool got = false;
+      if (lastDeferredSeq != 0u) {
+        const auto dq = ctx.queue.dequeueNextWireChunkForDeferred(
+            item, std::chrono::milliseconds(1), lastDeferredSeq, false);
+        if (dq == DequeueStatus::Stopped) break;
+        if (dq == DequeueStatus::FlushRequested || dq == DequeueStatus::Timeout) {
+          ctx.queue.markSeqCommitted(lastDeferredSeq);
+          lastDeferredSeq = 0u;
+          continue;
+        }
+        got = (dq == DequeueStatus::Item);
+      } else {
+        if (!ctx.queue.dequeueNext(item, true)) break;
+        got = true;
+      }
+      if (!got) continue;
+      auto* chunk = std::get_if<ValidatedWireChunk>(&item.payload);
+      require(chunk != nullptr, "worker expected ValidatedWireChunk");
+      require(chunk->slab.beginRead(), "beginRead failed");
+      std::uint64_t tag = 0u;
+      std::memcpy(&tag, chunk->slab.data(), sizeof(tag));
+      const std::uint64_t expectedTag =
+          ctx.lastVerifiedTag.load(std::memory_order_relaxed) + 1u;
+      require(tag == expectedTag, "out-of-order chunk tag under Dekker ring");
+      ctx.lastVerifiedTag.store(tag, std::memory_order_relaxed);
+      const std::byte fillByte = static_cast<std::byte>((tag * 19u) & 0xffu);
+      for (std::size_t off = sizeof(tag); off < chunk->slab.size(); ++off) {
+        require(chunk->slab.data()[off] == fillByte,
+                "corrupted payload byte in eventless ring");
+      }
+      require(chunk->slab.endRead(), "endRead failed");
+
+      DirectWireCompletionRecord rec;
+      require(chunk->splitForCompletion(rec), "splitForCompletion failed");
+      const std::uint64_t seqId = rec.chunkSeqId;
+      require(ctx.queue.recordPendingCompletion(std::move(rec)),
+              "recordPendingCompletion failed");
+      require(ctx.queue.markItemEncoded(item.fifoOrdinal),
+              "markItemEncoded failed");
+      ctx.verifiedCount.fetch_add(1u, std::memory_order_release);
+      if ((++step % 4u) != 0u) {
+        lastDeferredSeq = seqId;
+      } else {
+        ctx.queue.markSeqCommitted(seqId);
+        lastDeferredSeq = 0u;
+      }
+      {
+        std::lock_guard lock(retireMutex);
+        encodedHighSeq = seqId;
+      }
+      retireCv.notify_one();
+    }
+  });
+
+  std::thread producerThread([&]() {
+    std::mt19937_64 rng(0xdec0de1234ULL);
+    std::uint64_t ringSeqToken = 0u;
+    for (std::uint64_t tag = 1u; tag <= kTotal; ++tag) {
+      // Periodically pause long enough for worker to enter Dekker sleep.
+      if ((tag % 250u) == 0u) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      }
+      const std::uint32_t bytes =
+          static_cast<std::uint32_t>(128u + (rng() % 512u));
+      const std::byte fillByte = static_cast<std::byte>((tag * 19u) & 0xffu);
+      const std::uint32_t idx =
+          static_cast<std::uint32_t>(ringSeqToken % ctx.mem->header.slotCount);
+      auto& slotMeta = ctx.mem->header.slots[idx];
+
+      if (__atomic_load_n(&slotMeta.state, __ATOMIC_ACQUIRE) != 0u &&
+          ringSeqToken > __atomic_load_n(&ctx.mem->header.consumerSeq, __ATOMIC_ACQUIRE)) {
+        ingest(true);
+        ctx.queue.notifyConsumer();
+      }
+      if (__atomic_load_n(&slotMeta.state, __ATOMIC_ACQUIRE) == 0u) {
+        std::byte* slotPtr =
+            ctx.mem->arena.data() + static_cast<std::size_t>(idx) * ctx.mem->slotCapacity;
+        std::memset(slotPtr, static_cast<int>(fillByte), bytes);
+        std::memcpy(slotPtr, &tag, sizeof(tag));
+
+        const std::uint64_t nextSeq = ++ringSeqToken;
+        slotMeta.byteSize = bytes;
+        slotMeta.recordCount = 1u;
+        slotMeta.seqToken = nextSeq;
+        __atomic_store_n(&slotMeta.state, 1u, __ATOMIC_RELEASE);
+        __atomic_store_n(&ctx.mem->header.producerSeq, nextSeq, __ATOMIC_SEQ_CST);
+
+        const bool sleeping =
+            __atomic_load_n(&ctx.mem->header.consumerSleeping, __ATOMIC_SEQ_CST) != 0u;
+        const bool explicitBarrier = (tag % 311u) == 0u;
+        if (sleeping || explicitBarrier) {
+          if (sleeping) ctx.doorbellWakes.fetch_add(1u, std::memory_order_relaxed);
+          if (explicitBarrier) ctx.barrierIngests.fetch_add(1u, std::memory_order_relaxed);
+          require(ingest(true), "barrier/doorbell ingest failed");
+          ctx.queue.notifyConsumer();
+        } else {
+          ctx.eventlessSubmitted.fetch_add(1u, std::memory_order_relaxed);
+        }
+      } else {
+        // Fallback preserves strict FIFO by ingesting pending shared slots first.
+        require(ingest(true), "fallback pre-ingest failed");
+        ValidatedWireChunk chunk;
+        while (ctx.fallbackPool.tryAcquire(bytes, chunk.slab) !=
+               SlabAcquireStatus::Acquired) {
+          ctx.fallbackPool.waitForFreeSlot(std::chrono::milliseconds(1));
+        }
+        std::memset(chunk.slab.data(), static_cast<int>(fillByte), bytes);
+        std::memcpy(chunk.slab.data(), &tag, sizeof(tag));
+        chunk.recordCount = 1u;
+        require(ctx.queue.enqueueWireChunk(std::move(chunk), true),
+                "fallback enqueue failed");
+        ctx.fallbackSubmitted.fetch_add(1u, std::memory_order_relaxed);
+      }
+    }
+    require(ingest(true), "final barrier ingest failed");
+    ctx.queue.notifyConsumer();
+    require(ctx.queue.waitDrained(), "waitDrained failed");
+    ctx.queue.clearSharedCommandIngestCallback();
+    ctx.queue.requestShutdown();
+  });
+
+  producerThread.join();
+  workerThread.join();
+  {
+    std::lock_guard lock(retireMutex);
+    workerDone = true;
+  }
+  retireCv.notify_all();
+  gpuRetireThread.join();
+
+  require(ctx.verifiedCount.load(std::memory_order_acquire) == kTotal,
+          "not all eventless chunks were decoded");
+  require(ctx.eventlessSubmitted.load(std::memory_order_relaxed) > 0u,
+          "expected eventless doorbell-skipped submissions");
+  for (std::size_t i = 0u; i < D9C_SHARED_COMMAND_RING_SLOTS; ++i) {
+    require(__atomic_load_n(&ctx.mem->header.slots[i].state, __ATOMIC_ACQUIRE) == 0u,
+            "shared command slot leaked after eventless/Dekker drain");
+  }
+  std::printf(
+      "shared_command_ring_prop_spec (Dekker/eventless): %u chunks passed "
+      "(eventless=%llu wakes=%llu barriers=%llu fallback=%llu)\n",
+      kTotal,
+      static_cast<unsigned long long>(ctx.eventlessSubmitted.load()),
+      static_cast<unsigned long long>(ctx.doorbellWakes.load()),
+      static_cast<unsigned long long>(ctx.barrierIngests.load()),
+      static_cast<unsigned long long>(ctx.fallbackSubmitted.load()));
+}
+
 }  // namespace
 
 int main() {
@@ -311,5 +584,6 @@ int main() {
   testRaiiRollbackOnRejection();
   testSinglePassValidatedDecodeEquivalence();
   testSpscStressAndFallback();
+  testEventlessDoorbellAndDekkerStress();
   return 0;
 }

@@ -1,5 +1,6 @@
 #include "device_c_provider.hpp"
 #include "device_c_direct_queue.hpp"
+#include "device_c_direct_wire_ingress.hpp"
 #include "dxmt9/dxmt9_trace_bindings.hpp"
 #include "dxmt9/dxmt9_wait_trace.hpp"
 #include "dxmt9/dxmt9_cpu_supply_trace.hpp"
@@ -268,6 +269,10 @@ extern "C" uint32_t dxmt9c_query_release(D9CQuery* q) {
 }
 
 extern "C" int32_t dxmt9c_query_issue(D9CQuery* q, uint32_t flags) {
+  if (q && q->device) {
+    const auto ingestHr = dxmt9::d3d9::ingestPendingSharedCommandSlots(q->device, true);
+    if (ingestHr != dxmt9::core::D3D_OK) return ingestHr;
+  }
   const bool isBegin = (flags & 2u) != 0u;
   const auto result = q->device->iface->IssueQuery(q->obj, isBegin);
   if (q->pollState) {
@@ -296,6 +301,10 @@ extern "C" int32_t dxmt9c_query_issue(D9CQuery* q, uint32_t flags) {
 }
 
 extern "C" int32_t dxmt9c_query_get_data(D9CQuery* q, void* data, uint32_t size, uint32_t flags) {
+  if (q && q->device) {
+    const auto ingestHr = dxmt9::d3d9::ingestPendingSharedCommandSlots(q->device, true);
+    if (ingestHr != dxmt9::core::D3D_OK) return ingestHr;
+  }
   return q->device->iface->GetQueryData(q->obj, data, size, flags);
 }
 
@@ -305,6 +314,10 @@ extern "C" int32_t dxmt9c_query_get_data_wait_hint(
   if (outWaitTarget) *outWaitTarget = 0u;
   if (outWaitKind) *outWaitKind = 0u;
   if (outEpoch) *outEpoch = 0u;
+  if (q && q->device) {
+    const auto ingestHr = dxmt9::d3d9::ingestPendingSharedCommandSlots(q->device, true);
+    if (ingestHr != dxmt9::core::D3D_OK) return ingestHr;
+  }
   return q->device->iface->GetQueryData(q->obj, data, size, flags);
 }
 

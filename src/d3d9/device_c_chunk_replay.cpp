@@ -41,6 +41,8 @@ extern "C" int32_t dxmt9c_device_commit_chunk(
     D9CDevice* d, const D9CCommandChunk* chunk) {
   if (!d || !chunk) return dxmt9::core::D3DERR_INVALIDCALL;
   logCommitChunkEntry(d, chunk->recordCount, chunk->handleCount);
+  const auto ingestHr = dxmt9::d3d9::ingestPendingSharedCommandSlots(d, true);
+  if (ingestHr != dxmt9::core::D3D_OK) return ingestHr;
   const auto upper = d->dev().upperDevice();
   if (!upper || !upper->directEncodeQueue())
     return dxmt9::core::D3DERR_DEVICELOST;
@@ -62,6 +64,8 @@ extern "C" int32_t dxmt9c_device_commit_chunk_segmented(
       d->commandChunkTransport != D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1)
     return dxmt9::core::D3DERR_INVALIDCALL;
   logCommitChunkEntry(d, transport->header.recordCount, transport->header.handleCount);
+  const auto ingestHr = dxmt9::d3d9::ingestPendingSharedCommandSlots(d, true);
+  if (ingestHr != dxmt9::core::D3D_OK) return ingestHr;
   const auto upper = d->dev().upperDevice();
   if (!upper || !upper->directEncodeQueue())
     return dxmt9::core::D3DERR_DEVICELOST;

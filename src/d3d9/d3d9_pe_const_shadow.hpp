@@ -416,6 +416,13 @@ inline void constShadowFixedStoreWord(std::uint8_t* destination,
     __builtin_memcpy(destination, &value, sizeof(value));
 }
 
+inline std::uint64_t constShadowFixedLoadQword(
+    const std::uint8_t* source) noexcept {
+    std::uint64_t value = 0u;
+    __builtin_memcpy(&value, source, sizeof(value));
+    return value;
+}
+
 template <std::size_t ElemSize>
 inline bool constShadowFixedElemEquals(const std::uint8_t* destination,
                                        const std::uint8_t* source) noexcept {
@@ -425,14 +432,10 @@ inline bool constShadowFixedElemEquals(const std::uint8_t* destination,
                constShadowFixedLoadWord(source);
     } else {
         const auto difference =
-            (constShadowFixedLoadWord(destination) ^
-             constShadowFixedLoadWord(source)) |
-            (constShadowFixedLoadWord(destination + 4u) ^
-             constShadowFixedLoadWord(source + 4u)) |
-            (constShadowFixedLoadWord(destination + 8u) ^
-             constShadowFixedLoadWord(source + 8u)) |
-            (constShadowFixedLoadWord(destination + 12u) ^
-             constShadowFixedLoadWord(source + 12u));
+            (constShadowFixedLoadQword(destination) ^
+             constShadowFixedLoadQword(source)) |
+            (constShadowFixedLoadQword(destination + 8u) ^
+             constShadowFixedLoadQword(source + 8u));
         return difference == 0u;
     }
 }
