@@ -126,7 +126,9 @@ void CommandQueue::abortPresentOrdinalWaits() {
   presentOrdinalAborted_ = true;
   presentCompletedCv_.notify_all();
 }
-void CommandQueue::notePresentDequeued(std::uint64_t) {}
+void CommandQueue::notePresentDequeued(std::uint64_t) {
+  shaderArchive_.notePresent();
+}
 void CommandQueue::requestSchedulingStopLocked() noexcept {
   queryPendingTerminal_.store(true, std::memory_order_release);
   directEncodeQueue_.enterFailStop();

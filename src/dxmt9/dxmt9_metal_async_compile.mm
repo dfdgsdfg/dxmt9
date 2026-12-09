@@ -1,0 +1,346 @@
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+
+#include "dxmt9_metal_async_compile.hpp"
+#include "dxmt9_metal_direct.hpp"
+#include "../winemetal/unix/winemetal_shader_compile_profile.hpp"
+
+#include <cstdlib>
+#include <cstring>
+#include <dispatch/dispatch.h>
+#include <mutex>
+#include <utility>
+
+namespace dxmt9::metal_async {
+
+namespace {
+
+bool envFlag(const char* name) noexcept {
+  const char* env = std::getenv(name);
+  return env && env[0] != '\0' && std::strcmp(env, "0") != 0;
+}
+
+std::mutex& binaryArchiveMutex() {
+  static std::mutex m;
+  return m;
+}
+
+MTLPixelFormat toMetalPixelFormat(enum WMTPixelFormat format) noexcept {
+  return static_cast<MTLPixelFormat>(format & ~WMTPixelFormatCustomSwizzle);
+}
+
+MTLCompileOptions* newCompileOptions() {
+  constexpr auto profile = dxmt9::shader::kCompileProfile;
+  MTLCompileOptions* options = [MTLCompileOptions new];
+  if (@available(macOS 15.0, *)) {
+    options.languageVersion = static_cast<MTLLanguageVersion>(profile.languageVersion);
+    options.mathMode = static_cast<MTLMathMode>(profile.mathMode);
+    options.mathFloatingPointFunctions =
+        static_cast<MTLMathFloatingPointFunctions>(profile.mathFunctions);
+  } else {
+    if (@available(macOS 14.0, *)) {
+      options.languageVersion = MTLLanguageVersion3_1;
+    } else if (@available(macOS 13.0, *)) {
+      options.languageVersion = MTLLanguageVersion3_0;
+    } else {
+      options.languageVersion = MTLLanguageVersion2_4;
+    }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    options.fastMathEnabled = YES;
+#pragma clang diagnostic pop
+  }
+  options.preserveInvariance = profile.preserveInvariance;
+  return options;
+}
+
+MTLRenderPipelineDescriptor* newRenderPipelineDescriptor(
+    const WMTRenderPipelineInfo& info,
+    WMT::BinaryArchive archive) {
+  MTLRenderPipelineDescriptor* desc = [[MTLRenderPipelineDescriptor alloc] init];
+  if (!desc) {
+    return nil;
+  }
+  for (unsigned i = 0; i < 8u; ++i) {
+    desc.colorAttachments[i].pixelFormat = toMetalPixelFormat(info.colors[i].pixel_format);
+    desc.colorAttachments[i].blendingEnabled = info.colors[i].blending_enabled;
+    desc.colorAttachments[i].writeMask =
+        static_cast<MTLColorWriteMask>(info.colors[i].write_mask);
+    desc.colorAttachments[i].alphaBlendOperation =
+        static_cast<MTLBlendOperation>(info.colors[i].alpha_blend_operation);
+    desc.colorAttachments[i].rgbBlendOperation =
+        static_cast<MTLBlendOperation>(info.colors[i].rgb_blend_operation);
+    desc.colorAttachments[i].sourceRGBBlendFactor =
+        static_cast<MTLBlendFactor>(info.colors[i].src_rgb_blend_factor);
+    desc.colorAttachments[i].sourceAlphaBlendFactor =
+        static_cast<MTLBlendFactor>(info.colors[i].src_alpha_blend_factor);
+    desc.colorAttachments[i].destinationRGBBlendFactor =
+        static_cast<MTLBlendFactor>(info.colors[i].dst_rgb_blend_factor);
+    desc.colorAttachments[i].destinationAlphaBlendFactor =
+        static_cast<MTLBlendFactor>(info.colors[i].dst_alpha_blend_factor);
+  }
+  for (unsigned i = 0; i < 31u; ++i) {
+    if (info.immutable_vertex_buffers & (1u << i)) {
+      desc.vertexBuffers[i].mutability = MTLMutabilityImmutable;
+    }
+    if (info.immutable_fragment_buffers & (1u << i)) {
+      desc.fragmentBuffers[i].mutability = MTLMutabilityImmutable;
+    }
+  }
+  desc.depthAttachmentPixelFormat = toMetalPixelFormat(info.depth_pixel_format);
+  desc.stencilAttachmentPixelFormat = toMetalPixelFormat(info.stencil_pixel_format);
+  desc.alphaToCoverageEnabled = info.alpha_to_coverage_enabled;
+  desc.rasterizationEnabled = info.rasterization_enabled;
+  desc.rasterSampleCount = info.raster_sample_count;
+  desc.inputPrimitiveTopology =
+      static_cast<MTLPrimitiveTopologyClass>(info.input_primitive_topology);
+  desc.tessellationPartitionMode =
+      static_cast<MTLTessellationPartitionMode>(info.tessellation_partition_mode);
+  desc.tessellationFactorStepFunction =
+      static_cast<MTLTessellationFactorStepFunction>(info.tessellation_factor_step);
+  desc.tessellationOutputWindingOrder =
+      static_cast<MTLWinding>(info.tessellation_output_winding_order);
+  desc.maxTessellationFactor = info.max_tessellation_factor;
+  desc.vertexFunction = (__bridge id<MTLFunction>)(void*)info.vertex_function;
+  desc.fragmentFunction = (__bridge id<MTLFunction>)(void*)info.fragment_function;
+  if (archive) {
+    id<MTLBinaryArchive> mtlArchive = (__bridge id<MTLBinaryArchive>)(void*)archive.handle;
+    if (mtlArchive) {
+      desc.binaryArchives = @[ mtlArchive ];
+    }
+  }
+  return desc;
+}
+
+struct AsyncLibContext {
+  WMT::Reference<WMT::Device> device;
+  std::function<void(WMT::Reference<WMT::Library>)> onDone;
+};
+
+struct AsyncPsoContext {
+  WMT::Reference<WMT::Device> device;
+  WMT::Reference<WMT::Function> vertexFunction;
+  WMT::Reference<WMT::Function> fragmentFunction;
+  WMT::Reference<WMT::BinaryArchive> archive;
+  MTLRenderPipelineDescriptor* descriptor = nil;
+  std::function<void(WMT::Reference<WMT::RenderPipelineState>, bool archiveHit)> onDone;
+
+  ~AsyncPsoContext() {
+    if (descriptor) {
+      [descriptor release];
+      descriptor = nil;
+    }
+  }
+};
+
+}  // namespace
+
+bool useDirectAsyncMetalCompile() noexcept {
+  static const bool enabled =
+      !envFlag("DXMT9_SYNC_PSO_COMPILE") &&
+      !envFlag("MTL_CAPTURE_ENABLED") &&
+      !envFlag("METAL_CAPTURE_ENABLED") &&
+      !envFlag("DXMT9_CAPTURE_LAYER_PSO_ON_MAIN") &&
+      !envFlag("DXMT9_CAPTURE_LAYER_FRAGMENT_FIRST") &&
+      !envFlag("DXMT9_TRACE_PIPELINE_BUILD") &&
+      !envFlag("DXMT_TRACE_QUEUE") &&
+      !envFlag("DXMT_DUMP_SHADER_DIR") &&
+      !envFlag("DXMT9_PROBE_NO_CONTRACT_SOURCE_SHA256") &&
+      !envFlag("DXMT9_PIPELINE_LINEAGE") &&
+      !envFlag("DXMT9_VERTEX_POSITION_PROBE");
+  return enabled;
+}
+
+void compileLibraryAsync(
+    WMT::Reference<WMT::Device> device,
+    std::string source,
+    std::function<void(WMT::Reference<WMT::Library>)> onDone) {
+  if (!device || source.empty()) {
+    if (onDone) onDone({});
+    return;
+  }
+  @autoreleasepool {
+    id<MTLDevice> mtlDevice = metal_direct::mtlDevice(WMT::Device{device.handle});
+    NSString* nsSrc = [[NSString alloc] initWithBytes:source.data()
+                                               length:source.size()
+                                             encoding:NSUTF8StringEncoding];
+    if (!mtlDevice || !nsSrc) {
+      if (nsSrc) [nsSrc release];
+      if (onDone) onDone({});
+      return;
+    }
+    MTLCompileOptions* options = newCompileOptions();
+    auto* ctx = new AsyncLibContext{std::move(device), std::move(onDone)};
+    [mtlDevice newLibraryWithSource:nsSrc
+                            options:options
+                  completionHandler:^(id<MTLLibrary> library, NSError* error) {
+                    (void)error;
+                    WMT::Reference<WMT::Library> ref =
+                        metal_direct::adoptAutoreleasedRetained<WMT::Library>(library);
+                    if (ctx->onDone) {
+                      ctx->onDone(std::move(ref));
+                    }
+                    delete ctx;
+                  }];
+    [options release];
+    [nsSrc release];
+  }
+}
+
+void compileRenderPipelineAsync(
+    WMT::Reference<WMT::Device> device,
+    WMT::Reference<WMT::Function> vertexFunction,
+    WMT::Reference<WMT::Function> fragmentFunction,
+    WMTRenderPipelineInfo info,
+    WMT::Reference<WMT::BinaryArchive> archive,
+    std::function<void(WMT::Reference<WMT::RenderPipelineState>, bool archiveHit)> onDone) {
+  if (!device || !vertexFunction) {
+    if (onDone) onDone({}, false);
+    return;
+  }
+  @autoreleasepool {
+    id<MTLDevice> mtlDevice = metal_direct::mtlDevice(WMT::Device{device.handle});
+    info.vertex_function = vertexFunction.handle;
+    info.fragment_function = fragmentFunction ? fragmentFunction.handle : NULL_OBJECT_HANDLE;
+    MTLRenderPipelineDescriptor* desc =
+        newRenderPipelineDescriptor(info, archive ? WMT::BinaryArchive{archive.handle} : WMT::BinaryArchive{});
+    if (!mtlDevice || !desc) {
+      if (desc) [desc release];
+      if (onDone) onDone({}, false);
+      return;
+    }
+
+    if (archive) {
+      NSError* hitError = nil;
+      id<MTLRenderPipelineState> hitPso =
+          [mtlDevice newRenderPipelineStateWithDescriptor:desc
+                                                  options:MTLPipelineOptionFailOnBinaryArchiveMiss
+                                               reflection:nil
+                                                    error:&hitError];
+      if (hitPso) {
+        auto ref = metal_direct::adoptNewRetained<WMT::RenderPipelineState>(hitPso);
+        [desc release];
+        if (onDone) {
+          onDone(std::move(ref), true);
+        }
+        return;
+      }
+      desc.binaryArchives = nil;
+    }
+
+    auto* ctx = new AsyncPsoContext{
+        std::move(device),
+        std::move(vertexFunction),
+        std::move(fragmentFunction),
+        std::move(archive),
+        desc,
+        std::move(onDone),
+    };
+
+    [mtlDevice
+        newRenderPipelineStateWithDescriptor:desc
+                                     options:MTLPipelineOptionNone
+                           completionHandler:^(id<MTLRenderPipelineState> pso,
+                                               MTLRenderPipelineReflection* reflection,
+                                               NSError* error) {
+                             (void)reflection;
+                             (void)error;
+                             if (pso && ctx->archive) {
+                               NSError* archErr = nil;
+                               std::lock_guard<std::mutex> archiveLock(binaryArchiveMutex());
+                               id<MTLBinaryArchive> mtlArchive =
+                                   (__bridge id<MTLBinaryArchive>)(void*)ctx->archive.handle;
+                               [mtlArchive
+                                   addRenderPipelineFunctionsWithDescriptor:ctx->descriptor
+                                                                      error:&archErr];
+                             }
+                             auto ref = metal_direct::adoptAutoreleasedRetained<
+                                 WMT::RenderPipelineState>(pso);
+                             if (ctx->onDone) {
+                               ctx->onDone(std::move(ref), false);
+                             }
+                             delete ctx;
+                           }];
+  }
+}
+
+WMT::Reference<WMT::RenderPipelineState> compileRenderPipelineSync(
+    WMT::Device device,
+    const WMTRenderPipelineInfo& info,
+    WMT::BinaryArchive archive,
+    bool& outArchiveHit) {
+  outArchiveHit = false;
+  if (!device) {
+    return {};
+  }
+  @autoreleasepool {
+    id<MTLDevice> mtlDevice = metal_direct::mtlDevice(device);
+    MTLRenderPipelineDescriptor* desc = newRenderPipelineDescriptor(info, archive);
+    if (!mtlDevice || !desc) {
+      if (desc) [desc release];
+      return {};
+    }
+
+    if (archive) {
+      NSError* hitError = nil;
+      id<MTLRenderPipelineState> hitPso =
+          [mtlDevice newRenderPipelineStateWithDescriptor:desc
+                                                  options:MTLPipelineOptionFailOnBinaryArchiveMiss
+                                               reflection:nil
+                                                    error:&hitError];
+      if (hitPso) {
+        outArchiveHit = true;
+        [desc release];
+        return metal_direct::adoptNewRetained<WMT::RenderPipelineState>(hitPso);
+      }
+      desc.binaryArchives = nil;
+    }
+
+    NSError* compileError = nil;
+    id<MTLRenderPipelineState> compiledPso =
+        [mtlDevice newRenderPipelineStateWithDescriptor:desc
+                                                options:MTLPipelineOptionNone
+                                             reflection:nil
+                                                  error:&compileError];
+
+    if (compiledPso && archive) {
+      NSError* archErr = nil;
+      std::lock_guard<std::mutex> archiveLock(binaryArchiveMutex());
+      id<MTLBinaryArchive> mtlArchive = (__bridge id<MTLBinaryArchive>)(void*)archive.handle;
+      [mtlArchive addRenderPipelineFunctionsWithDescriptor:desc error:&archErr];
+    }
+    [desc release];
+    return metal_direct::adoptNewRetained<WMT::RenderPipelineState>(compiledPso);
+  }
+}
+
+bool serializeBinaryArchive(
+    WMT::BinaryArchive archive,
+    const std::string& path,
+    std::string& errorOut) {
+  errorOut.clear();
+  if (!archive || path.empty()) {
+    return false;
+  }
+  @autoreleasepool {
+    NSString* nsPath = [NSString stringWithUTF8String:path.c_str()];
+    NSURL* nsUrl = nsPath ? [NSURL fileURLWithPath:nsPath] : nil;
+    id<MTLBinaryArchive> mtlArchive = (__bridge id<MTLBinaryArchive>)(void*)archive.handle;
+    if (!nsUrl || !mtlArchive) {
+      errorOut = "invalid archive or path";
+      return false;
+    }
+    NSError* err = nil;
+    bool ok = false;
+    {
+      std::lock_guard<std::mutex> archiveLock(binaryArchiveMutex());
+      ok = [mtlArchive serializeToURL:nsUrl error:&err] == YES;
+    }
+    if (!ok) {
+      errorOut = err && err.localizedDescription ? err.localizedDescription.UTF8String : "unknown error";
+    }
+    return ok;
+  }
+}
+
+}  // namespace dxmt9::metal_async

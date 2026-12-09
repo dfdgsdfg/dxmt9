@@ -1445,22 +1445,36 @@ extern "C" obj_handle_t MTLDevice_newRenderPipelineState(obj_handle_t device,
             (unsigned long)opts);
     fflush(stderr);
   }
-  __block id<MTLRenderPipelineState> pso = nil;
-  __block NSError *err = nil;
-  dispatch_semaphore_t sem = dispatch_semaphore_create(0);
-  [(id<MTLDevice>)device
-      newRenderPipelineStateWithDescriptor:desc
-                                   options:opts
-                         completionHandler:^(id<MTLRenderPipelineState> pipelineState,
-                                             MTLRenderPipelineReflection *reflection,
-                                             NSError *error) {
-                           (void)reflection;
-                           pso = [pipelineState retain];
-                           err = [error retain];
-                           dispatch_semaphore_signal(sem);
-                         }];
-  dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
-  dispatch_release(sem);
+  id<MTLRenderPipelineState> pso = nil;
+  NSError *err = nil;
+  if (info->fail_on_binary_archive_miss) {
+    NSError *syncErr = nil;
+    pso = [(id<MTLDevice>)device
+        newRenderPipelineStateWithDescriptor:desc
+                                     options:opts
+                                  reflection:nil
+                                       error:&syncErr];
+    err = [syncErr retain];
+  } else {
+    __block id<MTLRenderPipelineState> asyncPso = nil;
+    __block NSError *asyncErr = nil;
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    [(id<MTLDevice>)device
+        newRenderPipelineStateWithDescriptor:desc
+                                     options:opts
+                           completionHandler:^(id<MTLRenderPipelineState> pipelineState,
+                                               MTLRenderPipelineReflection *reflection,
+                                               NSError *error) {
+                             (void)reflection;
+                             asyncPso = [pipelineState retain];
+                             asyncErr = [error retain];
+                             dispatch_semaphore_signal(sem);
+                           }];
+    dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
+    dispatch_release(sem);
+    pso = asyncPso;
+    err = asyncErr;
+  }
   maybeAttachPipelineLineage(pso, desc, opts);
   maybeRememberVertexProbeDescriptor(pso, desc, opts);
   if (tracePso) {
