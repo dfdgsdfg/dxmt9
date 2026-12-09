@@ -26,15 +26,6 @@ void logCommitChunkEntry(D9CDevice* device, std::uint32_t recordCount,
       recordCount, handleCount);
 }
 
-bool dxmt9ChunkWorkerValidateEnabled() noexcept {
-  static const bool enabled = []() noexcept {
-    const char* env = std::getenv("DXMT9_CHUNK_WORKER_VALIDATE");
-    if (!env || !*env) return true;
-    return dxmt9::util::getenvFlag("DXMT9_CHUNK_WORKER_VALIDATE");
-  }();
-  return enabled;
-}
-
 } // namespace
 
 extern "C" int32_t dxmt9c_device_commit_chunk(
@@ -71,11 +62,9 @@ extern "C" int32_t dxmt9c_device_commit_chunk_segmented(
     return dxmt9::core::D3DERR_DEVICELOST;
   if (!d->directWireSlabPool) return dxmt9::core::D3DERR_INVALIDCALL;
   std::uint64_t presentOrdinal = 0;
-  const auto hr = dxmt9ChunkWorkerValidateEnabled()
-      ? dxmt9::d3d9::commitDirectWireChunkSegmentedDeferredValidation(d, *transport,
-            *d->directWireSlabPool, *upper->directEncodeQueue(), true, &presentOrdinal)
-      : dxmt9::d3d9::commitDirectWireChunk(d, *transport,
-            *d->directWireSlabPool, *upper->directEncodeQueue(), true, &presentOrdinal);
+  const auto hr = dxmt9::d3d9::commitDirectWireChunkSegmentedDeferredValidation(
+      d, *transport, *d->directWireSlabPool, *upper->directEncodeQueue(), true,
+      &presentOrdinal);
   if (hr == dxmt9::core::D3D_OK && presentOrdinal != 0) {
     const auto& pp = d->dev().presentParameters();
     upper->waitPresentOrdinalBoundary(presentOrdinal, pp.backBufferCount,
@@ -94,7 +83,7 @@ extern "C" int32_t dxmt9c_device_commit_shared_command_slot(
   std::uint64_t presentOrdinal = 0;
   const auto hr = dxmt9::d3d9::commitDirectWireSharedCommandSlot(
       d, slotIndex, wireBytes, *producerIdentity, *upper->directEncodeQueue(),
-      true, dxmt9ChunkWorkerValidateEnabled(), &presentOrdinal);
+      true, true, &presentOrdinal);
   if (hr == dxmt9::core::D3D_OK && presentOrdinal != 0) {
     const auto& pp = d->dev().presentParameters();
     upper->waitPresentOrdinalBoundary(presentOrdinal, pp.backBufferCount,

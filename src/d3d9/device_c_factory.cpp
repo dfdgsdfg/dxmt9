@@ -376,11 +376,7 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
         }
       }
       if (d->sharedQueueProgress) {
-        const auto envDefaultEnabled = [](const char* name) noexcept {
-          const char* v = std::getenv(name);
-          return !(v && v[0] == '0' && v[1] == '\0');
-        };
-        if (envDefaultEnabled("DXMT9_SHARED_QUERY_TABLE")) {
+        {
           const std::size_t tableBytes =
               sizeof(D9CSharedQuerySlot) * D9CSharedQueryTableStorage::kSlotCount;
           auto tableLow = allocateLow4GB(tableBytes);
@@ -424,7 +420,7 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
             d->sharedQueueProgress->sharedFlags |= D9C_SHARED_PROGRESS_FLAG_QUERY_TABLE;
           }
         }
-        if (envDefaultEnabled("DXMT9_SHARED_UPLOAD_RING")) {
+        {
           const std::size_t ringBytes =
               sizeof(D9CSharedUploadRingHeader) + D9CSharedUploadRingStorage::kDefaultCapacity;
           auto ringLow = allocateLow4GB(ringBytes);
@@ -456,7 +452,7 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
             d->sharedQueueProgress->sharedFlags |= D9C_SHARED_PROGRESS_FLAG_UPLOAD_RING;
           }
         }
-        if (envDefaultEnabled("DXMT9_SHARED_COMMAND_RING")) {
+        {
           const std::size_t cmdArenaBytes =
               static_cast<std::size_t>(D9C_SHARED_COMMAND_RING_SLOTS) *
               static_cast<std::size_t>(D9C_SHARED_COMMAND_RING_SLOT_SIZE);

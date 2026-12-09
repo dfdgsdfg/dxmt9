@@ -521,15 +521,6 @@ void releaseSharedCommandSlot(void* ctx, std::size_t slotIndex) noexcept {
                               0u, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
 }
 
-bool sharedCommandRingDeferredValidateEnabled() noexcept {
-  static const bool enabled = []() noexcept {
-    const char* env = std::getenv("DXMT9_CHUNK_WORKER_VALIDATE");
-    if (!env || !*env) return true;
-    return dxmt9::util::getenvFlag("DXMT9_CHUNK_WORKER_VALIDATE");
-  }();
-  return enabled;
-}
-
 bool validateDeferredChunkSections(
     std::span<const std::byte> slab, std::uint32_t recordCount,
     std::uint32_t handleCount,
@@ -639,7 +630,7 @@ std::int32_t ingestPendingSharedCommandSlots(
   } else if (!lock.try_lock()) {
     return core::D3D_OK;
   }
-  const bool deferredSectionValidation = sharedCommandRingDeferredValidateEnabled();
+  const bool deferredSectionValidation = true;
   for (;;) {
     if (__atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u ||
         queue.isStoppedOrFailStoppedFast()) {

@@ -99,17 +99,6 @@ inline PresentBoundaryAction resolvePresentBoundaryAction(bool pacedByPresentOrd
   return PresentBoundaryAction::SkipDisabled;
 }
 
-inline bool offloadCommitReplayEnabled() {
-  static const bool enabled = [] {
-    const char* value = std::getenv("DXMT9_OFFLOAD_COMMIT_REPLAY");
-    if (!value || value[0] == '\0') {
-      return true;
-    }
-    return !(value[0] == '0' && value[1] == '\0');
-  }();
-  return enabled;
-}
-
 inline std::uint64_t presentOrdinalBoundaryTarget(std::uint64_t presentOrdinal,
                                                   std::uint32_t maxFrameLatency) {
   if (presentOrdinal == 0) {

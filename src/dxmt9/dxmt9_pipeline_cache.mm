@@ -130,13 +130,6 @@ void observeFinalPsoInsertion(const ShaderVariantKey& key) noexcept {
   diagnostics::observePsoCacheFinalFanout(axes.sourceTupleHash);
 }
 
-// Mirror of backend_metal.mm's file-local debugForceVisibleDraw. Keeps this
-// translation unit self-contained so Cache doesn't depend on backend state.
-bool debugForceVisibleDraw() {
-  const char* env = std::getenv("DXMT9_DEBUG_FORCE_VISIBLE_DRAW");
-  return env && env[0] != '\0' && std::strcmp(env, "0") != 0;
-}
-
 bool envFlag(const char* name) noexcept {
   const char* env = std::getenv(name);
   return env && env[0] != '\0' && std::strcmp(env, "0") != 0;
@@ -154,12 +147,6 @@ bool pipelineBuildTraceEnabled() noexcept {
   static const bool enabled =
       envFlag("DXMT9_TRACE_PIPELINE_BUILD") ||
       envFlag("DXMT_TRACE_QUEUE");
-  return enabled;
-}
-
-bool argbufDirectCbufEnvEnabled() noexcept {
-  static const bool enabled =
-      resolveArgbufDirectCbufEnabled(std::getenv("DXMT9_ARGBUF_DIRECT_CBUF"));
   return enabled;
 }
 
@@ -193,94 +180,9 @@ void traceDrawPipelineBuild(const char* stage,
              key.alphaToCoverage ? 1u : 0u);
 }
 
-class ScopedPerfCounter {
- public:
-  explicit ScopedPerfCounter(void (*record)(std::uint64_t))
-      : record_(perf::enabled() ? record : nullptr) {
-    if (record_) {
-      started_ = std::chrono::steady_clock::now();
-    }
-  }
-
-  ~ScopedPerfCounter() {
-    if (!record_) {
-      return;
-    }
-    const auto elapsed = std::chrono::steady_clock::now() - started_;
-    record_(static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
-  }
-
-  ScopedPerfCounter(const ScopedPerfCounter&) = delete;
-  ScopedPerfCounter& operator=(const ScopedPerfCounter&) = delete;
-
- private:
-  void (*record_)(std::uint64_t) = nullptr;
-  std::chrono::steady_clock::time_point started_{};
-};
-
-bool x8ShaderAlphaFillEnabled() {
-  static const bool enabled = envFlag("DXMT9_X8_SHADER_ALPHA_FILL");
-  return enabled;
-}
-
 bool probeDisableAlphaBlendEnabled() {
   static const bool enabled = envFlag("DXMT9_PROBE_DISABLE_ALPHA_BLEND");
   return enabled;
-}
-
-bool isX8Format(core::Format format) noexcept {
-  return format == core::Format::X8R8G8B8 ||
-         format == core::Format::X8B8G8R8;
-}
-
-u32 x8AlphaOneTextureMask(resources::Pool& pool,
-                          const core::FlatDrawStateRecord& hot,
-                          u32 activeFragmentTextureMask) {
-  if (!x8ShaderAlphaFillEnabled()) {
-    return 0;
-  }
-  u32 mask = 0;
-  for (u32 stage = 0; stage < core::kMaxFragmentSamplers; ++stage) {
-    if ((activeFragmentTextureMask & (1u << stage)) == 0u) {
-      continue;
-    }
-    const auto textureHandle = hot.textures[stage];
-    if (!textureHandle) {
-      continue;
-    }
-    const auto* texture = pool.findTexture(textureHandle.value);
-    if (texture && isX8Format(texture->desc.format)) {
-      mask |= 1u << stage;
-    }
-  }
-  return mask;
-}
-
-bool fetch4CompatibleFormat(core::Format format) noexcept {
-  switch (format) {
-    case core::Format::INTZ:
-    case core::Format::DF16:
-    case core::Format::DF24:
-    case core::Format::R16F:
-    case core::Format::R32F:
-    case core::Format::A8:
-    case core::Format::L8:
-    case core::Format::L16:
-      return true;
-    default:
-      return false;
-  }
-}
-
-void stampX8AlphaOneTextureMask(ShaderVariantKey& key,
-                                drawshader::ShaderSourceContext& shaderSource,
-                                u32 mask) noexcept {
-  key.x8AlphaOneTextureMask = mask;
-  shaderSource.x8AlphaOneTextureMask = mask;
-  if (mask != 0u) {
-    key.hash = mix(mix(key.hash, 0x78385f616c706861ull), mask);
-  }
 }
 
 // R-BACK-13.* tile-FFP ↔ portable equality escape hatch. Mirrors the
@@ -320,148 +222,6 @@ makeReadyPipelineFuture(WMT::Reference<WMT::RenderPipelineState> value = {}) {
   std::promise<WMT::Reference<WMT::RenderPipelineState>> promise;
   promise.set_value(std::move(value));
   return promise.get_future().share();
-}
-
-const char* lookupRole(HandleLookupContext context) noexcept {
-  return context.role ? context.role : "unknown";
-}
-
-void logStaleDrawHandle(core::PsoHandle handle,
-                        HandleLookupContext context,
-                        const char* reason,
-                        std::size_t snapshotSize,
-                        const PsoSlot* slot = nullptr) {
-  static std::atomic<std::uint64_t> logged{0};
-  if (!handle.valid() || logged.fetch_add(1, std::memory_order_relaxed) >= 32u) {
-    return;
-  }
-  const u32 actualGeneration = slot ? slot->generation : 0u;
-  const u64 keyHash = slot && slot->occupied ? slot->key.hash : 0u;
-  util::logf(util::LogLevel::Warn, "dxmt9-pipeline-cache",
-             "stale draw PSO handle role=%s reason=%s chunk=%llu command=%u "
-             "slot=%u generation=%u actual_generation=%u snapshot_size=%zu key_hash=0x%llx",
-             lookupRole(context), reason,
-             static_cast<unsigned long long>(context.chunkSeqId),
-             static_cast<unsigned>(context.commandIndex),
-             static_cast<unsigned>(handle.slot),
-             static_cast<unsigned>(handle.generation),
-             static_cast<unsigned>(actualGeneration),
-             snapshotSize,
-             static_cast<unsigned long long>(keyHash));
-}
-
-void logStaleDepthHandle(core::DepthStencilHandle handle,
-                         HandleLookupContext context,
-                         const char* reason,
-                         std::size_t snapshotSize,
-                         const DepthStencilSlot* slot = nullptr) {
-  static std::atomic<std::uint64_t> logged{0};
-  if (!handle.valid() || logged.fetch_add(1, std::memory_order_relaxed) >= 32u) {
-    return;
-  }
-  const u32 actualGeneration = slot ? slot->generation : 0u;
-  const u64 keyHash = slot && slot->occupied
-      ? static_cast<u64>(DepthStencilKeyHash{}(slot->key))
-      : 0u;
-  util::logf(util::LogLevel::Warn, "dxmt9-pipeline-cache",
-             "stale depth/stencil handle role=%s reason=%s chunk=%llu command=%u "
-             "slot=%u generation=%u actual_generation=%u snapshot_size=%zu key_hash=0x%llx",
-             lookupRole(context), reason,
-             static_cast<unsigned long long>(context.chunkSeqId),
-             static_cast<unsigned>(context.commandIndex),
-             static_cast<unsigned>(handle.slot),
-             static_cast<unsigned>(handle.generation),
-             static_cast<unsigned>(actualGeneration),
-             snapshotSize,
-             static_cast<unsigned long long>(keyHash));
-}
-
-core::PsoHandle internDrawHandleLocked(Cache& cache,
-                                       const ShaderVariantKey& key,
-                                       const Entry& entry) {
-  if (auto it = cache.drawHandles.find(key); it != cache.drawHandles.end()) {
-    return it->second;
-  }
-  if (cache.drawSlotTable.size() >= core::PsoHandle::kInvalidSlot) {
-    perf::countDrawPsoSlotExhausted();
-    util::logf(util::LogLevel::Error, "dxmt9-pipeline-cache",
-               "draw PSO handle table exhausted slots=%llu variant=0x%llx",
-               static_cast<unsigned long long>(cache.drawSlotTable.size()),
-               static_cast<unsigned long long>(key.hash));
-    return {};
-  }
-  const bool diagnose = perf::psoCacheDiagnosticsEnabled();
-  const auto oldSize = cache.drawSlotTable.size();
-  const bool segmentAllocated =
-      oldSize % decltype(cache.drawSlotTable)::kSegmentSize == 0u;
-  const auto started = diagnose ? std::chrono::steady_clock::now()
-                                : std::chrono::steady_clock::time_point{};
-  auto slot = cache.drawSlotTable.append(PsoSlot{
-      .generation = static_cast<std::uint16_t>(1u),
-      .key = key,
-      .entry = entry,
-      .occupied = true,
-  });
-  if (!slot) {
-    perf::countDrawPsoSlotExhausted();
-    util::logf(util::LogLevel::Error, "dxmt9-pipeline-cache",
-               "draw PSO handle table exhausted while publishing variant=0x%llx",
-               static_cast<unsigned long long>(key.hash));
-    return {};
-  }
-  if (diagnose) {
-    const auto elapsed = static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now() - started).count());
-    perf::recordPsoCacheSlotPublication(
-        elapsed,
-        segmentAllocated,
-        segmentAllocated
-            ? decltype(cache.drawSlotTable)::segmentStorageBytes()
-            : 0u);
-  }
-  const core::PsoHandle handle{
-      .slot = *slot,
-      .generation = static_cast<std::uint16_t>(1u),
-  };
-  perf::recordDrawPsoSlotCount(cache.drawSlotTable.size());
-  if (key.argbufHybridMode) {
-    perf::countDrawPsoVariantArgbufStage2();
-  }
-  if (key.tileFfpMode) {
-    perf::countDrawPsoVariantTileFfp();
-  }
-  cache.drawHandles.emplace(key, handle);
-  return handle;
-}
-
-core::DepthStencilHandle internDepthStencilHandleLocked(
-    Cache& cache,
-    const DepthStencilKey& key,
-    WMT::Reference<WMT::DepthStencilState> state) {
-  if (auto it = cache.depthHandles.find(key); it != cache.depthHandles.end()) {
-    return it->second;
-  }
-  if (cache.depthSlots.size() >= core::DepthStencilHandle::kInvalidSlot) {
-    return {};
-  }
-  const core::DepthStencilHandle handle{
-      .slot = static_cast<std::uint16_t>(cache.depthSlots.size()),
-      .generation = static_cast<std::uint16_t>(1u),
-  };
-  cache.depthSlots.push_back(DepthStencilSlot{
-      .generation = handle.generation,
-      .key = key,
-      .state = state,
-      .occupied = true,
-  });
-  cache.depthHandles.emplace(key, handle);
-  std::atomic_store_explicit(
-      &cache.depthSlotSnapshot,
-      std::shared_ptr<const std::vector<DepthStencilSlot>>(
-          std::make_shared<std::vector<DepthStencilSlot>>(cache.depthSlots)),
-      std::memory_order_release);
-  return handle;
 }
 
 using PipelineCompileQueue = PriorityCompileQueue<WMT::Reference<WMT::RenderPipelineState>>;
@@ -644,111 +404,6 @@ void logPipelineBuildFailureOnce(const char* stage,
 
 }  // namespace
 
-u32 fetch4SamplerMaskForDraw(const resources::Pool& pool,
-                             core::FlatDrawStateView state,
-                             u32 activeFragmentTextureMask) noexcept {
-  if (!state.hot) {
-    return 0;
-  }
-  u32 mask = 0;
-  for (u32 stage = 0; stage < core::kMaxFragmentSamplers; ++stage) {
-    const u32 bit = 1u << stage;
-    if ((activeFragmentTextureMask & bit) == 0u || !state.hot->textures[stage]) {
-      continue;
-    }
-    const u32 rawSelector = core::flatStateOr(
-        state.hot->samplerStates[stage], core::SAMP_MIPMAP_LOD_BIAS, 0u);
-    const u32 magFilter = core::flatStateOr(
-        state.hot->samplerStates[stage], core::SAMP_MAG_FILTER, 0u);
-    if (rawSelector != core::kFourCcGet4 || magFilter != 1u) {
-      continue;
-    }
-    const auto* texture = pool.findTexture(state.hot->textures[stage].value);
-    if (!texture || !fetch4CompatibleFormat(texture->desc.format) ||
-        (texture->desc.type != core::TextureType::TwoD &&
-         texture->desc.type != core::TextureType::Array2D)) {
-      continue;
-    }
-    mask |= bit;
-  }
-  return mask;
-}
-
-u32 sampledDepthTextureMaskForDraw(const resources::Pool& pool,
-                                   core::FlatDrawStateView state,
-                                   u32 activeFragmentTextureMask) noexcept {
-  return sampledDepthTextureMaskForDraw(
-      pool, state, activeFragmentTextureMask,
-      fetch4SamplerMaskForDraw(pool, state, activeFragmentTextureMask));
-}
-
-u32 sampledDepthTextureMaskForDraw(const resources::Pool& pool,
-                                   core::FlatDrawStateView state,
-                                   u32 activeFragmentTextureMask,
-                                   u32 fetch4Mask) noexcept {
-  if (!state.hot) {
-    return 0;
-  }
-  // A depth2d sample returns one float rather than a float4.  Keep the
-  // conversion confined to actual shader-used fragment stages and to the
-  // ordinary 2D resource shape; arrays/cubes/volumes retain the existing
-  // conservative direct path until their coordinate/type contract is proven.
-  u32 mask = 0;
-  for (u32 stage = 0; stage < core::kMaxFragmentSamplers; ++stage) {
-    const u32 bit = 1u << stage;
-    if ((activeFragmentTextureMask & bit) == 0u || (fetch4Mask & bit) != 0u ||
-        !state.hot->textures[stage]) {
-      continue;
-    }
-    const auto* texture = pool.findTexture(state.hot->textures[stage].value);
-    if (!texture || texture->desc.type != core::TextureType::TwoD) {
-      continue;
-    }
-    switch (texture->desc.format) {
-      case core::Format::DF16:
-      case core::Format::DF24:
-      case core::Format::INTZ:
-        mask |= bit;
-        break;
-      default:
-        break;
-    }
-  }
-  return mask;
-}
-
-bool resourceArrayTextureBindingEligibleForDraw(
-    const resources::Pool& pool,
-    core::FlatDrawStateView state,
-    u32 activeFragmentTextureMask) noexcept {
-  if (!state.hot) {
-    return false;
-  }
-  for (u32 stage = 0; stage < core::kMaxFragmentSamplers; ++stage) {
-    const u32 bit = 1u << stage;
-    if ((activeFragmentTextureMask & bit) == 0u ||
-        !state.hot->textures[stage]) {
-      continue;
-    }
-    const auto* texture = pool.findTexture(state.hot->textures[stage].value);
-    if (!texture || texture->desc.type != core::TextureType::TwoD) {
-      return false;
-    }
-    switch (texture->desc.format) {
-      case core::Format::DF16:
-      case core::Format::DF24:
-      case core::Format::INTZ:
-        // The argument-buffer member is texture2d<float>, not depth2d. This
-        // rejection also covers FETCH4 depth stages, which deliberately stay
-        // on the existing direct gather compatibility lane.
-        return false;
-      default:
-        break;
-    }
-  }
-  return true;
-}
-
 u64 makeShaderSourceDebugEnvKey(bool trimUnusedVaryings,
                                 bool forceFullscreenVertex,
                                 bool flipTranslatedVertexY,
@@ -862,29 +517,6 @@ ShaderVariantKey makeShaderVariantProbeKey(ShaderVariantKey key) noexcept {
   key.fragmentSourceHash = 0;
   key.tileSourceHash = 0;
   return key;
-}
-
-bool fragmentlessDepthOnlyShaderSafe(const drawshader::ShaderSourceContext& shaderSource) {
-  // Alpha-test-active draws emit the runtime FsVolatile discard tail and would
-  // trip the discard scan on every shader; the probe path has already
-  // rejected alpha-test-enabled draw state before reaching this scan, so
-  // strip any tail discard from the scanned source; any remaining discard is a
-  // genuine shader side effect (e.g. TEXKILL).
-  try {
-    auto scanSource = shaderSource;
-    scanSource.stripAlphaTestForDebug = true;
-    auto fragment = drawshader::makeDrawShaderSource(scanSource, false);
-    return fragment.find("discard_fragment()") == std::string::npos &&
-           fragment.find("[[depth") == std::string::npos;
-  } catch (const std::exception& ex) {
-    util::logf(util::LogLevel::Warn, "dxmt9-pipeline-cache",
-               "fragmentless depth-only probe rejected: fragment safety scan failed: %s",
-               ex.what());
-  } catch (...) {
-    util::logf(util::LogLevel::Warn, "dxmt9-pipeline-cache",
-               "fragmentless depth-only probe rejected: fragment safety scan failed");
-  }
-  return false;
 }
 
 std::optional<detail::DrawShaderSources>
@@ -1234,32 +866,6 @@ std::size_t ShaderVariantKeyHash::operator()(const ShaderVariantKey& key) const 
   return static_cast<std::size_t>(hash);
 }
 
-void logFragmentlessDepthOnlyProbeDecision(const ShaderVariantKey& key,
-                                           bool alphaTestEnabled,
-                                           bool accepted,
-                                           const char* reason) {
-  static std::mutex mutex;
-  static std::unordered_set<u64> logged;
-  const auto keyHash = static_cast<u64>(ShaderVariantKeyHash{}(key));
-  const u64 logKey = (keyHash << 1u) ^ (accepted ? 1u : 0u);
-  {
-    std::lock_guard lock(mutex);
-    if (!logged.insert(logKey).second) {
-      return;
-    }
-  }
-  util::logf(util::LogLevel::Warn,
-             "dxmt9-pipeline-cache",
-             "fragmentless depth-only probe %s: key=0x%llx reason=%s vsout=0x%x alpha_test=%u alpha_to_coverage=%u tile_ffp=%u",
-             accepted ? "accepted" : "rejected",
-             static_cast<unsigned long long>(keyHash),
-             reason ? reason : "unknown",
-             key.vsOutLayoutKey,
-             alphaTestEnabled ? 1u : 0u,
-             key.alphaToCoverage ? 1u : 0u,
-             key.tileFfpMode ? 1u : 0u);
-}
-
 std::size_t DepthStencilKeyHash::operator()(const DepthStencilKey& key) const noexcept {
   u64 hash = kFnvOffset;
   hash = mix(hash, static_cast<u64>(key.depthEnable));
@@ -1288,17 +894,9 @@ std::size_t SamplerKeyHash::operator()(const SamplerKey& key) const noexcept {
 
 WMT::Reference<WMT::DepthStencilState> Cache::depthStencilStateFor(WMT::Device& device,
                                                                      const DepthStencilKey& key) {
-  return depthStencilStateHandleFor(device, key).state;
-}
-
-DepthStencilLookup Cache::depthStencilStateHandleFor(WMT::Device& device,
-                                                     const DepthStencilKey& key) {
   std::lock_guard lock(mutex);
   if (auto it = depth.find(key); it != depth.end()) {
-    return DepthStencilLookup{
-        .state = it->second,
-        .handle = internDepthStencilHandleLocked(*this, key, it->second),
-    };
+    return it->second;
   }
   WMTDepthStencilInfo info{};
   info.depth_compare_function =
@@ -1326,36 +924,7 @@ DepthStencilLookup Cache::depthStencilStateHandleFor(WMT::Device& device,
       : metal_direct::newDepthStencilStateDirect(device, info);
   auto [it, inserted] = depth.emplace(key, state);
   (void)inserted;
-  return DepthStencilLookup{
-      .state = it->second,
-      .handle = internDepthStencilHandleLocked(*this, key, it->second),
-  };
-}
-
-WMT::Reference<WMT::DepthStencilState>
-Cache::depthStencilStateForHandle(core::DepthStencilHandle handle,
-                                  HandleLookupContext context) {
-  auto snapshot = std::atomic_load_explicit(&depthSlotSnapshot,
-                                            std::memory_order_acquire);
-  if (!handle.valid()) {
-    return {};
-  }
-  if (!snapshot) {
-    logStaleDepthHandle(handle, context, "no-snapshot", 0u);
-    return {};
-  }
-  if (handle.slot >= snapshot->size()) {
-    logStaleDepthHandle(handle, context, "slot-out-of-range", snapshot->size());
-    return {};
-  }
-  const auto& slot = (*snapshot)[handle.slot];
-  if (!slot.occupied || slot.generation != handle.generation) {
-    logStaleDepthHandle(handle, context,
-                        slot.occupied ? "generation-mismatch" : "empty-slot",
-                        snapshot->size(), &slot);
-    return {};
-  }
-  return slot.state;
+  return it->second;
 }
 
 WMT::Reference<WMT::SamplerState>
@@ -1550,16 +1119,6 @@ Cache::getOrBuildStretchPipeline(WMT::Reference<WMT::Device> device,
   return shared;
 }
 
-std::shared_future<WMT::Reference<WMT::RenderPipelineState>>
-Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
-                                const ShaderVariantKey& key,
-                                drawshader::ShaderSourceContext shaderSource,
-                                WMT::Reference<WMT::BinaryArchive>* archive,
-                                const std::string* archivePath) {
-  return getOrBuildDrawPipelineHandle(device, key, std::move(shaderSource),
-                                      archive, archivePath).future;
-}
-
 void Cache::shutdown() noexcept {
   alive_->store(false, std::memory_order_release);
   pipelineCompileQueue().cancelPendingPrefetch();
@@ -1626,18 +1185,18 @@ bool Cache::prefetchDrawPipeline(WMT::Reference<WMT::Device> device,
         if (!alive->load(std::memory_order_acquire)) {
           return;
         }
-        (void)getOrBuildDrawPipelineHandle(
+        (void)getOrBuildDrawPipeline(
             std::move(device), key, std::move(shaderSource),
             archiveCopy ? &archiveCopy : nullptr, nullptr);
       });
 }
 
-DrawPipelineLookup
-Cache::getOrBuildDrawPipelineHandle(WMT::Reference<WMT::Device> device,
-                                    const ShaderVariantKey& key,
-                                    drawshader::ShaderSourceContext shaderSource,
-                                    WMT::Reference<WMT::BinaryArchive>* archive,
-                                    const std::string* archivePath) {
+std::shared_future<WMT::Reference<WMT::RenderPipelineState>>
+Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
+                                const ShaderVariantKey& key,
+                                drawshader::ShaderSourceContext shaderSource,
+                                WMT::Reference<WMT::BinaryArchive>* archive,
+                                const std::string* archivePath) {
   (void)archivePath;
   const bool diagnose = perf::psoCacheDiagnosticsEnabled();
   const ShaderVariantKey probeKey = makeShaderVariantProbeKey(key);
@@ -1650,10 +1209,7 @@ Cache::getOrBuildDrawPipelineHandle(WMT::Reference<WMT::Device> device,
               perf::PsoCacheLookupDisposition::Hit);
         }
         perf::countPipelineCacheHit(perf::PipelineKind::Draw);
-        return DrawPipelineLookup{
-            .future = it->second.future,
-            .handle = internDrawHandleLocked(*this, probe->second, it->second),
-        };
+        return it->second.future;
       }
       if (diagnose) {
         perf::recordPsoCacheProbeLookup(
@@ -1694,7 +1250,7 @@ Cache::getOrBuildDrawPipelineHandle(WMT::Reference<WMT::Device> device,
                  ex.what(),
                  static_cast<unsigned long long>(key.hash));
       perf::countPipelineBuildFailDraw();
-      return DrawPipelineLookup{.future = makeReadyPipelineFuture(), .handle = {}};
+      return makeReadyPipelineFuture();
     } catch (...) {
       if (diagnose) {
         perf::recordPsoCacheSourceGeneration(/*success=*/false, 0u);
@@ -1703,7 +1259,7 @@ Cache::getOrBuildDrawPipelineHandle(WMT::Reference<WMT::Device> device,
                  "tile shader source generation failed: unknown exception variant=0x%llx",
                  static_cast<unsigned long long>(key.hash));
       perf::countPipelineBuildFailDraw();
-      return DrawPipelineLookup{.future = makeReadyPipelineFuture(), .handle = {}};
+      return makeReadyPipelineFuture();
     }
     sourceKey.tileSourceHash = shaders::makeHash(tileSource);
 
@@ -1716,10 +1272,7 @@ Cache::getOrBuildDrawPipelineHandle(WMT::Reference<WMT::Device> device,
       }
       this->drawProbe[probeKey] = sourceKey;
       perf::countPipelineCacheHit(perf::PipelineKind::Draw);
-      return DrawPipelineLookup{
-          .future = it->second.future,
-          .handle = internDrawHandleLocked(*this, sourceKey, it->second),
-      };
+      return it->second.future;
     }
     if (diagnose) {
       perf::recordPsoCacheFinalLookup(
@@ -1789,10 +1342,7 @@ Cache::getOrBuildDrawPipelineHandle(WMT::Reference<WMT::Device> device,
       observeFinalPsoInsertion(sourceKey);
     }
     this->drawProbe[probeKey] = sourceKey;
-    return DrawPipelineLookup{
-        .future = shared,
-        .handle = internDrawHandleLocked(*this, sourceKey, it->second),
-    };
+    return shared;
   }
   auto sources = detail::makeContainedDrawShaderSources(shaderSource, key.hash);
   if (diagnose) {
@@ -1802,7 +1352,7 @@ Cache::getOrBuildDrawPipelineHandle(WMT::Reference<WMT::Device> device,
   }
   if (!sources) {
     perf::countPipelineBuildFailDraw();
-    return DrawPipelineLookup{.future = makeReadyPipelineFuture(), .handle = {}};
+    return makeReadyPipelineFuture();
   }
   sourceKey.vertexSourceHash = sources->vertexHash;
   sourceKey.fragmentSourceHash = sources->fragmentHash;
@@ -1816,10 +1366,7 @@ Cache::getOrBuildDrawPipelineHandle(WMT::Reference<WMT::Device> device,
       }
       this->drawProbe[probeKey] = sourceKey;
       perf::countPipelineCacheHit(perf::PipelineKind::Draw);
-      return DrawPipelineLookup{
-          .future = it->second.future,
-          .handle = internDrawHandleLocked(*this, sourceKey, it->second),
-      };
+      return it->second.future;
     }
     if (diagnose) {
       perf::recordPsoCacheFinalLookup(
@@ -2019,46 +1566,8 @@ Cache::getOrBuildDrawPipelineHandle(WMT::Reference<WMT::Device> device,
       observeFinalPsoInsertion(sourceKey);
     }
     this->drawProbe[probeKey] = sourceKey;
-    return DrawPipelineLookup{
-        .future = shared,
-        .handle = internDrawHandleLocked(*this, sourceKey, it->second),
-    };
+    return shared;
   }
-}
-
-std::shared_future<WMT::Reference<WMT::RenderPipelineState>>
-Cache::drawPipelineForHandle(core::PsoHandle handle,
-                             HandleLookupContext context) {
-  if (!handle.valid()) {
-    return makeReadyPipelineFuture();
-  }
-  const std::size_t tableSize = drawSlotTable.size();
-  if (handle.slot >= tableSize) {
-    logStaleDrawHandle(handle, context, "slot-out-of-range", tableSize);
-    return makeReadyPipelineFuture();
-  }
-  const PsoSlot* slot = drawSlotTable.lookup(handle.slot);
-  if (!slot || !slot->occupied || slot->generation != handle.generation) {
-    logStaleDrawHandle(handle, context,
-                       slot ? (slot->occupied ? "generation-mismatch" : "empty-slot")
-                            : "unpublished-slot",
-                       tableSize, slot);
-    return makeReadyPipelineFuture();
-  }
-  perf::countPipelineCacheHit(perf::PipelineKind::Draw);
-  return slot->entry.future;
-}
-
-std::optional<ShaderVariantKey>
-Cache::drawPipelineKeyForHandle(core::PsoHandle handle) const noexcept {
-  if (!handle.valid()) {
-    return std::nullopt;
-  }
-  const PsoSlot* slot = drawSlotTable.lookup(handle.slot);
-  if (!slot || !slot->occupied || slot->generation != handle.generation) {
-    return std::nullopt;
-  }
-  return slot->key;
 }
 
 std::shared_future<WMT::Reference<WMT::RenderPipelineState>>
@@ -2139,336 +1648,6 @@ buildGammaApplyPresentPipeline(WMT::Reference<WMT::Device> device, bool opaqueAl
     }
     return pso;
   });
-}
-
-std::shared_future<WMT::Reference<WMT::RenderPipelineState>>
-Cache::getOrBuildDrawPipelineForState(WMT::Reference<WMT::Device> device,
-                                      const core::BackendLimits& limits,
-                                      resources::Pool& pool,
-                                      core::FlatDrawStateView state,
-                                      WMT::Reference<WMT::BinaryArchive>* archive,
-                                      const std::string* archivePath,
-                                      bool tileFfpMode,
-                                      bool argbufHybridMode,
-                                      bool argbufResourceArray,
-                                      bool argbufDirectCbufMode,
-                                      bool disableAlphaBlend,
-                                      std::optional<bool> forceTextureWhiteOverride,
-                                      bool fragmentlessDepthOnly) {
-  return getOrBuildDrawPipelineHandleForState(
-      device, limits, pool, state, archive, archivePath, tileFfpMode,
-      argbufHybridMode, argbufResourceArray, argbufDirectCbufMode,
-      disableAlphaBlend,
-      forceTextureWhiteOverride, fragmentlessDepthOnly).future;
-}
-
-ResolvedDrawPipelineState
-Cache::resolveDrawPipelineState(const core::BackendLimits& limits,
-                                resources::Pool& pool,
-                                core::FlatDrawStateView state,
-                                bool tileFfpMode,
-                                bool argbufHybridMode,
-                                bool argbufResourceArray,
-                                bool argbufDirectCbufMode,
-                                bool disableAlphaBlend,
-                                std::optional<bool> forceTextureWhiteOverride,
-                                bool fragmentlessDepthOnly) {
-  std::array<u32, core::kMaxRenderTargets> colorFormats{};
-  std::array<BlendAttachmentKey, core::kMaxRenderTargets> blendAttachments{};
-  u32 depthFormat = 0;
-  u32 stencilFormat = 0;
-  {
-    ScopedPerfCounter scope(
-        perf::countEncodeSlotPsoPrefetchDrawResolveFormatCpuTime);
-    const bool srgbWrite =
-        core::flatStateOr(state.hot->renderStates, core::RS_SRGB_WRITE_ENABLE, 0u) != 0;
-    auto resolvePixelFormat = [&](core::Handle handle) -> u32 {
-      if (!handle) {
-        return 0;
-      }
-      if (auto* surface = pool.findSurface(handle.value); surface) {
-        return static_cast<u32>(
-            dxmt9::convert::toPixelFormat(surface->desc.format, limits, srgbWrite));
-      }
-      return 0;
-    };
-
-    blendAttachments =
-        detail::makeBlendAttachmentKeys(state, debugForceVisibleDraw(), disableAlphaBlend);
-    for (std::size_t i = 0; i < core::kMaxRenderTargets; ++i) {
-      colorFormats[i] = resolvePixelFormat(state.hot->colorAttachments[i].handle);
-      blendAttachments[i].pixelFormat = colorFormats[i];
-      blendAttachments[i] =
-          detail::canonicalizeBlendAttachmentKey(blendAttachments[i]);
-    }
-    if (state.hot->depthStencil.handle) {
-      if (auto* surface = pool.findSurface(state.hot->depthStencil.handle.value);
-          surface && surface->desc.depthStencil) {
-        const auto pixelFormat =
-            static_cast<u32>(dxmt9::convert::toPixelFormat(surface->desc.format, limits));
-        depthFormat =
-            dxmt9::convert::formatHasDepthAspect(surface->desc.format) ? pixelFormat : 0u;
-        stencilFormat =
-            dxmt9::convert::formatHasStencilAspect(surface->desc.format) ? pixelFormat : 0u;
-      }
-    }
-  }
-  bool forceTextureWhiteForDebug = false;
-  ShaderVariantKey key{};
-  {
-    ScopedPerfCounter scope(
-        perf::countEncodeSlotPsoPrefetchDrawResolveVariantKeyCpuTime);
-    forceTextureWhiteForDebug =
-        forceTextureWhiteOverride.value_or(envFlag("DXMT_FORCE_TEXTURE_WHITE"));
-    key = makeShaderVariantKey(
-        state, colorFormats, blendAttachments, depthFormat, stencilFormat,
-        forceTextureWhiteOverride, tileFfpMode);
-    key.fetch4SamplerMask = fetch4SamplerMaskForDraw(pool, state, key.textureMask);
-    if (key.fetch4SamplerMask != 0u) {
-      key.hash = mix(mix(key.hash, 0x666574636834ull), key.fetch4SamplerMask);
-    }
-    key.sampledDepthTextureMask =
-        sampledDepthTextureMaskForDraw(pool, state, key.textureMask,
-                                       key.fetch4SamplerMask);
-    if (key.sampledDepthTextureMask != 0u) {
-      key.hash = mix(mix(key.hash, 0x64657074685f6d61ull),
-                     key.sampledDepthTextureMask);
-    }
-    // R-BACK-13.3: stamp the tile-FFP-mode bit onto the variant key so the
-    // tile-stage and fragment-stage variants share an FFPKeyPS but land in
-    // distinct cache entries.
-    key.tileFfpMode = tileFfpMode;
-    // R-BACK-12.22 / 12.23: stamp the argbuf-hybrid-mode bit so Stage 1
-    // and Stage 2 variants of the same shader compile separate PSOs.
-    key.argbufHybridMode = argbufHybridMode;
-    // R-BACK-12.22..12.26 (resource-array sub-mode): stamp the sub-bit only
-    // alongside argbufHybridMode so a stray true can never select the
-    // resource-array prelude on a Stage 1 PSO.
-    key.argbufResourceArray =
-        argbufHybridMode && argbufResourceArray &&
-        key.sampledDepthTextureMask == 0u &&
-        resourceArrayTextureBindingEligibleForDraw(pool, state, key.textureMask);
-    key.argbufDirectCbufMode =
-        argbufHybridMode && !key.argbufResourceArray && argbufDirectCbufMode;
-  }
-  drawshader::ShaderSourceContext shaderSource{};
-  {
-    ScopedPerfCounter scope(
-        perf::countEncodeSlotPsoPrefetchDrawResolveShaderContextCpuTime);
-    shaderSource =
-        drawshader::makeShaderSourceContext(state.shaderContext(), *state.hot);
-    // R-BACK-12.22..12.26 MSL routing — propagate the variant key bit into
-    // the source-emitter context so FFP and DXBC->MSL bodies read uniforms
-    // through `ArgbufLayout` at slot 30 instead of slots 0/3.
-    shaderSource.argbufHybridMode = argbufHybridMode;
-    shaderSource.argbufDirectCbufMode = key.argbufDirectCbufMode;
-    // R-BACK-12.22..12.26 (resource-array sub-mode): propagate the sub-bit so
-    // the emitters route texture/sampler reads through the slot-30 argbuf
-    // arrays + alias block. Mirrors the key bit exactly.
-    shaderSource.argbufResourceArray = key.argbufResourceArray;
-    // gap_d3d9 B.3: propagate the LOD-bias gate bit so the FFP and DXBC->MSL
-    // emitters declare the slot-4 SamplerLodBias param + thread bias() only when
-    // a sampler carries a non-zero LOD bias. makeShaderVariantKey already
-    // computed key.samplerLodBias from the same predicate the encoder bind reads.
-    shaderSource.samplerLodBias = key.samplerLodBias;
-    shaderSource.fetch4SamplerMask = key.fetch4SamplerMask;
-    shaderSource.sampledDepthTextureMask = key.sampledDepthTextureMask;
-    shaderSource.stripAlphaTestForDebug = envFlag("DXMT_DISABLE_ALPHA_TEST");
-    shaderSource.stripFogForDebug = envFlag("DXMT_DISABLE_FOG");
-    shaderSource.forceTextureWhiteForDebug = forceTextureWhiteForDebug;
-    shaderSource.forceTextureWhiteSamplerMaskForDebug =
-        debug::forceTextureWhiteSamplerMask();
-    shaderSource.forceSampledDepthWhiteForDebug =
-        envFlag("DXMT_FORCE_SAMPLED_DEPTH_WHITE");
-  }
-  {
-    ScopedPerfCounter scope(
-        perf::countEncodeSlotPsoPrefetchDrawResolveX8AlphaCpuTime);
-    stampX8AlphaOneTextureMask(
-        key, shaderSource,
-        x8AlphaOneTextureMask(pool, *state.hot, key.textureMask));
-  }
-  {
-    ScopedPerfCounter scope(
-        perf::countEncodeSlotPsoPrefetchDrawResolveVsoutLayoutCpuTime);
-    shaderSource.vsOutLayout = drawshader::resolveVSOutLayoutForShaderPair(shaderSource);
-    key.vsOutLayoutKey = shaders::vsoutLayoutKey(shaderSource.vsOutLayout);
-  }
-  if (fragmentlessDepthOnly) {
-    ScopedPerfCounter scope(
-        perf::countEncodeSlotPsoPrefetchDrawResolveFragmentlessCpuTime);
-    // H228: alpha test left the variant key, so the reject predicate reads
-    // the same single-source state predicate the key bit used to carry.
-    const bool alphaTestEnabled =
-        state::fragmentAlphaTestEnabled(state.hot->renderStates);
-    const char* rejectReason = nullptr;
-    if (tileFfpMode) {
-      rejectReason = "tile-ffp-mode";
-    } else if (alphaTestEnabled) {
-      rejectReason = "alpha-test";
-    } else if (key.alphaToCoverage) {
-      rejectReason = "alpha-to-coverage";
-    } else if (!fragmentlessDepthOnlyShaderSafe(shaderSource)) {
-      rejectReason = "fragment-side-effect";
-    }
-    fragmentlessDepthOnly = rejectReason == nullptr;
-    if (fragmentlessDepthOnly &&
-        !debug::probeFragmentlessDepthOnlyKeepVSOut()) {
-      shaderSource.vsOutLayout = shaders::positionOnlyVSOutLayout();
-      key.vsOutLayoutKey = shaders::vsoutLayoutKey(shaderSource.vsOutLayout);
-    }
-    key.fragmentlessDepthOnly = fragmentlessDepthOnly;
-    logFragmentlessDepthOnlyProbeDecision(
-        key, alphaTestEnabled, fragmentlessDepthOnly,
-        fragmentlessDepthOnly
-            ? (debug::probeFragmentlessDepthOnlyKeepVSOut()
-                   ? "accepted-keep-vsout"
-                   : "accepted")
-            : rejectReason);
-  }
-  key.fragmentlessDepthOnly = fragmentlessDepthOnly;
-  shaderSource.fragmentlessDepthOnly = fragmentlessDepthOnly;
-  return ResolvedDrawPipelineState{
-      .key = key,
-      .shaderSource = std::move(shaderSource),
-  };
-}
-
-DrawPipelineLookup
-Cache::getOrBuildDrawPipelineHandleForState(WMT::Reference<WMT::Device> device,
-                                            const core::BackendLimits& limits,
-                                            resources::Pool& pool,
-                                            core::FlatDrawStateView state,
-                                            WMT::Reference<WMT::BinaryArchive>* archive,
-                                            const std::string* archivePath,
-                                            bool tileFfpMode,
-                                            bool argbufHybridMode,
-                                            bool argbufResourceArray,
-                                            bool argbufDirectCbufMode,
-                                            bool disableAlphaBlend,
-                                            std::optional<bool> forceTextureWhiteOverride,
-                                            bool fragmentlessDepthOnly) {
-  auto resolved = resolveDrawPipelineState(
-      limits, pool, state, tileFfpMode, argbufHybridMode, argbufResourceArray,
-      argbufDirectCbufMode, disableAlphaBlend, forceTextureWhiteOverride,
-      fragmentlessDepthOnly);
-  return getOrBuildDrawPipelineHandle(device, resolved.key,
-                                      std::move(resolved.shaderSource), archive,
-                                      archivePath);
-}
-
-std::shared_future<WMT::Reference<WMT::RenderPipelineState>>
-Cache::getOrBuildTileFfpBaseColorPipelineForState(WMT::Reference<WMT::Device> device,
-                                                  const core::BackendLimits& limits,
-                                                  resources::Pool& pool,
-                                                  core::FlatDrawStateView state,
-                                                  WMT::Reference<WMT::BinaryArchive>* archive,
-                                                  const std::string* archivePath,
-                                                  std::optional<bool> forceTextureWhiteOverride) {
-  return getOrBuildTileFfpBaseColorPipelineHandleForState(
-      device, limits, pool, state, archive, archivePath,
-      forceTextureWhiteOverride).future;
-}
-
-DrawPipelineLookup
-Cache::getOrBuildTileFfpBaseColorPipelineHandleForState(
-    WMT::Reference<WMT::Device> device,
-    const core::BackendLimits& limits,
-    resources::Pool& pool,
-    core::FlatDrawStateView state,
-    WMT::Reference<WMT::BinaryArchive>* archive,
-    const std::string* archivePath,
-    std::optional<bool> forceTextureWhiteOverride) {
-  // R-BACK-13.1 — assemble the same render-pipeline key as the portable
-  // fragment path, then re-stamp it for the base-colour tile-FFP sub-variant:
-  //   * tileFfpBaseColor = true   -> distinct cache slot + source-strip gate
-  //   * tileFfpMode       = false -> this is an ordinary fragment PSO, not the
-  //                                  tile-descriptor build
-  //   * alphaToCoverage   = false -> the base draw must write every covered
-  //                                  fragment so the tile kernel can post-
-  //                                  process it; A2C belongs to the tile pass
-  // and turn on stripFogAlphaTestForTileBase in the emitter context so
-  // makeFfpPixelSource drops the fog blend and the alpha-test discard.
-  const bool srgbWrite =
-      core::flatStateOr(state.hot->renderStates, core::RS_SRGB_WRITE_ENABLE, 0u) != 0;
-  auto resolvePixelFormat = [&](core::Handle handle) -> u32 {
-    if (!handle) {
-      return 0;
-    }
-    if (auto* surface = pool.findSurface(handle.value); surface) {
-      return static_cast<u32>(
-          dxmt9::convert::toPixelFormat(surface->desc.format, limits, srgbWrite));
-    }
-    return 0;
-  };
-
-  std::array<u32, core::kMaxRenderTargets> colorFormats{};
-  auto blendAttachments = detail::makeBlendAttachmentKeys(state, debugForceVisibleDraw());
-  for (std::size_t i = 0; i < core::kMaxRenderTargets; ++i) {
-    colorFormats[i] = resolvePixelFormat(state.hot->colorAttachments[i].handle);
-    blendAttachments[i].pixelFormat = colorFormats[i];
-    blendAttachments[i] =
-        detail::canonicalizeBlendAttachmentKey(blendAttachments[i]);
-  }
-  u32 depthFormat = 0;
-  u32 stencilFormat = 0;
-  if (state.hot->depthStencil.handle) {
-    if (auto* surface = pool.findSurface(state.hot->depthStencil.handle.value);
-        surface && surface->desc.depthStencil) {
-      const auto pixelFormat =
-          static_cast<u32>(dxmt9::convert::toPixelFormat(surface->desc.format, limits));
-      depthFormat = dxmt9::convert::formatHasDepthAspect(surface->desc.format) ? pixelFormat : 0u;
-      stencilFormat =
-          dxmt9::convert::formatHasStencilAspect(surface->desc.format) ? pixelFormat : 0u;
-    }
-  }
-  const bool forceTextureWhiteForDebug =
-      forceTextureWhiteOverride.value_or(envFlag("DXMT_FORCE_TEXTURE_WHITE"));
-  auto key = makeShaderVariantKey(
-      state, colorFormats, blendAttachments, depthFormat, stencilFormat,
-      forceTextureWhiteOverride);
-  key.fetch4SamplerMask = fetch4SamplerMaskForDraw(pool, state, key.textureMask);
-  if (key.fetch4SamplerMask != 0u) {
-    key.hash = mix(mix(key.hash, 0x666574636834ull), key.fetch4SamplerMask);
-  }
-  key.sampledDepthTextureMask =
-      sampledDepthTextureMaskForDraw(pool, state, key.textureMask,
-                                     key.fetch4SamplerMask);
-  if (key.sampledDepthTextureMask != 0u) {
-    key.hash = mix(mix(key.hash, 0x64657074685f6d61ull),
-                   key.sampledDepthTextureMask);
-  }
-  // The resource-array ABI is homogeneous texture2d<float>; depth resources
-  // must use the direct lane until a depth-array ABI is proven.
-  key.argbufResourceArray = false;
-  key.tileFfpMode = false;
-  key.tileFfpBaseColor = true;
-  // A2C is applied by the tile pass (or, where the tile kernel cannot, the
-  // draw stays portable via selectTileFfpForPass). The base draw must not
-  // alpha-to-coverage, so force the descriptor bit off for this sub-variant.
-  key.alphaToCoverage = false;
-  drawshader::ShaderSourceContext shaderSource =
-      drawshader::makeShaderSourceContext(state.shaderContext(), *state.hot);
-  shaderSource.samplerLodBias = key.samplerLodBias;
-  shaderSource.fetch4SamplerMask = key.fetch4SamplerMask;
-  shaderSource.sampledDepthTextureMask = key.sampledDepthTextureMask;
-  shaderSource.stripAlphaTestForDebug = envFlag("DXMT_DISABLE_ALPHA_TEST");
-  shaderSource.stripFogForDebug = envFlag("DXMT_DISABLE_FOG");
-  shaderSource.forceTextureWhiteForDebug = forceTextureWhiteForDebug;
-  shaderSource.forceTextureWhiteSamplerMaskForDebug =
-      debug::forceTextureWhiteSamplerMask();
-  shaderSource.forceSampledDepthWhiteForDebug =
-      envFlag("DXMT_FORCE_SAMPLED_DEPTH_WHITE");
-  stampX8AlphaOneTextureMask(
-      key, shaderSource,
-      x8AlphaOneTextureMask(pool, *state.hot, key.textureMask));
-  // R-BACK-13.1: drop fog blend + alpha-test discard from the emitted FFP
-  // fragment; the tile kernel re-applies them over the rasterized base colour.
-  shaderSource.stripFogAlphaTestForTileBase = true;
-  shaderSource.vsOutLayout = drawshader::resolveVSOutLayoutForShaderPair(shaderSource);
-  key.vsOutLayoutKey = shaders::vsoutLayoutKey(shaderSource.vsOutLayout);
-  return getOrBuildDrawPipelineHandle(device, key, std::move(shaderSource),
-                                      archive, archivePath);
 }
 
 TileFfpSelection classifyTileFfpForPass(core::FlatDrawStateView state, bool supportsApple3) {
@@ -2567,17 +1746,6 @@ TileFfpSelection selectTileFfpForPass(core::FlatDrawStateView state, bool suppor
   return classifyTileFfpForPass(state, supportsApple3);
 }
 
-
-bool resolveArgbufDirectCbufEnabled(const char* envValue) noexcept {
-  if (!envValue) {
-    return true;
-  }
-  return envValue[0] != '\0' && std::strcmp(envValue, "0") != 0;
-}
-
-bool argbufDirectCbufEnabled() noexcept {
-  return argbufDirectCbufEnvEnabled();
-}
 
 ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
                                        std::span<const u32> colorFormats,

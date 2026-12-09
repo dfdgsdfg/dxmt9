@@ -1,6 +1,5 @@
 #pragma once
 
-#include "dxmt9_session_finalize_cause.hpp"
 #include "dxmt9/core_compat_draw_batch.hpp"
 
 #include <array>
@@ -62,23 +61,7 @@ struct SchedulingProgressFrontierSnapshot {
   std::uint64_t offloadPushWaitCurrent = 0;
   std::uint64_t offloadReplayInflightRaw = 0;
   std::uint64_t offloadReplayStage = 0;
-};
-
-void enterCpuReadyFirstLeaseWait(
-    bool admissionPressure, bool serialProgressAvailable,
-    std::uint64_t observedGeneration, std::uint64_t currentGeneration,
-    std::uint64_t headSeq, std::uint64_t headSourceOrdinal);
-void updateCpuReadyFirstLeaseWaitGenerations(
-    std::uint64_t observedGeneration, std::uint64_t currentGeneration);
-void enterCpuReadyArenaAdmissionWait();
-void exitCpuReadyArenaAdmissionWait(bool retry);
-void enterOffloadDrainWait();
-void exitOffloadDrainWait();
-void enterOffloadPushWait();
-void exitOffloadPushWait();
-void recordOffloadReplayInflightRaw(bool inFlight);
-void recordOffloadReplayStage(OffloadReplayStage stage);
-SchedulingProgressFrontierSnapshot snapshotSchedulingProgressFrontier();
+};SchedulingProgressFrontierSnapshot snapshotSchedulingProgressFrontier();
 void reportSchedulingProgressThreshold();
 
 enum class PipelineKind : std::uint8_t {
@@ -271,28 +254,7 @@ enum class DirectChunkSlotReplayOutcome : std::uint8_t {
   CommitFailed,
   Committed,
   Count,
-};
-void recordDirectChunkSlotReplayDisposition(
-    DirectChunkSlotReplayDisposition disposition,
-    DirectChunkSlotReplayOutcome outcome, std::uint64_t records,
-    std::uint64_t wireBytes);
-// Direct whole-range gate telemetry. Cheap rejection is decided before queue
-// admission/materialization; post-materialization fallback means the private
-// final-slot transaction was entered and then rolled back before compatibility
-// replay took ownership.
-// Empty-slot storage provisioning (R-BACK-2.104). Count-only and perf-gated.
-// `provisionFailed` targets zero and means staged allocation did not publish;
-// `provisionSkippedNonEmpty` targets zero: a non-zero row means a slot carried
-// no commands but was not empty in every direct dimension, so provisioning
-// declined to reallocate and the exact per-transaction reserve stood alone.
-// `sourceExceedsBudget` is the *expected* residual: a source whose own exact
-// plan is larger than the bounded slot budget, i.e. a genuine budget rotation
-// rather than an artefact of exact-fit reservation.
-void recordDirectSlotCapacityLease(std::uint64_t retainedBytes,
-                                   std::uint64_t stagedBytes,
-                                   bool generationAdvanced,
-                                   bool rolledBack);
-// Lease-span routing observability (R-BACK-2.102). Count-only and perf-gated:
+};// Lease-span routing observability (R-BACK-2.102). Count-only and perf-gated:
 // `ordinaryFallbackDraws` and `soaGrowthAfterReserve` both target zero, so a
 // non-zero row is the signal that a direct span degraded or that a reserved
 // destination grew inside its transaction.
@@ -320,10 +282,6 @@ struct ReplayEmissionPlanObservation {
   std::uint64_t capacityDimensionAddVisits = 0;
   std::uint64_t capacityDimensionNonzeroVisits = 0;
 };
-
-void recordReplayEmissionPlanObservation(
-    const ReplayEmissionPlanObservation& observation);
-
 // Compatibility-lane draw-run island batching (see
 // include/dxmt9/core_compat_draw_batch.hpp). `published` counts queue
 // acquisitions: one per island, however many draws it folded.
@@ -460,9 +418,6 @@ struct RenderTapeReplaySnapshot {
   std::uint64_t gpuErrors = 0;
 };
 
-RenderTapeReplaySnapshot snapshotRenderTapeReplay() noexcept;
-
-
 // Typed breakdown of `parallel_pass_adapter_certificate_invalid`, keyed by
 // the `ParallelPassSemanticPlanFailure` checkpoint that rejected the
 // candidate. The fields sum to the aggregate counter
@@ -510,29 +465,7 @@ struct ParallelPassAdapterSelectionSnapshot {
 };
 
 ParallelPassAdapterSelectionSnapshot
-snapshotParallelPassAdapterSelection() noexcept;
-void recordPostEncodeReceiptDepth(std::uint64_t depth,
-                                  std::uint64_t peak);
-void recordGpuOutstandingCompletionSources(std::uint64_t count);
-void recordCpuReadySessionLeaseUsed(std::uint64_t usedSources,
-                                    std::uint64_t usedPages,
-                                    std::uint64_t usedBytes,
-                                    std::uint64_t usedDraws,
-                                    std::uint64_t slackSources,
-                                    std::uint64_t slackPages,
-                                    std::uint64_t slackBytes,
-                                    std::uint64_t slackDraws);
-void recordCpuReadySessionCapRequirement(
-    CpuReadySessionCapRequirementAxes axes,
-    std::uint64_t predecessorSources,
-    std::uint64_t predecessorPages,
-    std::uint64_t candidatePayloadPages,
-    std::uint64_t candidateWrapPaddingPages,
-    std::uint64_t candidateRequiredPages,
-    std::uint64_t requiredTotalSources,
-    std::uint64_t requiredTotalPages);
-void recordCpuReadyRetainedHeadWait(std::uint64_t nanoseconds);
-enum class CpuReadyMultiSourceFallbackReason : std::uint8_t {
+snapshotParallelPassAdapterSelection() noexcept;enum class CpuReadyMultiSourceFallbackReason : std::uint8_t {
   Eligibility,
   NaturalPlan,
   InvalidPlan,
@@ -581,36 +514,7 @@ struct CpuReadyMultiSourceSeedMergeAttribution {
   std::uint64_t commandAfter = 0;
   std::uint64_t emptyIntervening = 0;
   bool missing = false;
-};
-void recordCpuReadyMultiSourcePlannerOutcome(
-    CpuReadyMultiSourcePlannerOutcome outcome,
-    CpuReadyMultiSourcePlannerMerge merge,
-    std::uint32_t firstMatchingPassDistance,
-    CpuReadyMultiSourceSeedMergeAttribution seedAttribution,
-    bool seedSecondNonDraw,
-    bool seedBlockedCycle);
-void recordCpuReadyMultiSourceCompletionRegistration(
-    std::uint64_t sources, bool fifoValid);
-void countEncodeSlotPsoPrefetchDrawResolveFormatCpuTime(std::uint64_t nanoseconds);
-void countEncodeSlotPsoPrefetchDrawResolveVariantKeyCpuTime(std::uint64_t nanoseconds);
-void countEncodeSlotPsoPrefetchDrawResolveShaderContextCpuTime(std::uint64_t nanoseconds);
-void countEncodeSlotPsoPrefetchDrawResolveX8AlphaCpuTime(std::uint64_t nanoseconds);
-void countEncodeSlotPsoPrefetchDrawResolveVsoutLayoutCpuTime(std::uint64_t nanoseconds);
-void countEncodeSlotPsoPrefetchDrawResolveFragmentlessCpuTime(std::uint64_t nanoseconds);
-void countCommandBuffer();
-// R-BACK-2.29..2.32: a single chunk may commit through a chain of
-// MTLCommandBuffer instances. countSubCommandBufferCommit() fires once per
-// mid-chunk commit (the chain's tail commit is already accounted for via
-// countCommandBuffer / commit-cpu-time), and the chunk's local sub-CB
-// count is folded into chunkSubCBCountMax at the chunk's exit so the
-// table surfaces both total mid-chunk commits and the worst-case per-chunk
-// chain length.
-// R-BACK-2.29..2.32 — fold a chunk's local sub-CB chain length into the
-// chunkSubCBCountMax atomic via updateMax. Encode thread calls this once
-// at encodeChunk exit; not a counting-style helper, so it is excluded from
-// the audit_perf_counter_callsites.py count*() rule by name.
-void recordChunkSubCBCount(std::uint64_t perChunkCount);
-void countGpuCommandBufferError();
+};void countCommandBuffer();void countGpuCommandBufferError();
 void countMetalBuffer(std::size_t bytes);
 // R-BACK-39.2 (Task B11, L1 subset) — frame-graph observe-path counters,
 // driven from FrameGraphBackend's observe path
@@ -639,34 +543,19 @@ struct FramegraphSourceLocalPassCoalesceDiagnostic {
   std::uint64_t semanticIntervener = 0;
   std::uint64_t commandlessIntervener = 0;
   std::uint64_t commandlessReturn = 0;
-};
-void recordFramegraphSourceLocalPassCoalesce(
-    FramegraphSourceProvenance provenance, bool sourceIdentityKnown,
-    FramegraphSourceLocalPassCoalesceDiagnostic diagnostic);
-enum class FramegraphSourceLocalReplayOutcome : std::uint8_t {
+};enum class FramegraphSourceLocalReplayOutcome : std::uint8_t {
   FinalInvalid,
   // The final source-local command order is natural. A DCE-only drop may still
   // activate a replay plan without changing that order.
   FinalNaturalOrder,
   // A reordered plan was installed in EncodeChunkOptions and passed to encode.
   FinalReorderedActivated,
-};
-void recordFramegraphSourceLocalReplayOutcome(
-    FramegraphSourceLocalReplayOutcome outcome,
-    std::uint64_t candidates, std::uint64_t merged);
-enum class FramegraphSourceLocalFrontierRollbackReason : std::uint8_t {
+};enum class FramegraphSourceLocalFrontierRollbackReason : std::uint8_t {
   InvalidPlan,
   LiveSetMismatch,
   DuplicateCommand,
   MovedHeadUnproved,
-};
-// A single typed recorder updates both the broad FrontierRollback outcome and
-// its mutually exclusive reason, preserving all three conservation axes by
-// construction.
-void recordFramegraphSourceLocalFrontierRollback(
-    FramegraphSourceLocalFrontierRollbackReason reason,
-    std::uint64_t candidates, std::uint64_t merged);
-// Production active-render planning diagnostics. One typed call keeps the
+};// Production active-render planning diagnostics. One typed call keeps the
 // encode hot path free of strings and maps each conservative decision to a
 // stable report key.
 enum class FramegraphActiveRenderSeedOutcome : std::uint8_t {
@@ -689,12 +578,7 @@ enum class FramegraphActiveRenderSeedOutcome : std::uint8_t {
 void countPipelineBuild();
 void countPipelineCacheHit(PipelineKind kind);
 void countPipelineCacheMiss(PipelineKind kind);
-void countPipelineBuild(PipelineKind kind);
-void recordDrawPsoSlotCount(std::uint64_t count);
-void countDrawPsoSlotExhausted();
-void countDrawPsoVariantArgbufStage2();
-void countDrawPsoVariantTileFfp();
-void recordSourceLibraryEntryCount(std::uint64_t count);
+void countPipelineBuild(PipelineKind kind);void recordSourceLibraryEntryCount(std::uint64_t count);
 enum class PsoCacheLookupDisposition : std::uint8_t {
   Hit,
   Miss,
@@ -743,11 +627,7 @@ void recordPsoCacheFinalLookup(PsoCacheLookupDisposition disposition,
 void recordPsoCacheFinalInsertion() noexcept;
 void recordPsoCacheSourceGeneration(bool success,
                                      std::uint64_t sourceBytes) noexcept;
-void recordPsoCacheSourceLibraryLookup(bool hit, bool insertion) noexcept;
-void recordPsoCacheSlotPublication(std::uint64_t publishNanoseconds,
-                                   bool segmentAllocated,
-                                   std::uint64_t segmentBytes) noexcept;
-void recordPsoCacheDiagnosticTrackerOverflow() noexcept;
+void recordPsoCacheSourceLibraryLookup(bool hit, bool insertion) noexcept;void recordPsoCacheDiagnosticTrackerOverflow() noexcept;
 void recordPsoCacheDistinctKeyAxis(PsoCacheKeyAxis axis) noexcept;
 void recordPsoBackendDistinctIdentityAxis(
     PsoBackendIdentityAxis axis) noexcept;
@@ -1082,8 +962,6 @@ struct FramegraphObserveSnapshot {
   std::uint64_t resourcesMemoryless = 0;
   std::uint64_t dagDumpsWritten = 0;
 };
-FramegraphObserveSnapshot snapshotFramegraphObserve();
-
 struct FramegraphActiveRenderSeedSnapshot {
   std::uint64_t snapshotAbsent = 0;
   std::uint64_t snapshotIncomplete = 0;
@@ -1101,8 +979,6 @@ struct FramegraphActiveRenderSeedSnapshot {
   std::uint64_t fallbackDuplicateCommand = 0;
   std::uint64_t replayActivated = 0;
 };
-FramegraphActiveRenderSeedSnapshot snapshotFramegraphActiveRenderSeed();
-
 struct FramegraphSourceLocalPassCoalesceSnapshot {
   std::uint64_t candidates = 0;
   std::uint64_t merged = 0;
@@ -1123,9 +999,6 @@ struct FramegraphSourceLocalPassCoalesceSnapshot {
   std::uint64_t identityKnownCandidates = 0;
   std::uint64_t identityMissingCandidates = 0;
 };
-FramegraphSourceLocalPassCoalesceSnapshot
-snapshotFramegraphSourceLocalPassCoalesce();
-
 struct FramegraphSourceLocalReplayOutcomeCount {
   std::uint64_t sources = 0;
   std::uint64_t candidates = 0;
@@ -1141,17 +1014,11 @@ struct FramegraphSourceLocalReplayOutcomeSnapshot {
   FramegraphSourceLocalReplayOutcomeCount finalNaturalOrder{};
   FramegraphSourceLocalReplayOutcomeCount finalReorderedActivated{};
 };
-FramegraphSourceLocalReplayOutcomeSnapshot
-snapshotFramegraphSourceLocalReplayOutcome();
-
 struct CpuReadyMultiSourceSeedNaturalDistanceSnapshot {
   std::uint64_t missing = 0;
   std::uint64_t adjacent = 0;
   std::uint64_t intervening = 0;
 };
-CpuReadyMultiSourceSeedNaturalDistanceSnapshot
-snapshotCpuReadyMultiSourceSeedNaturalDistance();
-
 struct CpuReadyMultiSourceSeedNaturalAttributionSnapshot {
   std::uint64_t mergeOperations = 0;
   std::uint64_t mergeDistanceTotal = 0;
@@ -1165,9 +1032,6 @@ struct CpuReadyMultiSourceSeedNaturalAttributionSnapshot {
   std::uint64_t multiMerge = 0;
   std::uint64_t missing = 0;
 };
-CpuReadyMultiSourceSeedNaturalAttributionSnapshot
-snapshotCpuReadyMultiSourceSeedNaturalAttribution();
-
 struct CpuReadyMultiSourceSourceLocalFallbackSnapshot {
   std::uint64_t naturalStarted = 0;
   std::uint64_t naturalCompleted = 0;
@@ -1176,9 +1040,6 @@ struct CpuReadyMultiSourceSourceLocalFallbackSnapshot {
   std::uint64_t permutationCompleted = 0;
   std::uint64_t permutationSources = 0;
 };
-CpuReadyMultiSourceSourceLocalFallbackSnapshot
-snapshotCpuReadyMultiSourceSourceLocalFallback();
-
 struct RenderPassNaturalFallbackAttributionSnapshot {
   std::uint64_t begins = 0;
   std::uint64_t sameWindowDistance1 = 0;
@@ -1200,9 +1061,6 @@ struct RenderPassNaturalFallbackAttributionSnapshot {
   std::uint64_t seedBridgeDistance2 = 0;
   std::uint64_t seedBridgeDistance3To4 = 0;
 };
-RenderPassNaturalFallbackAttributionSnapshot
-snapshotRenderPassNaturalFallbackAttribution();
-
 struct RenderPassCloseAttributionSnapshot {
   std::uint64_t finalSessionCap = 0;
   std::uint64_t finalIndependent = 0;
@@ -1245,9 +1103,6 @@ struct RenderPassShortReentryAttributionSnapshot {
   std::uint64_t clearOpenNaturalCrossPriorStoreBytes = 0;
   std::uint64_t clearOpenNaturalCrossCurrentLoadBytes = 0;
 };
-RenderPassShortReentryAttributionSnapshot
-snapshotRenderPassShortReentryAttribution();
-
 struct RenderPassStoreAccountingSnapshot {
   std::uint64_t colorStore = 0;
   std::uint64_t colorDontCare = 0;
@@ -1257,14 +1112,6 @@ struct RenderPassStoreAccountingSnapshot {
   std::uint64_t stencilDontCare = 0;
   std::uint64_t tilePreservationBytes = 0;
 };
-RenderPassStoreAccountingSnapshot snapshotRenderPassStoreAccounting();
-
-// Test-only seam for the queue-owned CPU-ready session lease.  The production
-// counter remains private; this exposes only the live count needed by the
-// terminal-drain proof, not the mutable counter storage.
-std::uint64_t cpuReadySessionLeaseCurrent();
-std::uint64_t cpuReadySessionHeadAppended();
-
 struct CpuReadySupplySnapshot {
   std::uint64_t legacyReplayEntryToPublish = 0;
   std::uint64_t legacyPublishToDequeue = 0;
@@ -1272,9 +1119,7 @@ struct CpuReadySupplySnapshot {
   std::uint64_t arenaPublishToDequeue = 0;
   std::uint64_t attributionMisses = 0;
   std::uint64_t ledgerOverflows = 0;
-};
-CpuReadySupplySnapshot snapshotCpuReadySupply();
-}  // namespace test
+};}  // namespace test
 
 // R-BACK-3.7 / 3.8 / 4.8 — MTLBinaryArchive prewarming counters.
 void countPrewarmEntriesLoaded(std::uint64_t entries);
@@ -1359,13 +1204,6 @@ void countRenderPassStoreActionStencil(std::uint32_t action);
 // R-BACK-44.7 — a queued mutation task released without application by a
 // teardown/fail-stop drain. Its draws are discarded on the same paths.
 void countSyncWait(std::uint64_t nanoseconds);
-void recordCpuReadyTapeStats(std::uint64_t residentSources,
-                             std::uint64_t residentPages,
-                             std::uint64_t readyEntries,
-                             std::uint64_t admissionCloses,
-                             std::uint64_t admissionReopens,
-                             std::uint64_t wrapPaddingPages);
-
 // Source-qualified supply timing for the CPU-ready tape.  These are
 // observation-only counters: the queue pairs a bounded SourceRef/control
 // identity and reports a sample only after both edges are present.  Arena
@@ -1379,12 +1217,7 @@ enum class CpuReadySupplyClass : std::uint8_t {
 enum class CpuReadySupplyStage : std::uint8_t {
   ReplayEntryToPublish,
   PublishToEncodeDequeue,
-};
-
-void recordCpuReadySupplyLatency(CpuReadySupplyClass sourceClass,
-                                 CpuReadySupplyStage stage,
-                                 std::uint64_t nanoseconds);
-// R-BACK-5.11 — MANAGED buffer CPU-shadow upload/backing-version outcomes.
+};// R-BACK-5.11 — MANAGED buffer CPU-shadow upload/backing-version outcomes.
 void countManagedBufferUpload(std::uint64_t bytes);
 void countManagedBufferBackingInPlace();
 void countManagedBufferBackingReuse();
@@ -1916,11 +1749,4 @@ struct EncoderBreakdown {
   std::uint64_t transientIndexStagedIbBytes = 0;
   std::array<EncoderStreamBreakdown, kEncoderBreakdownMaxStreams> streams{};
 };
-
-bool encoderBreakdownEnabled();
-std::uint64_t encoderBreakdownSeqFilter();
-bool encoderBreakdownSeqFilterActive();
-bool encoderBreakdownSeqAllowed(std::uint64_t seq);
-void emitEncoderBreakdown(const EncoderBreakdown& breakdown);
-
 }  // namespace dxmt9::perf

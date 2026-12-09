@@ -76,7 +76,6 @@ dxmt9_runtime_srcs = files(
   'dxmt9_compat.cpp',
   'dxmt9_capture.mm',
   'dxmt9_blit_encoders.mm',
-  'dxmt9_debug_alloc_guard.cpp',
   'dxmt9_debug_trace.cpp',
   'dxmt9_device.mm',
   'dxmt9_draw_state.cpp',
@@ -105,21 +104,7 @@ dxmt9_runtime_srcs = files(
 ) + dxmt9_shader_pipeline_srcs
 
 dxmt9_runtime_internal_inc = include_directories('.', '..')
-
-# Per-draw heap-allocation guard. The `auto` feature value derives from
-# buildtype: enabled only for explicit `buildtype=debug`. Repo default
-# (`debugoptimized`) leaves the guard compiled out so CI behaves as before.
-# Manual override via `-Ddxmt9_per_draw_alloc_guard=enabled|disabled` always
-# wins. Runtime behavior (when compiled in): guard is ON by default; set
-# DXMT_DEBUG_NO_PER_DRAW_ALLOC=0 in the env to opt out.
-dxmt9_per_draw_alloc_guard_opt = get_option('dxmt9_per_draw_alloc_guard')
-if dxmt9_per_draw_alloc_guard_opt.enabled() or (
-  dxmt9_per_draw_alloc_guard_opt.auto() and get_option('buildtype') == 'debug'
-)
-  dxmt9_runtime_cpp_args = ['-DDXMT_DEBUG_NO_PER_DRAW_ALLOC=1']
-else
-  dxmt9_runtime_cpp_args = []
-endif
+dxmt9_runtime_cpp_args = []
 
 dxmt9_shader_service_core_lib = static_library(
   'dxmt9_shader_service_core',

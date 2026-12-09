@@ -232,6 +232,6 @@ branch (null / empty env counts as set, only explicit `0` demotes).
 is selected (those branches do not consult `presentDequeuedSeqId_`). See
 `dxmt9::resolveBoundaryPolicy` in `src/dxmt9/dxmt9_presenter.hpp`,
 the switch in `CommandQueue::presentBoundary`
-(`src/dxmt9/dxmt9_command_queue.cpp`), the AfterAcquire site in
-`src/dxmt9/dxmt9_draw_encoder.mm`, and the matrix spec
+(`src/dxmt9/dxmt9_command_queue.mm`), the AfterAcquire site in
+`src/dxmt9/dxmt9_direct_metal_draw.mm`, and the matrix spec
 `tests/native/backend/present_boundary_policy_spec.cpp`.

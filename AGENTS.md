@@ -44,9 +44,10 @@ split is the central design constraint and is enforced by code review:
 
 **Data flow (per draw/state):** the PE side (`src/d3d9/d3d9_pe_*.cpp`,
 `d3d9_pe_recorder.hpp`) records D3D9 calls into bounded, pointer-free,
-schema-stable chunk records → bridged via `winemetal_dxmt9.dll` →
-`src/d3d9/device_c_chunk_replay.cpp` / `device_c_record_replay.cpp` replays them
-on the unix side → `src/dxmt9/` encodes into Metal command buffers.
+schema-stable chunk records → bridged via `winemetal_dxmt9.dll` (and persistent
+shared command/upload/query rings) → `src/d3d9/device_c_chunk_replay.cpp` /
+`device_c_direct_wire_ingress.cpp` replays them on the unix side →
+`src/dxmt9/` encodes directly into Metal command buffers.
 
 Key boundaries, all enforced (see `codebase_conventions.rules.md`):
 - **PE-side code must not call Metal/Objective-C/macOS APIs.** It only records
@@ -57,12 +58,13 @@ Key boundaries, all enforced (see `codebase_conventions.rules.md`):
   resources before the queue completion waterline passes their last use. The
   concurrent subsystems are formally verified in TLA+ (`specs/verification/`).
 
-`src/dxmt9/` runtime internals: `dxmt9_command_queue` / `dxmt9_queue` (submission
-+ completion waterline), `dxmt9_draw_encoder_draw.mm` (per-draw encode),
-`dxmt9_pipeline_cache` (PSO cache + FFP/tile-FFP selection), `dxmt9_presenter.mm`
-(owns `CAMetalLayer` + drawable + acquire/boundary policy),
-`dxmt9_blit_encoders`, `dxmt9_capture` / `dxmt9_signposts` / `dxmt9_perf_counters`
-(debug surfaces).
+`src/dxmt9/` runtime internals: `dxmt9_command_queue.mm` (submission
++ completion waterline + `MTLResidencySet`), `dxmt9_direct_metal_draw.mm` /
+`dxmt9_direct_metal_pass.mm` (DirectWire pass/draw encode),
+`dxmt9_pipeline_cache.mm` (PSO cache + FFP/tile-FFP selection + lookahead
+async PSO prefetch), `dxmt9_presenter.mm` (owns `CAMetalLayer` + drawable +
+acquire/boundary policy), `dxmt9_blit_encoders.mm`, `dxmt9_capture` /
+`dxmt9_signposts` / `dxmt9_perf_counters` (debug surfaces).
 
 ### Generated bridge — do not hand-edit
 

@@ -14,39 +14,6 @@
 #include <thread>
 
 namespace {
-bool dxmt9SharedUploadRingEnabled() noexcept {
-  static const bool enabled = []() {
-    const char* env = std::getenv("DXMT9_SHARED_UPLOAD_RING");
-    if (!env || !*env) {
-      return true;
-    }
-    return dxmt9::util::getenvFlag("DXMT9_SHARED_UPLOAD_RING");
-  }();
-  return enabled;
-}
-
-bool dxmt9SharedCommandRingEnabled() noexcept {
-  static const bool enabled = []() {
-    const char* env = std::getenv("DXMT9_SHARED_COMMAND_RING");
-    if (!env || !*env) {
-      return true;
-    }
-    return dxmt9::util::getenvFlag("DXMT9_SHARED_COMMAND_RING");
-  }();
-  return enabled;
-}
-
-bool dxmt9SharedCommandRingEventlessEnabled() noexcept {
-  static const bool enabled = []() {
-    const char* env = std::getenv("DXMT9_SHARED_COMMAND_RING_EVENTLESS");
-    if (!env || !*env) {
-      return true;
-    }
-    return dxmt9::util::getenvFlag("DXMT9_SHARED_COMMAND_RING_EVENTLESS");
-  }();
-  return enabled;
-}
-
 bool reasonCanSkipCommandRingDoorbell(PeRecorderFlushReason reason) noexcept {
   switch (reason) {
     case PeRecorderFlushReason::CapacityPre:
@@ -97,27 +64,6 @@ bool tryAllocSharedUploadRingAt(std::uint32_t writePos,
   return false;
 }
 
-bool dxmt9PeStageNoOverwriteBuffersEnabled() noexcept {
-  static const bool enabled = []() {
-    const char* env = std::getenv("DXMT9_PE_STAGE_NOOVERWRITE_BUFFERS");
-    if (!env || !*env) {
-      return true;
-    }
-    return dxmt9::util::getenvFlag("DXMT9_PE_STAGE_NOOVERWRITE_BUFFERS");
-  }();
-  return enabled;
-}
-
-bool dxmt9PeStageDiscardBuffersEnabled() noexcept {
-  static const bool enabled = []() {
-    const char* env = std::getenv("DXMT9_PE_STAGE_DISCARD_BUFFERS");
-    if (!env || !*env) {
-      return true;
-    }
-    return dxmt9::util::getenvFlag("DXMT9_PE_STAGE_DISCARD_BUFFERS");
-  }();
-  return enabled;
-}
 }  // namespace
 
 PeProductionSemanticBatchOwner* D3D9DeviceImpl::semanticBatchOwner() noexcept {
@@ -972,7 +918,6 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
               const bool willAdvanceEpoch =
                   semanticOwner->willAdvanceRetainerEpoch(baseAdvanceEpoch);
               const bool needSyncDoorbell =
-                  !dxmt9SharedCommandRingEventlessEnabled() ||
                   dxmt9PeRecorderFaultsEnabled() ||
                   syncRequired ||
                   willAdvanceEpoch ||
@@ -1216,10 +1161,8 @@ bool D3D9DeviceImpl::TryAcquireStagedDynamicForChild(
     void** outPtr,
     std::uint32_t& outSrcOffset) noexcept {
     (void)dstOffset;
-    const bool pathEnabled = isDiscard
-        ? dxmt9PeStageDiscardBuffersEnabled()
-        : dxmt9PeStageNoOverwriteBuffersEnabled();
-    if (!pathEnabled || !outPtr ||
+    (void)isDiscard;
+    if (!outPtr ||
         size == 0u || size > kPeStagedMaxSingleRange || !buffer.valid() ||
         !semanticRecorderState_) {
         return false;
@@ -1236,7 +1179,7 @@ bool D3D9DeviceImpl::TryAcquireStagedDynamicForChild(
     if (!state.sharedUploadRingChecked) {
         state.sharedUploadRingChecked = true;
         const auto* sp = state.sharedQueueProgress;
-        if (dxmt9SharedUploadRingEnabled() && sp != nullptr &&
+        if (sp != nullptr &&
             (__atomic_load_n(&sp->sharedFlags, __ATOMIC_ACQUIRE) &
              D9C_SHARED_PROGRESS_FLAG_UPLOAD_RING) != 0u &&
             sp->sharedUploadRingAddr != 0u &&
@@ -1540,7 +1483,7 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(
       if (!sr->sharedCommandRingChecked) {
         sr->sharedCommandRingChecked = true;
         const auto* sp = sr->sharedQueueProgress;
-        if (dxmt9SharedCommandRingEnabled() && sp != nullptr &&
+        if (sp != nullptr &&
             (__atomic_load_n(&sp->sharedFlags, __ATOMIC_ACQUIRE) &
              D9C_SHARED_PROGRESS_FLAG_COMMAND_RING) != 0u &&
             sp->sharedCommandRingAddr != 0u &&

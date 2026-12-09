@@ -3,7 +3,6 @@
 #include "device_c_direct_wire_ingress.hpp"
 #include "dxmt9/dxmt9_device.hpp"
 #include "device_c_direct_queue.hpp"
-#include "dxmt9/mutation_composition_observer.hpp"
 
 #include <cstdint>
 #include <cstring>
@@ -22,11 +21,6 @@ D9CDevice::~D9CDevice() {
       upper->unregisterDirectAdapters();
     }
     directWireSlabPool.reset();
-  }
-  if (mutationCompositionObserver) {
-    mutationCompositionObserver->observeGlobalBarrier(
-        dxmt9::resources::mutation_observer::BarrierReason::DestroyReset);
-    mutationCompositionObserver->finalize();
   }
   if (iface) {
     iface->Release();
@@ -154,10 +148,6 @@ extern "C" int32_t dxmt9c_device_reset(D9CDevice* d, const D9CPresentParams* pp)
   }
   // The PE bridge wrapper drains deferred replay before entering this provider
   // reset path; cancel only after that ordering point is established.
-  if (d && d->mutationCompositionObserver) {
-    d->mutationCompositionObserver->observeGlobalBarrier(
-        dxmt9::resources::mutation_observer::BarrierReason::DestroyReset);
-  }
   if (d->directWireEnabled && !dxmt9::d3d9::drainDirectQueue(d))
     return dxmt9::core::D3DERR_DEVICELOST;
   const int32_t hr = d->iface->Reset(ppFromC(*pp));
@@ -177,10 +167,6 @@ extern "C" int32_t dxmt9c_device_reset_ex(D9CDevice* d, const D9CPresentParams* 
   }
   // The PE bridge wrapper drains deferred replay before entering this provider
   // reset path; cancel only after that ordering point is established.
-  if (d && d->mutationCompositionObserver) {
-    d->mutationCompositionObserver->observeGlobalBarrier(
-        dxmt9::resources::mutation_observer::BarrierReason::DestroyReset);
-  }
   if (d->directWireEnabled && !dxmt9::d3d9::drainDirectQueue(d))
     return dxmt9::core::D3DERR_DEVICELOST;
   auto params = ppFromC(*pp);
