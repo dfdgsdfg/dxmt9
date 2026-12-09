@@ -665,7 +665,7 @@ Presenter::EncodeResult Presenter::encodeCommands(WMT::CommandBuffer& commandBuf
     info.compare_function = WMTCompareFunctionNever;
     info.lod_max_clamp = 1e9f;
     info.normalized_coords = true;
-    sampler_ = WMT::Reference<WMT::Device>{device_}.newSamplerState(info);
+    sampler_ = metal_direct::newSamplerStateDirect(device_, info);
   }
 
   presentimpl::traceEvent("nextDrawable.begin", params.seqId, hwnd_);
@@ -776,7 +776,6 @@ Presenter::EncodeResult Presenter::encodeCommands(WMT::CommandBuffer& commandBuf
 
   if (!encodedPrimary) {
     id<MTLRenderCommandEncoder> mtlEncoder = nil;
-    WMT::Reference<WMT::RenderCommandEncoder> sampleEncoderOwner{};
     if (params.sampleBufferAttachments.empty()) {
       MTLRenderPassDescriptor* desc = [[MTLRenderPassDescriptor alloc] init];
       if (desc) {
@@ -805,9 +804,7 @@ Presenter::EncodeResult Presenter::encodeCommands(WMT::CommandBuffer& commandBuf
       }
       passInfo.colors[0].store_action = WMTStoreActionStore;
       attachCounterSampleBuffers(passInfo, params.sampleBufferAttachments);
-      sampleEncoderOwner = commandBuffer.renderCommandEncoder(passInfo);
-      mtlEncoder = metal_direct::mtlRenderEncoder(
-          WMT::RenderCommandEncoder{sampleEncoderOwner.handle});
+      mtlEncoder = metal_direct::renderCommandEncoderDirect(commandBuffer, passInfo);
     }
     if (!mtlEncoder) {
       presentimpl::traceEvent("encoder.nil", params.seqId, hwnd_);

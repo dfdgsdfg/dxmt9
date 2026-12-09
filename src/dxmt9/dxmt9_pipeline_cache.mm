@@ -1,6 +1,7 @@
 #include "dxmt9_pipeline_cache.hpp"
 #include "dxmt9/assert.hpp"
 #include "dxmt9_archive_prewarm.hpp"
+#include "dxmt9_async_pso_prefetch.hpp"
 #include "dxmt9_debug_trace.hpp"
 #include "dxmt9_draw_shader.hpp"
 #include "dxmt9_draw_state.hpp"
@@ -463,92 +464,8 @@ core::DepthStencilHandle internDepthStencilHandleLocked(
   return handle;
 }
 
-template <typename Result>
-class CompileQueue {
- public:
-  CompileQueue() {
-    std::size_t workers = 0;
-    if (const char* env = std::getenv("DXMT9_PSO_COMPILE_THREADS");
-        env && env[0] != '\0') {
-      char* end = nullptr;
-      const auto parsed = std::strtoull(env, &end, 10);
-      if (end != env) {
-        workers = static_cast<std::size_t>(parsed);
-      }
-    }
-    if (workers == 0) {
-      const auto hw = std::thread::hardware_concurrency();
-      workers = hw == 0 ? 2u : std::min<std::size_t>(4u, std::max<std::size_t>(2u, hw / 2u));
-    }
-    workers = std::clamp<std::size_t>(workers, 1u, 8u);
-    workers_.reserve(workers);
-    for (std::size_t i = 0; i < workers; ++i) {
-      workers_.emplace_back([this] { run(); });
-    }
-  }
-
-  ~CompileQueue() {
-    {
-      std::lock_guard lock(mutex_);
-      stop_ = true;
-    }
-    cv_.notify_all();
-    for (auto& worker : workers_) {
-      if (worker.joinable()) {
-        worker.join();
-      }
-    }
-  }
-
-  CompileQueue(const CompileQueue&) = delete;
-  CompileQueue& operator=(const CompileQueue&) = delete;
-
-  template <typename Fn>
-  std::shared_future<Result> submit(Fn&& fn) {
-    auto task = std::make_shared<std::packaged_task<Result()>>(std::forward<Fn>(fn));
-    auto future = task->get_future().share();
-    {
-      std::lock_guard lock(mutex_);
-      jobs_.push_back([task = std::move(task)]() mutable { (*task)(); });
-    }
-    cv_.notify_one();
-    return future;
-  }
-
-  void submitDetached(std::function<void()> fn) {
-    {
-      std::lock_guard lock(mutex_);
-      jobs_.push_back(std::move(fn));
-    }
-    cv_.notify_one();
-  }
-
- private:
-  void run() {
-    while (true) {
-      std::function<void()> task;
-      {
-        std::unique_lock lock(mutex_);
-        cv_.wait(lock, [this] { return stop_ || !jobs_.empty(); });
-        if (stop_ && jobs_.empty()) {
-          return;
-        }
-        task = std::move(jobs_.front());
-        jobs_.pop_front();
-      }
-      task();
-    }
-  }
-
-  std::mutex mutex_{};
-  std::condition_variable cv_{};
-  bool stop_ = false;
-  std::deque<std::function<void()>> jobs_{};
-  std::vector<std::thread> workers_{};
-};
-
-using PipelineCompileQueue = CompileQueue<WMT::Reference<WMT::RenderPipelineState>>;
-using LibraryCompileQueue = CompileQueue<WMT::Reference<WMT::Library>>;
+using PipelineCompileQueue = PriorityCompileQueue<WMT::Reference<WMT::RenderPipelineState>>;
+using LibraryCompileQueue = PriorityCompileQueue<WMT::Reference<WMT::Library>>;
 
 LibraryCompileQueue& libraryCompileQueue() {
   static LibraryCompileQueue queue;
@@ -566,29 +483,7 @@ WMT::Reference<WMT::RenderPipelineState> compileRenderPipelineWithArchiveLookup(
     WMTRenderPipelineInfo& info,
     WMT::BinaryArchive archive,
     bool& outArchiveHit) {
-  outArchiveHit = false;
-  if (metal_async::useDirectAsyncMetalCompile()) {
-    return metal_async::compileRenderPipelineSync(device, info, archive, outArchiveHit);
-  }
-  WMT::Error err{};
-  if (archive) {
-    obj_handle_t lookupHandle = archive.handle;
-    WMTRenderPipelineInfo hitInfo = info;
-    hitInfo.binary_archive_for_serialization = NULL_OBJECT_HANDLE;
-    hitInfo.binary_archives_for_lookup.set(&lookupHandle);
-    hitInfo.num_binary_archives_for_lookup = 1u;
-    hitInfo.fail_on_binary_archive_miss = true;
-    auto hitPso = device.newRenderPipelineState(hitInfo, err);
-    if (hitPso) {
-      outArchiveHit = true;
-      return hitPso;
-    }
-    info.binary_archive_for_serialization = lookupHandle;
-    info.binary_archives_for_lookup.set(&lookupHandle);
-    info.num_binary_archives_for_lookup = 1u;
-    info.fail_on_binary_archive_miss = false;
-  }
-  return device.newRenderPipelineState(info, err);
+  return metal_async::compileRenderPipelineSync(device, info, archive, outArchiveHit);
 }
 
 void fillDrawRenderPipelineInfo(WMTRenderPipelineInfo& info,
@@ -1533,9 +1428,12 @@ Cache::getOrBuildFillPipeline(WMT::Reference<WMT::Device> device,
           (static_cast<unsigned>(std::clamp(color.g, 0.0f, 1.0f) * 255) << 16) |
           (static_cast<unsigned>(std::clamp(color.b, 0.0f, 1.0f) * 255) <<  8) |
           (static_cast<unsigned>(std::clamp(color.a, 0.0f, 1.0f) * 255));
-      pso.setLabel(labels::makeLabelStringFmt("pso_fill_fmt%u_rgba0x%08x",
-                                                static_cast<unsigned>(pixelFormat),
-                                                colorPacked));
+      @autoreleasepool {
+        metal_direct::setPipelineLabelDirect(
+            pso, [NSString stringWithFormat:@"pso_fill_fmt%u_rgba0x%08x",
+                                            static_cast<unsigned>(pixelFormat),
+                                            colorPacked]);
+      }
     }
     return pso;
   });
@@ -1587,10 +1485,13 @@ Cache::getOrBuildDepthStencilClearPipeline(
           archive_prewarm::noteArchiveEntryCompiled();
         }
         if (pso) {
-          pso.setLabel(labels::makeLabelStringFmt(
-              "pso_depth_stencil_clear_d%u_s%u_msaa%u",
-              static_cast<unsigned>(depthFormat), static_cast<unsigned>(stencilFormat),
-              static_cast<unsigned>(sampleCountVal)));
+          @autoreleasepool {
+            metal_direct::setPipelineLabelDirect(
+                pso, [NSString stringWithFormat:@"pso_depth_stencil_clear_d%u_s%u_msaa%u",
+                                                static_cast<unsigned>(depthFormat),
+                                                static_cast<unsigned>(stencilFormat),
+                                                static_cast<unsigned>(sampleCountVal)]);
+          }
         }
         return pso;
       });
@@ -1636,10 +1537,12 @@ Cache::getOrBuildStretchPipeline(WMT::Reference<WMT::Device> device,
       archive_prewarm::noteArchiveEntryCompiled();
     }
     if (pso) {
-      pso.setLabel(labels::makeLabelStringFmt(
-          "pso_stretch_fmt%u_msaa%u",
-          static_cast<unsigned>(pixelFormat),
-          static_cast<unsigned>(sampleCountVal)));
+      @autoreleasepool {
+        metal_direct::setPipelineLabelDirect(
+            pso, [NSString stringWithFormat:@"pso_stretch_fmt%u_msaa%u",
+                                            static_cast<unsigned>(pixelFormat),
+                                            static_cast<unsigned>(sampleCountVal)]);
+      }
     }
     return pso;
   });
@@ -1657,6 +1560,13 @@ Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
                                       archive, archivePath).future;
 }
 
+void Cache::shutdown() noexcept {
+  alive_->store(false, std::memory_order_release);
+  pipelineCompileQueue().cancelPendingPrefetch();
+  std::unique_lock lock(prefetchWaitMutex_);
+  prefetchWaitCv_.wait(lock, [this] { return activePrefetches_ == 0u; });
+}
+
 WMT::Reference<WMT::RenderPipelineState>
 Cache::findCachedDrawPipeline(const ShaderVariantKey& key) {
   const auto probeKey = makeShaderVariantProbeKey(key);
@@ -1670,6 +1580,56 @@ Cache::findCachedDrawPipeline(const ShaderVariantKey& key) {
     perf::recordPsoCacheProbeLookup(perf::PsoCacheLookupDisposition::Hit);
   perf::countPipelineCacheHit(perf::PipelineKind::Draw);
   return it->second.future.get();
+}
+
+bool Cache::prefetchDrawPipeline(WMT::Reference<WMT::Device> device,
+                                 const ShaderVariantKey& key,
+                                 drawshader::ShaderSourceContext shaderSource,
+                                 WMT::Reference<WMT::BinaryArchive>* archive) {
+  if (synchronousPsoCompileEnabled() || !device || !alive_->load(std::memory_order_acquire)) {
+    return false;
+  }
+  const ShaderVariantKey probeKey = makeShaderVariantProbeKey(key);
+  {
+    std::lock_guard lock(mutex);
+    if (drawProbe.find(probeKey) != drawProbe.end()) {
+      return false;
+    }
+  }
+  WMT::Reference<WMT::BinaryArchive> archiveCopy =
+      archive ? *archive : WMT::Reference<WMT::BinaryArchive>{};
+  {
+    std::lock_guard lock(prefetchWaitMutex_);
+    ++activePrefetches_;
+  }
+  struct PrefetchScopeGuard {
+    Cache* cache = nullptr;
+    ~PrefetchScopeGuard() {
+      if (!cache) return;
+      {
+        std::lock_guard lock(cache->prefetchWaitMutex_);
+        if (cache->activePrefetches_ > 0u) {
+          --cache->activePrefetches_;
+        }
+      }
+      cache->prefetchWaitCv_.notify_all();
+    }
+  };
+  auto guard = std::make_shared<PrefetchScopeGuard>(PrefetchScopeGuard{this});
+  auto alive = alive_;
+  return pipelineCompileQueue().trySubmitPrefetch(
+      [this, alive = std::move(alive), guard = std::move(guard),
+       device = std::move(device), key,
+       shaderSource = std::move(shaderSource),
+       archiveCopy = std::move(archiveCopy)]() mutable {
+        (void)guard;
+        if (!alive->load(std::memory_order_acquire)) {
+          return;
+        }
+        (void)getOrBuildDrawPipelineHandle(
+            std::move(device), key, std::move(shaderSource),
+            archiveCopy ? &archiveCopy : nullptr, nullptr);
+      });
 }
 
 DrawPipelineLookup
@@ -1814,10 +1774,12 @@ Cache::getOrBuildDrawPipelineHandle(WMT::Reference<WMT::Device> device,
             logPipelineBuildFailureOnce("tile-pso", sourceKey, sourceKey.tileSourceHash);
           }
           if (pso) {
-            pso.setLabel(labels::makeLabelStringFmt(
-                "pso_tile_ffp_h0x%llx_color0fmt%u",
-                static_cast<unsigned long long>(sourceKey.hash),
-                static_cast<unsigned>(sourceKey.colorFormats[0])));
+            @autoreleasepool {
+              metal_direct::setPipelineLabelDirect(
+                  pso, [NSString stringWithFormat:@"pso_tile_ffp_h0x%llx_color0fmt%u",
+                                                  static_cast<unsigned long long>(sourceKey.hash),
+                                                  static_cast<unsigned>(sourceKey.colorFormats[0])]);
+            }
           }
           (void)archive;
           return pso;
@@ -1966,12 +1928,15 @@ Cache::getOrBuildDrawPipelineHandle(WMT::Reference<WMT::Device> device,
                                                 sourceKey.vertexSourceHash ^
                                                     (sourceKey.fragmentSourceHash << 1u));
                   } else {
-                    pso.setLabel(labels::makeLabelStringFmt(
-                        "pso_draw_h0x%llx_vso0x%03x_msaa%u_color0fmt%u",
-                        static_cast<unsigned long long>(sourceKey.hash),
-                        static_cast<unsigned>(sourceKey.vsOutLayoutKey),
-                        static_cast<unsigned>(std::max(1u, sourceKey.sampleCount)),
-                        static_cast<unsigned>(sourceKey.colorFormats[0])));
+                    @autoreleasepool {
+                      metal_direct::setPipelineLabelDirect(
+                          pso, [NSString stringWithFormat:
+                                             @"pso_draw_h0x%llx_vso0x%03x_msaa%u_color0fmt%u",
+                                             static_cast<unsigned long long>(sourceKey.hash),
+                                             static_cast<unsigned>(sourceKey.vsOutLayoutKey),
+                                             static_cast<unsigned>(std::max(1u, sourceKey.sampleCount)),
+                                             static_cast<unsigned>(sourceKey.colorFormats[0])]);
+                    }
                   }
                   promise->set_value(std::move(pso));
                 });
@@ -2036,12 +2001,15 @@ Cache::getOrBuildDrawPipelineHandle(WMT::Reference<WMT::Device> device,
                                               (sourceKey.fragmentSourceHash << 1u));
             }
             if (pso) {
-              pso.setLabel(labels::makeLabelStringFmt(
-                  "pso_draw_h0x%llx_vso0x%03x_msaa%u_color0fmt%u",
-                  static_cast<unsigned long long>(sourceKey.hash),
-                  static_cast<unsigned>(sourceKey.vsOutLayoutKey),
-                  static_cast<unsigned>(std::max(1u, sourceKey.sampleCount)),
-                  static_cast<unsigned>(sourceKey.colorFormats[0])));
+              @autoreleasepool {
+                metal_direct::setPipelineLabelDirect(
+                    pso, [NSString stringWithFormat:
+                                       @"pso_draw_h0x%llx_vso0x%03x_msaa%u_color0fmt%u",
+                                       static_cast<unsigned long long>(sourceKey.hash),
+                                       static_cast<unsigned>(sourceKey.vsOutLayoutKey),
+                                       static_cast<unsigned>(std::max(1u, sourceKey.sampleCount)),
+                                       static_cast<unsigned>(sourceKey.colorFormats[0])]);
+              }
             }
             return pso;
           });
@@ -2123,8 +2091,11 @@ buildPresentPipeline(WMT::Reference<WMT::Device> device, bool opaqueAlpha,
       archive_prewarm::noteArchiveEntryCompiled();
     }
     if (pso) {
-      pso.setLabel(labels::makeLabelStringFmt("pso_present_%s",
-                                                opaqueAlpha ? "opaque" : "alpha"));
+      @autoreleasepool {
+        metal_direct::setPipelineLabelDirect(
+            pso, [NSString stringWithFormat:@"pso_present_%s",
+                                            opaqueAlpha ? "opaque" : "alpha"]);
+      }
     }
     return pso;
   });
@@ -2160,8 +2131,11 @@ buildGammaApplyPresentPipeline(WMT::Reference<WMT::Device> device, bool opaqueAl
       archive_prewarm::noteArchiveEntryCompiled();
     }
     if (pso) {
-      pso.setLabel(labels::makeLabelStringFmt("pso_present_gamma_%s",
-                                                opaqueAlpha ? "opaque" : "alpha"));
+      @autoreleasepool {
+        metal_direct::setPipelineLabelDirect(
+            pso, [NSString stringWithFormat:@"pso_present_gamma_%s",
+                                            opaqueAlpha ? "opaque" : "alpha"]);
+      }
     }
     return pso;
   });

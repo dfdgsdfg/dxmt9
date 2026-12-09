@@ -84,8 +84,6 @@ public:
     NSObject_release(handle);
   }
 
-  String description();
-
   bool
   operator==(std::nullptr_t) const {
     return handle == 0;
@@ -192,38 +190,10 @@ public:
   string(const char *data, WMTStringEncoding encoding) {
     return String{NSString_string(data, encoding)};
   }
-
-  bool
-  getCString(char *buffer, uint64_t maxLength, WMTStringEncoding encoding) {
-    return NSString_getCString(handle, buffer, maxLength, encoding);
-  }
-
-  uint64_t
-  lengthOfBytesUsingEncoding(WMTStringEncoding encoding) {
-    return NSString_lengthOfBytesUsingEncoding(handle, encoding);
-  }
-
-  std::string
-  getUTF8String() {
-    auto len = lengthOfBytesUsingEncoding(WMTUTF8StringEncoding);
-    std::vector<char> str(len + 1);
-    getCString(str.data(), len + 1, WMTUTF8StringEncoding);
-    return std::string(str.data());
-  }
 };
-
-inline String
-Object::description() {
-  return String{NSObject_description(handle)};
-}
 
 class Error : public Object {
 public:
-  // Underlying NSError code (NSInteger). Returns 0 when this Error is empty / nil.
-  int64_t
-  code() {
-    return NSError_code(handle);
-  }
 };
 
 class Event : public Object {
@@ -232,23 +202,10 @@ public:
 
 class SharedEvent : public Event {
 public:
-  uint64_t
-  signaledValue() {
-    return MTLSharedEvent_signaledValue(handle);
-  }
-
-  bool
-  waitUntilSignaledValue(uint64_t value, uint64_t timeout) {
-    return MTLSharedEvent_waitUntilSignaledValue(handle, value, timeout);
-  }
 };
 
 class CounterSampleBuffer : public Object {
 public:
-  void
-  resolveCounterRange(uint32_t start, uint32_t len, void *data_out, uint64_t data_length) {
-    MTLCounterSampleBuffer_resolveCounterRange(handle, start, len, data_out, data_length);
-  }
 };
 
 class Resource : public Object {
@@ -257,42 +214,6 @@ public:
 
 class Texture : public Resource {
 public:
-  void
-  setLabel(String label) {
-    MTLTexture_setLabel(handle, label);
-  }
-
-  Reference<Texture>
-  newTextureView(
-      WMTPixelFormat format, WMTTextureType texture_type, uint16_t level_start, uint16_t level_count,
-      uint16_t slice_start, uint16_t slice_count, struct WMTTextureSwizzleChannels swizzle,
-      uint64_t &out_gpu_resource_id
-  ) {
-    return Reference<Texture>(MTLTexture_newTextureView(
-        handle, format, texture_type, level_start, level_count, slice_start, slice_count, swizzle, &out_gpu_resource_id
-    ));
-  }
-
-  WMTPixelFormat
-  pixelFormat() {
-    return MTLTexture_pixelFormat(handle);
-  }
-
-  WMTTextureType
-  textureType() {
-    return MTLTexture_textureType(handle);
-  }
-
-  uint64_t
-  width() {
-    return MTLTexture_width(handle);
-  }
-
-  uint64_t
-  height() {
-    return MTLTexture_height(handle);
-  }
-
   uint64_t
   mipmapLevelCount() {
     return MTLTexture_mipmapLevelCount(handle);
@@ -307,101 +228,22 @@ public:
     data.set((void *)pixelBytes);
     return MTLTexture_replaceRegion(handle, origin, size, level, slice, data, bytesPerRow, bytesPerImage);
   }
-
-  uint64_t
-  gpuResourceID() {
-    return MTLTexture_gpuResourceID(handle);
-  }
 };
 
 class Buffer : public Resource {
 public:
-  void
-  setLabel(String label) {
-    MTLBuffer_setLabel(handle, label);
-  }
-
-  uint64_t
-  gpuResourceID() {
-    return MTLBuffer_gpuResourceID(handle);
-  }
 };
 
 class SamplerState : public Object {
 public:
-  uint64_t
-  gpuResourceID() {
-    return MTLSamplerState_gpuResourceID(handle);
-  }
-};
-
-// Metal 3 Direct Argument Buffer writer (Tier 2): writes 8-byte gpuAddress /
-// MTLResourceID slots directly into a shared MTLBuffer backing without
-// creating an MTLArgumentEncoder.
-struct DirectArgbufWriter {
-  uint8_t *base = nullptr;
-
-  explicit DirectArgbufWriter(void *contents) noexcept
-      : base(static_cast<uint8_t *>(contents)) {}
-
-  void
-  writeSlot(uint32_t slotIndex, uint64_t value) const noexcept {
-    if (!base) return;
-    std::memcpy(base + static_cast<size_t>(slotIndex) * sizeof(uint64_t),
-                &value, sizeof(value));
-  }
-
-  void
-  writeBuffer(uint32_t slotIndex, Buffer buffer, uint64_t offset = 0) const noexcept {
-    writeSlot(slotIndex, buffer.handle ? (buffer.gpuResourceID() + offset) : 0u);
-  }
-
-  void
-  writeTexture(uint32_t slotIndex, Texture texture) const noexcept {
-    writeSlot(slotIndex, texture.handle ? texture.gpuResourceID() : 0u);
-  }
-
-  void
-  writeSampler(uint32_t slotIndex, SamplerState sampler) const noexcept {
-    writeSlot(slotIndex, sampler.handle ? sampler.gpuResourceID() : 0u);
-  }
 };
 
 class DepthStencilState : public Object {
 public:
 };
 
-// MTLHeap suballocation surface (R-BACK-5.x / R-BACK-14.* small-resource
-// heap pooling). The heap suballocates buffers and textures, which are
-// returned as ordinary Buffer / Texture references; their lifetime is bound
-// by the heap's residency. `useHeap` on an encoder marks every resource
-// suballocated from the heap as resident for that encoding pass.
 class Heap : public Object {
 public:
-  void
-  setLabel(const char *label) {
-    MTLHeap_setLabel(handle, label);
-  }
-
-  Reference<Buffer>
-  makeBuffer(uint64_t length, WMTResourceOptions options) {
-    return Reference<Buffer>(MTLHeap_makeBuffer(handle, length, (uint64_t)options));
-  }
-
-  Reference<Texture>
-  makeTexture(WMTTextureInfo &info) {
-    return Reference<Texture>(MTLHeap_makeTexture(handle, &info));
-  }
-
-  uint64_t
-  usedSize() const {
-    return MTLHeap_usedSize(handle);
-  }
-
-  uint64_t
-  currentAllocatedSize() const {
-    return MTLHeap_currentAllocatedSize(handle);
-  }
 };
 
 class CommandEncoder : public Object {
@@ -410,19 +252,10 @@ public:
   endEncoding() {
     MTLCommandEncoder_endEncoding(handle);
   }
-
-  void
-  setLabel(String label) {
-    MTLCommandEncoder_setLabel(handle, label);
-  }
 };
 
 class RenderPipelineState : public Object {
 public:
-  void
-  setLabel(String label) {
-    MTLRenderPipelineState_setLabel(handle, label);
-  }
 };
 
 class RenderCommandEncoder : public CommandEncoder {
@@ -702,51 +535,6 @@ public:
     cmd.base_instance = base_instance;
     MTLRenderCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
   }
-
-  // Tile-stage ops. MTLRenderCommandEncoder hosts both render and tile
-  // commands; these are direct passthroughs (R-BACK-13.* prerequisite).
-  void
-  setTileRenderPipelineState(RenderPipelineState pso) {
-    MTLRenderCommandEncoder_setTileRenderPipelineState(handle, pso.handle);
-  }
-
-  void
-  dispatchThreadsPerTile(WMTSize threads_per_tile) {
-    MTLRenderCommandEncoder_dispatchThreadsPerTile(handle, threads_per_tile);
-  }
-
-  void
-  setTileBuffer(Buffer buffer, uint64_t offset, uint32_t index) {
-    MTLRenderCommandEncoder_setTileBuffer(handle, buffer.handle, offset, index);
-  }
-
-  void
-  setTileTexture(Texture texture, uint32_t index) {
-    MTLRenderCommandEncoder_setTileTexture(handle, texture.handle, index);
-  }
-
-  void
-  setTileBytes(const void *bytes, uint64_t length, uint32_t index) {
-    MTLRenderCommandEncoder_setTileBytes(handle, bytes, length, index);
-  }
-
-  void
-  setTileSamplerState(SamplerState sampler, uint32_t index) {
-    MTLRenderCommandEncoder_setTileSamplerState(handle, sampler.handle, index);
-  }
-
-  // Tile-size getters. Metal computes the pass tile size from the bound
-  // attachment shape; reading these reflects the GPU's chosen dimension and
-  // lets dxmt9 size dispatchThreadsPerTile against it instead of a constant.
-  uint64_t
-  tileWidth() const {
-    return MTLRenderCommandEncoder_tileWidth(handle);
-  }
-
-  uint64_t
-  tileHeight() const {
-    return MTLRenderCommandEncoder_tileHeight(handle);
-  }
 };
 
 class BlitCommandEncoder : public CommandEncoder {
@@ -829,35 +617,14 @@ public:
     cmd.value = value;
     MTLBlitCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
   }
-
-  // R-BACK-5.x / R-BACK-14.* — mark every heap-suballocated resource as
-  // resident on this encoder.
-  void
-  useHeap(Heap heap) {
-    MTLBlitCommandEncoder_useHeap(handle, heap.handle);
-  }
 };
 
 class MetalDrawable : public Object {
 public:
-  Texture
-  texture() {
-    return Texture{MetalDrawable_texture(handle)};
-  };
 };
 
 class MetalLayer : public Object {
 public:
-  MetalDrawable
-  nextDrawable() {
-    return MetalDrawable{MetalLayer_nextDrawable(handle)};
-  };
-
-  Reference<MetalDrawable>
-  nextDrawableRetained() {
-    return Reference<MetalDrawable>{MetalLayer_nextDrawableRetained(handle)};
-  }
-
   void
   setProps(const WMTLayerProps &props) {
     MetalLayer_setProps(handle, &props);
@@ -869,30 +636,8 @@ public:
   }
 };
 
-class LogContainer : public Object {
-public:
-  std::vector<Object>
-  elements() {
-    std::vector<Object> ret;
-    uint64_t read = 0;
-    uint64_t start;
-    do {
-      start = ret.size();
-      ret.resize(start + 4);
-      read = MTLLogContainer_enumerate(handle, start, 4, (obj_handle_t *)ret.data() + start);
-    } while (read == 4);
-    ret.resize(start + read);
-    return ret;
-  };
-};
-
 class CommandBuffer : public Object {
 public:
-  void
-  setLabel(String label) {
-    MTLCommandBuffer_setLabel(handle, label);
-  }
-
   void
   commit() {
     return MTLCommandBuffer_commit(handle);
@@ -908,93 +653,14 @@ public:
     return MTLCommandBuffer_status(handle);
   }
 
-  Error
-  error() {
-    return Error{MTLCommandBuffer_error(handle)};
-  }
-
-  LogContainer
-  logs() {
-    return LogContainer{MTLCommandBuffer_logs(handle)};
-  }
-
-  uint64_t
-  gpuStartTime() {
-    return MTLCommandBuffer_property(handle, WMTCommandBufferPropertyGPUStartTime);
-  }
-
-  uint64_t
-  gpuEndTime() {
-    return MTLCommandBuffer_property(handle, WMTCommandBufferPropertyGPUEndTime);
-  }
-
-  void
-  encodeSignalEvent(Event event, uint64_t value) {
-    return MTLCommandBuffer_encodeSignalEvent(handle, event.handle, value);
-  }
-
-  RenderCommandEncoder
-  renderCommandEncoder(WMTRenderPassInfo &info) {
-    return RenderCommandEncoder{MTLCommandBuffer_renderCommandEncoder(handle, &info)};
-  }
-
   BlitCommandEncoder
   blitCommandEncoder() {
     return BlitCommandEncoder{MTLCommandBuffer_blitCommandEncoder(handle)};
-  }
-
-  void
-  presentDrawable(MetalDrawable drawable) {
-    MTLCommandBuffer_presentDrawable(handle, drawable);
-  }
-
-  void
-  presentDrawableAfterMinimumDuration(MetalDrawable drawable, double after) {
-    MTLCommandBuffer_presentDrawableAfterMinimumDuration(handle, drawable, after);
   }
 };
 
 class ResidencySet : public Object {
 public:
-  void
-  addAllocation(Heap heap) {
-    MTLResidencySet_addAllocation(handle, heap.handle);
-  }
-
-  void
-  addAllocation(Resource resource) {
-    MTLResidencySet_addAllocation(handle, resource.handle);
-  }
-
-  void
-  removeAllocation(Heap heap) {
-    MTLResidencySet_removeAllocation(handle, heap.handle);
-  }
-
-  void
-  removeAllocation(Resource resource) {
-    MTLResidencySet_removeAllocation(handle, resource.handle);
-  }
-
-  void
-  removeAllAllocations() {
-    MTLResidencySet_removeAllAllocations(handle);
-  }
-
-  void
-  commit() {
-    MTLResidencySet_commit(handle);
-  }
-
-  void
-  requestResidency() {
-    MTLResidencySet_requestResidency(handle);
-  }
-
-  void
-  endResidency() {
-    MTLResidencySet_endResidency(handle);
-  }
 };
 
 class CommandQueue : public Object {
@@ -1002,21 +668,6 @@ public:
   CommandBuffer
   commandBuffer() {
     return CommandBuffer{MTLCommandQueue_commandBuffer(handle)};
-  }
-
-  Reference<CommandBuffer>
-  commandBufferWithUnretainedReferences() {
-    return Reference<CommandBuffer>(MTLCommandQueue_commandBufferWithUnretainedReferences(handle));
-  }
-
-  void
-  addResidencySet(ResidencySet set) {
-    MTLCommandQueue_addResidencySet(handle, set.handle);
-  }
-
-  void
-  removeResidencySet(ResidencySet set) {
-    MTLCommandQueue_removeResidencySet(handle, set.handle);
   }
 };
 
@@ -1032,10 +683,6 @@ public:
 
 class BinaryArchive : public Object {
 public:
-  void
-  serialize(const char *url, Error &error) {
-    MTLBinaryArchive_serialize(handle, url, &error.handle);
-  }
 };
 
 class ArgumentEncoder : public Object {
@@ -1073,22 +720,9 @@ public:
     return Reference<CommandQueue>(MTLDevice_newCommandQueue(handle, maxCommandBufferCount));
   }
 
-  Reference<SharedEvent>
-  newSharedEvent() {
-    return Reference<SharedEvent>(MTLDevice_newSharedEvent(handle));
-  }
-
   Reference<Buffer>
   newBuffer(WMTBufferInfo &info) {
     return Reference<Buffer>(MTLDevice_newBuffer(handle, &info));
-  }
-
-  Reference<Buffer>
-  newBufferNoCopy(void *bytes, uint64_t length, WMTResourceOptions options,
-                  WMTBufferDeallocator deallocator, void *context,
-                  uint64_t *outGpuAddress = nullptr) {
-    return Reference<Buffer>(MTLDevice_newBufferNoCopy(
-        handle, bytes, length, options, deallocator, context, outGpuAddress));
   }
 
   Reference<SamplerState>
@@ -1111,30 +745,9 @@ public:
     return Reference<RenderPipelineState>(MTLDevice_newRenderPipelineState(handle, &info, &error.handle));
   }
 
-  Reference<RenderPipelineState>
-  newRenderPipelineState(const WMTTileRenderPipelineDescriptor &desc, Error &error) {
-    return Reference<RenderPipelineState>(
-        MTLDevice_newRenderPipelineStateWithTileDescriptor(handle, &desc, &error.handle));
-  }
-
-  bool
-  supportsFamily(WMTGPUFamily gpu_family) {
-    return MTLDevice_supportsFamily(handle, gpu_family);
-  }
-
   bool
   supportsCounterSampling(WMTCounterSamplingPoint point) {
     return MTLDevice_supportsCounterSampling(handle, point);
-  }
-
-  bool
-  hasUnifiedMemory() {
-    return MTLDevice_hasUnifiedMemory(handle);
-  }
-
-  bool
-  supportsDepth24Stencil8() const {
-    return MTLDevice_supportsDepth24Stencil8(handle);
   }
 
   Reference<Library>
@@ -1142,33 +755,14 @@ public:
     return Reference<Library>(MTLDevice_newLibraryFromSource(handle, source, &error.handle));
   }
 
-  Reference<BinaryArchive>
-  newBinaryArchive(const char *url, Error &error) {
-    return Reference<BinaryArchive>(MTLDevice_newBinaryArchive(handle, url, &error.handle));
-  }
-
   Reference<CounterSampleBuffer>
   newCounterSampleBuffer(uint32_t sample_count, bool shared = true) {
     return Reference<CounterSampleBuffer>(MTLCounterSampleBuffer_newTimestampBuffer(handle, sample_count, shared));
   }
 
-  // R-BACK-5.x / R-BACK-14.* — small-resource heap pooling. The descriptor
-  // is in/out: the impl may set fields that depend on placement-vs-automatic
-  // negotiation in the future. Today the unix impl reads-only.
-  Reference<Heap>
-  newHeapWithDescriptor(WMTHeapDescriptor &desc) {
-    return Reference<Heap>(MTLDevice_newHeapWithDescriptor(handle, &desc));
-  }
-
   Reference<ArgumentEncoder>
   newArgumentEncoder(const WMTArgumentDescriptor *descriptors, uint32_t descriptor_count) {
     return Reference<ArgumentEncoder>(MTLDevice_newArgumentEncoder(handle, descriptors, descriptor_count));
-  }
-
-  Reference<ResidencySet>
-  newResidencySet(const char *label, uint32_t initialCapacity, Reference<Error> *err = nullptr) {
-    return Reference<ResidencySet>(
-        MTLDevice_newResidencySet(handle, label, initialCapacity, err ? &err->handle : nullptr));
   }
 };
 
@@ -1176,24 +770,6 @@ inline Reference<Array<Device>>
 CopyAllDevices() {
   return Reference<Array<Device>>(WMTCopyAllDevices());
 }
-
-class CaptureManager : public Object {
-public:
-  static CaptureManager
-  sharedCaptureManager() {
-    return CaptureManager{MTLCaptureManager_sharedCaptureManager()};
-  };
-
-  bool
-  startCapture(WMTCaptureInfo &info) {
-    return MTLCaptureManager_startCapture(handle, &info);
-  };
-
-  void
-  stopCapture() {
-    MTLCaptureManager_stopCapture(handle);
-  };
-};
 
 class DeveloperHUDProperties : public Object {
 public:

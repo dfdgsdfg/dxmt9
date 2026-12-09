@@ -270,14 +270,14 @@ std::size_t poll(BridgeImpl& impl) noexcept {
                                              std::memory_order_relaxed)) {
       continue;
     }
-    WMT::CommandBuffer commandBuffer{slot.commandBuffer.handle};
+    const WMT::CommandBuffer commandBuffer{slot.commandBuffer.handle};
     const auto hint = slot.completionHint.exchange(0, std::memory_order_acq_rel);
-    const auto status = hint == 1u
-        ? WMTCommandBufferStatusCompleted
+    const MTLCommandBufferStatus status = hint == 1u
+        ? MTLCommandBufferStatusCompleted
         : hint == 2u
-            ? WMTCommandBufferStatusError
-            : commandBuffer.status();
-    if (status == WMTCommandBufferStatusCompleted) {
+            ? MTLCommandBufferStatusError
+            : [(__bridge id<MTLCommandBuffer>)(void*)commandBuffer.handle status];
+    if (status == MTLCommandBufferStatusCompleted) {
       const auto endpoints = observations::commandBufferEndpoints(commandBuffer.handle);
       const std::uint64_t start = endpoints.begin;
       const std::uint64_t end = endpoints.end;
@@ -294,7 +294,7 @@ std::size_t poll(BridgeImpl& impl) noexcept {
           .status = CommandBufferStatus::Completed,
           .observedAfterCompletion = true,
       });
-    } else if (status == WMTCommandBufferStatusError) {
+    } else if (status == MTLCommandBufferStatusError) {
       const bool published = impl.collector.complete(slot.ticket, Completion{
           .status = CommandBufferStatus::Failed,
       });

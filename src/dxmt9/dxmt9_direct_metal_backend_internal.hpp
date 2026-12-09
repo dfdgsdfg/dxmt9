@@ -18,6 +18,7 @@
 #include <mutex>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace dxmt9::direct_wire {
@@ -81,6 +82,12 @@ public:
       const std::array<core::Handle, 4>& rts, core::Handle ds,
       std::uint32_t clearFlags, const D9CViewport& viewport,
       const D9CRect& scissor, bool scissorEnabled) const override;
+  void prefetchLookaheadShaders(
+      std::span<const std::byte> currentSlab,
+      std::span<const DirectWireHandleRef> currentHandles,
+      std::uint32_t currentRecordCount,
+      const DirectEncodeState& currentState,
+      std::span<const ChunkLookaheadView> lookaheadChunks) override;
   bool flushDirtyBindingsAndDraw(DirectEncodeState& state,
       std::uint32_t recordType,
       const D9CCommandChunkWireDrawHeader& drawHeader,
@@ -137,6 +144,9 @@ private:
   core::ShaderConstantUsageBounds resolveShaderConstantUsage(
       const core::ShaderRef& ref, bool vertex);
   std::unordered_map<std::uint64_t, CachedShaderUsage> shaderUsageCache_;
+  std::unordered_set<std::uint64_t> prefetchedShaderHandles_;
+  std::unordered_set<pipeline::ShaderVariantKey, pipeline::ShaderVariantKeyHash>
+      prefetchedPsoKeys_;
   std::uint64_t activeCbEpoch_ = 1u;
   std::uint64_t lastConstBoundPassGen_ = 0;
   std::uint64_t lastSeenResetGeneration_ = 0;

@@ -144,71 +144,92 @@ void dumpTextureSnapshotUnlocked(CommandQueue& queue,
   }
 
   WMT::Texture srcTex{sourceTextureHandle};
+  id<MTLTexture> srcMtlTex = metal_direct::mtlTexture(srcTex);
   WMTTextureInfo stagingInfo{};
   stagingInfo.type = WMTTextureType2D;
-  stagingInfo.pixel_format = srcTex.pixelFormat();
+  stagingInfo.pixel_format = static_cast<WMTPixelFormat>([srcMtlTex pixelFormat]);
   stagingInfo.width = std::max(1u, desc.width);
   stagingInfo.height = std::max(1u, desc.height);
   stagingInfo.depth = 1; stagingInfo.mipmap_level_count = 1;
   stagingInfo.sample_count = 1; stagingInfo.array_length = 1;
   stagingInfo.options = WMTResourceStorageModeShared;
   stagingInfo.usage = WMTTextureUsageShaderRead;
-  auto stagingTexture = device.newTexture(stagingInfo);
+  auto stagingTexture = metal_direct::newTextureDirect(device, stagingInfo);
   if (!stagingTexture) return;
 
-  auto commandBuffer = queue.newCommandBuffer();
-  if (!commandBuffer) return;
-  auto blit = commandBuffer.blitCommandEncoder();
-  if (!blit) return;
-  WMTOrigin origin{0, 0, 0};
-  WMTSize size{std::max(1u, desc.width), std::max(1u, desc.height), 1};
-  blit.copyFromTextureToTexture(srcTex, 0, 0, origin, size,
-                                WMT::Texture{stagingTexture.handle}, 0, 0, origin);
-  blit.endEncoding();
-  queue.commitResidencySetIfDirty();
-  commandBuffer.commit();
-  const auto dumpCopyStarted = std::chrono::steady_clock::now();
-  commandBuffer.waitUntilCompleted();
-  const auto dumpCopyElapsed = std::chrono::steady_clock::now() - dumpCopyStarted;
-  perf::countSyncWait(static_cast<std::uint64_t>(
-      std::chrono::duration_cast<std::chrono::nanoseconds>(dumpCopyElapsed).count()));
-  {
-    std::lock_guard lock(queue.mutex_);
-    CommandBufferDiagnostics diagnostics;
-    diagnostics.hasBlit = true;
-    queue.submissionDiagnostics_.inspect(commandBuffer.handle, diagnostics, "gpu-dump");
+  @autoreleasepool {
+    id<MTLCommandQueue> mtlQ = metal_direct::mtlCommandQueue(queue.raw());
+    id<MTLCommandBuffer> mtlCmd = [mtlQ commandBuffer];
+    if (!mtlCmd) return;
+    id<MTLBlitCommandEncoder> blit = [mtlCmd blitCommandEncoder];
+    if (!blit) return;
+    const MTLOrigin origin = MTLOriginMake(0, 0, 0);
+    const MTLSize size = MTLSizeMake(std::max(1u, desc.width), std::max(1u, desc.height), 1);
+    [blit copyFromTexture:srcMtlTex
+              sourceSlice:0
+              sourceLevel:0
+             sourceOrigin:origin
+               sourceSize:size
+                toTexture:metal_direct::mtlTexture(WMT::Texture{stagingTexture.handle})
+         destinationSlice:0
+         destinationLevel:0
+        destinationOrigin:origin];
+    [blit endEncoding];
+    queue.commitResidencySetIfDirty();
+    [mtlCmd commit];
+    const auto dumpCopyStarted = std::chrono::steady_clock::now();
+    [mtlCmd waitUntilCompleted];
+    const auto dumpCopyElapsed = std::chrono::steady_clock::now() - dumpCopyStarted;
+    perf::countSyncWait(static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(dumpCopyElapsed).count()));
+    {
+      std::lock_guard lock(queue.mutex_);
+      CommandBufferDiagnostics diagnostics;
+      diagnostics.hasBlit = true;
+      queue.submissionDiagnostics_.inspect(
+          static_cast<obj_handle_t>(reinterpret_cast<std::uintptr_t>((__bridge void*)mtlCmd)),
+          diagnostics, "gpu-dump");
+    }
   }
 
   const u32 pitch = std::max(1u, desc.width) * 4u;
   std::vector<u8> bytes(static_cast<std::size_t>(pitch) * std::max(1u, desc.height));
-  WMTBufferInfo bufInfo{};
-  bufInfo.length = bytes.size();
-  bufInfo.options = WMTResourceStorageModeShared;
-  auto readBuf = device.newBuffer(bufInfo);
+  void* readPtr = nullptr;
+  auto readBuf = metal_direct::newBufferDirect(
+      device, bytes.size(), MTLResourceStorageModeShared, &readPtr);
   if (readBuf) {
-    perf::countMetalBuffer(static_cast<std::size_t>(bufInfo.length));
+    perf::countMetalBuffer(bytes.size());
   }
-  if (readBuf && bufInfo.memory.ptr) {
-    auto cmdBuf2 = queue.newCommandBuffer();
-    if (cmdBuf2) {
-      auto blit2 = cmdBuf2.blitCommandEncoder();
-      if (blit2) {
-        WMTOrigin origin2{0, 0, 0};
-        WMTSize size2{std::max(1u, desc.width), std::max(1u, desc.height), 1};
-        blit2.copyFromTextureToBuffer(WMT::Texture{stagingTexture.handle}, 0, 0,
-                                      origin2, size2, WMT::Buffer{readBuf.handle},
-                                      0, pitch, 0);
-        blit2.endEncoding();
+  if (readBuf && readPtr) {
+    @autoreleasepool {
+      id<MTLCommandQueue> mtlQ = metal_direct::mtlCommandQueue(queue.raw());
+      id<MTLCommandBuffer> cmdBuf2 = [mtlQ commandBuffer];
+      if (cmdBuf2) {
+        id<MTLBlitCommandEncoder> blit2 = [cmdBuf2 blitCommandEncoder];
+        if (blit2) {
+          const MTLOrigin origin2 = MTLOriginMake(0, 0, 0);
+          const MTLSize size2 = MTLSizeMake(std::max(1u, desc.width), std::max(1u, desc.height), 1);
+          [blit2 copyFromTexture:metal_direct::mtlTexture(WMT::Texture{stagingTexture.handle})
+                     sourceSlice:0
+                     sourceLevel:0
+                    sourceOrigin:origin2
+                      sourceSize:size2
+                        toBuffer:metal_direct::mtlBuffer(WMT::Buffer{readBuf.handle})
+               destinationOffset:0
+          destinationBytesPerRow:pitch
+        destinationBytesPerImage:0];
+          [blit2 endEncoding];
+        }
+        queue.commitResidencySetIfDirty();
+        [cmdBuf2 commit];
+        const auto dumpReadStarted = std::chrono::steady_clock::now();
+        [cmdBuf2 waitUntilCompleted];
+        const auto dumpReadElapsed = std::chrono::steady_clock::now() - dumpReadStarted;
+        perf::countSyncWait(static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(dumpReadElapsed).count()));
       }
-      queue.commitResidencySetIfDirty();
-      cmdBuf2.commit();
-      const auto dumpReadStarted = std::chrono::steady_clock::now();
-      cmdBuf2.waitUntilCompleted();
-      const auto dumpReadElapsed = std::chrono::steady_clock::now() - dumpReadStarted;
-      perf::countSyncWait(static_cast<std::uint64_t>(
-          std::chrono::duration_cast<std::chrono::nanoseconds>(dumpReadElapsed).count()));
     }
-    std::memcpy(bytes.data(), bufInfo.memory.ptr, bytes.size());
+    std::memcpy(bytes.data(), readPtr, bytes.size());
   }
   const bool wrote = writeTextureBmp(path, desc.format, std::max(1u, desc.width),
                                      std::max(1u, desc.height), pitch, bytes);
@@ -230,7 +251,8 @@ Initializer::Initializer(CommandQueue& queue, Pool& pool, WMT::Reference<WMT::De
   // null-device test path event_ stays empty and flushToWait becomes a
   // no-op.
   if (device_) {
-    event_ = device_.newSharedEvent();
+    event_ = metal_direct::adoptNewRetained<WMT::SharedEvent>(
+        [metal_direct::mtlDevice(device_) newSharedEvent]);
   }
 }
 
@@ -390,14 +412,16 @@ std::optional<std::uint64_t> Initializer::publishQueryPrefixUnlocked() {
 }
 
 Initializer::QueryProgress Initializer::queryProgressUnlocked() noexcept {
-  const auto signaled = event_ ? WMT::SharedEvent{event_.handle}.signaledValue() : 0;
+  const auto signaled = event_
+      ? static_cast<std::uint64_t>([metal_direct::mtlSharedEvent(event_) signaledValue])
+      : 0ull;
   if (!queryTrackingEnabled_) {
     return {lastSignaledValue_, signaled, queryUploads_.failed()};
   }
   const auto completed = queryUploads_.poll(signaled, [](auto& buffer) {
-    const auto status = buffer.status();
-    return status == WMTCommandBufferStatusError ? query::UploadStatus::Failed :
-        status == WMTCommandBufferStatusCompleted ? query::UploadStatus::Complete :
+    const auto status = [metal_direct::mtlCommandBuffer(buffer) status];
+    return status == MTLCommandBufferStatusError ? query::UploadStatus::Failed :
+        status == MTLCommandBufferStatusCompleted ? query::UploadStatus::Complete :
                                                    query::UploadStatus::Pending;
   });
   if (queryUploads_.failed()) queue_->requestSchedulingStopLocked();

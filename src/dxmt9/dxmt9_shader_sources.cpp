@@ -206,55 +206,8 @@ std::string makeGammaApplyFragmentSource(u64 variantHash, bool forceOpaqueAlpha)
   return out.str();
 }
 
-WMT::Reference<WMT::Library> makeLibrary(WMT::Device& device, const std::string& source) {
-  WMT::Error error{};
-  auto lib = device.newLibraryFromSource(source.c_str(), error);
-  if (!lib) {
-    return {};
-  }
-  return lib;
-}
-
-void initShaderArchive(WMT::Device& device, const std::string& path,
-                       WMT::Reference<WMT::BinaryArchive>& archiveOut) {
-  archiveOut = initShaderArchive(device, path);
-}
-
-WMT::Reference<WMT::BinaryArchive> initShaderArchive(WMT::Device device, const std::string& path) {
-  if (!device) {
-    return {};
-  }
-  WMT::Error err{};
-  return device.newBinaryArchive(path.c_str(), err);
-}
-
-void persistShaderArchive(WMT::BinaryArchive& archive, const std::string& path) {
-  if (!archive || path.empty()) {
-    return;
-  }
-  // R-BACK-3.10 / specs/backend/spec.md §6.1 — writers acquire LOCK_EX
-  // before serializeToURL: so a concurrent dxmt9 process's LOCK_SH
-  // reader (dxmt9_archive_prewarm.cpp's acquireSharedLock) never
-  // observes a torn write. serializeToURL:'s own temp-file-plus-rename
-  // behavior stays the atomicity mechanism for the file content itself;
-  // this lock only adds the missing cross-process mutual exclusion
-  // around when that rename may happen. Best-effort: if the lock can't
-  // be acquired within the bounded retry window, skip this save attempt
-  // rather than block indefinitely — a later save (mid-session or the
-  // next process's shutdown) will retry.
-  const int lockFd = archive_prewarm::acquireArchiveWriteLock(path);
-  if (lockFd < 0) {
-    return;
-  }
-  WMT::Error err{};
-  archive.serialize(path.c_str(), err);
-  archive_prewarm::releaseArchiveWriteLock(lockFd);
-  if (err) {
-    dxmt9::util::logf(dxmt9::util::LogLevel::Warn, "dxmt9-archive",
-                      "persistShaderArchive failed: path=\"%s\" code=%lld",
-                      path.c_str(), static_cast<long long>(err.code()));
-  }
-}
+// Library / BinaryArchive constructors moved to dxmt9_shader_archive.mm so
+// dxmt9_shader_sources.cpp stays pure C++.
 
 std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
   using namespace dxmt9::core;

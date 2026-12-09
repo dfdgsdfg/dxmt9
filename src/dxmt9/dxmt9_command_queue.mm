@@ -50,13 +50,14 @@ CommandQueue::CommandQueue(WMT::Device device, core::BackendLimits limits)
   else
     archive_prewarm::run(device, shaderArchive_.path(), mode);
   if (!pipeline::shaderSourceDebugEnvIsDefault()) shaderArchive_.poisonSave();
-  queue_ = device_.newCommandQueue(0);
+  id<MTLDevice> mtlDev = metal_direct::mtlDevice(device_);
+  queue_ = metal_direct::adoptNewRetained<WMT::CommandQueue>([mtlDev newCommandQueue]);
   if (!queue_) return;
   queueView_ = WMT::CommandQueue{queue_.handle};
   residencySet_.init(device_, queueView_);
   transientArena_.init(device_, &residencySet_);
-  pool_.setHasUnifiedMemory(device_.hasUnifiedMemory());
-  pool_.setSupportsApple3(device_.supportsFamily(WMTGPUFamilyApple3));
+  pool_.setHasUnifiedMemory([mtlDev hasUnifiedMemory] != NO);
+  pool_.setSupportsApple3([mtlDev supportsFamily:MTLGPUFamilyApple3] != NO);
   pool_.setResidencySet(&residencySet_);
   pool_.heapManager().init(device_, pool_.hasUnifiedMemory_, queueView_, &residencySet_);
   initializer_ = std::make_unique<resources::Initializer>(*this, pool_, device_);

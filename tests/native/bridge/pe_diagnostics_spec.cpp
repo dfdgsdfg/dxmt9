@@ -550,7 +550,7 @@ void testSourceContracts(const std::filesystem::path &root) {
   const auto deviceInterface =
       readTextFile(root / "src/dxmt9/dxmt9_device.hpp");
   const auto deviceImplementation =
-      readTextFile(root / "src/dxmt9/dxmt9_device.cpp");
+      readTextFile(root / "src/dxmt9/dxmt9_device.mm");
   const auto copyLedger =
       readTextFile(root / "include/dxmt9/copy_materialization_ledger.hpp");
   for (const std::string_view coldOwner : {
