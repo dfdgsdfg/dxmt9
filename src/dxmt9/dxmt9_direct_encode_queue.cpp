@@ -458,6 +458,35 @@ bool DirectEncodeQueue::hasNextWireChunkReady() const {
       std::holds_alternative<ValidatedWireChunk>(ring_[head_]->payload);
 }
 
+std::size_t DirectEncodeQueue::peekQueuedWireChunkLookahead(
+    std::span<ChunkLookaheadView> out) const noexcept {
+  if (out.empty()) return 0u;
+  std::lock_guard lock(mutex_);
+  if (progress_.stopped || progress_.failStop || progress_.queuedItems == 0u) {
+    return 0u;
+  }
+  const std::size_t limit = std::min(progress_.queuedItems, out.size());
+  std::size_t count = 0u;
+  for (std::size_t idx = 0u; idx < limit; ++idx) {
+    const auto& slot = ring_[(head_ + idx) % ring_.size()];
+    if (!slot || !std::holds_alternative<ValidatedWireChunk>(slot->payload)) {
+      break;
+    }
+    const auto& wire = std::get<ValidatedWireChunk>(slot->payload);
+    out[count++] = ChunkLookaheadView{
+        std::span<const std::byte>(wire.slab.data(), wire.slab.size()),
+        std::span<const DirectWireHandleRef>(wire.handles),
+        wire.recordCount,
+        wire.hasPresent,
+        wire.hasReadback,
+    };
+    if (wire.hasReadback) {
+      break;
+    }
+  }
+  return count;
+}
+
 bool DirectEncodeQueue::markItemEncoded(std::uint64_t fifoOrdinal) {
   std::lock_guard lock(mutex_);
   if (progress_.stopped || progress_.failStop || fifoOrdinal == 0 ||

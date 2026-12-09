@@ -236,6 +236,7 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
     }
   }
   id<MTLRenderCommandEncoder> mtlEnc = nil;
+  std::uint8_t colorStorePendingMask = 0u;
   @autoreleasepool {
     MTLRenderPassDescriptor* desc = [[MTLRenderPassDescriptor alloc] init];
     if (desc) {
@@ -247,10 +248,14 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
             colorAttach[i].clearing ? MTLLoadActionClear : MTLLoadActionLoad;
         const bool discardColor =
             colorAttach[i].resolveTex == nil && ((hints.colorDiscardMask & (1u << i)) != 0u);
-        const MTLStoreAction colorStore = discardColor
-            ? MTLStoreActionDontCare
-            : static_cast<MTLStoreAction>(
-                  encoders::clearColorStoreAction(colorAttach[i].resolveTex != nil));
+        const bool deferColor = colorAttach[i].resolveTex == nil && !discardColor &&
+            ((hints.deferColorStoreMask & (1u << i)) != 0u);
+        const MTLStoreAction colorStore = deferColor
+            ? MTLStoreActionUnknown
+            : (discardColor
+                   ? MTLStoreActionDontCare
+                   : static_cast<MTLStoreAction>(
+                         encoders::clearColorStoreAction(colorAttach[i].resolveTex != nil)));
         ca.texture = colorAttach[i].tex;
         ca.loadAction = colorLoad;
         ca.storeAction = colorStore;
@@ -258,7 +263,9 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
         if (colorAttach[i].clearing) {
           ca.clearColor = mtlClearColor;
         }
-        if (countersEnabled_) {
+        if (deferColor) {
+          colorStorePendingMask |= static_cast<std::uint8_t>(1u << i);
+        } else if (countersEnabled_) {
           perf::countRenderPassStoreActionColor(static_cast<std::uint32_t>(colorStore));
         }
       }
@@ -321,6 +328,7 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
   boundTexShapes_ = {};
   resetPerPassEncoderBindings();
   renderPassOpen_ = true;
+  activeColorStorePendingMask_ = colorStorePendingMask;
   activeDepthStorePending_ = depthStorePending;
   activeStencilStorePending_ = stencilStorePending;
   activeDepthEagerDiscard_ = depthEagerDiscard;
@@ -390,13 +398,24 @@ void MetalDirectBackendOps::resetPerPassEncoderBindings() noexcept {
 }
 
 void MetalDirectBackendOps::closeRenderPass() {
-  closeRenderPassWithDiscard(0u);
+  closeRenderPassWithDiscard(0u, 0u);
 }
 
-void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspects) {
+void MetalDirectBackendOps::closeRenderPassWithDiscard(
+    std::uint8_t discardAspects, std::uint8_t colorDiscardMask) {
   if (renderPassOpen_) {
     if (activeRenderEncoder_) {
       id<MTLRenderCommandEncoder> mtlEnc = metal_direct::mtlRenderEncoder(activeRenderEncoder_);
+      for (std::size_t i = 0u; i < 4u; ++i) {
+        if ((activeColorStorePendingMask_ & (1u << i)) != 0u) {
+          const MTLStoreAction colorAction =
+              (colorDiscardMask & (1u << i)) ? MTLStoreActionDontCare : MTLStoreActionStore;
+          [mtlEnc setColorStoreAction:colorAction atIndex:i];
+          if (countersEnabled_) {
+            perf::countRenderPassStoreActionColor(static_cast<std::uint32_t>(colorAction));
+          }
+        }
+      }
       if (activeDepthStorePending_) {
         const MTLStoreAction depthAction =
             (discardAspects & 2u) ? MTLStoreActionDontCare : MTLStoreActionStore;
@@ -431,6 +450,7 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
   activeRts_ = {}; activeDs_ = {};
   activePassHasVisibilityBuffer_ = false;
   activePassVisibilityBufferHandle_ = NULL_OBJECT_HANDLE;
+  activeColorStorePendingMask_ = 0u;
   activeDepthStorePending_ = false;
   activeStencilStorePending_ = false;
   activeDepthEagerDiscard_ = false;

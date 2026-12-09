@@ -335,11 +335,11 @@ void CommandQueue::runDirectWireEncodeLoop() {
   std::uint32_t chunksInOpenCb = 0, passesInOpenCb = 0, inPassQueriesInOpenCb = 0;
   static const std::uint32_t kMaxChunksPerCb = []() -> std::uint32_t {
     const auto val = dxmt9::util::getenvU32("DXMT9_MAX_CHUNKS_PER_CB");
-    return (val && *val >= 1u) ? *val : 32u;
+    return (val && *val >= 1u) ? *val : 64u;
   }();
   static const std::uint32_t kMaxPassesPerCb = []() -> std::uint32_t {
     const auto val = dxmt9::util::getenvU32("DXMT9_MAX_PASSES_PER_CB");
-    return (val && *val >= 1u) ? *val : 24u;
+    return (val && *val >= 1u) ? *val : 64u;
   }();
   static const std::uint32_t kMaxInPassQueriesPerCb = []() -> std::uint32_t {
     const auto val = dxmt9::util::getenvU32("DXMT9_MAX_IN_PASS_QUERIES_PER_CB");
@@ -524,6 +524,14 @@ void CommandQueue::runDirectWireEncodeLoop() {
           !directEncodeResetPending_.load(std::memory_order_acquire) &&
           !directEncodeQueue_.isFlushRequestedForSeq(chunk.chunkSeqId);
       options.deferEndOfChunkClose = canDefer;
+      if (!chunk.hasReadback) {
+        (void)directEncodeQueue_.pollSharedCommandIngest();
+      }
+      std::array<direct_wire::ChunkLookaheadView, 4> lookahead{};
+      const std::size_t lookaheadCount =
+          directEncodeQueue_.peekQueuedWireChunkLookahead(lookahead);
+      options.lookaheadChunks = std::span<const direct_wire::ChunkLookaheadView>(
+          lookahead.data(), lookaheadCount);
       ops.setDeferTailCommit(canDefer);
       ops.beginChunk(chunk.chunkSeqId, options.countersEnabled, options.signpostsEnabled);
       if (encoder.state().passOpen && !ops.hasOpenRenderPass())

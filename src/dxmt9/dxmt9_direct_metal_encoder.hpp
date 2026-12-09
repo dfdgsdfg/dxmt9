@@ -33,6 +33,7 @@ struct DirectEncodeChunkOptions {
   bool countersEnabled = false;
   bool signpostsEnabled = false;
   bool deferEndOfChunkClose = false;
+  std::span<const ChunkLookaheadView> lookaheadChunks{};
 };
 
 // Chunk-level outcome, never a per-draw observer token. Success means the tail
@@ -85,8 +86,10 @@ public:
         hints.dsDiscardMask, hints.deferDsStore);
   }
   virtual void closeRenderPass() = 0;
-  virtual void closeRenderPassWithDiscard(std::uint8_t discardAspects) {
+  virtual void closeRenderPassWithDiscard(std::uint8_t discardAspects,
+      std::uint8_t colorDiscardMask = 0u) {
     (void)discardAspects;
+    (void)colorDiscardMask;
     closeRenderPass();
   }
   virtual bool emitImmediateClear(const D9CCommandChunkWireClear& clear,

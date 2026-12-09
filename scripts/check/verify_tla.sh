@@ -59,12 +59,13 @@ normal_models=(
   WsiPresenterReplacement
   VsConstantBankSplit
   SurfaceUploadRing
+  CrossChunkRenderGraph
 )
 
-expected_normal_count=49
+expected_normal_count=50
 expected_progress_count=4
-expected_counterexample_count=123
-expected_cfg_count=176
+expected_counterexample_count=125
+expected_cfg_count=179
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -231,6 +232,8 @@ counterexample_models=(
   "VsConstantBankSplit|.clear-ever-written-on-cb.counterexample|Invariant GpuReadsExactHostValues is violated"
   "SurfaceUploadRing|.skip-lock-wait.counterexample|Invariant NoConcurrentSubresourceAccess is violated"
   "SurfaceUploadRing|.skip-raii-cleanup.counterexample|Invariant ShutdownUnblocksWaiters is violated"
+  "CrossChunkRenderGraph|.discard-before-cross-chunk-sample.counterexample|Invariant ObservedMemoryMatchesReference is violated"
+  "CrossChunkRenderGraph|.discard-present-source.counterexample|Invariant ObservedMemoryMatchesReference is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept

@@ -747,8 +747,29 @@ void eagerDepthStencilStoreElision() {
     c2.seal();
     const auto r2 = encoder.encodeWireChunk(c2.chunk, fake, nonDeferred);
     require(r2.succeeded && !fake.passOpen);
+    require(fake.openEagerDiscards.size() == 3 && fake.openEagerDiscards[0] == 0u &&
+            fake.openEagerDiscards[1] == 6u && fake.openEagerDiscards[2] == 0u);
     require(fake.openDeferredDsStores.size() == 3 && !fake.openDeferredDsStores[0] &&
-            fake.openDeferredDsStores[1] && !fake.openDeferredDsStores[2]);
+            !fake.openDeferredDsStores[1] && !fake.openDeferredDsStores[2]);
+
+    // 8) Draw -> Query -> Draw -> Clear(6u): Pass 0 defers across Query->Draw,
+    //    and Pass 1 eagerly discards before Clear(6u).
+    DirectMetalEncoder enc3;
+    enc3.state().bindToCurrentThread();
+    FakeMetalBackendOps fake3;
+    Builder c3;
+    c3.bind();
+    c3.add(1, draw());
+    c3.add(26, bytes(D9CCommandChunkWireQueryIssue{}));
+    c3.add(1, draw());
+    c3.clear(6u);
+    c3.seal();
+    const auto r3 = enc3.encodeWireChunk(c3.chunk, fake3, nonDeferred);
+    require(r3.succeeded && !fake3.passOpen);
+    require(fake3.openEagerDiscards.size() == 3 && fake3.openEagerDiscards[0] == 0u &&
+            fake3.openEagerDiscards[1] == 6u && fake3.openEagerDiscards[2] == 0u);
+    require(fake3.openDeferredDsStores.size() == 3 && fake3.openDeferredDsStores[0] &&
+            !fake3.openDeferredDsStores[1] && !fake3.openDeferredDsStores[2]);
   }
 }
 
