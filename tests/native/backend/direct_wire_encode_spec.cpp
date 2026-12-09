@@ -768,6 +768,137 @@ void dirtyConstFloatMaskTracking() {
   require(s.applyConstantRecord(D9C_COMMAND_RECORD_SET_VS_CONST_F, regWrite));
   require(s.dirtyConstFloatMask[0][0] == 0ull);
 }
+void omitUnusedDepthStencilPass() {
+  struct OmitDsSpyOps final : public DirectMetalBackendOps {
+    std::vector<core::Handle> openDepths;
+    std::uint32_t draws = 0;
+    std::uint32_t closes = 0;
+    bool openRenderPass(const std::array<core::Handle, 4>& rts, core::Handle ds,
+        const PendingClearState*, ActivePassWriteTextures& writes,
+        std::uint8_t = 0u, bool = false) override {
+      openDepths.push_back(ds);
+      writes = {};
+      for (auto rt : rts) if (rt) writes.owningTextures[writes.count++] = resolveOwningTextureId(rt);
+      if (ds) writes.owningTextures[writes.count++] = resolveOwningTextureId(ds);
+      return true;
+    }
+    void closeRenderPass() override { ++closes; }
+    bool emitImmediateClear(const D9CCommandChunkWireClear&, std::span<const D9CRect>,
+        const std::array<core::Handle, 4>&, core::Handle, const D9CViewport&,
+        const D9CRect&, bool) override { return true; }
+    std::uint64_t resolveOwningTextureId(core::Handle h) const override { return h.value / 2; }
+    PendingClearEligibilityInput resolveAttachmentClearFacts(
+        const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t flags,
+        const D9CViewport&, const D9CRect&, bool) const override {
+      std::uint8_t backing = ds ? 6 : 0;
+      for (auto rt : rts) {
+        if (rt) {
+          backing |= 1u;
+          break;
+        }
+      }
+      return {0, false, true, true, static_cast<std::uint8_t>(flags), backing, false, true};
+    }
+    bool flushDirtyBindingsAndDraw(DirectEncodeState& s, std::uint32_t,
+        const D9CCommandChunkWireDrawHeader&, std::span<const DirectWireHandleRef>,
+        std::span<const DirectWireBufferSnapshot>, std::span<const std::byte>,
+        std::span<const std::byte>) override {
+      ++draws;
+      s.stateDirty = s.encoderDirty = DirectDirtyMask::None;
+      return true;
+    }
+    bool emitSurfaceOp(std::uint32_t, std::span<const std::byte>,
+        std::span<const DirectWireHandleRef>) override { return true; }
+    bool emitQueryIssue(std::span<const std::byte>, std::span<const DirectWireHandleRef>,
+        std::uint64_t) override { return true; }
+    bool emitReadback(std::span<const std::byte>,
+        std::span<const DirectWireHandleRef>) override { return true; }
+    bool emitPresentTail(std::span<const std::byte>, std::span<const DirectWireHandleRef>,
+        std::uint64_t, std::uint64_t) override { return true; }
+    bool commitSubCommandBuffer(bool, std::uint64_t, bool, std::uint64_t) override {
+      return true;
+    }
+    bool drainCommittedPrefixFence() override { return true; }
+  };
+
+  DirectEncodeChunkOptions options;
+  options.midChunkPolicy = MidChunkCommitPolicy::Off;
+  auto rsPair = [](D9CCommandChunkWireRenderState a, D9CCommandChunkWireRenderState b) {
+    const std::array<D9CCommandChunkWireRenderState, 2> pair{{a, b}};
+    return Section{1, sizeof(D9CCommandChunkWireRenderState), 2, bytes(pair)};
+  };
+
+  // 1) Color clear + Z/stencil-disabled draws omit DS; enabling Z splits and
+  //    attaches DS; disabling Z inside an already-open DS pass does NOT split.
+  {
+    DirectMetalEncoder encoder;
+    encoder.state().bindToCurrentThread();
+    OmitDsSpyOps spy;
+    Builder b;
+    b.bind();
+    b.clear(1u);
+    b.add(28, draw({rsPair({7, 0}, {52, 0})}));
+    b.add(1, draw());
+    b.add(1, draw());
+    b.add(28, draw({section(1, D9CCommandChunkWireRenderState{7, 1})}));
+    b.add(1, draw());
+    b.add(28, draw({section(1, D9CCommandChunkWireRenderState{7, 0})}));
+    b.add(1, draw());
+    b.seal();
+    const auto r = encoder.encodeWireChunk(b.chunk, spy, options);
+    require(r.succeeded && r.openedPasses == 2u && r.pendingClearsFused == 1u && spy.draws == 4u);
+    require(spy.openDepths.size() == 2u);
+    require(!spy.openDepths[0]);
+    require(spy.openDepths[1] == core::Handle{4});
+  }
+
+  // 2) Standalone color-only clear omits DS when flushed.
+  {
+    DirectMetalEncoder encoder;
+    encoder.state().bindToCurrentThread();
+    OmitDsSpyOps spy;
+    Builder b;
+    b.bind();
+    b.clear(1u);
+    b.seal();
+    const auto r = encoder.encodeWireChunk(b.chunk, spy, options);
+    require(r.succeeded && r.openedPasses == 1u);
+    require(spy.openDepths.size() == 1u && !spy.openDepths[0]);
+  }
+
+  // 3) Pending Z clear forces DS attachment even if the following draw has Z_ENABLE=0.
+  {
+    DirectMetalEncoder encoder;
+    encoder.state().bindToCurrentThread();
+    OmitDsSpyOps spy;
+    Builder b;
+    b.bind();
+    b.clear(2u);
+    b.add(28, draw({section(1, D9CCommandChunkWireRenderState{7, 0})}));
+    b.add(1, draw());
+    b.seal();
+    const auto r = encoder.encodeWireChunk(b.chunk, spy, options);
+    require(r.succeeded && r.openedPasses == 1u);
+    require(spy.openDepths.size() == 1u && spy.openDepths[0] == core::Handle{4});
+  }
+
+  // 4) Depth-only pass (no bound color RT) must keep DS even when Z_ENABLE=0.
+  {
+    DirectMetalEncoder encoder;
+    encoder.state().bindToCurrentThread();
+    OmitDsSpyOps spy;
+    Builder b;
+    b.bind();
+    b.add(28, draw({
+        section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX, 0}),
+        rsPair({7, 0}, {52, 0})}));
+    b.add(1, draw());
+    b.seal();
+    const auto r = encoder.encodeWireChunk(b.chunk, spy, options);
+    require(r.succeeded && r.openedPasses == 1u);
+    require(spy.openDepths.size() == 1u && spy.openDepths[0] == core::Handle{4});
+  }
+}
 } // namespace
 int main() {
   constantVersions(); coverage(); constantsAndFailure(); clears(); hazardAndUp(); shaderAndAllocation();
@@ -775,5 +906,6 @@ int main() {
   deferredPasses(); lifecycleNegativeTraces(); sampledTextureHazardMask();
   deferredDepthStencilStoreDiscard(); eagerDepthStencilStoreElision();
   policies(); modelStateTraces(); sparseDomains(); dirtyConstFloatMaskTracking();
+  omitUnusedDepthStencilPass();
   std::printf("%u checks passed; warm encode allocations: %zu\n", checks, allocations);
 }
