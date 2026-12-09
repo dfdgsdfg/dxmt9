@@ -1975,6 +1975,7 @@ class Texture : public std::enable_shared_from_this<Texture> {
   std::shared_ptr<Surface> surfaceLevel(u32 subresource);
   std::span<const u8> levelBytes(u32 subresource) const;
   bool isLevelLow4GBPromoted(u32 subresource) const noexcept;
+  u8 levelLockCount(u32 subresource) const noexcept;
   bool tryPromoteLevelToLow4GB(
       u32 subresource, std::size_t minCapacityBytes, bool preserveBytes,
       std::size_t budgetCapBytes = low4GBTextureBackingBudgetBytes(),
@@ -1996,6 +1997,7 @@ class Texture : public std::enable_shared_from_this<Texture> {
     u32 pitch = 0;
     u32 slicePitch = 0;
     LevelByteStorage bytes;
+    u8 lockCount = 0;
     bool dirty = false;
   };
 
@@ -2060,6 +2062,7 @@ class Surface : public std::enable_shared_from_this<Surface> {
   std::shared_ptr<Device> deviceContainer() const noexcept { return owner_.lock(); }
   u32 level() const noexcept { return level_; }
   bool isStandaloneLow4GBPromoted() const noexcept;
+  u8 standaloneLockCount() const noexcept { return standaloneLockCount_; }
   bool tryPromoteStandaloneToLow4GB(
       std::size_t minCapacityBytes, bool preserveBytes,
       std::size_t budgetCapBytes = low4GBTextureBackingBudgetBytes(),
@@ -2084,6 +2087,7 @@ class Surface : public std::enable_shared_from_this<Surface> {
   bool valid_ = true;
   LevelByteStorage standaloneBytes_;
   u32 standalonePitch_ = 0;
+  u8 standaloneLockCount_ = 0;
   bool locked_ = false;
 };
 

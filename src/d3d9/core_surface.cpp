@@ -80,6 +80,9 @@ LockedRegion Surface::lockRect(const Rect *rect, u32 flags) {
         formatByteSize(desc_.format, desc_.width, desc_.height), 0);
   }
   locked_ = true;
+  if (standaloneLockCount_ < 255u) {
+    ++standaloneLockCount_;
+  }
   if (standalonePitch_ == 0 || standaloneBytes_.empty()) {
     return {};
   }

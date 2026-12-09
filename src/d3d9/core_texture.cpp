@@ -118,6 +118,9 @@ LockedRegion Texture::lockRect(u32 subresource, const Rect *rect, u32 flags) {
     }
   }
   locked_ = true;
+  if (storage.lockCount < 255u) {
+    ++storage.lockCount;
+  }
   if (storage.pitch == 0 || storage.bytes.empty()) {
     return {};
   }
@@ -202,6 +205,10 @@ std::span<const u8> Texture::levelBytes(u32 subresource) const {
 
 bool Texture::isLevelLow4GBPromoted(u32 subresource) const noexcept {
   return subresource < levels_.size() && levels_[subresource].bytes.isLow4GBPromoted();
+}
+
+u8 Texture::levelLockCount(u32 subresource) const noexcept {
+  return subresource < levels_.size() ? levels_[subresource].lockCount : 0u;
 }
 
 bool Texture::tryPromoteLevelToLow4GB(

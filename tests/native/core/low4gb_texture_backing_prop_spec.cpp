@@ -331,6 +331,21 @@ void testCoreTextureAndSurfaceIntegration() {
 }
 
 void testAllocatorFailureAndZeroBudgetFallback() {
+  {
+    // Pre-acquire budget rejection must never call ops.acquire when full.
+    ScopedMockLow4GBOps scope;
+    Low4GBBackingBudget budget;
+    LevelByteStorage full, blocked;
+    full.resize(128u, 0x33u);
+    blocked.resize(128u, 0x44u);
+    assert(full.tryPromoteToLow4GB(128u, true, 128u, &budget));
+    assert(budget.usedBytes() == full.backingCapacity());
+    const std::size_t beforeAcquire = scope.arena.acquireCount;
+    assert(!blocked.tryPromoteToLow4GB(128u, true, 128u, &budget));
+    assert(scope.arena.acquireCount == beforeAcquire);
+    assert(!blocked.isLow4GBPromoted());
+    assert(blocked[0] == 0x44u);
+  }
   ScopedMockLow4GBOps scope(/*failAfter=*/1u);
   Low4GBBackingBudget budget;
   LevelByteStorage a, b;
