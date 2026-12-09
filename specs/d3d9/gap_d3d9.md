@@ -894,7 +894,7 @@ rg -n "core::RS_|core::TSS_|core::SAMP_|core::XFORM_" \
   src/dxmt9 src/d3d9 | grep -v core_constants
 rg -n "renderState|samplerState|textureStageState" \
   src/dxmt9/dxmt9_draw_state.cpp \
-  src/dxmt9/dxmt9_pipeline_cache.cpp \
+  src/dxmt9/dxmt9_pipeline_cache.mm \
   src/dxmt9/dxmt9_ffp_shaders.cpp \
   src/dxmt9/dxmt9_draw_encoder.mm
 

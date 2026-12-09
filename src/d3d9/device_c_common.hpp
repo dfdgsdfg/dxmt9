@@ -17,7 +17,6 @@
 #include "dxmt9/com.hpp"
 #include "dxmt9/core.hpp"
 #include "dxmt9/core_snapshots.hpp"
-#include "dxmt9/mutation_composition_observer.hpp"
 
 #include <algorithm>
 #include <array>
@@ -221,11 +220,6 @@ struct D9CDevice {
   std::unordered_map<std::uint64_t, D9CShader*> directShaders;
   std::unordered_map<std::uint64_t, D9CVertexDecl*> directVertexDecls;
   std::unordered_map<std::uint64_t, D9CQuery*> directQueries;
-  // Cold, bounded composition observer. The owner is absent unless the
-  // explicit diagnostic gate is set, preserving the ordinary D9C layout and
-  // mutation transport when observation is disabled.
-  std::unique_ptr<dxmt9::resources::mutation_observer::MutationCompositionObserver>
-      mutationCompositionObserver;
   dxmt9::d3d9::WireObjectRegistry wireObjects;
   // Latched by the one-time PE/unix negotiation. A segmented entry is
   // rejected unless this device explicitly selected SegmentedTransportV1.
@@ -275,13 +269,7 @@ struct D9CDevice {
     sharedQueryFreeSlots.push_back(idx);
   }
 
-  explicit D9CDevice(dxmt9::com::IDirect3DDevice9Ex* i) : iface(i) {
-    const char* enabled = std::getenv("DXMT9_MUTATION_COMPOSITION_OBSERVER");
-    if (enabled && enabled[0] != '\0' && enabled[0] != '0') {
-      mutationCompositionObserver = std::make_unique<
-          dxmt9::resources::mutation_observer::MutationCompositionObserver>();
-    }
-  }
+  explicit D9CDevice(dxmt9::com::IDirect3DDevice9Ex* i) : iface(i) {}
   // Drains the direct queue before releasing the provider.
   ~D9CDevice();
 

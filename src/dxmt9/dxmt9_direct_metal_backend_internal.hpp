@@ -34,12 +34,6 @@ inline bool inPassOcclusionEnabled() noexcept {
   return enabled;
 }
 
-inline bool deferredDsStoreActionEnabled() noexcept {
-  static const bool enabled =
-      dxmt9::util::getenvFlag("DXMT9_DEFERRED_DS_STORE_ACTION");
-  return enabled;
-}
-
 class MetalDirectBackendOps final : public DirectMetalBackendOps {
 public:
   explicit MetalDirectBackendOps(CommandQueue& queue) : queue_(queue) {

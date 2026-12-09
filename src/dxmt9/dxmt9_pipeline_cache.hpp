@@ -11,7 +11,6 @@
 // the depth/stencil state builder.
 
 #include "dxmt9/core.hpp"
-#include "dxmt9_segmented_slot_table.hpp"
 #include "dxmt9_draw_shader.hpp"
 #include "../winemetal/Metal.hpp"
 
@@ -374,49 +373,11 @@ struct SourceLibraryEntry {
   std::shared_future<WMT::Reference<WMT::Library>> future;
 };
 
-struct PsoSlot {
-  u32 generation = 0;
-  ShaderVariantKey key{};
-  Entry entry{};
-  bool occupied = false;
-};
-
-struct DepthStencilSlot {
-  u32 generation = 0;
-  DepthStencilKey key{};
-  WMT::Reference<WMT::DepthStencilState> state{};
-  bool occupied = false;
-};
-
-struct DrawPipelineLookup {
-  std::shared_future<WMT::Reference<WMT::RenderPipelineState>> future;
-  core::PsoHandle handle{};
-};
-
-struct ResolvedDrawPipelineState {
-  ShaderVariantKey key{};
-  drawshader::ShaderSourceContext shaderSource{};
-};
-
-struct DepthStencilLookup {
-  WMT::Reference<WMT::DepthStencilState> state{};
-  core::DepthStencilHandle handle{};
-};
-
-struct HandleLookupContext {
-  u64 chunkSeqId = 0;
-  u32 commandIndex = std::numeric_limits<u32>::max();
-  const char* role = nullptr;
-};
-
 using PipelineMap = std::unordered_map<ShaderVariantKey, Entry, ShaderVariantKeyHash>;
 using DrawProbeMap = std::unordered_map<ShaderVariantKey, ShaderVariantKey, ShaderVariantKeyHash>;
-using DrawHandleMap = std::unordered_map<ShaderVariantKey, core::PsoHandle, ShaderVariantKeyHash>;
 using SourceLibraryMap = std::unordered_map<u64, SourceLibraryEntry>;
 using DepthMap =
     std::unordered_map<DepthStencilKey, WMT::Reference<WMT::DepthStencilState>, DepthStencilKeyHash>;
-using DepthHandleMap =
-    std::unordered_map<DepthStencilKey, core::DepthStencilHandle, DepthStencilKeyHash>;
 using SamplerMap =
     std::unordered_map<SamplerKey, WMT::Reference<WMT::SamplerState>, SamplerKeyHash>;
 
@@ -437,11 +398,6 @@ class Cache {
   // Thread-safe; builds the WMT state object under `mutex`.
   WMT::Reference<WMT::DepthStencilState> depthStencilStateFor(WMT::Device& device,
                                                                 const DepthStencilKey& key);
-  DepthStencilLookup depthStencilStateHandleFor(WMT::Device& device,
-                                                const DepthStencilKey& key);
-  WMT::Reference<WMT::DepthStencilState>
-  depthStencilStateForHandle(core::DepthStencilHandle handle,
-                             HandleLookupContext context = {});
 
   // Immutable Metal sampler states are cached by the full D3D9 sampler state
   // set plus LOD clamp and the argument-buffer support bit. Returning a
@@ -506,126 +462,13 @@ class Cache {
                             drawshader::ShaderSourceContext shaderSource,
                             WMT::Reference<WMT::BinaryArchive>* archive);
 
-  DrawPipelineLookup
-  getOrBuildDrawPipelineHandle(WMT::Reference<WMT::Device> device,
-                               const ShaderVariantKey& key,
-                               drawshader::ShaderSourceContext shaderSource,
-                               WMT::Reference<WMT::BinaryArchive>* archive,
-                               const std::string* archivePath);
-
-  ResolvedDrawPipelineState
-  resolveDrawPipelineState(const core::BackendLimits& limits,
-                           resources::Pool& pool,
-                           core::FlatDrawStateView state,
-                           bool tileFfpMode = false,
-                           bool argbufHybridMode = false,
-                           bool argbufResourceArray = false,
-                           bool argbufDirectCbufMode = false,
-                           bool disableAlphaBlend = false,
-                           std::optional<bool> forceTextureWhiteOverride = std::nullopt,
-                           bool fragmentlessDepthOnly = false);
-
-  // High-level entry point used by the encoder: resolves color/depth
-  // pixel formats from the pool's surfaces, assembles blend attachment
-  // keys from the flat render-state values, composes a ShaderVariantKey,
-  // and delegates to getOrBuildDrawPipeline. Previously lived as
-  // pipelineForDraw on MetalBackendDevice (Step 3d).
-  //
-  // R-BACK-13.3 — `tileFfpMode` flips the bit on the variant key so the
-  // tile-stage pipeline lands in a separate cache entry. The encoder is
-  // responsible for the gating decision (R-BACK-13.1, see
-  // selectTileFfpForPass); this entry point only routes the boolean
-  // through the key.
-  std::shared_future<WMT::Reference<WMT::RenderPipelineState>>
-  getOrBuildDrawPipelineForState(WMT::Reference<WMT::Device> device,
-                                  const core::BackendLimits& limits,
-                                  resources::Pool& pool,
-                                  core::FlatDrawStateView state,
-                                  WMT::Reference<WMT::BinaryArchive>* archive,
-                                  const std::string* archivePath,
-                                  bool tileFfpMode = false,
-                                  bool argbufHybridMode = false,
-                                  // R-BACK-12.22..12.26 (resource-array
-                                  // sub-mode) — stamp the resource-array
-                                  // PSO sub-bit. Only ever true alongside
-                                  // argbufHybridMode; selects the prelude
-                                  // that routes texture/sampler reads
-                                  // through the slot-30 argbuf arrays.
-                                  bool argbufResourceArray = false,
-                                  bool argbufDirectCbufMode = false,
-                                  bool disableAlphaBlend = false,
-                                  std::optional<bool> forceTextureWhiteOverride = std::nullopt,
-                                  bool fragmentlessDepthOnly = false);
-
-  DrawPipelineLookup
-  getOrBuildDrawPipelineHandleForState(WMT::Reference<WMT::Device> device,
-                                       const core::BackendLimits& limits,
-                                       resources::Pool& pool,
-                                       core::FlatDrawStateView state,
-                                       WMT::Reference<WMT::BinaryArchive>* archive,
-                                       const std::string* archivePath,
-                                       bool tileFfpMode = false,
-                                       bool argbufHybridMode = false,
-                                       bool argbufResourceArray = false,
-                                       bool argbufDirectCbufMode = false,
-                                       bool disableAlphaBlend = false,
-                                       std::optional<bool> forceTextureWhiteOverride = std::nullopt,
-                                       bool fragmentlessDepthOnly = false);
-
-  // R-BACK-13.1 — companion to getOrBuildDrawPipelineForState for the
-  // tile-FFP two-stage encode. Returns the BASE-COLOUR render pipeline: an
-  // ordinary fragment PSO that rasterizes the FFP geometry colour with fog,
-  // alpha-test, and alpha-to-coverage STRIPPED (those run in the tile pass).
-  // The encoder binds this with setRenderPipelineState + drawPrimitives,
-  // then fetches the tile PSO via getOrBuildDrawPipelineForState(tileFfpMode)
-  // and runs dispatchThreadsPerTile over the same render encoder. Keyed with
-  // tileFfpBaseColor=true so it never collides with the portable fragment PSO
-  // (tileFfpBaseColor=false) or the tile PSO (tileFfpMode=true).
-  std::shared_future<WMT::Reference<WMT::RenderPipelineState>>
-  getOrBuildTileFfpBaseColorPipelineForState(WMT::Reference<WMT::Device> device,
-                                             const core::BackendLimits& limits,
-                                             resources::Pool& pool,
-                                             core::FlatDrawStateView state,
-                                             WMT::Reference<WMT::BinaryArchive>* archive,
-                                             const std::string* archivePath,
-                                             std::optional<bool> forceTextureWhiteOverride = std::nullopt);
-
-  DrawPipelineLookup
-  getOrBuildTileFfpBaseColorPipelineHandleForState(WMT::Reference<WMT::Device> device,
-                                                   const core::BackendLimits& limits,
-                                                   resources::Pool& pool,
-                                                   core::FlatDrawStateView state,
-                                                   WMT::Reference<WMT::BinaryArchive>* archive,
-                                                   const std::string* archivePath,
-                                                   std::optional<bool> forceTextureWhiteOverride = std::nullopt);
-
-  std::shared_future<WMT::Reference<WMT::RenderPipelineState>>
-  drawPipelineForHandle(core::PsoHandle handle,
-                        HandleLookupContext context = {});
-
-  // Lock-free immutable handle metadata lookup for pre-effect binding-ABI
-  // validation. Unlike drawPipelineForHandle this does not resolve or count a
-  // cache hit; callers use it only to prove that a child binding path matches
-  // the already-prefetched PSO.
-  std::optional<ShaderVariantKey>
-  drawPipelineKeyForHandle(core::PsoHandle handle) const noexcept;
-
   std::mutex mutex{};
   PipelineMap draw{};
   DrawProbeMap drawProbe{};
-  DrawHandleMap drawHandles{};
   SourceLibraryMap sourceLibraries{};
-  // Handles are published in stable 64-slot blocks.  Cache::mutex serializes
-  // append(), while readers use the table's acquire-published slots without
-  // cloning the complete prefix on every new PSO.
-  ::dxmt9::detail::SegmentedImmutableSlotTable<PsoSlot> drawSlotTable{};
   PipelineMap fill{};
   PipelineMap stretch{};
   DepthMap depth{};
-  DepthHandleMap depthHandles{};
-  std::vector<DepthStencilSlot> depthSlots{};
-  std::shared_ptr<const std::vector<DepthStencilSlot>> depthSlotSnapshot =
-      std::make_shared<const std::vector<DepthStencilSlot>>();
   SamplerMap sampler{};
   std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
   std::mutex prefetchWaitMutex_{};
@@ -664,33 +507,6 @@ ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
                                        std::optional<bool> forceTextureWhiteOverride = std::nullopt,
                                        bool tileFfpMode = false);
 
-// Resolve the bounded ATI FETCH4 selector from active sampler state and the
-// pool's concrete texture formats. The pipeline cache stamps this result on
-// both the PSO key and the shader-source context.
-u32 fetch4SamplerMaskForDraw(const resources::Pool& pool,
-                             core::FlatDrawStateView state,
-                             u32 activeFragmentTextureMask) noexcept;
-
-// Resolve depth-as-texture fragment stages. Only ordinary 2D depth resources
-// are admitted to the depth2d lane; unsupported resource shapes remain on the
-// legacy direct lane rather than being misdeclared. FETCH4 stages are excluded
-// because depth2d gather support is not a validated Metal contract.
-u32 sampledDepthTextureMaskForDraw(const resources::Pool& pool,
-                                   core::FlatDrawStateView state,
-                                   u32 activeFragmentTextureMask) noexcept;
-u32 sampledDepthTextureMaskForDraw(const resources::Pool& pool,
-                                   core::FlatDrawStateView state,
-                                   u32 activeFragmentTextureMask,
-                                   u32 fetch4SamplerMask) noexcept;
-
-// The slot-30 resource-array ABI has one texture2d<float> descriptor shape.
-// Reject missing/non-2D bound resources so mixed arrays cannot disagree with
-// the shader emitter's direct-binding fallback.
-bool resourceArrayTextureBindingEligibleForDraw(
-    const resources::Pool& pool,
-    core::FlatDrawStateView state,
-    u32 activeFragmentTextureMask) noexcept;
-
 // R-BACK-13.* — per-pass tile-shader FFP classifier/selector. Encapsulates
 // the selection flow described in spec.md §13.1. Pure value transform; no
 // Metal calls. Reads the pixel-key + alpha-test reference + A2C state from
@@ -727,29 +543,5 @@ TileFfpSelection classifyTileFfpForPass(core::FlatDrawStateView state, bool supp
 // Applies the DXMT9_TILE_FFP override first, then falls through to the genuine
 // classifier. Use this for routing.
 TileFfpSelection selectTileFfpForPass(core::FlatDrawStateView state, bool supportsApple3);
-
-// R-BACK-12.22 / 12.23 — Stage 2 argbuf-hybrid per-pass selector.
-//
-// Decision tree (in order):
-//   1. !argbufHybridEnabled (capability gate fail) -> Stage1
-//   2. otherwise                                   -> Stage2
-//
-// `argbufHybridEnabled` is the cached AND of `argumentBuffersTier ≥ 2`
-// and `supportsApple3`, populated once on the resource pool at queue
-// init. The selector is deliberately conservative: when the capability
-// gate fails for any reason the pass falls back to Stage 1 — never
-// mid-pass switches (R-BACK-12.22 sentence 2).
-//
-// Texture-free and texture-bound draws use the same Stage 2 path when the
-// capability gate holds. CPU-side argbuf descriptor and encoder-recorder tests
-// pin the typed texture/sampler ids; shader-corpus texture probes provide the
-// live sampling evidence on capable devices.
-
-// Stage 2b direct-cbuf is the default for constants-only Stage 2 draws.
-// An explicitly present empty value or "0" is the rollback escape hatch;
-// any other non-empty value enables it. A null value represents an unset
-// environment variable and therefore resolves to the default-on policy.
-bool resolveArgbufDirectCbufEnabled(const char* envValue) noexcept;
-bool argbufDirectCbufEnabled() noexcept;
 
 }  // namespace dxmt9::pipeline

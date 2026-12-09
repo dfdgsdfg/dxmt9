@@ -176,7 +176,7 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
     dsMtlTex = metal_direct::mtlTexture(s->texture);
     const WMTPixelFormat dsFmt = static_cast<WMTPixelFormat>([dsMtlTex pixelFormat]);
     const bool match = clear && clear->depthStencil == ds;
-    const bool deferStore = hints.deferDsStore || deferredDsStoreActionEnabled();
+    const bool deferStore = hints.deferDsStore;
     if (convert::formatHasDepthAspect(s->desc.format)) {
       dsHasDepth = true;
       depthFormat = dsFmt;
@@ -472,7 +472,7 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
     pending.renderTargets = rts; pending.depthStencil = ds;
     ActivePassWriteTextures writes{};
     const core::Handle clearDs =
-        (omitUnusedDsPassEnabled() && (pending.aspects & (2u | 4u)) == 0u)
+        (pending.aspects & (2u | 4u)) == 0u
             ? core::Handle{}
             : ds;
     if (!openRenderPass(rts, clearDs, &pending, writes)) return logDirectWireFailure(activeSeqId_);

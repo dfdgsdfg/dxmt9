@@ -124,19 +124,19 @@ int main() {
   assert(dxmt9c_diagnostic_report_validate(&wire));
   captured.clear();
   auto& counters=perf::detail::counters();
-  counters.chunkAdmit=UINT64_MAX;
-  counters.submitPresentCpuNs=1234567;
-  counters.submitPresentCpuRing.record(9876543);
+  counters.syncWaits=UINT64_MAX;
+  counters.syncWaitNs=1234567;
+  counters.syncWaitRing.record(9876543);
   perf::detail::report();
   std::map<std::string, uint64_t> fields;
   size_t typed=0;
   for (const auto& e:captured) if(e.observation_mode==2) {
     fields[e.diagnostic_schema]=e.metric_value; ++typed;
   }
-  assert(fields.at("chunk_admit")==UINT64_MAX);
-  assert(fields.at("submit_present_cpu_ms")==1234567);
-  assert(fields.at("submit_present_cpu_p50_ms")==9876543);
-  assert(typed>2300 && loads>2000);
+  assert(fields.at("sync_waits")==UINT64_MAX);
+  assert(fields.at("sync_wait_ms")==1234567);
+  assert(fields.at("sync_wait_p50_ms")==9876543);
+  assert(typed>500 && loads>500);
   // Source-defined table fields remain exact even when legacy rendering rounds.
   assert(losses==2);
 }
