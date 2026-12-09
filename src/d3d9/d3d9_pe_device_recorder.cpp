@@ -1827,10 +1827,26 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(
         semanticRecorderState_ != nullptr &&
         semanticOwner != nullptr && !semanticOwner->hasPhaseObserver() &&
         allFamilyTokens == nullptr && scalarTokens == nullptr &&
-        !recorderState_.chunkTransaction.retryable() &&
-        (semanticRecorderState_->nonNullStreamMask &
-         ~semanticRecorderState_->chunkRetainedStreamMask) == 0u &&
-        (!isIndexed || semanticRecorderState_->chunkRetainedIndexBuffer)) {
+        !recorderState_.chunkTransaction.retryable()) {
+        const auto computeConstBytes = [&]() noexcept -> std::size_t {
+          std::size_t constBytes = 0u;
+          if (inlineConstDelta) {
+            const auto addConst = [&](const ConstShadow& s,
+                                      std::size_t elem) noexcept {
+              if (s.dirty()) {
+                constBytes +=
+                    static_cast<std::size_t>(s.dirtyEnd - s.dirtyStart) * elem;
+              }
+            };
+            addConst(recorderState_.peConsts.vsConstF, 16u);
+            addConst(recorderState_.peConsts.vsConstI, 16u);
+            addConst(recorderState_.peConsts.vsConstB, 4u);
+            addConst(recorderState_.peConsts.psConstF, 16u);
+            addConst(recorderState_.peConsts.psConstI, 16u);
+            addConst(recorderState_.peConsts.psConstB, 4u);
+          }
+          return constBytes;
+        };
         const auto commitDirectDraw =
             [&](std::size_t cadenceBytes, auto&& appendFn) -> HRESULT {
           const auto maxRecords = maxPendingCommandRecords();
@@ -1841,21 +1857,13 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(
               payloadBytesBefore + cadenceBytes >= maxBytes) {
             return S_FALSE;
           }
-#ifndef NDEBUG
-          if (isIndexed) {
-            DXMT_ASSERT(submittedIndexBufferKnown_);
-            DXMT_ASSERT(semanticOwner->referencesBuffer(
-                recorderState_.peBindingView.indexBuffer));
-          }
-#endif
           DxmtPeDecimatedScopeGuard appendDecimatedScope;
           observeAppendScope(appendDecimatedScope, cadenceBytes);
-          std::size_t priorHandles = 0u;
-          std::size_t priorPayload = 0u;
-          if (!dxmt9::d3d9::pe::resolvePeSemanticCadenceFrontier(
-                  *semanticOwner, priorHandles, priorPayload)) {
-            priorHandles = priorPayload = 0u;
-          }
+          const auto prior = semanticOwner->fastFrontier();
+          const std::size_t priorHandles =
+              recordCountBefore != 0u ? prior.handleCount : 0u;
+          const std::size_t priorPayload =
+              recordCountBefore != 0u ? prior.payloadBytes : 0u;
           if (!recorderState_.prepareChunkRecord(
                   recordType, cadenceBytes, false, recordCountBefore,
                   priorHandles, priorPayload,
@@ -1867,10 +1875,9 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(
           const auto sourceOrdinal = semanticOwner->nextSourceOrdinal();
           const auto recordOrdinal = semanticOwner->nextRecordOrdinal();
           if (appendFn(sourceOrdinal, recordOrdinal)) {
-            dxmt9::d3d9::pe::PeSemanticEmissionFrontier frontier{};
-            if (!semanticOwner->emissionFrontier(frontier) ||
-                !recorderState_.settleSemanticEmitter(
-                    true, semanticOwner->size(), frontier.handleCount,
+            const auto frontier = semanticOwner->fastFrontier();
+            if (!recorderState_.settleSemanticEmitter(
+                    true, frontier.recordCount, frontier.handleCount,
                     frontier.payloadBytes, semanticOwner->retainedCount())) {
               (void)recorderState_.settleSemanticEmitter(
                   false, semanticOwner->size(), priorHandles,
@@ -1894,8 +1901,23 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(
           return S_FALSE;
         };
 
-        if (!recorderState_.peState.hasPendingHotState() &&
+        const std::uint32_t unretainedStreams =
+            semanticRecorderState_->nonNullStreamMask &
+            ~semanticRecorderState_->chunkRetainedStreamMask;
+        const bool bindingsChunkRetained =
+            unretainedStreams == 0u &&
+            (!isIndexed || semanticRecorderState_->chunkRetainedIndexBuffer);
+
+        if (bindingsChunkRetained &&
+            !recorderState_.peState.hasPendingHotState() &&
             !recorderState_.peConsts.anyDirty()) {
+#ifndef NDEBUG
+          if (isIndexed) {
+            DXMT_ASSERT(submittedIndexBufferKnown_);
+            DXMT_ASSERT(semanticOwner->referencesBuffer(
+                recorderState_.peBindingView.indexBuffer));
+          }
+#endif
           const HRESULT fastHr = commitDirectDraw(
               baseCadenceBytes,
               [&](std::uint64_t sourceOrd, std::uint64_t recordOrd) noexcept {
@@ -1903,30 +1925,50 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(
                     producer, recordType, zeroDeltaHeader, sourceOrd, recordOrd);
               });
           if (fastHr != S_FALSE) return fastHr;
-        } else if (!recorderState_.peState.hasPendingHandleOrColdHotState() &&
+        } else if (bindingsChunkRetained &&
+                   !recorderState_.peState.hasPendingHandleOrColdHotState() &&
                    (inlineConstDelta || !recorderState_.peConsts.anyDirty())) {
-          std::size_t constBytes = 0u;
-          if (inlineConstDelta) {
-            const auto addConst = [&](const ConstShadow& s,
-                                      std::size_t elem) noexcept {
-              if (s.dirty()) {
-                constBytes += static_cast<std::size_t>(s.dirtyEnd - s.dirtyStart) * elem;
-              }
-            };
-            addConst(recorderState_.peConsts.vsConstF, 16u);
-            addConst(recorderState_.peConsts.vsConstI, 16u);
-            addConst(recorderState_.peConsts.vsConstB, 4u);
-            addConst(recorderState_.peConsts.psConstF, 16u);
-            addConst(recorderState_.peConsts.psConstI, 16u);
-            addConst(recorderState_.peConsts.psConstB, 4u);
+#ifndef NDEBUG
+          if (isIndexed) {
+            DXMT_ASSERT(submittedIndexBufferKnown_);
+            DXMT_ASSERT(semanticOwner->referencesBuffer(
+                recorderState_.peBindingView.indexBuffer));
           }
+#endif
           const HRESULT fastHr = commitDirectDraw(
-              baseCadenceBytes + constBytes,
+              baseCadenceBytes + computeConstBytes(),
               [&](std::uint64_t sourceOrd, std::uint64_t recordOrd) noexcept {
                 return semanticOwner->tryAppendHandleFreeDrawRecord(
                     producer, recordType, zeroDeltaHeader, recorderState_.peState,
                     recorderState_.peConsts, inlineConstDelta, sourceOrd, recordOrd);
               });
+          if (fastHr != S_FALSE) return fastHr;
+        } else if (!recorderState_.peState.hasPendingColdHotState() &&
+                   (inlineConstDelta || !recorderState_.peConsts.anyDirty())) {
+          PeProductionSemanticBatchOwner::PeDirectSparseDrawReceipt receipt{};
+          const HRESULT fastHr = commitDirectDraw(
+              baseCadenceBytes + computeConstBytes(),
+              [&](std::uint64_t sourceOrd, std::uint64_t recordOrd) noexcept {
+                return semanticOwner->tryAppendDirectSparseDrawRecord(
+                    producer, recordType, zeroDeltaHeader, recorderState_.peState,
+                    recorderState_.peConsts, recorderState_.peBindingView,
+                    inlineConstDelta, unretainedStreams,
+                    submittedIndexBufferKnown_, submittedIndexBufferWireValue_,
+                    semanticRecorderState_->chunkRetainedIndexBuffer,
+                    sourceOrd, recordOrd, receipt);
+              });
+          if (fastHr == S_OK) {
+            semanticRecorderState_->chunkRetainedStreamMask |=
+                (receipt.emittedStreamMask &
+                 semanticRecorderState_->nonNullStreamMask);
+            if (receipt.hasIndexedReceipt) {
+              submittedIndexBufferWireValue_ = receipt.indexedReceiptWire;
+              submittedIndexBufferKnown_ = receipt.indexedReceiptBound;
+              semanticRecorderState_->chunkRetainedIndexBuffer =
+                  receipt.indexedReceiptBound;
+            }
+            return S_OK;
+          }
           if (fastHr != S_FALSE) return fastHr;
         }
     }

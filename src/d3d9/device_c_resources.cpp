@@ -504,7 +504,7 @@ bool dxmt9c_copy_palettized_subresource(D9CTexture* srcTexture,
                   rowBytes);
     }
   }
-  if (!dstTexture->lockedLevels.contains(dstSubresource)) {
+  if (!dstTexture->isLevelLocked(dstSubresource)) {
     expandP8SubresourceToBackend(dstTexture, dstSubresource);
   }
   return true;
@@ -919,7 +919,11 @@ extern "C" uint32_t dxmt9c_texture_release(D9CTexture* t) {
   }
   const uint32_t refs = t->refs.fetch_sub(1) - 1;
   if (refs == 0) {
-    for (auto& [_, lock] : t->wow64Locks) {
+    if (t->wow64Lock0Active) {
+      releaseShadowLock(t->wow64Lock0);
+      t->wow64Lock0Active = false;
+    }
+    for (auto& [_, lock] : t->wow64LocksOverflow) {
       releaseShadowLock(lock);
     }
     delete t;
@@ -932,7 +936,7 @@ extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* t, uint32_t level, D9CLo
   if (!out) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
-  if (t->lockedLevels.contains(level)) {
+  if (t->isLevelLocked(level)) {
     dxmt9DebugLog("texture_lock_rect rejected double-lock texture=%p level=%u",
                   static_cast<void*>(t), level);
     out->pitch = 0;
@@ -973,7 +977,7 @@ extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* t, uint32_t level, D9CLo
     out->bits = t->p8Levels[level].data() +
                 static_cast<size_t>(top) * out->pitch +
                 static_cast<size_t>(left) * texelBytes;
-    t->lockedLevels.insert(level);
+    t->markLevelLocked(level, false);
     dxmt9DebugLog("texture_lock_rect p8 texture=%p level=%u pitch=%d bits=%p",
                   static_cast<void*>(t), level, out->pitch, out->bits);
     return dxmt9::core::D3D_OK;
@@ -1070,7 +1074,7 @@ extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* t, uint32_t level, D9CLo
         static_cast<size_t>(lock.pitch) * static_cast<size_t>(levelHeight);
     const size_t shadowBytes = computeShadowVolumeBytesUpperBound(
         perSliceShadowBytes, shadowSlicePitch, levelDepth);
-    auto& shadow = t->wow64Locks[level];
+    auto& shadow = t->acquireWow64Lock(level);
     if (rowBytes == 0 || rows == 0) {
       dxmt9DebugLog("texture_lock_rect shadow alloc failed texture=%p level=%u nativeBits=%p rowBytes=%u rows=%u",
                     static_cast<void*>(t), level, lock.data, rowBytes, rows);
@@ -1145,24 +1149,19 @@ extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* t, uint32_t level, D9CLo
     dxmt9::perf::countD3D9TextureLockRect(lockRectCoreNs, lockRectShadowNs, lockRectBytes,
                                           (flags & kD3DLockDiscard) != 0);
   }
-  t->lockedLevels.insert(level);
-  if ((flags & kD3DLockReadOnly) != 0u) {
-    t->readOnlyLockedLevels.insert(level);
-  } else {
-    t->readOnlyLockedLevels.erase(level);
-  }
+  t->markLevelLocked(level, (flags & kD3DLockReadOnly) != 0u);
   dxmt9DebugLog("texture_lock_rect ok texture=%p level=%u pitch=%d bits=%p",
                 static_cast<void*>(t), level, out->pitch, out->bits);
   return dxmt9::core::D3D_OK;
 }
 
 extern "C" int32_t dxmt9c_texture_unlock_rect(D9CTexture* t, uint32_t level) {
-  if (!t->lockedLevels.erase(level)) {
+  bool isReadOnly = false;
+  if (!t->clearLevelLocked(level, &isReadOnly)) {
     dxmt9DebugLog("texture_unlock_rect rejected not-locked texture=%p level=%u",
                   static_cast<void*>(t), level);
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
-  const bool isReadOnly = t->readOnlyLockedLevels.erase(level) != 0u;
   if (t->palettized) {
     if (!isReadOnly) {
       expandP8SubresourceToBackend(t, level);
@@ -1171,21 +1170,20 @@ extern "C" int32_t dxmt9c_texture_unlock_rect(D9CTexture* t, uint32_t level) {
                   static_cast<void*>(t), level, isReadOnly ? 1u : 0u);
     return dxmt9::core::D3D_OK;
   }
-  if (auto it = t->wow64Locks.find(level); it != t->wow64Locks.end()) {
-    auto& shadow = it->second;
-    if (shadow.active) {
-      if (!isReadOnly && !shadow.readOnly) {
-        copyShadowToNative(shadow);
+  if (auto* shadow = t->findWow64Lock(level)) {
+    if (shadow->active) {
+      if (!isReadOnly && !shadow->readOnly) {
+        copyShadowToNative(*shadow);
         dxmt9DebugLog("texture_unlock_rect shadow texture=%p level=%u nativeBits=%p shadowBits=%p rowBytes=%u rows=%u slices=%u",
-                      static_cast<void*>(t), level, shadow.nativePtr, shadow.shadow.ptr,
-                      shadow.rowBytes, shadow.rows, shadow.slices);
+                      static_cast<void*>(t), level, shadow->nativePtr, shadow->shadow.ptr,
+                      shadow->rowBytes, shadow->rows, shadow->slices);
       }
-      shadow.active = false;
-      shadow.readOnly = false;
+      shadow->active = false;
+      shadow->readOnly = false;
     }
     if ((t->obj->desc().usage & dxmt9::core::UsageDynamic) == 0u) {
-      releaseShadowLock(shadow);
-      t->wow64Locks.erase(it);
+      releaseShadowLock(*shadow);
+      t->eraseWow64Lock(level);
     }
   }
   dxmt9DebugLog("texture_unlock_rect texture=%p level=%u readonly=%u",
@@ -1313,7 +1311,7 @@ extern "C" int32_t dxmt9c_texture_set_palette(D9CTexture* t,
   }
   std::copy_n(argbEntries, 256u, t->p8Palette.begin());
   for (uint32_t subresource = 0; subresource < t->p8Levels.size(); ++subresource) {
-    if (!t->lockedLevels.contains(subresource)) {
+    if (!t->isLevelLocked(subresource)) {
       expandP8SubresourceToBackend(t, subresource);
     }
   }
@@ -1830,7 +1828,7 @@ extern "C" int32_t dxmt9c_surface_lock_rect(D9CSurface* s, D9CLockedRect* out, c
     return dxmt9c_texture_lock_rect(s->ownerTex, s->ownerLevel, out, r, flags);
   }
   if (s->ownerTex) {
-    if (s->ownerTex->lockedLevels.contains(s->ownerLevel)) {
+    if (s->ownerTex->isLevelLocked(s->ownerLevel)) {
       dxmt9DebugLog("surface_lock_rect rejected double-lock surface=%p ownerTexture=%p level=%u",
                     static_cast<void*>(s), static_cast<void*>(s->ownerTex), s->ownerLevel);
       out->pitch = 0;
@@ -1919,7 +1917,7 @@ extern "C" int32_t dxmt9c_surface_lock_rect(D9CSurface* s, D9CLockedRect* out, c
     const size_t bytes =
         computeShadowBytesUpperBound(nativePitch, effectiveHeight, blockHeight);
     if (bytes != 0) {
-      auto& shadow = s->ownerTex ? s->ownerTex->wow64Locks[s->ownerLevel] : s->wow64Lock;
+      auto& shadow = s->ownerTex ? s->ownerTex->acquireWow64Lock(s->ownerLevel) : s->wow64Lock;
       if (!shadow.shadow || shadow.shadow.size < bytes) {
         const auto allocStart =
             perfEnabled ? std::chrono::steady_clock::now()
@@ -1992,12 +1990,7 @@ extern "C" int32_t dxmt9c_surface_lock_rect(D9CSurface* s, D9CLockedRect* out, c
                                           (flags & kD3DLockDiscard) != 0);
   }
   if (s->ownerTex) {
-    s->ownerTex->lockedLevels.insert(s->ownerLevel);
-    if ((flags & kD3DLockReadOnly) != 0u) {
-      s->ownerTex->readOnlyLockedLevels.insert(s->ownerLevel);
-    } else {
-      s->ownerTex->readOnlyLockedLevels.erase(s->ownerLevel);
-    }
+    s->ownerTex->markLevelLocked(s->ownerLevel, (flags & kD3DLockReadOnly) != 0u);
   } else {
     s->locked = true;
     s->readOnlyLocked = (flags & kD3DLockReadOnly) != 0u;
@@ -2013,8 +2006,9 @@ extern "C" int32_t dxmt9c_surface_unlock_rect(D9CSurface* s) {
   if (s->ownerTex && s->ownerTex->palettized) {
     return dxmt9c_texture_unlock_rect(s->ownerTex, s->ownerLevel);
   }
+  bool ownerReadOnly = false;
   if (s->ownerTex) {
-    if (!s->ownerTex->lockedLevels.erase(s->ownerLevel)) {
+    if (!s->ownerTex->clearLevelLocked(s->ownerLevel, &ownerReadOnly)) {
       dxmt9DebugLog("surface_unlock_rect rejected not-locked surface=%p ownerTexture=%p level=%u",
                     static_cast<void*>(s), static_cast<void*>(s->ownerTex), s->ownerLevel);
       return dxmt9::core::D3DERR_INVALIDCALL;
@@ -2027,13 +2021,12 @@ extern "C" int32_t dxmt9c_surface_unlock_rect(D9CSurface* s) {
     s->locked = false;
   }
   const bool isReadOnly = s->ownerTex
-      ? (s->ownerTex->readOnlyLockedLevels.erase(s->ownerLevel) != 0u)
+      ? ownerReadOnly
       : std::exchange(s->readOnlyLocked, false);
 
-  auto* shadow = s->ownerTex ? [&]() -> ShadowLock* {
-    auto it = s->ownerTex->wow64Locks.find(s->ownerLevel);
-    return it != s->ownerTex->wow64Locks.end() ? &it->second : nullptr;
-  }() : &s->wow64Lock;
+  auto* shadow = s->ownerTex
+      ? s->ownerTex->findWow64Lock(s->ownerLevel)
+      : &s->wow64Lock;
   if (shadow && shadow->active) {
     const size_t bytes =
         static_cast<size_t>(shadow->nativePitch) * static_cast<size_t>(shadow->rows);
@@ -2051,7 +2044,7 @@ extern "C" int32_t dxmt9c_surface_unlock_rect(D9CSurface* s) {
     if (!isDynamic) {
       releaseShadowLock(*shadow);
       if (s->ownerTex) {
-        s->ownerTex->wow64Locks.erase(s->ownerLevel);
+        s->ownerTex->eraseWow64Lock(s->ownerLevel);
       }
     }
   }

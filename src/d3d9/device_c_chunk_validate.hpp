@@ -122,6 +122,15 @@ CommandChunkValidationResult validateSegmentedCommandChunkEnvelope(
     std::span<const std::byte> payload,
     const CommandChunkEnvelope& envelope) noexcept;
 
+// Validates segmented envelope geometry, handle entries, canonical record/handle
+// /payload layout, alignment, padding, and fixed records synchronously on
+// ingress while deferring sparse draw/apply section-body validation to worker.
+CommandChunkValidationResult validateSegmentedChunkIngressHeader(
+    const D9CCommandChunkSegmentedTransportV1& transport,
+    std::span<const std::byte> records, std::span<const std::byte> handles,
+    std::span<const std::byte> payload, const CommandChunkEnvelope& envelope,
+    ImportedChunkView* out = nullptr) noexcept;
+
 bool importPrevalidatedSegmentedCommandChunk(
     const D9CCommandChunkWireHeader& header,
     std::span<const std::byte> records, std::span<const std::byte> handles,

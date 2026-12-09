@@ -51,4 +51,10 @@ std::int32_t commitDirectWireChunk(D9CDevice* device,
     direct_wire::DirectWireSlabPool& pool, direct_wire::DirectEncodeQueue& queue,
     bool waitIfFull, std::uint64_t* outPresentOrdinal = nullptr) noexcept;
 
+std::int32_t commitDirectWireChunkSegmentedDeferredValidation(
+    D9CDevice* device,
+    const D9CCommandChunkSegmentedTransportV1& transport,
+    direct_wire::DirectWireSlabPool& pool, direct_wire::DirectEncodeQueue& queue,
+    bool waitIfFull, std::uint64_t* outPresentOrdinal = nullptr) noexcept;
+
 } // namespace dxmt9::d3d9

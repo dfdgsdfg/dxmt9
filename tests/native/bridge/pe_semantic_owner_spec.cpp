@@ -9522,6 +9522,310 @@ void handleFreeDrawFastPathDifferential() {
         "handle-free rejects pre-effect on MaxSemanticBytes capacity");
   small.reset();
 }
+
+void directSparseDrawFastPathDifferential() {
+  using SmallOwner = PeSemanticBatchOwner<4u, 8u, 256u, 4u, 8u>;
+  D9CTexture texA{}, texB{};
+  D9CBuffer vb0{}, vb1{}, ib0{}, ib1{};
+  D9CShader vs0{}, ps0{};
+  D9CVertexDecl decl0{};
+  D9CSurface rt0{}, rt1{}, ds0{};
+  const auto texAWire = localRef<D9C_CHUNK_HANDLE_KIND_TEXTURE>(&texA, 0xc101u);
+  const auto texBWire = localRef<D9C_CHUNK_HANDLE_KIND_TEXTURE>(&texB, 0xc102u);
+  const auto vb0Wire = localRef<D9C_CHUNK_HANDLE_KIND_BUFFER>(&vb0, 0xc201u);
+  const auto vb1Wire = localRef<D9C_CHUNK_HANDLE_KIND_BUFFER>(&vb1, 0xc202u);
+  const auto ib0Wire = localRef<D9C_CHUNK_HANDLE_KIND_BUFFER>(&ib0, 0xc203u);
+  const auto ib1Wire = localRef<D9C_CHUNK_HANDLE_KIND_BUFFER>(&ib1, 0xc204u);
+  const auto vs0Wire = localRef<D9C_CHUNK_HANDLE_KIND_SHADER>(&vs0, 0xc301u);
+  const auto ps0Wire = localRef<D9C_CHUNK_HANDLE_KIND_SHADER>(&ps0, 0xc302u);
+  const auto decl0Wire = localRef<D9C_CHUNK_HANDLE_KIND_VERTEX_DECL>(&decl0, 0xc401u);
+  const auto rt0Wire = localRef<D9C_CHUNK_HANDLE_KIND_SURFACE>(&rt0, 0xc501u);
+  const auto rt1Wire = localRef<D9C_CHUNK_HANDLE_KIND_SURFACE>(&rt1, 0xc502u);
+  const auto ds0Wire = localRef<D9C_CHUNK_HANDLE_KIND_SURFACE>(&ds0, 0xc503u);
+
+  auto appendRefSparse = [&](auto& owner, PeHotStateShadow& shadow,
+                             PeConstShadowBlock& constants,
+                             const PeBindingView& bindings,
+                             const PeChunkContext& chunk,
+                             PeSemanticProducerKind prod,
+                             const PeDrawParams& p, std::uint64_t ord) {
+    dxmt9::core::ThreadOwnershipToken ownerThread;
+    ownerThread.bindToCurrentThread();
+    std::recursive_mutex mutex;
+    RecorderLockGuard guard(mutex, false);
+    SparseStatePlan plan;
+    PeDrawPayloads payloads{};
+    const bool ok = guard.withCapability(
+        ownerThread, 1u, [&](const auto& access) noexcept {
+          if (!buildSparseStatePlan(access, shadow, constants, bindings, payloads,
+                                    p, false, true, plan) ||
+              !finalizeSparseStatePlanChunkContext(access, chunk, plan))
+            return false;
+          const auto acc = settleRecorderAppend(
+              {.phase = AppendSettlement::Prepared, .appendSucceeded = true});
+          return owner.tryAppendSparseStatePlan(
+              access, plan, prod, p.recordType,
+              D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, ord, ord, [&]() noexcept {
+                return acceptSparseStatePlan(access, shadow, constants, plan,
+                                             acc, nullptr, ord);
+              });
+        });
+    check(ok, "direct-sparse sparse reference draw admits");
+  };
+
+  auto fillFirstBindings = [&](PeHotStateShadow& s, PeConstShadowBlock& c,
+                               PeBindingView& b) {
+    b.textures[0] = texAWire;
+    b.textures[2] = texAWire; // duplicate within same record
+    b.textures[3] = texBWire;
+    b.streams[0].buffer = vb0Wire;
+    b.streams[0].offset = 16u;
+    b.streams[0].stride = 32u;
+    b.streams[1].buffer = vb0Wire; // duplicate buffer
+    b.streams[1].stride = 16u;
+    b.vs = vs0Wire;
+    b.ps = ps0Wire;
+    b.vdecl = decl0Wire;
+    b.indexBuffer = ib0Wire;
+    b.renderTargets[0] = rt0Wire;
+    b.renderTargets[1] = rt0Wire; // duplicate surface
+    b.depthStencil = ds0Wire;
+
+    s.writer().pendingTextureMask() = (1u << 0u) | (1u << 2u) | (1u << 3u);
+    s.writer().pendingStreamMask() = (1u << 0u) | (1u << 1u);
+    s.writer().pendingVs() = true;
+    s.writer().pendingPs() = true;
+    s.writer().pendingVdecl() = true;
+    s.writer().pendingIb() = true;
+    s.writer().pendingRtMask() = (1u << 0u) | (1u << 1u);
+    s.writer().pendingDs() = true;
+    s.writer().pendingRenderStatesTyped().set(renderStateSlotKey(14u), 1u);
+    s.writer().viewportShadow() = D9CViewport{0u, 0u, 800u, 600u, 0.0f, 1.0f};
+    s.writer().pendingViewport() = true;
+    s.writer().scissorShadow() = D9CRect{1, 2, 30, 40};
+    s.writer().pendingScissor() = true;
+    s.writer().pendingTssTyped().set(textureStageIndexKey(0u),
+                                     textureStageStateTypeKey(1u), 2u);
+    SamplerIndex samp{};
+    SamplerStateType stype{};
+    check(samplerIndexKey(0u, samp) && samplerStateTypeKey(1u, stype),
+          "sampler key builds");
+    s.writer().pendingSamplerStatesTyped().set(samp, stype, 3u);
+
+    c.vsConstF.values.assign(32u, 0x44u);
+    c.vsConstF.dirtyElems.assign(2u, 1u);
+    c.vsConstF.dirtyStart = 0u;
+    c.vsConstF.dirtyEnd = 2u;
+    c.psConstF.values.assign(16u, 0x77u);
+    c.psConstF.dirtyElems.assign(1u, 1u);
+    c.psConstF.dirtyStart = 0u;
+    c.psConstF.dirtyEnd = 1u;
+  };
+
+  PeProductionSemanticBatchOwner refOwner;
+  PeProductionSemanticBatchOwner fastOwner;
+  PeHotStateShadow refShadow{}, fastShadow{};
+  PeConstShadowBlock refConst{}, fastConst{};
+  PeBindingView refBind{}, fastBind{};
+
+  // Record 1: cold chunk first DrawIndexedPrimitive with duplicate handles across families
+  const PeDrawParams dip1{
+      .recordType = D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE,
+      .primitiveType = 4u,
+      .baseVertex = 5,
+      .minVertex = 1u,
+      .numVertices = 40u,
+      .startIndex = 3u,
+      .primitiveCount = 10u,
+  };
+  D9CCommandChunkWireDrawHeader dip1Hdr{};
+  dip1Hdr.primitiveType = dip1.primitiveType;
+  dip1Hdr.baseVertex = dip1.baseVertex;
+  dip1Hdr.minVertex = dip1.minVertex;
+  dip1Hdr.numVertices = dip1.numVertices;
+  dip1Hdr.startIndex = dip1.startIndex;
+  dip1Hdr.primitiveCount = dip1.primitiveCount;
+
+  fillFirstBindings(refShadow, refConst, refBind);
+  fillFirstBindings(fastShadow, fastConst, fastBind);
+  appendRefSparse(refOwner, refShadow, refConst, refBind, PeChunkContext{},
+                  PeSemanticProducerKind::DrawIndexedPrimitive, dip1, 1u);
+  PeProductionSemanticBatchOwner::PeDirectSparseDrawReceipt receipt1{};
+  check(fastOwner.tryAppendDirectSparseDrawRecord(
+            PeSemanticProducerKind::DrawIndexedPrimitive, dip1.recordType,
+            dip1Hdr, fastShadow, fastConst, fastBind, true, 0x3u, false, 0u,
+            false, 1u, 1u, receipt1) &&
+            !fastShadow.hasPendingHotState() && !fastConst.anyDirty() &&
+            receipt1.emittedStreamMask == 0x3u && receipt1.hasIndexedReceipt &&
+            receipt1.indexedReceiptBound &&
+            receipt1.indexedReceiptWire ==
+                d9cWireHandleValue(toWireHandle(ib0Wire.object)),
+        "first handle-bearing draw admits in single pass and settles");
+
+  // Record 2: warm texture rebind + unretained stream2 + IB change + FVF DrawPrimitive
+  const auto vb2Wire = vb1Wire;
+  auto fillSecond = [&](PeHotStateShadow& s, PeBindingView& b) {
+    b.textures[0] = texBWire;
+    b.streams[2].buffer = vb2Wire;
+    b.streams[2].stride = 24u;
+    b.fvf = 0x102u;
+    b.indexBuffer = ib1Wire;
+    b.renderTargets[1] = rt1Wire;
+    s.writer().pendingTextureMask() = 1u << 0u;
+    s.writer().pendingFvf() = true;
+    s.writer().pendingRtMask() = 1u << 1u;
+  };
+  fillSecond(refShadow, refBind);
+  fillSecond(fastShadow, fastBind);
+  PeChunkContext chunk2{};
+  chunk2.retainedStreamMask = 0x3u;
+  chunk2.indexBufferKnown = true;
+  chunk2.submittedIndexBufferWire = receipt1.indexedReceiptWire;
+  chunk2.indexBufferRetained = true;
+  const PeDrawParams dip2{
+      .recordType = D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE,
+      .primitiveType = 4u,
+      .baseVertex = 0,
+      .minVertex = 0u,
+      .numVertices = 24u,
+      .startIndex = 0u,
+      .primitiveCount = 8u,
+  };
+  D9CCommandChunkWireDrawHeader dip2Hdr{};
+  dip2Hdr.primitiveType = dip2.primitiveType;
+  dip2Hdr.numVertices = dip2.numVertices;
+  dip2Hdr.primitiveCount = dip2.primitiveCount;
+  appendRefSparse(refOwner, refShadow, refConst, refBind, chunk2,
+                  PeSemanticProducerKind::DrawIndexedPrimitive, dip2, 2u);
+  PeProductionSemanticBatchOwner::PeDirectSparseDrawReceipt receipt2{};
+  check(fastOwner.tryAppendDirectSparseDrawRecord(
+            PeSemanticProducerKind::DrawIndexedPrimitive, dip2.recordType,
+            dip2Hdr, fastShadow, fastConst, fastBind, true, 1u << 2u, true,
+            receipt1.indexedReceiptWire, true, 2u, 2u, receipt2) &&
+            !fastShadow.hasPendingHotState() &&
+            receipt2.emittedStreamMask == (1u << 2u) &&
+            receipt2.hasIndexedReceipt &&
+            receipt2.indexedReceiptWire ==
+                d9cWireHandleValue(toWireHandle(ib1Wire.object)),
+        "second handle-bearing draw emits unretained stream + changed IB");
+
+  // Record 3: null unbind of texture & RT on non-indexed DrawPrimitive
+  const PeDrawParams dp3{
+      .recordType = D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
+      .primitiveType = 4u,
+      .startVertex = 4u,
+      .primitiveCount = 6u,
+  };
+  D9CCommandChunkWireDrawHeader dp3Hdr{};
+  dp3Hdr.primitiveType = dp3.primitiveType;
+  dp3Hdr.startVertex = dp3.startVertex;
+  dp3Hdr.primitiveCount = dp3.primitiveCount;
+  refBind.textures[0] = {};
+  fastBind.textures[0] = {};
+  refShadow.writer().pendingTextureMask() = 1u << 0u;
+  fastShadow.writer().pendingTextureMask() = 1u << 0u;
+  PeChunkContext chunk3{};
+  chunk3.retainedStreamMask = 0x7u;
+  chunk3.indexBufferKnown = true;
+  chunk3.submittedIndexBufferWire = receipt2.indexedReceiptWire;
+  chunk3.indexBufferRetained = true;
+  appendRefSparse(refOwner, refShadow, refConst, refBind, chunk3,
+                  PeSemanticProducerKind::DrawPrimitive, dp3, 3u);
+  PeProductionSemanticBatchOwner::PeDirectSparseDrawReceipt receipt3{};
+  check(fastOwner.tryAppendDirectSparseDrawRecord(
+            PeSemanticProducerKind::DrawPrimitive, dp3.recordType, dp3Hdr,
+            fastShadow, fastConst, fastBind, true, 0u, true,
+            receipt2.indexedReceiptWire, true, 3u, 3u, receipt3) &&
+            !fastShadow.hasPendingHotState() && !receipt3.hasIndexedReceipt,
+        "third draw null-unbind admits identically");
+
+  PeSemanticExactFixedEmission refExact{}, fastExact{};
+  PeSemanticSegmentedEmission refSeg{}, fastSeg{};
+  PeSemanticEmissionFrontier refFrontier{}, fastFrontier{};
+  check(refOwner.emitExactFixed(refExact) && fastOwner.emitExactFixed(fastExact) &&
+            refExact.wireBytes == fastExact.wireBytes &&
+            std::equal(refExact.wire.begin(), refExact.wire.end(),
+                       fastExact.wire.begin()),
+        "direct-sparse draw matches sparse-plan wire bytes identically");
+  check(refOwner.emitSegmented(refSeg) && fastOwner.emitSegmented(fastSeg) &&
+            ownerSegmentedRolesEqualExact(fastExact, fastSeg) &&
+            ownerSegmentedRolesEqualExact(refExact, refSeg),
+        "direct-sparse draw preserves segmented wire roles");
+  check(refOwner.emissionFrontier(refFrontier) &&
+            fastOwner.emissionFrontier(fastFrontier) &&
+            refFrontier.recordCount == fastFrontier.recordCount &&
+            refFrontier.handleCount == fastFrontier.handleCount &&
+            refFrontier.payloadBytes == fastFrontier.payloadBytes &&
+            refOwner.retainedCount() == fastOwner.retainedCount(),
+        "direct-sparse draw matches frontier and retained pin count");
+  refOwner.reset();
+  fastOwner.reset();
+
+  // Negative & rollback checks on SmallOwner (MaxRecords=4, warmRetainer=4)
+  SmallOwner small;
+  SmallOwner::PeDirectSparseDrawReceipt smallReceipt{};
+  PeHotStateShadow coldShadow{};
+  PeConstShadowBlock coldConst{};
+  PeBindingView smallBind{};
+  coldShadow.writer().pendingMaterial() = true;
+  check(!small.tryAppendDirectSparseDrawRecord(
+            PeSemanticProducerKind::DrawPrimitive, dp3.recordType, dp3Hdr,
+            coldShadow, coldConst, smallBind, true, 0u, false, 0u, false, 1u,
+            1u, smallReceipt) &&
+            small.lastAdmissionFailure() == SmallOwner::AdmissionFailure::Header &&
+            coldShadow.hasPendingHotState(),
+        "direct-sparse rejects cold FFP material pre-effect");
+  coldShadow.writer().pendingMaterial() = false;
+
+  // Rejects FULL_SNAPSHOT heuristic
+  coldShadow.writer().pendingTextureMask() =
+      (1u << D9C_DRAW_PACKET_MAX_TEXTURES) - 1u;
+  coldShadow.writer().pendingStreamMask() =
+      (1u << D9C_DRAW_PACKET_MAX_STREAMS) - 1u;
+  check(!small.tryAppendDirectSparseDrawRecord(
+            PeSemanticProducerKind::DrawPrimitive, dp3.recordType, dp3Hdr,
+            coldShadow, coldConst, smallBind, true, 0u, false, 0u, false, 1u,
+            1u, smallReceipt) &&
+            small.lastAdmissionFailure() == SmallOwner::AdmissionFailure::Header &&
+            small.size() == 0u,
+        "direct-sparse rejects full-snapshot heuristic pre-effect");
+  coldShadow = PeHotStateShadow{};
+
+  // Alias mismatch inside record rolls back newly acquired texA pin cleanly!
+  D9CTexture texAlias{};
+  auto texAliasWire = localRef<D9C_CHUNK_HANDLE_KIND_TEXTURE>(&texAlias, 0xc101u);
+  smallBind.textures[0] = texAWire;
+  smallBind.textures[1] = texAliasWire; // same identity 0xc101, different object ptr!
+  coldShadow.writer().pendingTextureMask() = 0x3u;
+  check(!small.tryAppendDirectSparseDrawRecord(
+            PeSemanticProducerKind::DrawPrimitive, dp3.recordType, dp3Hdr,
+            coldShadow, coldConst, smallBind, true, 0u, false, 0u, false, 1u,
+            1u, smallReceipt) &&
+            small.retainedCount() == 0u && small.size() == 0u &&
+            coldShadow.pendingTextureMask() == 0x3u,
+        "direct-sparse rolls back acquired pin on intra-record pointer alias");
+
+  // Pin capacity limit (MaxPins=2, MaxSparseValues=8): binding 3 unique textures rolls back cleanly
+  using PinCapOwner = PeSemanticBatchOwner<4u, 2u, 256u, 4u, 8u>;
+  PinCapOwner pinCap;
+  PinCapOwner::PeDirectSparseDrawReceipt pinCapReceipt{};
+  D9CTexture t1{}, t2{}, t3{};
+  smallBind = PeBindingView{};
+  smallBind.textures[0] = localRef<D9C_CHUNK_HANDLE_KIND_TEXTURE>(&t1, 0xd101u);
+  smallBind.textures[1] = localRef<D9C_CHUNK_HANDLE_KIND_TEXTURE>(&t2, 0xd102u);
+  smallBind.textures[2] = localRef<D9C_CHUNK_HANDLE_KIND_TEXTURE>(&t3, 0xd103u);
+  coldShadow.writer().pendingTextureMask() = 0x7u;
+  check(!pinCap.tryAppendDirectSparseDrawRecord(
+            PeSemanticProducerKind::DrawPrimitive, dp3.recordType, dp3Hdr,
+            coldShadow, coldConst, smallBind, true, 0u, false, 0u, false, 1u,
+            1u, pinCapReceipt) &&
+            pinCap.lastAdmissionFailure() == PinCapOwner::AdmissionFailure::Capacity &&
+            pinCap.retainedCount() == 0u && pinCap.size() == 0u &&
+            coldShadow.pendingTextureMask() == 0x7u,
+        "direct-sparse rolls back pins on MaxPins capacity overflow");
+  pinCap.reset();
+  small.reset();
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -9678,6 +9982,7 @@ int main(int argc, char** argv) {
     runRealCompactRetainFaultChild(argv[0]);
     zeroDeltaDrawFastPathDifferential();
     handleFreeDrawFastPathDifferential();
+    directSparseDrawFastPathDifferential();
   } catch (const Failure& failure) {
     std::cerr << "pe_semantic_owner_spec failed: " << failure.what() << '\n';
     return 1;

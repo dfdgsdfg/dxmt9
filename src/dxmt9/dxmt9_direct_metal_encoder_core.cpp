@@ -144,6 +144,15 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
     return true;
   };
   if (chunk.slab.size() < sizeof(D9CCommandChunkWireHeader)) return fail();
+  if (!chunk.sectionsValidated) {
+    if (!chunk.deferredValidateFn ||
+        !chunk.deferredValidateFn(
+            std::span<const std::byte>(chunk.slab.data(), chunk.slab.size()),
+            chunk.recordCount, chunk.handleCount, chunk.producerIdentity)) {
+      return fail();
+    }
+    chunk.sectionsValidated = true;
+  }
   const auto header = load<D9CCommandChunkWireHeader>(chunk.slab.data());
   for (; i < header.recordCount; ++i) {
     const auto record = load<D9CCommandChunkWireRecordHeader>(chunk.slab.data() +

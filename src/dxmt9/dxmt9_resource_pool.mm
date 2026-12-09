@@ -15,6 +15,7 @@
 #include "dxmt9_texture_upload_outcome.hpp"
 #include "util/config/config.hpp"
 #include "util/dynamic_symbol.hpp"
+#include "util/log/log.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1179,11 +1180,13 @@ Pool::stageTextureUploadWithOutcome(WMT::Device device,
   }
   id<MTLTexture> stagingMtlTex =
       metal_direct::mtlTexture(WMT::Texture{stagingTexture.handle});
-  @autoreleasepool {
-    [stagingMtlTex setLabel:[NSString stringWithFormat:@"pool_staging_h0x%llx_l%u_%ux%u",
-                                                       static_cast<unsigned long long>(
-                                                           textureRef.handle),
-                                                       mipLevel, mipWidth, mipHeight]];
+  if (dxmt9::util::shouldLog(dxmt9::util::LogLevel::Debug)) {
+    @autoreleasepool {
+      [stagingMtlTex setLabel:[NSString stringWithFormat:@"pool_staging_h0x%llx_l%u_%ux%u",
+                                                         static_cast<unsigned long long>(
+                                                             textureRef.handle),
+                                                         mipLevel, mipWidth, mipHeight]];
+    }
   }
   {
     [stagingMtlTex
@@ -2541,8 +2544,20 @@ bool Pool::uploadBufferDataRanges(
     const std::uint8_t* src = nullptr;
     std::size_t size = 0;
   };
-  std::vector<UnlockedCopyTask> unlockedCopies;
-  unlockedCopies.reserve(ranges.size());
+  thread_local std::vector<UnlockedCopyTask> unlockedCopies;
+  struct UnlockedCopiesCleanup {
+    std::vector<UnlockedCopyTask>& tasks;
+    ~UnlockedCopiesCleanup() {
+      tasks.clear();
+      if (tasks.capacity() > 256u) {
+        std::vector<UnlockedCopyTask>{}.swap(tasks);
+      }
+    }
+  } unlockedCopiesCleanup{unlockedCopies};
+  unlockedCopies.clear();
+  if (unlockedCopies.capacity() < ranges.size()) {
+    unlockedCopies.reserve(ranges.size());
+  }
   const bool ok = bufferArena_.runExclusiveBatch(
       UploadLockOperation::Update, [&](auto&& findByHandle) -> bool {
         for (const auto& r : ranges) {
