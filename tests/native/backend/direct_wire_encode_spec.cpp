@@ -751,12 +751,29 @@ void eagerDepthStencilStoreElision() {
             fake.openDeferredDsStores[1] && !fake.openDeferredDsStores[2]);
   }
 }
+
+void dirtyConstFloatMaskTracking() {
+  DirectEncodeState s;
+  s.bindToCurrentThread();
+  s.dirtyConstFloatMask[0] = {};
+  std::vector<std::byte> regWrite(sizeof(D9CCommandChunkWireConstantRange) + 4u * 16u, std::byte{0});
+  D9CCommandChunkWireConstantRange hdr{8u, 4u};
+  std::memcpy(regWrite.data(), &hdr, sizeof(hdr));
+  // Modify ONLY register 10 (index 2 inside range 8..11)
+  regWrite[sizeof(hdr) + 2u * 16u] = std::byte{0x42};
+  require(s.applyConstantRecord(D9C_COMMAND_RECORD_SET_VS_CONST_F, regWrite));
+  require(s.dirtyConstFloatMask[0][0] == (1ull << 10u));
+  // Repeat exact same bytes -> no bit should change
+  s.dirtyConstFloatMask[0] = {};
+  require(s.applyConstantRecord(D9C_COMMAND_RECORD_SET_VS_CONST_F, regWrite));
+  require(s.dirtyConstFloatMask[0][0] == 0ull);
+}
 } // namespace
 int main() {
   constantVersions(); coverage(); constantsAndFailure(); clears(); hazardAndUp(); shaderAndAllocation();
   sparseNoOpsAndTextureMask();
   deferredPasses(); lifecycleNegativeTraces(); sampledTextureHazardMask();
   deferredDepthStencilStoreDiscard(); eagerDepthStencilStoreElision();
-  policies(); modelStateTraces(); sparseDomains();
+  policies(); modelStateTraces(); sparseDomains(); dirtyConstFloatMaskTracking();
   std::printf("%u checks passed; warm encode allocations: %zu\n", checks, allocations);
 }

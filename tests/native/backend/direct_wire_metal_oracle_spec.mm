@@ -24,6 +24,7 @@
 namespace dxmt9::direct_wire {
 std::array<std::uint64_t, 2> directWireUniformUploadBytesForTest() noexcept;
 std::array<std::uint64_t, 3> directWireRenderPassAndGpuStatsForTest() noexcept;
+bool directWireVerifyDirectPsoKeyParityForTest() noexcept;
 }
 
 namespace {
@@ -2120,6 +2121,9 @@ int main() {
             static_cast<unsigned long long>(hash(changed)));
       }
       std::printf("PASS: %u standalone DirectWire scenarios\n", scenarios);
+      check(direct_wire::directWireVerifyDirectPsoKeyParityForTest(),
+            "direct ShaderVariantKey builder matches canonical makeShaderVariantKey");
+      std::printf("PASS: wave-i-direct-pso-key-parity\n");
     }
     return 0;
   } catch (const std::exception& e) {

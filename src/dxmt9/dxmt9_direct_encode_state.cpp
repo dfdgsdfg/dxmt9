@@ -150,6 +150,9 @@ void DirectEncodeState::reset() noexcept {
   psConstF = {}; psConstI = {}; psConstB = {};
   constDirtyRanges = {};
   for (unsigned bank = 0; bank < 6; ++bank) constDirtyRanges[bank].include(0, capacities[bank]);
+  dirtyConstFloatMask[0].fill(~0ull);
+  dirtyConstFloatMask[1] = {~0ull, ~0ull, ~0ull, 0x00000000ffffffffull};
+  dirtyConstInt = {true, true};
   stateDirty = encoderDirty = kAllEncoderDirtyBits;
   dirtyStreamMask = 0xffff;
   dirtyTextureMask = dirtySamplerMask = 0xfffff;
@@ -195,7 +198,19 @@ bool DirectEncodeState::constants(unsigned bank, std::span<const std::byte> byte
   auto* dst = static_cast<std::byte*>(files[bank]) + range.startRegister * width;
   if (std::memcmp(dst, bytes.data() + sizeof(range), range.registerCount * width) == 0)
     return true;
-  std::memcpy(dst, bytes.data() + sizeof(range), range.registerCount * width);
+  const auto* srcBytes = bytes.data() + sizeof(range);
+  if (bank == 0 || bank == 3) {
+    const unsigned stage = bank == 0 ? 0u : 1u;
+    for (std::uint32_t r = 0; r < range.registerCount; ++r) {
+      if (std::memcmp(dst + r * 16u, srcBytes + r * 16u, 16u) != 0) {
+        const std::uint32_t reg = range.startRegister + r;
+        dirtyConstFloatMask[stage][reg >> 6] |= (1ull << (reg & 63u));
+      }
+    }
+  } else if (bank == 1 || bank == 4) {
+    dirtyConstInt[bank == 1 ? 0u : 1u] = true;
+  }
+  std::memcpy(dst, srcBytes, range.registerCount * width);
   constDirtyRanges[bank].include(range.startRegister, range.registerCount);
   stateDirty = stateDirty | constBits[bank];
   if (bank < 3) ++vsConstVersion;

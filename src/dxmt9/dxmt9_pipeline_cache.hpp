@@ -251,7 +251,32 @@ u64 currentShaderSourceDebugEnvKey(
 // makeShaderSourceDebugEnvKey() default-argument shape.
 bool shaderSourceDebugEnvIsDefault() noexcept;
 
+struct DirectShaderVariantKeyInput {
+  std::span<const u32> renderStates{};
+  const std::array<std::array<u32, 14>, 20>* samplerStates = nullptr;
+  const std::array<std::uint8_t, 20>* boundTexShapes = nullptr;
+  u32 nonNullTextureMask = 0;
+  core::ShaderRef vertexShader{};
+  core::ShaderRef pixelShader{};
+  u64 declLayoutHash = 0;
+  u32 fvf = 0;
+  u32 clipPlaneMask = 0;
+  u32 depthFormat = 0;
+  u32 stencilFormat = 0;
+  u32 sampleCount = 1;
+  std::span<const u32> colorFormats{};
+  std::optional<bool> forceTextureWhiteOverride = false;
+  bool tileFfpMode = false;
+};
+
+ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& input);
+
 namespace detail {
+
+std::array<BlendAttachmentKey, core::kMaxRenderTargets>
+makeBlendAttachmentKeysFromRaw(std::span<const u32> renderStates,
+                               bool forceVisibleDraw = false,
+                               bool disableAlphaBlend = false);
 
 struct DrawShaderSources {
   std::string vertex;
