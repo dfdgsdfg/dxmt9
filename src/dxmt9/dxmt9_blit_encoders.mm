@@ -3,8 +3,11 @@
 #include "dxmt9/assert.hpp"
 #include "dxmt9_command_queue.hpp"
 #include "dxmt9_format_convert.hpp"
+#include "dxmt9_metal_async_compile.hpp"
+#include "dxmt9_metal_direct.hpp"
 #include "dxmt9_metal_labels.hpp"
 #include "dxmt9_perf_counters.hpp"
+#include "../winemetal/unix/winemetal_sampling_lineage.hpp"
 
 #include <algorithm>
 #include <array>
@@ -19,6 +22,13 @@ namespace dxmt9::encoders {
 
 namespace {
 
+inline void setEncoderLabelDirect(id<MTLCommandEncoder> enc,
+                                   const WMT::Reference<WMT::String>& label) noexcept {
+  if (enc && label.handle) {
+    [enc setLabel:(__bridge NSString*)(void*)label.handle];
+  }
+}
+
 WMT::Reference<WMT::SamplerState> makeLinearOrNearestSampler(WMT::Reference<WMT::Device> device,
                                                                 bool linear) {
   WMTSamplerInfo info{};
@@ -31,7 +41,9 @@ WMT::Reference<WMT::SamplerState> makeLinearOrNearestSampler(WMT::Reference<WMT:
   info.t_address_mode = WMTSamplerAddressModeClampToEdge;
   info.r_address_mode = WMTSamplerAddressModeClampToEdge;
   info.normalized_coords = true;
-  return device.newSamplerState(info);
+  return dxmt9::diagnostics::metalSamplingLineageEnabled()
+      ? device.newSamplerState(info)
+      : metal_direct::newSamplerStateDirect(device, info);
 }
 
 void attachCounterSampleBuffers(
@@ -123,11 +135,11 @@ void considerSurface(resources::Pool& pool, core::Handle handle, UsedHeapSet& se
   }
 }
 
-void emitUseHeap(WMT::BlitCommandEncoder& blit, const resources::Pool& pool,
+void emitUseHeap(id<MTLBlitCommandEncoder> blit, const resources::Pool& pool,
                  const UsedHeapSet& set) {
-  if (pool.heapManager().usesResidencySet()) return;
+  if (!blit || pool.heapManager().usesResidencySet()) return;
   for (std::size_t i = 0; i < set.count; ++i) {
-    blit.useHeap(WMT::Heap{set.heaps[i]});
+    metal_direct::blitUseHeap(blit, (__bridge id<MTLHeap>)(void*)set.heaps[i]);
     perf::countUseHeap();
   }
 }
@@ -142,7 +154,9 @@ bool readbackRawColorTexture(CommandQueue& queue, resources::Pool& pool,
   if ((expectedFormat != WMTPixelFormatBGRA8Unorm &&
        expectedFormat != WMTPixelFormatRGBA16Float &&
        expectedFormat != WMTPixelFormatR32Float) ||
-      !sourceTexture || sourceTexture.pixelFormat() != expectedFormat ||
+      !sourceTexture ||
+      static_cast<MTLPixelFormat>([metal_direct::mtlTexture(sourceTexture) pixelFormat]) !=
+          metal_direct::toMtlPixelFormat(expectedFormat) ||
       sourceRect.left < 0 || sourceRect.top < 0 ||
       sourceRect.right <= sourceRect.left || sourceRect.bottom <= sourceRect.top)
     return false;
@@ -154,40 +168,47 @@ bool readbackRawColorTexture(CommandQueue& queue, resources::Pool& pool,
   const auto pitch = width * bytesPerPixel;
   const auto byteCount = static_cast<std::uint64_t>(pitch) * height;
   if (byteCount > std::numeric_limits<std::size_t>::max()) return false;
-  WMTBufferInfo info{};
-  info.length = byteCount;
-  info.options = WMTResourceStorageModeShared;
-  auto buffer = device.newBuffer(info);
-  if (!buffer || !info.memory.ptr) return false;
+  void* bufferContents = nullptr;
+  auto buffer = metal_direct::newBufferDirect(
+      device, static_cast<std::size_t>(byteCount), MTLResourceStorageModeShared, &bufferContents);
+  if (!buffer || !bufferContents) return false;
   perf::countMetalBuffer(static_cast<std::size_t>(byteCount));
   auto command = queue.newCommandBuffer();
   if (!command) return false;
-  auto blit = command.blitCommandEncoder();
-  if (!blit) return false;
-  blit.setLabel(labels::makeLabelStringFmt(
-      "Blit[ReadbackSurface %s raw src=0x%llx]",
-      expectedFormat == WMTPixelFormatRGBA16Float ? "RGBA16Float"
-          : expectedFormat == WMTPixelFormatR32Float ? "R32Float" : "BGRA8Unorm",
-      static_cast<unsigned long long>(source.value)));
-  UsedHeapSet set;
-  considerSurface(pool, source, set);
-  emitUseHeap(blit, pool, set);
-  blit.copyFromTextureToBuffer(
-      sourceTexture, 0u, sourceLevel,
-      WMTOrigin{static_cast<std::uint64_t>(sourceRect.left),
-                static_cast<std::uint64_t>(sourceRect.top), 0u},
-      WMTSize{width, height, 1u}, buffer, 0u, pitch, byteCount);
-  blit.endEncoding();
+  @autoreleasepool {
+    id<MTLBlitCommandEncoder> blit = [metal_direct::mtlCommandBuffer(command) blitCommandEncoder];
+    if (!blit) return false;
+    setEncoderLabelDirect(blit, labels::makeLabelStringFmt(
+        "Blit[ReadbackSurface %s raw src=0x%llx]",
+        expectedFormat == WMTPixelFormatRGBA16Float ? "RGBA16Float"
+            : expectedFormat == WMTPixelFormatR32Float ? "R32Float" : "BGRA8Unorm",
+        static_cast<unsigned long long>(source.value)));
+    UsedHeapSet set;
+    considerSurface(pool, source, set);
+    emitUseHeap(blit, pool, set);
+    [blit copyFromTexture:metal_direct::mtlTexture(sourceTexture)
+              sourceSlice:0u
+              sourceLevel:sourceLevel
+             sourceOrigin:MTLOriginMake(static_cast<NSUInteger>(sourceRect.left),
+                                        static_cast<NSUInteger>(sourceRect.top), 0u)
+               sourceSize:MTLSizeMake(width, height, 1u)
+                 toBuffer:metal_direct::mtlBuffer(buffer)
+        destinationOffset:0u
+   destinationBytesPerRow:pitch
+ destinationBytesPerImage:byteCount];
+    [blit endEncoding];
+  }
   queue.commitResidencySetIfDirty();
-  command.commit();
+  id<MTLCommandBuffer> mtlCmd = metal_direct::mtlCommandBuffer(command);
+  [mtlCmd commit];
   const auto started = std::chrono::steady_clock::now();
-  command.waitUntilCompleted();
+  [mtlCmd waitUntilCompleted];
   perf::countSyncWait(static_cast<std::uint64_t>(
       std::chrono::duration_cast<std::chrono::nanoseconds>(
           std::chrono::steady_clock::now() - started).count()));
-  if (command.status() != WMTCommandBufferStatusCompleted) return false;
+  if ([mtlCmd status] != MTLCommandBufferStatusCompleted) return false;
   pixels.bytes.resize(static_cast<std::size_t>(byteCount));
-  std::memcpy(pixels.bytes.data(), info.memory.ptr, pixels.bytes.size());
+  std::memcpy(pixels.bytes.data(), bufferContents, pixels.bytes.size());
   pixels.pitch = pitch;
   return true;
 }
@@ -202,35 +223,42 @@ void encodeReadback(WMT::CommandBuffer& commandBuffer,
   if (!src || !dst || !src->texture) {
     return;
   }
-  auto blit = commandBuffer.blitCommandEncoder();
-  if (!blit) return;
-  blit.setLabel(labels::makeLabelStringFmt(
-      "Blit[Readback src=0x%llx dst=0x%llx]",
-      static_cast<unsigned long long>(readback.source.value),
-      static_cast<unsigned long long>(readback.destination.value)));
-  {
-    UsedHeapSet set;
-    considerSurface(pool, readback.source, set);
-    considerSurface(pool, readback.destination, set);
-    emitUseHeap(blit, pool, set);
+  @autoreleasepool {
+    id<MTLBlitCommandEncoder> blit =
+        [metal_direct::mtlCommandBuffer(commandBuffer) blitCommandEncoder];
+    if (!blit) return;
+    setEncoderLabelDirect(blit, labels::makeLabelStringFmt(
+        "Blit[Readback src=0x%llx dst=0x%llx]",
+        static_cast<unsigned long long>(readback.source.value),
+        static_cast<unsigned long long>(readback.destination.value)));
+    {
+      UsedHeapSet set;
+      considerSurface(pool, readback.source, set);
+      considerSurface(pool, readback.destination, set);
+      emitUseHeap(blit, pool, set);
+    }
+    id<MTLTexture> sourceTexture = metal_direct::mtlTexture(
+        WMT::Texture{src->resolveTexture ? src->resolveTexture.handle : src->texture.handle});
+    const uint32_t w =
+        static_cast<uint32_t>(std::max(1, readback.sourceRect.right - readback.sourceRect.left));
+    const uint32_t h =
+        static_cast<uint32_t>(std::max(1, readback.sourceRect.bottom - readback.sourceRect.top));
+    if (!dst->texture) {
+      [blit endEncoding];
+      return;
+    }
+    [blit copyFromTexture:sourceTexture
+              sourceSlice:0
+              sourceLevel:readback.sourceLevel
+             sourceOrigin:MTLOriginMake(static_cast<NSUInteger>(readback.sourceRect.left),
+                                        static_cast<NSUInteger>(readback.sourceRect.top), 0)
+               sourceSize:MTLSizeMake(w, h, 1)
+                toTexture:metal_direct::mtlTexture(WMT::Texture{dst->texture.handle})
+         destinationSlice:0
+         destinationLevel:0
+        destinationOrigin:MTLOriginMake(0, 0, 0)];
+    [blit endEncoding];
   }
-  WMT::Texture sourceTexture{src->resolveTexture ? src->resolveTexture.handle : src->texture.handle};
-  const uint32_t w =
-      static_cast<uint32_t>(std::max(1, readback.sourceRect.right - readback.sourceRect.left));
-  const uint32_t h =
-      static_cast<uint32_t>(std::max(1, readback.sourceRect.bottom - readback.sourceRect.top));
-  if (!dst->texture) {
-    blit.endEncoding();
-    return;
-  }
-  WMTOrigin srcOrigin{static_cast<uint64_t>(readback.sourceRect.left),
-                       static_cast<uint64_t>(readback.sourceRect.top), 0};
-  WMTSize srcSize{w, h, 1};
-  WMTOrigin dstOrigin{0, 0, 0};
-  blit.copyFromTextureToTexture(sourceTexture, 0, readback.sourceLevel,
-                                 srcOrigin, srcSize,
-                                 WMT::Texture{dst->texture.handle}, 0, 0, dstOrigin);
-  blit.endEncoding();
 }
 
 void encodeStretchRect(WMT::CommandBuffer& commandBuffer,
@@ -249,32 +277,37 @@ void encodeStretchRect(WMT::CommandBuffer& commandBuffer,
   }
   const bool fullscreenStretch = isFullscreenStretch(*dst, stretch);
   if (canCopyStretchRect(*src, *dst, stretch)) {
-    auto blit = commandBuffer.blitCommandEncoder();
-    if (!blit) return;
-    blit.setLabel(labels::makeLabelStringFmt(
-        "Blit[StretchRect src=0x%llx dst=0x%llx]",
-        static_cast<unsigned long long>(stretch.source.value),
-        static_cast<unsigned long long>(stretch.destination.value)));
-    {
-      UsedHeapSet set;
-      considerSurface(pool, stretch.source, set);
-      considerSurface(pool, stretch.destination, set);
-      emitUseHeap(blit, pool, set);
+    @autoreleasepool {
+      id<MTLBlitCommandEncoder> blit =
+          [metal_direct::mtlCommandBuffer(commandBuffer) blitCommandEncoder];
+      if (!blit) return;
+      setEncoderLabelDirect(blit, labels::makeLabelStringFmt(
+          "Blit[StretchRect src=0x%llx dst=0x%llx]",
+          static_cast<unsigned long long>(stretch.source.value),
+          static_cast<unsigned long long>(stretch.destination.value)));
+      {
+        UsedHeapSet set;
+        considerSurface(pool, stretch.source, set);
+        considerSurface(pool, stretch.destination, set);
+        emitUseHeap(blit, pool, set);
+      }
+      const auto width = static_cast<uint32_t>(
+          std::max(1, stretch.sourceRect.right - stretch.sourceRect.left));
+      const auto height = static_cast<uint32_t>(
+          std::max(1, stretch.sourceRect.bottom - stretch.sourceRect.top));
+      [blit copyFromTexture:metal_direct::mtlTexture(WMT::Texture{src->texture.handle})
+                sourceSlice:0
+                sourceLevel:src->level
+               sourceOrigin:MTLOriginMake(static_cast<NSUInteger>(stretch.sourceRect.left),
+                                          static_cast<NSUInteger>(stretch.sourceRect.top), 0)
+                 sourceSize:MTLSizeMake(width, height, 1)
+                  toTexture:metal_direct::mtlTexture(WMT::Texture{dst->texture.handle})
+           destinationSlice:0
+           destinationLevel:dst->level
+          destinationOrigin:MTLOriginMake(static_cast<NSUInteger>(stretch.destinationRect.left),
+                                          static_cast<NSUInteger>(stretch.destinationRect.top), 0)];
+      [blit endEncoding];
     }
-    const auto width = static_cast<uint32_t>(
-        std::max(1, stretch.sourceRect.right - stretch.sourceRect.left));
-    const auto height = static_cast<uint32_t>(
-        std::max(1, stretch.sourceRect.bottom - stretch.sourceRect.top));
-    WMTOrigin srcOrigin{static_cast<uint64_t>(stretch.sourceRect.left),
-                         static_cast<uint64_t>(stretch.sourceRect.top), 0};
-    WMTSize srcSize{width, height, 1};
-    WMTOrigin dstOrigin{static_cast<uint64_t>(stretch.destinationRect.left),
-                         static_cast<uint64_t>(stretch.destinationRect.top), 0};
-    blit.copyFromTextureToTexture(WMT::Texture{src->texture.handle}, 0, src->level,
-                                   srcOrigin, srcSize,
-                                   WMT::Texture{dst->texture.handle}, 0, dst->level,
-                                   dstOrigin);
-    blit.endEncoding();
     perf::countStretchBlitCopy();
     if (fullscreenStretch) {
       perf::countStretchFullscreen();
@@ -290,28 +323,32 @@ void encodeStretchRect(WMT::CommandBuffer& commandBuffer,
     passInfo.colors[0].store_action = WMTStoreActionMultisampleResolve;
   }
   attachCounterSampleBuffers(passInfo, sampleBufferAttachments);
-  auto encoder = commandBuffer.renderCommandEncoder(passInfo);
-  if (!encoder) return;
-  encoder.setLabel(labels::makeLabelStringFmt(
-      "Stretch[src=0x%llx,dst=0x%llx]",
-      static_cast<unsigned long long>(stretch.source.value),
-      static_cast<unsigned long long>(stretch.destination.value)));
-  const auto pixelFormat = static_cast<u32>(convert::toPixelFormat(dst->desc.format, limits));
-  auto pipeline = pipelineCache.getOrBuildStretchPipeline(device, stretch, pixelFormat,
-                                                            archive, archivePath).get();
-  if (!pipeline) {
-    encoder.endEncoding();
-    return;
+  @autoreleasepool {
+    id<MTLRenderCommandEncoder> encoder =
+        metal_direct::renderCommandEncoderDirect(commandBuffer, passInfo);
+    if (!encoder) return;
+    setEncoderLabelDirect(encoder, labels::makeLabelStringFmt(
+        "Stretch[src=0x%llx,dst=0x%llx]",
+        static_cast<unsigned long long>(stretch.source.value),
+        static_cast<unsigned long long>(stretch.destination.value)));
+    const auto pixelFormat = static_cast<u32>(convert::toPixelFormat(dst->desc.format, limits));
+    auto pipeline = pipelineCache.getOrBuildStretchPipeline(device, stretch, pixelFormat,
+                                                              archive, archivePath).get();
+    if (!pipeline) {
+      [encoder endEncoding];
+      return;
+    }
+    [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipeline)];
+    [encoder setFragmentTexture:metal_direct::mtlTexture(
+        WMT::Texture{src->resolveTexture ? src->resolveTexture.handle : src->texture.handle})
+                        atIndex:0];
+    auto sampler = makeLinearOrNearestSampler(device, stretch.linear);
+    if (sampler) {
+      [encoder setFragmentSamplerState:metal_direct::mtlSampler(sampler) atIndex:0];
+    }
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [encoder endEncoding];
   }
-  encoder.setRenderPipelineState(pipeline);
-  // The stretch shader samples texture2d, just as readback consumes the
-  // completed pass's single-sample resolve rather than multisample storage.
-  encoder.setFragmentTexture(
-      WMT::Texture{src->resolveTexture ? src->resolveTexture.handle : src->texture.handle}, 0);
-  auto sampler = makeLinearOrNearestSampler(device, stretch.linear);
-  if (sampler) encoder.setFragmentSamplerState(sampler, 0);
-  encoder.drawPrimitives(WMTPrimitiveTypeTriangle, 0, 3);
-  encoder.endEncoding();
   perf::countStretchRenderPass();
   if (fullscreenStretch) {
     perf::countStretchFullscreen();
@@ -341,28 +378,33 @@ void encodeSurfaceCopy(WMT::CommandBuffer& commandBuffer,
   const uint32_t dstH =
       static_cast<uint32_t>(std::max(1, copy.destinationRect.bottom - copy.destinationRect.top));
   if (srcW == dstW && srcH == dstH) {
-    auto blit = commandBuffer.blitCommandEncoder();
-    if (!blit) return;
-    blit.setLabel(labels::makeLabelStringFmt(
-        "Blit[SurfaceCopy src=0x%llx dst=0x%llx]",
-        static_cast<unsigned long long>(copy.source.value),
-        static_cast<unsigned long long>(copy.destination.value)));
-    {
-      UsedHeapSet set;
-      considerSurface(pool, copy.source, set);
-      considerSurface(pool, copy.destination, set);
-      emitUseHeap(blit, pool, set);
+    @autoreleasepool {
+      id<MTLBlitCommandEncoder> blit =
+          [metal_direct::mtlCommandBuffer(commandBuffer) blitCommandEncoder];
+      if (!blit) return;
+      setEncoderLabelDirect(blit, labels::makeLabelStringFmt(
+          "Blit[SurfaceCopy src=0x%llx dst=0x%llx]",
+          static_cast<unsigned long long>(copy.source.value),
+          static_cast<unsigned long long>(copy.destination.value)));
+      {
+        UsedHeapSet set;
+        considerSurface(pool, copy.source, set);
+        considerSurface(pool, copy.destination, set);
+        emitUseHeap(blit, pool, set);
+      }
+      [blit copyFromTexture:metal_direct::mtlTexture(WMT::Texture{src->texture.handle})
+                sourceSlice:0
+                sourceLevel:copy.sourceLevel
+               sourceOrigin:MTLOriginMake(static_cast<NSUInteger>(copy.sourceRect.left),
+                                          static_cast<NSUInteger>(copy.sourceRect.top), 0)
+                 sourceSize:MTLSizeMake(srcW, srcH, 1)
+                  toTexture:metal_direct::mtlTexture(WMT::Texture{dst->texture.handle})
+           destinationSlice:0
+           destinationLevel:copy.destinationLevel
+          destinationOrigin:MTLOriginMake(static_cast<NSUInteger>(copy.destinationRect.left),
+                                          static_cast<NSUInteger>(copy.destinationRect.top), 0)];
+      [blit endEncoding];
     }
-    WMTOrigin srcOrigin{static_cast<uint64_t>(copy.sourceRect.left),
-                         static_cast<uint64_t>(copy.sourceRect.top), 0};
-    WMTSize srcSize{srcW, srcH, 1};
-    WMTOrigin dstOrigin{static_cast<uint64_t>(copy.destinationRect.left),
-                         static_cast<uint64_t>(copy.destinationRect.top), 0};
-    blit.copyFromTextureToTexture(WMT::Texture{src->texture.handle}, 0, copy.sourceLevel,
-                                   srcOrigin, srcSize,
-                                   WMT::Texture{dst->texture.handle}, 0, copy.destinationLevel,
-                                   dstOrigin);
-    blit.endEncoding();
     return;
   }
   core::StretchRectDesc stretch{};
@@ -389,20 +431,23 @@ bool encodeGenerateMipmaps(WMT::CommandBuffer& commandBuffer,
   if (record->physicalMipLevels <= 1u) {
     return true;
   }
-  auto blit = commandBuffer.blitCommandEncoder();
-  if (!blit) {
-    return false;
+  @autoreleasepool {
+    id<MTLBlitCommandEncoder> blit =
+        [metal_direct::mtlCommandBuffer(commandBuffer) blitCommandEncoder];
+    if (!blit) {
+      return false;
+    }
+    setEncoderLabelDirect(blit, labels::makeLabelStringFmt(
+        "Blit[GenerateMipmaps texture=0x%llx]",
+        static_cast<unsigned long long>(generate.texture.value)));
+    if (!pool.heapManager().usesResidencySet() &&
+        record->isHeapBacked && record->heap.handle != 0) {
+      metal_direct::blitUseHeap(blit, metal_direct::mtlHeap(record->heap));
+      perf::countUseHeap();
+    }
+    [blit generateMipmapsForTexture:metal_direct::mtlTexture(WMT::Texture{record->texture.handle})];
+    [blit endEncoding];
   }
-  blit.setLabel(labels::makeLabelStringFmt(
-      "Blit[GenerateMipmaps texture=0x%llx]",
-      static_cast<unsigned long long>(generate.texture.value)));
-  if (!pool.heapManager().usesResidencySet() &&
-      record->isHeapBacked && record->heap.handle != 0) {
-    blit.useHeap(record->heap);
-    perf::countUseHeap();
-  }
-  blit.generateMipmaps(WMT::Texture{record->texture.handle});
-  blit.endEncoding();
   return true;
 }
 
@@ -432,29 +477,32 @@ void encodeColorFill(WMT::CommandBuffer& commandBuffer,
                                                    fill.color.b, fill.color.a};
   }
   attachCounterSampleBuffers(passInfo, sampleBufferAttachments);
-  auto encoder = commandBuffer.renderCommandEncoder(passInfo);
-  if (!encoder) {
-    return;
-  }
-  encoder.setLabel(labels::makeLabelStringFmt(
-      "ColorFill[rt=0x%llx]",
-      static_cast<unsigned long long>(fill.destination.value)));
-  if (fill.hasRect) {
-    WMTScissorRect rect{};
-    rect.x = static_cast<uint64_t>(std::max(0, fill.rect.left));
-    rect.y = static_cast<uint64_t>(std::max(0, fill.rect.top));
-    rect.width = static_cast<uint64_t>(std::max(0, fill.rect.right - fill.rect.left));
-    rect.height = static_cast<uint64_t>(std::max(0, fill.rect.bottom - fill.rect.top));
-    encoder.setScissorRect(rect);
-    const auto pixelFormat = static_cast<u32>(convert::toPixelFormat(surface->desc.format, limits));
-    auto pipeline = pipelineCache.getOrBuildFillPipeline(device, fill.color, pixelFormat,
-                                                          archive, archivePath).get();
-    if (pipeline) {
-      encoder.setRenderPipelineState(pipeline);
-      encoder.drawPrimitives(WMTPrimitiveTypeTriangle, 0, 3);
+  @autoreleasepool {
+    id<MTLRenderCommandEncoder> encoder =
+        metal_direct::renderCommandEncoderDirect(commandBuffer, passInfo);
+    if (!encoder) {
+      return;
     }
+    setEncoderLabelDirect(encoder, labels::makeLabelStringFmt(
+        "ColorFill[rt=0x%llx]",
+        static_cast<unsigned long long>(fill.destination.value)));
+    if (fill.hasRect) {
+      MTLScissorRect rect{
+          static_cast<NSUInteger>(std::max(0, fill.rect.left)),
+          static_cast<NSUInteger>(std::max(0, fill.rect.top)),
+          static_cast<NSUInteger>(std::max(0, fill.rect.right - fill.rect.left)),
+          static_cast<NSUInteger>(std::max(0, fill.rect.bottom - fill.rect.top))};
+      [encoder setScissorRect:rect];
+      const auto pixelFormat = static_cast<u32>(convert::toPixelFormat(surface->desc.format, limits));
+      auto pipeline = pipelineCache.getOrBuildFillPipeline(device, fill.color, pixelFormat,
+                                                            archive, archivePath).get();
+      if (pipeline) {
+        [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipeline)];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+      }
+    }
+    [encoder endEncoding];
   }
-  encoder.endEncoding();
 }
 
 std::optional<WMTScissorRect> clipClearRect(const core::Rect& rect,
@@ -510,19 +558,26 @@ void encodeClippedClearPass(
         passInfo.colors[0].resolve_texture = surface->resolveTexture.handle;
       }
       attachCounterSampleBuffers(passInfo, samplesForEncoder());
-      auto encoder = commandBuffer.renderCommandEncoder(passInfo);
-      if (!encoder) continue;
-      encoder.setLabel(labels::makeLabelStringFmt(
-          "ClearRect[color%zu=0x%llx]", i,
-          static_cast<unsigned long long>(clear.colorAttachments[i].handle.value)));
-      encoder.setRenderPipelineState(pipeline);
-      for (const auto& rect : clear.rects) {
-        if (const auto scissor = clippedClearScissor(rect, *surface)) {
-          encoder.setScissorRect(*scissor);
-          encoder.drawPrimitives(WMTPrimitiveTypeTriangle, 0, 3);
+      @autoreleasepool {
+        id<MTLRenderCommandEncoder> encoder =
+            metal_direct::renderCommandEncoderDirect(commandBuffer, passInfo);
+        if (!encoder) continue;
+        setEncoderLabelDirect(encoder, labels::makeLabelStringFmt(
+            "ClearRect[color%zu=0x%llx]", i,
+            static_cast<unsigned long long>(clear.colorAttachments[i].handle.value)));
+        [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipeline)];
+        for (const auto& rect : clear.rects) {
+          if (const auto scissor = clippedClearScissor(rect, *surface)) {
+            [encoder setScissorRect:MTLScissorRect{
+                static_cast<NSUInteger>(scissor->x),
+                static_cast<NSUInteger>(scissor->y),
+                static_cast<NSUInteger>(scissor->width),
+                static_cast<NSUInteger>(scissor->height)}];
+            [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+          }
         }
+        [encoder endEncoding];
       }
-      encoder.endEncoding();
     }
   }
 
@@ -570,24 +625,33 @@ void encodeClippedClearPass(
   stateInfo.front_stencil.write_mask = 0xffu;
   stateInfo.front_stencil.read_mask = 0xffu;
   stateInfo.back_stencil = stateInfo.front_stencil;
-  auto depthStencilState = device.newDepthStencilState(stateInfo);
+  auto depthStencilState = dxmt9::diagnostics::metalSamplingLineageEnabled()
+      ? device.newDepthStencilState(stateInfo)
+      : metal_direct::newDepthStencilStateDirect(device, stateInfo);
   if (!depthStencilState) return;
   attachCounterSampleBuffers(passInfo, samplesForEncoder());
-  auto encoder = commandBuffer.renderCommandEncoder(passInfo);
-  if (!encoder) return;
-  encoder.setDepthStencilState(depthStencilState,
-                               static_cast<std::uint8_t>(clear.stencil & 0xffu));
-  encoder.setRenderPipelineState(pipeline);
-  encoder.setLabel(labels::makeLabelStringFmt(
-      "ClearRect[depth=0x%llx]",
-      static_cast<unsigned long long>(clear.depthStencil.handle.value)));
-  for (const auto& rect : clear.rects) {
-    if (const auto scissor = clippedClearScissor(rect, *depthSurface)) {
-      encoder.setScissorRect(*scissor);
-      encoder.drawPrimitives(WMTPrimitiveTypeTriangle, 0, 3);
+  @autoreleasepool {
+    id<MTLRenderCommandEncoder> encoder =
+        metal_direct::renderCommandEncoderDirect(commandBuffer, passInfo);
+    if (!encoder) return;
+    [encoder setDepthStencilState:metal_direct::mtlDepthStencil(depthStencilState)];
+    [encoder setStencilReferenceValue:static_cast<std::uint8_t>(clear.stencil & 0xffu)];
+    [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipeline)];
+    setEncoderLabelDirect(encoder, labels::makeLabelStringFmt(
+        "ClearRect[depth=0x%llx]",
+        static_cast<unsigned long long>(clear.depthStencil.handle.value)));
+    for (const auto& rect : clear.rects) {
+      if (const auto scissor = clippedClearScissor(rect, *depthSurface)) {
+        [encoder setScissorRect:MTLScissorRect{
+            static_cast<NSUInteger>(scissor->x),
+            static_cast<NSUInteger>(scissor->y),
+            static_cast<NSUInteger>(scissor->width),
+            static_cast<NSUInteger>(scissor->height)}];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+      }
     }
+    [encoder endEncoding];
   }
-  encoder.endEncoding();
 }
 
 template <typename Clear>
@@ -661,15 +725,18 @@ void encodeClearPassImpl(
     return;
   }
   attachCounterSampleBuffers(passInfo, sampleBufferAttachments);
-  auto encoder = commandBuffer.renderCommandEncoder(passInfo);
-  if (encoder) {
-    const auto rt0 = static_cast<unsigned long long>(
-        clear.colorAttachments[0].handle.value);
-    const auto depth = static_cast<unsigned long long>(
-        clear.depthStencil.handle.value);
-    encoder.setLabel(labels::makeLabelStringFmt(
-        "Clear[rt=0x%llx,depth=0x%llx]", rt0, depth));
-    encoder.endEncoding();
+  @autoreleasepool {
+    id<MTLRenderCommandEncoder> encoder =
+        metal_direct::renderCommandEncoderDirect(commandBuffer, passInfo);
+    if (encoder) {
+      const auto rt0 = static_cast<unsigned long long>(
+          clear.colorAttachments[0].handle.value);
+      const auto depth = static_cast<unsigned long long>(
+          clear.depthStencil.handle.value);
+      setEncoderLabelDirect(encoder, labels::makeLabelStringFmt(
+          "Clear[rt=0x%llx,depth=0x%llx]", rt0, depth));
+      [encoder endEncoding];
+    }
   }
 }
 
@@ -742,15 +809,18 @@ void encodeDepthResolve(WMT::CommandBuffer& commandBuffer,
   passInfo.depth.resolve_texture = dst->texture.handle;
   passInfo.depth.resolve_filter = WMTMultisampleDepthResolveFilterSample;
   attachCounterSampleBuffers(passInfo, sampleBufferAttachments);
-  auto encoder = commandBuffer.renderCommandEncoder(passInfo);
-  if (!encoder) {
-    return;
+  @autoreleasepool {
+    id<MTLRenderCommandEncoder> encoder =
+        metal_direct::renderCommandEncoderDirect(commandBuffer, passInfo);
+    if (!encoder) {
+      return;
+    }
+    setEncoderLabelDirect(encoder, labels::makeLabelStringFmt(
+        "DepthResolve[src=0x%llx,intz=0x%llx]",
+        static_cast<unsigned long long>(msaaDepthSource.value),
+        static_cast<unsigned long long>(intzDestination.value)));
+    [encoder endEncoding];
   }
-  encoder.setLabel(labels::makeLabelStringFmt(
-      "DepthResolve[src=0x%llx,intz=0x%llx]",
-      static_cast<unsigned long long>(msaaDepthSource.value),
-      static_cast<unsigned long long>(intzDestination.value)));
-  encoder.endEncoding();
 }
 
 bool readbackSurface(CommandQueue& queue,
@@ -804,61 +874,72 @@ bool readbackSurface(CommandQueue& queue,
   stagingInfo.array_length = 1;
   stagingInfo.options = WMTResourceStorageModeShared;
   stagingInfo.usage = WMTTextureUsageShaderRead;
-  auto stagingTexture = device.newTexture(stagingInfo);
+  auto stagingTexture = metal_direct::newTextureDirect(device, stagingInfo);
   if (!stagingTexture) {
     return false;
   }
 
   pixels.pitch = width * bpp;
   pixels.bytes.resize(static_cast<std::size_t>(pixels.pitch) * height);
-  WMTBufferInfo bufInfo{};
-  bufInfo.length = static_cast<uint64_t>(pixels.pitch) * height;
-  bufInfo.options = WMTResourceStorageModeShared;
-  auto readbackBuf = device.newBuffer(bufInfo);
+  void* readbackPtr = nullptr;
+  const std::uint64_t readbackLen = static_cast<uint64_t>(pixels.pitch) * height;
+  auto readbackBuf = metal_direct::newBufferDirect(
+      device, static_cast<std::size_t>(readbackLen), MTLResourceStorageModeShared, &readbackPtr);
   if (readbackBuf) {
-    perf::countMetalBuffer(static_cast<std::size_t>(bufInfo.length));
+    perf::countMetalBuffer(static_cast<std::size_t>(readbackLen));
   }
 
   auto commandBuffer = queue.newCommandBuffer();
   if (!commandBuffer) {
     return false;
   }
-  auto blit = commandBuffer.blitCommandEncoder();
-  if (!blit) {
-    return false;
+  @autoreleasepool {
+    id<MTLBlitCommandEncoder> blit =
+        [metal_direct::mtlCommandBuffer(commandBuffer) blitCommandEncoder];
+    if (!blit) {
+      return false;
+    }
+    setEncoderLabelDirect(blit, labels::makeLabelStringFmt(
+        "Blit[ReadbackSurface stage+drain src=0x%llx]",
+        static_cast<unsigned long long>(desc.source.value)));
+    {
+      UsedHeapSet set;
+      considerSurface(pool, desc.source, set);
+      emitUseHeap(blit, pool, set);
+    }
+    [blit copyFromTexture:metal_direct::mtlTexture(WMT::Texture{sourceTexture.handle})
+              sourceSlice:0
+              sourceLevel:sourceLevel
+             sourceOrigin:MTLOriginMake(static_cast<NSUInteger>(sourceRect.left),
+                                        static_cast<NSUInteger>(sourceRect.top), 0)
+               sourceSize:MTLSizeMake(width, height, 1)
+                toTexture:metal_direct::mtlTexture(WMT::Texture{stagingTexture.handle})
+         destinationSlice:0
+         destinationLevel:0
+        destinationOrigin:MTLOriginMake(0, 0, 0)];
+    if (readbackBuf) {
+      [blit copyFromTexture:metal_direct::mtlTexture(WMT::Texture{stagingTexture.handle})
+                sourceSlice:0
+                sourceLevel:0
+               sourceOrigin:MTLOriginMake(0, 0, 0)
+                 sourceSize:MTLSizeMake(width, height, 1)
+                   toBuffer:metal_direct::mtlBuffer(WMT::Buffer{readbackBuf.handle})
+          destinationOffset:0
+     destinationBytesPerRow:pixels.pitch
+   destinationBytesPerImage:0];
+    }
+    [blit endEncoding];
   }
-  blit.setLabel(labels::makeLabelStringFmt(
-      "Blit[ReadbackSurface stage+drain src=0x%llx]",
-      static_cast<unsigned long long>(desc.source.value)));
-  {
-    // Source is a Pool surface that may alias a heap-backed parent
-    // texture; staging texture and readback buffer are ephemeral (not pooled,
-    // never heap-backed).
-    UsedHeapSet set;
-    considerSurface(pool, desc.source, set);
-    emitUseHeap(blit, pool, set);
-  }
-  WMTOrigin srcOrigin{(uint64_t)sourceRect.left, (uint64_t)sourceRect.top, 0};
-  WMTSize srcSize{width, height, 1};
-  WMTOrigin dstOrigin{0, 0, 0};
-  blit.copyFromTextureToTexture(WMT::Texture{sourceTexture.handle}, 0, sourceLevel,
-                                srcOrigin, srcSize,
-                                WMT::Texture{stagingTexture.handle}, 0, 0, dstOrigin);
-  if (readbackBuf) {
-    blit.copyFromTextureToBuffer(WMT::Texture{stagingTexture.handle}, 0, 0,
-                                 dstOrigin, srcSize, WMT::Buffer{readbackBuf.handle},
-                                 0, pixels.pitch, 0);
-  }
-  blit.endEncoding();
   queue.commitResidencySetIfDirty();
-  commandBuffer.commit();
+  id<MTLCommandBuffer> mtlCmd = metal_direct::mtlCommandBuffer(commandBuffer);
+  [mtlCmd commit];
   const auto copyStarted = std::chrono::steady_clock::now();
-  commandBuffer.waitUntilCompleted();
+  [mtlCmd waitUntilCompleted];
   const auto copyElapsed = std::chrono::steady_clock::now() - copyStarted;
   perf::countSyncWait(
       static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(copyElapsed).count()));
-  if (readbackBuf && bufInfo.memory.ptr) {
-    std::memcpy(pixels.bytes.data(), bufInfo.memory.ptr, pixels.bytes.size());
+  if (readbackBuf && readbackPtr) {
+    std::memcpy(pixels.bytes.data(), readbackPtr, pixels.bytes.size());
   }
   return true;
 }
@@ -898,9 +979,9 @@ fragment DepthOut dxmt9_d24x8_seed_fs(
   WMT::Error error{};
   result.library = device.newLibraryFromSource(kSource, error);
   if (!result.library) return {};
-  auto vertex = result.library.newFunction("dxmt9_d24x8_snapshot_vs");
-  auto capture = result.library.newFunction("dxmt9_d24x8_capture_fs");
-  auto seed = result.library.newFunction("dxmt9_d24x8_seed_fs");
+  auto vertex = metal_direct::newFunctionDirect(result.library, "dxmt9_d24x8_snapshot_vs");
+  auto capture = metal_direct::newFunctionDirect(result.library, "dxmt9_d24x8_capture_fs");
+  auto seed = metal_direct::newFunctionDirect(result.library, "dxmt9_d24x8_seed_fs");
   if (!vertex || !capture || !seed) return {};
 
   WMTRenderPipelineInfo readInfo{};
@@ -911,7 +992,8 @@ fragment DepthOut dxmt9_d24x8_seed_fs(
   readInfo.rasterization_enabled = true;
   readInfo.raster_sample_count = 1;
   readInfo.max_tessellation_factor = 1;
-  result.read = device.newRenderPipelineState(readInfo, error);
+  bool dummyHit = false;
+  result.read = metal_async::compileRenderPipelineSync(device, readInfo, {}, dummyHit);
 
   WMTRenderPipelineInfo writeInfo{};
   writeInfo.vertex_function = vertex.handle;
@@ -920,12 +1002,12 @@ fragment DepthOut dxmt9_d24x8_seed_fs(
   writeInfo.rasterization_enabled = true;
   writeInfo.raster_sample_count = 1;
   writeInfo.max_tessellation_factor = 1;
-  result.write = device.newRenderPipelineState(writeInfo, error);
+  result.write = metal_async::compileRenderPipelineSync(device, writeInfo, {}, dummyHit);
 
   WMTDepthStencilInfo depthInfo{};
   depthInfo.depth_compare_function = WMTCompareFunctionAlways;
   depthInfo.depth_write_enabled = true;
-  result.depthState = device.newDepthStencilState(depthInfo);
+  result.depthState = metal_direct::newDepthStencilStateDirect(device, depthInfo);
   return result;
 }
 
@@ -947,13 +1029,14 @@ bool commandBufferCompleted(CommandQueue& queue,
                             WMT::Reference<WMT::CommandBuffer>& commandBuffer) {
   if (!commandBuffer) return false;
   queue.commitResidencySetIfDirty();
-  commandBuffer.commit();
+  id<MTLCommandBuffer> mtlCmd = metal_direct::mtlCommandBuffer(commandBuffer);
+  [mtlCmd commit];
   const auto started = std::chrono::steady_clock::now();
-  commandBuffer.waitUntilCompleted();
+  [mtlCmd waitUntilCompleted];
   perf::countSyncWait(static_cast<std::uint64_t>(
       std::chrono::duration_cast<std::chrono::nanoseconds>(
           std::chrono::steady_clock::now() - started).count()));
-  return commandBuffer.status() == WMTCommandBufferStatusCompleted;
+  return [mtlCmd status] == MTLCommandBufferStatusCompleted;
 }
 
 }  // namespace
@@ -998,12 +1081,11 @@ bool captureCanonicalD24X8Depth(CommandQueue& queue,
   canonicalInfo.array_length = 1u;
   canonicalInfo.options = WMTResourceStorageModePrivate;
   canonicalInfo.usage = WMTTextureUsageRenderTarget;
-  auto canonical = device.newTexture(canonicalInfo);
-  WMTBufferInfo bufferInfo{};
-  bufferInfo.length = byteCount;
-  bufferInfo.options = WMTResourceStorageModeShared;
-  auto buffer = device.newBuffer(bufferInfo);
-  if (!canonical || !buffer || !bufferInfo.memory.ptr) return false;
+  auto canonical = metal_direct::newTextureDirect(device, canonicalInfo);
+  void* bufferPtr = nullptr;
+  auto buffer = metal_direct::newBufferDirect(
+      device, byteCount, MTLResourceStorageModeShared, &bufferPtr);
+  if (!canonical || !buffer || !bufferPtr) return false;
 
   auto commandBuffer = queue.newCommandBuffer();
   if (!commandBuffer) return false;
@@ -1011,18 +1093,28 @@ bool captureCanonicalD24X8Depth(CommandQueue& queue,
   pass.colors[0].texture = canonical.handle;
   pass.colors[0].load_action = WMTLoadActionDontCare;
   pass.colors[0].store_action = WMTStoreActionStore;
-  auto encoder = commandBuffer.renderCommandEncoder(pass);
-  if (!encoder) return false;
-  encoder.setRenderPipelineState(pipelines.read);
-  encoder.setFragmentTexture(sourceTexture, 0u);
-  encoder.drawPrimitives(WMTPrimitiveTypeTriangle, 0u, 3u);
-  encoder.endEncoding();
-  auto blit = commandBuffer.blitCommandEncoder();
-  if (!blit) return false;
-  blit.copyFromTextureToBuffer(
-      canonical, 0u, 0u, WMTOrigin{0u, 0u, 0u},
-      WMTSize{desc.width, desc.height, 1u}, buffer, 0u, pitch, byteCount);
-  blit.endEncoding();
+  @autoreleasepool {
+    id<MTLRenderCommandEncoder> encoder =
+        metal_direct::renderCommandEncoderDirect(commandBuffer, pass);
+    if (!encoder) return false;
+    [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipelines.read)];
+    [encoder setFragmentTexture:metal_direct::mtlTexture(sourceTexture) atIndex:0u];
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0u vertexCount:3u];
+    [encoder endEncoding];
+    id<MTLBlitCommandEncoder> blit =
+        [metal_direct::mtlCommandBuffer(commandBuffer) blitCommandEncoder];
+    if (!blit) return false;
+    [blit copyFromTexture:metal_direct::mtlTexture(canonical)
+              sourceSlice:0u
+              sourceLevel:0u
+             sourceOrigin:MTLOriginMake(0u, 0u, 0u)
+               sourceSize:MTLSizeMake(desc.width, desc.height, 1u)
+                 toBuffer:metal_direct::mtlBuffer(buffer)
+        destinationOffset:0u
+   destinationBytesPerRow:pitch
+ destinationBytesPerImage:byteCount];
+    [blit endEncoding];
+  }
   if (!commandBufferCompleted(queue, commandBuffer)) return false;
 
   try {
@@ -1030,7 +1122,7 @@ bool captureCanonicalD24X8Depth(CommandQueue& queue,
   } catch (...) {
     return false;
   }
-  std::memcpy(depth.bytes.data(), bufferInfo.memory.ptr, byteCount);
+  std::memcpy(depth.bytes.data(), bufferPtr, byteCount);
   depth.version = core::kCanonicalD24X8DepthVersion1;
   depth.width = desc.width;
   depth.height = desc.height;
@@ -1080,11 +1172,13 @@ bool seedCanonicalD24X8Depth(CommandQueue& queue,
   uploadInfo.array_length = 1u;
   uploadInfo.options = WMTResourceStorageModeShared;
   uploadInfo.usage = WMTTextureUsageShaderRead;
-  auto upload = device.newTexture(uploadInfo);
+  auto upload = metal_direct::newTextureDirect(device, uploadInfo);
   if (!upload) return false;
-  upload.replaceRegion(WMTOrigin{0u, 0u, 0u},
-                       WMTSize{desc.width, desc.height, 1u}, 0u, 0u,
-                       depth.bytes.data(), pitch, byteCount);
+  [metal_direct::mtlTexture(upload)
+      replaceRegion:MTLRegionMake2D(0u, 0u, desc.width, desc.height)
+        mipmapLevel:0u
+          withBytes:depth.bytes.data()
+        bytesPerRow:pitch];
 
   auto commandBuffer = queue.newCommandBuffer();
   if (!commandBuffer) return false;
@@ -1092,13 +1186,16 @@ bool seedCanonicalD24X8Depth(CommandQueue& queue,
   pass.depth.texture = destinationTexture.handle;
   pass.depth.load_action = WMTLoadActionDontCare;
   pass.depth.store_action = WMTStoreActionStore;
-  auto encoder = commandBuffer.renderCommandEncoder(pass);
-  if (!encoder) return false;
-  encoder.setRenderPipelineState(pipelines.write);
-  encoder.setDepthStencilState(pipelines.depthState);
-  encoder.setFragmentTexture(upload, 0u);
-  encoder.drawPrimitives(WMTPrimitiveTypeTriangle, 0u, 3u);
-  encoder.endEncoding();
+  @autoreleasepool {
+    id<MTLRenderCommandEncoder> encoder =
+        metal_direct::renderCommandEncoderDirect(commandBuffer, pass);
+    if (!encoder) return false;
+    [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipelines.write)];
+    [encoder setDepthStencilState:metal_direct::mtlDepthStencil(pipelines.depthState)];
+    [encoder setFragmentTexture:metal_direct::mtlTexture(upload) atIndex:0u];
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0u vertexCount:3u];
+    [encoder endEncoding];
+  }
   return commandBufferCompleted(queue, commandBuffer);
 }
 

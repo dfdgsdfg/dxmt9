@@ -661,6 +661,7 @@ void MetalDirectBackendOps::retireConstRingCbSpans(std::uint64_t committedSeq,
     constRingCbStart_ = constRingCursor_;
     constRingCbHasSpan_ = false;
     ++activeCbEpoch_;
+    argbufTableCache_.clear();
     recomputeConstRingSafeEnd();
     return;
   }
@@ -671,6 +672,7 @@ void MetalDirectBackendOps::retireConstRingCbSpans(std::uint64_t committedSeq,
     constRingCbStart_ = constRingCursor_;
     constRingCbHasSpan_ = false;
     ++activeCbEpoch_;
+    argbufTableCache_.clear();
     recomputeConstRingSafeEnd();
     return;
   }
@@ -696,6 +698,7 @@ void MetalDirectBackendOps::retireConstRingCbSpans(std::uint64_t committedSeq,
   constRingCbStart_ = constRingCursor_;
   constRingCbHasSpan_ = false;
   ++activeCbEpoch_;
+  argbufTableCache_.clear();
   recomputeConstRingSafeEnd();
 }
 
@@ -798,6 +801,7 @@ bool MetalDirectBackendOps::reserveConstBump(std::size_t bytes, std::size_t alig
     constRingBuffer_ = metal_direct::adoptNewRetained<WMT::Buffer>(newBuf);
     queue_.residencySet().addAllocation(constRingBuffer_.handle);
     constRingContents_ = static_cast<std::byte*>(newPtr);
+    constRingGpuAddress_ = static_cast<std::uint64_t>([newBuf gpuAddress]);
     constRingCapacity_ = newCap;
     constRingCursor_ = 0u;
     constRingCbStart_ = 0u;
@@ -834,6 +838,7 @@ bool MetalDirectBackendOps::ensureArgbufDummyResources() {
     }
     [buf setLabel:@"direct_wire_argbuf_dummy_cb"];
     argbufDummyBuffer_ = metal_direct::adoptNewRetained<WMT::Buffer>(buf);
+    argbufDummyBufferGpuAddr_ = static_cast<std::uint64_t>([buf gpuAddress]);
     queue_.residencySet().addAllocation(argbufDummyBuffer_.handle);
   }
   if (!argbufDummyTexture_) {
@@ -854,6 +859,7 @@ bool MetalDirectBackendOps::ensureArgbufDummyResources() {
                    withBytes:zeroRgba
                  bytesPerRow:4u];
           [tex setLabel:@"direct_wire_argbuf_dummy_tex"];
+          argbufDummyTexGpuId_ = static_cast<std::uint64_t>([tex gpuResourceID]._impl);
           argbufDummyTexture_ = metal_direct::adoptNewRetained<WMT::Texture>(tex);
           queue_.residencySet().addAllocation(argbufDummyTexture_.handle);
         }
@@ -876,6 +882,7 @@ bool MetalDirectBackendOps::ensureArgbufDummyResources() {
         sDesc.supportArgumentBuffers = YES;
         id<MTLSamplerState> samp = [dev newSamplerStateWithDescriptor:sDesc];
         [sDesc release];
+        argbufDummySampGpuId_ = samp ? static_cast<std::uint64_t>([samp gpuResourceID]._impl) : 0u;
         argbufDummySampler_ = metal_direct::adoptNewRetained<WMT::SamplerState>(samp);
       }
     }
@@ -1952,6 +1959,10 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
         }
         uploadedConstBuffer_[stage] = dstBuf;
         uploadedConstOffset_[stage] = dstOffset;
+        uploadedConstGpuAddr_[stage] =
+            (dstBuf.handle == constRingBuffer_.handle && constRingGpuAddress_ != 0u)
+                ? (constRingGpuAddress_ + dstOffset)
+                : (metal_direct::bufferGpuAddress(dstBuf) + dstOffset);
         uploadedConstVersion_[stage] = version;
         uploadedConstBytes_[stage] = bytes;
         uploadedConstSeq_[stage] = activeCbEpoch_;
@@ -2004,6 +2015,10 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
         std::memcpy(dst, upload.data(), upload.size());
         uploadedFfpVsBuffer_ = buf;
         uploadedFfpVsOffset_ = off;
+        uploadedFfpVsGpuAddr_ =
+            (buf.handle == constRingBuffer_.handle && constRingGpuAddress_ != 0u)
+                ? (constRingGpuAddress_ + off)
+                : (metal_direct::bufferGpuAddress(buf) + off);
         uploadedFfpVsSeq_ = activeCbEpoch_;
         lastFfpVsUpload_ = upload;
       }
@@ -2032,6 +2047,10 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
         std::memcpy(dst, upload.data(), upload.size());
         uploadedFfpPsBuffer_ = buf;
         uploadedFfpPsOffset_ = off;
+        uploadedFfpPsGpuAddr_ =
+            (buf.handle == constRingBuffer_.handle && constRingGpuAddress_ != 0u)
+                ? (constRingGpuAddress_ + off)
+                : (metal_direct::bufferGpuAddress(buf) + off);
         uploadedFfpPsSeq_ = activeCbEpoch_;
         lastFfpPsUpload_ = upload;
       }
@@ -2088,16 +2107,24 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
       const u32 bit = 1u << i;
       if (texDirtyMask & bit) {
         WMT::Texture texture;
+        u64 texGpuId = 0u;
         // Skip binding an active render attachment into an unsampled slot so
         // Metal validation sees no attachment/sampled-texture aliasing.
         const bool suppressUnusedAlias = !(sampledMask & bit) &&
             activeWriteTextures_.count != 0 &&
             hasActivePassRawHazard(activeWriteTextures_, s.textures[i].value);
-        if (const auto* t = lookedUpTextures[i]; t && !suppressUnusedAlias)
-          texture = resources::textureForShaderRead(*t, s.samplerStates[i][SAMP_SRGB_TEXTURE] != 0);
+        if (const auto* t = lookedUpTextures[i]; t && !suppressUnusedAlias) {
+          const bool srgbTex = s.samplerStates[i][SAMP_SRGB_TEXTURE] != 0;
+          texture = resources::textureForShaderRead(*t, srgbTex);
+          texGpuId = resources::textureGpuResourceIdForShaderRead(*t, srgbTex);
+          if (texGpuId == 0u && texture.handle) {
+            texGpuId = metal_direct::textureGpuResourceId(texture);
+          }
+        }
         if (i < kMaxFragmentSamplers) {
           if (i < shaders::kArgbufResourceArrayStageCount) {
             currentArgbufFragTex_[i] = texture;
+            currentArgbufFragTexGpuId_[i] = texGpuId;
           }
           if (!drawUsesResourceArray || i >= shaders::kArgbufResourceArrayStageCount) {
             if (bindingShadow_.decideFragTexBind(i, texture.handle)) {
@@ -2129,8 +2156,10 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
           skey.states[j - 1] = s.samplerStates[i][j];
         skey.lodBits = std::bit_cast<u32>(float(lod));
         WMT::SamplerState sampler{};
+        u64 sampGpuId = 0u;
         if (auto it = localSamplerCache_.find(skey); it != localSamplerCache_.end()) {
-          sampler = WMT::SamplerState{it->second.handle};
+          sampler = WMT::SamplerState{it->second.state.handle};
+          sampGpuId = it->second.gpuResourceId;
         } else {
           if (!samplerDevice) samplerDevice.emplace(queue_.device());
           core::FlatStateSet<core::kMaxSamplerStates> samplerStates;
@@ -2140,11 +2169,16 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
               *samplerDevice, samplerStates, float(lod), argbufSamplersSupported);
           if (!builtSampler) return logDirectWireFailure(activeSeqId_);
           sampler = WMT::SamplerState{builtSampler.handle};
-          localSamplerCache_.emplace(skey, std::move(builtSampler));
+          sampGpuId = metal_direct::samplerGpuResourceId(sampler);
+          localSamplerCache_.emplace(skey, DirectCachedSampler{
+              .state = std::move(builtSampler),
+              .gpuResourceId = sampGpuId,
+          });
         }
         if (i < kMaxFragmentSamplers) {
           if (i < shaders::kArgbufResourceArrayStageCount) {
             currentArgbufFragSamp_[i] = sampler;
+            currentArgbufFragSampGpuId_[i] = sampGpuId;
           }
           if (!drawUsesResourceArray || i >= shaders::kArgbufResourceArrayStageCount) {
             if (bindingShadow_.decideFragSampBind(i, sampler.handle)) {
@@ -2256,48 +2290,81 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
       }
     }
     if (argbufChanged) {
-      WMT::Buffer abuf{};
-      u64 abufOffset = 0;
-      std::byte* abufPtr = nullptr;
-      const std::size_t abufBytes = static_cast<std::size_t>(slotCount) * sizeof(std::uint64_t);
-      if (!reserveConstBump(abufBytes, 16u, abufBytes, abuf, abufOffset, abufPtr)) {
-        return logDirectWireFailure(activeSeqId_);
-      }
-      metal_direct::DirectArgbufWriterObjC writer(abufPtr);
+      std::array<std::uint64_t, DirectArgbufTableCache::kMaxSlots> slots{};
+      const std::array<std::uint64_t, 4> cbufGpuAddrs{
+          (cbufs[0].handle != dummyBuf.handle && uploadedConstGpuAddr_[0] != 0u)
+              ? uploadedConstGpuAddr_[0] : argbufDummyBufferGpuAddr_,
+          (cbufs[1].handle != dummyBuf.handle && uploadedFfpVsGpuAddr_ != 0u)
+              ? uploadedFfpVsGpuAddr_ : argbufDummyBufferGpuAddr_,
+          (cbufs[2].handle != dummyBuf.handle && uploadedConstGpuAddr_[1] != 0u)
+              ? uploadedConstGpuAddr_[1] : argbufDummyBufferGpuAddr_,
+          (cbufs[3].handle != dummyBuf.handle && uploadedFfpPsGpuAddr_ != 0u)
+              ? uploadedFfpPsGpuAddr_ : argbufDummyBufferGpuAddr_,
+      };
       for (u32 i = 0; i < 4; ++i) {
-        writer.writeBuffer(i, cbufs[i], coffs[i]);
+        slots[i] = cbufGpuAddrs[i];
         lastArgbufCbufHandles_[i] = cbufs[i].handle;
         lastArgbufCbufOffsets_[i] = coffs[i];
       }
-      const bool skipUseResource = queue_.usesFullResidencySet();
-      const auto ensureUsedBuffer = [&](obj_handle_t h) {
-        if (!h || skipUseResource) return;
-        for (obj_handle_t existing : usedArgbufBuffers_) {
-          if (existing == h) return;
-        }
-        usedArgbufBuffers_.push_back(h);
-        encoder.useResource(h, WMTResourceUsageRead,
-            static_cast<WMTRenderStages>(WMTRenderStageVertex | WMTRenderStageFragment));
-      };
-      if (!skipUseResource) {
-        for (u32 i = 0; i < 4; ++i) ensureUsedBuffer(cbufs[i].handle);
-      }
       if (drawUsesResourceArray) {
-        const auto ensureUsedTexture = [&](obj_handle_t h) {
-          if (!h || skipUseResource) return;
-          for (obj_handle_t existing : usedArgbufTextures_) {
-            if (existing == h) return;
-          }
-          usedArgbufTextures_.push_back(h);
-          encoder.useResource(h, WMTResourceUsageRead, WMTRenderStageFragment);
-        };
         for (u32 i = 0; i < shaders::kArgbufResourceArrayStageCount; ++i) {
-          writer.writeTexture(shaders::kArgbufResourceArrayTextureBaseId + i, argTex[i]);
-          writer.writeSampler(shaders::kArgbufResourceArraySamplerBaseId + i, argSamp[i]);
+          const u64 texId = currentArgbufFragTex_[i].handle
+              ? (currentArgbufFragTexGpuId_[i] != 0u
+                     ? currentArgbufFragTexGpuId_[i]
+                     : metal_direct::textureGpuResourceId(argTex[i]))
+              : argbufDummyTexGpuId_;
+          const u64 sampId = currentArgbufFragSamp_[i].handle
+              ? (currentArgbufFragSampGpuId_[i] != 0u
+                     ? currentArgbufFragSampGpuId_[i]
+                     : metal_direct::samplerGpuResourceId(argSamp[i]))
+              : argbufDummySampGpuId_;
+          slots[shaders::kArgbufResourceArrayTextureBaseId + i] = texId;
+          slots[shaders::kArgbufResourceArraySamplerBaseId + i] = sampId;
           lastArgbufTexHandles_[i] = argTex[i].handle;
           lastArgbufSampHandles_[i] = argSamp[i].handle;
-          ensureUsedTexture(argTex[i].handle);
         }
+      }
+      const bool skipUseResource = queue_.usesFullResidencySet();
+      if (!skipUseResource) {
+        const auto ensureUsedBuffer = [&](obj_handle_t h) {
+          if (!h) return;
+          for (obj_handle_t existing : usedArgbufBuffers_) {
+            if (existing == h) return;
+          }
+          usedArgbufBuffers_.push_back(h);
+          encoder.useResource(h, WMTResourceUsageRead,
+              static_cast<WMTRenderStages>(WMTRenderStageVertex | WMTRenderStageFragment));
+        };
+        for (u32 i = 0; i < 4; ++i) ensureUsedBuffer(cbufs[i].handle);
+        if (drawUsesResourceArray) {
+          const auto ensureUsedTexture = [&](obj_handle_t h) {
+            if (!h) return;
+            for (obj_handle_t existing : usedArgbufTextures_) {
+              if (existing == h) return;
+            }
+            usedArgbufTextures_.push_back(h);
+            encoder.useResource(h, WMTResourceUsageRead, WMTRenderStageFragment);
+          };
+          for (u32 i = 0; i < shaders::kArgbufResourceArrayStageCount; ++i) {
+            ensureUsedTexture(argTex[i].handle);
+          }
+        }
+      }
+      WMT::Buffer abuf{};
+      u64 abufOffset = 0;
+      const u64 slotHash = DirectArgbufTableCache::computeHash(slots.data(), slotCount);
+      std::uint64_t cachedBufHandle = 0u;
+      if (argbufTableCache_.lookup(slots.data(), slotCount, slotHash,
+                                   cachedBufHandle, abufOffset)) {
+        abuf = WMT::Buffer{static_cast<obj_handle_t>(cachedBufHandle)};
+      } else {
+        std::byte* abufPtr = nullptr;
+        const std::size_t abufBytes = static_cast<std::size_t>(slotCount) * sizeof(std::uint64_t);
+        if (!reserveConstBump(abufBytes, 16u, abufBytes, abuf, abufOffset, abufPtr)) {
+          return logDirectWireFailure(activeSeqId_);
+        }
+        std::memcpy(abufPtr, slots.data(), abufBytes);
+        argbufTableCache_.insert(slots.data(), slotCount, slotHash, abuf.handle, abufOffset);
       }
       const u32 bindSlot = shaders::kArgbufHybridBindSlot;
       if (boundArgbufVsBuffer_ == abuf.handle) {

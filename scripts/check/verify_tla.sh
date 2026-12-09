@@ -18,6 +18,7 @@ normal_models=(
   CommandQueue
   ConcurrentProgressSignals
   DirectBindingShadowRefinement
+  DirectMetalArgbufCache
   DirectWireEncodeLifecycle
   DirectWireStateRefinement
   DrawPsoIdentity
@@ -55,10 +56,10 @@ normal_models=(
   WsiPresenterReplacement
 )
 
-expected_normal_count=43
+expected_normal_count=44
 expected_progress_count=4
-expected_counterexample_count=111
-expected_cfg_count=158
+expected_counterexample_count=113
+expected_cfg_count=161
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -213,6 +214,8 @@ counterexample_models=(
   "SharedQueryTable|.stale-gen-read.counterexample|Invariant NoStaleIssueRead is violated"
   "SharedUploadRing|.overwrite-before-copy.counterexample|Invariant RingBytesPreserved is violated"
   "SharedUploadRing|.draw-before-copy.counterexample|Invariant DrawSeesUploadedBytes is violated"
+  "DirectMetalArgbufCache|.stale-cross-cb-reuse.counterexample|Invariant NoCrossCbArgbufReuse is violated"
+  "DirectMetalArgbufCache|.missing-residency.counterexample|Invariant EveryArgbufResourceResident is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept

@@ -342,7 +342,9 @@ void MetalDirectBackendOps::resetPerPassEncoderBindings() noexcept {
   boundArgbufVsBuffer_ = NULL_OBJECT_HANDLE;
   boundArgbufFsBuffer_ = NULL_OBJECT_HANDLE;
   currentArgbufFragTex_ = {};
+  currentArgbufFragTexGpuId_ = {};
   currentArgbufFragSamp_ = {};
+  currentArgbufFragSampGpuId_ = {};
   usedArgbufBuffers_.clear();
   usedArgbufTextures_.clear();
   lastStencilRef_ = 0;

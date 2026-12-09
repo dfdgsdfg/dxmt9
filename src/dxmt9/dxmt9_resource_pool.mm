@@ -404,8 +404,17 @@ void untrackRecordResidency(ResidencySetTracker* residencySet,
 
 void untrackRecordResidency(ResidencySetTracker* residencySet,
                             const TextureRecord& record) noexcept {
-  if (residencySet && !record.isHeapBacked && record.texture) {
+  if (!residencySet) {
+    return;
+  }
+  if (!record.isHeapBacked && record.texture) {
     residencySet->removeAllocation(record.texture.handle);
+  }
+  if (record.shaderReadTexture) {
+    residencySet->removeAllocation(record.shaderReadTexture.handle);
+  }
+  if (record.srgbShaderReadTexture) {
+    residencySet->removeAllocation(record.srgbShaderReadTexture.handle);
   }
 }
 
@@ -753,6 +762,12 @@ core::TextureHandle Pool::createTexture(WMT::Device device,
     record.needsStagingBlit = (info.options == WMTResourceStorageModePrivate) ||
                               (info.options == WMTResourceStorageModeManaged);
     record.isManagedDiscrete = (info.options == WMTResourceStorageModeManaged);
+    record.gpuResourceId = metal_direct::textureGpuResourceId(
+        WMT::Texture{record.texture.handle});
+    record.shaderReadGpuResourceId = metal_direct::textureGpuResourceId(
+        WMT::Texture{record.shaderReadTexture.handle});
+    record.srgbShaderReadGpuResourceId = metal_direct::textureGpuResourceId(
+        WMT::Texture{record.srgbShaderReadTexture.handle});
   }
   const auto handle = textureArena_.insert(std::move(record));
   auto* stored = textureArena_.find(handle.value);
@@ -785,6 +800,14 @@ core::TextureHandle Pool::createTexture(WMT::Device device,
   } else if (stored && stored->texture && residencySet_) {
     residencySet_->addAllocation(stored->texture.handle);
   }
+  if (stored && residencySet_) {
+    if (stored->shaderReadTexture) {
+      residencySet_->addAllocation(stored->shaderReadTexture.handle);
+    }
+    if (stored->srgbShaderReadTexture) {
+      residencySet_->addAllocation(stored->srgbShaderReadTexture.handle);
+    }
+  }
   traceTextureCreate(handle, desc, stored && stored->texture,
                      stored ? stored->needsStagingBlit : false,
                      stored ? stored->isManagedDiscrete : false);
@@ -815,6 +838,12 @@ core::TextureHandle Pool::importSharedTexture(const core::TextureDesc& desc,
   record.srgbShaderReadTexture = backing.srgbShaderReadTexture;
   record.needsStagingBlit = backing.needsStagingBlit;
   record.isManagedDiscrete = backing.isManagedDiscrete;
+  record.gpuResourceId = metal_direct::textureGpuResourceId(
+      WMT::Texture{record.texture.handle});
+  record.shaderReadGpuResourceId = metal_direct::textureGpuResourceId(
+      WMT::Texture{record.shaderReadTexture.handle});
+  record.srgbShaderReadGpuResourceId = metal_direct::textureGpuResourceId(
+      WMT::Texture{record.srgbShaderReadTexture.handle});
   const auto handle = textureArena_.insert(std::move(record));
   if (auto* stored = textureArena_.find(handle.value); stored && stored->texture) {
     stored->texture.setLabel(labels::makeLabelStringFmt(
@@ -823,6 +852,12 @@ core::TextureHandle Pool::importSharedTexture(const core::TextureDesc& desc,
         static_cast<unsigned>(desc.format)));
     if (residencySet_) {
       residencySet_->addAllocation(stored->texture.handle);
+      if (stored->shaderReadTexture) {
+        residencySet_->addAllocation(stored->shaderReadTexture.handle);
+      }
+      if (stored->srgbShaderReadTexture) {
+        residencySet_->addAllocation(stored->srgbShaderReadTexture.handle);
+      }
     }
   }
   return handle;

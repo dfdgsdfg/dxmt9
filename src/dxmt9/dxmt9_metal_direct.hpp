@@ -9,9 +9,11 @@
 
 #include "../winemetal/Metal.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <dispatch/dispatch.h>
 
 #ifndef DXMT9_UNSAFE_UNRETAINED
 #if __has_feature(objc_arc)
@@ -101,6 +103,18 @@ inline CAMetalLayer* mtlLayer(WMT::MetalLayer layer) noexcept {
 
 inline id<CAMetalDrawable> mtlDrawable(WMT::MetalDrawable drawable) noexcept {
   return (__bridge id<CAMetalDrawable>)(void*)drawable.handle;
+}
+
+inline std::uint64_t bufferGpuAddress(WMT::Buffer b) noexcept {
+  return b.handle ? static_cast<std::uint64_t>([mtlBuffer(b) gpuAddress]) : 0u;
+}
+
+inline std::uint64_t textureGpuResourceId(WMT::Texture t) noexcept {
+  return t.handle ? static_cast<std::uint64_t>([mtlTexture(t) gpuResourceID]._impl) : 0u;
+}
+
+inline std::uint64_t samplerGpuResourceId(WMT::SamplerState s) noexcept {
+  return s.handle ? static_cast<std::uint64_t>([mtlSampler(s) gpuResourceID]._impl) : 0u;
 }
 
 template <typename WmtType, typename ObjCType>
@@ -290,6 +304,224 @@ inline WMT::Reference<WMT::Texture> newTextureViewDirect(
                              slices:NSMakeRange(sliceStart, sliceCount)
                             swizzle:mtlSwizzle];
   return adoptNewRetained<WMT::Texture>(view);
+}
+
+inline WMT::Reference<WMT::SamplerState> newSamplerStateDirect(
+    WMT::Device device,
+    const WMTSamplerInfo& info,
+    std::uint64_t* outGpuId = nullptr) noexcept {
+  if (!device) {
+    if (outGpuId) *outGpuId = 0u;
+    return {};
+  }
+  MTLSamplerDescriptor* desc = [[MTLSamplerDescriptor alloc] init];
+  if (!desc) {
+    if (outGpuId) *outGpuId = 0u;
+    return {};
+  }
+  desc.minFilter = static_cast<MTLSamplerMinMagFilter>(info.min_filter);
+  desc.magFilter = static_cast<MTLSamplerMinMagFilter>(info.mag_filter);
+  desc.mipFilter = static_cast<MTLSamplerMipFilter>(info.mip_filter);
+  desc.rAddressMode = static_cast<MTLSamplerAddressMode>(info.r_address_mode);
+  desc.sAddressMode = static_cast<MTLSamplerAddressMode>(info.s_address_mode);
+  desc.tAddressMode = static_cast<MTLSamplerAddressMode>(info.t_address_mode);
+  desc.borderColor = static_cast<MTLSamplerBorderColor>(info.border_color);
+  desc.compareFunction = static_cast<MTLCompareFunction>(info.compare_function);
+  desc.lodMinClamp = info.lod_min_clamp;
+  desc.lodMaxClamp = info.lod_max_clamp;
+  desc.maxAnisotropy = static_cast<NSUInteger>(info.max_anisotroy);
+  desc.normalizedCoordinates = info.normalized_coords;
+  desc.lodAverage = info.lod_average;
+  desc.supportArgumentBuffers = info.support_argument_buffers;
+  id<MTLSamplerState> s = [mtlDevice(device) newSamplerStateWithDescriptor:desc];
+  [desc release];
+  if (!s) {
+    if (outGpuId) *outGpuId = 0u;
+    return {};
+  }
+  if (outGpuId) {
+    *outGpuId = info.support_argument_buffers
+        ? static_cast<std::uint64_t>([s gpuResourceID]._impl) : 0u;
+  }
+  return adoptNewRetained<WMT::SamplerState>(s);
+}
+
+inline WMT::Reference<WMT::DepthStencilState> newDepthStencilStateDirect(
+    WMT::Device device,
+    const WMTDepthStencilInfo& info) noexcept {
+  if (!device) {
+    return {};
+  }
+  MTLDepthStencilDescriptor* desc = [[MTLDepthStencilDescriptor alloc] init];
+  if (!desc) {
+    return {};
+  }
+  desc.depthCompareFunction = static_cast<MTLCompareFunction>(info.depth_compare_function);
+  desc.depthWriteEnabled = info.depth_write_enabled;
+  if (info.front_stencil.enabled) {
+    desc.frontFaceStencil.depthStencilPassOperation =
+        static_cast<MTLStencilOperation>(info.front_stencil.depth_stencil_pass_op);
+    desc.frontFaceStencil.depthFailureOperation =
+        static_cast<MTLStencilOperation>(info.front_stencil.depth_fail_op);
+    desc.frontFaceStencil.stencilFailureOperation =
+        static_cast<MTLStencilOperation>(info.front_stencil.stencil_fail_op);
+    desc.frontFaceStencil.stencilCompareFunction =
+        static_cast<MTLCompareFunction>(info.front_stencil.stencil_compare_function);
+    desc.frontFaceStencil.writeMask = info.front_stencil.write_mask;
+    desc.frontFaceStencil.readMask = info.front_stencil.read_mask;
+  }
+  if (info.back_stencil.enabled) {
+    desc.backFaceStencil.depthStencilPassOperation =
+        static_cast<MTLStencilOperation>(info.back_stencil.depth_stencil_pass_op);
+    desc.backFaceStencil.depthFailureOperation =
+        static_cast<MTLStencilOperation>(info.back_stencil.depth_fail_op);
+    desc.backFaceStencil.stencilFailureOperation =
+        static_cast<MTLStencilOperation>(info.back_stencil.stencil_fail_op);
+    desc.backFaceStencil.stencilCompareFunction =
+        static_cast<MTLCompareFunction>(info.back_stencil.stencil_compare_function);
+    desc.backFaceStencil.writeMask = info.back_stencil.write_mask;
+    desc.backFaceStencil.readMask = info.back_stencil.read_mask;
+  }
+  id<MTLDepthStencilState> ds = [mtlDevice(device) newDepthStencilStateWithDescriptor:desc];
+  [desc release];
+  return adoptNewRetained<WMT::DepthStencilState>(ds);
+}
+
+inline WMT::Reference<WMT::Function> newFunctionDirect(
+    WMT::Library library,
+    const char* name) noexcept {
+  if (!library || !name) {
+    return {};
+  }
+  @autoreleasepool {
+    NSString* nsName = [NSString stringWithUTF8String:name];
+    id<MTLFunction> fn = nsName ? [mtlLibrary(library) newFunctionWithName:nsName] : nil;
+    return adoptNewRetained<WMT::Function>(fn);
+  }
+}
+
+inline WMT::Reference<WMT::RenderPipelineState> newTileRenderPipelineStateDirect(
+    WMT::Device device,
+    const WMTTileRenderPipelineDescriptor& descIn) noexcept {
+  if (!device) {
+    return {};
+  }
+  MTLTileRenderPipelineDescriptor* desc = [[MTLTileRenderPipelineDescriptor alloc] init];
+  if (!desc) {
+    return {};
+  }
+  desc.tileFunction = mtlFunction(WMT::Function{descIn.tile_function});
+  desc.rasterSampleCount = descIn.raster_sample_count;
+  desc.threadgroupSizeMatchesTileSize = descIn.threadgroup_size_matches_tile_size != 0;
+  if (descIn.max_total_threads_per_threadgroup) {
+    desc.maxTotalThreadsPerThreadgroup = descIn.max_total_threads_per_threadgroup;
+  }
+  uint32_t count = descIn.color_attachment_count;
+  if (count > 8u) count = 8u;
+  for (uint32_t i = 0; i < count; ++i) {
+    desc.colorAttachments[i].pixelFormat =
+        toMtlPixelFormat(descIn.color_attachment_pixel_formats[i]);
+  }
+  __block id<MTLRenderPipelineState> pso = nil;
+  dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+  [mtlDevice(device)
+      newRenderPipelineStateWithTileDescriptor:desc
+                                       options:MTLPipelineOptionNone
+                             completionHandler:^(id<MTLRenderPipelineState> pipelineState,
+                                                 MTLRenderPipelineReflection* reflection,
+                                                 NSError* error) {
+                               (void)reflection;
+                               (void)error;
+                               pso = [pipelineState retain];
+                               dispatch_semaphore_signal(sem);
+                             }];
+  dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
+  dispatch_release(sem);
+  [desc release];
+  return adoptNewRetained<WMT::RenderPipelineState>(pso);
+}
+
+inline MTLRenderPassDescriptor* newMtlRenderPassDescriptor(
+    const WMTRenderPassInfo& info) noexcept {
+  MTLRenderPassDescriptor* desc = [[MTLRenderPassDescriptor alloc] init];
+  if (!desc) {
+    return nil;
+  }
+  for (unsigned i = 0; i < 8u; ++i) {
+    desc.colorAttachments[i].clearColor = MTLClearColorMake(
+        info.colors[i].clear_color.r, info.colors[i].clear_color.g,
+        info.colors[i].clear_color.b, info.colors[i].clear_color.a);
+    desc.colorAttachments[i].level = info.colors[i].level;
+    desc.colorAttachments[i].slice = info.colors[i].slice;
+    desc.colorAttachments[i].depthPlane = info.colors[i].depth_plane;
+    desc.colorAttachments[i].texture = mtlTexture(WMT::Texture{info.colors[i].texture});
+    desc.colorAttachments[i].loadAction = static_cast<MTLLoadAction>(info.colors[i].load_action);
+    desc.colorAttachments[i].storeAction = static_cast<MTLStoreAction>(info.colors[i].store_action);
+    desc.colorAttachments[i].resolveTexture =
+        mtlTexture(WMT::Texture{info.colors[i].resolve_texture});
+    desc.colorAttachments[i].resolveLevel = info.colors[i].resolve_level;
+    desc.colorAttachments[i].resolveSlice = info.colors[i].resolve_slice;
+    desc.colorAttachments[i].resolveDepthPlane = info.colors[i].resolve_depth_plane;
+  }
+  if (info.depth.texture) {
+    desc.depthAttachment.clearDepth = info.depth.clear_depth;
+    desc.depthAttachment.depthPlane = info.depth.depth_plane;
+    desc.depthAttachment.level = info.depth.level;
+    desc.depthAttachment.slice = info.depth.slice;
+    desc.depthAttachment.texture = mtlTexture(WMT::Texture{info.depth.texture});
+    desc.depthAttachment.loadAction = static_cast<MTLLoadAction>(info.depth.load_action);
+    desc.depthAttachment.storeAction = static_cast<MTLStoreAction>(info.depth.store_action);
+    if (info.depth.resolve_texture) {
+      desc.depthAttachment.resolveTexture =
+          mtlTexture(WMT::Texture{info.depth.resolve_texture});
+      desc.depthAttachment.depthResolveFilter =
+          static_cast<MTLMultisampleDepthResolveFilter>(info.depth.resolve_filter);
+    }
+  }
+  if (info.stencil.texture) {
+    desc.stencilAttachment.clearStencil = info.stencil.clear_stencil;
+    desc.stencilAttachment.depthPlane = info.stencil.depth_plane;
+    desc.stencilAttachment.level = info.stencil.level;
+    desc.stencilAttachment.slice = info.stencil.slice;
+    desc.stencilAttachment.texture = mtlTexture(WMT::Texture{info.stencil.texture});
+    desc.stencilAttachment.loadAction = static_cast<MTLLoadAction>(info.stencil.load_action);
+    desc.stencilAttachment.storeAction = static_cast<MTLStoreAction>(info.stencil.store_action);
+  }
+  desc.defaultRasterSampleCount = info.default_raster_sample_count;
+  desc.renderTargetArrayLength = info.render_target_array_length;
+  desc.renderTargetHeight = info.render_target_height;
+  desc.renderTargetWidth = info.render_target_width;
+  desc.visibilityResultBuffer = mtlBuffer(WMT::Buffer{info.visibility_buffer});
+  const uint8_t sampleCount = std::min<uint8_t>(info.num_sample_buffer_attachments, 4u);
+  for (uint8_t i = 0; i < sampleCount; ++i) {
+    const auto& att = info.sample_buffer_attachments[i];
+    if (!att.sample_buffer) continue;
+    desc.sampleBufferAttachments[i].sampleBuffer =
+        (__bridge id<MTLCounterSampleBuffer>)(void*)att.sample_buffer;
+    desc.sampleBufferAttachments[i].startOfVertexSampleIndex =
+        static_cast<NSUInteger>(att.start_of_encoder_sample_index);
+    desc.sampleBufferAttachments[i].endOfVertexSampleIndex = MTLCounterDontSample;
+    desc.sampleBufferAttachments[i].startOfFragmentSampleIndex = MTLCounterDontSample;
+    desc.sampleBufferAttachments[i].endOfFragmentSampleIndex =
+        static_cast<NSUInteger>(att.end_of_encoder_sample_index);
+  }
+  if (info.tile_width && info.tile_height) {
+    desc.tileWidth = info.tile_width;
+    desc.tileHeight = info.tile_height;
+  }
+  return desc;
+}
+
+inline id<MTLRenderCommandEncoder> renderCommandEncoderDirect(
+    WMT::CommandBuffer cmd,
+    const WMTRenderPassInfo& info) noexcept {
+  if (!cmd) return nil;
+  MTLRenderPassDescriptor* desc = newMtlRenderPassDescriptor(info);
+  if (!desc) return nil;
+  id<MTLRenderCommandEncoder> enc =
+      [mtlCommandBuffer(cmd) renderCommandEncoderWithDescriptor:desc];
+  [desc release];
+  return enc;
 }
 
 }  // namespace dxmt9::metal_direct

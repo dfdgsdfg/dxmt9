@@ -632,3 +632,11 @@ shared_upload_ring_prop_spec = executable(
 )
 test('dxmt9-shared-upload-ring-prop-spec', shared_upload_ring_prop_spec,
      env: dxmt9_native_test_env)
+
+direct_argbuf_cache_prop_spec = executable(
+  'dxmt9-direct-argbuf-cache-prop-spec',
+  'direct_argbuf_cache_prop_spec.cpp',
+  include_directories: [dxmt9_inc, include_directories('../../../src/dxmt9')],
+)
+test('dxmt9-direct-argbuf-cache-prop-spec', direct_argbuf_cache_prop_spec,
+     env: dxmt9_native_test_env)

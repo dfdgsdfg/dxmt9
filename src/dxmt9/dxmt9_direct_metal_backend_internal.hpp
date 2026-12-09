@@ -3,6 +3,7 @@
 // Unix-only Metal contract shared by the direct pass/draw/ops/decoder TUs.
 // Never import this header into the pointer-free wire or PE boundary.
 #include "dxmt9_direct_metal_encoder.hpp"
+#include "dxmt9_direct_argbuf_cache.hpp"
 #include "dxmt9_direct_binding_shadow.hpp"
 #include "dxmt9_command_queue.hpp"
 #include "dxmt9_format_convert.hpp"
@@ -137,6 +138,7 @@ private:
   // Non-owning slices: reuse only in the CB epoch that owns the reservation.
   std::array<WMT::Buffer, 2> uploadedConstBuffer_{};
   std::array<std::uint64_t, 2> uploadedConstOffset_{};
+  std::array<std::uint64_t, 2> uploadedConstGpuAddr_{};
   // Persistent CB-watermark constant ring owned directly by DirectWire backend
   // ops so consecutive chunks/CBs suballocate constants with zero transient
   // arena churn while retaining validationTail bytes past each bound offset.
@@ -151,6 +153,7 @@ private:
   };
   WMT::Reference<WMT::Buffer> constRingBuffer_{};
   std::byte* constRingContents_ = nullptr;
+  std::uint64_t constRingGpuAddress_ = 0;
   std::size_t constRingCapacity_ = 0;
   std::size_t constRingCursor_ = 0;
   std::size_t constRingSafeEnd_ = 0;
@@ -174,16 +177,24 @@ private:
   WMT::Reference<WMT::Buffer> argbufDummyBuffer_{};
   WMT::Reference<WMT::Texture> argbufDummyTexture_{};
   WMT::Reference<WMT::SamplerState> argbufDummySampler_{};
+  std::uint64_t argbufDummyBufferGpuAddr_ = 0;
+  std::uint64_t argbufDummyTexGpuId_ = 0;
+  std::uint64_t argbufDummySampGpuId_ = 0;
   bool argbufTier2Checked_ = false;
   bool argbufTier2Supported_ = false;
   std::uint64_t uploadedFfpVsSeq_ = 0;
   WMT::Buffer uploadedFfpVsBuffer_{};
   std::uint64_t uploadedFfpVsOffset_ = 0;
+  std::uint64_t uploadedFfpVsGpuAddr_ = 0;
   std::uint64_t uploadedFfpPsSeq_ = 0;
   WMT::Buffer uploadedFfpPsBuffer_{};
   std::uint64_t uploadedFfpPsOffset_ = 0;
+  std::uint64_t uploadedFfpPsGpuAddr_ = 0;
   std::array<WMT::Texture, shaders::kArgbufResourceArrayStageCount> currentArgbufFragTex_{};
+  std::array<std::uint64_t, shaders::kArgbufResourceArrayStageCount> currentArgbufFragTexGpuId_{};
   std::array<WMT::SamplerState, shaders::kArgbufResourceArrayStageCount> currentArgbufFragSamp_{};
+  std::array<std::uint64_t, shaders::kArgbufResourceArrayStageCount> currentArgbufFragSampGpuId_{};
+  DirectArgbufTableCache argbufTableCache_{};
   std::array<obj_handle_t, 4> lastArgbufCbufHandles_{};
   std::array<std::uint64_t, 4> lastArgbufCbufOffsets_{};
   std::array<obj_handle_t, shaders::kArgbufResourceArrayStageCount> lastArgbufTexHandles_{};
@@ -272,9 +283,13 @@ private:
       return static_cast<std::size_t>(h ^ (h >> 33));
     }
   };
+  struct DirectCachedSampler {
+    WMT::Reference<WMT::SamplerState> state{};
+    std::uint64_t gpuResourceId = 0u;
+  };
   std::unordered_map<pipeline::ShaderVariantKey, WMT::Reference<WMT::RenderPipelineState>,
       pipeline::ShaderVariantKeyHash> localPsoCache_;
-  std::unordered_map<DirectSamplerKey, WMT::Reference<WMT::SamplerState>, DirectSamplerKeyHash>
+  std::unordered_map<DirectSamplerKey, DirectCachedSampler, DirectSamplerKeyHash>
       localSamplerCache_;
   std::unordered_map<pipeline::DepthStencilKey, WMT::Reference<WMT::DepthStencilState>,
       pipeline::DepthStencilKeyHash> localDepthStencilCache_;
