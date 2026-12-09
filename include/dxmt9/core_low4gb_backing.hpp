@@ -218,16 +218,24 @@ class LevelByteStorage final {
         budgetOverride ? *budgetOverride : low4GBTextureBackingBudget();
     const std::size_t oldReserved =
         (promoted_ && budgetAccounted_) ? low4gb_.capacity : 0u;
+    const std::size_t reqDelta =
+        reqBytes > oldReserved ? reqBytes - oldReserved : 0u;
+    if (reqDelta != 0u && !budget.tryReserve(reqDelta, budgetCapBytes)) {
+      return false;
+    }
     Low4GBBackingBlock next{};
     if (!ops.acquire(reqBytes, next) || !next.valid() ||
         next.capacity < reqBytes) {
       if (next.valid()) ops.release(next);
+      budget.release(reqDelta);
       return false;
     }
-    const std::size_t delta =
-        next.capacity > oldReserved ? next.capacity - oldReserved : 0u;
-    if (delta != 0u && !budget.tryReserve(delta, budgetCapBytes)) {
+    const std::size_t reservedAfterReq = oldReserved + reqDelta;
+    const std::size_t extraDelta =
+        next.capacity > reservedAfterReq ? next.capacity - reservedAfterReq : 0u;
+    if (extraDelta != 0u && !budget.tryReserve(extraDelta, budgetCapBytes)) {
       ops.release(next);
+      budget.release(reqDelta);
       return false;
     }
     if (preserveBytes && curSize != 0u && data() != nullptr) {

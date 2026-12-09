@@ -244,6 +244,10 @@ void tryPromoteTextureLevelLow4GBIfEligible(dxmt9::core::Texture& tex,
     return;
   }
   const auto& desc = tex.desc();
+  if ((desc.usage & dxmt9::core::UsageDynamic) == 0u &&
+      tex.levelLockCount(level) == 0u) {
+    return;
+  }
   const uint32_t mipLevel = tex.mipLevelForSubresource(level);
   const bool volume = desc.type == dxmt9::core::TextureType::Volume;
   const uint32_t levelWidth = mipDimension(desc.width, mipLevel);
@@ -273,6 +277,10 @@ void tryPromoteStandaloneSurfaceLow4GBIfEligible(dxmt9::core::Surface& surf,
     return;
   }
   const auto& desc = surf.desc();
+  if ((desc.usage & dxmt9::core::UsageDynamic) == 0u &&
+      surf.standaloneLockCount() == 0u) {
+    return;
+  }
   const uint32_t rowPitch = dxmt9::core::formatRowPitch(desc.format, desc.width);
   const uint32_t blockHeight = dxmt9::core::formatBlockHeight(desc.format);
   const size_t minCap =
