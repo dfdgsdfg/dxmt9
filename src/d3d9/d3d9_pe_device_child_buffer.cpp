@@ -12,9 +12,25 @@
 #include "util/config/config.hpp"
 #include "util/log/log.hpp"
 
+#include <atomic>
 #include <cstdarg>
 #include <cstdint>
 #include <new>
+
+namespace {
+std::atomic<const void*> g_vertexBufferVtable{nullptr};
+std::atomic<const void*> g_indexBufferVtable{nullptr};
+
+template <typename Interface>
+void publishBufferVtable(std::atomic<const void*>& slot,
+                         Interface* iface) noexcept {
+  if (!iface) return;
+  if (slot.load(std::memory_order_relaxed) == nullptr) {
+    slot.store(*reinterpret_cast<const void* const*>(iface),
+               std::memory_order_release);
+  }
+}
+}  // namespace
 
 template <typename T, typename... Args>
 T* peNewNoexcept(Args&&... args) noexcept {
@@ -490,6 +506,7 @@ public:
                        const D9CBufferDesc *seededDesc = nullptr)
       : b_(b), device_(device), context_(recorder),
         diagnostics_(diagnostics) {
+    publishBufferVtable(g_vertexBufferVtable, static_cast<IDirect3DVertexBuffer9*>(this));
     if (device_)
       device_->AddRef();
     dxmt9::d3d9::pe::cacheWireObjectRef(
@@ -643,6 +660,7 @@ public:
                       const D9CBufferDesc *seededDesc = nullptr)
       : b_(b), device_(device), context_(recorder),
         diagnostics_(diagnostics) {
+    publishBufferVtable(g_indexBufferVtable, static_cast<IDirect3DIndexBuffer9*>(this));
     if (device_)
       device_->AddRef();
     dxmt9::d3d9::pe::cacheWireObjectRef(
@@ -798,10 +816,15 @@ namespace {
 template <typename Impl, typename Interface, typename Validated>
 HRESULT validateBuffer(Interface* object, const void* expectedOwnerDevice,
                        dxmt9::d3d9::pe::PeConcreteObjectKind kind,
+                       const std::atomic<const void*>& cachedVtable,
                        Validated* out) noexcept {
   D3D9PeValidatedObjectWriter::clear(out);
   if (!object) return S_OK;
-  auto* impl = dynamic_cast<Impl*>(object);
+  const void* vptr = *reinterpret_cast<const void* const*>(object);
+  const void* expectedVptr = cachedVtable.load(std::memory_order_acquire);
+  Impl* impl = (vptr && vptr == expectedVptr)
+      ? static_cast<Impl*>(object)
+      : dynamic_cast<Impl*>(object);
   if (!impl || static_cast<Interface*>(impl) != object) {
     return D3DERR_INVALIDCALL;
   }
@@ -827,7 +850,8 @@ HRESULT D3D9PeValidateVertexBuffer(
     D3D9PeValidatedVertexBuffer* out) noexcept {
   return validateBuffer<D3D9VertexBufferImpl>(
       object, expectedOwnerDevice,
-      dxmt9::d3d9::pe::PeConcreteObjectKind::VertexBuffer, out);
+      dxmt9::d3d9::pe::PeConcreteObjectKind::VertexBuffer,
+      g_vertexBufferVtable, out);
 }
 
 HRESULT D3D9PeValidateIndexBuffer(
@@ -835,7 +859,8 @@ HRESULT D3D9PeValidateIndexBuffer(
     D3D9PeValidatedIndexBuffer* out) noexcept {
   return validateBuffer<D3D9IndexBufferImpl>(
       object, expectedOwnerDevice,
-      dxmt9::d3d9::pe::PeConcreteObjectKind::IndexBuffer, out);
+      dxmt9::d3d9::pe::PeConcreteObjectKind::IndexBuffer,
+      g_indexBufferVtable, out);
 }
 
 void D3D9PeInvalidateVertexBufferReadonlyCache(

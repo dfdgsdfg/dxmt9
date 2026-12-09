@@ -4474,6 +4474,17 @@ class PeSemanticBatchOwner final {
   // entries without another AddRef. Mid-frame flushes can pass
   // `advanceRetainerEpoch == false` to keep the warm set live until Present
   // unless headroom drops below a single chunk's worst-case retention delta.
+  bool hasPresentOrReadback() const noexcept {
+    return hasPresentOrReadback_;
+  }
+
+  bool willAdvanceRetainerEpoch(bool advanceRetainerEpoch) const noexcept {
+    constexpr std::size_t kMidFrameReserveHeadroom =
+        MaxPins * 6u < warmRetainerCapacity ? MaxPins * 6u : MaxPins;
+    return advanceRetainerEpoch ||
+        !retainer_.hasHeadroom(kMidFrameReserveHeadroom, warmRetainerCapacity);
+  }
+
   bool settle(bool advanceRetainerEpoch = true) noexcept {
     if (phaseObserver_) return settleObserved(advanceRetainerEpoch);
     return settleUnobserved(advanceRetainerEpoch);
@@ -4549,6 +4560,7 @@ class PeSemanticBatchOwner final {
     emissionHandleCount_ = 0u;
     emissionPayloadBytes_ = 0u;
     rectCount_ = 0u;
+    hasPresentOrReadback_ = false;
     sparseCounts_ = {};
     surfaceCount_ = textureCount_ = bufferCount_ = shaderCount_ =
         declarationCount_ = queryCount_ = 0u;
@@ -6362,6 +6374,10 @@ class PeSemanticBatchOwner final {
         .reserved0 = 0u,
         .reserved1 = 0u,
     };
+    if (recordType == D9C_COMMAND_RECORD_PRESENT ||
+        recordType == D9C_COMMAND_RECORD_READBACK) {
+      hasPresentOrReadback_ = true;
+    }
     return true;
   }
 
@@ -6659,6 +6675,15 @@ class PeSemanticBatchOwner final {
                       checkpoint.emissionPayloadBytes,
                   count, std::byte{0});
     }
+    bool anySyncRecord = false;
+    for (std::size_t k = 0u; k < recordCount_; ++k) {
+      const auto t = storage_->wireRecords[k].type;
+      if (t == D9C_COMMAND_RECORD_PRESENT || t == D9C_COMMAND_RECORD_READBACK) {
+        anySyncRecord = true;
+        break;
+      }
+    }
+    hasPresentOrReadback_ = anySyncRecord;
     rebuildPinIndexes();
   }
 
@@ -7788,6 +7813,7 @@ class PeSemanticBatchOwner final {
   std::size_t emissionHandleCount_ = 0u;
   std::size_t emissionPayloadBytes_ = 0u;
   std::size_t rectCount_ = 0u;
+  bool hasPresentOrReadback_ = false;
   std::size_t lastClearedBytes_ = 0u;
   std::uint32_t pinIndexGeneration_ = 1u;
   SparseCounts sparseCounts_{};

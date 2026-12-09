@@ -1,4 +1,5 @@
 #include "device_c_direct_queue.hpp"
+#include "device_c_direct_wire_ingress.hpp"
 #include "dxmt9/dxmt9_device.hpp"
 #include "../dxmt9/dxmt9_mutation_offload_predicates.hpp"
 #include "../dxmt9/dxmt9_query_policy.hpp"
@@ -15,6 +16,9 @@ constexpr std::uint32_t kD3DLockDiscard = 0x00002000u;
 
 bool drainDirectQueue(D9CDevice* device) {
   if (!device) return true;
+  if (ingestPendingSharedCommandSlots(device, true) != core::D3D_OK) {
+    return false;
+  }
   const auto upper = device->dev().upperDevice();
   return upper && upper->directEncodeQueue() && upper->drainDirectEncodeQueue();
 }
@@ -28,6 +32,7 @@ bool directQueueTerminal(D9CDevice* device) noexcept {
 
 bool drainDirectQueueForBufferLock(D9CBuffer* b, std::uint32_t lockFlags) {
   if (!b || !b->device) return true;
+  if (ingestPendingSharedCommandSlots(b->device, true) != core::D3D_OK) return false;
   if (directQueueTerminal(b->device)) return false;
   const auto upper = b->obj ? b->obj->backend() : nullptr;
   if ((lockFlags & kD3DLockReadOnly) != 0u ||
@@ -45,6 +50,10 @@ bool drainDirectQueueForBufferLock(D9CBuffer* b, std::uint32_t lockFlags) {
 
 bool drainDirectQueueForBufferUnlock(D9CBuffer* b) {
   if (!b || !b->device) return true;
+  if (ingestPendingSharedCommandSlots(b->device, true) != core::D3D_OK) {
+    b->mutationOffloadPlanned = false;
+    return false;
+  }
   if (directQueueTerminal(b->device)) {
     b->mutationOffloadPlanned = false;
     return false;
@@ -71,6 +80,7 @@ bool drainDirectQueueForBufferUnlock(D9CBuffer* b) {
 
 bool drainDirectQueueForTextureLock(D9CTexture* texture, std::uint32_t) {
   if (!texture || !texture->device) return true;
+  if (ingestPendingSharedCommandSlots(texture->device, true) != core::D3D_OK) return false;
   if (directQueueTerminal(texture->device)) return false;
   if (!texture->obj) return true;
   const auto& desc = texture->obj->desc();
@@ -82,6 +92,7 @@ bool drainDirectQueueForTextureLock(D9CTexture* texture, std::uint32_t) {
 
 bool drainDirectQueueForTextureUnlock(D9CTexture* texture, std::uint32_t level) {
   if (!texture || !texture->device) return true;
+  if (ingestPendingSharedCommandSlots(texture->device, true) != core::D3D_OK) return false;
   if (directQueueTerminal(texture->device)) return false;
   if (!texture->obj) return true;
   if (texture->isLevelReadOnlyLocked(level)) {
@@ -100,6 +111,7 @@ bool drainDirectQueueForTextureUnlock(D9CTexture* texture, std::uint32_t level) 
 
 bool drainDirectQueueForSurfaceLock(D9CSurface* surface, std::uint32_t) {
   if (!surface || !surface->device) return true;
+  if (ingestPendingSharedCommandSlots(surface->device, true) != core::D3D_OK) return false;
   if (directQueueTerminal(surface->device)) return false;
   if (!surface->obj) return true;
   const auto& desc = surface->obj->desc();
@@ -112,6 +124,7 @@ bool drainDirectQueueForSurfaceLock(D9CSurface* surface, std::uint32_t) {
 
 bool drainDirectQueueForSurfaceUnlock(D9CSurface* surface) {
   if (!surface || !surface->device) return true;
+  if (ingestPendingSharedCommandSlots(surface->device, true) != core::D3D_OK) return false;
   if (directQueueTerminal(surface->device)) return false;
   if (!surface->obj) return true;
   if (surface->ownerTex) {
@@ -201,6 +214,9 @@ std::int32_t pollDirectWireQueryDataWithHint(
   if (outEpoch) *outEpoch = 0u;
   if (!query || !query->device || !query->obj || !query->pollState) {
     return core::D3DERR_INVALIDCALL;
+  }
+  if (ingestPendingSharedCommandSlots(query->device, true) != core::D3D_OK) {
+    return core::D3DERR_DEVICELOST;
   }
   if (directQueueTerminal(query->device)) {
     return core::D3DERR_DEVICELOST;

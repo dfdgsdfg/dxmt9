@@ -67,4 +67,12 @@ std::int32_t commitDirectWireSharedCommandSlot(
     bool deferredSectionValidation,
     std::uint64_t* outPresentOrdinal = nullptr) noexcept;
 
+std::int32_t ingestPendingSharedCommandSlots(
+    D9CDevice* device,
+    bool waitIfFull,
+    std::uint64_t* outPresentOrdinal = nullptr,
+    std::size_t* outIngestedCount = nullptr) noexcept;
+
+bool ingestSharedCommandRingFromWorker(void* ctx) noexcept;
+
 } // namespace dxmt9::d3d9

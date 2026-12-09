@@ -103,6 +103,13 @@ public:
   void requestFlushThroughSeq(std::uint64_t targetSeqId);
   void markSeqCommitted(std::uint64_t committedSeqId);
   bool isFlushRequestedForSeq(std::uint64_t seqId) const;
+  using SharedCommandIngestFn = bool (*)(void* ctx) noexcept;
+  void setSharedCommandIngestCallback(SharedCommandIngestFn fn, void* ctx,
+      D9CSharedCommandRingHeader* hdr) noexcept;
+  void clearSharedCommandIngestCallback() noexcept;
+  bool pollSharedCommandIngest() noexcept;
+  void notifyConsumer() noexcept;
+  bool hasAdmissionRoom(std::size_t bytes) const noexcept;
   DequeueStatus dequeueNextWireChunkForDeferred(DirectQueueItem& out,
       std::chrono::milliseconds timeout, std::uint64_t lastDeferredSeq = 0,
       bool allowManagedMutation = false);
@@ -167,6 +174,10 @@ private:
   std::atomic<std::uint32_t> deviceEpochAtomic_{0};
   std::atomic<bool> failStopAtomic_{false};
   std::atomic<bool> stoppedAtomic_{false};
+  std::mutex ingestCallbackMutex_;
+  SharedCommandIngestFn ingestFn_ = nullptr;
+  void* ingestCtx_ = nullptr;
+  std::atomic<D9CSharedCommandRingHeader*> sharedRingHeaderAtomic_{nullptr};
   std::shared_ptr<void> sharedProgressOwner_;
   D9CSharedQueueProgress* sharedProgress_ = nullptr;
   DirectQueueProgress progress_;

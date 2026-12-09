@@ -31,6 +31,21 @@ T* peNewNoexcept(Args&&... args) noexcept {
   }
 }
 
+namespace {
+std::atomic<const void*> g_texture2dVtable{nullptr};
+std::atomic<const void*> g_cubeTextureVtable{nullptr};
+std::atomic<const void*> g_volumeTextureVtable{nullptr};
+
+void publishTextureVtable(std::atomic<const void*>& slot,
+                          IDirect3DBaseTexture9* iface) noexcept {
+  if (!iface) return;
+  if (slot.load(std::memory_order_relaxed) == nullptr) {
+    slot.store(*reinterpret_cast<const void* const*>(iface),
+               std::memory_order_release);
+  }
+}
+}  // namespace
+
 // Wine's d3dkmthk.h is not in the llvm-mingw SDK; inline the minimum
 // surface needed for the D3DKMTCreateDCFromMemory call path used by
 // `ex_user_memory_getdc_dib_identity`. Layout matches Wine's
@@ -1141,6 +1156,7 @@ public:
                         : (t_ ? dxmt9c_texture_get_level_count(t_) : 0u)),
         autogenState_(level0DescValid_ &&
                       (level0Desc_.usage & D3DUSAGE_AUTOGENMIPMAP) != 0u) {
+    publishTextureVtable(g_texture2dVtable, static_cast<IDirect3DBaseTexture9*>(this));
     if (device_)
       device_->AddRef();
     dxmt9::d3d9::pe::cacheWireObjectRef(
@@ -1535,6 +1551,7 @@ public:
                         : (t_ ? dxmt9c_texture_get_level_count(t_) : 0u)),
         autogenState_(level0DescValid_ &&
                       (level0Desc_.usage & D3DUSAGE_AUTOGENMIPMAP) != 0u) {
+    publishTextureVtable(g_cubeTextureVtable, static_cast<IDirect3DBaseTexture9*>(this));
     if (device_)
       device_->AddRef();
     dxmt9::d3d9::pe::cacheWireObjectRef(
@@ -1996,6 +2013,7 @@ public:
                         : (t_ ? dxmt9c_texture_get_level_count(t_) : 0u)),
         autogenState_(level0DescValid_ &&
                       (level0Desc_.usage & D3DUSAGE_AUTOGENMIPMAP) != 0u) {
+    publishTextureVtable(g_volumeTextureVtable, static_cast<IDirect3DBaseTexture9*>(this));
     if (device_)
       device_->AddRef();
     dxmt9::d3d9::pe::cacheWireObjectRef(
@@ -2401,11 +2419,10 @@ bool D3D9PeGetCachedSurfaceDesc(
 
 namespace {
 template <typename Impl>
-HRESULT validateTextureKind(
-    IDirect3DBaseTexture9* object, const void* expectedOwnerDevice,
+HRESULT validateTextureImpl(
+    Impl* impl, IDirect3DBaseTexture9* object, const void* expectedOwnerDevice,
     dxmt9::d3d9::pe::PeConcreteObjectKind kind,
     D3D9PeValidatedTexture* out) noexcept {
-  auto* impl = dynamic_cast<Impl*>(object);
   if (!impl || static_cast<IDirect3DBaseTexture9*>(impl) != object) {
     return D3DERR_INVALIDCALL;
   }
@@ -2432,19 +2449,35 @@ HRESULT D3D9PeValidateTexture(
     D3D9PeValidatedTexture* out) noexcept {
   D3D9PeValidatedObjectWriter::clear(out);
   if (!object) return S_OK;
-  if (dynamic_cast<D3D9TextureImpl*>(object)) {
-    return validateTextureKind<D3D9TextureImpl>(
-        object, expectedOwnerDevice,
+  const void* vptr = *reinterpret_cast<const void* const*>(object);
+  if (vptr && vptr == g_texture2dVtable.load(std::memory_order_acquire)) {
+    return validateTextureImpl(
+        static_cast<D3D9TextureImpl*>(object), object, expectedOwnerDevice,
         dxmt9::d3d9::pe::PeConcreteObjectKind::Texture2D, out);
   }
-  if (dynamic_cast<D3D9CubeTextureImpl*>(object)) {
-    return validateTextureKind<D3D9CubeTextureImpl>(
-        object, expectedOwnerDevice,
+  if (vptr && vptr == g_cubeTextureVtable.load(std::memory_order_acquire)) {
+    return validateTextureImpl(
+        static_cast<D3D9CubeTextureImpl*>(object), object, expectedOwnerDevice,
         dxmt9::d3d9::pe::PeConcreteObjectKind::CubeTexture, out);
   }
-  if (dynamic_cast<D3D9VolumeTextureImpl*>(object)) {
-    return validateTextureKind<D3D9VolumeTextureImpl>(
-        object, expectedOwnerDevice,
+  if (vptr && vptr == g_volumeTextureVtable.load(std::memory_order_acquire)) {
+    return validateTextureImpl(
+        static_cast<D3D9VolumeTextureImpl*>(object), object, expectedOwnerDevice,
+        dxmt9::d3d9::pe::PeConcreteObjectKind::VolumeTexture, out);
+  }
+  if (auto* tex2d = dynamic_cast<D3D9TextureImpl*>(object)) {
+    return validateTextureImpl(
+        tex2d, object, expectedOwnerDevice,
+        dxmt9::d3d9::pe::PeConcreteObjectKind::Texture2D, out);
+  }
+  if (auto* cube = dynamic_cast<D3D9CubeTextureImpl*>(object)) {
+    return validateTextureImpl(
+        cube, object, expectedOwnerDevice,
+        dxmt9::d3d9::pe::PeConcreteObjectKind::CubeTexture, out);
+  }
+  if (auto* vol = dynamic_cast<D3D9VolumeTextureImpl*>(object)) {
+    return validateTextureImpl(
+        vol, object, expectedOwnerDevice,
         dxmt9::d3d9::pe::PeConcreteObjectKind::VolumeTexture, out);
   }
   return D3DERR_INVALIDCALL;

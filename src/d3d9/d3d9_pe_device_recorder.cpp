@@ -36,6 +36,30 @@ bool dxmt9SharedCommandRingEnabled() noexcept {
   return enabled;
 }
 
+bool dxmt9SharedCommandRingEventlessEnabled() noexcept {
+  static const bool enabled = []() {
+    const char* env = std::getenv("DXMT9_SHARED_COMMAND_RING_EVENTLESS");
+    if (!env || !*env) {
+      return true;
+    }
+    return dxmt9::util::getenvFlag("DXMT9_SHARED_COMMAND_RING_EVENTLESS");
+  }();
+  return enabled;
+}
+
+bool reasonCanSkipCommandRingDoorbell(PeRecorderFlushReason reason) noexcept {
+  switch (reason) {
+    case PeRecorderFlushReason::CapacityPre:
+    case PeRecorderFlushReason::CapacityPost:
+    case PeRecorderFlushReason::Barrier:
+    case PeRecorderFlushReason::Child:
+    case PeRecorderFlushReason::StateMutation:
+      return true;
+    default:
+      return false;
+  }
+}
+
 bool tryAllocSharedUploadRingAt(std::uint32_t writePos,
                                 std::uint32_t consumerPos,
                                 std::uint32_t capacity,
@@ -921,19 +945,47 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
                 semanticRecorderState_ &&
                 semanticRecorderState_->sharedCommandRingActive) {
               auto* sr = semanticRecorderState_.get();
-              auto& slotMeta =
-                  sr->sharedCommandRingHeader->slots[sharedCommandSlotIndex];
+              auto* hdr = sr->sharedCommandRingHeader;
+              auto& slotMeta = hdr->slots[sharedCommandSlotIndex];
+              const std::uint64_t nextSeq = ++sr->sharedCommandRingSeqToken;
+              const bool syncRequired = semanticOwner->hasPresentOrReadback();
               slotMeta.byteSize = chunk.recordBytes;
               slotMeta.recordCount = chunk.recordCount;
               slotMeta.handleCount = chunk.handleCount;
-              slotMeta.seqToken = ++sr->sharedCommandRingSeqToken;
+              slotMeta.seqToken = nextSeq;
+              slotMeta.flags =
+                  syncRequired ? D9C_SHARED_COMMAND_SLOT_FLAG_SYNC_REQUIRED : 0ull;
+              slotMeta.producerIdentity = chunk.producerIdentity;
               __atomic_store_n(&slotMeta.state, 1u, __ATOMIC_RELEASE);
+              __atomic_store_n(&hdr->producerSeq, nextSeq, __ATOMIC_SEQ_CST);
               sr->sharedCommandRingCursor =
                   (sharedCommandSlotIndex + 1u) %
                   sr->sharedCommandRingSlotCount;
-              bridgeHr = hr32(dxmt9c_device_commit_shared_command_slot(
-                  dev_, sharedCommandSlotIndex, chunk.recordBytes,
-                  &chunk.producerIdentity));
+              const bool workerSleeping =
+                  __atomic_load_n(&hdr->consumerSleeping, __ATOMIC_SEQ_CST) != 0u;
+              const bool ringFailStop =
+                  __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u;
+              const bool baseAdvanceEpoch =
+                  commitReason == PeRecorderFlushReason::StateBlock ||
+                  (commitReason == PeRecorderFlushReason::Present &&
+                   ((sr->presentEpochCounter & 63u) == 0u));
+              const bool willAdvanceEpoch =
+                  semanticOwner->willAdvanceRetainerEpoch(baseAdvanceEpoch);
+              const bool needDoorbell =
+                  !dxmt9SharedCommandRingEventlessEnabled() ||
+                  dxmt9PeRecorderFaultsEnabled() ||
+                  syncRequired ||
+                  willAdvanceEpoch ||
+                  !reasonCanSkipCommandRingDoorbell(commitReason) ||
+                  workerSleeping ||
+                  ringFailStop;
+              if (needDoorbell) {
+                bridgeHr = hr32(dxmt9c_device_commit_shared_command_slot(
+                    dev_, D9C_SHARED_COMMAND_RING_DOORBELL, 0u,
+                    &chunk.producerIdentity));
+              } else {
+                bridgeHr = S_OK;
+              }
             } else {
               bridgeHr = hr32(
                   segmented
@@ -1511,26 +1563,28 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(
             static_cast<std::uint32_t>(semanticPayloadBytes));
         if (layout.valid() &&
             layout.totalBytes <= sr->sharedCommandRingSlotCapacity) {
-          for (std::uint32_t probe = 0u;
-               probe < sr->sharedCommandRingSlotCount; ++probe) {
-            const std::uint32_t idx =
-                (sr->sharedCommandRingCursor + probe) %
-                sr->sharedCommandRingSlotCount;
-            if (__atomic_load_n(&sr->sharedCommandRingHeader->slots[idx].state,
-                                __ATOMIC_ACQUIRE) == 0u) {
-              std::byte* slotPtr = reinterpret_cast<std::byte*>(
-                  sr->sharedCommandRingData +
-                  static_cast<std::size_t>(idx) *
-                      sr->sharedCommandRingSlotCapacity);
-              if (semanticOwner->emitExactFixed(
-                      std::span<std::byte>(slotPtr, layout.totalBytes),
-                      semanticExact) &&
-                  semanticExact.wireBytes == layout.totalBytes) {
-                claimedCommandSlot = idx;
-                emitted = true;
-                usedSharedCommandSlot = true;
-              }
-              break;
+          auto* hdr = sr->sharedCommandRingHeader;
+          const std::uint32_t idx = static_cast<std::uint32_t>(
+              sr->sharedCommandRingSeqToken % sr->sharedCommandRingSlotCount);
+          if (__atomic_load_n(&hdr->slots[idx].state, __ATOMIC_ACQUIRE) != 0u &&
+              sr->sharedCommandRingSeqToken >
+                  __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE)) {
+            const D9CCommandChunkProducerIdentity dummyId{};
+            (void)dxmt9c_device_commit_shared_command_slot(
+                dev_, D9C_SHARED_COMMAND_RING_DOORBELL, 0u, &dummyId);
+          }
+          if (__atomic_load_n(&hdr->slots[idx].state, __ATOMIC_ACQUIRE) == 0u) {
+            std::byte* slotPtr = reinterpret_cast<std::byte*>(
+                sr->sharedCommandRingData +
+                static_cast<std::size_t>(idx) *
+                    sr->sharedCommandRingSlotCapacity);
+            if (semanticOwner->emitExactFixed(
+                    std::span<std::byte>(slotPtr, layout.totalBytes),
+                    semanticExact) &&
+                semanticExact.wireBytes == layout.totalBytes) {
+              claimedCommandSlot = idx;
+              emitted = true;
+              usedSharedCommandSlot = true;
             }
           }
         }

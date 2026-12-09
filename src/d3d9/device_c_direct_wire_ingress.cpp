@@ -1,6 +1,8 @@
 #include "device_c_provider.hpp"
 #include "dxmt9/dxmt9_device.hpp"
+#include "util/config/config.hpp"
 #include <limits>
+#include <mutex>
 #include "device_c_direct_wire_ingress.hpp"
 #include "util/log/log.hpp"
 
@@ -514,7 +516,18 @@ void releaseSharedCommandSlot(void* ctx, std::size_t slotIndex) noexcept {
   if (!ring || !ring->header || slotIndex >= ring->slotCount) {
     return;
   }
-  __atomic_store_n(&ring->header->slots[slotIndex].state, 0u, __ATOMIC_RELEASE);
+  std::uint32_t expected = 2u;
+  __atomic_compare_exchange_n(&ring->header->slots[slotIndex].state, &expected,
+                              0u, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+}
+
+bool sharedCommandRingDeferredValidateEnabled() noexcept {
+  static const bool enabled = []() noexcept {
+    const char* env = std::getenv("DXMT9_CHUNK_WORKER_VALIDATE");
+    if (!env || !*env) return true;
+    return dxmt9::util::getenvFlag("DXMT9_CHUNK_WORKER_VALIDATE");
+  }();
+  return enabled;
 }
 
 bool validateDeferredChunkSections(
@@ -595,6 +608,143 @@ std::int32_t commitDirectWireChunkSegmentedDeferredValidation(
         return status;
       });
 }
+std::int32_t ingestPendingSharedCommandSlots(
+    D9CDevice* device,
+    bool waitIfFull,
+    std::uint64_t* outPresentOrdinal,
+    std::size_t* outIngestedCount) noexcept {
+  if (outIngestedCount) *outIngestedCount = 0u;
+  if (!device || !device->sharedCommandRing) return core::D3D_OK;
+  auto ring = device->sharedCommandRing;
+  if (!ring->header || !ring->data || ring->slotCount == 0u ||
+      ring->slotCapacity == 0u) {
+    return core::D3D_OK;
+  }
+  auto* hdr = ring->header;
+  if (__atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u) {
+    return core::D3DERR_DEVICELOST;
+  }
+  if (__atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE) <=
+      __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE)) {
+    return core::D3D_OK;
+  }
+  const auto upper = device->dev().upperDevice();
+  if (!upper || !upper->directEncodeQueue()) {
+    return core::D3DERR_DEVICELOST;
+  }
+  auto& queue = *upper->directEncodeQueue();
+  std::unique_lock<std::mutex> lock(device->sharedCommandIngestMutex, std::defer_lock);
+  if (waitIfFull) {
+    lock.lock();
+  } else if (!lock.try_lock()) {
+    return core::D3D_OK;
+  }
+  const bool deferredSectionValidation = sharedCommandRingDeferredValidateEnabled();
+  for (;;) {
+    if (__atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u ||
+        queue.isStoppedOrFailStoppedFast()) {
+      return core::D3DERR_DEVICELOST;
+    }
+    const std::uint64_t cons =
+        __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE);
+    const std::uint64_t prod =
+        __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE);
+    if (cons >= prod) break;
+    const std::uint32_t slotIndex =
+        static_cast<std::uint32_t>(cons % ring->slotCount);
+    auto& slotMeta = hdr->slots[slotIndex];
+    if (__atomic_load_n(&slotMeta.state, __ATOMIC_ACQUIRE) != 1u ||
+        slotMeta.seqToken != cons + 1u) {
+      __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
+      queue.enterFailStop();
+      return core::D3DERR_INVALIDCALL;
+    }
+    const std::uint32_t wireBytes = slotMeta.byteSize;
+    if (wireBytes == 0u || wireBytes > ring->slotCapacity) {
+      __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
+      queue.enterFailStop();
+      return core::D3DERR_INVALIDCALL;
+    }
+    if (!queue.hasAdmissionRoom(wireBytes)) {
+      if (!waitIfFull) break;
+      lock.unlock();
+      const bool okWait = queue.waitAdmission(wireBytes);
+      lock.lock();
+      if (!okWait) {
+        __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
+        return core::D3DERR_DEVICELOST;
+      }
+      continue;
+    }
+    std::byte* slotPtr = reinterpret_cast<std::byte*>(
+        ring->data + static_cast<std::size_t>(slotIndex) * ring->slotCapacity);
+    const std::span<const std::byte> blob(slotPtr, wireBytes);
+    const CommandChunkEnvelope envelope{
+        D9C_COMMAND_CHUNK_VERSION, slotMeta.recordCount, slotMeta.handleCount,
+        slotMeta.producerIdentity};
+    ImportedChunkView view;
+    const auto validRes = deferredSectionValidation
+        ? validateContiguousChunkIngressHeader(blob, envelope, &view)
+        : validateCommandChunk(blob, envelope, &view);
+    if (!validRes.valid()) {
+      __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
+      queue.enterFailStop();
+      return core::D3DERR_INVALIDCALL;
+    }
+    DirectWireSlab adopted = DirectWireSlab::adoptExternal(
+        slotPtr, wireBytes, ring->slotCapacity, slotIndex,
+        &releaseSharedCommandSlot, ring.get(), ring);
+    if (adopted.empty()) {
+      __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
+      queue.enterFailStop();
+      return core::D3DERR_INVALIDCALL;
+    }
+    std::uint64_t slotPresentOrdinal = 0u;
+    bool retryRoom = false;
+    __atomic_store_n(&slotMeta.state, 2u, __ATOMIC_RELEASE);
+    const auto hr = commitPrepared(
+        wireBytes, nullptr, queue, waitIfFull, &slotPresentOrdinal,
+        [&](auto& owned, auto& queryIssues) {
+          const auto status = captureValidatedView(
+              view, device->wireObjects, directHooks(device), nullptr,
+              owned, queryIssues, &adopted);
+          if (status == DirectWireIngressStatus::Accepted &&
+              deferredSectionValidation) {
+            owned.sectionsValidated = false;
+            owned.producerIdentity = slotMeta.producerIdentity;
+            owned.deferredValidateFn = &validateDeferredChunkSections;
+          }
+          return status;
+        });
+    if (hr != core::D3D_OK) {
+      if (!waitIfFull && !queue.isStoppedOrFailStoppedFast()) {
+        // Queue filled concurrently with a non-chunk upload; restore state=1 and retry later.
+        __atomic_store_n(&slotMeta.state, 1u, __ATOMIC_RELEASE);
+        retryRoom = true;
+      }
+      if (retryRoom) break;
+      __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
+      queue.enterFailStop();
+      return hr;
+    }
+    __atomic_store_n(&hdr->consumerSeq, cons + 1u, __ATOMIC_RELEASE);
+    if (outPresentOrdinal && slotPresentOrdinal != 0u) {
+      *outPresentOrdinal = slotPresentOrdinal;
+    }
+    if (outIngestedCount) {
+      ++(*outIngestedCount);
+    }
+  }
+  return core::D3D_OK;
+}
+
+bool ingestSharedCommandRingFromWorker(void* ctx) noexcept {
+  auto* device = static_cast<D9CDevice*>(ctx);
+  std::size_t ingested = 0u;
+  (void)ingestPendingSharedCommandSlots(device, false, nullptr, &ingested);
+  return ingested > 0u;
+}
+
 std::int32_t commitDirectWireSharedCommandSlot(
     D9CDevice* device,
     std::uint32_t slotIndex,
@@ -606,7 +756,29 @@ std::int32_t commitDirectWireSharedCommandSlot(
     std::uint64_t* outPresentOrdinal) noexcept {
   if (!device || !device->sharedCommandRing) return core::D3DERR_INVALIDCALL;
   auto ring = device->sharedCommandRing;
-  if (!ring->header || !ring->data || slotIndex >= ring->slotCount ||
+  if (!ring->header || !ring->data) {
+    return core::D3DERR_INVALIDCALL;
+  }
+  if (slotIndex == D9C_SHARED_COMMAND_RING_DOORBELL) {
+    __atomic_fetch_add(&ring->header->doorbellRings, 1ull, __ATOMIC_RELAXED);
+    const std::int32_t hr = ingestPendingSharedCommandSlots(
+        device, waitIfFull, outPresentOrdinal, nullptr);
+    queue.notifyConsumer();
+    return hr;
+  }
+  // If producer published via producerSeq, drain in strict FIFO order first.
+  if (__atomic_load_n(&ring->header->producerSeq, __ATOMIC_ACQUIRE) >
+      __atomic_load_n(&ring->header->consumerSeq, __ATOMIC_ACQUIRE)) {
+    const std::int32_t hr = ingestPendingSharedCommandSlots(
+        device, waitIfFull, outPresentOrdinal, nullptr);
+    queue.notifyConsumer();
+    if (hr != core::D3D_OK) return hr;
+    if (slotIndex >= ring->slotCount ||
+        __atomic_load_n(&ring->header->slots[slotIndex].state, __ATOMIC_ACQUIRE) != 1u) {
+      return core::D3D_OK;
+    }
+  }
+  if (slotIndex >= ring->slotCount ||
       wireBytes == 0u || wireBytes > ring->slotCapacity) {
     return core::D3DERR_INVALIDCALL;
   }
@@ -621,7 +793,6 @@ std::int32_t commitDirectWireSharedCommandSlot(
       slotPtr, wireBytes, ring->slotCapacity, slotIndex,
       &releaseSharedCommandSlot, ring.get(), ring);
   if (adopted.empty()) {
-    releaseSharedCommandSlot(ring.get(), slotIndex);
     return core::D3DERR_INVALIDCALL;
   }
   const std::span<const std::byte> blob(slotPtr, wireBytes);
@@ -635,6 +806,7 @@ std::int32_t commitDirectWireSharedCommandSlot(
   if (!validRes.valid()) {
     return core::D3DERR_INVALIDCALL;
   }
+  __atomic_store_n(&slotMeta.state, 2u, __ATOMIC_RELEASE);
   return commitPrepared(wireBytes, nullptr, queue, waitIfFull, outPresentOrdinal,
       [&](auto& owned, auto& queryIssues) {
         const auto status = captureValidatedView(

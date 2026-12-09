@@ -1,5 +1,6 @@
 #include "device_c_provider.hpp"
 #include "device_c_direct_queue.hpp"
+#include "device_c_direct_wire_ingress.hpp"
 #include "dxmt9/copy_materialization_ledger.hpp"
 #include "dxmt9/core_low4gb_backing.hpp"
 #include "dxmt9/dxmt9_perf_counters.hpp"
@@ -991,6 +992,10 @@ extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* t, uint32_t level, D9CLo
   if (!out) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
+  if (t && t->device) {
+    const auto ingestHr = dxmt9::d3d9::ingestPendingSharedCommandSlots(t->device, true);
+    if (ingestHr != dxmt9::core::D3D_OK) return ingestHr;
+  }
   if (t->isLevelLocked(level)) {
     dxmt9DebugLog("texture_lock_rect rejected double-lock texture=%p level=%u",
                   static_cast<void*>(t), level);
@@ -1532,6 +1537,10 @@ extern "C" int32_t dxmt9c_buffer_lock_direct(D9CBuffer* b, uint32_t offset, uint
   if (!b || !b->obj || !outDataAddress || !outDirectBaseAddress) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
+  if (b->device) {
+    const auto ingestHr = dxmt9::d3d9::ingestPendingSharedCommandSlots(b->device, true);
+    if (ingestHr != dxmt9::core::D3D_OK) return ingestHr;
+  }
   const auto& desc = b->obj->desc();
   if (offset > desc.size || (size != 0u && size > desc.size - offset)) {
     return dxmt9::core::D3DERR_INVALIDCALL;
@@ -1814,6 +1823,10 @@ extern "C" int32_t dxmt9c_device_upload_buffer_ranges(
   if (!device) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
+  {
+    const auto ingestHr = dxmt9::d3d9::ingestPendingSharedCommandSlots(device, true);
+    if (ingestHr != dxmt9::core::D3D_OK) return ingestHr;
+  }
   if (rangeCount == 0u) {
     return dxmt9::core::D3D_OK;
   }
@@ -1872,6 +1885,10 @@ extern "C" int32_t dxmt9c_device_upload_shared_ring_ranges(
   if (!device || !device->sharedUploadRing || !device->sharedUploadRing->header ||
       !device->sharedUploadRing->data) {
     return dxmt9::core::D3DERR_INVALIDCALL;
+  }
+  {
+    const auto ingestHr = dxmt9::d3d9::ingestPendingSharedCommandSlots(device, true);
+    if (ingestHr != dxmt9::core::D3D_OK) return ingestHr;
   }
   const auto& ring = device->sharedUploadRing;
   if (newProducerOffset != 0xffffffffu && newProducerOffset >= ring->capacity) {
@@ -2010,6 +2027,10 @@ extern "C" int32_t dxmt9c_surface_lock_rect(D9CSurface* s, D9CLockedRect* out, c
                                             uint32_t flags) {
   if (!out) {
     return dxmt9::core::D3DERR_INVALIDCALL;
+  }
+  if (s && s->device) {
+    const auto ingestHr = dxmt9::d3d9::ingestPendingSharedCommandSlots(s->device, true);
+    if (ingestHr != dxmt9::core::D3D_OK) return ingestHr;
   }
   // A texture-level surface is an alternate interface to the same D3D9
   // subresource. Palettized textures keep the app-visible index/alpha bytes in
@@ -2201,6 +2222,10 @@ extern "C" int32_t dxmt9c_surface_lock_rect(D9CSurface* s, D9CLockedRect* out, c
 }
 
 extern "C" int32_t dxmt9c_surface_unlock_rect(D9CSurface* s) {
+  if (s && s->device) {
+    const auto ingestHr = dxmt9::d3d9::ingestPendingSharedCommandSlots(s->device, true);
+    if (ingestHr != dxmt9::core::D3D_OK) return ingestHr;
+  }
   // The matching texture unlock clears lockedLevels and refreshes the derived
   // expansion from the index shadow through the texture's current palette.
   if (s->ownerTex && s->ownerTex->palettized) {
@@ -2266,6 +2291,10 @@ extern "C" int32_t dxmt9c_surface_unlock_rect(D9CSurface* s) {
 extern "C" int32_t dxmt9c_surface_get_desc(D9CSurface* s, D9CSurfaceDesc* out) {
   if (!out) {
     return dxmt9::core::D3DERR_INVALIDCALL;
+  }
+  if (s && s->device) {
+    const auto ingestHr = dxmt9::d3d9::ingestPendingSharedCommandSlots(s->device, true);
+    if (ingestHr != dxmt9::core::D3D_OK) return ingestHr;
   }
   auto& desc = s->obj->desc();
   std::memset(out, 0, sizeof(*out));

@@ -1,6 +1,7 @@
 #include "dxmt9/core_low4gb_backing.hpp"
 #include "dxmt9/dxmt9_trace_bindings.hpp"
 #include "device_c_provider.hpp"
+#include "device_c_direct_wire_ingress.hpp"
 
 #include "dxmt9/dxmt9_device.hpp"
 #include "../winemetal/Metal.hpp"
@@ -476,6 +477,10 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
             rawCmdHdr->slotCount = D9C_SHARED_COMMAND_RING_SLOTS;
             rawCmdHdr->slotCapacity = D9C_SHARED_COMMAND_RING_SLOT_SIZE;
             rawCmdHdr->failStop = 0u;
+            rawCmdHdr->consumerSleeping = 0u;
+            rawCmdHdr->producerSeq = 0u;
+            rawCmdHdr->consumerSeq = 0u;
+            rawCmdHdr->doorbellRings = 0u;
             auto cmdStorage = std::make_shared<D9CSharedCommandRingStorage>();
             cmdStorage->header = rawCmdHdr;
             cmdStorage->data = reinterpret_cast<std::uint8_t*>(rawCmdHdr + 1);
@@ -490,6 +495,8 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
             d->sharedQueueProgress->sharedCommandRingSlotCapacity =
                 D9C_SHARED_COMMAND_RING_SLOT_SIZE;
             d->sharedQueueProgress->sharedFlags |= D9C_SHARED_PROGRESS_FLAG_COMMAND_RING;
+            upper->directEncodeQueue()->setSharedCommandIngestCallback(
+                &dxmt9::d3d9::ingestSharedCommandRingFromWorker, d, rawCmdHdr);
           }
         }
         upper->directEncodeQueue()->setSharedProgress(
