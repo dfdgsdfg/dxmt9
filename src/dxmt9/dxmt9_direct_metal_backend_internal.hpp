@@ -115,6 +115,7 @@ private:
 
   struct CachedShaderUsage {
     core::ShaderConstantUsageBounds constants{};
+    std::array<std::uint64_t, 4> usedFloatMask{};
     std::uint32_t samplerMask = 0;
     bool readsFfpPs = false;
     bool hasNon2dOrHighSampler = false;
@@ -129,7 +130,10 @@ private:
   std::uint64_t activeCbEpoch_ = 1u;
   std::uint64_t lastConstBoundPassGen_ = 0;
   std::array<std::uint64_t, 2> boundConstVersion_{}, boundConstBytes_{},
-      uploadedConstVersion_{}, uploadedConstBytes_{}, uploadedConstSeq_{};
+      uploadedConstVersion_{}, uploadedConstBytes_{}, uploadedConstSeq_{},
+      absorbedConstVersion_{};
+  std::array<std::array<std::uint64_t, 4>, 2> staleConstFloatMask_{};
+  std::array<bool, 2> staleConstInt_{};
   // Non-owning slices: reuse only in the CB epoch that owns the reservation.
   std::array<WMT::Buffer, 2> uploadedConstBuffer_{};
   std::array<std::uint64_t, 2> uploadedConstOffset_{};
@@ -225,6 +229,11 @@ private:
   bool cachedPsUsageValid_ = false;
   core::VertexDeclSnapshot cachedDeclSnapshot_{};
   std::uint32_t cachedConsumedStreams_ = 1u;
+  core::Handle cachedLastDeclLayoutHandle_{};
+  std::uint32_t cachedLastDeclLayoutFvf_ = 0u;
+  std::array<std::uint32_t, core::kMaxStreams> cachedLastDeclLayoutStrides_{};
+  std::uint64_t cachedLastDeclLayoutHash_ = 0u;
+  bool cachedLastDeclLayoutValid_ = false;
   core::IndexType cachedIbType_ = core::IndexType::UInt16;
   WMT::Buffer cachedIbBuffer_{};
   std::uint64_t cachedIbOffset_ = 0;

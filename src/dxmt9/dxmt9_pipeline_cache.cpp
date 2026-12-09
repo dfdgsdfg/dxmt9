@@ -1074,27 +1074,27 @@ u64 detail::makeBackendShaderIdentityHash(const core::ShaderRef& shader,
   return hashFfpPixelBackendIdentity(*shader.pixelKey, tileFfpMode);
 }
 
+template <typename StateOr>
 std::array<BlendAttachmentKey, core::kMaxRenderTargets>
-detail::makeBlendAttachmentKeys(core::FlatDrawStateView state,
-                                bool forceVisibleDraw,
-                                bool disableAlphaBlend) {
+makeBlendAttachmentKeysImpl(StateOr&& stateOr,
+                            bool forceVisibleDraw,
+                            bool disableAlphaBlend) {
   std::array<BlendAttachmentKey, core::kMaxRenderTargets> blendAttachments{};
-  const auto& rs = state.hot->renderStates;
   const bool blendEnabled =
       !forceVisibleDraw &&
       !(probeDisableAlphaBlendEnabled() || disableAlphaBlend) &&
-      core::flatStateOr(rs, core::RS_ALPHABLEND_ENABLE, 0u) != 0;
+      stateOr(core::RS_ALPHABLEND_ENABLE, 0u) != 0;
   const bool separateAlphaBlend =
-      core::flatStateOr(rs, core::RS_SEPARATE_ALPHA_BLEND_ENABLE, 0u) != 0;
+      stateOr(core::RS_SEPARATE_ALPHA_BLEND_ENABLE, 0u) != 0;
   const u32 rgbBlendOperation =
-      core::flatStateOr(rs, core::RS_BLEND_OP, static_cast<u32>(core::BlendOp::Add));
+      stateOr(core::RS_BLEND_OP, static_cast<u32>(core::BlendOp::Add));
   const u32 alphaBlendOperation =
-      separateAlphaBlend ? core::flatStateOr(rs, core::RS_BLEND_OP_ALPHA, rgbBlendOperation)
+      separateAlphaBlend ? stateOr(core::RS_BLEND_OP_ALPHA, rgbBlendOperation)
                          : rgbBlendOperation;
   u32 sourceRGBBlendFactor =
-      core::flatStateOr(rs, core::RS_SRC_BLEND, static_cast<u32>(core::BlendFactor::One));
+      stateOr(core::RS_SRC_BLEND, static_cast<u32>(core::BlendFactor::One));
   u32 destinationRGBBlendFactor =
-      core::flatStateOr(rs, core::RS_DEST_BLEND, static_cast<u32>(core::BlendFactor::Zero));
+      stateOr(core::RS_DEST_BLEND, static_cast<u32>(core::BlendFactor::Zero));
   auto fixLegacyBothSrcAlpha = [](u32& src, u32& dst) {
     if (src == static_cast<u32>(core::BlendFactor::BothSrcAlpha)) {
       src = static_cast<u32>(core::BlendFactor::SrcAlpha);
@@ -1109,16 +1109,11 @@ detail::makeBlendAttachmentKeys(core::FlatDrawStateView state,
   u32 destinationAlphaBlendFactor = destinationRGBBlendFactor;
   if (separateAlphaBlend) {
     sourceAlphaBlendFactor =
-        core::flatStateOr(rs, core::RS_SRC_BLEND_ALPHA, sourceAlphaBlendFactor);
+        stateOr(core::RS_SRC_BLEND_ALPHA, sourceAlphaBlendFactor);
     destinationAlphaBlendFactor =
-        core::flatStateOr(rs, core::RS_DEST_BLEND_ALPHA, destinationAlphaBlendFactor);
+        stateOr(core::RS_DEST_BLEND_ALPHA, destinationAlphaBlendFactor);
     fixLegacyBothSrcAlpha(sourceAlphaBlendFactor, destinationAlphaBlendFactor);
   }
-  // D3D9 exposes one color-write mask per render target: RS_COLOR_WRITE_ENABLE
-  // drives RT0, ...ENABLE1/2/3 drive RT1/2/3. Each mask defaults independently
-  // to all channels (0xf) and per-RT slots do NOT inherit RT0's mask, matching
-  // the reset() seeding so single-RT apps (which only touch slot 168) and unset
-  // MRT slots both resolve to all-channels.
   constexpr std::array<u32, core::kMaxRenderTargets> kColorWriteSlots = {
       core::RS_COLOR_WRITE_ENABLE,
       core::RS_COLOR_WRITE_ENABLE1,
@@ -1136,9 +1131,30 @@ detail::makeBlendAttachmentKeys(core::FlatDrawStateView state,
     blend.sourceAlphaBlendFactor = sourceAlphaBlendFactor;
     blend.destinationAlphaBlendFactor = destinationAlphaBlendFactor;
     blend.colorWriteMask =
-        forceVisibleDraw ? 0xfu : core::flatStateOr(rs, kColorWriteSlots[i], 0xfu);
+        forceVisibleDraw ? 0xfu : stateOr(kColorWriteSlots[i], 0xfu);
   }
   return blendAttachments;
+}
+
+std::array<BlendAttachmentKey, core::kMaxRenderTargets>
+detail::makeBlendAttachmentKeys(core::FlatDrawStateView state,
+                                bool forceVisibleDraw,
+                                bool disableAlphaBlend) {
+  const auto& rs = state.hot->renderStates;
+  return makeBlendAttachmentKeysImpl(
+      [&](u32 key, u32 fallback) { return core::flatStateOr(rs, key, fallback); },
+      forceVisibleDraw, disableAlphaBlend);
+}
+
+std::array<BlendAttachmentKey, core::kMaxRenderTargets>
+detail::makeBlendAttachmentKeysFromRaw(std::span<const u32> renderStates,
+                                       bool forceVisibleDraw,
+                                       bool disableAlphaBlend) {
+  return makeBlendAttachmentKeysImpl(
+      [&](u32 key, u32 fallback) {
+        return key < renderStates.size() ? renderStates[key] : fallback;
+      },
+      forceVisibleDraw, disableAlphaBlend);
 }
 
 BlendAttachmentKey detail::canonicalizeBlendAttachmentKey(
@@ -1236,7 +1252,7 @@ std::size_t StencilFaceKeyHash::operator()(const StencilFaceKey& key) const noex
 }
 
 std::size_t ShaderVariantKeyHash::operator()(const ShaderVariantKey& key) const noexcept {
-  const bool measure = perf::enabled();
+  const bool measure = perf::enabled() && perf::psoCacheDiagnosticsEnabled();
   const auto started = measure ? std::chrono::steady_clock::now()
                                : std::chrono::steady_clock::time_point{};
   u64 hash = key.hash;
@@ -2708,6 +2724,77 @@ ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
   }
   key.depthFormat = depthFormat;
   key.stencilFormat = stencilFormat;
+  return key;
+}
+
+ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& input) {
+  const auto stateOr = [&](u32 key, u32 fallback) noexcept -> u32 {
+    return key < input.renderStates.size() ? input.renderStates[key] : fallback;
+  };
+  ShaderVariantKey key{};
+  key.emitterVersion = kShaderEmitterVersion;
+  key.sourceLayoutVersion = kShaderSourceLayoutVersion;
+  key.debugEnvSchemaVersion = kShaderDebugEnvSchemaVersion;
+  key.debugEnvKey = currentShaderSourceDebugEnvKey(input.forceTextureWhiteOverride);
+  const u64 pixelBackendIdentity =
+      detail::makeBackendShaderIdentityHash(input.pixelShader, input.tileFfpMode);
+  key.hash = input.vertexShader.hash ^
+             (pixelBackendIdentity << 1) ^
+             input.clipPlaneMask ^ input.depthFormat ^
+             (input.stencilFormat << 1) ^ (input.declLayoutHash << 1) ^ input.fvf;
+  key.textureMask =
+      drawshader::activeFragmentTextureMaskForShader(input.pixelShader, input.nonNullTextureMask);
+  key.textured = key.textureMask != 0;
+  key.linear = false;
+  key.clipPlanes = input.clipPlaneMask != 0;
+  key.fogActive = state::fragmentFogCouldApply(input.renderStates);
+  key.alphaTestActive = stateOr(core::RS_ALPHA_TEST_ENABLE, 0u) != 0u;
+  const u32 adaptiveTessY = stateOr(core::RS_ADAPTIVETESS_Y, 0u);
+  key.alphaToCoverage =
+      adaptiveTessY == core::kFourCcAtoc || adaptiveTessY == core::kFourCcA2M1;
+  bool lodBiasNonzero = false;
+  {
+    const auto probePs = debug::probeForceSamplerMipNonePixelShaderHash();
+    const auto probeStage = debug::probeForceSamplerMipNoneStage();
+    const auto probeBias = debug::probeForceSamplerLodBias();
+    if (probePs.has_value() && probeStage.has_value() && probeBias.has_value() &&
+        *probeStage < core::kMaxTextureStages && *probeBias != 0 &&
+        input.pixelShader.hash == *probePs) {
+      lodBiasNonzero = true;
+    } else if (input.samplerStates) {
+      for (u32 stage = 0; stage < core::kMaxTextureStages; ++stage) {
+        const u32 rawBias = (*input.samplerStates)[stage][core::SAMP_MIPMAP_LOD_BIAS];
+        if (rawBias == core::kFourCcGet4 || rawBias == core::kFourCcGet1) {
+          continue;
+        }
+        if (std::bit_cast<float>(rawBias) != 0.0f) {
+          lodBiasNonzero = true;
+          break;
+        }
+      }
+    }
+  }
+  key.samplerLodBias = lodBiasNonzero;
+  key.sampleCount = std::max(1u, input.sampleCount);
+  for (std::size_t i = 0; i < core::kMaxTextureStages; ++i) {
+    if (input.boundTexShapes) {
+      const std::uint8_t shape = (*input.boundTexShapes)[i];
+      key.textureTypes[i] = (shape & 1u) != 0u
+          ? static_cast<u32>(static_cast<core::TextureType>((shape >> 1) & 0x7u))
+          : static_cast<u32>(core::TextureType::TwoD);
+    } else {
+      key.textureTypes[i] = static_cast<u32>(core::TextureType::TwoD);
+    }
+  }
+  auto blendAttachments = detail::makeBlendAttachmentKeysFromRaw(input.renderStates);
+  for (std::size_t i = 0; i < core::kMaxRenderTargets; ++i) {
+    const u32 fmt = i < input.colorFormats.size() ? input.colorFormats[i] : 0u;
+    key.colorFormats[i] = fmt;
+    blendAttachments[i].pixelFormat = fmt;
+    key.blend[i] = detail::canonicalizeBlendAttachmentKey(blendAttachments[i]);
+  }
+  key.depthFormat = input.depthFormat;
+  key.stencilFormat = input.stencilFormat;
   return key;
 }
 
