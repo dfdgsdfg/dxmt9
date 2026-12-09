@@ -343,9 +343,10 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
       }
       if (progress_.queuedItems != 0 && executingOrdinal_ == 0) {
         auto& item = *ring_[head_];
+        const auto* texTask = std::get_if<DirectTextureUploadTask>(&item.payload);
         if ((!allowManagedMutation &&
              std::holds_alternative<DirectManagedMutationTask>(item.payload)) ||
-            std::holds_alternative<DirectTextureUploadTask>(item.payload)) {
+            (texTask && !texTask->inlineApplyFn)) {
           flushRequested_ = false;
           return DequeueStatus::FlushRequested;
         }

@@ -1973,7 +1973,17 @@ class Texture : public std::enable_shared_from_this<Texture> {
   LockedRegion lockRectDeferredBacking(u32 subresource, u32 flags);
   void unlockRect(u32 subresource);
   void unlockRectDeferred(u32 subresource);
+  struct InlineUploadData {
+    u32 width = 0;
+    u32 height = 0;
+    u32 depth = 1;
+    u32 pitch = 0;
+    u32 slicePitch = 0;
+    std::span<const u8> bytes{};
+  };
+
   void finishOffloadedUnlock(u32 subresource);
+  std::optional<InlineUploadData> prepareInlineUpload(u32 subresource) const;
   void unlockRectReadOnly(u32 subresource);
   std::shared_ptr<Surface> surfaceLevel(u32 subresource);
   std::span<const u8> levelBytes(u32 subresource) const;

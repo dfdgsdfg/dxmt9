@@ -716,3 +716,26 @@ async_pso_prefetch_prop_spec = executable(
 )
 test('dxmt9-async-pso-prefetch-prop-spec', async_pso_prefetch_prop_spec,
      env: dxmt9_native_test_env)
+
+inline_texture_staging_prop_spec = executable(
+  'dxmt9-inline-texture-staging-prop-spec',
+  'inline_texture_staging_prop_spec.cpp',
+  include_directories: [
+    dxmt9_inc,
+    include_directories('../../../src/d3d9'),
+    include_directories('../../../src/dxmt9'),
+  ],
+  dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep,
+                 dependency('threads')],
+  link_args: dxmt9_test_link_args,
+)
+test('dxmt9-inline-texture-staging-prop-spec', inline_texture_staging_prop_spec,
+     env: dxmt9_native_test_env)
+
+present_cb_split_prop_spec = executable(
+  'dxmt9-present-cb-split-prop-spec',
+  'present_cb_split_prop_spec.cpp',
+  dependencies: dependency('threads'),
+)
+test('dxmt9-present-cb-split-prop-spec', present_cb_split_prop_spec,
+     env: dxmt9_native_test_env)

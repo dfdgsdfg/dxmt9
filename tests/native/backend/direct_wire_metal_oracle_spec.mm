@@ -2258,6 +2258,90 @@ int main() {
       check(direct_wire::directWireVerifyDirectPsoKeyParityForTest(),
             "direct ShaderVariantKey builder matches canonical makeShaderVariantKey");
       std::printf("PASS: wave-i-direct-pso-key-parity\n");
+      {
+        // Wave 1 GPU oracle: dynamic texture (UsageDynamic) Draw(RED) -> Lock/Unlock(GREEN)
+        // -> Draw(GREEN) without queue drain or waitForTextureGpuIdle must inline-stage
+        // onto the Metal command buffer so RT0 reads RED and RT1 reads GREEN.
+        Fixture dynFixture;
+        auto* dynTex = dxmt9c_device_create_texture(
+            dynFixture.device, 1, 1, 1, dxmt9::core::UsageDynamic, 21, 0);
+        auto* rt0 = dxmt9c_device_create_render_target(
+            dynFixture.device, kSize, kSize, 21, 0, 0, 0, nullptr);
+        auto* rt1 = dxmt9c_device_create_render_target(
+            dynFixture.device, kSize, kSize, 21, 0, 0, 0, nullptr);
+        check(dynTex && rt0 && rt1, "Wave1 dynamic inline staging resources");
+        const std::array<unsigned, 15> psTex0{
+            0xffff0200,
+            0x0200001f, 0x80000000, 0xb0030000,
+            0x0200001f, 0x90000000, 0xa00f0800,
+            0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40800,
+            0x02000001, 0x800f0800, 0x80e40000, 0xffff};
+        const std::array<unsigned, 11> vsPass{
+            0xfffe0300,
+            0x0200001f, 0x80000000, 0x900f0000,
+            0x0200001f, 0x80000000, 0xe00f0000,
+            0x02000001, 0xe00f0000, 0x90e40000,
+            0x0000ffff};
+        auto* ps = dxmt9c_device_create_pixel_shader(dynFixture.device, psTex0.data());
+        auto* vs = dxmt9c_device_create_vertex_shader(dynFixture.device, vsPass.data());
+        check(ps && vs, "Wave1 dynamic inline staging shaders");
+
+        auto writeDyn = [&](unsigned color, unsigned flags) {
+          D9CLockedRect lr{};
+          check(dxmt9c_texture_lock_rect(dynTex, 0, &lr, nullptr, flags) == 0 && lr.bits,
+              "Wave1 dynamic tex lock");
+          std::memcpy(lr.bits, &color, sizeof(color));
+          check(dxmt9c_texture_unlock_rect(dynTex, 0) == 0, "Wave1 dynamic tex unlock");
+        };
+        struct TexVertex { float x, y, z, rhw; unsigned color; float u, v; };
+        auto buildDraw = [&](D9CSurface* rt) {
+          Wire w;
+          bind(w, dynFixture);
+          const auto rtH = w.handle(rt->wireIdentity);
+          const auto texH = w.handle(dynTex->wireIdentity);
+          const auto vsH = w.handle(vs->wireIdentity);
+          const auto psH = w.handle(ps->wireIdentity);
+          w.record(28, state({}, {
+              section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, rtH, 0}),
+              section(2, D9CCommandChunkWireTextureBinding{0, 1, texH, 0}),
+              section(5, D9CCommandChunkWireVertexInput{1, 0, 0x144, kNull}),
+              arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{{
+                  {0, 1, vsH, 0}, {1, 1, psH, 0}}})}));
+          clear(w, 1, 0xff000000u);
+          D9CCommandChunkWireDrawHeader h{};
+          h.primitiveType = 4; h.primitiveCount = 1; h.stride = sizeof(TexVertex);
+          auto vertices = arraySection(25, std::array<TexVertex, 3>{{
+              {-1, -1, .5f, 1, 0xffffffff, 0, 0},
+              {33, -1, .5f, 1, 0xffffffff, 2, 0},
+              {-1, 33, .5f, 1, 0xffffffff, 0, 2}}});
+          vertices.elementSize = 1; vertices.count = vertices.bytes.size();
+          w.record(3, state(h, {vertices}));
+          return w;
+        };
+
+        writeDyn(0xffff0000u, 0x2000u); // D3DLOCK_DISCARD: RED
+        dynFixture.commitAsync(buildDraw(rt0));
+        writeDyn(0xff00ff00u, 0x2000u); // D3DLOCK_DISCARD: GREEN inline into deferred stream
+        dynFixture.submit(buildDraw(rt1));
+
+        auto readPixel = [&](D9CSurface* rt, unsigned expected, const char* label) {
+          core::ReadbackPixels rb;
+          check(dynFixture.upper()->readbackSurface({.source = rt->obj->handle()}, rb), label);
+          const auto* p = rb.bytes.data() + 8 * rb.pitch + 8 * 4;
+          const unsigned actual = unsigned(p[0]) | (unsigned(p[1]) << 8) |
+              (unsigned(p[2]) << 16) | (unsigned(p[3]) << 24);
+          check(actual == expected, label);
+        };
+        readPixel(rt0, 0xffff0000u, "Wave1 inline dynamic staging preserves RED for rt0");
+        readPixel(rt1, 0xff00ff00u, "Wave1 inline dynamic staging shows GREEN for rt1");
+
+        dxmt9c_shader_release(ps);
+        dxmt9c_shader_release(vs);
+        dxmt9c_surface_release(rt1);
+        dxmt9c_surface_release(rt0);
+        dxmt9c_texture_release(dynTex);
+        std::printf("PASS: wave1-inline-dynamic-texture-staging\n");
+      }
     }
     return 0;
   } catch (const std::exception& e) {

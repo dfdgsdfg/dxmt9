@@ -2476,9 +2476,9 @@ public:
 
     HRESULT STDMETHODCALLTYPE Reset(D3DPRESENT_PARAMETERS* pPP) noexcept override;
 
-    HRESULT STDMETHODCALLTYPE Present(const RECT* src, const RECT* dst,
-                                       HWND wnd, const RGNDATA* dirty) noexcept override {
-        dxmt9PeSetCurrentCallName("Present");
+    HRESULT presentRecordedChunk(const RECT* src, const RECT* dst, HWND wnd,
+                                 const RGNDATA* dirty, DWORD flags,
+                                 const char* statsLabel) noexcept {
         const bool recordPresentTiming = dxmt9PeRecorderStatsEnabled();
         const std::uint32_t presentThreadId =
             recordPresentTiming ? dxmt9PeCurrentThreadId() : 0u;
@@ -2496,13 +2496,26 @@ public:
         if (deviceNotReset_) {
             return D3DERR_DEVICELOST;
         }
-        dxmt9DeviceDebugLog("device_present device=%p wnd=%p src=%s dst=%s dirty=%p",
+        dxmt9DeviceDebugLog("device_present device=%p wnd=%p src=%s dst=%s dirty=%p flags=0x%x",
                             this, wnd,
                             src ? "<custom>" : "<full>",
                             dst ? "<custom>" : "<full>",
-                            dirty);
+                            dirty, static_cast<unsigned>(flags));
         D9CRect cs{}, cd{};
-        if (src) cs = toR(*src); if (dst) cd = toR(*dst);
+        if (src) cs = toR(*src);
+        if (dst) cd = toR(*dst);
+        if (dirty != nullptr || !recorderState_.commandChunkNegotiated) {
+            const HRESULT flushHr = flushPeRecorder(PeRecorderFlushReason::Present);
+            if (FAILED(flushHr)) return flushHr;
+            const HRESULT hr = hr32(dxmt9c_device_present(dev_,
+                src ? &cs : nullptr, dst ? &cd : nullptr,
+                (uint64_t)(uintptr_t)wnd, dirty, flags));
+            if (SUCCEEDED(hr)) {
+                logPeRecorderStats(statsLabel);
+                markPePresentReturnedForCadence();
+            }
+            return hr;
+        }
         const HRESULT barrierHr = chunkBarrierFlush();
         if (recordPresentTiming) {
             presentTimingBarrierEnd = std::chrono::steady_clock::now();
@@ -2542,7 +2555,7 @@ public:
         const auto presentSourceWire = validatedPresentSource.wire();
         const dxmt9::d3d9::pe::PePresentBatch presentBatch{
             .command = D9CCommandChunkWirePresent{
-                .hwnd = (uint64_t)(uintptr_t)wnd, .flags = 0,
+                .hwnd = (uint64_t)(uintptr_t)wnd, .flags = flags,
                 .hasSrc = src ? 1u : 0u, .hasDst = dst ? 1u : 0u,
                 .sourceHandleIndex = 0u, .src = src ? cs : D9CRect{},
                 .dst = dst ? cd : D9CRect{}},
@@ -2594,14 +2607,20 @@ public:
                 dxmt9ElapsedMs(presentTimingAppendEnd, presentTimingFlushEnd));
         }
         if (SUCCEEDED(flushHr)) {
-            logVsConstSetterRangePerf("present");
-            logPeRecorderStats("present");
+            logVsConstSetterRangePerf(statsLabel);
+            logPeRecorderStats(statsLabel);
             markPePresentReturnedForCadence();
             notePeStatsDecimationPresent();
             notePeThreadSamplerPresent();
             notePeCopyMaterializationPresent();
         }
         return flushHr;
+    }
+
+    HRESULT STDMETHODCALLTYPE Present(const RECT* src, const RECT* dst,
+                                       HWND wnd, const RGNDATA* dirty) noexcept override {
+        dxmt9PeSetCurrentCallName("Present");
+        return presentRecordedChunk(src, dst, wnd, dirty, 0u, "present");
     }
 
     HRESULT STDMETHODCALLTYPE GetBackBuffer(UINT sc, UINT idx,

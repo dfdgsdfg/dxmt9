@@ -402,14 +402,15 @@ HResult Texture::enqueueGenerateMipSubLevels() {
   return D3D_OK;
 }
 
-void Texture::syncLevelToBackend(u32 subresource) {
-  if (!valid_ || !backend_ || !handle_ || subresource >= levels_.size()) {
-    return;
+std::optional<Texture::InlineUploadData> Texture::prepareInlineUpload(
+    u32 subresource) const {
+  if (!valid_ || subresource >= levels_.size()) {
+    return std::nullopt;
   }
-  const auto &storage = levels_[subresource];
+  const auto& storage = levels_[subresource];
   if (storage.bytes.empty() || storage.width == 0 || storage.height == 0 ||
       storage.pitch == 0) {
-    return;
+    return std::nullopt;
   }
   if (const auto wanted = detail::textureDumpHandle();
       wanted && *wanted == handle_.value) {
@@ -459,10 +460,27 @@ void Texture::syncLevelToBackend(u32 subresource) {
           storage.bytes.size());
     }
   }
+  return InlineUploadData{
+      .width = storage.width,
+      .height = storage.height,
+      .depth = storage.depth,
+      .pitch = storage.pitch,
+      .slicePitch = storage.slicePitch,
+      .bytes = std::span<const u8>(storage.bytes.data(), storage.bytes.size()),
+  };
+}
+
+void Texture::syncLevelToBackend(u32 subresource) {
+  if (!backend_ || !handle_) {
+    return;
+  }
+  const auto prepared = prepareInlineUpload(subresource);
+  if (!prepared) {
+    return;
+  }
   backend_->uploadTextureLevel(
-      handle_, subresource, storage.width, storage.height, storage.depth,
-      storage.pitch, storage.slicePitch,
-      std::span<const u8>(storage.bytes.data(), storage.bytes.size()));
+      handle_, subresource, prepared->width, prepared->height, prepared->depth,
+      prepared->pitch, prepared->slicePitch, prepared->bytes);
 }
 
 void Texture::invalidate() {

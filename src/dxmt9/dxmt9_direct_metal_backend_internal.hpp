@@ -47,7 +47,15 @@ public:
   void setDeferTailCommit(bool defer) noexcept { deferTailCommit_ = defer; }
   bool hasOpenRenderPass() const noexcept { return renderPassOpen_; }
   bool flushDeferredTail(std::uint64_t seq);
+  bool commitOrphanActiveCommandBuffer();
   bool hasDeferredTail() const noexcept { return deferredTailSeq_ != 0; }
+  bool hasActiveCommandBuffer() const noexcept {
+    return static_cast<bool>(activeCommandBuffer_);
+  }
+  bool encodeInlineTextureUpload(core::TextureHandle handle, std::uint32_t level,
+      std::uint32_t width, std::uint32_t height, std::uint32_t depth,
+      std::uint32_t pitch, std::uint32_t slicePitch,
+      std::span<const std::uint8_t> bytes);
 
 
   bool openRenderPass(const std::array<core::Handle, 4>& rts, core::Handle ds,
@@ -384,6 +392,9 @@ private:
   std::array<core::Handle, 4> activeRts_{};
   core::Handle activeDs_{};
 
+  std::vector<resources::Pool::StagingCopy> cbInlineStagingCopies_;
+  std::shared_ptr<std::atomic<bool>> chunkPrefixFailed_;
+  bool activeCbHasEncodedWork_ = false;
   bool deferTailCommit_ = false;
   std::uint64_t deferredTailSeq_ = 0;
   std::uint32_t committedSubCbs_ = 0;

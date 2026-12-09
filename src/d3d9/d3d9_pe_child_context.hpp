@@ -94,6 +94,9 @@ struct D3D9PePresentationContext {
   void LockStateBlockOperationForChild() noexcept;
   void UnlockStateBlockOperationForChild() noexcept;
   D3D9PeSurfaceTextureContext *surfaceTextureContextForChild() noexcept;
+  HRESULT PresentPrimarySwapChainForChild(const RECT *src, const RECT *dst,
+                                          HWND wnd, const RGNDATA *dirty,
+                                          DWORD flags) noexcept;
 };
 
 struct D3D9PeShaderDeclarationContext {

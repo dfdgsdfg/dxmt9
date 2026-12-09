@@ -328,6 +328,7 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
   boundTexShapes_ = {};
   resetPerPassEncoderBindings();
   renderPassOpen_ = true;
+  activeCbHasEncodedWork_ = true;
   activeColorStorePendingMask_ = colorStorePendingMask;
   activeDepthStorePending_ = depthStorePending;
   activeStencilStorePending_ = stencilStorePending;
@@ -535,6 +536,7 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
             [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipeline)];
             drawRects(encoder, *s);
             [encoder endEncoding];
+            activeCbHasEncodedWork_ = true;
             ok = true;
           }
         }
@@ -605,6 +607,7 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
         [encoder setStencilReferenceValue:static_cast<std::uint8_t>(clear.stencil & 0xffu)];
         drawRects(encoder, *s);
         [encoder endEncoding];
+        activeCbHasEncodedWork_ = true;
         dsOk = true;
       }
     }

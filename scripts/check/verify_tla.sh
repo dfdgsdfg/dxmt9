@@ -61,12 +61,14 @@ normal_models=(
   SurfaceUploadRing
   CrossChunkRenderGraph
   AsyncPsoPrefetch
+  InlineTextureStaging
+  PresentCbSplit
 )
 
-expected_normal_count=51
+expected_normal_count=53
 expected_progress_count=4
-expected_counterexample_count=129
-expected_cfg_count=184
+expected_counterexample_count=133
+expected_cfg_count=190
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -239,6 +241,10 @@ counterexample_models=(
   "AsyncPsoPrefetch|.prefetch-overflow.counterexample|Invariant PrefetchCapBounded is violated"
   "AsyncPsoPrefetch|.fifo-starves-urgent.counterexample|Invariant UrgentNoHeadOfLineBlock is violated"
   "AsyncPsoPrefetch|.admit-after-shutdown.counterexample|Invariant NoAdmitAfterShutdown is violated"
+  "InlineTextureStaging|.direct-replace-while-gpu-reading.counterexample|Invariant NoWriteWhileGpuReading is violated"
+  "InlineTextureStaging|.skip-relock-wait.counterexample|Invariant NoConcurrentHostAndStagingRead is violated"
+  "PresentCbSplit|.complete-before-offscreen.counterexample|Invariant CompleteOnlyAfterAllPrefixAndPresent is violated"
+  "PresentCbSplit|.drop-prefix-error.counterexample|Invariant NoDroppedPrefixError is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept

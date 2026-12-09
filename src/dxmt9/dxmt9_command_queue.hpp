@@ -96,6 +96,8 @@ class CommandQueue {
       std::uint32_t backBufferCount, bool displaySyncEnabled);
   void abortPresentOrdinalWaits();
   void notePresentDequeued(std::uint64_t seqId);
+  void noteOrphanBlitSubmitted() noexcept;
+  void completeOrphanBlit(bool succeeded) noexcept;
   wsi::QuiescenceDisposition beginWsiQuiescence() noexcept;
   wsi::QuiescenceDisposition beginFinalWsiQuiescence() noexcept;
   void endWsiQuiescence() noexcept;
@@ -120,6 +122,8 @@ class CommandQueue {
   // Queue progress exposes FIFO ordinals (including CPU mutations), not
   // encoded chunk sequences. Publish the latter only after tail submission.
   std::atomic<std::uint64_t> directEncodedSeqId_{0};
+  std::atomic<std::uint64_t> orphanBlitSubmitted_{0};
+  std::atomic<std::uint64_t> orphanBlitCompleted_{0};
   direct_wire::DirectEncodeDefaults directEncodeDefaults_{}; // Protected by mutex_.
   std::atomic<bool> directEncodeResetPending_{false};
   std::atomic<bool> queryPendingTerminal_{false};

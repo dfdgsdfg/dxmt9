@@ -199,6 +199,24 @@ CommandQueue::InitializerFlush CommandQueue::flushInitializerUploads() {
 
 namespace {
 
+bool encodeInlineTextureTrampoline(
+    void* encoderCtx,
+    core::TextureHandle handle,
+    std::uint32_t level,
+    std::uint32_t width,
+    std::uint32_t height,
+    std::uint32_t depth,
+    std::uint32_t pitch,
+    std::uint32_t slicePitch,
+    const std::uint8_t* bytes,
+    std::size_t byteCount) noexcept {
+  auto* ops = static_cast<direct_wire::MetalDirectBackendOps*>(encoderCtx);
+  return ops != nullptr &&
+      ops->encodeInlineTextureUpload(
+          handle, level, width, height, depth, pitch, slicePitch,
+          std::span<const std::uint8_t>(bytes, byteCount));
+}
+
 bool unretainedCommandBufferEnabled() noexcept {
   static const bool enabled = []() noexcept {
     const char* value = std::getenv("DXMT9_UNRETAINED_CB");
@@ -254,14 +272,35 @@ bool CommandQueue::drainDirectEncodeQueue() {
   const auto target = progress.lastAdmittedSeqId;
   // Every admitted chunk commits a tail CB that publishes this waterline.
   // CPU-only managed mutations are already covered by waitDrained().
-  if (completedSeqIdAcquire() < target) {
+  if (completedSeqIdAcquire() < target ||
+      orphanBlitCompleted_.load(std::memory_order_acquire) <
+          orphanBlitSubmitted_.load(std::memory_order_acquire)) {
     directEncodeQueue_.requestFlush();
     std::unique_lock lock(mutex_);
     presentCompletedCv_.wait(lock, [&] {
-      return completedSeqIdAcquire() >= target || queryPendingTerminal_.load();
+      return (completedSeqIdAcquire() >= target &&
+              orphanBlitCompleted_.load(std::memory_order_acquire) >=
+                  orphanBlitSubmitted_.load(std::memory_order_acquire)) ||
+             queryPendingTerminal_.load();
     });
   }
-  return !directEncodeQueue_.progress().failStop && completedSeqIdAcquire() >= target;
+  return !directEncodeQueue_.progress().failStop &&
+      completedSeqIdAcquire() >= target &&
+      orphanBlitCompleted_.load(std::memory_order_acquire) >=
+          orphanBlitSubmitted_.load(std::memory_order_acquire);
+}
+
+void CommandQueue::noteOrphanBlitSubmitted() noexcept {
+  orphanBlitSubmitted_.fetch_add(1, std::memory_order_acq_rel);
+}
+
+void CommandQueue::completeOrphanBlit(bool succeeded) noexcept {
+  if (!succeeded) {
+    completeDirectWireChunk(0, false, 0, false);
+    return;
+  }
+  orphanBlitCompleted_.fetch_add(1, std::memory_order_acq_rel);
+  presentCompletedCv_.notify_all();
 }
 
 bool CommandQueue::waitDirectEncodeSeq(std::uint64_t waitSeq) {
@@ -357,7 +396,17 @@ void CommandQueue::runDirectWireEncodeLoop() {
         progress.presentCompletedSeqId);
   };
   const auto flushDeferred = [&]() -> bool {
-    if (!lastDeferredSeq) return true;
+    if (!lastDeferredSeq) {
+      if (!ops.hasActiveCommandBuffer()) {
+        return true;
+      }
+      if (encoder.state().passOpen && !ops.hasOpenRenderPass()) {
+        encoder.noteExternalRenderPassClosed();
+      } else if (encoder.state().passOpen) {
+        (void)encoder.finishDeferredPass(ops);
+      }
+      return ops.commitOrphanActiveCommandBuffer();
+    }
     const auto first = firstDeferredSeq;
     const auto committedSeq = lastDeferredSeq;
     const bool passOk = encoder.finishDeferredPass(ops);
@@ -373,7 +422,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
     return true;
   };
   while (true) {
-    if (lastDeferredSeq != 0) {
+    if (lastDeferredSeq != 0 || ops.hasActiveCommandBuffer()) {
       const auto dq = directEncodeQueue_.dequeueNextWireChunkForDeferred(
           item, std::chrono::milliseconds(kDeferredCbTimeoutMs),
           lastDeferredSeq, false);
@@ -444,8 +493,16 @@ void CommandQueue::runDirectWireEncodeLoop() {
         succeeded = false;
       }
     } else if (auto* texUpload = std::get_if<direct_wire::DirectTextureUploadTask>(&item.payload)) {
-      if (!flushDeferred()) return;
-      succeeded = texUpload->applyFn && texUpload->applyFn(texUpload->applyCtx);
+      if (texUpload->inlineApplyFn) {
+        succeeded = texUpload->inlineApplyFn(
+            texUpload->applyCtx, &encodeInlineTextureTrampoline, &ops);
+        if (encoder.state().passOpen && !ops.hasOpenRenderPass()) {
+          encoder.noteExternalRenderPassClosed();
+        }
+      } else {
+        if (!flushDeferred()) return;
+        succeeded = texUpload->applyFn && texUpload->applyFn(texUpload->applyCtx);
+      }
     } else {
       auto& chunk = std::get<direct_wire::ValidatedWireChunk>(item.payload);
       // Stamp before encoding can commit a tail CB and race its completion.

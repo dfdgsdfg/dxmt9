@@ -1044,10 +1044,52 @@ bool executeTextureUploadTask(void* ctx) noexcept {
   return true;
 }
 
+bool executeTextureUploadInlineTask(
+    void* ctx,
+    dxmt9::direct_wire::DirectInlineTextureEncodeFn encodeFn,
+    void* encoderCtx) noexcept {
+  auto* state = static_cast<TextureUploadTaskState*>(ctx);
+  if (!state || !state->texture) {
+    if (state) {
+      state->markCompletedOnce();
+    }
+    return false;
+  }
+  if (state->hasShadow) {
+    if (state->shadow.deferredNativeBacking) {
+      state->shadow.nativePtr =
+          state->texture->ensureAndGetLevelData(state->subresource);
+      state->shadow.deferredNativeBacking = false;
+    }
+    if (state->shadow.nativePtr && state->shadow.shadow.ptr) {
+      copyShadowToNative(state->shadow);
+    }
+    if (state->shadow.shadow) {
+      releaseLow4GB(state->shadow.shadow);
+      state->shadow.shadow = {};
+    }
+  }
+  bool ok = true;
+  if (const auto prepared = state->texture->prepareInlineUpload(state->subresource);
+      prepared && encodeFn) {
+    ok = encodeFn(
+        encoderCtx, state->texture->handle(), state->subresource,
+        prepared->width, prepared->height, prepared->depth,
+        prepared->pitch, prepared->slicePitch,
+        prepared->bytes.data(), prepared->bytes.size());
+  }
+  // Host storage has already been copied into an immutable Metal staging
+  // texture before encodeFn returns, so re-lock waiters can proceed now
+  // without waiting for GPU completion.
+  state->markCompletedOnce();
+  return ok;
+}
+
 bool tryEnqueueOffloadedTextureUnlock(D9CTexture* tex,
                                       uint32_t level,
                                       ShadowLock* shadow,
                                       bool isDynamic) {
+  (void)isDynamic;
   if (!tex || !tex->obj || !tex->device ||
       !tex->device->directWireEnabled || tex->palettized || tex->sharedOpened) {
     return false;
@@ -1087,6 +1129,10 @@ bool tryEnqueueOffloadedTextureUnlock(D9CTexture* tex,
 
   dxmt9::direct_wire::DirectTextureUploadTask task;
   task.applyFn = &executeTextureUploadTask;
+  if ((tex->obj->desc().usage &
+       (dxmt9::core::UsageRenderTarget | dxmt9::core::UsageDepthStencil)) == 0u) {
+    task.inlineApplyFn = &executeTextureUploadInlineTask;
+  }
   task.applyCtx = state.get();
   task.uploadBytes = uploadBytes;
   task.stateOwner = state;

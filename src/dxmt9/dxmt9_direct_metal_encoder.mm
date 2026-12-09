@@ -49,11 +49,14 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters, bool si
   failed_ = false;
   if (!deferredTailSeq_) {
     committedPrefixFence_ = {};
-    activeCommandBuffer_ = {};
-    activeCommandBufferOwner_ = {};
-  } else if (activeCommandBuffer_) {
-    // A later chunk may introduce freshly initialized resources even though
-    // it reuses the earlier chunk's command buffer. Order those uploads too.
+    if (!activeCommandBuffer_) {
+      activeCbHasEncodedWork_ = false;
+    }
+    chunkPrefixFailed_ = std::make_shared<std::atomic<bool>>(false);
+  }
+  if (activeCommandBuffer_) {
+    // A later chunk (or a chunk merging onto an orphan inline upload CB) may
+    // introduce freshly initialized resources. Order those uploads too.
     const auto uploads = queue_.flushInitializerUploads();
     // No new uploads means this CB already waits on the returned old value.
     if (uploads.didFlush && uploads.event && uploads.value) {
@@ -120,6 +123,50 @@ void MetalDirectBackendOps::returnVisibilityBuffersToPool(
   }
 }
 
+bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
+  if (!activeCommandBuffer_) {
+    return true;
+  }
+  if (renderPassOpen_) {
+    closeRenderPass();
+  }
+  if (!activeCbHasEncodedWork_ && cbInlineStagingCopies_.empty() &&
+      occlusionContributions_.empty() && cbVisibilityBuffers_.empty()) {
+    activeCommandBuffer_ = {};
+    activeCommandBufferOwner_ = {};
+    committedPrefixFence_ = {};
+    return true;
+  }
+  auto inlineCopies = std::make_shared<std::vector<resources::Pool::StagingCopy>>(
+      std::move(cbInlineStagingCopies_));
+  cbInlineStagingCopies_.clear();
+  auto visBuffers = std::move(cbVisibilityBuffers_);
+  cbVisibilityBuffers_.clear();
+  activeCbVisibility_ = {};
+  activeCbVisibilityNextSlot_ = 0;
+  const auto visPool = visibilityPool_;
+  CommandQueue* queue = &queue_;
+  id<MTLCommandBuffer> native = (__bridge id<MTLCommandBuffer>)(void*)activeCommandBuffer_.handle;
+  queue_.noteOrphanBlitSubmitted();
+  [native addCompletedHandler:^(id<MTLCommandBuffer> completed) {
+    const bool ok = completed.status == MTLCommandBufferStatusCompleted;
+    inlineCopies->clear();
+    if (!visBuffers.empty()) {
+      auto owned = visBuffers;
+      returnVisibilityBuffersToPool(visPool, std::move(owned));
+    }
+    queue->completeOrphanBlit(ok);
+  }];
+  retireConstRingCbSpans(0u, false, false);
+  queue_.commitResidencySetIfDirty();
+  [native commit];
+  activeCommandBuffer_ = {};
+  activeCommandBufferOwner_ = {};
+  committedPrefixFence_ = {};
+  activeCbHasEncodedWork_ = false;
+  return true;
+}
+
 bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
     bool present, std::uint64_t ordinal) {
   if (failed_) return logDirectWireFailure(seq);
@@ -138,9 +185,20 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       activeCbVisibilityNextSlot_ = 0;
       const auto visPool = visibilityPool_;
       const bool recordPerf = countersEnabled_;
+      auto inlineCopies = std::make_shared<std::vector<resources::Pool::StagingCopy>>(
+          std::move(cbInlineStagingCopies_));
+      cbInlineStagingCopies_.clear();
+      if (!chunkPrefixFailed_) {
+        chunkPrefixFailed_ = std::make_shared<std::atomic<bool>>(false);
+      }
+      const auto prefixFailed = chunkPrefixFailed_;
       id<MTLCommandBuffer> native = (__bridge id<MTLCommandBuffer>)(void*)activeCommandBuffer_.handle;
       [native addCompletedHandler:^(id<MTLCommandBuffer> completed) {
         const bool ok = completed.status == MTLCommandBufferStatusCompleted;
+        inlineCopies->clear();
+        if (!ok && prefixFailed) {
+          prefixFailed->store(true, std::memory_order_release);
+        }
         if (!contributions.empty()) {
           resolveOcclusionContributions(contributions, ok);
         }
@@ -168,8 +226,17 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       ++committedSubCbs_;
       activeCommandBuffer_ = {};
       activeCommandBufferOwner_ = {};
+      activeCbHasEncodedWork_ = false;
     }
     return true;
+  }
+  // Commit accumulated offscreen rendering BEFORE acquiring CAMetalDrawable so
+  // the GPU starts offscreen passes immediately while nextDrawable waits or
+  // completes on a separate lightweight Present CB.
+  if (stagedPresentPending_ && activeCommandBuffer_ && activeCbHasEncodedWork_) {
+    if (!commitSubCommandBuffer(false, seq, false, 0)) {
+      return false;
+    }
   }
   if (!ensureActiveCommandBuffer()) return logDirectWireFailure(seq);
   if (stagedPresentPending_) {
@@ -201,10 +268,15 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
   const auto visPool = visibilityPool_;
   CommandQueue* queue = &queue_;
   const auto prefix = committedPrefixFence_;
+  const auto prefixFailed = std::move(chunkPrefixFailed_);
+  auto inlineCopies = std::make_shared<std::vector<resources::Pool::StagingCopy>>(
+      std::move(cbInlineStagingCopies_));
+  cbInlineStagingCopies_.clear();
   const bool recordPerf = countersEnabled_;
   id<MTLCommandBuffer> native = (__bridge id<MTLCommandBuffer>)(void*)activeCommandBuffer_.handle;
   [native addCompletedHandler:^(id<MTLCommandBuffer> completed) {
     const bool selfOk = completed.status == MTLCommandBufferStatusCompleted;
+    inlineCopies->clear();
     if (!contributions.empty()) {
       resolveOcclusionContributions(contributions, selfOk);
     }
@@ -225,8 +297,10 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       if (gpuStart > 0.0 && gpuEnd > gpuStart)
         perf::countGpuCommandBufferTime(static_cast<std::uint64_t>((gpuEnd - gpuStart) * 1.0e9));
     }
+    const bool prefixLatchOk =
+        !prefixFailed || !prefixFailed->load(std::memory_order_acquire);
     queue->completeDirectWireChunk(seq, present, ordinal,
-        selfOk &&
+        selfOk && prefixLatchOk &&
         (!prefix ||
          [metal_direct::mtlCommandBuffer(WMT::CommandBuffer{prefix.handle}) status] ==
              MTLCommandBufferStatusCompleted));
@@ -237,6 +311,8 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
   activeCommandBuffer_ = {};
   activeCommandBufferOwner_ = {};
   committedPrefixFence_ = {};
+  chunkPrefixFailed_.reset();
+  activeCbHasEncodedWork_ = false;
   deferredTailSeq_ = 0;
   ++committedSubCbs_;
   return true;
@@ -252,11 +328,14 @@ bool MetalDirectBackendOps::drainCommittedPrefixFence() {
       c.scope->results[i]->pending.fetch_sub(1, std::memory_order_release);
   }
   occlusionContributions_.clear();
+  cbInlineStagingCopies_.clear();
   cbVisibilityBuffers_.clear();
   activeCbVisibility_ = {};
   activeCbVisibilityNextSlot_ = 0;
   activeCommandBuffer_ = {};
   activeCommandBufferOwner_ = {};
+  activeCbHasEncodedWork_ = false;
+  chunkPrefixFailed_.reset();
   retireConstRingCbSpans(0u, false, true);
   // A fresh same-queue fence also covers earlier chunks when this chunk
   // failed before its first prefix. It never publishes a successful tail.
