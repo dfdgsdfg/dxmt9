@@ -32,8 +32,6 @@ Low4GBBackingOps getLow4GBBackingOps() noexcept {
 
 bool low4GBTextureBackingEnabled() noexcept {
   static const bool enabled = []() noexcept {
-    const char* env = std::getenv("DXMT9_WOW64_LOW4GB_TEXTURE_BACKING");
-    if (!env || !*env) return true;
     return dxmt9::util::getenvFlag("DXMT9_WOW64_LOW4GB_TEXTURE_BACKING");
   }();
   return enabled;
