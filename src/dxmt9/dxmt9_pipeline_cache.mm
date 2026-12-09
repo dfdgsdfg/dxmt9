@@ -7,7 +7,9 @@
 #include "dxmt9_ffp_shaders.hpp"
 #include "dxmt9_format_convert.hpp"
 #include "dxmt9_metal_async_compile.hpp"
+#include "dxmt9_metal_direct.hpp"
 #include "dxmt9_metal_labels.hpp"
+#include "../winemetal/unix/winemetal_sampling_lineage.hpp"
 #include "dxmt9_perf_counters.hpp"
 #include "dxmt9_pso_cache_diagnostics.hpp"
 #include "dxmt9_resource_pool.hpp"
@@ -1424,7 +1426,9 @@ DepthStencilLookup Cache::depthStencilStateHandleFor(WMT::Device& device,
     applyFace(info.front_stencil, key.front);
     applyFace(info.back_stencil, key.back.enabled ? key.back : key.front);
   }
-  auto state = device.newDepthStencilState(info);
+  auto state = dxmt9::diagnostics::metalSamplingLineageEnabled()
+      ? device.newDepthStencilState(info)
+      : metal_direct::newDepthStencilStateDirect(device, info);
   auto [it, inserted] = depth.emplace(key, state);
   (void)inserted;
   return DepthStencilLookup{
@@ -1476,7 +1480,9 @@ Cache::samplerStateFor(WMT::Reference<WMT::Device> device,
   auto info = dxmt9::encoders::makeSamplerInfo(states, lodMinClamp);
   info.support_argument_buffers = supportArgumentBuffers;
   DXMT_ASSERT(device && "samplerStateFor called with stale/null Metal device handle");
-  auto state = device.newSamplerState(info);
+  auto state = dxmt9::diagnostics::metalSamplingLineageEnabled()
+      ? device.newSamplerState(info)
+      : metal_direct::newSamplerStateDirect(device, info);
   sampler.emplace(std::move(key), state);
   return state;
 }
@@ -1503,8 +1509,8 @@ Cache::getOrBuildFillPipeline(WMT::Reference<WMT::Device> device,
     if (!vsLib || !fsLib) {
       return WMT::Reference<WMT::RenderPipelineState>{};
     }
-    auto vs = vsLib.newFunction("dxmt9_vs");
-    auto fs = fsLib.newFunction("dxmt9_fs");
+    auto vs = metal_direct::newFunctionDirect(vsLib, "dxmt9_vs");
+    auto fs = metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
     WMTRenderPipelineInfo info{};
     info.max_tessellation_factor = 1;
     info.vertex_function = vs.handle;
@@ -1562,8 +1568,8 @@ Cache::getOrBuildDepthStencilClearPipeline(
         if (!vsLib || !fsLib) {
           return WMT::Reference<WMT::RenderPipelineState>{};
         }
-        auto vs = vsLib.newFunction("dxmt9_vs");
-        auto fs = fsLib.newFunction("dxmt9_fs");
+        auto vs = metal_direct::newFunctionDirect(vsLib, "dxmt9_vs");
+        auto fs = metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
         WMTRenderPipelineInfo info{};
         info.max_tessellation_factor = 1;
         info.vertex_function = vs.handle;
@@ -1611,8 +1617,8 @@ Cache::getOrBuildStretchPipeline(WMT::Reference<WMT::Device> device,
     auto vsLib = shaders::makeLibrary(device, shaders::makeTexturedVertexSource(shaders::makeHash("stretch")));
     auto fsLib = shaders::makeLibrary(device, shaders::makeTexturedFragmentSource(shaders::makeHash("stretch")));
     if (!vsLib || !fsLib) return WMT::Reference<WMT::RenderPipelineState>{};
-    auto vs = vsLib.newFunction("dxmt9_vs");
-    auto fs = fsLib.newFunction("dxmt9_fs");
+    auto vs = metal_direct::newFunctionDirect(vsLib, "dxmt9_vs");
+    auto fs = metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
     WMTRenderPipelineInfo info{};
     info.max_tessellation_factor = 1;
     info.vertex_function = vs.handle;
@@ -1771,7 +1777,7 @@ Cache::getOrBuildDrawPipelineHandle(WMT::Reference<WMT::Device> device,
             logPipelineBuildFailureOnce("tile-library", sourceKey, sourceKey.tileSourceHash);
             return WMT::Reference<WMT::RenderPipelineState>{};
           }
-          auto tileFn = tileLib.newFunction("ffp_tile");
+          auto tileFn = metal_direct::newFunctionDirect(tileLib, "ffp_tile");
           if (!tileFn) {
             countPipelineBuildFailure(PipelineBuildFailureStage::Function);
             logPipelineBuildFailureOnce("tile-function", sourceKey, sourceKey.tileSourceHash);
@@ -1794,13 +1800,12 @@ Cache::getOrBuildDrawPipelineHandle(WMT::Reference<WMT::Device> device,
             desc.color_attachment_pixel_formats[i] = WMTPixelFormatInvalid;
           }
           desc.color_attachment_count = attachmentCount;
-          WMT::Error err{};
           perf::countPipelineBuild(perf::PipelineKind::Draw);
           perf::countColdCompileAfterWarm();
           traceDrawPipelineBuild("before-tile-pso",
                                  sourceKey,
                                  sourceKey.tileSourceHash);
-          auto pso = device.newRenderPipelineState(desc, err);
+          auto pso = metal_direct::newTileRenderPipelineStateDirect(device, desc);
           traceDrawPipelineBuild(pso ? "after-tile-pso-ok" : "after-tile-pso-fail",
                                  sourceKey,
                                  sourceKey.tileSourceHash);
@@ -1881,9 +1886,9 @@ Cache::getOrBuildDrawPipelineHandle(WMT::Reference<WMT::Device> device,
               WMT::Reference<WMT::Library> fsLib{};
               if (!sourceKey.fragmentlessDepthOnly) fsLib = fragmentLibrary.get();
               if (!vsLib || (!sourceKey.fragmentlessDepthOnly && !fsLib)) return;
-              auto vs = vsLib.newFunction("dxmt9_vs");
+              auto vs = metal_direct::newFunctionDirect(vsLib, "dxmt9_vs");
               WMT::Reference<WMT::Function> fs{};
-              if (!sourceKey.fragmentlessDepthOnly) fs = fsLib.newFunction("dxmt9_fs");
+              if (!sourceKey.fragmentlessDepthOnly) fs = metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
               if (!vs || (!sourceKey.fragmentlessDepthOnly && !fs)) return;
               WMTRenderPipelineInfo info{};
               fillDrawRenderPipelineInfo(
@@ -1917,10 +1922,10 @@ Cache::getOrBuildDrawPipelineHandle(WMT::Reference<WMT::Device> device,
               promise->set_value({});
               return;
             }
-            auto vs = vsLib.newFunction("dxmt9_vs");
+            auto vs = metal_direct::newFunctionDirect(vsLib, "dxmt9_vs");
             WMT::Reference<WMT::Function> fs{};
             if (!sourceKey.fragmentlessDepthOnly) {
-              fs = fsLib.newFunction("dxmt9_fs");
+              fs = metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
             }
             if (!vs || (!sourceKey.fragmentlessDepthOnly && !fs)) {
               countPipelineBuildFailure(PipelineBuildFailureStage::Function);
@@ -1987,10 +1992,10 @@ Cache::getOrBuildDrawPipelineHandle(WMT::Reference<WMT::Device> device,
                                                  : sourceKey.fragmentSourceHash);
               return WMT::Reference<WMT::RenderPipelineState>{};
             }
-            auto vs = vsLib.newFunction("dxmt9_vs");
+            auto vs = metal_direct::newFunctionDirect(vsLib, "dxmt9_vs");
             WMT::Reference<WMT::Function> fs{};
             if (!sourceKey.fragmentlessDepthOnly) {
-              fs = fsLib.newFunction("dxmt9_fs");
+              fs = metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
             }
             if (!vs || (!sourceKey.fragmentlessDepthOnly && !fs)) {
               countPipelineBuildFailure(PipelineBuildFailureStage::Function);
@@ -2099,8 +2104,8 @@ buildPresentPipeline(WMT::Reference<WMT::Device> device, bool opaqueAlpha,
                                           shaders::makeHash(opaqueAlpha ? "present-opaque" : "present"),
                                           opaqueAlpha));
     if (!vsLib || !fsLib) return WMT::Reference<WMT::RenderPipelineState>{};
-    auto vs = vsLib.newFunction("dxmt9_vs");
-    auto fs = fsLib.newFunction("dxmt9_fs");
+    auto vs = metal_direct::newFunctionDirect(vsLib, "dxmt9_vs");
+    auto fs = metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
     WMTRenderPipelineInfo info{};
     info.max_tessellation_factor = 1;
     info.vertex_function = vs.handle;
@@ -2136,8 +2141,8 @@ buildGammaApplyPresentPipeline(WMT::Reference<WMT::Device> device, bool opaqueAl
                                           shaders::makeHash(opaqueAlpha ? "present-gamma-opaque" : "present-gamma"),
                                           opaqueAlpha));
     if (!vsLib || !fsLib) return WMT::Reference<WMT::RenderPipelineState>{};
-    auto vs = vsLib.newFunction("dxmt9_vs");
-    auto fs = fsLib.newFunction("dxmt9_fs");
+    auto vs = metal_direct::newFunctionDirect(vsLib, "dxmt9_vs");
+    auto fs = metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
     WMTRenderPipelineInfo info{};
     info.max_tessellation_factor = 1;
     info.vertex_function = vs.handle;

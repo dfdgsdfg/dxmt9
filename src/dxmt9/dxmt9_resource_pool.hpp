@@ -374,6 +374,9 @@ struct TextureRecord {
   // owning MTLHeap).
   bool isHeapBacked = false;
   WMT::Heap heap{};
+  u64 gpuResourceId = 0u;
+  u64 shaderReadGpuResourceId = 0u;
+  u64 srgbShaderReadGpuResourceId = 0u;
 };
 
 inline WMT::Texture textureForShaderRead(const TextureRecord& record, bool srgb = false) noexcept {
@@ -382,6 +385,13 @@ inline WMT::Texture textureForShaderRead(const TextureRecord& record, bool srgb 
   }
   return record.shaderReadTexture ? WMT::Texture{record.shaderReadTexture.handle}
                                   : WMT::Texture{record.texture.handle};
+}
+
+inline u64 textureGpuResourceIdForShaderRead(const TextureRecord& record, bool srgb = false) noexcept {
+  if (srgb && record.srgbShaderReadTexture) {
+    return record.srgbShaderReadGpuResourceId;
+  }
+  return record.shaderReadTexture ? record.shaderReadGpuResourceId : record.gpuResourceId;
 }
 
 struct SurfaceRecord {
