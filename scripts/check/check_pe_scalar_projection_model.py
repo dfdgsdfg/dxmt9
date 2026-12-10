@@ -181,7 +181,7 @@ def main() -> int:
             "default-off scalar observer gate is missing")
     require("scalarSemanticObserver = false" in diagnostics_state,
             "scalar observer config must default off")
-    require("strictlyOrdered(state.renderStates" in producer_cpp and
+    require(re.search(r"strictlyOrdered\(\s*state\.renderStates", producer_cpp) is not None and
             "pending != entry.value" in producer_cpp,
             "default production order/value preflight is missing")
     require("sizeof(PeRecorderState) == 107480u" in recorder_state and

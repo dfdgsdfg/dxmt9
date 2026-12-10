@@ -42,7 +42,7 @@ flowchart LR
     VER2 -->|"Oracle / Fallback"| MSL["MSL Emitter\n(emitSsaIrToMsl)"]
     VER2 -->|"Opt-In DXMT9_SHADER_AIR_BACKEND=1"| AIR["Clean-Room AIR Emitter\n(dxmt9_shader_air_emitter.cpp)"]
     AIR --> BCW["Bitcode + MTLB Writer\n(dxmt9_air_bitcode_writer.cpp)"]
-    MSL -->|"newLibraryWithSource:"| LIB["MTLLibrary / BinaryArchive"]
+    MSL -->|"MTL4Compiler newLibraryWithDescriptor:"| LIB["MTLLibrary / BinaryArchive"]
     BCW -->|"newLibraryWithData:"| LIB
     LIB --> AGX["Apple AGX PSO / Hardware"]
 ```

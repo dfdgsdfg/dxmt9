@@ -14,19 +14,25 @@
  *    cross-chunk sample in Chunk1 -> ObservedMemoryMatchesReference violated.
  *  - IgnorePresentRead = TRUE: discards Color0 before Present ->
  *    ObservedMemoryMatchesReference violated.
+ *  - DiscardOnPartialSurfaceOp = TRUE: discards Color0 before a partial
+ *    ColorFill or self-copy StretchRect -> ObservedMemoryMatchesReference violated.
  *)
 EXTENDS Naturals
 
 CONSTANTS
   IgnoreLookaheadSample,
-  IgnorePresentRead
+  IgnorePresentRead,
+  DiscardOnPartialSurfaceOp
 
 ASSUME IgnoreLookaheadSample \in BOOLEAN
 ASSUME IgnorePresentRead \in BOOLEAN
+ASSUME DiscardOnPartialSurfaceOp \in BOOLEAN
 
 Attachments == {"Color0", "Depth"}
 Chunk1Ops == {
   "FullClearAll",
+  "FullSurfaceOpOverwriteColor",
+  "PartialSurfaceOpColor",
   "SampleColorThenClearAll",
   "SampleDepthThenClearAll",
   "PassLoadBoth",
@@ -58,6 +64,9 @@ TypeInvariant ==
 
 LiveBeforeChunk1(op) ==
   CASE op = "FullClearAll" -> {}
+    [] op = "FullSurfaceOpOverwriteColor" -> {"Depth"}
+    [] op = "PartialSurfaceOpColor" ->
+         IF DiscardOnPartialSurfaceOp THEN {"Depth"} ELSE {"Color0", "Depth"}
     [] op = "SampleColorThenClearAll" ->
          IF IgnoreLookaheadSample THEN {} ELSE {"Color0"}
     [] op = "SampleDepthThenClearAll" ->
@@ -67,6 +76,8 @@ LiveBeforeChunk1(op) ==
 
 Chunk1Reads(op) ==
   CASE op = "FullClearAll" -> {}
+    [] op = "FullSurfaceOpOverwriteColor" -> {}
+    [] op = "PartialSurfaceOpColor" -> {"Color0"}
     [] op = "SampleColorThenClearAll" -> {"Color0"}
     [] op = "SampleDepthThenClearAll" -> {"Depth"}
     [] op = "PassLoadBoth" -> {"Color0", "Depth"}
