@@ -39,6 +39,7 @@ constexpr ExecutionLane resolveExecutionLane(const char*, bool) noexcept {
 
 enum class DirectWireOpcodeClass : std::uint8_t {
   Invalid, Draw, ConstantUpload, Clear, Present, SurfaceOp, Query, Readback, ApplyState,
+  UploadCommit,
 };
 
 // Numeric V2 schema projection; native tests pin each value to device_c.h.
@@ -53,6 +54,7 @@ constexpr DirectWireOpcodeClass classifyDirectWireOpcode(std::uint32_t opcode) n
     case 26: return DirectWireOpcodeClass::Query;
     case 27: return DirectWireOpcodeClass::Readback;
     case 28: return DirectWireOpcodeClass::ApplyState;
+    case 31: return DirectWireOpcodeClass::UploadCommit;
     default: return DirectWireOpcodeClass::Invalid;
   }
 }

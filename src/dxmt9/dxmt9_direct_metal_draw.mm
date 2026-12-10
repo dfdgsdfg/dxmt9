@@ -1451,7 +1451,8 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
       }
       const auto kind = classifyDirectWireOpcode(rec.type);
       if (kind != DirectWireOpcodeClass::ApplyState && kind != DirectWireOpcodeClass::Draw) {
-        if (kind != DirectWireOpcodeClass::ConstantUpload) {
+        if (kind != DirectWireOpcodeClass::ConstantUpload &&
+            kind != DirectWireOpcodeClass::UploadCommit) {
           canBuildPso = false;
         }
         continue;

@@ -121,32 +121,32 @@ bool buildSparseStatePlan(const RecorderLockCapability& access,
       forceFullSnapshot || dxmt9PeFullSnapshotEnabled();
   plan.source_.payloads = payloads;
 
-  const auto renderStates = plan.source_.fullSnapshot
-      ? shadow.renderStateShadowTyped()
-      : plan.source_.pendingDelta.pendingRenderStatesTyped();
-  const auto textureStageStates = plan.source_.fullSnapshot
-      ? shadow.tssShadowTyped()
-      : plan.source_.pendingDelta.pendingTssTyped();
-  const auto samplerStates = plan.source_.fullSnapshot
-      ? shadow.samplerStateShadowTyped()
-      : plan.source_.pendingDelta.pendingSamplerStatesTyped();
-  const auto transforms = plan.source_.fullSnapshot
-      ? shadow.transformShadowTyped()
-      : plan.source_.pendingDelta.pendingTransformsTyped();
-  if (renderStates.size() > detail::sectionMaxCount(
+  const auto renderStateCount = plan.source_.fullSnapshot
+      ? shadow.renderStateShadowTyped().size()
+      : plan.source_.pendingDelta.pendingRenderStatesTyped().size();
+  const auto tssCount = plan.source_.fullSnapshot
+      ? shadow.tssShadowTyped().size()
+      : plan.source_.pendingDelta.pendingTssTyped().size();
+  const auto samplerStateCount = plan.source_.fullSnapshot
+      ? shadow.samplerStateShadowTyped().size()
+      : plan.source_.pendingDelta.pendingSamplerStatesTyped().size();
+  const auto transformCount = plan.source_.fullSnapshot
+      ? shadow.transformShadowTyped().size()
+      : plan.source_.pendingDelta.pendingTransformsTyped().size();
+  if (renderStateCount > detail::sectionMaxCount(
           D9C_COMMAND_CHUNK_SECTION_RENDER_STATE) ||
-      textureStageStates.size() > detail::sectionMaxCount(
+      tssCount > detail::sectionMaxCount(
           D9C_COMMAND_CHUNK_SECTION_TEXTURE_STAGE_STATE) ||
-      samplerStates.size() > detail::sectionMaxCount(
+      samplerStateCount > detail::sectionMaxCount(
           D9C_COMMAND_CHUNK_SECTION_SAMPLER_STATE) ||
-      transforms.size() > detail::sectionMaxCount(
+      transformCount > detail::sectionMaxCount(
           D9C_COMMAND_CHUNK_SECTION_TRANSFORM)) {
     return false;
   }
-  plan.source_.renderStateCount = renderStates.size();
-  plan.source_.textureStageStateCount = textureStageStates.size();
-  plan.source_.samplerStateCount = samplerStates.size();
-  plan.source_.transformCount = transforms.size();
+  plan.source_.renderStateCount = renderStateCount;
+  plan.source_.textureStageStateCount = tssCount;
+  plan.source_.samplerStateCount = samplerStateCount;
+  plan.source_.transformCount = transformCount;
 
   plan.source_.textureMask = plan.source_.fullSnapshot
       ? lowMask(D9C_DRAW_PACKET_MAX_TEXTURES)
@@ -331,22 +331,22 @@ static bool acceptSparseStatePlanWithSources(
     return false;
   }
 
-  const auto renderStates = source.fullSnapshot
-      ? shadow.renderStateShadowTyped()
-      : shadow.pendingRenderStatesTyped();
-  const auto textureStageStates = source.fullSnapshot
-      ? shadow.tssShadowTyped()
-      : shadow.pendingTssTyped();
-  const auto samplerStates = source.fullSnapshot
-      ? shadow.samplerStateShadowTyped()
-      : shadow.pendingSamplerStatesTyped();
-  const auto transforms = source.fullSnapshot
-      ? shadow.transformShadowTyped()
-      : shadow.pendingTransformsTyped();
-  if (renderStates.size() != source.renderStateCount ||
-      textureStageStates.size() != source.textureStageStateCount ||
-      samplerStates.size() != source.samplerStateCount ||
-      transforms.size() != source.transformCount) {
+  const auto renderStateCount = source.fullSnapshot
+      ? shadow.renderStateShadowTyped().size()
+      : shadow.pendingRenderStatesTyped().size();
+  const auto tssCount = source.fullSnapshot
+      ? shadow.tssShadowTyped().size()
+      : shadow.pendingTssTyped().size();
+  const auto samplerStateCount = source.fullSnapshot
+      ? shadow.samplerStateShadowTyped().size()
+      : shadow.pendingSamplerStatesTyped().size();
+  const auto transformCount = source.fullSnapshot
+      ? shadow.transformShadowTyped().size()
+      : shadow.pendingTransformsTyped().size();
+  if (renderStateCount != source.renderStateCount ||
+      tssCount != source.textureStageStateCount ||
+      samplerStateCount != source.samplerStateCount ||
+      transformCount != source.transformCount) {
     return false;
   }
 
@@ -595,17 +595,21 @@ bool buildSparseState(const PeHotStateShadow& shadow,
   out.fullSnapshot = snapshot;
 
   // --- render states -------------------------------------------------------
-  const auto renderStateTable =
-      snapshot ? shadow.renderStateShadowTyped()
-               : shadow.pendingRenderStatesTyped();
-  if (renderStateTable.size() > scratch.renderStates.size()) {
-    return false;  // over cap: seal the chunk rather than truncate
-  }
   std::size_t renderStateCount = 0;
-  renderStateTable.forEach([&](RenderStateSlot state, std::uint32_t value) {
-    scratch.renderStates[renderStateCount++] =
-        D9CCommandChunkWireRenderState{.state = rawSlot(state), .value = value};
-  });
+  auto emitRenderTable = [&](const auto& renderStateTable) {
+    if (renderStateTable.size() > scratch.renderStates.size()) {
+      return false;  // over cap: seal the chunk rather than truncate
+    }
+    renderStateTable.forEach([&](RenderStateSlot state, std::uint32_t value) {
+      scratch.renderStates[renderStateCount++] =
+          D9CCommandChunkWireRenderState{.state = rawSlot(state), .value = value};
+    });
+    return true;
+  };
+  if (!(snapshot ? emitRenderTable(shadow.renderStateShadowTyped())
+                 : emitRenderTable(shadow.pendingRenderStatesTyped()))) {
+    return false;
+  }
   out.renderStates = std::span(scratch.renderStates).first(renderStateCount);
 
   // --- textures ------------------------------------------------------------
@@ -775,43 +779,50 @@ bool buildSparseState(const PeHotStateShadow& shadow,
   out.clipPlanes = std::span(scratch.clipPlanes).first(clipPlaneCount);
 
   // --- TSS / sampler / transform tables ------------------------------------
-  const auto tssTable = snapshot ? shadow.tssShadowTyped()
-                                 : shadow.pendingTssTyped();
-  const auto samplerTable = snapshot ? shadow.samplerStateShadowTyped()
-                                     : shadow.pendingSamplerStatesTyped();
-  const auto transformTable = snapshot ? shadow.transformShadowTyped()
-                                       : shadow.pendingTransformsTyped();
-  if (tssTable.size() > scratch.textureStageStates.size() ||
-      samplerTable.size() > scratch.samplerStates.size() ||
-      transformTable.size() > scratch.transforms.size()) {
+  std::size_t tssCount = 0;
+  auto emitTss = [&](const auto& tssTable) {
+    if (tssTable.size() > scratch.textureStageStates.size()) return false;
+    tssTable.forEach(
+        [&](TextureStageIndex stage, TextureStageStateType type,
+            std::uint32_t value) {
+          scratch.textureStageStates[tssCount++] =
+              D9CDrawPacketTextureStageState{rawSlot(stage), rawSlot(type), value};
+        });
+    return true;
+  };
+  std::size_t samplerCount = 0;
+  auto emitSamplers = [&](const auto& samplerTable) {
+    if (samplerTable.size() > scratch.samplerStates.size()) return false;
+    samplerTable.forEach(
+        [&](SamplerIndex sampler, SamplerStateType type, std::uint32_t value) {
+          scratch.samplerStates[samplerCount++] =
+              D9CDrawPacketSamplerState{rawSlot(sampler), rawSlot(type), value};
+        });
+    return true;
+  };
+  std::size_t transformCount = 0;
+  auto emitTransforms = [&](const auto& transformTable) {
+    if (transformTable.size() > scratch.transforms.size()) return false;
+    transformTable.forEach(
+        [&](TransformState state, const D9CMatrix& matrix) {
+          auto& entry = scratch.transforms[transformCount++];
+          entry.state = rawSlot(state);
+          entry.reserved = 0u;
+          entry.matrix = matrix;
+        });
+    return true;
+  };
+  if (!(snapshot ? emitTss(shadow.tssShadowTyped())
+                 : emitTss(shadow.pendingTssTyped())) ||
+      !(snapshot ? emitSamplers(shadow.samplerStateShadowTyped())
+                 : emitSamplers(shadow.pendingSamplerStatesTyped())) ||
+      !(snapshot ? emitTransforms(shadow.transformShadowTyped())
+                 : emitTransforms(shadow.pendingTransformsTyped()))) {
     return false;
   }
-  std::size_t tssCount = 0;
-  tssTable.forEach(
-      [&](TextureStageIndex stage, TextureStageStateType type,
-          std::uint32_t value) {
-        scratch.textureStageStates[tssCount++] =
-            D9CDrawPacketTextureStageState{rawSlot(stage), rawSlot(type), value};
-      });
   out.textureStageStates =
       std::span(scratch.textureStageStates).first(tssCount);
-
-  std::size_t samplerCount = 0;
-  samplerTable.forEach(
-      [&](SamplerIndex sampler, SamplerStateType type, std::uint32_t value) {
-        scratch.samplerStates[samplerCount++] =
-            D9CDrawPacketSamplerState{rawSlot(sampler), rawSlot(type), value};
-      });
   out.samplerStates = std::span(scratch.samplerStates).first(samplerCount);
-
-  std::size_t transformCount = 0;
-  transformTable.forEach(
-      [&](TransformState state, const D9CMatrix& matrix) {
-        auto& entry = scratch.transforms[transformCount++];
-        entry.state = rawSlot(state);
-        entry.reserved = 0u;
-        entry.matrix = matrix;
-      });
   out.transforms = std::span(scratch.transforms).first(transformCount);
 
   // --- lights --------------------------------------------------------------

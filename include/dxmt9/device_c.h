@@ -485,6 +485,8 @@ typedef struct D9CWireObjectIdentity {
 #define D9C_SHARED_COMMAND_RING_SLOT_SIZE (512u * 1024u)
 #define D9C_SHARED_COMMAND_RING_DOORBELL 0xffffffffu
 #define D9C_SHARED_COMMAND_SLOT_FLAG_SYNC_REQUIRED 1u
+#define D9C_SHARED_COMMAND_SLOT_FLAG_PAYLOAD_FIRST 2u
+#define D9C_SHARED_COMMAND_SLOT_FLAG_HAS_UPLOAD_COMMIT 4u
 
 typedef struct D9CSharedQueueProgress {
     uint64_t completedSeqId;
@@ -800,6 +802,15 @@ typedef struct D9CCommandChunkWireGenerateMipmaps {
     uint32_t textureHandleIndex;
 } D9CCommandChunkWireGenerateMipmaps;
 
+/* Variable-size in-stream shared upload ring commit header, followed by
+ * rangeCount * sizeof(D9CBufferRangeUpload) bytes. No handle table entries
+ * are attached; objectId/generation inside each D9CBufferRangeUpload resolve
+ * dynamically on ingress before bufferSnapshots are captured. */
+typedef struct D9CCommandRecordCommitSharedUploadRanges {
+    uint32_t rangeCount;
+    uint32_t newProducerOffset;
+} D9CCommandRecordCommitSharedUploadRanges;
+
 enum {
     D9C_COMMAND_RECORD_DRAW_PRIMITIVE = 1,
     D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE = 2,
@@ -880,6 +891,7 @@ enum {
      * the complete hidden pyramid. Replay lowers this to a Metal blit command
      * in the current command buffer before the following sampling draw. */
     D9C_COMMAND_RECORD_GENERATE_MIPMAPS = 30,
+    D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES = 31,
 };
 
 /* Const-array upload semantics. `kind` selects which dxmt9c_device_set_*_const_*

@@ -26,7 +26,7 @@ void laneAndOpcodes() {
   }
   using C = dw::DirectWireOpcodeClass;
   struct Opcode { std::uint32_t value; C kind; };
-  constexpr std::array<Opcode, 21> active{{
+  constexpr std::array<Opcode, 22> active{{
     {D9C_COMMAND_RECORD_DRAW_PRIMITIVE, C::Draw},
     {D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE, C::Draw},
     {D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP, C::Draw},
@@ -47,6 +47,7 @@ void laneAndOpcodes() {
     {D9C_COMMAND_RECORD_APPLY_STATE, C::ApplyState},
     {D9C_COMMAND_RECORD_RESZ_DEPTH_RESOLVE, C::SurfaceOp},
     {D9C_COMMAND_RECORD_GENERATE_MIPMAPS, C::SurfaceOp},
+    {D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES, C::UploadCommit},
   }};
   for (std::uint32_t op = 0; op <= 255; ++op) {
     C expected = C::Invalid;
@@ -55,7 +56,7 @@ void laneAndOpcodes() {
     check(dw::isValidDirectWireV2Opcode(op) == (expected != C::Invalid), "V2 admission");
   }
   for (std::size_t i = 0; i < active.size(); ++i)
-    check(active[i].value == (i < 4 ? i + 1 : i + 10), "frozen 1..4,14..30 schema");
+    check(active[i].value == (i < 4 ? i + 1 : i + 10), "frozen 1..4,14..31 schema");
   check(!dw::isValidDirectWireV2Opcode(std::numeric_limits<std::uint32_t>::max()), "large opcode");
 }
 

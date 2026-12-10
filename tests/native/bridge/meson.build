@@ -614,3 +614,23 @@ shared_query_table_prop_spec = executable(
 )
 test('dxmt9-shared-query-table-prop-spec', shared_query_table_prop_spec,
      env: dxmt9_native_test_env)
+
+wave4_pe_ring_warm_pin_prop_spec = executable(
+  'dxmt9-wave4-pe-ring-warm-pin-prop-spec',
+  [
+    'wave4_pe_ring_warm_pin_prop_spec.cpp',
+    '../../../src/d3d9/d3d9_pe_producer.cpp',
+    '../../../src/d3d9/d3d9_pe_chunk_builder.cpp',
+    '../../../src/d3d9/d3d9_pe_chunk_draw.cpp',
+    '../../../src/d3d9/d3d9_pe_chunk_nondraw.cpp',
+  ],
+  include_directories: [
+    dxmt9_inc,
+    include_directories('../../../src/d3d9'),
+  ],
+  dependencies: [dxmt9_dep, dxmt9_frontend_dep, dependency('threads')],
+  cpp_args: ['-DDXMT9_PE_SHADOW_TEST_SEAM=1'],
+  link_args: dxmt9_test_link_args,
+)
+test('dxmt9-wave4-pe-ring-warm-pin-prop-spec', wave4_pe_ring_warm_pin_prop_spec,
+     env: dxmt9_native_test_env)

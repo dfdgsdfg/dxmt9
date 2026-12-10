@@ -84,7 +84,7 @@ struct RecordRule {
   std::uint32_t ruleFlags;
 };
 
-inline constexpr std::array<RecordRule, 21> kRecordRules = {{
+inline constexpr std::array<RecordRule, 22> kRecordRules = {{
     {D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
      sizeof(D9CCommandChunkWireDrawHeader), 4u,
      D9C_COMMAND_CHUNK_RECORD_FLAG_NONE,
@@ -166,6 +166,10 @@ inline constexpr std::array<RecordRule, 21> kRecordRules = {{
      sizeof(D9CCommandChunkWireGenerateMipmaps), 4u,
      D9C_COMMAND_CHUNK_RECORD_FLAG_NONE,
      RecordRuleOrderingBoundary | RecordRuleHandleRefs},
+    {D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES,
+     sizeof(D9CCommandRecordCommitSharedUploadRanges) +
+         sizeof(D9CBufferRangeUpload),
+     4u, D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, RecordRuleVariableTail},
 }};
 
 enum SectionRuleFlags : std::uint32_t {
@@ -405,7 +409,7 @@ struct RecordTopologyRule {
   bool islandResident;
 };
 
-inline constexpr std::array<RecordTopologyRule, 21> kRecordTopology = {{
+inline constexpr std::array<RecordTopologyRule, 22> kRecordTopology = {{
     {D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
      RecordReplayTopology::DirectDraw, true, true, true},
     {D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE,
@@ -448,6 +452,8 @@ inline constexpr std::array<RecordTopologyRule, 21> kRecordTopology = {{
      RecordReplayTopology::CoordinatorCommand, false, true, false},
     {D9C_COMMAND_RECORD_GENERATE_MIPMAPS,
      RecordReplayTopology::CoordinatorCommand, false, true, false},
+    {D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES,
+     RecordReplayTopology::DirectStateOnly, false, false, true},
 }};
 
 static_assert(kRecordTopology.size() == kRecordRules.size(),
@@ -566,7 +572,7 @@ constexpr const SectionHandleFieldRule* sectionHandleFieldRule(
 }
 
 constexpr bool recordSchemaComplete() {
-  constexpr std::array<std::uint32_t, 21> expected = {{
+  constexpr std::array<std::uint32_t, 22> expected = {{
       D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
       D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE,
       D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP,
@@ -588,6 +594,7 @@ constexpr bool recordSchemaComplete() {
       D9C_COMMAND_RECORD_APPLY_STATE,
       D9C_COMMAND_RECORD_RESZ_DEPTH_RESOLVE,
       D9C_COMMAND_RECORD_GENERATE_MIPMAPS,
+      D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES,
   }};
 
   for (std::size_t i = 0; i < expected.size(); ++i) {

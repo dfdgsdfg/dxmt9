@@ -299,6 +299,7 @@ bool appendCanonicalSemanticRecord(CommandChunkBuilder& builder,
     case PeSemanticProducerKind::ApplyState:
       return appendSparseRecord(builder, peSemanticRecordType(input),
                                 staged.draw, peSemanticSparse(input));
+    case PeSemanticProducerKind::CommitSharedUploadRanges:
     case PeSemanticProducerKind::Count:
       return false;
   }
@@ -2224,6 +2225,7 @@ void classificationAndLifetime() {
   const auto q = localRef<D9C_CHUNK_HANDLE_KIND_QUERY>(&query, 6u);
   const std::array<std::byte, 16u> constant{};
   for (const auto& row : kPeSemanticProducerPolicyTable) {
+    if (row.kind == PeSemanticProducerKind::CommitSharedUploadRanges) continue;
     auto in = base(row.kind, 100u + static_cast<unsigned>(row.kind),
                    200u + static_cast<unsigned>(row.kind));
     switch (row.kind) {
@@ -2255,6 +2257,7 @@ void classificationAndLifetime() {
         in.texture0 = row.kind == PeSemanticProducerKind::ApplyState ? t : TextureRef{};
         break;
       case PeSemanticProducerKind::Clear: in.clear.rectCount = 0u; break;
+      case PeSemanticProducerKind::CommitSharedUploadRanges:
       case PeSemanticProducerKind::Count: break;
     }
     const auto inputView = borrowPeSemanticRecordInput(in);
@@ -9768,14 +9771,15 @@ void directSparseDrawFastPathDifferential() {
   PeConstShadowBlock coldConst{};
   PeBindingView smallBind{};
   coldShadow.writer().pendingMaterial() = true;
-  check(!small.tryAppendDirectSparseDrawRecord(
+  check(small.tryAppendDirectSparseDrawRecord(
             PeSemanticProducerKind::DrawPrimitive, dp3.recordType, dp3Hdr,
             coldShadow, coldConst, smallBind, true, 0u, false, 0u, false, 1u,
             1u, smallReceipt) &&
-            small.lastAdmissionFailure() == SmallOwner::AdmissionFailure::Header &&
-            coldShadow.hasPendingHotState(),
-        "direct-sparse rejects cold FFP material pre-effect");
-  coldShadow.writer().pendingMaterial() = false;
+            small.size() == 1u &&
+            !coldShadow.hasPendingHotState(),
+        "direct-sparse accepts FFP material and consumes pending flag");
+  small.reset();
+  coldShadow = PeHotStateShadow{};
 
   // Rejects FULL_SNAPSHOT heuristic
   coldShadow.writer().pendingTextureMask() =

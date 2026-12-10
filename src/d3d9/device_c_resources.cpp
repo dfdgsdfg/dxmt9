@@ -1965,6 +1965,74 @@ bool resolveBufferRangeUploadSpecs(
 
 }  // namespace
 
+namespace dxmt9::d3d9 {
+
+bool prepareSharedUploadRingRangesForIngress(
+    D9CDevice* device,
+    const D9CBufferRangeUpload* ranges,
+    std::uint32_t rangeCount,
+    std::uint32_t newProducerOffset,
+    std::uint32_t recordIndex,
+    dxmt9::direct_wire::DirectInStreamUpload& outUpload) noexcept {
+  outUpload = {};
+  if (!device || !device->sharedUploadRing || !device->sharedUploadRing->header ||
+      !device->sharedUploadRing->data || rangeCount == 0u || !ranges) {
+    return false;
+  }
+  const auto& ring = device->sharedUploadRing;
+  if (newProducerOffset != 0xffffffffu && newProducerOffset >= ring->capacity) {
+    return false;
+  }
+  const auto upper = device->dev().upperDevice();
+  if (!upper) {
+    return false;
+  }
+  try {
+    constexpr std::size_t kStackCap = 64u;
+    std::array<void*, kStackCap> stackObjects{};
+    std::array<dxmt9::core::BufferRangeUploadSpec, kStackCap> stackSpecs{};
+    std::vector<void*> heapObjects;
+    std::vector<dxmt9::core::BufferRangeUploadSpec> heapSpecs;
+    std::span<void*> objectsSpan;
+    std::span<dxmt9::core::BufferRangeUploadSpec> specsSpan;
+    if (rangeCount <= kStackCap) {
+      objectsSpan = std::span<void*>(stackObjects.data(), rangeCount);
+      specsSpan = std::span<dxmt9::core::BufferRangeUploadSpec>(
+          stackSpecs.data(), rangeCount);
+    } else {
+      heapObjects.resize(rangeCount);
+      heapSpecs.resize(rangeCount);
+      objectsSpan = heapObjects;
+      specsSpan = heapSpecs;
+    }
+    std::uint64_t totalBytes = 0u;
+    if (!resolveBufferRangeUploadSpecs(
+            device, ranges, rangeCount, ring->capacity, true,
+            objectsSpan, specsSpan, totalBytes)) {
+      return false;
+    }
+    std::vector<dxmt9::direct_wire::DirectBufferUploadCopy> copies;
+    std::uint64_t offloadBytes = 0u;
+    if (!upper->prepareOffloadedBufferDataRanges(
+            specsSpan, ring->data, ring->capacity, copies, offloadBytes)) {
+      return false;
+    }
+    outUpload.recordIndex = recordIndex;
+    outUpload.ringOwner = ring;
+    outUpload.ringHeader = ring->header;
+    outUpload.ringData = ring->data;
+    outUpload.ringCapacity = ring->capacity;
+    outUpload.advanceConsumerOffset = newProducerOffset;
+    outUpload.totalBytes = offloadBytes;
+    outUpload.copies = std::move(copies);
+    return true;
+  } catch (...) {
+    return false;
+  }
+}
+
+}  // namespace dxmt9::d3d9
+
 extern "C" int32_t dxmt9c_device_upload_buffer_ranges(
     D9CDevice* device, const D9CBufferRangeUpload* ranges, uint32_t rangeCount,
     const void* data, uint32_t dataBytes) {

@@ -2285,6 +2285,11 @@ class PeSemanticBatchOwner final {
         layout.totalBytes > D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES) {
       return false;
     }
+    if (directSlotBase_ != nullptr && recordCount_ > 0u &&
+        payloadFirstTotalBytes(recordCount_ + 1u, nextHandles, nextPayload) >
+            directSlotCapacity_) {
+      return false;
+    }
     witness.payloadOffset = aligned;
     witness.nextEmissionPayloadBytes = nextPayload;
     witness.nextEmissionHandleCount = nextHandles;
@@ -2613,22 +2618,22 @@ class PeSemanticBatchOwner final {
     const auto& shadow = sources.shadow;
     const auto& bindings = sources.bindings;
     const bool borrowed = [&]() noexcept {
-          const auto renderStates = sourceFacts.fullSnapshot
-              ? shadow.renderStateShadowTyped()
-              : sourceFacts.pendingDelta.pendingRenderStatesTyped();
-          const auto tss = sourceFacts.fullSnapshot
-              ? shadow.tssShadowTyped()
-              : sourceFacts.pendingDelta.pendingTssTyped();
-          const auto samplers = sourceFacts.fullSnapshot
-              ? shadow.samplerStateShadowTyped()
-              : sourceFacts.pendingDelta.pendingSamplerStatesTyped();
-          const auto transforms = sourceFacts.fullSnapshot
-              ? shadow.transformShadowTyped()
-              : sourceFacts.pendingDelta.pendingTransformsTyped();
-          if (renderStates.size() != sourceFacts.renderStateCount ||
-              tss.size() != sourceFacts.textureStageStateCount ||
-              samplers.size() != sourceFacts.samplerStateCount ||
-              transforms.size() != sourceFacts.transformCount ||
+          const auto renderStateCount = sourceFacts.fullSnapshot
+              ? shadow.renderStateShadowTyped().size()
+              : sourceFacts.pendingDelta.pendingRenderStatesTyped().size();
+          const auto tssCount = sourceFacts.fullSnapshot
+              ? shadow.tssShadowTyped().size()
+              : sourceFacts.pendingDelta.pendingTssTyped().size();
+          const auto samplerStateCount = sourceFacts.fullSnapshot
+              ? shadow.samplerStateShadowTyped().size()
+              : sourceFacts.pendingDelta.pendingSamplerStatesTyped().size();
+          const auto transformCount = sourceFacts.fullSnapshot
+              ? shadow.transformShadowTyped().size()
+              : sourceFacts.pendingDelta.pendingTransformsTyped().size();
+          if (renderStateCount != sourceFacts.renderStateCount ||
+              tssCount != sourceFacts.textureStageStateCount ||
+              samplerStateCount != sourceFacts.samplerStateCount ||
+              transformCount != sourceFacts.transformCount ||
               (sourceFacts.textureMask & ~((1u << D9C_DRAW_PACKET_MAX_TEXTURES) - 1u)) != 0u ||
               (destinationFacts.streamMask & ~((1u << D9C_DRAW_PACKET_MAX_STREAMS) - 1u)) != 0u ||
               (sourceFacts.shaderMask & ~3u) != 0u ||
@@ -3082,6 +3087,11 @@ class PeSemanticBatchOwner final {
         lastAdmissionFailure_ = AdmissionFailure::Capacity;
         return false;
       }
+      if (!ensureDirectSlotFitsBeforeWrite(
+              recordCount_ + 1u, emissionHandleCount_, nextPayload)) {
+        lastAdmissionFailure_ = AdmissionFailure::Capacity;
+        return false;
+      }
       const auto layout = planExactCommandChunkLayout(
           static_cast<std::uint32_t>(recordCount_ + 1u),
           static_cast<std::uint32_t>(emissionHandleCount_),
@@ -3091,9 +3101,11 @@ class PeSemanticBatchOwner final {
         lastAdmissionFailure_ = AdmissionFailure::Capacity;
         return false;
       }
-      std::fill(storage_->canonicalPayload.begin() + emissionPayloadBytes_,
-                storage_->canonicalPayload.begin() + aligned,
-                std::byte{0});
+      std::byte* const arenaBase = payloadArenaPtr();
+      if (aligned > emissionPayloadBytes_) {
+        std::fill_n(arenaBase + emissionPayloadBytes_,
+                    aligned - emissionPayloadBytes_, std::byte{0});
+      }
       D9CCommandChunkWireDrawHeader wireHeader = drawHeader;
       wireHeader.flags = 0u;
       wireHeader.sectionCount = 0u;
@@ -3102,7 +3114,7 @@ class PeSemanticBatchOwner final {
       wireHeader.sectionPayloadOffset =
           static_cast<std::uint32_t>(sizeof(wireHeader));
       wireHeader.reserved0 = 0u;
-      std::memcpy(storage_->canonicalPayload.data() + aligned, &wireHeader,
+      std::memcpy(arenaBase + aligned, &wireHeader,
                   kPayloadBytes);
       storage_->wireRecords[recordCount_] = {
           .type = recordType,
@@ -3310,10 +3322,17 @@ class PeSemanticBatchOwner final {
         return false;
       }
 
-      std::fill(storage_->canonicalPayload.begin() + emissionPayloadBytes_,
-                storage_->canonicalPayload.begin() + aligned,
-                std::byte{0});
-      std::byte* const recBase = storage_->canonicalPayload.data() + aligned;
+      if (!ensureDirectSlotFitsBeforeWrite(
+              recordCount_ + 1u, emissionHandleCount_, nextPayload)) {
+        lastAdmissionFailure_ = AdmissionFailure::Capacity;
+        return false;
+      }
+      std::byte* const arenaBase = payloadArenaPtr();
+      if (aligned > emissionPayloadBytes_) {
+        std::fill_n(arenaBase + emissionPayloadBytes_,
+                    aligned - emissionPayloadBytes_, std::byte{0});
+      }
+      std::byte* const recBase = arenaBase + aligned;
       D9CCommandChunkWireDrawHeader wireHeader = drawHeader;
       wireHeader.flags = 0u;
       wireHeader.sectionCount = sectionCount;
@@ -3501,7 +3520,8 @@ class PeSemanticBatchOwner final {
       bool chunkRetainedIndexBuffer,
       std::uint64_t sourceOrdinal,
       std::uint64_t recordOrdinal,
-      PeDirectSparseDrawReceipt& outReceipt) noexcept {
+      PeDirectSparseDrawReceipt& outReceipt,
+      const PeDrawPayloads& upPayloads = {}) noexcept {
     outReceipt = {};
     if (phaseObserver_ != nullptr) {
       lastAdmissionFailure_ = AdmissionFailure::Unavailable;
@@ -3513,16 +3533,24 @@ class PeSemanticBatchOwner final {
         lastAdmissionFailure_ = AdmissionFailure::Unavailable;
         return false;
       }
-      if ((producer != PeSemanticProducerKind::DrawPrimitive &&
-           producer != PeSemanticProducerKind::DrawIndexedPrimitive) ||
+      const bool validDrawPair =
           (producer == PeSemanticProducerKind::DrawPrimitive &&
-           recordType != D9C_COMMAND_RECORD_DRAW_PRIMITIVE) ||
+           recordType == D9C_COMMAND_RECORD_DRAW_PRIMITIVE) ||
           (producer == PeSemanticProducerKind::DrawIndexedPrimitive &&
-           recordType != D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE) ||
-          shadow.hasPendingColdHotState()) {
+           recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE) ||
+          (producer == PeSemanticProducerKind::DrawPrimitiveUp &&
+           recordType == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP) ||
+          (producer == PeSemanticProducerKind::DrawIndexedPrimitiveUp &&
+           recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP);
+      if (!validDrawPair) {
         lastAdmissionFailure_ = AdmissionFailure::Header;
         return false;
       }
+      const bool isUp =
+          recordType == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
+          recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP;
+      const bool isIndexedUp =
+          recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP;
       constexpr std::uint32_t kAllTextures =
           (1u << D9C_DRAW_PACKET_MAX_TEXTURES) - 1u;
       constexpr std::uint32_t kAllStreams =
@@ -3553,8 +3581,9 @@ class PeSemanticBatchOwner final {
         return false;
       }
 
-      const std::uint32_t addedStreamMask =
-          unretainedNonNullStreamMask & kAllStreams & ~pendingStreamMask;
+      const std::uint32_t addedStreamMask = isUp
+          ? 0u
+          : (unretainedNonNullStreamMask & kAllStreams & ~pendingStreamMask);
       for (std::uint32_t m = addedStreamMask; m != 0u; m &= m - 1u) {
         const std::uint32_t slot = static_cast<std::uint32_t>(std::countr_zero(m));
         if (bindings.streams[slot].buffer.object == nullptr) {
@@ -3566,9 +3595,10 @@ class PeSemanticBatchOwner final {
       const auto renderStates = shadow.pendingRenderStatesTyped();
       const auto tss = shadow.pendingTssTyped();
       const auto samplers = shadow.pendingSamplerStatesTyped();
+      const auto transforms = shadow.pendingTransformsTyped();
       const std::size_t rsCount = renderStates.size();
       const std::size_t texCount = static_cast<std::size_t>(std::popcount(texMask));
-      const std::uint32_t streamMask = pendingStreamMask | addedStreamMask;
+      const std::uint32_t streamMask = isUp ? 0u : (pendingStreamMask | addedStreamMask);
       const std::size_t streamCount =
           static_cast<std::size_t>(std::popcount(streamMask));
       const std::uint32_t shaderMask =
@@ -3597,8 +3627,20 @@ class PeSemanticBatchOwner final {
       const std::size_t dsCount = shadow.pendingDs() ? 1u : 0u;
       const std::size_t vpCount = shadow.pendingViewport() ? 1u : 0u;
       const std::size_t scCount = shadow.pendingScissor() ? 1u : 0u;
+      const std::size_t matCount = shadow.pendingMaterial() ? 1u : 0u;
+      const std::uint32_t cpMask = shadow.pendingClipPlaneMask() & 0x3fu;
+      const std::size_t cpCount = static_cast<std::size_t>(std::popcount(cpMask));
       const std::size_t tssCount = tss.size();
       const std::size_t smpCount = samplers.size();
+      const std::size_t tfCount = transforms.size();
+      constexpr std::uint32_t kAllLights =
+          (1u << D9C_DRAW_PACKET_MAX_LIGHTS) - 1u;
+      const std::uint32_t ltMask = shadow.pendingLightSlotMask() & kAllLights;
+      const std::size_t ltCount = static_cast<std::size_t>(std::popcount(ltMask));
+      const std::uint32_t leMask = shadow.pendingLightEnableValidMask() & kAllLights;
+      const std::size_t leCount = static_cast<std::size_t>(std::popcount(leMask));
+      const std::size_t upIdxBytes = isIndexedUp ? upPayloads.upIndex.size() : 0u;
+      const std::size_t upVtxBytes = isUp ? upPayloads.upVertex.size() : 0u;
 
       const auto usable = [](const PeWireObjectRef& ref,
                              std::uint32_t kind) noexcept {
@@ -3642,7 +3684,8 @@ class PeSemanticBatchOwner final {
 
       if (rsCount > D9C_DRAW_PACKET_MAX_RENDER_STATES ||
           tssCount > D9C_DRAW_PACKET_MAX_TSS ||
-          smpCount > D9C_DRAW_PACKET_MAX_SAMPLER) {
+          smpCount > D9C_DRAW_PACKET_MAX_SAMPLER ||
+          tfCount > D9C_DRAW_PACKET_MAX_TRANSFORMS) {
         lastAdmissionFailure_ = AdmissionFailure::Malformed;
         return false;
       }
@@ -3656,8 +3699,13 @@ class PeSemanticBatchOwner final {
           dsCount > MaxSparseValues - sparseCounts_.values[kDepthStencils] ||
           vpCount > MaxSparseValues - sparseCounts_.values[kViewports] ||
           scCount > MaxSparseValues - sparseCounts_.values[kScissors] ||
+          matCount > MaxSparseValues - sparseCounts_.values[kMaterials] ||
+          cpCount > MaxSparseValues - sparseCounts_.values[kClipPlanes] ||
           tssCount > MaxSparseValues - sparseCounts_.values[kTextureStageStates] ||
-          smpCount > MaxSparseValues - sparseCounts_.values[kSamplerStates]) {
+          smpCount > MaxSparseValues - sparseCounts_.values[kSamplerStates] ||
+          tfCount > MaxSparseValues - sparseCounts_.values[kTransforms] ||
+          ltCount > MaxSparseValues - sparseCounts_.values[kLights] ||
+          leCount > MaxSparseValues - sparseCounts_.values[kLightEnables]) {
         lastAdmissionFailure_ = AdmissionFailure::Capacity;
         return false;
       }
@@ -3684,7 +3732,10 @@ class PeSemanticBatchOwner final {
           (rsCount != 0u) + (texCount != 0u) + (streamCount != 0u) +
           (shaderCount != 0u) + (viCount != 0u) + (ibCount != 0u) +
           (rtCount != 0u) + (dsCount != 0u) + (vpCount != 0u) +
-          (scCount != 0u) + (tssCount != 0u) + (smpCount != 0u);
+          (scCount != 0u) + (matCount != 0u) + (cpCount != 0u) +
+          (tssCount != 0u) + (smpCount != 0u) + (tfCount != 0u) +
+          (ltCount != 0u) + (leCount != 0u) +
+          (upIdxBytes != 0u) + (upVtxBytes != 0u);
       if (inlineConstDelta) {
         for (std::uint32_t k = 0u; k < D9C_DRAW_PACKET_CONST_DELTA_COUNT; ++k) {
           auto& desc = constDescs[k];
@@ -3719,6 +3770,18 @@ class PeSemanticBatchOwner final {
         return false;
       }
 
+      const std::size_t upPadBetween =
+          (upIdxBytes != 0u && upVtxBytes != 0u)
+              ? ((upIdxBytes + 3u) & ~std::size_t{3u}) - upIdxBytes
+              : 0u;
+      std::size_t upSemanticBytes = 0u;
+      if (upIdxBytes > MaxSemanticBytes - constSemanticBytes - semanticBytes_ ||
+          upVtxBytes > MaxSemanticBytes - constSemanticBytes - semanticBytes_ - upIdxBytes) {
+        lastAdmissionFailure_ = AdmissionFailure::Capacity;
+        return false;
+      }
+      upSemanticBytes = upIdxBytes + upVtxBytes;
+
       std::size_t sectionDataBytes = 0u;
       sectionDataBytes += rsCount * sizeof(D9CCommandChunkWireRenderState);
       sectionDataBytes += texCount * sizeof(D9CCommandChunkWireTextureBinding);
@@ -3730,13 +3793,19 @@ class PeSemanticBatchOwner final {
       sectionDataBytes += dsCount * sizeof(D9CCommandChunkWireDepthStencilBinding);
       sectionDataBytes += vpCount * sizeof(D9CViewport);
       sectionDataBytes += scCount * sizeof(D9CRect);
+      sectionDataBytes += matCount * sizeof(D9CMaterial);
+      sectionDataBytes += cpCount * sizeof(D9CCommandChunkWireClipPlane);
       sectionDataBytes += tssCount * sizeof(D9CDrawPacketTextureStageState);
       sectionDataBytes += smpCount * sizeof(D9CDrawPacketSamplerState);
+      sectionDataBytes += tfCount * sizeof(D9CDrawPacketTransform);
+      sectionDataBytes += ltCount * sizeof(D9CCommandChunkWireLight);
+      sectionDataBytes += leCount * sizeof(D9CCommandChunkWireLightEnable);
       for (const auto& desc : constDescs) {
         if (desc.active) {
           sectionDataBytes += sizeof(D9CCommandChunkWireConstantRange) + desc.regBytes;
         }
       }
+      sectionDataBytes += upIdxBytes + upPadBetween + upVtxBytes;
 
       const std::size_t sectionTableOffset = sizeof(D9CCommandChunkWireDrawHeader);
       const std::size_t sectionPayloadOffset =
@@ -3757,6 +3826,11 @@ class PeSemanticBatchOwner final {
       const std::size_t nextPayload = aligned + recordPayloadBytes;
       if (nextPayload > std::numeric_limits<std::uint32_t>::max() ||
           !fitsStagedWire(emissionHandleCount_, nextPayload)) {
+        lastAdmissionFailure_ = AdmissionFailure::Capacity;
+        return false;
+      }
+      if (!ensureDirectSlotFitsBeforeWrite(
+              recordCount_ + 1u, emissionHandleCount_, nextPayload)) {
         lastAdmissionFailure_ = AdmissionFailure::Capacity;
         return false;
       }
@@ -3835,17 +3909,19 @@ class PeSemanticBatchOwner final {
 
       const auto abortMaterialization = [&](AdmissionFailure failure) noexcept {
         lastAdmissionFailure_ = capacityRejected ? AdmissionFailure::Capacity : failure;
-        std::fill_n(storage_->canonicalPayload.data() + emissionPayloadBytes_,
+        std::fill_n(payloadArenaPtr() + emissionPayloadBytes_,
                     (aligned - emissionPayloadBytes_) + recordPayloadBytes,
                     std::byte{0});
         rollback(checkpoint);
         return false;
       };
 
-      std::fill(storage_->canonicalPayload.begin() + emissionPayloadBytes_,
-                storage_->canonicalPayload.begin() + aligned,
-                std::byte{0});
-      std::byte* const recBase = storage_->canonicalPayload.data() + aligned;
+      std::byte* const arenaBase = payloadArenaPtr();
+      if (aligned > emissionPayloadBytes_) {
+        std::fill_n(arenaBase + emissionPayloadBytes_,
+                    aligned - emissionPayloadBytes_, std::byte{0});
+      }
+      std::byte* const recBase = arenaBase + aligned;
       D9CCommandChunkWireDrawHeader wireHeader = drawHeader;
       wireHeader.flags = 0u;
       wireHeader.sectionCount = sectionCount;
@@ -4079,6 +4155,41 @@ class PeSemanticBatchOwner final {
         std::memcpy(recBase + dataCursor, &sc, sizeof(sc));
         dataCursor += byteSize;
       }
+      if (matCount != 0u) {
+        constexpr std::uint32_t byteSize = static_cast<std::uint32_t>(sizeof(D9CMaterial));
+        tablePtr[secIdx++] = {
+            .kind = D9C_COMMAND_CHUNK_SECTION_MATERIAL,
+            .elementSize = static_cast<std::uint16_t>(sizeof(D9CMaterial)),
+            .count = 1u,
+            .payloadOffset = dataCursor,
+            .byteSize = byteSize,
+        };
+        const auto& mat = shadow.materialShadow();
+        std::memcpy(recBase + dataCursor, &mat, sizeof(mat));
+        dataCursor += byteSize;
+      }
+      if (cpCount != 0u) {
+        const std::uint32_t byteSize = static_cast<std::uint32_t>(
+            cpCount * sizeof(D9CCommandChunkWireClipPlane));
+        tablePtr[secIdx++] = {
+            .kind = D9C_COMMAND_CHUNK_SECTION_CLIP_PLANE,
+            .elementSize = static_cast<std::uint16_t>(sizeof(D9CCommandChunkWireClipPlane)),
+            .count = static_cast<std::uint32_t>(cpCount),
+            .payloadOffset = dataCursor,
+            .byteSize = byteSize,
+        };
+        std::size_t outCursor = dataCursor;
+        for (std::uint32_t slot = 0u; slot < 6u; ++slot) {
+          if ((cpMask & (1u << slot)) == 0u) continue;
+          D9CCommandChunkWireClipPlane row{};
+          row.slot = slot;
+          std::memcpy(row.values, &shadow.clipPlaneShadow()[slot * 4u],
+                      sizeof(row.values));
+          std::memcpy(recBase + outCursor, &row, sizeof(row));
+          outCursor += sizeof(row);
+        }
+        dataCursor += byteSize;
+      }
       if (tssCount != 0u) {
         const std::uint32_t byteSize = static_cast<std::uint32_t>(
             tssCount * sizeof(D9CDrawPacketTextureStageState));
@@ -4117,6 +4228,65 @@ class PeSemanticBatchOwner final {
         });
         dataCursor += byteSize;
       }
+      if (tfCount != 0u) {
+        const std::uint32_t byteSize = static_cast<std::uint32_t>(
+            tfCount * sizeof(D9CDrawPacketTransform));
+        tablePtr[secIdx++] = {
+            .kind = D9C_COMMAND_CHUNK_SECTION_TRANSFORM,
+            .elementSize = static_cast<std::uint16_t>(sizeof(D9CDrawPacketTransform)),
+            .count = static_cast<std::uint32_t>(tfCount),
+            .payloadOffset = dataCursor,
+            .byteSize = byteSize,
+        };
+        std::size_t outCursor = dataCursor;
+        transforms.forEach([&](TransformState state, const D9CMatrix& matrix) noexcept {
+          const D9CDrawPacketTransform row{rawSlot(state), 0u, matrix};
+          std::memcpy(recBase + outCursor, &row, sizeof(row));
+          outCursor += sizeof(row);
+        });
+        dataCursor += byteSize;
+      }
+      if (ltCount != 0u) {
+        const std::uint32_t byteSize = static_cast<std::uint32_t>(
+            ltCount * sizeof(D9CCommandChunkWireLight));
+        tablePtr[secIdx++] = {
+            .kind = D9C_COMMAND_CHUNK_SECTION_LIGHT,
+            .elementSize = static_cast<std::uint16_t>(sizeof(D9CCommandChunkWireLight)),
+            .count = static_cast<std::uint32_t>(ltCount),
+            .payloadOffset = dataCursor,
+            .byteSize = byteSize,
+        };
+        std::size_t outCursor = dataCursor;
+        for (std::uint32_t m = ltMask; m != 0u; m &= m - 1u) {
+          const auto slot = static_cast<std::uint32_t>(std::countr_zero(m));
+          const D9CCommandChunkWireLight row{
+              .slot = slot, .reserved0 = 0u, .light = shadow.lightShadow()[slot]};
+          std::memcpy(recBase + outCursor, &row, sizeof(row));
+          outCursor += sizeof(row);
+        }
+        dataCursor += byteSize;
+      }
+      if (leCount != 0u) {
+        const std::uint32_t byteSize = static_cast<std::uint32_t>(
+            leCount * sizeof(D9CCommandChunkWireLightEnable));
+        tablePtr[secIdx++] = {
+            .kind = D9C_COMMAND_CHUNK_SECTION_LIGHT_ENABLE,
+            .elementSize = static_cast<std::uint16_t>(sizeof(D9CCommandChunkWireLightEnable)),
+            .count = static_cast<std::uint32_t>(leCount),
+            .payloadOffset = dataCursor,
+            .byteSize = byteSize,
+        };
+        const auto enabled = shadow.pendingLightEnableMask();
+        std::size_t outCursor = dataCursor;
+        for (std::uint32_t m = leMask; m != 0u; m &= m - 1u) {
+          const auto slot = static_cast<std::uint32_t>(std::countr_zero(m));
+          const D9CCommandChunkWireLightEnable row{
+              .slot = slot, .enabled = (enabled & (1u << slot)) != 0u};
+          std::memcpy(recBase + outCursor, &row, sizeof(row));
+          outCursor += sizeof(row);
+        }
+        dataCursor += byteSize;
+      }
       for (const auto& desc : constDescs) {
         if (!desc.active) continue;
         const std::uint32_t byteSize = static_cast<std::uint32_t>(
@@ -4139,6 +4309,32 @@ class PeSemanticBatchOwner final {
                     desc.regBytes);
         dataCursor += byteSize;
       }
+      if (upIdxBytes != 0u) {
+        tablePtr[secIdx++] = {
+            .kind = D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA,
+            .elementSize = static_cast<std::uint16_t>(sizeof(std::byte)),
+            .count = static_cast<std::uint32_t>(upIdxBytes),
+            .payloadOffset = dataCursor,
+            .byteSize = static_cast<std::uint32_t>(upIdxBytes),
+        };
+        std::memcpy(recBase + dataCursor, upPayloads.upIndex.data(), upIdxBytes);
+        dataCursor += static_cast<std::uint32_t>(upIdxBytes);
+      }
+      if (upVtxBytes != 0u) {
+        if (upPadBetween != 0u) {
+          std::fill_n(recBase + dataCursor, upPadBetween, std::byte{0});
+          dataCursor += static_cast<std::uint32_t>(upPadBetween);
+        }
+        tablePtr[secIdx++] = {
+            .kind = D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA,
+            .elementSize = static_cast<std::uint16_t>(sizeof(std::byte)),
+            .count = static_cast<std::uint32_t>(upVtxBytes),
+            .payloadOffset = dataCursor,
+            .byteSize = static_cast<std::uint32_t>(upVtxBytes),
+        };
+        std::memcpy(recBase + dataCursor, upPayloads.upVertex.data(), upVtxBytes);
+        dataCursor += static_cast<std::uint32_t>(upVtxBytes);
+      }
 
       const std::size_t nextHandles = emissionHandleCount_ + localHandleCount;
       if (nextHandles > std::numeric_limits<std::uint32_t>::max() ||
@@ -4154,6 +4350,17 @@ class PeSemanticBatchOwner final {
           layout.totalBytes > D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES) {
         capacityRejected = true;
         return abortMaterialization(AdmissionFailure::Capacity);
+      }
+      if (directSlotBase_ != nullptr &&
+          payloadFirstTotalBytes(recordCount_ + 1u, nextHandles, nextPayload) >
+              directSlotCapacity_) {
+        if (recordCount_ > 0u || nextPayload > Storage::maxWirePayloadBytes) {
+          capacityRejected = true;
+          return abortMaterialization(AdmissionFailure::Capacity);
+        }
+        std::memcpy(storage_->canonicalPayload.data(),
+                    directSlotBase_ + kPayloadFirstArenaOffset, nextPayload);
+        clearDirectRingSlot();
       }
 
       if (localHandleCount != 0u) {
@@ -4181,7 +4388,7 @@ class PeSemanticBatchOwner final {
       ++recordCount_;
       emissionHandleCount_ = nextHandles;
       emissionPayloadBytes_ = nextPayload;
-      semanticBytes_ += constSemanticBytes;
+      semanticBytes_ += constSemanticBytes + upSemanticBytes;
       sparseCounts_.values[kRenderStates] += rsCount;
       sparseCounts_.values[kTextures] += texCount;
       sparseCounts_.values[kStreams] += streamCount;
@@ -4192,8 +4399,13 @@ class PeSemanticBatchOwner final {
       sparseCounts_.values[kDepthStencils] += dsCount;
       sparseCounts_.values[kViewports] += vpCount;
       sparseCounts_.values[kScissors] += scCount;
+      sparseCounts_.values[kMaterials] += matCount;
+      sparseCounts_.values[kClipPlanes] += cpCount;
       sparseCounts_.values[kTextureStageStates] += tssCount;
       sparseCounts_.values[kSamplerStates] += smpCount;
+      sparseCounts_.values[kTransforms] += tfCount;
+      sparseCounts_.values[kLights] += ltCount;
+      sparseCounts_.values[kLightEnables] += leCount;
       lastSourceOrdinal_ = sourceOrdinal;
       lastRecordOrdinal_ = recordOrdinal;
 
@@ -4215,8 +4427,13 @@ class PeSemanticBatchOwner final {
       if (dsCount != 0u) consumer.acceptDepthStencil();
       if (vpCount != 0u) consumer.acceptViewport();
       if (scCount != 0u) consumer.acceptScissor();
+      if (matCount != 0u) consumer.acceptMaterial();
+      if (cpMask != 0u) consumer.acceptClipPlaneMask(cpMask);
       if (tssCount != 0u) consumer.acceptAllTextureStageStates();
       if (smpCount != 0u) consumer.acceptAllSamplerStates();
+      if (tfCount != 0u) consumer.acceptAllTransforms();
+      if (ltMask != 0u) consumer.acceptLightMask(ltMask);
+      if (leMask != 0u) consumer.acceptLightEnableMask(leMask);
       for (auto& desc : constDescs) {
         if (desc.active) desc.shadow->clear();
       }
@@ -4226,6 +4443,151 @@ class PeSemanticBatchOwner final {
       outReceipt.indexedReceiptBound = ibBound;
       return true;
     });
+  }
+
+  static constexpr std::size_t kPayloadFirstArenaOffset = 64u;
+
+  bool attachDirectRingSlot(std::byte* slotBase, std::size_t slotCapacity,
+                            std::uint32_t slotIndex) noexcept {
+    if (!ready_ || recordCount_ != 0u || emissionPayloadBytes_ != 0u ||
+        slotBase == nullptr || slotCapacity <= kPayloadFirstArenaOffset ||
+        reinterpret_cast<std::uintptr_t>(slotBase) % 16u != 0u) {
+      return false;
+    }
+    directSlotBase_ = slotBase;
+    directSlotCapacity_ = slotCapacity;
+    directSlotIndex_ = slotIndex;
+    return true;
+  }
+
+  void clearDirectRingSlot() noexcept {
+    directSlotBase_ = nullptr;
+    directSlotCapacity_ = 0u;
+    directSlotIndex_ = D9C_SHARED_QUERY_INVALID_SLOT;
+  }
+
+  bool hasDirectRingSlot() const noexcept { return directSlotBase_ != nullptr; }
+  std::uint32_t directRingSlotIndex() const noexcept { return directSlotIndex_; }
+
+  bool detachDirectRingSlotToLocal() noexcept {
+    if (directSlotBase_ == nullptr) return true;
+    if (emissionPayloadBytes_ > Storage::maxWirePayloadBytes ||
+        kPayloadFirstArenaOffset + emissionPayloadBytes_ > directSlotCapacity_) {
+      return false;
+    }
+    if (emissionPayloadBytes_ != 0u) {
+      std::memcpy(storage_->canonicalPayload.data(),
+                  directSlotBase_ + kPayloadFirstArenaOffset,
+                  emissionPayloadBytes_);
+    }
+    clearDirectRingSlot();
+    return true;
+  }
+
+  bool tryAppendCommitSharedUploadRanges(
+      std::span<const D9CBufferRangeUpload> ranges,
+      std::uint32_t newProducerOffset,
+      std::uint64_t sourceOrdinal,
+      std::uint64_t recordOrdinal) noexcept {
+    lastAdmissionFailure_ = AdmissionFailure::None;
+    if (!ready_) {
+      lastAdmissionFailure_ = AdmissionFailure::Unavailable;
+      return false;
+    }
+    const auto* const rule =
+        recordRule(D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES);
+    if (ranges.empty() || sourceOrdinal == 0u || recordOrdinal == 0u ||
+        rule == nullptr) {
+      lastAdmissionFailure_ = AdmissionFailure::Header;
+      return false;
+    }
+    if (recordCount_ >= MaxRecords ||
+        recordCount_ >= Storage::maxWireRecords) {
+      lastAdmissionFailure_ = AdmissionFailure::Capacity;
+      return false;
+    }
+    if (!validAdmissionEnvelope(
+            PeSemanticProducerKind::CommitSharedUploadRanges,
+            D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES,
+            D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, sourceOrdinal, recordOrdinal,
+            rule, true)) {
+      lastAdmissionFailure_ = AdmissionFailure::Header;
+      return false;
+    }
+    if (ranges.size() >
+        (std::numeric_limits<std::size_t>::max() -
+         sizeof(D9CCommandRecordCommitSharedUploadRanges)) /
+            sizeof(D9CBufferRangeUpload)) {
+      lastAdmissionFailure_ = AdmissionFailure::Capacity;
+      return false;
+    }
+    const std::size_t kPayloadBytes =
+        sizeof(D9CCommandRecordCommitSharedUploadRanges) +
+        ranges.size() * sizeof(D9CBufferRangeUpload);
+    std::size_t aligned = 0u;
+    if (emissionHandleCount_ > Storage::maxWireHandles ||
+        !alignEmission(emissionPayloadBytes_, rule->payloadAlignment, aligned) ||
+        aligned > Storage::maxWirePayloadBytes ||
+        kPayloadBytes > Storage::maxWirePayloadBytes - aligned ||
+        aligned > std::numeric_limits<std::uint32_t>::max() ||
+        kPayloadBytes > std::numeric_limits<std::uint32_t>::max()) {
+      lastAdmissionFailure_ = AdmissionFailure::Capacity;
+      return false;
+    }
+    const std::size_t nextPayload = aligned + kPayloadBytes;
+    if (nextPayload > std::numeric_limits<std::uint32_t>::max() ||
+        !fitsStagedWire(emissionHandleCount_, nextPayload)) {
+      lastAdmissionFailure_ = AdmissionFailure::Capacity;
+      return false;
+    }
+    const auto layout = planExactCommandChunkLayout(
+        static_cast<std::uint32_t>(recordCount_ + 1u),
+        static_cast<std::uint32_t>(emissionHandleCount_),
+        static_cast<std::uint32_t>(nextPayload));
+    if (!layout.valid() ||
+        layout.totalBytes > D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES) {
+      lastAdmissionFailure_ = AdmissionFailure::Capacity;
+      return false;
+    }
+    if (!ensureDirectSlotFitsBeforeWrite(
+            recordCount_ + 1u, emissionHandleCount_, nextPayload)) {
+      lastAdmissionFailure_ = AdmissionFailure::Capacity;
+      return false;
+    }
+    std::byte* const base = payloadArenaPtr();
+    if (aligned > emissionPayloadBytes_) {
+      std::fill_n(base + emissionPayloadBytes_, aligned - emissionPayloadBytes_,
+                  std::byte{0});
+    }
+    const D9CCommandRecordCommitSharedUploadRanges wireHeader{
+        .rangeCount = static_cast<std::uint32_t>(ranges.size()),
+        .newProducerOffset = newProducerOffset,
+    };
+    std::memcpy(base + aligned, &wireHeader, sizeof(wireHeader));
+    std::memcpy(base + aligned + sizeof(wireHeader), ranges.data(),
+                ranges.size() * sizeof(D9CBufferRangeUpload));
+    storage_->wireRecords[recordCount_] = {
+        .type = D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES,
+        .flags = D9C_COMMAND_CHUNK_RECORD_FLAG_NONE,
+        .payloadOffset = static_cast<std::uint32_t>(aligned),
+        .payloadSize = static_cast<std::uint32_t>(kPayloadBytes),
+        .firstHandle = static_cast<std::uint32_t>(emissionHandleCount_),
+        .handleCount = 0u,
+        .reserved0 = 0u,
+        .reserved1 = 0u,
+    };
+    storage_->records[recordCount_] = {
+        .producer = PeSemanticProducerKind::CommitSharedUploadRanges,
+        .recordType = D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES,
+        .recordFlags = D9C_COMMAND_CHUNK_RECORD_FLAG_NONE,
+        .sourceOrdinal = sourceOrdinal,
+        .recordOrdinal = recordOrdinal,
+    };
+    ++recordCount_;
+    emissionPayloadBytes_ = nextPayload;
+    lastSourceOrdinal_ = sourceOrdinal;
+    lastRecordOrdinal_ = recordOrdinal;
+    return true;
   }
 
   template <typename Commit>
@@ -4545,6 +4907,7 @@ class PeSemanticBatchOwner final {
 
  private:
   void clearChunkState() noexcept {
+    clearDirectRingSlot();
     releaseLedgerRetention();
     lastClearedBytes_ = 0u;
     if (!ready_) return;
@@ -4886,6 +5249,84 @@ class PeSemanticBatchOwner final {
         eventOrdinal);
   }
 
+  // Direct SharedCommandRing zero-copy sealing: payload bytes are already
+  // written in-place at directSlotBase_ + kPayloadFirstArenaOffset; seal appends
+  // record and handle tables immediately after aligned payload.
+  bool emitDirectRingSlot(PeSemanticExactFixedEmission& out) const noexcept {
+    out = {};
+    if (!ready_ || directSlotBase_ == nullptr || recordCount_ == 0u ||
+        recordCount_ > MaxRecords ||
+        emissionHandleCount_ > Storage::maxWireHandles ||
+        emissionPayloadBytes_ > Storage::maxWirePayloadBytes ||
+        recordCount_ > std::numeric_limits<std::uint32_t>::max() ||
+        emissionHandleCount_ > std::numeric_limits<std::uint32_t>::max() ||
+        emissionPayloadBytes_ > std::numeric_limits<std::uint32_t>::max()) {
+      return false;
+    }
+    const std::size_t recordTableOffset =
+        (kPayloadFirstArenaOffset + emissionPayloadBytes_ + 7u) &
+        ~std::size_t(7u);
+    const std::size_t recordBytes =
+        recordCount_ * sizeof(D9CCommandChunkWireRecordHeader);
+    const std::size_t handleTableOffset = recordTableOffset + recordBytes;
+    const std::size_t handleBytes =
+        emissionHandleCount_ * sizeof(D9CCommandChunkWireHandleEntry);
+    const std::size_t totalBytes = handleTableOffset + handleBytes;
+    if (totalBytes > directSlotCapacity_ ||
+        totalBytes > D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES) {
+      return false;
+    }
+    const D9CCommandChunkWireHeader header{
+        .version = D9C_COMMAND_CHUNK_WIRE_VERSION,
+        .headerSize = D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE,
+        .recordHeaderSize = D9C_COMMAND_CHUNK_WIRE_RECORD_HEADER_SIZE,
+        .handleEntrySize = D9C_COMMAND_CHUNK_WIRE_HANDLE_ENTRY_SIZE,
+        .recordTableOffset = static_cast<std::uint32_t>(recordTableOffset),
+        .recordCount = static_cast<std::uint32_t>(recordCount_),
+        .handleTableOffset = static_cast<std::uint32_t>(handleTableOffset),
+        .handleCount = static_cast<std::uint32_t>(emissionHandleCount_),
+        .payloadArenaOffset = static_cast<std::uint32_t>(kPayloadFirstArenaOffset),
+        .payloadArenaSize = static_cast<std::uint32_t>(emissionPayloadBytes_),
+        .reserved0 = 0u,
+        .reserved1 = 0u,
+    };
+    std::memcpy(directSlotBase_, &header, sizeof(header));
+    std::fill_n(directSlotBase_ + sizeof(header),
+                kPayloadFirstArenaOffset - sizeof(header), std::byte{0});
+    const std::size_t payloadEnd =
+        kPayloadFirstArenaOffset + emissionPayloadBytes_;
+    if (recordTableOffset > payloadEnd) {
+      std::fill_n(directSlotBase_ + payloadEnd, recordTableOffset - payloadEnd,
+                  std::byte{0});
+    }
+    if (recordBytes != 0u) {
+      std::memcpy(directSlotBase_ + recordTableOffset,
+                  storage_->wireRecords.data(), recordBytes);
+    }
+    if (handleBytes != 0u) {
+      std::memcpy(directSlotBase_ + handleTableOffset,
+                  storage_->wireHandles.data(), handleBytes);
+    }
+    EmissionPlan pfPlan{};
+    pfPlan.header = header;
+    pfPlan.recordCount = recordCount_;
+    pfPlan.handleCount = emissionHandleCount_;
+    pfPlan.payloadBytes = emissionPayloadBytes_;
+    pfPlan.wireBytes = totalBytes;
+    const auto recordsSpan = std::span<const std::byte>(
+        directSlotBase_ + recordTableOffset, recordBytes);
+    const auto handlesSpan = std::span<const std::byte>(
+        directSlotBase_ + handleTableOffset, handleBytes);
+    const auto payloadSpan = std::span<const std::byte>(
+        directSlotBase_ + kPayloadFirstArenaOffset, emissionPayloadBytes_);
+    out.transport =
+        makeTransport(pfPlan, recordsSpan, handlesSpan, payloadSpan, 0u, 0u);
+    if (!producerIdentity(out.transport.producerIdentity)) return false;
+    out.wire = std::span<const std::byte>(directSlotBase_, totalBytes);
+    out.wireBytes = totalBytes;
+    return out.valid();
+  }
+
   // Canonical contiguous D9C V2 target used by the default production and
   // capture lanes. Admission has already materialized the immutable role
   // bytes. ExactFixed therefore only writes the final header and gathers the
@@ -4953,7 +5394,7 @@ class PeSemanticBatchOwner final {
         reinterpret_cast<const std::byte*>(storage_->wireHandles.data()),
         plan.handleBytes());
     const auto payload = std::span<const std::byte>(
-        storage_->canonicalPayload.data(), plan.payloadBytes);
+        payloadArenaPtr(), plan.payloadBytes);
     out.transport = makeTransport(
         plan,
         records, handles, payload,
@@ -5061,6 +5502,41 @@ class PeSemanticBatchOwner final {
   static constexpr std::size_t kPinIndexCapacity = Storage::pinIndexCapacity;
   static_assert((kPinIndexCapacity & (kPinIndexCapacity - 1u)) == 0u &&
                 kPinIndexCapacity > MaxPins);
+
+  static constexpr std::size_t payloadFirstTotalBytes(
+      std::size_t records, std::size_t handles,
+      std::size_t payloadBytes) noexcept {
+    const std::size_t recordTableOffset =
+        (kPayloadFirstArenaOffset + payloadBytes + 7u) & ~std::size_t(7u);
+    return recordTableOffset +
+           records * sizeof(D9CCommandChunkWireRecordHeader) +
+           handles * sizeof(D9CCommandChunkWireHandleEntry);
+  }
+
+  bool ensureDirectSlotFitsBeforeWrite(std::size_t nextRecords,
+                                       std::size_t nextHandles,
+                                       std::size_t nextPayloadBytes) noexcept {
+    if (directSlotBase_ == nullptr) return true;
+    if (payloadFirstTotalBytes(nextRecords, nextHandles, nextPayloadBytes) <=
+        directSlotCapacity_) {
+      return true;
+    }
+    if (recordCount_ > 0u) return false;
+    clearDirectRingSlot();
+    return true;
+  }
+
+  std::byte* payloadArenaPtr() noexcept {
+    return directSlotBase_ != nullptr
+        ? directSlotBase_ + kPayloadFirstArenaOffset
+        : storage_->canonicalPayload.data();
+  }
+
+  const std::byte* payloadArenaPtr() const noexcept {
+    return directSlotBase_ != nullptr
+        ? directSlotBase_ + kPayloadFirstArenaOffset
+        : storage_->canonicalPayload.data();
+  }
 
   static bool fitsStagedWire(std::size_t handleCount,
                              std::size_t payloadBytes) noexcept {
@@ -5313,7 +5789,8 @@ class PeSemanticBatchOwner final {
     if (record.payloadOffset > emissionPayloadBytes_ ||
         record.payloadSize > emissionPayloadBytes_ - record.payloadOffset ||
         record.payloadSize < sizeof(D9CCommandChunkWireDrawHeader)) return {};
-    const auto payload = std::span<const std::byte>(storage_->canonicalPayload)
+    const auto payload = std::span<const std::byte>(
+        payloadArenaPtr(), emissionPayloadBytes_)
                              .subspan(record.payloadOffset, record.payloadSize);
     D9CCommandChunkWireDrawHeader draw{};
     std::memcpy(&draw, payload.data(), sizeof(draw));
@@ -6286,6 +6763,7 @@ class PeSemanticBatchOwner final {
             !writeValue(payload, cursor, fixed)) return false;
         return cursor == payload.size();
       }
+      case PeSemanticProducerKind::CommitSharedUploadRanges:
       case PeSemanticProducerKind::Count:
         return false;
     }
@@ -6333,17 +6811,24 @@ class PeSemanticBatchOwner final {
         handles.wireCount > kMaxRecordHandles) {
       return false;
     }
-    auto payload = std::span<std::byte>(storage_->canonicalPayload).subspan(
-        prepared.payloadOffset, prepared.plan.payloadBytes);
+    if (!ensureDirectSlotFitsBeforeWrite(
+            recordCount_ + 1u, prepared.nextEmissionHandleCount,
+            prepared.nextEmissionPayloadBytes)) {
+      return false;
+    }
+    std::byte* const arenaBase = payloadArenaPtr();
+    auto payload = std::span<std::byte>(
+        arenaBase + prepared.payloadOffset, prepared.plan.payloadBytes);
     // Payload alignment belongs to the canonical payload role and is emitted
     // verbatim by both segmented and ExactFixed paths. Initialize only the
     // real inter-record gap explicitly; writeRecordPayload clears each
     // record-local alignment gap as it advances and overwrites every payload
     // value, so a wholesale per-record fill is unnecessary.
-    std::fill(storage_->canonicalPayload.begin() +
-                  prepared.emissionPayloadBytes,
-              storage_->canonicalPayload.begin() + prepared.payloadOffset,
-              std::byte{0});
+    if (prepared.payloadOffset > prepared.emissionPayloadBytes) {
+      std::fill_n(arenaBase + prepared.emissionPayloadBytes,
+                  prepared.payloadOffset - prepared.emissionPayloadBytes,
+                  std::byte{0});
+    }
     if (!writeRecordPayload(input, slot, payload, prepared.emissionHandleCount,
                             prepared)) {
       return false;
@@ -6405,12 +6890,19 @@ class PeSemanticBatchOwner final {
         recordCount_ >= Storage::maxWireRecords) {
       return false;
     }
-    auto payload = std::span<std::byte>(storage_->canonicalPayload).subspan(
-        prepared.payloadOffset, prepared.payloadBytes);
-    std::fill(storage_->canonicalPayload.begin() +
-                  prepared.emissionPayloadBytes,
-              storage_->canonicalPayload.begin() + prepared.payloadOffset,
-              std::byte{0});
+    if (!ensureDirectSlotFitsBeforeWrite(
+            recordCount_ + 1u, prepared.nextEmissionHandleCount,
+            prepared.nextEmissionPayloadBytes)) {
+      return false;
+    }
+    std::byte* const arenaBase = payloadArenaPtr();
+    auto payload = std::span<std::byte>(
+        arenaBase + prepared.payloadOffset, prepared.payloadBytes);
+    if (prepared.payloadOffset > prepared.emissionPayloadBytes) {
+      std::fill_n(arenaBase + prepared.emissionPayloadBytes,
+                  prepared.payloadOffset - prepared.emissionPayloadBytes,
+                  std::byte{0});
+    }
     if (!writeConstantPayload(input.constantBytes, slot, payload)) return false;
     storage_->wireRecords[recordCount_] = {
         .type = input.recordType,
@@ -6441,7 +6933,7 @@ class PeSemanticBatchOwner final {
     std::memcpy(handleRegion.data(), storage_->wireHandles.data(),
                 plan.handleBytes());
     std::memmove(payloadRegion.data(),
-                 storage_->canonicalPayload.data(),
+                 payloadArenaPtr(),
                  plan.payloadBytes);
     return true;
   }
@@ -6630,7 +7122,7 @@ class PeSemanticBatchOwner final {
       const auto count = std::min(
           payloadBeforeRollback - checkpoint.emissionPayloadBytes,
           Storage::maxWirePayloadBytes - checkpoint.emissionPayloadBytes);
-      std::fill_n(storage_->canonicalPayload.begin() +
+      std::fill_n(payloadArenaPtr() +
                       checkpoint.emissionPayloadBytes,
                   count, std::byte{0});
     }
@@ -6671,7 +7163,7 @@ class PeSemanticBatchOwner final {
       const auto count = std::min(
           payloadBeforeRollback - checkpoint.emissionPayloadBytes,
           Storage::maxWirePayloadBytes - checkpoint.emissionPayloadBytes);
-      std::fill_n(storage_->canonicalPayload.begin() +
+      std::fill_n(payloadArenaPtr() +
                       checkpoint.emissionPayloadBytes,
                   count, std::byte{0});
     }
@@ -6831,6 +7323,7 @@ class PeSemanticBatchOwner final {
         return validConstantInput(input);
       case PeSemanticProducerKind::Clear:
         return staged.clear.rectCount == staged.clearRects.size();
+      case PeSemanticProducerKind::CommitSharedUploadRanges:
       case PeSemanticProducerKind::Count:
         return false;
     }
@@ -6931,6 +7424,7 @@ class PeSemanticBatchOwner final {
       case PeSemanticProducerKind::Readback:
       case PeSemanticProducerKind::ReszDepthResolve:
       case PeSemanticProducerKind::GenerateMipmaps:
+      case PeSemanticProducerKind::CommitSharedUploadRanges:
       case PeSemanticProducerKind::Count:
         break;
     }
@@ -7825,6 +8319,9 @@ class PeSemanticBatchOwner final {
   dxmt9::core::CopyMaterializationLedger* admissionLedger_ = nullptr;
   mutable dxmt9::core::CopyMaterializationLedger* exactWireLedger_ = nullptr;
   mutable std::size_t exactWireRetainedBytes_ = 0u;
+  std::byte* directSlotBase_ = nullptr;
+  std::size_t directSlotCapacity_ = 0u;
+  std::uint32_t directSlotIndex_ = D9C_SHARED_QUERY_INVALID_SLOT;
 };
 
 // Bind the cold all-family refinement ledger to the exact immutable bytes
@@ -7949,6 +8446,6 @@ bool appendOwnedRecord(
 
 // The old Present/Readback candidate remains a call-local pilot.  It is not a
 // chunk owner and must not be used as the all-family semantic owner.
-static_assert(static_cast<std::size_t>(PeSemanticProducerKind::Count) == 21u);
+static_assert(static_cast<std::size_t>(PeSemanticProducerKind::Count) == 22u);
 
 }  // namespace dxmt9::d3d9::pe

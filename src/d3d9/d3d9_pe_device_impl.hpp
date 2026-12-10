@@ -783,6 +783,10 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
     D3D9PeShaderDeclarationContext shaderDeclarationContext_{};
     static constexpr std::size_t kPeStagedUploadCapacity = 16u * 1024u * 1024u;
     static constexpr std::size_t kPeStagedMaxSingleRange = 4u * 1024u * 1024u;
+    void ensureSharedCommandRingInitializedLocked() noexcept;
+    void ensureDirectRingSlotAttachedLocked() noexcept;
+    HRESULT maybeEmitInStreamSharedUploadRangesLocked(
+        bool allowFlushBeforeDiscard) noexcept;
     HRESULT flushPeStagedBufferUploadsLocked() noexcept;
     // R-BACK-43.4 `producer-owned` (PE game thread) — the PE recorder, the
     // chunk builder it owns, and their retainer are written and read only on
@@ -864,6 +868,7 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
     // views into the mandatory semantic owner before the recorder guard ends.
     bool dsSurfaceExplicit_ = false;
     std::uint8_t boundAutogenRtMask_ = 0u;
+    bool inScene_ = false;
     // The production all-family transaction is mandatory. Its heap owner
     // keeps the large fixed arenas out of the COM object and makes allocation
     // failure a device-creation failure, never a legacy final-wire fallback.
@@ -2078,7 +2083,8 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
         std::uint32_t recordType,
         std::size_t baseCadenceBytes,
         const dxmt9::d3d9::pe::PeDrawParams& params,
-        const D9CCommandChunkWireDrawHeader& zeroDeltaHeader);
+        const D9CCommandChunkWireDrawHeader& zeroDeltaHeader,
+        const dxmt9::d3d9::pe::PeDrawPayloads& upPayloads = {});
 
     // Non-indexed draw: fold or flush pending constants, then emit one sparse
     // canonical draw record through the appendRecord envelope.

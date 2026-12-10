@@ -184,6 +184,7 @@ struct FamilyFixture {
         return appendGenerateMipmaps(builder, sourceTextureRef);
       case Kind::Present:
         return appendPresent(builder, {}, sourceSurfaceRef);
+      case Kind::CommitSharedUploadRanges:
       case Kind::Count:
         return false;
     }
@@ -200,8 +201,10 @@ struct FamilyFixture {
 void exactFixedMatchesCanonicalAllFamilyWire() {
   FamilyFixture fixture;
   CommandChunkBuilder builder;
-  for (const auto& policy : kPeSemanticProducerPolicyTable)
+  for (const auto& policy : kPeSemanticProducerPolicyTable) {
+    if (policy.kind == PeSemanticProducerKind::CommitSharedUploadRanges) continue;
     check(fixture.emit(policy.kind, builder), "all-family source emits");
+  }
   const auto sealed = builder.seal();
   check(sealed.valid(), "all-family source seals");
   const std::vector<std::byte> canonical(sealed.blob.begin(), sealed.blob.end());

@@ -122,6 +122,24 @@ struct DirectWireBufferSnapshot {
   std::shared_ptr<void> sharedResidency;
 };
 
+struct DirectBufferUploadCopy {
+  std::shared_ptr<void> backingOwner;
+  std::uint8_t* dst = nullptr;
+  std::uint32_t srcOffset = 0u;
+  std::uint32_t size = 0u;
+};
+
+struct DirectInStreamUpload {
+  std::uint32_t recordIndex = 0u;
+  std::shared_ptr<void> ringOwner;
+  D9CSharedUploadRingHeader* ringHeader = nullptr;
+  const std::uint8_t* ringData = nullptr;
+  std::uint32_t ringCapacity = 0u;
+  std::uint32_t advanceConsumerOffset = 0xffffffffu;
+  std::uint64_t totalBytes = 0u;
+  std::vector<DirectBufferUploadCopy> copies;
+};
+
 struct ValidatedWireChunk;
 class DirectWireCompletionRecord {
 public:
@@ -158,6 +176,7 @@ struct ValidatedWireChunk {
   // retired completion record so both sides can recycle capacity without malloc.
   std::vector<DirectWireHandleRef> handles;
   std::vector<DirectWireBufferSnapshot> bufferSnapshots;
+  std::vector<DirectInStreamUpload> inStreamUploads;
   std::uint64_t chunkSeqId = 0, presentOrdinal = 0;
   bool hasPresent = false, hasReadback = false;
   std::uint32_t recordCount = 0, handleCount = 0;

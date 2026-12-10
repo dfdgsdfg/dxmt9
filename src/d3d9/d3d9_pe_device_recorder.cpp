@@ -268,6 +268,12 @@ HRESULT D3D9DeviceImpl::appendSemanticRecord(
     std::uint32_t type, std::size_t bytes) {
     auto* const semanticOwner = semanticBatchOwner();
     if (!semanticOwner || !semanticRecorderState_) return D3DERR_NOTAVAILABLE;
+    if (!semanticRecorderState_->peStagedUploadRanges.empty() &&
+        semanticRecorderState_->sourceOrdinalHint == 0u) {
+        const HRESULT uploadHr =
+            maybeEmitInStreamSharedUploadRangesLocked(/*allowFlushBeforeDiscard=*/true);
+        if (FAILED(uploadHr)) return uploadHr;
+    }
 
     return dxmt9::d3d9::pe::withPeSemanticAppendPreparation(
         semanticRecorderState_->stagedFamily, semanticRecorderState_->stagedInput,
@@ -462,6 +468,9 @@ HRESULT D3D9DeviceImpl::appendSemanticRecordPrepared(
             clearSemanticRecordInput();
             return preHr;
         }
+    }
+    if (semanticOwner->size() == 0u) {
+        ensureDirectRingSlotAttachedLocked();
     }
     std::size_t priorHandles = 0u;
     std::size_t priorPayload = 0u;
@@ -801,6 +810,8 @@ bool D3D9DeviceImpl::clearPendingCommandChunk(
     if (semanticRecorderState_) {
         semanticRecorderState_->chunkRetainedStreamMask = 0u;
         semanticRecorderState_->chunkRetainedIndexBuffer = false;
+        semanticRecorderState_->chunkHasInStreamUploadCommit = false;
+        semanticRecorderState_->chunkUsedPayloadFirst = false;
     }
     if (semanticRecorderState_) {
         semanticRecorderState_->cadenceBytes = 0u;
@@ -899,8 +910,15 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
               slotMeta.recordCount = chunk.recordCount;
               slotMeta.handleCount = chunk.handleCount;
               slotMeta.seqToken = nextSeq;
-              slotMeta.flags =
+              std::uint64_t slotFlags =
                   syncRequired ? D9C_SHARED_COMMAND_SLOT_FLAG_SYNC_REQUIRED : 0ull;
+              if (sr->chunkUsedPayloadFirst) {
+                slotFlags |= D9C_SHARED_COMMAND_SLOT_FLAG_PAYLOAD_FIRST;
+              }
+              if (sr->chunkHasInStreamUploadCommit) {
+                slotFlags |= D9C_SHARED_COMMAND_SLOT_FLAG_HAS_UPLOAD_COMMIT;
+              }
+              slotMeta.flags = slotFlags;
               slotMeta.producerIdentity = chunk.producerIdentity;
               __atomic_store_n(&slotMeta.state, 1u, __ATOMIC_RELEASE);
               __atomic_store_n(&hdr->producerSeq, nextSeq, __ATOMIC_SEQ_CST);
@@ -1105,6 +1123,179 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
             return hr;
 }
 
+void D3D9DeviceImpl::ensureSharedCommandRingInitializedLocked() noexcept {
+    if (!semanticRecorderState_) return;
+    auto* sr = semanticRecorderState_.get();
+    if (sr->sharedCommandRingChecked) return;
+    sr->sharedCommandRingChecked = true;
+    const auto* sp = sr->sharedQueueProgress;
+    if (sp != nullptr &&
+        (__atomic_load_n(&sp->sharedFlags, __ATOMIC_ACQUIRE) &
+         D9C_SHARED_PROGRESS_FLAG_COMMAND_RING) != 0u &&
+        sp->sharedCommandRingAddr != 0u &&
+        (sizeof(void*) == 8u || sp->sharedCommandRingAddr <= 0xffffffffull) &&
+        sp->sharedCommandRingSlotCount != 0u &&
+        sp->sharedCommandRingSlotCapacity != 0u) {
+      auto* hdr = reinterpret_cast<D9CSharedCommandRingHeader*>(
+          static_cast<std::uintptr_t>(sp->sharedCommandRingAddr));
+      sr->sharedCommandRingHeader = hdr;
+      sr->sharedCommandRingData = reinterpret_cast<std::uint8_t*>(hdr + 1);
+      sr->sharedCommandRingSlotCount = sp->sharedCommandRingSlotCount;
+      sr->sharedCommandRingSlotCapacity = sp->sharedCommandRingSlotCapacity;
+      sr->sharedCommandRingCursor = 0u;
+      sr->sharedCommandRingActive = true;
+    }
+}
+
+void D3D9DeviceImpl::ensureDirectRingSlotAttachedLocked() noexcept {
+    auto* const semanticOwner = semanticBatchOwner();
+    if (!semanticOwner || !semanticRecorderState_ ||
+        semanticOwner->size() != 0u || semanticOwner->hasDirectRingSlot()) {
+      return;
+    }
+    if (recorderState_.commandChunkTransport !=
+            D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1 ||
+        !recorderState_.commandChunkNegotiated ||
+        dxmt9PeRecorderFaultsEnabled() ||
+        dxmt9PeRecorderStatsEnabled() ||
+        semanticOwner->hasPhaseObserver() ||
+        allFamilySemanticObserver() != nullptr ||
+        scalarSemanticObserver() != nullptr) {
+      return;
+    }
+    ensureSharedCommandRingInitializedLocked();
+    auto* sr = semanticRecorderState_.get();
+    if (!sr->sharedCommandRingActive || !sr->sharedCommandRingHeader ||
+        sr->sharedCommandRingSlotCount == 0u ||
+        __atomic_load_n(&sr->sharedCommandRingHeader->failStop,
+                        __ATOMIC_ACQUIRE) != 0u) {
+      return;
+    }
+    const std::uint32_t idx = static_cast<std::uint32_t>(
+        sr->sharedCommandRingSeqToken % sr->sharedCommandRingSlotCount);
+    if (__atomic_load_n(&sr->sharedCommandRingHeader->slots[idx].state,
+                        __ATOMIC_ACQUIRE) != 0u) {
+      return;
+    }
+    std::byte* const slotPtr = reinterpret_cast<std::byte*>(
+        sr->sharedCommandRingData +
+        static_cast<std::size_t>(idx) * sr->sharedCommandRingSlotCapacity);
+    (void)semanticOwner->attachDirectRingSlot(
+        slotPtr, sr->sharedCommandRingSlotCapacity, idx);
+}
+
+HRESULT D3D9DeviceImpl::maybeEmitInStreamSharedUploadRangesLocked(
+    bool allowFlushBeforeDiscard) noexcept {
+    if (!semanticRecorderState_) return S_OK;
+    auto& state = *semanticRecorderState_;
+    auto& stagedRanges = state.peStagedUploadRanges;
+    if (stagedRanges.empty()) return S_OK;
+    auto* const semanticOwner = semanticBatchOwner();
+    if (!semanticOwner || !state.sharedUploadRingActive ||
+        recorderState_.commandChunkTransport !=
+            D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1 ||
+        !recorderState_.commandChunkNegotiated ||
+        recorderState_.stateBlockTransaction.isPoisoned() ||
+        recorderState_.chunkTransaction.poisoned() ||
+        recorderState_.chunkTransaction.retryable() ||
+        dxmt9PeRecorderFaultsEnabled() || dxmt9PeRecorderStatsEnabled() ||
+        semanticOwner->hasPhaseObserver() ||
+        allFamilySemanticObserver() != nullptr ||
+        scalarSemanticObserver() != nullptr ||
+        state.sourceOrdinalHint != 0u) {
+      return S_FALSE;
+    }
+    ensureSharedCommandRingInitializedLocked();
+    if (!state.sharedCommandRingActive || !state.sharedCommandRingHeader ||
+        __atomic_load_n(&state.sharedCommandRingHeader->failStop,
+                        __ATOMIC_ACQUIRE) != 0u) {
+      return S_FALSE;
+    }
+    bool hasDiscard = false;
+    for (const auto& r : stagedRanges) {
+      if ((r.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) != 0u) {
+        hasDiscard = true;
+        break;
+      }
+    }
+    if (hasDiscard && semanticOwner->size() > 0u) {
+      if (!allowFlushBeforeDiscard) return S_FALSE;
+      const HRESULT flushHr =
+          flushPendingCommandChunk(PeRecorderFlushReason::CapacityPre);
+      if (FAILED(flushHr)) return flushHr;
+    }
+    const std::size_t payloadBytes =
+        sizeof(D9CCommandRecordCommitSharedUploadRanges) +
+        stagedRanges.size() * sizeof(D9CBufferRangeUpload);
+    const auto tryAppendOnce = [&]() noexcept -> HRESULT {
+      const auto maxRecords = maxPendingCommandRecords();
+      const auto maxBytes = maxPendingCommandBytes();
+      const auto recordCountBefore = semanticOwner->size();
+      const auto payloadBytesBefore = state.cadenceBytes;
+      if (recordCountBefore + 1u >= maxRecords ||
+          payloadBytesBefore + payloadBytes >= maxBytes) {
+        return S_FALSE;
+      }
+      if (recordCountBefore == 0u) {
+        ensureDirectRingSlotAttachedLocked();
+      }
+      const auto prior = semanticOwner->fastFrontier();
+      const std::size_t priorHandles =
+          recordCountBefore != 0u ? prior.handleCount : 0u;
+      const std::size_t priorPayload =
+          recordCountBefore != 0u ? prior.payloadBytes : 0u;
+      if (!recorderState_.prepareChunkRecord(
+              D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES, payloadBytes,
+              false, recordCountBefore, priorHandles, priorPayload,
+              semanticOwner->retainedCount())) {
+        poisonStateBlockTransaction();
+        return D3DERR_DEVICELOST;
+      }
+      const std::uint32_t activeLocks = state.peStagedActiveLocks;
+      const std::uint32_t producerArg =
+          (activeLocks == 0u) ? state.sharedUploadRingWritePos : 0xffffffffu;
+      const auto sourceOrdinal = semanticOwner->nextSourceOrdinal();
+      const auto recordOrdinal = semanticOwner->nextRecordOrdinal();
+      if (semanticOwner->tryAppendCommitSharedUploadRanges(
+              std::span<const D9CBufferRangeUpload>(stagedRanges),
+              producerArg, sourceOrdinal, recordOrdinal)) {
+        const auto frontier = semanticOwner->fastFrontier();
+        if (!recorderState_.settleSemanticEmitter(
+                true, frontier.recordCount, frontier.handleCount,
+                frontier.payloadBytes, semanticOwner->retainedCount())) {
+          (void)recorderState_.settleSemanticEmitter(
+              false, semanticOwner->size(), priorHandles, priorPayload,
+              semanticOwner->retainedCount());
+          (void)recorderState_.chunkTransaction.poison();
+          poisonStateBlockTransaction();
+          return D3DERR_DEVICELOST;
+        }
+        state.cadenceBytes = payloadBytesBefore + payloadBytes;
+        stagedRanges.clear();
+        state.sharedUploadRingNeedsConsumerAdvance = (activeLocks > 0u);
+        state.chunkHasInStreamUploadCommit = true;
+        return S_OK;
+      }
+      if (!recorderState_.settleSemanticEmitter(
+              false, semanticOwner->size(), priorHandles, priorPayload,
+              semanticOwner->retainedCount())) {
+        (void)recorderState_.chunkTransaction.poison();
+        poisonStateBlockTransaction();
+        return D3DERR_DEVICELOST;
+      }
+      return S_FALSE;
+    };
+    const HRESULT firstHr = tryAppendOnce();
+    if (firstHr != S_FALSE) return firstHr;
+    if (semanticOwner->size() > 0u) {
+      const HRESULT flushHr =
+          flushPendingCommandChunk(PeRecorderFlushReason::CapacityPre);
+      if (FAILED(flushHr)) return flushHr;
+      return tryAppendOnce();
+    }
+    return S_FALSE;
+}
+
 HRESULT D3D9DeviceImpl::flushPeStagedBufferUploadsLocked() noexcept {
     if (!semanticRecorderState_) {
         return S_OK;
@@ -1113,6 +1304,14 @@ HRESULT D3D9DeviceImpl::flushPeStagedBufferUploadsLocked() noexcept {
     auto& stagedRanges = state.peStagedUploadRanges;
     const auto activeLocks = state.peStagedActiveLocks;
     if (state.sharedUploadRingActive) {
+        if (state.chunkHasInStreamUploadCommit && !state.inSyncUploadFlush &&
+            semanticBatchOwner() && semanticBatchOwner()->size() > 0u) {
+            state.inSyncUploadFlush = true;
+            const HRESULT fifoHr =
+                flushPendingCommandChunk(PeRecorderFlushReason::Barrier);
+            state.inSyncUploadFlush = false;
+            if (FAILED(fifoHr)) return fifoHr;
+        }
         if (stagedRanges.empty()) {
             if (activeLocks == 0u && state.sharedUploadRingNeedsConsumerAdvance) {
                 const HRESULT hr = static_cast<HRESULT>(
@@ -1408,12 +1607,27 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(
         // traffic must never submit that same command a second time.
         return D3DERR_DEVICELOST;
     }
-    if (semanticRecorderState_ &&
+    if (semanticRecorderState_ && !semanticRecorderState_->inSyncUploadFlush &&
         (!semanticRecorderState_->peStagedUploadRanges.empty() ||
          (semanticRecorderState_->sharedUploadRingActive &&
           semanticRecorderState_->sharedUploadRingNeedsConsumerAdvance &&
           semanticRecorderState_->peStagedActiveLocks == 0u))) {
-        const HRESULT stagedHr = flushPeStagedBufferUploadsLocked();
+        HRESULT stagedHr = S_OK;
+        if (!semanticRecorderState_->peStagedUploadRanges.empty()) {
+            const bool allowInStream =
+                reason != PeRecorderFlushReason::Reset &&
+                semanticBatchOwner() != nullptr &&
+                semanticBatchOwner()->size() > 0u;
+            stagedHr = allowInStream
+                ? maybeEmitInStreamSharedUploadRangesLocked(
+                      /*allowFlushBeforeDiscard=*/false)
+                : S_FALSE;
+            if (stagedHr == S_FALSE) {
+                stagedHr = flushPeStagedBufferUploadsLocked();
+            }
+        } else {
+            stagedHr = flushPeStagedBufferUploadsLocked();
+        }
         if (FAILED(stagedHr)) {
             return stagedHr;
         }
@@ -1480,27 +1694,25 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(
     bool usedSharedCommandSlot = false;
     if (useSegmented && semanticRecorderState_) {
       auto* sr = semanticRecorderState_.get();
-      if (!sr->sharedCommandRingChecked) {
-        sr->sharedCommandRingChecked = true;
-        const auto* sp = sr->sharedQueueProgress;
-        if (sp != nullptr &&
-            (__atomic_load_n(&sp->sharedFlags, __ATOMIC_ACQUIRE) &
-             D9C_SHARED_PROGRESS_FLAG_COMMAND_RING) != 0u &&
-            sp->sharedCommandRingAddr != 0u &&
-            (sizeof(void*) == 8u || sp->sharedCommandRingAddr <= 0xffffffffull) &&
-            sp->sharedCommandRingSlotCount != 0u &&
-            sp->sharedCommandRingSlotCapacity != 0u) {
-          auto* hdr = reinterpret_cast<D9CSharedCommandRingHeader*>(
-              static_cast<std::uintptr_t>(sp->sharedCommandRingAddr));
-          sr->sharedCommandRingHeader = hdr;
-          sr->sharedCommandRingData = reinterpret_cast<std::uint8_t*>(hdr + 1);
-          sr->sharedCommandRingSlotCount = sp->sharedCommandRingSlotCount;
-          sr->sharedCommandRingSlotCapacity = sp->sharedCommandRingSlotCapacity;
-          sr->sharedCommandRingCursor = 0u;
-          sr->sharedCommandRingActive = true;
+      sr->chunkUsedPayloadFirst = false;
+      ensureSharedCommandRingInitializedLocked();
+      if (semanticOwner->hasDirectRingSlot()) {
+        const std::uint32_t idx = semanticOwner->directRingSlotIndex();
+        const auto* hdr = sr->sharedCommandRingHeader;
+        if (sr->sharedCommandRingActive && hdr != nullptr &&
+            __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) == 0u &&
+            __atomic_load_n(&hdr->slots[idx].state, __ATOMIC_ACQUIRE) == 0u &&
+            semanticOwner->emitDirectRingSlot(semanticExact)) {
+          claimedCommandSlot = idx;
+          emitted = true;
+          usedSharedCommandSlot = true;
+          sr->chunkUsedPayloadFirst = true;
+        } else {
+          (void)semanticOwner->detachDirectRingSlotToLocal();
         }
       }
-      if (sr->sharedCommandRingActive && sr->sharedCommandRingHeader &&
+      if (!usedSharedCommandSlot && sr->sharedCommandRingActive &&
+          sr->sharedCommandRingHeader &&
           __atomic_load_n(&sr->sharedCommandRingHeader->failStop,
                           __ATOMIC_ACQUIRE) == 0u) {
         const auto layout = dxmt9::d3d9::pe::planExactCommandChunkLayout(
@@ -1729,6 +1941,8 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(
         if (semanticRecorderState_) {
             semanticRecorderState_->chunkRetainedStreamMask = 0u;
             semanticRecorderState_->chunkRetainedIndexBuffer = false;
+            semanticRecorderState_->chunkHasInStreamUploadCommit = false;
+            semanticRecorderState_->chunkUsedPayloadFirst = false;
             semanticRecorderState_->cadenceBytes = 0u;
         }
         recorderState_.chunkTransaction.discard();
@@ -2046,7 +2260,8 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(
     std::uint32_t recordType,
     std::size_t baseCadenceBytes,
     const dxmt9::d3d9::pe::PeDrawParams& params,
-    const D9CCommandChunkWireDrawHeader& zeroDeltaHeader) {
+    const D9CCommandChunkWireDrawHeader& zeroDeltaHeader,
+    const dxmt9::d3d9::pe::PeDrawPayloads& upPayloads) {
     Dxmt9PeAppendFamilyScope appendFamily(
         diagnostics_.get(), PeInterAppendCallFamily::Draw);
     assertRecorderThreadConfined();
@@ -2058,9 +2273,18 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(
     const bool faultsEnabled = dxmt9PeRecorderFaultsEnabled();
     const bool isIndexed =
         recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE;
+    const bool isUp =
+        recordType == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
+        recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP;
     auto* const allFamilyTokens = allFamilySemanticObserver();
     auto* const scalarTokens = scalarSemanticObserver();
     auto* const semanticOwner = semanticBatchOwner();
+    if (semanticRecorderState_ &&
+        !semanticRecorderState_->peStagedUploadRanges.empty()) {
+        const HRESULT uploadHr =
+            maybeEmitInStreamSharedUploadRangesLocked(/*allowFlushBeforeDiscard=*/true);
+        if (FAILED(uploadHr)) return uploadHr;
+    }
 
     const auto observeAppendScope = [&](DxmtPeDecimatedScopeGuard& scope,
                                       std::size_t bytes) noexcept {
@@ -2123,6 +2347,9 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(
               payloadBytesBefore + cadenceBytes >= maxBytes) {
             return S_FALSE;
           }
+          if (recordCountBefore == 0u) {
+            ensureDirectRingSlotAttachedLocked();
+          }
           DxmtPeDecimatedScopeGuard appendDecimatedScope;
           observeAppendScope(appendDecimatedScope, cadenceBytes);
           const auto prior = semanticOwner->fastFrontier();
@@ -2167,14 +2394,16 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(
           return S_FALSE;
         };
 
-        const std::uint32_t unretainedStreams =
-            semanticRecorderState_->nonNullStreamMask &
-            ~semanticRecorderState_->chunkRetainedStreamMask;
-        const bool bindingsChunkRetained =
-            unretainedStreams == 0u &&
-            (!isIndexed || semanticRecorderState_->chunkRetainedIndexBuffer);
+        const std::uint32_t unretainedStreams = isUp
+            ? 0u
+            : (semanticRecorderState_->nonNullStreamMask &
+               ~semanticRecorderState_->chunkRetainedStreamMask);
+        const bool bindingsChunkRetained = isUp
+            ? false
+            : (unretainedStreams == 0u &&
+               (!isIndexed || semanticRecorderState_->chunkRetainedIndexBuffer));
 
-        if (bindingsChunkRetained &&
+        if (!isUp && bindingsChunkRetained &&
             !recorderState_.peState.hasPendingHotState() &&
             !recorderState_.peConsts.anyDirty()) {
 #ifndef NDEBUG
@@ -2191,7 +2420,7 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(
                     producer, recordType, zeroDeltaHeader, sourceOrd, recordOrd);
               });
           if (fastHr != S_FALSE) return fastHr;
-        } else if (bindingsChunkRetained &&
+        } else if (!isUp && bindingsChunkRetained &&
                    !recorderState_.peState.hasPendingHandleOrColdHotState() &&
                    (inlineConstDelta || !recorderState_.peConsts.anyDirty())) {
 #ifndef NDEBUG
@@ -2209,8 +2438,7 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(
                     recorderState_.peConsts, inlineConstDelta, sourceOrd, recordOrd);
               });
           if (fastHr != S_FALSE) return fastHr;
-        } else if (!recorderState_.peState.hasPendingColdHotState() &&
-                   (inlineConstDelta || !recorderState_.peConsts.anyDirty())) {
+        } else if (inlineConstDelta || !recorderState_.peConsts.anyDirty()) {
           PeProductionSemanticBatchOwner::PeDirectSparseDrawReceipt receipt{};
           const HRESULT fastHr = commitDirectDraw(
               baseCadenceBytes + computeConstBytes(),
@@ -2221,7 +2449,7 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(
                     inlineConstDelta, unretainedStreams,
                     submittedIndexBufferKnown_, submittedIndexBufferWireValue_,
                     semanticRecorderState_->chunkRetainedIndexBuffer,
-                    sourceOrd, recordOrd, receipt);
+                    sourceOrd, recordOrd, receipt, upPayloads);
               });
           if (fastHr == S_OK) {
             semanticRecorderState_->chunkRetainedStreamMask |=
@@ -2237,6 +2465,10 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(
           }
           if (fastHr != S_FALSE) return fastHr;
         }
+    }
+
+    if (isUp) {
+        return S_FALSE;
     }
 
     if (!inlineConstDelta) {

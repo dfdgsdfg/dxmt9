@@ -14,14 +14,14 @@ configuration = "release"
 # The canonical stream-frequency array moved into PeRecorderState.  The
 # former DeviceImpl-local array was removed at the same time, so the device
 # footprint remains unchanged while each recorder pin grows by 64 bytes.
-sizeof_x64 = 104408
-sizeof_x86 = 103704
-sizeof_host = 104432
+sizeof_x64 = 82808
+sizeof_x86 = 82104
+sizeof_host = 82832
 
 [device_layout]
-sizeof_x64 = 106728
+sizeof_x64 = 85120
 alignof_x64 = 8
-sizeof_x86 = 105688
+sizeof_x86 = 84080
 alignof_x86 = 8
 
 [layout]

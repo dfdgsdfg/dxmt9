@@ -142,6 +142,10 @@ private:
     std::array<std::uint32_t, Slots> values{};
     std::array<std::uint64_t, (Slots + 63u) / 64u> occupied{};
     std::uint32_t count = 0;
+    template<std::size_t>
+    friend struct SplitFixedStateTable;
+    template<std::size_t, std::size_t>
+    friend struct SplitFixedStateMatrix;
 };
 
 template<std::size_t Rows, std::size_t Slots>
@@ -232,6 +236,9 @@ struct FixedStateMatrix {
         }
         return false;
     }
+
+    template<std::size_t, std::size_t>
+    friend struct SplitFixedStateMatrix;
 };
 
 struct FixedTransformTable {
@@ -364,6 +371,285 @@ struct FixedTransformTable {
             return true;
         }
         return false;
+    }
+};
+
+// Unified live+pending storage backed by a single value array so PeHotStateShadow
+// never stores duplicate 21+ KB state copies while live & pending remain independent
+// occupancy domains.
+template<std::size_t Slots>
+struct SplitFixedStateTable {
+    FixedStateTable<Slots> live{};
+    std::array<std::uint64_t, (Slots + 63u) / 64u> pendingOccupied{};
+    std::uint32_t pendingCount = 0u;
+
+    static constexpr bool valid(std::uint32_t slot) noexcept {
+        return slot < Slots;
+    }
+    static constexpr std::uint64_t bit(std::uint32_t slot) noexcept {
+        return 1ull << (slot & 63u);
+    }
+    static constexpr std::size_t word(std::uint32_t slot) noexcept {
+        return slot >> 6;
+    }
+    bool pendingContains(std::uint32_t slot) const noexcept {
+        return valid(slot) && (pendingOccupied[word(slot)] & bit(slot)) != 0u;
+    }
+    bool pendingEmpty() const noexcept { return pendingCount == 0u; }
+    std::uint32_t pendingSize() const noexcept { return pendingCount; }
+    bool pendingGet(std::uint32_t slot, std::uint32_t& value) const noexcept {
+        if (!pendingContains(slot)) return false;
+        value = live.values[slot];
+        return true;
+    }
+    void pendingSet(std::uint32_t slot, std::uint32_t value) noexcept {
+        if (!valid(slot)) return;
+        const auto w = word(slot);
+        const auto b = bit(slot);
+        if ((pendingOccupied[w] & b) == 0u) {
+            pendingOccupied[w] |= b;
+            ++pendingCount;
+        }
+        live.values[slot] = value;
+    }
+    void setBoth(std::uint32_t slot, std::uint32_t value) noexcept {
+        if (!valid(slot)) return;
+        const auto w = word(slot);
+        const auto b = bit(slot);
+        if ((live.occupied[w] & b) == 0u) {
+            live.occupied[w] |= b;
+            ++live.count;
+        }
+        if ((pendingOccupied[w] & b) == 0u) {
+            pendingOccupied[w] |= b;
+            ++pendingCount;
+        }
+        live.values[slot] = value;
+    }
+    void pendingErase(std::uint32_t slot) noexcept {
+        if (!pendingContains(slot)) return;
+        pendingOccupied[word(slot)] &= ~bit(slot);
+        --pendingCount;
+    }
+    void clearPending() noexcept {
+        if (pendingCount == 0u) return;
+        pendingOccupied = {};
+        pendingCount = 0u;
+    }
+    template<typename Fn>
+    void pendingForEach(Fn&& fn) const {
+        for (std::size_t w = 0; w < pendingOccupied.size(); ++w) {
+            std::uint64_t bits = pendingOccupied[w];
+            while (bits != 0u) {
+                const auto b = static_cast<std::uint32_t>(std::countr_zero(bits));
+                const auto slot = static_cast<std::uint32_t>(w * 64u + b);
+                if (slot < Slots) {
+                    fn(slot, live.values[slot]);
+                }
+                bits &= bits - 1u;
+            }
+        }
+    }
+};
+
+template<std::size_t Rows, std::size_t Slots>
+struct SplitFixedStateMatrix {
+    static_assert(Rows <= 32u,
+                  "SplitFixedStateMatrix pendingNonEmptyRowMask requires Rows <= 32");
+    static constexpr std::size_t kRowWords = (Slots + 63u) / 64u;
+    FixedStateMatrix<Rows, Slots> live{};
+    std::array<std::array<std::uint64_t, kRowWords>, Rows> pendingOccupied{};
+    std::uint32_t pendingNonEmptyRowMask = 0u;
+    std::uint32_t pendingCount = 0u;
+
+    static constexpr bool valid(std::uint32_t row, std::uint32_t slot) noexcept {
+        return row < Rows && slot < Slots;
+    }
+    static constexpr std::uint64_t bit(std::uint32_t slot) noexcept {
+        return 1ull << (slot & 63u);
+    }
+    static constexpr std::size_t word(std::uint32_t slot) noexcept {
+        return slot >> 6;
+    }
+    bool pendingContains(std::uint32_t row, std::uint32_t slot) const noexcept {
+        return valid(row, slot) &&
+               (pendingOccupied[row][word(slot)] & bit(slot)) != 0u;
+    }
+    bool pendingEmpty() const noexcept { return pendingCount == 0u; }
+    std::uint32_t pendingSize() const noexcept { return pendingCount; }
+    bool pendingGet(std::uint32_t row,
+                    std::uint32_t slot,
+                    std::uint32_t& value) const noexcept {
+        if (!pendingContains(row, slot)) return false;
+        value = live.rows[row].values[slot];
+        return true;
+    }
+    void pendingSet(std::uint32_t row,
+                    std::uint32_t slot,
+                    std::uint32_t value) noexcept {
+        if (!valid(row, slot)) return;
+        const auto w = word(slot);
+        const auto b = bit(slot);
+        if ((pendingOccupied[row][w] & b) == 0u) {
+            pendingOccupied[row][w] |= b;
+            ++pendingCount;
+            pendingNonEmptyRowMask |= (std::uint32_t{1} << row);
+        }
+        live.rows[row].values[slot] = value;
+    }
+    void setBoth(std::uint32_t row,
+                 std::uint32_t slot,
+                 std::uint32_t value) noexcept {
+        if (!valid(row, slot)) return;
+        const auto w = word(slot);
+        const auto b = bit(slot);
+        auto& liveRow = live.rows[row];
+        if ((liveRow.occupied[w] & b) == 0u) {
+            liveRow.occupied[w] |= b;
+            ++liveRow.count;
+            ++live.count;
+            live.nonEmptyRowMask |= (std::uint32_t{1} << row);
+        }
+        if ((pendingOccupied[row][w] & b) == 0u) {
+            pendingOccupied[row][w] |= b;
+            ++pendingCount;
+            pendingNonEmptyRowMask |= (std::uint32_t{1} << row);
+        }
+        liveRow.values[slot] = value;
+    }
+    void pendingErase(std::uint32_t row, std::uint32_t slot) noexcept {
+        if (!pendingContains(row, slot)) return;
+        pendingOccupied[row][word(slot)] &= ~bit(slot);
+        --pendingCount;
+        bool any = false;
+        for (const auto mask : pendingOccupied[row]) {
+            if (mask != 0u) {
+                any = true;
+                break;
+            }
+        }
+        if (!any) {
+            pendingNonEmptyRowMask &= ~(std::uint32_t{1} << row);
+        }
+    }
+    void clearPending() noexcept {
+        if (pendingCount == 0u) return;
+        std::uint32_t mask = pendingNonEmptyRowMask;
+        while (mask != 0u) {
+            const auto row = static_cast<std::uint32_t>(std::countr_zero(mask));
+            pendingOccupied[row] = {};
+            mask &= mask - 1u;
+        }
+        pendingNonEmptyRowMask = 0u;
+        pendingCount = 0u;
+    }
+    template<typename Fn>
+    void pendingForEach(Fn&& fn) const {
+        std::uint32_t mask = pendingNonEmptyRowMask;
+        while (mask != 0u) {
+            const auto row = static_cast<std::uint32_t>(std::countr_zero(mask));
+            for (std::size_t w = 0; w < kRowWords; ++w) {
+                std::uint64_t bits = pendingOccupied[row][w];
+                while (bits != 0u) {
+                    const auto b = static_cast<std::uint32_t>(std::countr_zero(bits));
+                    const auto slot = static_cast<std::uint32_t>(w * 64u + b);
+                    if (slot < Slots) {
+                        fn(row, slot, live.rows[row].values[slot]);
+                    }
+                    bits &= bits - 1u;
+                }
+            }
+            mask &= mask - 1u;
+        }
+    }
+};
+
+struct SplitFixedTransformTable {
+    FixedTransformTable live{};
+    std::array<std::uint64_t, (kPeTransformSlots + 63u) / 64u> pendingOccupied{};
+    std::uint32_t pendingCount = 0u;
+
+    static constexpr bool validSlot(std::uint32_t slot) noexcept {
+        return FixedTransformTable::validSlot(slot);
+    }
+    static constexpr std::uint64_t bit(std::uint32_t slot) noexcept {
+        return FixedTransformTable::bit(slot);
+    }
+    static constexpr std::size_t word(std::uint32_t slot) noexcept {
+        return FixedTransformTable::word(slot);
+    }
+    bool pendingContainsSlot(std::uint32_t slot) const noexcept {
+        return validSlot(slot) && (pendingOccupied[word(slot)] & bit(slot)) != 0u;
+    }
+    bool pendingContains(std::uint32_t state) const noexcept {
+        std::uint32_t slot = 0;
+        return FixedTransformTable::slotForState(state, slot) &&
+               pendingContainsSlot(slot);
+    }
+    bool pendingEmpty() const noexcept { return pendingCount == 0u; }
+    std::uint32_t pendingSize() const noexcept { return pendingCount; }
+    bool pendingGet(std::uint32_t state, D9CMatrix& value) const noexcept {
+        std::uint32_t slot = 0;
+        if (!FixedTransformTable::slotForState(state, slot) ||
+            !pendingContainsSlot(slot)) {
+            return false;
+        }
+        value = live.values[slot];
+        return true;
+    }
+    void pendingSet(std::uint32_t state, const D9CMatrix& value) noexcept {
+        std::uint32_t slot = 0;
+        if (!FixedTransformTable::slotForState(state, slot)) return;
+        const auto w = word(slot);
+        const auto b = bit(slot);
+        if ((pendingOccupied[w] & b) == 0u) {
+            pendingOccupied[w] |= b;
+            ++pendingCount;
+        }
+        live.values[slot] = value;
+    }
+    void setBoth(std::uint32_t state, const D9CMatrix& value) noexcept {
+        std::uint32_t slot = 0;
+        if (!FixedTransformTable::slotForState(state, slot)) return;
+        const auto w = word(slot);
+        const auto b = bit(slot);
+        if ((live.occupied[w] & b) == 0u) {
+            live.occupied[w] |= b;
+            ++live.count;
+        }
+        if ((pendingOccupied[w] & b) == 0u) {
+            pendingOccupied[w] |= b;
+            ++pendingCount;
+        }
+        live.values[slot] = value;
+    }
+    void pendingErase(std::uint32_t state) noexcept {
+        std::uint32_t slot = 0;
+        if (!FixedTransformTable::slotForState(state, slot) ||
+            !pendingContainsSlot(slot)) {
+            return;
+        }
+        pendingOccupied[word(slot)] &= ~bit(slot);
+        --pendingCount;
+    }
+    void clearPending() noexcept {
+        if (pendingCount == 0u) return;
+        pendingOccupied = {};
+        pendingCount = 0u;
+    }
+    template<typename Fn>
+    void pendingForEach(Fn&& fn) const {
+        for (std::size_t w = 0; w < pendingOccupied.size(); ++w) {
+            std::uint64_t bits = pendingOccupied[w];
+            while (bits != 0u) {
+                const auto b = static_cast<std::uint32_t>(std::countr_zero(bits));
+                const auto slot = static_cast<std::uint32_t>(w * 64u + b);
+                if (slot < kPeTransformSlots) {
+                    fn(FixedTransformTable::stateForSlot(slot), live.values[slot]);
+                }
+                bits &= bits - 1u;
+            }
+        }
     }
 };
 
@@ -1375,6 +1661,198 @@ using ConstSamplerStateTableView =
     ConstTypedStateMatrixView<SamplerIndex, SamplerStateType,
                               kPeSamplerSlots, kPeSamplerStateSlots>;
 
+// Single-pointer typed views over the pending bitmask domain of SplitFixed*.
+template<typename Key, std::size_t Slots>
+class PendingTypedStateTableView {
+public:
+    explicit constexpr PendingTypedStateTableView(SplitFixedStateTable<Slots>& table) noexcept
+        : table_(table) {}
+
+    bool contains(Key key) const noexcept { return table_.pendingContains(rawSlot(key)); }
+    bool empty() const noexcept { return table_.pendingEmpty(); }
+    std::uint32_t size() const noexcept { return table_.pendingSize(); }
+    bool get(Key key, std::uint32_t& value) const noexcept {
+        return table_.pendingGet(rawSlot(key), value);
+    }
+    void set(Key key, std::uint32_t value) noexcept { table_.pendingSet(rawSlot(key), value); }
+    void erase(Key key) noexcept { table_.pendingErase(rawSlot(key)); }
+    void clear() noexcept { table_.clearPending(); }
+    template<typename Fn>
+    void forEach(Fn&& fn) const {
+        table_.pendingForEach([&](std::uint32_t slot, std::uint32_t value) {
+            const Key key = Key::fromRaw(slot);
+            if (key.valid()) fn(key, value);
+        });
+    }
+
+private:
+    SplitFixedStateTable<Slots>& table_;
+};
+
+template<typename Key, std::size_t Slots>
+class ConstPendingTypedStateTableView {
+public:
+    explicit constexpr ConstPendingTypedStateTableView(
+        const SplitFixedStateTable<Slots>& table) noexcept
+        : table_(table) {}
+
+    bool contains(Key key) const noexcept { return table_.pendingContains(rawSlot(key)); }
+    bool empty() const noexcept { return table_.pendingEmpty(); }
+    std::uint32_t size() const noexcept { return table_.pendingSize(); }
+    bool get(Key key, std::uint32_t& value) const noexcept {
+        return table_.pendingGet(rawSlot(key), value);
+    }
+    template<typename Fn>
+    void forEach(Fn&& fn) const {
+        table_.pendingForEach([&](std::uint32_t slot, std::uint32_t value) {
+            const Key key = Key::fromRaw(slot);
+            if (key.valid()) fn(key, value);
+        });
+    }
+
+private:
+    const SplitFixedStateTable<Slots>& table_;
+};
+
+template<typename RowKey, typename ColKey, std::size_t Rows, std::size_t Slots>
+class PendingTypedStateMatrixView {
+public:
+    explicit constexpr PendingTypedStateMatrixView(
+        SplitFixedStateMatrix<Rows, Slots>& matrix) noexcept
+        : matrix_(matrix) {}
+
+    bool contains(RowKey row, ColKey col) const noexcept {
+        return matrix_.pendingContains(rawSlot(row), rawSlot(col));
+    }
+    bool empty() const noexcept { return matrix_.pendingEmpty(); }
+    std::uint32_t size() const noexcept { return matrix_.pendingSize(); }
+    bool get(RowKey row, ColKey col, std::uint32_t& value) const noexcept {
+        return matrix_.pendingGet(rawSlot(row), rawSlot(col), value);
+    }
+    void set(RowKey row, ColKey col, std::uint32_t value) noexcept {
+        matrix_.pendingSet(rawSlot(row), rawSlot(col), value);
+    }
+    void erase(RowKey row, ColKey col) noexcept {
+        matrix_.pendingErase(rawSlot(row), rawSlot(col));
+    }
+    void clear() noexcept { matrix_.clearPending(); }
+    template<typename Fn>
+    void forEach(Fn&& fn) const {
+        matrix_.pendingForEach([&](std::uint32_t row, std::uint32_t col,
+                                   std::uint32_t value) {
+            const RowKey rowKey = RowKey::fromRaw(row);
+            const ColKey colKey = ColKey::fromRaw(col);
+            if (rowKey.valid() && colKey.valid()) fn(rowKey, colKey, value);
+        });
+    }
+
+private:
+    SplitFixedStateMatrix<Rows, Slots>& matrix_;
+};
+
+template<typename RowKey, typename ColKey, std::size_t Rows, std::size_t Slots>
+class ConstPendingTypedStateMatrixView {
+public:
+    explicit constexpr ConstPendingTypedStateMatrixView(
+        const SplitFixedStateMatrix<Rows, Slots>& matrix) noexcept
+        : matrix_(matrix) {}
+
+    bool contains(RowKey row, ColKey col) const noexcept {
+        return matrix_.pendingContains(rawSlot(row), rawSlot(col));
+    }
+    bool empty() const noexcept { return matrix_.pendingEmpty(); }
+    std::uint32_t size() const noexcept { return matrix_.pendingSize(); }
+    bool get(RowKey row, ColKey col, std::uint32_t& value) const noexcept {
+        return matrix_.pendingGet(rawSlot(row), rawSlot(col), value);
+    }
+    template<typename Fn>
+    void forEach(Fn&& fn) const {
+        matrix_.pendingForEach([&](std::uint32_t row, std::uint32_t col,
+                                   std::uint32_t value) {
+            const RowKey rowKey = RowKey::fromRaw(row);
+            const ColKey colKey = ColKey::fromRaw(col);
+            if (rowKey.valid() && colKey.valid()) fn(rowKey, colKey, value);
+        });
+    }
+
+private:
+    const SplitFixedStateMatrix<Rows, Slots>& matrix_;
+};
+
+class PendingTypedTransformTableView {
+public:
+    explicit constexpr PendingTypedTransformTableView(
+        SplitFixedTransformTable& table) noexcept
+        : table_(table) {}
+
+    bool contains(TransformState state) const noexcept {
+        return table_.pendingContains(rawSlot(state));
+    }
+    bool empty() const noexcept { return table_.pendingEmpty(); }
+    std::uint32_t size() const noexcept { return table_.pendingSize(); }
+    bool get(TransformState state, D9CMatrix& value) const noexcept {
+        return table_.pendingGet(rawSlot(state), value);
+    }
+    void set(TransformState state, const D9CMatrix& value) noexcept {
+        table_.pendingSet(rawSlot(state), value);
+    }
+    void erase(TransformState state) noexcept { table_.pendingErase(rawSlot(state)); }
+    void clear() noexcept { table_.clearPending(); }
+    template<typename Fn>
+    void forEach(Fn&& fn) const {
+        table_.pendingForEach([&](std::uint32_t state, const D9CMatrix& value) {
+            const TransformState key = TransformState::fromRaw(state);
+            if (key.valid()) fn(key, value);
+        });
+    }
+
+private:
+    SplitFixedTransformTable& table_;
+};
+
+class ConstPendingTypedTransformTableView {
+public:
+    explicit constexpr ConstPendingTypedTransformTableView(
+        const SplitFixedTransformTable& table) noexcept
+        : table_(table) {}
+
+    bool contains(TransformState state) const noexcept {
+        return table_.pendingContains(rawSlot(state));
+    }
+    bool empty() const noexcept { return table_.pendingEmpty(); }
+    std::uint32_t size() const noexcept { return table_.pendingSize(); }
+    bool get(TransformState state, D9CMatrix& value) const noexcept {
+        return table_.pendingGet(rawSlot(state), value);
+    }
+    template<typename Fn>
+    void forEach(Fn&& fn) const {
+        table_.pendingForEach([&](std::uint32_t state, const D9CMatrix& value) {
+            const TransformState key = TransformState::fromRaw(state);
+            if (key.valid()) fn(key, value);
+        });
+    }
+
+private:
+    const SplitFixedTransformTable& table_;
+};
+
+using PendingRenderStateTableView =
+    PendingTypedStateTableView<RenderStateSlot, kPeRenderStateSlots>;
+using ConstPendingRenderStateTableView =
+    ConstPendingTypedStateTableView<RenderStateSlot, kPeRenderStateSlots>;
+using PendingTssTableView =
+    PendingTypedStateMatrixView<TextureStageIndex, TextureStageStateType,
+                                kPeTextureStageSlots, kPeTextureStageStateSlots>;
+using ConstPendingTssTableView =
+    ConstPendingTypedStateMatrixView<TextureStageIndex, TextureStageStateType,
+                                     kPeTextureStageSlots, kPeTextureStageStateSlots>;
+using PendingSamplerStateTableView =
+    PendingTypedStateMatrixView<SamplerIndex, SamplerStateType,
+                                kPeSamplerSlots, kPeSamplerStateSlots>;
+using ConstPendingSamplerStateTableView =
+    ConstPendingTypedStateMatrixView<SamplerIndex, SamplerStateType,
+                                     kPeSamplerSlots, kPeSamplerStateSlots>;
+
 inline D9CMatrix identityTransformMatrix() noexcept {
     D9CMatrix matrix{};
     matrix.m[0] = 1.0f;
@@ -1400,45 +1878,75 @@ private:
     std::uint32_t lightEnableShadow_ = 0;
 
     RenderStateTableView renderStates() noexcept {
-        return RenderStateTableView(renderStates_);
+        return RenderStateTableView(renderStates_.live);
     }
     TssTableView textureStageStates() noexcept {
-        return TssTableView(textureStageStates_);
+        return TssTableView(textureStageStates_.live);
     }
     SamplerStateTableView samplerStates() noexcept {
-        return SamplerStateTableView(samplerStates_);
+        return SamplerStateTableView(samplerStates_.live);
     }
     TypedTransformTableView transforms() noexcept {
-        return TypedTransformTableView(transforms_);
+        return TypedTransformTableView(transforms_.live);
+    }
+    PendingRenderStateTableView pendingRenderStates() noexcept {
+        return PendingRenderStateTableView(renderStates_);
+    }
+    PendingTssTableView pendingTextureStageStates() noexcept {
+        return PendingTssTableView(textureStageStates_);
+    }
+    PendingSamplerStateTableView pendingSamplerStates() noexcept {
+        return PendingSamplerStateTableView(samplerStates_);
+    }
+    PendingTypedTransformTableView pendingTransforms() noexcept {
+        return PendingTypedTransformTableView(transforms_);
     }
 public:
     ConstRenderStateTableView renderStates() const noexcept {
-        return ConstRenderStateTableView(renderStates_);
+        return ConstRenderStateTableView(renderStates_.live);
     }
     ConstTssTableView textureStageStates() const noexcept {
-        return ConstTssTableView(textureStageStates_);
+        return ConstTssTableView(textureStageStates_.live);
     }
     ConstSamplerStateTableView samplerStates() const noexcept {
-        return ConstSamplerStateTableView(samplerStates_);
+        return ConstSamplerStateTableView(samplerStates_.live);
     }
     ConstTypedTransformTableView transforms() const noexcept {
-        return ConstTypedTransformTableView(transforms_);
+        return ConstTypedTransformTableView(transforms_.live);
+    }
+    ConstPendingRenderStateTableView pendingRenderStates() const noexcept {
+        return ConstPendingRenderStateTableView(renderStates_);
+    }
+    ConstPendingTssTableView pendingTextureStageStates() const noexcept {
+        return ConstPendingTssTableView(textureStageStates_);
+    }
+    ConstPendingSamplerStateTableView pendingSamplerStates() const noexcept {
+        return ConstPendingSamplerStateTableView(samplerStates_);
+    }
+    ConstPendingTypedTransformTableView pendingTransforms() const noexcept {
+        return ConstPendingTypedTransformTableView(transforms_);
     }
 
 private:
     void clearServerTables() noexcept {
-        renderStates_.clear();
-        textureStageStates_.clear();
-        samplerStates_.clear();
-        transforms_.clear();
+        renderStates_.live.clear();
+        textureStageStates_.live.clear();
+        samplerStates_.live.clear();
+        transforms_.live.clear();
+    }
+    void clearPendingTables() noexcept {
+        renderStates_.clearPending();
+        textureStageStates_.clearPending();
+        samplerStates_.clearPending();
+        transforms_.clearPending();
     }
 
 private:
-    FixedStateTable<kPeRenderStateSlots> renderStates_{};
-    FixedStateMatrix<kPeTextureStageSlots, kPeTextureStageStateSlots>
+    SplitFixedStateTable<kPeRenderStateSlots> renderStates_{};
+    SplitFixedStateMatrix<kPeTextureStageSlots, kPeTextureStageStateSlots>
         textureStageStates_{};
-    FixedStateMatrix<kPeSamplerSlots, kPeSamplerStateSlots> samplerStates_{};
-    FixedTransformTable transforms_{};
+    SplitFixedStateMatrix<kPeSamplerSlots, kPeSamplerStateSlots> samplerStates_{};
+    SplitFixedTransformTable transforms_{};
     friend struct PeHotStateShadow;
 };
 
@@ -1464,10 +1972,10 @@ constexpr std::uint32_t consumeRepresentedMask(
     return pending & ~(represented & validMask);
 }
 
-class PendingDelta {
+class alignas(std::uint64_t) PendingDelta {
 private:
-    // Scalar pending categories stay flat and allocation-free. Keyed tables
-    // are private so production code cannot bypass their typed category APIs.
+    // Scalar pending categories stay flat and allocation-free. Keyed pending
+    // occupancy bitmasks share single value storage in LiveShadow::SplitFixed*.
     std::uint32_t pendingTextureMask_ = 0;
     std::uint32_t pendingStreamMask_ = 0;
     bool pendingFvf_ = false;
@@ -1485,192 +1993,7 @@ private:
     std::uint32_t pendingLightEnableValidMask_ = 0;
     std::uint32_t pendingLightEnableMask_ = 0;
 
-private:
-    RenderStateTableView renderStates() noexcept {
-        return RenderStateTableView(renderStates_);
-    }
-    TssTableView textureStageStates() noexcept {
-        return TssTableView(textureStageStates_);
-    }
-    SamplerStateTableView samplerStates() noexcept {
-        return SamplerStateTableView(samplerStates_);
-    }
-    TypedTransformTableView transforms() noexcept {
-        return TypedTransformTableView(transforms_);
-    }
-public:
-    ConstRenderStateTableView renderStates() const noexcept {
-        return ConstRenderStateTableView(renderStates_);
-    }
-    ConstTssTableView textureStageStates() const noexcept {
-        return ConstTssTableView(textureStageStates_);
-    }
-    ConstSamplerStateTableView samplerStates() const noexcept {
-        return ConstSamplerStateTableView(samplerStates_);
-    }
-    ConstTypedTransformTableView transforms() const noexcept {
-        return ConstTypedTransformTableView(transforms_);
-    }
-
-    std::size_t prepareRenderStateBatch(
-        std::span<D9CCommandChunkWireRenderState> out) const noexcept {
-        std::size_t count = 0u;
-        renderStates().forEach([&](RenderStateSlot key, std::uint32_t value) {
-            if (count < out.size()) {
-                out[count++] = {rawSlot(key), value};
-            }
-        });
-        return count;
-    }
-private:
-    bool acceptRenderStateBatch(
-        std::span<const D9CCommandChunkWireRenderState> accepted,
-        const dxmt9::d3d9::pe::AppendPlan& plan) noexcept {
-        if (!plan.valid() || !plan.consumeRepresentedPending() ||
-            !plan.recordDurable()) {
-            return false;
-        }
-        for (const auto& entry : accepted) {
-            if (!renderStateSlotKey(entry.state).valid()) return false;
-        }
-        auto table = renderStates();
-        for (const auto& entry : accepted) {
-            table.erase(renderStateSlotKey(entry.state));
-        }
-        return true;
-    }
-public:
-    std::size_t prepareTextureStageStateBatch(
-        std::span<D9CDrawPacketTextureStageState> out) const noexcept {
-        std::size_t count = 0u;
-        textureStageStates().forEach(
-            [&](TextureStageIndex stage, TextureStageStateType type,
-                std::uint32_t value) {
-                if (count < out.size()) {
-                    out[count++] = {rawSlot(stage), rawSlot(type), value};
-                }
-            });
-        return count;
-    }
-private:
-    bool acceptTextureStageStateBatch(
-        std::span<const D9CDrawPacketTextureStageState> accepted,
-        const dxmt9::d3d9::pe::AppendPlan& plan) noexcept {
-        if (!plan.valid() || !plan.consumeRepresentedPending() ||
-            !plan.recordDurable()) {
-            return false;
-        }
-        for (const auto& entry : accepted) {
-            if (!textureStageIndexKey(entry.stage).valid() ||
-                !textureStageStateTypeKey(entry.type).valid()) {
-                return false;
-            }
-        }
-        auto table = textureStageStates();
-        for (const auto& entry : accepted) {
-            table.erase(textureStageIndexKey(entry.stage),
-                        textureStageStateTypeKey(entry.type));
-        }
-        return true;
-    }
-public:
-    std::size_t prepareSamplerStateBatch(
-        std::span<D9CDrawPacketSamplerState> out) const noexcept {
-        std::size_t count = 0u;
-        samplerStates().forEach(
-            [&](SamplerIndex sampler, SamplerStateType type,
-                std::uint32_t value) {
-                if (count < out.size()) {
-                    out[count++] = {rawSlot(sampler), rawSlot(type), value};
-                }
-            });
-        return count;
-    }
-private:
-    bool acceptSamplerStateBatch(
-        std::span<const D9CDrawPacketSamplerState> accepted,
-        const dxmt9::d3d9::pe::AppendPlan& plan) noexcept {
-        if (!plan.valid() || !plan.consumeRepresentedPending() ||
-            !plan.recordDurable()) {
-            return false;
-        }
-        for (const auto& entry : accepted) {
-            if (!SamplerIndex::fromRaw(entry.sampler).valid() ||
-                !SamplerStateType::fromRaw(entry.type).valid()) {
-                return false;
-            }
-        }
-        auto table = samplerStates();
-        for (const auto& entry : accepted) {
-            table.erase(SamplerIndex::fromRaw(entry.sampler),
-                        SamplerStateType::fromRaw(entry.type));
-        }
-        return true;
-    }
-public:
-    std::size_t prepareTransformBatch(
-        std::span<D9CDrawPacketTransform> out) const noexcept {
-        std::size_t count = 0u;
-        transforms().forEach([&](TransformState state, const D9CMatrix& value) {
-            if (count < out.size()) {
-                out[count++] = {rawSlot(state), 0u, value};
-            }
-        });
-        return count;
-    }
-private:
-    bool acceptTransformBatch(
-        std::span<const D9CDrawPacketTransform> accepted,
-        const dxmt9::d3d9::pe::AppendPlan& plan) noexcept {
-        if (!plan.valid() || !plan.consumeRepresentedPending() ||
-            !plan.recordDurable()) {
-            return false;
-        }
-        for (const auto& entry : accepted) {
-            if (!transformStateKey(entry.state).valid()) return false;
-        }
-        auto table = transforms();
-        for (const auto& entry : accepted) {
-            table.erase(transformStateKey(entry.state));
-        }
-        return true;
-    }
-
-public:
-
-    bool hasHotState() const noexcept {
-        return !renderStates_.empty() || pendingTextureMask_ != 0 ||
-               pendingStreamMask_ != 0 || pendingFvf_ ||
-               pendingVs_ || pendingPs_ || pendingVdecl_ ||
-               pendingIb_ || pendingRtMask_ != 0 || pendingDs_ ||
-               pendingViewport_ || pendingScissor_ ||
-               !textureStageStates_.empty() || !samplerStates_.empty() ||
-               pendingMaterial_ || pendingClipPlaneMask_ != 0 ||
-               !transforms_.empty() ||
-               pendingLightSlotMask_ != 0 ||
-               pendingLightEnableValidMask_ != 0;
-    }
-
-    bool hasHandleOrColdHotState() const noexcept {
-        return pendingTextureMask_ != 0 || pendingStreamMask_ != 0 ||
-               pendingFvf_ || pendingVs_ || pendingPs_ || pendingVdecl_ ||
-               pendingIb_ || pendingRtMask_ != 0 || pendingDs_ ||
-               pendingMaterial_ || pendingClipPlaneMask_ != 0 ||
-               !transforms_.empty() ||
-               pendingLightSlotMask_ != 0 ||
-               pendingLightEnableValidMask_ != 0;
-    }
-
-    bool hasColdHotState() const noexcept {
-        return pendingMaterial_ || pendingClipPlaneMask_ != 0 ||
-               !transforms_.empty() ||
-               pendingLightSlotMask_ != 0 ||
-               pendingLightEnableValidMask_ != 0;
-    }
-
-private:
-    void clearHotState() noexcept {
-        renderStates_.clear();
+    void clearScalarHotState() noexcept {
         pendingTextureMask_ = 0;
         pendingStreamMask_ = 0;
         pendingFvf_ = false;
@@ -1682,22 +2005,13 @@ private:
         pendingDs_ = false;
         pendingViewport_ = false;
         pendingScissor_ = false;
-        textureStageStates_.clear();
-        samplerStates_.clear();
         pendingMaterial_ = false;
         pendingClipPlaneMask_ = 0;
-        transforms_.clear();
         pendingLightSlotMask_ = 0;
         pendingLightEnableValidMask_ = 0;
         pendingLightEnableMask_ = 0;
     }
 
-private:
-    FixedStateTable<kPeRenderStateSlots> renderStates_{};
-    FixedStateMatrix<kPeTextureStageSlots, kPeTextureStageStateSlots>
-        textureStageStates_{};
-    FixedStateMatrix<kPeSamplerSlots, kPeSamplerStateSlots> samplerStates_{};
-    FixedTransformTable transforms_{};
     friend struct PeHotStateShadow;
 };
 
@@ -2159,26 +2473,26 @@ private:
         RenderStateTableView renderStateShadowTyped() noexcept {
             return shadow_.LiveShadow::renderStates();
         }
-        RenderStateTableView pendingRenderStatesTyped() noexcept {
-            return shadow_.PendingDelta::renderStates();
+        PendingRenderStateTableView pendingRenderStatesTyped() noexcept {
+            return shadow_.LiveShadow::pendingRenderStates();
         }
         TssTableView tssShadowTyped() noexcept {
             return shadow_.LiveShadow::textureStageStates();
         }
-        TssTableView pendingTssTyped() noexcept {
-            return shadow_.PendingDelta::textureStageStates();
+        PendingTssTableView pendingTssTyped() noexcept {
+            return shadow_.LiveShadow::pendingTextureStageStates();
         }
         SamplerStateTableView samplerStateShadowTyped() noexcept {
             return shadow_.LiveShadow::samplerStates();
         }
-        SamplerStateTableView pendingSamplerStatesTyped() noexcept {
-            return shadow_.PendingDelta::samplerStates();
+        PendingSamplerStateTableView pendingSamplerStatesTyped() noexcept {
+            return shadow_.LiveShadow::pendingSamplerStates();
         }
         TypedTransformTableView transformShadowTyped() noexcept {
             return shadow_.LiveShadow::transforms();
         }
-        TypedTransformTableView pendingTransformsTyped() noexcept {
-            return shadow_.PendingDelta::transforms();
+        PendingTypedTransformTableView pendingTransformsTyped() noexcept {
+            return shadow_.LiveShadow::pendingTransforms();
         }
         void clearServerShadowTables() noexcept {
             shadow_.LiveShadow::clearServerTables();
@@ -2198,27 +2512,25 @@ public:
     class Transition {
     public:
         void setRenderState(RenderStateSlot key, std::uint32_t value) noexcept {
-            shadow_.LiveShadow::renderStates().set(key, value);
-            shadow_.PendingDelta::renderStates().set(key, value);
+            shadow_.LiveShadow::renderStates_.setBoth(rawSlot(key), value);
             shadow_.bumpPendingGeneration();
         }
         void setTextureStageState(TextureStageIndex stage,
                                   TextureStageStateType type,
                                   std::uint32_t value) noexcept {
-            shadow_.LiveShadow::textureStageStates().set(stage, type, value);
-            shadow_.PendingDelta::textureStageStates().set(stage, type, value);
+            shadow_.LiveShadow::textureStageStates_.setBoth(
+                rawSlot(stage), rawSlot(type), value);
             shadow_.bumpPendingGeneration();
         }
         void setSamplerState(SamplerIndex sampler, SamplerStateType type,
                              std::uint32_t value) noexcept {
-            shadow_.LiveShadow::samplerStates().set(sampler, type, value);
-            shadow_.PendingDelta::samplerStates().set(sampler, type, value);
+            shadow_.LiveShadow::samplerStates_.setBoth(
+                rawSlot(sampler), rawSlot(type), value);
             shadow_.bumpPendingGeneration();
         }
         void setTransform(TransformState key,
                           const D9CMatrix& value) noexcept {
-            shadow_.LiveShadow::transforms().set(key, value);
-            shadow_.PendingDelta::transforms().set(key, value);
+            shadow_.LiveShadow::transforms_.setBoth(rawSlot(key), value);
             shadow_.bumpPendingGeneration();
         }
         void setViewport(const D9CViewport& value) noexcept {
@@ -2377,17 +2689,17 @@ public:
         std::uint32_t pendingLightEnableValidMask() const noexcept {
             return shadow_->PendingDelta::pendingLightEnableValidMask_;
         }
-        ConstRenderStateTableView pendingRenderStatesTyped() const noexcept {
-            return shadow_->PendingDelta::renderStates();
+        ConstPendingRenderStateTableView pendingRenderStatesTyped() const noexcept {
+            return shadow_->LiveShadow::pendingRenderStates();
         }
-        ConstTssTableView pendingTssTyped() const noexcept {
-            return shadow_->PendingDelta::textureStageStates();
+        ConstPendingTssTableView pendingTssTyped() const noexcept {
+            return shadow_->LiveShadow::pendingTextureStageStates();
         }
-        ConstSamplerStateTableView pendingSamplerStatesTyped() const noexcept {
-            return shadow_->PendingDelta::samplerStates();
+        ConstPendingSamplerStateTableView pendingSamplerStatesTyped() const noexcept {
+            return shadow_->LiveShadow::pendingSamplerStates();
         }
-        ConstTypedTransformTableView pendingTransformsTyped() const noexcept {
-            return shadow_->PendingDelta::transforms();
+        ConstPendingTypedTransformTableView pendingTransformsTyped() const noexcept {
+            return shadow_->LiveShadow::pendingTransforms();
         }
 
     private:
@@ -2466,26 +2778,26 @@ public:
         ConstRenderStateTableView renderStateShadowTyped() const noexcept {
             return shadow_.LiveShadow::renderStates();
         }
-        ConstRenderStateTableView pendingRenderStatesTyped() const noexcept {
-            return shadow_.PendingDelta::renderStates();
+        ConstPendingRenderStateTableView pendingRenderStatesTyped() const noexcept {
+            return shadow_.LiveShadow::pendingRenderStates();
         }
         ConstTssTableView tssShadowTyped() const noexcept {
             return shadow_.LiveShadow::textureStageStates();
         }
-        ConstTssTableView pendingTssTyped() const noexcept {
-            return shadow_.PendingDelta::textureStageStates();
+        ConstPendingTssTableView pendingTssTyped() const noexcept {
+            return shadow_.LiveShadow::pendingTextureStageStates();
         }
         ConstSamplerStateTableView samplerStateShadowTyped() const noexcept {
             return shadow_.LiveShadow::samplerStates();
         }
-        ConstSamplerStateTableView pendingSamplerStatesTyped() const noexcept {
-            return shadow_.PendingDelta::samplerStates();
+        ConstPendingSamplerStateTableView pendingSamplerStatesTyped() const noexcept {
+            return shadow_.LiveShadow::pendingSamplerStates();
         }
         ConstTypedTransformTableView transformShadowTyped() const noexcept {
             return shadow_.LiveShadow::transforms();
         }
-        ConstTypedTransformTableView pendingTransformsTyped() const noexcept {
-            return shadow_.PendingDelta::transforms();
+        ConstPendingTypedTransformTableView pendingTransformsTyped() const noexcept {
+            return shadow_.LiveShadow::pendingTransforms();
         }
 
     private:
@@ -2502,43 +2814,90 @@ public:
         bool acceptRenderStateBatch(
             std::span<const D9CCommandChunkWireRenderState> accepted,
             const dxmt9::d3d9::pe::AppendPlan& plan) noexcept {
-            if (!valid()) return false;
-            return shadow_.PendingDelta::acceptRenderStateBatch(accepted, plan);
+            if (!valid() || !plan.valid() || !plan.consumeRepresentedPending() ||
+                !plan.recordDurable()) {
+                return false;
+            }
+            for (const auto& entry : accepted) {
+                if (!renderStateSlotKey(entry.state).valid()) return false;
+            }
+            auto table = shadow_.LiveShadow::pendingRenderStates();
+            for (const auto& entry : accepted) {
+                table.erase(renderStateSlotKey(entry.state));
+            }
+            return true;
         }
         bool acceptTextureStageStateBatch(
             std::span<const D9CDrawPacketTextureStageState> accepted,
             const dxmt9::d3d9::pe::AppendPlan& plan) noexcept {
-            if (!valid()) return false;
-            return shadow_.PendingDelta::acceptTextureStageStateBatch(accepted,
-                                                                       plan);
+            if (!valid() || !plan.valid() || !plan.consumeRepresentedPending() ||
+                !plan.recordDurable()) {
+                return false;
+            }
+            for (const auto& entry : accepted) {
+                if (!textureStageIndexKey(entry.stage).valid() ||
+                    !textureStageStateTypeKey(entry.type).valid()) {
+                    return false;
+                }
+            }
+            auto table = shadow_.LiveShadow::pendingTextureStageStates();
+            for (const auto& entry : accepted) {
+                table.erase(textureStageIndexKey(entry.stage),
+                            textureStageStateTypeKey(entry.type));
+            }
+            return true;
         }
         bool acceptSamplerStateBatch(
             std::span<const D9CDrawPacketSamplerState> accepted,
             const dxmt9::d3d9::pe::AppendPlan& plan) noexcept {
-            if (!valid()) return false;
-            return shadow_.PendingDelta::acceptSamplerStateBatch(accepted,
-                                                                  plan);
+            if (!valid() || !plan.valid() || !plan.consumeRepresentedPending() ||
+                !plan.recordDurable()) {
+                return false;
+            }
+            for (const auto& entry : accepted) {
+                if (!SamplerIndex::fromRaw(entry.sampler).valid() ||
+                    !SamplerStateType::fromRaw(entry.type).valid()) {
+                    return false;
+                }
+            }
+            auto table = shadow_.LiveShadow::pendingSamplerStates();
+            for (const auto& entry : accepted) {
+                table.erase(SamplerIndex::fromRaw(entry.sampler),
+                            SamplerStateType::fromRaw(entry.type));
+            }
+            return true;
         }
         bool acceptTransformBatch(
             std::span<const D9CDrawPacketTransform> accepted,
             const dxmt9::d3d9::pe::AppendPlan& plan) noexcept {
-            if (!valid()) return false;
-            return shadow_.PendingDelta::acceptTransformBatch(accepted, plan);
+            if (!valid() || !plan.valid() || !plan.consumeRepresentedPending() ||
+                !plan.recordDurable()) {
+                return false;
+            }
+            for (const auto& entry : accepted) {
+                if (!transformStateKey(entry.state).valid()) return false;
+            }
+            auto table = shadow_.LiveShadow::pendingTransforms();
+            for (const auto& entry : accepted) {
+                table.erase(transformStateKey(entry.state));
+            }
+            return true;
         }
         void clearPendingHotState() noexcept {
-            shadow_.PendingDelta::clearHotState();
+            shadow_.LiveShadow::clearPendingTables();
+            shadow_.PendingDelta::clearScalarHotState();
         }
         void acceptAllRenderStates() noexcept {
-            shadow_.PendingDelta::renderStates_.clear();
+            shadow_.LiveShadow::renderStates_.clearPending();
         }
         void acceptAllTextureStageStates() noexcept {
-            shadow_.PendingDelta::textureStageStates_.clear();
+            shadow_.LiveShadow::textureStageStates_.clearPending();
         }
         void acceptAllSamplerStates() noexcept {
-            shadow_.PendingDelta::samplerStates_.clear();
+            shadow_.LiveShadow::samplerStates_.clearPending();
         }
         void acceptAllTransforms() noexcept {
-            shadow_.PendingDelta::transforms_.clear();
+            shadow_.LiveShadow::transforms_.clearPending();
         }
         void acceptTextureMask(std::uint32_t represented) noexcept {
             shadow_.PendingDelta::pendingTextureMask_ =
@@ -2811,38 +3170,113 @@ public:
     std::uint32_t pendingLightEnableMask() const noexcept {
         return PendingDelta::pendingLightEnableMask_;
     }
-    ConstRenderStateTableView pendingRenderStatesTyped() const noexcept {
+    ConstPendingRenderStateTableView pendingRenderStatesTyped() const noexcept {
         return snapshot().pendingRenderStatesTyped();
     }
     ConstTssTableView tssShadowTyped() const noexcept {
         return snapshot().tssShadowTyped();
     }
-    ConstTssTableView pendingTssTyped() const noexcept {
+    ConstPendingTssTableView pendingTssTyped() const noexcept {
         return snapshot().pendingTssTyped();
     }
     ConstSamplerStateTableView samplerStateShadowTyped() const noexcept {
         return snapshot().samplerStateShadowTyped();
     }
-    ConstSamplerStateTableView pendingSamplerStatesTyped() const noexcept {
+    ConstPendingSamplerStateTableView pendingSamplerStatesTyped() const noexcept {
         return snapshot().pendingSamplerStatesTyped();
     }
     ConstTypedTransformTableView transformShadowTyped() const noexcept {
         return snapshot().transformShadowTyped();
     }
-    ConstTypedTransformTableView pendingTransformsTyped() const noexcept {
+    ConstPendingTypedTransformTableView pendingTransformsTyped() const noexcept {
         return snapshot().pendingTransformsTyped();
     }
 
+    std::size_t prepareRenderStateBatch(
+        std::span<D9CCommandChunkWireRenderState> out) const noexcept {
+        std::size_t count = 0u;
+        pendingRenderStatesTyped().forEach([&](RenderStateSlot key, std::uint32_t value) {
+            if (count < out.size()) {
+                out[count++] = {rawSlot(key), value};
+            }
+        });
+        return count;
+    }
+    std::size_t prepareTextureStageStateBatch(
+        std::span<D9CDrawPacketTextureStageState> out) const noexcept {
+        std::size_t count = 0u;
+        pendingTssTyped().forEach(
+            [&](TextureStageIndex stage, TextureStageStateType type,
+                std::uint32_t value) {
+                if (count < out.size()) {
+                    out[count++] = {rawSlot(stage), rawSlot(type), value};
+                }
+            });
+        return count;
+    }
+    std::size_t prepareSamplerStateBatch(
+        std::span<D9CDrawPacketSamplerState> out) const noexcept {
+        std::size_t count = 0u;
+        pendingSamplerStatesTyped().forEach(
+            [&](SamplerIndex sampler, SamplerStateType type,
+                std::uint32_t value) {
+                if (count < out.size()) {
+                    out[count++] = {rawSlot(sampler), rawSlot(type), value};
+                }
+            });
+        return count;
+    }
+    std::size_t prepareTransformBatch(
+        std::span<D9CDrawPacketTransform> out) const noexcept {
+        std::size_t count = 0u;
+        pendingTransformsTyped().forEach(
+            [&](TransformState state, const D9CMatrix& value) {
+                if (count < out.size()) {
+                    out[count++] = {rawSlot(state), 0u, value};
+                }
+            });
+        return count;
+    }
+
     bool hasPendingHotState() const noexcept {
-        return PendingDelta::hasHotState();
+        return !LiveShadow::renderStates_.pendingEmpty() ||
+               PendingDelta::pendingTextureMask_ != 0u ||
+               PendingDelta::pendingStreamMask_ != 0u ||
+               PendingDelta::pendingFvf_ || PendingDelta::pendingVs_ ||
+               PendingDelta::pendingPs_ || PendingDelta::pendingVdecl_ ||
+               PendingDelta::pendingIb_ ||
+               PendingDelta::pendingRtMask_ != 0u ||
+               PendingDelta::pendingDs_ || PendingDelta::pendingViewport_ ||
+               PendingDelta::pendingScissor_ ||
+               !LiveShadow::textureStageStates_.pendingEmpty() ||
+               !LiveShadow::samplerStates_.pendingEmpty() ||
+               PendingDelta::pendingMaterial_ ||
+               PendingDelta::pendingClipPlaneMask_ != 0u ||
+               !LiveShadow::transforms_.pendingEmpty() ||
+               PendingDelta::pendingLightSlotMask_ != 0u ||
+               PendingDelta::pendingLightEnableValidMask_ != 0u;
     }
 
     bool hasPendingHandleOrColdHotState() const noexcept {
-        return PendingDelta::hasHandleOrColdHotState();
+        return PendingDelta::pendingTextureMask_ != 0u ||
+               PendingDelta::pendingStreamMask_ != 0u ||
+               PendingDelta::pendingFvf_ || PendingDelta::pendingVs_ ||
+               PendingDelta::pendingPs_ || PendingDelta::pendingVdecl_ ||
+               PendingDelta::pendingIb_ ||
+               PendingDelta::pendingRtMask_ != 0u ||
+               PendingDelta::pendingDs_ || PendingDelta::pendingMaterial_ ||
+               PendingDelta::pendingClipPlaneMask_ != 0u ||
+               !LiveShadow::transforms_.pendingEmpty() ||
+               PendingDelta::pendingLightSlotMask_ != 0u ||
+               PendingDelta::pendingLightEnableValidMask_ != 0u;
     }
 
     bool hasPendingColdHotState() const noexcept {
-        return PendingDelta::hasColdHotState();
+        return PendingDelta::pendingMaterial_ ||
+               PendingDelta::pendingClipPlaneMask_ != 0u ||
+               !LiveShadow::transforms_.pendingEmpty() ||
+               PendingDelta::pendingLightSlotMask_ != 0u ||
+               PendingDelta::pendingLightEnableValidMask_ != 0u;
     }
 
     bool renderStateEqualsTyped(RenderStateSlot state, std::uint32_t value) const noexcept {
@@ -2864,9 +3298,13 @@ private:
     std::uint64_t pendingGeneration_ = 1u;
 };
 
-static_assert(sizeof(LiveShadow) == 22968u);
-static_assert(sizeof(PendingDelta) == 21968u);
-static_assert(sizeof(PeHotStateShadow) == 44944u);
+static_assert(sizeof(LiveShadow) == 23296u);
+static_assert(sizeof(PendingDelta) == 40u);
+static_assert(sizeof(PeHotStateShadow) == 23344u);
+static_assert(sizeof(PendingRenderStateTableView) == sizeof(void*));
+static_assert(sizeof(PendingTssTableView) == sizeof(void*));
+static_assert(sizeof(PendingSamplerStateTableView) == sizeof(void*));
+static_assert(sizeof(PendingTypedTransformTableView) == sizeof(void*));
 static_assert(alignof(LiveShadow) == alignof(std::uint64_t));
 static_assert(alignof(PendingDelta) == alignof(std::uint64_t));
 static_assert(alignof(StateBlockRecorded) == alignof(std::uint64_t));
