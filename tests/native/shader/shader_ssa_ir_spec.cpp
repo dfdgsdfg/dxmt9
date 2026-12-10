@@ -1,0 +1,750 @@
+#include "dxmt9/core.hpp"
+#include "../../../src/dxmt9/dxmt9_d3d9_bytecode.hpp"
+#include "../../../src/dxmt9/dxmt9_draw_shader.hpp"
+#include "../../../src/dxmt9/dxmt9_shader_decoder.hpp"
+#include "../../../src/dxmt9/dxmt9_shader_ssa_ir.hpp"
+#include "../../../src/dxmt9/dxmt9_shader_translator.hpp"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstdint>
+#include <iostream>
+#include <map>
+#include <random>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+using namespace dxmt9::core;
+using namespace dxmt9::core::fixture;
+using namespace dxmt9::d3d9bc;
+using namespace dxmt9::ir;
+
+namespace {
+
+[[noreturn]] void fail(std::string message) {
+  throw std::runtime_error(std::move(message));
+}
+
+void check(bool condition, std::string_view message) {
+  if (!condition) {
+    fail(std::string(message));
+  }
+}
+
+u32 encodeRegisterType(u32 regType) {
+  return ((regType & 0x7u) << 28) | (((regType >> 3) & 0x3u) << 11);
+}
+
+u32 makeVersionToken(bool vertex, u32 major, u32 minor) {
+  return ((vertex ? 0xfffeu : 0xffffu) << 16) | ((major & 0xffu) << 8) | (minor & 0xffu);
+}
+
+u32 makeInst(u32 opcode, u32 operandCount, u32 controls = 0u) {
+  return (opcode & 0xffffu) | ((operandCount & 0xfu) << 24) | ((controls & 0xffu) << 16);
+}
+
+u32 makeDst(u32 regType, u32 index, u32 writeMask = 0xfu, u32 modifier = 0u) {
+  return (1u << 31) | encodeRegisterType(regType) | ((modifier & 0xfu) << 20) |
+         ((writeMask & 0xfu) << 16) | (index & 0x7ffu);
+}
+
+u32 makeSrc(u32 regType, u32 index, u32 swizzle = 0xe4u, u32 modifier = 0u) {
+  return (1u << 31) | encodeRegisterType(regType) | ((modifier & 0xfu) << 24) |
+         ((swizzle & 0xffu) << 16) | (index & 0x7ffu);
+}
+
+u32 makeSwizzle(u8 x, u8 y, u8 z, u8 w) {
+  return static_cast<u32>(x & 3u) | (static_cast<u32>(y & 3u) << 2) |
+         (static_cast<u32>(z & 3u) << 4) | (static_cast<u32>(w & 3u) << 6);
+}
+
+u32 makeDcl(u32 usage, u32 usageIndex, bool texSampler = false) {
+  if (texSampler) {
+    return (1u << 31) | (2u << 27);
+  }
+  return (1u << 31) | (usage & 0xfu) | ((usageIndex & 0xfu) << 16);
+}
+
+void emitDef(std::vector<u32>& words, u32 regIdx, float x, float y, float z, float w) {
+  words.push_back(makeInst(kD3DSIO_DEF, 5u));
+  words.push_back(makeDst(kD3DSPR_CONST, regIdx));
+  words.push_back(std::bit_cast<u32>(x));
+  words.push_back(std::bit_cast<u32>(y));
+  words.push_back(std::bit_cast<u32>(z));
+  words.push_back(std::bit_cast<u32>(w));
+}
+
+ShaderRef makeShaderRef(std::uint64_t hash, const std::vector<u32>& words) {
+  ShaderRef ref{};
+  ref.kind = ShaderRef::Kind::Bytecode;
+  ref.hash = hash;
+  const auto* first = reinterpret_cast<const u8*>(words.data());
+  const auto* last = reinterpret_cast<const u8*>(words.data() + words.size());
+  ref.bytecode.bytes.assign(first, last);
+  ref.bytecode.hash = hash;
+  return ref;
+}
+
+// --- Legacy D3DBC Software VM (oracle) --------------------------------------
+
+struct VmKey {
+  D3DRegisterKind kind = D3DRegisterKind::Unknown;
+  u32 index = 0;
+  auto operator<=>(const VmKey&) const = default;
+};
+
+struct LegacyVmState {
+  std::map<VmKey, std::array<float, 4>> regs;
+  std::map<u32, std::array<float, 4>> constFloats;
+  std::map<u32, std::array<float, 4>> inputs;
+};
+
+float applyLegacySrcMod(float v, u32 mod) {
+  switch (mod) {
+    case 0: return v;
+    case 1: return -v;
+    case 2: return v - 0.5f;
+    case 3: return -(v - 0.5f);
+    case 4: return v * 2.0f - 1.0f;
+    case 5: return -(v * 2.0f - 1.0f);
+    case 6: return 1.0f - v;
+    case 7: return v * 2.0f;
+    case 8: return -(v * 2.0f);
+    case 11: return std::fabs(v);
+    case 12: return -std::fabs(v);
+    case 13: return (v != 0.0f) ? 0.0f : 1.0f;
+    default: return v;
+  }
+}
+
+std::array<float, 4> evalLegacySrc(const D3DDecodedInstruction& inst,
+                                   size_t opIdx,
+                                   const D3DShaderStage stage,
+                                   const LegacyVmState& st) {
+  const u32 tok = inst.operands[opIdx];
+  const auto reg = dxmt9::translator::detail_::decodeRegisterRef(tok, stage);
+  const auto swz = dxmt9::translator::detail_::decodeSwizzle(tok);
+  const u32 mod = dxmt9::translator::detail_::decodeSourceModifier(tok);
+  std::array<float, 4> base{0.0f, 0.0f, 0.0f, 0.0f};
+  if (reg.kind == D3DRegisterKind::ConstFloat) {
+    if (auto it = st.constFloats.find(reg.index); it != st.constFloats.end()) base = it->second;
+  } else if (reg.kind == D3DRegisterKind::Input ||
+             (stage == D3DShaderStage::Pixel && reg.kind == D3DRegisterKind::TexCoordOut)) {
+    if (auto it = st.inputs.find(reg.index); it != st.inputs.end()) base = it->second;
+  } else {
+    if (auto it = st.regs.find({reg.kind, reg.index}); it != st.regs.end()) base = it->second;
+  }
+  std::array<float, 4> out{};
+  for (u32 c = 0; c < 4u; ++c) {
+    out[c] = applyLegacySrcMod(base[swz[c] & 3u], mod);
+  }
+  return out;
+}
+
+LegacyVmState runLegacyVm(const SpirvModule& module, LegacyVmState st) {
+  const auto& ins = module.instructions;
+  std::vector<size_t> ifMatch(ins.size(), ins.size());
+  std::vector<size_t> elseMatch(ins.size(), ins.size());
+  {
+    std::vector<size_t> stack;
+    for (size_t i = 0; i < ins.size(); ++i) {
+      if (ins[i].opcode == kD3DSIO_IF || ins[i].opcode == kD3DSIO_IFC) {
+        stack.push_back(i);
+      } else if (ins[i].opcode == kD3DSIO_ELSE && !stack.empty()) {
+        elseMatch[stack.back()] = i;
+      } else if (ins[i].opcode == kD3DSIO_ENDIF && !stack.empty()) {
+        ifMatch[stack.back()] = i;
+        if (elseMatch[stack.back()] < ins.size()) {
+          ifMatch[elseMatch[stack.back()]] = i;
+        }
+        stack.pop_back();
+      }
+    }
+  }
+
+  for (size_t pc = 0; pc < ins.size(); ++pc) {
+    const auto& inst = ins[pc];
+    switch (inst.opcode) {
+      case kD3DSIO_DCL:
+      case kD3DSIO_END:
+      case kD3DSIO_NOP:
+      case kD3DSIO_COMMENT:
+      case kD3DSIO_PHASE:
+      case kD3DSIO_ENDIF:
+        break;
+      case kD3DSIO_DEF: {
+        const auto dst = dxmt9::translator::detail_::decodeRegisterRef(inst.operands[0], module.stage);
+        st.constFloats[dst.index] = {
+            std::bit_cast<float>(inst.operands[1]),
+            std::bit_cast<float>(inst.operands[2]),
+            std::bit_cast<float>(inst.operands[3]),
+            std::bit_cast<float>(inst.operands[4]),
+        };
+        break;
+      }
+      case kD3DSIO_ELSE:
+        pc = ifMatch[pc];
+        break;
+      case kD3DSIO_IFC: {
+        const auto s0 = evalLegacySrc(inst, 0u, module.stage, st);
+        const auto s1 = evalLegacySrc(inst, 1u, module.stage, st);
+        bool cond = false;
+        switch (inst.controls & 0xfu) {
+          case 1: cond = s0[0] > s1[0]; break;
+          case 2: cond = s0[0] == s1[0]; break;
+          case 3: cond = s0[0] >= s1[0]; break;
+          case 4: cond = s0[0] < s1[0]; break;
+          case 5: cond = s0[0] != s1[0]; break;
+          case 6: cond = s0[0] <= s1[0]; break;
+          default: break;
+        }
+        if (!cond) {
+          pc = (elseMatch[pc] < ins.size()) ? elseMatch[pc] : ifMatch[pc];
+        }
+        break;
+      }
+      default: {
+        if (!dxmt9::translator::detail_::opcodeWritesFirstOperand(inst.opcode) ||
+            inst.operands.empty()) {
+          break;
+        }
+        const auto dst = dxmt9::translator::detail_::decodeRegisterRef(inst.operands[0], module.stage);
+        const u32 mask = dxmt9::translator::detail_::decodeWriteMask(inst.operands[0]);
+        const u32 destMod = dxmt9::translator::detail_::decodeDestModifier(inst.operands[0]);
+        auto s1 = inst.operands.size() > 1 ? evalLegacySrc(inst, 1u, module.stage, st) : std::array<float, 4>{};
+        auto s2 = inst.operands.size() > 2 ? evalLegacySrc(inst, 2u, module.stage, st) : std::array<float, 4>{};
+        auto s3 = inst.operands.size() > 3 ? evalLegacySrc(inst, 3u, module.stage, st) : std::array<float, 4>{};
+        std::array<float, 4> val{};
+        if (inst.opcode == kD3DSIO_SINCOS) {
+          val = {std::cos(s1[0]), std::sin(s1[0]), 0.0f, 0.0f};
+        } else {
+          for (u32 c = 0; c < 4u; ++c) {
+            switch (inst.opcode) {
+              case kD3DSIO_MOV: val[c] = s1[c]; break;
+              case kD3DSIO_ADD: val[c] = s1[c] + s2[c]; break;
+              case kD3DSIO_SUB: val[c] = s1[c] - s2[c]; break;
+              case kD3DSIO_MUL: val[c] = s1[c] * s2[c]; break;
+              case kD3DSIO_MAD: val[c] = s1[c] * s2[c] + s3[c]; break;
+              case kD3DSIO_MIN: val[c] = std::min(s1[c], s2[c]); break;
+              case kD3DSIO_MAX: val[c] = std::max(s1[c], s2[c]); break;
+              case kD3DSIO_SLT: val[c] = (s1[c] < s2[c]) ? 1.0f : 0.0f; break;
+              case kD3DSIO_SGE: val[c] = (s1[c] >= s2[c]) ? 1.0f : 0.0f; break;
+              case kD3DSIO_RCP: val[c] = 1.0f / s1[c]; break;
+              case kD3DSIO_RSQ: val[c] = 1.0f / std::sqrt(std::fabs(s1[c])); break;
+              case kD3DSIO_FRC: val[c] = s1[c] - std::floor(s1[c]); break;
+              case kD3DSIO_EXP:
+              case kD3DSIO_EXPP: val[c] = std::exp2(s1[c]); break;
+              case kD3DSIO_LOG:
+              case kD3DSIO_LOGP: val[c] = std::log2(std::fabs(s1[c])); break;
+              case kD3DSIO_LRP: val[c] = s3[c] + (s2[c] - s3[c]) * s1[c]; break;
+              case kD3DSIO_CND: val[c] = (s1[c] > 0.5f) ? s2[c] : s3[c]; break;
+              case kD3DSIO_CMP: val[c] = (s1[c] >= 0.0f) ? s2[c] : s3[c]; break;
+              case kD3DSIO_DP3: val[c] = s1[0] * s2[0] + s1[1] * s2[1] + s1[2] * s2[2]; break;
+              case kD3DSIO_DP4: val[c] = s1[0] * s2[0] + s1[1] * s2[1] + s1[2] * s2[2] + s1[3] * s2[3]; break;
+              case kD3DSIO_DP2ADD: val[c] = s1[0] * s2[0] + s1[1] * s2[1] + s3[0]; break;
+              case kD3DSIO_ABS: val[c] = std::fabs(s1[c]); break;
+              case kD3DSIO_SGN: val[c] = (s1[c] > 0.0f) ? 1.0f : ((s1[c] < 0.0f) ? -1.0f : 0.0f); break;
+              case kD3DSIO_POW: val[c] = std::pow(std::fabs(s1[c]), s2[c]); break;
+              default:
+                fail("unhandled legacy VM opcode " + std::to_string(inst.opcode));
+            }
+          }
+        }
+        if ((destMod & 0x1u) != 0u) {
+          for (u32 c = 0; c < 4u; ++c) {
+            val[c] = std::clamp(val[c], 0.0f, 1.0f);
+          }
+        }
+        auto& dstReg = st.regs[{dst.kind, dst.index}];
+        for (u32 c = 0; c < 4u; ++c) {
+          if ((mask & (1u << c)) != 0u) {
+            dstReg[c] = val[c];
+          }
+        }
+        break;
+      }
+    }
+  }
+  return st;
+}
+
+// --- Independent SSA IR Software VM -----------------------------------------
+
+struct SsaVal {
+  std::array<float, 4> f{};
+  std::array<i32, 4> i{};
+  bool b = false;
+};
+
+struct SsaVmResult {
+  std::map<u32, std::array<float, 4>> outputs;  // keyed by OutputId::id
+  bool discarded = false;
+};
+
+SsaVmResult runSsaIrVm(const IrModule& mod,
+                       const std::map<u32, std::array<float, 4>>& inputs,
+                       const std::map<u32, std::array<float, 4>>& constFloats) {
+  SsaVmResult res;
+  std::vector<SsaVal> vals(mod.instructions.size());
+
+  u32 curBlock = 0u;
+  u32 prevBlock = kInvalidId;
+  for (u32 steps = 0; steps < 4096u; ++steps) {
+    const auto& bb = mod.blocks[curBlock];
+    for (u32 idx : bb.instIndices) {
+      const auto& inst = mod.instructions[idx];
+      SsaVal out{};
+      std::visit(
+          [&](const auto& p) {
+            using T = std::decay_t<decltype(p)>;
+            if constexpr (std::is_same_v<T, ConstFloat>) {
+              out.f[0] = p.value;
+            } else if constexpr (std::is_same_v<T, ConstFloat4>) {
+              out.f = p.value;
+            } else if constexpr (std::is_same_v<T, ConstInt>) {
+              out.i[0] = p.value;
+            } else if constexpr (std::is_same_v<T, ConstBool>) {
+              out.b = p.value;
+            } else if constexpr (std::is_same_v<T, LoadInput>) {
+              const auto& inDecl = mod.inputs[p.input.id];
+              if (auto it = inputs.find(inDecl.registerIndex); it != inputs.end()) {
+                out.f = it->second;
+              }
+            } else if constexpr (std::is_same_v<T, LoadConstFloat>) {
+              if (auto it = constFloats.find(p.index); it != constFloats.end()) {
+                out.f = it->second;
+              }
+            } else if constexpr (std::is_same_v<T, UnaryOp>) {
+              const auto& s = vals[p.src.id];
+              for (u8 c = 0; c < inst.type.lanes; ++c) {
+                float x = s.f[c];
+                switch (p.op) {
+                  case UnaryKind::Neg: out.f[c] = -x; break;
+                  case UnaryKind::Abs: out.f[c] = std::fabs(x); break;
+                  case UnaryKind::Rcp: out.f[c] = 1.0f / x; break;
+                  case UnaryKind::Rsq: out.f[c] = 1.0f / std::sqrt(x); break;
+                  case UnaryKind::Exp2: out.f[c] = std::exp2(x); break;
+                  case UnaryKind::Log2: out.f[c] = std::log2(x); break;
+                  case UnaryKind::Frc: out.f[c] = x - std::floor(x); break;
+                  case UnaryKind::Sin: out.f[c] = std::sin(x); break;
+                  case UnaryKind::Cos: out.f[c] = std::cos(x); break;
+                  case UnaryKind::Floor: out.f[c] = std::floor(x); break;
+                  case UnaryKind::Round: out.f[c] = std::round(x); break;
+                  case UnaryKind::Saturate: out.f[c] = std::clamp(x, 0.0f, 1.0f); break;
+                  case UnaryKind::Sgn: out.f[c] = (x > 0.0f) ? 1.0f : ((x < 0.0f) ? -1.0f : 0.0f); break;
+                  default: fail("unhandled UnaryKind in SSA VM");
+                }
+              }
+            } else if constexpr (std::is_same_v<T, BinaryOp>) {
+              const auto& a = vals[p.lhs.id];
+              const auto& b = vals[p.rhs.id];
+              switch (p.op) {
+                case BinaryKind::Add: for (u8 c = 0; c < 4u; ++c) out.f[c] = a.f[c] + b.f[c]; break;
+                case BinaryKind::Sub: for (u8 c = 0; c < 4u; ++c) out.f[c] = a.f[c] - b.f[c]; break;
+                case BinaryKind::Mul: for (u8 c = 0; c < 4u; ++c) out.f[c] = a.f[c] * b.f[c]; break;
+                case BinaryKind::Div: for (u8 c = 0; c < 4u; ++c) out.f[c] = a.f[c] / b.f[c]; break;
+                case BinaryKind::Min: for (u8 c = 0; c < 4u; ++c) out.f[c] = std::min(a.f[c], b.f[c]); break;
+                case BinaryKind::Max: for (u8 c = 0; c < 4u; ++c) out.f[c] = std::max(a.f[c], b.f[c]); break;
+                case BinaryKind::Pow: for (u8 c = 0; c < 4u; ++c) out.f[c] = std::pow(a.f[c], b.f[c]); break;
+                case BinaryKind::Slt: for (u8 c = 0; c < 4u; ++c) out.f[c] = (a.f[c] < b.f[c]) ? 1.0f : 0.0f; break;
+                case BinaryKind::Sge: for (u8 c = 0; c < 4u; ++c) out.f[c] = (a.f[c] >= b.f[c]) ? 1.0f : 0.0f; break;
+                case BinaryKind::Eq: out.b = (a.f[0] == b.f[0]); break;
+                case BinaryKind::Ne: out.b = (a.f[0] != b.f[0]); break;
+                case BinaryKind::Gt: out.b = (a.f[0] > b.f[0]); break;
+                case BinaryKind::Ge: out.b = (a.f[0] >= b.f[0]); break;
+                case BinaryKind::Lt: out.b = (a.f[0] < b.f[0]); break;
+                case BinaryKind::Le: out.b = (a.f[0] <= b.f[0]); break;
+                case BinaryKind::Dp2: out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1]; break;
+                case BinaryKind::Dp3: out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1] + a.f[2] * b.f[2]; break;
+                case BinaryKind::Dp4: out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1] + a.f[2] * b.f[2] + a.f[3] * b.f[3]; break;
+                case BinaryKind::And: out.b = a.b && b.b; break;
+                case BinaryKind::Or: out.b = a.b || b.b; break;
+                default: fail("unhandled BinaryKind in SSA VM");
+              }
+            } else if constexpr (std::is_same_v<T, TernaryOp>) {
+              const auto& a = vals[p.a.id];
+              const auto& b = vals[p.b.id];
+              const auto& c = vals[p.c.id];
+              switch (p.op) {
+                case TernaryKind::Mad: for (u8 i = 0; i < 4u; ++i) out.f[i] = a.f[i] * b.f[i] + c.f[i]; break;
+                case TernaryKind::Lrp: for (u8 i = 0; i < 4u; ++i) out.f[i] = c.f[i] + (b.f[i] - c.f[i]) * a.f[i]; break;
+                case TernaryKind::Cmp: for (u8 i = 0; i < 4u; ++i) out.f[i] = (a.f[i] >= 0.0f) ? b.f[i] : c.f[i]; break;
+                case TernaryKind::Cnd: for (u8 i = 0; i < 4u; ++i) out.f[i] = (a.f[i] > 0.5f) ? b.f[i] : c.f[i]; break;
+                case TernaryKind::Dp2Add: out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1] + c.f[0]; break;
+                case TernaryKind::Select: out = a.b ? b : c; break;
+              }
+            } else if constexpr (std::is_same_v<T, Swizzle>) {
+              const auto& s = vals[p.src.id];
+              for (u8 i = 0; i < p.outLanes; ++i) out.f[i] = s.f[p.lanes[i] & 3u];
+            } else if constexpr (std::is_same_v<T, ExtractLane>) {
+              out.f[0] = vals[p.src.id].f[p.lane & 3u];
+            } else if constexpr (std::is_same_v<T, ConstructVec>) {
+              for (u8 i = 0; i < p.count; ++i) out.f[i] = vals[p.elems[i].id].f[0];
+            } else if constexpr (std::is_same_v<T, WriteMaskMerge>) {
+              const auto& base = vals[p.base.id];
+              const auto& v = vals[p.value.id];
+              out.f = base.f;
+              for (u8 c = 0; c < 4u; ++c) {
+                if ((p.mask & (1u << c)) != 0u) out.f[c] = v.f[c];
+              }
+            } else if constexpr (std::is_same_v<T, Discard>) {
+              if (!p.condition || vals[p.condition->id].b) {
+                res.discarded = true;
+              }
+            } else if constexpr (std::is_same_v<T, StoreOutput>) {
+              res.outputs[p.output.id] = vals[p.value.id].f;
+            } else if constexpr (std::is_same_v<T, Phi>) {
+              for (const auto& [pred, valId] : p.incoming) {
+                if (pred.id == prevBlock) {
+                  out = vals[valId.id];
+                  break;
+                }
+              }
+            }
+          },
+          inst.payload);
+      if (inst.result.valid()) {
+        vals[inst.result.id] = out;
+      }
+    }
+
+    if (std::holds_alternative<Return>(bb.terminator)) {
+      return res;
+    }
+    prevBlock = curBlock;
+    if (const auto* br = std::get_if<Branch>(&bb.terminator)) {
+      curBlock = br->target.id;
+    } else if (const auto* cbr = std::get_if<CondBranch>(&bb.terminator)) {
+      curBlock = vals[cbr->cond.id].b ? cbr->thenBlock.id : cbr->elseBlock.id;
+    }
+  }
+  fail("SSA VM exceeded step limit");
+}
+
+void runVerifierNegativeTests() {
+  // Base valid module: 1 block returning Pos = input0.
+  auto makeValidBase = []() {
+    IrModule m;
+    m.stage = D3DShaderStage::Vertex;
+    m.inputs.push_back(InputDecl{InputId{0}, 0, 0, InputSemantic::Position, 0, 0, false, ValueType::f32Ty(4u)});
+    m.outputs.push_back(OutputDecl{OutputId{0}, 0, 0, OutputSemantic::Position, 0, 0, ValueType::f32Ty(4u)});
+    m.blocks.push_back(BasicBlock{BlockId{0}, "entry", {0u, 1u}, Return{}});
+    m.instructions.push_back(IrInstruction{ValueId{0}, ValueType::f32Ty(4u), PrecisionHint::Full, false, LoadInput{InputId{0}}});
+    m.instructions.push_back(IrInstruction{ValueId{}, ValueType::voidTy(), PrecisionHint::Full, false, StoreOutput{OutputId{0}, ValueId{0}}});
+    return m;
+  };
+
+  {
+    IrModule m = makeValidBase();
+    const auto vr = verifyIr(m);
+    check(vr.ok, "valid base IR must verify: " + vr.error);
+  }
+  {
+    // Bad type: Bool passed to StoreOutput expecting f32x4.
+    IrModule m = makeValidBase();
+    m.instructions[0] = IrInstruction{ValueId{0}, ValueType::boolTy(1u), PrecisionHint::Full, false, ConstBool{true}};
+    check(!verifyIr(m).ok, "type mismatch in StoreOutput must fail verifyIr");
+  }
+  {
+    // Out-of-bounds swizzle lane.
+    IrModule m = makeValidBase();
+    m.instructions[0] = IrInstruction{ValueId{0}, ValueType::f32Ty(2u), PrecisionHint::Full, false, ConstFloat{}};
+    m.instructions[0].type = ValueType::f32Ty(1u);
+    m.instructions[0].payload = ConstFloat{1.0f};
+    m.instructions.push_back(IrInstruction{ValueId{2}, ValueType::f32Ty(4u), PrecisionHint::Full, false,
+                                           Swizzle{ValueId{0}, {0, 2, 0, 0}, 4u}});
+    m.blocks[0].instIndices = {0u, 2u, 1u};
+    m.instructions[1].payload = StoreOutput{OutputId{0}, ValueId{2}};
+    check(!verifyIr(m).ok, "out-of-bounds Swizzle lane must fail verifyIr");
+  }
+  {
+    // Same-block use before def.
+    IrModule m = makeValidBase();
+    m.blocks[0].instIndices = {1u, 0u};
+    check(!verifyIr(m).ok, "same-block use-before-def must fail verifyIr");
+  }
+  {
+    // Non-dominating cross-block use.
+    IrModule m;
+    m.stage = D3DShaderStage::Pixel;
+    m.outputs.push_back(OutputDecl{OutputId{0}, 0, 0, OutputSemantic::Color, 0, 0, ValueType::f32Ty(4u)});
+    m.instructions.push_back(IrInstruction{ValueId{0}, ValueType::boolTy(1u), PrecisionHint::Full, false, ConstBool{true}});
+    m.instructions.push_back(IrInstruction{ValueId{1}, ValueType::f32Ty(4u), PrecisionHint::Full, false, ConstFloat4{{1, 0, 0, 1}}});
+    m.instructions.push_back(IrInstruction{ValueId{2}, ValueType::f32Ty(4u), PrecisionHint::Full, false, ConstFloat4{{0, 1, 0, 1}}});
+    m.instructions.push_back(IrInstruction{ValueId{}, ValueType::voidTy(), PrecisionHint::Full, false, StoreOutput{OutputId{0}, ValueId{1}}});
+    m.blocks.push_back(BasicBlock{BlockId{0}, "entry", {0u}, CondBranch{ValueId{0}, BlockId{1}, BlockId{2}}});
+    m.blocks.push_back(BasicBlock{BlockId{1}, "then", {1u}, Branch{BlockId{3}}});
+    m.blocks.push_back(BasicBlock{BlockId{2}, "else", {2u}, Branch{BlockId{3}}});
+    m.blocks.push_back(BasicBlock{BlockId{3}, "merge", {3u}, Return{}});
+    check(!verifyIr(m).ok, "cross-block non-dominating use must fail verifyIr");
+  }
+  {
+    // Mandatory-Float output with Float16 type must fail.
+    IrModule m = makeValidBase();
+    m.outputs[0].type = ValueType::f16Ty(4u);
+    check(!verifyIr(m).ok, "Float16 Position output must fail verifyIr");
+  }
+  {
+    // Phi predecessor count mismatch must fail.
+    IrModule m;
+    m.stage = D3DShaderStage::Pixel;
+    m.outputs.push_back(OutputDecl{OutputId{0}, 0, 0, OutputSemantic::Color, 0, 0, ValueType::f32Ty(4u)});
+    m.instructions.push_back(IrInstruction{ValueId{0}, ValueType::boolTy(1u), PrecisionHint::Full, false, ConstBool{true}});
+    m.instructions.push_back(IrInstruction{ValueId{1}, ValueType::f32Ty(4u), PrecisionHint::Full, false, ConstFloat4{{1, 0, 0, 1}}});
+    m.instructions.push_back(IrInstruction{ValueId{2}, ValueType::f32Ty(4u), PrecisionHint::Full, false, Phi{{{BlockId{1}, ValueId{1}}}}});
+    m.instructions.push_back(IrInstruction{ValueId{}, ValueType::voidTy(), PrecisionHint::Full, false, StoreOutput{OutputId{0}, ValueId{2}}});
+    m.blocks.push_back(BasicBlock{BlockId{0}, "entry", {0u}, CondBranch{ValueId{0}, BlockId{1}, BlockId{2}}});
+    m.blocks.push_back(BasicBlock{BlockId{1}, "then", {1u}, Branch{BlockId{3}}});
+    m.blocks.push_back(BasicBlock{BlockId{2}, "else", {}, Branch{BlockId{3}}});
+    m.blocks.push_back(BasicBlock{BlockId{3}, "merge", {2u, 3u}, Return{}});
+    check(!verifyIr(m).ok, "Phi with missing predecessor must fail verifyIr");
+  }
+}
+
+void runPrecisionLatticePropertyTests() {
+  // Verify R-CORE-SHADER-8.5 invariants:
+  // 1) Monotone convergence to Float
+  // 2) Mandatory-Float outputs (Position/Depth) & Float-only ops stay Float
+  // 3) Mixed _pp / non-_pp collapses conservatively to Float
+  // 4) Boundary cast sites emitted whenever Half flows to Float
+  IrModule m;
+  m.stage = D3DShaderStage::Vertex;
+  m.inputs.push_back(InputDecl{InputId{0}, 0, 0, InputSemantic::Position, 0, 0, false, ValueType::f32Ty(4u)});
+  m.inputs.push_back(InputDecl{InputId{1}, 1, 1, InputSemantic::Color, 10, 0, false, ValueType::f32Ty(4u)});
+  m.outputs.push_back(OutputDecl{OutputId{0}, 0, 0, OutputSemantic::Position, 0, 0, ValueType::f32Ty(4u)});
+  m.outputs.push_back(OutputDecl{OutputId{1}, 0, 0, OutputSemantic::Color, 10, 0, ValueType::f32Ty(4u)});
+
+  // v0: LoadInput(pos) -> mandatory Float
+  // v1: ConstFloat4(0.5)
+  // v2: Partial Add(v1, v1) -> Half
+  // v3: Partial Mul(v2, v1) -> Half -> Color output (Half)
+  // v4: Full Add(v2, v0) -> Float (boundary cast on v2!)
+  // StoreOutput(Pos, v4), StoreOutput(Color, v3)
+  m.instructions.push_back(IrInstruction{ValueId{0}, ValueType::f32Ty(4u), PrecisionHint::Full, false, LoadInput{InputId{0}}});
+  m.instructions.push_back(IrInstruction{ValueId{1}, ValueType::f32Ty(4u), PrecisionHint::Full, false, ConstFloat4{{0.5f, 0.5f, 0.5f, 1.0f}}});
+  m.instructions.push_back(IrInstruction{ValueId{2}, ValueType::f32Ty(4u), PrecisionHint::Partial, false, BinaryOp{BinaryKind::Add, ValueId{1}, ValueId{1}}});
+  m.instructions.push_back(IrInstruction{ValueId{3}, ValueType::f32Ty(4u), PrecisionHint::Partial, false, BinaryOp{BinaryKind::Mul, ValueId{2}, ValueId{1}}});
+  m.instructions.push_back(IrInstruction{ValueId{4}, ValueType::f32Ty(4u), PrecisionHint::Full, false, BinaryOp{BinaryKind::Add, ValueId{2}, ValueId{0}}});
+  m.instructions.push_back(IrInstruction{ValueId{}, ValueType::voidTy(), PrecisionHint::Full, false, StoreOutput{OutputId{0}, ValueId{4}}});
+  m.instructions.push_back(IrInstruction{ValueId{}, ValueType::voidTy(), PrecisionHint::Full, false, StoreOutput{OutputId{1}, ValueId{3}}});
+  m.blocks.push_back(BasicBlock{BlockId{0}, "entry", {0u, 1u, 2u, 3u, 4u, 5u, 6u}, Return{}});
+
+  check(verifyIr(m).ok, "precision test module must verify");
+  const auto plan = inferPrecision(m, true);
+  check(plan.converged, "precision lattice must converge");
+  check(plan.valuePrecision[0] == Precision::Float, "Position input must stay Float");
+  check(plan.valuePrecision[2] == Precision::Half, "Pure _pp op should be Half");
+  check(plan.valuePrecision[3] == Precision::Half, "_pp chain to Color should be Half");
+  check(plan.valuePrecision[4] == Precision::Float, "Position output chain must stay Float");
+  check(plan.outputPrecision[0] == Precision::Float, "Position output must be Float");
+  check(plan.outputPrecision[1] == Precision::Half, "Color output can be Half");
+  check(!plan.boundaryCastSites.empty(), "Half -> Float crossing must record boundary cast site");
+}
+
+void runDifferentialVmPropertyTests() {
+  std::mt19937 rng(0x7E57A112u);
+  auto randFloat = [&](float lo, float hi) {
+    std::uniform_real_distribution<float> dist(lo, hi);
+    return dist(rng);
+  };
+  auto randNonZero = [&]() {
+    float v = randFloat(0.25f, 3.0f);
+    return (rng() & 1u) ? v : -v;
+  };
+  auto randSwz = [&]() {
+    return makeSwizzle(rng() & 3u, rng() & 3u, rng() & 3u, rng() & 3u);
+  };
+  auto randSafeSrcMod = [&]() -> u32 {
+    static constexpr u32 kMods[] = {0u, 1u, 2u, 3u, 6u, 7u, 11u};
+    return kMods[rng() % std::size(kMods)];
+  };
+
+  IrOptStats totalStats{};
+  for (u32 iter = 0; iter < 240u; ++iter) {
+    const bool isVs = (iter % 2u) == 0u;
+    std::vector<u32> words;
+    words.push_back(makeVersionToken(isVs, 3u, 0u));
+    if (isVs) {
+      words.push_back(makeInst(kD3DSIO_DCL, 2u));
+      words.push_back(makeDcl(0u, 0u));
+      words.push_back(makeDst(kD3DSPR_INPUT, 0u));
+    } else {
+      words.push_back(makeInst(kD3DSIO_DCL, 2u));
+      words.push_back(makeDcl(5u, 0u));
+      words.push_back(makeDst(kD3DSPR_INPUT, 0u));
+    }
+
+    emitDef(words, 0u, std::fabs(randNonZero()), std::fabs(randNonZero()),
+            std::fabs(randNonZero()), std::fabs(randNonZero()));
+    emitDef(words, 1u, randNonZero(), randNonZero(), randNonZero(), randNonZero());
+    emitDef(words, 2u, randFloat(-2.0f, 2.0f), randFloat(-2.0f, 2.0f),
+            randFloat(-2.0f, 2.0f), randFloat(-2.0f, 2.0f));
+
+    words.push_back(makeInst(kD3DSIO_MOV, 2u));
+    words.push_back(makeDst(kD3DSPR_TEMP, 0u));
+    words.push_back(makeSrc(kD3DSPR_CONST, 0u));
+    words.push_back(makeInst(kD3DSIO_MOV, 2u));
+    words.push_back(makeDst(kD3DSPR_TEMP, 1u));
+    words.push_back(makeSrc(kD3DSPR_CONST, 1u));
+    words.push_back(makeInst(kD3DSIO_MOV, 2u));
+    words.push_back(makeDst(kD3DSPR_TEMP, 2u));
+    words.push_back(makeSrc(kD3DSPR_INPUT, 0u));
+    words.push_back(makeInst(kD3DSIO_MOV, 2u));
+    words.push_back(makeDst(kD3DSPR_TEMP, 3u));
+    words.push_back(makeSrc(kD3DSPR_CONST, 2u));
+
+    static constexpr u32 kOps[] = {
+        kD3DSIO_MOV, kD3DSIO_ADD, kD3DSIO_SUB, kD3DSIO_MUL, kD3DSIO_MAD,
+        kD3DSIO_MIN, kD3DSIO_MAX, kD3DSIO_DP3, kD3DSIO_DP4, kD3DSIO_DP2ADD,
+        kD3DSIO_FRC, kD3DSIO_ABS, kD3DSIO_SGN, kD3DSIO_LRP, kD3DSIO_SLT,
+        kD3DSIO_SGE, kD3DSIO_CMP, kD3DSIO_CND, kD3DSIO_RCP, kD3DSIO_RSQ,
+        kD3DSIO_SINCOS,
+    };
+    const u32 bodyCount = 8u + (rng() % 8u);
+    for (u32 step = 0; step < bodyCount; ++step) {
+      const u32 op = kOps[rng() % std::size(kOps)];
+      const u32 dstReg = rng() % 4u;
+      const u32 dstMask = 1u + (rng() % 15u);
+      const u32 destMod = (rng() & 3u) == 0u ? 1u : 0u;
+      auto pickSrc = [&](bool safePositive) {
+        if (safePositive) return makeSrc(kD3DSPR_CONST, 0u, randSwz(), 0u);
+        const u32 r = rng() % 6u;
+        if (r < 2u) return makeSrc(kD3DSPR_CONST, r, randSwz(), randSafeSrcMod());
+        if (r == 2u) return makeSrc(kD3DSPR_CONST, 4u + (rng() % 2u), randSwz(), randSafeSrcMod());
+        if (r == 3u) return makeSrc(kD3DSPR_INPUT, 0u, randSwz(), randSafeSrcMod());
+        return makeSrc(kD3DSPR_TEMP, rng() % 3u, randSwz(), randSafeSrcMod());
+      };
+      const bool unary = (op == kD3DSIO_MOV || op == kD3DSIO_FRC || op == kD3DSIO_ABS ||
+                          op == kD3DSIO_SGN || op == kD3DSIO_RCP || op == kD3DSIO_RSQ ||
+                          op == kD3DSIO_SINCOS);
+      const bool ternary = (op == kD3DSIO_MAD || op == kD3DSIO_DP2ADD || op == kD3DSIO_LRP ||
+                            op == kD3DSIO_CMP || op == kD3DSIO_CND);
+      const u32 opCount = unary ? 2u : (ternary ? 4u : 3u);
+      words.push_back(makeInst(op, opCount));
+      words.push_back(makeDst(kD3DSPR_TEMP, dstReg, dstMask, destMod));
+      words.push_back(pickSrc(op == kD3DSIO_RCP || op == kD3DSIO_RSQ));
+      if (!unary) words.push_back(pickSrc(false));
+      if (ternary) words.push_back(pickSrc(false));
+    }
+
+    // Exercise nested/structured IF/ELSE/ENDIF on every 3rd shader.
+    if ((iter % 3u) == 0u) {
+      const u32 cmpMode = 1u + (rng() % 6u);
+      words.push_back(makeInst(kD3DSIO_IFC, 2u, cmpMode));
+      words.push_back(makeSrc(kD3DSPR_INPUT, 0u, randSwz()));
+      words.push_back(makeSrc(kD3DSPR_CONST, 4u, randSwz()));
+      words.push_back(makeInst(kD3DSIO_ADD, 3u));
+      words.push_back(makeDst(kD3DSPR_TEMP, 0u));
+      words.push_back(makeSrc(kD3DSPR_TEMP, 0u));
+      words.push_back(makeSrc(kD3DSPR_CONST, 1u));
+      if ((iter % 6u) == 0u) {
+        words.push_back(makeInst(kD3DSIO_ELSE, 0u));
+        words.push_back(makeInst(kD3DSIO_MUL, 3u));
+        words.push_back(makeDst(kD3DSPR_TEMP, 0u));
+        words.push_back(makeSrc(kD3DSPR_TEMP, 0u));
+        words.push_back(makeSrc(kD3DSPR_CONST, 2u));
+      }
+      words.push_back(makeInst(kD3DSIO_ENDIF, 0u));
+    }
+
+    // Duplicate pure expression for CSE testing.
+    words.push_back(makeInst(kD3DSIO_ADD, 3u));
+    words.push_back(makeDst(kD3DSPR_TEMP, 1u));
+    words.push_back(makeSrc(kD3DSPR_TEMP, 0u));
+    words.push_back(makeSrc(kD3DSPR_CONST, 4u));
+    words.push_back(makeInst(kD3DSIO_ADD, 3u));
+    words.push_back(makeDst(kD3DSPR_TEMP, 2u));
+    words.push_back(makeSrc(kD3DSPR_TEMP, 0u));
+    words.push_back(makeSrc(kD3DSPR_CONST, 4u));
+    words.push_back(makeInst(kD3DSIO_ADD, 3u));
+    words.push_back(makeDst(kD3DSPR_TEMP, 0u));
+    words.push_back(makeSrc(kD3DSPR_TEMP, 1u));
+    words.push_back(makeSrc(kD3DSPR_TEMP, 2u));
+
+    words.push_back(makeInst(kD3DSIO_MOV, 2u));
+    words.push_back(makeDst(isVs ? kD3DSPR_RASTOUT : kD3DSPR_COLOROUT, 0u));
+    words.push_back(makeSrc(kD3DSPR_TEMP, 0u));
+    words.push_back(makeInst(kD3DSIO_END, 0u));
+
+    const auto shaderRef = makeShaderRef(0x910000ull + iter, words);
+    const auto decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(
+        shaderRef, isVs, DrawDesc{});
+    check(!decoded.instructions.empty(), "random shader failed decode");
+
+    IrModule irPre = lowerD3dbcToSsaIr(decoded);
+    const auto vrPre = verifyIr(irPre);
+    check(vrPre.ok, "pre-opt SSA IR failed verifyIr: " + vrPre.error);
+
+    IrModule irOpt = irPre;
+    const auto stats = optimizeSsaIr(irOpt);
+    totalStats.foldedConstants += stats.foldedConstants;
+    totalStats.simplifiedAlgebra += stats.simplifiedAlgebra;
+    totalStats.cseEliminated += stats.cseEliminated;
+    totalStats.deadBranchesFolded += stats.deadBranchesFolded;
+    totalStats.dceEliminated += stats.dceEliminated;
+
+    const auto vrOpt = verifyIr(irOpt);
+    check(vrOpt.ok, "post-opt SSA IR failed verifyIr: " + vrOpt.error);
+
+    // Determinism check for MSL emission.
+    const std::string mslA = emitSsaIrToMsl(irOpt);
+    const std::string mslB = emitSsaIrToMsl(irOpt);
+    check(mslA == mslB && !mslA.empty(), "SSA->MSL emit must be deterministic and non-empty");
+    check(mslA.find("// invalid SSA IR") == std::string::npos, "MSL emit failed verification");
+
+    for (u32 trial = 0; trial < 3u; ++trial) {
+      LegacyVmState init{};
+      init.inputs[0u] = {randFloat(-1.5f, 1.5f), randFloat(-1.5f, 1.5f),
+                         randFloat(-1.5f, 1.5f), randFloat(-1.5f, 1.5f)};
+      init.constFloats[4u] = {randFloat(-1.0f, 1.0f), randFloat(-1.0f, 1.0f),
+                              randFloat(-1.0f, 1.0f), randFloat(-1.0f, 1.0f)};
+      init.constFloats[5u] = {randFloat(-1.0f, 1.0f), randFloat(-1.0f, 1.0f),
+                              randFloat(-1.0f, 1.0f), randFloat(-1.0f, 1.0f)};
+
+      const auto legacyOut = runLegacyVm(decoded, init);
+      const auto ssaPreOut = runSsaIrVm(irPre, init.inputs, init.constFloats);
+      const auto ssaOptOut = runSsaIrVm(irOpt, init.inputs, init.constFloats);
+
+      const auto outKind = isVs ? D3DRegisterKind::RastOut : D3DRegisterKind::ColorOut;
+      const auto legIt = legacyOut.regs.find({outKind, 0u});
+      check(legIt != legacyOut.regs.end(), "legacy output missing");
+      check(ssaPreOut.outputs.count(0u) == 1u && ssaOptOut.outputs.count(0u) == 1u,
+            "SSA VM output missing");
+
+      const auto& l = legIt->second;
+      const auto& p = ssaPreOut.outputs.at(0u);
+      const auto& o = ssaOptOut.outputs.at(0u);
+      for (u32 c = 0; c < 4u; ++c) {
+        if (std::isfinite(l[c])) {
+          check(std::isfinite(p[c]) && std::isfinite(o[c]), "SSA VM produced non-finite value");
+          check(std::fabs(l[c] - p[c]) <= 1e-4f, "pre-opt SSA IR diverged from legacy D3DBC VM");
+          check(std::fabs(p[c] - o[c]) <= 1e-4f, "post-opt SSA IR diverged from pre-opt SSA IR");
+        }
+      }
+    }
+  }
+  check(totalStats.foldedConstants > 0u, "expected constant folding in SSA optimizer");
+  check(totalStats.cseEliminated > 0u, "expected CSE eliminations in SSA optimizer");
+  check(totalStats.dceEliminated > 0u, "expected DCE eliminations in SSA optimizer");
+}
+
+}  // namespace
+
+int main() {
+  try {
+    runVerifierNegativeTests();
+    runPrecisionLatticePropertyTests();
+    runDifferentialVmPropertyTests();
+    std::cout << "dxmt9-shader-ssa-ir-spec: PASS\n";
+    return 0;
+  } catch (const std::exception& e) {
+    std::cerr << "dxmt9-shader-ssa-ir-spec FAIL: " << e.what() << "\n";
+    return 1;
+  }
+}

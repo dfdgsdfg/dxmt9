@@ -10,6 +10,9 @@
 #include "../winemetal/unix/winemetal_shader_compile_profile.hpp"
 #include "util/log/log.hpp"
 
+#include <cstdlib>
+#include <dispatch/dispatch.h>
+#include <string_view>
 #include <utility>
 
 namespace dxmt9::shaders {
@@ -53,6 +56,30 @@ WMT::Reference<WMT::Library> makeLibrary(WMT::Device& device, const std::string&
     [options release];
     return metal_direct::adoptNewRetained<WMT::Library>(lib);
   }
+}
+
+WMT::Reference<WMT::Library> makeLibraryFromData(WMT::Device& device,
+                                                 std::span<const std::uint8_t> metallibData) {
+  id<MTLDevice> mtlDev = metal_direct::mtlDevice(device);
+  if (!mtlDev || metallibData.empty()) {
+    return {};
+  }
+  @autoreleasepool {
+    dispatch_data_t data = dispatch_data_create(
+        metallibData.data(), metallibData.size(), nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+    if (!data) {
+      return {};
+    }
+    NSError* error = nil;
+    id<MTLLibrary> lib = [mtlDev newLibraryWithData:data error:&error];
+    dispatch_release(data);
+    return metal_direct::adoptNewRetained<WMT::Library>(lib);
+  }
+}
+
+bool useAirShaderBackend() {
+  const char* env = std::getenv("DXMT9_SHADER_AIR_BACKEND");
+  return env != nullptr && std::string_view(env) == "1";
 }
 
 WMT::Reference<WMT::BinaryArchive> initShaderArchive(WMT::Device device, const std::string& path) {

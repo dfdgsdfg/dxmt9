@@ -31,6 +31,34 @@ shader_ir_opt_prop_spec = executable(
 
 test('dxmt9-shader-ir-opt-prop-spec', shader_ir_opt_prop_spec)
 
+shader_ssa_ir_spec = executable(
+  'dxmt9-shader-ssa-ir-spec',
+  'shader_ssa_ir_spec.cpp',
+  include_directories: dxmt9_inc,
+  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
+  link_args: dxmt9_test_link_args,
+)
+
+test('dxmt9-shader-ssa-ir-spec', shader_ssa_ir_spec)
+
+if host_machine.system() == 'darwin' and not meson.is_cross_build()
+  shader_air_smoke_spec = executable(
+    'dxmt9-shader-air-smoke-spec',
+    'shader_air_smoke_spec.mm',
+    objcpp_args: ['-fobjc-arc'],
+    include_directories: dxmt9_inc,
+    dependencies: [
+      dxmt9_dep,
+      dxmt9_frontend_dep,
+      dependency('appleframeworks', modules: ['Foundation', 'Metal']),
+    ],
+    link_args: dxmt9_test_link_args,
+    install: false,
+  )
+
+  test('dxmt9-shader-air-smoke-spec', shader_air_smoke_spec, suite: ['shader'])
+endif
+
 if host_machine.system() == 'darwin' and not meson.is_cross_build()
   applegpu_sub = subproject('applegpu')
   applegpu_extractor = applegpu_sub.get_variable('metal_archive_extractor')
@@ -67,4 +95,30 @@ if host_machine.system() == 'darwin' and not meson.is_cross_build()
        suite: ['shader', 'agx'],
        is_parallel: false,
        timeout: 60)
+
+  shader_air_diff_spec = executable(
+    'dxmt9-shader-air-diff-spec',
+    'shader_air_diff_spec.mm',
+    objcpp_args: ['-fobjc-arc'],
+    include_directories: dxmt9_inc,
+    dependencies: [
+      dxmt9_dep,
+      dxmt9_frontend_dep,
+      dependency('appleframeworks', modules: ['Foundation', 'Metal']),
+    ],
+    link_args: dxmt9_test_link_args,
+    install: false,
+  )
+
+  test('dxmt9-shader-air-diff-spec', shader_air_diff_spec,
+       args: [
+         '--extractor', applegpu_extractor.full_path(),
+         '--compiler', agx_archive_compile.full_path(),
+         '--python', python3.full_path(),
+         '--disasm', join_paths(meson.project_source_root(), 'subprojects/applegpu/disassemble.py'),
+       ],
+       depends: [applegpu_extractor, agx_archive_compile],
+       suite: ['shader', 'agx'],
+       is_parallel: false,
+       timeout: 120)
 endif
