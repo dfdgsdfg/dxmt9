@@ -61,68 +61,18 @@ bool usageBlocksHeap(u32 usage) noexcept {
 
 HeapManager::~HeapManager() {
   purgeAll();
-  if (residencySet_) {
-    if (@available(macOS 15.0, *)) {
-      @autoreleasepool {
-        id<MTLResidencySet> set =
-            metal_direct::mtlResidencySet(WMT::ResidencySet{residencySet_.handle});
-        if (queue_) {
-          [metal_direct::mtlCommandQueue(queue_) removeResidencySet:set];
-        }
-        [set endResidency];
-      }
-    }
-    residencySet_ = nullptr;
-  }
   sharedResidency_ = nullptr;
 }
 
 void HeapManager::init(WMT::Device device, bool hasUnifiedMemory,
-                       WMT::CommandQueue queue,
                        ResidencySetTracker* sharedResidency) noexcept {
-  if (residencySet_) {
-    if (@available(macOS 15.0, *)) {
-      @autoreleasepool {
-        id<MTLResidencySet> set =
-            metal_direct::mtlResidencySet(WMT::ResidencySet{residencySet_.handle});
-        if (queue_) {
-          [metal_direct::mtlCommandQueue(queue_) removeResidencySet:set];
-        }
-        [set endResidency];
-      }
-    }
-    residencySet_ = nullptr;
-  }
   device_ = device;
-  queue_ = queue;
   sharedResidency_ = sharedResidency;
   hasUnifiedMemory_ = hasUnifiedMemory;
   initialized_ = true;
   for (std::size_t i = 0; i < families_.size(); ++i) {
     families_[i].nextHeapBytes = kHeapInitialBytes;
     families_[i].storageOptions = familyStorageOptions(static_cast<HeapFamily>(i));
-  }
-  if (!sharedResidency_ && device_ && queue_) {
-    if (@available(macOS 15.0, *)) {
-      @autoreleasepool {
-        MTLResidencySetDescriptor* desc = [[MTLResidencySetDescriptor alloc] init];
-        if (desc) {
-          desc.label = @"dxmt9.heaps";
-          desc.initialCapacity = 32u;
-          NSError* error = nil;
-          id<MTLResidencySet> set = [metal_direct::mtlDevice(device_)
-              newResidencySetWithDescriptor:desc
-                                      error:&error];
-          [desc release];
-          if (set) {
-            [set commit];
-            [set requestResidency];
-            [metal_direct::mtlCommandQueue(queue_) addResidencySet:set];
-            residencySet_ = metal_direct::adoptNewRetained<WMT::ResidencySet>(set);
-          }
-        }
-      }
-    }
   }
 }
 
@@ -216,13 +166,6 @@ HeapManager::Instance* HeapManager::growFamily(Family& family) {
   }
   if (sharedResidency_ && sharedResidency_->active()) {
     sharedResidency_->addAllocation(heap.handle);
-  } else if (residencySet_) {
-    if (@available(macOS 15.0, *)) {
-      id<MTLResidencySet> set =
-          metal_direct::mtlResidencySet(WMT::ResidencySet{residencySet_.handle});
-      [set addAllocation:metal_direct::mtlHeap(WMT::Heap{heap.handle})];
-      [set commit];
-    }
   }
   perf::countHeapInstance();
   Instance instance;
@@ -396,12 +339,6 @@ u32 HeapManager::retireFreedHeaps(u64 completedSeqId) {
         if (it->heap) {
           if (sharedResidency_ && sharedResidency_->active()) {
             sharedResidency_->removeAllocation(it->heap.handle);
-          } else if (residencySet_) {
-            if (@available(macOS 15.0, *)) {
-              id<MTLResidencySet> set =
-                  metal_direct::mtlResidencySet(WMT::ResidencySet{residencySet_.handle});
-              [set removeAllocation:metal_direct::mtlHeap(WMT::Heap{it->heap.handle})];
-            }
           }
         }
         it = heaps.erase(it);
@@ -412,23 +349,10 @@ u32 HeapManager::retireFreedHeaps(u64 completedSeqId) {
       ++it;
     }
   }
-  if (retired > 0 && residencySet_) {
-    if (@available(macOS 15.0, *)) {
-      [metal_direct::mtlResidencySet(WMT::ResidencySet{residencySet_.handle}) commit];
-    }
-  }
   return retired;
 }
 
 void HeapManager::purgeAll() noexcept {
-  if (residencySet_) {
-    if (@available(macOS 15.0, *)) {
-      id<MTLResidencySet> set =
-          metal_direct::mtlResidencySet(WMT::ResidencySet{residencySet_.handle});
-      [set removeAllAllocations];
-      [set commit];
-    }
-  }
   if (sharedResidency_ && sharedResidency_->active()) {
     for (const auto& family : families_) {
       for (const auto& instance : family.heaps) {

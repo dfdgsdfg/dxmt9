@@ -145,94 +145,58 @@ void dumpTextureSnapshotUnlocked(CommandQueue& queue,
 
   WMT::Texture srcTex{sourceTextureHandle};
   id<MTLTexture> srcMtlTex = metal_direct::mtlTexture(srcTex);
-  WMTTextureInfo stagingInfo{};
-  stagingInfo.type = WMTTextureType2D;
-  stagingInfo.pixel_format = static_cast<WMTPixelFormat>([srcMtlTex pixelFormat]);
-  stagingInfo.width = std::max(1u, desc.width);
-  stagingInfo.height = std::max(1u, desc.height);
-  stagingInfo.depth = 1; stagingInfo.mipmap_level_count = 1;
-  stagingInfo.sample_count = 1; stagingInfo.array_length = 1;
-  stagingInfo.options = WMTResourceStorageModeShared;
-  stagingInfo.usage = WMTTextureUsageShaderRead;
-  auto stagingTexture = metal_direct::newTextureDirect(device, stagingInfo);
-  if (!stagingTexture) return;
-
-  @autoreleasepool {
-    id<MTLCommandQueue> mtlQ = metal_direct::mtlCommandQueue(queue.raw());
-    id<MTLCommandBuffer> mtlCmd = [mtlQ commandBuffer];
-    if (!mtlCmd) return;
-    id<MTLBlitCommandEncoder> blit = [mtlCmd blitCommandEncoder];
-    if (!blit) return;
-    const MTLOrigin origin = MTLOriginMake(0, 0, 0);
-    const MTLSize size = MTLSizeMake(std::max(1u, desc.width), std::max(1u, desc.height), 1);
-    [blit copyFromTexture:srcMtlTex
-              sourceSlice:0
-              sourceLevel:0
-             sourceOrigin:origin
-               sourceSize:size
-                toTexture:metal_direct::mtlTexture(WMT::Texture{stagingTexture.handle})
-         destinationSlice:0
-         destinationLevel:0
-        destinationOrigin:origin];
-    [blit endEncoding];
-    queue.commitResidencySetIfDirty();
-    [mtlCmd commit];
-    const auto dumpCopyStarted = std::chrono::steady_clock::now();
-    [mtlCmd waitUntilCompleted];
-    const auto dumpCopyElapsed = std::chrono::steady_clock::now() - dumpCopyStarted;
-    perf::countSyncWait(static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(dumpCopyElapsed).count()));
-    {
-      std::lock_guard lock(queue.mutex_);
-      CommandBufferDiagnostics diagnostics;
-      diagnostics.hasBlit = true;
-      queue.submissionDiagnostics_.inspect(
-          static_cast<obj_handle_t>(reinterpret_cast<std::uintptr_t>((__bridge void*)mtlCmd)),
-          diagnostics, "gpu-dump");
-    }
-  }
-
-  const u32 pitch = std::max(1u, desc.width) * 4u;
-  std::vector<u8> bytes(static_cast<std::size_t>(pitch) * std::max(1u, desc.height));
+  auto* m4 = queue.metal4();
+  if (!m4) return;
+  const u32 w = std::max(1u, desc.width);
+  const u32 h = std::max(1u, desc.height);
+  const u32 pitch = w * 4u;
+  std::vector<u8> bytes(static_cast<std::size_t>(pitch) * h);
   void* readPtr = nullptr;
   auto readBuf = metal_direct::newBufferDirect(
       device, bytes.size(), MTLResourceStorageModeShared, &readPtr);
-  if (readBuf) {
-    perf::countMetalBuffer(bytes.size());
-  }
-  if (readBuf && readPtr) {
+  if (!readBuf || !readPtr) return;
+  perf::countMetalBuffer(bytes.size());
+
+  ScopedResidencyPin pin(&queue.residencySet());
+  pin.pin(sourceTextureHandle);
+  pin.pin(readBuf.handle);
+  queue.commitResidencySetIfDirty();
+
+  auto rec = m4->beginCommandBuffer();
+  if (!rec.valid()) return;
+  if (@available(macOS 26.0, *)) {
     @autoreleasepool {
-      id<MTLCommandQueue> mtlQ = metal_direct::mtlCommandQueue(queue.raw());
-      id<MTLCommandBuffer> cmdBuf2 = [mtlQ commandBuffer];
-      if (cmdBuf2) {
-        id<MTLBlitCommandEncoder> blit2 = [cmdBuf2 blitCommandEncoder];
-        if (blit2) {
-          const MTLOrigin origin2 = MTLOriginMake(0, 0, 0);
-          const MTLSize size2 = MTLSizeMake(std::max(1u, desc.width), std::max(1u, desc.height), 1);
-          [blit2 copyFromTexture:metal_direct::mtlTexture(WMT::Texture{stagingTexture.handle})
-                     sourceSlice:0
-                     sourceLevel:0
-                    sourceOrigin:origin2
-                      sourceSize:size2
-                        toBuffer:metal_direct::mtlBuffer(WMT::Buffer{readBuf.handle})
-               destinationOffset:0
-          destinationBytesPerRow:pitch
-        destinationBytesPerImage:0];
-          [blit2 endEncoding];
-        }
-        queue.commitResidencySetIfDirty();
-        [cmdBuf2 commit];
-        const auto dumpReadStarted = std::chrono::steady_clock::now();
-        [cmdBuf2 waitUntilCompleted];
-        const auto dumpReadElapsed = std::chrono::steady_clock::now() - dumpReadStarted;
-        perf::countSyncWait(static_cast<std::uint64_t>(
-            std::chrono::duration_cast<std::chrono::nanoseconds>(dumpReadElapsed).count()));
+      id<MTL4CommandBuffer> cb4 = (__bridge id<MTL4CommandBuffer>)rec.commandBuffer;
+      id<MTL4ComputeCommandEncoder> comp = cb4 ? [cb4 computeCommandEncoder] : nil;
+      if (!comp) {
+        m4->abortCommandBuffer(rec);
+        return;
       }
+      [comp barrierAfterQueueStages:MTLStageAll
+                       beforeStages:MTLStageBlit
+                  visibilityOptions:MTL4VisibilityOptionDevice];
+      [comp copyFromTexture:srcMtlTex
+                sourceSlice:0
+                sourceLevel:0
+               sourceOrigin:MTLOriginMake(0, 0, 0)
+                 sourceSize:MTLSizeMake(w, h, 1)
+                   toBuffer:metal_direct::mtlBuffer(WMT::Buffer{readBuf.handle})
+          destinationOffset:0
+     destinationBytesPerRow:pitch
+   destinationBytesPerImage:0];
+      [comp endEncoding];
     }
-    std::memcpy(bytes.data(), readPtr, bytes.size());
   }
-  const bool wrote = writeTextureBmp(path, desc.format, std::max(1u, desc.width),
-                                     std::max(1u, desc.height), pitch, bytes);
+  const auto dumpStarted = std::chrono::steady_clock::now();
+  const auto seq = m4->commitCommandBuffer(rec, NULL_OBJECT_HANDLE, 0.0, {});
+  if (seq != 0u) {
+    m4->waitForSeq(seq);
+  }
+  perf::countSyncWait(static_cast<std::uint64_t>(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(
+          std::chrono::steady_clock::now() - dumpStarted).count()));
+  std::memcpy(bytes.data(), readPtr, bytes.size());
+  const bool wrote = writeTextureBmp(path, desc.format, w, h, pitch, bytes);
   std::ostringstream out;
   out << "[dxmt9-texture] gpu-dump handle=0x" << std::hex << handle.value << std::dec
       << " size=" << desc.width << "x" << desc.height
@@ -394,6 +358,14 @@ core::HResult Initializer::enqueueGenerateMipmaps(core::TextureHandle handle) {
 }
 
 Initializer::FlushResult Initializer::flushToWait() {
+  if (!hasPendingUploads_.load(std::memory_order_acquire)) {
+    FlushResult result{};
+    if (event_) {
+      result.event = WMT::Event{event_.handle};
+    }
+    result.value = lastSignaledValueAtomic_.load(std::memory_order_acquire);
+    return result;
+  }
   std::lock_guard lock(queue_->mutex_);
   return flushToWaitUnlocked();
 }
@@ -418,11 +390,11 @@ Initializer::QueryProgress Initializer::queryProgressUnlocked() noexcept {
   if (!queryTrackingEnabled_) {
     return {lastSignaledValue_, signaled, queryUploads_.failed()};
   }
-  const auto completed = queryUploads_.poll(signaled, [](auto& buffer) {
-    const auto status = [metal_direct::mtlCommandBuffer(buffer) status];
-    return status == MTLCommandBufferStatusError ? query::UploadStatus::Failed :
-        status == MTLCommandBufferStatusCompleted ? query::UploadStatus::Complete :
-                                                   query::UploadStatus::Pending;
+  const auto completed = queryUploads_.poll(signaled, [](const auto& statusAtom) {
+    const std::uint8_t st = statusAtom ? statusAtom->load(std::memory_order_acquire) : 2u;
+    return st == 2u ? query::UploadStatus::Failed :
+           st == 1u ? query::UploadStatus::Complete :
+                      query::UploadStatus::Pending;
   });
   if (queryUploads_.failed()) queue_->requestSchedulingStopLocked();
   return {lastSignaledValue_, completed, queryUploads_.failed()};
@@ -446,6 +418,7 @@ void Initializer::enqueuePendingUploadUnlocked(Pool::StagingCopy staging) {
   // empty-to-non-empty wake hook, which the duplicate aborted on.
   try {
     pendingUploads_.push_back(std::move(staging));
+    hasPendingUploads_.store(true, std::memory_order_release);
   } catch (...) {
     failTextureUploadUnlocked();
     throw;
@@ -472,96 +445,127 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
       return result;
     }
   }
-  // Encode all queued staging→private blits into one command buffer,
-  // signal the event, and commit WITHOUT waiting — the render chunk
-  // will wait via encodeWaitForEvent on its own command buffer.
-  auto commandBuffer = queue_->newCommandBuffer();
-  if (!commandBuffer) {
+  // Encode all queued staging→private blits into one Metal 4 command buffer
+  // on the single MTL4CommandQueue and commit WITHOUT waiting.
+  auto* m4 = queue_ ? queue_->metal4() : nullptr;
+  auto rec = m4 ? m4->beginCommandBuffer() : metal4::Metal4ActiveRecording{};
+  if (!rec.valid()) {
     if (queryTrackingEnabled_) {
       queryUploads_.fail();
       queue_->requestSchedulingStopLocked();
     }
     pendingUploads_.clear();
+    hasPendingUploads_.store(false, std::memory_order_release);
     result.value = lastSignaledValue_;
     return result;
   }
   const std::uint64_t value = nextEventValue_++;
+  auto& residency = queue_->residencySet();
+  auto pinnedUploads = std::make_shared<std::vector<Pool::StagingCopy>>(
+      std::move(pendingUploads_));
+  pendingUploads_.clear();
+  hasPendingUploads_.store(false, std::memory_order_release);
+  for (const auto& u : *pinnedUploads) {
+    if (u.stagingTexture.handle) {
+      residency.addAllocation(u.stagingTexture.handle);
+    }
+    if (u.destIsHeapBacked && u.destHeap.handle) {
+      residency.addAllocation(u.destHeap.handle);
+    } else if (u.destTexture.handle) {
+      residency.addAllocation(u.destTexture.handle);
+    }
+  }
+  auto statusAtom = std::make_shared<std::atomic<std::uint8_t>>(0u);
   bool ok = false;
-  @autoreleasepool {
-    WMT::CommandBuffer cmdView{commandBuffer.handle};
-    queue_->encodeCrossCbWait(cmdView);
-    id<MTLCommandBuffer> mtlCb =
-        metal_direct::mtlCommandBuffer(cmdView);
-    id<MTLBlitCommandEncoder> blit = [mtlCb blitCommandEncoder];
-    if (blit) {
-      if (!pool_ || !pool_->heapManager().usesResidencySet()) {
-        constexpr std::size_t kMaxFlushHeaps = 8;
-        std::array<obj_handle_t, kMaxFlushHeaps> usedHeaps{};
-        std::size_t usedHeapCount = 0;
-        auto pushHeap = [&](obj_handle_t h) {
-          if (h == 0) return;
-          for (std::size_t i = 0; i < usedHeapCount; ++i) {
-            if (usedHeaps[i] == h) return;
+  if (@available(macOS 26.0, *)) {
+    @autoreleasepool {
+      id<MTL4CommandBuffer> cb4 = (__bridge id<MTL4CommandBuffer>)rec.commandBuffer;
+      id<MTL4ComputeCommandEncoder> comp = cb4 ? [cb4 computeCommandEncoder] : nil;
+      if (comp) {
+        [comp barrierAfterQueueStages:MTLStageAll
+                         beforeStages:MTLStageBlit
+                    visibilityOptions:MTL4VisibilityOptionDevice];
+        const MTLOrigin origin = MTLOriginMake(0, 0, 0);
+        // MTL4ComputeCommandEncoder executes blit copies concurrently by default.
+        // Emit an intra-encoder Blit->Blit barrier whenever a destination texture
+        // is written more than once (e.g. zero-init followed by uploadTextureLevel)
+        // or before generateMipmapsForTexture so WAW/RAW ordering is preserved.
+        std::vector<obj_handle_t> writtenDestTextures;
+        writtenDestTextures.reserve(pinnedUploads->size());
+        for (const auto& u : *pinnedUploads) {
+          DXMT_ASSERT(lifetime::pendingInitializerReferenceSafe(
+              true, u.destTexture.handle != 0));
+          const obj_handle_t destH = u.destTexture.handle;
+          const bool priorWrite =
+              std::find(writtenDestTextures.begin(), writtenDestTextures.end(), destH) !=
+              writtenDestTextures.end();
+          if (u.isGenerateMipmaps || priorWrite) {
+            [comp barrierAfterEncoderStages:MTLStageBlit
+                        beforeEncoderStages:MTLStageBlit
+                          visibilityOptions:MTL4VisibilityOptionDevice];
+            writtenDestTextures.clear();
           }
-          if (usedHeapCount < usedHeaps.size()) {
-            usedHeaps[usedHeapCount++] = h;
+          if (u.isGenerateMipmaps) {
+            [comp generateMipmapsForTexture:metal_direct::mtlTexture(u.destTexture)];
+          } else {
+            const MTLSize size = MTLSizeMake(u.width, u.height, u.depth);
+            [comp copyFromTexture:metal_direct::mtlTexture(WMT::Texture{u.stagingTexture.handle})
+                      sourceSlice:0
+                      sourceLevel:0
+                     sourceOrigin:origin
+                       sourceSize:size
+                        toTexture:metal_direct::mtlTexture(u.destTexture)
+                 destinationSlice:u.slice
+                 destinationLevel:u.mipLevel
+                destinationOrigin:origin];
           }
-        };
-        for (const auto& u : pendingUploads_) {
-          if (u.destIsHeapBacked) {
-            pushHeap(u.destHeap.handle);
-          }
+          writtenDestTextures.push_back(destH);
         }
-        for (std::size_t i = 0; i < usedHeapCount; ++i) {
-          metal_direct::blitUseHeap(blit, metal_direct::mtlHeap(WMT::Heap{usedHeaps[i]}));
-          perf::countUseHeap();
-        }
-      }
-      const MTLOrigin origin = MTLOriginMake(0, 0, 0);
-      for (const auto& u : pendingUploads_) {
-        DXMT_ASSERT(lifetime::pendingInitializerReferenceSafe(
-            true, u.destTexture.handle != 0));
-        if (u.isGenerateMipmaps) {
-          [blit generateMipmapsForTexture:metal_direct::mtlTexture(u.destTexture)];
-        } else {
-          const MTLSize size = MTLSizeMake(u.width, u.height, u.depth);
-          [blit copyFromTexture:metal_direct::mtlTexture(WMT::Texture{u.stagingTexture.handle})
-                    sourceSlice:0
-                    sourceLevel:0
-                   sourceOrigin:origin
-                     sourceSize:size
-                      toTexture:metal_direct::mtlTexture(u.destTexture)
-               destinationSlice:u.slice
-               destinationLevel:u.mipLevel
-              destinationOrigin:origin];
-        }
-      }
-      [blit endEncoding];
-      if (event_) {
-        [mtlCb encodeSignalEvent:metal_direct::mtlEvent(event_.handle) value:value];
-      }
-      if (queue_) {
+        [comp endEncoding];
         queue_->commitResidencySetIfDirty();
-        queue_->commitCommandBufferWithCrossCbSignal(cmdView);
+        CommandQueue* qPtr = queue_;
+        const std::uint64_t submitted = m4->commitCommandBuffer(
+            rec, NULL_OBJECT_HANDLE, 0.0,
+            [pinnedUploads, statusAtom, qPtr](bool cbOk, double, double) mutable {
+              auto& res = qPtr->residencySet();
+              for (const auto& u : *pinnedUploads) {
+                if (u.stagingTexture.handle) {
+                  res.removeAllocation(u.stagingTexture.handle);
+                }
+                if (u.destIsHeapBacked && u.destHeap.handle) {
+                  res.removeAllocation(u.destHeap.handle);
+                } else if (u.destTexture.handle) {
+                  res.removeAllocation(u.destTexture.handle);
+                }
+              }
+              pinnedUploads->clear();
+              statusAtom->store(cbOk ? 1u : 2u, std::memory_order_release);
+            },
+            event_ ? event_.handle : NULL_OBJECT_HANDLE,
+            event_ ? value : 0u);
+        ok = (submitted != 0u);
       } else {
-        [mtlCb commit];
+        m4->abortCommandBuffer(rec);
       }
-      ok = true;
     }
   }
   if (!ok) {
+    for (const auto& u : *pinnedUploads) {
+      if (u.stagingTexture.handle) residency.removeAllocation(u.stagingTexture.handle);
+      if (u.destIsHeapBacked && u.destHeap.handle) residency.removeAllocation(u.destHeap.handle);
+      else if (u.destTexture.handle) residency.removeAllocation(u.destTexture.handle);
+    }
     if (queryTrackingEnabled_) {
       queryUploads_.fail();
       queue_->requestSchedulingStopLocked();
     }
-    pendingUploads_.clear();
     result.value = lastSignaledValue_;
     return result;
   }
-  if (queryTrackingEnabled_ && !queryUploads_.append(commandBuffer, value))
+  if (queryTrackingEnabled_ && !queryUploads_.append(std::move(statusAtom), value))
     queue_->requestSchedulingStopLocked();
   lastSignaledValue_ = value;
-  pendingUploads_.clear();
+  lastSignaledValueAtomic_.store(value, std::memory_order_release);
   result.value = value;
   result.didFlush = true;
   return result;

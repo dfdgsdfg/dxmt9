@@ -12,16 +12,15 @@ ResidencySetTracker::~ResidencySetTracker() {
   shutdown();
 }
 
-void ResidencySetTracker::init(WMT::Device device, WMT::CommandQueue queue) noexcept {
+void ResidencySetTracker::init(WMT::Device device) noexcept {
   shutdown();
-  if (!device || !queue) {
+  if (!device) {
     return;
   }
   if (@available(macOS 15.0, *)) {
     @autoreleasepool {
       id<MTLDevice> dev = (__bridge id<MTLDevice>)(void*)device.handle;
-      id<MTLCommandQueue> mtlQueue = (__bridge id<MTLCommandQueue>)(void*)queue.handle;
-      if (!dev || !mtlQueue) {
+      if (!dev) {
         return;
       }
       MTLResidencySetDescriptor* desc = [[MTLResidencySetDescriptor alloc] init];
@@ -38,11 +37,9 @@ void ResidencySetTracker::init(WMT::Device device, WMT::CommandQueue queue) noex
       }
       [set commit];
       [set requestResidency];
-      [mtlQueue addResidencySet:set];
 
       std::lock_guard lock(mutex_);
       residencySet_ = (void*)set;
-      queue_ = (void*)[mtlQueue retain];
       dirty_.store(false, std::memory_order_release);
       active_.store(true, std::memory_order_release);
     }
@@ -51,30 +48,23 @@ void ResidencySetTracker::init(WMT::Device device, WMT::CommandQueue queue) noex
 
 void ResidencySetTracker::shutdown() noexcept {
   void* rawSet = nullptr;
-  void* rawQueue = nullptr;
   std::vector<void*> toRelease;
   {
     std::lock_guard lock(mutex_);
     active_.store(false, std::memory_order_release);
     dirty_.store(false, std::memory_order_release);
     rawSet = residencySet_;
-    rawQueue = queue_;
     residencySet_ = nullptr;
-    queue_ = nullptr;
     refCounts_.clear();
     toRelease.swap(pendingRelease_);
   }
-  if (!rawSet && !rawQueue && toRelease.empty()) {
+  if (!rawSet && toRelease.empty()) {
     return;
   }
   if (@available(macOS 15.0, *)) {
     @autoreleasepool {
       id<MTLResidencySet> set = (__bridge id<MTLResidencySet>)rawSet;
-      id<MTLCommandQueue> mtlQueue = (__bridge id<MTLCommandQueue>)rawQueue;
       if (set) {
-        if (mtlQueue) {
-          [mtlQueue removeResidencySet:set];
-        }
         [set removeAllAllocations];
         [set commit];
         [set endResidency];
@@ -83,9 +73,6 @@ void ResidencySetTracker::shutdown() noexcept {
         if (p) {
           [(__bridge id<MTLAllocation>)p release];
         }
-      }
-      if (mtlQueue) {
-        [mtlQueue release];
       }
       if (set) {
         [set release];

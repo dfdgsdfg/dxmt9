@@ -194,17 +194,11 @@ using u64 = std::uint64_t;
 using namespace core;
 
 struct DirectRenderEncoder {
-  DXMT9_UNSAFE_UNRETAINED id<MTLRenderCommandEncoder> mtl = nil;
   void* mtl4 = nullptr;
   void* vsTable = nullptr;
   void* fsTable = nullptr;
   std::uint64_t (*uploadBytes)(void* ctx, const void* ptr, std::size_t len) = nullptr;
   void* uploadCtx = nullptr;
-
-  explicit DirectRenderEncoder(WMT::RenderCommandEncoder enc) noexcept
-      : mtl(enc.handle
-                ? (__bridge id<MTLRenderCommandEncoder>)(void*)enc.handle
-                : nil) {}
 
   DirectRenderEncoder(void* rawEnc4,
                       void* rawVsTable,
@@ -222,378 +216,214 @@ struct DirectRenderEncoder {
   void setRenderPipelineState(WMT::RenderPipelineState pso) {
     id<MTLRenderPipelineState> obj =
         (__bridge id<MTLRenderPipelineState>)(void*)pso.handle;
-    if (mtl4) {
-      [(__bridge id<MTL4RenderCommandEncoder>)mtl4 setRenderPipelineState:obj];
-      return;
-    }
-    [mtl setRenderPipelineState:obj];
+    [(__bridge id<MTL4RenderCommandEncoder>)mtl4 setRenderPipelineState:obj];
   }
 
   void setDepthStencilState(WMT::DepthStencilState dss, std::uint8_t stencilRef) {
     id<MTLDepthStencilState> obj =
         (__bridge id<MTLDepthStencilState>)(void*)dss.handle;
-    if (mtl4) {
-      id<MTL4RenderCommandEncoder> enc4 = (__bridge id<MTL4RenderCommandEncoder>)mtl4;
-      [enc4 setDepthStencilState:obj];
-      [enc4 setStencilReferenceValue:stencilRef];
-      return;
-    }
-    [mtl setDepthStencilState:obj];
-    [mtl setStencilReferenceValue:stencilRef];
+    id<MTL4RenderCommandEncoder> enc4 = (__bridge id<MTL4RenderCommandEncoder>)mtl4;
+    [enc4 setDepthStencilState:obj];
+    [enc4 setStencilReferenceValue:stencilRef];
   }
 
   void setStencilReferenceValue(std::uint8_t stencilRef) {
-    if (mtl4) {
-      [(__bridge id<MTL4RenderCommandEncoder>)mtl4 setStencilReferenceValue:stencilRef];
-      return;
-    }
-    [mtl setStencilReferenceValue:stencilRef];
+    [(__bridge id<MTL4RenderCommandEncoder>)mtl4 setStencilReferenceValue:stencilRef];
   }
 
   void setBlendColorAndStencilRef(float r, float g, float b, float a, std::uint8_t stencilRef) {
-    if (mtl4) {
-      id<MTL4RenderCommandEncoder> enc4 = (__bridge id<MTL4RenderCommandEncoder>)mtl4;
-      [enc4 setBlendColorRed:r green:g blue:b alpha:a];
-      [enc4 setStencilReferenceValue:stencilRef];
-      return;
-    }
-    [mtl setBlendColorRed:r green:g blue:b alpha:a];
-    [mtl setStencilReferenceValue:stencilRef];
+    id<MTL4RenderCommandEncoder> enc4 = (__bridge id<MTL4RenderCommandEncoder>)mtl4;
+    [enc4 setBlendColorRed:r green:g blue:b alpha:a];
+    [enc4 setStencilReferenceValue:stencilRef];
   }
 
   void setRasterizerStateDelta(const DirectBindingShadow::RasterizerBindDelta& delta,
       WMTTriangleFillMode fillMode, WMTCullMode cullMode,
       WMTDepthClipMode clipMode, WMTWinding winding,
       float depthBias, float slopeScale, float depthBiasClamp) {
-    if (mtl4) {
-      id<MTL4RenderCommandEncoder> enc4 = (__bridge id<MTL4RenderCommandEncoder>)mtl4;
-      if (delta.fillChanged) {
-        [enc4 setTriangleFillMode:static_cast<MTLTriangleFillMode>(fillMode)];
-      }
-      if (delta.cullChanged) {
-        [enc4 setCullMode:static_cast<MTLCullMode>(cullMode)];
-      }
-      if (delta.initClipWinding) {
-        [enc4 setDepthClipMode:static_cast<MTLDepthClipMode>(clipMode)];
-        [enc4 setFrontFacingWinding:static_cast<MTLWinding>(winding)];
-      }
-      if (delta.biasChanged) {
-        [enc4 setDepthBias:depthBias slopeScale:slopeScale clamp:depthBiasClamp];
-      }
-      return;
-    }
+    id<MTL4RenderCommandEncoder> enc4 = (__bridge id<MTL4RenderCommandEncoder>)mtl4;
     if (delta.fillChanged) {
-      [mtl setTriangleFillMode:static_cast<MTLTriangleFillMode>(fillMode)];
+      [enc4 setTriangleFillMode:static_cast<MTLTriangleFillMode>(fillMode)];
     }
     if (delta.cullChanged) {
-      [mtl setCullMode:static_cast<MTLCullMode>(cullMode)];
+      [enc4 setCullMode:static_cast<MTLCullMode>(cullMode)];
     }
     if (delta.initClipWinding) {
-      [mtl setDepthClipMode:static_cast<MTLDepthClipMode>(clipMode)];
-      [mtl setFrontFacingWinding:static_cast<MTLWinding>(winding)];
+      [enc4 setDepthClipMode:static_cast<MTLDepthClipMode>(clipMode)];
+      [enc4 setFrontFacingWinding:static_cast<MTLWinding>(winding)];
     }
     if (delta.biasChanged) {
-      [mtl setDepthBias:depthBias slopeScale:slopeScale clamp:depthBiasClamp];
+      [enc4 setDepthBias:depthBias slopeScale:slopeScale clamp:depthBiasClamp];
     }
   }
 
   void setViewport(const WMTViewport& vp) {
     const MTLViewport mv{vp.originX, vp.originY, vp.width, vp.height, vp.znear, vp.zfar};
-    if (mtl4) {
-      [(__bridge id<MTL4RenderCommandEncoder>)mtl4 setViewport:mv];
-      return;
-    }
-    [mtl setViewport:mv];
+    [(__bridge id<MTL4RenderCommandEncoder>)mtl4 setViewport:mv];
   }
 
   void setScissorRect(const WMTScissorRect& sr) {
     const MTLScissorRect msr{
         static_cast<NSUInteger>(sr.x), static_cast<NSUInteger>(sr.y),
         static_cast<NSUInteger>(sr.width), static_cast<NSUInteger>(sr.height)};
-    if (mtl4) {
-      [(__bridge id<MTL4RenderCommandEncoder>)mtl4 setScissorRect:msr];
-      return;
-    }
-    [mtl setScissorRect:msr];
+    [(__bridge id<MTL4RenderCommandEncoder>)mtl4 setScissorRect:msr];
   }
 
   void setVertexBuffer(WMT::Buffer buf, u64 off, u32 idx, u64 cachedGpuAddr = 0u) {
-    if (mtl4) {
-      const std::uint64_t addr = cachedGpuAddr
-          ? (cachedGpuAddr + off)
-          : (buf.handle
-                 ? static_cast<std::uint64_t>([(__bridge id<MTLBuffer>)(void*)buf.handle gpuAddress]) + off
-                 : 0u);
-      [(__bridge id<MTL4ArgumentTable>)vsTable setAddress:addr atIndex:idx];
-      return;
-    }
-    [mtl setVertexBuffer:(__bridge id<MTLBuffer>)(void*)buf.handle
-                  offset:static_cast<NSUInteger>(off)
-                 atIndex:idx];
+    const std::uint64_t addr = cachedGpuAddr
+        ? (cachedGpuAddr + off)
+        : (buf.handle
+               ? static_cast<std::uint64_t>([(__bridge id<MTLBuffer>)(void*)buf.handle gpuAddress]) + off
+               : 0u);
+    [(__bridge id<MTL4ArgumentTable>)vsTable setAddress:addr atIndex:idx];
   }
 
   void setVertexBufferOffset(WMT::Buffer buf, u64 off, u32 idx, u64 cachedGpuAddr = 0u) {
-    if (mtl4) {
-      setVertexBuffer(buf, off, idx, cachedGpuAddr);
-      return;
-    }
-    [mtl setVertexBufferOffset:static_cast<NSUInteger>(off) atIndex:idx];
+    setVertexBuffer(buf, off, idx, cachedGpuAddr);
   }
 
   void setFragmentBuffer(WMT::Buffer buf, u64 off, u32 idx, u64 cachedGpuAddr = 0u) {
-    if (mtl4) {
-      const std::uint64_t addr = cachedGpuAddr
-          ? (cachedGpuAddr + off)
-          : (buf.handle
-                 ? static_cast<std::uint64_t>([(__bridge id<MTLBuffer>)(void*)buf.handle gpuAddress]) + off
-                 : 0u);
-      [(__bridge id<MTL4ArgumentTable>)fsTable setAddress:addr atIndex:idx];
-      return;
-    }
-    [mtl setFragmentBuffer:(__bridge id<MTLBuffer>)(void*)buf.handle
-                    offset:static_cast<NSUInteger>(off)
-                   atIndex:idx];
+    const std::uint64_t addr = cachedGpuAddr
+        ? (cachedGpuAddr + off)
+        : (buf.handle
+               ? static_cast<std::uint64_t>([(__bridge id<MTLBuffer>)(void*)buf.handle gpuAddress]) + off
+               : 0u);
+    [(__bridge id<MTL4ArgumentTable>)fsTable setAddress:addr atIndex:idx];
   }
 
   void setFragmentBufferOffset(WMT::Buffer buf, u64 off, u32 idx, u64 cachedGpuAddr = 0u) {
-    if (mtl4) {
-      setFragmentBuffer(buf, off, idx, cachedGpuAddr);
-      return;
-    }
-    [mtl setFragmentBufferOffset:static_cast<NSUInteger>(off) atIndex:idx];
-  }
-
-  void useResource(obj_handle_t resHandle, WMTResourceUsage usage, WMTRenderStages stages) {
-    if (mtl4 || !resHandle) return;
-    [mtl useResource:(__bridge id<MTLResource>)(void*)resHandle
-               usage:static_cast<MTLResourceUsage>(usage)
-              stages:static_cast<MTLRenderStages>(stages)];
-  }
-
-  void useResources(const obj_handle_t* resHandles, std::size_t count,
-                    WMTResourceUsage usage, WMTRenderStages stages) {
-    if (mtl4 || !resHandles || count == 0u) return;
-    id<MTLResource> objs[shaders::kArgbufResourceArrayStageCount];
-    std::size_t n = 0u;
-    for (std::size_t i = 0u; i < count; ++i) {
-      if (!resHandles[i]) continue;
-      objs[n++] = (__bridge id<MTLResource>)(void*)resHandles[i];
-      if (n == shaders::kArgbufResourceArrayStageCount) {
-        [mtl useResources:objs
-                    count:n
-                    usage:static_cast<MTLResourceUsage>(usage)
-                   stages:static_cast<MTLRenderStages>(stages)];
-        n = 0u;
-      }
-    }
-    if (n > 0u) {
-      [mtl useResources:objs
-                  count:n
-                  usage:static_cast<MTLResourceUsage>(usage)
-                 stages:static_cast<MTLRenderStages>(stages)];
-    }
+    setFragmentBuffer(buf, off, idx, cachedGpuAddr);
   }
 
   void setVertexBytes(const void* ptr, std::size_t len, u32 idx) {
-    if (mtl4) {
-      const std::uint64_t addr =
-          uploadBytes ? uploadBytes(uploadCtx, ptr, len) : 0u;
-      [(__bridge id<MTL4ArgumentTable>)vsTable setAddress:addr atIndex:idx];
-      return;
-    }
-    [mtl setVertexBytes:ptr length:static_cast<NSUInteger>(len) atIndex:idx];
+    const std::uint64_t addr =
+        uploadBytes ? uploadBytes(uploadCtx, ptr, len) : 0u;
+    [(__bridge id<MTL4ArgumentTable>)vsTable setAddress:addr atIndex:idx];
   }
 
   void setFragmentBytes(const void* ptr, std::size_t len, u32 idx) {
-    if (mtl4) {
-      const std::uint64_t addr =
-          uploadBytes ? uploadBytes(uploadCtx, ptr, len) : 0u;
-      [(__bridge id<MTL4ArgumentTable>)fsTable setAddress:addr atIndex:idx];
-      return;
-    }
-    [mtl setFragmentBytes:ptr length:static_cast<NSUInteger>(len) atIndex:idx];
+    const std::uint64_t addr =
+        uploadBytes ? uploadBytes(uploadCtx, ptr, len) : 0u;
+    [(__bridge id<MTL4ArgumentTable>)fsTable setAddress:addr atIndex:idx];
   }
 
   void setFragmentTexture(WMT::Texture tex, u32 idx, u64 cachedGpuId = 0u) {
-    if (mtl4) {
-      const MTLResourceID rid = cachedGpuId
-          ? MTLResourceID{cachedGpuId}
-          : (tex.handle
-                 ? [(__bridge id<MTLTexture>)(void*)tex.handle gpuResourceID]
-                 : MTLResourceID{0});
-      [(__bridge id<MTL4ArgumentTable>)fsTable setTexture:rid atIndex:idx];
-      return;
-    }
-    [mtl setFragmentTexture:(__bridge id<MTLTexture>)(void*)tex.handle atIndex:idx];
+    const MTLResourceID rid = cachedGpuId
+        ? MTLResourceID{cachedGpuId}
+        : (tex.handle
+               ? [(__bridge id<MTLTexture>)(void*)tex.handle gpuResourceID]
+               : MTLResourceID{0});
+    [(__bridge id<MTL4ArgumentTable>)fsTable setTexture:rid atIndex:idx];
   }
 
   void setFragmentTextures(const WMT::Texture* texs, const u64* cachedGpuIds,
                            u32 start, u32 count) {
-    if (mtl4) {
-      id<MTL4ArgumentTable> tbl = (__bridge id<MTL4ArgumentTable>)fsTable;
-      for (u32 i = 0; i < count; ++i) {
-        const u64 cid = cachedGpuIds ? cachedGpuIds[start + i] : 0u;
-        const auto h = texs[start + i].handle;
-        const MTLResourceID rid = cid
-            ? MTLResourceID{cid}
-            : (h ? [(__bridge id<MTLTexture>)(void*)h gpuResourceID] : MTLResourceID{0});
-        [tbl setTexture:rid atIndex:start + i];
-      }
-      return;
+    id<MTL4ArgumentTable> tbl = (__bridge id<MTL4ArgumentTable>)fsTable;
+    for (u32 i = 0; i < count; ++i) {
+      const u64 cid = cachedGpuIds ? cachedGpuIds[start + i] : 0u;
+      const auto h = texs[start + i].handle;
+      const MTLResourceID rid = cid
+          ? MTLResourceID{cid}
+          : (h ? [(__bridge id<MTLTexture>)(void*)h gpuResourceID] : MTLResourceID{0});
+      [tbl setTexture:rid atIndex:start + i];
     }
-    DXMT9_UNSAFE_UNRETAINED id<MTLTexture> objs[core::kMaxFragmentSamplers];
-    for (u32 i = 0; i < count; ++i)
-      objs[i] = (__bridge id<MTLTexture>)(void*)texs[start + i].handle;
-    [mtl setFragmentTextures:objs withRange:NSMakeRange(start, count)];
   }
 
   void setVertexTexture(WMT::Texture tex, u32 idx, u64 cachedGpuId = 0u) {
-    if (mtl4) {
-      const MTLResourceID rid = cachedGpuId
-          ? MTLResourceID{cachedGpuId}
-          : (tex.handle
-                 ? [(__bridge id<MTLTexture>)(void*)tex.handle gpuResourceID]
-                 : MTLResourceID{0});
-      [(__bridge id<MTL4ArgumentTable>)vsTable setTexture:rid atIndex:idx];
-      return;
-    }
-    [mtl setVertexTexture:(__bridge id<MTLTexture>)(void*)tex.handle atIndex:idx];
+    const MTLResourceID rid = cachedGpuId
+        ? MTLResourceID{cachedGpuId}
+        : (tex.handle
+               ? [(__bridge id<MTLTexture>)(void*)tex.handle gpuResourceID]
+               : MTLResourceID{0});
+    [(__bridge id<MTL4ArgumentTable>)vsTable setTexture:rid atIndex:idx];
   }
 
   void setVertexTextures(const WMT::Texture* texs, const u64* cachedGpuIds,
                          u32 start, u32 count) {
-    if (mtl4) {
-      id<MTL4ArgumentTable> tbl = (__bridge id<MTL4ArgumentTable>)vsTable;
-      for (u32 i = 0; i < count; ++i) {
-        const u64 cid = cachedGpuIds ? cachedGpuIds[start + i] : 0u;
-        const auto h = texs[start + i].handle;
-        const MTLResourceID rid = cid
-            ? MTLResourceID{cid}
-            : (h ? [(__bridge id<MTLTexture>)(void*)h gpuResourceID] : MTLResourceID{0});
-        [tbl setTexture:rid atIndex:start + i];
-      }
-      return;
+    id<MTL4ArgumentTable> tbl = (__bridge id<MTL4ArgumentTable>)vsTable;
+    for (u32 i = 0; i < count; ++i) {
+      const u64 cid = cachedGpuIds ? cachedGpuIds[start + i] : 0u;
+      const auto h = texs[start + i].handle;
+      const MTLResourceID rid = cid
+          ? MTLResourceID{cid}
+          : (h ? [(__bridge id<MTLTexture>)(void*)h gpuResourceID] : MTLResourceID{0});
+      [tbl setTexture:rid atIndex:start + i];
     }
-    DXMT9_UNSAFE_UNRETAINED id<MTLTexture> objs[core::kMaxVertexTextureSamplers];
-    for (u32 i = 0; i < count; ++i)
-      objs[i] = (__bridge id<MTLTexture>)(void*)texs[start + i].handle;
-    [mtl setVertexTextures:objs withRange:NSMakeRange(start, count)];
   }
 
   void setFragmentSamplerState(WMT::SamplerState samp, u32 idx, u64 cachedGpuId = 0u) {
-    if (mtl4) {
-      const MTLResourceID rid = cachedGpuId
-          ? MTLResourceID{cachedGpuId}
-          : (samp.handle
-                 ? [(__bridge id<MTLSamplerState>)(void*)samp.handle gpuResourceID]
-                 : MTLResourceID{0});
-      [(__bridge id<MTL4ArgumentTable>)fsTable setSamplerState:rid atIndex:idx];
-      return;
-    }
-    [mtl setFragmentSamplerState:(__bridge id<MTLSamplerState>)(void*)samp.handle atIndex:idx];
+    const MTLResourceID rid = cachedGpuId
+        ? MTLResourceID{cachedGpuId}
+        : (samp.handle
+               ? [(__bridge id<MTLSamplerState>)(void*)samp.handle gpuResourceID]
+               : MTLResourceID{0});
+    [(__bridge id<MTL4ArgumentTable>)fsTable setSamplerState:rid atIndex:idx];
   }
 
   void setFragmentSamplerStates(const WMT::SamplerState* samps, const u64* cachedGpuIds,
                                 u32 start, u32 count) {
-    if (mtl4) {
-      id<MTL4ArgumentTable> tbl = (__bridge id<MTL4ArgumentTable>)fsTable;
-      for (u32 i = 0; i < count; ++i) {
-        const u64 cid = cachedGpuIds ? cachedGpuIds[start + i] : 0u;
-        const auto h = samps[start + i].handle;
-        const MTLResourceID rid = cid
-            ? MTLResourceID{cid}
-            : (h ? [(__bridge id<MTLSamplerState>)(void*)h gpuResourceID] : MTLResourceID{0});
-        [tbl setSamplerState:rid atIndex:start + i];
-      }
-      return;
+    id<MTL4ArgumentTable> tbl = (__bridge id<MTL4ArgumentTable>)fsTable;
+    for (u32 i = 0; i < count; ++i) {
+      const u64 cid = cachedGpuIds ? cachedGpuIds[start + i] : 0u;
+      const auto h = samps[start + i].handle;
+      const MTLResourceID rid = cid
+          ? MTLResourceID{cid}
+          : (h ? [(__bridge id<MTLSamplerState>)(void*)h gpuResourceID] : MTLResourceID{0});
+      [tbl setSamplerState:rid atIndex:start + i];
     }
-    DXMT9_UNSAFE_UNRETAINED id<MTLSamplerState> objs[core::kMaxFragmentSamplers];
-    for (u32 i = 0; i < count; ++i)
-      objs[i] = (__bridge id<MTLSamplerState>)(void*)samps[start + i].handle;
-    [mtl setFragmentSamplerStates:objs withRange:NSMakeRange(start, count)];
   }
 
   void setVertexSamplerState(WMT::SamplerState samp, u32 idx, u64 cachedGpuId = 0u) {
-    if (mtl4) {
-      const MTLResourceID rid = cachedGpuId
-          ? MTLResourceID{cachedGpuId}
-          : (samp.handle
-                 ? [(__bridge id<MTLSamplerState>)(void*)samp.handle gpuResourceID]
-                 : MTLResourceID{0});
-      [(__bridge id<MTL4ArgumentTable>)vsTable setSamplerState:rid atIndex:idx];
-      return;
-    }
-    [mtl setVertexSamplerState:(__bridge id<MTLSamplerState>)(void*)samp.handle atIndex:idx];
+    const MTLResourceID rid = cachedGpuId
+        ? MTLResourceID{cachedGpuId}
+        : (samp.handle
+               ? [(__bridge id<MTLSamplerState>)(void*)samp.handle gpuResourceID]
+               : MTLResourceID{0});
+    [(__bridge id<MTL4ArgumentTable>)vsTable setSamplerState:rid atIndex:idx];
   }
 
   void setVertexSamplerStates(const WMT::SamplerState* samps, const u64* cachedGpuIds,
                               u32 start, u32 count) {
-    if (mtl4) {
-      id<MTL4ArgumentTable> tbl = (__bridge id<MTL4ArgumentTable>)vsTable;
-      for (u32 i = 0; i < count; ++i) {
-        const u64 cid = cachedGpuIds ? cachedGpuIds[start + i] : 0u;
-        const auto h = samps[start + i].handle;
-        const MTLResourceID rid = cid
-            ? MTLResourceID{cid}
-            : (h ? [(__bridge id<MTLSamplerState>)(void*)h gpuResourceID] : MTLResourceID{0});
-        [tbl setSamplerState:rid atIndex:start + i];
-      }
-      return;
+    id<MTL4ArgumentTable> tbl = (__bridge id<MTL4ArgumentTable>)vsTable;
+    for (u32 i = 0; i < count; ++i) {
+      const u64 cid = cachedGpuIds ? cachedGpuIds[start + i] : 0u;
+      const auto h = samps[start + i].handle;
+      const MTLResourceID rid = cid
+          ? MTLResourceID{cid}
+          : (h ? [(__bridge id<MTLSamplerState>)(void*)h gpuResourceID] : MTLResourceID{0});
+      [tbl setSamplerState:rid atIndex:start + i];
     }
-    DXMT9_UNSAFE_UNRETAINED id<MTLSamplerState> objs[core::kMaxVertexTextureSamplers];
-    for (u32 i = 0; i < count; ++i)
-      objs[i] = (__bridge id<MTLSamplerState>)(void*)samps[start + i].handle;
-    [mtl setVertexSamplerStates:objs withRange:NSMakeRange(start, count)];
   }
 
   void drawIndexedPrimitives(WMTPrimitiveType prim, WMTIndexType idxType, u64 count,
       WMT::Buffer ib, u64 ibOff, u32 instances, std::int32_t baseVertex, u32 baseInstance,
       u64 cachedIbGpuAddr = 0u, u64 cachedIbBytes = 0u) {
     id<MTLBuffer> mtlIb = (__bridge id<MTLBuffer>)(void*)ib.handle;
-    if (mtl4) {
-      const std::uint64_t ibLen = cachedIbBytes
-          ? cachedIbBytes
-          : (mtlIb ? static_cast<std::uint64_t>([mtlIb length]) : 0u);
-      const std::uint64_t ibAddr = cachedIbGpuAddr
-          ? (cachedIbGpuAddr + ibOff)
-          : (mtlIb ? static_cast<std::uint64_t>([mtlIb gpuAddress]) + ibOff : 0u);
-      const std::uint64_t availLen = ibLen > ibOff ? (ibLen - ibOff) : 0u;
-      [(__bridge id<MTL4RenderCommandEncoder>)mtl4
-          drawIndexedPrimitives:static_cast<MTLPrimitiveType>(prim)
-                     indexCount:static_cast<NSUInteger>(count)
-                      indexType:static_cast<MTLIndexType>(idxType)
-                    indexBuffer:ibAddr
-              indexBufferLength:static_cast<NSUInteger>(availLen)
-                  instanceCount:static_cast<NSUInteger>(instances)
-                     baseVertex:static_cast<NSInteger>(baseVertex)
-                   baseInstance:static_cast<NSUInteger>(baseInstance)];
-      return;
-    }
-    [mtl drawIndexedPrimitives:static_cast<MTLPrimitiveType>(prim)
-                    indexCount:static_cast<NSUInteger>(count)
-                     indexType:static_cast<MTLIndexType>(idxType)
-                   indexBuffer:mtlIb
-             indexBufferOffset:static_cast<NSUInteger>(ibOff)
-                 instanceCount:static_cast<NSUInteger>(instances)
-                    baseVertex:static_cast<NSInteger>(baseVertex)
-                  baseInstance:static_cast<NSUInteger>(baseInstance)];
+    const std::uint64_t ibLen = cachedIbBytes
+        ? cachedIbBytes
+        : (mtlIb ? static_cast<std::uint64_t>([mtlIb length]) : 0u);
+    const std::uint64_t ibAddr = cachedIbGpuAddr
+        ? (cachedIbGpuAddr + ibOff)
+        : (mtlIb ? static_cast<std::uint64_t>([mtlIb gpuAddress]) + ibOff : 0u);
+    const std::uint64_t availLen = ibLen > ibOff ? (ibLen - ibOff) : 0u;
+    [(__bridge id<MTL4RenderCommandEncoder>)mtl4
+        drawIndexedPrimitives:static_cast<MTLPrimitiveType>(prim)
+                   indexCount:static_cast<NSUInteger>(count)
+                    indexType:static_cast<MTLIndexType>(idxType)
+                  indexBuffer:ibAddr
+            indexBufferLength:static_cast<NSUInteger>(availLen)
+                instanceCount:static_cast<NSUInteger>(instances)
+                   baseVertex:static_cast<NSInteger>(baseVertex)
+                 baseInstance:static_cast<NSUInteger>(baseInstance)];
   }
 
   void drawPrimitives(WMTPrimitiveType prim, u32 vertexStart, u32 count, u32 instances) {
-    if (mtl4) {
-      [(__bridge id<MTL4RenderCommandEncoder>)mtl4
-          drawPrimitives:static_cast<MTLPrimitiveType>(prim)
-             vertexStart:static_cast<NSUInteger>(vertexStart)
-             vertexCount:static_cast<NSUInteger>(count)
-           instanceCount:static_cast<NSUInteger>(instances)
-            baseInstance:0];
-      return;
-    }
-    [mtl drawPrimitives:static_cast<MTLPrimitiveType>(prim)
-            vertexStart:static_cast<NSUInteger>(vertexStart)
-            vertexCount:static_cast<NSUInteger>(count)
-          instanceCount:static_cast<NSUInteger>(instances)
-           baseInstance:0];
+    [(__bridge id<MTL4RenderCommandEncoder>)mtl4
+        drawPrimitives:static_cast<MTLPrimitiveType>(prim)
+           vertexStart:static_cast<NSUInteger>(vertexStart)
+           vertexCount:static_cast<NSUInteger>(count)
+         instanceCount:static_cast<NSUInteger>(instances)
+          baseInstance:0];
   }
 #pragma clang diagnostic pop
 };
@@ -1927,8 +1757,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     std::span<const DirectWireBufferSnapshot> snapshots,
     std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes) {
   (void)resolvedHandles;
-  if (failed_ || !renderPassOpen_ ||
-      (!activeRenderEncoder_ && !activeMetal4RenderEncoder_)) {
+  if (failed_ || !renderPassOpen_ || !activeMetal4RenderEncoder_) {
     return logDirectWireFailure(activeSeqId_);
   }
   // Draw-header addressing is per-record even without a sparse state delta.
@@ -1968,10 +1797,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     }
     return static_cast<std::uint64_t>([metal_direct::mtlBuffer(buf) gpuAddress]) + off;
   };
-  DirectRenderEncoder encoder = activeMetal4RenderEncoder_
-      ? DirectRenderEncoder(activeMetal4RenderEncoder_, activeMetal4_.vsTable,
-                            activeMetal4_.fsTable, uploadBytesForMetal4, this)
-      : DirectRenderEncoder(activeRenderEncoder_);
+  DirectRenderEncoder encoder(activeMetal4RenderEncoder_, activeMetal4_.vsTable,
+                              activeMetal4_.fsTable, uploadBytesForMetal4, this);
   auto& pool = queue_.pool();
   auto& cache = queue_.pipelineCache();
   const auto& adapter = cachedDrawAdapter_;
@@ -2990,13 +2817,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
           const auto texHazardPlan =
               cbHazardTracker_.planDrawSampledTexture(texOwningId, isVertStage);
           if (texHazardPlan.waitNeeded) {
-            if (activeMetal4RenderEncoder_) {
-              waitMetal4RenderBarrierPlan(activeMetal4RenderEncoder_, texHazardPlan);
-            } else if (activeRenderEncoder_) {
-              waitIntraCbFenceRenderPlan(
-                  (__bridge void*)metal_direct::mtlRenderEncoder(activeRenderEncoder_),
-                  texHazardPlan);
-            }
+            waitMetal4RenderBarrierPlan(activeMetal4RenderEncoder_, texHazardPlan);
           }
           const bool isWritableAttachment =
               (t->desc.usage & (core::UsageRenderTarget | core::UsageDepthStencil)) != 0u;
@@ -3224,45 +3045,6 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
           lastArgbufSampHandles_[i] = argSamp[i].handle;
         }
       }
-      const bool skipUseResource = queue_.usesFullResidencySet();
-      if (!skipUseResource) {
-        const auto ensureUsedBuffer = [&](obj_handle_t h) {
-          if (!h) return;
-          for (obj_handle_t existing : usedArgbufBuffers_) {
-            if (existing == h) return;
-          }
-          usedArgbufBuffers_.push_back(h);
-          encoder.useResource(h, WMTResourceUsageRead,
-              static_cast<WMTRenderStages>(WMTRenderStageVertex | WMTRenderStageFragment));
-        };
-        for (u32 i = 0; i < kCbufCount; ++i) ensureUsedBuffer(cbufs[i].handle);
-      }
-      // MTLResidencySet only guarantees allocation residency; it does not
-      // perform Metal hazard tracking or Apple Silicon TBDR RT writeback /
-      // decompression coherence for textures sampled indirectly through an
-      // argument buffer. Declare each newly bound argbuf texture per pass even
-      // when usesFullResidencySet() is true.
-      if (drawUsesResourceArray) {
-        std::array<obj_handle_t, shaders::kArgbufResourceArrayStageCount> newTexHandles{};
-        std::size_t newTexCount = 0u;
-        for (u32 i = 0; i < shaders::kArgbufResourceArrayStageCount; ++i) {
-          const obj_handle_t h = argTex[i].handle;
-          if (!h) continue;
-          bool seen = false;
-          for (obj_handle_t existing : usedArgbufTextures_) {
-            if (existing == h) {
-              seen = true;
-              break;
-            }
-          }
-          if (!seen) {
-            usedArgbufTextures_.push_back(h);
-            newTexHandles[newTexCount++] = h;
-          }
-        }
-        encoder.useResources(newTexHandles.data(), newTexCount,
-            WMTResourceUsageRead, WMTRenderStageFragment);
-      }
       WMT::Buffer abuf{};
       u64 abufOffset = 0;
       const u64 slotHash = DirectArgbufTableCache::computeHash(slots.data(), slotCount);
@@ -3280,16 +3062,18 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
         argbufTableCache_.insert(slots.data(), slotCount, slotHash, abuf.handle, abufOffset);
       }
       const u32 bindSlot = shaders::kArgbufHybridBindSlot;
+      const u64 abufBaseGpuAddr =
+          (abuf.handle == constRing_.buffer.handle) ? constRing_.gpuAddress : 0u;
       if (boundArgbufVsBuffer_ == abuf.handle) {
-        encoder.setVertexBufferOffset(abuf, abufOffset, bindSlot);
+        encoder.setVertexBufferOffset(abuf, abufOffset, bindSlot, abufBaseGpuAddr);
       } else {
-        encoder.setVertexBuffer(abuf, abufOffset, bindSlot);
+        encoder.setVertexBuffer(abuf, abufOffset, bindSlot, abufBaseGpuAddr);
         boundArgbufVsBuffer_ = abuf.handle;
       }
       if (boundArgbufFsBuffer_ == abuf.handle) {
-        encoder.setFragmentBufferOffset(abuf, abufOffset, bindSlot);
+        encoder.setFragmentBufferOffset(abuf, abufOffset, bindSlot, abufBaseGpuAddr);
       } else {
-        encoder.setFragmentBuffer(abuf, abufOffset, bindSlot);
+        encoder.setFragmentBuffer(abuf, abufOffset, bindSlot, abufBaseGpuAddr);
         boundArgbufFsBuffer_ = abuf.handle;
       }
       lastArgbufSlotCount_ = slotCount;

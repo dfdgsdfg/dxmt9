@@ -16,11 +16,6 @@
 
 namespace dxmt9::metal4 {
 
-/// Returns true when the process requests the experimental Metal 4 backend
-/// (`DXMT9_METAL4=1`). Evaluated dynamically per queue creation so unit and
-/// oracle suites can compare Metal 3 and Metal 4 queues side-by-side.
-bool metal4Requested() noexcept;
-
 /// Returns true when the OS is macOS 26.0+ and `device` supports
 /// `MTLGPUFamilyMetal4`.
 bool metal4SupportedOnDevice(WMT::Device device) noexcept;
@@ -172,6 +167,9 @@ class Metal4Context {
 
   void* queueHandle() const noexcept { return queue_; }
   void ensureLayerResidencyAttached(obj_handle_t caMetalLayer) noexcept;
+  void* createArgumentTable(std::uint32_t maxBuffers,
+                            std::uint32_t maxTextures,
+                            std::uint32_t maxSamplers) const noexcept;
 
   Metal4ActiveRecording beginCommandBuffer() noexcept;
   void abortCommandBuffer(Metal4ActiveRecording& rec) noexcept;
@@ -179,16 +177,15 @@ class Metal4Context {
   using CommitCompletionFn =
       std::function<void(bool ok, double gpuStart, double gpuEnd)>;
 
+  /// Commits `rec` onto the single `MTL4CommandQueue`. Thread-safe (serialized
+  /// via `commitMutex_`), with zero cross-CB `MTLEvent` waits: intra-queue
+  /// stage hazards are handled by `barrierAfterQueueStages:` in encoders.
   std::uint64_t commitCommandBuffer(Metal4ActiveRecording& rec,
-                                    obj_handle_t waitEvent,
-                                    std::uint64_t waitValue,
-                                    obj_handle_t initEvent,
-                                    std::uint64_t initValue,
-                                    obj_handle_t signalEvent,
-                                    std::uint64_t signalValue,
                                     obj_handle_t drawable,
                                     double minPresentDuration,
-                                    CommitCompletionFn onComplete) noexcept;
+                                    CommitCompletionFn onComplete,
+                                    obj_handle_t extraSignalEvent = NULL_OBJECT_HANDLE,
+                                    std::uint64_t extraSignalValue = 0u) noexcept;
 
   std::uint64_t queryCompletedSeq() const noexcept;
   std::uint64_t submittedSeq() const noexcept {
@@ -215,14 +212,23 @@ class Metal4Context {
   std::mutex layerMutex_;
   std::vector<std::pair<void*, void*>> attachedLayers_;  // (CAMetalLayer*, MTLResidencySet*)
 
+  std::mutex commitMutex_;
   mutable std::mutex allocMutex_;
   Metal4AllocatorRingPolicy ringPolicy_{4u, 16u};
   std::vector<AllocatorObj> allocators_;
 
   std::atomic<std::uint64_t> submittedSeq_{0};
   std::atomic<std::uint64_t> completedSeq_{0};
+  std::uint64_t contiguousCompletedSeq_{0};
+  std::vector<std::uint64_t> outOfOrderCompleted_;
   std::mutex completionMutex_;
   std::condition_variable completionCv_;
+
+  void finishCommitFeedback(std::uint64_t seq,
+                            bool ok,
+                            double gpuStart,
+                            double gpuEnd,
+                            CommitCompletionFn& onComplete) noexcept;
 };
 
 }  // namespace dxmt9::metal4

@@ -1,5 +1,6 @@
 #import <Metal/Metal.h>
 
+#include "../../../src/dxmt9/dxmt9_blit_encoders.hpp"
 #include "../../../src/dxmt9/dxmt9_command_queue.hpp"
 #include "dxmt9/device_c.h"
 #include "../../../src/dxmt9/dxmt9_perf_counters.hpp"
@@ -216,23 +217,16 @@ int main() {
     require(scoped);
     require(queue.drainDirectEncodeQueue());
     // Private Pool render targets require a GPU blit into shared storage.
-    id<MTLBuffer> buffer = [native newBufferWithLength:4 * 256 options:MTLResourceStorageModeShared];
-    require(buffer != nil);
-    auto cb = queue.newCommandBuffer();
-    id<MTLCommandBuffer> mtlCb = (__bridge id<MTLCommandBuffer>)(void*)cb.handle;
-    id<MTLBlitCommandEncoder> nativeBlit = [mtlCb blitCommandEncoder];
-    id<MTLTexture> texture = (__bridge id<MTLTexture>)(void*)surface->texture.handle;
-    [nativeBlit copyFromTexture:texture sourceSlice:0 sourceLevel:0
-        sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(4, 4, 1)
-        toBuffer:buffer destinationOffset:0 destinationBytesPerRow:256 destinationBytesPerImage:1024];
-    [nativeBlit endEncoding];
-    [mtlCb commit];
-    [mtlCb waitUntilCompleted];
-    require(mtlCb.status == MTLCommandBufferStatusCompleted);
-    const auto* pixels = static_cast<const unsigned char*>([buffer contents]);
+    core::ReadbackPixels rbPixels{};
+    core::ReadbackDesc rbDesc{};
+    rbDesc.source = rt;
+    rbDesc.sourceRect = core::Rect{0, 0, 4, 4};
+    require(encoders::readbackSurface(queue, queue.pool(), queue.device(), queue.limits(),
+                                      rbDesc, rbPixels));
+    require(rbPixels.pitch == 16u && rbPixels.bytes.size() == 64u);
     for (unsigned y = 0; y < 4; ++y)
       for (unsigned x = 0; x < 4; ++x) {
-        const auto* p = pixels + y * 256 + x * 4;
+        const auto* p = rbPixels.bytes.data() + y * 16 + x * 4;
         require(p[0] == 0x99 && p[1] == 0x66 && p[2] == 0x33 && p[3] == 0xff);
       }
     // Gate the worker so all compatible chunks are ready before it starts.
@@ -364,17 +358,15 @@ int main() {
       const auto after = perf::snapshot();
       require(after.renderPassBegin - before.renderPassBegin == (insertUpload ? 2u : 1u));
       if (!insertUpload) require(after.commandBuffers - before.commandBuffers == 1);
-      auto readCb = queue.newCommandBuffer();
-      id<MTLCommandBuffer> readMtlCb = (__bridge id<MTLCommandBuffer>)(void*)readCb.handle;
-      id<MTLBlitCommandEncoder> reader = [readMtlCb blitCommandEncoder];
-      [reader copyFromTexture:texture sourceSlice:0 sourceLevel:0
-          sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(4, 4, 1)
-          toBuffer:buffer destinationOffset:0 destinationBytesPerRow:256 destinationBytesPerImage:1024];
-      [reader endEncoding]; [readMtlCb commit]; [readMtlCb waitUntilCompleted];
-      require(readMtlCb.status == MTLCommandBufferStatusCompleted);
+      core::ReadbackPixels drawRb{};
+      core::ReadbackDesc drawRbDesc{};
+      drawRbDesc.source = rt;
+      drawRbDesc.sourceRect = core::Rect{0, 0, 4, 4};
+      require(encoders::readbackSurface(queue, queue.pool(), queue.device(), queue.limits(),
+                                        drawRbDesc, drawRb));
       for (unsigned y = 0; y < 4; ++y)
         for (unsigned x = 0; x < 4; ++x) {
-          const auto* p = pixels + y * 256 + x * 4;
+          const auto* p = drawRb.bytes.data() + y * 16 + x * 4;
           require(p[0] == 0x88 && p[1] == 0x44 && p[2] == 0x22 && p[3] == 0xff);
         }
     }

@@ -483,7 +483,8 @@ void testPresentSourceSelectionPrefersExplicitSourceOverCurrentBackBuffer() {
 
 void testEncodePresentRejectsMissingSourceWithoutStatusCallback() {
   dxmt9::resources::Pool resourcePool;
-  WMT::CommandBuffer commandBuffer{NULL_OBJECT_HANDLE};
+  dxmt9::metal4::Metal4ActiveRecording rec{};
+  dxmt9::Presenter::Metal4PresentOutput presentOut{};
 
   bool statusNotified = false;
   SwapDesc present{};
@@ -493,10 +494,11 @@ void testEncodePresentRejectsMissingSourceWithoutStatusCallback() {
   present.notifyPresentationStatus = [&](bool) { statusNotified = true; };
 
   const bool encoded =
-      dxmt9::encodePresent(commandBuffer, resourcePool, /*presenter=*/nullptr,
-                           /*drawableToken=*/nullptr, present,
-                           SurfaceHandle{0x12345678u}, 9u);
-  check(!encoded, "encodePresent rejects a missing source surface");
+      dxmt9::encodePresentMetal4(rec, /*m4ctx=*/nullptr, resourcePool,
+                                 /*presenter=*/nullptr, /*drawableToken=*/nullptr,
+                                 present, SurfaceHandle{0x12345678u}, 9u,
+                                 false, {}, presentOut);
+  check(!encoded, "encodePresentMetal4 rejects a missing source surface");
   check(!statusNotified,
         "missing source does not report presentation status without drawable work");
 }
@@ -520,7 +522,8 @@ void testEncodePresentRejectsSourceWithoutTexture() {
   check(sourceRecord != nullptr, "textureless source surface record");
   check(!sourceRecord->texture, "null WMT device creates no source texture");
 
-  WMT::CommandBuffer commandBuffer{NULL_OBJECT_HANDLE};
+  dxmt9::metal4::Metal4ActiveRecording rec{};
+  dxmt9::Presenter::Metal4PresentOutput presentOut{};
   bool statusNotified = false;
   SwapDesc present{};
   present.window = Handle{0x8001u};
@@ -530,9 +533,10 @@ void testEncodePresentRejectsSourceWithoutTexture() {
   present.notifyPresentationStatus = [&](bool) { statusNotified = true; };
 
   const bool encoded =
-      dxmt9::encodePresent(commandBuffer, resourcePool, /*presenter=*/nullptr,
-                           /*drawableToken=*/nullptr, present, source, 10u);
-  check(!encoded, "encodePresent rejects a surface with no texture");
+      dxmt9::encodePresentMetal4(rec, /*m4ctx=*/nullptr, resourcePool,
+                                 /*presenter=*/nullptr, /*drawableToken=*/nullptr,
+                                 present, source, 10u, false, {}, presentOut);
+  check(!encoded, "encodePresentMetal4 rejects a surface with no texture");
   check(!statusNotified,
         "textureless source does not report presentation status without drawable work");
 }

@@ -858,7 +858,6 @@ void countHeapDirectFallback();
 void countHeapFragmentationFailure();
 void countHeapCompaction();
 void countHeapAllocFailure();
-void countUseHeap();
 void countUseResource();
 // Wow64 shadow-lock low-4GB block pool (device_c_low4gb_pool.hpp,
 // wired in device_c_marshal.cpp's acquireLow4GB/releaseLow4GB). A hit

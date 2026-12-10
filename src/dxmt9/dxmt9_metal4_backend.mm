@@ -14,11 +14,6 @@
 
 namespace dxmt9::metal4 {
 
-bool metal4Requested() noexcept {
-  const char* value = std::getenv("DXMT9_METAL4");
-  return value && value[0] != '\0' && std::strcmp(value, "0") != 0;
-}
-
 bool metal4SupportedOnDevice(WMT::Device device) noexcept {
   if (!device) {
     return false;
@@ -35,9 +30,7 @@ bool metal4SupportedOnDevice(WMT::Device device) noexcept {
 namespace {
 
 struct CommitFeedbackState {
-  std::atomic<std::uint64_t>* completedSeq = nullptr;
-  std::mutex* completionMutex = nullptr;
-  std::condition_variable* completionCv = nullptr;
+  Metal4Context* ctx = nullptr;
   std::uint64_t seq = 0;
   Metal4Context::CommitCompletionFn onComplete;
 };
@@ -203,6 +196,29 @@ void Metal4Context::ensureLayerResidencyAttached(obj_handle_t caMetalLayer) noex
   }
 }
 
+void* Metal4Context::createArgumentTable(std::uint32_t maxBuffers,
+                                         std::uint32_t maxTextures,
+                                         std::uint32_t maxSamplers) const noexcept {
+  if (!device_) {
+    return nullptr;
+  }
+  if (@available(macOS 26.0, *)) {
+    @autoreleasepool {
+      id<MTLDevice> dev = (__bridge id<MTLDevice>)device_;
+      MTL4ArgumentTableDescriptor* tDesc = [[MTL4ArgumentTableDescriptor alloc] init];
+      tDesc.maxBufferBindCount = maxBuffers;
+      tDesc.maxTextureBindCount = maxTextures;
+      tDesc.maxSamplerStateBindCount = maxSamplers;
+      tDesc.initializeBindings = YES;
+      NSError* err = nil;
+      id<MTL4ArgumentTable> tbl = [dev newArgumentTableWithDescriptor:tDesc error:&err];
+      [tDesc release];
+      return (void*)tbl;
+    }
+  }
+  return nullptr;
+}
+
 Metal4ActiveRecording Metal4Context::beginCommandBuffer() noexcept {
   if (!queue_) {
     return {};
@@ -276,19 +292,16 @@ void Metal4Context::abortCommandBuffer(Metal4ActiveRecording& rec) noexcept {
 
 std::uint64_t Metal4Context::commitCommandBuffer(
     Metal4ActiveRecording& rec,
-    obj_handle_t waitEvent,
-    std::uint64_t waitValue,
-    obj_handle_t initEvent,
-    std::uint64_t initValue,
-    obj_handle_t signalEvent,
-    std::uint64_t signalValue,
     obj_handle_t drawable,
     double minPresentDuration,
-    CommitCompletionFn onComplete) noexcept {
+    CommitCompletionFn onComplete,
+    obj_handle_t extraSignalEvent,
+    std::uint64_t extraSignalValue) noexcept {
   if (!rec.valid() || !queue_) {
     return 0;
   }
   if (@available(macOS 26.0, *)) {
+    std::lock_guard commitLock(commitMutex_);
     @autoreleasepool {
       id<MTL4CommandQueue> q = (__bridge id<MTL4CommandQueue>)queue_;
       id<MTL4CommandBuffer> cb = (__bridge id<MTL4CommandBuffer>)rec.commandBuffer;
@@ -297,12 +310,6 @@ std::uint64_t Metal4Context::commitCommandBuffer(
 
       [cb endCommandBuffer];
 
-      if (initEvent && initValue) {
-        [q waitForEvent:metal_direct::mtlEvent(initEvent) value:initValue];
-      }
-      if (waitEvent && waitValue) {
-        [q waitForEvent:metal_direct::mtlEvent(waitEvent) value:waitValue];
-      }
       id<CAMetalDrawable> mtlDrawable =
           drawable ? metal_direct::mtlDrawable(WMT::MetalDrawable{drawable}) : nil;
       if (mtlDrawable) {
@@ -311,9 +318,7 @@ std::uint64_t Metal4Context::commitCommandBuffer(
 
       const std::uint64_t seq = submittedSeq_.fetch_add(1u, std::memory_order_acq_rel) + 1u;
       auto* state = new CommitFeedbackState{
-          &completedSeq_,
-          &completionMutex_,
-          &completionCv_,
+          this,
           seq,
           std::move(onComplete),
       };
@@ -332,19 +337,11 @@ std::uint64_t Metal4Context::commitCommandBuffer(
         }
         const double gpuStart = feedback.GPUStartTime;
         const double gpuEnd = feedback.GPUEndTime;
-        {
-          std::lock_guard lock(*state->completionMutex);
-          std::uint64_t cur = state->completedSeq->load(std::memory_order_acquire);
-          while (state->seq > cur &&
-                 !state->completedSeq->compare_exchange_weak(
-                     cur, state->seq, std::memory_order_acq_rel, std::memory_order_acquire)) {
-          }
-        }
-        state->completionCv->notify_all();
-        if (state->onComplete) {
-          state->onComplete(ok, gpuStart, gpuEnd);
-        }
+        Metal4Context* ctx = state->ctx;
+        const std::uint64_t fbSeq = state->seq;
+        auto cbFn = std::move(state->onComplete);
         delete state;
+        ctx->finishCommitFeedback(fbSeq, ok, gpuStart, gpuEnd, cbFn);
       }];
 
       [q commit:&cb count:1 options:opts];
@@ -358,8 +355,8 @@ std::uint64_t Metal4Context::commitCommandBuffer(
           [mtlDrawable present];
         }
       }
-      if (signalEvent && signalValue) {
-        [q signalEvent:metal_direct::mtlEvent(signalEvent) value:signalValue];
+      if (extraSignalEvent && extraSignalValue) {
+        [q signalEvent:metal_direct::mtlEvent(extraSignalEvent) value:extraSignalValue];
       }
       [q signalEvent:compEvent value:seq];
 
@@ -375,6 +372,37 @@ std::uint64_t Metal4Context::commitCommandBuffer(
   return 0;
 }
 
+void Metal4Context::finishCommitFeedback(
+    std::uint64_t seq,
+    bool ok,
+    double gpuStart,
+    double gpuEnd,
+    CommitCompletionFn& onComplete) noexcept {
+  if (onComplete) {
+    onComplete(ok, gpuStart, gpuEnd);
+  }
+  {
+    std::lock_guard lock(completionMutex_);
+    if (seq == contiguousCompletedSeq_ + 1u) {
+      ++contiguousCompletedSeq_;
+      for (;;) {
+        auto it = std::find(outOfOrderCompleted_.begin(), outOfOrderCompleted_.end(),
+                            contiguousCompletedSeq_ + 1u);
+        if (it == outOfOrderCompleted_.end()) {
+          break;
+        }
+        *it = outOfOrderCompleted_.back();
+        outOfOrderCompleted_.pop_back();
+        ++contiguousCompletedSeq_;
+      }
+    } else if (seq > contiguousCompletedSeq_ + 1u) {
+      outOfOrderCompleted_.push_back(seq);
+    }
+    completedSeq_.store(contiguousCompletedSeq_, std::memory_order_release);
+  }
+  completionCv_.notify_all();
+}
+
 std::uint64_t Metal4Context::queryCompletedSeq() const noexcept {
   std::uint64_t seq = completedSeq_.load(std::memory_order_acquire);
   if (completionEvent_) {
@@ -387,12 +415,12 @@ std::uint64_t Metal4Context::queryCompletedSeq() const noexcept {
 }
 
 bool Metal4Context::waitForSeq(std::uint64_t targetSeq) noexcept {
-  if (targetSeq == 0 || queryCompletedSeq() >= targetSeq) {
+  if (targetSeq == 0 || completedSeq_.load(std::memory_order_acquire) >= targetSeq) {
     return true;
   }
   std::unique_lock lock(completionMutex_);
   completionCv_.wait(lock, [this, targetSeq] {
-    return queryCompletedSeq() >= targetSeq;
+    return completedSeq_.load(std::memory_order_acquire) >= targetSeq;
   });
   return true;
 }

@@ -5,6 +5,7 @@
 
 #include "../../../src/dxmt9/dxmt9_blit_encoders.hpp"
 #include "../../../src/dxmt9/dxmt9_command_queue.hpp"
+#include "../../../src/dxmt9/dxmt9_direct_metal_encoder.hpp"
 #include "../../../src/dxmt9/dxmt9_resource_pool.hpp"
 #include "../../../src/winemetal/Metal.hpp"
 
@@ -57,44 +58,73 @@ Pixel packed(ColorRGBA color) {
   return {channel(color.b), channel(color.g), channel(color.r), channel(color.a)};
 }
 
+std::uint32_t packArgb(ColorRGBA color) {
+  const auto ch = [](float value) -> std::uint32_t {
+    return static_cast<std::uint32_t>(std::clamp(value, 0.0f, 1.0f) * 255.0f);
+  };
+  return (ch(color.a) << 24) | (ch(color.r) << 16) | (ch(color.g) << 8) | ch(color.b);
+}
+
 void runClear(dxmt9::CommandQueue& queue, dxmt9::core::SurfaceHandle surface,
               ColorRGBA color, std::span<const Rect> rects,
               std::span<const dxmt9::core::RenderTargetAttachment> extra = {}) {
-  auto commandBuffer = queue.newCommandBuffer();
-  check(commandBuffer, "queue creates a clear command buffer");
-  ClearDesc clear{};
-  clear.colorAttachments[0].handle = surface;
-  clear.clearColor = true;
-  clear.color = color;
-  clear.rects.assign(rects.begin(), rects.end());
-  for (std::size_t i = 0; i < extra.size() && i + 1u < clear.colorAttachments.size(); ++i) {
-    clear.colorAttachments[i + 1u] = extra[i];
+  static std::uint64_t nextSeq = 1u;
+  auto ops = dxmt9::direct_wire::createMetalDirectBackendOps(queue);
+  check(ops != nullptr, "create Metal 4 backend ops");
+  std::array<dxmt9::core::Handle, 4> rts{};
+  rts[0] = surface;
+  for (std::size_t i = 0; i < extra.size() && i + 1u < rts.size(); ++i) {
+    rts[i + 1u] = extra[i].handle;
   }
-  dxmt9::encoders::encodeClearPass(commandBuffer, queue.pool(), queue.pipelineCache(),
-                                   queue.device(), queue.limits(), nullptr, nullptr,
-                                   clear);
-  check(dxmt9_commit_and_wait_command_buffer(commandBuffer.handle),
-        "partial-clear command buffer completes");
+  const auto* s0 = queue.pool().findSurface(surface.value);
+  check(s0 != nullptr, "surface exists");
+  const D9CViewport vp{0, 0, s0->desc.width, s0->desc.height, 0.0f, 1.0f};
+  const D9CRect sc{0, 0, static_cast<std::int32_t>(s0->desc.width),
+                   static_cast<std::int32_t>(s0->desc.height)};
+  std::vector<D9CRect> d9Rects;
+  d9Rects.reserve(rects.size());
+  for (const auto& r : rects) d9Rects.push_back(D9CRect{r.left, r.top, r.right, r.bottom});
+  D9CCommandChunkWireClear wire{};
+  wire.flags = 1u;
+  wire.colorARGB = packArgb(color);
+  wire.z = 1.0f;
+  wire.stencil = 0u;
+  wire.rectCount = static_cast<std::uint32_t>(d9Rects.size());
+  const std::uint64_t seq = nextSeq++;
+  check(ops->emitImmediateClear(wire, d9Rects, rts, {}, vp, sc, false),
+        "Metal 4 color clear encodes");
+  check(ops->commitSubCommandBuffer(true, seq, false, 0u),
+        "Metal 4 color clear commits");
+  queue.metal4()->waitUntilIdle();
 }
 
 void runDepthStencilClear(dxmt9::CommandQueue& queue,
                           dxmt9::core::SurfaceHandle surface, bool depth,
                           bool stencil, float depthValue, std::uint32_t stencilValue,
                           std::span<const Rect> rects) {
-  auto commandBuffer = queue.newCommandBuffer();
-  check(commandBuffer, "queue creates a depth clear command buffer");
-  ClearDesc clear{};
-  clear.depthStencil.handle = surface;
-  clear.clearDepth = depth;
-  clear.clearStencil = stencil;
-  clear.depth = depthValue;
-  clear.stencil = stencilValue;
-  clear.rects.assign(rects.begin(), rects.end());
-  dxmt9::encoders::encodeClearPass(commandBuffer, queue.pool(), queue.pipelineCache(),
-                                   queue.device(), queue.limits(), nullptr, nullptr,
-                                   clear);
-  check(dxmt9_commit_and_wait_command_buffer(commandBuffer.handle),
-        "depth/stencil clear command buffer completes");
+  static std::uint64_t nextDsSeq = 10000u;
+  auto ops = dxmt9::direct_wire::createMetalDirectBackendOps(queue);
+  check(ops != nullptr, "create Metal 4 backend ops");
+  const auto* ds = queue.pool().findSurface(surface.value);
+  check(ds != nullptr, "depth/stencil surface exists");
+  const D9CViewport vp{0, 0, ds->desc.width, ds->desc.height, 0.0f, 1.0f};
+  const D9CRect sc{0, 0, static_cast<std::int32_t>(ds->desc.width),
+                   static_cast<std::int32_t>(ds->desc.height)};
+  std::vector<D9CRect> d9Rects;
+  d9Rects.reserve(rects.size());
+  for (const auto& r : rects) d9Rects.push_back(D9CRect{r.left, r.top, r.right, r.bottom});
+  D9CCommandChunkWireClear wire{};
+  wire.flags = (depth ? 2u : 0u) | (stencil ? 4u : 0u);
+  wire.z = depthValue;
+  wire.stencil = stencilValue;
+  wire.rectCount = static_cast<std::uint32_t>(d9Rects.size());
+  const std::array<dxmt9::core::Handle, 4> noRts{};
+  const std::uint64_t seq = nextDsSeq++;
+  check(ops->emitImmediateClear(wire, d9Rects, noRts, surface, vp, sc, false),
+        "Metal 4 depth/stencil clear encodes");
+  check(ops->commitSubCommandBuffer(true, seq, false, 0u),
+        "Metal 4 depth/stencil clear commits");
+  queue.metal4()->waitUntilIdle();
 }
 
 std::vector<std::uint8_t> readSurface(dxmt9::CommandQueue& queue,

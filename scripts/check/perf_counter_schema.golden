@@ -471,7 +471,6 @@ heap_direct_fallback_count	UnsignedCount
 heap_fragmentation_failure_count	UnsignedCount
 heap_compaction_count	UnsignedCount
 heap_alloc_failure_count	UnsignedCount
-use_heap_calls	UnsignedCount
 use_resource_calls	UnsignedCount
 surface_lock_shadow_pool_hits	UnsignedCount
 surface_lock_shadow_pool_misses	UnsignedCount

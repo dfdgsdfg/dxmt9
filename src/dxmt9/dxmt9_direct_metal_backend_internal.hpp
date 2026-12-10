@@ -46,7 +46,7 @@ public:
   bool commitOrphanActiveCommandBuffer();
   bool hasDeferredTail() const noexcept { return deferredTailSeq_ != 0; }
   bool hasActiveCommandBuffer() const noexcept {
-    return static_cast<bool>(activeCommandBuffer_) || activeMetal4_.valid();
+    return activeMetal4_.valid();
   }
   bool encodeInlineTextureUpload(core::TextureHandle handle, std::uint32_t level,
       std::uint32_t width, std::uint32_t height, std::uint32_t depth,
@@ -116,7 +116,6 @@ public:
       bool hasPresent, std::uint64_t presentOrdinal) override;
   bool drainCommittedPrefixFence() override;
 
-  WMT::RenderCommandEncoder activeRenderEncoder() const noexcept { return activeRenderEncoder_; }
   WMTPixelFormat activeColorFormat(std::size_t i) const noexcept {
     return i < activeColorFormats_.size() ? activeColorFormats_[i] : WMTPixelFormatInvalid;
   }
@@ -249,8 +248,6 @@ private:
   bool lastPsoArgbufResourceArray_ = false;
   obj_handle_t boundArgbufVsBuffer_ = NULL_OBJECT_HANDLE;
   obj_handle_t boundArgbufFsBuffer_ = NULL_OBJECT_HANDLE;
-  std::vector<obj_handle_t> usedArgbufBuffers_{};
-  std::vector<obj_handle_t> usedArgbufTextures_{};
 
   bool reserveUpTransient(std::size_t bytes, std::size_t align,
       WMT::Buffer& outBuffer, std::uint64_t& outOffset, std::byte*& outContents);
@@ -378,19 +375,9 @@ private:
   bool hasBoundVolatile_ = false;
   state::DrawVolatile lastDrawVolatile_{};
   state::FsVolatile lastFsVolatile_{};
-  // Owning references accompany the cheap active views; T11 must reset both
-  // on commit. No autorelease-pool lifetime is assumed across callbacks.
-  WMT::Reference<WMT::CommandBuffer> activeCommandBufferOwner_{};
-  WMT::CommandBuffer activeCommandBuffer_{};
-  WMT::Reference<WMT::RenderCommandEncoder> activeRenderEncoderOwner_{};
-  WMT::RenderCommandEncoder activeRenderEncoder_{};
   metal4::Metal4ActiveRecording activeMetal4_{};
-  obj_handle_t pendingMetal4InitEvent_ = NULL_OBJECT_HANDLE;
-  std::uint64_t pendingMetal4InitValue_ = 0;
   std::uint64_t lastCommittedMetal4Seq_ = 0;
   void* activeMetal4RenderEncoder_ = nullptr;   // retained id<MTL4RenderCommandEncoder>
-  void* stagedMetal4Drawable_ = nullptr;        // retained id<CAMetalDrawable>
-  double stagedMetal4MinPresentDuration_ = 0.0;
   bool renderPassOpen_ = false;
   std::uint8_t activeColorStorePendingMask_ = 0u;
   std::uint8_t activeColorDiscardMask_ = 0u;
@@ -445,25 +432,22 @@ private:
   std::array<core::Handle, 4> activeRts_{};
   core::Handle activeDs_{};
 
-  void* ensureIntraCbFenceRaw() noexcept;
-  void waitIntraCbFenceRenderPlan(void* enc, const CbBarrierPlan& plan) noexcept;
   void waitMetal4RenderBarrierPlan(void* enc4, const CbBarrierPlan& plan) noexcept;
   void waitMetal4ComputeBarrierPlan(void* comp4, const CbBarrierPlan& plan) noexcept;
-  void updateIntraCbFenceRender(void* enc) noexcept;
-  void waitIntraCbFenceBlitPlan(void* blit, const CbBarrierPlan& plan) noexcept;
-  void updateIntraCbFenceBlit(void* blit) noexcept;
-  void resetIntraCbHazardState() noexcept {
+  void onCommandBufferCommitted() noexcept {
+    cbHazardTracker_.onCommandBufferCommitted();
+    activeCbNeedsIntraFenceWait_ = cbHazardTracker_.anyFenceUpdated();
+  }
+  void resetQueueHazardState() noexcept {
     activeCbNeedsIntraFenceWait_ = false;
     cbHazardTracker_.reset();
   }
-  bool copySurfaceWithFence(WMT::CommandBuffer cb,
-                            const resources::SurfaceRecord& src,
+  bool copySurfaceWithFence(const resources::SurfaceRecord& src,
                             const resources::SurfaceRecord& dst,
                             const core::Rect& from,
                             const core::Rect& to,
                             bool resolve = false);
 
-  void* intraCbFence_ = nullptr; // retained id<MTLFence>
   bool activeCbNeedsIntraFenceWait_ = false;
   CbHazardTracker cbHazardTracker_{};
   PassDagHints activePassHints_{};
@@ -473,7 +457,6 @@ private:
   bool deferTailCommit_ = false;
   std::uint64_t deferredTailSeq_ = 0;
   std::uint32_t committedSubCbs_ = 0;
-  WMT::Reference<WMT::CommandBuffer> committedPrefixFence_{};
   std::uint64_t activeSeqId_ = 0;
   bool activeChunkHasPresent_ = false;
   bool stagedPresentPending_ = false;

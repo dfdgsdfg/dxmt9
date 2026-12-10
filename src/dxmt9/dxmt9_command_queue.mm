@@ -21,7 +21,6 @@
 
 namespace dxmt9 {
 namespace {
-std::atomic<std::uint64_t> gCommandBufferLabelCounter{1};
 std::atomic<std::uint64_t> nextQueueIdentity{1};
 
 std::uint32_t vsyncOffDefaultFrameLatency() noexcept {
@@ -51,25 +50,30 @@ CommandQueue::CommandQueue(WMT::Device device, core::BackendLimits limits)
     archive_prewarm::run(device, shaderArchive_.path(), mode);
   if (!pipeline::shaderSourceDebugEnvIsDefault()) shaderArchive_.poisonSave();
   id<MTLDevice> mtlDev = metal_direct::mtlDevice(device_);
-  queue_ = metal_direct::adoptNewRetained<WMT::CommandQueue>([mtlDev newCommandQueue]);
-  if (!queue_) return;
-  queueView_ = WMT::CommandQueue{queue_.handle};
-  crossCbEvent_ = metal_direct::adoptNewRetained<WMT::Event>([mtlDev newEvent]);
-  residencySet_.init(device_, queueView_);
+  residencySet_.init(device_);
+  if (!residencySet_.active()) {
+    util::logf(util::LogLevel::Error, "dxmt9-metal4",
+               "MTLResidencySet unavailable; Metal 4 requires macOS 26+ Apple Silicon");
+    return;
+  }
+  metal4_ = metal4::Metal4Context::create(device_, &residencySet_);
+  if (!metal4_) {
+    util::logf(util::LogLevel::Error, "dxmt9-metal4",
+               "MTL4CommandQueue unavailable; Metal 4 requires macOS 26+ Apple Silicon");
+    residencySet_.shutdown();
+    return;
+  }
   transientArena_.init(device_, &residencySet_);
   pool_.setHasUnifiedMemory([mtlDev hasUnifiedMemory] != NO);
   pool_.setSupportsApple3([mtlDev supportsFamily:MTLGPUFamilyApple3] != NO);
   pool_.setResidencySet(&residencySet_);
-  pool_.heapManager().init(device_, pool_.hasUnifiedMemory_, queueView_, &residencySet_);
-  if (metal4::metal4Requested() && residencySet_.active()) {
-    metal4_ = metal4::Metal4Context::create(device_, &residencySet_);
-  }
+  pool_.heapManager().init(device_, pool_.hasUnifiedMemory_, &residencySet_);
   initializer_ = std::make_unique<resources::Initializer>(*this, pool_, device_);
   directEncodeThread_ = std::thread([this] { runDirectWireEncodeLoop(); });
 }
 CommandQueue::~CommandQueue() {
   abortPresentOrdinalWaits();
-  if (queue_) (void)drainDirectEncodeQueue();
+  if (metal4_) (void)drainDirectEncodeQueue();
   directEncodeQueue_.requestShutdown();
   if (directEncodeThread_.joinable()) directEncodeThread_.join();
   initializer_.reset();
@@ -190,25 +194,15 @@ bool CommandQueue::readbackManagedTextureLevel(
     std::uint32_t pitch,
     std::uint32_t slicePitch,
     std::span<std::uint8_t> dst) {
-  if (!handle || !queue_ || !pool_.hasUnifiedMemory()) {
+  if (!handle || !metal4_ || !pool_.hasUnifiedMemory()) {
     return false;
   }
   if (!drainDirectEncodeQueue()) {
     return false;
   }
   const auto uploads = flushInitializerUploads();
-  if (uploads.didFlush && uploads.event && uploads.value > 0) {
-    auto cb = newCommandBuffer();
-    if (!cb) {
-      return false;
-    }
-    WMT::CommandBuffer cbView{cb.handle};
-    encodeCrossCbWait(cbView);
-    [metal_direct::mtlCommandBuffer(cbView)
-        encodeWaitForEvent:metal_direct::mtlEvent(uploads.event.handle)
-                     value:uploads.value];
-    commitCommandBufferWithCrossCbSignal(cbView);
-    [metal_direct::mtlCommandBuffer(cbView) waitUntilCompleted];
+  if (uploads.didFlush || uploads.value > 0) {
+    metal4_->waitUntilIdle();
   }
   return pool_.readbackSharedTextureLevel(
       handle, level, width, height, depth, pitch, slicePitch, dst);
@@ -221,7 +215,7 @@ void CommandQueue::initializeTextureZero(core::TextureHandle handle) {
 }
 
 core::HResult CommandQueue::generateTextureMipSublevels(core::TextureHandle handle) {
-  if (!handle || !queue_) {
+  if (!handle || !metal4_) {
     return core::D3DERR_INVALIDCALL;
   }
   if (initializer_) {
@@ -236,6 +230,10 @@ CommandQueue::InitializerFlush CommandQueue::flushInitializerUploads() {
   }
   auto result = initializer_->flushToWait();
   return {result.event, result.value, result.didFlush};
+}
+
+bool CommandQueue::hasPendingInitializerUploads() const noexcept {
+  return initializer_ && initializer_->hasPendingUploadsAcquire();
 }
 
 namespace {
@@ -258,91 +256,7 @@ bool encodeInlineTextureTrampoline(
           std::span<const std::uint8_t>(bytes, byteCount));
 }
 
-WMT::Reference<WMT::CommandBuffer> finalizeNewCommandBufferDirect(
-    id<MTLCommandBuffer> mtlCb) noexcept {
-  if (!mtlCb) {
-    return {};
-  }
-  perf::countCommandBuffer();
-  // M1: monotonic counter — newCommandBuffer is called from multiple
-  // sites (chunk encode, transfers, present split).
-  const auto id = gCommandBufferLabelCounter.fetch_add(1, std::memory_order_relaxed);
-  [mtlCb setLabel:[NSString stringWithFormat:@"cb_seq_%llu",
-                             static_cast<unsigned long long>(id)]];
-  return metal_direct::adoptAutoreleasedRetained<WMT::CommandBuffer>(mtlCb);
-}
-
 }  // namespace
-
-WMT::Reference<WMT::CommandBuffer> CommandQueue::newCommandBuffer() {
-  if (!queue_) {
-    return {};
-  }
-  @autoreleasepool {
-    return finalizeNewCommandBufferDirect([metal_direct::mtlCommandQueue(queueView_) commandBuffer]);
-  }
-}
-
-WMT::Reference<WMT::CommandBuffer> CommandQueue::newUnretainedCommandBuffer() {
-  if (!queue_) {
-    return {};
-  }
-  @autoreleasepool {
-    return finalizeNewCommandBufferDirect(
-        [metal_direct::mtlCommandQueue(queueView_) commandBufferWithUnretainedReferences]);
-  }
-}
-
-void CommandQueue::encodeCrossCbWait(WMT::CommandBuffer cb) {
-  if (!cb || !crossCbEvent_) {
-    return;
-  }
-  std::uint64_t value = 0;
-  {
-    std::lock_guard lock(crossCbMutex_);
-    value = crossCbSignalValue_;
-  }
-  if (value > 0) {
-    [metal_direct::mtlCommandBuffer(cb)
-        encodeWaitForEvent:metal_direct::mtlEvent(crossCbEvent_.handle)
-                     value:value];
-  }
-}
-
-void CommandQueue::commitCommandBufferWithCrossCbSignal(WMT::CommandBuffer cb) {
-  if (!cb) {
-    return;
-  }
-  id<MTLCommandBuffer> mtlCb = metal_direct::mtlCommandBuffer(cb);
-  std::lock_guard lock(crossCbMutex_);
-  if (crossCbEvent_) {
-    const std::uint64_t signalValue = ++crossCbSignalValue_;
-    [mtlCb encodeSignalEvent:metal_direct::mtlEvent(crossCbEvent_.handle)
-                       value:signalValue];
-  }
-  [mtlCb commit];
-}
-
-std::uint64_t CommandQueue::commitMetal4WithCrossCbSync(
-    metal4::Metal4ActiveRecording& rec,
-    obj_handle_t initEvent,
-    std::uint64_t initValue,
-    obj_handle_t drawable,
-    double minPresentDuration,
-    metal4::Metal4Context::CommitCompletionFn onComplete) {
-  if (!metal4_) {
-    return 0;
-  }
-  std::lock_guard lock(crossCbMutex_);
-  const obj_handle_t crossEvent =
-      crossCbEvent_ ? crossCbEvent_.handle : NULL_OBJECT_HANDLE;
-  const std::uint64_t waitVal = crossCbSignalValue_;
-  const std::uint64_t signalVal = crossEvent ? ++crossCbSignalValue_ : 0u;
-  return metal4_->commitCommandBuffer(
-      rec, crossEvent, waitVal, initEvent, initValue, crossEvent, signalVal,
-      drawable, minPresentDuration, std::move(onComplete));
-}
-
 
 bool CommandQueue::drainDirectEncodeQueue() {
   directEncodeQueue_.requestFlush();
