@@ -43,6 +43,9 @@ Validation and audit scripts. Entries are wired into Meson tests under
   hygiene (no CRLF/trailing whitespace, no new tabs, `#pragma once`, no PE-side
   Apple/Metal includes, no unix-side `WMTMemoryPointer` dereferences; test
   `dxmt9-code-style-audit`).
+- `run_clang_tidy_diff.py` — runs `.clang-tidy` across changed or specified
+  C/C++/ObjC++ files, routing Darwin sources to `build/` and Windows PE sources
+  to `build-win32-x64-builtin/` (`mise run lint:tidy`).
 - `audit_perf_docs_sources.py` — checks changed `docs/perfomance` leaves and
   current `accepted-verdict` leaves (including on a clean tree). It parses the
   supported semicolon/comma source syntax and simple `{a,b}` expansion, then

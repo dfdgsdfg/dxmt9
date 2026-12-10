@@ -37,11 +37,10 @@ conventions, not feature requirements; durable behavior belongs in `specs/`.
   native build. Warnings should be treated as real review issues even though
   `werror` is not enabled by default.
 - `.editorconfig`, `.clang-format` (diff-only via `git clang-format --diff` or
-  `mise run lint:format-diff`), `.clang-format-ignore`, and
-  `scripts/check/audit_code_style.py` (`dxmt9-code-style-audit` /
-  `mise run lint:style`) are configured. `.clang-tidy` is not yet configured.
-  Do not mass-format existing files; keep formatting edits scoped to changed
-  lines.
+  `mise run lint:format-diff`), `.clang-format-ignore`, `.git-blame-ignore-revs`,
+  `.clang-tidy` (`mise run lint:tidy`), and `scripts/check/audit_code_style.py`
+  (`dxmt9-code-style-audit` / `mise run lint:style`) are configured. Do not
+  mass-format existing files; keep formatting edits scoped to changed lines.
 - Run focused tests through Meson. For docs/rules only, `git diff --check` is
   enough unless the change affects generated tooling.
 

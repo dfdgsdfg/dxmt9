@@ -16,4 +16,8 @@ run = "scripts/run_python.sh scripts/check/audit_code_style.py"
 
 [tasks."lint:format-diff"]
 description = "Check formatting of modified C/C++/ObjC++ lines against .clang-format"
-run = "git clang-format --diff -- include src"
+run = "git clang-format --diff -- include src tests tools benchmarks"
+
+[tasks."lint:tidy"]
+description = "Run clang-tidy on changed C/C++/ObjC++ files"
+run = "scripts/run_python.sh scripts/check/run_clang_tidy_diff.py"
