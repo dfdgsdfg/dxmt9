@@ -932,11 +932,15 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildFi
   }
   perf::countPipelineCacheMiss(perf::PipelineKind::Fill);
   const u32 sampleCountVal = key.sampleCount;
-  auto shared = submitPipelineBuild([device, pixelFormat, sampleCountVal, archive]() mutable {
-    auto vsLib =
-        shaders::makeLibrary(device, shaders::makeGenericVertexSource(shaders::makeHash("fill")));
-    auto fsLib =
-        shaders::makeLibrary(device, shaders::makeFillFragmentSource(shaders::makeHash("fill")));
+  const u64 fillHash = shaders::makeHash("fill");
+  const auto vsSrc = shaders::makeGenericVertexSource(fillHash);
+  const auto fsSrc = shaders::makeFillFragmentSource(fillHash);
+  auto vsLibFut = getOrSubmitSourceLibraryLocked(*this, device, shaders::makeHash(vsSrc), vsSrc);
+  auto fsLibFut = getOrSubmitSourceLibraryLocked(*this, device, shaders::makeHash(fsSrc), fsSrc);
+  auto shared = submitPipelineBuild([device, pixelFormat, sampleCountVal, archive, vsLibFut,
+                                     fsLibFut]() mutable {
+    auto vsLib = vsLibFut.get();
+    auto fsLib = fsLibFut.get();
     if (!vsLib || !fsLib) {
       return WMT::Reference<WMT::RenderPipelineState>{};
     }
@@ -988,12 +992,14 @@ Cache::getOrBuildDepthStencilClearPipeline(WMT::Reference<WMT::Device> device, u
   }
   perf::countPipelineCacheMiss(perf::PipelineKind::Fill);
   const u32 sampleCountVal = key.sampleCount;
-  const auto source = shaders::makeDepthStencilClearFragmentSource(writeDepth, key.hash);
+  const auto vsSrc = shaders::makeGenericVertexSource(shaders::makeHash("depth_clear"));
+  const auto fsSrc = shaders::makeDepthStencilClearFragmentSource(writeDepth, key.hash);
+  auto vsLibFut = getOrSubmitSourceLibraryLocked(*this, device, shaders::makeHash(vsSrc), vsSrc);
+  auto fsLibFut = getOrSubmitSourceLibraryLocked(*this, device, shaders::makeHash(fsSrc), fsSrc);
   auto shared = submitPipelineBuild(
-      [device, depthFormat, stencilFormat, sampleCountVal, source, archive]() mutable {
-        auto vsLib = shaders::makeLibrary(
-            device, shaders::makeGenericVertexSource(shaders::makeHash("depth_clear")));
-        auto fsLib = shaders::makeLibrary(device, source);
+      [device, depthFormat, stencilFormat, sampleCountVal, vsLibFut, fsLibFut, archive]() mutable {
+        auto vsLib = vsLibFut.get();
+        auto fsLib = fsLibFut.get();
         if (!vsLib || !fsLib) {
           return WMT::Reference<WMT::RenderPipelineState>{};
         }
@@ -1042,40 +1048,44 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildSt
   }
   perf::countPipelineCacheMiss(perf::PipelineKind::Stretch);
   const u32 sampleCountVal = key.sampleCount;
-  auto shared = submitPipelineBuild([device, sampleCountVal, pixelFormat, archive]() mutable {
-    auto vsLib = shaders::makeLibrary(
-        device, shaders::makeTexturedVertexSource(shaders::makeHash("stretch")));
-    auto fsLib = shaders::makeLibrary(
-        device, shaders::makeTexturedFragmentSource(shaders::makeHash("stretch")));
-    if (!vsLib || !fsLib) return WMT::Reference<WMT::RenderPipelineState>{};
-    auto vs = metal_direct::newFunctionDirect(vsLib, "dxmt9_vs");
-    auto fs = metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
-    WMTRenderPipelineInfo info{};
-    info.max_tessellation_factor = 1;
-    info.vertex_function = vs.handle;
-    info.fragment_function = fs.handle;
-    info.raster_sample_count = sampleCountVal;
-    info.colors[0].pixel_format = static_cast<WMTPixelFormat>(pixelFormat);
-    info.colors[0].write_mask = WMTColorWriteMaskAll;
-    info.rasterization_enabled = true;
-    WMT::BinaryArchive archiveRef =
-        (archive && *archive) ? WMT::BinaryArchive{(*archive).handle} : WMT::BinaryArchive{};
-    perf::countPipelineBuild(perf::PipelineKind::Stretch);
-    bool archiveHit = false;
-    auto pso = compileRenderPipelineWithArchiveLookup(device, info, archiveRef, archiveHit);
-    if (pso && !archiveHit) {
-      archive_prewarm::noteArchiveEntryCompiled();
-    }
-    if (pso) {
-      @autoreleasepool {
-        metal_direct::setPipelineLabelDirect(
-            pso, [NSString stringWithFormat:@"pso_stretch_fmt%u_msaa%u",
-                                            static_cast<unsigned>(pixelFormat),
-                                            static_cast<unsigned>(sampleCountVal)]);
-      }
-    }
-    return pso;
-  });
+  const u64 stretchHash = shaders::makeHash("stretch");
+  const auto vsSrc = shaders::makeTexturedVertexSource(stretchHash);
+  const auto fsSrc = shaders::makeTexturedFragmentSource(stretchHash);
+  auto vsLibFut = getOrSubmitSourceLibraryLocked(*this, device, shaders::makeHash(vsSrc), vsSrc);
+  auto fsLibFut = getOrSubmitSourceLibraryLocked(*this, device, shaders::makeHash(fsSrc), fsSrc);
+  auto shared = submitPipelineBuild(
+      [device, sampleCountVal, pixelFormat, archive, vsLibFut, fsLibFut]() mutable {
+        auto vsLib = vsLibFut.get();
+        auto fsLib = fsLibFut.get();
+        if (!vsLib || !fsLib) return WMT::Reference<WMT::RenderPipelineState>{};
+        auto vs = metal_direct::newFunctionDirect(vsLib, "dxmt9_vs");
+        auto fs = metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
+        WMTRenderPipelineInfo info{};
+        info.max_tessellation_factor = 1;
+        info.vertex_function = vs.handle;
+        info.fragment_function = fs.handle;
+        info.raster_sample_count = sampleCountVal;
+        info.colors[0].pixel_format = static_cast<WMTPixelFormat>(pixelFormat);
+        info.colors[0].write_mask = WMTColorWriteMaskAll;
+        info.rasterization_enabled = true;
+        WMT::BinaryArchive archiveRef =
+            (archive && *archive) ? WMT::BinaryArchive{(*archive).handle} : WMT::BinaryArchive{};
+        perf::countPipelineBuild(perf::PipelineKind::Stretch);
+        bool archiveHit = false;
+        auto pso = compileRenderPipelineWithArchiveLookup(device, info, archiveRef, archiveHit);
+        if (pso && !archiveHit) {
+          archive_prewarm::noteArchiveEntryCompiled();
+        }
+        if (pso) {
+          @autoreleasepool {
+            metal_direct::setPipelineLabelDirect(
+                pso, [NSString stringWithFormat:@"pso_stretch_fmt%u_msaa%u",
+                                                static_cast<unsigned>(pixelFormat),
+                                                static_cast<unsigned>(sampleCountVal)]);
+          }
+        }
+        return pso;
+      });
   this->stretch.emplace(key, Entry{shared});
   return shared;
 }
@@ -1913,6 +1923,7 @@ ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
   }
   key.depthFormat = depthFormat;
   key.stencilFormat = stencilFormat;
+  key.airBackend = shaders::useAirShaderBackend();
   return key;
 }
 

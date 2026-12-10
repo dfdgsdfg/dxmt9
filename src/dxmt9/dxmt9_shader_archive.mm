@@ -18,44 +18,7 @@
 namespace dxmt9::shaders {
 
 WMT::Reference<WMT::Library> makeLibrary(WMT::Device& device, const std::string& source) {
-  id<MTLDevice> mtlDev = metal_direct::mtlDevice(device);
-  if (!mtlDev || source.empty()) {
-    return {};
-  }
-  @autoreleasepool {
-    NSString* nsSrc = [[NSString alloc] initWithBytes:source.data()
-                                               length:source.size()
-                                             encoding:NSUTF8StringEncoding];
-    if (!nsSrc) {
-      return {};
-    }
-    MTLCompileOptions* options = [MTLCompileOptions new];
-    constexpr auto profile = dxmt9::shader::kCompileProfile;
-    if (@available(macOS 15.0, *)) {
-      options.languageVersion = static_cast<MTLLanguageVersion>(profile.languageVersion);
-      options.mathMode = static_cast<MTLMathMode>(profile.mathMode);
-      options.mathFloatingPointFunctions =
-          static_cast<MTLMathFloatingPointFunctions>(profile.mathFunctions);
-    } else {
-      if (@available(macOS 14.0, *)) {
-        options.languageVersion = MTLLanguageVersion3_1;
-      } else if (@available(macOS 13.0, *)) {
-        options.languageVersion = MTLLanguageVersion3_0;
-      } else {
-        options.languageVersion = MTLLanguageVersion2_4;
-      }
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-      options.fastMathEnabled = YES;
-#pragma clang diagnostic pop
-    }
-    options.preserveInvariance = profile.preserveInvariance;
-    NSError* error = nil;
-    id<MTLLibrary> lib = [mtlDev newLibraryWithSource:nsSrc options:options error:&error];
-    [nsSrc release];
-    [options release];
-    return metal_direct::adoptNewRetained<WMT::Library>(lib);
-  }
+  return metal_async::compileLibrarySync(device, source);
 }
 
 WMT::Reference<WMT::Library> makeLibraryFromData(WMT::Device& device,

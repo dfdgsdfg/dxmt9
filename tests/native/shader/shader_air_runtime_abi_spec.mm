@@ -212,6 +212,7 @@ id<MTLSamplerState> makeSampler(id<MTLDevice> dev, bool linear = true) {
   sd.sAddressMode = MTLSamplerAddressModeClampToEdge;
   sd.tAddressMode = MTLSamplerAddressModeClampToEdge;
   sd.rAddressMode = MTLSamplerAddressModeClampToEdge;
+  sd.supportArgumentBuffers = YES;
   return [dev newSamplerStateWithDescriptor:sd];
 }
 
@@ -993,6 +994,7 @@ std::vector<u8> drawRuntimeMslAndReadback(id<MTLDevice> dev, id<MTLCommandQueue>
   sd.minFilter = MTLSamplerMinMagFilterNearest;
   sd.magFilter = MTLSamplerMinMagFilterNearest;
   sd.mipFilter = MTLSamplerMipFilterNearest;
+  sd.supportArgumentBuffers = YES;
   id<MTLSamplerState> samp = [dev newSamplerStateWithDescriptor:sd];
 
   id<MTLBuffer> ffpVsBuf = [dev newBufferWithBytes:&ffpVs
