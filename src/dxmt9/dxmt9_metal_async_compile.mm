@@ -9,6 +9,7 @@
 #include <cstring>
 #include <dispatch/dispatch.h>
 #include <mutex>
+#include <unordered_map>
 #include <utility>
 
 namespace dxmt9::metal_async {
@@ -25,6 +26,39 @@ std::mutex& binaryArchiveMutex() {
   return m;
 }
 
+// Per-MTLDevice cached Metal 4 MTL4Compiler (NS_SWIFT_SENDABLE / thread-safe).
+// Retained for process lifetime alongside MTLDevice.
+API_AVAILABLE(macos(26.0))
+id<MTL4Compiler> getOrCreateMetal4Compiler(id<MTLDevice> mtlDevice) {
+  if (!mtlDevice) {
+    return nil;
+  }
+  static std::mutex compilerMutex;
+  static std::unordered_map<const void*, id<MTL4Compiler>> compilers;
+  const void* key = (__bridge const void*)mtlDevice;
+  {
+    std::lock_guard lock(compilerMutex);
+    if (auto it = compilers.find(key); it != compilers.end()) {
+      return it->second;
+    }
+  }
+  MTL4CompilerDescriptor* desc = [[MTL4CompilerDescriptor alloc] init];
+  desc.label = @"dxmt9.mtl4_compiler";
+  NSError* err = nil;
+  id<MTL4Compiler> created = [mtlDevice newCompilerWithDescriptor:desc error:&err];
+  [desc release];
+  if (!created) {
+    return nil;
+  }
+  std::lock_guard lock(compilerMutex);
+  auto [it, inserted] = compilers.emplace(key, created);
+  if (!inserted) {
+    [created release];
+    return it->second;
+  }
+  return created;
+}
+
 MTLPixelFormat toMetalPixelFormat(enum WMTPixelFormat format) noexcept {
   return static_cast<MTLPixelFormat>(format & ~WMTPixelFormatCustomSwizzle);
 }
@@ -32,24 +66,10 @@ MTLPixelFormat toMetalPixelFormat(enum WMTPixelFormat format) noexcept {
 MTLCompileOptions* newCompileOptions() {
   constexpr auto profile = dxmt9::shader::kCompileProfile;
   MTLCompileOptions* options = [MTLCompileOptions new];
-  if (@available(macOS 15.0, *)) {
-    options.languageVersion = static_cast<MTLLanguageVersion>(profile.languageVersion);
-    options.mathMode = static_cast<MTLMathMode>(profile.mathMode);
-    options.mathFloatingPointFunctions =
-        static_cast<MTLMathFloatingPointFunctions>(profile.mathFunctions);
-  } else {
-    if (@available(macOS 14.0, *)) {
-      options.languageVersion = MTLLanguageVersion3_1;
-    } else if (@available(macOS 13.0, *)) {
-      options.languageVersion = MTLLanguageVersion3_0;
-    } else {
-      options.languageVersion = MTLLanguageVersion2_4;
-    }
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-    options.fastMathEnabled = YES;
-#pragma clang diagnostic pop
-  }
+  options.languageVersion = static_cast<MTLLanguageVersion>(profile.languageVersion);
+  options.mathMode = static_cast<MTLMathMode>(profile.mathMode);
+  options.mathFloatingPointFunctions =
+      static_cast<MTLMathFloatingPointFunctions>(profile.mathFunctions);
   options.preserveInvariance = profile.preserveInvariance;
   return options;
 }
@@ -205,38 +225,76 @@ bool useDirectAsyncMetalCompile() noexcept {
   return enabled;
 }
 
+WMT::Reference<WMT::Library> compileLibrarySync(WMT::Device device, const std::string& source) {
+  id<MTLDevice> mtlDevice = metal_direct::mtlDevice(device);
+  if (!mtlDevice || source.empty()) {
+    return {};
+  }
+  if (@available(macOS 26.0, *)) {
+    @autoreleasepool {
+      id<MTL4Compiler> compiler = getOrCreateMetal4Compiler(mtlDevice);
+      NSString* nsSrc = [[NSString alloc] initWithBytes:source.data()
+                                                 length:source.size()
+                                               encoding:NSUTF8StringEncoding];
+      if (!compiler || !nsSrc) {
+        if (nsSrc) [nsSrc release];
+        return {};
+      }
+      MTLCompileOptions* options = newCompileOptions();
+      MTL4LibraryDescriptor* libDesc = [[MTL4LibraryDescriptor alloc] init];
+      libDesc.source = nsSrc;
+      libDesc.options = options;
+      NSError* error = nil;
+      id<MTLLibrary> lib = [compiler newLibraryWithDescriptor:libDesc error:&error];
+      [libDesc release];
+      [options release];
+      [nsSrc release];
+      return metal_direct::adoptNewRetained<WMT::Library>(lib);
+    }
+  }
+  return {};
+}
+
 void compileLibraryAsync(WMT::Reference<WMT::Device> device, std::string source,
                          std::function<void(WMT::Reference<WMT::Library>)> onDone) {
   if (!device || source.empty()) {
     if (onDone) onDone({});
     return;
   }
-  @autoreleasepool {
-    id<MTLDevice> mtlDevice = metal_direct::mtlDevice(WMT::Device{device.handle});
-    NSString* nsSrc = [[NSString alloc] initWithBytes:source.data()
-                                               length:source.size()
-                                             encoding:NSUTF8StringEncoding];
-    if (!mtlDevice || !nsSrc) {
-      if (nsSrc) [nsSrc release];
-      if (onDone) onDone({});
-      return;
+  if (@available(macOS 26.0, *)) {
+    @autoreleasepool {
+      id<MTLDevice> mtlDevice = metal_direct::mtlDevice(WMT::Device{device.handle});
+      id<MTL4Compiler> compiler = getOrCreateMetal4Compiler(mtlDevice);
+      NSString* nsSrc = [[NSString alloc] initWithBytes:source.data()
+                                                 length:source.size()
+                                               encoding:NSUTF8StringEncoding];
+      if (!compiler || !nsSrc) {
+        if (nsSrc) [nsSrc release];
+        if (onDone) onDone({});
+        return;
+      }
+      MTLCompileOptions* options = newCompileOptions();
+      MTL4LibraryDescriptor* libDesc = [[MTL4LibraryDescriptor alloc] init];
+      libDesc.source = nsSrc;
+      libDesc.options = options;
+      auto* ctx = new AsyncLibContext{std::move(device), std::move(onDone)};
+      (void)[compiler newLibraryWithDescriptor:libDesc
+                             completionHandler:^(id<MTLLibrary> library, NSError* error) {
+                               (void)error;
+                               WMT::Reference<WMT::Library> ref =
+                                   metal_direct::adoptAutoreleasedRetained<WMT::Library>(library);
+                               if (ctx->onDone) {
+                                 ctx->onDone(std::move(ref));
+                               }
+                               delete ctx;
+                             }];
+      [libDesc release];
+      [options release];
+      [nsSrc release];
     }
-    MTLCompileOptions* options = newCompileOptions();
-    auto* ctx = new AsyncLibContext{std::move(device), std::move(onDone)};
-    [mtlDevice newLibraryWithSource:nsSrc
-                            options:options
-                  completionHandler:^(id<MTLLibrary> library, NSError* error) {
-                    (void)error;
-                    WMT::Reference<WMT::Library> ref =
-                        metal_direct::adoptAutoreleasedRetained<WMT::Library>(library);
-                    if (ctx->onDone) {
-                      ctx->onDone(std::move(ref));
-                    }
-                    delete ctx;
-                  }];
-    [options release];
-    [nsSrc release];
+    return;
   }
+  if (onDone) onDone({});
 }
 
 void compileRenderPipelineAsync(

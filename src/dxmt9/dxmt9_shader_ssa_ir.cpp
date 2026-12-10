@@ -4337,9 +4337,23 @@ ShaderPrecisionPlan inferPrecision(const IrModule& mod, bool enablePartialPrecis
     return plan;
   }
 
+  // Only promote values when the shader explicitly contains D3DSPDM_PARTIALPRECISION
+  // (`_pp`) instructions; non-`_pp` shaders keep exact FP32 constants and arithmetic.
+  bool anyPartialHint = false;
+  for (const auto& inst : mod.instructions) {
+    if (!inst.dead && inst.type.isFloat() && inst.precision == PrecisionHint::Partial) {
+      anyPartialHint = true;
+      break;
+    }
+  }
+  if (!anyPartialHint) {
+    plan.converged = true;
+    return plan;
+  }
+
   // Initialize values that have Partial precision hint (`_pp`) as Half candidates;
-  // constants and structural swizzles/extracts/constructs start optimistic (Half)
-  // and converge monotonically toward Float.
+  // constants start optimistic (Half) only when feeding `_pp` ops and converge
+  // monotonically toward Float if any Float consumer reads them.
   for (u32 i = 0; i < mod.instructions.size(); ++i) {
     const auto& inst = mod.instructions[i];
     if (!inst.type.isFloat()) {
@@ -4408,7 +4422,19 @@ ShaderPrecisionPlan inferPrecision(const IrModule& mod, bool enablePartialPrecis
         }
       }
 
-      if (inst.type.isFloat() && plan.valuePrecision[i] == Precision::Half) {
+      if (inst.type.isFloat() && plan.valuePrecision[i] == Precision::Float) {
+        // Any FP32 consumer reading a literal constant promotes that literal back
+        // to FP32 so FP32 arithmetic never receives truncated FP16 constants.
+        ops.clear();
+        collectOperands(inst.payload, ops);
+        for (ValueId op : ops) {
+          if (op.valid() &&
+              (std::holds_alternative<ConstFloat>(mod.instructions[op.id].payload) ||
+               std::holds_alternative<ConstFloat4>(mod.instructions[op.id].payload))) {
+            changed |= forceFloat(op);
+          }
+        }
+      } else if (inst.type.isFloat() && plan.valuePrecision[i] == Precision::Half) {
         if (std::holds_alternative<LoadInput>(inst.payload) ||
             std::holds_alternative<LoadConstFloat>(inst.payload) ||
             std::holds_alternative<LoadRuntimeUniform>(inst.payload) ||

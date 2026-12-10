@@ -11,6 +11,8 @@ namespace dxmt9::metal_async {
 
 bool useDirectAsyncMetalCompile() noexcept;
 
+WMT::Reference<WMT::Library> compileLibrarySync(WMT::Device device, const std::string& source);
+
 void compileLibraryAsync(WMT::Reference<WMT::Device> device, std::string source,
                          std::function<void(WMT::Reference<WMT::Library>)> onDone);
 

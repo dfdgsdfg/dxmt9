@@ -72,14 +72,7 @@ fragment DepthOut dxmt9_d24x8_seed_fs(
 }
 )msl";
   D24X8ConversionPipelines result;
-  @autoreleasepool {
-    NSError* error = nil;
-    id<MTLLibrary> lib = [metal_direct::mtlDevice(device)
-        newLibraryWithSource:[NSString stringWithUTF8String:kSource]
-                     options:nil
-                       error:&error];
-    result.library = metal_direct::adoptNewRetained<WMT::Library>(lib);
-  }
+  result.library = metal_async::compileLibrarySync(device, kSource);
   if (!result.library) return {};
   auto vertex = metal_direct::newFunctionDirect(result.library, "dxmt9_d24x8_snapshot_vs");
   auto capture = metal_direct::newFunctionDirect(result.library, "dxmt9_d24x8_capture_fs");
