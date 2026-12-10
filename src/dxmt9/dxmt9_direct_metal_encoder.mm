@@ -69,7 +69,7 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters, bool si
     if (!activeCommandBuffer_ && !activeMetal4_.valid()) {
       activeCbHasEncodedWork_ = false;
     }
-    chunkPrefixFailed_ = std::make_shared<std::atomic<bool>>(false);
+    chunkPrefixFailed_.reset();
   }
   if (queue_.usesMetal4()) {
     if (activeMetal4_.valid()) {
@@ -186,9 +186,12 @@ bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
       resetIntraCbHazardState();
       return true;
     }
-    auto inlineCopies = std::make_shared<std::vector<resources::Pool::StagingCopy>>(
-        std::move(cbInlineStagingCopies_));
-    cbInlineStagingCopies_.clear();
+    std::shared_ptr<std::vector<resources::Pool::StagingCopy>> inlineCopies;
+    if (!cbInlineStagingCopies_.empty()) {
+      inlineCopies = std::make_shared<std::vector<resources::Pool::StagingCopy>>(
+          std::move(cbInlineStagingCopies_));
+      cbInlineStagingCopies_.clear();
+    }
     auto visBuffers = std::move(cbVisibilityBuffers_);
     cbVisibilityBuffers_.clear();
     activeCbVisibility_ = {};
@@ -203,7 +206,7 @@ bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
         NULL_OBJECT_HANDLE, 0.0,
         [inlineCopies, visBuffers = std::move(visBuffers), visPool, queue](
             bool ok, double, double) mutable {
-          inlineCopies->clear();
+          if (inlineCopies) inlineCopies->clear();
           if (!visBuffers.empty()) {
             returnVisibilityBuffersToPool(visPool, std::move(visBuffers));
           }
@@ -230,9 +233,12 @@ bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
     resetIntraCbHazardState();
     return true;
   }
-  auto inlineCopies = std::make_shared<std::vector<resources::Pool::StagingCopy>>(
-      std::move(cbInlineStagingCopies_));
-  cbInlineStagingCopies_.clear();
+  std::shared_ptr<std::vector<resources::Pool::StagingCopy>> inlineCopies;
+  if (!cbInlineStagingCopies_.empty()) {
+    inlineCopies = std::make_shared<std::vector<resources::Pool::StagingCopy>>(
+        std::move(cbInlineStagingCopies_));
+    cbInlineStagingCopies_.clear();
+  }
   auto visBuffers = std::move(cbVisibilityBuffers_);
   cbVisibilityBuffers_.clear();
   activeCbVisibility_ = {};
@@ -243,7 +249,7 @@ bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
   queue_.noteOrphanBlitSubmitted();
   [native addCompletedHandler:^(id<MTLCommandBuffer> completed) {
     const bool ok = completed.status == MTLCommandBufferStatusCompleted;
-    inlineCopies->clear();
+    if (inlineCopies) inlineCopies->clear();
     if (!visBuffers.empty()) {
       auto owned = visBuffers;
       returnVisibilityBuffersToPool(visPool, std::move(owned));
@@ -280,9 +286,12 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
         activeCbVisibilityNextSlot_ = 0;
         const auto visPool = visibilityPool_;
         const bool recordPerf = countersEnabled_;
-        auto inlineCopies = std::make_shared<std::vector<resources::Pool::StagingCopy>>(
-            std::move(cbInlineStagingCopies_));
-        cbInlineStagingCopies_.clear();
+        std::shared_ptr<std::vector<resources::Pool::StagingCopy>> inlineCopies;
+        if (!cbInlineStagingCopies_.empty()) {
+          inlineCopies = std::make_shared<std::vector<resources::Pool::StagingCopy>>(
+              std::move(cbInlineStagingCopies_));
+          cbInlineStagingCopies_.clear();
+        }
         if (!chunkPrefixFailed_) {
           chunkPrefixFailed_ = std::make_shared<std::atomic<bool>>(false);
         }
@@ -295,7 +304,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
             [contributions, visBuffers = std::move(visBuffers), visPool, recordPerf,
              inlineCopies, prefixFailed, seq](
                 bool ok, double gpuStart, double gpuEnd) mutable {
-              inlineCopies->clear();
+              if (inlineCopies) inlineCopies->clear();
               if (!ok && prefixFailed) {
                 prefixFailed->store(true, std::memory_order_release);
               }
@@ -373,9 +382,12 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
     const auto visPool = visibilityPool_;
     CommandQueue* queue = &queue_;
     const auto prefixFailed = std::move(chunkPrefixFailed_);
-    auto inlineCopies = std::make_shared<std::vector<resources::Pool::StagingCopy>>(
-        std::move(cbInlineStagingCopies_));
-    cbInlineStagingCopies_.clear();
+    std::shared_ptr<std::vector<resources::Pool::StagingCopy>> inlineCopies;
+    if (!cbInlineStagingCopies_.empty()) {
+      inlineCopies = std::make_shared<std::vector<resources::Pool::StagingCopy>>(
+          std::move(cbInlineStagingCopies_));
+      cbInlineStagingCopies_.clear();
+    }
     const bool recordPerf = countersEnabled_;
     retireCbRingSpans(seq, true, false);
     queue_.commitResidencySetIfDirty();
@@ -385,7 +397,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
         [contributions, visBuffers = std::move(visBuffers), visPool, queue, prefixFailed,
          inlineCopies, recordPerf, seq, present, ordinal](
             bool selfOk, double gpuStart, double gpuEnd) mutable {
-          inlineCopies->clear();
+          if (inlineCopies) inlineCopies->clear();
           if (!contributions.empty()) {
             resolveOcclusionContributions(contributions, selfOk);
           }
@@ -426,9 +438,12 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       activeCbVisibilityNextSlot_ = 0;
       const auto visPool = visibilityPool_;
       const bool recordPerf = countersEnabled_;
-      auto inlineCopies = std::make_shared<std::vector<resources::Pool::StagingCopy>>(
-          std::move(cbInlineStagingCopies_));
-      cbInlineStagingCopies_.clear();
+      std::shared_ptr<std::vector<resources::Pool::StagingCopy>> inlineCopies;
+      if (!cbInlineStagingCopies_.empty()) {
+        inlineCopies = std::make_shared<std::vector<resources::Pool::StagingCopy>>(
+            std::move(cbInlineStagingCopies_));
+        cbInlineStagingCopies_.clear();
+      }
       if (!chunkPrefixFailed_) {
         chunkPrefixFailed_ = std::make_shared<std::atomic<bool>>(false);
       }
@@ -436,7 +451,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       id<MTLCommandBuffer> native = (__bridge id<MTLCommandBuffer>)(void*)activeCommandBuffer_.handle;
       [native addCompletedHandler:^(id<MTLCommandBuffer> completed) {
         const bool ok = completed.status == MTLCommandBufferStatusCompleted;
-        inlineCopies->clear();
+        if (inlineCopies) inlineCopies->clear();
         if (!ok && prefixFailed) {
           prefixFailed->store(true, std::memory_order_release);
         }
@@ -512,14 +527,17 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
   CommandQueue* queue = &queue_;
   const auto prefix = committedPrefixFence_;
   const auto prefixFailed = std::move(chunkPrefixFailed_);
-  auto inlineCopies = std::make_shared<std::vector<resources::Pool::StagingCopy>>(
-      std::move(cbInlineStagingCopies_));
-  cbInlineStagingCopies_.clear();
+  std::shared_ptr<std::vector<resources::Pool::StagingCopy>> inlineCopies;
+  if (!cbInlineStagingCopies_.empty()) {
+    inlineCopies = std::make_shared<std::vector<resources::Pool::StagingCopy>>(
+        std::move(cbInlineStagingCopies_));
+    cbInlineStagingCopies_.clear();
+  }
   const bool recordPerf = countersEnabled_;
   id<MTLCommandBuffer> native = (__bridge id<MTLCommandBuffer>)(void*)activeCommandBuffer_.handle;
   [native addCompletedHandler:^(id<MTLCommandBuffer> completed) {
     const bool selfOk = completed.status == MTLCommandBufferStatusCompleted;
-    inlineCopies->clear();
+    if (inlineCopies) inlineCopies->clear();
     if (!contributions.empty()) {
       resolveOcclusionContributions(contributions, selfOk);
     }

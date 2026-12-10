@@ -832,8 +832,7 @@ extern "C" D9CBuffer* dxmt9c_device_create_index_buffer_shared(D9CDevice* d, uin
   out->desc.fvf = 0;
   out->desc.format = fmt;
   if (d->directWireEnabled) {
-    std::lock_guard lock(d->directMetadataMutex);
-    d->directIndexTypes[buf->handle().value] = idxTypeFromD3D(fmt);
+    d->directIndexTypes.set(buf->handle().value, idxTypeFromD3D(fmt));
     d->directMetadataEpoch.fetch_add(1u, std::memory_order_release);
   }
   out->sharedOpened = static_cast<bool>(sharedSource);
@@ -1533,9 +1532,8 @@ extern "C" uint32_t dxmt9c_texture_set_lod(D9CTexture* t, uint32_t lod) {
   t->waitAllPendingUploads();
   if (t->device && t->device->directWireEnabled) {
     if (!dxmt9::d3d9::drainDirectQueue(t->device, "direct-set-lod")) return t->obj->lod();
-    std::lock_guard lock(t->device->directMetadataMutex);
     const auto previous = t->obj->setLod(lod);
-    t->device->directTextureLods[t->obj->handle().value] = t->obj->lod();
+    t->device->directTextureLods.set(t->obj->handle().value, t->obj->lod());
     t->device->directMetadataEpoch.fetch_add(1u, std::memory_order_release);
     return previous;
   }

@@ -388,7 +388,7 @@ void CommandQueue::completeOrphanBlit(bool succeeded) noexcept {
 
 bool CommandQueue::waitDirectEncodeSeq(std::uint64_t waitSeq) {
   if (!waitSeq || completedSeqIdAcquire() >= waitSeq)
-    return !directEncodeQueue_.progress().failStop;
+    return !directEncodeQueue_.isStoppedOrFailStoppedFast();
   if (directEncodedSeqId_.load(std::memory_order_acquire) < waitSeq) {
     directEncodeQueue_.requestFlush();
     (void)directEncodeQueue_.waitDrained();
@@ -400,7 +400,7 @@ bool CommandQueue::waitDirectEncodeSeq(std::uint64_t waitSeq) {
       return completedSeqIdAcquire() >= waitSeq || queryPendingTerminal_.load();
     });
   }
-  return !directEncodeQueue_.progress().failStop && completedSeqIdAcquire() >= waitSeq;
+  return !directEncodeQueue_.isStoppedOrFailStoppedFast() && completedSeqIdAcquire() >= waitSeq;
 }
 
 void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present,
@@ -416,9 +416,8 @@ void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present,
     presentCompletedCv_.notify_all();
     return;
   }
-  const auto progress = directEncodeQueue_.progress();
   if (!directEncodeQueue_.advanceWaterlineAndRetire(seq,
-      present ? seq : progress.presentCompletedSeqId)) {
+      present ? seq : directEncodeQueue_.presentCompletedSeqIdFast())) {
     return;
   }
   {

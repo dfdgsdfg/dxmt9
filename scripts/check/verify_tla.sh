@@ -72,12 +72,13 @@ normal_models=(
   Metal4CommandAllocatorAndSync
   TbdrBarrierLiveness
   ZeroCopyUmaRingAndRename
+  DenseResourceIdAndSpscQueue
 )
 
-expected_normal_count=62
+expected_normal_count=63
 expected_progress_count=4
-expected_counterexample_count=151
-expected_cfg_count=217
+expected_counterexample_count=153
+expected_cfg_count=220
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -272,6 +273,8 @@ counterexample_models=(
   "TbdrBarrierLiveness|.skip-war-wait.counterexample|Invariant NoWarHazardViolation is violated"
   "ZeroCopyUmaRingAndRename|.advance-before-gpu.counterexample|Invariant NoOverwriteGpuVisibleRingSlice is violated"
   "ZeroCopyUmaRingAndRename|.capture-after-upload.counterexample|Invariant InStreamRenameMatchesSerialOrder is violated"
+  "DenseResourceIdAndSpscQueue|.stale-generation-aba.counterexample|Invariant NoAbaStaleLookup is violated"
+  "DenseResourceIdAndSpscQueue|.retire-before-waterline.counterexample|Invariant NoRetireBeforeGpuWaterline is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept

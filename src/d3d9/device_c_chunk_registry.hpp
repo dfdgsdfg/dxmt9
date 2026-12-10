@@ -2,6 +2,8 @@
 
 #include "device_c_chunk_schema.hpp"
 
+#include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -24,6 +26,7 @@ class WireObjectRegistry {
                                               void*>);
 
   WireObjectRegistry();
+  ~WireObjectRegistry();
   WireObjectRegistry(const WireObjectRegistry&) = delete;
   WireObjectRegistry& operator=(const WireObjectRegistry&) = delete;
 
@@ -55,11 +58,31 @@ class WireObjectRegistry {
       std::vector<RetainedEntry>& out, RetainFn retain) const;
 
  private:
+  static constexpr std::size_t kPageShift = 8u;
+  static constexpr std::size_t kPageSize = std::size_t{1u} << kPageShift;  // 256
+  static constexpr std::size_t kPageMask = kPageSize - 1u;
+  static constexpr std::size_t kMaxPages = 4096u;  // 1,048,576 slots
+
+  static constexpr std::uint64_t kMetaOccupiedBit = std::uint64_t{1u} << 62u;
+  static constexpr std::uint64_t kMetaRetiredBit = std::uint64_t{1u} << 63u;
+
+  static constexpr std::uint64_t packMeta(std::uint32_t kind,
+                                          std::uint32_t generation,
+                                          bool occupied,
+                                          bool retired) noexcept {
+    return (retired ? kMetaRetiredBit : 0ull) |
+           (occupied ? kMetaOccupiedBit : 0ull) |
+           (static_cast<std::uint64_t>(kind & 0xffu) << 32u) |
+           static_cast<std::uint64_t>(generation);
+  }
+
   struct Slot {
-    void* object = nullptr;
-    std::uint32_t kind = 0u;
-    std::uint32_t generation = 1u;
-    bool retired = false;
+    std::atomic<std::uint64_t> meta{1ull};  // generation=1, occupied=0, retired=0
+    std::atomic<void*> object{nullptr};
+  };
+
+  struct SlotPage {
+    std::array<Slot, kPageSize> slots{};
   };
 
  public:
@@ -78,15 +101,19 @@ class WireObjectRegistry {
   }
 
  private:
-
+  const Slot* findLockFree(std::uint64_t objectId) const noexcept;
   const Slot* findLocked(std::uint64_t objectId) const;
   Slot* findLocked(std::uint64_t objectId);
-  static bool identityMatches(const Slot& slot, std::uint32_t kind,
-                              std::uint32_t generation);
+  static bool readVerifiedObjectLockFree(const Slot& slot, std::uint32_t kind,
+                                         std::uint32_t generation,
+                                         void*& outObject) noexcept;
+  static bool identityMatchesLocked(const Slot& slot, std::uint32_t kind,
+                                    std::uint32_t generation) noexcept;
 
   mutable std::mutex mutex_;
   std::uint32_t registryId_ = 0u;
-  std::vector<Slot> slots_;
+  std::array<std::atomic<SlotPage*>, kMaxPages> pages_{};
+  std::uint32_t nextSlot_ = 0u;
   std::vector<std::uint32_t> freeSlots_;
   std::size_t activeCount_ = 0u;
 };
