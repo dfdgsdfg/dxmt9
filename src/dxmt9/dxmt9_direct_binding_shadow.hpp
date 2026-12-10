@@ -57,6 +57,52 @@ struct DirectBindingShadow {
 
   void resetPass() noexcept { *this = {}; }
 
+  // Metal 4 argument tables (`vsTable` / `fsTable`) persist across render
+  // passes. Reset only per-encoder render state while preserving table slots
+  // (textures, samplers, vertex streams); aux passes call invalidateAuxFsSlot0.
+  void resetPassPreserveMetal4Tables() noexcept {
+    lastBoundPsoHandle = 0;
+    boundConstBufferHandle = {};
+    boundConstOffset = {};
+    hasBoundRasterizer = false;
+    lastFillMode = 0;
+    lastCullMode = 0;
+    lastDepthBiasBits = 0;
+    lastSlopeBiasBits = 0;
+    hasBoundViewport = false;
+    lastViewport = {};
+    hasBoundScissor = false;
+    lastScissor = {};
+    hasBoundStencilRef = false;
+    lastStencilRef = 0;
+    hasBoundBlendColor = false;
+    lastBlendColorRaw = 0;
+  }
+
+  void invalidateAuxFsSlot0(bool touchedTexSamp0) noexcept {
+    boundConstBufferHandle[1] = 0;
+    boundConstOffset[1] = 0;
+    if (touchedTexSamp0) {
+      boundFragTexValid[0] = false;
+      boundFragTexHandle[0] = 0;
+      boundFragSampValid[0] = false;
+      boundFragSampHandle[0] = 0;
+    }
+  }
+
+  void invalidateAllTextures() noexcept {
+    boundFragTexValid.fill(false);
+    boundFragTexHandle.fill(0);
+    boundVertTexValid.fill(false);
+    boundVertTexHandle.fill(0);
+  }
+
+  void invalidateAllStreams() noexcept {
+    boundStreamValid.fill(false);
+    boundStreamBufferHandle.fill(0);
+    boundStreamOffset.fill(0);
+  }
+
   [[nodiscard]] bool decidePsoBind(std::uint64_t psoHandle) noexcept {
     if (lastBoundPsoHandle != 0 && lastBoundPsoHandle == psoHandle) {
       return false;

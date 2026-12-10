@@ -434,6 +434,8 @@ private:
 
   void waitMetal4RenderBarrierPlan(void* enc4, const CbBarrierPlan& plan) noexcept;
   void waitMetal4ComputeBarrierPlan(void* comp4, const CbBarrierPlan& plan) noexcept;
+  void* ensureActiveComputeEncoder(const CbBarrierPlan& plan, std::uint64_t destTexId) noexcept;
+  void closeComputeEncoder() noexcept;
   void onCommandBufferCommitted() noexcept {
     cbHazardTracker_.onCommandBufferCommitted();
     activeCbNeedsIntraFenceWait_ = cbHazardTracker_.anyFenceUpdated();
@@ -447,6 +449,12 @@ private:
                             const core::Rect& from,
                             const core::Rect& to,
                             bool resolve = false);
+
+  void* activeMetal4ComputeEncoder_ = nullptr;  // retained id<MTL4ComputeCommandEncoder>
+  std::vector<std::uint64_t> activeComputeWrittenTextures_;
+  void* reusablePassDesc4_ = nullptr;           // retained MTL4RenderPassDescriptor*
+  std::uint64_t lastTableTexEpoch_ = 0;
+  std::uint64_t lastTableBufEpoch_ = 0;
 
   bool activeCbNeedsIntraFenceWait_ = false;
   CbHazardTracker cbHazardTracker_{};

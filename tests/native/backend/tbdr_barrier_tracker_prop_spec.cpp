@@ -391,6 +391,28 @@ void testFragmentBarrierDoesNotSuppressBlitRaw() {
           "Fragment->Fragment barrier must NEVER suppress unwaited Blit->Fragment RAW");
 }
 
+void testBlitUploadedAssetTextureWarAfterRenderRead() {
+  CbHazardTracker t;
+  const std::array<std::uint64_t, 1> rtA{10u};
+  const std::uint64_t assetTex = 777u;
+
+  // Blit uploads assetTex (puts assetTex into entries_), then Pass 0 samples it
+  // with trackResource=false (non-RT asset texture).
+  (void)t.planBlit(0u, assetTex);
+  t.recordBlit(0u, assetTex);
+  (void)t.planRenderPass(rtA, {}, false, false);
+  (void)t.planDrawSampledTexture(assetTex, /*vertexStage=*/false);
+  t.recordActivePassSampledTexture(assetTex, /*vertexStage=*/false, /*trackResource=*/false);
+  t.recordRenderPass(rtA, {}, false, false);
+  t.onCommandBufferCommitted();
+
+  // Subsequent blit overwriting assetTex MUST emit Fragment->Blit WAR barrier!
+  const auto warPlan = t.planBlit(0u, assetTex);
+  require(warPlan.waitNeeded && (warPlan.producerStages & cb_stage::Fragment) != 0u &&
+              warPlan.consumerStages == cb_stage::Blit,
+          "blit overwrite of previously-blitted asset texture after render read must emit Fragment->Blit WAR");
+}
+
 }  // namespace
 
 int main() {
@@ -402,6 +424,7 @@ int main() {
   testUntrackedAssetReadBlitGuardNoRedundantBarriers();
   testCrossCbPersistenceAndExternalBlit();
   testFragmentBarrierDoesNotSuppressBlitRaw();
+  testBlitUploadedAssetTextureWarAfterRenderRead();
   std::printf("tbdr_barrier_tracker_prop_spec: ALL PASS\n");
   return 0;
 }

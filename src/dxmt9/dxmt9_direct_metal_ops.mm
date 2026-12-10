@@ -46,9 +46,70 @@ bool validSurface(const resources::SurfaceRecord* s) {
 }
 } // namespace
 
+void* MetalDirectBackendOps::ensureActiveComputeEncoder(
+    const CbBarrierPlan& plan, std::uint64_t destTexId) noexcept {
+  if (@available(macOS 26.0, *)) {
+    id<MTL4ComputeCommandEncoder> comp =
+        activeMetal4ComputeEncoder_
+            ? (__bridge id<MTL4ComputeCommandEncoder>)activeMetal4ComputeEncoder_
+            : nil;
+    if (!comp) {
+      id<MTL4CommandBuffer> cb4 =
+          (__bridge id<MTL4CommandBuffer>)activeMetal4_.commandBuffer;
+      comp = cb4 ? [cb4 computeCommandEncoder] : nil;
+      if (!comp) {
+        return nullptr;
+      }
+      activeMetal4ComputeEncoder_ = (void*)[comp retain];
+      activeComputeWrittenTextures_.clear();
+      waitMetal4ComputeBarrierPlan(activeMetal4ComputeEncoder_, plan);
+    } else {
+      // Queue barrier if an earlier render pass produced a non-blit hazard.
+      if (plan.waitNeeded && (plan.producerStages & cb_stage::AllRender) != 0u) {
+        CbBarrierPlan nonBlitPlan = plan;
+        nonBlitPlan.producerStages &= cb_stage::AllRender;
+        waitMetal4ComputeBarrierPlan(activeMetal4ComputeEncoder_, nonBlitPlan);
+      }
+      // Intra-encoder WAW barrier if the same destination texture was already
+      // written in this coalesced compute encoder.
+      if (destTexId != 0u &&
+          std::find(activeComputeWrittenTextures_.begin(),
+                    activeComputeWrittenTextures_.end(),
+                    destTexId) != activeComputeWrittenTextures_.end()) {
+        [comp barrierAfterEncoderStages:MTLStageBlit
+                    beforeEncoderStages:MTLStageBlit
+                      visibilityOptions:MTL4VisibilityOptionDevice];
+        activeComputeWrittenTextures_.clear();
+      }
+    }
+    if (destTexId != 0u) {
+      activeComputeWrittenTextures_.push_back(destTexId);
+    }
+    return activeMetal4ComputeEncoder_;
+  }
+  return nullptr;
+}
+
+void MetalDirectBackendOps::closeComputeEncoder() noexcept {
+  if (!activeMetal4ComputeEncoder_) {
+    return;
+  }
+  if (@available(macOS 26.0, *)) {
+    @autoreleasepool {
+      id<MTL4ComputeCommandEncoder> comp =
+          (__bridge id<MTL4ComputeCommandEncoder>)activeMetal4ComputeEncoder_;
+      [comp endEncoding];
+      [comp release];
+    }
+  }
+  activeMetal4ComputeEncoder_ = nullptr;
+  activeComputeWrittenTextures_.clear();
+}
+
 bool MetalDirectBackendOps::copySurfaceWithFence(
     const resources::SurfaceRecord& src, const resources::SurfaceRecord& dst,
     const core::Rect& from, const core::Rect& to, bool resolve) {
+  closeComputeEncoder();
   if (!validRect(from, src) || !validRect(to, dst) || src.desc.format != dst.desc.format ||
       from.right - from.left != to.right - to.left || from.bottom - from.top != to.bottom - to.top ||
       core::sampleCount(dst.desc.multiSampleType) > 1 ||
@@ -297,6 +358,7 @@ bool MetalDirectBackendOps::emitPresentTail(std::span<const std::byte> payload,
 bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
     std::span<const std::byte> payload, std::span<const DirectWireHandleRef> handles) {
   if (failed_ || renderPassOpen_) return logDirectWireFailure(activeSeqId_);
+  closeComputeEncoder();
   auto& pool = queue_.pool();
   auto surface = [&](std::uint32_t i) {
     return findCachedSurface(handleAt(handles, i, D9C_CHUNK_HANDLE_KIND_SURFACE).value);
@@ -549,6 +611,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
               [encoder setArgumentTable:fsTable atStages:MTLRenderStageFragment];
               [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipeline)];
               [fsTable setAddress:rgbaAddr atIndex:0];
+              bindingShadow_.invalidateAuxFsSlot0(false);
               [encoder setViewport:MTLViewport{0, 0, double(dst->desc.width), double(dst->desc.height), 0, 1}];
               [encoder setScissorRect:MTLScissorRect{std::uint64_t(r.left), std::uint64_t(r.top),
                   std::uint64_t(r.right - r.left), std::uint64_t(r.bottom - r.top)}];
@@ -692,6 +755,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
             [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipeline)];
             [fsTable setTexture:[srcTex gpuResourceID] atIndex:0];
             [fsTable setSamplerState:[sampObj gpuResourceID] atIndex:0];
+            bindingShadow_.invalidateAuxFsSlot0(true);
             [encoder setViewport:MTLViewport{to.left - from.left * scaleX, to.top - from.top * scaleY,
                 src->desc.width * scaleX, src->desc.height * scaleY, 0, 1}];
             [encoder setScissorRect:MTLScissorRect{std::uint64_t(to.left), std::uint64_t(to.top),
@@ -849,11 +913,10 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(
             metal_direct::mtlTexture(WMT::Texture{target.texture.handle});
         if (@available(macOS 26.0, *)) {
           @autoreleasepool {
-            id<MTL4CommandBuffer> cb4 =
-                (__bridge id<MTL4CommandBuffer>)activeMetal4_.commandBuffer;
-            id<MTL4ComputeCommandEncoder> comp = cb4 ? [cb4 computeCommandEncoder] : nil;
+            void* rawComp = ensureActiveComputeEncoder(inlinePlan, handle.value);
+            id<MTL4ComputeCommandEncoder> comp =
+                (__bridge id<MTL4ComputeCommandEncoder>)rawComp;
             if (comp) {
-              waitMetal4ComputeBarrierPlan((__bridge void*)comp, inlinePlan);
               [comp copyFromBuffer:metal_direct::mtlBuffer(ringBuf)
                       sourceOffset:static_cast<NSUInteger>(ringOffset)
                  sourceBytesPerRow:static_cast<NSUInteger>(alignedRowBytes)
@@ -864,7 +927,6 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(
                   destinationLevel:target.mipLevel
                  destinationOrigin:MTLOriginMake(0, 0, 0)];
               activeCbNeedsIntraFenceWait_ = true;
-              [comp endEncoding];
               cbHazardTracker_.recordBlit(0u, handle.value);
               blitOk = true;
             }
@@ -916,11 +978,10 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(
   id<MTLTexture> destMtl = metal_direct::mtlTexture(sc.destTexture);
   if (@available(macOS 26.0, *)) {
     @autoreleasepool {
-      id<MTL4CommandBuffer> cb4 =
-          (__bridge id<MTL4CommandBuffer>)activeMetal4_.commandBuffer;
-      id<MTL4ComputeCommandEncoder> comp = cb4 ? [cb4 computeCommandEncoder] : nil;
+      void* rawComp = ensureActiveComputeEncoder(fbPlan, handle.value);
+      id<MTL4ComputeCommandEncoder> comp =
+          (__bridge id<MTL4ComputeCommandEncoder>)rawComp;
       if (comp) {
-        waitMetal4ComputeBarrierPlan((__bridge void*)comp, fbPlan);
         [comp copyFromTexture:stagingMtl
                   sourceSlice:0
                   sourceLevel:0
@@ -931,7 +992,6 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(
              destinationLevel:sc.mipLevel
             destinationOrigin:MTLOriginMake(0, 0, 0)];
         activeCbNeedsIntraFenceWait_ = true;
-        [comp endEncoding];
         cbHazardTracker_.recordBlit(0u, handle.value);
         blitOk = true;
       }

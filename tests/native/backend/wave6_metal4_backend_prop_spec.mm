@@ -600,6 +600,42 @@ void testSuite4OffscreenPresentMetal4() {
   std::printf("PASS: wave6-suite4-offscreen-present-metal4\n");
 }
 
+void testSuite5PersistentArgTableShadow() {
+  DirectBindingShadow shadow{};
+  check(shadow.decidePsoBind(100u), "initial PSO bind");
+  check(shadow.decideFragTexBind(0u, 1000u), "initial frag tex 0 bind");
+  check(shadow.decideFragTexBind(1u, 1001u), "initial frag tex 1 bind");
+  check(shadow.decideFragSampBind(0u, 2000u), "initial frag samp 0 bind");
+  check(shadow.decideVertTexBind(0u, 3000u), "initial vert tex 0 bind");
+  check(shadow.decideStreamBind(0u, 4000u, 64u) == BufferBindAction::SetBuffer,
+        "initial stream 0 bind");
+
+  // Metal 4 pass transition preserves argument table entries while resetting
+  // per-encoder render state (PSO, viewport, scissor, rasterizer, consts).
+  shadow.resetPassPreserveMetal4Tables();
+  check(shadow.decidePsoBind(100u), "PSO must rebind on new render pass");
+  check(!shadow.decideFragTexBind(0u, 1000u), "unchanged frag tex 0 skipped across pass");
+  check(!shadow.decideFragTexBind(1u, 1001u), "unchanged frag tex 1 skipped across pass");
+  check(!shadow.decideFragSampBind(0u, 2000u), "unchanged frag samp 0 skipped across pass");
+  check(!shadow.decideVertTexBind(0u, 3000u), "unchanged vert tex 0 skipped across pass");
+  check(shadow.decideStreamBind(0u, 4000u, 64u) == BufferBindAction::Skip,
+        "unchanged stream 0 skipped across pass");
+
+  // Aux ops (StretchRect / Present) overwrite fsTable slot 0 only; slot 1 stays preserved.
+  shadow.invalidateAuxFsSlot0(true);
+  check(shadow.decideFragTexBind(0u, 1000u), "aux op invalidates frag tex 0");
+  check(shadow.decideFragSampBind(0u, 2000u), "aux op invalidates frag samp 0");
+  check(!shadow.decideFragTexBind(1u, 1001u), "aux op preserves frag tex 1");
+
+  // Texture / buffer arena epoch invalidation guards against handle ABA.
+  shadow.invalidateAllTextures();
+  check(shadow.decideFragTexBind(1u, 1001u), "invalidateAllTextures forces rebind");
+  shadow.invalidateAllStreams();
+  check(shadow.decideStreamBind(0u, 4000u, 64u) == BufferBindAction::SetBuffer,
+        "invalidateAllStreams forces stream rebind");
+  std::printf("PASS: wave6-suite5-persistent-argtable-shadow\n");
+}
+
 }  // namespace
 
 int main() {
@@ -608,7 +644,8 @@ int main() {
     testSuite2Metal4VsMetal3Oracle();
     testSuite3AllocatorRecyclingStress();
     testSuite4OffscreenPresentMetal4();
-    std::printf("wave6_metal4_backend_prop_spec: ALL 4 SUITES PASSED\n");
+    testSuite5PersistentArgTableShadow();
+    std::printf("wave6_metal4_backend_prop_spec: ALL 5 SUITES PASSED\n");
   }
   return 0;
 }

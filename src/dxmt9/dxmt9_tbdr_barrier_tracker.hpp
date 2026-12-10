@@ -272,8 +272,11 @@ class CbHazardTracker {
     const std::uint8_t rstage = vertexStage ? cb_stage::Vertex : cb_stage::Fragment;
     globalReadStages_ |= rstage;
     activePassReadStages_ |= rstage;
-    if (!trackResource) return;
-    if (Entry* e = findOrInsert(owningTexId)) {
+    // If the resource is already tracked (e.g. from a prior inline upload blit),
+    // ALWAYS record the render-pass read even when `trackResource == false` so
+    // a subsequent blit overwrite sees the Fragment/Vertex -> Blit WAR hazard.
+    Entry* e = trackResource ? findOrInsert(owningTexId) : findMutable(owningTexId);
+    if (e) {
       e->lastReadEpoch = currentEpoch_ + 1u;
       e->lastReadStages |= rstage;
     }
@@ -345,6 +348,13 @@ class CbHazardTracker {
   }
 
   const Entry* find(std::uint64_t id) const noexcept {
+    for (std::size_t i = 0u; i < count_; ++i) {
+      if (entries_[i].id == id) return &entries_[i];
+    }
+    return nullptr;
+  }
+
+  Entry* findMutable(std::uint64_t id) noexcept {
     for (std::size_t i = 0u; i < count_; ++i) {
       if (entries_[i].id == id) return &entries_[i];
     }

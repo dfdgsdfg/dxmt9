@@ -298,7 +298,16 @@ void compileRenderPipelineAsync(
                                                NSError* error) {
                              (void)reflection;
                              (void)error;
-                             if (pso && ctx->archive && ctx->descriptor.vertexFunction != nil) {
+                             const bool psoOk = (pso != nil);
+                             auto ref = metal_direct::adoptAutoreleasedRetained<
+                                 WMT::RenderPipelineState>(pso);
+                             // Unblock the waiting draw thread BEFORE serializing into
+                             // the binary archive so archive mutex contention never stalls
+                             // PSO readiness.
+                             if (ctx->onDone) {
+                               ctx->onDone(std::move(ref), false);
+                             }
+                             if (psoOk && ctx->archive && ctx->descriptor.vertexFunction != nil) {
                                NSError* archErr = nil;
                                std::lock_guard<std::mutex> archiveLock(binaryArchiveMutex());
                                id<MTLBinaryArchive> mtlArchive =
@@ -306,11 +315,6 @@ void compileRenderPipelineAsync(
                                [mtlArchive
                                    addRenderPipelineFunctionsWithDescriptor:ctx->descriptor
                                                                       error:&archErr];
-                             }
-                             auto ref = metal_direct::adoptAutoreleasedRetained<
-                                 WMT::RenderPipelineState>(pso);
-                             if (ctx->onDone) {
-                               ctx->onDone(std::move(ref), false);
                              }
                              delete ctx;
                            }];

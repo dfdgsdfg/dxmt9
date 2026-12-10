@@ -1383,6 +1383,8 @@ public:
                                   u32 slicePitch,
                                   std::span<u8> dst) const;
   bool hasUnifiedMemory() const noexcept { return hasUnifiedMemory_; }
+  u64 textureArenaEpoch() const noexcept { return textureArena_.structureEpoch(); }
+  u64 bufferArenaEpoch() const noexcept { return bufferArena_.structureEpoch(); }
 
   // Stamp lastUsedSeqId on a record so the finish-thread GC respects the
   // in-flight watermark. No-ops on zero handle. These operations synchronize
