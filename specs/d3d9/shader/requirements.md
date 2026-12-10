@@ -285,14 +285,11 @@ load-bearing invariant for correctness).
 
 ### 3.4 Opt-In Policy
 
-**R-CORE-SHADER-3.9** Half-precision emission must remain opt-in until the
-audit gates in §8 are green. The prior shipping opt-in, `DXMT9_FS_HALF_PRECISION`,
-was a text-rewrite pass targeting the fragment shader body that compiled only
-~33% of SFIV's fragment shaders; it was documented **EXPERIMENTAL — NOT
-FUNCTIONAL** and has been removed (see `agents/rules/environment_variables_encoder.rules.md`
-history). This requirement remains open for a future design: the IR-level
-precision pass described in §4.4 is the intended supersession path and must
-land before any half-precision opt-in ships again.
+**R-CORE-SHADER-3.9** Half-precision emission must remain opt-in and
+default-off until all audit and counter gates in §8 and `R-CORE-SHADER-3.10`
+pass. `dxmt9::ir::inferPrecision` (with `MslEmitOptions::emitHalfPrecision`) is
+the IR-level precision-inference pass; runtime `VSOut` per-output plan wiring
+remains gated on `R-CORE-SHADER-3.10`.
 
 **R-CORE-SHADER-3.10** Promotion of half precision (or of any layout-changing
 opt-in pass) to default-on MUST require all of the following:
@@ -357,9 +354,9 @@ default emit. Removing any of these passes must fail an audit test.
 **R-CORE-SHADER-4.6** Optional passes are tracked in `specs/d3d9/gap.md` until their
 correctness oracle (§8) is green:
 
-- VSOut liveness (current opt-in: `DXMT9_TRIM_UNUSED_VARYINGS`).
-- Precision inference (target opt-in: a new IR-level flag; the prior
-  text-rewrite carrier `DXMT9_FS_HALF_PRECISION` was removed as non-functional).
+- VSOut liveness (default enabled `1` via `DXMT9_TRIM_UNUSED_VARYINGS`; `0` opts out).
+- Precision inference (opt-in / default-off via `dxmt9::ir::inferPrecision`
+  until §8 and counter gates pass).
 
 **R-CORE-SHADER-4.7** An optional pass must contribute to the cache key only
 when it is enabled. When it is disabled, its absence must not change the
@@ -456,9 +453,7 @@ function of:
   layout id);
 - every enabled optional pass's plan-output (§4.7);
 - the alpha-test variant key (§2.9);
-- the half-precision opt-in state (a future precision-inference opt-in
-  flag, once implemented; the removed `DXMT9_FS_HALF_PRECISION` text-rewrite
-  carrier no longer participates);
+- the half-precision opt-in state (when enabled);
 - any other env-derived debug toggle that changes emitted MSL bytes.
 
 **R-CORE-SHADER-6.2** Two cache keys that compare equal must correspond to

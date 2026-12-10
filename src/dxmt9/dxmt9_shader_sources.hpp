@@ -65,6 +65,10 @@ WMT::Reference<WMT::Library> makeLibraryFromData(WMT::Device& device,
 // Returns true when DXMT9_SHADER_AIR_BACKEND=1 opt-in is active (default false).
 bool useAirShaderBackend();
 
+// Returns true if the system default Metal device successfully loads metallibData.
+// Used by pure-C++ corpus/verification harnesses without importing Objective-C++.
+bool validateMetallibLoadOnSystemDevice(std::span<const std::uint8_t> metallibData);
+
 // Open the on-disk shader binary archive; archiveOut is assigned the result
 // (possibly empty on failure).
 void initShaderArchive(WMT::Device& device, const std::string& path,
@@ -89,9 +93,6 @@ struct ShaderPreludeOptions {
   bool centroidSecondaryColor = false;
   std::uint32_t centroidTexcoordMask = 0;
   bool centroidFogFactor = false;
-  // Diagnostic only: request half-precision user varyings in VSOut. Position,
-  // point_size, and clip_distance stay float.
-  bool halfVSOut = false;
   struct VSOutLayout {
     std::uint32_t texcoordMask = 0xffu;
     bool color = true;
@@ -111,7 +112,6 @@ using VSOutLayout = ShaderPreludeOptions::VSOutLayout;
 // VS/FS pair's fragment-input liveness. This prevents SFIV-style global
 // trimming from deleting GT1 inputs such as texcoord5..7 or fogFactor.
 bool vsoutTrimEnabled();
-bool vsoutProbeHalfEnabled();
 constexpr VSOutLayout fullVSOutLayout() { return VSOutLayout{}; }
 VSOutLayout minimalVSOutLayout();
 VSOutLayout positionOnlyVSOutLayout();

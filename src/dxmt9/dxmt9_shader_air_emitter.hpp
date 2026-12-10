@@ -11,9 +11,15 @@
 
 namespace dxmt9::air {
 
+enum class AirAbiMode : std::uint8_t {
+  Standalone = 0,     // vertexMain / fragmentMain, cConsts at VS=0 / FS=3
+  RuntimeDirect = 1,  // dxmt9_vs / dxmt9_fs, cConsts at VS=0 / FS=0
+};
+
 struct AirEmitOptions {
   std::string entryName;
   bool fastMath = true;
+  AirAbiMode abiMode = AirAbiMode::Standalone;
 };
 
 struct AirEmitResult {

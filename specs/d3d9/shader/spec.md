@@ -129,9 +129,9 @@ The `SpirvModule` name predates the dxmt9 fork and is retained today to avoid
 a wide rename churn. The migration target is:
 
 - Spec text: always *ShaderIR* or *IR*.
-- Source: alias `using ShaderIR = SpirvModule;` introduced at the decoder
-  header, then incrementally rename callers. Tracked as a `gap.md` cleanup
-  row.
+- Source: alias `using ShaderIR = SpirvModule;` is defined in
+  `src/dxmt9/dxmt9_d3d9_bytecode.hpp`; incremental caller renaming
+  remains non-blocking.
 
 ---
 
@@ -308,11 +308,12 @@ silently falling back to ordinary `TEX` is not a compatible recovery path.
 
 ## 4. Precision Inference Pass
 
-This pass is the architectural successor to the removed text-rewrite
-`DXMT9_FS_HALF_PRECISION` carrier (retired as **EXPERIMENTAL — NOT
-FUNCTIONAL**; it compiled only ~33% of SFIV's fragment shaders). It does not
-exist in the codebase today; a `gap.md` row tracks its implementation work.
-The design below specifies the shape it must have when implemented.
+`dxmt9::ir::inferPrecision` (`src/dxmt9/dxmt9_shader_ssa_ir.{hpp,cpp}`)
+implements the monotone `{Float, Half}` precision-inference pass over `IrModule`,
+paired with `MslEmitOptions::emitHalfPrecision` lowering and the 5-state-class
+FP16 precision oracle in `dxmt9-shader-air-adversarial-spec`. Runtime `VSOut`
+per-output plan wiring and the mandatory Xcode `VS Buffer Device Memory Bytes Written`
+counter gate (`R-CORE-SHADER-3.10`) remain open before any default-on promotion.
 
 ### 4.1 Inputs and Outputs
 
@@ -376,24 +377,15 @@ Half` (subject to §3.2 / R-CORE-SHADER-3.4 and paired-FS consumer safety)
 exercises the half-precision path without changing arithmetic inside either
 shader body.
 
-The diagnostic implementation now wires the coarse
-`DXMT9_PROBE_HALF_VSOUT` / `ShaderSourceContext::enableHalfVSOut` path:
-translated and FFP VS emitters request `half4` user varyings
-(color/secondary/texcoord) and `half` fog, while FS emitters cast those
-stage-in fields back to `float` at the boundary. This is a mechanism probe,
-not the precision pass described here: it is all-or-nothing for user
-varyings, env-gated, and must not become default-on from correctness evidence
-alone.
-
 The remaining production implementation steps are:
 
-1. Implement the pass with `outRegPrecision` populated and
-   `tempRegPrecision` left at `Float`.
-2. Replace the coarse probe bit with per-output precision plan emission.
-3. Keep VSOut field order and semantic mapping stable while narrowing only
+1. Wire `dxmt9::ir::inferPrecision`'s per-output `outputPrecision` plan into
+   the runtime `VSOut` layout selector (`tempRegPrecision` stays `Float`).
+2. Keep VSOut field order and semantic mapping stable while narrowing only
    selected output fields.
-4. Have the FS emitter accept `half` stage-in fields for matching slots and
-   insert boundary casts only where the consumer requires `float`.
+3. Have the runtime FS emitter accept `half` stage-in fields for matching slots
+   and insert boundary casts only where the consumer requires `float`.
+4. Satisfy the mandatory Xcode VS-buffer-write counter gate (`R-CORE-SHADER-3.10`).
 
 ### 4.5 Cache Key Contribution
 
@@ -434,7 +426,7 @@ These passes are the minimum set required for a correct default emit
 | Pass | Current control | Status | gap.md row |
 |---|---|---|---|
 | VSOut liveness | `DXMT9_TRIM_UNUSED_VARYINGS` | implemented, default enabled (`1`; `0` opts out) | tracked |
-| Precision inference (§4) | (target: new IR-level opt-in; supersedes the removed `DXMT9_FS_HALF_PRECISION` text-rewrite) | not implemented | new row |
+| Precision inference (§4) | `dxmt9::ir::inferPrecision` | implemented (opt-in / default-off; pending runtime VSOut plan wiring + counter gate) | tracked |
 
 Each optional pass produces a value-type plan and participates in the cache
 key only when enabled (R-CORE-SHADER-4.7). When disabled, the emit must match
@@ -725,13 +717,13 @@ The shader layer must:
    fewer dead fields) and may stay opt-in, but they are not the perf
    fix.
 3. **Treat per-output VSOut precision (FP16) as the next unproven
-   candidate.** The coarse `DXMT9_PROBE_HALF_VSOUT` path is the current
-   non-reorder mechanism probe for this candidate; the §4 precision pass
-   with the §4.4 VS-first strategy is the production path. Promotion
-   requires the §8.3 correctness oracle to pass across every state class
-   *and* a measured Xcode VS-buffer-write decrease at baseline scale
-   (R-CORE-SHADER-3.10). No measured counter movement → no default-on
-   promotion, regardless of correctness evidence.
+   candidate.** `dxmt9::ir::inferPrecision` (`dxmt9-shader-ssa-ir.{hpp,cpp}`)
+   implements the §4 monotone analysis and `dxmt9-shader-air-adversarial-spec`
+   exercises the §8.3 5-state-class correctness oracle (`MslEmitOptions::emitHalfPrecision`).
+   Default-on promotion still requires runtime `VSOut` plan wiring across
+   every state class *and* a measured Xcode VS-buffer-write decrease at
+   baseline scale (`R-CORE-SHADER-3.10`). No measured counter movement → no
+   default-on promotion, regardless of correctness evidence.
 
    **Why the counter gate is mandatory, not optional.** Apple's Metal
    compiler is permitted to widen emitted `half` values back to `float`
@@ -909,30 +901,27 @@ refactoring; pinning it as a property forecloses that drift.
 |---|---|
 | R-CORE-SHADER-1.1..1.6 | `dxmt9-shader-bytecode-validation-spec` (decode), `dxmt9-shader-transform-spec` (IR shape), hash determinism asserted in those targets |
 | R-CORE-SHADER-2.1..2.16 | `dxmt9-shader-transform-spec` semantic snapshots (including SM 1.x clamp, reciprocal edges, vPos, and TEX instruction controls); runtime alpha-test, half-pixel, NDC, SM 1.x output-range, projective-TEX, and TEXLDB-plus-sampler-bias Metal readback probes in the `shader_runner_dxmt9` corpus under `tests/shader_runner/corpus/` |
-| R-CORE-SHADER-3.1..3.10 | precision-pass golden test (per §9.1), half-precision correctness oracle (§9.3); both gated on the gap.md row until the IR-level pass exists |
+| R-CORE-SHADER-3.1..3.10 | `dxmt9::ir::inferPrecision` (`dxmt9-shader-ssa-ir.{hpp,cpp}`), `dxmt9-shader-ssa-ir-spec`, `dxmt9-shader-dual-backend-prop-spec`, and 5-state-class FP16 correctness oracle in `dxmt9-shader-air-adversarial-spec` (runtime `VSOut` wiring + Xcode counter gate open in `gap.md`) |
 | R-CORE-SHADER-4.1..4.11 | per-pass purity + determinism tests under `dxmt9-shader-transform-spec`; emitter precondition assert covered by emit-side cases in the same target |
 | R-CORE-SHADER-5.1..5.6 | `dxmt9-shader-source-determinism-spec` (emitter determinism); MSL snapshot tests (§9.4); archive build at conformance run; variant-classification audit (R-CORE-SHADER-5.6) proving every spec axis is in exactly one of the function-constant / library-variant buckets defined in §6.6 |
 | R-CORE-SHADER-6.1..6.4 | shader-archive load/save test; env-var-flip cache-miss test |
 | R-CORE-SHADER-7.1..7.4 | env-var documentation audit; dump-shader path exercised by `scripts/tools/finalize_3dmark05_perf_probe.sh` shader-dump matching |
-| R-CORE-SHADER-8.1..8.11 | meson `dxmt9-shader-*` targets above; formal/property suites in §9.5 (including SM 1.x clamp gating 8.10); `specs/d3d9/gap.md` rows for any unimplemented item |
+| R-CORE-SHADER-8.1..8.11 | meson `dxmt9-shader-*` targets above; `dxmt9-shader-dual-backend-prop-spec` (`8.5`–`8.10`), `dxmt9-shader-air-adversarial-spec` (`8.3`), and `dxmt9-shader-corpus-air-diff`; `specs/d3d9/gap.md` rows for any unimplemented item |
 | R-CORE-SHADER-8.12 | `dxmt9-applegpu-pin`, `dxmt9-shader-agx-manifest-check`, `dxmt9-test-check-shader-agx-manifest`, and `dxmt9-shader-agx-audit` (`tests/native/shader/agx/MANIFEST.toml`, `subprojects/applegpu/`), emitting `agx_audit_receipt.json` (`dxmt9.agx_audit_receipt.v1`) |
-| R-CORE-SHADER-9.1..11.5 | Specified in [ir_air_spec.md](ir_air_spec.md); verified by `dxmt9-shader-ssa-ir-spec`, `dxmt9-shader-air-smoke-spec`, and `dxmt9-shader-air-diff-spec` |
+| R-CORE-SHADER-9.1..11.5 | Specified in [ir_air_spec.md](ir_air_spec.md); verified by `dxmt9-shader-ssa-ir-spec`, `dxmt9-shader-air-smoke-spec`, `dxmt9-shader-air-diff-spec`, `dxmt9-shader-air-runtime-abi-spec`, `dxmt9-shader-air-adversarial-spec`, `dxmt9-shader-dual-backend-prop-spec`, `dxmt9-shader-corpus-air-diff`, and `ShaderDualBackendCache.tla` |
 | Cache observability cross-link | The backend / perf-attribution layer must surface `pipeline_build_*`, `pipeline_hit`, `pipeline_miss`, and `cold_compile_count_after_warm` counters keyed by the cache hash composed in §7.1. The shader spec defines the key composition; the backend spec defines counter publication. A backend change that breaks attribution from a hash bucket back to the spec axis that produced it is a regression. |
 
 Open gaps (live in `specs/d3d9/gap.md`):
 
-- **Precision inference pass** — not implemented; the removed
-  `DXMT9_FS_HALF_PRECISION` text-rewrite covered only ~33% of SFIV's FS.
-  Successor design above (§4).
-- **VS-first half-precision diagnostic flag** — coarse
-  `DXMT9_PROBE_HALF_VSOUT` / `enableHalfVSOut` is wired for mechanism
-  probes; the production precision-inference pass and per-output plan are
-  not yet implemented.
-- **Half-precision correctness oracle** — required by R-CORE-SHADER-3.10,
-  R-CORE-SHADER-8.3; not yet built.
-- **Formal/property validation suite** — required by R-CORE-SHADER-8.5
-  through R-CORE-SHADER-8.9; not yet built.
-- **`SpirvModule` → `ShaderIR` rename** — naming cleanup, non-blocking.
+- **Runtime `VSOut` per-output FP16 wiring & Xcode counter gate (`R-CORE-SHADER-3.10`)** —
+  `dxmt9::ir::inferPrecision` and the 5-state-class oracle are built; wiring
+  selected FP16 outputs into runtime `VSOut` and measuring
+  `VS Buffer Device Memory Bytes Written` off → on remain open.
+- **`SpirvModule` → `ShaderIR` incremental caller rename** — `using ShaderIR = SpirvModule;`
+  is landed in `dxmt9_d3d9_bytecode.hpp`; caller cleanup is non-blocking.
+- **`DXMT9_SHADER_AIR_BACKEND` promotion gates** — argbuf hybrid ABI parity,
+  remaining corpus opcodes/loops (`texcoord`, `setp`, `texdepth`, loop/subroutine),
+  and wild 3DMark05/SFIV qualification.
 
 ---
 

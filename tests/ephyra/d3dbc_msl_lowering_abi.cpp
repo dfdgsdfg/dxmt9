@@ -492,7 +492,6 @@ Dxmt9ShaderLoweringResult dxmt9_ephyra_run_d3dbc_msl(
             /*debugFfpUv=*/false,
             /*debugFfpTexture=*/false,
             /*debugFfpAlpha=*/false,
-            /*probeHalfVSOut=*/false,
             /*probeFragmentlessKeepVSOut=*/false);
         key.textured = (cmd.flags & 1u) != 0u;
         key.textureMask = cmd.reg_index & 0xffu;

@@ -179,6 +179,9 @@ struct ShaderVariantKey {
   // the common no-bias draw skips the per-draw slot-4 upload + bind. bias-on
   // and bias-off draws therefore hash to distinct PSOs (mirrors tileFfpMode).
   bool samplerLodBias = false;
+  // Opt-in clean-room AIR metallib backend (`DXMT9_SHADER_AIR_BACKEND=1`).
+  // Participates in the hash so AIR-backed and MSL-backed PSOs never alias.
+  bool airBackend = false;
   // ATI FETCH4 compatibility mask. Bits identify active fragment samplers
   // whose raw MIPMAPLODBIAS state is GET4, whose texture is a supported
   // single-channel format, and whose MAGFILTER is POINT. GET1 and ordinary
@@ -234,8 +237,8 @@ u64 makeShaderSourceDebugEnvKey(bool trimUnusedVaryings,
                                 bool debugFfpUv,
                                 bool debugFfpTexture,
                                 bool debugFfpAlpha,
-                                bool probeHalfVSOut,
-                                bool probeFragmentlessKeepVSOut) noexcept;
+                                bool probeFragmentlessKeepVSOut,
+                                bool airShaderBackend = false) noexcept;
 
 // Reads the current process env knobs that can change emitted draw MSL.
 u64 currentShaderSourceDebugEnvKey() noexcept;

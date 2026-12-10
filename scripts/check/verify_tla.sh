@@ -73,12 +73,13 @@ normal_models=(
   TbdrBarrierLiveness
   ZeroCopyUmaRingAndRename
   DenseResourceIdAndSpscQueue
+  ShaderDualBackendCache
 )
 
-expected_normal_count=63
+expected_normal_count=64
 expected_progress_count=4
-expected_counterexample_count=156
-expected_cfg_count=223
+expected_counterexample_count=159
+expected_cfg_count=227
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -278,6 +279,9 @@ counterexample_models=(
   "ZeroCopyUmaRingAndRename|.capture-after-upload.counterexample|Invariant InStreamRenameMatchesSerialOrder is violated"
   "DenseResourceIdAndSpscQueue|.stale-generation-aba.counterexample|Invariant NoAbaStaleLookup is violated"
   "DenseResourceIdAndSpscQueue|.retire-before-waterline.counterexample|Invariant NoRetireBeforeGpuWaterline is violated"
+  "ShaderDualBackendCache|.omit-backend-from-key.counterexample|Invariant BackendKeyIsolation is violated"
+  "ShaderDualBackendCache|.cache-failed-air-without-fallback.counterexample|Invariant FailClosedFallbackSafety is violated"
+  "ShaderDualBackendCache|.cross-backend-archive-alias.counterexample|Invariant ArchiveNoCrossBackendPollution is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept

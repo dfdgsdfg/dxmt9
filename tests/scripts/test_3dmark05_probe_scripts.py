@@ -1861,17 +1861,6 @@ OUT
         self.assertEqual(result.returncode, 2)
         self.assertIn("require --trim-unused-varyings", result.stderr)
 
-    def test_wrapper_dry_run_includes_half_vsout_probe_env(self) -> None:
-        result = self.run_script(
-            RUN_WRAPPER,
-            "--no-gputrace",
-            "--probe-half-vsout",
-            "--dry-run",
-        )
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("DXMT9_PROBE_HALF_VSOUT=1", result.stdout)
-
     def test_wrapper_dry_run_includes_fragmentless_keep_vsout_env(self) -> None:
         result = self.run_script(
             RUN_WRAPPER,

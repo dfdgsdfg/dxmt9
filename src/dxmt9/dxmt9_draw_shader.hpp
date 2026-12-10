@@ -130,9 +130,6 @@ struct ShaderSourceContext {
   // cache sets this only after encoder state gates and a fragment-source safety
   // scan have proven the fragment has no discard/depth-output side effects.
   bool fragmentlessDepthOnly = false;
-  // DXMT9_PROBE_HALF_VSOUT diagnostic. Requests half user varyings in the
-  // shared VSOut struct while keeping position/point-size/clip-distance float.
-  bool enableHalfVSOut = false;
   // Opt-in X8 render-target compression probe. Bits mark fragment samplers
   // whose D3D format has no alpha channel and therefore need `sample.a = 1`
   // when the backend binds the raw Metal texture instead of a swizzled

@@ -38,7 +38,6 @@ probe-class → flag → `docs/perfomance/` mapping.
 | `DXMT9_PROBE_FORCE_TEXTURE_WHITE_SAMPLER_MASK` | Optional bit mask that narrows an active white-texture probe to named fragment sampler stages (`0` replaces all samplers) | `0` |
 | `DXMT9_PROBE_FORCE_SAMPLER_MIP_NONE_PS` / `_STAGE` / `_VALUE` | Diagnostic-only sampler A/B for a selected original D3D pixel-shader hash and stage (`0` NONE, `1` POINT, `2` LINEAR) | unset / `0` |
 | `DXMT9_PROBE_FORCE_SAMPLER_LOD_BIAS` | Apply a signed integer LOD bias (`-16..16`) to the sampler selected by `..._PS` and `..._STAGE` | unset |
-| `DXMT9_PROBE_HALF_VSOUT` | Opt-in diagnostic probe: request half-precision user varyings in the shared Metal `VSOut` | `0` |
 | `DXMT9_LAYER_FRAMEBUFFER_ONLY` | Set `CAMetalLayer.framebufferOnly=true` (enabled by default). Set `0` to fall back to general drawable storage for non-D3D9 frameworks that read the presented drawable | `1` |
 | `DXMT9_VSYNC_OFF_FRAME_LATENCY` | Overrides the effective present-ordinal frame latency (`1..3`) used when `D3DPRESENT_INTERVAL_IMMEDIATE` is active and max frame latency is still at `core::kDefaultFrameLatency` | `3` |
 | `DXMT9_MAX_CHUNKS_PER_CB` | Maximum number of DirectWire command chunks coalesced into one deferred Metal command buffer before flushing (`>= 1`) | `64` |

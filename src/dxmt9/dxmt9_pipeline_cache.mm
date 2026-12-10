@@ -13,7 +13,11 @@
 #include "dxmt9_perf_counters.hpp"
 #include "dxmt9_pso_cache_diagnostics.hpp"
 #include "dxmt9_resource_pool.hpp"
+#include "dxmt9_shader_air_emitter.hpp"
+#include "dxmt9_shader_decoder.hpp"
+#include "dxmt9_shader_ir_opt.hpp"
 #include "dxmt9_shader_sources.hpp"
+#include "dxmt9_shader_ssa_ir.hpp"
 #include "util/log/log.hpp"
 
 #include <algorithm>
@@ -96,6 +100,7 @@ diagnostics::PsoCacheKeyAxes makePsoCacheKeyAxes(
   modeBits = mix(modeBits, static_cast<u64>(key.argbufHybridMode));
   modeBits = mix(modeBits, static_cast<u64>(key.argbufResourceArray));
   modeBits = mix(modeBits, static_cast<u64>(key.samplerLodBias));
+  modeBits = mix(modeBits, static_cast<u64>(key.airBackend));
   modeBits = mix(modeBits, static_cast<u64>(key.fragmentlessDepthOnly));
 
   return diagnostics::PsoCacheKeyAxes{
@@ -363,6 +368,38 @@ getOrSubmitSourceLibraryLocked(Cache& cache,
   return future;
 }
 
+WMT::Reference<WMT::Library>
+getOrLoadAirLibraryLocked(Cache& cache,
+                          WMT::Reference<WMT::Device>& device,
+                          u64 airHash,
+                          const std::vector<std::uint8_t>& metallibBytes) {
+  constexpr u64 kAirLibraryCacheTag = 0x4149524241434b31ull;
+  const u64 cacheKey = airHash ^ kAirLibraryCacheTag;
+  if (auto it = cache.sourceLibraries.find(cacheKey); it != cache.sourceLibraries.end()) {
+    perf::recordPsoCacheSourceLibraryLookup(/*hit=*/true, /*insertion=*/false);
+    return it->second.future.get();
+  }
+  auto lib = shaders::makeLibraryFromData(device, metallibBytes);
+  if (!lib) {
+    // Fail-closed: never cache a failed/null AIR library so caller falls back to MSL cleanly.
+    return {};
+  }
+  std::promise<WMT::Reference<WMT::Library>> promise;
+  promise.set_value(lib);
+  std::shared_future<WMT::Reference<WMT::Library>> future = promise.get_future().share();
+  cache.sourceLibraries.emplace(cacheKey, SourceLibraryEntry{future});
+  perf::recordPsoCacheSourceLibraryLookup(/*hit=*/false, /*insertion=*/true);
+  perf::recordSourceLibraryEntryCount(cache.sourceLibraries.size());
+  return lib;
+}
+
+std::shared_future<WMT::Reference<WMT::Library>> makeReadyLibraryFuture(
+    WMT::Reference<WMT::Library> lib) {
+  std::promise<WMT::Reference<WMT::Library>> promise;
+  promise.set_value(std::move(lib));
+  return promise.get_future().share();
+}
+
 enum class PipelineBuildFailureStage : std::uint8_t {
   Library,
   Function,
@@ -429,8 +466,8 @@ u64 makeShaderSourceDebugEnvKey(bool trimUnusedVaryings,
                                 bool debugFfpUv,
                                 bool debugFfpTexture,
                                 bool debugFfpAlpha,
-                                bool probeHalfVSOut,
-                                bool probeFragmentlessKeepVSOut) noexcept {
+                                bool probeFragmentlessKeepVSOut,
+                                bool airShaderBackend) noexcept {
   u64 hash = kFnvOffset;
   hash = mix(hash, kShaderDebugEnvSchemaVersion);
   hash = mix(hash, static_cast<u64>(trimUnusedVaryings));
@@ -447,11 +484,11 @@ u64 makeShaderSourceDebugEnvKey(bool trimUnusedVaryings,
   hash = mix(hash, static_cast<u64>(debugFfpUv));
   hash = mix(hash, static_cast<u64>(debugFfpTexture));
   hash = mix(hash, static_cast<u64>(debugFfpAlpha));
-  if (probeHalfVSOut) {
-    hash = mix(hash, 0xe14f9d92a8c61d37ull);
-  }
   if (probeFragmentlessKeepVSOut) {
     hash = mix(hash, 0x2849ee34d4c1c0e7ull);
+  }
+  if (airShaderBackend) {
+    hash = mix(hash, 0x4149524241434b31ull);
   }
   return hash;
 }
@@ -480,15 +517,15 @@ u64 currentShaderSourceDebugEnvKey(
     const bool debugFfpUv = envFlag("DXMT_DEBUG_FFP_UV");
     const bool debugFfpTexture = envFlag("DXMT_DEBUG_FFP_TEXTURE");
     const bool debugFfpAlpha = envFlag("DXMT_DEBUG_FFP_ALPHA");
-    const bool probeHalfVSOut = envFlag("DXMT9_PROBE_HALF_VSOUT");
     const bool probeFragmentlessKeepVSOut = debug::probeFragmentlessDepthOnlyKeepVSOut();
+    const bool airShaderBackend = shaders::useAirShaderBackend();
     auto compute = [&](bool forceTextureWhite) noexcept {
       return makeShaderSourceDebugEnvKey(
           trimUnusedVaryings, forceFullscreenVertex, flipVertexY,
           forceFragmentColor, disableAlphaTest, disableFog,
           forceTextureWhite, forceTextureWhiteMask, forceSampledDepthWhite,
           fragmentModeView, forcePixelVFlip, debugFfpUv, debugFfpTexture,
-          debugFfpAlpha, probeHalfVSOut, probeFragmentlessKeepVSOut);
+          debugFfpAlpha, probeFragmentlessKeepVSOut, airShaderBackend);
     };
     const u64 keyFalse = compute(false);
     const u64 keyTrue = compute(true);
@@ -518,8 +555,8 @@ bool shaderSourceDebugEnvIsDefault() noexcept {
       /*forceSampledDepthWhite=*/false,
       /*fragmentMode=*/std::string_view{}, /*forcePixelVFlip=*/false,
       /*debugFfpUv=*/false, /*debugFfpTexture=*/false,
-      /*debugFfpAlpha=*/false, /*probeHalfVSOut=*/false,
-      /*probeFragmentlessKeepVSOut=*/false);
+      /*debugFfpAlpha=*/false, /*probeFragmentlessKeepVSOut=*/false,
+      /*airShaderBackend=*/false);
   return currentShaderSourceDebugEnvKey() == kDefaultKey;
 }
 
@@ -834,6 +871,7 @@ std::size_t ShaderVariantKeyHash::operator()(const ShaderVariantKey& key) const 
   // bias-on (slot-4 + bias()) and bias-off (plain sample) variants of the same
   // shader hit distinct cache slots.
   hash = mix(hash, static_cast<u64>(key.samplerLodBias));
+  hash = mix(hash, static_cast<u64>(key.airBackend));
   // ATI FETCH4 changes the fragment sampling operation and must therefore be
   // part of the PSO identity even when the underlying shader bytecode is the
   // same. GET1/ordinary numeric LOD-bias states leave this mask clear.
@@ -1253,6 +1291,8 @@ Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
   }
 
   ShaderVariantKey sourceKey = key;
+  // Reset backend bit on the resolved source key until AIR emit+load succeed.
+  sourceKey.airBackend = false;
   // R-BACK-13.3 / 13.6: when the variant key carries tile_ffp_mode = true
   // the cache builds an MTLTileRenderPipelineState via
   // makeFfpTilePixelSource() instead of the standard fragment PSO. The
@@ -1375,18 +1415,77 @@ Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
     this->drawProbe[probeKey] = sourceKey;
     return shared;
   }
-  auto sources = detail::makeContainedDrawShaderSources(shaderSource, key.hash);
-  if (diagnose) {
+  std::optional<detail::DrawShaderSources> sources;
+  std::optional<air::AirEmitResult> airVsResult;
+  std::optional<air::AirEmitResult> airFsResult;
+  if (shaders::useAirShaderBackend() && !key.tileFfpMode && !key.tileFfpBaseColor &&
+      !key.fragmentlessDepthOnly && !key.argbufHybridMode && !key.fogActive &&
+      !key.alphaTestActive && !key.samplerLodBias && !key.alphaToCoverage &&
+      !key.multisampleMaskActive && key.x8AlphaOneTextureMask == 0u &&
+      key.fetch4SamplerMask == 0u && !key.clipPlanes && shaderSource.clipPlaneMask == 0u &&
+      shaderSource.useStageInVertexFetch &&
+      shaderSource.vertexShader.kind == core::ShaderRef::Kind::Bytecode &&
+      shaderSource.pixelShader.kind == core::ShaderRef::Kind::Bytecode) {
+    auto vsDec = translator::detail_::translateD3DBytecodeToSpirv(
+        shaderSource.vertexShader, true, shaderSource);
+    auto fsDec = translator::detail_::translateD3DBytecodeToSpirv(
+        shaderSource.pixelShader, false, shaderSource);
+    auto vsIr = ir::lowerD3dbcToSsaIr(vsDec);
+    auto fsIr = ir::lowerD3dbcToSsaIr(fsDec);
+    if (ir::verifyIr(vsIr).ok && ir::verifyIr(fsIr).ok) {
+      ir::optimizeSsaIr(vsIr);
+      ir::optimizeSsaIr(fsIr);
+      auto vsAir = air::emitSsaIrToMetallib(
+          vsIr, {.abiMode = air::AirAbiMode::RuntimeDirect});
+      auto fsAir = air::emitSsaIrToMetallib(
+          fsIr, {.abiMode = air::AirAbiMode::RuntimeDirect});
+      if (vsAir.ok && fsAir.ok) {
+        airVsResult = std::move(vsAir);
+        airFsResult = std::move(fsAir);
+      }
+    }
+  }
+
+  WMT::Reference<WMT::Library> preloadedAirVsLib{};
+  WMT::Reference<WMT::Library> preloadedAirFsLib{};
+  if (airVsResult && airFsResult) {
+    std::lock_guard lock(mutex);
+    preloadedAirVsLib = getOrLoadAirLibraryLocked(
+        *this, device, airVsResult->hash, airVsResult->metallibBytes);
+    if (preloadedAirVsLib) {
+      preloadedAirFsLib = getOrLoadAirLibraryLocked(
+          *this, device, airFsResult->hash, airFsResult->metallibBytes);
+    }
+    if (preloadedAirVsLib && preloadedAirFsLib) {
+      sourceKey.airBackend = true;
+      sourceKey.vertexSourceHash = airVsResult->hash;
+      sourceKey.fragmentSourceHash = airFsResult->hash;
+    } else {
+      preloadedAirVsLib = {};
+      preloadedAirFsLib = {};
+      airVsResult.reset();
+      airFsResult.reset();
+    }
+  }
+
+  if (!sourceKey.airBackend) {
+    sources = detail::makeContainedDrawShaderSources(shaderSource, key.hash);
+    if (diagnose) {
+      perf::recordPsoCacheSourceGeneration(
+          /*success=*/sources.has_value(),
+          sources ? sources->vertex.size() + sources->fragment.size() : 0u);
+    }
+    if (!sources) {
+      perf::countPipelineBuildFailDraw();
+      return makeReadyPipelineFuture();
+    }
+    sourceKey.vertexSourceHash = sources->vertexHash;
+    sourceKey.fragmentSourceHash = sources->fragmentHash;
+  } else if (diagnose) {
     perf::recordPsoCacheSourceGeneration(
-        /*success=*/sources.has_value(),
-        sources ? sources->vertex.size() + sources->fragment.size() : 0u);
+        /*success=*/true,
+        airVsResult->metallibBytes.size() + airFsResult->metallibBytes.size());
   }
-  if (!sources) {
-    perf::countPipelineBuildFailDraw();
-    return makeReadyPipelineFuture();
-  }
-  sourceKey.vertexSourceHash = sources->vertexHash;
-  sourceKey.fragmentSourceHash = sources->fragmentHash;
   {
     std::lock_guard lock(mutex);
     if (auto it = this->draw.find(sourceKey); it != this->draw.end()) {
@@ -1404,12 +1503,18 @@ Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
           perf::PsoCacheLookupDisposition::Miss,
           /*hitAfterSource=*/false);
     }
-    auto vertexLibrary =
-        getOrSubmitSourceLibraryLocked(*this, device, sources->vertexHash, sources->vertex);
+    std::shared_future<WMT::Reference<WMT::Library>> vertexLibrary;
     std::shared_future<WMT::Reference<WMT::Library>> fragmentLibrary;
-    if (!sourceKey.fragmentlessDepthOnly) {
-      fragmentLibrary =
-          getOrSubmitSourceLibraryLocked(*this, device, sources->fragmentHash, sources->fragment);
+    if (sourceKey.airBackend) {
+      vertexLibrary = makeReadyLibraryFuture(std::move(preloadedAirVsLib));
+      fragmentLibrary = makeReadyLibraryFuture(std::move(preloadedAirFsLib));
+    } else {
+      vertexLibrary =
+          getOrSubmitSourceLibraryLocked(*this, device, sources->vertexHash, sources->vertex);
+      if (!sourceKey.fragmentlessDepthOnly) {
+        fragmentLibrary =
+            getOrSubmitSourceLibraryLocked(*this, device, sources->fragmentHash, sources->fragment);
+      }
     }
     perf::countPipelineCacheMiss(perf::PipelineKind::Draw);
     const bool useAsyncDirect =
@@ -1438,7 +1543,7 @@ Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
                     .alphaTestActive = sourceKey.alphaTestActive,
                     .fogActive = sourceKey.fogActive,
                 };
-                fs = (!sourceKey.tileFfpMode && !sourceKey.tileFfpBaseColor)
+                fs = (!sourceKey.airBackend && !sourceKey.tileFfpMode && !sourceKey.tileFfpBaseColor)
                          ? metal_direct::newFunctionWithConstantsDirect(fsLib, "dxmt9_fs", fc)
                          : metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
               }
@@ -1484,7 +1589,7 @@ Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
                   .alphaTestActive = sourceKey.alphaTestActive,
                   .fogActive = sourceKey.fogActive,
               };
-              fs = (!sourceKey.tileFfpMode && !sourceKey.tileFfpBaseColor)
+              fs = (!sourceKey.airBackend && !sourceKey.tileFfpMode && !sourceKey.tileFfpBaseColor)
                        ? metal_direct::newFunctionWithConstantsDirect(fsLib, "dxmt9_fs", fc)
                        : metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
             }
@@ -1565,7 +1670,7 @@ Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
                   .alphaTestActive = sourceKey.alphaTestActive,
                   .fogActive = sourceKey.fogActive,
               };
-              fs = (!sourceKey.tileFfpMode && !sourceKey.tileFfpBaseColor)
+              fs = (!sourceKey.airBackend && !sourceKey.tileFfpMode && !sourceKey.tileFfpBaseColor)
                        ? metal_direct::newFunctionWithConstantsDirect(fsLib, "dxmt9_fs", fc)
                        : metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
             }
@@ -1988,6 +2093,7 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
     }
   }
   key.samplerLodBias = lodBiasNonzero;
+  key.airBackend = shaders::useAirShaderBackend();
   key.useStageInVertexFetch = input.useStageInVertexFetch;
   key.vertexDescriptorHash = input.vertexDescriptorHash;
   key.sampleCount = std::max(1u, input.sampleCount);

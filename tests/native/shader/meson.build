@@ -41,6 +41,17 @@ shader_ssa_ir_spec = executable(
 
 test('dxmt9-shader-ssa-ir-spec', shader_ssa_ir_spec)
 
+shader_dual_backend_prop_spec = executable(
+  'dxmt9-shader-dual-backend-prop-spec',
+  'shader_dual_backend_prop_spec.cpp',
+  include_directories: dxmt9_inc,
+  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
+  link_args: dxmt9_test_link_args,
+  install: false,
+)
+
+test('dxmt9-shader-dual-backend-prop-spec', shader_dual_backend_prop_spec, suite: ['shader'])
+
 if host_machine.system() == 'darwin' and not meson.is_cross_build()
   shader_air_smoke_spec = executable(
     'dxmt9-shader-air-smoke-spec',
@@ -111,6 +122,50 @@ if host_machine.system() == 'darwin' and not meson.is_cross_build()
   )
 
   test('dxmt9-shader-air-diff-spec', shader_air_diff_spec,
+       args: [
+         '--extractor', applegpu_extractor.full_path(),
+         '--compiler', agx_archive_compile.full_path(),
+         '--python', python3.full_path(),
+         '--disasm', join_paths(meson.project_source_root(), 'subprojects/applegpu/disassemble.py'),
+       ],
+       depends: [applegpu_extractor, agx_archive_compile],
+       suite: ['shader', 'agx'],
+       is_parallel: false,
+       timeout: 120)
+
+  shader_air_runtime_abi_spec = executable(
+    'dxmt9-shader-air-runtime-abi-spec',
+    'shader_air_runtime_abi_spec.mm',
+    objcpp_args: ['-fobjc-arc'],
+    include_directories: dxmt9_inc,
+    dependencies: [
+      dxmt9_dep,
+      dxmt9_frontend_dep,
+      dependency('appleframeworks', modules: ['Foundation', 'Metal']),
+    ],
+    link_args: dxmt9_test_link_args,
+    install: false,
+  )
+
+  test('dxmt9-shader-air-runtime-abi-spec', shader_air_runtime_abi_spec,
+       suite: ['shader'],
+       timeout: 60)
+
+  shader_air_adversarial_spec = executable(
+    'dxmt9-shader-air-adversarial-spec',
+    'shader_air_adversarial_spec.mm',
+    objcpp_args: ['-fobjc-arc'],
+    include_directories: dxmt9_inc,
+    dependencies: [
+      dxmt9_dep,
+      dxmt9_frontend_dep,
+      dependency('appleframeworks', modules: ['Foundation', 'Metal']),
+    ],
+    link_args: dxmt9_test_link_args,
+    install: false,
+  )
+
+  test('dxmt9-shader-air-adversarial-spec', shader_air_adversarial_spec,
        args: [
          '--extractor', applegpu_extractor.full_path(),
          '--compiler', agx_archive_compile.full_path(),

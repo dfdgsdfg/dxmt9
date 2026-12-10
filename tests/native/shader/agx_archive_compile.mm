@@ -150,6 +150,7 @@ int main(int argc, const char** argv) {
   @autoreleasepool {
     bool probeHost = false;
     bool fastMath = true;
+    bool withDepth = false;
     const char* outputPath = nullptr;
     const char* mslPath = nullptr;
     const char* vsPath = nullptr;
@@ -164,6 +165,8 @@ int main(int argc, const char** argv) {
         probeHost = true;
       } else if (std::strcmp(arg, "--no-fast-math") == 0) {
         fastMath = false;
+      } else if (std::strcmp(arg, "--with-depth") == 0) {
+        withDepth = true;
       } else if (std::strcmp(arg, "--output") == 0 && i + 1 < argc) {
         outputPath = argv[++i];
       } else if (std::strcmp(arg, "--msl") == 0 && i + 1 < argc) {
@@ -282,6 +285,9 @@ int main(int argc, const char** argv) {
     desc.vertexFunction = vsFn;
     desc.fragmentFunction = fsFn;
     desc.colorAttachments[0].pixelFormat = pixelFormat;
+    if (withDepth) {
+      desc.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+    }
     if ([vsFn vertexAttributes].count > 0) {
       MTLVertexDescriptor* vd = [MTLVertexDescriptor vertexDescriptor];
       NSUInteger maxAttr = 0;

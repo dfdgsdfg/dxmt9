@@ -19,11 +19,6 @@ bool vsoutTrimEnabled() {
   return !env || env[0] == '\0' || std::strcmp(env, "0") != 0;
 }
 
-bool vsoutProbeHalfEnabled() {
-  const char* env = std::getenv("DXMT9_PROBE_HALF_VSOUT");
-  return env && env[0] != '\0' && std::strcmp(env, "0") != 0;
-}
-
 VSOutLayout minimalVSOutLayout() {
   VSOutLayout layout{};
   layout.texcoordMask = 0x1u;
@@ -70,14 +65,6 @@ bool vsoutEmitPointSize(const VSOutLayout& layout) { return layout.pointSize; }
 
 std::string centroidAttribute(bool enabled) {
   return enabled ? " [[centroid_perspective]]" : "";
-}
-
-const char* vsoutVectorType(const ShaderPreludeOptions& options) {
-  return options.halfVSOut ? "half4" : "float4";
-}
-
-const char* vsoutScalarType(const ShaderPreludeOptions& options) {
-  return options.halfVSOut ? "half" : "float";
 }
 
 u64 makeHash(const std::string& source) {
@@ -347,11 +334,11 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
   out << "struct VSOut {\n";
   out << "  float4 position [[position, invariant]];\n";
   if (vsoutEmitColor(options.vsOutLayout)) {
-    out << "  " << vsoutVectorType(options) << " color"
+    out << "  float4 color"
         << centroidAttribute(options.centroidColor) << ";\n";
   }
   if (vsoutEmitSecondaryColor(options.vsOutLayout)) {
-    out << "  " << vsoutVectorType(options) << " secondaryColor"
+    out << "  float4 secondaryColor"
         << centroidAttribute(options.centroidSecondaryColor) << ";\n";
   }
   for (size_t i = 0; i < core::kMaxTextureStages; ++i) {
@@ -359,11 +346,11 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
       continue;
     }
     const bool centroid = (options.centroidTexcoordMask & (1u << i)) != 0u;
-    out << "  " << vsoutVectorType(options) << " texcoord" << i
+    out << "  float4 texcoord" << i
         << centroidAttribute(centroid) << ";\n";
   }
   if (vsoutEmitFogFactor(options.vsOutLayout)) {
-    out << "  " << vsoutScalarType(options) << " fogFactor"
+    out << "  float fogFactor"
         << centroidAttribute(options.centroidFogFactor) << ";\n";
   }
   if (vsoutEmitPointSize(options.vsOutLayout)) {
@@ -530,13 +517,10 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
       continue;
     }
     hasTexcoord0 = hasTexcoord0 || i == 0u;
-    out << "    case " << i << "u: return "
-        << (options.halfVSOut ? "float4(" : "") << "in.texcoord" << i
-        << (options.halfVSOut ? ")" : "") << ";\n";
+    out << "    case " << i << "u: return in.texcoord" << i << ";\n";
   }
   if (hasTexcoord0) {
-    out << "    default: return " << (options.halfVSOut ? "float4(" : "")
-        << "in.texcoord0" << (options.halfVSOut ? ")" : "") << ";\n";
+    out << "    default: return in.texcoord0;\n";
   } else {
     out << "    default: return float4(0.0f, 0.0f, 0.0f, 1.0f);\n";
   }

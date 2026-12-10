@@ -50,7 +50,6 @@ recommended_gputrace_min_free_mb=2048
 trim_unused_varyings=0
 trim_unused_varyings_vs_hashes=
 trim_unused_varyings_ps_hashes=
-probe_half_vsout=0
 force_fragment_color=0
 suppress_rt_pixel_format_view=0
 suppress_x8_rt_pixel_format_view=0
@@ -733,10 +732,6 @@ Options:
                       Set DXMT9_TRIM_UNUSED_VARYINGS_PS_HASHES to a
                       comma/semicolon/space-separated allowlist of D3D pixel
                       shader hashes. Requires --trim-unused-varyings.
-  --probe-half-vsout
-                      Set DXMT9_PROBE_HALF_VSOUT=1 to request half-precision
-                      user varyings in VSOut while keeping position,
-                      point_size, and clip_distance float
   --force-fragment-color
                       Set DXMT_DEBUG_FORCE_FRAGMENT_COLOR=1 to keep the
                       current VSOut layout while forcing translated/FFP
@@ -1759,10 +1754,6 @@ while (($#)); do
     --trim-unused-varyings-ps-hashes)
       trim_unused_varyings_ps_hashes=${2:?--trim-unused-varyings-ps-hashes requires a value}
       shift 2
-      ;;
-    --probe-half-vsout)
-      probe_half_vsout=1
-      shift
       ;;
     --force-fragment-color)
       force_fragment_color=1
@@ -4217,10 +4208,6 @@ if (( trim_unused_varyings )); then
 elif [[ -n "$trim_unused_varyings_vs_hashes$trim_unused_varyings_ps_hashes" ]]; then
   echo "--trim-unused-varyings-vs-hashes/--trim-unused-varyings-ps-hashes require --trim-unused-varyings" >&2
   exit 2
-fi
-
-if (( probe_half_vsout )); then
-  env_args+=("DXMT9_PROBE_HALF_VSOUT=1")
 fi
 
 if (( force_fragment_color )); then
