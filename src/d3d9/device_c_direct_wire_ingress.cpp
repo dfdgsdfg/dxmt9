@@ -872,18 +872,28 @@ std::int32_t commitDirectWireChunkSegmentedDeferredValidation(
     return core::D3DERR_INVALIDCALL;
   const auto wireBytes = static_cast<std::size_t>(transport.header.payloadArenaOffset) +
                          transport.header.payloadArenaSize;
-  return commitPrepared(wireBytes, &pool, queue, waitIfFull, outPresentOrdinal,
-                        [&](auto& owned, auto& queryIssues, auto&) {
-                          const auto status =
-                              captureValidatedView(view, device->wireObjects, directHooks(device),
-                                                   &pool, owned, queryIssues);
-                          if (status == DirectWireIngressStatus::Accepted) {
-                            owned.sectionsValidated = false;
-                            owned.producerIdentity = transport.producerIdentity;
-                            owned.deferredValidateFn = &validateDeferredChunkSections;
-                          }
-                          return status;
-                        });
+  const bool hasUploads = hasUploadCommitRecord(view);
+  std::uint64_t observedPresentOrd = 0u;
+  const auto hr = commitPrepared(
+      wireBytes, &pool, queue, waitIfFull, outPresentOrdinal,
+      [&](auto& owned, auto& queryIssues, auto& touchedSlots) {
+        const auto status = captureValidatedView(
+            view, device->wireObjects, directHooks(device), &pool, owned, queryIssues, nullptr,
+            &device->warmPinCache, queue.completedSeqIdFast(), &touchedSlots);
+        if (status != DirectWireIngressStatus::Accepted) return status;
+        if (hasUploads && !prepareInStreamUploadsForChunk(device, view, owned)) {
+          return DirectWireIngressStatus::InvalidWire;
+        }
+        owned.sectionsValidated = false;
+        owned.producerIdentity = transport.producerIdentity;
+        owned.deferredValidateFn = &validateDeferredChunkSections;
+        return status;
+      },
+      &device->warmPinCache, &observedPresentOrd);
+  if (hr == core::D3D_OK && observedPresentOrd != 0u) {
+    device->warmPinCache.sweepIdle(queue.completedSeqIdFast(), 2u);
+  }
+  return hr;
 }
 std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
                                              std::uint64_t* outPresentOrdinal,
