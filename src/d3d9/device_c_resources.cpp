@@ -1644,11 +1644,6 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
   const auto start = perfEnabled ? std::chrono::steady_clock::now()
                                  : std::chrono::steady_clock::time_point{};
   auto lock = b->obj->lock(offset, actualSize, lockFlagsToCore(flags));
-  if (lock.data && b->everDirectMapped && (flags & kD3DLockDiscard) == 0u) {
-    if (const void* directBase = b->obj->mapDirect(dxmt9::core::UsageReadOnly)) {
-      std::memcpy(lock.data, static_cast<const uint8_t*>(directBase) + offset, actualSize);
-    }
-  }
   *data = lock.data;
   bool shadowCopy = false;
   std::uint64_t shadowAllocNs = 0;
@@ -1728,63 +1723,6 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
   b->lastLockSize = actualSize;
   b->lastLockFlags = flags;
   b->lastLockSucceeded = true;
-  return dxmt9::core::D3D_OK;
-}
-
-extern "C" int32_t dxmt9c_buffer_lock_direct(D9CBuffer* b, uint32_t offset, uint32_t size,
-                                             uint32_t flags, uint64_t* outDataAddress,
-                                             uint64_t* outDirectBaseAddress) {
-  if (outDataAddress) {
-    *outDataAddress = 0u;
-  }
-  if (outDirectBaseAddress) {
-    *outDirectBaseAddress = 0u;
-  }
-  if (!b || !b->obj || !outDataAddress || !outDirectBaseAddress) {
-    return dxmt9::core::D3DERR_INVALIDCALL;
-  }
-  if (b->device) {
-    const auto ingestHr = dxmt9::d3d9::ingestPendingSharedCommandSlots(b->device, true);
-    if (ingestHr != dxmt9::core::D3D_OK) return ingestHr;
-  }
-  const auto& desc = b->obj->desc();
-  if (offset > desc.size || (size != 0u && size > desc.size - offset)) {
-    return dxmt9::core::D3DERR_INVALIDCALL;
-  }
-  static const bool directMapEnabled =
-      dxmt9::util::getenvFlag("DXMT9_DYNAMIC_BUFFER_DIRECT_MAP");
-  if (!directMapEnabled ||
-      desc.pool != dxmt9::core::Pool::Default ||
-      (desc.usage & dxmt9::core::UsageDynamic) == 0u ||
-      (desc.usage & dxmt9::core::UsageWriteOnly) == 0u ||
-      (flags & kD3DLockReadOnly) != 0u) {
-    return 1;
-  }
-  const auto start = std::chrono::steady_clock::now();
-  void* base = b->obj->mapDirect(lockFlagsToCore(flags));
-  if (!base ||
-      (requiresWow64PointerShadow() && !pointerFits32Bit(base))) {
-    return 1;
-  }
-  b->everDirectMapped = true;
-  const uintptr_t baseAddr = reinterpret_cast<uintptr_t>(base);
-  const uintptr_t dataAddr = baseAddr + offset;
-  *outDirectBaseAddress = static_cast<uint64_t>(baseAddr);
-  *outDataAddress = static_cast<uint64_t>(dataAddr);
-  const uint32_t actualSize =
-      size != 0u ? size : desc.size - offset;
-  const auto elapsedNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
-      std::chrono::steady_clock::now() - start).count();
-  dxmt9::perf::countD3D9BufferLock(
-      static_cast<std::uint64_t>(elapsedNs),
-      actualSize,
-      0u,
-      0u,
-      flags,
-      b->desc.usage,
-      static_cast<std::uint32_t>(b->desc.pool),
-      offset == 0u && actualSize == desc.size,
-      false);
   return dxmt9::core::D3D_OK;
 }
 

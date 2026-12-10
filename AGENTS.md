@@ -59,12 +59,16 @@ Key boundaries, all enforced (see `codebase_conventions.rules.md`):
   concurrent subsystems are formally verified in TLA+ (`specs/verification/`).
 
 `src/dxmt9/` runtime internals: `dxmt9_command_queue.mm` (submission
-+ completion waterline + `MTLResidencySet`), `dxmt9_direct_metal_draw.mm` /
-`dxmt9_direct_metal_pass.mm` (DirectWire pass/draw encode),
++ completion waterline + `MTLResidencySet` + SPSC completion deque),
+`dxmt9_direct_metal_draw.mm` / `dxmt9_direct_metal_pass.mm` (Metal 3 & Metal 4
+DirectWire pass/draw encode, `CbHazardTracker` per-resource TBDR barriers,
+zero-copy UMA upload ring + in-stream `DISCARD` rename),
 `dxmt9_pipeline_cache.mm` (PSO cache + FFP/tile-FFP selection + lookahead
 async PSO prefetch), `dxmt9_presenter.mm` (owns `CAMetalLayer` + drawable +
-acquire/boundary policy), `dxmt9_blit_encoders.mm`, `dxmt9_capture` /
-`dxmt9_signposts` / `dxmt9_perf_counters` (debug surfaces).
+display refresh rate + pre-acquire/boundary policy), `dxmt9_blit_encoders.mm`,
+`dxmt9_capture` / `dxmt9_signposts` / `dxmt9_perf_counters` (debug surfaces).
+Unix ingress (`src/d3d9/device_c_dense_table.hpp`, `device_c_chunk_registry.cpp`)
+uses lock-free paged dense slot/metadata tables and `DirectWireWarmPinCache`.
 
 ### Generated bridge — do not hand-edit
 

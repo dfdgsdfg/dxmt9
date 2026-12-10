@@ -1927,7 +1927,6 @@ class Buffer {
   bool valid() const noexcept { return valid_; }
   std::shared_ptr<Device> device() const noexcept { return owner_.lock(); }
   LockedRegion lock(u64 offset, u64 size, u32 flags);
-  void* mapDirect(u32 flags);
   void unlock(bool upload = true);
   bool canDirectUnlockRange(size_t rangeSize) const noexcept;
   void unlockDirectRange(std::span<const u8> writtenRange);

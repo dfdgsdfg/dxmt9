@@ -45,12 +45,6 @@ T* peNewNoexcept(Args&&... args) noexcept {
 
 static inline HRESULT hr32(int32_t r) { return (HRESULT)r; }
 
-static bool directMapDynamicBuffersPeEnabled() noexcept {
-  static const bool enabled =
-      dxmt9::util::getenvFlag("DXMT9_DYNAMIC_BUFFER_DIRECT_MAP");
-  return enabled;
-}
-
 static void dxmt9DeviceDebugLog(const char *fmt, ...) {
   va_list args;
   va_start(args, fmt);
@@ -176,15 +170,12 @@ static void untrackDefaultPoolResource(D3D9PeBufferContext *recorder,
 struct D3D9PeBufferLockState {
   bool locked = false;
   bool servedFromReadonlyCache = false;
-  bool servedFromDirectMap = false;
   bool servedFromStagedNoOverwrite = false;
   bool stagedIsDiscard = false;
-  bool directMapRejected = false;
   bool descValid = false;
   D9CBufferDesc desc{};
   DWORD flags = 0;
   void *data = nullptr;
-  void *directMappedBase = nullptr;
   UINT offset = 0;
   UINT size = 0;
   std::uint32_t stagedSrcOffset = 0;
@@ -235,7 +226,6 @@ lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
     *pp = state.readonlyCache.dataFor(off);
     state.locked = true;
     state.servedFromReadonlyCache = true;
-    state.servedFromDirectMap = false;
     state.servedFromStagedNoOverwrite = false;
     state.descValid = descValid;
     state.desc = desc;
@@ -256,7 +246,6 @@ lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
   const UINT actualSize =
       descValid ? (size != 0u ? size : desc.size - off) : size;
   if (dynamicWriteOnly &&
-      !directMapDynamicBuffersPeEnabled() &&
       recorder != nullptr &&
       wireObject.valid() &&
       (flags & D3DLOCK_NOOVERWRITE) != 0u &&
@@ -269,7 +258,6 @@ lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
       *pp = stagedPtr;
       state.locked = true;
       state.servedFromReadonlyCache = false;
-      state.servedFromDirectMap = false;
       state.servedFromStagedNoOverwrite = true;
       state.stagedIsDiscard = false;
       state.descValid = descValid;
@@ -285,7 +273,6 @@ lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
 
   constexpr UINT kPeDiscardWholeBufferMaxBytes = 2u * 1024u * 1024u;
   if (dynamicWriteOnly &&
-      !directMapDynamicBuffersPeEnabled() &&
       recorder != nullptr &&
       wireObject.valid() &&
       (flags & D3DLOCK_DISCARD) != 0u &&
@@ -303,7 +290,6 @@ lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
       *pp = stagedPtr;
       state.locked = true;
       state.servedFromReadonlyCache = false;
-      state.servedFromDirectMap = false;
       state.servedFromStagedNoOverwrite = true;
       state.stagedIsDiscard = true;
       state.descValid = descValid;
@@ -317,28 +303,6 @@ lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
     }
   }
 
-  const bool directDynamicEligible =
-      directMapDynamicBuffersPeEnabled() && !state.directMapRejected &&
-      dynamicMutable && (desc.usage & D3DUSAGE_WRITEONLY) != 0u;
-  if (directDynamicEligible &&
-      (flags & D3DLOCK_NOOVERWRITE) != 0u &&
-      (flags & D3DLOCK_DISCARD) == 0u &&
-      state.directMappedBase != nullptr) {
-    *pp = static_cast<std::byte *>(state.directMappedBase) + off;
-    state.locked = true;
-    state.servedFromReadonlyCache = false;
-    state.servedFromDirectMap = true;
-    state.servedFromStagedNoOverwrite = false;
-    state.descValid = descValid;
-    state.desc = desc;
-    state.flags = flags;
-    state.data = *pp;
-    state.offset = off;
-    state.size = actualSize;
-    state.stagedSrcOffset = 0u;
-    return S_OK;
-  }
-
   const HRESULT flushHr =
       flushChildRecorderForBufferLock(recorder, wireObject, flags);
   if (FAILED(flushHr))
@@ -348,38 +312,6 @@ lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
         recorder->FlushStagedBufferUploadsIfPendingForChild();
     if (FAILED(stagedFlushHr))
       return stagedFlushHr;
-  }
-
-  if (directDynamicEligible) {
-    std::uint64_t dataAddr = 0u;
-    std::uint64_t baseAddr = 0u;
-    const HRESULT directHr = hr32(dxmt9c_buffer_lock_direct(
-        buffer, off, size, flags, &dataAddr, &baseAddr));
-    if (FAILED(directHr))
-      return directHr;
-    if (directHr == S_OK && baseAddr != 0u && dataAddr != 0u &&
-        (sizeof(void *) == 8u || baseAddr <= 0xffffffffull)) {
-      state.directMappedBase = reinterpret_cast<void *>(
-          static_cast<std::uintptr_t>(baseAddr));
-      *pp = reinterpret_cast<void *>(
-          static_cast<std::uintptr_t>(dataAddr));
-      state.locked = true;
-      state.servedFromReadonlyCache = false;
-      state.servedFromDirectMap = true;
-      state.servedFromStagedNoOverwrite = false;
-      state.stagedIsDiscard = false;
-      state.descValid = descValid;
-      state.desc = desc;
-      state.flags = flags;
-      state.data = *pp;
-      state.offset = off;
-      state.size = size != 0u ? size : desc.size - off;
-      return S_OK;
-    }
-    state.directMappedBase = nullptr;
-    state.directMapRejected = true;
-  } else {
-    state.directMappedBase = nullptr;
   }
 
   // Fill the PE READONLY cache from the complete managed backing. The public
@@ -392,7 +324,6 @@ lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
   if (SUCCEEDED(lockHr)) {
     state.locked = true;
     state.servedFromReadonlyCache = false;
-    state.servedFromDirectMap = false;
     state.servedFromStagedNoOverwrite = false;
     state.stagedIsDiscard = false;
     state.descValid = descValid;
@@ -435,7 +366,6 @@ unlockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
     }
     state.locked = false;
     state.servedFromReadonlyCache = false;
-    state.servedFromDirectMap = false;
     state.servedFromStagedNoOverwrite = false;
     state.stagedIsDiscard = false;
     state.descValid = false;
@@ -447,10 +377,9 @@ unlockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
     state.stagedSrcOffset = 0;
     return S_OK;
   }
-  if (state.servedFromReadonlyCache || state.servedFromDirectMap) {
+  if (state.servedFromReadonlyCache) {
     state.locked = false;
     state.servedFromReadonlyCache = false;
-    state.servedFromDirectMap = false;
     state.servedFromStagedNoOverwrite = false;
     state.stagedIsDiscard = false;
     state.descValid = false;
@@ -470,7 +399,6 @@ unlockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
   if (SUCCEEDED(unlockHr)) {
     state.locked = false;
     state.servedFromReadonlyCache = false;
-    state.servedFromDirectMap = false;
     state.descValid = false;
     state.desc = {};
     state.flags = 0;

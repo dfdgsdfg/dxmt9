@@ -1311,9 +1311,6 @@ DXMT9_NODISCARD int32_t dxmt9c_buffer_get_wire_identity(
     D9CBuffer*, D9CWireObjectIdentity* out);
 DXMT9_NODISCARD int32_t  dxmt9c_buffer_lock(D9CBuffer*, uint32_t offset, uint32_t size,
                              void** data, uint32_t flags);
-DXMT9_NODISCARD int32_t  dxmt9c_buffer_lock_direct(D9CBuffer*, uint32_t offset, uint32_t size,
-                             uint32_t flags, uint64_t* outDataAddress,
-                             uint64_t* outDirectBaseAddress);
 DXMT9_NODISCARD int32_t  dxmt9c_buffer_unlock(D9CBuffer*);
 DXMT9_NODISCARD int32_t  dxmt9c_buffer_get_desc(D9CBuffer*, D9CBufferDesc*);
 

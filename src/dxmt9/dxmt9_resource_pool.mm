@@ -41,184 +41,6 @@ bool dynamicBufferRenameEnabled() noexcept {
   return true;
 }
 
-bool directMapDynamicBuffersEnabled() noexcept {
-  static const bool enabled =
-      dxmt9::util::getenvFlag("DXMT9_DYNAMIC_BUFFER_DIRECT_MAP");
-  return enabled;
-}
-
-#if defined(__APPLE__)
-using NtAllocVmFn =
-    int32_t (*)(void* process, void** baseAddress, uintptr_t zeroBits,
-                size_t* regionSize, uint32_t allocationType, uint32_t protect);
-using NtFreeVmFn =
-    int32_t (*)(void* process, void** baseAddress, size_t* regionSize, uint32_t freeType);
-
-NtAllocVmFn resolvePoolNtAllocateVm() noexcept {
-  static const auto fn =
-      dxmt9::util::resolveDefaultSymbol<NtAllocVmFn>(
-          "NtAllocateVirtualMemory", "_NtAllocateVirtualMemory");
-  return fn;
-}
-
-NtFreeVmFn resolvePoolNtFreeVm() noexcept {
-  static const auto fn =
-      dxmt9::util::resolveDefaultSymbol<NtFreeVmFn>(
-          "NtFreeVirtualMemory", "_NtFreeVirtualMemory");
-  return fn;
-}
-
-constexpr size_t kMaxSingleDirectMapBytes = 16u * 1024u * 1024u;
-constexpr size_t kMaxTotalDirectMapBytes = 128u * 1024u * 1024u;
-std::atomic<size_t> g_activeDirectMapBytes{0u};
-std::atomic<uintptr_t> g_directMapNtHint{0x20000000u};
-
-void releaseDirectDynamicBackingMem(void* ptr, size_t alignedSize, bool viaNt) noexcept {
-  if (!ptr || alignedSize == 0) {
-    return;
-  }
-  if (viaNt) {
-    if (auto ntFree = resolvePoolNtFreeVm()) {
-      void* base = ptr;
-      size_t freeSize = 0;
-      ntFree(reinterpret_cast<void*>(static_cast<intptr_t>(-1)),
-             &base, &freeSize, 0x8000u);
-    }
-  } else {
-    mach_vm_deallocate(mach_task_self(),
-                       static_cast<mach_vm_address_t>(reinterpret_cast<uintptr_t>(ptr)),
-                       static_cast<mach_vm_size_t>(alignedSize));
-  }
-  g_activeDirectMapBytes.fetch_sub(alignedSize, std::memory_order_relaxed);
-}
-#endif
-
-WMT::Reference<WMT::Buffer> allocateDirectDynamicBuffer(
-    WMT::Device device, u64 size, void*& outContents) {
-  outContents = nullptr;
-#if defined(__APPLE__)
-  if (!device || !directMapDynamicBuffersEnabled() ||
-      size == 0 || size > kMaxSingleDirectMapBytes) {
-    return {};
-  }
-  const size_t pageAlign = std::max<size_t>(16384u, static_cast<size_t>(vm_page_size));
-  const size_t alignedSize =
-      (static_cast<size_t>(size) + pageAlign - 1u) & ~(pageAlign - 1u);
-  size_t prevTotal = g_activeDirectMapBytes.load(std::memory_order_relaxed);
-  for (;;) {
-    if (prevTotal > kMaxTotalDirectMapBytes ||
-        alignedSize > kMaxTotalDirectMapBytes - prevTotal) {
-      return {};
-    }
-    if (g_activeDirectMapBytes.compare_exchange_weak(
-            prevTotal, prevTotal + alignedSize,
-            std::memory_order_relaxed, std::memory_order_relaxed)) {
-      break;
-    }
-  }
-
-  void* ptr = nullptr;
-  bool viaNt = false;
-  if (auto ntAlloc = resolvePoolNtAllocateVm()) {
-    const auto ntFree = resolvePoolNtFreeVm();
-    constexpr uintptr_t kMinHint = 0x20000000u;
-    constexpr uintptr_t kMaxLimit = 0xf8000000u;
-    const uintptr_t step = std::max<uintptr_t>(
-        0x10000u, (alignedSize + 0xffffu) & ~0xffffull);
-    auto tryNtAt = [&](uintptr_t attempt) -> void* {
-      void* base = reinterpret_cast<void*>(attempt);
-      size_t region = alignedSize;
-      const int32_t st = ntAlloc(
-          reinterpret_cast<void*>(static_cast<intptr_t>(-1)),
-          &base, 0, &region, 0x3000u, 0x04u);
-      if (st != 0) {
-        return nullptr;
-      }
-      const uintptr_t addr = reinterpret_cast<uintptr_t>(base);
-      if (addr != 0 && (addr & (pageAlign - 1u)) == 0 &&
-          addr <= 0x100000000ull - alignedSize && region >= alignedSize) {
-        return base;
-      }
-      if (ntFree) {
-        size_t freeSize = 0;
-        ntFree(reinterpret_cast<void*>(static_cast<intptr_t>(-1)),
-               &base, &freeSize, 0x8000u);
-      }
-      return nullptr;
-    };
-    uintptr_t hint = g_directMapNtHint.load(std::memory_order_relaxed);
-    if (hint < kMinHint || hint + alignedSize > kMaxLimit) {
-      hint = kMinHint;
-    }
-    for (uintptr_t attempt = hint; attempt + alignedSize <= kMaxLimit; attempt += step) {
-      ptr = tryNtAt(attempt);
-      if (ptr) {
-        g_directMapNtHint.store(attempt + step, std::memory_order_relaxed);
-        viaNt = true;
-        break;
-      }
-    }
-    if (!ptr && hint != kMinHint) {
-      for (uintptr_t attempt = kMinHint;
-           attempt < hint && attempt + alignedSize <= kMaxLimit; attempt += step) {
-        ptr = tryNtAt(attempt);
-        if (ptr) {
-          g_directMapNtHint.store(attempt + step, std::memory_order_relaxed);
-          viaNt = true;
-          break;
-        }
-      }
-    }
-  }
-  if (!ptr) {
-    mach_vm_address_t addr = 0;
-    if (mach_vm_allocate(mach_task_self(), &addr, alignedSize,
-                         VM_FLAGS_ANYWHERE | VM_FLAGS_4GB_CHUNK) == KERN_SUCCESS) {
-      if (addr != 0 && (addr & (pageAlign - 1u)) == 0 &&
-          addr <= 0x100000000ull - alignedSize) {
-        ptr = reinterpret_cast<void*>(static_cast<uintptr_t>(addr));
-      } else {
-        mach_vm_deallocate(mach_task_self(), addr, alignedSize);
-      }
-    }
-  }
-  if (!ptr) {
-    mach_vm_address_t addr = 0;
-    if (mach_vm_allocate(mach_task_self(), &addr, alignedSize,
-                         VM_FLAGS_ANYWHERE) == KERN_SUCCESS) {
-      if (addr != 0 && (addr & (pageAlign - 1u)) == 0) {
-        ptr = reinterpret_cast<void*>(static_cast<uintptr_t>(addr));
-      } else {
-        mach_vm_deallocate(mach_task_self(), addr, alignedSize);
-      }
-    }
-  }
-  if (!ptr) {
-    g_activeDirectMapBytes.fetch_sub(alignedSize, std::memory_order_relaxed);
-    return {};
-  }
-
-  id<MTLBuffer> mtlBuf = [metal_direct::mtlDevice(device)
-      newBufferWithBytesNoCopy:ptr
-                        length:static_cast<NSUInteger>(alignedSize)
-                       options:MTLResourceStorageModeShared |
-                               MTLResourceHazardTrackingModeUntracked
-                   deallocator:^(void* pointer, NSUInteger /*len*/) {
-                     releaseDirectDynamicBackingMem(pointer, alignedSize, viaNt);
-                   }];
-  if (!mtlBuf) {
-    releaseDirectDynamicBackingMem(ptr, alignedSize, viaNt);
-    return {};
-  }
-  outContents = ptr;
-  return metal_direct::adoptNewRetained<WMT::Buffer>(mtlBuf);
-#else
-  (void)device;
-  (void)size;
-  return {};
-#endif
-}
-
 BufferRecord* Pool::findBuffer(u64 handle) noexcept {
   return bufferArena_.find(handle);
 }
@@ -560,25 +382,12 @@ core::BufferHandle Pool::createBuffer(WMT::Device device, const core::BufferDesc
   // never wait for an in-flight Metal allocation. Writable unlock rotates the
   // Shared backing before copying the full shadow.
   record.isManagedVersioned = desc.pool == core::Pool::Managed;
-  const bool tryDirectMap =
-      record.isDynamicRename && (desc.usage & core::UsageWriteOnly) != 0u;
   if (desc.pool != core::Pool::SystemMem && desc.pool != core::Pool::Scratch) {
     WMTBufferInfo info{};
     info.length = desc.size;
     info.options = static_cast<WMTResourceOptions>(
         WMTResourceStorageModeShared | WMTResourceHazardTrackingModeUntracked);
-    if (tryDirectMap) {
-      void* directPtr = nullptr;
-      auto directBuf = allocateDirectDynamicBuffer(device, desc.size, directPtr);
-      if (directBuf && directPtr) {
-        record.buffer = std::move(directBuf);
-        record.contents = directPtr;
-        record.isDirectMapped = true;
-        perf::countMetalBuffer(static_cast<std::size_t>(info.length));
-        perf::countUseResource();
-      }
-    }
-    if (!record.buffer) {
+    {
       const auto eligibility =
           heapManager_.classifyBuffer(info.length, desc.pool, desc.usage);
       if (eligibility.eligible) {
@@ -615,7 +424,6 @@ core::BufferHandle Pool::createBuffer(WMT::Device device, const core::BufferDesc
       entry.contents = record.contents;
       entry.gpuAddress = record.gpuAddress;
       entry.lastUsedSeqId = 0;
-      entry.isDirectMapped = record.isDirectMapped;
       record.renameRing.push_back(std::move(entry));
       record.renameActiveIndex = 0;
     }
@@ -2345,28 +2153,16 @@ BufferBackingSelection rotateBufferBacking(WMT::Device device,
     record.buffer = entry.buffer;
     record.contents = entry.contents;
     record.gpuAddress = entry.gpuAddress;
-    record.isDirectMapped = entry.isDirectMapped;
     return BufferBackingSelection::ReusedIdle;
   }
   // No idle entry anywhere — fresh-allocate per R-BACK-5.8. Do NOT
   // block on GPU completion; the spec explicitly requires growth over
   // wait.
   BufferRenameRingEntry entry;
-  if (record.isDynamicRename && (record.desc.usage & core::UsageWriteOnly) != 0u) {
-    void* directPtr = nullptr;
-    auto directBuf = allocateDirectDynamicBuffer(device, record.desc.size, directPtr);
-    if (directBuf && directPtr) {
-      entry.buffer = std::move(directBuf);
-      entry.contents = directPtr;
-      entry.isDirectMapped = true;
-    }
-  }
-  if (!entry.buffer) {
-    entry.buffer = metal_direct::newBufferDirect(
-        device, record.desc.size,
-        MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked,
-        &entry.contents);
-  }
+  entry.buffer = metal_direct::newBufferDirect(
+      device, record.desc.size,
+      MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked,
+      &entry.contents);
   entry.lastUsedSeqId = 0;
   if (entry.buffer) {
     entry.gpuAddress = metal_direct::bufferGpuAddress(WMT::Buffer{entry.buffer.handle});
@@ -2382,7 +2178,6 @@ BufferBackingSelection rotateBufferBacking(WMT::Device device,
   record.buffer = active.buffer;
   record.contents = active.contents;
   record.gpuAddress = active.gpuAddress;
-  record.isDirectMapped = active.isDirectMapped;
   return BufferBackingSelection::Fresh;
 }
 }  // namespace
