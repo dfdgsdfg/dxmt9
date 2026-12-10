@@ -16,18 +16,15 @@ inline constexpr D3D9PePresentCallSlot kD3D9PePresentCallSlotNone =
 // path performs one null test and never dispatches through a polymorphic facade.
 class D3D9PeDiagnosticObserver {
 public:
-  explicit D3D9PeDiagnosticObserver(D3D9DeviceImpl *device = nullptr) noexcept
-      : device_(device) {}
+  explicit D3D9PeDiagnosticObserver(D3D9DeviceImpl* device = nullptr) noexcept : device_(device) {}
 
-  void notifyFirstCallAfterPresent(const char *callName,
-                                   const void *callerPc = nullptr) noexcept;
-  D3D9PePresentCallSlot pushCallScope(const char *callName,
-                                     const void *callerPc) noexcept;
-  void notifyCallScopeReturn(D3D9PePresentCallSlot slot, const char *callName,
+  void notifyFirstCallAfterPresent(const char* callName, const void* callerPc = nullptr) noexcept;
+  D3D9PePresentCallSlot pushCallScope(const char* callName, const void* callerPc) noexcept;
+  void notifyCallScopeReturn(D3D9PePresentCallSlot slot, const char* callName,
                              std::int32_t hr) noexcept;
   void popCallScope(D3D9PePresentCallSlot slot) noexcept;
   void notifyStateBlockFault(bool entered, std::int32_t hr) noexcept;
 
 private:
-  D3D9DeviceImpl *device_ = nullptr;
+  D3D9DeviceImpl* device_ = nullptr;
 };

@@ -41,8 +41,7 @@ std::uint32_t constantRegisterLimit(std::uint32_t type) {
 }
 
 template <typename T>
-bool appendFixed(CommandChunkBuilder& builder, std::uint32_t type,
-                 const T& fixed) {
+bool appendFixed(CommandChunkBuilder& builder, std::uint32_t type, const T& fixed) {
   if (!builder.beginRecord(type)) {
     return false;
   }
@@ -54,13 +53,10 @@ bool appendFixed(CommandChunkBuilder& builder, std::uint32_t type,
 }
 
 template <typename T>
-bool appendTwoHandleFixed(CommandChunkBuilder& builder, std::uint32_t type,
-                          T fixed, const PeWireObjectRef& first,
-                          std::uint32_t firstKind,
-                          std::uint32_t T::* firstField,
-                          const PeWireObjectRef& second,
-                          std::uint32_t secondKind,
-                          std::uint32_t T::* secondField) {
+bool appendTwoHandleFixed(CommandChunkBuilder& builder, std::uint32_t type, T fixed,
+                          const PeWireObjectRef& first, std::uint32_t firstKind,
+                          std::uint32_t T::* firstField, const PeWireObjectRef& second,
+                          std::uint32_t secondKind, std::uint32_t T::* secondField) {
   if (!builder.beginRecord(type)) {
     return false;
   }
@@ -75,16 +71,13 @@ bool appendTwoHandleFixed(CommandChunkBuilder& builder, std::uint32_t type,
 
 }  // namespace
 
-bool appendSetConstants(
-    CommandChunkBuilder& builder, std::uint32_t type,
-    std::uint32_t startRegister, std::uint32_t registerCount,
-    std::span<const std::byte> registerBytes) noexcept {
+bool appendSetConstants(CommandChunkBuilder& builder, std::uint32_t type,
+                        std::uint32_t startRegister, std::uint32_t registerCount,
+                        std::span<const std::byte> registerBytes) noexcept {
   const auto elementSize = constantElementSize(type);
   const auto limit = constantRegisterLimit(type);
-  const auto expectedBytes = static_cast<std::uint64_t>(registerCount) *
-                             elementSize;
-  if (elementSize == 0u ||
-      static_cast<std::uint64_t>(startRegister) + registerCount > limit ||
+  const auto expectedBytes = static_cast<std::uint64_t>(registerCount) * elementSize;
+  if (elementSize == 0u || static_cast<std::uint64_t>(startRegister) + registerCount > limit ||
       expectedBytes != registerBytes.size() || !builder.beginRecord(type)) {
     return false;
   }
@@ -93,25 +86,22 @@ bool appendSetConstants(
       .registerCount = registerCount,
   };
   if (!builder.appendPayloadValue(fixed) ||
-      !builder.appendConstantRecordTail(registerCount, registerBytes) ||
-      !builder.commitRecord()) {
+      !builder.appendConstantRecordTail(registerCount, registerBytes) || !builder.commitRecord()) {
     builder.rollbackRecord();
     return false;
   }
   return true;
 }
 
-bool appendClear(CommandChunkBuilder& builder,
-                   D9CCommandChunkWireClear fixed,
-                   std::span<const D9CRect> rects) noexcept {
+bool appendClear(CommandChunkBuilder& builder, D9CCommandChunkWireClear fixed,
+                 std::span<const D9CRect> rects) noexcept {
   if (rects.size() > std::numeric_limits<std::uint32_t>::max() ||
       !builder.beginRecord(D9C_COMMAND_RECORD_CLEAR)) {
     return false;
   }
   fixed.rectCount = static_cast<std::uint32_t>(rects.size());
   fixed.rectOffset = sizeof(fixed);
-  if (!builder.appendPayloadValue(fixed) ||
-      !builder.appendClearRectTail(rects) ||
+  if (!builder.appendPayloadValue(fixed) || !builder.appendClearRectTail(rects) ||
       !builder.commitRecord()) {
     builder.rollbackRecord();
     return false;
@@ -119,14 +109,12 @@ bool appendClear(CommandChunkBuilder& builder,
   return true;
 }
 
-bool appendPresent(CommandChunkBuilder& builder,
-                     D9CCommandChunkWirePresent fixed,
-                     const SurfaceRef& source) noexcept {
+bool appendPresent(CommandChunkBuilder& builder, D9CCommandChunkWirePresent fixed,
+                   const SurfaceRef& source) noexcept {
   if (!builder.beginRecord(D9C_COMMAND_RECORD_PRESENT)) {
     return false;
   }
-  if (!builder.appendHandle(source, D9C_CHUNK_HANDLE_KIND_SURFACE,
-                            fixed.sourceHandleIndex) ||
+  if (!builder.appendHandle(source, D9C_CHUNK_HANDLE_KIND_SURFACE, fixed.sourceHandleIndex) ||
       !builder.appendPayloadValue(fixed) || !builder.commitRecord()) {
     builder.rollbackRecord();
     return false;
@@ -134,27 +122,21 @@ bool appendPresent(CommandChunkBuilder& builder,
   return true;
 }
 
-bool appendStretchRect(CommandChunkBuilder& builder,
-                         D9CCommandChunkWireStretchRect fixed,
-                         const SurfaceRef& src,
-                         const SurfaceRef& dst) noexcept {
+bool appendStretchRect(CommandChunkBuilder& builder, D9CCommandChunkWireStretchRect fixed,
+                       const SurfaceRef& src, const SurfaceRef& dst) noexcept {
   fixed.reserved0 = 0u;
   return appendTwoHandleFixed(
-      builder, D9C_COMMAND_RECORD_STRETCH_RECT, fixed, src,
-      D9C_CHUNK_HANDLE_KIND_SURFACE,
-      &D9CCommandChunkWireStretchRect::srcHandleIndex, dst,
-      D9C_CHUNK_HANDLE_KIND_SURFACE,
+      builder, D9C_COMMAND_RECORD_STRETCH_RECT, fixed, src, D9C_CHUNK_HANDLE_KIND_SURFACE,
+      &D9CCommandChunkWireStretchRect::srcHandleIndex, dst, D9C_CHUNK_HANDLE_KIND_SURFACE,
       &D9CCommandChunkWireStretchRect::dstHandleIndex);
 }
 
-bool appendColorFill(CommandChunkBuilder& builder,
-                       D9CCommandChunkWireColorFill fixed,
-                       const SurfaceRef& surface) noexcept {
+bool appendColorFill(CommandChunkBuilder& builder, D9CCommandChunkWireColorFill fixed,
+                     const SurfaceRef& surface) noexcept {
   if (!builder.beginRecord(D9C_COMMAND_RECORD_COLOR_FILL)) {
     return false;
   }
-  if (!builder.appendHandle(surface, D9C_CHUNK_HANDLE_KIND_SURFACE,
-                            fixed.surfaceHandleIndex)) {
+  if (!builder.appendHandle(surface, D9C_CHUNK_HANDLE_KIND_SURFACE, fixed.surfaceHandleIndex)) {
     builder.rollbackRecord();
     return false;
   }
@@ -166,33 +148,25 @@ bool appendColorFill(CommandChunkBuilder& builder,
   return true;
 }
 
-bool appendUpdateTexture(CommandChunkBuilder& builder,
-                           const TextureRef& src,
-                           const TextureRef& dst) noexcept {
+bool appendUpdateTexture(CommandChunkBuilder& builder, const TextureRef& src,
+                         const TextureRef& dst) noexcept {
   D9CCommandChunkWireUpdateTexture fixed{};
   return appendTwoHandleFixed(
-      builder, D9C_COMMAND_RECORD_UPDATE_TEXTURE, fixed, src,
-      D9C_CHUNK_HANDLE_KIND_TEXTURE,
-      &D9CCommandChunkWireUpdateTexture::srcHandleIndex, dst,
-      D9C_CHUNK_HANDLE_KIND_TEXTURE,
+      builder, D9C_COMMAND_RECORD_UPDATE_TEXTURE, fixed, src, D9C_CHUNK_HANDLE_KIND_TEXTURE,
+      &D9CCommandChunkWireUpdateTexture::srcHandleIndex, dst, D9C_CHUNK_HANDLE_KIND_TEXTURE,
       &D9CCommandChunkWireUpdateTexture::dstHandleIndex);
 }
 
-bool appendUpdateSurface(CommandChunkBuilder& builder,
-                           D9CCommandChunkWireUpdateSurface fixed,
-                           const SurfaceRef& src,
-                           const SurfaceRef& dst) noexcept {
+bool appendUpdateSurface(CommandChunkBuilder& builder, D9CCommandChunkWireUpdateSurface fixed,
+                         const SurfaceRef& src, const SurfaceRef& dst) noexcept {
   return appendTwoHandleFixed(
-      builder, D9C_COMMAND_RECORD_UPDATE_SURFACE, fixed, src,
-      D9C_CHUNK_HANDLE_KIND_SURFACE,
-      &D9CCommandChunkWireUpdateSurface::srcHandleIndex, dst,
-      D9C_CHUNK_HANDLE_KIND_SURFACE,
+      builder, D9C_COMMAND_RECORD_UPDATE_SURFACE, fixed, src, D9C_CHUNK_HANDLE_KIND_SURFACE,
+      &D9CCommandChunkWireUpdateSurface::srcHandleIndex, dst, D9C_CHUNK_HANDLE_KIND_SURFACE,
       &D9CCommandChunkWireUpdateSurface::dstHandleIndex);
 }
 
-bool appendQueryIssue(CommandChunkBuilder& builder,
-                        std::uint32_t flags,
-                        const QueryRef& query) noexcept {
+bool appendQueryIssue(CommandChunkBuilder& builder, std::uint32_t flags,
+                      const QueryRef& query) noexcept {
   D9CCommandChunkWireQueryIssue fixed{
       .queryHandleIndex = D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX,
       .flags = flags,
@@ -200,8 +174,7 @@ bool appendQueryIssue(CommandChunkBuilder& builder,
   if (!builder.beginRecord(D9C_COMMAND_RECORD_QUERY_ISSUE)) {
     return false;
   }
-  if (!builder.appendHandle(query, D9C_CHUNK_HANDLE_KIND_QUERY,
-                            fixed.queryHandleIndex) ||
+  if (!builder.appendHandle(query, D9C_CHUNK_HANDLE_KIND_QUERY, fixed.queryHandleIndex) ||
       !builder.appendPayloadValue(fixed) || !builder.commitRecord()) {
     builder.rollbackRecord();
     return false;
@@ -209,38 +182,31 @@ bool appendQueryIssue(CommandChunkBuilder& builder,
   return true;
 }
 
-bool appendReadback(CommandChunkBuilder& builder,
-                      const SurfaceRef& src,
-                      const SurfaceRef& dst) noexcept {
+bool appendReadback(CommandChunkBuilder& builder, const SurfaceRef& src,
+                    const SurfaceRef& dst) noexcept {
   D9CCommandChunkWireReadback fixed{};
   return appendTwoHandleFixed(
-      builder, D9C_COMMAND_RECORD_READBACK, fixed, src,
-      D9C_CHUNK_HANDLE_KIND_SURFACE,
-      &D9CCommandChunkWireReadback::srcHandleIndex, dst,
-      D9C_CHUNK_HANDLE_KIND_SURFACE,
+      builder, D9C_COMMAND_RECORD_READBACK, fixed, src, D9C_CHUNK_HANDLE_KIND_SURFACE,
+      &D9CCommandChunkWireReadback::srcHandleIndex, dst, D9C_CHUNK_HANDLE_KIND_SURFACE,
       &D9CCommandChunkWireReadback::dstHandleIndex);
 }
 
-bool appendReszDepthResolve(CommandChunkBuilder& builder,
-                              const SurfaceRef& msaaDepth,
-                              const TextureRef& intzDest) noexcept {
+bool appendReszDepthResolve(CommandChunkBuilder& builder, const SurfaceRef& msaaDepth,
+                            const TextureRef& intzDest) noexcept {
   D9CCommandChunkWireReszDepthResolve fixed{};
-  return appendTwoHandleFixed(
-      builder, D9C_COMMAND_RECORD_RESZ_DEPTH_RESOLVE, fixed, msaaDepth,
-      D9C_CHUNK_HANDLE_KIND_SURFACE,
-      &D9CCommandChunkWireReszDepthResolve::msaaDepthHandleIndex, intzDest,
-      D9C_CHUNK_HANDLE_KIND_TEXTURE,
-      &D9CCommandChunkWireReszDepthResolve::intzDestHandleIndex);
+  return appendTwoHandleFixed(builder, D9C_COMMAND_RECORD_RESZ_DEPTH_RESOLVE, fixed, msaaDepth,
+                              D9C_CHUNK_HANDLE_KIND_SURFACE,
+                              &D9CCommandChunkWireReszDepthResolve::msaaDepthHandleIndex, intzDest,
+                              D9C_CHUNK_HANDLE_KIND_TEXTURE,
+                              &D9CCommandChunkWireReszDepthResolve::intzDestHandleIndex);
 }
 
-bool appendGenerateMipmaps(CommandChunkBuilder& builder,
-                           const TextureRef& texture) noexcept {
+bool appendGenerateMipmaps(CommandChunkBuilder& builder, const TextureRef& texture) noexcept {
   D9CCommandChunkWireGenerateMipmaps fixed{};
   if (!builder.beginRecord(D9C_COMMAND_RECORD_GENERATE_MIPMAPS)) {
     return false;
   }
-  if (!builder.appendHandle(texture, D9C_CHUNK_HANDLE_KIND_TEXTURE,
-                            fixed.textureHandleIndex) ||
+  if (!builder.appendHandle(texture, D9C_CHUNK_HANDLE_KIND_TEXTURE, fixed.textureHandleIndex) ||
       !builder.appendPayloadValue(fixed) || !builder.commitRecord()) {
     builder.rollbackRecord();
     return false;

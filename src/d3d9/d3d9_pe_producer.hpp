@@ -44,8 +44,7 @@ namespace dxmt9::d3d9::pe {
 // matching full-snapshot sequence yields identical effective state. The
 // regression guard is tests/native/bridge/pe_full_snapshot_equivalence_spec.cpp.
 inline bool dxmt9PeFullSnapshotEnabled() {
-  static const bool enabled =
-    dxmt9::util::getenvFlag("DXMT9_PE_DRAW_FULL_SNAPSHOT");
+  static const bool enabled = dxmt9::util::getenvFlag("DXMT9_PE_DRAW_FULL_SNAPSHOT");
   return enabled;
 }
 
@@ -61,35 +60,26 @@ inline bool dxmt9PeFullSnapshotEnabled() {
 // dirty ranges into the record instead of flushing standalone SET_CONST
 // records. Preparation is non-consuming; acceptInlineConstantDelta settles the
 // exact ranges only after the builder accepts their record.
-bool buildSparseState(const PeHotStateShadow& shadow,
-                        PeConstShadowBlock& constants,
-                        const PeBindingView& bindings,
-                        const PeDrawPayloads& payloads,
-                        const PeDrawParams& params,
-                        bool forceFullSnapshot,
-                        bool inlineConstDelta,
-                        PeSparseScratch& scratch,
-                        D9CCommandChunkWireDrawHeader& header,
-                        SparseStateInput& out) noexcept;
+bool buildSparseState(const PeHotStateShadow& shadow, PeConstShadowBlock& constants,
+                      const PeBindingView& bindings, const PeDrawPayloads& payloads,
+                      const PeDrawParams& params, bool forceFullSnapshot, bool inlineConstDelta,
+                      PeSparseScratch& scratch, D9CCommandChunkWireDrawHeader& header,
+                      SparseStateInput& out) noexcept;
 
 // Pass 1 for ordinary APPLY_STATE and draw production. Selects canonical
 // rows/ranges without constructing wire rows, retaining handles, consuming
 // PendingDelta, or touching the builder.
-bool buildSparseStatePlan(const RecorderLockCapability& access,
-                          const PeHotStateShadow& shadow,
-                          PeConstShadowBlock& constants,
-                          const PeBindingView& bindings,
-                          const PeDrawPayloads& payloads,
-                          const PeDrawParams& params,
-                          bool forceFullSnapshot,
-                          bool inlineConstDelta,
+bool buildSparseStatePlan(const RecorderLockCapability& access, const PeHotStateShadow& shadow,
+                          PeConstShadowBlock& constants, const PeBindingView& bindings,
+                          const PeDrawPayloads& payloads, const PeDrawParams& params,
+                          bool forceFullSnapshot, bool inlineConstDelta,
                           SparseStatePlan& plan) noexcept;
 
 // Finalizes only the destination-chunk-dependent stream/index selection. This
 // belongs inside the append emitter because CapacityPre may flush first.
-bool finalizeSparseStatePlanChunkContext(
-    const RecorderLockCapability& access, const PeChunkContext& chunk,
-    SparseStatePlan& plan) noexcept;
+bool finalizeSparseStatePlanChunkContext(const RecorderLockCapability& access,
+                                         const PeChunkContext& chunk,
+                                         SparseStatePlan& plan) noexcept;
 
 // Production compact path: bind the current semantic owner directly through
 // a typed call-local callback. Unlike PeChunkContext's compatibility mask, the
@@ -98,36 +88,31 @@ bool finalizeSparseStatePlanChunkContext(
 // force emission. CapacityPre therefore re-resolves fresh each time.
 template <typename Retention>
   requires SparseStreamRetentionFn<Retention>
-bool finalizeSparseStatePlanChunkContext(
-    const RecorderLockCapability& access, const PeChunkContext& chunk,
-    SparseStatePlan& plan, Retention&& retained,
-    PendingDeltaTicket transactionTicket, PendingDeltaTicket currentTicket,
-    std::uint32_t candidateStreamMask) noexcept;
+bool finalizeSparseStatePlanChunkContext(const RecorderLockCapability& access,
+                                         const PeChunkContext& chunk, SparseStatePlan& plan,
+                                         Retention&& retained, PendingDeltaTicket transactionTicket,
+                                         PendingDeltaTicket currentTicket,
+                                         std::uint32_t candidateStreamMask) noexcept;
 
 template <typename Retention>
   requires SparseStreamRetentionFn<Retention>
-bool finalizeSparseStatePlanChunkContext(
-    const RecorderLockCapability& access, const PeChunkContext& chunk,
-    SparseStatePlan& plan, Retention&& retained,
-    PendingDeltaTicket transactionTicket,
-    PendingDeltaTicket currentTicket) noexcept {
+bool finalizeSparseStatePlanChunkContext(const RecorderLockCapability& access,
+                                         const PeChunkContext& chunk, SparseStatePlan& plan,
+                                         Retention&& retained, PendingDeltaTicket transactionTicket,
+                                         PendingDeltaTicket currentTicket) noexcept {
   constexpr std::uint32_t kAllStreamsMask =
-      D9C_DRAW_PACKET_MAX_STREAMS >= 32u
-          ? 0xffffffffu
-          : (1u << D9C_DRAW_PACKET_MAX_STREAMS) - 1u;
-  return finalizeSparseStatePlanChunkContext(
-      access, chunk, plan, std::forward<Retention>(retained),
-      transactionTicket, currentTicket, kAllStreamsMask);
+      D9C_DRAW_PACKET_MAX_STREAMS >= 32u ? 0xffffffffu : (1u << D9C_DRAW_PACKET_MAX_STREAMS) - 1u;
+  return finalizeSparseStatePlanChunkContext(access, chunk, plan, std::forward<Retention>(retained),
+                                             transactionTicket, currentTicket, kAllStreamsMask);
 }
 
 template <typename Retention>
   requires SparseStreamRetentionFn<Retention>
-bool finalizeSparseStatePlanChunkContext(
-    const RecorderLockCapability& access, const PeChunkContext& chunk,
-    SparseStatePlan& plan, Retention&& retained) noexcept {
-  return finalizeSparseStatePlanChunkContext(
-      access, chunk, plan, std::forward<Retention>(retained),
-      plan.pendingTicket(), plan.pendingTicket());
+bool finalizeSparseStatePlanChunkContext(const RecorderLockCapability& access,
+                                         const PeChunkContext& chunk, SparseStatePlan& plan,
+                                         Retention&& retained) noexcept {
+  return finalizeSparseStatePlanChunkContext(access, chunk, plan, std::forward<Retention>(retained),
+                                             plan.pendingTicket(), plan.pendingTicket());
 }
 
 // Preflight consumes copied tickets, not an arbitrary callback that could
@@ -136,15 +121,14 @@ bool finalizeSparseStatePlanChunkContext(
 // qualification and the post-retention callback check remain mandatory.
 template <typename Retention>
   requires SparseStreamRetentionFn<Retention>
-bool finalizeSparseStatePlanChunkContext(
-    const RecorderLockCapability& access, const PeChunkContext& chunk,
-    SparseStatePlan& plan, Retention&& retained,
-    PendingDeltaTicket transactionTicket, PendingDeltaTicket currentTicket,
-    std::uint32_t candidateStreamMask) noexcept {
+bool finalizeSparseStatePlanChunkContext(const RecorderLockCapability& access,
+                                         const PeChunkContext& chunk, SparseStatePlan& plan,
+                                         Retention&& retained, PendingDeltaTicket transactionTicket,
+                                         PendingDeltaTicket currentTicket,
+                                         std::uint32_t candidateStreamMask) noexcept {
   bool finalized = false;
   const bool invoked = plan.withQualifiedSources(
-      access,
-      [&](const SparseStatePlan::QualifiedSources& sources) noexcept {
+      access, [&](const SparseStatePlan::QualifiedSources& sources) noexcept {
         if (!transactionTicket.valid() || !currentTicket.valid() ||
             transactionTicket.generation != sources.source.pendingTicket.generation ||
             currentTicket.generation != sources.source.pendingTicket.generation)
@@ -152,20 +136,16 @@ bool finalizeSparseStatePlanChunkContext(
         if (sources.source.draw.recordType == 0u) return;
         const auto& source = sources.source;
         const auto& bindings = sources.bindings;
-        plan.destination_.streamMask = source.fullSnapshot
-            ? source.selectedStreamMask
-            : resolveSparseStreamMask(source.selectedStreamMask, bindings,
-                                      retained, candidateStreamMask);
-        if (source.draw.recordType ==
-            D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE) {
-          const std::uint64_t wire = d9cWireHandleValue(
-              toWireHandle(bindings.indexBuffer.object));
+        plan.destination_.streamMask =
+            source.fullSnapshot ? source.selectedStreamMask
+                                : resolveSparseStreamMask(source.selectedStreamMask, bindings,
+                                                          retained, candidateStreamMask);
+        if (source.draw.recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE) {
+          const std::uint64_t wire = d9cWireHandleValue(toWireHandle(bindings.indexBuffer.object));
           plan.destination_.indexBuffer = resolveSparseIndexBuffer(
               true, source.selectedIndexBuffer, chunk.indexBufferKnown,
               chunk.submittedIndexBufferWire, wire, bindings.indexBuffer,
-              [&](const BufferRef& buffer) noexcept {
-                return retained(0u, buffer);
-              });
+              [&](const BufferRef& buffer) noexcept { return retained(0u, buffer); });
         } else {
           plan.destination_.indexBuffer = false;
         }
@@ -182,42 +162,31 @@ bool finalizeSparseStatePlanChunkContext(
 // payload and retains binding handles through the active-record checkpoint.
 // The access witness must be reacquired from the live recorder guard for this
 // pass; a plan's source epoch alone is not sufficient.
-bool appendSparseStatePlan(const RecorderLockCapability& access,
-                           CommandChunkBuilder& builder,
-                           std::uint32_t type,
-                           const SparseStatePlan& plan) noexcept;
-bool appendApplyStatePlan(const RecorderLockCapability& access,
-                          CommandChunkBuilder& builder,
-                          std::uint32_t flags,
-                          const SparseStatePlan& plan) noexcept;
+bool appendSparseStatePlan(const RecorderLockCapability& access, CommandChunkBuilder& builder,
+                           std::uint32_t type, const SparseStatePlan& plan) noexcept;
+bool appendApplyStatePlan(const RecorderLockCapability& access, CommandChunkBuilder& builder,
+                          std::uint32_t flags, const SparseStatePlan& plan) noexcept;
 
 // Accepts exactly the source witness selected and emitted by a durable plan.
 // Settlement mutates recorder state and therefore requires fresh access.
-bool acceptSparseStatePlan(const RecorderLockCapability& access,
-                           PeHotStateShadow& shadow,
-                           PeConstShadowBlock& constants,
-                           const SparseStatePlan& state,
-                           const AppendPlan& plan,
-                           PeScalarSemanticTokenLedger* tokens = nullptr,
+bool acceptSparseStatePlan(const RecorderLockCapability& access, PeHotStateShadow& shadow,
+                           PeConstShadowBlock& constants, const SparseStatePlan& state,
+                           const AppendPlan& plan, PeScalarSemanticTokenLedger* tokens = nullptr,
                            std::uint64_t recordOrdinal = 0u,
                            PendingDeltaTicket transactionTicket = {}) noexcept;
 
-std::size_t sparseStateInputConstantPayloadBytes(
-    const SparseStateInput& state) noexcept;
+std::size_t sparseStateInputConstantPayloadBytes(const SparseStateInput& state) noexcept;
 
 // Settles only the constant ranges prepared by buildSparseState after the
 // builder has accepted their record. A failed append must skip this call.
-bool acceptInlineConstantDelta(PeConstShadowBlock& constants,
-                               const SparseStateInput& state,
+bool acceptInlineConstantDelta(PeConstShadowBlock& constants, const SparseStateInput& state,
                                const AppendPlan& plan) noexcept;
 
 // Settles exactly the pending keys/ranges represented by `state`.  The same
 // AppendPlan vocabulary is shared by draw, barrier, oversized-category,
 // tail, and inline-constant append sites; prepare/fail/discard never consume.
-bool acceptPreparedSparseState(PeHotStateShadow& shadow,
-                               PeConstShadowBlock& constants,
-                               const SparseStateInput& state,
-                               const AppendPlan& plan,
+bool acceptPreparedSparseState(PeHotStateShadow& shadow, PeConstShadowBlock& constants,
+                               const SparseStateInput& state, const AppendPlan& plan,
                                PeScalarSemanticTokenLedger* tokens = nullptr,
                                std::uint64_t recordOrdinal = 0u,
                                PendingDeltaTicket transactionTicket = {}) noexcept;
@@ -226,10 +195,9 @@ bool acceptPreparedSparseState(PeHotStateShadow& shadow,
 // normal draw path this preserves the complete constant shadow rather than
 // consuming only dirty ranges; the caller may then append the result to a
 // temporary APPLY_STATE builder without touching the live command chunk.
-bool buildFullSnapshotState(
-    const PeHotStateShadow& shadow, PeConstShadowBlock& constants,
-    const PeBindingView& bindings, PeSparseScratch& scratch,
-    D9CCommandChunkWireDrawHeader& header, SparseStateInput& out) noexcept;
+bool buildFullSnapshotState(const PeHotStateShadow& shadow, PeConstShadowBlock& constants,
+                            const PeBindingView& bindings, PeSparseScratch& scratch,
+                            D9CCommandChunkWireDrawHeader& header, SparseStateInput& out) noexcept;
 
 // Applies destination-chunk re-emission on top of a buildSparseState result.
 // Draw sites only: the barrier path never calls this, matching production.
@@ -253,12 +221,8 @@ bool buildFullSnapshotState(
 // here would drop every bound-but-retained-and-clean slot and every null unbind,
 // breaking the self-contained-record contract DXMT9_PE_DRAW_FULL_SNAPSHOT exists
 // to provide.
-bool addChunkContextSections(const PeChunkContext& chunk,
-                             const PeHotStateShadow& shadow,
-                             const PeBindingView& bindings,
-                             const PeDrawParams& params,
-                             PeSparseScratch& scratch,
-                             SparseStateInput& out) noexcept;
-
+bool addChunkContextSections(const PeChunkContext& chunk, const PeHotStateShadow& shadow,
+                             const PeBindingView& bindings, const PeDrawParams& params,
+                             PeSparseScratch& scratch, SparseStateInput& out) noexcept;
 
 }  // namespace dxmt9::d3d9::pe

@@ -29,7 +29,8 @@ u64 registerShaderBlob(std::string source) {
   std::lock_guard lock(gShaderBlobMutex);
   const u64 handle = gNextShaderBlobHandle++;
   const u64 sourceHash = dxmt9::util::fnv1a64(source);
-  gShaderBlobRegistry.emplace(handle, ShaderBlob{.source = std::move(source), .sourceHash = sourceHash});
+  gShaderBlobRegistry.emplace(handle,
+                              ShaderBlob{.source = std::move(source), .sourceHash = sourceHash});
   dxmt9::util::logf(dxmt9::util::LogLevel::Debug, "dxmt9-shader-service",
                     "compiled shader handle=%llu source-hash=0x%llx",
                     static_cast<unsigned long long>(handle),
@@ -46,13 +47,11 @@ u64 compile(const WinemetalShaderCompileRequest& request) {
     return registerShaderBlob(dxmt9::core::makeShaderSourceFromRequest(request));
   } catch (const std::exception& e) {
     dxmt9::util::logf(dxmt9::util::LogLevel::Error, "dxmt9-shader-service",
-                      "compile failed: %s kind=%u bytecode=%p size=%llu hash=0x%llx variant=%p sample=%u alpha=%u fog=%u",
-                      e.what(),
-                      static_cast<unsigned>(request.kind),
-                      request.bytecode,
+                      "compile failed: %s kind=%u bytecode=%p size=%llu hash=0x%llx variant=%p "
+                      "sample=%u alpha=%u fog=%u",
+                      e.what(), static_cast<unsigned>(request.kind), request.bytecode,
                       static_cast<unsigned long long>(request.bytecodeSize),
-                      static_cast<unsigned long long>(request.bytecodeHash),
-                      request.variantKey,
+                      static_cast<unsigned long long>(request.bytecodeHash), request.variantKey,
                       static_cast<unsigned>(request.sampleCount),
                       static_cast<unsigned>(request.alphaTestEnable),
                       static_cast<unsigned>(request.fogMode));
@@ -63,8 +62,8 @@ u64 compile(const WinemetalShaderCompileRequest& request) {
       char** symbols = backtrace_symbols(frames, frameCount);
       if (symbols) {
         for (int i = 0; i < frameCount; ++i) {
-          dxmt9::util::logf(dxmt9::util::LogLevel::Error, "dxmt9-shader-service",
-                            "bt[%d]=%s", i, symbols[i]);
+          dxmt9::util::logf(dxmt9::util::LogLevel::Error, "dxmt9-shader-service", "bt[%d]=%s", i,
+                            symbols[i]);
         }
         free(symbols);
       }

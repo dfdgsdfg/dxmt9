@@ -58,9 +58,8 @@ struct SelectorFixture {
 
 // Build a FFP fixture with a valid pixel-shader FFP key (so the
 // "ShaderRef::Kind::FixedFunctionPixel" gate passes).
-SelectorFixture makeFfpFixture(FogMode fog = FogMode::None,
-                                bool alphaTestEnable = false,
-                                std::uint32_t alphaRefRaw = 128u) {
+SelectorFixture makeFfpFixture(FogMode fog = FogMode::None, bool alphaTestEnable = false,
+                               std::uint32_t alphaRefRaw = 128u) {
   DrawDesc desc{};
   // Mark the PS as fixed-function so selectTileFfpForPass reaches the
   // eligibility classifier.
@@ -77,8 +76,7 @@ SelectorFixture makeFfpFixture(FogMode fog = FogMode::None,
 
 void testGpuFamilyFallback() {
   auto fixture = makeFfpFixture();
-  const auto sel =
-      dxmt9::pipeline::selectTileFfpForPass(fixture.view(), /*supportsApple3=*/false);
+  const auto sel = dxmt9::pipeline::selectTileFfpForPass(fixture.view(), /*supportsApple3=*/false);
   checkEq(static_cast<int>(sel.decision),
           static_cast<int>(dxmt9::pipeline::TileFfpDecision::Portable),
           "non-Apple3 falls back to portable");
@@ -89,10 +87,8 @@ void testGpuFamilyFallback() {
 
 void testEligibleFfpPicksTile() {
   auto fixture = makeFfpFixture(FogMode::None, /*alphaTest=*/false);
-  const auto sel =
-      dxmt9::pipeline::selectTileFfpForPass(fixture.view(), /*supportsApple3=*/true);
-  checkEq(static_cast<int>(sel.decision),
-          static_cast<int>(dxmt9::pipeline::TileFfpDecision::Tile),
+  const auto sel = dxmt9::pipeline::selectTileFfpForPass(fixture.view(), /*supportsApple3=*/true);
+  checkEq(static_cast<int>(sel.decision), static_cast<int>(dxmt9::pipeline::TileFfpDecision::Tile),
           "Apple3 + eligible FFP key picks tile path");
   checkEq(static_cast<int>(sel.reason),
           static_cast<int>(dxmt9::pipeline::TileFfpFallbackReason::None),
@@ -101,10 +97,8 @@ void testEligibleFfpPicksTile() {
 
 void testClassifierIgnoresRoutingOverride() {
   auto fixture = makeFfpFixture(FogMode::None, /*alphaTest=*/false);
-  const auto sel =
-      dxmt9::pipeline::classifyTileFfpForPass(fixture.view(), /*supportsApple3=*/true);
-  checkEq(static_cast<int>(sel.decision),
-          static_cast<int>(dxmt9::pipeline::TileFfpDecision::Tile),
+  const auto sel = dxmt9::pipeline::classifyTileFfpForPass(fixture.view(), /*supportsApple3=*/true);
+  checkEq(static_cast<int>(sel.decision), static_cast<int>(dxmt9::pipeline::TileFfpDecision::Tile),
           "classifier reports hypothetical tile eligibility");
   checkEq(static_cast<int>(sel.reason),
           static_cast<int>(dxmt9::pipeline::TileFfpFallbackReason::None),
@@ -119,8 +113,7 @@ void testProgrammablePixelShaderIsNotFfp() {
       .hot = makeFlatDrawStateRecord(desc),
       .shaderLayout = makeDrawShaderLayoutContext(desc),
   };
-  const auto sel =
-      dxmt9::pipeline::selectTileFfpForPass(fixture.view(), /*supportsApple3=*/true);
+  const auto sel = dxmt9::pipeline::selectTileFfpForPass(fixture.view(), /*supportsApple3=*/true);
   checkEq(static_cast<int>(sel.decision),
           static_cast<int>(dxmt9::pipeline::TileFfpDecision::Portable),
           "programmable PS forces portable");
@@ -139,8 +132,7 @@ void testTexturedFfpFallsBackToPortableFragmentPath() {
   stage.alphaOp = static_cast<std::uint32_t>(TextureOp::SelectArg1);
   stage.alphaArg1 = 2u;
 
-  const auto sel =
-      dxmt9::pipeline::selectTileFfpForPass(fixture.view(), /*supportsApple3=*/true);
+  const auto sel = dxmt9::pipeline::selectTileFfpForPass(fixture.view(), /*supportsApple3=*/true);
   checkEq(static_cast<int>(sel.decision),
           static_cast<int>(dxmt9::pipeline::TileFfpDecision::Portable),
           "textured FFP stays on the portable fragment path");
@@ -155,8 +147,7 @@ void testVertexBlendFfpFallsBackToPortableFragmentPath() {
   fixture.shaderLayout.vertexShader.vertexKey = FfpVertexKey{};
   fixture.shaderLayout.vertexShader.vertexKey->vertexBlend = 1u;
 
-  const auto sel =
-      dxmt9::pipeline::selectTileFfpForPass(fixture.view(), /*supportsApple3=*/true);
+  const auto sel = dxmt9::pipeline::selectTileFfpForPass(fixture.view(), /*supportsApple3=*/true);
   checkEq(static_cast<int>(sel.decision),
           static_cast<int>(dxmt9::pipeline::TileFfpDecision::Portable),
           "FFP vertex blending stays on the portable draw path");
@@ -171,8 +162,7 @@ void testSampleMaskFallsBackToPortableFragmentPath() {
   fixture.hot.renderStates.count = 1u;
   fixture.hot.colorAttachments[0].sampleCount = 4u;
 
-  const auto sel =
-      dxmt9::pipeline::selectTileFfpForPass(fixture.view(), /*supportsApple3=*/true);
+  const auto sel = dxmt9::pipeline::selectTileFfpForPass(fixture.view(), /*supportsApple3=*/true);
   checkEq(static_cast<int>(sel.decision),
           static_cast<int>(dxmt9::pipeline::TileFfpDecision::Portable),
           "nontrivial sample mask stays on the portable fragment path");
@@ -186,17 +176,14 @@ void testSampleMaskIsIgnoredForSingleSampleTarget() {
   fixture.hot.renderStates.entries[0] = {RS_MULTISAMPLE_MASK, 0u};
   fixture.hot.renderStates.count = 1u;
 
-  const auto sel =
-      dxmt9::pipeline::selectTileFfpForPass(fixture.view(), /*supportsApple3=*/true);
-  checkEq(static_cast<int>(sel.decision),
-          static_cast<int>(dxmt9::pipeline::TileFfpDecision::Tile),
+  const auto sel = dxmt9::pipeline::selectTileFfpForPass(fixture.view(), /*supportsApple3=*/true);
+  checkEq(static_cast<int>(sel.decision), static_cast<int>(dxmt9::pipeline::TileFfpDecision::Tile),
           "single-sample target ignores the multisample mask");
 }
 
 void testFogModeExpFallbackPrecision() {
   auto fixture = makeFfpFixture(FogMode::Exp, /*alphaTest=*/false);
-  const auto sel =
-      dxmt9::pipeline::selectTileFfpForPass(fixture.view(), /*supportsApple3=*/true);
+  const auto sel = dxmt9::pipeline::selectTileFfpForPass(fixture.view(), /*supportsApple3=*/true);
   checkEq(static_cast<int>(sel.decision),
           static_cast<int>(dxmt9::pipeline::TileFfpDecision::Portable),
           "fog mode Exp falls back to portable");
@@ -207,8 +194,7 @@ void testFogModeExpFallbackPrecision() {
 
 void testFogModeExp2FallbackPrecision() {
   auto fixture = makeFfpFixture(FogMode::Exp2, /*alphaTest=*/false);
-  const auto sel =
-      dxmt9::pipeline::selectTileFfpForPass(fixture.view(), /*supportsApple3=*/true);
+  const auto sel = dxmt9::pipeline::selectTileFfpForPass(fixture.view(), /*supportsApple3=*/true);
   checkEq(static_cast<int>(sel.decision),
           static_cast<int>(dxmt9::pipeline::TileFfpDecision::Portable),
           "fog mode Exp2 falls back to portable");
@@ -219,20 +205,16 @@ void testFogModeExp2FallbackPrecision() {
 
 void testFogModeLinearStaysEligible() {
   auto fixture = makeFfpFixture(FogMode::Linear, /*alphaTest=*/false);
-  const auto sel =
-      dxmt9::pipeline::selectTileFfpForPass(fixture.view(), /*supportsApple3=*/true);
-  checkEq(static_cast<int>(sel.decision),
-          static_cast<int>(dxmt9::pipeline::TileFfpDecision::Tile),
+  const auto sel = dxmt9::pipeline::selectTileFfpForPass(fixture.view(), /*supportsApple3=*/true);
+  checkEq(static_cast<int>(sel.decision), static_cast<int>(dxmt9::pipeline::TileFfpDecision::Tile),
           "fog mode Linear stays tile-eligible");
 }
 
 void testAlphaTestInRangeStaysEligible() {
   // 128 / 255 ≈ 0.502 — inside [0, 1].
   auto fixture = makeFfpFixture(FogMode::None, /*alphaTest=*/true, /*ref=*/128u);
-  const auto sel =
-      dxmt9::pipeline::selectTileFfpForPass(fixture.view(), /*supportsApple3=*/true);
-  checkEq(static_cast<int>(sel.decision),
-          static_cast<int>(dxmt9::pipeline::TileFfpDecision::Tile),
+  const auto sel = dxmt9::pipeline::selectTileFfpForPass(fixture.view(), /*supportsApple3=*/true);
+  checkEq(static_cast<int>(sel.decision), static_cast<int>(dxmt9::pipeline::TileFfpDecision::Tile),
           "alpha-test ref inside [0,1] stays eligible");
 }
 
@@ -240,13 +222,11 @@ void testAlphaTestEdgeValuesStayEligible() {
   // Boundary: 0/255 = 0.0 and 255/255 = 1.0 are both representable.
   for (std::uint32_t ref : {0u, 255u}) {
     auto fixture = makeFfpFixture(FogMode::None, /*alphaTest=*/true, ref);
-    const auto sel =
-        dxmt9::pipeline::selectTileFfpForPass(fixture.view(), /*supportsApple3=*/true);
+    const auto sel = dxmt9::pipeline::selectTileFfpForPass(fixture.view(), /*supportsApple3=*/true);
     std::ostringstream out;
     out << "alpha-test ref " << ref << " (boundary value) stays eligible";
     checkEq(static_cast<int>(sel.decision),
-            static_cast<int>(dxmt9::pipeline::TileFfpDecision::Tile),
-            out.str());
+            static_cast<int>(dxmt9::pipeline::TileFfpDecision::Tile), out.str());
   }
 }
 
@@ -280,13 +260,11 @@ void testAlphaToCoverageWithAlphaTestUnsupported() {
   // assert the path stays eligible so the test pins the current
   // behavior and changes alongside the wiring.
   auto fixture = makeFfpFixture(FogMode::None, /*alphaTest=*/true, /*ref=*/64u);
-  const auto sel =
-      dxmt9::pipeline::selectTileFfpForPass(fixture.view(), /*supportsApple3=*/true);
+  const auto sel = dxmt9::pipeline::selectTileFfpForPass(fixture.view(), /*supportsApple3=*/true);
   // Today: tile-eligible because A2C is hard-coded false in the selector.
   // When A2C wiring lands, this assertion flips to Portable + UnsupportedState
   // and the comment above must be updated alongside the wiring change.
-  checkEq(static_cast<int>(sel.decision),
-          static_cast<int>(dxmt9::pipeline::TileFfpDecision::Tile),
+  checkEq(static_cast<int>(sel.decision), static_cast<int>(dxmt9::pipeline::TileFfpDecision::Tile),
           "alpha-test+A2C stays tile-eligible until A2C wiring lands");
 }
 
@@ -319,8 +297,7 @@ int main(int argc, char** argv) {
               static_cast<int>(dxmt9::pipeline::TileFfpFallbackReason::None),
               "auto safety fallback is a provider-resolution decision");
     } catch (const TestFailure& failure) {
-      std::cerr << "tile_ffp_selector_spec auto fallback failed: "
-                << failure.what() << '\n';
+      std::cerr << "tile_ffp_selector_spec auto fallback failed: " << failure.what() << '\n';
       return 1;
     }
     std::cout << "tile_ffp_selector_spec auto fallback passed\n";

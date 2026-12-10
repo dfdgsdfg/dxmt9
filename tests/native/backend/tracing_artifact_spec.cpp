@@ -20,7 +20,7 @@ int main() {
   using dxmt9::tracing::detail::AtomicArtifact;
 
   const auto root = std::filesystem::temp_directory_path() /
-      ("dxmt9-tracing-artifact-" + std::to_string(getpid()));
+                    ("dxmt9-tracing-artifact-" + std::to_string(getpid()));
   std::filesystem::remove_all(root);
   std::filesystem::create_directories(root);
 

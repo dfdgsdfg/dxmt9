@@ -22,12 +22,10 @@ std::atomic<const void*> g_vertexBufferVtable{nullptr};
 std::atomic<const void*> g_indexBufferVtable{nullptr};
 
 template <typename Interface>
-void publishBufferVtable(std::atomic<const void*>& slot,
-                         Interface* iface) noexcept {
+void publishBufferVtable(std::atomic<const void*>& slot, Interface* iface) noexcept {
   if (!iface) return;
   if (slot.load(std::memory_order_relaxed) == nullptr) {
-    slot.store(*reinterpret_cast<const void* const*>(iface),
-               std::memory_order_release);
+    slot.store(*reinterpret_cast<const void* const*>(iface), std::memory_order_release);
   }
 }
 }  // namespace
@@ -43,88 +41,80 @@ T* peNewNoexcept(Args&&... args) noexcept {
 #include <span>
 #include <vector>
 
-static inline HRESULT hr32(int32_t r) { return (HRESULT)r; }
+static inline HRESULT hr32(int32_t r) {
+  return (HRESULT)r;
+}
 
-static void dxmt9DeviceDebugLog(const char *fmt, ...) {
+static void dxmt9DeviceDebugLog(const char* fmt, ...) {
   va_list args;
   va_start(args, fmt);
   dxmt9::util::vlogf(dxmt9::util::LogLevel::Debug, "dxmt9-device", fmt, args);
   va_end(args);
 }
 
-[[nodiscard]] static HRESULT setPrivateData(dxmt9::util::ComPrivateData &storage,
-                              REFGUID guid, const void *data, DWORD size,
-                              DWORD flags, const char *label,
-                              const void *self) {
+[[nodiscard]] static HRESULT setPrivateData(dxmt9::util::ComPrivateData& storage, REFGUID guid,
+                                            const void* data, DWORD size, DWORD flags,
+                                            const char* label, const void* self) {
   HRESULT hr = D3DERR_INVALIDCALL;
   if ((flags & D3DSPD_IUNKNOWN) != 0) {
-    if (data && size == sizeof(IUnknown *)) {
-      hr = storage.setInterface(guid, static_cast<const IUnknown *>(data));
+    if (data && size == sizeof(IUnknown*)) {
+      hr = storage.setInterface(guid, static_cast<const IUnknown*>(data));
     }
   } else {
     hr = storage.setData(guid, size, data);
   }
-  dxmt9DeviceDebugLog(
-      "%s_set_private_data this=%p size=%u flags=0x%x -> hr=0x%08x", label,
-      self, (unsigned)size, (unsigned)flags, (unsigned)hr);
+  dxmt9DeviceDebugLog("%s_set_private_data this=%p size=%u flags=0x%x -> hr=0x%08x", label, self,
+                      (unsigned)size, (unsigned)flags, (unsigned)hr);
   return hr;
 }
 
-[[nodiscard]] static HRESULT getPrivateData(dxmt9::util::ComPrivateData &storage,
-                              REFGUID guid, void *data, DWORD *size,
-                              const char *label, const void *self) {
+[[nodiscard]] static HRESULT getPrivateData(dxmt9::util::ComPrivateData& storage, REFGUID guid,
+                                            void* data, DWORD* size, const char* label,
+                                            const void* self) {
   UINT localSize = size ? static_cast<UINT>(*size) : 0u;
   HRESULT hr = storage.getData(guid, &localSize, data);
   if (size && hr != D3DERR_NOTFOUND) {
     *size = static_cast<DWORD>(localSize);
   }
-  dxmt9DeviceDebugLog(
-      "%s_get_private_data this=%p data=%p size=%u -> hr=0x%08x", label, self,
-      data, size ? (unsigned)*size : 0u, (unsigned)hr);
+  dxmt9DeviceDebugLog("%s_get_private_data this=%p data=%p size=%u -> hr=0x%08x", label, self, data,
+                      size ? (unsigned)*size : 0u, (unsigned)hr);
   return hr;
 }
 
-[[nodiscard]] static HRESULT freePrivateData(dxmt9::util::ComPrivateData &storage,
-                               REFGUID guid, const char *label,
-                               const void *self) {
+[[nodiscard]] static HRESULT freePrivateData(dxmt9::util::ComPrivateData& storage, REFGUID guid,
+                                             const char* label, const void* self) {
   HRESULT hr = storage.removeData(guid);
-  dxmt9DeviceDebugLog("%s_free_private_data this=%p -> hr=0x%08x", label, self,
-                      (unsigned)hr);
+  dxmt9DeviceDebugLog("%s_free_private_data this=%p -> hr=0x%08x", label, self, (unsigned)hr);
   return hr;
 }
 
-[[nodiscard]] static HRESULT
-flushChildRecorderForBufferLock(
-    D3D9PeBufferContext *recorder,
-    const dxmt9::d3d9::pe::BufferRef &buffer, DWORD flags) {
+[[nodiscard]] static HRESULT flushChildRecorderForBufferLock(
+    D3D9PeBufferContext* recorder, const dxmt9::d3d9::pe::BufferRef& buffer, DWORD flags) {
   return dxmt9::d3d9::pe::sealBufferGenerationBeforeLock(
-    recorder != nullptr, flags, static_cast<HRESULT>(S_OK),
-    [&] { return recorder->FlushPeRecorderForBufferHazardForChild(buffer); });
+      recorder != nullptr, flags, static_cast<HRESULT>(S_OK),
+      [&] { return recorder->FlushPeRecorderForBufferHazardForChild(buffer); });
 }
 
-static bool loadBufferDesc(D9CBuffer *buffer, D9CBufferDesc &desc) {
+static bool loadBufferDesc(D9CBuffer* buffer, D9CBufferDesc& desc) {
   return buffer && SUCCEEDED(hr32(dxmt9c_buffer_get_desc(buffer, &desc)));
 }
 
-static bool bufferIsDefaultPool(const D9CBufferDesc &desc, bool valid) {
+static bool bufferIsDefaultPool(const D9CBufferDesc& desc, bool valid) {
   return valid && desc.pool == D3DPOOL_DEFAULT;
 }
 
 // Wine d3d9 resource_priority_pool_policy: SetPriority only persists for
 // D3DPOOL_MANAGED resources.
-static bool bufferPriorityWriteable(const D9CBufferDesc &desc, bool valid) {
+static bool bufferPriorityWriteable(const D9CBufferDesc& desc, bool valid) {
   return valid && desc.pool == D3DPOOL_MANAGED;
 }
 
-static bool bufferReadonlyCacheEligible(const D9CBufferDesc &desc, bool valid,
-                                        DWORD flags) {
-  return valid && desc.pool == D3DPOOL_MANAGED &&
-         (flags & D3DLOCK_READONLY) != 0;
+static bool bufferReadonlyCacheEligible(const D9CBufferDesc& desc, bool valid, DWORD flags) {
+  return valid && desc.pool == D3DPOOL_MANAGED && (flags & D3DLOCK_READONLY) != 0;
 }
 
-static HRESULT cachedBufferDescOrFetch(D9CBuffer *buffer,
-                                        const D9CBufferDesc &cached,
-                                        bool cachedValid, D9CBufferDesc &desc) {
+static HRESULT cachedBufferDescOrFetch(D9CBuffer* buffer, const D9CBufferDesc& cached,
+                                       bool cachedValid, D9CBufferDesc& desc) {
   if (cachedValid) {
     desc = cached;
     return S_OK;
@@ -132,8 +122,7 @@ static HRESULT cachedBufferDescOrFetch(D9CBuffer *buffer,
   return hr32(dxmt9c_buffer_get_desc(buffer, &desc));
 }
 
-static void fillVertexBufferDesc(const D9CBufferDesc &desc,
-                                 D3DVERTEXBUFFER_DESC &out) {
+static void fillVertexBufferDesc(const D9CBufferDesc& desc, D3DVERTEXBUFFER_DESC& out) {
   out.Format = D3DFMT_VERTEXDATA;
   out.Type = D3DRTYPE_VERTEXBUFFER;
   out.Usage = desc.usage;
@@ -142,8 +131,7 @@ static void fillVertexBufferDesc(const D9CBufferDesc &desc,
   out.FVF = desc.fvf;
 }
 
-static void fillIndexBufferDesc(const D9CBufferDesc &desc,
-                                D3DINDEXBUFFER_DESC &out) {
+static void fillIndexBufferDesc(const D9CBufferDesc& desc, D3DINDEXBUFFER_DESC& out) {
   out.Format = static_cast<D3DFORMAT>(desc.format);
   out.Type = D3DRTYPE_INDEXBUFFER;
   out.Usage = desc.usage;
@@ -151,18 +139,15 @@ static void fillIndexBufferDesc(const D9CBufferDesc &desc,
   out.Size = desc.size;
 }
 
-static void trackDefaultPoolResource(D3D9PeBufferContext *recorder,
-                                     bool &tracked, bool shouldTrack) {
-  if (!recorder || !shouldTrack || tracked)
-    return;
+static void trackDefaultPoolResource(D3D9PeBufferContext* recorder, bool& tracked,
+                                     bool shouldTrack) {
+  if (!recorder || !shouldTrack || tracked) return;
   tracked = true;
   recorder->AddDefaultPoolResourceRefForChild();
 }
 
-static void untrackDefaultPoolResource(D3D9PeBufferContext *recorder,
-                                       bool &tracked) {
-  if (!recorder || !tracked)
-    return;
+static void untrackDefaultPoolResource(D3D9PeBufferContext* recorder, bool& tracked) {
+  if (!recorder || !tracked) return;
   tracked = false;
   recorder->ReleaseDefaultPoolResourceRefForChild();
 }
@@ -175,54 +160,45 @@ struct D3D9PeBufferLockState {
   bool descValid = false;
   D9CBufferDesc desc{};
   DWORD flags = 0;
-  void *data = nullptr;
+  void* data = nullptr;
   UINT offset = 0;
   UINT size = 0;
   std::uint32_t stagedSrcOffset = 0;
   D3D9PeBufferReadonlyCache readonlyCache{};
 };
 
-[[nodiscard]] static HRESULT
-validateBufferLockArgs(D9CBuffer *buffer, const D9CBufferDesc &cachedDesc,
-                       bool cachedDescValid, bool locked, UINT off, UINT size,
-                       void **pp, D9CBufferDesc &desc,
-                       bool &descValid) noexcept {
-  if (!pp)
-    return D3DERR_INVALIDCALL;
-  if (locked)
-    return D3DERR_INVALIDCALL;
+[[nodiscard]] static HRESULT validateBufferLockArgs(D9CBuffer* buffer,
+                                                    const D9CBufferDesc& cachedDesc,
+                                                    bool cachedDescValid, bool locked, UINT off,
+                                                    UINT size, void** pp, D9CBufferDesc& desc,
+                                                    bool& descValid) noexcept {
+  if (!pp) return D3DERR_INVALIDCALL;
+  if (locked) return D3DERR_INVALIDCALL;
   descValid = false;
-  if (SUCCEEDED(cachedBufferDescOrFetch(buffer, cachedDesc, cachedDescValid,
-                                       desc))) {
+  if (SUCCEEDED(cachedBufferDescOrFetch(buffer, cachedDesc, cachedDescValid, desc))) {
     descValid = true;
     const UINT bufSize = desc.size;
     // Wine treats size==0 as "lock from off to end of buffer"; any non-zero
     // size must fit within [off, bufSize].
-    if (off > bufSize)
-      return D3DERR_INVALIDCALL;
-    if (size != 0 && size > bufSize - off)
-      return D3DERR_INVALIDCALL;
+    if (off > bufSize) return D3DERR_INVALIDCALL;
+    if (size != 0 && size > bufSize - off) return D3DERR_INVALIDCALL;
   }
   return S_OK;
 }
 
-[[nodiscard]] static HRESULT
-lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
-             const D9CBufferDesc &cachedDesc, bool cachedDescValid,
-             const dxmt9::d3d9::pe::BufferRef &wireObject,
-             D3D9PeBufferLockState &state, UINT off, UINT size, void **pp,
-             DWORD flags) noexcept {
+[[nodiscard]] static HRESULT lockPeBuffer(D9CBuffer* buffer, D3D9PeBufferContext* recorder,
+                                          const D9CBufferDesc& cachedDesc, bool cachedDescValid,
+                                          const dxmt9::d3d9::pe::BufferRef& wireObject,
+                                          D3D9PeBufferLockState& state, UINT off, UINT size,
+                                          void** pp, DWORD flags) noexcept {
   D9CBufferDesc desc{};
   bool descValid = false;
-  const HRESULT validationHr = validateBufferLockArgs(
-      buffer, cachedDesc, cachedDescValid, state.locked, off, size, pp, desc,
-      descValid);
-  if (FAILED(validationHr))
-    return validationHr;
+  const HRESULT validationHr = validateBufferLockArgs(buffer, cachedDesc, cachedDescValid,
+                                                      state.locked, off, size, pp, desc, descValid);
+  if (FAILED(validationHr)) return validationHr;
 
   const bool cacheEligible = bufferReadonlyCacheEligible(desc, descValid, flags);
-  if (cacheEligible &&
-      state.readonlyCache.canServe(off, size, desc.size)) {
+  if (cacheEligible && state.readonlyCache.canServe(off, size, desc.size)) {
     *pp = state.readonlyCache.dataFor(off);
     state.locked = true;
     state.servedFromReadonlyCache = true;
@@ -237,24 +213,17 @@ lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
     return S_OK;
   }
 
-  const bool dynamicMutable =
-      descValid && desc.pool == D3DPOOL_DEFAULT &&
-      (desc.usage & D3DUSAGE_DYNAMIC) != 0u &&
-      (flags & D3DLOCK_READONLY) == 0u;
-  const bool dynamicWriteOnly =
-      dynamicMutable && (desc.usage & D3DUSAGE_WRITEONLY) != 0u;
-  const UINT actualSize =
-      descValid ? (size != 0u ? size : desc.size - off) : size;
-  if (dynamicWriteOnly &&
-      recorder != nullptr &&
-      wireObject.valid() &&
-      (flags & D3DLOCK_NOOVERWRITE) != 0u &&
-      (flags & D3DLOCK_DISCARD) == 0u &&
-      actualSize > 0u) {
+  const bool dynamicMutable = descValid && desc.pool == D3DPOOL_DEFAULT &&
+                              (desc.usage & D3DUSAGE_DYNAMIC) != 0u &&
+                              (flags & D3DLOCK_READONLY) == 0u;
+  const bool dynamicWriteOnly = dynamicMutable && (desc.usage & D3DUSAGE_WRITEONLY) != 0u;
+  const UINT actualSize = descValid ? (size != 0u ? size : desc.size - off) : size;
+  if (dynamicWriteOnly && recorder != nullptr && wireObject.valid() &&
+      (flags & D3DLOCK_NOOVERWRITE) != 0u && (flags & D3DLOCK_DISCARD) == 0u && actualSize > 0u) {
     std::uint32_t stagedSrcOffset = 0u;
-    void *stagedPtr = nullptr;
-    if (recorder->TryAcquireStagedNoOverwriteForChild(
-            wireObject, off, actualSize, &stagedPtr, stagedSrcOffset)) {
+    void* stagedPtr = nullptr;
+    if (recorder->TryAcquireStagedNoOverwriteForChild(wireObject, off, actualSize, &stagedPtr,
+                                                      stagedSrcOffset)) {
       *pp = stagedPtr;
       state.locked = true;
       state.servedFromReadonlyCache = false;
@@ -272,21 +241,16 @@ lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
   }
 
   constexpr UINT kPeDiscardWholeBufferMaxBytes = 2u * 1024u * 1024u;
-  if (dynamicMutable &&
-      recorder != nullptr &&
-      wireObject.valid() &&
-      (flags & D3DLOCK_DISCARD) != 0u &&
-      (flags & D3DLOCK_NOOVERWRITE) == 0u &&
-      actualSize > 0u &&
+  if (dynamicMutable && recorder != nullptr && wireObject.valid() &&
+      (flags & D3DLOCK_DISCARD) != 0u && (flags & D3DLOCK_NOOVERWRITE) == 0u && actualSize > 0u &&
       (size != 0u || actualSize <= kPeDiscardWholeBufferMaxBytes)) {
     // In-stream DISCARD rename executes at record order inside the Unix
     // encoder (and binds zero-copy from the UMA upload ring when superseded),
     // so DISCARD no longer needs to flush or fragment the open PE chunk.
     std::uint32_t stagedSrcOffset = 0u;
-    void *stagedPtr = nullptr;
-    if (recorder->TryAcquireStagedDynamicForChild(
-            wireObject, off, actualSize, /*isDiscard=*/true,
-            &stagedPtr, stagedSrcOffset)) {
+    void* stagedPtr = nullptr;
+    if (recorder->TryAcquireStagedDynamicForChild(wireObject, off, actualSize, /*isDiscard=*/true,
+                                                  &stagedPtr, stagedSrcOffset)) {
       *pp = stagedPtr;
       state.locked = true;
       state.servedFromReadonlyCache = false;
@@ -303,15 +267,11 @@ lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
     }
   }
 
-  const HRESULT flushHr =
-      flushChildRecorderForBufferLock(recorder, wireObject, flags);
-  if (FAILED(flushHr))
-    return flushHr;
+  const HRESULT flushHr = flushChildRecorderForBufferLock(recorder, wireObject, flags);
+  if (FAILED(flushHr)) return flushHr;
   if (recorder) {
-    const HRESULT stagedFlushHr =
-        recorder->FlushStagedBufferUploadsIfPendingForChild();
-    if (FAILED(stagedFlushHr))
-      return stagedFlushHr;
+    const HRESULT stagedFlushHr = recorder->FlushStagedBufferUploadsIfPendingForChild();
+    if (FAILED(stagedFlushHr)) return stagedFlushHr;
   }
 
   // Fill the PE READONLY cache from the complete managed backing. The public
@@ -319,8 +279,7 @@ lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
   // and diagnostics; only the internal cache-fill lock is widened.
   const UINT backendOff = cacheEligible ? 0u : off;
   const UINT backendSize = cacheEligible ? desc.size : size;
-  const HRESULT lockHr =
-      hr32(dxmt9c_buffer_lock(buffer, backendOff, backendSize, pp, flags));
+  const HRESULT lockHr = hr32(dxmt9c_buffer_lock(buffer, backendOff, backendSize, pp, flags));
   if (SUCCEEDED(lockHr)) {
     state.locked = true;
     state.servedFromReadonlyCache = false;
@@ -329,17 +288,13 @@ lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
     state.descValid = descValid;
     state.desc = desc;
     state.flags = flags;
-    if (cacheEligible && *pp)
-      *pp = static_cast<std::byte *>(*pp) + off;
+    if (cacheEligible && *pp) *pp = static_cast<std::byte*>(*pp) + off;
     state.data = *pp;
     state.offset = off;
     state.size = size != 0u ? size : desc.size - off;
-    if ((flags & D3DLOCK_READONLY) == 0)
-      state.readonlyCache.invalidate();
-    void *const backendData =
-        cacheEligible && *pp ? static_cast<std::byte *>(*pp) - off : *pp;
-    if (cacheEligible && backendData &&
-        state.readonlyCache.refresh(desc.size, backendData)) {
+    if ((flags & D3DLOCK_READONLY) == 0) state.readonlyCache.invalidate();
+    void* const backendData = cacheEligible && *pp ? static_cast<std::byte*>(*pp) - off : *pp;
+    if (cacheEligible && backendData && state.readonlyCache.refresh(desc.size, backendData)) {
       const HRESULT unlockHr = hr32(dxmt9c_buffer_unlock(buffer));
       if (SUCCEEDED(unlockHr)) {
         *pp = state.readonlyCache.dataFor(off);
@@ -352,17 +307,14 @@ lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
   return lockHr;
 }
 
-[[nodiscard]] static HRESULT
-unlockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
-               const dxmt9::d3d9::pe::BufferRef &wireObject,
-               D3D9PeBufferLockState &state) noexcept {
-  if (!state.locked)
-    return D3DERR_INVALIDCALL;
+[[nodiscard]] static HRESULT unlockPeBuffer(D9CBuffer* buffer, D3D9PeBufferContext* recorder,
+                                            const dxmt9::d3d9::pe::BufferRef& wireObject,
+                                            D3D9PeBufferLockState& state) noexcept {
+  if (!state.locked) return D3DERR_INVALIDCALL;
   if (state.servedFromStagedNoOverwrite) {
     if (recorder) {
-      recorder->CommitStagedDynamicForChild(
-          wireObject, state.offset, state.stagedSrcOffset, state.size,
-          state.stagedIsDiscard);
+      recorder->CommitStagedDynamicForChild(wireObject, state.offset, state.stagedSrcOffset,
+                                            state.size, state.stagedIsDiscard);
     }
     state.locked = false;
     state.servedFromReadonlyCache = false;
@@ -391,10 +343,8 @@ unlockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
     state.stagedSrcOffset = 0;
     return S_OK;
   }
-  const HRESULT flushHr =
-      flushChildRecorderForBufferLock(recorder, wireObject, state.flags);
-  if (FAILED(flushHr))
-    return flushHr;
+  const HRESULT flushHr = flushChildRecorderForBufferLock(recorder, wireObject, state.flags);
+  if (FAILED(flushHr)) return flushHr;
   const HRESULT unlockHr = hr32(dxmt9c_buffer_unlock(buffer));
   if (SUCCEEDED(unlockHr)) {
     state.locked = false;
@@ -414,10 +364,10 @@ unlockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
 
 class D3D9VertexBufferImpl final : public IDirect3DVertexBuffer9 {
   ULONG refs_ = 1;
-  D9CBuffer *b_;
-  IDirect3DDevice9 *device_;
-  D3D9PeBufferContext *context_;
-  D3D9PeDiagnosticObserver *diagnostics_;
+  D9CBuffer* b_;
+  IDirect3DDevice9* device_;
+  D3D9PeBufferContext* context_;
+  D3D9PeDiagnosticObserver* diagnostics_;
   D9CBufferDesc desc_{};
   bool descValid_ = false;
   bool defaultPoolTracked_ = false;
@@ -427,26 +377,21 @@ class D3D9VertexBufferImpl final : public IDirect3DVertexBuffer9 {
   dxmt9::util::ComPrivateData privateData_{};
 
 public:
-  D3D9VertexBufferImpl(D9CBuffer *b, IDirect3DDevice9 *device,
-                       D3D9PeBufferContext *recorder = nullptr,
-                       D3D9PeDiagnosticObserver *diagnostics = nullptr,
-                       const D9CBufferDesc *seededDesc = nullptr)
-      : b_(b), device_(device), context_(recorder),
-        diagnostics_(diagnostics) {
+  D3D9VertexBufferImpl(D9CBuffer* b, IDirect3DDevice9* device,
+                       D3D9PeBufferContext* recorder = nullptr,
+                       D3D9PeDiagnosticObserver* diagnostics = nullptr,
+                       const D9CBufferDesc* seededDesc = nullptr)
+      : b_(b), device_(device), context_(recorder), diagnostics_(diagnostics) {
     publishBufferVtable(g_vertexBufferVtable, static_cast<IDirect3DVertexBuffer9*>(this));
-    if (device_)
-      device_->AddRef();
-    dxmt9::d3d9::pe::cacheWireObjectRef(
-        b_,
-        dxmt9c_buffer_get_wire_identity, wireObject_);
+    if (device_) device_->AddRef();
+    dxmt9::d3d9::pe::cacheWireObjectRef(b_, dxmt9c_buffer_get_wire_identity, wireObject_);
     if (seededDesc && b_) {
       desc_ = *seededDesc;
       descValid_ = true;
     } else {
       descValid_ = loadBufferDesc(b_, desc_);
     }
-    trackDefaultPoolResource(context_, defaultPoolTracked_,
-                             bufferIsDefaultPool(desc_, descValid_));
+    trackDefaultPoolResource(context_, defaultPoolTracked_, bufferIsDefaultPool(desc_, descValid_));
   }
   ~D3D9VertexBufferImpl() {
     if (context_) {
@@ -454,32 +399,23 @@ public:
     }
     untrackDefaultPoolResource(context_, defaultPoolTracked_);
     dxmt9c_buffer_release(b_);
-    if (device_)
-      device_->Release();
+    if (device_) device_->Release();
   }
 
-  D9CBuffer *raw() const { return b_; }
-  IDirect3DDevice9 *ownerDevice() const { return device_; }
-  const dxmt9::d3d9::pe::BufferRef &wireObject() const {
-    return wireObject_;
-  }
-  void invalidateReadonlyCache() noexcept {
-    lockState_.readonlyCache.invalidate();
-  }
+  D9CBuffer* raw() const { return b_; }
+  IDirect3DDevice9* ownerDevice() const { return device_; }
+  const dxmt9::d3d9::pe::BufferRef& wireObject() const { return wireObject_; }
+  void invalidateReadonlyCache() noexcept { lockState_.readonlyCache.invalidate(); }
 
   ULONG STDMETHODCALLTYPE AddRef() noexcept override { return ++refs_; }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
     ULONG r = --refs_;
-    if (!r)
-      delete this;
+    if (!r) delete this;
     return r;
   }
-  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid,
-                                           void **ppv) noexcept override {
-    if (!ppv)
-      return E_POINTER;
-    if (IsEqualGUID(riid, IID_IUnknown) ||
-        IsEqualGUID(riid, IID_IDirect3DResource9) ||
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
+    if (!ppv) return E_POINTER;
+    if (IsEqualGUID(riid, IID_IUnknown) || IsEqualGUID(riid, IID_IDirect3DResource9) ||
         IsEqualGUID(riid, IID_IDirect3DVertexBuffer9)) {
       *ppv = this;
       AddRef();
@@ -488,9 +424,8 @@ public:
     *ppv = nullptr;
     return E_NOINTERFACE;
   }
-  HRESULT STDMETHODCALLTYPE GetDevice(IDirect3DDevice9 **pp) noexcept override {
-    if (!pp)
-      return D3DERR_INVALIDCALL;
+  HRESULT STDMETHODCALLTYPE GetDevice(IDirect3DDevice9** pp) noexcept override {
+    if (!pp) return D3DERR_INVALIDCALL;
     if (!device_) {
       *pp = nullptr;
       return D3DERR_INVALIDCALL;
@@ -499,13 +434,12 @@ public:
     *pp = device_;
     return S_OK;
   }
-  HRESULT STDMETHODCALLTYPE SetPrivateData(REFGUID guid, const void *data,
-                                           DWORD size,
+  HRESULT STDMETHODCALLTYPE SetPrivateData(REFGUID guid, const void* data, DWORD size,
                                            DWORD flags) noexcept override {
     return setPrivateData(privateData_, guid, data, size, flags, "vb", this);
   }
-  HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID guid, void *data,
-                                           DWORD *size) noexcept override {
+  HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID guid, void* data,
+                                           DWORD* size) noexcept override {
     return getPrivateData(privateData_, guid, data, size, "vb", this);
   }
   HRESULT STDMETHODCALLTYPE FreePrivateData(REFGUID guid) noexcept override {
@@ -513,52 +447,41 @@ public:
   }
   DWORD STDMETHODCALLTYPE SetPriority(DWORD newPriority) noexcept override {
     const DWORD previous = priorityShadow_;
-    if (bufferPriorityWriteable(desc_, descValid_))
-      priorityShadow_ = newPriority;
+    if (bufferPriorityWriteable(desc_, descValid_)) priorityShadow_ = newPriority;
     return previous;
   }
-  DWORD STDMETHODCALLTYPE GetPriority() noexcept override {
-    return priorityShadow_;
-  }
+  DWORD STDMETHODCALLTYPE GetPriority() noexcept override { return priorityShadow_; }
   // stub: Wine returns S_OK; PreLoad is a hint to copy into VRAM, dxmt9 backing
   // is already Metal GPU-resident.
   void STDMETHODCALLTYPE PreLoad() noexcept override {}
-  D3DRESOURCETYPE STDMETHODCALLTYPE GetType() noexcept override {
-    return D3DRTYPE_VERTEXBUFFER;
-  }
-  HRESULT STDMETHODCALLTYPE Lock(UINT off, UINT size, void **pp,
-                                 DWORD flags) noexcept override {
+  D3DRESOURCETYPE STDMETHODCALLTYPE GetType() noexcept override { return D3DRTYPE_VERTEXBUFFER; }
+  HRESULT STDMETHODCALLTYPE Lock(UINT off, UINT size, void** pp, DWORD flags) noexcept override {
     if (diagnostics_)
-      diagnostics_->notifyFirstCallAfterPresent(
-          "VertexBuffer::Lock", DXMT9_PE_CALLSITE_PC());
-    return lockPeBuffer(b_, context_, desc_, descValid_, wireObject_,
-                        lockState_, off, size, pp, flags);
+      diagnostics_->notifyFirstCallAfterPresent("VertexBuffer::Lock", DXMT9_PE_CALLSITE_PC());
+    return lockPeBuffer(b_, context_, desc_, descValid_, wireObject_, lockState_, off, size, pp,
+                        flags);
   }
   HRESULT STDMETHODCALLTYPE Unlock() noexcept override {
     return unlockPeBuffer(b_, context_, wireObject_, lockState_);
   }
-  HRESULT STDMETHODCALLTYPE
-  GetDesc(D3DVERTEXBUFFER_DESC *pDesc) noexcept override {
+  HRESULT STDMETHODCALLTYPE GetDesc(D3DVERTEXBUFFER_DESC* pDesc) noexcept override {
     return d3d9PeWithChildCallScope(
         diagnostics_, "VertexBuffer::GetDesc", DXMT9_PE_CALLSITE_PC(),
-        [&](auto &peCall) __attribute__((always_inline)) noexcept -> HRESULT {
-    const auto finishPeCall = [&](HRESULT hr) noexcept {
-      return peCall.finish("VertexBuffer::GetDesc", hr);
-    };
-    if (!pDesc)
-      return finishPeCall(D3DERR_INVALIDCALL);
-    D9CBufferDesc desc{};
-    const HRESULT hr = cachedBufferDescOrFetch(b_, desc_, descValid_, desc);
-    if (FAILED(hr)) {
-      dxmt9DeviceDebugLog("vb_get_desc vb=%p -> hr=0x%08x", this,
-                          (unsigned)hr);
-      return finishPeCall(hr);
-    }
-    fillVertexBufferDesc(desc, *pDesc);
-    dxmt9DeviceDebugLog(
-        "vb_get_desc vb=%p -> size=%u usage=0x%x pool=%u fvf=0x%x", this,
-        desc.size, desc.usage, desc.pool, desc.fvf);
-    return finishPeCall(S_OK);
+        [&](auto& peCall) __attribute__((always_inline)) noexcept -> HRESULT {
+          const auto finishPeCall = [&](HRESULT hr) noexcept {
+            return peCall.finish("VertexBuffer::GetDesc", hr);
+          };
+          if (!pDesc) return finishPeCall(D3DERR_INVALIDCALL);
+          D9CBufferDesc desc{};
+          const HRESULT hr = cachedBufferDescOrFetch(b_, desc_, descValid_, desc);
+          if (FAILED(hr)) {
+            dxmt9DeviceDebugLog("vb_get_desc vb=%p -> hr=0x%08x", this, (unsigned)hr);
+            return finishPeCall(hr);
+          }
+          fillVertexBufferDesc(desc, *pDesc);
+          dxmt9DeviceDebugLog("vb_get_desc vb=%p -> size=%u usage=0x%x pool=%u fvf=0x%x", this,
+                              desc.size, desc.usage, desc.pool, desc.fvf);
+          return finishPeCall(S_OK);
         });
   }
 };
@@ -568,10 +491,10 @@ public:
 
 class D3D9IndexBufferImpl final : public IDirect3DIndexBuffer9 {
   ULONG refs_ = 1;
-  D9CBuffer *b_;
-  IDirect3DDevice9 *device_;
-  D3D9PeBufferContext *context_;
-  D3D9PeDiagnosticObserver *diagnostics_;
+  D9CBuffer* b_;
+  IDirect3DDevice9* device_;
+  D3D9PeBufferContext* context_;
+  D3D9PeDiagnosticObserver* diagnostics_;
   D9CBufferDesc desc_{};
   bool descValid_ = false;
   bool defaultPoolTracked_ = false;
@@ -581,26 +504,21 @@ class D3D9IndexBufferImpl final : public IDirect3DIndexBuffer9 {
   dxmt9::util::ComPrivateData privateData_{};
 
 public:
-  D3D9IndexBufferImpl(D9CBuffer *b, IDirect3DDevice9 *device,
-                      D3D9PeBufferContext *recorder = nullptr,
-                      D3D9PeDiagnosticObserver *diagnostics = nullptr,
-                      const D9CBufferDesc *seededDesc = nullptr)
-      : b_(b), device_(device), context_(recorder),
-        diagnostics_(diagnostics) {
+  D3D9IndexBufferImpl(D9CBuffer* b, IDirect3DDevice9* device,
+                      D3D9PeBufferContext* recorder = nullptr,
+                      D3D9PeDiagnosticObserver* diagnostics = nullptr,
+                      const D9CBufferDesc* seededDesc = nullptr)
+      : b_(b), device_(device), context_(recorder), diagnostics_(diagnostics) {
     publishBufferVtable(g_indexBufferVtable, static_cast<IDirect3DIndexBuffer9*>(this));
-    if (device_)
-      device_->AddRef();
-    dxmt9::d3d9::pe::cacheWireObjectRef(
-        b_,
-        dxmt9c_buffer_get_wire_identity, wireObject_);
+    if (device_) device_->AddRef();
+    dxmt9::d3d9::pe::cacheWireObjectRef(b_, dxmt9c_buffer_get_wire_identity, wireObject_);
     if (seededDesc && b_) {
       desc_ = *seededDesc;
       descValid_ = true;
     } else {
       descValid_ = loadBufferDesc(b_, desc_);
     }
-    trackDefaultPoolResource(context_, defaultPoolTracked_,
-                             bufferIsDefaultPool(desc_, descValid_));
+    trackDefaultPoolResource(context_, defaultPoolTracked_, bufferIsDefaultPool(desc_, descValid_));
   }
   ~D3D9IndexBufferImpl() {
     if (context_) {
@@ -608,32 +526,23 @@ public:
     }
     untrackDefaultPoolResource(context_, defaultPoolTracked_);
     dxmt9c_buffer_release(b_);
-    if (device_)
-      device_->Release();
+    if (device_) device_->Release();
   }
 
-  D9CBuffer *raw() const { return b_; }
-  IDirect3DDevice9 *ownerDevice() const { return device_; }
-  const dxmt9::d3d9::pe::BufferRef &wireObject() const {
-    return wireObject_;
-  }
-  void invalidateReadonlyCache() noexcept {
-    lockState_.readonlyCache.invalidate();
-  }
+  D9CBuffer* raw() const { return b_; }
+  IDirect3DDevice9* ownerDevice() const { return device_; }
+  const dxmt9::d3d9::pe::BufferRef& wireObject() const { return wireObject_; }
+  void invalidateReadonlyCache() noexcept { lockState_.readonlyCache.invalidate(); }
 
   ULONG STDMETHODCALLTYPE AddRef() noexcept override { return ++refs_; }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
     ULONG r = --refs_;
-    if (!r)
-      delete this;
+    if (!r) delete this;
     return r;
   }
-  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid,
-                                           void **ppv) noexcept override {
-    if (!ppv)
-      return E_POINTER;
-    if (IsEqualGUID(riid, IID_IUnknown) ||
-        IsEqualGUID(riid, IID_IDirect3DResource9) ||
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
+    if (!ppv) return E_POINTER;
+    if (IsEqualGUID(riid, IID_IUnknown) || IsEqualGUID(riid, IID_IDirect3DResource9) ||
         IsEqualGUID(riid, IID_IDirect3DIndexBuffer9)) {
       *ppv = this;
       AddRef();
@@ -642,9 +551,8 @@ public:
     *ppv = nullptr;
     return E_NOINTERFACE;
   }
-  HRESULT STDMETHODCALLTYPE GetDevice(IDirect3DDevice9 **pp) noexcept override {
-    if (!pp)
-      return D3DERR_INVALIDCALL;
+  HRESULT STDMETHODCALLTYPE GetDevice(IDirect3DDevice9** pp) noexcept override {
+    if (!pp) return D3DERR_INVALIDCALL;
     if (!device_) {
       *pp = nullptr;
       return D3DERR_INVALIDCALL;
@@ -653,13 +561,12 @@ public:
     *pp = device_;
     return S_OK;
   }
-  HRESULT STDMETHODCALLTYPE SetPrivateData(REFGUID guid, const void *data,
-                                           DWORD size,
+  HRESULT STDMETHODCALLTYPE SetPrivateData(REFGUID guid, const void* data, DWORD size,
                                            DWORD flags) noexcept override {
     return setPrivateData(privateData_, guid, data, size, flags, "ib", this);
   }
-  HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID guid, void *data,
-                                           DWORD *size) noexcept override {
+  HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID guid, void* data,
+                                           DWORD* size) noexcept override {
     return getPrivateData(privateData_, guid, data, size, "ib", this);
   }
   HRESULT STDMETHODCALLTYPE FreePrivateData(REFGUID guid) noexcept override {
@@ -667,52 +574,41 @@ public:
   }
   DWORD STDMETHODCALLTYPE SetPriority(DWORD newPriority) noexcept override {
     const DWORD previous = priorityShadow_;
-    if (bufferPriorityWriteable(desc_, descValid_))
-      priorityShadow_ = newPriority;
+    if (bufferPriorityWriteable(desc_, descValid_)) priorityShadow_ = newPriority;
     return previous;
   }
-  DWORD STDMETHODCALLTYPE GetPriority() noexcept override {
-    return priorityShadow_;
-  }
+  DWORD STDMETHODCALLTYPE GetPriority() noexcept override { return priorityShadow_; }
   // stub: Wine returns S_OK; PreLoad is a hint to copy into VRAM, dxmt9 backing
   // is already Metal GPU-resident.
   void STDMETHODCALLTYPE PreLoad() noexcept override {}
-  D3DRESOURCETYPE STDMETHODCALLTYPE GetType() noexcept override {
-    return D3DRTYPE_INDEXBUFFER;
-  }
-  HRESULT STDMETHODCALLTYPE Lock(UINT off, UINT size, void **pp,
-                                 DWORD flags) noexcept override {
+  D3DRESOURCETYPE STDMETHODCALLTYPE GetType() noexcept override { return D3DRTYPE_INDEXBUFFER; }
+  HRESULT STDMETHODCALLTYPE Lock(UINT off, UINT size, void** pp, DWORD flags) noexcept override {
     if (diagnostics_)
-      diagnostics_->notifyFirstCallAfterPresent(
-          "IndexBuffer::Lock", DXMT9_PE_CALLSITE_PC());
-    return lockPeBuffer(b_, context_, desc_, descValid_, wireObject_,
-                        lockState_, off, size, pp, flags);
+      diagnostics_->notifyFirstCallAfterPresent("IndexBuffer::Lock", DXMT9_PE_CALLSITE_PC());
+    return lockPeBuffer(b_, context_, desc_, descValid_, wireObject_, lockState_, off, size, pp,
+                        flags);
   }
   HRESULT STDMETHODCALLTYPE Unlock() noexcept override {
     return unlockPeBuffer(b_, context_, wireObject_, lockState_);
   }
-  HRESULT STDMETHODCALLTYPE
-  GetDesc(D3DINDEXBUFFER_DESC *pDesc) noexcept override {
+  HRESULT STDMETHODCALLTYPE GetDesc(D3DINDEXBUFFER_DESC* pDesc) noexcept override {
     return d3d9PeWithChildCallScope(
         diagnostics_, "IndexBuffer::GetDesc", DXMT9_PE_CALLSITE_PC(),
-        [&](auto &peCall) __attribute__((always_inline)) noexcept -> HRESULT {
-    const auto finishPeCall = [&](HRESULT hr) noexcept {
-      return peCall.finish("IndexBuffer::GetDesc", hr);
-    };
-    if (!pDesc)
-      return finishPeCall(D3DERR_INVALIDCALL);
-    D9CBufferDesc desc{};
-    const HRESULT hr = cachedBufferDescOrFetch(b_, desc_, descValid_, desc);
-    if (FAILED(hr)) {
-      dxmt9DeviceDebugLog("ib_get_desc ib=%p -> hr=0x%08x", this,
-                          (unsigned)hr);
-      return finishPeCall(hr);
-    }
-    fillIndexBufferDesc(desc, *pDesc);
-    dxmt9DeviceDebugLog(
-        "ib_get_desc ib=%p -> size=%u usage=0x%x pool=%u fmt=%u", this,
-        desc.size, desc.usage, desc.pool, desc.format);
-    return finishPeCall(S_OK);
+        [&](auto& peCall) __attribute__((always_inline)) noexcept -> HRESULT {
+          const auto finishPeCall = [&](HRESULT hr) noexcept {
+            return peCall.finish("IndexBuffer::GetDesc", hr);
+          };
+          if (!pDesc) return finishPeCall(D3DERR_INVALIDCALL);
+          D9CBufferDesc desc{};
+          const HRESULT hr = cachedBufferDescOrFetch(b_, desc_, descValid_, desc);
+          if (FAILED(hr)) {
+            dxmt9DeviceDebugLog("ib_get_desc ib=%p -> hr=0x%08x", this, (unsigned)hr);
+            return finishPeCall(hr);
+          }
+          fillIndexBufferDesc(desc, *pDesc);
+          dxmt9DeviceDebugLog("ib_get_desc ib=%p -> size=%u usage=0x%x pool=%u fmt=%u", this,
+                              desc.size, desc.usage, desc.pool, desc.format);
+          return finishPeCall(S_OK);
         });
   }
 };
@@ -721,37 +617,31 @@ public:
  * Public factory + trusted reference helpers for buffer family.
  * ========================================================================= */
 
-IDirect3DVertexBuffer9 *CreatePeVertexBuffer(D9CBuffer *buffer,
-                                             IDirect3DDevice9 *device,
-                                             D3D9PeBufferContext *recorder,
-                                             D3D9PeDiagnosticObserver *diagnostics,
-                                             const D9CBufferDesc *seededDesc) noexcept {
-  return peNewNoexcept<D3D9VertexBufferImpl>(buffer, device, recorder,
-                                             diagnostics, seededDesc);
+IDirect3DVertexBuffer9* CreatePeVertexBuffer(D9CBuffer* buffer, IDirect3DDevice9* device,
+                                             D3D9PeBufferContext* recorder,
+                                             D3D9PeDiagnosticObserver* diagnostics,
+                                             const D9CBufferDesc* seededDesc) noexcept {
+  return peNewNoexcept<D3D9VertexBufferImpl>(buffer, device, recorder, diagnostics, seededDesc);
 }
 
-IDirect3DIndexBuffer9 *CreatePeIndexBuffer(D9CBuffer *buffer,
-                                           IDirect3DDevice9 *device,
-                                           D3D9PeBufferContext *recorder,
-                                           D3D9PeDiagnosticObserver *diagnostics,
-                                           const D9CBufferDesc *seededDesc) noexcept {
-  return peNewNoexcept<D3D9IndexBufferImpl>(buffer, device, recorder,
-                                            diagnostics, seededDesc);
+IDirect3DIndexBuffer9* CreatePeIndexBuffer(D9CBuffer* buffer, IDirect3DDevice9* device,
+                                           D3D9PeBufferContext* recorder,
+                                           D3D9PeDiagnosticObserver* diagnostics,
+                                           const D9CBufferDesc* seededDesc) noexcept {
+  return peNewNoexcept<D3D9IndexBufferImpl>(buffer, device, recorder, diagnostics, seededDesc);
 }
 
 namespace {
 template <typename Impl, typename Interface, typename Validated>
 HRESULT validateBuffer(Interface* object, const void* expectedOwnerDevice,
                        dxmt9::d3d9::pe::PeConcreteObjectKind kind,
-                       const std::atomic<const void*>& cachedVtable,
-                       Validated* out) noexcept {
+                       const std::atomic<const void*>& cachedVtable, Validated* out) noexcept {
   D3D9PeValidatedObjectWriter::clear(out);
   if (!object) return S_OK;
   const void* vptr = *reinterpret_cast<const void* const*>(object);
   const void* expectedVptr = cachedVtable.load(std::memory_order_acquire);
-  Impl* impl = (vptr && vptr == expectedVptr)
-      ? static_cast<Impl*>(object)
-      : dynamic_cast<Impl*>(object);
+  Impl* impl =
+      (vptr && vptr == expectedVptr) ? static_cast<Impl*>(object) : dynamic_cast<Impl*>(object);
   if (!impl || static_cast<Interface*>(impl) != object) {
     return D3DERR_INVALIDCALL;
   }
@@ -762,39 +652,34 @@ HRESULT validateBuffer(Interface* object, const void* expectedOwnerDevice,
       .publicIdentity = static_cast<Interface*>(impl),
       .wireIdentity = wire.identity,
   };
-  if (!dxmt9::d3d9::pe::validateConcreteMemberIdentity(
-          identity, kind, expectedOwnerDevice, object)) {
+  if (!dxmt9::d3d9::pe::validateConcreteMemberIdentity(identity, kind, expectedOwnerDevice,
+                                                       object)) {
     return D3DERR_INVALIDCALL;
   }
-  D3D9PeValidatedObjectWriter::assign(
-      out, object, expectedOwnerDevice, impl->raw(), wire, 0u, kind);
+  D3D9PeValidatedObjectWriter::assign(out, object, expectedOwnerDevice, impl->raw(), wire, 0u,
+                                      kind);
   return S_OK;
 }
 }  // namespace
 
-HRESULT D3D9PeValidateVertexBuffer(
-    IDirect3DVertexBuffer9* object, const void* expectedOwnerDevice,
-    D3D9PeValidatedVertexBuffer* out) noexcept {
-  return validateBuffer<D3D9VertexBufferImpl>(
-      object, expectedOwnerDevice,
-      dxmt9::d3d9::pe::PeConcreteObjectKind::VertexBuffer,
-      g_vertexBufferVtable, out);
+HRESULT D3D9PeValidateVertexBuffer(IDirect3DVertexBuffer9* object, const void* expectedOwnerDevice,
+                                   D3D9PeValidatedVertexBuffer* out) noexcept {
+  return validateBuffer<D3D9VertexBufferImpl>(object, expectedOwnerDevice,
+                                              dxmt9::d3d9::pe::PeConcreteObjectKind::VertexBuffer,
+                                              g_vertexBufferVtable, out);
 }
 
-HRESULT D3D9PeValidateIndexBuffer(
-    IDirect3DIndexBuffer9* object, const void* expectedOwnerDevice,
-    D3D9PeValidatedIndexBuffer* out) noexcept {
-  return validateBuffer<D3D9IndexBufferImpl>(
-      object, expectedOwnerDevice,
-      dxmt9::d3d9::pe::PeConcreteObjectKind::IndexBuffer,
-      g_indexBufferVtable, out);
+HRESULT D3D9PeValidateIndexBuffer(IDirect3DIndexBuffer9* object, const void* expectedOwnerDevice,
+                                  D3D9PeValidatedIndexBuffer* out) noexcept {
+  return validateBuffer<D3D9IndexBufferImpl>(object, expectedOwnerDevice,
+                                             dxmt9::d3d9::pe::PeConcreteObjectKind::IndexBuffer,
+                                             g_indexBufferVtable, out);
 }
 
-void D3D9PeInvalidateVertexBufferReadonlyCache(
-    const D3D9PeValidatedVertexBuffer& buffer) noexcept {
+void D3D9PeInvalidateVertexBufferReadonlyCache(const D3D9PeValidatedVertexBuffer& buffer) noexcept {
   D3D9PeValidatedVertexBuffer revalidated{};
-  if (FAILED(D3D9PeValidateVertexBuffer(
-          buffer.publicIdentity(), buffer.ownerDevice(), &revalidated)) ||
+  if (FAILED(D3D9PeValidateVertexBuffer(buffer.publicIdentity(), buffer.ownerDevice(),
+                                        &revalidated)) ||
       revalidated.raw() != buffer.raw()) {
     return;
   }
@@ -802,7 +687,7 @@ void D3D9PeInvalidateVertexBufferReadonlyCache(
   const void* vptr = pub ? *reinterpret_cast<const void* const*>(pub) : nullptr;
   const void* expectedVptr = g_vertexBufferVtable.load(std::memory_order_acquire);
   D3D9VertexBufferImpl* impl = (vptr && vptr == expectedVptr)
-      ? static_cast<D3D9VertexBufferImpl*>(pub)
-      : dynamic_cast<D3D9VertexBufferImpl*>(pub);
+                                   ? static_cast<D3D9VertexBufferImpl*>(pub)
+                                   : dynamic_cast<D3D9VertexBufferImpl*>(pub);
   if (impl) impl->invalidateReadonlyCache();
 }

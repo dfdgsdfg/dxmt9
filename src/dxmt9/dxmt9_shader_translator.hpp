@@ -34,21 +34,17 @@ std::string makeTranslatedFragmentSource(const core::ShaderRef& shader,
 // fragment MSL for this pixel shader. Used to build pair-local VSOut layouts
 // before the final VS/FS sources are generated.
 shaders::VSOutLayout collectTranslatedFragmentVaryingLiveness(
-    const core::ShaderRef& shader,
-    const drawshader::ShaderSourceContext& context);
-shaders::VSOutLayout collectTranslatedFragmentVaryingLiveness(
-    const d3d9bc::SpirvModule& module,
-    bool includeFogTail);
+    const core::ShaderRef& shader, const drawshader::ShaderSourceContext& context);
+shaders::VSOutLayout collectTranslatedFragmentVaryingLiveness(const d3d9bc::SpirvModule& module,
+                                                              bool includeFogTail);
 
 namespace test {
 
 // Stable native-test seam for D3DBC decoding/classification without requiring
 // Metal, Wine, GPU execution, or source-string assertions.
-d3d9bc::SpirvModule decodeD3DBytecodeForTest(const core::ShaderRef& shader,
-                                             bool vertex,
+d3d9bc::SpirvModule decodeD3DBytecodeForTest(const core::ShaderRef& shader, bool vertex,
                                              const core::fixture::DrawDesc& desc);
-d3d9bc::D3DRegisterRef decodeRegisterRefForTest(std::uint32_t token,
-                                                d3d9bc::D3DShaderStage stage);
+d3d9bc::D3DRegisterRef decodeRegisterRefForTest(std::uint32_t token, d3d9bc::D3DShaderStage stage);
 std::array<std::uint8_t, 4> decodeSwizzleForTest(std::uint32_t token);
 std::uint32_t decodeSourceModifierForTest(std::uint32_t token);
 std::uint32_t decodeDestModifierForTest(std::uint32_t token);

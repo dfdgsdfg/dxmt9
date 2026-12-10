@@ -33,8 +33,7 @@ std::string makeFillFragmentSource(u64 variantHash);
 
 // Fragment shader used by clipped depth/stencil clears. When writeDepth is true,
 // the depth value is read from constant float& clearDepth [[buffer(0)]].
-std::string makeDepthStencilClearFragmentSource(bool writeDepth,
-                                                u64 variantHash);
+std::string makeDepthStencilClearFragmentSource(bool writeDepth, u64 variantHash);
 
 // Textured fullscreen-triangle vertex shader — generates UVs for a present
 // or stretch blit.
@@ -112,7 +111,9 @@ using VSOutLayout = ShaderPreludeOptions::VSOutLayout;
 // VS/FS pair's fragment-input liveness. This prevents SFIV-style global
 // trimming from deleting GT1 inputs such as texcoord5..7 or fogFactor.
 bool vsoutTrimEnabled();
-constexpr VSOutLayout fullVSOutLayout() { return VSOutLayout{}; }
+constexpr VSOutLayout fullVSOutLayout() {
+  return VSOutLayout{};
+}
 VSOutLayout minimalVSOutLayout();
 VSOutLayout positionOnlyVSOutLayout();
 std::uint32_t vsoutLayoutKey(const VSOutLayout& layout);
@@ -194,8 +195,7 @@ inline constexpr std::uint32_t kArgbufVsBankRegs = 32u;
 inline constexpr std::uint32_t kArgbufVsBankBaseId = 4u;
 inline constexpr std::uint32_t kArgbufHybridConstantBufferCount =
     4u + kArgbufVsBankCount;  // 4 + 8 = 12
-inline constexpr std::uint32_t kArgbufHybridDescriptorCount =
-    kArgbufHybridConstantBufferCount;
+inline constexpr std::uint32_t kArgbufHybridDescriptorCount = kArgbufHybridConstantBufferCount;
 
 // R-BACK-12.22..12.26 (resource-array sub-mode) — argbuf texture/sampler
 // array layout. The four constant-buffer pointers + 8 VS float banks occupy

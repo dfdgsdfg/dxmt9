@@ -44,8 +44,7 @@ void retainCallback(uint32_t kind, void* object) noexcept {
   }
   // Verify re-entrant registry calls inside RetainFn fail closed.
   if (gActiveRegistry != nullptr && gProbeId.objectId != 0u) {
-    if (!gActiveRegistry->contains(gProbeId) &&
-        gActiveRegistry->activeCount() == 0u) {
+    if (!gActiveRegistry->contains(gProbeId) && gActiveRegistry->activeCount() == 0u) {
       gReentrantGuardsVerified += 1u;
     }
   }
@@ -62,8 +61,7 @@ D9CWireHandle makeWireHandle(const void* ptr) noexcept {
 void buildValidSegmentedUpdateTexture(
     uint32_t value, D9CCommandChunkSegmentedTransportV1& transport,
     std::array<std::byte, sizeof(D9CCommandChunkWireRecordHeader)>& recBytes,
-    std::array<std::byte, 2u * sizeof(D9CCommandChunkWireHandleEntry)>&
-        handleBytes,
+    std::array<std::byte, 2u * sizeof(D9CCommandChunkWireHandleEntry)>& handleBytes,
     std::array<std::byte, sizeof(D9CCommandChunkWireUpdateTexture)>& payBytes,
     CommandChunkEnvelope& envelope) noexcept {
   std::memset(&transport, 0, sizeof(transport));
@@ -90,10 +88,8 @@ void buildValidSegmentedUpdateTexture(
   std::memcpy(recBytes.data(), &rec, sizeof(rec));
 
   const uint32_t recordOffset = sizeof(D9CCommandChunkWireHeader);
-  const uint32_t handleOffset =
-      recordOffset + sizeof(D9CCommandChunkWireRecordHeader);
-  const uint32_t payloadOffset =
-      handleOffset + 2u * sizeof(D9CCommandChunkWireHandleEntry);
+  const uint32_t handleOffset = recordOffset + sizeof(D9CCommandChunkWireRecordHeader);
+  const uint32_t payloadOffset = handleOffset + 2u * sizeof(D9CCommandChunkWireHandleEntry);
 
   auto& h = transport.header;
   h.version = D9C_COMMAND_CHUNK_VERSION;
@@ -150,11 +146,9 @@ Dxmt9WireRegistryResult dxmt9_ephyra_segmented_transport_registry(
   // Verify generation advancement edge invariants once up front.
   {
     const auto g0 = WireObjectRegistry::advanceGeneration(0u);
-    const auto gMax = WireObjectRegistry::advanceGeneration(
-        std::numeric_limits<uint32_t>::max());
+    const auto gMax = WireObjectRegistry::advanceGeneration(std::numeric_limits<uint32_t>::max());
     const auto gNormal = WireObjectRegistry::advanceGeneration(7u);
-    if (!g0.retired || !gMax.retired || gNormal.retired ||
-        gNormal.generation != 8u) {
+    if (!g0.retired || !gMax.retired || gNormal.retired || gNormal.generation != 8u) {
       return fail(2u, 0u);
     }
   }
@@ -180,8 +174,7 @@ Dxmt9WireRegistryResult dxmt9_ephyra_segmented_transport_registry(
         obj->kind = kind;
         obj->seq = cmd.value;
         const auto id = registry.insert(kind, obj);
-        if (id.objectId == 0u || id.kind != kind ||
-            !registry.contains(id, obj)) {
+        if (id.objectId == 0u || id.kind != kind || !registry.contains(id, obj)) {
           return fail(3u, i);
         }
         slots[s].occupied = true;
@@ -233,8 +226,8 @@ Dxmt9WireRegistryResult dxmt9_ephyra_segmented_transport_registry(
         }
         if (!rangeEntries.empty()) {
           std::vector<void*> resolved(rangeEntries.size(), nullptr);
-          if (!registry.resolveBorrowedBatch(D9C_CHUNK_HANDLE_KIND_BUFFER,
-                                             rangeEntries, resolved)) {
+          if (!registry.resolveBorrowedBatch(D9C_CHUNK_HANDLE_KIND_BUFFER, rangeEntries,
+                                             resolved)) {
             return fail(5u, i);
           }
         }
@@ -250,11 +243,9 @@ Dxmt9WireRegistryResult dxmt9_ephyra_segmented_transport_registry(
           }
           const int64_t before = gRetainCount;
           const uint64_t guardsBefore = gReentrantGuardsVerified;
-          const bool ok =
-              registry.resolveAndRetain(wireEntries, resolved, &retainCallback);
+          const bool ok = registry.resolveAndRetain(wireEntries, resolved, &retainCallback);
           gActiveRegistry = nullptr;
-          if (!ok ||
-              gRetainCount != before + static_cast<int64_t>(wireEntries.size()) ||
+          if (!ok || gRetainCount != before + static_cast<int64_t>(wireEntries.size()) ||
               gReentrantGuardsVerified <= guardsBefore) {
             return fail(5u, i);
           }
@@ -292,8 +283,7 @@ Dxmt9WireRegistryResult dxmt9_ephyra_segmented_transport_registry(
         std::vector<WireObjectRegistry::RetainedEntry> snap;
         gActiveRegistry = nullptr;
         const int64_t before = gRetainCount;
-        const bool snapOk =
-            registry.snapshotAndRetainKind(kind, limit, snap, &retainCallback);
+        const bool snapOk = registry.snapshotAndRetainKind(kind, limit, snap, &retainCallback);
         if (expectedKindCount <= limit) {
           if (!snapOk || snap.size() != expectedKindCount ||
               gRetainCount != before + static_cast<int64_t>(snap.size())) {
@@ -317,30 +307,26 @@ Dxmt9WireRegistryResult dxmt9_ephyra_segmented_transport_registry(
         // SegmentedTransportV1 validation (valid vs adversarial mutation)
         D9CCommandChunkSegmentedTransportV1 transport{};
         std::array<std::byte, sizeof(D9CCommandChunkWireRecordHeader)> recBytes{};
-        std::array<std::byte, 2u * sizeof(D9CCommandChunkWireHandleEntry)>
-            handleBytes{};
-        std::array<std::byte, sizeof(D9CCommandChunkWireUpdateTexture)>
-            payBytes{};
+        std::array<std::byte, 2u * sizeof(D9CCommandChunkWireHandleEntry)> handleBytes{};
+        std::array<std::byte, sizeof(D9CCommandChunkWireUpdateTexture)> payBytes{};
         CommandChunkEnvelope envelope{};
-        buildValidSegmentedUpdateTexture(cmd.value, transport, recBytes,
-                                         handleBytes, payBytes, envelope);
+        buildValidSegmentedUpdateTexture(cmd.value, transport, recBytes, handleBytes, payBytes,
+                                         envelope);
 
         if (cmd.mutate_mode == 0u) {
           ImportedChunkView view{};
           const auto envCheck = validateSegmentedCommandChunkEnvelope(
               transport, recBytes, handleBytes, payBytes, envelope);
-          const auto fullCheck = validateSegmentedCommandChunk(
-              transport, recBytes, handleBytes, payBytes, envelope, &view);
-          if (!envCheck.valid() || !fullCheck.valid() ||
-              view.records.size() != 1u || view.handles.size() != 2u) {
+          const auto fullCheck = validateSegmentedCommandChunk(transport, recBytes, handleBytes,
+                                                               payBytes, envelope, &view);
+          if (!envCheck.valid() || !fullCheck.valid() || view.records.size() != 1u ||
+              view.handles.size() != 2u) {
             return fail(7u, i);
           }
           ImportedChunkView reimported{};
-          if (!importPrevalidatedSegmentedCommandChunk(
-                  transport.header, recBytes, handleBytes, payBytes, envelope,
-                  reimported) ||
-              reimported.records.size() != 1u ||
-              reimported.handles.size() != 2u) {
+          if (!importPrevalidatedSegmentedCommandChunk(transport.header, recBytes, handleBytes,
+                                                       payBytes, envelope, reimported) ||
+              reimported.records.size() != 1u || reimported.handles.size() != 2u) {
             return fail(7u, i);
           }
           res.segmented_valid += 1u;
@@ -362,8 +348,8 @@ Dxmt9WireRegistryResult dxmt9_ephyra_segmented_transport_registry(
               transport.payloadBytes -= 4u;
               break;
           }
-          const auto badCheck = validateSegmentedCommandChunk(
-              transport, recBytes, handleBytes, payBytes, envelope);
+          const auto badCheck =
+              validateSegmentedCommandChunk(transport, recBytes, handleBytes, payBytes, envelope);
           if (badCheck.valid()) return fail(7u, i);
           res.segmented_rejected += 1u;
         }
@@ -371,13 +357,11 @@ Dxmt9WireRegistryResult dxmt9_ephyra_segmented_transport_registry(
       }
       case 5u: {
         // SegmentedImmutableSlotTable append & lookup invariance
-        const uint64_t val =
-            (static_cast<uint64_t>(cmd.slot) << 32u) | cmd.value;
+        const uint64_t val = (static_cast<uint64_t>(cmd.slot) << 32u) | cmd.value;
         const size_t prevSize = slotTable.size();
         const auto idx = slotTable.append(val);
         if (prevSize < decltype(slotTable)::kCapacity) {
-          if (!idx.has_value() || *idx != prevSize ||
-              slotTable.size() != prevSize + 1u) {
+          if (!idx.has_value() || *idx != prevSize || slotTable.size() != prevSize + 1u) {
             return fail(8u, i);
           }
           expectedSlotValues.push_back(val);
@@ -387,8 +371,7 @@ Dxmt9WireRegistryResult dxmt9_ephyra_segmented_transport_registry(
           return fail(8u, i);
         }
         if (!expectedSlotValues.empty()) {
-          const uint16_t probe =
-              static_cast<uint16_t>(cmd.value % expectedSlotValues.size());
+          const uint16_t probe = static_cast<uint16_t>(cmd.value % expectedSlotValues.size());
           const uint64_t* got = slotTable.lookup(probe);
           if (!got || *got != expectedSlotValues[probe]) return fail(8u, i);
         }
@@ -406,8 +389,7 @@ Dxmt9WireRegistryResult dxmt9_ephyra_segmented_transport_registry(
       activeModelCount -= 1u;
     }
   }
-  if (registry.activeCount() != 0u || activeModelCount != 0u ||
-      gRetainCount != 0) {
+  if (registry.activeCount() != 0u || activeModelCount != 0u || gRetainCount != 0) {
     return fail(9u, count);
   }
   return res;

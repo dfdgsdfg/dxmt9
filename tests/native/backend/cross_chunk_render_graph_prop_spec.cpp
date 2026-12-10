@@ -45,8 +45,7 @@ Section section(unsigned kind, T value) {
   return {kind, sizeof(T), 1u, bytes(value)};
 }
 
-std::vector<std::byte> drawPacket(std::vector<Section> sections = {},
-                                  unsigned topology = 4u) {
+std::vector<std::byte> drawPacket(std::vector<Section> sections = {}, unsigned topology = 4u) {
   std::sort(sections.begin(), sections.end(),
             [](const Section& a, const Section& b) { return a.kind < b.kind; });
   D9CCommandChunkWireDrawHeader h{};
@@ -54,21 +53,17 @@ std::vector<std::byte> drawPacket(std::vector<Section> sections = {},
   h.primitiveCount = 1u;
   h.sectionCount = static_cast<std::uint32_t>(sections.size());
   h.sectionTableOffset = sizeof(h);
-  h.sectionPayloadOffset =
-      sizeof(h) +
-      static_cast<std::uint32_t>(sections.size()) *
-          sizeof(D9CCommandChunkWireSectionDesc);
+  h.sectionPayloadOffset = sizeof(h) + static_cast<std::uint32_t>(sections.size()) *
+                                           sizeof(D9CCommandChunkWireSectionDesc);
   auto out = bytes(h);
   out.resize(h.sectionPayloadOffset);
   for (std::size_t i = 0u; i < sections.size(); ++i) {
     const auto& s = sections[i];
-    while (out.size() % 4u != 0u) out.push_back(std::byte{});
+    while (out.size() % 4u != 0u)
+      out.push_back(std::byte{});
     D9CCommandChunkWireSectionDesc d{
-        static_cast<std::uint16_t>(s.kind),
-        static_cast<std::uint16_t>(s.width),
-        s.count,
-        static_cast<std::uint32_t>(out.size()),
-        static_cast<std::uint32_t>(s.data.size())};
+        static_cast<std::uint16_t>(s.kind), static_cast<std::uint16_t>(s.width), s.count,
+        static_cast<std::uint32_t>(out.size()), static_cast<std::uint32_t>(s.data.size())};
     std::memcpy(out.data() + h.sectionTableOffset + i * sizeof(d), &d, sizeof(d));
     out.insert(out.end(), s.data.begin(), s.data.end());
   }
@@ -112,7 +107,8 @@ struct ChunkBuilder {
   }
 
   void add(unsigned type, std::vector<std::byte> payload) {
-    while (arena.size() % 8u != 0u) arena.push_back(std::byte{});
+    while (arena.size() % 8u != 0u)
+      arena.push_back(std::byte{});
     records.push_back({type, 0u, static_cast<std::uint32_t>(arena.size()),
                        static_cast<std::uint32_t>(payload.size()), 0u, 0u, 0u, 0u});
     arena.insert(arena.end(), payload.begin(), payload.end());
@@ -127,13 +123,12 @@ struct ChunkBuilder {
 
   void bindTargets(std::uint32_t rtIdx, std::uint32_t dsIdx) {
     std::vector<Section> secs;
-    secs.push_back(section(7u, D9CCommandChunkWireRenderTargetBinding{
-                                   0u, 1u, rtIdx, 0u}));
+    secs.push_back(section(7u, D9CCommandChunkWireRenderTargetBinding{0u, 1u, rtIdx, 0u}));
     if (dsIdx != D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX) {
       secs.push_back(section(8u, D9CCommandChunkWireDepthStencilBinding{1u, dsIdx}));
     } else {
-      secs.push_back(section(8u, D9CCommandChunkWireDepthStencilBinding{
-                                     0u, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX}));
+      secs.push_back(section(
+          8u, D9CCommandChunkWireDepthStencilBinding{0u, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX}));
     }
     add(28u, drawPacket(std::move(secs)));
   }
@@ -152,10 +147,9 @@ struct ChunkBuilder {
 
   void draw() { add(1u, drawPacket()); }
 
-  void clear(std::uint32_t flags, std::uint32_t color = 0x11223344u,
-             bool partial = false) {
-    auto p = bytes(D9CCommandChunkWireClear{
-        flags, color, 0.5f, color, partial ? 1u : 0u, partial ? 24u : 0u});
+  void clear(std::uint32_t flags, std::uint32_t color = 0x11223344u, bool partial = false) {
+    auto p = bytes(
+        D9CCommandChunkWireClear{flags, color, 0.5f, color, partial ? 1u : 0u, partial ? 24u : 0u});
     if (partial) {
       p.resize(24u + sizeof(D9CRect));
     }
@@ -183,10 +177,18 @@ struct ChunkBuilder {
   }
 
   void seal() {
-    D9CCommandChunkWireHeader h{
-        2u, 48u, 32u, 16u, 48u, static_cast<std::uint32_t>(records.size()),
-        0u, 0u, static_cast<std::uint32_t>(48u + records.size() * 32u),
-        static_cast<std::uint32_t>(arena.size()), 0u, 0u};
+    D9CCommandChunkWireHeader h{2u,
+                                48u,
+                                32u,
+                                16u,
+                                48u,
+                                static_cast<std::uint32_t>(records.size()),
+                                0u,
+                                0u,
+                                static_cast<std::uint32_t>(48u + records.size() * 32u),
+                                static_cast<std::uint32_t>(arena.size()),
+                                0u,
+                                0u};
     auto slab = pool.tryAcquire(h.payloadArenaOffset + arena.size());
     require(slab.has_value(), "slab acquire failed");
     chunk.slab = std::move(*slab);
@@ -248,15 +250,22 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
 
   std::uint64_t resolveOwningTextureId(core::Handle h) const override {
     switch (h.value) {
-      case 2u: case 3u: return 10u;
-      case 4u: case 5u: return 20u;
-      case 6u: case 7u: return 30u;
-      default: return h.value;
+      case 2u:
+      case 3u:
+        return 10u;
+      case 4u:
+      case 5u:
+        return 20u;
+      case 6u:
+      case 7u:
+        return 30u;
+      default:
+        return h.value;
     }
   }
 
-  std::uint32_t resolveSampledTextureMaskForShaders(
-      core::Handle, core::Handle, std::uint32_t) override {
+  std::uint32_t resolveSampledTextureMaskForShaders(core::Handle, core::Handle,
+                                                    std::uint32_t) override {
     return 1u;
   }
 
@@ -264,9 +273,10 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
     return state.nonNullTextureMask & 1u;
   }
 
-  PendingClearEligibilityInput resolveAttachmentClearFacts(
-      const std::array<core::Handle, 4>& rts, core::Handle ds,
-      std::uint32_t flags, const D9CViewport&, const D9CRect&, bool) const override {
+  PendingClearEligibilityInput resolveAttachmentClearFacts(const std::array<core::Handle, 4>& rts,
+                                                           core::Handle ds, std::uint32_t flags,
+                                                           const D9CViewport&, const D9CRect&,
+                                                           bool) const override {
     PendingClearEligibilityInput f{};
     f.requestedAspects = static_cast<std::uint8_t>(flags & 7u);
     f.viewportCoversAttachment = true;
@@ -280,8 +290,8 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
   }
 
   bool openRenderPass(const std::array<core::Handle, 4>& rts, core::Handle ds,
-      const PendingClearState* clear, ActivePassWriteTextures& writesOut,
-      std::uint8_t eagerDiscardAspects, bool deferDsStore) override {
+                      const PendingClearState* clear, ActivePassWriteTextures& writesOut,
+                      std::uint8_t eagerDiscardAspects, bool deferDsStore) override {
     PassDagHints fallback{};
     fallback.dsDiscardMask = eagerDiscardAspects;
     fallback.deferDsStore = deferDsStore;
@@ -292,8 +302,8 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
   }
 
   bool openRenderPassWithHints(const std::array<core::Handle, 4>& rts, core::Handle ds,
-      const PendingClearState* clear, ActivePassWriteTextures& writesOut,
-      const PassDagHints& hints, bool& outStencilAttached) override {
+                               const PendingClearState* clear, ActivePassWriteTextures& writesOut,
+                               const PassDagHints& hints, bool& outStencilAttached) override {
     require(!passOpen, "double openRenderPass");
     passOpen = true;
     openRts = rts;
@@ -328,18 +338,15 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
     return true;
   }
 
-  void closeRenderPass() override {
-    closeRenderPassWithDiscard(0u, 0u);
-  }
+  void closeRenderPass() override { closeRenderPassWithDiscard(0u, 0u); }
 
   void closeRenderPassWithDiscard(std::uint8_t discardAspects,
-      std::uint8_t colorDiscardMask) override {
+                                  std::uint8_t colorDiscardMask) override {
     if (!passOpen) return;
     const std::uint8_t effDsDiscard = static_cast<std::uint8_t>(
         activeHints.dsDiscardMask | (activeHints.deferDsStore ? discardAspects : 0u));
     const std::uint8_t effColorDiscard = static_cast<std::uint8_t>(
-        activeHints.colorDiscardMask |
-        (activeHints.deferColorStoreMask & colorDiscardMask));
+        activeHints.colorDiscardMask | (activeHints.deferColorStoreMask & colorDiscardMask));
     for (std::size_t s = 0u; s < openRts.size(); ++s) {
       if (!openRts[s]) continue;
       const int idx = rtIndex(openRts[s]);
@@ -360,9 +367,9 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
   }
 
   bool emitImmediateClear(const D9CCommandChunkWireClear& clear,
-      std::span<const D9CRect> clearRects,
-      const std::array<core::Handle, 4>& rts, core::Handle ds,
-      const D9CViewport&, const D9CRect&, bool) override {
+                          std::span<const D9CRect> clearRects,
+                          const std::array<core::Handle, 4>& rts, core::Handle ds,
+                          const D9CViewport&, const D9CRect&, bool) override {
     const bool partial = !clearRects.empty();
     if (clear.flags & 1u) {
       for (auto rt : rts) {
@@ -402,10 +409,10 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
   }
 
   bool flushDirtyBindingsAndDraw(DirectEncodeState& state, std::uint32_t,
-      const D9CCommandChunkWireDrawHeader&,
-      std::span<const DirectWireHandleRef>,
-      std::span<const DirectWireBufferSnapshot>,
-      std::span<const std::byte>, std::span<const std::byte>) override {
+                                 const D9CCommandChunkWireDrawHeader&,
+                                 std::span<const DirectWireHandleRef>,
+                                 std::span<const DirectWireBufferSnapshot>,
+                                 std::span<const std::byte>, std::span<const std::byte>) override {
     if (state.textures[0]) {
       const std::uint64_t owner = resolveOwningTextureId(state.textures[0]);
       if (owner == 10u) {
@@ -438,23 +445,28 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
   }
 
   bool emitSurfaceOp(std::uint32_t, std::span<const std::byte>,
-      std::span<const DirectWireHandleRef>) override { return true; }
-  bool emitQueryIssue(std::span<const std::byte>,
-      std::span<const DirectWireHandleRef>, std::uint64_t) override { return true; }
+                     std::span<const DirectWireHandleRef>) override {
+    return true;
+  }
+  bool emitQueryIssue(std::span<const std::byte>, std::span<const DirectWireHandleRef>,
+                      std::uint64_t) override {
+    return true;
+  }
   InPassQueryResult tryEmitInPassQueryIssue(std::span<const std::byte>,
-      std::span<const DirectWireHandleRef>, std::uint64_t) override {
+                                            std::span<const DirectWireHandleRef>,
+                                            std::uint64_t) override {
     return InPassQueryResult::Handled;
   }
   bool emitReadback(std::span<const std::byte> payload,
-      std::span<const DirectWireHandleRef> handles) override {
+                    std::span<const DirectWireHandleRef> handles) override {
     (void)payload;
     (void)handles;
     require(sutMem == refMem, "Readback observed discarded mem");
     return true;
   }
   bool emitPresentTail(std::span<const std::byte> payload,
-      std::span<const DirectWireHandleRef> handles,
-      std::uint64_t, std::uint64_t) override {
+                       std::span<const DirectWireHandleRef> handles, std::uint64_t,
+                       std::uint64_t) override {
     if (payload.size() >= sizeof(D9CCommandChunkWirePresent)) {
       D9CCommandChunkWirePresent p{};
       std::memcpy(&p, payload.data(), sizeof(p));
@@ -467,9 +479,7 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
     }
     return true;
   }
-  bool commitSubCommandBuffer(bool, std::uint64_t, bool, std::uint64_t) override {
-    return true;
-  }
+  bool commitSubCommandBuffer(bool, std::uint64_t, bool, std::uint64_t) override { return true; }
   bool drainCommittedPrefixFence() override { return true; }
 };
 
@@ -488,16 +498,15 @@ void testReadOnlyTextureStorm() {
   DirectEncodeState st;
   ChunkPassDag dag;
   const bool ok = dag.build(
-      std::span<const std::byte>(b.chunk.slab.data(), b.chunk.slab.size()),
-      b.chunk.handles, b.chunk.recordCount, st,
+      std::span<const std::byte>(b.chunk.slab.data(), b.chunk.slab.size()), b.chunk.handles,
+      b.chunk.recordCount, st,
       /*omitUnusedDsPass=*/true, /*perNRecordsEnabled=*/false, 0u, false,
       [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
       [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
       [&](core::Handle, core::Handle, std::uint32_t) { return 1u; },
-      [&](const std::array<core::Handle, 4>& rts, core::Handle ds,
-          std::uint32_t fl, const D9CViewport& vp, const D9CRect& sc, bool se) {
-        return ops.resolveAttachmentClearFacts(rts, ds, fl, vp, sc, se);
-      });
+      [&](const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t fl,
+          const D9CViewport& vp, const D9CRect& sc,
+          bool se) { return ops.resolveAttachmentClearFacts(rts, ds, fl, vp, sc, se); });
   require(ok && dag.valid(), "120 read-only textures DAG build must succeed");
   // First draw record is index 2 (bindTargets=0, setDepthStencilEnable=1, bindTex0=2, draw=3).
   const PassDagHints* hints = dag.findHintsForDrawRecord(3u);
@@ -520,15 +529,13 @@ void testQueryTransparency() {
     ChunkPassDag dag;
     require(dag.build(
                 std::span<const std::byte>(b.chunk.slab.data(), b.chunk.slab.size()),
-                b.chunk.handles, b.chunk.recordCount, st,
-                true, false, 0u, false,
+                b.chunk.handles, b.chunk.recordCount, st, true, false, 0u, false,
                 [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
                 [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
                 [&](core::Handle, core::Handle, std::uint32_t) { return 1u; },
-                [&](const std::array<core::Handle, 4>& rts, core::Handle ds,
-                    std::uint32_t fl, const D9CViewport& vp, const D9CRect& sc, bool se) {
-                  return ops.resolveAttachmentClearFacts(rts, ds, fl, vp, sc, se);
-                }),
+                [&](const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t fl,
+                    const D9CViewport& vp, const D9CRect& sc,
+                    bool se) { return ops.resolveAttachmentClearFacts(rts, ds, fl, vp, sc, se); }),
             "query->clear DAG build");
     const PassDagHints* hints = dag.findHintsForDrawRecord(2u);
     require(hints && hints->valid, "query->clear hints valid");
@@ -549,15 +556,13 @@ void testQueryTransparency() {
     ChunkPassDag dag;
     require(dag.build(
                 std::span<const std::byte>(b.chunk.slab.data(), b.chunk.slab.size()),
-                b.chunk.handles, b.chunk.recordCount, st,
-                true, false, 0u, false,
+                b.chunk.handles, b.chunk.recordCount, st, true, false, 0u, false,
                 [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
                 [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
                 [&](core::Handle, core::Handle, std::uint32_t) { return 1u; },
-                [&](const std::array<core::Handle, 4>& rts, core::Handle ds,
-                    std::uint32_t fl, const D9CViewport& vp, const D9CRect& sc, bool se) {
-                  return ops.resolveAttachmentClearFacts(rts, ds, fl, vp, sc, se);
-                }),
+                [&](const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t fl,
+                    const D9CViewport& vp, const D9CRect& sc,
+                    bool se) { return ops.resolveAttachmentClearFacts(rts, ds, fl, vp, sc, se); }),
             "query->load DAG build");
     const PassDagHints* hints = dag.findHintsForDrawRecord(2u);
     require(hints && hints->valid, "query->load hints valid");
@@ -588,15 +593,13 @@ void testCrossChunkAndPresentBackwardLiveness() {
     ChunkPassDag dag;
     require(dag.build(
                 std::span<const std::byte>(c0.chunk.slab.data(), c0.chunk.slab.size()),
-                c0.chunk.handles, c0.chunk.recordCount, st,
-                true, false, 0u, false,
+                c0.chunk.handles, c0.chunk.recordCount, st, true, false, 0u, false,
                 [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
                 [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
                 [&](core::Handle, core::Handle, std::uint32_t) { return 1u; },
-                [&](const std::array<core::Handle, 4>& rts, core::Handle ds,
-                    std::uint32_t fl, const D9CViewport& vp, const D9CRect& sc, bool se) {
-                  return ops.resolveAttachmentClearFacts(rts, ds, fl, vp, sc, se);
-                },
+                [&](const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t fl,
+                    const D9CViewport& vp, const D9CRect& sc,
+                    bool se) { return ops.resolveAttachmentClearFacts(rts, ds, fl, vp, sc, se); },
                 std::span<const ChunkLookaheadView>(&la, 1u)),
             "cross-present DAG build");
     const PassDagHints* hints = dag.findHintsForDrawRecord(2u);
@@ -631,15 +634,13 @@ void testCrossChunkAndPresentBackwardLiveness() {
     ChunkPassDag dag;
     require(dag.build(
                 std::span<const std::byte>(c0.chunk.slab.data(), c0.chunk.slab.size()),
-                c0.chunk.handles, c0.chunk.recordCount, st,
-                true, false, 0u, true,
+                c0.chunk.handles, c0.chunk.recordCount, st, true, false, 0u, true,
                 [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
                 [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
                 [&](core::Handle, core::Handle, std::uint32_t) { return 1u; },
-                [&](const std::array<core::Handle, 4>& rts, core::Handle ds,
-                    std::uint32_t fl, const D9CViewport& vp, const D9CRect& sc, bool se) {
-                  return ops.resolveAttachmentClearFacts(rts, ds, fl, vp, sc, se);
-                },
+                [&](const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t fl,
+                    const D9CViewport& vp, const D9CRect& sc,
+                    bool se) { return ops.resolveAttachmentClearFacts(rts, ds, fl, vp, sc, se); },
                 std::span<const ChunkLookaheadView>(&la, 1u)),
             "cross-chunk sample DAG build");
     const PassDagHints* hints = dag.findHintsForDrawRecord(2u);
@@ -709,7 +710,8 @@ void testRandomizedCrossChunkDifferentialOracle() {
     require(enc.finishDeferredPass(ops), "finishDeferredPass failed");
     require(ops.sutMem == ops.refMem, "post-frame sutMem != refMem");
 
-    if (c0.chunk.hasPresent && (res0.discardedDepthStores > 0u || res0.discardedStencilStores > 0u)) {
+    if (c0.chunk.hasPresent &&
+        (res0.discardedDepthStores > 0u || res0.discardedStencilStores > 0u)) {
       ++crossPresentDsDiscards;
     }
     if (res0.discardedColorStores > 0u || res0.discardedDepthStores > 0u) {

@@ -35,12 +35,10 @@ direct_wire::DirectEncodeDefaults directEncodeDefaultsFromDevice(const core::Dev
   defaults.scissorRect = {0, 0, static_cast<int32_t>(w), static_cast<int32_t>(h)};
   defaults.zEnable = pp.enableAutoDepthStencil;
   defaults.discardDepthStencilOnPresent =
-      pp.enableAutoDepthStencil &&
-      ((pp.flags & core::kPresentFlagDiscardDepthStencil) != 0u) &&
+      pp.enableAutoDepthStencil && ((pp.flags & core::kPresentFlagDiscardDepthStencil) != 0u) &&
       !core::isLockableDepthFormat(pp.autoDepthStencilFormat);
   defaults.discardBackbufferOnPresent =
-      pp.discardSwapEffect &&
-      ((pp.flags & core::kPresentFlagLockableBackBuffer) == 0u);
+      pp.discardSwapEffect && ((pp.flags & core::kPresentFlagLockableBackBuffer) == 0u);
   return defaults;
 }
 
@@ -69,8 +67,7 @@ core::BackendLimits finalizeLimits(core::BackendLimits base, WMT::Device device)
 }
 
 bool shouldInitializeTextureWithZero(const core::TextureDesc& desc) {
-  return desc.pool == core::Pool::Default &&
-         (desc.usage & core::UsageRenderTarget) != 0u &&
+  return desc.pool == core::Pool::Default && (desc.usage & core::UsageRenderTarget) != 0u &&
          (desc.usage & core::UsageDepthStencil) == 0u;
 }
 
@@ -86,17 +83,13 @@ DeviceCapabilities probeCapabilities(WMT::Device device) {
   caps.supportsApple7 = [mtlDev supportsFamily:MTLGPUFamilyApple7] != NO;
   caps.supportsApple8 = [mtlDev supportsFamily:MTLGPUFamilyApple8] != NO;
   caps.supportsApple9 = [mtlDev supportsFamily:MTLGPUFamilyApple9] != NO;
-  const bool hasCounterSampling =
-      [mtlDev respondsToSelector:@selector(supportsCounterSampling:)];
+  const bool hasCounterSampling = [mtlDev respondsToSelector:@selector(supportsCounterSampling:)];
   auto supportsCounter = [&](MTLCounterSamplingPoint pt) -> bool {
     return hasCounterSampling && ([mtlDev supportsCounterSampling:pt] != NO);
   };
-  caps.counterSamplingAtStageBoundary =
-      supportsCounter(MTLCounterSamplingPointAtStageBoundary);
-  caps.counterSamplingAtDrawBoundary =
-      supportsCounter(MTLCounterSamplingPointAtDrawBoundary);
-  caps.counterSamplingAtBlitBoundary =
-      supportsCounter(MTLCounterSamplingPointAtBlitBoundary);
+  caps.counterSamplingAtStageBoundary = supportsCounter(MTLCounterSamplingPointAtStageBoundary);
+  caps.counterSamplingAtDrawBoundary = supportsCounter(MTLCounterSamplingPointAtDrawBoundary);
+  caps.counterSamplingAtBlitBoundary = supportsCounter(MTLCounterSamplingPointAtBlitBoundary);
   caps.counterSamplingAtDispatchBoundary =
       supportsCounter(MTLCounterSamplingPointAtDispatchBoundary);
   caps.counterSamplingAtTileDispatchBoundary =
@@ -105,18 +98,15 @@ DeviceCapabilities probeCapabilities(WMT::Device device) {
 }
 
 void logCapabilities(const DeviceCapabilities& caps) {
-  dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9-device",
-                    "capabilities: family={apple7=%d apple8=%d apple9=%d} "
-                    "counter_sampling={stage=%d draw=%d blit=%d "
-                    "dispatch=%d tile=%d}",
-                    caps.supportsApple7 ? 1 : 0,
-                    caps.supportsApple8 ? 1 : 0,
-                    caps.supportsApple9 ? 1 : 0,
-                    caps.counterSamplingAtStageBoundary ? 1 : 0,
-                    caps.counterSamplingAtDrawBoundary ? 1 : 0,
-                    caps.counterSamplingAtBlitBoundary ? 1 : 0,
-                    caps.counterSamplingAtDispatchBoundary ? 1 : 0,
-                    caps.counterSamplingAtTileDispatchBoundary ? 1 : 0);
+  dxmt9::util::logf(
+      dxmt9::util::LogLevel::Info, "dxmt9-device",
+      "capabilities: family={apple7=%d apple8=%d apple9=%d} "
+      "counter_sampling={stage=%d draw=%d blit=%d "
+      "dispatch=%d tile=%d}",
+      caps.supportsApple7 ? 1 : 0, caps.supportsApple8 ? 1 : 0, caps.supportsApple9 ? 1 : 0,
+      caps.counterSamplingAtStageBoundary ? 1 : 0, caps.counterSamplingAtDrawBoundary ? 1 : 0,
+      caps.counterSamplingAtBlitBoundary ? 1 : 0, caps.counterSamplingAtDispatchBoundary ? 1 : 0,
+      caps.counterSamplingAtTileDispatchBoundary ? 1 : 0);
 }
 
 std::optional<std::uint32_t> envU32(const char* name) {
@@ -136,8 +126,7 @@ std::optional<std::uint32_t> envU32(const char* name) {
 }
 
 std::uint32_t normalizeMaxFrameLatency(std::uint32_t latency) {
-  return latency == 0 ? core::kDefaultFrameLatency
-                      : std::min(latency, core::kMaxFrameLatency);
+  return latency == 0 ? core::kDefaultFrameLatency : std::min(latency, core::kMaxFrameLatency);
 }
 
 std::uint32_t effectiveMaxFrameLatency(std::uint32_t latency) {
@@ -152,7 +141,7 @@ std::uint32_t effectiveMaxFrameLatency(std::uint32_t latency) {
 }
 
 class DeviceImpl final : public Device {
- public:
+public:
   explicit DeviceImpl(const DEVICE_DESC& desc)
       : wmt_device_(desc.device),
         metalVersion_(selectMetalVersion(wmt_device_)),
@@ -169,14 +158,16 @@ class DeviceImpl final : public Device {
   WMT::Device wmtDevice() override { return wmt_device_; }
   WMTMetalVersion metalVersion() const override { return metalVersion_; }
   CommandQueue& queue() override { return queue_; }
-  direct_wire::ExecutionLane executionLane() const noexcept override { return direct_wire::ExecutionLane::DirectWireEncode; }
+  direct_wire::ExecutionLane executionLane() const noexcept override {
+    return direct_wire::ExecutionLane::DirectWireEncode;
+  }
   direct_wire::DirectEncodeQueue* directEncodeQueue() noexcept override {
     return &queue_.directEncodeQueue();
   }
   bool drainDirectEncodeQueue() override { return queue_.drainDirectEncodeQueue(); }
   void registerDirectAdapters(direct_wire::DirectDrawResourceAdapter draw,
-      direct_wire::DirectQueryIssueAdapter query,
-      direct_wire::DirectPresentDescAdapter present) override {
+                              direct_wire::DirectQueryIssueAdapter query,
+                              direct_wire::DirectPresentDescAdapter present) override {
     direct_wire::registerDirectDrawResourceAdapter(queue_, draw);
     direct_wire::registerDirectQueryIssueAdapter(queue_, query);
     direct_wire::registerDirectPresentDescAdapter(queue_, present);
@@ -197,16 +188,15 @@ class DeviceImpl final : public Device {
   WMT::Reference<WMT::BinaryArchive>* shaderArchive() override {
     return &queue_.shaderArchive().reference();
   }
-  const std::string* shaderArchivePath() override {
-    return &queue_.shaderArchive().path();
-  }
+  const std::string* shaderArchivePath() override { return &queue_.shaderArchive().path(); }
   resources::Pool* pool() override { return &queue_.pool(); }
   pipeline::Cache* pipelineCache() override { return &queue_.pipelineCache(); }
 
   void setDeviceLostObserver(core::BackendDevice::DeviceLostObserver observer) override {
     deviceLostObserver_ = std::move(observer);
   }
-  void setPresentationStatusObserver(core::BackendDevice::PresentationStatusObserver observer) override {
+  void setPresentationStatusObserver(
+      core::BackendDevice::PresentationStatusObserver observer) override {
     presentationStatusObserver_ = std::move(observer);
   }
   void notifyDeviceLost(bool lost) override {
@@ -240,7 +230,7 @@ class DeviceImpl final : public Device {
     return queue_.pool().createSurface(wmt_device_, limits_, desc);
   }
   core::SurfaceHandle createSurfaceForTexture(core::TextureHandle handle, std::uint32_t level,
-                                                const core::SurfaceDesc& desc) override {
+                                              const core::SurfaceDesc& desc) override {
     std::lock_guard lock(queue_.mutex_);
     return queue_.pool().createSurfaceForTexture(handle, level, desc);
   }
@@ -287,20 +277,17 @@ class DeviceImpl final : public Device {
   void uploadBufferData(core::BufferHandle handle, std::span<const std::uint8_t> bytes) override {
     if (!uploadArenaLockSplitEnabled()) {
       std::lock_guard lock(queue_.mutex_);
-      queue_.pool().uploadBufferData(wmt_device_, handle.value, bytes.data(),
-                                     bytes.size(), queue_.completedSeqId_);
+      queue_.pool().uploadBufferData(wmt_device_, handle.value, bytes.data(), bytes.size(),
+                                     queue_.completedSeqId_);
       return;
     }
     UploadQueueLockScope lock(queue_.mutex_, UploadLockSite::QueueMutex,
-                              UploadLockOperation::UploadData,
-                              UploadLockMode::Exclusive);
-    queue_.pool().uploadBufferData(wmt_device_, handle.value, bytes.data(),
-                                   bytes.size(), queue_.completedSeqId_);
+                              UploadLockOperation::UploadData, UploadLockMode::Exclusive);
+    queue_.pool().uploadBufferData(wmt_device_, handle.value, bytes.data(), bytes.size(),
+                                   queue_.completedSeqId_);
   }
-  void uploadBufferDataRange(core::BufferHandle handle,
-                             std::span<const std::uint8_t> fullBytes,
-                             std::uint64_t offset,
-                             std::uint64_t byteCount) override {
+  void uploadBufferDataRange(core::BufferHandle handle, std::span<const std::uint8_t> fullBytes,
+                             std::uint64_t offset, std::uint64_t byteCount) override {
     if (offset > fullBytes.size() ||
         byteCount > fullBytes.size() - static_cast<std::size_t>(offset)) {
       return;
@@ -308,24 +295,20 @@ class DeviceImpl final : public Device {
     // Range uploads mutate only the buffer record under its arena lock;
     // Pool does not read the device or completion watermark for this path.
     // Keep the call synchronous so the caller's source span remains valid.
-    const auto* rangeBytes =
-        byteCount == 0u ? nullptr : fullBytes.data() + offset;
-    queue_.pool().uploadBufferDataRange(wmt_device_, handle.value, offset,
-                                        rangeBytes,
+    const auto* rangeBytes = byteCount == 0u ? nullptr : fullBytes.data() + offset;
+    queue_.pool().uploadBufferDataRange(wmt_device_, handle.value, offset, rangeBytes,
                                         static_cast<std::size_t>(byteCount),
                                         /*completedSeqId=*/0u);
   }
-  void uploadBufferDataSlice(
-      core::BufferHandle handle, std::uint64_t offset,
-      std::span<const std::uint8_t> rangeBytes) override {
-    queue_.pool().uploadBufferDataRange(
-        wmt_device_, handle.value, offset,
-        rangeBytes.empty() ? nullptr : rangeBytes.data(), rangeBytes.size(),
-        /*completedSeqId=*/0u);
+  void uploadBufferDataSlice(core::BufferHandle handle, std::uint64_t offset,
+                             std::span<const std::uint8_t> rangeBytes) override {
+    queue_.pool().uploadBufferDataRange(wmt_device_, handle.value, offset,
+                                        rangeBytes.empty() ? nullptr : rangeBytes.data(),
+                                        rangeBytes.size(),
+                                        /*completedSeqId=*/0u);
   }
-  bool uploadBufferDataRanges(
-      std::span<const core::BufferRangeUploadSpec> ranges,
-      std::span<const std::uint8_t> data) override {
+  bool uploadBufferDataRanges(std::span<const core::BufferRangeUploadSpec> ranges,
+                              std::span<const std::uint8_t> data) override {
     bool hasDiscard = false;
     for (const auto& r : ranges) {
       if ((r.flags & 1u) != 0u) {
@@ -335,11 +318,9 @@ class DeviceImpl final : public Device {
     }
     const uint64_t completedSeqId = hasDiscard ? queue_.completedSeqIdAcquire() : 0u;
     return queue_.pool().uploadBufferDataRanges(
-        wmt_device_, ranges, data.empty() ? nullptr : data.data(), data.size(),
-        completedSeqId);
+        wmt_device_, ranges, data.empty() ? nullptr : data.data(), data.size(), completedSeqId);
   }
-  bool wrapSharedMemoryAsMetalBuffer(void* pageAlignedPtr,
-                                     std::size_t byteLength,
+  bool wrapSharedMemoryAsMetalBuffer(void* pageAlignedPtr, std::size_t byteLength,
                                      WrappedSharedRingBuffer& out) override {
     out = {};
     if (!wmt_device_ || !pageAlignedPtr || byteLength == 0u) {
@@ -349,12 +330,11 @@ class DeviceImpl final : public Device {
     if (!mtlDev) {
       return false;
     }
-    id<MTLBuffer> buf = [mtlDev
-        newBufferWithBytesNoCopy:pageAlignedPtr
-                          length:static_cast<NSUInteger>(byteLength)
-                         options:(MTLResourceStorageModeShared |
-                                  MTLResourceHazardTrackingModeUntracked)
-                     deallocator:nil];
+    id<MTLBuffer> buf = [mtlDev newBufferWithBytesNoCopy:pageAlignedPtr
+                                                  length:static_cast<NSUInteger>(byteLength)
+                                                 options:(MTLResourceStorageModeShared |
+                                                          MTLResourceHazardTrackingModeUntracked)
+                                             deallocator:nil];
     if (!buf) {
       return false;
     }
@@ -366,9 +346,8 @@ class DeviceImpl final : public Device {
     resSet->addAllocation(rawHandle);
     out.metalHandle = static_cast<std::uint64_t>(rawHandle);
     out.gpuAddress = gpuAddr;
-    out.bufferOwner = std::shared_ptr<void>(
-        refPtr.get(),
-        [resSet, rawHandle, refPtr](void*) noexcept {
+    out.bufferOwner =
+        std::shared_ptr<void>(refPtr.get(), [resSet, rawHandle, refPtr](void*) noexcept {
           if (resSet && rawHandle) {
             resSet->removeAllocation(rawHandle);
           }
@@ -376,10 +355,8 @@ class DeviceImpl final : public Device {
     return true;
   }
   bool prepareOffloadedBufferDataRanges(
-      std::span<const core::BufferRangeUploadSpec> ranges,
-      const std::uint8_t* ringData,
-      std::size_t ringCapacity,
-      std::vector<direct_wire::DirectBufferUploadCopy>& outOffloadCopies,
+      std::span<const core::BufferRangeUploadSpec> ranges, const std::uint8_t* ringData,
+      std::size_t ringCapacity, std::vector<direct_wire::DirectBufferUploadCopy>& outOffloadCopies,
       std::uint64_t& outOffloadBytes,
       std::vector<direct_wire::DirectBufferUploadOverride>* outOverrides = nullptr) override {
     bool hasDiscard = false;
@@ -391,26 +368,24 @@ class DeviceImpl final : public Device {
     }
     const uint64_t completedSeqId = hasDiscard ? queue_.completedSeqIdAcquire() : 0u;
     return queue_.pool().prepareOffloadedBufferDataRanges(
-        wmt_device_, ranges, ringData, ringCapacity, completedSeqId,
-        outOffloadCopies, outOffloadBytes, outOverrides);
+        wmt_device_, ranges, ringData, ringCapacity, completedSeqId, outOffloadCopies,
+        outOffloadBytes, outOverrides);
   }
   bool bufferHasVersionedBacking(core::BufferHandle handle) override {
     return queue_.pool().bufferHasVersionedBacking(handle.value);
   }
-  resources::ManagedBufferMutationLease
-  rotateManagedBufferForMutation(core::BufferHandle handle) override {
+  resources::ManagedBufferMutationLease rotateManagedBufferForMutation(
+      core::BufferHandle handle) override {
     // Same lock shape as uploadBufferData: the queue mutex is taken only to
     // read `completedSeqId_`; the record mutation itself is serialized by the
     // buffer arena's unique lock.
     std::lock_guard lock(queue_.mutex_);
-    return queue_.pool().rotateManagedBufferForMutation(
-        wmt_device_, handle.value, queue_.completedSeqId_);
+    return queue_.pool().rotateManagedBufferForMutation(wmt_device_, handle.value,
+                                                        queue_.completedSeqId_);
   }
   resources::ManagedBufferMutationApplyResult applyManagedBufferMutation(
-      core::BufferHandle handle,
-      const resources::ManagedBufferMutationLease& lease,
-      std::uint64_t offset,
-      std::span<const std::uint8_t> bytes) override {
+      core::BufferHandle handle, const resources::ManagedBufferMutationLease& lease,
+      std::uint64_t offset, std::span<const std::uint8_t> bytes) override {
     // Deliberately WITHOUT the queue mutex: the apply reads and writes only
     // arena-protected record state (`shadow`, the leased ring entry's
     // `contents`) and needs no GPU watermark, and it runs on the replay
@@ -418,29 +393,26 @@ class DeviceImpl final : public Device {
     // of replay draw submission. The record cannot be reclaimed underneath it
     // because the task holds a `core::Buffer` retention (R-BACK-44.2a), which
     // is what keeps `destroyBuffer`/`destroyPending` unreachable.
-    return queue_.pool().applyManagedBufferMutation(
-        handle.value, lease, offset, bytes.data(), bytes.size());
+    return queue_.pool().applyManagedBufferMutation(handle.value, lease, offset, bytes.data(),
+                                                    bytes.size());
   }
   void* mapBuffer(core::BufferHandle handle, std::uint32_t flags) override {
     return queue_.mapBuffer(handle, flags);
   }
-  void uploadTextureLevel(core::TextureHandle handle, std::uint32_t level,
-                           std::uint32_t width, std::uint32_t height,
-                           std::uint32_t depth, std::uint32_t pitch,
-                           std::uint32_t slicePitch,
-                           std::span<const std::uint8_t> bytes) override {
-    queue_.uploadTextureLevel(handle, level, width, height, depth, pitch,
-                              slicePitch, bytes);
+  void uploadTextureLevel(core::TextureHandle handle, std::uint32_t level, std::uint32_t width,
+                          std::uint32_t height, std::uint32_t depth, std::uint32_t pitch,
+                          std::uint32_t slicePitch, std::span<const std::uint8_t> bytes) override {
+    queue_.uploadTextureLevel(handle, level, width, height, depth, pitch, slicePitch, bytes);
   }
   bool supportsManagedTextureMirrorRelease() const noexcept override {
     return queue_.supportsManagedTextureMirrorRelease();
   }
-  bool readbackManagedTextureLevel(
-      core::TextureHandle handle, std::uint32_t level, std::uint32_t width,
-      std::uint32_t height, std::uint32_t depth, std::uint32_t pitch,
-      std::uint32_t slicePitch, std::span<std::uint8_t> dst) override {
-    return queue_.readbackManagedTextureLevel(
-        handle, level, width, height, depth, pitch, slicePitch, dst);
+  bool readbackManagedTextureLevel(core::TextureHandle handle, std::uint32_t level,
+                                   std::uint32_t width, std::uint32_t height, std::uint32_t depth,
+                                   std::uint32_t pitch, std::uint32_t slicePitch,
+                                   std::span<std::uint8_t> dst) override {
+    return queue_.readbackManagedTextureLevel(handle, level, width, height, depth, pitch,
+                                              slicePitch, dst);
   }
   core::HResult generateTextureMipSublevels(core::TextureHandle handle) override {
     return queue_.generateTextureMipSublevels(handle);
@@ -454,11 +426,10 @@ class DeviceImpl final : public Device {
   bool dynamicBufferRenameEnabled() const noexcept override {
     return resources::dynamicBufferRenameEnabled();
   }
-  void waitPresentOrdinalBoundary(std::uint64_t ordinal,
-                                  std::uint32_t backBufferCount,
+  void waitPresentOrdinalBoundary(std::uint64_t ordinal, std::uint32_t backBufferCount,
                                   bool displaySyncEnabled) override {
-    queue_.waitPresentOrdinalBoundary(
-        ordinal, maxFrameLatency_, backBufferCount, displaySyncEnabled);
+    queue_.waitPresentOrdinalBoundary(ordinal, maxFrameLatency_, backBufferCount,
+                                      displaySyncEnabled);
   }
   void abortPresentOrdinalWaits() override { queue_.abortPresentOrdinalWaits(); }
   void flush() override { queue_.submitFlush(); }
@@ -468,22 +439,19 @@ class DeviceImpl final : public Device {
     if (progress.stopped || progress.failStop) {
       return false;
     }
-    if (progress.encodedOrdinal < progress.lastAdmittedOrdinal &&
-        !dq.waitDrained()) {
+    if (progress.encodedOrdinal < progress.lastAdmittedOrdinal && !dq.waitDrained()) {
       return false;
     }
     const auto waitSeq = queue_.pool().textureLastUsedSeqId(handle);
     return waitForResourceSeqIdle(waitSeq);
   }
-  bool waitForSurfaceGpuIdle(core::SurfaceHandle surface,
-                             core::TextureHandle ownerTex) override {
+  bool waitForSurfaceGpuIdle(core::SurfaceHandle surface, core::TextureHandle ownerTex) override {
     auto& dq = queue_.directEncodeQueue();
     const auto progress = dq.progress();
     if (progress.stopped || progress.failStop) {
       return false;
     }
-    if (progress.encodedOrdinal < progress.lastAdmittedOrdinal &&
-        !dq.waitDrained()) {
+    if (progress.encodedOrdinal < progress.lastAdmittedOrdinal && !dq.waitDrained()) {
       return false;
     }
     auto waitSeq = surface ? queue_.pool().surfaceLastUsedSeqId(surface) : 0u;
@@ -492,21 +460,13 @@ class DeviceImpl final : public Device {
     }
     return waitForResourceSeqIdle(waitSeq);
   }
-  bool usesAsyncQueryFences() const noexcept override {
-    return query::asynchronousFencesEnabled();
-  }
-  bool usesMetalOcclusion() const noexcept override {
-    return metalOcclusionEnabled_;
-  }
-  query::EndReceipt publishQueryEnd() noexcept override {
-    return queue_.publishQueryEnd();
-  }
+  bool usesAsyncQueryFences() const noexcept override { return query::asynchronousFencesEnabled(); }
+  bool usesMetalOcclusion() const noexcept override { return metalOcclusionEnabled_; }
+  query::EndReceipt publishQueryEnd() noexcept override { return queue_.publishQueryEnd(); }
   query::Poll pollQueryFence(const query::EndReceipt& fence, bool flush) noexcept override {
     return queue_.pollQueryFence(fence, flush);
   }
-  query::Progress queryProgress() noexcept override {
-    return queue_.queryProgress();
-  }
+  query::Progress queryProgress() noexcept override { return queue_.queryProgress(); }
   wsi::QuiescenceDisposition beginWsiQuiescence() noexcept override {
     return queue_.beginWsiQuiescence();
   }
@@ -518,17 +478,15 @@ class DeviceImpl final : public Device {
   bool readbackSurface(const core::ReadbackDesc& desc, core::ReadbackPixels& pixels) override {
     return queue_.readbackSurface(desc, pixels);
   }
-  bool captureCanonicalD24X8Depth(
-      core::SurfaceHandle source,
-      core::CanonicalD24X8Depth& depth) override {
-    return encoders::captureCanonicalD24X8Depth(
-        queue_, queue_.pool(), wmt_device_, limits_, source, depth);
+  bool captureCanonicalD24X8Depth(core::SurfaceHandle source,
+                                  core::CanonicalD24X8Depth& depth) override {
+    return encoders::captureCanonicalD24X8Depth(queue_, queue_.pool(), wmt_device_, limits_, source,
+                                                depth);
   }
-  bool seedCanonicalD24X8Depth(
-      core::SurfaceHandle destination,
-      const core::CanonicalD24X8Depth& depth) override {
-    return encoders::seedCanonicalD24X8Depth(
-        queue_, queue_.pool(), wmt_device_, limits_, destination, depth);
+  bool seedCanonicalD24X8Depth(core::SurfaceHandle destination,
+                               const core::CanonicalD24X8Depth& depth) override {
+    return encoders::seedCanonicalD24X8Depth(queue_, queue_.pool(), wmt_device_, limits_,
+                                             destination, depth);
   }
   bool supportsGpuReadback() const override { return true; }
   AttachmentContentOwner attachmentContentOwner() const noexcept override {
@@ -537,7 +495,7 @@ class DeviceImpl final : public Device {
 
   bool ready() const noexcept { return queue_.started(); }
 
- private:
+private:
   bool waitForResourceSeqIdle(std::uint64_t waitSeq) {
     if (waitSeq == 0 || queue_.completedSeqIdAcquire() >= waitSeq) {
       return !queue_.directEncodeQueue().isStoppedOrFailStopped();
@@ -579,8 +537,7 @@ std::unique_ptr<Device> CreateDXMT9Device(const DEVICE_DESC& desc) {
   if (auto* path = device->shaderArchivePath()) {
     const auto mode = archive_prewarm::resolveMode();
     dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9-archive",
-                      "prewarm mode=%s archive=\"%s\"",
-                      archive_prewarm::modeName(mode),
+                      "prewarm mode=%s archive=\"%s\"", archive_prewarm::modeName(mode),
                       path->c_str());
   }
   return device;

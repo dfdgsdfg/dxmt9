@@ -10,7 +10,7 @@ namespace dxmt9::diagnostics {
 // Only diagnostic output uses this adapter. Serialization still happens once.
 // The sealed harness hashes and imports structured contents after writers close.
 class OutputFile : public std::ofstream {
- public:
+public:
   OutputFile(const std::string& path, std::ios_base::openmode mode)
       : std::ofstream(path, mode), path_(path) {
     std::error_code error;
@@ -27,7 +27,8 @@ class OutputFile : public std::ofstream {
     }
     report(success ? "dxmt9-artifact-v1" : "dxmt9-artifact-failed-v1", path_);
   }
- private:
+
+private:
   std::string path_;
 };
 
@@ -35,11 +36,14 @@ class OutputFile : public std::ofstream {
 // bytes are optionally written to the compatibility artifact. Artifact failure
 // never prevents the synchronous diagnostic consumer from receiving the data.
 class StructuredOutputFile : public std::ostream {
- public:
-  StructuredOutputFile(const std::string& path, std::ios_base::openmode mode,
-                       const char* schema, std::size_t limit = 191u * 64u)
-      : std::ostream(nullptr), file_(path, mode), buffer_(file_, limit),
-        schema_(schema ? schema : ""), path_(path) {
+public:
+  StructuredOutputFile(const std::string& path, std::ios_base::openmode mode, const char* schema,
+                       std::size_t limit = 191u * 64u)
+      : std::ostream(nullptr),
+        file_(path, mode),
+        buffer_(file_, limit),
+        schema_(schema ? schema : ""),
+        path_(path) {
     rdbuf(&buffer_);
     std::error_code error;
     const auto absolute = std::filesystem::absolute(path, error);
@@ -58,14 +62,17 @@ class StructuredOutputFile : public std::ostream {
     }
     report(success ? "dxmt9-artifact-v1" : "dxmt9-artifact-failed-v1", path_);
   }
- private:
+
+private:
   class TeeBuffer final : public std::streambuf {
-   public:
-    TeeBuffer(std::ofstream& file, std::size_t limit)
-        : file_(file), limit_(limit) { data_.reserve(limit); }
+  public:
+    TeeBuffer(std::ofstream& file, std::size_t limit) : file_(file), limit_(limit) {
+      data_.reserve(limit);
+    }
     std::string_view data() const noexcept { return data_; }
     bool truncated() const noexcept { return truncated_; }
-   protected:
+
+  protected:
     std::streamsize xsputn(const char* source, std::streamsize count) override {
       if (count <= 0) return 0;
       const auto size = static_cast<std::size_t>(count);
@@ -85,7 +92,8 @@ class StructuredOutputFile : public std::ostream {
       if (file_.is_open()) file_.flush();
       return 0;
     }
-   private:
+
+  private:
     std::ofstream& file_;
     std::size_t limit_;
     std::string data_;
@@ -97,4 +105,4 @@ class StructuredOutputFile : public std::ostream {
   std::string path_;
   bool finalized_ = false;
 };
-} // namespace dxmt9::diagnostics
+}  // namespace dxmt9::diagnostics

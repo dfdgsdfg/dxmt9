@@ -34,7 +34,8 @@ void testCapacityAndErrors() {
     Tracker tracker;
     statuses.fill(UploadStatus::Complete);
     statuses[fault] = UploadStatus::Failed;
-    for (unsigned i = 0; i != 64; ++i) check(tracker.append(i, i + 1), "append fault fixture");
+    for (unsigned i = 0; i != 64; ++i)
+      check(tracker.append(i, i + 1), "append fault fixture");
     check(tracker.poll(64, status) == fault, "failed upload never advances completion");
     check(tracker.failed() && tracker.pending() == 64 - fault, "unobserved suffix stays retained");
   }
@@ -53,9 +54,10 @@ void testCapacityAndErrors() {
   check(!exhausted.admit(true, std::numeric_limits<std::uint64_t>::max()), "counter cannot wrap");
   Tracker allocationFailure;
   allocationFailure.fail();
-  check(!allocationFailure.append(0, 1) && allocationFailure.failed(), "allocation failure is terminal");
+  check(!allocationFailure.append(0, 1) && allocationFailure.failed(),
+        "allocation failure is terminal");
 }
-} // namespace
+}  // namespace
 
 int main() {
   try {

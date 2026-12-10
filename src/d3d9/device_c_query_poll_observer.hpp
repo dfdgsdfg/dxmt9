@@ -25,9 +25,8 @@ struct Totals {
   std::array<std::uint64_t, 3> resultDrainNs{};
   std::array<std::uint64_t, 3> resultProviderNs{};
 
-  void add(bool drained, std::uint32_t flags, std::int32_t result,
-           std::uint64_t begin, std::uint64_t drainEnd,
-           std::uint64_t end) noexcept {
+  void add(bool drained, std::uint32_t flags, std::int32_t result, std::uint64_t begin,
+           std::uint64_t drainEnd, std::uint64_t end) noexcept {
     ++calls;
     flush += (flags & 1u) != 0;
     drainFailures += !drained;
@@ -46,13 +45,14 @@ struct Totals {
 };
 
 class Ledger final {
- public:
+public:
   explicit Ledger(bool logging = true) noexcept : logging_(logging) {}
-  ~Ledger() { if (logging_) report(); }
+  ~Ledger() {
+    if (logging_) report();
+  }
 
-  void add(bool drained, std::uint32_t flags, std::int32_t result,
-           std::uint64_t begin, std::uint64_t drainEnd,
-           std::uint64_t end) noexcept {
+  void add(bool drained, std::uint32_t flags, std::int32_t result, std::uint64_t begin,
+           std::uint64_t drainEnd, std::uint64_t end) noexcept {
     std::lock_guard lock(mutex_);
     totals_.add(drained, flags, result, begin, drainEnd, end);
     if (logging_ && totals_.calls % 4096 == 0 && reports_ < 64) emit();
@@ -68,28 +68,25 @@ class Ledger final {
     emit();
   }
 
- private:
+private:
   void emit() noexcept {
     ++reports_;
     const auto& t = totals_;
-    util::logf(util::LogLevel::Info, "dxmt9-query-bridge-poll",
+    util::logf(
+        util::LogLevel::Info, "dxmt9-query-bridge-poll",
         "calls=%llu flush=%llu drain_failures=%llu invalid_clocks=%llu "
         "total_ns=%llu drain_ns=%llu provider_ns=%llu reports=%llu",
-        static_cast<unsigned long long>(t.calls),
-        static_cast<unsigned long long>(t.flush),
+        static_cast<unsigned long long>(t.calls), static_cast<unsigned long long>(t.flush),
         static_cast<unsigned long long>(t.drainFailures),
         static_cast<unsigned long long>(t.invalidClocks),
-        static_cast<unsigned long long>(t.totalNs),
-        static_cast<unsigned long long>(t.drainNs),
-        static_cast<unsigned long long>(t.providerNs),
-        static_cast<unsigned long long>(reports_));
+        static_cast<unsigned long long>(t.totalNs), static_cast<unsigned long long>(t.drainNs),
+        static_cast<unsigned long long>(t.providerNs), static_cast<unsigned long long>(reports_));
     for (std::size_t i = 0; i < t.results.size(); ++i) {
       util::logf(util::LogLevel::Info, "dxmt9-query-bridge-poll-result",
-          "bucket=%u calls=%llu drain_ns=%llu provider_ns=%llu",
-          static_cast<unsigned>(i),
-          static_cast<unsigned long long>(t.results[i]),
-          static_cast<unsigned long long>(t.resultDrainNs[i]),
-          static_cast<unsigned long long>(t.resultProviderNs[i]));
+                 "bucket=%u calls=%llu drain_ns=%llu provider_ns=%llu", static_cast<unsigned>(i),
+                 static_cast<unsigned long long>(t.results[i]),
+                 static_cast<unsigned long long>(t.resultDrainNs[i]),
+                 static_cast<unsigned long long>(t.resultProviderNs[i]));
     }
   }
   mutable std::mutex mutex_;
@@ -119,17 +116,16 @@ inline Ledger& ledger() {
 }
 
 inline std::uint64_t nowNs() noexcept {
-  return static_cast<std::uint64_t>(std::chrono::duration_cast<
-      std::chrono::nanoseconds>(std::chrono::steady_clock::now()
-          .time_since_epoch()).count());
+  return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                        std::chrono::steady_clock::now().time_since_epoch())
+                                        .count());
 }
 
 // Called only behind the cached gate. The observer consumes timestamps after
 // normal work; it has no authority to skip drains, submit, wait, or retry.
 template <typename Drain, typename Provider, typename Clock>
-std::int32_t observeCall(Ledger& destination, std::uint32_t flags,
-                         std::int32_t drainFailure, Drain&& drain,
-                         Provider&& provider, Clock&& clock) {
+std::int32_t observeCall(Ledger& destination, std::uint32_t flags, std::int32_t drainFailure,
+                         Drain&& drain, Provider&& provider, Clock&& clock) {
   const auto begin = clock();
   const bool drained = drain();
   const auto drainEnd = clock();

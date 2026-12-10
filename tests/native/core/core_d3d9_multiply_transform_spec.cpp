@@ -105,13 +105,11 @@ Mat4 multiply(const Mat4& cur, const Mat4& pM) {
   return result;
 }
 
-void checkMatNear(const Mat4& a, const Mat4& b, f32 eps,
-                  std::string_view message) {
+void checkMatNear(const Mat4& a, const Mat4& b, f32 eps, std::string_view message) {
   for (u32 i = 0; i < 16; ++i) {
     if (std::fabs(a.m[i] - b.m[i]) > eps) {
       std::ostringstream out;
-      out << message << " (idx=" << i << " left=" << a.m[i]
-          << " right=" << b.m[i] << ")";
+      out << message << " (idx=" << i << " left=" << a.m[i] << " right=" << b.m[i] << ")";
       fail(out.str());
     }
   }
@@ -124,8 +122,10 @@ void testIdentityIsLeftAndRightUnit() {
   checkEq(multiply(I, I), I, "I * I = I");
 
   const Mat4 T = translate(1.0f, 2.0f, 3.0f);
-  checkEq(multiply(I, T), T, "I * T(1,2,3) = T(1,2,3) (oracle: SetTransform(I) then MultiplyTransform(T))");
-  checkEq(multiply(T, I), T, "T(1,2,3) * I = T(1,2,3) (multiply-by-identity is a no-op on the right)");
+  checkEq(multiply(I, T), T,
+          "I * T(1,2,3) = T(1,2,3) (oracle: SetTransform(I) then MultiplyTransform(T))");
+  checkEq(multiply(T, I), T,
+          "T(1,2,3) * I = T(1,2,3) (multiply-by-identity is a no-op on the right)");
 
   const Mat4 S = scaleHomogeneous(2.5f);
   checkEq(multiply(I, S), S, "I * S(2.5) = S(2.5)");
@@ -140,8 +140,7 @@ void testWineOracle_IdentityMultByScaleEqualsScale() {
   const Mat4 mat1 = identity();
   const Mat4 mat2 = scaleHomogeneous(2.0f);
   const Mat4 product = multiply(mat1, mat2);
-  checkEq(product, mat2,
-          "Wine test_multiply_transform: identity * scale(2) == scale(2)");
+  checkEq(product, mat2, "Wine test_multiply_transform: identity * scale(2) == scale(2)");
 }
 
 void testScaleThenTranslateRowVectorConvention() {
@@ -212,10 +211,8 @@ void testNonCommutingRotates() {
   // its own inverse).
   const Mat4 R1 = rotateZ(0.7f);
   const Mat4 R1Inv = rotateZ(-0.7f);
-  checkMatNear(multiply(R1, R1Inv), identity(), 1e-5f,
-               "Rz(t) * Rz(-t) ~= I");
-  checkMatNear(multiply(R1Inv, R1), identity(), 1e-5f,
-               "Rz(-t) * Rz(t) ~= I");
+  checkMatNear(multiply(R1, R1Inv), identity(), 1e-5f, "Rz(t) * Rz(-t) ~= I");
+  checkMatNear(multiply(R1Inv, R1), identity(), 1e-5f, "Rz(-t) * Rz(t) ~= I");
 }
 
 void testAgainstDxmt9MatrixHelperConvention() {

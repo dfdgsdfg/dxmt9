@@ -75,9 +75,7 @@ struct RenderTapeIdentity {
   std::uint64_t generation = 0u;
   std::uint64_t objectId = 0u;
 
-  constexpr bool valid() const noexcept {
-    return kind != 0u && generation != 0u && objectId != 0u;
-  }
+  constexpr bool valid() const noexcept { return kind != 0u && generation != 0u && objectId != 0u; }
 
   friend constexpr bool operator==(const RenderTapeIdentity&, const RenderTapeIdentity&) = default;
 };
@@ -93,8 +91,8 @@ struct MutationTiming {
   std::uint64_t liveContentsCopyNs = 0u;
 
   constexpr std::uint64_t knownTotalNs() const noexcept {
-    return wow64WritebackNs + queueLockNs + backingRotationNs +
-           arenaUpdateNs + shadowCopyNs + liveContentsCopyNs;
+    return wow64WritebackNs + queueLockNs + backingRotationNs + arenaUpdateNs + shadowCopyNs +
+           liveContentsCopyNs;
   }
 };
 
@@ -114,8 +112,7 @@ struct MutationEvent {
   bool successful = true;
   CompletionDisposition completion = CompletionDisposition::Completed;
   bool barrierBefore = false;
-  std::uint64_t firstUseDistance =
-      std::numeric_limits<std::uint64_t>::max();
+  std::uint64_t firstUseDistance = std::numeric_limits<std::uint64_t>::max();
   ObserverKind firstUseKind = ObserverKind::GpuUse;
 };
 
@@ -141,13 +138,11 @@ struct ObserverSnapshot {
   std::uint64_t shadowCopyNs = 0u;
   std::uint64_t liveContentsCopyNs = 0u;
   std::uint64_t barrierCounts[static_cast<std::size_t>(BarrierReason::Count)]{};
-  std::uint64_t rejectionCounts[
-      static_cast<std::size_t>(RejectionReason::Count)]{};
+  std::uint64_t rejectionCounts[static_cast<std::size_t>(RejectionReason::Count)]{};
   // `rejectionCounts` is the record-time/provisional view.  Completion can
   // settle after the adjacent event was recorded, so finalization rebuilds
   // the exact terminal-state view below rather than mutating history.
-  std::uint64_t finalRejectionCounts[
-      static_cast<std::size_t>(RejectionReason::Count)]{};
+  std::uint64_t finalRejectionCounts[static_cast<std::size_t>(RejectionReason::Count)]{};
   // Capacity drops are kept separate from malformed observations.  The
   // report parser uses this to prove that the terminal-state counts cover
   // every accepted event rather than silently treating a bounded overflow as
@@ -173,47 +168,41 @@ enum class CompositionDecision : std::uint8_t {
   RangeOverlap,
 };
 
-inline constexpr CompositionDecision classifyComposition(
-    const MutationEvent& previous, const MutationEvent& current,
-    bool barrierBeforeCurrent) noexcept {
+inline constexpr CompositionDecision classifyComposition(const MutationEvent& previous,
+                                                         const MutationEvent& current,
+                                                         bool barrierBeforeCurrent) noexcept {
   if (previous.identity.resource != current.identity.resource)
     return CompositionDecision::DifferentResource;
-  if (previous.identity.backingGeneration !=
-      current.identity.backingGeneration)
+  if (previous.identity.backingGeneration != current.identity.backingGeneration)
     return CompositionDecision::DifferentGeneration;
   // Both sides must carry a complete Render Tape identity.  Two missing
   // identities are not an exact match: allowing that pair would turn an
   // unsupported/legacy observation into a composition candidate.
-  if (!previous.renderTapeIdentity.valid() ||
-      !current.renderTapeIdentity.valid() ||
+  if (!previous.renderTapeIdentity.valid() || !current.renderTapeIdentity.valid() ||
       previous.renderTapeIdentity != current.renderTapeIdentity)
     return CompositionDecision::RenderTapeIdentity;
   const bool previousHasOrdering = previous.orderingIdentity.valid();
   const bool currentHasOrdering = current.orderingIdentity.valid();
   if (previousHasOrdering || currentHasOrdering) {
     if (!previousHasOrdering || !currentHasOrdering ||
-        !dxmt9::resources::mutationOrderingPrecedes(
-            previous.orderingIdentity, current.orderingIdentity))
+        !dxmt9::resources::mutationOrderingPrecedes(previous.orderingIdentity,
+                                                    current.orderingIdentity))
       return CompositionDecision::SourceOrder;
-  } else if (!mutationSourceOrdinalPrecedes(previous.identity,
-                                             current.identity)) {
+  } else if (!mutationSourceOrdinalPrecedes(previous.identity, current.identity)) {
     // Compatibility for direct value-only callers. Production observer
     // events always carry the generation-qualified ordering identity.
     return CompositionDecision::SourceOrder;
   }
   if (barrierBeforeCurrent) return CompositionDecision::Barrier;
-  if (!previous.successful || !current.successful)
-    return CompositionDecision::Failure;
+  if (!previous.successful || !current.successful) return CompositionDecision::Failure;
   if (previous.completion != CompletionDisposition::Completed ||
       current.completion != CompletionDisposition::Completed)
     return CompositionDecision::Completion;
-  if (previous.disposition == Disposition::Discard ||
-      current.disposition == Disposition::Discard)
+  if (previous.disposition == Disposition::Discard || current.disposition == Disposition::Discard)
     return CompositionDecision::Disposition;
   const auto previousEnd = previous.byteOffset + previous.byteSize;
   const auto currentEnd = current.byteOffset + current.byteSize;
-  const bool overlap = current.byteOffset < previousEnd &&
-                       previous.byteOffset < currentEnd;
+  const bool overlap = current.byteOffset < previousEnd && previous.byteOffset < currentEnd;
   if (previous.disposition == Disposition::NoOverwrite &&
       current.disposition == Disposition::NoOverwrite && overlap)
     return CompositionDecision::RangeOverlap;
@@ -221,7 +210,7 @@ inline constexpr CompositionDecision classifyComposition(
 }
 
 class MutationCompositionObserver final {
- public:
+public:
   // The caps are diagnostic bounds. A full workload may be sampled in
   // windows; silently growing a container here would make the observer itself
   // part of the throughput experiment.
@@ -230,8 +219,8 @@ class MutationCompositionObserver final {
 
   bool recordMutation(const MutationEvent& event) noexcept {
     std::lock_guard lock(mutex_);
-    if (!event.identity.valid() || event.byteOffset >
-            std::numeric_limits<std::uint64_t>::max() - event.byteSize) {
+    if (!event.identity.valid() ||
+        event.byteOffset > std::numeric_limits<std::uint64_t>::max() - event.byteSize) {
       ++snapshot_.invalidOrDroppedEvents;
       return false;
     }
@@ -271,38 +260,33 @@ class MutationCompositionObserver final {
     }
     if (previous) {
       const bool successful = previous->successful && event.successful;
-      const bool dispositionComposable =
-          previous->disposition != Disposition::Discard &&
-          observed.disposition != Disposition::Discard;
+      const bool dispositionComposable = previous->disposition != Disposition::Discard &&
+                                         observed.disposition != Disposition::Discard;
       const auto previousEnd = previous->byteOffset + previous->byteSize;
       const auto currentEnd = observed.byteOffset + observed.byteSize;
-      const bool overlap = observed.byteOffset < previousEnd &&
-                           previous->byteOffset < currentEnd;
-      const bool rangesComposable =
-          !(previous->disposition == Disposition::NoOverwrite &&
-            observed.disposition == Disposition::NoOverwrite && overlap);
-      const auto decision = classifyComposition(
-          *previous, observed, generation->barrierSinceLast);
+      const bool overlap = observed.byteOffset < previousEnd && previous->byteOffset < currentEnd;
+      const bool rangesComposable = !(previous->disposition == Disposition::NoOverwrite &&
+                                      observed.disposition == Disposition::NoOverwrite && overlap);
+      const auto decision = classifyComposition(*previous, observed, generation->barrierSinceLast);
       if (decision == CompositionDecision::Candidate && successful &&
           observed.completion == CompletionDisposition::Completed &&
-          previous->completion == CompletionDisposition::Completed &&
-          dispositionComposable && rangesComposable) {
+          previous->completion == CompletionDisposition::Completed && dispositionComposable &&
+          rangesComposable) {
         ++snapshot_.mergeableRangePairs;
         ++snapshot_.candidateCalls;
         snapshot_.candidateBytesSaved += observed.byteSize;
         snapshot_.candidateCpuTimeSavedNs += observed.timing.knownTotalNs();
-        snapshot_.mergeableUnionBytes += rangeUnionBytes(
-            previous->byteOffset, previousEnd, observed.byteOffset, currentEnd);
+        snapshot_.mergeableUnionBytes +=
+            rangeUnionBytes(previous->byteOffset, previousEnd, observed.byteOffset, currentEnd);
         snapshot_.mergeableOverlapBytes +=
-            overlap ? rangeOverlapBytes(previous->byteOffset, previousEnd,
-                                       observed.byteOffset, currentEnd)
+            overlap ? rangeOverlapBytes(previous->byteOffset, previousEnd, observed.byteOffset,
+                                        currentEnd)
                     : 0u;
       } else {
         // This is the provisional view: a Pending event may settle later and
         // therefore legitimately move from Completion to Candidate in the
         // exact final view rebuilt by finalize().
-        if (decision != CompositionDecision::Candidate)
-          reject(rejectionForDecision(decision));
+        if (decision != CompositionDecision::Candidate) reject(rejectionForDecision(decision));
       }
     }
 
@@ -351,8 +335,7 @@ class MutationCompositionObserver final {
           event.completion == CompletionDisposition::Pending) {
         event.completion = disposition;
         if (snapshot_.pendingMutations != 0u) --snapshot_.pendingMutations;
-        if (disposition == CompletionDisposition::Failed)
-          event.successful = false;
+        if (disposition == CompletionDisposition::Failed) event.successful = false;
         if (disposition == CompletionDisposition::Completed)
           ++snapshot_.completedMutations;
         else if (disposition == CompletionDisposition::Failed)
@@ -369,8 +352,7 @@ class MutationCompositionObserver final {
   // source ordinal for the retained production identity. Composition ordering
   // never compares this value with replay sequencing; recordMutation assigns
   // the shared generation-qualified ordering identity below.
-  void observeCpuUse(std::uint64_t resource, std::uint64_t generation,
-                     ObserverKind kind) noexcept {
+  void observeCpuUse(std::uint64_t resource, std::uint64_t generation, ObserverKind kind) noexcept {
     std::lock_guard lock(mutex_);
     if (resource == 0u || generation == 0u) {
       ++snapshot_.invalidOrDroppedEvents;
@@ -382,13 +364,11 @@ class MutationCompositionObserver final {
                kind);
   }
 
-  void observeCpuUseForResource(std::uint64_t resource,
-                                ObserverKind kind) noexcept {
+  void observeCpuUseForResource(std::uint64_t resource, ObserverKind kind) noexcept {
     std::lock_guard lock(mutex_);
     for (std::size_t i = eventCount_; i != 0u; --i) {
       if (events_[i - 1u].identity.resource == resource) {
-        observeCpuUse(resource, events_[i - 1u].identity.backingGeneration,
-                      kind);
+        observeCpuUse(resource, events_[i - 1u].identity.backingGeneration, kind);
         return;
       }
     }
@@ -406,8 +386,7 @@ class MutationCompositionObserver final {
     for (std::size_t i = eventCount_; i != 0u; --i) {
       if (events_[i - 1u].identity.resource == resource) {
         observeUse({.resource = resource,
-                    .backingGeneration =
-                        events_[i - 1u].identity.backingGeneration,
+                    .backingGeneration = events_[i - 1u].identity.backingGeneration,
                     .sourceOrdinal = ordinal},
                    kind);
         return;
@@ -434,8 +413,7 @@ class MutationCompositionObserver final {
     }
     auto* generation = findGeneration(identity);
     if (!generation) return;
-    const auto ordering = orderingPolicy_.issue(
-        dxmt9::resources::MutationSourceKind::ReplayUse);
+    const auto ordering = orderingPolicy_.issue(dxmt9::resources::MutationSourceKind::ReplayUse);
     if (!ordering.valid()) {
       ++snapshot_.invalidOrDroppedEvents;
       return;
@@ -459,16 +437,14 @@ class MutationCompositionObserver final {
       }
     }
     snapshot_.firstUseDistanceTotal += distance;
-    if (distance > snapshot_.firstUseDistanceMax)
-      snapshot_.firstUseDistanceMax = distance;
+    if (distance > snapshot_.firstUseDistanceMax) snapshot_.firstUseDistanceMax = distance;
     if (kind == ObserverKind::GpuUse)
       ++snapshot_.firstUseGpuCount;
     else
       ++snapshot_.firstUseCpuCount;
   }
 
-  void observeBarrier(ResourceMutationIdentity identity,
-                      BarrierReason reason) noexcept {
+  void observeBarrier(ResourceMutationIdentity identity, BarrierReason reason) noexcept {
     std::lock_guard lock(mutex_);
     if (!identity.valid()) {
       ++snapshot_.invalidOrDroppedEvents;
@@ -501,8 +477,7 @@ class MutationCompositionObserver final {
         const auto& current = generations_[i];
         const auto* prior = previousGeneration(current);
         if (prior && prior->lastDisposition == Disposition::Discard &&
-            current.firstDisposition == Disposition::Discard && !prior->used &&
-            !current.used) {
+            current.firstDisposition == Disposition::Discard && !prior->used && !current.used) {
           ++snapshot_.discardToDiscardDeadChains;
         }
       }
@@ -547,14 +522,13 @@ class MutationCompositionObserver final {
 
   // Return an owned snapshot. Returning an internal pointer after releasing
   // the mutex would let a concurrent recorder/settler race the caller.
-  [[nodiscard]] std::optional<MutationEvent> eventAt(
-      std::size_t index) const noexcept {
+  [[nodiscard]] std::optional<MutationEvent> eventAt(std::size_t index) const noexcept {
     std::lock_guard lock(mutex_);
     if (index >= eventCount_) return std::nullopt;
     return events_[index];
   }
 
- private:
+private:
   struct GenerationState {
     std::uint64_t resource = 0u;
     std::uint64_t backingGeneration = 0u;
@@ -574,8 +548,7 @@ class MutationCompositionObserver final {
     for (std::size_t i = 0u; i < generationCount_; ++i) {
       auto& generation = generations_[i];
       if (dxmt9::resources::sameMutationResourceGeneration(
-              {.resource = generation.resource,
-               .backingGeneration = generation.backingGeneration},
+              {.resource = generation.resource, .backingGeneration = generation.backingGeneration},
               identity))
         return &generation;
     }
@@ -584,22 +557,18 @@ class MutationCompositionObserver final {
 
   MutationEvent* latestResourceEvent(std::uint64_t resource) noexcept {
     for (std::size_t i = eventCount_; i != 0u; --i) {
-      if (events_[i - 1u].identity.resource == resource)
-        return &events_[i - 1u];
+      if (events_[i - 1u].identity.resource == resource) return &events_[i - 1u];
     }
     return nullptr;
   }
 
-  const GenerationState* previousGeneration(
-      const GenerationState& current) const noexcept {
+  const GenerationState* previousGeneration(const GenerationState& current) const noexcept {
     const GenerationState* prior = nullptr;
     for (std::size_t i = 0u; i < generationCount_; ++i) {
       const auto& candidate = generations_[i];
-      if (candidate.resource != current.resource ||
-          candidate.firstEvent >= current.firstEvent)
+      if (candidate.resource != current.resource || candidate.firstEvent >= current.firstEvent)
         continue;
-      if (!prior || candidate.firstEvent > prior->firstEvent)
-        prior = &candidate;
+      if (!prior || candidate.firstEvent > prior->firstEvent) prior = &candidate;
     }
     return prior;
   }
@@ -608,8 +577,7 @@ class MutationCompositionObserver final {
     ++snapshot_.rejectionCounts[static_cast<std::size_t>(reason)];
   }
 
-  static RejectionReason rejectionForDecision(
-      CompositionDecision decision) noexcept {
+  static RejectionReason rejectionForDecision(CompositionDecision decision) noexcept {
     switch (decision) {
       case CompositionDecision::DifferentResource:
         return RejectionReason::DifferentResource;
@@ -640,8 +608,7 @@ class MutationCompositionObserver final {
     for (std::size_t i = index; i != 0u; --i) {
       const auto& prior = events_[i - 1u];
       if (prior.identity.resource == current.identity.resource &&
-          prior.identity.backingGeneration ==
-              current.identity.backingGeneration)
+          prior.identity.backingGeneration == current.identity.backingGeneration)
         return &prior;
     }
     // This is the first event for the current generation. Match
@@ -655,15 +622,14 @@ class MutationCompositionObserver final {
   }
 
   void recomputeFinalRejections() noexcept {
-    for (auto& count : snapshot_.finalRejectionCounts) count = 0u;
+    for (auto& count : snapshot_.finalRejectionCounts)
+      count = 0u;
     for (std::size_t i = 0u; i < eventCount_; ++i) {
       const auto* previous = previousForEvent(i);
       if (!previous) continue;
-      const auto decision = classifyComposition(
-          *previous, events_[i], events_[i].barrierBefore);
+      const auto decision = classifyComposition(*previous, events_[i], events_[i].barrierBefore);
       if (decision != CompositionDecision::Candidate) {
-        ++snapshot_.finalRejectionCounts[
-            static_cast<std::size_t>(rejectionForDecision(decision))];
+        ++snapshot_.finalRejectionCounts[static_cast<std::size_t>(rejectionForDecision(decision))];
       }
     }
   }
@@ -675,8 +641,7 @@ class MutationCompositionObserver final {
     snapshot_.candidateCalls = 0u;
     snapshot_.candidateBytesSaved = 0u;
     snapshot_.candidateCpuTimeSavedNs = 0u;
-    for (std::size_t generationIndex = 0u;
-         generationIndex < generationCount_; ++generationIndex) {
+    for (std::size_t generationIndex = 0u; generationIndex < generationCount_; ++generationIndex) {
       const auto& generation = generations_[generationIndex];
       const MutationEvent* previous = nullptr;
       for (std::size_t i = generation.firstEvent; i < eventCount_; ++i) {
@@ -687,25 +652,23 @@ class MutationCompositionObserver final {
         if (previous) {
           const auto previousEnd = previous->byteOffset + previous->byteSize;
           const auto currentEnd = current.byteOffset + current.byteSize;
-          const bool overlap = current.byteOffset < previousEnd &&
-                               previous->byteOffset < currentEnd;
+          const bool overlap =
+              current.byteOffset < previousEnd && previous->byteOffset < currentEnd;
           const bool rangesComposable =
               !(previous->disposition == Disposition::NoOverwrite &&
                 current.disposition == Disposition::NoOverwrite && overlap);
-          if (classifyComposition(*previous, current,
-                                  current.barrierBefore) ==
-              CompositionDecision::Candidate &&
+          if (classifyComposition(*previous, current, current.barrierBefore) ==
+                  CompositionDecision::Candidate &&
               rangesComposable) {
             ++snapshot_.mergeableRangePairs;
             ++snapshot_.candidateCalls;
             snapshot_.candidateBytesSaved += current.byteSize;
             snapshot_.candidateCpuTimeSavedNs += current.timing.knownTotalNs();
-            snapshot_.mergeableUnionBytes += rangeUnionBytes(
-                previous->byteOffset, previousEnd, current.byteOffset,
-                currentEnd);
+            snapshot_.mergeableUnionBytes +=
+                rangeUnionBytes(previous->byteOffset, previousEnd, current.byteOffset, currentEnd);
             snapshot_.mergeableOverlapBytes +=
-                overlap ? rangeOverlapBytes(previous->byteOffset, previousEnd,
-                                            current.byteOffset, currentEnd)
+                overlap ? rangeOverlapBytes(previous->byteOffset, previousEnd, current.byteOffset,
+                                            currentEnd)
                         : 0u;
           }
         }
@@ -714,19 +677,15 @@ class MutationCompositionObserver final {
     }
   }
 
-  static std::uint64_t rangeUnionBytes(std::uint64_t aStart,
-                                       std::uint64_t aEnd,
-                                       std::uint64_t bStart,
-                                       std::uint64_t bEnd) noexcept {
+  static std::uint64_t rangeUnionBytes(std::uint64_t aStart, std::uint64_t aEnd,
+                                       std::uint64_t bStart, std::uint64_t bEnd) noexcept {
     const auto start = aStart < bStart ? aStart : bStart;
     const auto end = aEnd > bEnd ? aEnd : bEnd;
     return end - start;
   }
 
-  static std::uint64_t rangeOverlapBytes(std::uint64_t aStart,
-                                          std::uint64_t aEnd,
-                                          std::uint64_t bStart,
-                                          std::uint64_t bEnd) noexcept {
+  static std::uint64_t rangeOverlapBytes(std::uint64_t aStart, std::uint64_t aEnd,
+                                         std::uint64_t bStart, std::uint64_t bEnd) noexcept {
     const auto start = aStart > bStart ? aStart : bStart;
     const auto end = aEnd < bEnd ? aEnd : bEnd;
     return end > start ? end - start : 0u;
@@ -748,25 +707,22 @@ class MutationCompositionObserver final {
 // load and branch at an instrumented cold handoff, and no event is built.
 inline MutationCompositionObserver* gMutationCompositionObserver = nullptr;
 
-[[nodiscard]] inline MutationCompositionObserver*
-activeMutationCompositionObserver() noexcept {
+[[nodiscard]] inline MutationCompositionObserver* activeMutationCompositionObserver() noexcept {
   return gMutationCompositionObserver;
 }
 
 class ScopedMutationCompositionObserver final {
- public:
-  explicit ScopedMutationCompositionObserver(
-      MutationCompositionObserver& observer) noexcept
+public:
+  explicit ScopedMutationCompositionObserver(MutationCompositionObserver& observer) noexcept
       : previous_(gMutationCompositionObserver) {
     gMutationCompositionObserver = &observer;
   }
   ~ScopedMutationCompositionObserver() { gMutationCompositionObserver = previous_; }
 
   ScopedMutationCompositionObserver(const ScopedMutationCompositionObserver&) = delete;
-  ScopedMutationCompositionObserver& operator=(
-      const ScopedMutationCompositionObserver&) = delete;
+  ScopedMutationCompositionObserver& operator=(const ScopedMutationCompositionObserver&) = delete;
 
- private:
+private:
   MutationCompositionObserver* previous_ = nullptr;
 };
 

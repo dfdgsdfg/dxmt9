@@ -6,9 +6,8 @@
 
 extern "C" IDirect3D9* WINAPI dxmt9_pe_create9(UINT sdkVersion);
 extern "C" HRESULT WINAPI dxmt9_pe_create9_ex(UINT sdkVersion, IDirect3D9Ex** ppD3D);
-extern "C" IDirect3D9* WINAPI dxmt9_pe_create9_on12(UINT sdkVersion,
-                                                     void* d3d9On12Args,
-                                                     UINT d3d9On12ArgsCount);
+extern "C" IDirect3D9* WINAPI dxmt9_pe_create9_on12(UINT sdkVersion, void* d3d9On12Args,
+                                                    UINT d3d9On12ArgsCount);
 struct IDirect3DShaderValidator9;
 extern "C" IDirect3DShaderValidator9* WINAPI dxmt9_pe_create_shader_validator(void);
 extern "C" int WINAPI dxmt9_pe_perf_begin_event(D3DCOLOR color, const WCHAR* name);

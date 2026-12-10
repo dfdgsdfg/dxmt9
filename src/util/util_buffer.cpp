@@ -10,8 +10,8 @@ u64 copyBytesToBuffer(const void* source, u64 sourceSize, void* buffer, u64 buff
     return 0;
   }
 
-  const size_t bytesToCopy = std::min<size_t>(static_cast<size_t>(sourceSize),
-                                              static_cast<size_t>(bufferCapacity));
+  const size_t bytesToCopy =
+      std::min<size_t>(static_cast<size_t>(sourceSize), static_cast<size_t>(bufferCapacity));
   if (bytesToCopy != 0) {
     std::memcpy(buffer, source, bytesToCopy);
   }

@@ -26,16 +26,15 @@ WinemetalShaderCompileRequest decodeCompileShaderRequest(
 
 }  // namespace
 
-extern "C" dxmt9_u64
-dxmt9_provider_service_compile_shader(const WinemetalShaderCompileRequest* request) {
+extern "C" dxmt9_u64 dxmt9_provider_service_compile_shader(
+    const WinemetalShaderCompileRequest* request) {
   if (!request) {
     return 0;
   }
   return dxmt9::core::shader_service::compile(*request);
 }
 
-extern "C" dxmt9_u64
-dxmt9_provider_service_compile_shader_marshaled(
+extern "C" dxmt9_u64 dxmt9_provider_service_compile_shader_marshaled(
     const Dxmt9WinemetalCompileShaderParams* params) {
   if (!params) {
     return 0;
@@ -48,10 +47,8 @@ extern "C" dxmt9_u64 dxmt9_provider_service_shader_source_size(dxmt9_u64 shaderH
   return dxmt9::core::shader_service::sourceSize(shaderHandle);
 }
 
-extern "C" dxmt9_u64
-dxmt9_provider_service_shader_source_copy(dxmt9_u64 shaderHandle,
-                                          char* buffer,
-                                          dxmt9_u64 bufferCapacity) {
+extern "C" dxmt9_u64 dxmt9_provider_service_shader_source_copy(dxmt9_u64 shaderHandle, char* buffer,
+                                                               dxmt9_u64 bufferCapacity) {
   if (!buffer || bufferCapacity == 0) {
     return 0;
   }
@@ -63,19 +60,18 @@ dxmt9_provider_service_shader_source_copy(dxmt9_u64 shaderHandle,
   return dxmt9::util::copyStringToBuffer(source, buffer, bufferCapacity);
 }
 
-extern "C" dxmt9_u64
-dxmt9_provider_service_shader_source_copy_marshaled(
+extern "C" dxmt9_u64 dxmt9_provider_service_shader_source_copy_marshaled(
     const Dxmt9WinemetalShaderSourceCopyParams* params) {
   if (!params) {
     return 0;
   }
-  char* destination = dxmt9::util::marshal::decodeCharBuffer(
-      params->buffer_ptr, params->buffer_capacity);
+  char* destination =
+      dxmt9::util::marshal::decodeCharBuffer(params->buffer_ptr, params->buffer_capacity);
   if (!destination) {
     return 0;
   }
-  return dxmt9_provider_service_shader_source_copy(
-      params->shader_handle, destination, params->buffer_capacity);
+  return dxmt9_provider_service_shader_source_copy(params->shader_handle, destination,
+                                                   params->buffer_capacity);
 }
 
 extern "C" void dxmt9_provider_service_destroy_shader(dxmt9_u64 shaderHandle) {

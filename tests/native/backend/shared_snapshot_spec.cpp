@@ -11,8 +11,13 @@ std::atomic<bool> g_trace_enabled{true};
 static std::uint64_t generation = 7, clockReads = 0, losses = 0;
 static bool selected = true;
 static std::vector<TraceEvent> records;
-std::uint64_t capture_generation() noexcept { return generation; }
-std::uint64_t now_ns() noexcept { ++clockReads; return 123456; }
+std::uint64_t capture_generation() noexcept {
+  return generation;
+}
+std::uint64_t now_ns() noexcept {
+  ++clockReads;
+  return 123456;
+}
 bool emit_observation(const TraceEvent& event, std::uint64_t captured) noexcept {
   if (captured != generation || !selected) return false;
   records.push_back(event);
@@ -29,7 +34,7 @@ bool emit_batch_captured(std::span<const TraceEvent>, std::uint64_t captured,
   losses += count;
   return true;
 }
-}
+}  // namespace dxmt9::tracing
 
 int main() {
   using namespace dxmt9;
@@ -61,7 +66,9 @@ int main() {
 
   namespace receipt = d3d9::query_receipt_diag;
   receipt::Sample r;
-  r.timed = true; r.ns[0] = 53; r.route = receipt::Route::Handled;
+  r.timed = true;
+  r.ns[0] = 53;
+  r.route = receipt::Route::Handled;
   receipt::Totals rt;
   rt.add(r, 1, 0);
   records.clear();
@@ -71,8 +78,10 @@ int main() {
   assert(records[27].metric_value == 53 && records[32].metric_value == 53);
 
   perf::CounterSnapshot previous, current;
-  previous.drawCalls = 3; current.drawCalls = 10;
-  previous.commandBuffers = 4; current.commandBuffers = 2;
+  previous.drawCalls = 3;
+  current.drawCalls = 10;
+  previous.commandBuffers = 4;
+  current.commandBuffers = 2;
   current.renderEncoderGpuLastPso = UINT64_MAX;
   records.clear();
   observations::project_frame(123, previous, current);
@@ -81,7 +90,8 @@ int main() {
   for (const auto& e : records) {
     const auto f = observations::field(e.observation_kind, e.observation_field);
     if (std::string_view(f.name) == "draw_calls") {
-      assert(e.metric_value == 7); draw = true;
+      assert(e.metric_value == 7);
+      draw = true;
     }
     if (std::string_view(f.name) == "render_encoder_gpu_last_pso") {
       assert(e.metric_value == UINT64_MAX && e.phase == std::uint8_t(Phase::Instant));
@@ -124,7 +134,8 @@ int main() {
   records.clear();
   {
     backend::Ledger ledger;
-    for (unsigned i = 0; i < 4096; ++i) ledger.add({}, false, query::Poll::Pending);
+    for (unsigned i = 0; i < 4096; ++i)
+      ledger.add({}, false, query::Poll::Pending);
     assert(records.size() == 2 * std::size(observations::backend_fields));
     assert(records[0].metric_value == 1);
     assert(records[std::size(observations::backend_fields)].metric_value == 4096);

@@ -24,8 +24,7 @@ namespace dxmt9::encoders {
 
 namespace {
 
-bool submitMetal4AndWait(CommandQueue& queue,
-                         metal4::Metal4ActiveRecording& rec) noexcept {
+bool submitMetal4AndWait(CommandQueue& queue, metal4::Metal4ActiveRecording& rec) noexcept {
   auto* m4 = queue.metal4();
   if (!m4 || !rec.valid()) return false;
   queue.commitResidencySetIfDirty();
@@ -33,14 +32,13 @@ bool submitMetal4AndWait(CommandQueue& queue,
   const auto started = std::chrono::steady_clock::now();
   const std::uint64_t seq = m4->commitCommandBuffer(
       rec, NULL_OBJECT_HANDLE, 0.0,
-      [okFlag](bool ok, double, double) {
-        okFlag->store(ok, std::memory_order_release);
-      });
+      [okFlag](bool ok, double, double) { okFlag->store(ok, std::memory_order_release); });
   if (seq == 0u) return false;
   m4->waitForSeq(seq);
-  perf::countSyncWait(static_cast<std::uint64_t>(
-      std::chrono::duration_cast<std::chrono::nanoseconds>(
-          std::chrono::steady_clock::now() - started).count()));
+  perf::countSyncWait(
+      static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                     std::chrono::steady_clock::now() - started)
+                                     .count()));
   return okFlag->load(std::memory_order_acquire);
 }
 
@@ -51,8 +49,8 @@ struct D24X8ConversionPipelines {
   WMT::Reference<WMT::DepthStencilState> depthState;
 };
 
-D24X8ConversionPipelines makeD24X8ConversionPipelines(
-    WMT::Reference<WMT::Device> device, WMTPixelFormat physicalFormat) {
+D24X8ConversionPipelines makeD24X8ConversionPipelines(WMT::Reference<WMT::Device> device,
+                                                      WMTPixelFormat physicalFormat) {
   static constexpr char kSource[] = R"msl(
 #include <metal_stdlib>
 using namespace metal;
@@ -115,8 +113,8 @@ fragment DepthOut dxmt9_d24x8_seed_fs(
   return result;
 }
 
-bool checkedD24X8Layout(std::uint32_t width, std::uint32_t height,
-                        std::uint32_t& pitch, std::size_t& bytes) {
+bool checkedD24X8Layout(std::uint32_t width, std::uint32_t height, std::uint32_t& pitch,
+                        std::size_t& bytes) {
   if (width == 0u || height == 0u ||
       width > std::numeric_limits<std::uint32_t>::max() / sizeof(float)) {
     return false;
@@ -131,8 +129,8 @@ bool checkedD24X8Layout(std::uint32_t width, std::uint32_t height,
 
 }  // namespace
 
-std::optional<WMTScissorRect> clipClearRect(const core::Rect& rect,
-                                            u32 width, u32 height) noexcept {
+std::optional<WMTScissorRect> clipClearRect(const core::Rect& rect, u32 width,
+                                            u32 height) noexcept {
   const auto left = std::max<std::int64_t>(0, rect.left);
   const auto top = std::max<std::int64_t>(0, rect.top);
   const auto right = std::min<std::int64_t>(static_cast<std::int64_t>(width), rect.right);
@@ -145,11 +143,8 @@ std::optional<WMTScissorRect> clipClearRect(const core::Rect& rect,
                         static_cast<std::uint64_t>(bottom - top)};
 }
 
-bool readbackSurface(CommandQueue& queue,
-                     resources::Pool& pool,
-                     WMT::Reference<WMT::Device> device,
-                     const core::BackendLimits& /*limits*/,
-                     const core::ReadbackDesc& desc,
+bool readbackSurface(CommandQueue& queue, resources::Pool& pool, WMT::Reference<WMT::Device> device,
+                     const core::BackendLimits& /*limits*/, const core::ReadbackDesc& desc,
                      core::ReadbackPixels& pixels) {
   using i32 = std::int32_t;
   auto* m4 = queue.metal4();
@@ -176,15 +171,14 @@ bool readbackSurface(CommandQueue& queue,
     }
   }
 
-  if (sourceRect.left < 0 || sourceRect.top < 0 ||
-      sourceRect.right <= sourceRect.left || sourceRect.bottom <= sourceRect.top) {
+  if (sourceRect.left < 0 || sourceRect.top < 0 || sourceRect.right <= sourceRect.left ||
+      sourceRect.bottom <= sourceRect.top) {
     return false;
   }
   const u32 width = static_cast<u32>(sourceRect.right - sourceRect.left);
   const u32 height = static_cast<u32>(sourceRect.bottom - sourceRect.top);
   const u32 bpp = core::bytesPerPixel(format);
-  if (!sourceTexture || bpp == 0 ||
-      width > std::numeric_limits<u32>::max() / bpp) {
+  if (!sourceTexture || bpp == 0 || width > std::numeric_limits<u32>::max() / bpp) {
     return false;
   }
   const u32 pitch = width * bpp;
@@ -194,8 +188,8 @@ bool readbackSurface(CommandQueue& queue,
   }
 
   void* readbackPtr = nullptr;
-  auto readbackBuf = metal_direct::newBufferDirect(
-      device, static_cast<std::size_t>(byteCount), MTLResourceStorageModeShared, &readbackPtr);
+  auto readbackBuf = metal_direct::newBufferDirect(device, static_cast<std::size_t>(byteCount),
+                                                   MTLResourceStorageModeShared, &readbackPtr);
   if (!readbackBuf || !readbackPtr) {
     return false;
   }
@@ -219,15 +213,15 @@ bool readbackSurface(CommandQueue& queue,
                          beforeStages:MTLStageBlit
                     visibilityOptions:MTL4VisibilityOptionDevice];
         [comp copyFromTexture:metal_direct::mtlTexture(sourceTexture)
-                  sourceSlice:sourceSlice
-                  sourceLevel:sourceLevel
-                 sourceOrigin:MTLOriginMake(static_cast<NSUInteger>(sourceRect.left),
-                                            static_cast<NSUInteger>(sourceRect.top), 0u)
-                   sourceSize:MTLSizeMake(width, height, 1u)
-                     toBuffer:metal_direct::mtlBuffer(readbackBuf)
-            destinationOffset:0u
-       destinationBytesPerRow:pitch
-     destinationBytesPerImage:byteCount];
+                         sourceSlice:sourceSlice
+                         sourceLevel:sourceLevel
+                        sourceOrigin:MTLOriginMake(static_cast<NSUInteger>(sourceRect.left),
+                                                   static_cast<NSUInteger>(sourceRect.top), 0u)
+                          sourceSize:MTLSizeMake(width, height, 1u)
+                            toBuffer:metal_direct::mtlBuffer(readbackBuf)
+                   destinationOffset:0u
+              destinationBytesPerRow:pitch
+            destinationBytesPerImage:byteCount];
         [comp endEncoding];
         encoded = true;
       }
@@ -246,11 +240,9 @@ bool readbackSurface(CommandQueue& queue,
   return true;
 }
 
-bool captureCanonicalD24X8Depth(CommandQueue& queue,
-                                resources::Pool& pool,
+bool captureCanonicalD24X8Depth(CommandQueue& queue, resources::Pool& pool,
                                 WMT::Reference<WMT::Device> device,
-                                const core::BackendLimits& limits,
-                                core::SurfaceHandle source,
+                                const core::BackendLimits& limits, core::SurfaceHandle source,
                                 core::CanonicalD24X8Depth& depth) {
   depth = {};
   auto* m4 = queue.metal4();
@@ -265,8 +257,8 @@ bool captureCanonicalD24X8Depth(CommandQueue& queue,
     sourceTexture = record->texture;
   }
   const auto physicalFormat = convert::toPixelFormat(core::Format::D24X8, limits);
-  if (!device || desc.format != core::Format::D24X8 || !desc.depthStencil ||
-      desc.renderTarget || desc.multiSampleType != core::MultiSampleType::None ||
+  if (!device || desc.format != core::Format::D24X8 || !desc.depthStencil || desc.renderTarget ||
+      desc.multiSampleType != core::MultiSampleType::None ||
       static_cast<WMTPixelFormat>([metal_direct::mtlTexture(sourceTexture) pixelFormat]) !=
           physicalFormat ||
       !canonicalD24X8PhysicalFormatSupported(physicalFormat)) {
@@ -291,8 +283,8 @@ bool captureCanonicalD24X8Depth(CommandQueue& queue,
   canonicalInfo.usage = WMTTextureUsageRenderTarget;
   auto canonical = metal_direct::newTextureDirect(device, canonicalInfo);
   void* bufferPtr = nullptr;
-  auto buffer = metal_direct::newBufferDirect(
-      device, byteCount, MTLResourceStorageModeShared, &bufferPtr);
+  auto buffer =
+      metal_direct::newBufferDirect(device, byteCount, MTLResourceStorageModeShared, &bufferPtr);
   if (!canonical || !buffer || !bufferPtr) return false;
 
   void* rawTable = m4->createArgumentTable(0u, 1u, 0u);
@@ -337,22 +329,21 @@ bool captureCanonicalD24X8Depth(CommandQueue& queue,
                            beforeStages:MTLStageBlit
                       visibilityOptions:MTL4VisibilityOptionDevice];
           [comp copyFromTexture:metal_direct::mtlTexture(canonical)
-                    sourceSlice:0u
-                    sourceLevel:0u
-                   sourceOrigin:MTLOriginMake(0u, 0u, 0u)
-                     sourceSize:MTLSizeMake(desc.width, desc.height, 1u)
-                       toBuffer:metal_direct::mtlBuffer(buffer)
-              destinationOffset:0u
-         destinationBytesPerRow:pitch
-       destinationBytesPerImage:byteCount];
+                           sourceSlice:0u
+                           sourceLevel:0u
+                          sourceOrigin:MTLOriginMake(0u, 0u, 0u)
+                            sourceSize:MTLSizeMake(desc.width, desc.height, 1u)
+                              toBuffer:metal_direct::mtlBuffer(buffer)
+                     destinationOffset:0u
+                destinationBytesPerRow:pitch
+              destinationBytesPerImage:byteCount];
           [comp endEncoding];
           encoded = true;
         }
       }
     }
   }
-  const bool ok = encoded ? submitMetal4AndWait(queue, rec)
-                          : (m4->abortCommandBuffer(rec), false);
+  const bool ok = encoded ? submitMetal4AndWait(queue, rec) : (m4->abortCommandBuffer(rec), false);
   if (@available(macOS 26.0, *)) {
     [(__bridge id<MTL4ArgumentTable>)rawTable release];
   }
@@ -372,10 +363,8 @@ bool captureCanonicalD24X8Depth(CommandQueue& queue,
   return true;
 }
 
-bool seedCanonicalD24X8Depth(CommandQueue& queue,
-                             resources::Pool& pool,
-                             WMT::Reference<WMT::Device> device,
-                             const core::BackendLimits& limits,
+bool seedCanonicalD24X8Depth(CommandQueue& queue, resources::Pool& pool,
+                             WMT::Reference<WMT::Device> device, const core::BackendLimits& limits,
                              core::SurfaceHandle destination,
                              const core::CanonicalD24X8Depth& depth) {
   auto* m4 = queue.metal4();
@@ -392,15 +381,14 @@ bool seedCanonicalD24X8Depth(CommandQueue& queue,
   const auto physicalFormat = convert::toPixelFormat(core::Format::D24X8, limits);
   std::uint32_t pitch = 0u;
   std::size_t byteCount = 0u;
-  if (!device || desc.format != core::Format::D24X8 || !desc.depthStencil ||
-      desc.renderTarget || desc.multiSampleType != core::MultiSampleType::None ||
+  if (!device || desc.format != core::Format::D24X8 || !desc.depthStencil || desc.renderTarget ||
+      desc.multiSampleType != core::MultiSampleType::None ||
       static_cast<WMTPixelFormat>([metal_direct::mtlTexture(destinationTexture) pixelFormat]) !=
           physicalFormat ||
-      depth.version != core::kCanonicalD24X8DepthVersion1 ||
-      depth.width != desc.width || depth.height != desc.height ||
-      !canonicalD24X8PhysicalFormatSupported(physicalFormat) ||
-      !checkedD24X8Layout(desc.width, desc.height, pitch, byteCount) ||
-      depth.pitch != pitch || depth.bytes.size() != byteCount) {
+      depth.version != core::kCanonicalD24X8DepthVersion1 || depth.width != desc.width ||
+      depth.height != desc.height || !canonicalD24X8PhysicalFormatSupported(physicalFormat) ||
+      !checkedD24X8Layout(desc.width, desc.height, pitch, byteCount) || depth.pitch != pitch ||
+      depth.bytes.size() != byteCount) {
     return false;
   }
   auto pipelines = makeD24X8ConversionPipelines(device, physicalFormat);
@@ -418,11 +406,10 @@ bool seedCanonicalD24X8Depth(CommandQueue& queue,
   uploadInfo.usage = WMTTextureUsageShaderRead;
   auto upload = metal_direct::newTextureDirect(device, uploadInfo);
   if (!upload) return false;
-  [metal_direct::mtlTexture(upload)
-      replaceRegion:MTLRegionMake2D(0u, 0u, desc.width, desc.height)
-        mipmapLevel:0u
-          withBytes:depth.bytes.data()
-        bytesPerRow:pitch];
+  [metal_direct::mtlTexture(upload) replaceRegion:MTLRegionMake2D(0u, 0u, desc.width, desc.height)
+                                      mipmapLevel:0u
+                                        withBytes:depth.bytes.data()
+                                      bytesPerRow:pitch];
 
   void* rawTable = m4->createArgumentTable(0u, 1u, 0u);
   if (!rawTable) return false;
@@ -463,8 +450,7 @@ bool seedCanonicalD24X8Depth(CommandQueue& queue,
       }
     }
   }
-  const bool ok = encoded ? submitMetal4AndWait(queue, rec)
-                          : (m4->abortCommandBuffer(rec), false);
+  const bool ok = encoded ? submitMetal4AndWait(queue, rec) : (m4->abortCommandBuffer(rec), false);
   if (@available(macOS 26.0, *)) {
     [(__bridge id<MTL4ArgumentTable>)rawTable release];
   }

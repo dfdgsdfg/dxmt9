@@ -25,14 +25,11 @@ int main() {
         for (std::uint64_t generation = 0; generation <= 3; ++generation) {
           for (std::uint64_t ticketSession = 0; ticketSession <= 2; ++ticketSession) {
             for (std::uint32_t ticketSlot = 0; ticketSlot <= 1; ++ticketSlot) {
-              for (std::uint64_t ticketGeneration = 0; ticketGeneration <= 3;
-                   ++ticketGeneration) {
-                const bool modeled = session != 0 && generation != 0 &&
-                    session == ticketSession && slot == ticketSlot &&
-                    generation == ticketGeneration;
-                require(completionTicketMatches(session, slot, generation,
-                                                 ticketSession, ticketSlot,
-                                                 ticketGeneration) == modeled,
+              for (std::uint64_t ticketGeneration = 0; ticketGeneration <= 3; ++ticketGeneration) {
+                const bool modeled = session != 0 && generation != 0 && session == ticketSession &&
+                                     slot == ticketSlot && generation == ticketGeneration;
+                require(completionTicketMatches(session, slot, generation, ticketSession,
+                                                ticketSlot, ticketGeneration) == modeled,
                         "GPU completion ticket/model disagreement");
                 ++cases;
               }
@@ -44,9 +41,9 @@ int main() {
 
     // CanBeginSession projects the state/lease invariants onto the production
     // allFree fact: Initializing, Completing, and Draining are never Free.
-    constexpr std::array states{SlotState::Free, SlotState::Initializing,
-        SlotState::Reserved, SlotState::Completing, SlotState::Ready,
-        SlotState::Draining};
+    constexpr std::array states{SlotState::Free,     SlotState::Initializing,
+                                SlotState::Reserved, SlotState::Completing,
+                                SlotState::Ready,    SlotState::Draining};
     for (bool open : {false, true}) {
       for (std::uint32_t reservations = 0; reservations <= 2; ++reservations) {
         for (auto state : states) {
@@ -60,10 +57,10 @@ int main() {
         for (std::uint32_t pending = 0; pending <= 2; ++pending) {
           for (std::uint32_t readers = 0; readers <= 2; ++readers) {
             for (auto state : states) {
-              const bool modeled = !open && observers == 0 && pending == 0 &&
-                  readers == 0 && state == SlotState::Free;
-              require(mayRetireStorage(open, observers, pending,
-                                       state == SlotState::Free, readers) == modeled,
+              const bool modeled = !open && observers == 0 && pending == 0 && readers == 0 &&
+                                   state == SlotState::Free;
+              require(mayRetireStorage(open, observers, pending, state == SlotState::Free,
+                                       readers) == modeled,
                       "GPU storage retirement/model disagreement");
               ++cases;
             }
@@ -88,8 +85,7 @@ int main() {
             "a quarantined CPU reader must retain storage after close");
     require(!mayRetireStorage(false, 0, 1, true, 0),
             "unconsumed GPU results must retain storage after close");
-    std::cout << "TracingGpuRetirement production predicate tuples: " << cases
-              << '\n';
+    std::cout << "TracingGpuRetirement production predicate tuples: " << cases << '\n';
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;

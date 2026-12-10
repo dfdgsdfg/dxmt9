@@ -16,8 +16,7 @@ constexpr bool validWindow(std::uint32_t window) noexcept {
 // scheduled boundary; callers validate the environment bounds separately.
 constexpr bool shouldDrain(std::uint32_t ordinal, std::uint32_t phaseCount,
                            std::uint32_t window) noexcept {
-  if (!validWindow(window) || ordinal == 0u || phaseCount == 0u ||
-      ordinal > phaseCount)
+  if (!validWindow(window) || ordinal == 0u || phaseCount == 0u || ordinal > phaseCount)
     return false;
   return ordinal % window == 0u || ordinal == phaseCount;
 }

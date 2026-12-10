@@ -424,32 +424,11 @@ struct Phi {
   std::vector<std::pair<BlockId, ValueId>> incoming;
 };
 
-using InstPayload = std::variant<
-    ConstFloat,
-    ConstFloat4,
-    ConstInt,
-    ConstUInt,
-    ConstBool,
-    LoadInput,
-    LoadConstFloat,
-    LoadConstInt,
-    LoadConstBool,
-    LoadScratch,
-    StoreScratch,
-    UnaryOp,
-    BinaryOp,
-    TernaryOp,
-    Swizzle,
-    ExtractLane,
-    ConstructVec,
-    WriteMaskMerge,
-    SampleTex,
-    Discard,
-    StoreOutput,
-    LoadRuntimeUniform,
-    LoadFunctionConstant,
-    LoadVertexStream,
-    Phi>;
+using InstPayload =
+    std::variant<ConstFloat, ConstFloat4, ConstInt, ConstUInt, ConstBool, LoadInput, LoadConstFloat,
+                 LoadConstInt, LoadConstBool, LoadScratch, StoreScratch, UnaryOp, BinaryOp,
+                 TernaryOp, Swizzle, ExtractLane, ConstructVec, WriteMaskMerge, SampleTex, Discard,
+                 StoreOutput, LoadRuntimeUniform, LoadFunctionConstant, LoadVertexStream, Phi>;
 
 // --- Closed ADT Block Terminators -------------------------------------------
 
@@ -477,14 +456,8 @@ struct CallNode;
 struct CallRetNode;
 struct ReturnNode;
 
-using StructuredNode = std::variant<
-    BlockNode,
-    IfNode,
-    LoopNode,
-    BreakNode,
-    CallNode,
-    CallRetNode,
-    ReturnNode>;
+using StructuredNode =
+    std::variant<BlockNode, IfNode, LoopNode, BreakNode, CallNode, CallRetNode, ReturnNode>;
 
 struct BlockNode {
   BlockId block{};
@@ -579,7 +552,8 @@ struct IrAbiContract {
   bool forcePixelVFlip = false;
   bool forceFullscreenVertex = false;
   bool forceFragmentColor = false;
-  u8 fragmentDebugMode = 0u;  // 0=none, 1=uv, 2=uv_saturate, 3=tex0_center, 4=tex0_uv, 5=tex0_uv_clamp, 6=tex0_uv_flip, 7=solid_green
+  u8 fragmentDebugMode =
+      0u;  // 0=none, 1=uv, 2=uv_saturate, 3=tex0_center, 4=tex0_uv, 5=tex0_uv_clamp, 6=tex0_uv_flip, 7=solid_green
   bool sanitizeNonFinite = false;
   u32 sampleCount = 1u;
   u16 usedSamplerMask = 0u;
@@ -697,8 +671,7 @@ IrModule lowerD3dbcToSsaIr(const d3d9bc::SpirvModule& decoded);
 IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts = {});
 
 // Runs monotone {Float, Half} precision inference over `mod`.
-ShaderPrecisionPlan inferPrecision(const IrModule& mod,
-                                   bool enablePartialPrecision = true);
+ShaderPrecisionPlan inferPrecision(const IrModule& mod, bool enablePartialPrecision = true);
 
 // Emits deterministic standalone MSL source from a verified `IrModule`.
 std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts = {});

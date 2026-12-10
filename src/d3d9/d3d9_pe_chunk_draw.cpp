@@ -17,16 +17,14 @@ bool validSectionCount(std::uint16_t kind, std::size_t count) {
          count <= std::numeric_limits<std::uint32_t>::max();
 }
 
-bool validConstant(std::uint16_t kind,
-                   const SparseConstantRangeInput& input) {
+bool validConstant(std::uint16_t kind, const SparseConstantRangeInput& input) {
   const auto* rule = sectionRule(kind);
   if (!input.present()) {
     return input.startRegister == 0u && input.registerBytes.empty();
   }
-  const auto end = static_cast<std::uint64_t>(input.startRegister) +
-                   input.registerCount;
-  const auto byteSize = static_cast<std::uint64_t>(input.registerCount) *
-                        (rule ? rule->elementSize : 0u);
+  const auto end = static_cast<std::uint64_t>(input.startRegister) + input.registerCount;
+  const auto byteSize =
+      static_cast<std::uint64_t>(input.registerCount) * (rule ? rule->elementSize : 0u);
   return rule && (rule->ruleFlags & SectionRuleConstantRange) != 0u &&
          input.registerCount <= rule->maxCount && end <= rule->maxCount &&
          byteSize == input.registerBytes.size();
@@ -34,10 +32,8 @@ bool validConstant(std::uint16_t kind,
 
 template <typename T>
 bool appendPlainSection(
-    CommandChunkBuilder& builder, std::uint16_t kind,
-    std::span<const T> values,
-    std::array<D9CCommandChunkWireSectionDesc,
-               D9C_COMMAND_CHUNK_SECTION_COUNT>& descs,
+    CommandChunkBuilder& builder, std::uint16_t kind, std::span<const T> values,
+    std::array<D9CCommandChunkWireSectionDesc, D9C_COMMAND_CHUNK_SECTION_COUNT>& descs,
     std::uint32_t& sectionIndex) {
   if (values.empty()) {
     return true;
@@ -59,10 +55,8 @@ bool appendPlainSection(
 }
 
 bool appendConstantSection(
-    CommandChunkBuilder& builder, std::uint16_t kind,
-    const SparseConstantRangeInput& input,
-    std::array<D9CCommandChunkWireSectionDesc,
-               D9C_COMMAND_CHUNK_SECTION_COUNT>& descs,
+    CommandChunkBuilder& builder, std::uint16_t kind, const SparseConstantRangeInput& input,
+    std::array<D9CCommandChunkWireSectionDesc, D9C_COMMAND_CHUNK_SECTION_COUNT>& descs,
     std::uint32_t& sectionIndex) {
   if (!input.present()) {
     return true;
@@ -70,9 +64,8 @@ bool appendConstantSection(
   const auto* rule = sectionRule(kind);
   std::uint32_t offset = 0u;
   if (!rule || !validConstant(kind, input) ||
-      !builder.appendConstantSectionPayload(
-          kind, input.startRegister, input.registerCount,
-          input.registerBytes, &offset)) {
+      !builder.appendConstantSectionPayload(kind, input.startRegister, input.registerCount,
+                                            input.registerBytes, &offset)) {
     return false;
   }
   descs[sectionIndex++] = D9CCommandChunkWireSectionDesc{
@@ -80,18 +73,15 @@ bool appendConstantSection(
       .elementSize = rule->elementSize,
       .count = input.registerCount,
       .payloadOffset = offset,
-      .byteSize = static_cast<std::uint32_t>(
-          sizeof(D9CCommandChunkWireConstantRange) +
-          input.registerBytes.size()),
+      .byteSize = static_cast<std::uint32_t>(sizeof(D9CCommandChunkWireConstantRange) +
+                                             input.registerBytes.size()),
   };
   return true;
 }
 
 bool appendRawSection(
-    CommandChunkBuilder& builder, std::uint16_t kind,
-    std::span<const std::byte> bytes,
-    std::array<D9CCommandChunkWireSectionDesc,
-               D9C_COMMAND_CHUNK_SECTION_COUNT>& descs,
+    CommandChunkBuilder& builder, std::uint16_t kind, std::span<const std::byte> bytes,
+    std::array<D9CCommandChunkWireSectionDesc, D9C_COMMAND_CHUNK_SECTION_COUNT>& descs,
     std::uint32_t& sectionIndex) {
   if (bytes.empty()) {
     return true;
@@ -112,10 +102,8 @@ bool appendRawSection(
   return true;
 }
 
-bool appendNullableHandle(CommandChunkBuilder& builder,
-                          const PeWireObjectRef& object,
-                          std::uint32_t expectedKind,
-                          std::uint32_t& index) {
+bool appendNullableHandle(CommandChunkBuilder& builder, const PeWireObjectRef& object,
+                          std::uint32_t expectedKind, std::uint32_t& index) {
   index = D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX;
   if (!object.object) {
     return true;
@@ -127,8 +115,7 @@ template <typename Wire, std::size_t Capacity, typename Prepare>
 bool appendBindingSection(
     CommandChunkBuilder& builder, std::uint16_t kind,
     std::span<const SparseBindingInput<Wire>> inputs, Prepare&& prepare,
-    std::array<D9CCommandChunkWireSectionDesc,
-               D9C_COMMAND_CHUNK_SECTION_COUNT>& descs,
+    std::array<D9CCommandChunkWireSectionDesc, D9C_COMMAND_CHUNK_SECTION_COUNT>& descs,
     std::uint32_t& sectionIndex) {
   if (inputs.empty()) {
     return true;
@@ -159,9 +146,7 @@ bool appendBindingSection(
 
 std::uint32_t sectionCount(const SparseStateInput& state) {
   std::uint32_t count = 0u;
-  const auto add = [&count](bool present) {
-    count += present ? 1u : 0u;
-  };
+  const auto add = [&count](bool present) { count += present ? 1u : 0u; };
   add(!state.renderStates.empty());
   add(!state.textures.empty());
   add(!state.streams.empty());
@@ -190,8 +175,7 @@ std::uint32_t sectionCount(const SparseStateInput& state) {
   return count;
 }
 
-bool orderedSlot(std::uint32_t slot, bool& havePrevious,
-                 std::uint32_t& previous) {
+bool orderedSlot(std::uint32_t slot, bool& havePrevious, std::uint32_t& previous) {
   if (havePrevious && slot <= previous) {
     return false;
   }
@@ -202,45 +186,33 @@ bool orderedSlot(std::uint32_t slot, bool& havePrevious,
 
 }  // namespace
 
-bool appendSparseRecord(CommandChunkBuilder& builder,
-                          std::uint32_t type,
-                          D9CCommandChunkWireDrawHeader draw,
-                          const SparseStateInput& state) noexcept {
+bool appendSparseRecord(CommandChunkBuilder& builder, std::uint32_t type,
+                        D9CCommandChunkWireDrawHeader draw,
+                        const SparseStateInput& state) noexcept {
   const auto* rule = recordRule(type);
   const auto count = sectionCount(state);
-  if (!rule ||
-      (rule->ruleFlags & RecordRuleSparseState) == 0u ||
+  if (!rule || (rule->ruleFlags & RecordRuleSparseState) == 0u ||
       count > D9C_COMMAND_CHUNK_SECTION_COUNT ||
-      !validConstant(D9C_COMMAND_CHUNK_SECTION_VS_CONST_F,
-                     state.vsFloatConstants) ||
-      !validConstant(D9C_COMMAND_CHUNK_SECTION_VS_CONST_I,
-                     state.vsIntConstants) ||
-      !validConstant(D9C_COMMAND_CHUNK_SECTION_VS_CONST_B,
-                     state.vsBoolConstants) ||
-      !validConstant(D9C_COMMAND_CHUNK_SECTION_PS_CONST_F,
-                     state.psFloatConstants) ||
-      !validConstant(D9C_COMMAND_CHUNK_SECTION_PS_CONST_I,
-                     state.psIntConstants) ||
-      !validConstant(D9C_COMMAND_CHUNK_SECTION_PS_CONST_B,
-                     state.psBoolConstants)) {
+      !validConstant(D9C_COMMAND_CHUNK_SECTION_VS_CONST_F, state.vsFloatConstants) ||
+      !validConstant(D9C_COMMAND_CHUNK_SECTION_VS_CONST_I, state.vsIntConstants) ||
+      !validConstant(D9C_COMMAND_CHUNK_SECTION_VS_CONST_B, state.vsBoolConstants) ||
+      !validConstant(D9C_COMMAND_CHUNK_SECTION_PS_CONST_F, state.psFloatConstants) ||
+      !validConstant(D9C_COMMAND_CHUNK_SECTION_PS_CONST_I, state.psIntConstants) ||
+      !validConstant(D9C_COMMAND_CHUNK_SECTION_PS_CONST_B, state.psBoolConstants)) {
     return false;
   }
 
   draw.sectionCount = count;
   draw.sectionTableOffset = sizeof(draw);
-  draw.sectionPayloadOffset =
-      sizeof(draw) + count * sizeof(D9CCommandChunkWireSectionDesc);
+  draw.sectionPayloadOffset = sizeof(draw) + count * sizeof(D9CCommandChunkWireSectionDesc);
   draw.reserved0 = 0u;
   if (!builder.beginRecord(type) || !builder.appendPayloadValue(draw)) {
     return false;
   }
 
-  std::array<D9CCommandChunkWireSectionDesc,
-             D9C_COMMAND_CHUNK_SECTION_COUNT>
-      descs{};
+  std::array<D9CCommandChunkWireSectionDesc, D9C_COMMAND_CHUNK_SECTION_COUNT> descs{};
   if (!builder.appendSectionTable(
-          std::span<const D9CCommandChunkWireSectionDesc>(descs.data(),
-                                                          count))) {
+          std::span<const D9CCommandChunkWireSectionDesc>(descs.data(), count))) {
     return false;
   }
 
@@ -251,20 +223,15 @@ bool appendSparseRecord(CommandChunkBuilder& builder,
                                   const PeWireObjectRef& object) noexcept {
     value.reserved0 = 0u;
     value.handleIndex = D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX;
-    return value.valid <= 1u &&
-           orderedSlot(value.slot, havePrevious, previous) &&
-           (!value.valid || appendNullableHandle(
-                                builder, object,
-                                D9C_CHUNK_HANDLE_KIND_TEXTURE,
-                                value.handleIndex));
+    return value.valid <= 1u && orderedSlot(value.slot, havePrevious, previous) &&
+           (!value.valid || appendNullableHandle(builder, object, D9C_CHUNK_HANDLE_KIND_TEXTURE,
+                                                 value.handleIndex));
   };
-  if (!appendPlainSection(builder, D9C_COMMAND_CHUNK_SECTION_RENDER_STATE,
-                          state.renderStates, descs, sectionIndex) ||
-      !appendBindingSection<
-          D9CCommandChunkWireTextureBinding,
-          D9C_DRAW_PACKET_MAX_TEXTURES>(
-          builder, D9C_COMMAND_CHUNK_SECTION_TEXTURE, state.textures,
-          texturePrepare, descs, sectionIndex)) {
+  if (!appendPlainSection(builder, D9C_COMMAND_CHUNK_SECTION_RENDER_STATE, state.renderStates,
+                          descs, sectionIndex) ||
+      !appendBindingSection<D9CCommandChunkWireTextureBinding, D9C_DRAW_PACKET_MAX_TEXTURES>(
+          builder, D9C_COMMAND_CHUNK_SECTION_TEXTURE, state.textures, texturePrepare, descs,
+          sectionIndex)) {
     builder.rollbackRecord();
     return false;
   }
@@ -275,16 +242,13 @@ bool appendSparseRecord(CommandChunkBuilder& builder,
                                  const PeWireObjectRef& object) noexcept {
     value.reserved0 = 0u;
     value.handleIndex = D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX;
-    return value.valid <= 1u &&
-           orderedSlot(value.slot, havePrevious, previous) &&
-           (!value.valid || appendNullableHandle(
-                                builder, object, D9C_CHUNK_HANDLE_KIND_BUFFER,
-                                value.handleIndex));
+    return value.valid <= 1u && orderedSlot(value.slot, havePrevious, previous) &&
+           (!value.valid ||
+            appendNullableHandle(builder, object, D9C_CHUNK_HANDLE_KIND_BUFFER, value.handleIndex));
   };
-  if (!appendBindingSection<D9CCommandChunkWireStreamBinding,
-                            D9C_DRAW_PACKET_MAX_STREAMS>(
-          builder, D9C_COMMAND_CHUNK_SECTION_STREAM, state.streams,
-          streamPrepare, descs, sectionIndex)) {
+  if (!appendBindingSection<D9CCommandChunkWireStreamBinding, D9C_DRAW_PACKET_MAX_STREAMS>(
+          builder, D9C_COMMAND_CHUNK_SECTION_STREAM, state.streams, streamPrepare, descs,
+          sectionIndex)) {
     builder.rollbackRecord();
     return false;
   }
@@ -295,25 +259,21 @@ bool appendSparseRecord(CommandChunkBuilder& builder,
                                  const PeWireObjectRef& object) noexcept {
     value.reserved0 = 0u;
     value.handleIndex = D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX;
-    return value.valid <= 1u &&
-           orderedSlot(value.stage, havePrevious, previous) &&
-           (!value.valid || appendNullableHandle(
-                                builder, object, D9C_CHUNK_HANDLE_KIND_SHADER,
-                                value.handleIndex));
+    return value.valid <= 1u && orderedSlot(value.stage, havePrevious, previous) &&
+           (!value.valid ||
+            appendNullableHandle(builder, object, D9C_CHUNK_HANDLE_KIND_SHADER, value.handleIndex));
   };
   if (!appendBindingSection<D9CCommandChunkWireShaderBinding, 2u>(
-          builder, D9C_COMMAND_CHUNK_SECTION_SHADER, state.shaders,
-          shaderPrepare, descs, sectionIndex)) {
+          builder, D9C_COMMAND_CHUNK_SECTION_SHADER, state.shaders, shaderPrepare, descs,
+          sectionIndex)) {
     builder.rollbackRecord();
     return false;
   }
 
-  const auto vertexInputPrepare = [&builder](
-                                      D9CCommandChunkWireVertexInput& value,
-                                      const PeWireObjectRef& object) noexcept {
+  const auto vertexInputPrepare = [&builder](D9CCommandChunkWireVertexInput& value,
+                                             const PeWireObjectRef& object) noexcept {
     value.handleIndex = D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX;
-    if (value.valid > 1u ||
-        value.kind > D9C_COMMAND_CHUNK_VERTEX_INPUT_DECLARATION) {
+    if (value.valid > 1u || value.kind > D9C_COMMAND_CHUNK_VERTEX_INPUT_DECLARATION) {
       return false;
     }
     if (!value.valid) {
@@ -323,28 +283,26 @@ bool appendSparseRecord(CommandChunkBuilder& builder,
     if (value.kind == D9C_COMMAND_CHUNK_VERTEX_INPUT_FVF) {
       return !object.object;
     }
-    return appendNullableHandle(builder, object,
-                                D9C_CHUNK_HANDLE_KIND_VERTEX_DECL,
+    return appendNullableHandle(builder, object, D9C_CHUNK_HANDLE_KIND_VERTEX_DECL,
                                 value.handleIndex);
   };
   if (!appendBindingSection<D9CCommandChunkWireVertexInput, 1u>(
-          builder, D9C_COMMAND_CHUNK_SECTION_VERTEX_INPUT,
-          state.vertexInputs, vertexInputPrepare, descs, sectionIndex)) {
+          builder, D9C_COMMAND_CHUNK_SECTION_VERTEX_INPUT, state.vertexInputs, vertexInputPrepare,
+          descs, sectionIndex)) {
     builder.rollbackRecord();
     return false;
   }
 
   const auto indexPrepare = [&builder](D9CCommandChunkWireIndexBinding& value,
-                                      const PeWireObjectRef& object) noexcept {
+                                       const PeWireObjectRef& object) noexcept {
     value.handleIndex = D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX;
     return value.valid <= 1u &&
-           (!value.valid || appendNullableHandle(
-                                builder, object, D9C_CHUNK_HANDLE_KIND_BUFFER,
-                                value.handleIndex));
+           (!value.valid ||
+            appendNullableHandle(builder, object, D9C_CHUNK_HANDLE_KIND_BUFFER, value.handleIndex));
   };
   if (!appendBindingSection<D9CCommandChunkWireIndexBinding, 1u>(
-          builder, D9C_COMMAND_CHUNK_SECTION_INDEX_BUFFER,
-          state.indexBuffers, indexPrepare, descs, sectionIndex)) {
+          builder, D9C_COMMAND_CHUNK_SECTION_INDEX_BUFFER, state.indexBuffers, indexPrepare, descs,
+          sectionIndex)) {
     builder.rollbackRecord();
     return false;
   }
@@ -356,75 +314,62 @@ bool appendSparseRecord(CommandChunkBuilder& builder,
                                        const PeWireObjectRef& object) noexcept {
     value.reserved0 = 0u;
     value.handleIndex = D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX;
-    return value.valid <= 1u &&
-           orderedSlot(value.slot, havePrevious, previous) &&
-           (!value.valid || appendNullableHandle(
-                                builder, object, D9C_CHUNK_HANDLE_KIND_SURFACE,
-                                value.handleIndex));
+    return value.valid <= 1u && orderedSlot(value.slot, havePrevious, previous) &&
+           (!value.valid || appendNullableHandle(builder, object, D9C_CHUNK_HANDLE_KIND_SURFACE,
+                                                 value.handleIndex));
   };
-  if (!appendBindingSection<
-          D9CCommandChunkWireRenderTargetBinding,
-          D9C_DRAW_PACKET_MAX_RENDER_TARGETS>(
-          builder, D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET,
-          state.renderTargets, renderTargetPrepare, descs, sectionIndex)) {
+  if (!appendBindingSection<D9CCommandChunkWireRenderTargetBinding,
+                            D9C_DRAW_PACKET_MAX_RENDER_TARGETS>(
+          builder, D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET, state.renderTargets,
+          renderTargetPrepare, descs, sectionIndex)) {
     builder.rollbackRecord();
     return false;
   }
 
-  const auto depthPrepare = [&builder](
-                                  D9CCommandChunkWireDepthStencilBinding& value,
-                                  const PeWireObjectRef& object) noexcept {
+  const auto depthPrepare = [&builder](D9CCommandChunkWireDepthStencilBinding& value,
+                                       const PeWireObjectRef& object) noexcept {
     value.handleIndex = D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX;
     return value.valid <= 1u &&
-           (!value.valid || appendNullableHandle(
-                                builder, object, D9C_CHUNK_HANDLE_KIND_SURFACE,
-                                value.handleIndex));
+           (!value.valid || appendNullableHandle(builder, object, D9C_CHUNK_HANDLE_KIND_SURFACE,
+                                                 value.handleIndex));
   };
   if (!appendBindingSection<D9CCommandChunkWireDepthStencilBinding, 1u>(
-          builder, D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL,
-          state.depthStencils, depthPrepare, descs, sectionIndex) ||
-      !appendPlainSection(builder, D9C_COMMAND_CHUNK_SECTION_VIEWPORT,
-                          state.viewports, descs, sectionIndex) ||
-      !appendPlainSection(builder, D9C_COMMAND_CHUNK_SECTION_SCISSOR,
-                          state.scissors, descs, sectionIndex) ||
-      !appendPlainSection(builder, D9C_COMMAND_CHUNK_SECTION_MATERIAL,
-                          state.materials, descs, sectionIndex) ||
-      !appendPlainSection(builder, D9C_COMMAND_CHUNK_SECTION_CLIP_PLANE,
-                          state.clipPlanes, descs, sectionIndex) ||
-      !appendPlainSection(
-          builder, D9C_COMMAND_CHUNK_SECTION_TEXTURE_STAGE_STATE,
-          state.textureStageStates, descs, sectionIndex) ||
-      !appendPlainSection(builder,
-                          D9C_COMMAND_CHUNK_SECTION_SAMPLER_STATE,
-                          state.samplerStates, descs, sectionIndex) ||
-      !appendPlainSection(builder, D9C_COMMAND_CHUNK_SECTION_TRANSFORM,
-                          state.transforms, descs, sectionIndex) ||
-      !appendPlainSection(builder, D9C_COMMAND_CHUNK_SECTION_LIGHT,
-                          state.lights, descs, sectionIndex) ||
-      !appendPlainSection(builder, D9C_COMMAND_CHUNK_SECTION_LIGHT_ENABLE,
-                          state.lightEnables, descs, sectionIndex) ||
-      !appendConstantSection(builder,
-                             D9C_COMMAND_CHUNK_SECTION_VS_CONST_F,
-                             state.vsFloatConstants, descs, sectionIndex) ||
-      !appendConstantSection(builder,
-                             D9C_COMMAND_CHUNK_SECTION_VS_CONST_I,
-                             state.vsIntConstants, descs, sectionIndex) ||
-      !appendConstantSection(builder,
-                             D9C_COMMAND_CHUNK_SECTION_VS_CONST_B,
-                             state.vsBoolConstants, descs, sectionIndex) ||
-      !appendConstantSection(builder,
-                             D9C_COMMAND_CHUNK_SECTION_PS_CONST_F,
-                             state.psFloatConstants, descs, sectionIndex) ||
-      !appendConstantSection(builder,
-                             D9C_COMMAND_CHUNK_SECTION_PS_CONST_I,
-                             state.psIntConstants, descs, sectionIndex) ||
-      !appendConstantSection(builder,
-                             D9C_COMMAND_CHUNK_SECTION_PS_CONST_B,
-                             state.psBoolConstants, descs, sectionIndex) ||
-      !appendRawSection(builder, D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA,
-                        state.upIndexData, descs, sectionIndex) ||
-      !appendRawSection(builder, D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA,
-                        state.upVertexData, descs, sectionIndex)) {
+          builder, D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL, state.depthStencils, depthPrepare,
+          descs, sectionIndex) ||
+      !appendPlainSection(builder, D9C_COMMAND_CHUNK_SECTION_VIEWPORT, state.viewports, descs,
+                          sectionIndex) ||
+      !appendPlainSection(builder, D9C_COMMAND_CHUNK_SECTION_SCISSOR, state.scissors, descs,
+                          sectionIndex) ||
+      !appendPlainSection(builder, D9C_COMMAND_CHUNK_SECTION_MATERIAL, state.materials, descs,
+                          sectionIndex) ||
+      !appendPlainSection(builder, D9C_COMMAND_CHUNK_SECTION_CLIP_PLANE, state.clipPlanes, descs,
+                          sectionIndex) ||
+      !appendPlainSection(builder, D9C_COMMAND_CHUNK_SECTION_TEXTURE_STAGE_STATE,
+                          state.textureStageStates, descs, sectionIndex) ||
+      !appendPlainSection(builder, D9C_COMMAND_CHUNK_SECTION_SAMPLER_STATE, state.samplerStates,
+                          descs, sectionIndex) ||
+      !appendPlainSection(builder, D9C_COMMAND_CHUNK_SECTION_TRANSFORM, state.transforms, descs,
+                          sectionIndex) ||
+      !appendPlainSection(builder, D9C_COMMAND_CHUNK_SECTION_LIGHT, state.lights, descs,
+                          sectionIndex) ||
+      !appendPlainSection(builder, D9C_COMMAND_CHUNK_SECTION_LIGHT_ENABLE, state.lightEnables,
+                          descs, sectionIndex) ||
+      !appendConstantSection(builder, D9C_COMMAND_CHUNK_SECTION_VS_CONST_F, state.vsFloatConstants,
+                             descs, sectionIndex) ||
+      !appendConstantSection(builder, D9C_COMMAND_CHUNK_SECTION_VS_CONST_I, state.vsIntConstants,
+                             descs, sectionIndex) ||
+      !appendConstantSection(builder, D9C_COMMAND_CHUNK_SECTION_VS_CONST_B, state.vsBoolConstants,
+                             descs, sectionIndex) ||
+      !appendConstantSection(builder, D9C_COMMAND_CHUNK_SECTION_PS_CONST_F, state.psFloatConstants,
+                             descs, sectionIndex) ||
+      !appendConstantSection(builder, D9C_COMMAND_CHUNK_SECTION_PS_CONST_I, state.psIntConstants,
+                             descs, sectionIndex) ||
+      !appendConstantSection(builder, D9C_COMMAND_CHUNK_SECTION_PS_CONST_B, state.psBoolConstants,
+                             descs, sectionIndex) ||
+      !appendRawSection(builder, D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA, state.upIndexData, descs,
+                        sectionIndex) ||
+      !appendRawSection(builder, D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA, state.upVertexData,
+                        descs, sectionIndex)) {
     builder.rollbackRecord();
     return false;
   }
@@ -432,8 +377,7 @@ bool appendSparseRecord(CommandChunkBuilder& builder,
   if (sectionIndex != count ||
       !builder.overwriteSectionTable(
           draw.sectionTableOffset,
-          std::span<const D9CCommandChunkWireSectionDesc>(descs.data(),
-                                                          count)) ||
+          std::span<const D9CCommandChunkWireSectionDesc>(descs.data(), count)) ||
       !builder.commitRecord()) {
     builder.rollbackRecord();
     return false;
@@ -441,23 +385,19 @@ bool appendSparseRecord(CommandChunkBuilder& builder,
   return true;
 }
 
-bool appendApplyState(CommandChunkBuilder& builder,
-                        std::uint32_t flags,
-                        const SparseStateInput& state) noexcept {
+bool appendApplyState(CommandChunkBuilder& builder, std::uint32_t flags,
+                      const SparseStateInput& state) noexcept {
   D9CCommandChunkWireDrawHeader draw{};
   draw.flags = flags;
-  return appendSparseRecord(builder, D9C_COMMAND_RECORD_APPLY_STATE, draw,
-                              state);
+  return appendSparseRecord(builder, D9C_COMMAND_RECORD_APPLY_STATE, draw, state);
 }
 
 namespace {
 
 template <typename T, typename Visit>
 bool appendVisitedSection(
-    CommandChunkBuilder& builder, std::uint16_t kind, std::size_t count,
-    Visit&& visit,
-    std::array<D9CCommandChunkWireSectionDesc,
-               D9C_COMMAND_CHUNK_SECTION_COUNT>& descs,
+    CommandChunkBuilder& builder, std::uint16_t kind, std::size_t count, Visit&& visit,
+    std::array<D9CCommandChunkWireSectionDesc, D9C_COMMAND_CHUNK_SECTION_COUNT>& descs,
     std::uint32_t& sectionIndex) {
   if (count == 0u) {
     return true;
@@ -465,8 +405,7 @@ bool appendVisitedSection(
   const auto* rule = sectionRule(kind);
   std::uint32_t offset = 0u;
   if (!rule || !validSectionCount(kind, count) ||
-      !builder.appendVisitedSectionPayload<T>(
-          kind, count, std::forward<Visit>(visit), &offset)) {
+      !builder.appendVisitedSectionPayload<T>(kind, count, std::forward<Visit>(visit), &offset)) {
     return false;
   }
   descs[sectionIndex++] = D9CCommandChunkWireSectionDesc{
@@ -479,13 +418,10 @@ bool appendVisitedSection(
   return true;
 }
 
-std::uint32_t planSectionCount(
-    const SparseStatePlan::SourceFacts& source,
-    const SparseStatePlan::DestinationFacts& destination) noexcept {
+std::uint32_t planSectionCount(const SparseStatePlan::SourceFacts& source,
+                               const SparseStatePlan::DestinationFacts& destination) noexcept {
   std::uint32_t count = 0u;
-  const auto add = [&count](bool present) noexcept {
-    count += present ? 1u : 0u;
-  };
+  const auto add = [&count](bool present) noexcept { count += present ? 1u : 0u; };
   add(source.renderStateCount != 0u);
   add(source.textureMask != 0u);
   add(destination.streamMask != 0u);
@@ -514,9 +450,8 @@ std::uint32_t planSectionCount(
   return count;
 }
 
-D9CCommandChunkWireDrawHeader planDrawHeader(
-    const SparseStatePlan::SourceFacts& source,
-    std::uint32_t flags) noexcept {
+D9CCommandChunkWireDrawHeader planDrawHeader(const SparseStatePlan::SourceFacts& source,
+                                             std::uint32_t flags) noexcept {
   D9CCommandChunkWireDrawHeader header{};
   header.flags = flags;
   switch (source.draw.recordType) {
@@ -552,54 +487,42 @@ D9CCommandChunkWireDrawHeader planDrawHeader(
   return header;
 }
 
-bool appendSparsePlanRecordWithSources(
-    CommandChunkBuilder& builder, std::uint32_t type,
-    std::uint32_t flags, const SparseStatePlan::SourceFacts& source,
-    const SparseStatePlan::DestinationFacts& destination,
-    const PeHotStateShadow& shadow,
-    const PeBindingView& bindings) noexcept {
+bool appendSparsePlanRecordWithSources(CommandChunkBuilder& builder, std::uint32_t type,
+                                       std::uint32_t flags,
+                                       const SparseStatePlan::SourceFacts& source,
+                                       const SparseStatePlan::DestinationFacts& destination,
+                                       const PeHotStateShadow& shadow,
+                                       const PeBindingView& bindings) noexcept {
   const auto* record = recordRule(type);
   const auto count = planSectionCount(source, destination);
-  if (!record || (record->ruleFlags & RecordRuleSparseState) == 0u ||
-      !source.prepared || !destination.chunkContextFinalized ||
-      source.draw.recordType != type ||
+  if (!record || (record->ruleFlags & RecordRuleSparseState) == 0u || !source.prepared ||
+      !destination.chunkContextFinalized || source.draw.recordType != type ||
       count > D9C_COMMAND_CHUNK_SECTION_COUNT ||
       std::popcount(source.textureMask) > D9C_DRAW_PACKET_MAX_TEXTURES ||
       std::popcount(destination.streamMask) > D9C_DRAW_PACKET_MAX_STREAMS ||
-      std::popcount(source.renderTargetMask) >
-          D9C_DRAW_PACKET_MAX_RENDER_TARGETS ||
+      std::popcount(source.renderTargetMask) > D9C_DRAW_PACKET_MAX_RENDER_TARGETS ||
       std::popcount(source.clipPlaneMask) > 6 ||
       std::popcount(source.lightMask) > D9C_DRAW_PACKET_MAX_LIGHTS ||
-      std::popcount(source.lightEnableMask) >
-          D9C_DRAW_PACKET_MAX_LIGHTS ||
-      !validConstant(D9C_COMMAND_CHUNK_SECTION_VS_CONST_F,
-                     source.vsFloatConstants) ||
-      !validConstant(D9C_COMMAND_CHUNK_SECTION_VS_CONST_I,
-                     source.vsIntConstants) ||
-      !validConstant(D9C_COMMAND_CHUNK_SECTION_VS_CONST_B,
-                     source.vsBoolConstants) ||
-      !validConstant(D9C_COMMAND_CHUNK_SECTION_PS_CONST_F,
-                     source.psFloatConstants) ||
-      !validConstant(D9C_COMMAND_CHUNK_SECTION_PS_CONST_I,
-                     source.psIntConstants) ||
-      !validConstant(D9C_COMMAND_CHUNK_SECTION_PS_CONST_B,
-                     source.psBoolConstants)) {
+      std::popcount(source.lightEnableMask) > D9C_DRAW_PACKET_MAX_LIGHTS ||
+      !validConstant(D9C_COMMAND_CHUNK_SECTION_VS_CONST_F, source.vsFloatConstants) ||
+      !validConstant(D9C_COMMAND_CHUNK_SECTION_VS_CONST_I, source.vsIntConstants) ||
+      !validConstant(D9C_COMMAND_CHUNK_SECTION_VS_CONST_B, source.vsBoolConstants) ||
+      !validConstant(D9C_COMMAND_CHUNK_SECTION_PS_CONST_F, source.psFloatConstants) ||
+      !validConstant(D9C_COMMAND_CHUNK_SECTION_PS_CONST_I, source.psIntConstants) ||
+      !validConstant(D9C_COMMAND_CHUNK_SECTION_PS_CONST_B, source.psBoolConstants)) {
     return false;
   }
 
   auto draw = planDrawHeader(source, flags);
   draw.sectionCount = count;
   draw.sectionTableOffset = sizeof(draw);
-  draw.sectionPayloadOffset =
-      sizeof(draw) + count * sizeof(D9CCommandChunkWireSectionDesc);
+  draw.sectionPayloadOffset = sizeof(draw) + count * sizeof(D9CCommandChunkWireSectionDesc);
   if (!builder.beginRecord(type) || !builder.appendPayloadValue(draw)) {
     return false;
   }
-  std::array<D9CCommandChunkWireSectionDesc,
-             D9C_COMMAND_CHUNK_SECTION_COUNT> descs{};
+  std::array<D9CCommandChunkWireSectionDesc, D9C_COMMAND_CHUNK_SECTION_COUNT> descs{};
   if (!builder.appendSectionTable(
-          std::span<const D9CCommandChunkWireSectionDesc>(descs.data(),
-                                                          count))) {
+          std::span<const D9CCommandChunkWireSectionDesc>(descs.data(), count))) {
     return false;
   }
 
@@ -607,15 +530,13 @@ bool appendSparsePlanRecordWithSources(
   auto emitRenderStateSec = [&](const auto& renderStates) noexcept {
     return renderStates.size() == source.renderStateCount &&
            appendVisitedSection<D9CCommandChunkWireRenderState>(
-               builder, D9C_COMMAND_CHUNK_SECTION_RENDER_STATE,
-               source.renderStateCount,
+               builder, D9C_COMMAND_CHUNK_SECTION_RENDER_STATE, source.renderStateCount,
                [&](const auto& emit) noexcept {
                  bool ok = true;
-                 renderStates.forEach(
-                     [&](RenderStateSlot state, std::uint32_t value) noexcept {
-                       ok = ok && emit(D9CCommandChunkWireRenderState{
-                           .state = rawSlot(state), .value = value});
-                     });
+                 renderStates.forEach([&](RenderStateSlot state, std::uint32_t value) noexcept {
+                   ok = ok && emit(D9CCommandChunkWireRenderState{.state = rawSlot(state),
+                                                                  .value = value});
+                 });
                  return ok;
                },
                descs, sectionIndex);
@@ -627,18 +548,15 @@ bool appendSparsePlanRecordWithSources(
   }
 
   if (!appendVisitedSection<D9CCommandChunkWireTextureBinding>(
-          builder, D9C_COMMAND_CHUNK_SECTION_TEXTURE,
-          std::popcount(source.textureMask),
+          builder, D9C_COMMAND_CHUNK_SECTION_TEXTURE, std::popcount(source.textureMask),
           [&](const auto& emit) noexcept {
-            for (std::uint32_t slot = 0u;
-                 slot < D9C_DRAW_PACKET_MAX_TEXTURES; ++slot) {
+            for (std::uint32_t slot = 0u; slot < D9C_DRAW_PACKET_MAX_TEXTURES; ++slot) {
               if ((source.textureMask & (1u << slot)) == 0u) continue;
               D9CCommandChunkWireTextureBinding value{};
               value.slot = slot;
               value.valid = 1u;
               if (!appendNullableHandle(builder, bindings.textures[slot],
-                                        D9C_CHUNK_HANDLE_KIND_TEXTURE,
-                                        value.handleIndex) ||
+                                        D9C_CHUNK_HANDLE_KIND_TEXTURE, value.handleIndex) ||
                   !emit(value)) {
                 return false;
               }
@@ -647,11 +565,9 @@ bool appendSparsePlanRecordWithSources(
           },
           descs, sectionIndex) ||
       !appendVisitedSection<D9CCommandChunkWireStreamBinding>(
-          builder, D9C_COMMAND_CHUNK_SECTION_STREAM,
-          std::popcount(destination.streamMask),
+          builder, D9C_COMMAND_CHUNK_SECTION_STREAM, std::popcount(destination.streamMask),
           [&](const auto& emit) noexcept {
-            for (std::uint32_t slot = 0u;
-                 slot < D9C_DRAW_PACKET_MAX_STREAMS; ++slot) {
+            for (std::uint32_t slot = 0u; slot < D9C_DRAW_PACKET_MAX_STREAMS; ++slot) {
               if ((destination.streamMask & (1u << slot)) == 0u) continue;
               D9CCommandChunkWireStreamBinding value{};
               value.slot = slot;
@@ -660,8 +576,7 @@ bool appendSparsePlanRecordWithSources(
               value.stride = bindings.streams[slot].stride;
               value.frequency = bindings.streamFrequencies[slot];
               if (!appendNullableHandle(builder, bindings.streams[slot].buffer,
-                                        D9C_CHUNK_HANDLE_KIND_BUFFER,
-                                        value.handleIndex) ||
+                                        D9C_CHUNK_HANDLE_KIND_BUFFER, value.handleIndex) ||
                   !emit(value)) {
                 return false;
               }
@@ -670,8 +585,7 @@ bool appendSparsePlanRecordWithSources(
           },
           descs, sectionIndex) ||
       !appendVisitedSection<D9CCommandChunkWireShaderBinding>(
-          builder, D9C_COMMAND_CHUNK_SECTION_SHADER,
-          std::popcount(source.shaderMask),
+          builder, D9C_COMMAND_CHUNK_SECTION_SHADER, std::popcount(source.shaderMask),
           [&](const auto& emit) noexcept {
             for (std::uint32_t stage = 0u; stage < 2u; ++stage) {
               if ((source.shaderMask & (1u << stage)) == 0u) continue;
@@ -679,8 +593,7 @@ bool appendSparsePlanRecordWithSources(
               value.stage = stage;
               value.valid = 1u;
               const auto& source = stage == 0u ? bindings.vs : bindings.ps;
-              if (!appendNullableHandle(builder, source,
-                                        D9C_CHUNK_HANDLE_KIND_SHADER,
+              if (!appendNullableHandle(builder, source, D9C_CHUNK_HANDLE_KIND_SHADER,
                                         value.handleIndex) ||
                   !emit(value)) {
                 return false;
@@ -694,18 +607,15 @@ bool appendSparsePlanRecordWithSources(
   }
 
   if (!appendVisitedSection<D9CCommandChunkWireVertexInput>(
-          builder, D9C_COMMAND_CHUNK_SECTION_VERTEX_INPUT,
-          source.vertexInput ? 1u : 0u,
+          builder, D9C_COMMAND_CHUNK_SECTION_VERTEX_INPUT, source.vertexInput ? 1u : 0u,
           [&](const auto& emit) noexcept {
             D9CCommandChunkWireVertexInput value{};
             value.valid = 1u;
             value.kind = source.vertexInputKind;
             value.value = bindings.fvf;
             value.handleIndex = D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX;
-            if (value.kind ==
-                    D9C_COMMAND_CHUNK_VERTEX_INPUT_DECLARATION &&
-                !appendNullableHandle(builder, bindings.vdecl,
-                                      D9C_CHUNK_HANDLE_KIND_VERTEX_DECL,
+            if (value.kind == D9C_COMMAND_CHUNK_VERTEX_INPUT_DECLARATION &&
+                !appendNullableHandle(builder, bindings.vdecl, D9C_CHUNK_HANDLE_KIND_VERTEX_DECL,
                                       value.handleIndex)) {
               return false;
             }
@@ -713,29 +623,25 @@ bool appendSparsePlanRecordWithSources(
           },
           descs, sectionIndex) ||
       !appendVisitedSection<D9CCommandChunkWireIndexBinding>(
-          builder, D9C_COMMAND_CHUNK_SECTION_INDEX_BUFFER,
-          destination.indexBuffer ? 1u : 0u,
+          builder, D9C_COMMAND_CHUNK_SECTION_INDEX_BUFFER, destination.indexBuffer ? 1u : 0u,
           [&](const auto& emit) noexcept {
             D9CCommandChunkWireIndexBinding value{};
             value.valid = 1u;
-            return appendNullableHandle(builder, bindings.indexBuffer,
-                                        D9C_CHUNK_HANDLE_KIND_BUFFER,
-                                        value.handleIndex) && emit(value);
+            return appendNullableHandle(builder, bindings.indexBuffer, D9C_CHUNK_HANDLE_KIND_BUFFER,
+                                        value.handleIndex) &&
+                   emit(value);
           },
           descs, sectionIndex) ||
       !appendVisitedSection<D9CCommandChunkWireRenderTargetBinding>(
-          builder, D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET,
-          std::popcount(source.renderTargetMask),
+          builder, D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET, std::popcount(source.renderTargetMask),
           [&](const auto& emit) noexcept {
-            for (std::uint32_t slot = 0u;
-                 slot < D9C_DRAW_PACKET_MAX_RENDER_TARGETS; ++slot) {
+            for (std::uint32_t slot = 0u; slot < D9C_DRAW_PACKET_MAX_RENDER_TARGETS; ++slot) {
               if ((source.renderTargetMask & (1u << slot)) == 0u) continue;
               D9CCommandChunkWireRenderTargetBinding value{};
               value.slot = slot;
               value.valid = 1u;
               if (!appendNullableHandle(builder, bindings.renderTargets[slot],
-                                        D9C_CHUNK_HANDLE_KIND_SURFACE,
-                                        value.handleIndex) ||
+                                        D9C_CHUNK_HANDLE_KIND_SURFACE, value.handleIndex) ||
                   !emit(value)) {
                 return false;
               }
@@ -744,14 +650,13 @@ bool appendSparsePlanRecordWithSources(
           },
           descs, sectionIndex) ||
       !appendVisitedSection<D9CCommandChunkWireDepthStencilBinding>(
-          builder, D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL,
-          source.depthStencil ? 1u : 0u,
+          builder, D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL, source.depthStencil ? 1u : 0u,
           [&](const auto& emit) noexcept {
             D9CCommandChunkWireDepthStencilBinding value{};
             value.valid = 1u;
             return appendNullableHandle(builder, bindings.depthStencil,
-                                        D9C_CHUNK_HANDLE_KIND_SURFACE,
-                                        value.handleIndex) && emit(value);
+                                        D9C_CHUNK_HANDLE_KIND_SURFACE, value.handleIndex) &&
+                   emit(value);
           },
           descs, sectionIndex)) {
     builder.rollbackRecord();
@@ -759,38 +664,30 @@ bool appendSparsePlanRecordWithSources(
   }
 
   if (!appendVisitedSection<D9CViewport>(
-          builder, D9C_COMMAND_CHUNK_SECTION_VIEWPORT,
-          source.viewport ? 1u : 0u,
-          [&](const auto& emit) noexcept {
-            return emit(shadow.viewportShadow());
-          }, descs, sectionIndex) ||
+          builder, D9C_COMMAND_CHUNK_SECTION_VIEWPORT, source.viewport ? 1u : 0u,
+          [&](const auto& emit) noexcept { return emit(shadow.viewportShadow()); }, descs,
+          sectionIndex) ||
       !appendVisitedSection<D9CRect>(
-          builder, D9C_COMMAND_CHUNK_SECTION_SCISSOR,
-          source.scissor ? 1u : 0u,
-          [&](const auto& emit) noexcept {
-            return emit(shadow.scissorShadow());
-          }, descs, sectionIndex) ||
+          builder, D9C_COMMAND_CHUNK_SECTION_SCISSOR, source.scissor ? 1u : 0u,
+          [&](const auto& emit) noexcept { return emit(shadow.scissorShadow()); }, descs,
+          sectionIndex) ||
       !appendVisitedSection<D9CMaterial>(
-          builder, D9C_COMMAND_CHUNK_SECTION_MATERIAL,
-          source.material ? 1u : 0u,
-          [&](const auto& emit) noexcept {
-            return emit(shadow.materialShadow());
-          }, descs, sectionIndex) ||
+          builder, D9C_COMMAND_CHUNK_SECTION_MATERIAL, source.material ? 1u : 0u,
+          [&](const auto& emit) noexcept { return emit(shadow.materialShadow()); }, descs,
+          sectionIndex) ||
       !appendVisitedSection<D9CCommandChunkWireClipPlane>(
-          builder, D9C_COMMAND_CHUNK_SECTION_CLIP_PLANE,
-          std::popcount(source.clipPlaneMask),
+          builder, D9C_COMMAND_CHUNK_SECTION_CLIP_PLANE, std::popcount(source.clipPlaneMask),
           [&](const auto& emit) noexcept {
             for (std::uint32_t slot = 0u; slot < 6u; ++slot) {
               if ((source.clipPlaneMask & (1u << slot)) == 0u) continue;
               D9CCommandChunkWireClipPlane value{};
               value.slot = slot;
-              std::memcpy(value.values,
-                          &shadow.clipPlaneShadow()[slot * 4u],
-                          sizeof(value.values));
+              std::memcpy(value.values, &shadow.clipPlaneShadow()[slot * 4u], sizeof(value.values));
               if (!emit(value)) return false;
             }
             return true;
-          }, descs, sectionIndex)) {
+          },
+          descs, sectionIndex)) {
     builder.rollbackRecord();
     return false;
   }
@@ -802,45 +699,42 @@ bool appendSparsePlanRecordWithSources(
                source.textureStageStateCount,
                [&](const auto& emit) noexcept {
                  bool ok = true;
-                 textureStageStates.forEach(
-                     [&](TextureStageIndex stage, TextureStageStateType type,
-                         std::uint32_t value) noexcept {
-                       ok = ok && emit(D9CDrawPacketTextureStageState{
-                           rawSlot(stage), rawSlot(type), value});
-                     });
+                 textureStageStates.forEach([&](TextureStageIndex stage, TextureStageStateType type,
+                                                std::uint32_t value) noexcept {
+                   ok = ok &&
+                        emit(D9CDrawPacketTextureStageState{rawSlot(stage), rawSlot(type), value});
+                 });
                  return ok;
-               }, descs, sectionIndex);
+               },
+               descs, sectionIndex);
   };
   auto emitSamplerSec = [&](const auto& samplerStates) noexcept {
     return samplerStates.size() == source.samplerStateCount &&
            appendVisitedSection<D9CDrawPacketSamplerState>(
-               builder, D9C_COMMAND_CHUNK_SECTION_SAMPLER_STATE,
-               source.samplerStateCount,
+               builder, D9C_COMMAND_CHUNK_SECTION_SAMPLER_STATE, source.samplerStateCount,
                [&](const auto& emit) noexcept {
                  bool ok = true;
-                 samplerStates.forEach(
-                     [&](SamplerIndex sampler, SamplerStateType type,
-                         std::uint32_t value) noexcept {
-                       ok = ok && emit(D9CDrawPacketSamplerState{
-                           rawSlot(sampler), rawSlot(type), value});
-                     });
+                 samplerStates.forEach([&](SamplerIndex sampler, SamplerStateType type,
+                                           std::uint32_t value) noexcept {
+                   ok = ok &&
+                        emit(D9CDrawPacketSamplerState{rawSlot(sampler), rawSlot(type), value});
+                 });
                  return ok;
-               }, descs, sectionIndex);
+               },
+               descs, sectionIndex);
   };
   auto emitTransformSec = [&](const auto& transforms) noexcept {
     return transforms.size() == source.transformCount &&
            appendVisitedSection<D9CDrawPacketTransform>(
-               builder, D9C_COMMAND_CHUNK_SECTION_TRANSFORM,
-               source.transformCount,
+               builder, D9C_COMMAND_CHUNK_SECTION_TRANSFORM, source.transformCount,
                [&](const auto& emit) noexcept {
                  bool ok = true;
-                 transforms.forEach(
-                     [&](TransformState state, const D9CMatrix& matrix) noexcept {
-                       ok = ok && emit(D9CDrawPacketTransform{
-                           rawSlot(state), 0u, matrix});
-                     });
+                 transforms.forEach([&](TransformState state, const D9CMatrix& matrix) noexcept {
+                   ok = ok && emit(D9CDrawPacketTransform{rawSlot(state), 0u, matrix});
+                 });
                  return ok;
-               }, descs, sectionIndex);
+               },
+               descs, sectionIndex);
   };
   if (!(source.fullSnapshot ? emitTssSec(shadow.tssShadowTyped())
                             : emitTssSec(shadow.pendingTssTyped())) ||
@@ -849,55 +743,49 @@ bool appendSparsePlanRecordWithSources(
       !(source.fullSnapshot ? emitTransformSec(shadow.transformShadowTyped())
                             : emitTransformSec(shadow.pendingTransformsTyped())) ||
       !appendVisitedSection<D9CCommandChunkWireLight>(
-          builder, D9C_COMMAND_CHUNK_SECTION_LIGHT,
-          std::popcount(source.lightMask),
+          builder, D9C_COMMAND_CHUNK_SECTION_LIGHT, std::popcount(source.lightMask),
           [&](const auto& emit) noexcept {
-            for (std::uint32_t slot = 0u;
-                 slot < D9C_DRAW_PACKET_MAX_LIGHTS; ++slot) {
+            for (std::uint32_t slot = 0u; slot < D9C_DRAW_PACKET_MAX_LIGHTS; ++slot) {
               if ((source.lightMask & (1u << slot)) == 0u) continue;
               if (!emit(D9CCommandChunkWireLight{
-                      .slot = slot,
-                      .reserved0 = 0u,
-                      .light = shadow.lightShadow()[slot]})) {
+                      .slot = slot, .reserved0 = 0u, .light = shadow.lightShadow()[slot]})) {
                 return false;
               }
             }
             return true;
-          }, descs, sectionIndex) ||
+          },
+          descs, sectionIndex) ||
       !appendVisitedSection<D9CCommandChunkWireLightEnable>(
-          builder, D9C_COMMAND_CHUNK_SECTION_LIGHT_ENABLE,
-          std::popcount(source.lightEnableMask),
+          builder, D9C_COMMAND_CHUNK_SECTION_LIGHT_ENABLE, std::popcount(source.lightEnableMask),
           [&](const auto& emit) noexcept {
-            const std::uint32_t lightEnableSource = source.fullSnapshot
-                ? shadow.lightEnableShadow()
-                : shadow.pendingLightEnableMask();
-            for (std::uint32_t slot = 0u;
-                 slot < D9C_DRAW_PACKET_MAX_LIGHTS; ++slot) {
+            const std::uint32_t lightEnableSource =
+                source.fullSnapshot ? shadow.lightEnableShadow() : shadow.pendingLightEnableMask();
+            for (std::uint32_t slot = 0u; slot < D9C_DRAW_PACKET_MAX_LIGHTS; ++slot) {
               if ((source.lightEnableMask & (1u << slot)) == 0u) continue;
               if (!emit(D9CCommandChunkWireLightEnable{
-                      .slot = slot,
-                      .enabled = (lightEnableSource & (1u << slot)) != 0u})) {
+                      .slot = slot, .enabled = (lightEnableSource & (1u << slot)) != 0u})) {
                 return false;
               }
             }
             return true;
-          }, descs, sectionIndex) ||
-      !appendConstantSection(builder, D9C_COMMAND_CHUNK_SECTION_VS_CONST_F,
-                             source.vsFloatConstants, descs, sectionIndex) ||
-      !appendConstantSection(builder, D9C_COMMAND_CHUNK_SECTION_VS_CONST_I,
-                             source.vsIntConstants, descs, sectionIndex) ||
-      !appendConstantSection(builder, D9C_COMMAND_CHUNK_SECTION_VS_CONST_B,
-                             source.vsBoolConstants, descs, sectionIndex) ||
-      !appendConstantSection(builder, D9C_COMMAND_CHUNK_SECTION_PS_CONST_F,
-                             source.psFloatConstants, descs, sectionIndex) ||
-      !appendConstantSection(builder, D9C_COMMAND_CHUNK_SECTION_PS_CONST_I,
-                             source.psIntConstants, descs, sectionIndex) ||
-      !appendConstantSection(builder, D9C_COMMAND_CHUNK_SECTION_PS_CONST_B,
-                             source.psBoolConstants, descs, sectionIndex) ||
-      !appendRawSection(builder, D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA,
-                        source.payloads.upIndex, descs, sectionIndex) ||
-      !appendRawSection(builder, D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA,
-                        source.payloads.upVertex, descs, sectionIndex)) {
+          },
+          descs, sectionIndex) ||
+      !appendConstantSection(builder, D9C_COMMAND_CHUNK_SECTION_VS_CONST_F, source.vsFloatConstants,
+                             descs, sectionIndex) ||
+      !appendConstantSection(builder, D9C_COMMAND_CHUNK_SECTION_VS_CONST_I, source.vsIntConstants,
+                             descs, sectionIndex) ||
+      !appendConstantSection(builder, D9C_COMMAND_CHUNK_SECTION_VS_CONST_B, source.vsBoolConstants,
+                             descs, sectionIndex) ||
+      !appendConstantSection(builder, D9C_COMMAND_CHUNK_SECTION_PS_CONST_F, source.psFloatConstants,
+                             descs, sectionIndex) ||
+      !appendConstantSection(builder, D9C_COMMAND_CHUNK_SECTION_PS_CONST_I, source.psIntConstants,
+                             descs, sectionIndex) ||
+      !appendConstantSection(builder, D9C_COMMAND_CHUNK_SECTION_PS_CONST_B, source.psBoolConstants,
+                             descs, sectionIndex) ||
+      !appendRawSection(builder, D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA, source.payloads.upIndex,
+                        descs, sectionIndex) ||
+      !appendRawSection(builder, D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA, source.payloads.upVertex,
+                        descs, sectionIndex)) {
     builder.rollbackRecord();
     return false;
   }
@@ -905,8 +793,7 @@ bool appendSparsePlanRecordWithSources(
   if (sectionIndex != count ||
       !builder.overwriteSectionTable(
           draw.sectionTableOffset,
-          std::span<const D9CCommandChunkWireSectionDesc>(descs.data(),
-                                                          count)) ||
+          std::span<const D9CCommandChunkWireSectionDesc>(descs.data(), count)) ||
       !builder.commitRecord()) {
     builder.rollbackRecord();
     return false;
@@ -914,45 +801,32 @@ bool appendSparsePlanRecordWithSources(
   return true;
 }
 
-bool appendSparsePlanRecord(const RecorderLockCapability& access,
-                            CommandChunkBuilder& builder,
-                            std::uint32_t type,
-                            std::uint32_t flags,
-                            const SparseStatePlan& plan,
+bool appendSparsePlanRecord(const RecorderLockCapability& access, CommandChunkBuilder& builder,
+                            std::uint32_t type, std::uint32_t flags, const SparseStatePlan& plan,
                             const SparseStatePlan::SourceFacts& source,
-                            const SparseStatePlan::DestinationFacts& destination)
-    noexcept {
+                            const SparseStatePlan::DestinationFacts& destination) noexcept {
   bool appended = false;
-  return plan.withEmitSources(
-      access,
-      [&](const PeHotStateShadow& shadow,
-          const PeBindingView& bindings) noexcept {
-        appended = appendSparsePlanRecordWithSources(
-            builder, type, flags, source, destination, shadow, bindings);
-      }) && appended;
+  return plan.withEmitSources(access, [&](const PeHotStateShadow& shadow,
+                                          const PeBindingView& bindings) noexcept {
+    appended = appendSparsePlanRecordWithSources(builder, type, flags, source, destination, shadow,
+                                                 bindings);
+  }) && appended;
 }
 
 }  // namespace
 
-bool appendSparseStatePlan(const RecorderLockCapability& access,
-                           CommandChunkBuilder& builder,
-                           std::uint32_t type,
-                           const SparseStatePlan& plan) noexcept {
+bool appendSparseStatePlan(const RecorderLockCapability& access, CommandChunkBuilder& builder,
+                           std::uint32_t type, const SparseStatePlan& plan) noexcept {
   const auto* const source = plan.source(access);
-  return source && appendSparsePlanRecord(access, builder, type,
-                                           source->drawFlags, plan, *source,
-                                           plan.destination());
+  return source && appendSparsePlanRecord(access, builder, type, source->drawFlags, plan, *source,
+                                          plan.destination());
 }
 
-bool appendApplyStatePlan(const RecorderLockCapability& access,
-                          CommandChunkBuilder& builder,
-                          std::uint32_t flags,
-                          const SparseStatePlan& plan) noexcept {
+bool appendApplyStatePlan(const RecorderLockCapability& access, CommandChunkBuilder& builder,
+                          std::uint32_t flags, const SparseStatePlan& plan) noexcept {
   const auto* const source = plan.source(access);
-  return source &&
-         appendSparsePlanRecord(access, builder,
-                                D9C_COMMAND_RECORD_APPLY_STATE, flags, plan,
-                                *source, plan.destination());
+  return source && appendSparsePlanRecord(access, builder, D9C_COMMAND_RECORD_APPLY_STATE, flags,
+                                          plan, *source, plan.destination());
 }
 
 }  // namespace dxmt9::d3d9::pe

@@ -30,18 +30,19 @@ std::uint32_t vsyncOffDefaultFrameLatency() noexcept {
     char* end = nullptr;
     const unsigned long parsed = std::strtoul(env, &end, 10);
     if (end == env || parsed == 0ul) return core::kDefaultFrameLatency;
-    return static_cast<std::uint32_t>(
-        std::clamp<unsigned long>(parsed, 1ul, 3ul));
+    return static_cast<std::uint32_t>(std::clamp<unsigned long>(parsed, 1ul, 3ul));
   }();
   return value;
 }
-}
+}  // namespace
 CommandQueue::CommandQueue(WMT::Device device, core::BackendLimits limits)
-    : queryQueueIdentity_(nextQueueIdentity.fetch_add(1)), device_(device),
+    : queryQueueIdentity_(nextQueueIdentity.fetch_add(1)),
+      device_(device),
       limits_(limits),
       shaderArchive_(archive_prewarm::resolveMode() == archive_prewarm::Mode::Full
-          ? shaders::Archive() : shaders::Archive(device, archive_prewarm::resolveArchivePath(
-              device, archive_prewarm::resolveMode()))) {
+                         ? shaders::Archive()
+                         : shaders::Archive(device, archive_prewarm::resolveArchivePath(
+                                                        device, archive_prewarm::resolveMode()))) {
   if (!device_) return;
   const auto mode = archive_prewarm::resolveMode();
   if (mode == archive_prewarm::Mode::Full)
@@ -85,8 +86,9 @@ CommandQueue::~CommandQueue() {
   metal4_.reset();
   residencySet_.shutdown();
 }
-CommandQueue::TransientBufferReservation CommandQueue::reserveTransientBuffer(
-    std::size_t size, std::size_t alignment, std::uint64_t seqId) {
+CommandQueue::TransientBufferReservation CommandQueue::reserveTransientBuffer(std::size_t size,
+                                                                              std::size_t alignment,
+                                                                              std::uint64_t seqId) {
   return transientArena_.reserveBuffer(size, alignment, seqId, completedSeqIdAcquire());
 }
 void* CommandQueue::mapBuffer(core::BufferHandle handle, std::uint32_t flags) {
@@ -98,8 +100,13 @@ bool CommandQueue::readbackSurface(const core::ReadbackDesc& desc, core::Readbac
   if (!drainDirectEncodeQueue()) return false;
   return encoders::readbackSurface(*this, pool_, device_, limits_, desc, pixels);
 }
-void CommandQueue::submitFlush() { (void)drainDirectEncodeQueue(); }
-core::HResult CommandQueue::waitForVBlank() { submitFlush(); return core::D3D_OK; }
+void CommandQueue::submitFlush() {
+  (void)drainDirectEncodeQueue();
+}
+core::HResult CommandQueue::waitForVBlank() {
+  submitFlush();
+  return core::D3D_OK;
+}
 query::Progress CommandQueue::queryProgress() noexcept {
   const auto p = directEncodeQueue_.queryProgressFast();
   return {queryQueueIdentity_, p.lastAdmittedSeqId, p.completedSeqId, p.failStop};
@@ -121,24 +128,22 @@ query::Poll CommandQueue::pollQueryFence(const query::EndReceipt& receipt, bool 
   }
   return query::classifyEnd(receipt, queryProgress());
 }
-void CommandQueue::waitPresentOrdinalBoundary(std::uint64_t ordinal,
-    std::uint32_t latency, std::uint32_t, bool displaySyncEnabled) {
+void CommandQueue::waitPresentOrdinalBoundary(std::uint64_t ordinal, std::uint32_t latency,
+                                              std::uint32_t, bool displaySyncEnabled) {
   const std::uint32_t effectiveLatency =
-      (!displaySyncEnabled && latency == core::kDefaultFrameLatency)
-          ? vsyncOffDefaultFrameLatency()
-          : latency;
+      (!displaySyncEnabled && latency == core::kDefaultFrameLatency) ? vsyncOffDefaultFrameLatency()
+                                                                     : latency;
   const auto target = presentOrdinalBoundaryTarget(ordinal, effectiveLatency);
   if (target == 0) return;
   std::unique_lock lock(mutex_);
   if (completedPresentOrdinal_ >= target || presentOrdinalAborted_ || stop_) return;
   perf::countPresentOrdinalBoundaryWait();
   const auto begin = std::chrono::steady_clock::now();
-  presentCompletedCv_.wait(lock, [&] {
-    return completedPresentOrdinal_ >= target || presentOrdinalAborted_ || stop_;
-  });
+  presentCompletedCv_.wait(
+      lock, [&] { return completedPresentOrdinal_ >= target || presentOrdinalAborted_ || stop_; });
   perf::countPresentOrdinalBoundaryWaitNs(static_cast<std::uint64_t>(
-      std::chrono::duration_cast<std::chrono::nanoseconds>(
-          std::chrono::steady_clock::now() - begin).count()));
+      std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - begin)
+          .count()));
 }
 void CommandQueue::abortPresentOrdinalWaits() {
   std::lock_guard lock(mutex_);
@@ -162,7 +167,7 @@ wsi::QuiescenceDisposition CommandQueue::beginWsiQuiescence() noexcept {
     wsiQuiescenceActive_ = true;
   }
   return drainDirectEncodeQueue() ? wsi::QuiescenceDisposition::Complete
-      : wsi::QuiescenceDisposition::QueueStopped;
+                                  : wsi::QuiescenceDisposition::QueueStopped;
 }
 wsi::QuiescenceDisposition CommandQueue::beginFinalWsiQuiescence() noexcept {
   return beginWsiQuiescence();
@@ -171,29 +176,21 @@ void CommandQueue::endWsiQuiescence() noexcept {
   std::lock_guard lock(mutex_);
   wsiQuiescenceActive_ = false;
 }
-void CommandQueue::uploadTextureLevel(core::TextureHandle handle,
-                                        std::uint32_t level,
-                                        std::uint32_t width,
-                                        std::uint32_t height,
-                                        std::uint32_t depth,
-                                        std::uint32_t pitch,
-                                        std::uint32_t slicePitch,
-                                        std::span<const std::uint8_t> bytes) {
+void CommandQueue::uploadTextureLevel(core::TextureHandle handle, std::uint32_t level,
+                                      std::uint32_t width, std::uint32_t height,
+                                      std::uint32_t depth, std::uint32_t pitch,
+                                      std::uint32_t slicePitch,
+                                      std::span<const std::uint8_t> bytes) {
   if (initializer_) {
-    initializer_->uploadTextureLevel(handle, level, width, height, depth, pitch,
-                                     slicePitch, bytes);
+    initializer_->uploadTextureLevel(handle, level, width, height, depth, pitch, slicePitch, bytes);
   }
 }
 
-bool CommandQueue::readbackManagedTextureLevel(
-    core::TextureHandle handle,
-    std::uint32_t level,
-    std::uint32_t width,
-    std::uint32_t height,
-    std::uint32_t depth,
-    std::uint32_t pitch,
-    std::uint32_t slicePitch,
-    std::span<std::uint8_t> dst) {
+bool CommandQueue::readbackManagedTextureLevel(core::TextureHandle handle, std::uint32_t level,
+                                               std::uint32_t width, std::uint32_t height,
+                                               std::uint32_t depth, std::uint32_t pitch,
+                                               std::uint32_t slicePitch,
+                                               std::span<std::uint8_t> dst) {
   if (!handle || !metal4_ || !pool_.hasUnifiedMemory()) {
     return false;
   }
@@ -204,8 +201,8 @@ bool CommandQueue::readbackManagedTextureLevel(
   if (uploads.didFlush || uploads.value > 0) {
     metal4_->waitUntilIdle();
   }
-  return pool_.readbackSharedTextureLevel(
-      handle, level, width, height, depth, pitch, slicePitch, dst);
+  return pool_.readbackSharedTextureLevel(handle, level, width, height, depth, pitch, slicePitch,
+                                          dst);
 }
 
 void CommandQueue::initializeTextureZero(core::TextureHandle handle) {
@@ -238,22 +235,15 @@ bool CommandQueue::hasPendingInitializerUploads() const noexcept {
 
 namespace {
 
-bool encodeInlineTextureTrampoline(
-    void* encoderCtx,
-    core::TextureHandle handle,
-    std::uint32_t level,
-    std::uint32_t width,
-    std::uint32_t height,
-    std::uint32_t depth,
-    std::uint32_t pitch,
-    std::uint32_t slicePitch,
-    const std::uint8_t* bytes,
-    std::size_t byteCount) noexcept {
+bool encodeInlineTextureTrampoline(void* encoderCtx, core::TextureHandle handle,
+                                   std::uint32_t level, std::uint32_t width, std::uint32_t height,
+                                   std::uint32_t depth, std::uint32_t pitch,
+                                   std::uint32_t slicePitch, const std::uint8_t* bytes,
+                                   std::size_t byteCount) noexcept {
   auto* ops = static_cast<direct_wire::MetalDirectBackendOps*>(encoderCtx);
   return ops != nullptr &&
-      ops->encodeInlineTextureUpload(
-          handle, level, width, height, depth, pitch, slicePitch,
-          std::span<const std::uint8_t>(bytes, byteCount));
+         ops->encodeInlineTextureUpload(handle, level, width, height, depth, pitch, slicePitch,
+                                        std::span<const std::uint8_t>(bytes, byteCount));
 }
 
 }  // namespace
@@ -266,8 +256,7 @@ bool CommandQueue::drainDirectEncodeQueue() {
   const auto target = progress.lastAdmittedSeqId;
   // Every admitted chunk commits a tail CB that publishes this waterline.
   // CPU-only managed mutations are already covered by waitDrained().
-  if (completedSeqIdAcquire() < target ||
-      orphanCbActive_.load(std::memory_order_acquire) ||
+  if (completedSeqIdAcquire() < target || orphanCbActive_.load(std::memory_order_acquire) ||
       orphanBlitCompleted_.load(std::memory_order_acquire) <
           orphanBlitSubmitted_.load(std::memory_order_acquire)) {
     directEncodeQueue_.requestFlush();
@@ -280,11 +269,10 @@ bool CommandQueue::drainDirectEncodeQueue() {
              queryPendingTerminal_.load();
     });
   }
-  return !directEncodeQueue_.progress().failStop &&
-      completedSeqIdAcquire() >= target &&
-      !orphanCbActive_.load(std::memory_order_acquire) &&
-      orphanBlitCompleted_.load(std::memory_order_acquire) >=
-          orphanBlitSubmitted_.load(std::memory_order_acquire);
+  return !directEncodeQueue_.progress().failStop && completedSeqIdAcquire() >= target &&
+         !orphanCbActive_.load(std::memory_order_acquire) &&
+         orphanBlitCompleted_.load(std::memory_order_acquire) >=
+             orphanBlitSubmitted_.load(std::memory_order_acquire);
 }
 
 void CommandQueue::noteOrphanBlitSubmitted() noexcept {
@@ -310,28 +298,28 @@ bool CommandQueue::waitDirectEncodeSeq(std::uint64_t waitSeq) {
   if (completedSeqIdAcquire() < waitSeq) {
     directEncodeQueue_.requestFlush();
     std::unique_lock lock(mutex_);
-    presentCompletedCv_.wait(lock, [&] {
-      return completedSeqIdAcquire() >= waitSeq || queryPendingTerminal_.load();
-    });
+    presentCompletedCv_.wait(
+        lock, [&] { return completedSeqIdAcquire() >= waitSeq || queryPendingTerminal_.load(); });
   }
   return !directEncodeQueue_.isStoppedOrFailStoppedFast() && completedSeqIdAcquire() >= waitSeq;
 }
 
-void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present,
-    std::uint64_t ordinal, bool succeeded) {
+void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present, std::uint64_t ordinal,
+                                           bool succeeded) {
   if (!succeeded) {
     std::lock_guard lock(mutex_);
     util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
-        "completion failed seq=%llu present=%u ordinal=%llu",
-        static_cast<unsigned long long>(seq), present, static_cast<unsigned long long>(ordinal));
+               "completion failed seq=%llu present=%u ordinal=%llu",
+               static_cast<unsigned long long>(seq), present,
+               static_cast<unsigned long long>(ordinal));
     directEncodeQueue_.enterFailStop();
     queryPendingTerminal_.store(true, std::memory_order_release);
     presentOrdinalAborted_ = true;
     presentCompletedCv_.notify_all();
     return;
   }
-  if (!directEncodeQueue_.advanceWaterlineAndRetire(seq,
-      present ? seq : directEncodeQueue_.presentCompletedSeqIdFast())) {
+  if (!directEncodeQueue_.advanceWaterlineAndRetire(
+          seq, present ? seq : directEncodeQueue_.presentCompletedSeqIdFast())) {
     return;
   }
   {
@@ -390,7 +378,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
     directEncodeQueue_.markFailedPrefixDrainedFrom(first);
     const auto progress = directEncodeQueue_.progress();
     directEncodeQueue_.advanceWaterlineAndRetire(progress.completedSeqId,
-        progress.presentCompletedSeqId);
+                                                 progress.presentCompletedSeqId);
   };
   const auto flushDeferred = [&]() -> bool {
     if (!lastDeferredSeq) {
@@ -432,8 +420,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
   while (true) {
     if (lastDeferredSeq != 0 || ops.hasActiveCommandBuffer()) {
       const auto dq = directEncodeQueue_.dequeueNextWireChunkForDeferred(
-          item, std::chrono::milliseconds(kDeferredCbTimeoutMs),
-          lastDeferredSeq, false);
+          item, std::chrono::milliseconds(kDeferredCbTimeoutMs), lastDeferredSeq, false);
       if (dq == direct_wire::DequeueStatus::FlushRequested ||
           dq == direct_wire::DequeueStatus::Timeout) {
         if (!flushDeferred()) return;
@@ -467,8 +454,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
       std::uint64_t copiedBytes = 0u;
       if (valid) {
         for (const auto& c : upload->copies) {
-          if (c.srcOffset > upload->ringCapacity ||
-              c.size > upload->ringCapacity - c.srcOffset ||
+          if (c.srcOffset > upload->ringCapacity || c.size > upload->ringCapacity - c.srcOffset ||
               (c.size != 0u && (!c.dst || !upload->ringData))) {
             valid = false;
             break;
@@ -488,10 +474,9 @@ void CommandQueue::runDirectWireEncodeLoop() {
                 static_cast<std::size_t>(copiedBytes));
           }
         }
-        if (upload->ringHeader &&
-            upload->advanceConsumerOffset < upload->ringCapacity) {
-          __atomic_store_n(&upload->ringHeader->consumerOffset,
-                           upload->advanceConsumerOffset, __ATOMIC_RELEASE);
+        if (upload->ringHeader && upload->advanceConsumerOffset < upload->ringCapacity) {
+          __atomic_store_n(&upload->ringHeader->consumerOffset, upload->advanceConsumerOffset,
+                           __ATOMIC_RELEASE);
         }
         succeeded = true;
       } else {
@@ -502,8 +487,8 @@ void CommandQueue::runDirectWireEncodeLoop() {
       }
     } else if (auto* texUpload = std::get_if<direct_wire::DirectTextureUploadTask>(&item.payload)) {
       if (texUpload->inlineApplyFn) {
-        succeeded = texUpload->inlineApplyFn(
-            texUpload->applyCtx, &encodeInlineTextureTrampoline, &ops);
+        succeeded =
+            texUpload->inlineApplyFn(texUpload->applyCtx, &encodeInlineTextureTrampoline, &ops);
         if (encoder.state().passOpen && !ops.hasOpenRenderPass()) {
           encoder.noteExternalRenderPassClosed();
         }
@@ -534,7 +519,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
           case D9C_CHUNK_HANDLE_KIND_BUFFER:
             if (chunk.bufferSnapshots.empty() ||
                 std::none_of(chunk.bufferSnapshots.begin(), chunk.bufferSnapshots.end(),
-                    [&](const auto& snapshot) { return snapshot.buffer == ref.handle; })) {
+                             [&](const auto& snapshot) { return snapshot.buffer == ref.handle; })) {
               markBufs.push_back(ref.handle);
             }
             break;
@@ -586,13 +571,13 @@ void CommandQueue::runDirectWireEncodeLoop() {
           }
           if (snapshot.backingIdentity == 0 ||
               !markSnaps.append(snapshot.buffer, snapshot.backingIdentity)) {
-            pool_.markBufferSnapshotUse(snapshot.buffer,
-                core::DrawBufferBindingSnapshot{
-                    .metalHandle = snapshot.backingIdentity,
-                    .contentsAddress = snapshot.contentsAddress,
-                    .gpuAddress = snapshot.gpuAddress,
-                    .byteSize = snapshot.size,
-                    .contentRevision = snapshot.contentRevision},
+            pool_.markBufferSnapshotUse(
+                snapshot.buffer,
+                core::DrawBufferBindingSnapshot{.metalHandle = snapshot.backingIdentity,
+                                                .contentsAddress = snapshot.contentsAddress,
+                                                .gpuAddress = snapshot.gpuAddress,
+                                                .byteSize = snapshot.size,
+                                                .contentRevision = snapshot.contentRevision},
                 chunk.chunkSeqId);
           }
         }
@@ -606,13 +591,13 @@ void CommandQueue::runDirectWireEncodeLoop() {
               markSnaps.clear();
             }
             if (!markSnaps.append(ov.buffer, ov.backingIdentity)) {
-              pool_.markBufferSnapshotUse(ov.buffer,
-                  core::DrawBufferBindingSnapshot{
-                      .metalHandle = ov.backingIdentity,
-                      .contentsAddress = ov.contentsAddress,
-                      .gpuAddress = ov.gpuAddress,
-                      .byteSize = ov.size,
-                      .contentRevision = 0u},
+              pool_.markBufferSnapshotUse(
+                  ov.buffer,
+                  core::DrawBufferBindingSnapshot{.metalHandle = ov.backingIdentity,
+                                                  .contentsAddress = ov.contentsAddress,
+                                                  .gpuAddress = ov.gpuAddress,
+                                                  .byteSize = ov.size,
+                                                  .contentRevision = 0u},
                   chunk.chunkSeqId);
             }
           }
@@ -625,10 +610,9 @@ void CommandQueue::runDirectWireEncodeLoop() {
       direct_wire::DirectEncodeChunkOptions options;
       options.countersEnabled = perf::enabled();
       options.midChunkPolicy = direct_wire::MidChunkCommitPolicy::Off;
-      const bool canDefer = !chunk.hasPresent && !chunk.hasReadback &&
-          chunksInOpenCb + 1 < kMaxChunksPerCb &&
-          passesInOpenCb < kMaxPassesPerCb &&
-          inPassQueriesInOpenCb < kMaxInPassQueriesPerCb &&
+      const bool canDefer =
+          !chunk.hasPresent && !chunk.hasReadback && chunksInOpenCb + 1 < kMaxChunksPerCb &&
+          passesInOpenCb < kMaxPassesPerCb && inPassQueriesInOpenCb < kMaxInPassQueriesPerCb &&
           !directEncodeResetPending_.load(std::memory_order_acquire) &&
           !directEncodeQueue_.isFlushRequestedForSeq(chunk.chunkSeqId);
       options.deferEndOfChunkClose = canDefer;
@@ -636,10 +620,9 @@ void CommandQueue::runDirectWireEncodeLoop() {
         (void)directEncodeQueue_.pollSharedCommandIngest();
       }
       std::array<direct_wire::ChunkLookaheadView, 4> lookahead{};
-      const std::size_t lookaheadCount =
-          directEncodeQueue_.peekQueuedWireChunkLookahead(lookahead);
-      options.lookaheadChunks = std::span<const direct_wire::ChunkLookaheadView>(
-          lookahead.data(), lookaheadCount);
+      const std::size_t lookaheadCount = directEncodeQueue_.peekQueuedWireChunkLookahead(lookahead);
+      options.lookaheadChunks =
+          std::span<const direct_wire::ChunkLookaheadView>(lookahead.data(), lookaheadCount);
       ops.setDeferTailCommit(canDefer);
       ops.beginChunk(chunk.chunkSeqId, options.countersEnabled, options.signpostsEnabled);
       if (encoder.state().passOpen && !ops.hasOpenRenderPass())
@@ -653,9 +636,9 @@ void CommandQueue::runDirectWireEncodeLoop() {
       if (!chunk.splitForCompletion(completion)) std::terminate();
       if (!succeeded) {
         util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
-            "worker encode failed seq=%llu prefixDrained=%u committed=%u draws=%u passes=%u",
-            static_cast<unsigned long long>(seq), drained, result.committedSubCbs,
-            result.encodedDraws, result.openedPasses);
+                   "worker encode failed seq=%llu prefixDrained=%u committed=%u draws=%u passes=%u",
+                   static_cast<unsigned long long>(seq), drained, result.committedSubCbs,
+                   result.encodedDraws, result.openedPasses);
         completion.terminalFailure = true;
         completion.prefixDrained = drained;
       }
@@ -698,8 +681,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
       completeDirectWireChunk(0, false, 0, false);
       return;
     }
-    if (encodedSeq)
-      directEncodedSeqId_.store(encodedSeq, std::memory_order_release);
+    if (encodedSeq) directEncodedSeqId_.store(encodedSeq, std::memory_order_release);
   }
   (void)flushDeferred();
   if (orphanCbActive_.exchange(false, std::memory_order_acq_rel)) {
@@ -707,7 +689,6 @@ void CommandQueue::runDirectWireEncodeLoop() {
     presentCompletedCv_.notify_all();
   }
 }
-
 
 core::PresentId CommandQueue::registerPresenter(Presenter* presenter) noexcept {
   if (!presenter) {
@@ -784,7 +765,7 @@ Presenter* CommandQueue::lookupPresenter(core::PresentId id) const {
 }
 
 void CommandQueue::stashDrawableToken(core::PresentId id,
-                                       std::shared_ptr<PresentDrawableToken> token) {
+                                      std::shared_ptr<PresentDrawableToken> token) {
   if (!id) {
     return;
   }
@@ -810,8 +791,7 @@ void CommandQueue::stashDrawableToken(core::PresentId id,
   if (!stashed) return;
 }
 
-std::shared_ptr<PresentDrawableToken>
-CommandQueue::takeDrawableToken(core::PresentId id) {
+std::shared_ptr<PresentDrawableToken> CommandQueue::takeDrawableToken(core::PresentId id) {
   if (!id) {
     return {};
   }
@@ -827,6 +807,5 @@ CommandQueue::takeDrawableToken(core::PresentId id) {
   // TLA+: DrawableToken!Take / NoUseAfterTake.
   return slot.pendingToken.take();
 }
-
 
 }  // namespace dxmt9

@@ -3,8 +3,8 @@
 using namespace dxmt9::d3d9::devicec;
 
 extern "C" D9CShader* dxmt9c_device_create_vertex_shader(D9CDevice* d, const uint32_t* bytecode) {
-  dxmt9DebugLog("device_create_vertex_shader begin device=%p bytecode=%p",
-                static_cast<void*>(d), bytecode);
+  dxmt9DebugLog("device_create_vertex_shader begin device=%p bytecode=%p", static_cast<void*>(d),
+                bytecode);
   if (!bytecode) {
     dxmt9DebugLog("device_create_vertex_shader failed: null bytecode");
     return nullptr;
@@ -47,8 +47,7 @@ extern "C" D9CShader* dxmt9c_device_create_pixel_shader(D9CDevice* d, const uint
 extern "C" D9CVertexDecl* dxmt9c_device_create_vertex_declaration(D9CDevice* d,
                                                                   const D9CVertexElement* elems) {
   auto* decl = new D9CVertexDecl{d};
-  for (const D9CVertexElement* element = elems;
-       !(element->stream == 0xff && element->type == 17);
+  for (const D9CVertexElement* element = elems; !(element->stream == 0xff && element->type == 17);
        ++element) {
     dxmt9::core::VertexElement vertexElement;
     vertexElement.stream = element->stream;
@@ -85,8 +84,8 @@ extern "C" uint32_t dxmt9c_shader_release(D9CShader* s) {
 }
 
 extern "C" int32_t dxmt9c_shader_get_bytecode(D9CShader* s, void* data, uint32_t* size) {
-  dxmt9DebugLog("shader_get_bytecode begin shader=%p data=%p size_ptr=%p",
-                static_cast<void*>(s), data, static_cast<void*>(size));
+  dxmt9DebugLog("shader_get_bytecode begin shader=%p data=%p size_ptr=%p", static_cast<void*>(s),
+                data, static_cast<void*>(size));
   if (!s) {
     dxmt9DebugLog("shader_get_bytecode failed: null shader");
     return dxmt9::core::D3DERR_INVALIDCALL;
@@ -104,8 +103,8 @@ extern "C" int32_t dxmt9c_shader_get_bytecode(D9CShader* s, void* data, uint32_t
                   static_cast<void*>(s), *size, bytes);
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
-  dxmt9DebugLog("shader_get_bytecode copy shader=%p dst=%p bytes=%u",
-                static_cast<void*>(s), data, bytes);
+  dxmt9DebugLog("shader_get_bytecode copy shader=%p dst=%p bytes=%u", static_cast<void*>(s), data,
+                bytes);
   std::memcpy(data, s->bytecodeWords.data(), bytes);
   if (size) {
     *size = bytes;

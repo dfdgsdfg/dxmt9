@@ -48,8 +48,8 @@ void check(bool condition, std::string_view message) {
   }
 }
 
-Result expectStatus(const ResourcePool& pool, const Request& request,
-                    Status status, std::string_view message) {
+Result expectStatus(const ResourcePool& pool, const Request& request, Status status,
+                    std::string_view message) {
   const auto result = pool.proveBufferReadFootprint(request);
   check(result.status == status, message);
   check(result.proved() == (status == Status::Valid),
@@ -62,8 +62,7 @@ Result expectStatus(const ResourcePool& pool, const Request& request,
 }
 
 BatchResult expectBatchStatus(const ResourcePool& pool, std::span<const Request> requests,
-                              Status status, std::string_view message,
-                              BatchLimits limits = {}) {
+                              Status status, std::string_view message, BatchLimits limits = {}) {
   const auto result = pool.proveBufferReadFootprints(requests, limits);
   check(result.status == status, message);
   check(result.proved() == (status == Status::Valid),
@@ -74,19 +73,15 @@ BatchResult expectBatchStatus(const ResourcePool& pool, std::span<const Request>
   return result;
 }
 
-VersionObservation expectVersion(const ResourcePool& pool,
-                                 dxmt9::core::Handle handle,
-                                 VersionStatus status,
-                                 std::string_view message) {
+VersionObservation expectVersion(const ResourcePool& pool, dxmt9::core::Handle handle,
+                                 VersionStatus status, std::string_view message) {
   const auto observation = pool.observeBufferVersion(handle);
   check(observation.status == status, message);
   check(observation.observed() == (status == VersionStatus::Valid),
         "observed() qualifies only a complete physical version observation");
   if (status != VersionStatus::Valid) {
-    check(!observation.buffer && observation.byteSize == 0u &&
-              observation.contentRevision == 0u &&
-              !observation.hasVersionedBacking &&
-              observation.currentBacking.metalHandle == 0u &&
+    check(!observation.buffer && observation.byteSize == 0u && observation.contentRevision == 0u &&
+              !observation.hasVersionedBacking && observation.currentBacking.metalHandle == 0u &&
               observation.currentBacking.byteSize == 0u,
           "failed version observation returns no partial facts");
   }
@@ -97,8 +92,7 @@ struct DynamicFixture {
   static constexpr std::size_t kBytes = 32u;
   static constexpr std::uint64_t kSource = 7u;
 
-  explicit DynamicFixture(WMT::Device device, bool stamp = true)
-      : device(device) {
+  explicit DynamicFixture(WMT::Device device, bool stamp = true) : device(device) {
     dxmt9::core::BufferDesc desc{};
     desc.size = kBytes;
     desc.pool = dxmt9::core::Pool::Default;
@@ -108,14 +102,12 @@ struct DynamicFixture {
     for (std::size_t index = 0u; index < expected.size(); ++index) {
       expected[index] = static_cast<std::uint8_t>(index + 0x20u);
     }
-    check(pool.uploadBufferData(device, handle.value, expected.data(),
-                                expected.size(), 0u),
+    check(pool.uploadBufferData(device, handle.value, expected.data(), expected.size(), 0u),
           "initial upload resolves the dynamic buffer");
     captured = pool.captureChunkBufferBinding(handle);
     check(captured.requiresCapturedBacking && captured.snapshot.valid() &&
               captured.snapshot.contentsAddress != 0u &&
-              captured.snapshot.byteSize == expected.size() &&
-              captured.backingResidency,
+              captured.snapshot.byteSize == expected.size() && captured.backingResidency,
           "capture owns a real Shared backing with its complete extent");
     if (stamp) {
       pool.markBufferSnapshotUse(handle, captured.snapshot, kSource);
@@ -132,8 +124,7 @@ struct DynamicFixture {
   }
 
   void patch(std::uint64_t offset, std::span<const std::uint8_t> bytes) {
-    check(pool.uploadBufferDataRange(device, handle.value, offset, bytes.data(),
-                                     bytes.size(), 0u),
+    check(pool.uploadBufferDataRange(device, handle.value, offset, bytes.data(), bytes.size(), 0u),
           "arena-locked range upload is admitted");
   }
 
@@ -164,16 +155,19 @@ struct BatchFixture {
         check(captured[index].snapshot.valid() && captured[index].backingResidency,
               "each versioned batch member owns its genuine captured backing");
         pool.markBufferSnapshotUse(handles[index], captured[index].snapshot, kSource);
-      } else pool.markBufferUse(handles[index], kSource);
+      } else
+        pool.markBufferUse(handles[index], kSource);
     }
   }
 
   std::array<Request, 2> requests(std::span<const Range> first,
-                                 std::span<const Range> second) const {
+                                  std::span<const Range> second) const {
     std::array<Request, 2> out{};
     for (std::size_t index = 0u; index < out.size(); ++index) {
-      out[index] = {.buffer = handles[index], .sourceSequence = kSource,
-                    .expectedBytes = expected[index], .ranges = index ? second : first};
+      out[index] = {.buffer = handles[index],
+                    .sourceSequence = kSource,
+                    .expectedBytes = expected[index],
+                    .ranges = index ? second : first};
       if (captured[index].snapshot.valid()) out[index].snapshot = captured[index].snapshot;
     }
     return out;
@@ -224,16 +218,14 @@ void testCurrentVersionObservation(WMT::Device device) {
         "sequential capture agrees with the current version value facts");
 
   const std::array<std::uint8_t, 2> patch = {0xa1u, 0xa2u};
-  check(pool.uploadBufferDataRange(device, handle.value, 20u, patch.data(),
-                                   patch.size(), 0u),
+  check(pool.uploadBufferDataRange(device, handle.value, 20u, patch.data(), patch.size(), 0u),
         "successful NOOVERWRITE upload precedes current version pull");
   const auto patched = expectVersion(pool, handle, VersionStatus::Valid,
                                      "NOOVERWRITE exposes a new logical revision");
   check(patched.contentRevision == uploaded.contentRevision + 1u &&
             patched.currentBacking.metalHandle == uploaded.currentBacking.metalHandle,
         "NOOVERWRITE keeps concrete allocation identity but changes logical revision");
-  check(!pool.uploadBufferDataRange(device, handle.value, 31u, patch.data(),
-                                    patch.size(), 0u),
+  check(!pool.uploadBufferDataRange(device, handle.value, 31u, patch.data(), patch.size(), 0u),
         "out-of-bounds upload is rejected before mutation");
   const auto afterRejected = expectVersion(pool, handle, VersionStatus::Valid,
                                            "rejected mutation leaves an observable version");
@@ -289,8 +281,7 @@ void testNonversionedVersionObservation(WMT::Device device) {
         "second nonversioned upload succeeds");
   const auto second = expectVersion(pool, handle, VersionStatus::Valid,
                                     "second live upload observes a further revision");
-  check(second.contentRevision == uploaded.contentRevision + 1u &&
-            !second.hasVersionedBacking,
+  check(second.contentRevision == uploaded.contentRevision + 1u && !second.hasVersionedBacking,
         "nonversioned revisions continue to update without a capture-ring API");
 }
 
@@ -299,8 +290,8 @@ void testFreshFootprintComparison(WMT::Device device) {
   const std::array<Range, 2> footprint = {{{4u, 4u}, {16u, 4u}}};
   const std::array<Range, 1> whole = {{{0u, DynamicFixture::kBytes}}};
   const auto request = fixture.request(footprint);
-  const auto initial = expectStatus(fixture.pool, request, Status::Valid,
-                                    "initial fetched bytes match");
+  const auto initial =
+      expectStatus(fixture.pool, request, Status::Valid, "initial fetched bytes match");
   check(initial.provedRanges == footprint.size() && initial.provedBytes == 8u &&
             initial.failedRange == std::numeric_limits<std::uint32_t>::max(),
         "complete success records exact footprint counts");
@@ -345,7 +336,7 @@ void testRangeValidationAndBudgets(WMT::Device device) {
   request.limits.maxRanges = footprint.size();
   request.limits.maxReadBytes = 7u;
   const auto bytesOver = expectStatus(fixture.pool, request, Status::CapacityExceeded,
-                                     "one byte beyond the comparison budget is rejected");
+                                      "one byte beyond the comparison budget is rejected");
   check(bytesOver.failedRange == 1u, "byte budget identifies its overflowing range");
 
   const std::array<Range, 3> overlapping = {{{4u, 4u}, {8u, 4u}, {6u, 4u}}};
@@ -362,8 +353,7 @@ void testRangeValidationAndBudgets(WMT::Device device) {
 
   request = fixture.request(footprint);
   request.ranges = {};
-  expectStatus(fixture.pool, request, Status::InvalidRequest,
-               "empty footprint is rejected");
+  expectStatus(fixture.pool, request, Status::InvalidRequest, "empty footprint is rejected");
   const std::array<Range, 1> emptyRange = {{{4u, 0u}}};
   expectStatus(fixture.pool, fixture.request(emptyRange), Status::InvalidRequest,
                "zero-size footprint entry is rejected");
@@ -376,17 +366,16 @@ void testRangeValidationAndBudgets(WMT::Device device) {
   const std::array<Range, 1> pastEnd = {{{33u, 1u}}};
   expectStatus(fixture.pool, fixture.request(pastEnd), Status::InvalidRange,
                "an offset beyond the extent is rejected");
-  const std::array<Range, 1> overflowing = {{{
-      std::numeric_limits<std::uint64_t>::max(), 2u}}};
+  const std::array<Range, 1> overflowing = {{{std::numeric_limits<std::uint64_t>::max(), 2u}}};
   expectStatus(fixture.pool, fixture.request(overflowing), Status::ArithmeticOverflow,
                "offset plus byte size cannot wrap");
 
   const std::array<std::uint8_t, 1> mismatch = {0xffu};
   fixture.patch(4u, mismatch);
   const std::array<Range, 2> malformedLater = {{{4u, 4u}, {31u, 2u}}};
-  const auto malformed = expectStatus(fixture.pool, fixture.request(malformedLater),
-                                      Status::InvalidRange,
-                                      "all ranges are validated before the first comparison");
+  const auto malformed =
+      expectStatus(fixture.pool, fixture.request(malformedLater), Status::InvalidRange,
+                   "all ranges are validated before the first comparison");
   check(malformed.failedRange == 1u,
         "later invalid range takes precedence over early byte mismatch");
 }
@@ -397,12 +386,10 @@ void testRequestAndSnapshotValidation(WMT::Device device) {
   const auto valid = fixture.request(footprint);
   auto request = valid;
   request.buffer = {};
-  expectStatus(fixture.pool, request, Status::InvalidRequest,
-               "null logical buffer is rejected");
+  expectStatus(fixture.pool, request, Status::InvalidRequest, "null logical buffer is rejected");
   request = valid;
   request.sourceSequence = 0u;
-  expectStatus(fixture.pool, request, Status::InvalidRequest,
-               "zero source sequence is rejected");
+  expectStatus(fixture.pool, request, Status::InvalidRequest, "zero source sequence is rejected");
   request = valid;
   request.completedSequence = request.sourceSequence;
   expectStatus(fixture.pool, request, Status::InvalidRequest,
@@ -412,12 +399,10 @@ void testRequestAndSnapshotValidation(WMT::Device device) {
                "completed watermark beyond the source is rejected");
   request = valid;
   request.limits.maxRanges = 0u;
-  expectStatus(fixture.pool, request, Status::InvalidRequest,
-               "zero range limit is rejected");
+  expectStatus(fixture.pool, request, Status::InvalidRequest, "zero range limit is rejected");
   request = valid;
   request.limits.maxReadBytes = 0u;
-  expectStatus(fixture.pool, request, Status::InvalidRequest,
-               "zero byte limit is rejected");
+  expectStatus(fixture.pool, request, Status::InvalidRequest, "zero byte limit is rejected");
   request = valid;
   request.expectedBytes = request.expectedBytes.first(request.expectedBytes.size() - 1u);
   expectStatus(fixture.pool, request, Status::InvalidExpectedExtent,
@@ -465,14 +450,14 @@ void testOldDiscardBacking(WMT::Device device) {
   const std::array<Range, 1> whole = {{{0u, DynamicFixture::kBytes}}};
   check(dxmt9::resources::dynamicBufferRenameEnabled(),
         "this oracle requires the default dynamic rename policy");
-  check(fixture.pool.finalizeBufferMap(device, fixture.handle,
-                                       dxmt9::core::UsageDiscard, 0u) != nullptr,
+  check(fixture.pool.finalizeBufferMap(device, fixture.handle, dxmt9::core::UsageDiscard, 0u) !=
+            nullptr,
         "DISCARD selects a mapped real backing");
   std::array<std::uint8_t, DynamicFixture::kBytes> bytesB{};
   bytesB.fill(0xc3u);
-  check(fixture.pool.uploadBufferData(device, fixture.handle.value, bytesB.data(),
-                                      bytesB.size(), 0u),
-        "new DISCARD backing receives its complete image");
+  check(
+      fixture.pool.uploadBufferData(device, fixture.handle.value, bytesB.data(), bytesB.size(), 0u),
+      "new DISCARD backing receives its complete image");
   const auto current = fixture.pool.captureChunkBufferBinding(fixture.handle);
   check(current.snapshot.valid() &&
             current.snapshot.metalHandle != fixture.captured.snapshot.metalHandle &&
@@ -511,8 +496,7 @@ void testLiveRouteAndStaleHandle(WMT::Device device) {
                   .completedSequence = 0u,
                   .expectedBytes = expected,
                   .ranges = whole};
-  expectStatus(pool, request, Status::Valid,
-               "nonversioned route compares the live Shared backing");
+  expectStatus(pool, request, Status::Valid, "nonversioned route compares the live Shared backing");
   request.snapshot = dxmt9::core::DrawBufferBindingSnapshot{};
   expectStatus(pool, request, Status::BackingRouteMismatch,
                "nonversioned route rejects even an empty supplied capture");
@@ -520,8 +504,7 @@ void testLiveRouteAndStaleHandle(WMT::Device device) {
 
   // Deliberately end this fixture's logical ownership before probing the stale
   // encoded handle. The new allocation need not reuse a physical address.
-  check(pool.markBufferDestroyAndGc(handle.value, 7u),
-        "completed logical buffer is reclaimed");
+  check(pool.markBufferDestroyAndGc(handle.value, 7u), "completed logical buffer is reclaimed");
   const auto replacement = pool.createBuffer(device, desc);
   check(replacement && replacement != handle,
         "new buffer has a distinct generation-qualified identity");
@@ -549,13 +532,14 @@ void testCoherentBatchEqualityAndMismatch(WMT::Device device) {
   const std::array<Range, 2> vertices = {{{8u, 4u}, {16u, 4u}}};
   const auto requests = fixture.requests(index, vertices);
   const auto valid = expectBatchStatus(fixture.pool, requests, Status::Valid,
-                                      "index and vertex slices match in one coherent observation");
+                                       "index and vertex slices match in one coherent observation");
   check(valid.provedRequests == 2u && valid.provedRanges == 3u && valid.provedBytes == 12u &&
             valid.failedRequest == std::numeric_limits<std::uint32_t>::max() &&
             valid.failedRange == std::numeric_limits<std::uint32_t>::max(),
         "batch success reports exact aggregate counts and no failed member");
   fixture.patch(1u, 16u);
-  const auto mismatch = expectBatchStatus(fixture.pool, requests, Status::ByteMismatch,
+  const auto mismatch = expectBatchStatus(
+      fixture.pool, requests, Status::ByteMismatch,
       "a second-buffer mismatch cannot expose the first-buffer success as partial authority");
   check(mismatch.failedRequest == 1u && mismatch.failedRange == 1u,
         "batch mismatch identifies its exact request and range");
@@ -567,8 +551,10 @@ void testCoherentBatchEqualityAndMismatch(WMT::Device device) {
   desc.size = BatchFixture::kBytes;
   desc.pool = dxmt9::core::Pool::Default;
   const auto liveHandle = fixture.pool.createBuffer(device, desc);
-  check(liveHandle && fixture.pool.uploadBufferData(device, liveHandle.value,
-      fixture.expected[1].data(), BatchFixture::kBytes, 0u), "mixed batch owns a live vertex backing");
+  check(liveHandle &&
+            fixture.pool.uploadBufferData(device, liveHandle.value, fixture.expected[1].data(),
+                                          BatchFixture::kBytes, 0u),
+        "mixed batch owns a live vertex backing");
   fixture.pool.markBufferUse(liveHandle, BatchFixture::kSource);
   auto mixed = requests;
   mixed[1].buffer = liveHandle;
@@ -585,9 +571,11 @@ void testBatchValidationBeforeComparisons(WMT::Device device) {
   fixture.patch(0u, 4u);
   auto requests = valid;
   requests[1].snapshot = fixture.captured[0].snapshot;
-  const auto foreign = expectBatchStatus(fixture.pool, requests, Status::InvalidSnapshot,
+  const auto foreign = expectBatchStatus(
+      fixture.pool, requests, Status::InvalidSnapshot,
       "all captured backings are validated before an earlier index mismatch is compared");
-  check(foreign.failedRequest == 1u && foreign.failedRange == std::numeric_limits<std::uint32_t>::max(),
+  check(foreign.failedRequest == 1u &&
+            foreign.failedRange == std::numeric_limits<std::uint32_t>::max(),
         "foreign backing identifies the second request without inventing a range failure");
   requests = valid;
   ++requests[1].snapshot->contentsAddress;
@@ -596,8 +584,9 @@ void testBatchValidationBeforeComparisons(WMT::Device device) {
   requests = valid;
   const std::array<Range, 1> outside = {{{31u, 2u}}};
   requests[1].ranges = outside;
-  const auto invalid = expectBatchStatus(fixture.pool, requests, Status::InvalidRange,
-      "a later member's invalid extent precedes any first-buffer comparison");
+  const auto invalid =
+      expectBatchStatus(fixture.pool, requests, Status::InvalidRange,
+                        "a later member's invalid extent precedes any first-buffer comparison");
   check(invalid.failedRequest == 1u && invalid.failedRange == 0u,
         "invalid batch range has an exact request/range location");
   requests = valid;
@@ -606,16 +595,19 @@ void testBatchValidationBeforeComparisons(WMT::Device device) {
                     "each batch expected image must remain complete");
   requests = valid;
   requests[1].limits.maxReadBytes = 7u;
-  const auto perRequestBytes = expectBatchStatus(fixture.pool, requests, Status::CapacityExceeded,
+  const auto perRequestBytes = expectBatchStatus(
+      fixture.pool, requests, Status::CapacityExceeded,
       "the member's own byte budget applies before any earlier mismatch comparison");
   check(perRequestBytes.failedRequest == 1u && perRequestBytes.failedRange == 1u,
         "per-member byte rejection preserves exact location and zero batch proof counts");
 
   check(fixture.pool.markBufferDestroyAndGc(fixture.handles[1].value, BatchFixture::kSource),
         "batch stale-handle case ends the second logical lifetime");
-  const auto missing = expectBatchStatus(fixture.pool, valid, Status::MissingBuffer,
-      "a stale second handle is qualified before any first-buffer comparison");
-  check(missing.failedRequest == 1u && missing.failedRange == std::numeric_limits<std::uint32_t>::max(),
+  const auto missing =
+      expectBatchStatus(fixture.pool, valid, Status::MissingBuffer,
+                        "a stale second handle is qualified before any first-buffer comparison");
+  check(missing.failedRequest == 1u &&
+            missing.failedRange == std::numeric_limits<std::uint32_t>::max(),
         "missing buffer has an exact request but no range authority");
 }
 
@@ -626,57 +618,63 @@ void testBatchWindowsAndAggregateBounds(WMT::Device device) {
   const auto valid = fixture.requests(index, vertices);
   auto requests = valid;
   ++requests[1].sourceSequence;
-  auto invalid = expectBatchStatus(fixture.pool, requests, Status::InvalidRequest,
-      "a foreign source sequence cannot compose into one coherent source proof");
+  auto invalid =
+      expectBatchStatus(fixture.pool, requests, Status::InvalidRequest,
+                        "a foreign source sequence cannot compose into one coherent source proof");
   check(invalid.failedRequest == 1u, "foreign source locates the differing member");
   requests = valid;
   ++requests[1].completedSequence;
   invalid = expectBatchStatus(fixture.pool, requests, Status::InvalidRequest,
-                             "a differing completion waterline is not the same source window");
+                              "a differing completion waterline is not the same source window");
   check(invalid.failedRequest == 1u, "foreign waterline locates the differing member");
   expectBatchStatus(fixture.pool, {}, Status::InvalidRequest, "empty batches grant no proof");
   BatchLimits limits{.maxRequests = 2u, .maxRanges = 3u, .maxReadBytes = 12u};
   expectBatchStatus(fixture.pool, valid, Status::Valid, "exact aggregate budgets pass", limits);
   limits.maxRequests = 1u;
   invalid = expectBatchStatus(fixture.pool, valid, Status::CapacityExceeded,
-                             "request count is bounded before arena inspection", limits);
+                              "request count is bounded before arena inspection", limits);
   check(invalid.failedRequest == 1u, "request count rejects the first out-of-budget member");
   limits.maxRequests = 2u;
   limits.maxRanges = 2u;
   invalid = expectBatchStatus(fixture.pool, valid, Status::CapacityExceeded,
-                             "aggregate ranges cannot hide across buffers", limits);
+                              "aggregate ranges cannot hide across buffers", limits);
   check(invalid.failedRequest == 1u && invalid.failedRange == 1u,
         "aggregate range limit reports its first out-of-budget range");
   limits.maxRanges = 3u;
   limits.maxReadBytes = 11u;
   invalid = expectBatchStatus(fixture.pool, valid, Status::CapacityExceeded,
-                             "aggregate compared bytes count every member", limits);
+                              "aggregate compared bytes count every member", limits);
   check(invalid.failedRequest == 1u && invalid.failedRange == 1u,
         "aggregate byte limit reports its first out-of-budget range");
   limits.maxReadBytes = 12u;
   limits.maxRequests = 0u;
-  expectBatchStatus(fixture.pool, valid, Status::InvalidRequest, "zero request budget rejects", limits);
+  expectBatchStatus(fixture.pool, valid, Status::InvalidRequest, "zero request budget rejects",
+                    limits);
   limits.maxRequests = dxmt9::resources::kBufferReadProofBatchMaxRequests + 1u;
-  expectBatchStatus(fixture.pool, valid, Status::InvalidRequest, "hard request cap rejects", limits);
+  expectBatchStatus(fixture.pool, valid, Status::InvalidRequest, "hard request cap rejects",
+                    limits);
   limits.maxRequests = 2u;
   limits.maxRanges = 0u;
-  expectBatchStatus(fixture.pool, valid, Status::InvalidRequest, "zero range budget rejects", limits);
+  expectBatchStatus(fixture.pool, valid, Status::InvalidRequest, "zero range budget rejects",
+                    limits);
   limits.maxRanges = dxmt9::resources::kBufferReadProofBatchMaxRanges + 1u;
-  expectBatchStatus(fixture.pool, valid, Status::InvalidRequest, "hard aggregate range cap rejects", limits);
+  expectBatchStatus(fixture.pool, valid, Status::InvalidRequest, "hard aggregate range cap rejects",
+                    limits);
   limits.maxRanges = 3u;
   limits.maxReadBytes = 0u;
-  expectBatchStatus(fixture.pool, valid, Status::InvalidRequest, "zero byte budget rejects", limits);
+  expectBatchStatus(fixture.pool, valid, Status::InvalidRequest, "zero byte budget rejects",
+                    limits);
   requests = valid;
   requests[1].limits.maxRanges = 1u;
   invalid = expectBatchStatus(fixture.pool, requests, Status::CapacityExceeded,
-                             "member range limits remain independent of batch limits");
+                              "member range limits remain independent of batch limits");
   check(invalid.failedRequest == 1u, "member range budget locates its request");
 
   requests = valid;
   const std::array<Range, 1> wrapped = {{{std::numeric_limits<std::uint64_t>::max(), 2u}}};
   requests[1].ranges = wrapped;
   invalid = expectBatchStatus(fixture.pool, requests, Status::ArithmeticOverflow,
-                             "batch range endpoints are checked before comparisons");
+                              "batch range endpoints are checked before comparisons");
   check(invalid.failedRequest == 1u && invalid.failedRange == 0u,
         "overflowing endpoint has precise failure location");
   if constexpr (sizeof(std::size_t) == sizeof(std::uint64_t)) {
@@ -684,10 +682,13 @@ void testBatchWindowsAndAggregateBounds(WMT::Device device) {
     const std::array<Range, 1> one = {{{0u, 1u}}};
     requests = fixture.requests(huge, one);
     requests[0].limits.maxReadBytes = std::numeric_limits<std::uint64_t>::max();
-    limits = {.maxRequests = 2u, .maxRanges = 2u,
+    limits = {.maxRequests = 2u,
+              .maxRanges = 2u,
               .maxReadBytes = std::numeric_limits<std::uint64_t>::max()};
-    invalid = expectBatchStatus(fixture.pool, requests, Status::ArithmeticOverflow,
-        "aggregate byte addition overflows before any backing comparison or huge dereference", limits);
+    invalid = expectBatchStatus(
+        fixture.pool, requests, Status::ArithmeticOverflow,
+        "aggregate byte addition overflows before any backing comparison or huge dereference",
+        limits);
     check(invalid.failedRequest == 1u && invalid.failedRange == 0u,
           "aggregate sum overflow grants no partial authority and locates the addition");
   }
@@ -699,17 +700,19 @@ void testBatchDuplicatesAndOldBacking(WMT::Device device) {
   auto requests = fixture.requests(footprint, footprint);
   requests[1] = requests[0];
   auto valid = expectBatchStatus(fixture.pool, requests, Status::Valid,
-                                "duplicate handles and ranges are legal batch members");
+                                 "duplicate handles and ranges are legal batch members");
   check(valid.provedRequests == 2u && valid.provedRanges == 2u && valid.provedBytes == 8u,
         "duplicates are charged separately instead of silently deduplicated");
   check(fixture.pool.finalizeBufferMap(device, fixture.handles[0], dxmt9::core::UsageDiscard, 0u),
         "retained old backing forces a distinct current DISCARD allocation");
   std::array<std::uint8_t, BatchFixture::kBytes> bytesB{};
   bytesB.fill(0xa5u);
-  check(fixture.pool.uploadBufferData(device, fixture.handles[0].value,
-      bytesB.data(), bytesB.size(), 0u), "current renamed allocation receives its complete image");
+  check(fixture.pool.uploadBufferData(device, fixture.handles[0].value, bytesB.data(),
+                                      bytesB.size(), 0u),
+        "current renamed allocation receives its complete image");
   const auto current = fixture.pool.captureChunkBufferBinding(fixture.handles[0]);
-  check(current.snapshot.valid() && current.snapshot.metalHandle != fixture.captured[0].snapshot.metalHandle,
+  check(current.snapshot.valid() &&
+            current.snapshot.metalHandle != fixture.captured[0].snapshot.metalHandle,
         "old and new request backings are concretely distinct");
   fixture.pool.markBufferSnapshotUse(fixture.handles[0], current.snapshot, BatchFixture::kSource);
   const std::array<Range, 1> whole = {{{0u, BatchFixture::kBytes}}};
@@ -717,9 +720,11 @@ void testBatchDuplicatesAndOldBacking(WMT::Device device) {
   requests[1] = requests[0];
   requests[1].snapshot = current.snapshot;
   requests[1].expectedBytes = bytesB;
-  valid = expectBatchStatus(fixture.pool, requests, Status::Valid,
+  valid = expectBatchStatus(
+      fixture.pool, requests, Status::Valid,
       "one batch can compare distinct genuine retained snapshots of the same logical buffer");
-  check(valid.provedBytes == 64u, "both old and current images contribute to the aggregate byte budget");
+  check(valid.provedBytes == 64u,
+        "both old and current images contribute to the aggregate byte budget");
 
   // Pin that the batch's new hard range/request caps do not narrow the old
   // single-request API's independently caller-bounded range semantics.
@@ -728,15 +733,18 @@ void testBatchDuplicatesAndOldBacking(WMT::Device device) {
   requests[0].limits.maxRanges = many.size();
   requests[0].limits.maxReadBytes = many.size();
   const auto single = expectStatus(fixture.pool, requests[0], Status::Valid,
-                                  "single-request behavior is not capped by new batch dimensions");
+                                   "single-request behavior is not capped by new batch dimensions");
   check(single.provedRanges == many.size() && single.provedBytes == many.size(),
         "single proof retains its original large overlapping-range behavior");
 }
 
 void testArenaBatchKeepsOneSharedLock() {
-  struct Record { unsigned value = 0u; };
-  using Arena = dxmt9::resources::detail::HandleArena<
-      Record, dxmt9::resources::detail::ResourceHandleKind::Buffer>;
+  struct Record {
+    unsigned value = 0u;
+  };
+  using Arena =
+      dxmt9::resources::detail::HandleArena<Record,
+                                            dxmt9::resources::detail::ResourceHandleKind::Buffer>;
   Arena arena;
   const std::array handles = {arena.insert(Record{}), arena.insert(Record{})};
   const auto handleSpan = std::span<const dxmt9::core::Handle>(handles);
@@ -755,7 +763,9 @@ void testArenaBatchKeepsOneSharedLock() {
       }
       arena.updateMany(handleSpan, [](Record& record) { record.value = 1u; });
       writerDone.store(true);
-    } catch (...) { writerFailed.store(true); }
+    } catch (...) {
+      writerFailed.store(true);
+    }
   });
   std::array<unsigned, 2> observed{};
   bool handshake = false, finishVisited = false, completedDuringInspection = false;
@@ -766,8 +776,8 @@ void testArenaBatchKeepsOneSharedLock() {
     // two-record update after the first read, while the same shared lock still
     // protects the second read and final visitor. No assertion throws until
     // all gates are released and the writer is joined.
-    inspected = arena.inspectMany(handleSpan,
-        [](dxmt9::core::Handle handle) { return handle.value; },
+    inspected = arena.inspectMany(
+        handleSpan, [](dxmt9::core::Handle handle) { return handle.value; },
         [&](const Record* record, dxmt9::core::Handle, std::size_t index) {
           if (!record) return false;
           observed[index] = record->value;
@@ -802,19 +812,22 @@ void testArenaBatchKeepsOneSharedLock() {
   writer.join();
   check(inspected && handshake && finishVisited && !completedDuringInspection &&
             observed[0] == 0u && observed[1] == 0u && writerDone.load() && !writerFailed.load(),
-        "one shared inspection lock excludes a coordinated two-record writer until after final visitation");
+        "one shared inspection lock excludes a coordinated two-record writer until after final "
+        "visitation");
   std::size_t updated = 0u;
-  arena.inspectMany(handleSpan,
-      [](dxmt9::core::Handle handle) { return handle.value; },
+  arena.inspectMany(
+      handleSpan, [](dxmt9::core::Handle handle) { return handle.value; },
       [&](const Record* record, dxmt9::core::Handle, std::size_t) {
         if (!record || record->value != 1u) return false;
         ++updated;
         return true;
-      }, [] { return true; });
-  check(updated == handles.size(), "both writer values become visible only in a subsequent inspection");
+      },
+      [] { return true; });
+  check(updated == handles.size(),
+        "both writer values become visible only in a subsequent inspection");
 }
 
-} // namespace
+}  // namespace
 
 int main() {
   try {

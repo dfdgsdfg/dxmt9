@@ -36,8 +36,7 @@ static_assert(sizeof(Dxmt9WinemetalAbiHashParams) == sizeof(std::uint64_t),
 
 extern "C" int dxmt9_winemetal_check_abi_handshake(void) {
   Dxmt9WinemetalAbiHashParams params{};
-  const NTSTATUS status =
-      dxmt9_winemetal_unix_call(DXMT9_WINEMETAL_CALL_ABI_HASH, &params);
+  const NTSTATUS status = dxmt9_winemetal_unix_call(DXMT9_WINEMETAL_CALL_ABI_HASH, &params);
   if (status != DXMT9_STATUS_SUCCESS) {
     dxmt9::util::logf(dxmt9::util::LogLevel::Error, "winemetal-abi",
                       "abi-hash unix-call failed status=0x%08lx; refusing to "
@@ -46,13 +45,12 @@ extern "C" int dxmt9_winemetal_check_abi_handshake(void) {
     return 0;
   }
   if (params.hash != dxmt9::bridge::kBridgeAbiHash) {
-    dxmt9::util::logf(
-        dxmt9::util::LogLevel::Error, "winemetal-abi",
-        "winemetal_dxmt9.dll/winemetal_dxmt9.so ABI hash mismatch: "
-        "PE=0x%016llx unix=0x%016llx — refusing to attach. Rebuild both "
-        "sides from the same device_c.h schema.",
-        static_cast<unsigned long long>(dxmt9::bridge::kBridgeAbiHash),
-        static_cast<unsigned long long>(params.hash));
+    dxmt9::util::logf(dxmt9::util::LogLevel::Error, "winemetal-abi",
+                      "winemetal_dxmt9.dll/winemetal_dxmt9.so ABI hash mismatch: "
+                      "PE=0x%016llx unix=0x%016llx — refusing to attach. Rebuild both "
+                      "sides from the same device_c.h schema.",
+                      static_cast<unsigned long long>(dxmt9::bridge::kBridgeAbiHash),
+                      static_cast<unsigned long long>(params.hash));
     return 0;
   }
   dxmt9::util::logf(dxmt9::util::LogLevel::Info, "winemetal-abi",

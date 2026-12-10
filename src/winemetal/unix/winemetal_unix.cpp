@@ -14,7 +14,7 @@ extern "C" NTSTATUS dxmt9_winemetal_abi_hash_unix_call(void*);
 // produced by scripts/codegen/gen_wine_bridge.py. The macro expansion below pulls
 // in the same entries.h that the generated dispatch.cpp implements.
 #define DXMT9_BRIDGE_UNIX_ENTRY(thunk, wow64) \
-  extern "C" NTSTATUS thunk(void*); \
+  extern "C" NTSTATUS thunk(void*);           \
   extern "C" NTSTATUS wow64(void*);
 #include "dxmt9_wine_unix_entries.generated.h"
 #undef DXMT9_BRIDGE_UNIX_ENTRY
@@ -95,10 +95,9 @@ extern "C" DECLSPEC_EXPORT const unixlib_entry_t __wine_unix_call_funcs[] = {
 // scripts/codegen/gen_wine_bridge.py as the last enumerator of
 // `BridgeOpcode`, so its underlying value is exactly the expected
 // array length (DXMT9_WINEMETAL_BRIDGE_OP_BASE + N).
-static_assert(
-    sizeof(__wine_unix_call_funcs) / sizeof(__wine_unix_call_funcs[0])
-        == static_cast<unsigned>(dxmt9::bridge::BridgeOpcode::dxmt9c_bridge_op_count),
-    "winemetal unix dispatch array size mismatch — codegen and unix.cpp out of sync");
+static_assert(sizeof(__wine_unix_call_funcs) / sizeof(__wine_unix_call_funcs[0]) ==
+                  static_cast<unsigned>(dxmt9::bridge::BridgeOpcode::dxmt9c_bridge_op_count),
+              "winemetal unix dispatch array size mismatch — codegen and unix.cpp out of sync");
 
 extern "C" DECLSPEC_EXPORT const unixlib_entry_t __wine_unix_call_wow64_funcs[] = {
     &dxmt9_winemetal_compile_shader_unix_call,      // slot 0
@@ -112,8 +111,8 @@ extern "C" DECLSPEC_EXPORT const unixlib_entry_t __wine_unix_call_wow64_funcs[] 
 };
 
 static_assert(
-    sizeof(__wine_unix_call_wow64_funcs) / sizeof(__wine_unix_call_wow64_funcs[0])
-        == static_cast<unsigned>(dxmt9::bridge::BridgeOpcode::dxmt9c_bridge_op_count),
+    sizeof(__wine_unix_call_wow64_funcs) / sizeof(__wine_unix_call_wow64_funcs[0]) ==
+        static_cast<unsigned>(dxmt9::bridge::BridgeOpcode::dxmt9c_bridge_op_count),
     "winemetal unix wow64 dispatch array size mismatch — codegen and unix.cpp out of sync");
 
 #endif

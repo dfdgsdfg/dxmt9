@@ -39,55 +39,48 @@ struct PeConcreteMemberIdentity {
 
 static_assert(std::is_trivially_copyable_v<PeConcreteMemberIdentity>);
 
-constexpr std::uint32_t peConcreteWireKind(
-    PeConcreteObjectKind kind) noexcept {
+constexpr std::uint32_t peConcreteWireKind(PeConcreteObjectKind kind) noexcept {
   switch (kind) {
-  case PeConcreteObjectKind::Texture2D:
-  case PeConcreteObjectKind::CubeTexture:
-  case PeConcreteObjectKind::VolumeTexture:
-    return D9C_CHUNK_HANDLE_KIND_TEXTURE;
-  case PeConcreteObjectKind::Surface:
-    return D9C_CHUNK_HANDLE_KIND_SURFACE;
-  case PeConcreteObjectKind::VertexBuffer:
-  case PeConcreteObjectKind::IndexBuffer:
-    return D9C_CHUNK_HANDLE_KIND_BUFFER;
-  case PeConcreteObjectKind::VertexShader:
-  case PeConcreteObjectKind::PixelShader:
-    return D9C_CHUNK_HANDLE_KIND_SHADER;
-  case PeConcreteObjectKind::VertexDeclaration:
-    return D9C_CHUNK_HANDLE_KIND_VERTEX_DECL;
-  case PeConcreteObjectKind::Query:
-    return D9C_CHUNK_HANDLE_KIND_QUERY;
+    case PeConcreteObjectKind::Texture2D:
+    case PeConcreteObjectKind::CubeTexture:
+    case PeConcreteObjectKind::VolumeTexture:
+      return D9C_CHUNK_HANDLE_KIND_TEXTURE;
+    case PeConcreteObjectKind::Surface:
+      return D9C_CHUNK_HANDLE_KIND_SURFACE;
+    case PeConcreteObjectKind::VertexBuffer:
+    case PeConcreteObjectKind::IndexBuffer:
+      return D9C_CHUNK_HANDLE_KIND_BUFFER;
+    case PeConcreteObjectKind::VertexShader:
+    case PeConcreteObjectKind::PixelShader:
+      return D9C_CHUNK_HANDLE_KIND_SHADER;
+    case PeConcreteObjectKind::VertexDeclaration:
+      return D9C_CHUNK_HANDLE_KIND_VERTEX_DECL;
+    case PeConcreteObjectKind::Query:
+      return D9C_CHUNK_HANDLE_KIND_QUERY;
   }
   return 0u;
 }
 
 constexpr bool validateConcreteMemberIdentity(
-    const PeConcreteMemberIdentity& identity,
-    PeConcreteObjectKind expectedKind, const void* expectedOwnerDevice,
-    const void* expectedPublicIdentity,
-    PeSurfaceQualification surfaceQualification =
-        PeSurfaceQualification::Any) noexcept {
-  if (!expectedPublicIdentity ||
-      identity.publicIdentity != expectedPublicIdentity ||
-      identity.ownerDevice != expectedOwnerDevice ||
-      identity.kind != expectedKind ||
+    const PeConcreteMemberIdentity& identity, PeConcreteObjectKind expectedKind,
+    const void* expectedOwnerDevice, const void* expectedPublicIdentity,
+    PeSurfaceQualification surfaceQualification = PeSurfaceQualification::Any) noexcept {
+  if (!expectedPublicIdentity || identity.publicIdentity != expectedPublicIdentity ||
+      identity.ownerDevice != expectedOwnerDevice || identity.kind != expectedKind ||
       identity.wireIdentity.kind != peConcreteWireKind(expectedKind) ||
-      identity.wireIdentity.generation == 0u ||
-      identity.wireIdentity.objectId == 0u) {
+      identity.wireIdentity.generation == 0u || identity.wireIdentity.objectId == 0u) {
     return false;
   }
   if (expectedKind != PeConcreteObjectKind::Surface) {
-    return !identity.surfaceAlias &&
-           surfaceQualification == PeSurfaceQualification::Any;
+    return !identity.surfaceAlias && surfaceQualification == PeSurfaceQualification::Any;
   }
   switch (surfaceQualification) {
-  case PeSurfaceQualification::Any:
-    return true;
-  case PeSurfaceQualification::Standalone:
-    return !identity.surfaceAlias;
-  case PeSurfaceQualification::TextureAlias:
-    return identity.surfaceAlias;
+    case PeSurfaceQualification::Any:
+      return true;
+    case PeSurfaceQualification::Standalone:
+      return !identity.surfaceAlias;
+    case PeSurfaceQualification::TextureAlias:
+      return identity.surfaceAlias;
   }
   return false;
 }

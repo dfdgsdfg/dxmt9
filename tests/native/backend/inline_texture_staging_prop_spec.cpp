@@ -51,17 +51,9 @@ struct TaskCtx {
   std::uint64_t* nextStagingId = nullptr;
 };
 
-bool encodeFakeInlineBlit(
-    void* encoderCtx,
-    TextureHandle,
-    std::uint32_t,
-    std::uint32_t,
-    std::uint32_t,
-    std::uint32_t,
-    std::uint32_t,
-    std::uint32_t,
-    const std::uint8_t*,
-    std::size_t) noexcept {
+bool encodeFakeInlineBlit(void* encoderCtx, TextureHandle, std::uint32_t, std::uint32_t,
+                          std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t,
+                          const std::uint8_t*, std::size_t) noexcept {
   auto* t = static_cast<TaskCtx*>(encoderCtx);
   const std::uint64_t seen = t->hostVer->load(std::memory_order_acquire);
   if (seen != t->expectedHostVer) {
@@ -76,10 +68,7 @@ bool encodeFakeInlineBlit(
   return true;
 }
 
-bool inlineTaskFn(
-    void* rawCtx,
-    DirectInlineTextureEncodeFn encodeFn,
-    void* encoderCtx) noexcept {
+bool inlineTaskFn(void* rawCtx, DirectInlineTextureEncodeFn encodeFn, void* encoderCtx) noexcept {
   auto* ctx = static_cast<TaskCtx*>(rawCtx);
   (void)encoderCtx;
   const std::uint8_t dummy[4]{1, 2, 3, 4};
@@ -89,7 +78,9 @@ bool inlineTaskFn(
   return ok;
 }
 
-bool nonInlineFallbackFn(void*) noexcept { return true; }
+bool nonInlineFallbackFn(void*) noexcept {
+  return true;
+}
 
 void testDeferredDequeueAllowsInlineTasksOnly() {
   DirectEncodeQueue queue(16u, 8u * 1024u * 1024u);
@@ -202,8 +193,8 @@ void testRandomizedInlineStagingOrderingAndRelockSafety() {
     while (queue.dequeueNext(item, true)) {
       if (auto* texUpload = std::get_if<DirectTextureUploadTask>(&item.payload)) {
         assert(texUpload->inlineApplyFn);
-        const bool ok = texUpload->inlineApplyFn(
-            texUpload->applyCtx, &encodeFakeInlineBlit, texUpload->applyCtx);
+        const bool ok = texUpload->inlineApplyFn(texUpload->applyCtx, &encodeFakeInlineBlit,
+                                                 texUpload->applyCtx);
         assert(ok);
         if (!activeCb.empty()) {
           gpuTimelineVer = activeCb.back().expectedVer;
@@ -257,9 +248,8 @@ void testRandomizedInlineStagingOrderingAndRelockSafety() {
       ValidatedWireChunk chunk{};
       chunk.recordCount = static_cast<std::uint32_t>(expected);
       chunk.slab = DirectWireSlab::adoptExternal(
-          reinterpret_cast<std::byte*>(holder.get()), sizeof(std::uint64_t),
-          sizeof(std::uint64_t), 0u,
-          [](void*, std::size_t) noexcept {}, nullptr, holder);
+          reinterpret_cast<std::byte*>(holder.get()), sizeof(std::uint64_t), sizeof(std::uint64_t),
+          0u, [](void*, std::size_t) noexcept {}, nullptr, holder);
       if (!queue.enqueueWireChunk(std::move(chunk), true)) {
         queue.requestShutdown();
         worker.join();

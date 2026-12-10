@@ -87,10 +87,9 @@ std::vector<std::byte> makeStateBlob(D9CCommandChunkWireDrawHeader header,
   for (std::size_t i = 0; i < sections.size(); ++i) {
     const auto& s = sections[i];
     result.resize((result.size() + 3) & ~std::size_t{3});
-    const D9CCommandChunkWireSectionDesc desc{
-        s.kind, s.elementSize, s.count,
-        static_cast<unsigned>(result.size()),
-        static_cast<unsigned>(s.bytes.size())};
+    const D9CCommandChunkWireSectionDesc desc{s.kind, s.elementSize, s.count,
+                                              static_cast<unsigned>(result.size()),
+                                              static_cast<unsigned>(s.bytes.size())};
     std::memcpy(result.data() + sizeof(header) + i * sizeof(desc), &desc, sizeof(desc));
     result.insert(result.end(), s.bytes.begin(), s.bytes.end());
   }
@@ -122,20 +121,28 @@ struct Wire {
     record(type, bytes);
   }
   D9CCommandChunkWireHeader header() const {
-    return {2, 48, 32, 16, 48,
+    return {2,
+            48,
+            32,
+            16,
+            48,
             static_cast<unsigned>(records.size()),
             static_cast<unsigned>(48 + records.size() * sizeof(records[0])),
             static_cast<unsigned>(handles.size()),
             static_cast<unsigned>(48 + records.size() * sizeof(records[0]) +
                                   handles.size() * sizeof(handles[0])),
-            static_cast<unsigned>(payload.size()), 0, 0};
+            static_cast<unsigned>(payload.size()),
+            0,
+            0};
   }
   std::vector<std::byte> blob() const {
     const auto h = header();
     std::vector<std::byte> bytes;
     append(bytes, h);
-    for (const auto& r : records) append(bytes, r);
-    for (const auto& entry : handles) append(bytes, entry);
+    for (const auto& r : records)
+      append(bytes, r);
+    for (const auto& entry : handles)
+      append(bytes, entry);
     bytes.insert(bytes.end(), payload.begin(), payload.end());
     return bytes;
   }
@@ -180,11 +187,10 @@ struct Fixture {
     negotiation.pePreferredVersion = 2;
     negotiation.peSupportedTransports = 3;
     negotiation.pePreferredTransport = D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1;
-    check(dxmt9c_device_negotiate_command_chunk(device, &negotiation) == 0,
-          "negotiate chunk");
+    check(dxmt9c_device_negotiate_command_chunk(device, &negotiation) == 0, "negotiate chunk");
     target = dxmt9c_device_get_render_target(device, 0);
-    copyDst = dxmt9c_device_create_render_target(device, kSize, kSize, kD3DFmtA8R8G8B8,
-                                                 0, 0, 0, nullptr);
+    copyDst =
+        dxmt9c_device_create_render_target(device, kSize, kSize, kD3DFmtA8R8G8B8, 0, 0, 0, nullptr);
     depth = dxmt9c_device_create_depth_stencil(device, kSize, kSize, 75, 0, 0, 0, nullptr);
     // D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1 = 0x04 | 0x40 | 0x100 = 0x144
     vb = dxmt9c_device_create_vertex_buffer(device, 8 * sizeof(TexturedVertex), 0, 0x144, 0);
@@ -208,8 +214,8 @@ struct Fixture {
     check(dxmt9c_texture_lock_rect(tex, 0, &locked, nullptr, 0) == 0 && locked.bits,
           "texture lock");
     for (unsigned y = 0; y < 4; ++y) {
-      auto* row = reinterpret_cast<std::uint32_t*>(
-          static_cast<std::uint8_t*>(locked.bits) + y * locked.pitch);
+      auto* row = reinterpret_cast<std::uint32_t*>(static_cast<std::uint8_t*>(locked.bits) +
+                                                   y * locked.pitch);
       for (unsigned x = 0; x < 4; ++x) {
         row[x] = bgraPixel;
       }
@@ -219,12 +225,14 @@ struct Fixture {
 
   void submit(const Wire& wire) {
     const auto bytes = wire.blob();
-    const auto valid = d3d9::validateCommandChunk(bytes,
-        {D9C_COMMAND_CHUNK_VERSION, static_cast<unsigned>(wire.records.size()),
-         static_cast<unsigned>(wire.handles.size()), {}});
+    const auto valid =
+        d3d9::validateCommandChunk(bytes, {D9C_COMMAND_CHUNK_VERSION,
+                                           static_cast<unsigned>(wire.records.size()),
+                                           static_cast<unsigned>(wire.handles.size()),
+                                           {}});
     if (!valid.valid()) {
-      std::fprintf(stderr, "validation=%u record=%u section=%u\n",
-                   unsigned(valid.status), valid.failedRecordIndex, valid.failedSectionIndex);
+      std::fprintf(stderr, "validation=%u record=%u section=%u\n", unsigned(valid.status),
+                   valid.failedRecordIndex, valid.failedSectionIndex);
       std::abort();
     }
     D9CCommandChunk chunk{};
@@ -240,14 +248,12 @@ struct Fixture {
 
   std::vector<std::uint8_t> readTarget(D9CSurface* surf) {
     core::ReadbackPixels result{};
-    check(upper()->readbackSurface({.source = surf->obj->handle()}, result),
-          "Metal readback");
+    check(upper()->readbackSurface({.source = surf->obj->handle()}, result), "Metal readback");
     check(result.pitch >= kSize * 4 && result.bytes.size() >= result.pitch * kSize,
           "readback dimensions");
     std::vector<std::uint8_t> out(kSize * kSize * 4);
     for (unsigned y = 0; y < kSize; ++y) {
-      std::memcpy(out.data() + y * kSize * 4,
-                  result.bytes.data() + y * result.pitch, kSize * 4);
+      std::memcpy(out.data() + y * kSize * 4, result.bytes.data() + y * result.pitch, kSize * 4);
     }
     return out;
   }
@@ -302,8 +308,7 @@ void testSuite1AllocatorRingPolicyProperty() {
             check(modelSlotSeq[*slot] <= completedSeq,
                   "NoResetWhileInFlight: lastSubmittedSeq <= completedSeq");
           } else {
-            check(modelState[*slot] == Policy::SlotState::Free,
-                  "non-reset acquire must be Free");
+            check(modelState[*slot] == Policy::SlotState::Free, "non-reset acquire must be Free");
           }
           modelState[*slot] = Policy::SlotState::Recording;
           modelSlotSeq[*slot] = 0u;
@@ -351,12 +356,12 @@ void testSuite1AllocatorRingPolicyProperty() {
 
 std::vector<std::uint8_t> runRenderAndCopyScenario(Fixture& f) {
   // Upload a textured fullscreen quad + green texture + red clear + blue quad modulate
-  f.uploadTexture(0xff20d060u); // A=ff R=20 G=d0 B=60
+  f.uploadTexture(0xff20d060u);  // A=ff R=20 G=d0 B=60
   const std::array<TexturedVertex, 4> verts{{
-      {2.0f,  2.0f, 0.5f, 1.0f, 0xffffffffu, 0.0f, 0.0f},
+      {2.0f, 2.0f, 0.5f, 1.0f, 0xffffffffu, 0.0f, 0.0f},
       {14.0f, 2.0f, 0.5f, 1.0f, 0xffffffffu, 1.0f, 0.0f},
       {14.0f, 14.0f, 0.5f, 1.0f, 0xffffffffu, 1.0f, 1.0f},
-      {2.0f,  14.0f, 0.5f, 1.0f, 0xffffffffu, 0.0f, 1.0f},
+      {2.0f, 14.0f, 0.5f, 1.0f, 0xffffffffu, 0.0f, 1.0f},
   }};
   const std::array<std::uint16_t, 6> indices{0, 1, 2, 0, 2, 3};
   Fixture::upload(f.vb, verts);
@@ -372,11 +377,9 @@ std::vector<std::uint8_t> runRenderAndCopyScenario(Fixture& f) {
   D9CCommandChunkWireDrawHeader stateHdr{};
   const D9CCommandChunkWireRenderTargetBinding rtBind{0, 1, rtIdx, 0};
   const D9CCommandChunkWireDepthStencilBinding dsBind{1, dsIdx};
-  const D9CCommandChunkWireStreamBinding streamBind{
-      0, 1, vbIdx, 0, sizeof(TexturedVertex), 0, 0};
+  const D9CCommandChunkWireStreamBinding streamBind{0, 1, vbIdx, 0, sizeof(TexturedVertex), 0, 0};
   const D9CCommandChunkWireTextureBinding texBind{0, 1, texIdx, 0};
-  const D9CCommandChunkWireVertexInput viBind{
-      1, D9C_COMMAND_CHUNK_VERTEX_INPUT_FVF, 0x144u, kNull};
+  const D9CCommandChunkWireVertexInput viBind{1, D9C_COMMAND_CHUNK_VERTEX_INPUT_FVF, 0x144u, kNull};
   const D9CCommandChunkWireIndexBinding ibBind{1, ibIdx};
   const std::array<D9CCommandChunkWireRenderState, 3> renderStates{{
       {22u /*RS_CULLMODE*/, 1u /*NONE*/},
@@ -395,29 +398,30 @@ std::vector<std::uint8_t> runRenderAndCopyScenario(Fixture& f) {
   const D9CViewport vp{0, 0, kSize, kSize, 0.0f, 1.0f};
   const D9CRect scissor{0, 0, static_cast<int>(kSize), static_cast<int>(kSize)};
 
-  const auto stateBlob = makeStateBlob(stateHdr, {
-      section(D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET, rtBind),
-      section(D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL, dsBind),
-      section(D9C_COMMAND_CHUNK_SECTION_STREAM, streamBind),
-      section(D9C_COMMAND_CHUNK_SECTION_TEXTURE, texBind),
-      section(D9C_COMMAND_CHUNK_SECTION_VERTEX_INPUT, viBind),
-      section(D9C_COMMAND_CHUNK_SECTION_INDEX_BUFFER, ibBind),
-      arraySection(D9C_COMMAND_CHUNK_SECTION_RENDER_STATE, renderStates),
-      arraySection(D9C_COMMAND_CHUNK_SECTION_TEXTURE_STAGE_STATE, tssStates),
-      arraySection(D9C_COMMAND_CHUNK_SECTION_SAMPLER_STATE, sampStates),
-      section(D9C_COMMAND_CHUNK_SECTION_VIEWPORT, vp),
-      section(D9C_COMMAND_CHUNK_SECTION_SCISSOR, scissor),
-  });
+  const auto stateBlob = makeStateBlob(
+      stateHdr, {
+                    section(D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET, rtBind),
+                    section(D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL, dsBind),
+                    section(D9C_COMMAND_CHUNK_SECTION_STREAM, streamBind),
+                    section(D9C_COMMAND_CHUNK_SECTION_TEXTURE, texBind),
+                    section(D9C_COMMAND_CHUNK_SECTION_VERTEX_INPUT, viBind),
+                    section(D9C_COMMAND_CHUNK_SECTION_INDEX_BUFFER, ibBind),
+                    arraySection(D9C_COMMAND_CHUNK_SECTION_RENDER_STATE, renderStates),
+                    arraySection(D9C_COMMAND_CHUNK_SECTION_TEXTURE_STAGE_STATE, tssStates),
+                    arraySection(D9C_COMMAND_CHUNK_SECTION_SAMPLER_STATE, sampStates),
+                    section(D9C_COMMAND_CHUNK_SECTION_VIEWPORT, vp),
+                    section(D9C_COMMAND_CHUNK_SECTION_SCISSOR, scissor),
+                });
   w.record(D9C_COMMAND_RECORD_APPLY_STATE, stateBlob);
 
   // Clear to dark blue
-  const D9CCommandChunkWireClear clr{
-      1u, 0xff102080u, 1.0f, 0u, 0u, sizeof(D9CCommandChunkWireClear)};
+  const D9CCommandChunkWireClear clr{1u, 0xff102080u, 1.0f,
+                                     0u, 0u,          sizeof(D9CCommandChunkWireClear)};
   w.record(D9C_COMMAND_RECORD_CLEAR, clr);
 
   // Draw textured indexed quad
   D9CCommandChunkWireDrawHeader drawHdr{};
-  drawHdr.primitiveType = 4u; // TRIANGLELIST
+  drawHdr.primitiveType = 4u;  // TRIANGLELIST
   drawHdr.primitiveCount = 2u;
   drawHdr.numVertices = 4u;
   w.record(D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE, makeStateBlob(drawHdr, {}));
@@ -459,8 +463,8 @@ void testSuite2Metal4VsMetal3Oracle() {
   // center pixel (8,8) = textured quad BGRA(60,d0,20,ff).
   const auto px = [&](unsigned x, unsigned y) {
     const std::size_t o = (y * kSize + x) * 4u;
-    return std::array<std::uint8_t, 4>{
-        metal4Pixels[o], metal4Pixels[o + 1], metal4Pixels[o + 2], metal4Pixels[o + 3]};
+    return std::array<std::uint8_t, 4>{metal4Pixels[o], metal4Pixels[o + 1], metal4Pixels[o + 2],
+                                       metal4Pixels[o + 3]};
   };
   const auto border = px(0, 0);
   const auto center = px(8, 8);
@@ -487,8 +491,7 @@ void testSuite3AllocatorRecyclingStress() {
     const std::uint8_t r = static_cast<std::uint8_t>((i * 11u + 17u) & 0xffu);
     const std::uint8_t g = static_cast<std::uint8_t>((i * 23u + 41u) & 0xffu);
     const std::uint8_t b = static_cast<std::uint8_t>((i * 37u + 73u) & 0xffu);
-    const std::uint32_t argb =
-        0xff000000u | (std::uint32_t(r) << 16) | (std::uint32_t(g) << 8) | b;
+    const std::uint32_t argb = 0xff000000u | (std::uint32_t(r) << 16) | (std::uint32_t(g) << 8) | b;
 
     Wire w;
     const unsigned rtIdx = w.handle(f.target->wireIdentity);
@@ -496,13 +499,13 @@ void testSuite3AllocatorRecyclingStress() {
     const D9CCommandChunkWireRenderTargetBinding rtBind{0, 1, rtIdx, 0};
     const D9CViewport vp{0, 0, kSize, kSize, 0.0f, 1.0f};
     const D9CRect scissor{0, 0, static_cast<int>(kSize), static_cast<int>(kSize)};
-    w.record(D9C_COMMAND_RECORD_APPLY_STATE, makeStateBlob(hdr, {
-        section(D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET, rtBind),
-        section(D9C_COMMAND_CHUNK_SECTION_VIEWPORT, vp),
-        section(D9C_COMMAND_CHUNK_SECTION_SCISSOR, scissor),
-    }));
-    const D9CCommandChunkWireClear clr{
-        1u, argb, 1.0f, 0u, 0u, sizeof(D9CCommandChunkWireClear)};
+    w.record(D9C_COMMAND_RECORD_APPLY_STATE,
+             makeStateBlob(hdr, {
+                                    section(D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET, rtBind),
+                                    section(D9C_COMMAND_CHUNK_SECTION_VIEWPORT, vp),
+                                    section(D9C_COMMAND_CHUNK_SECTION_SCISSOR, scissor),
+                                }));
+    const D9CCommandChunkWireClear clr{1u, argb, 1.0f, 0u, 0u, sizeof(D9CCommandChunkWireClear)};
     w.record(D9C_COMMAND_RECORD_CLEAR, clr);
     f.submit(w);
 
@@ -539,8 +542,8 @@ void testSuite4OffscreenPresentMetal4() {
   texInfo.array_length = 1;
   texInfo.mipmap_level_count = 1;
   texInfo.sample_count = 1;
-  texInfo.usage = static_cast<WMTTextureUsage>(
-      WMTTextureUsageShaderRead | WMTTextureUsageRenderTarget);
+  texInfo.usage =
+      static_cast<WMTTextureUsage>(WMTTextureUsageShaderRead | WMTTextureUsageRenderTarget);
   texInfo.options = WMTResourceStorageModeShared;
 
   auto srcTex = metal_direct::newTextureDirect(wmtDev, texInfo);
@@ -550,7 +553,7 @@ void testSuite4OffscreenPresentMetal4() {
   queue.residencySet().addAllocation(dstTex.handle);
   queue.commitResidencySetIfDirty();
 
-  std::vector<std::uint32_t> srcPixels(kSize * kSize, 0xffcc8844u); // A=ff R=cc G=88 B=44
+  std::vector<std::uint32_t> srcPixels(kSize * kSize, 0xffcc8844u);  // A=ff R=cc G=88 B=44
   [metal_direct::mtlTexture(WMT::Texture{srcTex.handle})
       replaceRegion:MTLRegionMake2D(0, 0, kSize, kSize)
         mipmapLevel:0
@@ -559,8 +562,7 @@ void testSuite4OffscreenPresentMetal4() {
         bytesPerRow:kSize * 4u
       bytesPerImage:0];
 
-  auto output = std::make_shared<OffscreenPresentOutput>(
-      WMT::Texture{dstTex.handle}, kSize, kSize);
+  auto output = std::make_shared<OffscreenPresentOutput>(WMT::Texture{dstTex.handle}, kSize, kSize);
   Presenter presenter(wmtDev, output, nullptr, nullptr);
 
   auto rec = queue.metal4()->beginCommandBuffer();
@@ -573,8 +575,8 @@ void testSuite4OffscreenPresentMetal4() {
   ep.seqId = 1u;
   ep.opaqueAlpha = false;
   Presenter::Metal4PresentOutput presentOut{};
-  const auto encRes = presenter.encodeCommandsMetal4(
-      rec, *queue.metal4(), ep, false, {}, presentOut);
+  const auto encRes =
+      presenter.encodeCommandsMetal4(rec, *queue.metal4(), ep, false, {}, presentOut);
   check(encRes.acquired && encRes.encoded, "Metal 4 offscreen present encoded");
   check(output->scheduledCount() == 1u, "OffscreenPresentOutput scheduled");
 
@@ -588,10 +590,10 @@ void testSuite4OffscreenPresentMetal4() {
 
   std::vector<std::uint32_t> dstPixels(kSize * kSize, 0u);
   [metal_direct::mtlTexture(WMT::Texture{dstTex.handle})
-           getBytes:dstPixels.data()
-        bytesPerRow:kSize * 4u
-         fromRegion:MTLRegionMake2D(0, 0, kSize, kSize)
-        mipmapLevel:0];
+         getBytes:dstPixels.data()
+      bytesPerRow:kSize * 4u
+       fromRegion:MTLRegionMake2D(0, 0, kSize, kSize)
+      mipmapLevel:0];
   check(dstPixels[0] == 0xffcc8844u && dstPixels[kSize * kSize - 1] == 0xffcc8844u,
         "Metal 4 offscreen present pixel values match exact source");
 
@@ -641,7 +643,8 @@ void testSuite6AllocatorWaitNoAbBaDeadlock() {
   if (!dev) {
     return;
   }
-  WMT::Device wmtDev{static_cast<obj_handle_t>(reinterpret_cast<std::uintptr_t>((__bridge void*)dev))};
+  WMT::Device wmtDev{
+      static_cast<obj_handle_t>(reinterpret_cast<std::uintptr_t>((__bridge void*)dev))};
   if (!metal4::metal4SupportedOnDevice(wmtDev)) {
     [dev release];
     return;

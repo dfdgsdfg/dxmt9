@@ -35,7 +35,10 @@ struct DirectStreamBinding {
   std::uint32_t handleIndex = D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX;
   std::uint32_t offset = 0, stride = 0, frequency = 1;
 };
-struct DirectLightSlot { D9CLight light{}; bool enabled = false; };
+struct DirectLightSlot {
+  D9CLight light{};
+  bool enabled = false;
+};
 
 struct PendingClearState {
   std::uint8_t aspects = 0;
@@ -49,11 +52,11 @@ struct PendingClearState {
   bool discardDepthStencilOnPresent = false;
   bool discardBackbufferOnPresent = true;
   bool canCoalesce(const PendingClearEligibilityInput& input,
-      const std::array<core::Handle, 4>& rts, core::Handle ds) const noexcept;
-  bool coalesce(const PendingClearEligibilityInput& input,
-      const D9CCommandChunkWireClear& clear,
-      const std::array<core::Handle, 4>& rts, core::Handle ds) noexcept;
-  bool mustFlushBefore(PendingClearFlushReason reason, bool preservedAttachment = true) const noexcept;
+                   const std::array<core::Handle, 4>& rts, core::Handle ds) const noexcept;
+  bool coalesce(const PendingClearEligibilityInput& input, const D9CCommandChunkWireClear& clear,
+                const std::array<core::Handle, 4>& rts, core::Handle ds) noexcept;
+  bool mustFlushBefore(PendingClearFlushReason reason,
+                       bool preservedAttachment = true) const noexcept;
   void reset() noexcept { *this = {}; }
 };
 
@@ -110,26 +113,26 @@ struct DirectEncodeState {
   void bindToCurrentThread() noexcept { ownership_.bindToCurrentThread(); }
   void reset() noexcept;
   void applyDefaults(const DirectEncodeDefaults& defaults) noexcept;
-  void onRenderPassOpened(const std::array<core::Handle, 4>& rts,
-      core::Handle ds, const ActivePassWriteTextures& writes,
-      bool dsHasStencil = true) noexcept;
+  void onRenderPassOpened(const std::array<core::Handle, 4>& rts, core::Handle ds,
+                          const ActivePassWriteTextures& writes, bool dsHasStencil = true) noexcept;
   void onRenderPassClosed() noexcept;
   bool checkActivePassRawHazard(std::uint64_t sampledOwningTex) const noexcept;
   // payload is the entire record payload beginning with WireDrawHeader.
   // Both APIs validate before mutating; fullSnapshot uses the same delta path.
   bool applySparseSections(std::span<const std::byte> payload,
-      std::span<const core::Handle> resolvedHandles, bool fullSnapshot);
+                           std::span<const core::Handle> resolvedHandles, bool fullSnapshot);
   bool applySparseSections(std::span<const std::byte> payload,
-      std::span<const DirectWireHandleRef> resolvedHandles, bool fullSnapshot);
+                           std::span<const DirectWireHandleRef> resolvedHandles, bool fullSnapshot);
   bool applyValidatedSparseSections(std::span<const std::byte> payload,
-      std::span<const DirectWireHandleRef> resolvedHandles, bool fullSnapshot);
+                                    std::span<const DirectWireHandleRef> resolvedHandles,
+                                    bool fullSnapshot);
   bool applyConstantRecord(std::uint32_t recordType, std::span<const std::byte> payload);
 
- private:
-  template<class HandleEntry, bool Validated = false>
+private:
+  template <class HandleEntry, bool Validated = false>
   bool sparse(std::span<const std::byte>, std::span<const HandleEntry>, bool apply);
   bool constants(unsigned bank, std::span<const std::byte>, bool apply);
   [[no_unique_address]] core::ThreadOwnershipToken ownership_{core::deferThreadOwnership};
 };
 
-} // namespace dxmt9::direct_wire
+}  // namespace dxmt9::direct_wire

@@ -9,8 +9,7 @@ namespace dxmt9::d3d9 {
 // survive every mode; no mode grants permission to reuse a hash or payload.
 enum class UniformHashObserverMode { Full, Counts, Parent };
 
-constexpr UniformHashObserverMode parseUniformHashObserverMode(
-    std::string_view value) noexcept {
+constexpr UniformHashObserverMode parseUniformHashObserverMode(std::string_view value) noexcept {
   if (value == "counts") return UniformHashObserverMode::Counts;
   if (value == "parent") return UniformHashObserverMode::Parent;
   // Preserve existing observation for unset, "full", and unknown values.
@@ -33,4 +32,4 @@ inline UniformHashObserverMode uniformHashObserverMode() noexcept {
   return mode;
 }
 
-} // namespace dxmt9::d3d9
+}  // namespace dxmt9::d3d9

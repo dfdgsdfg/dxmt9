@@ -26,16 +26,14 @@ void check(bool condition, const char* message) {
 struct FailingUpper final : dxmt9::Device {
   enum class BatchFailure { None, Reject, Allocate };
 
-  FailingUpper()
-      : queue_(WMT::Device{NULL_OBJECT_HANDLE}, limits_) {}
+  FailingUpper() : queue_(WMT::Device{NULL_OBJECT_HANDLE}, limits_) {}
 
   WMT::Device wmtDevice() override { return WMT::Device{NULL_OBJECT_HANDLE}; }
   dxmt9::CommandQueue& queue() override { return queue_; }
   const BackendLimits& limits() const override { return limits_; }
   std::shared_ptr<BackendDevice> backend() override { return {}; }
 
-  bool submitDrawRunBatch(
-      std::span<const DrawRunBatchEntry> entries) override {
+  bool submitDrawRunBatch(std::span<const DrawRunBatchEntry> entries) override {
     ++batchCalls;
     if (failure == BatchFailure::Allocate) {
       throw std::bad_alloc{};
@@ -59,10 +57,8 @@ struct FailingUpper final : dxmt9::Device {
   std::size_t presentCalls = 0;
 };
 
-std::shared_ptr<Device> makeDevice(
-    const std::shared_ptr<FailingUpper>& upper) {
-  return std::make_shared<Device>(AdapterInfo{}, BackendLimits{},
-                                  PresentParameters{}, 0u, upper);
+std::shared_ptr<Device> makeDevice(const std::shared_ptr<FailingUpper>& upper) {
+  return std::make_shared<Device>(AdapterInfo{}, BackendLimits{}, PresentParameters{}, 0u, upper);
 }
 
 DrawParam draw() {
@@ -79,14 +75,11 @@ void rejectedPublicationFailsClear() {
         "a draw is accepted into the pending compatibility batch");
   upper->failure = FailingUpper::BatchFailure::Reject;
 
-  check(device->clear(ClearDesc{}) == D3DERR_DEVICELOST,
-        "a rejected batch makes Clear fail-stop");
-  check(upper->clearCalls == 0u,
-        "Clear is not submitted after its preceding batch is rejected");
+  check(device->clear(ClearDesc{}) == D3DERR_DEVICELOST, "a rejected batch makes Clear fail-stop");
+  check(upper->clearCalls == 0u, "Clear is not submitted after its preceding batch is rejected");
   check(device->testCooperativeLevel() == D3DERR_DEVICELOST,
         "a rejected batch poisons the core device");
-  check(!device->compatibilityReplayDrawBatchPending(),
-        "a rejected batch is retired exactly once");
+  check(!device->compatibilityReplayDrawBatchPending(), "a rejected batch is retired exactly once");
 }
 
 void allocationPublicationFailsPresent() {
@@ -96,12 +89,9 @@ void allocationPublicationFailsPresent() {
         "a draw is accepted before the allocation fault");
   upper->failure = FailingUpper::BatchFailure::Allocate;
 
-  check(device->present() == D3DERR_DEVICELOST,
-        "an allocation exception makes Present fail-stop");
-  check(upper->presentCalls == 0u,
-        "Present is not submitted after batch publication throws");
-  check(upper->batchCalls == 1u,
-        "the pending batch has one publication attempt");
+  check(device->present() == D3DERR_DEVICELOST, "an allocation exception makes Present fail-stop");
+  check(upper->presentCalls == 0u, "Present is not submitted after batch publication throws");
+  check(upper->batchCalls == 1u, "the pending batch has one publication attempt");
 }
 
 }  // namespace
@@ -110,8 +100,7 @@ int main() {
   rejectedPublicationFailsClear();
   allocationPublicationFailsPresent();
   if (failures != 0) {
-    std::fprintf(stderr, "%d compatibility batch failure checks failed\n",
-                 failures);
+    std::fprintf(stderr, "%d compatibility batch failure checks failed\n", failures);
     return 1;
   }
   std::puts("compat_draw_batch_failure_spec passed");

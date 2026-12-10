@@ -21,18 +21,18 @@ struct Json {
 };
 
 class Parser {
- public:
+public:
   explicit Parser(std::string_view input) : input_(input) {}
   bool parse(Json& output) {
     if (!parse_value(output, 0)) return false;
     whitespace();
     return position_ == input_.size();
   }
- private:
+
+private:
   void whitespace() {
-    while (position_ < input_.size() &&
-           (input_[position_] == ' ' || input_[position_] == '\n' ||
-            input_[position_] == '\r' || input_[position_] == '\t'))
+    while (position_ < input_.size() && (input_[position_] == ' ' || input_[position_] == '\n' ||
+                                         input_[position_] == '\r' || input_[position_] == '\t'))
       ++position_;
   }
   bool consume(char c) {
@@ -47,18 +47,37 @@ class Parser {
       unsigned char c = static_cast<unsigned char>(input_[position_++]);
       if (c == '"') return true;
       if (c < 0x20) return false;
-      if (c != '\\') { output.push_back(static_cast<char>(c)); continue; }
+      if (c != '\\') {
+        output.push_back(static_cast<char>(c));
+        continue;
+      }
       if (position_ == input_.size()) return false;
       char esc = input_[position_++];
       switch (esc) {
-        case '"': output.push_back('"'); break;
-        case '\\': output.push_back('\\'); break;
-        case '/': output.push_back('/'); break;
-        case 'b': output.push_back('\b'); break;
-        case 'f': output.push_back('\f'); break;
-        case 'n': output.push_back('\n'); break;
-        case 'r': output.push_back('\r'); break;
-        case 't': output.push_back('\t'); break;
+        case '"':
+          output.push_back('"');
+          break;
+        case '\\':
+          output.push_back('\\');
+          break;
+        case '/':
+          output.push_back('/');
+          break;
+        case 'b':
+          output.push_back('\b');
+          break;
+        case 'f':
+          output.push_back('\f');
+          break;
+        case 'n':
+          output.push_back('\n');
+          break;
+        case 'r':
+          output.push_back('\r');
+          break;
+        case 't':
+          output.push_back('\t');
+          break;
         case 'u': {
           auto read_unit = [&]() -> uint32_t {
             uint32_t unit = 0;
@@ -66,10 +85,14 @@ class Parser {
               if (position_ == input_.size()) return UINT32_MAX;
               char h = input_[position_++];
               unit <<= 4;
-              if (h >= '0' && h <= '9') unit |= h - '0';
-              else if (h >= 'a' && h <= 'f') unit |= h - 'a' + 10;
-              else if (h >= 'A' && h <= 'F') unit |= h - 'A' + 10;
-              else return UINT32_MAX;
+              if (h >= '0' && h <= '9')
+                unit |= h - '0';
+              else if (h >= 'a' && h <= 'f')
+                unit |= h - 'a' + 10;
+              else if (h >= 'A' && h <= 'F')
+                unit |= h - 'A' + 10;
+              else
+                return UINT32_MAX;
             }
             return unit;
           };
@@ -77,13 +100,16 @@ class Parser {
           if (cp == UINT32_MAX) return false;
           if (cp >= 0xd800 && cp <= 0xdbff) {
             if (position_ + 2 > input_.size() || input_[position_] != '\\' ||
-                input_[position_ + 1] != 'u') return false;
+                input_[position_ + 1] != 'u')
+              return false;
             position_ += 2;
             const uint32_t low = read_unit();
             if (low < 0xdc00 || low > 0xdfff) return false;
             cp = 0x10000 + ((cp - 0xd800) << 10) + (low - 0xdc00);
-          } else if (cp >= 0xdc00 && cp <= 0xdfff) return false;
-          if (cp <= 0x7f) output.push_back(static_cast<char>(cp));
+          } else if (cp >= 0xdc00 && cp <= 0xdfff)
+            return false;
+          if (cp <= 0x7f)
+            output.push_back(static_cast<char>(cp));
           else if (cp <= 0x7ff) {
             output.push_back(static_cast<char>(0xc0 | (cp >> 6)));
             output.push_back(static_cast<char>(0x80 | (cp & 63)));
@@ -99,7 +125,8 @@ class Parser {
           }
           break;
         }
-        default: return false;
+        default:
+          return false;
       }
     }
     return false;
@@ -119,7 +146,10 @@ class Parser {
       ++position_;
       Json::Object object;
       whitespace();
-      if (consume('}')) { output.value = std::move(object); return true; }
+      if (consume('}')) {
+        output.value = std::move(object);
+        return true;
+      }
       for (;;) {
         std::string key;
         if (!parse_string(key) || !consume(':')) return false;
@@ -137,7 +167,10 @@ class Parser {
       ++position_;
       Json::Array array;
       whitespace();
-      if (consume(']')) { output.value = std::move(array); return true; }
+      if (consume(']')) {
+        output.value = std::move(array);
+        return true;
+      }
       for (;;) {
         Json child;
         if (!parse_value(child, depth + 1)) return false;
@@ -149,25 +182,33 @@ class Parser {
       return true;
     }
     if (input_.substr(position_, 4) == "true") {
-      position_ += 4; output.value = true; return true;
+      position_ += 4;
+      output.value = true;
+      return true;
     }
     if (input_.substr(position_, 5) == "false") {
-      position_ += 5; output.value = false; return true;
+      position_ += 5;
+      output.value = false;
+      return true;
     }
     if (input_.substr(position_, 4) == "null") {
-      position_ += 4; output.value = nullptr; return true;
+      position_ += 4;
+      output.value = nullptr;
+      return true;
     }
     size_t start = position_;
     if (input_[position_] == '-') ++position_;
-    if (position_ >= input_.size() || !std::isdigit(
-            static_cast<unsigned char>(input_[position_]))) return false;
-    if (input_[position_] == '0') ++position_;
-    else while (position_ < input_.size() &&
-                std::isdigit(static_cast<unsigned char>(input_[position_])))
+    if (position_ >= input_.size() || !std::isdigit(static_cast<unsigned char>(input_[position_])))
+      return false;
+    if (input_[position_] == '0')
       ++position_;
+    else
+      while (position_ < input_.size() &&
+             std::isdigit(static_cast<unsigned char>(input_[position_])))
+        ++position_;
     if (position_ < input_.size() &&
-        (input_[position_] == '.' || input_[position_] == 'e' ||
-         input_[position_] == 'E')) return false;
+        (input_[position_] == '.' || input_[position_] == 'e' || input_[position_] == 'E'))
+      return false;
     output.value = std::string(input_.substr(start, position_ - start));
     output.number = true;
     return true;
@@ -188,32 +229,48 @@ void canonical_string(std::string_view text, std::string& out) {
   out.push_back('"');
   for (size_t i = 0; i < text.size();) {
     const unsigned char c = static_cast<unsigned char>(text[i]);
-    if (c == '"' || c == '\\') { out.push_back('\\'); out.push_back(c); }
-    else if (c == '\b') out += "\\b";
-    else if (c == '\f') out += "\\f";
-    else if (c == '\n') out += "\\n";
-    else if (c == '\r') out += "\\r";
-    else if (c == '\t') out += "\\t";
+    if (c == '"' || c == '\\') {
+      out.push_back('\\');
+      out.push_back(c);
+    } else if (c == '\b')
+      out += "\\b";
+    else if (c == '\f')
+      out += "\\f";
+    else if (c == '\n')
+      out += "\\n";
+    else if (c == '\r')
+      out += "\\r";
+    else if (c == '\t')
+      out += "\\t";
     else if (c < 0x20) {
-      out += "\\u00"; out.push_back(hex[c >> 4]); out.push_back(hex[c & 15]);
-    } else if (c < 0x80) out.push_back(c);
+      out += "\\u00";
+      out.push_back(hex[c >> 4]);
+      out.push_back(hex[c & 15]);
+    } else if (c < 0x80)
+      out.push_back(c);
     else {
       uint32_t cp = 0;
       size_t width = 0;
-      if ((c & 0xe0) == 0xc0) { cp = c & 31; width = 2; }
-      else if ((c & 0xf0) == 0xe0) { cp = c & 15; width = 3; }
-      else if ((c & 0xf8) == 0xf0) { cp = c & 7; width = 4; }
-      else throw std::runtime_error("invalid UTF-8 in trace request");
-      if (i + width > text.size())
-        throw std::runtime_error("truncated UTF-8 in trace request");
+      if ((c & 0xe0) == 0xc0) {
+        cp = c & 31;
+        width = 2;
+      } else if ((c & 0xf0) == 0xe0) {
+        cp = c & 15;
+        width = 3;
+      } else if ((c & 0xf8) == 0xf0) {
+        cp = c & 7;
+        width = 4;
+      } else
+        throw std::runtime_error("invalid UTF-8 in trace request");
+      if (i + width > text.size()) throw std::runtime_error("truncated UTF-8 in trace request");
       for (size_t j = 1; j < width; ++j) {
         const unsigned char next = static_cast<unsigned char>(text[i + j]);
-        if ((next & 0xc0) != 0x80)
-          throw std::runtime_error("invalid UTF-8 in trace request");
+        if ((next & 0xc0) != 0x80) throw std::runtime_error("invalid UTF-8 in trace request");
         cp = (cp << 6) | (next & 63);
       }
       i += width;
-      if (cp <= 0xffff) emit_unit(static_cast<uint16_t>(cp));
+      if (cp <= 0xffff)
+        emit_unit(static_cast<uint16_t>(cp));
       else {
         cp -= 0x10000;
         emit_unit(static_cast<uint16_t>(0xd800 | (cp >> 10)));
@@ -227,12 +284,15 @@ void canonical_string(std::string_view text, std::string& out) {
 }
 
 void canonical(const Json& json, std::string& out) {
-  if (std::holds_alternative<std::nullptr_t>(json.value)) out += "null";
+  if (std::holds_alternative<std::nullptr_t>(json.value))
+    out += "null";
   else if (const auto* boolean = std::get_if<bool>(&json.value))
     out += *boolean ? "true" : "false";
   else if (const auto* text = std::get_if<std::string>(&json.value)) {
-    if (json.number) out += *text;
-    else canonical_string(*text, out);
+    if (json.number)
+      out += *text;
+    else
+      canonical_string(*text, out);
   } else if (const auto* array = std::get_if<Json::Array>(&json.value)) {
     out.push_back('[');
     bool first = true;
@@ -262,8 +322,7 @@ const Json* field(const Json::Object& object, const char* name) {
   return it == object.end() ? nullptr : &it->second;
 }
 
-bool string_field(const Json::Object& object, const char* name,
-                  std::string& out) {
+bool string_field(const Json::Object& object, const char* name, std::string& out) {
   const Json* item = field(object, name);
   const auto* text = item ? std::get_if<std::string>(&item->value) : nullptr;
   if (!text || item->number) return false;
@@ -271,8 +330,7 @@ bool string_field(const Json::Object& object, const char* name,
   return true;
 }
 
-bool uint_field(const Json::Object& object, const char* name, uint32_t maximum,
-                uint32_t& out) {
+bool uint_field(const Json::Object& object, const char* name, uint32_t maximum, uint32_t& out) {
   const Json* item = field(object, name);
   const auto* text = item ? std::get_if<std::string>(&item->value) : nullptr;
   if (!text || !item->number || text->empty() || text->front() == '-') return false;
@@ -286,15 +344,13 @@ bool uint_field(const Json::Object& object, const char* name, uint32_t maximum,
   return true;
 }
 
-bool string_array(const Json::Object& object, const char* name,
-                  std::vector<std::string>& out) {
+bool string_array(const Json::Object& object, const char* name, std::vector<std::string>& out) {
   const Json* item = field(object, name);
   const auto* array = item ? std::get_if<Json::Array>(&item->value) : nullptr;
   if (!array) return false;
   for (const Json& element : *array) {
     const auto* text = std::get_if<std::string>(&element.value);
-    if (!text || element.number ||
-        std::find(out.begin(), out.end(), *text) != out.end())
+    if (!text || element.number || std::find(out.begin(), out.end(), *text) != out.end())
       return false;
     out.push_back(*text);
   }
@@ -332,7 +388,10 @@ bool parse_request(const std::string& request_path, ParsedConfig& output,
                    std::string& error) noexcept {
   try {
     std::ifstream input(request_path, std::ios::binary);
-    if (!input) { error = "request cannot be opened"; return false; }
+    if (!input) {
+      error = "request cannot be opened";
+      return false;
+    }
     std::string bytes(std::istreambuf_iterator<char>(input), {});
     if (bytes.empty() || bytes.size() > 1024 * 1024) {
       error = "request size outside 1..1048576 bytes";
@@ -345,12 +404,13 @@ bool parse_request(const std::string& request_path, ParsedConfig& output,
       return false;
     }
     auto* object = std::get_if<Json::Object>(&root.value);
-    if (!object) { error = "request root must be an object"; return false; }
+    if (!object) {
+      error = "request root must be an object";
+      return false;
+    }
     std::string schema, declared_digest;
-    if (!string_field(*object, "schema", schema) ||
-        schema != "dxmt9.trace.request.v1" ||
-        !string_field(*object, "config_sha256", declared_digest) ||
-        declared_digest.size() != 64) {
+    if (!string_field(*object, "schema", schema) || schema != "dxmt9.trace.request.v1" ||
+        !string_field(*object, "config_sha256", declared_digest) || declared_digest.size() != 64) {
       error = "unsupported schema or invalid config_sha256";
       return false;
     }
@@ -366,38 +426,30 @@ bool parse_request(const std::string& request_path, ParsedConfig& output,
     if (!string_field(*object, "run_id", output.run_id) ||
         !string_field(*object, "attempt_id", output.attempt_id) ||
         !string_field(*object, "profile_id", output.profile_id) ||
-        !string_field(*object, "question", output.question) ||
-        output.run_id.empty() || output.attempt_id.empty() ||
-        output.profile_id.empty() || output.question.empty()) {
+        !string_field(*object, "question", output.question) || output.run_id.empty() ||
+        output.attempt_id.empty() || output.profile_id.empty() || output.question.empty()) {
       error = "run, attempt, profile and question must be nonempty strings";
       return false;
     }
     if (!string_array(*object, "categories", output.categories) ||
-        !string_array(*object, "required_categories",
-                      output.required_categories) ||
-        !string_array(*object, "optional_collectors",
-                      output.optional_collectors)) {
+        !string_array(*object, "required_categories", output.required_categories) ||
+        !string_array(*object, "optional_collectors", output.optional_collectors)) {
       error = "category and optional collector fields must be unique string arrays";
       return false;
     }
     const Json* window_value = field(*object, "window");
     const Json* limits_value = field(*object, "limits");
     const Json* output_value = field(*object, "output");
-    const auto* window = window_value
-        ? std::get_if<Json::Object>(&window_value->value) : nullptr;
-    const auto* limits = limits_value
-        ? std::get_if<Json::Object>(&limits_value->value) : nullptr;
-    const auto* paths = output_value
-        ? std::get_if<Json::Object>(&output_value->value) : nullptr;
+    const auto* window = window_value ? std::get_if<Json::Object>(&window_value->value) : nullptr;
+    const auto* limits = limits_value ? std::get_if<Json::Object>(&limits_value->value) : nullptr;
+    const auto* paths = output_value ? std::get_if<Json::Object>(&output_value->value) : nullptr;
     std::string mode;
-    if (!window || !limits || !paths ||
-        !string_field(*window, "mode", mode) || mode != "duration" ||
-        !uint_field(*window, "delay_ms", 1'800'000, output.delay_ms) ||
+    if (!window || !limits || !paths || !string_field(*window, "mode", mode) ||
+        mode != "duration" || !uint_field(*window, "delay_ms", 1'800'000, output.delay_ms) ||
         !uint_field(*window, "duration_ms", 1'800'000, output.duration_ms) ||
         !uint_field(*limits, "max_events", 1'000'000, output.max_events) ||
         !uint_field(*limits, "max_bytes", 128 * 1024 * 1024, output.max_bytes) ||
-        !uint_field(*limits, "finalize_timeout_ms", 30'000,
-                    output.finalize_timeout_ms) ||
+        !uint_field(*limits, "finalize_timeout_ms", 30'000, output.finalize_timeout_ms) ||
         !string_field(*paths, "pftrace", output.pftrace_path) ||
         !string_field(*paths, "receipt", output.receipt_path)) {
       error = "window, limits or output fields are missing or invalid";
@@ -418,28 +470,26 @@ bool parse_request(const std::string& request_path, ParsedConfig& output,
       }
     }
     if (!string_array(*object, "required_collectors", required_collectors) ||
-        std::find(required_collectors.begin(), required_collectors.end(),
-                  "engine-perfetto") == required_collectors.end()) {
+        std::find(required_collectors.begin(), required_collectors.end(), "engine-perfetto") ==
+            required_collectors.end()) {
       error = "engine-perfetto must be a required collector";
       return false;
     }
     if (!output.duration_ms || !output.max_events || !output.max_bytes ||
-        !output.finalize_timeout_ms ||
-        output.duration_ms + output.delay_ms > 1'800'000 ||
+        !output.finalize_timeout_ms || output.duration_ms + output.delay_ms > 1'800'000 ||
         output.max_events > output.max_bytes / 64) {
       error = "window and resource limits exceed supported bounds";
       return false;
     }
     if (const Json* policy_value = field(*object, "qualification_policy")) {
       const auto* policy = std::get_if<Json::Object>(&policy_value->value);
-      if (!policy || !uint_field(*policy, "max_clock_error_ns", 1'000'000'000,
-                                 output.max_clock_error_ns)) {
+      if (!policy ||
+          !uint_field(*policy, "max_clock_error_ns", 1'000'000'000, output.max_clock_error_ns)) {
         error = "qualification_policy.max_clock_error_ns is invalid";
         return false;
       }
     }
-    if (!absolute_path(output.pftrace_path) ||
-        !absolute_path(output.receipt_path)) {
+    if (!absolute_path(output.pftrace_path) || !absolute_path(output.receipt_path)) {
       error = "output paths must be absolute";
       return false;
     }
@@ -449,16 +499,13 @@ bool parse_request(const std::string& request_path, ParsedConfig& output,
     output.pftrace_path = normalize(output.pftrace_path);
     output.receipt_path = normalize(output.receipt_path);
     output.raw_path = output.pftrace_path + ".raw.jsonl";
-    if (output.pftrace_path == output.receipt_path ||
-        output.raw_path == output.receipt_path ||
-        output.pftrace_path == request_path ||
-        output.receipt_path == request_path) {
+    if (output.pftrace_path == output.receipt_path || output.raw_path == output.receipt_path ||
+        output.pftrace_path == request_path || output.receipt_path == request_path) {
       error = "request, receipt, raw trace and pftrace paths collide";
       return false;
     }
     if (std::filesystem::exists(output.pftrace_path) ||
-        std::filesystem::exists(output.receipt_path) ||
-        std::filesystem::exists(output.raw_path) ||
+        std::filesystem::exists(output.receipt_path) || std::filesystem::exists(output.raw_path) ||
         std::filesystem::exists(output.receipt_path + ".completion.json") ||
         (output.drain_mode == "async" && std::filesystem::exists(output.raw_path + ".spool"))) {
       error = "trace output already exists";
@@ -466,16 +513,13 @@ bool parse_request(const std::string& request_path, ParsedConfig& output,
     }
     const Json* gpu_value = field(*object, "gpu_timing");
     const auto* gpu = gpu_value ? std::get_if<Json::Object>(&gpu_value->value) : nullptr;
-    const bool gpu_selected =
-        std::find(output.categories.begin(), output.categories.end(), "gpu") !=
-        output.categories.end();
+    const bool gpu_selected = std::find(output.categories.begin(), output.categories.end(),
+                                        "gpu") != output.categories.end();
     output.gpu_requested = gpu_selected;
     if (gpu_selected) {
       if (!gpu || !string_field(*gpu, "level", output.gpu_level) ||
-          (output.gpu_level != "command-buffer" &&
-           output.gpu_level != "encoder-stage") ||
-          !uint_field(*gpu, "capacity", 256, output.gpu_capacity) ||
-          !output.gpu_capacity ||
+          (output.gpu_level != "command-buffer" && output.gpu_level != "encoder-stage") ||
+          !uint_field(*gpu, "capacity", 256, output.gpu_capacity) || !output.gpu_capacity ||
           !bool_field(*gpu, "required", output.gpu_required) ||
           !bool_field(*gpu, "calibration", output.gpu_calibration)) {
         error = "gpu timing configuration is missing or invalid";

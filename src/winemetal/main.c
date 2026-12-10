@@ -4,7 +4,7 @@
 #include "wineunixlib.h"
 #include "winemetal_abi_check.hpp"
 
-typedef NTSTATUS (WINAPI *WineInitUnixCallFn)(void);
+typedef NTSTATUS(WINAPI* WineInitUnixCallFn)(void);
 
 static WineInitUnixCallFn resolve_init_unix_call(void) {
   HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");

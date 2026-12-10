@@ -33,9 +33,8 @@ PublicAllocationResult runPublicAllocationPhase(Prepare&& prepare) noexcept {
 // filter accepts the candidate. The destination therefore remains unchanged
 // when either preparation or filtering runs out of memory.
 template <typename Vector, typename Filter>
-PublicAllocationResult prepareSwvpIndices(
-    Vector& destination, const void* source, std::size_t byteCount,
-    Filter&& filter) noexcept {
+PublicAllocationResult prepareSwvpIndices(Vector& destination, const void* source,
+                                          std::size_t byteCount, Filter&& filter) noexcept {
   try {
     Vector candidate;
     candidate.resize(byteCount);
@@ -58,8 +57,7 @@ PublicAllocationResult prepareSwvpIndices(
 // partially-created map entry. The caller prepares the value before entering
 // this helper, so an allocation failure leaves the prior palette untouched.
 template <typename Map, typename Key, typename Value>
-PublicAllocationResult replacePalette(Map& palettes, const Key& key,
-                                       const Value& value) noexcept {
+PublicAllocationResult replacePalette(Map& palettes, const Key& key, const Value& value) noexcept {
   try {
     const auto it = palettes.find(key);
     if (it != palettes.end()) {
@@ -68,8 +66,7 @@ PublicAllocationResult replacePalette(Map& palettes, const Key& key,
     }
     const auto [inserted, didInsert] = palettes.emplace(key, value);
     (void)inserted;
-    return didInsert ? PublicAllocationResult::Completed
-                     : PublicAllocationResult::Rejected;
+    return didInsert ? PublicAllocationResult::Completed : PublicAllocationResult::Rejected;
   } catch (const std::bad_alloc&) {
     return PublicAllocationResult::OutOfMemory;
   } catch (const std::length_error&) {

@@ -41,9 +41,8 @@ namespace dxmt9::core {
 namespace {
 
 class WsiQuiescenceScope {
- public:
-  explicit WsiQuiescenceScope(dxmt9::Device& device) noexcept
-      : device_(&device) {}
+public:
+  explicit WsiQuiescenceScope(dxmt9::Device& device) noexcept : device_(&device) {}
   ~WsiQuiescenceScope() {
     if (device_) {
       device_->endWsiQuiescence();
@@ -52,11 +51,11 @@ class WsiQuiescenceScope {
   WsiQuiescenceScope(const WsiQuiescenceScope&) = delete;
   WsiQuiescenceScope& operator=(const WsiQuiescenceScope&) = delete;
 
- private:
+private:
   dxmt9::Device* device_;
 };
 
-std::string getenvString(const char *name) {
+std::string getenvString(const char* name) {
   return dxmt9::util::getenvString(name);
 }
 
@@ -65,8 +64,7 @@ bool frameInList(std::span<const u32> frames, u32 frame) {
 }
 
 bool frameInRange(u32 frame, u32 start, u32 end, u32 interval) {
-  return interval != 0 && frame >= start && frame <= end &&
-         ((frame - start) % interval) == 0;
+  return interval != 0 && frame >= start && frame <= end && ((frame - start) % interval) == 0;
 }
 
 std::string captureFramePath(const std::string& dir, u32 frame) {
@@ -117,28 +115,26 @@ bool ensureParentDirectory(const std::string& path) {
   return !ec;
 }
 
-} // namespace
+}  // namespace
 
 namespace detail {
 
-bool backendOwnsSurfaceContents(const SurfaceDesc &desc) {
+bool backendOwnsSurfaceContents(const SurfaceDesc& desc) {
   return desc.renderTarget || desc.depthStencil ||
          (desc.usage & (UsageRenderTarget | UsageDepthStencil)) != 0 ||
          desc.multiSampleType != MultiSampleType::None;
 }
 
-bool backendOwnsTextureContents(const TextureDesc &desc) {
+bool backendOwnsTextureContents(const TextureDesc& desc) {
   return (desc.usage & (UsageRenderTarget | UsageDepthStencil)) != 0;
 }
 
-bool backendOwnsAttachmentContents(const std::shared_ptr<dxmt9::Device> &backend) {
+bool backendOwnsAttachmentContents(const std::shared_ptr<dxmt9::Device>& backend) {
   return backend && backendAttachmentContents(backend->attachmentContentOwner(), true);
 }
 
 bool renderTraceEnabled() {
-  static const bool enabled = [] {
-    return dxmt9::util::getenvFlag("DXMT_TRACE_RENDER");
-  }();
+  static const bool enabled = [] { return dxmt9::util::getenvFlag("DXMT_TRACE_RENDER"); }();
   return enabled;
 }
 
@@ -155,7 +151,7 @@ std::string textureDumpDir() {
   return value;
 }
 
-void emitRenderTrace(const char *fmt, ...) {
+void emitRenderTrace(const char* fmt, ...) {
   if (!renderTraceEnabled()) {
     return;
   }
@@ -165,14 +161,13 @@ void emitRenderTrace(const char *fmt, ...) {
   va_end(args);
 }
 
-} // namespace detail
+}  // namespace detail
 
 Query::Query(QueryType type) : type_(type) {
   static std::atomic<u64> nextIdentity{1};
   auto identity = nextIdentity.load(std::memory_order_relaxed);
   while (identity != std::numeric_limits<u64>::max()) {
-    if (nextIdentity.compare_exchange_weak(identity, identity + 1,
-                                           std::memory_order_relaxed)) {
+    if (nextIdentity.compare_exchange_weak(identity, identity + 1, std::memory_order_relaxed)) {
       identity_ = identity;
       break;
     }
@@ -209,8 +204,7 @@ Query::Query(QueryType type) : type_(type) {
  *   GPUComplete     -> Device::completeUpTo() advances completedSeqId.
  */
 Query::~Query() {
-  if (occlusionResult_)
-    occlusionResult_->abandoned.store(true, std::memory_order_release);
+  if (occlusionResult_) occlusionResult_->abandoned.store(true, std::memory_order_release);
 }
 
 void Query::begin(u64 sequenceId) {
@@ -230,27 +224,27 @@ void Query::end(u64 sequenceId) {
   issuedSequenceId_ = sequenceId;
 }
 
-void Query::resolve(u64 value) { resolvedValue_ = value; }
+void Query::resolve(u64 value) {
+  resolvedValue_ = value;
+}
 
-HRESULT Query::getData(void *output, size_t size, u32 flags,
-                       u64 completedSequenceId) const {
+HRESULT Query::getData(void* output, size_t size, u32 flags, u64 completedSequenceId) const {
   if (type_ == QueryType::TimestampFreq) {
     if (output && size >= sizeof(u64)) {
-      *static_cast<u64 *>(output) = 1000000000ull;
+      *static_cast<u64*>(output) = 1000000000ull;
     }
     return S_OK;
   }
   if (type_ == QueryType::TimestampDisjoint) {
     if (output && size >= sizeof(u32)) {
-      *static_cast<u32 *>(output) = 0u;
+      *static_cast<u32*>(output) = 0u;
     }
     return S_OK;
   }
 
   // Query::GetData is a non-blocking completion poll, not a condition-variable
   // wait. FLUSH may publish pending work, but this predicate never blocks.
-  if (!dxmt9::queue::queryGetDataPollSatisfied(completedSequenceId,
-                                               issuedSequenceId_)) {
+  if (!dxmt9::queue::queryGetDataPollSatisfied(completedSequenceId, issuedSequenceId_)) {
     if ((flags & QUERY_GETDATA_FLUSH) != 0) {
       // TLA+: QuerySeqId / GetDataFlush
       // The FLUSH caller has committed pending query records before this
@@ -270,8 +264,7 @@ HRESULT Query::getData(void *output, size_t size, u32 flags,
   return formatQueryPollResult(type_, resolvedValue_, output, size);
 }
 
-QueryPollSnapshot Device::captureQueryPollSnapshot(
-    const std::shared_ptr<Query> &query) const {
+QueryPollSnapshot Device::captureQueryPollSnapshot(const std::shared_ptr<Query>& query) const {
   QueryPollSnapshot snapshot;
   if (!query) {
     return snapshot;
@@ -296,35 +289,31 @@ QueryPollSnapshot Device::captureQueryPollSnapshot(
   // grants independent polling through the backend's locked FLUSH protocol.
   const bool constant = snapshot.constant();
   const bool preIssue = snapshot.preIssue();
-  const bool async = snapshot.backend &&
+  const bool async =
+      snapshot.backend &&
       (snapshot.backend->usesAsyncQueryFences() ||
-       (snapshot.type == QueryType::Occlusion &&
-        snapshot.backend->usesMetalOcclusion()));
+       (snapshot.type == QueryType::Occlusion && snapshot.backend->usesMetalOcclusion()));
   snapshot.eligible = constant || preIssue || (async && !snapshot.deferredBackendFence());
   return snapshot;
 }
 
 bool Device::queryPollSnapshotCurrent(const QueryPollSnapshot& snapshot) const noexcept {
-  return snapshot.identity && snapshot.owner == this &&
-      snapshot.backend.get() == backend_.get() &&
-      !queryResetInProgress_.load(std::memory_order_acquire) &&
-      !deviceLost_.load(std::memory_order_acquire) &&
-      (!snapshot.issueOrdinal || snapshot.issueDeviceEpoch ==
-          queryDeviceEpoch_.load(std::memory_order_acquire));
+  return snapshot.identity && snapshot.owner == this && snapshot.backend.get() == backend_.get() &&
+         !queryResetInProgress_.load(std::memory_order_acquire) &&
+         !deviceLost_.load(std::memory_order_acquire) &&
+         (!snapshot.issueOrdinal ||
+          snapshot.issueDeviceEpoch == queryDeviceEpoch_.load(std::memory_order_acquire));
 }
 
-bool Device::promotePublishedQueryPollSnapshot(QueryPollSnapshot &snapshot) const {
+bool Device::promotePublishedQueryPollSnapshot(QueryPollSnapshot& snapshot) const {
   const auto epoch = queryDeviceEpoch_.load(std::memory_order_acquire);
-  if (!snapshot.identity || snapshot.owner != this ||
-      snapshot.backend.get() != backend_.get() ||
+  if (!snapshot.identity || snapshot.owner != this || snapshot.backend.get() != backend_.get() ||
       queryResetInProgress_.load(std::memory_order_acquire) ||
-      deviceLost_.load(std::memory_order_acquire) ||
-      !snapshot.issueOrdinal || snapshot.issueDeviceEpoch != epoch ||
-      snapshot.constant() || snapshot.active || snapshot.failed ||
-      !snapshot.backend ||
+      deviceLost_.load(std::memory_order_acquire) || !snapshot.issueOrdinal ||
+      snapshot.issueDeviceEpoch != epoch || snapshot.constant() || snapshot.active ||
+      snapshot.failed || !snapshot.backend ||
       !(snapshot.backend->usesAsyncQueryFences() ||
-        (snapshot.type == QueryType::Occlusion &&
-         snapshot.backend->usesMetalOcclusion())) ||
+        (snapshot.type == QueryType::Occlusion && snapshot.backend->usesMetalOcclusion())) ||
       !snapshot.publishedReceiptAdmitted(query::Poll::Pending)) {
     return false;
   }
@@ -342,25 +331,22 @@ bool Device::promotePublishedQueryPollSnapshot(QueryPollSnapshot &snapshot) cons
   return true;
 }
 
-HResult Device::pollQuerySnapshot(const QueryPollSnapshot &snapshot,
-                                  void *output, size_t size, u32 flags) const {
+HResult Device::pollQuerySnapshot(const QueryPollSnapshot& snapshot, void* output, size_t size,
+                                  u32 flags) const {
   // This method deliberately reads no mutable Query state and no ordinary
   // Device cursor. The atomics are the only control state observed here.
   const auto epoch = queryDeviceEpoch_.load(std::memory_order_acquire);
-  if (!snapshot.identity || snapshot.owner != this ||
-      snapshot.backend.get() != backend_.get() ||
+  if (!snapshot.identity || snapshot.owner != this || snapshot.backend.get() != backend_.get() ||
       queryResetInProgress_.load(std::memory_order_acquire) ||
       deviceLost_.load(std::memory_order_acquire) ||
       (snapshot.issueOrdinal && snapshot.issueDeviceEpoch != epoch)) {
     return D3DERR_DEVICELOST;
   }
   if (!snapshot.eligible || snapshot.failed ||
-      (snapshot.issueOrdinal && snapshot.deferredBackendFence() &&
-       !snapshot.publishedOnly)) {
+      (snapshot.issueOrdinal && snapshot.deferredBackendFence() && !snapshot.publishedOnly)) {
     return snapshot.eligible ? D3DERR_DEVICELOST : D3DERR_NOTAVAILABLE;
   }
-  if (snapshot.publishedOnly &&
-      !snapshot.publishedReceiptAdmitted(query::Poll::Pending)) {
+  if (snapshot.publishedOnly && !snapshot.publishedReceiptAdmitted(query::Poll::Pending)) {
     return D3DERR_DEVICELOST;
   }
 
@@ -370,8 +356,7 @@ HResult Device::pollQuerySnapshot(const QueryPollSnapshot &snapshot,
         queryDeviceEpoch_.load(std::memory_order_acquire) != epoch) {
       return D3DERR_DEVICELOST;
     }
-    return formatQueryPollResult(snapshot.type, snapshot.resolvedValue,
-                                 output, size);
+    return formatQueryPollResult(snapshot.type, snapshot.resolvedValue, output, size);
   }
   if (snapshot.active) {
     return S_FALSE;
@@ -380,19 +365,19 @@ HResult Device::pollQuerySnapshot(const QueryPollSnapshot &snapshot,
     return D3DERR_DEVICELOST;
   }
 
-  const auto poll = snapshot.backend->pollQueryFence(
-      snapshot.backendFence, (flags & QUERY_GETDATA_FLUSH) != 0);
+  const auto poll =
+      snapshot.backend->pollQueryFence(snapshot.backendFence, (flags & QUERY_GETDATA_FLUSH) != 0);
   if (snapshot.publishedOnly && !snapshot.publishedReceiptAdmitted(poll)) {
     return D3DERR_DEVICELOST;
   }
   switch (poll) {
-  case query::Poll::Pending:
-    return S_FALSE;
-  case query::Poll::Invalid:
-  case query::Poll::Failed:
-    return D3DERR_DEVICELOST;
-  case query::Poll::Complete:
-    break;
+    case query::Poll::Pending:
+      return S_FALSE;
+    case query::Poll::Invalid:
+    case query::Poll::Failed:
+      return D3DERR_DEVICELOST;
+    case query::Poll::Complete:
+      break;
   }
   std::optional<u64> value = snapshot.resolvedValue;
   if (snapshot.occlusionResult) {
@@ -414,10 +399,11 @@ HResult Device::pollQuerySnapshot(const QueryPollSnapshot &snapshot,
 }
 
 SwapChain::SwapChain(std::shared_ptr<Device> owner, SwapChainHandle handle,
-                     PresentParameters params,
-                     std::shared_ptr<Surface> backBuffer,
+                     PresentParameters params, std::shared_ptr<Surface> backBuffer,
                      std::shared_ptr<Surface> depthStencil)
-    : owner_(std::move(owner)), handle_(handle), params_(params),
+    : owner_(std::move(owner)),
+      handle_(handle),
+      params_(params),
       backBuffer_(std::move(backBuffer)),
       depthStencilSurface_(std::move(depthStencil)) {
   if (auto ownerRef = owner_.lock()) {
@@ -459,9 +445,8 @@ PresentId SwapChain::snapshotPresentId() const noexcept {
   return presentId_;
 }
 
-bool SwapChain::reservePresentMirror(
-    const dxmt9::PresentOutputTarget& target,
-    std::shared_ptr<dxmt9::PresentMirrorTicket> ticket) noexcept {
+bool SwapChain::reservePresentMirror(const dxmt9::PresentOutputTarget& target,
+                                     std::shared_ptr<dxmt9::PresentMirrorTicket> ticket) noexcept {
   std::lock_guard wsiLock(wsiMutex_);
   return presenter_ && presenter_->reservePresentMirror(target, std::move(ticket));
 }
@@ -476,9 +461,9 @@ void SwapChain::cancelPresentMirror(
   }
 }
 
-std::unique_ptr<dxmt9::Presenter> SwapChain::makeWindowPresenter(
-    u32 protocol, u64 hwnd, u64 layerToken,
-    HResult& failure) const noexcept {
+std::unique_ptr<dxmt9::Presenter> SwapChain::makeWindowPresenter(u32 protocol, u64 hwnd,
+                                                                 u64 layerToken,
+                                                                 HResult& failure) const noexcept {
   failure = D3DERR_NOTAVAILABLE;
   const auto upper = lockUpperDevice();
   if (!upper) {
@@ -492,15 +477,13 @@ std::unique_ptr<dxmt9::Presenter> SwapChain::makeWindowPresenter(
     return {};
   }
   const auto surfaceProtocol = static_cast<dxmt9::wsi::SurfaceProtocol>(protocol);
-  if (!dxmt9::wsi::validPresenterRestoreBinding(
-          surfaceProtocol, hwnd, layerToken)) {
+  if (!dxmt9::wsi::validPresenterRestoreBinding(surfaceProtocol, hwnd, layerToken)) {
     return {};
   }
   if (surfaceProtocol == dxmt9::wsi::SurfaceProtocol::ExtEscapeV1) {
     try {
-      return std::make_unique<dxmt9::Presenter>(
-          wmtDevice, hwnd, protocol, layerToken, upper->shaderArchive(),
-          upper->shaderArchivePath());
+      return std::make_unique<dxmt9::Presenter>(wmtDevice, hwnd, protocol, layerToken,
+                                                upper->shaderArchive(), upper->shaderArchivePath());
     } catch (const std::bad_alloc&) {
       failure = E_OUTOFMEMORY;
       return {};
@@ -510,9 +493,8 @@ std::unique_ptr<dxmt9::Presenter> SwapChain::makeWindowPresenter(
   }
   if (surfaceProtocol == dxmt9::wsi::SurfaceProtocol::LegacyMacdrvSymbols) {
     try {
-      return std::make_unique<dxmt9::Presenter>(
-          wmtDevice, hwnd, protocol, 0ull, upper->shaderArchive(),
-          upper->shaderArchivePath());
+      return std::make_unique<dxmt9::Presenter>(wmtDevice, hwnd, protocol, 0ull,
+                                                upper->shaderArchive(), upper->shaderArchivePath());
     } catch (const std::bad_alloc&) {
       failure = E_OUTOFMEMORY;
       return {};
@@ -523,8 +505,7 @@ std::unique_ptr<dxmt9::Presenter> SwapChain::makeWindowPresenter(
   return {};
 }
 
-bool SwapChain::installPresentOutput(
-    std::shared_ptr<dxmt9::PresentOutput> output) noexcept {
+bool SwapChain::installPresentOutput(std::shared_ptr<dxmt9::PresentOutput> output) noexcept {
   std::lock_guard wsiLock(wsiMutex_);
   if (!output) {
     return false;
@@ -541,21 +522,18 @@ bool SwapChain::installPresentOutput(
   std::unique_ptr<dxmt9::Presenter> candidate;
   try {
     candidate = std::make_unique<dxmt9::Presenter>(
-        upper->wmtDevice(), std::move(output), upper->shaderArchive(),
-        upper->shaderArchivePath());
+        upper->wmtDevice(), std::move(output), upper->shaderArchive(), upper->shaderArchivePath());
   } catch (...) {
     return false;
   }
   if (!candidate || !candidate->valid()) {
     return false;
   }
-  const PresentId candidateId =
-      upper->queue().registerPresenter(candidate.get());
+  const PresentId candidateId = upper->queue().registerPresenter(candidate.get());
   if (!candidateId) {
     return false;
   }
-  if (!dxmt9::wsi::presenterReplacementMayCommit(
-          true, true, quiescence)) {
+  if (!dxmt9::wsi::presenterReplacementMayCommit(true, true, quiescence)) {
     upper->queue().unregisterPresenter(candidateId);
     return false;
   }
@@ -577,8 +555,7 @@ void SwapChain::restoreWindowPresenter() noexcept {
   }
   WsiQuiescenceScope quiescenceScope(*upper);
   HResult failure = D3DERR_NOTAVAILABLE;
-  auto candidate = makeWindowPresenter(
-      wsiProtocol_, wsiHwnd_, wsiLayerToken_, failure);
+  auto candidate = makeWindowPresenter(wsiProtocol_, wsiHwnd_, wsiLayerToken_, failure);
   if (!candidate || !candidate->valid()) {
     return;
   }
@@ -586,8 +563,7 @@ void SwapChain::restoreWindowPresenter() noexcept {
   if (!candidateId) {
     return;
   }
-  if (!dxmt9::wsi::presenterReplacementMayCommit(
-          true, true, quiescence)) {
+  if (!dxmt9::wsi::presenterReplacementMayCommit(true, true, quiescence)) {
     upper->queue().unregisterPresenter(candidateId);
     return;
   }
@@ -596,14 +572,13 @@ void SwapChain::restoreWindowPresenter() noexcept {
   presentId_ = candidateId;
 }
 
-HResult SwapChain::adoptWsiSurface(
-    u32 protocol, u64 hwnd, u64 surfaceToken, u64 layerToken) noexcept {
+HResult SwapChain::adoptWsiSurface(u32 protocol, u64 hwnd, u64 surfaceToken,
+                                   u64 layerToken) noexcept {
   std::lock_guard wsiLock(wsiMutex_);
   if (hwnd == 0u ||
       (protocol == static_cast<u32>(dxmt9::wsi::SurfaceProtocol::ExtEscapeV1) &&
        (surfaceToken == 0u || layerToken == 0u)) ||
-      (protocol == static_cast<u32>(
-                       dxmt9::wsi::SurfaceProtocol::LegacyMacdrvSymbols) &&
+      (protocol == static_cast<u32>(dxmt9::wsi::SurfaceProtocol::LegacyMacdrvSymbols) &&
        (surfaceToken != 0u || layerToken != 0u))) {
     return D3DERR_NOTAVAILABLE;
   }
@@ -631,8 +606,7 @@ HResult SwapChain::adoptWsiSurface(
   // the already-installed Metal view for a same-client-view rebind; the
   // LayerAcquisition claim registry keeps that one physical view alive while
   // registry ownership moves from the old Presenter to the candidate.
-  if (!dxmt9::wsi::presenterReplacementMayCommit(
-          true, true, quiescence)) {
+  if (!dxmt9::wsi::presenterReplacementMayCommit(true, true, quiescence)) {
     upper->queue().unregisterPresenter(candidateId);
     return D3DERR_NOTAVAILABLE;
   }
@@ -673,7 +647,7 @@ bool SwapChain::displaySyncEnabled() const noexcept {
   return params_.presentationInterval != PresentInterval::Immediate;
 }
 
-void SwapChain::resize(const PresentParameters &params) {
+void SwapChain::resize(const PresentParameters& params) {
   params_ = params;
   auto owner = owner_.lock();
   if (!owner) {
@@ -683,27 +657,23 @@ void SwapChain::resize(const PresentParameters &params) {
   const u32 width = std::max(1u, params_.backBufferWidth);
   const u32 height = std::max(1u, params_.backBufferHeight);
   const bool bbLockable = (params_.flags & kPresentFlagLockableBackBuffer) != 0u;
-  const bool bbDiscardable =
-      params_.multiSampleType != MultiSampleType::None && !bbLockable;
-  backBuffer_ = owner->createSurface(
-      {width, height, params_.backBufferFormat, Pool::Default,
-       UsageRenderTarget, true, false, params_.multiSampleType,
-       bbDiscardable, bbLockable, false});
+  const bool bbDiscardable = params_.multiSampleType != MultiSampleType::None && !bbLockable;
+  backBuffer_ = owner->createSurface({width, height, params_.backBufferFormat, Pool::Default,
+                                      UsageRenderTarget, true, false, params_.multiSampleType,
+                                      bbDiscardable, bbLockable, false});
   if (params_.enableAutoDepthStencil) {
     const bool dsLockable = isLockableDepthFormat(params_.autoDepthStencilFormat);
     const bool dsDiscardable =
         (params_.flags & kPresentFlagDiscardDepthStencil) != 0u && !dsLockable;
     depthStencilSurface_ = owner->createSurface(
-        {width, height, params_.autoDepthStencilFormat, Pool::Default,
-         UsageDepthStencil, false, true, params_.multiSampleType,
-         dsDiscardable, dsLockable, false});
+        {width, height, params_.autoDepthStencilFormat, Pool::Default, UsageDepthStencil, false,
+         true, params_.multiSampleType, dsDiscardable, dsLockable, false});
   } else {
     depthStencilSurface_.reset();
   }
 }
 
-HResult SwapChain::present(std::shared_ptr<dxmt9::Device> device,
-                           const SwapDesc &desc) {
+HResult SwapChain::present(std::shared_ptr<dxmt9::Device> device, const SwapDesc& desc) {
   if (device) {
     SwapDesc adjusted = desc;
     if (backBuffer_) {
@@ -720,35 +690,29 @@ std::shared_ptr<Query> Device::createQuery(QueryType type) {
   return query;
 }
 
-std::shared_ptr<SwapChain>
-Device::createAdditionalSwapChain(const PresentParameters &params) {
+std::shared_ptr<SwapChain> Device::createAdditionalSwapChain(const PresentParameters& params) {
   if (validatePresentParameters(params, extendedDevice_) != D3D_OK) {
     return {};
   }
   const auto normalized = normalizePresentParameters(adapter_, params);
   const bool bbLockable = (normalized.flags & kPresentFlagLockableBackBuffer) != 0u;
-  const bool bbDiscardable =
-      normalized.multiSampleType != MultiSampleType::None && !bbLockable;
-  auto backBuffer = createSurface({std::max(1u, normalized.backBufferWidth),
-                                   std::max(1u, normalized.backBufferHeight),
-                                   normalized.backBufferFormat, Pool::Default,
-                                   UsageRenderTarget, true, false,
-                                   normalized.multiSampleType,
-                                   bbDiscardable, bbLockable, false});
+  const bool bbDiscardable = normalized.multiSampleType != MultiSampleType::None && !bbLockable;
+  auto backBuffer = createSurface(
+      {std::max(1u, normalized.backBufferWidth), std::max(1u, normalized.backBufferHeight),
+       normalized.backBufferFormat, Pool::Default, UsageRenderTarget, true, false,
+       normalized.multiSampleType, bbDiscardable, bbLockable, false});
   std::shared_ptr<Surface> depth;
   if (normalized.enableAutoDepthStencil) {
     const bool dsLockable = isLockableDepthFormat(normalized.autoDepthStencilFormat);
     const bool dsDiscardable =
         (normalized.flags & kPresentFlagDiscardDepthStencil) != 0u && !dsLockable;
-    depth = createSurface({std::max(1u, normalized.backBufferWidth),
-                           std::max(1u, normalized.backBufferHeight),
-                           normalized.autoDepthStencilFormat, Pool::Default,
-                           UsageDepthStencil, false, true,
-                           normalized.multiSampleType,
-                           dsDiscardable, dsLockable, false});
+    depth = createSurface(
+        {std::max(1u, normalized.backBufferWidth), std::max(1u, normalized.backBufferHeight),
+         normalized.autoDepthStencilFormat, Pool::Default, UsageDepthStencil, false, true,
+         normalized.multiSampleType, dsDiscardable, dsLockable, false});
   }
-  auto swapChain = std::make_shared<SwapChain>(
-      shared_from_this(), Handle{nextHandle_++}, normalized, backBuffer, depth);
+  auto swapChain = std::make_shared<SwapChain>(shared_from_this(), Handle{nextHandle_++},
+                                               normalized, backBuffer, depth);
   swapChains_.push_back(swapChain);
   return swapChain;
 }
@@ -763,30 +727,24 @@ void Device::initializeDefaultSwapChain() {
   const bool bbDiscardable =
       presentParameters_.multiSampleType != MultiSampleType::None && !bbLockable;
   auto backBuffer = createSurface(
-      {width, height, presentParameters_.backBufferFormat, Pool::Default,
-       UsageRenderTarget, true, false, presentParameters_.multiSampleType,
-       bbDiscardable, bbLockable, false});
+      {width, height, presentParameters_.backBufferFormat, Pool::Default, UsageRenderTarget, true,
+       false, presentParameters_.multiSampleType, bbDiscardable, bbLockable, false});
   std::shared_ptr<Surface> depth;
   if (presentParameters_.enableAutoDepthStencil) {
     const bool dsLockable = isLockableDepthFormat(presentParameters_.autoDepthStencilFormat);
     const bool dsDiscardable =
         (presentParameters_.flags & kPresentFlagDiscardDepthStencil) != 0u && !dsLockable;
-    depth =
-        createSurface({width, height, presentParameters_.autoDepthStencilFormat,
-                       Pool::Default, UsageDepthStencil, false, true,
-                       presentParameters_.multiSampleType,
-                       dsDiscardable, dsLockable, false});
+    depth = createSurface({width, height, presentParameters_.autoDepthStencilFormat, Pool::Default,
+                           UsageDepthStencil, false, true, presentParameters_.multiSampleType,
+                           dsDiscardable, dsLockable, false});
   }
-  swapChains_.push_back(
-      std::make_shared<SwapChain>(shared_from_this(), Handle{nextHandle_++},
-                                  presentParameters_, backBuffer, depth));
+  swapChains_.push_back(std::make_shared<SwapChain>(shared_from_this(), Handle{nextHandle_++},
+                                                    presentParameters_, backBuffer, depth));
   state_.renderTargets[0] =
-      backBuffer ? RenderTargetAttachment{backBuffer->handle(), 0,
-                                          backBuffer->multiSampleCount()}
+      backBuffer ? RenderTargetAttachment{backBuffer->handle(), 0, backBuffer->multiSampleCount()}
                  : RenderTargetAttachment{};
   state_.depthStencil = depth
-                            ? RenderTargetAttachment{depth->handle(), 0,
-                                                     depth->multiSampleCount()}
+                            ? RenderTargetAttachment{depth->handle(), 0, depth->multiSampleCount()}
                             : RenderTargetAttachment{};
   invalidateDrawStateCache(DrawStateInvalidationSwapChain);
 }
@@ -798,11 +756,11 @@ std::shared_ptr<SwapChain> Device::swapChain(size_t index) const {
   return swapChains_[index];
 }
 
-ClearDesc Device::snapshotClearDesc(const ClearDesc &desc) const {
+ClearDesc Device::snapshotClearDesc(const ClearDesc& desc) const {
   ClearDesc snapshot = desc;
   if (snapshot.clearColor) {
     bool hasExplicitColor = false;
-    for (const auto &attachment : snapshot.colorAttachments) {
+    for (const auto& attachment : snapshot.colorAttachments) {
       if (attachment.handle) {
         hasExplicitColor = true;
         break;
@@ -812,14 +770,13 @@ ClearDesc Device::snapshotClearDesc(const ClearDesc &desc) const {
       snapshot.colorAttachments = state_.renderTargets;
     }
   }
-  if ((snapshot.clearDepth || snapshot.clearStencil) &&
-      !snapshot.depthStencil.handle) {
+  if ((snapshot.clearDepth || snapshot.clearStencil) && !snapshot.depthStencil.handle) {
     snapshot.depthStencil = state_.depthStencil;
   }
   return snapshot;
 }
 
-HResult Device::clear(const ClearDesc &desc) {
+HResult Device::clear(const ClearDesc& desc) {
   // Flush before mutating CPU-visible attachment shadows. If publication
   // fails, Clear must be externally visible as failure and must not leave a
   // shadow mutation whose GPU command was never submitted.
@@ -827,20 +784,18 @@ HResult Device::clear(const ClearDesc &desc) {
     deviceLost_ = true;
     return D3DERR_DEVICELOST;
   }
-  if (flushCompatibilityReplayDrawBatch() ==
-      CompatibilityDrawBatchFlushStatus::Failed) {
+  if (flushCompatibilityReplayDrawBatch() == CompatibilityDrawBatchFlushStatus::Failed) {
     deviceLost_ = true;
     return D3DERR_DEVICELOST;
   }
   auto snapshot = snapshotClearDesc(desc);
   if (snapshot.clearColor) {
-    for (const auto &attachment : snapshot.colorAttachments) {
+    for (const auto& attachment : snapshot.colorAttachments) {
       if (!attachment.handle) {
         continue;
       }
-      for (auto &surface : surfaces_) {
-        if (auto sp = surface.lock();
-            sp && sp->handle() == attachment.handle && sp->valid()) {
+      for (auto& surface : surfaces_) {
+        if (auto sp = surface.lock(); sp && sp->handle() == attachment.handle && sp->valid()) {
           if (detail::backendOwnsAttachmentContents(backend_) &&
               detail::backendOwnsSurfaceContents(sp->desc())) {
             continue;
@@ -848,15 +803,14 @@ HResult Device::clear(const ClearDesc &desc) {
           if (snapshot.rects.empty()) {
             sp->fillColor(nullptr, snapshot.color);
           } else {
-            for (const auto &rect : snapshot.rects) {
+            for (const auto& rect : snapshot.rects) {
               sp->fillColor(&rect, snapshot.color);
             }
           }
         }
       }
-      for (auto &texture : textures_) {
-        if (auto tp = texture.lock();
-            tp && tp->handle() == attachment.handle && tp->valid()) {
+      for (auto& texture : textures_) {
+        if (auto tp = texture.lock(); tp && tp->handle() == attachment.handle && tp->valid()) {
           if (detail::backendOwnsAttachmentContents(backend_) &&
               detail::backendOwnsTextureContents(tp->desc())) {
             continue;
@@ -864,7 +818,7 @@ HResult Device::clear(const ClearDesc &desc) {
           if (snapshot.rects.empty()) {
             tp->fillColor(nullptr, snapshot.color);
           } else {
-            for (const auto &rect : snapshot.rects) {
+            for (const auto& rect : snapshot.rects) {
               tp->fillColor(&rect, snapshot.color);
             }
           }
@@ -874,11 +828,11 @@ HResult Device::clear(const ClearDesc &desc) {
   }
 
   if (snapshot.clearDepth || snapshot.clearStencil) {
-    const auto applyDepthClear = [&](const std::shared_ptr<Surface> &surface) {
+    const auto applyDepthClear = [&](const std::shared_ptr<Surface>& surface) {
       if (!surface || !surface->valid()) {
         return;
       }
-      const auto &surfaceDesc = surface->desc();
+      const auto& surfaceDesc = surface->desc();
       if (detail::backendOwnsAttachmentContents(backend_) &&
           detail::backendOwnsSurfaceContents(surfaceDesc)) {
         return;
@@ -889,38 +843,31 @@ HResult Device::clear(const ClearDesc &desc) {
       if (snapshot.rects.empty()) {
         auto region = surface->lockRect(nullptr, 0);
         if (region.data) {
-          std::vector<u8> scratch(
-              static_cast<size_t>(region.pitch) * surfaceDesc.height, 0);
-          fillDepthStencil(scratch, region.pitch, surfaceDesc.width,
-                           surfaceDesc.height, surfaceDesc.format, nullptr,
-                           snapshot.clearDepth, snapshot.depth,
+          std::vector<u8> scratch(static_cast<size_t>(region.pitch) * surfaceDesc.height, 0);
+          fillDepthStencil(scratch, region.pitch, surfaceDesc.width, surfaceDesc.height,
+                           surfaceDesc.format, nullptr, snapshot.clearDepth, snapshot.depth,
                            snapshot.clearStencil, snapshot.stencil);
           std::memcpy(region.data, scratch.data(), scratch.size());
         }
         surface->unlockRect();
       } else {
-        for (const auto &rect : snapshot.rects) {
+        for (const auto& rect : snapshot.rects) {
           auto region = surface->lockRect(&rect, 0);
           if (!region.data) {
             continue;
           }
-          auto *bytes = static_cast<u8 *>(region.data);
-          const u32 rectWidth =
-              static_cast<u32>(std::max(0, rect.right - rect.left));
-          const u32 rectHeight =
-              static_cast<u32>(std::max(0, rect.bottom - rect.top));
-          std::vector<u8> scratch(
-              static_cast<size_t>(region.pitch) * rectHeight, 0);
+          auto* bytes = static_cast<u8*>(region.data);
+          const u32 rectWidth = static_cast<u32>(std::max(0, rect.right - rect.left));
+          const u32 rectHeight = static_cast<u32>(std::max(0, rect.bottom - rect.top));
+          std::vector<u8> scratch(static_cast<size_t>(region.pitch) * rectHeight, 0);
           // Fill a temporary region, then copy it into the locked surface area.
-          fillDepthStencil(scratch, region.pitch, rectWidth, rectHeight,
-                           surfaceDesc.format, nullptr, snapshot.clearDepth,
-                           snapshot.depth, snapshot.clearStencil,
+          fillDepthStencil(scratch, region.pitch, rectWidth, rectHeight, surfaceDesc.format,
+                           nullptr, snapshot.clearDepth, snapshot.depth, snapshot.clearStencil,
                            snapshot.stencil);
           for (u32 y = 0; y < rectHeight; ++y) {
             std::memcpy(bytes + static_cast<size_t>(y) * region.pitch,
                         scratch.data() + static_cast<size_t>(y) * region.pitch,
-                        static_cast<size_t>(rectWidth) *
-                            bytesPerPixel(surfaceDesc.format));
+                        static_cast<size_t>(rectWidth) * bytesPerPixel(surfaceDesc.format));
           }
           surface->unlockRect();
         }
@@ -928,9 +875,8 @@ HResult Device::clear(const ClearDesc &desc) {
     };
 
     if (snapshot.depthStencil.handle) {
-      for (auto &surface : surfaces_) {
-        if (auto sp = surface.lock();
-            sp && sp->handle() == snapshot.depthStencil.handle) {
+      for (auto& surface : surfaces_) {
+        if (auto sp = surface.lock(); sp && sp->handle() == snapshot.depthStencil.handle) {
           applyDepthClear(sp);
         }
       }
@@ -939,9 +885,9 @@ HResult Device::clear(const ClearDesc &desc) {
   return submitClearInternal(snapshot);
 }
 
-HResult Device::issueDirectWireQuery(const std::shared_ptr<Query>& value,
-    bool begin, u64 chunkSeqId, bool& scopeChanged,
-    query::OcclusionScopeRef& scope) {
+HResult Device::issueDirectWireQuery(const std::shared_ptr<Query>& value, bool begin,
+                                     u64 chunkSeqId, bool& scopeChanged,
+                                     query::OcclusionScopeRef& scope) {
   scopeChanged = false;
   if (!value || !upperDevice_ || !chunkSeqId ||
       value->issueOrdinal_ == std::numeric_limits<u64>::max())
@@ -951,15 +897,14 @@ HResult Device::issueDirectWireQuery(const std::shared_ptr<Query>& value,
     if (activeGpuOcclusionScope_) {
       for (std::size_t i = 0; i < activeGpuOcclusionScope_->count; ++i) {
         const auto& result = activeGpuOcclusionScope_->results[i];
-        if (result != value->occlusionResult_ &&
-            !result->abandoned.load(std::memory_order_acquire))
+        if (result != value->occlusionResult_ && !result->abandoned.load(std::memory_order_acquire))
           next->results[next->count++] = result;
       }
     }
     auto result = value->occlusionResult_;
     if (begin || !result || result->epoch != queryDeviceEpoch_)
-      result = std::make_shared<query::OcclusionResult>(
-          value->identity_, value->issueOrdinal_ + 1, queryDeviceEpoch_);
+      result = std::make_shared<query::OcclusionResult>(value->identity_, value->issueOrdinal_ + 1,
+                                                        queryDeviceEpoch_);
     if (begin) {
       if (next->count == query::OcclusionScope::capacity) return E_OUTOFMEMORY;
       next->results[next->count++] = result;
@@ -969,8 +914,10 @@ HResult Device::issueDirectWireQuery(const std::shared_ptr<Query>& value,
     scope = activeGpuOcclusionScope_;
     scopeChanged = true;
   }
-  if (begin) value->begin(chunkSeqId);
-  else value->end(chunkSeqId);
+  if (begin)
+    value->begin(chunkSeqId);
+  else
+    value->end(chunkSeqId);
   value->issueDeviceEpoch_ = queryDeviceEpoch_;
   if (!begin) {
     value->backendFence_ = {upperDevice_->queue().queryQueueIdentity(), chunkSeqId};
@@ -979,7 +926,7 @@ HResult Device::issueDirectWireQuery(const std::shared_ptr<Query>& value,
   return D3D_OK;
 }
 
-HResult Device::issueQuery(const std::shared_ptr<Query> &query, bool begin) {
+HResult Device::issueQuery(const std::shared_ptr<Query>& query, bool begin) {
   if (!query) {
     return D3DERR_INVALIDCALL;
   }
@@ -987,15 +934,13 @@ HResult Device::issueQuery(const std::shared_ptr<Query> &query, bool begin) {
     query->failedIssue_ = true;
     return D3DERR_DEVICELOST;
   }
-  const bool gpuOcclusion = upperDevice_ &&
-      query->type() == QueryType::Occlusion && upperDevice_->usesMetalOcclusion();
+  const bool gpuOcclusion =
+      upperDevice_ && query->type() == QueryType::Occlusion && upperDevice_->usesMetalOcclusion();
   // GPU result bytes always require an actual fence, even if the diagnostic
   // synchronous policy is selected for other query kinds.
-  const bool async = upperDevice_ &&
-      (upperDevice_->usesAsyncQueryFences() || gpuOcclusion);
+  const bool async = upperDevice_ && (upperDevice_->usesAsyncQueryFences() || gpuOcclusion);
   if (async && deviceLost_) return D3DERR_DEVICELOST;
-  if (async && flushCompatibilityReplayDrawBatch() ==
-                   CompatibilityDrawBatchFlushStatus::Failed) {
+  if (async && flushCompatibilityReplayDrawBatch() == CompatibilityDrawBatchFlushStatus::Failed) {
     query->failedIssue_ = true;
     return D3DERR_DEVICELOST;
   }
@@ -1068,20 +1013,20 @@ HResult Device::issueQuery(const std::shared_ptr<Query> &query, bool begin) {
   const auto result = query->failedIssue_ ? D3DERR_DEVICELOST : D3D_OK;
   if (querydiag::enabled()) {
     querydiag::issue(*query, begin, async, result,
-                    upperDevice_ ? upperDevice_->queryProgress() : query::Progress{});
+                     upperDevice_ ? upperDevice_->queryProgress() : query::Progress{});
   }
   return result;
 }
 
-HResult Device::getQueryData(const std::shared_ptr<Query> &query, void *output,
-                             size_t size, u32 flags) {
+HResult Device::getQueryData(const std::shared_ptr<Query>& query, void* output, size_t size,
+                             u32 flags) {
   if (!query) {
     return D3DERR_INVALIDCALL;
   }
   const auto poll = [&]() -> HResult {
-    if (upperDevice_ && (upperDevice_->usesAsyncQueryFences() ||
-                        (query->type() == QueryType::Occlusion &&
-                         upperDevice_->usesMetalOcclusion()))) {
+    if (upperDevice_ &&
+        (upperDevice_->usesAsyncQueryFences() ||
+         (query->type() == QueryType::Occlusion && upperDevice_->usesMetalOcclusion()))) {
       if (deviceLost_ || query->failedIssue_ ||
           (query->issueOrdinal_ && query->issueDeviceEpoch_ != queryDeviceEpoch_))
         return D3DERR_DEVICELOST;
@@ -1091,17 +1036,18 @@ HResult Device::getQueryData(const std::shared_ptr<Query> &query, void *output,
       if (!constant && query->issueOrdinal_) {
         if (query->active_) return S_FALSE;
         switch (upperDevice_->pollQueryFence(query->backendFence_,
-                                  (flags & QUERY_GETDATA_FLUSH) != 0)) {
-        case query::Poll::Pending: return S_FALSE;
-        case query::Poll::Invalid:
-        case query::Poll::Failed: return D3DERR_DEVICELOST;
-        case query::Poll::Complete: break;
+                                             (flags & QUERY_GETDATA_FLUSH) != 0)) {
+          case query::Poll::Pending:
+            return S_FALSE;
+          case query::Poll::Invalid:
+          case query::Poll::Failed:
+            return D3DERR_DEVICELOST;
+          case query::Poll::Complete:
+            break;
         }
         if (query->occlusionResult_) {
-          if (!query->occlusionResult_->readableAfterFence())
-            return D3DERR_DEVICELOST;
-          query->resolve(query->occlusionResult_->samples.load(
-              std::memory_order_acquire));
+          if (!query->occlusionResult_->readableAfterFence()) return D3DERR_DEVICELOST;
+          query->resolve(query->occlusionResult_->samples.load(std::memory_order_acquire));
         }
       }
       // The backend receipt proved THIS issue complete. Do not advance the
@@ -1121,7 +1067,8 @@ HResult Device::getQueryData(const std::shared_ptr<Query> &query, void *output,
   const auto started = std::chrono::steady_clock::now();
   const auto result = poll();
   const auto elapsed = std::chrono::steady_clock::now() - started;
-  querydiag::poll(*query, flags, result,
+  querydiag::poll(
+      *query, flags, result,
       static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()),
       upperDevice_ ? upperDevice_->queryProgress() : query::Progress{});
   return result;
@@ -1137,9 +1084,9 @@ void Device::completeUpTo(u64 sequenceId) {
 }
 
 void Device::invalidateDefaultPoolResources() {
-  auto invalidateWeak = [](auto &list) {
+  auto invalidateWeak = [](auto& list) {
     list.erase(std::remove_if(list.begin(), list.end(),
-                              [](const auto &weak) {
+                              [](const auto& weak) {
                                 if (auto ptr = weak.lock()) {
                                   if (ptr->desc().pool == Pool::Default) {
                                     ptr->invalidate();
@@ -1155,12 +1102,11 @@ void Device::invalidateDefaultPoolResources() {
   invalidateWeak(surfaces_);
 }
 
-HResult Device::submitClearInternal(const ClearDesc &desc) {
+HResult Device::submitClearInternal(const ClearDesc& desc) {
   // `clear` publishes the compatibility island before mutating attachment
   // shadows. Replay likewise cuts before dispatching a Clear record.
   if (deviceLost_ ||
-      flushCompatibilityReplayDrawBatch() ==
-          CompatibilityDrawBatchFlushStatus::Failed ||
+      flushCompatibilityReplayDrawBatch() == CompatibilityDrawBatchFlushStatus::Failed ||
       !upperDevice_) {
     deviceLost_ = true;
     return D3DERR_DEVICELOST;
@@ -1171,13 +1117,11 @@ HResult Device::submitClearInternal(const ClearDesc &desc) {
         "clear seq=%llu color=%d depth=%d stencil=%d color0=0x%llx "
         "depthStencil=0x%llx rects=%zu rgba=(%.3f,%.3f,%.3f,%.3f) "
         "depthValue=%.3f stencilValue=%u",
-        static_cast<unsigned long long>(submittedSequenceId_ + 1),
-        desc.clearColor ? 1 : 0, desc.clearDepth ? 1 : 0,
-        desc.clearStencil ? 1 : 0,
+        static_cast<unsigned long long>(submittedSequenceId_ + 1), desc.clearColor ? 1 : 0,
+        desc.clearDepth ? 1 : 0, desc.clearStencil ? 1 : 0,
         static_cast<unsigned long long>(desc.colorAttachments[0].handle.value),
-        static_cast<unsigned long long>(desc.depthStencil.handle.value),
-        desc.rects.size(), desc.color.r, desc.color.g, desc.color.b,
-        desc.color.a, desc.depth, desc.stencil);
+        static_cast<unsigned long long>(desc.depthStencil.handle.value), desc.rects.size(),
+        desc.color.r, desc.color.g, desc.color.b, desc.color.a, desc.depth, desc.stencil);
   }
   upperDevice_->submitClear(desc);
   ++submittedSequenceId_;
@@ -1199,8 +1143,7 @@ u32 Device::experimentCaptureRequestedCount() const {
   return count;
 }
 
-void Device::recordExperimentCaptureSkip(const std::string& capturePath,
-                                         const char* reason) {
+void Device::recordExperimentCaptureSkip(const std::string& capturePath, const char* reason) {
   ++experimentCapture_.droppedCount;
   const std::string sidecarPath = captureSkipPath(capturePath);
   if (!ensureParentDirectory(sidecarPath)) {
@@ -1218,43 +1161,37 @@ void Device::recordExperimentCaptureSkip(const std::string& capturePath,
          << "  \"reason\": \"" << jsonEscape(reason) << "\",\n"
          << "  \"counters\": {\n"
          << "    \"present_count\": " << presentCount_ << ",\n"
-         << "    \"requested_count\": " << experimentCaptureRequestedCount()
-         << ",\n"
-         << "    \"captured_count\": " << experimentCapture_.capturedCount
-         << ",\n"
-         << "    \"dropped_count\": " << experimentCapture_.droppedCount
-         << "\n"
+         << "    \"requested_count\": " << experimentCaptureRequestedCount() << ",\n"
+         << "    \"captured_count\": " << experimentCapture_.capturedCount << ",\n"
+         << "    \"dropped_count\": " << experimentCapture_.droppedCount << "\n"
          << "  }\n"
          << "}\n";
 }
 
 void Device::maybeCaptureExperimentFrame() {
-  const bool singleRequested =
-      experimentCapture_.frame != 0 && !experimentCapture_.path.empty() &&
-      !experimentCapture_.captured && presentCount_ >= experimentCapture_.frame;
+  const bool singleRequested = experimentCapture_.frame != 0 && !experimentCapture_.path.empty() &&
+                               !experimentCapture_.captured &&
+                               presentCount_ >= experimentCapture_.frame;
   const bool listRequested =
-      !experimentCapture_.dir.empty() &&
-      frameInList(experimentCapture_.frames, presentCount_);
+      !experimentCapture_.dir.empty() && frameInList(experimentCapture_.frames, presentCount_);
   const bool rangeRequested =
       !experimentCapture_.dir.empty() &&
-      frameInRange(presentCount_, experimentCapture_.rangeStart,
-                   experimentCapture_.rangeEnd,
+      frameInRange(presentCount_, experimentCapture_.rangeStart, experimentCapture_.rangeEnd,
                    experimentCapture_.rangeInterval);
   if (!singleRequested && !listRequested && !rangeRequested) {
     return;
   }
-  const std::string capturePath =
-      singleRequested ? experimentCapture_.path
-                      : captureFramePath(experimentCapture_.dir, presentCount_);
+  const std::string capturePath = singleRequested
+                                      ? experimentCapture_.path
+                                      : captureFramePath(experimentCapture_.dir, presentCount_);
   const bool trace = detail::renderTraceEnabled();
   if (trace) {
-    detail::emitRenderTrace("capture frame=%u path=%s begin", presentCount_,
-                            capturePath.c_str());
+    detail::emitRenderTrace("capture frame=%u path=%s begin", presentCount_, capturePath.c_str());
   }
   if (!ensureParentDirectory(capturePath)) {
     if (trace) {
-      detail::emitRenderTrace("capture frame=%u aborted: mkdir failed path=%s",
-                              presentCount_, capturePath.c_str());
+      detail::emitRenderTrace("capture frame=%u aborted: mkdir failed path=%s", presentCount_,
+                              capturePath.c_str());
     }
     recordExperimentCaptureSkip(capturePath, "artifact-write-failed");
     return;
@@ -1262,8 +1199,7 @@ void Device::maybeCaptureExperimentFrame() {
   auto chain = swapChain(0);
   if (!chain) {
     if (trace) {
-      detail::emitRenderTrace("capture frame=%u aborted: no swap chain",
-                              presentCount_);
+      detail::emitRenderTrace("capture frame=%u aborted: no swap chain", presentCount_);
     }
     recordExperimentCaptureSkip(capturePath, "backbuffer-unavailable");
     return;
@@ -1271,30 +1207,26 @@ void Device::maybeCaptureExperimentFrame() {
   auto backBuffer = chain->backBuffer();
   if (!backBuffer || !backBuffer->valid()) {
     if (trace) {
-      detail::emitRenderTrace("capture frame=%u aborted: invalid backbuffer",
-                              presentCount_);
+      detail::emitRenderTrace("capture frame=%u aborted: invalid backbuffer", presentCount_);
     }
     recordExperimentCaptureSkip(capturePath, "backbuffer-unavailable");
     return;
   }
-  const auto &desc = backBuffer->desc();
+  const auto& desc = backBuffer->desc();
   const u32 bpp = bytesPerPixel(desc.format);
   if (bpp == 0) {
     if (trace) {
-      detail::emitRenderTrace("capture frame=%u aborted: unsupported format=%u",
-                              presentCount_,
+      detail::emitRenderTrace("capture frame=%u aborted: unsupported format=%u", presentCount_,
                               static_cast<unsigned>(desc.format));
     }
     recordExperimentCaptureSkip(capturePath, "backbuffer-unavailable");
     return;
   }
-  auto scratch =
-      createSurface({desc.width, desc.height, desc.format, Pool::Scratch, 0,
-                     false, false, MultiSampleType::None});
+  auto scratch = createSurface({desc.width, desc.height, desc.format, Pool::Scratch, 0, false,
+                                false, MultiSampleType::None});
   if (!scratch) {
     if (trace) {
-      detail::emitRenderTrace("capture frame=%u aborted: scratch alloc failed",
-                              presentCount_);
+      detail::emitRenderTrace("capture frame=%u aborted: scratch alloc failed", presentCount_);
     }
     recordExperimentCaptureSkip(capturePath, "backbuffer-unavailable");
     return;
@@ -1302,9 +1234,8 @@ void Device::maybeCaptureExperimentFrame() {
   const auto readbackHr = getRenderTargetData(backBuffer, scratch);
   if (readbackHr != D3D_OK) {
     if (trace) {
-      detail::emitRenderTrace(
-          "capture frame=%u aborted: getRenderTargetData hr=0x%08x",
-          presentCount_, static_cast<unsigned>(readbackHr));
+      detail::emitRenderTrace("capture frame=%u aborted: getRenderTargetData hr=0x%08x",
+                              presentCount_, static_cast<unsigned>(readbackHr));
     }
     recordExperimentCaptureSkip(capturePath, "backbuffer-unavailable");
     return;
@@ -1312,17 +1243,15 @@ void Device::maybeCaptureExperimentFrame() {
   auto region = scratch->lockRect(nullptr, 0);
   if (!region.data) {
     if (trace) {
-      detail::emitRenderTrace("capture frame=%u aborted: lockRect failed",
-                              presentCount_);
+      detail::emitRenderTrace("capture frame=%u aborted: lockRect failed", presentCount_);
     }
     recordExperimentCaptureSkip(capturePath, "backbuffer-unavailable");
     return;
   }
   const size_t byteCount = static_cast<size_t>(region.pitch) * desc.height;
-  const bool wrote = writeBmpScreenshot(
-      capturePath, desc.format, desc.width, desc.height,
-      region.pitch,
-      std::span<const u8>(static_cast<const u8 *>(region.data), byteCount));
+  const bool wrote =
+      writeBmpScreenshot(capturePath, desc.format, desc.width, desc.height, region.pitch,
+                         std::span<const u8>(static_cast<const u8*>(region.data), byteCount));
   scratch->unlockRect();
   if (wrote) {
     if (singleRequested) {
@@ -1330,16 +1259,14 @@ void Device::maybeCaptureExperimentFrame() {
     }
     ++experimentCapture_.capturedCount;
     if (trace) {
-      detail::emitRenderTrace("capture frame=%u wrote=%s", presentCount_,
-                              capturePath.c_str());
+      detail::emitRenderTrace("capture frame=%u wrote=%s", presentCount_, capturePath.c_str());
     }
   } else {
     if (trace) {
-      detail::emitRenderTrace("capture frame=%u aborted: writeBmp failed",
-                              presentCount_);
+      detail::emitRenderTrace("capture frame=%u aborted: writeBmp failed", presentCount_);
     }
     recordExperimentCaptureSkip(capturePath, "artifact-write-failed");
   }
 }
 
-} // namespace dxmt9::core
+}  // namespace dxmt9::core

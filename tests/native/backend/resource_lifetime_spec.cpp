@@ -32,8 +32,7 @@ void resourceLifetimePredicateTruthTables() {
     for (std::uint64_t lastUsed = 0; lastUsed <= 2; ++lastUsed) {
       for (std::uint64_t completed = 0; completed <= 2; ++completed) {
         const bool expected = destroyPending && lastUsed <= completed;
-        check(dxmt9::resources::canReclaimRecord(
-                  destroyPending, lastUsed, completed) == expected,
+        check(dxmt9::resources::canReclaimRecord(destroyPending, lastUsed, completed) == expected,
               "ResourceLifetime FreeResource guard matches production predicate");
         ++cases;
       }
@@ -43,8 +42,7 @@ void resourceLifetimePredicateTruthTables() {
   for (const bool pending : {false, true}) {
     for (const bool retainedDestination : {false, true}) {
       check(dxmt9::resources::lifetime::pendingInitializerReferenceSafe(
-                pending, retainedDestination) ==
-                (!pending || retainedDestination),
+                pending, retainedDestination) == (!pending || retainedDestination),
             "ResourceLifetime Initializer ownership guard matches production predicate");
       ++cases;
     }
@@ -68,17 +66,18 @@ constexpr std::uint32_t handleGeneration(std::uint64_t handle) noexcept {
 }
 
 void handleArenaGenerationAndSlotAbaSafety() {
-  using Arena = dxmt9::resources::detail::HandleArena<
-      ArenaRecord, dxmt9::resources::detail::ResourceHandleKind::Buffer>;
-  using WrongKindArena = dxmt9::resources::detail::HandleArena<
-      ArenaRecord, dxmt9::resources::detail::ResourceHandleKind::Texture>;
+  using Arena =
+      dxmt9::resources::detail::HandleArena<ArenaRecord,
+                                            dxmt9::resources::detail::ResourceHandleKind::Buffer>;
+  using WrongKindArena =
+      dxmt9::resources::detail::HandleArena<ArenaRecord,
+                                            dxmt9::resources::detail::ResourceHandleKind::Texture>;
 
   Arena arena;
   WrongKindArena wrongKindArena;
   const auto first = arena.insert(ArenaRecord{.identity = 11});
   const auto sibling = arena.insert(ArenaRecord{.identity = 22});
-  check(first && sibling && first != sibling,
-        "HandleArena issues distinct nonzero handles");
+  check(first && sibling && first != sibling, "HandleArena issues distinct nonzero handles");
   check(arena.find(first.value) && arena.find(first.value)->identity == 11,
         "HandleArena resolves the exact first slot occupant");
   check(arena.find(sibling.value) && arena.find(sibling.value)->identity == 22,
@@ -86,10 +85,11 @@ void handleArenaGenerationAndSlotAbaSafety() {
   check(wrongKindArena.find(first.value) == nullptr,
         "HandleArena rejects a handle encoded for another resource kind");
 
-  check(arena.update(first.value, [](ArenaRecord& record) {
-          record.destroyPending = true;
-          record.lastUsedSeqId = 2;
-        }),
+  check(arena.update(first.value,
+                     [](ArenaRecord& record) {
+                       record.destroyPending = true;
+                       record.lastUsedSeqId = 2;
+                     }),
         "HandleArena updates a live generation");
   std::size_t erased = 0;
   arena.reclaimCompleted(1, [&](const ArenaRecord&) { ++erased; });
@@ -109,16 +109,16 @@ void handleArenaGenerationAndSlotAbaSafety() {
         "HandleArena advances generation before slot reuse");
   check(arena.find(first.value) == nullptr,
         "HandleArena old generation never aliases the replacement");
-  check(arena.find(replacement.value) &&
-            arena.find(replacement.value)->identity == 33,
+  check(arena.find(replacement.value) && arena.find(replacement.value)->identity == 33,
         "HandleArena new generation resolves the replacement");
   check(arena.find(sibling.value) && arena.find(sibling.value)->identity == 22,
         "HandleArena slot reuse leaves the sibling mapping unchanged");
 }
 
 void handleArenaMarkDestroyAndReclaimTrackedPending() {
-  using Arena = dxmt9::resources::detail::HandleArena<
-      ArenaRecord, dxmt9::resources::detail::ResourceHandleKind::Surface>;
+  using Arena =
+      dxmt9::resources::detail::HandleArena<ArenaRecord,
+                                            dxmt9::resources::detail::ResourceHandleKind::Surface>;
 
   Arena arena;
   const auto ready = arena.insert(ArenaRecord{.identity = 101, .lastUsedSeqId = 3});
@@ -143,17 +143,14 @@ void handleArenaMarkDestroyAndReclaimTrackedPending() {
   std::size_t deferredReclaimedCount = 0;
   wasReclaimed = true;
   check(arena.markDestroyAndTryReclaim(
-            inFlight.value, 5,
-            [&](const ArenaRecord&) { ++deferredReclaimedCount; },
+            inFlight.value, 5, [&](const ArenaRecord&) { ++deferredReclaimedCount; },
             &wasReclaimed) &&
-            !wasReclaimed && deferredReclaimedCount == 0u &&
-            arena.hasPendingDestroy(),
+            !wasReclaimed && deferredReclaimedCount == 0u && arena.hasPendingDestroy(),
         "HandleArena tracks in-flight destroy without immediate reclaim");
 
   // Duplicate mark keeps a single pending slot and still preserves it before watermark.
   check(arena.markDestroyAndTryReclaim(
-            inFlight.value, 5,
-            [&](const ArenaRecord&) { ++deferredReclaimedCount; },
+            inFlight.value, 5, [&](const ArenaRecord&) { ++deferredReclaimedCount; },
             &wasReclaimed) &&
             !wasReclaimed,
         "Duplicate markDestroyAndTryReclaim preserves pending record");
@@ -168,8 +165,7 @@ void handleArenaMarkDestroyAndReclaimTrackedPending() {
     ++deferredReclaimedCount;
   });
   check(deferredReclaimedCount == 1u && !arena.hasPendingDestroy() &&
-            arena.find(inFlight.value) == nullptr &&
-            arena.find(kept.value) != nullptr,
+            arena.find(inFlight.value) == nullptr && arena.find(kept.value) != nullptr,
         "reclaimTrackedPending clears pending state cleanly and preserves live sibling");
 }
 
@@ -184,8 +180,7 @@ int main() {
     std::cerr << "resource_lifetime_spec failed: " << failure.what() << '\n';
     return 1;
   } catch (const std::exception& ex) {
-    std::cerr << "resource_lifetime_spec unexpected exception: " << ex.what()
-              << '\n';
+    std::cerr << "resource_lifetime_spec unexpected exception: " << ex.what() << '\n';
     return 1;
   }
   std::cout << "resource_lifetime_spec passed\n";

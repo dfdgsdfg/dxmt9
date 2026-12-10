@@ -41,52 +41,71 @@ struct VertexFormatMapping {
 
 constexpr VertexFormatMapping vertexFormatInfo(std::uint8_t d3dType) noexcept {
   switch (d3dType) {
-    case 0u: // FLOAT1
-      return {VertexAttrMetalFormat::Float, 4u, 4u, true, "float", "float4(", ", 0.0f, 0.0f, 1.0f)"};
-    case 1u: // FLOAT2
+    case 0u:  // FLOAT1
+      return {VertexAttrMetalFormat::Float, 4u, 4u, true, "float", "float4(",
+              ", 0.0f, 0.0f, 1.0f)"};
+    case 1u:  // FLOAT2
       return {VertexAttrMetalFormat::Float2, 4u, 8u, true, "float2", "float4(", ", 0.0f, 1.0f)"};
-    case 2u: // FLOAT3
+    case 2u:  // FLOAT3
       return {VertexAttrMetalFormat::Float3, 4u, 12u, true, "float3", "float4(", ", 1.0f)"};
-    case 3u: // FLOAT4
+    case 3u:  // FLOAT4
       return {VertexAttrMetalFormat::Float4, 4u, 16u, true, "float4", "", ""};
-    case 4u: // D3DCOLOR
+    case 4u:  // D3DCOLOR
       return {VertexAttrMetalFormat::UChar4NormalizedBGRA, 1u, 4u, true, "float4", "", ""};
-    case 5u: // UBYTE4
+    case 5u:  // UBYTE4
       return {VertexAttrMetalFormat::UChar4, 1u, 4u, true, "uint4", "float4(", ")"};
-    case 6u: // SHORT2
-      return {VertexAttrMetalFormat::Short2, 2u, 4u, true, "int2", "float4(float2(", "), 0.0f, 1.0f)"};
-    case 7u: // SHORT4
+    case 6u:  // SHORT2
+      return {
+          VertexAttrMetalFormat::Short2, 2u, 4u, true, "int2", "float4(float2(", "), 0.0f, 1.0f)"};
+    case 7u:  // SHORT4
       return {VertexAttrMetalFormat::Short4, 2u, 8u, true, "int4", "float4(", ")"};
-    case 8u: // UBYTE4N
+    case 8u:  // UBYTE4N
       return {VertexAttrMetalFormat::UChar4Normalized, 1u, 4u, true, "float4", "", ""};
-    case 9u: // SHORT2N
-      return {VertexAttrMetalFormat::Short2Normalized, 2u, 4u, true, "float2", "float4(", ", 0.0f, 1.0f)"};
-    case 10u: // SHORT4N
+    case 9u:  // SHORT2N
+      return {VertexAttrMetalFormat::Short2Normalized,
+              2u,
+              4u,
+              true,
+              "float2",
+              "float4(",
+              ", 0.0f, 1.0f)"};
+    case 10u:  // SHORT4N
       return {VertexAttrMetalFormat::Short4Normalized, 2u, 8u, true, "float4", "", ""};
-    case 11u: // USHORT2N
-      return {VertexAttrMetalFormat::UShort2Normalized, 2u, 4u, true, "float2", "float4(", ", 0.0f, 1.0f)"};
-    case 12u: // USHORT4N
+    case 11u:  // USHORT2N
+      return {VertexAttrMetalFormat::UShort2Normalized,
+              2u,
+              4u,
+              true,
+              "float2",
+              "float4(",
+              ", 0.0f, 1.0f)"};
+    case 12u:  // USHORT4N
       return {VertexAttrMetalFormat::UShort4Normalized, 2u, 8u, true, "float4", "", ""};
-    case 13u: // UDEC3 — unpack 10/10/10 unsigned integer components with w = 1.0
+    case 13u:  // UDEC3 — unpack 10/10/10 unsigned integer components with w = 1.0
       return {VertexAttrMetalFormat::UInt, 4u, 4u, true, "uint", "", ""};
-    case 14u: // DEC3N — Metal Int1010102Normalized populates .w from bits 30..31; override w = 1.0
-      return {VertexAttrMetalFormat::Int1010102Normalized, 4u, 4u, true, "float4", "float4((", ").xyz, 1.0f)"};
-    case 15u: // FLOAT16_2
-      return {VertexAttrMetalFormat::Half2, 2u, 4u, true, "half2", "float4(float2(", "), 0.0f, 1.0f)"};
-    case 16u: // FLOAT16_4
+    case 14u:  // DEC3N — Metal Int1010102Normalized populates .w from bits 30..31; override w = 1.0
+      return {VertexAttrMetalFormat::Int1010102Normalized,
+              4u,
+              4u,
+              true,
+              "float4",
+              "float4((",
+              ").xyz, 1.0f)"};
+    case 15u:  // FLOAT16_2
+      return {
+          VertexAttrMetalFormat::Half2, 2u, 4u, true, "half2", "float4(float2(", "), 0.0f, 1.0f)"};
+    case 16u:  // FLOAT16_4
       return {VertexAttrMetalFormat::Half4, 2u, 8u, true, "half4", "float4(", ")"};
     default:
       return {};
   }
 }
 
-inline std::string emitStageInToFloat4Expr(std::uint8_t d3dType,
-                                           const std::string& fieldExpr) {
+inline std::string emitStageInToFloat4Expr(std::uint8_t d3dType, const std::string& fieldExpr) {
   if (d3dType == 13u) {
     // UDEC3: 10-bit X, 10-bit Y, 10-bit Z unsigned integers, w = 1.0
     return "float4(float(" + fieldExpr + " & 0x3ffu), float((" + fieldExpr +
-           " >> 10u) & 0x3ffu), float((" + fieldExpr +
-           " >> 20u) & 0x3ffu), 1.0f)";
+           " >> 10u) & 0x3ffu), float((" + fieldExpr + " >> 20u) & 0x3ffu), 1.0f)";
   }
   const auto info = vertexFormatInfo(d3dType);
   return std::string(info.mslConvertPrefix) + fieldExpr + info.mslConvertSuffix;
@@ -102,8 +121,7 @@ struct VertexAttributeDesc {
   std::uint8_t d3dType = 0u;
   std::uint16_t offset = 0u;
 
-  friend bool operator==(const VertexAttributeDesc&,
-                         const VertexAttributeDesc&) = default;
+  friend bool operator==(const VertexAttributeDesc&, const VertexAttributeDesc&) = default;
 };
 
 struct VertexBufferLayoutDesc {
@@ -112,8 +130,7 @@ struct VertexBufferLayoutDesc {
   std::uint32_t stride = 0u;
   std::uint32_t stepRate = 1u;
 
-  friend bool operator==(const VertexBufferLayoutDesc&,
-                         const VertexBufferLayoutDesc&) = default;
+  friend bool operator==(const VertexBufferLayoutDesc&, const VertexBufferLayoutDesc&) = default;
 };
 
 struct VertexDescriptorSpec {
@@ -122,8 +139,7 @@ struct VertexDescriptorSpec {
   std::array<VertexAttributeDesc, 16> attributes{};
   std::array<VertexBufferLayoutDesc, 16> layouts{};
 
-  friend bool operator==(const VertexDescriptorSpec&,
-                         const VertexDescriptorSpec&) = default;
+  friend bool operator==(const VertexDescriptorSpec&, const VertexDescriptorSpec&) = default;
 
   std::uint64_t hash() const noexcept {
     constexpr std::uint64_t kFnvOffset = 1469598103934665603ull;
@@ -152,19 +168,13 @@ struct VertexDescriptorSpec {
     return h;
   }
 
-  bool addAttributeAndLayout(std::uint8_t attrIndex,
-                             std::uint8_t bufferIndex,
-                             std::uint8_t d3dType,
-                             std::uint32_t offset,
-                             std::uint32_t streamStride,
-                             std::uint8_t stepFunction,
-                             std::uint32_t stepRate) noexcept {
+  bool addAttributeAndLayout(std::uint8_t attrIndex, std::uint8_t bufferIndex, std::uint8_t d3dType,
+                             std::uint32_t offset, std::uint32_t streamStride,
+                             std::uint8_t stepFunction, std::uint32_t stepRate) noexcept {
     const auto info = vertexFormatInfo(d3dType);
-    if (!info.supported || attrIndex >= 16u || offset > 0xffffu ||
-        streamStride == 0u || (streamStride % 4u) != 0u ||
-        (offset % info.alignBytes) != 0u ||
-        offset + info.byteSize > streamStride ||
-        attributeCount >= attributes.size()) {
+    if (!info.supported || attrIndex >= 16u || offset > 0xffffu || streamStride == 0u ||
+        (streamStride % 4u) != 0u || (offset % info.alignBytes) != 0u ||
+        offset + info.byteSize > streamStride || attributeCount >= attributes.size()) {
       return false;
     }
     attributes[attributeCount++] = VertexAttributeDesc{
@@ -176,8 +186,7 @@ struct VertexDescriptorSpec {
     };
     for (std::uint8_t i = 0; i < layoutCount; ++i) {
       if (layouts[i].bufferIndex == bufferIndex) {
-        return layouts[i].stride == streamStride &&
-               layouts[i].stepFunction == stepFunction &&
+        return layouts[i].stride == streamStride && layouts[i].stepFunction == stepFunction &&
                layouts[i].stepRate == stepRate;
       }
     }
@@ -210,16 +219,13 @@ struct ProgrammableVertexDclSemantics {
   std::array<std::uint8_t, 16> usageIndex{};
 };
 
-inline bool buildProgrammableVertexDescriptorSpec(
-    const core::VertexDeclSnapshot& decl,
-    const ProgrammableVertexDclSemantics& vsSem,
-    const VertexStreamRuntimeFacts& facts,
-    bool indexed,
-    std::int32_t baseVertex,
-    VertexDescriptorSpec& out) noexcept {
+inline bool buildProgrammableVertexDescriptorSpec(const core::VertexDeclSnapshot& decl,
+                                                  const ProgrammableVertexDclSemantics& vsSem,
+                                                  const VertexStreamRuntimeFacts& facts,
+                                                  bool indexed, std::int32_t baseVertex,
+                                                  VertexDescriptorSpec& out) noexcept {
   out = VertexDescriptorSpec{};
-  if (!vsSem.valid || (indexed && baseVertex < 0) ||
-      (facts.frequencies[0] & 0x80000000u) != 0u) {
+  if (!vsSem.valid || (indexed && baseVertex < 0) || (facts.frequencies[0] & 0x80000000u) != 0u) {
     return false;
   }
   const auto slotForStream = [](std::uint32_t stream) noexcept -> std::uint8_t {
@@ -270,18 +276,13 @@ inline bool buildProgrammableVertexDescriptorSpec(
       stepFunc = kVertexStepPerInstance;
       stepRate = div;
     }
-    if (!out.addAttributeAndLayout(
-            static_cast<std::uint8_t>(regIdx),
-            slotForStream(stream),
-            static_cast<std::uint8_t>(matched->type),
-            matched->offset,
-            stride,
-            stepFunc,
-            stepRate)) {
+    if (!out.addAttributeAndLayout(static_cast<std::uint8_t>(regIdx), slotForStream(stream),
+                                   static_cast<std::uint8_t>(matched->type), matched->offset,
+                                   stride, stepFunc, stepRate)) {
       return false;
     }
   }
   return out.attributeCount > 0u;
 }
 
-} // namespace dxmt9::shaders
+}  // namespace dxmt9::shaders

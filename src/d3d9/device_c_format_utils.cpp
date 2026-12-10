@@ -22,11 +22,10 @@ std::size_t clampedFloatConstantCount(const Constants& constants, uint32_t start
 }
 
 template <typename Constants>
-bool floatConstantsMatch(const Constants& constants, uint32_t start,
-                         const float* data, std::size_t count) noexcept {
+bool floatConstantsMatch(const Constants& constants, uint32_t start, const float* data,
+                         std::size_t count) noexcept {
   for (std::size_t i = 0; i < count; ++i) {
-    if (std::memcmp(constants.float4[start + i].data(), data + i * 4u,
-                    sizeof(float) * 4u) != 0) {
+    if (std::memcmp(constants.float4[start + i].data(), data + i * 4u, sizeof(float) * 4u) != 0) {
       return false;
     }
   }
@@ -37,8 +36,7 @@ template <typename Constants>
 void writeFloatConstants(Constants& constants, uint32_t start, const float* data,
                          std::size_t count) noexcept {
   for (std::size_t i = 0; i < count; ++i) {
-    std::memcpy(constants.float4[start + i].data(), data + i * 4u,
-                sizeof(float) * 4u);
+    std::memcpy(constants.float4[start + i].data(), data + i * 4u, sizeof(float) * 4u);
   }
 }
 
@@ -78,153 +76,276 @@ uint32_t usageToD3D(uint32_t usage) {
 dxmt9::core::Format fmtFromD3D(uint32_t d3d) {
   using F = dxmt9::core::Format;
   switch (d3d) {
-    case 21: return F::A8R8G8B8;
-    case 22: return F::X8R8G8B8;
-    case 32: return F::A8B8G8R8;
-    case 33: return F::X8B8G8R8;
-    case 23: return F::R5G6B5;
-    case 25: return F::A1R5G5B5;
-    case 24: return F::X1R5G5B5;
-    case 26: return F::A4R4G4B4;
-    case 28: return F::A8;
-    case 20: return F::R8G8B8;
-    case 113: return F::A16B16G16R16F;
-    case 116: return F::A32B32G32R32F;
-    case 112: return F::G16R16F;
-    case 111: return F::R16F;
-    case 115: return F::G32R32F;
-    case 114: return F::R32F;
-    case 36: return F::A16B16G16R16;
-    case 110: return F::Q16W16V16U16;
-    case 34: return F::G16R16;
-    case 35: return F::A2R10G10B10;
-    case 31: return F::A2B10G10R10;
-    case 50: return F::L8;
-    case 81: return F::L16;
-    case 51: return F::A8L8;
-    case 40: return F::A8P8;
-    case 41: return F::P8;
-    case 60: return F::V8U8;
-    case 63: return F::Q8W8V8U8;
-    case 64: return F::V16U16;
-    case 117: return F::CxV8U8;
-    case 827611204: return F::DXT1;
-    case 844388420: return F::DXT2;
-    case 861165636: return F::DXT3;
-    case 877942852: return F::DXT4;
-    case 894720068: return F::DXT5;
-    case 826889281: return F::ATI1;
-    case 843666497: return F::ATI2;
-    case 75: return F::D24S8;
-    case 77: return F::D24X8;
-    case 80: return F::D16;
-    case 71: return F::D32;
-    case 82: return F::D32F_LOCKABLE;
-    case 84: return F::D32_LOCKABLE;
-    case 70: return F::D16_LOCKABLE;
-    case 73: return F::D15S1;
-    case 79: return F::D24X4S4;
-    case 83: return F::D24FS8;
-    case 85: return F::S8_LOCKABLE;
+    case 21:
+      return F::A8R8G8B8;
+    case 22:
+      return F::X8R8G8B8;
+    case 32:
+      return F::A8B8G8R8;
+    case 33:
+      return F::X8B8G8R8;
+    case 23:
+      return F::R5G6B5;
+    case 25:
+      return F::A1R5G5B5;
+    case 24:
+      return F::X1R5G5B5;
+    case 26:
+      return F::A4R4G4B4;
+    case 28:
+      return F::A8;
+    case 20:
+      return F::R8G8B8;
+    case 113:
+      return F::A16B16G16R16F;
+    case 116:
+      return F::A32B32G32R32F;
+    case 112:
+      return F::G16R16F;
+    case 111:
+      return F::R16F;
+    case 115:
+      return F::G32R32F;
+    case 114:
+      return F::R32F;
+    case 36:
+      return F::A16B16G16R16;
+    case 110:
+      return F::Q16W16V16U16;
+    case 34:
+      return F::G16R16;
+    case 35:
+      return F::A2R10G10B10;
+    case 31:
+      return F::A2B10G10R10;
+    case 50:
+      return F::L8;
+    case 81:
+      return F::L16;
+    case 51:
+      return F::A8L8;
+    case 40:
+      return F::A8P8;
+    case 41:
+      return F::P8;
+    case 60:
+      return F::V8U8;
+    case 63:
+      return F::Q8W8V8U8;
+    case 64:
+      return F::V16U16;
+    case 117:
+      return F::CxV8U8;
+    case 827611204:
+      return F::DXT1;
+    case 844388420:
+      return F::DXT2;
+    case 861165636:
+      return F::DXT3;
+    case 877942852:
+      return F::DXT4;
+    case 894720068:
+      return F::DXT5;
+    case 826889281:
+      return F::ATI1;
+    case 843666497:
+      return F::ATI2;
+    case 75:
+      return F::D24S8;
+    case 77:
+      return F::D24X8;
+    case 80:
+      return F::D16;
+    case 71:
+      return F::D32;
+    case 82:
+      return F::D32F_LOCKABLE;
+    case 84:
+      return F::D32_LOCKABLE;
+    case 70:
+      return F::D16_LOCKABLE;
+    case 73:
+      return F::D15S1;
+    case 79:
+      return F::D24X4S4;
+    case 83:
+      return F::D24FS8;
+    case 85:
+      return F::S8_LOCKABLE;
     // FOURCC 'INTZ' = 0x5A544E49 — vendor depth-as-color pseudo-format.
-    case 1515474505u: return F::INTZ;
+    case 1515474505u:
+      return F::INTZ;
     // FOURCC 'DF16' = 0x36314644 — vendor 16-bit depth-as-texture format.
-    case 909198916u: return F::DF16;
+    case 909198916u:
+      return F::DF16;
     // FOURCC 'DF24' = 0x34324644 — vendor 24-bit depth-as-texture format.
-    case 875710020u: return F::DF24;
+    case 875710020u:
+      return F::DF24;
     // Vendor FOURCC pseudo-formats (R-FORMAT-11..14, classification only).
     // FOURCC 'RESZ' = 0x5A534552 — MSAA depth-resolve command surface.
-    case 1515406674u: return F::Resz;
+    case 1515406674u:
+      return F::Resz;
     // FOURCC 'NULL' = 0x4C4C554E — null render target (depth/stencil-only).
-    case 1280070990u: return F::NullRt;
+    case 1280070990u:
+      return F::NullRt;
     // FOURCC 'ATOC' = 0x434F5441 — alpha-to-coverage render-state token.
-    case 1129272385u: return F::Atoc;
+    case 1129272385u:
+      return F::Atoc;
     // FOURCC 'NVDB' = 0x4244564E — NVIDIA depth-bounds probe (unsupported).
-    case 1111774798u: return F::Nvdb;
+    case 1111774798u:
+      return F::Nvdb;
     // FOURCC 'RAWZ' = 0x5A574152 — vendor depth-readback probe (unsupported).
-    case 1515667794u: return F::Rawz;
-    case 101: return F::INDEX16;
-    case 102: return F::INDEX32;
-    default: return F::Unknown;
+    case 1515667794u:
+      return F::Rawz;
+    case 101:
+      return F::INDEX16;
+    case 102:
+      return F::INDEX32;
+    default:
+      return F::Unknown;
   }
 }
 
 uint32_t fmtToD3D(dxmt9::core::Format format) {
   using F = dxmt9::core::Format;
   switch (format) {
-    case F::A8R8G8B8: return 21;
-    case F::X8R8G8B8: return 22;
-    case F::A8B8G8R8: return 32;
-    case F::X8B8G8R8: return 33;
-    case F::R5G6B5: return 23;
-    case F::A1R5G5B5: return 25;
-    case F::X1R5G5B5: return 24;
-    case F::A4R4G4B4: return 26;
-    case F::A8: return 28;
-    case F::R8G8B8: return 20;
-    case F::A16B16G16R16F: return 113;
-    case F::A32B32G32R32F: return 116;
-    case F::G16R16F: return 112;
-    case F::R16F: return 111;
-    case F::G32R32F: return 115;
-    case F::R32F: return 114;
-    case F::A16B16G16R16: return 36;
-    case F::Q16W16V16U16: return 110;
-    case F::G16R16: return 34;
-    case F::A2R10G10B10: return 35;
-    case F::A2B10G10R10: return 31;
-    case F::L8: return 50;
-    case F::L16: return 81;
-    case F::A8L8: return 51;
-    case F::A8P8: return 40;
-    case F::P8: return 41;
-    case F::V8U8: return 60;
-    case F::Q8W8V8U8: return 63;
-    case F::V16U16: return 64;
-    case F::CxV8U8: return 117;
-    case F::DXT1: return 827611204u;
-    case F::DXT2: return 844388420u;
-    case F::DXT3: return 861165636u;
-    case F::DXT4: return 877942852u;
-    case F::DXT5: return 894720068u;
+    case F::A8R8G8B8:
+      return 21;
+    case F::X8R8G8B8:
+      return 22;
+    case F::A8B8G8R8:
+      return 32;
+    case F::X8B8G8R8:
+      return 33;
+    case F::R5G6B5:
+      return 23;
+    case F::A1R5G5B5:
+      return 25;
+    case F::X1R5G5B5:
+      return 24;
+    case F::A4R4G4B4:
+      return 26;
+    case F::A8:
+      return 28;
+    case F::R8G8B8:
+      return 20;
+    case F::A16B16G16R16F:
+      return 113;
+    case F::A32B32G32R32F:
+      return 116;
+    case F::G16R16F:
+      return 112;
+    case F::R16F:
+      return 111;
+    case F::G32R32F:
+      return 115;
+    case F::R32F:
+      return 114;
+    case F::A16B16G16R16:
+      return 36;
+    case F::Q16W16V16U16:
+      return 110;
+    case F::G16R16:
+      return 34;
+    case F::A2R10G10B10:
+      return 35;
+    case F::A2B10G10R10:
+      return 31;
+    case F::L8:
+      return 50;
+    case F::L16:
+      return 81;
+    case F::A8L8:
+      return 51;
+    case F::A8P8:
+      return 40;
+    case F::P8:
+      return 41;
+    case F::V8U8:
+      return 60;
+    case F::Q8W8V8U8:
+      return 63;
+    case F::V16U16:
+      return 64;
+    case F::CxV8U8:
+      return 117;
+    case F::DXT1:
+      return 827611204u;
+    case F::DXT2:
+      return 844388420u;
+    case F::DXT3:
+      return 861165636u;
+    case F::DXT4:
+      return 877942852u;
+    case F::DXT5:
+      return 894720068u;
     case F::ATI1:
-    case F::BC4: return 826889281u;
+    case F::BC4:
+      return 826889281u;
     case F::ATI2:
-    case F::BC5: return 843666497u;
-    case F::D24S8: return 75;
-    case F::D24X8: return 77;
-    case F::D16: return 80;
-    case F::D32: return 71;
-    case F::D32F_LOCKABLE: return 82;
-    case F::D32_LOCKABLE: return 84;
-    case F::D16_LOCKABLE: return 70;
-    case F::D15S1: return 73;
-    case F::D24X4S4: return 79;
-    case F::D24FS8: return 83;
-    case F::S8_LOCKABLE: return 85;
-    case F::INTZ: return 1515474505u;
-    case F::DF16: return 909198916u;
-    case F::DF24: return 875710020u;
-    case F::Resz: return 1515406674u;
-    case F::NullRt: return 1280070990u;
-    case F::Atoc: return 1129272385u;
-    case F::Nvdb: return 1111774798u;
-    case F::Rawz: return 1515667794u;
-    case F::INDEX16: return 101;
-    case F::INDEX32: return 102;
+    case F::BC5:
+      return 843666497u;
+    case F::D24S8:
+      return 75;
+    case F::D24X8:
+      return 77;
+    case F::D16:
+      return 80;
+    case F::D32:
+      return 71;
+    case F::D32F_LOCKABLE:
+      return 82;
+    case F::D32_LOCKABLE:
+      return 84;
+    case F::D16_LOCKABLE:
+      return 70;
+    case F::D15S1:
+      return 73;
+    case F::D24X4S4:
+      return 79;
+    case F::D24FS8:
+      return 83;
+    case F::S8_LOCKABLE:
+      return 85;
+    case F::INTZ:
+      return 1515474505u;
+    case F::DF16:
+      return 909198916u;
+    case F::DF24:
+      return 875710020u;
+    case F::Resz:
+      return 1515406674u;
+    case F::NullRt:
+      return 1280070990u;
+    case F::Atoc:
+      return 1129272385u;
+    case F::Nvdb:
+      return 1111774798u;
+    case F::Rawz:
+      return 1515667794u;
+    case F::INDEX16:
+      return 101;
+    case F::INDEX32:
+      return 102;
     case F::Unknown:
-    default: return 0;
+    default:
+      return 0;
   }
 }
 
 dxmt9::core::MultiSampleType msTypeFromD3D(uint32_t d3d) {
   using M = dxmt9::core::MultiSampleType;
   switch (d3d) {
-    case 0: return M::None;
-    case 2: return M::Two;
-    case 4: return M::Four;
-    case 8: return M::Eight;
-    default: return M::None;
+    case 0:
+      return M::None;
+    case 2:
+      return M::Two;
+    case 4:
+      return M::Four;
+    case 8:
+      return M::Eight;
+    default:
+      return M::None;
   }
 }
 
@@ -243,11 +364,15 @@ bool isSupportedD3DMultisample(uint32_t d3d) {
 uint32_t msTypeToD3D(dxmt9::core::MultiSampleType ms) {
   using M = dxmt9::core::MultiSampleType;
   switch (ms) {
-    case M::Two: return 2;
-    case M::Four: return 4;
-    case M::Eight: return 8;
+    case M::Two:
+      return 2;
+    case M::Four:
+      return 4;
+    case M::Eight:
+      return 8;
     case M::None:
-    default: return 0;
+    default:
+      return 0;
   }
 }
 
@@ -276,32 +401,43 @@ uint32_t presentIntervalToD3D(dxmt9::core::PresentInterval interval) {
 dxmt9::core::Pool poolFromD3D(uint32_t d3d) {
   using P = dxmt9::core::Pool;
   switch (d3d) {
-    case 1: return P::Managed;
-    case 2: return P::SystemMem;
-    case 3: return P::Scratch;
-    default: return P::Default;
+    case 1:
+      return P::Managed;
+    case 2:
+      return P::SystemMem;
+    case 3:
+      return P::Scratch;
+    default:
+      return P::Default;
   }
 }
 
 uint32_t poolToD3D(dxmt9::core::Pool pool) {
   using P = dxmt9::core::Pool;
   switch (pool) {
-    case P::Managed: return 1;
-    case P::SystemMem: return 2;
-    case P::Scratch: return 3;
+    case P::Managed:
+      return 1;
+    case P::SystemMem:
+      return 2;
+    case P::Scratch:
+      return 3;
     case P::Default:
-    default: return 0;
+    default:
+      return 0;
   }
 }
 
 uint32_t textureTypeToResourceType(dxmt9::core::TextureType type) {
   using T = dxmt9::core::TextureType;
   switch (type) {
-    case T::Volume: return 4;
-    case T::Cube: return 5;
+    case T::Volume:
+      return 4;
+    case T::Cube:
+      return 5;
     case T::TwoD:
     case T::Array2D:
-    default: return 3;
+    default:
+      return 3;
   }
 }
 
@@ -433,8 +569,10 @@ void fillCCaps(const dxmt9::core::DeviceCaps& src, D9CCaps* out) {
 
 uint32_t transformStateFromD3D(uint32_t state) {
   switch (state) {
-    case 2u: return dxmt9::core::XFORM_VIEW;
-    case 3u: return dxmt9::core::XFORM_PROJECTION;
+    case 2u:
+      return dxmt9::core::XFORM_VIEW;
+    case 3u:
+      return dxmt9::core::XFORM_PROJECTION;
     default:
       break;
   }
@@ -459,24 +597,18 @@ int32_t setShaderFloatConst(D9CDevice* d, uint32_t start, const float* data, uin
   if (pixelShader) {
     const auto& current = d->dev().state().psConst;
     const auto effectiveCount = clampedFloatConstantCount(current, start, cnt);
-    if (effectiveCount == 0u ||
-        floatConstantsMatch(current, start, data, effectiveCount)) {
+    if (effectiveCount == 0u || floatConstantsMatch(current, start, data, effectiveCount)) {
       return dxmt9::core::D3D_OK;
     }
-    auto& consts =
-        d->dev().mutablePixelShaderFloatConstantsState(start, effectiveCount)
-            .psConst;
+    auto& consts = d->dev().mutablePixelShaderFloatConstantsState(start, effectiveCount).psConst;
     writeFloatConstants(consts, start, data, effectiveCount);
   } else {
     const auto& current = d->dev().state().vsConst;
     const auto effectiveCount = clampedFloatConstantCount(current, start, cnt);
-    if (effectiveCount == 0u ||
-        floatConstantsMatch(current, start, data, effectiveCount)) {
+    if (effectiveCount == 0u || floatConstantsMatch(current, start, data, effectiveCount)) {
       return dxmt9::core::D3D_OK;
     }
-    auto& consts =
-        d->dev().mutableVertexShaderFloatConstantsState(start, effectiveCount)
-            .vsConst;
+    auto& consts = d->dev().mutableVertexShaderFloatConstantsState(start, effectiveCount).vsConst;
     writeFloatConstants(consts, start, data, effectiveCount);
   }
   return dxmt9::core::D3D_OK;

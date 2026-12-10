@@ -27,8 +27,10 @@ MetalDirectBackendOps::~MetalDirectBackendOps() {
   };
   auto untrackRing = [&](const SharedBumpRingState& ring) {
     untrackBuf(ring.buffer.handle);
-    for (const auto& buf : ring.currentCbRetired) untrackBuf(buf.handle);
-    for (const auto& retired : ring.retired) untrackBuf(retired.buffer.handle);
+    for (const auto& buf : ring.currentCbRetired)
+      untrackBuf(buf.handle);
+    for (const auto& retired : ring.retired)
+      untrackBuf(retired.buffer.handle);
   };
   untrackRing(constRing_);
   untrackRing(texUploadRing_);
@@ -36,10 +38,12 @@ MetalDirectBackendOps::~MetalDirectBackendOps() {
   untrackBuf(argbufDummyBuffer_.handle);
   untrackBuf(argbufDummyTexture_.handle);
   untrackBuf(activeCbVisibility_.buffer.handle);
-  for (const auto& v : cbVisibilityBuffers_) untrackBuf(v.buffer.handle);
+  for (const auto& v : cbVisibilityBuffers_)
+    untrackBuf(v.buffer.handle);
   if (visibilityPool_) {
     std::lock_guard lock(visibilityPool_->mutex);
-    for (const auto& v : visibilityPool_->freeList) untrackBuf(v.buffer.handle);
+    for (const auto& v : visibilityPool_->freeList)
+      untrackBuf(v.buffer.handle);
   }
   if (activeMetal4RenderEncoder_) {
     if (@available(macOS 26.0, *)) {
@@ -49,8 +53,8 @@ MetalDirectBackendOps::~MetalDirectBackendOps() {
   }
 }
 
-void MetalDirectBackendOps::waitMetal4RenderBarrierPlan(
-    void* enc4, const CbBarrierPlan& plan) noexcept {
+void MetalDirectBackendOps::waitMetal4RenderBarrierPlan(void* enc4,
+                                                        const CbBarrierPlan& plan) noexcept {
   if (!enc4 || !plan.waitNeeded) {
     return;
   }
@@ -71,8 +75,8 @@ void MetalDirectBackendOps::waitMetal4RenderBarrierPlan(
   }
 }
 
-void MetalDirectBackendOps::waitMetal4ComputeBarrierPlan(
-    void* comp4, const CbBarrierPlan& plan) noexcept {
+void MetalDirectBackendOps::waitMetal4ComputeBarrierPlan(void* comp4,
+                                                         const CbBarrierPlan& plan) noexcept {
   if (!comp4 || !plan.waitNeeded) {
     return;
   }
@@ -98,7 +102,7 @@ core::ColorRGBA clearColor(std::uint32_t argb) {
 bool viewportCovers(const D9CViewport& vp, const resources::SurfaceRecord& s) {
   return vp.x == 0 && vp.y == 0 && vp.width >= s.desc.width && vp.height >= s.desc.height;
 }
-} // namespace
+}  // namespace
 
 std::uint64_t MetalDirectBackendOps::resolveOwningTextureId(core::Handle h) const {
   if (!h) return 0;
@@ -133,20 +137,24 @@ PendingClearEligibilityInput MetalDirectBackendOps::resolveAttachmentClearFacts(
     f.viewportCoversAttachment &= viewportCovers(viewport, s);
     if (first) {
       compatible &= first->desc.width == s.desc.width && first->desc.height == s.desc.height &&
-          core::sampleCount(first->desc.multiSampleType) == core::sampleCount(s.desc.multiSampleType);
-    } else first = &s;
+                    core::sampleCount(first->desc.multiSampleType) ==
+                        core::sampleCount(s.desc.multiSampleType);
+    } else
+      first = &s;
   };
   bool hasColor = false, allColor = true;
   for (auto h : rts) {
     if (!h) continue;
     const auto* s = findCachedSurface(h.value);
-    if (!s || !s->texture || s->desc.depthStencil) { allColor = false; continue; }
+    if (!s || !s->texture || s->desc.depthStencil) {
+      allColor = false;
+      continue;
+    }
     hasColor = true;
     inspect(*s);
   }
   if (hasColor && allColor) f.backingPresentAspects |= 1u;
-  if (const auto* s = findCachedSurface(ds.value);
-      s && s->texture && s->desc.depthStencil) {
+  if (const auto* s = findCachedSurface(ds.value); s && s->texture && s->desc.depthStencil) {
     inspect(*s);
     if (convert::formatHasDepthAspect(s->desc.format)) f.backingPresentAspects |= 2u;
     if (convert::formatHasStencilAspect(s->desc.format)) f.backingPresentAspects |= 4u;
@@ -155,28 +163,32 @@ PendingClearEligibilityInput MetalDirectBackendOps::resolveAttachmentClearFacts(
   return f;
 }
 
-bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rts,
-    core::Handle ds, const PendingClearState* clear, ActivePassWriteTextures& writesOut,
-    std::uint8_t eagerDiscardAspects, bool deferDsStore) {
+bool MetalDirectBackendOps::openRenderPass(const std::array<core::Handle, 4>& rts, core::Handle ds,
+                                           const PendingClearState* clear,
+                                           ActivePassWriteTextures& writesOut,
+                                           std::uint8_t eagerDiscardAspects, bool deferDsStore) {
   PassDagHints fallback{};
   fallback.dsDiscardMask = eagerDiscardAspects;
   fallback.deferDsStore = deferDsStore;
   fallback.passUsesDepth = true;
   fallback.passUsesStencil = true;
   bool ignoredStencilAttached = false;
-  return openRenderPassImpl(
-      rts, ds, clear, writesOut, fallback, ignoredStencilAttached);
+  return openRenderPassImpl(rts, ds, clear, writesOut, fallback, ignoredStencilAttached);
 }
 
 bool MetalDirectBackendOps::openRenderPassWithHints(const std::array<core::Handle, 4>& rts,
-    core::Handle ds, const PendingClearState* clear, ActivePassWriteTextures& writesOut,
-    const PassDagHints& hints, bool& outStencilAttached) {
+                                                    core::Handle ds, const PendingClearState* clear,
+                                                    ActivePassWriteTextures& writesOut,
+                                                    const PassDagHints& hints,
+                                                    bool& outStencilAttached) {
   return openRenderPassImpl(rts, ds, clear, writesOut, hints, outStencilAttached);
 }
 
 bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>& rts,
-    core::Handle ds, const PendingClearState* clear, ActivePassWriteTextures& writesOut,
-    const PassDagHints& hints, bool& outStencilAttached) {
+                                               core::Handle ds, const PendingClearState* clear,
+                                               ActivePassWriteTextures& writesOut,
+                                               const PassDagHints& hints,
+                                               bool& outStencilAttached) {
   writesOut = {};
   outStencilAttached = false;
   if (failed_ || renderPassOpen_) return logDirectWireFailure(activeSeqId_);
@@ -191,7 +203,9 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
     if (any && (n != samples || width != s.desc.width || height != s.desc.height))
       return logDirectWireFailure(activeSeqId_);
     any = true;
-    width = s.desc.width; height = s.desc.height; samples = n;
+    width = s.desc.width;
+    height = s.desc.height;
+    samples = n;
     writes.owningTextures[writes.count++] = resolveOwningTextureId(h);
     return true;
   };
@@ -211,18 +225,20 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
   for (std::size_t i = 0; i < rts.size(); ++i) {
     const auto* s = findCachedSurface(rts[i].value);
     if (!s || !s->texture) {
-      if (rts[i] && (!s || s->desc.format != core::Format::NullRt)) return logDirectWireFailure(activeSeqId_);
+      if (rts[i] && (!s || s->desc.format != core::Format::NullRt))
+        return logDirectWireFailure(activeSeqId_);
       continue;
     }
     if (s->desc.depthStencil || !include(*s, rts[i])) return logDirectWireFailure(activeSeqId_);
     const bool clearing = clear && (clear->aspects & 1u) && clear->renderTargets[i] == rts[i];
     const bool hasResolve = static_cast<bool>(s->resolveTexture);
     const bool discardColor = ((hints.colorDiscardMask & (1u << i)) != 0u);
-    const bool deferColor = !hasResolve && !discardColor &&
-        ((hints.deferColorStoreMask & (1u << i)) != 0u);
-    const MTLLoadAction colorLoad = clearing
-        ? MTLLoadActionClear
-        : ((s->undefinedAspectMask & 1u) != 0u ? MTLLoadActionDontCare : MTLLoadActionLoad);
+    const bool deferColor =
+        !hasResolve && !discardColor && ((hints.deferColorStoreMask & (1u << i)) != 0u);
+    const MTLLoadAction colorLoad =
+        clearing
+            ? MTLLoadActionClear
+            : ((s->undefinedAspectMask & 1u) != 0u ? MTLLoadActionDontCare : MTLLoadActionLoad);
     MTLStoreAction colorStore;
     if (deferColor) {
       colorStore = MTLStoreActionUnknown;
@@ -232,13 +248,12 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
     } else {
       colorStore = discardColor ? MTLStoreActionDontCare : MTLStoreActionStore;
     }
-    const bool needPrivate =
-        colorLoad == MTLLoadActionLoad || colorStore == MTLStoreActionStore ||
-        colorStore == MTLStoreActionStoreAndMultisampleResolve ||
-        colorStore == MTLStoreActionUnknown;
+    const bool needPrivate = colorLoad == MTLLoadActionLoad || colorStore == MTLStoreActionStore ||
+                             colorStore == MTLStoreActionStoreAndMultisampleResolve ||
+                             colorStore == MTLStoreActionUnknown;
     if (s->isMemoryless && needPrivate) {
-      if (!pool.promoteMemorylessSurfaceToPrivate(
-              queue_.device(), queue_.limits(), rts[i], activeSeqId_)) {
+      if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), rts[i],
+                                                  activeSeqId_)) {
         return logDirectWireFailure(activeSeqId_);
       }
       s = findCachedSurface(rts[i].value);
@@ -279,7 +294,8 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
       if (depthSamples != samples || s->desc.width < width || s->desc.height < height)
         return logDirectWireFailure(activeSeqId_);
       writes.owningTextures[writes.count++] = resolveOwningTextureId(ds);
-    } else if (!include(*s, ds)) return logDirectWireFailure(activeSeqId_);
+    } else if (!include(*s, ds))
+      return logDirectWireFailure(activeSeqId_);
     id<MTLTexture> probedDsTex = metal_direct::mtlTexture(s->texture);
     const WMTPixelFormat dsFmt = static_cast<WMTPixelFormat>([probedDsTex pixelFormat]);
     const bool match = clear && clear->depthStencil == ds;
@@ -290,12 +306,12 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
       dsClearDepth = match && (clear->aspects & 2u);
       depthEagerDiscard = ((hints.dsDiscardMask & 2u) != 0u);
       depthStorePending = deferStore && !depthEagerDiscard;
-      depthLoad = dsClearDepth
-          ? MTLLoadActionClear
-          : ((s->undefinedAspectMask & 2u) != 0u ? MTLLoadActionDontCare : MTLLoadActionLoad);
+      depthLoad = dsClearDepth ? MTLLoadActionClear
+                               : ((s->undefinedAspectMask & 2u) != 0u ? MTLLoadActionDontCare
+                                                                      : MTLLoadActionLoad);
       depthStore = depthStorePending
-          ? MTLStoreActionUnknown
-          : (depthEagerDiscard ? MTLStoreActionDontCare : MTLStoreActionStore);
+                       ? MTLStoreActionUnknown
+                       : (depthEagerDiscard ? MTLStoreActionDontCare : MTLStoreActionStore);
     }
     if (convert::formatHasStencilAspect(s->desc.format)) {
       const bool candidateClearStencil = match && (clear->aspects & 4u);
@@ -307,20 +323,21 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
         dsClearStencil = candidateClearStencil;
         stencilEagerDiscard = ((hints.dsDiscardMask & 4u) != 0u);
         stencilStorePending = deferStore && !stencilEagerDiscard;
-        stencilLoad = dsClearStencil
-            ? MTLLoadActionClear
-            : ((s->undefinedAspectMask & 4u) != 0u ? MTLLoadActionDontCare : MTLLoadActionLoad);
+        stencilLoad = dsClearStencil ? MTLLoadActionClear
+                                     : ((s->undefinedAspectMask & 4u) != 0u ? MTLLoadActionDontCare
+                                                                            : MTLLoadActionLoad);
         stencilStore = stencilStorePending
-            ? MTLStoreActionUnknown
-            : (stencilEagerDiscard ? MTLStoreActionDontCare : MTLStoreActionStore);
+                           ? MTLStoreActionUnknown
+                           : (stencilEagerDiscard ? MTLStoreActionDontCare : MTLStoreActionStore);
       }
     }
     const bool dsNeedsPrivate =
         (dsHasDepth && (depthLoad == MTLLoadActionLoad || depthStore != MTLStoreActionDontCare)) ||
-        (dsHasStencil && (stencilLoad == MTLLoadActionLoad || stencilStore != MTLStoreActionDontCare));
+        (dsHasStencil &&
+         (stencilLoad == MTLLoadActionLoad || stencilStore != MTLStoreActionDontCare));
     if (s->isMemoryless && dsNeedsPrivate) {
-      if (!pool.promoteMemorylessSurfaceToPrivate(
-              queue_.device(), queue_.limits(), ds, activeSeqId_)) {
+      if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), ds,
+                                                  activeSeqId_)) {
         return logDirectWireFailure(activeSeqId_);
       }
       s = findCachedSurface(ds.value);
@@ -331,20 +348,19 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
   }
   if (!any) {
     util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
-        "openRenderPass has no attachments seq=%llu rts=[%llu,%llu,%llu,%llu] ds=%llu",
-        static_cast<unsigned long long>(activeSeqId_),
-        static_cast<unsigned long long>(rts[0].value),
-        static_cast<unsigned long long>(rts[1].value),
-        static_cast<unsigned long long>(rts[2].value),
-        static_cast<unsigned long long>(rts[3].value),
-        static_cast<unsigned long long>(ds.value));
+               "openRenderPass has no attachments seq=%llu rts=[%llu,%llu,%llu,%llu] ds=%llu",
+               static_cast<unsigned long long>(activeSeqId_),
+               static_cast<unsigned long long>(rts[0].value),
+               static_cast<unsigned long long>(rts[1].value),
+               static_cast<unsigned long long>(rts[2].value),
+               static_cast<unsigned long long>(rts[3].value),
+               static_cast<unsigned long long>(ds.value));
     return logDirectWireFailure(activeSeqId_);
   }
   if (!ensureActiveCommandBuffer()) return logDirectWireFailure(activeSeqId_);
   auto scope = getDirectWireActiveOcclusionScope(queue_);
   const bool attachVisibility =
-      (scope && scope->count) ||
-      (inPassOcclusionEnabled() && deviceUsesOcclusionQueries_);
+      (scope && scope->count) || (inPassOcclusionEnabled() && deviceUsesOcclusionQueries_);
   std::size_t visSlot = 0;
   bool reserveVisSlot = false;
   id<MTLBuffer> visMtlBuf = nil;
@@ -369,16 +385,14 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
   std::uint8_t colorStorePendingMask = 0u;
   if (@available(macOS 26.0, *)) {
     @autoreleasepool {
-      MTL4RenderPassDescriptor* desc4 =
-          reusablePassDesc4_
-              ? (__bridge MTL4RenderPassDescriptor*)reusablePassDesc4_
-              : [[MTL4RenderPassDescriptor alloc] init];
+      MTL4RenderPassDescriptor* desc4 = reusablePassDesc4_
+                                            ? (__bridge MTL4RenderPassDescriptor*)reusablePassDesc4_
+                                            : [[MTL4RenderPassDescriptor alloc] init];
       if (desc4 && !reusablePassDesc4_) {
         reusablePassDesc4_ = (void*)desc4;
       }
       if (desc4) {
-        const MTLClearColor mtlClearColor =
-            MTLClearColorMake(color.r, color.g, color.b, color.a);
+        const MTLClearColor mtlClearColor = MTLClearColorMake(color.r, color.g, color.b, color.a);
         for (std::size_t i = 0; i < colorAttach.size(); ++i) {
           MTLRenderPassColorAttachmentDescriptor* ca = desc4.colorAttachments[i];
           if (!colorAttach[i].tex) {
@@ -417,8 +431,8 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
           da.storeAction = depthStore;
           da.clearDepth = dsClearDepthVal;
           if (!depthStorePending) {
-            pool.updateSurfaceUndefinedAspectMask(
-                ds, depthEagerDiscard ? 0u : 2u, depthEagerDiscard ? 2u : 0u);
+            pool.updateSurfaceUndefinedAspectMask(ds, depthEagerDiscard ? 0u : 2u,
+                                                  depthEagerDiscard ? 2u : 0u);
           }
         } else {
           MTLRenderPassDepthAttachmentDescriptor* da = desc4.depthAttachment;
@@ -433,8 +447,8 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
           sa.storeAction = stencilStore;
           sa.clearStencil = dsClearStencilVal;
           if (!stencilStorePending) {
-            pool.updateSurfaceUndefinedAspectMask(
-                ds, stencilEagerDiscard ? 0u : 4u, stencilEagerDiscard ? 4u : 0u);
+            pool.updateSurfaceUndefinedAspectMask(ds, stencilEagerDiscard ? 0u : 4u,
+                                                  stencilEagerDiscard ? 4u : 0u);
           }
         } else {
           MTLRenderPassStencilAttachmentDescriptor* sa = desc4.stencilAttachment;
@@ -451,8 +465,7 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
           desc4.visibilityResultBuffer = nil;
           desc4.visibilityResultType = MTLVisibilityResultTypeReset;
         }
-        id<MTL4CommandBuffer> cb4 =
-            (__bridge id<MTL4CommandBuffer>)activeMetal4_.commandBuffer;
+        id<MTL4CommandBuffer> cb4 = (__bridge id<MTL4CommandBuffer>)activeMetal4_.commandBuffer;
         id<MTL4RenderCommandEncoder> rawEnc4 =
             cb4 ? [cb4 renderCommandEncoderWithDescriptor:desc4] : nil;
         if (!rawEnc4) {
@@ -462,8 +475,7 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
         const auto barrierPlan = cbHazardTracker_.planRenderPass(
             std::span<const std::uint64_t>(writes.owningTextures.data(), writes.count),
             std::span<const std::uint64_t>(hints.sampledTexIds.data(), hints.sampledTexCount),
-            !hints.valid || hints.readsAllTextures,
-            hints.hasVertexSampledTex);
+            !hints.valid || hints.readsAllTextures, hints.hasVertexSampledTex);
         waitMetal4RenderBarrierPlan((__bridge void*)rawEnc4, barrierPlan);
         [rawEnc4 setArgumentTable:(__bridge id<MTL4ArgumentTable>)activeMetal4_.vsTable
                          atStages:MTLRenderStageVertex];
@@ -484,8 +496,7 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
                                     offset:visSlot * sizeof(std::uint64_t)];
           for (std::size_t i = 0; i < scope->count; ++i)
             scope->results[i]->pending.fetch_add(1, std::memory_order_relaxed);
-          occlusionContributions_.push_back(
-              {std::move(scope), &activeCbVisibility_.ptr[visSlot]});
+          occlusionContributions_.push_back({std::move(scope), &activeCbVisibility_.ptr[visSlot]});
         }
         activeMetal4RenderEncoder_ = (void*)[rawEnc4 retain];
       }
@@ -499,9 +510,13 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
   activePassVisibilityBufferHandle_ =
       attachVisibility ? activeCbVisibility_.buffer.handle : NULL_OBJECT_HANDLE;
   activeColorFormats_ = formats;
-  activeDepthFormat_ = depthFormat; activeStencilFormat_ = stencilFormat;
-  activeWidth_ = width; activeHeight_ = height; activeSampleCount_ = samples;
-  activeRts_ = rts; activeDs_ = ds;
+  activeDepthFormat_ = depthFormat;
+  activeStencilFormat_ = stencilFormat;
+  activeWidth_ = width;
+  activeHeight_ = height;
+  activeSampleCount_ = samples;
+  activeRts_ = rts;
+  activeDs_ = ds;
   activePassHints_ = hints;
   writesOut = activeWriteTextures_ = writes;
   boundTexShapes_ = {};
@@ -520,8 +535,7 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
 }
 
 bool MetalDirectBackendOps::ensureCbVisibilityBuffer() {
-  if (activeCbVisibility_.buffer &&
-      activeCbVisibilityNextSlot_ < kVisibilitySlotsPerBuffer) {
+  if (activeCbVisibility_.buffer && activeCbVisibilityNextSlot_ < kVisibilitySlotsPerBuffer) {
     return true;
   }
   VisibilityBufferSlice next{};
@@ -535,8 +549,7 @@ bool MetalDirectBackendOps::ensureCbVisibilityBuffer() {
   if (!next.buffer) {
     id<MTLBuffer> visBuf = [metal_direct::mtlDevice(queue_.device())
         newBufferWithLength:kVisibilitySlotsPerBuffer * sizeof(std::uint64_t)
-                    options:MTLResourceStorageModeShared |
-                            MTLResourceHazardTrackingModeUntracked];
+                    options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
     if (!visBuf) {
       return false;
     }
@@ -583,8 +596,8 @@ void MetalDirectBackendOps::closeRenderPass() {
   closeRenderPassWithDiscard(0u, 0u);
 }
 
-void MetalDirectBackendOps::closeRenderPassWithDiscard(
-    std::uint8_t discardAspects, std::uint8_t colorDiscardMask) {
+void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspects,
+                                                       std::uint8_t colorDiscardMask) {
   auto& pool = queue_.pool();
   if (renderPassOpen_) {
     if (activeMetal4RenderEncoder_) {
@@ -598,8 +611,8 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(
             const MTLStoreAction colorAction =
                 discardC ? MTLStoreActionDontCare : MTLStoreActionStore;
             [enc4 setColorStoreAction:colorAction atIndex:i];
-            pool.updateSurfaceUndefinedAspectMask(
-                activeRts_[i], discardC ? 0u : 1u, discardC ? 1u : 0u);
+            pool.updateSurfaceUndefinedAspectMask(activeRts_[i], discardC ? 0u : 1u,
+                                                  discardC ? 1u : 0u);
             if (countersEnabled_) {
               perf::countRenderPassStoreActionColor(static_cast<std::uint32_t>(colorAction));
             }
@@ -610,8 +623,7 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(
           const MTLStoreAction depthAction =
               discardD ? MTLStoreActionDontCare : MTLStoreActionStore;
           [enc4 setDepthStoreAction:depthAction];
-          pool.updateSurfaceUndefinedAspectMask(
-              activeDs_, discardD ? 0u : 2u, discardD ? 2u : 0u);
+          pool.updateSurfaceUndefinedAspectMask(activeDs_, discardD ? 0u : 2u, discardD ? 2u : 0u);
           if (countersEnabled_)
             perf::countRenderPassStoreActionDepth(static_cast<std::uint32_t>(depthAction));
         } else if (activeDepthFormat_ != WMTPixelFormatInvalid && countersEnabled_) {
@@ -623,8 +635,7 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(
           const MTLStoreAction stencilAction =
               discardS ? MTLStoreActionDontCare : MTLStoreActionStore;
           [enc4 setStencilStoreAction:stencilAction];
-          pool.updateSurfaceUndefinedAspectMask(
-              activeDs_, discardS ? 0u : 4u, discardS ? 4u : 0u);
+          pool.updateSurfaceUndefinedAspectMask(activeDs_, discardS ? 0u : 4u, discardS ? 4u : 0u);
           if (countersEnabled_)
             perf::countRenderPassStoreActionStencil(static_cast<std::uint32_t>(stencilAction));
         } else if (activeStencilFormat_ != WMTPixelFormatInvalid && countersEnabled_) {
@@ -635,10 +646,10 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(
         [enc4 endEncoding];
         [enc4 release];
         cbHazardTracker_.recordRenderPass(
-            std::span<const std::uint64_t>(
-                activeWriteTextures_.owningTextures.data(), activeWriteTextures_.count),
-            std::span<const std::uint64_t>(
-                activePassHints_.sampledTexIds.data(), activePassHints_.sampledTexCount),
+            std::span<const std::uint64_t>(activeWriteTextures_.owningTextures.data(),
+                                           activeWriteTextures_.count),
+            std::span<const std::uint64_t>(activePassHints_.sampledTexIds.data(),
+                                           activePassHints_.sampledTexCount),
             !activePassHints_.valid || activePassHints_.readsAllTextures,
             activePassHints_.hasVertexSampledTex);
       }
@@ -651,8 +662,10 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(
   activeWriteTextures_ = {};
   activeColorFormats_ = {};
   activeDepthFormat_ = activeStencilFormat_ = WMTPixelFormatInvalid;
-  activeWidth_ = activeHeight_ = 0; activeSampleCount_ = 1;
-  activeRts_ = {}; activeDs_ = {};
+  activeWidth_ = activeHeight_ = 0;
+  activeSampleCount_ = 1;
+  activeRts_ = {};
+  activeDs_ = {};
   activePassHasVisibilityBuffer_ = false;
   activePassVisibilityBufferHandle_ = NULL_OBJECT_HANDLE;
   activeColorStorePendingMask_ = 0u;
@@ -666,23 +679,25 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(
 }
 
 bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& clear,
-    std::span<const D9CRect> clearRects, const std::array<core::Handle, 4>& rts,
-    core::Handle ds, const D9CViewport& viewport, const D9CRect& scissor,
-    bool scissorEnabled) {
+                                               std::span<const D9CRect> clearRects,
+                                               const std::array<core::Handle, 4>& rts,
+                                               core::Handle ds, const D9CViewport& viewport,
+                                               const D9CRect& scissor, bool scissorEnabled) {
   if (failed_ || clearRects.size() != clear.rectCount) return logDirectWireFailure(activeSeqId_);
   closeRenderPass();
   closeComputeEncoder();
-  const auto facts = resolveAttachmentClearFacts(rts, ds, clear.flags, viewport, scissor, scissorEnabled);
+  const auto facts =
+      resolveAttachmentClearFacts(rts, ds, clear.flags, viewport, scissor, scissorEnabled);
   if (clearRects.empty() && canCoalescePendingClear(facts)) {
     PendingClearState pending{};
     pending.aspects = static_cast<std::uint8_t>(clear.flags & 7u);
-    pending.colorARGB = clear.colorARGB; pending.z = clear.z; pending.stencil = clear.stencil;
-    pending.renderTargets = rts; pending.depthStencil = ds;
+    pending.colorARGB = clear.colorARGB;
+    pending.z = clear.z;
+    pending.stencil = clear.stencil;
+    pending.renderTargets = rts;
+    pending.depthStencil = ds;
     ActivePassWriteTextures writes{};
-    const core::Handle clearDs =
-        (pending.aspects & (2u | 4u)) == 0u
-            ? core::Handle{}
-            : ds;
+    const core::Handle clearDs = (pending.aspects & (2u | 4u)) == 0u ? core::Handle{} : ds;
     if (!openRenderPass(rts, clearDs, &pending, writes)) return logDirectWireFailure(activeSeqId_);
     closeRenderPass();
     return true;
@@ -699,20 +714,30 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
     auto drawRect = [&](const D9CRect* r) {
       std::int64_t left = viewport.x, top = viewport.y;
       std::int64_t right = left + viewport.width, bottom = top + viewport.height;
-      if (r) { left = std::max(left, std::int64_t(r->left)); top = std::max(top, std::int64_t(r->top));
-        right = std::min(right, std::int64_t(r->right)); bottom = std::min(bottom, std::int64_t(r->bottom)); }
+      if (r) {
+        left = std::max(left, std::int64_t(r->left));
+        top = std::max(top, std::int64_t(r->top));
+        right = std::min(right, std::int64_t(r->right));
+        bottom = std::min(bottom, std::int64_t(r->bottom));
+      }
       // D3D9 Clear ignores the draw scissor; only viewport and pRects clip it.
       // The conservative fusion predicate may still route scissored state here.
-      left = std::max<std::int64_t>(0, left); top = std::max<std::int64_t>(0, top);
-      right = std::min<std::int64_t>(s.desc.width, right); bottom = std::min<std::int64_t>(s.desc.height, bottom);
+      left = std::max<std::int64_t>(0, left);
+      top = std::max<std::int64_t>(0, top);
+      right = std::min<std::int64_t>(s.desc.width, right);
+      bottom = std::min<std::int64_t>(s.desc.height, bottom);
       if (right <= left || bottom <= top) return;
-      [encoder setScissorRect:MTLScissorRect{std::uint64_t(left), std::uint64_t(top),
-          std::uint64_t(right - left), std::uint64_t(bottom - top)}];
+      [encoder
+          setScissorRect:MTLScissorRect{std::uint64_t(left), std::uint64_t(top),
+                                        std::uint64_t(right - left), std::uint64_t(bottom - top)}];
       [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     };
     [encoder setViewport:MTLViewport{0, 0, double(s.desc.width), double(s.desc.height), 0, 1}];
-    if (clearRects.empty()) drawRect(nullptr);
-    else for (const auto& r : clearRects) drawRect(&r);
+    if (clearRects.empty())
+      drawRect(nullptr);
+    else
+      for (const auto& r : clearRects)
+        drawRect(&r);
   };
   auto& pool = queue_.pool();
   if (clear.flags & 1u) {
@@ -728,9 +753,11 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
       }
       const auto samples = std::max(1u, core::sampleCount(s->desc.multiSampleType));
       id<MTLTexture> mtlTex = metal_direct::mtlTexture(s->texture);
-      auto pipeline = cache.getOrBuildFillPipeline(device,
-          static_cast<WMTPixelFormat>([mtlTex pixelFormat]),
-          &archive.reference(), &archive.path(), samples).get();
+      auto pipeline =
+          cache
+              .getOrBuildFillPipeline(device, static_cast<WMTPixelFormat>([mtlTex pixelFormat]),
+                                      &archive.reference(), &archive.path(), samples)
+              .get();
       if (!pipeline) return logDirectWireFailure(activeSeqId_);
       bool ok = false;
       if (@available(macOS 26.0, *)) {
@@ -739,7 +766,8 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
           std::uint64_t rgbaOff = 0u;
           std::byte* rgbaPtr = nullptr;
           const float rgba[4] = {color.r, color.g, color.b, color.a};
-          if (!reserveConstBump(sizeof(rgba), 16u, sizeof(rgba), rgbaBuf, rgbaOff, rgbaPtr) || !rgbaPtr) {
+          if (!reserveConstBump(sizeof(rgba), 16u, sizeof(rgba), rgbaBuf, rgbaOff, rgbaPtr) ||
+              !rgbaPtr) {
             return logDirectWireFailure(activeSeqId_);
           }
           std::memcpy(rgbaPtr, rgba, sizeof(rgba));
@@ -754,18 +782,15 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
             if (s->resolveTexture) {
               ca.resolveTexture = metal_direct::mtlTexture(WMT::Texture{s->resolveTexture.handle});
             }
-            id<MTL4CommandBuffer> cb4 =
-                (__bridge id<MTL4CommandBuffer>)activeMetal4_.commandBuffer;
-            id<MTL4RenderCommandEncoder> encoder =
-                [cb4 renderCommandEncoderWithDescriptor:desc4];
+            id<MTL4CommandBuffer> cb4 = (__bridge id<MTL4CommandBuffer>)activeMetal4_.commandBuffer;
+            id<MTL4RenderCommandEncoder> encoder = [cb4 renderCommandEncoderWithDescriptor:desc4];
             [desc4 release];
             if (encoder) {
               const std::uint64_t clearWriteId = resolveOwningTextureId(h);
               const auto clearPlan = cbHazardTracker_.planRenderPass(
                   std::span<const std::uint64_t>(&clearWriteId, 1u), {}, false, false);
               waitMetal4RenderBarrierPlan((__bridge void*)encoder, clearPlan);
-              id<MTL4ArgumentTable> fsTable =
-                  (__bridge id<MTL4ArgumentTable>)activeMetal4_.fsTable;
+              id<MTL4ArgumentTable> fsTable = (__bridge id<MTL4ArgumentTable>)activeMetal4_.fsTable;
               [encoder setArgumentTable:fsTable atStages:MTLRenderStageFragment];
               [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipeline)];
               [fsTable setAddress:rgbaAddr atIndex:0];
@@ -773,8 +798,8 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
               drawRects(encoder, *s);
               activeCbNeedsIntraFenceWait_ = true;
               [encoder endEncoding];
-              cbHazardTracker_.recordRenderPass(
-                  std::span<const std::uint64_t>(&clearWriteId, 1u), {}, false, false);
+              cbHazardTracker_.recordRenderPass(std::span<const std::uint64_t>(&clearWriteId, 1u),
+                                                {}, false, false);
               pool.updateSurfaceUndefinedAspectMask(h, 1u, 0u);
               activeCbHasEncodedWork_ = true;
               ok = true;
@@ -801,11 +826,12 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
   }
   id<MTLTexture> dsTex = metal_direct::mtlTexture(s->texture);
   const WMTPixelFormat dsFmt = static_cast<WMTPixelFormat>([dsTex pixelFormat]);
-  auto pipeline = cache.getOrBuildDepthStencilClearPipeline(device,
-      hasDepth ? dsFmt : 0u,
-      hasStencil ? dsFmt : 0u,
-      std::max(1u, core::sampleCount(s->desc.multiSampleType)), writeDepth, writeStencil,
-      &archive.reference(), &archive.path()).get();
+  auto pipeline = cache
+                      .getOrBuildDepthStencilClearPipeline(
+                          device, hasDepth ? dsFmt : 0u, hasStencil ? dsFmt : 0u,
+                          std::max(1u, core::sampleCount(s->desc.multiSampleType)), writeDepth,
+                          writeStencil, &archive.reference(), &archive.path())
+                      .get();
   if (!pipeline) return logDirectWireFailure(activeSeqId_);
   const std::size_t dssIdx = (writeDepth ? 1u : 0u) | (writeStencil ? 2u : 0u);
   auto& cachedDss = clearDepthStencilStates_[dssIdx];
@@ -860,21 +886,19 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
           desc4.stencilAttachment.loadAction = MTLLoadActionLoad;
           desc4.stencilAttachment.storeAction = MTLStoreActionStore;
         }
-        id<MTL4CommandBuffer> cb4 =
-            (__bridge id<MTL4CommandBuffer>)activeMetal4_.commandBuffer;
-        id<MTL4RenderCommandEncoder> encoder =
-            [cb4 renderCommandEncoderWithDescriptor:desc4];
+        id<MTL4CommandBuffer> cb4 = (__bridge id<MTL4CommandBuffer>)activeMetal4_.commandBuffer;
+        id<MTL4RenderCommandEncoder> encoder = [cb4 renderCommandEncoderWithDescriptor:desc4];
         [desc4 release];
         if (encoder) {
           const std::uint64_t dsWriteId = resolveOwningTextureId(ds);
           const auto dsPlan = cbHazardTracker_.planRenderPass(
               std::span<const std::uint64_t>(&dsWriteId, 1u), {}, false, false);
           waitMetal4RenderBarrierPlan((__bridge void*)encoder, dsPlan);
-          id<MTL4ArgumentTable> fsTable =
-              (__bridge id<MTL4ArgumentTable>)activeMetal4_.fsTable;
+          id<MTL4ArgumentTable> fsTable = (__bridge id<MTL4ArgumentTable>)activeMetal4_.fsTable;
           [encoder setArgumentTable:fsTable atStages:MTLRenderStageFragment];
           [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipeline)];
-          [encoder setDepthStencilState:metal_direct::mtlDepthStencil(WMT::DepthStencilState{cachedDss.handle})];
+          [encoder setDepthStencilState:metal_direct::mtlDepthStencil(
+                                            WMT::DepthStencilState{cachedDss.handle})];
           [encoder setStencilReferenceValue:static_cast<std::uint8_t>(clear.stencil & 0xffu)];
           if (writeDepth) {
             [fsTable setAddress:depthAddr atIndex:0];
@@ -883,8 +907,8 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
           drawRects(encoder, *s);
           activeCbNeedsIntraFenceWait_ = true;
           [encoder endEncoding];
-          cbHazardTracker_.recordRenderPass(
-              std::span<const std::uint64_t>(&dsWriteId, 1u), {}, false, false);
+          cbHazardTracker_.recordRenderPass(std::span<const std::uint64_t>(&dsWriteId, 1u), {},
+                                            false, false);
           pool.updateSurfaceUndefinedAspectMask(
               ds, static_cast<std::uint8_t>((hasDepth ? 2u : 0u) | (hasStencil ? 4u : 0u)), 0u);
           activeCbHasEncodedWork_ = true;
@@ -897,4 +921,4 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
   return true;
 }
 
-} // namespace dxmt9::direct_wire
+}  // namespace dxmt9::direct_wire

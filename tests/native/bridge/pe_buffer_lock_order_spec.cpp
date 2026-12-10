@@ -53,11 +53,9 @@ struct FakePeRecorderBridge {
     return 0;
   }
 
-  int lock(std::uint32_t flags, bool renameAtLock,
-           bool renameAtUnlock) {
+  int lock(std::uint32_t flags, bool renameAtLock, bool renameAtUnlock) {
     const int sealStatus =
-        dxmt9::d3d9::pe::sealBufferGenerationBeforeLock(
-            true, flags, 0, [&] { return seal(); });
+        dxmt9::d3d9::pe::sealBufferGenerationBeforeLock(true, flags, 0, [&] { return seal(); });
     if (sealStatus != 0) {
       return sealStatus;
     }
@@ -78,30 +76,22 @@ struct FakePeRecorderBridge {
 void testDynamicDiscardSealsG0BeforeLockRename() {
   FakePeRecorderBridge sink;
   sink.draw();
-  check(sink.lock(0x00002000u, true, false) == 0,
-        "DEFAULT+DYNAMIC DISCARD lock succeeds");
+  check(sink.lock(0x00002000u, true, false) == 0, "DEFAULT+DYNAMIC DISCARD lock succeeds");
   sink.draw();
 
   const std::vector<Event> expected{
-      {EventKind::Draw, 0u},
-      {EventKind::Seal, 0u},
-      {EventKind::BridgeLock, 0u},
-      {EventKind::LockRename, 1u},
-      {EventKind::BridgeUnlock, 1u},
-      {EventKind::Draw, 1u},
+      {EventKind::Draw, 0u},       {EventKind::Seal, 0u},         {EventKind::BridgeLock, 0u},
+      {EventKind::LockRename, 1u}, {EventKind::BridgeUnlock, 1u}, {EventKind::Draw, 1u},
   };
-  check(sink.events == expected,
-        "DISCARD seals G0 before bridge lock changes the backing to G1");
-  check(sink.rawChunks ==
-            std::vector<std::vector<std::uint32_t>>{{0u}, {1u}},
+  check(sink.events == expected, "DISCARD seals G0 before bridge lock changes the backing to G1");
+  check(sink.rawChunks == std::vector<std::vector<std::uint32_t>>{{0u}, {1u}},
         "G0 and G1 draws occupy distinct PE raw chunks");
 }
 
 void testNoOverwriteKeepsOneGenerationAndChunk() {
   FakePeRecorderBridge sink;
   sink.draw();
-  check(sink.lock(0x00001000u, false, false) == 0,
-        "NOOVERWRITE lock succeeds");
+  check(sink.lock(0x00001000u, false, false) == 0, "NOOVERWRITE lock succeeds");
   sink.draw();
 
   const std::vector<Event> expected{
@@ -110,18 +100,15 @@ void testNoOverwriteKeepsOneGenerationAndChunk() {
       {EventKind::BridgeUnlock, 0u},
       {EventKind::Draw, 0u},
   };
-  check(sink.events == expected,
-        "NOOVERWRITE neither seals nor rotates the backing");
-  check(sink.rawChunks ==
-            std::vector<std::vector<std::uint32_t>>{{0u, 0u}},
+  check(sink.events == expected, "NOOVERWRITE neither seals nor rotates the backing");
+  check(sink.rawChunks == std::vector<std::vector<std::uint32_t>>{{0u, 0u}},
         "NOOVERWRITE draws retain G0 in one PE raw chunk");
 }
 
 void testManagedWritableSealsBeforeUnlockUploadRename() {
   FakePeRecorderBridge sink;
   sink.draw();
-  check(sink.lock(0u, false, true) == 0,
-        "MANAGED writable lock/unlock succeeds");
+  check(sink.lock(0u, false, true) == 0, "MANAGED writable lock/unlock succeeds");
   sink.draw();
 
   const std::vector<Event> expected{
@@ -132,10 +119,8 @@ void testManagedWritableSealsBeforeUnlockUploadRename() {
       {EventKind::UnlockUploadRename, 1u},
       {EventKind::Draw, 1u},
   };
-  check(sink.events == expected,
-        "MANAGED G0 seals before unlock publishes G1");
-  check(sink.rawChunks ==
-            std::vector<std::vector<std::uint32_t>>{{0u}, {1u}},
+  check(sink.events == expected, "MANAGED G0 seals before unlock publishes G1");
+  check(sink.rawChunks == std::vector<std::vector<std::uint32_t>>{{0u}, {1u}},
         "MANAGED upload rotation preserves one generation per raw chunk");
 }
 

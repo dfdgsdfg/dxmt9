@@ -17,15 +17,13 @@ struct Sha1Digest {
     return !std::memcmp(data, other.data, sizeof(data));
   }
 
-  bool operator!=(const Sha1Digest& other) const {
-    return !this->operator==(other);
-  }
+  bool operator!=(const Sha1Digest& other) const { return !this->operator==(other); }
 
   std::string string() const;
 };
 
 class Sha1HashState {
- public:
+public:
   Sha1HashState();
 
   Sha1HashState& update(const void* data, size_t size);
@@ -43,7 +41,7 @@ class Sha1HashState {
     return hash.final();
   }
 
- private:
+private:
   SHA1_CTX ctx_;
 };
 
@@ -54,15 +52,14 @@ namespace std {
 template <>
 struct hash<dxmt9::util::Sha1Digest> {
   size_t operator()(const dxmt9::util::Sha1Digest& value) const noexcept {
-    return std::hash<std::string_view>{}(std::string_view{
-        reinterpret_cast<const char*>(value.data), sizeof(value.data)});
+    return std::hash<std::string_view>{}(
+        std::string_view{reinterpret_cast<const char*>(value.data), sizeof(value.data)});
   }
 };
 
 template <>
 struct equal_to<dxmt9::util::Sha1Digest> {
-  bool operator()(const dxmt9::util::Sha1Digest& left,
-                  const dxmt9::util::Sha1Digest& right) const {
+  bool operator()(const dxmt9::util::Sha1Digest& left, const dxmt9::util::Sha1Digest& right) const {
     return left == right;
   }
 };

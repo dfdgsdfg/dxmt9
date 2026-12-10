@@ -48,11 +48,8 @@ std::uint64_t uploadArenaNativeThreadId() noexcept;
 
 // Must be called after the measured lock has been released.  The sink is
 // fixed-size and atomic; it never allocates, logs, or takes a mutex.
-void recordUploadArenaLock(UploadLockSite site,
-                           UploadLockOperation operation,
-                           UploadLockMode mode,
-                           std::uint64_t waitNs,
-                           std::uint64_t holdNs) noexcept;
+void recordUploadArenaLock(UploadLockSite site, UploadLockOperation operation, UploadLockMode mode,
+                           std::uint64_t waitNs, std::uint64_t holdNs) noexcept;
 
 // Emits cumulative rows sampled at a process-global Present ordinal.  This is
 // called before submitPresent acquires the queue mutex.
@@ -86,12 +83,15 @@ void collectUploadArenaLockSnapshot(UploadLockSnapshot& out) noexcept;
 
 template <typename Lock, typename Clock = std::chrono::steady_clock>
 class UploadLockScope {
- public:
+public:
   template <typename Mutex>
-  UploadLockScope(Mutex& mutex, UploadLockSite site,
-                  UploadLockOperation operation, UploadLockMode mode)
-      : lock_(mutex, std::defer_lock), site_(site), operation_(operation),
-        mode_(mode), acquiredAt_(Clock::now()) {
+  UploadLockScope(Mutex& mutex, UploadLockSite site, UploadLockOperation operation,
+                  UploadLockMode mode)
+      : lock_(mutex, std::defer_lock),
+        site_(site),
+        operation_(operation),
+        mode_(mode),
+        acquiredAt_(Clock::now()) {
     lock_.lock();
     const auto now = Clock::now();
     waitNs_ = toNanos(now - acquiredAt_);
@@ -109,7 +109,7 @@ class UploadLockScope {
     recordUploadArenaLock(site_, operation_, mode_, waitNs_, holdNs);
   }
 
- private:
+private:
   static std::uint64_t toNanos(typename Clock::duration duration) noexcept {
     return static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(duration).count());
@@ -125,9 +125,7 @@ class UploadLockScope {
 };
 
 using UploadQueueLockScope = UploadLockScope<std::unique_lock<std::mutex>>;
-using UploadArenaUniqueLockScope =
-    UploadLockScope<std::unique_lock<std::shared_mutex>>;
-using UploadArenaSharedLockScope =
-    UploadLockScope<std::shared_lock<std::shared_mutex>>;
+using UploadArenaUniqueLockScope = UploadLockScope<std::unique_lock<std::shared_mutex>>;
+using UploadArenaSharedLockScope = UploadLockScope<std::shared_lock<std::shared_mutex>>;
 
 }  // namespace dxmt9

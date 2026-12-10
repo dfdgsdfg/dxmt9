@@ -13,16 +13,12 @@ namespace dxmt9::d3d9::pe {
 // deliberately the narrow producer authorities: no owner, callback, or
 // reentrancy state is part of this operation.
 class PeSemanticConstantSettlement final {
- public:
-  PeSemanticConstantSettlement(
-      PeConstShadowBlock& constants, const PeHotStateShadow& pendingState,
-      PendingDeltaTicket pendingTicket) noexcept
-      : constants_(constants),
-        pendingState_(pendingState),
-        pendingTicket_(pendingTicket) {}
+public:
+  PeSemanticConstantSettlement(PeConstShadowBlock& constants, const PeHotStateShadow& pendingState,
+                               PendingDeltaTicket pendingTicket) noexcept
+      : constants_(constants), pendingState_(pendingState), pendingTicket_(pendingTicket) {}
 
-  bool settle(PeSemanticProducerKind producer,
-              const D9CCommandChunkWireSetConst& setConst,
+  bool settle(PeSemanticProducerKind producer, const D9CCommandChunkWireSetConst& setConst,
               std::span<const std::byte> constantBytes) noexcept {
     ConstShadow* shadow = nullptr;
     std::size_t elementBytes = 0u;
@@ -55,8 +51,7 @@ class PeSemanticConstantSettlement final {
         return false;
     }
 
-    const auto expected = static_cast<std::size_t>(setConst.registerCount) *
-                          elementBytes;
+    const auto expected = static_cast<std::size_t>(setConst.registerCount) * elementBytes;
     if (expected != constantBytes.size() || !shadow->dirty() ||
         shadow->dirtyStart != setConst.startRegister ||
         shadow->dirtyEnd - shadow->dirtyStart != setConst.registerCount) {
@@ -69,15 +64,14 @@ class PeSemanticConstantSettlement final {
     });
     if (!appendPlan.valid() || !appendPlan.consumeRepresentedPending() ||
         !appendPlan.recordDurable() ||
-        (pendingTicket_.valid() &&
-         !pendingState_.pendingTicketMatches(pendingTicket_))) {
+        (pendingTicket_.valid() && !pendingState_.pendingTicketMatches(pendingTicket_))) {
       return false;
     }
     shadow->clear();
     return true;
   }
 
- private:
+private:
   PeConstShadowBlock& constants_;
   const PeHotStateShadow& pendingState_;
   PendingDeltaTicket pendingTicket_{};

@@ -15,8 +15,7 @@ const char* shaderSourceLocal(dxmt9_u64 shaderHandle) {
 
   gShaderSourceScratch.assign(static_cast<size_t>(size) + 1u, '\0');
   const dxmt9_u64 bytesWritten = dxmt9_provider_service_shader_source_copy(
-      shaderHandle,
-      gShaderSourceScratch.data(),
+      shaderHandle, gShaderSourceScratch.data(),
       static_cast<dxmt9_u64>(gShaderSourceScratch.size()));
   if (bytesWritten == 0) {
     gShaderSourceScratch.clear();

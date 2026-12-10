@@ -340,7 +340,8 @@ void testGenericDeclUsagesDecodeCleanly() {
     desc.vertexShader = shader;
     desc.vertexDecl = makeSingleElementDecl(/*method=*/0u, usage);
     const auto before = rejectSnapshot();
-    const auto module = dxmt9::translator::test::decodeD3DBytecodeForTest(shader, /*vertex=*/true, desc);
+    const auto module =
+        dxmt9::translator::test::decodeD3DBytecodeForTest(shader, /*vertex=*/true, desc);
     const auto after = rejectSnapshot();
     check(!module.instructions.empty(), "generic D3DDECLUSAGE decodes into module instructions");
     checkEq(after.declUsageUnsupported - before.declUsageUnsupported, 0ull,
@@ -374,7 +375,8 @@ void testNonDefaultDeclMethodsRejectCleanly() {
     desc.vertexShader = shader;
     desc.vertexDecl = makeSingleElementDecl(method, /*usage=*/kD3DDeclUsagePosition);
     const auto before = rejectSnapshot();
-    const auto module = dxmt9::translator::test::decodeD3DBytecodeForTest(shader, /*vertex=*/true, desc);
+    const auto module =
+        dxmt9::translator::test::decodeD3DBytecodeForTest(shader, /*vertex=*/true, desc);
     const auto after = rejectSnapshot();
     expectReject(module, "vertex decl with non-default D3DDECLMETHOD");
     checkEq(after.declMethodUnsupported - before.declMethodUnsupported, 1ull,
@@ -438,12 +440,10 @@ void testDstOpcodeAccepted() {
   const auto before = rejectSnapshot();
   const auto module = decode(words, /*vertex=*/true);
   const auto after = rejectSnapshot();
-  check(!module.instructions.empty(),
-        "dst opcode produces decoded instructions");
+  check(!module.instructions.empty(), "dst opcode produces decoded instructions");
   checkEq(after.invalidOpcode - before.invalidOpcode, 0ull,
           "dst opcode does not increment invalid_opcode");
-  checkEq(after.truncated - before.truncated, 0ull,
-          "dst opcode does not increment truncated");
+  checkEq(after.truncated - before.truncated, 0ull, "dst opcode does not increment truncated");
   checkEq(after.unsupportedVersion - before.unsupportedVersion, 0ull,
           "dst opcode does not increment unsupported_version");
 }
@@ -462,8 +462,7 @@ void testValidBytecodeDoesNotIncrement() {
           "valid: unsupported_version unchanged");
   checkEq(after.oobRegister - before.oobRegister, 0ull, "valid: oob_register unchanged");
   checkEq(after.missingEnd - before.missingEnd, 0ull, "valid: missing_end unchanged");
-  checkEq(after.invalidOpcode - before.invalidOpcode, 0ull,
-          "valid: invalid_opcode unchanged");
+  checkEq(after.invalidOpcode - before.invalidOpcode, 0ull, "valid: invalid_opcode unchanged");
   checkEq(after.tempFloat16Unsupported - before.tempFloat16Unsupported, 0ull,
           "valid: tempfloat16_unsupported unchanged");
   checkEq(after.labelUnsupported - before.labelUnsupported, 0ull,

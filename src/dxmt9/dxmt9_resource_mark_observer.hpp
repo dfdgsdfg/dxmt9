@@ -29,8 +29,7 @@ struct ResourceMarkObservationKey {
   std::uint64_t bufferBacking = 0;
 
   friend constexpr bool operator==(const ResourceMarkObservationKey&,
-                                   const ResourceMarkObservationKey&) =
-      default;
+                                   const ResourceMarkObservationKey&) = default;
 };
 
 constexpr std::uint64_t mixResourceMarkIdentity(std::uint64_t value) noexcept {
@@ -41,14 +40,10 @@ constexpr std::uint64_t mixResourceMarkIdentity(std::uint64_t value) noexcept {
   return value ^ (value >> 31);
 }
 
-constexpr std::size_t hashResourceMarkIdentity(
-    ResourceMarkObservationKey key) noexcept {
-  return static_cast<std::size_t>(
-      mixResourceMarkIdentity(
-          key.handle ^
-          mixResourceMarkIdentity(key.bufferBacking +
-                                  0x9e3779b97f4a7c15ULL) ^
-          (static_cast<std::uint64_t>(key.kind) << 56)));
+constexpr std::size_t hashResourceMarkIdentity(ResourceMarkObservationKey key) noexcept {
+  return static_cast<std::size_t>(mixResourceMarkIdentity(
+      key.handle ^ mixResourceMarkIdentity(key.bufferBacking + 0x9e3779b97f4a7c15ULL) ^
+      (static_cast<std::uint64_t>(key.kind) << 56)));
 }
 
 struct ResourceMarkObservation {
@@ -83,20 +78,18 @@ struct ResourceMarkOverlapSnapshot {
 // above publishSeq. No entry is evicted, and a full table reports overflow
 // instead of claiming coverage from an approximation.
 class ResourceMarkOverlapLedger {
- public:
+public:
   // 65,536 entries keeps the enabled diagnostic useful for a long run while
   // remaining bounded. The object is constructed only behind the opt-in gate
   // in dxmt9_command_queue.cpp.
   static constexpr std::size_t kCapacity = 65536;
 
-  static constexpr std::size_t hashIndexForTest(
-      ResourceMarkObservationKey key) noexcept {
+  static constexpr std::size_t hashIndexForTest(ResourceMarkObservationKey key) noexcept {
     return hashResourceMarkIdentity(key) & (kCapacity - 1);
   }
 
   ResourceMarkObservation observe(ResourceMarkObservationPhase phase,
-                                  ResourceMarkObservationKey key,
-                                  std::uint64_t sequence) noexcept {
+                                  ResourceMarkObservationKey key, std::uint64_t sequence) noexcept {
     if (key.handle == 0) {
       return {};
     }
@@ -122,20 +115,18 @@ class ResourceMarkOverlapLedger {
         return ResourceMarkObservation{
             .recorded = true,
             .newIdentity = true,
-            .covered = phase == ResourceMarkObservationPhase::PublishScan &&
-                       entry.hasIngress && entry.maxIngressSeq >= sequence,
-            .stale = phase == ResourceMarkObservationPhase::PublishScan &&
-                     entry.hasIngress && entry.maxIngressSeq < sequence,
-            .noIngress = phase == ResourceMarkObservationPhase::PublishScan &&
-                         !entry.hasIngress,
+            .covered = phase == ResourceMarkObservationPhase::PublishScan && entry.hasIngress &&
+                       entry.maxIngressSeq >= sequence,
+            .stale = phase == ResourceMarkObservationPhase::PublishScan && entry.hasIngress &&
+                     entry.maxIngressSeq < sequence,
+            .noIngress = phase == ResourceMarkObservationPhase::PublishScan && !entry.hasIngress,
             .collisionProbes = collisionProbes};
       }
       if (!(entry.key == key)) {
         continue;
       }
       const auto collisionProbes = static_cast<std::uint32_t>(probe);
-      ResourceMarkObservation result{.recorded = true,
-                                     .collisionProbes = collisionProbes};
+      ResourceMarkObservation result{.recorded = true, .collisionProbes = collisionProbes};
       snapshot_.collisionProbes += collisionProbes;
       if (phase == ResourceMarkObservationPhase::Ingress) {
         if (entry.hasIngress && entry.lastIngressSeq == sequence) {
@@ -165,8 +156,7 @@ class ResourceMarkOverlapLedger {
     }
     ++snapshot_.overflow;
     snapshot_.collisionProbes += kCapacity;
-    return ResourceMarkObservation{.overflow = true,
-                                   .collisionProbes = kCapacity};
+    return ResourceMarkObservation{.overflow = true, .collisionProbes = kCapacity};
   }
 
   ResourceMarkOverlapSnapshot snapshot() const noexcept {
@@ -180,7 +170,7 @@ class ResourceMarkOverlapLedger {
     snapshot_ = {};
   }
 
- private:
+private:
   struct Entry {
     ResourceMarkObservationKey key{};
     std::uint64_t maxIngressSeq = 0;

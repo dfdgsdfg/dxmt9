@@ -15,7 +15,7 @@ namespace dxmt9 {
 // slabs, and direct-wire backend buffers so resources stay resident across all
 // MTL4CommandBuffer submissions on the single MTL4CommandQueue.
 class ResidencySetTracker {
- public:
+public:
   ResidencySetTracker() = default;
   ~ResidencySetTracker();
   ResidencySetTracker(const ResidencySetTracker&) = delete;
@@ -26,15 +26,13 @@ class ResidencySetTracker {
   void detachFromMetal4Queue(void* mtl4Queue) noexcept;
   void shutdown() noexcept;
 
-  bool active() const noexcept {
-    return active_.load(std::memory_order_acquire);
-  }
+  bool active() const noexcept { return active_.load(std::memory_order_acquire); }
 
   void addAllocation(obj_handle_t allocHandle) noexcept;
   void removeAllocation(obj_handle_t allocHandle) noexcept;
   void commitIfDirty() noexcept;
 
- private:
+private:
   std::mutex mutex_{};
   void* residencySet_ = nullptr;
   std::unordered_map<obj_handle_t, std::uint32_t> refCounts_{};
@@ -46,9 +44,8 @@ class ResidencySetTracker {
 // RAII pin for temporary Metal 4 allocations (readback/capture/seed buffers &
 // staging textures) that must remain resident until GPU completion.
 class ScopedResidencyPin {
- public:
-  explicit ScopedResidencyPin(ResidencySetTracker* tracker) noexcept
-      : tracker_(tracker) {}
+public:
+  explicit ScopedResidencyPin(ResidencySetTracker* tracker) noexcept : tracker_(tracker) {}
   ~ScopedResidencyPin() { releaseAll(); }
   ScopedResidencyPin(const ScopedResidencyPin&) = delete;
   ScopedResidencyPin& operator=(const ScopedResidencyPin&) = delete;
@@ -70,7 +67,7 @@ class ScopedResidencyPin {
     handles_.clear();
   }
 
- private:
+private:
   ResidencySetTracker* tracker_ = nullptr;
   std::vector<obj_handle_t> handles_{};
 };

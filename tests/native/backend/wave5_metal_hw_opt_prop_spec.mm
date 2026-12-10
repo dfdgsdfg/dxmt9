@@ -87,10 +87,9 @@ std::vector<std::byte> makeStateBlob(D9CCommandChunkWireDrawHeader header,
   for (std::size_t i = 0; i < sections.size(); ++i) {
     const auto& s = sections[i];
     result.resize((result.size() + 3) & ~std::size_t{3});
-    const D9CCommandChunkWireSectionDesc desc{
-        s.kind, s.elementSize, s.count,
-        static_cast<unsigned>(result.size()),
-        static_cast<unsigned>(s.bytes.size())};
+    const D9CCommandChunkWireSectionDesc desc{s.kind, s.elementSize, s.count,
+                                              static_cast<unsigned>(result.size()),
+                                              static_cast<unsigned>(s.bytes.size())};
     std::memcpy(result.data() + sizeof(header) + i * sizeof(desc), &desc, sizeof(desc));
     result.insert(result.end(), s.bytes.begin(), s.bytes.end());
   }
@@ -122,20 +121,28 @@ struct Wire {
     record(type, bytes);
   }
   D9CCommandChunkWireHeader header() const {
-    return {2, 48, 32, 16, 48,
+    return {2,
+            48,
+            32,
+            16,
+            48,
             static_cast<unsigned>(records.size()),
             static_cast<unsigned>(48 + records.size() * sizeof(records[0])),
             static_cast<unsigned>(handles.size()),
             static_cast<unsigned>(48 + records.size() * sizeof(records[0]) +
                                   handles.size() * sizeof(handles[0])),
-            static_cast<unsigned>(payload.size()), 0, 0};
+            static_cast<unsigned>(payload.size()),
+            0,
+            0};
   }
   std::vector<std::byte> blob() const {
     const auto h = header();
     std::vector<std::byte> bytes;
     append(bytes, h);
-    for (const auto& r : records) append(bytes, r);
-    for (const auto& entry : handles) append(bytes, entry);
+    for (const auto& r : records)
+      append(bytes, r);
+    for (const auto& entry : handles)
+      append(bytes, entry);
     bytes.insert(bytes.end(), payload.begin(), payload.end());
     return bytes;
   }
@@ -162,11 +169,11 @@ struct Fixture {
         .backBufferHeight = kSize,
         .backBufferFormat = kD3DFmtA8R8G8B8,
         .backBufferCount = 1,
-        .swapEffect = 1, // D3DSWAPEFFECT_DISCARD
+        .swapEffect = 1,  // D3DSWAPEFFECT_DISCARD
         .windowed = 1,
         .enableAutoDepthStencil = 1,
-        .autoDepthStencilFormat = 75, // D24S8
-        .flags = 0x2u, // D3DPRESENTFLAG_DISCARD_DEPTHSTENCIL
+        .autoDepthStencilFormat = 75,  // D24S8
+        .flags = 0x2u,                 // D3DPRESENTFLAG_DISCARD_DEPTHSTENCIL
         .presentationInterval = 0x80000000u,
     };
     device = dxmt9c_factory_create_device(factory, 0, &params, 0, nullptr);
@@ -176,8 +183,7 @@ struct Fixture {
     negotiation.pePreferredVersion = 2;
     negotiation.peSupportedTransports = 3;
     negotiation.pePreferredTransport = D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1;
-    check(dxmt9c_device_negotiate_command_chunk(device, &negotiation) == 0,
-          "negotiate chunk");
+    check(dxmt9c_device_negotiate_command_chunk(device, &negotiation) == 0, "negotiate chunk");
     target = dxmt9c_device_get_render_target(device, 0);
     depth = dxmt9c_device_create_depth_stencil(device, kSize, kSize, 75, 0, 0, 0, nullptr);
     vb = dxmt9c_device_create_vertex_buffer(device, 8 * sizeof(Vertex), 0, 0x44, 0);
@@ -197,12 +203,14 @@ struct Fixture {
 
   void submit(const Wire& wire) {
     const auto bytes = wire.blob();
-    const auto valid = d3d9::validateCommandChunk(bytes,
-        {D9C_COMMAND_CHUNK_VERSION, static_cast<unsigned>(wire.records.size()),
-         static_cast<unsigned>(wire.handles.size()), {}});
+    const auto valid =
+        d3d9::validateCommandChunk(bytes, {D9C_COMMAND_CHUNK_VERSION,
+                                           static_cast<unsigned>(wire.records.size()),
+                                           static_cast<unsigned>(wire.handles.size()),
+                                           {}});
     if (!valid.valid()) {
-      std::fprintf(stderr, "validation=%u record=%u section=%u\n",
-                   unsigned(valid.status), valid.failedRecordIndex, valid.failedSectionIndex);
+      std::fprintf(stderr, "validation=%u record=%u section=%u\n", unsigned(valid.status),
+                   valid.failedRecordIndex, valid.failedSectionIndex);
       std::abort();
     }
     D9CCommandChunk chunk{};
@@ -222,14 +230,12 @@ struct Fixture {
 
   std::vector<std::uint8_t> readTarget(D9CSurface* surf) {
     core::ReadbackPixels result{};
-    check(upper()->readbackSurface({.source = surf->obj->handle()}, result),
-          "Metal readback");
+    check(upper()->readbackSurface({.source = surf->obj->handle()}, result), "Metal readback");
     check(result.pitch >= kSize * 4 && result.bytes.size() >= result.pitch * kSize,
           "readback dimensions");
     std::vector<std::uint8_t> out(kSize * kSize * 4);
     for (unsigned y = 0; y < kSize; ++y) {
-      std::memcpy(out.data() + y * kSize * 4,
-                  result.bytes.data() + y * result.pitch, kSize * 4);
+      std::memcpy(out.data() + y * kSize * 4, result.bytes.data() + y * result.pitch, kSize * 4);
     }
     return out;
   }
@@ -244,21 +250,17 @@ struct Fixture {
   }
 };
 
-void checkPixelRgbaMatchesArgb(const std::vector<std::uint8_t>& bgra,
-                              unsigned x, unsigned y, std::uint32_t argb,
-                              const char* msg) {
+void checkPixelRgbaMatchesArgb(const std::vector<std::uint8_t>& bgra, unsigned x, unsigned y,
+                               std::uint32_t argb, const char* msg) {
   const std::size_t off = (y * kSize + x) * 4;
   const std::uint8_t b = bgra[off + 0];
   const std::uint8_t g = bgra[off + 1];
   const std::uint8_t r = bgra[off + 2];
   const std::uint8_t a = bgra[off + 3];
-  const std::uint32_t got = (std::uint32_t(a) << 24) |
-                            (std::uint32_t(r) << 16) |
-                            (std::uint32_t(g) << 8) |
-                            std::uint32_t(b);
+  const std::uint32_t got = (std::uint32_t(a) << 24) | (std::uint32_t(r) << 16) |
+                            (std::uint32_t(g) << 8) | std::uint32_t(b);
   if (got != argb) {
-    std::fprintf(stderr, "pixel (%u,%u) got=0x%08x expected=0x%08x (%s)\n",
-                 x, y, got, argb, msg);
+    std::fprintf(stderr, "pixel (%u,%u) got=0x%08x expected=0x%08x (%s)\n", x, y, got, argb, msg);
     std::abort();
   }
 }
@@ -274,22 +276,21 @@ void bindRt(Wire& w, D9CSurface* rt, D9CSurface* ds = nullptr) {
     secs.push_back(section(8, D9CCommandChunkWireDepthStencilBinding{0, kNull}));
   }
   secs.push_back(section(9, D9CViewport{0, 0, kSize, kSize, 0, 1}));
-  secs.push_back(arraySection(1, std::array<D9CCommandChunkWireRenderState, 4>{{
-      {22, 1}, {137, 0}, {7, 0}, {174, 0}}}));
+  secs.push_back(arraySection(
+      1, std::array<D9CCommandChunkWireRenderState, 4>{{{22, 1}, {137, 0}, {7, 0}, {174, 0}}}));
   secs.push_back(section(2, D9CCommandChunkWireTextureBinding{0, 1, kNull, 0}));
-  secs.push_back(arraySection(13, std::array<D9CDrawPacketTextureStageState, 4>{{
-      {0, 1, 2}, {0, 2, 0}, {0, 4, 2}, {0, 5, 0}}}));
-  secs.push_back(arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{{
-      {0, 1, kNull, 0}, {1, 1, kNull, 0}}}));
+  secs.push_back(arraySection(13, std::array<D9CDrawPacketTextureStageState, 4>{
+                                      {{0, 1, 2}, {0, 2, 0}, {0, 4, 2}, {0, 5, 0}}}));
+  secs.push_back(arraySection(
+      4, std::array<D9CCommandChunkWireShaderBinding, 2>{{{0, 1, kNull, 0}, {1, 1, kNull, 0}}}));
   secs.push_back(section(5, D9CCommandChunkWireVertexInput{1, 0, 0x44, kNull}));
   w.record(28, makeStateBlob({}, std::move(secs)));
 }
 
-void appendClear(Wire& w, unsigned flags, std::uint32_t color,
-                 bool partial = false, D9CRect rect = {4, 4, 12, 12}) {
+void appendClear(Wire& w, unsigned flags, std::uint32_t color, bool partial = false,
+                 D9CRect rect = {4, 4, 12, 12}) {
   std::vector<std::byte> bytes;
-  append(bytes, D9CCommandChunkWireClear{flags, color, 1.0f, 0u,
-                                         partial ? 1u : 0u,
+  append(bytes, D9CCommandChunkWireClear{flags, color, 1.0f, 0u, partial ? 1u : 0u,
                                          sizeof(D9CCommandChunkWireClear)});
   if (partial) append(bytes, rect);
   w.record(20, bytes);
@@ -302,14 +303,14 @@ void testSuite1VertexDescriptorAndStageIn() {
   core::VertexDeclSnapshot decl;
   decl.streams[0].stride = 36;
   decl.elements = {
-      {0, 0, 2, 0, 0, 0},   // FLOAT3 Pos
-      {0, 12, 4, 0, 10, 0}, // D3DCOLOR Color
-      {0, 16, 5, 0, 10, 1}, // UBYTE4
-      {0, 20, 6, 0, 5, 0},  // SHORT2
-      {0, 24, 7, 0, 5, 1},  // SHORT4
-      {0, 32, 14, 0, 5, 2}, // DEC3N
-      {0, 36, 13, 0, 5, 3}, // UDEC3
-      {0, 40, 15, 0, 5, 4}, // FLOAT16_2
+      {0, 0, 2, 0, 0, 0},    // FLOAT3 Pos
+      {0, 12, 4, 0, 10, 0},  // D3DCOLOR Color
+      {0, 16, 5, 0, 10, 1},  // UBYTE4
+      {0, 20, 6, 0, 5, 0},   // SHORT2
+      {0, 24, 7, 0, 5, 1},   // SHORT4
+      {0, 32, 14, 0, 5, 2},  // DEC3N
+      {0, 36, 13, 0, 5, 3},  // UDEC3
+      {0, 40, 15, 0, 5, 4},  // FLOAT16_2
   };
   decl.streams[0].stride = 44;
 
@@ -328,12 +329,11 @@ void testSuite1VertexDescriptorAndStageIn() {
   facts.strides[0] = 44u;
 
   shaders::VertexDescriptorSpec spec;
-  check(shaders::buildProgrammableVertexDescriptorSpec(
-            decl, vsSem, facts, /*indexed=*/true, /*baseVertex=*/4, spec),
+  check(shaders::buildProgrammableVertexDescriptorSpec(decl, vsSem, facts, /*indexed=*/true,
+                                                       /*baseVertex=*/4, spec),
         "programmable stage_in spec builds for supported D3DDECLTYPEs");
   check(spec.attributeCount == 8u, "all 8 attributes encoded");
-  check(spec.layoutCount == 1u && spec.layouts[0].stride == 44u,
-        "stream 0 buffer layout stride");
+  check(spec.layoutCount == 1u && spec.layouts[0].stride == 44u, "stream 0 buffer layout stride");
   check(spec.attributes[1].format == shaders::VertexAttrMetalFormat::UChar4NormalizedBGRA,
         "D3DCOLOR maps to BGRA normalized");
   check(spec.attributes[5].format == shaders::VertexAttrMetalFormat::Int1010102Normalized,
@@ -342,8 +342,8 @@ void testSuite1VertexDescriptorAndStageIn() {
         "UDEC3 unpacks via UInt");
 
   shaders::VertexDescriptorSpec badSpec;
-  check(!shaders::buildProgrammableVertexDescriptorSpec(
-            decl, vsSem, facts, /*indexed=*/true, /*baseVertex=*/-1, badSpec),
+  check(!shaders::buildProgrammableVertexDescriptorSpec(decl, vsSem, facts, /*indexed=*/true,
+                                                        /*baseVertex=*/-1, badSpec),
         "negative baseVertex falls back off stage_in");
 
   ffp::FixedFunctionVertexLayout ffpLayout{};
@@ -376,8 +376,18 @@ void testSuite1VertexDescriptorAndStageIn() {
       {17, 17, 0.5f, 1.0f, 0xff00bbbbu},
   }};
   const std::array<std::uint16_t, 12> ibData{{
-      0, 1, 2, 2, 1, 3, // for positive baseVertex=4
-      2, 3, 4, 4, 3, 5, // for negative baseVertex=-2 (effective 0..3)
+      0,
+      1,
+      2,
+      2,
+      1,
+      3,  // for positive baseVertex=4
+      2,
+      3,
+      4,
+      4,
+      3,
+      5,  // for negative baseVertex=-2 (effective 0..3)
   }};
   Fixture::upload(f.vb, vbData);
   Fixture::upload(f.ib16, ibData);
@@ -397,8 +407,8 @@ void testSuite1VertexDescriptorAndStageIn() {
     h.startIndex = 0;
     h.primitiveCount = 2;
     std::vector<Section> secs;
-    secs.push_back(section(3, D9CCommandChunkWireStreamBinding{
-        0, 1, vbH, 0, sizeof(Vertex), 1, 0}));
+    secs.push_back(
+        section(3, D9CCommandChunkWireStreamBinding{0, 1, vbH, 0, sizeof(Vertex), 1, 0}));
     secs.push_back(section(6, D9CCommandChunkWireIndexBinding{1, ibH}));
     w.record(D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE, makeStateBlob(h, std::move(secs)));
     f.submit(w);
@@ -421,8 +431,8 @@ void testSuite1VertexDescriptorAndStageIn() {
     h.startIndex = 6;
     h.primitiveCount = 2;
     std::vector<Section> secs;
-    secs.push_back(section(3, D9CCommandChunkWireStreamBinding{
-        0, 1, vbH, 0, sizeof(Vertex), 1, 0}));
+    secs.push_back(
+        section(3, D9CCommandChunkWireStreamBinding{0, 1, vbH, 0, sizeof(Vertex), 1, 0}));
     secs.push_back(section(6, D9CCommandChunkWireIndexBinding{1, ibH}));
     w.record(D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE, makeStateBlob(h, std::move(secs)));
     f.submit(w);
@@ -442,7 +452,7 @@ void testSuite1VertexDescriptorAndStageIn() {
     bindRt(w, f.target);
     appendClear(w, 1u, 0xff000000u);
     D9CCommandChunkWireDrawHeader h{};
-    h.primitiveType = 6; // D3DPT_TRIANGLEFAN
+    h.primitiveType = 6;  // D3DPT_TRIANGLEFAN
     h.primitiveCount = 2;
     h.stride = sizeof(Vertex);
     std::vector<Section> secs;
@@ -494,17 +504,18 @@ void testSuite2MemorylessAndLoadStoreActions() {
     const auto* prom = pool.findSurface(dsHandle.value);
     check(prom && !prom->isMemoryless && prom->texture, "promoted DS is no longer memoryless");
     check([metal_direct::mtlTexture(prom->texture) storageMode] == MTLStorageModePrivate &&
-          [metal_direct::mtlTexture(prom->texture) hazardTrackingMode] == MTLHazardTrackingModeUntracked,
+              [metal_direct::mtlTexture(prom->texture) hazardTrackingMode] ==
+                  MTLHazardTrackingModeUntracked,
           "promoted DS uses Private + Untracked");
   }
 
   // Live scissored clear + partial ColorFill + StretchRect via Fixture under MTL_DEBUG_LAYER=1.
   Fixture f;
-  D9CSurface* msaaRt = dxmt9c_device_create_render_target(
-      f.device, kSize, kSize, kD3DFmtA8R8G8B8, 4, 0, 0, nullptr);
+  D9CSurface* msaaRt =
+      dxmt9c_device_create_render_target(f.device, kSize, kSize, kD3DFmtA8R8G8B8, 4, 0, 0, nullptr);
   check(msaaRt != nullptr, "create MSAA color RT");
-  D9CSurface* scratchRt = dxmt9c_device_create_render_target(
-      f.device, kSize, kSize, kD3DFmtA8R8G8B8, 0, 0, 0, nullptr);
+  D9CSurface* scratchRt =
+      dxmt9c_device_create_render_target(f.device, kSize, kSize, kD3DFmtA8R8G8B8, 0, 0, 0, nullptr);
   check(scratchRt != nullptr, "create scratch RT");
 
   // Full clear green on msaaRt, partial ColorFill red in center [4,4,12,12], StretchRect -> target
@@ -563,7 +574,8 @@ void testSuite3HeapAndUntrackedSync() {
   check(defRec && defRec->buffer && defRec->isHeapBacked && defRec->contents != nullptr,
         "small static DEFAULT buffer is heap-backed with non-null contents");
   check(defRec->shadow.empty(), "Metal-backed DEFAULT buffer has no CPU shadow mirror");
-  check([metal_direct::mtlBuffer(defRec->buffer) hazardTrackingMode] == MTLHazardTrackingModeUntracked,
+  check([metal_direct::mtlBuffer(defRec->buffer) hazardTrackingMode] ==
+            MTLHazardTrackingModeUntracked,
         "heap buffer uses MTLHazardTrackingModeUntracked");
 
   core::BufferDesc mngBuf{};
@@ -573,7 +585,8 @@ void testSuite3HeapAndUntrackedSync() {
   const auto* mngRec = pool.findBuffer(mngH.value);
   check(mngRec && !mngRec->isHeapBacked && mngRec->contents != nullptr && mngRec->shadow.empty(),
         "MANAGED buffer uses Untracked Shared backing without duplicate shadow");
-  check([metal_direct::mtlBuffer(mngRec->buffer) hazardTrackingMode] == MTLHazardTrackingModeUntracked,
+  check([metal_direct::mtlBuffer(mngRec->buffer) hazardTrackingMode] ==
+            MTLHazardTrackingModeUntracked,
         "MANAGED buffer uses MTLHazardTrackingModeUntracked");
 
   core::TextureDesc texDesc{};
@@ -584,15 +597,16 @@ void testSuite3HeapAndUntrackedSync() {
   auto texH = pool.createTexture(wmtDev, {}, texDesc);
   const auto* texRec = pool.findTexture(texH.value);
   check(texRec && texRec->texture &&
-        [metal_direct::mtlTexture(texRec->texture) hazardTrackingMode] == MTLHazardTrackingModeUntracked,
+            [metal_direct::mtlTexture(texRec->texture) hazardTrackingMode] ==
+                MTLHazardTrackingModeUntracked,
         "non-shared texture uses MTLHazardTrackingModeUntracked");
 
   // Multi-pass intra-CB + cross-CB hazard stress under MTL_DEBUG_LAYER=1
   Fixture f;
-  D9CSurface* rtA = dxmt9c_device_create_render_target(
-      f.device, kSize, kSize, kD3DFmtA8R8G8B8, 0, 0, 0, nullptr);
-  D9CSurface* rtB = dxmt9c_device_create_render_target(
-      f.device, kSize, kSize, kD3DFmtA8R8G8B8, 0, 0, 0, nullptr);
+  D9CSurface* rtA =
+      dxmt9c_device_create_render_target(f.device, kSize, kSize, kD3DFmtA8R8G8B8, 0, 0, 0, nullptr);
+  D9CSurface* rtB =
+      dxmt9c_device_create_render_target(f.device, kSize, kSize, kD3DFmtA8R8G8B8, 0, 0, 0, nullptr);
   check(rtA && rtB, "multi-pass RTs");
 
   // Single CB: Clear rtA -> StretchRect rtA->rtB -> ColorFill corner of rtB -> StretchRect rtB->target
@@ -643,7 +657,8 @@ void testSuite4UploadRingAndMirrorDedup() {
   mbDesc.pool = core::Pool::Managed;
   auto mbH = pool.createBuffer(wmtDev, mbDesc);
   std::array<std::uint8_t, 64> initBytes{};
-  for (std::uint8_t i = 0; i < 64; ++i) initBytes[i] = static_cast<std::uint8_t>(i + 1u);
+  for (std::uint8_t i = 0; i < 64; ++i)
+    initBytes[i] = static_cast<std::uint8_t>(i + 1u);
   check(pool.uploadBufferData(wmtDev, mbH.value, initBytes.data(), initBytes.size(), 0u),
         "initial full upload to Managed buffer");
 
@@ -652,8 +667,8 @@ void testSuite4UploadRingAndMirrorDedup() {
   check(lease1.valid && lease1.prevRenameIndex == lease1.renameIndex,
         "idle Managed buffer reuses active slot in-place");
   const std::array<std::uint8_t, 8> patch1{{0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x11, 0x22}};
-  const auto res1 = pool.applyManagedBufferMutation(
-      mbH.value, lease1, 16u, patch1.data(), patch1.size());
+  const auto res1 =
+      pool.applyManagedBufferMutation(mbH.value, lease1, 16u, patch1.data(), patch1.size());
   check(res1.applied && res1.copyForwardBytes == 0u && res1.patchBytes == 8u,
         "in-place Managed mutation skips copy-forward");
   lease1 = {};
@@ -661,11 +676,12 @@ void testSuite4UploadRingAndMirrorDedup() {
   // Busy buffer (marked at future seqId = 999) -> rotates slot and copies prefix/tail from prevContents
   pool.markBufferUse(core::Handle{mbH.value}, 999u);
   auto lease2 = pool.rotateManagedBufferForMutation(wmtDev, mbH.value, 0u);
-  check(lease2.valid && lease2.prevRenameIndex != lease2.renameIndex && lease2.prevContents != nullptr,
+  check(lease2.valid && lease2.prevRenameIndex != lease2.renameIndex &&
+            lease2.prevContents != nullptr,
         "in-flight Managed buffer rotates to new slot capturing prevContents");
   const std::array<std::uint8_t, 4> patch2{{0x77, 0x66, 0x55, 0x44}};
-  const auto res2 = pool.applyManagedBufferMutation(
-      mbH.value, lease2, 32u, patch2.data(), patch2.size());
+  const auto res2 =
+      pool.applyManagedBufferMutation(mbH.value, lease2, 32u, patch2.data(), patch2.size());
   check(res2.applied && res2.copyForwardBytes == 60u && res2.patchBytes == 4u,
         "rotated Managed mutation copies prefix+tail from prevContents");
   const auto* postRec = pool.findBuffer(mbH.value);
@@ -679,9 +695,8 @@ void testSuite4UploadRingAndMirrorDedup() {
   // 4B. Persistent texUploadRing_ inline upload: A8R8G8B8 + X8R8G8B8 + DXT1 mip chain
   MetalDirectBackendOps ops(q);
   ops.beginChunk(1u, false, false);
-  auto uploadInline = [&](core::Format fmt, std::uint32_t w, std::uint32_t h,
-                          std::uint32_t lvl, std::uint32_t pitch,
-                          std::span<const std::uint8_t> bytes) {
+  auto uploadInline = [&](core::Format fmt, std::uint32_t w, std::uint32_t h, std::uint32_t lvl,
+                          std::uint32_t pitch, std::span<const std::uint8_t> bytes) {
     core::TextureDesc td{};
     td.width = w;
     td.height = h;
@@ -689,8 +704,8 @@ void testSuite4UploadRingAndMirrorDedup() {
     td.format = fmt;
     td.pool = core::Pool::Default;
     auto th = pool.createTexture(wmtDev, {}, td);
-    check(ops.encodeInlineTextureUpload(th, lvl, std::max(1u, w >> lvl),
-                                        std::max(1u, h >> lvl), 1u, pitch, 0u, bytes),
+    check(ops.encodeInlineTextureUpload(th, lvl, std::max(1u, w >> lvl), std::max(1u, h >> lvl), 1u,
+                                        pitch, 0u, bytes),
           "encodeInlineTextureUpload via persistent texUploadRing_");
     return th;
   };
@@ -718,8 +733,8 @@ void testSuite4UploadRingAndMirrorDedup() {
   Fixture f;
   if ([dev hasUnifiedMemory]) {
     // 64x64 A8R8G8B8 = 16 KiB (>= kMinManagedMirrorReleaseBytes): eligible for mirror release.
-    D9CTexture* mngArgb = dxmt9c_device_create_texture(
-        f.device, 64, 64, 1, 0, kD3DFmtA8R8G8B8, 1 /*D3DPOOL_MANAGED*/);
+    D9CTexture* mngArgb = dxmt9c_device_create_texture(f.device, 64, 64, 1, 0, kD3DFmtA8R8G8B8,
+                                                       1 /*D3DPOOL_MANAGED*/);
     check(mngArgb != nullptr, "create Managed A8R8G8B8 texture");
     D9CLockedRect lr{};
     check(dxmt9c_texture_lock_rect(mngArgb, 0, &lr, nullptr, 0) == 0 && lr.bits != nullptr,
@@ -736,8 +751,9 @@ void testSuite4UploadRingAndMirrorDedup() {
     }
     check(dxmt9c_texture_unlock_rect(mngArgb, 0) == 0, "Managed unlock_rect");
     check(d3d9::drainDirectQueue(f.device, "drain managed upload"), "drain unlock");
-    check(!mngArgb->obj->isLevelAllocated(0),
-          "exact byte-identical >=16KiB Managed texture releases duplicate CPU mirror after upload");
+    check(
+        !mngArgb->obj->isLevelAllocated(0),
+        "exact byte-identical >=16KiB Managed texture releases duplicate CPU mirror after upload");
 
     // Non-DISCARD re-lock must transparently re-hydrate the exact uploaded pixels.
     D9CLockedRect lrRead{};
@@ -752,8 +768,8 @@ void testSuite4UploadRingAndMirrorDedup() {
     dxmt9c_texture_release(mngArgb);
 
     // Tiny (<16 KiB) Managed texture keeps its CPU mirror to avoid GPU readback stalls.
-    D9CTexture* mngTiny = dxmt9c_device_create_texture(
-        f.device, 8, 8, 1, 0, kD3DFmtA8R8G8B8, 1 /*D3DPOOL_MANAGED*/);
+    D9CTexture* mngTiny =
+        dxmt9c_device_create_texture(f.device, 8, 8, 1, 0, kD3DFmtA8R8G8B8, 1 /*D3DPOOL_MANAGED*/);
     check(mngTiny != nullptr, "create tiny Managed A8R8G8B8 texture");
     D9CLockedRect tlr{};
     check(dxmt9c_texture_lock_rect(mngTiny, 0, &tlr, nullptr, 0) == 0 && tlr.bits != nullptr,
@@ -761,13 +777,12 @@ void testSuite4UploadRingAndMirrorDedup() {
     std::memset(tlr.bits, 0x33, static_cast<std::size_t>(tlr.pitch) * 8);
     check(dxmt9c_texture_unlock_rect(mngTiny, 0) == 0, "tiny Managed unlock_rect");
     check(d3d9::drainDirectQueue(f.device, "drain tiny upload"), "drain tiny");
-    check(mngTiny->obj->isLevelAllocated(0),
-          "tiny (<16KiB) Managed texture retains CPU mirror");
+    check(mngTiny->obj->isLevelAllocated(0), "tiny (<16KiB) Managed texture retains CPU mirror");
     dxmt9c_texture_release(mngTiny);
 
     // Non-identical format (X8R8G8B8 alpha-forced) keeps its CPU mirror intact.
-    D9CTexture* mngXrgb = dxmt9c_device_create_texture(
-        f.device, 64, 64, 1, 0, kD3DFmtX8R8G8B8, 1 /*D3DPOOL_MANAGED*/);
+    D9CTexture* mngXrgb = dxmt9c_device_create_texture(f.device, 64, 64, 1, 0, kD3DFmtX8R8G8B8,
+                                                       1 /*D3DPOOL_MANAGED*/);
     check(mngXrgb != nullptr, "create Managed X8R8G8B8 texture");
     D9CLockedRect xlr{};
     check(dxmt9c_texture_lock_rect(mngXrgb, 0, &xlr, nullptr, 0) == 0 && xlr.bits != nullptr,
@@ -783,8 +798,8 @@ void testSuite4UploadRingAndMirrorDedup() {
     // unretained CB must keep the destination MTLTexture/MTLHeap alive until
     // GPU completion (prevents MTLDebugCommandBuffer preCommit dealloc fault).
     for (int iter = 0; iter < 8; ++iter) {
-      D9CTexture* tmpTex = dxmt9c_device_create_texture(
-          f.device, 32, 32, 1, 0, kD3DFmtA8R8G8B8, 1 /*D3DPOOL_MANAGED*/);
+      D9CTexture* tmpTex = dxmt9c_device_create_texture(f.device, 32, 32, 1, 0, kD3DFmtA8R8G8B8,
+                                                        1 /*D3DPOOL_MANAGED*/);
       check(tmpTex != nullptr, "create short-lived Managed texture");
       D9CLockedRect tlr2{};
       check(dxmt9c_texture_lock_rect(tmpTex, 0, &tlr2, nullptr, 0) == 0 && tlr2.bits != nullptr,

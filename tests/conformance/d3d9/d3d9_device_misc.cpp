@@ -17,31 +17,29 @@ namespace {
 int failures = 0;
 int skips = 0;
 
-void fail_at(int line, const char *message) {
+void fail_at(int line, const char* message) {
   std::printf("FAIL:%d: %s\n", line, message);
   ++failures;
 }
 
-void check_at(int line, bool condition, const char *message) {
+void check_at(int line, bool condition, const char* message) {
   if (!condition) fail_at(line, message);
 }
 
-void check_hr_at(int line, HRESULT actual, HRESULT expected, const char *call) {
+void check_hr_at(int line, HRESULT actual, HRESULT expected, const char* call) {
   if (actual != expected) {
-    std::printf("FAIL:%d: %s returned 0x%08lx, expected 0x%08lx\n",
-        line, call, static_cast<unsigned long>(actual),
-        static_cast<unsigned long>(expected));
+    std::printf("FAIL:%d: %s returned 0x%08lx, expected 0x%08lx\n", line, call,
+                static_cast<unsigned long>(actual), static_cast<unsigned long>(expected));
     ++failures;
   }
 }
 
-void check_hr_any_at(int line, HRESULT actual, HRESULT expected_a,
-    HRESULT expected_b, const char *call) {
+void check_hr_any_at(int line, HRESULT actual, HRESULT expected_a, HRESULT expected_b,
+                     const char* call) {
   if (actual != expected_a && actual != expected_b) {
-    std::printf("FAIL:%d: %s returned 0x%08lx, expected 0x%08lx or 0x%08lx\n",
-        line, call, static_cast<unsigned long>(actual),
-        static_cast<unsigned long>(expected_a),
-        static_cast<unsigned long>(expected_b));
+    std::printf("FAIL:%d: %s returned 0x%08lx, expected 0x%08lx or 0x%08lx\n", line, call,
+                static_cast<unsigned long>(actual), static_cast<unsigned long>(expected_a),
+                static_cast<unsigned long>(expected_b));
     ++failures;
   }
 }
@@ -52,16 +50,16 @@ void check_hr_any_at(int line, HRESULT actual, HRESULT expected_a,
   check_hr_any_at(__LINE__, (actual), (expected_a), (expected_b), #actual)
 
 template <typename T>
-void release_if(T *object) {
+void release_if(T* object) {
   if (object) object->Release();
 }
 
 HWND create_window() {
   RECT rect = {0, 0, 64, 64};
   AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
-  return CreateWindowA("static", "dxmt9_d3d9_device_misc", WS_OVERLAPPEDWINDOW,
-      0, 0, rect.right - rect.left, rect.bottom - rect.top,
-      nullptr, nullptr, nullptr, nullptr);
+  return CreateWindowA("static", "dxmt9_d3d9_device_misc", WS_OVERLAPPEDWINDOW, 0, 0,
+                       rect.right - rect.left, rect.bottom - rect.top, nullptr, nullptr, nullptr,
+                       nullptr);
 }
 
 D3DPRESENT_PARAMETERS make_present_parameters(HWND window) {
@@ -78,7 +76,7 @@ D3DPRESENT_PARAMETERS make_present_parameters(HWND window) {
   return pp;
 }
 
-IDirect3DDevice9 *create_device(IDirect3D9 *d3d9, HWND window, DWORD utility_flags) {
+IDirect3DDevice9* create_device(IDirect3D9* d3d9, HWND window, DWORD utility_flags) {
   const DWORD vp_flags[] = {
       D3DCREATE_HARDWARE_VERTEXPROCESSING,
       D3DCREATE_MIXED_VERTEXPROCESSING,
@@ -90,9 +88,9 @@ IDirect3DDevice9 *create_device(IDirect3D9 *d3d9, HWND window, DWORD utility_fla
     if (depth_format) pp.AutoDepthStencilFormat = D3DFMT_D16;
 
     for (DWORD vp_flag : vp_flags) {
-      IDirect3DDevice9 *device = nullptr;
-      HRESULT hr = d3d9->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL,
-          window, vp_flag | utility_flags, &pp, &device);
+      IDirect3DDevice9* device = nullptr;
+      HRESULT hr = d3d9->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window,
+                                      vp_flag | utility_flags, &pp, &device);
       if (SUCCEEDED(hr)) return device;
     }
   }
@@ -102,10 +100,10 @@ IDirect3DDevice9 *create_device(IDirect3D9 *d3d9, HWND window, DWORD utility_fla
 
 struct Fixture {
   HWND window = nullptr;
-  IDirect3D9 *d3d9 = nullptr;
-  IDirect3DDevice9 *device = nullptr;
+  IDirect3D9* d3d9 = nullptr;
+  IDirect3DDevice9* device = nullptr;
 
-  bool init(const char *test_name) {
+  bool init(const char* test_name) {
     window = create_window();
     if (!window) {
       std::printf("SKIP:%s: failed to create a window\n", test_name);
@@ -137,7 +135,7 @@ struct Fixture {
   }
 };
 
-void check_creation_parameters(IDirect3DDevice9 *device, HWND window) {
+void check_creation_parameters(IDirect3DDevice9* device, HWND window) {
   D3DDEVICE_CREATION_PARAMETERS params = {};
   CHECK_HR(device->GetCreationParameters(&params), D3D_OK);
   CHECK(params.AdapterOrdinal == D3DADAPTER_DEFAULT);
@@ -152,7 +150,7 @@ void device_utility_creation_flags() {
   CHECK_HR(fixture.device->GetDirect3D(nullptr), D3DERR_INVALIDCALL);
   CHECK_HR(fixture.device->GetDeviceCaps(nullptr), D3DERR_INVALIDCALL);
 
-  IDirect3D9 *parent = nullptr;
+  IDirect3D9* parent = nullptr;
   CHECK_HR(fixture.device->GetDirect3D(&parent), D3D_OK);
   CHECK(parent == fixture.d3d9);
   release_if(parent);
@@ -186,9 +184,11 @@ void device_utility_creation_flags() {
   };
 
   for (DWORD flags : utility_flags) {
-    IDirect3DDevice9 *device = create_device(fixture.d3d9, fixture.window, flags);
+    IDirect3DDevice9* device = create_device(fixture.d3d9, fixture.window, flags);
     if (!device) {
-      std::printf("SKIP:device_utility_creation_flags: failed to create device with utility flags 0x%08lx\n",
+      std::printf(
+          "SKIP:device_utility_creation_flags: failed to create device with utility flags "
+          "0x%08lx\n",
           static_cast<unsigned long>(flags));
       ++skips;
       continue;
@@ -198,12 +198,10 @@ void device_utility_creation_flags() {
   }
 
   D3DPRESENT_PARAMETERS pp = make_present_parameters(fixture.window);
-  IDirect3DDevice9 *device =
-      reinterpret_cast<IDirect3DDevice9 *>(static_cast<UINT_PTR>(0xdeadbeef));
-  HRESULT hr = fixture.d3d9->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL,
-      fixture.window,
-      D3DCREATE_HARDWARE_VERTEXPROCESSING | D3DCREATE_SOFTWARE_VERTEXPROCESSING,
-      &pp, &device);
+  IDirect3DDevice9* device = reinterpret_cast<IDirect3DDevice9*>(static_cast<UINT_PTR>(0xdeadbeef));
+  HRESULT hr = fixture.d3d9->CreateDevice(
+      D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, fixture.window,
+      D3DCREATE_HARDWARE_VERTEXPROCESSING | D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &device);
   CHECK_HR(hr, D3DERR_INVALIDCALL);
   CHECK(device == nullptr);
 }

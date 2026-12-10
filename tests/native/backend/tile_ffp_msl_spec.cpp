@@ -46,8 +46,7 @@ void check(bool condition, std::string_view message) {
   }
 }
 
-void checkContains(const std::string& haystack, std::string_view needle,
-                    std::string_view message) {
+void checkContains(const std::string& haystack, std::string_view needle, std::string_view message) {
   if (haystack.find(needle) == std::string::npos) {
     std::ostringstream out;
     out << message << " (expected substring '" << needle << "' not found)";
@@ -56,7 +55,7 @@ void checkContains(const std::string& haystack, std::string_view needle,
 }
 
 void checkNotContains(const std::string& haystack, std::string_view needle,
-                       std::string_view message) {
+                      std::string_view message) {
   if (haystack.find(needle) != std::string::npos) {
     std::ostringstream out;
     out << message << " (unexpected substring '" << needle << "' found)";
@@ -78,13 +77,10 @@ void testTileKernelSignature() {
   auto src = dxmt9::ffp::makeFfpTilePixelSource(
       key, makeContext(), static_cast<std::uint32_t>(WMTPixelFormatBGRA8Unorm));
   // R-BACK-13.5: kernel signature, never a fragment.
-  checkContains(src, "[[kernel]] void ffp_tile",
-                "tile MSL emits a kernel function");
-  checkNotContains(src, "fragment float4",
-                    "tile MSL never emits a fragment function");
+  checkContains(src, "[[kernel]] void ffp_tile", "tile MSL emits a kernel function");
+  checkNotContains(src, "fragment float4", "tile MSL never emits a fragment function");
   // R-BACK-13.5: discard_fragment() is forbidden in the tile path.
-  checkNotContains(src, "discard_fragment",
-                    "tile MSL never calls discard_fragment");
+  checkNotContains(src, "discard_fragment", "tile MSL never calls discard_fragment");
   // imageblock declaration is the entry point for programmable blending.
   checkContains(src, "imageblock<TileColorData",
                 "tile MSL uses imageblock<> for programmable blending");
@@ -95,8 +91,7 @@ void testImageblockHalf4OnEightBitFormats() {
   // BGRA8Unorm — 8-bpc; R-BACK-13.7 permits half4 imageblock here.
   auto src = dxmt9::ffp::makeFfpTilePixelSource(
       key, makeContext(), static_cast<std::uint32_t>(WMTPixelFormatBGRA8Unorm));
-  checkContains(src, "half4 color [[color(0)]]",
-                "8-bpc BGRA8Unorm uses half4 imageblock slot");
+  checkContains(src, "half4 color [[color(0)]]", "8-bpc BGRA8Unorm uses half4 imageblock slot");
   // Verify the attachment-classification helper agrees.
   check(dxmt9::ffp::tileFfpAttachmentAcceptsHalf(
             static_cast<std::uint32_t>(WMTPixelFormatBGRA8Unorm)),
@@ -111,10 +106,8 @@ void testImageblockFloat4OnWideFormats() {
   // RGBA16Float — wider than 8-bpc; R-BACK-13.7 requires float4.
   auto src = dxmt9::ffp::makeFfpTilePixelSource(
       key, makeContext(), static_cast<std::uint32_t>(WMTPixelFormatRGBA16Float));
-  checkContains(src, "float4 color [[color(0)]]",
-                "RGBA16Float uses float4 imageblock slot");
-  checkNotContains(src, "half4 color",
-                    "wide attachment never falls back to half4 slot");
+  checkContains(src, "float4 color [[color(0)]]", "RGBA16Float uses float4 imageblock slot");
+  checkNotContains(src, "half4 color", "wide attachment never falls back to half4 slot");
   check(!dxmt9::ffp::tileFfpAttachmentAcceptsHalf(
             static_cast<std::uint32_t>(WMTPixelFormatRGBA16Float)),
         "RGBA16Float classified as float-only");
@@ -129,12 +122,9 @@ void testFogArithmeticTypedFloat() {
   auto src = dxmt9::ffp::makeFfpTilePixelSource(
       key, makeContext(), static_cast<std::uint32_t>(WMTPixelFormatBGRA8Unorm));
   // R-BACK-13.7: fog arithmetic must declare `float fog`, not `half`.
-  checkContains(src, "float fog",
-                "fog blend variable is typed float");
-  checkContains(src, "ffpPs.fogColor",
-                "fog blend reads the fixed-function fog color uniform");
-  checkNotContains(src, "half fog",
-                    "fog variable is never typed half");
+  checkContains(src, "float fog", "fog blend variable is typed float");
+  checkContains(src, "ffpPs.fogColor", "fog blend reads the fixed-function fog color uniform");
+  checkNotContains(src, "half fog", "fog variable is never typed half");
   // Fog blend must promote the imageblock-read color to float regardless
   // of the slot type, then demote on writeback. The implicit-layout
   // imageblock is read by value via read(tid) (the `.data(tid)` pointer
@@ -146,8 +136,7 @@ void testFogArithmeticTypedFloat() {
                 "implicit-layout imageblock is read by value via read(tid)");
   checkContains(src, "imageblock_data.write(tileSlot, tid)",
                 "modified slot is written back via write(value, tid)");
-  checkNotContains(src, ".data(tid)",
-                   "tile kernel never uses the explicit-layout data() accessor");
+  checkNotContains(src, ".data(tid)", "tile kernel never uses the explicit-layout data() accessor");
 }
 
 void testAlphaTestEmitsBranchOnly() {
@@ -155,19 +144,17 @@ void testAlphaTestEmitsBranchOnly() {
   // Without alphaTestEnable the emitter must skip the branch entirely.
   auto plain = dxmt9::ffp::makeFfpTilePixelSource(
       key, makeContext(), static_cast<std::uint32_t>(WMTPixelFormatBGRA8Unorm));
-  checkNotContains(plain, "ffpPs.alphaRef",
-                    "no alpha-test branch when alphaTestEnable=false");
+  checkNotContains(plain, "ffpPs.alphaRef", "no alpha-test branch when alphaTestEnable=false");
 
   // With alphaTestEnable, the branch is emitted and uses ffpPs.alphaRef.
   key.alphaTestEnable = true;
   auto enabled = dxmt9::ffp::makeFfpTilePixelSource(
       key, makeContext(), static_cast<std::uint32_t>(WMTPixelFormatBGRA8Unorm));
-  checkContains(enabled, "ffpPs.alphaRef",
-                "alpha-test branch reads ffpPs.alphaRef");
+  checkContains(enabled, "ffpPs.alphaRef", "alpha-test branch reads ffpPs.alphaRef");
   // R-BACK-13.5: alpha-test rejection is `return` (skip imageblock
   // write) — never a discard_fragment call.
   checkNotContains(enabled, "discard_fragment",
-                    "alpha-test rejection uses early return, not discard");
+                   "alpha-test rejection uses early return, not discard");
 }
 
 void testFogOmittedWhenFogModeNone() {
@@ -175,8 +162,7 @@ void testFogOmittedWhenFogModeNone() {
   key.fogMode = FogMode::None;
   auto src = dxmt9::ffp::makeFfpTilePixelSource(
       key, makeContext(), static_cast<std::uint32_t>(WMTPixelFormatBGRA8Unorm));
-  checkNotContains(src, "mix(ffpPs.fogColor.rgb",
-                    "no fog code emitted when fog mode is None");
+  checkNotContains(src, "mix(ffpPs.fogColor.rgb", "no fog code emitted when fog mode is None");
 }
 
 void testKernelHasFfpPsConstsBuffer() {
@@ -187,8 +173,7 @@ void testKernelHasFfpPsConstsBuffer() {
   // encoder can drive both pipelines from the same per-frequency UBO.
   checkContains(src, "constant FfpPsConsts& ffpPs [[buffer(3)]]",
                 "tile kernel binds FfpPsConsts at buffer(3) like portable");
-  checkContains(src, "struct FfpPsConsts",
-                "FfpPsConsts struct is declared inline");
+  checkContains(src, "struct FfpPsConsts", "FfpPsConsts struct is declared inline");
 }
 
 }  // namespace

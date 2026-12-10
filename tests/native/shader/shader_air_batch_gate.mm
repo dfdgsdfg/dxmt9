@@ -54,11 +54,21 @@ std::string jsonEscape(std::string_view s) {
   out.reserve(s.size() + 8u);
   for (unsigned char ch : s) {
     switch (ch) {
-      case '\\': out += "\\\\"; break;
-      case '"':  out += "\\\""; break;
-      case '\n': out += "\\n"; break;
-      case '\r': out += "\\r"; break;
-      case '\t': out += "\\t"; break;
+      case '\\':
+        out += "\\\\";
+        break;
+      case '"':
+        out += "\\\"";
+        break;
+      case '\n':
+        out += "\\n";
+        break;
+      case '\r':
+        out += "\\r";
+        break;
+      case '\t':
+        out += "\\t";
+        break;
       default:
         if (ch < 0x20u) {
           char buf[8];
@@ -75,9 +85,11 @@ std::string jsonEscape(std::string_view s) {
 
 std::string trimCopy(std::string_view sv) {
   size_t b = 0;
-  while (b < sv.size() && std::isspace(static_cast<unsigned char>(sv[b]))) ++b;
+  while (b < sv.size() && std::isspace(static_cast<unsigned char>(sv[b])))
+    ++b;
   size_t e = sv.size();
-  while (e > b && std::isspace(static_cast<unsigned char>(sv[e - 1]))) --e;
+  while (e > b && std::isspace(static_cast<unsigned char>(sv[e - 1])))
+    --e;
   return std::string(sv.substr(b, e - b));
 }
 
@@ -138,23 +150,33 @@ float randRange(u64& rng, float lo, float hi) {
 
 const char* mslTypeFor(ValueType ty) {
   const char* base = "float";
-  if (ty.scalar == ScalarType::Float16) base = "half";
-  else if (ty.scalar == ScalarType::Int32) base = "int";
-  else if (ty.scalar == ScalarType::UInt32) base = "uint";
-  else if (ty.scalar == ScalarType::Bool) base = "bool";
+  if (ty.scalar == ScalarType::Float16)
+    base = "half";
+  else if (ty.scalar == ScalarType::Int32)
+    base = "int";
+  else if (ty.scalar == ScalarType::UInt32)
+    base = "uint";
+  else if (ty.scalar == ScalarType::Bool)
+    base = "bool";
   if (ty.lanes <= 1u) return base;
   if (ty.scalar == ScalarType::Float32) {
     switch (ty.lanes) {
-      case 2: return "float2";
-      case 3: return "float3";
-      default: return "float4";
+      case 2:
+        return "float2";
+      case 3:
+        return "float3";
+      default:
+        return "float4";
     }
   }
   if (ty.scalar == ScalarType::Float16) {
     switch (ty.lanes) {
-      case 2: return "half2";
-      case 3: return "half3";
-      default: return "half4";
+      case 2:
+        return "half2";
+      case 3:
+        return "half3";
+      default:
+        return "half4";
     }
   }
   if (ty.scalar == ScalarType::Int32) {
@@ -266,19 +288,31 @@ bool parseBundleManifest(const fs::path& manifestPath, BundleProvenance& out, st
     const std::string key = trimCopy(std::string_view(t).substr(0, eq));
     const std::string val = stripTomlCommentAndQuotes(std::string_view(t).substr(eq + 1));
     if (section.empty()) {
-      if (key == "manifest_version") manifestVer = val;
-      else if (key == "schema") schema = val;
+      if (key == "manifest_version")
+        manifestVer = val;
+      else if (key == "schema")
+        schema = val;
     } else if (section == "provenance") {
-      if (key == "bundle_id") out.bundleId = val;
-      else if (key == "app_id") out.appId = val;
-      else if (key == "scene") out.scene = val;
-      else if (key == "source_kind") out.sourceKind = val;
-      else if (key == "license_scope") out.licenseScope = val;
-      else if (key == "captured_at") out.capturedAt = val;
-      else if (key == "dxmt9_git_sha") out.dxmt9GitSha = val;
-      else if (key == "wine_id") out.wineId = val;
-      else if (key == "capture_command") out.captureCommand = val;
-      else if (key == "notes") out.notes = val;
+      if (key == "bundle_id")
+        out.bundleId = val;
+      else if (key == "app_id")
+        out.appId = val;
+      else if (key == "scene")
+        out.scene = val;
+      else if (key == "source_kind")
+        out.sourceKind = val;
+      else if (key == "license_scope")
+        out.licenseScope = val;
+      else if (key == "captured_at")
+        out.capturedAt = val;
+      else if (key == "dxmt9_git_sha")
+        out.dxmt9GitSha = val;
+      else if (key == "wine_id")
+        out.wineId = val;
+      else if (key == "capture_command")
+        out.captureCommand = val;
+      else if (key == "notes")
+        out.notes = val;
     }
   }
   if (manifestVer != "1" || schema != "dxmt9.d3dbc_dump_manifest.v1") {
@@ -402,20 +436,25 @@ std::string shaderModelName(bool isVertex, u32 major, u32 minor) {
 
 void bumpStageCount(StageCounts& sc, bool isVertex, u32 major, u32 minor) {
   if (isVertex) {
-    if (major == 2u && minor == 0u) ++sc.vs_2_0;
-    else if (major == 3u && minor == 0u) ++sc.vs_3_0;
-    else ++sc.other;
+    if (major == 2u && minor == 0u)
+      ++sc.vs_2_0;
+    else if (major == 3u && minor == 0u)
+      ++sc.vs_3_0;
+    else
+      ++sc.other;
   } else {
-    if (major == 2u && minor == 0u) ++sc.ps_2_0;
-    else if (major == 2u && minor > 0u) ++sc.ps_2_x;
-    else if (major == 3u && minor == 0u) ++sc.ps_3_0;
-    else ++sc.other;
+    if (major == 2u && minor == 0u)
+      ++sc.ps_2_0;
+    else if (major == 2u && minor > 0u)
+      ++sc.ps_2_x;
+    else if (major == 3u && minor == 0u)
+      ++sc.ps_3_0;
+    else
+      ++sc.other;
   }
 }
 
-void writeManifestFile(const fs::path& dirPath,
-                       const GateOptions& opts,
-                       u64 binCount,
+void writeManifestFile(const fs::path& dirPath, const GateOptions& opts, u64 binCount,
                        const std::vector<DiscoveredShader>& uniqueShaders,
                        const std::vector<std::pair<std::string, std::string>>& fileHashes) {
   std::ostringstream digestInput;
@@ -463,8 +502,7 @@ struct VmResult {
   std::map<u32, std::array<float, 4>> outputs;
 };
 
-VmResult evalSsaIrVm(const IrModule& mod,
-                     const std::map<u32, std::array<float, 4>>& inputs,
+VmResult evalSsaIrVm(const IrModule& mod, const std::map<u32, std::array<float, 4>>& inputs,
                      const std::array<std::array<float, 4>, kMaxConstSlots>& constFloats,
                      const std::array<bool, 16>& constBools) {
   VmResult res;
@@ -523,11 +561,13 @@ VmResult evalSsaIrVm(const IrModule& mod,
               }
             } else if constexpr (std::is_same_v<T, LoadScratch>) {
               const auto& sc = scratches[p.scratch.id];
-              const i32 sIdx = std::clamp<i32>(vals[p.index.id].i[0], 0, static_cast<i32>(sc.size()) - 1);
+              const i32 sIdx =
+                  std::clamp<i32>(vals[p.index.id].i[0], 0, static_cast<i32>(sc.size()) - 1);
               out.f = sc[static_cast<size_t>(sIdx)];
             } else if constexpr (std::is_same_v<T, StoreScratch>) {
               auto& sc = scratches[p.scratch.id];
-              const i32 sIdx = std::clamp<i32>(vals[p.index.id].i[0], 0, static_cast<i32>(sc.size()) - 1);
+              const i32 sIdx =
+                  std::clamp<i32>(vals[p.index.id].i[0], 0, static_cast<i32>(sc.size()) - 1);
               const auto& v = vals[p.value.id].f;
               for (u8 c = 0; c < 4u; ++c) {
                 if ((p.writeMask & (1u << c)) != 0u) {
@@ -550,27 +590,60 @@ VmResult evalSsaIrVm(const IrModule& mod,
                 for (u8 c = 0; c < inst.type.lanes; ++c) {
                   const float x = s.f[c];
                   switch (p.op) {
-                    case UnaryKind::Neg: out.f[c] = -x; break;
-                    case UnaryKind::Abs: out.f[c] = std::fabs(x); break;
-                    case UnaryKind::Rcp: out.f[c] = 1.0f / x; break;
-                    case UnaryKind::Rsq: out.f[c] = 1.0f / std::sqrt(x); break;
-                    case UnaryKind::Exp2: out.f[c] = std::exp2(x); break;
-                    case UnaryKind::Exp: out.f[c] = std::exp(x); break;
-                    case UnaryKind::Log2: out.f[c] = std::log2(x); break;
-                    case UnaryKind::Frc: out.f[c] = x - std::floor(x); break;
-                    case UnaryKind::Sin: out.f[c] = std::sin(x); break;
-                    case UnaryKind::Cos: out.f[c] = std::cos(x); break;
-                    case UnaryKind::Floor: out.f[c] = std::floor(x); break;
-                    case UnaryKind::Round: out.f[c] = std::round(x); break;
-                    case UnaryKind::Saturate: out.f[c] = std::clamp(x, 0.0f, 1.0f); break;
-                    case UnaryKind::Sgn: out.f[c] = (x > 0.0f) ? 1.0f : ((x < 0.0f) ? -1.0f : 0.0f); break;
+                    case UnaryKind::Neg:
+                      out.f[c] = -x;
+                      break;
+                    case UnaryKind::Abs:
+                      out.f[c] = std::fabs(x);
+                      break;
+                    case UnaryKind::Rcp:
+                      out.f[c] = 1.0f / x;
+                      break;
+                    case UnaryKind::Rsq:
+                      out.f[c] = 1.0f / std::sqrt(x);
+                      break;
+                    case UnaryKind::Exp2:
+                      out.f[c] = std::exp2(x);
+                      break;
+                    case UnaryKind::Exp:
+                      out.f[c] = std::exp(x);
+                      break;
+                    case UnaryKind::Log2:
+                      out.f[c] = std::log2(x);
+                      break;
+                    case UnaryKind::Frc:
+                      out.f[c] = x - std::floor(x);
+                      break;
+                    case UnaryKind::Sin:
+                      out.f[c] = std::sin(x);
+                      break;
+                    case UnaryKind::Cos:
+                      out.f[c] = std::cos(x);
+                      break;
+                    case UnaryKind::Floor:
+                      out.f[c] = std::floor(x);
+                      break;
+                    case UnaryKind::Round:
+                      out.f[c] = std::round(x);
+                      break;
+                    case UnaryKind::Saturate:
+                      out.f[c] = std::clamp(x, 0.0f, 1.0f);
+                      break;
+                    case UnaryKind::Sgn:
+                      out.f[c] = (x > 0.0f) ? 1.0f : ((x < 0.0f) ? -1.0f : 0.0f);
+                      break;
                     case UnaryKind::Ddx:
-                    case UnaryKind::Ddy: out.f[c] = 0.0f; break;
+                    case UnaryKind::Ddy:
+                      out.f[c] = 0.0f;
+                      break;
                     case UnaryKind::CastF32ToF16:
-                    case UnaryKind::CastF16ToF32: out.f[c] = x; break;
+                    case UnaryKind::CastF16ToF32:
+                      out.f[c] = x;
+                      break;
                     case UnaryKind::FloatToInt:
                     case UnaryKind::IntToFloat:
-                    case UnaryKind::Not: break;
+                    case UnaryKind::Not:
+                      break;
                   }
                 }
               }
@@ -581,61 +654,131 @@ VmResult evalSsaIrVm(const IrModule& mod,
               switch (p.op) {
                 case BinaryKind::Add:
                   for (u8 c = 0; c < 4u; ++c) {
-                    if (isInt) out.i[c] = a.i[c] + b.i[c];
-                    else out.f[c] = a.f[c] + b.f[c];
+                    if (isInt)
+                      out.i[c] = a.i[c] + b.i[c];
+                    else
+                      out.f[c] = a.f[c] + b.f[c];
                   }
                   break;
                 case BinaryKind::Sub:
                   for (u8 c = 0; c < 4u; ++c) {
-                    if (isInt) out.i[c] = a.i[c] - b.i[c];
-                    else out.f[c] = a.f[c] - b.f[c];
+                    if (isInt)
+                      out.i[c] = a.i[c] - b.i[c];
+                    else
+                      out.f[c] = a.f[c] - b.f[c];
                   }
                   break;
-                case BinaryKind::Mul: for (u8 c = 0; c < 4u; ++c) out.f[c] = a.f[c] * b.f[c]; break;
-                case BinaryKind::Div: for (u8 c = 0; c < 4u; ++c) out.f[c] = a.f[c] / b.f[c]; break;
-                case BinaryKind::Min: for (u8 c = 0; c < 4u; ++c) out.f[c] = std::min(a.f[c], b.f[c]); break;
-                case BinaryKind::Max: for (u8 c = 0; c < 4u; ++c) out.f[c] = std::max(a.f[c], b.f[c]); break;
-                case BinaryKind::Pow: for (u8 c = 0; c < 4u; ++c) out.f[c] = std::pow(a.f[c], b.f[c]); break;
-                case BinaryKind::Slt: for (u8 c = 0; c < 4u; ++c) out.f[c] = (a.f[c] < b.f[c]) ? 1.0f : 0.0f; break;
-                case BinaryKind::Sge: for (u8 c = 0; c < 4u; ++c) out.f[c] = (a.f[c] >= b.f[c]) ? 1.0f : 0.0f; break;
-                case BinaryKind::Eq: out.b = (a.f[0] == b.f[0]); break;
-                case BinaryKind::Ne: out.b = (a.f[0] != b.f[0]); break;
-                case BinaryKind::Gt: out.b = (a.f[0] > b.f[0]); break;
-                case BinaryKind::Ge: out.b = (a.f[0] >= b.f[0]); break;
-                case BinaryKind::Lt: out.b = (a.f[0] < b.f[0]); break;
-                case BinaryKind::Le: out.b = (a.f[0] <= b.f[0]); break;
-                case BinaryKind::Dp2: out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1]; break;
-                case BinaryKind::Dp3: out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1] + a.f[2] * b.f[2]; break;
-                case BinaryKind::Dp4: out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1] + a.f[2] * b.f[2] + a.f[3] * b.f[3]; break;
+                case BinaryKind::Mul:
+                  for (u8 c = 0; c < 4u; ++c)
+                    out.f[c] = a.f[c] * b.f[c];
+                  break;
+                case BinaryKind::Div:
+                  for (u8 c = 0; c < 4u; ++c)
+                    out.f[c] = a.f[c] / b.f[c];
+                  break;
+                case BinaryKind::Min:
+                  for (u8 c = 0; c < 4u; ++c)
+                    out.f[c] = std::min(a.f[c], b.f[c]);
+                  break;
+                case BinaryKind::Max:
+                  for (u8 c = 0; c < 4u; ++c)
+                    out.f[c] = std::max(a.f[c], b.f[c]);
+                  break;
+                case BinaryKind::Pow:
+                  for (u8 c = 0; c < 4u; ++c)
+                    out.f[c] = std::pow(a.f[c], b.f[c]);
+                  break;
+                case BinaryKind::Slt:
+                  for (u8 c = 0; c < 4u; ++c)
+                    out.f[c] = (a.f[c] < b.f[c]) ? 1.0f : 0.0f;
+                  break;
+                case BinaryKind::Sge:
+                  for (u8 c = 0; c < 4u; ++c)
+                    out.f[c] = (a.f[c] >= b.f[c]) ? 1.0f : 0.0f;
+                  break;
+                case BinaryKind::Eq:
+                  out.b = (a.f[0] == b.f[0]);
+                  break;
+                case BinaryKind::Ne:
+                  out.b = (a.f[0] != b.f[0]);
+                  break;
+                case BinaryKind::Gt:
+                  out.b = (a.f[0] > b.f[0]);
+                  break;
+                case BinaryKind::Ge:
+                  out.b = (a.f[0] >= b.f[0]);
+                  break;
+                case BinaryKind::Lt:
+                  out.b = (a.f[0] < b.f[0]);
+                  break;
+                case BinaryKind::Le:
+                  out.b = (a.f[0] <= b.f[0]);
+                  break;
+                case BinaryKind::Dp2:
+                  out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1];
+                  break;
+                case BinaryKind::Dp3:
+                  out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1] + a.f[2] * b.f[2];
+                  break;
+                case BinaryKind::Dp4:
+                  out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1] + a.f[2] * b.f[2] + a.f[3] * b.f[3];
+                  break;
                 case BinaryKind::Crs:
                   out.f[0] = a.f[1] * b.f[2] - a.f[2] * b.f[1];
                   out.f[1] = a.f[2] * b.f[0] - a.f[0] * b.f[2];
                   out.f[2] = a.f[0] * b.f[1] - a.f[1] * b.f[0];
                   break;
-                case BinaryKind::And: out.b = a.b && b.b; break;
-                case BinaryKind::Or: out.b = a.b || b.b; break;
-                case BinaryKind::BitAnd: out.i[0] = a.i[0] & b.i[0]; break;
-                case BinaryKind::Shr: out.i[0] = static_cast<int32_t>(static_cast<uint32_t>(a.i[0]) >> static_cast<uint32_t>(b.i[0] & 31)); break;
+                case BinaryKind::And:
+                  out.b = a.b && b.b;
+                  break;
+                case BinaryKind::Or:
+                  out.b = a.b || b.b;
+                  break;
+                case BinaryKind::BitAnd:
+                  out.i[0] = a.i[0] & b.i[0];
+                  break;
+                case BinaryKind::Shr:
+                  out.i[0] = static_cast<int32_t>(static_cast<uint32_t>(a.i[0]) >>
+                                                  static_cast<uint32_t>(b.i[0] & 31));
+                  break;
               }
             } else if constexpr (std::is_same_v<T, TernaryOp>) {
               const auto& a = vals[p.a.id];
               const auto& b = vals[p.b.id];
               const auto& c = vals[p.c.id];
               switch (p.op) {
-                case TernaryKind::Mad: for (u8 i = 0; i < 4u; ++i) out.f[i] = a.f[i] * b.f[i] + c.f[i]; break;
-                case TernaryKind::Lrp: for (u8 i = 0; i < 4u; ++i) out.f[i] = c.f[i] + (b.f[i] - c.f[i]) * a.f[i]; break;
-                case TernaryKind::Cmp: for (u8 i = 0; i < 4u; ++i) out.f[i] = (a.f[i] >= 0.0f) ? b.f[i] : c.f[i]; break;
-                case TernaryKind::Cnd: for (u8 i = 0; i < 4u; ++i) out.f[i] = (a.f[i] > 0.5f) ? b.f[i] : c.f[i]; break;
-                case TernaryKind::Dp2Add: out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1] + c.f[0]; break;
-                case TernaryKind::Select: out = a.b ? b : c; break;
+                case TernaryKind::Mad:
+                  for (u8 i = 0; i < 4u; ++i)
+                    out.f[i] = a.f[i] * b.f[i] + c.f[i];
+                  break;
+                case TernaryKind::Lrp:
+                  for (u8 i = 0; i < 4u; ++i)
+                    out.f[i] = c.f[i] + (b.f[i] - c.f[i]) * a.f[i];
+                  break;
+                case TernaryKind::Cmp:
+                  for (u8 i = 0; i < 4u; ++i)
+                    out.f[i] = (a.f[i] >= 0.0f) ? b.f[i] : c.f[i];
+                  break;
+                case TernaryKind::Cnd:
+                  for (u8 i = 0; i < 4u; ++i)
+                    out.f[i] = (a.f[i] > 0.5f) ? b.f[i] : c.f[i];
+                  break;
+                case TernaryKind::Dp2Add:
+                  out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1] + c.f[0];
+                  break;
+                case TernaryKind::Select:
+                  out = a.b ? b : c;
+                  break;
               }
             } else if constexpr (std::is_same_v<T, Swizzle>) {
               const auto& s = vals[p.src.id];
-              for (u8 i = 0; i < p.outLanes; ++i) out.f[i] = s.f[p.lanes[i] & 3u];
+              for (u8 i = 0; i < p.outLanes; ++i)
+                out.f[i] = s.f[p.lanes[i] & 3u];
             } else if constexpr (std::is_same_v<T, ExtractLane>) {
               out.f[0] = vals[p.src.id].f[p.lane & 3u];
             } else if constexpr (std::is_same_v<T, ConstructVec>) {
-              for (u8 i = 0; i < p.count; ++i) out.f[i] = vals[p.elems[i].id].f[0];
+              for (u8 i = 0; i < p.count; ++i)
+                out.f[i] = vals[p.elems[i].id].f[0];
             } else if constexpr (std::is_same_v<T, WriteMaskMerge>) {
               const auto& base = vals[p.base.id];
               const auto& v = vals[p.value.id];
@@ -738,8 +881,8 @@ std::string synthesizeCompanionFsMsl(const IrModule& vsIr, u32& outRtCount) {
       << "struct CompFSIn {\n"
       << "  float4 position [[position]];\n";
   for (const auto& o : userOuts) {
-    out << "  " << mslTypeFor(o.type) << " u" << o.locationIndex
-        << " [[user(locn" << o.locationIndex << ")]];\n";
+    out << "  " << mslTypeFor(o.type) << " u" << o.locationIndex << " [[user(locn"
+        << o.locationIndex << ")]];\n";
   }
   out << "};\n"
       << "struct CompFSOut {\n"
@@ -766,8 +909,10 @@ std::string synthesizeCompanionFsMsl(const IrModule& vsIr, u32& outRtCount) {
     }
     out << "  {\n"
         << "    float4 v = " << valExpr << ";\n"
-        << "    a0 += v * float4(" << fmtFloatLiteral(w0) << ", " << fmtFloatLiteral(w0 * 0.8f) << ", " << fmtFloatLiteral(w0 * 0.6f) << ", " << fmtFloatLiteral(w0 * 0.4f) << ");\n"
-        << "    a1 += v.yzwx * float4(" << fmtFloatLiteral(w1) << ", " << fmtFloatLiteral(w1 * 0.7f) << ", " << fmtFloatLiteral(w1 * 0.5f) << ", " << fmtFloatLiteral(w1 * 0.3f) << ");\n"
+        << "    a0 += v * float4(" << fmtFloatLiteral(w0) << ", " << fmtFloatLiteral(w0 * 0.8f)
+        << ", " << fmtFloatLiteral(w0 * 0.6f) << ", " << fmtFloatLiteral(w0 * 0.4f) << ");\n"
+        << "    a1 += v.yzwx * float4(" << fmtFloatLiteral(w1) << ", " << fmtFloatLiteral(w1 * 0.7f)
+        << ", " << fmtFloatLiteral(w1 * 0.5f) << ", " << fmtFloatLiteral(w1 * 0.3f) << ");\n"
         << "  }\n";
   }
   out << "  out.color0 = a0;\n"
@@ -801,28 +946,31 @@ struct SharedGpuContext {
     }
     queue = [dev newCommandQueue];
     for (u32 i = 0; i < 4u; ++i) {
-      MTLTextureDescriptor* fd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
-                                                                                    width:kRtSize
-                                                                                   height:kRtSize
-                                                                                mipmapped:NO];
+      MTLTextureDescriptor* fd =
+          [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
+                                                             width:kRtSize
+                                                            height:kRtSize
+                                                         mipmapped:NO];
       fd.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
       fd.storageMode = MTLStorageModeShared;
       rtF16[i] = [dev newTextureWithDescriptor:fd];
       if (needRgba8) {
-        MTLTextureDescriptor* ud = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
-                                                                                      width:kRtSize
-                                                                                     height:kRtSize
-                                                                                  mipmapped:NO];
+        MTLTextureDescriptor* ud =
+            [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                               width:kRtSize
+                                                              height:kRtSize
+                                                           mipmapped:NO];
         ud.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
         ud.storageMode = MTLStorageModeShared;
         rtU8[i] = [dev newTextureWithDescriptor:ud];
       }
     }
 
-    MTLTextureDescriptor* dd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float
-                                                                                  width:kRtSize
-                                                                                 height:kRtSize
-                                                                              mipmapped:NO];
+    MTLTextureDescriptor* dd =
+        [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float
+                                                           width:kRtSize
+                                                          height:kRtSize
+                                                       mipmapped:NO];
     dd.usage = MTLTextureUsageRenderTarget;
     dd.storageMode = MTLStorageModePrivate;
     depthTex = [dev newTextureWithDescriptor:dd];
@@ -830,10 +978,11 @@ struct SharedGpuContext {
                                      options:MTLResourceStorageModeShared];
 
     // 32x32 6-mip Texture2D
-    MTLTextureDescriptor* t2 = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
-                                                                                  width:32u
-                                                                                 height:32u
-                                                                              mipmapped:YES];
+    MTLTextureDescriptor* t2 =
+        [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                           width:32u
+                                                          height:32u
+                                                       mipmapped:YES];
     t2.storageMode = MTLStorageModeShared;
     tex2D = [dev newTextureWithDescriptor:t2];
     for (u32 lvl = 0; lvl < 6u; ++lvl) {
@@ -855,9 +1004,10 @@ struct SharedGpuContext {
     }
 
     // 16x16 Cube mipmapped
-    MTLTextureDescriptor* tc = [MTLTextureDescriptor textureCubeDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
-                                                                                     size:16u
-                                                                                mipmapped:YES];
+    MTLTextureDescriptor* tc =
+        [MTLTextureDescriptor textureCubeDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                              size:16u
+                                                         mipmapped:YES];
     tc.storageMode = MTLStorageModeShared;
     texCube = [dev newTextureWithDescriptor:tc];
     for (u32 face = 0; face < 6u; ++face) {
@@ -927,21 +1077,107 @@ struct SharedGpuContext {
     // Vertex stride = 8 floats: pos(float4), uv(float4)
     const float psVerts[12 * 8] = {
         // Left half CCW (x in [-1, 0])
-        -1.0f, -1.0f, 0.25f, 1.0f,   0.0f, 0.0f, 0.2f, 1.0f,
-         0.0f, -1.0f, 0.25f, 1.0f,   0.5f, 0.0f, 0.4f, 1.0f,
-         0.0f,  1.0f, 0.25f, 1.0f,   0.5f, 1.0f, 0.6f, 1.0f,
-        -1.0f, -1.0f, 0.25f, 1.0f,   0.0f, 0.0f, 0.2f, 1.0f,
-         0.0f,  1.0f, 0.25f, 1.0f,   0.5f, 1.0f, 0.6f, 1.0f,
-        -1.0f,  1.0f, 0.25f, 1.0f,   0.0f, 1.0f, 0.4f, 1.0f,
+        -1.0f,
+        -1.0f,
+        0.25f,
+        1.0f,
+        0.0f,
+        0.0f,
+        0.2f,
+        1.0f,
+        0.0f,
+        -1.0f,
+        0.25f,
+        1.0f,
+        0.5f,
+        0.0f,
+        0.4f,
+        1.0f,
+        0.0f,
+        1.0f,
+        0.25f,
+        1.0f,
+        0.5f,
+        1.0f,
+        0.6f,
+        1.0f,
+        -1.0f,
+        -1.0f,
+        0.25f,
+        1.0f,
+        0.0f,
+        0.0f,
+        0.2f,
+        1.0f,
+        0.0f,
+        1.0f,
+        0.25f,
+        1.0f,
+        0.5f,
+        1.0f,
+        0.6f,
+        1.0f,
+        -1.0f,
+        1.0f,
+        0.25f,
+        1.0f,
+        0.0f,
+        1.0f,
+        0.4f,
+        1.0f,
         // Right half CW (x in [0, 1]) -> back-facing in Metal default CCW front
-         0.0f, -1.0f, 0.75f, 1.0f,   0.5f, 0.0f, 0.4f, 1.0f,
-         0.0f,  1.0f, 0.75f, 1.0f,   0.5f, 1.0f, 0.6f, 1.0f,
-         1.0f,  1.0f, 0.75f, 1.0f,   1.0f, 1.0f, 0.8f, 1.0f,
-         0.0f, -1.0f, 0.75f, 1.0f,   0.5f, 0.0f, 0.4f, 1.0f,
-         1.0f,  1.0f, 0.75f, 1.0f,   1.0f, 1.0f, 0.8f, 1.0f,
-         1.0f, -1.0f, 0.75f, 1.0f,   1.0f, 0.0f, 0.6f, 1.0f,
+        0.0f,
+        -1.0f,
+        0.75f,
+        1.0f,
+        0.5f,
+        0.0f,
+        0.4f,
+        1.0f,
+        0.0f,
+        1.0f,
+        0.75f,
+        1.0f,
+        0.5f,
+        1.0f,
+        0.6f,
+        1.0f,
+        1.0f,
+        1.0f,
+        0.75f,
+        1.0f,
+        1.0f,
+        1.0f,
+        0.8f,
+        1.0f,
+        0.0f,
+        -1.0f,
+        0.75f,
+        1.0f,
+        0.5f,
+        0.0f,
+        0.4f,
+        1.0f,
+        1.0f,
+        1.0f,
+        0.75f,
+        1.0f,
+        1.0f,
+        1.0f,
+        0.8f,
+        1.0f,
+        1.0f,
+        -1.0f,
+        0.75f,
+        1.0f,
+        1.0f,
+        0.0f,
+        0.6f,
+        1.0f,
     };
-    psVbo = [dev newBufferWithBytes:psVerts length:sizeof(psVerts) options:MTLResourceStorageModeShared];
+    psVbo = [dev newBufferWithBytes:psVerts
+                             length:sizeof(psVerts)
+                            options:MTLResourceStorageModeShared];
 
     // VS 4x4 grid (32 triangles = 96 vertices), up to 16 float4 attributes per vertex
     std::vector<float> vsVerts(96u * 16u * 4u, 0.0f);
@@ -960,7 +1196,10 @@ struct SharedGpuContext {
       for (u32 a = 0; a < 16u; ++a) {
         float v[4];
         if (a == 0u) {
-          v[0] = x; v[1] = y; v[2] = 0.25f + 0.15f * gx; v[3] = 1.0f;
+          v[0] = x;
+          v[1] = y;
+          v[2] = 0.25f + 0.15f * gx;
+          v[3] = 1.0f;
         } else {
           v[0] = 0.2f + 0.6f * gx;
           v[1] = 0.2f + 0.6f * gy;
@@ -994,28 +1233,24 @@ struct SharedGpuContext {
   }
 };
 
-void fillSyntheticConstants(u64 shaderHash,
-                            u32 seedIdx,
-                            bool isVertex,
-                            u32 vsPatternIdx,
+void fillSyntheticConstants(u64 shaderHash, u32 seedIdx, bool isVertex, u32 vsPatternIdx,
                             std::array<std::array<float, 4>, kMaxConstSlots>& outFloats,
                             std::array<bool, 16>& outBools) {
-  u64 rng = shaderHash ^ (0x9e3779b97f4a7c15ULL * (seedIdx + 1u)) ^ (static_cast<u64>(vsPatternIdx) << 32);
+  u64 rng = shaderHash ^ (0x9e3779b97f4a7c15ULL * (seedIdx + 1u)) ^
+            (static_cast<u64>(vsPatternIdx) << 32);
   for (u32 i = 0; i < 16u; ++i) {
     outBools[i] = ((i + seedIdx) % 2u) == 0u;
   }
   if (!isVertex) {
     for (u32 c = 0; c < kMaxConstSlots; ++c) {
       if (seedIdx == 0u) {
-        outFloats[c] = {randRange(rng, 0.25f, 1.35f),
-                        randRange(rng, 0.25f, 1.35f),
-                        randRange(rng, 0.25f, 1.35f),
-                        randRange(rng, 0.55f, 1.85f)};
+        outFloats[c] = {randRange(rng, 0.25f, 1.35f), randRange(rng, 0.25f, 1.35f),
+                        randRange(rng, 0.25f, 1.35f), randRange(rng, 0.55f, 1.85f)};
       } else {
-        outFloats[c] = {randRange(rng, -1.75f, 1.75f),
-                        randRange(rng, -1.75f, 1.75f),
-                        randRange(rng, -1.75f, 1.75f),
-                        (splitmix64(rng) & 1u) ? randRange(rng, 0.5f, 1.8f) : randRange(rng, -1.8f, -0.5f)};
+        outFloats[c] = {
+            randRange(rng, -1.75f, 1.75f), randRange(rng, -1.75f, 1.75f),
+            randRange(rng, -1.75f, 1.75f),
+            (splitmix64(rng) & 1u) ? randRange(rng, 0.5f, 1.8f) : randRange(rng, -1.8f, -0.5f)};
       }
     }
     return;
@@ -1023,7 +1258,8 @@ void fillSyntheticConstants(u64 shaderHash,
 
   // Vertex shader conditioned 4x4 affine matrices across c[4*k .. 4*k+3]
   for (u32 c = 0; c < kMaxConstSlots; c += 4u) {
-    const float eps = (vsPatternIdx == 0u && seedIdx == 0u) ? 0.03f : (vsPatternIdx == 1u ? 0.0f : 0.08f);
+    const float eps =
+        (vsPatternIdx == 0u && seedIdx == 0u) ? 0.03f : (vsPatternIdx == 1u ? 0.0f : 0.08f);
     const float p = vsPatternIdx == 2u ? 1.0f : 0.85f;
     outFloats[c + 0u] = {p, randRange(rng, -eps, eps), randRange(rng, -eps, eps), 0.0f};
     outFloats[c + 1u] = {randRange(rng, -eps, eps), p, randRange(rng, -eps, eps), 0.0f};
@@ -1040,8 +1276,8 @@ void fillSyntheticConstants(u64 shaderHash,
 }
 
 bool psWrittenF16(const std::array<float, 4>& rgba) {
-  return !(rgba[0] == kPsSentinel[0] && rgba[1] == kPsSentinel[1] &&
-           rgba[2] == kPsSentinel[2] && rgba[3] == kPsSentinel[3]);
+  return !(rgba[0] == kPsSentinel[0] && rgba[1] == kPsSentinel[1] && rgba[2] == kPsSentinel[2] &&
+           rgba[3] == kPsSentinel[3]);
 }
 
 bool psWrittenU8(const std::array<u8, 4>& rgba) {
@@ -1072,7 +1308,8 @@ id<MTLLibrary> compileMsl(id<MTLDevice> dev, const std::string& msl, std::string
 
 id<MTLLibrary> loadAirLib(id<MTLDevice> dev, std::span<const u8> bytes, std::string& errOut) {
   NSError* err = nil;
-  dispatch_data_t data = dispatch_data_create(bytes.data(), bytes.size(), nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+  dispatch_data_t data =
+      dispatch_data_create(bytes.data(), bytes.size(), nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
   id<MTLLibrary> lib = [dev newLibraryWithData:data error:&err];
   if (!lib) {
     errOut = err ? [[err localizedDescription] UTF8String] : "AIR newLibraryWithData failed";
@@ -1083,9 +1320,9 @@ id<MTLLibrary> loadAirLib(id<MTLDevice> dev, std::span<const u8> bytes, std::str
 std::vector<float> readbackRgba16Float(id<MTLTexture> tex) {
   std::vector<u16> raw(kRtSize * kRtSize * 4u);
   [tex getBytes:raw.data()
-    bytesPerRow:kRtSize * 8u
-     fromRegion:MTLRegionMake2D(0, 0, kRtSize, kRtSize)
-    mipmapLevel:0];
+      bytesPerRow:kRtSize * 8u
+       fromRegion:MTLRegionMake2D(0, 0, kRtSize, kRtSize)
+      mipmapLevel:0];
   std::vector<float> out(raw.size());
   for (size_t i = 0; i < raw.size(); ++i) {
     out[i] = fp16ToFloat(raw[i]);
@@ -1096,9 +1333,9 @@ std::vector<float> readbackRgba16Float(id<MTLTexture> tex) {
 std::vector<u8> readbackRgba8(id<MTLTexture> tex) {
   std::vector<u8> out(kRtSize * kRtSize * 4u);
   [tex getBytes:out.data()
-    bytesPerRow:kRtSize * 4u
-     fromRegion:MTLRegionMake2D(0, 0, kRtSize, kRtSize)
-    mipmapLevel:0];
+      bytesPerRow:kRtSize * 4u
+       fromRegion:MTLRegionMake2D(0, 0, kRtSize, kRtSize)
+      mipmapLevel:0];
   return out;
 }
 
@@ -1108,13 +1345,8 @@ struct RenderedOutputs {
   std::vector<float> depth;
 };
 
-void renderStagePass(SharedGpuContext& gpu,
-                     id<MTLRenderPipelineState> pso,
-                     bool isVertexShader,
-                     u32 rtCount,
-                     bool useRgba8,
-                     bool hasDepth,
-                     const IrModule& ir,
+void renderStagePass(SharedGpuContext& gpu, id<MTLRenderPipelineState> pso, bool isVertexShader,
+                     u32 rtCount, bool useRgba8, bool hasDepth, const IrModule& ir,
                      const std::array<std::array<float, 4>, kMaxConstSlots>& consts,
                      RenderedOutputs& out) {
   std::memcpy([gpu.constBuf contents], consts.data(), kMaxConstSlots * 4u * sizeof(float));
@@ -1126,12 +1358,12 @@ void renderStagePass(SharedGpuContext& gpu,
     rpd.colorAttachments[i].loadAction = MTLLoadActionClear;
     rpd.colorAttachments[i].storeAction = MTLStoreActionStore;
     if (useRgba8) {
-      rpd.colorAttachments[i].clearColor = MTLClearColorMake(
-          kRgba8Sentinel[0] / 255.0, kRgba8Sentinel[1] / 255.0,
-          kRgba8Sentinel[2] / 255.0, kRgba8Sentinel[3] / 255.0);
+      rpd.colorAttachments[i].clearColor =
+          MTLClearColorMake(kRgba8Sentinel[0] / 255.0, kRgba8Sentinel[1] / 255.0,
+                            kRgba8Sentinel[2] / 255.0, kRgba8Sentinel[3] / 255.0);
     } else {
-      rpd.colorAttachments[i].clearColor = MTLClearColorMake(
-          kPsSentinel[0], kPsSentinel[1], kPsSentinel[2], kPsSentinel[3]);
+      rpd.colorAttachments[i].clearColor =
+          MTLClearColorMake(kPsSentinel[0], kPsSentinel[1], kPsSentinel[2], kPsSentinel[3]);
     }
   }
   if (hasDepth) {
@@ -1161,8 +1393,10 @@ void renderStagePass(SharedGpuContext& gpu,
     [enc setFragmentBuffer:gpu.constBuf offset:0 atIndex:3];
     for (const auto& s : ir.samplers) {
       id<MTLTexture> tex = gpu.tex2D;
-      if (s.textureType == TextureType::Cube) tex = gpu.texCube;
-      else if (s.textureType == TextureType::Volume) tex = gpu.tex3D;
+      if (s.textureType == TextureType::Cube)
+        tex = gpu.texCube;
+      else if (s.textureType == TextureType::Volume)
+        tex = gpu.tex3D;
       [enc setFragmentTexture:tex atIndex:s.index];
       [enc setFragmentSamplerState:gpu.sampler atIndex:s.index];
     }
@@ -1173,14 +1407,14 @@ void renderStagePass(SharedGpuContext& gpu,
   if (hasDepth) {
     id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
     [blit copyFromTexture:gpu.depthTex
-              sourceSlice:0
-              sourceLevel:0
-             sourceOrigin:MTLOriginMake(0, 0, 0)
-               sourceSize:MTLSizeMake(kRtSize, kRtSize, 1)
-                 toBuffer:gpu.depthReadback
-        destinationOffset:0
-   destinationBytesPerRow:kRtSize * sizeof(float)
- destinationBytesPerImage:kRtSize * kRtSize * sizeof(float)];
+                     sourceSlice:0
+                     sourceLevel:0
+                    sourceOrigin:MTLOriginMake(0, 0, 0)
+                      sourceSize:MTLSizeMake(kRtSize, kRtSize, 1)
+                        toBuffer:gpu.depthReadback
+               destinationOffset:0
+          destinationBytesPerRow:kRtSize * sizeof(float)
+        destinationBytesPerImage:kRtSize * kRtSize * sizeof(float)];
     [blit endEncoding];
   }
   [cb commit];
@@ -1189,8 +1423,10 @@ void renderStagePass(SharedGpuContext& gpu,
     throw std::runtime_error("Metal command buffer failed during Stage 3 render");
   }
   for (u32 i = 0; i < rtCount; ++i) {
-    if (useRgba8) out.u8[i] = readbackRgba8(gpu.rtU8[i]);
-    else out.f16[i] = readbackRgba16Float(gpu.rtF16[i]);
+    if (useRgba8)
+      out.u8[i] = readbackRgba8(gpu.rtU8[i]);
+    else
+      out.f16[i] = readbackRgba16Float(gpu.rtF16[i]);
   }
   if (hasDepth) {
     out.depth.resize(kRtSize * kRtSize);
@@ -1205,15 +1441,9 @@ void recordMismatch(GateReport& rep, MismatchRecord m) {
   }
 }
 
-bool compareRenderOutputs(GateReport& rep,
-                          const GateOptions& opts,
-                          const DiscoveredShader& sh,
-                          u32 seed,
-                          u32 rtCount,
-                          bool useRgba8,
-                          bool hasDepth,
-                          const RenderedOutputs& mslOut,
-                          const RenderedOutputs& airOut,
+bool compareRenderOutputs(GateReport& rep, const GateOptions& opts, const DiscoveredShader& sh,
+                          u32 seed, u32 rtCount, bool useRgba8, bool hasDepth,
+                          const RenderedOutputs& mslOut, const RenderedOutputs& airOut,
                           u64& outWrittenPixels) {
   bool ok = true;
   outWrittenPixels = 0u;
@@ -1226,18 +1456,27 @@ bool compareRenderOutputs(GateReport& rep,
       for (u32 x = 0; x < kRtSize; ++x) {
         const size_t idx = (y * kRtSize + x) * 4u;
         if (useRgba8) {
-          std::array<u8, 4> m = {mslOut.u8[rt][idx], mslOut.u8[rt][idx + 1], mslOut.u8[rt][idx + 2], mslOut.u8[rt][idx + 3]};
-          std::array<u8, 4> a = {airOut.u8[rt][idx], airOut.u8[rt][idx + 1], airOut.u8[rt][idx + 2], airOut.u8[rt][idx + 3]};
+          std::array<u8, 4> m = {mslOut.u8[rt][idx], mslOut.u8[rt][idx + 1], mslOut.u8[rt][idx + 2],
+                                 mslOut.u8[rt][idx + 3]};
+          std::array<u8, 4> a = {airOut.u8[rt][idx], airOut.u8[rt][idx + 1], airOut.u8[rt][idx + 2],
+                                 airOut.u8[rt][idx + 3]};
           if (injectColor && rt == 0u && x == 0u && y == 0u) a[0] ^= 0x20u;
           if (injectDiscard && rt == 0u && x == 0u && y == 0u) a = kRgba8Sentinel;
           const bool mw = psWrittenU8(m);
           const bool aw = psWrittenU8(a);
           if (mw != aw) {
-            recordMismatch(rep, {sh.relPath, toHex64(sh.hash), sh.isVertex ? "vertex" : "pixel", sh.modelName,
-                                 seed, sh.isVertex ? "clip_mismatch" : "discard_mismatch", x, y,
+            recordMismatch(rep, {sh.relPath,
+                                 toHex64(sh.hash),
+                                 sh.isVertex ? "vertex" : "pixel",
+                                 sh.modelName,
+                                 seed,
+                                 sh.isVertex ? "clip_mismatch" : "discard_mismatch",
+                                 x,
+                                 y,
                                  "mrt" + std::to_string(rt) + "_u8",
                                  {m[0] / 255.0f, m[1] / 255.0f, m[2] / 255.0f, m[3] / 255.0f},
-                                 {a[0] / 255.0f, a[1] / 255.0f, a[2] / 255.0f, a[3] / 255.0f}, 1.0f});
+                                 {a[0] / 255.0f, a[1] / 255.0f, a[2] / 255.0f, a[3] / 255.0f},
+                                 1.0f});
             return false;
           }
           if (!mw) continue;
@@ -1247,24 +1486,34 @@ bool compareRenderOutputs(GateReport& rep,
             maxL = std::max(maxL, std::abs(static_cast<int>(m[c]) - static_cast<int>(a[c])));
           }
           if (maxL > 1) {
-            recordMismatch(rep, {sh.relPath, toHex64(sh.hash), sh.isVertex ? "vertex" : "pixel", sh.modelName,
-                                 seed, "rgba8_delta", x, y, "mrt" + std::to_string(rt) + "_u8",
+            recordMismatch(rep, {sh.relPath,
+                                 toHex64(sh.hash),
+                                 sh.isVertex ? "vertex" : "pixel",
+                                 sh.modelName,
+                                 seed,
+                                 "rgba8_delta",
+                                 x,
+                                 y,
+                                 "mrt" + std::to_string(rt) + "_u8",
                                  {m[0] / 255.0f, m[1] / 255.0f, m[2] / 255.0f, m[3] / 255.0f},
                                  {a[0] / 255.0f, a[1] / 255.0f, a[2] / 255.0f, a[3] / 255.0f},
                                  static_cast<float>(maxL) / 255.0f});
             return false;
           }
         } else {
-          std::array<float, 4> m = {mslOut.f16[rt][idx], mslOut.f16[rt][idx + 1], mslOut.f16[rt][idx + 2], mslOut.f16[rt][idx + 3]};
-          std::array<float, 4> a = {airOut.f16[rt][idx], airOut.f16[rt][idx + 1], airOut.f16[rt][idx + 2], airOut.f16[rt][idx + 3]};
+          std::array<float, 4> m = {mslOut.f16[rt][idx], mslOut.f16[rt][idx + 1],
+                                    mslOut.f16[rt][idx + 2], mslOut.f16[rt][idx + 3]};
+          std::array<float, 4> a = {airOut.f16[rt][idx], airOut.f16[rt][idx + 1],
+                                    airOut.f16[rt][idx + 2], airOut.f16[rt][idx + 3]};
           if (injectColor && rt == 0u && x == 0u && y == 0u) a[0] += 0.25f;
           if (injectDiscard && rt == 0u && x == 0u && y == 0u) a = kPsSentinel;
           const bool mw = psWrittenF16(m);
           const bool aw = psWrittenF16(a);
           if (mw != aw) {
-            recordMismatch(rep, {sh.relPath, toHex64(sh.hash), sh.isVertex ? "vertex" : "pixel", sh.modelName,
-                                 seed, sh.isVertex ? "clip_mismatch" : "discard_mismatch", x, y,
-                                 "mrt" + std::to_string(rt), m, a, 1.0f});
+            recordMismatch(
+                rep, {sh.relPath, toHex64(sh.hash), sh.isVertex ? "vertex" : "pixel", sh.modelName,
+                      seed, sh.isVertex ? "clip_mismatch" : "discard_mismatch", x, y,
+                      "mrt" + std::to_string(rt), m, a, 1.0f});
             return false;
           }
           if (!mw) continue;
@@ -1278,20 +1527,23 @@ bool compareRenderOutputs(GateReport& rep,
                 ++rep.gpuDiff.bothNonFiniteEvents;
                 continue;
               }
-              recordMismatch(rep, {sh.relPath, toHex64(sh.hash), sh.isVertex ? "vertex" : "pixel", sh.modelName,
-                                   seed, "one_sided_nonfinite", x, y, "mrt" + std::to_string(rt), m, a, 1.0e9f});
+              recordMismatch(rep, {sh.relPath, toHex64(sh.hash), sh.isVertex ? "vertex" : "pixel",
+                                   sh.modelName, seed, "one_sided_nonfinite", x, y,
+                                   "mrt" + std::to_string(rt), m, a, 1.0e9f});
               return false;
             }
             const float diff = std::fabs(m[c] - a[c]);
-            const float limit = std::max(opts.absTol, opts.relTol * std::max(std::fabs(m[c]), std::fabs(a[c])));
+            const float limit =
+                std::max(opts.absTol, opts.relTol * std::max(std::fabs(m[c]), std::fabs(a[c])));
             maxD = std::max(maxD, diff);
             if (diff > limit) {
               ok = false;
             }
           }
           if (!ok) {
-            recordMismatch(rep, {sh.relPath, toHex64(sh.hash), sh.isVertex ? "vertex" : "pixel", sh.modelName,
-                                 seed, "rgba16f_delta", x, y, "mrt" + std::to_string(rt), m, a, maxD});
+            recordMismatch(
+                rep, {sh.relPath, toHex64(sh.hash), sh.isVertex ? "vertex" : "pixel", sh.modelName,
+                      seed, "rgba16f_delta", x, y, "mrt" + std::to_string(rt), m, a, maxD});
             return false;
           }
         }
@@ -1313,14 +1565,34 @@ bool compareRenderOutputs(GateReport& rep,
             ++rep.gpuDiff.bothNonFiniteEvents;
             continue;
           }
-          recordMismatch(rep, {sh.relPath, toHex64(sh.hash), "pixel", sh.modelName, seed,
-                               "one_sided_nonfinite", x, y, "depth", {md, 0, 0, 0}, {ad, 0, 0, 0}, 1.0e9f});
+          recordMismatch(rep, {sh.relPath,
+                               toHex64(sh.hash),
+                               "pixel",
+                               sh.modelName,
+                               seed,
+                               "one_sided_nonfinite",
+                               x,
+                               y,
+                               "depth",
+                               {md, 0, 0, 0},
+                               {ad, 0, 0, 0},
+                               1.0e9f});
           return false;
         }
         const float dd = std::fabs(md - ad);
         if (dd > 1.0e-4f) {
-          recordMismatch(rep, {sh.relPath, toHex64(sh.hash), "pixel", sh.modelName, seed,
-                               "depth_delta", x, y, "depth", {md, 0, 0, 0}, {ad, 0, 0, 0}, dd});
+          recordMismatch(rep, {sh.relPath,
+                               toHex64(sh.hash),
+                               "pixel",
+                               sh.modelName,
+                               seed,
+                               "depth_delta",
+                               x,
+                               y,
+                               "depth",
+                               {md, 0, 0, 0},
+                               {ad, 0, 0, 0},
+                               dd});
           return false;
         }
         if (rtCount == 0u && std::fabs(md - 1.0f) > 1.0e-5f) {
@@ -1332,19 +1604,19 @@ bool compareRenderOutputs(GateReport& rep,
   return ok;
 }
 
-bool saveBinaryArchive(id<MTLDevice> dev,
-                       MTLRenderPipelineDescriptor* desc,
-                       const fs::path& outPath,
-                       std::string& errOut) {
+bool saveBinaryArchive(id<MTLDevice> dev, MTLRenderPipelineDescriptor* desc,
+                       const fs::path& outPath, std::string& errOut) {
   NSError* err = nil;
   id<MTLBinaryArchive> archive =
       [dev newBinaryArchiveWithDescriptor:[MTLBinaryArchiveDescriptor new] error:&err];
   if (!archive) {
-    errOut = err ? [[err localizedDescription] UTF8String] : "newBinaryArchiveWithDescriptor failed";
+    errOut =
+        err ? [[err localizedDescription] UTF8String] : "newBinaryArchiveWithDescriptor failed";
     return false;
   }
   if (![archive addRenderPipelineFunctionsWithDescriptor:desc error:&err]) {
-    errOut = err ? [[err localizedDescription] UTF8String] : "addRenderPipelineFunctionsWithDescriptor failed";
+    errOut = err ? [[err localizedDescription] UTF8String]
+                 : "addRenderPipelineFunctionsWithDescriptor failed";
     return false;
   }
   NSURL* url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:outPath.c_str()]];
@@ -1355,8 +1627,7 @@ bool saveBinaryArchive(id<MTLDevice> dev,
   return true;
 }
 
-void runAgxBatchAudit(const GateOptions& opts,
-                      const std::vector<AgxPairSpec>& pairs,
+void runAgxBatchAudit(const GateOptions& opts, const std::vector<AgxPairSpec>& pairs,
                       GateReport& rep) {
   if (pairs.empty()) return;
   if (opts.extractorPath.empty() || opts.pythonPath.empty() || opts.disasmPath.empty()) {
@@ -1377,8 +1648,8 @@ void runAgxBatchAudit(const GateOptions& opts,
            << ", \"msl_arc\": \"" << jsonEscape(p.mslArcPath) << "\""
            << ", \"air_arc\": \"" << jsonEscape(p.airArcPath) << "\""
            << ", \"expect_mask\": " << (p.expectSampleMask ? "true" : "false")
-           << ", \"expect_zs\": " << (p.expectZsEmit ? "true" : "false")
-           << "}" << (i + 1u < pairs.size() ? "," : "") << "\n";
+           << ", \"expect_zs\": " << (p.expectZsEmit ? "true" : "false") << "}"
+           << (i + 1u < pairs.size() ? "," : "") << "\n";
     }
     mOut << "]\n";
   }
@@ -1586,9 +1857,11 @@ void writeReportJson(const fs::path& path, const GateReport& rep) {
       << "  \"fallback_histogram\": [\n";
   for (size_t i = 0; i < rep.fallbacks.size(); ++i) {
     const auto& fb = rep.fallbacks[i];
-    out << "    {\"reason\": \"" << jsonEscape(fb.reason) << "\", \"count\": " << fb.count << ", \"sample_hashes\": [";
+    out << "    {\"reason\": \"" << jsonEscape(fb.reason) << "\", \"count\": " << fb.count
+        << ", \"sample_hashes\": [";
     for (size_t h = 0; h < fb.sampleHashes.size(); ++h) {
-      out << "\"" << jsonEscape(fb.sampleHashes[h]) << "\"" << (h + 1u < fb.sampleHashes.size() ? ", " : "");
+      out << "\"" << jsonEscape(fb.sampleHashes[h]) << "\""
+          << (h + 1u < fb.sampleHashes.size() ? ", " : "");
     }
     out << "]}" << (i + 1u < rep.fallbacks.size() ? "," : "") << "\n";
   }
@@ -1625,10 +1898,12 @@ void writeReportJson(const fs::path& path, const GateReport& rep) {
         << "\"x\": " << m.x << ", "
         << "\"y\": " << m.y << ", "
         << "\"attachment\": \"" << jsonEscape(m.attachment) << "\", "
-        << "\"msl_rgba\": [" << m.mslRgba[0] << ", " << m.mslRgba[1] << ", " << m.mslRgba[2] << ", " << m.mslRgba[3] << "], "
-        << "\"air_rgba\": [" << m.airRgba[0] << ", " << m.airRgba[1] << ", " << m.airRgba[2] << ", " << m.airRgba[3] << "], "
-        << "\"max_delta\": " << m.maxDelta << "}"
-        << (i + 1u < rep.mismatches.size() ? "," : "") << "\n";
+        << "\"msl_rgba\": [" << m.mslRgba[0] << ", " << m.mslRgba[1] << ", " << m.mslRgba[2] << ", "
+        << m.mslRgba[3] << "], "
+        << "\"air_rgba\": [" << m.airRgba[0] << ", " << m.airRgba[1] << ", " << m.airRgba[2] << ", "
+        << m.airRgba[3] << "], "
+        << "\"max_delta\": " << m.maxDelta << "}" << (i + 1u < rep.mismatches.size() ? "," : "")
+        << "\n";
   }
   out << "  ]\n"
       << "}\n";
@@ -1644,43 +1919,73 @@ GateOptions parseArgs(int argc, char** argv) {
   };
   for (int i = 1; i < argc; ++i) {
     const std::string_view arg(argv[i]);
-    if (arg == "--dir") opts.dir = needVal(i, "--dir");
-    else if (arg == "--report-json") opts.reportJson = needVal(i, "--report-json");
-    else if (arg == "--synth-seeds") opts.synthSeeds = static_cast<u32>(std::stoul(needVal(i, "--synth-seeds")));
-    else if (arg == "--skip-gpu-diff") opts.skipGpuDiff = true;
-    else if (arg == "--rgba8-oracle") opts.rgba8Oracle = true;
-    else if (arg == "--abs-tol") opts.absTol = std::stof(needVal(i, "--abs-tol"));
-    else if (arg == "--rel-tol") opts.relTol = std::stof(needVal(i, "--rel-tol"));
-    else if (arg == "--min-air-coverage-pct") opts.minAirCoveragePct = std::stod(needVal(i, "--min-air-coverage-pct"));
-    else if (arg == "--allow-unmanifested") opts.allowUnmanifested = true;
-    else if (arg == "--write-manifest") opts.writeManifest = true;
-    else if (arg == "--strict-ingest") opts.strictIngest = true;
-    else if (arg == "--agx-audit") opts.agxAudit = true;
-    else if (arg == "--agx-all") { opts.agxAudit = true; opts.agxAll = true; }
-    else if (arg == "--agx-limit") { opts.agxAudit = true; opts.agxLimit = static_cast<u32>(std::stoul(needVal(i, "--agx-limit"))); }
-    else if (arg == "--extractor") opts.extractorPath = needVal(i, "--extractor");
-    else if (arg == "--python") opts.pythonPath = needVal(i, "--python");
-    else if (arg == "--disasm") opts.disasmPath = needVal(i, "--disasm");
+    if (arg == "--dir")
+      opts.dir = needVal(i, "--dir");
+    else if (arg == "--report-json")
+      opts.reportJson = needVal(i, "--report-json");
+    else if (arg == "--synth-seeds")
+      opts.synthSeeds = static_cast<u32>(std::stoul(needVal(i, "--synth-seeds")));
+    else if (arg == "--skip-gpu-diff")
+      opts.skipGpuDiff = true;
+    else if (arg == "--rgba8-oracle")
+      opts.rgba8Oracle = true;
+    else if (arg == "--abs-tol")
+      opts.absTol = std::stof(needVal(i, "--abs-tol"));
+    else if (arg == "--rel-tol")
+      opts.relTol = std::stof(needVal(i, "--rel-tol"));
+    else if (arg == "--min-air-coverage-pct")
+      opts.minAirCoveragePct = std::stod(needVal(i, "--min-air-coverage-pct"));
+    else if (arg == "--allow-unmanifested")
+      opts.allowUnmanifested = true;
+    else if (arg == "--write-manifest")
+      opts.writeManifest = true;
+    else if (arg == "--strict-ingest")
+      opts.strictIngest = true;
+    else if (arg == "--agx-audit")
+      opts.agxAudit = true;
+    else if (arg == "--agx-all") {
+      opts.agxAudit = true;
+      opts.agxAll = true;
+    } else if (arg == "--agx-limit") {
+      opts.agxAudit = true;
+      opts.agxLimit = static_cast<u32>(std::stoul(needVal(i, "--agx-limit")));
+    } else if (arg == "--extractor")
+      opts.extractorPath = needVal(i, "--extractor");
+    else if (arg == "--python")
+      opts.pythonPath = needVal(i, "--python");
+    else if (arg == "--disasm")
+      opts.disasmPath = needVal(i, "--disasm");
     else if (arg == "--filter-hash") {
       const std::string v = needVal(i, "--filter-hash");
       opts.filterHash = std::stoull(v, nullptr, 0);
-    } else if (arg == "--limit") opts.limit = static_cast<u32>(std::stoul(needVal(i, "--limit")));
+    } else if (arg == "--limit")
+      opts.limit = static_cast<u32>(std::stoul(needVal(i, "--limit")));
     else if (arg == "--shard") {
       const std::string v = needVal(i, "--shard");
       const auto sl = v.find('/');
       if (sl == std::string::npos) throw std::runtime_error("invalid --shard k/m format");
       opts.shardIndex = static_cast<u32>(std::stoul(v.substr(0, sl)));
       opts.shardCount = std::max(1u, static_cast<u32>(std::stoul(v.substr(sl + 1))));
-    } else if (arg == "--bundle-id") opts.bundleId = needVal(i, "--bundle-id");
-    else if (arg == "--app-id") opts.appId = needVal(i, "--app-id");
-    else if (arg == "--scene") opts.scene = needVal(i, "--scene");
-    else if (arg == "--wine-id") opts.wineId = needVal(i, "--wine-id");
-    else if (arg == "--source-kind") opts.sourceKind = needVal(i, "--source-kind");
-    else if (arg == "--license-scope") opts.licenseScope = needVal(i, "--license-scope");
-    else if (arg == "--git-sha") opts.gitSha = needVal(i, "--git-sha");
-    else if (arg == "--capture-cmd") opts.captureCmd = needVal(i, "--capture-cmd");
-    else if (arg == "--notes") opts.notes = needVal(i, "--notes");
-    else if (arg == "--selftest-inject-mismatch") opts.injectMismatch = needVal(i, "--selftest-inject-mismatch");
+    } else if (arg == "--bundle-id")
+      opts.bundleId = needVal(i, "--bundle-id");
+    else if (arg == "--app-id")
+      opts.appId = needVal(i, "--app-id");
+    else if (arg == "--scene")
+      opts.scene = needVal(i, "--scene");
+    else if (arg == "--wine-id")
+      opts.wineId = needVal(i, "--wine-id");
+    else if (arg == "--source-kind")
+      opts.sourceKind = needVal(i, "--source-kind");
+    else if (arg == "--license-scope")
+      opts.licenseScope = needVal(i, "--license-scope");
+    else if (arg == "--git-sha")
+      opts.gitSha = needVal(i, "--git-sha");
+    else if (arg == "--capture-cmd")
+      opts.captureCmd = needVal(i, "--capture-cmd");
+    else if (arg == "--notes")
+      opts.notes = needVal(i, "--notes");
+    else if (arg == "--selftest-inject-mismatch")
+      opts.injectMismatch = needVal(i, "--selftest-inject-mismatch");
     else {
       throw std::runtime_error(std::string("unknown option: ") + std::string(arg));
     }
@@ -1763,8 +2068,8 @@ int runBatchGate(const GateOptions& opts) {
       continue;
     }
     seenByHash[hash] = uniqueShaders.size();
-    uniqueShaders.push_back(DiscoveredShader{
-        rel, hash, std::move(bytes), isVs, maj, min, shaderModelName(isVs, maj, min)});
+    uniqueShaders.push_back(DiscoveredShader{rel, hash, std::move(bytes), isVs, maj, min,
+                                             shaderModelName(isVs, maj, min)});
     bumpStageCount(rep.stages, isVs, maj, min);
   }
   rep.uniqueShaders = uniqueShaders.size();
@@ -1814,7 +2119,8 @@ int runBatchGate(const GateOptions& opts) {
     ref.bytecode.hash = sh.hash;
     ref.hash = sh.hash;
 
-    const auto decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(ref, sh.isVertex, DrawDesc{});
+    const auto decoded =
+        dxmt9::translator::test::decodeD3DBytecodeForTest(ref, sh.isVertex, DrawDesc{});
     if (decoded.instructions.empty()) {
       ++rep.decodeFailed;
       continue;
@@ -1837,7 +2143,8 @@ int runBatchGate(const GateOptions& opts) {
     ++rep.ssaVerified;
 
     const AirEmitResult standalone = emitSsaIrToMetallib(ir, {.abiMode = AirAbiMode::Standalone});
-    const AirEmitResult runtimeDirect = emitSsaIrToMetallib(ir, {.abiMode = AirAbiMode::RuntimeDirect});
+    const AirEmitResult runtimeDirect =
+        emitSsaIrToMetallib(ir, {.abiMode = AirAbiMode::RuntimeDirect});
     if ((!standalone.ok && !standalone.metallibBytes.empty()) ||
         (!runtimeDirect.ok && !runtimeDirect.metallibBytes.empty())) {
       ++rep.failClosedViolations;
@@ -1856,10 +2163,10 @@ int runBatchGate(const GateOptions& opts) {
     NSString* rtName = sh.isVertex ? @"dxmt9_vs" : @"dxmt9_fs";
     id<MTLFunction> fnStandalone = libStandalone ? [libStandalone newFunctionWithName:stName] : nil;
     id<MTLFunction> fnRuntime = libRuntime ? [libRuntime newFunctionWithName:rtName] : nil;
-    const MTLFunctionType expectedType = sh.isVertex ? MTLFunctionTypeVertex : MTLFunctionTypeFragment;
+    const MTLFunctionType expectedType =
+        sh.isVertex ? MTLFunctionTypeVertex : MTLFunctionTypeFragment;
     if (!libStandalone || !libRuntime || !fnStandalone || !fnRuntime ||
-        [fnStandalone functionType] != expectedType ||
-        [fnRuntime functionType] != expectedType) {
+        [fnStandalone functionType] != expectedType || [fnRuntime functionType] != expectedType) {
       ++rep.airLoadMismatch;
       continue;
     }
@@ -1873,14 +2180,34 @@ int runBatchGate(const GateOptions& opts) {
     std::string mslErr;
     id<MTLLibrary> mslLib = compileMsl(gpu.dev, mslSrc, mslErr);
     if (!mslLib) {
-      recordMismatch(rep, {sh.relPath, toHex64(sh.hash), sh.isVertex ? "vertex" : "pixel", sh.modelName,
-                           0u, "msl_compile_error", 0u, 0u, "oracle:" + mslErr, {}, {}, 0.0f});
+      recordMismatch(rep, {sh.relPath,
+                           toHex64(sh.hash),
+                           sh.isVertex ? "vertex" : "pixel",
+                           sh.modelName,
+                           0u,
+                           "msl_compile_error",
+                           0u,
+                           0u,
+                           "oracle:" + mslErr,
+                           {},
+                           {},
+                           0.0f});
       continue;
     }
     id<MTLFunction> mslFn = [mslLib newFunctionWithName:stName];
     if (!mslFn) {
-      recordMismatch(rep, {sh.relPath, toHex64(sh.hash), sh.isVertex ? "vertex" : "pixel", sh.modelName,
-                           0u, "msl_missing_entry", 0u, 0u, "oracle", {}, {}, 0.0f});
+      recordMismatch(rep, {sh.relPath,
+                           toHex64(sh.hash),
+                           sh.isVertex ? "vertex" : "pixel",
+                           sh.modelName,
+                           0u,
+                           "msl_missing_entry",
+                           0u,
+                           0u,
+                           "oracle",
+                           {},
+                           {},
+                           0.0f});
       continue;
     }
 
@@ -1916,12 +2243,14 @@ int runBatchGate(const GateOptions& opts) {
       }
     }
 
-    auto buildPipelineDesc = [&](id<MTLFunction> subFn, bool useRgba8) -> MTLRenderPipelineDescriptor* {
+    auto buildPipelineDesc = [&](id<MTLFunction> subFn,
+                                 bool useRgba8) -> MTLRenderPipelineDescriptor* {
       MTLRenderPipelineDescriptor* desc = [MTLRenderPipelineDescriptor new];
       desc.vertexFunction = sh.isVertex ? subFn : compFn;
       desc.fragmentFunction = sh.isVertex ? compFn : subFn;
       for (u32 i = 0; i < rtCount; ++i) {
-        desc.colorAttachments[i].pixelFormat = useRgba8 ? MTLPixelFormatRGBA8Unorm : MTLPixelFormatRGBA16Float;
+        desc.colorAttachments[i].pixelFormat =
+            useRgba8 ? MTLPixelFormatRGBA8Unorm : MTLPixelFormatRGBA16Float;
       }
       if (!sh.isVertex && hasDepthOut) {
         desc.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
@@ -1964,9 +2293,9 @@ int runBatchGate(const GateOptions& opts) {
       std::string aErr1, aErr2;
       if (saveBinaryArchive(gpu.dev, mslDescF16, mslArc, aErr1) &&
           saveBinaryArchive(gpu.dev, airDescF16, airArc, aErr2)) {
-        agxPairs.push_back(AgxPairSpec{
-            idx, sh.relPath, toHex64(sh.hash), sh.isVertex ? "vertex" : "fragment", sh.modelName,
-            mslArc.string(), airArc.string(), !sh.isVertex, hasDepthOut});
+        agxPairs.push_back(
+            AgxPairSpec{idx, sh.relPath, toHex64(sh.hash), sh.isVertex ? "vertex" : "fragment",
+                        sh.modelName, mslArc.string(), airArc.string(), !sh.isVertex, hasDepthOut});
       }
     }
 
@@ -1975,16 +2304,38 @@ int runBatchGate(const GateOptions& opts) {
     }
 
     NSError* psoErr = nil;
-    id<MTLRenderPipelineState> mslPso = [gpu.dev newRenderPipelineStateWithDescriptor:mslDescF16 error:&psoErr];
+    id<MTLRenderPipelineState> mslPso = [gpu.dev newRenderPipelineStateWithDescriptor:mslDescF16
+                                                                                error:&psoErr];
     if (!mslPso) {
-      recordMismatch(rep, {sh.relPath, toHex64(sh.hash), sh.isVertex ? "vertex" : "pixel", sh.modelName,
-                           0u, "msl_pso_error", 0u, 0u, "oracle", {}, {}, 0.0f});
+      recordMismatch(rep, {sh.relPath,
+                           toHex64(sh.hash),
+                           sh.isVertex ? "vertex" : "pixel",
+                           sh.modelName,
+                           0u,
+                           "msl_pso_error",
+                           0u,
+                           0u,
+                           "oracle",
+                           {},
+                           {},
+                           0.0f});
       continue;
     }
-    id<MTLRenderPipelineState> airPso = [gpu.dev newRenderPipelineStateWithDescriptor:airDescF16 error:&psoErr];
+    id<MTLRenderPipelineState> airPso = [gpu.dev newRenderPipelineStateWithDescriptor:airDescF16
+                                                                                error:&psoErr];
     if (!airPso) {
-      recordMismatch(rep, {sh.relPath, toHex64(sh.hash), sh.isVertex ? "vertex" : "pixel", sh.modelName,
-                           0u, "air_pso_error", 0u, 0u, "air", {}, {}, 0.0f});
+      recordMismatch(rep, {sh.relPath,
+                           toHex64(sh.hash),
+                           sh.isVertex ? "vertex" : "pixel",
+                           sh.modelName,
+                           0u,
+                           "air_pso_error",
+                           0u,
+                           0u,
+                           "air",
+                           {},
+                           {},
+                           0.0f});
       continue;
     }
 
@@ -2004,7 +2355,8 @@ int runBatchGate(const GateOptions& opts) {
           RenderedOutputs mslOut{}, airOut{};
           renderStagePass(gpu, mslPso, true, rtCount, false, false, ir, consts, mslOut);
           renderStagePass(gpu, airPso, true, rtCount, false, false, ir, consts, airOut);
-          if (!compareRenderOutputs(rep, opts, sh, seed, rtCount, false, false, mslOut, airOut, seedWritten)) {
+          if (!compareRenderOutputs(rep, opts, sh, seed, rtCount, false, false, mslOut, airOut,
+                                    seedWritten)) {
             allSeedsOk = false;
             break;
           }
@@ -2016,7 +2368,8 @@ int runBatchGate(const GateOptions& opts) {
         RenderedOutputs mslOut{}, airOut{};
         renderStagePass(gpu, mslPso, false, rtCount, false, hasDepthOut, ir, consts, mslOut);
         renderStagePass(gpu, airPso, false, rtCount, false, hasDepthOut, ir, consts, airOut);
-        if (!compareRenderOutputs(rep, opts, sh, seed, rtCount, false, hasDepthOut, mslOut, airOut, seedWritten)) {
+        if (!compareRenderOutputs(rep, opts, sh, seed, rtCount, false, hasDepthOut, mslOut, airOut,
+                                  seedWritten)) {
           allSeedsOk = false;
           break;
         }
@@ -2025,11 +2378,23 @@ int runBatchGate(const GateOptions& opts) {
         if (opts.rgba8Oracle && seed == 0u) {
           MTLRenderPipelineDescriptor* m8 = buildPipelineDesc(mslFn, true);
           MTLRenderPipelineDescriptor* a8 = buildPipelineDesc(fnStandalone, true);
-          id<MTLRenderPipelineState> mp8 = [gpu.dev newRenderPipelineStateWithDescriptor:m8 error:&psoErr];
-          id<MTLRenderPipelineState> ap8 = [gpu.dev newRenderPipelineStateWithDescriptor:a8 error:&psoErr];
+          id<MTLRenderPipelineState> mp8 = [gpu.dev newRenderPipelineStateWithDescriptor:m8
+                                                                                   error:&psoErr];
+          id<MTLRenderPipelineState> ap8 = [gpu.dev newRenderPipelineStateWithDescriptor:a8
+                                                                                   error:&psoErr];
           if (!mp8 || !ap8) {
-            recordMismatch(rep, {sh.relPath, toHex64(sh.hash), "pixel", sh.modelName, seed,
-                                 "rgba8_pso_error", 0u, 0u, "mrt0_u8", {}, {}, 0.0f});
+            recordMismatch(rep, {sh.relPath,
+                                 toHex64(sh.hash),
+                                 "pixel",
+                                 sh.modelName,
+                                 seed,
+                                 "rgba8_pso_error",
+                                 0u,
+                                 0u,
+                                 "mrt0_u8",
+                                 {},
+                                 {},
+                                 0.0f});
             allSeedsOk = false;
             break;
           }
@@ -2037,7 +2402,8 @@ int runBatchGate(const GateOptions& opts) {
           renderStagePass(gpu, mp8, false, rtCount, true, hasDepthOut, ir, consts, m8Out);
           renderStagePass(gpu, ap8, false, rtCount, true, hasDepthOut, ir, consts, a8Out);
           u64 u8W = 0u;
-          if (!compareRenderOutputs(rep, opts, sh, seed, rtCount, true, hasDepthOut, m8Out, a8Out, u8W)) {
+          if (!compareRenderOutputs(rep, opts, sh, seed, rtCount, true, hasDepthOut, m8Out, a8Out,
+                                    u8W)) {
             allSeedsOk = false;
             break;
           }
@@ -2057,7 +2423,8 @@ int runBatchGate(const GateOptions& opts) {
       const VmResult vmPost = evalSsaIrVm(ir, vmInputs, consts, constBools);
       if (vmPre.ok && vmPost.ok) {
         ++rep.gpuDiff.vmChecked;
-        bool vmOk = (vmPre.discarded == vmPost.discarded) && (vmPre.outputs.size() == vmPost.outputs.size());
+        bool vmOk = (vmPre.discarded == vmPost.discarded) &&
+                    (vmPre.outputs.size() == vmPost.outputs.size());
         if (opts.injectMismatch == "vs") vmOk = false;
         if (vmOk) {
           for (const auto& [outId, mVal] : vmPre.outputs) {
@@ -2078,8 +2445,18 @@ int runBatchGate(const GateOptions& opts) {
         }
         if (!vmOk) {
           allSeedsOk = false;
-          recordMismatch(rep, {sh.relPath, toHex64(sh.hash), "vertex", sh.modelName, 0u,
-                               "vm_mismatch", 0u, 0u, "vs_vm", {}, {}, 1.0f});
+          recordMismatch(rep, {sh.relPath,
+                               toHex64(sh.hash),
+                               "vertex",
+                               sh.modelName,
+                               0u,
+                               "vm_mismatch",
+                               0u,
+                               0u,
+                               "vs_vm",
+                               {},
+                               {},
+                               1.0f});
         }
       }
     }
@@ -2116,24 +2493,21 @@ int runBatchGate(const GateOptions& opts) {
     writeReportJson(fs::path(opts.reportJson), rep);
   }
 
-  const double coveragePct = decodedShaders > 0u
-                                 ? (100.0 * static_cast<double>(rep.airEmitted) / static_cast<double>(decodedShaders))
-                                 : 0.0;
+  const double coveragePct =
+      decodedShaders > 0u
+          ? (100.0 * static_cast<double>(rep.airEmitted) / static_cast<double>(decodedShaders))
+          : 0.0;
   std::cout << "d3dbc-batch-gate:"
-            << " total_bin=" << rep.totalBinFiles
-            << " unique=" << rep.uniqueShaders
-            << " decoded=" << decodedShaders
-            << " ssa_verified=" << rep.ssaVerified
-            << " air_emitted=" << rep.airEmitted
-            << " (" << coveragePct << "%)"
+            << " total_bin=" << rep.totalBinFiles << " unique=" << rep.uniqueShaders
+            << " decoded=" << decodedShaders << " ssa_verified=" << rep.ssaVerified
+            << " air_emitted=" << rep.airEmitted << " (" << coveragePct << "%)"
             << " air_load_mismatch=" << rep.airLoadMismatch
             << " fail_closed_violations=" << rep.failClosedViolations
             << " gpu_attempted=" << rep.gpuDiff.attempted
             << " gpu_passed=" << rep.gpuDiff.nonVacuousPassed
             << " vs_clipped=" << rep.gpuDiff.vsVacuousClipped
             << " all_discarded=" << rep.gpuDiff.allDiscardedBoth
-            << " vm_checked=" << rep.gpuDiff.vmChecked
-            << " mismatches=" << rep.totalMismatchCount
+            << " vm_checked=" << rep.gpuDiff.vmChecked << " mismatches=" << rep.totalMismatchCount
             << "\n";
 
   if (rep.airLoadMismatch != 0u || rep.failClosedViolations != 0u || rep.totalMismatchCount != 0u ||

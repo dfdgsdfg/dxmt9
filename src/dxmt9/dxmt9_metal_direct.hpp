@@ -49,13 +49,11 @@ inline id<MTLEvent> mtlEvent(obj_handle_t h) noexcept {
   return (__bridge id<MTLEvent>)(void*)h;
 }
 
-inline id<MTLRenderPipelineState> mtlRenderPipeline(
-    WMT::RenderPipelineState pso) noexcept {
+inline id<MTLRenderPipelineState> mtlRenderPipeline(WMT::RenderPipelineState pso) noexcept {
   return (__bridge id<MTLRenderPipelineState>)(void*)pso.handle;
 }
 
-inline id<MTLDepthStencilState> mtlDepthStencil(
-    WMT::DepthStencilState dss) noexcept {
+inline id<MTLDepthStencilState> mtlDepthStencil(WMT::DepthStencilState dss) noexcept {
   return (__bridge id<MTLDepthStencilState>)(void*)dss.handle;
 }
 
@@ -104,8 +102,8 @@ inline WMT::Reference<WmtType> adoptAutoreleasedRetained(ObjCType obj) noexcept 
   if (!obj) {
     return WMT::Reference<WmtType>{};
   }
-  return WMT::Reference<WmtType>(static_cast<obj_handle_t>(
-      reinterpret_cast<std::uintptr_t>((__bridge void*)[obj retain])));
+  return WMT::Reference<WmtType>(
+      static_cast<obj_handle_t>(reinterpret_cast<std::uintptr_t>((__bridge void*)[obj retain])));
 }
 
 template <typename WmtType, typename ObjCType>
@@ -113,8 +111,8 @@ inline WMT::Reference<WmtType> adoptNewRetained(ObjCType obj) noexcept {
   if (!obj) {
     return WMT::Reference<WmtType>{};
   }
-  return WMT::Reference<WmtType>(static_cast<obj_handle_t>(
-      reinterpret_cast<std::uintptr_t>((__bridge void*)obj)));
+  return WMT::Reference<WmtType>(
+      static_cast<obj_handle_t>(reinterpret_cast<std::uintptr_t>((__bridge void*)obj)));
 }
 
 // Writes tier-2 Direct Argument Buffer slots using direct ObjC calls
@@ -127,8 +125,8 @@ struct DirectArgbufWriterObjC {
 
   void writeSlot(std::uint32_t slotIndex, std::uint64_t value) const noexcept {
     if (!base) return;
-    std::memcpy(base + static_cast<std::size_t>(slotIndex) * sizeof(std::uint64_t),
-                &value, sizeof(value));
+    std::memcpy(base + static_cast<std::size_t>(slotIndex) * sizeof(std::uint64_t), &value,
+                sizeof(value));
   }
 
   void writeBuffer(std::uint32_t slotIndex, WMT::Buffer buffer,
@@ -137,8 +135,7 @@ struct DirectArgbufWriterObjC {
       writeSlot(slotIndex, 0u);
       return;
     }
-    const std::uint64_t addr =
-        static_cast<std::uint64_t>([mtlBuffer(buffer) gpuAddress]) + offset;
+    const std::uint64_t addr = static_cast<std::uint64_t>([mtlBuffer(buffer) gpuAddress]) + offset;
     writeSlot(slotIndex, addr);
   }
 
@@ -147,18 +144,15 @@ struct DirectArgbufWriterObjC {
       writeSlot(slotIndex, 0u);
       return;
     }
-    writeSlot(slotIndex, static_cast<std::uint64_t>(
-                             [mtlTexture(texture) gpuResourceID]._impl));
+    writeSlot(slotIndex, static_cast<std::uint64_t>([mtlTexture(texture) gpuResourceID]._impl));
   }
 
-  void writeSampler(std::uint32_t slotIndex,
-                    WMT::SamplerState sampler) const noexcept {
+  void writeSampler(std::uint32_t slotIndex, WMT::SamplerState sampler) const noexcept {
     if (!sampler.handle) {
       writeSlot(slotIndex, 0u);
       return;
     }
-    writeSlot(slotIndex, static_cast<std::uint64_t>(
-                             [mtlSampler(sampler) gpuResourceID]._impl));
+    writeSlot(slotIndex, static_cast<std::uint64_t>([mtlSampler(sampler) gpuResourceID]._impl));
   }
 };
 
@@ -166,8 +160,7 @@ inline MTLPixelFormat toMtlPixelFormat(enum WMTPixelFormat format) noexcept {
   return static_cast<MTLPixelFormat>(format & ~WMTPixelFormatCustomSwizzle);
 }
 
-inline MTLTextureDescriptor* newMtlTextureDescriptor(
-    const WMTTextureInfo& info) noexcept {
+inline MTLTextureDescriptor* newMtlTextureDescriptor(const WMTTextureInfo& info) noexcept {
   MTLTextureDescriptor* desc = [[MTLTextureDescriptor alloc] init];
   if (!desc) {
     return nil;
@@ -185,18 +178,15 @@ inline MTLTextureDescriptor* newMtlTextureDescriptor(
   return desc;
 }
 
-inline WMT::Reference<WMT::Buffer> newBufferDirect(
-    WMT::Device device,
-    std::size_t length,
-    MTLResourceOptions options,
-    void** outContents = nullptr) noexcept {
+inline WMT::Reference<WMT::Buffer> newBufferDirect(WMT::Device device, std::size_t length,
+                                                   MTLResourceOptions options,
+                                                   void** outContents = nullptr) noexcept {
   if (!device) {
     if (outContents) *outContents = nullptr;
     return {};
   }
-  id<MTLBuffer> buf = [mtlDevice(device)
-      newBufferWithLength:static_cast<NSUInteger>(length)
-                  options:options];
+  id<MTLBuffer> buf =
+      [mtlDevice(device) newBufferWithLength:static_cast<NSUInteger>(length) options:options];
   if (!buf) {
     if (outContents) *outContents = nullptr;
     return {};
@@ -207,24 +197,20 @@ inline WMT::Reference<WMT::Buffer> newBufferDirect(
   return adoptNewRetained<WMT::Buffer>(buf);
 }
 
-inline WMT::Reference<WMT::Buffer> newBufferWithBytesDirect(
-    WMT::Device device,
-    const void* bytes,
-    std::size_t length,
-    MTLResourceOptions options) noexcept {
+inline WMT::Reference<WMT::Buffer> newBufferWithBytesDirect(WMT::Device device, const void* bytes,
+                                                            std::size_t length,
+                                                            MTLResourceOptions options) noexcept {
   if (!device || !bytes) {
     return {};
   }
-  id<MTLBuffer> buf = [mtlDevice(device)
-      newBufferWithBytes:bytes
-                  length:static_cast<NSUInteger>(length)
-                 options:options];
+  id<MTLBuffer> buf = [mtlDevice(device) newBufferWithBytes:bytes
+                                                     length:static_cast<NSUInteger>(length)
+                                                    options:options];
   return adoptNewRetained<WMT::Buffer>(buf);
 }
 
-inline WMT::Reference<WMT::Texture> newTextureDirect(
-    WMT::Device device,
-    const WMTTextureInfo& info) noexcept {
+inline WMT::Reference<WMT::Texture> newTextureDirect(WMT::Device device,
+                                                     const WMTTextureInfo& info) noexcept {
   if (!device) {
     return {};
   }
@@ -238,52 +224,41 @@ inline WMT::Reference<WMT::Texture> newTextureDirect(
 }
 
 inline WMT::Reference<WMT::Texture> newTextureViewDirect(
-    WMT::Texture parent,
-    enum WMTPixelFormat format,
-    enum WMTTextureType textureType,
-    uint16_t levelStart,
-    uint16_t levelCount,
-    uint16_t sliceStart,
-    uint16_t sliceCount,
+    WMT::Texture parent, enum WMTPixelFormat format, enum WMTTextureType textureType,
+    uint16_t levelStart, uint16_t levelCount, uint16_t sliceStart, uint16_t sliceCount,
     struct WMTTextureSwizzleChannels swizzle) noexcept {
   if (!parent) {
     return {};
   }
   MTLTextureSwizzleChannels mtlSwizzle = MTLTextureSwizzleChannelsMake(
-      static_cast<MTLTextureSwizzle>(swizzle.r),
-      static_cast<MTLTextureSwizzle>(swizzle.g),
-      static_cast<MTLTextureSwizzle>(swizzle.b),
-      static_cast<MTLTextureSwizzle>(swizzle.a));
+      static_cast<MTLTextureSwizzle>(swizzle.r), static_cast<MTLTextureSwizzle>(swizzle.g),
+      static_cast<MTLTextureSwizzle>(swizzle.b), static_cast<MTLTextureSwizzle>(swizzle.a));
   if (format & WMTPixelFormatRGB1Swizzle) {
     mtlSwizzle.alpha = MTLTextureSwizzleOne;
   } else if (format & WMTPixelFormatR001Swizzle) {
-    mtlSwizzle = MTLTextureSwizzleChannelsMake(
-        static_cast<MTLTextureSwizzle>(swizzle.r),
-        MTLTextureSwizzleZero, MTLTextureSwizzleZero, MTLTextureSwizzleOne);
+    mtlSwizzle = MTLTextureSwizzleChannelsMake(static_cast<MTLTextureSwizzle>(swizzle.r),
+                                               MTLTextureSwizzleZero, MTLTextureSwizzleZero,
+                                               MTLTextureSwizzleOne);
   } else if (format & WMTPixelFormat0R01Swizzle) {
-    mtlSwizzle = MTLTextureSwizzleChannelsMake(
-        MTLTextureSwizzleOne, static_cast<MTLTextureSwizzle>(swizzle.r),
-        MTLTextureSwizzleOne, MTLTextureSwizzleOne);
+    mtlSwizzle = MTLTextureSwizzleChannelsMake(MTLTextureSwizzleOne,
+                                               static_cast<MTLTextureSwizzle>(swizzle.r),
+                                               MTLTextureSwizzleOne, MTLTextureSwizzleOne);
   } else if (format & WMTPixelFormatGBARSwizzle) {
     mtlSwizzle = MTLTextureSwizzleChannelsMake(
-        static_cast<MTLTextureSwizzle>(swizzle.g),
-        static_cast<MTLTextureSwizzle>(swizzle.b),
-        static_cast<MTLTextureSwizzle>(swizzle.a),
-        static_cast<MTLTextureSwizzle>(swizzle.r));
+        static_cast<MTLTextureSwizzle>(swizzle.g), static_cast<MTLTextureSwizzle>(swizzle.b),
+        static_cast<MTLTextureSwizzle>(swizzle.a), static_cast<MTLTextureSwizzle>(swizzle.r));
   }
-  id<MTLTexture> view = [mtlTexture(parent)
-      newTextureViewWithPixelFormat:toMtlPixelFormat(format)
-                        textureType:static_cast<MTLTextureType>(textureType)
-                             levels:NSMakeRange(levelStart, levelCount)
-                             slices:NSMakeRange(sliceStart, sliceCount)
-                            swizzle:mtlSwizzle];
+  id<MTLTexture> view =
+      [mtlTexture(parent) newTextureViewWithPixelFormat:toMtlPixelFormat(format)
+                                            textureType:static_cast<MTLTextureType>(textureType)
+                                                 levels:NSMakeRange(levelStart, levelCount)
+                                                 slices:NSMakeRange(sliceStart, sliceCount)
+                                                swizzle:mtlSwizzle];
   return adoptNewRetained<WMT::Texture>(view);
 }
 
 inline WMT::Reference<WMT::SamplerState> newSamplerStateDirect(
-    WMT::Device device,
-    const WMTSamplerInfo& info,
-    std::uint64_t* outGpuId = nullptr) noexcept {
+    WMT::Device device, const WMTSamplerInfo& info, std::uint64_t* outGpuId = nullptr) noexcept {
   if (!device) {
     if (outGpuId) *outGpuId = 0u;
     return {};
@@ -316,15 +291,13 @@ inline WMT::Reference<WMT::SamplerState> newSamplerStateDirect(
     return {};
   }
   if (outGpuId) {
-    *outGpuId = supportArgbuf
-        ? static_cast<std::uint64_t>([s gpuResourceID]._impl) : 0u;
+    *outGpuId = supportArgbuf ? static_cast<std::uint64_t>([s gpuResourceID]._impl) : 0u;
   }
   return adoptNewRetained<WMT::SamplerState>(s);
 }
 
 inline WMT::Reference<WMT::DepthStencilState> newDepthStencilStateDirect(
-    WMT::Device device,
-    const WMTDepthStencilInfo& info) noexcept {
+    WMT::Device device, const WMTDepthStencilInfo& info) noexcept {
   if (!device) {
     return {};
   }
@@ -369,9 +342,8 @@ struct FragmentFunctionConstants {
   bool fogActive = false;
 };
 
-inline WMT::Reference<WMT::Function> newFunctionDirect(
-    WMT::Library library,
-    const char* name) noexcept {
+inline WMT::Reference<WMT::Function> newFunctionDirect(WMT::Library library,
+                                                       const char* name) noexcept {
   if (!library || !name) {
     return {};
   }
@@ -383,9 +355,7 @@ inline WMT::Reference<WMT::Function> newFunctionDirect(
 }
 
 inline WMT::Reference<WMT::Function> newFunctionWithConstantsDirect(
-    WMT::Library library,
-    const char* name,
-    const FragmentFunctionConstants& fc) noexcept {
+    WMT::Library library, const char* name, const FragmentFunctionConstants& fc) noexcept {
   if (!library || !name) {
     return {};
   }
@@ -405,17 +375,15 @@ inline WMT::Reference<WMT::Function> newFunctionWithConstantsDirect(
     [cv setConstantValue:&alphaTest type:MTLDataTypeBool atIndex:1];
     [cv setConstantValue:&fog type:MTLDataTypeBool atIndex:2];
     NSError* error = nil;
-    id<MTLFunction> fn = [mtlLibrary(library) newFunctionWithName:nsName
-                                                   constantValues:cv
-                                                            error:&error];
+    id<MTLFunction> fn =
+        [mtlLibrary(library) newFunctionWithName:nsName constantValues:cv error:&error];
     [cv release];
     return adoptNewRetained<WMT::Function>(fn);
   }
 }
 
 inline WMT::Reference<WMT::RenderPipelineState> newTileRenderPipelineStateDirect(
-    WMT::Device device,
-    const WMTTileRenderPipelineDescriptor& descIn) noexcept {
+    WMT::Device device, const WMTTileRenderPipelineDescriptor& descIn) noexcept {
   if (!device) {
     return {};
   }
@@ -454,8 +422,7 @@ inline WMT::Reference<WMT::RenderPipelineState> newTileRenderPipelineStateDirect
   return adoptNewRetained<WMT::RenderPipelineState>(pso);
 }
 
-inline void setPipelineLabelDirect(WMT::RenderPipelineState pso,
-                                   NSString* label) noexcept {
+inline void setPipelineLabelDirect(WMT::RenderPipelineState pso, NSString* label) noexcept {
   if (!pso.handle || !label) return;
   id obj = (__bridge id)(void*)pso.handle;
   if ([obj respondsToSelector:@selector(setLabel:)]) {

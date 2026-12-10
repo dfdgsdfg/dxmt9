@@ -19,11 +19,10 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters, bool si
   cachedQueryAdapter_ = lookupDirectQueryIssueAdapter(queue_);
   cachedPresentAdapter_ = lookupDirectPresentDescAdapter(queue_);
   const std::uint64_t newEpoch = cachedDrawAdapter_.metadataEpoch
-      ? cachedDrawAdapter_.metadataEpoch(cachedDrawAdapter_.userdata)
-      : 0u;
-  const bool retainMetadata = newEpoch != 0u &&
-      newEpoch == lastMetadataEpoch_ &&
-      cachedDrawAdapter_.userdata == lastMetadataUserdata_;
+                                     ? cachedDrawAdapter_.metadataEpoch(cachedDrawAdapter_.userdata)
+                                     : 0u;
+  const bool retainMetadata = newEpoch != 0u && newEpoch == lastMetadataEpoch_ &&
+                              cachedDrawAdapter_.userdata == lastMetadataUserdata_;
   lastMetadataUserdata_ = cachedDrawAdapter_.userdata;
   lastMetadataEpoch_ = newEpoch;
   chunkSnapshotsBound_ = false;
@@ -113,15 +112,12 @@ bool MetalDirectBackendOps::ensureActiveCommandBuffer() {
 }
 
 void MetalDirectBackendOps::resolveOcclusionContributions(
-    const std::vector<OcclusionContribution>& contributions,
-    bool completedOk) noexcept {
+    const std::vector<OcclusionContribution>& contributions, bool completedOk) noexcept {
   for (const auto& c : contributions) {
     if (!completedOk) c.scope->fail();
     for (std::size_t i = 0; i < c.scope->count; ++i) {
-      if (completedOk)
-        c.scope->results[i]->add(*c.samples);
-      if (c.scope->results[i]->pending.fetch_sub(
-              1, std::memory_order_acq_rel) == 1u) {
+      if (completedOk) c.scope->results[i]->add(*c.samples);
+      if (c.scope->results[i]->pending.fetch_sub(1, std::memory_order_acq_rel) == 1u) {
         c.scope->results[i]->publishToSharedSlot();
       }
     }
@@ -144,8 +140,7 @@ void MetalDirectBackendOps::returnVisibilityBuffersToPool(
 }
 
 void MetalDirectBackendOps::pinInlineStagingResidency(
-    ResidencySetTracker& residency,
-    const resources::Pool::StagingCopy& sc) noexcept {
+    ResidencySetTracker& residency, const resources::Pool::StagingCopy& sc) noexcept {
   if (sc.stagingTexture.handle) {
     residency.addAllocation(sc.stagingTexture.handle);
   }
@@ -157,8 +152,7 @@ void MetalDirectBackendOps::pinInlineStagingResidency(
 }
 
 void MetalDirectBackendOps::unpinInlineStagingResidency(
-    ResidencySetTracker& residency,
-    std::vector<resources::Pool::StagingCopy>& copies) noexcept {
+    ResidencySetTracker& residency, std::vector<resources::Pool::StagingCopy>& copies) noexcept {
   for (const auto& sc : copies) {
     if (sc.stagingTexture.handle) {
       residency.removeAllocation(sc.stagingTexture.handle);
@@ -204,25 +198,25 @@ bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
   retireCbRingSpans(0u, false, false);
   queue_.commitResidencySetIfDirty();
   queue_.noteOrphanBlitSubmitted();
-  lastCommittedMetal4Seq_ = m4->commitCommandBuffer(
-      activeMetal4_, NULL_OBJECT_HANDLE, 0.0,
-      [inlineCopies, visBuffers = std::move(visBuffers), visPool, queue](
-          bool ok, double, double) mutable {
-        if (inlineCopies) {
-          unpinInlineStagingResidency(queue->residencySet(), *inlineCopies);
-        }
-        if (!visBuffers.empty()) {
-          returnVisibilityBuffersToPool(visPool, std::move(visBuffers));
-        }
-        queue->completeOrphanBlit(ok);
-      });
+  lastCommittedMetal4Seq_ =
+      m4->commitCommandBuffer(activeMetal4_, NULL_OBJECT_HANDLE, 0.0,
+                              [inlineCopies, visBuffers = std::move(visBuffers), visPool, queue](
+                                  bool ok, double, double) mutable {
+                                if (inlineCopies) {
+                                  unpinInlineStagingResidency(queue->residencySet(), *inlineCopies);
+                                }
+                                if (!visBuffers.empty()) {
+                                  returnVisibilityBuffersToPool(visPool, std::move(visBuffers));
+                                }
+                                queue->completeOrphanBlit(ok);
+                              });
   activeCbHasEncodedWork_ = false;
   onCommandBufferCommitted();
   return true;
 }
 
-bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
-    bool present, std::uint64_t ordinal) {
+bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq, bool present,
+                                                   std::uint64_t ordinal) {
   if (failed_) return logDirectWireFailure(seq);
   if (tail && deferTailCommit_ && !present && !stagedPresentPending_) {
     deferredTailSeq_ = seq;
@@ -257,9 +251,8 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       queue_.commitResidencySetIfDirty();
       lastCommittedMetal4Seq_ = m4->commitCommandBuffer(
           activeMetal4_, NULL_OBJECT_HANDLE, 0.0,
-          [contributions, visBuffers = std::move(visBuffers), visPool, recordPerf,
-           inlineCopies, prefixFailed, queue, seq](
-              bool ok, double gpuStart, double gpuEnd) mutable {
+          [contributions, visBuffers = std::move(visBuffers), visPool, recordPerf, inlineCopies,
+           prefixFailed, queue, seq](bool ok, double gpuStart, double gpuEnd) mutable {
             if (inlineCopies) {
               unpinInlineStagingResidency(queue->residencySet(), *inlineCopies);
             }
@@ -275,8 +268,8 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
             if (!ok) {
               perf::countGpuCommandBufferError();
               util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
-                  "Metal 4 GPU prefix failed seq=%llu",
-                  static_cast<unsigned long long>(seq));
+                         "Metal 4 GPU prefix failed seq=%llu",
+                         static_cast<unsigned long long>(seq));
             } else if (recordPerf && gpuStart > 0.0 && gpuEnd > gpuStart) {
               perf::countGpuCommandBufferTime(
                   static_cast<std::uint64_t>((gpuEnd - gpuStart) * 1.0e9));
@@ -310,10 +303,9 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       std::memcpy(ptr, data, bytes);
       return constRing_.gpuAddress + off;
     };
-    encodePresentMetal4(activeMetal4_, m4, queue_.pool(),
-        queue_.lookupPresenter(desc.presentId), queue_.takeDrawableToken(desc.presentId),
-        desc, desc.sourceSurface, seq, activeCbNeedsIntraFenceWait_, uploadBytes,
-        presentOut);
+    encodePresentMetal4(activeMetal4_, m4, queue_.pool(), queue_.lookupPresenter(desc.presentId),
+                        queue_.takeDrawableToken(desc.presentId), desc, desc.sourceSurface, seq,
+                        activeCbNeedsIntraFenceWait_, uploadBytes, presentOut);
     bindingShadow_.invalidateAuxFsSlot0(true);
     if (perf::enabled() && perf::frameSamplingEnabled()) {
       static thread_local const MetalDirectBackendOps* lastOps = nullptr;
@@ -349,11 +341,10 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
   retireCbRingSpans(seq, true, false);
   queue_.commitResidencySetIfDirty();
   lastCommittedMetal4Seq_ = m4->commitCommandBuffer(
-      activeMetal4_,
-      presentOut.drawable.handle, presentOut.minPresentDuration,
+      activeMetal4_, presentOut.drawable.handle, presentOut.minPresentDuration,
       [contributions, visBuffers = std::move(visBuffers), visPool, queue, prefixFailed,
-       inlineCopies, recordPerf, seq, present, ordinal](
-          bool selfOk, double gpuStart, double gpuEnd) mutable {
+       inlineCopies, recordPerf, seq, present,
+       ordinal](bool selfOk, double gpuStart, double gpuEnd) mutable {
         if (inlineCopies) {
           unpinInlineStagingResidency(queue->residencySet(), *inlineCopies);
         }
@@ -366,15 +357,13 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
         if (!selfOk) {
           perf::countGpuCommandBufferError();
           util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
-              "Metal 4 GPU tail failed seq=%llu present=%u ordinal=%llu",
-              static_cast<unsigned long long>(seq), present,
-              static_cast<unsigned long long>(ordinal));
+                     "Metal 4 GPU tail failed seq=%llu present=%u ordinal=%llu",
+                     static_cast<unsigned long long>(seq), present,
+                     static_cast<unsigned long long>(ordinal));
         } else if (recordPerf && gpuStart > 0.0 && gpuEnd > gpuStart) {
-          perf::countGpuCommandBufferTime(
-              static_cast<std::uint64_t>((gpuEnd - gpuStart) * 1.0e9));
+          perf::countGpuCommandBufferTime(static_cast<std::uint64_t>((gpuEnd - gpuStart) * 1.0e9));
         }
-        const bool prefixLatchOk =
-            !prefixFailed || !prefixFailed->load(std::memory_order_acquire);
+        const bool prefixLatchOk = !prefixFailed || !prefixFailed->load(std::memory_order_acquire);
         queue->completeDirectWireChunk(seq, present, ordinal, selfOk && prefixLatchOk);
       });
   chunkPrefixFailed_.reset();
@@ -413,4 +402,4 @@ bool MetalDirectBackendOps::drainCommittedPrefixFence() {
   return false;
 }
 
-} // namespace dxmt9::direct_wire
+}  // namespace dxmt9::direct_wire

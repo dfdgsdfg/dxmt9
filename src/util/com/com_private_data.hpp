@@ -13,7 +13,7 @@ enum class ComPrivateDataType {
 };
 
 class ComPrivateDataEntry {
- public:
+public:
   ComPrivateDataEntry();
   ComPrivateDataEntry(REFGUID guid, UINT size, const void* data);
   ComPrivateDataEntry(REFGUID guid, const IUnknown* iface);
@@ -26,7 +26,7 @@ class ComPrivateDataEntry {
   bool hasGuid(REFGUID guid) const;
   HRESULT get(UINT& size, void* data) const;
 
- private:
+private:
   GUID m_guid{};
   ComPrivateDataType m_type = ComPrivateDataType::None;
   UINT m_size = 0;
@@ -37,13 +37,13 @@ class ComPrivateDataEntry {
 };
 
 class ComPrivateData {
- public:
+public:
   HRESULT setData(REFGUID guid, UINT size, const void* data);
   HRESULT setInterface(REFGUID guid, const IUnknown* iface);
   HRESULT getData(REFGUID guid, UINT* size, void* data);
   HRESULT removeData(REFGUID guid);
 
- private:
+private:
   std::vector<ComPrivateDataEntry> m_entries;
 
   ComPrivateDataEntry* findEntry(REFGUID guid);

@@ -22,8 +22,7 @@ using dxmt9::d3d9::validateCommandChunk;
 
 constexpr std::size_t kInnerIterations = 1000u;
 constexpr std::size_t kOuterBatches = 100u;
-constexpr std::size_t kTotalIterations =
-    kInnerIterations * kOuterBatches;
+constexpr std::size_t kTotalIterations = kInnerIterations * kOuterBatches;
 constexpr std::size_t kDrawsPerChunk = 8u;
 constexpr std::uint64_t kBuildBudgetNs = 100'000ull;
 
@@ -53,9 +52,7 @@ struct ChunkScratch {
 };
 
 template <typename T>
-std::uint32_t appendValues(std::vector<std::byte>& bytes,
-                           const T* values,
-                           std::size_t count,
+std::uint32_t appendValues(std::vector<std::byte>& bytes, const T* values, std::size_t count,
                            std::size_t base) {
   const auto offset = alignUp(bytes.size(), alignof(T));
   bytes.resize(offset + sizeof(T) * count);
@@ -64,9 +61,7 @@ std::uint32_t appendValues(std::vector<std::byte>& bytes,
 }
 
 template <typename T>
-void overwriteValue(std::vector<std::byte>& bytes,
-                    std::size_t offset,
-                    const T& value) {
+void overwriteValue(std::vector<std::byte>& bytes, std::size_t offset, const T& value) {
   std::memcpy(bytes.data() + offset, &value, sizeof(value));
 }
 
@@ -95,8 +90,7 @@ void appendApplyState(ChunkScratch& scratch) {
 
   std::array<D9CDrawPacketSamplerState, 8> samplerStates{};
   for (std::uint32_t slot = 0u; slot < samplerStates.size(); ++slot) {
-    samplerStates[slot] =
-        D9CDrawPacketSamplerState{slot, 5u, 2u};
+    samplerStates[slot] = D9CDrawPacketSamplerState{slot, 5u, 2u};
   }
 
   std::array<D9CDrawPacketTransform, 4> transforms{};
@@ -111,52 +105,43 @@ void appendApplyState(ChunkScratch& scratch) {
       .sectionCount = 4u,
       .sectionTableOffset = sizeof(D9CCommandChunkWireDrawHeader),
       .sectionPayloadOffset =
-          sizeof(D9CCommandChunkWireDrawHeader) +
-          4u * sizeof(D9CCommandChunkWireSectionDesc),
+          sizeof(D9CCommandChunkWireDrawHeader) + 4u * sizeof(D9CCommandChunkWireSectionDesc),
   };
-  const auto drawOffset = appendValues(
-      scratch.payload, &draw, 1u, payloadStart);
+  const auto drawOffset = appendValues(scratch.payload, &draw, 1u, payloadStart);
   std::array<D9CCommandChunkWireSectionDesc, 4> sections{};
-  const auto sectionTableOffset = appendValues(
-      scratch.payload, sections.data(), sections.size(), payloadStart);
+  const auto sectionTableOffset =
+      appendValues(scratch.payload, sections.data(), sections.size(), payloadStart);
 
-  const auto appendSection = [&](std::size_t index, std::uint16_t kind,
-                                 const auto& values) {
+  const auto appendSection = [&](std::size_t index, std::uint16_t kind, const auto& values) {
     using Value = typename std::decay_t<decltype(values)>::value_type;
-    const auto offset = appendValues(
-        scratch.payload, values.data(), values.size(), payloadStart);
+    const auto offset = appendValues(scratch.payload, values.data(), values.size(), payloadStart);
     sections[index] = D9CCommandChunkWireSectionDesc{
         .kind = kind,
         .elementSize = static_cast<std::uint16_t>(sizeof(Value)),
         .count = static_cast<std::uint32_t>(values.size()),
         .payloadOffset = offset,
-        .byteSize =
-            static_cast<std::uint32_t>(sizeof(Value) * values.size()),
+        .byteSize = static_cast<std::uint32_t>(sizeof(Value) * values.size()),
     };
   };
-  appendSection(0u, D9C_COMMAND_CHUNK_SECTION_RENDER_STATE,
-                renderStates);
+  appendSection(0u, D9C_COMMAND_CHUNK_SECTION_RENDER_STATE, renderStates);
   appendSection(1u, D9C_COMMAND_CHUNK_SECTION_TEXTURE, textures);
-  appendSection(2u, D9C_COMMAND_CHUNK_SECTION_SAMPLER_STATE,
-                samplerStates);
+  appendSection(2u, D9C_COMMAND_CHUNK_SECTION_SAMPLER_STATE, samplerStates);
   appendSection(3u, D9C_COMMAND_CHUNK_SECTION_TRANSFORM, transforms);
   overwriteValue(scratch.payload, payloadStart + drawOffset, draw);
-  std::memcpy(scratch.payload.data() + payloadStart + sectionTableOffset,
-              sections.data(), sizeof(sections));
+  std::memcpy(scratch.payload.data() + payloadStart + sectionTableOffset, sections.data(),
+              sizeof(sections));
 
   scratch.records.push_back(D9CCommandChunkWireRecordHeader{
       .type = D9C_COMMAND_RECORD_APPLY_STATE,
       .flags = D9C_COMMAND_CHUNK_RECORD_FLAG_NONE,
       .payloadOffset = static_cast<std::uint32_t>(payloadStart),
-      .payloadSize =
-          static_cast<std::uint32_t>(scratch.payload.size() - payloadStart),
+      .payloadSize = static_cast<std::uint32_t>(scratch.payload.size() - payloadStart),
       .firstHandle = 0u,
       .handleCount = static_cast<std::uint32_t>(scratch.handles.size()),
   });
 }
 
-void appendConstant(ChunkScratch& scratch, std::uint32_t type,
-                    std::uint32_t count) {
+void appendConstant(ChunkScratch& scratch, std::uint32_t type, std::uint32_t count) {
   const auto payloadStart = alignUp(scratch.payload.size(), 8u);
   scratch.payload.resize(payloadStart);
   const D9CCommandChunkWireSetConst fixed{
@@ -170,8 +155,7 @@ void appendConstant(ChunkScratch& scratch, std::uint32_t type,
       .type = type,
       .flags = D9C_COMMAND_CHUNK_RECORD_FLAG_NONE,
       .payloadOffset = static_cast<std::uint32_t>(payloadStart),
-      .payloadSize =
-          static_cast<std::uint32_t>(scratch.payload.size() - payloadStart),
+      .payloadSize = static_cast<std::uint32_t>(scratch.payload.size() - payloadStart),
       .firstHandle = static_cast<std::uint32_t>(scratch.handles.size()),
   });
 }
@@ -207,17 +191,12 @@ void buildChunk(ChunkScratch& scratch) {
 }
 
 bool sealAndValidate(ChunkScratch& scratch) {
-  const auto recordTableOffset =
-      static_cast<std::uint32_t>(sizeof(D9CCommandChunkWireHeader));
-  const auto handleTableOffset = recordTableOffset +
-      static_cast<std::uint32_t>(
-          scratch.records.size() *
-          sizeof(D9CCommandChunkWireRecordHeader));
-  const auto payloadArenaOffset = static_cast<std::uint32_t>(
-      alignUp(handleTableOffset +
-                  scratch.handles.size() *
-                      sizeof(D9CCommandChunkWireHandleEntry),
-              8u));
+  const auto recordTableOffset = static_cast<std::uint32_t>(sizeof(D9CCommandChunkWireHeader));
+  const auto handleTableOffset =
+      recordTableOffset +
+      static_cast<std::uint32_t>(scratch.records.size() * sizeof(D9CCommandChunkWireRecordHeader));
+  const auto payloadArenaOffset = static_cast<std::uint32_t>(alignUp(
+      handleTableOffset + scratch.handles.size() * sizeof(D9CCommandChunkWireHandleEntry), 8u));
   const D9CCommandChunkWireHeader header{
       .version = D9C_COMMAND_CHUNK_WIRE_VERSION,
       .headerSize = D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE,
@@ -232,23 +211,18 @@ bool sealAndValidate(ChunkScratch& scratch) {
   };
   scratch.blob.resize(payloadArenaOffset + scratch.payload.size());
   std::memcpy(scratch.blob.data(), &header, sizeof(header));
-  std::memcpy(scratch.blob.data() + recordTableOffset,
-              scratch.records.data(),
+  std::memcpy(scratch.blob.data() + recordTableOffset, scratch.records.data(),
               scratch.records.size() * sizeof(scratch.records[0]));
-  std::memcpy(scratch.blob.data() + handleTableOffset,
-              scratch.handles.data(),
+  std::memcpy(scratch.blob.data() + handleTableOffset, scratch.handles.data(),
               scratch.handles.size() * sizeof(scratch.handles[0]));
-  std::memcpy(scratch.blob.data() + payloadArenaOffset,
-              scratch.payload.data(), scratch.payload.size());
-  return validateCommandChunk(
-             scratch.blob,
-             CommandChunkEnvelope{
-                 .version = D9C_COMMAND_CHUNK_VERSION,
-                 .recordCount =
-                     static_cast<std::uint32_t>(scratch.records.size()),
-                 .handleCount =
-                     static_cast<std::uint32_t>(scratch.handles.size()),
-             })
+  std::memcpy(scratch.blob.data() + payloadArenaOffset, scratch.payload.data(),
+              scratch.payload.size());
+  return validateCommandChunk(scratch.blob,
+                              CommandChunkEnvelope{
+                                  .version = D9C_COMMAND_CHUNK_VERSION,
+                                  .recordCount = static_cast<std::uint32_t>(scratch.records.size()),
+                                  .handleCount = static_cast<std::uint32_t>(scratch.handles.size()),
+                              })
       .valid();
 }
 
@@ -273,9 +247,7 @@ void runMicroBench() {
         std::exit(EXIT_FAILURE);
       }
       samples.push_back(static_cast<std::uint64_t>(
-          std::chrono::duration_cast<std::chrono::nanoseconds>(
-              end - begin)
-              .count()));
+          std::chrono::duration_cast<std::chrono::nanoseconds>(end - begin).count()));
     }
   }
 
@@ -288,14 +260,12 @@ void runMicroBench() {
     return samples[(samples.size() - 1u) * numerator / 100u];
   };
   const auto mean = sum / samples.size();
-  std::cout << "[chunk_record_micro] iterations=" << samples.size()
-            << " mean_ns=" << mean
-            << " p50_ns=" << percentile(50u)
-            << " p95_ns=" << percentile(95u)
+  std::cout << "[chunk_record_micro] iterations=" << samples.size() << " mean_ns=" << mean
+            << " p50_ns=" << percentile(50u) << " p95_ns=" << percentile(95u)
             << " p99_ns=" << percentile(99u) << '\n';
   if (mean >= kBuildBudgetNs) {
-    std::cerr << "chunk_record_micro_spec: mean canonical build cost "
-              << mean << " ns exceeds budget\n";
+    std::cerr << "chunk_record_micro_spec: mean canonical build cost " << mean
+              << " ns exceeds budget\n";
     std::exit(EXIT_FAILURE);
   }
 }

@@ -7,9 +7,9 @@ namespace {
 
 using dxmt9::query::timeline_diag::ActualSubmit;
 using dxmt9::query::timeline_diag::Completion;
-using dxmt9::query::timeline_diag::End;
 using dxmt9::query::timeline_diag::EncodeEnd;
 using dxmt9::query::timeline_diag::EncodeStart;
+using dxmt9::query::timeline_diag::End;
 using dxmt9::query::timeline_diag::Identity;
 using dxmt9::query::timeline_diag::kCapacity;
 using dxmt9::query::timeline_diag::Ledger;
@@ -41,15 +41,13 @@ void deterministicLifecycleAndReissue() {
   auto summaries = ledger.snapshotSummaries();
   check(ledger.size() == 1, "one identity is retained");
   const auto& summary = summaries[0];
-  check(summary.stages ==
-            (End | Publication | EncodeStart | EncodeEnd | ActualSubmit | Completion),
+  check(summary.stages == (End | Publication | EncodeStart | EncodeEnd | ActualSubmit | Completion),
         "END, publication, submit, and completion are distinct stages");
   check(summary.encodeStartNs == 115 && summary.encodeEndNs == 117,
         "encode interval preserves stage ordering");
   check(summary.firstPendingNs == 140 && summary.lastPendingNs == 140,
         "pending range is deterministic");
-  check(summary.firstOkNs == 150 && summary.lastOkNs == 150,
-        "S_OK range is deterministic");
+  check(summary.firstOkNs == 150 && summary.lastOkNs == 150, "S_OK range is deterministic");
   check(summary.resultValue && *summary.resultValue == 55,
         "result is captured only after explicit completion");
 
@@ -70,8 +68,7 @@ void deterministicLifecycleAndReissue() {
   ledger.poll(sharedPeer, 0, true, 1, 260);
   const auto sharedSummaries = ledger.snapshotSummaries();
   check(sharedSummaries[2].has(Completion) && sharedSummaries[3].has(Completion) &&
-            sharedSummaries[3].has(EncodeStart) &&
-            sharedSummaries[3].has(EncodeEnd),
+            sharedSummaries[3].has(EncodeStart) && sharedSummaries[3].has(EncodeEnd),
         "one completed shared sequence settles every END identity");
 }
 
@@ -90,25 +87,22 @@ void deferredMarkerAndUnknownPoll() {
   ledger.poll(Identity{7, 100, 999, 11}, 1, true, {}, 350);
   const auto summaries = ledger.snapshotSummaries();
   const auto& summary = summaries[0];
-  check(summary.has(Publication) && summary.has(ActualSubmit) &&
-            summary.has(Completion),
+  check(summary.has(Publication) && summary.has(ActualSubmit) && summary.has(Completion),
         "deferred marker joins publication before END");
-  check(summary.publicationNs == 300 && summary.submitNs == 320 &&
-            summary.completionNs == 330,
+  check(summary.publicationNs == 300 && summary.submitNs == 320 && summary.completionNs == 330,
         "deferred marker preserves stage clocks");
   check(summary.resultValue && *summary.resultValue == 99,
         "a value is captured after completion evidence is joined");
   check(summary.firstOkNs == 325 && summary.lastOkNs == 340,
         "S_OK polling range retains both pre/post completion observations");
-  check(ledger.stats().unknownPolls == 1,
-        "unknown poll is counted separately from missing stages");
+  check(ledger.stats().unknownPolls == 1, "unknown poll is counted separately from missing stages");
   check(summary.missing() == (EncodeStart | EncodeEnd),
         "missing encode stages remain explicit when no encode hook ran");
 
   // The common order is END returning before the deferred writer is bound.
   const Identity beforeBind{7, 101, 1, 11};
-  const auto secondWitness = MarkerWitness{
-      .queue = 7, .index = 4, .generation = 4, .storageGeneration = 5};
+  const auto secondWitness =
+      MarkerWitness{.queue = 7, .index = 4, .generation = 4, .storageGeneration = 5};
   ledger.end(beforeBind, 5, 0, secondWitness, 360);
   ledger.publication(7, 34, secondWitness, 370);
   ledger.encodeStart(7, 34, 375);
@@ -124,8 +118,7 @@ void deferredMarkerAndUnknownPoll() {
   const Identity latePeer{7, 102, 1, 11};
   ledger.end(latePeer, 5, 34, {}, 400);
   const auto late = ledger.snapshotSummaries();
-  check(late[2].missing() == 0,
-        "late shared-sequence END joins completed evidence");
+  check(late[2].missing() == 0, "late shared-sequence END joins completed evidence");
 }
 
 void boundedStorageAndMissingStages() {
@@ -136,9 +129,9 @@ void boundedStorageAndMissingStages() {
   check(ledger.size() == kCapacity, "summary storage is bounded");
   check(ledger.stats().droppedSummaries == 1, "overflow is counted");
   const auto summaries = ledger.snapshotSummaries();
-  check(summaries[0].missing() ==
-            (Publication | EncodeStart | EncodeEnd | ActualSubmit | Completion),
-        "missing lifecycle stages remain explicit");
+  check(
+      summaries[0].missing() == (Publication | EncodeStart | EncodeEnd | ActualSubmit | Completion),
+      "missing lifecycle stages remain explicit");
 }
 
 void recentEvidenceRingAndSkip() {
@@ -155,12 +148,11 @@ void recentEvidenceRingAndSkip() {
   const Identity recent{3, 99, 1, 1};
   ring.end(recent, 1, kCapacity + 3, {}, 1000);
   const auto summaries = ring.snapshotSummaries();
-  check(summaries[0].has(Publication) &&
-            ring.stats().evictedEvidence == 3,
+  check(summaries[0].has(Publication) && ring.stats().evictedEvidence == 3,
         "evidence uses a bounded recent ring and keeps the newest row");
 
-  const auto witness = MarkerWitness{
-      .queue = 4, .index = 8, .generation = 9, .storageGeneration = 10};
+  const auto witness =
+      MarkerWitness{.queue = 4, .index = 8, .generation = 9, .storageGeneration = 10};
   ring.publication(4, 77, {}, 1100);
   ring.publication(4, 77, witness, 1110);
   const Identity deferred{4, 88, 1, 2};
@@ -184,14 +176,11 @@ void readyResidenceFrontierAndPredecessor() {
   auto summaries = ledger.snapshotSummaries();
   const auto& summary = summaries[0];
   check(summary.readyFrontierKnown && summary.readyDepthBefore == 3 &&
-            summary.readyOldestSeqBefore == 19 &&
-            summary.encodingSeqBefore == 17 &&
-            summary.submittedFrontierBefore == 40 &&
-            summary.completedFrontierBefore == 12,
+            summary.readyOldestSeqBefore == 19 && summary.encodingSeqBefore == 17 &&
+            summary.submittedFrontierBefore == 40 && summary.completedFrontierBefore == 12,
         "late END joins the publication-time Ready frontier snapshot");
   check(summary.dequeueNs == 200 && summary.predecessorEncodeSeq == 41 &&
-            summary.predecessorEncodeStartNs == 90 &&
-            summary.predecessorEncodeEndNs == 110 &&
+            summary.predecessorEncodeStartNs == 90 && summary.predecessorEncodeEndNs == 110 &&
             summary.predecessorEncodeOverlap,
         "exact preceding ordinary encode interval is joined late");
 
@@ -247,8 +236,8 @@ int main() {
     const auto rows = sampled.snapshotSummaries();
     check(sampled.size() == 3 && sampled.stats().skippedEnds == 8,
           "skip then stride bounds full-run sampling");
-    check(rows[0].identity.query == 3 && rows[1].identity.query == 6 &&
-          rows[2].identity.query == 9, "stride does not relabel identities");
+    check(rows[0].identity.query == 3 && rows[1].identity.query == 6 && rows[2].identity.query == 9,
+          "stride does not relabel identities");
     sampled.poll({7, 9, 1, 1}, 0, true, 42, 120);
     check(sampled.snapshotSummaries()[2].firstOkNs == 120,
           "late sampled snapshot result joins exact identity");

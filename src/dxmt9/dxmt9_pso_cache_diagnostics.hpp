@@ -48,7 +48,7 @@ struct PsoBackendIdentityAxes {
 };
 
 class PsoCacheKeyCardinality {
- public:
+public:
   static constexpr std::size_t kAxisCount = 16;
   static constexpr std::size_t kBackendAxisCount = 12;
   static constexpr std::size_t kDefaultCapacity = 4096;
@@ -63,20 +63,18 @@ class PsoCacheKeyCardinality {
     std::array<bool, kBackendAxisCount> overflowedAxes{};
   };
 
-  explicit PsoCacheKeyCardinality(
-      std::size_t capacity = kDefaultCapacity);
+  explicit PsoCacheKeyCardinality(std::size_t capacity = kDefaultCapacity);
 
   // Returns which axes were newly admitted. Once a bounded set is full, its
   // corresponding bit remains false; this is an intentional conservative
   // under-count rather than an unbounded diagnostic allocation.
   Observation observe(const PsoCacheKeyAxes& axes) noexcept;
-  BackendObservation observeBackendIdentity(
-      const PsoBackendIdentityAxes& axes) noexcept;
+  BackendObservation observeBackendIdentity(const PsoBackendIdentityAxes& axes) noexcept;
 
   // Returns the current fanout, or zero if the bounded map is saturated.
   std::uint64_t observeFinalFanout(std::uint64_t sourceTupleHash) noexcept;
 
- private:
+private:
   struct BoundedSet {
     enum class InsertResult : std::uint8_t {
       Inserted,
@@ -111,8 +109,7 @@ class PsoCacheKeyCardinality {
 // Process-global adapter used by the production pipeline-cache call sites.
 // It creates the bounded state only after both perf gates are enabled.
 void observePsoCacheKeyAxes(const PsoCacheKeyAxes& axes) noexcept;
-void observePsoBackendIdentityAxes(
-    const PsoBackendIdentityAxes& axes) noexcept;
+void observePsoBackendIdentityAxes(const PsoBackendIdentityAxes& axes) noexcept;
 void observePsoCacheFinalFanout(std::uint64_t sourceTupleHash) noexcept;
 
 }  // namespace dxmt9::pipeline::diagnostics

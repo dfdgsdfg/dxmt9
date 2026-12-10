@@ -34,8 +34,7 @@ char* decodeCharBuffer(u64 bufferPtr, u64 bufferCapacity);
 const char* decodeConstCharBuffer(u64 bufferPtr, u64 bufferCapacity);
 
 template <typename CharT>
-inline u64 copyStringToEncodedBuffer(std::basic_string_view<CharT> source,
-                                     u64 bufferPtr,
+inline u64 copyStringToEncodedBuffer(std::basic_string_view<CharT> source, u64 bufferPtr,
                                      u64 bufferCapacity) {
   return copyStringToBuffer(source, decodePtr<char>(bufferPtr), bufferCapacity);
 }
@@ -83,8 +82,7 @@ inline uint32_t encodeHandle(T value) {
   if (!token) {
     token = reg.next++;
   }
-  reg.values[token] = HandleRegistry::Entry{
-      reinterpret_cast<uintptr_t>(value), 1u};
+  reg.values[token] = HandleRegistry::Entry{reinterpret_cast<uintptr_t>(value), 1u};
   return token;
 }
 

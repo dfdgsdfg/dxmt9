@@ -17,8 +17,7 @@
 #include <vector>
 #include <unistd.h>
 
-class ExternalSdkDataSource
-    : public perfetto::DataSource<ExternalSdkDataSource> {};
+class ExternalSdkDataSource : public perfetto::DataSource<ExternalSdkDataSource> {};
 PERFETTO_DEFINE_DATA_SOURCE_STATIC_MEMBERS(ExternalSdkDataSource);
 
 namespace {
@@ -52,34 +51,30 @@ std::string json_escape(const std::string& text) {
 }
 
 bool wait_for(std::future<void>& future) {
-  return future.wait_for(std::chrono::seconds(5)) ==
-      std::future_status::ready;
+  return future.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
 }
 
-bool read_trace(const std::filesystem::path& path,
-                std::vector<char>& bytes) {
+bool read_trace(const std::filesystem::path& path, std::vector<char>& bytes) {
   std::ifstream input(path, std::ios::binary);
   if (!input) return false;
   bytes.assign(std::istreambuf_iterator<char>(input), {});
   if (bytes.empty() || bytes.size() > static_cast<size_t>(INT32_MAX)) return false;
-  perfetto::protos::pbzero::Trace_Decoder trace(
-      reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
+  perfetto::protos::pbzero::Trace_Decoder trace(reinterpret_cast<const uint8_t*>(bytes.data()),
+                                                bytes.size());
   auto packets = trace.packet();
   return trace.has_packet() && static_cast<bool>(packets);
 }
 
-bool contains_event(const std::vector<char>& bytes,
-                    const std::string& name) {
-  perfetto::protos::pbzero::Trace_Decoder trace(
-      reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
+bool contains_event(const std::vector<char>& bytes, const std::string& name) {
+  perfetto::protos::pbzero::Trace_Decoder trace(reinterpret_cast<const uint8_t*>(bytes.data()),
+                                                bytes.size());
   auto packets = trace.packet();
   for (; packets; ++packets) {
     const auto packet_bytes = *packets;
     perfetto::protos::pbzero::TracePacket_Decoder packet(packet_bytes);
     if (!packet.has_track_event()) continue;
     perfetto::protos::pbzero::TrackEvent_Decoder event(packet.track_event());
-    if (event.has_name() && event.name().ToStdStringView() == name)
-      return true;
+    if (event.has_name() && event.name().ToStdStringView() == name) return true;
   }
   return false;
 }
@@ -93,11 +88,11 @@ void write_external_event() {
     descriptor_packet->Finalize();
 
     auto packet = context.NewTracePacket();
-    packet->set_timestamp(static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count()));
-    packet->set_timestamp_clock_id(
-        perfetto::protos::pbzero::BUILTIN_CLOCK_MONOTONIC);
+    packet->set_timestamp(
+        static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                  std::chrono::steady_clock::now().time_since_epoch())
+                                  .count()));
+    packet->set_timestamp_clock_id(perfetto::protos::pbzero::BUILTIN_CLOCK_MONOTONIC);
     auto* event = packet->set_track_event();
     event->set_track_uuid(0x64786d743973646bull);
     event->set_type(perfetto::protos::pbzero::TrackEvent::TYPE_INSTANT);
@@ -106,8 +101,7 @@ void write_external_event() {
   });
 }
 
-bool start_external_session(
-    std::unique_ptr<perfetto::TracingSession>& session) {
+bool start_external_session(std::unique_ptr<perfetto::TracingSession>& session) {
   perfetto::TracingInitArgs init_args;
   init_args.backends = perfetto::kInProcessBackend;
   perfetto::Tracing::Initialize(init_args);
@@ -118,8 +112,7 @@ bool start_external_session(
 
   perfetto::TraceConfig config;
   config.add_buffers()->set_size_kb(1024);
-  config.add_data_sources()->mutable_config()->set_name(
-      "dxmt9_test_external_sdk_source");
+  config.add_data_sources()->mutable_config()->set_name("dxmt9_test_external_sdk_source");
   session = perfetto::Tracing::NewTrace(perfetto::kInProcessBackend);
   session->Setup(config);
   auto started = std::make_shared<std::promise<void>>();
@@ -131,8 +124,7 @@ bool start_external_session(
   return true;
 }
 
-bool finish_external_trace(perfetto::TracingSession& session,
-                           const std::filesystem::path& path) {
+bool finish_external_trace(perfetto::TracingSession& session, const std::filesystem::path& path) {
   if (!session.FlushBlocking(5000)) return false;
   auto stopped = std::make_shared<std::promise<void>>();
   auto stopped_future = stopped->get_future();
@@ -144,14 +136,10 @@ bool finish_external_trace(perfetto::TracingSession& session,
   auto output_future = output->get_future();
   auto accumulated = std::make_shared<std::vector<char>>();
   session.ReadTrace([output, accumulated](auto args) {
-    if (args.size)
-      accumulated->insert(accumulated->end(), args.data,
-                          args.data + args.size);
+    if (args.size) accumulated->insert(accumulated->end(), args.data, args.data + args.size);
     if (!args.has_more) output->set_value(std::move(*accumulated));
   });
-  if (output_future.wait_for(std::chrono::seconds(5)) !=
-      std::future_status::ready)
-    return false;
+  if (output_future.wait_for(std::chrono::seconds(5)) != std::future_status::ready) return false;
   const std::vector<char> bytes = output_future.get();
   if (bytes.empty()) return false;
   std::ofstream file(path, std::ios::binary | std::ios::trunc);
@@ -170,21 +158,22 @@ std::string facade_request(const std::filesystem::path& trace_path,
       "\"max_events\":128},\"optional_collectors\":[],\"output\":{\"pftrace\":\"" +
       escaped_trace + "\",\"receipt\":\"" + escaped_receipt +
       "\"},\"profile_id\":\"sdk-coexistence\",\"question\":\"coexistence\","
-      "\"required_categories\":" + categories +
+      "\"required_categories\":" +
+      categories +
       ",\"required_collectors\":[\"engine-perfetto\"],\"run_id\":\"coexistence\","
       "\"schema\":\"dxmt9.trace.request.v1\",\"window\":{\"delay_ms\":0,"
       "\"duration_ms\":30000,\"mode\":\"duration\"}}";
   const std::string digest = sha256(canonical);
   return "{\"schema\":\"dxmt9.trace.request.v1\",\"run_id\":\"coexistence\","
-      "\"attempt_id\":\"coexistence\",\"profile_id\":\"sdk-coexistence\","
-      "\"question\":\"coexistence\",\"categories\":" + categories +
-      ",\"required_categories\":" + categories +
-      ",\"required_collectors\":[\"engine-perfetto\"],"
-      "\"optional_collectors\":[],\"window\":{\"mode\":\"duration\","
-      "\"delay_ms\":0,\"duration_ms\":30000},\"limits\":{\"max_events\":128,"
-      "\"max_bytes\":16777216,\"finalize_timeout_ms\":5000},\"output\":{\"pftrace\":\"" +
-      escaped_trace + "\",\"receipt\":\"" + escaped_receipt +
-      "\"},\"config_sha256\":\"" + digest + "\"}";
+         "\"attempt_id\":\"coexistence\",\"profile_id\":\"sdk-coexistence\","
+         "\"question\":\"coexistence\",\"categories\":" +
+         categories + ",\"required_categories\":" + categories +
+         ",\"required_collectors\":[\"engine-perfetto\"],"
+         "\"optional_collectors\":[],\"window\":{\"mode\":\"duration\","
+         "\"delay_ms\":0,\"duration_ms\":30000},\"limits\":{\"max_events\":128,"
+         "\"max_bytes\":16777216,\"finalize_timeout_ms\":5000},\"output\":{\"pftrace\":\"" +
+         escaped_trace + "\",\"receipt\":\"" + escaped_receipt + "\"},\"config_sha256\":\"" +
+         digest + "\"}";
 }
 
 }  // namespace
@@ -194,11 +183,9 @@ int main(int argc, char** argv) {
   if (argc > 2) return 2;
   unsetenv("DXMT9_TRACE_CONFIG");
   const bool preserve = argc == 2;
-  const std::filesystem::path root = preserve
-      ? std::filesystem::absolute(argv[1])
-      : std::filesystem::temp_directory_path();
-  const auto output_dir = root /
-      ("dxmt9-tracing-sdk-coexistence-" + std::to_string(getpid()));
+  const std::filesystem::path root =
+      preserve ? std::filesystem::absolute(argv[1]) : std::filesystem::temp_directory_path();
+  const auto output_dir = root / ("dxmt9-tracing-sdk-coexistence-" + std::to_string(getpid()));
   std::filesystem::create_directories(output_dir);
   const auto external_trace_path = output_dir / "external-sdk.pftrace";
   const auto facade_trace_path = output_dir / "facade.pftrace";
@@ -217,8 +204,8 @@ int main(int argc, char** argv) {
     file << request;
     assert(static_cast<bool>(file));
   }
-  TraceConfig config{request_path.c_str(), receipt_path.c_str(),
-                     raw_path.c_str(), facade_trace_path.c_str()};
+  TraceConfig config{request_path.c_str(), receipt_path.c_str(), raw_path.c_str(),
+                     facade_trace_path.c_str()};
   assert(prepare_and_start(config));
   for (unsigned attempt = 0; attempt < 500 && !enabled(); ++attempt)
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -248,8 +235,7 @@ int main(int argc, char** argv) {
   assert(std::filesystem::file_size(raw_path) > 0);
   std::ifstream receipt_file(receipt_path, std::ios::binary);
   const std::string receipt_text(std::istreambuf_iterator<char>(receipt_file), {});
-  assert(receipt_text.find("\"status\":\"complete\"") !=
-         std::string::npos);
+  assert(receipt_text.find("\"status\":\"complete\"") != std::string::npos);
   if (!preserve) std::filesystem::remove_all(output_dir);
   std::cout << "Independent Perfetto SDK and dxmt9 facade captures passed\n";
 }

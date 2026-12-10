@@ -31,8 +31,7 @@ struct DrawPayload {
 };
 
 struct OffloadSimState {
-  std::shared_ptr<TextureUploadSyncState> sync =
-      std::make_shared<TextureUploadSyncState>();
+  std::shared_ptr<TextureUploadSyncState> sync = std::make_shared<TextureUploadSyncState>();
   std::atomic<int> liveShadows{0};
   std::atomic<int> peakShadows{0};
   std::atomic<int> concurrentRaceCount{0};
@@ -60,9 +59,7 @@ struct SimTaskContext {
     }
   }
 
-  ~SimTaskContext() {
-    releaseOnce();
-  }
+  ~SimTaskContext() { releaseOnce(); }
 };
 
 bool runSimUploadTask(void* rawCtx) noexcept {
@@ -81,8 +78,7 @@ bool runSimUploadTask(void* rawCtx) noexcept {
 
 void updatePeak(std::atomic<int>& peak, int current) noexcept {
   int prev = peak.load(std::memory_order_relaxed);
-  while (current > prev &&
-         !peak.compare_exchange_weak(prev, current, std::memory_order_relaxed)) {
+  while (current > prev && !peak.compare_exchange_weak(prev, current, std::memory_order_relaxed)) {
   }
 }
 
@@ -143,13 +139,11 @@ void testConcurrentFifoAndPerSubresourceBarrier() {
       assert(queue.enqueueTextureUpload(std::move(task), /*waitIfFull=*/true));
     } else {
       // Draw referencing sub at current cpuEpoch[sub]
-      auto drawHolder = std::make_shared<DrawPayload>(
-          DrawPayload{kDrawMagic, sub, cpuEpoch[sub]});
+      auto drawHolder = std::make_shared<DrawPayload>(DrawPayload{kDrawMagic, sub, cpuEpoch[sub]});
       ValidatedWireChunk chunk{};
       chunk.slab = DirectWireSlab::adoptExternal(
-          reinterpret_cast<std::byte*>(drawHolder.get()), sizeof(DrawPayload),
-          sizeof(DrawPayload), 0u,
-          [](void*, std::size_t) noexcept {}, nullptr, drawHolder);
+          reinterpret_cast<std::byte*>(drawHolder.get()), sizeof(DrawPayload), sizeof(DrawPayload),
+          0u, [](void*, std::size_t) noexcept {}, nullptr, drawHolder);
       assert(queue.enqueueWireChunk(std::move(chunk), /*waitIfFull=*/true));
     }
   }

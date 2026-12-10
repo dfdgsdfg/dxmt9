@@ -39,11 +39,12 @@ u64 queueTraceFromSeq();
 void emitQueueTraceLine(const std::string& line);
 void emitTextureTraceLine(const std::string& line);
 class CompletionTracker {
- public:
-  bool inspect(obj_handle_t commandBuffer, const CommandBufferDiagnostics& diagnostics, const char* context);
+public:
+  bool inspect(obj_handle_t commandBuffer, const CommandBufferDiagnostics& diagnostics,
+               const char* context);
   const std::string& lastErrorSummary() const noexcept { return lastErrorSummary_; }
 
- private:
+private:
   std::string commandBufferStatusName(WMTCommandBufferStatus status) const;
 
   std::string lastErrorSummary_;

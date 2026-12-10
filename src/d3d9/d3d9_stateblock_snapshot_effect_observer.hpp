@@ -7,8 +7,7 @@ namespace dxmt9::d3d9 {
 // The binding-agnostic cache clears these fields before publishing a snapshot.
 // Keep the same normalization on the old side of an observation so a per-draw
 // binding override cannot masquerade as a StateBlock semantic effect.
-inline void clearStateBlockSnapshotBindingFields(
-    core::FlatDrawStateKey& key) noexcept {
+inline void clearStateBlockSnapshotBindingFields(core::FlatDrawStateKey& key) noexcept {
   key.streamBuffers = {};
   key.streamOffsets = {};
   key.streamStrides = {};
@@ -37,12 +36,9 @@ struct StateBlockSnapshotEffectBaseline {
 // The baseline is cold observer state. Keeping it thread-local avoids putting
 // the large layout/key copies in the cache method's stack frame when the
 // observer is disabled; callers retain only this register-sized pointer.
-inline StateBlockSnapshotEffectBaseline*
-captureStateBlockSnapshotEffectBaseline(
-    const core::DrawShaderLayoutContext& shaderLayout,
-    const core::FlatDrawStateKey& key,
-    SnapshotMissUniformGenerations uniformGenerations,
-    std::uint64_t uniformPayloadHash) noexcept {
+inline StateBlockSnapshotEffectBaseline* captureStateBlockSnapshotEffectBaseline(
+    const core::DrawShaderLayoutContext& shaderLayout, const core::FlatDrawStateKey& key,
+    SnapshotMissUniformGenerations uniformGenerations, std::uint64_t uniformPayloadHash) noexcept {
   thread_local StateBlockSnapshotEffectBaseline baseline;
   baseline.shaderLayout = shaderLayout;
   baseline.key = key;
@@ -59,22 +55,17 @@ captureStateBlockSnapshotEffectBaseline(
 // churn, while payload and layout/key/resource changes identify content.
 inline StateBlockSnapshotEffectComparison compareStateBlockSnapshotEffect(
     const core::DrawShaderLayoutContext& previousLayout,
-    const core::DrawShaderLayoutContext& currentLayout,
-    const core::FlatDrawStateKey& previousKey,
-    const core::FlatDrawStateKey& currentKey,
-    SnapshotMissUniformGenerations previousGenerations,
-    SnapshotMissUniformGenerations currentGenerations,
-    std::uint64_t previousUniformPayloadHash,
+    const core::DrawShaderLayoutContext& currentLayout, const core::FlatDrawStateKey& previousKey,
+    const core::FlatDrawStateKey& currentKey, SnapshotMissUniformGenerations previousGenerations,
+    SnapshotMissUniformGenerations currentGenerations, std::uint64_t previousUniformPayloadHash,
     std::uint64_t currentUniformPayloadHash) noexcept {
   const auto semantic = compareSnapshotMissSemantics(
-      previousLayout, currentLayout, previousKey, currentKey,
-      previousGenerations, currentGenerations, previousUniformPayloadHash,
-      currentUniformPayloadHash);
+      previousLayout, currentLayout, previousKey, currentKey, previousGenerations,
+      currentGenerations, previousUniformPayloadHash, currentUniformPayloadHash);
   const bool keyChanged = previousKey != currentKey;
   return {
       .sameCanonical = !semantic.shaderLayoutChanged && !keyChanged &&
-                       !semantic.uniformPayloadChanged &&
-                       !semantic.resourceIdentityChanged,
+                       !semantic.uniformPayloadChanged && !semantic.resourceIdentityChanged,
       .shaderLayoutChanged = semantic.shaderLayoutChanged,
       .keyChanged = keyChanged,
       .uniformGenerationChanged = semantic.uniformGenerationChanged,

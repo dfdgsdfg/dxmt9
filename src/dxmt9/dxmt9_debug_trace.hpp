@@ -87,10 +87,8 @@ enum class CullModeOverride : std::uint8_t {
   Back,
 };
 
-IndexedTriangleClassFilter makeIndexedTriangleClassFilter(
-    std::string_view spec) noexcept;
-IndexedTriangleClassFilterList makeIndexedTriangleClassFilterList(
-    std::string_view spec) noexcept;
+IndexedTriangleClassFilter makeIndexedTriangleClassFilter(std::string_view spec) noexcept;
+IndexedTriangleClassFilterList makeIndexedTriangleClassFilterList(std::string_view spec) noexcept;
 ScissorRectOverride makeScissorRectOverride(std::string_view spec) noexcept;
 
 DrawSeqRange makeDrawSeqRange(std::optional<u64> min, std::optional<u64> max) noexcept;
@@ -105,21 +103,17 @@ bool drawOrdinalListContains(const DrawOrdinalList& list, u64 ordinal) noexcept;
 
 RenderEncoderSelector makeRenderEncoderSelector(std::string_view spec) noexcept;
 RenderEncoderSelectorList makeRenderEncoderSelectorList(std::string_view spec) noexcept;
-bool renderEncoderSelectorMatches(RenderEncoderSelector selector,
-                                  u64 seqId,
+bool renderEncoderSelectorMatches(RenderEncoderSelector selector, u64 seqId,
                                   u64 encoderIndex) noexcept;
-bool renderEncoderSelectorListMatches(const RenderEncoderSelectorList& selectors,
-                                      u64 seqId,
+bool renderEncoderSelectorListMatches(const RenderEncoderSelectorList& selectors, u64 seqId,
                                       u64 encoderIndex) noexcept;
 
 // Row selectors are optional filters: no selector means every encoder is
 // eligible, including diagnostic paths that do not collect encoder identity.
-inline bool renderEncoderSelectionMatches(
-    RenderEncoderSelector selector,
-    const RenderEncoderSelectorList& selectors,
-    bool hasEncoderIdentity,
-    u64 seqId,
-    u64 encoderIndex) noexcept {
+inline bool renderEncoderSelectionMatches(RenderEncoderSelector selector,
+                                          const RenderEncoderSelectorList& selectors,
+                                          bool hasEncoderIdentity, u64 seqId,
+                                          u64 encoderIndex) noexcept {
   if (!selector.enabled && !selectors.enabled) {
     return true;
   }

@@ -30,21 +30,20 @@ typedef struct Dxmt9EncoderResult {
  * 5 RAW splits, 6 allocation, 7 completion/drain, 8 deterministic budget,
  * 9 exception. No C++ exception crosses the ABI. */
 Dxmt9EncoderResult dxmt9_ephyra_direct_encoder(const Dxmt9EncoderCommand*, size_t,
-    const Dxmt9EncoderChunk*, size_t);
+                                               const Dxmt9EncoderChunk*, size_t);
 #ifdef __cplusplus
 }
 #endif
 #ifdef DXMT9_EPHYRA_SMOKE_MAIN
 #include <stdio.h>
 int main(void) {
-  const Dxmt9EncoderCommand commands[] = {
-    {28,0,0,0}, {20,0,42,7}, {1,0,0,0}, {28,1,1,0},
-    {3,0,13,1}, {26,0,0,0}, {21,0,0,0}
-  };
-  const Dxmt9EncoderChunk chunk = {0,7,2,1,0,UINT32_MAX};
-  Dxmt9EncoderResult r = dxmt9_ephyra_direct_encoder(commands,7,&chunk,1);
-  printf("Direct encoder C smoke: error=%u records=%llu allocations=%llu\n",
-      r.error,(unsigned long long)r.records,(unsigned long long)r.warm_heap_allocs);
+  const Dxmt9EncoderCommand commands[] = {{28, 0, 0, 0}, {20, 0, 42, 7}, {1, 0, 0, 0},
+                                          {28, 1, 1, 0}, {3, 0, 13, 1},  {26, 0, 0, 0},
+                                          {21, 0, 0, 0}};
+  const Dxmt9EncoderChunk chunk = {0, 7, 2, 1, 0, UINT32_MAX};
+  Dxmt9EncoderResult r = dxmt9_ephyra_direct_encoder(commands, 7, &chunk, 1);
+  printf("Direct encoder C smoke: error=%u records=%llu allocations=%llu\n", r.error,
+         (unsigned long long)r.records, (unsigned long long)r.warm_heap_allocs);
   return r.error != 0 || r.draws != 2 || r.warm_heap_allocs != 0;
 }
 #endif

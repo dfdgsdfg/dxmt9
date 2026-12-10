@@ -15,11 +15,21 @@ std::string jsonEscape(const char* input) {
   std::string out;
   for (const unsigned char* p = reinterpret_cast<const unsigned char*>(input); *p != '\0'; ++p) {
     switch (*p) {
-      case '\\': out += "\\\\"; break;
-      case '"':  out += "\\\""; break;
-      case '\n': out += "\\n"; break;
-      case '\r': out += "\\r"; break;
-      case '\t': out += "\\t"; break;
+      case '\\':
+        out += "\\\\";
+        break;
+      case '"':
+        out += "\\\"";
+        break;
+      case '\n':
+        out += "\\n";
+        break;
+      case '\r':
+        out += "\\r";
+        break;
+      case '\t':
+        out += "\\t";
+        break;
       default:
         if (*p < 0x20u) {
           char buf[8];
@@ -43,14 +53,10 @@ const char* detectGpuFamily(id<MTLDevice> device, bool* isAppleGpu) {
 #if defined(__MAC_14_0) || defined(__IPHONE_17_0)
       {MTLGPUFamilyApple9, "apple9"},
 #endif
-      {MTLGPUFamilyApple8, "apple8"},
-      {MTLGPUFamilyApple7, "apple7"},
-      {MTLGPUFamilyApple6, "apple6"},
-      {MTLGPUFamilyApple5, "apple5"},
-      {MTLGPUFamilyApple4, "apple4"},
-      {MTLGPUFamilyApple3, "apple3"},
-      {MTLGPUFamilyApple2, "apple2"},
-      {MTLGPUFamilyApple1, "apple1"},
+      {MTLGPUFamilyApple8, "apple8"}, {MTLGPUFamilyApple7, "apple7"},
+      {MTLGPUFamilyApple6, "apple6"}, {MTLGPUFamilyApple5, "apple5"},
+      {MTLGPUFamilyApple4, "apple4"}, {MTLGPUFamilyApple3, "apple3"},
+      {MTLGPUFamilyApple2, "apple2"}, {MTLGPUFamilyApple1, "apple1"},
   };
   for (const auto& entry : kAppleFamilies) {
     if ([device supportsFamily:entry.family]) {
@@ -74,9 +80,7 @@ bool parsePixelFormat(const char* name, MTLPixelFormat* outFormat) {
   return false;
 }
 
-id<MTLLibrary> compileLibraryFromPath(id<MTLDevice> device,
-                                      const char* path,
-                                      bool fastMath,
+id<MTLLibrary> compileLibraryFromPath(id<MTLDevice> device, const char* path, bool fastMath,
                                       std::string* outError) {
   NSError* err = nil;
   NSString* nsPath = [NSString stringWithUTF8String:path];
@@ -106,9 +110,7 @@ id<MTLLibrary> compileLibraryFromPath(id<MTLDevice> device,
   return lib;
 }
 
-id<MTLLibrary> loadMetallibFromPath(id<MTLDevice> device,
-                                    const char* path,
-                                    std::string* outError) {
+id<MTLLibrary> loadMetallibFromPath(id<MTLDevice> device, const char* path, std::string* outError) {
   NSError* err = nil;
   NSString* nsPath = [NSString stringWithUTF8String:path];
   NSData* fileData = [NSData dataWithContentsOfFile:nsPath options:0 error:&err];
@@ -116,9 +118,9 @@ id<MTLLibrary> loadMetallibFromPath(id<MTLDevice> device,
     *outError = err ? [[err localizedDescription] UTF8String] : "failed to read metallib file";
     return nil;
   }
-  dispatch_data_t d = dispatch_data_create(fileData.bytes, fileData.length,
-                                           dispatch_get_global_queue(0, 0),
-                                           DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+  dispatch_data_t d =
+      dispatch_data_create(fileData.bytes, fileData.length, dispatch_get_global_queue(0, 0),
+                           DISPATCH_DATA_DESTRUCTOR_DEFAULT);
   id<MTLLibrary> lib = [device newLibraryWithData:d error:&err];
   if (!lib) {
     *outError = err ? [[err localizedDescription] UTF8String] : "Metal metallib load failed";
@@ -139,7 +141,8 @@ id<MTLFunction> findFirstFunction(id<MTLLibrary> lib, MTLFunctionType targetType
 
 void printUsage(const char* argv0) {
   std::fprintf(stderr,
-               "Usage: %s (--probe-host | --output <archive.bin> (--msl <file> | --vs <file> --fs <file> | --vs-metallib <file> --fs-metallib <file>)) "
+               "Usage: %s (--probe-host | --output <archive.bin> (--msl <file> | --vs <file> --fs "
+               "<file> | --vs-metallib <file> --fs-metallib <file>)) "
                "[--pixel-format rgba8unorm|rgba16float] [--no-fast-math]\n",
                argv0);
 }
@@ -201,17 +204,13 @@ int main(int argc, const char** argv) {
     const char* deviceName = [[device name] UTF8String];
     NSOperatingSystemVersion osVer = [[NSProcessInfo processInfo] operatingSystemVersion];
     char osVerBuf[64];
-    std::snprintf(osVerBuf, sizeof(osVerBuf), "%ld.%ld.%ld",
-                  static_cast<long>(osVer.majorVersion),
-                  static_cast<long>(osVer.minorVersion),
-                  static_cast<long>(osVer.patchVersion));
+    std::snprintf(osVerBuf, sizeof(osVerBuf), "%ld.%ld.%ld", static_cast<long>(osVer.majorVersion),
+                  static_cast<long>(osVer.minorVersion), static_cast<long>(osVer.patchVersion));
 
     if (probeHost) {
       std::printf("{\"available\":true,\"device_name\":\"%s\",\"gpu_family\":\"%s\","
                   "\"is_apple_gpu\":%s,\"macos_version\":\"%s\"}\n",
-                  jsonEscape(deviceName).c_str(),
-                  gpuFamily,
-                  isAppleGpu ? "true" : "false",
+                  jsonEscape(deviceName).c_str(), gpuFamily, isAppleGpu ? "true" : "false",
                   osVerBuf);
       return 0;
     }
@@ -255,12 +254,14 @@ int main(int argc, const char** argv) {
     } else {
       id<MTLLibrary> vsLib = loadMetallibFromPath(device, vsMetallibPath, &compileError);
       if (!vsLib) {
-        std::fprintf(stderr, "Failed to load VS metallib %s: %s\n", vsMetallibPath, compileError.c_str());
+        std::fprintf(stderr, "Failed to load VS metallib %s: %s\n", vsMetallibPath,
+                     compileError.c_str());
         return 1;
       }
       id<MTLLibrary> fsLib = loadMetallibFromPath(device, fsMetallibPath, &compileError);
       if (!fsLib) {
-        std::fprintf(stderr, "Failed to load FS metallib %s: %s\n", fsMetallibPath, compileError.c_str());
+        std::fprintf(stderr, "Failed to load FS metallib %s: %s\n", fsMetallibPath,
+                     compileError.c_str());
         return 1;
       }
       vsFn = findFirstFunction(vsLib, MTLFunctionTypeVertex);
@@ -313,17 +314,14 @@ int main(int argc, const char** argv) {
 
     NSURL* outUrl = [NSURL fileURLWithPath:[NSString stringWithUTF8String:outputPath]];
     if (![archive serializeToURL:outUrl error:&err]) {
-      std::fprintf(stderr, "Failed to serialize MTLBinaryArchive to %s: %s\n",
-                   outputPath, err ? [[err localizedDescription] UTF8String] : "unknown error");
+      std::fprintf(stderr, "Failed to serialize MTLBinaryArchive to %s: %s\n", outputPath,
+                   err ? [[err localizedDescription] UTF8String] : "unknown error");
       return 1;
     }
 
     std::printf("{\"available\":true,\"device_name\":\"%s\",\"gpu_family\":\"%s\","
                 "\"is_apple_gpu\":%s,\"macos_version\":\"%s\"}\n",
-                jsonEscape(deviceName).c_str(),
-                gpuFamily,
-                isAppleGpu ? "true" : "false",
-                osVerBuf);
+                jsonEscape(deviceName).c_str(), gpuFamily, isAppleGpu ? "true" : "false", osVerBuf);
     return 0;
   }
 }

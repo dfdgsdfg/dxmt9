@@ -44,11 +44,21 @@ void* operator new(size_t n) {
   if (void* p = std::malloc(n ? n : 1)) return p;
   throw std::bad_alloc{};
 }
-void* operator new[](size_t n) { return ::operator new(n); }
-void operator delete(void* p) noexcept { std::free(p); }
-void operator delete[](void* p) noexcept { std::free(p); }
-void operator delete(void* p, size_t) noexcept { std::free(p); }
-void operator delete[](void* p, size_t) noexcept { std::free(p); }
+void* operator new[](size_t n) {
+  return ::operator new(n);
+}
+void operator delete(void* p) noexcept {
+  std::free(p);
+}
+void operator delete[](void* p) noexcept {
+  std::free(p);
+}
+void operator delete(void* p, size_t) noexcept {
+  std::free(p);
+}
+void operator delete[](void* p, size_t) noexcept {
+  std::free(p);
+}
 
 Dxmt9ResourceLifetimeResult dxmt9_ephyra_resource_lifetime_reclaim(
     const Dxmt9ResourceLifetimeCommand* commands, size_t count) {
@@ -112,8 +122,7 @@ Dxmt9ResourceLifetimeResult dxmt9_ephyra_resource_lifetime_reclaim(
         const bool pendingUpload = (cmd.flags & 1u) != 0u;
         const bool retained = (cmd.flags & 2u) != 0u;
         const bool safe =
-            dxmt9::resources::lifetime::pendingInitializerReferenceSafe(
-                pendingUpload, retained);
+            dxmt9::resources::lifetime::pendingInitializerReferenceSafe(pendingUpload, retained);
         if (pendingUpload && !retained && safe) return fail(2u, i);
         if ((!pendingUpload || retained) && !safe) return fail(2u, i);
         if (safe) {
@@ -123,8 +132,8 @@ Dxmt9ResourceLifetimeResult dxmt9_ephyra_resource_lifetime_reclaim(
         const bool stopped = (cmd.flags & 4u) != 0u;
         const bool arenaActive = (cmd.flags & 8u) != 0u;
         const bool directActive = (cmd.flags & 16u) != 0u;
-        const bool destAvail = dxmt9::preparedDrawBatchDestinationAvailable(
-            stopped, arenaActive, directActive);
+        const bool destAvail =
+            dxmt9::preparedDrawBatchDestinationAvailable(stopped, arenaActive, directActive);
         if (destAvail != (!stopped && !arenaActive && !directActive)) {
           return fail(3u, i);
         }
@@ -138,8 +147,7 @@ Dxmt9ResourceLifetimeResult dxmt9_ephyra_resource_lifetime_reclaim(
         if (!r.alive || r.destroyPending) break;
         const uint64_t candidate = nextSeq + (cmd.size % 8u);
         const uint64_t prev = r.lastUsedSeqId;
-        const uint64_t next =
-            dxmt9::resources::markStampUpper(prev, candidate);
+        const uint64_t next = dxmt9::resources::markStampUpper(prev, candidate);
         if (next < prev || next < candidate) return fail(4u, i);
         r.lastUsedSeqId = next;
         if (candidate >= nextSeq) nextSeq = candidate + 1u;
@@ -168,10 +176,9 @@ Dxmt9ResourceLifetimeResult dxmt9_ephyra_resource_lifetime_reclaim(
         // Check / execute ProducerMarkReclaim!CanReclaimRecord
         if (cmd.slot >= kNumSlots) return fail(1u, i);
         auto& r = slots[cmd.slot];
-        const bool canReclaim = dxmt9::resources::canReclaimRecord(
-            r.destroyPending, r.lastUsedSeqId, completedSeq);
-        const bool expected =
-            r.destroyPending && (r.lastUsedSeqId <= completedSeq);
+        const bool canReclaim =
+            dxmt9::resources::canReclaimRecord(r.destroyPending, r.lastUsedSeqId, completedSeq);
+        const bool expected = r.destroyPending && (r.lastUsedSeqId <= completedSeq);
         if (canReclaim != expected) return fail(5u, i);
         if (canReclaim && r.alive && !r.pendingInitUpload) {
           r.alive = false;
@@ -204,10 +211,8 @@ Dxmt9ResourceLifetimeResult dxmt9_ephyra_resource_lifetime_reclaim(
           refPoolBytes += cap;
           liveRefBlocks += 1u;
         }
-        if (pool.totalBytes() != refPoolBytes ||
-            pool.totalBytes() > Pool::kMaxTotalBytes ||
-            pool.blockCountForTest(cap) !=
-                refBucketCounts[static_cast<size_t>(idx)]) {
+        if (pool.totalBytes() != refPoolBytes || pool.totalBytes() > Pool::kMaxTotalBytes ||
+            pool.blockCountForTest(cap) != refBucketCounts[static_cast<size_t>(idx)]) {
           return fail(6u, i);
         }
         break;

@@ -37,9 +37,8 @@ struct CommitFeedbackState {
 
 }  // namespace
 
-std::unique_ptr<Metal4Context> Metal4Context::create(
-    WMT::Device device,
-    ResidencySetTracker* residencySet) noexcept {
+std::unique_ptr<Metal4Context> Metal4Context::create(WMT::Device device,
+                                                     ResidencySetTracker* residencySet) noexcept {
   if (!metal4SupportedOnDevice(device)) {
     return nullptr;
   }
@@ -61,8 +60,7 @@ std::unique_ptr<Metal4Context> Metal4Context::create(
       id<MTL4CommandQueue> q = [mtlDev newMTL4CommandQueueWithDescriptor:qDesc error:&err];
       [qDesc release];
       if (!q) {
-        util::logf(util::LogLevel::Warn, "dxmt9-metal4",
-                   "Failed to create MTL4CommandQueue: %s",
+        util::logf(util::LogLevel::Warn, "dxmt9-metal4", "Failed to create MTL4CommandQueue: %s",
                    err ? err.localizedDescription.UTF8String : "unknown");
         return nullptr;
       }
@@ -198,8 +196,7 @@ void Metal4Context::ensureLayerResidencyAttached(obj_handle_t caMetalLayer) noex
   }
 }
 
-void* Metal4Context::createArgumentTable(std::uint32_t maxBuffers,
-                                         std::uint32_t maxTextures,
+void* Metal4Context::createArgumentTable(std::uint32_t maxBuffers, std::uint32_t maxTextures,
                                          std::uint32_t maxSamplers) const noexcept {
   if (!device_) {
     return nullptr;
@@ -237,9 +234,8 @@ Metal4ActiveRecording Metal4Context::beginCommandBuffer() noexcept {
         void* cbPtr = nullptr;
         {
           std::lock_guard lock(allocMutex_);
-          const std::uint64_t done = waitedOnGpu
-              ? queryCompletedSeq()
-              : completedSeq_.load(std::memory_order_acquire);
+          const std::uint64_t done =
+              waitedOnGpu ? queryCompletedSeq() : completedSeq_.load(std::memory_order_acquire);
           acquired = ringPolicy_.tryAcquire(done, needsReset, grew);
           if (acquired) {
             if (grew) {
@@ -296,13 +292,11 @@ void Metal4Context::abortCommandBuffer(Metal4ActiveRecording& rec) noexcept {
   rec = {};
 }
 
-std::uint64_t Metal4Context::commitCommandBuffer(
-    Metal4ActiveRecording& rec,
-    obj_handle_t drawable,
-    double minPresentDuration,
-    CommitCompletionFn onComplete,
-    obj_handle_t extraSignalEvent,
-    std::uint64_t extraSignalValue) noexcept {
+std::uint64_t Metal4Context::commitCommandBuffer(Metal4ActiveRecording& rec, obj_handle_t drawable,
+                                                 double minPresentDuration,
+                                                 CommitCompletionFn onComplete,
+                                                 obj_handle_t extraSignalEvent,
+                                                 std::uint64_t extraSignalValue) noexcept {
   if (!rec.valid() || !queue_) {
     return 0;
   }
@@ -338,12 +332,12 @@ std::uint64_t Metal4Context::commitCommandBuffer(
         NSError* fbErr = feedback.error;
         const bool ok = (fbErr == nil);
         if (!ok) {
-          util::logf(util::LogLevel::Error, "dxmt9-metal4",
-                     "commit seq=%llu feedback error: domain=%s code=%ld %s",
-                     static_cast<unsigned long long>(state->seq),
-                     fbErr.domain ? fbErr.domain.UTF8String : "nil",
-                     static_cast<long>(fbErr.code),
-                     fbErr.localizedDescription ? fbErr.localizedDescription.UTF8String : "unknown");
+          util::logf(
+              util::LogLevel::Error, "dxmt9-metal4",
+              "commit seq=%llu feedback error: domain=%s code=%ld %s",
+              static_cast<unsigned long long>(state->seq),
+              fbErr.domain ? fbErr.domain.UTF8String : "nil", static_cast<long>(fbErr.code),
+              fbErr.localizedDescription ? fbErr.localizedDescription.UTF8String : "unknown");
         }
         const double gpuStart = feedback.GPUStartTime;
         const double gpuEnd = feedback.GPUEndTime;
@@ -382,12 +376,8 @@ std::uint64_t Metal4Context::commitCommandBuffer(
   return 0;
 }
 
-void Metal4Context::finishCommitFeedback(
-    std::uint64_t seq,
-    bool ok,
-    double gpuStart,
-    double gpuEnd,
-    CommitCompletionFn& onComplete) noexcept {
+void Metal4Context::finishCommitFeedback(std::uint64_t seq, bool ok, double gpuStart, double gpuEnd,
+                                         CommitCompletionFn& onComplete) noexcept {
   if (onComplete) {
     onComplete(ok, gpuStart, gpuEnd);
   }

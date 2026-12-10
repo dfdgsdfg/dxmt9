@@ -19,16 +19,15 @@ bool D3D9PeStateBlockContext::IsChunkRecorderEnabledForChild() const noexcept {
   return device && device->IsChunkRecorderEnabledForChild();
 }
 HRESULT D3D9PeStateBlockContext::EnsureStateBlockApplyCapacityForChild(
-    const D3D9StateBlockShadow &shadow) noexcept {
+    const D3D9StateBlockShadow& shadow) noexcept {
   return device ? device->EnsureStateBlockApplyCapacityForChild(shadow) : S_OK;
 }
 HRESULT D3D9PeStateBlockContext::PrepareStateBlockApplyForChild(
-    const D3D9StateBlockShadow &shadow) noexcept {
+    const D3D9StateBlockShadow& shadow) noexcept {
   return device ? device->PrepareStateBlockApplyForChild(shadow) : E_FAIL;
 }
 void D3D9PeStateBlockContext::CommitStateBlockApplyForChild(
-    const D3D9StateBlockShadow &shadow,
-    StateBlockCaptureDisposition disposition) noexcept {
+    const D3D9StateBlockShadow& shadow, StateBlockCaptureDisposition disposition) noexcept {
   if (device) device->CommitStateBlockApplyForChild(shadow, disposition);
 }
 void D3D9PeStateBlockContext::DiscardPreparedStateBlockApplyForChild() noexcept {
@@ -38,7 +37,7 @@ void D3D9PeStateBlockContext::PoisonStateBlockRecorderForChild() noexcept {
   if (device) device->PoisonStateBlockRecorderForChild();
 }
 HRESULT D3D9PeStateBlockContext::CaptureStateBlockShadowForChild(
-    D3D9StateBlockShadow &out, StateBlockCaptureDisposition disposition) noexcept {
+    D3D9StateBlockShadow& out, StateBlockCaptureDisposition disposition) noexcept {
   return device ? device->CaptureStateBlockShadowForChild(out, disposition) : E_FAIL;
 }
 
@@ -46,52 +45,38 @@ HRESULT D3D9PeBufferContext::FlushPeRecorderForChild() noexcept {
   return device ? device->FlushPeRecorderForChild() : S_OK;
 }
 
-
-
 HRESULT D3D9PeBufferContext::FlushPeRecorderForBufferHazardForChild(
-    const dxmt9::d3d9::pe::BufferRef &buffer) noexcept {
+    const dxmt9::d3d9::pe::BufferRef& buffer) noexcept {
   return device ? device->FlushPeRecorderForBufferHazardForChild(buffer) : S_OK;
 }
-bool D3D9PeBufferContext::TryAcquireStagedDynamicForChild(
-    const dxmt9::d3d9::pe::BufferRef &buffer,
-    std::uint32_t dstOffset,
-    std::uint32_t size,
-    bool isDiscard,
-    void **outPtr,
-    std::uint32_t &outSrcOffset) noexcept {
-  return device &&
-         device->TryAcquireStagedDynamicForChild(
-             buffer, dstOffset, size, isDiscard, outPtr, outSrcOffset);
+bool D3D9PeBufferContext::TryAcquireStagedDynamicForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
+                                                          std::uint32_t dstOffset,
+                                                          std::uint32_t size, bool isDiscard,
+                                                          void** outPtr,
+                                                          std::uint32_t& outSrcOffset) noexcept {
+  return device && device->TryAcquireStagedDynamicForChild(buffer, dstOffset, size, isDiscard,
+                                                           outPtr, outSrcOffset);
 }
-void D3D9PeBufferContext::CommitStagedDynamicForChild(
-    const dxmt9::d3d9::pe::BufferRef &buffer,
-    std::uint32_t dstOffset,
-    std::uint32_t srcOffset,
-    std::uint32_t size,
-    bool isDiscard) noexcept {
+void D3D9PeBufferContext::CommitStagedDynamicForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
+                                                      std::uint32_t dstOffset,
+                                                      std::uint32_t srcOffset, std::uint32_t size,
+                                                      bool isDiscard) noexcept {
   if (device) {
-    device->CommitStagedDynamicForChild(
-        buffer, dstOffset, srcOffset, size, isDiscard);
+    device->CommitStagedDynamicForChild(buffer, dstOffset, srcOffset, size, isDiscard);
   }
 }
 bool D3D9PeBufferContext::TryAcquireStagedNoOverwriteForChild(
-    const dxmt9::d3d9::pe::BufferRef &buffer,
-    std::uint32_t dstOffset,
-    std::uint32_t size,
-    void **outPtr,
-    std::uint32_t &outSrcOffset) noexcept {
+    const dxmt9::d3d9::pe::BufferRef& buffer, std::uint32_t dstOffset, std::uint32_t size,
+    void** outPtr, std::uint32_t& outSrcOffset) noexcept {
   return device &&
-         device->TryAcquireStagedNoOverwriteForChild(
-             buffer, dstOffset, size, outPtr, outSrcOffset);
+         device->TryAcquireStagedNoOverwriteForChild(buffer, dstOffset, size, outPtr, outSrcOffset);
 }
-void D3D9PeBufferContext::CommitStagedNoOverwriteForChild(
-    const dxmt9::d3d9::pe::BufferRef &buffer,
-    std::uint32_t dstOffset,
-    std::uint32_t srcOffset,
-    std::uint32_t size) noexcept {
+void D3D9PeBufferContext::CommitStagedNoOverwriteForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
+                                                          std::uint32_t dstOffset,
+                                                          std::uint32_t srcOffset,
+                                                          std::uint32_t size) noexcept {
   if (device) {
-    device->CommitStagedNoOverwriteForChild(
-        buffer, dstOffset, srcOffset, size);
+    device->CommitStagedNoOverwriteForChild(buffer, dstOffset, srcOffset, size);
   }
 }
 HRESULT D3D9PeBufferContext::FlushStagedBufferUploadsIfPendingForChild() noexcept {
@@ -104,34 +89,18 @@ void D3D9PeBufferContext::ReleaseDefaultPoolResourceRefForChild() noexcept {
   if (device) device->ReleaseDefaultPoolResourceRefForChild();
 }
 
-
-
-
-
-
-
-
-
 HRESULT D3D9PeSurfaceTextureContext::FlushPeRecorderForChild() noexcept {
   return device ? device->FlushPeRecorderForChild() : S_OK;
 }
 HRESULT D3D9PeSurfaceTextureContext::FlushPeRecorderForTextureHazardForChild(
-    const dxmt9::d3d9::pe::TextureRef &texture) noexcept {
-  return device ? device->FlushPeRecorderForTextureHazardForChild(texture)
-                : S_OK;
+    const dxmt9::d3d9::pe::TextureRef& texture) noexcept {
+  return device ? device->FlushPeRecorderForTextureHazardForChild(texture) : S_OK;
 }
 HRESULT D3D9PeSurfaceTextureContext::FlushPeRecorderForSurfaceHazardForChild(
-    const dxmt9::d3d9::pe::SurfaceRef &surface,
-    const dxmt9::d3d9::pe::TextureRef &ownerTexture) noexcept {
-  return device ? device->FlushPeRecorderForSurfaceHazardForChild(surface,
-                                                                  ownerTexture)
-                : S_OK;
+    const dxmt9::d3d9::pe::SurfaceRef& surface,
+    const dxmt9::d3d9::pe::TextureRef& ownerTexture) noexcept {
+  return device ? device->FlushPeRecorderForSurfaceHazardForChild(surface, ownerTexture) : S_OK;
 }
-
-
-
-
-
 
 void D3D9PeSurfaceTextureContext::AddDefaultPoolResourceRefForChild() noexcept {
   if (device) device->AddDefaultPoolResourceRefForChild();
@@ -140,36 +109,20 @@ void D3D9PeSurfaceTextureContext::ReleaseDefaultPoolResourceRefForChild() noexce
   if (device) device->ReleaseDefaultPoolResourceRefForChild();
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 HRESULT D3D9PeQueryContext::FlushPeRecorderForChild() noexcept {
   return device ? device->FlushPeRecorderForChild() : S_OK;
 }
-
 
 bool D3D9PeQueryContext::IsChunkRecorderEnabledForChild() const noexcept {
   return device && device->IsChunkRecorderEnabledForChild();
 }
 
 bool D3D9PeQueryContext::PendingChunkReferencesQueryForChild(
-    const dxmt9::d3d9::pe::QueryRef &query) noexcept {
+    const dxmt9::d3d9::pe::QueryRef& query) noexcept {
   return device && device->PendingChunkReferencesQueryForChild(query);
 }
 
-const D9CSharedQueueProgress *
-D3D9PeQueryContext::SharedQueueProgressForChild() const noexcept {
+const D9CSharedQueueProgress* D3D9PeQueryContext::SharedQueueProgressForChild() const noexcept {
   return device ? device->SharedQueueProgressForChild() : nullptr;
 }
 
@@ -178,11 +131,9 @@ bool D3D9PeQueryContext::RequestSharedRingFlushForChild() noexcept {
 }
 
 HRESULT D3D9PeQueryContext::AppendQueryIssueForChild(
-    std::uint32_t flags, const dxmt9::d3d9::pe::QueryRef &query) noexcept {
+    std::uint32_t flags, const dxmt9::d3d9::pe::QueryRef& query) noexcept {
   return device ? device->AppendQueryIssueForChild(flags, query) : E_FAIL;
 }
-
-
 
 HRESULT D3D9PePresentationContext::FlushPeRecorderForChild() noexcept {
   return device ? device->FlushPeRecorderForChild() : S_OK;
@@ -193,14 +144,12 @@ void D3D9PePresentationContext::LockStateBlockOperationForChild() noexcept {
 void D3D9PePresentationContext::UnlockStateBlockOperationForChild() noexcept {
   if (device) device->UnlockStateBlockOperationForChild();
 }
-D3D9PeSurfaceTextureContext *
-D3D9PePresentationContext::surfaceTextureContextForChild() noexcept {
+D3D9PeSurfaceTextureContext* D3D9PePresentationContext::surfaceTextureContextForChild() noexcept {
   return device ? device->surfaceTextureContext() : nullptr;
 }
-HRESULT D3D9PePresentationContext::PresentPrimarySwapChainForChild(
-    const RECT *src, const RECT *dst, HWND wnd, const RGNDATA *dirty,
-    DWORD flags) noexcept {
-  return device ? device->presentRecordedChunk(
-                      src, dst, wnd, dirty, flags, "swapchain_present")
+HRESULT D3D9PePresentationContext::PresentPrimarySwapChainForChild(const RECT* src, const RECT* dst,
+                                                                   HWND wnd, const RGNDATA* dirty,
+                                                                   DWORD flags) noexcept {
+  return device ? device->presentRecordedChunk(src, dst, wnd, dirty, flags, "swapchain_present")
                 : E_FAIL;
 }

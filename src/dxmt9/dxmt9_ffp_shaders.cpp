@@ -130,18 +130,16 @@ u32 floatDeclTypeComponents(u32 type) {
 std::string texcoordLoadExpression(u32 offset, u32 components) {
   switch (components) {
     case 1:
-      return "float4(dxmt9_load_f32(stream0, base + " +
-             std::to_string(offset) + "u), 0.0f, 1.0f, 1.0f)";
+      return "float4(dxmt9_load_f32(stream0, base + " + std::to_string(offset) +
+             "u), 0.0f, 1.0f, 1.0f)";
     case 3:
-      return "float4(dxmt9_load_f32x3(stream0, base + " +
-             std::to_string(offset) + "u), 1.0f)";
+      return "float4(dxmt9_load_f32x3(stream0, base + " + std::to_string(offset) + "u), 1.0f)";
     case 4:
-      return "dxmt9_load_f32x4(stream0, base + " +
-             std::to_string(offset) + "u)";
+      return "dxmt9_load_f32x4(stream0, base + " + std::to_string(offset) + "u)";
     case 2:
     default:
-      return "float4(dxmt9_load_f32x2(stream0, base + " +
-             std::to_string(offset) + "u), 1.0f, 1.0f)";
+      return "float4(dxmt9_load_f32x2(stream0, base + " + std::to_string(offset) +
+             "u), 1.0f, 1.0f)";
   }
 }
 
@@ -167,8 +165,7 @@ void emitLightingBlock(std::ostringstream& shader, const FfpVertexKey& key) {
     }
     const u32 type = key.lightType[i];
     if (type == static_cast<u32>(LightType::Directional) ||
-        type == static_cast<u32>(LightType::Point) ||
-        type == static_cast<u32>(LightType::Spot)) {
+        type == static_cast<u32>(LightType::Point) || type == static_cast<u32>(LightType::Spot)) {
       hasSupportedLight = true;
       break;
     }
@@ -220,77 +217,66 @@ void emitLightingBlock(std::ostringstream& shader, const FfpVertexKey& key) {
     // multiply by the attenuation * spot factor so a light that is
     // out-of-range or outside its cone contributes nothing.
     if (isDirectional) {
-      shader << "  dxmt9_diffuseAccum += dxmt9_materialAmbient.rgb * ffpVs.lightAmbient["
-             << i << "].rgb;\n";
+      shader << "  dxmt9_diffuseAccum += dxmt9_materialAmbient.rgb * ffpVs.lightAmbient[" << i
+             << "].rgb;\n";
       shader << "  float3 dxmt9_lightVec" << i << " = -ffpVs.lightDirection[" << i << "].xyz;\n";
       shader << "  if (length(dxmt9_lightVec" << i << ") <= 1.0e-8f) "
              << "dxmt9_lightVec" << i << " = float3(0.0f, 0.0f, 1.0f);\n";
       shader << "  dxmt9_lightVec" << i << " = normalize(dxmt9_lightVec" << i << ");\n";
-      shader << "  float dxmt9_ndotl" << i
-             << " = max(dot(dxmt9_litNormal, dxmt9_lightVec" << i << "), 0.0f);\n";
-      shader << "  dxmt9_diffuseAccum += dxmt9_materialDiffuse.rgb * ffpVs.lightDiffuse["
-             << i << "].rgb * dxmt9_ndotl" << i << ";\n";
+      shader << "  float dxmt9_ndotl" << i << " = max(dot(dxmt9_litNormal, dxmt9_lightVec" << i
+             << "), 0.0f);\n";
+      shader << "  dxmt9_diffuseAccum += dxmt9_materialDiffuse.rgb * ffpVs.lightDiffuse[" << i
+             << "].rgb * dxmt9_ndotl" << i << ";\n";
       if (key.specularEnabled) {
-        shader << "  float3 dxmt9_halfVec" << i
-               << " = normalize(dxmt9_lightVec" << i << " + dxmt9_eyeVec);\n";
-        shader << "  float dxmt9_specFactor" << i
-               << " = dxmt9_ndotl" << i << " > 0.0f ? pow(max(dot(dxmt9_litNormal, dxmt9_halfVec"
-               << i << "), 0.0f), max(ffpVs.materialPower.x, 1.0f)) : 0.0f;\n";
-        shader << "  dxmt9_specularAccum += dxmt9_materialSpecular.rgb * ffpVs.lightSpecular["
-               << i << "].rgb * dxmt9_specFactor" << i << ";\n";
+        shader << "  float3 dxmt9_halfVec" << i << " = normalize(dxmt9_lightVec" << i
+               << " + dxmt9_eyeVec);\n";
+        shader << "  float dxmt9_specFactor" << i << " = dxmt9_ndotl" << i
+               << " > 0.0f ? pow(max(dot(dxmt9_litNormal, dxmt9_halfVec" << i
+               << "), 0.0f), max(ffpVs.materialPower.x, 1.0f)) : 0.0f;\n";
+        shader << "  dxmt9_specularAccum += dxmt9_materialSpecular.rgb * ffpVs.lightSpecular[" << i
+               << "].rgb * dxmt9_specFactor" << i << ";\n";
       }
     } else {
       // Point / Spot — D3D9 §B.5 evaluation.
       // L = lightPos - vertexPos (camera space). Distance gate at Range.
-      shader << "  float3 dxmt9_lightDelta" << i
-             << " = ffpVs.lightPosition[" << i << "].xyz - dxmt9_cameraPosition.xyz;\n";
-      shader << "  float dxmt9_lightDist" << i
-             << " = length(dxmt9_lightDelta" << i << ");\n";
-      shader << "  float dxmt9_lightRange" << i
-             << " = ffpVs.lightPosition[" << i << "].w;\n";
+      shader << "  float3 dxmt9_lightDelta" << i << " = ffpVs.lightPosition[" << i
+             << "].xyz - dxmt9_cameraPosition.xyz;\n";
+      shader << "  float dxmt9_lightDist" << i << " = length(dxmt9_lightDelta" << i << ");\n";
+      shader << "  float dxmt9_lightRange" << i << " = ffpVs.lightPosition[" << i << "].w;\n";
       shader << "  float3 dxmt9_lightVec" << i << " = dxmt9_lightDist" << i
              << " > 1.0e-8f ? dxmt9_lightDelta" << i << " / dxmt9_lightDist" << i
              << " : float3(0.0f, 0.0f, 1.0f);\n";
       // attenuation = 1 / (A0 + A1*d + A2*d^2). Saturated to [0,1] per
       // D3D9 reference. Beyond Range the light is fully attenuated to 0.
-      shader << "  float dxmt9_attenDenom" << i
-             << " = ffpVs.lightAttenuation[" << i << "].x"
+      shader << "  float dxmt9_attenDenom" << i << " = ffpVs.lightAttenuation[" << i << "].x"
              << " + ffpVs.lightAttenuation[" << i << "].y * dxmt9_lightDist" << i
              << " + ffpVs.lightAttenuation[" << i << "].z * dxmt9_lightDist" << i
              << " * dxmt9_lightDist" << i << ";\n";
-      shader << "  float dxmt9_attenuation" << i
-             << " = dxmt9_lightDist" << i << " > dxmt9_lightRange" << i
-             << " ? 0.0f : saturate(1.0f / max(dxmt9_attenDenom" << i
+      shader << "  float dxmt9_attenuation" << i << " = dxmt9_lightDist" << i
+             << " > dxmt9_lightRange" << i << " ? 0.0f : saturate(1.0f / max(dxmt9_attenDenom" << i
              << ", 1.0e-8f));\n";
       if (isSpot) {
         // rho = dot(-SpotDir, L). Spot factor:
         //   inside inner cone (rho >= cosTheta/2) -> 1
         //   outside outer cone (rho <= cosPhi/2)  -> 0
         //   between                               -> ((rho - cosPhi)/(cosTheta - cosPhi))^falloff
-        shader << "  float3 dxmt9_spotDir" << i
-               << " = -ffpVs.lightDirection[" << i << "].xyz;\n";
+        shader << "  float3 dxmt9_spotDir" << i << " = -ffpVs.lightDirection[" << i << "].xyz;\n";
         shader << "  if (length(dxmt9_spotDir" << i << ") <= 1.0e-8f) "
                << "dxmt9_spotDir" << i << " = float3(0.0f, 0.0f, 1.0f);\n";
         shader << "  dxmt9_spotDir" << i << " = normalize(dxmt9_spotDir" << i << ");\n";
-        shader << "  float dxmt9_spotRho" << i
-               << " = dot(dxmt9_spotDir" << i << ", dxmt9_lightVec" << i << ");\n";
-        shader << "  float dxmt9_spotCosInner" << i
-               << " = ffpVs.lightSpotCone[" << i << "].x;\n";
-        shader << "  float dxmt9_spotCosOuter" << i
-               << " = ffpVs.lightSpotCone[" << i << "].y;\n";
-        shader << "  float dxmt9_spotFalloff" << i
-               << " = ffpVs.lightAttenuation[" << i << "].w;\n";
-        shader << "  float dxmt9_spotDenom" << i
-               << " = max(dxmt9_spotCosInner" << i << " - dxmt9_spotCosOuter" << i
-               << ", 1.0e-6f);\n";
-        shader << "  float dxmt9_spotFactor" << i
-               << " = dxmt9_spotRho" << i << " <= dxmt9_spotCosOuter" << i
-               << " ? 0.0f : (dxmt9_spotRho" << i << " >= dxmt9_spotCosInner" << i
-               << " ? 1.0f : pow(saturate((dxmt9_spotRho" << i
+        shader << "  float dxmt9_spotRho" << i << " = dot(dxmt9_spotDir" << i << ", dxmt9_lightVec"
+               << i << ");\n";
+        shader << "  float dxmt9_spotCosInner" << i << " = ffpVs.lightSpotCone[" << i << "].x;\n";
+        shader << "  float dxmt9_spotCosOuter" << i << " = ffpVs.lightSpotCone[" << i << "].y;\n";
+        shader << "  float dxmt9_spotFalloff" << i << " = ffpVs.lightAttenuation[" << i << "].w;\n";
+        shader << "  float dxmt9_spotDenom" << i << " = max(dxmt9_spotCosInner" << i
+               << " - dxmt9_spotCosOuter" << i << ", 1.0e-6f);\n";
+        shader << "  float dxmt9_spotFactor" << i << " = dxmt9_spotRho" << i
+               << " <= dxmt9_spotCosOuter" << i << " ? 0.0f : (dxmt9_spotRho" << i
+               << " >= dxmt9_spotCosInner" << i << " ? 1.0f : pow(saturate((dxmt9_spotRho" << i
                << " - dxmt9_spotCosOuter" << i << ") / dxmt9_spotDenom" << i
                << "), max(dxmt9_spotFalloff" << i << ", 0.0f)));\n";
-        shader << "  dxmt9_attenuation" << i
-               << " *= dxmt9_spotFactor" << i << ";\n";
+        shader << "  dxmt9_attenuation" << i << " *= dxmt9_spotFactor" << i << ";\n";
       }
       // Per-light ambient is gated by the same attenuation/spot factor
       // for Point/Spot — outside the cone or beyond range contributes
@@ -298,17 +284,17 @@ void emitLightingBlock(std::ostringstream& shader, const FfpVertexKey& key) {
       shader << "  dxmt9_diffuseAccum += dxmt9_materialAmbient.rgb"
              << " * ffpVs.lightAmbient[" << i << "].rgb"
              << " * dxmt9_attenuation" << i << ";\n";
-      shader << "  float dxmt9_ndotl" << i
-             << " = max(dot(dxmt9_litNormal, dxmt9_lightVec" << i << "), 0.0f);\n";
+      shader << "  float dxmt9_ndotl" << i << " = max(dot(dxmt9_litNormal, dxmt9_lightVec" << i
+             << "), 0.0f);\n";
       shader << "  dxmt9_diffuseAccum += dxmt9_materialDiffuse.rgb"
              << " * ffpVs.lightDiffuse[" << i << "].rgb * dxmt9_ndotl" << i
              << " * dxmt9_attenuation" << i << ";\n";
       if (key.specularEnabled) {
-        shader << "  float3 dxmt9_halfVec" << i
-               << " = normalize(dxmt9_lightVec" << i << " + dxmt9_eyeVec);\n";
-        shader << "  float dxmt9_specFactor" << i
-               << " = dxmt9_ndotl" << i << " > 0.0f ? pow(max(dot(dxmt9_litNormal, dxmt9_halfVec"
-               << i << "), 0.0f), max(ffpVs.materialPower.x, 1.0f)) : 0.0f;\n";
+        shader << "  float3 dxmt9_halfVec" << i << " = normalize(dxmt9_lightVec" << i
+               << " + dxmt9_eyeVec);\n";
+        shader << "  float dxmt9_specFactor" << i << " = dxmt9_ndotl" << i
+               << " > 0.0f ? pow(max(dot(dxmt9_litNormal, dxmt9_halfVec" << i
+               << "), 0.0f), max(ffpVs.materialPower.x, 1.0f)) : 0.0f;\n";
         shader << "  dxmt9_specularAccum += dxmt9_materialSpecular.rgb"
                << " * ffpVs.lightSpecular[" << i << "].rgb * dxmt9_specFactor" << i
                << " * dxmt9_attenuation" << i << ";\n";
@@ -355,7 +341,8 @@ void emitFfpTextureOpHelper(std::ostringstream& out) {
 
 }  // namespace
 
-std::optional<FixedFunctionVertexLayout> decodeFixedFunctionVertexLayout(const VertexDeclSnapshot& decl) {
+std::optional<FixedFunctionVertexLayout> decodeFixedFunctionVertexLayout(
+    const VertexDeclSnapshot& decl) {
   FixedFunctionVertexLayout layout;
   if (!decl.elements.empty()) {
     u32 computedStride = 0;
@@ -426,9 +413,8 @@ std::optional<FixedFunctionVertexLayout> decodeFixedFunctionVertexLayout(const V
   const u32 fvf = decl.fvf;
   const u32 position = fvf & kFvfPositionMask;
   if (position != kFvfXyzrhw && position != kFvfXyz && position != kFvfXyzw &&
-      position != kFvfXyzB1 && position != kFvfXyzB2 &&
-      position != kFvfXyzB3 && position != kFvfXyzB4 &&
-      position != kFvfXyzB5) {
+      position != kFvfXyzB1 && position != kFvfXyzB2 && position != kFvfXyzB3 &&
+      position != kFvfXyzB4 && position != kFvfXyzB5) {
     return std::nullopt;
   }
 
@@ -519,7 +505,8 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
       const u32 texCoordIndex = key.texCoordGen[stage] & kTciIndexMask;
       const u32 texCoordGen = key.texCoordGen[stage] & kTciGenMask;
       shader << "  float4 dxmt9_texcoord" << stage << " = float4(0.0f, 0.0f, 1.0f, 1.0f);\n";
-      if (layout && texCoordIndex < layout->hasTexcoord.size() && layout->hasTexcoord[texCoordIndex]) {
+      if (layout && texCoordIndex < layout->hasTexcoord.size() &&
+          layout->hasTexcoord[texCoordIndex]) {
         if (useStageIn) {
           const u32 comps = layout->texcoordComponents[texCoordIndex];
           const std::string field = "stageIn.aTex" + std::to_string(texCoordIndex);
@@ -567,21 +554,21 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
                << "dxmt9_eye" << stage << " = float3(0.0f, 0.0f, 1.0f);\n";
         shader << "  float3 dxmt9_reflect" << stage << " = reflect(-dxmt9_eye" << stage
                << ", dxmt9_lightingNormal);\n";
-        shader << "  float dxmt9_sphereM" << stage
-               << " = 2.0f * sqrt(dot(dxmt9_reflect" << stage << ".xy, dxmt9_reflect" << stage
-               << ".xy) + (dxmt9_reflect" << stage << ".z + 1.0f) * "
+        shader << "  float dxmt9_sphereM" << stage << " = 2.0f * sqrt(dot(dxmt9_reflect" << stage
+               << ".xy, dxmt9_reflect" << stage << ".xy) + (dxmt9_reflect" << stage
+               << ".z + 1.0f) * "
                << "(dxmt9_reflect" << stage << ".z + 1.0f));\n";
         shader << "  float2 dxmt9_sphereUv" << stage << " = dxmt9_sphereM" << stage
-               << " > 1.0e-8f ? float2(dxmt9_reflect" << stage
-               << ".x / dxmt9_sphereM" << stage << " + 0.5f, -dxmt9_reflect" << stage
-               << ".y / dxmt9_sphereM" << stage << " + 0.5f) : float2(0.5f, 0.5f);\n";
+               << " > 1.0e-8f ? float2(dxmt9_reflect" << stage << ".x / dxmt9_sphereM" << stage
+               << " + 0.5f, -dxmt9_reflect" << stage << ".y / dxmt9_sphereM" << stage
+               << " + 0.5f) : float2(0.5f, 0.5f);\n";
         shader << "  dxmt9_texcoord" << stage << " = float4(dxmt9_sphereUv" << stage
                << ", dxmt9_reflect" << stage << ".z, 1.0f);\n";
       }
       shader << "  out.texcoord" << stage << " = "
-             << "float4(dxmt9_apply_texture_transform(dxmt9_texcoord" << stage
-             << ", ffpVs, " << stage << "u, " << key.texTransformFlags[stage]
-             << "u), dxmt9_texcoord" << stage << ".zw);\n";
+             << "float4(dxmt9_apply_texture_transform(dxmt9_texcoord" << stage << ", ffpVs, "
+             << stage << "u, " << key.texTransformFlags[stage] << "u), dxmt9_texcoord" << stage
+             << ".zw);\n";
     }
   };
   shaders::ShaderPreludeOptions preludeOptions{};
@@ -626,8 +613,8 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
     for (u32 st = 0u; st < kMaxTextureStages; ++st) {
       if (!layout->hasTexcoord[st]) continue;
       static constexpr const char* kTcTypes[] = {"float", "float2", "float3", "float4"};
-      out << "  " << kTcTypes[std::min<u32>(layout->texcoordComponents[st], 4u) - 1u]
-          << " aTex" << st << " [[attribute(" << (7u + st) << ")]];\n";
+      out << "  " << kTcTypes[std::min<u32>(layout->texcoordComponents[st], 4u) - 1u] << " aTex"
+          << st << " [[attribute(" << (7u + st) << ")]];\n";
     }
     out << "};\n";
   }
@@ -639,8 +626,7 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
       } else {
         out << "uint vid [[vertex_id]], ";
       }
-      out << "constant ArgbufLayout& abuf [[buffer("
-          << shaders::kArgbufHybridBindSlot << ")]], ";
+      out << "constant ArgbufLayout& abuf [[buffer(" << shaders::kArgbufHybridBindSlot << ")]], ";
       if (withStream) {
         out << "device const uchar* stream0 [[buffer(1)]], ";
       }
@@ -670,11 +656,13 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
       out << "  (void)drawVolatile;\n";
       out << "  float4 inPosition = stageIn.aPos;\n";
     } else {
-      out << "  const uint stride = drawVolatile.vertexStreamStride != 0u ? drawVolatile.vertexStreamStride : "
+      out << "  const uint stride = drawVolatile.vertexStreamStride != 0u ? "
+             "drawVolatile.vertexStreamStride : "
           << layout->stride << "u;\n";
       out << "  const int vertexIndex = max(0, int(vid) + drawVolatile.vertexBaseIndex);\n";
       out << "  const uint base = drawVolatile.vertexStreamOffset + uint(vertexIndex) * stride;\n";
-      out << "  float4 inPosition = dxmt9_load_f32x4(stream0, base + " << layout->positionOffset << "u);\n";
+      out << "  float4 inPosition = dxmt9_load_f32x4(stream0, base + " << layout->positionOffset
+          << "u);\n";
     }
     out << "  float clipW = fabs(inPosition.w) > 1.0e-8f ? (1.0f / inPosition.w) : 1.0f;\n";
     out << "  float2 viewportSize = max(ffpVs.viewportSize, float2(1.0f));\n";
@@ -682,8 +670,10 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
     // Apply this in screen space: the NDC Y offset has the opposite sign
     // from X, unlike the transformed-position fixup below.
     out << "  float2 screenPosition = inPosition.xy + float2(0.5f);\n";
-    out << "  float2 ndc = float2(((screenPosition.x - ffpVs.viewportOrigin.x) / viewportSize.x) * 2.0f - 1.0f,\n";
-    out << "                     1.0f - ((screenPosition.y - ffpVs.viewportOrigin.y) / viewportSize.y) * 2.0f);\n";
+    out << "  float2 ndc = float2(((screenPosition.x - ffpVs.viewportOrigin.x) / viewportSize.x) * "
+           "2.0f - 1.0f,\n";
+    out << "                     1.0f - ((screenPosition.y - ffpVs.viewportOrigin.y) / "
+           "viewportSize.y) * 2.0f);\n";
     out << "  out.position = float4(ndc * clipW, inPosition.z * clipW, clipW);\n";
     if (shaders::vsoutEmitColor(context.vsOutLayout) && layout->hasDiffuse) {
       out << "  out.color = "
@@ -743,12 +733,14 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
         out << "  float3 inNormal = float3(0.0f);\n";
       }
     } else {
-      out << "  const uint stride = drawVolatile.vertexStreamStride != 0u ? drawVolatile.vertexStreamStride : "
+      out << "  const uint stride = drawVolatile.vertexStreamStride != 0u ? "
+             "drawVolatile.vertexStreamStride : "
           << layout->stride << "u;\n";
       out << "  const int vertexIndex = max(0, int(vid) + drawVolatile.vertexBaseIndex);\n";
       out << "  const uint base = drawVolatile.vertexStreamOffset + uint(vertexIndex) * stride;\n";
       if (layout->positionComponents == 4) {
-        out << "  float4 inPosition = dxmt9_load_f32x4(stream0, base + " << layout->positionOffset << "u);\n";
+        out << "  float4 inPosition = dxmt9_load_f32x4(stream0, base + " << layout->positionOffset
+            << "u);\n";
         // Wine `test_ffp_w` (visual.c:28095) proves D3DFVF_XYZW / FLOAT4
         // POSITION inputs feed the FFP transform with W forced to 1.0, not
         // the buffer value. The XYZ stay verbatim, only the homogeneous W is
@@ -757,29 +749,41 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
         // `preTransformed` branch above.
         out << "  inPosition.w = 1.0f;\n";
       } else {
-        out << "  float4 inPosition = float4(dxmt9_load_f32x3(stream0, base + " << layout->positionOffset
-            << "u), 1.0f);\n";
+        out << "  float4 inPosition = float4(dxmt9_load_f32x3(stream0, base + "
+            << layout->positionOffset << "u), 1.0f);\n";
       }
       if (layout->hasNormal) {
-        out << "  float3 inNormal = dxmt9_load_f32x3(stream0, base + " << layout->normalOffset << "u);\n";
+        out << "  float3 inNormal = dxmt9_load_f32x3(stream0, base + " << layout->normalOffset
+            << "u);\n";
       } else {
         // D3DRS_LIGHTING specifies dot(N, L) == 0 when NORMAL is absent.
         out << "  float3 inNormal = float3(0.0f);\n";
       }
     }
     out << "  float4 dxmt9_cameraPosition;\n";
-    out << "  dxmt9_cameraPosition.x = dot(float4(ffpVs.ffpWorldView[0].x, ffpVs.ffpWorldView[1].x,\n";
-    out << "                                      ffpVs.ffpWorldView[2].x, ffpVs.ffpWorldView[3].x), inPosition);\n";
-    out << "  dxmt9_cameraPosition.y = dot(float4(ffpVs.ffpWorldView[0].y, ffpVs.ffpWorldView[1].y,\n";
-    out << "                                      ffpVs.ffpWorldView[2].y, ffpVs.ffpWorldView[3].y), inPosition);\n";
-    out << "  dxmt9_cameraPosition.z = dot(float4(ffpVs.ffpWorldView[0].z, ffpVs.ffpWorldView[1].z,\n";
-    out << "                                      ffpVs.ffpWorldView[2].z, ffpVs.ffpWorldView[3].z), inPosition);\n";
-    out << "  dxmt9_cameraPosition.w = dot(float4(ffpVs.ffpWorldView[0].w, ffpVs.ffpWorldView[1].w,\n";
-    out << "                                      ffpVs.ffpWorldView[2].w, ffpVs.ffpWorldView[3].w), inPosition);\n";
+    out << "  dxmt9_cameraPosition.x = dot(float4(ffpVs.ffpWorldView[0].x, "
+           "ffpVs.ffpWorldView[1].x,\n";
+    out << "                                      ffpVs.ffpWorldView[2].x, "
+           "ffpVs.ffpWorldView[3].x), inPosition);\n";
+    out << "  dxmt9_cameraPosition.y = dot(float4(ffpVs.ffpWorldView[0].y, "
+           "ffpVs.ffpWorldView[1].y,\n";
+    out << "                                      ffpVs.ffpWorldView[2].y, "
+           "ffpVs.ffpWorldView[3].y), inPosition);\n";
+    out << "  dxmt9_cameraPosition.z = dot(float4(ffpVs.ffpWorldView[0].z, "
+           "ffpVs.ffpWorldView[1].z,\n";
+    out << "                                      ffpVs.ffpWorldView[2].z, "
+           "ffpVs.ffpWorldView[3].z), inPosition);\n";
+    out << "  dxmt9_cameraPosition.w = dot(float4(ffpVs.ffpWorldView[0].w, "
+           "ffpVs.ffpWorldView[1].w,\n";
+    out << "                                      ffpVs.ffpWorldView[2].w, "
+           "ffpVs.ffpWorldView[3].w), inPosition);\n";
     out << "  float3 dxmt9_cameraNormal = float3(\n";
-    out << "      dot(float3(ffpVs.ffpNormalMatrix[0].x, ffpVs.ffpNormalMatrix[1].x, ffpVs.ffpNormalMatrix[2].x), inNormal),\n";
-    out << "      dot(float3(ffpVs.ffpNormalMatrix[0].y, ffpVs.ffpNormalMatrix[1].y, ffpVs.ffpNormalMatrix[2].y), inNormal),\n";
-    out << "      dot(float3(ffpVs.ffpNormalMatrix[0].z, ffpVs.ffpNormalMatrix[1].z, ffpVs.ffpNormalMatrix[2].z), inNormal));\n";
+    out << "      dot(float3(ffpVs.ffpNormalMatrix[0].x, ffpVs.ffpNormalMatrix[1].x, "
+           "ffpVs.ffpNormalMatrix[2].x), inNormal),\n";
+    out << "      dot(float3(ffpVs.ffpNormalMatrix[0].y, ffpVs.ffpNormalMatrix[1].y, "
+           "ffpVs.ffpNormalMatrix[2].y), inNormal),\n";
+    out << "      dot(float3(ffpVs.ffpNormalMatrix[0].z, ffpVs.ffpNormalMatrix[1].z, "
+           "ffpVs.ffpNormalMatrix[2].z), inNormal));\n";
     const bool emitVertexBlend =
         key.vertexBlend > 0 && key.vertexBlend <= 3 && layout->hasBlendWeight;
     out << "  float4 clip;\n";
@@ -804,19 +808,24 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
         }
       } else {
         if (layout->blendWeightComponents == 1) {
-          out << "  blendWeights.x = dxmt9_load_f32(stream0, base + " << layout->blendWeightOffset << "u);\n";
+          out << "  blendWeights.x = dxmt9_load_f32(stream0, base + " << layout->blendWeightOffset
+              << "u);\n";
         } else if (layout->blendWeightComponents == 2) {
-          out << "  blendWeights.xy = dxmt9_load_f32x2(stream0, base + " << layout->blendWeightOffset << "u);\n";
+          out << "  blendWeights.xy = dxmt9_load_f32x2(stream0, base + "
+              << layout->blendWeightOffset << "u);\n";
         } else if (layout->blendWeightComponents == 3) {
-          out << "  blendWeights.xyz = dxmt9_load_f32x3(stream0, base + " << layout->blendWeightOffset << "u);\n";
+          out << "  blendWeights.xyz = dxmt9_load_f32x3(stream0, base + "
+              << layout->blendWeightOffset << "u);\n";
         } else {
-          out << "  blendWeights = dxmt9_load_f32x4(stream0, base + " << layout->blendWeightOffset << "u);\n";
+          out << "  blendWeights = dxmt9_load_f32x4(stream0, base + " << layout->blendWeightOffset
+              << "u);\n";
         }
         if (key.indexedVertexBlend && layout->hasBlendIndices) {
           out << "  float4 rawBlendIndices = dxmt9_load_u8x4(stream0, base + "
               << layout->blendIndicesOffset << "u);\n";
           out << "  blendMatrixIndices = uint4(uint(rawBlendIndices.x), uint(rawBlendIndices.y),\n";
-          out << "                             uint(rawBlendIndices.z), uint(rawBlendIndices.w));\n";
+          out << "                             uint(rawBlendIndices.z), "
+                 "uint(rawBlendIndices.w));\n";
         }
       }
       out << "  blendWeights = clamp(blendWeights, float4(0.0f), float4(1.0f));\n";
@@ -828,52 +837,53 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
           << "] = max(0.0f, 1.0f - (matrixWeight.x + matrixWeight.y + matrixWeight.z));\n";
       for (u32 matrix = 0; matrix <= std::min<u32>(key.vertexBlend, 3u); ++matrix) {
         if (key.indexedVertexBlend && layout->hasBlendIndices) {
-          out << "  uint blendMatrix" << matrix << " = min(blendMatrixIndices[" << matrix << "], 3u);\n";
+          out << "  uint blendMatrix" << matrix << " = min(blendMatrixIndices[" << matrix
+              << "], 3u);\n";
         } else {
           out << "  constexpr uint blendMatrix" << matrix << " = " << matrix << "u;\n";
         }
         out << "  float4 blendClip" << matrix << ";\n";
-        out << "  blendClip" << matrix << ".x = dot(float4(ffpVs.ffpBlendWorldViewProj[blendMatrix" << matrix
-            << "][0].x, ffpVs.ffpBlendWorldViewProj[blendMatrix" << matrix
+        out << "  blendClip" << matrix << ".x = dot(float4(ffpVs.ffpBlendWorldViewProj[blendMatrix"
+            << matrix << "][0].x, ffpVs.ffpBlendWorldViewProj[blendMatrix" << matrix
             << "][1].x, ffpVs.ffpBlendWorldViewProj[blendMatrix" << matrix
-            << "][2].x, ffpVs.ffpBlendWorldViewProj[blendMatrix" << matrix << "][3].x), inPosition);\n";
-        out << "  blendClip" << matrix << ".y = dot(float4(ffpVs.ffpBlendWorldViewProj[blendMatrix" << matrix
-            << "][0].y, ffpVs.ffpBlendWorldViewProj[blendMatrix" << matrix
+            << "][2].x, ffpVs.ffpBlendWorldViewProj[blendMatrix" << matrix
+            << "][3].x), inPosition);\n";
+        out << "  blendClip" << matrix << ".y = dot(float4(ffpVs.ffpBlendWorldViewProj[blendMatrix"
+            << matrix << "][0].y, ffpVs.ffpBlendWorldViewProj[blendMatrix" << matrix
             << "][1].y, ffpVs.ffpBlendWorldViewProj[blendMatrix" << matrix
-            << "][2].y, ffpVs.ffpBlendWorldViewProj[blendMatrix" << matrix << "][3].y), inPosition);\n";
-        out << "  blendClip" << matrix << ".z = dot(float4(ffpVs.ffpBlendWorldViewProj[blendMatrix" << matrix
-            << "][0].z, ffpVs.ffpBlendWorldViewProj[blendMatrix" << matrix
+            << "][2].y, ffpVs.ffpBlendWorldViewProj[blendMatrix" << matrix
+            << "][3].y), inPosition);\n";
+        out << "  blendClip" << matrix << ".z = dot(float4(ffpVs.ffpBlendWorldViewProj[blendMatrix"
+            << matrix << "][0].z, ffpVs.ffpBlendWorldViewProj[blendMatrix" << matrix
             << "][1].z, ffpVs.ffpBlendWorldViewProj[blendMatrix" << matrix
-            << "][2].z, ffpVs.ffpBlendWorldViewProj[blendMatrix" << matrix << "][3].z), inPosition);\n";
-        out << "  blendClip" << matrix << ".w = dot(float4(ffpVs.ffpBlendWorldViewProj[blendMatrix" << matrix
-            << "][0].w, ffpVs.ffpBlendWorldViewProj[blendMatrix" << matrix
+            << "][2].z, ffpVs.ffpBlendWorldViewProj[blendMatrix" << matrix
+            << "][3].z), inPosition);\n";
+        out << "  blendClip" << matrix << ".w = dot(float4(ffpVs.ffpBlendWorldViewProj[blendMatrix"
+            << matrix << "][0].w, ffpVs.ffpBlendWorldViewProj[blendMatrix" << matrix
             << "][1].w, ffpVs.ffpBlendWorldViewProj[blendMatrix" << matrix
-            << "][2].w, ffpVs.ffpBlendWorldViewProj[blendMatrix" << matrix << "][3].w), inPosition);\n";
+            << "][2].w, ffpVs.ffpBlendWorldViewProj[blendMatrix" << matrix
+            << "][3].w), inPosition);\n";
         out << "  float4 blendCameraPosition" << matrix << ";\n";
         out << "  blendCameraPosition" << matrix
             << ".x = dot(float4(ffpVs.ffpBlendWorldView[blendMatrix" << matrix
             << "][0].x, ffpVs.ffpBlendWorldView[blendMatrix" << matrix
             << "][1].x, ffpVs.ffpBlendWorldView[blendMatrix" << matrix
-            << "][2].x, ffpVs.ffpBlendWorldView[blendMatrix" << matrix
-            << "][3].x), inPosition);\n";
+            << "][2].x, ffpVs.ffpBlendWorldView[blendMatrix" << matrix << "][3].x), inPosition);\n";
         out << "  blendCameraPosition" << matrix
             << ".y = dot(float4(ffpVs.ffpBlendWorldView[blendMatrix" << matrix
             << "][0].y, ffpVs.ffpBlendWorldView[blendMatrix" << matrix
             << "][1].y, ffpVs.ffpBlendWorldView[blendMatrix" << matrix
-            << "][2].y, ffpVs.ffpBlendWorldView[blendMatrix" << matrix
-            << "][3].y), inPosition);\n";
+            << "][2].y, ffpVs.ffpBlendWorldView[blendMatrix" << matrix << "][3].y), inPosition);\n";
         out << "  blendCameraPosition" << matrix
             << ".z = dot(float4(ffpVs.ffpBlendWorldView[blendMatrix" << matrix
             << "][0].z, ffpVs.ffpBlendWorldView[blendMatrix" << matrix
             << "][1].z, ffpVs.ffpBlendWorldView[blendMatrix" << matrix
-            << "][2].z, ffpVs.ffpBlendWorldView[blendMatrix" << matrix
-            << "][3].z), inPosition);\n";
+            << "][2].z, ffpVs.ffpBlendWorldView[blendMatrix" << matrix << "][3].z), inPosition);\n";
         out << "  blendCameraPosition" << matrix
             << ".w = dot(float4(ffpVs.ffpBlendWorldView[blendMatrix" << matrix
             << "][0].w, ffpVs.ffpBlendWorldView[blendMatrix" << matrix
             << "][1].w, ffpVs.ffpBlendWorldView[blendMatrix" << matrix
-            << "][2].w, ffpVs.ffpBlendWorldView[blendMatrix" << matrix
-            << "][3].w), inPosition);\n";
+            << "][2].w, ffpVs.ffpBlendWorldView[blendMatrix" << matrix << "][3].w), inPosition);\n";
         out << "  float3 blendCameraNormal" << matrix << " = float3(\n";
         out << "      dot(float3(ffpVs.ffpBlendNormalMatrix[blendMatrix" << matrix
             << "][0].x, ffpVs.ffpBlendNormalMatrix[blendMatrix" << matrix
@@ -888,10 +898,10 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
             << "][1].z, ffpVs.ffpBlendNormalMatrix[blendMatrix" << matrix
             << "][2].z), inNormal));\n";
         out << "  blendedClip += blendClip" << matrix << " * matrixWeight[" << matrix << "];\n";
-        out << "  blendedCameraPosition += blendCameraPosition" << matrix
-            << " * matrixWeight[" << matrix << "];\n";
-        out << "  blendedCameraNormal += blendCameraNormal" << matrix
-            << " * matrixWeight[" << matrix << "];\n";
+        out << "  blendedCameraPosition += blendCameraPosition" << matrix << " * matrixWeight["
+            << matrix << "];\n";
+        out << "  blendedCameraNormal += blendCameraNormal" << matrix << " * matrixWeight["
+            << matrix << "];\n";
       }
     }
     out << "  bool useVertexBlend = " << (emitVertexBlend ? "true" : "false") << ";\n";
@@ -903,13 +913,17 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
     }
     out << "  } else {\n";
     out << "    clip.x = dot(float4(ffpVs.ffpWorldViewProj[0].x, ffpVs.ffpWorldViewProj[1].x,\n";
-    out << "                           ffpVs.ffpWorldViewProj[2].x, ffpVs.ffpWorldViewProj[3].x), inPosition);\n";
+    out << "                           ffpVs.ffpWorldViewProj[2].x, ffpVs.ffpWorldViewProj[3].x), "
+           "inPosition);\n";
     out << "    clip.y = dot(float4(ffpVs.ffpWorldViewProj[0].y, ffpVs.ffpWorldViewProj[1].y,\n";
-    out << "                           ffpVs.ffpWorldViewProj[2].y, ffpVs.ffpWorldViewProj[3].y), inPosition);\n";
+    out << "                           ffpVs.ffpWorldViewProj[2].y, ffpVs.ffpWorldViewProj[3].y), "
+           "inPosition);\n";
     out << "    clip.z = dot(float4(ffpVs.ffpWorldViewProj[0].z, ffpVs.ffpWorldViewProj[1].z,\n";
-    out << "                           ffpVs.ffpWorldViewProj[2].z, ffpVs.ffpWorldViewProj[3].z), inPosition);\n";
+    out << "                           ffpVs.ffpWorldViewProj[2].z, ffpVs.ffpWorldViewProj[3].z), "
+           "inPosition);\n";
     out << "    clip.w = dot(float4(ffpVs.ffpWorldViewProj[0].w, ffpVs.ffpWorldViewProj[1].w,\n";
-    out << "                           ffpVs.ffpWorldViewProj[2].w, ffpVs.ffpWorldViewProj[3].w), inPosition);\n";
+    out << "                           ffpVs.ffpWorldViewProj[2].w, ffpVs.ffpWorldViewProj[3].w), "
+           "inPosition);\n";
     out << "  }\n";
     out << "  float dxmt9_cameraNormalLength = length(dxmt9_cameraNormal);\n";
     out << "  float3 dxmt9_cameraUnitNormal = dxmt9_cameraNormalLength > 1.0e-8f"
@@ -936,11 +950,11 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
       out << "  out.secondaryColor = float4(0.0);\n";
     }
     out << "  float3 dxmt9_lightingNormal = "
-        << (key.normalizeNormals ? "dxmt9_cameraUnitNormal" : "dxmt9_cameraNormal")
-        << ";\n";
+        << (key.normalizeNormals ? "dxmt9_cameraUnitNormal" : "dxmt9_cameraNormal") << ";\n";
     emitStageTexcoords(out);
     if (shaders::vsoutEmitFogFactor(context.vsOutLayout)) {
-      out << "  float dxmt9_fogDepth = ffpVs.rangeFog != 0u ? length(dxmt9_cameraPosition.xyz) : fabs(dxmt9_cameraPosition.z);\n";
+      out << "  float dxmt9_fogDepth = ffpVs.rangeFog != 0u ? length(dxmt9_cameraPosition.xyz) : "
+             "fabs(dxmt9_cameraPosition.z);\n";
       out << "  out.fogFactor = dxmt9_compute_fog_factor(ffpVs.fogMode, dxmt9_fogDepth,\n";
       out << "                                           ffpVs.fogStart, ffpVs.fogEnd,\n";
       out << "                                           ffpVs.fogDensity);\n";
@@ -959,7 +973,8 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
       if (key.pointScaleEnable) {
         // size = pointSize * rsqrt(A + B*d + C*d^2), d = length(view-space pos)
         out << "  float dxmt9_pointDist = length(dxmt9_cameraPosition.xyz);\n";
-        out << "  float dxmt9_pointAtten = ffpVs.pointScaleA + ffpVs.pointScaleB * dxmt9_pointDist + ffpVs.pointScaleC * dxmt9_pointDist * dxmt9_pointDist;\n";
+        out << "  float dxmt9_pointAtten = ffpVs.pointScaleA + ffpVs.pointScaleB * dxmt9_pointDist "
+               "+ ffpVs.pointScaleC * dxmt9_pointDist * dxmt9_pointDist;\n";
         out << "  dxmt9_pointSize = dxmt9_pointSize * rsqrt(max(dxmt9_pointAtten, 1.0e-6f));\n";
       }
       out << "  out.pointSize = clamp(dxmt9_pointSize, ffpVs.pointSizeMin, ffpVs.pointSizeMax);\n";
@@ -1030,9 +1045,8 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
   sampledStages.reserve(kMaxTextureStages);
   bool hasEnabledStages = false;
   for (size_t stage = 0; stage < kMaxTextureStages; ++stage) {
-    const bool stageEnabled =
-        key.stages[stage].colorOp != static_cast<u32>(TextureOp::Disable) ||
-        key.stages[stage].alphaOp != static_cast<u32>(TextureOp::Disable);
+    const bool stageEnabled = key.stages[stage].colorOp != static_cast<u32>(TextureOp::Disable) ||
+                              key.stages[stage].alphaOp != static_cast<u32>(TextureOp::Disable);
     if (stageEnabled) {
       hasEnabledStages = true;
       if (context.textures[stage]) {
@@ -1076,9 +1090,9 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
   // and the direct [[texture(N)]] / [[sampler(N)]] params are dropped; an
   // alias block re-binds the `tex<stage>` / `samp<stage>` names off the
   // argbuf so every downstream sample site is byte-identical.
-  const bool argbufResourceArray =
-      argbufHybrid && context.argbufResourceArray && hasTextureParams &&
-      context.sampledDepthTextureMask == 0u && context.fetch4SamplerMask == 0u;
+  const bool argbufResourceArray = argbufHybrid && context.argbufResourceArray &&
+                                   hasTextureParams && context.sampledDepthTextureMask == 0u &&
+                                   context.fetch4SamplerMask == 0u;
   // R-BACK-13.1 — when this is the tile-FFP base-colour variant, the fog
   // blend and the alpha-test discard are NOT emitted here; the tile kernel
   // (makeFfpTilePixelSource) applies them over the rasterized base colour in
@@ -1208,10 +1222,8 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
       // stages are excluded from this lane by argbufResourceArray above.
       for (size_t i = 0; i < sampledStages.size(); ++i) {
         const size_t stage = sampledStages[i];
-        out << "  texture2d<float> tex" << stage << " = abuf.textures["
-            << stage << "];\n";
-        out << "  sampler samp" << stage << " = abuf.samplers[" << stage
-            << "];\n";
+        out << "  texture2d<float> tex" << stage << " = abuf.textures[" << stage << "];\n";
+        out << "  sampler samp" << stage << " = abuf.samplers[" << stage << "];\n";
       }
     } else if (argbufHybrid) {
       out << "fragment FfpFsOut dxmt9_fs(VSOut in [[stage_in]], "
@@ -1224,11 +1236,10 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
         if (i != 0) {
           out << ", ";
         }
-        const bool depthTexture =
-            (context.sampledDepthTextureMask & (1u << stage)) != 0u;
-        out << (depthTexture ? "depth2d<float> tex" : "texture2d<float> tex")
-            << stage << " [[texture(" << stage
-            << ")]], sampler samp" << stage << " [[sampler(" << stage << ")]]";
+        const bool depthTexture = (context.sampledDepthTextureMask & (1u << stage)) != 0u;
+        out << (depthTexture ? "depth2d<float> tex" : "texture2d<float> tex") << stage
+            << " [[texture(" << stage << ")]], sampler samp" << stage << " [[sampler(" << stage
+            << ")]]";
       }
       if (emitLodBias) {
         out << ", constant SamplerLodBias& samplerLodBias [[buffer(4)]]";
@@ -1248,11 +1259,10 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
         if (i != 0) {
           out << ", ";
         }
-        const bool depthTexture =
-            (context.sampledDepthTextureMask & (1u << stage)) != 0u;
-        out << (depthTexture ? "depth2d<float> tex" : "texture2d<float> tex")
-            << stage << " [[texture(" << stage << ")]], sampler samp" << stage
-            << " [[sampler(" << stage << ")]]";
+        const bool depthTexture = (context.sampledDepthTextureMask & (1u << stage)) != 0u;
+        out << (depthTexture ? "depth2d<float> tex" : "texture2d<float> tex") << stage
+            << " [[texture(" << stage << ")]], sampler samp" << stage << " [[sampler(" << stage
+            << ")]]";
       }
       if (emitLodBias) {
         out << ", constant SamplerLodBias& samplerLodBias [[buffer(4)]]";
@@ -1316,25 +1326,22 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
   };
   const auto sampleExpr = [&](size_t stage, std::string coord) {
     const u32 whiteMask = context.forceTextureWhiteSamplerMaskForDebug;
-    const bool forceTextureWhite = context.forceTextureWhiteForDebug &&
-        (whiteMask == 0u ||
-         (stage < kMaxTextureStages && (whiteMask & (1u << stage)) != 0u));
-    if (forceTextureWhite ||
-        (context.forceSampledDepthWhiteForDebug &&
-         stage < kMaxTextureStages &&
-         (context.sampledDepthTextureMask & (1u << stage)) != 0u)) {
+    const bool forceTextureWhite =
+        context.forceTextureWhiteForDebug &&
+        (whiteMask == 0u || (stage < kMaxTextureStages && (whiteMask & (1u << stage)) != 0u));
+    if (forceTextureWhite || (context.forceSampledDepthWhiteForDebug && stage < kMaxTextureStages &&
+                              (context.sampledDepthTextureMask & (1u << stage)) != 0u)) {
       return std::string("float4(1.0f)");
     }
     std::string sample;
-    if (stage < kMaxTextureStages &&
-        (context.fetch4SamplerMask & (1u << stage)) != 0u) {
+    if (stage < kMaxTextureStages && (context.fetch4SamplerMask & (1u << stage)) != 0u) {
       const auto texture = "tex" + std::to_string(stage);
       sample = texture + ".gather(samp" + std::to_string(stage) + ", " + coord +
-              " + float2(0.498046875f) / float2(" + texture + ".get_width(), " +
-              texture + ".get_height()), int2(0), component::x).zxyw";
+               " + float2(0.498046875f) / float2(" + texture + ".get_width(), " + texture +
+               ".get_height()), int2(0), component::x).zxyw";
     } else {
-      sample = "tex" + std::to_string(stage) + ".sample(samp" +
-               std::to_string(stage) + ", " + coord + biasArg(stage) + ")";
+      sample = "tex" + std::to_string(stage) + ".sample(samp" + std::to_string(stage) + ", " +
+               coord + biasArg(stage) + ")";
       if ((context.sampledDepthTextureMask & (1u << stage)) != 0u) {
         // Metal depth textures return a scalar; D3D9 texture operations expose
         // a float4 register value, so widen before the fixed-function combine.
@@ -1392,9 +1399,8 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
     }
     for (size_t stage = 0; stage < kMaxTextureStages; ++stage) {
       const auto& stageKey = key.stages[stage];
-      const bool stageEnabled =
-          stageKey.colorOp != static_cast<u32>(TextureOp::Disable) ||
-          stageKey.alphaOp != static_cast<u32>(TextureOp::Disable);
+      const bool stageEnabled = stageKey.colorOp != static_cast<u32>(TextureOp::Disable) ||
+                                stageKey.alphaOp != static_cast<u32>(TextureOp::Disable);
       if (!stageEnabled) {
         continue;
       }
@@ -1430,28 +1436,25 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
           // here. (Wine wined3d does the same.)
           const auto bumpStage = std::to_string(stage - 1u);
           const auto s = std::to_string(stage);
-          out << "  float2 baseUV" << stage << " = dxmt9_select_texcoord(in, "
-              << coordIndex << "u).xy;\n";
-          out << "  float2 bumpDelta" << stage
-              << " = float2(ffpPs.bumpEnvMat[" << s << "].x * (texColor"
-              << bumpStage << ".r - 0.5f) + ffpPs.bumpEnvMat[" << s
-              << "].z * (texColor" << bumpStage << ".g - 0.5f), ffpPs.bumpEnvMat["
-              << s << "].y * (texColor" << bumpStage
-              << ".r - 0.5f) + ffpPs.bumpEnvMat[" << s << "].w * (texColor"
-              << bumpStage << ".g - 0.5f));\n";
+          out << "  float2 baseUV" << stage << " = dxmt9_select_texcoord(in, " << coordIndex
+              << "u).xy;\n";
+          out << "  float2 bumpDelta" << stage << " = float2(ffpPs.bumpEnvMat[" << s
+              << "].x * (texColor" << bumpStage << ".r - 0.5f) + ffpPs.bumpEnvMat[" << s
+              << "].z * (texColor" << bumpStage << ".g - 0.5f), ffpPs.bumpEnvMat[" << s
+              << "].y * (texColor" << bumpStage << ".r - 0.5f) + ffpPs.bumpEnvMat[" << s
+              << "].w * (texColor" << bumpStage << ".g - 0.5f));\n";
           out << "  float4 texColor" << stage << " = "
-              << sampleExpr(stage, std::string("baseUV") + std::to_string(stage) +
-                                       " + bumpDelta" + std::to_string(stage))
+              << sampleExpr(stage, std::string("baseUV") + std::to_string(stage) + " + bumpDelta" +
+                                       std::to_string(stage))
               << ";\n";
           if (isBumpEnvLum) {
-            out << "  float bumpLum" << stage
-                << " = saturate(texColor" << bumpStage << ".b * ffpPs.bumpEnvLum["
-                << s << "].x + ffpPs.bumpEnvLum[" << s << "].y);\n";
+            out << "  float bumpLum" << stage << " = saturate(texColor" << bumpStage
+                << ".b * ffpPs.bumpEnvLum[" << s << "].x + ffpPs.bumpEnvLum[" << s << "].y);\n";
             out << "  texColor" << stage << ".rgb *= bumpLum" << stage << ";\n";
           }
         } else {
-          out << "  float4 texColor" << stage << " = "
-              << sampleExpr(stage, sampleCoord(coordIndex)) << ";\n";
+          out << "  float4 texColor" << stage << " = " << sampleExpr(stage, sampleCoord(coordIndex))
+              << ";\n";
         }
       } else {
         out << "  float4 texColor" << stage << " = float4(1.0f);\n";
@@ -1555,8 +1558,7 @@ bool tileFfpAttachmentAcceptsHalf(u32 pixelFormat) {
   }
 }
 
-TileFfpEligibility classifyTileFfpEligibility(const FfpPixelKey& key,
-                                              float alphaTestRefNormalized,
+TileFfpEligibility classifyTileFfpEligibility(const FfpPixelKey& key, float alphaTestRefNormalized,
                                               bool alphaToCoverageEnabled) {
   // R-BACK-13.3 conformance boundary:
   //   - alpha-test reference outside [0.0, 1.0] -> precision fallback
@@ -1579,8 +1581,8 @@ TileFfpEligibility classifyTileFfpEligibility(const FfpPixelKey& key,
 }
 
 std::string makeFfpTilePixelSource(const FfpPixelKey& key,
-                                    const drawshader::ShaderSourceContext& context,
-                                    u32 colorAttachmentPixelFormat) {
+                                   const drawshader::ShaderSourceContext& context,
+                                   u32 colorAttachmentPixelFormat) {
   std::ostringstream out;
   // Tile pipelines never carry the VS->PS interpolation prelude. Emit a
   // minimal MSL translation unit with the FfpPsConsts structure mirrored
@@ -1634,8 +1636,8 @@ std::string makeFfpTilePixelSource(const FfpPixelKey& key,
     out << "[[kernel]] void ffp_tile(\n";
     out << "    imageblock<TileColorData, imageblock_layout_implicit> imageblock_data,\n";
     out << "    ushort2 tid [[thread_position_in_threadgroup]],\n";
-    out << "    constant ArgbufLayout& abuf [[buffer("
-        << shaders::kArgbufHybridBindSlot << ")]]) {\n";
+    out << "    constant ArgbufLayout& abuf [[buffer(" << shaders::kArgbufHybridBindSlot
+        << ")]]) {\n";
     out << "  constant FfpPsConsts& ffpPs = *abuf.ffpPs;\n";
   } else {
     out << "[[kernel]] void ffp_tile(\n";
@@ -1714,7 +1716,8 @@ u32 computeVertexDeclStreamStride(const VertexDeclSnapshot& decl, u32 stream) {
     if (element.stream != stream) {
       continue;
     }
-    computedStride = std::max(computedStride, static_cast<u32>(element.offset + declTypeSize(element.type)));
+    computedStride =
+        std::max(computedStride, static_cast<u32>(element.offset + declTypeSize(element.type)));
   }
   return computedStride;
 }

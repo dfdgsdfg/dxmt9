@@ -17,13 +17,13 @@
 namespace dxmt9 {
 
 enum class BoundaryPolicy : uint32_t {
-  Default = 0,         // wait on presentDequeuedSeqId_ — note dequeued before encode.
-  AfterAcquire,        // DXMT9_PRESENT_BOUNDARY_AFTER_ACQUIRE — same wait, note after encode.
-  Completion,          // DXMT9_PRESENT_BOUNDARY_COMPLETION — wait on completedSeqId_.
-  PresentCompletion,   // DXMT9_PRESENT_BOUNDARY_PRESENT_COMPLETION (default on) — wait on presentCompletedSeqId_.
+  Default = 0,   // wait on presentDequeuedSeqId_ — note dequeued before encode.
+  AfterAcquire,  // DXMT9_PRESENT_BOUNDARY_AFTER_ACQUIRE — same wait, note after encode.
+  Completion,    // DXMT9_PRESENT_BOUNDARY_COMPLETION — wait on completedSeqId_.
+  PresentCompletion,  // DXMT9_PRESENT_BOUNDARY_PRESENT_COMPLETION (default on) — wait on presentCompletedSeqId_.
   // DXMT9_PRESENT_BOUNDARY_DEFERRED — defer present-completion wait until next Present tail.
   DeferredPresentCompletion,
-  Disabled,            // DXMT9_DISABLE_PRESENT_BOUNDARY — skip the boundary altogether.
+  Disabled,  // DXMT9_DISABLE_PRESENT_BOUNDARY — skip the boundary altogether.
 };
 
 inline constexpr std::size_t kCommandChunkCount = 32;
@@ -47,35 +47,31 @@ inline bool capFrameLatencyToBackBuffers() {
 }
 
 inline std::uint32_t cappedFrameLatency(std::uint32_t maxFrameLatency,
-                                        std::uint32_t backBufferCount,
-                                        bool capEnabled) {
+                                        std::uint32_t backBufferCount, bool capEnabled) {
   if (!capEnabled) {
     return maxFrameLatency;
   }
   return std::min(maxFrameLatency, backBufferLatencyCap(backBufferCount));
 }
 
-inline std::uint32_t effectivePresentFrameLatency(
-    std::uint32_t maxFrameLatency, bool displaySyncEnabled) {
-  if (!displaySyncEnabled &&
-      maxFrameLatency == core::kDefaultFrameLatency) {
+inline std::uint32_t effectivePresentFrameLatency(std::uint32_t maxFrameLatency,
+                                                  bool displaySyncEnabled) {
+  if (!displaySyncEnabled && maxFrameLatency == core::kDefaultFrameLatency) {
     return 1u;
   }
   return maxFrameLatency;
 }
 
-inline std::uint32_t resolvedPresentFrameLatency(
-    std::uint32_t maxFrameLatency, std::uint32_t backBufferCount,
-    bool displaySyncEnabled, bool capEnabled) {
-  return cappedFrameLatency(
-      effectivePresentFrameLatency(maxFrameLatency, displaySyncEnabled),
-      backBufferCount, capEnabled);
+inline std::uint32_t resolvedPresentFrameLatency(std::uint32_t maxFrameLatency,
+                                                 std::uint32_t backBufferCount,
+                                                 bool displaySyncEnabled, bool capEnabled) {
+  return cappedFrameLatency(effectivePresentFrameLatency(maxFrameLatency, displaySyncEnabled),
+                            backBufferCount, capEnabled);
 }
 
 inline std::uint32_t presentBoundaryLatency(const core::SwapDesc& desc) {
-  return resolvedPresentFrameLatency(
-      desc.maxFrameLatency, desc.backBufferCount, desc.displaySyncEnabled,
-      capFrameLatencyToBackBuffers());
+  return resolvedPresentFrameLatency(desc.maxFrameLatency, desc.backBufferCount,
+                                     desc.displaySyncEnabled, capFrameLatencyToBackBuffers());
 }
 
 enum class PresentBoundaryAction {
@@ -86,7 +82,7 @@ enum class PresentBoundaryAction {
 };
 
 inline PresentBoundaryAction resolvePresentBoundaryAction(bool pacedByPresentOrdinal,
-                                                           BoundaryPolicy policy) {
+                                                          BoundaryPolicy policy) {
   if (pacedByPresentOrdinal) {
     return PresentBoundaryAction::SkipPacedByOffloadOrdinal;
   }
@@ -104,8 +100,7 @@ inline std::uint64_t presentOrdinalBoundaryTarget(std::uint64_t presentOrdinal,
   if (presentOrdinal == 0) {
     return 0;
   }
-  const std::uint64_t latency = std::clamp<std::uint64_t>(
-      maxFrameLatency, 1u, kMaxQueuedChunks);
+  const std::uint64_t latency = std::clamp<std::uint64_t>(maxFrameLatency, 1u, kMaxQueuedChunks);
   if (presentOrdinal <= latency) {
     return 0;
   }
@@ -117,9 +112,10 @@ struct PresentOrdinalWaitPlan {
   std::uint64_t storedDeferredTarget = 0;
 };
 
-inline PresentOrdinalWaitPlan planPresentOrdinalWait(
-    BoundaryPolicy policy, std::uint64_t presentOrdinal,
-    std::uint32_t maxFrameLatency, std::uint64_t storedDeferredTarget) {
+inline PresentOrdinalWaitPlan planPresentOrdinalWait(BoundaryPolicy policy,
+                                                     std::uint64_t presentOrdinal,
+                                                     std::uint32_t maxFrameLatency,
+                                                     std::uint64_t storedDeferredTarget) {
   if (policy == BoundaryPolicy::Disabled) {
     return {0, storedDeferredTarget};
   }
@@ -128,11 +124,9 @@ inline PresentOrdinalWaitPlan planPresentOrdinalWait(
         presentOrdinal == std::numeric_limits<std::uint64_t>::max()
             ? presentOrdinalBoundaryTarget(presentOrdinal, maxFrameLatency)
             : presentOrdinalBoundaryTarget(presentOrdinal + 1, maxFrameLatency);
-    return {storedDeferredTarget,
-            std::max(storedDeferredTarget, nextTarget)};
+    return {storedDeferredTarget, std::max(storedDeferredTarget, nextTarget)};
   }
-  return {presentOrdinalBoundaryTarget(presentOrdinal, maxFrameLatency),
-          storedDeferredTarget};
+  return {presentOrdinalBoundaryTarget(presentOrdinal, maxFrameLatency), storedDeferredTarget};
 }
 
 struct PresentOrdinalGate {

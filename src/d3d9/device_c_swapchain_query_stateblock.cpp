@@ -79,9 +79,7 @@ extern "C" D9CSwapChain* dxmt9c_device_create_additional_swap_chain(D9CDevice* d
   }
   dxmt9::com::IDirect3DSwapChain9* swapChain = nullptr;
   try {
-    swapChain = d && d->iface
-        ? d->iface->CreateAdditionalSwapChain(ppFromC(*pp))
-        : nullptr;
+    swapChain = d && d->iface ? d->iface->CreateAdditionalSwapChain(ppFromC(*pp)) : nullptr;
     if (!swapChain) {
       return nullptr;
     }
@@ -96,16 +94,14 @@ extern "C" D9CSwapChain* dxmt9c_device_create_additional_swap_chain(D9CDevice* d
   }
 }
 
-extern "C" int32_t dxmt9c_swapchain_adopt_wsi_surface(
-    D9CSwapChain* s, const D9CWsiSurfaceBinding* binding) {
-  if (!s || !s->iface || !binding ||
-      binding->structSize != sizeof(D9CWsiSurfaceBinding)) {
+extern "C" int32_t dxmt9c_swapchain_adopt_wsi_surface(D9CSwapChain* s,
+                                                      const D9CWsiSurfaceBinding* binding) {
+  if (!s || !s->iface || !binding || binding->structSize != sizeof(D9CWsiSurfaceBinding)) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
   try {
-    return s->iface->coreSwapChain().adoptWsiSurface(
-        binding->protocol, binding->hwnd,
-        binding->surfaceToken, binding->layerToken);
+    return s->iface->coreSwapChain().adoptWsiSurface(binding->protocol, binding->hwnd,
+                                                     binding->surfaceToken, binding->layerToken);
   } catch (const std::bad_alloc&) {
     return dxmt9::core::E_OUTOFMEMORY;
   } catch (...) {
@@ -278,14 +274,14 @@ extern "C" int32_t dxmt9c_query_issue(D9CQuery* q, uint32_t flags) {
     auto snapshot = q->device->dev().captureQueryPollSnapshot(q->obj);
     snapshot.failed |= result < 0;
     std::lock_guard lock(q->pollState->mutex);
-    if (q->sharedSlotIndex != D9C_SHARED_QUERY_INVALID_SLOT &&
-        q->device && q->device->sharedQueryTable) {
+    if (q->sharedSlotIndex != D9C_SHARED_QUERY_INVALID_SLOT && q->device &&
+        q->device->sharedQueryTable) {
       auto& table = *q->device->sharedQueryTable;
       auto* spin = &table.locks[q->sharedSlotIndex];
       auto* slot = &table.slots[q->sharedSlotIndex];
-      while (spin->test_and_set(std::memory_order_acquire)) {}
-      const auto nextTok =
-          __atomic_load_n(&slot->activeToken, __ATOMIC_RELAXED) + 2u;
+      while (spin->test_and_set(std::memory_order_acquire)) {
+      }
+      const auto nextTok = __atomic_load_n(&slot->activeToken, __ATOMIC_RELAXED) + 2u;
       __atomic_store_n(&slot->activeToken, nextTok, __ATOMIC_RELEASE);
       __atomic_store_n(&slot->readyGen, 0u, __ATOMIC_RELEASE);
       spin->clear(std::memory_order_release);
@@ -307,9 +303,9 @@ extern "C" int32_t dxmt9c_query_get_data(D9CQuery* q, void* data, uint32_t size,
   return q->device->iface->GetQueryData(q->obj, data, size, flags);
 }
 
-extern "C" int32_t dxmt9c_query_get_data_wait_hint(
-    D9CQuery* q, void* data, uint32_t size, uint32_t flags,
-    uint64_t* outWaitTarget, uint32_t* outWaitKind, uint32_t* outEpoch) {
+extern "C" int32_t dxmt9c_query_get_data_wait_hint(D9CQuery* q, void* data, uint32_t size,
+                                                   uint32_t flags, uint64_t* outWaitTarget,
+                                                   uint32_t* outWaitKind, uint32_t* outEpoch) {
   if (outWaitTarget) *outWaitTarget = 0u;
   if (outWaitKind) *outWaitKind = 0u;
   if (outEpoch) *outEpoch = 0u;
@@ -341,11 +337,16 @@ extern "C" uint32_t dxmt9c_query_get_data_size(D9CQuery* q) {
 
 extern "C" uint32_t dxmt9c_query_get_type(D9CQuery* q) {
   switch (q->obj->type()) {
-    case dxmt9::core::QueryType::Event: return 8;
-    case dxmt9::core::QueryType::Occlusion: return 9;
-    case dxmt9::core::QueryType::Timestamp: return 10;
-    case dxmt9::core::QueryType::TimestampDisjoint: return 11;
-    case dxmt9::core::QueryType::TimestampFreq: return 12;
+    case dxmt9::core::QueryType::Event:
+      return 8;
+    case dxmt9::core::QueryType::Occlusion:
+      return 9;
+    case dxmt9::core::QueryType::Timestamp:
+      return 10;
+    case dxmt9::core::QueryType::TimestampDisjoint:
+      return 11;
+    case dxmt9::core::QueryType::TimestampFreq:
+      return 12;
   }
   return 0;
 }
@@ -379,8 +380,7 @@ extern "C" int32_t dxmt9c_stateblock_apply(D9CStateBlock* s) {
   if (!s || !s->device || s->device->stateBlockRecording) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
-  const int32_t applyResult =
-      (s->obj->apply(s->device->dev()), dxmt9::core::D3D_OK);
+  const int32_t applyResult = (s->obj->apply(s->device->dev()), dxmt9::core::D3D_OK);
   if (applyResult < 0) {
     return applyResult;
   }
@@ -393,11 +393,9 @@ extern "C" int32_t dxmt9c_stateblock_apply(D9CStateBlock* s) {
       "stateblock_apply device=%p alphaBlend=%u srcBlend=%u dstBlend=%u alphaTest=%u "
       "alphaFunc=%u alphaRef=%u lighting=%u colorOp0=%u alphaOp0=%u",
       static_cast<void*>(s->device), renderStateValue(dxmt9::core::RS_ALPHABLEND_ENABLE),
-      renderStateValue(dxmt9::core::RS_SRC_BLEND),
-      renderStateValue(dxmt9::core::RS_DEST_BLEND),
+      renderStateValue(dxmt9::core::RS_SRC_BLEND), renderStateValue(dxmt9::core::RS_DEST_BLEND),
       renderStateValue(dxmt9::core::RS_ALPHA_TEST_ENABLE),
-      renderStateValue(dxmt9::core::RS_ALPHA_FUNC),
-      renderStateValue(dxmt9::core::RS_ALPHA_REF),
+      renderStateValue(dxmt9::core::RS_ALPHA_FUNC), renderStateValue(dxmt9::core::RS_ALPHA_REF),
       renderStateValue(dxmt9::core::RS_LIGHTING),
       state.textureStageStates[0].contains(dxmt9::core::TSS_COLOR_OP)
           ? state.textureStageStates[0].at(dxmt9::core::TSS_COLOR_OP)

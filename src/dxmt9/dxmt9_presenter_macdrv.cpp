@@ -13,7 +13,7 @@ namespace dxmt9::presentimpl {
 namespace {
 
 class LegacyHostViewClaimRegistry {
- public:
+public:
   bool retain(obj_handle_t view) noexcept {
     if (!view) {
       return false;
@@ -38,8 +38,7 @@ class LegacyHostViewClaimRegistry {
         // Unknown ownership is never permission to destroy a Wine host view.
         return false;
       }
-      const auto transition =
-          wsi::releaseLegacyHostViewClaim(it->second);
+      const auto transition = wsi::releaseLegacyHostViewClaim(it->second);
       if (!transition.valid) {
         return false;
       }
@@ -56,7 +55,7 @@ class LegacyHostViewClaimRegistry {
     }
   }
 
- private:
+private:
   std::mutex mutex_;
   std::unordered_map<obj_handle_t, std::size_t> claims_;
 };
@@ -78,8 +77,7 @@ void traceEvent(const char* event, u64 seqId, u64 hwnd) {
     return;
   }
   std::ostringstream out;
-  out << "[dxmt9-present] " << event
-      << " seq=" << static_cast<unsigned long long>(seqId)
+  out << "[dxmt9-present] " << event << " seq=" << static_cast<unsigned long long>(seqId)
       << " hwnd=" << static_cast<unsigned long long>(hwnd);
   emitQueueTraceLine(out.str());
 }
@@ -112,8 +110,7 @@ LayerAcquisition acquireLegacyLayerForHwnd(u64 hwnd, u64 seqId) {
     traceEvent("metal-device.ok", seqId, hwnd);
 
     WMT::MetalLayer layer;
-    auto metalView =
-        WMT::CreateMetalViewFromHWND(static_cast<intptr_t>(hwnd), macdrvDevice, layer);
+    auto metalView = WMT::CreateMetalViewFromHWND(static_cast<intptr_t>(hwnd), macdrvDevice, layer);
     if (metalView && layer) {
       traceEvent("metal-view.ok", seqId, hwnd);
       // Retain the layer for ourselves; winemetal returns +1 on the view but

@@ -11,8 +11,7 @@ enum class MutationSourceKind : std::uint8_t {
   ReplayUse,
 };
 
-inline constexpr bool mutationSourceKindValid(
-    MutationSourceKind source) noexcept {
+inline constexpr bool mutationSourceKindValid(MutationSourceKind source) noexcept {
   switch (source) {
     case MutationSourceKind::SynchronousMutation:
     case MutationSourceKind::DeferredMutation:
@@ -33,16 +32,13 @@ struct MutationOrderingIdentity {
   MutationSourceKind source = MutationSourceKind::SynchronousMutation;
 
   constexpr bool valid() const noexcept {
-    return generation != 0u && ordinal != 0u &&
-           mutationSourceKindValid(source);
+    return generation != 0u && ordinal != 0u && mutationSourceKindValid(source);
   }
 };
 
-inline constexpr bool mutationOrderingPrecedes(
-    const MutationOrderingIdentity& earlier,
-    const MutationOrderingIdentity& later) noexcept {
-  return earlier.valid() && later.valid() &&
-         earlier.generation == later.generation &&
+inline constexpr bool mutationOrderingPrecedes(const MutationOrderingIdentity& earlier,
+                                               const MutationOrderingIdentity& later) noexcept {
+  return earlier.valid() && later.valid() && earlier.generation == later.generation &&
          earlier.ordinal < later.ordinal;
 }
 
@@ -50,12 +46,10 @@ inline constexpr bool mutationOrderingPrecedes(
 // reset advances the generation before ordinals restart; generation overflow
 // permanently invalidates the policy rather than reusing an identity.
 class MutationOrderingPolicy final {
- public:
-  [[nodiscard]] constexpr MutationOrderingIdentity issue(
-      MutationSourceKind source) noexcept {
+public:
+  [[nodiscard]] constexpr MutationOrderingIdentity issue(MutationSourceKind source) noexcept {
     if (!valid_ || !mutationSourceKindValid(source) || nextOrdinal_ == 0u ||
-        nextOrdinal_ ==
-                                      std::numeric_limits<std::uint64_t>::max())
+        nextOrdinal_ == std::numeric_limits<std::uint64_t>::max())
       return {};
     const auto result = MutationOrderingIdentity{
         .generation = generation_, .ordinal = nextOrdinal_, .source = source};
@@ -73,9 +67,7 @@ class MutationOrderingPolicy final {
     return true;
   }
 
-  [[nodiscard]] constexpr std::uint64_t generation() const noexcept {
-    return generation_;
-  }
+  [[nodiscard]] constexpr std::uint64_t generation() const noexcept { return generation_; }
 
   [[nodiscard]] constexpr std::uint64_t nextOrdinal() const noexcept {
     return valid_ ? nextOrdinal_ : 0u;
@@ -83,7 +75,7 @@ class MutationOrderingPolicy final {
 
   [[nodiscard]] constexpr bool valid() const noexcept { return valid_; }
 
- private:
+private:
   std::uint64_t generation_ = 1u;
   std::uint64_t nextOrdinal_ = 1u;
   bool valid_ = true;
@@ -105,16 +97,13 @@ struct MutationSourceIdentity {
   }
 };
 
-inline constexpr bool sameMutationResourceGeneration(
-    const MutationSourceIdentity& left,
-    const MutationSourceIdentity& right) noexcept {
-  return left.resource == right.resource &&
-         left.backingGeneration == right.backingGeneration;
+inline constexpr bool sameMutationResourceGeneration(const MutationSourceIdentity& left,
+                                                     const MutationSourceIdentity& right) noexcept {
+  return left.resource == right.resource && left.backingGeneration == right.backingGeneration;
 }
 
-inline constexpr bool mutationSourceOrdinalPrecedes(
-    const MutationSourceIdentity& earlier,
-    const MutationSourceIdentity& later) noexcept {
+inline constexpr bool mutationSourceOrdinalPrecedes(const MutationSourceIdentity& earlier,
+                                                    const MutationSourceIdentity& later) noexcept {
   return earlier.sourceOrdinal != 0u && later.sourceOrdinal != 0u &&
          earlier.sourceOrdinal < later.sourceOrdinal;
 }

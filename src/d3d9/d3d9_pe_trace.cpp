@@ -42,10 +42,10 @@ PeTraceThreadState& threadState() noexcept {
     LARGE_INTEGER frequency{};
     result.processId = GetCurrentProcessId();
     result.threadId = GetCurrentThreadId();
-    if (!GetProcessTimes(GetCurrentProcess(), &processCreate, &processExit,
-                         &processKernel, &processUser) ||
-        !GetThreadTimes(GetCurrentThread(), &threadCreate, &threadExit,
-                        &threadKernel, &threadUser) ||
+    if (!GetProcessTimes(GetCurrentProcess(), &processCreate, &processExit, &processKernel,
+                         &processUser) ||
+        !GetThreadTimes(GetCurrentThread(), &threadCreate, &threadExit, &threadKernel,
+                        &threadUser) ||
         !QueryPerformanceFrequency(&frequency) || frequency.QuadPart <= 0) {
       return result;
     }
@@ -80,51 +80,44 @@ Dxmt9PeTracePointBracket samplePoint(D9CDevice* device) noexcept {
     after.structSize = static_cast<uint32_t>(sizeof(after));
     after.version = D9C_TRACE_BATCH_VERSION;
     const int32_t afterStatus = dxmt9c_trace_clock_probe(device, &after);
-    const bool beforeShape = before.structSize ==
-            static_cast<uint32_t>(sizeof(before)) &&
-        before.version == D9C_TRACE_BATCH_VERSION && before.reserved == 0u;
-    const bool afterShape = after.structSize ==
-            static_cast<uint32_t>(sizeof(after)) &&
-        after.version == D9C_TRACE_BATCH_VERSION && after.reserved == 0u;
+    const bool beforeShape = before.structSize == static_cast<uint32_t>(sizeof(before)) &&
+                             before.version == D9C_TRACE_BATCH_VERSION && before.reserved == 0u;
+    const bool afterShape = after.structSize == static_cast<uint32_t>(sizeof(after)) &&
+                            after.version == D9C_TRACE_BATCH_VERSION && after.reserved == 0u;
     const bool beforeAccepted = beforeStatus == 0 && beforeShape &&
-        before.status == D9C_TRACE_RECEIPT_ACCEPTED &&
-        before.sessionGeneration != 0u && before.nativeThreadId != 0u;
+                                before.status == D9C_TRACE_RECEIPT_ACCEPTED &&
+                                before.sessionGeneration != 0u && before.nativeThreadId != 0u;
     const bool afterAccepted = afterStatus == 0 && afterShape &&
-        after.status == D9C_TRACE_RECEIPT_ACCEPTED &&
-        after.sessionGeneration != 0u && after.nativeThreadId != 0u;
+                               after.status == D9C_TRACE_RECEIPT_ACCEPTED &&
+                               after.sessionGeneration != 0u && after.nativeThreadId != 0u;
     if (selected.sessionGeneration == 0u) {
-      const D9CTraceClockProbe& identityProbe = beforeAccepted
-          ? before : after;
+      const D9CTraceClockProbe& identityProbe = beforeAccepted ? before : after;
       if (beforeAccepted || afterAccepted) {
         selected.sessionGeneration = identityProbe.sessionGeneration;
         selected.nativeThreadId = identityProbe.nativeThreadId;
       }
     }
     if (beforeStatus == 0 && afterStatus == 0 && beforeShape && afterShape &&
-        before.status == D9C_TRACE_RECEIPT_DISABLED &&
-        after.status == D9C_TRACE_RECEIPT_DISABLED) {
+        before.status == D9C_TRACE_RECEIPT_DISABLED && after.status == D9C_TRACE_RECEIPT_DISABLED) {
       selected.disabled = true;
       return selected;
     }
     const bool beforeInactive = before.status == D9C_TRACE_RECEIPT_DISABLED;
     const bool afterInactive = after.status == D9C_TRACE_RECEIPT_DISABLED;
-    if (!selected.present && ((beforeAccepted && afterAccepted &&
-         (before.sessionGeneration != after.sessionGeneration ||
-          before.nativeThreadId != after.nativeThreadId)) ||
-        (beforeAccepted && afterInactive) ||
-        (afterAccepted && beforeInactive)))
+    if (!selected.present &&
+        ((beforeAccepted && afterAccepted &&
+          (before.sessionGeneration != after.sessionGeneration ||
+           before.nativeThreadId != after.nativeThreadId)) ||
+         (beforeAccepted && afterInactive) || (afterAccepted && beforeInactive)))
       selected.generationMismatch = true;
     uint64_t uncertainty = 0u;
-    const bool valid = beforeStatus == 0 && afterStatus == 0 && qpc != 0u &&
-        beforeAccepted && afterAccepted &&
-        before.sessionGeneration != 0u &&
-        before.sessionGeneration == after.sessionGeneration &&
-        before.nativeThreadId != 0u &&
-        before.nativeThreadId == after.nativeThreadId &&
+    const bool valid =
+        beforeStatus == 0 && afterStatus == 0 && qpc != 0u && beforeAccepted && afterAccepted &&
+        before.sessionGeneration != 0u && before.sessionGeneration == after.sessionGeneration &&
+        before.nativeThreadId != 0u && before.nativeThreadId == after.nativeThreadId &&
         dxmt9PeTracePointUncertainty(
             before.hostMonotonicNs, after.hostMonotonicNs,
-            before.resolutionNs > after.resolutionNs
-                ? before.resolutionNs : after.resolutionNs,
+            before.resolutionNs > after.resolutionNs ? before.resolutionNs : after.resolutionNs,
             threadState().qpcFrequency, &uncertainty);
     if (!valid) continue;
     const bool qualified = uncertainty <= 1000u;
@@ -132,14 +125,20 @@ Dxmt9PeTracePointBracket samplePoint(D9CDevice* device) noexcept {
     // session must never inherit a lower-error point from its predecessor.
     if (selected.sessionGeneration != before.sessionGeneration ||
         selected.nativeThreadId != before.nativeThreadId ||
-        dxmt9PeTracePreferPointBracket(uncertainty, true,
-                                      selected.uncertaintyNs,
-                                      selected.present)) {
-      selected = {qpc, before.hostMonotonicNs, after.hostMonotonicNs,
-                  before.resolutionNs > after.resolutionNs
-                      ? before.resolutionNs : after.resolutionNs,
-                  before.sessionGeneration, before.nativeThreadId,
-                  uncertainty, true, qualified, false, false};
+        dxmt9PeTracePreferPointBracket(uncertainty, true, selected.uncertaintyNs,
+                                       selected.present)) {
+      selected = {
+          qpc,
+          before.hostMonotonicNs,
+          after.hostMonotonicNs,
+          before.resolutionNs > after.resolutionNs ? before.resolutionNs : after.resolutionNs,
+          before.sessionGeneration,
+          before.nativeThreadId,
+          uncertainty,
+          true,
+          qualified,
+          false,
+          false};
     }
     if (qualified) break;
   }
@@ -167,16 +166,13 @@ bool dxmt9PeTraceChunkBegin(D9CDevice* device) noexcept {
       return false;
     }
     if (state.pendingBegin.sessionGeneration != 0u &&
-        state.lastSessionGeneration !=
-            state.pendingBegin.sessionGeneration) {
+        state.lastSessionGeneration != state.pendingBegin.sessionGeneration) {
       state.droppedBatchCount = 0u;
       state.lastSessionGeneration = state.pendingBegin.sessionGeneration;
     }
-    state.pendingSourceOrder = gPeTraceSourceOrder.fetch_add(
-        1u, std::memory_order_relaxed);
-    active = state.pendingSourceOrder != 0u &&
-        state.pendingBegin.sessionGeneration != 0u &&
-        state.pendingBegin.nativeThreadId != 0u;
+    state.pendingSourceOrder = gPeTraceSourceOrder.fetch_add(1u, std::memory_order_relaxed);
+    active = state.pendingSourceOrder != 0u && state.pendingBegin.sessionGeneration != 0u &&
+             state.pendingBegin.nativeThreadId != 0u;
     if (!active || !state.pendingBegin.present) noteDrop(state);
     if (!active) state.pendingBegin = {};
   } else {
@@ -188,8 +184,7 @@ bool dxmt9PeTraceChunkBegin(D9CDevice* device) noexcept {
   return active;
 }
 
-static bool dxmt9PeTraceRawRecord(const Dxmt9PeRawSample& sample,
-                                 const char* schema) noexcept {
+static bool dxmt9PeTraceRawRecord(const Dxmt9PeRawSample& sample, const char* schema) noexcept {
   const DWORD savedError = GetLastError();
   PeTraceThreadState& state = threadState();
   if (!dxmt9PeTraceEnabled() || !state.identityValid) {
@@ -198,8 +193,8 @@ static bool dxmt9PeTraceRawRecord(const Dxmt9PeRawSample& sample,
   }
   D9CTraceClockProbe probe{};
   if (dxmt9c_trace_clock_probe(nullptr, &probe) != 0 ||
-      probe.status != D9C_TRACE_RECEIPT_ACCEPTED ||
-      probe.sessionGeneration == 0u || probe.nativeThreadId == 0u) {
+      probe.status != D9C_TRACE_RECEIPT_ACCEPTED || probe.sessionGeneration == 0u ||
+      probe.nativeThreadId == 0u) {
     SetLastError(savedError);
     return false;
   }
@@ -255,17 +250,16 @@ void dxmt9PeTraceChunkEnd(D9CDevice* device) noexcept {
     return;
   }
 
-  uint64_t generation = beginPoint.sessionGeneration != 0u
-      ? beginPoint.sessionGeneration : endPoint.sessionGeneration;
-  uint64_t nativeTid = beginPoint.nativeThreadId != 0u
-      ? beginPoint.nativeThreadId : endPoint.nativeThreadId;
+  uint64_t generation = beginPoint.sessionGeneration != 0u ? beginPoint.sessionGeneration
+                                                           : endPoint.sessionGeneration;
+  uint64_t nativeTid =
+      beginPoint.nativeThreadId != 0u ? beginPoint.nativeThreadId : endPoint.nativeThreadId;
   if (generation == 0u || nativeTid == 0u) {
     noteDrop(state);
     SetLastError(priorError);
     return;
   }
-  if ((beginPoint.sessionGeneration != 0u &&
-       endPoint.sessionGeneration != 0u &&
+  if ((beginPoint.sessionGeneration != 0u && endPoint.sessionGeneration != 0u &&
        beginPoint.sessionGeneration != endPoint.sessionGeneration) ||
       (beginPoint.nativeThreadId != 0u && endPoint.nativeThreadId != 0u &&
        beginPoint.nativeThreadId != endPoint.nativeThreadId)) {
@@ -273,11 +267,9 @@ void dxmt9PeTraceChunkEnd(D9CDevice* device) noexcept {
     SetLastError(priorError);
     return;
   }
-  if (beginPoint.sessionGeneration != generation ||
-      beginPoint.nativeThreadId != nativeTid)
+  if (beginPoint.sessionGeneration != generation || beginPoint.nativeThreadId != nativeTid)
     beginPoint = dxmt9PeTraceClearBracket(beginPoint);
-  if (endPoint.sessionGeneration != generation ||
-      endPoint.nativeThreadId != nativeTid)
+  if (endPoint.sessionGeneration != generation || endPoint.nativeThreadId != nativeTid)
     endPoint = dxmt9PeTraceClearBracket(endPoint);
 
   D9CTraceBatch batch{};
@@ -292,14 +284,22 @@ void dxmt9PeTraceChunkEnd(D9CDevice* device) noexcept {
   batch.droppedBatchCount = state.droppedBatchCount;
   batch.sessionGeneration = generation;
   batch.nativeThreadId = nativeTid;
-  batch.events[0] = {beginPoint.qpcTicks, sourceOrder, sourceOrder,
-                     beginPoint.hostBeforeNs, beginPoint.hostAfterNs,
+  batch.events[0] = {beginPoint.qpcTicks,
+                     sourceOrder,
+                     sourceOrder,
+                     beginPoint.hostBeforeNs,
+                     beginPoint.hostAfterNs,
                      beginPoint.hostResolutionNs,
-                     D9C_TRACE_EVENT_SCOPE_BEGIN, 0u};
-  batch.events[1] = {endPoint.qpcTicks, sourceOrder, sourceOrder,
-                     endPoint.hostBeforeNs, endPoint.hostAfterNs,
+                     D9C_TRACE_EVENT_SCOPE_BEGIN,
+                     0u};
+  batch.events[1] = {endPoint.qpcTicks,
+                     sourceOrder,
+                     sourceOrder,
+                     endPoint.hostBeforeNs,
+                     endPoint.hostAfterNs,
                      endPoint.hostResolutionNs,
-                     D9C_TRACE_EVENT_SCOPE_END, 0u};
+                     D9C_TRACE_EVENT_SCOPE_END,
+                     0u};
   if (!beginPoint.present || !endPoint.present) {
     // Keep the admitted chunk visible as an unqualified loss event.
     noteDrop(state);
@@ -315,14 +315,10 @@ void dxmt9PeTraceChunkEnd(D9CDevice* device) noexcept {
   D9CTraceBatchReceipt receipt{};
   receipt.structSize = static_cast<uint32_t>(sizeof(receipt));
   receipt.version = D9C_TRACE_BATCH_VERSION;
-  const int32_t transportStatus =
-      dxmt9c_device_trace_batch(device, &batch, &receipt);
-  const bool receiptValid =
-      dxmt9c_trace_batch_receipt_validate(&receipt) == 0u;
-  const auto action = dxmt9PeTraceReceiptAction(
-      transportStatus, receiptValid, receipt.status);
-  const auto transition = dxmt9PeTraceTransitionReceipt(
-      state.droppedBatchCount, action);
+  const int32_t transportStatus = dxmt9c_device_trace_batch(device, &batch, &receipt);
+  const bool receiptValid = dxmt9c_trace_batch_receipt_validate(&receipt) == 0u;
+  const auto action = dxmt9PeTraceReceiptAction(transportStatus, receiptValid, receipt.status);
+  const auto transition = dxmt9PeTraceTransitionReceipt(state.droppedBatchCount, action);
   state.droppedBatchCount = transition.droppedBatchCount;
   SetLastError(priorError);
 }
@@ -332,13 +328,15 @@ void sendDiagnosticReport(const char* schema, std::string_view bytes, bool trunc
   if (!dxmt9PeTraceEnabled()) return;
   const std::string_view tag(schema);
   if (!tag.starts_with("dxmt9-pe") && !tag.starts_with("dxmt9-query") &&
-      !tag.starts_with("dxmt9-bridge")) return;
+      !tag.starts_with("dxmt9-bridge"))
+    return;
   const DWORD savedError = GetLastError();
   auto& state = threadState();
   D9CTraceClockProbe probe{};
   if (!state.identityValid || dxmt9c_trace_clock_probe(nullptr, &probe) != 0 ||
       probe.status != D9C_TRACE_RECEIPT_ACCEPTED) {
-    SetLastError(savedError); return;
+    SetLastError(savedError);
+    return;
   }
   D9CDiagnosticReport report{};
   report.structSize = sizeof(report);
@@ -353,16 +351,22 @@ void sendDiagnosticReport(const char* schema, std::string_view bytes, bool trunc
   report.sourceOrder = gPeTraceSourceOrder.fetch_add(1, std::memory_order_relaxed);
   // Transport loss belongs to this thread and generation, separate from scopes.
   static thread_local uint64_t generation = 0, lost = 0;
-  if (generation != probe.sessionGeneration) { generation = probe.sessionGeneration; lost = 0; }
+  if (generation != probe.sessionGeneration) {
+    generation = probe.sessionGeneration;
+    lost = 0;
+  }
   report.droppedReports = lost;
   const auto schemaSize = std::strlen(schema);
-  report.truncated = truncated || bytes.size() >= sizeof(report.payload) || schemaSize >= sizeof(report.schema);
+  report.truncated =
+      truncated || bytes.size() >= sizeof(report.payload) || schemaSize >= sizeof(report.schema);
   report.length = static_cast<uint32_t>(std::min(bytes.size(), sizeof(report.payload) - 1));
   std::memcpy(report.payload, bytes.data(), report.length);
   std::memcpy(report.schema, schema, std::min(schemaSize, sizeof(report.schema) - 1));
   const auto status = dxmt9c_device_diagnostic_report(nullptr, &report);
-  if (status == 0 || status == 4) lost = 0; // Receiver already accounted for output loss.
-  else if (lost != UINT64_MAX) ++lost;
+  if (status == 0 || status == 4)
+    lost = 0;  // Receiver already accounted for output loss.
+  else if (lost != UINT64_MAX)
+    ++lost;
   SetLastError(savedError);
 }
 struct DiagnosticRegistration {

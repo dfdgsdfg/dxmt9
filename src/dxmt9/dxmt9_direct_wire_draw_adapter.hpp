@@ -21,8 +21,9 @@ struct DirectDrawResourceAdapter {
   void* userdata = nullptr;
 };
 
-void registerDirectDrawResourceAdapter(const CommandQueue& queue, DirectDrawResourceAdapter adapter);
+void registerDirectDrawResourceAdapter(const CommandQueue& queue,
+                                       DirectDrawResourceAdapter adapter);
 void unregisterDirectDrawResourceAdapter(const CommandQueue& queue) noexcept;
 DirectDrawResourceAdapter lookupDirectDrawResourceAdapter(const CommandQueue& queue) noexcept;
 
-} // namespace dxmt9::direct_wire
+}  // namespace dxmt9::direct_wire

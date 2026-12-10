@@ -115,14 +115,14 @@ struct IrVmVal {
 };
 
 std::map<OutputSemantic, std::array<float, 4>> evalSsaIr(
-    const IrModule& mod,
-    const std::array<std::array<float, 4>, 4>& inputVecs,
+    const IrModule& mod, const std::array<std::array<float, 4>, 4>& inputVecs,
     const std::array<std::array<float, 4>, 8>& constFloats) {
   std::vector<IrVmVal> vals(mod.instructions.size());
   std::map<OutputSemantic, std::array<float, 4>> outs;
   std::vector<std::array<float, 4>> scratches;
   u32 totalScratch = 0u;
-  for (const auto& s : mod.scratches) totalScratch += s.count;
+  for (const auto& s : mod.scratches)
+    totalScratch += s.count;
   scratches.assign(std::max(1u, totalScratch), {});
 
   u32 prevBb = kInvalidId;
@@ -133,120 +133,224 @@ std::map<OutputSemantic, std::array<float, 4>> evalSsaIr(
       const auto& inst = mod.instructions[idx];
       if (inst.dead) continue;
       IrVmVal out{};
-      std::visit([&](const auto& p) {
-        using T = std::decay_t<decltype(p)>;
-        if constexpr (std::is_same_v<T, ConstFloat>) {
-          out.f[0] = p.value;
-        } else if constexpr (std::is_same_v<T, ConstFloat4>) {
-          out.f = p.value;
-        } else if constexpr (std::is_same_v<T, ConstInt>) {
-          out.i[0] = p.value;
-        } else if constexpr (std::is_same_v<T, ConstUInt>) {
-          out.u = p.value;
-        } else if constexpr (std::is_same_v<T, ConstBool>) {
-          out.b = p.value;
-        } else if constexpr (std::is_same_v<T, LoadInput>) {
-          const u32 r = mod.inputs[p.input.id].registerIndex % 4u;
-          out.f = inputVecs[r];
-        } else if constexpr (std::is_same_v<T, LoadConstFloat>) {
-          i32 cIdx = static_cast<i32>(p.index);
-          if (p.relAddr.has_value()) cIdx += vals[p.relAddr->id].i[0];
-          cIdx = std::clamp<i32>(cIdx, 0, 7);
-          out.f = constFloats[static_cast<size_t>(cIdx)];
-        } else if constexpr (std::is_same_v<T, LoadConstInt>) {
-          if (auto it = mod.defInts.find(p.index); it != mod.defInts.end()) out.i = it->second;
-        } else if constexpr (std::is_same_v<T, LoadConstBool>) {
-          if (auto it = mod.defBools.find(p.index); it != mod.defBools.end()) out.b = it->second;
-        } else if constexpr (std::is_same_v<T, UnaryOp>) {
-          const auto& s = vals[p.src.id];
-          if (p.op == UnaryKind::FloatToInt) {
-            for (u8 c = 0u; c < inst.type.lanes; ++c) out.i[c] = static_cast<i32>(std::round(s.f[c]));
-          } else if (p.op == UnaryKind::IntToFloat) {
-            for (u8 c = 0u; c < inst.type.lanes; ++c) out.f[c] = static_cast<float>(s.i[c]);
-          } else if (p.op == UnaryKind::Not) {
-            out.b = !s.b;
-          } else {
-            for (u8 c = 0u; c < inst.type.lanes; ++c) {
-              const float x = s.f[c];
+      std::visit(
+          [&](const auto& p) {
+            using T = std::decay_t<decltype(p)>;
+            if constexpr (std::is_same_v<T, ConstFloat>) {
+              out.f[0] = p.value;
+            } else if constexpr (std::is_same_v<T, ConstFloat4>) {
+              out.f = p.value;
+            } else if constexpr (std::is_same_v<T, ConstInt>) {
+              out.i[0] = p.value;
+            } else if constexpr (std::is_same_v<T, ConstUInt>) {
+              out.u = p.value;
+            } else if constexpr (std::is_same_v<T, ConstBool>) {
+              out.b = p.value;
+            } else if constexpr (std::is_same_v<T, LoadInput>) {
+              const u32 r = mod.inputs[p.input.id].registerIndex % 4u;
+              out.f = inputVecs[r];
+            } else if constexpr (std::is_same_v<T, LoadConstFloat>) {
+              i32 cIdx = static_cast<i32>(p.index);
+              if (p.relAddr.has_value()) cIdx += vals[p.relAddr->id].i[0];
+              cIdx = std::clamp<i32>(cIdx, 0, 7);
+              out.f = constFloats[static_cast<size_t>(cIdx)];
+            } else if constexpr (std::is_same_v<T, LoadConstInt>) {
+              if (auto it = mod.defInts.find(p.index); it != mod.defInts.end()) out.i = it->second;
+            } else if constexpr (std::is_same_v<T, LoadConstBool>) {
+              if (auto it = mod.defBools.find(p.index); it != mod.defBools.end())
+                out.b = it->second;
+            } else if constexpr (std::is_same_v<T, UnaryOp>) {
+              const auto& s = vals[p.src.id];
+              if (p.op == UnaryKind::FloatToInt) {
+                for (u8 c = 0u; c < inst.type.lanes; ++c)
+                  out.i[c] = static_cast<i32>(std::round(s.f[c]));
+              } else if (p.op == UnaryKind::IntToFloat) {
+                for (u8 c = 0u; c < inst.type.lanes; ++c)
+                  out.f[c] = static_cast<float>(s.i[c]);
+              } else if (p.op == UnaryKind::Not) {
+                out.b = !s.b;
+              } else {
+                for (u8 c = 0u; c < inst.type.lanes; ++c) {
+                  const float x = s.f[c];
+                  switch (p.op) {
+                    case UnaryKind::Neg:
+                      out.f[c] = -x;
+                      break;
+                    case UnaryKind::Abs:
+                      out.f[c] = std::fabs(x);
+                      break;
+                    case UnaryKind::Rcp:
+                      out.f[c] = 1.0f / x;
+                      break;
+                    case UnaryKind::Rsq:
+                      out.f[c] = 1.0f / std::sqrt(std::fabs(x));
+                      break;
+                    case UnaryKind::Exp2:
+                      out.f[c] = std::exp2(x);
+                      break;
+                    case UnaryKind::Exp:
+                      out.f[c] = std::exp(x);
+                      break;
+                    case UnaryKind::Log2:
+                      out.f[c] = std::log2(x);
+                      break;
+                    case UnaryKind::Frc:
+                      out.f[c] = x - std::floor(x);
+                      break;
+                    case UnaryKind::Sin:
+                      out.f[c] = std::sin(x);
+                      break;
+                    case UnaryKind::Cos:
+                      out.f[c] = std::cos(x);
+                      break;
+                    case UnaryKind::Floor:
+                      out.f[c] = std::floor(x);
+                      break;
+                    case UnaryKind::Round:
+                      out.f[c] = std::round(x);
+                      break;
+                    case UnaryKind::Saturate:
+                      out.f[c] = std::clamp(x, 0.0f, 1.0f);
+                      break;
+                    case UnaryKind::Sgn:
+                      out.f[c] = (x > 0.0f) ? 1.0f : ((x < 0.0f) ? -1.0f : 0.0f);
+                      break;
+                    default:
+                      out.f[c] = x;
+                      break;
+                  }
+                }
+              }
+            } else if constexpr (std::is_same_v<T, BinaryOp>) {
+              const auto& a = vals[p.lhs.id];
+              const auto& b = vals[p.rhs.id];
+              const bool isI = (mod.instructions[p.lhs.id].type.scalar == ScalarType::Int32);
               switch (p.op) {
-                case UnaryKind::Neg: out.f[c] = -x; break;
-                case UnaryKind::Abs: out.f[c] = std::fabs(x); break;
-                case UnaryKind::Rcp: out.f[c] = 1.0f / x; break;
-                case UnaryKind::Rsq: out.f[c] = 1.0f / std::sqrt(std::fabs(x)); break;
-                case UnaryKind::Exp2: out.f[c] = std::exp2(x); break;
-                case UnaryKind::Exp: out.f[c] = std::exp(x); break;
-                case UnaryKind::Log2: out.f[c] = std::log2(x); break;
-                case UnaryKind::Frc: out.f[c] = x - std::floor(x); break;
-                case UnaryKind::Sin: out.f[c] = std::sin(x); break;
-                case UnaryKind::Cos: out.f[c] = std::cos(x); break;
-                case UnaryKind::Floor: out.f[c] = std::floor(x); break;
-                case UnaryKind::Round: out.f[c] = std::round(x); break;
-                case UnaryKind::Saturate: out.f[c] = std::clamp(x, 0.0f, 1.0f); break;
-                case UnaryKind::Sgn: out.f[c] = (x > 0.0f) ? 1.0f : ((x < 0.0f) ? -1.0f : 0.0f); break;
-                default: out.f[c] = x; break;
+                case BinaryKind::Add:
+                  for (u8 c = 0u; c < 4u; ++c)
+                    isI ? (void)(out.i[c] = a.i[c] + b.i[c]) : (void)(out.f[c] = a.f[c] + b.f[c]);
+                  break;
+                case BinaryKind::Sub:
+                  for (u8 c = 0u; c < 4u; ++c)
+                    isI ? (void)(out.i[c] = a.i[c] - b.i[c]) : (void)(out.f[c] = a.f[c] - b.f[c]);
+                  break;
+                case BinaryKind::Mul:
+                  for (u8 c = 0u; c < 4u; ++c)
+                    out.f[c] = a.f[c] * b.f[c];
+                  break;
+                case BinaryKind::Div:
+                  for (u8 c = 0u; c < 4u; ++c)
+                    out.f[c] = a.f[c] / b.f[c];
+                  break;
+                case BinaryKind::Min:
+                  for (u8 c = 0u; c < 4u; ++c)
+                    out.f[c] = std::min(a.f[c], b.f[c]);
+                  break;
+                case BinaryKind::Max:
+                  for (u8 c = 0u; c < 4u; ++c)
+                    out.f[c] = std::max(a.f[c], b.f[c]);
+                  break;
+                case BinaryKind::Pow:
+                  for (u8 c = 0u; c < 4u; ++c)
+                    out.f[c] = std::pow(std::fabs(a.f[c]), b.f[c]);
+                  break;
+                case BinaryKind::Slt:
+                  for (u8 c = 0u; c < 4u; ++c)
+                    out.f[c] = (a.f[c] < b.f[c]) ? 1.0f : 0.0f;
+                  break;
+                case BinaryKind::Sge:
+                  for (u8 c = 0u; c < 4u; ++c)
+                    out.f[c] = (a.f[c] >= b.f[c]) ? 1.0f : 0.0f;
+                  break;
+                case BinaryKind::Eq:
+                  out.b = isI ? (a.i[0] == b.i[0]) : (a.f[0] == b.f[0]);
+                  break;
+                case BinaryKind::Ne:
+                  out.b = isI ? (a.i[0] != b.i[0]) : (a.f[0] != b.f[0]);
+                  break;
+                case BinaryKind::Gt:
+                  out.b = isI ? (a.i[0] > b.i[0]) : (a.f[0] > b.f[0]);
+                  break;
+                case BinaryKind::Ge:
+                  out.b = isI ? (a.i[0] >= b.i[0]) : (a.f[0] >= b.f[0]);
+                  break;
+                case BinaryKind::Lt:
+                  out.b = isI ? (a.i[0] < b.i[0]) : (a.f[0] < b.f[0]);
+                  break;
+                case BinaryKind::Le:
+                  out.b = isI ? (a.i[0] <= b.i[0]) : (a.f[0] <= b.f[0]);
+                  break;
+                case BinaryKind::Dp2:
+                  out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1];
+                  break;
+                case BinaryKind::Dp3:
+                  out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1] + a.f[2] * b.f[2];
+                  break;
+                case BinaryKind::Dp4:
+                  out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1] + a.f[2] * b.f[2] + a.f[3] * b.f[3];
+                  break;
+                case BinaryKind::And:
+                  out.b = a.b && b.b;
+                  break;
+                case BinaryKind::Or:
+                  out.b = a.b || b.b;
+                  break;
+                default:
+                  break;
+              }
+            } else if constexpr (std::is_same_v<T, TernaryOp>) {
+              const auto& a = vals[p.a.id];
+              const auto& b = vals[p.b.id];
+              const auto& c = vals[p.c.id];
+              switch (p.op) {
+                case TernaryKind::Mad:
+                  for (u8 i = 0u; i < 4u; ++i)
+                    out.f[i] = a.f[i] * b.f[i] + c.f[i];
+                  break;
+                case TernaryKind::Lrp:
+                  for (u8 i = 0u; i < 4u; ++i)
+                    out.f[i] = c.f[i] + (b.f[i] - c.f[i]) * a.f[i];
+                  break;
+                case TernaryKind::Cmp:
+                  for (u8 i = 0u; i < 4u; ++i)
+                    out.f[i] = (a.f[i] >= 0.0f) ? b.f[i] : c.f[i];
+                  break;
+                case TernaryKind::Cnd:
+                  for (u8 i = 0u; i < 4u; ++i)
+                    out.f[i] = (a.f[i] > 0.5f) ? b.f[i] : c.f[i];
+                  break;
+                case TernaryKind::Dp2Add:
+                  out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1] + c.f[0];
+                  break;
+                case TernaryKind::Select:
+                  out = a.b ? b : c;
+                  break;
+              }
+            } else if constexpr (std::is_same_v<T, Swizzle>) {
+              for (u8 i = 0u; i < p.outLanes; ++i)
+                out.f[i] = vals[p.src.id].f[p.lanes[i]];
+            } else if constexpr (std::is_same_v<T, ExtractLane>) {
+              out.f[0] = vals[p.src.id].f[p.lane];
+              out.i[0] = vals[p.src.id].i[p.lane];
+            } else if constexpr (std::is_same_v<T, ConstructVec>) {
+              for (u8 i = 0u; i < p.count; ++i)
+                out.f[i] = vals[p.elems[i].id].f[0];
+            } else if constexpr (std::is_same_v<T, WriteMaskMerge>) {
+              out.f = vals[p.base.id].f;
+              for (u8 i = 0u; i < 4u; ++i)
+                if ((p.mask & (1u << i)) != 0u) out.f[i] = vals[p.value.id].f[i];
+            } else if constexpr (std::is_same_v<T, StoreOutput>) {
+              outs[mod.outputs[p.output.id].semantic] = vals[p.value.id].f;
+            } else if constexpr (std::is_same_v<T, Phi>) {
+              for (const auto& [pred, val] : p.incoming) {
+                if (pred.id == prevBb) {
+                  out = vals[val.id];
+                  break;
+                }
               }
             }
-          }
-        } else if constexpr (std::is_same_v<T, BinaryOp>) {
-          const auto& a = vals[p.lhs.id];
-          const auto& b = vals[p.rhs.id];
-          const bool isI = (mod.instructions[p.lhs.id].type.scalar == ScalarType::Int32);
-          switch (p.op) {
-            case BinaryKind::Add: for (u8 c = 0u; c < 4u; ++c) isI ? (void)(out.i[c] = a.i[c] + b.i[c]) : (void)(out.f[c] = a.f[c] + b.f[c]); break;
-            case BinaryKind::Sub: for (u8 c = 0u; c < 4u; ++c) isI ? (void)(out.i[c] = a.i[c] - b.i[c]) : (void)(out.f[c] = a.f[c] - b.f[c]); break;
-            case BinaryKind::Mul: for (u8 c = 0u; c < 4u; ++c) out.f[c] = a.f[c] * b.f[c]; break;
-            case BinaryKind::Div: for (u8 c = 0u; c < 4u; ++c) out.f[c] = a.f[c] / b.f[c]; break;
-            case BinaryKind::Min: for (u8 c = 0u; c < 4u; ++c) out.f[c] = std::min(a.f[c], b.f[c]); break;
-            case BinaryKind::Max: for (u8 c = 0u; c < 4u; ++c) out.f[c] = std::max(a.f[c], b.f[c]); break;
-            case BinaryKind::Pow: for (u8 c = 0u; c < 4u; ++c) out.f[c] = std::pow(std::fabs(a.f[c]), b.f[c]); break;
-            case BinaryKind::Slt: for (u8 c = 0u; c < 4u; ++c) out.f[c] = (a.f[c] < b.f[c]) ? 1.0f : 0.0f; break;
-            case BinaryKind::Sge: for (u8 c = 0u; c < 4u; ++c) out.f[c] = (a.f[c] >= b.f[c]) ? 1.0f : 0.0f; break;
-            case BinaryKind::Eq: out.b = isI ? (a.i[0] == b.i[0]) : (a.f[0] == b.f[0]); break;
-            case BinaryKind::Ne: out.b = isI ? (a.i[0] != b.i[0]) : (a.f[0] != b.f[0]); break;
-            case BinaryKind::Gt: out.b = isI ? (a.i[0] > b.i[0]) : (a.f[0] > b.f[0]); break;
-            case BinaryKind::Ge: out.b = isI ? (a.i[0] >= b.i[0]) : (a.f[0] >= b.f[0]); break;
-            case BinaryKind::Lt: out.b = isI ? (a.i[0] < b.i[0]) : (a.f[0] < b.f[0]); break;
-            case BinaryKind::Le: out.b = isI ? (a.i[0] <= b.i[0]) : (a.f[0] <= b.f[0]); break;
-            case BinaryKind::Dp2: out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1]; break;
-            case BinaryKind::Dp3: out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1] + a.f[2] * b.f[2]; break;
-            case BinaryKind::Dp4: out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1] + a.f[2] * b.f[2] + a.f[3] * b.f[3]; break;
-            case BinaryKind::And: out.b = a.b && b.b; break;
-            case BinaryKind::Or: out.b = a.b || b.b; break;
-            default: break;
-          }
-        } else if constexpr (std::is_same_v<T, TernaryOp>) {
-          const auto& a = vals[p.a.id];
-          const auto& b = vals[p.b.id];
-          const auto& c = vals[p.c.id];
-          switch (p.op) {
-            case TernaryKind::Mad: for (u8 i = 0u; i < 4u; ++i) out.f[i] = a.f[i] * b.f[i] + c.f[i]; break;
-            case TernaryKind::Lrp: for (u8 i = 0u; i < 4u; ++i) out.f[i] = c.f[i] + (b.f[i] - c.f[i]) * a.f[i]; break;
-            case TernaryKind::Cmp: for (u8 i = 0u; i < 4u; ++i) out.f[i] = (a.f[i] >= 0.0f) ? b.f[i] : c.f[i]; break;
-            case TernaryKind::Cnd: for (u8 i = 0u; i < 4u; ++i) out.f[i] = (a.f[i] > 0.5f) ? b.f[i] : c.f[i]; break;
-            case TernaryKind::Dp2Add: out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1] + c.f[0]; break;
-            case TernaryKind::Select: out = a.b ? b : c; break;
-          }
-        } else if constexpr (std::is_same_v<T, Swizzle>) {
-          for (u8 i = 0u; i < p.outLanes; ++i) out.f[i] = vals[p.src.id].f[p.lanes[i]];
-        } else if constexpr (std::is_same_v<T, ExtractLane>) {
-          out.f[0] = vals[p.src.id].f[p.lane];
-          out.i[0] = vals[p.src.id].i[p.lane];
-        } else if constexpr (std::is_same_v<T, ConstructVec>) {
-          for (u8 i = 0u; i < p.count; ++i) out.f[i] = vals[p.elems[i].id].f[0];
-        } else if constexpr (std::is_same_v<T, WriteMaskMerge>) {
-          out.f = vals[p.base.id].f;
-          for (u8 i = 0u; i < 4u; ++i) if ((p.mask & (1u << i)) != 0u) out.f[i] = vals[p.value.id].f[i];
-        } else if constexpr (std::is_same_v<T, StoreOutput>) {
-          outs[mod.outputs[p.output.id].semantic] = vals[p.value.id].f;
-        } else if constexpr (std::is_same_v<T, Phi>) {
-          for (const auto& [pred, val] : p.incoming) {
-            if (pred.id == prevBb) {
-              out = vals[val.id];
-              break;
-            }
-          }
-        }
-      }, inst.payload);
+          },
+          inst.payload);
       if (!inst.type.isVoid()) vals[inst.result.id] = out;
     }
     if (std::holds_alternative<Return>(bb.terminator)) break;
@@ -269,12 +373,11 @@ void runDifferentialVmPropertyTests() {
   };
   auto randNonZero = [&]() {
     float v = 0.0f;
-    while (std::fabs(v) < 0.25f) v = randFloat(-2.0f, 2.0f);
+    while (std::fabs(v) < 0.25f)
+      v = randFloat(-2.0f, 2.0f);
     return v;
   };
-  auto randSwz = [&]() {
-    return makeSwizzle(rng() & 3u, rng() & 3u, rng() & 3u, rng() & 3u);
-  };
+  auto randSwz = [&]() { return makeSwizzle(rng() & 3u, rng() & 3u, rng() & 3u, rng() & 3u); };
 
   IrOptStats totalStats{};
 
@@ -296,25 +399,44 @@ void runDifferentialVmPropertyTests() {
       words.push_back(makeDst(kD3DSPR_INPUT, 0u));
     }
 
-    emitDef(words, 0u, std::fabs(randNonZero()), std::fabs(randNonZero()),
-            std::fabs(randNonZero()), std::fabs(randNonZero()));
+    emitDef(words, 0u, std::fabs(randNonZero()), std::fabs(randNonZero()), std::fabs(randNonZero()),
+            std::fabs(randNonZero()));
     emitDef(words, 1u, randNonZero(), randNonZero(), randNonZero(), randNonZero());
-    emitDef(words, 2u, randFloat(-2.0f, 2.0f), randFloat(-2.0f, 2.0f),
-            randFloat(-2.0f, 2.0f), randFloat(-2.0f, 2.0f));
+    emitDef(words, 2u, randFloat(-2.0f, 2.0f), randFloat(-2.0f, 2.0f), randFloat(-2.0f, 2.0f),
+            randFloat(-2.0f, 2.0f));
     emitDef(words, 3u, 0.25f, 0.5f, 0.75f, 1.0f);
     emitDef(words, 6u, 0.0f, 0.0f, 0.0f, 0.0f);
     emitDef(words, 7u, 1.0f, 1.0f, 1.0f, 1.0f);
 
-    words.push_back(makeInst(kD3DSIO_MOV, 2u)); words.push_back(makeDst(kD3DSPR_TEMP, 0u)); words.push_back(makeSrc(kD3DSPR_CONST, 0u));
-    words.push_back(makeInst(kD3DSIO_MOV, 2u)); words.push_back(makeDst(kD3DSPR_TEMP, 1u)); words.push_back(makeSrc(kD3DSPR_CONST, 1u));
-    words.push_back(makeInst(kD3DSIO_MOV, 2u)); words.push_back(makeDst(kD3DSPR_TEMP, 2u)); words.push_back(makeSrc(kD3DSPR_INPUT, 0u));
-    words.push_back(makeInst(kD3DSIO_MOV, 2u)); words.push_back(makeDst(kD3DSPR_TEMP, 3u)); words.push_back(makeSrc(kD3DSPR_CONST, 2u));
+    words.push_back(makeInst(kD3DSIO_MOV, 2u));
+    words.push_back(makeDst(kD3DSPR_TEMP, 0u));
+    words.push_back(makeSrc(kD3DSPR_CONST, 0u));
+    words.push_back(makeInst(kD3DSIO_MOV, 2u));
+    words.push_back(makeDst(kD3DSPR_TEMP, 1u));
+    words.push_back(makeSrc(kD3DSPR_CONST, 1u));
+    words.push_back(makeInst(kD3DSIO_MOV, 2u));
+    words.push_back(makeDst(kD3DSPR_TEMP, 2u));
+    words.push_back(makeSrc(kD3DSPR_INPUT, 0u));
+    words.push_back(makeInst(kD3DSIO_MOV, 2u));
+    words.push_back(makeDst(kD3DSPR_TEMP, 3u));
+    words.push_back(makeSrc(kD3DSPR_CONST, 2u));
 
     // Dead op in r3 + dynamic algebraic identities (v0 + 0, r2 * 1) + identity MOV.
-    words.push_back(makeInst(kD3DSIO_ADD, 3u)); words.push_back(makeDst(kD3DSPR_TEMP, 3u)); words.push_back(makeSrc(kD3DSPR_INPUT, 0u)); words.push_back(makeSrc(kD3DSPR_CONST, 2u));
-    words.push_back(makeInst(kD3DSIO_ADD, 3u)); words.push_back(makeDst(kD3DSPR_TEMP, 2u)); words.push_back(makeSrc(kD3DSPR_INPUT, 0u)); words.push_back(makeSrc(kD3DSPR_CONST, 6u));
-    words.push_back(makeInst(kD3DSIO_MUL, 3u)); words.push_back(makeDst(kD3DSPR_TEMP, 2u)); words.push_back(makeSrc(kD3DSPR_TEMP, 2u)); words.push_back(makeSrc(kD3DSPR_CONST, 7u));
-    words.push_back(makeInst(kD3DSIO_MOV, 2u)); words.push_back(makeDst(kD3DSPR_TEMP, 2u, 0x7u)); words.push_back(makeSrc(kD3DSPR_TEMP, 2u));
+    words.push_back(makeInst(kD3DSIO_ADD, 3u));
+    words.push_back(makeDst(kD3DSPR_TEMP, 3u));
+    words.push_back(makeSrc(kD3DSPR_INPUT, 0u));
+    words.push_back(makeSrc(kD3DSPR_CONST, 2u));
+    words.push_back(makeInst(kD3DSIO_ADD, 3u));
+    words.push_back(makeDst(kD3DSPR_TEMP, 2u));
+    words.push_back(makeSrc(kD3DSPR_INPUT, 0u));
+    words.push_back(makeSrc(kD3DSPR_CONST, 6u));
+    words.push_back(makeInst(kD3DSIO_MUL, 3u));
+    words.push_back(makeDst(kD3DSPR_TEMP, 2u));
+    words.push_back(makeSrc(kD3DSPR_TEMP, 2u));
+    words.push_back(makeSrc(kD3DSPR_CONST, 7u));
+    words.push_back(makeInst(kD3DSIO_MOV, 2u));
+    words.push_back(makeDst(kD3DSPR_TEMP, 2u, 0x7u));
+    words.push_back(makeSrc(kD3DSPR_TEMP, 2u));
 
     static constexpr u32 kOps[] = {
         kD3DSIO_MOV, kD3DSIO_ADD, kD3DSIO_SUB, kD3DSIO_MUL, kD3DSIO_MAD,
@@ -347,19 +469,38 @@ void runDifferentialVmPropertyTests() {
     }
 
     if ((iter % 4u) == 0u) {
-      words.push_back(makeInst(kD3DSIO_DP3, 3u)); words.push_back(makeDst(kD3DSPR_TEMP, 3u)); words.push_back(makeSrc(kD3DSPR_CONST, 4u)); words.push_back(makeSrc(kD3DSPR_INPUT, 0u));
-      words.push_back(makeInst(kD3DSIO_IFC, 2u, 1u)); words.push_back(makeSrc(kD3DSPR_TEMP, 3u)); words.push_back(makeSrc(kD3DSPR_CONST, 3u, makeSwizzle(1, 1, 1, 1)));
-      words.push_back(makeInst(kD3DSIO_ADD, 3u)); words.push_back(makeDst(kD3DSPR_TEMP, 0u, 0x3u)); words.push_back(makeSrc(kD3DSPR_TEMP, 3u, makeSwizzle(0, 1, 0, 1))); words.push_back(makeSrc(kD3DSPR_CONST, 2u));
+      words.push_back(makeInst(kD3DSIO_DP3, 3u));
+      words.push_back(makeDst(kD3DSPR_TEMP, 3u));
+      words.push_back(makeSrc(kD3DSPR_CONST, 4u));
+      words.push_back(makeSrc(kD3DSPR_INPUT, 0u));
+      words.push_back(makeInst(kD3DSIO_IFC, 2u, 1u));
+      words.push_back(makeSrc(kD3DSPR_TEMP, 3u));
+      words.push_back(makeSrc(kD3DSPR_CONST, 3u, makeSwizzle(1, 1, 1, 1)));
+      words.push_back(makeInst(kD3DSIO_ADD, 3u));
+      words.push_back(makeDst(kD3DSPR_TEMP, 0u, 0x3u));
+      words.push_back(makeSrc(kD3DSPR_TEMP, 3u, makeSwizzle(0, 1, 0, 1)));
+      words.push_back(makeSrc(kD3DSPR_CONST, 2u));
       words.push_back(makeInst(kD3DSIO_ELSE, 0u));
-      words.push_back(makeInst(kD3DSIO_SUB, 3u)); words.push_back(makeDst(kD3DSPR_TEMP, 0u, 0x3u)); words.push_back(makeSrc(kD3DSPR_TEMP, 3u, makeSwizzle(0, 1, 0, 1))); words.push_back(makeSrc(kD3DSPR_CONST, 2u));
+      words.push_back(makeInst(kD3DSIO_SUB, 3u));
+      words.push_back(makeDst(kD3DSPR_TEMP, 0u, 0x3u));
+      words.push_back(makeSrc(kD3DSPR_TEMP, 3u, makeSwizzle(0, 1, 0, 1)));
+      words.push_back(makeSrc(kD3DSPR_CONST, 2u));
       words.push_back(makeInst(kD3DSIO_ENDIF, 0u));
     }
 
     if (isVs) {
-      words.push_back(makeInst(kD3DSIO_ADD, 3u)); words.push_back(makeDst(kD3DSPR_RASTOUT, 0u)); words.push_back(makeSrc(kD3DSPR_TEMP, 0u)); words.push_back(makeSrc(kD3DSPR_TEMP, 2u, makeSwizzle(0, 1, 2, 2)));
-      words.push_back(makeInst(kD3DSIO_MOV, 2u)); words.push_back(makeDst(kD3DSPR_TEXCRDOUT, 0u, 0x3u)); words.push_back(makeSrc(kD3DSPR_TEMP, 1u, makeSwizzle(0, 1, 0, 1)));
+      words.push_back(makeInst(kD3DSIO_ADD, 3u));
+      words.push_back(makeDst(kD3DSPR_RASTOUT, 0u));
+      words.push_back(makeSrc(kD3DSPR_TEMP, 0u));
+      words.push_back(makeSrc(kD3DSPR_TEMP, 2u, makeSwizzle(0, 1, 2, 2)));
+      words.push_back(makeInst(kD3DSIO_MOV, 2u));
+      words.push_back(makeDst(kD3DSPR_TEXCRDOUT, 0u, 0x3u));
+      words.push_back(makeSrc(kD3DSPR_TEMP, 1u, makeSwizzle(0, 1, 0, 1)));
     } else {
-      words.push_back(makeInst(kD3DSIO_ADD, 3u)); words.push_back(makeDst(kD3DSPR_COLOROUT, 0u)); words.push_back(makeSrc(kD3DSPR_TEMP, 0u)); words.push_back(makeSrc(kD3DSPR_TEMP, 1u, makeSwizzle(0, 1, 0, 1)));
+      words.push_back(makeInst(kD3DSIO_ADD, 3u));
+      words.push_back(makeDst(kD3DSPR_COLOROUT, 0u));
+      words.push_back(makeSrc(kD3DSPR_TEMP, 0u));
+      words.push_back(makeSrc(kD3DSPR_TEMP, 1u, makeSwizzle(0, 1, 0, 1)));
     }
     words.push_back(kD3DSIO_END);
 
@@ -380,11 +521,13 @@ void runDifferentialVmPropertyTests() {
     for (u32 trial = 0u; trial < 2u; ++trial) {
       std::array<std::array<float, 4>, 4> inputs{};
       for (auto& v : inputs) {
-        v = {randFloat(-2.0f, 2.0f), randFloat(-2.0f, 2.0f), randFloat(-2.0f, 2.0f), randFloat(-2.0f, 2.0f)};
+        v = {randFloat(-2.0f, 2.0f), randFloat(-2.0f, 2.0f), randFloat(-2.0f, 2.0f),
+             randFloat(-2.0f, 2.0f)};
       }
       std::array<std::array<float, 4>, 8> constFloats{};
       for (auto& c : constFloats) {
-        c = {randFloat(-1.5f, 1.5f), randFloat(-1.5f, 1.5f), randFloat(-1.5f, 1.5f), randFloat(-1.5f, 1.5f)};
+        c = {randFloat(-1.5f, 1.5f), randFloat(-1.5f, 1.5f), randFloat(-1.5f, 1.5f),
+             randFloat(-1.5f, 1.5f)};
       }
 
       const auto origOut = evalSsaIr(origIr, inputs, constFloats);
@@ -439,7 +582,8 @@ void runFunctionConstantDedupTests() {
     ctx.x8AlphaOneTextureMask = (bits & 1u) ? 1u : 0u;
     ctx.alphaTestActive = (bits & 2u) != 0u;
     ctx.fogActive = (bits & 4u) != 0u;
-    const auto dec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+    const auto dec =
+        dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
     IrModule ir = lowerD3dbcToSsaIr(dec);
     optimizeSsaIr(ir);
     lowerRuntimeAbi(ir, &dec, ctx);
@@ -484,12 +628,14 @@ void runEndToEndTranslationOptTests() {
 
   dxmt9::drawshader::ShaderSourceContext ctx{};
   ctx.pixelShader = makeShaderRef(0xFEED0001ull, words);
-  const auto dec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+  const auto dec =
+      dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
   IrModule unopt = lowerD3dbcToSsaIr(dec);
   IrModule opt = unopt;
   const auto stats = optimizeSsaIr(opt);
   check(stats.foldedConstants > 0u || stats.dceEliminated > 0u, "expected SSA opts");
-  check(opt.instructions.size() < unopt.instructions.size(), "optimizeSsaIr should shrink instruction count");
+  check(opt.instructions.size() < unopt.instructions.size(),
+        "optimizeSsaIr should shrink instruction count");
 
   lowerRuntimeAbi(opt, &dec, ctx);
   check(verifyIr(opt).ok, "post-ABI opt IR invalid");
@@ -501,7 +647,8 @@ void runEndToEndTranslationOptTests() {
   optimizeSsaIr(halfIr);
   lowerRuntimeAbi(halfIr, &dec, ctx);
   const auto halfMsl = emitRuntimeMsl(halfIr);
-  checkContains(halfMsl, "half4 color0 [[color(0)]];", "halfColorOutputMask bit 0 should emit half4 color0");
+  checkContains(halfMsl, "half4 color0 [[color(0)]];",
+                "halfColorOutputMask bit 0 should emit half4 color0");
 }
 
 void runWave2MovaAndVsOutDceTests() {
@@ -536,7 +683,8 @@ void runWave2MovaAndVsOutDceTests() {
   ctx.vsOutLayout.fogFactor = false;
   ctx.vsOutLayout.pointSize = false;
 
-  const auto dec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
+  const auto dec =
+      dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
   IrModule ir = lowerD3dbcToSsaIr(dec);
   optimizeSsaIr(ir);
   lowerRuntimeAbi(ir, &dec, ctx);
@@ -546,7 +694,8 @@ void runWave2MovaAndVsOutDceTests() {
           "trimmed oD1 must DCE relative c[a0.x] load feeding only oD1");
   }
   const auto msl = emitRuntimeMsl(ir);
-  checkNotContains(msl, "[[point_size]]", "trimmed VSOut without pointSize must omit [[point_size]]");
+  checkNotContains(msl, "[[point_size]]",
+                   "trimmed VSOut without pointSize must omit [[point_size]]");
 }
 
 }  // namespace

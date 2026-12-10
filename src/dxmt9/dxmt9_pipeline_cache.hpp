@@ -29,7 +29,11 @@
 #include <string_view>
 #include <unordered_map>
 
-namespace dxmt9 { namespace resources { struct Pool; } }
+namespace dxmt9 {
+namespace resources {
+struct Pool;
+}
+}  // namespace dxmt9
 
 namespace dxmt9::pipeline {
 
@@ -223,27 +227,18 @@ ShaderVariantKey makeShaderVariantProbeKey(ShaderVariantKey key) noexcept;
 
 // Stable value transform for source-affecting debug flags. Kept public so
 // native tests can verify the key shape without mutating process env.
-u64 makeShaderSourceDebugEnvKey(bool trimUnusedVaryings,
-                                bool forceFullscreenVertex,
-                                bool flipTranslatedVertexY,
-                                bool forceFragmentShaderColor,
-                                bool disableAlphaTest,
-                                bool disableFog,
-                                bool forceTextureWhite,
-                                u32 forceTextureWhiteSamplerMask,
-                                bool forceSampledDepthWhite,
-                                std::string_view fragmentMode,
-                                bool forcePixelVFlip,
-                                bool debugFfpUv,
-                                bool debugFfpTexture,
-                                bool debugFfpAlpha,
+u64 makeShaderSourceDebugEnvKey(bool trimUnusedVaryings, bool forceFullscreenVertex,
+                                bool flipTranslatedVertexY, bool forceFragmentShaderColor,
+                                bool disableAlphaTest, bool disableFog, bool forceTextureWhite,
+                                u32 forceTextureWhiteSamplerMask, bool forceSampledDepthWhite,
+                                std::string_view fragmentMode, bool forcePixelVFlip,
+                                bool debugFfpUv, bool debugFfpTexture, bool debugFfpAlpha,
                                 bool probeFragmentlessKeepVSOut,
                                 bool airShaderBackend = false) noexcept;
 
 // Reads the current process env knobs that can change emitted draw MSL.
 u64 currentShaderSourceDebugEnvKey() noexcept;
-u64 currentShaderSourceDebugEnvKey(
-    std::optional<bool> forceTextureWhiteOverride) noexcept;
+u64 currentShaderSourceDebugEnvKey(std::optional<bool> forceTextureWhiteOverride) noexcept;
 
 // R-BACK-3.11 — true when the process's current shader debug-env key
 // equals the default (no DXMT_DISABLE_*/DXMT_FORCE_*/DXMT9_PROBE_*
@@ -277,10 +272,9 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
 
 namespace detail {
 
-std::array<BlendAttachmentKey, core::kMaxRenderTargets>
-makeBlendAttachmentKeysFromRaw(std::span<const u32> renderStates,
-                               bool forceVisibleDraw = false,
-                               bool disableAlphaBlend = false);
+std::array<BlendAttachmentKey, core::kMaxRenderTargets> makeBlendAttachmentKeysFromRaw(
+    std::span<const u32> renderStates, bool forceVisibleDraw = false,
+    bool disableAlphaBlend = false);
 
 struct DrawShaderSources {
   std::string vertex;
@@ -293,16 +287,13 @@ struct DrawShaderSources {
 // std::nullopt when a bytecode translator or source emitter throws so async
 // PSO builders can resolve to "no pipeline" instead of rethrowing through
 // shared_future::get().
-std::optional<DrawShaderSources>
-makeContainedDrawShaderSources(const drawshader::ShaderSourceContext& shaderSource,
-                               u64 variantHash);
+std::optional<DrawShaderSources> makeContainedDrawShaderSources(
+    const drawshader::ShaderSourceContext& shaderSource, u64 variantHash);
 
 // Render-state-only blend attachment key mapping. Pixel formats are resolved
 // by Cache::getOrBuildDrawPipelineForState after surface lookup.
-std::array<BlendAttachmentKey, core::kMaxRenderTargets>
-makeBlendAttachmentKeys(core::FlatDrawStateView state,
-                        bool forceVisibleDraw = false,
-                        bool disableAlphaBlend = false);
+std::array<BlendAttachmentKey, core::kMaxRenderTargets> makeBlendAttachmentKeys(
+    core::FlatDrawStateView state, bool forceVisibleDraw = false, bool disableAlphaBlend = false);
 
 // Canonicalize the backend descriptor identity after attachment formats have
 // been resolved.  An invalid format is not a Metal color attachment at all;
@@ -316,21 +307,17 @@ BlendAttachmentKey canonicalizeBlendAttachmentKey(BlendAttachmentKey key) noexce
 // one alpha-test-capable source and evaluates the predicate from per-draw
 // state, so alpha-test fields are intentionally omitted from that identity.
 // The tile FFP source still consumes those fields and must retain them.
-u64 makeBackendShaderIdentityHash(const core::ShaderRef& shader,
-                                  bool tileFfpMode) noexcept;
+u64 makeBackendShaderIdentityHash(const core::ShaderRef& shader, bool tileFfpMode) noexcept;
 
 // Uniform-color fill PSOs read color from constant float4& fillColor [[buffer(0)]],
 // so the immutable pipeline key depends only on target pixel format and sample count.
-ShaderVariantKey makeFillPipelineKey(u32 pixelFormat,
-                                     u32 sampleCount = 1u) noexcept;
+ShaderVariantKey makeFillPipelineKey(u32 pixelFormat, u32 sampleCount = 1u) noexcept;
 
 // Key for the clipped depth/stencil clear pipeline. Clear depth is passed at
 // draw time via constant float& clearDepth [[buffer(0)]], while the attachment
 // formats/sample count and write masks are pipeline descriptor state.
-ShaderVariantKey makeDepthStencilClearPipelineKey(u32 depthFormat,
-                                                  u32 stencilFormat,
-                                                  u32 sampleCount,
-                                                  bool writeDepth,
+ShaderVariantKey makeDepthStencilClearPipelineKey(u32 depthFormat, u32 stencilFormat,
+                                                  u32 sampleCount, bool writeDepth,
                                                   bool writeStencil) noexcept;
 
 // Stretch/blit filtering is a separate pipeline concern: unlike general draw
@@ -377,8 +364,8 @@ struct SourceLibraryEntry {
 using PipelineMap = std::unordered_map<ShaderVariantKey, Entry, ShaderVariantKeyHash>;
 using DrawProbeMap = std::unordered_map<ShaderVariantKey, ShaderVariantKey, ShaderVariantKeyHash>;
 using SourceLibraryMap = std::unordered_map<u64, SourceLibraryEntry>;
-using DepthMap =
-    std::unordered_map<DepthStencilKey, WMT::Reference<WMT::DepthStencilState>, DepthStencilKeyHash>;
+using DepthMap = std::unordered_map<DepthStencilKey, WMT::Reference<WMT::DepthStencilState>,
+                                    DepthStencilKeyHash>;
 using SamplerMap =
     std::unordered_map<SamplerKey, WMT::Reference<WMT::SamplerState>, SamplerKeyHash>;
 
@@ -387,7 +374,7 @@ using SamplerMap =
 // existing callers in backend_metal.mm can reach .draw / .fill / .stretch /
 // .depth / .mutex unchanged.
 class Cache {
- public:
+public:
   Cache() = default;
   ~Cache() { shutdown(); }
   Cache(const Cache&) = delete;
@@ -398,66 +385,50 @@ class Cache {
   // Look up or construct the depth/stencil state for a given D3D9 key.
   // Thread-safe; builds the WMT state object under `mutex`.
   WMT::Reference<WMT::DepthStencilState> depthStencilStateFor(WMT::Device& device,
-                                                                const DepthStencilKey& key);
+                                                              const DepthStencilKey& key);
 
   // Immutable Metal sampler states are cached by the full D3D9 sampler state
   // set plus LOD clamp and the argument-buffer support bit. Returning a
   // Reference lets callers retain it for argbuf-backed draws without creating
   // a fresh MTL sampler per bind.
-  WMT::Reference<WMT::SamplerState>
-  samplerStateFor(WMT::Reference<WMT::Device> device,
-                  const core::FlatStateSet<core::kMaxSamplerStates>& states,
-                  float lodMinClamp,
-                  bool supportArgumentBuffers);
+  WMT::Reference<WMT::SamplerState> samplerStateFor(
+      WMT::Reference<WMT::Device> device, const core::FlatStateSet<core::kMaxSamplerStates>& states,
+      float lodMinClamp, bool supportArgumentBuffers);
 
   // Look up or build a uniform-color fill pipeline keyed by (pixelFormat, sampleCount).
   // archive + archivePath are borrowed pointers for cache persistence; pass
   // nullptr to skip archive serialization.
-  std::shared_future<WMT::Reference<WMT::RenderPipelineState>>
-  getOrBuildFillPipeline(WMT::Reference<WMT::Device> device,
-                          u32 pixelFormat,
-                          WMT::Reference<WMT::BinaryArchive>* archive,
-                          const std::string* archivePath,
-                          u32 sampleCount = 1u);
+  std::shared_future<WMT::Reference<WMT::RenderPipelineState>> getOrBuildFillPipeline(
+      WMT::Reference<WMT::Device> device, u32 pixelFormat,
+      WMT::Reference<WMT::BinaryArchive>* archive, const std::string* archivePath,
+      u32 sampleCount = 1u);
 
   // Build a depth/stencil-capable fullscreen clear pipeline.  The caller
   // selects depth/stencil load actions, binds the matching depth-stencil
   // state, and provides clearDepth at buffer(0) when writeDepth is true.
-  std::shared_future<WMT::Reference<WMT::RenderPipelineState>>
-  getOrBuildDepthStencilClearPipeline(WMT::Reference<WMT::Device> device,
-                                      u32 depthFormat,
-                                      u32 stencilFormat,
-                                      u32 sampleCount,
-                                      bool writeDepth,
-                                      bool writeStencil,
-                                      WMT::Reference<WMT::BinaryArchive>* archive,
-                                      const std::string* archivePath);
+  std::shared_future<WMT::Reference<WMT::RenderPipelineState>> getOrBuildDepthStencilClearPipeline(
+      WMT::Reference<WMT::Device> device, u32 depthFormat, u32 stencilFormat, u32 sampleCount,
+      bool writeDepth, bool writeStencil, WMT::Reference<WMT::BinaryArchive>* archive,
+      const std::string* archivePath);
 
   // Look up or build a textured-blit (stretch-rect) pipeline keyed by
   // (linear, sampleCount, pixelFormat).
-  std::shared_future<WMT::Reference<WMT::RenderPipelineState>>
-  getOrBuildStretchPipeline(WMT::Reference<WMT::Device> device,
-                             const core::StretchRectDesc& stretch,
-                             u32 pixelFormat,
-                             WMT::Reference<WMT::BinaryArchive>* archive,
-                             const std::string* archivePath);
+  std::shared_future<WMT::Reference<WMT::RenderPipelineState>> getOrBuildStretchPipeline(
+      WMT::Reference<WMT::Device> device, const core::StretchRectDesc& stretch, u32 pixelFormat,
+      WMT::Reference<WMT::BinaryArchive>* archive, const std::string* archivePath);
 
   // Look up or build a D3D9 draw pipeline keyed by the fully-resolved
   // ShaderVariantKey (caller computes color-formats, blend, depth/stencil
   // formats, etc.). The closure invokes dxmt9::drawshader::makeDrawShaderSource
   // for VS+FS source generation.
-  std::shared_future<WMT::Reference<WMT::RenderPipelineState>>
-  getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
-                          const ShaderVariantKey& key,
-                          drawshader::ShaderSourceContext shaderSource,
-                          WMT::Reference<WMT::BinaryArchive>* archive,
-                          const std::string* archivePath);
+  std::shared_future<WMT::Reference<WMT::RenderPipelineState>> getOrBuildDrawPipeline(
+      WMT::Reference<WMT::Device> device, const ShaderVariantKey& key,
+      drawshader::ShaderSourceContext shaderSource, WMT::Reference<WMT::BinaryArchive>* archive,
+      const std::string* archivePath);
 
-  WMT::Reference<WMT::RenderPipelineState>
-  findCachedDrawPipeline(const ShaderVariantKey& key);
+  WMT::Reference<WMT::RenderPipelineState> findCachedDrawPipeline(const ShaderVariantKey& key);
 
-  bool prefetchDrawPipeline(WMT::Reference<WMT::Device> device,
-                            const ShaderVariantKey& key,
+  bool prefetchDrawPipeline(WMT::Reference<WMT::Device> device, const ShaderVariantKey& key,
                             drawshader::ShaderSourceContext shaderSource,
                             WMT::Reference<WMT::BinaryArchive>* archive);
 
@@ -480,31 +451,28 @@ class Cache {
 // alpha=1 for X8R8G8B8 / X8B8G8R8 swap chains. archive + archivePath are
 // borrowed pointers to DeviceImpl-owned state (nullptr allowed = no archive
 // persistence).
-std::shared_future<WMT::Reference<WMT::RenderPipelineState>>
-buildPresentPipeline(WMT::Reference<WMT::Device> device, bool opaqueAlpha,
-                     WMT::Reference<WMT::BinaryArchive>* archive,
-                     const std::string* archivePath);
+std::shared_future<WMT::Reference<WMT::RenderPipelineState>> buildPresentPipeline(
+    WMT::Reference<WMT::Device> device, bool opaqueAlpha,
+    WMT::Reference<WMT::BinaryArchive>* archive, const std::string* archivePath);
 
 // Build the gamma-apply present pipeline variant. Same vertex shader as
 // the textured blit pipeline above; the fragment shader runs a 256-entry
 // per-channel LUT lookup against the source texture sample. Bound only
 // when SwapDesc::gammaRampIsIdentity is false — the existing
 // buildPresentPipeline variant is the identity fast-path.
-std::shared_future<WMT::Reference<WMT::RenderPipelineState>>
-buildGammaApplyPresentPipeline(WMT::Reference<WMT::Device> device, bool opaqueAlpha,
-                               WMT::Reference<WMT::BinaryArchive>* archive,
-                               const std::string* archivePath);
+std::shared_future<WMT::Reference<WMT::RenderPipelineState>> buildGammaApplyPresentPipeline(
+    WMT::Reference<WMT::Device> device, bool opaqueAlpha,
+    WMT::Reference<WMT::BinaryArchive>* archive, const std::string* archivePath);
 
 // Compose a ShaderVariantKey from a flat draw state view + pre-resolved attachment
 // state. The layoutHash incorporates the FFP layout hash or, if not FFP,
 // a vertex-declaration hash.
 ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
-                                       std::span<const u32> colorFormats,
-                                       std::span<const BlendAttachmentKey> blendAttachments,
-                                       u32 depthFormat,
-                                       u32 stencilFormat,
-                                       std::optional<bool> forceTextureWhiteOverride = std::nullopt,
-                                       bool tileFfpMode = false);
+                                      std::span<const u32> colorFormats,
+                                      std::span<const BlendAttachmentKey> blendAttachments,
+                                      u32 depthFormat, u32 stencilFormat,
+                                      std::optional<bool> forceTextureWhiteOverride = std::nullopt,
+                                      bool tileFfpMode = false);
 
 // R-BACK-13.* — per-pass tile-shader FFP classifier/selector. Encapsulates
 // the selection flow described in spec.md §13.1. Pure value transform; no

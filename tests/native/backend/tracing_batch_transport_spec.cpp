@@ -49,8 +49,7 @@ int main() {
     assert(generation == 7 && sequence != 0);
     persisted.insert(persisted.end(), records.begin(), records.end());
     // A consumer-owned block cannot be reclaimed by its producer.
-    if (persisted.size() == 2)
-      assert(!transport.append(0, pair, false, 7, identity, include));
+    if (persisted.size() == 2) assert(!transport.append(0, pair, false, 7, identity, include));
   });
   assert((persisted == std::vector<uint64_t>{11, 12, 11, 12}));
   std::array<uint64_t, 1> partial{31};
@@ -92,9 +91,8 @@ int main() {
     assert(diagnostic_transport.append(0, pair, pair.size() > 8, 9, identity, include));
   assert(!diagnostic_transport.append(0, pair, pair.size() > 8, 9, identity, include));
   unsigned diagnostic_records = 0;
-  diagnostic_transport.drain([&](auto records, auto, auto) {
-    diagnostic_records += records.size();
-  });
+  diagnostic_transport.drain(
+      [&](auto records, auto, auto) { diagnostic_records += records.size(); });
   assert(diagnostic_records == 16);
 
   // Recycled blocks must carry fully initialized records under concurrent
@@ -116,7 +114,8 @@ int main() {
     assert(records[0] == records[1] && records[0] != UINT64_MAX);
     ++consumed;
   };
-  while (!done.load(std::memory_order_acquire)) transport.drain(consume);
+  while (!done.load(std::memory_order_acquire))
+    transport.drain(consume);
   producer.join();
   transport.close_partials();
   transport.drain(consume);
@@ -127,21 +126,25 @@ int main() {
   // capacity rejection, partial sink failure, and a sink blocked past close.
   unsigned writes = 0;
   assert(!dxmt9::tracing::persistBatch(std::span<const uint64_t>(pair), 3, 4,
-      [&](const char*, size_t size) { ++writes; return static_cast<long>(size); }));
+                                       [&](const char*, size_t size) {
+                                         ++writes;
+                                         return static_cast<long>(size);
+                                       }));
   assert(writes == 0);
-  assert(!dxmt9::tracing::persistBatch(std::span<const uint64_t>(pair), 0, 4,
-      [&](const char*, size_t) { return ++writes == 1 ? 1L : -1L; }));
+  assert(
+      !dxmt9::tracing::persistBatch(std::span<const uint64_t>(pair), 0, 4,
+                                    [&](const char*, size_t) { return ++writes == 1 ? 1L : -1L; }));
   assert(writes == 2);
   std::promise<void> sink_entered, release_sink;
   auto released = release_sink.get_future();
   std::atomic<bool> worker_done{false};
   std::thread blocked_worker([&] {
     assert(dxmt9::tracing::persistBatch(std::span<const uint64_t>(pair), 0, 4,
-        [&](const char*, size_t size) {
-          sink_entered.set_value();
-          released.wait();
-          return static_cast<long>(size);
-        }));
+                                        [&](const char*, size_t size) {
+                                          sink_entered.set_value();
+                                          released.wait();
+                                          return static_cast<long>(size);
+                                        }));
     worker_done.store(true, std::memory_order_release);
   });
   sink_entered.get_future().wait();
@@ -165,13 +168,13 @@ int main() {
   });
   control_held.get_future().wait();
   std::unique_lock lock(control, std::defer_lock);
-  assert(!dxmt9::tracing::lockDiagnosticBefore(lock,
-      std::chrono::steady_clock::now() + std::chrono::milliseconds(2)));
+  assert(!dxmt9::tracing::lockDiagnosticBefore(
+      lock, std::chrono::steady_clock::now() + std::chrono::milliseconds(2)));
   assert(!lock.owns_lock());
   release_control.set_value();
   lock_owner.join();
-  assert(dxmt9::tracing::lockDiagnosticBefore(lock,
-      std::chrono::steady_clock::now() + std::chrono::seconds(1)));
+  assert(dxmt9::tracing::lockDiagnosticBefore(
+      lock, std::chrono::steady_clock::now() + std::chrono::seconds(1)));
   lock.unlock();
 
   for (uint8_t initial : {uint8_t{0}, uint8_t{1}, uint8_t{2}}) {
@@ -179,9 +182,10 @@ int main() {
       for (bool sources : {false, true}) {
         for (uint64_t completed : {uint64_t{9}, uint64_t{10}, uint64_t{11}}) {
           std::atomic<uint8_t> outcome{initial};
-          const bool expected = initial == 1 || (initial == 0 && durable && sources && completed <= 10);
-          assert(dxmt9::tracing::decideDiagnosticCompletion(outcome, sources,
-              durable, completed, 10) == expected);
+          const bool expected =
+              initial == 1 || (initial == 0 && durable && sources && completed <= 10);
+          assert(dxmt9::tracing::decideDiagnosticCompletion(outcome, sources, durable, completed,
+                                                            10) == expected);
         }
       }
     }
@@ -199,8 +203,6 @@ int main() {
   assert(!dxmt9::tracing::decideDiagnosticCompletion(timedout, true, true, 9, 10));
 
   std::atomic<uint32_t> cursor{0};
-
-
 
   uint32_t first = UINT32_MAX;
   assert(dxmt9::observations::reserve(cursor, 4, 4, first) && first == 0);

@@ -63,15 +63,18 @@ inline void checkNear(float left, float right, float epsilon, std::string_view m
   }
 }
 
-inline void checkBytes(std::span<const u8> actual, std::span<const u8> expected, std::string_view message) {
-  if (actual.size() < expected.size() || !std::equal(expected.begin(), expected.end(), actual.begin())) {
+inline void checkBytes(std::span<const u8> actual, std::span<const u8> expected,
+                       std::string_view message) {
+  if (actual.size() < expected.size() ||
+      !std::equal(expected.begin(), expected.end(), actual.begin())) {
     std::ostringstream out;
     out << message;
     fail(out.str());
   }
 }
 
-inline void checkContains(std::string_view haystack, std::string_view needle, std::string_view message) {
+inline void checkContains(std::string_view haystack, std::string_view needle,
+                          std::string_view message) {
   if (haystack.find(needle) == std::string_view::npos) {
     std::ostringstream out;
     out << message << " (missing '" << needle << "')";
@@ -79,7 +82,8 @@ inline void checkContains(std::string_view haystack, std::string_view needle, st
   }
 }
 
-inline void checkNotContains(std::string_view haystack, std::string_view needle, std::string_view message) {
+inline void checkNotContains(std::string_view haystack, std::string_view needle,
+                             std::string_view message) {
   if (haystack.find(needle) != std::string_view::npos) {
     std::ostringstream out;
     out << message << " (unexpected '" << needle << "')";
@@ -227,13 +231,13 @@ inline u32 makeInstructionToken(u32 opcode, u32 operandCount) {
 }
 
 inline u32 makeDstToken(u32 regType, u32 regIndex, u32 writeMask = 0xfu, u32 modifier = 0u) {
-  return (1u << 31) | encodeRegisterType(regType) | ((modifier & 0xfu) << 20) | ((writeMask & 0xfu) << 16) |
-         (regIndex & 0x7ffu);
+  return (1u << 31) | encodeRegisterType(regType) | ((modifier & 0xfu) << 20) |
+         ((writeMask & 0xfu) << 16) | (regIndex & 0x7ffu);
 }
 
 inline u32 makeSrcToken(u32 regType, u32 regIndex, u32 swizzle = 0xe4u, u32 modifier = 0u) {
-  return (1u << 31) | encodeRegisterType(regType) | ((modifier & 0xfu) << 24) | ((swizzle & 0xffu) << 16) |
-         (regIndex & 0x7ffu);
+  return (1u << 31) | encodeRegisterType(regType) | ((modifier & 0xfu) << 24) |
+         ((swizzle & 0xffu) << 16) | (regIndex & 0x7ffu);
 }
 
 inline u32 makeDclSemanticToken(u32 usage, u32 usageIndex = 0u) {
@@ -332,10 +336,19 @@ inline std::vector<u32> makeTexturedPixelShaderBytecode(u32 samplerIndex = 0) {
   //   mov oC0, r0
   return {
       0xffff0200u,
-      0x0200001fu, 0x80000000u, 0xb0030000u,
-      0x0200001fu, 0x90000000u, 0xa00f0800u | (samplerIndex & 0x7ffu),
-      0x03000042u, 0x800f0000u, 0xb0e40000u, 0xa0e40800u | (samplerIndex & 0x7ffu),
-      0x02000001u, 0x800f0800u, 0x80e40000u,
+      0x0200001fu,
+      0x80000000u,
+      0xb0030000u,
+      0x0200001fu,
+      0x90000000u,
+      0xa00f0800u | (samplerIndex & 0x7ffu),
+      0x03000042u,
+      0x800f0000u,
+      0xb0e40000u,
+      0xa0e40800u | (samplerIndex & 0x7ffu),
+      0x02000001u,
+      0x800f0800u,
+      0x80e40000u,
       0x0000ffffu,
   };
 }
@@ -486,34 +499,24 @@ struct RecordingBackend final : BackendDevice {
     return Handle{nextHandle++};
   }
 
-  void destroyBuffer(BufferHandle handle) override {
-    destroyedBuffers.push_back(handle);
-  }
+  void destroyBuffer(BufferHandle handle) override { destroyedBuffers.push_back(handle); }
 
-  void destroyTexture(TextureHandle handle) override {
-    destroyedTextures.push_back(handle);
-  }
+  void destroyTexture(TextureHandle handle) override { destroyedTextures.push_back(handle); }
 
-  void destroySurface(SurfaceHandle handle) override {
-    destroyedSurfaces.push_back(handle);
-  }
+  void destroySurface(SurfaceHandle handle) override { destroyedSurfaces.push_back(handle); }
 
   void* mapBuffer(BufferHandle handle, u32 flags) override {
     mappedBuffers.push_back({handle, flags});
     return nullptr;
   }
 
-  void unmapBuffer(BufferHandle handle) override {
-    unmappedBuffers.push_back(handle);
-  }
+  void unmapBuffer(BufferHandle handle) override { unmappedBuffers.push_back(handle); }
 
   void uploadBufferData(BufferHandle handle, std::span<const u8> bytes) override {
     bufferUploads.push_back({handle, std::vector<u8>(bytes.begin(), bytes.end())});
   }
 
-  void uploadBufferDataRange(BufferHandle handle,
-                             std::span<const u8> fullBytes,
-                             u64 offset,
+  void uploadBufferDataRange(BufferHandle handle, std::span<const u8> fullBytes, u64 offset,
                              u64 byteCount) override {
     check(offset <= fullBytes.size() && byteCount <= fullBytes.size() - offset,
           "range upload recorder receives a bounded range");
@@ -523,17 +526,14 @@ struct RecordingBackend final : BackendDevice {
                          fullBytes.begin() + static_cast<size_t>(offset + byteCount))});
   }
 
-  void uploadBufferDataSlice(BufferHandle handle,
-                             u64 offset,
+  void uploadBufferDataSlice(BufferHandle handle, u64 offset,
                              std::span<const u8> rangeBytes) override {
     bufferSliceUploads.push_back(
         {handle, offset, std::vector<u8>(rangeBytes.begin(), rangeBytes.end())});
   }
-  void uploadTextureLevel(TextureHandle handle, u32 level, u32 width, u32 height,
-                          u32 depth, u32 pitch, u32 slicePitch,
-                          std::span<const u8> bytes) override {
-    textureUploads.push_back({handle, level, width, height, depth, pitch,
-                              slicePitch,
+  void uploadTextureLevel(TextureHandle handle, u32 level, u32 width, u32 height, u32 depth,
+                          u32 pitch, u32 slicePitch, std::span<const u8> bytes) override {
+    textureUploads.push_back({handle, level, width, height, depth, pitch, slicePitch,
                               std::vector<u8>(bytes.begin(), bytes.end())});
   }
 
@@ -559,7 +559,8 @@ struct RecordingBackend final : BackendDevice {
     };
     for (std::size_t i = 0; i < submittedDraws.size(); ++i) {
       DrawParam param = submittedDraws[i];
-      const DrawParamPayloadView payload = i < payloads.size() ? payloads[i] : DrawParamPayloadView{};
+      const DrawParamPayloadView payload =
+          i < payloads.size() ? payloads[i] : DrawParamPayloadView{};
       param.userVertexRange = appendPayload(payload.userVertexData);
       param.userIndexRange = appendPayload(payload.userIndexData);
       param.bindingOverrideRange = appendPayload(payload.bindingOverrideData);
@@ -580,45 +581,29 @@ struct RecordingBackend final : BackendDevice {
     drawRuns.push_back(std::move(run));
   }
 
-  void submitClear(const ClearDesc& desc) override {
-    clears.push_back(desc);
-  }
+  void submitClear(const ClearDesc& desc) override { clears.push_back(desc); }
 
-  void submitSurfaceCopy(const SurfaceCopyDesc& desc) override {
-    surfaceCopies.push_back(desc);
-  }
+  void submitSurfaceCopy(const SurfaceCopyDesc& desc) override { surfaceCopies.push_back(desc); }
 
-  void submitStretchRect(const StretchRectDesc& desc) override {
-    stretchRects.push_back(desc);
-  }
+  void submitStretchRect(const StretchRectDesc& desc) override { stretchRects.push_back(desc); }
 
-  void submitReadback(const ReadbackDesc& desc) override {
-    readbacks.push_back(desc);
-  }
+  void submitReadback(const ReadbackDesc& desc) override { readbacks.push_back(desc); }
 
-  void submitColorFill(const ColorFillDesc& desc) override {
-    colorFills.push_back(desc);
-  }
+  void submitColorFill(const ColorFillDesc& desc) override { colorFills.push_back(desc); }
 
   // R-FORMAT-11 — RESZ MSAA depth resolve. Device::reszDepthResolve builds
   // the DepthResolveDesc (MSAA source surface + INTZ destination's level-0
   // surface handle) and submits it through this seam; the recorder lets the
   // depth-resolve spec assert the constructed desc without a Metal device.
-  void submitDepthResolve(const DepthResolveDesc& desc) override {
-    depthResolves.push_back(desc);
-  }
+  void submitDepthResolve(const DepthResolveDesc& desc) override { depthResolves.push_back(desc); }
 
   void submitGenerateMipmaps(const GenerateMipmapsDesc& desc) override {
     generatedMipmaps.push_back(desc);
   }
 
-  void present(const SwapDesc& desc) override {
-    presents.push_back(desc);
-  }
+  void present(const SwapDesc& desc) override { presents.push_back(desc); }
 
-  void flush() override {
-    ++flushCount;
-  }
+  void flush() override { ++flushCount; }
 
   bool readbackSurface(const ReadbackDesc& desc, ReadbackPixels& pixels) override {
     readbackSurfaceCalls.push_back(desc);

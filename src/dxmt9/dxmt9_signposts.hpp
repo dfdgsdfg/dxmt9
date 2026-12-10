@@ -29,7 +29,6 @@ namespace dxmt9::signposts {
 // Safe to call before main(); the underlying os_log_create is invoked
 // lazily on the first call via a function-local static.
 os_log_t log();
-void tracePoint(const char* name, std::uint64_t id, bool begin,
-                std::uint64_t work = 0) noexcept;
+void tracePoint(const char* name, std::uint64_t id, bool begin, std::uint64_t work = 0) noexcept;
 
 }  // namespace dxmt9::signposts

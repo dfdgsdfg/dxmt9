@@ -68,15 +68,13 @@ constexpr std::uint64_t kCallGateCountMask = ~kCallGateClosed;
 
 class BridgeCallLease {
 public:
-  BridgeCallLease(std::atomic<std::uint64_t>& gate,
-                  std::atomic<void*>& pointer) noexcept : gate_(gate) {
+  BridgeCallLease(std::atomic<std::uint64_t>& gate, std::atomic<void*>& pointer) noexcept
+      : gate_(gate) {
     auto value = gate_.load(std::memory_order_acquire);
     while (!(value & kCallGateClosed)) {
-      if (gate_.compare_exchange_weak(value, value + 1u,
-                                     std::memory_order_acq_rel,
-                                     std::memory_order_acquire)) {
-        impl_ = static_cast<BridgeImpl*>(
-            pointer.load(std::memory_order_acquire));
+      if (gate_.compare_exchange_weak(value, value + 1u, std::memory_order_acq_rel,
+                                      std::memory_order_acquire)) {
+        impl_ = static_cast<BridgeImpl*>(pointer.load(std::memory_order_acquire));
         acquired_ = true;
         return;
       }
@@ -94,8 +92,7 @@ private:
 };
 
 bool closeCallGateAndWait(std::atomic<std::uint64_t>& gate) noexcept {
-  const auto previous = gate.fetch_or(kCallGateClosed,
-                                      std::memory_order_acq_rel);
+  const auto previous = gate.fetch_or(kCallGateClosed, std::memory_order_acq_rel);
   if (previous & kCallGateClosed) return false;
   while ((gate.load(std::memory_order_acquire) & kCallGateCountMask) != 0) {
     std::this_thread::yield();
@@ -104,8 +101,7 @@ bool closeCallGateAndWait(std::atomic<std::uint64_t>& gate) noexcept {
 }
 
 bool closeCallGateBounded(std::atomic<std::uint64_t>& gate) noexcept {
-  const auto previous = gate.fetch_or(kCallGateClosed,
-                                      std::memory_order_acq_rel);
+  const auto previous = gate.fetch_or(kCallGateClosed, std::memory_order_acq_rel);
   if (previous & kCallGateClosed) return false;
   for (std::uint32_t attempt = 0; attempt < 4096; ++attempt) {
     if ((gate.load(std::memory_order_acquire) & kCallGateCountMask) == 0) {
@@ -115,9 +111,9 @@ bool closeCallGateBounded(std::atomic<std::uint64_t>& gate) noexcept {
   }
   auto value = gate.load(std::memory_order_acquire);
   while (value & kCallGateClosed) {
-    if (gate.compare_exchange_weak(value, value & kCallGateCountMask,
-                                   std::memory_order_release,
-                                   std::memory_order_acquire)) break;
+    if (gate.compare_exchange_weak(value, value & kCallGateCountMask, std::memory_order_release,
+                                   std::memory_order_acquire))
+      break;
   }
   return false;
 }
@@ -132,18 +128,17 @@ constexpr std::uint32_t kIdentityReaderMask = 0x3fffffffu;
 bool pinIdentityRecord(ProcessCommandBufferRecord& record) noexcept {
   auto state = record.state.load(std::memory_order_acquire);
   for (;;) {
-    if ((state & kIdentityLive) == 0 ||
-        (state & kIdentityReaderMask) == kIdentityReaderMask) return false;
-    if (record.state.compare_exchange_weak(state, state + 1u,
-                                            std::memory_order_acq_rel,
-                                            std::memory_order_acquire)) return true;
+    if ((state & kIdentityLive) == 0 || (state & kIdentityReaderMask) == kIdentityReaderMask)
+      return false;
+    if (record.state.compare_exchange_weak(state, state + 1u, std::memory_order_acq_rel,
+                                           std::memory_order_acquire))
+      return true;
   }
 }
 
 void unpinIdentityRecord(ProcessCommandBufferRecord& record) noexcept {
   const auto previous = record.state.fetch_sub(1u, std::memory_order_release);
-  if ((previous & kIdentityRetiring) &&
-      (previous & kIdentityReaderMask) == 1u) {
+  if ((previous & kIdentityRetiring) && (previous & kIdentityReaderMask) == 1u) {
     record.state.store(0, std::memory_order_release);
   }
 }
@@ -153,9 +148,9 @@ bool acquireObserver(BridgeImpl& impl) noexcept {
   for (;;) {
     if (gate & kObserverGateClosed) return false;
     if ((gate & kObserverCountMask) == kObserverCountMask) return false;
-    if (impl.observerGate.compare_exchange_weak(
-            gate, gate + 1u, std::memory_order_acq_rel,
-            std::memory_order_acquire)) return true;
+    if (impl.observerGate.compare_exchange_weak(gate, gate + 1u, std::memory_order_acq_rel,
+                                                std::memory_order_acquire))
+      return true;
   }
 }
 
@@ -169,8 +164,7 @@ std::atomic<std::uint32_t> gLiveBridges{0};
 SubmissionBridge gProcessBridge{};
 StageSampleBuffer gProcessStageBuffer{};
 std::array<ProcessStageRecord, kMaxStagePairs> gProcessStageRecords{};
-std::array<ProcessCommandBufferRecord, kMaxProcessCommandBuffers>
-    gProcessCommandBuffers{};
+std::array<ProcessCommandBufferRecord, kMaxProcessCommandBuffers> gProcessCommandBuffers{};
 std::array<CompletionInboxRecord, kCompletionInboxCapacity> gCompletionInbox{};
 std::atomic<std::uint64_t> gCompletionInboxLosses{0};
 std::atomic<std::uint64_t> gNextCommandBufferId{1};
@@ -197,8 +191,7 @@ const WorkIdentity* currentStageWork() noexcept {
 bool slotsDrained(const BridgeImpl& impl) noexcept {
   bool allFree = true;
   for (std::uint32_t index = 0; index < impl.capacity; ++index) {
-    allFree &= impl.slots[index].state.load(std::memory_order_acquire) ==
-        SubmissionSlot::Free;
+    allFree &= impl.slots[index].state.load(std::memory_order_acquire) == SubmissionSlot::Free;
   }
   return retirement::mayRetireStorage(
       impl.open.load(std::memory_order_acquire),
@@ -211,9 +204,9 @@ std::size_t consumeCompletionInbox() noexcept {
   std::size_t consumed = 0;
   for (auto& entry : gCompletionInbox) {
     std::uint8_t expected = CompletionInboxRecord::Ready;
-    if (!entry.state.compare_exchange_strong(
-            expected, CompletionInboxRecord::Reading,
-            std::memory_order_acq_rel, std::memory_order_relaxed)) continue;
+    if (!entry.state.compare_exchange_strong(expected, CompletionInboxRecord::Reading,
+                                             std::memory_order_acq_rel, std::memory_order_relaxed))
+      continue;
     const WorkIdentity work = entry.work;
     const CommandBufferStatus status = entry.status;
     (void)gProcessBridge.publishCompletionHint(work, status);
@@ -227,8 +220,7 @@ std::size_t consumeCompletionInbox() noexcept {
 
 void updateProcessStageCalibration() noexcept {
   if (!gProcessStageActive.load(std::memory_order_acquire)) return;
-  const auto deviceHandle =
-      gProcessStageDeviceHandle.load(std::memory_order_acquire);
+  const auto deviceHandle = gProcessStageDeviceHandle.load(std::memory_order_acquire);
   if (!deviceHandle) return;
   WMT::Device device{static_cast<obj_handle_t>(deviceHandle)};
   ClockAnchor observation{};
@@ -244,17 +236,13 @@ void updateProcessStageCalibration() noexcept {
     return;
   }
   std::uint64_t mappingId =
-      gNextProcessStageCalibrationMappingId.fetch_add(
-          1, std::memory_order_relaxed);
+      gNextProcessStageCalibrationMappingId.fetch_add(1, std::memory_order_relaxed);
   if (mappingId == 0) {
-    mappingId = gNextProcessStageCalibrationMappingId.fetch_add(
-        1, std::memory_order_relaxed);
+    mappingId = gNextProcessStageCalibrationMappingId.fetch_add(1, std::memory_order_relaxed);
   }
   Calibration calibration{};
-  if (calibrateFromAnchors(
-          mappingId,
-          kMetalGpuCounterClockId, kMachAbsoluteTimeClockId,
-          gProcessStageFirstAnchor, observation, calibration)) {
+  if (calibrateFromAnchors(mappingId, kMetalGpuCounterClockId, kMachAbsoluteTimeClockId,
+                           gProcessStageFirstAnchor, observation, calibration)) {
     gProcessStageCalibration = calibration;
     gProcessStageLatestAnchor = observation;
   }
@@ -266,26 +254,25 @@ std::size_t poll(BridgeImpl& impl) noexcept {
     auto& slot = impl.slots[index];
     std::uint8_t expected = SubmissionSlot::Pending;
     if (!slot.state.compare_exchange_strong(expected, SubmissionSlot::Polling,
-                                             std::memory_order_acq_rel,
-                                             std::memory_order_relaxed)) {
+                                            std::memory_order_acq_rel, std::memory_order_relaxed)) {
       continue;
     }
     const WMT::CommandBuffer commandBuffer{slot.commandBuffer.handle};
     const auto hint = slot.completionHint.exchange(0, std::memory_order_acq_rel);
-    const MTLCommandBufferStatus status = hint == 1u
-        ? MTLCommandBufferStatusCompleted
-        : hint == 2u
-            ? MTLCommandBufferStatusError
-            : [(__bridge id<MTLCommandBuffer>)(void*)commandBuffer.handle status];
+    const MTLCommandBufferStatus status =
+        hint == 1u   ? MTLCommandBufferStatusCompleted
+        : hint == 2u ? MTLCommandBufferStatusError
+                     : [(__bridge id<MTLCommandBuffer>)(void*)commandBuffer.handle status];
     if (status == MTLCommandBufferStatusCompleted) {
       const auto endpoints = observations::commandBufferEndpoints(commandBuffer.handle);
       const std::uint64_t start = endpoints.begin;
       const std::uint64_t end = endpoints.end;
-      const bool published = impl.collector.complete(slot.ticket, Completion{
-          .status = CommandBufferStatus::Completed,
-          .gpuStartNs = start,
-          .gpuEndNs = end,
-      });
+      const bool published =
+          impl.collector.complete(slot.ticket, Completion{
+                                                   .status = CommandBufferStatus::Completed,
+                                                   .gpuStartNs = start,
+                                                   .gpuEndNs = end,
+                                               });
       if (published) {
         impl.pendingSamples.fetch_add(1, std::memory_order_relaxed);
       }
@@ -295,9 +282,10 @@ std::size_t poll(BridgeImpl& impl) noexcept {
           .observedAfterCompletion = true,
       });
     } else if (status == MTLCommandBufferStatusError) {
-      const bool published = impl.collector.complete(slot.ticket, Completion{
-          .status = CommandBufferStatus::Failed,
-      });
+      const bool published =
+          impl.collector.complete(slot.ticket, Completion{
+                                                   .status = CommandBufferStatus::Failed,
+                                               });
       if (published) {
         impl.pendingSamples.fetch_add(1, std::memory_order_relaxed);
       }
@@ -317,8 +305,7 @@ std::size_t poll(BridgeImpl& impl) noexcept {
   return resolved;
 }
 
-std::size_t drainReady(BridgeImpl& impl, SampleConsumer consumer,
-                       void* context) noexcept {
+std::size_t drainReady(BridgeImpl& impl, SampleConsumer consumer, void* context) noexcept {
   if (!consumer) {
     return 0;
   }
@@ -348,8 +335,7 @@ void destroyOrQuarantine(BridgeImpl* impl) noexcept {
   std::lock_guard lock(gQuarantineMutex);
   for (auto& entry : gQuarantine) {
     BridgeImpl* expected = nullptr;
-    if (entry.compare_exchange_strong(expected, impl,
-                                      std::memory_order_release,
+    if (entry.compare_exchange_strong(expected, impl, std::memory_order_release,
                                       std::memory_order_relaxed)) {
       return;
     }
@@ -361,14 +347,12 @@ void destroyOrQuarantine(BridgeImpl* impl) noexcept {
 
 SubmissionBridge::~SubmissionBridge() {
   (void)closeCallGateAndWait(callGate_);
-  destroyOrQuarantine(static_cast<BridgeImpl*>(
-      impl_.exchange(nullptr, std::memory_order_acq_rel)));
+  destroyOrQuarantine(static_cast<BridgeImpl*>(impl_.exchange(nullptr, std::memory_order_acq_rel)));
 }
 
 SubmissionBridge::SubmissionBridge(SubmissionBridge&& other) noexcept {
   (void)closeCallGateAndWait(other.callGate_);
-  impl_.store(other.impl_.exchange(nullptr, std::memory_order_acq_rel),
-              std::memory_order_release);
+  impl_.store(other.impl_.exchange(nullptr, std::memory_order_acq_rel), std::memory_order_release);
   other.callGate_.store(0, std::memory_order_release);
 }
 
@@ -376,8 +360,8 @@ SubmissionBridge& SubmissionBridge::operator=(SubmissionBridge&& other) noexcept
   if (this != &other) {
     closeCallGateAndWait(callGate_);
     closeCallGateAndWait(other.callGate_);
-    destroyOrQuarantine(static_cast<BridgeImpl*>(
-        impl_.exchange(nullptr, std::memory_order_acq_rel)));
+    destroyOrQuarantine(
+        static_cast<BridgeImpl*>(impl_.exchange(nullptr, std::memory_order_acq_rel)));
     impl_.store(other.impl_.exchange(nullptr, std::memory_order_acq_rel),
                 std::memory_order_release);
     callGate_.store(0, std::memory_order_release);
@@ -402,8 +386,7 @@ bool SubmissionBridge::start(const SessionConfig& config,
     destroyOrQuarantine(old);
     impl_.store(nullptr, std::memory_order_release);
   }
-  if (gLiveBridges.fetch_add(1, std::memory_order_acq_rel) >=
-      kMaxBridgeSessions) {
+  if (gLiveBridges.fetch_add(1, std::memory_order_acq_rel) >= kMaxBridgeSessions) {
     gLiveBridges.fetch_sub(1, std::memory_order_release);
     reopen();
     return false;
@@ -428,8 +411,8 @@ bool SubmissionBridge::start(const SessionConfig& config,
   return true;
 }
 
-std::uint64_t SubmissionBridge::observeSubmission(
-    WorkIdentity identity, std::uintptr_t commandBufferHandle) noexcept {
+std::uint64_t SubmissionBridge::observeSubmission(WorkIdentity identity,
+                                                  std::uintptr_t commandBufferHandle) noexcept {
   BridgeCallLease lease(callGate_, impl_);
   auto* impl = lease.get();
   if (!impl || !commandBufferHandle || identity.commandBufferId == 0 ||
@@ -444,14 +427,11 @@ std::uint64_t SubmissionBridge::observeSubmission(
   for (std::uint32_t index = 0; index < impl->capacity; ++index) {
     auto& slot = impl->slots[index];
     std::uint8_t expected = SubmissionSlot::Free;
-    if (!slot.state.compare_exchange_strong(expected,
-                                             SubmissionSlot::Initializing,
-                                             std::memory_order_acq_rel,
-                                             std::memory_order_relaxed)) {
+    if (!slot.state.compare_exchange_strong(expected, SubmissionSlot::Initializing,
+                                            std::memory_order_acq_rel, std::memory_order_relaxed)) {
       continue;
     }
-    if (!observations::prepareCommandBufferSource(
-            static_cast<obj_handle_t>(commandBufferHandle))) {
+    if (!observations::prepareCommandBufferSource(static_cast<obj_handle_t>(commandBufferHandle))) {
       impl->collector.recordLostCapacity();
       slot.state.store(SubmissionSlot::Free, std::memory_order_release);
       releaseObserver(*impl);
@@ -466,8 +446,7 @@ std::uint64_t SubmissionBridge::observeSubmission(
     slot.work = identity;
     slot.ticket = ticket;
     slot.completionHint.store(0, std::memory_order_relaxed);
-    slot.commandBuffer = WMT::CommandBuffer(
-        static_cast<obj_handle_t>(commandBufferHandle));
+    slot.commandBuffer = WMT::CommandBuffer(static_cast<obj_handle_t>(commandBufferHandle));
     slot.state.store(SubmissionSlot::Pending, std::memory_order_release);
     releaseObserver(*impl);
     return identity.commandBufferId;
@@ -483,31 +462,31 @@ std::size_t SubmissionBridge::pollCompleted() noexcept {
   return impl ? poll(*impl) : 0;
 }
 
-bool SubmissionBridge::publishCompletionHint(
-    const WorkIdentity& work, CommandBufferStatus status) noexcept {
+bool SubmissionBridge::publishCompletionHint(const WorkIdentity& work,
+                                             CommandBufferStatus status) noexcept {
   BridgeCallLease lease(callGate_, impl_);
   auto* impl = lease.get();
-  if (!impl || status == CommandBufferStatus::Unknown ||
-      work.commandBufferId == 0 || work.sequenceId == 0) return false;
+  if (!impl || status == CommandBufferStatus::Unknown || work.commandBufferId == 0 ||
+      work.sequenceId == 0)
+    return false;
   for (std::uint32_t index = 0; index < impl->capacity; ++index) {
     auto& slot = impl->slots[index];
-    if (slot.state.load(std::memory_order_acquire) != SubmissionSlot::Pending)
-      continue;
+    if (slot.state.load(std::memory_order_acquire) != SubmissionSlot::Pending) continue;
     if (slot.work.deviceGeneration != work.deviceGeneration ||
         slot.work.queueGeneration != work.queueGeneration ||
         slot.work.commandBufferId != work.commandBufferId ||
-        slot.work.sequenceId != work.sequenceId) continue;
+        slot.work.sequenceId != work.sequenceId)
+      continue;
     std::uint8_t expected = 0;
     return slot.completionHint.compare_exchange_strong(
-        expected, static_cast<std::uint8_t>(status) + 1u,
-        std::memory_order_release, std::memory_order_relaxed) ||
-        expected == static_cast<std::uint8_t>(status) + 1u;
+               expected, static_cast<std::uint8_t>(status) + 1u, std::memory_order_release,
+               std::memory_order_relaxed) ||
+           expected == static_cast<std::uint8_t>(status) + 1u;
   }
   return false;
 }
 
-std::size_t SubmissionBridge::drain(SampleConsumer consumer,
-                                    void* context) noexcept {
+std::size_t SubmissionBridge::drain(SampleConsumer consumer, void* context) noexcept {
   BridgeCallLease lease(callGate_, impl_);
   auto* impl = lease.get();
   if (!impl) {
@@ -537,8 +516,7 @@ Counters SubmissionBridge::counters() const noexcept {
   return impl ? impl->collector.counters() : Counters{};
 }
 
-std::size_t SubmissionBridge::pollQuarantined(SampleConsumer consumer,
-                                               void* context) noexcept {
+std::size_t SubmissionBridge::pollQuarantined(SampleConsumer consumer, void* context) noexcept {
   std::size_t count = 0;
   for (auto& entry : gQuarantine) {
     BridgeImpl* impl = nullptr;
@@ -568,8 +546,7 @@ std::size_t SubmissionBridge::pollQuarantined(SampleConsumer consumer,
   return count;
 }
 
-StageWorkScope::StageWorkScope(WorkIdentity work) noexcept
-    : previousDepth_(gStageWorkDepth) {
+StageWorkScope::StageWorkScope(WorkIdentity work) noexcept : previousDepth_(gStageWorkDepth) {
   if (gStageWorkDepth >= gStageWorkStack.size()) return;
   gStageWorkStack[gStageWorkDepth++] = work;
   pushed_ = true;
@@ -587,11 +564,9 @@ void StageWorkScope::restore(std::uint8_t previousDepth) noexcept {
 std::uint64_t registerProcessGpuDevice(std::uintptr_t deviceHandle) noexcept {
   if (!deviceHandle) return 0;
   if (gProcessDeviceHandle.load(std::memory_order_acquire) != deviceHandle) {
-    std::uint64_t generation = gNextProcessDeviceGeneration.fetch_add(
-        1, std::memory_order_relaxed);
+    std::uint64_t generation = gNextProcessDeviceGeneration.fetch_add(1, std::memory_order_relaxed);
     if (generation == 0) {
-      generation = gNextProcessDeviceGeneration.fetch_add(
-          1, std::memory_order_relaxed);
+      generation = gNextProcessDeviceGeneration.fetch_add(1, std::memory_order_relaxed);
     }
     gProcessDeviceGeneration.store(generation, std::memory_order_relaxed);
     gProcessDeviceHandle.store(deviceHandle, std::memory_order_release);
@@ -599,8 +574,7 @@ std::uint64_t registerProcessGpuDevice(std::uintptr_t deviceHandle) noexcept {
   return gProcessDeviceGeneration.load(std::memory_order_acquire);
 }
 
-std::uint64_t processGpuDeviceGeneration(
-    std::uintptr_t deviceHandle) noexcept {
+std::uint64_t processGpuDeviceGeneration(std::uintptr_t deviceHandle) noexcept {
   if (!deviceHandle) return 0;
   if (deviceHandle != gProcessDeviceHandle.load(std::memory_order_acquire)) {
     return 0;
@@ -608,30 +582,25 @@ std::uint64_t processGpuDeviceGeneration(
   return gProcessDeviceGeneration.load(std::memory_order_acquire);
 }
 
-std::uint64_t processCommandBufferDeviceGeneration(
-    std::uintptr_t commandBufferHandle) noexcept {
+std::uint64_t processCommandBufferDeviceGeneration(std::uintptr_t commandBufferHandle) noexcept {
   if (!commandBufferHandle) return 0;
   id<MTLCommandBuffer> commandBuffer =
       (id<MTLCommandBuffer>)static_cast<obj_handle_t>(commandBufferHandle);
-  return processGpuDeviceGeneration(
-      reinterpret_cast<std::uintptr_t>(commandBuffer.device));
+  return processGpuDeviceGeneration(reinterpret_cast<std::uintptr_t>(commandBuffer.device));
 }
 
-std::uint64_t findProcessCommandBufferId(
-    std::uintptr_t commandBufferHandle,
-    std::uintptr_t queueHandle) noexcept {
+std::uint64_t findProcessCommandBufferId(std::uintptr_t commandBufferHandle,
+                                         std::uintptr_t queueHandle) noexcept {
   if (!commandBufferHandle || !queueHandle) return 0;
   std::uint64_t hash = static_cast<std::uint64_t>(commandBufferHandle);
-  hash ^= static_cast<std::uint64_t>(queueHandle) + 0x9e3779b97f4a7c15ull +
-      (hash << 6u) + (hash >> 2u);
-  const std::size_t first = static_cast<std::size_t>(
-      hash % gProcessCommandBuffers.size());
+  hash ^=
+      static_cast<std::uint64_t>(queueHandle) + 0x9e3779b97f4a7c15ull + (hash << 6u) + (hash >> 2u);
+  const std::size_t first = static_cast<std::size_t>(hash % gProcessCommandBuffers.size());
   for (std::size_t offset = 0; offset < gProcessCommandBuffers.size(); ++offset) {
-    auto& record = gProcessCommandBuffers[
-        (first + offset) % gProcessCommandBuffers.size()];
+    auto& record = gProcessCommandBuffers[(first + offset) % gProcessCommandBuffers.size()];
     if (pinIdentityRecord(record)) {
-      const bool matches = record.handle == commandBufferHandle &&
-          record.queueHandle == queueHandle;
+      const bool matches =
+          record.handle == commandBufferHandle && record.queueHandle == queueHandle;
       const auto id = matches ? record.id : 0;
       unpinIdentityRecord(record);
       if (matches) return id;
@@ -647,25 +616,21 @@ std::uint64_t findProcessCommandBufferId(
   return 0;
 }
 
-std::uint64_t processCommandBufferId(std::uintptr_t commandBufferHandle,
-                                    std::uintptr_t queueHandle,
-                                    std::uint64_t sequenceId) noexcept {
+std::uint64_t processCommandBufferId(std::uintptr_t commandBufferHandle, std::uintptr_t queueHandle,
+                                     std::uint64_t sequenceId) noexcept {
   if (!commandBufferHandle || !queueHandle) return 0;
-  if (const auto found = findProcessCommandBufferId(commandBufferHandle,
-                                                     queueHandle)) {
+  if (const auto found = findProcessCommandBufferId(commandBufferHandle, queueHandle)) {
     return found;
   }
   std::uint64_t hash = static_cast<std::uint64_t>(commandBufferHandle);
-  hash ^= static_cast<std::uint64_t>(queueHandle) + 0x9e3779b97f4a7c15ull +
-      (hash << 6u) + (hash >> 2u);
-  const std::size_t first = static_cast<std::size_t>(
-      hash % gProcessCommandBuffers.size());
+  hash ^=
+      static_cast<std::uint64_t>(queueHandle) + 0x9e3779b97f4a7c15ull + (hash << 6u) + (hash >> 2u);
+  const std::size_t first = static_cast<std::size_t>(hash % gProcessCommandBuffers.size());
   for (std::size_t offset = 0; offset < gProcessCommandBuffers.size(); ++offset) {
-    auto& record = gProcessCommandBuffers[
-        (first + offset) % gProcessCommandBuffers.size()];
+    auto& record = gProcessCommandBuffers[(first + offset) % gProcessCommandBuffers.size()];
     if (pinIdentityRecord(record)) {
-      const bool matches = record.handle == commandBufferHandle &&
-          record.queueHandle == queueHandle;
+      const bool matches =
+          record.handle == commandBufferHandle && record.queueHandle == queueHandle;
       const auto id = matches ? record.id : 0;
       unpinIdentityRecord(record);
       if (matches) return id;
@@ -678,15 +643,13 @@ std::uint64_t processCommandBufferId(std::uintptr_t commandBufferHandle,
     }
     if (state != 0) continue;
     std::uint32_t expected = 0;
-    if (!record.state.compare_exchange_strong(
-            expected, kIdentityInitializing, std::memory_order_acq_rel,
-            std::memory_order_relaxed)) {
+    if (!record.state.compare_exchange_strong(expected, kIdentityInitializing,
+                                              std::memory_order_acq_rel,
+                                              std::memory_order_relaxed)) {
       continue;
     }
-    std::uint64_t id = gNextCommandBufferId.fetch_add(
-        1, std::memory_order_relaxed);
-    if (id == 0) id = gNextCommandBufferId.fetch_add(
-        1, std::memory_order_relaxed);
+    std::uint64_t id = gNextCommandBufferId.fetch_add(1, std::memory_order_relaxed);
+    if (id == 0) id = gNextCommandBufferId.fetch_add(1, std::memory_order_relaxed);
     record.handle = commandBufferHandle;
     record.queueHandle = queueHandle;
     record.sequenceId = sequenceId;
@@ -711,9 +674,8 @@ void retireProcessCommandBufferId(std::uint64_t commandBufferId) noexcept {
     while (state & kIdentityLive) {
       const auto readers = state & kIdentityReaderMask;
       const auto next = kIdentityRetiring | (readers - 1u);
-      if (record.state.compare_exchange_weak(
-              state, next, std::memory_order_acq_rel,
-              std::memory_order_acquire)) {
+      if (record.state.compare_exchange_weak(state, next, std::memory_order_acq_rel,
+                                             std::memory_order_acquire)) {
         if ((readers - 1u) == 0) {
           record.state.store(0, std::memory_order_release);
         }
@@ -725,71 +687,64 @@ void retireProcessCommandBufferId(std::uint64_t commandBufferId) noexcept {
   }
 }
 
-void retireProcessCommandBufferIdsThrough(
-    std::uintptr_t queueIdentity,
-    std::uint64_t completedSequence) noexcept {
+void retireProcessCommandBufferIdsThrough(std::uintptr_t queueIdentity,
+                                          std::uint64_t completedSequence) noexcept {
   if (!queueIdentity || completedSequence == 0) return;
   for (auto& record : gProcessCommandBuffers) {
     if (!pinIdentityRecord(record)) continue;
-    const auto id = record.queueHandle == queueIdentity &&
-            record.sequenceId <= completedSequence
-        ? record.id
-        : 0;
+    const auto id = record.queueHandle == queueIdentity && record.sequenceId <= completedSequence
+                        ? record.id
+                        : 0;
     unpinIdentityRecord(record);
     if (id) retireProcessCommandBufferId(id);
   }
 }
 
-bool setProcessCommandBufferDeviceGeneration(
-    std::uintptr_t commandBufferHandle, std::uintptr_t queueHandle,
-    std::uint64_t sequenceId, std::uint64_t deviceGeneration) noexcept {
-  if (!commandBufferHandle || !queueHandle || !sequenceId || !deviceGeneration)
-    return false;
+bool setProcessCommandBufferDeviceGeneration(std::uintptr_t commandBufferHandle,
+                                             std::uintptr_t queueHandle, std::uint64_t sequenceId,
+                                             std::uint64_t deviceGeneration) noexcept {
+  if (!commandBufferHandle || !queueHandle || !sequenceId || !deviceGeneration) return false;
   std::uint64_t hash = static_cast<std::uint64_t>(commandBufferHandle);
-  hash ^= static_cast<std::uint64_t>(queueHandle) + 0x9e3779b97f4a7c15ull +
-      (hash << 6u) + (hash >> 2u);
-  const std::size_t first = static_cast<std::size_t>(
-      hash % gProcessCommandBuffers.size());
+  hash ^=
+      static_cast<std::uint64_t>(queueHandle) + 0x9e3779b97f4a7c15ull + (hash << 6u) + (hash >> 2u);
+  const std::size_t first = static_cast<std::size_t>(hash % gProcessCommandBuffers.size());
   for (std::size_t offset = 0; offset < gProcessCommandBuffers.size(); ++offset) {
-    auto& record = gProcessCommandBuffers[
-        (first + offset) % gProcessCommandBuffers.size()];
+    auto& record = gProcessCommandBuffers[(first + offset) % gProcessCommandBuffers.size()];
     if (!pinIdentityRecord(record)) {
       const auto state = record.state.load(std::memory_order_acquire);
       if (state == 0 || state == kIdentityInitializing) return false;
       continue;
     }
     const bool matches = record.handle == commandBufferHandle &&
-        record.queueHandle == queueHandle && record.sequenceId == sequenceId;
-    if (matches) record.deviceGeneration.store(deviceGeneration,
-                                                std::memory_order_release);
+                         record.queueHandle == queueHandle && record.sequenceId == sequenceId;
+    if (matches) record.deviceGeneration.store(deviceGeneration, std::memory_order_release);
     unpinIdentityRecord(record);
     if (matches) return true;
   }
   return false;
 }
 
-bool publishCompletedProcessGpuCommandBuffer(
-    std::uintptr_t commandBufferHandle, std::uintptr_t queueIdentity,
-    std::uint64_t sequenceId, CommandBufferStatus status) noexcept {
+bool publishCompletedProcessGpuCommandBuffer(std::uintptr_t commandBufferHandle,
+                                             std::uintptr_t queueIdentity, std::uint64_t sequenceId,
+                                             CommandBufferStatus status) noexcept {
   if (!commandBufferHandle || !queueIdentity || !sequenceId ||
-      status == CommandBufferStatus::Unknown) return false;
+      status == CommandBufferStatus::Unknown)
+    return false;
   std::uint64_t hash = static_cast<std::uint64_t>(commandBufferHandle);
-  hash ^= static_cast<std::uint64_t>(queueIdentity) + 0x9e3779b97f4a7c15ull +
-      (hash << 6u) + (hash >> 2u);
-  const std::size_t first = static_cast<std::size_t>(
-      hash % gProcessCommandBuffers.size());
+  hash ^= static_cast<std::uint64_t>(queueIdentity) + 0x9e3779b97f4a7c15ull + (hash << 6u) +
+          (hash >> 2u);
+  const std::size_t first = static_cast<std::size_t>(hash % gProcessCommandBuffers.size());
   WorkIdentity work{};
   bool found = false;
   for (std::size_t offset = 0; offset < gProcessCommandBuffers.size(); ++offset) {
-    auto& record = gProcessCommandBuffers[
-        (first + offset) % gProcessCommandBuffers.size()];
+    auto& record = gProcessCommandBuffers[(first + offset) % gProcessCommandBuffers.size()];
     if (!pinIdentityRecord(record)) {
       const auto state = record.state.load(std::memory_order_acquire);
       if (state == 0 || state == kIdentityInitializing) break;
       continue;
     }
     const bool matches = record.handle == commandBufferHandle &&
-        record.queueHandle == queueIdentity && record.sequenceId == sequenceId;
+                         record.queueHandle == queueIdentity && record.sequenceId == sequenceId;
     if (matches) {
       work = WorkIdentity{
           .deviceGeneration = record.deviceGeneration.load(std::memory_order_acquire),
@@ -808,9 +763,9 @@ bool publishCompletedProcessGpuCommandBuffer(
   }
   for (auto& entry : gCompletionInbox) {
     std::uint8_t expected = CompletionInboxRecord::Free;
-    if (!entry.state.compare_exchange_strong(
-            expected, CompletionInboxRecord::Initializing,
-            std::memory_order_acq_rel, std::memory_order_relaxed)) continue;
+    if (!entry.state.compare_exchange_strong(expected, CompletionInboxRecord::Initializing,
+                                             std::memory_order_acq_rel, std::memory_order_relaxed))
+      continue;
     entry.work = work;
     entry.status = status;
     entry.state.store(CompletionInboxRecord::Ready, std::memory_order_release);
@@ -821,24 +776,20 @@ bool publishCompletedProcessGpuCommandBuffer(
 }
 
 StagePairReservation reserveCurrentStageAttachment(
-    std::uintptr_t deviceHandle,
-    std::uintptr_t commandBufferHandle,
+    std::uintptr_t deviceHandle, std::uintptr_t commandBufferHandle,
     const WMTSampleBufferAttachmentInfo* sharedAttachment) noexcept {
   const WorkIdentity* current = currentStageWork();
-  if (!current || !deviceHandle || !commandBufferHandle ||
-      current->deviceGeneration == 0 ||
+  if (!current || !deviceHandle || !commandBufferHandle || current->deviceGeneration == 0 ||
       current->sequenceId == 0) {
     return {};
   }
   if (deviceHandle != gProcessDeviceHandle.load(std::memory_order_acquire) ||
-      current->deviceGeneration !=
-          gProcessDeviceGeneration.load(std::memory_order_acquire)) {
+      current->deviceGeneration != gProcessDeviceGeneration.load(std::memory_order_acquire)) {
     return {};
   }
   WorkIdentity work = *current;
   work.commandBufferId = processCommandBufferId(
-      commandBufferHandle, static_cast<std::uintptr_t>(work.queueGeneration),
-      work.sequenceId);
+      commandBufferHandle, static_cast<std::uintptr_t>(work.queueGeneration), work.sequenceId);
   if (work.commandBufferId == 0) return {};
   const auto reservation = gProcessStageBuffer.reserve(work, sharedAttachment);
   if (!reservation || reservation.ticket.pairIndex >= gProcessStageRecords.size()) {
@@ -846,10 +797,8 @@ StagePairReservation reserveCurrentStageAttachment(
   }
   auto& record = gProcessStageRecords[reservation.ticket.pairIndex];
   std::uint8_t expected = ProcessStageRecord::Free;
-  if (!record.state.compare_exchange_strong(expected,
-                                             ProcessStageRecord::Initializing,
-                                             std::memory_order_acq_rel,
-                                             std::memory_order_relaxed)) {
+  if (!record.state.compare_exchange_strong(expected, ProcessStageRecord::Initializing,
+                                            std::memory_order_acq_rel, std::memory_order_relaxed)) {
     return {};
   }
   record.ticket = reservation.ticket;
@@ -865,27 +814,23 @@ StagePairReservation reserveCurrentStageAttachment(
   return reservation;
 }
 
-std::size_t resolveProcessGpuStageSamples(
-    const CompletionEvidence& evidence) noexcept {
+std::size_t resolveProcessGpuStageSamples(const CompletionEvidence& evidence) noexcept {
   if (!evidence.observedAfterCompletion) return 0;
   std::size_t resolved = 0;
   for (auto& record : gProcessStageRecords) {
-    if (record.state.load(std::memory_order_acquire) !=
-            ProcessStageRecord::Reserved) {
+    if (record.state.load(std::memory_order_acquire) != ProcessStageRecord::Reserved) {
       continue;
     }
     std::uint8_t expected = ProcessStageRecord::Reserved;
-    if (!record.state.compare_exchange_strong(expected,
-                                               ProcessStageRecord::Resolving,
-                                               std::memory_order_acq_rel,
-                                               std::memory_order_relaxed)) {
+    if (!record.state.compare_exchange_strong(expected, ProcessStageRecord::Resolving,
+                                              std::memory_order_acq_rel,
+                                              std::memory_order_relaxed)) {
       continue;
     }
     if (record.work.deviceGeneration != evidence.work.deviceGeneration ||
         record.work.queueGeneration != evidence.work.queueGeneration ||
         record.work.commandBufferId != evidence.work.commandBufferId) {
-      record.state.store(ProcessStageRecord::Reserved,
-                         std::memory_order_release);
+      record.state.store(ProcessStageRecord::Reserved, std::memory_order_release);
       continue;
     }
     StagePairResult result{};
@@ -898,8 +843,7 @@ std::size_t resolveProcessGpuStageSamples(
     record.sample.result = result;
     record.sample.calibration = gProcessStageCalibration;
     record.sample.calibrationApplies =
-        record.sample.calibration.valid &&
-        result.validity == ResultValidity::Valid &&
+        record.sample.calibration.valid && result.validity == ResultValidity::Valid &&
         result.startTimestamp >= record.sample.calibration.validBegin &&
         result.endTimestamp <= record.sample.calibration.validEnd;
     record.state.store(ProcessStageRecord::Ready, std::memory_order_release);
@@ -908,16 +852,14 @@ std::size_t resolveProcessGpuStageSamples(
   return resolved;
 }
 
-std::size_t drainProcessGpuStageSamples(StageSampleConsumer consumer,
-                                        void* context) noexcept {
+std::size_t drainProcessGpuStageSamples(StageSampleConsumer consumer, void* context) noexcept {
   if (!consumer) return 0;
   std::size_t count = 0;
   for (auto& record : gProcessStageRecords) {
     std::uint8_t expected = ProcessStageRecord::Ready;
-    if (!record.state.compare_exchange_strong(expected,
-                                               ProcessStageRecord::Resolving,
-                                               std::memory_order_acq_rel,
-                                               std::memory_order_relaxed)) {
+    if (!record.state.compare_exchange_strong(expected, ProcessStageRecord::Resolving,
+                                              std::memory_order_acq_rel,
+                                              std::memory_order_relaxed)) {
       continue;
     }
     consumer(context, record.sample);
@@ -937,8 +879,7 @@ void closeProcessGpuStageSamples() noexcept {
 bool processGpuStageSamplesDrained() noexcept {
   if (!gProcessStageActive.load(std::memory_order_acquire)) return true;
   for (const auto& record : gProcessStageRecords) {
-    if (record.state.load(std::memory_order_acquire) !=
-        ProcessStageRecord::Free) return false;
+    if (record.state.load(std::memory_order_acquire) != ProcessStageRecord::Free) return false;
   }
   return gProcessStageBuffer.canRetire();
 }
@@ -947,10 +888,9 @@ StageCounters processGpuStageCounters() noexcept {
   return gProcessStageBuffer.counters();
 }
 
-bool initializeProcessGpuTrace(WMT::Device& device,
-                               const SessionConfig& config) noexcept {
-  const auto deviceGeneration = registerProcessGpuDevice(
-      static_cast<std::uintptr_t>(device.handle));
+bool initializeProcessGpuTrace(WMT::Device& device, const SessionConfig& config) noexcept {
+  const auto deviceGeneration =
+      registerProcessGpuDevice(static_cast<std::uintptr_t>(device.handle));
   if (!deviceGeneration) return false;
   auto commandConfig = config;
   commandConfig.level = Level::CommandBuffer;
@@ -961,8 +901,7 @@ bool initializeProcessGpuTrace(WMT::Device& device,
   gProcessStageActive.store(false, std::memory_order_release);
   gProcessStageDeviceHandle.store(0, std::memory_order_release);
   if (config.level == Level::EncoderStage) {
-    if (!gProcessStageBuffer.start(device, config.sessionGeneration,
-                                   config.capacity)) {
+    if (!gProcessStageBuffer.start(device, config.sessionGeneration, config.capacity)) {
       gProcessBridge.close();
       return false;
     }
@@ -970,10 +909,9 @@ bool initializeProcessGpuTrace(WMT::Device& device,
     gProcessStageFirstAnchor = {};
     gProcessStageLatestAnchor = {};
     gProcessStageFirstAnchorValid = false;
-    gProcessStageDeviceHandle.store(
-        static_cast<std::uintptr_t>(device.handle), std::memory_order_release);
-    gProcessStageFirstAnchorValid =
-        sampleClockAnchor(device, gProcessStageFirstAnchor);
+    gProcessStageDeviceHandle.store(static_cast<std::uintptr_t>(device.handle),
+                                    std::memory_order_release);
+    gProcessStageFirstAnchorValid = sampleClockAnchor(device, gProcessStageFirstAnchor);
     if (gProcessStageFirstAnchorValid) {
       gProcessStageLatestAnchor = gProcessStageFirstAnchor;
     } else {
@@ -985,8 +923,8 @@ bool initializeProcessGpuTrace(WMT::Device& device,
   return true;
 }
 
-bool initializeProcessGpuTraceHandle(
-    std::uintptr_t deviceHandle, const SessionConfig& config) noexcept {
+bool initializeProcessGpuTraceHandle(std::uintptr_t deviceHandle,
+                                     const SessionConfig& config) noexcept {
   if (!deviceHandle) return false;
   WMT::Device device{static_cast<obj_handle_t>(deviceHandle)};
   return initializeProcessGpuTrace(device, config);
@@ -996,15 +934,14 @@ bool processGpuTraceEnabled() noexcept {
   return gProcessGpuEnabled.load(std::memory_order_acquire);
 }
 
-std::uint64_t observeProcessGpuSubmission(
-    WorkIdentity identity, std::uintptr_t commandBufferHandle) noexcept {
+std::uint64_t observeProcessGpuSubmission(WorkIdentity identity,
+                                          std::uintptr_t commandBufferHandle) noexcept {
   return gProcessBridge.observeSubmission(identity, commandBufferHandle);
 }
 
 std::size_t pollProcessGpuTrace() noexcept {
   if (gProcessStageActive.load(std::memory_order_acquire)) {
-    if (gProcessStageCalibrationControl.test_and_set(
-            std::memory_order_acquire)) return 0;
+    if (gProcessStageCalibrationControl.test_and_set(std::memory_order_acquire)) return 0;
     updateProcessStageCalibration();
     (void)consumeCompletionInbox();
     const auto completed = gProcessBridge.pollCompleted();
@@ -1019,8 +956,7 @@ std::uint64_t processGpuCompletionLosses() noexcept {
   return gCompletionInboxLosses.load(std::memory_order_relaxed);
 }
 
-std::size_t drainProcessGpuTrace(SampleConsumer consumer,
-                                 void* context) noexcept {
+std::size_t drainProcessGpuTrace(SampleConsumer consumer, void* context) noexcept {
   return gProcessBridge.drain(consumer, context);
 }
 
@@ -1031,18 +967,15 @@ void closeProcessGpuTrace() noexcept {
 
 bool processGpuTraceDrained() noexcept {
   for (const auto& entry : gCompletionInbox) {
-    if (entry.state.load(std::memory_order_acquire) !=
-        CompletionInboxRecord::Free) return false;
+    if (entry.state.load(std::memory_order_acquire) != CompletionInboxRecord::Free) return false;
   }
   return gProcessBridge.isDrained();
 }
 
 Counters processGpuTraceCounters() noexcept {
   auto result = gProcessBridge.counters();
-  result.lostCapacity +=
-      gIdentityRegistryLosses.load(std::memory_order_relaxed);
-  result.lostCapacity +=
-      gCompletionInboxLosses.load(std::memory_order_relaxed);
+  result.lostCapacity += gIdentityRegistryLosses.load(std::memory_order_relaxed);
+  result.lostCapacity += gCompletionInboxLosses.load(std::memory_order_relaxed);
   return result;
 }
 

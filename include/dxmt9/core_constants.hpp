@@ -16,7 +16,7 @@
 namespace dxmt9 {
 class Device;     // forward decl — defined in src/dxmt9/dxmt9_device.hpp
 class Presenter;  // forward decl — defined in src/dxmt9/dxmt9_presenter.hpp
-}
+}  // namespace dxmt9
 
 namespace dxmt9::core {
 
@@ -96,9 +96,7 @@ struct PsoHandle {
   u16 slot = kInvalidSlot;
   u16 generation = 0;
 
-  constexpr bool valid() const noexcept {
-    return slot != kInvalidSlot && generation != 0;
-  }
+  constexpr bool valid() const noexcept { return slot != kInvalidSlot && generation != 0; }
 
   friend constexpr bool operator==(const PsoHandle&, const PsoHandle&) = default;
 };
@@ -111,9 +109,7 @@ struct DepthStencilHandle {
   u16 slot = kInvalidSlot;
   u16 generation = 0;
 
-  constexpr bool valid() const noexcept {
-    return slot != kInvalidSlot && generation != 0;
-  }
+  constexpr bool valid() const noexcept { return slot != kInvalidSlot && generation != 0; }
 
   friend constexpr bool operator==(const DepthStencilHandle&, const DepthStencilHandle&) = default;
 };
@@ -770,7 +766,7 @@ struct StreamBinding {
 };
 
 class ShaderBytecodeBytes {
- public:
+public:
   ShaderBytecodeBytes() = default;
   ShaderBytecodeBytes(const ShaderBytecodeBytes&) noexcept = default;
   ShaderBytecodeBytes(ShaderBytecodeBytes&&) noexcept = default;
@@ -803,8 +799,7 @@ class ShaderBytecodeBytes {
     return first ? first + size() : nullptr;
   }
 
-  friend bool operator==(const ShaderBytecodeBytes& a,
-                         const ShaderBytecodeBytes& b) noexcept {
+  friend bool operator==(const ShaderBytecodeBytes& a, const ShaderBytecodeBytes& b) noexcept {
     if (a.storage_ == b.storage_) {
       return true;
     }
@@ -814,7 +809,7 @@ class ShaderBytecodeBytes {
     return a.empty() || std::equal(a.begin(), a.end(), b.begin());
   }
 
- private:
+private:
   std::shared_ptr<const std::vector<u8>> storage_;
 };
 
@@ -950,7 +945,8 @@ struct RenderTargetAttachment {
   u32 level = 0;
   u32 sampleCount = 1;
 
-  friend constexpr bool operator==(const RenderTargetAttachment&, const RenderTargetAttachment&) = default;
+  friend constexpr bool operator==(const RenderTargetAttachment&,
+                                   const RenderTargetAttachment&) = default;
 };
 
 struct ViewportScissor {
@@ -977,8 +973,8 @@ struct DrawCallArgs {
 enum class ChunkHandleKind : u32 {
   Texture = 0,
   Surface = 1,
-  Buffer  = 2,
-  Shader  = 3,
+  Buffer = 2,
+  Shader = 3,
   VertexDecl = 4,
 };
 
@@ -1016,8 +1012,7 @@ struct GammaRamp {
 };
 static_assert(sizeof(GammaRamp) == 3u * kMaxGammaRampEntries * sizeof(u16),
               "core::GammaRamp must layout-match D3DGAMMARAMP (3 * 256 * WORD)");
-static_assert(sizeof(GammaRamp) == 1536u,
-              "core::GammaRamp absolute byte size pin");
+static_assert(sizeof(GammaRamp) == 1536u, "core::GammaRamp absolute byte size pin");
 
 struct SwapDesc {
   Handle window{};
@@ -1420,7 +1415,8 @@ constexpr u32 sampleCount(MultiSampleType type) noexcept {
 }
 
 std::vector<u32> decomposeTriangleFanIndices(std::span<const u32> indices);
-std::vector<u8> convertTextureUpload(Format format, u32 width, u32 height, std::span<const u8> input);
+std::vector<u8> convertTextureUpload(Format format, u32 width, u32 height,
+                                     std::span<const u8> input);
 u32 bytesPerPixel(Format format);
 u32 formatBlockWidth(Format format);
 u32 formatBlockHeight(Format format);

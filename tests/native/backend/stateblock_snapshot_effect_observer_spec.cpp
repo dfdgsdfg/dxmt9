@@ -23,36 +23,29 @@ void stateBlockSnapshotEffectSeparatesCanonicalDimensions() {
   dxmt9::core::FlatDrawStateKey key;
   const dxmt9::d3d9::SnapshotMissUniformGenerations generations{
       .aggregate = 4, .vertexConstants = 5, .pixelConstants = 6};
-  const auto compare = [&](const auto& previousLayout,
-                           const auto& currentLayout,
+  const auto compare = [&](const auto& previousLayout, const auto& currentLayout,
                            const auto& previousKey, const auto& currentKey,
-                           auto previousGenerations,
-                           auto currentGenerations, auto previousPayload,
+                           auto previousGenerations, auto currentGenerations, auto previousPayload,
                            auto currentPayload) {
     return dxmt9::d3d9::compareStateBlockSnapshotEffect(
-        previousLayout, currentLayout, previousKey, currentKey,
-        previousGenerations, currentGenerations, previousPayload,
-        currentPayload);
+        previousLayout, currentLayout, previousKey, currentKey, previousGenerations,
+        currentGenerations, previousPayload, currentPayload);
   };
 
-  const auto unchanged =
-      compare(layout, layout, key, key, generations, generations, 9, 9);
+  const auto unchanged = compare(layout, layout, key, key, generations, generations, 9, 9);
   check(unchanged.sameCanonical && !unchanged.keyChanged,
         "unchanged StateBlock snapshot is canonical");
 
   auto changedKey = key;
   changedKey.renderStateHash = 17;
-  const auto keyEffect = compare(layout, layout, key, changedKey, generations,
-                                 generations, 9, 9);
-  check(!keyEffect.sameCanonical && keyEffect.keyChanged &&
-            !keyEffect.resourceIdentityChanged,
+  const auto keyEffect = compare(layout, layout, key, changedKey, generations, generations, 9, 9);
+  check(!keyEffect.sameCanonical && keyEffect.keyChanged && !keyEffect.resourceIdentityChanged,
         "render-state key effect is classified separately");
 
   auto changedResource = key;
   changedResource.textures[0] = dxmt9::core::Handle{42};
   const auto resourceEffect =
-      compare(layout, layout, key, changedResource, generations, generations,
-              9, 9);
+      compare(layout, layout, key, changedResource, generations, generations, 9, 9);
   check(!resourceEffect.sameCanonical && resourceEffect.keyChanged &&
             resourceEffect.resourceIdentityChanged,
         "resource identity effect remains visible in canonical key");
@@ -61,19 +54,17 @@ void stateBlockSnapshotEffectSeparatesCanonicalDimensions() {
   ++changedGeneration.vertexConstants;
   const auto generationEffect =
       compare(layout, layout, key, key, generations, changedGeneration, 9, 9);
-  check(generationEffect.sameCanonical &&
-            generationEffect.uniformGenerationChanged,
+  check(generationEffect.sameCanonical && generationEffect.uniformGenerationChanged,
         "generation-only churn remains canonical");
 
-  const auto payloadEffect =
-      compare(layout, layout, key, key, generations, generations, 9, 10);
+  const auto payloadEffect = compare(layout, layout, key, key, generations, generations, 9, 10);
   check(!payloadEffect.sameCanonical && payloadEffect.uniformPayloadChanged,
         "uniform payload effect breaks canonical equality");
 
   auto changedLayout = layout;
   changedLayout.clipPlaneMask = 1;
-  const auto layoutEffect = compare(layout, changedLayout, key, key,
-                                    generations, generations, 9, 9);
+  const auto layoutEffect =
+      compare(layout, changedLayout, key, key, generations, generations, 9, 9);
   check(!layoutEffect.sameCanonical && layoutEffect.shaderLayoutChanged,
         "shader layout effect breaks canonical equality");
 }
@@ -86,9 +77,9 @@ void stateBlockSnapshotEffectClearsBindingFields() {
   key.streamMask = 1;
   key.indexBuffer = dxmt9::core::Handle{10};
   dxmt9::d3d9::clearStateBlockSnapshotBindingFields(key);
-  check(key.streamBuffers[0] == dxmt9::core::Handle{} &&
-            key.streamOffsets[0] == 0 && key.streamStrides[0] == 0 &&
-            key.streamMask == 0 && key.indexBuffer == dxmt9::core::Handle{},
+  check(key.streamBuffers[0] == dxmt9::core::Handle{} && key.streamOffsets[0] == 0 &&
+            key.streamStrides[0] == 0 && key.streamMask == 0 &&
+            key.indexBuffer == dxmt9::core::Handle{},
         "binding fields are normalized before comparison");
 }
 
@@ -99,8 +90,7 @@ int main() {
     stateBlockSnapshotEffectSeparatesCanonicalDimensions();
     stateBlockSnapshotEffectClearsBindingFields();
   } catch (const TestFailure& failure) {
-    std::cerr << "stateblock_snapshot_effect_observer_spec: "
-              << failure.what() << '\n';
+    std::cerr << "stateblock_snapshot_effect_observer_spec: " << failure.what() << '\n';
     return 1;
   }
   std::cout << "stateblock_snapshot_effect_observer_spec: ok\n";

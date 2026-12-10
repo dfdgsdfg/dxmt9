@@ -11,25 +11,37 @@
 namespace {
 thread_local bool measuring = false;
 thread_local uint64_t allocations = 0;
-} // namespace
+}  // namespace
 
 void* operator new(size_t n) {
   if (measuring) ++allocations;
   if (void* p = std::malloc(n ? n : 1)) return p;
   throw std::bad_alloc{};
 }
-void* operator new[](size_t n) { return ::operator new(n); }
-void operator delete(void* p) noexcept { std::free(p); }
-void operator delete[](void* p) noexcept { std::free(p); }
+void* operator new[](size_t n) {
+  return ::operator new(n);
+}
+void operator delete(void* p) noexcept {
+  std::free(p);
+}
+void operator delete[](void* p) noexcept {
+  std::free(p);
+}
 void* operator new(size_t n, std::align_val_t a) {
   if (measuring) ++allocations;
   void* p = nullptr;
   if (!posix_memalign(&p, static_cast<size_t>(a), n ? n : 1)) return p;
   throw std::bad_alloc{};
 }
-void* operator new[](size_t n, std::align_val_t a) { return ::operator new(n, a); }
-void operator delete(void* p, std::align_val_t) noexcept { std::free(p); }
-void operator delete[](void* p, std::align_val_t) noexcept { std::free(p); }
+void* operator new[](size_t n, std::align_val_t a) {
+  return ::operator new(n, a);
+}
+void operator delete(void* p, std::align_val_t) noexcept {
+  std::free(p);
+}
+void operator delete[](void* p, std::align_val_t) noexcept {
+  std::free(p);
+}
 
 namespace {
 using dxmt9::direct_wire::BufferBindAction;
@@ -92,11 +104,8 @@ struct EncoderSnapshot {
   void reset() { *this = EncoderSnapshot{}; }
 };
 
-bool applyBufferAction(BufferSlotState& metalSlot,
-                       BufferSlotState& expectedSlot,
-                       BufferBindAction action,
-                       uint64_t handle,
-                       uint64_t offset,
+bool applyBufferAction(BufferSlotState& metalSlot, BufferSlotState& expectedSlot,
+                       BufferBindAction action, uint64_t handle, uint64_t offset,
                        Dxmt9ShadowResult& out) {
   expectedSlot = BufferSlotState{true, handle, offset};
   switch (action) {
@@ -109,7 +118,8 @@ bool applyBufferAction(BufferSlotState& metalSlot,
       return true;
     case BufferBindAction::SetOffset:
       ++out.set_offset_ops;
-      if (handle == 0u || !metalSlot.valid || metalSlot.handle != handle || metalSlot.handle == 0u) {
+      if (handle == 0u || !metalSlot.valid || metalSlot.handle != handle ||
+          metalSlot.handle == 0u) {
         return false;
       }
       metalSlot.offset = offset;
@@ -153,10 +163,10 @@ ViewportState decodeViewport(const Dxmt9ShadowCommand& cmd) {
   const double zf = zn + static_cast<double>(1u + (cmd.d & 0xFFu)) / 255.0;
   return ViewportState{true, ox, oy, w, h, zn, zf};
 }
-} // namespace
+}  // namespace
 
-extern "C" Dxmt9ShadowResult dxmt9_ephyra_direct_binding_shadow(
-    const Dxmt9ShadowCommand* commands, size_t count) {
+extern "C" Dxmt9ShadowResult dxmt9_ephyra_direct_binding_shadow(const Dxmt9ShadowCommand* commands,
+                                                                size_t count) {
   Dxmt9ShadowResult result{};
   if (count > 0 && commands == nullptr) {
     result.error = 1u;
@@ -228,8 +238,8 @@ extern "C" Dxmt9ShadowResult dxmt9_ephyra_direct_binding_shadow(
           }
         }
         const auto action = shadow.decideConstBind(stage, cmd.handle, effOffset);
-        if (!applyBufferAction(metalRef.constants[stage], expected.constants[stage],
-                               action, cmd.handle, effOffset, result)) {
+        if (!applyBufferAction(metalRef.constants[stage], expected.constants[stage], action,
+                               cmd.handle, effOffset, result)) {
           return fail(2u);
         }
         break;
@@ -244,8 +254,8 @@ extern "C" Dxmt9ShadowResult dxmt9_ephyra_direct_binding_shadow(
           }
         }
         const auto action = shadow.decideStreamBind(slot, cmd.handle, effOffset);
-        if (!applyBufferAction(metalRef.streams[slot], expected.streams[slot],
-                               action, cmd.handle, effOffset, result)) {
+        if (!applyBufferAction(metalRef.streams[slot], expected.streams[slot], action, cmd.handle,
+                               effOffset, result)) {
           return fail(2u);
         }
         break;
@@ -253,15 +263,16 @@ extern "C" Dxmt9ShadowResult dxmt9_ephyra_direct_binding_shadow(
       case 5u: {
         if (cmd.handle == 0u) return fail();
         const auto action = shadow.decideStreamBind(0u, cmd.handle, cmd.offset);
-        if (!applyBufferAction(metalRef.streams[0], expected.streams[0],
-                               action, cmd.handle, cmd.offset, result)) {
+        if (!applyBufferAction(metalRef.streams[0], expected.streams[0], action, cmd.handle,
+                               cmd.offset, result)) {
           return fail(2u);
         }
         ++result.draws;
         break;
       }
       case 6u: {
-        const unsigned slot = cmd.slot % static_cast<uint32_t>(DirectBindingShadow::kMaxFragSamplers);
+        const unsigned slot =
+            cmd.slot % static_cast<uint32_t>(DirectBindingShadow::kMaxFragSamplers);
         expected.fragTex[slot] = HandleSlotState{true, cmd.handle};
         if (shadow.decideFragTexBind(slot, cmd.handle)) {
           metalRef.fragTex[slot] = expected.fragTex[slot];
@@ -272,7 +283,8 @@ extern "C" Dxmt9ShadowResult dxmt9_ephyra_direct_binding_shadow(
         break;
       }
       case 7u: {
-        const unsigned slot = cmd.slot % static_cast<uint32_t>(DirectBindingShadow::kMaxVertSamplers);
+        const unsigned slot =
+            cmd.slot % static_cast<uint32_t>(DirectBindingShadow::kMaxVertSamplers);
         expected.vertTex[slot] = HandleSlotState{true, cmd.handle};
         if (shadow.decideVertTexBind(slot, cmd.handle)) {
           metalRef.vertTex[slot] = expected.vertTex[slot];
@@ -283,7 +295,8 @@ extern "C" Dxmt9ShadowResult dxmt9_ephyra_direct_binding_shadow(
         break;
       }
       case 8u: {
-        const unsigned slot = cmd.slot % static_cast<uint32_t>(DirectBindingShadow::kMaxFragSamplers);
+        const unsigned slot =
+            cmd.slot % static_cast<uint32_t>(DirectBindingShadow::kMaxFragSamplers);
         expected.fragSamp[slot] = HandleSlotState{true, cmd.handle};
         if (shadow.decideFragSampBind(slot, cmd.handle)) {
           metalRef.fragSamp[slot] = expected.fragSamp[slot];
@@ -294,7 +307,8 @@ extern "C" Dxmt9ShadowResult dxmt9_ephyra_direct_binding_shadow(
         break;
       }
       case 9u: {
-        const unsigned slot = cmd.slot % static_cast<uint32_t>(DirectBindingShadow::kMaxVertSamplers);
+        const unsigned slot =
+            cmd.slot % static_cast<uint32_t>(DirectBindingShadow::kMaxVertSamplers);
         expected.vertSamp[slot] = HandleSlotState{true, cmd.handle};
         if (shadow.decideVertSampBind(slot, cmd.handle)) {
           metalRef.vertSamp[slot] = expected.vertSamp[slot];

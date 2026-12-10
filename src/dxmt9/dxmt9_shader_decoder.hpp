@@ -164,8 +164,8 @@ constexpr u32 kD3DDeclUsageSample = 13u;
 std::optional<VertexOutputMapping> vertexOutputMapping(const D3DRegisterRef& reg,
                                                        const VertexOutputSemantics* semantics);
 
-std::optional<VertexShaderInputLayout> decodeVertexShaderInputLayout(const SpirvModule& module,
-                                                                     const ShaderSourceContext& context);
+std::optional<VertexShaderInputLayout> decodeVertexShaderInputLayout(
+    const SpirvModule& module, const ShaderSourceContext& context);
 VertexOutputSemantics collectVertexOutputSemantics(const SpirvModule& module);
 PixelInputSemantics collectPixelInputSemantics(const SpirvModule& module);
 u32 pixelColorOutputCount(const SpirvModule& module);
@@ -176,8 +176,8 @@ bool pixelWritesDepth(const SpirvModule& module);
 // zero-init loop (8 × float4 stores per fragment otherwise emitted on every
 // invocation).
 bool pixelUsesTexcoordOut(const SpirvModule& module);
-std::array<bool, ::dxmt9::core::kMaxSamplers> collectPixelSamplerUsage(const SpirvModule& module,
-                                                                       const ShaderSourceContext& context);
+std::array<bool, ::dxmt9::core::kMaxSamplers> collectPixelSamplerUsage(
+    const SpirvModule& module, const ShaderSourceContext& context);
 void noteConstantUsage(ConstantUsage& usage, D3DRegisterKind kind, u32 index);
 ConstantUsage collectConstantUsage(const SpirvModule& module);
 bool shaderUsesPredicateRegisters(const SpirvModule& module);
@@ -188,8 +188,7 @@ bool shaderUsesPredicateRegisters(const SpirvModule& module);
 // intermediate consumed by the Metal IR layer. `vertex==true` selects the
 // vertex stage; `context` supplies clip-plane mask, sample count, and the
 // vertex declaration used to compute the bytecode hash and stride.
-SpirvModule translateD3DBytecodeToSpirv(const ShaderRef& shader,
-                                        bool vertex,
+SpirvModule translateD3DBytecodeToSpirv(const ShaderRef& shader, bool vertex,
                                         const ShaderSourceContext& context);
 
 }  // namespace dxmt9::translator::detail_

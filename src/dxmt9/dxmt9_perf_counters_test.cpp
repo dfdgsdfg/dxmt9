@@ -10,13 +10,14 @@ using detail::load;
 
 BindingCounterSnapshot snapshotBindingCounters() {
   const auto& c = counters();
-  return {{load(c.bindTexture), load(c.bindSampler), load(c.bindVertexBuffer),
-           load(c.bindIndexBuffer), load(c.bindUniformBuffer), load(c.bindPipeline),
-           load(c.bindDepthState), load(c.bindViewport), load(c.bindScissor), load(c.bindRasterizer)},
-          {load(c.bindTextureSkipped), load(c.bindSamplerSkipped)},
-          {load(c.bindVertexBufferSkipped), load(c.bindIndexBufferSkipped),
-           load(c.bindPipelineSkipped), load(c.bindDepthStateSkipped),
-           load(c.bindViewportSkipped), load(c.bindScissorSkipped), load(c.bindRasterizerSkipped)}};
+  return {
+      {load(c.bindTexture), load(c.bindSampler), load(c.bindVertexBuffer), load(c.bindIndexBuffer),
+       load(c.bindUniformBuffer), load(c.bindPipeline), load(c.bindDepthState),
+       load(c.bindViewport), load(c.bindScissor), load(c.bindRasterizer)},
+      {load(c.bindTextureSkipped), load(c.bindSamplerSkipped)},
+      {load(c.bindVertexBufferSkipped), load(c.bindIndexBufferSkipped), load(c.bindPipelineSkipped),
+       load(c.bindDepthStateSkipped), load(c.bindViewportSkipped), load(c.bindScissorSkipped),
+       load(c.bindRasterizerSkipped)}};
 }
 
 ShaderDecoderRejectSnapshot snapshotShaderDecoderRejects() {
@@ -32,4 +33,5 @@ ShaderDecoderRejectSnapshot snapshotShaderDecoderRejects() {
       load(c.shaderDecoderRejectDeclUsageUnsupported),
       load(c.shaderDecoderRejectDeclMethodUnsupported),
   };
-}}  // namespace dxmt9::perf::test
+}
+}  // namespace dxmt9::perf::test

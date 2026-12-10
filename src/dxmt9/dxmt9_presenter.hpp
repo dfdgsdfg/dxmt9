@@ -47,10 +47,9 @@ enum class PresentOutputLoadPolicy : std::uint8_t {
   DontCare = 1,
 };
 
-constexpr WMTLoadAction resolvePresentLoadAction(
-    bool hasOffscreenOutput, PresentOutputLoadPolicy policy) noexcept {
-  return hasOffscreenOutput &&
-                 policy == PresentOutputLoadPolicy::DeterministicClear
+constexpr WMTLoadAction resolvePresentLoadAction(bool hasOffscreenOutput,
+                                                 PresentOutputLoadPolicy policy) noexcept {
+  return hasOffscreenOutput && policy == PresentOutputLoadPolicy::DeterministicClear
              ? WMTLoadActionClear
              : WMTLoadActionDontCare;
 }
@@ -59,29 +58,24 @@ struct PresentOutputTarget {
   WMT::Texture texture{};
   std::uint64_t width = 0u;
   std::uint64_t height = 0u;
-  PresentOutputLoadPolicy loadPolicy =
-      PresentOutputLoadPolicy::DeterministicClear;
+  PresentOutputLoadPolicy loadPolicy = PresentOutputLoadPolicy::DeterministicClear;
 };
 
 class PresentMirrorTicket {
- public:
+public:
   enum class State : std::uint8_t { Reserved, Encoded, Cancelled };
 
   bool markEncoded() noexcept {
     State expected = State::Reserved;
-    return state_.compare_exchange_strong(expected, State::Encoded,
-                                          std::memory_order_acq_rel);
+    return state_.compare_exchange_strong(expected, State::Encoded, std::memory_order_acq_rel);
   }
   bool cancel() noexcept {
     State expected = State::Reserved;
-    return state_.compare_exchange_strong(expected, State::Cancelled,
-                                          std::memory_order_acq_rel);
+    return state_.compare_exchange_strong(expected, State::Cancelled, std::memory_order_acq_rel);
   }
-  bool encoded() const noexcept {
-    return state_.load(std::memory_order_acquire) == State::Encoded;
-  }
+  bool encoded() const noexcept { return state_.load(std::memory_order_acquire) == State::Encoded; }
 
- private:
+private:
   std::atomic<State> state_{State::Reserved};
 };
 
@@ -89,30 +83,27 @@ class PresentMirrorTicket {
 // and presentation scheduling; Presenter keeps the production PSO, render
 // pass, source texture, queue command buffer and completion semantics.
 class PresentOutput {
- public:
+public:
   virtual ~PresentOutput() = default;
   virtual PresentOutputTarget acquire(std::uint64_t seqId) noexcept = 0;
-  virtual void schedule(WMT::CommandBuffer& commandBuffer,
-                        std::uint64_t seqId) noexcept = 0;
+  virtual void schedule(WMT::CommandBuffer& commandBuffer, std::uint64_t seqId) noexcept = 0;
 };
 
 class OffscreenPresentOutput final : public PresentOutput {
- public:
-  OffscreenPresentOutput(WMT::Texture texture, std::uint64_t width,
-                         std::uint64_t height) noexcept
+public:
+  OffscreenPresentOutput(WMT::Texture texture, std::uint64_t width, std::uint64_t height) noexcept
       : target_{.texture = texture,
                 .width = width,
                 .height = height,
                 .loadPolicy = PresentOutputLoadPolicy::DeterministicClear} {}
 
   PresentOutputTarget acquire(std::uint64_t seqId) noexcept override;
-  void schedule(WMT::CommandBuffer& commandBuffer,
-                std::uint64_t seqId) noexcept override;
+  void schedule(WMT::CommandBuffer& commandBuffer, std::uint64_t seqId) noexcept override;
   std::uint64_t scheduledCount() const noexcept {
     return scheduledCount_.load(std::memory_order_acquire);
   }
 
- private:
+private:
   PresentOutputTarget target_{};
   std::atomic<std::uint64_t> scheduledCount_{0u};
 };
@@ -140,16 +131,15 @@ inline constexpr uint32_t kDefaultMetalDrawableCount = 3;
 // present_token_wait_*, present_boundary_wait_*, and frame pacing counters
 // before changing the default.
 enum class AcquirePolicy : uint32_t {
-  Sync = 0,        // default — acquire inline in encodeCommands.
-  SyncOnSubmit,    // DXMT9_PRESENT_ACQUIRE_ON_SUBMIT — sync acquire at submit.
-  PreAcquire,      // DXMT9_PRESENT_PREACQUIRE — prefetch via background thread.
-  Async,           // DXMT9_PRESENT_ASYNC_ACQUIRE — async acquire at submit.
+  Sync = 0,      // default — acquire inline in encodeCommands.
+  SyncOnSubmit,  // DXMT9_PRESENT_ACQUIRE_ON_SUBMIT — sync acquire at submit.
+  PreAcquire,    // DXMT9_PRESENT_PREACQUIRE — prefetch via background thread.
+  Async,         // DXMT9_PRESENT_ASYNC_ACQUIRE — async acquire at submit.
 };
 
 // Pure resolver — takes explicit env strings (nullptr / "" / "0"
 // count as "not set"). Used by Presenter and the spec test.
-AcquirePolicy resolveAcquirePolicy(const char* asyncEnv,
-                                   const char* onSubmitEnv,
+AcquirePolicy resolveAcquirePolicy(const char* asyncEnv, const char* onSubmitEnv,
                                    const char* preAcquireEnv);
 
 // Process-once env reader; reads DXMT9_PRESENT_{ASYNC_ACQUIRE,
@@ -192,10 +182,8 @@ AcquirePolicy resolveAcquirePolicyFromEnv();
 // nullptr/empty for presentCompletionEnv it counts as set (matches
 // the pre-normalization default-true behavior of the historical
 // lambda).
-BoundaryPolicy resolveBoundaryPolicy(const char* disableEnv,
-                                     const char* deferredEnv,
-                                     const char* presentCompletionEnv,
-                                     const char* completionEnv,
+BoundaryPolicy resolveBoundaryPolicy(const char* disableEnv, const char* deferredEnv,
+                                     const char* presentCompletionEnv, const char* completionEnv,
                                      const char* afterAcquireEnv);
 
 // Process-once env reader; reads DXMT9_DISABLE_PRESENT_BOUNDARY /
@@ -220,7 +208,7 @@ BoundaryPolicy resolveBoundaryPolicyFromEnv();
 bool resolveDisableVsync(const char* env);
 
 class PresentDrawableToken {
- public:
+public:
   PresentDrawableToken() = default;
   explicit PresentDrawableToken(WMT::Reference<WMT::MetalDrawable> drawable)
       : drawable_(std::move(drawable)), ready_(true) {}
@@ -229,7 +217,7 @@ class PresentDrawableToken {
   void fail();
   WMT::MetalDrawable waitDrawable();
 
- private:
+private:
   mutable std::mutex mutex_{};
   std::condition_variable cv_{};
   WMT::Reference<WMT::MetalDrawable> drawable_{};
@@ -237,7 +225,7 @@ class PresentDrawableToken {
 };
 
 class Presenter {
- public:
+public:
   struct AcquireParams {
     uint32_t width = 0;
     uint32_t height = 0;
@@ -248,15 +236,15 @@ class Presenter {
   };
 
   struct EncodeParams {
-    WMT::Texture source;                 // backbuffer texture (resolve target for MSAA)
-    uint32_t width = 0;                  // drawable width
-    uint32_t height = 0;                 // drawable height
-    bool displaySyncEnabled = true;      // vsync
-    double contentsScale = 1.0;          // CAMetalLayer.contentsScale
-    double minimumPresentDuration = 0.0; // presentDrawableAfterMinimumDuration
+    WMT::Texture source;                  // backbuffer texture (resolve target for MSAA)
+    uint32_t width = 0;                   // drawable width
+    uint32_t height = 0;                  // drawable height
+    bool displaySyncEnabled = true;       // vsync
+    double contentsScale = 1.0;           // CAMetalLayer.contentsScale
+    double minimumPresentDuration = 0.0;  // presentDrawableAfterMinimumDuration
     uint32_t maxDrawableCount = kDefaultMetalDrawableCount;  // CAMetalLayer.maximumDrawableCount
-    bool opaqueAlpha = false;            // X8R8G8B8/X8B8G8R8 → force alpha=1
-    uint64_t seqId = 0;                  // for trace events
+    bool opaqueAlpha = false;                                // X8R8G8B8/X8B8G8R8 → force alpha=1
+    uint64_t seqId = 0;                                      // for trace events
     std::shared_ptr<PresentDrawableToken> drawableToken{};
     bool drawableTokenRequired = false;
     // G2-B Option A — per-present gamma ramp. When gammaRampIsIdentity is
@@ -272,8 +260,8 @@ class Presenter {
   };
 
   struct EncodeResult {
-    bool acquired = false;               // nextDrawable succeeded
-    bool encoded = false;                // render encoder was opened + committed
+    bool acquired = false;  // nextDrawable succeeded
+    bool encoded = false;   // render encoder was opened + committed
   };
 
   struct Metal4PresentOutput {
@@ -288,13 +276,10 @@ class Presenter {
   // token; the exact legacy path owns its macdrv handles locally.
   // archive + archivePath are borrowed pointers (owned by DeviceImpl) used
   // for pipeline persistence — pass nullptr to skip.
-  Presenter(WMT::Device device, uint64_t hwnd, uint32_t protocol,
-            uint64_t layerToken,
-            WMT::Reference<WMT::BinaryArchive>* archive,
-            const std::string* archivePath);
+  Presenter(WMT::Device device, uint64_t hwnd, uint32_t protocol, uint64_t layerToken,
+            WMT::Reference<WMT::BinaryArchive>* archive, const std::string* archivePath);
   Presenter(WMT::Device device, std::shared_ptr<PresentOutput> output,
-            WMT::Reference<WMT::BinaryArchive>* archive,
-            const std::string* archivePath);
+            WMT::Reference<WMT::BinaryArchive>* archive, const std::string* archivePath);
   ~Presenter();
 
   Presenter(const Presenter&) = delete;
@@ -308,24 +293,22 @@ class Presenter {
   std::shared_ptr<PresentDrawableToken> acquireDrawable(const AcquireParams& params);
   std::shared_ptr<PresentDrawableToken> beginAcquireDrawable(const AcquireParams& params);
   EncodeResult encodeCommandsMetal4(metal4::Metal4ActiveRecording& rec,
-                                    metal4::Metal4Context& m4ctx,
-                                    const EncodeParams& params,
-                                    bool needsBarrier,
-                                    const UploadBytesFn& uploadBytes,
+                                    metal4::Metal4Context& m4ctx, const EncodeParams& params,
+                                    bool needsBarrier, const UploadBytesFn& uploadBytes,
                                     Metal4PresentOutput& outPresent);
   void preAcquireNextDrawable(uint64_t seqId);
   bool reservePresentMirror(PresentOutputTarget target,
                             std::shared_ptr<PresentMirrorTicket> ticket) noexcept;
   void cancelPresentMirror(const std::shared_ptr<PresentMirrorTicket>& ticket) noexcept;
 
- private:
+private:
   // Return the pipeline future for the requested variant, kicking off the
   // build if this is the first request. `applyGamma=true` selects the
   // gamma-apply PSO variant; the identity / non-applied fast-path remains
   // the standard textured-blit PSO so apps that never call SetGammaRamp
   // pay no extra cost.
-  std::shared_future<WMT::Reference<WMT::RenderPipelineState>>&
-      pipelineFor(bool opaqueAlpha, bool applyGamma);
+  std::shared_future<WMT::Reference<WMT::RenderPipelineState>>& pipelineFor(bool opaqueAlpha,
+                                                                            bool applyGamma);
   void configureLayer(const AcquireParams& params);
   WMT::Reference<WMT::MetalDrawable> takeOrWaitForPrefetchedDrawable();
   void discardPrefetchedDrawable();
@@ -408,15 +391,11 @@ class Presenter {
 // acquire-before-present experiment (CommandQueue::takeDrawableToken on
 // the same id). The legacy shared_ptr / Presenter* fields no longer
 // live on the PE-visible core::SwapDesc.
-bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec,
-                         metal4::Metal4Context* m4ctx,
-                         resources::Pool& pool,
-                         Presenter* presenter,
+bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec, metal4::Metal4Context* m4ctx,
+                         resources::Pool& pool, Presenter* presenter,
                          std::shared_ptr<PresentDrawableToken> drawableToken,
-                         const core::SwapDesc& present,
-                         core::Handle sourceHandle,
-                         std::uint64_t seqId,
-                         bool needsBarrier,
+                         const core::SwapDesc& present, core::Handle sourceHandle,
+                         std::uint64_t seqId, bool needsBarrier,
                          const Presenter::UploadBytesFn& uploadBytes,
                          Presenter::Metal4PresentOutput& outPresent);
 

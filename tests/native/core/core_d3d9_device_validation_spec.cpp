@@ -90,9 +90,8 @@ constexpr uint32_t kQueryTimestampFreq = 12u;
 // ---------------------------------------------------------------------------
 
 bool mirrorIsValidPresentationIntervalRaw(uint32_t interval) {
-  return interval == kIntervalDefault || interval == kIntervalOne ||
-         interval == kIntervalTwo || interval == kIntervalThree ||
-         interval == kIntervalFour || interval == kIntervalImmediate;
+  return interval == kIntervalDefault || interval == kIntervalOne || interval == kIntervalTwo ||
+         interval == kIntervalThree || interval == kIntervalFour || interval == kIntervalImmediate;
 }
 
 // Mirrors pePresentParamsHResult().  multiSampleType / multiSampleQuality
@@ -100,19 +99,18 @@ bool mirrorIsValidPresentationIntervalRaw(uint32_t interval) {
 // multisampled swap chain requires D3DSWAPEFFECT_DISCARD, and a non-zero
 // MultiSampleQuality requires a non-NONE MultiSampleType.
 int32_t mirrorPresentParamsHResult(uint32_t swapEffect, uint32_t backBufferCount,
-                                   uint32_t presentationInterval,
-                                   uint32_t multiSampleType,
+                                   uint32_t presentationInterval, uint32_t multiSampleType,
                                    uint32_t multiSampleQuality, bool extended) {
   switch (swapEffect) {
-  case kSwapDiscard:
-  case kSwapFlip:
-  case kSwapCopy:
-    break;
-  case kSwapFlipEx:
-    if (extended) break;
-    return kD3DERR_INVALIDCALL;
-  default:
-    return kD3DERR_INVALIDCALL;
+    case kSwapDiscard:
+    case kSwapFlip:
+    case kSwapCopy:
+      break;
+    case kSwapFlipEx:
+      if (extended) break;
+      return kD3DERR_INVALIDCALL;
+    default:
+      return kD3DERR_INVALIDCALL;
   }
 
   const uint32_t maxBackBufferCount = extended ? 30u : 3u;
@@ -138,9 +136,8 @@ int32_t mirrorPresentParamsHResult(uint32_t swapEffect, uint32_t backBufferCount
 //   sizeofMode == 0 means "caller passed NULL mode pointer".
 constexpr uint32_t kSizeofDisplayModeEx = 24u;  // pinned below in spec note
 
-int32_t mirrorResetExModeHResult(bool windowed, bool hasMode, uint32_t modeSize,
-                                 uint32_t modeW, uint32_t modeH, uint32_t ppW,
-                                 uint32_t ppH) {
+int32_t mirrorResetExModeHResult(bool windowed, bool hasMode, uint32_t modeSize, uint32_t modeW,
+                                 uint32_t modeH, uint32_t ppW, uint32_t ppH) {
   if (hasMode && modeSize != kSizeofDisplayModeEx) {
     return kD3DERR_INVALIDCALL;
   }
@@ -167,18 +164,18 @@ uint32_t mirrorNormalizeBackBufferCount(uint32_t count) {
 //   TIMESTAMPFREQ     -> sizeof(UINT64) = 8
 uint32_t mirrorQueryDataSizeForType(uint32_t type) {
   switch (type) {
-  case kQueryEvent:
-    return 4u;  // BOOL
-  case kQueryOcclusion:
-    return 4u;  // DWORD
-  case kQueryTimestamp:
-    return 8u;  // UINT64
-  case kQueryTimestampDisjoint:
-    return 4u;  // BOOL
-  case kQueryTimestampFreq:
-    return 8u;  // UINT64
-  default:
-    return 0u;
+    case kQueryEvent:
+      return 4u;  // BOOL
+    case kQueryOcclusion:
+      return 4u;  // DWORD
+    case kQueryTimestamp:
+      return 8u;  // UINT64
+    case kQueryTimestampDisjoint:
+      return 4u;  // BOOL
+    case kQueryTimestampFreq:
+      return 8u;  // UINT64
+    default:
+      return 0u;
   }
 }
 
@@ -224,8 +221,8 @@ void testPresentParamsValidation() {
   checkEq(mirrorPresentParamsHResult(kSwapFlipEx, 1u, kIntervalImmediate, kMsNone, 0u, false),
           kD3DERR_INVALIDCALL, "FLIPEX requires an extended device");
   // DISCARD + bogus interval 5 -> INVALIDCALL.
-  checkEq(mirrorPresentParamsHResult(kSwapDiscard, 1u, 5u, kMsNone, 0u, false),
-          kD3DERR_INVALIDCALL, "interval 5 is not a valid presentation interval");
+  checkEq(mirrorPresentParamsHResult(kSwapDiscard, 1u, 5u, kMsNone, 0u, false), kD3DERR_INVALIDCALL,
+          "interval 5 is not a valid presentation interval");
   // COPY + count 0 -> OK (0 is within COPY's <=1 allowance).
   checkEq(mirrorPresentParamsHResult(kSwapCopy, 0u, kIntervalImmediate, kMsNone, 0u, false),
           kD3D_OK, "COPY + count 0 is valid");
@@ -250,8 +247,8 @@ void testPresentParamsExtendedLane() {
 
 void testPresentParamsValidIntervals() {
   // All six documented intervals are accepted; everything else is rejected.
-  const uint32_t valid[] = {kIntervalDefault, kIntervalOne, kIntervalTwo,
-                            kIntervalThree, kIntervalFour, kIntervalImmediate};
+  const uint32_t valid[] = {kIntervalDefault, kIntervalOne,  kIntervalTwo,
+                            kIntervalThree,   kIntervalFour, kIntervalImmediate};
   for (uint32_t iv : valid) {
     checkEq(mirrorPresentParamsHResult(kSwapDiscard, 1u, iv, kMsNone, 0u, false), kD3D_OK,
             "documented presentation interval is accepted");
@@ -266,10 +263,10 @@ void testPresentParamsMultiSample() {
   // Windows D3D9 (wined3d_swapchain_state_init): multisampling requires
   // D3DSWAPEFFECT_DISCARD.  test_swapchain_multisample_reset resets with
   // DISCARD + 2_SAMPLES, the only legal combination.
-  checkEq(mirrorPresentParamsHResult(kSwapDiscard, 1u, kIntervalDefault, kMs2, 0u, false),
-          kD3D_OK, "DISCARD + 2x MSAA is valid");
-  checkEq(mirrorPresentParamsHResult(kSwapDiscard, 1u, kIntervalDefault, kMs4, 0u, false),
-          kD3D_OK, "DISCARD + 4x MSAA is valid");
+  checkEq(mirrorPresentParamsHResult(kSwapDiscard, 1u, kIntervalDefault, kMs2, 0u, false), kD3D_OK,
+          "DISCARD + 2x MSAA is valid");
+  checkEq(mirrorPresentParamsHResult(kSwapDiscard, 1u, kIntervalDefault, kMs4, 0u, false), kD3D_OK,
+          "DISCARD + 4x MSAA is valid");
   // Non-DISCARD swap effects reject any non-NONE multisample type.
   checkEq(mirrorPresentParamsHResult(kSwapCopy, 1u, kIntervalDefault, kMs2, 0u, false),
           kD3DERR_INVALIDCALL, "COPY + MSAA is rejected");
@@ -288,34 +285,32 @@ void testPresentParamsMultiSample() {
 void testResetExModeValidation() {
   // Exact cases from test_ex_create_reset_mode_validation (ResetEx lane).
   // (1) Windowed default pp (windowed=TRUE) + non-NULL mode -> INVALIDCALL.
-  checkEq(mirrorResetExModeHResult(/*windowed=*/true, /*hasMode=*/true,
-                                   kSizeofDisplayModeEx, 800u, 600u, 400u, 300u),
+  checkEq(mirrorResetExModeHResult(/*windowed=*/true, /*hasMode=*/true, kSizeofDisplayModeEx, 800u,
+                                   600u, 400u, 300u),
           kD3DERR_INVALIDCALL, "windowed ResetEx must pass a NULL mode");
   // (2) windowed=FALSE + NULL mode -> INVALIDCALL.
-  checkEq(mirrorResetExModeHResult(/*windowed=*/false, /*hasMode=*/false, 0u,
-                                   0u, 0u, 800u, 600u),
+  checkEq(mirrorResetExModeHResult(/*windowed=*/false, /*hasMode=*/false, 0u, 0u, 0u, 800u, 600u),
           kD3DERR_INVALIDCALL, "fullscreen ResetEx must pass a non-NULL mode");
   // (3) windowed=FALSE + mode dimensions mismatching the back buffer ->
   //     INVALIDCALL.
-  checkEq(mirrorResetExModeHResult(/*windowed=*/false, /*hasMode=*/true,
-                                   kSizeofDisplayModeEx, 800u, 600u, 799u, 600u),
+  checkEq(mirrorResetExModeHResult(/*windowed=*/false, /*hasMode=*/true, kSizeofDisplayModeEx, 800u,
+                                   600u, 799u, 600u),
           kD3DERR_INVALIDCALL, "fullscreen mode width must match the back buffer");
   // (4) bad_mode with Width=Height=0 (pp keeps the real back buffer size) ->
   //     INVALIDCALL via the dimension-mismatch rule.
-  checkEq(mirrorResetExModeHResult(/*windowed=*/false, /*hasMode=*/true,
-                                   kSizeofDisplayModeEx, 0u, 0u, 800u, 600u),
+  checkEq(mirrorResetExModeHResult(/*windowed=*/false, /*hasMode=*/true, kSizeofDisplayModeEx, 0u,
+                                   0u, 800u, 600u),
           kD3DERR_INVALIDCALL, "zero-dimension mode is rejected");
   // Wrong mode Size -> INVALIDCALL even when everything else is consistent.
   checkEq(mirrorResetExModeHResult(/*windowed=*/false, /*hasMode=*/true,
                                    /*modeSize=*/16u, 800u, 600u, 800u, 600u),
           kD3DERR_INVALIDCALL, "mode Size must equal sizeof(D3DDISPLAYMODEEX)");
   // The final successful ResetEx case: windowed=TRUE + NULL mode -> OK.
-  checkEq(mirrorResetExModeHResult(/*windowed=*/true, /*hasMode=*/false, 0u, 0u,
-                                   0u, 640u, 480u),
+  checkEq(mirrorResetExModeHResult(/*windowed=*/true, /*hasMode=*/false, 0u, 0u, 0u, 640u, 480u),
           kD3D_OK, "windowed ResetEx with a NULL mode is valid");
   // Fullscreen with matching mode dimensions -> OK.
-  checkEq(mirrorResetExModeHResult(/*windowed=*/false, /*hasMode=*/true,
-                                   kSizeofDisplayModeEx, 800u, 600u, 800u, 600u),
+  checkEq(mirrorResetExModeHResult(/*windowed=*/false, /*hasMode=*/true, kSizeofDisplayModeEx, 800u,
+                                   600u, 800u, 600u),
           kD3D_OK, "fullscreen ResetEx with a matching mode is valid");
 }
 
@@ -331,23 +326,20 @@ void testBackBufferCountNormalization() {
 void testQueryDataSizePerType() {
   // GetDataSize per-type contract from the query conformance specs.
   checkEq(mirrorQueryDataSizeForType(kQueryEvent), 4u, "EVENT size = sizeof(BOOL)");
-  checkEq(mirrorQueryDataSizeForType(kQueryOcclusion), 4u,
-          "OCCLUSION size = sizeof(DWORD)");
-  checkEq(mirrorQueryDataSizeForType(kQueryTimestamp), 8u,
-          "TIMESTAMP size = sizeof(UINT64)");
+  checkEq(mirrorQueryDataSizeForType(kQueryOcclusion), 4u, "OCCLUSION size = sizeof(DWORD)");
+  checkEq(mirrorQueryDataSizeForType(kQueryTimestamp), 8u, "TIMESTAMP size = sizeof(UINT64)");
   checkEq(mirrorQueryDataSizeForType(kQueryTimestampDisjoint), 4u,
           "TIMESTAMPDISJOINT size = sizeof(BOOL)");
   checkEq(mirrorQueryDataSizeForType(kQueryTimestampFreq), 8u,
           "TIMESTAMPFREQ size = sizeof(UINT64)");
   // Every supported type reports a strictly positive size (the oracle's
   // CHECK_TRUE(size > 0) invariant).
-  for (uint32_t t : {kQueryEvent, kQueryOcclusion, kQueryTimestamp,
-                     kQueryTimestampDisjoint, kQueryTimestampFreq}) {
+  for (uint32_t t : {kQueryEvent, kQueryOcclusion, kQueryTimestamp, kQueryTimestampDisjoint,
+                     kQueryTimestampFreq}) {
     check(mirrorQueryDataSizeForType(t) > 0u, "supported query size is > 0");
   }
   // An unsupported type reports 0.
-  checkEq(mirrorQueryDataSizeForType(0xdeadbeefu), 0u,
-          "unsupported query type reports size 0");
+  checkEq(mirrorQueryDataSizeForType(0xdeadbeefu), 0u, "unsupported query type reports size 0");
 }
 
 void testTextureMipLevelCountPolicy() {
@@ -398,9 +390,8 @@ constexpr uint32_t kD3DPoolDefault = 0u;
 constexpr uint32_t kD3DPoolManaged = 1u;
 constexpr uint32_t kD3DPoolSystemMem = 2u;
 
-constexpr int32_t mirrorAutogenTextureCreationHResult(
-    uint32_t usage, uint32_t pool, uint32_t levels,
-    bool volumeTexture) {
+constexpr int32_t mirrorAutogenTextureCreationHResult(uint32_t usage, uint32_t pool,
+                                                      uint32_t levels, bool volumeTexture) {
   if ((usage & kD3DUsageAutogenMipmap) == 0u) return kD3D_OK;
   if (volumeTexture || pool == kD3DPoolSystemMem) {
     return kD3DERR_INVALIDCALL;
@@ -410,25 +401,18 @@ constexpr int32_t mirrorAutogenTextureCreationHResult(
 }
 
 void testAutogenTextureCreationPolicy() {
-  checkEq(mirrorAutogenTextureCreationHResult(
-              kD3DUsageAutogenMipmap, kD3DPoolDefault, 0u, false),
+  checkEq(mirrorAutogenTextureCreationHResult(kD3DUsageAutogenMipmap, kD3DPoolDefault, 0u, false),
           kD3D_OK, "AUTOGEN Levels=0 default texture is valid");
-  checkEq(mirrorAutogenTextureCreationHResult(
-              kD3DUsageAutogenMipmap, kD3DPoolManaged, 1u, false),
+  checkEq(mirrorAutogenTextureCreationHResult(kD3DUsageAutogenMipmap, kD3DPoolManaged, 1u, false),
           kD3D_OK, "AUTOGEN Levels=1 managed texture is valid");
-  checkEq(mirrorAutogenTextureCreationHResult(
-              kD3DUsageAutogenMipmap, kD3DPoolManaged, 2u, false),
-          kD3DERR_INVALIDCALL,
-          "AUTOGEN explicit multi-level texture is invalid");
-  checkEq(mirrorAutogenTextureCreationHResult(
-              kD3DUsageAutogenMipmap, kD3DPoolSystemMem, 0u, false),
+  checkEq(mirrorAutogenTextureCreationHResult(kD3DUsageAutogenMipmap, kD3DPoolManaged, 2u, false),
+          kD3DERR_INVALIDCALL, "AUTOGEN explicit multi-level texture is invalid");
+  checkEq(mirrorAutogenTextureCreationHResult(kD3DUsageAutogenMipmap, kD3DPoolSystemMem, 0u, false),
           kD3DERR_INVALIDCALL, "AUTOGEN SYSTEMMEM texture is invalid");
-  checkEq(mirrorAutogenTextureCreationHResult(
-              kD3DUsageAutogenMipmap, kD3DPoolDefault, 0u, true),
+  checkEq(mirrorAutogenTextureCreationHResult(kD3DUsageAutogenMipmap, kD3DPoolDefault, 0u, true),
           kD3DERR_INVALIDCALL, "AUTOGEN volume texture is invalid");
-  checkEq(mirrorAutogenTextureCreationHResult(
-              0u, kD3DPoolSystemMem, 4u, true),
-          kD3D_OK, "non-AUTOGEN creation is outside this validator");
+  checkEq(mirrorAutogenTextureCreationHResult(0u, kD3DPoolSystemMem, 4u, true), kD3D_OK,
+          "non-AUTOGEN creation is outside this validator");
 }
 
 }  // namespace

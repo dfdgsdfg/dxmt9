@@ -10,12 +10,17 @@ namespace dxmt9::encoders {
 namespace detail {
 
 template <typename Count>
-constexpr Count encoderPrimitiveVertexCountFormula(core::PrimitiveType type, Count primitiveCount) noexcept {
+constexpr Count encoderPrimitiveVertexCountFormula(core::PrimitiveType type,
+                                                   Count primitiveCount) noexcept {
   switch (type) {
-    case core::PrimitiveType::PointList: return primitiveCount;
-    case core::PrimitiveType::LineList: return primitiveCount * 2u;
-    case core::PrimitiveType::LineStrip: return primitiveCount + 1u;
-    case core::PrimitiveType::TriangleList: return primitiveCount * 3u;
+    case core::PrimitiveType::PointList:
+      return primitiveCount;
+    case core::PrimitiveType::LineList:
+      return primitiveCount * 2u;
+    case core::PrimitiveType::LineStrip:
+      return primitiveCount + 1u;
+    case core::PrimitiveType::TriangleList:
+      return primitiveCount * 3u;
     case core::PrimitiveType::TriangleStrip:
     case core::PrimitiveType::TriangleFan:
       return primitiveCount + 2u;
@@ -23,12 +28,12 @@ constexpr Count encoderPrimitiveVertexCountFormula(core::PrimitiveType type, Cou
   return 0u;
 }
 
-} // namespace detail
+}  // namespace detail
 
 // Production arithmetic deliberately retains u32 wrap and the unknown-enum
 // zero/default-four behavior. Existing encoder call-site clamps stay in place.
 constexpr std::uint32_t encoderPrimitiveVertexCount(core::PrimitiveType type,
-    std::uint32_t primitiveCount) noexcept {
+                                                    std::uint32_t primitiveCount) noexcept {
   return detail::encoderPrimitiveVertexCountFormula(type, primitiveCount);
 }
 
@@ -37,8 +42,13 @@ constexpr std::size_t encoderIndexElementSize(core::IndexType type) noexcept {
 }
 
 enum class DrawFetchCountStatus : std::uint8_t {
-  Qualified, UnknownPrimitiveType, VertexCountOverflow, UnknownIndexType,
-  IndexOffsetOverflow, IndexSizeOverflow, IndexEndOverflow,
+  Qualified,
+  UnknownPrimitiveType,
+  VertexCountOverflow,
+  UnknownIndexType,
+  IndexOffsetOverflow,
+  IndexSizeOverflow,
+  IndexEndOverflow,
 };
 
 struct EncoderDrawCountsQualification {
@@ -57,8 +67,8 @@ struct EncoderIndexExtentQualification {
 // Cold qualification only: reject shapes whose production arithmetic wraps,
 // while using the same formula and the encoder's actual two minimum-one clamps.
 // Rejection does not alter rendering or qualify any complete fetch footprint.
-constexpr EncoderDrawCountsQualification qualifyEncoderDrawCounts(core::PrimitiveType type,
-    std::uint32_t primitiveCount) noexcept {
+constexpr EncoderDrawCountsQualification qualifyEncoderDrawCounts(
+    core::PrimitiveType type, std::uint32_t primitiveCount) noexcept {
   const auto effectivePrimitiveCount = primitiveCount ? primitiveCount : 1u;
   const auto wideVertexCount = detail::encoderPrimitiveVertexCountFormula(
       type, static_cast<std::uint64_t>(effectivePrimitiveCount));
@@ -73,8 +83,8 @@ constexpr EncoderDrawCountsQualification qualifyEncoderDrawCounts(core::Primitiv
 
 // Numeric index-element interval only. Resource size, start/base-vertex,
 // streams, declaration, and actual indexed vertex fetches are separate gates.
-constexpr EncoderIndexExtentQualification qualifyEncoderIndexExtent(core::IndexType type,
-    std::uint64_t firstIndex, std::uint64_t elementCount) noexcept {
+constexpr EncoderIndexExtentQualification qualifyEncoderIndexExtent(
+    core::IndexType type, std::uint64_t firstIndex, std::uint64_t elementCount) noexcept {
   if (type != core::IndexType::UInt16 && type != core::IndexType::UInt32) return {};
   const auto elementBytes = encoderIndexElementSize(type);
   constexpr auto maximum = std::numeric_limits<std::uint64_t>::max();
@@ -84,9 +94,9 @@ constexpr EncoderIndexExtentQualification qualifyEncoderIndexExtent(core::IndexT
     return {.status = DrawFetchCountStatus::IndexSizeOverflow};
   const auto byteOffset = firstIndex * elementBytes;
   const auto byteSize = elementCount * elementBytes;
-  if (byteSize > maximum - byteOffset)
-    return {.status = DrawFetchCountStatus::IndexEndOverflow};
-  return {DrawFetchCountStatus::Qualified, elementBytes, byteOffset, byteSize, byteOffset + byteSize};
+  if (byteSize > maximum - byteOffset) return {.status = DrawFetchCountStatus::IndexEndOverflow};
+  return {DrawFetchCountStatus::Qualified, elementBytes, byteOffset, byteSize,
+          byteOffset + byteSize};
 }
 
-} // namespace dxmt9::encoders
+}  // namespace dxmt9::encoders

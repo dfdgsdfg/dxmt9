@@ -25,7 +25,7 @@ namespace dxmt9::direct_wire {
 std::array<std::uint64_t, 2> directWireUniformUploadBytesForTest() noexcept;
 std::array<std::uint64_t, 3> directWireRenderPassAndGpuStatsForTest() noexcept;
 bool directWireVerifyDirectPsoKeyParityForTest() noexcept;
-}
+}  // namespace dxmt9::direct_wire
 
 namespace {
 using namespace dxmt9;
@@ -62,21 +62,21 @@ Section arraySection(unsigned short kind, const std::array<T, N>& value) {
   append(result.bytes, value);
   return result;
 }
-std::vector<std::byte> state(D9CCommandChunkWireDrawHeader header,
-                            std::vector<Section> sections) {
+std::vector<std::byte> state(D9CCommandChunkWireDrawHeader header, std::vector<Section> sections) {
   std::sort(sections.begin(), sections.end(),
-      [](const Section& a, const Section& b) { return a.kind < b.kind; });
+            [](const Section& a, const Section& b) { return a.kind < b.kind; });
   header.sectionCount = sections.size();
   header.sectionTableOffset = sizeof(header);
-  header.sectionPayloadOffset = sizeof(header) +
-      sections.size() * sizeof(D9CCommandChunkWireSectionDesc);
+  header.sectionPayloadOffset =
+      sizeof(header) + sections.size() * sizeof(D9CCommandChunkWireSectionDesc);
   std::vector<std::byte> result(header.sectionPayloadOffset);
   std::memcpy(result.data(), &header, sizeof(header));
   for (std::size_t i = 0; i < sections.size(); ++i) {
     const auto& s = sections[i];
     result.resize((result.size() + 3) & ~std::size_t{3});
     const D9CCommandChunkWireSectionDesc desc{s.kind, s.elementSize, s.count,
-        static_cast<unsigned>(result.size()), static_cast<unsigned>(s.bytes.size())};
+                                              static_cast<unsigned>(result.size()),
+                                              static_cast<unsigned>(s.bytes.size())};
     std::memcpy(result.data() + sizeof(header) + i * sizeof(desc), &desc, sizeof(desc));
     result.insert(result.end(), s.bytes.begin(), s.bytes.end());
   }
@@ -92,37 +92,50 @@ struct Wire {
   }
   void record(unsigned type, const std::vector<std::byte>& bytes) {
     payload.resize((payload.size() + 3) & ~std::size_t{3});
-    const unsigned first = records.empty() ? 0 :
-        records.back().firstHandle + records.back().handleCount;
+    const unsigned first =
+        records.empty() ? 0 : records.back().firstHandle + records.back().handleCount;
     records.push_back({type, 0, static_cast<unsigned>(payload.size()),
-        static_cast<unsigned>(bytes.size()), first,
-        static_cast<unsigned>(handles.size()) - first, 0, 0});
+                       static_cast<unsigned>(bytes.size()), first,
+                       static_cast<unsigned>(handles.size()) - first, 0, 0});
     payload.insert(payload.end(), bytes.begin(), bytes.end());
   }
-  template <typename T> void record(unsigned type, const T& value) {
+  template <typename T>
+  void record(unsigned type, const T& value) {
     std::vector<std::byte> bytes;
     append(bytes, value);
     record(type, bytes);
   }
   D9CCommandChunkWireHeader header() const {
-    return {2, 48, 32, 16, 48, static_cast<unsigned>(records.size()),
-        static_cast<unsigned>(48 + records.size() * sizeof(records[0])),
-        static_cast<unsigned>(handles.size()),
-        static_cast<unsigned>(48 + records.size() * sizeof(records[0]) +
-            handles.size() * sizeof(handles[0])),
-        static_cast<unsigned>(payload.size()), 0, 0};
+    return {2,
+            48,
+            32,
+            16,
+            48,
+            static_cast<unsigned>(records.size()),
+            static_cast<unsigned>(48 + records.size() * sizeof(records[0])),
+            static_cast<unsigned>(handles.size()),
+            static_cast<unsigned>(48 + records.size() * sizeof(records[0]) +
+                                  handles.size() * sizeof(handles[0])),
+            static_cast<unsigned>(payload.size()),
+            0,
+            0};
   }
   std::vector<std::byte> blob() const {
     const auto h = header();
     std::vector<std::byte> bytes;
     append(bytes, h);
-    for (const auto& r : records) append(bytes, r);
-    for (const auto& entry : handles) append(bytes, entry);
+    for (const auto& r : records)
+      append(bytes, r);
+    for (const auto& entry : handles)
+      append(bytes, entry);
     bytes.insert(bytes.end(), payload.begin(), payload.end());
     return bytes;
   }
 };
-struct Vertex { float x, y, z, rhw; unsigned color; };
+struct Vertex {
+  float x, y, z, rhw;
+  unsigned color;
+};
 struct Fixture {
   D9CFactory* factory = nullptr;
   D9CDevice* device = nullptr;
@@ -136,21 +149,24 @@ struct Fixture {
   Fixture() {
     factory = dxmt9c_factory_create();
     check(factory, "factory");
-    const D9CPresentParams params{
-        .backBufferWidth = kSize, .backBufferHeight = kSize,
-        .backBufferFormat = 21, .backBufferCount = 1, .swapEffect = 1,
-        .windowed = 1, .presentationInterval = 0x80000000u};
+    const D9CPresentParams params{.backBufferWidth = kSize,
+                                  .backBufferHeight = kSize,
+                                  .backBufferFormat = 21,
+                                  .backBufferCount = 1,
+                                  .swapEffect = 1,
+                                  .windowed = 1,
+                                  .presentationInterval = 0x80000000u};
     device = dxmt9c_factory_create_device(factory, 0, &params, 0, nullptr);
     check(device && device->directWireEnabled, "device lane selected explicitly");
     check(upper()->executionLane() == direct_wire::ExecutionLane::DirectWireEncode,
-        "DirectWire sole architecture");
+          "DirectWire sole architecture");
     D9CCommandChunkNegotiation negotiation{};
     negotiation.peSupportedVersions = D9C_COMMAND_CHUNK_CAP_CURRENT;
     negotiation.pePreferredVersion = 2;
     negotiation.peSupportedTransports = 3;
     negotiation.pePreferredTransport = D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1;
     check(dxmt9c_device_negotiate_command_chunk(device, &negotiation) == 0,
-        "negotiate segmented transport");
+          "negotiate segmented transport");
     target = dxmt9c_device_get_render_target(device, 0);
     depth = dxmt9c_device_create_depth_stencil(device, kSize, kSize, 75, 0, 0, 0, nullptr);
     vb = dxmt9c_device_create_vertex_buffer(device, 4 * sizeof(Vertex), 0, 0x44, 0);
@@ -166,10 +182,13 @@ struct Fixture {
     upload(vb, vertices(0xff336699));
   }
   static std::array<Vertex, 4> vertices(unsigned color) {
-    return {{{-1, -1, .5f, 1, color}, {33, -1, .5f, 1, color},
-        {-1, 33, .5f, 1, color}, {33, 33, .5f, 1, color}}};
+    return {{{-1, -1, .5f, 1, color},
+             {33, -1, .5f, 1, color},
+             {-1, 33, .5f, 1, color},
+             {33, 33, .5f, 1, color}}};
   }
-  template <typename T> static void upload(D9CBuffer* b, const T& data) {
+  template <typename T>
+  static void upload(D9CBuffer* b, const T& data) {
     void* p = nullptr;
     check(dxmt9c_buffer_lock(b, 0, sizeof(data), &p, 0) == 0 && p, "buffer lock");
     std::memcpy(p, &data, sizeof(data));
@@ -178,11 +197,14 @@ struct Fixture {
   Device* upper() { return device->dev().upperDevice().get(); }
   void commitAsync(const Wire& wire, bool segmented = false) {
     const auto bytes = wire.blob();
-    const auto valid = d3d9::validateCommandChunk(bytes,
-        {D9C_COMMAND_CHUNK_VERSION, static_cast<unsigned>(wire.records.size()),
-         static_cast<unsigned>(wire.handles.size()), {}});
-    if (!valid.valid()) std::fprintf(stderr, "validation=%u record=%u section=%u\n",
-        unsigned(valid.status), valid.failedRecordIndex, valid.failedSectionIndex);
+    const auto valid =
+        d3d9::validateCommandChunk(bytes, {D9C_COMMAND_CHUNK_VERSION,
+                                           static_cast<unsigned>(wire.records.size()),
+                                           static_cast<unsigned>(wire.handles.size()),
+                                           {}});
+    if (!valid.valid())
+      std::fprintf(stderr, "validation=%u record=%u section=%u\n", unsigned(valid.status),
+                   valid.failedRecordIndex, valid.failedSectionIndex);
     check(valid.valid(), "V2 admitted input");
     int result;
     if (segmented) {
@@ -212,18 +234,17 @@ struct Fixture {
     upper()->flush();
     if (device->directWireEnabled) {
       check(upper()->directEncodeQueue()->progress().completedSeqId > 0,
-          "direct GPU completion progress proof");
+            "direct GPU completion progress proof");
     }
   }
   std::vector<unsigned char> pixels() {
     core::ReadbackPixels result;
     check(upper()->readbackSurface({.source = target->obj->handle()}, result), "Metal readback");
     check(result.pitch >= kSize * 4 && result.bytes.size() >= result.pitch * kSize,
-        "bounded readback");
+          "bounded readback");
     std::vector<unsigned char> bytes(kSize * kSize * 4);
     for (unsigned y = 0; y < kSize; ++y)
-      std::memcpy(bytes.data() + y * kSize * 4,
-          result.bytes.data() + y * result.pitch, kSize * 4);
+      std::memcpy(bytes.data() + y * kSize * 4, result.bytes.data() + y * result.pitch, kSize * 4);
     return bytes;
   }
   ~Fixture() {
@@ -240,41 +261,43 @@ struct Fixture {
 };
 void bind(Wire& w, Fixture& f) {
   const auto rt = w.handle(f.target->wireIdentity);
-  w.record(28, state({}, {
-      section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, rt, 0}),
-      section(9, D9CViewport{0, 0, kSize, kSize, 0, 1}),
-      arraySection(1, std::array<D9CCommandChunkWireRenderState, 4>{{
-          {22, 1}, {137, 0}, {7, 0}, {174, 0}}}),
-      section(2, D9CCommandChunkWireTextureBinding{0, 1, kNull, 0}),
-      arraySection(13, std::array<D9CDrawPacketTextureStageState, 4>{{
-          {0, 1, 2}, {0, 2, 0}, {0, 4, 2}, {0, 5, 0}}}),
-      arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{{
-          {0, 1, kNull, 0}, {1, 1, kNull, 0}}}),
-      section(5, D9CCommandChunkWireVertexInput{1, 0, 0x44, kNull})}));
+  w.record(28, state({}, {section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, rt, 0}),
+                          section(9, D9CViewport{0, 0, kSize, kSize, 0, 1}),
+                          arraySection(1,
+                                       std::array<D9CCommandChunkWireRenderState, 4>{
+                                           {{22, 1}, {137, 0}, {7, 0}, {174, 0}}}),
+                          section(2, D9CCommandChunkWireTextureBinding{0, 1, kNull, 0}),
+                          arraySection(13,
+                                       std::array<D9CDrawPacketTextureStageState, 4>{
+                                           {{0, 1, 2}, {0, 2, 0}, {0, 4, 2}, {0, 5, 0}}}),
+                          arraySection(4,
+                                       std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                           {{0, 1, kNull, 0}, {1, 1, kNull, 0}}}),
+                          section(5, D9CCommandChunkWireVertexInput{1, 0, 0x44, kNull})}));
 }
-void clear(Wire& w, unsigned flags, unsigned color, float z = 1,
-           unsigned stencil = 0, bool partial = false) {
+void clear(Wire& w, unsigned flags, unsigned color, float z = 1, unsigned stencil = 0,
+           bool partial = false) {
   std::vector<std::byte> bytes;
-  append(bytes, D9CCommandChunkWireClear{flags, color, z, stencil,
-      partial ? 1u : 0u, sizeof(D9CCommandChunkWireClear)});
+  append(bytes, D9CCommandChunkWireClear{flags, color, z, stencil, partial ? 1u : 0u,
+                                         sizeof(D9CCommandChunkWireClear)});
   if (partial) append(bytes, D9CRect{4, 4, 12, 12});
   w.record(20, bytes);
 }
-void draw(Wire& w, Fixture& f, unsigned opcode = 3, unsigned color = 0xff336699,
-          bool fan = false, bool wide = false) {
+void draw(Wire& w, Fixture& f, unsigned opcode = 3, unsigned color = 0xff336699, bool fan = false,
+          bool wide = false) {
   D9CCommandChunkWireDrawHeader h{};
   h.primitiveType = fan ? 6 : 4;
   h.primitiveCount = 1;
   std::vector<Section> sections;
   if (opcode == 1 || opcode == 2) {
     const auto vb = w.handle(f.vb->wireIdentity);
-    sections.push_back(section(3, D9CCommandChunkWireStreamBinding{
-        0, 1, vb, 0, sizeof(Vertex), 1, 0}));
+    sections.push_back(
+        section(3, D9CCommandChunkWireStreamBinding{0, 1, vb, 0, sizeof(Vertex), 1, 0}));
   } else {
     h.stride = sizeof(Vertex);
     const auto vertices = Fixture::vertices(color);
-    sections.push_back(arraySection(25,
-        std::array<Vertex, 3>{vertices[0], vertices[1], vertices[2]}));
+    sections.push_back(
+        arraySection(25, std::array<Vertex, 3>{vertices[0], vertices[1], vertices[2]}));
     // UP data is a byte array, not a vertex-element section.
     sections.back().elementSize = 1;
     sections.back().count = sections.back().bytes.size();
@@ -286,8 +309,10 @@ void draw(Wire& w, Fixture& f, unsigned opcode = 3, unsigned color = 0xff336699,
       sections.push_back(section(6, D9CCommandChunkWireIndexBinding{1, ib}));
     } else {
       h.indexFormat = wide ? 102 : 101;
-      if (wide) sections.push_back(arraySection(24, std::array<unsigned, 3>{0, 1, 2}));
-      else sections.push_back(arraySection(24, std::array<unsigned short, 3>{0, 1, 2}));
+      if (wide)
+        sections.push_back(arraySection(24, std::array<unsigned, 3>{0, 1, 2}));
+      else
+        sections.push_back(arraySection(24, std::array<unsigned short, 3>{0, 1, 2}));
       sections.back().elementSize = 1;
       sections.back().count = sections.back().bytes.size();
     }
@@ -296,29 +321,32 @@ void draw(Wire& w, Fixture& f, unsigned opcode = 3, unsigned color = 0xff336699,
 }
 std::uint64_t hash(std::span<const unsigned char> bytes) {
   std::uint64_t h = 14695981039346656037ull;
-  for (auto b : bytes) { h ^= b; h *= 1099511628211ull; }
+  for (auto b : bytes) {
+    h ^= b;
+    h *= 1099511628211ull;
+  }
   return h;
 }
 unsigned scenarios = 0;
-std::vector<unsigned char> verify(const char* name, Fixture& direct,
-    const Wire& wire, bool segmented = false) {
+std::vector<unsigned char> verify(const char* name, Fixture& direct, const Wire& wire,
+                                  bool segmented = false) {
   direct.submit(wire, segmented);
   const auto pixels = direct.pixels();
   check(pixels.size() == kSize * kSize * 4, "complete active pixel rows");
   ++scenarios;
   std::printf("PASS: %s directHash=%016llx completedSeq=%llu\n", name,
-      static_cast<unsigned long long>(hash(pixels)),
-      static_cast<unsigned long long>(direct.upper()->directEncodeQueue()->progress().completedSeqId));
+              static_cast<unsigned long long>(hash(pixels)),
+              static_cast<unsigned long long>(
+                  direct.upper()->directEncodeQueue()->progress().completedSeqId));
   return pixels;
 }
-void pixel(const std::vector<unsigned char>& bytes, unsigned x, unsigned y,
-    unsigned color) {
+void pixel(const std::vector<unsigned char>& bytes, unsigned x, unsigned y, unsigned color) {
   const auto i = (y * kSize + x) * 4;
-  check(bytes[i] == (color & 255) && bytes[i+1] == ((color >> 8) & 255) &&
-      bytes[i+2] == ((color >> 16) & 255) && bytes[i+3] == (color >> 24),
-      "deterministic expected BGRA pixel");
+  check(bytes[i] == (color & 255) && bytes[i + 1] == ((color >> 8) & 255) &&
+            bytes[i + 2] == ((color >> 16) & 255) && bytes[i + 3] == (color >> 24),
+        "deterministic expected BGRA pixel");
 }
-} // namespace
+}  // namespace
 int main() {
   setenv("DXMT_PERF_COUNTERS", "1", 1);
   try {
@@ -328,7 +356,8 @@ int main() {
       std::printf("Metal GPU: %s\n", metal.name.UTF8String);
       [metal release];
       for (const char* name : {"DXMT9_CPU_READY_TAPE", "DXMT9_RENDER_TAPE_CAPTURE",
-          "DXMT_TRACE_RENDER", "DXMT9_RENDER_PARTITION_MODE"}) unsetenv(name);
+                               "DXMT_TRACE_RENDER", "DXMT9_RENDER_PARTITION_MODE"})
+        unsetenv(name);
       setenv("DXMT9_OFFLOAD_COMMIT_REPLAY", "0", 1);
       setenv("DXMT9_METAL_OCCLUSION", "1", 1);
       {
@@ -336,22 +365,26 @@ int main() {
         // No RT/DS/viewport/scissor sections: CreateDevice must supply them.
         const auto render = [&](unsigned color, unsigned clearFlags) {
           Wire w;
-          w.record(28, state({}, {
-              arraySection(1, std::array<D9CCommandChunkWireRenderState, 2>{{
-                  {22, 1}, {137, 0}}}),
-              section(5, D9CCommandChunkWireVertexInput{1, 0, 0x44, kNull})}));
+          w.record(
+              28,
+              state({}, {arraySection(
+                             1, std::array<D9CCommandChunkWireRenderState, 2>{{{22, 1}, {137, 0}}}),
+                         section(5, D9CCommandChunkWireVertexInput{1, 0, 0x44, kNull})}));
           clear(w, clearFlags, 0xff102030);
           draw(w, implicit, 3, color);
           implicit.submit(w);
           pixel(implicit.pixels(), 0, 0, color);
           const auto seq = implicit.upper()->directEncodeQueue()->progress().completedSeqId;
-          check(implicit.upper()->pool()->findSurface(implicit.target->obj->handle().value)
-              ->lastUsedSeqId == seq, "implicit RT stamped without wire handle");
+          check(implicit.upper()
+                        ->pool()
+                        ->findSurface(implicit.target->obj->handle().value)
+                        ->lastUsedSeqId == seq,
+                "implicit RT stamped without wire handle");
         };
         render(0xff336699, 1);
         for (unsigned i = 0; i < 2; ++i) {
-          auto* next = dxmt9c_device_create_render_target(implicit.device,
-              kSize, kSize, 21, 0, 0, 0, nullptr);
+          auto* next = dxmt9c_device_create_render_target(implicit.device, kSize, kSize, 21, 0, 0,
+                                                          0, nullptr);
           check(next, "replacement implicit target");
           direct_wire::DirectEncodeDefaults defaults;
           defaults.renderTarget0 = next->obj->handle();
@@ -363,43 +396,48 @@ int main() {
           implicit.target = next;
           render(i ? 0xff996633 : 0xff669933, 3);
           const auto seq = implicit.upper()->directEncodeQueue()->progress().completedSeqId;
-          check(implicit.upper()->pool()->findSurface(defaults.depthStencil.value)
-              ->lastUsedSeqId == seq, "implicit DS stamped without wire handle");
+          check(implicit.upper()->pool()->findSurface(defaults.depthStencil.value)->lastUsedSeqId ==
+                    seq,
+                "implicit DS stamped without wire handle");
         }
-        const D9CPresentParams params{
-            .backBufferWidth = kSize, .backBufferHeight = kSize,
-            .backBufferFormat = 21, .backBufferCount = 1, .swapEffect = 1,
-            .windowed = 1, .enableAutoDepthStencil = 1,
-            .autoDepthStencilFormat = 75, .presentationInterval = 0x80000000u};
+        const D9CPresentParams params{.backBufferWidth = kSize,
+                                      .backBufferHeight = kSize,
+                                      .backBufferFormat = 21,
+                                      .backBufferCount = 1,
+                                      .swapEffect = 1,
+                                      .windowed = 1,
+                                      .enableAutoDepthStencil = 1,
+                                      .autoDepthStencilFormat = 75,
+                                      .presentationInterval = 0x80000000u};
         for (unsigned ex = 0; ex < 2; ++ex) {
           dxmt9c_surface_release(implicit.target);
           implicit.target = nullptr;
-          check((ex ? dxmt9c_device_reset_ex(implicit.device, &params, nullptr) :
-              dxmt9c_device_reset(implicit.device, &params)) == 0, "implicit reset");
+          check((ex ? dxmt9c_device_reset_ex(implicit.device, &params, nullptr)
+                    : dxmt9c_device_reset(implicit.device, &params)) == 0,
+                "implicit reset");
           implicit.target = dxmt9c_device_get_render_target(implicit.device, 0);
           check(implicit.target, "reset backbuffer");
           render(ex ? 0xff996699 : 0xff663399, 3);
           const auto defaults = directEncodeDefaultsFromDevice(implicit.device->dev());
           check(bool(defaults.depthStencil), "reset auto depth stencil");
-          check(implicit.upper()->pool()->findSurface(defaults.depthStencil.value)
-              ->lastUsedSeqId == implicit.upper()->directEncodeQueue()->progress().completedSeqId,
-              "reset auto depth stencil stamped");
+          check(implicit.upper()->pool()->findSurface(defaults.depthStencil.value)->lastUsedSeqId ==
+                    implicit.upper()->directEncodeQueue()->progress().completedSeqId,
+                "reset auto depth stencil stamped");
         }
       }
       Fixture direct;
       {
         // GT1 bloom: the full-size depth surface remains bound across smaller
         // color targets. D3D9 requires coverage, not equal dimensions.
-        auto* largeDepth = dxmt9c_device_create_depth_stencil(direct.device,
-            kSize * 2, kSize * 2, 75, 0, 0, 0, nullptr);
+        auto* largeDepth = dxmt9c_device_create_depth_stencil(direct.device, kSize * 2, kSize * 2,
+                                                              75, 0, 0, 0, nullptr);
         check(largeDepth, "larger GT1 depth surface");
         Wire w;
         bind(w, direct);
         const auto ds = w.handle(largeDepth->wireIdentity);
-        w.record(28, state({}, {
-            section(8, D9CCommandChunkWireDepthStencilBinding{1, ds}),
-            arraySection(1, std::array<D9CCommandChunkWireRenderState, 2>{{
-                {7, 1}, {14, 1}}})}));
+        w.record(28, state({}, {section(8, D9CCommandChunkWireDepthStencilBinding{1, ds}),
+                                arraySection(1, std::array<D9CCommandChunkWireRenderState, 2>{
+                                                    {{7, 1}, {14, 1}}})}));
         clear(w, 3, 0xff102030, .75f);
         draw(w, direct, 1, 0xff336699, true);
         direct.submit(w);
@@ -407,43 +445,41 @@ int main() {
         dxmt9c_surface_release(largeDepth);
         // Restore the depth binding before subsequent fixtures.
         Wire restore;
-        restore.record(28, state({}, {
-            section(8, D9CCommandChunkWireDepthStencilBinding{1, kNull})}));
+        restore.record(28,
+                       state({}, {section(8, D9CCommandChunkWireDepthStencilBinding{1, kNull})}));
         direct.submit(restore);
       }
       {
         // Grow a live VS prefix without a constant write, then exercise a
         // dynamically indexed read from the same bank under Metal validation.
         Fixture constantsFixture;
-        const std::array<unsigned, 12> vsSmall{
-            0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000,
-            0x03000014, 0xc00f0000, 0x90e40000, 0xa0e40000,
-            0x02000001, 0xd00f0000, 0xa0e40003, 0xffff};
+        const std::array<unsigned, 12> vsSmall{0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000,
+                                               0x03000014, 0xc00f0000, 0x90e40000, 0xa0e40000,
+                                               0x02000001, 0xd00f0000, 0xa0e40003, 0xffff};
         auto vsLarge = vsSmall;
         vsLarge[10] = 0xa0e4000f;
-        const std::array<unsigned, 16> vsIndexed{
-            0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000,
-            0x03000014, 0xc00f0000, 0x90e40000, 0xa0e40000,
-            0x0200002e, 0xb0010000, 0xa0000004,
-            0x03000001, 0xd00f0000, 0xa0e42000, 0xb0000000, 0xffff};
-        const std::array<unsigned, 8> psCode{
-            0xffff0200, 0x0200001f, 0x8000000a, 0x900f0000,
-            0x02000001, 0x800f0800, 0x90e40000, 0xffff};
+        const std::array<unsigned, 16> vsIndexed{0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000,
+                                                 0x03000014, 0xc00f0000, 0x90e40000, 0xa0e40000,
+                                                 0x0200002e, 0xb0010000, 0xa0000004, 0x03000001,
+                                                 0xd00f0000, 0xa0e42000, 0xb0000000, 0xffff};
+        const std::array<unsigned, 8> psCode{0xffff0200, 0x0200001f, 0x8000000a, 0x900f0000,
+                                             0x02000001, 0x800f0800, 0x90e40000, 0xffff};
         auto* small = dxmt9c_device_create_vertex_shader(constantsFixture.device, vsSmall.data());
         auto* large = dxmt9c_device_create_vertex_shader(constantsFixture.device, vsLarge.data());
-        auto* indexed = dxmt9c_device_create_vertex_shader(constantsFixture.device, vsIndexed.data());
+        auto* indexed =
+            dxmt9c_device_create_vertex_shader(constantsFixture.device, vsIndexed.data());
         auto* ps = dxmt9c_device_create_pixel_shader(constantsFixture.device, psCode.data());
         check(small && large && indexed && ps, "constant-prefix shader variants");
         Wire w;
         bind(w, constantsFixture);
         clear(w, 1, 0xff102030);
         const auto psHandle = w.handle(ps->wireIdentity);
-        w.record(28, state({}, {section(4,
-            D9CCommandChunkWireShaderBinding{1, 1, psHandle, 0}),
-            section(5, D9CCommandChunkWireVertexInput{1, 0, 0x002, kNull}),
-            section(1, D9CCommandChunkWireRenderState{174, 1})}));
+        w.record(28, state({}, {section(4, D9CCommandChunkWireShaderBinding{1, 1, psHandle, 0}),
+                                section(5, D9CCommandChunkWireVertexInput{1, 0, 0x002, kNull}),
+                                section(1, D9CCommandChunkWireRenderState{174, 1})}));
         std::array<std::array<float, 4>, 16> values{};
-        for (unsigned i = 0; i < 4; ++i) values[i][i] = 1;
+        for (unsigned i = 0; i < 4; ++i)
+          values[i][i] = 1;
         values[4][0] = 15;
         values[15] = {1, 0, 0, 1};
         std::vector<std::byte> payload;
@@ -456,38 +492,36 @@ int main() {
           h.primitiveType = 4;
           h.primitiveCount = 1;
           h.stride = 3 * sizeof(float);
-          auto vertices = arraySection(25, std::array<float, 9>{
-              -1, -1, .5f, 3, -1, .5f, -1, 3, .5f});
+          auto vertices =
+              arraySection(25, std::array<float, 9>{-1, -1, .5f, 3, -1, .5f, -1, 3, .5f});
           vertices.elementSize = 1;
           vertices.count = vertices.bytes.size();
-          w.record(3, state(h, {section(4,
-              D9CCommandChunkWireShaderBinding{0, 1, handle, 0}),
-              section(10, D9CRect{static_cast<int>(left), 0,
-                  static_cast<int>(right), kSize}), std::move(vertices)}));
+          w.record(3, state(h, {section(4, D9CCommandChunkWireShaderBinding{0, 1, handle, 0}),
+                                section(10, D9CRect{static_cast<int>(left), 0,
+                                                    static_cast<int>(right), kSize}),
+                                std::move(vertices)}));
         };
         emit(small, 0, 4);
-        emit(large, 4, 10); // No intervening constant write.
+        emit(large, 4, 10);  // No intervening constant write.
         emit(indexed, 10, kSize);
         const auto pixels = verify("constant-prefix-growth-and-indexed-read", constantsFixture, w);
         pixel(pixels, 2, 8, 0xff000000);
         pixel(pixels, 7, 8, 0xffff0000);
         pixel(pixels, 13, 8, 0xffff0000);
-        for (auto* shader : {small, large, indexed, ps}) dxmt9c_shader_release(shader);
+        for (auto* shader : {small, large, indexed, ps})
+          dxmt9c_shader_release(shader);
       }
       {
         // High DEF registers are immutable locals, not host upload bounds.
         // Both stages also read c0; the pixel result depends on all four values.
         Fixture literals;
         const std::array<unsigned, 18> vsCode{
-            0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000,
-            0x05000051, 0xa00f00c8, 0x3f000000, 0x3f000000, 0x3f000000, 0x3f000000,
-            0x02000001, 0xc00f0000, 0x90e40000,
-            0x03000005, 0xd00f0000, 0xa0e40000, 0xa0e400c8,
-            0x0000ffff};
+            0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000, 0x05000051, 0xa00f00c8,
+            0x3f000000, 0x3f000000, 0x3f000000, 0x3f000000, 0x02000001, 0xc00f0000,
+            0x90e40000, 0x03000005, 0xd00f0000, 0xa0e40000, 0xa0e400c8, 0x0000ffff};
         const std::array<unsigned, 19> psCode{
-            0xffff0200, 0x0200001f, 0x8000000a, 0x900f0000,
-            0x05000051, 0xa00f001f, 0x3e800000, 0x3e800000, 0x3e800000, 0x3e800000,
-            0x03000002, 0x800f0000, 0x90e40000, 0xa0e40000,
+            0xffff0200, 0x0200001f, 0x8000000a, 0x900f0000, 0x05000051, 0xa00f001f, 0x3e800000,
+            0x3e800000, 0x3e800000, 0x3e800000, 0x03000002, 0x800f0000, 0x90e40000, 0xa0e40000,
             0x03000002, 0x800f0800, 0x80e40000, 0xa0e4001f, 0xffff};
         auto* vs = dxmt9c_device_create_vertex_shader(literals.device, vsCode.data());
         auto* ps = dxmt9c_device_create_pixel_shader(literals.device, psCode.data());
@@ -497,10 +531,10 @@ int main() {
         clear(w, 1, 0xff102030);
         const auto vsHandle = w.handle(vs->wireIdentity);
         const auto psHandle = w.handle(ps->wireIdentity);
-        w.record(28, state({}, {
-            arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{{
-                {0, 1, vsHandle, 0}, {1, 1, psHandle, 0}}}),
-            section(5, D9CCommandChunkWireVertexInput{1, 0, 0x002, kNull})}));
+        w.record(28, state({}, {arraySection(4,
+                                             std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                                 {{0, 1, vsHandle, 0}, {1, 1, psHandle, 0}}}),
+                                section(5, D9CCommandChunkWireVertexInput{1, 0, 0x002, kNull})}));
         std::vector<std::byte> constants;
         append(constants, D9CCommandChunkWireSetConst{0, 1});
         append(constants, std::array<float, 4>{.5f, .5f, .5f, 1});
@@ -513,8 +547,7 @@ int main() {
         h.primitiveType = 4;
         h.primitiveCount = 1;
         h.stride = 3 * sizeof(float);
-        auto vertices = arraySection(25, std::array<float, 9>{
-            -1, -1, .5f, 3, -1, .5f, -1, 3, .5f});
+        auto vertices = arraySection(25, std::array<float, 9>{-1, -1, .5f, 3, -1, .5f, -1, 3, .5f});
         vertices.elementSize = 1;
         vertices.count = vertices.bytes.size();
         w.record(3, state(h, {std::move(vertices)}));
@@ -526,12 +559,14 @@ int main() {
         const auto vsBytes = after[0] - before[0];
         const auto psBytes = after[1] - before[1];
         std::printf("DEF host uploads: VS=%llu PS=%llu bytes\n",
-            static_cast<unsigned long long>(vsBytes), static_cast<unsigned long long>(psBytes));
+                    static_cast<unsigned long long>(vsBytes),
+                    static_cast<unsigned long long>(psBytes));
         check(psBytes > 0 && psBytes <= 64, "PS c31 DEF excluded from host upload");
         check(vsBytes > 0 && vsBytes <= 64, "VS c200 DEF excluded from host upload");
         // Ignore the rasterization boundary affected by the D3D9 half-pixel fixup.
         for (unsigned y = 1; y + 1 < kSize; ++y)
-          for (unsigned x = 1; x + 1 < kSize; ++x) pixel(pixels, x, y, 0xffff80ff);
+          for (unsigned x = 1; x + 1 < kSize; ++x)
+            pixel(pixels, x, y, 0xffff80ff);
         dxmt9c_shader_release(vs);
         dxmt9c_shader_release(ps);
       }
@@ -540,19 +575,16 @@ int main() {
         // and same-shape texture swaps in one encoder. Stripe readback retains
         // every intermediate result rather than observing only the final draw.
         const std::array<unsigned, 19> psCode{
-            0xffff0200, 0x0200001f, 0x80000000, 0xb0030000,
-            0x0200001f, 0x90000000, 0xa00f0800,
-            0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40800,
-            0x03000005, 0x800f0000, 0x80e40000, 0xa0e40000,
-            0x02000001, 0x800f0800, 0x80e40000, 0xffff};
-        const std::array<unsigned, 11> vsCode{
-            0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000,
-            0x02000001, 0xc00f0000, 0x90e40000,
-            0x02000001, 0xe00f0000, 0xa0e40001, 0xffff};
+            0xffff0200, 0x0200001f, 0x80000000, 0xb0030000, 0x0200001f, 0x90000000, 0xa00f0800,
+            0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40800, 0x03000005, 0x800f0000, 0x80e40000,
+            0xa0e40000, 0x02000001, 0x800f0800, 0x80e40000, 0xffff};
+        const std::array<unsigned, 11> vsCode{0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000,
+                                              0x02000001, 0xc00f0000, 0x90e40000, 0x02000001,
+                                              0xe00f0000, 0xa0e40001, 0xffff};
         // add oPos,v0,c0 (c0 is zero), then preserve constant texcoords.
         const std::vector<unsigned> vsCodeB{0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000,
-            0x03000002, 0xc00f0000, 0x90e40000, 0xa0e40000,
-            0x02000001, 0xe00f0000, 0xa0e40001, 0xffff};
+                                            0x03000002, 0xc00f0000, 0x90e40000, 0xa0e40000,
+                                            0x02000001, 0xe00f0000, 0xa0e40001, 0xffff};
         auto* vsA = dxmt9c_device_create_vertex_shader(direct.device, vsCode.data());
         auto* vsB = dxmt9c_device_create_vertex_shader(direct.device, vsCodeB.data());
         auto* psA = dxmt9c_device_create_pixel_shader(direct.device, psCode.data());
@@ -576,12 +608,12 @@ int main() {
         const auto vs = w.handle(vsA->wireIdentity);
         const auto ps = w.handle(psA->wireIdentity);
         const auto tex = w.handle(textures[0]->wireIdentity);
-        w.record(28, state({}, {
-            arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{{
-                {0, 1, vs, 0}, {1, 1, ps, 0}}}),
-            section(2, D9CCommandChunkWireTextureBinding{0, 1, tex, 0}),
-            section(5, D9CCommandChunkWireVertexInput{1, 0, 0x144, kNull}),
-            section(14, D9CDrawPacketSamplerState{0, 1, 3})}));
+        w.record(28, state({}, {arraySection(4,
+                                             std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                                 {{0, 1, vs, 0}, {1, 1, ps, 0}}}),
+                                section(2, D9CCommandChunkWireTextureBinding{0, 1, tex, 0}),
+                                section(5, D9CCommandChunkWireVertexInput{1, 0, 0x144, kNull}),
+                                section(14, D9CDrawPacketSamplerState{0, 1, 3})}));
         std::vector<std::byte> constants;
         append(constants, D9CCommandChunkWireSetConst{0, 2});
         append(constants, std::array<float, 8>{0, 0, 0, 0, .5f, .5f, 0, 1});
@@ -590,58 +622,67 @@ int main() {
         append(constants, D9CCommandChunkWireSetConst{0, 1});
         append(constants, std::array<float, 4>{1, 1, 1, 1});
         w.record(17, constants);
-        struct TexVertex { float x, y, z, w; unsigned color; float u, v; };
+        struct TexVertex {
+          float x, y, z, w;
+          unsigned color;
+          float u, v;
+        };
         const auto emit = [&](Wire& wire) {
           D9CCommandChunkWireDrawHeader h{};
-          h.primitiveType = 4; h.primitiveCount = 1; h.stride = sizeof(TexVertex);
-          auto vertices = arraySection(25, std::array<TexVertex, 3>{{
-              {-1, -1, .5f, 1, 0xffffffff, 0, 0},
-              {3, -1, .5f, 1, 0xffffffff, 0, 0},
-              {-1, 3, .5f, 1, 0xffffffff, 0, 0}}});
-          vertices.elementSize = 1; vertices.count = vertices.bytes.size();
+          h.primitiveType = 4;
+          h.primitiveCount = 1;
+          h.stride = sizeof(TexVertex);
+          auto vertices =
+              arraySection(25, std::array<TexVertex, 3>{{{-1, -1, .5f, 1, 0xffffffff, 0, 0},
+                                                         {3, -1, .5f, 1, 0xffffffff, 0, 0},
+                                                         {-1, 3, .5f, 1, 0xffffffff, 0, 0}}});
+          vertices.elementSize = 1;
+          vertices.count = vertices.bytes.size();
           wire.record(3, state(h, {vertices}));
         };
         for (unsigned step = 0; step < 4; ++step) {
           if (step == 1) {
             const auto nextVs = w.handle(vsB->wireIdentity);
             const auto nextPs = w.handle(psB->wireIdentity);
-            w.record(28, state({}, {arraySection(4,
-                std::array<D9CCommandChunkWireShaderBinding, 2>{{
-                    {0, 1, nextVs, 0}, {1, 1, nextPs, 0}}})}));
+            w.record(28, state({}, {arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                                        {{0, 1, nextVs, 0}, {1, 1, nextPs, 0}}})}));
           }
           if (step == 2 || step == 3) {
             const auto next = w.handle(textures[step == 2 ? 1 : 0]->wireIdentity);
             w.record(28, state({}, {section(2, D9CCommandChunkWireTextureBinding{0, 1, next, 0})}));
           }
-          w.record(28, state({}, {
-              section(1, D9CCommandChunkWireRenderState{174, 1}),
-              section(10, D9CRect{int(step * 4), 0, int(step * 4 + 4), int(kSize)})}));
+          w.record(
+              28,
+              state({}, {section(1, D9CCommandChunkWireRenderState{174, 1}),
+                         section(10, D9CRect{int(step * 4), 0, int(step * 4 + 4), int(kSize)})}));
           emit(w);
         }
         const auto bytes = verify("program-switch-preserves-resources-texture-A-B-A", direct, w);
-        for (unsigned step = 0; step < 4; ++step) pixel(bytes, step * 4 + 1, 8, colors[step == 2]);
+        for (unsigned step = 0; step < 4; ++step)
+          pixel(bytes, step * 4 + 1, 8, colors[step == 2]);
         // Color -> depth -> color changes the sampled texture ABI while
         // keeping the shader bytecode and all constant banks unchanged.
-        auto* depthTexture = dxmt9c_device_create_texture(direct.device, kSize, kSize, 1,
-            2, 0x5a544e49, 0);
+        auto* depthTexture =
+            dxmt9c_device_create_texture(direct.device, kSize, kSize, 1, 2, 0x5a544e49, 0);
         check(depthTexture, "INTZ shape-transition texture");
         auto* depthSurface = dxmt9c_texture_get_surface_level(depthTexture, 0);
         check(depthSurface, "INTZ surface");
         Wire initDepth;
         const auto depthHandle = initDepth.handle(depthSurface->wireIdentity);
-        initDepth.record(28, state({}, {section(8,
-            D9CCommandChunkWireDepthStencilBinding{1, depthHandle})}));
+        initDepth.record(
+            28, state({}, {section(8, D9CCommandChunkWireDepthStencilBinding{1, depthHandle})}));
         clear(initDepth, 2, 0, 1.0f);
-        initDepth.record(28, state({}, {section(8,
-            D9CCommandChunkWireDepthStencilBinding{1, kNull})}));
+        initDepth.record(28,
+                         state({}, {section(8, D9CCommandChunkWireDepthStencilBinding{1, kNull})}));
         direct.submit(initDepth);
         Wire shapes;
         clear(shapes, 1, 0xff102030);
         for (unsigned step = 0; step < 2; ++step) {
           const auto texture = shapes.handle((step ? textures[0] : depthTexture)->wireIdentity);
-          shapes.record(28, state({}, {
-              section(2, D9CCommandChunkWireTextureBinding{0, 1, texture, 0}),
-              section(10, D9CRect{int(step * 8), 0, int(step * 8 + 8), int(kSize)})}));
+          shapes.record(
+              28,
+              state({}, {section(2, D9CCommandChunkWireTextureBinding{0, 1, texture, 0}),
+                         section(10, D9CRect{int(step * 8), 0, int(step * 8 + 8), int(kSize)})}));
           emit(shapes);
         }
         const auto shapePixels = verify("programmable-2D-depth-2D-reselection", direct, shapes);
@@ -653,10 +694,11 @@ int main() {
         // retain the clear while the right half uses the preserved texture.
         Wire clip;
         clear(clip, 1, 0xff102030);
-        clip.record(28, state({}, {
-            arraySection(1, std::array<D9CCommandChunkWireRenderState, 3>{{
-                {136, 1}, {152, 1}, {174, 0}}}),
-            section(12, D9CCommandChunkWireClipPlane{0, 0, {1, 0, 0, 0.5f}})}));
+        clip.record(28,
+                    state({}, {arraySection(1,
+                                            std::array<D9CCommandChunkWireRenderState, 3>{
+                                                {{136, 1}, {152, 1}, {174, 0}}}),
+                               section(12, D9CCommandChunkWireClipPlane{0, 0, {1, 0, 0, 0.5f}})}));
         emit(clip);
         const auto clipped = verify("programmable-VS-halfpixel-clip-tail", direct, clip);
         pixel(clipped, 3, 8, 0xff102030);
@@ -665,8 +707,10 @@ int main() {
         restore.record(28, state({}, {section(1, D9CCommandChunkWireRenderState{152, 0})}));
         bind(restore, direct);
         direct.submit(restore);
-        for (auto* texture : textures) dxmt9c_texture_release(texture);
-        for (auto* shader : {vsA, vsB, psA, psB}) dxmt9c_shader_release(shader);
+        for (auto* texture : textures)
+          dxmt9c_texture_release(texture);
+        for (auto* shader : {vsA, vsB, psA, psB})
+          dxmt9c_shader_release(shader);
       }
       for (unsigned opcode : {3u, 1u, 2u, 4u}) {
         for (bool fan : {false, true}) {
@@ -674,18 +718,18 @@ int main() {
           bind(b, direct);
           clear(b, 1, 0xff102030);
           draw(b, direct, opcode, 0xff336699, fan);
-          const auto label = std::string("draw-") + std::to_string(opcode) + (fan ? "-fan" : "-list");
+          const auto label =
+              std::string("draw-") + std::to_string(opcode) + (fan ? "-fan" : "-list");
           const auto bytes = verify(label.c_str(), direct, b, opcode == 4);
           check(bytes[0] == 0x99 && bytes[1] == 0x66 && bytes[2] == 0x33 && bytes[3] == 0xff,
-              "known FFP diffuse pixel rejects a vacuous black image");
+                "known FFP diffuse pixel rejects a vacuous black image");
         }
       }
       {
         // Bounded A/B/A refinement oracle: compare partial-dirty draws in
         // one pass against re-projecting the complete binding state each draw.
         // Each stripe preserves an intermediate observation, not just the tail.
-        const std::array<unsigned, 5> code{
-            0xffff0200, 0x02000001, 0x800f0800, 0xa0e40000, 0xffff};
+        const std::array<unsigned, 5> code{0xffff0200, 0x02000001, 0x800f0800, 0xa0e40000, 0xffff};
         auto* ps = dxmt9c_device_create_pixel_shader(direct.device, code.data());
         check(ps, "partial-dirty pixel shader");
         std::vector<unsigned char> reference;
@@ -700,33 +744,39 @@ int main() {
             const bool programmable = step >= 2 && step < 6;
             if (full || step == 0 || step == 2 || step == 6) {
               const auto shader = programmable ? w.handle(ps->wireIdentity) : kNull;
-              w.record(28, state({}, {section(4,
-                  D9CCommandChunkWireShaderBinding{1, 1, shader, 0})}));
+              w.record(28,
+                       state({}, {section(4, D9CCommandChunkWireShaderBinding{1, 1, shader, 0})}));
             }
             if (full || step == 0 || step == 4 || step == 5)
-              w.record(28, state({}, {section(14,
-                  D9CDrawPacketSamplerState{0, 5, step == 4 ? 2u : 1u})}));
+              w.record(
+                  28,
+                  state({}, {section(14, D9CDrawPacketSamplerState{0, 5, step == 4 ? 2u : 1u})}));
             std::vector<std::byte> constants;
             append(constants, D9CCommandChunkWireSetConst{0, 1});
-            append(constants, step == 3 ? std::array<float, 4>{0, 1, 0, 1} :
-                std::array<float, 4>{1, 0, 0, 1});
+            append(constants,
+                   step == 3 ? std::array<float, 4>{0, 1, 0, 1} : std::array<float, 4>{1, 0, 0, 1});
             if (full || step == 2 || step == 3 || step == 4) w.record(17, constants);
-            w.record(28, state({}, {
-                section(1, D9CCommandChunkWireRenderState{174, 1}),
-                section(10, D9CRect{int(step * 2), 0, int(step * 2 + 2), int(kSize)})}));
-            if (full || step == 0) draw(w, direct, 1);
+            w.record(
+                28,
+                state({}, {section(1, D9CCommandChunkWireRenderState{174, 1}),
+                           section(10, D9CRect{int(step * 2), 0, int(step * 2 + 2), int(kSize)})}));
+            if (full || step == 0)
+              draw(w, direct, 1);
             else {
               D9CCommandChunkWireDrawHeader h{};
-              h.primitiveType = 4; h.primitiveCount = 1;
+              h.primitiveType = 4;
+              h.primitiveCount = 1;
               w.record(1, state(h, {}));
             }
           }
           auto bytes = verify(full ? "partial-dirty-reference" : "partial-dirty-cached", direct, w);
           for (unsigned step = 0; step < 8; ++step)
-            pixel(bytes, step * 2, 0, step < 2 || step >= 6 ? 0xff336699 :
-                (step == 3 ? 0xff00ff00 : 0xffff0000));
-          if (full) reference = std::move(bytes);
-          else check(bytes == reference, "partial-dirty full-state pixel parity");
+            pixel(bytes, step * 2, 0,
+                  step < 2 || step >= 6 ? 0xff336699 : (step == 3 ? 0xff00ff00 : 0xffff0000));
+          if (full)
+            reference = std::move(bytes);
+          else
+            check(bytes == reference, "partial-dirty full-state pixel parity");
         }
         dxmt9c_shader_release(ps);
       }
@@ -744,22 +794,19 @@ int main() {
           clear(w, 1, 0xff102030);
           if (mode == 0) clear(w, 1, 0xffabcdef, 1, 0, true);
           if (mode == 1) {
-            w.record(28, state({}, {
-                section(1, D9CCommandChunkWireRenderState{174, 1}),
-                section(10, D9CRect{4, 4, 12, 12})}));
+            w.record(28, state({}, {section(1, D9CCommandChunkWireRenderState{174, 1}),
+                                    section(10, D9CRect{4, 4, 12, 12})}));
             clear(w, 1, 0xffabcdef);
           }
           if (mode >= 2) {
             const auto ds = w.handle(f.depth->wireIdentity);
-            w.record(28, state({}, {section(8,
-                D9CCommandChunkWireDepthStencilBinding{1, ds})}));
+            w.record(28, state({}, {section(8, D9CCommandChunkWireDepthStencilBinding{1, ds})}));
             clear(w, 7, 0xff102030, .25f, 3);
             if (mode == 2) clear(w, 2, 0, .75f);
             if (mode == 3) clear(w, 4, 0, 1, 7);
             if (mode == 4) clear(w, 1, 0xffabcdef);
-            w.record(28, state({}, {arraySection(1,
-                std::array<D9CCommandChunkWireRenderState, 3>{{
-                    {7, 1}, {14, 0}, {23, 2}}})}));
+            w.record(28, state({}, {arraySection(1, std::array<D9CCommandChunkWireRenderState, 3>{
+                                                        {{7, 1}, {14, 0}, {23, 2}}})}));
             draw(w, f);
           }
         };
@@ -772,10 +819,10 @@ int main() {
         if (mode == 4) pixel(pixels, 0, 0, 0xffabcdef);
         if (mode == 0) {
           check(pixels[0] == 0x30 && pixels[1] == 0x20 && pixels[2] == 0x10,
-              "partial clear preserves outside");
+                "partial clear preserves outside");
           const auto center = (8 * kSize + 8) * 4;
-          check(pixels[center] == 0xef && pixels[center+1] == 0xcd && pixels[center+2] == 0xab,
-              "partial clear changes inside");
+          check(pixels[center] == 0xef && pixels[center + 1] == 0xcd && pixels[center + 2] == 0xab,
+                "partial clear changes inside");
         }
       }
       for (unsigned mode : {0u, 1u}) {
@@ -787,9 +834,8 @@ int main() {
             w.record(28, state({}, {section(9, D9CViewport{4, 4, 8, 8, 0, 1})}));
             clear(w, 1, 0xffabcdef, 1, 0, true);
           } else {
-            w.record(28, state({}, {
-                section(1, D9CCommandChunkWireRenderState{174, 1}),
-                section(10, D9CRect{4, 4, 12, 12})}));
+            w.record(28, state({}, {section(1, D9CCommandChunkWireRenderState{174, 1}),
+                                    section(10, D9CRect{4, 4, 12, 12})}));
             draw(w, f);
           }
         };
@@ -801,8 +847,8 @@ int main() {
       for (unsigned model : {2u, 3u}) {
         // Project-authored mov oC0,c0; standalone SET_PS_CONST_F records
         // deliberately restore A after B across COLOR_FILL pass barriers.
-        const std::array<unsigned, 5> code{
-            0xffff0000u | (model << 8), 0x02000001, 0x800f0800, 0xa0e40000, 0xffff};
+        const std::array<unsigned, 5> code{0xffff0000u | (model << 8), 0x02000001, 0x800f0800,
+                                           0xa0e40000, 0xffff};
         auto* psB = dxmt9c_device_create_pixel_shader(direct.device, code.data());
         check(psB, "SM2/3 pixel shader");
         Wire b;
@@ -814,8 +860,8 @@ int main() {
           for (unsigned generation : {0u, 1u, 0u}) {
             std::vector<std::byte> constants;
             append(constants, D9CCommandChunkWireSetConst{0, 1});
-            append(constants, generation ? std::array<float, 4>{0, 1, 0, 1} :
-                std::array<float, 4>{1, 0, 0, 1});
+            append(constants, generation ? std::array<float, 4>{0, 1, 0, 1}
+                                         : std::array<float, 4>{1, 0, 0, 1});
             w.record(17, constants);
             const auto rt = w.handle(f.target->wireIdentity);
             w.record(23, D9CCommandChunkWireColorFill{rt, 0xff000000, 1, 0, {15, 15, 16, 16}});
@@ -823,15 +869,15 @@ int main() {
           }
         };
         scene(b, direct, psB);
-        const auto bytes = verify(model == 2 ? "SM2-A-B-A-reopen" : "SM3-A-B-A-reopen",
-            direct, b);
+        const auto bytes = verify(model == 2 ? "SM2-A-B-A-reopen" : "SM3-A-B-A-reopen", direct, b);
         check(bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 255, "PS A restored");
         dxmt9c_shader_release(psB);
       }
       {
         Wire b;
         const auto scene = [&](Wire& w, Fixture& f) {
-          bind(w, f); clear(w, 1, 0xff102030);
+          bind(w, f);
+          clear(w, 1, 0xff102030);
           w.record(28, state({}, {section(9, D9CViewport{4, 4, 8, 8, 0, 1})}));
           clear(w, 1, 0xffabcdef);
         };
@@ -841,17 +887,19 @@ int main() {
         pixel(bytes, 8, 8, 0xffabcdef);
       }
       {
-        auto* dt = dxmt9c_device_create_render_target(direct.device, kSize, kSize, 21, 0, 0, 0, nullptr);
+        auto* dt =
+            dxmt9c_device_create_render_target(direct.device, kSize, kSize, 21, 0, 0, 0, nullptr);
         check(dt, "blit intermediate targets");
         Wire b;
         const auto scene = [&](Wire& w, Fixture& f, D9CSurface* temp) {
-          bind(w, f); clear(w, 1, 0xff102030);
+          bind(w, f);
+          clear(w, 1, 0xff102030);
           const auto fill = w.handle(temp->wireIdentity);
           w.record(23, D9CCommandChunkWireColorFill{fill, 0xffabcdef, 0, 0, {}});
           const auto src = w.handle(temp->wireIdentity);
           const auto dst = w.handle(f.target->wireIdentity);
-          w.record(22, D9CCommandChunkWireStretchRect{src, dst, 1, 1, 1, 0,
-              {0, 0, 8, 8}, {4, 4, 12, 12}});
+          w.record(22, D9CCommandChunkWireStretchRect{
+                           src, dst, 1, 1, 1, 0, {0, 0, 8, 8}, {4, 4, 12, 12}});
         };
         scene(b, direct, dt);
         const auto pixels = verify("color-fill-scaled-stretch", direct, b);
@@ -864,39 +912,49 @@ int main() {
         check(dt, "alias textures");
         auto* ds = dxmt9c_texture_get_surface_level(dt, 0);
         check(ds, "mip-zero surface aliases");
-        struct TexturedVertex { float x, y, z, rhw; unsigned color; float u, v; };
+        struct TexturedVertex {
+          float x, y, z, rhw;
+          unsigned color;
+          float u, v;
+        };
         Wire b;
         const auto scene = [&](Wire& w, Fixture& f, D9CTexture* texture, D9CSurface* alias) {
           bind(w, f);
           const auto rt = w.handle(alias->wireIdentity);
-          w.record(28, state({}, {section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, rt, 0})}));
+          w.record(28,
+                   state({}, {section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, rt, 0})}));
           clear(w, 1, 0xff102030);
           draw(w, f, 3, 0xff102030);
           clear(w, 1, 0xffabcdef, 1, 0, true);
           const auto destination = w.handle(f.target->wireIdentity);
           const auto sample = w.handle(texture->wireIdentity);
-          w.record(28, state({}, {
-              section(2, D9CCommandChunkWireTextureBinding{0, 1, sample, 0}),
-              section(5, D9CCommandChunkWireVertexInput{1, 0, 0x144, kNull}),
-              section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, destination, 0}),
-              arraySection(13, std::array<D9CDrawPacketTextureStageState, 4>{{
-                  {0, 1, 2}, {0, 2, 2}, {0, 4, 2}, {0, 5, 2}}}),
-              arraySection(14, std::array<D9CDrawPacketSamplerState, 3>{{
-                  {0, 5, 1}, {0, 6, 1}, {0, 7, 0}}})}));
+          w.record(
+              28,
+              state({}, {section(2, D9CCommandChunkWireTextureBinding{0, 1, sample, 0}),
+                         section(5, D9CCommandChunkWireVertexInput{1, 0, 0x144, kNull}),
+                         section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, destination, 0}),
+                         arraySection(13,
+                                      std::array<D9CDrawPacketTextureStageState, 4>{
+                                          {{0, 1, 2}, {0, 2, 2}, {0, 4, 2}, {0, 5, 2}}}),
+                         arraySection(14, std::array<D9CDrawPacketSamplerState, 3>{
+                                              {{0, 5, 1}, {0, 6, 1}, {0, 7, 0}}})}));
           D9CCommandChunkWireDrawHeader h{};
-          h.primitiveType = 4; h.primitiveCount = 1; h.stride = sizeof(TexturedVertex);
-          auto vertices = arraySection(25, std::array<TexturedVertex, 3>{{
-              {-1, -1, .5f, 1, 0xffffffff, 0, 0},
-              {33, -1, .5f, 1, 0xffffffff, 2, 0},
-              {-1, 33, .5f, 1, 0xffffffff, 0, 2}}});
-          vertices.elementSize = 1; vertices.count = vertices.bytes.size();
+          h.primitiveType = 4;
+          h.primitiveCount = 1;
+          h.stride = sizeof(TexturedVertex);
+          auto vertices =
+              arraySection(25, std::array<TexturedVertex, 3>{{{-1, -1, .5f, 1, 0xffffffff, 0, 0},
+                                                              {33, -1, .5f, 1, 0xffffffff, 2, 0},
+                                                              {-1, 33, .5f, 1, 0xffffffff, 0, 2}}});
+          vertices.elementSize = 1;
+          vertices.count = vertices.bytes.size();
           w.record(3, state(h, {vertices}));
           const auto mip = w.handle(texture->wireIdentity);
           w.record(30, D9CCommandChunkWireGenerateMipmaps{mip});
         };
         scene(b, direct, dt, ds);
         const auto bytes = verify("alias-RT-to-texture-FFP-mipmaps", direct, b);
-        check(bytes[0] != bytes[(8*kSize+8)*4], "sampled nonuniform texture pattern");
+        check(bytes[0] != bytes[(8 * kSize + 8) * 4], "sampled nonuniform texture pattern");
         dxmt9c_surface_release(ds);
         dxmt9c_texture_release(dt);
       }
@@ -907,11 +965,13 @@ int main() {
               dxmt9c_device_create_texture(f.device, kSize, kSize, 1, 0, 21, 0)};
           check(textures[0] && textures[1], "update textures");
           D9CLockedRect lock{};
-          check(dxmt9c_texture_lock_rect(textures[0], 0, &lock, nullptr, 0) == 0, "source texture lock");
-          for (unsigned y = 0; y < kSize; ++y) for (unsigned x = 0; x < kSize; ++x) {
-            const unsigned color = (x < 8) ? 0xff123456 : 0xffabcdef;
-            std::memcpy(static_cast<std::byte*>(lock.bits) + y * lock.pitch + x * 4, &color, 4);
-          }
+          check(dxmt9c_texture_lock_rect(textures[0], 0, &lock, nullptr, 0) == 0,
+                "source texture lock");
+          for (unsigned y = 0; y < kSize; ++y)
+            for (unsigned x = 0; x < kSize; ++x) {
+              const unsigned color = (x < 8) ? 0xff123456 : 0xffabcdef;
+              std::memcpy(static_cast<std::byte*>(lock.bits) + y * lock.pitch + x * 4, &color, 4);
+            }
           check(dxmt9c_texture_unlock_rect(textures[0], 0) == 0, "source texture unlock");
           return textures;
         };
@@ -923,7 +983,8 @@ int main() {
           Wire b;
           const auto scene = [&](Wire& w, Fixture& f, const std::array<D9CTexture*, 2>& textures,
                                  D9CSurface* source, D9CSurface* destination) {
-            bind(w, f); clear(w, 1, 0);
+            bind(w, f);
+            clear(w, 1, 0);
             if (type == 24) {
               const auto src = w.handle(textures[0]->wireIdentity);
               const auto dst = w.handle(textures[1]->wireIdentity);
@@ -942,8 +1003,10 @@ int main() {
           pixel(pixels, 2, 8, 0xff123456);
           pixel(pixels, 12, 8, 0xffabcdef);
         }
-        for (auto* surface : {ds, dd}) dxmt9c_surface_release(surface);
-        for (auto* texture : d) dxmt9c_texture_release(texture);
+        for (auto* surface : {ds, dd})
+          dxmt9c_surface_release(surface);
+        for (auto* texture : d)
+          dxmt9c_texture_release(texture);
       }
       // Query scopes use real Metal visibility storage, not a CPU draw count.
       {
@@ -962,10 +1025,11 @@ int main() {
         scene(b, direct);
         pixel(verify("event-occlusion", direct, b), 8, 8, 0xff336699);
         unsigned event = 0, samples = 0;
-        check(dxmt9c_query_get_data(direct.event, &event, sizeof(event), 1) == 0 &&
-            event == 0, "event completion preserves reference output contract");
+        check(dxmt9c_query_get_data(direct.event, &event, sizeof(event), 1) == 0 && event == 0,
+              "event completion preserves reference output contract");
         check(dxmt9c_query_get_data(direct.occlusion, &samples, sizeof(samples), 1) == 0 &&
-            samples == kSize * kSize, "exact full-screen GPU visibility count");
+                  samples == kSize * kSize,
+              "exact full-screen GPU visibility count");
       }
       // Non-blocking query poll: FLUSH makes forward progress without manual drainDirectQueue,
       // and re-issuing an occlusion query never exposes the prior issue's stale result.
@@ -1001,9 +1065,9 @@ int main() {
           }
         }
         check(hrOcc == 0 && samples == kSize * kSize,
-            "async FLUSH poll resolves full-screen occlusion without manual drain");
+              "async FLUSH poll resolves full-screen occlusion without manual drain");
         check(hrEv == 0 && ev == 0xbaadf00du,
-            "async FLUSH poll resolves event and preserves caller storage");
+              "async FLUSH poll resolves event and preserves caller storage");
 
         // Re-issue the SAME occlusion query with 0 draws; poll without flush first to ensure
         // pending re-issue does not leak the prior issue's kSize * kSize sample count.
@@ -1017,34 +1081,33 @@ int main() {
         asyncFixture.commitAsync(emptyDraw);
 
         unsigned early = 0xdeadbeefu;
-        const int hrNoFlush = dxmt9c_query_get_data(
-            asyncFixture.occlusion, &early, sizeof(early), 0);
+        const int hrNoFlush =
+            dxmt9c_query_get_data(asyncFixture.occlusion, &early, sizeof(early), 0);
         if (hrNoFlush == 1) {
           check(early == 0xdeadbeefu, "re-issued non-flush S_FALSE preserves caller sentinel");
         } else {
           check(hrNoFlush == 0 && early == 0,
-              "re-issued completed poll never leaks prior issue samples");
+                "re-issued completed poll never leaks prior issue samples");
         }
         unsigned samples2 = 0xdeadbeefu;
         int hrOcc2 = 1;
         for (unsigned spin = 0; spin < 10000 && hrOcc2 == 1; ++spin) {
           samples2 = 0xdeadbeefu;
-          hrOcc2 = dxmt9c_query_get_data(
-              asyncFixture.occlusion, &samples2, sizeof(samples2), 1);
+          hrOcc2 = dxmt9c_query_get_data(asyncFixture.occlusion, &samples2, sizeof(samples2), 1);
           if (hrOcc2 == 1) {
             check(samples2 == 0xdeadbeefu, "re-issued FLUSH S_FALSE preserves out");
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
           }
         }
         check(hrOcc2 == 0 && samples2 == 0,
-            "re-issued empty occlusion query resolves to 0 samples");
+              "re-issued empty occlusion query resolves to 0 samples");
 
         // Shared progress + wait hint contract: pending polls return valid hint,
         // and shared progress reaching target leads to S_OK on re-query.
         uint64_t sharedAddr = 0;
         check(dxmt9c_device_get_shared_progress(asyncFixture.device, &sharedAddr) == 0 &&
-            sharedAddr != 0,
-            "device exposes shared progress table address");
+                  sharedAddr != 0,
+              "device exposes shared progress table address");
         const auto* sharedProgress = reinterpret_cast<const D9CSharedQueueProgress*>(
             static_cast<std::uintptr_t>(sharedAddr));
         Wire hintDraw;
@@ -1061,21 +1124,21 @@ int main() {
         uint32_t waitKind = 0;
         uint32_t waitEpoch = 0;
         unsigned hintSamples = 0;
-        int hrHint = dxmt9c_query_get_data_wait_hint(
-            asyncFixture.occlusion, &hintSamples, sizeof(hintSamples), 1,
-            &waitTarget, &waitKind, &waitEpoch);
+        int hrHint = dxmt9c_query_get_data_wait_hint(asyncFixture.occlusion, &hintSamples,
+                                                     sizeof(hintSamples), 1, &waitTarget, &waitKind,
+                                                     &waitEpoch);
         check(hrHint == 0 || hrHint == 1, "wait_hint returns S_OK or S_FALSE");
         if (hrHint == 1) {
           check(waitKind == 1u || waitKind == 2u, "pending wait_hint sets waitKind");
           check(waitTarget != 0u, "pending wait_hint sets nonzero waitTarget");
           for (unsigned spin = 0; spin < 10000; ++spin) {
-            const uint64_t cur = waitKind == 1u
-                ? __atomic_load_n(&sharedProgress->encodedOrdinal, __ATOMIC_ACQUIRE)
-                : __atomic_load_n(&sharedProgress->completedSeqId, __ATOMIC_ACQUIRE);
+            const uint64_t cur =
+                waitKind == 1u ? __atomic_load_n(&sharedProgress->encodedOrdinal, __ATOMIC_ACQUIRE)
+                               : __atomic_load_n(&sharedProgress->completedSeqId, __ATOMIC_ACQUIRE);
             if (cur >= waitTarget && hrHint == 1) {
-              hrHint = dxmt9c_query_get_data_wait_hint(
-                  asyncFixture.occlusion, &hintSamples, sizeof(hintSamples), 1,
-                  &waitTarget, &waitKind, &waitEpoch);
+              hrHint = dxmt9c_query_get_data_wait_hint(asyncFixture.occlusion, &hintSamples,
+                                                       sizeof(hintSamples), 1, &waitTarget,
+                                                       &waitKind, &waitEpoch);
               if (hrHint == 0) break;
             }
             if (hrHint == 0) break;
@@ -1083,13 +1146,14 @@ int main() {
           }
         }
         check(hrHint == 0 && hintSamples == kSize * kSize,
-            "wait_hint + shared progress resolves exact occlusion sample count");
+              "wait_hint + shared progress resolves exact occlusion sample count");
       }
       {
         // Unused texture slot aliasing active RT must NOT split render pass,
         // while sampling that aliased slot MUST split cleanly.
         Fixture aliasFixture;
-        auto* rtTex = dxmt9c_device_create_texture(aliasFixture.device, kSize, kSize, 1, 0x401, 21, 0);
+        auto* rtTex =
+            dxmt9c_device_create_texture(aliasFixture.device, kSize, kSize, 1, 0x401, 21, 0);
         auto* texOther = dxmt9c_device_create_texture(aliasFixture.device, 1, 1, 1, 0, 21, 1);
         check(rtTex && texOther, "sampled-mask hazard test textures");
         auto* rtSurf = dxmt9c_texture_get_surface_level(rtTex, 0);
@@ -1101,52 +1165,46 @@ int main() {
         check(dxmt9c_texture_unlock_rect(texOther, 0) == 0, "other tex unlock");
 
         // psS0 samples only s0 (`dcl t0; dcl_2d s0; texld r0, t0, s0; mov oC0, r0`).
-        const std::array<unsigned, 15> psS0Code{
-            0xffff0200,
-            0x0200001f, 0x80000000, 0xb0030000,
-            0x0200001f, 0x90000000, 0xa00f0800,
-            0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40800,
-            0x02000001, 0x800f0800, 0x80e40000, 0xffff};
+        const std::array<unsigned, 15> psS0Code{0xffff0200, 0x0200001f, 0x80000000, 0xb0030000,
+                                                0x0200001f, 0x90000000, 0xa00f0800, 0x03000042,
+                                                0x800f0000, 0xb0e40000, 0xa0e40800, 0x02000001,
+                                                0x800f0800, 0x80e40000, 0xffff};
         // psS3 samples s3 (`dcl t0; dcl_2d s3; texld r0, t0, s3; mov oC0, r0`).
-        const std::array<unsigned, 15> psS3Code{
-            0xffff0200,
-            0x0200001f, 0x80000000, 0xb0030000,
-            0x0200001f, 0x90000000, 0xa00f0803,
-            0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40803,
-            0x02000001, 0x800f0800, 0x80e40000, 0xffff};
-        const std::array<unsigned, 11> vsNoTexCode{
-            0xfffe0300,
-            0x0200001f, 0x80000000, 0x900f0000,
-            0x0200001f, 0x80000000, 0xe00f0000,
-            0x02000001, 0xe00f0000, 0x90e40000,
-            0x0000ffff};
+        const std::array<unsigned, 15> psS3Code{0xffff0200, 0x0200001f, 0x80000000, 0xb0030000,
+                                                0x0200001f, 0x90000000, 0xa00f0803, 0x03000042,
+                                                0x800f0000, 0xb0e40000, 0xa0e40803, 0x02000001,
+                                                0x800f0800, 0x80e40000, 0xffff};
+        const std::array<unsigned, 11> vsNoTexCode{0xfffe0300, 0x0200001f, 0x80000000, 0x900f0000,
+                                                   0x0200001f, 0x80000000, 0xe00f0000, 0x02000001,
+                                                   0xe00f0000, 0x90e40000, 0x0000ffff};
         const std::array<unsigned, 21> vsTexS0Code{
-            0xfffe0300,
-            0x0200001f, 0x80000000, 0x900f0000,
-            0x0200001f, 0x80000005, 0x900f0001,
-            0x0200001f, 0x90000000, 0xa00f0800,
-            0x0200001f, 0x80000000, 0xe00f0000,
-            0x0300005f, 0x800f0000, 0x90e40001, 0xa0e40800,
-            0x02000001, 0xe00f0000, 0x90e40000,
-            0x0000ffff};
+            0xfffe0300, 0x0200001f, 0x80000000, 0x900f0000, 0x0200001f, 0x80000005, 0x900f0001,
+            0x0200001f, 0x90000000, 0xa00f0800, 0x0200001f, 0x80000000, 0xe00f0000, 0x0300005f,
+            0x800f0000, 0x90e40001, 0xa0e40800, 0x02000001, 0xe00f0000, 0x90e40000, 0x0000ffff};
         auto* psS0 = dxmt9c_device_create_pixel_shader(aliasFixture.device, psS0Code.data());
         auto* psS3 = dxmt9c_device_create_pixel_shader(aliasFixture.device, psS3Code.data());
         auto* vsNoTex = dxmt9c_device_create_vertex_shader(aliasFixture.device, vsNoTexCode.data());
         auto* vsTexS0 = dxmt9c_device_create_vertex_shader(aliasFixture.device, vsTexS0Code.data());
         check(psS0 && psS3 && vsNoTex && vsTexS0, "sampled-mask test shaders");
 
-        struct TexVertex { float x, y, z, rhw; unsigned color; float u, v; };
+        struct TexVertex {
+          float x, y, z, rhw;
+          unsigned color;
+          float u, v;
+        };
         const auto emitQuad = [&](Wire& w, int left, int right) {
           D9CCommandChunkWireDrawHeader h{};
-          h.primitiveType = 4; h.primitiveCount = 1; h.stride = sizeof(TexVertex);
-          auto vertices = arraySection(25, std::array<TexVertex, 3>{{
-              {-1, -1, .5f, 1, 0xffffffff, 0, 0},
-              {33, -1, .5f, 1, 0xffffffff, 2, 0},
-              {-1, 33, .5f, 1, 0xffffffff, 0, 2}}});
-          vertices.elementSize = 1; vertices.count = vertices.bytes.size();
-          w.record(28, state({}, {
-              section(1, D9CCommandChunkWireRenderState{174, 1}),
-              section(10, D9CRect{left, 0, right, int(kSize)})}));
+          h.primitiveType = 4;
+          h.primitiveCount = 1;
+          h.stride = sizeof(TexVertex);
+          auto vertices =
+              arraySection(25, std::array<TexVertex, 3>{{{-1, -1, .5f, 1, 0xffffffff, 0, 0},
+                                                         {33, -1, .5f, 1, 0xffffffff, 2, 0},
+                                                         {-1, 33, .5f, 1, 0xffffffff, 0, 2}}});
+          vertices.elementSize = 1;
+          vertices.count = vertices.bytes.size();
+          w.record(28, state({}, {section(1, D9CCommandChunkWireRenderState{174, 1}),
+                                  section(10, D9CRect{left, 0, right, int(kSize)})}));
           w.record(3, state(h, {vertices}));
         };
 
@@ -1158,24 +1216,26 @@ int main() {
         const auto otherH = wNoSplit.handle(texOther->wireIdentity);
         const auto ps0H = wNoSplit.handle(psS0->wireIdentity);
         const auto vsNoTexH = wNoSplit.handle(vsNoTex->wireIdentity);
-        wNoSplit.record(28, state({}, {
-            section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, rtH, 0}),
-            arraySection(2, std::array<D9CCommandChunkWireTextureBinding, 3>{{
-                {0, 1, otherH, 0}, {3, 1, rtTexH, 0}, {16, 1, rtTexH, 0}}}),
-            section(5, D9CCommandChunkWireVertexInput{1, 0, 0x144, kNull}),
-            arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{{
-                {0, 1, vsNoTexH, 0}, {1, 1, ps0H, 0}}})}));
+        wNoSplit.record(
+            28, state({}, {section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, rtH, 0}),
+                           arraySection(
+                               2,
+                               std::array<D9CCommandChunkWireTextureBinding, 3>{
+                                   {{0, 1, otherH, 0}, {3, 1, rtTexH, 0}, {16, 1, rtTexH, 0}}}),
+                           section(5, D9CCommandChunkWireVertexInput{1, 0, 0x144, kNull}),
+                           arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                               {{0, 1, vsNoTexH, 0}, {1, 1, ps0H, 0}}})}));
         clear(wNoSplit, 1, 0xff112233);
         emitQuad(wNoSplit, 0, 8);
         // Second draw in same pass with s3 + s16 still bound to rtTex -> must NOT split.
         emitQuad(wNoSplit, 8, int(kSize));
         // FFP draw with stage 1 disabled (ColorOp=Disable, AlphaOp=Disable) -> also must NOT split.
         const auto rtTexH_ffp = wNoSplit.handle(rtTex->wireIdentity);
-        wNoSplit.record(28, state({}, {
-            section(4, D9CCommandChunkWireShaderBinding{1, 1, kNull, 0}),
-            section(2, D9CCommandChunkWireTextureBinding{1, 1, rtTexH_ffp, 0}),
-            arraySection(13, std::array<D9CDrawPacketTextureStageState, 4>{{
-                {0, 1, 2}, {0, 4, 2}, {1, 1, 1}, {1, 4, 1}}})}));
+        wNoSplit.record(
+            28, state({}, {section(4, D9CCommandChunkWireShaderBinding{1, 1, kNull, 0}),
+                           section(2, D9CCommandChunkWireTextureBinding{1, 1, rtTexH_ffp, 0}),
+                           arraySection(13, std::array<D9CDrawPacketTextureStageState, 4>{
+                                                {{0, 1, 2}, {0, 4, 2}, {1, 1, 1}, {1, 4, 1}}})}));
         emitQuad(wNoSplit, 0, 4);
         const auto sBefore = direct_wire::directWireRenderPassAndGpuStatsForTest();
         aliasFixture.submit(wNoSplit);
@@ -1193,24 +1253,28 @@ int main() {
         const auto otherH2 = wSplit.handle(texOther->wireIdentity);
         const auto ps0H2 = wSplit.handle(psS0->wireIdentity);
         const auto vsNoTexH2 = wSplit.handle(vsNoTex->wireIdentity);
-        wSplit.record(28, state({}, {
-            section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, rtH2, 0}),
-            arraySection(2, std::array<D9CCommandChunkWireTextureBinding, 3>{{
-                {0, 1, otherH2, 0}, {3, 1, rtTexH2, 0}, {16, 1, rtTexH2, 0}}}),
-            section(5, D9CCommandChunkWireVertexInput{1, 0, 0x144, kNull}),
-            arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{{
-                {0, 1, vsNoTexH2, 0}, {1, 1, ps0H2, 0}}})}));
+        wSplit.record(
+            28, state({}, {section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, rtH2, 0}),
+                           arraySection(
+                               2,
+                               std::array<D9CCommandChunkWireTextureBinding, 3>{
+                                   {{0, 1, otherH2, 0}, {3, 1, rtTexH2, 0}, {16, 1, rtTexH2, 0}}}),
+                           section(5, D9CCommandChunkWireVertexInput{1, 0, 0x144, kNull}),
+                           arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                               {{0, 1, vsNoTexH2, 0}, {1, 1, ps0H2, 0}}})}));
         clear(wSplit, 1, 0xff112233);
         emitQuad(wSplit, 0, 8);
         // Switch PS to psS3 (samples s3 == rtTex) -> split #1.
         const auto ps3H2 = wSplit.handle(psS3->wireIdentity);
-        wSplit.record(28, state({}, {section(4, D9CCommandChunkWireShaderBinding{1, 1, ps3H2, 0})}));
+        wSplit.record(28,
+                      state({}, {section(4, D9CCommandChunkWireShaderBinding{1, 1, ps3H2, 0})}));
         emitQuad(wSplit, 8, 12);
         // Switch back to psS0 and enable vsTexS0 (samples vertex s16 == rtTex) -> split #2.
         const auto vsTexH2 = wSplit.handle(vsTexS0->wireIdentity);
         const auto ps0H2_again = wSplit.handle(psS0->wireIdentity);
-        wSplit.record(28, state({}, {arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{{
-            {0, 1, vsTexH2, 0}, {1, 1, ps0H2_again, 0}}})}));
+        wSplit.record(
+            28, state({}, {arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                               {{0, 1, vsTexH2, 0}, {1, 1, ps0H2_again, 0}}})}));
         emitQuad(wSplit, 12, int(kSize));
         const auto sBeforeSplit = direct_wire::directWireRenderPassAndGpuStatsForTest();
         aliasFixture.submit(wSplit);
@@ -1222,10 +1286,11 @@ int main() {
         Wire restoreAlias;
         bind(restoreAlias, aliasFixture);
         aliasFixture.submit(restoreAlias);
-        std::printf("PASS: sampled-texture-hazard-mask noSplitPasses=%llu splitPasses=%llu gpuSamples=%llu\n",
-            static_cast<unsigned long long>(noSplitPasses),
-            static_cast<unsigned long long>(splitPasses),
-            static_cast<unsigned long long>(sAfter[1] - sBefore[1]));
+        std::printf("PASS: sampled-texture-hazard-mask noSplitPasses=%llu splitPasses=%llu "
+                    "gpuSamples=%llu\n",
+                    static_cast<unsigned long long>(noSplitPasses),
+                    static_cast<unsigned long long>(splitPasses),
+                    static_cast<unsigned long long>(sAfter[1] - sBefore[1]));
         ++scenarios;
         dxmt9c_shader_release(psS0);
         dxmt9c_shader_release(psS3);
@@ -1241,35 +1306,33 @@ int main() {
         // completion before publishing the new bytes.
         Fixture warFixture;
         auto* tex = dxmt9c_device_create_texture(warFixture.device, 1, 1, 1, 0, 21, 1);
-        auto* rtA = dxmt9c_device_create_render_target(
-            warFixture.device, kSize, kSize, 21, 0, 0, 0, nullptr);
-        auto* rtB = dxmt9c_device_create_render_target(
-            warFixture.device, kSize, kSize, 21, 0, 0, 0, nullptr);
+        auto* rtA = dxmt9c_device_create_render_target(warFixture.device, kSize, kSize, 21, 0, 0, 0,
+                                                       nullptr);
+        auto* rtB = dxmt9c_device_create_render_target(warFixture.device, kSize, kSize, 21, 0, 0, 0,
+                                                       nullptr);
         check(tex && rtA && rtB, "WAR hazard test resources");
-        const std::array<unsigned, 15> psTex0{
-            0xffff0200,
-            0x0200001f, 0x80000000, 0xb0030000,
-            0x0200001f, 0x90000000, 0xa00f0800,
-            0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40800,
-            0x02000001, 0x800f0800, 0x80e40000, 0xffff};
-        const std::array<unsigned, 11> vsPass{
-            0xfffe0300,
-            0x0200001f, 0x80000000, 0x900f0000,
-            0x0200001f, 0x80000000, 0xe00f0000,
-            0x02000001, 0xe00f0000, 0x90e40000,
-            0x0000ffff};
+        const std::array<unsigned, 15> psTex0{0xffff0200, 0x0200001f, 0x80000000, 0xb0030000,
+                                              0x0200001f, 0x90000000, 0xa00f0800, 0x03000042,
+                                              0x800f0000, 0xb0e40000, 0xa0e40800, 0x02000001,
+                                              0x800f0800, 0x80e40000, 0xffff};
+        const std::array<unsigned, 11> vsPass{0xfffe0300, 0x0200001f, 0x80000000, 0x900f0000,
+                                              0x0200001f, 0x80000000, 0xe00f0000, 0x02000001,
+                                              0xe00f0000, 0x90e40000, 0x0000ffff};
         auto* ps = dxmt9c_device_create_pixel_shader(warFixture.device, psTex0.data());
         auto* vs = dxmt9c_device_create_vertex_shader(warFixture.device, vsPass.data());
         check(ps && vs, "WAR hazard shaders");
 
         auto writeTex = [&](unsigned color) {
           D9CLockedRect lr{};
-          check(dxmt9c_texture_lock_rect(tex, 0, &lr, nullptr, 0) == 0 && lr.bits,
-              "WAR tex lock");
+          check(dxmt9c_texture_lock_rect(tex, 0, &lr, nullptr, 0) == 0 && lr.bits, "WAR tex lock");
           std::memcpy(lr.bits, &color, sizeof(color));
           check(dxmt9c_texture_unlock_rect(tex, 0) == 0, "WAR tex unlock");
         };
-        struct TexVertex { float x, y, z, rhw; unsigned color; float u, v; };
+        struct TexVertex {
+          float x, y, z, rhw;
+          unsigned color;
+          float u, v;
+        };
         auto buildSampleDraw = [&](D9CSurface* rt) {
           Wire w;
           bind(w, warFixture);
@@ -1277,38 +1340,40 @@ int main() {
           const auto texH = w.handle(tex->wireIdentity);
           const auto vsH = w.handle(vs->wireIdentity);
           const auto psH = w.handle(ps->wireIdentity);
-          w.record(28, state({}, {
-              section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, rtH, 0}),
-              section(2, D9CCommandChunkWireTextureBinding{0, 1, texH, 0}),
-              section(5, D9CCommandChunkWireVertexInput{1, 0, 0x144, kNull}),
-              arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{{
-                  {0, 1, vsH, 0}, {1, 1, psH, 0}}})}));
+          w.record(28, state({}, {section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, rtH, 0}),
+                                  section(2, D9CCommandChunkWireTextureBinding{0, 1, texH, 0}),
+                                  section(5, D9CCommandChunkWireVertexInput{1, 0, 0x144, kNull}),
+                                  arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                                      {{0, 1, vsH, 0}, {1, 1, psH, 0}}})}));
           clear(w, 1, 0xff000000u);
           D9CCommandChunkWireDrawHeader h{};
-          h.primitiveType = 4; h.primitiveCount = 1; h.stride = sizeof(TexVertex);
-          auto vertices = arraySection(25, std::array<TexVertex, 3>{{
-              {-1, -1, .5f, 1, 0xffffffff, 0, 0},
-              {33, -1, .5f, 1, 0xffffffff, 2, 0},
-              {-1, 33, .5f, 1, 0xffffffff, 0, 2}}});
-          vertices.elementSize = 1; vertices.count = vertices.bytes.size();
+          h.primitiveType = 4;
+          h.primitiveCount = 1;
+          h.stride = sizeof(TexVertex);
+          auto vertices =
+              arraySection(25, std::array<TexVertex, 3>{{{-1, -1, .5f, 1, 0xffffffff, 0, 0},
+                                                         {33, -1, .5f, 1, 0xffffffff, 2, 0},
+                                                         {-1, 33, .5f, 1, 0xffffffff, 0, 2}}});
+          vertices.elementSize = 1;
+          vertices.count = vertices.bytes.size();
           w.record(3, state(h, {vertices}));
           return w;
         };
 
-        writeTex(0xffff0000u); // RED
+        writeTex(0xffff0000u);  // RED
         warFixture.commitAsync(buildSampleDraw(rtA));
         // Overwrite immediately without manual drainDirectQueue: unlock must serialize after rtA draw.
-        writeTex(0xff00ff00u); // GREEN
+        writeTex(0xff00ff00u);  // GREEN
         warFixture.submit(buildSampleDraw(rtB));
 
         auto verifySurfaceColor = [&](D9CSurface* rt, unsigned expected) {
           core::ReadbackPixels rb;
           check(warFixture.upper()->readbackSurface({.source = rt->obj->handle()}, rb),
-              "WAR readback");
+                "WAR readback");
           check(rb.bytes.size() >= rb.pitch * kSize, "WAR readback size");
           const auto* p = rb.bytes.data() + 8 * rb.pitch + 8 * 4;
-          const unsigned actual = unsigned(p[0]) | (unsigned(p[1]) << 8) |
-              (unsigned(p[2]) << 16) | (unsigned(p[3]) << 24);
+          const unsigned actual = unsigned(p[0]) | (unsigned(p[1]) << 8) | (unsigned(p[2]) << 16) |
+                                  (unsigned(p[3]) << 24);
           check(actual == expected, "WAR texture sample preserved per-draw color");
         };
         verifySurfaceColor(rtA, 0xffff0000u);
@@ -1327,26 +1392,14 @@ int main() {
         // vs_2_0: dcl_position v0; if b0; mov r0, c0; else; mov r0, c1; endif;
         // mov oPos, v0; mov oD0, r0; end
         const std::array<unsigned, 21> vsBoolCode{
-            0xfffe0200,
-            0x0200001f, 0x80000000, 0x900f0000,
-            0x01000028, 0xe0e40800,
-            0x02000001, 0x800f0000, 0xa0e40000,
-            0x0000002a,
-            0x02000001, 0x800f0000, 0xa0e40001,
-            0x0000002b,
-            0x02000001, 0xc00f0000, 0x90e40000,
-            0x02000001, 0xd00f0000, 0x80e40000,
-            0x0000ffff};
+            0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000, 0x01000028, 0xe0e40800, 0x02000001,
+            0x800f0000, 0xa0e40000, 0x0000002a, 0x02000001, 0x800f0000, 0xa0e40001, 0x0000002b,
+            0x02000001, 0xc00f0000, 0x90e40000, 0x02000001, 0xd00f0000, 0x80e40000, 0x0000ffff};
         // ps_2_0: dcl v0; if b0; mov oC0, v0; else; mov oC0, c0; endif; end
-        const std::array<unsigned, 15> psBoolCode{
-            0xffff0200,
-            0x0200001f, 0x80000000, 0x900f0000,
-            0x01000028, 0xe0e40800,
-            0x02000001, 0x800f0800, 0x90e40000,
-            0x0000002a,
-            0x02000001, 0x800f0800, 0xa0e40000,
-            0x0000002b,
-            0x0000ffff};
+        const std::array<unsigned, 15> psBoolCode{0xffff0200, 0x0200001f, 0x80000000, 0x900f0000,
+                                                  0x01000028, 0xe0e40800, 0x02000001, 0x800f0800,
+                                                  0x90e40000, 0x0000002a, 0x02000001, 0x800f0800,
+                                                  0xa0e40000, 0x0000002b, 0x0000ffff};
         auto* vsBool = dxmt9c_device_create_vertex_shader(boolFixture.device, vsBoolCode.data());
         auto* psBool = dxmt9c_device_create_pixel_shader(boolFixture.device, psBoolCode.data());
         check(vsBool && psBool, "bool-mask test shaders");
@@ -1358,11 +1411,11 @@ int main() {
         clear(w, 1, 0xff102030);
         const auto vsH = w.handle(vsBool->wireIdentity);
         const auto psH = w.handle(psBool->wireIdentity);
-        w.record(28, state({}, {
-            arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{{
-                {0, 1, vsH, 0}, {1, 1, psH, 0}}}),
-            section(5, D9CCommandChunkWireVertexInput{1, 0, 0x002, kNull}),
-            section(1, D9CCommandChunkWireRenderState{174, 1})}));
+        w.record(28, state({}, {arraySection(4,
+                                             std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                                 {{0, 1, vsH, 0}, {1, 1, psH, 0}}}),
+                                section(5, D9CCommandChunkWireVertexInput{1, 0, 0x002, kNull}),
+                                section(1, D9CCommandChunkWireRenderState{174, 1})}));
         std::vector<std::byte> constants;
         append(constants, D9CCommandChunkWireSetConst{0, 2});
         append(constants, std::array<float, 4>{1.0f, 0.0f, 0.0f, 1.0f});
@@ -1392,8 +1445,8 @@ int main() {
           h.primitiveType = 4;
           h.primitiveCount = 1;
           h.stride = 3 * sizeof(float);
-          auto vertices = arraySection(25, std::array<float, 9>{
-              -1, -1, .5f, 3, -1, .5f, -1, 3, .5f});
+          auto vertices =
+              arraySection(25, std::array<float, 9>{-1, -1, .5f, 3, -1, .5f, -1, 3, .5f});
           vertices.elementSize = 1;
           vertices.count = vertices.bytes.size();
           w.record(3, state(h, {std::move(vertices)}));
@@ -1410,8 +1463,8 @@ int main() {
         const auto vsBytes = after[0] - before[0];
         const auto psBytes = after[1] - before[1];
         std::printf("PASS: bool-mask-oracle uploads VS=%llu PS=%llu bytes\n",
-            static_cast<unsigned long long>(vsBytes),
-            static_cast<unsigned long long>(psBytes));
+                    static_cast<unsigned long long>(vsBytes),
+                    static_cast<unsigned long long>(psBytes));
         check(vsBytes == 32u, "VS bool shader uploads 32 B float prefix once across toggles");
         check(psBytes == 16u, "PS bool shader uploads 16 B float prefix once across toggles");
         pixel(pixels, 2, 4, 0xffff0000u);
@@ -1430,8 +1483,7 @@ int main() {
         Wire w;
         bind(w, dropFixture);
         const auto texH = w.handle(tempTex->wireIdentity);
-        w.record(28, state({}, {
-            section(2, D9CCommandChunkWireTextureBinding{0, 1, texH, 0})}));
+        w.record(28, state({}, {section(2, D9CCommandChunkWireTextureBinding{0, 1, texH, 0})}));
         clear(w, 1, 0xff224466);
         const auto bytes = w.blob();
         D9CCommandChunk chunk{};
@@ -1441,11 +1493,11 @@ int main() {
         chunk.recordBytes = bytes.size();
         chunk.records = address(bytes.data());
         check(dxmt9c_device_commit_chunk(dropFixture.device, &chunk) == 0,
-            "commit temp texture chunk");
+              "commit temp texture chunk");
         // Drop caller ref before Metal completion retires the chunk handle (returns 1 if still retained by chunk, 0 if already retired).
         check(dxmt9c_texture_release(tempTex) <= 1u, "caller drops tempTex ref");
         check(d3d9::drainDirectQueue(dropFixture.device, "completion-drop-reentrant"),
-            "completion callback destroys texture without deadlock");
+              "completion callback destroys texture without deadlock");
         dropFixture.upper()->flush();
         ++scenarios;
         std::printf("PASS: completion-drop-last-texture-ref\n");
@@ -1461,20 +1513,18 @@ int main() {
           Wire w;
           bind(w, occFixture);
           clear(w, 1, 0xff000000u);
-          draw(w, occFixture, 3, 0xff112233u); // Ensure pass is already open before Q1 BEGIN.
+          draw(w, occFixture, 3, 0xff112233u);  // Ensure pass is already open before Q1 BEGIN.
           const auto q1BeginH = w.handle(occFixture.occlusion->wireIdentity);
           w.record(26, D9CCommandChunkWireQueryIssue{q1BeginH, 2});
-          w.record(28, state({}, {
-              section(1, D9CCommandChunkWireRenderState{174, 1}),
-              section(10, D9CRect{0, 0, int(kSize), int(kSize)})}));
+          w.record(28, state({}, {section(1, D9CCommandChunkWireRenderState{174, 1}),
+                                  section(10, D9CRect{0, 0, int(kSize), int(kSize)})}));
           draw(w, occFixture, 3, color1);
           const auto q1EndH = w.handle(occFixture.occlusion->wireIdentity);
           w.record(26, D9CCommandChunkWireQueryIssue{q1EndH, 1});
           const auto q2BeginH = w.handle(q2->wireIdentity);
           w.record(26, D9CCommandChunkWireQueryIssue{q2BeginH, 2});
-          w.record(28, state({}, {
-              section(1, D9CCommandChunkWireRenderState{174, 1}),
-              section(10, D9CRect{0, 0, int(kSize / 2), int(kSize)})}));
+          w.record(28, state({}, {section(1, D9CCommandChunkWireRenderState{174, 1}),
+                                  section(10, D9CRect{0, 0, int(kSize / 2), int(kSize)})}));
           draw(w, occFixture, 3, color2);
           const auto q2EndH = w.handle(q2->wireIdentity);
           w.record(26, D9CCommandChunkWireQueryIssue{q2EndH, 1});
@@ -1484,9 +1534,10 @@ int main() {
         const auto pixels = submitCoalescedQueries(0xff336699u, 0xff44aa55u);
         unsigned s1 = 0, s2 = 0;
         check(dxmt9c_query_get_data(occFixture.occlusion, &s1, sizeof(s1), 1) == 0 &&
-            s1 == kSize * kSize, "in-pass Q1 visibility sample count");
-        check(dxmt9c_query_get_data(q2, &s2, sizeof(s2), 1) == 0 &&
-            s2 == (kSize / 2) * kSize, "in-pass Q2 scissored visibility sample count");
+                  s1 == kSize * kSize,
+              "in-pass Q1 visibility sample count");
+        check(dxmt9c_query_get_data(q2, &s2, sizeof(s2), 1) == 0 && s2 == (kSize / 2) * kSize,
+              "in-pass Q2 scissored visibility sample count");
         pixel(pixels, 2, 2, 0xff44aa55u);
         pixel(pixels, kSize - 2, 2, 0xff336699u);
         dxmt9c_query_release(q2);
@@ -1497,13 +1548,14 @@ int main() {
         // Batched buffer range upload (#1): dxmt9c_device_upload_buffer_ranges
         // uploads two disjoint dynamic slices in one call and draws both.
         Fixture batchFixture;
-        constexpr unsigned kUsageDynamicWriteOnly = 0x208u; // D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY
-        auto* batchVb = dxmt9c_device_create_vertex_buffer(
-            batchFixture.device, 8 * sizeof(Vertex), kUsageDynamicWriteOnly, 0x44, 0);
+        constexpr unsigned kUsageDynamicWriteOnly =
+            0x208u;  // D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY
+        auto* batchVb = dxmt9c_device_create_vertex_buffer(batchFixture.device, 8 * sizeof(Vertex),
+                                                           kUsageDynamicWriteOnly, 0x44, 0);
         check(batchVb, "create batched dynamic write-only vb");
         D9CWireObjectIdentity wireId{};
         check(dxmt9c_buffer_get_wire_identity(batchVb, &wireId) == 0,
-            "query wire identity for batched vb");
+              "query wire identity for batched vb");
         const auto vertsGreen = Fixture::vertices(0xff00ff00u);
         const auto vertsRed = Fixture::vertices(0xffff0000u);
         std::vector<std::byte> stagedData(sizeof(vertsGreen) + sizeof(vertsRed));
@@ -1512,16 +1564,13 @@ int main() {
         const std::array<D9CBufferRangeUpload, 2> ranges{{
             {wireId.objectId, wireId.generation, 0u, 0u, sizeof(vertsGreen),
              D9C_BUFFER_RANGE_UPLOAD_FLAG_NONE, 0u},
-            {wireId.objectId, wireId.generation, 4u * sizeof(Vertex),
-             sizeof(vertsGreen), sizeof(vertsRed),
-             D9C_BUFFER_RANGE_UPLOAD_FLAG_NONE, 0u},
+            {wireId.objectId, wireId.generation, 4u * sizeof(Vertex), sizeof(vertsGreen),
+             sizeof(vertsRed), D9C_BUFFER_RANGE_UPLOAD_FLAG_NONE, 0u},
         }};
         check(dxmt9c_device_upload_buffer_ranges(
-                  batchFixture.device, ranges.data(),
-                  static_cast<uint32_t>(ranges.size()),
-                  stagedData.data(),
-                  static_cast<uint32_t>(stagedData.size())) == 0,
-            "dxmt9c_device_upload_buffer_ranges succeeds");
+                  batchFixture.device, ranges.data(), static_cast<uint32_t>(ranges.size()),
+                  stagedData.data(), static_cast<uint32_t>(stagedData.size())) == 0,
+              "dxmt9c_device_upload_buffer_ranges succeeds");
 
         auto* savedVb = batchFixture.vb;
         batchFixture.vb = batchVb;
@@ -1531,18 +1580,17 @@ int main() {
         D9CCommandChunkWireDrawHeader h{};
         h.primitiveType = 4;
         h.primitiveCount = 1;
-        w.record(28, state({}, {
-            section(1, D9CCommandChunkWireRenderState{174, 1}),
-            section(10, D9CRect{0, 0, int(kSize / 2), int(kSize)})}));
+        w.record(28, state({}, {section(1, D9CCommandChunkWireRenderState{174, 1}),
+                                section(10, D9CRect{0, 0, int(kSize / 2), int(kSize)})}));
         const auto vbH1 = w.handle(batchVb->wireIdentity);
-        w.record(1, state(h, {section(3, D9CCommandChunkWireStreamBinding{
-            0, 1, vbH1, 0, sizeof(Vertex), 1, 0})}));
-        w.record(28, state({}, {
-            section(1, D9CCommandChunkWireRenderState{174, 1}),
-            section(10, D9CRect{int(kSize / 2), 0, int(kSize), int(kSize)})}));
+        w.record(1, state(h, {section(3, D9CCommandChunkWireStreamBinding{0, 1, vbH1, 0,
+                                                                          sizeof(Vertex), 1, 0})}));
+        w.record(28, state({}, {section(1, D9CCommandChunkWireRenderState{174, 1}),
+                                section(10, D9CRect{int(kSize / 2), 0, int(kSize), int(kSize)})}));
         const auto vbH2 = w.handle(batchVb->wireIdentity);
-        w.record(1, state(h, {section(3, D9CCommandChunkWireStreamBinding{
-            0, 1, vbH2, 4 * sizeof(Vertex), sizeof(Vertex), 1, 0})}));
+        w.record(
+            1, state(h, {section(3, D9CCommandChunkWireStreamBinding{0, 1, vbH2, 4 * sizeof(Vertex),
+                                                                     sizeof(Vertex), 1, 0})}));
         const auto pixels = verify("batched-buffer-range-upload", batchFixture, w);
         batchFixture.vb = savedVb;
         pixel(pixels, 2, 2, 0xff00ff00u);
@@ -1559,7 +1607,7 @@ int main() {
         check(discardVb, "create dynamic write-only vb for staged discard");
         D9CWireObjectIdentity wireId{};
         check(dxmt9c_buffer_get_wire_identity(discardVb, &wireId) == 0,
-            "query wire identity for staged discard vb");
+              "query wire identity for staged discard vb");
 
         const auto vertsGreen = Fixture::vertices(0xff00ff00u);
         const auto vertsRed = Fixture::vertices(0xffff0000u);
@@ -1569,15 +1617,13 @@ int main() {
         const std::array<D9CBufferRangeUpload, 2> ranges1{{
             {wireId.objectId, wireId.generation, 0u, 0u, sizeof(vertsGreen),
              D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD, 0u},
-            {wireId.objectId, wireId.generation, 4u * sizeof(Vertex),
-             sizeof(vertsGreen), sizeof(vertsRed),
-             D9C_BUFFER_RANGE_UPLOAD_FLAG_NONE, 0u},
+            {wireId.objectId, wireId.generation, 4u * sizeof(Vertex), sizeof(vertsGreen),
+             sizeof(vertsRed), D9C_BUFFER_RANGE_UPLOAD_FLAG_NONE, 0u},
         }};
         check(dxmt9c_device_upload_buffer_ranges(
-                  discardFixture.device, ranges1.data(),
-                  static_cast<uint32_t>(ranges1.size()),
+                  discardFixture.device, ranges1.data(), static_cast<uint32_t>(ranges1.size()),
                   batch1.data(), static_cast<uint32_t>(batch1.size())) == 0,
-            "dxmt9c_device_upload_buffer_ranges DISCARD+NOOVERWRITE succeeds");
+              "dxmt9c_device_upload_buffer_ranges DISCARD+NOOVERWRITE succeeds");
 
         auto* savedVb = discardFixture.vb;
         discardFixture.vb = discardVb;
@@ -1587,18 +1633,17 @@ int main() {
         D9CCommandChunkWireDrawHeader h{};
         h.primitiveType = 4;
         h.primitiveCount = 1;
-        w1.record(28, state({}, {
-            section(1, D9CCommandChunkWireRenderState{174, 1}),
-            section(10, D9CRect{0, 0, int(kSize / 2), int(kSize)})}));
+        w1.record(28, state({}, {section(1, D9CCommandChunkWireRenderState{174, 1}),
+                                 section(10, D9CRect{0, 0, int(kSize / 2), int(kSize)})}));
         const auto vb1a = w1.handle(discardVb->wireIdentity);
         w1.record(1, state(h, {section(3, D9CCommandChunkWireStreamBinding{
-            0, 1, vb1a, 0, sizeof(Vertex), 1, 0})}));
-        w1.record(28, state({}, {
-            section(1, D9CCommandChunkWireRenderState{174, 1}),
-            section(10, D9CRect{int(kSize / 2), 0, int(kSize), int(kSize)})}));
+                                              0, 1, vb1a, 0, sizeof(Vertex), 1, 0})}));
+        w1.record(28, state({}, {section(1, D9CCommandChunkWireRenderState{174, 1}),
+                                 section(10, D9CRect{int(kSize / 2), 0, int(kSize), int(kSize)})}));
         const auto vb1b = w1.handle(discardVb->wireIdentity);
-        w1.record(1, state(h, {section(3, D9CCommandChunkWireStreamBinding{
-            0, 1, vb1b, 4 * sizeof(Vertex), sizeof(Vertex), 1, 0})}));
+        w1.record(
+            1, state(h, {section(3, D9CCommandChunkWireStreamBinding{0, 1, vb1b, 4 * sizeof(Vertex),
+                                                                     sizeof(Vertex), 1, 0})}));
         const auto pixels1 = verify("batched-buffer-range-discard-1", discardFixture, w1);
         pixel(pixels1, 2, 2, 0xff00ff00u);
         pixel(pixels1, kSize - 2, 2, 0xffff0000u);
@@ -1609,17 +1654,17 @@ int main() {
             {wireId.objectId, wireId.generation, 0u, 0u, sizeof(vertsBlue),
              D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD, 0u},
         }};
-        check(dxmt9c_device_upload_buffer_ranges(
-                  discardFixture.device, ranges2.data(), 1u,
-                  vertsBlue.data(), static_cast<uint32_t>(sizeof(vertsBlue))) == 0,
-            "dxmt9c_device_upload_buffer_ranges second DISCARD succeeds");
+        check(dxmt9c_device_upload_buffer_ranges(discardFixture.device, ranges2.data(), 1u,
+                                                 vertsBlue.data(),
+                                                 static_cast<uint32_t>(sizeof(vertsBlue))) == 0,
+              "dxmt9c_device_upload_buffer_ranges second DISCARD succeeds");
 
         Wire w2;
         bind(w2, discardFixture);
         clear(w2, 1, 0);
         const auto vb2 = w2.handle(discardVb->wireIdentity);
         w2.record(1, state(h, {section(3, D9CCommandChunkWireStreamBinding{
-            0, 1, vb2, 0, sizeof(Vertex), 1, 0})}));
+                                              0, 1, vb2, 0, sizeof(Vertex), 1, 0})}));
         const auto pixels2 = verify("batched-buffer-range-discard-2", discardFixture, w2);
         pixel(pixels2, kSize / 2, kSize / 2, 0xff0000ffu);
 
@@ -1634,10 +1679,10 @@ int main() {
         // transitions both within one render pass and across pass reopens.
         Fixture wave1;
         // 1) Stream VB offset advance + A -> B -> UP -> A within ONE render pass.
-        auto* vbTwo = dxmt9c_device_create_vertex_buffer(
-            wave1.device, 8 * sizeof(Vertex), 0, 0x44, 0);
-        auto* vbRed = dxmt9c_device_create_vertex_buffer(
-            wave1.device, 4 * sizeof(Vertex), 0, 0x44, 0);
+        auto* vbTwo =
+            dxmt9c_device_create_vertex_buffer(wave1.device, 8 * sizeof(Vertex), 0, 0x44, 0);
+        auto* vbRed =
+            dxmt9c_device_create_vertex_buffer(wave1.device, 4 * sizeof(Vertex), 0, 0x44, 0);
         check(vbTwo && vbRed, "wave1 vertex buffers");
         std::array<Vertex, 8> twoQuads{};
         const auto qGreen = Fixture::vertices(0xff00ff00u);
@@ -1650,26 +1695,19 @@ int main() {
         // Programmable VS (oPos = v0, oD0 = c0 / c1) and PS (oC0 = c0 / v0)
         // for testing constant buffer offset updates & PSO A -> B -> A.
         // VS A: dcl_position v0; mov oPos, v0; mov oD0, c0; end
-        const std::array<unsigned, 11> vsConstOut{
-            0xfffe0200,
-            0x0200001f, 0x80000000, 0x900f0000,
-            0x02000001, 0xc00f0000, 0x90e40000,
-            0x02000001, 0xd00f0000, 0xa0e40000,
-            0x0000ffff};
+        const std::array<unsigned, 11> vsConstOut{0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000,
+                                                  0x02000001, 0xc00f0000, 0x90e40000, 0x02000001,
+                                                  0xd00f0000, 0xa0e40000, 0x0000ffff};
         // VS B: dcl_position v0; mov oPos, v0; mov oD0, c1; end
-        const std::array<unsigned, 11> vsConstC1{
-            0xfffe0200,
-            0x0200001f, 0x80000000, 0x900f0000,
-            0x02000001, 0xc00f0000, 0x90e40000,
-            0x02000001, 0xd00f0000, 0xa0e40001,
-            0x0000ffff};
+        const std::array<unsigned, 11> vsConstC1{0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000,
+                                                 0x02000001, 0xc00f0000, 0x90e40000, 0x02000001,
+                                                 0xd00f0000, 0xa0e40001, 0x0000ffff};
         // PS A: mov oC0, c0; end
-        const std::array<unsigned, 5> psConstC0{
-            0xffff0200, 0x02000001, 0x800f0800, 0xa0e40000, 0x0000ffff};
+        const std::array<unsigned, 5> psConstC0{0xffff0200, 0x02000001, 0x800f0800, 0xa0e40000,
+                                                0x0000ffff};
         // PS B: dcl v0; mov oC0, v0; end
-        const std::array<unsigned, 8> psDiffuseV0{
-            0xffff0200, 0x0200001f, 0x80000000, 0x900f0000,
-            0x02000001, 0x800f0800, 0x90e40000, 0x0000ffff};
+        const std::array<unsigned, 8> psDiffuseV0{0xffff0200, 0x0200001f, 0x80000000, 0x900f0000,
+                                                  0x02000001, 0x800f0800, 0x90e40000, 0x0000ffff};
         auto* vsA = dxmt9c_device_create_vertex_shader(wave1.device, vsConstOut.data());
         auto* vsB = dxmt9c_device_create_vertex_shader(wave1.device, vsConstC1.data());
         auto* psA = dxmt9c_device_create_pixel_shader(wave1.device, psConstC0.data());
@@ -1688,24 +1726,25 @@ int main() {
           clear(w, 1, 0xff000000u);
           const auto drawStream = [&](unsigned x0, unsigned x1, D9CBuffer* vbObj, unsigned offset) {
             D9CCommandChunkWireDrawHeader h{};
-            h.primitiveType = 4; h.primitiveCount = 2; h.numVertices = 4;
-            w.record(28, state({}, {
-                section(1, D9CCommandChunkWireRenderState{174, 1}),
-                section(10, D9CRect{int(x0), 0, int(x1), int(kSize)})}));
+            h.primitiveType = 4;
+            h.primitiveCount = 2;
+            h.numVertices = 4;
+            w.record(28, state({}, {section(1, D9CCommandChunkWireRenderState{174, 1}),
+                                    section(10, D9CRect{int(x0), 0, int(x1), int(kSize)})}));
             const auto vbHandle = w.handle(vbObj->wireIdentity);
             w.record(2, state(h, {section(3, D9CCommandChunkWireStreamBinding{
-                0, 1, vbHandle, offset, sizeof(Vertex), 1, 0})}));
+                                                 0, 1, vbHandle, offset, sizeof(Vertex), 1, 0})}));
           };
-          drawStream(0, 3, vbTwo, 0u);                        // Green (vbTwo @ 0)
-          drawStream(3, 6, vbTwo, 4u * sizeof(Vertex));       // Blue  (same vbTwo @ offset -> setVertexBufferOffset)
-          drawStream(6, 9, vbRed, 0u);                        // Red   (vbRed @ 0)
+          drawStream(0, 3, vbTwo, 0u);  // Green (vbTwo @ 0)
+          drawStream(3, 6, vbTwo,
+                     4u * sizeof(Vertex));  // Blue  (same vbTwo @ offset -> setVertexBufferOffset)
+          drawStream(6, 9, vbRed, 0u);      // Red   (vbRed @ 0)
           // UP draw in slot 0 (Cyan) without closing pass:
-          w.record(28, state({}, {
-              section(1, D9CCommandChunkWireRenderState{174, 1}),
-              section(10, D9CRect{9, 0, 12, int(kSize)})}));
-          draw(w, wave1, 3, 0xff00ffffu);                     // Cyan (UP overwrites metal buffer slot 1)
+          w.record(28, state({}, {section(1, D9CCommandChunkWireRenderState{174, 1}),
+                                  section(10, D9CRect{9, 0, 12, int(kSize)})}));
+          draw(w, wave1, 3, 0xff00ffffu);  // Cyan (UP overwrites metal buffer slot 1)
           // Immediately rebind vbTwo @ 0 in same pass (must invalidate slot 0 UP binding):
-          drawStream(12, 16, vbTwo, 0u);                      // Green
+          drawStream(12, 16, vbTwo, 0u);  // Green
           const auto px = verify("wave1-stream-offset-and-up-rebind", wave1, w);
           pixel(px, 1, 8, 0xff00ff00u);
           pixel(px, 4, 8, 0xff0000ffu);
@@ -1726,12 +1765,14 @@ int main() {
             const auto hPsA = w.handle(psA->wireIdentity);
             const auto hVb = w.handle(vbTwo->wireIdentity);
             const auto hIb = w.handle(wave1.ib16->wireIdentity);
-            w.record(28, state({}, {
-                arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{{
-                    {0, 1, hVsA, 0}, {1, 1, hPsA, 0}}}),
-                section(3, D9CCommandChunkWireStreamBinding{0, 1, hVb, 0, sizeof(Vertex), 1, 0}),
-                section(6, D9CCommandChunkWireIndexBinding{1, hIb}),
-                section(1, D9CCommandChunkWireRenderState{174, 1})}));
+            w.record(28,
+                     state({}, {arraySection(4,
+                                             std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                                 {{0, 1, hVsA, 0}, {1, 1, hPsA, 0}}}),
+                                section(3, D9CCommandChunkWireStreamBinding{0, 1, hVb, 0,
+                                                                            sizeof(Vertex), 1, 0}),
+                                section(6, D9CCommandChunkWireIndexBinding{1, hIb}),
+                                section(1, D9CCommandChunkWireRenderState{174, 1})}));
           }
           auto setVsC = [&](unsigned reg, std::array<float, 4> c) {
             std::vector<std::byte> b;
@@ -1747,7 +1788,9 @@ int main() {
           };
           auto drawQuad = [&]() {
             D9CCommandChunkWireDrawHeader h{};
-            h.primitiveType = 4; h.primitiveCount = 2; h.numVertices = 4;
+            h.primitiveType = 4;
+            h.primitiveCount = 2;
+            h.numVertices = 4;
             w.record(2, state(h, {}));
           };
           // Stripe 0 [0..4]: PSO A (PS c0 = Red), Scissor=[0..4]
@@ -1760,10 +1803,10 @@ int main() {
           {
             const auto hVsB = w.handle(vsB->wireIdentity);
             const auto hPsB = w.handle(psB->wireIdentity);
-            w.record(28, state({}, {
-                arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{{
-                    {0, 1, hVsB, 0}, {1, 1, hPsB, 0}}}),
-                section(10, D9CRect{4, 0, 8, int(kSize)})}));
+            w.record(28, state({}, {arraySection(4,
+                                                 std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                                     {{0, 1, hVsB, 0}, {1, 1, hPsB, 0}}}),
+                                    section(10, D9CRect{4, 0, 8, int(kSize)})}));
           }
           drawQuad();
           // Stripe 2 [8..12]: Back to PSO A (PS c0 = Blue -> setFragmentBufferOffset)
@@ -1771,23 +1814,21 @@ int main() {
           {
             const auto hVsA2 = w.handle(vsA->wireIdentity);
             const auto hPsA2 = w.handle(psA->wireIdentity);
-            w.record(28, state({}, {
-                arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{{
-                    {0, 1, hVsA2, 0}, {1, 1, hPsA2, 0}}}),
-                section(10, D9CRect{8, 0, 12, int(kSize)})}));
+            w.record(28, state({}, {arraySection(4,
+                                                 std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                                     {{0, 1, hVsA2, 0}, {1, 1, hPsA2, 0}}}),
+                                    section(10, D9CRect{8, 0, 12, int(kSize)})}));
           }
           drawQuad();
           // Stripe 3 [12..14]: Scissor full [0..16], Viewport [12,0,4,16], PS c0 = Yellow.
-          setPsC(0, {1, 1, 0, 1}); // Yellow (0xffffff00)
-          w.record(28, state({}, {
-              section(9, D9CViewport{12, 0, 4, kSize, 0.0f, 1.0f}),
-              section(10, D9CRect{0, 0, int(kSize), int(kSize)})}));
+          setPsC(0, {1, 1, 0, 1});  // Yellow (0xffffff00)
+          w.record(28, state({}, {section(9, D9CViewport{12, 0, 4, kSize, 0.0f, 1.0f}),
+                                  section(10, D9CRect{0, 0, int(kSize), int(kSize)})}));
           drawQuad();
           // Restore viewport [0,0,16,16] and scissor [14,0,16,16] inside same pass for stripe [14..16] = Magenta.
-          setPsC(0, {1, 0, 1, 1}); // Magenta (0xffff00ff)
-          w.record(28, state({}, {
-              section(9, D9CViewport{0, 0, kSize, kSize, 0.0f, 1.0f}),
-              section(10, D9CRect{14, 0, 16, int(kSize)})}));
+          setPsC(0, {1, 0, 1, 1});  // Magenta (0xffff00ff)
+          w.record(28, state({}, {section(9, D9CViewport{0, 0, kSize, kSize, 0.0f, 1.0f}),
+                                  section(10, D9CRect{14, 0, 16, int(kSize)})}));
           drawQuad();
           const auto px = verify("wave1-pso-const-offset-viewport-scissor-ABA", wave1, w);
           pixel(px, 2, 8, 0xffff0000u);
@@ -1803,12 +1844,14 @@ int main() {
           {
             std::vector<std::byte> b;
             append(b, D9CCommandChunkWireSetConst{0, 1});
-            append(b, std::array<float, 4>{0, 1, 1, 1}); // Cyan (0xff00ffff)
+            append(b, std::array<float, 4>{0, 1, 1, 1});  // Cyan (0xff00ffff)
             w2.record(17, b);
           }
           w2.record(28, state({}, {section(10, D9CRect{0, 0, int(kSize), int(kSize)})}));
           D9CCommandChunkWireDrawHeader h{};
-          h.primitiveType = 4; h.primitiveCount = 2; h.numVertices = 4;
+          h.primitiveType = 4;
+          h.primitiveCount = 2;
+          h.numVertices = 4;
           w2.record(2, state(h, {}));
           const auto px2 = verify("wave1-cross-pass-const-rebind", wave1, w2);
           pixel(px2, 8, 8, 0xff00ffffu);
@@ -1819,12 +1862,9 @@ int main() {
         // 2) Mutate c100 = Green; draw stripe [5..10] with vsA (still c0=Red) -> skips VS upload, draws Red.
         // 3) Switch to vsC100 (reads c100) for stripe [10..16] -> shrunk valid prefix < 101*16 forces upload -> draws Green.
         {
-          const std::array<unsigned, 11> vsConstC100{
-              0xfffe0200,
-              0x0200001f, 0x80000000, 0x900f0000,
-              0x02000001, 0xc00f0000, 0x90e40000,
-              0x02000001, 0xd00f0000, 0xa0e40064,
-              0x0000ffff};
+          const std::array<unsigned, 11> vsConstC100{0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000,
+                                                     0x02000001, 0xc00f0000, 0x90e40000, 0x02000001,
+                                                     0xd00f0000, 0xa0e40064, 0x0000ffff};
           auto* vsC100 = dxmt9c_device_create_vertex_shader(wave1.device, vsConstC100.data());
           check(vsC100, "wave3 vsConstC100 shader");
           Wire w;
@@ -1838,35 +1878,38 @@ int main() {
           };
           auto drawQuad = [&]() {
             D9CCommandChunkWireDrawHeader h{};
-            h.primitiveType = 4; h.primitiveCount = 2; h.numVertices = 4;
+            h.primitiveType = 4;
+            h.primitiveCount = 2;
+            h.numVertices = 4;
             w.record(2, state(h, {}));
           };
-          setVsC(0, {1, 0, 0, 1});     // c0 = Red
-          setVsC(100, {0, 0, 1, 1});   // c100 = Blue initially
+          setVsC(0, {1, 0, 0, 1});    // c0 = Red
+          setVsC(100, {0, 0, 1, 1});  // c100 = Blue initially
           {
             const auto hVsA = w.handle(vsA->wireIdentity);
             const auto hPsB = w.handle(psB->wireIdentity);
             const auto hVb = w.handle(vbTwo->wireIdentity);
             const auto hIb = w.handle(wave1.ib16->wireIdentity);
-            w.record(28, state({}, {
-                arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{{
-                    {0, 1, hVsA, 0}, {1, 1, hPsB, 0}}}),
-                section(3, D9CCommandChunkWireStreamBinding{0, 1, hVb, 0, sizeof(Vertex), 1, 0}),
-                section(6, D9CCommandChunkWireIndexBinding{1, hIb}),
-                section(1, D9CCommandChunkWireRenderState{174, 1}),
-                section(10, D9CRect{0, 0, 5, int(kSize)})}));
+            w.record(28,
+                     state({}, {arraySection(4,
+                                             std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                                 {{0, 1, hVsA, 0}, {1, 1, hPsB, 0}}}),
+                                section(3, D9CCommandChunkWireStreamBinding{0, 1, hVb, 0,
+                                                                            sizeof(Vertex), 1, 0}),
+                                section(6, D9CCommandChunkWireIndexBinding{1, hIb}),
+                                section(1, D9CCommandChunkWireRenderState{174, 1}),
+                                section(10, D9CRect{0, 0, 5, int(kSize)})}));
           }
           drawQuad();
           // Mutate c100 only (out-of-range for vsA which only reads c0) -> draw vsA on [5..10].
-          setVsC(100, {0, 1, 0, 1});   // c100 = Green
+          setVsC(100, {0, 1, 0, 1});  // c100 = Green
           w.record(28, state({}, {section(10, D9CRect{5, 0, 10, int(kSize)})}));
           drawQuad();
           // Now switch to vsC100 (reads c100) on [10..16] -> must re-upload updated c100=Green.
           {
             const auto hVs100 = w.handle(vsC100->wireIdentity);
-            w.record(28, state({}, {
-                section(4, D9CCommandChunkWireShaderBinding{0, 1, hVs100, 0}),
-                section(10, D9CRect{10, 0, int(kSize), int(kSize)})}));
+            w.record(28, state({}, {section(4, D9CCommandChunkWireShaderBinding{0, 1, hVs100, 0}),
+                                    section(10, D9CRect{10, 0, int(kSize), int(kSize)})}));
           }
           drawQuad();
           const auto px = verify("wave3-vs-const-out-of-range-aba", wave1, w);
@@ -1887,17 +1930,13 @@ int main() {
           std::memcpy(lock.bits, texels.data(), sizeof(texels));
           check(dxmt9c_texture_unlock_rect(tex, 0) == 0, "unlock 2x1");
           // VS outputs fixed u=1.25, v=0.5 (c0={1.25, 0.5, 0, 0}), PS samples tex0 at v0:
-          const std::array<unsigned, 11> vsTex125{
-              0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000,
-              0x02000001, 0xc00f0000, 0x90e40000,
-              0x02000001, 0xe00f0000, 0xa0e40000, 0x0000ffff};
+          const std::array<unsigned, 11> vsTex125{0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000,
+                                                  0x02000001, 0xc00f0000, 0x90e40000, 0x02000001,
+                                                  0xe00f0000, 0xa0e40000, 0x0000ffff};
           const std::array<unsigned, 15> psSample0Valid{
-              0xffff0200,
-              0x0200001f, 0x80000000, 0xb0030000,
-              0x0200001f, 0x90000000, 0xa00f0800,
-              0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40800,
-              0x02000001, 0x800f0800, 0x80e40000,
-              0x0000ffff};
+              0xffff0200, 0x0200001f, 0x80000000, 0xb0030000, 0x0200001f,
+              0x90000000, 0xa00f0800, 0x03000042, 0x800f0000, 0xb0e40000,
+              0xa0e40800, 0x02000001, 0x800f0800, 0x80e40000, 0x0000ffff};
           auto* vsT = dxmt9c_device_create_vertex_shader(wave1.device, vsTex125.data());
           auto* psT = dxmt9c_device_create_pixel_shader(wave1.device, psSample0Valid.data());
           check(vsT && psT, "wave1 sampler shaders");
@@ -1909,15 +1948,17 @@ int main() {
           const auto hTex = w.handle(tex->wireIdentity);
           const auto hVb = w.handle(vbTwo->wireIdentity);
           const auto hIb = w.handle(wave1.ib16->wireIdentity);
-          w.record(28, state({}, {
-              arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{{
-                  {0, 1, hVsT, 0}, {1, 1, hPsT, 0}}}),
-              section(2, D9CCommandChunkWireTextureBinding{0, 1, hTex, 0}),
-              section(3, D9CCommandChunkWireStreamBinding{0, 1, hVb, 0, sizeof(Vertex), 1, 0}),
-              section(6, D9CCommandChunkWireIndexBinding{1, hIb}),
-              section(1, D9CCommandChunkWireRenderState{174, 1}),
-              arraySection(14, std::array<D9CDrawPacketSamplerState, 2>{{
-                  {0, 5, 1}, {0, 6, 1}}})})); // POINT mag/min
+          w.record(28,
+                   state({}, {arraySection(4,
+                                           std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                               {{0, 1, hVsT, 0}, {1, 1, hPsT, 0}}}),
+                              section(2, D9CCommandChunkWireTextureBinding{0, 1, hTex, 0}),
+                              section(3, D9CCommandChunkWireStreamBinding{0, 1, hVb, 0,
+                                                                          sizeof(Vertex), 1, 0}),
+                              section(6, D9CCommandChunkWireIndexBinding{1, hIb}),
+                              section(1, D9CCommandChunkWireRenderState{174, 1}),
+                              arraySection(14, std::array<D9CDrawPacketSamplerState, 2>{
+                                                   {{0, 5, 1}, {0, 6, 1}}})}));  // POINT mag/min
           std::vector<std::byte> cb;
           append(cb, D9CCommandChunkWireSetConst{0, 1});
           append(cb, std::array<float, 4>{1.25f, 0.5f, 0.0f, 1.0f});
@@ -1927,23 +1968,26 @@ int main() {
           //            WRAP (1 -> Red) + repeat draw to hit localSamplerCache_ & dedup!
           const std::array<unsigned, 3> addrU{1u, 3u, 1u};
           for (unsigned s = 0; s < 3; ++s) {
-            w.record(28, state({}, {
-                section(14, D9CDrawPacketSamplerState{0, 1, addrU[s]}),
-                section(10, D9CRect{int(s * 5), 0, int(s * 5 + 5), int(kSize)})}));
+            w.record(28,
+                     state({}, {section(14, D9CDrawPacketSamplerState{0, 1, addrU[s]}),
+                                section(10, D9CRect{int(s * 5), 0, int(s * 5 + 5), int(kSize)})}));
             D9CCommandChunkWireDrawHeader h{};
-            h.primitiveType = 4; h.primitiveCount = 2; h.numVertices = 4;
+            h.primitiveType = 4;
+            h.primitiveCount = 2;
+            h.numVertices = 4;
             w.record(2, state(h, {}));
           }
           const auto px = verify("wave1-sampler-cache-ABA", wave1, w);
-          pixel(px, 2, 8, 0xffff0000u);  // WRAP -> Red
-          pixel(px, 7, 8, 0xff00ff00u);  // CLAMP -> Green
-          pixel(px, 12, 8, 0xffff0000u); // WRAP -> Red
+          pixel(px, 2, 8, 0xffff0000u);   // WRAP -> Red
+          pixel(px, 7, 8, 0xff00ff00u);   // CLAMP -> Green
+          pixel(px, 12, 8, 0xffff0000u);  // WRAP -> Red
           dxmt9c_shader_release(vsT);
           dxmt9c_shader_release(psT);
           dxmt9c_texture_release(tex);
         }
 
-        for (auto* sh : {vsA, vsB, psA, psB}) dxmt9c_shader_release(sh);
+        for (auto* sh : {vsA, vsB, psA, psB})
+          dxmt9c_shader_release(sh);
         dxmt9c_buffer_release(vbRed);
         dxmt9c_buffer_release(vbTwo);
       }
@@ -1968,10 +2012,10 @@ int main() {
         };
         auto setDepthTest = [&](Wire& w) {
           const auto ds = w.handle(elision.depth->wireIdentity);
-          w.record(28, state({}, {
-              arraySection(1, std::array<D9CCommandChunkWireRenderState, 3>{{
-                  {7, 1}, {14, 1}, {23, 2}}}),
-              section(8, D9CCommandChunkWireDepthStencilBinding{1, ds})}));
+          w.record(28, state({}, {arraySection(1,
+                                               std::array<D9CCommandChunkWireRenderState, 3>{
+                                                   {{7, 1}, {14, 1}, {23, 2}}}),
+                                  section(8, D9CCommandChunkWireDepthStencilBinding{1, ds})}));
         };
 
         // 1) Full clear after Draw triggers eager DontCare; second draw at z=0.5
@@ -2057,8 +2101,8 @@ int main() {
           Wire w2;
           bind(w2, elision);
           clear(w2, 1, 0xff000000u, 1.0f);
-          w2.record(28, state({}, {arraySection(1, std::array<D9CCommandChunkWireRenderState, 2>{{
-              {7, 0}, {52, 0}}})}));
+          w2.record(28, state({}, {arraySection(1, std::array<D9CCommandChunkWireRenderState, 2>{
+                                                       {{7, 0}, {52, 0}}})}));
           drawZ(w2, 0.10f, 0xff445566u);
           setDepthTest(w2);
           drawZ(w2, 0.30f, 0xffff0000u);
@@ -2078,16 +2122,13 @@ int main() {
       // skipping useResource under MTLResidencySet breaks TBDR RT writeback /
       // hazard tracking on indirectly sampled render targets.
       {
-        const std::array<unsigned, 11> vsCode{
-            0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000,
-            0x02000001, 0xc00f0000, 0x90e40000,
-            0x02000001, 0xe00f0000, 0xa0e40001, 0xffff};
+        const std::array<unsigned, 11> vsCode{0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000,
+                                              0x02000001, 0xc00f0000, 0x90e40000, 0x02000001,
+                                              0xe00f0000, 0xa0e40001, 0xffff};
         const std::array<unsigned, 19> psCode{
-            0xffff0200, 0x0200001f, 0x80000000, 0xb0030000,
-            0x0200001f, 0x90000000, 0xa00f0800,
-            0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40800,
-            0x03000002, 0x800f0000, 0x80e40000, 0xa0e40000,
-            0x02000001, 0x800f0800, 0x80e40000, 0xffff};
+            0xffff0200, 0x0200001f, 0x80000000, 0xb0030000, 0x0200001f, 0x90000000, 0xa00f0800,
+            0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40800, 0x03000002, 0x800f0000, 0x80e40000,
+            0xa0e40000, 0x02000001, 0x800f0800, 0x80e40000, 0xffff};
         auto* vs = dxmt9c_device_create_vertex_shader(direct.device, vsCode.data());
         auto* ps = dxmt9c_device_create_pixel_shader(direct.device, psCode.data());
         check(vs && ps, "multi-pass RT chain argbuf shaders");
@@ -2099,8 +2140,13 @@ int main() {
         auto* rtBSurf = dxmt9c_texture_get_surface_level(rtB, 0);
         check(rtASurf && rtBSurf, "multi-pass RT chain surfaces");
 
-        struct TexVertex { float x, y, z, rhw; unsigned color; float u, v; };
-        const auto emitQuad = [](Wire& wire, unsigned stride, const std::array<TexVertex, 3>& verts) {
+        struct TexVertex {
+          float x, y, z, rhw;
+          unsigned color;
+          float u, v;
+        };
+        const auto emitQuad = [](Wire& wire, unsigned stride,
+                                 const std::array<TexVertex, 3>& verts) {
           D9CCommandChunkWireDrawHeader h{};
           h.primitiveType = 4;
           h.primitiveCount = 1;
@@ -2116,10 +2162,9 @@ int main() {
 
         // Pass 1: FFP clear + solid draw into rtA (writes 0xff204060).
         const auto rtAH = w.handle(rtASurf->wireIdentity);
-        w.record(28, state({}, {
-            section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, rtAH, 0}),
-            section(9, D9CViewport{0, 0, kRtSize, kRtSize, 0, 1}),
-            section(5, D9CCommandChunkWireVertexInput{1, 0, 0x44, kNull})}));
+        w.record(28, state({}, {section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, rtAH, 0}),
+                                section(9, D9CViewport{0, 0, kRtSize, kRtSize, 0, 1}),
+                                section(5, D9CCommandChunkWireVertexInput{1, 0, 0x44, kNull})}));
         clear(w, 1, 0xff101010u);
         draw(w, direct, 3, 0xff204060u);
 
@@ -2138,19 +2183,20 @@ int main() {
         const auto vsH = w.handle(vs->wireIdentity);
         const auto psH = w.handle(ps->wireIdentity);
         const auto rtBH = w.handle(rtBSurf->wireIdentity);
-        w.record(28, state({}, {
-            arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{{
-                {0, 1, vsH, 0}, {1, 1, psH, 0}}}),
-            section(2, D9CCommandChunkWireTextureBinding{0, 1, texAH, 0}),
-            section(5, D9CCommandChunkWireVertexInput{1, 0, 0x144, kNull}),
-            section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, rtBH, 0}),
-            section(9, D9CViewport{0, 0, kRtSize, kRtSize, 0, 1}),
-            arraySection(14, std::array<D9CDrawPacketSamplerState, 2>{{{0, 5, 1}, {0, 6, 1}}})}));
+        w.record(28, state({}, {arraySection(4,
+                                             std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                                 {{0, 1, vsH, 0}, {1, 1, psH, 0}}}),
+                                section(2, D9CCommandChunkWireTextureBinding{0, 1, texAH, 0}),
+                                section(5, D9CCommandChunkWireVertexInput{1, 0, 0x144, kNull}),
+                                section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, rtBH, 0}),
+                                section(9, D9CViewport{0, 0, kRtSize, kRtSize, 0, 1}),
+                                arraySection(14, std::array<D9CDrawPacketSamplerState, 2>{
+                                                     {{0, 5, 1}, {0, 6, 1}}})}));
         clear(w, 1, 0xff000000u);
-        emitQuad(w, sizeof(TexVertex), {{
-            {-1, -1, .5f, 1, 0xffffffff, 0, 0},
-            {3, -1, .5f, 1, 0xffffffff, 0, 0},
-            {-1, 3, .5f, 1, 0xffffffff, 0, 0}}});
+        emitQuad(w, sizeof(TexVertex),
+                 {{{-1, -1, .5f, 1, 0xffffffff, 0, 0},
+                   {3, -1, .5f, 1, 0xffffffff, 0, 0},
+                   {-1, 3, .5f, 1, 0xffffffff, 0, 0}}});
 
         // Pass 3: sample rtB -> write direct.target with +64/255 on Green (0xff608060).
         constants.clear();
@@ -2159,15 +2205,14 @@ int main() {
         w.record(17, constants);
         const auto texBH = w.handle(rtB->wireIdentity);
         const auto dstH = w.handle(direct.target->wireIdentity);
-        w.record(28, state({}, {
-            section(2, D9CCommandChunkWireTextureBinding{0, 1, texBH, 0}),
-            section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, dstH, 0}),
-            section(9, D9CViewport{0, 0, kSize, kSize, 0, 1})}));
+        w.record(28, state({}, {section(2, D9CCommandChunkWireTextureBinding{0, 1, texBH, 0}),
+                                section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, dstH, 0}),
+                                section(9, D9CViewport{0, 0, kSize, kSize, 0, 1})}));
         clear(w, 1, 0xff000000u);
-        emitQuad(w, sizeof(TexVertex), {{
-            {-1, -1, .5f, 1, 0xffffffff, 0, 0},
-            {3, -1, .5f, 1, 0xffffffff, 0, 0},
-            {-1, 3, .5f, 1, 0xffffffff, 0, 0}}});
+        emitQuad(w, sizeof(TexVertex),
+                 {{{-1, -1, .5f, 1, 0xffffffff, 0, 0},
+                   {3, -1, .5f, 1, 0xffffffff, 0, 0},
+                   {-1, 3, .5f, 1, 0xffffffff, 0, 0}}});
 
         const auto pixels = verify("multi-pass-rt-chain-argbuf-raw-hazard", direct, w);
         pixel(pixels, kSize / 2, kSize / 2, 0xff608060u);
@@ -2181,8 +2226,10 @@ int main() {
       // This changes admitted input, not readback bytes: the same comparator
       // must reject the mutated full-screen diffuse draw on two consecutive runs.
       Wire original, mutated;
-      bind(original, direct); bind(mutated, direct);
-      clear(original, 1, 0); clear(mutated, 1, 0);
+      bind(original, direct);
+      bind(mutated, direct);
+      clear(original, 1, 0);
+      clear(mutated, 1, 0);
       draw(original, direct, 3, 0xff336699);
       draw(mutated, direct, 3, 0xffaa7722);
       direct.submit(original);
@@ -2192,8 +2239,8 @@ int main() {
         const auto changed = direct.pixels();
         check(baseline != changed, "negative control comparator detects divergence");
         std::printf("PASS: negative-control-%u baseline=%016llx mutated=%016llx detected=1\n",
-            repeat, static_cast<unsigned long long>(hash(baseline)),
-            static_cast<unsigned long long>(hash(changed)));
+                    repeat, static_cast<unsigned long long>(hash(baseline)),
+                    static_cast<unsigned long long>(hash(changed)));
       }
       std::printf("PASS: %u standalone DirectWire scenarios\n", scenarios);
       check(direct_wire::directWireVerifyDirectPsoKeyParityForTest(),
@@ -2204,25 +2251,20 @@ int main() {
         // -> Draw(GREEN) without queue drain or waitForTextureGpuIdle must inline-stage
         // onto the Metal command buffer so RT0 reads RED and RT1 reads GREEN.
         Fixture dynFixture;
-        auto* dynTex = dxmt9c_device_create_texture(
-            dynFixture.device, 1, 1, 1, dxmt9::core::UsageDynamic, 21, 0);
-        auto* rt0 = dxmt9c_device_create_render_target(
-            dynFixture.device, kSize, kSize, 21, 0, 0, 0, nullptr);
-        auto* rt1 = dxmt9c_device_create_render_target(
-            dynFixture.device, kSize, kSize, 21, 0, 0, 0, nullptr);
+        auto* dynTex = dxmt9c_device_create_texture(dynFixture.device, 1, 1, 1,
+                                                    dxmt9::core::UsageDynamic, 21, 0);
+        auto* rt0 = dxmt9c_device_create_render_target(dynFixture.device, kSize, kSize, 21, 0, 0, 0,
+                                                       nullptr);
+        auto* rt1 = dxmt9c_device_create_render_target(dynFixture.device, kSize, kSize, 21, 0, 0, 0,
+                                                       nullptr);
         check(dynTex && rt0 && rt1, "Wave1 dynamic inline staging resources");
-        const std::array<unsigned, 15> psTex0{
-            0xffff0200,
-            0x0200001f, 0x80000000, 0xb0030000,
-            0x0200001f, 0x90000000, 0xa00f0800,
-            0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40800,
-            0x02000001, 0x800f0800, 0x80e40000, 0xffff};
-        const std::array<unsigned, 11> vsPass{
-            0xfffe0300,
-            0x0200001f, 0x80000000, 0x900f0000,
-            0x0200001f, 0x80000000, 0xe00f0000,
-            0x02000001, 0xe00f0000, 0x90e40000,
-            0x0000ffff};
+        const std::array<unsigned, 15> psTex0{0xffff0200, 0x0200001f, 0x80000000, 0xb0030000,
+                                              0x0200001f, 0x90000000, 0xa00f0800, 0x03000042,
+                                              0x800f0000, 0xb0e40000, 0xa0e40800, 0x02000001,
+                                              0x800f0800, 0x80e40000, 0xffff};
+        const std::array<unsigned, 11> vsPass{0xfffe0300, 0x0200001f, 0x80000000, 0x900f0000,
+                                              0x0200001f, 0x80000000, 0xe00f0000, 0x02000001,
+                                              0xe00f0000, 0x90e40000, 0x0000ffff};
         auto* ps = dxmt9c_device_create_pixel_shader(dynFixture.device, psTex0.data());
         auto* vs = dxmt9c_device_create_vertex_shader(dynFixture.device, vsPass.data());
         check(ps && vs, "Wave1 dynamic inline staging shaders");
@@ -2230,11 +2272,15 @@ int main() {
         auto writeDyn = [&](unsigned color, unsigned flags) {
           D9CLockedRect lr{};
           check(dxmt9c_texture_lock_rect(dynTex, 0, &lr, nullptr, flags) == 0 && lr.bits,
-              "Wave1 dynamic tex lock");
+                "Wave1 dynamic tex lock");
           std::memcpy(lr.bits, &color, sizeof(color));
           check(dxmt9c_texture_unlock_rect(dynTex, 0) == 0, "Wave1 dynamic tex unlock");
         };
-        struct TexVertex { float x, y, z, rhw; unsigned color; float u, v; };
+        struct TexVertex {
+          float x, y, z, rhw;
+          unsigned color;
+          float u, v;
+        };
         auto buildDraw = [&](D9CSurface* rt) {
           Wire w;
           bind(w, dynFixture);
@@ -2242,35 +2288,37 @@ int main() {
           const auto texH = w.handle(dynTex->wireIdentity);
           const auto vsH = w.handle(vs->wireIdentity);
           const auto psH = w.handle(ps->wireIdentity);
-          w.record(28, state({}, {
-              section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, rtH, 0}),
-              section(2, D9CCommandChunkWireTextureBinding{0, 1, texH, 0}),
-              section(5, D9CCommandChunkWireVertexInput{1, 0, 0x144, kNull}),
-              arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{{
-                  {0, 1, vsH, 0}, {1, 1, psH, 0}}})}));
+          w.record(28, state({}, {section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, rtH, 0}),
+                                  section(2, D9CCommandChunkWireTextureBinding{0, 1, texH, 0}),
+                                  section(5, D9CCommandChunkWireVertexInput{1, 0, 0x144, kNull}),
+                                  arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                                      {{0, 1, vsH, 0}, {1, 1, psH, 0}}})}));
           clear(w, 1, 0xff000000u);
           D9CCommandChunkWireDrawHeader h{};
-          h.primitiveType = 4; h.primitiveCount = 1; h.stride = sizeof(TexVertex);
-          auto vertices = arraySection(25, std::array<TexVertex, 3>{{
-              {-1, -1, .5f, 1, 0xffffffff, 0, 0},
-              {33, -1, .5f, 1, 0xffffffff, 2, 0},
-              {-1, 33, .5f, 1, 0xffffffff, 0, 2}}});
-          vertices.elementSize = 1; vertices.count = vertices.bytes.size();
+          h.primitiveType = 4;
+          h.primitiveCount = 1;
+          h.stride = sizeof(TexVertex);
+          auto vertices =
+              arraySection(25, std::array<TexVertex, 3>{{{-1, -1, .5f, 1, 0xffffffff, 0, 0},
+                                                         {33, -1, .5f, 1, 0xffffffff, 2, 0},
+                                                         {-1, 33, .5f, 1, 0xffffffff, 0, 2}}});
+          vertices.elementSize = 1;
+          vertices.count = vertices.bytes.size();
           w.record(3, state(h, {vertices}));
           return w;
         };
 
-        writeDyn(0xffff0000u, 0x2000u); // D3DLOCK_DISCARD: RED
+        writeDyn(0xffff0000u, 0x2000u);  // D3DLOCK_DISCARD: RED
         dynFixture.commitAsync(buildDraw(rt0));
-        writeDyn(0xff00ff00u, 0x2000u); // D3DLOCK_DISCARD: GREEN inline into deferred stream
+        writeDyn(0xff00ff00u, 0x2000u);  // D3DLOCK_DISCARD: GREEN inline into deferred stream
         dynFixture.submit(buildDraw(rt1));
 
         auto readPixel = [&](D9CSurface* rt, unsigned expected, const char* label) {
           core::ReadbackPixels rb;
           check(dynFixture.upper()->readbackSurface({.source = rt->obj->handle()}, rb), label);
           const auto* p = rb.bytes.data() + 8 * rb.pitch + 8 * 4;
-          const unsigned actual = unsigned(p[0]) | (unsigned(p[1]) << 8) |
-              (unsigned(p[2]) << 16) | (unsigned(p[3]) << 24);
+          const unsigned actual = unsigned(p[0]) | (unsigned(p[1]) << 8) | (unsigned(p[2]) << 16) |
+                                  (unsigned(p[3]) << 24);
           check(actual == expected, label);
         };
         readPixel(rt0, 0xffff0000u, "Wave1 inline dynamic staging preserves RED for rt0");

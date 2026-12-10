@@ -32,18 +32,15 @@ using detail::kDrawRunInlinePayloadCapacity;
 namespace {
 
 class QueryResetScope {
- public:
-  explicit QueryResetScope(std::atomic<bool>& resetting) noexcept
-      : resetting_(&resetting) {
+public:
+  explicit QueryResetScope(std::atomic<bool>& resetting) noexcept : resetting_(&resetting) {
     resetting_->store(true, std::memory_order_release);
   }
-  ~QueryResetScope() {
-    resetting_->store(false, std::memory_order_release);
-  }
+  ~QueryResetScope() { resetting_->store(false, std::memory_order_release); }
   QueryResetScope(const QueryResetScope&) = delete;
   QueryResetScope& operator=(const QueryResetScope&) = delete;
 
- private:
+private:
   std::atomic<bool>* resetting_;
 };
 
@@ -76,8 +73,7 @@ void parseFrameList(const std::string& text, std::vector<u32>& out) {
   }
 }
 
-bool parseFrameRange(const std::string& text, u32& start, u32& end,
-                     u32& interval) {
+bool parseFrameRange(const std::string& text, u32& start, u32& end, u32& interval) {
   std::array<unsigned long, 3> values{0, 0, 1};
   std::size_t count = 0;
   std::size_t pos = 0;
@@ -118,9 +114,7 @@ bool syncPresentFlushEnabled() {
 }
 
 bool renderTraceEnabled() {
-  static const bool enabled = [] {
-    return dxmt9::util::getenvFlag("DXMT_TRACE_RENDER");
-  }();
+  static const bool enabled = [] { return dxmt9::util::getenvFlag("DXMT_TRACE_RENDER"); }();
   return enabled;
 }
 
@@ -139,19 +133,18 @@ void emitRenderTrace(const char* fmt, ...) {
 // hashBytes / hashString moved to src/util/util_hash.cpp so the ELF
 // winemetal_dxmt9.so unix module can link them without pulling d3d9 in.
 
-Device::Device(AdapterInfo adapter, BackendLimits limits,
-               PresentParameters params, u32 behaviorFlags,
-               std::shared_ptr<dxmt9::Device> upperDevice,
-               bool extendedDevice)
-    : adapter_(std::move(adapter)), limits_(limits),
+Device::Device(AdapterInfo adapter, BackendLimits limits, PresentParameters params,
+               u32 behaviorFlags, std::shared_ptr<dxmt9::Device> upperDevice, bool extendedDevice)
+    : adapter_(std::move(adapter)),
+      limits_(limits),
       caps_(makeDefaultCaps(limits_)),
       backend_(upperDevice),
       upperDevice_(std::move(upperDevice)),
-      presentParameters_(normalizePresentParameters(adapter_, params)), behaviorFlags_(behaviorFlags),
+      presentParameters_(normalizePresentParameters(adapter_, params)),
+      behaviorFlags_(behaviorFlags),
       extendedDevice_(extendedDevice) {
   state_.reset();
-  state_.renderStates.set(RS_Z_ENABLE,
-                          presentParameters_.enableAutoDepthStencil ? 1u : 0u);
+  state_.renderStates.set(RS_Z_ENABLE, presentParameters_.enableAutoDepthStencil ? 1u : 0u);
   const u32 width = std::max(1u, presentParameters_.backBufferWidth);
   const u32 height = std::max(1u, presentParameters_.backBufferHeight);
   state_.viewport = {0, 0, width, height, 0.0f, 1.0f};
@@ -174,12 +167,10 @@ Device::Device(AdapterInfo adapter, BackendLimits limits,
   experimentCapture_.path = getenvString("DXMT_EXPERIMENT_CAPTURE_PATH");
   experimentCapture_.dir = getenvString("DXMT_EXPERIMENT_CAPTURE_DIR");
   experimentCapture_.frame = parseEnvU32("DXMT_CAPTURE_FRAME").value_or(0);
-  parseFrameList(getenvString("DXMT_CAPTURE_FRAMES"),
-                 experimentCapture_.frames);
+  parseFrameList(getenvString("DXMT_CAPTURE_FRAMES"), experimentCapture_.frames);
   const auto range = getenvString("DXMT_CAPTURE_RANGE");
   if (!range.empty()) {
-    if (!parseFrameRange(range, experimentCapture_.rangeStart,
-                         experimentCapture_.rangeEnd,
+    if (!parseFrameRange(range, experimentCapture_.rangeStart, experimentCapture_.rangeEnd,
                          experimentCapture_.rangeInterval)) {
       experimentCapture_.rangeStart = 0;
       experimentCapture_.rangeEnd = 0;
@@ -197,9 +188,8 @@ Device::~Device() {
   // emitted completion/reclaim edges for every source that had an identity;
   // this observation must not terminalize a still-live source.
   if (upperDevice_) {
-    upperDevice_->observePipelineControl(
-        dxmt9::queue::PipelineControl::Teardown,
-        dxmt9::queue::PipelineDisposition::Teardown);
+    upperDevice_->observePipelineControl(dxmt9::queue::PipelineControl::Teardown,
+                                         dxmt9::queue::PipelineDisposition::Teardown);
   }
   // SeqIdSafety / drain-before-teardown: pending work is drained before the
   // default-pool resources are invalidated.
@@ -247,8 +237,8 @@ HResult Device::present() {
   return presentEx();
 }
 
-HResult Device::presentEx(const Rect* sourceRect, const Rect* destRect, Handle destinationWindowOverride,
-                          const void* dirtyRegion, u32 flags) {
+HResult Device::presentEx(const Rect* sourceRect, const Rect* destRect,
+                          Handle destinationWindowOverride, const void* dirtyRegion, u32 flags) {
   (void)sourceRect;
   (void)destRect;
   (void)destinationWindowOverride;
@@ -260,8 +250,7 @@ HResult Device::presentEx(const Rect* sourceRect, const Rect* destRect, Handle d
   // Publish an ordinary replay island before snapshotting or issuing any
   // Present side effect. A failed publication is observable at this public
   // boundary; it must not be converted into a successful empty Present.
-  if (flushCompatibilityReplayDrawBatch() ==
-      CompatibilityDrawBatchFlushStatus::Failed) {
+  if (flushCompatibilityReplayDrawBatch() == CompatibilityDrawBatchFlushStatus::Failed) {
     deviceLost_ = true;
     return D3DERR_DEVICELOST;
   }
@@ -311,8 +300,8 @@ HResult Device::resetEx(const PresentParameters& params, const DisplayModeEx* fu
 }
 
 HResult Device::resetValidated(const PresentParameters& params) {
-  if (queryDeviceEpoch_.load(std::memory_order_acquire) ==
-      std::numeric_limits<u64>::max()) return D3DERR_DEVICELOST;
+  if (queryDeviceEpoch_.load(std::memory_order_acquire) == std::numeric_limits<u64>::max())
+    return D3DERR_DEVICELOST;
   QueryResetScope queryResetScope(queryResetInProgress_);
   presentParameters_ = normalizePresentParameters(adapter_, params);
   deviceLost_ = false;
@@ -321,8 +310,7 @@ HResult Device::resetValidated(const PresentParameters& params) {
     upperDevice_->flush();
   }
   if (activeGpuOcclusionScope_) {
-    if (!upperDevice_ || !upperDevice_->setOcclusionScope({}))
-      return D3DERR_DEVICELOST;
+    if (!upperDevice_ || !upperDevice_->setOcclusionScope({})) return D3DERR_DEVICELOST;
     activeGpuOcclusionScope_.reset();
   }
   activeOcclusionQuery_.reset();
@@ -332,14 +320,12 @@ HResult Device::resetValidated(const PresentParameters& params) {
   // invalidating default-pool resources.
   DXMT_ASSERT(completedSequenceId_ == submittedSequenceId_);
   if (upperDevice_) {
-    upperDevice_->observePipelineControl(
-        dxmt9::queue::PipelineControl::Reset,
-        dxmt9::queue::PipelineDisposition::Reset);
+    upperDevice_->observePipelineControl(dxmt9::queue::PipelineControl::Reset,
+                                         dxmt9::queue::PipelineDisposition::Reset);
   }
   invalidateDefaultPoolResources();
   state_.reset();
-  state_.renderStates.set(RS_Z_ENABLE,
-                          presentParameters_.enableAutoDepthStencil ? 1u : 0u);
+  state_.renderStates.set(RS_Z_ENABLE, presentParameters_.enableAutoDepthStencil ? 1u : 0u);
   const u32 width = std::max(1u, presentParameters_.backBufferWidth);
   const u32 height = std::max(1u, presentParameters_.backBufferHeight);
   state_.viewport = {0, 0, width, height, 0.0f, 1.0f};
@@ -351,14 +337,15 @@ HResult Device::resetValidated(const PresentParameters& params) {
   }
   if (!swapChains_.empty() && swapChains_.front()) {
     const auto primary = swapChains_.front();
-    state_.renderTargets[0] = primary->backBuffer()
-                                  ? RenderTargetAttachment{primary->backBuffer()->handle(), 0,
-                                                           primary->backBuffer()->multiSampleCount()}
-                                  : RenderTargetAttachment{};
-    state_.depthStencil = primary->depthStencilSurface()
-                              ? RenderTargetAttachment{primary->depthStencilSurface()->handle(), 0,
-                                                       primary->depthStencilSurface()->multiSampleCount()}
+    state_.renderTargets[0] =
+        primary->backBuffer() ? RenderTargetAttachment{primary->backBuffer()->handle(), 0,
+                                                       primary->backBuffer()->multiSampleCount()}
                               : RenderTargetAttachment{};
+    state_.depthStencil =
+        primary->depthStencilSurface()
+            ? RenderTargetAttachment{primary->depthStencilSurface()->handle(), 0,
+                                     primary->depthStencilSurface()->multiSampleCount()}
+            : RenderTargetAttachment{};
   }
   invalidateDrawStateCache(DrawStateInvalidationReset);
   submittedSequenceId_ = 0;
@@ -487,8 +474,7 @@ HResult Device::submitPresentInternal(const SwapDesc& desc) {
   // `presentEx` publishes the compatibility island before taking the snapshot
   // used here. Replay also cuts before dispatching a Present record.
   if (deviceLost_ ||
-      flushCompatibilityReplayDrawBatch() ==
-          CompatibilityDrawBatchFlushStatus::Failed ||
+      flushCompatibilityReplayDrawBatch() == CompatibilityDrawBatchFlushStatus::Failed ||
       !upperDevice_) {
     deviceLost_ = true;
     return D3DERR_DEVICELOST;
@@ -497,11 +483,8 @@ HResult Device::submitPresentInternal(const SwapDesc& desc) {
   if (renderTraceEnabled()) {
     emitRenderTrace("present seq=%llu window=0x%llx size=%ux%u fmt=%u windowed=%d interval=%u",
                     static_cast<unsigned long long>(submittedSequenceId_ + 1),
-                    static_cast<unsigned long long>(desc.window.value),
-                    desc.width,
-                    desc.height,
-                    static_cast<unsigned>(desc.format),
-                    desc.windowed ? 1 : 0,
+                    static_cast<unsigned long long>(desc.window.value), desc.width, desc.height,
+                    static_cast<unsigned>(desc.format), desc.windowed ? 1 : 0,
                     static_cast<unsigned>(desc.interval));
   }
   upperDevice_->present(desc);

@@ -64,7 +64,8 @@ void DeveloperHudState::update(u32 frame, u64 seqId, u32 flags, const std::strin
   heading << "dxmt9 frame=" << frame << " seq=" << seqId;
   updateLine(0, heading.str());
   updateLine(1, "compat " + metalcompat::formatCompatFlags(flags));
-  updateLine(2, errorSummary.empty() ? std::string("last-error -") : std::string("last-error ") + errorSummary);
+  updateLine(2, errorSummary.empty() ? std::string("last-error -")
+                                     : std::string("last-error ") + errorSummary);
 }
 
 bool DeveloperHudState::ensureInitialized() {
@@ -110,8 +111,8 @@ void DeveloperHudState::updateLine(size_t index, const std::string& value) {
   }
 }
 
-metalqueue::CommandBufferDiagnostics
-DeveloperHudController::prepareForSubmission(metalqueue::CommandBufferDiagnostics diagnostics) {
+metalqueue::CommandBufferDiagnostics DeveloperHudController::prepareForSubmission(
+    metalqueue::CommandBufferDiagnostics diagnostics) {
   if (!diagnostics.hasPresent) {
     return diagnostics;
   }
@@ -121,10 +122,9 @@ DeveloperHudController::prepareForSubmission(metalqueue::CommandBufferDiagnostic
   return diagnostics;
 }
 
-bool DeveloperHudController::observeCompletion(obj_handle_t commandBuffer,
-                                               const metalqueue::CommandBufferDiagnostics& diagnostics,
-                                               metalqueue::CompletionTracker& completionTracker,
-                                               const char* context) {
+bool DeveloperHudController::observeCompletion(
+    obj_handle_t commandBuffer, const metalqueue::CommandBufferDiagnostics& diagnostics,
+    metalqueue::CompletionTracker& completionTracker, const char* context) {
   if (!completionTracker.inspect(commandBuffer, diagnostics, context)) {
     return false;
   }
@@ -132,8 +132,9 @@ bool DeveloperHudController::observeCompletion(obj_handle_t commandBuffer,
   return true;
 }
 
-void DeveloperHudController::completeSubmission(const metalqueue::CommandBufferDiagnostics& diagnostics,
-                                                const metalqueue::CompletionTracker& completionTracker) {
+void DeveloperHudController::completeSubmission(
+    const metalqueue::CommandBufferDiagnostics& diagnostics,
+    const metalqueue::CompletionTracker& completionTracker) {
   const u32 frame = diagnostics.frame != 0 ? diagnostics.frame : presentedFrame_;
   const u32 flags = diagnostics.compatFlags != 0 ? diagnostics.compatFlags : lastCompatFlags_;
   state_.update(frame, diagnostics.seqId, flags, completionTracker.lastErrorSummary());
@@ -144,18 +145,16 @@ metalqueue::CommandBufferDiagnostics SubmissionDiagnosticsController::prepareQue
   return hudController_.prepareForSubmission(diagnostics);
 }
 
-bool SubmissionDiagnosticsController::inspect(obj_handle_t commandBuffer,
-                                              const metalqueue::CommandBufferDiagnostics& diagnostics,
-                                              const char* context) {
+bool SubmissionDiagnosticsController::inspect(
+    obj_handle_t commandBuffer, const metalqueue::CommandBufferDiagnostics& diagnostics,
+    const char* context) {
   return completionTracker_.inspect(commandBuffer, diagnostics, context);
 }
 
 bool SubmissionDiagnosticsController::observeQueueSubmission(
-    obj_handle_t commandBuffer,
-    const metalqueue::CommandBufferDiagnostics& diagnostics,
+    obj_handle_t commandBuffer, const metalqueue::CommandBufferDiagnostics& diagnostics,
     const char* context) {
-  return hudController_.observeCompletion(commandBuffer, diagnostics,
-                                         completionTracker_, context);
+  return hudController_.observeCompletion(commandBuffer, diagnostics, completionTracker_, context);
 }
 
 }  // namespace dxmt9::core::metalhud

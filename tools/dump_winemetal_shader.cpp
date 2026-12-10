@@ -16,7 +16,8 @@ std::vector<std::uint8_t> readFile(const std::filesystem::path& path) {
   if (!in) {
     throw std::runtime_error("failed to open " + path.string());
   }
-  return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(in),
+                                   std::istreambuf_iterator<char>());
 }
 
 WinemetalShaderKind detectKind(const std::vector<std::uint8_t>& bytes) {

@@ -29,69 +29,62 @@ void check(bool condition, std::string_view message) {
   if (!condition) throw Failure(std::string(message));
 }
 
-template<typename Callback>
-concept PeRecordingWriterCallback = requires(
-    PeStateBlockTransactionState::RecordingCapability& capability,
-    Callback&& callback) {
-  capability.withWriter(std::forward<Callback>(callback));
-};
+template <typename Callback>
+concept PeRecordingWriterCallback =
+    requires(PeStateBlockTransactionState::RecordingCapability& capability, Callback&& callback) {
+      capability.withWriter(std::forward<Callback>(callback));
+    };
 
-template<typename Ref>
+template <typename Ref>
 Ref stateBlockRef(std::uintptr_t value) {
   using Tag = typename StateBlockComRefTagFor<Ref>::type;
   return StateBlockComTestFactory<Tag>::fromFake(value);
 }
 
-template<typename Ref, typename P>
+template <typename Ref, typename P>
 Ref stateBlockRef(P* value) {
   using Tag = typename StateBlockComRefTagFor<Ref>::type;
   return StateBlockComTestFactory<Tag>::fromFake(value);
 }
 
-template<typename P>
+template <typename P>
 StateBlockStreamSourceValue::BufferRef stateBlockBuffer(std::uintptr_t value) {
   return StateBlockBufferTestFactory::fromFake(reinterpret_cast<P*>(value));
 }
 
-template<typename P, typename T>
+template <typename P, typename T>
 StateBlockStreamSourceValue::BufferRef stateBlockBuffer(T* value) {
   return StateBlockBufferTestFactory::fromFake(reinterpret_cast<P*>(value));
 }
 
-template<StateBlockApplyPhysicalStore Store>
+template <StateBlockApplyPhysicalStore Store>
 constexpr auto fixedKey(std::uint32_t slot) noexcept {
   return stateBlockFixedSlotKey<Store>(slot);
 }
 
 static_assert(kStateBlockApplyPhysicalInventory.size() == 26u);
-static_assert(stateBlockApplyPhysicalDescriptor<
-                  StateBlockApplyPhysicalStore::textures>().role ==
+static_assert(stateBlockApplyPhysicalDescriptor<StateBlockApplyPhysicalStore::textures>().role ==
               StateBlockApplyCategoryRole::StagedTexture);
-static_assert(stateBlockApplyPhysicalDescriptor<
-                  StateBlockApplyPhysicalStore::fvf>().role ==
+static_assert(stateBlockApplyPhysicalDescriptor<StateBlockApplyPhysicalStore::fvf>().role ==
               StateBlockApplyCategoryRole::ImplicitFvf);
-static_assert(stateBlockApplyPhysicalDescriptor<
-                  StateBlockApplyPhysicalStore::vertexDeclaration>().role ==
-              StateBlockApplyCategoryRole::CandidateOwnedVertexDeclaration);
+static_assert(stateBlockApplyPhysicalDescriptor<StateBlockApplyPhysicalStore::vertexDeclaration>()
+                  .role == StateBlockApplyCategoryRole::CandidateOwnedVertexDeclaration);
 
-template<typename T>
+template <typename T>
 concept ExposesRecordedReference = requires(T& value) { value.recorded(); };
 
-template<typename T>
+template <typename T>
 concept ExposesMutableRecordedTable = requires(T& value) {
   { value.renderStates() } -> std::same_as<RenderStateTableView>;
 };
 
-template<typename T>
+template <typename T>
 concept ExposesMutableFixedStorage = requires(T& value) {
-  { value.writer().textures() } ->
-      std::same_as<StateBlockRecorded::texturesState&>;
+  { value.writer().textures() } -> std::same_as<StateBlockRecorded::texturesState&>;
 };
 
-template<typename T>
-concept ExposesVertexDeclarationRecorded = requires(T& value) {
-  value.vertexDeclarationRecorded;
-};
+template <typename T>
+concept ExposesVertexDeclarationRecorded = requires(T& value) { value.vertexDeclarationRecorded; };
 
 static_assert(!ExposesRecordedReference<PeStateBlockTransactionState>,
               "transaction state must not expose its recorded owner");
@@ -101,19 +94,16 @@ static_assert(!ExposesMutableFixedStorage<StateBlockRecorded>,
               "Writer must expose a bounded capability, not fixed storage");
 static_assert(!ExposesVertexDeclarationRecorded<StateBlockRecorded>,
               "vertex-declaration recording metadata must stay private");
-template<typename Ref>
-concept HasPublicStateBlockRefFactory = requires(void* value) {
-  Ref::fromRaw(value);
-};
+template <typename Ref>
+concept HasPublicStateBlockRefFactory = requires(void* value) { Ref::fromRaw(value); };
 static_assert(!HasPublicStateBlockRefFactory<StateBlockTextureRef> &&
                   !HasPublicStateBlockRefFactory<StateBlockVertexShaderRef> &&
                   !HasPublicStateBlockRefFactory<StateBlockRenderTargetRef>,
               "StateBlock COM refs must require their kind-specific interface type");
 static_assert(sizeof(StateBlockRecorded::Writer) == sizeof(void*),
               "StateBlock writer capability must be one reference");
-static_assert(std::same_as<
-              decltype(std::declval<const StateBlockRecorded&>().snapshot()),
-              const StateBlockRecorded&>,
+static_assert(std::same_as<decltype(std::declval<const StateBlockRecorded&>().snapshot()),
+                           const StateBlockRecorded&>,
               "StateBlock snapshots must remain immutable references");
 
 void testApplyCategoryRegistry() {
@@ -124,16 +114,12 @@ void testApplyCategoryRegistry() {
   std::size_t staged = 0u;
   for (const auto descriptor : kStateBlockApplyPhysicalInventory) {
     const auto ordinal = static_cast<std::size_t>(descriptor.store);
-    check(ordinal < seen.size() && !seen[ordinal],
-          "Apply physical inventory rows are unique");
+    check(ordinal < seen.size() && !seen[ordinal], "Apply physical inventory rows are unique");
     seen[ordinal] = true;
     keyed += descriptor.kind == StateBlockApplyPhysicalKind::Keyed ? 1u : 0u;
     fixed += descriptor.kind == StateBlockApplyPhysicalKind::Fixed ? 1u : 0u;
-    constants += descriptor.kind == StateBlockApplyPhysicalKind::Constant
-        ? 1u : 0u;
-    staged += descriptor.role >=
-                  StateBlockApplyCategoryRole::StagedTexture
-        ? 1u : 0u;
+    constants += descriptor.kind == StateBlockApplyPhysicalKind::Constant ? 1u : 0u;
+    staged += descriptor.role >= StateBlockApplyCategoryRole::StagedTexture ? 1u : 0u;
   }
   check(keyed == 4u && fixed == 16u && constants == 6u && staged == 7u,
         "Apply inventory has the exact 4 + 16 + 6 physical scope");
@@ -145,21 +131,18 @@ void testApplyCategoryRegistry() {
 void testEveryFixedWriterRejectsInvalidKindKey() {
   StateBlockRecorded candidate{};
   auto writer = candidate.writer();
-#define DXMT9_TEST_INVALID_FIXED(name, type, slots)                           \
-  check(!writer.name().set(                                                   \
-            fixedKey<StateBlockApplyPhysicalStore::name>(                    \
-                static_cast<std::uint32_t>(slots)), type{}),                  \
+#define DXMT9_TEST_INVALID_FIXED(name, type, slots)                                          \
+  check(!writer.name().set(                                                                  \
+            fixedKey<StateBlockApplyPhysicalStore::name>(static_cast<std::uint32_t>(slots)), \
+            type{}),                                                                         \
         "invalid " #name " key rejects before mutation")
   DXMT9_TEST_INVALID_FIXED(textures, StateBlockTextureRef, kPeTextureSlots);
-  DXMT9_TEST_INVALID_FIXED(streamSources, StateBlockStreamSourceValue,
-                           D9C_DRAW_PACKET_MAX_STREAMS);
-  DXMT9_TEST_INVALID_FIXED(streamFrequencies, std::uint32_t,
-                           D9C_DRAW_PACKET_MAX_STREAMS);
+  DXMT9_TEST_INVALID_FIXED(streamSources, StateBlockStreamSourceValue, D9C_DRAW_PACKET_MAX_STREAMS);
+  DXMT9_TEST_INVALID_FIXED(streamFrequencies, std::uint32_t, D9C_DRAW_PACKET_MAX_STREAMS);
   DXMT9_TEST_INVALID_FIXED(vertexShader, StateBlockVertexShaderRef, 1u);
   DXMT9_TEST_INVALID_FIXED(pixelShader, StateBlockPixelShaderRef, 1u);
   DXMT9_TEST_INVALID_FIXED(fvf, std::uint32_t, 1u);
-  DXMT9_TEST_INVALID_FIXED(vertexDeclaration,
-                           StateBlockVertexDeclarationRef, 1u);
+  DXMT9_TEST_INVALID_FIXED(vertexDeclaration, StateBlockVertexDeclarationRef, 1u);
   DXMT9_TEST_INVALID_FIXED(indexBuffer, StateBlockIndexBufferRef, 1u);
   DXMT9_TEST_INVALID_FIXED(renderTargets, StateBlockRenderTargetRef,
                            D9C_DRAW_PACKET_MAX_RENDER_TARGETS);
@@ -169,8 +152,7 @@ void testEveryFixedWriterRejectsInvalidKindKey() {
   DXMT9_TEST_INVALID_FIXED(material, D9CMaterial, 1u);
   DXMT9_TEST_INVALID_FIXED(clipPlanes, StateBlockClipPlaneValue, 6u);
   DXMT9_TEST_INVALID_FIXED(lights, D9CLight, D9C_DRAW_PACKET_MAX_LIGHTS);
-  DXMT9_TEST_INVALID_FIXED(lightEnables, std::uint32_t,
-                           D9C_DRAW_PACKET_MAX_LIGHTS);
+  DXMT9_TEST_INVALID_FIXED(lightEnables, std::uint32_t, D9C_DRAW_PACKET_MAX_LIGHTS);
 #undef DXMT9_TEST_INVALID_FIXED
   candidate.snapshot().forEachCategory([&](auto, const auto& table) {
     check(table.empty(), "invalid fixed key leaves occupancy unchanged");
@@ -198,12 +180,12 @@ void testCandidateAbaAndDomains() {
   check(candidate.snapshot().renderStates().get(render, value) && value == 1u,
         "candidate render state must be last-write-wins");
 
-  candidateWriter.textureStageStates().set(textureStageIndexKey(2u),
-                                     textureStageStateTypeKey(3u), 1u);
-  candidateWriter.textureStageStates().set(textureStageIndexKey(2u),
-                                     textureStageStateTypeKey(3u), 2u);
-  candidateWriter.textureStageStates().set(textureStageIndexKey(2u),
-                                     textureStageStateTypeKey(3u), 1u);
+  candidateWriter.textureStageStates().set(textureStageIndexKey(2u), textureStageStateTypeKey(3u),
+                                           1u);
+  candidateWriter.textureStageStates().set(textureStageIndexKey(2u), textureStageStateTypeKey(3u),
+                                           2u);
+  candidateWriter.textureStageStates().set(textureStageIndexKey(2u), textureStageStateTypeKey(3u),
+                                           1u);
   check(candidate.snapshot().textureStageStates().size() == 1u,
         "TSS candidate key must remain singular");
 
@@ -232,54 +214,60 @@ void testCandidateAbaAndDomains() {
 
   // Every remaining PE-shadow category has a bounded tracked slot and can be
   // captured without changing the ordinary live domain.
-  candidateWriter.textures().set(fixedKey<StateBlockApplyPhysicalStore::textures>(0u), stateBlockRef<StateBlockTextureRef>(0x10u));
-  candidateWriter.streamSources().set(fixedKey<StateBlockApplyPhysicalStore::streamSources>(0u), StateBlockStreamSourceValue{
-      .buffer = stateBlockBuffer<IDirect3DVertexBuffer9>(0x20u), .offset = 4u,
-      .stride = 16u});
-  candidateWriter.streamFrequencies().set(fixedKey<StateBlockApplyPhysicalStore::streamFrequencies>(0u), 2u);
-  candidateWriter.indexBuffer().set(fixedKey<StateBlockApplyPhysicalStore::indexBuffer>(0u), stateBlockRef<StateBlockIndexBufferRef>(0x30u));
-  candidateWriter.vertexShader().set(fixedKey<StateBlockApplyPhysicalStore::vertexShader>(0u), stateBlockRef<StateBlockVertexShaderRef>(0x40u));
-  candidateWriter.pixelShader().set(fixedKey<StateBlockApplyPhysicalStore::pixelShader>(0u), stateBlockRef<StateBlockPixelShaderRef>(0x50u));
+  candidateWriter.textures().set(fixedKey<StateBlockApplyPhysicalStore::textures>(0u),
+                                 stateBlockRef<StateBlockTextureRef>(0x10u));
+  candidateWriter.streamSources().set(
+      fixedKey<StateBlockApplyPhysicalStore::streamSources>(0u),
+      StateBlockStreamSourceValue{
+          .buffer = stateBlockBuffer<IDirect3DVertexBuffer9>(0x20u), .offset = 4u, .stride = 16u});
+  candidateWriter.streamFrequencies().set(
+      fixedKey<StateBlockApplyPhysicalStore::streamFrequencies>(0u), 2u);
+  candidateWriter.indexBuffer().set(fixedKey<StateBlockApplyPhysicalStore::indexBuffer>(0u),
+                                    stateBlockRef<StateBlockIndexBufferRef>(0x30u));
+  candidateWriter.vertexShader().set(fixedKey<StateBlockApplyPhysicalStore::vertexShader>(0u),
+                                     stateBlockRef<StateBlockVertexShaderRef>(0x40u));
+  candidateWriter.pixelShader().set(fixedKey<StateBlockApplyPhysicalStore::pixelShader>(0u),
+                                    stateBlockRef<StateBlockPixelShaderRef>(0x50u));
   candidateWriter.fvf().set(fixedKey<StateBlockApplyPhysicalStore::fvf>(0u), 0x1122u);
-  candidateWriter.vertexDeclaration().set(fixedKey<StateBlockApplyPhysicalStore::vertexDeclaration>(0u), stateBlockRef<StateBlockVertexDeclarationRef>(0x60u));
-  candidateWriter.renderTargets().set(fixedKey<StateBlockApplyPhysicalStore::renderTargets>(0u), stateBlockRef<StateBlockRenderTargetRef>(0x70u));
-  candidateWriter.depthStencil().set(fixedKey<StateBlockApplyPhysicalStore::depthStencil>(0u), stateBlockRef<StateBlockDepthStencilRef>(0x80u));
-  candidateWriter.viewport().set(fixedKey<StateBlockApplyPhysicalStore::viewport>(0u), D9CViewport{1u, 2u, 640u, 480u, 0.0f, 1.0f});
-  candidateWriter.scissor().set(fixedKey<StateBlockApplyPhysicalStore::scissor>(0u), D9CRect{1, 2, 639, 479});
-  candidateWriter.material().set(fixedKey<StateBlockApplyPhysicalStore::material>(0u), D9CMaterial{});
-  candidateWriter.clipPlanes().set(fixedKey<StateBlockApplyPhysicalStore::clipPlanes>(0u), std::array<float, 4>{1, 2, 3, 4});
+  candidateWriter.vertexDeclaration().set(
+      fixedKey<StateBlockApplyPhysicalStore::vertexDeclaration>(0u),
+      stateBlockRef<StateBlockVertexDeclarationRef>(0x60u));
+  candidateWriter.renderTargets().set(fixedKey<StateBlockApplyPhysicalStore::renderTargets>(0u),
+                                      stateBlockRef<StateBlockRenderTargetRef>(0x70u));
+  candidateWriter.depthStencil().set(fixedKey<StateBlockApplyPhysicalStore::depthStencil>(0u),
+                                     stateBlockRef<StateBlockDepthStencilRef>(0x80u));
+  candidateWriter.viewport().set(fixedKey<StateBlockApplyPhysicalStore::viewport>(0u),
+                                 D9CViewport{1u, 2u, 640u, 480u, 0.0f, 1.0f});
+  candidateWriter.scissor().set(fixedKey<StateBlockApplyPhysicalStore::scissor>(0u),
+                                D9CRect{1, 2, 639, 479});
+  candidateWriter.material().set(fixedKey<StateBlockApplyPhysicalStore::material>(0u),
+                                 D9CMaterial{});
+  candidateWriter.clipPlanes().set(fixedKey<StateBlockApplyPhysicalStore::clipPlanes>(0u),
+                                   std::array<float, 4>{1, 2, 3, 4});
   candidateWriter.lights().set(fixedKey<StateBlockApplyPhysicalStore::lights>(0u), D9CLight{});
   candidateWriter.lightEnables().set(fixedKey<StateBlockApplyPhysicalStore::lightEnables>(0u), 1u);
   std::array<float, 4> constants{1, 2, 3, 4};
-  candidateWriter.constants().vsConstF.record(3u, 1u, constants.data(),
-                                      sizeof(constants));
-  candidateWriter.constants().psConstF.record(3u, 1u, constants.data(),
-                                      sizeof(constants));
+  candidateWriter.constants().vsConstF.record(3u, 1u, constants.data(), sizeof(constants));
+  candidateWriter.constants().psConstF.record(3u, 1u, constants.data(), sizeof(constants));
 
-  std::array<bool, static_cast<std::size_t>(
-                       StateBlockApplyPhysicalStore::Count)> physicalSeen{};
-  candidate.snapshot().forEachApplyPhysical(
-      [&]<StateBlockApplyPhysicalStore store>(const auto&) {
-        const auto ordinal = static_cast<std::size_t>(store);
-        check(ordinal < physicalSeen.size() && !physicalSeen[ordinal],
-              "physical Apply inventory rows are unique");
-        physicalSeen[ordinal] = true;
-      });
+  std::array<bool, static_cast<std::size_t>(StateBlockApplyPhysicalStore::Count)> physicalSeen{};
+  candidate.snapshot().forEachApplyPhysical([&]<StateBlockApplyPhysicalStore store>(const auto&) {
+    const auto ordinal = static_cast<std::size_t>(store);
+    check(ordinal < physicalSeen.size() && !physicalSeen[ordinal],
+          "physical Apply inventory rows are unique");
+    physicalSeen[ordinal] = true;
+  });
   for (const bool present : physicalSeen) {
     check(present, "all 26 physical Apply stores visit exactly once");
   }
-  check(candidate.textures().contains(0u) &&
-            candidate.streamSources().contains(0u) &&
-            candidate.streamFrequencies().contains(0u) &&
-            candidate.indexBuffer().contains(0u) &&
-            candidate.vertexShader().contains(0u) &&
-            candidate.pixelShader().contains(0u) && candidate.fvf().contains(0u) &&
-            candidate.vertexDeclaration().contains(0u) &&
-            candidate.renderTargets().contains(0u) &&
-            candidate.depthStencil().contains(0u) && candidate.viewport().contains(0u) &&
-            candidate.scissor().contains(0u) && candidate.material().contains(0u) &&
-            candidate.clipPlanes().contains(0u) && candidate.lights().contains(0u) &&
-            candidate.lightEnables().contains(0u) &&
+  check(candidate.textures().contains(0u) && candidate.streamSources().contains(0u) &&
+            candidate.streamFrequencies().contains(0u) && candidate.indexBuffer().contains(0u) &&
+            candidate.vertexShader().contains(0u) && candidate.pixelShader().contains(0u) &&
+            candidate.fvf().contains(0u) && candidate.vertexDeclaration().contains(0u) &&
+            candidate.renderTargets().contains(0u) && candidate.depthStencil().contains(0u) &&
+            candidate.viewport().contains(0u) && candidate.scissor().contains(0u) &&
+            candidate.material().contains(0u) && candidate.clipPlanes().contains(0u) &&
+            candidate.lights().contains(0u) && candidate.lightEnables().contains(0u) &&
             candidate.constantSnapshot().vsConstF.contains(3u) &&
             candidate.constantSnapshot().psConstF.contains(3u),
         "all recordable categories must have fixed candidate slots");
@@ -297,95 +285,66 @@ void testCandidateAbaAndDomains() {
   StateBlockRecorded frequencyOnly{};
   frequencyOnly.writer().streamFrequencies().set(
       fixedKey<StateBlockApplyPhysicalStore::streamFrequencies>(0u), 9u);
-  StateBlockStreamSourceValue liveSource{
-      stateBlockBuffer<IDirect3DVertexBuffer9>(0x91u), 4u, 16u};
+  StateBlockStreamSourceValue liveSource{stateBlockBuffer<IDirect3DVertexBuffer9>(0x91u), 4u, 16u};
   std::uint32_t liveFrequency = 7u;
   sourceOnly.streamSources().forEach(
-      [&](std::size_t, const StateBlockStreamSourceValue& value) {
-        liveSource = value;
-      });
+      [&](std::size_t, const StateBlockStreamSourceValue& value) { liveSource = value; });
   check(liveSource.buffer == reinterpret_cast<IDirect3DVertexBuffer9*>(0x90u) &&
-            liveSource.offset == 8u && liveSource.stride == 32u &&
-            liveFrequency == 7u,
+            liveSource.offset == 8u && liveSource.stride == 32u && liveFrequency == 7u,
         "source Apply must preserve an unrecorded frequency");
   frequencyOnly.streamFrequencies().forEach(
       [&](std::size_t, std::uint32_t value) { liveFrequency = value; });
   check(liveSource.buffer == reinterpret_cast<IDirect3DVertexBuffer9*>(0x90u) &&
-            liveSource.offset == 8u && liveSource.stride == 32u &&
-            liveFrequency == 9u,
+            liveSource.offset == 8u && liveSource.stride == 32u && liveFrequency == 9u,
         "frequency Apply must preserve an unrecorded source tuple");
 
   // CreateStateBlock dispositions select exact state families; Begin/End
   // supplies Explicit and therefore keeps its touched set unrestricted.
-  check(stateBlockCaptureDispositionFromType(1u) ==
-            StateBlockCaptureDisposition::All &&
-            stateBlockCaptureDispositionFromType(2u) ==
-                StateBlockCaptureDisposition::PixelState &&
-            stateBlockCaptureDispositionFromType(3u) ==
-                StateBlockCaptureDisposition::VertexState,
+  check(stateBlockCaptureDispositionFromType(1u) == StateBlockCaptureDisposition::All &&
+            stateBlockCaptureDispositionFromType(2u) == StateBlockCaptureDisposition::PixelState &&
+            stateBlockCaptureDispositionFromType(3u) == StateBlockCaptureDisposition::VertexState,
         "state-block type disposition mapping");
   check(stateBlockApplyPublication(StateBlockCaptureDisposition::All) ==
                 StateBlockApplyPublication::BackendAuthoritative &&
-            stateBlockApplyPublication(
-                StateBlockCaptureDisposition::PixelState) ==
+            stateBlockApplyPublication(StateBlockCaptureDisposition::PixelState) ==
                 StateBlockApplyPublication::BackendAuthoritative &&
-            stateBlockApplyPublication(
-                StateBlockCaptureDisposition::VertexState) ==
+            stateBlockApplyPublication(StateBlockCaptureDisposition::VertexState) ==
                 StateBlockApplyPublication::BackendAuthoritative &&
-            stateBlockApplyPublication(
-                StateBlockCaptureDisposition::Explicit) ==
+            stateBlockApplyPublication(StateBlockCaptureDisposition::Explicit) ==
                 StateBlockApplyPublication::PeReplayRequired,
         "recorded state blocks require PE replay publication");
-  check(stateBlockCaptureCategorySelected(
-            StateBlockCaptureDisposition::All,
-            StateBlockCaptureCategory::Texture) &&
-            stateBlockCaptureCategorySelected(
-                StateBlockCaptureDisposition::Explicit,
-                StateBlockCaptureCategory::StreamFrequency) &&
-            stateBlockCaptureCategorySelected(
-            StateBlockCaptureDisposition::VertexState,
-            StateBlockCaptureCategory::VertexShader) &&
-            stateBlockCaptureCategorySelected(
-                StateBlockCaptureDisposition::PixelState,
-                StateBlockCaptureCategory::PixelShader) &&
-            !stateBlockCaptureCategorySelected(
-                StateBlockCaptureDisposition::VertexState,
-                StateBlockCaptureCategory::PixelShader) &&
-            !stateBlockCaptureCategorySelected(
-                StateBlockCaptureDisposition::PixelState,
-                StateBlockCaptureCategory::VertexShader) &&
-            !stateBlockCaptureCategorySelected(
-                StateBlockCaptureDisposition::PixelState,
-                StateBlockCaptureCategory::Texture),
+  check(stateBlockCaptureCategorySelected(StateBlockCaptureDisposition::All,
+                                          StateBlockCaptureCategory::Texture) &&
+            stateBlockCaptureCategorySelected(StateBlockCaptureDisposition::Explicit,
+                                              StateBlockCaptureCategory::StreamFrequency) &&
+            stateBlockCaptureCategorySelected(StateBlockCaptureDisposition::VertexState,
+                                              StateBlockCaptureCategory::VertexShader) &&
+            stateBlockCaptureCategorySelected(StateBlockCaptureDisposition::PixelState,
+                                              StateBlockCaptureCategory::PixelShader) &&
+            !stateBlockCaptureCategorySelected(StateBlockCaptureDisposition::VertexState,
+                                               StateBlockCaptureCategory::PixelShader) &&
+            !stateBlockCaptureCategorySelected(StateBlockCaptureDisposition::PixelState,
+                                               StateBlockCaptureCategory::VertexShader) &&
+            !stateBlockCaptureCategorySelected(StateBlockCaptureDisposition::PixelState,
+                                               StateBlockCaptureCategory::Texture),
         "vertex/pixel category filtering");
-  check(stateBlockRenderStateSelected(
-            StateBlockCaptureDisposition::VertexState, 22u) &&
-            !stateBlockRenderStateSelected(
-                StateBlockCaptureDisposition::VertexState, 27u) &&
-            stateBlockRenderStateSelected(
-                StateBlockCaptureDisposition::PixelState, 27u) &&
-            !stateBlockRenderStateSelected(
-                StateBlockCaptureDisposition::PixelState, 137u) &&
-            stateBlockTextureStageStateSelected(
-                StateBlockCaptureDisposition::VertexState, 24u) &&
-            !stateBlockTextureStageStateSelected(
-                StateBlockCaptureDisposition::VertexState, 1u) &&
-            stateBlockSamplerStateSelected(
-                StateBlockCaptureDisposition::PixelState, 6u) &&
-            !stateBlockSamplerStateSelected(
-                StateBlockCaptureDisposition::PixelState, 13u),
+  check(stateBlockRenderStateSelected(StateBlockCaptureDisposition::VertexState, 22u) &&
+            !stateBlockRenderStateSelected(StateBlockCaptureDisposition::VertexState, 27u) &&
+            stateBlockRenderStateSelected(StateBlockCaptureDisposition::PixelState, 27u) &&
+            !stateBlockRenderStateSelected(StateBlockCaptureDisposition::PixelState, 137u) &&
+            stateBlockTextureStageStateSelected(StateBlockCaptureDisposition::VertexState, 24u) &&
+            !stateBlockTextureStageStateSelected(StateBlockCaptureDisposition::VertexState, 1u) &&
+            stateBlockSamplerStateSelected(StateBlockCaptureDisposition::PixelState, 6u) &&
+            !stateBlockSamplerStateSelected(StateBlockCaptureDisposition::PixelState, 13u),
         "vertex/pixel key filtering");
 
   StateBlockRecorded vertexInput{};
   std::uint32_t releasedDeclarations = 0u;
   bool releasedExpectedDeclaration = false;
   auto vertexInputWriter = vertexInput.writer();
-  vertexInputWriter.selectFvf(0x112u, [&](auto) noexcept {
-    ++releasedDeclarations;
-  });
+  vertexInputWriter.selectFvf(0x112u, [&](auto) noexcept { ++releasedDeclarations; });
   std::uint32_t recordedFvf = 0u;
-  check(vertexInput.snapshot().fvf().get(0u, recordedFvf) &&
-            recordedFvf == 0x112u &&
+  check(vertexInput.snapshot().fvf().get(0u, recordedFvf) && recordedFvf == 0x112u &&
             vertexInput.snapshot().vertexDeclaration().empty() &&
             !vertexInput.snapshot().vertexDeclarationWasRecorded(),
         "recorded FVF exclusively selects the implicit declaration domain");
@@ -398,15 +357,14 @@ void testCandidateAbaAndDomains() {
             vertexInput.snapshot().vertexDeclarationWasRecorded(),
         "recorded declaration supersedes an earlier FVF");
   vertexInputWriter.selectFvf(0x334u, [&](auto declaration) noexcept {
-    releasedExpectedDeclaration = declaration.raw() ==
-        reinterpret_cast<IDirect3DVertexDeclaration9*>(0x1234u);
+    releasedExpectedDeclaration =
+        declaration.raw() == reinterpret_cast<IDirect3DVertexDeclaration9*>(0x1234u);
     ++releasedDeclarations;
   });
-  check(vertexInput.snapshot().fvf().get(0u, recordedFvf) &&
-            recordedFvf == 0x334u &&
+  check(vertexInput.snapshot().fvf().get(0u, recordedFvf) && recordedFvf == 0x334u &&
             vertexInput.snapshot().vertexDeclaration().empty() &&
-            !vertexInput.snapshot().vertexDeclarationWasRecorded() &&
-            releasedDeclarations == 1u && releasedExpectedDeclaration,
+            !vertexInput.snapshot().vertexDeclarationWasRecorded() && releasedDeclarations == 1u &&
+            releasedExpectedDeclaration,
         "recorded FVF supersedes and releases an earlier declaration");
 
   StateBlockRecorded capture = candidate;
@@ -419,8 +377,7 @@ void testCandidateAbaAndDomains() {
             candidate.snapshot().renderStates().get(render, value) && value == 1u,
         "Capture must refresh a fixed tracked key from live state only");
   candidate.writer().clear();
-  check(candidate.snapshot().renderStates().empty() &&
-            candidate.textures().empty() &&
+  check(candidate.snapshot().renderStates().empty() && candidate.textures().empty() &&
             candidate.constantSnapshot().vsConstF.empty(),
         "Begin must establish an empty candidate domain");
 }
@@ -435,11 +392,11 @@ struct RefProbe {
 };
 
 struct RetainNoop {
-  template<typename Ref>
+  template <typename Ref>
   void operator()(Ref) const noexcept {}
 };
 
-template<typename T>
+template <typename T>
 concept AcceptsRawTextureStage = requires(T& transaction) {
   transaction.stageTexture(0u, StateBlockTextureRef{}, RetainNoop{});
 };
@@ -447,56 +404,51 @@ concept AcceptsRawTextureStage = requires(T& transaction) {
 static_assert(!AcceptsRawTextureStage<PeStateBlockTransactionState>,
               "StateBlock staging must reject raw size_t/integer keys");
 static_assert(!std::is_constructible_v<StateBlockTextureSlot, std::uint32_t> &&
-              !std::is_constructible_v<StateBlockStreamSlot, std::uint32_t> &&
-              !std::is_constructible_v<StateBlockRenderTargetSlot,
-                                       std::uint32_t>,
+                  !std::is_constructible_v<StateBlockStreamSlot, std::uint32_t> &&
+                  !std::is_constructible_v<StateBlockRenderTargetSlot, std::uint32_t>,
               "StateBlock boundary keys require bounded factories");
 
 void testGeneratedTransitionTableIsomorphism() {
   static_assert(!std::is_aggregate_v<PeStateBlockTransitionPlan>);
-  constexpr std::array kPhases{
-      PeStateBlockPhase::Idle, PeStateBlockPhase::Recording,
-      PeStateBlockPhase::EndPublication, PeStateBlockPhase::ApplyPrepared,
-      PeStateBlockPhase::Poisoned, PeStateBlockPhase::Terminal};
-  constexpr std::array kEvents{
-      PeStateBlockEvent::PoisonRequested,
-      PeStateBlockEvent::BeginFailed,
-      PeStateBlockEvent::BeginAccepted,
-      PeStateBlockEvent::EndPreEffectFailed,
-      PeStateBlockEvent::EndBackendFailed,
-      PeStateBlockEvent::EndBackendAccepted,
-      PeStateBlockEvent::EndWrapperFailed,
-      PeStateBlockEvent::EndPublished,
-      PeStateBlockEvent::CapturePreEffectFailed,
-      PeStateBlockEvent::CaptureBackendFailed,
-      PeStateBlockEvent::CapturePublished,
-      PeStateBlockEvent::ApplyPrepareFailed,
-      PeStateBlockEvent::ApplyPrepared,
-      PeStateBlockEvent::ApplyBackendFailed,
-      PeStateBlockEvent::ApplyBackendAccepted,
-      PeStateBlockEvent::ResetStarted,
-      PeStateBlockEvent::ResetFailed,
-      PeStateBlockEvent::ResetAccepted,
-      PeStateBlockEvent::Teardown};
-  constexpr std::array kActions{
-      PeStateBlockAction::Preserve,
-      PeStateBlockAction::BeginRecording,
-      PeStateBlockAction::EnterEndPublication,
-      PeStateBlockAction::PublishEnd,
-      PeStateBlockAction::FailStop,
-      PeStateBlockAction::PublishCapture,
-      PeStateBlockAction::RetainApplyRefs,
-      PeStateBlockAction::TransferApplyRefs,
-      PeStateBlockAction::AbandonForReset,
-      PeStateBlockAction::RecoverReset,
-      PeStateBlockAction::Teardown};
+  constexpr std::array kPhases{PeStateBlockPhase::Idle,           PeStateBlockPhase::Recording,
+                               PeStateBlockPhase::EndPublication, PeStateBlockPhase::ApplyPrepared,
+                               PeStateBlockPhase::Poisoned,       PeStateBlockPhase::Terminal};
+  constexpr std::array kEvents{PeStateBlockEvent::PoisonRequested,
+                               PeStateBlockEvent::BeginFailed,
+                               PeStateBlockEvent::BeginAccepted,
+                               PeStateBlockEvent::EndPreEffectFailed,
+                               PeStateBlockEvent::EndBackendFailed,
+                               PeStateBlockEvent::EndBackendAccepted,
+                               PeStateBlockEvent::EndWrapperFailed,
+                               PeStateBlockEvent::EndPublished,
+                               PeStateBlockEvent::CapturePreEffectFailed,
+                               PeStateBlockEvent::CaptureBackendFailed,
+                               PeStateBlockEvent::CapturePublished,
+                               PeStateBlockEvent::ApplyPrepareFailed,
+                               PeStateBlockEvent::ApplyPrepared,
+                               PeStateBlockEvent::ApplyBackendFailed,
+                               PeStateBlockEvent::ApplyBackendAccepted,
+                               PeStateBlockEvent::ResetStarted,
+                               PeStateBlockEvent::ResetFailed,
+                               PeStateBlockEvent::ResetAccepted,
+                               PeStateBlockEvent::Teardown};
+  constexpr std::array kActions{PeStateBlockAction::Preserve,
+                                PeStateBlockAction::BeginRecording,
+                                PeStateBlockAction::EnterEndPublication,
+                                PeStateBlockAction::PublishEnd,
+                                PeStateBlockAction::FailStop,
+                                PeStateBlockAction::PublishCapture,
+                                PeStateBlockAction::RetainApplyRefs,
+                                PeStateBlockAction::TransferApplyRefs,
+                                PeStateBlockAction::AbandonForReset,
+                                PeStateBlockAction::RecoverReset,
+                                PeStateBlockAction::Teardown};
 
   std::array<bool, kEvents.size()> eventMapped{};
   std::array<bool, kActions.size()> actionMapped{};
   for (const auto& row : kPeStateBlockTransitionTable) {
     const auto plan = planPeStateBlockTransition({row.phase, row.event});
-    check(plan.valid() && plan.next() == row.next &&
-              plan.action() == row.action &&
+    check(plan.valid() && plan.next() == row.next && plan.action() == row.action &&
               plan.candidateEffect() == row.candidateEffect &&
               plan.stagedRefEffect() == row.stagedRefEffect &&
               plan.captureEffect() == row.captureEffect,
@@ -510,11 +462,9 @@ void testGeneratedTransitionTableIsomorphism() {
     for (std::size_t eventIndex = 0; eventIndex < kEvents.size(); ++eventIndex) {
       std::size_t matches = 0u;
       for (const auto& row : kPeStateBlockTransitionTable) {
-        if (row.phase == kPhases[phaseIndex] &&
-            row.event == kEvents[eventIndex]) ++matches;
+        if (row.phase == kPhases[phaseIndex] && row.event == kEvents[eventIndex]) ++matches;
       }
-      const auto plan = planPeStateBlockTransition(
-          {kPhases[phaseIndex], kEvents[eventIndex]});
+      const auto plan = planPeStateBlockTransition({kPhases[phaseIndex], kEvents[eventIndex]});
       check(matches <= 1u && plan.valid() == (matches == 1u),
             "phase/event truth table must be exhaustive and unambiguous");
     }
@@ -525,18 +475,15 @@ void testGeneratedTransitionTableIsomorphism() {
     check(mapped, "every StateBlock action enum must have a shared row");
 
   for (const auto phase : kPhases) {
-    const auto poison = planPeStateBlockTransition(
-        {phase, PeStateBlockEvent::PoisonRequested});
+    const auto poison = planPeStateBlockTransition({phase, PeStateBlockEvent::PoisonRequested});
     if (phase == PeStateBlockPhase::Terminal) {
       check(!poison.valid() && !peStateBlockRecorderWriteAllowed(phase),
             "Terminal has no poison row and rejects every recorder write");
     } else {
       check(poison.valid() && poison.next() == PeStateBlockPhase::Poisoned &&
                 poison.action() == PeStateBlockAction::FailStop &&
-                poison.candidateEffect() ==
-                    PeStateBlockCandidateEffect::Discard &&
-                poison.stagedRefEffect() ==
-                    PeStateBlockStagedRefEffect::Release,
+                poison.candidateEffect() == PeStateBlockCandidateEffect::Discard &&
+                poison.stagedRefEffect() == PeStateBlockStagedRefEffect::Release,
             "PoisonRequested is total with ownership cleanup before Terminal");
     }
   }
@@ -556,24 +503,21 @@ void testTotalPoisonOwnershipCleanup() {
     transaction.beginAccepted(release);
     candidate.addRef();
     check(transaction.withRecordingWriter([&](auto& writer) noexcept {
-            writer.textures().set(
-                fixedKey<StateBlockApplyPhysicalStore::textures>(0u),
-                stateBlockRef<StateBlockTextureRef>(&candidate));
-          }),
+      writer.textures().set(fixedKey<StateBlockApplyPhysicalStore::textures>(0u),
+                            stateBlockRef<StateBlockTextureRef>(&candidate));
+    }),
           "recording poison witness installs one owned candidate ref");
     if (enterPublication) transaction.enterEndPublication();
     transaction.poison(release);
-    check(transaction.phase() == PeStateBlockPhase::Poisoned &&
-              candidate.refs == 1u &&
+    check(transaction.phase() == PeStateBlockPhase::Poisoned && candidate.refs == 1u &&
               transaction.recordedSnapshot().textures().empty(),
           "PoisonRequested discards candidate ownership from Recording and EndPublication");
   }
 
   RefProbe staged{};
   PeStateBlockTransactionState apply{};
-  check(apply.stageTexture(
-            stateBlockTextureSlotKey(0u),
-            stateBlockRef<StateBlockTextureRef>(&staged), retain),
+  check(apply.stageTexture(stateBlockTextureSlotKey(0u),
+                           stateBlockRef<StateBlockTextureRef>(&staged), retain),
         "apply poison witness stages one retained reference");
   apply.markApplyPrepared();
   apply.poison(release);
@@ -585,8 +529,7 @@ void testTotalPoisonOwnershipCleanup() {
   check(apply.phase() == PeStateBlockPhase::Poisoned && staged.refs == 1u,
         "repeated PoisonRequested is idempotent after cleanup");
   apply.discardAll(release);
-  check(apply.phase() == PeStateBlockPhase::Terminal &&
-            !apply.writeAllowed(),
+  check(apply.phase() == PeStateBlockPhase::Terminal && !apply.writeAllowed(),
         "Terminal is a non-writable teardown sink");
   apply.poison(release);
   check(apply.phase() == PeStateBlockPhase::Terminal && staged.refs == 1u,
@@ -600,27 +543,21 @@ void testTransactionOwnershipAndLifecycle() {
   static_assert(!std::is_move_constructible_v<StateBlockRecorded::Writer>);
   static_assert(!std::is_copy_assignable_v<StateBlockRecorded::Writer>);
   static_assert(!std::is_move_assignable_v<StateBlockRecorded::Writer>);
-  using RecordingCapability =
-      PeStateBlockTransactionState::RecordingCapability;
-  using NothrowWriterCallback =
-      decltype([](StateBlockRecorded::Writer&) noexcept {});
-  using ThrowingWriterCallback =
-      decltype([](StateBlockRecorded::Writer&) {});
+  using RecordingCapability = PeStateBlockTransactionState::RecordingCapability;
+  using NothrowWriterCallback = decltype([](StateBlockRecorded::Writer&) noexcept {});
+  using ThrowingWriterCallback = decltype([](StateBlockRecorded::Writer&) {});
   static_assert(PeRecordingWriterCallback<NothrowWriterCallback>);
   static_assert(!PeRecordingWriterCallback<ThrowingWriterCallback>);
-  static_assert(!std::is_same_v<RecordingCapability,
-                                StateBlockRecorded::Writer>);
+  static_assert(!std::is_same_v<RecordingCapability, StateBlockRecorded::Writer>);
   static_assert(requires(RecordingCapability& capability) {
     { static_cast<bool>(capability) } -> std::same_as<bool>;
   });
   static_assert(peStateBlockNextRecordingEpoch(0u).valid &&
                 peStateBlockNextRecordingEpoch(0u).value == 1u);
-  static_assert(!peStateBlockNextRecordingEpoch(
-                    std::numeric_limits<std::uint64_t>::max()).valid);
+  static_assert(!peStateBlockNextRecordingEpoch(std::numeric_limits<std::uint64_t>::max()).valid);
 
   PeStateBlockTransactionState transaction{};
-  check(!transaction.isRecording() && !transaction.isInsideEnd() &&
-            transaction.writeAllowed(),
+  check(!transaction.isRecording() && !transaction.isInsideEnd() && transaction.writeAllowed(),
         "fresh transaction must be idle and writable");
   check(!transaction.recordingCapability(),
         "idle transaction must not issue a recording capability");
@@ -635,26 +572,22 @@ void testTransactionOwnershipAndLifecycle() {
   candidateRef.addRef();
   candidateRef.addRef();
   check(recording.withWriter([&](auto& writer) noexcept {
-          writer.textures().set(
-              fixedKey<StateBlockApplyPhysicalStore::textures>(0u),
-              stateBlockRef<StateBlockTextureRef>(&candidateRef));
-          writer.vertexShader().set(
-              fixedKey<StateBlockApplyPhysicalStore::vertexShader>(0u),
-              stateBlockRef<StateBlockVertexShaderRef>(&candidateRef));
-          writer.vertexDeclaration().set(
-              fixedKey<StateBlockApplyPhysicalStore::vertexDeclaration>(0u),
-              stateBlockRef<StateBlockVertexDeclarationRef>(&candidateRef));
-          writer.renderStates().set(renderStateSlotKey(7u), 19u);
-        }),
+    writer.textures().set(fixedKey<StateBlockApplyPhysicalStore::textures>(0u),
+                          stateBlockRef<StateBlockTextureRef>(&candidateRef));
+    writer.vertexShader().set(fixedKey<StateBlockApplyPhysicalStore::vertexShader>(0u),
+                              stateBlockRef<StateBlockVertexShaderRef>(&candidateRef));
+    writer.vertexDeclaration().set(fixedKey<StateBlockApplyPhysicalStore::vertexDeclaration>(0u),
+                                   stateBlockRef<StateBlockVertexDeclarationRef>(&candidateRef));
+    writer.renderStates().set(renderStateSlotKey(7u), 19u);
+  }),
         "recording capability scopes mutable writer access");
   transaction.failEnd([&](auto value) noexcept {
     if (value.raw()) reinterpret_cast<RefProbe*>(value.raw())->release();
   });
-  check(!transaction.isRecording() && !transaction.isInsideEnd() &&
-            transaction.isPoisoned() && candidateRef.refs == 1u,
+  check(!transaction.isRecording() && !transaction.isInsideEnd() && transaction.isPoisoned() &&
+            candidateRef.refs == 1u,
         "failed End releases candidate refs with exact multiplicity");
-  check(!recording &&
-            !recording.withWriter([&](auto&) noexcept { candidateRef.addRef(); }),
+  check(!recording && !recording.withWriter([&](auto&) noexcept { candidateRef.addRef(); }),
         "issued recording capability rejects mutation after phase transition");
 
   check(!transaction.recordingCapability(),
@@ -664,8 +597,7 @@ void testTransactionOwnershipAndLifecycle() {
   // retained from the previous Begin (ABA).  The new capability is valid,
   // while the old one is rejected before its callback is entered.
   PeStateBlockTransactionState epochTransaction{};
-  check(epochTransaction.beginAccepted([](auto) noexcept {}),
-        "first Begin obtains epoch one");
+  check(epochTransaction.beginAccepted([](auto) noexcept {}), "first Begin obtains epoch one");
   auto staleEpochCapability = epochTransaction.recordingCapability();
   epochTransaction.failEnd([](auto) noexcept {});
   epochTransaction.resetSucceeded([](auto) noexcept {});
@@ -674,55 +606,45 @@ void testTransactionOwnershipAndLifecycle() {
   auto currentEpochCapability = epochTransaction.recordingCapability();
   bool staleInvoked = false;
   bool currentInvoked = false;
-  check(!staleEpochCapability &&
-            !staleEpochCapability.withWriter([&](auto&) noexcept {
-              staleInvoked = true;
-            }) && !staleInvoked,
+  check(!staleEpochCapability && !staleEpochCapability.withWriter([&](auto&) noexcept {
+    staleInvoked = true;
+  }) && !staleInvoked,
         "stale capability is rejected after epoch reuse");
-  check(currentEpochCapability &&
-            currentEpochCapability.withWriter([&](auto&) noexcept {
-              currentInvoked = true;
-            }) && currentInvoked,
+  check(currentEpochCapability && currentEpochCapability.withWriter([&](auto&) noexcept {
+    currentInvoked = true;
+  }) && currentInvoked,
         "current epoch capability remains usable");
 }
 
 void testConstantRecordingWriterCapabilityTruthTable() {
   using Member = StateBlockConstShadow PeStateBlockConstRecorded::*;
   constexpr std::array<Member, 6> categories{
-      &PeStateBlockConstRecorded::vsConstF,
-      &PeStateBlockConstRecorded::vsConstI,
-      &PeStateBlockConstRecorded::vsConstB,
-      &PeStateBlockConstRecorded::psConstF,
-      &PeStateBlockConstRecorded::psConstI,
-      &PeStateBlockConstRecorded::psConstB,
+      &PeStateBlockConstRecorded::vsConstF, &PeStateBlockConstRecorded::vsConstI,
+      &PeStateBlockConstRecorded::vsConstB, &PeStateBlockConstRecorded::psConstF,
+      &PeStateBlockConstRecorded::psConstI, &PeStateBlockConstRecorded::psConstB,
   };
-  constexpr std::array<std::string_view, 6> names{
-      "VS F", "VS I", "VS B", "PS F", "PS I", "PS B"};
+  constexpr std::array<std::string_view, 6> names{"VS F", "VS I", "VS B", "PS F", "PS I", "PS B"};
   PeStateBlockTransactionState transaction{};
   std::array<std::uint32_t, 4> values{{1u, 2u, 3u, 4u}};
 
   for (std::size_t i = 0; i < categories.size(); ++i) {
     bool invoked = false;
-    check(!transaction.withRecordingWriter(
-              [&](auto& writer) noexcept {
-                invoked = true;
-                (void)writer.constants();
-              }),
+    check(!transaction.withRecordingWriter([&](auto& writer) noexcept {
+      invoked = true;
+      (void)writer.constants();
+    }),
           "Idle constant binding must not issue a candidate writer");
     check(!invoked, names[i]);
   }
 
   transaction.beginAccepted([](auto) noexcept {});
-  check(transaction.isRecording(),
-        "constant truth table enters the Recording phase");
+  check(transaction.isRecording(), "constant truth table enters the Recording phase");
   for (std::size_t i = 0; i < categories.size(); ++i) {
     bool invoked = false;
-    check(transaction.withRecordingWriter(
-              [&](auto& writer) noexcept {
-                invoked = true;
-                (writer.constants().*categories[i]).record(
-                    3u, 1u, values.data(), sizeof(values));
-              }),
+    check(transaction.withRecordingWriter([&](auto& writer) noexcept {
+      invoked = true;
+      (writer.constants().*categories[i]).record(3u, 1u, values.data(), sizeof(values));
+    }),
           names[i]);
     check(invoked, "Recording constant binding must invoke its callback");
   }
@@ -733,19 +655,17 @@ void testConstantRecordingWriterCapabilityTruthTable() {
         "all six constants write only the recorded candidate");
 
   transaction.failEnd([](auto) noexcept {});
-  check(transaction.isPoisoned(),
-        "failed transition poisons the constant recording domain");
+  check(transaction.isPoisoned(), "failed transition poisons the constant recording domain");
   bool staleInvoked = false;
-  check(!transaction.withRecordingWriter(
-            [&](auto&) noexcept { staleInvoked = true; }) && !staleInvoked,
+  check(!transaction.withRecordingWriter([&](auto&) noexcept { staleInvoked = true; }) &&
+            !staleInvoked,
         "stale-after-transition constant binding must be rejected");
 
   transaction.resetSucceeded([](auto) noexcept {});
   check(transaction.phase() == PeStateBlockPhase::Idle,
         "successful reset recovers the poisoned constant domain");
   bool recoveredInvoked = false;
-  check(!transaction.withRecordingWriter(
-            [&](auto&) noexcept { recoveredInvoked = true; }) &&
+  check(!transaction.withRecordingWriter([&](auto&) noexcept { recoveredInvoked = true; }) &&
             !recoveredInvoked,
         "reset recovery returns constant binding to Idle");
 }
@@ -760,38 +680,34 @@ void testTypedStagingRetentionMultiplicityAndReset() {
     if (value.raw()) reinterpret_cast<RefProbe*>(value.raw())->release();
   };
 
-  check(!transaction.stageTexture(
-            stateBlockTextureSlotKey(kPeTextureSlots),
-            stateBlockRef<StateBlockTextureRef>(&shared), retain) &&
-            !transaction.stageStream(
-                stateBlockStreamSlotKey(D9C_DRAW_PACKET_MAX_STREAMS),
-                StateBlockStreamSourceValue{.buffer = stateBlockBuffer<IDirect3DVertexBuffer9>(&shared)}, retain) &&
-            !transaction.stageRenderTarget(
-                stateBlockRenderTargetSlotKey(
-                    D9C_DRAW_PACKET_MAX_RENDER_TARGETS),
-                stateBlockRef<StateBlockRenderTargetRef>(&shared), retain) &&
-            !transaction.hasPreparedApply() && shared.refs == 1u,
-        "invalid bounded staging keys fail before retain or occupancy");
+  check(
+      !transaction.stageTexture(stateBlockTextureSlotKey(kPeTextureSlots),
+                                stateBlockRef<StateBlockTextureRef>(&shared), retain) &&
+          !transaction.stageStream(stateBlockStreamSlotKey(D9C_DRAW_PACKET_MAX_STREAMS),
+                                   StateBlockStreamSourceValue{
+                                       .buffer = stateBlockBuffer<IDirect3DVertexBuffer9>(&shared)},
+                                   retain) &&
+          !transaction.stageRenderTarget(
+              stateBlockRenderTargetSlotKey(D9C_DRAW_PACKET_MAX_RENDER_TARGETS),
+              stateBlockRef<StateBlockRenderTargetRef>(&shared), retain) &&
+          !transaction.hasPreparedApply() && shared.refs == 1u,
+      "invalid bounded staging keys fail before retain or occupancy");
 
   transaction.stageTexture(stateBlockTextureSlotKey(0u),
                            stateBlockRef<StateBlockTextureRef>(&shared), retain);
   transaction.stageTexture(stateBlockTextureSlotKey(1u),
                            stateBlockRef<StateBlockTextureRef>(&shared), retain);
   transaction.stageStream(
-      stateBlockStreamSlotKey(0u), StateBlockStreamSourceValue{
-              .buffer = stateBlockBuffer<IDirect3DVertexBuffer9>(&shared), .offset = 4u, .stride = 16u},
+      stateBlockStreamSlotKey(0u),
+      StateBlockStreamSourceValue{
+          .buffer = stateBlockBuffer<IDirect3DVertexBuffer9>(&shared), .offset = 4u, .stride = 16u},
       retain);
-  transaction.stageVertexShader(
-      stateBlockRef<StateBlockVertexShaderRef>(&shared), retain);
-  transaction.stagePixelShader(
-      stateBlockRef<StateBlockPixelShaderRef>(&shared), retain);
-  transaction.stageIndexBuffer(
-      stateBlockRef<StateBlockIndexBufferRef>(&shared), retain);
-  transaction.stageRenderTarget(
-      stateBlockRenderTargetSlotKey(0u),
-      stateBlockRef<StateBlockRenderTargetRef>(&shared), retain);
-  transaction.stageDepthStencil(
-      stateBlockRef<StateBlockDepthStencilRef>(&shared), retain);
+  transaction.stageVertexShader(stateBlockRef<StateBlockVertexShaderRef>(&shared), retain);
+  transaction.stagePixelShader(stateBlockRef<StateBlockPixelShaderRef>(&shared), retain);
+  transaction.stageIndexBuffer(stateBlockRef<StateBlockIndexBufferRef>(&shared), retain);
+  transaction.stageRenderTarget(stateBlockRenderTargetSlotKey(0u),
+                                stateBlockRef<StateBlockRenderTargetRef>(&shared), retain);
+  transaction.stageDepthStencil(stateBlockRef<StateBlockDepthStencilRef>(&shared), retain);
   check(transaction.hasPreparedApply() && shared.refs == 9u,
         "each typed occupied Apply category retains independently");
 
@@ -805,30 +721,25 @@ void testTypedStagingRetentionMultiplicityAndReset() {
       .offset = 64u,
       .stride = 32u,
   };
-  const auto secondRenderTarget =
-      stateBlockRef<StateBlockRenderTargetRef>(&replacement);
-  check(!transaction.stageTexture(stateBlockTextureSlotKey(0u), secondTexture,
-                                  retain) &&
-            !transaction.stageStream(stateBlockStreamSlotKey(0u), secondStream,
-                                     retain) &&
-            !transaction.stageRenderTarget(stateBlockRenderTargetSlotKey(0u),
-                                            secondRenderTarget, retain) &&
+  const auto secondRenderTarget = stateBlockRef<StateBlockRenderTargetRef>(&replacement);
+  check(!transaction.stageTexture(stateBlockTextureSlotKey(0u), secondTexture, retain) &&
+            !transaction.stageStream(stateBlockStreamSlotKey(0u), secondStream, retain) &&
+            !transaction.stageRenderTarget(stateBlockRenderTargetSlotKey(0u), secondRenderTarget,
+                                           retain) &&
             shared.refs == 9u && replacement.refs == 1u,
         "duplicate bounded slots reject before retain and preserve first values");
   transaction.markApplyPrepared();
-  const auto transferredFirstTexture =
-      transaction.takeTexture(stateBlockTextureSlotKey(0u));
-  const auto transferredFirstStream =
-      transaction.takeStream(stateBlockStreamSlotKey(0u));
+  const auto transferredFirstTexture = transaction.takeTexture(stateBlockTextureSlotKey(0u));
+  const auto transferredFirstStream = transaction.takeStream(stateBlockStreamSlotKey(0u));
   const auto transferredFirstRenderTarget =
       transaction.takeRenderTarget(stateBlockRenderTargetSlotKey(0u));
-  check(transferredFirstTexture.raw() == reinterpret_cast<
-            StateBlockTextureRef::raw_type*>(&shared) &&
-            transferredFirstStream.buffer.raw() == reinterpret_cast<
-                IDirect3DVertexBuffer9*>(&shared) &&
-            transferredFirstRenderTarget.raw() == reinterpret_cast<
-                StateBlockRenderTargetRef::raw_type*>(&shared),
-        "duplicate staging preserves every first qualified value");
+  check(
+      transferredFirstTexture.raw() == reinterpret_cast<StateBlockTextureRef::raw_type*>(&shared) &&
+          transferredFirstStream.buffer.raw() ==
+              reinterpret_cast<IDirect3DVertexBuffer9*>(&shared) &&
+          transferredFirstRenderTarget.raw() ==
+              reinterpret_cast<StateBlockRenderTargetRef::raw_type*>(&shared),
+      "duplicate staging preserves every first qualified value");
   release(transferredFirstTexture);
   release(transferredFirstStream.buffer);
   release(transferredFirstRenderTarget);
@@ -836,26 +747,26 @@ void testTypedStagingRetentionMultiplicityAndReset() {
   transaction.finishPreparedApply();
 
   PeStateBlockTransactionState duplicateSingleton{};
-  check(duplicateSingleton.stageVertexShader(
-                stateBlockRef<StateBlockVertexShaderRef>(&shared), retain) &&
+  check(duplicateSingleton.stageVertexShader(stateBlockRef<StateBlockVertexShaderRef>(&shared),
+                                             retain) &&
             !duplicateSingleton.stageVertexShader(
                 stateBlockRef<StateBlockVertexShaderRef>(&replacement), retain) &&
             shared.refs == 2u && replacement.refs == 1u,
         "duplicate singleton rejects before retain and preserves first value");
-  check(duplicateSingleton.stagePixelShader(
-                stateBlockRef<StateBlockPixelShaderRef>(&shared), retain) &&
+  check(duplicateSingleton.stagePixelShader(stateBlockRef<StateBlockPixelShaderRef>(&shared),
+                                            retain) &&
             !duplicateSingleton.stagePixelShader(
                 stateBlockRef<StateBlockPixelShaderRef>(&replacement), retain) &&
             shared.refs == 3u && replacement.refs == 1u,
         "duplicate pixel singleton rejects before retain");
-  check(duplicateSingleton.stageIndexBuffer(
-                stateBlockRef<StateBlockIndexBufferRef>(&shared), retain) &&
+  check(duplicateSingleton.stageIndexBuffer(stateBlockRef<StateBlockIndexBufferRef>(&shared),
+                                            retain) &&
             !duplicateSingleton.stageIndexBuffer(
                 stateBlockRef<StateBlockIndexBufferRef>(&replacement), retain) &&
             shared.refs == 4u && replacement.refs == 1u,
         "duplicate index singleton rejects before retain");
-  check(duplicateSingleton.stageDepthStencil(
-                stateBlockRef<StateBlockDepthStencilRef>(&shared), retain) &&
+  check(duplicateSingleton.stageDepthStencil(stateBlockRef<StateBlockDepthStencilRef>(&shared),
+                                             retain) &&
             !duplicateSingleton.stageDepthStencil(
                 stateBlockRef<StateBlockDepthStencilRef>(&replacement), retain) &&
             shared.refs == 5u && replacement.refs == 1u,
@@ -865,15 +776,15 @@ void testTypedStagingRetentionMultiplicityAndReset() {
   const auto firstPixelShader = duplicateSingleton.takePixelShader();
   const auto firstIndexBuffer = duplicateSingleton.takeIndexBuffer();
   const auto firstDepthStencil = duplicateSingleton.takeDepthStencil();
-  check(firstVertexShader.raw() == reinterpret_cast<
-            StateBlockVertexShaderRef::raw_type*>(&shared) &&
-            firstPixelShader.raw() == reinterpret_cast<
-                StateBlockPixelShaderRef::raw_type*>(&shared) &&
-            firstIndexBuffer.raw() == reinterpret_cast<
-                StateBlockIndexBufferRef::raw_type*>(&shared) &&
-            firstDepthStencil.raw() == reinterpret_cast<
-                StateBlockDepthStencilRef::raw_type*>(&shared),
-        "duplicate singleton staging preserves every first qualified value");
+  check(
+      firstVertexShader.raw() == reinterpret_cast<StateBlockVertexShaderRef::raw_type*>(&shared) &&
+          firstPixelShader.raw() ==
+              reinterpret_cast<StateBlockPixelShaderRef::raw_type*>(&shared) &&
+          firstIndexBuffer.raw() ==
+              reinterpret_cast<StateBlockIndexBufferRef::raw_type*>(&shared) &&
+          firstDepthStencil.raw() ==
+              reinterpret_cast<StateBlockDepthStencilRef::raw_type*>(&shared),
+      "duplicate singleton staging preserves every first qualified value");
   release(firstVertexShader);
   release(firstPixelShader);
   release(firstIndexBuffer);
@@ -889,47 +800,40 @@ void testTypedStagingRetentionMultiplicityAndReset() {
   transaction.stageTexture(stateBlockTextureSlotKey(0u),
                            stateBlockRef<StateBlockTextureRef>(&shared), retain);
   transaction.markApplyPrepared();
-  const auto transferred =
-      transaction.takeTexture(stateBlockTextureSlotKey(0u));
-  check(transferred.raw() == reinterpret_cast<StateBlockTextureRef::raw_type*>(&shared) && !transaction.hasPreparedApply() &&
-            shared.refs == 2u,
+  const auto transferred = transaction.takeTexture(stateBlockTextureSlotKey(0u));
+  check(transferred.raw() == reinterpret_cast<StateBlockTextureRef::raw_type*>(&shared) &&
+            !transaction.hasPreparedApply() && shared.refs == 2u,
         "commit take transfers the staged retain without releasing it");
   release(transferred);
   transaction.finishPreparedApply();
 
   transaction.stageDepthStencil(StateBlockDepthStencilRef{}, retain);
-  check(transaction.hasPreparedApply(),
-        "typed null staging preserves occupied clear semantics");
+  check(transaction.hasPreparedApply(), "typed null staging preserves occupied clear semantics");
   transaction.markApplyPrepared();
-  check(transaction.takeDepthStencil().raw() == nullptr &&
-            !transaction.hasPreparedApply(),
+  check(transaction.takeDepthStencil().raw() == nullptr && !transaction.hasPreparedApply(),
         "typed null commit clears occupancy exactly once");
   transaction.finishPreparedApply();
 
-  transaction.stagePixelShader(
-      stateBlockRef<StateBlockPixelShaderRef>(&shared), retain);
+  transaction.stagePixelShader(stateBlockRef<StateBlockPixelShaderRef>(&shared), retain);
   transaction.poison(release);
   const auto refsBeforeInvalidPhase = shared.refs;
-  check(!transaction.stageTexture(
-              stateBlockTextureSlotKey(2u),
-              stateBlockRef<StateBlockTextureRef>(&shared), retain) &&
+  check(!transaction.stageTexture(stateBlockTextureSlotKey(2u),
+                                  stateBlockRef<StateBlockTextureRef>(&shared), retain) &&
             transaction.takeTexture(stateBlockTextureSlotKey(0u)).raw() == nullptr &&
             shared.refs == refsBeforeInvalidPhase,
         "poisoned phase rejects stage/take without retain or consumption");
-  check(transaction.isPoisoned() && !transaction.hasPreparedApply() &&
-            shared.refs == 1u,
+  check(transaction.isPoisoned() && !transaction.hasPreparedApply() && shared.refs == 1u,
         "generic poison releases pre-effect staging before fail-stop");
   transaction.resetSucceeded(release);
-  check(transaction.writeAllowed() && !transaction.hasPreparedApply() &&
-            shared.refs == 1u,
+  check(transaction.writeAllowed() && !transaction.hasPreparedApply() && shared.refs == 1u,
         "successful Reset recovers poison without deferred staged ownership");
 }
 
 struct StagedRefProbe {
-  RefProbe *staged = nullptr;
+  RefProbe* staged = nullptr;
   bool occupied = false;
 
-  void prepare(RefProbe *value) noexcept {
+  void prepare(RefProbe* value) noexcept {
     staged = value;
     occupied = true;
     if (staged) staged->addRef();
@@ -939,7 +843,7 @@ struct StagedRefProbe {
     staged = nullptr;
     occupied = false;
   }
-  void commit(RefProbe *&live) noexcept {
+  void commit(RefProbe*& live) noexcept {
     if (live) live->release();
     live = staged;
     staged = nullptr;
@@ -966,7 +870,7 @@ void testStagedFailureAndIntervalWitness() {
 
   RefProbe oldBinding{};
   RefProbe newBinding{};
-  RefProbe *live = &oldBinding;
+  RefProbe* live = &oldBinding;
   oldBinding.addRef();  // the live slot's independent owner
   StagedRefProbe staged;
   staged.prepare(&newBinding);
@@ -977,8 +881,7 @@ void testStagedFailureAndIntervalWitness() {
         "discard must release exactly the staged retain");
   staged.prepare(&newBinding);
   staged.commit(live);
-  check(live == &newBinding && oldBinding.refs == 1u &&
-            newBinding.refs == 2u,
+  check(live == &newBinding && oldBinding.refs == 1u && newBinding.refs == 2u,
         "commit must transfer staged ownership exactly once");
   live->release();
   check(newBinding.refs == 1u, "live owner must release exactly once");
@@ -1009,18 +912,16 @@ void testPoisonResetFaultSequence() {
   // boundary.  Reset validation/backend failure must not make a poisoned PE
   // shadow writable again, while a successful backend reset clears both the
   // latch and any pre-effect staged retains.
-  check(peStateBlockPoisonAfterReset(false, true),
-        "failed Reset must preserve StateBlock poison");
+  check(peStateBlockPoisonAfterReset(false, true), "failed Reset must preserve StateBlock poison");
   check(!peStateBlockPoisonAfterReset(true, true),
         "successful Reset must recover StateBlock poison");
   check(!peStateBlockPoisonAfterReset(true, false),
         "successful Reset keeps an unpoisoned recorder unpoisoned");
-  check(!peStateBlockPoisonAfterReset(false, false),
-        "failed Reset must not invent poison");
+  check(!peStateBlockPoisonAfterReset(false, false), "failed Reset must not invent poison");
 
   RefProbe stagedRef{};
   RefProbe liveRef{};
-  RefProbe *live = &liveRef;
+  RefProbe* live = &liveRef;
   liveRef.addRef();
   StagedRefProbe staged;
   staged.prepare(&stagedRef);
@@ -1035,8 +936,8 @@ void testPoisonResetFaultSequence() {
   // Successful reset discards pre-effect staging after the backend accepts;
   // the live binding remains untouched.
   staged.discard();
-  check(!peStateBlockPoisonAfterReset(true, true) && stagedRef.refs == 1u &&
-            live == &liveRef && liveRef.refs == 2u,
+  check(!peStateBlockPoisonAfterReset(true, true) && stagedRef.refs == 1u && live == &liveRef &&
+            liveRef.refs == 2u,
         "successful reset clears poison and releases only staged ownership");
   live->release();
 }
@@ -1063,13 +964,11 @@ void testEndFailureAndPoisonWriteBoundary() {
     bool poisoned = false;
     bool wrapperPublished = false;
   };
-  const auto runEnd = [](EndDomains& domains, bool backendAccepted,
-                         bool wrapperAccepted) {
+  const auto runEnd = [](EndDomains& domains, bool backendAccepted, bool wrapperAccepted) {
     // The fake backend matches the production unix ordering: its recording
     // flag is consumed before the remaining End work can fail.
     domains.unixRecording = false;
-    if (peStateBlockEndTransition(PeStateBlockEndPhase::Backend,
-                                  backendAccepted) ==
+    if (peStateBlockEndTransition(PeStateBlockEndPhase::Backend, backendAccepted) ==
         PeStateBlockEndAction::Poison) {
       domains.peRecording = false;
       domains.candidateOwned = false;
@@ -1077,8 +976,7 @@ void testEndFailureAndPoisonWriteBoundary() {
       return;
     }
     domains.peRecording = false;
-    if (peStateBlockEndTransition(PeStateBlockEndPhase::Wrapper,
-                                  wrapperAccepted) ==
+    if (peStateBlockEndTransition(PeStateBlockEndPhase::Wrapper, wrapperAccepted) ==
         PeStateBlockEndAction::Poison) {
       domains.candidateOwned = false;
       domains.poisoned = true;
@@ -1097,9 +995,8 @@ void testEndFailureAndPoisonWriteBoundary() {
 
   std::uint32_t renderShadow = 7u;
   const auto setRenderState = [&](std::uint32_t value) {
-    if (!peStateBlockRecorderWriteAllowed(
-            backendFailure.poisoned ? PeStateBlockPhase::Poisoned
-                                    : PeStateBlockPhase::Idle)) {
+    if (!peStateBlockRecorderWriteAllowed(backendFailure.poisoned ? PeStateBlockPhase::Poisoned
+                                                                  : PeStateBlockPhase::Idle)) {
       return false;
     }
     renderShadow = value;
@@ -1117,23 +1014,18 @@ void testEndFailureAndPoisonWriteBoundary() {
 
   EndDomains success{};
   runEnd(success, true, true);
-  check(!success.peRecording && !success.unixRecording &&
-            !success.candidateOwned && !success.poisoned &&
-            success.wrapperPublished &&
-            peStateBlockRecorderWriteAllowed(
-                success.poisoned ? PeStateBlockPhase::Poisoned
-                                 : PeStateBlockPhase::Idle),
+  check(!success.peRecording && !success.unixRecording && !success.candidateOwned &&
+            !success.poisoned && success.wrapperPublished &&
+            peStateBlockRecorderWriteAllowed(success.poisoned ? PeStateBlockPhase::Poisoned
+                                                              : PeStateBlockPhase::Idle),
         "accepted End publishes once and keeps later recorder writes legal");
 }
 
 void testRepeatedQualifiedValueAndComMultiplicity() {
   constexpr std::array events{
-      PeStateBlockValueEvent::CapturePreEffectFailed,
-      PeStateBlockValueEvent::CaptureBackendFailed,
-      PeStateBlockValueEvent::CaptureAccepted,
-      PeStateBlockValueEvent::ApplyPreEffectFailed,
-      PeStateBlockValueEvent::ApplyPrepared,
-      PeStateBlockValueEvent::ApplyBackendFailed,
+      PeStateBlockValueEvent::CapturePreEffectFailed, PeStateBlockValueEvent::CaptureBackendFailed,
+      PeStateBlockValueEvent::CaptureAccepted,        PeStateBlockValueEvent::ApplyPreEffectFailed,
+      PeStateBlockValueEvent::ApplyPrepared,          PeStateBlockValueEvent::ApplyBackendFailed,
       PeStateBlockValueEvent::ApplyAccepted};
   for (const auto event : events) {
     const auto plan = planPeStateBlockValue(event);
@@ -1144,8 +1036,7 @@ void testRepeatedQualifiedValueAndComMultiplicity() {
         check(plan.valid() && plan.action() == row.action &&
                   plan.preserveTrackedSet() == row.preserveTrackedSet &&
                   plan.refreshSnapshot() == row.refreshSnapshot &&
-                  plan.publishLive() == row.publishLive &&
-                  plan.poison() == row.poison,
+                  plan.publishLive() == row.publishLive && plan.poison() == row.poison,
               "StateBlock value planner matches every generated row");
       }
     }
@@ -1171,17 +1062,14 @@ void testRepeatedQualifiedValueAndComMultiplicity() {
     capturedMatrix.m[0] = static_cast<float>(capturedValue + 1u);
     live.writer().renderStateShadowTyped().set(renderKey, capturedValue);
     live.writer().transformShadowTyped().set(transformKey, capturedMatrix);
-    live.writer().samplerStateShadowTyped().set(
-        sampler, samplerType, capturedValue + 10u);
+    live.writer().samplerStateShadowTyped().set(sampler, samplerType, capturedValue + 10u);
 
     StateBlockRecorded candidate = saved;
     candidate.writer().renderStates().set(renderKey, capturedValue);
     candidate.writer().transforms().set(transformKey, capturedMatrix);
-    const auto capturePlan = planPeStateBlockValue(
-        PeStateBlockValueEvent::CaptureAccepted);
+    const auto capturePlan = planPeStateBlockValue(PeStateBlockValueEvent::CaptureAccepted);
     check(capturePlan.valid() && capturePlan.refreshSnapshot() &&
-              !candidate.snapshot().samplerStates().contains(
-                  sampler, samplerType),
+              !candidate.snapshot().samplerStates().contains(sampler, samplerType),
           "successful Capture refreshes only the frozen tracked categories");
     saved = std::move(candidate);
     ++ordinal;
@@ -1190,14 +1078,13 @@ void testRepeatedQualifiedValueAndComMultiplicity() {
     // edge must leave the prior saved snapshot intact.
     StateBlockRecorded failedCandidate = saved;
     failedCandidate.writer().renderStates().set(renderKey, 99u);
-    const auto failedCapture = planPeStateBlockValue(
-        PeStateBlockValueEvent::CapturePreEffectFailed);
-    const auto failedBackendCapture = planPeStateBlockValue(
-        PeStateBlockValueEvent::CaptureBackendFailed);
+    const auto failedCapture =
+        planPeStateBlockValue(PeStateBlockValueEvent::CapturePreEffectFailed);
+    const auto failedBackendCapture =
+        planPeStateBlockValue(PeStateBlockValueEvent::CaptureBackendFailed);
     std::uint32_t savedRender = 0u;
     check(failedCapture.valid() && !failedCapture.refreshSnapshot() &&
-              failedBackendCapture.valid() &&
-              !failedBackendCapture.refreshSnapshot() &&
+              failedBackendCapture.valid() && !failedBackendCapture.refreshSnapshot() &&
               failedBackendCapture.poison() &&
               saved.snapshot().renderStates().get(renderKey, savedRender) &&
               savedRender == capturedValue,
@@ -1209,48 +1096,38 @@ void testRepeatedQualifiedValueAndComMultiplicity() {
     interveningMatrix.m[0] += 20.0f;
     live.writer().renderStateShadowTyped().set(renderKey, capturedValue + 20u);
     live.writer().transformShadowTyped().set(transformKey, interveningMatrix);
-    live.writer().samplerStateShadowTyped().set(
-        sampler, samplerType, capturedValue + 30u);
-    const auto preEffectApply = planPeStateBlockValue(
-        PeStateBlockValueEvent::ApplyPreEffectFailed);
-    const auto backendFailedApply = planPeStateBlockValue(
-        PeStateBlockValueEvent::ApplyBackendFailed);
+    live.writer().samplerStateShadowTyped().set(sampler, samplerType, capturedValue + 30u);
+    const auto preEffectApply = planPeStateBlockValue(PeStateBlockValueEvent::ApplyPreEffectFailed);
+    const auto backendFailedApply =
+        planPeStateBlockValue(PeStateBlockValueEvent::ApplyBackendFailed);
     std::uint32_t interveningRender = 0u;
     D9CMatrix failedApplyMatrix{};
     check(preEffectApply.valid() && preEffectApply.preserveTrackedSet() &&
-              !preEffectApply.publishLive() &&
-              backendFailedApply.valid() && backendFailedApply.poison() &&
-              !backendFailedApply.publishLive() &&
-              live.snapshot().renderStateShadowTyped().get(
-                  renderKey, interveningRender) &&
+              !preEffectApply.publishLive() && backendFailedApply.valid() &&
+              backendFailedApply.poison() && !backendFailedApply.publishLive() &&
+              live.snapshot().renderStateShadowTyped().get(renderKey, interveningRender) &&
               interveningRender == capturedValue + 20u &&
-              live.snapshot().transformShadowTyped().get(
-                  transformKey, failedApplyMatrix) &&
+              live.snapshot().transformShadowTyped().get(transformKey, failedApplyMatrix) &&
               failedApplyMatrix.m[0] == interveningMatrix.m[0],
           "pre-effect and backend Apply failures preserve live values");
-    const auto applyPlan = planPeStateBlockValue(
-        PeStateBlockValueEvent::ApplyAccepted);
-    saved.snapshot().renderStates().forEach(
-        [&](RenderStateSlot key, std::uint32_t value) {
-          live.writer().renderStateShadowTyped().set(key, value);
-        });
-    saved.snapshot().transforms().forEach(
-        [&](TransformState key, const D9CMatrix& value) {
-          live.writer().transformShadowTyped().set(key, value);
-        });
+    const auto applyPlan = planPeStateBlockValue(PeStateBlockValueEvent::ApplyAccepted);
+    saved.snapshot().renderStates().forEach([&](RenderStateSlot key, std::uint32_t value) {
+      live.writer().renderStateShadowTyped().set(key, value);
+    });
+    saved.snapshot().transforms().forEach([&](TransformState key, const D9CMatrix& value) {
+      live.writer().transformShadowTyped().set(key, value);
+    });
     std::uint32_t liveRender = 0u;
     std::uint32_t liveSampler = 0u;
     D9CMatrix liveMatrix{};
-    const PeStateBlockQualifiedValue captured{
-        PeStateBlockValueCategory::RenderState, 7u, capturedValue, ordinal};
+    const PeStateBlockQualifiedValue captured{PeStateBlockValueCategory::RenderState, 7u,
+                                              capturedValue, ordinal};
     check(applyPlan.valid() && applyPlan.publishLive() &&
-              live.snapshot().renderStateShadowTyped().get(
-                  renderKey, liveRender) && liveRender == capturedValue &&
-              live.snapshot().transformShadowTyped().get(
-                  transformKey, liveMatrix) &&
+              live.snapshot().renderStateShadowTyped().get(renderKey, liveRender) &&
+              liveRender == capturedValue &&
+              live.snapshot().transformShadowTyped().get(transformKey, liveMatrix) &&
               liveMatrix.m[0] == capturedMatrix.m[0] &&
-              live.snapshot().samplerStateShadowTyped().get(
-                  sampler, samplerType, liveSampler) &&
+              live.snapshot().samplerStateShadowTyped().get(sampler, samplerType, liveSampler) &&
               liveSampler == capturedValue + 30u &&
               peStateBlockApplyPublishesLatest(captured, captured, true),
           "Apply publishes latest captured R/T and isolates untracked sampler");
@@ -1268,14 +1145,11 @@ void testRepeatedQualifiedValueAndComMultiplicity() {
   shared.addRef();
   shared.addRef();
   for (std::uint32_t cycle = 0u; cycle < 3u; ++cycle) {
-    transaction.stageTexture(
-        stateBlockTextureSlotKey(0u),
-        stateBlockRef<StateBlockTextureRef>(&shared), retain);
-    transaction.stageTexture(
-        stateBlockTextureSlotKey(1u),
-        stateBlockRef<StateBlockTextureRef>(&shared), retain);
-    check(shared.refs == 5u,
-          "same COM identity retains once per qualified slot per cycle");
+    transaction.stageTexture(stateBlockTextureSlotKey(0u),
+                             stateBlockRef<StateBlockTextureRef>(&shared), retain);
+    transaction.stageTexture(stateBlockTextureSlotKey(1u),
+                             stateBlockRef<StateBlockTextureRef>(&shared), retain);
+    check(shared.refs == 5u, "same COM identity retains once per qualified slot per cycle");
     transaction.markApplyPrepared();
     check(transaction.phase() == PeStateBlockPhase::ApplyPrepared,
           "production transition enters ApplyPrepared after per-slot retain");
@@ -1293,14 +1167,13 @@ void testRepeatedQualifiedValueAndComMultiplicity() {
   }
   shared.release();
   shared.release();
-  check(shared.refs == 1u,
-        "final live teardown releases exactly one owner per qualified slot");
+  check(shared.refs == 1u, "final live teardown releases exactly one owner per qualified slot");
 
   PeStateBlockTransactionState failed{};
-  failed.stageTexture(stateBlockTextureSlotKey(0u),
-                      stateBlockRef<StateBlockTextureRef>(&shared), retain);
-  failed.stageTexture(stateBlockTextureSlotKey(1u),
-                      stateBlockRef<StateBlockTextureRef>(&shared), retain);
+  failed.stageTexture(stateBlockTextureSlotKey(0u), stateBlockRef<StateBlockTextureRef>(&shared),
+                      retain);
+  failed.stageTexture(stateBlockTextureSlotKey(1u), stateBlockRef<StateBlockTextureRef>(&shared),
+                      retain);
   failed.markApplyPrepared();
   failed.failPreparedApply(release);
   check(failed.phase() == PeStateBlockPhase::Poisoned && shared.refs == 1u,

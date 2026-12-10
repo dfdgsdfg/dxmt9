@@ -116,15 +116,14 @@ ShaderRef makeShaderRef(std::uint64_t hash, const std::vector<u32>& words) {
   return ref;
 }
 
-id<MTLLibrary> loadMetallib(id<MTLDevice> device,
-                            const std::vector<u8>& bytes,
+id<MTLLibrary> loadMetallib(id<MTLDevice> device, const std::vector<u8>& bytes,
                             std::string_view label) {
   check(bytes.size() >= 88u, std::string(label) + ": metallib smaller than 88-byte header");
   check(bytes[0] == 'M' && bytes[1] == 'T' && bytes[2] == 'L' && bytes[3] == 'B',
         std::string(label) + ": missing MTLB magic");
-  dispatch_data_t data = dispatch_data_create(bytes.data(), bytes.size(),
-                                              dispatch_get_global_queue(0, 0),
-                                              DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+  dispatch_data_t data =
+      dispatch_data_create(bytes.data(), bytes.size(), dispatch_get_global_queue(0, 0),
+                           DISPATCH_DATA_DESTRUCTOR_DEFAULT);
   NSError* err = nil;
   id<MTLLibrary> lib = [device newLibraryWithData:data error:&err];
   if (!lib) {
@@ -134,11 +133,8 @@ id<MTLLibrary> loadMetallib(id<MTLDevice> device,
   return lib;
 }
 
-void buildPipelineWithAir(id<MTLDevice> device,
-                          const IrModule& vsIr,
-                          const IrModule& fsIr,
-                          std::string_view label,
-                          bool withVertexAttr) {
+void buildPipelineWithAir(id<MTLDevice> device, const IrModule& vsIr, const IrModule& fsIr,
+                          std::string_view label, bool withVertexAttr) {
   const auto vsRes = emitSsaIrToMetallib(vsIr);
   check(vsRes.ok, std::string(label) + " VS emit failed: " + vsRes.error);
   const auto fsRes = emitSsaIrToMetallib(fsIr);
@@ -152,20 +148,26 @@ void buildPipelineWithAir(id<MTLDevice> device,
   id<MTLLibrary> vsLib = loadMetallib(device, vsRes.metallibBytes, std::string(label) + " VS");
   id<MTLLibrary> fsLib = loadMetallib(device, fsRes.metallibBytes, std::string(label) + " FS");
 
-  id<MTLFunction> vsFn = [vsLib newFunctionWithName:[NSString stringWithUTF8String:vsRes.entryName.c_str()]];
+  id<MTLFunction> vsFn =
+      [vsLib newFunctionWithName:[NSString stringWithUTF8String:vsRes.entryName.c_str()]];
   check(vsFn != nil, std::string(label) + ": missing VS entry function");
-  id<MTLFunction> fsFn = [fsLib newFunctionWithName:[NSString stringWithUTF8String:fsRes.entryName.c_str()]];
+  id<MTLFunction> fsFn =
+      [fsLib newFunctionWithName:[NSString stringWithUTF8String:fsRes.entryName.c_str()]];
   check(fsFn != nil, std::string(label) + ": missing FS entry function");
 
   // Also compile MSL fallback oracle to bisect VS vs FS AIR loading if needed.
   const std::string vsMsl = emitSsaIrToMsl(vsIr);
   const std::string fsMsl = emitSsaIrToMsl(fsIr);
   NSError* mslErr = nil;
-  id<MTLLibrary> vsMslLib = [device newLibraryWithSource:[NSString stringWithUTF8String:vsMsl.c_str()]
-                                                 options:nil error:&mslErr];
+  id<MTLLibrary> vsMslLib =
+      [device newLibraryWithSource:[NSString stringWithUTF8String:vsMsl.c_str()]
+                           options:nil
+                             error:&mslErr];
   check(vsMslLib != nil, "MSL VS compile failed");
-  id<MTLLibrary> fsMslLib = [device newLibraryWithSource:[NSString stringWithUTF8String:fsMsl.c_str()]
-                                                 options:nil error:&mslErr];
+  id<MTLLibrary> fsMslLib =
+      [device newLibraryWithSource:[NSString stringWithUTF8String:fsMsl.c_str()]
+                           options:nil
+                             error:&mslErr];
   check(fsMslLib != nil, "MSL FS compile failed");
   id<MTLFunction> vsMslFn = [vsMslLib newFunctionWithName:@"vertexMain"];
   id<MTLFunction> fsMslFn = [fsMslLib newFunctionWithName:@"fragmentMain"];
@@ -182,7 +184,8 @@ void buildPipelineWithAir(id<MTLDevice> device,
         vd.attributes[in.locationIndex].offset = in.locationIndex * 16u;
         vd.attributes[in.locationIndex].bufferIndex = 1u;
       }
-      vd.layouts[1].stride = static_cast<NSUInteger>(std::max<size_t>(1u, vsIr.inputs.size()) * 16u);
+      vd.layouts[1].stride =
+          static_cast<NSUInteger>(std::max<size_t>(1u, vsIr.inputs.size()) * 16u);
       vd.layouts[1].stepFunction = MTLVertexStepFunctionPerVertex;
       d.vertexDescriptor = vd;
     }
@@ -202,23 +205,20 @@ void buildPipelineWithAir(id<MTLDevice> device,
 
 void testMinimalPassthroughAndSolid(id<MTLDevice> device) {
   std::vector<u32> vsWords = {
-      makeVersionToken(true, 3u, 0u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u), makeDst(kD3DSPR_INPUT, 0u),
-      makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_RASTOUT, 0u), makeSrc(kD3DSPR_INPUT, 0u),
-      makeInst(kD3DSIO_END, 0u),
+      makeVersionToken(true, 3u, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u),
+      makeDst(kD3DSPR_INPUT, 0u),     makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_RASTOUT, 0u),
+      makeSrc(kD3DSPR_INPUT, 0u),     makeInst(kD3DSIO_END, 0u),
   };
   std::vector<u32> fsWords = {
-      makeVersionToken(false, 3u, 0u),
-      makeInst(kD3DSIO_DEF, 5u), makeDst(kD3DSPR_CONST, 0u),
-      std::bit_cast<u32>(0.25f), std::bit_cast<u32>(0.5f),
-      std::bit_cast<u32>(0.75f), std::bit_cast<u32>(1.0f),
-      makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_COLOROUT, 0u), makeSrc(kD3DSPR_CONST, 0u),
-      makeInst(kD3DSIO_END, 0u),
+      makeVersionToken(false, 3u, 0u), makeInst(kD3DSIO_DEF, 5u), makeDst(kD3DSPR_CONST, 0u),
+      std::bit_cast<u32>(0.25f),       std::bit_cast<u32>(0.5f),  std::bit_cast<u32>(0.75f),
+      std::bit_cast<u32>(1.0f),        makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_COLOROUT, 0u),
+      makeSrc(kD3DSPR_CONST, 0u),      makeInst(kD3DSIO_END, 0u),
   };
-  auto vsDec = dxmt9::translator::test::decodeD3DBytecodeForTest(
-      makeShaderRef(0x1001ull, vsWords), true, DrawDesc{});
-  auto fsDec = dxmt9::translator::test::decodeD3DBytecodeForTest(
-      makeShaderRef(0x1002ull, fsWords), false, DrawDesc{});
+  auto vsDec = dxmt9::translator::test::decodeD3DBytecodeForTest(makeShaderRef(0x1001ull, vsWords),
+                                                                 true, DrawDesc{});
+  auto fsDec = dxmt9::translator::test::decodeD3DBytecodeForTest(makeShaderRef(0x1002ull, fsWords),
+                                                                 false, DrawDesc{});
   IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
   IrModule fsIr = lowerD3dbcToSsaIr(fsDec);
   optimizeSsaIr(vsIr);
@@ -229,11 +229,11 @@ void testMinimalPassthroughAndSolid(id<MTLDevice> device) {
 void testAluConstBranchDiscard(id<MTLDevice> device) {
   // VS: position + color varying, c0 transform + MAD + SINCOS + IF/ELSE.
   std::vector<u32> vsWords = {
-      makeVersionToken(true, 3u, 0u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u), makeDst(kD3DSPR_INPUT, 0u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u), makeDst(kD3DSPR_INPUT, 1u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u), makeDst(kD3DSPR_TEXCRDOUT, 0u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u), makeDst(kD3DSPR_TEXCRDOUT, 1u),
+      makeVersionToken(true, 3u, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u),
+      makeDst(kD3DSPR_INPUT, 0u),     makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u),
+      makeDst(kD3DSPR_INPUT, 1u),     makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 1u),
   };
   emitDef(vsWords, 1u, 0.5f, 1.0f, 2.0f, 0.25f);
   // r0 = v0 * c0 + c1
@@ -270,7 +270,9 @@ void testAluConstBranchDiscard(id<MTLDevice> device) {
   // FS: reads color varying v0, exercises DP3, RCP, RSQ, POW, LRP, CMP, TEXKILL.
   std::vector<u32> fsWords = {
       makeVersionToken(false, 3u, 0u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u), makeDst(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(10u, 0u),
+      makeDst(kD3DSPR_INPUT, 0u),
   };
   emitDef(fsWords, 0u, 0.25f, 0.5f, 0.75f, 1.0f);
   fsWords.push_back(makeInst(kD3DSIO_DP3, 3u));
@@ -296,10 +298,10 @@ void testAluConstBranchDiscard(id<MTLDevice> device) {
   fsWords.push_back(makeSrc(kD3DSPR_TEMP, 3u));
   fsWords.push_back(makeInst(kD3DSIO_END, 0u));
 
-  auto vsDec = dxmt9::translator::test::decodeD3DBytecodeForTest(
-      makeShaderRef(0x1003ull, vsWords), true, DrawDesc{});
-  auto fsDec = dxmt9::translator::test::decodeD3DBytecodeForTest(
-      makeShaderRef(0x1004ull, fsWords), false, DrawDesc{});
+  auto vsDec = dxmt9::translator::test::decodeD3DBytecodeForTest(makeShaderRef(0x1003ull, vsWords),
+                                                                 true, DrawDesc{});
+  auto fsDec = dxmt9::translator::test::decodeD3DBytecodeForTest(makeShaderRef(0x1004ull, fsWords),
+                                                                 false, DrawDesc{});
   IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
   IrModule fsIr = lowerD3dbcToSsaIr(fsDec);
   optimizeSsaIr(vsIr);

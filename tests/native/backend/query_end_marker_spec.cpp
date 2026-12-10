@@ -7,7 +7,7 @@ namespace {
 void check(bool value, const char* message) {
   if (!value) throw std::runtime_error(message);
 }
-}
+}  // namespace
 int main() {
   using namespace dxmt9::query;
   try {
@@ -20,8 +20,7 @@ int main() {
       if (field == 4) candidate.storageGeneration = 1;
       for (unsigned bound = 0; bound != 3; ++bound)
         for (unsigned seq = 0; seq != 3; ++seq)
-          check(canBindEnd(admitted, candidate, bound, seq) ==
-                    (field == 0 && !bound && seq != 0),
+          check(canBindEnd(admitted, candidate, bound, seq) == (field == 0 && !bound && seq != 0),
                 "model Publish owner and exactly-once truth table");
     }
     auto marker = std::make_shared<EndMarker>(admitted);
@@ -48,8 +47,7 @@ int main() {
           "terminal failure dominates high completion waterlines");
     marker.reset();
     check(receipt.snapshot().sequence == 2, "receipt owns marker beyond writer lifetime");
-    for (auto policy : {EndMarkerPolling::WriterBoundOnly,
-                        EndMarkerPolling::RetainedCancellable}) {
+    for (auto policy : {EndMarkerPolling::WriterBoundOnly, EndMarkerPolling::RetainedCancellable}) {
       auto owned = std::make_shared<EndMarker>(admitted, policy);
       dxmt9::core::QueryPollSnapshot snapshot;
       snapshot.backendFence = {7, 0, 0};

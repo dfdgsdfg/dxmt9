@@ -31,18 +31,21 @@ bool discardRangeUploadEnabled() noexcept {
   return enabled;
 }
 
-} // namespace
+}  // namespace
 
-Buffer::Buffer(std::shared_ptr<Device> owner, BufferHandle handle,
-               BufferDesc desc)
-    : owner_(std::move(owner)), handle_(handle), desc_(desc),
+Buffer::Buffer(std::shared_ptr<Device> owner, BufferHandle handle, BufferDesc desc)
+    : owner_(std::move(owner)),
+      handle_(handle),
+      desc_(desc),
       storage_(static_cast<size_t>(desc.size)) {
   if (auto ownerPtr = owner_.lock()) {
     backend_ = ownerPtr->upperDevice();
   }
 }
 
-Buffer::~Buffer() { invalidate(); }
+Buffer::~Buffer() {
+  invalidate();
+}
 
 LockedRegion Buffer::lock(u64 offset, u64 size, u32 flags) {
   if (!valid_) {
@@ -56,12 +59,10 @@ LockedRegion Buffer::lock(u64 offset, u64 size, u32 flags) {
     return {};
   }
   if ((flags & UsageDiscard) != 0 && (desc_.usage & UsageDynamic) != 0) {
-    if (std::max<u64>(size, desc_.size) >
-        std::numeric_limits<std::size_t>::max()) {
+    if (std::max<u64>(size, desc_.size) > std::numeric_limits<std::size_t>::max()) {
       return {};
     }
-    const size_t targetSize =
-        static_cast<size_t>(std::max<u64>(size, desc_.size));
+    const size_t targetSize = static_cast<size_t>(std::max<u64>(size, desc_.size));
     if (discardRangeUploadEnabled() && desc_.pool == Pool::Default) {
       if (storage_.size() < targetSize) {
         storage_.resize(targetSize);
@@ -86,42 +87,36 @@ LockedRegion Buffer::lock(u64 offset, u64 size, u32 flags) {
 void Buffer::unlock(bool upload) {
   if (upload && backend_ && handle_) {
     const bool exactNoOverwrite =
-        locked_ && desc_.pool == Pool::Default &&
-        (desc_.usage & UsageDynamic) != 0 &&
-        (lockedFlags_ & UsageNoOverwrite) != 0 &&
-        (lockedFlags_ & UsageDiscard) == 0 &&
-        lockedOffset_ <= storage_.size() &&
-        lockedSize_ <= storage_.size() - lockedOffset_;
+        locked_ && desc_.pool == Pool::Default && (desc_.usage & UsageDynamic) != 0 &&
+        (lockedFlags_ & UsageNoOverwrite) != 0 && (lockedFlags_ & UsageDiscard) == 0 &&
+        lockedOffset_ <= storage_.size() && lockedSize_ <= storage_.size() - lockedOffset_;
     // R-237.5: env-gated second admitted range-upload contract. Unlike
     // exactNoOverwrite, this fires on a DISCARD lock; safe because the
     // Default+Dynamic backing was already rotated at lock time
     // (finalizeBufferMap, R-BACK-5.8), so the range write lands on the
     // freshly selected backing exactly as the full write does today.
     const bool discardRange =
-        discardRangeUploadEnabled() &&
-        locked_ && desc_.pool == Pool::Default &&
-        (desc_.usage & UsageDynamic) != 0 &&
-        (lockedFlags_ & UsageDiscard) != 0 &&
-        lockedOffset_ <= storage_.size() &&
-        lockedSize_ <= storage_.size() - lockedOffset_;
+        discardRangeUploadEnabled() && locked_ && desc_.pool == Pool::Default &&
+        (desc_.usage & UsageDynamic) != 0 && (lockedFlags_ & UsageDiscard) != 0 &&
+        lockedOffset_ <= storage_.size() && lockedSize_ <= storage_.size() - lockedOffset_;
     if (exactNoOverwrite || discardRange) {
       const auto rangeStart = std::chrono::steady_clock::now();
-      backend_->uploadBufferDataRange(
-          handle_, storage_, lockedOffset_, lockedSize_);
-      const auto rangeNs = static_cast<std::uint64_t>(
-          std::chrono::duration_cast<std::chrono::nanoseconds>(
-              std::chrono::steady_clock::now() - rangeStart).count());
-      dxmt9::perf::countD3D9BufferUploadRange(
-          rangeNs, static_cast<std::uint64_t>(lockedSize_), discardRange);
+      backend_->uploadBufferDataRange(handle_, storage_, lockedOffset_, lockedSize_);
+      const auto rangeNs =
+          static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                         std::chrono::steady_clock::now() - rangeStart)
+                                         .count());
+      dxmt9::perf::countD3D9BufferUploadRange(rangeNs, static_cast<std::uint64_t>(lockedSize_),
+                                              discardRange);
     } else {
       const auto fullStart = std::chrono::steady_clock::now();
       backend_->uploadBufferData(handle_, storage_);
-      const auto fullNs = static_cast<std::uint64_t>(
-          std::chrono::duration_cast<std::chrono::nanoseconds>(
-              std::chrono::steady_clock::now() - fullStart).count());
-      dxmt9::perf::countD3D9BufferUploadFull(
-          fullNs, static_cast<std::uint64_t>(storage_.size()),
-          static_cast<std::uint32_t>(desc_.pool));
+      const auto fullNs =
+          static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                         std::chrono::steady_clock::now() - fullStart)
+                                         .count());
+      dxmt9::perf::countD3D9BufferUploadFull(fullNs, static_cast<std::uint64_t>(storage_.size()),
+                                             static_cast<std::uint32_t>(desc_.pool));
     }
   }
   finishDeferredUnlock();
@@ -129,17 +124,14 @@ void Buffer::unlock(bool upload) {
 
 bool Buffer::canDirectUnlockRange(size_t rangeSize) const noexcept {
   if (!locked_ || !backend_ || !handle_ || desc_.pool != Pool::Default ||
-      (desc_.usage & UsageDynamic) == 0 ||
-      (desc_.usage & UsageWriteOnly) == 0 || rangeSize != lockedSize_ ||
-      lockedOffset_ > storage_.size() ||
+      (desc_.usage & UsageDynamic) == 0 || (desc_.usage & UsageWriteOnly) == 0 ||
+      rangeSize != lockedSize_ || lockedOffset_ > storage_.size() ||
       lockedSize_ > storage_.size() - lockedOffset_) {
     return false;
   }
   const bool exactNoOverwrite =
-      (lockedFlags_ & UsageNoOverwrite) != 0 &&
-      (lockedFlags_ & UsageDiscard) == 0;
-  const bool discardRange =
-      discardRangeUploadEnabled() && (lockedFlags_ & UsageDiscard) != 0;
+      (lockedFlags_ & UsageNoOverwrite) != 0 && (lockedFlags_ & UsageDiscard) == 0;
+  const bool discardRange = discardRangeUploadEnabled() && (lockedFlags_ & UsageDiscard) != 0;
   return exactNoOverwrite || discardRange;
 }
 
@@ -148,9 +140,10 @@ void Buffer::unlockDirectRange(std::span<const u8> writtenRange) {
     const bool discardRange = (lockedFlags_ & UsageDiscard) != 0;
     const auto rangeStart = std::chrono::steady_clock::now();
     backend_->uploadBufferDataSlice(handle_, lockedOffset_, writtenRange);
-    const auto rangeNs = static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now() - rangeStart).count());
+    const auto rangeNs =
+        static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                       std::chrono::steady_clock::now() - rangeStart)
+                                       .count());
     dxmt9::perf::countD3D9BufferUploadRange(
         rangeNs, static_cast<std::uint64_t>(writtenRange.size()), discardRange);
   }
@@ -161,9 +154,10 @@ void Buffer::finishDeferredUnlock() {
   if (backend_ && handle_) {
     const auto unmapStart = std::chrono::steady_clock::now();
     backend_->unmapBuffer(handle_);
-    const auto unmapNs = static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now() - unmapStart).count());
+    const auto unmapNs =
+        static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                       std::chrono::steady_clock::now() - unmapStart)
+                                       .count());
     dxmt9::perf::countD3D9BufferUnmap(unmapNs);
   }
   locked_ = false;
@@ -183,9 +177,8 @@ void Buffer::invalidate() {
   handle_ = {};
 }
 
-std::shared_ptr<Buffer> Device::createBuffer(const BufferDesc &desc) {
-  auto handle =
-      upperDevice_ ? upperDevice_->createBuffer(desc) : BufferHandle{};
+std::shared_ptr<Buffer> Device::createBuffer(const BufferDesc& desc) {
+  auto handle = upperDevice_ ? upperDevice_->createBuffer(desc) : BufferHandle{};
   if (!handle) {
     handle = Handle{nextHandle_++};
   }
@@ -194,8 +187,7 @@ std::shared_ptr<Buffer> Device::createBuffer(const BufferDesc &desc) {
   return buffer;
 }
 
-std::shared_ptr<Buffer> Device::openSharedBuffer(
-    const std::shared_ptr<Buffer>& source) {
+std::shared_ptr<Buffer> Device::openSharedBuffer(const std::shared_ptr<Buffer>& source) {
   if (!source || !source->valid()) {
     return {};
   }
@@ -218,8 +210,8 @@ std::shared_ptr<Buffer> Device::openSharedBuffer(
   return buffer;
 }
 
-void Device::registerBuffer(const std::shared_ptr<Buffer> &buffer) {
+void Device::registerBuffer(const std::shared_ptr<Buffer>& buffer) {
   buffers_.push_back(buffer);
 }
 
-} // namespace dxmt9::core
+}  // namespace dxmt9::core

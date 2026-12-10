@@ -23,20 +23,19 @@ namespace {
 int failures = 0;
 int skips = 0;
 
-void fail_at(int line, const char *message) {
+void fail_at(int line, const char* message) {
   std::printf("FAIL:%d: %s\n", line, message);
   ++failures;
 }
 
-void check_at(int line, bool condition, const char *message) {
+void check_at(int line, bool condition, const char* message) {
   if (!condition) fail_at(line, message);
 }
 
-void check_hr_at(int line, HRESULT actual, HRESULT expected, const char *call) {
+void check_hr_at(int line, HRESULT actual, HRESULT expected, const char* call) {
   if (actual != expected) {
-    std::printf("FAIL:%d: %s returned 0x%08lx, expected 0x%08lx\n",
-        line, call, static_cast<unsigned long>(actual),
-        static_cast<unsigned long>(expected));
+    std::printf("FAIL:%d: %s returned 0x%08lx, expected 0x%08lx\n", line, call,
+                static_cast<unsigned long>(actual), static_cast<unsigned long>(expected));
     ++failures;
   }
 }
@@ -45,16 +44,16 @@ void check_hr_at(int line, HRESULT actual, HRESULT expected, const char *call) {
 #define CHECK_HR(actual, expected) check_hr_at(__LINE__, (actual), (expected), #actual)
 
 template <typename T>
-void release_if(T *object) {
+void release_if(T* object) {
   if (object) object->Release();
 }
 
 HWND create_window() {
   RECT rect = {0, 0, 64, 64};
   AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
-  return CreateWindowA("static", "dxmt9_d3d9_reset_lost", WS_OVERLAPPEDWINDOW,
-      0, 0, rect.right - rect.left, rect.bottom - rect.top,
-      nullptr, nullptr, nullptr, nullptr);
+  return CreateWindowA("static", "dxmt9_d3d9_reset_lost", WS_OVERLAPPEDWINDOW, 0, 0,
+                       rect.right - rect.left, rect.bottom - rect.top, nullptr, nullptr, nullptr,
+                       nullptr);
 }
 
 D3DPRESENT_PARAMETERS make_present_parameters(HWND window) {
@@ -71,7 +70,7 @@ D3DPRESENT_PARAMETERS make_present_parameters(HWND window) {
   return pp;
 }
 
-IDirect3DDevice9 *create_device(IDirect3D9 *d3d9, HWND window) {
+IDirect3DDevice9* create_device(IDirect3D9* d3d9, HWND window) {
   const DWORD flags[] = {
       D3DCREATE_HARDWARE_VERTEXPROCESSING,
       D3DCREATE_MIXED_VERTEXPROCESSING,
@@ -83,9 +82,9 @@ IDirect3DDevice9 *create_device(IDirect3D9 *d3d9, HWND window) {
     if (depth_format) pp.AutoDepthStencilFormat = D3DFMT_D16;
 
     for (DWORD flag : flags) {
-      IDirect3DDevice9 *device = nullptr;
-      HRESULT hr = d3d9->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL,
-          window, flag, &pp, &device);
+      IDirect3DDevice9* device = nullptr;
+      HRESULT hr =
+          d3d9->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window, flag, &pp, &device);
       if (SUCCEEDED(hr)) return device;
     }
   }
@@ -93,7 +92,7 @@ IDirect3DDevice9 *create_device(IDirect3D9 *d3d9, HWND window) {
   return nullptr;
 }
 
-IDirect3DDevice9Ex *create_device_ex(IDirect3D9Ex *d3d9, HWND window) {
+IDirect3DDevice9Ex* create_device_ex(IDirect3D9Ex* d3d9, HWND window) {
   const DWORD flags[] = {
       D3DCREATE_HARDWARE_VERTEXPROCESSING,
       D3DCREATE_MIXED_VERTEXPROCESSING,
@@ -105,9 +104,9 @@ IDirect3DDevice9Ex *create_device_ex(IDirect3D9Ex *d3d9, HWND window) {
     if (depth_format) pp.AutoDepthStencilFormat = D3DFMT_D16;
 
     for (DWORD flag : flags) {
-      IDirect3DDevice9Ex *device = nullptr;
-      HRESULT hr = d3d9->CreateDeviceEx(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL,
-          window, flag, &pp, nullptr, &device);
+      IDirect3DDevice9Ex* device = nullptr;
+      HRESULT hr = d3d9->CreateDeviceEx(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window, flag, &pp,
+                                        nullptr, &device);
       if (SUCCEEDED(hr)) return device;
     }
   }
@@ -117,10 +116,10 @@ IDirect3DDevice9Ex *create_device_ex(IDirect3D9Ex *d3d9, HWND window) {
 
 struct Fixture {
   HWND window = nullptr;
-  IDirect3D9 *d3d9 = nullptr;
-  IDirect3DDevice9 *device = nullptr;
+  IDirect3D9* d3d9 = nullptr;
+  IDirect3DDevice9* device = nullptr;
 
-  bool init(const char *test_name) {
+  bool init(const char* test_name) {
     window = create_window();
     if (!window) {
       std::printf("SKIP:%s: failed to create a window\n", test_name);
@@ -152,7 +151,7 @@ struct Fixture {
   }
 };
 
-bool reset_to_windowed(IDirect3DDevice9 *device, HWND window) {
+bool reset_to_windowed(IDirect3DDevice9* device, HWND window) {
   D3DPRESENT_PARAMETERS pp = make_present_parameters(window);
   HRESULT hr = device->Reset(&pp);
   CHECK_HR(hr, D3D_OK);
@@ -167,9 +166,9 @@ void reset_default_pool_invalidation() {
   Fixture fixture;
   if (!fixture.init("reset_default_pool_invalidation")) return;
 
-  IDirect3DSurface9 *surface = nullptr;
-  HRESULT hr = fixture.device->CreateOffscreenPlainSurface(16, 16,
-      D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &surface, nullptr);
+  IDirect3DSurface9* surface = nullptr;
+  HRESULT hr = fixture.device->CreateOffscreenPlainSurface(16, 16, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT,
+                                                           &surface, nullptr);
   CHECK_HR(hr, D3D_OK);
   if (!surface) return;
 
@@ -186,9 +185,9 @@ void reset_non_default_pool_survival() {
   Fixture fixture;
   if (!fixture.init("reset_non_default_pool_survival")) return;
 
-  IDirect3DSurface9 *surface = nullptr;
-  HRESULT hr = fixture.device->CreateOffscreenPlainSurface(16, 16,
-      D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &surface, nullptr);
+  IDirect3DSurface9* surface = nullptr;
+  HRESULT hr = fixture.device->CreateOffscreenPlainSurface(16, 16, D3DFMT_A8R8G8B8,
+                                                           D3DPOOL_SYSTEMMEM, &surface, nullptr);
   CHECK_HR(hr, D3D_OK);
   if (surface) {
     D3DLOCKED_RECT locked = {};
@@ -199,17 +198,17 @@ void reset_non_default_pool_survival() {
   }
 
   surface = nullptr;
-  hr = fixture.device->CreateOffscreenPlainSurface(16, 16,
-      D3DFMT_A8R8G8B8, D3DPOOL_SCRATCH, &surface, nullptr);
+  hr = fixture.device->CreateOffscreenPlainSurface(16, 16, D3DFMT_A8R8G8B8, D3DPOOL_SCRATCH,
+                                                   &surface, nullptr);
   CHECK_HR(hr, D3D_OK);
   if (surface) {
     reset_to_windowed(fixture.device, fixture.window);
     release_if(surface);
   }
 
-  IDirect3DTexture9 *texture = nullptr;
-  hr = fixture.device->CreateTexture(16, 16, 1, 0, D3DFMT_A8R8G8B8,
-      D3DPOOL_MANAGED, &texture, nullptr);
+  IDirect3DTexture9* texture = nullptr;
+  hr = fixture.device->CreateTexture(16, 16, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &texture,
+                                     nullptr);
   CHECK_HR(hr, D3D_OK);
   if (!texture) return;
 
@@ -233,12 +232,12 @@ void reset_render_target_rebinding() {
   if (!rt_count) rt_count = 1;
   if (rt_count > 4) rt_count = 4;
 
-  IDirect3DSurface9 *depth_stencil = nullptr;
-  HRESULT hr = fixture.device->CreateDepthStencilSurface(64, 64, D3DFMT_D24S8,
-      D3DMULTISAMPLE_NONE, 0, TRUE, &depth_stencil, nullptr);
+  IDirect3DSurface9* depth_stencil = nullptr;
+  HRESULT hr = fixture.device->CreateDepthStencilSurface(64, 64, D3DFMT_D24S8, D3DMULTISAMPLE_NONE,
+                                                         0, TRUE, &depth_stencil, nullptr);
   if (FAILED(hr)) {
-    hr = fixture.device->CreateDepthStencilSurface(64, 64, D3DFMT_D16,
-        D3DMULTISAMPLE_NONE, 0, TRUE, &depth_stencil, nullptr);
+    hr = fixture.device->CreateDepthStencilSurface(64, 64, D3DFMT_D16, D3DMULTISAMPLE_NONE, 0, TRUE,
+                                                   &depth_stencil, nullptr);
   }
   if (SUCCEEDED(hr) && depth_stencil) {
     CHECK_HR(fixture.device->SetDepthStencilSurface(depth_stencil), D3D_OK);
@@ -249,13 +248,13 @@ void reset_render_target_rebinding() {
   }
 
   for (unsigned int i = 0; i < rt_count; ++i) {
-    IDirect3DTexture9 *texture = nullptr;
-    hr = fixture.device->CreateTexture(64, 64, 1, D3DUSAGE_RENDERTARGET,
-        D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &texture, nullptr);
+    IDirect3DTexture9* texture = nullptr;
+    hr = fixture.device->CreateTexture(64, 64, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8,
+                                       D3DPOOL_DEFAULT, &texture, nullptr);
     CHECK_HR(hr, D3D_OK);
     if (!texture) return;
 
-    IDirect3DSurface9 *surface = nullptr;
+    IDirect3DSurface9* surface = nullptr;
     CHECK_HR(texture->GetSurfaceLevel(0, &surface), D3D_OK);
     release_if(texture);
     if (!surface) return;
@@ -266,10 +265,9 @@ void reset_render_target_rebinding() {
 
   if (!reset_to_windowed(fixture.device, fixture.window)) return;
 
-  IDirect3DSurface9 *backbuffer = nullptr;
-  IDirect3DSurface9 *surface = nullptr;
-  CHECK_HR(fixture.device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO,
-      &backbuffer), D3D_OK);
+  IDirect3DSurface9* backbuffer = nullptr;
+  IDirect3DSurface9* surface = nullptr;
+  CHECK_HR(fixture.device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &backbuffer), D3D_OK);
   CHECK_HR(fixture.device->GetRenderTarget(0, &surface), D3D_OK);
   CHECK(surface == backbuffer);
   release_if(surface);
@@ -291,21 +289,20 @@ void get_render_target_returns_user_surface() {
   Fixture fixture;
   if (!fixture.init("get_render_target_returns_user_surface")) return;
 
-  IDirect3DTexture9 *texture = nullptr;
-  HRESULT hr = fixture.device->CreateTexture(64, 64, 1,
-      D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT,
-      &texture, nullptr);
+  IDirect3DTexture9* texture = nullptr;
+  HRESULT hr = fixture.device->CreateTexture(64, 64, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8,
+                                             D3DPOOL_DEFAULT, &texture, nullptr);
   CHECK_HR(hr, D3D_OK);
   if (!texture) return;
 
-  IDirect3DSurface9 *render_target = nullptr;
+  IDirect3DSurface9* render_target = nullptr;
   CHECK_HR(texture->GetSurfaceLevel(0, &render_target), D3D_OK);
   release_if(texture);
   if (!render_target) return;
 
   CHECK_HR(fixture.device->SetRenderTarget(0, render_target), D3D_OK);
 
-  IDirect3DSurface9 *current = nullptr;
+  IDirect3DSurface9* current = nullptr;
   CHECK_HR(fixture.device->GetRenderTarget(0, &current), D3D_OK);
   CHECK(current == render_target);
   release_if(current);
@@ -313,17 +310,16 @@ void get_render_target_returns_user_surface() {
   D3DCAPS9 caps = {};
   CHECK_HR(fixture.device->GetDeviceCaps(&caps), D3D_OK);
   if (caps.NumSimultaneousRTs > 1) {
-    IDirect3DTexture9 *texture1 = nullptr;
-    hr = fixture.device->CreateTexture(64, 64, 1,
-        D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT,
-        &texture1, nullptr);
+    IDirect3DTexture9* texture1 = nullptr;
+    hr = fixture.device->CreateTexture(64, 64, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8,
+                                       D3DPOOL_DEFAULT, &texture1, nullptr);
     CHECK_HR(hr, D3D_OK);
     if (!texture1) {
       release_if(render_target);
       return;
     }
 
-    IDirect3DSurface9 *render_target1 = nullptr;
+    IDirect3DSurface9* render_target1 = nullptr;
     CHECK_HR(texture1->GetSurfaceLevel(0, &render_target1), D3D_OK);
     release_if(texture1);
     if (!render_target1) {
@@ -338,7 +334,7 @@ void get_render_target_returns_user_surface() {
     release_if(current);
 
     CHECK_HR(fixture.device->SetRenderTarget(1, nullptr), D3D_OK);
-    current = reinterpret_cast<IDirect3DSurface9 *>(0x1);
+    current = reinterpret_cast<IDirect3DSurface9*>(0x1);
     CHECK_HR(fixture.device->GetRenderTarget(1, &current), D3DERR_NOTFOUND);
     CHECK(current == nullptr);
 
@@ -360,12 +356,12 @@ void get_depth_stencil_returns_user_surface() {
   Fixture fixture;
   if (!fixture.init("get_depth_stencil_returns_user_surface")) return;
 
-  IDirect3DSurface9 *depth_stencil = nullptr;
-  HRESULT hr = fixture.device->CreateDepthStencilSurface(64, 64, D3DFMT_D24S8,
-      D3DMULTISAMPLE_NONE, 0, TRUE, &depth_stencil, nullptr);
+  IDirect3DSurface9* depth_stencil = nullptr;
+  HRESULT hr = fixture.device->CreateDepthStencilSurface(64, 64, D3DFMT_D24S8, D3DMULTISAMPLE_NONE,
+                                                         0, TRUE, &depth_stencil, nullptr);
   if (FAILED(hr)) {
-    hr = fixture.device->CreateDepthStencilSurface(64, 64, D3DFMT_D16,
-        D3DMULTISAMPLE_NONE, 0, TRUE, &depth_stencil, nullptr);
+    hr = fixture.device->CreateDepthStencilSurface(64, 64, D3DFMT_D16, D3DMULTISAMPLE_NONE, 0, TRUE,
+                                                   &depth_stencil, nullptr);
   }
   if (FAILED(hr) || !depth_stencil) {
     std::printf("SKIP:get_depth_stencil_returns_user_surface: depth/stencil surface unavailable\n");
@@ -375,13 +371,13 @@ void get_depth_stencil_returns_user_surface() {
 
   CHECK_HR(fixture.device->SetDepthStencilSurface(depth_stencil), D3D_OK);
 
-  IDirect3DSurface9 *current = nullptr;
+  IDirect3DSurface9* current = nullptr;
   CHECK_HR(fixture.device->GetDepthStencilSurface(&current), D3D_OK);
   CHECK(current == depth_stencil);
   release_if(current);
 
   CHECK_HR(fixture.device->SetDepthStencilSurface(nullptr), D3D_OK);
-  current = reinterpret_cast<IDirect3DSurface9 *>(0x1);
+  current = reinterpret_cast<IDirect3DSurface9*>(0x1);
   hr = fixture.device->GetDepthStencilSurface(&current);
   CHECK(hr != D3D_OK);
   CHECK(current == nullptr);
@@ -397,17 +393,17 @@ void reset_ex_cooperative_level_smoke() {
     return;
   }
 
-  IDirect3D9Ex *d3d9 = nullptr;
+  IDirect3D9Ex* d3d9 = nullptr;
   HRESULT hr = Direct3DCreate9Ex(D3D_SDK_VERSION, &d3d9);
   if (FAILED(hr) || !d3d9) {
     std::printf("SKIP:reset_ex_cooperative_level_smoke: Direct3DCreate9Ex returned 0x%08lx\n",
-        static_cast<unsigned long>(hr));
+                static_cast<unsigned long>(hr));
     ++skips;
     DestroyWindow(window);
     return;
   }
 
-  IDirect3DDevice9Ex *device = create_device_ex(d3d9, window);
+  IDirect3DDevice9Ex* device = create_device_ex(d3d9, window);
   if (!device) {
     std::printf("SKIP:reset_ex_cooperative_level_smoke: failed to create a D3D9Ex device\n");
     ++skips;

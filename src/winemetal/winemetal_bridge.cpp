@@ -37,22 +37,17 @@
 
 namespace {
 
-using WineUnloadUnixLibFn = NTSTATUS (WINAPI *)(unixlib_module_t lib);
-using WineUnixCallDispatcherVar = NTSTATUS (WINAPI *)(unixlib_handle_t handle,
-                                                      unsigned int code,
-                                                      void *args);
-using WineInitUnixCallFn = NTSTATUS (WINAPI *)(void);
-using NtQueryVirtualMemoryFn = NTSTATUS (WINAPI *)(HANDLE process,
-                                                   const void *base_address,
-                                                   ULONG info_class,
-                                                   void *buffer,
-                                                   SIZE_T size,
-                                                   SIZE_T *result_size);
-using RtlDosPathNameToNtPathNameWithStatusFn = NTSTATUS (WINAPI *)(PCWSTR dos_name,
-                                                                    UNICODE_STRING *nt_name,
-                                                                    PWSTR *file_part,
-                                                                    void *curdir);
-using RtlFreeUnicodeStringFn = void (WINAPI *)(UNICODE_STRING *string);
+using WineUnloadUnixLibFn = NTSTATUS(WINAPI*)(unixlib_module_t lib);
+using WineUnixCallDispatcherVar = NTSTATUS(WINAPI*)(unixlib_handle_t handle, unsigned int code,
+                                                    void* args);
+using WineInitUnixCallFn = NTSTATUS(WINAPI*)(void);
+using NtQueryVirtualMemoryFn = NTSTATUS(WINAPI*)(HANDLE process, const void* base_address,
+                                                 ULONG info_class, void* buffer, SIZE_T size,
+                                                 SIZE_T* result_size);
+using RtlDosPathNameToNtPathNameWithStatusFn = NTSTATUS(WINAPI*)(PCWSTR dos_name,
+                                                                 UNICODE_STRING* nt_name,
+                                                                 PWSTR* file_part, void* curdir);
+using RtlFreeUnicodeStringFn = void(WINAPI*)(UNICODE_STRING* string);
 
 constexpr ULONG kMemoryWineLoadUnixLib = 1000;
 constexpr ULONG kMemoryWineLoadUnixLibByName = 1002;
@@ -66,10 +61,10 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 
 HMODULE bridgeModuleHandle() {
   HMODULE module = nullptr;
-  if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-                             GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                         reinterpret_cast<LPCWSTR>(&bridgeModuleHandle),
-                         &module) && module) {
+  if (GetModuleHandleExW(
+          GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+          reinterpret_cast<LPCWSTR>(&bridgeModuleHandle), &module) &&
+      module) {
     return module;
   }
   return reinterpret_cast<HMODULE>(&__ImageBase);
@@ -182,44 +177,76 @@ bool bridgePerfEnabledFlag() {
 
 const char* bridgeClassName(BridgeClass klass) {
   switch (klass) {
-  case BridgeClass::Factory: return "factory";
-  case BridgeClass::Lifecycle: return "lifecycle";
-  case BridgeClass::State: return "state";
-  case BridgeClass::Draw: return "draw";
-  case BridgeClass::Surface: return "surface";
-  case BridgeClass::Present: return "present";
-  case BridgeClass::FrameWait: return "frame_wait";
-  case BridgeClass::Resource: return "resource";
-  case BridgeClass::Shader: return "shader";
-  case BridgeClass::Query: return "query";
-  case BridgeClass::StateBlock: return "stateblock";
-  case BridgeClass::Other: return "other";
-  case BridgeClass::Count: break;
+    case BridgeClass::Factory:
+      return "factory";
+    case BridgeClass::Lifecycle:
+      return "lifecycle";
+    case BridgeClass::State:
+      return "state";
+    case BridgeClass::Draw:
+      return "draw";
+    case BridgeClass::Surface:
+      return "surface";
+    case BridgeClass::Present:
+      return "present";
+    case BridgeClass::FrameWait:
+      return "frame_wait";
+    case BridgeClass::Resource:
+      return "resource";
+    case BridgeClass::Shader:
+      return "shader";
+    case BridgeClass::Query:
+      return "query";
+    case BridgeClass::StateBlock:
+      return "stateblock";
+    case BridgeClass::Other:
+      return "other";
+    case BridgeClass::Count:
+      break;
   }
   return "unknown";
 }
 
 const char* bridgeDetailName(BridgeDetail detail) {
   switch (detail) {
-  case BridgeDetail::SetRenderState: return "set_render_state";
-  case BridgeDetail::SetTexture: return "set_texture";
-  case BridgeDetail::SetStreamSource: return "set_stream_source";
-  case BridgeDetail::SetFVF: return "set_fvf";
-  case BridgeDetail::CommitChunk: return "commit_chunk";
-  case BridgeDetail::DrawPrimitive: return "draw_primitive";
-  case BridgeDetail::DrawIndexedPrimitive: return "draw_indexed_primitive";
-  case BridgeDetail::DrawPrimitiveUP: return "draw_primitive_up";
-  case BridgeDetail::DrawIndexedPrimitiveUP: return "draw_indexed_primitive_up";
-  case BridgeDetail::Present: return "present_call";
-  case BridgeDetail::SwapchainPresent: return "swapchain_present";
-  case BridgeDetail::Clear: return "clear";
-  case BridgeDetail::ResourceCreate: return "resource_create";
-  case BridgeDetail::ResourceLock: return "resource_lock";
-  case BridgeDetail::ResourceUnlock: return "resource_unlock";
-  case BridgeDetail::QueryGetData: return "query_get_data";
-  case BridgeDetail::FrameWait: return "frame_wait_call";
-  case BridgeDetail::ShaderCompile: return "shader_compile";
-  case BridgeDetail::Count: break;
+    case BridgeDetail::SetRenderState:
+      return "set_render_state";
+    case BridgeDetail::SetTexture:
+      return "set_texture";
+    case BridgeDetail::SetStreamSource:
+      return "set_stream_source";
+    case BridgeDetail::SetFVF:
+      return "set_fvf";
+    case BridgeDetail::CommitChunk:
+      return "commit_chunk";
+    case BridgeDetail::DrawPrimitive:
+      return "draw_primitive";
+    case BridgeDetail::DrawIndexedPrimitive:
+      return "draw_indexed_primitive";
+    case BridgeDetail::DrawPrimitiveUP:
+      return "draw_primitive_up";
+    case BridgeDetail::DrawIndexedPrimitiveUP:
+      return "draw_indexed_primitive_up";
+    case BridgeDetail::Present:
+      return "present_call";
+    case BridgeDetail::SwapchainPresent:
+      return "swapchain_present";
+    case BridgeDetail::Clear:
+      return "clear";
+    case BridgeDetail::ResourceCreate:
+      return "resource_create";
+    case BridgeDetail::ResourceLock:
+      return "resource_lock";
+    case BridgeDetail::ResourceUnlock:
+      return "resource_unlock";
+    case BridgeDetail::QueryGetData:
+      return "query_get_data";
+    case BridgeDetail::FrameWait:
+      return "frame_wait_call";
+    case BridgeDetail::ShaderCompile:
+      return "shader_compile";
+    case BridgeDetail::Count:
+      break;
   }
   return "unknown";
 }
@@ -244,201 +271,201 @@ BridgeClass classifyBridgeClass(unsigned int code) {
 
   using dxmt9::bridge::BridgeOpcode;
   switch (static_cast<BridgeOpcode>(code)) {
-  case BridgeOpcode::dxmt9c_factory_create:
-  case BridgeOpcode::dxmt9c_factory_addref:
-  case BridgeOpcode::dxmt9c_factory_release:
-  case BridgeOpcode::dxmt9c_factory_adapter_count:
-  case BridgeOpcode::dxmt9c_factory_get_adapter_identifier:
-  case BridgeOpcode::dxmt9c_factory_get_adapter_mode_count:
-  case BridgeOpcode::dxmt9c_factory_enum_adapter_modes:
-  case BridgeOpcode::dxmt9c_factory_get_adapter_display_mode:
-  case BridgeOpcode::dxmt9c_factory_get_adapter_monitor:
-  case BridgeOpcode::dxmt9c_factory_check_device_type:
-  case BridgeOpcode::dxmt9c_factory_check_device_format:
-  case BridgeOpcode::dxmt9c_factory_check_device_format2:
-  case BridgeOpcode::dxmt9c_factory_check_device_multisample:
-  case BridgeOpcode::dxmt9c_factory_get_caps:
-  case BridgeOpcode::dxmt9c_factory_get_adapter_luid:
-  case BridgeOpcode::dxmt9c_factory_create_device:
-  case BridgeOpcode::dxmt9c_factory_create_device2:
-    return BridgeClass::Factory;
+    case BridgeOpcode::dxmt9c_factory_create:
+    case BridgeOpcode::dxmt9c_factory_addref:
+    case BridgeOpcode::dxmt9c_factory_release:
+    case BridgeOpcode::dxmt9c_factory_adapter_count:
+    case BridgeOpcode::dxmt9c_factory_get_adapter_identifier:
+    case BridgeOpcode::dxmt9c_factory_get_adapter_mode_count:
+    case BridgeOpcode::dxmt9c_factory_enum_adapter_modes:
+    case BridgeOpcode::dxmt9c_factory_get_adapter_display_mode:
+    case BridgeOpcode::dxmt9c_factory_get_adapter_monitor:
+    case BridgeOpcode::dxmt9c_factory_check_device_type:
+    case BridgeOpcode::dxmt9c_factory_check_device_format:
+    case BridgeOpcode::dxmt9c_factory_check_device_format2:
+    case BridgeOpcode::dxmt9c_factory_check_device_multisample:
+    case BridgeOpcode::dxmt9c_factory_get_caps:
+    case BridgeOpcode::dxmt9c_factory_get_adapter_luid:
+    case BridgeOpcode::dxmt9c_factory_create_device:
+    case BridgeOpcode::dxmt9c_factory_create_device2:
+      return BridgeClass::Factory;
 
-  case BridgeOpcode::dxmt9c_device_addref:
-  case BridgeOpcode::dxmt9c_device_release:
-  case BridgeOpcode::dxmt9c_device_get_caps:
-  case BridgeOpcode::dxmt9c_device_test_cooperative_level:
-  case BridgeOpcode::dxmt9c_device_check_device_state:
-  case BridgeOpcode::dxmt9c_device_reset:
-  case BridgeOpcode::dxmt9c_device_reset_ex:
-  case BridgeOpcode::dxmt9c_device_begin_scene:
-  case BridgeOpcode::dxmt9c_device_end_scene:
-  case BridgeOpcode::dxmt9c_device_set_gamma_ramp:
-  case BridgeOpcode::dxmt9c_device_check_device_multisample:
-  case BridgeOpcode::dxmt9c_device_negotiate_command_chunk:
-  case BridgeOpcode::dxmt9c_device_get_shared_progress:
-    return BridgeClass::Lifecycle;
+    case BridgeOpcode::dxmt9c_device_addref:
+    case BridgeOpcode::dxmt9c_device_release:
+    case BridgeOpcode::dxmt9c_device_get_caps:
+    case BridgeOpcode::dxmt9c_device_test_cooperative_level:
+    case BridgeOpcode::dxmt9c_device_check_device_state:
+    case BridgeOpcode::dxmt9c_device_reset:
+    case BridgeOpcode::dxmt9c_device_reset_ex:
+    case BridgeOpcode::dxmt9c_device_begin_scene:
+    case BridgeOpcode::dxmt9c_device_end_scene:
+    case BridgeOpcode::dxmt9c_device_set_gamma_ramp:
+    case BridgeOpcode::dxmt9c_device_check_device_multisample:
+    case BridgeOpcode::dxmt9c_device_negotiate_command_chunk:
+    case BridgeOpcode::dxmt9c_device_get_shared_progress:
+      return BridgeClass::Lifecycle;
 
-  case BridgeOpcode::dxmt9c_device_set_viewport:
-  case BridgeOpcode::dxmt9c_device_get_viewport:
-  case BridgeOpcode::dxmt9c_device_set_scissor_rect:
-  case BridgeOpcode::dxmt9c_device_get_scissor_rect:
-  case BridgeOpcode::dxmt9c_device_set_transform:
-  case BridgeOpcode::dxmt9c_device_get_transform:
-  case BridgeOpcode::dxmt9c_device_set_material:
-  case BridgeOpcode::dxmt9c_device_get_material:
-  case BridgeOpcode::dxmt9c_device_set_light:
-  case BridgeOpcode::dxmt9c_device_light_enable:
-  case BridgeOpcode::dxmt9c_device_set_render_state:
-  case BridgeOpcode::dxmt9c_device_get_render_state:
-  case BridgeOpcode::dxmt9c_device_set_texture_stage_state:
-  case BridgeOpcode::dxmt9c_device_get_texture_stage_state:
-  case BridgeOpcode::dxmt9c_device_set_sampler_state:
-  case BridgeOpcode::dxmt9c_device_get_sampler_state:
-  case BridgeOpcode::dxmt9c_device_set_clip_plane:
-  case BridgeOpcode::dxmt9c_device_get_clip_plane:
-  case BridgeOpcode::dxmt9c_device_set_fvf:
-  case BridgeOpcode::dxmt9c_device_get_fvf:
-  case BridgeOpcode::dxmt9c_device_set_vertex_declaration:
-  case BridgeOpcode::dxmt9c_device_set_stream_source:
-  case BridgeOpcode::dxmt9c_device_set_stream_source_freq:
-  case BridgeOpcode::dxmt9c_device_set_indices:
-  case BridgeOpcode::dxmt9c_device_set_texture:
-  case BridgeOpcode::dxmt9c_device_set_vertex_shader:
-  case BridgeOpcode::dxmt9c_device_set_pixel_shader:
-  case BridgeOpcode::dxmt9c_device_set_vs_const_f:
-  case BridgeOpcode::dxmt9c_device_get_vs_const_f:
-  case BridgeOpcode::dxmt9c_device_set_ps_const_f:
-  case BridgeOpcode::dxmt9c_device_get_ps_const_f:
-  case BridgeOpcode::dxmt9c_device_set_vs_const_i:
-  case BridgeOpcode::dxmt9c_device_set_ps_const_i:
-  case BridgeOpcode::dxmt9c_device_set_vs_const_b:
-  case BridgeOpcode::dxmt9c_device_set_ps_const_b:
-  case BridgeOpcode::dxmt9c_device_set_render_target:
-  case BridgeOpcode::dxmt9c_device_get_render_target:
-  case BridgeOpcode::dxmt9c_device_set_depth_stencil:
-  case BridgeOpcode::dxmt9c_device_get_depth_stencil:
-    return BridgeClass::State;
+    case BridgeOpcode::dxmt9c_device_set_viewport:
+    case BridgeOpcode::dxmt9c_device_get_viewport:
+    case BridgeOpcode::dxmt9c_device_set_scissor_rect:
+    case BridgeOpcode::dxmt9c_device_get_scissor_rect:
+    case BridgeOpcode::dxmt9c_device_set_transform:
+    case BridgeOpcode::dxmt9c_device_get_transform:
+    case BridgeOpcode::dxmt9c_device_set_material:
+    case BridgeOpcode::dxmt9c_device_get_material:
+    case BridgeOpcode::dxmt9c_device_set_light:
+    case BridgeOpcode::dxmt9c_device_light_enable:
+    case BridgeOpcode::dxmt9c_device_set_render_state:
+    case BridgeOpcode::dxmt9c_device_get_render_state:
+    case BridgeOpcode::dxmt9c_device_set_texture_stage_state:
+    case BridgeOpcode::dxmt9c_device_get_texture_stage_state:
+    case BridgeOpcode::dxmt9c_device_set_sampler_state:
+    case BridgeOpcode::dxmt9c_device_get_sampler_state:
+    case BridgeOpcode::dxmt9c_device_set_clip_plane:
+    case BridgeOpcode::dxmt9c_device_get_clip_plane:
+    case BridgeOpcode::dxmt9c_device_set_fvf:
+    case BridgeOpcode::dxmt9c_device_get_fvf:
+    case BridgeOpcode::dxmt9c_device_set_vertex_declaration:
+    case BridgeOpcode::dxmt9c_device_set_stream_source:
+    case BridgeOpcode::dxmt9c_device_set_stream_source_freq:
+    case BridgeOpcode::dxmt9c_device_set_indices:
+    case BridgeOpcode::dxmt9c_device_set_texture:
+    case BridgeOpcode::dxmt9c_device_set_vertex_shader:
+    case BridgeOpcode::dxmt9c_device_set_pixel_shader:
+    case BridgeOpcode::dxmt9c_device_set_vs_const_f:
+    case BridgeOpcode::dxmt9c_device_get_vs_const_f:
+    case BridgeOpcode::dxmt9c_device_set_ps_const_f:
+    case BridgeOpcode::dxmt9c_device_get_ps_const_f:
+    case BridgeOpcode::dxmt9c_device_set_vs_const_i:
+    case BridgeOpcode::dxmt9c_device_set_ps_const_i:
+    case BridgeOpcode::dxmt9c_device_set_vs_const_b:
+    case BridgeOpcode::dxmt9c_device_set_ps_const_b:
+    case BridgeOpcode::dxmt9c_device_set_render_target:
+    case BridgeOpcode::dxmt9c_device_get_render_target:
+    case BridgeOpcode::dxmt9c_device_set_depth_stencil:
+    case BridgeOpcode::dxmt9c_device_get_depth_stencil:
+      return BridgeClass::State;
 
-  case BridgeOpcode::dxmt9c_device_commit_chunk:
-  case BridgeOpcode::dxmt9c_device_commit_chunk_segmented:
-  case BridgeOpcode::dxmt9c_device_commit_shared_command_slot:
-  case BridgeOpcode::dxmt9c_device_draw_primitive:
-  case BridgeOpcode::dxmt9c_device_draw_indexed_primitive:
-  case BridgeOpcode::dxmt9c_device_draw_primitive_up:
-  case BridgeOpcode::dxmt9c_device_draw_indexed_primitive_up:
-    return BridgeClass::Draw;
+    case BridgeOpcode::dxmt9c_device_commit_chunk:
+    case BridgeOpcode::dxmt9c_device_commit_chunk_segmented:
+    case BridgeOpcode::dxmt9c_device_commit_shared_command_slot:
+    case BridgeOpcode::dxmt9c_device_draw_primitive:
+    case BridgeOpcode::dxmt9c_device_draw_indexed_primitive:
+    case BridgeOpcode::dxmt9c_device_draw_primitive_up:
+    case BridgeOpcode::dxmt9c_device_draw_indexed_primitive_up:
+      return BridgeClass::Draw;
 
-  case BridgeOpcode::dxmt9c_device_clear:
-  case BridgeOpcode::dxmt9c_device_update_surface:
-  case BridgeOpcode::dxmt9c_device_update_texture:
-  case BridgeOpcode::dxmt9c_device_stretch_rect:
-  case BridgeOpcode::dxmt9c_device_color_fill:
-  case BridgeOpcode::dxmt9c_device_get_render_target_data:
-    return BridgeClass::Surface;
+    case BridgeOpcode::dxmt9c_device_clear:
+    case BridgeOpcode::dxmt9c_device_update_surface:
+    case BridgeOpcode::dxmt9c_device_update_texture:
+    case BridgeOpcode::dxmt9c_device_stretch_rect:
+    case BridgeOpcode::dxmt9c_device_color_fill:
+    case BridgeOpcode::dxmt9c_device_get_render_target_data:
+      return BridgeClass::Surface;
 
-  case BridgeOpcode::dxmt9c_device_present:
-  case BridgeOpcode::dxmt9c_device_wait_for_pending_work:
-  case BridgeOpcode::dxmt9c_swapchain_present:
-  case BridgeOpcode::dxmt9c_device_get_swap_chain:
-  case BridgeOpcode::dxmt9c_device_get_swap_chain_count:
-  case BridgeOpcode::dxmt9c_device_create_additional_swap_chain:
-  case BridgeOpcode::dxmt9c_swapchain_adopt_wsi_surface:
-  case BridgeOpcode::dxmt9c_swapchain_teardown_wsi_surface:
-  case BridgeOpcode::dxmt9c_swapchain_addref:
-  case BridgeOpcode::dxmt9c_swapchain_release:
-  case BridgeOpcode::dxmt9c_swapchain_get_back_buffer:
-  case BridgeOpcode::dxmt9c_swapchain_get_depth_stencil:
-  case BridgeOpcode::dxmt9c_swapchain_get_present_params:
-    return BridgeClass::Present;
+    case BridgeOpcode::dxmt9c_device_present:
+    case BridgeOpcode::dxmt9c_device_wait_for_pending_work:
+    case BridgeOpcode::dxmt9c_swapchain_present:
+    case BridgeOpcode::dxmt9c_device_get_swap_chain:
+    case BridgeOpcode::dxmt9c_device_get_swap_chain_count:
+    case BridgeOpcode::dxmt9c_device_create_additional_swap_chain:
+    case BridgeOpcode::dxmt9c_swapchain_adopt_wsi_surface:
+    case BridgeOpcode::dxmt9c_swapchain_teardown_wsi_surface:
+    case BridgeOpcode::dxmt9c_swapchain_addref:
+    case BridgeOpcode::dxmt9c_swapchain_release:
+    case BridgeOpcode::dxmt9c_swapchain_get_back_buffer:
+    case BridgeOpcode::dxmt9c_swapchain_get_depth_stencil:
+    case BridgeOpcode::dxmt9c_swapchain_get_present_params:
+      return BridgeClass::Present;
 
-  case BridgeOpcode::dxmt9c_device_set_maximum_frame_latency:
-  case BridgeOpcode::dxmt9c_device_get_maximum_frame_latency:
-  case BridgeOpcode::dxmt9c_device_wait_for_vblank:
-    return BridgeClass::FrameWait;
+    case BridgeOpcode::dxmt9c_device_set_maximum_frame_latency:
+    case BridgeOpcode::dxmt9c_device_get_maximum_frame_latency:
+    case BridgeOpcode::dxmt9c_device_wait_for_vblank:
+      return BridgeClass::FrameWait;
 
-  case BridgeOpcode::dxmt9c_device_create_texture:
-  case BridgeOpcode::dxmt9c_device_create_cube_texture:
-  case BridgeOpcode::dxmt9c_device_create_volume_texture:
-  case BridgeOpcode::dxmt9c_device_create_vertex_buffer:
-  case BridgeOpcode::dxmt9c_device_create_index_buffer:
-  case BridgeOpcode::dxmt9c_device_create_texture_shared:
-  case BridgeOpcode::dxmt9c_device_create_cube_texture_shared:
-  case BridgeOpcode::dxmt9c_device_create_volume_texture_shared:
-  case BridgeOpcode::dxmt9c_device_create_vertex_buffer_shared:
-  case BridgeOpcode::dxmt9c_device_create_index_buffer_shared:
-  case BridgeOpcode::dxmt9c_device_create_render_target:
-  case BridgeOpcode::dxmt9c_device_create_depth_stencil:
-  case BridgeOpcode::dxmt9c_device_create_offscreen_surface:
-  case BridgeOpcode::dxmt9c_texture_addref:
-  case BridgeOpcode::dxmt9c_texture_release:
-  case BridgeOpcode::dxmt9c_texture_lock_rect:
-  case BridgeOpcode::dxmt9c_texture_unlock_rect:
-  case BridgeOpcode::dxmt9c_texture_get_surface_level:
-  case BridgeOpcode::dxmt9c_texture_get_level_count:
-  case BridgeOpcode::dxmt9c_texture_get_level_desc:
-  case BridgeOpcode::dxmt9c_texture_generate_mip_sublevels:
-  case BridgeOpcode::dxmt9c_texture_set_lod:
-  case BridgeOpcode::dxmt9c_texture_sample_2d:
-  case BridgeOpcode::dxmt9c_texture_set_palette:
-  case BridgeOpcode::dxmt9c_texture_get_wire_identity:
-  case BridgeOpcode::dxmt9c_buffer_addref:
-  case BridgeOpcode::dxmt9c_buffer_release:
-  case BridgeOpcode::dxmt9c_buffer_lock:
-  case BridgeOpcode::dxmt9c_buffer_unlock:
-  case BridgeOpcode::dxmt9c_device_upload_buffer_ranges:
-  case BridgeOpcode::dxmt9c_device_upload_shared_ring_ranges:
-  case BridgeOpcode::dxmt9c_buffer_get_desc:
-  case BridgeOpcode::dxmt9c_buffer_get_wire_identity:
-  case BridgeOpcode::dxmt9c_surface_addref:
-  case BridgeOpcode::dxmt9c_surface_release:
-  case BridgeOpcode::dxmt9c_surface_lock_rect:
-  case BridgeOpcode::dxmt9c_surface_unlock_rect:
-  case BridgeOpcode::dxmt9c_surface_get_desc:
-  case BridgeOpcode::dxmt9c_surface_get_container_texture:
-  case BridgeOpcode::dxmt9c_surface_get_wire_identity:
-    return BridgeClass::Resource;
+    case BridgeOpcode::dxmt9c_device_create_texture:
+    case BridgeOpcode::dxmt9c_device_create_cube_texture:
+    case BridgeOpcode::dxmt9c_device_create_volume_texture:
+    case BridgeOpcode::dxmt9c_device_create_vertex_buffer:
+    case BridgeOpcode::dxmt9c_device_create_index_buffer:
+    case BridgeOpcode::dxmt9c_device_create_texture_shared:
+    case BridgeOpcode::dxmt9c_device_create_cube_texture_shared:
+    case BridgeOpcode::dxmt9c_device_create_volume_texture_shared:
+    case BridgeOpcode::dxmt9c_device_create_vertex_buffer_shared:
+    case BridgeOpcode::dxmt9c_device_create_index_buffer_shared:
+    case BridgeOpcode::dxmt9c_device_create_render_target:
+    case BridgeOpcode::dxmt9c_device_create_depth_stencil:
+    case BridgeOpcode::dxmt9c_device_create_offscreen_surface:
+    case BridgeOpcode::dxmt9c_texture_addref:
+    case BridgeOpcode::dxmt9c_texture_release:
+    case BridgeOpcode::dxmt9c_texture_lock_rect:
+    case BridgeOpcode::dxmt9c_texture_unlock_rect:
+    case BridgeOpcode::dxmt9c_texture_get_surface_level:
+    case BridgeOpcode::dxmt9c_texture_get_level_count:
+    case BridgeOpcode::dxmt9c_texture_get_level_desc:
+    case BridgeOpcode::dxmt9c_texture_generate_mip_sublevels:
+    case BridgeOpcode::dxmt9c_texture_set_lod:
+    case BridgeOpcode::dxmt9c_texture_sample_2d:
+    case BridgeOpcode::dxmt9c_texture_set_palette:
+    case BridgeOpcode::dxmt9c_texture_get_wire_identity:
+    case BridgeOpcode::dxmt9c_buffer_addref:
+    case BridgeOpcode::dxmt9c_buffer_release:
+    case BridgeOpcode::dxmt9c_buffer_lock:
+    case BridgeOpcode::dxmt9c_buffer_unlock:
+    case BridgeOpcode::dxmt9c_device_upload_buffer_ranges:
+    case BridgeOpcode::dxmt9c_device_upload_shared_ring_ranges:
+    case BridgeOpcode::dxmt9c_buffer_get_desc:
+    case BridgeOpcode::dxmt9c_buffer_get_wire_identity:
+    case BridgeOpcode::dxmt9c_surface_addref:
+    case BridgeOpcode::dxmt9c_surface_release:
+    case BridgeOpcode::dxmt9c_surface_lock_rect:
+    case BridgeOpcode::dxmt9c_surface_unlock_rect:
+    case BridgeOpcode::dxmt9c_surface_get_desc:
+    case BridgeOpcode::dxmt9c_surface_get_container_texture:
+    case BridgeOpcode::dxmt9c_surface_get_wire_identity:
+      return BridgeClass::Resource;
 
-  case BridgeOpcode::dxmt9c_device_create_vertex_shader:
-  case BridgeOpcode::dxmt9c_device_create_pixel_shader:
-  case BridgeOpcode::dxmt9c_device_create_vertex_declaration:
-  case BridgeOpcode::dxmt9c_shader_addref:
-  case BridgeOpcode::dxmt9c_shader_release:
-  case BridgeOpcode::dxmt9c_shader_get_bytecode:
-  case BridgeOpcode::dxmt9c_shader_get_wire_identity:
-  case BridgeOpcode::dxmt9c_vdecl_addref:
-  case BridgeOpcode::dxmt9c_vdecl_release:
-  case BridgeOpcode::dxmt9c_vdecl_get_declaration:
-  case BridgeOpcode::dxmt9c_vdecl_get_wire_identity:
-    return BridgeClass::Shader;
+    case BridgeOpcode::dxmt9c_device_create_vertex_shader:
+    case BridgeOpcode::dxmt9c_device_create_pixel_shader:
+    case BridgeOpcode::dxmt9c_device_create_vertex_declaration:
+    case BridgeOpcode::dxmt9c_shader_addref:
+    case BridgeOpcode::dxmt9c_shader_release:
+    case BridgeOpcode::dxmt9c_shader_get_bytecode:
+    case BridgeOpcode::dxmt9c_shader_get_wire_identity:
+    case BridgeOpcode::dxmt9c_vdecl_addref:
+    case BridgeOpcode::dxmt9c_vdecl_release:
+    case BridgeOpcode::dxmt9c_vdecl_get_declaration:
+    case BridgeOpcode::dxmt9c_vdecl_get_wire_identity:
+      return BridgeClass::Shader;
 
-  case BridgeOpcode::dxmt9c_device_create_query:
-  case BridgeOpcode::dxmt9c_query_addref:
-  case BridgeOpcode::dxmt9c_query_release:
-  case BridgeOpcode::dxmt9c_query_issue:
-  case BridgeOpcode::dxmt9c_query_get_data:
-  case BridgeOpcode::dxmt9c_query_get_data_wait_hint:
-  case BridgeOpcode::dxmt9c_query_get_shared_slot:
-  case BridgeOpcode::dxmt9c_query_get_data_size:
-  case BridgeOpcode::dxmt9c_query_get_type:
-  case BridgeOpcode::dxmt9c_query_get_wire_identity:
-    return BridgeClass::Query;
+    case BridgeOpcode::dxmt9c_device_create_query:
+    case BridgeOpcode::dxmt9c_query_addref:
+    case BridgeOpcode::dxmt9c_query_release:
+    case BridgeOpcode::dxmt9c_query_issue:
+    case BridgeOpcode::dxmt9c_query_get_data:
+    case BridgeOpcode::dxmt9c_query_get_data_wait_hint:
+    case BridgeOpcode::dxmt9c_query_get_shared_slot:
+    case BridgeOpcode::dxmt9c_query_get_data_size:
+    case BridgeOpcode::dxmt9c_query_get_type:
+    case BridgeOpcode::dxmt9c_query_get_wire_identity:
+      return BridgeClass::Query;
 
-  case BridgeOpcode::dxmt9c_device_create_state_block:
-  case BridgeOpcode::dxmt9c_device_begin_state_block:
-  case BridgeOpcode::dxmt9c_device_end_state_block:
-  case BridgeOpcode::dxmt9c_stateblock_addref:
-  case BridgeOpcode::dxmt9c_stateblock_release:
-  case BridgeOpcode::dxmt9c_stateblock_capture:
-  case BridgeOpcode::dxmt9c_stateblock_apply:
-    return BridgeClass::StateBlock;
+    case BridgeOpcode::dxmt9c_device_create_state_block:
+    case BridgeOpcode::dxmt9c_device_begin_state_block:
+    case BridgeOpcode::dxmt9c_device_end_state_block:
+    case BridgeOpcode::dxmt9c_stateblock_addref:
+    case BridgeOpcode::dxmt9c_stateblock_release:
+    case BridgeOpcode::dxmt9c_stateblock_capture:
+    case BridgeOpcode::dxmt9c_stateblock_apply:
+      return BridgeClass::StateBlock;
 
-  case BridgeOpcode::dxmt9c_trace_clock_probe:
-  case BridgeOpcode::dxmt9c_device_trace_batch:
-  case BridgeOpcode::dxmt9c_device_diagnostic_report:
-    return BridgeClass::Other;
+    case BridgeOpcode::dxmt9c_trace_clock_probe:
+    case BridgeOpcode::dxmt9c_device_trace_batch:
+    case BridgeOpcode::dxmt9c_device_diagnostic_report:
+      return BridgeClass::Other;
 
-  case BridgeOpcode::dxmt9c_bridge_op_count:
-    break;
+    case BridgeOpcode::dxmt9c_bridge_op_count:
+      break;
   }
   return BridgeClass::Other;
 }
@@ -454,86 +481,86 @@ bool classifyBridgeDetail(unsigned int code, BridgeDetail& detail) {
 
   using dxmt9::bridge::BridgeOpcode;
   switch (static_cast<BridgeOpcode>(code)) {
-  case BridgeOpcode::dxmt9c_device_set_render_state:
-    detail = BridgeDetail::SetRenderState;
-    return true;
-  case BridgeOpcode::dxmt9c_device_set_texture:
-    detail = BridgeDetail::SetTexture;
-    return true;
-  case BridgeOpcode::dxmt9c_device_set_stream_source:
-    detail = BridgeDetail::SetStreamSource;
-    return true;
-  case BridgeOpcode::dxmt9c_device_set_fvf:
-    detail = BridgeDetail::SetFVF;
-    return true;
-  case BridgeOpcode::dxmt9c_device_commit_chunk:
-  case BridgeOpcode::dxmt9c_device_commit_chunk_segmented:
-  case BridgeOpcode::dxmt9c_device_commit_shared_command_slot:
-    detail = BridgeDetail::CommitChunk;
-    return true;
-  case BridgeOpcode::dxmt9c_device_draw_primitive:
-    detail = BridgeDetail::DrawPrimitive;
-    return true;
-  case BridgeOpcode::dxmt9c_device_draw_indexed_primitive:
-    detail = BridgeDetail::DrawIndexedPrimitive;
-    return true;
-  case BridgeOpcode::dxmt9c_device_draw_primitive_up:
-    detail = BridgeDetail::DrawPrimitiveUP;
-    return true;
-  case BridgeOpcode::dxmt9c_device_draw_indexed_primitive_up:
-    detail = BridgeDetail::DrawIndexedPrimitiveUP;
-    return true;
-  case BridgeOpcode::dxmt9c_device_present:
-    detail = BridgeDetail::Present;
-    return true;
-  case BridgeOpcode::dxmt9c_device_wait_for_pending_work:
-    detail = BridgeDetail::Present;
-    return true;
-  case BridgeOpcode::dxmt9c_swapchain_present:
-    detail = BridgeDetail::SwapchainPresent;
-    return true;
-  case BridgeOpcode::dxmt9c_device_clear:
-    detail = BridgeDetail::Clear;
-    return true;
-  case BridgeOpcode::dxmt9c_device_create_texture:
-  case BridgeOpcode::dxmt9c_device_create_cube_texture:
-  case BridgeOpcode::dxmt9c_device_create_volume_texture:
-  case BridgeOpcode::dxmt9c_device_create_vertex_buffer:
-  case BridgeOpcode::dxmt9c_device_create_index_buffer:
-  case BridgeOpcode::dxmt9c_device_create_texture_shared:
-  case BridgeOpcode::dxmt9c_device_create_cube_texture_shared:
-  case BridgeOpcode::dxmt9c_device_create_volume_texture_shared:
-  case BridgeOpcode::dxmt9c_device_create_vertex_buffer_shared:
-  case BridgeOpcode::dxmt9c_device_create_index_buffer_shared:
-  case BridgeOpcode::dxmt9c_device_create_render_target:
-  case BridgeOpcode::dxmt9c_device_create_depth_stencil:
-  case BridgeOpcode::dxmt9c_device_create_offscreen_surface:
-    detail = BridgeDetail::ResourceCreate;
-    return true;
-  case BridgeOpcode::dxmt9c_texture_lock_rect:
-  case BridgeOpcode::dxmt9c_texture_sample_2d:
-  case BridgeOpcode::dxmt9c_buffer_lock:
-  case BridgeOpcode::dxmt9c_surface_lock_rect:
-    detail = BridgeDetail::ResourceLock;
-    return true;
-  case BridgeOpcode::dxmt9c_texture_unlock_rect:
-  case BridgeOpcode::dxmt9c_buffer_unlock:
-  case BridgeOpcode::dxmt9c_device_upload_buffer_ranges:
-  case BridgeOpcode::dxmt9c_device_upload_shared_ring_ranges:
-  case BridgeOpcode::dxmt9c_surface_unlock_rect:
-    detail = BridgeDetail::ResourceUnlock;
-    return true;
-  case BridgeOpcode::dxmt9c_query_get_data:
-  case BridgeOpcode::dxmt9c_query_get_data_wait_hint:
-    detail = BridgeDetail::QueryGetData;
-    return true;
-  case BridgeOpcode::dxmt9c_device_set_maximum_frame_latency:
-  case BridgeOpcode::dxmt9c_device_get_maximum_frame_latency:
-  case BridgeOpcode::dxmt9c_device_wait_for_vblank:
-    detail = BridgeDetail::FrameWait;
-    return true;
-  default:
-    return false;
+    case BridgeOpcode::dxmt9c_device_set_render_state:
+      detail = BridgeDetail::SetRenderState;
+      return true;
+    case BridgeOpcode::dxmt9c_device_set_texture:
+      detail = BridgeDetail::SetTexture;
+      return true;
+    case BridgeOpcode::dxmt9c_device_set_stream_source:
+      detail = BridgeDetail::SetStreamSource;
+      return true;
+    case BridgeOpcode::dxmt9c_device_set_fvf:
+      detail = BridgeDetail::SetFVF;
+      return true;
+    case BridgeOpcode::dxmt9c_device_commit_chunk:
+    case BridgeOpcode::dxmt9c_device_commit_chunk_segmented:
+    case BridgeOpcode::dxmt9c_device_commit_shared_command_slot:
+      detail = BridgeDetail::CommitChunk;
+      return true;
+    case BridgeOpcode::dxmt9c_device_draw_primitive:
+      detail = BridgeDetail::DrawPrimitive;
+      return true;
+    case BridgeOpcode::dxmt9c_device_draw_indexed_primitive:
+      detail = BridgeDetail::DrawIndexedPrimitive;
+      return true;
+    case BridgeOpcode::dxmt9c_device_draw_primitive_up:
+      detail = BridgeDetail::DrawPrimitiveUP;
+      return true;
+    case BridgeOpcode::dxmt9c_device_draw_indexed_primitive_up:
+      detail = BridgeDetail::DrawIndexedPrimitiveUP;
+      return true;
+    case BridgeOpcode::dxmt9c_device_present:
+      detail = BridgeDetail::Present;
+      return true;
+    case BridgeOpcode::dxmt9c_device_wait_for_pending_work:
+      detail = BridgeDetail::Present;
+      return true;
+    case BridgeOpcode::dxmt9c_swapchain_present:
+      detail = BridgeDetail::SwapchainPresent;
+      return true;
+    case BridgeOpcode::dxmt9c_device_clear:
+      detail = BridgeDetail::Clear;
+      return true;
+    case BridgeOpcode::dxmt9c_device_create_texture:
+    case BridgeOpcode::dxmt9c_device_create_cube_texture:
+    case BridgeOpcode::dxmt9c_device_create_volume_texture:
+    case BridgeOpcode::dxmt9c_device_create_vertex_buffer:
+    case BridgeOpcode::dxmt9c_device_create_index_buffer:
+    case BridgeOpcode::dxmt9c_device_create_texture_shared:
+    case BridgeOpcode::dxmt9c_device_create_cube_texture_shared:
+    case BridgeOpcode::dxmt9c_device_create_volume_texture_shared:
+    case BridgeOpcode::dxmt9c_device_create_vertex_buffer_shared:
+    case BridgeOpcode::dxmt9c_device_create_index_buffer_shared:
+    case BridgeOpcode::dxmt9c_device_create_render_target:
+    case BridgeOpcode::dxmt9c_device_create_depth_stencil:
+    case BridgeOpcode::dxmt9c_device_create_offscreen_surface:
+      detail = BridgeDetail::ResourceCreate;
+      return true;
+    case BridgeOpcode::dxmt9c_texture_lock_rect:
+    case BridgeOpcode::dxmt9c_texture_sample_2d:
+    case BridgeOpcode::dxmt9c_buffer_lock:
+    case BridgeOpcode::dxmt9c_surface_lock_rect:
+      detail = BridgeDetail::ResourceLock;
+      return true;
+    case BridgeOpcode::dxmt9c_texture_unlock_rect:
+    case BridgeOpcode::dxmt9c_buffer_unlock:
+    case BridgeOpcode::dxmt9c_device_upload_buffer_ranges:
+    case BridgeOpcode::dxmt9c_device_upload_shared_ring_ranges:
+    case BridgeOpcode::dxmt9c_surface_unlock_rect:
+      detail = BridgeDetail::ResourceUnlock;
+      return true;
+    case BridgeOpcode::dxmt9c_query_get_data:
+    case BridgeOpcode::dxmt9c_query_get_data_wait_hint:
+      detail = BridgeDetail::QueryGetData;
+      return true;
+    case BridgeOpcode::dxmt9c_device_set_maximum_frame_latency:
+    case BridgeOpcode::dxmt9c_device_get_maximum_frame_latency:
+    case BridgeOpcode::dxmt9c_device_wait_for_vblank:
+      detail = BridgeDetail::FrameWait;
+      return true;
+    default:
+      return false;
   }
 }
 
@@ -546,13 +573,9 @@ void reportBridgePerfCounters() {
     return value.load(std::memory_order_relaxed);
   };
   const auto printBucket = [&](const char* name, const BridgePerfBucket& bucket) {
-    std::fprintf(stderr,
-                 " bridge_%s=%llu bridge_%s_ms=%.3f bridge_%s_max_ms=%.3f",
-                 name,
-                 static_cast<unsigned long long>(load(bucket.calls)),
-                 name,
-                 static_cast<double>(load(bucket.ns)) / 1000000.0,
-                 name,
+    std::fprintf(stderr, " bridge_%s=%llu bridge_%s_ms=%.3f bridge_%s_max_ms=%.3f", name,
+                 static_cast<unsigned long long>(load(bucket.calls)), name,
+                 static_cast<double>(load(bucket.ns)) / 1000000.0, name,
                  static_cast<double>(load(bucket.maxNs)) / 1000000.0);
   };
 
@@ -582,8 +605,7 @@ void reportBridgePerfCounters() {
       continue;
     }
     std::size_t insert = topCount < kTopOpcodes ? topCount : kTopOpcodes;
-    while (insert > 0 &&
-           load(counters.opcodes[top[insert - 1]].ns) < ns) {
+    while (insert > 0 && load(counters.opcodes[top[insert - 1]].ns) < ns) {
       if (insert < kTopOpcodes) {
         top[insert] = top[insert - 1];
       }
@@ -657,8 +679,7 @@ void recordBridgePerf(unsigned int code, std::uint64_t nanoseconds) {
     }();
     if (cadence != 0) {
       static std::atomic<std::uint64_t> commitCrossings{0};
-      const std::uint64_t seen =
-          commitCrossings.fetch_add(1, std::memory_order_relaxed) + 1;
+      const std::uint64_t seen = commitCrossings.fetch_add(1, std::memory_order_relaxed) + 1;
       if (seen % cadence == 0) {
         reportBridgePerfCounters();
       }
@@ -683,8 +704,7 @@ bool bridgeTraceCallsEnabled() {
   return bridgeTraceCallLimit() != 0;
 }
 
-void traceBridgeCall(unsigned int code, void* args, NTSTATUS status,
-                     std::uint64_t nanoseconds) {
+void traceBridgeCall(unsigned int code, void* args, NTSTATUS status, std::uint64_t nanoseconds) {
   const std::uint64_t limit = bridgeTraceCallLimit();
   if (!limit) {
     return;
@@ -702,14 +722,10 @@ void traceBridgeCall(unsigned int code, void* args, NTSTATUS status,
   std::fprintf(stderr,
                "[dxmt9-bridge-call] index=%llu code=%u op=%s class=%s detail=%s "
                "status=0x%08lx duration_ms=%.3f args=%p\n",
-               static_cast<unsigned long long>(index + 1),
-               code,
-               dxmt9::bridge::bridgeOpcodeName(code),
-               bridgeClassName(klass),
-               hasDetail ? bridgeDetailName(detail) : "",
-               static_cast<unsigned long>(status),
-               static_cast<double>(nanoseconds) / 1000000.0,
-               args);
+               static_cast<unsigned long long>(index + 1), code,
+               dxmt9::bridge::bridgeOpcodeName(code), bridgeClassName(klass),
+               hasDetail ? bridgeDetailName(detail) : "", static_cast<unsigned long>(status),
+               static_cast<double>(nanoseconds) / 1000000.0, args);
 }
 #endif  // DXMT9_BRIDGE_PERF_COUNTERS
 
@@ -728,7 +744,7 @@ void bridgeTraceLog(const char* fmt, ...) {
 }
 
 template <typename T>
-T resolveProc(HMODULE module, const char *name) {
+T resolveProc(HMODULE module, const char* name) {
   return dxmt9::util::resolveModuleSymbol<T>(reinterpret_cast<void*>(module), name);
 }
 
@@ -741,16 +757,12 @@ NTSTATUS initializeDispatcherOnlyFallback(BridgeState& state) {
   // to the host-side wow64 query and selects __wine_unix_call_wow64_funcs.
   unixlib_handle_t handle = 0;
   const HMODULE module = bridgeModuleHandle();
-  const NTSTATUS status = state.nt_query_virtual_memory(GetCurrentProcess(),
-                                                        reinterpret_cast<void *>(module),
-                                                        kMemoryWineLoadUnixLib,
-                                                        &handle,
-                                                        sizeof(handle),
-                                                        nullptr);
+  const NTSTATUS status =
+      state.nt_query_virtual_memory(GetCurrentProcess(), reinterpret_cast<void*>(module),
+                                    kMemoryWineLoadUnixLib, &handle, sizeof(handle), nullptr);
   bridgeDebugLog("builtin unixlib lookup: info=%lu status=0x%08lx handle=0x%llx",
                  static_cast<unsigned long>(kMemoryWineLoadUnixLib),
-                 static_cast<unsigned long>(status),
-                 static_cast<unsigned long long>(handle));
+                 static_cast<unsigned long>(status), static_cast<unsigned long long>(handle));
   if (status != DXMT9_STATUS_SUCCESS || !handle) {
     return status == DXMT9_STATUS_SUCCESS ? DXMT9_STATUS_DLL_NOT_FOUND : status;
   }
@@ -817,19 +829,13 @@ NTSTATUS loadUnixlibByName(BridgeState& state, const UNICODE_STRING& name, const
   }
 
   UINT64 result[2] = {};
-  const NTSTATUS status = state.nt_query_virtual_memory(GetCurrentProcess(),
-                                                        &name,
-                                                        kMemoryWineLoadUnixLibByName,
-                                                        result,
-                                                        sizeof(result),
-                                                        nullptr);
-  bridgeDebugLog("provider candidate[%s]: info=%lu name=%ls status=0x%08lx module=0x%llx handle=0x%llx",
-                 label,
-                 static_cast<unsigned long>(kMemoryWineLoadUnixLibByName),
-                 name.Buffer ? name.Buffer : L"(null)",
-                 static_cast<unsigned long>(status),
-                 static_cast<unsigned long long>(result[0]),
-                 static_cast<unsigned long long>(result[1]));
+  const NTSTATUS status = state.nt_query_virtual_memory(
+      GetCurrentProcess(), &name, kMemoryWineLoadUnixLibByName, result, sizeof(result), nullptr);
+  bridgeDebugLog(
+      "provider candidate[%s]: info=%lu name=%ls status=0x%08lx module=0x%llx handle=0x%llx", label,
+      static_cast<unsigned long>(kMemoryWineLoadUnixLibByName),
+      name.Buffer ? name.Buffer : L"(null)", static_cast<unsigned long>(status),
+      static_cast<unsigned long long>(result[0]), static_cast<unsigned long long>(result[1]));
   if (status != DXMT9_STATUS_SUCCESS || !result[1]) {
     return status == DXMT9_STATUS_SUCCESS ? DXMT9_STATUS_DLL_NOT_FOUND : status;
   }
@@ -847,11 +853,10 @@ NTSTATUS loadUnixlibExplicitPath(BridgeState& state, const std::wstring& path, c
   UNICODE_STRING nt_name{};
   bool converted = false;
   if (state.rtl_dos_to_nt_path) {
-    const NTSTATUS convert_status = state.rtl_dos_to_nt_path(path.c_str(), &nt_name, nullptr, nullptr);
-    bridgeDebugLog("provider candidate[%s]: path=%ls nt-convert-status=0x%08lx",
-                   label,
-                   path.c_str(),
-                   static_cast<unsigned long>(convert_status));
+    const NTSTATUS convert_status =
+        state.rtl_dos_to_nt_path(path.c_str(), &nt_name, nullptr, nullptr);
+    bridgeDebugLog("provider candidate[%s]: path=%ls nt-convert-status=0x%08lx", label,
+                   path.c_str(), static_cast<unsigned long>(convert_status));
     converted = convert_status == DXMT9_STATUS_SUCCESS;
   }
 
@@ -877,8 +882,7 @@ NTSTATUS loadAppLocalUnixlib(BridgeState& state) {
     }
   }
 
-  const std::wstring module_path =
-      moduleSiblingPath(bridgeModuleHandle(), L"winemetal_dxmt9.so");
+  const std::wstring module_path = moduleSiblingPath(bridgeModuleHandle(), L"winemetal_dxmt9.so");
   last_status = loadUnixlibExplicitPath(state, module_path, "module-dir");
   if (last_status == DXMT9_STATUS_SUCCESS) {
     return last_status;
@@ -898,7 +902,9 @@ NTSTATUS loadAppLocalUnixlib(BridgeState& state) {
       return last_status;
     }
   } else {
-    bridgeDebugLog("provider candidate[runtime-by-name]: skipped; DXMT9_ALLOW_RUNTIME_PROVIDER_FALLBACK is not set");
+    bridgeDebugLog(
+        "provider candidate[runtime-by-name]: skipped; DXMT9_ALLOW_RUNTIME_PROVIDER_FALLBACK is "
+        "not set");
   }
 
   return last_status;
@@ -912,28 +918,30 @@ void initializeBridgeState(BridgeState& state) {
     return;
   }
 
-  const auto dispatcher_export =
-      dxmt9::util::resolveModuleSymbol<void*>(reinterpret_cast<void*>(state.ntdll), "__wine_unix_call_dispatcher");
+  const auto dispatcher_export = dxmt9::util::resolveModuleSymbol<void*>(
+      reinterpret_cast<void*>(state.ntdll), "__wine_unix_call_dispatcher");
   bridgeDebugLog("initialize(%ls): dispatcher export=%p", state.module_name, dispatcher_export);
   if (dispatcher_export) {
-    state.dispatcher = *reinterpret_cast<WineUnixCallDispatcherVar *>(dispatcher_export);
-    bridgeDebugLog("initialize(%ls): dispatcher=%p", state.module_name, reinterpret_cast<void*>(state.dispatcher));
+    state.dispatcher = *reinterpret_cast<WineUnixCallDispatcherVar*>(dispatcher_export);
+    bridgeDebugLog("initialize(%ls): dispatcher=%p", state.module_name,
+                   reinterpret_cast<void*>(state.dispatcher));
   }
 
   state.init_unix_call = resolveProc<WineInitUnixCallFn>(state.ntdll, "__wine_init_unix_call");
   state.unixlib_handle_ptr = dxmt9::util::resolveModuleSymbol<unixlib_handle_t*>(
       reinterpret_cast<void*>(state.ntdll), "__wine_unixlib_handle");
   state.unload_unix_lib = resolveProc<WineUnloadUnixLibFn>(state.ntdll, "__wine_unload_unix_lib");
-  state.nt_query_virtual_memory = resolveProc<NtQueryVirtualMemoryFn>(state.ntdll, "NtQueryVirtualMemory");
+  state.nt_query_virtual_memory =
+      resolveProc<NtQueryVirtualMemoryFn>(state.ntdll, "NtQueryVirtualMemory");
   state.rtl_dos_to_nt_path = resolveProc<RtlDosPathNameToNtPathNameWithStatusFn>(
       state.ntdll, "RtlDosPathNameToNtPathName_U_WithStatus");
-  state.rtl_free_unicode_string = resolveProc<RtlFreeUnicodeStringFn>(state.ntdll, "RtlFreeUnicodeString");
+  state.rtl_free_unicode_string =
+      resolveProc<RtlFreeUnicodeStringFn>(state.ntdll, "RtlFreeUnicodeString");
 
   if (!state.dispatcher || !state.nt_query_virtual_memory) {
     state.status = DXMT9_STATUS_NOT_SUPPORTED;
     bridgeDebugLog("initialize(%ls): missing dispatcher=%p or NtQueryVirtualMemory=%p",
-                   state.module_name,
-                   reinterpret_cast<void*>(state.dispatcher),
+                   state.module_name, reinterpret_cast<void*>(state.dispatcher),
                    reinterpret_cast<void*>(state.nt_query_virtual_memory));
     return;
   }
@@ -942,20 +950,18 @@ void initializeBridgeState(BridgeState& state) {
     state.status = initializeDispatcherOnlyFallback(state);
     if (state.status == DXMT9_STATUS_SUCCESS) {
       bridgeDebugLog("initialize(%ls): builtin provider handle=0x%llx dispatcher=%p",
-                     state.module_name,
-                     static_cast<unsigned long long>(state.handle),
+                     state.module_name, static_cast<unsigned long long>(state.handle),
                      reinterpret_cast<void*>(state.dispatcher));
       return;
     }
-    bridgeDebugLog("initialize(%ls): builtin lookup failed status=0x%08lx; trying app-local candidates",
-                   state.module_name,
-                   static_cast<unsigned long>(state.status));
+    bridgeDebugLog(
+        "initialize(%ls): builtin lookup failed status=0x%08lx; trying app-local candidates",
+        state.module_name, static_cast<unsigned long>(state.status));
   }
 
   state.status = loadAppLocalUnixlib(state);
   bridgeDebugLog("initialize(%ls): final status=0x%08lx module=0x%llx handle=0x%llx dispatcher=%p",
-                 state.module_name,
-                 static_cast<unsigned long>(state.status),
+                 state.module_name, static_cast<unsigned long>(state.status),
                  static_cast<unsigned long long>(state.module),
                  static_cast<unsigned long long>(state.handle),
                  reinterpret_cast<void*>(state.dispatcher));
@@ -978,7 +984,7 @@ NTSTATUS ensureBridgeReady(BridgeState& state, void (*initializer)()) {
 
 }  // namespace
 
-extern "C" NTSTATUS dxmt9_winemetal_unix_call(unsigned int code, void *args) {
+extern "C" NTSTATUS dxmt9_winemetal_unix_call(unsigned int code, void* args) {
   auto& state = winemetalUnixBridgeState();
   const NTSTATUS status = ensureBridgeReady(state, initializeWinemetalUnixBridge);
   if (status != DXMT9_STATUS_SUCCESS) {
@@ -987,15 +993,14 @@ extern "C" NTSTATUS dxmt9_winemetal_unix_call(unsigned int code, void *args) {
     return status;
   }
   bridgeTraceLog("dxmt9_winemetal_unix_call: handle=0x%llx code=%u dispatcher=%p",
-                 static_cast<unsigned long long>(state.handle),
-                 code,
+                 static_cast<unsigned long long>(state.handle), code,
                  reinterpret_cast<void*>(state.dispatcher));
 #if DXMT9_BRIDGE_PERF_COUNTERS
   const bool record_perf = bridgePerfEnabledFlag();
   const bool trace_calls = bridgeTraceCallsEnabled();
   const bool time_call = record_perf || trace_calls;
-  const auto start = time_call ? std::chrono::steady_clock::now()
-                               : std::chrono::steady_clock::time_point{};
+  const auto start =
+      time_call ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   const NTSTATUS call_status = state.dispatcher(state.handle, code, args);
   if (time_call) {
     const auto end = std::chrono::steady_clock::now();
@@ -1012,9 +1017,7 @@ extern "C" NTSTATUS dxmt9_winemetal_unix_call(unsigned int code, void *args) {
   const NTSTATUS call_status = state.dispatcher(state.handle, code, args);
 #endif  // DXMT9_BRIDGE_PERF_COUNTERS
   if (call_status != DXMT9_STATUS_SUCCESS) {
-    bridgeDebugLog("dxmt9_winemetal_unix_call: code=%u args=%p status=0x%08lx",
-                   code,
-                   args,
+    bridgeDebugLog("dxmt9_winemetal_unix_call: code=%u args=%p status=0x%08lx", code, args,
                    static_cast<unsigned long>(call_status));
   }
   return call_status;

@@ -30,9 +30,9 @@ enum class ShaderBytecodeScanResult : std::uint8_t {
 ///
 /// On EndFound, *endWordCount (when non-null) receives the total word
 /// count including the version and END tokens.
-inline ShaderBytecodeScanResult scanShaderBytecodeForEnd(
-    const std::uint32_t* code, std::size_t boundWords,
-    std::size_t* endWordCount = nullptr) {
+inline ShaderBytecodeScanResult scanShaderBytecodeForEnd(const std::uint32_t* code,
+                                                         std::size_t boundWords,
+                                                         std::size_t* endWordCount = nullptr) {
   for (std::size_t i = 1; i < boundWords;) {
     const std::uint32_t t = code[i];
     if (t == 0x0000FFFFu) {

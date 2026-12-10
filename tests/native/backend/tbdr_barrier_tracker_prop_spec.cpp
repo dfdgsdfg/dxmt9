@@ -116,8 +116,8 @@ void testRandomizedAgainstOracle() {
         std::array<std::uint64_t, 1> writes{w};
         std::array<std::uint64_t, 1> samples{s};
         const auto sampleSpan = (s != 0u && !unknownSample)
-            ? std::span<const std::uint64_t>(samples)
-            : std::span<const std::uint64_t>{};
+                                    ? std::span<const std::uint64_t>(samples)
+                                    : std::span<const std::uint64_t>{};
 
         const auto plan = t.planRenderPass(writes, sampleSpan, unknownSample, vertSample);
         if (plan.waitNeeded) {
@@ -179,8 +179,8 @@ void testO1CircularRingPlacementOracle() {
     std::size_t size;
     std::uint64_t seq;
   };
-  auto canPlaceO1 = [](const std::deque<Alloc>& allocs, std::size_t cap,
-                       std::size_t off, std::size_t sz) noexcept -> bool {
+  auto canPlaceO1 = [](const std::deque<Alloc>& allocs, std::size_t cap, std::size_t off,
+                       std::size_t sz) noexcept -> bool {
     if (sz > cap || off > cap - sz) return false;
     if (allocs.empty()) return true;
     const std::size_t head = allocs.front().offset;
@@ -191,8 +191,8 @@ void testO1CircularRingPlacementOracle() {
     }
     return off >= tailEnd && (off + sz) <= head;
   };
-  auto canPlaceRef = [](const std::deque<Alloc>& allocs, std::size_t cap,
-                        std::size_t off, std::size_t sz) noexcept -> bool {
+  auto canPlaceRef = [](const std::deque<Alloc>& allocs, std::size_t cap, std::size_t off,
+                        std::size_t sz) noexcept -> bool {
     if (sz > cap || off > cap - sz) return false;
     for (const auto& a : allocs) {
       if (!(off + sz <= a.offset || off >= a.offset + a.size)) return false;
@@ -222,11 +222,10 @@ void testO1CircularRingPlacementOracle() {
     const std::size_t alignedCursor = (cursor + align - 1u) & ~(align - 1u);
 
     // Check equivalence at both cursor and wrap=0!
-    require(canPlaceO1(allocs, kCap, alignedCursor, sz) ==
-                canPlaceRef(allocs, kCap, alignedCursor, sz),
-            "O(1) circular ring check disagreed with O(N) oracle at cursor");
-    require(canPlaceO1(allocs, kCap, 0u, sz) ==
-                canPlaceRef(allocs, kCap, 0u, sz),
+    require(
+        canPlaceO1(allocs, kCap, alignedCursor, sz) == canPlaceRef(allocs, kCap, alignedCursor, sz),
+        "O(1) circular ring check disagreed with O(N) oracle at cursor");
+    require(canPlaceO1(allocs, kCap, 0u, sz) == canPlaceRef(allocs, kCap, 0u, sz),
             "O(1) circular ring check disagreed with O(N) oracle at offset 0");
 
     std::size_t chosen = alignedCursor;
@@ -258,7 +257,8 @@ void testUntrackedAssetReadBlitGuardNoRedundantBarriers() {
   const auto p1 = t.planBlit(0u, 1050u);
   require(p1.waitNeeded && (p1.producerStages & cb_stage::Fragment) != 0u &&
               p1.consumerStages == cb_stage::Blit,
-          "first blit write to untracked texture after render read must emit Fragment->Blit WAR barrier");
+          "first blit write to untracked texture after render read must emit Fragment->Blit WAR "
+          "barrier");
   t.recordBlit(0u, 1050u);
 
   // Subsequent independent blit write to a distinct untracked texture must NOT
@@ -325,8 +325,8 @@ void testCrossCbPersistenceAndExternalBlit() {
       const bool vertSample = (rng() % 4u) == 0u;
       const std::array<std::uint64_t, 1> writes{w};
       const std::array<std::uint64_t, 1> samples{s};
-      const auto sampleSpan = s ? std::span<const std::uint64_t>(samples)
-                                : std::span<const std::uint64_t>{};
+      const auto sampleSpan =
+          s ? std::span<const std::uint64_t>(samples) : std::span<const std::uint64_t>{};
       const auto plan = rtTracker.planRenderPass(writes, sampleSpan, false, vertSample);
       if (plan.waitNeeded) {
         if (plan.consumerStages & cb_stage::Fragment) refWaitF = refEpoch;
@@ -350,7 +350,8 @@ void testCrossCbPersistenceAndExternalBlit() {
       if (plan.waitNeeded) refWaitB = refEpoch;
       require(ref[w].lastWrite <= refWaitB, "cross-CB oracle detected missed blit WAW");
       require(ref[w].lastRead <= refWaitB, "cross-CB oracle detected missed blit WAR");
-      if (r != 0u) require(ref[r].lastWrite <= refWaitB, "cross-CB oracle detected missed blit RAW");
+      if (r != 0u)
+        require(ref[r].lastWrite <= refWaitB, "cross-CB oracle detected missed blit RAW");
       rtTracker.recordBlit(r, w);
       ++refEpoch;
       ref[w].lastWrite = refEpoch;
@@ -410,7 +411,8 @@ void testBlitUploadedAssetTextureWarAfterRenderRead() {
   const auto warPlan = t.planBlit(0u, assetTex);
   require(warPlan.waitNeeded && (warPlan.producerStages & cb_stage::Fragment) != 0u &&
               warPlan.consumerStages == cb_stage::Blit,
-          "blit overwrite of previously-blitted asset texture after render read must emit Fragment->Blit WAR");
+          "blit overwrite of previously-blitted asset texture after render read must emit "
+          "Fragment->Blit WAR");
 }
 
 }  // namespace

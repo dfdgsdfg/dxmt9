@@ -12,8 +12,8 @@ namespace {
 // past u16 max even if a malformed record claims a giant count: that
 // would re-enter the "low" range and mask a real high-water mark.
 std::uint16_t saturatingAddU16(std::uint32_t startReg, std::uint32_t count) {
-  const std::uint64_t end = static_cast<std::uint64_t>(startReg) +
-                            static_cast<std::uint64_t>(count);
+  const std::uint64_t end =
+      static_cast<std::uint64_t>(startReg) + static_cast<std::uint64_t>(count);
   if (end > static_cast<std::uint64_t>(std::numeric_limits<std::uint16_t>::max())) {
     return std::numeric_limits<std::uint16_t>::max();
   }
@@ -26,12 +26,9 @@ void bumpRange(std::uint16_t& slot, std::uint32_t startReg, std::uint32_t count)
 }
 
 constexpr std::uint16_t kAllBits =
-    static_cast<std::uint16_t>(DirtyBit::VsF) |
-    static_cast<std::uint16_t>(DirtyBit::VsI) |
-    static_cast<std::uint16_t>(DirtyBit::VsB) |
-    static_cast<std::uint16_t>(DirtyBit::PsF) |
-    static_cast<std::uint16_t>(DirtyBit::PsI) |
-    static_cast<std::uint16_t>(DirtyBit::PsB) |
+    static_cast<std::uint16_t>(DirtyBit::VsF) | static_cast<std::uint16_t>(DirtyBit::VsI) |
+    static_cast<std::uint16_t>(DirtyBit::VsB) | static_cast<std::uint16_t>(DirtyBit::PsF) |
+    static_cast<std::uint16_t>(DirtyBit::PsI) | static_cast<std::uint16_t>(DirtyBit::PsB) |
     static_cast<std::uint16_t>(DirtyBit::FfpVsTransforms) |
     static_cast<std::uint16_t>(DirtyBit::FfpVsClip) |
     static_cast<std::uint16_t>(DirtyBit::FfpVsViewport) |
@@ -48,23 +45,18 @@ constexpr std::uint64_t kFloat4Bytes = 16u;
 constexpr std::uint64_t kInt4Bytes = 16u;
 constexpr std::uint64_t kBoolBytes = 4u;
 
-std::uint64_t constantUploadBytes(
-    ShaderConstantUploadPlan plan,
-    std::uint16_t maxFloatCount,
-    std::uint64_t fullStructBytes) noexcept {
+std::uint64_t constantUploadBytes(ShaderConstantUploadPlan plan, std::uint16_t maxFloatCount,
+                                  std::uint64_t fullStructBytes) noexcept {
   if (plan.fullStructRequired) {
     return fullStructBytes;
   }
 
   // Bool constants travel in DrawVolatile.vsBoolMask / FsVolatile.psBoolMask
   // (slot 5), so buffer 0 never needs to extend into trailing bools.
-  const std::uint64_t floatEnd =
-      static_cast<std::uint64_t>(plan.floatCount) * kFloat4Bytes;
-  const std::uint64_t intBase =
-      static_cast<std::uint64_t>(maxFloatCount) * kFloat4Bytes;
-  const std::uint64_t intEnd = plan.intCount == 0
-      ? 0
-      : intBase + static_cast<std::uint64_t>(plan.intCount) * kInt4Bytes;
+  const std::uint64_t floatEnd = static_cast<std::uint64_t>(plan.floatCount) * kFloat4Bytes;
+  const std::uint64_t intBase = static_cast<std::uint64_t>(maxFloatCount) * kFloat4Bytes;
+  const std::uint64_t intEnd =
+      plan.intCount == 0 ? 0 : intBase + static_cast<std::uint64_t>(plan.intCount) * kInt4Bytes;
   const std::uint64_t prefixBytes = std::max(floatEnd, intEnd);
   // The generated MSL binds VsConsts/PsConsts as pointer-like ABI entries
   // and may form a reference before dead-code elimination removes unused
@@ -73,12 +65,8 @@ std::uint64_t constantUploadBytes(
 }
 
 ShaderConstantUploadPlan makeConstantUploadPlan(
-    std::uint16_t dirtyFloatCount,
-    std::uint16_t dirtyIntCount,
-    std::uint16_t dirtyBoolCount,
-    ShaderConstantUsageBounds usage,
-    std::uint16_t maxFloatCount,
-    std::uint16_t maxIntCount,
+    std::uint16_t dirtyFloatCount, std::uint16_t dirtyIntCount, std::uint16_t dirtyBoolCount,
+    ShaderConstantUsageBounds usage, std::uint16_t maxFloatCount, std::uint16_t maxIntCount,
     std::uint16_t maxBoolCount) {
   if (usage.unknown || usage.indexedFloat || usage.indexedInt) {
     return ShaderConstantUploadPlan{
@@ -179,10 +167,8 @@ void applyConstantSetPsB(DirtyState& state, std::uint32_t startReg, std::uint32_
   bumpRange(state.maxChangedPsB, startReg, count);
 }
 
-void applyDirectCbufPayloadSourceChange(
-    DirtyState& state,
-    DirectCbufPayloadSourceChange change,
-    DirectCbufPayloadCounts counts) {
+void applyDirectCbufPayloadSourceChange(DirtyState& state, DirectCbufPayloadSourceChange change,
+                                        DirectCbufPayloadCounts counts) {
   if (change.vertex) {
     bool marked = false;
     if (counts.vertexFloat != 0) {
@@ -222,18 +208,14 @@ void applyDirectCbufPayloadSourceChange(
   }
 }
 
-bool applyDrawBindingTransition(
-    DirtyState& state,
-    const DrawBindingTransition& transition,
-    DirectCbufPayloadCounts counts) {
+bool applyDrawBindingTransition(DirtyState& state, const DrawBindingTransition& transition,
+                                DirectCbufPayloadCounts counts) {
   if (!transition.psoBindingAbiCompatible) {
     return false;
   }
-  applyDirectCbufPayloadSourceChange(
-      state, transition.constantSourceChange, counts);
+  applyDirectCbufPayloadSourceChange(state, transition.constantSourceChange, counts);
   if (transition.fixedFunctionChanged) {
-    state.mask = static_cast<std::uint16_t>(
-        state.mask | kFfpVsAny | kFfpPsAny);
+    state.mask = static_cast<std::uint16_t>(state.mask | kFfpVsAny | kFfpPsAny);
   }
   return true;
 }
@@ -266,36 +248,25 @@ void applyTextureStageConstant(DirtyState& state) {
   setBit(state, DirtyBit::FfpPsTssConstant);
 }
 
-ShaderConstantUploadPlan makeVsConstantUploadPlan(
-    const DirtyState& state,
-    ShaderConstantUsageBounds usage) {
-  return makeConstantUploadPlan(
-      state.maxChangedVsF,
-      state.maxChangedVsI,
-      state.maxChangedVsB,
-      usage,
-      static_cast<std::uint16_t>(core::kMaxVertexConstants),
-      static_cast<std::uint16_t>(core::kMaxIntegerConstants),
-      static_cast<std::uint16_t>(core::kMaxBoolConstants));
+ShaderConstantUploadPlan makeVsConstantUploadPlan(const DirtyState& state,
+                                                  ShaderConstantUsageBounds usage) {
+  return makeConstantUploadPlan(state.maxChangedVsF, state.maxChangedVsI, state.maxChangedVsB,
+                                usage, static_cast<std::uint16_t>(core::kMaxVertexConstants),
+                                static_cast<std::uint16_t>(core::kMaxIntegerConstants),
+                                static_cast<std::uint16_t>(core::kMaxBoolConstants));
 }
 
-ShaderConstantUploadPlan makePsConstantUploadPlan(
-    const DirtyState& state,
-    ShaderConstantUsageBounds usage) {
-  return makeConstantUploadPlan(
-      state.maxChangedPsF,
-      state.maxChangedPsI,
-      state.maxChangedPsB,
-      usage,
-      static_cast<std::uint16_t>(core::kMaxPixelConstants),
-      static_cast<std::uint16_t>(core::kMaxIntegerConstants),
-      static_cast<std::uint16_t>(core::kMaxBoolConstants));
+ShaderConstantUploadPlan makePsConstantUploadPlan(const DirtyState& state,
+                                                  ShaderConstantUsageBounds usage) {
+  return makeConstantUploadPlan(state.maxChangedPsF, state.maxChangedPsI, state.maxChangedPsB,
+                                usage, static_cast<std::uint16_t>(core::kMaxPixelConstants),
+                                static_cast<std::uint16_t>(core::kMaxIntegerConstants),
+                                static_cast<std::uint16_t>(core::kMaxBoolConstants));
 }
 
 std::uint64_t vsConstantUploadBytes(ShaderConstantUploadPlan plan) noexcept {
   return constantUploadBytes(
-      plan,
-      static_cast<std::uint16_t>(core::kMaxVertexConstants),
+      plan, static_cast<std::uint16_t>(core::kMaxVertexConstants),
       static_cast<std::uint64_t>(core::kMaxVertexConstants) * kFloat4Bytes +
           static_cast<std::uint64_t>(core::kMaxIntegerConstants) * kInt4Bytes +
           static_cast<std::uint64_t>(core::kMaxBoolConstants) * kBoolBytes);
@@ -303,8 +274,7 @@ std::uint64_t vsConstantUploadBytes(ShaderConstantUploadPlan plan) noexcept {
 
 std::uint64_t psConstantUploadBytes(ShaderConstantUploadPlan plan) noexcept {
   return constantUploadBytes(
-      plan,
-      static_cast<std::uint16_t>(core::kMaxPixelConstants),
+      plan, static_cast<std::uint16_t>(core::kMaxPixelConstants),
       static_cast<std::uint64_t>(core::kMaxPixelConstants) * kFloat4Bytes +
           static_cast<std::uint64_t>(core::kMaxIntegerConstants) * kInt4Bytes +
           static_cast<std::uint64_t>(core::kMaxBoolConstants) * kBoolBytes);

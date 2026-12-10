@@ -33,11 +33,8 @@ struct PeSlotView {
   std::uint32_t value = 0;
 };
 
-PeSlotView pePollSlot(const D9CSharedQueueProgress& progress,
-                      const D9CSharedQuerySlot& slot,
-                      std::uint64_t peEndGen,
-                      std::uint32_t peIssueEpoch,
-                      bool inBeginOnly) {
+PeSlotView pePollSlot(const D9CSharedQueueProgress& progress, const D9CSharedQuerySlot& slot,
+                      std::uint64_t peEndGen, std::uint32_t peIssueEpoch, bool inBeginOnly) {
   if (peEndGen == 0u || inBeginOnly) return {};
   if (__atomic_load_n(&progress.failStopOrLost, __ATOMIC_ACQUIRE) != 0u) return {};
   const auto devEpoch = __atomic_load_n(&progress.deviceEpoch, __ATOMIC_ACQUIRE);
@@ -47,8 +44,7 @@ PeSlotView pePollSlot(const D9CSharedQueueProgress& progress,
   if (__atomic_load_n(&slot.failed, __ATOMIC_RELAXED) != 0u) return {};
   const auto endSeq = __atomic_load_n(&slot.endSeqId, __ATOMIC_RELAXED);
   if (__atomic_load_n(&progress.completedSeqId, __ATOMIC_ACQUIRE) < endSeq) return {};
-  return {true, static_cast<std::uint32_t>(
-                    __atomic_load_n(&slot.resultValue, __ATOMIC_RELAXED))};
+  return {true, static_cast<std::uint32_t>(__atomic_load_n(&slot.resultValue, __ATOMIC_RELAXED))};
 }
 
 }  // namespace
@@ -70,7 +66,8 @@ int main() {
     __atomic_store_n(&progress.deviceEpoch, epoch, __ATOMIC_RELEASE);
 
     // Phase 1: Issue BEGIN
-    while (spin->test_and_set(std::memory_order_acquire)) {}
+    while (spin->test_and_set(std::memory_order_acquire)) {
+    }
     const std::uint64_t tok1 = __atomic_load_n(&slot->activeToken, __ATOMIC_RELAXED) + 2u;
     __atomic_store_n(&slot->activeToken, tok1, __ATOMIC_RELEASE);
     __atomic_store_n(&slot->readyGen, 0u, __ATOMIC_RELEASE);
@@ -83,7 +80,8 @@ int main() {
     // Optional stale re-BEGIN overwrite ABA check
     if ((rng() % 5u) == 0u) {
       auto staleRes = res;
-      while (spin->test_and_set(std::memory_order_acquire)) {}
+      while (spin->test_and_set(std::memory_order_acquire)) {
+      }
       const std::uint64_t tokNew = __atomic_load_n(&slot->activeToken, __ATOMIC_RELAXED) + 2u;
       __atomic_store_n(&slot->activeToken, tokNew, __ATOMIC_RELEASE);
       __atomic_store_n(&slot->readyGen, 0u, __ATOMIC_RELEASE);
@@ -119,8 +117,10 @@ int main() {
     bool prefixCompletedEarly = false;
     if (prefixContrib > 0u && (rng() % 2u) == 0u) {
       prefixCompletedEarly = true;
-      if (failPrefix) res->failed.store(true, std::memory_order_release);
-      else res->add(prefixContrib);
+      if (failPrefix)
+        res->failed.store(true, std::memory_order_release);
+      else
+        res->add(prefixContrib);
       if (res->pending.fetch_sub(1u, std::memory_order_acq_rel) == 1u) {
         res->publishToSharedSlot();
       }
@@ -134,15 +134,19 @@ int main() {
     // Concurrent completion vs markSharedSlotEnd race
     std::thread cbWorker([&]() {
       if (prefixContrib > 0u && !prefixCompletedEarly) {
-        if (failPrefix) res->failed.store(true, std::memory_order_release);
-        else res->add(prefixContrib);
+        if (failPrefix)
+          res->failed.store(true, std::memory_order_release);
+        else
+          res->add(prefixContrib);
         if (res->pending.fetch_sub(1u, std::memory_order_acq_rel) == 1u) {
           res->publishToSharedSlot();
         }
       }
       if (tailContrib > 0u) {
-        if (failTail) res->failed.store(true, std::memory_order_release);
-        else res->add(tailContrib);
+        if (failTail)
+          res->failed.store(true, std::memory_order_release);
+        else
+          res->add(tailContrib);
         if (res->pending.fetch_sub(1u, std::memory_order_acq_rel) == 1u) {
           res->publishToSharedSlot();
         }

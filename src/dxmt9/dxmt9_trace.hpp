@@ -62,12 +62,21 @@ enum class Phase : uint8_t { Instant, Begin, End, Counter };
 
 // Numeric metric IDs are append-only; names/units are resolved after capture.
 enum class Metric : uint16_t {
-  QueueReady = 1, QueueInflight, QueueCompleted,
-  FrameDrawCalls, FrameCommandBuffers, FramePresentEncoded,
-  FrameEncodeChunkElapsedNs, FrameEncodeDrawElapsedNs,
+  QueueReady = 1,
+  QueueInflight,
+  QueueCompleted,
+  FrameDrawCalls,
+  FrameCommandBuffers,
+  FramePresentEncoded,
+  FrameEncodeChunkElapsedNs,
+  FrameEncodeDrawElapsedNs,
   NativeThreadCpuNs,
-  WaitMutexAcquireElapsedNs, WaitBodyElapsedNs,
-  SnapshotCount, SnapshotElapsedNs, SnapshotIdentity, DiagnosticValue,
+  WaitMutexAcquireElapsedNs,
+  WaitBodyElapsedNs,
+  SnapshotCount,
+  SnapshotElapsedNs,
+  SnapshotIdentity,
+  DiagnosticValue,
 };
 
 struct TraceEvent {
@@ -136,16 +145,14 @@ struct TraceScope {
   uint64_t handle = 0;
 
   constexpr TraceScope() noexcept = default;
-  TraceScope(uint8_t category, uint16_t begin_event, uint16_t end_event,
-             uint64_t track_id, uint64_t work_id,
-             uint64_t owner_id = 0, uint64_t related_owner_id = 0) noexcept;
+  TraceScope(uint8_t category, uint16_t begin_event, uint16_t end_event, uint64_t track_id,
+             uint64_t work_id, uint64_t owner_id = 0, uint64_t related_owner_id = 0) noexcept;
   TraceScope(const TraceScope&) = delete;
   TraceScope& operator=(const TraceScope&) = delete;
   TraceScope(TraceScope&& other) noexcept;
   TraceScope& operator=(TraceScope&& other) noexcept;
   ~TraceScope() {
-    if (handle)
-      end_scope(handle);
+    if (handle) end_scope(handle);
   }
 };
 
@@ -178,10 +185,9 @@ bool attach_metal_device(uintptr_t device_handle) noexcept;
 // heap allocation occurs here. Callers should first test enabled().
 bool emit(const TraceEvent& event) noexcept;
 // Caller gates with enabled(); fixed-size batch, original observation time.
-void counter(Category category, Metric metric, uint64_t value,
-             uint64_t owner = 0, uint64_t work = 0) noexcept;
-bool emit_batch(std::span<const TraceEvent> events,
-                uint64_t loss_count = 0) noexcept;
+void counter(Category category, Metric metric, uint64_t value, uint64_t owner = 0,
+             uint64_t work = 0) noexcept;
+bool emit_batch(std::span<const TraceEvent> events, uint64_t loss_count = 0) noexcept;
 // Capture this token at the start of a bounded external handler, then use the
 // captured form when appending so a delayed old handler cannot target a rearm.
 uint64_t capture_generation() noexcept;
@@ -189,8 +195,7 @@ uint64_t capture_generation() noexcept;
 bool emit_observation(const TraceEvent& event, uint64_t generation) noexcept;
 // One bounded snapshot is admitted atomically under one writer lease.
 bool emit_observations(std::span<const TraceEvent> events, uint64_t generation) noexcept;
-bool emit_batch_captured(std::span<const TraceEvent> events,
-                         uint64_t generation,
+bool emit_batch_captured(std::span<const TraceEvent> events, uint64_t generation,
                          uint64_t loss_count = 0) noexcept;
 
 // Control-path only. Closes admission, waits for admitted writers until the

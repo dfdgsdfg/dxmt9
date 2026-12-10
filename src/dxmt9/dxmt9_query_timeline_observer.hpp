@@ -32,8 +32,8 @@ struct MarkerWitness {
   std::uint64_t generation = 0;
   std::uint64_t storageGeneration = 0;
   constexpr bool valid() const noexcept {
-    return queue != 0 && index != std::numeric_limits<std::uint32_t>::max() &&
-           generation != 0 && storageGeneration != 0;
+    return queue != 0 && index != std::numeric_limits<std::uint32_t>::max() && generation != 0 &&
+           storageGeneration != 0;
   }
   friend constexpr bool operator==(MarkerWitness, MarkerWitness) = default;
 };
@@ -89,8 +89,8 @@ struct Summary {
     return (stages & static_cast<std::uint8_t>(stage)) != 0;
   }
   constexpr std::uint8_t missing() const noexcept {
-    return static_cast<std::uint8_t>(End | Publication | EncodeStart | EncodeEnd |
-                                     ActualSubmit | Completion) &
+    return static_cast<std::uint8_t>(End | Publication | EncodeStart | EncodeEnd | ActualSubmit |
+                                     Completion) &
            static_cast<std::uint8_t>(~stages);
   }
 };
@@ -109,7 +109,7 @@ struct Stats {
 };
 
 class Ledger final {
- public:
+public:
   explicit Ledger(bool logging = true, std::uint64_t skipEnds = 0,
                   std::uint64_t stride = 1) noexcept
       : logging_(logging), skipEnds_(skipEnds), stride_(stride ? stride : 1) {}
@@ -119,9 +119,8 @@ class Ledger final {
 
   // A caller supplies the clock sample, keeping the production disabled path
   // free of clock reads and making tests deterministic.
-  void end(Identity identity, std::uint32_t type, std::uint64_t sequence,
-           MarkerWitness marker, std::uint64_t nowNs,
-           std::uint64_t initializer = 0) noexcept {
+  void end(Identity identity, std::uint32_t type, std::uint64_t sequence, MarkerWitness marker,
+           std::uint64_t nowNs, std::uint64_t initializer = 0) noexcept {
     std::lock_guard lock(mutex_);
     ++stats_.ends;
     if (skipEnds_ != 0) {
@@ -153,39 +152,33 @@ class Ledger final {
     joinEvidence(*summary);
   }
 
-  void publication(std::uint64_t queue, std::uint64_t sequence,
-                   MarkerWitness marker, std::uint64_t nowNs) noexcept {
+  void publication(std::uint64_t queue, std::uint64_t sequence, MarkerWitness marker,
+                   std::uint64_t nowNs) noexcept {
     stage(queue, sequence, marker, Publication, nowNs);
   }
 
-  void readyPublication(std::uint64_t queue, std::uint64_t sequence,
-                        MarkerWitness marker, std::uint64_t readyDepthBefore,
-                        std::uint64_t readyOldestSeqBefore,
-                        std::uint64_t encodingSeqBefore,
-                        std::uint64_t submittedFrontierBefore,
-                        std::uint64_t completedFrontierBefore,
-                        std::uint64_t nowNs) noexcept {
+  void readyPublication(std::uint64_t queue, std::uint64_t sequence, MarkerWitness marker,
+                        std::uint64_t readyDepthBefore, std::uint64_t readyOldestSeqBefore,
+                        std::uint64_t encodingSeqBefore, std::uint64_t submittedFrontierBefore,
+                        std::uint64_t completedFrontierBefore, std::uint64_t nowNs) noexcept {
     std::lock_guard lock(mutex_);
     stageLocked(queue, sequence, marker, Publication, nowNs);
     for (std::size_t i = 0; i < size_; ++i) {
       auto& summary = summaries_[i];
       if (!matchesSummary(summary, queue, sequence, marker)) continue;
-      setReadyFrontier(summary, readyDepthBefore, readyOldestSeqBefore,
-                       encodingSeqBefore, submittedFrontierBefore,
-                       completedFrontierBefore);
+      setReadyFrontier(summary, readyDepthBefore, readyOldestSeqBefore, encodingSeqBefore,
+                       submittedFrontierBefore, completedFrontierBefore);
       attachPredecessor(summary);
     }
     for (auto& evidence : evidence_) {
       if (!matches(evidence, queue, sequence, marker)) continue;
-      setReadyFrontier(evidence, readyDepthBefore, readyOldestSeqBefore,
-                       encodingSeqBefore, submittedFrontierBefore,
-                       completedFrontierBefore);
+      setReadyFrontier(evidence, readyDepthBefore, readyOldestSeqBefore, encodingSeqBefore,
+                       submittedFrontierBefore, completedFrontierBefore);
       attachPredecessor(evidence);
     }
   }
 
-  void dequeue(std::uint64_t queue, std::uint64_t sequence,
-               std::uint64_t nowNs) noexcept {
+  void dequeue(std::uint64_t queue, std::uint64_t sequence, std::uint64_t nowNs) noexcept {
     std::lock_guard lock(mutex_);
     for (std::size_t i = 0; i < size_; ++i) {
       auto& summary = summaries_[i];
@@ -195,8 +188,7 @@ class Ledger final {
       }
     }
     for (auto& evidence : evidence_) {
-      if (evidence.used && evidence.queue == queue &&
-          evidence.sequence == sequence) {
+      if (evidence.used && evidence.queue == queue && evidence.sequence == sequence) {
         evidence.dequeueNs = nowNs;
         attachPredecessor(evidence);
       }
@@ -204,14 +196,14 @@ class Ledger final {
   }
 
   void ordinaryEncodeStart(std::uint64_t queue, std::uint64_t sequence,
-                            std::uint64_t nowNs) noexcept {
+                           std::uint64_t nowNs) noexcept {
     if (queue == 0 || sequence == 0) return;
     std::lock_guard lock(mutex_);
     ordinaryEncodeStartLocked(queue, sequence, nowNs);
   }
 
   void ordinaryEncodeStartLocked(std::uint64_t queue, std::uint64_t sequence,
-                                  std::uint64_t nowNs) noexcept {
+                                 std::uint64_t nowNs) noexcept {
     OrdinaryEncode* destination = nullptr;
     for (auto& encode : ordinaryEncodes_) {
       if (encode.used && encode.queue == queue && encode.sequence == sequence) {
@@ -226,22 +218,20 @@ class Ledger final {
         if (encode.ordinal < destination->ordinal) destination = &encode;
       ++stats_.evictedOrdinaryEncode;
     }
-    *destination = OrdinaryEncode{true, queue, sequence, nowNs, 0,
-                                  ++nextOrdinaryEncodeOrdinal_};
+    *destination = OrdinaryEncode{true, queue, sequence, nowNs, 0, ++nextOrdinaryEncodeOrdinal_};
   }
 
   void ordinaryEncodeEnd(std::uint64_t queue, std::uint64_t sequence,
-                          std::uint64_t nowNs) noexcept {
+                         std::uint64_t nowNs) noexcept {
     if (queue == 0 || sequence == 0) return;
     std::lock_guard lock(mutex_);
     ordinaryEncodeEndLocked(queue, sequence, nowNs);
   }
 
   void ordinaryEncodeEndLocked(std::uint64_t queue, std::uint64_t sequence,
-                                std::uint64_t nowNs) noexcept {
+                               std::uint64_t nowNs) noexcept {
     for (auto& encode : ordinaryEncodes_) {
-      if (!encode.used || encode.queue != queue ||
-          encode.sequence != sequence) continue;
+      if (!encode.used || encode.queue != queue || encode.sequence != sequence) continue;
       encode.endNs = nowNs;
       encode.ordinal = ++nextOrdinaryEncodeOrdinal_;
       attachSuccessorPredecessorLocked(queue, sequence, encode);
@@ -249,33 +239,32 @@ class Ledger final {
     }
   }
 
-  void actualSubmit(std::uint64_t queue, std::uint64_t sequence,
-                    std::uint64_t nowNs) noexcept {
+  void actualSubmit(std::uint64_t queue, std::uint64_t sequence, std::uint64_t nowNs) noexcept {
     stage(queue, sequence, {}, ActualSubmit, nowNs);
   }
 
-  void encodeStart(std::uint64_t queue, std::uint64_t sequence,
-                   std::uint64_t nowNs, bool ordinary = false) noexcept {
+  void encodeStart(std::uint64_t queue, std::uint64_t sequence, std::uint64_t nowNs,
+                   bool ordinary = false) noexcept {
     std::lock_guard lock(mutex_);
     stageLocked(queue, sequence, {}, EncodeStart, nowNs);
     if (ordinary) ordinaryEncodeStartLocked(queue, sequence, nowNs);
   }
 
-  void encodeEnd(std::uint64_t queue, std::uint64_t sequence,
-                 std::uint64_t nowNs, bool ordinary = false) noexcept {
+  void encodeEnd(std::uint64_t queue, std::uint64_t sequence, std::uint64_t nowNs,
+                 bool ordinary = false) noexcept {
     std::lock_guard lock(mutex_);
     stageLocked(queue, sequence, {}, EncodeEnd, nowNs);
     if (ordinary) ordinaryEncodeEndLocked(queue, sequence, nowNs);
   }
 
-  void completion(std::uint64_t queue, std::uint64_t sequence,
-                  bool success, std::uint64_t nowNs) noexcept {
+  void completion(std::uint64_t queue, std::uint64_t sequence, bool success,
+                  std::uint64_t nowNs) noexcept {
     if (!success) return;
     stage(queue, sequence, {}, Completion, nowNs);
   }
 
-  void poll(Identity identity, int result, bool completed,
-            std::optional<std::uint64_t> value, std::uint64_t nowNs) noexcept {
+  void poll(Identity identity, int result, bool completed, std::optional<std::uint64_t> value,
+            std::uint64_t nowNs) noexcept {
     std::lock_guard lock(mutex_);
     ++stats_.polls;
     auto* summary = find(identity);
@@ -295,28 +284,24 @@ class Ledger final {
       summary->lastOkNs = nowNs;
       // A successful read is useful only after the queue has supplied its
       // explicit completion stage. Never infer completion from S_OK alone.
-      if (completed && summary->has(Completion) && value)
-        summary->resultValue = value;
+      if (completed && summary->has(Completion) && value) summary->resultValue = value;
       // Preserve bounded evidence even when the app exits without running
       // unixlib static destructors. At most one live row per retained END.
       // Missing stages remain missing; S_OK never fabricates completion.
       if (firstOk && logging_) {
-        const auto u = [](std::uint64_t v) {
-          return static_cast<unsigned long long>(v);
-        };
+        const auto u = [](std::uint64_t v) { return static_cast<unsigned long long>(v); };
         util::logf(util::LogLevel::Info, "dxmt9-query-timeline-live",
-            "queue=%llu query=%llu issue=%llu epoch=%llu type=%u missing=%u "
-            "fence_seq=%llu end_observed_ns=%llu publication_ns=%llu "
-            "encode_start_ns=%llu encode_end_ns=%llu submit_ns=%llu "
-            "completion_ns=%llu first_ok_ns=%llu polls=%llu pending=%llu "
-            "ready_depth_before=%llu encoding_seq_before=%llu",
-            u(identity.queue), u(identity.query), u(identity.issue), u(identity.epoch),
-            summary->type, unsigned(summary->missing()), u(summary->fenceSequence),
-            u(summary->endObservedNs), u(summary->publicationNs),
-            u(summary->encodeStartNs), u(summary->encodeEndNs),
-            u(summary->submitNs), u(summary->completionNs), u(summary->firstOkNs),
-            u(summary->polls), u(summary->pendingPolls),
-            u(summary->readyDepthBefore), u(summary->encodingSeqBefore));
+                   "queue=%llu query=%llu issue=%llu epoch=%llu type=%u missing=%u "
+                   "fence_seq=%llu end_observed_ns=%llu publication_ns=%llu "
+                   "encode_start_ns=%llu encode_end_ns=%llu submit_ns=%llu "
+                   "completion_ns=%llu first_ok_ns=%llu polls=%llu pending=%llu "
+                   "ready_depth_before=%llu encoding_seq_before=%llu",
+                   u(identity.queue), u(identity.query), u(identity.issue), u(identity.epoch),
+                   summary->type, unsigned(summary->missing()), u(summary->fenceSequence),
+                   u(summary->endObservedNs), u(summary->publicationNs), u(summary->encodeStartNs),
+                   u(summary->encodeEndNs), u(summary->submitNs), u(summary->completionNs),
+                   u(summary->firstOkNs), u(summary->polls), u(summary->pendingPolls),
+                   u(summary->readyDepthBefore), u(summary->encodingSeqBefore));
       }
     }
   }
@@ -338,78 +323,61 @@ class Ledger final {
     std::lock_guard lock(mutex_);
     if (!logging_ || reported_) return;
     reported_ = true;
-    util::logf(util::LogLevel::Info, "dxmt9-query-timeline-summary",
-               "stored=%llu ends=%llu polls=%llu unknown_polls=%llu "
-               "unknown_stages=%llu dropped_summaries=%llu dropped_evidence=%llu "
-               "evicted_evidence=%llu evicted_ordinary_encode=%llu "
-               "skipped_ends=%llu",
-               (unsigned long long)stats_.stored, (unsigned long long)stats_.ends,
-               (unsigned long long)stats_.polls,
-               (unsigned long long)stats_.unknownPolls,
-               (unsigned long long)stats_.unknownStages,
-               (unsigned long long)stats_.droppedSummaries,
-               (unsigned long long)stats_.droppedEvidence,
-               (unsigned long long)stats_.evictedEvidence,
-               (unsigned long long)stats_.evictedOrdinaryEncode,
-               (unsigned long long)stats_.skippedEnds);
+    util::logf(
+        util::LogLevel::Info, "dxmt9-query-timeline-summary",
+        "stored=%llu ends=%llu polls=%llu unknown_polls=%llu "
+        "unknown_stages=%llu dropped_summaries=%llu dropped_evidence=%llu "
+        "evicted_evidence=%llu evicted_ordinary_encode=%llu "
+        "skipped_ends=%llu",
+        (unsigned long long)stats_.stored, (unsigned long long)stats_.ends,
+        (unsigned long long)stats_.polls, (unsigned long long)stats_.unknownPolls,
+        (unsigned long long)stats_.unknownStages, (unsigned long long)stats_.droppedSummaries,
+        (unsigned long long)stats_.droppedEvidence, (unsigned long long)stats_.evictedEvidence,
+        (unsigned long long)stats_.evictedOrdinaryEncode, (unsigned long long)stats_.skippedEnds);
     for (std::size_t i = 0; i < size_; ++i) {
       const auto& s = summaries_[i];
-      util::logf(util::LogLevel::Info, "dxmt9-query-timeline",
-                 "query=%llu issue=%llu epoch=%llu queue=%llu type=%u "
-                 "stages=%u missing=%u fence_seq=%llu marker_queue=%llu "
-                 "marker_index=%u marker_generation=%llu marker_storage_generation=%llu "
-                 "end_observed_ns=%llu fence_initializer=%llu publication_ns=%llu "
-                 "encode_start_ns=%llu encode_end_ns=%llu submit_ns=%llu "
-                 "completion_ns=%llu first_pending_ns=%llu "
-                 "last_pending_ns=%llu first_ok_ns=%llu last_ok_ns=%llu "
-                 "polls=%llu pending=%llu ok=%llu value_known=%u value=%llu "
-                 "ready_known=%u ready_depth_before=%llu "
-                 "ready_oldest_seq_before=%llu encoding_seq_before=%llu "
-                 "submitted_frontier_before=%llu completed_frontier_before=%llu "
-                 "dequeue_ns=%llu predecessor_encode_seq=%llu "
-                 "predecessor_encode_start_ns=%llu predecessor_encode_end_ns=%llu "
-                 "predecessor_encode_overlap=%u",
-                 (unsigned long long)s.identity.query,
-                 (unsigned long long)s.identity.issue,
-                 (unsigned long long)s.identity.epoch,
-                 (unsigned long long)s.identity.queue, s.type,
-                 static_cast<unsigned>(s.stages),
-                 static_cast<unsigned>(s.missing()),
-                 (unsigned long long)s.fenceSequence,
-                 (unsigned long long)s.marker.queue, s.marker.index,
-                 (unsigned long long)s.marker.generation,
-                 (unsigned long long)s.marker.storageGeneration,
-                 (unsigned long long)s.endObservedNs,
-                 (unsigned long long)s.fenceInitializer,
-                 (unsigned long long)s.publicationNs,
-                 (unsigned long long)s.encodeStartNs,
-                 (unsigned long long)s.encodeEndNs,
-                 (unsigned long long)s.submitNs,
-                 (unsigned long long)s.completionNs,
-                 (unsigned long long)s.firstPendingNs,
-                 (unsigned long long)s.lastPendingNs,
-                 (unsigned long long)s.firstOkNs,
-                 (unsigned long long)s.lastOkNs,
-                 (unsigned long long)s.polls,
-                 (unsigned long long)s.pendingPolls,
-                 (unsigned long long)s.okPolls,
-                 static_cast<unsigned>(s.resultValue.has_value()),
-                 (unsigned long long)s.resultValue.value_or(0),
-                 static_cast<unsigned>(s.readyFrontierKnown),
-                 (unsigned long long)s.readyDepthBefore,
-                 (unsigned long long)s.readyOldestSeqBefore,
-                 (unsigned long long)s.encodingSeqBefore,
-                 (unsigned long long)s.submittedFrontierBefore,
-                 (unsigned long long)s.completedFrontierBefore,
-                 (unsigned long long)s.dequeueNs,
-                 (unsigned long long)s.predecessorEncodeSeq,
-                 (unsigned long long)s.predecessorEncodeStartNs,
-                 (unsigned long long)s.predecessorEncodeEndNs,
-                 static_cast<unsigned>(s.predecessorEncodeOverlap));
+      util::logf(
+          util::LogLevel::Info, "dxmt9-query-timeline",
+          "query=%llu issue=%llu epoch=%llu queue=%llu type=%u "
+          "stages=%u missing=%u fence_seq=%llu marker_queue=%llu "
+          "marker_index=%u marker_generation=%llu marker_storage_generation=%llu "
+          "end_observed_ns=%llu fence_initializer=%llu publication_ns=%llu "
+          "encode_start_ns=%llu encode_end_ns=%llu submit_ns=%llu "
+          "completion_ns=%llu first_pending_ns=%llu "
+          "last_pending_ns=%llu first_ok_ns=%llu last_ok_ns=%llu "
+          "polls=%llu pending=%llu ok=%llu value_known=%u value=%llu "
+          "ready_known=%u ready_depth_before=%llu "
+          "ready_oldest_seq_before=%llu encoding_seq_before=%llu "
+          "submitted_frontier_before=%llu completed_frontier_before=%llu "
+          "dequeue_ns=%llu predecessor_encode_seq=%llu "
+          "predecessor_encode_start_ns=%llu predecessor_encode_end_ns=%llu "
+          "predecessor_encode_overlap=%u",
+          (unsigned long long)s.identity.query, (unsigned long long)s.identity.issue,
+          (unsigned long long)s.identity.epoch, (unsigned long long)s.identity.queue, s.type,
+          static_cast<unsigned>(s.stages), static_cast<unsigned>(s.missing()),
+          (unsigned long long)s.fenceSequence, (unsigned long long)s.marker.queue, s.marker.index,
+          (unsigned long long)s.marker.generation, (unsigned long long)s.marker.storageGeneration,
+          (unsigned long long)s.endObservedNs, (unsigned long long)s.fenceInitializer,
+          (unsigned long long)s.publicationNs, (unsigned long long)s.encodeStartNs,
+          (unsigned long long)s.encodeEndNs, (unsigned long long)s.submitNs,
+          (unsigned long long)s.completionNs, (unsigned long long)s.firstPendingNs,
+          (unsigned long long)s.lastPendingNs, (unsigned long long)s.firstOkNs,
+          (unsigned long long)s.lastOkNs, (unsigned long long)s.polls,
+          (unsigned long long)s.pendingPolls, (unsigned long long)s.okPolls,
+          static_cast<unsigned>(s.resultValue.has_value()),
+          (unsigned long long)s.resultValue.value_or(0),
+          static_cast<unsigned>(s.readyFrontierKnown), (unsigned long long)s.readyDepthBefore,
+          (unsigned long long)s.readyOldestSeqBefore, (unsigned long long)s.encodingSeqBefore,
+          (unsigned long long)s.submittedFrontierBefore,
+          (unsigned long long)s.completedFrontierBefore, (unsigned long long)s.dequeueNs,
+          (unsigned long long)s.predecessorEncodeSeq,
+          (unsigned long long)s.predecessorEncodeStartNs,
+          (unsigned long long)s.predecessorEncodeEndNs,
+          static_cast<unsigned>(s.predecessorEncodeOverlap));
     }
   }
 
- private:
+private:
   struct Evidence {
     bool used = false;
     std::uint64_t queue = 0;
@@ -454,24 +422,21 @@ class Ledger final {
       if (summaries_[i].identity == identity) return &summaries_[i];
     return nullptr;
   }
-  bool matches(const Evidence& evidence, std::uint64_t queue,
-               std::uint64_t sequence, MarkerWitness marker) const noexcept {
+  bool matches(const Evidence& evidence, std::uint64_t queue, std::uint64_t sequence,
+               MarkerWitness marker) const noexcept {
     if (!evidence.used || evidence.queue != queue) return false;
     if (sequence != 0 && evidence.sequence == sequence) return true;
     return marker.valid() && evidence.marker.valid() && evidence.marker == marker;
   }
-  bool matchesSummary(const Summary& summary, std::uint64_t queue,
-                      std::uint64_t sequence,
+  bool matchesSummary(const Summary& summary, std::uint64_t queue, std::uint64_t sequence,
                       MarkerWitness marker) const noexcept {
     if (summary.identity.queue != queue) return false;
     if (sequence != 0 && summary.fenceSequence == sequence) return true;
     return marker.valid() && summary.marker.valid() && summary.marker == marker;
   }
   template <typename T>
-  static void setReadyFrontier(T& destination,
-                               std::uint64_t readyDepthBefore,
-                               std::uint64_t readyOldestSeqBefore,
-                               std::uint64_t encodingSeqBefore,
+  static void setReadyFrontier(T& destination, std::uint64_t readyDepthBefore,
+                               std::uint64_t readyOldestSeqBefore, std::uint64_t encodingSeqBefore,
                                std::uint64_t submittedFrontierBefore,
                                std::uint64_t completedFrontierBefore) noexcept {
     destination.readyFrontierKnown = true;
@@ -482,8 +447,7 @@ class Ledger final {
     destination.completedFrontierBefore = completedFrontierBefore;
   }
   template <typename T>
-  static void setPredecessor(T& destination,
-                             const OrdinaryEncode& predecessor) noexcept {
+  static void setPredecessor(T& destination, const OrdinaryEncode& predecessor) noexcept {
     destination.predecessorEncodeSeq = predecessor.sequence;
     destination.predecessorEncodeStartNs = predecessor.startNs;
     destination.predecessorEncodeEndNs = predecessor.endNs;
@@ -507,25 +471,25 @@ class Ledger final {
       }
     }();
     if (!destination.readyFrontierKnown || destination.dequeueNs == 0 ||
-        destination.predecessorEncodeOverlap ||
-        destinationSequence == 0) return;
+        destination.predecessorEncodeOverlap || destinationSequence == 0)
+      return;
     const OrdinaryEncode* predecessor = directPredecessor;
     if (!predecessor) {
       for (const auto& encode : ordinaryEncodes_) {
         if (!encode.used || encode.queue != destinationQueue ||
-            encode.sequence != destinationSequence - 1u || encode.endNs == 0 ||
-            encode.startNs == 0) continue;
+            encode.sequence != destinationSequence - 1u || encode.endNs == 0 || encode.startNs == 0)
+          continue;
         predecessor = &encode;
         break;
       }
     }
     if (!predecessor || predecessor->startNs >= destination.dequeueNs ||
-        predecessor->endNs <= destination.publicationNs) return;
+        predecessor->endNs <= destination.publicationNs)
+      return;
     setPredecessor(destination, *predecessor);
   }
-  void attachSuccessorPredecessorLocked(
-      std::uint64_t queue, std::uint64_t sequence,
-      const OrdinaryEncode& predecessor) noexcept {
+  void attachSuccessorPredecessorLocked(std::uint64_t queue, std::uint64_t sequence,
+                                        const OrdinaryEncode& predecessor) noexcept {
     if (sequence == std::numeric_limits<std::uint64_t>::max()) return;
     const auto successor = sequence + 1u;
     for (std::size_t i = 0; i < size_; ++i) {
@@ -534,15 +498,14 @@ class Ledger final {
         attachPredecessor(summary, &predecessor);
     }
     for (auto& evidence : evidence_) {
-      if (evidence.used && evidence.queue == queue &&
-          evidence.sequence == successor)
+      if (evidence.used && evidence.queue == queue && evidence.sequence == successor)
         attachPredecessor(evidence, &predecessor);
     }
   }
   void joinEvidence(Summary& summary) noexcept {
     for (auto& evidence : evidence_) {
-      if (!matches(evidence, summary.identity.queue, summary.fenceSequence,
-                   summary.marker)) continue;
+      if (!matches(evidence, summary.identity.queue, summary.fenceSequence, summary.marker))
+        continue;
       summary.stages |= evidence.stages;
       if (summary.fenceSequence == 0) summary.fenceSequence = evidence.sequence;
       if (evidence.publicationNs) summary.publicationNs = evidence.publicationNs;
@@ -551,29 +514,26 @@ class Ledger final {
       if (evidence.submitNs) summary.submitNs = evidence.submitNs;
       if (evidence.completionNs) summary.completionNs = evidence.completionNs;
       if (evidence.readyFrontierKnown) {
-        setReadyFrontier(summary, evidence.readyDepthBefore,
-                         evidence.readyOldestSeqBefore,
-                         evidence.encodingSeqBefore,
-                         evidence.submittedFrontierBefore,
+        setReadyFrontier(summary, evidence.readyDepthBefore, evidence.readyOldestSeqBefore,
+                         evidence.encodingSeqBefore, evidence.submittedFrontierBefore,
                          evidence.completedFrontierBefore);
       }
       if (evidence.dequeueNs) summary.dequeueNs = evidence.dequeueNs;
       if (evidence.predecessorEncodeOverlap) {
-        setPredecessor(summary, OrdinaryEncode{
-            true, summary.identity.queue, evidence.predecessorEncodeSeq,
-            evidence.predecessorEncodeStartNs, evidence.predecessorEncodeEndNs,
-            0});
+        setPredecessor(
+            summary,
+            OrdinaryEncode{true, summary.identity.queue, evidence.predecessorEncodeSeq,
+                           evidence.predecessorEncodeStartNs, evidence.predecessorEncodeEndNs, 0});
       }
       evidence.ordinal = ++nextEvidenceOrdinal_;
     }
   }
-  void stage(std::uint64_t queue, std::uint64_t sequence, MarkerWitness marker,
-             Stage stage, std::uint64_t nowNs) noexcept {
+  void stage(std::uint64_t queue, std::uint64_t sequence, MarkerWitness marker, Stage stage,
+             std::uint64_t nowNs) noexcept {
     std::lock_guard lock(mutex_);
     stageLocked(queue, sequence, marker, stage, nowNs);
   }
-  void stageLocked(std::uint64_t queue, std::uint64_t sequence,
-                   MarkerWitness marker, Stage stage,
+  void stageLocked(std::uint64_t queue, std::uint64_t sequence, MarkerWitness marker, Stage stage,
                    std::uint64_t nowNs) noexcept {
     for (std::size_t i = 0; i < size_; ++i) {
       auto& summary = summaries_[i];
@@ -622,7 +582,10 @@ class Ledger final {
         if (evidence.ordinal < destination->ordinal) destination = &evidence;
       ++stats_.evictedEvidence;
     }
-    *destination = Evidence{true, queue, sequence, marker,
+    *destination = Evidence{true,
+                            queue,
+                            sequence,
+                            marker,
                             static_cast<std::uint8_t>(stage),
                             stage == Publication ? nowNs : 0,
                             stage == EncodeStart ? nowNs : 0,
@@ -655,8 +618,9 @@ inline bool enabled() noexcept {
 }
 
 inline std::uint64_t nowNs() noexcept {
-  return static_cast<std::uint64_t>(std::chrono::duration_cast<
-      std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+  return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                        std::chrono::steady_clock::now().time_since_epoch())
+                                        .count());
 }
 
 inline std::uint64_t skipEndCount() noexcept {
@@ -665,8 +629,7 @@ inline std::uint64_t skipEndCount() noexcept {
     if (!setting || !setting[0] || setting[0] == '0') return std::uint64_t{0};
     char* end = nullptr;
     const auto parsed = std::strtoull(setting, &end, 10);
-    return end == setting || *end != '\0' ? std::uint64_t{0}
-                          : static_cast<std::uint64_t>(parsed);
+    return end == setting || *end != '\0' ? std::uint64_t{0} : static_cast<std::uint64_t>(parsed);
   }();
   return value;
 }
@@ -678,14 +641,14 @@ inline Ledger& ledger() {
     char* end = nullptr;
     const auto parsed = std::strtoull(setting, &end, 10);
     return end == setting || *end || !parsed ? std::uint64_t{1}
-        : static_cast<std::uint64_t>(parsed);
+                                             : static_cast<std::uint64_t>(parsed);
   }();
   static Ledger value(true, skipEndCount(), stride);
   return value;
 }
 
-inline void end(Identity identity, std::uint32_t type, std::uint64_t sequence,
-                MarkerWitness marker, std::uint64_t initializer = 0) noexcept {
+inline void end(Identity identity, std::uint32_t type, std::uint64_t sequence, MarkerWitness marker,
+                std::uint64_t initializer = 0) noexcept {
   if (!enabled()) return;
   ledger().end(identity, type, sequence, marker, nowNs(), initializer);
 }
@@ -701,17 +664,13 @@ inline void publication(std::uint64_t queue, std::uint64_t sequence,
   ledger().publication(queue, sequence, marker, nowNs());
 }
 
-inline void readyPublication(std::uint64_t queue, std::uint64_t sequence,
-                             MarkerWitness marker,
-                             std::uint64_t readyDepthBefore,
-                             std::uint64_t readyOldestSeqBefore,
-                             std::uint64_t encodingSeqBefore,
-                             std::uint64_t submittedFrontierBefore,
+inline void readyPublication(std::uint64_t queue, std::uint64_t sequence, MarkerWitness marker,
+                             std::uint64_t readyDepthBefore, std::uint64_t readyOldestSeqBefore,
+                             std::uint64_t encodingSeqBefore, std::uint64_t submittedFrontierBefore,
                              std::uint64_t completedFrontierBefore) noexcept {
   if (!enabled()) return;
-  ledger().readyPublication(queue, sequence, marker, readyDepthBefore,
-                            readyOldestSeqBefore, encodingSeqBefore,
-                            submittedFrontierBefore, completedFrontierBefore,
+  ledger().readyPublication(queue, sequence, marker, readyDepthBefore, readyOldestSeqBefore,
+                            encodingSeqBefore, submittedFrontierBefore, completedFrontierBefore,
                             nowNs());
 }
 
@@ -720,14 +679,12 @@ inline void dequeue(std::uint64_t queue, std::uint64_t sequence) noexcept {
   ledger().dequeue(queue, sequence, nowNs());
 }
 
-inline void ordinaryEncodeStart(std::uint64_t queue,
-                                 std::uint64_t sequence) noexcept {
+inline void ordinaryEncodeStart(std::uint64_t queue, std::uint64_t sequence) noexcept {
   if (!enabled()) return;
   ledger().ordinaryEncodeStart(queue, sequence, nowNs());
 }
 
-inline void ordinaryEncodeEnd(std::uint64_t queue,
-                               std::uint64_t sequence) noexcept {
+inline void ordinaryEncodeEnd(std::uint64_t queue, std::uint64_t sequence) noexcept {
   if (!enabled()) return;
   ledger().ordinaryEncodeEnd(queue, sequence, nowNs());
 }
@@ -747,8 +704,7 @@ inline void encodeEnd(std::uint64_t queue, std::uint64_t sequence) noexcept {
   ledger().encodeEnd(queue, sequence, nowNs());
 }
 
-inline void completion(std::uint64_t queue, std::uint64_t sequence,
-                       bool success = true) noexcept {
+inline void completion(std::uint64_t queue, std::uint64_t sequence, bool success = true) noexcept {
   if (!enabled()) return;
   ledger().completion(queue, sequence, success, nowNs());
 }

@@ -28,34 +28,42 @@ void checkFamily(Read read, Apply apply, bool enabled) {
     verify();
   }
   std::array<std::uint32_t, N> values{};
-  for (std::size_t i = 0; i < N; ++i) values[i] = i + 1u;
+  for (std::size_t i = 0; i < N; ++i)
+    values[i] = i + 1u;
   const auto worker = [&] {
-    for (unsigned i = 0; i < 1000u; ++i) apply(values);
+    for (unsigned i = 0; i < 1000u; ++i)
+      apply(values);
   };
   std::thread first(worker), second(worker);
   first.join();
   second.join();
   if (enabled)
-    for (std::size_t i = 0; i < N; ++i) expected[i] += 2000u * values[i];
+    for (std::size_t i = 0; i < N; ++i)
+      expected[i] += 2000u * values[i];
   verify();
 }
 }  // namespace
 
 int main(int argc, char** argv) {
   try {
-    if (argc != 2 || (std::string_view(argv[1]) != "on" &&
-                     std::string_view(argv[1]) != "off")) return 2;
+    if (argc != 2 || (std::string_view(argv[1]) != "on" && std::string_view(argv[1]) != "off"))
+      return 2;
     const bool enabled = std::string_view(argv[1]) == "on";
     if (dxmt9::perf::enabled() != enabled) throw std::runtime_error("counter gate");
-    checkFamily<10>([] { return snapshotBindingCounters().binds; }, [](const auto& v) {
-      dxmt9::perf::countBaseStateBind(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9]);
-    }, enabled);
-    checkFamily<2>([] { return snapshotBindingCounters().skips; }, [](const auto& v) {
-      dxmt9::perf::countBaseStateBindSkip(v[0], v[1]);
-    }, enabled);
-    checkFamily<7>([] { return snapshotBindingCounters().extendedSkips; }, [](const auto& v) {
-      dxmt9::perf::countBaseStateBindSkipExtended(v[0], v[1], v[2], v[3], v[4], v[5], v[6]);
-    }, enabled);
+    checkFamily<10>([] { return snapshotBindingCounters().binds; },
+                    [](const auto& v) {
+                      dxmt9::perf::countBaseStateBind(v[0], v[1], v[2], v[3], v[4], v[5], v[6],
+                                                      v[7], v[8], v[9]);
+                    },
+                    enabled);
+    checkFamily<2>([] { return snapshotBindingCounters().skips; },
+                   [](const auto& v) { dxmt9::perf::countBaseStateBindSkip(v[0], v[1]); }, enabled);
+    checkFamily<7>([] { return snapshotBindingCounters().extendedSkips; },
+                   [](const auto& v) {
+                     dxmt9::perf::countBaseStateBindSkipExtended(v[0], v[1], v[2], v[3], v[4], v[5],
+                                                                 v[6]);
+                   },
+                   enabled);
     return 0;
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

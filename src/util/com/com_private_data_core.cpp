@@ -19,7 +19,11 @@ ComPrivateDataEntry::~ComPrivateDataEntry() {
 }
 
 ComPrivateDataEntry::ComPrivateDataEntry(ComPrivateDataEntry&& other) noexcept
-    : m_guid(other.m_guid), m_type(other.m_type), m_size(other.m_size), m_data(other.m_data), m_iface(other.m_iface) {
+    : m_guid(other.m_guid),
+      m_type(other.m_type),
+      m_size(other.m_size),
+      m_data(other.m_data),
+      m_iface(other.m_iface) {
   other.m_guid = GUID{};
   other.m_type = ComPrivateDataType::None;
   other.m_size = 0;

@@ -13,16 +13,12 @@ void requireOwnership(bool valid) noexcept {
   DXMT_ASSERT(valid);
   if (!valid) std::terminate();
 }
-} // namespace
+}  // namespace
 
-DirectWireSlab DirectWireSlab::adoptExternal(
-    std::byte* data,
-    std::size_t size,
-    std::size_t capacity,
-    std::size_t slotId,
-    ExternalReleaseFn releaseFn,
-    void* releaseCtx,
-    std::shared_ptr<void> lifetimeOwner) noexcept {
+DirectWireSlab DirectWireSlab::adoptExternal(std::byte* data, std::size_t size,
+                                             std::size_t capacity, std::size_t slotId,
+                                             ExternalReleaseFn releaseFn, void* releaseCtx,
+                                             std::shared_ptr<void> lifetimeOwner) noexcept {
   DirectWireSlab slab;
   if (!data || size == 0u || size > capacity || !releaseFn) {
     return slab;
@@ -37,8 +33,12 @@ DirectWireSlab DirectWireSlab::adoptExternal(
   return slab;
 }
 
-DirectWireSlab::~DirectWireSlab() { reset(); }
-DirectWireSlab::DirectWireSlab(DirectWireSlab&& other) noexcept { *this = std::move(other); }
+DirectWireSlab::~DirectWireSlab() {
+  reset();
+}
+DirectWireSlab::DirectWireSlab(DirectWireSlab&& other) noexcept {
+  *this = std::move(other);
+}
 DirectWireSlab& DirectWireSlab::operator=(DirectWireSlab&& other) noexcept {
   if (this == &other) return *this;
   reset();
@@ -91,7 +91,9 @@ bool DirectWireSlab::finishDecode() noexcept {
 }
 
 DirectWireSlabPool::DirectWireSlabPool(std::size_t count) : slots_(count) {}
-DirectWireSlabPool::~DirectWireSlabPool() { requireOwnership(inUse_ == 0); }
+DirectWireSlabPool::~DirectWireSlabPool() {
+  requireOwnership(inUse_ == 0);
+}
 std::optional<DirectWireSlab> DirectWireSlabPool::tryAcquire(std::size_t bytes) {
   DirectWireSlab slab;
   if (tryAcquire(bytes, slab) != SlabAcquireStatus::Acquired) return std::nullopt;
@@ -107,7 +109,10 @@ SlabAcquireStatus DirectWireSlabPool::tryAcquire(std::size_t bytes, DirectWireSl
   for (std::size_t i = 0; i < slots_.size(); ++i) {
     if (slots_[i].inUse) continue;
     if (chosen == slots_.size()) chosen = i;
-    if (slots_[i].capacity >= bytes) { chosen = i; break; }
+    if (slots_[i].capacity >= bytes) {
+      chosen = i;
+      break;
+    }
   }
   if (chosen == slots_.size()) return SlabAcquireStatus::Exhausted;
   auto& slot = slots_[chosen];
@@ -143,7 +148,8 @@ bool DirectWireSlabPool::waitForFreeSlot(std::chrono::milliseconds timeout) {
 bool DirectWireSlabPool::release(DirectWireSlab&& slab) noexcept {
   std::lock_guard lock(mutex_);
   if (slab.pool_ != this || slab.id_ >= slots_.size() ||
-      !canReleaseWireSlabAfterDecode(slab.decodeFinished_, slab.activeReader_)) return false;
+      !canReleaseWireSlabAfterDecode(slab.decodeFinished_, slab.activeReader_))
+    return false;
   auto& slot = slots_[slab.id_];
   if (!slot.inUse || slot.bytes.get() != slab.data_) return false;
   slot.inUse = false;
@@ -186,8 +192,11 @@ void DirectWireOwner::reset() noexcept {
   if (release) release(token);
 }
 
-DirectWireCompletionRecord::~DirectWireCompletionRecord() { requireOwnership(!pending_); }
-DirectWireCompletionRecord::DirectWireCompletionRecord(DirectWireCompletionRecord&& other) noexcept {
+DirectWireCompletionRecord::~DirectWireCompletionRecord() {
+  requireOwnership(!pending_);
+}
+DirectWireCompletionRecord::DirectWireCompletionRecord(
+    DirectWireCompletionRecord&& other) noexcept {
   *this = std::move(other);
 }
 DirectWireCompletionRecord& DirectWireCompletionRecord::operator=(
@@ -219,8 +228,8 @@ bool DirectWireCompletionRecord::retire(std::uint64_t completedSeqId) noexcept {
   overrideResidencies_.clear();
   for (auto& adv : deferredRingAdvances_) {
     if (adv.ringHeader && adv.advanceConsumerOffset != 0xffffffffu) {
-      __atomic_store_n(&adv.ringHeader->consumerOffset,
-                       adv.advanceConsumerOffset, __ATOMIC_RELEASE);
+      __atomic_store_n(&adv.ringHeader->consumerOffset, adv.advanceConsumerOffset,
+                       __ATOMIC_RELEASE);
     }
     adv.ringOwner.reset();
   }
@@ -270,4 +279,4 @@ std::optional<DirectWireCompletionRecord> ValidatedWireChunk::splitForCompletion
   return completion;
 }
 
-} // namespace dxmt9::direct_wire
+}  // namespace dxmt9::direct_wire

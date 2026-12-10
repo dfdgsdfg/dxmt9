@@ -43,36 +43,35 @@ inline constexpr uint32_t kD3DFMT_D16 = 80;
 
 inline uint32_t rtBitDepth(uint32_t rtFmt) {
   switch (rtFmt) {
-  case kD3DFMT_A8R8G8B8:
-  case kD3DFMT_X8R8G8B8:
-    return 32;
-  case kD3DFMT_R5G6B5:
-  case kD3DFMT_X1R5G5B5:
-  case kD3DFMT_A1R5G5B5:
-  case kD3DFMT_A4R4G4B4:
-    return 16;
-  default:
-    return 0;
+    case kD3DFMT_A8R8G8B8:
+    case kD3DFMT_X8R8G8B8:
+      return 32;
+    case kD3DFMT_R5G6B5:
+    case kD3DFMT_X1R5G5B5:
+    case kD3DFMT_A1R5G5B5:
+    case kD3DFMT_A4R4G4B4:
+      return 16;
+    default:
+      return 0;
   }
 }
 
 inline uint32_t dsBitDepth(uint32_t dsFmt) {
   switch (dsFmt) {
-  case kD3DFMT_D24S8:
-  case kD3DFMT_D24X8:
-  case kD3DFMT_D32:
-    return 32;
-  case kD3DFMT_D16:
-    return 16;
-  default:
-    return 0;
+    case kD3DFMT_D24S8:
+    case kD3DFMT_D24X8:
+    case kD3DFMT_D32:
+      return 32;
+    case kD3DFMT_D16:
+      return 16;
+    default:
+      return 0;
   }
 }
 
-} // namespace detail
+}  // namespace detail
 
-inline bool dxmt9FormatPair_isDepthStencilCompatible(uint32_t adapterFmt,
-                                                     uint32_t rtFmt,
+inline bool dxmt9FormatPair_isDepthStencilCompatible(uint32_t adapterFmt, uint32_t rtFmt,
                                                      uint32_t dsFmt) {
   // Adapter format is consulted only to reject D3DFMT_UNKNOWN at the call
   // site; the deeper adapter-vs-RT pairing is enforced by CheckDeviceType.
@@ -98,17 +97,15 @@ inline bool dxmt9FormatPair_canConvert(uint32_t srcFmt, uint32_t dstFmt) {
   // A8R8G8B8 ↔ X8R8G8B8 — same memory layout, alpha ignored. Wine's
   // conversion table accepts the pair in both directions.
   const bool isXorA32 =
-      (srcFmt == detail::kD3DFMT_A8R8G8B8 ||
-       srcFmt == detail::kD3DFMT_X8R8G8B8) &&
-      (dstFmt == detail::kD3DFMT_A8R8G8B8 ||
-       dstFmt == detail::kD3DFMT_X8R8G8B8);
+      (srcFmt == detail::kD3DFMT_A8R8G8B8 || srcFmt == detail::kD3DFMT_X8R8G8B8) &&
+      (dstFmt == detail::kD3DFMT_A8R8G8B8 || dstFmt == detail::kD3DFMT_X8R8G8B8);
   if (isXorA32) {
     return true;
   }
   return false;
 }
 
-} // namespace dxmt9::core
+}  // namespace dxmt9::core
 
 // ---------------------------------------------------------------------------
 // The legacy pixel-format helpers below depend on dxmt9::core::Format,
@@ -135,25 +132,23 @@ namespace dxmt9::core {
 
 u32 pitchForFormat(Format format, u32 width);
 
-void fillBuffer(std::span<u8> bytes, u32 pitch, u32 width, u32 height,
-                Format format, const Rect *rect, ColorRGBA color);
+void fillBuffer(std::span<u8> bytes, u32 pitch, u32 width, u32 height, Format format,
+                const Rect* rect, ColorRGBA color);
 
-bool copyPixels(std::vector<u8> &dst, u32 dstPitch, u32 dstWidth, u32 dstHeight,
-                Format dstFormat, const std::vector<u8> &src, u32 srcPitch,
-                u32 srcWidth, u32 srcHeight, Format srcFormat);
+bool copyPixels(std::vector<u8>& dst, u32 dstPitch, u32 dstWidth, u32 dstHeight, Format dstFormat,
+                const std::vector<u8>& src, u32 srcPitch, u32 srcWidth, u32 srcHeight,
+                Format srcFormat);
 
-bool stretchPixels(std::vector<u8> &dst, u32 dstPitch, u32 dstWidth,
-                   u32 dstHeight, Format dstFormat,
-                   const std::vector<u8> &src, u32 srcPitch, u32 srcWidth,
+bool stretchPixels(std::vector<u8>& dst, u32 dstPitch, u32 dstWidth, u32 dstHeight,
+                   Format dstFormat, const std::vector<u8>& src, u32 srcPitch, u32 srcWidth,
                    u32 srcHeight, Format srcFormat);
 
-void fillDepthStencil(std::vector<u8> &bytes, u32 pitch, u32 width, u32 height,
-                      Format format, const Rect *rect, bool clearDepth,
-                      f32 depth, bool clearStencil, u32 stencil);
+void fillDepthStencil(std::vector<u8>& bytes, u32 pitch, u32 width, u32 height, Format format,
+                      const Rect* rect, bool clearDepth, f32 depth, bool clearStencil, u32 stencil);
 
-bool writeBmpScreenshot(const std::string &path, Format format, u32 width,
-                        u32 height, u32 pitch, std::span<const u8> bytes);
+bool writeBmpScreenshot(const std::string& path, Format format, u32 width, u32 height, u32 pitch,
+                        std::span<const u8> bytes);
 
-} // namespace dxmt9::core
+}  // namespace dxmt9::core
 
-#endif // DXMT9_FORMAT_UTILS_INLINE_HELPERS_ONLY
+#endif  // DXMT9_FORMAT_UTILS_INLINE_HELPERS_ONLY

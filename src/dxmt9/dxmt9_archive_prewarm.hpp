@@ -77,11 +77,11 @@ inline constexpr std::uint32_t kArchiveAbiVersion = 15;
 
 // R-BACK-3.8 — prewarm mode selection.
 enum class Mode {
-  Disabled,   // never read or write the archive (debug)
-  Lazy,       // skip the load step, but still configure path/lock; compile
-              // path writes the archive on subsequent runs (dev default)
-  Full,       // load the archive at device init and populate caches
-              // (shipping default)
+  Disabled,  // never read or write the archive (debug)
+  Lazy,      // skip the load step, but still configure path/lock; compile
+             // path writes the archive on subsequent runs (dev default)
+  Full,      // load the archive at device init and populate caches
+             // (shipping default)
 };
 
 // Build-default prewarm mode. dxmt9's meson tree has no `dev_build`
@@ -109,8 +109,7 @@ std::string resolveCacheRoot();
 // `gpuFamily` should be the sanitized device-name token (lowercase,
 // spaces → underscores, ASCII-only). `cacheRoot` may be empty, in which
 // case the returned path is empty (caller treats as "archive disabled").
-std::string composeArchivePath(const std::string& cacheRoot,
-                               const std::string& gpuFamily,
+std::string composeArchivePath(const std::string& cacheRoot, const std::string& gpuFamily,
                                std::uint32_t abiVersion = kArchiveAbiVersion);
 
 // Read MTLDevice.name() and sanitize it: lowercase, replace whitespace
@@ -146,8 +145,7 @@ std::string resolveArchivePath(WMT::Device device, Mode mode);
 // or a lock_busy timeout all return an empty reference (caller treats
 // that as "archive unavailable this session", exactly like today's
 // disabled/lazy behavior).
-WMT::Reference<WMT::BinaryArchive> run(WMT::Device device,
-                                       const std::string& archivePath,
+WMT::Reference<WMT::BinaryArchive> run(WMT::Device device, const std::string& archivePath,
                                        Mode mode);
 
 // Convert mode to a human-readable token for diagnostic logs. Stable
@@ -178,8 +176,7 @@ std::uint64_t resolveMaxPrewarmBytes();
 // the Full-mode load should demote to lazy behavior (skip the load,
 // diagnostic log, keep the same path so an eventual save self-heals the
 // oversized file) instead of paying for the deserialize.
-bool shouldDemoteForSize(std::uint64_t archiveBytes,
-                         std::uint64_t maxPrewarmBytes) noexcept;
+bool shouldDemoteForSize(std::uint64_t archiveBytes, std::uint64_t maxPrewarmBytes) noexcept;
 
 // ---------------------------------------------------------------------
 // R-BACK-3.9 — async load orchestration + backfill queue.
@@ -204,9 +201,8 @@ bool shouldDemoteForSize(std::uint64_t archiveBytes,
 // synchronous demoted-by-size path so a compile that races a
 // same-instant demotion still queues for backfill rather than assuming
 // the (never coming) archive attach already happened.
-std::thread beginAsyncFullLoad(
-    WMT::Device device, std::string archivePath,
-    std::function<void(WMT::Reference<WMT::BinaryArchive>)> onAttach);
+std::thread beginAsyncFullLoad(WMT::Device device, std::string archivePath,
+                               std::function<void(WMT::Reference<WMT::BinaryArchive>)> onAttach);
 
 // True while a beginAsyncFullLoad() call has not yet finished attaching
 // (including backfill drain). Process-scoped: dxmt9 hosts exactly one
@@ -287,11 +283,10 @@ struct MilestoneState {
 //   * savesPerformed == 1 → yes only if at least `reArmBatchEntries` new
 //     entries arrived since the first save (a genuinely new batch).
 //   * savesPerformed >= 2 → never (bounded to at most two per process).
-bool shouldMilestoneSave(
-    const MilestoneState& state,
-    std::uint64_t presentMilestone = kDefaultMilestonePresents,
-    std::uint64_t quiescencePresents = kDefaultQuiescencePresents,
-    std::uint64_t reArmBatchEntries = kDefaultReArmBatchEntries) noexcept;
+bool shouldMilestoneSave(const MilestoneState& state,
+                         std::uint64_t presentMilestone = kDefaultMilestonePresents,
+                         std::uint64_t quiescencePresents = kDefaultQuiescencePresents,
+                         std::uint64_t reArmBatchEntries = kDefaultReArmBatchEntries) noexcept;
 
 // ---------------------------------------------------------------------
 // R-BACK-3.10 — write-side POSIX flock (LOCK_EX). Mirrors the existing

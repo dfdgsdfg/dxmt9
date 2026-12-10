@@ -25,10 +25,8 @@ inline bool bufferLockRequiresHazardFlush(std::uint32_t flags) noexcept {
 }
 
 template <typename Result, typename Seal>
-Result sealBufferGenerationBeforeLock(bool recorderAvailable,
-                                      std::uint32_t flags,
-                                      Result noSealResult,
-                                      Seal seal) {
+Result sealBufferGenerationBeforeLock(bool recorderAvailable, std::uint32_t flags,
+                                      Result noSealResult, Seal seal) {
   if (!recorderAvailable || !bufferLockRequiresHazardFlush(flags)) {
     return noSealResult;
   }

@@ -27,27 +27,21 @@ std::string CompletionTracker::commandBufferStatusName(WMTCommandBufferStatus st
 }
 
 bool CompletionTracker::inspect(obj_handle_t commandBuffer,
-                                const CommandBufferDiagnostics& diagnostics,
-                                const char* context) {
+                                const CommandBufferDiagnostics& diagnostics, const char* context) {
   if (!commandBuffer) {
     return false;
   }
 
   id<MTLCommandBuffer> mtlCb = (__bridge id<MTLCommandBuffer>)(void*)commandBuffer;
-  const WMTCommandBufferStatus status =
-      static_cast<WMTCommandBufferStatus>([mtlCb status]);
+  const WMTCommandBufferStatus status = static_cast<WMTCommandBufferStatus>([mtlCb status]);
   if (queueTraceEnabled()) {
-    dxmt9::util::logf(dxmt9::util::LogLevel::Debug, "dxmt9-metal",
-                      "%s seq=%llu slot=%zu frame=%u status=%s draw=%d present=%d blit=%d stretch=%d",
-                      context,
-                      static_cast<unsigned long long>(diagnostics.seqId),
-                      diagnostics.slotIndex,
-                      diagnostics.frame,
-                      commandBufferStatusName(status).c_str(),
-                      diagnostics.hasDraw ? 1 : 0,
-                      diagnostics.hasPresent ? 1 : 0,
-                      diagnostics.hasBlit ? 1 : 0,
-                      diagnostics.hasStretchRect ? 1 : 0);
+    dxmt9::util::logf(
+        dxmt9::util::LogLevel::Debug, "dxmt9-metal",
+        "%s seq=%llu slot=%zu frame=%u status=%s draw=%d present=%d blit=%d stretch=%d", context,
+        static_cast<unsigned long long>(diagnostics.seqId), diagnostics.slotIndex,
+        diagnostics.frame, commandBufferStatusName(status).c_str(), diagnostics.hasDraw ? 1 : 0,
+        diagnostics.hasPresent ? 1 : 0, diagnostics.hasBlit ? 1 : 0,
+        diagnostics.hasStretchRect ? 1 : 0);
   }
 
   @autoreleasepool {
@@ -87,11 +81,8 @@ bool CompletionTracker::inspect(obj_handle_t commandBuffer,
         if (!description) {
           continue;
         }
-        dxmt9::util::logf(dxmt9::util::LogLevel::Warn,
-                          "dxmt9-metal",
-                          "%s seq=%llu metal-log=%s",
-                          context,
-                          static_cast<unsigned long long>(diagnostics.seqId),
+        dxmt9::util::logf(dxmt9::util::LogLevel::Warn, "dxmt9-metal", "%s seq=%llu metal-log=%s",
+                          context, static_cast<unsigned long long>(diagnostics.seqId),
                           [description UTF8String]);
       }
     }

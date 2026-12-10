@@ -26,8 +26,7 @@ inline bool traceOnly() noexcept {
   return value;
 }
 
-enum class Site : std::uint32_t { Receipt, Resource, BufferLock, BufferUnlock,
-                                  QueryQueue };
+enum class Site : std::uint32_t { Receipt, Resource, BufferLock, BufferUnlock, QueryQueue };
 struct Context {
   std::uint64_t query = 0;
   Site site = Site::Resource;
@@ -35,10 +34,11 @@ struct Context {
 };
 // Construct only behind enabled(); never part of a production return type.
 class ContextScope {
- public:
+public:
   explicit ContextScope(Context value) noexcept;
   ~ContextScope();
- private:
+
+private:
   Context previous_;
 };
 struct Snapshot {
@@ -66,18 +66,17 @@ void present(std::uint64_t ordinal) noexcept;
 void bindReceipt(const void* owner, const void* target, std::uint64_t raw) noexcept;
 void enteredWait() noexcept;
 std::uint64_t waitEntries() noexcept;
-std::unique_lock<std::mutex> queryLock(std::mutex& mutex,
-    std::uint64_t queue, std::uint64_t sequence, std::uint64_t initializer,
-    std::uint64_t requestedQueue);
+std::unique_lock<std::mutex> queryLock(std::mutex& mutex, std::uint64_t queue,
+                                       std::uint64_t sequence, std::uint64_t initializer,
+                                       std::uint64_t requestedQueue);
 
 // Caller enters only behind enabled() && inWindow(). All snapshots and
 // predicate evaluations retain the production mutex and predicate semantics.
 // CV duration includes mutex reacquisition and scheduling, not just sleep.
-template<typename CV, typename Capture, typename Pending>
+template <typename CV, typename Capture, typename Pending>
 [[gnu::noinline]]
-auto observeWait(std::mutex& mutex, CV& cv, const void* owner,
-                 const void* target, Site site, Capture&& capture,
-                 Pending&& pending) noexcept {
+auto observeWait(std::mutex& mutex, CV& cv, const void* owner, const void* target, Site site,
+                 Capture&& capture, Pending&& pending) noexcept {
   auto row = begin(site, owner, target);
   std::unique_lock lock(mutex);
   row.acquiredPoint = observations::endpoint(row.traceGeneration, now);
@@ -90,7 +89,7 @@ auto observeWait(std::mutex& mutex, CV& cv, const void* owner,
     cv.wait(lock);
     value = capture();
   }
-  value = capture(); // Preserve the production post-wait terminal recheck.
+  value = capture();  // Preserve the production post-wait terminal recheck.
   row.after = value.second;
   row.endPoint = observations::endpoint(row.traceGeneration, now);
   row.end = row.endPoint.source;
@@ -99,4 +98,4 @@ auto observeWait(std::mutex& mutex, CV& cv, const void* owner,
   return value.first;
 }
 
-} // namespace dxmt9::waittrace
+}  // namespace dxmt9::waittrace

@@ -46,10 +46,10 @@ struct Capture {
   std::filesystem::path receipt_path;
   std::filesystem::path raw_path;
 
-  Capture(const std::filesystem::path& root, const std::string& name,
-          uint32_t max_events = 64, bool include_policy = true,
-          uint32_t delay_ms = 0, bool optional_metal_timing = false)
-      : directory(root / name), include_policy_(include_policy),
+  Capture(const std::filesystem::path& root, const std::string& name, uint32_t max_events = 64,
+          bool include_policy = true, uint32_t delay_ms = 0, bool optional_metal_timing = false)
+      : directory(root / name),
+        include_policy_(include_policy),
         optional_metal_timing_(optional_metal_timing) {
     std::filesystem::create_directories(directory);
     request_path = directory / "request.json";
@@ -60,8 +60,7 @@ struct Capture {
   }
 
   TraceConfig config() const noexcept {
-    return {request_path.c_str(), receipt_path.c_str(), raw_path.c_str(),
-            trace_path.c_str()};
+    return {request_path.c_str(), receipt_path.c_str(), raw_path.c_str(), trace_path.c_str()};
   }
 
   std::string readRaw() const {
@@ -80,36 +79,37 @@ private:
 
   void writeRequest(uint32_t max_events, uint32_t delay_ms) {
     constexpr char categories[] = "[\"replay\",\"wait\",\"encode\"]";
-    const std::string optional_collectors = optional_metal_timing_
-        ? "[\"metal-timing\"]" : "[]";
-    const std::string policy = include_policy_
-        ? "\"qualification_policy\":{\"max_clock_error_ns\":1000},"
-        : "";
+    const std::string optional_collectors = optional_metal_timing_ ? "[\"metal-timing\"]" : "[]";
+    const std::string policy =
+        include_policy_ ? "\"qualification_policy\":{\"max_clock_error_ns\":1000}," : "";
     const std::string canonical =
         "{\"attempt_id\":\"attempt-" + directory.filename().string() +
-        "\",\"categories\":[\"replay\",\"wait\",\"encode\"],\"limits\":{\"finalize_timeout_ms\":5000,\"max_bytes\":16777216,\"max_events\":" +
-        std::to_string(max_events) +
-        "},\"optional_collectors\":" + optional_collectors + ",\"output\":{\"pftrace\":\"" +
-        trace_path.string() + "\",\"receipt\":\"" + receipt_path.string() +
-        "\"},\"profile_id\":\"profile\"," + policy +
+        "\",\"categories\":[\"replay\",\"wait\",\"encode\"],\"limits\":{\"finalize_timeout_ms\":"
+        "5000,\"max_bytes\":16777216,\"max_events\":" +
+        std::to_string(max_events) + "},\"optional_collectors\":" + optional_collectors +
+        ",\"output\":{\"pftrace\":\"" + trace_path.string() + "\",\"receipt\":\"" +
+        receipt_path.string() + "\"},\"profile_id\":\"profile\"," + policy +
         "\"question\":\"session-spec\","
-        "\"required_categories\":[\"replay\",\"wait\",\"encode\"],\"required_collectors\":[\"engine-perfetto\"],"
-        "\"run_id\":\"run-" + directory.filename().string() +
+        "\"required_categories\":[\"replay\",\"wait\",\"encode\"],\"required_collectors\":["
+        "\"engine-perfetto\"],"
+        "\"run_id\":\"run-" +
+        directory.filename().string() +
         "\",\"schema\":\"dxmt9.trace.request.v1\",\"window\":{\"delay_ms\":" +
         std::to_string(delay_ms) + ",\"duration_ms\":30000,\"mode\":\"duration\"}}";
     const std::string digest = sha256(canonical);
     const std::string request =
-        "{\"schema\":\"dxmt9.trace.request.v1\",\"run_id\":\"run-" +
-        directory.filename().string() + "\",\"attempt_id\":\"attempt-" +
-        directory.filename().string() +
-        "\",\"profile_id\":\"profile\",\"question\":\"session-spec\"," +
-        policy + "\"categories\":" +
-        categories + ",\"required_categories\":" + categories +
+        "{\"schema\":\"dxmt9.trace.request.v1\",\"run_id\":\"run-" + directory.filename().string() +
+        "\",\"attempt_id\":\"attempt-" + directory.filename().string() +
+        "\",\"profile_id\":\"profile\",\"question\":\"session-spec\"," + policy +
+        "\"categories\":" + categories + ",\"required_categories\":" + categories +
         ",\"required_collectors\":[\"engine-perfetto\"],\"optional_collectors\":" +
-        optional_collectors + ","
+        optional_collectors +
+        ","
         "\"window\":{\"mode\":\"duration\",\"delay_ms\":" +
-        std::to_string(delay_ms) + ",\"duration_ms\":30000},"
-        "\"limits\":{\"max_events\":" + std::to_string(max_events) +
+        std::to_string(delay_ms) +
+        ",\"duration_ms\":30000},"
+        "\"limits\":{\"max_events\":" +
+        std::to_string(max_events) +
         ",\"max_bytes\":16777216,\"finalize_timeout_ms\":5000},\"output\":{\"pftrace\":\"" +
         trace_path.string() + "\",\"receipt\":\"" + receipt_path.string() +
         "\"},\"config_sha256\":\"" + digest + "\"}";
@@ -119,8 +119,7 @@ private:
   }
 };
 
-TraceEvent replayEvent(uint16_t event_id =
-                           static_cast<uint16_t>(EventId::ReplayPublish)) {
+TraceEvent replayEvent(uint16_t event_id = static_cast<uint16_t>(EventId::ReplayPublish)) {
   TraceEvent event{};
   event.timestamp_ns = now_ns();
   event.work_id = 17;
@@ -144,7 +143,6 @@ TraceEvent replayEvent(uint16_t event_id =
 }
 
 void waitForCollection() {
-
   for (unsigned i = 0; i < 1000 && !enabled(); ++i)
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   assert(enabled());
@@ -156,7 +154,7 @@ int main() {
   using namespace dxmt9::tracing;
   unsetenv("DXMT9_TRACE_CONFIG");
   const auto root = std::filesystem::temp_directory_path() /
-      ("dxmt9-tracing-session-" + std::to_string(getpid()));
+                    ("dxmt9-tracing-session-" + std::to_string(getpid()));
   std::filesystem::remove_all(root);
   std::filesystem::create_directories(root);
 
@@ -171,19 +169,18 @@ int main() {
   Capture defaultPolicy(root, "default-policy", 64, false);
   ParsedConfig parsedPolicy{};
   std::string parseError;
-  assert(parse_request(defaultPolicy.request_path.string(), parsedPolicy,
-                       parseError));
+  assert(parse_request(defaultPolicy.request_path.string(), parsedPolicy, parseError));
   assert(parsedPolicy.max_clock_error_ns == 1000);
   Capture explicitPolicy(root, "explicit-policy");
   ParsedConfig parsedExplicitPolicy{};
-  assert(parse_request(explicitPolicy.request_path.string(),
-                       parsedExplicitPolicy, parseError));
+  assert(parse_request(explicitPolicy.request_path.string(), parsedExplicitPolicy, parseError));
   assert(parsedExplicitPolicy.max_clock_error_ns == 1000);
 
   // Owner registrations while the atomic generation gate is disabled must not
   // consume the permanently non-reused bounded registry slots.
   std::array<int, 300> inactiveOwners{};
-  for (const int& owner : inactiveOwners) register_owner(&owner);
+  for (const int& owner : inactiveOwners)
+    register_owner(&owner);
   assert(owner_id(&inactiveOwners.front()) == 0);
 
 #if DXMT9_TEST_PERFETTO
@@ -194,18 +191,15 @@ int main() {
   assert(prepare_and_start(first.config()));
   waitForCollection();
   dxmt9::observations::SnapshotSink oldSnapshot(dxmt9::observations::Source::QueryBackend, 2, 64);
-  assert(oldSnapshot.value(0, 123)); // Staged, no native rows before the final field.
+  assert(oldSnapshot.value(0, 123));  // Staged, no native rows before the final field.
   dxmt9::observations::SnapshotSink oldInvalid(dxmt9::observations::Source::QueryBackend, 2, 64);
   assert(emit(replayEvent()));
   assert(stop_and_finalize());
   assert(!emit(replayEvent()));
   const std::string firstReceipt = first.readReceipt();
-  assert(firstReceipt.find("\"status\":\"complete\"") !=
-         std::string::npos);
-  assert(firstReceipt.find("\"engine-perfetto\":{\"status\":\"complete\"") !=
-         std::string::npos);
-  assert(firstReceipt.find("\"metal-timing\":{\"status\":\"unavailable\"") !=
-         std::string::npos);
+  assert(firstReceipt.find("\"status\":\"complete\"") != std::string::npos);
+  assert(firstReceipt.find("\"engine-perfetto\":{\"status\":\"complete\"") != std::string::npos);
+  assert(firstReceipt.find("\"metal-timing\":{\"status\":\"unavailable\"") != std::string::npos);
 
   assert(prepare_and_start(second.config()));
   waitForCollection();
@@ -218,8 +212,7 @@ int main() {
   assert(stop_and_finalize());
   const std::string firstRaw = first.readRaw();
   const std::string secondRaw = second.readRaw();
-  assert(firstRaw.find("\"max_clock_error_ns\":\"1000\"") !=
-         std::string::npos);
+  assert(firstRaw.find("\"max_clock_error_ns\":\"1000\"") != std::string::npos);
   assert(firstRaw.find("\"thread_id\":\"4294967297\"") != std::string::npos);
   assert(secondRaw.find("\"thread_id\":\"8589934593\"") != std::string::npos);
 
@@ -231,10 +224,10 @@ int main() {
   assert(emit(replayEvent()));
   assert(stop_and_finalize());
   const std::string noGpuReceipt = noGpuSamples.readReceipt();
-  assert(noGpuReceipt.find("\"metal-timing\":{\"status\":\"unavailable\"") !=
-         std::string::npos);
-  assert(noGpuReceipt.find("\"optional_collectors\":{\"metal-timing\":{\"status\":\"unavailable\"") !=
-         std::string::npos);
+  assert(noGpuReceipt.find("\"metal-timing\":{\"status\":\"unavailable\"") != std::string::npos);
+  assert(
+      noGpuReceipt.find("\"optional_collectors\":{\"metal-timing\":{\"status\":\"unavailable\"") !=
+      std::string::npos);
 
   // An owner from generation N unregistering after N+1 arms must not close
   // N+1 or disable its owner registration gate.
@@ -263,11 +256,12 @@ int main() {
   std::array<bool, 8> initResults{};
   std::array<std::thread, 8> initializers;
   for (size_t i = 0; i < initializers.size(); ++i) {
-    initializers[i] = std::thread(
-        [&, i] { initResults[i] = initialize_from_environment(); });
+    initializers[i] = std::thread([&, i] { initResults[i] = initialize_from_environment(); });
   }
-  for (auto& initializer : initializers) initializer.join();
-  for (bool initialized : initResults) assert(initialized);
+  for (auto& initializer : initializers)
+    initializer.join();
+  for (bool initialized : initResults)
+    assert(initialized);
   waitForCollection();
   assert(emit(replayEvent()));
   assert(stop_and_finalize());
@@ -279,18 +273,16 @@ int main() {
   Capture afterScope(root, "after-old-scope");
   assert(prepare_and_start(scoped.config()));
   waitForCollection();
-  auto oldScope = std::make_unique<TraceScope>(
-      static_cast<uint8_t>(Category::Replay),
-      static_cast<uint16_t>(EventId::ReplayBegin),
-      static_cast<uint16_t>(EventId::ReplayEnd), 0, 19);
+  auto oldScope = std::make_unique<TraceScope>(static_cast<uint8_t>(Category::Replay),
+                                               static_cast<uint16_t>(EventId::ReplayBegin),
+                                               static_cast<uint16_t>(EventId::ReplayEnd), 0, 19);
   assert(stop_and_finalize());
   assert(prepare_and_start(afterScope.config()));
   waitForCollection();
   assert(emit(replayEvent()));
   oldScope.reset();
   assert(stop_and_finalize());
-  assert(afterScope.readRaw().find("\"name\":\"replay_end\"") ==
-         std::string::npos);
+  assert(afterScope.readRaw().find("\"name\":\"replay_end\"") == std::string::npos);
 
   // Bridge-facing delayed callbacks and teardown are generation-qualified.
   Capture delayedOld(root, "delayed-old-generation");
@@ -303,14 +295,12 @@ int main() {
   assert(prepare_and_start(delayedNew.config()));
   waitForCollection();
   const TraceEvent delayedEvent = replayEvent();
-  assert(!emit_batch_captured(
-      std::span<const TraceEvent>(&delayedEvent, 1), oldGeneration, 1));
+  assert(!emit_batch_captured(std::span<const TraceEvent>(&delayedEvent, 1), oldGeneration, 1));
   assert(!stop_and_finalize(oldGeneration));
   assert(enabled());
   assert(emit(replayEvent()));
   assert(stop_and_finalize());
-  assert(delayedNew.readRaw().find("\"loss\":{\"total\":\"0\"}") !=
-         std::string::npos);
+  assert(delayedNew.readRaw().find("\"loss\":{\"total\":\"0\"}") != std::string::npos);
 
   // Exactly one concurrent caller owns finalization; both callers may return
   // without racing a second join or republishing the receipt.
@@ -319,20 +309,18 @@ int main() {
   waitForCollection();
   assert(emit(replayEvent()));
   std::array<bool, 2> results{};
-  std::array<std::thread, 2> stoppers{
-      std::thread([&] { results[0] = stop_and_finalize(); }),
-      std::thread([&] { results[1] = stop_and_finalize(); })};
-  for (auto& stopper : stoppers) stopper.join();
+  std::array<std::thread, 2> stoppers{std::thread([&] { results[0] = stop_and_finalize(); }),
+                                      std::thread([&] { results[1] = stop_and_finalize(); })};
+  for (auto& stopper : stoppers)
+    stopper.join();
   assert(results[0] || results[1]);
-  assert(concurrent.readReceipt().find("\"status\":\"complete\"") !=
-         std::string::npos);
+  assert(concurrent.readReceipt().find("\"status\":\"complete\"") != std::string::npos);
 
   // Stopping during the armed delay seals an explicitly incomplete capture.
   Capture immediate(root, "immediate-stop", 64, true, 5000);
   assert(prepare_and_start(immediate.config()));
   assert(!stop_and_finalize());
-  assert(immediate.readReceipt().find("\"status\":\"incomplete\"") !=
-         std::string::npos);
+  assert(immediate.readReceipt().find("\"status\":\"incomplete\"") != std::string::npos);
 
   // Batch loss is admitted under the same generation writer lease as events.
   Capture lostBatch(root, "admitted-batch-loss");
@@ -341,8 +329,7 @@ int main() {
   const TraceEvent lostEvent = replayEvent();
   assert(emit_batch(std::span<const TraceEvent>(&lostEvent, 1), 1));
   assert(!stop_and_finalize());
-  assert(lostBatch.readRaw().find("\"loss\":{\"total\":\"1\"}") !=
-         std::string::npos);
+  assert(lostBatch.readRaw().find("\"loss\":{\"total\":\"1\"}") != std::string::npos);
 
   // A rearmed session starts with its own loss count.
   Capture afterLoss(root, "after-admitted-batch-loss");
@@ -350,8 +337,7 @@ int main() {
   waitForCollection();
   assert(emit(replayEvent()));
   assert(stop_and_finalize());
-  assert(afterLoss.readRaw().find("\"loss\":{\"total\":\"0\"}") !=
-         std::string::npos);
+  assert(afterLoss.readRaw().find("\"loss\":{\"total\":\"0\"}") != std::string::npos);
 
   Capture numericOverflow(root, "snapshot-numeric-overflow");
   assert(prepare_and_start(numericOverflow.config()));
@@ -372,8 +358,7 @@ int main() {
   assert(!admitted);
   assert(!emit(replayEvent()));
   assert(!stop_and_finalize());
-  assert(overflow.readReceipt().find("\"status\":\"incomplete\"") !=
-         std::string::npos);
+  assert(overflow.readReceipt().find("\"status\":\"incomplete\"") != std::string::npos);
   // The final incomplete capture may still own proof I/O. A subsequent clean
   // capture proves owner release before this fixture removes its artifacts.
   Capture afterOverflow(root, "after-overflow-owner-release");

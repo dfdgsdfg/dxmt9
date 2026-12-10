@@ -50,7 +50,7 @@ namespace dxmt9::pipeline {
 namespace {
 constexpr u64 kFnvOffset = 1469598103934665603ull;
 constexpr u64 kFnvPrime = 1099511628211ull;
-constexpr u64 kFillPipelineKeyTag = 0x66696c6c5f70736full; // "fill_pso"
+constexpr u64 kFillPipelineKeyTag = 0x66696c6c5f70736full;  // "fill_pso"
 
 inline u64 mix(u64 hash, u64 value) {
   hash ^= value;
@@ -58,8 +58,7 @@ inline u64 mix(u64 hash, u64 value) {
   return hash;
 }
 
-diagnostics::PsoCacheKeyAxes makePsoCacheKeyAxes(
-    const ShaderVariantKey& key) noexcept {
+diagnostics::PsoCacheKeyAxes makePsoCacheKeyAxes(const ShaderVariantKey& key) noexcept {
   auto hashValues = [](auto&& values) {
     u64 hash = kFnvOffset;
     for (const auto& value : values) {
@@ -75,9 +74,7 @@ diagnostics::PsoCacheKeyAxes makePsoCacheKeyAxes(
 
   u64 blendShapeHash = kFnvOffset;
   for (const auto& blend : key.blend) {
-    blendShapeHash = mix(
-        blendShapeHash,
-        static_cast<u64>(BlendAttachmentKeyHash{}(blend)));
+    blendShapeHash = mix(blendShapeHash, static_cast<u64>(BlendAttachmentKeyHash{}(blend)));
   }
 
   u64 depthStencilShapeHash = kFnvOffset;
@@ -139,23 +136,17 @@ bool envFlag(const char* name) noexcept {
 }
 
 bool synchronousPsoCompileEnabled() noexcept {
-  static const bool enabled =
-      envFlag("DXMT9_SYNC_PSO_COMPILE") ||
-      envFlag("MTL_CAPTURE_ENABLED") ||
-      envFlag("METAL_CAPTURE_ENABLED");
+  static const bool enabled = envFlag("DXMT9_SYNC_PSO_COMPILE") || envFlag("MTL_CAPTURE_ENABLED") ||
+                              envFlag("METAL_CAPTURE_ENABLED");
   return enabled;
 }
 
 bool pipelineBuildTraceEnabled() noexcept {
-  static const bool enabled =
-      envFlag("DXMT9_TRACE_PIPELINE_BUILD") ||
-      envFlag("DXMT_TRACE_QUEUE");
+  static const bool enabled = envFlag("DXMT9_TRACE_PIPELINE_BUILD") || envFlag("DXMT_TRACE_QUEUE");
   return enabled;
 }
 
-void traceDrawPipelineBuild(const char* stage,
-                            const ShaderVariantKey& key,
-                            u64 sourceHash) {
+void traceDrawPipelineBuild(const char* stage, const ShaderVariantKey& key, u64 sourceHash) {
   if (!pipelineBuildTraceEnabled()) {
     return;
   }
@@ -164,21 +155,15 @@ void traceDrawPipelineBuild(const char* stage,
              "argbuf=%u resource_array=%u fetch4=0x%x "
              "sampled_depth=0x%x fragmentless=%u sample=%u "
              "color0=%u depth=%u stencil=%u vsout=0x%x alpha_to_coverage=%u",
-             stage ? stage : "unknown",
-             static_cast<unsigned long long>(key.hash),
-             static_cast<unsigned long long>(sourceHash),
-             key.tileFfpMode ? 1u : 0u,
-             key.tileFfpBaseColor ? 1u : 0u,
-             key.argbufHybridMode ? 1u : 0u,
-             key.argbufResourceArray ? 1u : 0u,
-             static_cast<unsigned>(key.fetch4SamplerMask),
+             stage ? stage : "unknown", static_cast<unsigned long long>(key.hash),
+             static_cast<unsigned long long>(sourceHash), key.tileFfpMode ? 1u : 0u,
+             key.tileFfpBaseColor ? 1u : 0u, key.argbufHybridMode ? 1u : 0u,
+             key.argbufResourceArray ? 1u : 0u, static_cast<unsigned>(key.fetch4SamplerMask),
              static_cast<unsigned>(key.sampledDepthTextureMask),
              key.fragmentlessDepthOnly ? 1u : 0u,
              static_cast<unsigned>(std::max(1u, key.sampleCount)),
-             static_cast<unsigned>(key.colorFormats[0]),
-             static_cast<unsigned>(key.depthFormat),
-             static_cast<unsigned>(key.stencilFormat),
-             static_cast<unsigned>(key.vsOutLayoutKey),
+             static_cast<unsigned>(key.colorFormats[0]), static_cast<unsigned>(key.depthFormat),
+             static_cast<unsigned>(key.stencilFormat), static_cast<unsigned>(key.vsOutLayoutKey),
              key.alphaToCoverage ? 1u : 0u);
 }
 
@@ -218,8 +203,8 @@ TileFfpModeOverride tileFfpModeOverride() noexcept {
   return mode;
 }
 
-std::shared_future<WMT::Reference<WMT::RenderPipelineState>>
-makeReadyPipelineFuture(WMT::Reference<WMT::RenderPipelineState> value = {}) {
+std::shared_future<WMT::Reference<WMT::RenderPipelineState>> makeReadyPipelineFuture(
+    WMT::Reference<WMT::RenderPipelineState> value = {}) {
   std::promise<WMT::Reference<WMT::RenderPipelineState>> promise;
   promise.set_value(std::move(value));
   return promise.get_future().share();
@@ -240,17 +225,13 @@ PipelineCompileQueue& pipelineCompileQueue() {
 }
 
 WMT::Reference<WMT::RenderPipelineState> compileRenderPipelineWithArchiveLookup(
-    WMT::Device device,
-    WMTRenderPipelineInfo& info,
-    WMT::BinaryArchive archive,
-    bool& outArchiveHit,
-    const shaders::VertexDescriptorSpec* vertexDescriptor = nullptr) {
-  return metal_async::compileRenderPipelineSync(
-      device, info, archive, outArchiveHit, vertexDescriptor);
+    WMT::Device device, WMTRenderPipelineInfo& info, WMT::BinaryArchive archive,
+    bool& outArchiveHit, const shaders::VertexDescriptorSpec* vertexDescriptor = nullptr) {
+  return metal_async::compileRenderPipelineSync(device, info, archive, outArchiveHit,
+                                                vertexDescriptor);
 }
 
-void fillDrawRenderPipelineInfo(WMTRenderPipelineInfo& info,
-                                const ShaderVariantKey& sourceKey,
+void fillDrawRenderPipelineInfo(WMTRenderPipelineInfo& info, const ShaderVariantKey& sourceKey,
                                 obj_handle_t vertexFunction,
                                 obj_handle_t fragmentFunction) noexcept {
   info.max_tessellation_factor = 1;
@@ -265,13 +246,11 @@ void fillDrawRenderPipelineInfo(WMTRenderPipelineInfo& info,
   // constant loads to uniform registers / preloads. Each draw binds a fresh
   // monotonic ring slice or inline set*Bytes payload, never mutated in-flight.
   info.immutable_vertex_buffers =
-      (1u << 0u) | (1u << 3u) | (1u << 5u) |
-      (sourceKey.argbufHybridMode ? (1u << 30u) : 0u);
+      (1u << 0u) | (1u << 3u) | (1u << 5u) | (sourceKey.argbufHybridMode ? (1u << 30u) : 0u);
   if (fragmentFunction != NULL_OBJECT_HANDLE) {
-    info.immutable_fragment_buffers =
-        (1u << 0u) | (1u << 3u) | (1u << 5u) |
-        (sourceKey.samplerLodBias ? (1u << 4u) : 0u) |
-        (sourceKey.argbufHybridMode ? (1u << 30u) : 0u);
+    info.immutable_fragment_buffers = (1u << 0u) | (1u << 3u) | (1u << 5u) |
+                                      (sourceKey.samplerLodBias ? (1u << 4u) : 0u) |
+                                      (sourceKey.argbufHybridMode ? (1u << 30u) : 0u);
   } else {
     info.immutable_fragment_buffers = 0u;
   }
@@ -280,12 +259,9 @@ void fillDrawRenderPipelineInfo(WMTRenderPipelineInfo& info,
     ca.pixel_format = static_cast<WMTPixelFormat>(sourceKey.colorFormats[i]);
     ca.blending_enabled = sourceKey.blend[i].blendingEnabled;
     ca.rgb_blend_operation = convert::toBlendOperation(sourceKey.blend[i].rgbBlendOperation);
-    ca.alpha_blend_operation =
-        convert::toBlendOperation(sourceKey.blend[i].alphaBlendOperation);
-    ca.src_rgb_blend_factor =
-        convert::toBlendFactor(sourceKey.blend[i].sourceRGBBlendFactor);
-    ca.dst_rgb_blend_factor =
-        convert::toBlendFactor(sourceKey.blend[i].destinationRGBBlendFactor);
+    ca.alpha_blend_operation = convert::toBlendOperation(sourceKey.blend[i].alphaBlendOperation);
+    ca.src_rgb_blend_factor = convert::toBlendFactor(sourceKey.blend[i].sourceRGBBlendFactor);
+    ca.dst_rgb_blend_factor = convert::toBlendFactor(sourceKey.blend[i].destinationRGBBlendFactor);
     ca.src_alpha_blend_factor =
         convert::toBlendFactor(sourceKey.blend[i].sourceAlphaBlendFactor, true);
     ca.dst_alpha_blend_factor =
@@ -295,8 +271,8 @@ void fillDrawRenderPipelineInfo(WMTRenderPipelineInfo& info,
 }
 
 template <typename Fn>
-std::shared_future<WMT::Reference<WMT::RenderPipelineState>>
-submitPipelineBuild(Fn&& fn, bool noteArchiveEntryOnSubmit = false) {
+std::shared_future<WMT::Reference<WMT::RenderPipelineState>> submitPipelineBuild(
+    Fn&& fn, bool noteArchiveEntryOnSubmit = false) {
   if (synchronousPsoCompileEnabled()) {
     std::promise<WMT::Reference<WMT::RenderPipelineState>> promise;
     try {
@@ -312,16 +288,14 @@ submitPipelineBuild(Fn&& fn, bool noteArchiveEntryOnSubmit = false) {
   if (archive_prewarm::archiveLoadInFlight()) {
     if constexpr (std::is_copy_constructible_v<std::decay_t<Fn>>) {
       auto replay = fn;
-      archive_prewarm::queueArchiveBackfill(
-          [replay]() mutable { replay(); });
+      archive_prewarm::queueArchiveBackfill([replay]() mutable { replay(); });
     }
   }
   return pipelineCompileQueue().submit(std::forward<Fn>(fn));
 }
 
 template <typename Fn>
-std::shared_future<WMT::Reference<WMT::Library>>
-submitLibraryBuild(Fn&& fn) {
+std::shared_future<WMT::Reference<WMT::Library>> submitLibraryBuild(Fn&& fn) {
   if (synchronousPsoCompileEnabled()) {
     std::promise<WMT::Reference<WMT::Library>> promise;
     try {
@@ -334,13 +308,9 @@ submitLibraryBuild(Fn&& fn) {
   return libraryCompileQueue().submit(std::forward<Fn>(fn));
 }
 
-std::shared_future<WMT::Reference<WMT::Library>>
-getOrSubmitSourceLibraryLocked(Cache& cache,
-                               WMT::Reference<WMT::Device> device,
-                               u64 sourceHash,
-                               const std::string& source) {
-  if (auto it = cache.sourceLibraries.find(sourceHash);
-      it != cache.sourceLibraries.end()) {
+std::shared_future<WMT::Reference<WMT::Library>> getOrSubmitSourceLibraryLocked(
+    Cache& cache, WMT::Reference<WMT::Device> device, u64 sourceHash, const std::string& source) {
+  if (auto it = cache.sourceLibraries.find(sourceHash); it != cache.sourceLibraries.end()) {
     perf::recordPsoCacheSourceLibraryLookup(/*hit=*/true,
                                             /*insertion=*/false);
     return it->second.future;
@@ -351,15 +321,12 @@ getOrSubmitSourceLibraryLocked(Cache& cache,
     auto promise = std::make_shared<std::promise<WMT::Reference<WMT::Library>>>();
     future = promise->get_future().share();
     metal_async::compileLibraryAsync(
-        device, source,
-        [promise = std::move(promise)](WMT::Reference<WMT::Library> lib) mutable {
+        device, source, [promise = std::move(promise)](WMT::Reference<WMT::Library> lib) mutable {
           promise->set_value(std::move(lib));
         });
   } else {
     future = submitLibraryBuild(
-        [device, source]() mutable {
-          return shaders::makeLibrary(device, source);
-        });
+        [device, source]() mutable { return shaders::makeLibrary(device, source); });
   }
   cache.sourceLibraries.emplace(sourceHash, SourceLibraryEntry{future});
   perf::recordPsoCacheSourceLibraryLookup(/*hit=*/false,
@@ -368,11 +335,9 @@ getOrSubmitSourceLibraryLocked(Cache& cache,
   return future;
 }
 
-WMT::Reference<WMT::Library>
-getOrLoadAirLibraryLocked(Cache& cache,
-                          WMT::Reference<WMT::Device>& device,
-                          u64 airHash,
-                          const std::vector<std::uint8_t>& metallibBytes) {
+WMT::Reference<WMT::Library> getOrLoadAirLibraryLocked(
+    Cache& cache, WMT::Reference<WMT::Device>& device, u64 airHash,
+    const std::vector<std::uint8_t>& metallibBytes) {
   constexpr u64 kAirLibraryCacheTag = 0x4149524241434b31ull;
   const u64 cacheKey = airHash ^ kAirLibraryCacheTag;
   if (auto it = cache.sourceLibraries.find(cacheKey); it != cache.sourceLibraries.end()) {
@@ -421,9 +386,7 @@ void countPipelineBuildFailure(PipelineBuildFailureStage stage) {
   }
 }
 
-void logPipelineBuildFailureOnce(const char* stage,
-                                 const ShaderVariantKey& key,
-                                 u64 sourceHash) {
+void logPipelineBuildFailureOnce(const char* stage, const ShaderVariantKey& key, u64 sourceHash) {
   static std::mutex mutex;
   static std::unordered_set<u64> logged;
   const u64 stageHash = core::hashString(stage ? std::string_view(stage) : std::string_view{});
@@ -437,37 +400,24 @@ void logPipelineBuildFailureOnce(const char* stage,
     return;
   }
   util::logf(util::LogLevel::Error, "dxmt9-pipeline-cache",
-             "draw pipeline build failed: stage=%s variant=0x%llx source=0x%llx tile=%u tile_base=%u argbuf=%u resource_array=%u color0fmt=%u depthfmt=%u stencilfmt=%u",
-             stage ? stage : "unknown",
-             static_cast<unsigned long long>(key.hash),
-             static_cast<unsigned long long>(sourceHash),
-             key.tileFfpMode ? 1u : 0u,
-             key.tileFfpBaseColor ? 1u : 0u,
-             key.argbufHybridMode ? 1u : 0u,
-             key.argbufResourceArray ? 1u : 0u,
-             static_cast<unsigned>(key.colorFormats[0]),
-             static_cast<unsigned>(key.depthFormat),
-             static_cast<unsigned>(key.stencilFormat));
+             "draw pipeline build failed: stage=%s variant=0x%llx source=0x%llx tile=%u "
+             "tile_base=%u argbuf=%u resource_array=%u color0fmt=%u depthfmt=%u stencilfmt=%u",
+             stage ? stage : "unknown", static_cast<unsigned long long>(key.hash),
+             static_cast<unsigned long long>(sourceHash), key.tileFfpMode ? 1u : 0u,
+             key.tileFfpBaseColor ? 1u : 0u, key.argbufHybridMode ? 1u : 0u,
+             key.argbufResourceArray ? 1u : 0u, static_cast<unsigned>(key.colorFormats[0]),
+             static_cast<unsigned>(key.depthFormat), static_cast<unsigned>(key.stencilFormat));
 }
 
 }  // namespace
 
-u64 makeShaderSourceDebugEnvKey(bool trimUnusedVaryings,
-                                bool forceFullscreenVertex,
-                                bool flipTranslatedVertexY,
-                                bool forceFragmentShaderColor,
-                                bool disableAlphaTest,
-                                bool disableFog,
-                                bool forceTextureWhite,
-                                u32 forceTextureWhiteSamplerMask,
-                                bool forceSampledDepthWhite,
-                                std::string_view fragmentMode,
-                                bool forcePixelVFlip,
-                                bool debugFfpUv,
-                                bool debugFfpTexture,
-                                bool debugFfpAlpha,
-                                bool probeFragmentlessKeepVSOut,
-                                bool airShaderBackend) noexcept {
+u64 makeShaderSourceDebugEnvKey(bool trimUnusedVaryings, bool forceFullscreenVertex,
+                                bool flipTranslatedVertexY, bool forceFragmentShaderColor,
+                                bool disableAlphaTest, bool disableFog, bool forceTextureWhite,
+                                u32 forceTextureWhiteSamplerMask, bool forceSampledDepthWhite,
+                                std::string_view fragmentMode, bool forcePixelVFlip,
+                                bool debugFfpUv, bool debugFfpTexture, bool debugFfpAlpha,
+                                bool probeFragmentlessKeepVSOut, bool airShaderBackend) noexcept {
   u64 hash = kFnvOffset;
   hash = mix(hash, kShaderDebugEnvSchemaVersion);
   hash = mix(hash, static_cast<u64>(trimUnusedVaryings));
@@ -493,8 +443,7 @@ u64 makeShaderSourceDebugEnvKey(bool trimUnusedVaryings,
   return hash;
 }
 
-u64 currentShaderSourceDebugEnvKey(
-    std::optional<bool> forceTextureWhiteOverride) noexcept {
+u64 currentShaderSourceDebugEnvKey(std::optional<bool> forceTextureWhiteOverride) noexcept {
   struct CachedKeys {
     u64 keyDefault;
     u64 keyForceWhiteFalse;
@@ -521,10 +470,9 @@ u64 currentShaderSourceDebugEnvKey(
     const bool airShaderBackend = shaders::useAirShaderBackend();
     auto compute = [&](bool forceTextureWhite) noexcept {
       return makeShaderSourceDebugEnvKey(
-          trimUnusedVaryings, forceFullscreenVertex, flipVertexY,
-          forceFragmentColor, disableAlphaTest, disableFog,
-          forceTextureWhite, forceTextureWhiteMask, forceSampledDepthWhite,
-          fragmentModeView, forcePixelVFlip, debugFfpUv, debugFfpTexture,
+          trimUnusedVaryings, forceFullscreenVertex, flipVertexY, forceFragmentColor,
+          disableAlphaTest, disableFog, forceTextureWhite, forceTextureWhiteMask,
+          forceSampledDepthWhite, fragmentModeView, forcePixelVFlip, debugFfpUv, debugFfpTexture,
           debugFfpAlpha, probeFragmentlessKeepVSOut, airShaderBackend);
     };
     const u64 keyFalse = compute(false);
@@ -567,9 +515,8 @@ ShaderVariantKey makeShaderVariantProbeKey(ShaderVariantKey key) noexcept {
   return key;
 }
 
-std::optional<detail::DrawShaderSources>
-detail::makeContainedDrawShaderSources(const drawshader::ShaderSourceContext& shaderSource,
-                                       u64 variantHash) {
+std::optional<detail::DrawShaderSources> detail::makeContainedDrawShaderSources(
+    const drawshader::ShaderSourceContext& shaderSource, u64 variantHash) {
   auto shaderHash = [](const core::ShaderRef& shader) {
     return shader.hash != 0 ? shader.hash : shader.bytecode.hash;
   };
@@ -596,13 +543,13 @@ detail::makeContainedDrawShaderSources(const drawshader::ShaderSourceContext& sh
   } catch (const std::exception& ex) {
     util::logf(util::LogLevel::Error, "dxmt9-pipeline-cache",
                "draw shader source generation failed: %s variant=0x%llx vs=0x%llx ps=0x%llx",
-               ex.what(),
-               static_cast<unsigned long long>(variantHash),
+               ex.what(), static_cast<unsigned long long>(variantHash),
                static_cast<unsigned long long>(shaderHash(shaderSource.vertexShader)),
                static_cast<unsigned long long>(shaderHash(shaderSource.pixelShader)));
   } catch (...) {
     util::logf(util::LogLevel::Error, "dxmt9-pipeline-cache",
-               "draw shader source generation failed: unknown exception variant=0x%llx vs=0x%llx ps=0x%llx",
+               "draw shader source generation failed: unknown exception variant=0x%llx vs=0x%llx "
+               "ps=0x%llx",
                static_cast<unsigned long long>(variantHash),
                static_cast<unsigned long long>(shaderHash(shaderSource.vertexShader)),
                static_cast<unsigned long long>(shaderHash(shaderSource.pixelShader)));
@@ -613,8 +560,7 @@ detail::makeContainedDrawShaderSources(const drawshader::ShaderSourceContext& sh
 
 namespace {
 
-u64 hashFfpPixelBackendIdentity(const core::FfpPixelKey& key,
-                                bool includeAlphaTest) noexcept {
+u64 hashFfpPixelBackendIdentity(const core::FfpPixelKey& key, bool includeAlphaTest) noexcept {
   u64 hash = kFnvOffset;
   for (const auto& stage : key.stages) {
     hash = mix(hash, stage.colorOp);
@@ -640,8 +586,7 @@ u64 hashFfpPixelBackendIdentity(const core::FfpPixelKey& key,
 
 u64 detail::makeBackendShaderIdentityHash(const core::ShaderRef& shader,
                                           bool tileFfpMode) noexcept {
-  if (shader.kind != core::ShaderRef::Kind::FixedFunctionPixel ||
-      !shader.pixelKey.has_value()) {
+  if (shader.kind != core::ShaderRef::Kind::FixedFunctionPixel || !shader.pixelKey.has_value()) {
     return shader.hash;
   }
   // Portable FFP emits one alpha-test-capable source and reads the predicate
@@ -652,24 +597,17 @@ u64 detail::makeBackendShaderIdentityHash(const core::ShaderRef& shader,
 }
 
 template <typename StateOr>
-std::array<BlendAttachmentKey, core::kMaxRenderTargets>
-makeBlendAttachmentKeysImpl(StateOr&& stateOr,
-                            bool forceVisibleDraw,
-                            bool disableAlphaBlend) {
+std::array<BlendAttachmentKey, core::kMaxRenderTargets> makeBlendAttachmentKeysImpl(
+    StateOr&& stateOr, bool forceVisibleDraw, bool disableAlphaBlend) {
   std::array<BlendAttachmentKey, core::kMaxRenderTargets> blendAttachments{};
-  const bool blendEnabled =
-      !forceVisibleDraw &&
-      !(probeDisableAlphaBlendEnabled() || disableAlphaBlend) &&
-      stateOr(core::RS_ALPHABLEND_ENABLE, 0u) != 0;
-  const bool separateAlphaBlend =
-      stateOr(core::RS_SEPARATE_ALPHA_BLEND_ENABLE, 0u) != 0;
-  const u32 rgbBlendOperation =
-      stateOr(core::RS_BLEND_OP, static_cast<u32>(core::BlendOp::Add));
+  const bool blendEnabled = !forceVisibleDraw &&
+                            !(probeDisableAlphaBlendEnabled() || disableAlphaBlend) &&
+                            stateOr(core::RS_ALPHABLEND_ENABLE, 0u) != 0;
+  const bool separateAlphaBlend = stateOr(core::RS_SEPARATE_ALPHA_BLEND_ENABLE, 0u) != 0;
+  const u32 rgbBlendOperation = stateOr(core::RS_BLEND_OP, static_cast<u32>(core::BlendOp::Add));
   const u32 alphaBlendOperation =
-      separateAlphaBlend ? stateOr(core::RS_BLEND_OP_ALPHA, rgbBlendOperation)
-                         : rgbBlendOperation;
-  u32 sourceRGBBlendFactor =
-      stateOr(core::RS_SRC_BLEND, static_cast<u32>(core::BlendFactor::One));
+      separateAlphaBlend ? stateOr(core::RS_BLEND_OP_ALPHA, rgbBlendOperation) : rgbBlendOperation;
+  u32 sourceRGBBlendFactor = stateOr(core::RS_SRC_BLEND, static_cast<u32>(core::BlendFactor::One));
   u32 destinationRGBBlendFactor =
       stateOr(core::RS_DEST_BLEND, static_cast<u32>(core::BlendFactor::Zero));
   auto fixLegacyBothSrcAlpha = [](u32& src, u32& dst) {
@@ -685,10 +623,8 @@ makeBlendAttachmentKeysImpl(StateOr&& stateOr,
   u32 sourceAlphaBlendFactor = sourceRGBBlendFactor;
   u32 destinationAlphaBlendFactor = destinationRGBBlendFactor;
   if (separateAlphaBlend) {
-    sourceAlphaBlendFactor =
-        stateOr(core::RS_SRC_BLEND_ALPHA, sourceAlphaBlendFactor);
-    destinationAlphaBlendFactor =
-        stateOr(core::RS_DEST_BLEND_ALPHA, destinationAlphaBlendFactor);
+    sourceAlphaBlendFactor = stateOr(core::RS_SRC_BLEND_ALPHA, sourceAlphaBlendFactor);
+    destinationAlphaBlendFactor = stateOr(core::RS_DEST_BLEND_ALPHA, destinationAlphaBlendFactor);
     fixLegacyBothSrcAlpha(sourceAlphaBlendFactor, destinationAlphaBlendFactor);
   }
   constexpr std::array<u32, core::kMaxRenderTargets> kColorWriteSlots = {
@@ -707,26 +643,21 @@ makeBlendAttachmentKeysImpl(StateOr&& stateOr,
     blend.destinationRGBBlendFactor = destinationRGBBlendFactor;
     blend.sourceAlphaBlendFactor = sourceAlphaBlendFactor;
     blend.destinationAlphaBlendFactor = destinationAlphaBlendFactor;
-    blend.colorWriteMask =
-        forceVisibleDraw ? 0xfu : stateOr(kColorWriteSlots[i], 0xfu);
+    blend.colorWriteMask = forceVisibleDraw ? 0xfu : stateOr(kColorWriteSlots[i], 0xfu);
   }
   return blendAttachments;
 }
 
-std::array<BlendAttachmentKey, core::kMaxRenderTargets>
-detail::makeBlendAttachmentKeys(core::FlatDrawStateView state,
-                                bool forceVisibleDraw,
-                                bool disableAlphaBlend) {
+std::array<BlendAttachmentKey, core::kMaxRenderTargets> detail::makeBlendAttachmentKeys(
+    core::FlatDrawStateView state, bool forceVisibleDraw, bool disableAlphaBlend) {
   const auto& rs = state.hot->renderStates;
   return makeBlendAttachmentKeysImpl(
-      [&](u32 key, u32 fallback) { return core::flatStateOr(rs, key, fallback); },
-      forceVisibleDraw, disableAlphaBlend);
+      [&](u32 key, u32 fallback) { return core::flatStateOr(rs, key, fallback); }, forceVisibleDraw,
+      disableAlphaBlend);
 }
 
-std::array<BlendAttachmentKey, core::kMaxRenderTargets>
-detail::makeBlendAttachmentKeysFromRaw(std::span<const u32> renderStates,
-                                       bool forceVisibleDraw,
-                                       bool disableAlphaBlend) {
+std::array<BlendAttachmentKey, core::kMaxRenderTargets> detail::makeBlendAttachmentKeysFromRaw(
+    std::span<const u32> renderStates, bool forceVisibleDraw, bool disableAlphaBlend) {
   return makeBlendAttachmentKeysImpl(
       [&](u32 key, u32 fallback) {
         return key < renderStates.size() ? renderStates[key] : fallback;
@@ -734,8 +665,7 @@ detail::makeBlendAttachmentKeysFromRaw(std::span<const u32> renderStates,
       forceVisibleDraw, disableAlphaBlend);
 }
 
-BlendAttachmentKey detail::canonicalizeBlendAttachmentKey(
-    BlendAttachmentKey key) noexcept {
+BlendAttachmentKey detail::canonicalizeBlendAttachmentKey(BlendAttachmentKey key) noexcept {
   if (key.pixelFormat == 0u) {
     return BlendAttachmentKey{};
   }
@@ -750,8 +680,7 @@ BlendAttachmentKey detail::canonicalizeBlendAttachmentKey(
   return key;
 }
 
-ShaderVariantKey detail::makeFillPipelineKey(u32 pixelFormat,
-                                             u32 sampleCount) noexcept {
+ShaderVariantKey detail::makeFillPipelineKey(u32 pixelFormat, u32 sampleCount) noexcept {
   ShaderVariantKey key{};
   key.hash = kFnvOffset;
   key.hash = mix(key.hash, kFillPipelineKeyTag);
@@ -763,9 +692,9 @@ ShaderVariantKey detail::makeFillPipelineKey(u32 pixelFormat,
   return key;
 }
 
-ShaderVariantKey detail::makeDepthStencilClearPipelineKey(
-    u32 depthFormat, u32 stencilFormat, u32 sampleCount,
-    bool writeDepth, bool writeStencil) noexcept {
+ShaderVariantKey detail::makeDepthStencilClearPipelineKey(u32 depthFormat, u32 stencilFormat,
+                                                          u32 sampleCount, bool writeDepth,
+                                                          bool writeStencil) noexcept {
   constexpr u64 kDepthStencilClearPipelineKeyTag = 0x6473636c725f7073ull;
   ShaderVariantKey key{};
   key.hash = kFnvOffset;
@@ -784,8 +713,8 @@ ShaderVariantKey detail::makeDepthStencilClearPipelineKey(
   return key;
 }
 
-ShaderVariantKey detail::makeStretchPipelineKey(
-    const core::StretchRectDesc& stretch, u32 pixelFormat) noexcept {
+ShaderVariantKey detail::makeStretchPipelineKey(const core::StretchRectDesc& stretch,
+                                                u32 pixelFormat) noexcept {
   ShaderVariantKey key{};
   key.hash = stretch.linear ? 1u : 0u;
   key.textured = true;
@@ -824,8 +753,8 @@ std::size_t StencilFaceKeyHash::operator()(const StencilFaceKey& key) const noex
 
 std::size_t ShaderVariantKeyHash::operator()(const ShaderVariantKey& key) const noexcept {
   const bool measure = perf::enabled() && perf::psoCacheDiagnosticsEnabled();
-  const auto started = measure ? std::chrono::steady_clock::now()
-                               : std::chrono::steady_clock::time_point{};
+  const auto started =
+      measure ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   u64 hash = key.hash;
   hash = mix(hash, key.vertexSourceHash);
   hash = mix(hash, key.fragmentSourceHash);
@@ -904,9 +833,10 @@ std::size_t ShaderVariantKeyHash::operator()(const ShaderVariantKey& key) const 
   hash = mix(hash, key.depthFormat);
   hash = mix(hash, key.stencilFormat);
   if (measure) {
-    perf::countShaderVariantKeyHashCpuTime(static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now() - started).count()));
+    perf::countShaderVariantKeyHashCpuTime(
+        static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                       std::chrono::steady_clock::now() - started)
+                                       .count()));
   }
   return static_cast<std::size_t>(hash);
 }
@@ -938,7 +868,7 @@ std::size_t SamplerKeyHash::operator()(const SamplerKey& key) const noexcept {
 }
 
 WMT::Reference<WMT::DepthStencilState> Cache::depthStencilStateFor(WMT::Device& device,
-                                                                     const DepthStencilKey& key) {
+                                                                   const DepthStencilKey& key) {
   std::lock_guard lock(mutex);
   if (auto it = depth.find(key); it != depth.end()) {
     return it->second;
@@ -970,11 +900,9 @@ WMT::Reference<WMT::DepthStencilState> Cache::depthStencilStateFor(WMT::Device& 
   return it->second;
 }
 
-WMT::Reference<WMT::SamplerState>
-Cache::samplerStateFor(WMT::Reference<WMT::Device> device,
-                       const core::FlatStateSet<core::kMaxSamplerStates>& states,
-                       float lodMinClamp,
-                       bool supportArgumentBuffers) {
+WMT::Reference<WMT::SamplerState> Cache::samplerStateFor(
+    WMT::Reference<WMT::Device> device, const core::FlatStateSet<core::kMaxSamplerStates>& states,
+    float lodMinClamp, bool supportArgumentBuffers) {
   SamplerKey key{
       .states = states,
       .lodMinClampBits = std::bit_cast<u32>(lodMinClamp),
@@ -992,12 +920,9 @@ Cache::samplerStateFor(WMT::Reference<WMT::Device> device,
   return state;
 }
 
-std::shared_future<WMT::Reference<WMT::RenderPipelineState>>
-Cache::getOrBuildFillPipeline(WMT::Reference<WMT::Device> device,
-                                u32 pixelFormat,
-                                WMT::Reference<WMT::BinaryArchive>* archive,
-                                const std::string* archivePath,
-                                u32 sampleCount) {
+std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildFillPipeline(
+    WMT::Reference<WMT::Device> device, u32 pixelFormat,
+    WMT::Reference<WMT::BinaryArchive>* archive, const std::string* archivePath, u32 sampleCount) {
   (void)archivePath;
   const ShaderVariantKey key = detail::makeFillPipelineKey(pixelFormat, sampleCount);
   std::lock_guard lock(mutex);
@@ -1008,8 +933,10 @@ Cache::getOrBuildFillPipeline(WMT::Reference<WMT::Device> device,
   perf::countPipelineCacheMiss(perf::PipelineKind::Fill);
   const u32 sampleCountVal = key.sampleCount;
   auto shared = submitPipelineBuild([device, pixelFormat, sampleCountVal, archive]() mutable {
-    auto vsLib = shaders::makeLibrary(device, shaders::makeGenericVertexSource(shaders::makeHash("fill")));
-    auto fsLib = shaders::makeLibrary(device, shaders::makeFillFragmentSource(shaders::makeHash("fill")));
+    auto vsLib =
+        shaders::makeLibrary(device, shaders::makeGenericVertexSource(shaders::makeHash("fill")));
+    auto fsLib =
+        shaders::makeLibrary(device, shaders::makeFillFragmentSource(shaders::makeHash("fill")));
     if (!vsLib || !fsLib) {
       return WMT::Reference<WMT::RenderPipelineState>{};
     }
@@ -1034,9 +961,9 @@ Cache::getOrBuildFillPipeline(WMT::Reference<WMT::Device> device,
     if (pso) {
       @autoreleasepool {
         metal_direct::setPipelineLabelDirect(
-            pso, [NSString stringWithFormat:@"pso_fill_fmt%u_msaa%u",
-                                            static_cast<unsigned>(pixelFormat),
-                                            static_cast<unsigned>(sampleCountVal)]);
+            pso,
+            [NSString stringWithFormat:@"pso_fill_fmt%u_msaa%u", static_cast<unsigned>(pixelFormat),
+                                       static_cast<unsigned>(sampleCountVal)]);
       }
     }
     return pso;
@@ -1046,10 +973,11 @@ Cache::getOrBuildFillPipeline(WMT::Reference<WMT::Device> device,
 }
 
 std::shared_future<WMT::Reference<WMT::RenderPipelineState>>
-Cache::getOrBuildDepthStencilClearPipeline(
-    WMT::Reference<WMT::Device> device, u32 depthFormat,
-    u32 stencilFormat, u32 sampleCount, bool writeDepth, bool writeStencil,
-    WMT::Reference<WMT::BinaryArchive>* archive, const std::string* archivePath) {
+Cache::getOrBuildDepthStencilClearPipeline(WMT::Reference<WMT::Device> device, u32 depthFormat,
+                                           u32 stencilFormat, u32 sampleCount, bool writeDepth,
+                                           bool writeStencil,
+                                           WMT::Reference<WMT::BinaryArchive>* archive,
+                                           const std::string* archivePath) {
   (void)archivePath;
   const ShaderVariantKey key = detail::makeDepthStencilClearPipelineKey(
       depthFormat, stencilFormat, sampleCount, writeDepth, writeStencil);
@@ -1060,8 +988,7 @@ Cache::getOrBuildDepthStencilClearPipeline(
   }
   perf::countPipelineCacheMiss(perf::PipelineKind::Fill);
   const u32 sampleCountVal = key.sampleCount;
-  const auto source = shaders::makeDepthStencilClearFragmentSource(
-      writeDepth, key.hash);
+  const auto source = shaders::makeDepthStencilClearFragmentSource(writeDepth, key.hash);
   auto shared = submitPipelineBuild(
       [device, depthFormat, stencilFormat, sampleCountVal, source, archive]() mutable {
         auto vsLib = shaders::makeLibrary(
@@ -1103,12 +1030,9 @@ Cache::getOrBuildDepthStencilClearPipeline(
   return shared;
 }
 
-std::shared_future<WMT::Reference<WMT::RenderPipelineState>>
-Cache::getOrBuildStretchPipeline(WMT::Reference<WMT::Device> device,
-                                   const core::StretchRectDesc& stretch,
-                                   u32 pixelFormat,
-                                   WMT::Reference<WMT::BinaryArchive>* archive,
-                                   const std::string* archivePath) {
+std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildStretchPipeline(
+    WMT::Reference<WMT::Device> device, const core::StretchRectDesc& stretch, u32 pixelFormat,
+    WMT::Reference<WMT::BinaryArchive>* archive, const std::string* archivePath) {
   (void)archivePath;
   const ShaderVariantKey key = detail::makeStretchPipelineKey(stretch, pixelFormat);
   std::lock_guard lock(mutex);
@@ -1119,8 +1043,10 @@ Cache::getOrBuildStretchPipeline(WMT::Reference<WMT::Device> device,
   perf::countPipelineCacheMiss(perf::PipelineKind::Stretch);
   const u32 sampleCountVal = key.sampleCount;
   auto shared = submitPipelineBuild([device, sampleCountVal, pixelFormat, archive]() mutable {
-    auto vsLib = shaders::makeLibrary(device, shaders::makeTexturedVertexSource(shaders::makeHash("stretch")));
-    auto fsLib = shaders::makeLibrary(device, shaders::makeTexturedFragmentSource(shaders::makeHash("stretch")));
+    auto vsLib = shaders::makeLibrary(
+        device, shaders::makeTexturedVertexSource(shaders::makeHash("stretch")));
+    auto fsLib = shaders::makeLibrary(
+        device, shaders::makeTexturedFragmentSource(shaders::makeHash("stretch")));
     if (!vsLib || !fsLib) return WMT::Reference<WMT::RenderPipelineState>{};
     auto vs = metal_direct::newFunctionDirect(vsLib, "dxmt9_vs");
     auto fs = metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
@@ -1161,23 +1087,23 @@ void Cache::shutdown() noexcept {
   prefetchWaitCv_.wait(lock, [this] { return activePrefetches_ == 0u; });
 }
 
-WMT::Reference<WMT::RenderPipelineState>
-Cache::findCachedDrawPipeline(const ShaderVariantKey& key) {
+WMT::Reference<WMT::RenderPipelineState> Cache::findCachedDrawPipeline(
+    const ShaderVariantKey& key) {
   const auto probeKey = makeShaderVariantProbeKey(key);
   std::lock_guard lock(mutex);
   const auto probe = drawProbe.find(probeKey);
   if (probe == drawProbe.end()) return {};
   const auto it = draw.find(probe->second);
   if (it == draw.end() || !it->second.future.valid() ||
-      it->second.future.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return {};
+      it->second.future.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+    return {};
   if (perf::psoCacheDiagnosticsEnabled())
     perf::recordPsoCacheProbeLookup(perf::PsoCacheLookupDisposition::Hit);
   perf::countPipelineCacheHit(perf::PipelineKind::Draw);
   return it->second.future.get();
 }
 
-bool Cache::prefetchDrawPipeline(WMT::Reference<WMT::Device> device,
-                                 const ShaderVariantKey& key,
+bool Cache::prefetchDrawPipeline(WMT::Reference<WMT::Device> device, const ShaderVariantKey& key,
                                  drawshader::ShaderSourceContext shaderSource,
                                  WMT::Reference<WMT::BinaryArchive>* archive) {
   if (synchronousPsoCompileEnabled() || !device || !alive_->load(std::memory_order_acquire)) {
@@ -1212,26 +1138,21 @@ bool Cache::prefetchDrawPipeline(WMT::Reference<WMT::Device> device,
   auto guard = std::make_shared<PrefetchScopeGuard>(PrefetchScopeGuard{this});
   auto alive = alive_;
   return pipelineCompileQueue().trySubmitPrefetch(
-      [this, alive = std::move(alive), guard = std::move(guard),
-       device = std::move(device), key,
-       shaderSource = std::move(shaderSource),
-       archiveCopy = std::move(archiveCopy)]() mutable {
+      [this, alive = std::move(alive), guard = std::move(guard), device = std::move(device), key,
+       shaderSource = std::move(shaderSource), archiveCopy = std::move(archiveCopy)]() mutable {
         (void)guard;
         if (!alive->load(std::memory_order_acquire)) {
           return;
         }
-        (void)getOrBuildDrawPipeline(
-            std::move(device), key, std::move(shaderSource),
-            archiveCopy ? &archiveCopy : nullptr, nullptr);
+        (void)getOrBuildDrawPipeline(std::move(device), key, std::move(shaderSource),
+                                     archiveCopy ? &archiveCopy : nullptr, nullptr);
       });
 }
 
-std::shared_future<WMT::Reference<WMT::RenderPipelineState>>
-Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
-                                const ShaderVariantKey& key,
-                                drawshader::ShaderSourceContext shaderSource,
-                                WMT::Reference<WMT::BinaryArchive>* archive,
-                                const std::string* archivePath) {
+std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDrawPipeline(
+    WMT::Reference<WMT::Device> device, const ShaderVariantKey& key,
+    drawshader::ShaderSourceContext shaderSource, WMT::Reference<WMT::BinaryArchive>* archive,
+    const std::string* archivePath) {
   (void)archivePath;
   const bool diagnose = perf::psoCacheDiagnosticsEnabled();
   const ShaderVariantKey probeKey = makeShaderVariantProbeKey(key);
@@ -1240,19 +1161,16 @@ Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
     if (auto probe = this->drawProbe.find(probeKey); probe != this->drawProbe.end()) {
       if (auto it = this->draw.find(probe->second); it != this->draw.end()) {
         if (diagnose) {
-          perf::recordPsoCacheProbeLookup(
-              perf::PsoCacheLookupDisposition::Hit);
+          perf::recordPsoCacheProbeLookup(perf::PsoCacheLookupDisposition::Hit);
         }
         perf::countPipelineCacheHit(perf::PipelineKind::Draw);
         return it->second.future;
       }
       if (diagnose) {
-        perf::recordPsoCacheProbeLookup(
-            perf::PsoCacheLookupDisposition::Stale);
+        perf::recordPsoCacheProbeLookup(perf::PsoCacheLookupDisposition::Stale);
       }
     } else if (diagnose) {
-      perf::recordPsoCacheProbeLookup(
-          perf::PsoCacheLookupDisposition::Miss);
+      perf::recordPsoCacheProbeLookup(perf::PsoCacheLookupDisposition::Miss);
     }
   }
 
@@ -1308,16 +1226,14 @@ Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
     try {
       tileSource = ffp::makeFfpTilePixelSource(psKey, shaderSource, key.colorFormats[0]);
       if (diagnose) {
-        perf::recordPsoCacheSourceGeneration(/*success=*/true,
-                                             tileSource.size());
+        perf::recordPsoCacheSourceGeneration(/*success=*/true, tileSource.size());
       }
     } catch (const std::exception& ex) {
       if (diagnose) {
         perf::recordPsoCacheSourceGeneration(/*success=*/false, 0u);
       }
       util::logf(util::LogLevel::Error, "dxmt9-pipeline-cache",
-                 "tile shader source generation failed: %s variant=0x%llx",
-                 ex.what(),
+                 "tile shader source generation failed: %s variant=0x%llx", ex.what(),
                  static_cast<unsigned long long>(key.hash));
       perf::countPipelineBuildFailDraw();
       return makeReadyPipelineFuture();
@@ -1336,77 +1252,71 @@ Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
     std::lock_guard lock(mutex);
     if (auto it = this->draw.find(sourceKey); it != this->draw.end()) {
       if (diagnose) {
-        perf::recordPsoCacheFinalLookup(
-            perf::PsoCacheLookupDisposition::Hit,
-            /*hitAfterSource=*/true);
+        perf::recordPsoCacheFinalLookup(perf::PsoCacheLookupDisposition::Hit,
+                                        /*hitAfterSource=*/true);
       }
       this->drawProbe[probeKey] = sourceKey;
       perf::countPipelineCacheHit(perf::PipelineKind::Draw);
       return it->second.future;
     }
     if (diagnose) {
-      perf::recordPsoCacheFinalLookup(
-          perf::PsoCacheLookupDisposition::Miss,
-          /*hitAfterSource=*/false);
+      perf::recordPsoCacheFinalLookup(perf::PsoCacheLookupDisposition::Miss,
+                                      /*hitAfterSource=*/false);
     }
     auto tileLibrary =
         getOrSubmitSourceLibraryLocked(*this, device, sourceKey.tileSourceHash, tileSource);
     perf::countPipelineCacheMiss(perf::PipelineKind::Draw);
-    auto shared = submitPipelineBuild(
-        [device, sourceKey, tileLibrary, archive]() mutable {
-          auto tileLib = tileLibrary.get();
-          if (!tileLib) {
-            countPipelineBuildFailure(PipelineBuildFailureStage::Library);
-            logPipelineBuildFailureOnce("tile-library", sourceKey, sourceKey.tileSourceHash);
-            return WMT::Reference<WMT::RenderPipelineState>{};
-          }
-          auto tileFn = metal_direct::newFunctionDirect(tileLib, "ffp_tile");
-          if (!tileFn) {
-            countPipelineBuildFailure(PipelineBuildFailureStage::Function);
-            logPipelineBuildFailureOnce("tile-function", sourceKey, sourceKey.tileSourceHash);
-            return WMT::Reference<WMT::RenderPipelineState>{};
-          }
-          WMTTileRenderPipelineDescriptor desc{};
-          desc.tile_function = tileFn.handle;
-          desc.raster_sample_count = std::max(1u, sourceKey.sampleCount);
-          desc.threadgroup_size_matches_tile_size = 1u;
-          desc.max_total_threads_per_threadgroup = 0u;
-          std::uint32_t attachmentCount = 0;
-          for (std::size_t i = 0; i < core::kMaxRenderTargets && i < 8; ++i) {
-            desc.color_attachment_pixel_formats[i] =
-                static_cast<WMTPixelFormat>(sourceKey.colorFormats[i]);
-            if (sourceKey.colorFormats[i] != 0u) {
-              attachmentCount = static_cast<std::uint32_t>(i + 1u);
-            }
-          }
-          for (std::size_t i = core::kMaxRenderTargets; i < 8; ++i) {
-            desc.color_attachment_pixel_formats[i] = WMTPixelFormatInvalid;
-          }
-          desc.color_attachment_count = attachmentCount;
-          perf::countPipelineBuild(perf::PipelineKind::Draw);
-          perf::countColdCompileAfterWarm();
-          traceDrawPipelineBuild("before-tile-pso",
-                                 sourceKey,
-                                 sourceKey.tileSourceHash);
-          auto pso = metal_direct::newTileRenderPipelineStateDirect(device, desc);
-          traceDrawPipelineBuild(pso ? "after-tile-pso-ok" : "after-tile-pso-fail",
-                                 sourceKey,
-                                 sourceKey.tileSourceHash);
-          if (!pso) {
-            countPipelineBuildFailure(PipelineBuildFailureStage::Pso);
-            logPipelineBuildFailureOnce("tile-pso", sourceKey, sourceKey.tileSourceHash);
-          }
-          if (pso) {
-            @autoreleasepool {
-              metal_direct::setPipelineLabelDirect(
-                  pso, [NSString stringWithFormat:@"pso_tile_ffp_h0x%llx_color0fmt%u",
-                                                  static_cast<unsigned long long>(sourceKey.hash),
-                                                  static_cast<unsigned>(sourceKey.colorFormats[0])]);
-            }
-          }
-          (void)archive;
-          return pso;
-        });
+    auto shared = submitPipelineBuild([device, sourceKey, tileLibrary, archive]() mutable {
+      auto tileLib = tileLibrary.get();
+      if (!tileLib) {
+        countPipelineBuildFailure(PipelineBuildFailureStage::Library);
+        logPipelineBuildFailureOnce("tile-library", sourceKey, sourceKey.tileSourceHash);
+        return WMT::Reference<WMT::RenderPipelineState>{};
+      }
+      auto tileFn = metal_direct::newFunctionDirect(tileLib, "ffp_tile");
+      if (!tileFn) {
+        countPipelineBuildFailure(PipelineBuildFailureStage::Function);
+        logPipelineBuildFailureOnce("tile-function", sourceKey, sourceKey.tileSourceHash);
+        return WMT::Reference<WMT::RenderPipelineState>{};
+      }
+      WMTTileRenderPipelineDescriptor desc{};
+      desc.tile_function = tileFn.handle;
+      desc.raster_sample_count = std::max(1u, sourceKey.sampleCount);
+      desc.threadgroup_size_matches_tile_size = 1u;
+      desc.max_total_threads_per_threadgroup = 0u;
+      std::uint32_t attachmentCount = 0;
+      for (std::size_t i = 0; i < core::kMaxRenderTargets && i < 8; ++i) {
+        desc.color_attachment_pixel_formats[i] =
+            static_cast<WMTPixelFormat>(sourceKey.colorFormats[i]);
+        if (sourceKey.colorFormats[i] != 0u) {
+          attachmentCount = static_cast<std::uint32_t>(i + 1u);
+        }
+      }
+      for (std::size_t i = core::kMaxRenderTargets; i < 8; ++i) {
+        desc.color_attachment_pixel_formats[i] = WMTPixelFormatInvalid;
+      }
+      desc.color_attachment_count = attachmentCount;
+      perf::countPipelineBuild(perf::PipelineKind::Draw);
+      perf::countColdCompileAfterWarm();
+      traceDrawPipelineBuild("before-tile-pso", sourceKey, sourceKey.tileSourceHash);
+      auto pso = metal_direct::newTileRenderPipelineStateDirect(device, desc);
+      traceDrawPipelineBuild(pso ? "after-tile-pso-ok" : "after-tile-pso-fail", sourceKey,
+                             sourceKey.tileSourceHash);
+      if (!pso) {
+        countPipelineBuildFailure(PipelineBuildFailureStage::Pso);
+        logPipelineBuildFailureOnce("tile-pso", sourceKey, sourceKey.tileSourceHash);
+      }
+      if (pso) {
+        @autoreleasepool {
+          metal_direct::setPipelineLabelDirect(
+              pso, [NSString stringWithFormat:@"pso_tile_ffp_h0x%llx_color0fmt%u",
+                                              static_cast<unsigned long long>(sourceKey.hash),
+                                              static_cast<unsigned>(sourceKey.colorFormats[0])]);
+        }
+      }
+      (void)archive;
+      return pso;
+    });
     auto [it, inserted] = this->draw.emplace(sourceKey, Entry{shared});
     if (inserted) {
       observeFinalPsoInsertion(sourceKey);
@@ -1421,10 +1331,10 @@ Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
       !key.fragmentlessDepthOnly &&
       shaderSource.vertexShader.kind == core::ShaderRef::Kind::Bytecode &&
       shaderSource.pixelShader.kind == core::ShaderRef::Kind::Bytecode) {
-    auto vsDec = translator::detail_::translateD3DBytecodeToSpirv(
-        shaderSource.vertexShader, true, shaderSource);
-    auto fsDec = translator::detail_::translateD3DBytecodeToSpirv(
-        shaderSource.pixelShader, false, shaderSource);
+    auto vsDec = translator::detail_::translateD3DBytecodeToSpirv(shaderSource.vertexShader, true,
+                                                                  shaderSource);
+    auto fsDec = translator::detail_::translateD3DBytecodeToSpirv(shaderSource.pixelShader, false,
+                                                                  shaderSource);
     auto vsIr = ir::lowerD3dbcToSsaIr(vsDec);
     auto fsIr = ir::lowerD3dbcToSsaIr(fsDec);
     if (ir::verifyIr(vsIr).ok && ir::verifyIr(fsIr).ok) {
@@ -1435,10 +1345,8 @@ Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
       airShaderSource.useFunctionConstants = false;
       ir::lowerRuntimeAbi(vsIr, &vsDec, airShaderSource);
       ir::lowerRuntimeAbi(fsIr, &fsDec, airShaderSource);
-      auto vsAir = air::emitSsaIrToMetallib(
-          vsIr, {.abiMode = air::AirAbiMode::RuntimeDirect});
-      auto fsAir = air::emitSsaIrToMetallib(
-          fsIr, {.abiMode = air::AirAbiMode::RuntimeDirect});
+      auto vsAir = air::emitSsaIrToMetallib(vsIr, {.abiMode = air::AirAbiMode::RuntimeDirect});
+      auto fsAir = air::emitSsaIrToMetallib(fsIr, {.abiMode = air::AirAbiMode::RuntimeDirect});
       if (vsAir.ok && fsAir.ok) {
         airVsResult = std::move(vsAir);
         airFsResult = std::move(fsAir);
@@ -1450,11 +1358,11 @@ Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
   WMT::Reference<WMT::Library> preloadedAirFsLib{};
   if (airVsResult && airFsResult) {
     std::lock_guard lock(mutex);
-    preloadedAirVsLib = getOrLoadAirLibraryLocked(
-        *this, device, airVsResult->hash, airVsResult->metallibBytes);
+    preloadedAirVsLib =
+        getOrLoadAirLibraryLocked(*this, device, airVsResult->hash, airVsResult->metallibBytes);
     if (preloadedAirVsLib) {
-      preloadedAirFsLib = getOrLoadAirLibraryLocked(
-          *this, device, airFsResult->hash, airFsResult->metallibBytes);
+      preloadedAirFsLib =
+          getOrLoadAirLibraryLocked(*this, device, airFsResult->hash, airFsResult->metallibBytes);
     }
     if (preloadedAirVsLib && preloadedAirFsLib) {
       sourceKey.airBackend = true;
@@ -1483,25 +1391,22 @@ Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
     sourceKey.fragmentSourceHash = sources->fragmentHash;
   } else if (diagnose) {
     perf::recordPsoCacheSourceGeneration(
-        /*success=*/true,
-        airVsResult->metallibBytes.size() + airFsResult->metallibBytes.size());
+        /*success=*/true, airVsResult->metallibBytes.size() + airFsResult->metallibBytes.size());
   }
   {
     std::lock_guard lock(mutex);
     if (auto it = this->draw.find(sourceKey); it != this->draw.end()) {
       if (diagnose) {
-        perf::recordPsoCacheFinalLookup(
-            perf::PsoCacheLookupDisposition::Hit,
-            /*hitAfterSource=*/true);
+        perf::recordPsoCacheFinalLookup(perf::PsoCacheLookupDisposition::Hit,
+                                        /*hitAfterSource=*/true);
       }
       this->drawProbe[probeKey] = sourceKey;
       perf::countPipelineCacheHit(perf::PipelineKind::Draw);
       return it->second.future;
     }
     if (diagnose) {
-      perf::recordPsoCacheFinalLookup(
-          perf::PsoCacheLookupDisposition::Miss,
-          /*hitAfterSource=*/false);
+      perf::recordPsoCacheFinalLookup(perf::PsoCacheLookupDisposition::Miss,
+                                      /*hitAfterSource=*/false);
     }
     std::shared_future<WMT::Reference<WMT::Library>> vertexLibrary;
     std::shared_future<WMT::Reference<WMT::Library>> fragmentLibrary;
@@ -1528,204 +1433,191 @@ Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
             : std::nullopt;
     if (useAsyncDirect) {
       if (archive && !archiveSnapshot && archive_prewarm::archiveLoadInFlight()) {
-        archive_prewarm::queueArchiveBackfill(
-            [device, sourceKey, vertexLibrary, fragmentLibrary, archive, vdOpt]() mutable {
-              if (!archive || !*archive) return;
-              auto vsLib = vertexLibrary.get();
-              WMT::Reference<WMT::Library> fsLib{};
-              if (!sourceKey.fragmentlessDepthOnly) fsLib = fragmentLibrary.get();
-              if (!vsLib || (!sourceKey.fragmentlessDepthOnly && !fsLib)) return;
-              auto vs = metal_direct::newFunctionDirect(vsLib, "dxmt9_vs");
-              WMT::Reference<WMT::Function> fs{};
-              if (!sourceKey.fragmentlessDepthOnly) {
-                const metal_direct::FragmentFunctionConstants fc{
-                    .x8AlphaOneTextureMask = sourceKey.x8AlphaOneTextureMask,
-                    .alphaTestActive = sourceKey.alphaTestActive,
-                    .fogActive = sourceKey.fogActive,
-                };
-                fs = (!sourceKey.airBackend && !sourceKey.tileFfpMode && !sourceKey.tileFfpBaseColor)
-                         ? metal_direct::newFunctionWithConstantsDirect(fsLib, "dxmt9_fs", fc)
-                         : metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
-              }
-              if (!vs || (!sourceKey.fragmentlessDepthOnly && !fs)) return;
-              WMTRenderPipelineInfo info{};
-              fillDrawRenderPipelineInfo(
-                  info, sourceKey, vs.handle,
-                  sourceKey.fragmentlessDepthOnly ? NULL_OBJECT_HANDLE : fs.handle);
-              bool archiveHit = false;
-              auto pso = compileRenderPipelineWithArchiveLookup(
-                  device, info, WMT::BinaryArchive{(*archive).handle}, archiveHit,
-                  vdOpt ? &*vdOpt : nullptr);
-              if (pso && !archiveHit) {
-                archive_prewarm::noteArchiveEntryCompiled();
-              }
-            });
+        archive_prewarm::queueArchiveBackfill([device, sourceKey, vertexLibrary, fragmentLibrary,
+                                               archive, vdOpt]() mutable {
+          if (!archive || !*archive) return;
+          auto vsLib = vertexLibrary.get();
+          WMT::Reference<WMT::Library> fsLib{};
+          if (!sourceKey.fragmentlessDepthOnly) fsLib = fragmentLibrary.get();
+          if (!vsLib || (!sourceKey.fragmentlessDepthOnly && !fsLib)) return;
+          auto vs = metal_direct::newFunctionDirect(vsLib, "dxmt9_vs");
+          WMT::Reference<WMT::Function> fs{};
+          if (!sourceKey.fragmentlessDepthOnly) {
+            const metal_direct::FragmentFunctionConstants fc{
+                .x8AlphaOneTextureMask = sourceKey.x8AlphaOneTextureMask,
+                .alphaTestActive = sourceKey.alphaTestActive,
+                .fogActive = sourceKey.fogActive,
+            };
+            fs = (!sourceKey.airBackend && !sourceKey.tileFfpMode && !sourceKey.tileFfpBaseColor)
+                     ? metal_direct::newFunctionWithConstantsDirect(fsLib, "dxmt9_fs", fc)
+                     : metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
+          }
+          if (!vs || (!sourceKey.fragmentlessDepthOnly && !fs)) return;
+          WMTRenderPipelineInfo info{};
+          fillDrawRenderPipelineInfo(
+              info, sourceKey, vs.handle,
+              sourceKey.fragmentlessDepthOnly ? NULL_OBJECT_HANDLE : fs.handle);
+          bool archiveHit = false;
+          auto pso = compileRenderPipelineWithArchiveLookup(device, info,
+                                                            WMT::BinaryArchive{(*archive).handle},
+                                                            archiveHit, vdOpt ? &*vdOpt : nullptr);
+          if (pso && !archiveHit) {
+            archive_prewarm::noteArchiveEntryCompiled();
+          }
+        });
       }
-      auto promise =
-          std::make_shared<std::promise<WMT::Reference<WMT::RenderPipelineState>>>();
+      auto promise = std::make_shared<std::promise<WMT::Reference<WMT::RenderPipelineState>>>();
       shared = promise->get_future().share();
-      pipelineCompileQueue().submitDetached(
-          [device, sourceKey, vertexLibrary, fragmentLibrary, archiveSnapshot, vdOpt,
-           promise = std::move(promise)]() mutable {
-            auto vsLib = vertexLibrary.get();
-            WMT::Reference<WMT::Library> fsLib{};
-            if (!sourceKey.fragmentlessDepthOnly) {
-              fsLib = fragmentLibrary.get();
-            }
-            if (!vsLib || (!sourceKey.fragmentlessDepthOnly && !fsLib)) {
-              countPipelineBuildFailure(PipelineBuildFailureStage::Library);
-              logPipelineBuildFailureOnce(!vsLib ? "vertex-library" : "fragment-library",
-                                          sourceKey,
-                                          !vsLib ? sourceKey.vertexSourceHash
-                                                 : sourceKey.fragmentSourceHash);
-              promise->set_value({});
-              return;
-            }
-            auto vs = metal_direct::newFunctionDirect(vsLib, "dxmt9_vs");
-            WMT::Reference<WMT::Function> fs{};
-            if (!sourceKey.fragmentlessDepthOnly) {
-              const metal_direct::FragmentFunctionConstants fc{
-                  .x8AlphaOneTextureMask = sourceKey.x8AlphaOneTextureMask,
-                  .alphaTestActive = sourceKey.alphaTestActive,
-                  .fogActive = sourceKey.fogActive,
-              };
-              fs = (!sourceKey.airBackend && !sourceKey.tileFfpMode && !sourceKey.tileFfpBaseColor)
-                       ? metal_direct::newFunctionWithConstantsDirect(fsLib, "dxmt9_fs", fc)
-                       : metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
-            }
-            if (!vs || (!sourceKey.fragmentlessDepthOnly && !fs)) {
-              countPipelineBuildFailure(PipelineBuildFailureStage::Function);
-              logPipelineBuildFailureOnce(!vs ? "vertex-function" : "fragment-function",
-                                          sourceKey,
-                                          !vs ? sourceKey.vertexSourceHash
-                                              : sourceKey.fragmentSourceHash);
-              promise->set_value({});
-              return;
-            }
-            WMTRenderPipelineInfo info{};
-            fillDrawRenderPipelineInfo(
-                info, sourceKey, vs.handle,
-                sourceKey.fragmentlessDepthOnly ? NULL_OBJECT_HANDLE : fs.handle);
-            perf::countPipelineBuild(perf::PipelineKind::Draw);
-            traceDrawPipelineBuild("before-render-pso",
-                                   sourceKey,
-                                   sourceKey.vertexSourceHash ^
-                                       (sourceKey.fragmentSourceHash << 1u));
-            metal_async::compileRenderPipelineAsync(
-                device, std::move(vs), std::move(fs), info, archiveSnapshot,
-                [sourceKey, promise = std::move(promise)](
-                    WMT::Reference<WMT::RenderPipelineState> pso, bool archiveHit) mutable {
-                  if (!archiveHit) {
-                    perf::countColdCompileAfterWarm();
-                    if (pso) {
-                      archive_prewarm::noteArchiveEntryCompiled();
-                    }
-                  }
-                  traceDrawPipelineBuild(
-                      pso ? "after-render-pso-ok" : "after-render-pso-fail",
-                      sourceKey,
-                      sourceKey.vertexSourceHash ^
-                          (sourceKey.fragmentSourceHash << 1u));
-                  if (!pso) {
-                    countPipelineBuildFailure(PipelineBuildFailureStage::Pso);
-                    logPipelineBuildFailureOnce("render-pso", sourceKey,
-                                                sourceKey.vertexSourceHash ^
-                                                    (sourceKey.fragmentSourceHash << 1u));
-                  } else {
-                    @autoreleasepool {
-                      metal_direct::setPipelineLabelDirect(
-                          pso, [NSString stringWithFormat:
-                                             @"pso_draw_h0x%llx_vso0x%03x_msaa%u_color0fmt%u",
-                                             static_cast<unsigned long long>(sourceKey.hash),
-                                             static_cast<unsigned>(sourceKey.vsOutLayoutKey),
-                                             static_cast<unsigned>(std::max(1u, sourceKey.sampleCount)),
-                                             static_cast<unsigned>(sourceKey.colorFormats[0])]);
-                    }
-                  }
-                  promise->set_value(std::move(pso));
-                },
-                vdOpt);
-          });
+      pipelineCompileQueue().submitDetached([device, sourceKey, vertexLibrary, fragmentLibrary,
+                                             archiveSnapshot, vdOpt,
+                                             promise = std::move(promise)]() mutable {
+        auto vsLib = vertexLibrary.get();
+        WMT::Reference<WMT::Library> fsLib{};
+        if (!sourceKey.fragmentlessDepthOnly) {
+          fsLib = fragmentLibrary.get();
+        }
+        if (!vsLib || (!sourceKey.fragmentlessDepthOnly && !fsLib)) {
+          countPipelineBuildFailure(PipelineBuildFailureStage::Library);
+          logPipelineBuildFailureOnce(
+              !vsLib ? "vertex-library" : "fragment-library", sourceKey,
+              !vsLib ? sourceKey.vertexSourceHash : sourceKey.fragmentSourceHash);
+          promise->set_value({});
+          return;
+        }
+        auto vs = metal_direct::newFunctionDirect(vsLib, "dxmt9_vs");
+        WMT::Reference<WMT::Function> fs{};
+        if (!sourceKey.fragmentlessDepthOnly) {
+          const metal_direct::FragmentFunctionConstants fc{
+              .x8AlphaOneTextureMask = sourceKey.x8AlphaOneTextureMask,
+              .alphaTestActive = sourceKey.alphaTestActive,
+              .fogActive = sourceKey.fogActive,
+          };
+          fs = (!sourceKey.airBackend && !sourceKey.tileFfpMode && !sourceKey.tileFfpBaseColor)
+                   ? metal_direct::newFunctionWithConstantsDirect(fsLib, "dxmt9_fs", fc)
+                   : metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
+        }
+        if (!vs || (!sourceKey.fragmentlessDepthOnly && !fs)) {
+          countPipelineBuildFailure(PipelineBuildFailureStage::Function);
+          logPipelineBuildFailureOnce(
+              !vs ? "vertex-function" : "fragment-function", sourceKey,
+              !vs ? sourceKey.vertexSourceHash : sourceKey.fragmentSourceHash);
+          promise->set_value({});
+          return;
+        }
+        WMTRenderPipelineInfo info{};
+        fillDrawRenderPipelineInfo(
+            info, sourceKey, vs.handle,
+            sourceKey.fragmentlessDepthOnly ? NULL_OBJECT_HANDLE : fs.handle);
+        perf::countPipelineBuild(perf::PipelineKind::Draw);
+        traceDrawPipelineBuild("before-render-pso", sourceKey,
+                               sourceKey.vertexSourceHash ^ (sourceKey.fragmentSourceHash << 1u));
+        metal_async::compileRenderPipelineAsync(
+            device, std::move(vs), std::move(fs), info, archiveSnapshot,
+            [sourceKey, promise = std::move(promise)](WMT::Reference<WMT::RenderPipelineState> pso,
+                                                      bool archiveHit) mutable {
+              if (!archiveHit) {
+                perf::countColdCompileAfterWarm();
+                if (pso) {
+                  archive_prewarm::noteArchiveEntryCompiled();
+                }
+              }
+              traceDrawPipelineBuild(
+                  pso ? "after-render-pso-ok" : "after-render-pso-fail", sourceKey,
+                  sourceKey.vertexSourceHash ^ (sourceKey.fragmentSourceHash << 1u));
+              if (!pso) {
+                countPipelineBuildFailure(PipelineBuildFailureStage::Pso);
+                logPipelineBuildFailureOnce(
+                    "render-pso", sourceKey,
+                    sourceKey.vertexSourceHash ^ (sourceKey.fragmentSourceHash << 1u));
+              } else {
+                @autoreleasepool {
+                  metal_direct::setPipelineLabelDirect(
+                      pso,
+                      [NSString stringWithFormat:@"pso_draw_h0x%llx_vso0x%03x_msaa%u_color0fmt%u",
+                                                 static_cast<unsigned long long>(sourceKey.hash),
+                                                 static_cast<unsigned>(sourceKey.vsOutLayoutKey),
+                                                 static_cast<unsigned>(
+                                                     std::max(1u, sourceKey.sampleCount)),
+                                                 static_cast<unsigned>(sourceKey.colorFormats[0])]);
+                }
+              }
+              promise->set_value(std::move(pso));
+            },
+            vdOpt);
+      });
     } else {
-      shared = submitPipelineBuild(
-          [device, sourceKey, vertexLibrary, fragmentLibrary, archive, vdOpt]() mutable {
-            auto vsLib = vertexLibrary.get();
-            WMT::Reference<WMT::Library> fsLib{};
-            if (!sourceKey.fragmentlessDepthOnly) {
-              fsLib = fragmentLibrary.get();
-            }
-            if (!vsLib || (!sourceKey.fragmentlessDepthOnly && !fsLib)) {
-              countPipelineBuildFailure(PipelineBuildFailureStage::Library);
-              logPipelineBuildFailureOnce(!vsLib ? "vertex-library" : "fragment-library",
-                                          sourceKey,
-                                          !vsLib ? sourceKey.vertexSourceHash
-                                                 : sourceKey.fragmentSourceHash);
-              return WMT::Reference<WMT::RenderPipelineState>{};
-            }
-            auto vs = metal_direct::newFunctionDirect(vsLib, "dxmt9_vs");
-            WMT::Reference<WMT::Function> fs{};
-            if (!sourceKey.fragmentlessDepthOnly) {
-              const metal_direct::FragmentFunctionConstants fc{
-                  .x8AlphaOneTextureMask = sourceKey.x8AlphaOneTextureMask,
-                  .alphaTestActive = sourceKey.alphaTestActive,
-                  .fogActive = sourceKey.fogActive,
-              };
-              fs = (!sourceKey.airBackend && !sourceKey.tileFfpMode && !sourceKey.tileFfpBaseColor)
-                       ? metal_direct::newFunctionWithConstantsDirect(fsLib, "dxmt9_fs", fc)
-                       : metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
-            }
-            if (!vs || (!sourceKey.fragmentlessDepthOnly && !fs)) {
-              countPipelineBuildFailure(PipelineBuildFailureStage::Function);
-              logPipelineBuildFailureOnce(!vs ? "vertex-function" : "fragment-function",
-                                          sourceKey,
-                                          !vs ? sourceKey.vertexSourceHash
-                                              : sourceKey.fragmentSourceHash);
-              return WMT::Reference<WMT::RenderPipelineState>{};
-            }
-            WMTRenderPipelineInfo info{};
-            fillDrawRenderPipelineInfo(
-                info, sourceKey, vs.handle,
-                sourceKey.fragmentlessDepthOnly ? NULL_OBJECT_HANDLE : fs.handle);
-            perf::countPipelineBuild(perf::PipelineKind::Draw);
-            traceDrawPipelineBuild("before-render-pso",
-                                   sourceKey,
-                                   sourceKey.vertexSourceHash ^
-                                       (sourceKey.fragmentSourceHash << 1u));
-            WMT::BinaryArchive archiveRef =
-                (archive && *archive) ? WMT::BinaryArchive{(*archive).handle} : WMT::BinaryArchive{};
-            bool archiveHit = false;
-            auto pso = compileRenderPipelineWithArchiveLookup(
-                device, info, archiveRef, archiveHit,
-                vdOpt ? &*vdOpt : nullptr);
-            if (!archiveHit) {
-              perf::countColdCompileAfterWarm();
-              if (pso) {
-                archive_prewarm::noteArchiveEntryCompiled();
-              }
-            }
-            traceDrawPipelineBuild(pso ? "after-render-pso-ok" : "after-render-pso-fail",
-                                   sourceKey,
-                                   sourceKey.vertexSourceHash ^
-                                       (sourceKey.fragmentSourceHash << 1u));
-            if (!pso) {
-              countPipelineBuildFailure(PipelineBuildFailureStage::Pso);
-              logPipelineBuildFailureOnce("render-pso", sourceKey,
-                                          sourceKey.vertexSourceHash ^
-                                              (sourceKey.fragmentSourceHash << 1u));
-            }
-            if (pso) {
-              @autoreleasepool {
-                metal_direct::setPipelineLabelDirect(
-                    pso, [NSString stringWithFormat:
-                                       @"pso_draw_h0x%llx_vso0x%03x_msaa%u_color0fmt%u",
-                                       static_cast<unsigned long long>(sourceKey.hash),
-                                       static_cast<unsigned>(sourceKey.vsOutLayoutKey),
-                                       static_cast<unsigned>(std::max(1u, sourceKey.sampleCount)),
-                                       static_cast<unsigned>(sourceKey.colorFormats[0])]);
-              }
-            }
-            return pso;
-          });
+      shared = submitPipelineBuild([device, sourceKey, vertexLibrary, fragmentLibrary, archive,
+                                    vdOpt]() mutable {
+        auto vsLib = vertexLibrary.get();
+        WMT::Reference<WMT::Library> fsLib{};
+        if (!sourceKey.fragmentlessDepthOnly) {
+          fsLib = fragmentLibrary.get();
+        }
+        if (!vsLib || (!sourceKey.fragmentlessDepthOnly && !fsLib)) {
+          countPipelineBuildFailure(PipelineBuildFailureStage::Library);
+          logPipelineBuildFailureOnce(
+              !vsLib ? "vertex-library" : "fragment-library", sourceKey,
+              !vsLib ? sourceKey.vertexSourceHash : sourceKey.fragmentSourceHash);
+          return WMT::Reference<WMT::RenderPipelineState>{};
+        }
+        auto vs = metal_direct::newFunctionDirect(vsLib, "dxmt9_vs");
+        WMT::Reference<WMT::Function> fs{};
+        if (!sourceKey.fragmentlessDepthOnly) {
+          const metal_direct::FragmentFunctionConstants fc{
+              .x8AlphaOneTextureMask = sourceKey.x8AlphaOneTextureMask,
+              .alphaTestActive = sourceKey.alphaTestActive,
+              .fogActive = sourceKey.fogActive,
+          };
+          fs = (!sourceKey.airBackend && !sourceKey.tileFfpMode && !sourceKey.tileFfpBaseColor)
+                   ? metal_direct::newFunctionWithConstantsDirect(fsLib, "dxmt9_fs", fc)
+                   : metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
+        }
+        if (!vs || (!sourceKey.fragmentlessDepthOnly && !fs)) {
+          countPipelineBuildFailure(PipelineBuildFailureStage::Function);
+          logPipelineBuildFailureOnce(
+              !vs ? "vertex-function" : "fragment-function", sourceKey,
+              !vs ? sourceKey.vertexSourceHash : sourceKey.fragmentSourceHash);
+          return WMT::Reference<WMT::RenderPipelineState>{};
+        }
+        WMTRenderPipelineInfo info{};
+        fillDrawRenderPipelineInfo(
+            info, sourceKey, vs.handle,
+            sourceKey.fragmentlessDepthOnly ? NULL_OBJECT_HANDLE : fs.handle);
+        perf::countPipelineBuild(perf::PipelineKind::Draw);
+        traceDrawPipelineBuild("before-render-pso", sourceKey,
+                               sourceKey.vertexSourceHash ^ (sourceKey.fragmentSourceHash << 1u));
+        WMT::BinaryArchive archiveRef =
+            (archive && *archive) ? WMT::BinaryArchive{(*archive).handle} : WMT::BinaryArchive{};
+        bool archiveHit = false;
+        auto pso = compileRenderPipelineWithArchiveLookup(device, info, archiveRef, archiveHit,
+                                                          vdOpt ? &*vdOpt : nullptr);
+        if (!archiveHit) {
+          perf::countColdCompileAfterWarm();
+          if (pso) {
+            archive_prewarm::noteArchiveEntryCompiled();
+          }
+        }
+        traceDrawPipelineBuild(pso ? "after-render-pso-ok" : "after-render-pso-fail", sourceKey,
+                               sourceKey.vertexSourceHash ^ (sourceKey.fragmentSourceHash << 1u));
+        if (!pso) {
+          countPipelineBuildFailure(PipelineBuildFailureStage::Pso);
+          logPipelineBuildFailureOnce(
+              "render-pso", sourceKey,
+              sourceKey.vertexSourceHash ^ (sourceKey.fragmentSourceHash << 1u));
+        }
+        if (pso) {
+          @autoreleasepool {
+            metal_direct::setPipelineLabelDirect(
+                pso, [NSString stringWithFormat:@"pso_draw_h0x%llx_vso0x%03x_msaa%u_color0fmt%u",
+                                                static_cast<unsigned long long>(sourceKey.hash),
+                                                static_cast<unsigned>(sourceKey.vsOutLayoutKey),
+                                                static_cast<unsigned>(
+                                                    std::max(1u, sourceKey.sampleCount)),
+                                                static_cast<unsigned>(sourceKey.colorFormats[0])]);
+          }
+        }
+        return pso;
+      });
     }
     auto [it, inserted] = this->draw.emplace(sourceKey, Entry{shared});
     if (inserted) {
@@ -1736,16 +1628,16 @@ Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
   }
 }
 
-std::shared_future<WMT::Reference<WMT::RenderPipelineState>>
-buildPresentPipeline(WMT::Reference<WMT::Device> device, bool opaqueAlpha,
-                     WMT::Reference<WMT::BinaryArchive>* archive,
-                     const std::string* archivePath) {
+std::shared_future<WMT::Reference<WMT::RenderPipelineState>> buildPresentPipeline(
+    WMT::Reference<WMT::Device> device, bool opaqueAlpha,
+    WMT::Reference<WMT::BinaryArchive>* archive, const std::string* archivePath) {
   (void)archivePath;
   return submitPipelineBuild([device, opaqueAlpha, archive]() mutable {
-    auto vsLib = shaders::makeLibrary(device, shaders::makeTexturedVertexSource(shaders::makeHash("present")));
-    auto fsLib = shaders::makeLibrary(device, shaders::makeTexturedFragmentSource(
-                                          shaders::makeHash(opaqueAlpha ? "present-opaque" : "present"),
-                                          opaqueAlpha));
+    auto vsLib = shaders::makeLibrary(
+        device, shaders::makeTexturedVertexSource(shaders::makeHash("present")));
+    auto fsLib = shaders::makeLibrary(
+        device, shaders::makeTexturedFragmentSource(
+                    shaders::makeHash(opaqueAlpha ? "present-opaque" : "present"), opaqueAlpha));
     if (!vsLib || !fsLib) return WMT::Reference<WMT::RenderPipelineState>{};
     auto vs = metal_direct::newFunctionDirect(vsLib, "dxmt9_vs");
     auto fs = metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
@@ -1768,24 +1660,24 @@ buildPresentPipeline(WMT::Reference<WMT::Device> device, bool opaqueAlpha,
     if (pso) {
       @autoreleasepool {
         metal_direct::setPipelineLabelDirect(
-            pso, [NSString stringWithFormat:@"pso_present_%s",
-                                            opaqueAlpha ? "opaque" : "alpha"]);
+            pso, [NSString stringWithFormat:@"pso_present_%s", opaqueAlpha ? "opaque" : "alpha"]);
       }
     }
     return pso;
   });
 }
 
-std::shared_future<WMT::Reference<WMT::RenderPipelineState>>
-buildGammaApplyPresentPipeline(WMT::Reference<WMT::Device> device, bool opaqueAlpha,
-                               WMT::Reference<WMT::BinaryArchive>* archive,
-                               const std::string* archivePath) {
+std::shared_future<WMT::Reference<WMT::RenderPipelineState>> buildGammaApplyPresentPipeline(
+    WMT::Reference<WMT::Device> device, bool opaqueAlpha,
+    WMT::Reference<WMT::BinaryArchive>* archive, const std::string* archivePath) {
   (void)archivePath;
   return submitPipelineBuild([device, opaqueAlpha, archive]() mutable {
-    auto vsLib = shaders::makeLibrary(device, shaders::makeTexturedVertexSource(shaders::makeHash("present-gamma")));
-    auto fsLib = shaders::makeLibrary(device, shaders::makeGammaApplyFragmentSource(
-                                          shaders::makeHash(opaqueAlpha ? "present-gamma-opaque" : "present-gamma"),
-                                          opaqueAlpha));
+    auto vsLib = shaders::makeLibrary(
+        device, shaders::makeTexturedVertexSource(shaders::makeHash("present-gamma")));
+    auto fsLib = shaders::makeLibrary(
+        device, shaders::makeGammaApplyFragmentSource(
+                    shaders::makeHash(opaqueAlpha ? "present-gamma-opaque" : "present-gamma"),
+                    opaqueAlpha));
     if (!vsLib || !fsLib) return WMT::Reference<WMT::RenderPipelineState>{};
     auto vs = metal_direct::newFunctionDirect(vsLib, "dxmt9_vs");
     auto fs = metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
@@ -1808,8 +1700,8 @@ buildGammaApplyPresentPipeline(WMT::Reference<WMT::Device> device, bool opaqueAl
     if (pso) {
       @autoreleasepool {
         metal_direct::setPipelineLabelDirect(
-            pso, [NSString stringWithFormat:@"pso_present_gamma_%s",
-                                            opaqueAlpha ? "opaque" : "alpha"]);
+            pso,
+            [NSString stringWithFormat:@"pso_present_gamma_%s", opaqueAlpha ? "opaque" : "alpha"]);
       }
     }
     return pso;
@@ -1855,10 +1747,8 @@ TileFfpSelection classifyTileFfpForPass(core::FlatDrawStateView state, bool supp
   const auto& key = *shader.pixelShader.pixelKey;
   const auto& rs = state.hot->renderStates;
   if (state.hot->colorAttachments[0].sampleCount > 1u &&
-      core::flatStateOr(rs, core::RS_MULTISAMPLE_MASK, 0xffffffffu) !=
-          0xffffffffu) {
-    return TileFfpSelection{TileFfpDecision::Portable,
-                            TileFfpFallbackReason::UnsupportedState};
+      core::flatStateOr(rs, core::RS_MULTISAMPLE_MASK, 0xffffffffu) != 0xffffffffu) {
+    return TileFfpSelection{TileFfpDecision::Portable, TileFfpFallbackReason::UnsupportedState};
   }
   // RS_ALPHA_REF holds a 0..255 D3D9 byte. Normalize so the precision
   // boundary check uses the same float space as the shader.
@@ -1873,8 +1763,7 @@ TileFfpSelection classifyTileFfpForPass(core::FlatDrawStateView state, bool supp
   // selector stays consistent with the PSO key: the ATOC token and the ATI
   // A2M1 alias enable it; 0 / A2M0 / any other value leave it disabled.
   const u32 adaptiveTessY = core::flatStateOr(rs, core::RS_ADAPTIVETESS_Y, 0u);
-  const bool a2c =
-      adaptiveTessY == core::kFourCcAtoc || adaptiveTessY == core::kFourCcA2M1;
+  const bool a2c = adaptiveTessY == core::kFourCcAtoc || adaptiveTessY == core::kFourCcA2M1;
   auto eligibility = ffp::classifyTileFfpEligibility(key, alphaRefNorm, a2c);
   switch (eligibility) {
     case ffp::TileFfpEligibility::Eligible:
@@ -1912,14 +1801,12 @@ TileFfpSelection selectTileFfpForPass(core::FlatDrawStateView state, bool suppor
   return classifyTileFfpForPass(state, supportsApple3);
 }
 
-
 ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
-                                       std::span<const u32> colorFormats,
-                                       std::span<const BlendAttachmentKey> blendAttachments,
-                                       u32 depthFormat,
-                                       u32 stencilFormat,
-                                       std::optional<bool> forceTextureWhiteOverride,
-                                       bool tileFfpMode) {
+                                      std::span<const u32> colorFormats,
+                                      std::span<const BlendAttachmentKey> blendAttachments,
+                                      u32 depthFormat, u32 stencilFormat,
+                                      std::optional<bool> forceTextureWhiteOverride,
+                                      bool tileFfpMode) {
   const auto& hot = *state.hot;
   const auto& shader = state.shaderContext();
   const auto& vertexDecl = shader.vertexDecl;
@@ -1930,13 +1817,11 @@ ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
   key.sourceLayoutVersion = kShaderSourceLayoutVersion;
   key.debugEnvSchemaVersion = kShaderDebugEnvSchemaVersion;
   key.debugEnvKey = currentShaderSourceDebugEnvKey(forceTextureWhiteOverride);
-  const auto layout =
-      vertexShader.kind == core::ShaderRef::Kind::FixedFunctionVertex
-          ? ffp::decodeFixedFunctionVertexLayout(vertexDecl)
-          : std::optional<ffp::FixedFunctionVertexLayout>{};
+  const auto layout = vertexShader.kind == core::ShaderRef::Kind::FixedFunctionVertex
+                          ? ffp::decodeFixedFunctionVertexLayout(vertexDecl)
+                          : std::optional<ffp::FixedFunctionVertexLayout>{};
   const u64 layoutHash = layout ? layout->hash : ffp::hashVertexDeclaration(vertexDecl);
-  const u64 pixelBackendIdentity =
-      detail::makeBackendShaderIdentityHash(pixelShader, tileFfpMode);
+  const u64 pixelBackendIdentity = detail::makeBackendShaderIdentityHash(pixelShader, tileFfpMode);
   if (perf::psoCacheDiagnosticsEnabled()) {
     constexpr u64 kDiagnosticFnvOffset = 1469598103934665603ull;
     constexpr u64 kDiagnosticFnvPrime = 1099511628211ull;
@@ -1947,51 +1832,39 @@ ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
     u64 vertexElementLayoutHash =
         mixDiagnosticAxis(kDiagnosticFnvOffset, vertexDecl.elements.size());
     for (const auto& element : vertexDecl.elements) {
-      vertexElementLayoutHash =
-          mixDiagnosticAxis(vertexElementLayoutHash, element.stream);
-      vertexElementLayoutHash =
-          mixDiagnosticAxis(vertexElementLayoutHash, element.offset);
-      vertexElementLayoutHash =
-          mixDiagnosticAxis(vertexElementLayoutHash, element.type);
-      vertexElementLayoutHash =
-          mixDiagnosticAxis(vertexElementLayoutHash, element.method);
-      vertexElementLayoutHash =
-          mixDiagnosticAxis(vertexElementLayoutHash, element.usage);
-      vertexElementLayoutHash =
-          mixDiagnosticAxis(vertexElementLayoutHash, element.usageIndex);
+      vertexElementLayoutHash = mixDiagnosticAxis(vertexElementLayoutHash, element.stream);
+      vertexElementLayoutHash = mixDiagnosticAxis(vertexElementLayoutHash, element.offset);
+      vertexElementLayoutHash = mixDiagnosticAxis(vertexElementLayoutHash, element.type);
+      vertexElementLayoutHash = mixDiagnosticAxis(vertexElementLayoutHash, element.method);
+      vertexElementLayoutHash = mixDiagnosticAxis(vertexElementLayoutHash, element.usage);
+      vertexElementLayoutHash = mixDiagnosticAxis(vertexElementLayoutHash, element.usageIndex);
     }
     u64 extraStreamOffsetsHash = kDiagnosticFnvOffset;
     u64 extraStreamStridesHash = kDiagnosticFnvOffset;
     for (std::size_t stream = 1; stream < vertexDecl.streams.size(); ++stream) {
       extraStreamOffsetsHash =
-          mixDiagnosticAxis(extraStreamOffsetsHash,
-                            vertexDecl.streams[stream].offset);
+          mixDiagnosticAxis(extraStreamOffsetsHash, vertexDecl.streams[stream].offset);
       extraStreamStridesHash =
-          mixDiagnosticAxis(extraStreamStridesHash,
-                            vertexDecl.streams[stream].stride);
+          mixDiagnosticAxis(extraStreamStridesHash, vertexDecl.streams[stream].stride);
     }
-    diagnostics::observePsoBackendIdentityAxes(
-        diagnostics::PsoBackendIdentityAxes{
-            .vertexShaderIdentityHash = vertexShader.hash,
-            .pixelShaderIdentityHash = pixelBackendIdentity,
-            .clipPlaneMask = hot.clipPlaneMask,
-            .vertexLayoutHash = layoutHash,
-            .vertexElementLayoutHash = vertexElementLayoutHash,
-            .stream0Offset = vertexDecl.streams[0].offset,
-            .extraStreamOffsetsHash = extraStreamOffsetsHash,
-            .stream0Stride = vertexDecl.streams[0].stride,
-            .extraStreamStridesHash = extraStreamStridesHash,
-            .fvf = vertexDecl.fvf,
-            .depthFormat = depthFormat,
-            .stencilFormat = stencilFormat,
-        });
+    diagnostics::observePsoBackendIdentityAxes(diagnostics::PsoBackendIdentityAxes{
+        .vertexShaderIdentityHash = vertexShader.hash,
+        .pixelShaderIdentityHash = pixelBackendIdentity,
+        .clipPlaneMask = hot.clipPlaneMask,
+        .vertexLayoutHash = layoutHash,
+        .vertexElementLayoutHash = vertexElementLayoutHash,
+        .stream0Offset = vertexDecl.streams[0].offset,
+        .extraStreamOffsetsHash = extraStreamOffsetsHash,
+        .stream0Stride = vertexDecl.streams[0].stride,
+        .extraStreamStridesHash = extraStreamStridesHash,
+        .fvf = vertexDecl.fvf,
+        .depthFormat = depthFormat,
+        .stencilFormat = stencilFormat,
+    });
   }
-  key.hash = vertexShader.hash ^
-             (pixelBackendIdentity << 1) ^
-             hot.clipPlaneMask ^ depthFormat ^
+  key.hash = vertexShader.hash ^ (pixelBackendIdentity << 1) ^ hot.clipPlaneMask ^ depthFormat ^
              (stencilFormat << 1) ^ (layoutHash << 1) ^ vertexDecl.fvf;
-  key.textureMask =
-      drawshader::activeFragmentTextureMaskForShader(pixelShader, hot.textureMask);
+  key.textureMask = drawshader::activeFragmentTextureMaskForShader(pixelShader, hot.textureMask);
   key.textured = key.textureMask != 0;
   // Sampler filtering is a sampler-state property, not a draw PSO property.
   // The stretch path has its own key and retains its linear bit; general draw
@@ -2012,8 +1885,7 @@ ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
   // PSO cache slots, and the backend stamps Metal alphaToCoverageEnabled from
   // it (the getOrBuildDrawPipeline build site sets info.alpha_to_coverage_enabled).
   const u32 adaptiveTessY = core::flatStateOr(hot.renderStates, core::RS_ADAPTIVETESS_Y, 0u);
-  key.alphaToCoverage =
-      adaptiveTessY == core::kFourCcAtoc || adaptiveTessY == core::kFourCcA2M1;
+  key.alphaToCoverage = adaptiveTessY == core::kFourCcAtoc || adaptiveTessY == core::kFourCcA2M1;
   // gap_d3d9 B.3: PSO-variant gate for D3DSAMP_MIPMAPLODBIAS. Set from the
   // single predicate so bias-on and bias-off draws hash to distinct PSOs and
   // the slot-4 SamplerLodBias param + bias() sampling are emitted only when a
@@ -2027,9 +1899,8 @@ ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
     key.multisampleMaskActive = key.sampleCount > 1u && ((msMask & allBits) != allBits);
   }
   for (std::size_t i = 0; i < core::kMaxTextureStages; ++i) {
-    key.textureTypes[i] =
-        core::flatStateOr(hot.textureStageStates[i], core::TSS_TEXTURE_TYPE,
-                          static_cast<u32>(core::TextureType::TwoD));
+    key.textureTypes[i] = core::flatStateOr(hot.textureStageStates[i], core::TSS_TEXTURE_TYPE,
+                                            static_cast<u32>(core::TextureType::TwoD));
   }
   for (std::size_t i = 0; i < core::kMaxRenderTargets; ++i) {
     key.colorFormats[i] = i < colorFormats.size() ? colorFormats[i] : 0u;
@@ -2056,10 +1927,9 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
   key.debugEnvKey = currentShaderSourceDebugEnvKey(input.forceTextureWhiteOverride);
   const u64 pixelBackendIdentity =
       detail::makeBackendShaderIdentityHash(input.pixelShader, input.tileFfpMode);
-  key.hash = input.vertexShader.hash ^
-             (pixelBackendIdentity << 1) ^
-             input.clipPlaneMask ^ input.depthFormat ^
-             (input.stencilFormat << 1) ^ (input.declLayoutHash << 1) ^ input.fvf;
+  key.hash = input.vertexShader.hash ^ (pixelBackendIdentity << 1) ^ input.clipPlaneMask ^
+             input.depthFormat ^ (input.stencilFormat << 1) ^ (input.declLayoutHash << 1) ^
+             input.fvf;
   key.textureMask =
       drawshader::activeFragmentTextureMaskForShader(input.pixelShader, input.nonNullTextureMask);
   key.textured = key.textureMask != 0;
@@ -2068,8 +1938,7 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
   key.fogActive = state::fragmentFogCouldApply(input.renderStates);
   key.alphaTestActive = stateOr(core::RS_ALPHA_TEST_ENABLE, 0u) != 0u;
   const u32 adaptiveTessY = stateOr(core::RS_ADAPTIVETESS_Y, 0u);
-  key.alphaToCoverage =
-      adaptiveTessY == core::kFourCcAtoc || adaptiveTessY == core::kFourCcA2M1;
+  key.alphaToCoverage = adaptiveTessY == core::kFourCcAtoc || adaptiveTessY == core::kFourCcA2M1;
   bool lodBiasNonzero = false;
   {
     const auto probePs = debug::probeForceSamplerMipNonePixelShaderHash();
@@ -2105,9 +1974,9 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
   for (std::size_t i = 0; i < core::kMaxTextureStages; ++i) {
     if (input.boundTexShapes) {
       const std::uint8_t shape = (*input.boundTexShapes)[i];
-      key.textureTypes[i] = (shape & 1u) != 0u
-          ? static_cast<u32>(static_cast<core::TextureType>((shape >> 1) & 0x7u))
-          : static_cast<u32>(core::TextureType::TwoD);
+      key.textureTypes[i] =
+          (shape & 1u) != 0u ? static_cast<u32>(static_cast<core::TextureType>((shape >> 1) & 0x7u))
+                             : static_cast<u32>(core::TextureType::TwoD);
     } else {
       key.textureTypes[i] = static_cast<u32>(core::TextureType::TwoD);
     }
@@ -2128,27 +1997,36 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
 
 namespace dxmt9::encoders {
 using namespace core;
-u32 samplerStateOr(const core::FlatStateSet<core::kMaxSamplerStates>& states,
-                   u32 state,
+u32 samplerStateOr(const core::FlatStateSet<core::kMaxSamplerStates>& states, u32 state,
                    u32 fallback) {
   return core::flatStateOr(states, state, fallback);
 }
 WMTSamplerAddressMode resolveSamplerAddressMode(u32 value) {
   switch (value) {
-    case 1u: return WMTSamplerAddressModeRepeat;
-    case 2u: return WMTSamplerAddressModeMirrorRepeat;
-    case 5u: return WMTSamplerAddressModeMirrorClampToEdge;
-    case 4u: return WMTSamplerAddressModeClampToBorderColor;
+    case 1u:
+      return WMTSamplerAddressModeRepeat;
+    case 2u:
+      return WMTSamplerAddressModeMirrorRepeat;
+    case 5u:
+      return WMTSamplerAddressModeMirrorClampToEdge;
+    case 4u:
+      return WMTSamplerAddressModeClampToBorderColor;
     case 3u:
-    default: return WMTSamplerAddressModeClampToEdge;
+    default:
+      return WMTSamplerAddressModeClampToEdge;
   }
 }
 WMTSamplerBorderColor resolveSamplerBorderColor(u32 value) {
   switch (value) {
-    case 0x00000000u: return WMTSamplerBorderColorTransparentBlack;
-    case 0xff000000u: return WMTSamplerBorderColorOpaqueBlack;
-    case 0xffffffffu: return WMTSamplerBorderColorOpaqueWhite;
-    default: return (value >> 24) == 0u ? WMTSamplerBorderColorTransparentBlack : WMTSamplerBorderColorOpaqueBlack;
+    case 0x00000000u:
+      return WMTSamplerBorderColorTransparentBlack;
+    case 0xff000000u:
+      return WMTSamplerBorderColorOpaqueBlack;
+    case 0xffffffffu:
+      return WMTSamplerBorderColorOpaqueWhite;
+    default:
+      return (value >> 24) == 0u ? WMTSamplerBorderColorTransparentBlack
+                                 : WMTSamplerBorderColorOpaqueBlack;
   }
 }
 WMTSamplerMinMagFilter resolveSamplerMinMagFilter(u32 value) {
@@ -2156,8 +2034,7 @@ WMTSamplerMinMagFilter resolveSamplerMinMagFilter(u32 value) {
   // anisotropy separately through max_anisotroy, but still requires the
   // min/mag filter to be linear. Treat every supported value above POINT as
   // linear so D3DTEXF_ANISOTROPIC does not silently degrade to nearest.
-  return value > 1u ? WMTSamplerMinMagFilterLinear
-                    : WMTSamplerMinMagFilterNearest;
+  return value > 1u ? WMTSamplerMinMagFilterLinear : WMTSamplerMinMagFilterNearest;
 }
 WMTSamplerInfo makeSamplerInfo(const core::FlatStateSet<core::kMaxSamplerStates>& states,
                                float lodMinClamp) {
@@ -2174,9 +2051,15 @@ WMTSamplerInfo makeSamplerInfo(const core::FlatStateSet<core::kMaxSamplerStates>
   info.min_filter = resolveSamplerMinMagFilter(minFilter);
   info.mag_filter = resolveSamplerMinMagFilter(magFilter);
   switch (mipFilter) {
-    case 2u: info.mip_filter = WMTSamplerMipFilterLinear; break;
-    case 1u: info.mip_filter = WMTSamplerMipFilterNearest; break;
-    default: info.mip_filter = WMTSamplerMipFilterNotMipmapped; break;
+    case 2u:
+      info.mip_filter = WMTSamplerMipFilterLinear;
+      break;
+    case 1u:
+      info.mip_filter = WMTSamplerMipFilterNearest;
+      break;
+    default:
+      info.mip_filter = WMTSamplerMipFilterNotMipmapped;
+      break;
   }
   info.s_address_mode = resolveSamplerAddressMode(addressU);
   info.t_address_mode = resolveSamplerAddressMode(addressV);
@@ -2194,11 +2077,9 @@ WMTSamplerInfo makeSamplerInfo(const core::FlatStateSet<core::kMaxSamplerStates>
   // only level 0 is used" (visual.c:4795) -- and only with a real mip filter is
   // it max(MAXMIPLEVEL, SetLOD). Folding MAXMIPLEVEL in unconditionally makes
   // NONE + MAXMIPLEVEL=N sample level N where D3D9 samples level 0.
-  const bool mipFilterNone =
-      info.mip_filter == WMTSamplerMipFilterNotMipmapped;
-  info.lod_min_clamp = mipFilterNone
-                           ? lodMinClamp
-                           : std::max(lodMinClamp, static_cast<float>(maxMipLevel));
+  const bool mipFilterNone = info.mip_filter == WMTSamplerMipFilterNotMipmapped;
+  info.lod_min_clamp =
+      mipFilterNone ? lodMinClamp : std::max(lodMinClamp, static_cast<float>(maxMipLevel));
   info.lod_max_clamp = 1e9f;
   // The other half of the same knob problem: MIPFILTER=NONE means "do not filter
   // BETWEEN mips", SetLOD means "the most-detailed level is N", and

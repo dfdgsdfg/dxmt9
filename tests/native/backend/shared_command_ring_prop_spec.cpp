@@ -45,8 +45,7 @@ void testAdoptExternalZeroCopyAndRelease() {
   auto mem = std::make_shared<SharedRingMem>();
   mem->header.slotCount = D9C_SHARED_COMMAND_RING_SLOTS;
   mem->header.slotCapacity = mem->slotCapacity;
-  mem->arena.resize(
-      static_cast<std::size_t>(D9C_SHARED_COMMAND_RING_SLOTS) * mem->slotCapacity);
+  mem->arena.resize(static_cast<std::size_t>(D9C_SHARED_COMMAND_RING_SLOTS) * mem->slotCapacity);
 
   constexpr std::size_t kSlot = 5u;
   std::byte* slotPtr = mem->arena.data() + kSlot * mem->slotCapacity;
@@ -56,8 +55,8 @@ void testAdoptExternalZeroCopyAndRelease() {
   {
     ValidatedWireChunk chunk;
     chunk.chunkSeqId = 11u;
-    chunk.slab = DirectWireSlab::adoptExternal(
-        slotPtr, 256u, mem->slotCapacity, kSlot, &releaseRingSlot, mem.get(), mem);
+    chunk.slab = DirectWireSlab::adoptExternal(slotPtr, 256u, mem->slotCapacity, kSlot,
+                                               &releaseRingSlot, mem.get(), mem);
     require(!chunk.slab.empty(), "adoptExternal must produce non-empty slab");
     require(chunk.slab.data() == slotPtr, "adoptExternal must be zero-copy pointer identity");
     require(chunk.slab.size() == 256u, "adoptExternal size mismatch");
@@ -83,8 +82,7 @@ void testRaiiRollbackOnRejection() {
   auto mem = std::make_shared<SharedRingMem>();
   mem->header.slotCount = D9C_SHARED_COMMAND_RING_SLOTS;
   mem->header.slotCapacity = mem->slotCapacity;
-  mem->arena.resize(
-      static_cast<std::size_t>(D9C_SHARED_COMMAND_RING_SLOTS) * mem->slotCapacity);
+  mem->arena.resize(static_cast<std::size_t>(D9C_SHARED_COMMAND_RING_SLOTS) * mem->slotCapacity);
 
   constexpr std::size_t kSlot = 12u;
   std::byte* slotPtr = mem->arena.data() + kSlot * mem->slotCapacity;
@@ -131,14 +129,13 @@ void testSinglePassValidatedDecodeEquivalence() {
     h.primitiveCount = 2u;
     h.sectionCount = static_cast<std::uint32_t>(secs.size());
     h.sectionTableOffset = sizeof(h);
-    h.sectionPayloadOffset =
-        sizeof(h) +
-        static_cast<std::uint32_t>(secs.size()) *
-            sizeof(D9CCommandChunkWireSectionDesc);
+    h.sectionPayloadOffset = sizeof(h) + static_cast<std::uint32_t>(secs.size()) *
+                                             sizeof(D9CCommandChunkWireSectionDesc);
     auto out = toBytes(h);
     out.resize(h.sectionPayloadOffset);
     for (std::size_t i = 0u; i < secs.size(); ++i) {
-      while (out.size() % 4u != 0u) out.push_back(std::byte{});
+      while (out.size() % 4u != 0u)
+        out.push_back(std::byte{});
       D9CCommandChunkWireSectionDesc d{secs[i].kind, secs[i].elemSize, secs[i].count,
                                        static_cast<std::uint32_t>(out.size()),
                                        static_cast<std::uint32_t>(secs[i].data.size())};
@@ -171,8 +168,7 @@ void testSinglePassValidatedDecodeEquivalence() {
       {D9C_COMMAND_CHUNK_SECTION_SCISSOR, sizeof(D9CRect), 1u, toBytes(sc)},
   });
 
-  require(refState.applySparseSections(p, handles, false),
-          "2-pass applySparseSections failed");
+  require(refState.applySparseSections(p, handles, false), "2-pass applySparseSections failed");
   require(fastState.applyValidatedSparseSections(p, handles, false),
           "1-pass applyValidatedSparseSections failed");
   require(refState.stateDirty == fastState.stateDirty, "dirty mask mismatch");
@@ -194,8 +190,7 @@ void testSpscStressAndFallback() {
   auto mem = std::make_shared<SharedRingMem>();
   mem->header.slotCount = D9C_SHARED_COMMAND_RING_SLOTS;
   mem->header.slotCapacity = mem->slotCapacity;
-  mem->arena.resize(
-      static_cast<std::size_t>(D9C_SHARED_COMMAND_RING_SLOTS) * mem->slotCapacity);
+  mem->arena.resize(static_cast<std::size_t>(D9C_SHARED_COMMAND_RING_SLOTS) * mem->slotCapacity);
 
   DirectEncodeQueue queue;
   DirectWireSlabPool fallbackPool(64u);
@@ -209,8 +204,7 @@ void testSpscStressAndFallback() {
     std::mt19937_64 rng(0x5a5a1234ULL);
     std::uint32_t cursor = 0u;
     for (std::uint32_t seq = 1u; seq <= kTotalChunks; ++seq) {
-      const std::uint32_t payloadLen =
-          static_cast<std::uint32_t>(128u + (rng() % 1024u));
+      const std::uint32_t payloadLen = static_cast<std::uint32_t>(128u + (rng() % 1024u));
       const std::uint8_t tag = static_cast<std::uint8_t>((seq * 37u) & 0xffu);
 
       std::uint32_t claimed = D9C_SHARED_QUERY_INVALID_SLOT;
@@ -232,13 +226,11 @@ void testSpscStressAndFallback() {
         __atomic_store_n(&mem->header.slots[claimed].state, 1u, __ATOMIC_RELEASE);
         cursor = (claimed + 1u) % D9C_SHARED_COMMAND_RING_SLOTS;
 
-        chunk.slab = DirectWireSlab::adoptExternal(
-            slotPtr, payloadLen, mem->slotCapacity, claimed,
-            &releaseRingSlot, mem.get(), mem);
+        chunk.slab = DirectWireSlab::adoptExternal(slotPtr, payloadLen, mem->slotCapacity, claimed,
+                                                   &releaseRingSlot, mem.get(), mem);
         sharedUsed.fetch_add(1u, std::memory_order_relaxed);
       } else {
-        while (fallbackPool.tryAcquire(payloadLen, chunk.slab) !=
-               SlabAcquireStatus::Acquired) {
+        while (fallbackPool.tryAcquire(payloadLen, chunk.slab) != SlabAcquireStatus::Acquired) {
           fallbackPool.waitForFreeSlot(std::chrono::milliseconds(1));
         }
         std::memset(chunk.slab.data(), tag, payloadLen);
@@ -278,11 +270,9 @@ void testSpscStressAndFallback() {
       DirectWireCompletionRecord rec;
       require(chunk->splitForCompletion(rec), "splitForCompletion failed");
       const std::uint64_t seqId = rec.chunkSeqId;
-      require(queue.recordPendingCompletion(std::move(rec)),
-              "recordPendingCompletion failed");
+      require(queue.recordPendingCompletion(std::move(rec)), "recordPendingCompletion failed");
       require(queue.markItemEncoded(item.fifoOrdinal), "markItemEncoded failed");
-      require(queue.advanceWaterlineAndRetire(seqId, 0u),
-              "advanceWaterlineAndRetire failed");
+      require(queue.advanceWaterlineAndRetire(seqId, 0u), "advanceWaterlineAndRetire failed");
       verifiedChunks.fetch_add(1u, std::memory_order_relaxed);
     }
   });
@@ -297,19 +287,17 @@ void testSpscStressAndFallback() {
     require(__atomic_load_n(&mem->header.slots[i].state, __ATOMIC_ACQUIRE) == 0u,
             "leaked non-Free shared command slot after drain");
   }
-  std::printf(
-      "shared_command_ring_prop_spec: %u chunks passed (shared=%llu fallback=%llu)\n",
-      kTotalChunks,
-      static_cast<unsigned long long>(sharedUsed.load()),
-      static_cast<unsigned long long>(fallbackUsed.load()));
+  std::printf("shared_command_ring_prop_spec: %u chunks passed (shared=%llu fallback=%llu)\n",
+              kTotalChunks, static_cast<unsigned long long>(sharedUsed.load()),
+              static_cast<unsigned long long>(fallbackUsed.load()));
 }
 
 void releaseRingSlotCas(void* ctx, std::size_t slotIdx) noexcept {
   auto* mem = static_cast<SharedRingMem*>(ctx);
   if (!mem || slotIdx >= D9C_SHARED_COMMAND_RING_SLOTS) return;
   std::uint32_t expected = 2u;
-  __atomic_compare_exchange_n(&mem->header.slots[slotIdx].state, &expected, 0u,
-                              false, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+  __atomic_compare_exchange_n(&mem->header.slots[slotIdx].state, &expected, 0u, false,
+                              __ATOMIC_RELEASE, __ATOMIC_RELAXED);
 }
 
 void testEventlessDoorbellAndDekkerStress() {
@@ -328,9 +316,8 @@ void testEventlessDoorbellAndDekkerStress() {
 
   ctx.mem->header.slotCount = D9C_SHARED_COMMAND_RING_SLOTS;
   ctx.mem->header.slotCapacity = ctx.mem->slotCapacity;
-  ctx.mem->arena.resize(
-      static_cast<std::size_t>(D9C_SHARED_COMMAND_RING_SLOTS) *
-      ctx.mem->slotCapacity);
+  ctx.mem->arena.resize(static_cast<std::size_t>(D9C_SHARED_COMMAND_RING_SLOTS) *
+                        ctx.mem->slotCapacity);
 
   auto ingest = [&](bool waitIfFull, std::size_t* outIngested = nullptr) -> bool {
     if (outIngested) *outIngested = 0u;
@@ -349,13 +336,11 @@ void testEventlessDoorbellAndDekkerStress() {
       const std::uint64_t cons = __atomic_load_n(&hdr.consumerSeq, __ATOMIC_ACQUIRE);
       const std::uint64_t prod = __atomic_load_n(&hdr.producerSeq, __ATOMIC_ACQUIRE);
       if (cons >= prod) break;
-      const std::uint32_t idx =
-          static_cast<std::uint32_t>(cons % hdr.slotCount);
+      const std::uint32_t idx = static_cast<std::uint32_t>(cons % hdr.slotCount);
       auto& meta = hdr.slots[idx];
       require(__atomic_load_n(&meta.state, __ATOMIC_ACQUIRE) == 1u,
               "FIFO slot must be Published before ingest");
-      require(meta.seqToken == cons + 1u,
-              "FIFO slot seqToken mismatch");
+      require(meta.seqToken == cons + 1u, "FIFO slot seqToken mismatch");
       const std::uint32_t bytes = meta.byteSize;
       if (!ctx.queue.hasAdmissionRoom(bytes)) {
         if (!waitIfFull) break;
@@ -367,9 +352,8 @@ void testEventlessDoorbellAndDekkerStress() {
       std::byte* slotPtr =
           ctx.mem->arena.data() + static_cast<std::size_t>(idx) * ctx.mem->slotCapacity;
       ValidatedWireChunk chunk;
-      chunk.slab = DirectWireSlab::adoptExternal(
-          slotPtr, bytes, ctx.mem->slotCapacity, idx,
-          &releaseRingSlotCas, ctx.mem.get(), ctx.mem);
+      chunk.slab = DirectWireSlab::adoptExternal(slotPtr, bytes, ctx.mem->slotCapacity, idx,
+                                                 &releaseRingSlotCas, ctx.mem.get(), ctx.mem);
       chunk.recordCount = meta.recordCount;
       __atomic_store_n(&meta.state, 2u, __ATOMIC_RELEASE);
       if (!ctx.queue.enqueueWireChunk(std::move(chunk), waitIfFull)) {
@@ -408,9 +392,7 @@ void testEventlessDoorbellAndDekkerStress() {
       std::uint64_t target = 0u;
       {
         std::unique_lock lock(retireMutex);
-        retireCv.wait(lock, [&]() {
-          return workerDone || encodedHighSeq > retiredHighSeq;
-        });
+        retireCv.wait(lock, [&]() { return workerDone || encodedHighSeq > retiredHighSeq; });
         target = encodedHighSeq;
         if (workerDone && target <= retiredHighSeq) break;
       }
@@ -450,24 +432,20 @@ void testEventlessDoorbellAndDekkerStress() {
       require(chunk->slab.beginRead(), "beginRead failed");
       std::uint64_t tag = 0u;
       std::memcpy(&tag, chunk->slab.data(), sizeof(tag));
-      const std::uint64_t expectedTag =
-          ctx.lastVerifiedTag.load(std::memory_order_relaxed) + 1u;
+      const std::uint64_t expectedTag = ctx.lastVerifiedTag.load(std::memory_order_relaxed) + 1u;
       require(tag == expectedTag, "out-of-order chunk tag under Dekker ring");
       ctx.lastVerifiedTag.store(tag, std::memory_order_relaxed);
       const std::byte fillByte = static_cast<std::byte>((tag * 19u) & 0xffu);
       for (std::size_t off = sizeof(tag); off < chunk->slab.size(); ++off) {
-        require(chunk->slab.data()[off] == fillByte,
-                "corrupted payload byte in eventless ring");
+        require(chunk->slab.data()[off] == fillByte, "corrupted payload byte in eventless ring");
       }
       require(chunk->slab.endRead(), "endRead failed");
 
       DirectWireCompletionRecord rec;
       require(chunk->splitForCompletion(rec), "splitForCompletion failed");
       const std::uint64_t seqId = rec.chunkSeqId;
-      require(ctx.queue.recordPendingCompletion(std::move(rec)),
-              "recordPendingCompletion failed");
-      require(ctx.queue.markItemEncoded(item.fifoOrdinal),
-              "markItemEncoded failed");
+      require(ctx.queue.recordPendingCompletion(std::move(rec)), "recordPendingCompletion failed");
+      require(ctx.queue.markItemEncoded(item.fifoOrdinal), "markItemEncoded failed");
       ctx.verifiedCount.fetch_add(1u, std::memory_order_release);
       if ((++step % 4u) != 0u) {
         lastDeferredSeq = seqId;
@@ -491,8 +469,7 @@ void testEventlessDoorbellAndDekkerStress() {
       if ((tag % 250u) == 0u) {
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
       }
-      const std::uint32_t bytes =
-          static_cast<std::uint32_t>(128u + (rng() % 512u));
+      const std::uint32_t bytes = static_cast<std::uint32_t>(128u + (rng() % 512u));
       const std::byte fillByte = static_cast<std::byte>((tag * 19u) & 0xffu);
       const std::uint32_t idx =
           static_cast<std::uint32_t>(ringSeqToken % ctx.mem->header.slotCount);
@@ -531,15 +508,13 @@ void testEventlessDoorbellAndDekkerStress() {
         // Fallback preserves strict FIFO by ingesting pending shared slots first.
         require(ingest(true), "fallback pre-ingest failed");
         ValidatedWireChunk chunk;
-        while (ctx.fallbackPool.tryAcquire(bytes, chunk.slab) !=
-               SlabAcquireStatus::Acquired) {
+        while (ctx.fallbackPool.tryAcquire(bytes, chunk.slab) != SlabAcquireStatus::Acquired) {
           ctx.fallbackPool.waitForFreeSlot(std::chrono::milliseconds(1));
         }
         std::memset(chunk.slab.data(), static_cast<int>(fillByte), bytes);
         std::memcpy(chunk.slab.data(), &tag, sizeof(tag));
         chunk.recordCount = 1u;
-        require(ctx.queue.enqueueWireChunk(std::move(chunk), true),
-                "fallback enqueue failed");
+        require(ctx.queue.enqueueWireChunk(std::move(chunk), true), "fallback enqueue failed");
         ctx.fallbackSubmitted.fetch_add(1u, std::memory_order_relaxed);
       }
     }
@@ -570,8 +545,7 @@ void testEventlessDoorbellAndDekkerStress() {
   std::printf(
       "shared_command_ring_prop_spec (Dekker/eventless): %u chunks passed "
       "(eventless=%llu wakes=%llu barriers=%llu fallback=%llu)\n",
-      kTotal,
-      static_cast<unsigned long long>(ctx.eventlessSubmitted.load()),
+      kTotal, static_cast<unsigned long long>(ctx.eventlessSubmitted.load()),
       static_cast<unsigned long long>(ctx.doorbellWakes.load()),
       static_cast<unsigned long long>(ctx.barrierIngests.load()),
       static_cast<unsigned long long>(ctx.fallbackSubmitted.load()));
@@ -581,8 +555,7 @@ void testZeroCrossingFlushAndCompletedPresentOrdinal() {
   auto mem = std::make_shared<SharedRingMem>();
   mem->header.slotCount = D9C_SHARED_COMMAND_RING_SLOTS;
   mem->header.slotCapacity = mem->slotCapacity;
-  mem->arena.resize(
-      static_cast<std::size_t>(D9C_SHARED_COMMAND_RING_SLOTS) * mem->slotCapacity);
+  mem->arena.resize(static_cast<std::size_t>(D9C_SHARED_COMMAND_RING_SLOTS) * mem->slotCapacity);
 
   DirectEncodeQueue queue;
   std::mutex ingestMutex;
@@ -591,22 +564,18 @@ void testZeroCrossingFlushAndCompletedPresentOrdinal() {
     std::lock_guard lock(ingestMutex);
     bool any = false;
     while (true) {
-      const std::uint64_t cons =
-          __atomic_load_n(&mem->header.consumerSeq, __ATOMIC_ACQUIRE);
-      const std::uint64_t prod =
-          __atomic_load_n(&mem->header.producerSeq, __ATOMIC_ACQUIRE);
+      const std::uint64_t cons = __atomic_load_n(&mem->header.consumerSeq, __ATOMIC_ACQUIRE);
+      const std::uint64_t prod = __atomic_load_n(&mem->header.producerSeq, __ATOMIC_ACQUIRE);
       if (cons >= prod) break;
-      const std::uint32_t idx =
-          static_cast<std::uint32_t>(cons % D9C_SHARED_COMMAND_RING_SLOTS);
+      const std::uint32_t idx = static_cast<std::uint32_t>(cons % D9C_SHARED_COMMAND_RING_SLOTS);
       auto& slotMeta = mem->header.slots[idx];
       require(__atomic_load_n(&slotMeta.state, __ATOMIC_ACQUIRE) == 1u,
               "expected Submitted slot in zero-crossing flush test");
       std::byte* slotPtr = mem->arena.data() + idx * mem->slotCapacity;
       __atomic_store_n(&slotMeta.state, 2u, __ATOMIC_RELEASE);
       ValidatedWireChunk chunk;
-      chunk.slab = DirectWireSlab::adoptExternal(
-          slotPtr, slotMeta.byteSize, mem->slotCapacity, idx,
-          &releaseRingSlot, mem.get(), mem);
+      chunk.slab = DirectWireSlab::adoptExternal(slotPtr, slotMeta.byteSize, mem->slotCapacity, idx,
+                                                 &releaseRingSlot, mem.get(), mem);
       chunk.recordCount = 1u;
       require(queue.enqueueWireChunk(std::move(chunk), true),
               "enqueueWireChunk failed in zero-crossing flush test");
@@ -649,10 +618,11 @@ void testZeroCrossingFlushAndCompletedPresentOrdinal() {
     // Wait in deferred mode with a long timeout (2s): zero-crossing flush MUST
     // wake us promptly as DequeueStatus::FlushRequested, not Timeout.
     const auto t0 = std::chrono::steady_clock::now();
-    const auto status = queue.dequeueNextWireChunkForDeferred(
-        item, std::chrono::milliseconds(2000), seqId, false);
-    const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now() - t0).count();
+    const auto status =
+        queue.dequeueNextWireChunkForDeferred(item, std::chrono::milliseconds(2000), seqId, false);
+    const auto elapsedMs =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0)
+            .count();
     require(status == DequeueStatus::FlushRequested,
             "zero-crossing requestedFlushProducerSeq did not return FlushRequested");
     require(elapsedMs < 1500, "zero-crossing flush timed out instead of waking promptly");

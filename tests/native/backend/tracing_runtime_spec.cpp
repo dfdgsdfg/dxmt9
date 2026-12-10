@@ -62,8 +62,8 @@ std::string hexBytes(const void* data, size_t size) {
 }
 
 #if DXMT9_TEST_PERFETTO
-dxmt9::tracing::TraceEvent event(uint16_t event_id, uint8_t category,
-                                 uint64_t timestamp, uint64_t thread_id) {
+dxmt9::tracing::TraceEvent event(uint16_t event_id, uint8_t category, uint64_t timestamp,
+                                 uint64_t thread_id) {
   dxmt9::tracing::TraceEvent result{};
   result.timestamp_ns = timestamp;
   result.work_id = 9001;
@@ -89,11 +89,9 @@ int main(int argc, char** argv) {
   setenv("DXMT9_PERF_PROCESS_MEMORY_PRESENTS", "1", 1);
   if (argc > 2) return 2;
   const bool preserve_artifacts = argc == 2;
-  const auto parent = preserve_artifacts
-      ? std::filesystem::path(argv[1])
-      : std::filesystem::temp_directory_path();
-  const auto base = parent /
-      ("dxmt9-tracing-runtime-" + std::to_string(getpid()));
+  const auto parent =
+      preserve_artifacts ? std::filesystem::path(argv[1]) : std::filesystem::temp_directory_path();
+  const auto base = parent / ("dxmt9-tracing-runtime-" + std::to_string(getpid()));
   std::string peRawHex;
   std::filesystem::create_directories(base);
   const char* drainModeValue = std::getenv("DXMT9_TEST_DRAIN_MODE");
@@ -134,27 +132,30 @@ int main(int argc, char** argv) {
       "\"max_events\":65536},\"optional_collectors\":[],\"output\":{\"pftrace\":\"" +
       trace_path.string() + "\",\"receipt\":\"" + receipt_path.string() +
       "\"},\"profile_id\":\"profile\",\"question\":\"runtime-smoke\","
-      "\"required_categories\":" + categories +
+      "\"required_categories\":" +
+      categories +
       ",\"required_collectors\":[\"engine-perfetto\"],\"run_id\":\"run\","
       "\"schema\":\"dxmt9.trace.request.v1\",\"transport\":{\"batch_events\":512,\"mode\":\"" +
-      drainMode + "\",\"service_interval_ms\":1,\"transport_events\":16384},"
+      drainMode +
+      "\",\"service_interval_ms\":1,\"transport_events\":16384},"
       "\"window\":{\"delay_ms\":0,"
       "\"duration_ms\":30000,\"mode\":\"duration\"}}";
   const std::string digest = sha256(canonical);
   const std::string request =
       "{\"schema\":\"dxmt9.trace.request.v1\",\"run_id\":\"run\","
       "\"attempt_id\":\"attempt\",\"profile_id\":\"profile\","
-      "\"question\":\"runtime-smoke\",\"categories\":" + categories +
-      ",\"required_categories\":" + categories +
+      "\"question\":\"runtime-smoke\",\"categories\":" +
+      categories + ",\"required_categories\":" + categories +
       ",\"required_collectors\":[\"engine-perfetto\"],"
       "\"optional_collectors\":[],\"window\":{\"mode\":\"duration\","
       "\"delay_ms\":0,\"duration_ms\":30000},"
       "\"limits\":{\"max_events\":65536,\"max_bytes\":67108864,"
       "\"finalize_timeout_ms\":5000},\"output\":{\"pftrace\":\"" +
       trace_path.string() + "\",\"receipt\":\"" + receipt_path.string() +
-      "\"},\"config_sha256\":\"" + digest + "\",\"transport\":{"
-      "\"batch_events\":512,\"mode\":\"" + drainMode +
-      "\",\"service_interval_ms\":1,\"transport_events\":16384}}";
+      "\"},\"config_sha256\":\"" + digest +
+      "\",\"transport\":{"
+      "\"batch_events\":512,\"mode\":\"" +
+      drainMode + "\",\"service_interval_ms\":1,\"transport_events\":16384}}";
   {
     std::ofstream out(config_path, std::ios::binary);
     out << request;
@@ -166,8 +167,8 @@ int main(int argc, char** argv) {
   assert(parsed.raw_path == raw_path.string());
 
   assert(!initialize_from_environment());
-  TraceConfig config{config_path.c_str(), receipt_path.c_str(),
-                     raw_path.c_str(), trace_path.c_str()};
+  TraceConfig config{config_path.c_str(), receipt_path.c_str(), raw_path.c_str(),
+                     trace_path.c_str()};
 #if DXMT9_TEST_PERFETTO
   assert(prepare_and_start(config));
   for (unsigned attempt = 0; attempt < 500 && !enabled(); ++attempt)
@@ -205,7 +206,7 @@ int main(int argc, char** argv) {
     sample.at(backend::Phase::QueueWait, 137);
     backend::Totals totals;
     totals.add(sample, true, dxmt9::query::Poll::Pending);
-    sample.at(backend::Phase::Exit, 1); // Invalid clocks retain census only.
+    sample.at(backend::Phase::Exit, 1);  // Invalid clocks retain census only.
     totals.add(sample, false, dxmt9::query::Poll::Failed);
     backend::project(totals, 2);
     backend::Totals counts;
@@ -222,7 +223,7 @@ int main(int argc, char** argv) {
     dxmt9::perf::CounterSnapshot previous, current;
     previous.drawCalls = 3;
     current.drawCalls = 10;
-    previous.commandBuffers = 4; // Regression is explicit, never unsigned wrap.
+    previous.commandBuffers = 4;  // Regression is explicit, never unsigned wrap.
     current.commandBuffers = 2;
     current.encodeDrawCpuNs = 1234;
     current.renderEncoderGpuLastPso = UINT64_MAX;
@@ -231,37 +232,59 @@ int main(int argc, char** argv) {
   {
     using namespace dxmt9::observations;
     // Every family uses the same bounded admission and cold SQL representation.
-    for (const auto source : {Source::QueryReport, Source::PerfReport, Source::ProcessMemory,
-                             Source::PeReport, Source::QueueReport, Source::Signpost, Source::Renderer}) {
-      assert(report(source, "shared-report-fixture-v1", "samples=11 omitted=3 identity=18446744073709551615"));
-      if (drainMode == "async")
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    for (const auto source :
+         {Source::QueryReport, Source::PerfReport, Source::ProcessMemory, Source::PeReport,
+          Source::QueueReport, Source::Signpost, Source::Renderer}) {
+      assert(report(source, "shared-report-fixture-v1",
+                    "samples=11 omitted=3 identity=18446744073709551615"));
+      if (drainMode == "async") std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     assert(value(Source::PerfReport, "exact-counter-fixture", UINT64_MAX, "id:latest"));
-    dxmt9::perf::countPresentEncoded(); // One real OS memory sample, shared output.
-    dxmt9::perf::detail::report(); // Entire production table, including ring populations.
+    dxmt9::perf::countPresentEncoded();  // One real OS memory sample, shared output.
+    dxmt9::perf::detail::report();       // Entire production table, including ring populations.
     if (drainMode == "async") std::this_thread::sleep_for(std::chrono::milliseconds(2));
     D9CDiagnosticReport wire{};
-    wire.structSize = sizeof(wire); wire.version = D9C_DIAGNOSTIC_REPORT_VERSION;
+    wire.structSize = sizeof(wire);
+    wire.version = D9C_DIAGNOSTIC_REPORT_VERSION;
     wire.encoding = D9C_DIAGNOSTIC_ENCODING_TEXT;
-    wire.sessionGeneration = capture_generation(); wire.nativeThreadId = native_thread_id();
-    wire.guestProcessId = 777; wire.guestThreadId = 888;
-    wire.processCreateTime100ns = 111; wire.threadCreateTime100ns = 222; wire.sourceOrder = 999;
+    wire.sessionGeneration = capture_generation();
+    wire.nativeThreadId = native_thread_id();
+    wire.guestProcessId = 777;
+    wire.guestThreadId = 888;
+    wire.processCreateTime100ns = 111;
+    wire.threadCreateTime100ns = 222;
+    wire.sourceOrder = 999;
     std::strcpy(wire.schema, "dxmt9-pe-sampler");
     std::strcpy(wire.payload, "samples=11 omitted_samples=3 overflow_samples=1 mode=top");
     wire.length = std::strlen(wire.payload);
     assert(dxmt9c_device_diagnostic_report(nullptr, &wire) == 0);
-    wire.version = 1; assert(dxmt9c_device_diagnostic_report(nullptr, &wire) == 2);
-    wire.version = D9C_DIAGNOSTIC_REPORT_VERSION; ++wire.sessionGeneration;
+    wire.version = 1;
+    assert(dxmt9c_device_diagnostic_report(nullptr, &wire) == 2);
+    wire.version = D9C_DIAGNOSTIC_REPORT_VERSION;
+    ++wire.sessionGeneration;
     assert(dxmt9c_device_diagnostic_report(nullptr, &wire) == 3);
-    const uint64_t peRawFields[] = {
-        1u, 17u, 0x1234u, 0x5678u, 0x1111222233334444ull,
-        0x5555666677778888ull, 24'000'000u, 0x1234567890ull,
-        0x12345678a0ull, 0xfedcba9876543210ull, 3u, 20u, 17u, 1u, 2u, 0u, 3u};
+    const uint64_t peRawFields[] = {1u,
+                                    17u,
+                                    0x1234u,
+                                    0x5678u,
+                                    0x1111222233334444ull,
+                                    0x5555666677778888ull,
+                                    24'000'000u,
+                                    0x1234567890ull,
+                                    0x12345678a0ull,
+                                    0xfedcba9876543210ull,
+                                    3u,
+                                    20u,
+                                    17u,
+                                    1u,
+                                    2u,
+                                    0u,
+                                    3u};
     peRawHex = hexBytes(peRawFields, sizeof(peRawFields));
     wire.sessionGeneration = capture_generation();
     wire.encoding = D9C_DIAGNOSTIC_ENCODING_U64_LE;
-    wire.guestProcessId = 0x1234u; wire.guestThreadId = 0x5678u;
+    wire.guestProcessId = 0x1234u;
+    wire.guestThreadId = 0x5678u;
     wire.processCreateTime100ns = 0x1111222233334444ull;
     wire.threadCreateTime100ns = 0x5555666677778888ull;
     wire.sourceOrder = 91017u;
@@ -284,11 +307,13 @@ int main(int argc, char** argv) {
     const std::string splitUtf8 = std::string(190, 'x') + "한글";
     assert(report(Source::Renderer, "unicode-fragment-fixture", splitUtf8));
     dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9-query-timeline",
-                     "queue=%llu query=%llu issue=%u", 17ull, 19ull, 2u);
+                      "queue=%llu query=%llu issue=%u", 17ull, 19ull, 2u);
     {
       dxmt9::d3d9::query_drain_diag::Ledger ledger;
       dxmt9::d3d9::query_drain_diag::Detail detail;
-      detail.queryIdentity = 19; detail.drained = true; detail.drainNanoseconds = 1234;
+      detail.queryIdentity = 19;
+      detail.drained = true;
+      detail.drainNanoseconds = 1234;
       ledger.record(detail);
       ledger.report();
     }
@@ -297,17 +322,21 @@ int main(int argc, char** argv) {
     const Endpoint first{100, c.timestamp, c.timestamp + 2};
     const Endpoint last{200, c.timestamp + 100, c.timestamp + 102};
     const TraceEvent endpoints[] = {
-      endpoint_event(Source::WaitDetail, c, first, "fixture.wait", Phase::Begin, 910001),
-      endpoint_event(Source::WaitDetail, c, last, "fixture.wait", Phase::End, 910001)};
+        endpoint_event(Source::WaitDetail, c, first, "fixture.wait", Phase::Begin, 910001),
+        endpoint_event(Source::WaitDetail, c, last, "fixture.wait", Phase::End, 910001)};
     assert(emit_observations(endpoints, c.generation));
     dxmt9::core::metalqueue::QueueTraceSnapshot queue;
-    queue.eventSeqId = 123; queue.readyCount = 7; queue.inflightCount = 2;
+    queue.eventSeqId = 123;
+    queue.readyCount = 7;
+    queue.inflightCount = 2;
     dxmt9::core::metalqueue::traceQueueEvent("fixture", queue, "shared=1");
     dxmt9::signposts::tracePoint("fixture", 42, true, 123);
     dxmt9::signposts::tracePoint("fixture", 42, false, 123);
     const auto path = base / "renderer-structure.json";
-    { dxmt9::diagnostics::OutputFile out(path.string(), std::ios::trunc);
-      out << "{\"passes\":[{\"id\":18446744073709551615,\"draws\":3}]}"; }
+    {
+      dxmt9::diagnostics::OutputFile out(path.string(), std::ios::trunc);
+      out << "{\"passes\":[{\"id\":18446744073709551615,\"draws\":3}]}";
+    }
   }
   const uint64_t base_time = now_ns();
   const uint64_t main_tid = native_thread_id();
@@ -315,8 +344,7 @@ int main(int argc, char** argv) {
   {
     TraceScope scope(static_cast<uint8_t>(Category::Replay),
                      static_cast<uint16_t>(EventId::ReplayBegin),
-                     static_cast<uint16_t>(EventId::ReplayEnd),
-                     0, 9002, 77, 88);
+                     static_cast<uint16_t>(EventId::ReplayEnd), 0, 9002, 77, 88);
     auto publication = event(static_cast<uint16_t>(EventId::QueuePublish),
                              static_cast<uint8_t>(Category::Queue), now_ns(), main_tid);
     publication.arg0 = 88;
@@ -355,17 +383,14 @@ int main(int argc, char** argv) {
   mach_timebase_info_data_t timebase{};
   assert(mach_timebase_info(&timebase) == KERN_SUCCESS && timebase.denom != 0u);
   const uint64_t hostResolutionNs = std::max<uint64_t>(
-      1u, timebase.numer / timebase.denom +
-          (timebase.numer % timebase.denom != 0u));
+      1u, timebase.numer / timebase.denom + (timebase.numer % timebase.denom != 0u));
   const uint64_t qpcResolutionNs =
-      1'000'000'000u / qpcFrequency +
-      (1'000'000'000u % qpcFrequency != 0u);
+      1'000'000'000u / qpcFrequency + (1'000'000'000u % qpcFrequency != 0u);
   const uint64_t pointErrorNs = 1u + qpcResolutionNs + hostResolutionNs;
   assert(pointErrorNs <= 1000u);
   const auto pePoint = [main_tid, pointErrorNs, hostResolutionNs](
-                           uint16_t eventId, uint8_t phase, uint64_t qpc,
-                           uint64_t hostBefore, uint64_t hostAfter,
-                           uint64_t endpoint) {
+                           uint16_t eventId, uint8_t phase, uint64_t qpc, uint64_t hostBefore,
+                           uint64_t hostAfter, uint64_t endpoint) {
     TraceEvent point{};
     point.timestamp_ns = hostBefore + (hostAfter - hostBefore) / 2u;
     point.track_id = 0u;
@@ -382,10 +407,9 @@ int main(int argc, char** argv) {
     point.source_timestamp = qpc;
     point.source_clock_id = 0x44585150u;
     point.calibration_id = sourceOrder * 2u + endpoint;
-    point.calibration_scale = 1'000'000'000.0 /
-        static_cast<double>(qpcFrequency);
+    point.calibration_scale = 1'000'000'000.0 / static_cast<double>(qpcFrequency);
     point.calibration_offset = static_cast<double>(point.timestamp_ns) -
-        static_cast<double>(qpc) * point.calibration_scale;
+                               static_cast<double>(qpc) * point.calibration_scale;
     point.calibration_source_first = qpc;
     point.calibration_host_first_ns = hostBefore;
     point.calibration_source_second = qpc;
@@ -401,11 +425,9 @@ int main(int argc, char** argv) {
   };
   std::array<TraceEvent, 2> pePoints{
       pePoint(static_cast<uint16_t>(EventId::PeChunkCommitBegin),
-              static_cast<uint8_t>(Phase::Begin), 24'000'001u,
-              peHostBase - 2u, peHostBase, 0u),
-      pePoint(static_cast<uint16_t>(EventId::PeChunkCommitEnd),
-              static_cast<uint8_t>(Phase::End), 24'240'001u,
-              peHostBase + 9'998u, peHostBase + 10'000u, 1u)};
+              static_cast<uint8_t>(Phase::Begin), 24'000'001u, peHostBase - 2u, peHostBase, 0u),
+      pePoint(static_cast<uint16_t>(EventId::PeChunkCommitEnd), static_cast<uint8_t>(Phase::End),
+              24'240'001u, peHostBase + 9'998u, peHostBase + 10'000u, 1u)};
   assert(emit_batch_captured(pePoints, peGeneration));
 
   std::array<std::thread, 4> producers;
@@ -413,14 +435,15 @@ int main(int argc, char** argv) {
     producers[i] = std::thread([i, base_time] {
       const uint64_t tid = native_thread_id();
       for (uint16_t j = 0; j < 10; ++j) {
-        const auto item = event(static_cast<uint16_t>(EventId::Completion),
-                                static_cast<uint8_t>(Category::Completion),
-                                base_time + 2000 + i * 100 + j, tid);
+        const auto item =
+            event(static_cast<uint16_t>(EventId::Completion),
+                  static_cast<uint8_t>(Category::Completion), base_time + 2000 + i * 100 + j, tid);
         assert(emit(item));
       }
     });
   }
-  for (auto& producer : producers) producer.join();
+  for (auto& producer : producers)
+    producer.join();
   std::this_thread::sleep_for(std::chrono::milliseconds(5));
   assert(stop_and_finalize());
   {
@@ -440,37 +463,28 @@ int main(int argc, char** argv) {
     assert(dxmt9c_device_diagnostic_report(nullptr, &closed) == 4);
   }
   const auto proof_path = std::filesystem::path(receipt_path.string() + ".completion.json");
-  const auto proof_deadline = std::chrono::steady_clock::now() +
-      std::chrono::seconds(5);
-  while (!std::filesystem::exists(proof_path) &&
-         std::chrono::steady_clock::now() < proof_deadline)
+  const auto proof_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (!std::filesystem::exists(proof_path) && std::chrono::steady_clock::now() < proof_deadline)
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   assert(std::filesystem::exists(proof_path));
   std::ifstream completionProof(proof_path, std::ios::binary);
   const std::string proofText(std::istreambuf_iterator<char>(completionProof), {});
-  assert(proofText.find("\"schema\":\"dxmt9.trace.completion.v1\"") !=
-      std::string::npos);
+  assert(proofText.find("\"schema\":\"dxmt9.trace.completion.v1\"") != std::string::npos);
   assert(proofText.find("\"status\":\"complete\"") != std::string::npos);
   assert(proofText.find("\"run_id\":\"run\"") != std::string::npos);
   assert(proofText.find("\"attempt_id\":\"attempt\"") != std::string::npos);
-  assert(proofText.find("\"config_sha256\":\"" + digest + "\"") !=
-      std::string::npos);
+  assert(proofText.find("\"config_sha256\":\"" + digest + "\"") != std::string::npos);
 
   assert(std::filesystem::file_size(trace_path) > 0);
   assert(std::filesystem::file_size(raw_path) > 0);
   std::ifstream raw(raw_path, std::ios::binary);
   const std::string raw_text(std::istreambuf_iterator<char>(raw), {});
   assert(raw_text.find("\"schema\":\"dxmt9.trace.raw.v1\"") != std::string::npos);
-  assert(raw_text.find("\"diagnostic_schema\":\"pe-pc-sample-v1\"") !=
-         std::string::npos);
-  assert(raw_text.find("\"diagnostic_payload\":\"" + peRawHex + "\"") !=
-         std::string::npos);
-  assert(raw_text.find("\"diagnostic_encoding\":\"4\"") !=
-         std::string::npos);
-  assert(raw_text.find("\"observation_record\":\"91017\"") !=
-         std::string::npos);
-  const bool hasSupplyDetail =
-      raw_text.find("cpu-supply-row-v2") != std::string::npos;
+  assert(raw_text.find("\"diagnostic_schema\":\"pe-pc-sample-v1\"") != std::string::npos);
+  assert(raw_text.find("\"diagnostic_payload\":\"" + peRawHex + "\"") != std::string::npos);
+  assert(raw_text.find("\"diagnostic_encoding\":\"4\"") != std::string::npos);
+  assert(raw_text.find("\"observation_record\":\"91017\"") != std::string::npos);
+  const bool hasSupplyDetail = raw_text.find("cpu-supply-row-v2") != std::string::npos;
   const bool hasWaitDetail = raw_text.find("wait-row-v2") != std::string::npos;
   if (collectorMode == "legacy-only") {
     assert(!hasSupplyDetail && !hasWaitDetail);
@@ -484,10 +498,8 @@ int main(int argc, char** argv) {
     std::ifstream waitCsv(wait_path, std::ios::binary);
     const std::string supplyText(std::istreambuf_iterator<char>(supplyCsv), {});
     const std::string waitText(std::istreambuf_iterator<char>(waitCsv), {});
-    assert(supplyText.find("wall_ns,cpu_ns,tid,owner,id,value,frame,event") !=
-        std::string::npos);
-    assert(waitText.find("site,owner,target,query,queue,sequence") !=
-        std::string::npos);
+    assert(supplyText.find("wall_ns,cpu_ns,tid,owner,id,value,frame,event") != std::string::npos);
+    assert(waitText.find("site,owner,target,query,queue,sequence") != std::string::npos);
   } else {
     assert(!std::filesystem::exists(supply_path));
     assert(!std::filesystem::exists(wait_path));
@@ -497,63 +509,41 @@ int main(int argc, char** argv) {
   const std::string pointMapping = "\"mapping_kind\":\"point_bracket\"";
   const size_t firstPointMapping = raw_text.find(pointMapping);
   assert(firstPointMapping != std::string::npos);
-  assert(raw_text.find(pointMapping,
-                       firstPointMapping + pointMapping.size()) !=
+  assert(raw_text.find(pointMapping, firstPointMapping + pointMapping.size()) != std::string::npos);
+  assert(raw_text.find("\"calibration_resolution_ns\":\"" + std::to_string(hostResolutionNs) +
+                       "\"") != std::string::npos);
+  assert(raw_text.find("\"scale\":\"41.666") != std::string::npos);
+  assert(raw_text.find("\"calibration_id\":\"18006\"") != std::string::npos);
+  assert(raw_text.find("\"calibration_id\":\"18007\"") != std::string::npos);
+  assert(raw_text.find("\"frequency\":\"24000000\"") != std::string::npos);
+  assert(raw_text.find("\"source_ticks\":\"24000001\"") != std::string::npos);
+  assert(raw_text.find("\"source_ticks\":\"24240001\"") != std::string::npos);
+  assert(raw_text.find("\"source_before\":\"24000001\"") != std::string::npos);
+  assert(raw_text.find("\"source_after\":\"24240001\"") != std::string::npos);
+  assert(raw_text.find("\"host_ns\":\"" + std::to_string(peHostBase - 1u) + "\"") !=
          std::string::npos);
-  assert(raw_text.find("\"calibration_resolution_ns\":\"" +
-                       std::to_string(hostResolutionNs) + "\"") !=
+  assert(raw_text.find("\"host_ns\":\"" + std::to_string(peHostBase + 9'999u) + "\"") !=
          std::string::npos);
-  assert(raw_text.find("\"scale\":\"41.666") !=
+  assert(raw_text.find("\"host_before_ns\":\"" + std::to_string(peHostBase - 2u) + "\"") !=
          std::string::npos);
-  assert(raw_text.find("\"calibration_id\":\"18006\"") !=
+  assert(raw_text.find("\"host_before_ns\":\"" + std::to_string(peHostBase + 9'998u) + "\"") !=
          std::string::npos);
-  assert(raw_text.find("\"calibration_id\":\"18007\"") !=
+  assert(raw_text.find("\"host_after_ns\":\"" + std::to_string(peHostBase + 10'000u) + "\"") !=
          std::string::npos);
-  assert(raw_text.find("\"frequency\":\"24000000\"") !=
+  assert(raw_text.find("\"track_id\":\"" + std::to_string((peGeneration << 32) | 1u) + "\"") !=
          std::string::npos);
-  assert(raw_text.find("\"source_ticks\":\"24000001\"") !=
-         std::string::npos);
-  assert(raw_text.find("\"source_ticks\":\"24240001\"") !=
-         std::string::npos);
-  assert(raw_text.find("\"source_before\":\"24000001\"") !=
-         std::string::npos);
-  assert(raw_text.find("\"source_after\":\"24240001\"") !=
-         std::string::npos);
-  assert(raw_text.find("\"host_ns\":\"" +
-                       std::to_string(peHostBase - 1u) + "\"") !=
-         std::string::npos);
-  assert(raw_text.find("\"host_ns\":\"" +
-                       std::to_string(peHostBase + 9'999u) + "\"") !=
-         std::string::npos);
-  assert(raw_text.find("\"host_before_ns\":\"" +
-                       std::to_string(peHostBase - 2u) + "\"") !=
-         std::string::npos);
-  assert(raw_text.find("\"host_before_ns\":\"" +
-                       std::to_string(peHostBase + 9'998u) + "\"") !=
-         std::string::npos);
-  assert(raw_text.find("\"host_after_ns\":\"" +
-                       std::to_string(peHostBase + 10'000u) + "\"") !=
-         std::string::npos);
-  assert(raw_text.find("\"track_id\":\"" +
-                       std::to_string((peGeneration << 32) | 1u) + "\"") !=
-         std::string::npos);
-  assert(raw_text.find("\"native_tid\":\"" +
-                       std::to_string(main_tid) + "\"") !=
-         std::string::npos);
+  assert(raw_text.find("\"native_tid\":\"" + std::to_string(main_tid) + "\"") != std::string::npos);
   const auto assertPeEventTrack = [&](uint16_t eventId) {
-    const std::string eventType = "\"event_type\":" +
-        std::to_string(eventId);
+    const std::string eventType = "\"event_type\":" + std::to_string(eventId);
     const size_t eventPosition = raw_text.find(eventType);
     assert(eventPosition != std::string::npos);
-    const std::string track = "\"track_id\":\"" +
-        std::to_string((peGeneration << 32) | 1u) + "\"";
+    const std::string track = "\"track_id\":\"" + std::to_string((peGeneration << 32) | 1u) + "\"";
     const size_t trackPosition = raw_text.find(track, eventPosition);
     assert(trackPosition != std::string::npos);
   };
   assertPeEventTrack(static_cast<uint16_t>(EventId::PeChunkCommitBegin));
   assertPeEventTrack(static_cast<uint16_t>(EventId::PeChunkCommitEnd));
-  assert(raw_text.find("\"binding_kind\":\"raw_publication\"") !=
-         std::string::npos);
+  assert(raw_text.find("\"binding_kind\":\"raw_publication\"") != std::string::npos);
   assert(raw_text.find("\"phase\":\"counter\"") != std::string::npos);
   if (collectorMode == "legacy-only") {
     assert(raw_text.find("\"observation_source\":\"cpu-supply\"") == std::string::npos);
@@ -572,10 +562,9 @@ int main(int argc, char** argv) {
   std::ifstream receipt(receipt_path, std::ios::binary);
   const std::string receipt_text(std::istreambuf_iterator<char>(receipt), {});
   assert(receipt_text.find("\"status\":\"complete\"") != std::string::npos);
-  assert(receipt_text.find("\"flush\":{\"status\":\"complete\"}") !=
+  assert(receipt_text.find("\"flush\":{\"status\":\"complete\"}") != std::string::npos);
+  assert(proofText.find("\"candidate_receipt_sha256\":\"" + sha256(receipt_text) + "\"") !=
          std::string::npos);
-  assert(proofText.find("\"candidate_receipt_sha256\":\"" +
-      sha256(receipt_text) + "\"") != std::string::npos);
   if (!preserve_artifacts) std::filesystem::remove_all(base);
   std::cout << "Tracing runtime smoke passed\n";
 #else

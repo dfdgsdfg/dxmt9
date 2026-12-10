@@ -13,24 +13,24 @@
 #include <iostream>
 #include <vector>
 
+using dxmt9::d3d9::pe::clampPeSamplerHz;
 using dxmt9::d3d9::pe::classifyPeSamplerPc;
+using dxmt9::d3d9::pe::copyPeSamplerSelfPcRows;
 using dxmt9::d3d9::pe::kPeSamplerInvalidIndex;
 using dxmt9::d3d9::pe::kPeSamplerSelfPcGranularity;
 using dxmt9::d3d9::pe::kPeSamplerSelfPcMaxUsed;
 using dxmt9::d3d9::pe::kPeSamplerSelfPcSlots;
 using dxmt9::d3d9::pe::normalizePeSamplerModuleRanges;
+using dxmt9::d3d9::pe::peSamplerBucketForPc;
 using dxmt9::d3d9::pe::PeSamplerModuleRange;
 using dxmt9::d3d9::pe::PeSamplerSelfPcCapture;
 using dxmt9::d3d9::pe::PeSamplerSelfPcTable;
 using dxmt9::d3d9::pe::PeSamplerTopBucket;
 using dxmt9::d3d9::pe::PeSamplerTopModule;
-using dxmt9::d3d9::pe::peSamplerBucketForPc;
-using dxmt9::d3d9::pe::copyPeSamplerSelfPcRows;
 using dxmt9::d3d9::pe::recordPeSamplerSelfPc;
 using dxmt9::d3d9::pe::selectTopPeSamplerModules;
 using dxmt9::d3d9::pe::selectTopPeSamplerSelfPc;
 using dxmt9::d3d9::pe::sortPeSamplerSelfPcRows;
-using dxmt9::d3d9::pe::clampPeSamplerHz;
 
 namespace {
 
@@ -48,28 +48,26 @@ bool testNormalizeSortsAndDropsUnusable() {
   PeSamplerModuleRange ranges[6]{};
   ranges[0] = {0x20000000, 0x1000, 0};
   ranges[1] = {0x10000000, 0x1000, 1};
-  ranges[2] = {0x30000000, 0x0, 2};       // zero size: dropped
-  ranges[3] = {0x10000800, 0x1000, 3};    // overlaps nameIndex 1: dropped
+  ranges[2] = {0x30000000, 0x0, 2};     // zero size: dropped
+  ranges[3] = {0x10000800, 0x1000, 3};  // overlaps nameIndex 1: dropped
   ranges[4] = {0x40000000, 0x1000, 4};
-  ranges[5] = {UINT64_MAX, 0x10, 5};      // clamps to zero size: dropped
+  ranges[5] = {UINT64_MAX, 0x10, 5};  // clamps to zero size: dropped
 
   const std::size_t kept = normalizePeSamplerModuleRanges(ranges, 6);
   bool ok = check(kept == 3, "normalize keeps 3 usable ranges");
   ok &= check(ranges[0].nameIndex == 1, "normalize sorts by base (0x10000000)");
   ok &= check(ranges[1].nameIndex == 0, "normalize sorts by base (0x20000000)");
   ok &= check(ranges[2].nameIndex == 4, "normalize sorts by base (0x40000000)");
-  ok &= check(normalizePeSamplerModuleRanges(nullptr, 4) == 0,
-              "normalize tolerates a null table");
-  ok &= check(normalizePeSamplerModuleRanges(ranges, 0) == 0,
-              "normalize tolerates an empty table");
+  ok &= check(normalizePeSamplerModuleRanges(nullptr, 4) == 0, "normalize tolerates a null table");
+  ok &= check(normalizePeSamplerModuleRanges(ranges, 0) == 0, "normalize tolerates an empty table");
   return ok;
 }
 
 bool testClassifyPc() {
   PeSamplerModuleRange ranges[3]{};
-  ranges[0] = {0x10000000, 0x100000, 7};   // d3d9.dll
-  ranges[1] = {0x10200000, 0x10000, 8};    // winemetal_dxmt9.dll
-  ranges[2] = {0x00400000, 0x50000, 9};    // game.exe
+  ranges[0] = {0x10000000, 0x100000, 7};  // d3d9.dll
+  ranges[1] = {0x10200000, 0x10000, 8};   // winemetal_dxmt9.dll
+  ranges[2] = {0x00400000, 0x50000, 9};   // game.exe
   const std::size_t kept = normalizePeSamplerModuleRanges(ranges, 3);
   bool ok = check(kept == 3, "classify fixture keeps every range");
 
@@ -90,8 +88,7 @@ bool testClassifyPc() {
               "classify: address below every module is unknown");
   ok &= check(classifyPeSamplerPc(ranges, kept, 0x08000000) == kPeSamplerInvalidIndex,
               "classify: address in an inter-module gap is unknown");
-  ok &= check(classifyPeSamplerPc(ranges, kept, 0x7fff00000000ull) ==
-                  kPeSamplerInvalidIndex,
+  ok &= check(classifyPeSamplerPc(ranges, kept, 0x7fff00000000ull) == kPeSamplerInvalidIndex,
               "classify: 64-bit host address is unknown");
   ok &= check(classifyPeSamplerPc(ranges, 0, 0x10000000) == kPeSamplerInvalidIndex,
               "classify: empty table is unknown");
@@ -117,8 +114,7 @@ bool testClassifyPc() {
 
 bool testSelfPcHistogram() {
   PeSamplerSelfPcTable table;
-  bool ok = check(peSamplerBucketForPc(0x1000003f) == 0x10000000,
-                  "bucket granularity is 64 bytes");
+  bool ok = check(peSamplerBucketForPc(0x1000003f) == 0x10000000, "bucket granularity is 64 bytes");
   ok &= check(kPeSamplerSelfPcGranularity == 64, "granularity constant is 64");
 
   // Every PC inside one 64-byte bucket lands in the same slot.
@@ -149,8 +145,7 @@ bool testSelfPcHistogram() {
   recordPeSamplerSelfPc(full, 0x70000000ull);  // new key
   ok &= check(full.overflow == 1, "a new bucket beyond the cap overflows");
   ok &= check(full.used == kPeSamplerSelfPcMaxUsed, "overflow does not grow used");
-  ok &= check(kPeSamplerSelfPcMaxUsed < kPeSamplerSelfPcSlots,
-              "load cap leaves probe headroom");
+  ok &= check(kPeSamplerSelfPcMaxUsed < kPeSamplerSelfPcSlots, "load cap leaves probe headroom");
   return ok;
 }
 
@@ -166,10 +161,10 @@ bool testSelfPcCaptureCoverage() {
   PeSamplerTopBucket rows[4]{};
   PeSamplerSelfPcCapture full{rows, 4u};
   copyPeSamplerSelfPcRows(table, full);
-  bool ok = check(full.used == 3u && full.rowCount == 3u,
-                  "self-PC capture reports all stored buckets");
-  ok &= check(full.storedSamples == 6u && full.reportedSamples == 6u &&
-                  full.omittedSamples == 0u && full.complete,
+  bool ok =
+      check(full.used == 3u && full.rowCount == 3u, "self-PC capture reports all stored buckets");
+  ok &= check(full.storedSamples == 6u && full.reportedSamples == 6u && full.omittedSamples == 0u &&
+                  full.complete,
               "self-PC capture separates stored samples from omission");
   sortPeSamplerSelfPcRows(rows, full.rowCount);
   ok &= check(rows[0].bucket == 0x40000080ull && rows[0].samples == 3u &&
@@ -193,8 +188,7 @@ bool testSelfPcCaptureCoverage() {
               "null self-PC capture fails closed with exact omission");
 
   PeSamplerTopBucket top32[32]{};
-  const std::size_t topRows =
-      selectTopPeSamplerSelfPc(table, top32, 32u);
+  const std::size_t topRows = selectTopPeSamplerSelfPc(table, top32, 32u);
   std::uint64_t topSamples = 0u;
   for (std::size_t i = 0u; i < topRows; ++i) {
     topSamples += top32[i].samples;
@@ -211,10 +205,8 @@ bool testSelfPcCaptureCoverage() {
   PeSamplerSelfPcCapture tiedCapture{tiedRows, 4u};
   copyPeSamplerSelfPcRows(tied, tiedCapture);
   sortPeSamplerSelfPcRows(tiedRows, tiedCapture.rowCount);
-  ok &= check(tiedRows[0].bucket == 0x30000040ull &&
-                  tiedRows[1].bucket == 0x30000080ull &&
-                  tiedRows[2].bucket == 0x30000100ull &&
-                  tiedRows[3].bucket == 0x30000200ull,
+  ok &= check(tiedRows[0].bucket == 0x30000040ull && tiedRows[1].bucket == 0x30000080ull &&
+                  tiedRows[2].bucket == 0x30000100ull && tiedRows[3].bucket == 0x30000200ull,
               "full self-PC rows use deterministic bucket tie breaks");
 
   PeSamplerSelfPcTable empty;
@@ -239,15 +231,13 @@ bool testSelfPcCaptureAtLoadCap() {
   PeSamplerSelfPcCapture capture{rows.data(), rows.size()};
   copyPeSamplerSelfPcRows(table, capture);
   bool ok = check(capture.used == kPeSamplerSelfPcMaxUsed &&
-                      capture.rowCount == kPeSamplerSelfPcMaxUsed &&
-                      capture.complete,
+                      capture.rowCount == kPeSamplerSelfPcMaxUsed && capture.complete,
                   "full self-PC capture reaches the exact table load cap");
   ok &= check(capture.storedSamples == kPeSamplerSelfPcMaxUsed + 2u &&
                   capture.reportedSamples == capture.storedSamples &&
                   capture.omittedSamples == 0u && table.overflow == 1u,
               "full self-PC capture keeps repeated buckets separate from overflow");
-  ok &= check(capture.reportedSamples + capture.omittedSamples +
-                      table.overflow ==
+  ok &= check(capture.reportedSamples + capture.omittedSamples + table.overflow ==
                   kPeSamplerSelfPcMaxUsed + 3u,
               "self-PC coverage sums reported omitted and overflow samples");
   sortPeSamplerSelfPcRows(rows.data(), capture.rowCount);
@@ -256,19 +246,16 @@ bool testSelfPcCaptureAtLoadCap() {
   std::uint64_t reported = 0;
   for (std::size_t i = 0; i < topCount; ++i) {
     reported += top[i].samples;
-    ok &= check(top[i].bucket == rows[i].bucket &&
-                    top[i].samples == rows[i].samples,
+    ok &= check(top[i].bucket == rows[i].bucket && top[i].samples == rows[i].samples,
                 "full sort preserves top-32 selection at exact load cap");
   }
   ok &= check(topCount == 32u && reported == 34u &&
-                  capture.storedSamples - reported ==
-                      kPeSamplerSelfPcMaxUsed - 32u,
+                  capture.storedSamples - reported == kPeSamplerSelfPcMaxUsed - 32u,
               "top-32 omission counts stored samples, not histogram overflow");
   PeSamplerTopBucket untouched{123u, 456u};
   PeSamplerSelfPcCapture noCapacity{&untouched, 0u};
   copyPeSamplerSelfPcRows(table, noCapacity);
-  ok &= check(untouched.bucket == 123u && untouched.samples == 456u &&
-                  noCapacity.rowCount == 0u &&
+  ok &= check(untouched.bucket == 123u && untouched.samples == 456u && noCapacity.rowCount == 0u &&
                   noCapacity.omittedSamples == capture.storedSamples,
               "zero-capacity capture does not write through a non-null pointer");
   return ok;
@@ -277,8 +264,7 @@ bool testSelfPcCaptureAtLoadCap() {
 bool testDeterministicTieBreaks() {
   // Buckets: equal sample counts must order by ascending bucket address.
   PeSamplerSelfPcTable table;
-  const std::uint64_t buckets[4] = {0x30000100, 0x30000040, 0x30000200,
-                                    0x30000080};
+  const std::uint64_t buckets[4] = {0x30000100, 0x30000040, 0x30000200, 0x30000080};
   for (std::uint64_t bucket : buckets) {
     recordPeSamplerSelfPc(table, bucket);
   }
@@ -292,8 +278,8 @@ bool testDeterministicTieBreaks() {
   // Capacity: only the top 2 survive, and the tie-break decides which.
   ok &= check(selectTopPeSamplerSelfPc(table, top, 0) == 0,
               "zero-capacity bucket selection returns nothing");
-  ok &= check(selectTopPeSamplerSelfPc(table, nullptr, 4) == 0,
-              "null bucket output returns nothing");
+  ok &=
+      check(selectTopPeSamplerSelfPc(table, nullptr, 4) == 0, "null bucket output returns nothing");
 
   PeSamplerTopBucket capped[2]{};
   rows = selectTopPeSamplerSelfPc(table, capped, 2);
@@ -308,16 +294,14 @@ bool testDeterministicTieBreaks() {
   ok &= check(rows == 5, "zero-count modules are omitted");
   ok &= check(modules[0].nameIndex == 3 && modules[0].samples == 9,
               "modules rank by descending samples");
-  ok &= check(modules[1].nameIndex == 0 && modules[2].nameIndex == 2 &&
-                  modules[3].nameIndex == 4,
+  ok &= check(modules[1].nameIndex == 0 && modules[2].nameIndex == 2 && modules[3].nameIndex == 4,
               "equal-count modules order by ascending name index");
-  ok &= check(modules[4].nameIndex == 5 && modules[4].samples == 1,
-              "the smallest count sorts last");
+  ok &=
+      check(modules[4].nameIndex == 5 && modules[4].samples == 1, "the smallest count sorts last");
 
   PeSamplerTopModule cappedModules[2]{};
   rows = selectTopPeSamplerModules(samples, 6, cappedModules, 2);
-  ok &= check(rows == 2 && cappedModules[0].nameIndex == 3 &&
-                  cappedModules[1].nameIndex == 0,
+  ok &= check(rows == 2 && cappedModules[0].nameIndex == 3 && cappedModules[1].nameIndex == 0,
               "capped module selection keeps the deterministic winners");
   ok &= check(selectTopPeSamplerModules(samples, 6, modules, 0) == 0,
               "zero-capacity module selection returns nothing");
@@ -336,19 +320,18 @@ bool testHzClamp() {
 }
 
 bool testRawSampleWireFields() {
-  Dxmt9PeRawSample sample{11u, 22u, 33u, 44u, 55u, 66u, 77u, 88u,
-                          99u, 3u, 12u, 8u, 1u, 2u, 0u, 4u};
+  Dxmt9PeRawSample sample{11u, 22u, 33u, 44u, 55u, 66u, 77u, 88u, 99u, 3u, 12u, 8u, 1u, 2u, 0u, 4u};
   const auto fields = dxmt9PeRawSampleFields(sample);
   bool ok = check(fields.size() == 17u && fields[0] == 1u,
                   "raw PE sample wire has fixed schema version and 17 fields");
-  ok &= check(fields[1] == 11u && fields[2] == 22u && fields[3] == 33u &&
-                  fields[4] == 44u && fields[5] == 55u,
+  ok &= check(fields[1] == 11u && fields[2] == 22u && fields[3] == 33u && fields[4] == 44u &&
+                  fields[5] == 55u,
               "raw PE sample preserves ordinal and target incarnation");
-  ok &= check(fields[6] == 66u && fields[7] == 77u && fields[8] == 88u &&
-                  fields[9] == 99u && fields[10] == 3u,
+  ok &= check(fields[6] == 66u && fields[7] == 77u && fields[8] == 88u && fields[9] == 99u &&
+                  fields[10] == 3u,
               "raw PE sample preserves source QPC bracket, PC, and outcome");
-  ok &= check(fields[11] == 12u && fields[12] == 8u && fields[13] == 1u &&
-                  fields[14] == 2u && fields[15] == 0u && fields[16] == 4u,
+  ok &= check(fields[11] == 12u && fields[12] == 8u && fields[13] == 1u && fields[14] == 2u &&
+                  fields[15] == 0u && fields[16] == 4u,
               "raw PE sample preserves population and failure counters");
   return ok;
 }

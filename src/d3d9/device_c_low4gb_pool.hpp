@@ -45,15 +45,15 @@ namespace dxmt9::d3d9::devicec {
 // caller must take that mutex; nothing else covers this state.
 template <typename Block>
 class Low4GBBlockPool {
- public:
+public:
   // Size classes are power-of-two buckets. A block the pool itself hands
   // out always has a size exactly equal to one of these bucket
   // capacities (see `bucketCapacityFor`), so bucket membership is a
   // simple index computed from `size` — never a search over a range of
   // sizes.
-  static constexpr size_t kMinBucketBytes = 64u * 1024u;         // 64 KiB
-  static constexpr size_t kMaxBucketBytes = 16u * 1024u * 1024u; // 16 MiB
-  static constexpr size_t kNumBuckets = 9;  // 64K..16M
+  static constexpr size_t kMinBucketBytes = 64u * 1024u;          // 64 KiB
+  static constexpr size_t kMaxBucketBytes = 16u * 1024u * 1024u;  // 16 MiB
+  static constexpr size_t kNumBuckets = 9;                        // 64K..16M
 
   // Per-bucket block cap. A workload that locks many same-size fresh
   // surfaces in a burst should not be starved after a handful of
@@ -135,8 +135,7 @@ class Low4GBBlockPool {
       return false;
     }
     auto& bucket = buckets_[static_cast<size_t>(idx)];
-    if (bucket.size() >= kMaxBlocksPerBucket ||
-        totalBytes_ + blockCapacity > kMaxTotalBytes) {
+    if (bucket.size() >= kMaxBlocksPerBucket || totalBytes_ + blockCapacity > kMaxTotalBytes) {
       ++evictions_;
       return false;
     }
@@ -172,7 +171,7 @@ class Low4GBBlockPool {
     totalBytes_ = 0;
   }
 
- private:
+private:
   std::array<std::vector<Block>, kNumBuckets> buckets_{};
   size_t totalBytes_ = 0;
   size_t hits_ = 0;

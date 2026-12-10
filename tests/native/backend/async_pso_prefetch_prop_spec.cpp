@@ -22,8 +22,7 @@ void check(bool cond, const char* msg) {
 
 void verifyInvariants(const AsyncPsoPrefetchScheduler& sched,
                       const std::unordered_set<std::uint64_t>& universe) {
-  check(sched.prefetchPendingCount() <= sched.maxPrefetch(),
-        "PrefetchCapBounded violated");
+  check(sched.prefetchPendingCount() <= sched.maxPrefetch(), "PrefetchCapBounded violated");
   if (sched.isDestroyed()) {
     check(sched.isShutdown(), "QuiescentShutdown requires shutdown");
     check(sched.urgentQueuedCount() == 0u && sched.prefetchQueuedCount() == 0u &&
@@ -144,8 +143,7 @@ void testRandomizedPropertyTrace() {
       } else if (action == 1u) {
         const auto outcome = sched.submitUrgent(key);
         if (sched.isShutdown()) {
-          check(outcome == UrgentSubmitOutcome::RejectedShutdown,
-                "prop: no urgent after shutdown");
+          check(outcome == UrgentSubmitOutcome::RejectedShutdown, "prop: no urgent after shutdown");
         }
       } else if (action == 2u) {
         const bool hadUrgentBefore = sched.urgentQueuedCount() > 0u;
@@ -153,8 +151,7 @@ void testRandomizedPropertyTrace() {
         CompilePriority outPrio = CompilePriority::Prefetch;
         if (sched.popNext(outKey, outPrio)) {
           if (hadUrgentBefore) {
-            check(outPrio == CompilePriority::Urgent,
-                  "prop: UrgentNoHeadOfLineBlock");
+            check(outPrio == CompilePriority::Urgent, "prop: UrgentNoHeadOfLineBlock");
           }
           inFlight.push_back(outKey);
         }
@@ -249,8 +246,7 @@ void testPriorityCompileQueueStress() {
     check(executionOrder[2] == 101 && executionOrder[3] == 102,
           "Prefetch jobs ran after Urgent drained in FIFO order");
   }
-  check(prefetchRan.load(std::memory_order_relaxed) == 2,
-        "dropped 3rd prefetch never executed");
+  check(prefetchRan.load(std::memory_order_relaxed) == 2, "dropped 3rd prefetch never executed");
 }
 
 }  // namespace
@@ -260,7 +256,8 @@ int main() {
     testDeterministicTransitions();
     testRandomizedPropertyTrace();
     testPriorityCompileQueueStress();
-    std::printf("PASS: AsyncPsoPrefetch deterministic + 10000-step prop trace + thread-pool preemption\n");
+    std::printf(
+        "PASS: AsyncPsoPrefetch deterministic + 10000-step prop trace + thread-pool preemption\n");
     return 0;
   } catch (const std::exception& ex) {
     std::fprintf(stderr, "FAIL: %s\n", ex.what());

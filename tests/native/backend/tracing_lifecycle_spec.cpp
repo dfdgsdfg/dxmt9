@@ -5,10 +5,10 @@
 #include <iostream>
 
 int main() {
-  using dxmt9::tracing::TraceState;
   using dxmt9::tracing::mayAppend;
   using dxmt9::tracing::maySeal;
   using dxmt9::tracing::shouldAdmit;
+  using dxmt9::tracing::TraceState;
 
   constexpr TraceState states[] = {
       TraceState::Idle,       TraceState::Preparing, TraceState::Armed,
@@ -20,22 +20,19 @@ int main() {
   for (TraceState state : states) {
     for (uint64_t current : generations) {
       for (uint64_t requested : generations) {
-        const bool expected = state == TraceState::Collecting && current != 0 &&
-                              current == requested;
+        const bool expected =
+            state == TraceState::Collecting && current != 0 && current == requested;
         assert(shouldAdmit(state, current, requested) == expected);
         for (bool sealed : {false, true}) {
           const bool writer_phase = state == TraceState::Collecting ||
-                                    state == TraceState::Closing ||
-                                    state == TraceState::Draining;
-          const bool may_append = writer_phase && !sealed && current != 0 &&
-                                  current == requested;
+                                    state == TraceState::Closing || state == TraceState::Draining;
+          const bool may_append = writer_phase && !sealed && current != 0 && current == requested;
           assert(mayAppend(state, current, requested, sealed) == may_append);
         }
       }
     }
     for (uint32_t active : writers) {
-      assert(maySeal(state, active) ==
-             (state == TraceState::Draining && active == 0));
+      assert(maySeal(state, active) == (state == TraceState::Draining && active == 0));
     }
   }
 

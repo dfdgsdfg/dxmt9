@@ -36,5 +36,4 @@ void emitTextureTraceLine(const std::string& line) {
   emitQueueTraceLine(line);
 }
 
-
 }  // namespace dxmt9::core::metalqueue

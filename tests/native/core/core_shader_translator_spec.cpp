@@ -20,8 +20,8 @@ void testShaderThunk() {
   const auto vertexHandle = dxmt9_winemetal_compile_shader(&vertexRequest);
   check(vertexHandle != 0, "vertex shader thunk");
   const auto vertexSource = shaderSourceToString(vertexHandle);
-  checkEq(dxmt9_winemetal_shader_source_size(vertexHandle), static_cast<dxmt9_u64>(vertexSource.size()),
-          "vertex shader source size");
+  checkEq(dxmt9_winemetal_shader_source_size(vertexHandle),
+          static_cast<dxmt9_u64>(vertexSource.size()), "vertex shader source size");
   checkContains(vertexSource, "vertex VSOut dxmt9_vs", "vertex shader source");
   checkContains(vertexSource, "float4(1.0f, 2.0f, 3.0f, 4.0f)", "vertex shader constant define");
   checkNotContains(vertexSource, "float4 r[32];",
@@ -34,7 +34,8 @@ void testShaderThunk() {
   WinemetalShaderCompileRequest vertexTexcoordRequest{};
   vertexTexcoordRequest.kind = WinemetalShaderKind_D3DBytecodeVertex;
   vertexTexcoordRequest.bytecode = vertexTexcoordWords.data();
-  vertexTexcoordRequest.bytecodeSize = static_cast<dxmt9_u64>(vertexTexcoordWords.size() * sizeof(u32));
+  vertexTexcoordRequest.bytecodeSize =
+      static_cast<dxmt9_u64>(vertexTexcoordWords.size() * sizeof(u32));
   vertexTexcoordRequest.bytecodeHash = hashBytes(std::as_bytes(std::span(vertexTexcoordWords)));
   const auto vertexTexcoordHandle = dxmt9_winemetal_compile_shader(&vertexTexcoordRequest);
   check(vertexTexcoordHandle != 0, "vertex texcoord shader thunk");
@@ -55,9 +56,9 @@ void testShaderThunk() {
   check(pixelHandle != 0, "pixel shader thunk");
   const auto pixelSource = shaderSourceToString(pixelHandle);
   checkContains(pixelSource, "fragment FSOut dxmt9_fs", "pixel shader source");
-  checkContains(pixelSource, "float4(0.5f, 1.0f, 1.5f, 2.0f)", "pixel shader folded arithmetic translation");
-  checkNotContains(pixelSource, "float4 r[",
-                   "non-indexed pixel shader omits float4 r[] array");
+  checkContains(pixelSource, "float4(0.5f, 1.0f, 1.5f, 2.0f)",
+                "pixel shader folded arithmetic translation");
+  checkNotContains(pixelSource, "float4 r[", "non-indexed pixel shader omits float4 r[] array");
   checkContains(pixelSource, "result.color0 =", "pixel shader color output");
   checkContains(pixelSource, "discard_fragment()", "pixel shader alpha test");
   dxmt9_winemetal_destroy_shader(pixelHandle);
@@ -131,7 +132,8 @@ void testShaderThunk() {
   check(controlHandle != 0, "control flow shader thunk");
   const auto controlSource = shaderSourceToString(controlHandle);
   checkContains(controlSource, "vertex VSOut dxmt9_vs", "control flow vertex shader source");
-  checkContains(controlSource, "float4(1.0f, 2.0f, 3.0f, 4.0f)", "control flow folded branch value");
+  checkContains(controlSource, "float4(1.0f, 2.0f, 3.0f, 4.0f)",
+                "control flow folded branch value");
   checkContains(controlSource, "clip_distance", "control flow clip distance");
   checkContains(controlSource, "out.position =", "control flow position output");
   checkNotContains(controlSource, "float4 r[", "control flow DCEs dead temps");
@@ -140,22 +142,20 @@ void testShaderThunk() {
 
 void testPixelShaderDepthOutputTranslation() {
   const std::array<u32, 41> bytecode = {
-      0xffff0300u, 0x0017fffeu, 0x42415443u, 0x0000001cu, 0x00000023u,
-      0xffff0300u, 0x00000000u, 0x00000000u, 0x00000120u, 0x0000001cu,
-      0x335f7370u, 0x4d00305fu, 0x6f726369u, 0x74666f73u, 0x29522820u,
-      0x44334420u, 0x53203958u, 0x65646168u, 0x6f432072u, 0x6c69706du,
-      0x39207265u, 0x2e35312eu, 0x2e393737u, 0x30303030u, 0xababab00u,
-      0x05000051u, 0xa00f0000u, 0x3f800000u, 0x00000000u, 0x00000000u,
-      0x00000000u, 0x02000001u, 0x802f0800u, 0xa0000000u, 0x02000001u,
-      0x802f0801u, 0xa0000000u, 0x02000001u, 0x902f0800u, 0xa0000000u,
-      0x0000ffffu,
+      0xffff0300u, 0x0017fffeu, 0x42415443u, 0x0000001cu, 0x00000023u, 0xffff0300u, 0x00000000u,
+      0x00000000u, 0x00000120u, 0x0000001cu, 0x335f7370u, 0x4d00305fu, 0x6f726369u, 0x74666f73u,
+      0x29522820u, 0x44334420u, 0x53203958u, 0x65646168u, 0x6f432072u, 0x6c69706du, 0x39207265u,
+      0x2e35312eu, 0x2e393737u, 0x30303030u, 0xababab00u, 0x05000051u, 0xa00f0000u, 0x3f800000u,
+      0x00000000u, 0x00000000u, 0x00000000u, 0x02000001u, 0x802f0800u, 0xa0000000u, 0x02000001u,
+      0x802f0801u, 0xa0000000u, 0x02000001u, 0x902f0800u, 0xa0000000u, 0x0000ffffu,
   };
 
   ShaderRef shader{};
   shader.kind = ShaderRef::Kind::Bytecode;
   shader.bytecode.bytes.assign(reinterpret_cast<const u8*>(bytecode.data()),
                                reinterpret_cast<const u8*>(bytecode.data() + bytecode.size()));
-  shader.bytecode.hash = hashBytes(std::as_bytes(std::span<const u32>(bytecode.data(), bytecode.size())));
+  shader.bytecode.hash =
+      hashBytes(std::as_bytes(std::span<const u32>(bytecode.data(), bytecode.size())));
 
   DrawDesc desc{};
   desc.pixelShader = shader;
@@ -169,25 +169,24 @@ void testPixelShaderDepthOutputTranslation() {
 
 void testPixelShaderSamplerRegisterTranslation() {
   const std::array<u32, 15> bytecode = {
-      0xffff0200u,
-      0x0200001fu, 0x80000000u, 0xb0030000u,
-      0x0200001fu, 0x90000000u, 0xa00f0802u,
-      0x03000042u, 0x800f0000u, 0xb0e40000u, 0xa0e40802u,
-      0x02000001u, 0x800f0800u, 0x80e40000u,
-      0x0000ffffu,
+      0xffff0200u, 0x0200001fu, 0x80000000u, 0xb0030000u, 0x0200001fu,
+      0x90000000u, 0xa00f0802u, 0x03000042u, 0x800f0000u, 0xb0e40000u,
+      0xa0e40802u, 0x02000001u, 0x800f0800u, 0x80e40000u, 0x0000ffffu,
   };
 
   ShaderRef shader{};
   shader.kind = ShaderRef::Kind::Bytecode;
   shader.bytecode.bytes.assign(reinterpret_cast<const u8*>(bytecode.data()),
                                reinterpret_cast<const u8*>(bytecode.data() + bytecode.size()));
-  shader.bytecode.hash = hashBytes(std::as_bytes(std::span<const u32>(bytecode.data(), bytecode.size())));
+  shader.bytecode.hash =
+      hashBytes(std::as_bytes(std::span<const u32>(bytecode.data(), bytecode.size())));
 
   DrawDesc desc{};
   desc.pixelShader = shader;
   const auto source = dxmt9::translator::makeTranslatedFragmentSource(
       shader, dxmt9::drawshader::makeShaderSourceContext(desc));
-  checkContains(source, "texture2d<float> tex2 [[texture(2)]]", "pixel shader declares sampler texture slot");
+  checkContains(source, "texture2d<float> tex2 [[texture(2)]]",
+                "pixel shader declares sampler texture slot");
   checkContains(source, "sampler samp2 [[sampler(2)]]", "pixel shader declares sampler state slot");
   checkContains(source, "tex2.sample(samp2", "pixel shader samples declared sampler register");
   auto x8Context = dxmt9::drawshader::makeShaderSourceContext(desc);
@@ -205,19 +204,17 @@ void testPixelShaderSamplerRegisterTranslation() {
 
 void testPixelShaderInputSemanticTranslation() {
   const std::array<u32, 15> bytecode = {
-      0xffff0300u,
-      0x0200001fu, 0x80000005u, 0x90230000u,
-      0x0200001fu, 0x90000000u, 0xa00f0802u,
-      0x03000042u, 0x800f0000u, 0x90e40000u, 0xa0e40802u,
-      0x02000001u, 0x800f0800u, 0x80e40000u,
-      0x0000ffffu,
+      0xffff0300u, 0x0200001fu, 0x80000005u, 0x90230000u, 0x0200001fu,
+      0x90000000u, 0xa00f0802u, 0x03000042u, 0x800f0000u, 0x90e40000u,
+      0xa0e40802u, 0x02000001u, 0x800f0800u, 0x80e40000u, 0x0000ffffu,
   };
 
   ShaderRef shader{};
   shader.kind = ShaderRef::Kind::Bytecode;
   shader.bytecode.bytes.assign(reinterpret_cast<const u8*>(bytecode.data()),
                                reinterpret_cast<const u8*>(bytecode.data() + bytecode.size()));
-  shader.bytecode.hash = hashBytes(std::as_bytes(std::span<const u32>(bytecode.data(), bytecode.size())));
+  shader.bytecode.hash =
+      hashBytes(std::as_bytes(std::span<const u32>(bytecode.data(), bytecode.size())));
 
   DrawDesc desc{};
   desc.pixelShader = shader;
@@ -294,8 +291,7 @@ void testVertexShaderOutputSemanticTranslation() {
   if (getenvFlag("DXMT_DEBUG_FLIP_VERTEX_Y")) {
     checkContains(source, "-(v", "vertex shader forced Y flip source contract");
   } else {
-    checkNotContains(source, "-(v",
-                     "vertex shader keeps D3D clip Y by default");
+    checkNotContains(source, "-(v", "vertex shader keeps D3D clip Y by default");
   }
 }
 

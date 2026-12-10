@@ -114,8 +114,7 @@ inline std::size_t normalizePeSamplerModuleRanges(PeSamplerModuleRange* ranges,
 // kPeSamplerInvalidIndex. Precondition: `ranges` was produced by
 // normalizePeSamplerModuleRanges() (sorted ascending by base, non-overlapping,
 // non-empty, non-overflowing).
-inline std::size_t classifyPeSamplerPc(const PeSamplerModuleRange* ranges,
-                                       std::size_t count,
+inline std::size_t classifyPeSamplerPc(const PeSamplerModuleRange* ranges, std::size_t count,
                                        std::uint64_t pc) noexcept {
   if (ranges == nullptr || count == 0) {
     return kPeSamplerInvalidIndex;
@@ -167,8 +166,7 @@ inline std::uint64_t peSamplerMixBucket(std::uint64_t bucket) noexcept {
 
 // Counts one sample at `pc`. Existing buckets always count; a *new* bucket is
 // admitted only below the load cap, otherwise the sample lands in `overflow`.
-inline void recordPeSamplerSelfPc(PeSamplerSelfPcTable& table,
-                                  std::uint64_t pc) noexcept {
+inline void recordPeSamplerSelfPc(PeSamplerSelfPcTable& table, std::uint64_t pc) noexcept {
   const std::uint64_t bucket = peSamplerBucketForPc(pc);
   const std::uint64_t key = bucket + 1;
   const std::size_t mask = kPeSamplerSelfPcSlots - 1;
@@ -229,8 +227,7 @@ inline void copyPeSamplerSelfPcRows(const PeSamplerSelfPcTable& table,
     const auto samples = table.samples[slot];
     capture.storedSamples += samples;
     if (capture.rowCount < capture.capacity && capture.rows != nullptr) {
-      capture.rows[capture.rowCount++] = {
-          table.bucketPlusOne[slot] - 1, samples};
+      capture.rows[capture.rowCount++] = {table.bucketPlusOne[slot] - 1, samples};
       capture.reportedSamples += samples;
     } else {
       capture.complete = false;
@@ -246,12 +243,10 @@ inline bool peSamplerTopBucketBetter(const PeSamplerTopBucket& left,
          (left.samples == right.samples && left.bucket < right.bucket);
 }
 
-inline void sortPeSamplerSelfPcRows(PeSamplerTopBucket* rows,
-                                    std::size_t rowCount) noexcept {
+inline void sortPeSamplerSelfPcRows(PeSamplerTopBucket* rows, std::size_t rowCount) noexcept {
   if (rows == nullptr || rowCount < 2u) return;
   std::sort(rows, rows + rowCount,
-            [](const PeSamplerTopBucket& left,
-               const PeSamplerTopBucket& right) noexcept {
+            [](const PeSamplerTopBucket& left, const PeSamplerTopBucket& right) noexcept {
               return peSamplerTopBucketBetter(left, right);
             });
 }
@@ -265,8 +260,7 @@ struct PeSamplerTopModule {
 // ascending (bucket address / name index) so repeated emissions of the same
 // state are byte-identical.
 inline std::size_t selectTopPeSamplerSelfPc(const PeSamplerSelfPcTable& table,
-                                            PeSamplerTopBucket* out,
-                                            std::size_t outCap) noexcept {
+                                            PeSamplerTopBucket* out, std::size_t outCap) noexcept {
   if (out == nullptr || outCap == 0) {
     return 0;
   }
@@ -275,13 +269,11 @@ inline std::size_t selectTopPeSamplerSelfPc(const PeSamplerSelfPcTable& table,
     if (table.bucketPlusOne[slot] == 0 || table.samples[slot] == 0) {
       continue;
     }
-    const PeSamplerTopBucket candidate{table.bucketPlusOne[slot] - 1,
-                                       table.samples[slot]};
+    const PeSamplerTopBucket candidate{table.bucketPlusOne[slot] - 1, table.samples[slot]};
     if (filled == outCap) {
       const PeSamplerTopBucket& worst = out[outCap - 1];
       const bool better = candidate.samples > worst.samples ||
-                          (candidate.samples == worst.samples &&
-                           candidate.bucket < worst.bucket);
+                          (candidate.samples == worst.samples && candidate.bucket < worst.bucket);
       if (!better) {
         continue;
       }
@@ -291,9 +283,9 @@ inline std::size_t selectTopPeSamplerSelfPc(const PeSamplerSelfPcTable& table,
     std::size_t insertAt = filled - 1;
     while (insertAt > 0) {
       const PeSamplerTopBucket& previous = out[insertAt - 1];
-      const bool candidateWins = candidate.samples > previous.samples ||
-                                 (candidate.samples == previous.samples &&
-                                  candidate.bucket < previous.bucket);
+      const bool candidateWins =
+          candidate.samples > previous.samples ||
+          (candidate.samples == previous.samples && candidate.bucket < previous.bucket);
       if (!candidateWins) {
         break;
       }
@@ -306,8 +298,7 @@ inline std::size_t selectTopPeSamplerSelfPc(const PeSamplerSelfPcTable& table,
 }
 
 inline std::size_t selectTopPeSamplerModules(const std::uint64_t* samplesByModule,
-                                             std::size_t moduleCount,
-                                             PeSamplerTopModule* out,
+                                             std::size_t moduleCount, PeSamplerTopModule* out,
                                              std::size_t outCap) noexcept {
   if (samplesByModule == nullptr || out == nullptr || outCap == 0) {
     return 0;
@@ -317,13 +308,12 @@ inline std::size_t selectTopPeSamplerModules(const std::uint64_t* samplesByModul
     if (samplesByModule[i] == 0) {
       continue;
     }
-    const PeSamplerTopModule candidate{static_cast<std::uint32_t>(i),
-                                       samplesByModule[i]};
+    const PeSamplerTopModule candidate{static_cast<std::uint32_t>(i), samplesByModule[i]};
     if (filled == outCap) {
       const PeSamplerTopModule& worst = out[outCap - 1];
-      const bool better = candidate.samples > worst.samples ||
-                          (candidate.samples == worst.samples &&
-                           candidate.nameIndex < worst.nameIndex);
+      const bool better =
+          candidate.samples > worst.samples ||
+          (candidate.samples == worst.samples && candidate.nameIndex < worst.nameIndex);
       if (!better) {
         continue;
       }
@@ -333,9 +323,9 @@ inline std::size_t selectTopPeSamplerModules(const std::uint64_t* samplesByModul
     std::size_t insertAt = filled - 1;
     while (insertAt > 0) {
       const PeSamplerTopModule& previous = out[insertAt - 1];
-      const bool candidateWins = candidate.samples > previous.samples ||
-                                 (candidate.samples == previous.samples &&
-                                  candidate.nameIndex < previous.nameIndex);
+      const bool candidateWins =
+          candidate.samples > previous.samples ||
+          (candidate.samples == previous.samples && candidate.nameIndex < previous.nameIndex);
       if (!candidateWins) {
         break;
       }
@@ -422,7 +412,7 @@ inline void peSamplerSelfMarker() {}
 // other device object — so that a join timeout can leak the block safely
 // instead of deadlocking teardown (see stopAndRelease()).
 class PeThreadSampler {
- public:
+public:
   static constexpr DWORD kJoinTimeoutMs = 2000;
 
   PeThreadSampler(const PeThreadSampler&) = delete;
@@ -432,8 +422,7 @@ class PeThreadSampler {
   // already live in this process (an app that creates several devices must not
   // get several threads all stopping the same game thread), when the target
   // cannot be opened, or when thread/event creation fails.
-  static PeThreadSampler* startForThread(DWORD targetThreadId,
-                                         std::uint32_t hz) noexcept {
+  static PeThreadSampler* startForThread(DWORD targetThreadId, std::uint32_t hz) noexcept {
     bool expected = false;
     if (!processSamplerLive().compare_exchange_strong(expected, true)) {
       return nullptr;
@@ -485,16 +474,13 @@ class PeThreadSampler {
 
   // Lets a failed startForThread() be reported as "already running" rather
   // than as an OS error with a stale GetLastError() behind it.
-  static bool processSamplerIsLive() noexcept {
-    return processSamplerLive().load();
-  }
+  static bool processSamplerIsLive() noexcept { return processSamplerLive().load(); }
 
   std::uint32_t hz() const noexcept { return hz_; }
   DWORD targetThreadId() const noexcept { return targetThreadId_; }
   std::uint32_t intervalMs() const noexcept { return intervalMs_; }
 
-  void snapshot(PeSamplerSnapshot& out,
-                PeSamplerSelfPcCapture* capture = nullptr) const noexcept {
+  void snapshot(PeSamplerSnapshot& out, PeSamplerSelfPcCapture* capture = nullptr) const noexcept {
     out = PeSamplerSnapshot{};
     out.hz = hz_;
     AcquireSRWLockShared(&lock_);
@@ -507,42 +493,36 @@ class PeThreadSampler {
     out.resumeFailures = resumeFailures_;
     out.selfPcOverflow = selfPc_.overflow;
     out.moduleTableReady = moduleTableReady_;
-    PeSamplerSelfPcCapture coverage =
-        capture != nullptr ? *capture : PeSamplerSelfPcCapture{};
+    PeSamplerSelfPcCapture coverage = capture != nullptr ? *capture : PeSamplerSelfPcCapture{};
     copyPeSamplerSelfPcRows(selfPc_, coverage);
     out.selfPcUsed = coverage.used;
     out.selfPcStoredSamples = coverage.storedSamples;
-    out.moduleRows = selectTopPeSamplerModules(samplesByModule_, nameCount_,
-                                               out.topModules,
+    out.moduleRows = selectTopPeSamplerModules(samplesByModule_, nameCount_, out.topModules,
                                                kPeSamplerTopModules);
     for (std::size_t i = 0; i < out.moduleRows; ++i) {
       const std::uint32_t nameIndex = out.topModules[i].nameIndex;
       if (nameIndex < nameCount_) {
-        std::memcpy(out.moduleNames[i], names_[nameIndex],
-                    kPeSamplerModuleNameMax);
+        std::memcpy(out.moduleNames[i], names_[nameIndex], kPeSamplerModuleNameMax);
       }
     }
     if (selfNameIndex_ != kPeSamplerInvalidIndex) {
       if (selfNameIndex_ < nameCount_) {
         out.selfPcModuleSamples = samplesByModule_[selfNameIndex_];
       }
-      std::memcpy(out.selfModuleName, names_[selfNameIndex_],
-                  kPeSamplerModuleNameMax);
-      out.selfPcRows = selectTopPeSamplerSelfPc(selfPc_, out.topSelfPc,
-                                                kPeSamplerTopSelfPcBuckets);
+      std::memcpy(out.selfModuleName, names_[selfNameIndex_], kPeSamplerModuleNameMax);
+      out.selfPcRows = selectTopPeSamplerSelfPc(selfPc_, out.topSelfPc, kPeSamplerTopSelfPcBuckets);
       for (std::size_t i = 0; i < out.selfPcRows; ++i) {
         out.selfPcReportedSamples += out.topSelfPc[i].samples;
       }
     }
-    out.selfPcOmittedSamples =
-        out.selfPcStoredSamples - out.selfPcReportedSamples;
+    out.selfPcOmittedSamples = out.selfPcStoredSamples - out.selfPcReportedSamples;
     if (capture != nullptr) {
       *capture = coverage;
     }
     ReleaseSRWLockShared(&lock_);
   }
 
- private:
+private:
   PeThreadSampler(DWORD targetThreadId, std::uint32_t hz) noexcept
       : targetThreadId_(targetThreadId), hz_(clampPeSamplerHz(hz)) {
     intervalMs_ = 1000u / hz_;
@@ -560,32 +540,30 @@ class PeThreadSampler {
   }
 
   bool initialize() noexcept {
-    targetThread_ = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT |
-                                   THREAD_QUERY_LIMITED_INFORMATION,
-                               FALSE, targetThreadId_);
+    targetThread_ =
+        OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_LIMITED_INFORMATION,
+                   FALSE, targetThreadId_);
     if (targetThread_ == nullptr) {
       return false;
     }
     FILETIME processCreate{}, processExit{}, processKernel{}, processUser{};
     FILETIME threadCreate{}, threadExit{}, threadKernel{}, threadUser{};
     LARGE_INTEGER frequency{};
-    if (GetProcessTimes(GetCurrentProcess(), &processCreate, &processExit,
-                        &processKernel, &processUser) &&
-        GetThreadTimes(targetThread_, &threadCreate, &threadExit,
-                       &threadKernel, &threadUser) &&
+    if (GetProcessTimes(GetCurrentProcess(), &processCreate, &processExit, &processKernel,
+                        &processUser) &&
+        GetThreadTimes(targetThread_, &threadCreate, &threadExit, &threadKernel, &threadUser) &&
         QueryPerformanceFrequency(&frequency) && frequency.QuadPart > 0) {
       targetProcessCreateTime100ns_ = peSamplerFileTimeValue(processCreate);
       targetThreadCreateTime100ns_ = peSamplerFileTimeValue(threadCreate);
       qpcFrequency_ = static_cast<std::uint64_t>(frequency.QuadPart);
-      targetIdentityValid_ = targetProcessCreateTime100ns_ != 0u &&
-                             targetThreadCreateTime100ns_ != 0u;
+      targetIdentityValid_ =
+          targetProcessCreateTime100ns_ != 0u && targetThreadCreateTime100ns_ != 0u;
     }
     stopEvent_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (stopEvent_ == nullptr) {
       return false;
     }
-    thread_ = CreateThread(nullptr, 0, &PeThreadSampler::threadProc, this, 0,
-                           nullptr);
+    thread_ = CreateThread(nullptr, 0, &PeThreadSampler::threadProc, this, 0, nullptr);
     return thread_ != nullptr;
   }
 
@@ -703,8 +681,7 @@ class PeThreadSampler {
       }
       if (!contextOk) {
         noteFailure(&contextFailures_);
-        publishRawSample(ordinal, qpcBefore, qpcAfter, 0u,
-                         kPeSamplerOutcomeContextFailed);
+        publishRawSample(ordinal, qpcBefore, qpcAfter, 0u, kPeSamplerOutcomeContextFailed);
         continue;
       }
 #if defined(_WIN64)
@@ -713,14 +690,12 @@ class PeThreadSampler {
       const std::uint64_t pc = static_cast<std::uint64_t>(context.Eip);
 #endif
       aggregate(pc);
-      publishRawSample(ordinal, qpcBefore, qpcAfter, pc,
-                       kPeSamplerOutcomeSampled);
+      publishRawSample(ordinal, qpcBefore, qpcAfter, pc, kPeSamplerOutcomeSampled);
     }
   }
 
-  void publishRawSample(std::uint64_t ordinal, std::uint64_t before,
-                        std::uint64_t after, std::uint64_t pc,
-                        std::uint64_t outcome) noexcept {
+  void publishRawSample(std::uint64_t ordinal, std::uint64_t before, std::uint64_t after,
+                        std::uint64_t pc, std::uint64_t outcome) noexcept {
     if (!dxmt9PeTraceEnabled()) return;
     if (!targetIdentityValid_ || qpcFrequency_ == 0u) {
       AcquireSRWLockExclusive(&lock_);
@@ -758,8 +733,7 @@ class PeThreadSampler {
   }
 
   void publishRawPopulation() noexcept {
-    if (!dxmt9PeTraceEnabled() || !targetIdentityValid_ ||
-        resumeFailures_ != 0u) return;
+    if (!dxmt9PeTraceEnabled() || !targetIdentityValid_ || resumeFailures_ != 0u) return;
     Dxmt9PeRawSample sample{};
     sample.ordinal = sampleOrdinal_ ? sampleOrdinal_ : 1u;
     sample.targetProcessId = GetCurrentProcessId();
@@ -787,9 +761,8 @@ class PeThreadSampler {
     AcquireSRWLockExclusive(&lock_);
     ++totalSamples_;
     const std::size_t rangeIndex = classifyPeSamplerPc(ranges_, rangeCount_, pc);
-    const std::size_t nameIndex = (rangeIndex == kPeSamplerInvalidIndex)
-                                      ? unknownNameIndex_
-                                      : ranges_[rangeIndex].nameIndex;
+    const std::size_t nameIndex =
+        (rangeIndex == kPeSamplerInvalidIndex) ? unknownNameIndex_ : ranges_[rangeIndex].nameIndex;
     if (nameIndex < nameCount_) {
       ++samplesByModule_[nameIndex];
     }
@@ -809,8 +782,8 @@ class PeThreadSampler {
     char scratchNames[kPeSamplerMaxModules][kPeSamplerModuleNameMax]{};
     std::size_t discovered = 0;
 
-    HANDLE snapshot = CreateToolhelp32Snapshot(
-        TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, GetCurrentProcessId());
+    HANDLE snapshot =
+        CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, GetCurrentProcessId());
     if (snapshot != INVALID_HANDLE_VALUE) {
       MODULEENTRY32W entry{};
       entry.dwSize = sizeof(entry);
@@ -820,18 +793,16 @@ class PeThreadSampler {
             break;  // one slot is reserved for the synthetic "unknown" row.
           }
           char* name = scratchNames[discovered];
-          const int written = WideCharToMultiByte(
-              CP_UTF8, 0, entry.szModule, -1, name,
-              static_cast<int>(kPeSamplerModuleNameMax), nullptr, nullptr);
+          const int written =
+              WideCharToMultiByte(CP_UTF8, 0, entry.szModule, -1, name,
+                                  static_cast<int>(kPeSamplerModuleNameMax), nullptr, nullptr);
           if (written <= 0) {
             std::snprintf(name, kPeSamplerModuleNameMax, "<unnamed>");
           }
           name[kPeSamplerModuleNameMax - 1] = '\0';
           scratch[discovered].base =
-              static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(
-                  entry.modBaseAddr));
-          scratch[discovered].size =
-              static_cast<std::uint64_t>(entry.modBaseSize);
+              static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(entry.modBaseAddr));
+          scratch[discovered].size = static_cast<std::uint64_t>(entry.modBaseSize);
           scratch[discovered].nameIndex = static_cast<std::uint32_t>(discovered);
           ++discovered;
         } while (Module32NextW(snapshot, &entry));
@@ -840,8 +811,8 @@ class PeThreadSampler {
     }
 
     const std::size_t kept = normalizePeSamplerModuleRanges(scratch, discovered);
-    const std::uint64_t selfAddr = static_cast<std::uint64_t>(
-        reinterpret_cast<std::uintptr_t>(&peSamplerSelfMarker));
+    const std::uint64_t selfAddr =
+        static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(&peSamplerSelfMarker));
     const std::size_t selfRange = classifyPeSamplerPc(scratch, kept, selfAddr);
 
     AcquireSRWLockExclusive(&lock_);
@@ -908,17 +879,14 @@ namespace dxmt9::d3d9::pe {
 // if that wiring ever changes, and to let the host unit test include this
 // header for the pure core above.
 class PeThreadSampler {
- public:
-  static PeThreadSampler* startForThread(unsigned long, std::uint32_t) noexcept {
-    return nullptr;
-  }
+public:
+  static PeThreadSampler* startForThread(unsigned long, std::uint32_t) noexcept { return nullptr; }
   static void stopAndRelease(PeThreadSampler*) noexcept {}
   static bool processSamplerIsLive() noexcept { return false; }
   std::uint32_t hz() const noexcept { return 0; }
   unsigned long targetThreadId() const noexcept { return 0; }
   std::uint32_t intervalMs() const noexcept { return 0; }
-  void snapshot(PeSamplerSnapshot& out,
-                PeSamplerSelfPcCapture* capture = nullptr) const noexcept {
+  void snapshot(PeSamplerSnapshot& out, PeSamplerSelfPcCapture* capture = nullptr) const noexcept {
     out = PeSamplerSnapshot{};
     if (capture != nullptr) {
       capture->rowCount = 0;

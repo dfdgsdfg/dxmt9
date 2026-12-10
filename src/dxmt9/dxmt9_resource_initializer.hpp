@@ -28,7 +28,7 @@ struct SchedulingProgressTestAccess;
 namespace resources {
 
 class Initializer {
- public:
+public:
   Initializer(CommandQueue& queue, Pool& pool, WMT::Reference<WMT::Device> device);
   Initializer(const Initializer&) = delete;
   Initializer& operator=(const Initializer&) = delete;
@@ -36,14 +36,9 @@ class Initializer {
   // Upload a texture level. Shared-mode textures get an immediate
   // CPU-direct replaceRegion; private-mode textures get a staging
   // upload queued for the next flushToWait() call.
-  void uploadTextureLevel(core::TextureHandle handle,
-                           std::uint32_t level,
-                           std::uint32_t width,
-                           std::uint32_t height,
-                           std::uint32_t depth,
-                           std::uint32_t pitch,
-                           std::uint32_t slicePitch,
-                           std::span<const std::uint8_t> bytes);
+  void uploadTextureLevel(core::TextureHandle handle, std::uint32_t level, std::uint32_t width,
+                          std::uint32_t height, std::uint32_t depth, std::uint32_t pitch,
+                          std::uint32_t slicePitch, std::span<const std::uint8_t> bytes);
 
   // Queue an initial zero fill for backend-owned render target textures.
   // Private-mode textures use the same deferred staging path as app uploads;
@@ -89,7 +84,7 @@ class Initializer {
   };
   QueryProgress queryProgressUnlocked() noexcept;
 
- private:
+private:
   FlushResult flushToWaitUnlocked();
   void failTextureUploadUnlocked() noexcept;
   void enqueuePendingUploadUnlocked(Pool::StagingCopy staging);
@@ -113,7 +108,6 @@ class Initializer {
   // Metal 4 commit feedback without capturing Initializer/Query lifetime.
   bool queryTrackingEnabled_ = false;
   query::UploadTracker<std::shared_ptr<std::atomic<std::uint8_t>>, 64> queryUploads_;
-
 };
 
 }  // namespace resources

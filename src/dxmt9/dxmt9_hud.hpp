@@ -18,7 +18,7 @@ namespace dxmt9::core::metalhud {
 bool compatHudEnabled();
 
 class DeveloperHudState {
- public:
+public:
   DeveloperHudState();
   ~DeveloperHudState();
   DeveloperHudState(const DeveloperHudState&) = delete;
@@ -26,7 +26,7 @@ class DeveloperHudState {
 
   void update(u32 frame, u64 seqId, u32 flags, const std::string& errorSummary);
 
- private:
+private:
   bool ensureInitialized();
   void addLabel(const char* label, const char* after);
   void updateLine(size_t index, const std::string& value);
@@ -38,8 +38,9 @@ class DeveloperHudState {
 };
 
 class DeveloperHudController {
- public:
-  metalqueue::CommandBufferDiagnostics prepareForSubmission(metalqueue::CommandBufferDiagnostics diagnostics);
+public:
+  metalqueue::CommandBufferDiagnostics prepareForSubmission(
+      metalqueue::CommandBufferDiagnostics diagnostics);
   bool observeCompletion(obj_handle_t commandBuffer,
                          const metalqueue::CommandBufferDiagnostics& diagnostics,
                          metalqueue::CompletionTracker& completionTracker,
@@ -47,25 +48,26 @@ class DeveloperHudController {
   void completeSubmission(const metalqueue::CommandBufferDiagnostics& diagnostics,
                           const metalqueue::CompletionTracker& completionTracker);
 
- private:
+private:
   DeveloperHudState state_{};
   u32 presentedFrame_ = 0;
   u32 lastCompatFlags_ = 0;
 };
 
 class SubmissionDiagnosticsController {
- public:
+public:
   metalqueue::CommandBufferDiagnostics prepareQueueSubmission(
       metalqueue::CommandBufferDiagnostics diagnostics);
-  bool inspect(obj_handle_t commandBuffer,
-               const metalqueue::CommandBufferDiagnostics& diagnostics,
+  bool inspect(obj_handle_t commandBuffer, const metalqueue::CommandBufferDiagnostics& diagnostics,
                const char* context);
   bool observeQueueSubmission(obj_handle_t commandBuffer,
                               const metalqueue::CommandBufferDiagnostics& diagnostics,
                               const char* context = "queue");
-  const metalqueue::CompletionTracker& completionTracker() const noexcept { return completionTracker_; }
+  const metalqueue::CompletionTracker& completionTracker() const noexcept {
+    return completionTracker_;
+  }
 
- private:
+private:
   metalqueue::CompletionTracker completionTracker_{};
   DeveloperHudController hudController_{};
 };

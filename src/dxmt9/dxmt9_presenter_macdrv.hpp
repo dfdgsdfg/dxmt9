@@ -14,9 +14,9 @@ using u64 = std::uint64_t;
 // Per-hwnd resources acquired from macdrv (or the direct-layer fallback).
 // Owned by exactly one Presenter; released via releaseLayerAcquisition().
 struct LayerAcquisition {
-  obj_handle_t layerHandle = 0;        // retained +1 only when ownsLayer is true
-  obj_handle_t metalViewHandle = 0;    // macdrv MetalView, 0 if direct-layer path
-  obj_handle_t macdrvDeviceHandle = 0; // macdrv MetalDevice; 0 unless we created one
+  obj_handle_t layerHandle = 0;         // retained +1 only when ownsLayer is true
+  obj_handle_t metalViewHandle = 0;     // macdrv MetalView, 0 if direct-layer path
+  obj_handle_t macdrvDeviceHandle = 0;  // macdrv MetalDevice; 0 unless we created one
   bool ownsLayer = false;
   bool valid() const noexcept { return layerHandle != 0; }
 };

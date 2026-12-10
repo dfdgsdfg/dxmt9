@@ -20,18 +20,18 @@ namespace dxmt9::uniform {
 // sub-allocate / bind. Values are uint16_t so DirtyState::mask packs all
 // of them in a single field. Ordering matches spec.md §4.
 enum class DirtyBit : std::uint16_t {
-  VsF             = 1u << 0,
-  VsI             = 1u << 1,
-  VsB             = 1u << 2,
-  PsF             = 1u << 3,
-  PsI             = 1u << 4,
-  PsB             = 1u << 5,
+  VsF = 1u << 0,
+  VsI = 1u << 1,
+  VsB = 1u << 2,
+  PsF = 1u << 3,
+  PsI = 1u << 4,
+  PsB = 1u << 5,
   FfpVsTransforms = 1u << 6,
-  FfpVsClip       = 1u << 7,
-  FfpVsViewport   = 1u << 8,
-  FfpPsFog        = 1u << 9,
-  FfpPsAlpha      = 1u << 10,
-  FfpPsTexFactor   = 1u << 11,
+  FfpVsClip = 1u << 7,
+  FfpVsViewport = 1u << 8,
+  FfpPsFog = 1u << 9,
+  FfpPsAlpha = 1u << 10,
+  FfpPsTexFactor = 1u << 11,
   FfpPsTssConstant = 1u << 12,
 };
 
@@ -122,11 +122,9 @@ struct DrawBindingTransition {
   bool psoBindingAbiCompatible = false;
 };
 
-inline constexpr bool drawBindingAbiMatchesPath(
-    DrawBindingAbi abi, DrawBindingPath path) noexcept {
+inline constexpr bool drawBindingAbiMatchesPath(DrawBindingAbi abi, DrawBindingPath path) noexcept {
   if (path == DrawBindingPath::Direct) {
-    return abi == DrawBindingAbi::Stage1Direct ||
-        abi == DrawBindingAbi::Stage2DirectCbuf;
+    return abi == DrawBindingAbi::Stage1Direct || abi == DrawBindingAbi::Stage2DirectCbuf;
   }
   return abi == DrawBindingAbi::Stage2ArgumentTable;
 }
@@ -135,11 +133,8 @@ inline constexpr bool drawBindingAbiMatchesPath(
 // parallel child. The first draw relies on markAllDirty at encoder creation;
 // later draws recreate every payload-identity edge independently per child.
 inline constexpr DrawBindingTransition planDrawBindingTransition(
-    bool hasPrevious,
-    DrawBindingPayloadIdentity previous,
-    DrawBindingPayloadIdentity current,
-    DrawBindingAbi psoAbi,
-    DrawBindingPath bindingPath) noexcept {
+    bool hasPrevious, DrawBindingPayloadIdentity previous, DrawBindingPayloadIdentity current,
+    DrawBindingAbi psoAbi, DrawBindingPath bindingPath) noexcept {
   return DrawBindingTransition{
       .next = current,
       .constantSourceChange = hasPrevious
@@ -156,10 +151,8 @@ inline constexpr DrawBindingTransition planDrawBindingTransition(
   };
 }
 
-inline constexpr DirectCbufPayloadSourceChange
-classifyDirectCbufPayloadSourceChange(
-    bool hasPrevious,
-    DirectCbufPayloadSourceHashes previous,
+inline constexpr DirectCbufPayloadSourceChange classifyDirectCbufPayloadSourceChange(
+    bool hasPrevious, DirectCbufPayloadSourceHashes previous,
     DirectCbufPayloadSourceHashes current) noexcept {
   if (!hasPrevious) {
     return {};
@@ -183,23 +176,19 @@ struct ShaderConstantUploadPlan {
 // UBOs as a unit (one sub-allocation, one bind, one clear), so it
 // checks/clears all bits in a category in one shot. Defining these once
 // here keeps the call sites readable and matches the C2 mental model.
-inline constexpr std::uint16_t kVsAny =
-    static_cast<std::uint16_t>(DirtyBit::VsF) |
-    static_cast<std::uint16_t>(DirtyBit::VsI) |
-    static_cast<std::uint16_t>(DirtyBit::VsB);
-inline constexpr std::uint16_t kPsAny =
-    static_cast<std::uint16_t>(DirtyBit::PsF) |
-    static_cast<std::uint16_t>(DirtyBit::PsI) |
-    static_cast<std::uint16_t>(DirtyBit::PsB);
-inline constexpr std::uint16_t kFfpVsAny =
-    static_cast<std::uint16_t>(DirtyBit::FfpVsTransforms) |
-    static_cast<std::uint16_t>(DirtyBit::FfpVsClip) |
-    static_cast<std::uint16_t>(DirtyBit::FfpVsViewport);
-inline constexpr std::uint16_t kFfpPsAny =
-    static_cast<std::uint16_t>(DirtyBit::FfpPsFog) |
-    static_cast<std::uint16_t>(DirtyBit::FfpPsAlpha) |
-    static_cast<std::uint16_t>(DirtyBit::FfpPsTexFactor) |
-    static_cast<std::uint16_t>(DirtyBit::FfpPsTssConstant);
+inline constexpr std::uint16_t kVsAny = static_cast<std::uint16_t>(DirtyBit::VsF) |
+                                        static_cast<std::uint16_t>(DirtyBit::VsI) |
+                                        static_cast<std::uint16_t>(DirtyBit::VsB);
+inline constexpr std::uint16_t kPsAny = static_cast<std::uint16_t>(DirtyBit::PsF) |
+                                        static_cast<std::uint16_t>(DirtyBit::PsI) |
+                                        static_cast<std::uint16_t>(DirtyBit::PsB);
+inline constexpr std::uint16_t kFfpVsAny = static_cast<std::uint16_t>(DirtyBit::FfpVsTransforms) |
+                                           static_cast<std::uint16_t>(DirtyBit::FfpVsClip) |
+                                           static_cast<std::uint16_t>(DirtyBit::FfpVsViewport);
+inline constexpr std::uint16_t kFfpPsAny = static_cast<std::uint16_t>(DirtyBit::FfpPsFog) |
+                                           static_cast<std::uint16_t>(DirtyBit::FfpPsAlpha) |
+                                           static_cast<std::uint16_t>(DirtyBit::FfpPsTexFactor) |
+                                           static_cast<std::uint16_t>(DirtyBit::FfpPsTssConstant);
 
 // Bit-level helpers — pure value transforms.
 void markAllDirty(DirtyState& state);
@@ -227,39 +216,33 @@ void applyConstantSetPsB(DirtyState& state, std::uint32_t startReg, std::uint32_
 // switches compact uniform payload sources, recreate that edge by dirtying the
 // live ranges of the new source. A zero-count stage still dirties its float
 // category so the direct slot moves to the minimum valid backing slab.
-void applyDirectCbufPayloadSourceChange(
-    DirtyState& state,
-    DirectCbufPayloadSourceChange change,
-    DirectCbufPayloadCounts counts);
+void applyDirectCbufPayloadSourceChange(DirtyState& state, DirectCbufPayloadSourceChange change,
+                                        DirectCbufPayloadCounts counts);
 
 // Applies a planned direct-binding transition. Returns false without mutating
 // state when the selected PSO expects a different binding ABI.
-bool applyDrawBindingTransition(
-    DirtyState& state,
-    const DrawBindingTransition& transition,
-    DirectCbufPayloadCounts counts);
+bool applyDrawBindingTransition(DirtyState& state, const DrawBindingTransition& transition,
+                                DirectCbufPayloadCounts counts);
 
 // Coarse FFP / fixed-uniform-block apply helpers. These OR the matching
 // DirtyBit; they do not carry per-element ranges because the FFP
 // uniform sub-blocks are uploaded whole when any contributor changes.
-void applyTransformChange(DirtyState& state);    // ANY world/view/proj/tex transform
+void applyTransformChange(DirtyState& state);  // ANY world/view/proj/tex transform
 void applyClipPlaneChange(DirtyState& state);
 void applyViewportChange(DirtyState& state);
-void applyRenderStateFog(DirtyState& state);     // RS_FOG* family
-void applyRenderStateAlpha(DirtyState& state);   // RS_ALPHA_TEST_ENABLE/FUNC/REF
-void applyRenderStateTexFactor(DirtyState& state); // RS_TEXTURE_FACTOR
-void applyTextureStageConstant(DirtyState& state); // D3DTSS_CONSTANT
+void applyRenderStateFog(DirtyState& state);        // RS_FOG* family
+void applyRenderStateAlpha(DirtyState& state);      // RS_ALPHA_TEST_ENABLE/FUNC/REF
+void applyRenderStateTexFactor(DirtyState& state);  // RS_TEXTURE_FACTOR
+void applyTextureStageConstant(DirtyState& state);  // D3DTSS_CONSTANT
 
 // Conservative planning helper for the shader-usage-aware upload path.
 // The current MSL ABI still binds full VsConsts/PsConsts structs; these
 // pure transforms expose the future range boundary without changing live
 // binding lifetime or buffer layout.
-ShaderConstantUploadPlan makeVsConstantUploadPlan(
-    const DirtyState& state,
-    ShaderConstantUsageBounds usage);
-ShaderConstantUploadPlan makePsConstantUploadPlan(
-    const DirtyState& state,
-    ShaderConstantUsageBounds usage);
+ShaderConstantUploadPlan makeVsConstantUploadPlan(const DirtyState& state,
+                                                  ShaderConstantUsageBounds usage);
+ShaderConstantUploadPlan makePsConstantUploadPlan(const DirtyState& state,
+                                                  ShaderConstantUsageBounds usage);
 
 // Byte prefix required by the current MSL-visible VsConsts/PsConsts ABI.
 // Fixed-range plans may upload only the prefix that reaches the last used

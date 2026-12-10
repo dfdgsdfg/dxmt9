@@ -78,9 +78,8 @@ bool hasWmtUsage(WMTTextureUsage usage, WMTTextureUsage flag) {
   return (static_cast<u32>(usage) & static_cast<u32>(flag)) != 0u;
 }
 
-void checkSwizzle(WMTTextureSwizzleChannels actual, WMTTextureSwizzle r,
-                  WMTTextureSwizzle g, WMTTextureSwizzle b,
-                  WMTTextureSwizzle a, std::string_view message) {
+void checkSwizzle(WMTTextureSwizzleChannels actual, WMTTextureSwizzle r, WMTTextureSwizzle g,
+                  WMTTextureSwizzle b, WMTTextureSwizzle a, std::string_view message) {
   checkEq(actual.r, r, message);
   checkEq(actual.g, g, message);
   checkEq(actual.b, b, message);
@@ -141,9 +140,7 @@ struct PublicDevice {
     }
   }
 
-  D9CDevice* c() const noexcept {
-    return cDevice.get();
-  }
+  D9CDevice* c() const noexcept { return cDevice.get(); }
 
   std::shared_ptr<RecordingBackend> backend;
   dxmt9::com::IDirect3D9Ex* d3d = nullptr;
@@ -151,11 +148,9 @@ struct PublicDevice {
   std::unique_ptr<D9CDevice> cDevice;
 };
 
-D9CSurfaceDesc textureLevelDesc(D9CTexture* texture, u32 level,
-                                std::string_view message) {
+D9CSurfaceDesc textureLevelDesc(D9CTexture* texture, u32 level, std::string_view message) {
   D9CSurfaceDesc desc{};
-  checkEq(dxmt9c_texture_get_level_desc(texture, level, &desc), D3D_OK,
-          message);
+  checkEq(dxmt9c_texture_get_level_desc(texture, level, &desc), D3D_OK, message);
   return desc;
 }
 
@@ -169,10 +164,9 @@ void testPublicTextureCreationPreservesD3DValuesAndUploadPitch() {
   PublicDevice fixture;
   const auto before = fixture.backend->createdTextures.size();
 
-  auto texture = UniqueTexture(dxmt9c_device_create_texture(
-      fixture.c(), 13, 5, 3,
-      kD3DUsageDynamic | kD3DUsageAutoGenMipmap,
-      kD3DFmtA8R8G8B8, kD3DPoolManaged));
+  auto texture = UniqueTexture(
+      dxmt9c_device_create_texture(fixture.c(), 13, 5, 3, kD3DUsageDynamic | kD3DUsageAutoGenMipmap,
+                                   kD3DFmtA8R8G8B8, kD3DPoolManaged));
   check(texture != nullptr, "public A8R8G8B8 texture creation succeeds");
   checkEq(fixture.backend->createdTextures.size(), before + size_t{1},
           "public texture reaches backend creation path");
@@ -185,24 +179,20 @@ void testPublicTextureCreationPreservesD3DValuesAndUploadPitch() {
   checkEq(backendDesc.format, Format::A8R8G8B8, "backend core format");
   checkEq(backendDesc.type, TextureType::TwoD, "backend texture type");
   checkEq(backendDesc.pool, Pool::Managed, "backend pool");
-  check(hasCoreUsage(backendDesc.usage, UsageDynamic),
-        "backend dynamic usage bit");
-  check(hasCoreUsage(backendDesc.usage, UsageAutoGenMipmap),
-        "backend autogen usage bit");
+  check(hasCoreUsage(backendDesc.usage, UsageDynamic), "backend dynamic usage bit");
+  check(hasCoreUsage(backendDesc.usage, UsageAutoGenMipmap), "backend autogen usage bit");
 
-  checkEq(dxmt9::d3d9::devicec::fmtFromD3D(kD3DFmtA8R8G8B8),
-          Format::A8R8G8B8, "D3DFORMAT numeric value maps to core format");
-  checkEq(dxmt9::d3d9::devicec::fmtToD3D(backendDesc.format),
-          kD3DFmtA8R8G8B8, "core format maps back to original D3DFORMAT");
+  checkEq(dxmt9::d3d9::devicec::fmtFromD3D(kD3DFmtA8R8G8B8), Format::A8R8G8B8,
+          "D3DFORMAT numeric value maps to core format");
+  checkEq(dxmt9::d3d9::devicec::fmtToD3D(backendDesc.format), kD3DFmtA8R8G8B8,
+          "core format maps back to original D3DFORMAT");
 
   const auto level0 = textureLevelDesc(texture.get(), 0, "texture level0 desc");
   checkEq(level0.format, kD3DFmtA8R8G8B8, "level0 D3DFORMAT identity");
   checkEq(level0.resourceType, kD3DResourceTypeTexture, "level0 resource type");
-  checkEq(level0.usage, kD3DUsageDynamic | kD3DUsageAutoGenMipmap,
-          "level0 D3D usage round-trip");
+  checkEq(level0.usage, kD3DUsageDynamic | kD3DUsageAutoGenMipmap, "level0 D3D usage round-trip");
   checkEq(level0.pool, kD3DPoolManaged, "level0 pool round-trip");
-  checkEq(level0.multiSampleType, kD3DMultiSampleNone,
-          "texture levels are non-MSAA");
+  checkEq(level0.multiSampleType, kD3DMultiSampleNone, "texture levels are non-MSAA");
   checkEq(level0.width, 13u, "level0 width");
   checkEq(level0.height, 5u, "level0 height");
 
@@ -218,12 +208,11 @@ void testPublicTextureCreationPreservesD3DValuesAndUploadPitch() {
 
   const auto uploadBefore = fixture.backend->textureUploads.size();
   D9CLockedRect lock{};
-  checkEq(dxmt9c_texture_lock_rect(texture.get(), 0, &lock, nullptr, 0),
-          D3D_OK, "public texture lock succeeds");
+  checkEq(dxmt9c_texture_lock_rect(texture.get(), 0, &lock, nullptr, 0), D3D_OK,
+          "public texture lock succeeds");
   check(lock.bits != nullptr, "public texture lock returns bits");
   checkEq(lock.pitch, 52, "A8R8G8B8 pitch is width * 4 bytes");
-  checkEq(dxmt9c_texture_unlock_rect(texture.get(), 0), D3D_OK,
-          "public texture unlock succeeds");
+  checkEq(dxmt9c_texture_unlock_rect(texture.get(), 0), D3D_OK, "public texture unlock succeeds");
   checkEq(fixture.backend->textureUploads.size(), uploadBefore + size_t{1},
           "unlock uploads the created texture level to backend");
 
@@ -241,13 +230,12 @@ void testNpotMiptreeLayoutBoundaryValues() {
   PublicDevice fixture;
   const auto before = fixture.backend->createdTextures.size();
 
-  auto texture = UniqueTexture(dxmt9c_device_create_texture(
-      fixture.c(), 13, 9, 4, 0, kD3DFmtA8R8G8B8, kD3DPoolManaged));
+  auto texture = UniqueTexture(
+      dxmt9c_device_create_texture(fixture.c(), 13, 9, 4, 0, kD3DFmtA8R8G8B8, kD3DPoolManaged));
   check(texture != nullptr, "NPOT mip texture creation succeeds");
   checkEq(fixture.backend->createdTextures.size(), before + size_t{1},
           "NPOT mip texture reaches backend creation path");
-  checkEq(dxmt9c_texture_get_level_count(texture.get()), 4u,
-          "NPOT explicit mip level count");
+  checkEq(dxmt9c_texture_get_level_count(texture.get()), 4u, "NPOT explicit mip level count");
 
   const auto& backendDesc = fixture.backend->createdTextures[before];
   checkEq(backendDesc.width, 13u, "NPOT backend width");
@@ -270,36 +258,33 @@ void testNpotMiptreeLayoutBoundaryValues() {
   for (u32 level = 0; level < levels.size(); ++level) {
     const auto desc = textureLevelDesc(texture.get(), level, "NPOT level desc");
     checkEq(desc.format, kD3DFmtA8R8G8B8, "NPOT level format");
-    checkEq(desc.resourceType, kD3DResourceTypeTexture,
-            "NPOT level resource type");
+    checkEq(desc.resourceType, kD3DResourceTypeTexture, "NPOT level resource type");
     checkEq(desc.width, levels[level].width, "NPOT level width");
     checkEq(desc.height, levels[level].height, "NPOT level height");
     checkEq(texture->obj->levelBytes(level).size(), levels[level].byteCount,
             "NPOT level storage byte count");
 
     D9CLockedRect lock{};
-    checkEq(dxmt9c_texture_lock_rect(texture.get(), level, &lock, nullptr, 0),
-            D3D_OK, "NPOT level lock succeeds");
+    checkEq(dxmt9c_texture_lock_rect(texture.get(), level, &lock, nullptr, 0), D3D_OK,
+            "NPOT level lock succeeds");
     check(lock.bits != nullptr, "NPOT level lock bits");
     checkEq(lock.pitch, levels[level].pitch, "NPOT level lock pitch");
-    checkEq(dxmt9c_texture_unlock_rect(texture.get(), level), D3D_OK,
-            "NPOT level unlock succeeds");
+    checkEq(dxmt9c_texture_unlock_rect(texture.get(), level), D3D_OK, "NPOT level unlock succeeds");
   }
 
   D9CSurfaceDesc invalidDesc{};
   invalidDesc.width = 0xaaaaaaaau;
-  checkEq(dxmt9c_texture_get_level_desc(texture.get(), 4, &invalidDesc),
-          D3DERR_INVALIDCALL, "NPOT level past end is rejected");
-  checkEq(invalidDesc.width, 0u,
-          "NPOT invalid level desc is cleared before failure");
+  checkEq(dxmt9c_texture_get_level_desc(texture.get(), 4, &invalidDesc), D3DERR_INVALIDCALL,
+          "NPOT level past end is rejected");
+  checkEq(invalidDesc.width, 0u, "NPOT invalid level desc is cleared before failure");
 }
 
 void testZeroLevelRequestsCreateFullMipChains() {
   PublicDevice fixture;
 
   const auto textureBefore = fixture.backend->createdTextures.size();
-  auto texture = UniqueTexture(dxmt9c_device_create_texture(
-      fixture.c(), 17, 9, 0, 0, kD3DFmtA8R8G8B8, kD3DPoolManaged));
+  auto texture = UniqueTexture(
+      dxmt9c_device_create_texture(fixture.c(), 17, 9, 0, 0, kD3DFmtA8R8G8B8, kD3DPoolManaged));
   check(texture != nullptr, "2D zero-level texture creation succeeds");
   checkEq(fixture.backend->createdTextures.size(), textureBefore + size_t{1},
           "2D zero-level texture reaches backend");
@@ -307,16 +292,14 @@ void testZeroLevelRequestsCreateFullMipChains() {
           "2D zero-level request expands to full mip chain");
   checkEq(fixture.backend->createdTextures[textureBefore].levels, 5u,
           "2D backend descriptor receives full mip count");
-  const auto textureLevel4 = textureLevelDesc(texture.get(), 4,
-                                             "2D zero-level final mip desc");
+  const auto textureLevel4 = textureLevelDesc(texture.get(), 4, "2D zero-level final mip desc");
   checkEq(textureLevel4.width, 1u, "2D final mip width clamps to one");
   checkEq(textureLevel4.height, 1u, "2D final mip height clamps to one");
-  checkEq(texture->obj->levelBytes(4).size(), size_t{4},
-          "2D final mip owns one BGRA texel");
+  checkEq(texture->obj->levelBytes(4).size(), size_t{4}, "2D final mip owns one BGRA texel");
 
   const auto cubeBefore = fixture.backend->createdTextures.size();
-  auto cube = UniqueTexture(dxmt9c_device_create_cube_texture(
-      fixture.c(), 8, 0, 0, kD3DFmtA8R8G8B8, kD3DPoolManaged));
+  auto cube = UniqueTexture(
+      dxmt9c_device_create_cube_texture(fixture.c(), 8, 0, 0, kD3DFmtA8R8G8B8, kD3DPoolManaged));
   check(cube != nullptr, "cube zero-level texture creation succeeds");
   checkEq(dxmt9c_texture_get_level_count(cube.get()), 4u,
           "cube zero-level request expands to full face mip chain");
@@ -325,8 +308,7 @@ void testZeroLevelRequestsCreateFullMipChains() {
   auto cubeFace5Mip3 = UniqueSurface(dxmt9c_texture_get_surface_level(
       cube.get(), 5u * dxmt9c_texture_get_level_count(cube.get()) + 3u));
   check(cubeFace5Mip3 != nullptr, "cube final face mip surface exists");
-  const auto cubeMipDesc = surfaceDesc(cubeFace5Mip3.get(),
-                                       "cube final face mip desc");
+  const auto cubeMipDesc = surfaceDesc(cubeFace5Mip3.get(), "cube final face mip desc");
   checkEq(cubeMipDesc.width, 1u, "cube final face mip width");
   checkEq(cubeMipDesc.height, 1u, "cube final face mip height");
 
@@ -338,16 +320,14 @@ void testZeroLevelRequestsCreateFullMipChains() {
           "volume zero-level request expands across max dimension");
   checkEq(fixture.backend->createdTextures[volumeBefore].levels, 4u,
           "volume backend descriptor receives full mip count");
-  const auto volumeLevel3 = textureLevelDesc(volume.get(), 3,
-                                             "volume final mip desc");
+  const auto volumeLevel3 = textureLevelDesc(volume.get(), 3, "volume final mip desc");
   checkEq(volumeLevel3.width, 1u, "volume final mip width");
   checkEq(volumeLevel3.height, 1u, "volume final mip height");
   checkEq(volume->obj->levelBytes(3).size(), size_t{4},
           "volume final mip clamps depth to one slice");
 
   auto autogen = UniqueTexture(dxmt9c_device_create_texture(
-      fixture.c(), 64, 64, 0, kD3DUsageAutoGenMipmap,
-      kD3DFmtA8R8G8B8, kD3DPoolManaged));
+      fixture.c(), 64, 64, 0, kD3DUsageAutoGenMipmap, kD3DFmtA8R8G8B8, kD3DPoolManaged));
   check(autogen != nullptr, "autogen zero-level texture creation succeeds");
   checkEq(dxmt9c_texture_get_level_count(autogen.get()), 1u,
           "autogen zero-level request exposes only the app-visible top level");
@@ -364,57 +344,69 @@ void testComponentOrderAlphaAndSrgbCompatibility() {
   };
 
   const std::array<Case, 5> cases{{
-      {kD3DFmtA8R8G8B8, Format::A8R8G8B8, WMTPixelFormatBGRA8Unorm,
-       WMTPixelFormatBGRA8Unorm_sRGB, {0x00u, 0x80u, 0xffu, 0x40u},
+      {kD3DFmtA8R8G8B8,
+       Format::A8R8G8B8,
+       WMTPixelFormatBGRA8Unorm,
+       WMTPixelFormatBGRA8Unorm_sRGB,
+       {0x00u, 0x80u, 0xffu, 0x40u},
        "A8R8G8B8"},
-      {kD3DFmtX8R8G8B8, Format::X8R8G8B8, WMTPixelFormatBGRA8Unorm,
-       WMTPixelFormatBGRA8Unorm_sRGB, {0x00u, 0x80u, 0xffu, 0xffu},
+      {kD3DFmtX8R8G8B8,
+       Format::X8R8G8B8,
+       WMTPixelFormatBGRA8Unorm,
+       WMTPixelFormatBGRA8Unorm_sRGB,
+       {0x00u, 0x80u, 0xffu, 0xffu},
        "X8R8G8B8"},
-      {kD3DFmtA8B8G8R8, Format::A8B8G8R8, WMTPixelFormatRGBA8Unorm,
-       WMTPixelFormatRGBA8Unorm_sRGB, {0xffu, 0x80u, 0x00u, 0x40u},
+      {kD3DFmtA8B8G8R8,
+       Format::A8B8G8R8,
+       WMTPixelFormatRGBA8Unorm,
+       WMTPixelFormatRGBA8Unorm_sRGB,
+       {0xffu, 0x80u, 0x00u, 0x40u},
        "A8B8G8R8"},
-      {kD3DFmtX8B8G8R8, Format::X8B8G8R8, WMTPixelFormatRGBA8Unorm,
-       WMTPixelFormatRGBA8Unorm_sRGB, {0xffu, 0x80u, 0x00u, 0xffu},
+      {kD3DFmtX8B8G8R8,
+       Format::X8B8G8R8,
+       WMTPixelFormatRGBA8Unorm,
+       WMTPixelFormatRGBA8Unorm_sRGB,
+       {0xffu, 0x80u, 0x00u, 0xffu},
        "X8B8G8R8"},
-      {kD3DFmtA2B10G10R10, Format::A2B10G10R10, WMTPixelFormatBGR10A2Unorm,
-       WMTPixelFormatBGR10A2Unorm, {0xffu, 0x03u, 0x08u, 0x40u},
+      {kD3DFmtA2B10G10R10,
+       Format::A2B10G10R10,
+       WMTPixelFormatBGR10A2Unorm,
+       WMTPixelFormatBGR10A2Unorm,
+       {0xffu, 0x03u, 0x08u, 0x40u},
        "A2B10G10R10"},
   }};
 
   PublicDevice fixture;
   for (const auto& testCase : cases) {
     const auto before = fixture.backend->createdTextures.size();
-    auto texture = UniqueTexture(dxmt9c_device_create_texture(
-        fixture.c(), 2, 1, 1, 0, testCase.d3dFormat, kD3DPoolManaged));
+    auto texture = UniqueTexture(
+        dxmt9c_device_create_texture(fixture.c(), 2, 1, 1, 0, testCase.d3dFormat, kD3DPoolManaged));
     check(texture != nullptr, testCase.label);
-    checkEq(fixture.backend->createdTextures.size(), before + size_t{1},
-            testCase.label);
+    checkEq(fixture.backend->createdTextures.size(), before + size_t{1}, testCase.label);
 
     const auto& backendDesc = fixture.backend->createdTextures[before];
     checkEq(backendDesc.format, testCase.coreFormat, testCase.label);
-    checkEq(dxmt9::d3d9::devicec::fmtToD3D(backendDesc.format),
-            testCase.d3dFormat, testCase.label);
-    checkEq(dxmt9::convert::toPixelFormat(backendDesc.format, defaultLimits()),
-            testCase.linear, testCase.label);
-    checkEq(dxmt9::convert::toPixelFormat(backendDesc.format, defaultLimits(), true),
-            testCase.srgb, testCase.label);
+    checkEq(dxmt9::d3d9::devicec::fmtToD3D(backendDesc.format), testCase.d3dFormat, testCase.label);
+    checkEq(dxmt9::convert::toPixelFormat(backendDesc.format, defaultLimits()), testCase.linear,
+            testCase.label);
+    checkEq(dxmt9::convert::toPixelFormat(backendDesc.format, defaultLimits(), true), testCase.srgb,
+            testCase.label);
 
     const auto d3dDesc = textureLevelDesc(texture.get(), 0, testCase.label);
     checkEq(d3dDesc.format, testCase.d3dFormat, testCase.label);
     checkEq(d3dDesc.resourceType, kD3DResourceTypeTexture, testCase.label);
 
     texture->obj->fillColor(nullptr, ColorRGBA{1.0f, 0.5f, 0.0f, 0.25f});
-    checkBytesPrefix(texture->obj->levelBytes(0),
-                     std::span<const u8>(testCase.expectedBytes.data(),
-                                         testCase.expectedBytes.size()),
-                     testCase.label);
+    checkBytesPrefix(
+        texture->obj->levelBytes(0),
+        std::span<const u8>(testCase.expectedBytes.data(), testCase.expectedBytes.size()),
+        testCase.label);
   }
 
-  checkEq(dxmt9::d3d9::devicec::fmtFromD3D(kD3DFmtA2R10G10B10),
-          Format::A2R10G10B10, "A2R10G10B10 D3DFORMAT maps to core");
+  checkEq(dxmt9::d3d9::devicec::fmtFromD3D(kD3DFmtA2R10G10B10), Format::A2R10G10B10,
+          "A2R10G10B10 D3DFORMAT maps to core");
   checkEq(dxmt9::convert::toPixelFormat(Format::A2R10G10B10, defaultLimits()),
-          WMTPixelFormatRGB10A2Unorm,
-          "A2R10G10B10 keeps RGB10A2 channel order for Metal");
+          WMTPixelFormatRGB10A2Unorm, "A2R10G10B10 keeps RGB10A2 channel order for Metal");
 }
 
 void testLuminanceDefaultChannelPolicy() {
@@ -429,66 +421,83 @@ void testLuminanceDefaultChannelPolicy() {
   };
 
   const std::array<Case, 7> cases{{
-      {kD3DFmtL8, Format::L8, WMTPixelFormatR8Unorm,
-       WMTTextureSwizzleOne, {0x55u, 0x00u}, 1u, "L8"},
-      {kD3DFmtA8L8, Format::A8L8, WMTPixelFormatRG8Unorm,
-       WMTTextureSwizzleGreen, {0x55u, 0x40u}, 2u, "A8L8"},
-      {kD3DFmtG16R16, Format::G16R16, WMTPixelFormatRG16Unorm,
-       WMTTextureSwizzleOne, {}, 0u, "G16R16"},
-      {kD3DFmtR16F, Format::R16F, WMTPixelFormatR16Float,
-       WMTTextureSwizzleOne, {}, 0u, "R16F"},
-      {kD3DFmtG16R16F, Format::G16R16F, WMTPixelFormatRG16Float,
-       WMTTextureSwizzleOne, {}, 0u, "G16R16F"},
-      {kD3DFmtR32F, Format::R32F, WMTPixelFormatR32Float,
-       WMTTextureSwizzleOne, {}, 0u, "R32F"},
-      {kD3DFmtG32R32F, Format::G32R32F, WMTPixelFormatRG32Float,
-       WMTTextureSwizzleOne, {}, 0u, "G32R32F"},
+      {kD3DFmtL8,
+       Format::L8,
+       WMTPixelFormatR8Unorm,
+       WMTTextureSwizzleOne,
+       {0x55u, 0x00u},
+       1u,
+       "L8"},
+      {kD3DFmtA8L8,
+       Format::A8L8,
+       WMTPixelFormatRG8Unorm,
+       WMTTextureSwizzleGreen,
+       {0x55u, 0x40u},
+       2u,
+       "A8L8"},
+      {kD3DFmtG16R16,
+       Format::G16R16,
+       WMTPixelFormatRG16Unorm,
+       WMTTextureSwizzleOne,
+       {},
+       0u,
+       "G16R16"},
+      {kD3DFmtR16F, Format::R16F, WMTPixelFormatR16Float, WMTTextureSwizzleOne, {}, 0u, "R16F"},
+      {kD3DFmtG16R16F,
+       Format::G16R16F,
+       WMTPixelFormatRG16Float,
+       WMTTextureSwizzleOne,
+       {},
+       0u,
+       "G16R16F"},
+      {kD3DFmtR32F, Format::R32F, WMTPixelFormatR32Float, WMTTextureSwizzleOne, {}, 0u, "R32F"},
+      {kD3DFmtG32R32F,
+       Format::G32R32F,
+       WMTPixelFormatRG32Float,
+       WMTTextureSwizzleOne,
+       {},
+       0u,
+       "G32R32F"},
   }};
 
   PublicDevice fixture;
   for (const auto& testCase : cases) {
     const auto before = fixture.backend->createdTextures.size();
-    auto texture = UniqueTexture(dxmt9c_device_create_texture(
-        fixture.c(), 4, 4, 1, 0, testCase.d3dFormat, kD3DPoolManaged));
+    auto texture = UniqueTexture(
+        dxmt9c_device_create_texture(fixture.c(), 4, 4, 1, 0, testCase.d3dFormat, kD3DPoolManaged));
     check(texture != nullptr, testCase.label);
-    checkEq(fixture.backend->createdTextures.size(), before + size_t{1},
-            testCase.label);
+    checkEq(fixture.backend->createdTextures.size(), before + size_t{1}, testCase.label);
 
     const auto& backendDesc = fixture.backend->createdTextures[before];
     checkEq(backendDesc.format, testCase.coreFormat, testCase.label);
     checkEq(dxmt9::convert::toPixelFormat(backendDesc.format, defaultLimits()),
             testCase.pixelFormat, testCase.label);
-    check(dxmt9::convert::formatNeedsShaderReadSwizzle(backendDesc.format),
+    check(dxmt9::convert::formatNeedsShaderReadSwizzle(backendDesc.format), testCase.label);
+    check(hasWmtUsage(dxmt9::convert::toTextureUsage(backendDesc), WMTTextureUsagePixelFormatView),
           testCase.label);
-    check(hasWmtUsage(dxmt9::convert::toTextureUsage(backendDesc),
-                      WMTTextureUsagePixelFormatView),
-          testCase.label);
-    const bool luminance = backendDesc.format == Format::L8 ||
-                           backendDesc.format == Format::L16 ||
+    const bool luminance = backendDesc.format == Format::L8 || backendDesc.format == Format::L16 ||
                            backendDesc.format == Format::A8L8;
-    const auto expectedGreen = luminance
-                                   ? WMTTextureSwizzleRed
-                                   : ((backendDesc.format == Format::G16R16 ||
-                                       backendDesc.format == Format::G16R16F ||
-                                       backendDesc.format == Format::G32R32F)
-                                          ? WMTTextureSwizzleGreen
-                                          : WMTTextureSwizzleOne);
-    const auto expectedBlue = (backendDesc.format == Format::L8 ||
-                               backendDesc.format == Format::L16 ||
-                               backendDesc.format == Format::A8L8)
-                                  ? WMTTextureSwizzleRed
-                                  : WMTTextureSwizzleOne;
-    checkSwizzle(dxmt9::convert::toShaderReadSwizzle(backendDesc.format),
-                 WMTTextureSwizzleRed, expectedGreen,
-                 expectedBlue, testCase.alphaSwizzle,
-                 testCase.label);
+    const auto expectedGreen =
+        luminance
+            ? WMTTextureSwizzleRed
+            : ((backendDesc.format == Format::G16R16 || backendDesc.format == Format::G16R16F ||
+                backendDesc.format == Format::G32R32F)
+                   ? WMTTextureSwizzleGreen
+                   : WMTTextureSwizzleOne);
+    const auto expectedBlue =
+        (backendDesc.format == Format::L8 || backendDesc.format == Format::L16 ||
+         backendDesc.format == Format::A8L8)
+            ? WMTTextureSwizzleRed
+            : WMTTextureSwizzleOne;
+    checkSwizzle(dxmt9::convert::toShaderReadSwizzle(backendDesc.format), WMTTextureSwizzleRed,
+                 expectedGreen, expectedBlue, testCase.alphaSwizzle, testCase.label);
 
     if (testCase.expectedByteCount != 0u) {
       texture->obj->fillColor(nullptr, ColorRGBA{1.0f, 0.0f, 0.0f, 0.25f});
-      checkBytesPrefix(texture->obj->levelBytes(0),
-                       std::span<const u8>(testCase.expectedBytes.data(),
-                                           testCase.expectedByteCount),
-                       testCase.label);
+      checkBytesPrefix(
+          texture->obj->levelBytes(0),
+          std::span<const u8>(testCase.expectedBytes.data(), testCase.expectedByteCount),
+          testCase.label);
     }
   }
 }
@@ -497,21 +506,20 @@ void testCompressedCreationAndBlockRowRounding() {
   PublicDevice fixture;
   const auto before = fixture.backend->createdTextures.size();
 
-  auto texture = UniqueTexture(dxmt9c_device_create_texture(
-      fixture.c(), 16, 16, 5, 0, kD3DFmtDXT5, kD3DPoolManaged));
+  auto texture = UniqueTexture(
+      dxmt9c_device_create_texture(fixture.c(), 16, 16, 5, 0, kD3DFmtDXT5, kD3DPoolManaged));
   check(texture != nullptr, "public DXT5 texture creation succeeds");
   checkEq(fixture.backend->createdTextures.size(), before + size_t{1},
           "DXT5 creation reaches backend");
-  checkEq(dxmt9c_texture_get_level_count(texture.get()), 5u,
-          "DXT5 explicit mip level count");
+  checkEq(dxmt9c_texture_get_level_count(texture.get()), 5u, "DXT5 explicit mip level count");
 
   const auto& backendDesc = fixture.backend->createdTextures[before];
   checkEq(backendDesc.format, Format::DXT5, "DXT5 backend format");
   checkEq(backendDesc.width, 16u, "DXT5 backend width");
   checkEq(backendDesc.height, 16u, "DXT5 backend height");
   checkEq(backendDesc.levels, 5u, "DXT5 backend levels");
-  checkEq(dxmt9::d3d9::devicec::fmtToD3D(backendDesc.format),
-          kD3DFmtDXT5, "DXT5 D3DFORMAT round-trip");
+  checkEq(dxmt9::d3d9::devicec::fmtToD3D(backendDesc.format), kD3DFmtDXT5,
+          "DXT5 D3DFORMAT round-trip");
   checkEq(dxmt9::convert::toPixelFormat(backendDesc.format, defaultLimits()),
           WMTPixelFormatBC3_RGBA, "DXT5 Metal BC3 format");
   checkEq(dxmt9::convert::toPixelFormat(backendDesc.format, defaultLimits(), true),
@@ -528,23 +536,19 @@ void testCompressedCreationAndBlockRowRounding() {
   checkEq(formatBlockWidth(Format::DXT5), 4u, "DXT5 block width");
   checkEq(formatBlockHeight(Format::DXT5), 4u, "DXT5 block height");
   checkEq(formatBlockBytes(Format::DXT5), 16u, "DXT5 block bytes");
-  checkEq(formatRowPitch(Format::DXT5, 16u), 64u,
-          "DXT5 level0 row pitch");
-  checkEq(formatRowPitch(Format::DXT5, 1u), 16u,
-          "DXT5 1x1 mip row pitch rounds to one block");
-  checkEq(texture->obj->levelBytes(0).size(), size_t{256},
-          "DXT5 level0 storage bytes");
+  checkEq(formatRowPitch(Format::DXT5, 16u), 64u, "DXT5 level0 row pitch");
+  checkEq(formatRowPitch(Format::DXT5, 1u), 16u, "DXT5 1x1 mip row pitch rounds to one block");
+  checkEq(texture->obj->levelBytes(0).size(), size_t{256}, "DXT5 level0 storage bytes");
   checkEq(texture->obj->levelBytes(4).size(), size_t{16},
           "DXT5 1x1 mip storage rounds to one 4x4 block");
 
   const auto uploadBefore = fixture.backend->textureUploads.size();
   D9CLockedRect lock{};
-  checkEq(dxmt9c_texture_lock_rect(texture.get(), 4, &lock, nullptr, 0),
-          D3D_OK, "DXT5 1x1 mip lock succeeds");
+  checkEq(dxmt9c_texture_lock_rect(texture.get(), 4, &lock, nullptr, 0), D3D_OK,
+          "DXT5 1x1 mip lock succeeds");
   check(lock.bits != nullptr, "DXT5 1x1 mip lock bits");
   checkEq(lock.pitch, 16, "DXT5 1x1 mip lock pitch");
-  checkEq(dxmt9c_texture_unlock_rect(texture.get(), 4), D3D_OK,
-          "DXT5 1x1 mip unlock succeeds");
+  checkEq(dxmt9c_texture_unlock_rect(texture.get(), 4), D3D_OK, "DXT5 1x1 mip unlock succeeds");
   checkEq(fixture.backend->textureUploads.size(), uploadBefore + size_t{1},
           "DXT5 unlock uploads rounded mip");
   const auto& upload = fixture.backend->textureUploads.back();
@@ -554,8 +558,8 @@ void testCompressedCreationAndBlockRowRounding() {
   checkEq(upload.bytes.size(), size_t{16}, "DXT5 upload byte count");
 
   const auto invalidBefore = fixture.backend->createdTextures.size();
-  auto* invalid = dxmt9c_device_create_texture(
-      fixture.c(), 18, 16, 1, 0, kD3DFmtDXT5, kD3DPoolManaged);
+  auto* invalid =
+      dxmt9c_device_create_texture(fixture.c(), 18, 16, 1, 0, kD3DFmtDXT5, kD3DPoolManaged);
   check(invalid == nullptr, "public DXT5 rejects non-block-aligned width");
   checkEq(fixture.backend->createdTextures.size(), invalidBefore,
           "invalid compressed texture does not reach backend");
@@ -566,8 +570,7 @@ void testCubeAndVolumeCreationDescriptors() {
 
   const auto cubeBefore = fixture.backend->createdTextures.size();
   auto cube = UniqueTexture(dxmt9c_device_create_cube_texture(
-      fixture.c(), 8, 4, kD3DUsageRenderTarget,
-      kD3DFmtA8R8G8B8, kD3DPoolDefault));
+      fixture.c(), 8, 4, kD3DUsageRenderTarget, kD3DFmtA8R8G8B8, kD3DPoolDefault));
   check(cube != nullptr, "public cube texture creation succeeds");
   checkEq(fixture.backend->createdTextures.size(), cubeBefore + size_t{1},
           "cube creation reaches backend");
@@ -577,12 +580,10 @@ void testCubeAndVolumeCreationDescriptors() {
   checkEq(cubeDesc.height, 8u, "cube backend height");
   checkEq(cubeDesc.levels, 4u, "cube backend levels");
   checkEq(cubeDesc.pool, Pool::Default, "cube backend pool");
-  check(hasCoreUsage(cubeDesc.usage, UsageRenderTarget),
-        "cube backend render-target usage");
+  check(hasCoreUsage(cubeDesc.usage, UsageRenderTarget), "cube backend render-target usage");
 
   const auto cubeLevel2 = textureLevelDesc(cube.get(), 2, "cube level2 desc");
-  checkEq(cubeLevel2.resourceType, kD3DResourceTypeCubeTexture,
-          "cube public resource type");
+  checkEq(cubeLevel2.resourceType, kD3DResourceTypeCubeTexture, "cube public resource type");
   checkEq(cubeLevel2.format, kD3DFmtA8R8G8B8, "cube public format");
   checkEq(cubeLevel2.usage, kD3DUsageRenderTarget, "cube public usage");
   checkEq(cubeLevel2.pool, kD3DPoolDefault, "cube public pool");
@@ -600,8 +601,7 @@ void testCubeAndVolumeCreationDescriptors() {
   checkEq(cubeSurfaceRecord.subresource, 5u, "cube surface subresource");
   checkEq(cubeSurfaceRecord.desc.width, 4u, "cube face mip width");
   checkEq(cubeSurfaceRecord.desc.height, 4u, "cube face mip height");
-  checkEq(cubeSurfaceRecord.desc.format, Format::A8R8G8B8,
-          "cube face surface format");
+  checkEq(cubeSurfaceRecord.desc.format, Format::A8R8G8B8, "cube face surface format");
   check(cubeSurfaceRecord.desc.renderTarget, "cube face render-target flag");
 
   const auto volumeBefore = fixture.backend->createdTextures.size();
@@ -619,8 +619,7 @@ void testCubeAndVolumeCreationDescriptors() {
   checkEq(volumeDesc.pool, Pool::Managed, "volume backend pool");
 
   const auto volumeLevel1 = textureLevelDesc(volume.get(), 1, "volume level1 desc");
-  checkEq(volumeLevel1.resourceType, kD3DResourceTypeVolumeTexture,
-          "volume public resource type");
+  checkEq(volumeLevel1.resourceType, kD3DResourceTypeVolumeTexture, "volume public resource type");
   checkEq(volumeLevel1.format, kD3DFmtA8R8G8B8, "volume public format");
   checkEq(volumeLevel1.width, 4u, "volume level1 width");
   checkEq(volumeLevel1.height, 2u, "volume level1 height");
@@ -631,8 +630,8 @@ void testCubeAndVolumeCreationDescriptors() {
 
   const auto uploadBefore = fixture.backend->textureUploads.size();
   D9CLockedRect lock{};
-  checkEq(dxmt9c_texture_lock_rect(volume.get(), 0, &lock, nullptr, 0),
-          D3D_OK, "volume texture lock succeeds");
+  checkEq(dxmt9c_texture_lock_rect(volume.get(), 0, &lock, nullptr, 0), D3D_OK,
+          "volume texture lock succeeds");
   check(lock.bits != nullptr, "volume texture lock bits");
   checkEq(lock.pitch, 32, "volume row pitch");
   auto* bytes = static_cast<u8*>(lock.bits);
@@ -640,8 +639,7 @@ void testCubeAndVolumeCreationDescriptors() {
   bytes[0] = 0x11u;
   bytes[slicePitch + 0] = 0x22u;
   bytes[slicePitch * 2u + 0] = 0x33u;
-  checkEq(dxmt9c_texture_unlock_rect(volume.get(), 0), D3D_OK,
-          "volume texture unlock succeeds");
+  checkEq(dxmt9c_texture_unlock_rect(volume.get(), 0), D3D_OK, "volume texture unlock succeeds");
   checkEq(fixture.backend->textureUploads.size(), uploadBefore + size_t{1},
           "volume unlock uploads one multi-slice subresource");
   const auto& upload = fixture.backend->textureUploads.back();
@@ -650,20 +648,18 @@ void testCubeAndVolumeCreationDescriptors() {
   checkEq(upload.depth, 3u, "volume upload depth");
   checkEq(upload.pitch, 32u, "volume upload row pitch");
   checkEq(upload.slicePitch, 128u, "volume upload slice pitch");
-  checkEq(upload.bytes.size(), size_t{8u * 4u * 3u * 4u},
-          "volume upload byte count");
+  checkEq(upload.bytes.size(), size_t{8u * 4u * 3u * 4u}, "volume upload byte count");
   checkEq(upload.bytes[0], 0x11u, "volume upload slice0 byte");
   checkEq(upload.bytes[slicePitch], 0x22u, "volume upload slice1 byte");
-  checkEq(upload.bytes[slicePitch * 2u], 0x33u,
-          "volume upload slice2 byte");
+  checkEq(upload.bytes[slicePitch * 2u], 0x33u, "volume upload slice2 byte");
 }
 
 void testCubeAndVolumeSubresourceUploadMetadata() {
   PublicDevice fixture;
 
   const auto cubeBefore = fixture.backend->createdTextures.size();
-  auto cube = UniqueTexture(dxmt9c_device_create_cube_texture(
-      fixture.c(), 8, 4, 0, kD3DFmtDXT5, kD3DPoolManaged));
+  auto cube = UniqueTexture(
+      dxmt9c_device_create_cube_texture(fixture.c(), 8, 4, 0, kD3DFmtDXT5, kD3DPoolManaged));
   check(cube != nullptr, "compressed cube texture creation succeeds");
   checkEq(fixture.backend->createdTextures.size(), cubeBefore + size_t{1},
           "compressed cube reaches backend");
@@ -674,10 +670,8 @@ void testCubeAndVolumeSubresourceUploadMetadata() {
   checkEq(cubeDesc.height, 8u, "compressed cube backend height");
   checkEq(cubeDesc.levels, 4u, "compressed cube backend level count");
 
-  const auto mip3 = textureLevelDesc(cube.get(), 3,
-                                     "compressed cube public mip3 desc");
-  checkEq(mip3.resourceType, kD3DResourceTypeCubeTexture,
-          "compressed cube public resource type");
+  const auto mip3 = textureLevelDesc(cube.get(), 3, "compressed cube public mip3 desc");
+  checkEq(mip3.resourceType, kD3DResourceTypeCubeTexture, "compressed cube public resource type");
   checkEq(mip3.format, kD3DFmtDXT5, "compressed cube public format");
   checkEq(mip3.width, 1u, "compressed cube mip3 width");
   checkEq(mip3.height, 1u, "compressed cube mip3 height");
@@ -688,8 +682,7 @@ void testCubeAndVolumeSubresourceUploadMetadata() {
   const u32 cubeLevels = dxmt9c_texture_get_level_count(cube.get());
   const u32 face4Mip3 = 4u * cubeLevels + 3u;
   const auto surfaceBefore = fixture.backend->textureSurfaces.size();
-  auto faceSurface =
-      UniqueSurface(dxmt9c_texture_get_surface_level(cube.get(), face4Mip3));
+  auto faceSurface = UniqueSurface(dxmt9c_texture_get_surface_level(cube.get(), face4Mip3));
   check(faceSurface != nullptr, "compressed cube face4 mip3 surface exists");
   checkEq(fixture.backend->textureSurfaces.size(), surfaceBefore + size_t{1},
           "compressed cube face mip reaches backend surface-for-texture path");
@@ -698,28 +691,22 @@ void testCubeAndVolumeSubresourceUploadMetadata() {
           "compressed cube surface aliases parent texture");
   checkEq(faceSurfaceRecord.subresource, face4Mip3,
           "compressed cube surface preserves face-major subresource index");
-  checkEq(faceSurfaceRecord.desc.width, 1u,
-          "compressed cube surface backend width");
-  checkEq(faceSurfaceRecord.desc.height, 1u,
-          "compressed cube surface backend height");
-  checkEq(faceSurfaceRecord.desc.format, Format::DXT5,
-          "compressed cube surface backend format");
-  check(!faceSurfaceRecord.desc.renderTarget,
-        "compressed cube surface is not render-target");
+  checkEq(faceSurfaceRecord.desc.width, 1u, "compressed cube surface backend width");
+  checkEq(faceSurfaceRecord.desc.height, 1u, "compressed cube surface backend height");
+  checkEq(faceSurfaceRecord.desc.format, Format::DXT5, "compressed cube surface backend format");
+  check(!faceSurfaceRecord.desc.renderTarget, "compressed cube surface is not render-target");
 
-  const auto facePublic = surfaceDesc(faceSurface.get(),
-                                      "compressed cube face mip public desc");
+  const auto facePublic = surfaceDesc(faceSurface.get(), "compressed cube face mip public desc");
   checkEq(facePublic.resourceType, kD3DResourceTypeSurface,
           "compressed cube face mip public surface type");
-  checkEq(facePublic.format, kD3DFmtDXT5,
-          "compressed cube face mip public format");
+  checkEq(facePublic.format, kD3DFmtDXT5, "compressed cube face mip public format");
   checkEq(facePublic.width, 1u, "compressed cube face mip public width");
   checkEq(facePublic.height, 1u, "compressed cube face mip public height");
 
   const auto cubeUploadBefore = fixture.backend->textureUploads.size();
   D9CLockedRect cubeLock{};
-  checkEq(dxmt9c_texture_lock_rect(cube.get(), face4Mip3, &cubeLock, nullptr, 0),
-          D3D_OK, "compressed cube face mip lock succeeds");
+  checkEq(dxmt9c_texture_lock_rect(cube.get(), face4Mip3, &cubeLock, nullptr, 0), D3D_OK,
+          "compressed cube face mip lock succeeds");
   check(cubeLock.bits != nullptr, "compressed cube face mip lock bits");
   checkEq(cubeLock.pitch, 16, "compressed cube face mip pitch");
   auto* cubeBytes = static_cast<u8*>(cubeLock.bits);
@@ -731,17 +718,14 @@ void testCubeAndVolumeSubresourceUploadMetadata() {
   checkEq(fixture.backend->textureUploads.size(), cubeUploadBefore + size_t{1},
           "compressed cube face mip uploads once");
   const auto& cubeUpload = fixture.backend->textureUploads.back();
-  checkEq(cubeUpload.handle, cube->obj->handle(),
-          "compressed cube upload handle");
-  checkEq(cubeUpload.level, face4Mip3,
-          "compressed cube upload preserves face-major subresource");
+  checkEq(cubeUpload.handle, cube->obj->handle(), "compressed cube upload handle");
+  checkEq(cubeUpload.level, face4Mip3, "compressed cube upload preserves face-major subresource");
   checkEq(cubeUpload.width, 1u, "compressed cube upload width");
   checkEq(cubeUpload.height, 1u, "compressed cube upload height");
   checkEq(cubeUpload.depth, 1u, "compressed cube upload depth");
   checkEq(cubeUpload.pitch, 16u, "compressed cube upload pitch");
   checkEq(cubeUpload.slicePitch, 16u, "compressed cube upload slice pitch");
-  checkEq(cubeUpload.bytes.size(), size_t{16},
-          "compressed cube upload byte count");
+  checkEq(cubeUpload.bytes.size(), size_t{16}, "compressed cube upload byte count");
   checkEq(cubeUpload.bytes[0], 0xa0u, "compressed cube upload first byte");
   checkEq(cubeUpload.bytes[15], 0xafu, "compressed cube upload last byte");
 
@@ -756,8 +740,7 @@ void testCubeAndVolumeSubresourceUploadMetadata() {
   checkEq(volumeDesc.depth, 5u, "deep volume backend depth");
   checkEq(volumeDesc.levels, 3u, "deep volume backend levels");
 
-  const auto volumeMip1 = textureLevelDesc(volume.get(), 1,
-                                           "deep volume mip1 public desc");
+  const auto volumeMip1 = textureLevelDesc(volume.get(), 1, "deep volume mip1 public desc");
   checkEq(volumeMip1.resourceType, kD3DResourceTypeVolumeTexture,
           "deep volume public resource type");
   checkEq(volumeMip1.width, 8u, "deep volume mip1 width");
@@ -768,40 +751,36 @@ void testCubeAndVolumeSubresourceUploadMetadata() {
 
   const auto volumeUploadBefore = fixture.backend->textureUploads.size();
   D9CLockedRect volumeLock{};
-  checkEq(dxmt9c_texture_lock_rect(volume.get(), 1, &volumeLock, nullptr, 0),
-          D3D_OK, "deep volume mip1 lock succeeds");
+  checkEq(dxmt9c_texture_lock_rect(volume.get(), 1, &volumeLock, nullptr, 0), D3D_OK,
+          "deep volume mip1 lock succeeds");
   check(volumeLock.bits != nullptr, "deep volume mip1 lock bits");
   checkEq(volumeLock.pitch, 32, "deep volume mip1 row pitch");
   auto* volumeBytes = static_cast<u8*>(volumeLock.bits);
   const size_t volumeMip1SlicePitch = size_t{8u * 4u * 4u};
   volumeBytes[0] = 0x44u;
   volumeBytes[volumeMip1SlicePitch] = 0x88u;
-  checkEq(dxmt9c_texture_unlock_rect(volume.get(), 1), D3D_OK,
-          "deep volume mip1 unlock succeeds");
-  checkEq(fixture.backend->textureUploads.size(),
-          volumeUploadBefore + size_t{1}, "deep volume mip1 uploads once");
+  checkEq(dxmt9c_texture_unlock_rect(volume.get(), 1), D3D_OK, "deep volume mip1 unlock succeeds");
+  checkEq(fixture.backend->textureUploads.size(), volumeUploadBefore + size_t{1},
+          "deep volume mip1 uploads once");
   const auto& volumeUpload = fixture.backend->textureUploads.back();
-  checkEq(volumeUpload.handle, volume->obj->handle(),
-          "deep volume upload handle");
+  checkEq(volumeUpload.handle, volume->obj->handle(), "deep volume upload handle");
   checkEq(volumeUpload.level, 1u, "deep volume upload mip level");
   checkEq(volumeUpload.width, 8u, "deep volume upload width");
   checkEq(volumeUpload.height, 4u, "deep volume upload height");
   checkEq(volumeUpload.depth, 2u, "deep volume upload depth");
   checkEq(volumeUpload.pitch, 32u, "deep volume upload row pitch");
   checkEq(volumeUpload.slicePitch, 128u, "deep volume upload slice pitch");
-  checkEq(volumeUpload.bytes.size(), size_t{8u * 4u * 2u * 4u},
-          "deep volume upload byte count");
+  checkEq(volumeUpload.bytes.size(), size_t{8u * 4u * 2u * 4u}, "deep volume upload byte count");
   checkEq(volumeUpload.bytes[0], 0x44u, "deep volume upload slice0 byte");
-  checkEq(volumeUpload.bytes[volumeMip1SlicePitch], 0x88u,
-          "deep volume upload slice1 byte");
+  checkEq(volumeUpload.bytes[volumeMip1SlicePitch], 0x88u, "deep volume upload slice1 byte");
 }
 
 void testCubeTextureFaceMajorMiptreeSubresourceBoundaries() {
   PublicDevice fixture;
 
   const auto cubeBefore = fixture.backend->createdTextures.size();
-  auto cube = UniqueTexture(dxmt9c_device_create_cube_texture(
-      fixture.c(), 16, 5, 0, kD3DFmtA8R8G8B8, kD3DPoolManaged));
+  auto cube = UniqueTexture(
+      dxmt9c_device_create_cube_texture(fixture.c(), 16, 5, 0, kD3DFmtA8R8G8B8, kD3DPoolManaged));
   check(cube != nullptr, "cube miptree creation succeeds");
   checkEq(fixture.backend->createdTextures.size(), cubeBefore + size_t{1},
           "cube miptree reaches backend");
@@ -810,52 +789,42 @@ void testCubeTextureFaceMajorMiptreeSubresourceBoundaries() {
   checkEq(cubeDesc.width, 16u, "cube miptree backend width");
   checkEq(cubeDesc.height, 16u, "cube miptree backend height");
   checkEq(cubeDesc.levels, 5u, "cube miptree backend level count");
-  checkEq(dxmt9c_texture_get_level_count(cube.get()), 5u,
-          "cube miptree public level count");
+  checkEq(dxmt9c_texture_get_level_count(cube.get()), 5u, "cube miptree public level count");
 
   const std::array<u32, 5> mipSizes{{16u, 8u, 4u, 2u, 1u}};
   const u32 levelCount = dxmt9c_texture_get_level_count(cube.get());
   for (u32 face : {0u, 2u, 5u}) {
     for (u32 mip = 0; mip < levelCount; ++mip) {
       const u32 subresource = face * levelCount + mip;
-      checkEq(cube->obj->levelBytes(subresource).size(),
-              size_t{mipSizes[mip]} * mipSizes[mip] * 4u,
+      checkEq(cube->obj->levelBytes(subresource).size(), size_t{mipSizes[mip]} * mipSizes[mip] * 4u,
               "cube face-major CPU subresource size");
 
       const auto surfaceBefore = fixture.backend->textureSurfaces.size();
-      auto surface =
-          UniqueSurface(dxmt9c_texture_get_surface_level(cube.get(), subresource));
+      auto surface = UniqueSurface(dxmt9c_texture_get_surface_level(cube.get(), subresource));
       check(surface != nullptr, "cube face-major surface exists");
       checkEq(fixture.backend->textureSurfaces.size(), surfaceBefore + size_t{1},
               "cube face-major surface reaches backend");
       const auto& surfaceRecord = fixture.backend->textureSurfaces.back();
       checkEq(surfaceRecord.texture, cube->obj->handle(),
               "cube face-major surface aliases parent texture");
-      checkEq(surfaceRecord.subresource, subresource,
-              "cube face-major backend subresource index");
-      checkEq(surfaceRecord.desc.width, mipSizes[mip],
-              "cube face-major backend mip width");
-      checkEq(surfaceRecord.desc.height, mipSizes[mip],
-              "cube face-major backend mip height");
-      checkEq(surfaceRecord.desc.format, Format::A8R8G8B8,
-              "cube face-major backend format");
+      checkEq(surfaceRecord.subresource, subresource, "cube face-major backend subresource index");
+      checkEq(surfaceRecord.desc.width, mipSizes[mip], "cube face-major backend mip width");
+      checkEq(surfaceRecord.desc.height, mipSizes[mip], "cube face-major backend mip height");
+      checkEq(surfaceRecord.desc.format, Format::A8R8G8B8, "cube face-major backend format");
 
-      const auto publicDesc =
-          surfaceDesc(surface.get(), "cube face-major public desc");
+      const auto publicDesc = surfaceDesc(surface.get(), "cube face-major public desc");
       checkEq(publicDesc.resourceType, kD3DResourceTypeSurface,
               "cube face-major public surface type");
-      checkEq(publicDesc.width, mipSizes[mip],
-              "cube face-major public mip width");
-      checkEq(publicDesc.height, mipSizes[mip],
-              "cube face-major public mip height");
+      checkEq(publicDesc.width, mipSizes[mip], "cube face-major public mip width");
+      checkEq(publicDesc.height, mipSizes[mip], "cube face-major public mip height");
     }
   }
 
   const u32 face2Mip3 = 2u * levelCount + 3u;
   const auto uploadBefore = fixture.backend->textureUploads.size();
   D9CLockedRect lock{};
-  checkEq(dxmt9c_texture_lock_rect(cube.get(), face2Mip3, &lock, nullptr, 0),
-          D3D_OK, "cube face-major lock succeeds");
+  checkEq(dxmt9c_texture_lock_rect(cube.get(), face2Mip3, &lock, nullptr, 0), D3D_OK,
+          "cube face-major lock succeeds");
   check(lock.bits != nullptr, "cube face-major lock bits");
   checkEq(lock.pitch, 8, "cube face-major mip3 row pitch");
   auto* bytes = static_cast<u8*>(lock.bits);
@@ -867,8 +836,7 @@ void testCubeTextureFaceMajorMiptreeSubresourceBoundaries() {
           "cube face-major unlock uploads once");
   const auto& upload = fixture.backend->textureUploads.back();
   checkEq(upload.handle, cube->obj->handle(), "cube face-major upload handle");
-  checkEq(upload.level, face2Mip3,
-          "cube face-major upload preserves subresource");
+  checkEq(upload.level, face2Mip3, "cube face-major upload preserves subresource");
   checkEq(upload.width, 2u, "cube face-major upload width");
   checkEq(upload.height, 2u, "cube face-major upload height");
   checkEq(upload.depth, 1u, "cube face-major upload depth");
@@ -876,8 +844,7 @@ void testCubeTextureFaceMajorMiptreeSubresourceBoundaries() {
   checkEq(upload.slicePitch, 16u, "cube face-major upload slice pitch");
   checkEq(upload.bytes[0], 0x31u, "cube face-major upload first byte");
   checkEq(upload.bytes[15], 0x7bu, "cube face-major upload last byte");
-  checkEq(cube->obj->levelBytes(3)[0], 0u,
-          "cube face0 mip3 remains isolated from face2 upload");
+  checkEq(cube->obj->levelBytes(3)[0], 0u, "cube face0 mip3 remains isolated from face2 upload");
 
   const u32 invalidSubresource = 6u * levelCount;
   const auto surfaceBefore = fixture.backend->textureSurfaces.size();
@@ -887,8 +854,7 @@ void testCubeTextureFaceMajorMiptreeSubresourceBoundaries() {
   checkEq(fixture.backend->textureSurfaces.size(), surfaceBefore,
           "cube invalid face-major surface does not reach backend");
   D9CLockedRect invalidLock{123, reinterpret_cast<void*>(0x1)};
-  checkEq(dxmt9c_texture_lock_rect(cube.get(), invalidSubresource, &invalidLock,
-                                   nullptr, 0),
+  checkEq(dxmt9c_texture_lock_rect(cube.get(), invalidSubresource, &invalidLock, nullptr, 0),
           D3DERR_INVALIDCALL, "cube invalid face-major lock rejected");
   checkEq(invalidLock.pitch, 0, "cube invalid lock clears pitch");
   check(invalidLock.bits == nullptr, "cube invalid lock clears bits");
@@ -899,8 +865,7 @@ void testSurfaceDescriptorsMultisampleDepthFallbackAndOffscreenPitch() {
 
   const auto rtBefore = fixture.backend->createdSurfaces.size();
   auto renderTarget = UniqueSurface(dxmt9c_device_create_render_target(
-      fixture.c(), 33, 17, kD3DFmtA8B8G8R8,
-      kD3DMultiSampleFour, 0, 0, nullptr));
+      fixture.c(), 33, 17, kD3DFmtA8B8G8R8, kD3DMultiSampleFour, 0, 0, nullptr));
   check(renderTarget != nullptr, "public render-target creation succeeds");
   checkEq(fixture.backend->createdSurfaces.size(), rtBefore + size_t{1},
           "render target reaches backend");
@@ -910,40 +875,30 @@ void testSurfaceDescriptorsMultisampleDepthFallbackAndOffscreenPitch() {
   checkEq(rtDesc.format, Format::A8B8G8R8, "render target backend format");
   check(rtDesc.renderTarget, "render target backend flag");
   check(!rtDesc.depthStencil, "render target is not depth-stencil");
-  checkEq(rtDesc.multiSampleType, MultiSampleType::Four,
-          "render target backend multisample type");
-  checkEq(renderTarget->obj->multiSampleCount(), 4u,
-          "render target sample count");
-  check(hasWmtUsage(dxmt9::convert::toTextureUsage(rtDesc),
-                    WMTTextureUsageRenderTarget),
+  checkEq(rtDesc.multiSampleType, MultiSampleType::Four, "render target backend multisample type");
+  checkEq(renderTarget->obj->multiSampleCount(), 4u, "render target sample count");
+  check(hasWmtUsage(dxmt9::convert::toTextureUsage(rtDesc), WMTTextureUsageRenderTarget),
         "render target WMT usage includes render target");
-  check(hasWmtUsage(dxmt9::convert::toTextureUsage(rtDesc),
-                    WMTTextureUsageShaderRead),
+  check(hasWmtUsage(dxmt9::convert::toTextureUsage(rtDesc), WMTTextureUsageShaderRead),
         "render target WMT usage includes shader read");
-  checkEq(dxmt9::convert::toPixelFormat(rtDesc.format, defaultLimits()),
-          WMTPixelFormatRGBA8Unorm, "render target Metal pixel format");
+  checkEq(dxmt9::convert::toPixelFormat(rtDesc.format, defaultLimits()), WMTPixelFormatRGBA8Unorm,
+          "render target Metal pixel format");
   checkEq(dxmt9::convert::toPixelFormat(rtDesc.format, defaultLimits(), true),
-          WMTPixelFormatRGBA8Unorm_sRGB,
-          "render target sRGB-compatible pixel format");
+          WMTPixelFormatRGBA8Unorm_sRGB, "render target sRGB-compatible pixel format");
 
   const auto rtPublic = surfaceDesc(renderTarget.get(), "render target public desc");
   checkEq(rtPublic.format, kD3DFmtA8B8G8R8, "render target public format");
-  checkEq(rtPublic.resourceType, kD3DResourceTypeSurface,
-          "render target resource type");
-  checkEq(rtPublic.usage, kD3DUsageRenderTarget,
-          "render target public usage");
+  checkEq(rtPublic.resourceType, kD3DResourceTypeSurface, "render target resource type");
+  checkEq(rtPublic.usage, kD3DUsageRenderTarget, "render target public usage");
   checkEq(rtPublic.pool, kD3DPoolDefault, "render target public pool");
-  checkEq(rtPublic.multiSampleType, kD3DMultiSampleFour,
-          "render target public multisample type");
-  checkEq(rtPublic.multiSampleQuality, 1u,
-          "render target public multisample quality");
+  checkEq(rtPublic.multiSampleType, kD3DMultiSampleFour, "render target public multisample type");
+  checkEq(rtPublic.multiSampleQuality, 1u, "render target public multisample quality");
   checkEq(rtPublic.width, 33u, "render target public width");
   checkEq(rtPublic.height, 17u, "render target public height");
 
   const auto dsBefore = fixture.backend->createdSurfaces.size();
-  auto depth = UniqueSurface(dxmt9c_device_create_depth_stencil(
-      fixture.c(), 64, 32, kD3DFmtD24S8,
-      kD3DMultiSampleTwo, 0, 0, nullptr));
+  auto depth = UniqueSurface(dxmt9c_device_create_depth_stencil(fixture.c(), 64, 32, kD3DFmtD24S8,
+                                                                kD3DMultiSampleTwo, 0, 0, nullptr));
   check(depth != nullptr, "public depth-stencil creation succeeds");
   checkEq(fixture.backend->createdSurfaces.size(), dsBefore + size_t{1},
           "depth-stencil reaches backend");
@@ -951,47 +906,36 @@ void testSurfaceDescriptorsMultisampleDepthFallbackAndOffscreenPitch() {
   checkEq(dsDesc.format, Format::D24S8, "depth-stencil backend format");
   check(!dsDesc.renderTarget, "depth-stencil is not render target");
   check(dsDesc.depthStencil, "depth-stencil backend flag");
-  checkEq(dsDesc.multiSampleType, MultiSampleType::Two,
-          "depth-stencil backend multisample type");
+  checkEq(dsDesc.multiSampleType, MultiSampleType::Two, "depth-stencil backend multisample type");
   checkEq(depth->obj->multiSampleCount(), 2u, "depth-stencil sample count");
-  check(dxmt9::convert::formatHasDepthAspect(dsDesc.format),
-        "D24S8 has depth aspect");
-  check(dxmt9::convert::formatHasStencilAspect(dsDesc.format),
-        "D24S8 has stencil aspect");
+  check(dxmt9::convert::formatHasDepthAspect(dsDesc.format), "D24S8 has depth aspect");
+  check(dxmt9::convert::formatHasStencilAspect(dsDesc.format), "D24S8 has stencil aspect");
 
   BackendLimits nativeDepth = defaultLimits();
   checkEq(dxmt9::convert::toPixelFormat(dsDesc.format, nativeDepth),
-          WMTPixelFormatDepth24Unorm_Stencil8,
-          "D24S8 native Depth24Stencil8 pixel format");
+          WMTPixelFormatDepth24Unorm_Stencil8, "D24S8 native Depth24Stencil8 pixel format");
   BackendLimits noDepth24 = nativeDepth;
   noDepth24.supportsDepth24Stencil8 = false;
   checkEq(dxmt9::convert::toPixelFormat(dsDesc.format, noDepth24),
-          WMTPixelFormatDepth32Float_Stencil8,
-          "D24S8 fallback Depth32FloatStencil8 pixel format");
+          WMTPixelFormatDepth32Float_Stencil8, "D24S8 fallback Depth32FloatStencil8 pixel format");
   BackendLimits depthOnly = noDepth24;
   depthOnly.supportsDepth32FloatStencil8 = false;
-  checkEq(dxmt9::convert::toPixelFormat(dsDesc.format, depthOnly),
-          WMTPixelFormatDepth32Float,
+  checkEq(dxmt9::convert::toPixelFormat(dsDesc.format, depthOnly), WMTPixelFormatDepth32Float,
           "D24S8 fallback depth-only pixel format");
-  checkEq(dxmt9::d3d9::devicec::fmtFromD3D(kD3DFmtD24X8),
-          Format::D24X8, "D24X8 D3DFORMAT maps to core");
+  checkEq(dxmt9::d3d9::devicec::fmtFromD3D(kD3DFmtD24X8), Format::D24X8,
+          "D24X8 D3DFORMAT maps to core");
   check(!dxmt9::convert::formatHasStencilAspect(Format::D24X8),
         "D24X8 has no stencil aspect even when storage fallback may include one");
   checkEq(dxmt9::convert::toPixelFormat(Format::D24X8, noDepth24),
-          WMTPixelFormatDepth32Float_Stencil8,
-          "D24X8 follows D24S8 fallback storage policy");
+          WMTPixelFormatDepth32Float_Stencil8, "D24X8 follows D24S8 fallback storage policy");
 
   const auto dsPublic = surfaceDesc(depth.get(), "depth-stencil public desc");
   checkEq(dsPublic.format, kD3DFmtD24S8, "depth-stencil public format");
-  checkEq(dsPublic.resourceType, kD3DResourceTypeSurface,
-          "depth-stencil resource type");
-  checkEq(dsPublic.usage, kD3DUsageDepthStencil,
-          "depth-stencil public usage");
+  checkEq(dsPublic.resourceType, kD3DResourceTypeSurface, "depth-stencil resource type");
+  checkEq(dsPublic.usage, kD3DUsageDepthStencil, "depth-stencil public usage");
   checkEq(dsPublic.pool, kD3DPoolDefault, "depth-stencil public pool");
-  checkEq(dsPublic.multiSampleType, kD3DMultiSampleTwo,
-          "depth-stencil public multisample type");
-  checkEq(dsPublic.multiSampleQuality, 1u,
-          "depth-stencil public multisample quality");
+  checkEq(dsPublic.multiSampleType, kD3DMultiSampleTwo, "depth-stencil public multisample type");
+  checkEq(dsPublic.multiSampleQuality, 1u, "depth-stencil public multisample quality");
   checkEq(dsPublic.width, 64u, "depth-stencil public width");
   checkEq(dsPublic.height, 32u, "depth-stencil public height");
 
@@ -1009,24 +953,21 @@ void testSurfaceDescriptorsMultisampleDepthFallbackAndOffscreenPitch() {
 
   const auto offscreenPublic = surfaceDesc(offscreen.get(), "offscreen public desc");
   checkEq(offscreenPublic.format, kD3DFmtA8R8G8B8, "offscreen public format");
-  checkEq(offscreenPublic.resourceType, kD3DResourceTypeSurface,
-          "offscreen resource type");
+  checkEq(offscreenPublic.resourceType, kD3DResourceTypeSurface, "offscreen resource type");
   checkEq(offscreenPublic.usage, 0u, "offscreen public usage");
   checkEq(offscreenPublic.pool, kD3DPoolSystemMem, "offscreen public pool");
   checkEq(offscreenPublic.multiSampleType, kD3DMultiSampleNone,
           "offscreen public multisample type");
-  checkEq(offscreenPublic.multiSampleQuality, 0u,
-          "offscreen public multisample quality");
+  checkEq(offscreenPublic.multiSampleQuality, 0u, "offscreen public multisample quality");
   checkEq(offscreenPublic.width, 7u, "offscreen public width");
   checkEq(offscreenPublic.height, 3u, "offscreen public height");
 
   D9CLockedRect lock{};
-  checkEq(dxmt9c_surface_lock_rect(offscreen.get(), &lock, nullptr, 0),
-          D3D_OK, "offscreen surface lock succeeds");
+  checkEq(dxmt9c_surface_lock_rect(offscreen.get(), &lock, nullptr, 0), D3D_OK,
+          "offscreen surface lock succeeds");
   check(lock.bits != nullptr, "offscreen surface lock bits");
   checkEq(lock.pitch, 28, "offscreen A8R8G8B8 pitch is width * 4");
-  checkEq(dxmt9c_surface_unlock_rect(offscreen.get()), D3D_OK,
-          "offscreen surface unlock succeeds");
+  checkEq(dxmt9c_surface_unlock_rect(offscreen.get()), D3D_OK, "offscreen surface unlock succeeds");
 }
 
 // INTZ — FOURCC depth-as-color sampler trick. dxmt9 maps the format
@@ -1046,29 +987,23 @@ void testIntzDepthSampleableFormatMapping() {
     check(info->depthStencil, "INTZ is a depth-stencil format");
     check(!info->renderTarget, "INTZ is not a color render target");
     check(!info->compressed, "INTZ is not block-compressed");
-    checkEq(info->bytesPerPixel, 4u,
-            "INTZ is four bytes per pixel (Depth32Float storage)");
+    checkEq(info->bytesPerPixel, 4u, "INTZ is four bytes per pixel (Depth32Float storage)");
     checkEq(info->backendFormat, BackendPixelFormat::Depth32Float,
             "INTZ backend pixel format is Depth32Float");
   }
 
   const auto limits = defaultLimits();
-  checkEq(dxmt9::convert::toPixelFormat(Format::INTZ, limits),
-          WMTPixelFormatDepth32Float,
+  checkEq(dxmt9::convert::toPixelFormat(Format::INTZ, limits), WMTPixelFormatDepth32Float,
           "INTZ Metal pixel format is Depth32Float");
-  check(dxmt9::convert::formatHasDepthAspect(Format::INTZ),
-        "INTZ exposes a depth aspect");
-  check(!dxmt9::convert::formatHasStencilAspect(Format::INTZ),
-        "INTZ has no stencil aspect");
+  check(dxmt9::convert::formatHasDepthAspect(Format::INTZ), "INTZ exposes a depth aspect");
+  check(!dxmt9::convert::formatHasStencilAspect(Format::INTZ), "INTZ has no stencil aspect");
 
   // INTZ + D3DUSAGE_DEPTHSTENCIL + D3DRTYPE_TEXTURE must be supported.
-  check(formatSupportsUsage(Format::INTZ,
-                            UsageTexture | UsageDepthStencil, limits),
+  check(formatSupportsUsage(Format::INTZ, UsageTexture | UsageDepthStencil, limits),
         "INTZ supports depth-stencil texture usage");
   // INTZ + D3DUSAGE_RENDERTARGET must NOT be supported — INTZ is a
   // depth-only target on the GPU side.
-  check(!formatSupportsUsage(Format::INTZ,
-                             UsageTexture | UsageRenderTarget, limits),
+  check(!formatSupportsUsage(Format::INTZ, UsageTexture | UsageRenderTarget, limits),
         "INTZ does not support color render-target usage");
 
   // The TextureDesc → WMTTextureUsage path must produce both ShaderRead
@@ -1078,8 +1013,7 @@ void testIntzDepthSampleableFormatMapping() {
   desc.format = Format::INTZ;
   desc.usage = UsageDepthStencil;
   const auto wmtUsage = dxmt9::convert::toTextureUsage(desc);
-  check(hasWmtUsage(wmtUsage, WMTTextureUsageShaderRead),
-        "INTZ texture usage includes ShaderRead");
+  check(hasWmtUsage(wmtUsage, WMTTextureUsageShaderRead), "INTZ texture usage includes ShaderRead");
   check(hasWmtUsage(wmtUsage, WMTTextureUsageRenderTarget),
         "INTZ texture usage includes RenderTarget");
 }
@@ -1125,22 +1059,20 @@ void testNullRenderTargetColorlessBehavior() {
   // (a) No GPU color backing: the core surface must report itself as a null
   // render target. It still owns dummy CPU scratch so LockRect can return
   // S_OK with valid pBits/Pitch like Wine's test_surface_format_null.
-  check(nullRt->obj->isNullRenderTarget(),
-        "core surface reports NULL render-target marker");
+  check(nullRt->obj->isNullRenderTarget(), "core surface reports NULL render-target marker");
   checkEq(nullRt->obj->colorBackingByteSize(), size_t{64u * 64u * 4u},
           "NULL render target allocates dummy lock scratch bytes");
 
   const auto nullPublic = surfaceDesc(nullRt.get(), "NULL public desc");
   checkEq(nullPublic.format, kD3DFmtNULL, "NULL public format round-trip");
-  checkEq(nullPublic.resourceType, kD3DResourceTypeSurface,
-          "NULL resource type is SURFACE");
+  checkEq(nullPublic.resourceType, kD3DResourceTypeSurface, "NULL resource type is SURFACE");
   checkEq(nullPublic.width, 64u, "NULL public width preserved");
   checkEq(nullPublic.height, 64u, "NULL public height preserved");
 
   // (c) Lock/LockRect on a NULL surface must return dummy scratch.
   D9CLockedRect lock{};
-  checkEq(dxmt9c_surface_lock_rect(nullRt.get(), &lock, nullptr, 0),
-          D3D_OK, "NULL surface full Lock returns S_OK");
+  checkEq(dxmt9c_surface_lock_rect(nullRt.get(), &lock, nullptr, 0), D3D_OK,
+          "NULL surface full Lock returns S_OK");
   check(lock.bits != nullptr, "NULL surface lock yields dummy bits");
   checkEq(lock.pitch, 64 * 4, "NULL surface lock pitch uses placeholder BGRA8 bpp");
   checkEq(dxmt9c_surface_unlock_rect(nullRt.get()), D3D_OK,
@@ -1148,8 +1080,8 @@ void testNullRenderTargetColorlessBehavior() {
 
   D9CLockedRect rectLock{};
   const D9CRect subRect{0, 0, 32, 32};
-  checkEq(dxmt9c_surface_lock_rect(nullRt.get(), &rectLock, &subRect, 0),
-          D3D_OK, "NULL surface LockRect returns S_OK");
+  checkEq(dxmt9c_surface_lock_rect(nullRt.get(), &rectLock, &subRect, 0), D3D_OK,
+          "NULL surface LockRect returns S_OK");
   check(rectLock.bits != nullptr, "NULL surface sub-rect lock yields dummy bits");
   checkEq(rectLock.pitch, 64 * 4, "NULL surface sub-rect pitch uses full-row pitch");
   checkEq(dxmt9c_surface_unlock_rect(nullRt.get()), D3D_OK,
@@ -1166,8 +1098,7 @@ void testNullRenderTargetColorlessBehavior() {
   auto dest = UniqueSurface(dxmt9c_device_create_offscreen_surface(
       fixture.c(), 64, 64, kD3DFmtA8R8G8B8, kD3DPoolSystemMem, nullptr));
   check(dest != nullptr, "offscreen readback destination creation succeeds");
-  checkEq(fixture.device->GetRenderTargetData(nullRt->obj, dest->obj),
-          D3DERR_INVALIDCALL,
+  checkEq(fixture.device->GetRenderTargetData(nullRt->obj, dest->obj), D3DERR_INVALIDCALL,
           "GetRenderTargetData from NULL source returns INVALIDCALL");
 }
 

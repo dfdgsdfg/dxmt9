@@ -32,7 +32,7 @@ class PresentOutput;
 struct PresentOutputTarget;
 class PresentMirrorTicket;
 class CommandQueue;
-}
+}  // namespace dxmt9
 
 namespace dxmt9::core {
 
@@ -47,9 +47,7 @@ struct StateValueTable {
     StateValueTable* table = nullptr;
     u32 key = 0;
 
-    constexpr operator u32() const noexcept {
-      return table ? table->at(key) : 0u;
-    }
+    constexpr operator u32() const noexcept { return table ? table->at(key) : 0u; }
 
     constexpr ValueRef& operator=(u32 value) noexcept {
       if (table) {
@@ -69,9 +67,7 @@ struct StateValueTable {
   u32 count = 0;
   u64 rollingHash = 0;
 
-  static constexpr bool validKey(u32 key) noexcept {
-    return key < MaxEntries;
-  }
+  static constexpr bool validKey(u32 key) noexcept { return key < MaxEntries; }
 
   static constexpr u64 entryHash(u32 key, u32 value) noexcept {
     u64 hash = 1469598103934665603ull;
@@ -82,41 +78,27 @@ struct StateValueTable {
     return hash;
   }
 
-  static constexpr u64 bit(u32 key) noexcept {
-    return 1ull << (key % 64u);
-  }
+  static constexpr u64 bit(u32 key) noexcept { return 1ull << (key % 64u); }
 
-  static constexpr std::size_t word(u32 key) noexcept {
-    return key / 64u;
-  }
+  static constexpr std::size_t word(u32 key) noexcept { return key / 64u; }
 
   constexpr bool contains(u32 key) const noexcept {
     return validKey(key) && (occupied[word(key)] & bit(key)) != 0;
   }
 
-  constexpr bool empty() const noexcept {
-    return count == 0;
-  }
+  constexpr bool empty() const noexcept { return count == 0; }
 
-  constexpr std::size_t size() const noexcept {
-    return count;
-  }
+  constexpr std::size_t size() const noexcept { return count; }
 
-  constexpr u32 at(u32 key) const noexcept {
-    return contains(key) ? values[key] : 0u;
-  }
+  constexpr u32 at(u32 key) const noexcept { return contains(key) ? values[key] : 0u; }
 
   constexpr u32 valueOr(u32 key, u32 fallback = 0u) const noexcept {
     return contains(key) ? values[key] : fallback;
   }
 
-  constexpr ValueRef operator[](u32 key) noexcept {
-    return ValueRef{.table = this, .key = key};
-  }
+  constexpr ValueRef operator[](u32 key) noexcept { return ValueRef{.table = this, .key = key}; }
 
-  constexpr u32 operator[](u32 key) const noexcept {
-    return at(key);
-  }
+  constexpr u32 operator[](u32 key) const noexcept { return at(key); }
 
   constexpr void set(u32 key, u32 value) noexcept {
     if (!validKey(key)) {
@@ -159,12 +141,10 @@ struct StateValueTable {
     rollingHash = 0;
   }
 
-  constexpr void clearDirty() noexcept {
-    dirty = {};
-  }
+  constexpr void clearDirty() noexcept { dirty = {}; }
 
   class const_iterator {
-   public:
+  public:
     using value_type = Entry;
     using difference_type = std::ptrdiff_t;
     using iterator_category = std::forward_iterator_tag;
@@ -198,7 +178,7 @@ struct StateValueTable {
       return !(*this == other);
     }
 
-   private:
+  private:
     constexpr void advance() noexcept {
       if (!table_) {
         return;
@@ -213,9 +193,7 @@ struct StateValueTable {
     mutable value_type cached_{};
   };
 
-  constexpr const_iterator begin() const noexcept {
-    return const_iterator{this, 0};
-  }
+  constexpr const_iterator begin() const noexcept { return const_iterator{this, 0}; }
 
   constexpr const_iterator end() const noexcept {
     return const_iterator{this, static_cast<u32>(MaxEntries)};
@@ -226,9 +204,7 @@ struct StateValueTable {
   }
 
   friend constexpr bool operator==(const StateValueTable& a, const StateValueTable& b) noexcept {
-    return a.values == b.values &&
-           a.occupied == b.occupied &&
-           a.count == b.count &&
+    return a.values == b.values && a.occupied == b.occupied && a.count == b.count &&
            a.rollingHash == b.rollingHash;
   }
 };
@@ -307,7 +283,9 @@ struct VertexElementArray {
   }
 
   constexpr VertexElement& operator[](std::size_t index) noexcept { return data[index]; }
-  constexpr const VertexElement& operator[](std::size_t index) const noexcept { return data[index]; }
+  constexpr const VertexElement& operator[](std::size_t index) const noexcept {
+    return data[index];
+  }
 
   constexpr auto begin() noexcept { return data.begin(); }
   constexpr auto end() noexcept { return data.begin() + count; }
@@ -430,17 +408,11 @@ struct TransformTable {
   u32 count = 0;
   u64 rollingHash = 0;
 
-  static constexpr bool validKey(u32 key) noexcept {
-    return key < kMaxTransformSlots;
-  }
+  static constexpr bool validKey(u32 key) noexcept { return key < kMaxTransformSlots; }
 
-  static constexpr u64 bit(u32 key) noexcept {
-    return 1ull << (key % 64u);
-  }
+  static constexpr u64 bit(u32 key) noexcept { return 1ull << (key % 64u); }
 
-  static constexpr std::size_t word(u32 key) noexcept {
-    return key / 64u;
-  }
+  static constexpr std::size_t word(u32 key) noexcept { return key / 64u; }
 
   static u64 matrixHash(const Matrix4x4& matrix) noexcept {
     u64 hash = 1469598103934665603ull;
@@ -464,29 +436,19 @@ struct TransformTable {
     return validKey(key) && (occupied[word(key)] & bit(key)) != 0;
   }
 
-  bool empty() const noexcept {
-    return count == 0;
-  }
+  bool empty() const noexcept { return count == 0; }
 
-  std::size_t size() const noexcept {
-    return count;
-  }
+  std::size_t size() const noexcept { return count; }
 
-  const Matrix4x4& at(u32 key) const noexcept {
-    return values[key];
-  }
+  const Matrix4x4& at(u32 key) const noexcept { return values[key]; }
 
   Matrix4x4 valueOr(u32 key, const Matrix4x4& fallback) const noexcept {
     return contains(key) ? values[key] : fallback;
   }
 
-  ValueRef operator[](u32 key) noexcept {
-    return ValueRef{.table = this, .key = key};
-  }
+  ValueRef operator[](u32 key) noexcept { return ValueRef{.table = this, .key = key}; }
 
-  Matrix4x4 operator[](u32 key) const noexcept {
-    return contains(key) ? values[key] : Matrix4x4{};
-  }
+  Matrix4x4 operator[](u32 key) const noexcept { return contains(key) ? values[key] : Matrix4x4{}; }
 
   void set(u32 key, const Matrix4x4& value) noexcept {
     if (!validKey(key)) {
@@ -529,19 +491,16 @@ struct TransformTable {
     rollingHash = 0;
   }
 
-  void clearDirty() noexcept {
-    dirty = {};
-  }
+  void clearDirty() noexcept { dirty = {}; }
 
   class const_iterator {
-   public:
+  public:
     using value_type = Entry;
     using difference_type = std::ptrdiff_t;
     using iterator_category = std::forward_iterator_tag;
 
     const_iterator() = default;
-    const_iterator(const TransformTable* table, u32 index)
-        : table_(table), index_(index) {
+    const_iterator(const TransformTable* table, u32 index) : table_(table), index_(index) {
       advance();
     }
 
@@ -564,11 +523,9 @@ struct TransformTable {
       return table_ == other.table_ && index_ == other.index_;
     }
 
-    bool operator!=(const const_iterator& other) const noexcept {
-      return !(*this == other);
-    }
+    bool operator!=(const const_iterator& other) const noexcept { return !(*this == other); }
 
-   private:
+  private:
     void advance() noexcept {
       if (!table_) {
         return;
@@ -583,22 +540,16 @@ struct TransformTable {
     mutable value_type cached_{};
   };
 
-  const_iterator begin() const noexcept {
-    return const_iterator{this, 0};
-  }
+  const_iterator begin() const noexcept { return const_iterator{this, 0}; }
 
-  const_iterator end() const noexcept {
-    return const_iterator{this, kMaxTransformSlots};
-  }
+  const_iterator end() const noexcept { return const_iterator{this, kMaxTransformSlots}; }
 
   const_iterator find(u32 key) const noexcept {
     return contains(key) ? const_iterator{this, key} : end();
   }
 
   friend bool operator==(const TransformTable& a, const TransformTable& b) noexcept {
-    return a.values == b.values &&
-           a.occupied == b.occupied &&
-           a.count == b.count &&
+    return a.values == b.values && a.occupied == b.occupied && a.count == b.count &&
            a.rollingHash == b.rollingHash;
   }
 };
@@ -635,9 +586,7 @@ constexpr const FlatStateEntry* findFlatState(const FlatStateSet<MaxEntries>& se
   const auto* last = first + (set.count <= MaxEntries ? set.count : MaxEntries);
   const auto* hit = std::lower_bound(
       first, last, state,
-      [](const FlatStateEntry& entry, u32 needle) noexcept {
-        return entry.state < needle;
-      });
+      [](const FlatStateEntry& entry, u32 needle) noexcept { return entry.state < needle; });
   if (hit == last || hit->state != state) {
     return nullptr;
   }
@@ -645,9 +594,7 @@ constexpr const FlatStateEntry* findFlatState(const FlatStateSet<MaxEntries>& se
 }
 
 template <std::size_t MaxEntries>
-constexpr u32 flatStateOr(const FlatStateSet<MaxEntries>& set,
-                          u32 state,
-                          u32 fallback) noexcept {
+constexpr u32 flatStateOr(const FlatStateSet<MaxEntries>& set, u32 state, u32 fallback) noexcept {
   if (const auto* entry = findFlatState(set, state)) {
     return entry->value;
   }
@@ -720,7 +667,8 @@ struct FlatDrawStateRecord {
   u32 clipPlaneMask = 0;
   u64 clipPlanesHash = 0;
 
-  friend constexpr bool operator==(const FlatDrawStateRecord&, const FlatDrawStateRecord&) = default;
+  friend constexpr bool operator==(const FlatDrawStateRecord&,
+                                   const FlatDrawStateRecord&) = default;
 };
 
 struct DrawShaderLayoutContext {
@@ -777,12 +725,11 @@ struct DrawUniformFixedPayload {
   u32 clipPlaneMask = 0;
   std::array<ClipPlane, kMaxClipPlanes> clipPlanes{};
 
-  friend bool operator==(const DrawUniformFixedPayload&,
-                         const DrawUniformFixedPayload&) = default;
+  friend bool operator==(const DrawUniformFixedPayload&, const DrawUniformFixedPayload&) = default;
 };
 
-inline DrawUniformFixedPayload
-makeDrawUniformFixedPayload(const DrawUniformPayload& payload) noexcept {
+inline DrawUniformFixedPayload makeDrawUniformFixedPayload(
+    const DrawUniformPayload& payload) noexcept {
   return DrawUniformFixedPayload{
       .worldViewProj = payload.worldViewProj,
       .ffpView = payload.ffpView,
@@ -812,11 +759,8 @@ struct DrawUniformStageConstantsSpan {
 
 template <std::size_t FloatCount>
 inline DrawUniformStageConstantsSpan makeDrawUniformStageConstantsSpan(
-    const ShaderConstantSnapshot<FloatCount>& constants,
-    u16 floatCount,
-    u16 intCount,
-    u16 boolCount,
-    std::uint32_t byteOffset) noexcept {
+    const ShaderConstantSnapshot<FloatCount>& constants, u16 floatCount, u16 intCount,
+    u16 boolCount, std::uint32_t byteOffset) noexcept {
   const auto clampedFloatCount =
       static_cast<u16>(std::min<std::size_t>(floatCount, constants.float4.size()));
   const auto clampedIntCount =
@@ -827,13 +771,11 @@ inline DrawUniformStageConstantsSpan makeDrawUniformStageConstantsSpan(
       static_cast<std::uint64_t>(clampedFloatCount) * sizeof(constants.float4[0]) +
       static_cast<std::uint64_t>(clampedIntCount) * sizeof(constants.int4[0]) +
       static_cast<std::uint64_t>(clampedBoolCount) * sizeof(constants.bools[0]);
-  constexpr auto kMaxU32 =
-      static_cast<std::uint64_t>(std::numeric_limits<std::uint32_t>::max());
+  constexpr auto kMaxU32 = static_cast<std::uint64_t>(std::numeric_limits<std::uint32_t>::max());
   return DrawUniformStageConstantsSpan{
       .byteOffset = byteOffset,
-      .byteSize = byteSize <= kMaxU32
-          ? static_cast<std::uint32_t>(byteSize)
-          : std::numeric_limits<std::uint32_t>::max(),
+      .byteSize = byteSize <= kMaxU32 ? static_cast<std::uint32_t>(byteSize)
+                                      : std::numeric_limits<std::uint32_t>::max(),
       .floatCount = clampedFloatCount,
       .intCount = clampedIntCount,
       .boolCount = clampedBoolCount,
@@ -851,12 +793,8 @@ inline DrawUniformStageConstantsSpan makeDrawUniformVertexConstantsSpan(
   } else if (intCount != 0) {
     floatCount = static_cast<u16>(payload.vsConst.float4.size());
   }
-  return makeDrawUniformStageConstantsSpan(
-      payload.vsConst,
-      floatCount,
-      intCount,
-      boolCount,
-      byteOffset);
+  return makeDrawUniformStageConstantsSpan(payload.vsConst, floatCount, intCount, boolCount,
+                                           byteOffset);
 }
 
 inline DrawUniformStageConstantsSpan makeDrawUniformPixelConstantsSpan(
@@ -870,12 +808,8 @@ inline DrawUniformStageConstantsSpan makeDrawUniformPixelConstantsSpan(
   } else if (intCount != 0) {
     floatCount = static_cast<u16>(payload.psConst.float4.size());
   }
-  return makeDrawUniformStageConstantsSpan(
-      payload.psConst,
-      floatCount,
-      intCount,
-      boolCount,
-      byteOffset);
+  return makeDrawUniformStageConstantsSpan(payload.psConst, floatCount, intCount, boolCount,
+                                           byteOffset);
 }
 
 struct DrawUniformPayloadHashes {
@@ -955,9 +889,8 @@ struct DrawPayloadRange {
   constexpr bool empty() const noexcept { return size == 0; }
 };
 
-inline std::span<const u8> drawPayloadRangeBytes(
-    DrawPayloadRange range,
-    std::span<const u8> arena) noexcept {
+inline std::span<const u8> drawPayloadRangeBytes(DrawPayloadRange range,
+                                                 std::span<const u8> arena) noexcept {
   const std::size_t offset = range.offset;
   const std::size_t size = range.size;
   if (size == 0) {
@@ -1048,8 +981,7 @@ struct CanonicalDrawState {
   DrawDebugSnapshot debug{};
 
   CanonicalDrawState() = default;
-  CanonicalDrawState(FlatDrawStateRecord hotState,
-                     DrawShaderLayoutContext shaderLayoutState,
+  CanonicalDrawState(FlatDrawStateRecord hotState, DrawShaderLayoutContext shaderLayoutState,
                      DrawDebugSnapshot debugState)
       : hot(std::move(hotState)),
         shaderLayout(std::move(shaderLayoutState)),
@@ -1075,13 +1007,13 @@ struct DrawParam {
   i32 baseVertexIndex = 0;
   u32 startIndex = 0;
   IndexType indexType = IndexType::UInt16;
-  bool indexed = false;                    // true when using drawIndexedPrimitive
+  bool indexed = false;  // true when using drawIndexedPrimitive
   u32 instanceCount = 1;
-  DrawPayloadRange userVertexRange{};      // draw-run payload slice, if present
-  DrawPayloadRange userIndexRange{};       // draw-run payload slice, if present
-  DrawPayloadRange bindingOverrideRange{}; // DrawBindingOverride payload slice
-  DrawPayloadRange bindingSnapshotRange{}; // DrawBindingSnapshot payload slice
-  DrawUniformHandle uniformHandle{};       // optional per-draw uniform snapshot
+  DrawPayloadRange userVertexRange{};       // draw-run payload slice, if present
+  DrawPayloadRange userIndexRange{};        // draw-run payload slice, if present
+  DrawPayloadRange bindingOverrideRange{};  // DrawBindingOverride payload slice
+  DrawPayloadRange bindingSnapshotRange{};  // DrawBindingSnapshot payload slice
+  DrawUniformHandle uniformHandle{};        // optional per-draw uniform snapshot
 };
 static_assert(std::is_trivially_copyable_v<DrawParam>,
               "DrawParam is hot-path draw metadata and must remain flat.");
@@ -1105,9 +1037,7 @@ struct DrawRunBatchEntry {
   std::span<const DrawParam> draws{};
   std::span<const DrawParamPayloadView> payloads{};
 
-  bool valid() const noexcept {
-    return state != nullptr && uniforms != nullptr && !draws.empty();
-  }
+  bool valid() const noexcept { return state != nullptr && uniforms != nullptr && !draws.empty(); }
 };
 
 // Synchronous direct-replay input.  The state and uniform pointers borrow the
@@ -1127,8 +1057,7 @@ struct DirectReplayDrawInput {
   DrawParamPayloadView payload{};
 
   bool valid() const noexcept {
-    return hot && shaderLayout && uniforms &&
-           draw.primitiveType != PrimitiveType::TriangleFan;
+    return hot && shaderLayout && uniforms && draw.primitiveType != PrimitiveType::TriangleFan;
   }
 };
 
@@ -1150,27 +1079,20 @@ enum class DirectReplayDrawDisposition : u8 {
 // callback state is owned by CommandQueue::DirectChunkSlotReplayLease; callers
 // can append only typed draw inputs and cannot obtain destination storage.
 class DirectReplayDrawAppendCapability final {
- public:
+public:
   DirectReplayDrawAppendCapability() = default;
-  DirectReplayDrawAppendCapability(const DirectReplayDrawAppendCapability&) =
-      delete;
-  DirectReplayDrawAppendCapability& operator=(
-      const DirectReplayDrawAppendCapability&) = delete;
-  DirectReplayDrawAppendCapability(DirectReplayDrawAppendCapability&&) =
-      delete;
-  DirectReplayDrawAppendCapability& operator=(
-      DirectReplayDrawAppendCapability&&) = delete;
+  DirectReplayDrawAppendCapability(const DirectReplayDrawAppendCapability&) = delete;
+  DirectReplayDrawAppendCapability& operator=(const DirectReplayDrawAppendCapability&) = delete;
+  DirectReplayDrawAppendCapability(DirectReplayDrawAppendCapability&&) = delete;
+  DirectReplayDrawAppendCapability& operator=(DirectReplayDrawAppendCapability&&) = delete;
 
   explicit operator bool() const noexcept { return append_ != nullptr; }
-  DirectReplayDrawDisposition append(
-      const DirectReplayDrawInput& input) const noexcept {
-    return append_ ? append_(state_, input)
-                   : DirectReplayDrawDisposition::LegacyPreEffectFailure;
+  DirectReplayDrawDisposition append(const DirectReplayDrawInput& input) const noexcept {
+    return append_ ? append_(state_, input) : DirectReplayDrawDisposition::LegacyPreEffectFailure;
   }
 
- private:
-  using AppendFn = DirectReplayDrawDisposition (*) (
-      void*, const DirectReplayDrawInput&) noexcept;
+private:
+  using AppendFn = DirectReplayDrawDisposition (*)(void*, const DirectReplayDrawInput&) noexcept;
   friend class ::dxmt9::CommandQueue;
   void arm(void* state, AppendFn append) noexcept {
     state_ = state;
@@ -1189,8 +1111,7 @@ class DirectReplayDrawAppendCapability final {
 
 struct DirectReplayDrawResult {
   HResult result = D3DERR_INVALIDCALL;
-  DirectReplayDrawDisposition disposition =
-      DirectReplayDrawDisposition::LegacyPreEffectFailure;
+  DirectReplayDrawDisposition disposition = DirectReplayDrawDisposition::LegacyPreEffectFailure;
 
   constexpr bool succeeded() const noexcept { return result == D3D_OK; }
 };
@@ -1202,34 +1123,26 @@ constexpr bool directReplayDrawPermitsLegacyFallback(
          disposition == DirectReplayDrawDisposition::LegacyPreEffectFailure;
 }
 
-inline std::span<const u8> drawBindingOverrideBytes(
-    const DrawBindingOverride& binding) noexcept {
-  return std::span<const u8>(reinterpret_cast<const u8*>(&binding),
-                             sizeof(binding));
+inline std::span<const u8> drawBindingOverrideBytes(const DrawBindingOverride& binding) noexcept {
+  return std::span<const u8>(reinterpret_cast<const u8*>(&binding), sizeof(binding));
 }
 
-inline std::span<const u8> drawBindingSnapshotBytes(
-    const DrawBindingSnapshot& binding) noexcept {
-  return std::span<const u8>(reinterpret_cast<const u8*>(&binding),
-                             sizeof(binding));
+inline std::span<const u8> drawBindingSnapshotBytes(const DrawBindingSnapshot& binding) noexcept {
+  return std::span<const u8>(reinterpret_cast<const u8*>(&binding), sizeof(binding));
 }
 
-inline bool drawBindingOverrideEmpty(
-    const DrawBindingOverride& binding) noexcept {
-  return binding.streamMask == 0 && !binding.indexBufferValid &&
-         !binding.alphaTestStateValid;
+inline bool drawBindingOverrideEmpty(const DrawBindingOverride& binding) noexcept {
+  return binding.streamMask == 0 && !binding.indexBufferValid && !binding.alphaTestStateValid;
 }
 
 // H228 — true when the override carries stream/index binding content (as
 // opposed to only a per-draw alpha-test record). Run replay uses this to
 // skip the hot-state copy + binding rewrite for alpha-only overrides.
-inline bool drawBindingOverrideHasBindings(
-    const DrawBindingOverride& binding) noexcept {
+inline bool drawBindingOverrideHasBindings(const DrawBindingOverride& binding) noexcept {
   return binding.streamMask != 0 || binding.indexBufferValid;
 }
 
-inline bool drawBindingSnapshotEmpty(
-    const DrawBindingSnapshot& binding) noexcept {
+inline bool drawBindingSnapshotEmpty(const DrawBindingSnapshot& binding) noexcept {
   return binding.streamMask == 0 && !binding.indexSnapshotValid;
 }
 
@@ -1246,8 +1159,7 @@ inline void clearDrawStateBindingFields(FlatDrawStateRecord& hot) noexcept {
   hot.key.indexBuffer = {};
 }
 
-inline void clearDrawShaderLayoutBindingFields(
-    DrawShaderLayoutContext& shaderLayout) noexcept {
+inline void clearDrawShaderLayoutBindingFields(DrawShaderLayoutContext& shaderLayout) noexcept {
   shaderLayout.vertexDecl.streams = {};
 }
 
@@ -1258,13 +1170,11 @@ inline void clearDrawShaderLayoutBindingFields(
 // The exemption is bounded to exactly these three registers; every other
 // render state still breaks a batch.
 inline bool renderStateIsAlphaTestTrio(u32 rs) noexcept {
-  return rs == RS_ALPHA_TEST_ENABLE || rs == RS_ALPHA_REF ||
-         rs == RS_ALPHA_FUNC;
+  return rs == RS_ALPHA_TEST_ENABLE || rs == RS_ALPHA_REF || rs == RS_ALPHA_FUNC;
 }
 
-inline bool flatRenderStatesEqualExceptAlphaTest(
-    const FlatRenderStateSet& a,
-    const FlatRenderStateSet& b) noexcept {
+inline bool flatRenderStatesEqualExceptAlphaTest(const FlatRenderStateSet& a,
+                                                 const FlatRenderStateSet& b) noexcept {
   if (a.overflow || b.overflow) {
     // Overflowed sets dropped entries; only exact equality is provable.
     return a == b;
@@ -1298,69 +1208,49 @@ inline bool flatRenderStatesEqualExceptAlphaTest(
 // exact hash term for key-only callers (e.g. the encoder's skipBaseStateBind
 // check, which has no entry sets to compare).
 inline bool drawStateKeysCompatibleForDrawRunBatchExceptRenderState(
-    const FlatDrawStateKey& a,
-    const FlatDrawStateKey& b) noexcept {
+    const FlatDrawStateKey& a, const FlatDrawStateKey& b) noexcept {
   return a.vertexElementCount == b.vertexElementCount &&
          // Unlike buffer/offset/stride, frequency has no per-draw override.
-         a.streamFrequencies == b.streamFrequencies &&
-         a.fvf == b.fvf &&
-         a.vertexDeclHash == b.vertexDeclHash &&
-         a.vertexShaderKind == b.vertexShaderKind &&
-         a.pixelShaderKind == b.pixelShaderKind &&
-         a.vertexShaderHash == b.vertexShaderHash &&
-         a.pixelShaderHash == b.pixelShaderHash &&
-         a.textures == b.textures &&
-         a.textureLods == b.textureLods &&
-         a.textureMask == b.textureMask &&
+         a.streamFrequencies == b.streamFrequencies && a.fvf == b.fvf &&
+         a.vertexDeclHash == b.vertexDeclHash && a.vertexShaderKind == b.vertexShaderKind &&
+         a.pixelShaderKind == b.pixelShaderKind && a.vertexShaderHash == b.vertexShaderHash &&
+         a.pixelShaderHash == b.pixelShaderHash && a.textures == b.textures &&
+         a.textureLods == b.textureLods && a.textureMask == b.textureMask &&
          a.textureStageStateHashes == b.textureStageStateHashes &&
-         a.samplerStateHashes == b.samplerStateHashes &&
-         a.samplerStateMask == b.samplerStateMask &&
-         a.colorAttachments == b.colorAttachments &&
-         a.depthStencil == b.depthStencil &&
-         a.renderTargetMask == b.renderTargetMask &&
-         a.viewportHash == b.viewportHash &&
+         a.samplerStateHashes == b.samplerStateHashes && a.samplerStateMask == b.samplerStateMask &&
+         a.colorAttachments == b.colorAttachments && a.depthStencil == b.depthStencil &&
+         a.renderTargetMask == b.renderTargetMask && a.viewportHash == b.viewportHash &&
          a.clipPlaneMask == b.clipPlaneMask;
 }
 
-inline bool drawStateKeysCompatibleForDrawRunBatch(
-    const FlatDrawStateKey& a,
-    const FlatDrawStateKey& b) noexcept {
+inline bool drawStateKeysCompatibleForDrawRunBatch(const FlatDrawStateKey& a,
+                                                   const FlatDrawStateKey& b) noexcept {
   return drawStateKeysCompatibleForDrawRunBatchExceptRenderState(a, b) &&
          a.renderStateHash == b.renderStateHash;
 }
 
-inline bool drawStatesCompatibleForDrawRunBatch(
-    const FlatDrawStateRecord& a,
-    const FlatDrawStateRecord& b) noexcept {
+inline bool drawStatesCompatibleForDrawRunBatch(const FlatDrawStateRecord& a,
+                                                const FlatDrawStateRecord& b) noexcept {
   // H228 — render state is compared entry-wise with the alpha trio exempt;
   // the key renderStateHash term is replaced by that comparison (PSO identity
   // no longer depends on the trio because the alpha-test variant-key bit is
   // gone). Every other group keeps exact equality.
   return drawStateKeysCompatibleForDrawRunBatchExceptRenderState(a.key, b.key) &&
-         a.streamFrequencies == b.streamFrequencies &&
-         a.textures == b.textures &&
-         a.textureLods == b.textureLods &&
-         a.textureMask == b.textureMask &&
+         a.streamFrequencies == b.streamFrequencies && a.textures == b.textures &&
+         a.textureLods == b.textureLods && a.textureMask == b.textureMask &&
          flatRenderStatesEqualExceptAlphaTest(a.renderStates, b.renderStates) &&
-         a.textureStageStates == b.textureStageStates &&
-         a.samplerStates == b.samplerStates &&
-         a.colorAttachments == b.colorAttachments &&
-         a.depthStencil == b.depthStencil &&
-         a.renderTargetMask == b.renderTargetMask &&
-         a.viewport == b.viewport &&
+         a.textureStageStates == b.textureStageStates && a.samplerStates == b.samplerStates &&
+         a.colorAttachments == b.colorAttachments && a.depthStencil == b.depthStencil &&
+         a.renderTargetMask == b.renderTargetMask && a.viewport == b.viewport &&
          a.clipPlaneMask == b.clipPlaneMask;
 }
 
-inline bool shaderLayoutsCompatibleForDrawRunBatch(
-    const DrawShaderLayoutContext& a,
-    const DrawShaderLayoutContext& b) noexcept {
-  return a.vertexDecl.elements == b.vertexDecl.elements &&
-         a.vertexDecl.fvf == b.vertexDecl.fvf &&
-         a.vertexShader == b.vertexShader &&
-         a.pixelShader == b.pixelShader &&
+inline bool shaderLayoutsCompatibleForDrawRunBatch(const DrawShaderLayoutContext& a,
+                                                   const DrawShaderLayoutContext& b) noexcept {
+  return a.vertexDecl.elements == b.vertexDecl.elements && a.vertexDecl.fvf == b.vertexDecl.fvf &&
+         a.vertexShader == b.vertexShader && a.pixelShader == b.pixelShader &&
          a.vertexConstantUsage == b.vertexConstantUsage &&
-         a.pixelConstantUsage == b.pixelConstantUsage &&
-         a.clipPlaneMask == b.clipPlaneMask;
+         a.pixelConstantUsage == b.pixelConstantUsage && a.clipPlaneMask == b.clipPlaneMask;
 }
 
 // Diagnostic classification for batch-incompatible submission pairs: names
@@ -1402,51 +1292,48 @@ enum class DrawRunBatchRenderStateDiffClass : std::uint8_t {
 struct DrawRunBatchIncompat {
   DrawRunBatchIncompatClass firstDiff = DrawRunBatchIncompatClass::Unknown;
   bool textureOnly = false;
-  DrawRunBatchRenderStateDiffClass renderStateDiff =
-      DrawRunBatchRenderStateDiffClass::None;
+  DrawRunBatchRenderStateDiffClass renderStateDiff = DrawRunBatchRenderStateDiffClass::None;
   u32 renderStateDiffFirstRegister = 0;
 };
 
 inline DrawRunBatchRenderStateDiffClass classifyDrawRunBatchRenderStateDiff(
-    const FlatRenderStateSet& a,
-    const FlatRenderStateSet& b,
-    u32* firstRegister) noexcept {
+    const FlatRenderStateSet& a, const FlatRenderStateSet& b, u32* firstRegister) noexcept {
   const auto groupOf = [](u32 rs) -> std::uint8_t {
     switch (rs) {
-    case RS_ALPHA_TEST_ENABLE:
-    case RS_ALPHA_REF:
-    case RS_ALPHA_FUNC:
-      return 0;  // alpha test
-    case RS_ALPHABLEND_ENABLE:
-    case RS_SRC_BLEND:
-    case RS_DEST_BLEND:
-    case RS_BLEND_OP:
-    case RS_BLEND_FACTOR:
-    case RS_SEPARATE_ALPHA_BLEND_ENABLE:
-    case RS_SRC_BLEND_ALPHA:
-    case RS_DEST_BLEND_ALPHA:
-    case RS_BLEND_OP_ALPHA:
-      return 1;  // blend
-    case RS_CULL_MODE:
-      return 2;  // cull
-    case RS_Z_ENABLE:
-    case RS_Z_WRITE_ENABLE:
-    case RS_Z_FUNC:
-    case RS_DEPTH_BIAS:
-    case RS_SLOPE_SCALE_DEPTH_BIAS:
-      return 3;  // depth
-    case RS_FOG_ENABLE:
-    case RS_FOG_TABLE_MODE:
-    case RS_FOG_FROM_VERTEX:
-    case RS_FOG_COLOR:
-    case RS_FOG_START:
-    case RS_FOG_END:
-    case RS_FOG_DENSITY:
-      return 4;  // fog
-    case RS_TEXTURE_FACTOR:
-      return 5;  // tfactor
-    default:
-      return 6;  // other
+      case RS_ALPHA_TEST_ENABLE:
+      case RS_ALPHA_REF:
+      case RS_ALPHA_FUNC:
+        return 0;  // alpha test
+      case RS_ALPHABLEND_ENABLE:
+      case RS_SRC_BLEND:
+      case RS_DEST_BLEND:
+      case RS_BLEND_OP:
+      case RS_BLEND_FACTOR:
+      case RS_SEPARATE_ALPHA_BLEND_ENABLE:
+      case RS_SRC_BLEND_ALPHA:
+      case RS_DEST_BLEND_ALPHA:
+      case RS_BLEND_OP_ALPHA:
+        return 1;  // blend
+      case RS_CULL_MODE:
+        return 2;  // cull
+      case RS_Z_ENABLE:
+      case RS_Z_WRITE_ENABLE:
+      case RS_Z_FUNC:
+      case RS_DEPTH_BIAS:
+      case RS_SLOPE_SCALE_DEPTH_BIAS:
+        return 3;  // depth
+      case RS_FOG_ENABLE:
+      case RS_FOG_TABLE_MODE:
+      case RS_FOG_FROM_VERTEX:
+      case RS_FOG_COLOR:
+      case RS_FOG_START:
+      case RS_FOG_END:
+      case RS_FOG_DENSITY:
+        return 4;  // fog
+      case RS_TEXTURE_FACTOR:
+        return 5;  // tfactor
+      default:
+        return 6;  // other
     }
   };
   std::uint32_t groupMask = 0;
@@ -1463,12 +1350,15 @@ inline DrawRunBatchRenderStateDiffClass classifyDrawRunBatchRenderStateDiff(
   const auto* eb = pb + (b.count <= b.entries.size() ? b.count : b.entries.size());
   while (pa != ea || pb != eb) {
     if (pb == eb || (pa != ea && pa->state < pb->state)) {
-      note(pa->state); ++pa;
+      note(pa->state);
+      ++pa;
     } else if (pa == ea || pb->state < pa->state) {
-      note(pb->state); ++pb;
+      note(pb->state);
+      ++pb;
     } else {
       if (pa->value != pb->value) note(pa->state);
-      ++pa; ++pb;
+      ++pa;
+      ++pb;
     }
   }
   if (firstRegister) *firstRegister = first;
@@ -1476,47 +1366,47 @@ inline DrawRunBatchRenderStateDiffClass classifyDrawRunBatchRenderStateDiff(
   const bool single = (groupMask & (groupMask - 1)) == 0;
   if (!single) return DrawRunBatchRenderStateDiffClass::Mixed;
   switch (groupMask) {
-  case 1u << 0: return DrawRunBatchRenderStateDiffClass::AlphaTestOnly;
-  case 1u << 1: return DrawRunBatchRenderStateDiffClass::BlendOnly;
-  case 1u << 2: return DrawRunBatchRenderStateDiffClass::CullOnly;
-  case 1u << 3: return DrawRunBatchRenderStateDiffClass::DepthOnly;
-  case 1u << 4: return DrawRunBatchRenderStateDiffClass::FogOnly;
-  case 1u << 5: return DrawRunBatchRenderStateDiffClass::TextureFactorOnly;
-  default:
-    return diffCount == 1 ? DrawRunBatchRenderStateDiffClass::SingleOther
-                          : DrawRunBatchRenderStateDiffClass::Mixed;
+    case 1u << 0:
+      return DrawRunBatchRenderStateDiffClass::AlphaTestOnly;
+    case 1u << 1:
+      return DrawRunBatchRenderStateDiffClass::BlendOnly;
+    case 1u << 2:
+      return DrawRunBatchRenderStateDiffClass::CullOnly;
+    case 1u << 3:
+      return DrawRunBatchRenderStateDiffClass::DepthOnly;
+    case 1u << 4:
+      return DrawRunBatchRenderStateDiffClass::FogOnly;
+    case 1u << 5:
+      return DrawRunBatchRenderStateDiffClass::TextureFactorOnly;
+    default:
+      return diffCount == 1 ? DrawRunBatchRenderStateDiffClass::SingleOther
+                            : DrawRunBatchRenderStateDiffClass::Mixed;
   }
 }
 
 inline DrawRunBatchIncompat classifyDrawRunBatchIncompatibility(
-    const FlatDrawStateRecord& a,
-    const FlatDrawStateRecord& b,
-    const DrawShaderLayoutContext& la,
+    const FlatDrawStateRecord& a, const FlatDrawStateRecord& b, const DrawShaderLayoutContext& la,
     const DrawShaderLayoutContext& lb) noexcept {
   const bool frequencyEq = a.key.streamFrequencies == b.key.streamFrequencies &&
                            a.streamFrequencies == b.streamFrequencies;
   const bool textureEq = a.key.textures == b.key.textures &&
                          a.key.textureLods == b.key.textureLods &&
-                         a.key.textureMask == b.key.textureMask &&
-                         a.textures == b.textures &&
-                         a.textureLods == b.textureLods &&
-                         a.textureMask == b.textureMask;
+                         a.key.textureMask == b.key.textureMask && a.textures == b.textures &&
+                         a.textureLods == b.textureLods && a.textureMask == b.textureMask;
   const bool samplerEq = a.key.samplerStateHashes == b.key.samplerStateHashes &&
                          a.key.samplerStateMask == b.key.samplerStateMask &&
                          a.samplerStates == b.samplerStates;
   const bool tssEq = a.key.textureStageStateHashes == b.key.textureStageStateHashes &&
                      a.textureStageStates == b.textureStageStates;
-  const bool renderStateEq = a.key.renderStateHash == b.key.renderStateHash &&
-                             a.renderStates == b.renderStates;
+  const bool renderStateEq =
+      a.key.renderStateHash == b.key.renderStateHash && a.renderStates == b.renderStates;
   const bool shaderEq = a.key.vertexShaderKind == b.key.vertexShaderKind &&
                         a.key.pixelShaderKind == b.key.pixelShaderKind &&
                         a.key.vertexShaderHash == b.key.vertexShaderHash &&
                         a.key.pixelShaderHash == b.key.pixelShaderHash &&
-                        la.vertexShader == lb.vertexShader &&
-                        la.pixelShader == lb.pixelShader;
+                        la.vertexShader == lb.vertexShader && la.pixelShader == lb.pixelShader;
   const bool declEq = a.key.vertexElementCount == b.key.vertexElementCount &&
-                      a.key.fvf == b.key.fvf &&
-                      a.key.vertexDeclHash == b.key.vertexDeclHash &&
+                      a.key.fvf == b.key.fvf && a.key.vertexDeclHash == b.key.vertexDeclHash &&
                       la.vertexDecl.elements == lb.vertexDecl.elements &&
                       la.vertexDecl.fvf == lb.vertexDecl.fvf;
   const bool attachmentEq = a.key.colorAttachments == b.key.colorAttachments &&
@@ -1525,32 +1415,39 @@ inline DrawRunBatchIncompat classifyDrawRunBatchIncompatibility(
                             a.colorAttachments == b.colorAttachments &&
                             a.depthStencil == b.depthStencil &&
                             a.renderTargetMask == b.renderTargetMask;
-  const bool viewportEq = a.key.viewportHash == b.key.viewportHash &&
-                          a.viewport == b.viewport;
+  const bool viewportEq = a.key.viewportHash == b.key.viewportHash && a.viewport == b.viewport;
   const bool clipEq = a.key.clipPlaneMask == b.key.clipPlaneMask &&
-                      a.clipPlaneMask == b.clipPlaneMask &&
-                      la.clipPlaneMask == lb.clipPlaneMask;
+                      a.clipPlaneMask == b.clipPlaneMask && la.clipPlaneMask == lb.clipPlaneMask;
   const bool usageEq = la.vertexConstantUsage == lb.vertexConstantUsage &&
                        la.pixelConstantUsage == lb.pixelConstantUsage;
   DrawRunBatchIncompat result{};
-  if (!textureEq) result.firstDiff = DrawRunBatchIncompatClass::Texture;
-  else if (!samplerEq) result.firstDiff = DrawRunBatchIncompatClass::Sampler;
-  else if (!tssEq) result.firstDiff = DrawRunBatchIncompatClass::TextureStageState;
-  else if (!renderStateEq) result.firstDiff = DrawRunBatchIncompatClass::RenderState;
-  else if (!shaderEq) result.firstDiff = DrawRunBatchIncompatClass::Shader;
-  else if (!declEq) result.firstDiff = DrawRunBatchIncompatClass::VertexDecl;
-  else if (!attachmentEq) result.firstDiff = DrawRunBatchIncompatClass::Attachment;
-  else if (!viewportEq) result.firstDiff = DrawRunBatchIncompatClass::Viewport;
-  else if (!clipEq) result.firstDiff = DrawRunBatchIncompatClass::ClipPlane;
-  else if (!usageEq) result.firstDiff = DrawRunBatchIncompatClass::LayoutUsage;
-  result.textureOnly = !textureEq && samplerEq && tssEq && renderStateEq &&
-                       shaderEq && declEq && attachmentEq && viewportEq &&
-                       clipEq && usageEq && frequencyEq;
+  if (!textureEq)
+    result.firstDiff = DrawRunBatchIncompatClass::Texture;
+  else if (!samplerEq)
+    result.firstDiff = DrawRunBatchIncompatClass::Sampler;
+  else if (!tssEq)
+    result.firstDiff = DrawRunBatchIncompatClass::TextureStageState;
+  else if (!renderStateEq)
+    result.firstDiff = DrawRunBatchIncompatClass::RenderState;
+  else if (!shaderEq)
+    result.firstDiff = DrawRunBatchIncompatClass::Shader;
+  else if (!declEq)
+    result.firstDiff = DrawRunBatchIncompatClass::VertexDecl;
+  else if (!attachmentEq)
+    result.firstDiff = DrawRunBatchIncompatClass::Attachment;
+  else if (!viewportEq)
+    result.firstDiff = DrawRunBatchIncompatClass::Viewport;
+  else if (!clipEq)
+    result.firstDiff = DrawRunBatchIncompatClass::ClipPlane;
+  else if (!usageEq)
+    result.firstDiff = DrawRunBatchIncompatClass::LayoutUsage;
+  result.textureOnly = !textureEq && samplerEq && tssEq && renderStateEq && shaderEq && declEq &&
+                       attachmentEq && viewportEq && clipEq && usageEq && frequencyEq;
   // Sub-classify the render-state diff only when render state is the SOLE
   // differing group; otherwise the rs_* counters overstate rescuable pairs
   // (H228 lesson: GT2's "alpha-test-only" pairs also switched shaders).
-  if (!renderStateEq && textureEq && samplerEq && tssEq && shaderEq &&
-      declEq && attachmentEq && viewportEq && clipEq && usageEq && frequencyEq) {
+  if (!renderStateEq && textureEq && samplerEq && tssEq && shaderEq && declEq && attachmentEq &&
+      viewportEq && clipEq && usageEq && frequencyEq) {
     result.renderStateDiff = classifyDrawRunBatchRenderStateDiff(
         a.renderStates, b.renderStates, &result.renderStateDiffFirstRegister);
   }
@@ -1641,16 +1538,17 @@ struct DrawRunView {
 // CanonicalDrawState + DrawParam spans directly; this type only exercises
 // packing/range helpers in tests.
 struct DrawRunDesc {
-  CanonicalDrawState state{};              // applied once at run start
+  CanonicalDrawState state{};  // applied once at run start
 
- private:
-  detail::DrawRunScratchStorage scratch_{}; // packed per-draw args + UP payload bytes
-  const DrawUniformPayload* uniforms_ = nullptr; // borrowed by fixture packing helpers
+private:
+  detail::DrawRunScratchStorage scratch_{};       // packed per-draw args + UP payload bytes
+  const DrawUniformPayload* uniforms_ = nullptr;  // borrowed by fixture packing helpers
   DrawUniformHandle uniformHandleCandidate_{};
 
   friend void drawRunClear(DrawRunDesc& run);
   friend void drawRunReserve(DrawRunDesc& run, std::size_t drawCount, std::size_t payloadBytes);
-  friend void drawRunSetUniformPayload(DrawRunDesc& run, const DrawUniformPayload& payload) noexcept;
+  friend void drawRunSetUniformPayload(DrawRunDesc& run,
+                                       const DrawUniformPayload& payload) noexcept;
   friend void drawRunSetUniformHandleCandidate(DrawRunDesc& run, DrawUniformHandle handle) noexcept;
   friend bool drawRunAppend(DrawRunDesc& run, DrawParam param, DrawParamPayloadView payload);
   friend DrawRunView drawRunView(const DrawRunDesc& run) noexcept;
@@ -1681,7 +1579,7 @@ struct BufferRangeUploadSpec {
 };
 
 class BackendDevice {
- public:
+public:
   using DeviceLostObserver = std::function<void(bool)>;
   using PresentationStatusObserver = std::function<void(bool)>;
 
@@ -1704,7 +1602,8 @@ class BackendDevice {
     (void)desc;
     return {};
   }
-  virtual SurfaceHandle createSurfaceForTexture(TextureHandle texture, u32 level, const SurfaceDesc& desc) {
+  virtual SurfaceHandle createSurfaceForTexture(TextureHandle texture, u32 level,
+                                                const SurfaceDesc& desc) {
     (void)texture;
     (void)level;
     (void)desc;
@@ -1726,16 +1625,13 @@ class BackendDevice {
   // Upload a bounded byte range into a buffer. The complete shadow is passed
   // so legacy backends can safely retain their full-upload behavior; the
   // production device consumes only [offset, offset + byteCount).
-  virtual void uploadBufferDataRange(BufferHandle handle,
-                                     std::span<const u8> fullBytes,
-                                     u64 offset,
+  virtual void uploadBufferDataRange(BufferHandle handle, std::span<const u8> fullBytes, u64 offset,
                                      u64 byteCount) {
     (void)offset;
     (void)byteCount;
     uploadBufferData(handle, fullBytes);
   }
-  virtual void uploadBufferDataSlice(BufferHandle handle,
-                                     u64 offset,
+  virtual void uploadBufferDataSlice(BufferHandle handle, u64 offset,
                                      std::span<const u8> rangeBytes) {
     (void)handle;
     (void)offset;
@@ -1744,8 +1640,7 @@ class BackendDevice {
   virtual bool uploadBufferDataRanges(std::span<const BufferRangeUploadSpec> ranges,
                                       std::span<const u8> data) {
     for (const auto& range : ranges) {
-      if (range.srcOffset > data.size() ||
-          range.size > data.size() - range.srcOffset) {
+      if (range.srcOffset > data.size() || range.size > data.size() - range.srcOffset) {
         return false;
       }
       uploadBufferDataSlice(BufferHandle{range.handleValue}, range.dstOffset,
@@ -1753,9 +1648,8 @@ class BackendDevice {
     }
     return true;
   }
-  virtual void uploadTextureLevel(TextureHandle handle, u32 level, u32 width, u32 height,
-                                  u32 depth, u32 pitch, u32 slicePitch,
-                                  std::span<const u8> bytes) {
+  virtual void uploadTextureLevel(TextureHandle handle, u32 level, u32 width, u32 height, u32 depth,
+                                  u32 pitch, u32 slicePitch, std::span<const u8> bytes) {
     (void)handle;
     (void)level;
     (void)width;
@@ -1765,12 +1659,10 @@ class BackendDevice {
     (void)slicePitch;
     (void)bytes;
   }
-  virtual bool supportsManagedTextureMirrorRelease() const noexcept {
-    return false;
-  }
-  virtual bool readbackManagedTextureLevel(TextureHandle handle, u32 level, u32 width,
-                                           u32 height, u32 depth, u32 pitch,
-                                           u32 slicePitch, std::span<u8> dst) {
+  virtual bool supportsManagedTextureMirrorRelease() const noexcept { return false; }
+  virtual bool readbackManagedTextureLevel(TextureHandle handle, u32 level, u32 width, u32 height,
+                                           u32 depth, u32 pitch, u32 slicePitch,
+                                           std::span<u8> dst) {
     (void)handle;
     (void)level;
     (void)width;
@@ -1798,12 +1690,12 @@ class BackendDevice {
   virtual void submitReadback(const ReadbackDesc& desc) { (void)desc; }
   virtual void submitColorFill(const ColorFillDesc& desc) { (void)desc; }
   virtual void submitDepthResolve(const DepthResolveDesc& desc) { (void)desc; }
-  virtual void submitGenerateMipmaps(const GenerateMipmapsDesc& desc) {
-    (void)desc;
-  }
+  virtual void submitGenerateMipmaps(const GenerateMipmapsDesc& desc) { (void)desc; }
   virtual void present(const SwapDesc& desc) { (void)desc; }
   virtual void setDeviceLostObserver(DeviceLostObserver observer) { (void)observer; }
-  virtual void setPresentationStatusObserver(PresentationStatusObserver observer) { (void)observer; }
+  virtual void setPresentationStatusObserver(PresentationStatusObserver observer) {
+    (void)observer;
+  }
   virtual void setMaxFrameLatency(u32 latency) { (void)latency; }
   virtual HResult waitForVBlank(const SwapDesc& desc) {
     (void)desc;
@@ -1845,8 +1737,7 @@ DrawDebugSnapshot makeDrawDebugSnapshot(const DrawDesc& desc, const FlatDrawStat
 
 void drawRunClear(DrawRunDesc& run);
 void drawRunReserve(DrawRunDesc& run, std::size_t drawCount, std::size_t payloadBytes);
-bool drawRunAppend(DrawRunDesc& run, DrawParam param,
-                   DrawParamPayloadView payload = {});
+bool drawRunAppend(DrawRunDesc& run, DrawParam param, DrawParamPayloadView payload = {});
 DrawRunView drawRunView(const DrawRunDesc& run) noexcept;
 void drawRunSetUniformPayload(DrawRunDesc& run, const DrawUniformPayload& payload) noexcept;
 void drawRunSetUniformPayload(DrawRunDesc& run, DrawUniformPayload&& payload) = delete;
@@ -1857,13 +1748,13 @@ std::size_t drawRunDrawCount(const DrawRunDesc& run) noexcept;
 std::size_t drawRunPayloadSize(const DrawRunDesc& run) noexcept;
 std::span<const DrawParam> drawRunDraws(const DrawRunDesc& run) noexcept;
 std::span<const u8> drawRunPayloadArena(const DrawRunDesc& run) noexcept;
-std::span<const u8> drawRunPayloadBytes(const DrawRunDesc& run,
-                                        DrawPayloadRange range) noexcept;
+std::span<const u8> drawRunPayloadBytes(const DrawRunDesc& run, DrawPayloadRange range) noexcept;
 bool drawRunValidate(const DrawRunDesc& run) noexcept;
 
 }  // namespace fixture
 
-CanonicalDrawState makeCanonicalDrawStateFromState(const DeviceState& state, const DrawCallArgs& args);
+CanonicalDrawState makeCanonicalDrawStateFromState(const DeviceState& state,
+                                                   const DrawCallArgs& args);
 
 inline std::span<const u8> drawRunPayloadBytes(DrawPayloadRange range,
                                                std::span<const u8> arena) noexcept {
@@ -1915,7 +1806,7 @@ struct DeviceState {
 };
 
 class Buffer {
- public:
+public:
   Buffer(std::shared_ptr<Device> owner, BufferHandle handle, BufferDesc desc);
   ~Buffer();
 
@@ -1942,9 +1833,7 @@ class Buffer {
   u64 lockedOffset() const noexcept { return lockedOffset_; }
   u64 lockedSize() const noexcept { return lockedSize_; }
   u32 lockedFlags() const noexcept { return lockedFlags_; }
-  const std::shared_ptr<dxmt9::Device>& backend() const noexcept {
-    return backend_;
-  }
+  const std::shared_ptr<dxmt9::Device>& backend() const noexcept { return backend_; }
 
   // R-BACK-44.2 step 3's tail: the same unmap + lock-state clearing `unlock()`
   // performs, with the byte materialization omitted because a committed
@@ -1953,7 +1842,7 @@ class Buffer {
   // publish", and this one means "the publish is queued".
   void finishDeferredUnlock();
 
- private:
+private:
   friend class Device;
 
   std::weak_ptr<Device> owner_;
@@ -1969,7 +1858,7 @@ class Buffer {
 };
 
 class Texture : public std::enable_shared_from_this<Texture> {
- public:
+public:
   Texture(std::shared_ptr<Device> owner, TextureHandle handle, TextureDesc desc);
   ~Texture();
 
@@ -2009,10 +1898,9 @@ class Texture : public std::enable_shared_from_this<Texture> {
   std::uint8_t* ensureAndGetLevelData(u32 subresource);
   bool isLevelLow4GBPromoted(u32 subresource) const noexcept;
   u8 levelLockCount(u32 subresource) const noexcept;
-  bool tryPromoteLevelToLow4GB(
-      u32 subresource, std::size_t minCapacityBytes, bool preserveBytes,
-      std::size_t budgetCapBytes = low4GBTextureBackingBudgetBytes(),
-      Low4GBBackingBudget* budgetOverride = nullptr) noexcept;
+  bool tryPromoteLevelToLow4GB(u32 subresource, std::size_t minCapacityBytes, bool preserveBytes,
+                               std::size_t budgetCapBytes = low4GBTextureBackingBudgetBytes(),
+                               Low4GBBackingBudget* budgetOverride = nullptr) noexcept;
   void fillColor(u32 subresource, const Rect* rect, ColorRGBA color);
   void fillColor(const Rect* rect, ColorRGBA color);
   void copyFrom(const Texture& src);
@@ -2020,7 +1908,7 @@ class Texture : public std::enable_shared_from_this<Texture> {
   HResult enqueueGenerateMipSubLevels();
   void invalidate();
 
- private:
+private:
   friend class Device;
 
   struct LevelStorage {
@@ -2052,7 +1940,7 @@ class Texture : public std::enable_shared_from_this<Texture> {
 };
 
 class Surface : public std::enable_shared_from_this<Surface> {
- public:
+public:
   enum class ContainerKind {
     None,
     Texture,
@@ -2060,7 +1948,8 @@ class Surface : public std::enable_shared_from_this<Surface> {
   };
 
   Surface(std::shared_ptr<Device> owner, SurfaceHandle handle, SurfaceDesc desc);
-  Surface(std::shared_ptr<Device> owner, SurfaceHandle handle, std::shared_ptr<Texture> texture, u32 level);
+  Surface(std::shared_ptr<Device> owner, SurfaceHandle handle, std::shared_ptr<Texture> texture,
+          u32 level);
   ~Surface();
 
   Surface(const Surface&) = delete;
@@ -2084,26 +1973,21 @@ class Surface : public std::enable_shared_from_this<Surface> {
   // attachment, leaving the depth/stencil attachment as the effective
   // target. Derived purely from the surface format so the marker stays in
   // lockstep with classification (Format::NullRt) at zero storage cost.
-  bool isNullRenderTarget() const noexcept {
-    return desc_.format == Format::NullRt;
-  }
+  bool isNullRenderTarget() const noexcept { return desc_.format == Format::NullRt; }
   // Bytes of CPU-side color backing allocated for a device-owned surface.
   // Zero for a NULL render target (no color storage) and for any
   // texture-container surface (the container owns the bytes). Exposed for
   // the colorless-RT contract test.
-  std::size_t colorBackingByteSize() const noexcept {
-    return standaloneBytes_.size();
-  }
+  std::size_t colorBackingByteSize() const noexcept { return standaloneBytes_.size(); }
   u32 multiSampleCount() const noexcept { return dxmt9::core::sampleCount(desc_.multiSampleType); }
   std::shared_ptr<Texture> textureContainer() const noexcept { return textureContainer_.lock(); }
   std::shared_ptr<Device> deviceContainer() const noexcept { return owner_.lock(); }
   u32 level() const noexcept { return level_; }
   bool isStandaloneLow4GBPromoted() const noexcept;
   u8 standaloneLockCount() const noexcept { return standaloneLockCount_; }
-  bool tryPromoteStandaloneToLow4GB(
-      std::size_t minCapacityBytes, bool preserveBytes,
-      std::size_t budgetCapBytes = low4GBTextureBackingBudgetBytes(),
-      Low4GBBackingBudget* budgetOverride = nullptr) noexcept;
+  bool tryPromoteStandaloneToLow4GB(std::size_t minCapacityBytes, bool preserveBytes,
+                                    std::size_t budgetCapBytes = low4GBTextureBackingBudgetBytes(),
+                                    Low4GBBackingBudget* budgetOverride = nullptr) noexcept;
   LockedRegion lockRect(const Rect* rect, u32 flags);
   void unlockRect();
   void unlockRectReadOnly();
@@ -2111,7 +1995,7 @@ class Surface : public std::enable_shared_from_this<Surface> {
   void copyFrom(const Surface& src);
   void invalidate();
 
- private:
+private:
   friend class Device;
 
   void ensureStandaloneBytes();
@@ -2130,7 +2014,7 @@ class Surface : public std::enable_shared_from_this<Surface> {
 };
 
 class Query : public std::enable_shared_from_this<Query> {
- public:
+public:
   explicit Query(QueryType type);
   ~Query();
 
@@ -2149,13 +2033,14 @@ class Query : public std::enable_shared_from_this<Query> {
   u64 issueDeviceEpoch() const noexcept { return issueDeviceEpoch_; }
   query::Fence backendFence() const noexcept { return backendFence_.snapshot(); }
   std::optional<query::WriterIdentity> backendMarkerOwner() const noexcept {
-    return backendFence_.marker ? std::optional<query::WriterIdentity>(
-        backendFence_.marker->owner()) : std::nullopt;
+    return backendFence_.marker
+               ? std::optional<query::WriterIdentity>(backendFence_.marker->owner())
+               : std::nullopt;
   }
   bool deferredBackendFence() const noexcept { return bool(backendFence_.marker); }
   HRESULT getData(void* output, size_t size, u32 flags, u64 completedSequenceId) const;
 
- private:
+private:
   friend class Device;
   QueryType type_;
   u64 identity_ = 0;
@@ -2170,7 +2055,7 @@ class Query : public std::enable_shared_from_this<Query> {
 };
 
 class StateBlock : public std::enable_shared_from_this<StateBlock> {
- public:
+public:
   enum class CaptureMode {
     FullSnapshot,
     Delta,
@@ -2186,7 +2071,7 @@ class StateBlock : public std::enable_shared_from_this<StateBlock> {
   const DeviceState& snapshot() const noexcept { return snapshot_; }
   StateBlockType type() const noexcept { return type_; }
 
- private:
+private:
   CaptureMode mode_ = CaptureMode::FullSnapshot;
   StateBlockType type_ = StateBlockType::All;
   DeviceState snapshot_;
@@ -2195,7 +2080,7 @@ class StateBlock : public std::enable_shared_from_this<StateBlock> {
 };
 
 class SwapChain : public std::enable_shared_from_this<SwapChain> {
- public:
+public:
   SwapChain(std::shared_ptr<Device> owner, SwapChainHandle handle, PresentParameters params,
             std::shared_ptr<Surface> backBuffer, std::shared_ptr<Surface> depthStencil);
   ~SwapChain();
@@ -2222,25 +2107,20 @@ class SwapChain : public std::enable_shared_from_this<SwapChain> {
 
   // Cold Render Tape mirror operations are serialized with Presenter
   // replacement. Never expose the owning raw Presenter pointer to callers.
-  bool reservePresentMirror(
-      const dxmt9::PresentOutputTarget& target,
-      std::shared_ptr<dxmt9::PresentMirrorTicket> ticket) noexcept;
-  void cancelPresentMirror(
-      const std::shared_ptr<dxmt9::PresentMirrorTicket>& ticket) noexcept;
+  bool reservePresentMirror(const dxmt9::PresentOutputTarget& target,
+                            std::shared_ptr<dxmt9::PresentMirrorTicket> ticket) noexcept;
+  void cancelPresentMirror(const std::shared_ptr<dxmt9::PresentMirrorTicket>& ticket) noexcept;
 
   // Installs a typed cold-path output target for provider identity replay.
   // Existing queue binding and Presenter encode semantics remain in use.
-  bool installPresentOutput(
-      std::shared_ptr<dxmt9::PresentOutput> output) noexcept;
+  bool installPresentOutput(std::shared_ptr<dxmt9::PresentOutput> output) noexcept;
   void restoreWindowPresenter() noexcept;
-  HResult adoptWsiSurface(
-      u32 protocol, u64 hwnd, u64 surfaceToken, u64 layerToken) noexcept;
+  HResult adoptWsiSurface(u32 protocol, u64 hwnd, u64 surfaceToken, u64 layerToken) noexcept;
   HResult teardownWsiSurface() noexcept;
 
- private:
-  std::unique_ptr<dxmt9::Presenter> makeWindowPresenter(
-      u32 protocol, u64 hwnd, u64 layerToken,
-      HResult& failure) const noexcept;
+private:
+  std::unique_ptr<dxmt9::Presenter> makeWindowPresenter(u32 protocol, u64 hwnd, u64 layerToken,
+                                                        HResult& failure) const noexcept;
   std::shared_ptr<dxmt9::Device> lockUpperDevice() const noexcept;
   void unregisterPresenter();
 
@@ -2290,28 +2170,25 @@ enum class ShaderConstantRegisterClass : u8 {
 }  // namespace detail
 
 class Device : public std::enable_shared_from_this<Device> {
- public:
+public:
   // Opaque rollback authority for source-local replay. Only Device can mint
   // or consume these values; callers cannot manufacture individual counters.
   // The capability covers draw-side semantic progress intentionally kept
   // outside DeviceState.
   class ReplayProgressCheckpoint final {
-   public:
+  public:
     ReplayProgressCheckpoint(const ReplayProgressCheckpoint&) = default;
-    ReplayProgressCheckpoint& operator=(const ReplayProgressCheckpoint&) =
-        default;
+    ReplayProgressCheckpoint& operator=(const ReplayProgressCheckpoint&) = default;
 
-   private:
+  private:
     friend class Device;
     ReplayProgressCheckpoint() = default;
     u64 submittedSequenceId_ = 0;
     u64 activeOcclusionCount_ = 0;
   };
 
-  Device(AdapterInfo adapter, BackendLimits limits,
-         PresentParameters params, u32 behaviorFlags,
-         std::shared_ptr<dxmt9::Device> upperDevice = {},
-         bool extendedDevice = false);
+  Device(AdapterInfo adapter, BackendLimits limits, PresentParameters params, u32 behaviorFlags,
+         std::shared_ptr<dxmt9::Device> upperDevice = {}, bool extendedDevice = false);
   ~Device();
 
   Device(const Device&) = delete;
@@ -2321,9 +2198,7 @@ class Device : public std::enable_shared_from_this<Device> {
   const BackendLimits& limits() const noexcept { return limits_; }
   const DeviceCaps& caps() const noexcept { return caps_; }
   const DeviceState& state() const noexcept { return state_; }
-  DeviceState& mutableState() noexcept {
-    return mutableState(DrawStateInvalidationMutableState);
-  }
+  DeviceState& mutableState() noexcept { return mutableState(DrawStateInvalidationMutableState); }
   DeviceState& mutableState(u32 invalidationReasonMask) noexcept {
     invalidateDrawStateCache(invalidationReasonMask);
     return state_;
@@ -2340,26 +2215,19 @@ class Device : public std::enable_shared_from_this<Device> {
     invalidateDrawPixelShaderConstantsCache();
     return state_;
   }
-  DeviceState& mutableVertexShaderFloatConstantsState(u32 start,
-                                                       u32 count) noexcept;
-  DeviceState& mutableVertexShaderIntConstantsState(u32 start,
-                                                     u32 count) noexcept;
-  DeviceState& mutableVertexShaderBoolConstantsState(u32 start,
-                                                      u32 count) noexcept;
-  DeviceState& mutablePixelShaderFloatConstantsState(u32 start,
-                                                      u32 count) noexcept;
-  DeviceState& mutablePixelShaderIntConstantsState(u32 start,
-                                                    u32 count) noexcept;
-  DeviceState& mutablePixelShaderBoolConstantsState(u32 start,
-                                                     u32 count) noexcept;
+  DeviceState& mutableVertexShaderFloatConstantsState(u32 start, u32 count) noexcept;
+  DeviceState& mutableVertexShaderIntConstantsState(u32 start, u32 count) noexcept;
+  DeviceState& mutableVertexShaderBoolConstantsState(u32 start, u32 count) noexcept;
+  DeviceState& mutablePixelShaderFloatConstantsState(u32 start, u32 count) noexcept;
+  DeviceState& mutablePixelShaderIntConstantsState(u32 start, u32 count) noexcept;
+  DeviceState& mutablePixelShaderBoolConstantsState(u32 start, u32 count) noexcept;
   ReplayProgressCheckpoint replayProgressCheckpoint() const noexcept {
     ReplayProgressCheckpoint checkpoint;
     checkpoint.submittedSequenceId_ = submittedSequenceId_;
     checkpoint.activeOcclusionCount_ = activeOcclusionCount_;
     return checkpoint;
   }
-  void restoreReplayProgress(
-      const ReplayProgressCheckpoint& checkpoint) noexcept {
+  void restoreReplayProgress(const ReplayProgressCheckpoint& checkpoint) noexcept {
     DXMT_ASSERT(checkpoint.submittedSequenceId_ >= completedSequenceId_);
     submittedSequenceId_ = checkpoint.submittedSequenceId_;
     activeOcclusionCount_ = checkpoint.activeOcclusionCount_;
@@ -2378,8 +2246,10 @@ class Device : public std::enable_shared_from_this<Device> {
   [[nodiscard]] std::shared_ptr<Texture> openSharedTexture(const std::shared_ptr<Texture>& source);
   [[nodiscard]] std::shared_ptr<Surface> openSharedSurface(const std::shared_ptr<Surface>& source);
   [[nodiscard]] std::shared_ptr<Query> createQuery(QueryType type);
-  [[nodiscard]] std::shared_ptr<StateBlock> createStateBlock(StateBlockType type = StateBlockType::All) const;
-  [[nodiscard]] std::shared_ptr<SwapChain> createAdditionalSwapChain(const PresentParameters& params);
+  [[nodiscard]] std::shared_ptr<StateBlock> createStateBlock(
+      StateBlockType type = StateBlockType::All) const;
+  [[nodiscard]] std::shared_ptr<SwapChain> createAdditionalSwapChain(
+      const PresentParameters& params);
   std::shared_ptr<SwapChain> swapChain(size_t index = 0) const;
   size_t swapChainCount() const noexcept { return swapChains_.size(); }
   HResult testCooperativeLevel() const;
@@ -2472,36 +2342,28 @@ class Device : public std::enable_shared_from_this<Device> {
   // caller MUST publish it before that scratch dies and before replaying any
   // record that can mutate device state. `flushCompatibilityReplayDrawBatch`
   // is idempotent, so an unconditional flush at every cut is correct.
-  DirectReplayDrawResult submitCompatibilityReplayDrawBatched(
-      DrawParam draw, DrawParamPayloadView payload = {});
+  DirectReplayDrawResult submitCompatibilityReplayDrawBatched(DrawParam draw,
+                                                              DrawParamPayloadView payload = {});
   // Publish an open island. Idempotent, total and `noexcept`: a throwing
   // publish is caught, retires the island and is reported as `Failed` so a
   // caller can never mistake it for success. Re-entering from inside a publish
   // (the funnels below call this, and the publish itself goes through one of
   // them on a device with no upper device) reports `Empty`.
-  CompatibilityDrawBatchFlushStatus
-  flushCompatibilityReplayDrawBatch() noexcept;
-  bool compatibilityReplayDrawBatchPending() const noexcept {
-    return !compatBatchDraws_.empty();
-  }
+  CompatibilityDrawBatchFlushStatus flushCompatibilityReplayDrawBatch() noexcept;
+  bool compatibilityReplayDrawBatchPending() const noexcept { return !compatBatchDraws_.empty(); }
   // Sticky: set by a failed publish and by a failed island start. The replay
   // boundary reads it so an allocation or publish failure becomes a replay
   // failure rather than a silently shorter command stream.
-  bool compatibilityReplayDrawBatchFailed() const noexcept {
-    return compatBatchFailed_;
-  }
-  void clearCompatibilityReplayDrawBatchFailure() noexcept {
-    compatBatchFailed_ = false;
-  }
+  bool compatibilityReplayDrawBatchFailed() const noexcept { return compatBatchFailed_; }
+  void clearCompatibilityReplayDrawBatchFailure() noexcept { compatBatchFailed_ = false; }
   HResult present();
   HResult reset(const PresentParameters& params);
   HResult checkDeviceMultiSampleType(Format format, MultiSampleType type) const;
 
   HResult issueQuery(const std::shared_ptr<Query>& query, bool begin);
-  HResult issueDirectWireQuery(const std::shared_ptr<Query>& query, bool begin,
-      u64 chunkSeqId, bool& scopeChanged, query::OcclusionScopeRef& scope);
-  HResult getQueryData(const std::shared_ptr<Query>& query, void* output, size_t size,
-                       u32 flags);
+  HResult issueDirectWireQuery(const std::shared_ptr<Query>& query, bool begin, u64 chunkSeqId,
+                               bool& scopeChanged, query::OcclusionScopeRef& scope);
+  HResult getQueryData(const std::shared_ptr<Query>& query, void* output, size_t size, u32 flags);
   [[nodiscard]] QueryPollSnapshot captureQueryPollSnapshot(
       const std::shared_ptr<Query>& query) const;
   // Cold capture recheck: atomic control/epoch only, never enters the backend
@@ -2510,8 +2372,8 @@ class Device : public std::enable_shared_from_this<Device> {
   // Grant independent polling of an already captured, actually published
   // writer receipt without consulting the mutable public Query.
   bool promotePublishedQueryPollSnapshot(QueryPollSnapshot& snapshot) const;
-  HResult pollQuerySnapshot(const QueryPollSnapshot& snapshot, void* output,
-                            size_t size, u32 flags) const;
+  HResult pollQuerySnapshot(const QueryPollSnapshot& snapshot, void* output, size_t size,
+                            u32 flags) const;
   void completeUpTo(u64 sequenceId);
   u64 submittedSequenceId() const noexcept { return submittedSequenceId_; }
   u64 completedSequenceId() const noexcept { return completedSequenceId_; }
@@ -2539,12 +2401,12 @@ class Device : public std::enable_shared_from_this<Device> {
                       const std::shared_ptr<Surface>& dst, const Rect* dstRect, bool linear);
   HResult updateSurface(const std::shared_ptr<Surface>& src, const Rect* srcRect,
                         const std::shared_ptr<Surface>& dst, i32 dstX, i32 dstY);
-  HResult updateSurface(const std::shared_ptr<Surface>& src,
-                        const std::shared_ptr<Surface>& dst) {
+  HResult updateSurface(const std::shared_ptr<Surface>& src, const std::shared_ptr<Surface>& dst) {
     return updateSurface(src, nullptr, dst, 0, 0);
   }
   HResult updateTexture(const std::shared_ptr<Texture>& src, const std::shared_ptr<Texture>& dst);
-  HResult getRenderTargetData(const std::shared_ptr<Surface>& src, const std::shared_ptr<Surface>& dst);
+  HResult getRenderTargetData(const std::shared_ptr<Surface>& src,
+                              const std::shared_ptr<Surface>& dst);
   // R-FORMAT-11 — RESZ MSAA depth resolve. `msaaDepth` is the bound
   // multisampled depth-stencil surface; `intzDest` is the stage-0 INTZ
   // destination texture. Builds a DepthResolveDesc from the surface handle +
@@ -2553,7 +2415,7 @@ class Device : public std::enable_shared_from_this<Device> {
   HResult reszDepthResolve(const std::shared_ptr<Surface>& msaaDepth,
                            const std::shared_ptr<Texture>& intzDest);
 
- private:
+private:
   struct ExperimentCaptureConfig {
     std::string path;
     std::string dir;
@@ -2576,22 +2438,17 @@ class Device : public std::enable_shared_from_this<Device> {
   void registerSurface(const std::shared_ptr<Surface>& surface);
   void invalidateDefaultPoolResources();
   HResult submitClearInternal(const ClearDesc& desc);
-  HResult submitDrawRunInternal(CanonicalDrawState state,
-                                const DrawUniformPayload& uniforms,
+  HResult submitDrawRunInternal(CanonicalDrawState state, const DrawUniformPayload& uniforms,
                                 std::span<const DrawParam> draws,
                                 std::span<const DrawParamPayloadView> payloads = {});
   HResult submitDrawRunInternalFromCurrentState(
-      std::span<const DrawParam> draws,
-      std::span<const DrawParamPayloadView> payloads = {});
-  HResult submitDrawRunInternalFromState(
-      DeviceState baseState,
-      std::span<const DrawParam> draws,
-      std::span<const DrawParamPayloadView> payloads = {});
+      std::span<const DrawParam> draws, std::span<const DrawParamPayloadView> payloads = {});
+  HResult submitDrawRunInternalFromState(DeviceState baseState, std::span<const DrawParam> draws,
+                                         std::span<const DrawParamPayloadView> payloads = {});
   HResult submitPresentInternal(const SwapDesc& desc);
   void maybeCaptureExperimentFrame();
   u32 experimentCaptureRequestedCount() const;
-  void recordExperimentCaptureSkip(const std::string& capturePath,
-                                   const char* reason);
+  void recordExperimentCaptureSkip(const std::string& capturePath, const char* reason);
   void resetState();
   HResult resetValidated(const PresentParameters& params);
   void notifyTextureLodChanged(const Texture& texture);
@@ -2640,18 +2497,15 @@ class Device : public std::enable_shared_from_this<Device> {
 
   void invalidateDrawStateCache(u32 reasonMask = DrawStateInvalidationUnknown) noexcept;
   void invalidateDrawRenderStateCache(u32 key) noexcept;
-  void invalidateDrawStateCacheImpl(u32 reasonMask,
-                                   bool affectsNonconstantUniform) noexcept;
+  void invalidateDrawStateCacheImpl(u32 reasonMask, bool affectsNonconstantUniform) noexcept;
   void invalidateDrawUniformCache() noexcept;
   void invalidateDrawShaderConstantsCache() noexcept;
   void invalidateDrawVertexShaderConstantsCache() noexcept;
   void invalidateDrawPixelShaderConstantsCache() noexcept;
   void invalidateDrawVertexShaderConstantsCacheRange(
-      detail::ShaderConstantRegisterClass registerClass,
-      u32 start, u32 count) noexcept;
+      detail::ShaderConstantRegisterClass registerClass, u32 start, u32 count) noexcept;
   void invalidateDrawPixelShaderConstantsCacheRange(
-      detail::ShaderConstantRegisterClass registerClass,
-      u32 start, u32 count) noexcept;
+      detail::ShaderConstantRegisterClass registerClass, u32 start, u32 count) noexcept;
   void invalidateDrawUniformNonConstantCache() noexcept;
   void invalidateDrawFlatStateSetCache(u32 reasonMask) noexcept;
   const CachedBaseDrawState& cachedBaseDrawState(bool includeIndexBuffer);
@@ -2667,8 +2521,8 @@ class Device : public std::enable_shared_from_this<Device> {
   // CompatibilityDrawBatchGeneration order. Equal to a pending run's captured
   // copy exactly when cachedBaseDrawStateForSubmissionBatch() would be a
   // content-preserving hit.
-  std::array<u64, kCompatibilityDrawBatchGenerationCount>
-  compatibilityDrawBatchGenerations() const noexcept;
+  std::array<u64, kCompatibilityDrawBatchGenerationCount> compatibilityDrawBatchGenerations()
+      const noexcept;
   DrawBindingOverride compatibilityDrawBindingOverride(
       const DrawParam& draw, const CachedBaseDrawState& cached) const noexcept;
 
@@ -2678,10 +2532,10 @@ class Device : public std::enable_shared_from_this<Device> {
   std::shared_ptr<dxmt9::Device> backend_;
   std::shared_ptr<dxmt9::Device> upperDevice_{};
 
- public:
+public:
   const std::shared_ptr<dxmt9::Device>& upperDevice() const noexcept { return upperDevice_; }
 
- private:
+private:
   PresentParameters presentParameters_{};
   [[maybe_unused]] u32 behaviorFlags_ = 0;
   bool extendedDevice_ = false;
@@ -2702,10 +2556,8 @@ class Device : public std::enable_shared_from_this<Device> {
   u64 drawRenderStateFlatGeneration_ = 1;
   u64 drawTextureStageStateFlatGeneration_ = 1;
   u64 drawSamplerStateFlatGeneration_ = 1;
-  detail::ShaderConstantHashIndex<kMaxVertexConstants>
-      drawVertexShaderConstantHashIndex_{};
-  detail::ShaderConstantHashIndex<kMaxPixelConstants>
-      drawPixelShaderConstantHashIndex_{};
+  detail::ShaderConstantHashIndex<kMaxVertexConstants> drawVertexShaderConstantHashIndex_{};
+  detail::ShaderConstantHashIndex<kMaxPixelConstants> drawPixelShaderConstantHashIndex_{};
   u32 drawStateInvalidationReasonMask_ = DrawStateInvalidationUnknown;
   CachedBaseDrawState drawStateCacheWithIndex_{};
   CachedBaseDrawState drawStateCacheNoIndex_{};
@@ -2737,10 +2589,8 @@ class Device : public std::enable_shared_from_this<Device> {
   bool compatBatchFailed_ = false;
   std::array<BatchMissSemanticProbeEntry, 8> drawStateCacheBatchMissSemanticProbe_{};
   u32 drawStateCacheBatchMissSemanticProbeCursor_ = 0;
-  std::array<BatchMissShaderConstantHashMemoEntry, 16>
-      drawStateCacheBatchMissVsConstHashMemo_{};
-  std::array<BatchMissShaderConstantHashMemoEntry, 16>
-      drawStateCacheBatchMissPsConstHashMemo_{};
+  std::array<BatchMissShaderConstantHashMemoEntry, 16> drawStateCacheBatchMissVsConstHashMemo_{};
+  std::array<BatchMissShaderConstantHashMemoEntry, 16> drawStateCacheBatchMissPsConstHashMemo_{};
   u32 drawStateCacheBatchMissVsConstHashMemoCursor_ = 0;
   u32 drawStateCacheBatchMissPsConstHashMemoCursor_ = 0;
   std::vector<std::weak_ptr<Buffer>> buffers_;
@@ -2774,7 +2624,7 @@ class Device : public std::enable_shared_from_this<Device> {
 };
 
 class Factory {
- public:
+public:
   // Consume an upper dxmt9::Device (retained as shared_ptr so child D3D9
   // objects can share it). The Factory derives limits_ and backend_ from
   // the upper Device for the existing resource-creation code paths.
@@ -2800,7 +2650,8 @@ class Factory {
   HRESULT checkDeviceType(size_t adapterIndex, DeviceType deviceType, Format adapterFormat,
                           Format backBufferFormat, bool windowed) const;
   HRESULT checkDeviceFormat(size_t adapterIndex, Format format, u32 usage) const;
-  HRESULT checkDeviceMultiSampleType(size_t adapterIndex, Format format, MultiSampleType type) const;
+  HRESULT checkDeviceMultiSampleType(size_t adapterIndex, Format format,
+                                     MultiSampleType type) const;
   std::shared_ptr<Device> createDevice(size_t adapterIndex, const PresentParameters& params,
                                        u32 behaviorFlags = 0);
   std::shared_ptr<Device> createDeviceEx(size_t adapterIndex, const PresentParameters& params,
@@ -2809,9 +2660,10 @@ class Factory {
 
   std::shared_ptr<dxmt9::Device> upperDevice() const noexcept { return device_; }
 
- private:
-  std::shared_ptr<Device> createDeviceValidated(size_t adapterIndex, const PresentParameters& params,
-                                                u32 behaviorFlags, bool extendedDevice);
+private:
+  std::shared_ptr<Device> createDeviceValidated(size_t adapterIndex,
+                                                const PresentParameters& params, u32 behaviorFlags,
+                                                bool extendedDevice);
 
   std::shared_ptr<dxmt9::Device> device_;
   BackendLimits limits_{};

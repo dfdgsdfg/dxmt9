@@ -36,10 +36,9 @@ struct PeDiagnosticsConfig {
   std::uint32_t threadSamplerHz = 250;
 
   constexpr bool enabled() const noexcept {
-    return recorderStats || recorderChunkLog || statsDecimationN != 0 ||
-           vsConstSetterRange || moduleMap || threadSampler || debugLog ||
-           scalarSemanticObserver || copyMaterializationLedger ||
-           (semanticOwnerPhaseSplit && statsDecimationN != 0u);
+    return recorderStats || recorderChunkLog || statsDecimationN != 0 || vsConstSetterRange ||
+           moduleMap || threadSampler || debugLog || scalarSemanticObserver ||
+           copyMaterializationLedger || (semanticOwnerPhaseSplit && statsDecimationN != 0u);
   }
 
   constexpr bool chunkCommitTimingEnabled() const noexcept {
@@ -64,14 +63,13 @@ struct PeDiagnosticsFeatureGates {
   bool semanticOwnerPhaseSplit = false;
 
   constexpr bool any() const noexcept {
-    return callScope || hotSetterTimer || chunkCommitTiming ||
-           vsConstSetterRange || moduleMap || threadSampler || debugLog ||
-           scalarSemanticObserver || copyMaterializationLedger ||
+    return callScope || hotSetterTimer || chunkCommitTiming || vsConstSetterRange || moduleMap ||
+           threadSampler || debugLog || scalarSemanticObserver || copyMaterializationLedger ||
            semanticOwnerPhaseSplit;
   }
 
   static constexpr PeDiagnosticsFeatureGates fromConfig(
-      const PeDiagnosticsConfig &config) noexcept {
+      const PeDiagnosticsConfig& config) noexcept {
     const bool scope = config.recorderStats || config.statsDecimationN != 0;
     return PeDiagnosticsFeatureGates{
         .callScope = scope,
@@ -83,8 +81,7 @@ struct PeDiagnosticsFeatureGates {
         .debugLog = config.debugLog,
         .scalarSemanticObserver = config.scalarSemanticObserver,
         .copyMaterializationLedger = config.copyMaterializationLedger,
-        .semanticOwnerPhaseSplit = config.semanticOwnerPhaseSplit &&
-            config.statsDecimationN != 0u,
+        .semanticOwnerPhaseSplit = config.semanticOwnerPhaseSplit && config.statsDecimationN != 0u,
     };
   }
 };
@@ -154,9 +151,8 @@ struct VsConstSetterCallShapePerf {
 // Cold-only reducer for the VS constant setter call-shape population. The
 // caller supplies the pre-apply changed-register count; recording calls are
 // deliberately kept out of the live equal/mixed/all-changed populations.
-inline bool recordVsConstSetterCallShape(
-    VsConstSetterCallShapePerf &perf, std::uint32_t count,
-    std::uint32_t changedRegs, bool recording) noexcept {
+inline bool recordVsConstSetterCallShape(VsConstSetterCallShapePerf& perf, std::uint32_t count,
+                                         std::uint32_t changedRegs, bool recording) noexcept {
   if (count == 0u) {
     ++perf.overflow.invalidEvents;
     return false;
@@ -171,7 +167,7 @@ inline bool recordVsConstSetterCallShape(
     ++perf.overflow.invalidEvents;
     return false;
   }
-  auto &bucket = perf.buckets[count - 1u];
+  auto& bucket = perf.buckets[count - 1u];
   if (recording) {
     ++bucket.recordingEvents;
     return true;
@@ -190,11 +186,11 @@ inline bool recordVsConstSetterCallShape(
 struct PeInterAppendCallSiteLocalKey {
   std::uint32_t prevCallName = 0;
   std::uint32_t nextCallName = 0;
-  const void *callerPc = nullptr;
+  const void* callerPc = nullptr;
 
-  bool operator==(const PeInterAppendCallSiteLocalKey &other) const noexcept {
-    return prevCallName == other.prevCallName &&
-           nextCallName == other.nextCallName && callerPc == other.callerPc;
+  bool operator==(const PeInterAppendCallSiteLocalKey& other) const noexcept {
+    return prevCallName == other.prevCallName && nextCallName == other.nextCallName &&
+           callerPc == other.callerPc;
   }
 };
 
@@ -202,32 +198,31 @@ struct PeInterAppendCallSiteKey {
   std::uint32_t focusPair = 0;
   std::uint32_t prevCallName = 0;
   std::uint32_t nextCallName = 0;
-  const void *callerPc = nullptr;
+  const void* callerPc = nullptr;
 
-  bool operator==(const PeInterAppendCallSiteKey &other) const noexcept {
-    return focusPair == other.focusPair &&
-           prevCallName == other.prevCallName &&
+  bool operator==(const PeInterAppendCallSiteKey& other) const noexcept {
+    return focusPair == other.focusPair && prevCallName == other.prevCallName &&
            nextCallName == other.nextCallName && callerPc == other.callerPc;
   }
 };
 
 struct PeInterAppendCallSiteLocalKeyHash {
-  std::size_t operator()(const PeInterAppendCallSiteLocalKey &key) const noexcept {
+  std::size_t operator()(const PeInterAppendCallSiteLocalKey& key) const noexcept {
     std::size_t h = static_cast<std::size_t>(key.prevCallName);
     h = h * 1315423911u + static_cast<std::size_t>(key.nextCallName);
-    h ^= reinterpret_cast<std::uintptr_t>(key.callerPc) +
-         0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+    h ^= reinterpret_cast<std::uintptr_t>(key.callerPc) + 0x9e3779b97f4a7c15ull + (h << 6) +
+         (h >> 2);
     return h;
   }
 };
 
 struct PeInterAppendCallSiteKeyHash {
-  std::size_t operator()(const PeInterAppendCallSiteKey &key) const noexcept {
+  std::size_t operator()(const PeInterAppendCallSiteKey& key) const noexcept {
     std::size_t h = static_cast<std::size_t>(key.focusPair);
     h = h * 1315423911u + static_cast<std::size_t>(key.prevCallName);
     h = h * 1315423911u + static_cast<std::size_t>(key.nextCallName);
-    h ^= reinterpret_cast<std::uintptr_t>(key.callerPc) +
-         0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+    h ^= reinterpret_cast<std::uintptr_t>(key.callerPc) + 0x9e3779b97f4a7c15ull + (h << 6) +
+         (h >> 2);
     return h;
   }
 };
@@ -239,46 +234,46 @@ struct PeInterAppendCallSiteStats {
 };
 
 struct PeDiagnosticsState {
-  explicit PeDiagnosticsState(D3D9DeviceImpl *device,
-                              const PeDiagnosticsConfig &resolved)
-      : config(resolved), gates(PeDiagnosticsFeatureGates::fromConfig(resolved)),
+  explicit PeDiagnosticsState(D3D9DeviceImpl* device, const PeDiagnosticsConfig& resolved)
+      : config(resolved),
+        gates(PeDiagnosticsFeatureGates::fromConfig(resolved)),
         childObserver(device),
         scalarSemanticTokens(resolved.scalarSemanticObserver
-            ? std::make_unique<dxmt9::d3d9::pe::PeScalarSemanticTokenLedger>()
-            : nullptr),
-        allFamilySemanticTokens(resolved.scalarSemanticObserver
-            ? std::make_unique<
-                  dxmt9::d3d9::pe::PeAllFamilySemanticTokenLedger>()
-            : nullptr),
+                                 ? std::make_unique<dxmt9::d3d9::pe::PeScalarSemanticTokenLedger>()
+                                 : nullptr),
+        allFamilySemanticTokens(
+            resolved.scalarSemanticObserver
+                ? std::make_unique<dxmt9::d3d9::pe::PeAllFamilySemanticTokenLedger>()
+                : nullptr),
         semanticOwnerPhaseObserver(resolved.semanticOwnerPhaseSplit &&
-                                        resolved.statsDecimationN != 0u
-                                        ? resolved.statsDecimationN
-                                        : 0u) {}
+                                           resolved.statsDecimationN != 0u
+                                       ? resolved.statsDecimationN
+                                       : 0u) {}
 
   static constexpr std::size_t kPeAppendTypeBuckets = 8;
   static std::size_t peAppendTypeBucket(std::uint32_t type) noexcept {
     switch (type) {
-    case D9C_COMMAND_RECORD_DRAW_PRIMITIVE:
-      return 0;
-    case D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE:
-      return 1;
-    case D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP:
-    case D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP:
-      return 2;
-    case D9C_COMMAND_RECORD_APPLY_STATE:
-      return 3;
-    case D9C_COMMAND_RECORD_SET_VS_CONST_F:
-    case D9C_COMMAND_RECORD_SET_VS_CONST_I:
-    case D9C_COMMAND_RECORD_SET_VS_CONST_B:
-      return 4;
-    case D9C_COMMAND_RECORD_SET_PS_CONST_F:
-    case D9C_COMMAND_RECORD_SET_PS_CONST_I:
-    case D9C_COMMAND_RECORD_SET_PS_CONST_B:
-      return 5;
-    case D9C_COMMAND_RECORD_CLEAR:
-      return 6;
-    default:
-      return 7;
+      case D9C_COMMAND_RECORD_DRAW_PRIMITIVE:
+        return 0;
+      case D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE:
+        return 1;
+      case D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP:
+      case D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP:
+        return 2;
+      case D9C_COMMAND_RECORD_APPLY_STATE:
+        return 3;
+      case D9C_COMMAND_RECORD_SET_VS_CONST_F:
+      case D9C_COMMAND_RECORD_SET_VS_CONST_I:
+      case D9C_COMMAND_RECORD_SET_VS_CONST_B:
+        return 4;
+      case D9C_COMMAND_RECORD_SET_PS_CONST_F:
+      case D9C_COMMAND_RECORD_SET_PS_CONST_I:
+      case D9C_COMMAND_RECORD_SET_PS_CONST_B:
+        return 5;
+      case D9C_COMMAND_RECORD_CLEAR:
+        return 6;
+      default:
+        return 7;
     }
   }
 
@@ -289,13 +284,11 @@ struct PeDiagnosticsState {
   // production recorder retains its pinned footprint and setters allocate
   // nothing. When enabled, this bounded 8,864-byte diagnostic ledger records
   // the source ordinal that PendingDelta intentionally does not retain.
-  std::unique_ptr<dxmt9::d3d9::pe::PeScalarSemanticTokenLedger>
-      scalarSemanticTokens{};
+  std::unique_ptr<dxmt9::d3d9::pe::PeScalarSemanticTokenLedger> scalarSemanticTokens{};
   // Same default-off proof gate, now extended across every PE record family.
   // The large bounded ledger remains heap-owned and therefore does not change
   // PeRecorderState, D3D9DeviceImpl, or child wrapper layout on x86/x64.
-  std::unique_ptr<dxmt9::d3d9::pe::PeAllFamilySemanticTokenLedger>
-      allFamilySemanticTokens{};
+  std::unique_ptr<dxmt9::d3d9::pe::PeAllFamilySemanticTokenLedger> allFamilySemanticTokens{};
   dxmt9::d3d9::pe::PeSemanticOwnerPhaseObserver semanticOwnerPhaseObserver;
   VsConstSetterRangePerf vsConstSetterRangePerf_{};
   VsConstSetterCallShapePerf vsConstSetterCallShapePerf_{};
@@ -330,7 +323,7 @@ struct PeDiagnosticsState {
   PeDecimatedSampleNesting peCompactSampleNesting_{};
   std::uint64_t peStatsDecimationPresents_ = 0;
   std::uint64_t peCopyMaterializationReportPresents_ = 0;
-  dxmt9::d3d9::pe::PeThreadSampler *peThreadSampler_ = nullptr;
+  dxmt9::d3d9::pe::PeThreadSampler* peThreadSampler_ = nullptr;
   std::uint64_t peThreadSamplerPresents_ = 0;
   bool peThreadSamplerPresentThreadChecked_ = false;
   std::uint64_t peRecorderStatsLastLoggedCommitCount_ = 0;
@@ -342,36 +335,24 @@ struct PeDiagnosticsState {
   std::uint32_t peRecorderLastAppendRecordType_ = 0;
   bool peRecorderBetweenCallsActive_ = false;
   std::int64_t peRecorderBetweenCallsStartNs_ = 0;
-  std::array<std::uint64_t, kPeInterAppendCallFamilyCount>
-      peRecorderBetweenCallFamilySamples_{};
-  std::array<std::uint64_t, kPeInterAppendCallNameCount>
-      peRecorderBetweenCallNameSamples_{};
-  std::array<std::uint64_t, kPeInterAppendCallNameCount>
-      peRecorderBetweenCallNameCpuNsTotal_{};
-  std::array<std::uint64_t, kPeInterAppendCallNameCount>
-      peRecorderBetweenCallNameCpuNsMax_{};
-  PeInterAppendCallFamily peRecorderBetweenLastCallFamily_ =
-      PeInterAppendCallFamily::Unknown;
-  PeInterAppendCallName peRecorderBetweenLastCallName_ =
-      PeInterAppendCallName::Unknown;
+  std::array<std::uint64_t, kPeInterAppendCallFamilyCount> peRecorderBetweenCallFamilySamples_{};
+  std::array<std::uint64_t, kPeInterAppendCallNameCount> peRecorderBetweenCallNameSamples_{};
+  std::array<std::uint64_t, kPeInterAppendCallNameCount> peRecorderBetweenCallNameCpuNsTotal_{};
+  std::array<std::uint64_t, kPeInterAppendCallNameCount> peRecorderBetweenCallNameCpuNsMax_{};
+  PeInterAppendCallFamily peRecorderBetweenLastCallFamily_ = PeInterAppendCallFamily::Unknown;
+  PeInterAppendCallName peRecorderBetweenLastCallName_ = PeInterAppendCallName::Unknown;
   std::int64_t peRecorderBetweenLastCallExitNs_ = 0;
-  std::array<std::uint64_t, kPeInterAppendCallFamilyCount *
-                                kPeInterAppendCallFamilyCount>
+  std::array<std::uint64_t, kPeInterAppendCallFamilyCount * kPeInterAppendCallFamilyCount>
       peRecorderBetweenCallTransitionSamples_{};
-  std::array<std::uint64_t, kPeInterAppendCallFamilyCount *
-                                kPeInterAppendCallFamilyCount>
+  std::array<std::uint64_t, kPeInterAppendCallFamilyCount * kPeInterAppendCallFamilyCount>
       peRecorderBetweenCallTransitionNsTotal_{};
-  std::array<std::uint64_t, kPeInterAppendCallFamilyCount *
-                                kPeInterAppendCallFamilyCount>
+  std::array<std::uint64_t, kPeInterAppendCallFamilyCount * kPeInterAppendCallFamilyCount>
       peRecorderBetweenCallTransitionNsMax_{};
-  std::array<std::uint64_t,
-             kPeInterAppendCallNameCount * kPeInterAppendCallNameCount>
+  std::array<std::uint64_t, kPeInterAppendCallNameCount * kPeInterAppendCallNameCount>
       peRecorderBetweenCallNameTransitionSamples_{};
-  std::array<std::uint64_t,
-             kPeInterAppendCallNameCount * kPeInterAppendCallNameCount>
+  std::array<std::uint64_t, kPeInterAppendCallNameCount * kPeInterAppendCallNameCount>
       peRecorderBetweenCallNameTransitionNsTotal_{};
-  std::array<std::uint64_t,
-             kPeInterAppendCallNameCount * kPeInterAppendCallNameCount>
+  std::array<std::uint64_t, kPeInterAppendCallNameCount * kPeInterAppendCallNameCount>
       peRecorderBetweenCallNameTransitionNsMax_{};
   std::unordered_map<PeInterAppendCallSiteLocalKey, PeInterAppendCallSiteStats,
                      PeInterAppendCallSiteLocalKeyHash>
@@ -393,18 +374,13 @@ struct PeDiagnosticsState {
   std::atomic<std::int64_t> pePresentCadenceReturnNs_{0};
 };
 
-static_assert(
-    sizeof(decltype(PeDiagnosticsState::scalarSemanticTokens)) ==
-        sizeof(void*),
-    "cold scalar observer owner must remain one nullable pointer");
-static_assert(
-    sizeof(decltype(PeDiagnosticsState::allFamilySemanticTokens)) ==
-        sizeof(void*),
-    "cold all-family observer owner must remain one nullable pointer");
+static_assert(sizeof(decltype(PeDiagnosticsState::scalarSemanticTokens)) == sizeof(void*),
+              "cold scalar observer owner must remain one nullable pointer");
+static_assert(sizeof(decltype(PeDiagnosticsState::allFamilySemanticTokens)) == sizeof(void*),
+              "cold all-family observer owner must remain one nullable pointer");
 
-inline std::unique_ptr<PeDiagnosticsState>
-makePeDiagnosticsState(D3D9DeviceImpl *device,
-                       const PeDiagnosticsConfig &config) {
+inline std::unique_ptr<PeDiagnosticsState> makePeDiagnosticsState(
+    D3D9DeviceImpl* device, const PeDiagnosticsConfig& config) {
   if (!config.enabled()) {
     return nullptr;
   }
@@ -412,20 +388,18 @@ makePeDiagnosticsState(D3D9DeviceImpl *device,
 }
 
 template <typename Fn>
-inline void peDiagnosticsCall(PeDiagnosticsState *diagnostics,
-                              Fn &&call) noexcept(
-    noexcept(std::forward<Fn>(call)(*diagnostics))) {
+inline void peDiagnosticsCall(PeDiagnosticsState* diagnostics,
+                              Fn&& call) noexcept(noexcept(std::forward<Fn>(call)(*diagnostics))) {
   if (diagnostics) {
     std::forward<Fn>(call)(*diagnostics);
   }
 }
 
 template <typename Fn>
-inline auto peDiagnosticsRead(PeDiagnosticsState *diagnostics,
-                              Fn &&read) noexcept(
-    noexcept(std::forward<Fn>(read)(*diagnostics)))
-    -> std::invoke_result_t<Fn, PeDiagnosticsState &> {
-  using Result = std::invoke_result_t<Fn, PeDiagnosticsState &>;
+inline auto peDiagnosticsRead(PeDiagnosticsState* diagnostics,
+                              Fn&& read) noexcept(noexcept(std::forward<Fn>(read)(*diagnostics)))
+    -> std::invoke_result_t<Fn, PeDiagnosticsState&> {
+  using Result = std::invoke_result_t<Fn, PeDiagnosticsState&>;
   if (!diagnostics) {
     return Result{};
   }

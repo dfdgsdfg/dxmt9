@@ -38,7 +38,7 @@ struct BufferReservation {
 // dedicated transient buffers, argbuf reservations, and argbuf sampler
 // retention under the same reclaim(completedSeqId) policy.
 class ResourceArena {
- public:
+public:
   ResourceArena() = default;
   ~ResourceArena();
   ResourceArena(const ResourceArena&) = delete;
@@ -47,25 +47,18 @@ class ResourceArena {
   void init(WMT::Device device, ResidencySetTracker* residencySet = nullptr) noexcept;
   void purgeAll() noexcept;
 
-  BufferSlice uploadBuffer(std::span<const std::byte> bytes,
-                           std::size_t alignment,
-                           std::uint64_t seqId,
-                           std::uint64_t completedSeqId);
-  std::vector<BufferSlice> uploadBufferBatch(
-      std::span<const std::span<const std::byte>> payloads,
-      std::size_t alignment,
-      std::uint64_t seqId,
-      std::uint64_t completedSeqId);
-  BufferReservation reserveBuffer(std::size_t size,
-                                  std::size_t alignment,
-                                  std::uint64_t seqId,
+  BufferSlice uploadBuffer(std::span<const std::byte> bytes, std::size_t alignment,
+                           std::uint64_t seqId, std::uint64_t completedSeqId);
+  std::vector<BufferSlice> uploadBufferBatch(std::span<const std::span<const std::byte>> payloads,
+                                             std::size_t alignment, std::uint64_t seqId,
+                                             std::uint64_t completedSeqId);
+  BufferReservation reserveBuffer(std::size_t size, std::size_t alignment, std::uint64_t seqId,
                                   std::uint64_t completedSeqId);
 
-  void retainSamplerForSeq(WMT::Reference<WMT::SamplerState> sampler,
-                           std::uint64_t seqId);
+  void retainSamplerForSeq(WMT::Reference<WMT::SamplerState> sampler, std::uint64_t seqId);
   void reclaim(std::uint64_t completedSeqId);
 
- private:
+private:
   struct BufferAllocation {
     std::size_t offset = 0;
     std::size_t size = 0;

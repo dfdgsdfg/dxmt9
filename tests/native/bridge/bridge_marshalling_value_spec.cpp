@@ -61,12 +61,9 @@ constexpr std::size_t alignUp(std::size_t value, std::size_t alignment) {
 }
 
 template <typename T>
-void checkPodArgShape(std::string_view name,
-                      std::size_t expectedSize,
-                      std::size_t expectedAlign) {
+void checkPodArgShape(std::string_view name, std::size_t expectedSize, std::size_t expectedAlign) {
   check(std::is_standard_layout_v<T>, std::string(name) + " is standard layout");
-  check(std::is_trivially_copyable_v<T>,
-        std::string(name) + " is trivially copyable");
+  check(std::is_trivially_copyable_v<T>, std::string(name) + " is trivially copyable");
   checkEq(sizeof(T), expectedSize, std::string(name) + " byte size");
   checkEq(alignof(T), expectedAlign, std::string(name) + " alignment");
 }
@@ -78,18 +75,14 @@ void appendObject(std::vector<std::uint8_t>& bytes, const T& value) {
   std::memcpy(bytes.data() + offset, &value, sizeof(T));
 }
 
-void appendBytes(std::vector<std::uint8_t>& bytes,
-                 const void* data,
-                 std::size_t size) {
+void appendBytes(std::vector<std::uint8_t>& bytes, const void* data, std::size_t size) {
   const auto offset = bytes.size();
   bytes.resize(offset + size);
   std::memcpy(bytes.data() + offset, data, size);
 }
 
 template <typename T>
-void writeObject(std::vector<std::uint8_t>& bytes,
-                 std::size_t offset,
-                 const T& value) {
+void writeObject(std::vector<std::uint8_t>& bytes, std::size_t offset, const T& value) {
   check(offset <= bytes.size() && sizeof(T) <= bytes.size() - offset,
         "writeObject range is inside byte vector");
   std::memcpy(bytes.data() + offset, &value, sizeof(T));
@@ -105,8 +98,7 @@ T readObject(const std::vector<std::uint8_t>& bytes, std::size_t offset) {
 }
 
 D9CWireHandle toWireHandle(const void* pointer) {
-  const auto value =
-      static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(pointer));
+  const auto value = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(pointer));
   return D9CWireHandle{
       static_cast<std::uint32_t>(value & 0xffffffffull),
       static_cast<std::uint32_t>(value >> 32),
@@ -114,13 +106,11 @@ D9CWireHandle toWireHandle(const void* pointer) {
 }
 
 std::uint64_t wireHandleValue(const D9CWireHandle& handle) {
-  return static_cast<std::uint64_t>(handle.lo) |
-         (static_cast<std::uint64_t>(handle.hi) << 32);
+  return static_cast<std::uint64_t>(handle.lo) | (static_cast<std::uint64_t>(handle.hi) << 32);
 }
 
 const void* wireHandlePtr(const D9CWireHandle& handle) {
-  return reinterpret_cast<const void*>(
-      static_cast<std::uintptr_t>(wireHandleValue(handle)));
+  return reinterpret_cast<const void*>(static_cast<std::uintptr_t>(wireHandleValue(handle)));
 }
 
 D9CDevice* fakeDevice() {
@@ -131,8 +121,8 @@ D9CFactory* fakeFactory() {
   return reinterpret_cast<D9CFactory*>(static_cast<std::uintptr_t>(0x2468a000u));
 }
 
-constexpr std::array<float, 8> kConstPayload{
-    -0.0f, 1.0f, -2.5f, 3.75f, 65504.0f, -8192.5f, 0.125f, 42.0f};
+constexpr std::array<float, 8> kConstPayload{-0.0f,    1.0f,     -2.5f,  3.75f,
+                                             65504.0f, -8192.5f, 0.125f, 42.0f};
 
 struct WireBlobFixture {
   std::vector<std::uint8_t> blob;
@@ -160,8 +150,8 @@ std::vector<std::uint8_t> makeDrawRecordPayload() {
       .primitiveCount = 0x56u,
       .sectionCount = 1u,
       .sectionTableOffset = sizeof(D9CCommandChunkWireDrawHeader),
-      .sectionPayloadOffset = sizeof(D9CCommandChunkWireDrawHeader) +
-                              sizeof(D9CCommandChunkWireSectionDesc),
+      .sectionPayloadOffset =
+          sizeof(D9CCommandChunkWireDrawHeader) + sizeof(D9CCommandChunkWireSectionDesc),
   };
   const D9CCommandChunkWireTextureBinding texture{
       .slot = 3u,
@@ -210,21 +200,30 @@ WireBlobFixture makeWireBlobFixture() {
           D9C_COMMAND_CHUNK_RECORD_FLAG_NONE,
           fixture.constPayloadOffset,
           fixture.constPayloadSize,
-          0u, 0u, 0u, 0u,
+          0u,
+          0u,
+          0u,
+          0u,
       },
       D9CCommandChunkWireRecordHeader{
           D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
           D9C_COMMAND_CHUNK_RECORD_FLAG_NONE,
           fixture.drawPayloadOffset,
           static_cast<std::uint32_t>(drawPayload.size()),
-          0u, 1u, 0u, 0u,
+          0u,
+          1u,
+          0u,
+          0u,
       },
       D9CCommandChunkWireRecordHeader{
           D9C_COMMAND_RECORD_PRESENT,
           D9C_COMMAND_CHUNK_RECORD_FLAG_NONE,
           fixture.presentPayloadOffset,
           static_cast<std::uint32_t>(sizeof(present)),
-          1u, 0u, 0u, 0u,
+          1u,
+          0u,
+          0u,
+          0u,
       },
   };
   const std::array handles{
@@ -237,8 +236,8 @@ WireBlobFixture makeWireBlobFixture() {
 
   fixture.recordTableOffset = sizeof(D9CCommandChunkWireHeader);
   fixture.handleTableOffset = fixture.recordTableOffset + sizeof(records);
-  fixture.payloadArenaOffset = static_cast<std::uint32_t>(
-      alignUp(fixture.handleTableOffset + sizeof(handles), 8u));
+  fixture.payloadArenaOffset =
+      static_cast<std::uint32_t>(alignUp(fixture.handleTableOffset + sizeof(handles), 8u));
   const D9CCommandChunkWireHeader header{
       D9C_COMMAND_CHUNK_WIRE_VERSION,
       D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE,
@@ -250,17 +249,15 @@ WireBlobFixture makeWireBlobFixture() {
       static_cast<std::uint32_t>(handles.size()),
       fixture.payloadArenaOffset,
       static_cast<std::uint32_t>(arena.size()),
-      0u, 0u,
+      0u,
+      0u,
   };
 
   fixture.blob.resize(fixture.payloadArenaOffset + arena.size());
   writeObject(fixture.blob, 0u, header);
-  std::memcpy(fixture.blob.data() + fixture.recordTableOffset,
-              records.data(), sizeof(records));
-  std::memcpy(fixture.blob.data() + fixture.handleTableOffset,
-              handles.data(), sizeof(handles));
-  std::memcpy(fixture.blob.data() + fixture.payloadArenaOffset,
-              arena.data(), arena.size());
+  std::memcpy(fixture.blob.data() + fixture.recordTableOffset, records.data(), sizeof(records));
+  std::memcpy(fixture.blob.data() + fixture.handleTableOffset, handles.data(), sizeof(handles));
+  std::memcpy(fixture.blob.data() + fixture.payloadArenaOffset, arena.data(), arena.size());
   return fixture;
 }
 
@@ -270,11 +267,10 @@ struct CommitChunkCapture {
   const D9CCommandChunk* chunk = nullptr;
 };
 
-NTSTATUS captureCommitChunk(void* opaque,
-                            std::int32_t returnedStatus,
+NTSTATUS captureCommitChunk(void* opaque, std::int32_t returnedStatus,
                             CommitChunkCapture& capture) {
-  auto* args = dxmt9::util::marshal::decodeOpaque<
-      dxmt9::bridge::Args_dxmt9c_device_commit_chunk>(opaque);
+  auto* args =
+      dxmt9::util::marshal::decodeOpaque<dxmt9::bridge::Args_dxmt9c_device_commit_chunk>(opaque);
   if (!args) {
     return DXMT9_STATUS_INVALID_PARAMETER;
   }
@@ -290,69 +286,59 @@ void testGeneratedArgumentStructLayouts() {
   constexpr std::size_t kPtrAlign = alignof(void*);
 
   checkPodArgShape<dxmt9::bridge::Args_dxmt9c_device_commit_chunk>(
-      "Args_dxmt9c_device_commit_chunk", alignUp(kPtr * 2u + 4u, kPtrAlign),
-      kPtrAlign);
-  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_device_commit_chunk, arg0),
-          std::size_t{0}, "commit chunk device pointer offset");
+      "Args_dxmt9c_device_commit_chunk", alignUp(kPtr * 2u + 4u, kPtrAlign), kPtrAlign);
+  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_device_commit_chunk, arg0), std::size_t{0},
+          "commit chunk device pointer offset");
   checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_device_commit_chunk, arg1), kPtr,
           "commit chunk payload pointer offset");
-  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_device_commit_chunk, ret),
-          kPtr * 2u, "commit chunk HRESULT/status offset");
+  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_device_commit_chunk, ret), kPtr * 2u,
+          "commit chunk HRESULT/status offset");
 
   checkPodArgShape<dxmt9::bridge::Args32_dxmt9c_device_commit_chunk>(
       "Args32_dxmt9c_device_commit_chunk", 12u, 4u);
-  checkEq(offsetof(dxmt9::bridge::Args32_dxmt9c_device_commit_chunk, arg0),
-          std::size_t{0}, "wow64 commit chunk device token offset");
-  checkEq(offsetof(dxmt9::bridge::Args32_dxmt9c_device_commit_chunk, arg1),
-          std::size_t{4}, "wow64 commit chunk client pointer offset");
-  checkEq(offsetof(dxmt9::bridge::Args32_dxmt9c_device_commit_chunk, ret),
-          std::size_t{8}, "wow64 commit chunk HRESULT/status offset");
+  checkEq(offsetof(dxmt9::bridge::Args32_dxmt9c_device_commit_chunk, arg0), std::size_t{0},
+          "wow64 commit chunk device token offset");
+  checkEq(offsetof(dxmt9::bridge::Args32_dxmt9c_device_commit_chunk, arg1), std::size_t{4},
+          "wow64 commit chunk client pointer offset");
+  checkEq(offsetof(dxmt9::bridge::Args32_dxmt9c_device_commit_chunk, ret), std::size_t{8},
+          "wow64 commit chunk HRESULT/status offset");
 
   checkPodArgShape<dxmt9::bridge::Args_dxmt9c_device_set_sampler_state>(
-      "Args_dxmt9c_device_set_sampler_state", alignUp(kPtr + 16u, kPtrAlign),
-      kPtrAlign);
-  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_device_set_sampler_state, sampler),
-          kPtr, "sampler state sampler offset");
-  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_device_set_sampler_state, ret),
-          kPtr + 12u, "sampler state HRESULT/status offset");
+      "Args_dxmt9c_device_set_sampler_state", alignUp(kPtr + 16u, kPtrAlign), kPtrAlign);
+  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_device_set_sampler_state, sampler), kPtr,
+          "sampler state sampler offset");
+  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_device_set_sampler_state, ret), kPtr + 12u,
+          "sampler state HRESULT/status offset");
 
   checkPodArgShape<dxmt9::bridge::Args_dxmt9c_device_set_texture_stage_state>(
-      "Args_dxmt9c_device_set_texture_stage_state",
-      alignUp(kPtr + 16u, kPtrAlign), kPtrAlign);
-  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_device_set_texture_stage_state,
-                   stage),
-          kPtr, "TSS stage offset");
-  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_device_set_texture_stage_state,
-                   ret),
-          kPtr + 12u, "TSS HRESULT/status offset");
+      "Args_dxmt9c_device_set_texture_stage_state", alignUp(kPtr + 16u, kPtrAlign), kPtrAlign);
+  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_device_set_texture_stage_state, stage), kPtr,
+          "TSS stage offset");
+  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_device_set_texture_stage_state, ret), kPtr + 12u,
+          "TSS HRESULT/status offset");
 
   constexpr std::size_t kConstDataOffset = alignUp(kPtr + 4u, kPtrAlign);
   constexpr std::size_t kConstRetOffset = kConstDataOffset + kPtr + 4u;
   checkPodArgShape<dxmt9::bridge::Args_dxmt9c_device_set_vs_const_f>(
-      "Args_dxmt9c_device_set_vs_const_f",
-      alignUp(kConstRetOffset + 4u, kPtrAlign), kPtrAlign);
-  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_device_set_vs_const_f, data),
-          kConstDataOffset, "VS const pointer offset");
-  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_device_set_vs_const_f, ret),
-          kConstRetOffset, "VS const HRESULT/status offset");
+      "Args_dxmt9c_device_set_vs_const_f", alignUp(kConstRetOffset + 4u, kPtrAlign), kPtrAlign);
+  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_device_set_vs_const_f, data), kConstDataOffset,
+          "VS const pointer offset");
+  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_device_set_vs_const_f, ret), kConstRetOffset,
+          "VS const HRESULT/status offset");
 
   checkPodArgShape<dxmt9::bridge::Args_dxmt9c_factory_check_device_type>(
-      "Args_dxmt9c_factory_check_device_type", alignUp(kPtr + 24u, kPtrAlign),
-      kPtrAlign);
-  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_factory_check_device_type,
-                   adapter),
-          kPtr, "factory check_device_type adapter offset");
-  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_factory_check_device_type, ret),
-          kPtr + 20u, "factory check_device_type HRESULT/status offset");
+      "Args_dxmt9c_factory_check_device_type", alignUp(kPtr + 24u, kPtrAlign), kPtrAlign);
+  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_factory_check_device_type, adapter), kPtr,
+          "factory check_device_type adapter offset");
+  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_factory_check_device_type, ret), kPtr + 20u,
+          "factory check_device_type HRESULT/status offset");
 
   checkPodArgShape<dxmt9::bridge::Args32_dxmt9c_factory_check_device_format2>(
       "Args32_dxmt9c_factory_check_device_format2", 24u, 4u);
-  checkEq(offsetof(dxmt9::bridge::Args32_dxmt9c_factory_check_device_format2,
-                   resourceType),
+  checkEq(offsetof(dxmt9::bridge::Args32_dxmt9c_factory_check_device_format2, resourceType),
           std::size_t{16}, "wow64 factory resource type offset");
-  checkEq(offsetof(dxmt9::bridge::Args32_dxmt9c_factory_check_device_format2,
-                   ret),
-          std::size_t{20}, "wow64 factory HRESULT/status offset");
+  checkEq(offsetof(dxmt9::bridge::Args32_dxmt9c_factory_check_device_format2, ret), std::size_t{20},
+          "wow64 factory HRESULT/status offset");
 }
 
 void testCommitChunkArgsPreservePointerAndWireValues() {
@@ -368,14 +354,13 @@ void testCommitChunkArgsPreservePointerAndWireValues() {
   args.arg0 = fakeDevice();
   args.arg1 = &chunk;
   CommitChunkCapture capture;
-  checkEq(captureCommitChunk(&args, 0x13572468, capture),
-          DXMT9_STATUS_SUCCESS, "commit chunk args decode");
+  checkEq(captureCommitChunk(&args, 0x13572468, capture), DXMT9_STATUS_SUCCESS,
+          "commit chunk args decode");
   check(capture.seen, "commit chunk capture is populated");
   checkSamePtr(capture.device, fakeDevice(), "commit device pointer survives");
   checkSamePtr(capture.chunk, &chunk, "commit chunk pointer survives");
   checkEq(args.ret, 0x13572468, "commit status survives");
-  checkEq(capture.chunk->version, D9C_COMMAND_CHUNK_VERSION,
-          "commit advertises only canonical");
+  checkEq(capture.chunk->version, D9C_COMMAND_CHUNK_VERSION, "commit advertises only canonical");
   checkSamePtr(wireHandlePtr(capture.chunk->records), fixture.blob.data(),
                "commit preserves canonical blob pointer");
   checkEq(wireHandleValue(capture.chunk->handles), 0ull,
@@ -387,20 +372,18 @@ void testCommitChunkArgsPreservePointerAndWireValues() {
   checkEq(header.recordTableOffset, fixture.recordTableOffset,
           "canonical record table offset survives marshalling");
   const auto draw = readObject<D9CCommandChunkWireRecordHeader>(
-      fixture.blob,
-      fixture.recordTableOffset + sizeof(D9CCommandChunkWireRecordHeader));
+      fixture.blob, fixture.recordTableOffset + sizeof(D9CCommandChunkWireRecordHeader));
   checkEq(draw.type, static_cast<std::uint32_t>(D9C_COMMAND_RECORD_DRAW_PRIMITIVE),
           "canonical draw record survives marshalling");
   checkEq(draw.handleCount, 1u, "canonical draw handle slice survives marshalling");
-  const auto handle = readObject<D9CCommandChunkWireHandleEntry>(
-      fixture.blob, fixture.handleTableOffset);
+  const auto handle =
+      readObject<D9CCommandChunkWireHandleEntry>(fixture.blob, fixture.handleTableOffset);
   checkEq(handle.objectId, 0x000000020000cafeull,
           "canonical stable object identity survives marshalling");
   const auto fixed = readObject<D9CCommandChunkWireSetConst>(
       fixture.blob, fixture.payloadArenaOffset + fixture.constPayloadOffset);
   checkEq(fixed.startRegister, 240u, "canonical const start survives marshalling");
-  const auto dataOffset = fixture.payloadArenaOffset +
-                          fixture.constPayloadOffset + sizeof(fixed);
+  const auto dataOffset = fixture.payloadArenaOffset + fixture.constPayloadOffset + sizeof(fixed);
   check(std::memcmp(fixture.blob.data() + dataOffset, kConstPayload.data(),
                     sizeof(kConstPayload)) == 0,
         "canonical const bytes survive marshalling");
@@ -413,19 +396,15 @@ void testRepresentativeGeneratedStateArgsPreserveValues() {
   sampler.type = 6u;
   sampler.value = 0x10203040u;
   auto* decodedSampler =
-      dxmt9::util::marshal::decodeOpaque<
-          dxmt9::bridge::Args_dxmt9c_device_set_sampler_state>(&sampler);
+      dxmt9::util::marshal::decodeOpaque<dxmt9::bridge::Args_dxmt9c_device_set_sampler_state>(
+          &sampler);
   checkSamePtr(decodedSampler->arg0, fakeDevice(),
                "generated sampler args preserve device pointer");
-  checkEq(decodedSampler->sampler, 15u,
-          "generated sampler args preserve sampler slot");
-  checkEq(decodedSampler->type, 6u,
-          "generated sampler args preserve state type");
-  checkEq(decodedSampler->value, 0x10203040u,
-          "generated sampler args preserve state value");
+  checkEq(decodedSampler->sampler, 15u, "generated sampler args preserve sampler slot");
+  checkEq(decodedSampler->type, 6u, "generated sampler args preserve state type");
+  checkEq(decodedSampler->value, 0x10203040u, "generated sampler args preserve state value");
   decodedSampler->ret = 0x01020304;
-  checkEq(sampler.ret, 0x01020304,
-          "generated sampler args preserve returned status");
+  checkEq(sampler.ret, 0x01020304, "generated sampler args preserve returned status");
 
   dxmt9::bridge::Args_dxmt9c_device_set_texture_stage_state tss{};
   tss.arg0 = fakeDevice();
@@ -433,17 +412,13 @@ void testRepresentativeGeneratedStateArgsPreserveValues() {
   tss.type = 24u;
   tss.value = 0xaabbccddu;
   auto* decodedTss =
-      dxmt9::util::marshal::decodeOpaque<
-          dxmt9::bridge::Args_dxmt9c_device_set_texture_stage_state>(&tss);
-  checkEq(decodedTss->stage, 7u,
-          "generated TSS args preserve texture stage");
-  checkEq(decodedTss->type, 24u,
-          "generated TSS args preserve state type");
-  checkEq(decodedTss->value, 0xaabbccddu,
-          "generated TSS args preserve state value");
+      dxmt9::util::marshal::decodeOpaque<dxmt9::bridge::Args_dxmt9c_device_set_texture_stage_state>(
+          &tss);
+  checkEq(decodedTss->stage, 7u, "generated TSS args preserve texture stage");
+  checkEq(decodedTss->type, 24u, "generated TSS args preserve state type");
+  checkEq(decodedTss->value, 0xaabbccddu, "generated TSS args preserve state value");
   decodedTss->ret = 0x02030405;
-  checkEq(tss.ret, 0x02030405,
-          "generated TSS args preserve returned status");
+  checkEq(tss.ret, 0x02030405, "generated TSS args preserve returned status");
 
   dxmt9::bridge::Args_dxmt9c_device_set_vs_const_f constants{};
   constants.arg0 = fakeDevice();
@@ -451,20 +426,17 @@ void testRepresentativeGeneratedStateArgsPreserveValues() {
   constants.data = kConstPayload.data();
   constants.count = 2u;
   auto* decodedConstants =
-      dxmt9::util::marshal::decodeOpaque<
-          dxmt9::bridge::Args_dxmt9c_device_set_vs_const_f>(&constants);
-  checkEq(decodedConstants->start, 240u,
-          "generated const args preserve start register");
+      dxmt9::util::marshal::decodeOpaque<dxmt9::bridge::Args_dxmt9c_device_set_vs_const_f>(
+          &constants);
+  checkEq(decodedConstants->start, 240u, "generated const args preserve start register");
   checkSamePtr(decodedConstants->data, kConstPayload.data(),
                "generated const args preserve data pointer");
-  checkEq(decodedConstants->count, 2u,
-          "generated const args preserve vector count");
+  checkEq(decodedConstants->count, 2u, "generated const args preserve vector count");
   check(std::memcmp(decodedConstants->data, kConstPayload.data(),
                     sizeof(float) * kConstPayload.size()) == 0,
         "generated const args preserve exact pointed float bytes");
   decodedConstants->ret = 0x03040506;
-  checkEq(constants.ret, 0x03040506,
-          "generated const args preserve returned status");
+  checkEq(constants.ret, 0x03040506, "generated const args preserve returned status");
 }
 
 void testRepresentativeGeneratedFactoryArgsPreserveValues() {
@@ -476,23 +448,17 @@ void testRepresentativeGeneratedFactoryArgsPreserveValues() {
   checkType.backFmt = 22u;
   checkType.windowed = 1u;
   auto* decodedType =
-      dxmt9::util::marshal::decodeOpaque<
-          dxmt9::bridge::Args_dxmt9c_factory_check_device_type>(&checkType);
+      dxmt9::util::marshal::decodeOpaque<dxmt9::bridge::Args_dxmt9c_factory_check_device_type>(
+          &checkType);
   checkSamePtr(decodedType->arg0, fakeFactory(),
                "factory check_device_type preserves factory pointer");
-  checkEq(decodedType->adapter, 3u,
-          "factory check_device_type preserves adapter");
-  checkEq(decodedType->devType, 1u,
-          "factory check_device_type preserves device type");
-  checkEq(decodedType->adapterFmt, 21u,
-          "factory check_device_type preserves adapter format");
-  checkEq(decodedType->backFmt, 22u,
-          "factory check_device_type preserves back-buffer format");
-  checkEq(decodedType->windowed, 1u,
-          "factory check_device_type preserves windowed flag");
+  checkEq(decodedType->adapter, 3u, "factory check_device_type preserves adapter");
+  checkEq(decodedType->devType, 1u, "factory check_device_type preserves device type");
+  checkEq(decodedType->adapterFmt, 21u, "factory check_device_type preserves adapter format");
+  checkEq(decodedType->backFmt, 22u, "factory check_device_type preserves back-buffer format");
+  checkEq(decodedType->windowed, 1u, "factory check_device_type preserves windowed flag");
   decodedType->ret = 0x04050607;
-  checkEq(checkType.ret, 0x04050607,
-          "factory check_device_type preserves returned status");
+  checkEq(checkType.ret, 0x04050607, "factory check_device_type preserves returned status");
 
   dxmt9::bridge::Args_dxmt9c_factory_check_device_format2 checkFormat{};
   checkFormat.arg0 = fakeFactory();
@@ -501,19 +467,14 @@ void testRepresentativeGeneratedFactoryArgsPreserveValues() {
   checkFormat.usage = 0x00000401u;
   checkFormat.resourceType = 3u;
   auto* decodedFormat =
-      dxmt9::util::marshal::decodeOpaque<
-          dxmt9::bridge::Args_dxmt9c_factory_check_device_format2>(&checkFormat);
-  checkEq(decodedFormat->adapter, 4u,
-          "factory check_device_format2 preserves adapter");
-  checkEq(decodedFormat->fmt, 23u,
-          "factory check_device_format2 preserves format");
-  checkEq(decodedFormat->usage, 0x00000401u,
-          "factory check_device_format2 preserves usage bits");
-  checkEq(decodedFormat->resourceType, 3u,
-          "factory check_device_format2 preserves resource type");
+      dxmt9::util::marshal::decodeOpaque<dxmt9::bridge::Args_dxmt9c_factory_check_device_format2>(
+          &checkFormat);
+  checkEq(decodedFormat->adapter, 4u, "factory check_device_format2 preserves adapter");
+  checkEq(decodedFormat->fmt, 23u, "factory check_device_format2 preserves format");
+  checkEq(decodedFormat->usage, 0x00000401u, "factory check_device_format2 preserves usage bits");
+  checkEq(decodedFormat->resourceType, 3u, "factory check_device_format2 preserves resource type");
   decodedFormat->ret = 0x05060708;
-  checkEq(checkFormat.ret, 0x05060708,
-          "factory check_device_format2 preserves returned status");
+  checkEq(checkFormat.ret, 0x05060708, "factory check_device_format2 preserves returned status");
 }
 
 void testWow64GeneratedArgsUseHandleAndPointerHelpers() {
@@ -525,36 +486,27 @@ void testWow64GeneratedArgsUseHandleAndPointerHelpers() {
   commit.arg0 = deviceToken;
   commit.arg1 = 0x00c0ffeeu;
   auto* decodedCommit =
-      dxmt9::util::marshal::decodeOpaque<
-          dxmt9::bridge::Args32_dxmt9c_device_commit_chunk>(&commit);
-  checkSamePtr(dxmt9::util::marshal::wow64::decodeHandle<D9CDevice*>(
-                   decodedCommit->arg0),
-               device, "wow64 commit args decode device token");
-  checkSamePtr(dxmt9::util::marshal::wow64::decodePtr<const D9CCommandChunk*>(
-                   decodedCommit->arg1),
-               reinterpret_cast<const D9CCommandChunk*>(
-                   static_cast<std::uintptr_t>(0x00c0ffeeu)),
+      dxmt9::util::marshal::decodeOpaque<dxmt9::bridge::Args32_dxmt9c_device_commit_chunk>(&commit);
+  checkSamePtr(dxmt9::util::marshal::wow64::decodeHandle<D9CDevice*>(decodedCommit->arg0), device,
+               "wow64 commit args decode device token");
+  checkSamePtr(dxmt9::util::marshal::wow64::decodePtr<const D9CCommandChunk*>(decodedCommit->arg1),
+               reinterpret_cast<const D9CCommandChunk*>(static_cast<std::uintptr_t>(0x00c0ffeeu)),
                "wow64 commit args decode client chunk pointer value");
   decodedCommit->ret = 0x06070809;
-  checkEq(commit.ret, 0x06070809,
-          "wow64 commit args preserve returned status field");
+  checkEq(commit.ret, 0x06070809, "wow64 commit args preserve returned status field");
 
   dxmt9::bridge::Args32_dxmt9c_device_commit_chunk_segmented segmented{};
   segmented.arg0 = deviceToken;
   segmented.arg1 = 0x00d00000u;
-  auto* decodedSegmented =
-      dxmt9::util::marshal::decodeOpaque<
-          dxmt9::bridge::Args32_dxmt9c_device_commit_chunk_segmented>(
-          &segmented);
-  checkSamePtr(
-      dxmt9::util::marshal::wow64::decodePtr<
-          const D9CCommandChunkSegmentedTransportV1*>(decodedSegmented->arg1),
-      reinterpret_cast<const D9CCommandChunkSegmentedTransportV1*>(
-          static_cast<std::uintptr_t>(0x00d00000u)),
-      "wow64 segmented commit decodes descriptor pointer token");
+  auto* decodedSegmented = dxmt9::util::marshal::decodeOpaque<
+      dxmt9::bridge::Args32_dxmt9c_device_commit_chunk_segmented>(&segmented);
+  checkSamePtr(dxmt9::util::marshal::wow64::decodePtr<const D9CCommandChunkSegmentedTransportV1*>(
+                   decodedSegmented->arg1),
+               reinterpret_cast<const D9CCommandChunkSegmentedTransportV1*>(
+                   static_cast<std::uintptr_t>(0x00d00000u)),
+               "wow64 segmented commit decodes descriptor pointer token");
   decodedSegmented->ret = 0x0708090a;
-  checkEq(segmented.ret, 0x0708090a,
-          "wow64 segmented commit preserves returned status field");
+  checkEq(segmented.ret, 0x0708090a, "wow64 segmented commit preserves returned status field");
 
   dxmt9::bridge::Args32_dxmt9c_device_set_vs_const_f constants{};
   constants.arg0 = deviceToken;
@@ -562,29 +514,23 @@ void testWow64GeneratedArgsUseHandleAndPointerHelpers() {
   constants.data = 0x00abc000u;
   constants.count = 2u;
   auto* decodedConstants =
-      dxmt9::util::marshal::decodeOpaque<
-          dxmt9::bridge::Args32_dxmt9c_device_set_vs_const_f>(&constants);
-  checkEq(decodedConstants->start, 240u,
-          "wow64 const args preserve start register");
-  checkSamePtr(dxmt9::util::marshal::wow64::decodePtr<const float*>(
-                   decodedConstants->data),
-               reinterpret_cast<const float*>(
-                   static_cast<std::uintptr_t>(0x00abc000u)),
+      dxmt9::util::marshal::decodeOpaque<dxmt9::bridge::Args32_dxmt9c_device_set_vs_const_f>(
+          &constants);
+  checkEq(decodedConstants->start, 240u, "wow64 const args preserve start register");
+  checkSamePtr(dxmt9::util::marshal::wow64::decodePtr<const float*>(decodedConstants->data),
+               reinterpret_cast<const float*>(static_cast<std::uintptr_t>(0x00abc000u)),
                "wow64 const args decode data pointer value");
-  checkEq(decodedConstants->count, 2u,
-          "wow64 const args preserve vector count");
+  checkEq(decodedConstants->count, 2u, "wow64 const args preserve vector count");
 
   check(dxmt9::util::marshal::wow64::releaseHandle(deviceToken),
         "wow64 test device token released");
-  checkSamePtr(dxmt9::util::marshal::wow64::decodeHandle<D9CDevice*>(
-                   deviceToken),
-               nullptr, "wow64 released device token no longer decodes");
+  checkSamePtr(dxmt9::util::marshal::wow64::decodeHandle<D9CDevice*>(deviceToken), nullptr,
+               "wow64 released device token no longer decodes");
 }
 
 void testDecodeOpaqueRejectsMissingArgumentBlock() {
   CommitChunkCapture capture;
-  checkEq(captureCommitChunk(nullptr, 0, capture),
-          DXMT9_STATUS_INVALID_PARAMETER,
+  checkEq(captureCommitChunk(nullptr, 0, capture), DXMT9_STATUS_INVALID_PARAMETER,
           "generated-style commit sink rejects null opaque args");
   check(!capture.seen, "null opaque args do not produce a capture");
 }
@@ -592,47 +538,40 @@ void testDecodeOpaqueRejectsMissingArgumentBlock() {
 void testCommandChunkGeneratedArgumentLayouts() {
   checkEq(sizeof(D9CCommandChunkNegotiation), std::size_t{32},
           "transport negotiation remains 32 bytes");
-  checkEq(offsetof(D9CCommandChunkNegotiation, peSupportedTransports),
-          std::size_t{16}, "PE transport capability offset");
-  checkEq(offsetof(D9CCommandChunkNegotiation, pePreferredTransport),
-          std::size_t{20}, "PE transport preference offset");
-  checkEq(offsetof(D9CCommandChunkNegotiation, unixSupportedTransports),
-          std::size_t{24}, "unix transport capability offset");
-  checkEq(offsetof(D9CCommandChunkNegotiation, selectedTransport),
-          std::size_t{28}, "selected transport offset");
+  checkEq(offsetof(D9CCommandChunkNegotiation, peSupportedTransports), std::size_t{16},
+          "PE transport capability offset");
+  checkEq(offsetof(D9CCommandChunkNegotiation, pePreferredTransport), std::size_t{20},
+          "PE transport preference offset");
+  checkEq(offsetof(D9CCommandChunkNegotiation, unixSupportedTransports), std::size_t{24},
+          "unix transport capability offset");
+  checkEq(offsetof(D9CCommandChunkNegotiation, selectedTransport), std::size_t{28},
+          "selected transport offset");
   checkEq(sizeof(D9CCommandChunkSegmentedTransportV1), std::size_t{144},
           "fixed segmented transport descriptor size");
-  checkEq(offsetof(D9CCommandChunkSegmentedTransportV1, header),
-          std::size_t{0}, "segmented header is by value at offset zero");
-  checkEq(offsetof(D9CCommandChunkSegmentedTransportV1, records),
-          std::size_t{48}, "segmented records role offset");
-  checkEq(offsetof(D9CCommandChunkSegmentedTransportV1, handles),
-          std::size_t{64}, "segmented handles role offset");
-  checkEq(offsetof(D9CCommandChunkSegmentedTransportV1, payload),
-          std::size_t{80}, "segmented payload role offset");
-  checkEq(D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES,
-          32u * 1024u * 1024u, "shared segmented aggregate bound");
-  checkEq(D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS |
-              D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1,
-          3u, "contiguous and segmented transport capability bits");
+  checkEq(offsetof(D9CCommandChunkSegmentedTransportV1, header), std::size_t{0},
+          "segmented header is by value at offset zero");
+  checkEq(offsetof(D9CCommandChunkSegmentedTransportV1, records), std::size_t{48},
+          "segmented records role offset");
+  checkEq(offsetof(D9CCommandChunkSegmentedTransportV1, handles), std::size_t{64},
+          "segmented handles role offset");
+  checkEq(offsetof(D9CCommandChunkSegmentedTransportV1, payload), std::size_t{80},
+          "segmented payload role offset");
+  checkEq(D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES, 32u * 1024u * 1024u,
+          "shared segmented aggregate bound");
+  checkEq(D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS | D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1, 3u,
+          "contiguous and segmented transport capability bits");
 
-  checkPodArgShape<
-      dxmt9::bridge::Args_dxmt9c_device_commit_chunk_segmented>(
+  checkPodArgShape<dxmt9::bridge::Args_dxmt9c_device_commit_chunk_segmented>(
       "native segmented commit args", 24u, 8u);
-  checkPodArgShape<
-      dxmt9::bridge::Args32_dxmt9c_device_commit_chunk_segmented>(
+  checkPodArgShape<dxmt9::bridge::Args32_dxmt9c_device_commit_chunk_segmented>(
       "wow64 segmented commit args", 12u, 4u);
-  checkPodArgShape<
-      dxmt9::bridge::Args_dxmt9c_device_negotiate_command_chunk>(
+  checkPodArgShape<dxmt9::bridge::Args_dxmt9c_device_negotiate_command_chunk>(
       "native canonical negotiation args", 24u, 8u);
-  checkPodArgShape<
-      dxmt9::bridge::Args32_dxmt9c_device_negotiate_command_chunk>(
+  checkPodArgShape<dxmt9::bridge::Args32_dxmt9c_device_negotiate_command_chunk>(
       "wow64 canonical negotiation args", 12u, 4u);
-  checkPodArgShape<
-      dxmt9::bridge::Args_dxmt9c_texture_get_wire_identity>(
+  checkPodArgShape<dxmt9::bridge::Args_dxmt9c_texture_get_wire_identity>(
       "native canonical texture identity args", 24u, 8u);
-  checkPodArgShape<
-      dxmt9::bridge::Args32_dxmt9c_texture_get_wire_identity>(
+  checkPodArgShape<dxmt9::bridge::Args32_dxmt9c_texture_get_wire_identity>(
       "wow64 canonical texture identity args", 12u, 4u);
   D9CCommandChunkNegotiation negotiation{
       .peSupportedVersions = D9C_COMMAND_CHUNK_CAP_CURRENT,
@@ -641,38 +580,26 @@ void testCommandChunkGeneratedArgumentLayouts() {
   dxmt9::bridge::Args_dxmt9c_device_negotiate_command_chunk args{};
   args.arg0 = reinterpret_cast<D9CDevice*>(std::uintptr_t{0x12340000u});
   args.arg1 = &negotiation;
-  checkSamePtr(args.arg1, &negotiation,
-               "native canonical negotiation preserves POD pointer");
+  checkSamePtr(args.arg1, &negotiation, "native canonical negotiation preserves POD pointer");
 
   dxmt9::bridge::Args32_dxmt9c_texture_get_wire_identity wow64{};
   wow64.arg0 = 0x01020304u;
   wow64.out = 0x00abc000u;
-  checkSamePtr(dxmt9::util::marshal::wow64::decodePtr<
-                   D9CWireObjectIdentity*>(wow64.out),
-               reinterpret_cast<D9CWireObjectIdentity*>(
-                   std::uintptr_t{0x00abc000u}),
+  checkSamePtr(dxmt9::util::marshal::wow64::decodePtr<D9CWireObjectIdentity*>(wow64.out),
+               reinterpret_cast<D9CWireObjectIdentity*>(std::uintptr_t{0x00abc000u}),
                "wow64 canonical identity decodes output pointer value");
-
 }
 
 }  // namespace
 
-static_assert(std::is_standard_layout_v<
-              dxmt9::bridge::Args_dxmt9c_device_commit_chunk>);
-static_assert(std::is_trivially_copyable_v<
-              dxmt9::bridge::Args_dxmt9c_device_commit_chunk>);
-static_assert(offsetof(dxmt9::bridge::Args_dxmt9c_device_commit_chunk, arg0) ==
-              0u);
-static_assert(offsetof(dxmt9::bridge::Args_dxmt9c_device_commit_chunk, arg1) ==
-              sizeof(void*));
-static_assert(offsetof(dxmt9::bridge::Args_dxmt9c_device_commit_chunk, ret) ==
-              sizeof(void*) * 2u);
-static_assert(offsetof(dxmt9::bridge::Args32_dxmt9c_device_commit_chunk, arg0) ==
-              0u);
-static_assert(offsetof(dxmt9::bridge::Args32_dxmt9c_device_commit_chunk, arg1) ==
-              4u);
-static_assert(offsetof(dxmt9::bridge::Args32_dxmt9c_device_commit_chunk, ret) ==
-              8u);
+static_assert(std::is_standard_layout_v<dxmt9::bridge::Args_dxmt9c_device_commit_chunk>);
+static_assert(std::is_trivially_copyable_v<dxmt9::bridge::Args_dxmt9c_device_commit_chunk>);
+static_assert(offsetof(dxmt9::bridge::Args_dxmt9c_device_commit_chunk, arg0) == 0u);
+static_assert(offsetof(dxmt9::bridge::Args_dxmt9c_device_commit_chunk, arg1) == sizeof(void*));
+static_assert(offsetof(dxmt9::bridge::Args_dxmt9c_device_commit_chunk, ret) == sizeof(void*) * 2u);
+static_assert(offsetof(dxmt9::bridge::Args32_dxmt9c_device_commit_chunk, arg0) == 0u);
+static_assert(offsetof(dxmt9::bridge::Args32_dxmt9c_device_commit_chunk, arg1) == 4u);
+static_assert(offsetof(dxmt9::bridge::Args32_dxmt9c_device_commit_chunk, ret) == 8u);
 
 int main() {
   try {
@@ -687,8 +614,7 @@ int main() {
     std::cerr << "bridge_marshalling_value_spec failed: " << e.what() << '\n';
     return EXIT_FAILURE;
   } catch (const std::exception& e) {
-    std::cerr << "bridge_marshalling_value_spec unexpected exception: "
-              << e.what() << '\n';
+    std::cerr << "bridge_marshalling_value_spec unexpected exception: " << e.what() << '\n';
     return EXIT_FAILURE;
   }
   std::cout << "bridge_marshalling_value_spec passed\n";

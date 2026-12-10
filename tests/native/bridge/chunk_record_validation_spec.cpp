@@ -22,14 +22,14 @@
 
 namespace {
 
-using dxmt9::d3d9::ImportedChunkView;
 using dxmt9::d3d9::CommandChunkEnvelope;
 using dxmt9::d3d9::CommandChunkValidationScratch;
 using dxmt9::d3d9::CommandChunkValidationStatus;
+using dxmt9::d3d9::ImportedChunkView;
 using dxmt9::d3d9::importPrevalidatedCommandChunk;
+using dxmt9::d3d9::validateCommandChunk;
 using dxmt9::d3d9::validateSegmentedCommandChunk;
 using dxmt9::d3d9::validateSegmentedCommandChunkEnvelope;
-using dxmt9::d3d9::validateCommandChunk;
 
 struct TestFailure : std::runtime_error {
   using std::runtime_error::runtime_error;
@@ -67,9 +67,7 @@ struct ChunkFixture {
   std::vector<std::byte> bytes;
   CommandChunkEnvelope envelope{};
 
-  D9CCommandChunkWireHeader& header() {
-    return at<D9CCommandChunkWireHeader>(bytes, 0u);
-  }
+  D9CCommandChunkWireHeader& header() { return at<D9CCommandChunkWireHeader>(bytes, 0u); }
 
   const D9CCommandChunkWireHeader& header() const {
     return *reinterpret_cast<const D9CCommandChunkWireHeader*>(bytes.data());
@@ -77,19 +75,15 @@ struct ChunkFixture {
 
   D9CCommandChunkWireRecordHeader& record(std::size_t index) {
     return at<D9CCommandChunkWireRecordHeader>(
-        bytes, header().recordTableOffset +
-                   index * sizeof(D9CCommandChunkWireRecordHeader));
+        bytes, header().recordTableOffset + index * sizeof(D9CCommandChunkWireRecordHeader));
   }
 
   D9CCommandChunkWireHandleEntry& handle(std::size_t index) {
     return at<D9CCommandChunkWireHandleEntry>(
-        bytes, header().handleTableOffset +
-                   index * sizeof(D9CCommandChunkWireHandleEntry));
+        bytes, header().handleTableOffset + index * sizeof(D9CCommandChunkWireHandleEntry));
   }
 
-  std::byte& payloadByte(std::size_t offset) {
-    return bytes[header().payloadArenaOffset + offset];
-  }
+  std::byte& payloadByte(std::size_t offset) { return bytes[header().payloadArenaOffset + offset]; }
 
   auto validate(ImportedChunkView* view = nullptr) const {
     return validateCommandChunk(bytes, envelope, view);
@@ -135,12 +129,11 @@ ChunkFixture makeChunk(std::span<const RecordSpec> specs) {
       .reserved0 = 0u,
       .reserved1 = 0u,
   };
-  header.handleTableOffset = static_cast<std::uint32_t>(alignUp(
-      header.recordTableOffset + records.size() * sizeof(records[0]),
-      alignof(D9CCommandChunkWireHandleEntry)));
+  header.handleTableOffset = static_cast<std::uint32_t>(
+      alignUp(header.recordTableOffset + records.size() * sizeof(records[0]),
+              alignof(D9CCommandChunkWireHandleEntry)));
   header.payloadArenaOffset = static_cast<std::uint32_t>(alignUp(
-      header.handleTableOffset + handles.size() * sizeof(handles[0]),
-      alignof(std::uint32_t)));
+      header.handleTableOffset + handles.size() * sizeof(handles[0]), alignof(std::uint32_t)));
   fixture.bytes.resize(header.payloadArenaOffset + payload.size());
   std::memcpy(fixture.bytes.data(), &header, sizeof(header));
   if (!records.empty()) {
@@ -152,8 +145,7 @@ ChunkFixture makeChunk(std::span<const RecordSpec> specs) {
                 handles.size() * sizeof(handles[0]));
   }
   if (!payload.empty()) {
-    std::memcpy(fixture.bytes.data() + header.payloadArenaOffset,
-                payload.data(), payload.size());
+    std::memcpy(fixture.bytes.data() + header.payloadArenaOffset, payload.data(), payload.size());
   }
   fixture.envelope = CommandChunkEnvelope{
       .version = D9C_COMMAND_CHUNK_VERSION,
@@ -167,9 +159,8 @@ ChunkFixture makeChunk(const RecordSpec& spec) {
   return makeChunk(std::span<const RecordSpec>(&spec, 1u));
 }
 
-D9CCommandChunkWireHandleEntry handle(std::uint32_t kind,
-                                        std::uint64_t id,
-                                        std::uint32_t generation = 1u) {
+D9CCommandChunkWireHandleEntry handle(std::uint32_t kind, std::uint64_t id,
+                                      std::uint32_t generation = 1u) {
   return D9CCommandChunkWireHandleEntry{
       .kind = kind,
       .generation = generation,
@@ -183,15 +174,13 @@ struct SectionSpec {
   std::vector<std::byte> bytes;
 };
 
-std::vector<std::byte> makeDrawPayload(
-    D9CCommandChunkWireDrawHeader draw,
-    std::span<const SectionSpec> sectionSpecs) {
+std::vector<std::byte> makeDrawPayload(D9CCommandChunkWireDrawHeader draw,
+                                       std::span<const SectionSpec> sectionSpecs) {
   draw.sectionCount = static_cast<std::uint32_t>(sectionSpecs.size());
   draw.sectionTableOffset = sizeof(draw);
-  draw.sectionPayloadOffset = static_cast<std::uint32_t>(alignUp(
-      sizeof(draw) + sectionSpecs.size() *
-                         sizeof(D9CCommandChunkWireSectionDesc),
-      alignof(std::uint32_t)));
+  draw.sectionPayloadOffset = static_cast<std::uint32_t>(
+      alignUp(sizeof(draw) + sectionSpecs.size() * sizeof(D9CCommandChunkWireSectionDesc),
+              alignof(std::uint32_t)));
   std::vector<std::byte> payload(draw.sectionPayloadOffset);
   std::vector<D9CCommandChunkWireSectionDesc> descriptors;
   descriptors.reserve(sectionSpecs.size());
@@ -245,8 +234,7 @@ void testEmptyAndFixedRecordViews() {
   const auto empty = makeChunk(std::span<const RecordSpec>{});
   ImportedChunkView emptyView;
   check(empty.validate(&emptyView).valid(), "canonical empty chunk validates");
-  check(emptyView.empty() && emptyView.handles.empty(),
-        "empty view owns only bounded empty spans");
+  check(emptyView.empty() && emptyView.handles.empty(), "empty view owns only bounded empty spans");
 
   const D9CCommandChunkWireUpdateTexture update{
       .srcHandleIndex = 0u,
@@ -255,10 +243,11 @@ void testEmptyAndFixedRecordViews() {
   const RecordSpec spec{
       .type = D9C_COMMAND_RECORD_UPDATE_TEXTURE,
       .payload = bytesOf(update),
-      .handles = {
-          handle(D9C_CHUNK_HANDLE_KIND_TEXTURE, 0x100000001ull),
-          handle(D9C_CHUNK_HANDLE_KIND_TEXTURE, 0x100000002ull),
-      },
+      .handles =
+          {
+              handle(D9C_CHUNK_HANDLE_KIND_TEXTURE, 0x100000001ull),
+              handle(D9C_CHUNK_HANDLE_KIND_TEXTURE, 0x100000002ull),
+          },
   };
   const auto fixture = makeChunk(spec);
   ImportedChunkView view;
@@ -266,8 +255,7 @@ void testEmptyAndFixedRecordViews() {
         "fixed canonical record with exact handle slice validates");
   const auto record = view.record(0u);
   check(record.header.type == D9C_COMMAND_RECORD_UPDATE_TEXTURE &&
-            record.payload.size() == sizeof(update) &&
-            record.handles.size() == 2u,
+            record.payload.size() == sizeof(update) && record.handles.size() == 2u,
         "validated fixed record exposes bounded payload and handle spans");
 }
 
@@ -285,14 +273,12 @@ void testSparseDrawAndUpData() {
   };
   const RecordSpec drawSpec{
       .type = D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
-      .payload = makeDrawPayload(directDrawHeader(),
-                                 std::span(&textureSection, 1u)),
+      .payload = makeDrawPayload(directDrawHeader(), std::span(&textureSection, 1u)),
       .handles = {handle(D9C_CHUNK_HANDLE_KIND_TEXTURE, 0x200000001ull)},
   };
   const auto drawFixture = makeChunk(drawSpec);
   ImportedChunkView drawView;
-  check(drawFixture.validate(&drawView).valid(),
-        "sorted sparse draw section validates");
+  check(drawFixture.validate(&drawView).valid(), "sorted sparse draw section validates");
   const auto drawRecord = drawView.record(0u);
   check(drawRecord.sparseState() && drawRecord.sections.size() == 1u &&
             drawRecord.section(0u).payload.size() == sizeof(texture),
@@ -320,10 +306,11 @@ void testHeaderTableAndSliceRejects() {
   const RecordSpec spec{
       .type = D9C_COMMAND_RECORD_UPDATE_TEXTURE,
       .payload = bytesOf(update),
-      .handles = {
-          handle(D9C_CHUNK_HANDLE_KIND_TEXTURE, 0x300000001ull),
-          handle(D9C_CHUNK_HANDLE_KIND_TEXTURE, 0x300000002ull),
-      },
+      .handles =
+          {
+              handle(D9C_CHUNK_HANDLE_KIND_TEXTURE, 0x300000001ull),
+              handle(D9C_CHUNK_HANDLE_KIND_TEXTURE, 0x300000002ull),
+          },
   };
 
   auto wrongOuter = makeChunk(spec);
@@ -339,8 +326,8 @@ void testHeaderTableAndSliceRejects() {
   const auto aligned = makeChunk(spec);
   std::vector<std::byte> shifted(aligned.bytes.size() + 1u);
   std::memcpy(shifted.data() + 1u, aligned.bytes.data(), aligned.bytes.size());
-  const auto unalignedResult = validateCommandChunk(
-      std::span<const std::byte>(shifted).subspan(1u), aligned.envelope);
+  const auto unalignedResult =
+      validateCommandChunk(std::span<const std::byte>(shifted).subspan(1u), aligned.envelope);
   check(unalignedResult.status == CommandChunkValidationStatus::InvalidAlignment,
         "misaligned chunk base rejects before typed views are formed");
 
@@ -361,8 +348,7 @@ void testHeaderTableAndSliceRejects() {
 
   auto fullWidthGeneration = makeChunk(spec);
   fullWidthGeneration.handle(0u).generation = 0x01000000u;
-  check(fullWidthGeneration.validate().valid(),
-        "nonzero generation above 24 bits is canonical");
+  check(fullWidthGeneration.validate().valid(), "nonzero generation above 24 bits is canonical");
 
   auto duplicate = makeChunk(spec);
   duplicate.handle(1u) = duplicate.handle(0u);
@@ -375,15 +361,16 @@ void testBidirectionalHandleRejects() {
   const RecordSpec spec{
       .type = D9C_COMMAND_RECORD_UPDATE_TEXTURE,
       .payload = bytesOf(update),
-      .handles = {
-          handle(D9C_CHUNK_HANDLE_KIND_TEXTURE, 0x400000001ull),
-          handle(D9C_CHUNK_HANDLE_KIND_TEXTURE, 0x400000002ull),
-      },
+      .handles =
+          {
+              handle(D9C_CHUNK_HANDLE_KIND_TEXTURE, 0x400000001ull),
+              handle(D9C_CHUNK_HANDLE_KIND_TEXTURE, 0x400000002ull),
+          },
   };
 
   auto outOfSlice = makeChunk(spec);
-  auto& outPayload = at<D9CCommandChunkWireUpdateTexture>(
-      outOfSlice.bytes, outOfSlice.header().payloadArenaOffset);
+  auto& outPayload = at<D9CCommandChunkWireUpdateTexture>(outOfSlice.bytes,
+                                                          outOfSlice.header().payloadArenaOffset);
   outPayload.dstHandleIndex = 2u;
   expectStatus(outOfSlice, CommandChunkValidationStatus::InvalidHandleReference,
                "payload index outside record slice rejects");
@@ -394,8 +381,8 @@ void testBidirectionalHandleRejects() {
                "payload schema kind mismatch rejects");
 
   auto orphan = makeChunk(spec);
-  auto& orphanPayload = at<D9CCommandChunkWireUpdateTexture>(
-      orphan.bytes, orphan.header().payloadArenaOffset);
+  auto& orphanPayload =
+      at<D9CCommandChunkWireUpdateTexture>(orphan.bytes, orphan.header().payloadArenaOffset);
   orphanPayload.dstHandleIndex = 0u;
   expectStatus(orphan, CommandChunkValidationStatus::HandleSliceMismatch,
                "unreferenced handle-table entry rejects");
@@ -404,16 +391,16 @@ void testBidirectionalHandleRejects() {
   const RecordSpec generateSpec{
       .type = D9C_COMMAND_RECORD_GENERATE_MIPMAPS,
       .payload = bytesOf(generate),
-      .handles = {
-          handle(D9C_CHUNK_HANDLE_KIND_TEXTURE, 0x400000003ull),
-      },
+      .handles =
+          {
+              handle(D9C_CHUNK_HANDLE_KIND_TEXTURE, 0x400000003ull),
+          },
   };
   check(makeChunk(generateSpec).validate().valid(),
         "GenerateMipmaps accepts one exact texture identity");
   auto generateWrongKind = makeChunk(generateSpec);
   generateWrongKind.handle(0u).kind = D9C_CHUNK_HANDLE_KIND_SURFACE;
-  expectStatus(generateWrongKind,
-               CommandChunkValidationStatus::InvalidHandleReference,
+  expectStatus(generateWrongKind, CommandChunkValidationStatus::InvalidHandleReference,
                "GenerateMipmaps rejects a surface-qualified identity");
 
   struct CommitPayload {
@@ -469,23 +456,20 @@ void testSparseSectionRejects() {
   };
   const RecordSpec spec{
       .type = D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
-      .payload = makeDrawPayload(directDrawHeader(),
-                                 std::span(&textureSection, 1u)),
+      .payload = makeDrawPayload(directDrawHeader(), std::span(&textureSection, 1u)),
       .handles = {handle(D9C_CHUNK_HANDLE_KIND_TEXTURE, 0x500000001ull)},
   };
 
   auto elementSize = makeChunk(spec);
   auto& elementDesc = at<D9CCommandChunkWireSectionDesc>(
-      elementSize.bytes,
-      elementSize.header().payloadArenaOffset + sizeof(directDrawHeader()));
+      elementSize.bytes, elementSize.header().payloadArenaOffset + sizeof(directDrawHeader()));
   ++elementDesc.elementSize;
   expectStatus(elementSize, CommandChunkValidationStatus::InvalidSectionSchema,
                "wrong section element size rejects");
 
   auto wrongOffset = makeChunk(spec);
   auto& offsetDesc = at<D9CCommandChunkWireSectionDesc>(
-      wrongOffset.bytes,
-      wrongOffset.header().payloadArenaOffset + sizeof(directDrawHeader()));
+      wrongOffset.bytes, wrongOffset.header().payloadArenaOffset + sizeof(directDrawHeader()));
   offsetDesc.payloadOffset += 4u;
   expectStatus(wrongOffset, CommandChunkValidationStatus::InvalidSectionRange,
                "noncanonical section payload offset rejects");
@@ -503,8 +487,7 @@ void testSparseSectionRejects() {
   fullHeader.flags = D9C_COMMAND_CHUNK_DRAW_FLAG_FULL_SNAPSHOT;
   const RecordSpec fullSpec{
       .type = D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
-      .payload = makeDrawPayload(fullHeader,
-                                 std::span<const SectionSpec>{}),
+      .payload = makeDrawPayload(fullHeader, std::span<const SectionSpec>{}),
   };
   expectStatus(makeChunk(fullSpec), CommandChunkValidationStatus::InvalidFullSnapshot,
                "full snapshot missing texture and stream slots rejects");
@@ -527,8 +510,7 @@ void testConstantUpAndPaddingRejects() {
       .type = D9C_COMMAND_RECORD_APPLY_STATE,
       .payload = makeDrawPayload(apply, std::span(&constantSection, 1u)),
   };
-  expectStatus(makeChunk(constantSpec),
-               CommandChunkValidationStatus::InvalidConstantRange,
+  expectStatus(makeChunk(constantSpec), CommandChunkValidationStatus::InvalidConstantRange,
                "constant register overflow rejects");
 
   auto upHeader = directDrawHeader();
@@ -551,10 +533,8 @@ void testConstantUpAndPaddingRejects() {
   boolPayload.resize(sizeof(boolConst) + sizeof(std::uint32_t));
   D9CCommandChunkWirePresent present{};
   const std::array records = {
-      RecordSpec{.type = D9C_COMMAND_RECORD_SET_VS_CONST_B,
-                 .payload = boolPayload},
-      RecordSpec{.type = D9C_COMMAND_RECORD_PRESENT,
-                 .payload = bytesOf(present)},
+      RecordSpec{.type = D9C_COMMAND_RECORD_SET_VS_CONST_B, .payload = boolPayload},
+      RecordSpec{.type = D9C_COMMAND_RECORD_PRESENT, .payload = bytesOf(present)},
   };
   auto padding = makeChunk(records);
   check(padding.record(1u).payloadOffset > padding.record(0u).payloadSize,
@@ -576,20 +556,18 @@ void testFailedValidationDoesNotPublishViewOrAllocatePerRecord() {
   CommandChunkValidationScratch scratch;
   check(fixture.validate(&view).valid(), "warm-up validation succeeds");
   const auto capacity = scratch.referencedHandles.capacity();
-  const auto result = validateCommandChunk(fixture.bytes, fixture.envelope,
-                                             &view, scratch);
+  const auto result = validateCommandChunk(fixture.bytes, fixture.envelope, &view, scratch);
   check(result.valid(), "explicit reusable scratch validates");
   const auto warmedCapacity = scratch.referencedHandles.capacity();
   check(warmedCapacity >= capacity, "scratch capacity is retained");
-  check(validateCommandChunk(fixture.bytes, fixture.envelope, &view, scratch)
-            .valid() &&
+  check(validateCommandChunk(fixture.bytes, fixture.envelope, &view, scratch).valid() &&
             scratch.referencedHandles.capacity() == warmedCapacity,
         "warm validation reuses one chunk-level scratch allocation");
 
   auto invalid = fixture;
   invalid.handle(0u).generation = 0u;
-  check(!invalid.validate(&view).valid() && view.records.empty() &&
-            view.handles.empty() && view.payloadArena.empty(),
+  check(!invalid.validate(&view).valid() && view.records.empty() && view.handles.empty() &&
+            view.payloadArena.empty(),
         "failed whole-chunk validation publishes no partial view");
 }
 
@@ -602,10 +580,8 @@ void testPrevalidatedViewReconstruction() {
   const auto fixture = makeChunk(spec);
   ImportedChunkView validated;
   ImportedChunkView reconstructed;
-  check(fixture.validate(&validated).valid(),
-        "prevalidated-view fixture validates");
-  check(importPrevalidatedCommandChunk(
-            fixture.bytes, fixture.envelope, reconstructed),
+  check(fixture.validate(&validated).valid(), "prevalidated-view fixture validates");
+  check(importPrevalidatedCommandChunk(fixture.bytes, fixture.envelope, reconstructed),
         "validated immutable blob reconstructs a view");
   check(reconstructed.records.data() == validated.records.data() &&
             reconstructed.records.size() == validated.records.size() &&
@@ -617,52 +593,40 @@ void testPrevalidatedViewReconstruction() {
 
   auto wrongEnvelope = fixture.envelope;
   ++wrongEnvelope.recordCount;
-  check(!importPrevalidatedCommandChunk(
-            fixture.bytes, wrongEnvelope, reconstructed) &&
+  check(!importPrevalidatedCommandChunk(fixture.bytes, wrongEnvelope, reconstructed) &&
             reconstructed.empty(),
         "outer count drift cannot reconstruct a prevalidated view");
   check(!importPrevalidatedCommandChunk(
-            std::span<const std::byte>(fixture.bytes).first(
-                fixture.bytes.size() - 1u),
+            std::span<const std::byte>(fixture.bytes).first(fixture.bytes.size() - 1u),
             fixture.envelope, reconstructed) &&
             reconstructed.empty(),
         "truncated storage cannot reconstruct a prevalidated view");
 }
 
 D9CWireHandle wireHandle(const void* value) {
-  const auto bits = static_cast<std::uint64_t>(
-      reinterpret_cast<std::uintptr_t>(value));
-  return D9CWireHandle{static_cast<std::uint32_t>(bits),
-                       static_cast<std::uint32_t>(bits >> 32u)};
+  const auto bits = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(value));
+  return D9CWireHandle{static_cast<std::uint32_t>(bits), static_cast<std::uint32_t>(bits >> 32u)};
 }
 
-void makeSegmentedParts(
-    const ChunkFixture& contiguous,
-    std::vector<std::byte>& records,
-    std::vector<std::byte>& handles,
-    std::vector<std::byte>& payload,
-    D9CCommandChunkSegmentedTransportV1& transport) {
+void makeSegmentedParts(const ChunkFixture& contiguous, std::vector<std::byte>& records,
+                        std::vector<std::byte>& handles, std::vector<std::byte>& payload,
+                        D9CCommandChunkSegmentedTransportV1& transport) {
   const auto& header = contiguous.header();
-  const auto recordBytes = static_cast<std::size_t>(header.recordCount) *
-                           sizeof(D9CCommandChunkWireRecordHeader);
-  const auto handleBytes = static_cast<std::size_t>(header.handleCount) *
-                           sizeof(D9CCommandChunkWireHandleEntry);
+  const auto recordBytes =
+      static_cast<std::size_t>(header.recordCount) * sizeof(D9CCommandChunkWireRecordHeader);
+  const auto handleBytes =
+      static_cast<std::size_t>(header.handleCount) * sizeof(D9CCommandChunkWireHandleEntry);
   records.resize(recordBytes);
   handles.resize(handleBytes);
   payload.resize(header.payloadArenaSize);
   if (!records.empty()) {
-    std::memcpy(records.data(), contiguous.bytes.data() +
-                                      header.recordTableOffset,
-                records.size());
+    std::memcpy(records.data(), contiguous.bytes.data() + header.recordTableOffset, records.size());
   }
   if (!handles.empty()) {
-    std::memcpy(handles.data(), contiguous.bytes.data() +
-                                      header.handleTableOffset,
-                handles.size());
+    std::memcpy(handles.data(), contiguous.bytes.data() + header.handleTableOffset, handles.size());
   }
   if (!payload.empty()) {
-    std::memcpy(payload.data(), contiguous.bytes.data() +
-                                      header.payloadArenaOffset,
+    std::memcpy(payload.data(), contiguous.bytes.data() + header.payloadArenaOffset,
                 payload.size());
   }
   transport = {};
@@ -680,10 +644,11 @@ void testSegmentedTransportSharesCanonicalValidation() {
   const RecordSpec spec{
       .type = D9C_COMMAND_RECORD_UPDATE_TEXTURE,
       .payload = bytesOf(update),
-      .handles = {
-          handle(D9C_CHUNK_HANDLE_KIND_TEXTURE, 0x810000001ull),
-          handle(D9C_CHUNK_HANDLE_KIND_TEXTURE, 0x810000002ull),
-      },
+      .handles =
+          {
+              handle(D9C_CHUNK_HANDLE_KIND_TEXTURE, 0x810000001ull),
+              handle(D9C_CHUNK_HANDLE_KIND_TEXTURE, 0x810000002ull),
+          },
   };
   const auto contiguous = makeChunk(spec);
   std::vector<std::byte> records;
@@ -698,9 +663,8 @@ void testSegmentedTransportSharesCanonicalValidation() {
   const auto handleBytes = std::span<const std::byte>(handles);
   const auto payloadBytes = std::span<const std::byte>(payload);
   ImportedChunkView view;
-  check(validateSegmentedCommandChunk(
-            segmented, recordBytes, handleBytes, payloadBytes,
-            contiguous.envelope, &view)
+  check(validateSegmentedCommandChunk(segmented, recordBytes, handleBytes, payloadBytes,
+                                      contiguous.envelope, &view)
             .valid(),
         "segmented regions share canonical semantic validation");
   check(view.records.size() == 1u && view.handles.size() == 2u &&
@@ -709,17 +673,15 @@ void testSegmentedTransportSharesCanonicalValidation() {
 
   auto wrongBytes = segmented;
   ++wrongBytes.recordBytes;
-  check(validateSegmentedCommandChunk(
-            wrongBytes, recordBytes, handleBytes, payloadBytes,
-            contiguous.envelope)
-            .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
+  check(validateSegmentedCommandChunk(wrongBytes, recordBytes, handleBytes, payloadBytes,
+                                      contiguous.envelope)
+                .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
         "segmented live table byte count is exact");
   auto wrongOffset = segmented;
   ++wrongOffset.header.payloadArenaOffset;
-  check(validateSegmentedCommandChunk(
-            wrongOffset, recordBytes, handleBytes, payloadBytes,
-            contiguous.envelope)
-            .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
+  check(validateSegmentedCommandChunk(wrongOffset, recordBytes, handleBytes, payloadBytes,
+                                      contiguous.envelope)
+                .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
         "segmented virtual offsets retain canonical alignment gaps");
 }
 
@@ -728,10 +690,11 @@ void testSegmentedEnvelopeValidation() {
   const RecordSpec spec{
       .type = D9C_COMMAND_RECORD_UPDATE_TEXTURE,
       .payload = bytesOf(update),
-      .handles = {
-          handle(D9C_CHUNK_HANDLE_KIND_TEXTURE, 0x820000001ull),
-          handle(D9C_CHUNK_HANDLE_KIND_TEXTURE, 0x820000002ull),
-      },
+      .handles =
+          {
+              handle(D9C_CHUNK_HANDLE_KIND_TEXTURE, 0x820000001ull),
+              handle(D9C_CHUNK_HANDLE_KIND_TEXTURE, 0x820000002ull),
+          },
   };
   const auto contiguous = makeChunk(spec);
   std::vector<std::byte> records;
@@ -742,205 +705,190 @@ void testSegmentedEnvelopeValidation() {
   const auto recordBytes = std::span<const std::byte>(records);
   const auto handleBytes = std::span<const std::byte>(handles);
   const auto payloadBytes = std::span<const std::byte>(payload);
-  check(validateSegmentedCommandChunkEnvelope(
-            segmented, recordBytes, handleBytes, payloadBytes,
-            contiguous.envelope)
+  check(validateSegmentedCommandChunkEnvelope(segmented, recordBytes, handleBytes, payloadBytes,
+                                              contiguous.envelope)
             .valid(),
         "segmented envelope accepts canonical metadata and live spans");
 
   auto wrongRecordCount = segmented;
   ++wrongRecordCount.header.recordCount;
-  check(validateSegmentedCommandChunkEnvelope(
-            wrongRecordCount, recordBytes, handleBytes, payloadBytes,
-            contiguous.envelope)
-            .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
+  check(validateSegmentedCommandChunkEnvelope(wrongRecordCount, recordBytes, handleBytes,
+                                              payloadBytes, contiguous.envelope)
+                .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
         "segmented envelope checks the wire record count");
   auto wrongHandleCount = segmented;
   ++wrongHandleCount.header.handleCount;
-  check(validateSegmentedCommandChunkEnvelope(
-            wrongHandleCount, recordBytes, handleBytes, payloadBytes,
-            contiguous.envelope)
-            .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
+  check(validateSegmentedCommandChunkEnvelope(wrongHandleCount, recordBytes, handleBytes,
+                                              payloadBytes, contiguous.envelope)
+                .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
         "segmented envelope checks the wire handle count");
   auto wrongEnvelopeRecordCount = segmented;
   auto wrongEnvelope = contiguous.envelope;
   ++wrongEnvelope.recordCount;
-  check(validateSegmentedCommandChunkEnvelope(
-            wrongEnvelopeRecordCount, recordBytes, handleBytes, payloadBytes,
-            wrongEnvelope)
-            .status == CommandChunkValidationStatus::OuterCountMismatch,
+  check(validateSegmentedCommandChunkEnvelope(wrongEnvelopeRecordCount, recordBytes, handleBytes,
+                                              payloadBytes, wrongEnvelope)
+                .status == CommandChunkValidationStatus::OuterCountMismatch,
         "segmented envelope checks the producer envelope record count");
   auto wrongEnvelopeHandleCount = segmented;
   auto handleCountEnvelope = contiguous.envelope;
   ++handleCountEnvelope.handleCount;
-  check(validateSegmentedCommandChunkEnvelope(
-            wrongEnvelopeHandleCount, recordBytes, handleBytes, payloadBytes,
-            handleCountEnvelope)
-            .status == CommandChunkValidationStatus::OuterCountMismatch,
+  check(validateSegmentedCommandChunkEnvelope(wrongEnvelopeHandleCount, recordBytes, handleBytes,
+                                              payloadBytes, handleCountEnvelope)
+                .status == CommandChunkValidationStatus::OuterCountMismatch,
         "segmented envelope checks the producer envelope handle count");
   auto wrongRecordBytes = segmented;
   ++wrongRecordBytes.recordBytes;
-  check(validateSegmentedCommandChunkEnvelope(
-            wrongRecordBytes, recordBytes, handleBytes, payloadBytes,
-            contiguous.envelope)
-            .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
+  check(validateSegmentedCommandChunkEnvelope(wrongRecordBytes, recordBytes, handleBytes,
+                                              payloadBytes, contiguous.envelope)
+                .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
         "segmented envelope checks the record role extent");
   auto wrongHandleBytes = segmented;
   ++wrongHandleBytes.handleBytes;
-  check(validateSegmentedCommandChunkEnvelope(
-            wrongHandleBytes, recordBytes, handleBytes, payloadBytes,
-            contiguous.envelope)
-            .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
+  check(validateSegmentedCommandChunkEnvelope(wrongHandleBytes, recordBytes, handleBytes,
+                                              payloadBytes, contiguous.envelope)
+                .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
         "segmented envelope checks the handle role extent");
   auto wrongPayloadBytes = segmented;
   ++wrongPayloadBytes.payloadBytes;
-  check(validateSegmentedCommandChunkEnvelope(
-            wrongPayloadBytes, recordBytes, handleBytes, payloadBytes,
-            contiguous.envelope)
-            .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
+  check(validateSegmentedCommandChunkEnvelope(wrongPayloadBytes, recordBytes, handleBytes,
+                                              payloadBytes, contiguous.envelope)
+                .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
         "segmented envelope checks the payload role extent");
   auto wrongPayloadArenaSize = segmented;
   ++wrongPayloadArenaSize.header.payloadArenaSize;
-  check(validateSegmentedCommandChunkEnvelope(
-            wrongPayloadArenaSize, recordBytes, handleBytes, payloadBytes,
-            contiguous.envelope)
-            .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
+  check(validateSegmentedCommandChunkEnvelope(wrongPayloadArenaSize, recordBytes, handleBytes,
+                                              payloadBytes, contiguous.envelope)
+                .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
         "segmented envelope checks the payload arena size");
 
   const auto shortRecords = recordBytes.first(recordBytes.size() - 1u);
-  check(validateSegmentedCommandChunkEnvelope(
-            segmented, shortRecords, handleBytes, payloadBytes,
-            contiguous.envelope)
-            .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
+  check(validateSegmentedCommandChunkEnvelope(segmented, shortRecords, handleBytes, payloadBytes,
+                                              contiguous.envelope)
+                .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
         "segmented envelope rejects a short record span");
   const auto shortHandles = handleBytes.first(handleBytes.size() - 1u);
-  check(validateSegmentedCommandChunkEnvelope(
-            segmented, recordBytes, shortHandles, payloadBytes,
-            contiguous.envelope)
-            .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
+  check(validateSegmentedCommandChunkEnvelope(segmented, recordBytes, shortHandles, payloadBytes,
+                                              contiguous.envelope)
+                .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
         "segmented envelope rejects a short handle span");
   const auto shortPayload = payloadBytes.first(payloadBytes.size() - 1u);
-  check(validateSegmentedCommandChunkEnvelope(
-            segmented, recordBytes, handleBytes, shortPayload,
-            contiguous.envelope)
-            .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
+  check(validateSegmentedCommandChunkEnvelope(segmented, recordBytes, handleBytes, shortPayload,
+                                              contiguous.envelope)
+                .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
         "segmented envelope rejects a short payload span");
 
   auto wrongHeaderOffset = segmented;
   ++wrongHeaderOffset.header.handleTableOffset;
-  check(validateSegmentedCommandChunkEnvelope(
-            wrongHeaderOffset, recordBytes, handleBytes, payloadBytes,
-            contiguous.envelope)
-            .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
+  check(validateSegmentedCommandChunkEnvelope(wrongHeaderOffset, recordBytes, handleBytes,
+                                              payloadBytes, contiguous.envelope)
+                .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
         "segmented envelope checks the canonical handle-table offset");
   auto wrongPayloadOffset = segmented;
   ++wrongPayloadOffset.header.payloadArenaOffset;
-  check(validateSegmentedCommandChunkEnvelope(
-            wrongPayloadOffset, recordBytes, handleBytes, payloadBytes,
-            contiguous.envelope)
-            .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
+  check(validateSegmentedCommandChunkEnvelope(wrongPayloadOffset, recordBytes, handleBytes,
+                                              payloadBytes, contiguous.envelope)
+                .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
         "segmented envelope checks the canonical payload offset");
   auto wrongHeaderSize = segmented;
   ++wrongHeaderSize.header.headerSize;
-  check(validateSegmentedCommandChunkEnvelope(
-            wrongHeaderSize, recordBytes, handleBytes, payloadBytes,
-            contiguous.envelope)
-            .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
+  check(validateSegmentedCommandChunkEnvelope(wrongHeaderSize, recordBytes, handleBytes,
+                                              payloadBytes, contiguous.envelope)
+                .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
         "segmented envelope checks the header size");
   auto wrongRecordHeaderSize = segmented;
   ++wrongRecordHeaderSize.header.recordHeaderSize;
-  check(validateSegmentedCommandChunkEnvelope(
-            wrongRecordHeaderSize, recordBytes, handleBytes, payloadBytes,
-            contiguous.envelope)
-            .status == CommandChunkValidationStatus::InvalidHeader,
+  check(validateSegmentedCommandChunkEnvelope(wrongRecordHeaderSize, recordBytes, handleBytes,
+                                              payloadBytes, contiguous.envelope)
+                .status == CommandChunkValidationStatus::InvalidHeader,
         "segmented envelope checks the record-header size");
   auto wrongHandleEntrySize = segmented;
   ++wrongHandleEntrySize.header.handleEntrySize;
-  check(validateSegmentedCommandChunkEnvelope(
-            wrongHandleEntrySize, recordBytes, handleBytes, payloadBytes,
-            contiguous.envelope)
-            .status == CommandChunkValidationStatus::InvalidHeader,
+  check(validateSegmentedCommandChunkEnvelope(wrongHandleEntrySize, recordBytes, handleBytes,
+                                              payloadBytes, contiguous.envelope)
+                .status == CommandChunkValidationStatus::InvalidHeader,
         "segmented envelope checks the handle-entry size");
   auto wrongWireVersion = segmented;
   wrongWireVersion.header.version = 1u;
-  check(validateSegmentedCommandChunkEnvelope(
-            wrongWireVersion, recordBytes, handleBytes, payloadBytes,
-            contiguous.envelope)
-            .status == CommandChunkValidationStatus::OuterVersionMismatch,
+  check(validateSegmentedCommandChunkEnvelope(wrongWireVersion, recordBytes, handleBytes,
+                                              payloadBytes, contiguous.envelope)
+                .status == CommandChunkValidationStatus::OuterVersionMismatch,
         "segmented envelope checks the wire version");
   auto wrongEnvelopeVersion = segmented;
   wrongEnvelopeVersion.header.version = D9C_COMMAND_CHUNK_WIRE_VERSION;
   auto versionEnvelope = contiguous.envelope;
   versionEnvelope.version = 1u;
-  check(validateSegmentedCommandChunkEnvelope(
-            wrongEnvelopeVersion, recordBytes, handleBytes, payloadBytes,
-            versionEnvelope)
-            .status == CommandChunkValidationStatus::OuterVersionMismatch,
+  check(validateSegmentedCommandChunkEnvelope(wrongEnvelopeVersion, recordBytes, handleBytes,
+                                              payloadBytes, versionEnvelope)
+                .status == CommandChunkValidationStatus::OuterVersionMismatch,
         "segmented envelope checks the envelope version");
 
   auto wrongHeaderReserved = segmented;
   wrongHeaderReserved.header.reserved0 = 1u;
-  check(validateSegmentedCommandChunkEnvelope(
-            wrongHeaderReserved, recordBytes, handleBytes, payloadBytes,
-            contiguous.envelope)
-            .status == CommandChunkValidationStatus::NonZeroReserved,
+  check(validateSegmentedCommandChunkEnvelope(wrongHeaderReserved, recordBytes, handleBytes,
+                                              payloadBytes, contiguous.envelope)
+                .status == CommandChunkValidationStatus::NonZeroReserved,
         "segmented envelope checks header reserved fields");
   auto wrongRoleReserved = segmented;
   wrongRoleReserved.payloadReserved = 1u;
-  check(validateSegmentedCommandChunkEnvelope(
-            wrongRoleReserved, recordBytes, handleBytes, payloadBytes,
-            contiguous.envelope)
-            .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
+  check(validateSegmentedCommandChunkEnvelope(wrongRoleReserved, recordBytes, handleBytes,
+                                              payloadBytes, contiguous.envelope)
+                .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
         "segmented envelope checks role reserved fields");
 
   struct MetadataMutation {
     std::string_view name;
-    void (*mutate)(D9CCommandChunkSegmentedTransportV1&,
-                   CommandChunkEnvelope&);
+    void (*mutate)(D9CCommandChunkSegmentedTransportV1&, CommandChunkEnvelope&);
     CommandChunkValidationStatus status;
   };
   const std::array<MetadataMutation, 8u> metadataMutations{{
       {"envelope-record-count",
-       [](D9CCommandChunkSegmentedTransportV1&,
-          CommandChunkEnvelope& value) { ++value.recordCount; },
+       [](D9CCommandChunkSegmentedTransportV1&, CommandChunkEnvelope& value) {
+         ++value.recordCount;
+       },
        CommandChunkValidationStatus::OuterCountMismatch},
       {"envelope-handle-count",
-       [](D9CCommandChunkSegmentedTransportV1&,
-          CommandChunkEnvelope& value) { ++value.handleCount; },
+       [](D9CCommandChunkSegmentedTransportV1&, CommandChunkEnvelope& value) {
+         ++value.handleCount;
+       },
        CommandChunkValidationStatus::OuterCountMismatch},
       {"header-reserved-0",
-       [](D9CCommandChunkSegmentedTransportV1& value,
-          CommandChunkEnvelope&) { value.header.reserved0 = 1u; },
+       [](D9CCommandChunkSegmentedTransportV1& value, CommandChunkEnvelope&) {
+         value.header.reserved0 = 1u;
+       },
        CommandChunkValidationStatus::NonZeroReserved},
       {"header-reserved-1",
-       [](D9CCommandChunkSegmentedTransportV1& value,
-          CommandChunkEnvelope&) { value.header.reserved1 = 1u; },
+       [](D9CCommandChunkSegmentedTransportV1& value, CommandChunkEnvelope&) {
+         value.header.reserved1 = 1u;
+       },
        CommandChunkValidationStatus::NonZeroReserved},
       {"record-reserved",
-       [](D9CCommandChunkSegmentedTransportV1& value,
-          CommandChunkEnvelope&) { value.recordReserved = 1u; },
+       [](D9CCommandChunkSegmentedTransportV1& value, CommandChunkEnvelope&) {
+         value.recordReserved = 1u;
+       },
        CommandChunkValidationStatus::NonCanonicalChunkLayout},
       {"handle-reserved",
-       [](D9CCommandChunkSegmentedTransportV1& value,
-          CommandChunkEnvelope&) { value.handleReserved = 1u; },
+       [](D9CCommandChunkSegmentedTransportV1& value, CommandChunkEnvelope&) {
+         value.handleReserved = 1u;
+       },
        CommandChunkValidationStatus::NonCanonicalChunkLayout},
       {"payload-reserved",
-       [](D9CCommandChunkSegmentedTransportV1& value,
-          CommandChunkEnvelope&) { value.payloadReserved = 1u; },
+       [](D9CCommandChunkSegmentedTransportV1& value, CommandChunkEnvelope&) {
+         value.payloadReserved = 1u;
+       },
        CommandChunkValidationStatus::NonCanonicalChunkLayout},
       {"record-table-offset",
-       [](D9CCommandChunkSegmentedTransportV1& value,
-          CommandChunkEnvelope&) { ++value.header.recordTableOffset; },
+       [](D9CCommandChunkSegmentedTransportV1& value, CommandChunkEnvelope&) {
+         ++value.header.recordTableOffset;
+       },
        CommandChunkValidationStatus::NonCanonicalChunkLayout},
   }};
   for (const auto& mutation : metadataMutations) {
     auto candidate = segmented;
     auto candidateEnvelope = contiguous.envelope;
     mutation.mutate(candidate, candidateEnvelope);
-    check(validateSegmentedCommandChunkEnvelope(
-              candidate, recordBytes, handleBytes, payloadBytes,
-              candidateEnvelope)
-              .status == mutation.status,
+    check(validateSegmentedCommandChunkEnvelope(candidate, recordBytes, handleBytes, payloadBytes,
+                                                candidateEnvelope)
+                  .status == mutation.status,
           mutation.name);
   }
 
@@ -953,9 +901,8 @@ void testSegmentedEnvelopeValidation() {
   };
   auto qualifiedEnvelope = contiguous.envelope;
   qualifiedEnvelope.producerIdentity = qualifiedIdentity.producerIdentity;
-  check(validateSegmentedCommandChunkEnvelope(
-            qualifiedIdentity, recordBytes, handleBytes, payloadBytes,
-            qualifiedEnvelope)
+  check(validateSegmentedCommandChunkEnvelope(qualifiedIdentity, recordBytes, handleBytes,
+                                              payloadBytes, qualifiedEnvelope)
             .valid(),
         "segmented envelope accepts a matching source-qualified identity");
 
@@ -975,23 +922,21 @@ void testSegmentedEnvelopeValidation() {
   std::vector<std::byte> zeroHandles;
   std::vector<std::byte> zeroPayload;
   D9CCommandChunkSegmentedTransportV1 zeroRoleTransport{};
-  makeSegmentedParts(zeroRoleChunk, zeroRecords, zeroHandles, zeroPayload,
-                     zeroRoleTransport);
+  makeSegmentedParts(zeroRoleChunk, zeroRecords, zeroHandles, zeroPayload, zeroRoleTransport);
   zeroRoleTransport.handles = {};
   zeroRoleTransport.handleBytes = 0u;
-  check(validateSegmentedCommandChunkEnvelope(
-            zeroRoleTransport, std::span<const std::byte>(zeroRecords),
-            std::span<const std::byte>{}, std::span<const std::byte>(zeroPayload),
-            zeroRoleChunk.envelope)
-            .valid(),
-        "segmented envelope accepts a null token for a zero-length role");
+  check(
+      validateSegmentedCommandChunkEnvelope(
+          zeroRoleTransport, std::span<const std::byte>(zeroRecords), std::span<const std::byte>{},
+          std::span<const std::byte>(zeroPayload), zeroRoleChunk.envelope)
+          .valid(),
+      "segmented envelope accepts a null token for a zero-length role");
 
   auto invalidIdentity = segmented;
   invalidIdentity.producerIdentity.firstEventOrdinal = 1u;
-  check(validateSegmentedCommandChunkEnvelope(
-            invalidIdentity, recordBytes, handleBytes, payloadBytes,
-            contiguous.envelope)
-            .status == CommandChunkValidationStatus::InvalidSourceIdentity,
+  check(validateSegmentedCommandChunkEnvelope(invalidIdentity, recordBytes, handleBytes,
+                                              payloadBytes, contiguous.envelope)
+                .status == CommandChunkValidationStatus::InvalidSourceIdentity,
         "segmented envelope rejects an incomplete producer identity");
   auto mismatchedIdentity = segmented;
   mismatchedIdentity.producerIdentity = {
@@ -1002,48 +947,42 @@ void testSegmentedEnvelopeValidation() {
   };
   auto identityEnvelope = contiguous.envelope;
   identityEnvelope.producerIdentity = {};
-  check(validateSegmentedCommandChunkEnvelope(
-            mismatchedIdentity, recordBytes, handleBytes, payloadBytes,
-            identityEnvelope)
-            .status == CommandChunkValidationStatus::InvalidSourceIdentity,
+  check(validateSegmentedCommandChunkEnvelope(mismatchedIdentity, recordBytes, handleBytes,
+                                              payloadBytes, identityEnvelope)
+                .status == CommandChunkValidationStatus::InvalidSourceIdentity,
         "segmented envelope rejects a producer identity mismatch");
 
   auto unalignedStorage = std::vector<std::byte>(records.size() + 1u);
   std::memcpy(unalignedStorage.data() + 1u, records.data(), records.size());
   check(validateSegmentedCommandChunkEnvelope(
-            segmented,
-            std::span<const std::byte>(unalignedStorage).subspan(1u),
-            handleBytes, payloadBytes, contiguous.envelope)
-            .status == CommandChunkValidationStatus::InvalidAlignment,
+            segmented, std::span<const std::byte>(unalignedStorage).subspan(1u), handleBytes,
+            payloadBytes, contiguous.envelope)
+                .status == CommandChunkValidationStatus::InvalidAlignment,
         "segmented envelope checks live record-span alignment");
   auto unalignedHandles = std::vector<std::byte>(handles.size() + 1u);
   std::memcpy(unalignedHandles.data() + 1u, handles.data(), handles.size());
   check(validateSegmentedCommandChunkEnvelope(
-            segmented, recordBytes,
-            std::span<const std::byte>(unalignedHandles).subspan(1u),
+            segmented, recordBytes, std::span<const std::byte>(unalignedHandles).subspan(1u),
             payloadBytes, contiguous.envelope)
-            .status == CommandChunkValidationStatus::InvalidAlignment,
+                .status == CommandChunkValidationStatus::InvalidAlignment,
         "segmented envelope checks live handle-span alignment");
   auto unalignedPayload = std::vector<std::byte>(payload.size() + 1u);
   std::memcpy(unalignedPayload.data() + 1u, payload.data(), payload.size());
   check(validateSegmentedCommandChunkEnvelope(
             segmented, recordBytes, handleBytes,
-            std::span<const std::byte>(unalignedPayload).subspan(1u),
-            contiguous.envelope)
-            .status == CommandChunkValidationStatus::InvalidAlignment,
+            std::span<const std::byte>(unalignedPayload).subspan(1u), contiguous.envelope)
+                .status == CommandChunkValidationStatus::InvalidAlignment,
         "segmented envelope checks live payload-span alignment");
   auto oversized = segmented;
-  oversized.header.payloadArenaSize =
-      D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES;
+  oversized.header.payloadArenaSize = D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES;
   oversized.payloadBytes = oversized.header.payloadArenaSize;
   const std::vector<std::byte> oversizedPayloadStorage(
       static_cast<std::size_t>(oversized.payloadBytes));
-  const auto oversizedPayload = std::span<const std::byte>(
-      oversizedPayloadStorage.data(), oversizedPayloadStorage.size());
-  check(validateSegmentedCommandChunkEnvelope(
-            oversized, recordBytes, handleBytes, oversizedPayload,
-            contiguous.envelope)
-            .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
+  const auto oversizedPayload =
+      std::span<const std::byte>(oversizedPayloadStorage.data(), oversizedPayloadStorage.size());
+  check(validateSegmentedCommandChunkEnvelope(oversized, recordBytes, handleBytes, oversizedPayload,
+                                              contiguous.envelope)
+                .status == CommandChunkValidationStatus::NonCanonicalChunkLayout,
         "segmented envelope bounds the checked virtual total");
 
   auto malformedBody = segmented;
@@ -1051,15 +990,13 @@ void testSegmentedEnvelopeValidation() {
   std::memcpy(&malformedUpdate, payload.data(), sizeof(malformedUpdate));
   malformedUpdate.dstHandleIndex = 2u;
   std::memcpy(payload.data(), &malformedUpdate, sizeof(malformedUpdate));
-  check(validateSegmentedCommandChunkEnvelope(
-            malformedBody, recordBytes, handleBytes, payloadBytes,
-            contiguous.envelope)
+  check(validateSegmentedCommandChunkEnvelope(malformedBody, recordBytes, handleBytes, payloadBytes,
+                                              contiguous.envelope)
             .valid(),
         "segmented envelope does not inspect semantic record bodies");
-  check(validateSegmentedCommandChunk(
-            malformedBody, recordBytes, handleBytes, payloadBytes,
-            contiguous.envelope)
-            .status == CommandChunkValidationStatus::InvalidHandleReference,
+  check(validateSegmentedCommandChunk(malformedBody, recordBytes, handleBytes, payloadBytes,
+                                      contiguous.envelope)
+                .status == CommandChunkValidationStatus::InvalidHandleReference,
         "full segmented validation rejects the malformed record body");
 }
 
@@ -1078,8 +1015,7 @@ void testSegmentedEnvelopeDoesNotReadRoleSpans() {
 
     explicit NoAccessPage(std::size_t pageSizeIn) : size(pageSizeIn) {
 #if defined(MAP_ANONYMOUS)
-      address = mmap(nullptr, size, PROT_NONE,
-                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+      address = mmap(nullptr, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 #else
       address = mmap(nullptr, size, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
 #endif
@@ -1095,30 +1031,29 @@ void testSegmentedEnvelopeDoesNotReadRoleSpans() {
   const RecordSpec spec{
       .type = D9C_COMMAND_RECORD_UPDATE_TEXTURE,
       .payload = bytesOf(update),
-      .handles = {
-          handle(D9C_CHUNK_HANDLE_KIND_TEXTURE, 0x830000001ull),
-          handle(D9C_CHUNK_HANDLE_KIND_TEXTURE, 0x830000002ull),
-      },
+      .handles =
+          {
+              handle(D9C_CHUNK_HANDLE_KIND_TEXTURE, 0x830000001ull),
+              handle(D9C_CHUNK_HANDLE_KIND_TEXTURE, 0x830000002ull),
+          },
   };
   const auto contiguous = makeChunk(spec);
   const auto& header = contiguous.header();
-  const auto recordBytes = static_cast<std::size_t>(header.recordCount) *
-                           sizeof(D9CCommandChunkWireRecordHeader);
-  const auto handleBytes = static_cast<std::size_t>(header.handleCount) *
-                           sizeof(D9CCommandChunkWireHandleEntry);
-  check(recordBytes <= pageSize && handleBytes <= pageSize &&
-            header.payloadArenaSize <= pageSize,
+  const auto recordBytes =
+      static_cast<std::size_t>(header.recordCount) * sizeof(D9CCommandChunkWireRecordHeader);
+  const auto handleBytes =
+      static_cast<std::size_t>(header.handleCount) * sizeof(D9CCommandChunkWireHandleEntry);
+  check(recordBytes <= pageSize && handleBytes <= pageSize && header.payloadArenaSize <= pageSize,
         "role extents fit in protected pages");
   NoAccessPage recordsPage(pageSize);
   NoAccessPage handlesPage(pageSize);
   NoAccessPage payloadPage(pageSize);
-  const auto records = std::span<const std::byte>(
-      static_cast<const std::byte*>(recordsPage.address), recordBytes);
-  const auto handles = std::span<const std::byte>(
-      static_cast<const std::byte*>(handlesPage.address), handleBytes);
+  const auto records =
+      std::span<const std::byte>(static_cast<const std::byte*>(recordsPage.address), recordBytes);
+  const auto handles =
+      std::span<const std::byte>(static_cast<const std::byte*>(handlesPage.address), handleBytes);
   const auto payload = std::span<const std::byte>(
-      static_cast<const std::byte*>(payloadPage.address),
-      header.payloadArenaSize);
+      static_cast<const std::byte*>(payloadPage.address), header.payloadArenaSize);
   D9CCommandChunkSegmentedTransportV1 transport{};
   transport.header = header;
   transport.records = wireHandle(recordsPage.address);
@@ -1127,8 +1062,8 @@ void testSegmentedEnvelopeDoesNotReadRoleSpans() {
   transport.handleBytes = static_cast<std::uint32_t>(handleBytes);
   transport.payload = wireHandle(payloadPage.address);
   transport.payloadBytes = header.payloadArenaSize;
-  check(validateSegmentedCommandChunkEnvelope(
-            transport, records, handles, payload, contiguous.envelope)
+  check(validateSegmentedCommandChunkEnvelope(transport, records, handles, payload,
+                                              contiguous.envelope)
             .valid(),
         "segmented envelope validates protected role spans without reading them");
 #endif
@@ -1142,9 +1077,8 @@ struct RejectObservers {
   std::uint32_t refcountChanges = 0u;
 
   bool untouched() const noexcept {
-    return registryRetains == 0u && stateMutations == 0u &&
-           submissions == 0u && queryCallbacks == 0u &&
-           refcountChanges == 0u;
+    return registryRetains == 0u && stateMutations == 0u && submissions == 0u &&
+           queryCallbacks == 0u && refcountChanges == 0u;
   }
 };
 
@@ -1154,10 +1088,8 @@ struct MutationCase {
   std::function<void(ChunkFixture&)> mutate;
 };
 
-void expectRejectedWithoutSideEffects(const ChunkFixture& fixture,
-                                      const MutationCase& mutation,
-                                      std::uint32_t seed,
-                                      std::uint32_t ordinal) {
+void expectRejectedWithoutSideEffects(const ChunkFixture& fixture, const MutationCase& mutation,
+                                      std::uint32_t seed, std::uint32_t ordinal) {
   RejectObservers observers;
   ImportedChunkView view;
   const auto result = fixture.validate(&view);
@@ -1168,17 +1100,12 @@ void expectRejectedWithoutSideEffects(const ChunkFixture& fixture,
     ++observers.queryCallbacks;
     ++observers.refcountChanges;
   }
-  if (result.status != mutation.status || !observers.untouched() ||
-      !view.records.empty() || !view.handles.empty() ||
-      !view.payloadArena.empty()) {
-    throw TestFailure(
-        "mutation reject mismatch: seed=" + std::to_string(seed) +
-        " ordinal=" + std::to_string(ordinal) +
-        " case=" + std::string(mutation.name) +
-        " expected=" +
-        std::to_string(static_cast<std::uint32_t>(mutation.status)) +
-        " actual=" +
-        std::to_string(static_cast<std::uint32_t>(result.status)));
+  if (result.status != mutation.status || !observers.untouched() || !view.records.empty() ||
+      !view.handles.empty() || !view.payloadArena.empty()) {
+    throw TestFailure("mutation reject mismatch: seed=" + std::to_string(seed) + " ordinal=" +
+                      std::to_string(ordinal) + " case=" + std::string(mutation.name) +
+                      " expected=" + std::to_string(static_cast<std::uint32_t>(mutation.status)) +
+                      " actual=" + std::to_string(static_cast<std::uint32_t>(result.status)));
   }
 }
 
@@ -1196,37 +1123,28 @@ void testTableAndSeededMalformedPropertyCorpus() {
   };
   const RecordSpec spec{
       .type = D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
-      .payload = makeDrawPayload(directDrawHeader(),
-                                 std::span(&textureSection, 1u)),
+      .payload = makeDrawPayload(directDrawHeader(), std::span(&textureSection, 1u)),
       .handles = {handle(D9C_CHUNK_HANDLE_KIND_TEXTURE, 0x700000001ull)},
   };
   const auto valid = makeChunk(spec);
   check(valid.validate().valid(), "property corpus base chunk validates");
 
-  const auto drawAt = [](ChunkFixture& fixture)
-      -> D9CCommandChunkWireDrawHeader& {
+  const auto drawAt = [](ChunkFixture& fixture) -> D9CCommandChunkWireDrawHeader& {
     return at<D9CCommandChunkWireDrawHeader>(
-        fixture.bytes,
-        fixture.header().payloadArenaOffset + fixture.record(0u).payloadOffset);
+        fixture.bytes, fixture.header().payloadArenaOffset + fixture.record(0u).payloadOffset);
   };
-  const auto descAt = [](ChunkFixture& fixture)
-      -> D9CCommandChunkWireSectionDesc& {
+  const auto descAt = [](ChunkFixture& fixture) -> D9CCommandChunkWireSectionDesc& {
     return at<D9CCommandChunkWireSectionDesc>(
-        fixture.bytes,
-        fixture.header().payloadArenaOffset + fixture.record(0u).payloadOffset +
-            sizeof(D9CCommandChunkWireDrawHeader));
+        fixture.bytes, fixture.header().payloadArenaOffset + fixture.record(0u).payloadOffset +
+                           sizeof(D9CCommandChunkWireDrawHeader));
   };
-  const auto textureAt = [](ChunkFixture& fixture)
-      -> D9CCommandChunkWireTextureBinding& {
-    const auto payloadStart = fixture.header().payloadArenaOffset +
-                              fixture.record(0u).payloadOffset;
+  const auto textureAt = [](ChunkFixture& fixture) -> D9CCommandChunkWireTextureBinding& {
+    const auto payloadStart =
+        fixture.header().payloadArenaOffset + fixture.record(0u).payloadOffset;
     const auto offset = at<D9CCommandChunkWireSectionDesc>(
-                            fixture.bytes,
-                            payloadStart +
-                                sizeof(D9CCommandChunkWireDrawHeader))
+                            fixture.bytes, payloadStart + sizeof(D9CCommandChunkWireDrawHeader))
                             .payloadOffset;
-    return at<D9CCommandChunkWireTextureBinding>(fixture.bytes,
-                                                   payloadStart + offset);
+    return at<D9CCommandChunkWireTextureBinding>(fixture.bytes, payloadStart + offset);
   };
 
   const std::array<MutationCase, 34> mutations = {{
@@ -1278,9 +1196,7 @@ void testTableAndSeededMalformedPropertyCorpus() {
       {"record-reserved-1", CommandChunkValidationStatus::NonZeroReserved,
        [](ChunkFixture& value) { value.record(0u).reserved1 = 1u; }},
       {"handle-kind", CommandChunkValidationStatus::InvalidHandleEntry,
-       [](ChunkFixture& value) {
-         value.handle(0u).kind = D9C_CHUNK_HANDLE_KIND_QUERY + 1u;
-       }},
+       [](ChunkFixture& value) { value.handle(0u).kind = D9C_CHUNK_HANDLE_KIND_QUERY + 1u; }},
       {"handle-generation", CommandChunkValidationStatus::InvalidHandleEntry,
        [](ChunkFixture& value) { value.handle(0u).generation = 0u; }},
       {"handle-object-id", CommandChunkValidationStatus::InvalidHandleEntry,
@@ -1342,8 +1258,7 @@ int main() {
     testSegmentedEnvelopeDoesNotReadRoleSpans();
     testTableAndSeededMalformedPropertyCorpus();
   } catch (const TestFailure& error) {
-    std::cerr << "chunk_record_validation_spec failed: " << error.what()
-              << '\n';
+    std::cerr << "chunk_record_validation_spec failed: " << error.what() << '\n';
     return EXIT_FAILURE;
   }
   std::cout << "chunk_record_validation_spec passed\n";

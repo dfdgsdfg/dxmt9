@@ -35,8 +35,7 @@ struct PeDecimatedSampleNesting {
   struct Scope {
     PeDecimatedSampleNesting& owner;
     bool sampled;
-    Scope(PeDecimatedSampleNesting& owner, bool sampled) noexcept
-        : owner(owner), sampled(sampled) {
+    Scope(PeDecimatedSampleNesting& owner, bool sampled) noexcept : owner(owner), sampled(sampled) {
       if (sampled) {
         if (owner.activeSamples != 0u) ++owner.nestedSamples;
         ++owner.activeSamples;
@@ -73,13 +72,13 @@ struct PeDecimatedSampleNesting {
 // they cost their parent one clock pair each, which is a known, subtractable
 // constant rather than a hidden whole-instrument echo.
 class PeDecimatedScopeTimer {
- public:
+public:
   // returns true when this event should be timed
-  static bool shouldSample(PeDecimatedScopeStats &s, std::uint32_t n) {
+  static bool shouldSample(PeDecimatedScopeStats& s, std::uint32_t n) {
     ++s.events;
     return n != 0 && (s.events % n) == (s.phaseOffset % n);
   }
-  static void recordSample(PeDecimatedScopeStats &s, std::uint64_t ns) {
+  static void recordSample(PeDecimatedScopeStats& s, std::uint64_t ns) {
     ++s.sampled;
     s.sampledNs += ns;
   }
@@ -99,7 +98,7 @@ class PeDecimatedScopeTimer {
 // clock. Decimation keeps perturbation ~1%; it does nothing for bias, and
 // N-variation cannot expose it because `sampled_ms * N / presents` reduces to
 // `events * (true + bias) / presents`, independent of N.
-inline PeDecimatedScopeStats &peDecimatedNullScopeStats() {
+inline PeDecimatedScopeStats& peDecimatedNullScopeStats() {
   static PeDecimatedScopeStats stats{};
   return stats;
 }
@@ -117,7 +116,7 @@ struct PeDecimatedBucketStats {
     return 5;
   }
   void record(std::uint32_t count, std::uint64_t ns) {
-    auto &b = bucket[bucketFor(count)];
+    auto& b = bucket[bucketFor(count)];
     ++b.sampled;
     b.sampledNs += ns;
   }

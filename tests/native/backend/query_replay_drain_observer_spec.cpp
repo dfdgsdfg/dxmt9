@@ -19,8 +19,7 @@ using EndRecord = dxmt9::d3d9::query_drain_diag::EndRecord;
 using Queue = dxmt9::d3d9::query_drain_diag::QueueSnapshot;
 using Result = dxmt9::d3d9::query_drain_diag::ResultClass;
 
-EndRecord end(std::uint64_t identity, std::uint64_t issue,
-              std::uint64_t epoch, std::uint64_t raw) {
+EndRecord end(std::uint64_t identity, std::uint64_t issue, std::uint64_t epoch, std::uint64_t raw) {
   return {.valid = true,
           .identity = identity,
           .issue = issue,
@@ -36,16 +35,13 @@ void testMapEvictionAndInvalidation() {
   for (std::uint64_t i = 1; i <= ledger.kEndCapacity; ++i)
     ledger.recordEnd(i, 1u, 1u, 2u, i, i);
   ledger.recordEnd(ledger.kEndCapacity + 1u, 1u, 1u, 2u, 999u, 999u);
-  check(ledger.endStats().evictions == 1u,
-        "END map eviction is counted in cold diagnostics");
+  check(ledger.endStats().evictions == 1u, "END map eviction is counted in cold diagnostics");
   check(!ledger.endSnapshot(1u), "bounded END map evicts oldest entry");
   check(ledger.endSnapshot(ledger.kEndCapacity + 1u).has_value(),
         "bounded END map retains newest entry");
   ledger.invalidateEnd(ledger.kEndCapacity + 1u);
-  check(ledger.endStats().invalidations == 1u,
-        "BEGIN invalidation is counted in cold diagnostics");
-  check(!ledger.endSnapshot(ledger.kEndCapacity + 1u),
-        "BEGIN/failure invalidates prior END");
+  check(ledger.endStats().invalidations == 1u, "BEGIN invalidation is counted in cold diagnostics");
+  check(!ledger.endSnapshot(ledger.kEndCapacity + 1u), "BEGIN/failure invalidates prior END");
   ledger.recordEnd(9u, 7u, 3u, 8u, 70u, 700u);
   ledger.recordEnd(9u, 8u, 4u, 8u, 80u, 800u);
   const auto current = ledger.endSnapshot(9u);
@@ -56,62 +52,49 @@ void testMapEvictionAndInvalidation() {
 void testClassification() {
   const auto current = end(11u, 3u, 2u, 30u);
   const Queue empty{};
-  check(dxmt9::d3d9::query_drain_diag::classifyRecords(
-            11u, nullptr, &current, empty, empty, true) ==
-            Result::MissingBeforeAfterEnd,
+  check(dxmt9::d3d9::query_drain_diag::classifyRecords(11u, nullptr, &current, empty, empty,
+                                                       true) == Result::MissingBeforeAfterEnd,
         "post-drain END does not become current-issue authority");
-  check(dxmt9::d3d9::query_drain_diag::classifyRecords(
-            11u, &current, nullptr, empty, empty, true) == Result::NoKnownEnd,
+  check(dxmt9::d3d9::query_drain_diag::classifyRecords(11u, &current, nullptr, empty, empty,
+                                                       true) == Result::NoKnownEnd,
         "missing END remains explicit");
   const auto changed = end(11u, 4u, 2u, 40u);
   const auto wrongIdentity = end(12u, 99u, 9u, 90u);
-  check(dxmt9::d3d9::query_drain_diag::classifyRecords(
-            11u, &wrongIdentity, &current, empty, empty, true) ==
-            Result::MissingBeforeAfterEnd,
+  check(dxmt9::d3d9::query_drain_diag::classifyRecords(11u, &wrongIdentity, &current, empty, empty,
+                                                       true) == Result::MissingBeforeAfterEnd,
         "END from another immutable identity is not evidence");
-  check(dxmt9::d3d9::query_drain_diag::classifyRecords(
-            11u, &current, &changed, empty, empty, true) == Result::EndChanged,
+  check(dxmt9::d3d9::query_drain_diag::classifyRecords(11u, &current, &changed, empty, empty,
+                                                       true) == Result::EndChanged,
         "reissued END is not conflated with the old issue");
-  Queue tail{.queuedCount = 2u,
-             .backOrdinal = 32u,
-             .backOrdinalKnown = true};
-  check(dxmt9::d3d9::query_drain_diag::classifyRecords(
-            11u, &current, &current, tail, empty, true) ==
-            Result::QueuedTailBeforeDrain,
+  Queue tail{.queuedCount = 2u, .backOrdinal = 32u, .backOrdinalKnown = true};
+  check(dxmt9::d3d9::query_drain_diag::classifyRecords(11u, &current, &current, tail, empty,
+                                                       true) == Result::QueuedTailBeforeDrain,
         "FIFO tail already queued before drain is classified");
-  check(dxmt9::d3d9::query_drain_diag::classifyRecords(
-            11u, &current, &current, empty, tail, true) ==
-            Result::QueuedTailAfterDrainOnly,
+  check(dxmt9::d3d9::query_drain_diag::classifyRecords(11u, &current, &current, empty, tail,
+                                                       true) == Result::QueuedTailAfterDrainOnly,
         "newly admitted post-drain tail is kept separate");
-  check(dxmt9::d3d9::query_drain_diag::classifyRecords(
-            11u, &current, &current, empty, empty, true) ==
-            Result::KnownEndNoQueuedTail,
+  check(dxmt9::d3d9::query_drain_diag::classifyRecords(11u, &current, &current, empty, empty,
+                                                       true) == Result::KnownEndNoQueuedTail,
         "stable END with no sampled tail remains qualified");
-  check(dxmt9::d3d9::query_drain_diag::classifyRecords(
-            11u, &current, &current, empty, empty, false) == Result::FailedDrain,
+  check(dxmt9::d3d9::query_drain_diag::classifyRecords(11u, &current, &current, empty, empty,
+                                                       false) == Result::FailedDrain,
         "failed drain can never report a success class");
   const auto noRaw = end(11u, 3u, 2u, 0u);
-  check(dxmt9::d3d9::query_drain_diag::classifyRecords(
-            11u, &noRaw, &noRaw, empty, empty, true) ==
+  check(dxmt9::d3d9::query_drain_diag::classifyRecords(11u, &noRaw, &noRaw, empty, empty, true) ==
             Result::EndKnownNoRawOrdinal,
         "END without raw ordinal remains explicitly unknown");
 }
 
 void testFifoUnknownAndTlsNesting() {
-  Queue queue{.queuedCount = 1u,
-              .frontPlaceholder = true,
-              .backPlaceholder = true,
-              .unknownOrdinal = true};
-  check(!queue.frontOrdinalKnown && !queue.backOrdinalKnown &&
-            queue.unknownOrdinal,
+  Queue queue{
+      .queuedCount = 1u, .frontPlaceholder = true, .backPlaceholder = true, .unknownOrdinal = true};
+  check(!queue.frontOrdinalKnown && !queue.backOrdinalKnown && queue.unknownOrdinal,
         "placeholder FIFO endpoints do not invent ordinals");
   using dxmt9::core::querydiag::ScopedReplayRawOrdinal;
-  check(dxmt9::core::querydiag::replayRawOrdinal() == 0u,
-        "TLS starts clear");
+  check(dxmt9::core::querydiag::replayRawOrdinal() == 0u, "TLS starts clear");
   {
     ScopedReplayRawOrdinal outer(12u);
-    check(dxmt9::core::querydiag::replayRawOrdinal() == 12u,
-          "outer raw ordinal is visible");
+    check(dxmt9::core::querydiag::replayRawOrdinal() == 12u, "outer raw ordinal is visible");
     {
       ScopedReplayRawOrdinal inner(34u);
       check(dxmt9::core::querydiag::replayRawOrdinal() == 34u,
@@ -120,8 +103,7 @@ void testFifoUnknownAndTlsNesting() {
     check(dxmt9::core::querydiag::replayRawOrdinal() == 12u,
           "nested TLS scope restores outer value");
   }
-  check(dxmt9::core::querydiag::replayRawOrdinal() == 0u,
-        "TLS scope restores clear value");
+  check(dxmt9::core::querydiag::replayRawOrdinal() == 0u, "TLS scope restores clear value");
 }
 
 void testBoundedDetailLedger() {
@@ -144,16 +126,14 @@ void testBoundedDetailLedger() {
     ledger.record(detail);
   }
   const auto totals = ledger.totals();
-  check(ledger.detailCount() == ledger.kDetailCapacity &&
-            totals.omittedDetails == 8u && totals.failedDrains == 40u &&
+  check(ledger.detailCount() == ledger.kDetailCapacity && totals.omittedDetails == 8u &&
+            totals.failedDrains == 40u &&
             totals.classes[static_cast<std::size_t>(Result::FailedDrain)] == 40u,
         "detail rows are bounded while aggregate totals remain complete");
-  check(totals.drainNanoseconds == 360u &&
-            totals.beforeQueueBusy == 20u && totals.beforeQueueEmpty == 20u &&
-            totals.beforeQueueBusyNanoseconds == 180u &&
+  check(totals.drainNanoseconds == 360u && totals.beforeQueueBusy == 20u &&
+            totals.beforeQueueEmpty == 20u && totals.beforeQueueBusyNanoseconds == 180u &&
             totals.beforeQueueEmptyNanoseconds == 180u &&
-            totals.classDrainNanoseconds[
-                static_cast<std::size_t>(Result::FailedDrain)] == 360u,
+            totals.classDrainNanoseconds[static_cast<std::size_t>(Result::FailedDrain)] == 360u,
         "durations conserve the same complete populations as call counts");
   const auto details = ledger.details();
   check(details[0].queryIdentity == 21u && details[16].queryIdentity == 1u,

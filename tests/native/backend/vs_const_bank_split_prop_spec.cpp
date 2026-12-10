@@ -100,9 +100,8 @@ void testRandomized10kDrawsEquivalenceAndReduction() {
     const std::uint32_t writes = 1u + static_cast<std::uint32_t>(rng() % 3u);
     for (std::uint32_t w = 0u; w < writes; ++w) {
       const bool hotLow = (rng() % 5u) != 0u;
-      const std::uint32_t reg = hotLow
-          ? static_cast<std::uint32_t>(rng() % 16u)
-          : static_cast<std::uint32_t>((rng() % 64u) * 4u);
+      const std::uint32_t reg = hotLow ? static_cast<std::uint32_t>(rng() % 16u)
+                                       : static_cast<std::uint32_t>((rng() % 64u) * 4u);
       const float base = static_cast<float>((draw * 13u + reg) & 0xfffu) * 0.25f;
       host[reg] = {base, base + 1.0f, base + 2.0f, base + 3.0f};
       setVsBankMaskBit(dirtyMask, reg);
@@ -141,13 +140,12 @@ void testRandomized10kDrawsEquivalenceAndReduction() {
     std::array<const GpuSlice*, kVsConstBankCount> bound{};
     const GpuSlice dummySlice{0u, {}};
     for (std::uint32_t b = 0u; b < kVsConstBankCount; ++b) {
-      const std::uint32_t bankUsed =
-          isIndexed ? 0xffffffffu : extractVsBankMask(usedMask, b);
+      const std::uint32_t bankUsed = isIndexed ? 0xffffffffu : extractVsBankMask(usedMask, b);
       const std::uint32_t bankStale = extractVsBankMask(dirtyMask, b);
       const bool epochValid = uploadedSeq[b] == cbEpoch;
-      const auto dec = decideVsBankUpload(
-          bankUsed, bankStale, isIndexed, (everWrittenMask & (1u << b)) != 0u,
-          epochValid, uploadedBytes[b]);
+      const auto dec =
+          decideVsBankUpload(bankUsed, bankStale, isIndexed, (everWrittenMask & (1u << b)) != 0u,
+                             epochValid, uploadedBytes[b]);
       if (dec.useDummy) {
         bound[b] = &dummySlice;
         ++dummyBindings;
@@ -155,9 +153,8 @@ void testRandomized10kDrawsEquivalenceAndReduction() {
       }
       if (dec.needUpload) {
         uploaded[b].epoch = cbEpoch;
-        uploaded[b].regs.assign(
-            host.begin() + b * kVsConstBankRegs,
-            host.begin() + b * kVsConstBankRegs + dec.floatCount);
+        uploaded[b].regs.assign(host.begin() + b * kVsConstBankRegs,
+                                host.begin() + b * kVsConstBankRegs + dec.floatCount);
         uploadedBytes[b] = dec.uploadBytes;
         uploadedSeq[b] = cbEpoch;
         clearVsBankMaskPrefix(dirtyMask, b, dec.floatCount);
@@ -172,14 +169,13 @@ void testRandomized10kDrawsEquivalenceAndReduction() {
 
     // Verify every register the shader could read matches host bit-for-bit.
     for (std::uint32_t reg = 0u; reg < 256u; ++reg) {
-      const bool read = isIndexed ||
-          ((extractVsBankMask(usedMask, reg >> 5u) & (1u << (reg & 31u))) != 0u);
+      const bool read =
+          isIndexed || ((extractVsBankMask(usedMask, reg >> 5u) & (1u << (reg & 31u))) != 0u);
       if (!read) continue;
       const std::uint32_t bank = reg >> 5u;
       const std::uint32_t lane = reg & 31u;
       const GpuSlice* slice = bound[bank];
-      const std::array<float, 4> observed =
-          (slice == &dummySlice) ? zeroVec : slice->regs.at(lane);
+      const std::array<float, 4> observed = (slice == &dummySlice) ? zeroVec : slice->regs.at(lane);
       require(std::memcmp(&observed, &host[reg], sizeof(zeroVec)) == 0,
               "GPU VS bank read diverged from host constant state");
     }
@@ -192,9 +188,9 @@ void testRandomized10kDrawsEquivalenceAndReduction() {
           "expected >= 50% upload byte reduction vs monolithic prefix");
 
   std::printf(
-      "vs_const_bank_split_prop_spec: %u draws passed (banked=%llu B vs monolithic=%llu B, reuse=%llu, dummy=%llu)\n",
-      kDraws,
-      static_cast<unsigned long long>(bankedUploadBytes),
+      "vs_const_bank_split_prop_spec: %u draws passed (banked=%llu B vs monolithic=%llu B, "
+      "reuse=%llu, dummy=%llu)\n",
+      kDraws, static_cast<unsigned long long>(bankedUploadBytes),
       static_cast<unsigned long long>(monolithicBytes),
       static_cast<unsigned long long>(reusedSlices),
       static_cast<unsigned long long>(dummyBindings));

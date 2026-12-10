@@ -41,19 +41,17 @@ bool AtomicArtifact::open() noexcept {
     } else {
       directory_ = destination_.substr(0, slash);
     }
-    const std::string_view name(destination_.data() +
-        (slash == std::string::npos ? 0 : slash + 1),
-        destination_.size() - (slash == std::string::npos ? 0 : slash + 1));
+    const std::string_view name(destination_.data() + (slash == std::string::npos ? 0 : slash + 1),
+                                destination_.size() - (slash == std::string::npos ? 0 : slash + 1));
     if (name.empty() || name == "." || name == "..") return false;
 
     for (unsigned attempt = 0; attempt < 16; ++attempt) {
-      const uint64_t id =
-          next_temporary_id.fetch_add(1, std::memory_order_relaxed);
+      const uint64_t id = next_temporary_id.fetch_add(1, std::memory_order_relaxed);
       temporary_ = directory_ + "/.dxmt9-artifact-" +
-          std::to_string(static_cast<unsigned long long>(getpid())) + "-" +
-          std::to_string(static_cast<unsigned long long>(id));
-      fd_ = ::open(temporary_.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC |
-                   O_NOFOLLOW, S_IRUSR | S_IWUSR);
+                   std::to_string(static_cast<unsigned long long>(getpid())) + "-" +
+                   std::to_string(static_cast<unsigned long long>(id));
+      fd_ = ::open(temporary_.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
+                   S_IRUSR | S_IWUSR);
       if (fd_ >= 0) return true;
       if (errno != EEXIST) {
         temporary_.clear();
@@ -97,8 +95,7 @@ bool AtomicArtifact::commit() noexcept {
   if (::unlink(temporary_.c_str()) != 0) return false;
   temporary_.clear();
 
-  int directory_fd = ::open(directory_.c_str(), O_RDONLY | O_CLOEXEC |
-                             O_DIRECTORY);
+  int directory_fd = ::open(directory_.c_str(), O_RDONLY | O_CLOEXEC | O_DIRECTORY);
   if (directory_fd < 0) return false;
   const bool synced = ::fsync(directory_fd) == 0;
   const bool closed = close_file(directory_fd);

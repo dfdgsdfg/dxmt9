@@ -31,27 +31,19 @@ std::size_t mix(std::uint64_t value) noexcept {
 std::array<std::uint64_t, PsoCacheKeyCardinality::kAxisCount> axisValues(
     const PsoCacheKeyAxes& axes) noexcept {
   return {
-      axes.sourceTupleHash,
-      axes.backendIdentityHash,
-      axes.vertexSourceHash,
-      axes.fragmentSourceHash,
-      axes.tileSourceHash,
-      axes.vsoutShapeHash,
-      axes.textureMask,
-      axes.textureTypesHash,
-      axes.sampledDepthShapeHash,
-      axes.fetch4ShapeHash,
-      axes.x8ShapeHash,
-      axes.sampleCount,
-      axes.colorFormatShapeHash,
-      axes.blendShapeHash,
-      axes.depthStencilShapeHash,
-      axes.modeBits,
+      axes.sourceTupleHash,       axes.backendIdentityHash,
+      axes.vertexSourceHash,      axes.fragmentSourceHash,
+      axes.tileSourceHash,        axes.vsoutShapeHash,
+      axes.textureMask,           axes.textureTypesHash,
+      axes.sampledDepthShapeHash, axes.fetch4ShapeHash,
+      axes.x8ShapeHash,           axes.sampleCount,
+      axes.colorFormatShapeHash,  axes.blendShapeHash,
+      axes.depthStencilShapeHash, axes.modeBits,
   };
 }
 
-std::array<std::uint64_t, PsoCacheKeyCardinality::kBackendAxisCount>
-backendAxisValues(const PsoBackendIdentityAxes& axes) noexcept {
+std::array<std::uint64_t, PsoCacheKeyCardinality::kBackendAxisCount> backendAxisValues(
+    const PsoBackendIdentityAxes& axes) noexcept {
   return {
       axes.vertexShaderIdentityHash,
       axes.pixelShaderIdentityHash,
@@ -85,14 +77,12 @@ PsoCacheKeyCardinality* state() noexcept {
 
 }  // namespace
 
-PsoCacheKeyCardinality::BoundedSet::BoundedSet(
-    std::size_t capacity)
+PsoCacheKeyCardinality::BoundedSet::BoundedSet(std::size_t capacity)
     : values(tableCapacity(capacity), 0u),
       occupied(tableCapacity(capacity), 0u),
       mask(tableCapacity(capacity) - 1u) {}
 
-PsoCacheKeyCardinality::BoundedSet::InsertResult
-PsoCacheKeyCardinality::BoundedSet::insert(
+PsoCacheKeyCardinality::BoundedSet::InsertResult PsoCacheKeyCardinality::BoundedSet::insert(
     std::uint64_t value) noexcept {
   if (full) {
     return InsertResult::Full;
@@ -113,15 +103,14 @@ PsoCacheKeyCardinality::BoundedSet::insert(
   return InsertResult::Full;
 }
 
-PsoCacheKeyCardinality::FanoutMap::FanoutMap(
-    std::size_t capacity)
+PsoCacheKeyCardinality::FanoutMap::FanoutMap(std::size_t capacity)
     : keys(tableCapacity(capacity), 0u),
       counts(tableCapacity(capacity), 0u),
       occupied(tableCapacity(capacity), 0u),
       mask(tableCapacity(capacity) - 1u) {}
 
-bool PsoCacheKeyCardinality::FanoutMap::increment(
-    std::uint64_t value, std::uint64_t* maximum) noexcept {
+bool PsoCacheKeyCardinality::FanoutMap::increment(std::uint64_t value,
+                                                  std::uint64_t* maximum) noexcept {
   if (full) {
     return false;
   }
@@ -147,21 +136,15 @@ bool PsoCacheKeyCardinality::FanoutMap::increment(
   return false;
 }
 
-PsoCacheKeyCardinality::PsoCacheKeyCardinality(
-    std::size_t capacity)
-    : axes_{BoundedSet(capacity), BoundedSet(capacity), BoundedSet(capacity),
-            BoundedSet(capacity), BoundedSet(capacity), BoundedSet(capacity),
-            BoundedSet(capacity), BoundedSet(capacity), BoundedSet(capacity),
-            BoundedSet(capacity), BoundedSet(capacity), BoundedSet(capacity),
-            BoundedSet(capacity), BoundedSet(capacity), BoundedSet(capacity),
-            BoundedSet(capacity)},
-      backendAxes_{BoundedSet(capacity), BoundedSet(capacity),
-                   BoundedSet(capacity), BoundedSet(capacity),
-                   BoundedSet(capacity), BoundedSet(capacity),
-                   BoundedSet(capacity), BoundedSet(capacity),
-                   BoundedSet(capacity), BoundedSet(capacity),
-                   BoundedSet(capacity),
-                   BoundedSet(capacity)},
+PsoCacheKeyCardinality::PsoCacheKeyCardinality(std::size_t capacity)
+    : axes_{BoundedSet(capacity), BoundedSet(capacity), BoundedSet(capacity), BoundedSet(capacity),
+            BoundedSet(capacity), BoundedSet(capacity), BoundedSet(capacity), BoundedSet(capacity),
+            BoundedSet(capacity), BoundedSet(capacity), BoundedSet(capacity), BoundedSet(capacity),
+            BoundedSet(capacity), BoundedSet(capacity), BoundedSet(capacity), BoundedSet(capacity)},
+      backendAxes_{BoundedSet(capacity), BoundedSet(capacity), BoundedSet(capacity),
+                   BoundedSet(capacity), BoundedSet(capacity), BoundedSet(capacity),
+                   BoundedSet(capacity), BoundedSet(capacity), BoundedSet(capacity),
+                   BoundedSet(capacity), BoundedSet(capacity), BoundedSet(capacity)},
       fanout_(capacity) {}
 
 PsoCacheKeyCardinality::Observation PsoCacheKeyCardinality::observe(
@@ -170,31 +153,25 @@ PsoCacheKeyCardinality::Observation PsoCacheKeyCardinality::observe(
   const auto values = axisValues(axes);
   for (std::size_t i = 0; i < values.size(); ++i) {
     const auto result = axes_[i].insert(values[i]);
-    observation.newAxes[i] =
-        result == BoundedSet::InsertResult::Inserted;
-    observation.overflowedAxes[i] =
-        result == BoundedSet::InsertResult::Full;
+    observation.newAxes[i] = result == BoundedSet::InsertResult::Inserted;
+    observation.overflowedAxes[i] = result == BoundedSet::InsertResult::Full;
   }
   return observation;
 }
 
-PsoCacheKeyCardinality::BackendObservation
-PsoCacheKeyCardinality::observeBackendIdentity(
+PsoCacheKeyCardinality::BackendObservation PsoCacheKeyCardinality::observeBackendIdentity(
     const PsoBackendIdentityAxes& axes) noexcept {
   BackendObservation observation;
   const auto values = backendAxisValues(axes);
   for (std::size_t i = 0; i < values.size(); ++i) {
     const auto result = backendAxes_[i].insert(values[i]);
-    observation.newAxes[i] =
-        result == BoundedSet::InsertResult::Inserted;
-    observation.overflowedAxes[i] =
-        result == BoundedSet::InsertResult::Full;
+    observation.newAxes[i] = result == BoundedSet::InsertResult::Inserted;
+    observation.overflowedAxes[i] = result == BoundedSet::InsertResult::Full;
   }
   return observation;
 }
 
-std::uint64_t PsoCacheKeyCardinality::observeFinalFanout(
-    std::uint64_t sourceTupleHash) noexcept {
+std::uint64_t PsoCacheKeyCardinality::observeFinalFanout(std::uint64_t sourceTupleHash) noexcept {
   std::uint64_t maximum = 0;
   return fanout_.increment(sourceTupleHash, &maximum) ? maximum : 0u;
 }
@@ -214,14 +191,12 @@ void observePsoCacheKeyAxes(const PsoCacheKeyAxes& axes) noexcept {
       perf::recordPsoCacheDiagnosticTrackerOverflow();
     }
     if (observation.newAxes[i]) {
-      perf::recordPsoCacheDistinctKeyAxis(
-          static_cast<perf::PsoCacheKeyAxis>(i));
+      perf::recordPsoCacheDistinctKeyAxis(static_cast<perf::PsoCacheKeyAxis>(i));
     }
   }
 }
 
-void observePsoBackendIdentityAxes(
-    const PsoBackendIdentityAxes& axes) noexcept {
+void observePsoBackendIdentityAxes(const PsoBackendIdentityAxes& axes) noexcept {
   if (!perf::psoCacheDiagnosticsEnabled()) {
     return;
   }
@@ -236,8 +211,7 @@ void observePsoBackendIdentityAxes(
       perf::recordPsoCacheDiagnosticTrackerOverflow();
     }
     if (observation.newAxes[i]) {
-      perf::recordPsoBackendDistinctIdentityAxis(
-          static_cast<perf::PsoBackendIdentityAxis>(i));
+      perf::recordPsoBackendDistinctIdentityAxis(static_cast<perf::PsoBackendIdentityAxis>(i));
     }
   }
 }
@@ -248,9 +222,7 @@ void observePsoCacheFinalFanout(std::uint64_t sourceTupleHash) noexcept {
   }
   std::lock_guard lock(gMutex);
   auto* cardinality = state();
-  const auto fanout = cardinality
-                          ? cardinality->observeFinalFanout(sourceTupleHash)
-                          : 0u;
+  const auto fanout = cardinality ? cardinality->observeFinalFanout(sourceTupleHash) : 0u;
   if (fanout == 0u) {
     perf::recordPsoCacheDiagnosticTrackerOverflow();
     return;

@@ -25,8 +25,7 @@
 // Unset / "0" / unparseable = off.
 inline std::uint32_t dxmt9PeStatsDecimationN() {
   static const std::uint32_t n = []() -> std::uint32_t {
-    const auto envValue =
-      dxmt9::util::getenvU32("DXMT9_PE_STATS_DECIMATION");
+    const auto envValue = dxmt9::util::getenvU32("DXMT9_PE_STATS_DECIMATION");
     return envValue.value_or(0);
   }();
   return n;
@@ -41,11 +40,10 @@ struct DxmtPeDecimatedScopeGuard {
   std::chrono::steady_clock::time_point t0{};
   ~DxmtPeDecimatedScopeGuard() {
     if (stats) {
-      const auto elapsedNs =
-        std::chrono::duration_cast<std::chrono::nanoseconds>(
-          std::chrono::steady_clock::now() - t0).count();
-      PeDecimatedScopeTimer::recordSample(
-        *stats, static_cast<std::uint64_t>(elapsedNs));
+      const auto elapsedNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                 std::chrono::steady_clock::now() - t0)
+                                 .count();
+      PeDecimatedScopeTimer::recordSample(*stats, static_cast<std::uint64_t>(elapsedNs));
     }
   }
 };
@@ -66,8 +64,7 @@ struct DxmtPeDecimatedPhaseTimer {
   PeDecimatedScopeStats* stats = nullptr;
   std::chrono::steady_clock::time_point t0{};
 
-  DxmtPeDecimatedPhaseTimer(bool parentSampled,
-                            PeDecimatedScopeStats* target) {
+  DxmtPeDecimatedPhaseTimer(bool parentSampled, PeDecimatedScopeStats* target) {
     if (!parentSampled || !target) {
       return;
     }
@@ -80,9 +77,9 @@ struct DxmtPeDecimatedPhaseTimer {
       return;
     }
     PeDecimatedScopeTimer::recordSample(
-        *stats, static_cast<std::uint64_t>(
-                    std::chrono::duration_cast<std::chrono::nanoseconds>(
-                        std::chrono::steady_clock::now() - t0).count()));
+        *stats, static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                               std::chrono::steady_clock::now() - t0)
+                                               .count()));
     stats = nullptr;
   }
 };
@@ -103,8 +100,7 @@ inline void dxmt9PeArmDecimatedScope(DxmtPeDecimatedScopeGuard& guard,
     return;
   }
   const std::uint32_t decimationN = dxmt9PeStatsDecimationN();
-  if (decimationN == 0 ||
-      !PeDecimatedScopeTimer::shouldSample(*stats, decimationN)) {
+  if (decimationN == 0 || !PeDecimatedScopeTimer::shouldSample(*stats, decimationN)) {
     return;
   }
   guard.stats = stats;

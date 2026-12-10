@@ -30,8 +30,8 @@ typedef struct Dxmt9PresentWsiResult {
   uint32_t failed_step;
 } Dxmt9PresentWsiResult;
 
-Dxmt9PresentWsiResult dxmt9_ephyra_present_wsi_tokens(
-    const Dxmt9PresentWsiCommand* commands, size_t count);
+Dxmt9PresentWsiResult dxmt9_ephyra_present_wsi_tokens(const Dxmt9PresentWsiCommand* commands,
+                                                      size_t count);
 
 #ifdef __cplusplus
 }
@@ -40,16 +40,16 @@ Dxmt9PresentWsiResult dxmt9_ephyra_present_wsi_tokens(
 #ifdef DXMT9_EPHYRA_SMOKE_MAIN
 int main(void) {
   const Dxmt9PresentWsiCommand commands[] = {
-      {0u, 0u, 3u, 2u, 0u},   // Check immediate vs synced latency + boundary policy
-      {1u, 0u, 2u, 0u, 4u},   // Advance DeferredPresentCompletion ordinal gate
-      {2u, 0u, 0u, 0u, 0u},   // Stash single-use drawable token in slot 0
-      {3u, 0u, 0u, 0u, 0u},   // Take + single-use fulfill token
-      {4u, 0u, 0u, 0u, 1u},   // Register presenter at slot 0
-      {4u, 0u, 0u, 0u, 2u},   // Replace presenter -> stale PresentId resolves null!
-      {5u, 0u, 0u, 0u, 0u},   // Probe stale PresentId ABA safety
+      {0u, 0u, 3u, 2u, 0u},  // Check immediate vs synced latency + boundary policy
+      {1u, 0u, 2u, 0u, 4u},  // Advance DeferredPresentCompletion ordinal gate
+      {2u, 0u, 0u, 0u, 0u},  // Stash single-use drawable token in slot 0
+      {3u, 0u, 0u, 0u, 0u},  // Take + single-use fulfill token
+      {4u, 0u, 0u, 0u, 1u},  // Register presenter at slot 0
+      {4u, 0u, 0u, 0u, 2u},  // Replace presenter -> stale PresentId resolves null!
+      {5u, 0u, 0u, 0u, 0u},  // Probe stale PresentId ABA safety
   };
-  const Dxmt9PresentWsiResult res = dxmt9_ephyra_present_wsi_tokens(
-      commands, sizeof(commands) / sizeof(commands[0]));
+  const Dxmt9PresentWsiResult res =
+      dxmt9_ephyra_present_wsi_tokens(commands, sizeof(commands) / sizeof(commands[0]));
   return (res.error == 0u && res.policy_checks >= 2u && res.token_takes == 1u &&
           res.aba_null_hits >= 1u && res.warm_heap_allocs == 0u)
              ? 0

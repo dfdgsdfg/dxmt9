@@ -24,7 +24,7 @@ namespace dxmt9::d3d9 {
 //    releasing `mutex_` so lock ordering cannot invert with wrapper teardown.
 // 3. `drainAll()` runs only after the GPU queue has drained idle (Reset / ~D9CDevice).
 class DirectWireWarmPinCache {
- public:
+public:
   static constexpr std::size_t kCapacity = 4096u;
   static constexpr std::size_t kMaxProbes = 4u;
   static_assert((kCapacity & (kCapacity - 1u)) == 0u);
@@ -39,12 +39,9 @@ class DirectWireWarmPinCache {
   ~DirectWireWarmPinCache() { drainAll(); }
 
   void lookupAndBeginCapture(
-      std::span<const D9CCommandChunkWireHandleEntry> wireHandles,
-      std::vector<void*>& outObjects,
-      std::vector<std::uint8_t>& outWarmHit,
-      std::vector<std::uint32_t>& outTouchedSlots,
-      std::vector<std::size_t>& outUniqueMissIndices,
-      std::vector<std::size_t>& outMissGroupIndex,
+      std::span<const D9CCommandChunkWireHandleEntry> wireHandles, std::vector<void*>& outObjects,
+      std::vector<std::uint8_t>& outWarmHit, std::vector<std::uint32_t>& outTouchedSlots,
+      std::vector<std::size_t>& outUniqueMissIndices, std::vector<std::size_t>& outMissGroupIndex,
       std::vector<D9CCommandChunkWireHandleEntry>& outUniqueMissEntries) noexcept {
     const std::size_t count = wireHandles.size();
     outObjects.assign(count, nullptr);
@@ -72,8 +69,7 @@ class DirectWireWarmPinCache {
       std::size_t existingGroup = static_cast<std::size_t>(-1);
       for (std::size_t m = 0u; m < outUniqueMissEntries.size(); ++m) {
         const auto& u = outUniqueMissEntries[m];
-        if (u.kind == h.kind && u.generation == h.generation &&
-            u.objectId == h.objectId) {
+        if (u.kind == h.kind && u.generation == h.generation && u.objectId == h.objectId) {
           existingGroup = m;
           break;
         }
@@ -89,17 +85,14 @@ class DirectWireWarmPinCache {
 
   using ThunkFn = direct_wire::DirectWireOwner::Release (*)(std::uint32_t) noexcept;
 
-  void insertMissesAndBeginCapture(
-      std::span<const D9CCommandChunkWireHandleEntry> wireHandles,
-      const std::vector<std::size_t>& uniqueMissIndices,
-      const std::vector<void*>& resolvedUniqueObjects,
-      ThunkFn thunkFn,
-      std::uint64_t completedSeqId,
-      std::vector<void*>& outObjects,
-      std::vector<std::uint8_t>& outWarmHit,
-      std::vector<std::uint32_t>& outTouchedSlots,
-      const std::vector<std::size_t>& missGroupIndex,
-      std::vector<std::uint8_t>& outAttachFallbackOwner) noexcept {
+  void insertMissesAndBeginCapture(std::span<const D9CCommandChunkWireHandleEntry> wireHandles,
+                                   const std::vector<std::size_t>& uniqueMissIndices,
+                                   const std::vector<void*>& resolvedUniqueObjects, ThunkFn thunkFn,
+                                   std::uint64_t completedSeqId, std::vector<void*>& outObjects,
+                                   std::vector<std::uint8_t>& outWarmHit,
+                                   std::vector<std::uint32_t>& outTouchedSlots,
+                                   const std::vector<std::size_t>& missGroupIndex,
+                                   std::vector<std::uint8_t>& outAttachFallbackOwner) noexcept {
     const std::size_t total = wireHandles.size();
     const std::size_t uniqueCount = uniqueMissIndices.size();
     outAttachFallbackOwner.assign(total, 0u);
@@ -188,8 +181,7 @@ class DirectWireWarmPinCache {
     }
   }
 
-  void finishCapture(std::span<const std::uint32_t> touchedSlots,
-                     std::uint64_t admittedSeq,
+  void finishCapture(std::span<const std::uint32_t> touchedSlots, std::uint64_t admittedSeq,
                      bool accepted) noexcept {
     if (touchedSlots.empty()) return;
     std::lock_guard lock(mutex_);
@@ -204,8 +196,7 @@ class DirectWireWarmPinCache {
     }
   }
 
-  void sweepIdle(std::uint64_t completedSeqId,
-                 std::uint8_t maxIdlePresents = 2u) noexcept {
+  void sweepIdle(std::uint64_t completedSeqId, std::uint8_t maxIdlePresents = 2u) noexcept {
     struct PendingRelease {
       void* object = nullptr;
       direct_wire::DirectWireOwner::Release release = nullptr;
@@ -214,8 +205,7 @@ class DirectWireWarmPinCache {
     {
       std::lock_guard lock(mutex_);
       for (auto& e : entries_) {
-        if (!e.occupied || e.activeCaptures != 0u ||
-            e.lastUsedSeqId > completedSeqId) {
+        if (!e.occupied || e.activeCaptures != 0u || e.lastUsedSeqId > completedSeqId) {
           continue;
         }
         if (e.idlePresents < 255u) {
@@ -264,7 +254,7 @@ class DirectWireWarmPinCache {
     };
   }
 
- private:
+private:
   struct Entry {
     std::uint64_t objectId = 0u;
     void* object = nullptr;
@@ -277,8 +267,7 @@ class DirectWireWarmPinCache {
     bool occupied = false;
   };
 
-  static constexpr std::size_t hashKey(std::uint32_t kind,
-                                       std::uint32_t generation,
+  static constexpr std::size_t hashKey(std::uint32_t kind, std::uint32_t generation,
                                        std::uint64_t objectId) noexcept {
     std::uint64_t x = objectId ^ (static_cast<std::uint64_t>(kind) << 40u) ^
                       static_cast<std::uint64_t>(generation);
@@ -290,14 +279,13 @@ class DirectWireWarmPinCache {
     return static_cast<std::size_t>(x) & (kCapacity - 1u);
   }
 
-  bool findLocked(std::uint32_t kind, std::uint32_t generation,
-                  std::uint64_t objectId, std::uint32_t& outSlot) const noexcept {
+  bool findLocked(std::uint32_t kind, std::uint32_t generation, std::uint64_t objectId,
+                  std::uint32_t& outSlot) const noexcept {
     const std::size_t base = hashKey(kind, generation, objectId);
     for (std::size_t p = 0u; p < kMaxProbes; ++p) {
       const std::size_t idx = (base + p) & (kCapacity - 1u);
       const auto& e = entries_[idx];
-      if (e.occupied && e.kind == kind && e.generation == generation &&
-          e.objectId == objectId) {
+      if (e.occupied && e.kind == kind && e.generation == generation && e.objectId == objectId) {
         outSlot = static_cast<std::uint32_t>(idx);
         return true;
       }

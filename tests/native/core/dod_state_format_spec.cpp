@@ -48,9 +48,8 @@ bool hasUsage(WMTTextureUsage usage, WMTTextureUsage flag) {
   return (static_cast<u32>(usage) & static_cast<u32>(flag)) != 0;
 }
 
-void checkSwizzle(WMTTextureSwizzleChannels actual, WMTTextureSwizzle r,
-                  WMTTextureSwizzle g, WMTTextureSwizzle b,
-                  WMTTextureSwizzle a, std::string_view message) {
+void checkSwizzle(WMTTextureSwizzleChannels actual, WMTTextureSwizzle r, WMTTextureSwizzle g,
+                  WMTTextureSwizzle b, WMTTextureSwizzle a, std::string_view message) {
   checkEq(actual.r, r, message);
   checkEq(actual.g, g, message);
   checkEq(actual.b, b, message);
@@ -61,8 +60,8 @@ Factory makeFactory(BackendLimits limits = defaultLimits()) {
   return Factory(limits, std::make_shared<BackendDevice>());
 }
 
-void checkInfo(Format format, BackendPixelFormat backend, FormatClass support, u32 expectedBytesPerPixel,
-               bool renderTarget, bool depthStencil, bool compressed) {
+void checkInfo(Format format, BackendPixelFormat backend, FormatClass support,
+               u32 expectedBytesPerPixel, bool renderTarget, bool depthStencil, bool compressed) {
   const auto* info = findFormatInfo(format);
   check(info != nullptr, "format info is present");
   checkEq(info->format, format, "format info preserves key");
@@ -81,7 +80,8 @@ void checkInfo(Format format, BackendPixelFormat backend, FormatClass support, u
 void testFormatTableCoverageAndClassifierPolicy() {
   const auto& table = formatTable();
   constexpr auto kLastFormatIndex = static_cast<std::size_t>(Format::INDEX32);
-  checkEq(table.size(), kLastFormatIndex, "format table covers every non-Unknown public enum value");
+  checkEq(table.size(), kLastFormatIndex,
+          "format table covers every non-Unknown public enum value");
 
   std::array<bool, kLastFormatIndex + 1u> seen{};
   for (const auto& info : table) {
@@ -90,26 +90,27 @@ void testFormatTableCoverageAndClassifierPolicy() {
     check(!seen[index], "format table has no duplicate entries");
     seen[index] = true;
     checkEq(classifyFormat(info.format), info.support, "classifier uses table support class");
-    checkEq(backendPixelFormat(info.format), info.backendFormat, "backend helper uses table backend format");
+    checkEq(backendPixelFormat(info.format), info.backendFormat,
+            "backend helper uses table backend format");
   }
   for (std::size_t index = 1; index <= kLastFormatIndex; ++index) {
     check(seen[index], "format table has no gap for public enum value");
   }
 
-  checkInfo(Format::A8R8G8B8, BackendPixelFormat::BGRA8Unorm, FormatClass::Required,
-            4u, true, false, false);
-  checkInfo(Format::L8, BackendPixelFormat::R8Unorm, FormatClass::Required,
-            1u, false, false, false);
-  checkInfo(Format::A8P8, BackendPixelFormat::Unknown, FormatClass::Unsupported,
-            2u, false, false, false);
-  checkInfo(Format::P8, BackendPixelFormat::Unknown, FormatClass::Unsupported,
-            1u, false, false, false);
-  checkInfo(Format::A2B10G10R10, BackendPixelFormat::BGR10A2Unorm, FormatClass::Optional,
-            4u, true, false, false);
-  checkInfo(Format::D24S8, BackendPixelFormat::Depth24Unorm_Stencil8, FormatClass::Required,
-            4u, false, true, false);
-  checkInfo(Format::DXT1, BackendPixelFormat::BC1_RGBA, FormatClass::Required,
-            0u, false, false, true);
+  checkInfo(Format::A8R8G8B8, BackendPixelFormat::BGRA8Unorm, FormatClass::Required, 4u, true,
+            false, false);
+  checkInfo(Format::L8, BackendPixelFormat::R8Unorm, FormatClass::Required, 1u, false, false,
+            false);
+  checkInfo(Format::A8P8, BackendPixelFormat::Unknown, FormatClass::Unsupported, 2u, false, false,
+            false);
+  checkInfo(Format::P8, BackendPixelFormat::Unknown, FormatClass::Unsupported, 1u, false, false,
+            false);
+  checkInfo(Format::A2B10G10R10, BackendPixelFormat::BGR10A2Unorm, FormatClass::Optional, 4u, true,
+            false, false);
+  checkInfo(Format::D24S8, BackendPixelFormat::Depth24Unorm_Stencil8, FormatClass::Required, 4u,
+            false, true, false);
+  checkInfo(Format::DXT1, BackendPixelFormat::BC1_RGBA, FormatClass::Required, 0u, false, false,
+            true);
 }
 
 void testFourCcAndPseudoFormatExplicitPolicy() {
@@ -130,14 +131,14 @@ void testFourCcAndPseudoFormatExplicitPolicy() {
   checkEq(formatName(Format::P8), std::string{"P8"}, "P8 format name");
   checkEq(formatName(Format::A8P8), std::string{"A8P8"}, "A8P8 format name");
 
-  checkInfo(Format::ATI1, BackendPixelFormat::BC4_RUnorm, FormatClass::Required,
-            0u, false, false, true);
-  checkInfo(Format::BC4, BackendPixelFormat::BC4_RUnorm, FormatClass::Required,
-            0u, false, false, true);
-  checkInfo(Format::ATI2, BackendPixelFormat::BC5_RGUnorm, FormatClass::Required,
-            0u, false, false, true);
-  checkInfo(Format::BC5, BackendPixelFormat::BC5_RGUnorm, FormatClass::Required,
-            0u, false, false, true);
+  checkInfo(Format::ATI1, BackendPixelFormat::BC4_RUnorm, FormatClass::Required, 0u, false, false,
+            true);
+  checkInfo(Format::BC4, BackendPixelFormat::BC4_RUnorm, FormatClass::Required, 0u, false, false,
+            true);
+  checkInfo(Format::ATI2, BackendPixelFormat::BC5_RGUnorm, FormatClass::Required, 0u, false, false,
+            true);
+  checkInfo(Format::BC5, BackendPixelFormat::BC5_RGUnorm, FormatClass::Required, 0u, false, false,
+            true);
 
   checkEq(fmtFromD3D(fourcc('A', 'T', 'I', '1')), Format::ATI1, "ATI1 FOURCC maps explicitly");
   checkEq(fmtFromD3D(fourcc('A', 'T', 'I', '2')), Format::ATI2, "ATI2 FOURCC maps explicitly");
@@ -162,25 +163,28 @@ void testUnsupportedFormatBehavior() {
 
   check(findFormatInfo(Format::Unknown) == nullptr, "Unknown has no format table entry");
   check(findFormatInfo(unknown) == nullptr, "out-of-range format has no format table entry");
-  checkEq(classifyFormat(Format::Unknown), FormatClass::Unsupported, "Unknown class is unsupported");
+  checkEq(classifyFormat(Format::Unknown), FormatClass::Unsupported,
+          "Unknown class is unsupported");
   checkEq(classifyFormat(unknown), FormatClass::Unsupported, "out-of-range class is unsupported");
-  checkEq(backendPixelFormat(Format::Unknown), BackendPixelFormat::Unknown, "Unknown backend format");
+  checkEq(backendPixelFormat(Format::Unknown), BackendPixelFormat::Unknown,
+          "Unknown backend format");
   checkEq(backendPixelFormat(unknown), BackendPixelFormat::Unknown, "out-of-range backend format");
   checkEq(bytesPerPixel(Format::Unknown), 0u, "Unknown has no bytes per pixel");
   checkEq(formatRowPitch(unknown, 16u), 0u, "out-of-range format has no row pitch");
-  checkEq(formatByteSize(unknown, 16u, 16u), std::size_t{0}, "out-of-range format has no byte size");
+  checkEq(formatByteSize(unknown, 16u, 16u), std::size_t{0},
+          "out-of-range format has no byte size");
   checkEq(formatName(unknown), std::string{"Unknown"}, "out-of-range format name is Unknown");
   check(!formatSupportsUsage(Format::Unknown, UsageTexture, defaultLimits()),
         "Unknown rejects texture usage");
   check(!formatSupportsUsage(unknown, UsageTexture, defaultLimits()),
         "out-of-range format rejects texture usage");
 
-  checkInfo(Format::R8G8B8, BackendPixelFormat::Unknown, FormatClass::Unsupported,
-            3u, false, false, false);
-  checkInfo(Format::CxV8U8, BackendPixelFormat::Unknown, FormatClass::Unsupported,
-            0u, false, false, false);
-  checkInfo(Format::S8_LOCKABLE, BackendPixelFormat::Unknown, FormatClass::Unsupported,
-            1u, false, false, false);
+  checkInfo(Format::R8G8B8, BackendPixelFormat::Unknown, FormatClass::Unsupported, 3u, false, false,
+            false);
+  checkInfo(Format::CxV8U8, BackendPixelFormat::Unknown, FormatClass::Unsupported, 0u, false, false,
+            false);
+  checkInfo(Format::S8_LOCKABLE, BackendPixelFormat::Unknown, FormatClass::Unsupported, 1u, false,
+            false, false);
   check(!formatSupportsUsage(Format::P8, UsageTexture, defaultLimits()),
         "generic P8 core storage stays unsupported");
   check(!formatSupportsUsage(Format::A8P8, UsageTexture, defaultLimits()),
@@ -224,17 +228,18 @@ void testYuvAndColorKeyPolicyAreExplicitlyUnsupported() {
 void testCompressedRenderTargetFactoryRejection() {
   auto factory = makeFactory();
 
-  for (const auto format : {Format::DXT1, Format::DXT3, Format::DXT5,
-                           Format::ATI1, Format::BC4, Format::ATI2, Format::BC5}) {
+  for (const auto format : {Format::DXT1, Format::DXT3, Format::DXT5, Format::ATI1, Format::BC4,
+                            Format::ATI2, Format::BC5}) {
     checkEq(factory.checkDeviceFormat(0, format, UsageTexture), D3D_OK,
             "Factory accepts compressed texture usage");
     checkEq(factory.checkDeviceFormat(0, format, UsageRenderTarget), D3DERR_NOTAVAILABLE,
             "Factory rejects compressed render-target usage");
-    checkEq(factory.checkDeviceFormat(0, format, UsageTexture | UsageRenderTarget), D3DERR_NOTAVAILABLE,
-            "Factory rejects compressed texture plus render-target usage");
+    checkEq(factory.checkDeviceFormat(0, format, UsageTexture | UsageRenderTarget),
+            D3DERR_NOTAVAILABLE, "Factory rejects compressed texture plus render-target usage");
     checkEq(factory.checkDeviceFormat(0, format, UsageDepthStencil), D3DERR_NOTAVAILABLE,
             "Factory rejects compressed depth-stencil usage");
-    checkEq(factory.checkDeviceMultiSampleType(0, format, MultiSampleType::Two), D3DERR_NOTAVAILABLE,
+    checkEq(factory.checkDeviceMultiSampleType(0, format, MultiSampleType::Two),
+            D3DERR_NOTAVAILABLE,
             "Factory rejects compressed format for multisample render/depth target");
   }
 
@@ -262,7 +267,8 @@ void testD24S8FallbackPolicy() {
   BackendLimits fallbackDepthOnly = fallbackStencil;
   fallbackDepthOnly.supportsDepth32FloatStencil8 = false;
   checkEq(dxmt9::convert::toPixelFormat(Format::D24S8, fallbackDepthOnly),
-          WMTPixelFormatDepth32Float, "D24S8 falls back to depth-only when stencil fallback is absent");
+          WMTPixelFormatDepth32Float,
+          "D24S8 falls back to depth-only when stencil fallback is absent");
 
   auto factory = makeFactory(fallbackDepthOnly);
   checkEq(factory.checkDeviceFormat(0, Format::D24S8, UsageDepthStencil), D3D_OK,
@@ -284,52 +290,41 @@ void testShaderReadSwizzlePolicyForExpandedShaderReadFormats() {
         "R32F needs shader-read swizzle");
   check(dxmt9::convert::formatNeedsShaderReadSwizzle(Format::G32R32F),
         "G32R32F needs shader-read swizzle");
-  check(dxmt9::convert::formatNeedsShaderReadSwizzle(Format::L8),
-        "L8 needs shader-read swizzle");
-  check(dxmt9::convert::formatNeedsShaderReadSwizzle(Format::L16),
-        "L16 needs shader-read swizzle");
+  check(dxmt9::convert::formatNeedsShaderReadSwizzle(Format::L8), "L8 needs shader-read swizzle");
+  check(dxmt9::convert::formatNeedsShaderReadSwizzle(Format::L16), "L16 needs shader-read swizzle");
   check(dxmt9::convert::formatNeedsShaderReadSwizzle(Format::A8L8),
         "A8L8 needs shader-read swizzle");
 
-  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::A8R8G8B8),
-               WMTTextureSwizzleRed, WMTTextureSwizzleGreen,
-               WMTTextureSwizzleBlue, WMTTextureSwizzleAlpha,
+  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::A8R8G8B8), WMTTextureSwizzleRed,
+               WMTTextureSwizzleGreen, WMTTextureSwizzleBlue, WMTTextureSwizzleAlpha,
                "ordinary RGBA shader-read swizzle is identity");
-  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::R16F),
-               WMTTextureSwizzleRed, WMTTextureSwizzleOne,
-               WMTTextureSwizzleOne, WMTTextureSwizzleOne,
+  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::R16F), WMTTextureSwizzleRed,
+               WMTTextureSwizzleOne, WMTTextureSwizzleOne, WMTTextureSwizzleOne,
                "R16F shader-read swizzle fills missing channels with one");
-  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::R32F),
-               WMTTextureSwizzleRed, WMTTextureSwizzleOne,
-               WMTTextureSwizzleOne, WMTTextureSwizzleOne,
+  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::R32F), WMTTextureSwizzleRed,
+               WMTTextureSwizzleOne, WMTTextureSwizzleOne, WMTTextureSwizzleOne,
                "R32F shader-read swizzle fills missing channels with one");
-  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::G16R16),
-               WMTTextureSwizzleRed, WMTTextureSwizzleGreen,
-               WMTTextureSwizzleOne, WMTTextureSwizzleOne,
+  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::G16R16), WMTTextureSwizzleRed,
+               WMTTextureSwizzleGreen, WMTTextureSwizzleOne, WMTTextureSwizzleOne,
                "G16R16 shader-read swizzle fills missing channels with one");
-  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::G16R16F),
-               WMTTextureSwizzleRed, WMTTextureSwizzleGreen,
-               WMTTextureSwizzleOne, WMTTextureSwizzleOne,
+  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::G16R16F), WMTTextureSwizzleRed,
+               WMTTextureSwizzleGreen, WMTTextureSwizzleOne, WMTTextureSwizzleOne,
                "G16R16F shader-read swizzle fills missing channels with one");
-  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::G32R32F),
-               WMTTextureSwizzleRed, WMTTextureSwizzleGreen,
-               WMTTextureSwizzleOne, WMTTextureSwizzleOne,
+  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::G32R32F), WMTTextureSwizzleRed,
+               WMTTextureSwizzleGreen, WMTTextureSwizzleOne, WMTTextureSwizzleOne,
                "G32R32F shader-read swizzle fills missing channels with one");
-  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::L8),
-               WMTTextureSwizzleRed, WMTTextureSwizzleRed,
-               WMTTextureSwizzleRed, WMTTextureSwizzleOne,
+  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::L8), WMTTextureSwizzleRed,
+               WMTTextureSwizzleRed, WMTTextureSwizzleRed, WMTTextureSwizzleOne,
                "L8 shader-read swizzle expands luminance to RGB and alpha one");
-  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::L16),
-               WMTTextureSwizzleRed, WMTTextureSwizzleRed,
-               WMTTextureSwizzleRed, WMTTextureSwizzleOne,
+  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::L16), WMTTextureSwizzleRed,
+               WMTTextureSwizzleRed, WMTTextureSwizzleRed, WMTTextureSwizzleOne,
                "L16 shader-read swizzle expands luminance to RGB and alpha one");
-  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::A8L8),
-               WMTTextureSwizzleRed, WMTTextureSwizzleRed,
-               WMTTextureSwizzleRed, WMTTextureSwizzleGreen,
+  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::A8L8), WMTTextureSwizzleRed,
+               WMTTextureSwizzleRed, WMTTextureSwizzleRed, WMTTextureSwizzleGreen,
                "A8L8 shader-read swizzle expands luminance and preserves alpha");
 
-  TextureDesc normalDesc{64, 64, 1, 1, Format::R5G6B5, TextureType::TwoD,
-                         Pool::Managed, UsageTexture};
+  TextureDesc normalDesc{64,          64, 1, 1, Format::R5G6B5, TextureType::TwoD, Pool::Managed,
+                         UsageTexture};
   TextureDesc srgbDesc = normalDesc;
   srgbDesc.format = Format::A8R8G8B8;
   TextureDesc l8Desc = normalDesc;
@@ -358,19 +353,15 @@ void testShaderReadSwizzlePolicyForExpandedShaderReadFormats() {
         "R32F textures request pixel-format views for shader-read swizzle");
   check(dxmt9::convert::textureNeedsShaderReadView(r32fRtDesc, false),
         "R32F render targets normally keep shader-read swizzle views");
-  check(hasUsage(dxmt9::convert::toTextureUsage(r32fRtDesc, false),
-                 WMTTextureUsagePixelFormatView),
+  check(hasUsage(dxmt9::convert::toTextureUsage(r32fRtDesc, false), WMTTextureUsagePixelFormatView),
         "R32F render targets normally request pixel-format views");
   check(!dxmt9::convert::textureNeedsShaderReadView(r32fRtDesc, true),
         "opt-in RT PixelFormatView suppression drops shader-read swizzle views");
-  check(!hasUsage(dxmt9::convert::toTextureUsage(r32fRtDesc, true),
-                  WMTTextureUsagePixelFormatView),
+  check(!hasUsage(dxmt9::convert::toTextureUsage(r32fRtDesc, true), WMTTextureUsagePixelFormatView),
         "opt-in RT PixelFormatView suppression removes PixelFormatView usage");
-  check(hasUsage(dxmt9::convert::toTextureUsage(r32fRtDesc, true),
-                 WMTTextureUsageRenderTarget),
+  check(hasUsage(dxmt9::convert::toTextureUsage(r32fRtDesc, true), WMTTextureUsageRenderTarget),
         "opt-in RT PixelFormatView suppression preserves RenderTarget usage");
-  check(hasUsage(dxmt9::convert::toTextureUsage(r32fRtDesc, true),
-                 WMTTextureUsageShaderRead),
+  check(hasUsage(dxmt9::convert::toTextureUsage(r32fRtDesc, true), WMTTextureUsageShaderRead),
         "opt-in RT PixelFormatView suppression preserves ShaderRead usage");
   check(dxmt9::convert::textureNeedsShaderReadView(x8RtDesc, false),
         "X8 render targets normally keep alpha-fill shader-read swizzle views");
@@ -385,11 +376,10 @@ void testShaderReadSwizzlePolicyForExpandedShaderReadFormats() {
   check(!hasUsage(dxmt9::convert::toTextureUsage(x8RtDesc, false, true),
                   WMTTextureUsagePixelFormatView),
         "opt-in X8 RT PixelFormatView suppression removes PixelFormatView usage");
-  check(hasUsage(dxmt9::convert::toTextureUsage(x8RtDesc, false, true),
-                 WMTTextureUsageRenderTarget),
-        "opt-in X8 RT PixelFormatView suppression preserves RenderTarget usage");
-  check(hasUsage(dxmt9::convert::toTextureUsage(x8RtDesc, false, true),
-                 WMTTextureUsageShaderRead),
+  check(
+      hasUsage(dxmt9::convert::toTextureUsage(x8RtDesc, false, true), WMTTextureUsageRenderTarget),
+      "opt-in X8 RT PixelFormatView suppression preserves RenderTarget usage");
+  check(hasUsage(dxmt9::convert::toTextureUsage(x8RtDesc, false, true), WMTTextureUsageShaderRead),
         "opt-in X8 RT PixelFormatView suppression preserves ShaderRead usage");
   checkEq(dxmt9::convert::toShaderReadViewSliceCount(TextureType::TwoD), std::uint16_t{1},
           "2D shader-read view covers one slice");
@@ -499,7 +489,8 @@ void testTransformTableDirtyHashContract() {
   checkEq(table.size(), std::size_t{0}, "transform table size starts at zero");
   checkEq(table.rollingHash, 0ull, "transform table hash starts at zero");
   check(!table.contains(XFORM_VIEW), "transform table does not contain unset key");
-  checkEq(table.valueOr(XFORM_VIEW, fallback), fallback, "transform table returns fallback for unset key");
+  checkEq(table.valueOr(XFORM_VIEW, fallback), fallback,
+          "transform table returns fallback for unset key");
   checkNoDirty(table, "transform table starts without dirty bits");
 
   table.set(XFORM_VIEW, view);
@@ -533,14 +524,16 @@ void testTransformTableDirtyHashContract() {
   orderB.set(XFORM_TEXTURE_BASE + 1u, texture);
   orderB.set(XFORM_WORLD_BASE, world);
   checkEq(orderA, orderB, "transform table hash is insertion-order independent");
-  checkEq(orderA.rollingHash, orderB.rollingHash, "transform table rolling hash is insertion-order independent");
+  checkEq(orderA.rollingHash, orderB.rollingHash,
+          "transform table rolling hash is insertion-order independent");
 
   table.clearDirty();
   table.erase(XFORM_VIEW);
   check(table.empty(), "transform table erase removes only entry");
   check(!table.contains(XFORM_VIEW), "transform table erase clears occupied bit");
   checkEq(table.valueOr(XFORM_VIEW, fallback), fallback, "transform table erase restores fallback");
-  checkEq(table[XFORM_VIEW], Matrix4x4{}, "transform table const lookup returns zero matrix after erase");
+  checkEq(table[XFORM_VIEW], Matrix4x4{},
+          "transform table const lookup returns zero matrix after erase");
   checkEq(table.rollingHash, 0ull, "transform table hash returns to zero after erasing only entry");
   checkDirtyBit(table, XFORM_VIEW, "transform table marks dirty on erase");
 
@@ -567,9 +560,9 @@ void testStateValueTablesDirtyHashContracts() {
   testStateValueTableDirtyHashContract<TextureStageStateTable>(
       "texture-stage-state table dirty/hash contract", TSS_COLOR_OP, TSS_TEXCOORD_INDEX,
       kMaxTextureStageStates);
-  testStateValueTableDirtyHashContract<SamplerStateTable>(
-      "sampler-state table dirty/hash contract", SAMP_ADDRESS_U, SAMP_MAX_ANISOTROPY,
-      kMaxSamplerStates);
+  testStateValueTableDirtyHashContract<SamplerStateTable>("sampler-state table dirty/hash contract",
+                                                          SAMP_ADDRESS_U, SAMP_MAX_ANISOTROPY,
+                                                          kMaxSamplerStates);
   testTransformTableDirtyHashContract();
 }
 

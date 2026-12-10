@@ -42,19 +42,16 @@ struct LookaheadEvent {
 // aspects (bit 1 = Depth, bit 2 = Stencil) safe to emit with eager
 // MTLStoreActionDontCare. Never speculates past bounded lookahead or chunk end.
 constexpr EagerDsElisionPrediction predictDiscardStatusFromLookaheadOps(
-    std::uint64_t openDsHandle,
-    std::span<const LookaheadEvent> events,
-    bool perNRecordsEnabled = false,
-    std::uint32_t perNRemainingBeforeSplit = 0u,
-    bool truncatedAtCap = false,
-    bool chunkEndCanDefer = true) noexcept {
+    std::uint64_t openDsHandle, std::span<const LookaheadEvent> events,
+    bool perNRecordsEnabled = false, std::uint32_t perNRemainingBeforeSplit = 0u,
+    bool truncatedAtCap = false, bool chunkEndCanDefer = true) noexcept {
   if (openDsHandle == 0u) {
     return {};
   }
   std::uint32_t drawsIncludingCurrent = 1u;
   const std::size_t limit = events.size() < kMaxPassStoreElisionLookahead
-      ? events.size()
-      : static_cast<std::size_t>(kMaxPassStoreElisionLookahead);
+                                ? events.size()
+                                : static_cast<std::size_t>(kMaxPassStoreElisionLookahead);
   for (std::size_t idx = 0; idx < limit; ++idx) {
     if (perNRecordsEnabled && drawsIncludingCurrent >= perNRemainingBeforeSplit) {
       return {};
@@ -67,8 +64,8 @@ constexpr EagerDsElisionPrediction predictDiscardStatusFromLookaheadOps(
       return {};
     }
     if (ev.kind == LookaheadOpKind::Clear) {
-      return {computePassCloseDiscardAspects(
-                  openDsHandle, ev.clearDsHandle, ev.clearFacts, ev.clearRectCount),
+      return {computePassCloseDiscardAspects(openDsHandle, ev.clearDsHandle, ev.clearFacts,
+                                             ev.clearRectCount),
               false};
     }
     if (ev.kind == LookaheadOpKind::Draw) {
@@ -82,32 +79,22 @@ constexpr EagerDsElisionPrediction predictDiscardStatusFromLookaheadOps(
 }
 
 constexpr std::uint8_t predictDiscardFromLookaheadOps(
-    std::uint64_t openDsHandle,
-    std::span<const LookaheadEvent> events,
-    bool perNRecordsEnabled = false,
-    std::uint32_t perNRemainingBeforeSplit = 0u) noexcept {
-  return predictDiscardStatusFromLookaheadOps(
-      openDsHandle, events, perNRecordsEnabled, perNRemainingBeforeSplit, false, false)
+    std::uint64_t openDsHandle, std::span<const LookaheadEvent> events,
+    bool perNRecordsEnabled = false, std::uint32_t perNRemainingBeforeSplit = 0u) noexcept {
+  return predictDiscardStatusFromLookaheadOps(openDsHandle, events, perNRecordsEnabled,
+                                              perNRemainingBeforeSplit, false, false)
       .discardMask;
 }
 
 template <typename ResolveOwningTexIdFn, typename ResolveClearFactsFn>
 inline EagerDsElisionPrediction predictEagerDsDiscardWithStatus(
-    std::span<const std::byte> slab,
-    std::span<const DirectWireHandleRef> handles,
-    std::uint32_t recordCount,
-    std::uint32_t nextRecordIndex,
-    const std::array<core::Handle, 4>& openRts,
-    core::Handle openDs,
-    const D9CViewport& initialViewport,
-    const D9CRect& initialScissor,
-    bool initialScissorEnabled,
-    const std::array<core::Handle, 20>& initialTextures,
-    bool perNRecordsEnabled,
-    std::uint32_t perNRemainingBeforeSplit,
-    bool chunkEndCanDefer,
-    ResolveOwningTexIdFn&& resolveOwningTexId,
-    ResolveClearFactsFn&& resolveClearFacts) noexcept {
+    std::span<const std::byte> slab, std::span<const DirectWireHandleRef> handles,
+    std::uint32_t recordCount, std::uint32_t nextRecordIndex,
+    const std::array<core::Handle, 4>& openRts, core::Handle openDs,
+    const D9CViewport& initialViewport, const D9CRect& initialScissor, bool initialScissorEnabled,
+    const std::array<core::Handle, 20>& initialTextures, bool perNRecordsEnabled,
+    std::uint32_t perNRemainingBeforeSplit, bool chunkEndCanDefer,
+    ResolveOwningTexIdFn&& resolveOwningTexId, ResolveClearFactsFn&& resolveClearFacts) noexcept {
   if (!openDs || slab.size() < sizeof(D9CCommandChunkWireHeader)) {
     return {};
   }
@@ -126,8 +113,7 @@ inline EagerDsElisionPrediction predictEagerDsDiscardWithStatus(
   std::uint32_t dsAliasedTexMask = 0u;
   if (dsOwningTexId != 0u) {
     for (unsigned slot = 0; slot < 20u; ++slot) {
-      if (initialTextures[slot] &&
-          resolveOwningTexId(initialTextures[slot]) == dsOwningTexId) {
+      if (initialTextures[slot] && resolveOwningTexId(initialTextures[slot]) == dsOwningTexId) {
         dsAliasedTexMask |= (1u << slot);
       }
     }
@@ -139,8 +125,7 @@ inline EagerDsElisionPrediction predictEagerDsDiscardWithStatus(
   std::array<core::Handle, 4> currentRts = openRts;
 
   auto decodeHandle = [&](unsigned valid, unsigned index) noexcept -> core::Handle {
-    if (valid > 1u ||
-        (index != D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX && index >= handles.size()) ||
+    if (valid > 1u || (index != D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX && index >= handles.size()) ||
         (!valid && index != D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX)) {
       return {};
     }
@@ -152,14 +137,13 @@ inline EagerDsElisionPrediction predictEagerDsDiscardWithStatus(
 
   auto validHandleEntry = [&](unsigned valid, unsigned index) noexcept -> bool {
     return valid <= 1u &&
-        (index == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX || index < handles.size()) &&
-        (valid || index == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX);
+           (index == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX || index < handles.size()) &&
+           (valid || index == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX);
   };
 
-  const std::uint32_t lookaheadEnd =
-      (recordCount - nextRecordIndex > kMaxPassStoreElisionLookahead)
-          ? (nextRecordIndex + kMaxPassStoreElisionLookahead)
-          : recordCount;
+  const std::uint32_t lookaheadEnd = (recordCount - nextRecordIndex > kMaxPassStoreElisionLookahead)
+                                         ? (nextRecordIndex + kMaxPassStoreElisionLookahead)
+                                         : recordCount;
 
   std::array<LookaheadEvent, kMaxPassStoreElisionLookahead> events{};
   std::size_t eventCount = 0u;
@@ -190,8 +174,7 @@ inline EagerDsElisionPrediction predictEagerDsDiscardWithStatus(
       continue;
     }
 
-    if (opClass == DirectWireOpcodeClass::ApplyState ||
-        opClass == DirectWireOpcodeClass::Draw) {
+    if (opClass == DirectWireOpcodeClass::ApplyState || opClass == DirectWireOpcodeClass::Draw) {
       if (payload.size() < sizeof(D9CCommandChunkWireDrawHeader)) {
         decodeAborted = true;
         break;
@@ -200,16 +183,11 @@ inline EagerDsElisionPrediction predictEagerDsDiscardWithStatus(
       std::memcpy(&drawHdr, payload.data(), sizeof(drawHdr));
       const std::uint64_t tableEnd =
           static_cast<std::uint64_t>(drawHdr.sectionTableOffset) +
-          static_cast<std::uint64_t>(drawHdr.sectionCount) *
-              sizeof(D9CCommandChunkWireSectionDesc);
-      if (drawHdr.reserved0 ||
-          drawHdr.sectionCount > D9C_COMMAND_CHUNK_SECTION_COUNT ||
-          drawHdr.sectionTableOffset < sizeof(drawHdr) ||
-          drawHdr.sectionTableOffset % 4u ||
-          tableEnd > payload.size() ||
-          drawHdr.sectionPayloadOffset < tableEnd ||
-          drawHdr.sectionPayloadOffset % 4u ||
-          drawHdr.sectionPayloadOffset > payload.size()) {
+          static_cast<std::uint64_t>(drawHdr.sectionCount) * sizeof(D9CCommandChunkWireSectionDesc);
+      if (drawHdr.reserved0 || drawHdr.sectionCount > D9C_COMMAND_CHUNK_SECTION_COUNT ||
+          drawHdr.sectionTableOffset < sizeof(drawHdr) || drawHdr.sectionTableOffset % 4u ||
+          tableEnd > payload.size() || drawHdr.sectionPayloadOffset < tableEnd ||
+          drawHdr.sectionPayloadOffset % 4u || drawHdr.sectionPayloadOffset > payload.size()) {
         decodeAborted = true;
         break;
       }
@@ -217,20 +195,16 @@ inline EagerDsElisionPrediction predictEagerDsDiscardWithStatus(
       bool conflict = false;
       for (unsigned sec = 0; sec < drawHdr.sectionCount && !conflict; ++sec) {
         D9CCommandChunkWireSectionDesc desc{};
-        std::memcpy(&desc,
-                    payload.data() + drawHdr.sectionTableOffset +
-                        sec * sizeof(desc),
+        std::memcpy(&desc, payload.data() + drawHdr.sectionTableOffset + sec * sizeof(desc),
                     sizeof(desc));
         const auto* rule = d3d9::sectionRule(desc.kind);
-        if (!rule || desc.elementSize != rule->elementSize ||
-            desc.count > rule->maxCount || !desc.count ||
-            desc.payloadOffset > payload.size() ||
+        if (!rule || desc.elementSize != rule->elementSize || desc.count > rule->maxCount ||
+            !desc.count || desc.payloadOffset > payload.size() ||
             desc.byteSize > payload.size() - desc.payloadOffset) {
           conflict = true;
           break;
         }
-        if (rule->ruleFlags &
-            (d3d9::SectionRuleConstantRange | d3d9::SectionRuleRawBytes)) {
+        if (rule->ruleFlags & (d3d9::SectionRuleConstantRange | d3d9::SectionRuleRawBytes)) {
           continue;
         }
         if (desc.byteSize != static_cast<std::uint64_t>(desc.count) * desc.elementSize) {
@@ -301,10 +275,13 @@ inline EagerDsElisionPrediction predictEagerDsDiscardWithStatus(
           (currentRts != openRts || dsAliasedTexMask != 0u)) {
         conflict = true;
       }
-      events[eventCount++] = LookaheadEvent{
-          opClass == DirectWireOpcodeClass::Draw ? LookaheadOpKind::Draw
-                                                 : LookaheadOpKind::Continue,
-          conflict, {}, 0u, 0u};
+      events[eventCount++] =
+          LookaheadEvent{opClass == DirectWireOpcodeClass::Draw ? LookaheadOpKind::Draw
+                                                                : LookaheadOpKind::Continue,
+                         conflict,
+                         {},
+                         0u,
+                         0u};
       if (conflict) {
         break;
       }
@@ -326,8 +303,8 @@ inline EagerDsElisionPrediction predictEagerDsDiscardWithStatus(
       auto facts = resolveClearFacts(currentRts, openDs, clear.flags, vp, sc, scissorEnabled);
       facts.rectCount = clear.rectCount;
       facts.activePassOpen = false;
-      events[eventCount++] = LookaheadEvent{
-          LookaheadOpKind::Clear, false, facts, clear.rectCount, openDs.value};
+      events[eventCount++] =
+          LookaheadEvent{LookaheadOpKind::Clear, false, facts, clear.rectCount, openDs.value};
       break;
     }
 
@@ -345,33 +322,25 @@ inline EagerDsElisionPrediction predictEagerDsDiscardWithStatus(
   }
 
   return predictDiscardStatusFromLookaheadOps(
-      openDs.value, std::span<const LookaheadEvent>(events.data(), eventCount),
-      perNRecordsEnabled, perNRemainingBeforeSplit, lookaheadEnd < recordCount,
-      chunkEndCanDefer);
+      openDs.value, std::span<const LookaheadEvent>(events.data(), eventCount), perNRecordsEnabled,
+      perNRemainingBeforeSplit, lookaheadEnd < recordCount, chunkEndCanDefer);
 }
 
 template <typename ResolveOwningTexIdFn, typename ResolveClearFactsFn>
 inline std::uint8_t predictEagerDsDiscardAspects(
-    std::span<const std::byte> slab,
-    std::span<const DirectWireHandleRef> handles,
-    std::uint32_t recordCount,
-    std::uint32_t nextRecordIndex,
-    const std::array<core::Handle, 4>& openRts,
-    core::Handle openDs,
-    const D9CViewport& initialViewport,
-    const D9CRect& initialScissor,
-    bool initialScissorEnabled,
-    const std::array<core::Handle, 20>& initialTextures,
-    bool perNRecordsEnabled,
-    std::uint32_t perNRemainingBeforeSplit,
-    ResolveOwningTexIdFn&& resolveOwningTexId,
+    std::span<const std::byte> slab, std::span<const DirectWireHandleRef> handles,
+    std::uint32_t recordCount, std::uint32_t nextRecordIndex,
+    const std::array<core::Handle, 4>& openRts, core::Handle openDs,
+    const D9CViewport& initialViewport, const D9CRect& initialScissor, bool initialScissorEnabled,
+    const std::array<core::Handle, 20>& initialTextures, bool perNRecordsEnabled,
+    std::uint32_t perNRemainingBeforeSplit, ResolveOwningTexIdFn&& resolveOwningTexId,
     ResolveClearFactsFn&& resolveClearFacts) noexcept {
-  return predictEagerDsDiscardWithStatus(
-      slab, handles, recordCount, nextRecordIndex, openRts, openDs,
-      initialViewport, initialScissor, initialScissorEnabled, initialTextures,
-      perNRecordsEnabled, perNRemainingBeforeSplit, false,
-      std::forward<ResolveOwningTexIdFn>(resolveOwningTexId),
-      std::forward<ResolveClearFactsFn>(resolveClearFacts))
+  return predictEagerDsDiscardWithStatus(slab, handles, recordCount, nextRecordIndex, openRts,
+                                         openDs, initialViewport, initialScissor,
+                                         initialScissorEnabled, initialTextures, perNRecordsEnabled,
+                                         perNRemainingBeforeSplit, false,
+                                         std::forward<ResolveOwningTexIdFn>(resolveOwningTexId),
+                                         std::forward<ResolveClearFactsFn>(resolveClearFacts))
       .discardMask;
 }
 

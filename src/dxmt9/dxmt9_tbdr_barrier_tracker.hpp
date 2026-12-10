@@ -33,7 +33,7 @@ struct CbBarrierPlan {
 };
 
 class CbHazardTracker {
- public:
+public:
   static constexpr std::size_t kMaxTrackedResources = 128u;
   static constexpr std::size_t kNumStages = 3u;  // 0=Blit, 1=Vertex, 2=Fragment
 
@@ -70,8 +70,7 @@ class CbHazardTracker {
   void onCommandBufferCommitted() noexcept {
     if (overflowed_) {
       const std::uint8_t allProd = globalWrittenStages_ | globalReadStages_;
-      if (allProd == cb_stage::None ||
-          allConsumersWaitedProducers(allProd, currentEpoch_)) {
+      if (allProd == cb_stage::None || allConsumersWaitedProducers(allProd, currentEpoch_)) {
         count_ = 0u;
         overflowed_ = false;
       }
@@ -81,12 +80,10 @@ class CbHazardTracker {
     std::size_t writeIdx = 0u;
     for (std::size_t i = 0u; i < count_; ++i) {
       const auto& e = entries_[i];
-      const bool writeLive =
-          e.lastWriteStages != cb_stage::None &&
-          !allConsumersWaitedProducers(e.lastWriteStages, e.lastWriteEpoch);
-      const bool readLive =
-          e.lastReadStages != cb_stage::None &&
-          !allConsumersWaitedProducers(e.lastReadStages, e.lastReadEpoch);
+      const bool writeLive = e.lastWriteStages != cb_stage::None &&
+                             !allConsumersWaitedProducers(e.lastWriteStages, e.lastWriteEpoch);
+      const bool readLive = e.lastReadStages != cb_stage::None &&
+                            !allConsumersWaitedProducers(e.lastReadStages, e.lastReadEpoch);
       if (writeLive || readLive) {
         if (writeIdx != i) entries_[writeIdx] = e;
         ++writeIdx;
@@ -110,8 +107,7 @@ class CbHazardTracker {
   // `sampledIds`. If `sampledUnknown` is true (e.g. DAG unavailable or
   // overflowed), conservatively protects against any prior unwaited writes.
   CbBarrierPlan planRenderPass(std::span<const std::uint64_t> writeIds,
-                               std::span<const std::uint64_t> sampledIds,
-                               bool sampledUnknown,
+                               std::span<const std::uint64_t> sampledIds, bool sampledUnknown,
                                bool hasVertexSampledTex) noexcept {
     CbBarrierPlan plan{};
     if (!anyFenceUpdated_ || currentEpoch_ == 0u) {
@@ -164,8 +160,7 @@ class CbHazardTracker {
   // binding a sampled texture (`vertexStage == true` for vertex texture fetch).
   // Guarantees zero missed RAW hazards even if the pass opened without DAG hints
   // or a draw dynamically introduces a texture not seen at pass-open time.
-  CbBarrierPlan planDrawSampledTexture(std::uint64_t owningTexId,
-                                       bool vertexStage) noexcept {
+  CbBarrierPlan planDrawSampledTexture(std::uint64_t owningTexId, bool vertexStage) noexcept {
     CbBarrierPlan plan{};
     if (owningTexId == 0u || !anyFenceUpdated_ || currentEpoch_ == 0u) {
       return plan;
@@ -192,8 +187,7 @@ class CbHazardTracker {
       return plan;
     }
     if (overflowed_) {
-      addUnwaited(plan, cb_stage::Blit, globalWrittenStages_ | globalReadStages_,
-                  currentEpoch_);
+      addUnwaited(plan, cb_stage::Blit, globalWrittenStages_ | globalReadStages_, currentEpoch_);
       advanceWaitedStages(plan);
       return plan;
     }
@@ -211,8 +205,7 @@ class CbHazardTracker {
         // overflowing tracking capacity; conservatively guard the first blit
         // write after a render pass that sampled textures against prior render
         // reads, without re-barriering subsequent independent blits.
-        addUnwaited(plan, cb_stage::Blit,
-                    globalReadStages_ & cb_stage::AllRender,
+        addUnwaited(plan, cb_stage::Blit, globalReadStages_ & cb_stage::AllRender,
                     lastRenderReadEpoch_);
       }
     }
@@ -223,8 +216,7 @@ class CbHazardTracker {
   // Record the completion of a render pass (after endEncoding on Metal 4).
   // Advances currentEpoch_ so future dependent passes observe the writes/reads.
   void recordRenderPass(std::span<const std::uint64_t> writeIds,
-                        std::span<const std::uint64_t> sampledIds,
-                        bool sampledUnknown,
+                        std::span<const std::uint64_t> sampledIds, bool sampledUnknown,
                         bool hasVertexSampledTex) noexcept {
     ++currentEpoch_;
     anyFenceUpdated_ = true;
@@ -247,8 +239,7 @@ class CbHazardTracker {
       }
     }
     if (!sampledUnknown) {
-      const std::uint8_t rstage =
-          hasVertexSampledTex ? cb_stage::AllRender : cb_stage::Fragment;
+      const std::uint8_t rstage = hasVertexSampledTex ? cb_stage::AllRender : cb_stage::Fragment;
       for (std::uint64_t id : sampledIds) {
         if (id == 0u) continue;
         globalReadStages_ |= rstage;
@@ -265,8 +256,7 @@ class CbHazardTracker {
   // Callers may set `trackResource == false` for immutable non-RT/DS asset
   // textures so static material textures do not overflow `entries_` (blit
   // writes to untracked textures still observe `lastRenderReadEpoch_`).
-  void recordActivePassSampledTexture(std::uint64_t owningTexId,
-                                      bool vertexStage,
+  void recordActivePassSampledTexture(std::uint64_t owningTexId, bool vertexStage,
                                       bool trackResource = true) noexcept {
     if (owningTexId == 0u) return;
     const std::uint8_t rstage = vertexStage ? cb_stage::Vertex : cb_stage::Fragment;
@@ -302,7 +292,7 @@ class CbHazardTracker {
     }
   }
 
- private:
+private:
   struct Entry {
     std::uint64_t id = 0u;
     std::uint64_t lastWriteEpoch = 0u;
@@ -318,8 +308,7 @@ class CbHazardTracker {
     return -1;
   }
 
-  bool allConsumersWaitedProducers(std::uint8_t prodMask,
-                                   std::uint64_t epoch) const noexcept {
+  bool allConsumersWaitedProducers(std::uint8_t prodMask, std::uint64_t epoch) const noexcept {
     for (std::size_t p = 0u; p < kNumStages; ++p) {
       if ((prodMask & (1u << p)) == 0u) continue;
       for (std::size_t c = 0u; c < kNumStages; ++c) {
@@ -329,9 +318,7 @@ class CbHazardTracker {
     return true;
   }
 
-  void addUnwaited(CbBarrierPlan& plan,
-                   std::uint8_t consStage,
-                   std::uint8_t prodMask,
+  void addUnwaited(CbBarrierPlan& plan, std::uint8_t consStage, std::uint8_t prodMask,
                    std::uint64_t eventEpoch) const noexcept {
     if (prodMask == cb_stage::None || eventEpoch == 0u) return;
     const int c = stageIndex(consStage);

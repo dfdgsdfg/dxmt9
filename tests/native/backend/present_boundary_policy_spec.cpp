@@ -37,13 +37,10 @@ void check(bool condition, std::string_view message) {
   }
 }
 
-BoundaryPolicy resolve(const char* disableEnv,
-                       const char* deferredEnv,
-                       const char* presentCompletionEnv,
-                       const char* completionEnv,
+BoundaryPolicy resolve(const char* disableEnv, const char* deferredEnv,
+                       const char* presentCompletionEnv, const char* completionEnv,
                        const char* afterAcquireEnv) {
-  return dxmt9::resolveBoundaryPolicy(disableEnv, deferredEnv,
-                                      presentCompletionEnv, completionEnv,
+  return dxmt9::resolveBoundaryPolicy(disableEnv, deferredEnv, presentCompletionEnv, completionEnv,
                                       afterAcquireEnv);
 }
 
@@ -66,8 +63,9 @@ void testEmptyStringPresentCompletionStaysOn() {
 
 void testExplicitZeroPresentCompletionDemotes() {
   // Explicit "0" opts out of PresentCompletion; falls through to Default.
-  check(resolve(nullptr, nullptr, kPresentCompletionOff, nullptr, nullptr) == BoundaryPolicy::Default,
-        "PRESENT_BOUNDARY_PRESENT_COMPLETION=0 with no other env falls through to Default");
+  check(
+      resolve(nullptr, nullptr, kPresentCompletionOff, nullptr, nullptr) == BoundaryPolicy::Default,
+      "PRESENT_BOUNDARY_PRESENT_COMPLETION=0 with no other env falls through to Default");
 }
 
 void testDisableEnvWinsOverEverything() {
@@ -80,11 +78,10 @@ void testDisableEnvWinsOverEverything() {
 }
 
 void testDeferredWinsOverDefaultPresentCompletion() {
-  check(resolve(nullptr, "1", nullptr, nullptr, nullptr) ==
-            BoundaryPolicy::DeferredPresentCompletion,
-        "Deferred present boundary outranks default PresentCompletion");
-  check(resolve(nullptr, "1", "1", "1", "1") ==
-            BoundaryPolicy::DeferredPresentCompletion,
+  check(
+      resolve(nullptr, "1", nullptr, nullptr, nullptr) == BoundaryPolicy::DeferredPresentCompletion,
+      "Deferred present boundary outranks default PresentCompletion");
+  check(resolve(nullptr, "1", "1", "1", "1") == BoundaryPolicy::DeferredPresentCompletion,
         "Deferred present boundary outranks all non-disabled boundary modes");
 }
 
@@ -102,8 +99,9 @@ void testPresentCompletionWinsOverAfterAcquire() {
 
 void testCompletionSelected() {
   // Explicit PresentCompletion=0 + Completion=1 => Completion.
-  check(resolve(nullptr, nullptr, kPresentCompletionOff, "1", nullptr) == BoundaryPolicy::Completion,
-        "PRESENT_COMPLETION=0 + COMPLETION=1 selects Completion");
+  check(
+      resolve(nullptr, nullptr, kPresentCompletionOff, "1", nullptr) == BoundaryPolicy::Completion,
+      "PRESENT_COMPLETION=0 + COMPLETION=1 selects Completion");
 }
 
 void testCompletionWinsOverAfterAcquire() {
@@ -113,7 +111,8 @@ void testCompletionWinsOverAfterAcquire() {
 
 void testAfterAcquireSelected() {
   // PresentCompletion=0 + Completion empty + AfterAcquire=1.
-  check(resolve(nullptr, nullptr, kPresentCompletionOff, nullptr, "1") == BoundaryPolicy::AfterAcquire,
+  check(resolve(nullptr, nullptr, kPresentCompletionOff, nullptr, "1") ==
+            BoundaryPolicy::AfterAcquire,
         "PRESENT_COMPLETION=0 + AFTER_ACQUIRE=1 selects AfterAcquire");
   check(resolve(nullptr, nullptr, kPresentCompletionOff, "0", "1") == BoundaryPolicy::AfterAcquire,
         "COMPLETION=0 (explicit) does not block AfterAcquire");
@@ -137,16 +136,19 @@ void testNonZeroStringsCountAsSet() {
   // "yes" / "true" / "on" should also activate each boundary flag
   // (anything non-empty and not exactly "0"). The PresentCompletion
   // env follows the same rule for the explicit-on case.
-  check(resolve("yes", kPresentCompletionOff, kPresentCompletionOff, nullptr, nullptr) == BoundaryPolicy::Disabled,
+  check(resolve("yes", kPresentCompletionOff, kPresentCompletionOff, nullptr, nullptr) ==
+            BoundaryPolicy::Disabled,
         "non-zero string activates Disabled");
   check(resolve(nullptr, "yes", kPresentCompletionOff, nullptr, nullptr) ==
             BoundaryPolicy::DeferredPresentCompletion,
         "non-zero string activates Deferred");
   check(resolve(nullptr, nullptr, "true", nullptr, nullptr) == BoundaryPolicy::PresentCompletion,
         "non-zero string keeps PresentCompletion on");
-  check(resolve(nullptr, nullptr, kPresentCompletionOff, "yes", nullptr) == BoundaryPolicy::Completion,
+  check(resolve(nullptr, nullptr, kPresentCompletionOff, "yes", nullptr) ==
+            BoundaryPolicy::Completion,
         "non-zero string activates Completion");
-  check(resolve(nullptr, nullptr, kPresentCompletionOff, nullptr, "on") == BoundaryPolicy::AfterAcquire,
+  check(resolve(nullptr, nullptr, kPresentCompletionOff, nullptr, "on") ==
+            BoundaryPolicy::AfterAcquire,
         "non-zero string activates AfterAcquire");
 }
 
@@ -168,12 +170,10 @@ int main() {
     testDisableLiteralZeroIsUnset();
     testNonZeroStringsCountAsSet();
   } catch (const TestFailure& failure) {
-    std::cerr << "present_boundary_policy_spec failed: "
-              << failure.what() << '\n';
+    std::cerr << "present_boundary_policy_spec failed: " << failure.what() << '\n';
     return 1;
   } catch (const std::exception& ex) {
-    std::cerr << "present_boundary_policy_spec unexpected exception: "
-              << ex.what() << '\n';
+    std::cerr << "present_boundary_policy_spec unexpected exception: " << ex.what() << '\n';
     return 1;
   }
   std::cout << "present_boundary_policy_spec passed\n";

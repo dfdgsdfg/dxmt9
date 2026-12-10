@@ -56,44 +56,44 @@ enum class CopyMaterializationOwner : std::uint8_t {
 [[nodiscard]] constexpr const char* copyMaterializationClassName(
     CopyMaterializationClass materializationClass) noexcept {
   switch (materializationClass) {
-  case CopyMaterializationClass::PeStateShadow:
-    return "materialize.pe.state-shadow";
-  case CopyMaterializationClass::PeWireFinal:
-    return "materialize.pe.wire-final";
-  case CopyMaterializationClass::PeBuilderTemporary:
-    return "materialize.pe.builder-temporary";
-  case CopyMaterializationClass::PeSealRecords:
-    return "copy.pe.seal-records";
-  case CopyMaterializationClass::PeSealHandles:
-    return "copy.pe.seal-handles";
-  case CopyMaterializationClass::PeSealPayload:
-    return "copy.pe.seal-payload";
-  case CopyMaterializationClass::BridgeRawOwnership:
-    return "copy.bridge.raw-owned";
-  case CopyMaterializationClass::ReservedRetiredReplayMaterialization:
-    return "retired.replay-materialization";
-  case CopyMaterializationClass::ReservedRetiredReplayCopy:
-    return "retired.replay-copy";
-  case CopyMaterializationClass::QueueFinalSlotAppend:
-    return "materialize.queue-final";
-  case CopyMaterializationClass::GpuUploadCopy:
-    return "copy.gpu.upload";
-  case CopyMaterializationClass::GpuSharedMaterialization:
-    return "materialize.gpu.shared";
-  case CopyMaterializationClass::ArenaByteCopy:
-    return "copy.arena.bytes";
-  case CopyMaterializationClass::MutationStaging:
-    return "materialize.mutation.staging";
-  case CopyMaterializationClass::UpScratch:
-    return "materialize.up.scratch";
-  case CopyMaterializationClass::PeSectionAppend:
-    return "materialize.pe.section-append";
-  case CopyMaterializationClass::PeWireView:
-    return "view.pe.wire-final";
-  case CopyMaterializationClass::PeSemanticOwnerAdmission:
-    return "materialize.pe.semantic-owner-admission";
-  case CopyMaterializationClass::Count:
-    break;
+    case CopyMaterializationClass::PeStateShadow:
+      return "materialize.pe.state-shadow";
+    case CopyMaterializationClass::PeWireFinal:
+      return "materialize.pe.wire-final";
+    case CopyMaterializationClass::PeBuilderTemporary:
+      return "materialize.pe.builder-temporary";
+    case CopyMaterializationClass::PeSealRecords:
+      return "copy.pe.seal-records";
+    case CopyMaterializationClass::PeSealHandles:
+      return "copy.pe.seal-handles";
+    case CopyMaterializationClass::PeSealPayload:
+      return "copy.pe.seal-payload";
+    case CopyMaterializationClass::BridgeRawOwnership:
+      return "copy.bridge.raw-owned";
+    case CopyMaterializationClass::ReservedRetiredReplayMaterialization:
+      return "retired.replay-materialization";
+    case CopyMaterializationClass::ReservedRetiredReplayCopy:
+      return "retired.replay-copy";
+    case CopyMaterializationClass::QueueFinalSlotAppend:
+      return "materialize.queue-final";
+    case CopyMaterializationClass::GpuUploadCopy:
+      return "copy.gpu.upload";
+    case CopyMaterializationClass::GpuSharedMaterialization:
+      return "materialize.gpu.shared";
+    case CopyMaterializationClass::ArenaByteCopy:
+      return "copy.arena.bytes";
+    case CopyMaterializationClass::MutationStaging:
+      return "materialize.mutation.staging";
+    case CopyMaterializationClass::UpScratch:
+      return "materialize.up.scratch";
+    case CopyMaterializationClass::PeSectionAppend:
+      return "materialize.pe.section-append";
+    case CopyMaterializationClass::PeWireView:
+      return "view.pe.wire-final";
+    case CopyMaterializationClass::PeSemanticOwnerAdmission:
+      return "materialize.pe.semantic-owner-admission";
+    case CopyMaterializationClass::Count:
+      break;
   }
   return "unknown";
 }
@@ -105,83 +105,80 @@ enum class CopyMaterializationClassification : std::uint8_t {
 
 [[nodiscard]] constexpr const char* copyMaterializationClassificationName(
     CopyMaterializationClassification classification) noexcept {
-  return classification == CopyMaterializationClassification::Necessary
-             ? "necessary"
-             : "removable";
+  return classification == CopyMaterializationClassification::Necessary ? "necessary" : "removable";
 }
 
 // Keep these reasons aligned with the normative identity table in
 // specs/archicture/spec.md §2.3.  They are part of the stable report contract,
 // not free-form diagnostic prose.
 [[nodiscard]] constexpr const char* copyMaterializationOwnershipAbiReason(
-  CopyMaterializationClass materializationClass) noexcept {
+    CopyMaterializationClass materializationClass) noexcept {
   switch (materializationClass) {
-  case CopyMaterializationClass::PeStateShadow:
-    return "producer-visible-d3d9-state-semantics";
-  case CopyMaterializationClass::PeWireFinal:
-    return "pointer-free-pe-ownership";
-  case CopyMaterializationClass::PeBuilderTemporary:
-    return "final-wire-layout-target-owner";
-  case CopyMaterializationClass::PeSealRecords:
-    return "final-offsets-known-before-construction";
-  case CopyMaterializationClass::PeSealHandles:
-    return "final-handle-capacity-reservable-transactionally";
-  case CopyMaterializationClass::PeSealPayload:
-    return "typed-producers-final-payload-range";
-  case CopyMaterializationClass::BridgeRawOwnership:
-    return "process-abi-ownership-no-shared-ownership-abi";
-  case CopyMaterializationClass::ReservedRetiredReplayMaterialization:
-  case CopyMaterializationClass::ReservedRetiredReplayCopy:
-    return "retired-reserved-enum-slot";
-  case CopyMaterializationClass::QueueFinalSlotAppend:
-    return "immutable-queue-ownership";
-  case CopyMaterializationClass::GpuUploadCopy:
-    return "cpu-allocation-not-gpu-readable";
-  case CopyMaterializationClass::GpuSharedMaterialization:
-    return "first-gpu-readable-owned-representation";
-  case CopyMaterializationClass::ArenaByteCopy:
-    return "queue-visible-arena-representation";
-  case CopyMaterializationClass::MutationStaging:
-    return "asynchronous-offload-ownership";
-  case CopyMaterializationClass::UpScratch:
-    return "pointer-free-wire-construction-transactional";
-  case CopyMaterializationClass::PeSectionAppend:
-    return "pe-section-ownership-before-sealing";
-  case CopyMaterializationClass::PeWireView:
-    return "direct-final-region-view-ownership";
-  case CopyMaterializationClass::PeSemanticOwnerAdmission:
-    return "rollback-capable-typed-semantic-ownership";
-  case CopyMaterializationClass::Count:
-    break;
+    case CopyMaterializationClass::PeStateShadow:
+      return "producer-visible-d3d9-state-semantics";
+    case CopyMaterializationClass::PeWireFinal:
+      return "pointer-free-pe-ownership";
+    case CopyMaterializationClass::PeBuilderTemporary:
+      return "final-wire-layout-target-owner";
+    case CopyMaterializationClass::PeSealRecords:
+      return "final-offsets-known-before-construction";
+    case CopyMaterializationClass::PeSealHandles:
+      return "final-handle-capacity-reservable-transactionally";
+    case CopyMaterializationClass::PeSealPayload:
+      return "typed-producers-final-payload-range";
+    case CopyMaterializationClass::BridgeRawOwnership:
+      return "process-abi-ownership-no-shared-ownership-abi";
+    case CopyMaterializationClass::ReservedRetiredReplayMaterialization:
+    case CopyMaterializationClass::ReservedRetiredReplayCopy:
+      return "retired-reserved-enum-slot";
+    case CopyMaterializationClass::QueueFinalSlotAppend:
+      return "immutable-queue-ownership";
+    case CopyMaterializationClass::GpuUploadCopy:
+      return "cpu-allocation-not-gpu-readable";
+    case CopyMaterializationClass::GpuSharedMaterialization:
+      return "first-gpu-readable-owned-representation";
+    case CopyMaterializationClass::ArenaByteCopy:
+      return "queue-visible-arena-representation";
+    case CopyMaterializationClass::MutationStaging:
+      return "asynchronous-offload-ownership";
+    case CopyMaterializationClass::UpScratch:
+      return "pointer-free-wire-construction-transactional";
+    case CopyMaterializationClass::PeSectionAppend:
+      return "pe-section-ownership-before-sealing";
+    case CopyMaterializationClass::PeWireView:
+      return "direct-final-region-view-ownership";
+    case CopyMaterializationClass::PeSemanticOwnerAdmission:
+      return "rollback-capable-typed-semantic-ownership";
+    case CopyMaterializationClass::Count:
+      break;
   }
   return "unknown-copy-materialization-class";
 }
 
-[[nodiscard]] constexpr CopyMaterializationClassification
-copyMaterializationClassification(
+[[nodiscard]] constexpr CopyMaterializationClassification copyMaterializationClassification(
     CopyMaterializationClass materializationClass) noexcept {
   switch (materializationClass) {
-  case CopyMaterializationClass::PeBuilderTemporary:
-  case CopyMaterializationClass::PeSealRecords:
-  case CopyMaterializationClass::PeSealHandles:
-  case CopyMaterializationClass::PeSealPayload:
-  case CopyMaterializationClass::ReservedRetiredReplayMaterialization:
-  case CopyMaterializationClass::ReservedRetiredReplayCopy:
-    return CopyMaterializationClassification::Removable;
-  case CopyMaterializationClass::PeStateShadow:
-  case CopyMaterializationClass::PeWireFinal:
-  case CopyMaterializationClass::BridgeRawOwnership:
-  case CopyMaterializationClass::QueueFinalSlotAppend:
-  case CopyMaterializationClass::GpuUploadCopy:
-  case CopyMaterializationClass::GpuSharedMaterialization:
-  case CopyMaterializationClass::ArenaByteCopy:
-  case CopyMaterializationClass::MutationStaging:
-  case CopyMaterializationClass::UpScratch:
-  case CopyMaterializationClass::PeSectionAppend:
-  case CopyMaterializationClass::PeWireView:
-  case CopyMaterializationClass::PeSemanticOwnerAdmission:
-  case CopyMaterializationClass::Count:
-    return CopyMaterializationClassification::Necessary;
+    case CopyMaterializationClass::PeBuilderTemporary:
+    case CopyMaterializationClass::PeSealRecords:
+    case CopyMaterializationClass::PeSealHandles:
+    case CopyMaterializationClass::PeSealPayload:
+    case CopyMaterializationClass::ReservedRetiredReplayMaterialization:
+    case CopyMaterializationClass::ReservedRetiredReplayCopy:
+      return CopyMaterializationClassification::Removable;
+    case CopyMaterializationClass::PeStateShadow:
+    case CopyMaterializationClass::PeWireFinal:
+    case CopyMaterializationClass::BridgeRawOwnership:
+    case CopyMaterializationClass::QueueFinalSlotAppend:
+    case CopyMaterializationClass::GpuUploadCopy:
+    case CopyMaterializationClass::GpuSharedMaterialization:
+    case CopyMaterializationClass::ArenaByteCopy:
+    case CopyMaterializationClass::MutationStaging:
+    case CopyMaterializationClass::UpScratch:
+    case CopyMaterializationClass::PeSectionAppend:
+    case CopyMaterializationClass::PeWireView:
+    case CopyMaterializationClass::PeSemanticOwnerAdmission:
+    case CopyMaterializationClass::Count:
+      return CopyMaterializationClassification::Necessary;
   }
   return CopyMaterializationClassification::Necessary;
 }
@@ -189,22 +186,18 @@ copyMaterializationClassification(
 struct CopyMaterializationDescriptor {
   const char* identity = "unknown";
   const char* classificationName = "necessary";
-  CopyMaterializationClassification classification =
-      CopyMaterializationClassification::Necessary;
+  CopyMaterializationClassification classification = CopyMaterializationClassification::Necessary;
   const char* ownershipAbiReason = "unknown-copy-materialization-class";
 };
 
-[[nodiscard]] constexpr CopyMaterializationDescriptor
-copyMaterializationDescriptor(
+[[nodiscard]] constexpr CopyMaterializationDescriptor copyMaterializationDescriptor(
     CopyMaterializationClass materializationClass) noexcept {
   return {
       .identity = copyMaterializationClassName(materializationClass),
       .classificationName = copyMaterializationClassificationName(
           copyMaterializationClassification(materializationClass)),
-      .classification =
-          copyMaterializationClassification(materializationClass),
-      .ownershipAbiReason =
-          copyMaterializationOwnershipAbiReason(materializationClass),
+      .classification = copyMaterializationClassification(materializationClass),
+      .ownershipAbiReason = copyMaterializationOwnershipAbiReason(materializationClass),
   };
 }
 
@@ -222,8 +215,7 @@ struct CopyMaterializationSnapshot {
 // identical row filtering without coupling their logging implementations.
 [[nodiscard]] constexpr bool copyMaterializationSnapshotHasActivity(
     const CopyMaterializationSnapshot& snapshot) noexcept {
-  return snapshot.calls != 0u || snapshot.semanticCalls != 0u ||
-         snapshot.retainedBytes != 0u;
+  return snapshot.calls != 0u || snapshot.semanticCalls != 0u || snapshot.retainedBytes != 0u;
 }
 
 class CopyMaterializationLedger final {
@@ -231,8 +223,8 @@ public:
   static constexpr std::size_t kClassCount =
       static_cast<std::size_t>(CopyMaterializationClass::Count);
 
-  void record(CopyMaterializationClass materializationClass,
-              std::size_t bytes, std::uint64_t nanoseconds = 0u) noexcept {
+  void record(CopyMaterializationClass materializationClass, std::size_t bytes,
+              std::uint64_t nanoseconds = 0u) noexcept {
     auto& row = rows_[index(materializationClass)];
     row.calls.fetch_add(1u, std::memory_order_relaxed);
     row.bytes.fetch_add(bytes, std::memory_order_relaxed);
@@ -240,34 +232,30 @@ public:
   }
 
   void recordMaterialization(CopyMaterializationClass materializationClass,
-                              std::size_t bytes = 0u) noexcept {
+                             std::size_t bytes = 0u) noexcept {
     auto& row = rows_[index(materializationClass)];
     row.semanticCalls.fetch_add(1u, std::memory_order_relaxed);
     row.semanticBytes.fetch_add(bytes, std::memory_order_relaxed);
   }
 
-  void retain(CopyMaterializationClass materializationClass,
-              std::size_t bytes) noexcept {
+  void retain(CopyMaterializationClass materializationClass, std::size_t bytes) noexcept {
     if (bytes == 0u) return;
     auto& row = rows_[index(materializationClass)];
-    const auto current =
-        row.retainedBytes.fetch_add(bytes, std::memory_order_relaxed) + bytes;
+    const auto current = row.retainedBytes.fetch_add(bytes, std::memory_order_relaxed) + bytes;
     auto peak = row.retainedBytesPeak.load(std::memory_order_relaxed);
     while (peak < current &&
-           !row.retainedBytesPeak.compare_exchange_weak(
-               peak, current, std::memory_order_relaxed,
-               std::memory_order_relaxed)) {}
+           !row.retainedBytesPeak.compare_exchange_weak(peak, current, std::memory_order_relaxed,
+                                                        std::memory_order_relaxed)) {
+    }
   }
 
-  void release(CopyMaterializationClass materializationClass,
-               std::size_t bytes) noexcept {
+  void release(CopyMaterializationClass materializationClass, std::size_t bytes) noexcept {
     if (bytes == 0u) return;
     auto& retained = rows_[index(materializationClass)].retainedBytes;
     auto current = retained.load(std::memory_order_relaxed);
     while (current != 0u) {
       const auto next = current > bytes ? current - bytes : 0u;
-      if (retained.compare_exchange_weak(current, next,
-                                         std::memory_order_relaxed,
+      if (retained.compare_exchange_weak(current, next, std::memory_order_relaxed,
                                          std::memory_order_relaxed)) {
         break;
       }
@@ -280,11 +268,9 @@ public:
     return {
         .calls = row.calls.load(std::memory_order_relaxed),
         .bytes = row.bytes.load(std::memory_order_relaxed),
-        .inclusiveNanoseconds =
-            row.inclusiveNanoseconds.load(std::memory_order_relaxed),
+        .inclusiveNanoseconds = row.inclusiveNanoseconds.load(std::memory_order_relaxed),
         .retainedBytes = row.retainedBytes.load(std::memory_order_relaxed),
-        .retainedBytesPeak =
-            row.retainedBytesPeak.load(std::memory_order_relaxed),
+        .retainedBytesPeak = row.retainedBytesPeak.load(std::memory_order_relaxed),
         .semanticCalls = row.semanticCalls.load(std::memory_order_relaxed),
         .semanticBytes = row.semanticBytes.load(std::memory_order_relaxed),
     };
@@ -301,8 +287,7 @@ private:
     std::atomic<std::uint64_t> semanticBytes{0u};
   };
 
-  static constexpr std::size_t index(
-      CopyMaterializationClass materializationClass) noexcept {
+  static constexpr std::size_t index(CopyMaterializationClass materializationClass) noexcept {
     return static_cast<std::size_t>(materializationClass);
   }
 
@@ -310,12 +295,12 @@ private:
 };
 
 class CopyMaterializationLedgerRegistry final {
- public:
+public:
   CopyMaterializationLedger& ledger(CopyMaterializationOwner owner) noexcept {
     return owner == CopyMaterializationOwner::Pe ? pe_ : unix_;
   }
 
- private:
+private:
   CopyMaterializationLedger pe_{};
   CopyMaterializationLedger unix_{};
 };
@@ -370,12 +355,10 @@ productionCopyMaterializationLedgers() noexcept {
 inline thread_local constinit std::array<CopyMaterializationLedger*, 2>
     gCopyMaterializationOverrideLedgers{};
 
-[[nodiscard]] inline CopyMaterializationLedger*
-activeCopyMaterializationLedger(
+[[nodiscard]] inline CopyMaterializationLedger* activeCopyMaterializationLedger(
     CopyMaterializationOwner owner) noexcept {
   const auto ownerIndex = copyMaterializationOwnerIndex(owner);
-  if (auto* overrideLedger = gCopyMaterializationOverrideLedgers[
-          ownerIndex]) {
+  if (auto* overrideLedger = gCopyMaterializationOverrideLedgers[ownerIndex]) {
     return overrideLedger;
   }
   return productionCopyMaterializationLedgers()[ownerIndex];
@@ -386,8 +369,7 @@ activeCopyMaterializationLedger(
 // this keeps a scoped test sink from changing production attribution while
 // retaining one cached, owner-qualified pointer lookup.
 struct ProductionCopyMaterializationLedgerAccess final {
-  [[nodiscard]] static CopyMaterializationLedger* resolve(
-      CopyMaterializationOwner owner) noexcept {
+  [[nodiscard]] static CopyMaterializationLedger* resolve(CopyMaterializationOwner owner) noexcept {
     const auto ownerIndex = copyMaterializationOwnerIndex(owner);
     return productionCopyMaterializationLedgers()[ownerIndex];
   }
@@ -397,8 +379,7 @@ struct ProductionCopyMaterializationLedgerAccess final {
 // owner-qualified and therefore retains nested restoration and thread
 // isolation supplied by ScopedCopyMaterializationLedger.
 struct ScopedCopyMaterializationLedgerAccess final {
-  [[nodiscard]] static CopyMaterializationLedger* resolve(
-      CopyMaterializationOwner owner) noexcept {
+  [[nodiscard]] static CopyMaterializationLedger* resolve(CopyMaterializationOwner owner) noexcept {
     return activeCopyMaterializationLedger(owner);
   }
 };
@@ -408,21 +389,16 @@ public:
   ScopedCopyMaterializationLedger(CopyMaterializationOwner owner,
                                   CopyMaterializationLedger& ledger) noexcept
       : owner_(owner),
-        previous_(gCopyMaterializationOverrideLedgers[
-            copyMaterializationOwnerIndex(owner)]) {
-    gCopyMaterializationOverrideLedgers[
-        copyMaterializationOwnerIndex(owner)] = &ledger;
+        previous_(gCopyMaterializationOverrideLedgers[copyMaterializationOwnerIndex(owner)]) {
+    gCopyMaterializationOverrideLedgers[copyMaterializationOwnerIndex(owner)] = &ledger;
   }
 
   ~ScopedCopyMaterializationLedger() {
-    gCopyMaterializationOverrideLedgers[
-        copyMaterializationOwnerIndex(owner_)] = previous_;
+    gCopyMaterializationOverrideLedgers[copyMaterializationOwnerIndex(owner_)] = previous_;
   }
 
-  ScopedCopyMaterializationLedger(const ScopedCopyMaterializationLedger&) =
-      delete;
-  ScopedCopyMaterializationLedger& operator=(
-      const ScopedCopyMaterializationLedger&) = delete;
+  ScopedCopyMaterializationLedger(const ScopedCopyMaterializationLedger&) = delete;
+  ScopedCopyMaterializationLedger& operator=(const ScopedCopyMaterializationLedger&) = delete;
 
 private:
   CopyMaterializationOwner owner_ = CopyMaterializationOwner::Pe;
@@ -434,23 +410,19 @@ public:
   CopyMaterializationEvent(CopyMaterializationLedger* ledger,
                            CopyMaterializationClass materializationClass,
                            std::size_t bytes) noexcept
-      : ledger_(ledger), materializationClass_(materializationClass),
-        bytes_(bytes) {
+      : ledger_(ledger), materializationClass_(materializationClass), bytes_(bytes) {
     if (ledger_) started_ = Clock::now();
   }
 
-  ~CopyMaterializationEvent() {
-    commit();
-  }
+  ~CopyMaterializationEvent() { commit(); }
 
   void setBytes(std::size_t bytes) noexcept { bytes_ = bytes; }
   void cancel() noexcept { ledger_ = nullptr; }
   void commit() noexcept {
     if (!ledger_) return;
-    const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
-        Clock::now() - started_);
-    ledger_->record(materializationClass_, bytes_,
-                    static_cast<std::uint64_t>(elapsed.count()));
+    const auto elapsed =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - started_);
+    ledger_->record(materializationClass_, bytes_, static_cast<std::uint64_t>(elapsed.count()));
     ledger_ = nullptr;
   }
 
@@ -465,4 +437,4 @@ private:
   Clock::time_point started_{};
 };
 
-} // namespace dxmt9::core
+}  // namespace dxmt9::core

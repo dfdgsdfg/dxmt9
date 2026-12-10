@@ -45,75 +45,68 @@ public:
   bool flushDeferredTail(std::uint64_t seq);
   bool commitOrphanActiveCommandBuffer();
   bool hasDeferredTail() const noexcept { return deferredTailSeq_ != 0; }
-  bool hasActiveCommandBuffer() const noexcept {
-    return activeMetal4_.valid();
-  }
+  bool hasActiveCommandBuffer() const noexcept { return activeMetal4_.valid(); }
   bool encodeInlineTextureUpload(core::TextureHandle handle, std::uint32_t level,
-      std::uint32_t width, std::uint32_t height, std::uint32_t depth,
-      std::uint32_t pitch, std::uint32_t slicePitch,
-      std::span<const std::uint8_t> bytes);
-
+                                 std::uint32_t width, std::uint32_t height, std::uint32_t depth,
+                                 std::uint32_t pitch, std::uint32_t slicePitch,
+                                 std::span<const std::uint8_t> bytes);
 
   bool openRenderPass(const std::array<core::Handle, 4>& rts, core::Handle ds,
-      const PendingClearState* pendingClear, ActivePassWriteTextures& writesOut,
-      std::uint8_t eagerDiscardAspects = 0u,
-      bool deferDsStore = false) override;
+                      const PendingClearState* pendingClear, ActivePassWriteTextures& writesOut,
+                      std::uint8_t eagerDiscardAspects = 0u, bool deferDsStore = false) override;
   bool openRenderPassWithHints(const std::array<core::Handle, 4>& rts, core::Handle ds,
-      const PendingClearState* pendingClear, ActivePassWriteTextures& writesOut,
-      const PassDagHints& hints, bool& outStencilAttached) override;
+                               const PendingClearState* pendingClear,
+                               ActivePassWriteTextures& writesOut, const PassDagHints& hints,
+                               bool& outStencilAttached) override;
   void closeRenderPass() override;
   void closeRenderPassWithDiscard(std::uint8_t discardAspects,
-      std::uint8_t colorDiscardMask = 0u) override;
+                                  std::uint8_t colorDiscardMask = 0u) override;
   bool emitImmediateClear(const D9CCommandChunkWireClear& clear,
-      std::span<const D9CRect> clearRects,
-      const std::array<core::Handle, 4>& rts, core::Handle ds,
-      const D9CViewport& viewport, const D9CRect& scissor,
-      bool scissorEnabled) override;
+                          std::span<const D9CRect> clearRects,
+                          const std::array<core::Handle, 4>& rts, core::Handle ds,
+                          const D9CViewport& viewport, const D9CRect& scissor,
+                          bool scissorEnabled) override;
   std::uint64_t resolveOwningTextureId(core::Handle surfaceOrTex) const override;
   bool resolveSurfaceIsMsaa(core::Handle surface) const override;
   std::uint64_t resolveSampledTextureOwningId(core::Handle tex) const noexcept override {
     return tex.value;
   }
   std::uint32_t resolveSampledTextureMask(const DirectEncodeState& state) override;
-  std::uint32_t resolveSampledTextureMaskForShaders(
-      core::Handle vs, core::Handle ps, std::uint32_t ffpStageMask) override;
+  std::uint32_t resolveSampledTextureMaskForShaders(core::Handle vs, core::Handle ps,
+                                                    std::uint32_t ffpStageMask) override;
   PendingClearEligibilityInput resolveAttachmentClearFacts(
-      const std::array<core::Handle, 4>& rts, core::Handle ds,
-      std::uint32_t clearFlags, const D9CViewport& viewport,
-      const D9CRect& scissor, bool scissorEnabled) const override;
-  void prefetchLookaheadShaders(
-      std::span<const std::byte> currentSlab,
-      std::span<const DirectWireHandleRef> currentHandles,
-      std::uint32_t currentRecordCount,
-      const DirectEncodeState& currentState,
-      std::span<const ChunkLookaheadView> lookaheadChunks) override;
-  void applyInStreamBufferOverrides(
-      std::span<const DirectBufferUploadOverride> overrides,
-      DirectEncodeState& state) override;
-  bool flushDirtyBindingsAndDraw(DirectEncodeState& state,
-      std::uint32_t recordType,
-      const D9CCommandChunkWireDrawHeader& drawHeader,
-      std::span<const DirectWireHandleRef> resolvedHandles,
-      std::span<const DirectWireBufferSnapshot> bufferSnapshots,
-      std::span<const std::byte> upVertexBytes,
-      std::span<const std::byte> upIndexBytes) override;
+      const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t clearFlags,
+      const D9CViewport& viewport, const D9CRect& scissor, bool scissorEnabled) const override;
+  void prefetchLookaheadShaders(std::span<const std::byte> currentSlab,
+                                std::span<const DirectWireHandleRef> currentHandles,
+                                std::uint32_t currentRecordCount,
+                                const DirectEncodeState& currentState,
+                                std::span<const ChunkLookaheadView> lookaheadChunks) override;
+  void applyInStreamBufferOverrides(std::span<const DirectBufferUploadOverride> overrides,
+                                    DirectEncodeState& state) override;
+  bool flushDirtyBindingsAndDraw(DirectEncodeState& state, std::uint32_t recordType,
+                                 const D9CCommandChunkWireDrawHeader& drawHeader,
+                                 std::span<const DirectWireHandleRef> resolvedHandles,
+                                 std::span<const DirectWireBufferSnapshot> bufferSnapshots,
+                                 std::span<const std::byte> upVertexBytes,
+                                 std::span<const std::byte> upIndexBytes) override;
   bool emitSurfaceOp(std::uint32_t recordType, std::span<const std::byte> payload,
-      std::span<const DirectWireHandleRef> resolvedHandles) override;
+                     std::span<const DirectWireHandleRef> resolvedHandles) override;
   bool emitQueryIssue(std::span<const std::byte> payload,
-      std::span<const DirectWireHandleRef> resolvedHandles,
-      std::uint64_t chunkSeqId) override;
+                      std::span<const DirectWireHandleRef> resolvedHandles,
+                      std::uint64_t chunkSeqId) override;
   InPassQueryResult tryEmitInPassQueryIssue(std::span<const std::byte> payload,
-      std::span<const DirectWireHandleRef> resolvedHandles,
-      std::uint64_t chunkSeqId) override;
+                                            std::span<const DirectWireHandleRef> resolvedHandles,
+                                            std::uint64_t chunkSeqId) override;
   bool emitReadback(std::span<const std::byte> payload,
-      std::span<const DirectWireHandleRef> resolvedHandles) override;
+                    std::span<const DirectWireHandleRef> resolvedHandles) override;
   bool emitPresentTail(std::span<const std::byte> payload,
-      std::span<const DirectWireHandleRef> resolvedHandles,
-      std::uint64_t chunkSeqId, std::uint64_t presentOrdinal) override;
-  void notifyPresentDiscard(core::Handle autoDepthStencil,
-      bool discardBackbuffer, bool discardDepthStencil) override;
-  bool commitSubCommandBuffer(bool isTail, std::uint64_t chunkSeqId,
-      bool hasPresent, std::uint64_t presentOrdinal) override;
+                       std::span<const DirectWireHandleRef> resolvedHandles,
+                       std::uint64_t chunkSeqId, std::uint64_t presentOrdinal) override;
+  void notifyPresentDiscard(core::Handle autoDepthStencil, bool discardBackbuffer,
+                            bool discardDepthStencil) override;
+  bool commitSubCommandBuffer(bool isTail, std::uint64_t chunkSeqId, bool hasPresent,
+                              std::uint64_t presentOrdinal) override;
   bool drainCommittedPrefixFence() override;
 
   WMTPixelFormat activeColorFormat(std::size_t i) const noexcept {
@@ -130,8 +123,8 @@ private:
   bool ensureActiveCommandBuffer();
   bool ensureCbVisibilityBuffer();
   bool openRenderPassImpl(const std::array<core::Handle, 4>& rts, core::Handle ds,
-      const PendingClearState* pendingClear, ActivePassWriteTextures& writesOut,
-      const PassDagHints& hints, bool& outStencilAttached);
+                          const PendingClearState* pendingClear, ActivePassWriteTextures& writesOut,
+                          const PassDagHints& hints, bool& outStencilAttached);
 
   struct CachedShaderUsage {
     core::ShaderConstantUsageBounds constants{};
@@ -147,18 +140,16 @@ private:
     shaders::ProgrammableVertexDclSemantics vertexInputs{};
   };
   CachedShaderUsage resolveShaderUsage(const core::ShaderRef& ref, bool vertex);
-  core::ShaderConstantUsageBounds resolveShaderConstantUsage(
-      const core::ShaderRef& ref, bool vertex);
+  core::ShaderConstantUsageBounds resolveShaderConstantUsage(const core::ShaderRef& ref,
+                                                             bool vertex);
   std::unordered_map<std::uint64_t, CachedShaderUsage> shaderUsageCache_;
   std::unordered_set<std::uint64_t> prefetchedShaderHandles_;
-  std::unordered_set<pipeline::ShaderVariantKey, pipeline::ShaderVariantKeyHash>
-      prefetchedPsoKeys_;
+  std::unordered_set<pipeline::ShaderVariantKey, pipeline::ShaderVariantKeyHash> prefetchedPsoKeys_;
   std::uint64_t activeCbEpoch_ = 1u;
   std::uint64_t lastConstBoundPassGen_ = 0;
   std::uint64_t lastSeenResetGeneration_ = 0;
-  std::array<std::uint64_t, 2> boundConstVersion_{}, boundConstBytes_{},
-      uploadedConstVersion_{}, uploadedConstBytes_{}, uploadedConstSeq_{},
-      absorbedConstVersion_{};
+  std::array<std::uint64_t, 2> boundConstVersion_{}, boundConstBytes_{}, uploadedConstVersion_{},
+      uploadedConstBytes_{}, uploadedConstSeq_{}, absorbedConstVersion_{};
   std::array<std::array<std::uint64_t, 4>, 2> staleConstFloatMask_{};
   std::array<bool, 2> staleConstInt_{};
   // Non-owning slices: reuse only in the CB epoch that owns the reservation.
@@ -203,16 +194,15 @@ private:
   SharedBumpRingState constRing_{"direct_wire_const_ring", 2u * 1024u * 1024u};
   SharedBumpRingState texUploadRing_{"direct_wire_tex_upload_ring", 16u * 1024u * 1024u};
   void recomputeRingSafeEnd(SharedBumpRingState& ring) noexcept;
-  void retireRingCbSpans(SharedBumpRingState& ring, std::uint64_t committedSeq,
-      bool tailCommit, bool drainedCompleted) noexcept;
-  void retireCbRingSpans(std::uint64_t committedSeq,
-      bool tailCommit, bool drainedCompleted) noexcept;
+  void retireRingCbSpans(SharedBumpRingState& ring, std::uint64_t committedSeq, bool tailCommit,
+                         bool drainedCompleted) noexcept;
+  void retireCbRingSpans(std::uint64_t committedSeq, bool tailCommit,
+                         bool drainedCompleted) noexcept;
   bool reserveRingBump(SharedBumpRingState& ring, std::size_t bytes, std::size_t align,
-      std::size_t validationTail, WMT::Buffer& outBuffer,
-      std::uint64_t& outOffset, std::byte*& outContents);
-  bool reserveConstBump(std::size_t bytes, std::size_t align,
-      std::size_t validationTail, WMT::Buffer& outBuffer,
-      std::uint64_t& outOffset, std::byte*& outContents);
+                       std::size_t validationTail, WMT::Buffer& outBuffer, std::uint64_t& outOffset,
+                       std::byte*& outContents);
+  bool reserveConstBump(std::size_t bytes, std::size_t align, std::size_t validationTail,
+                        WMT::Buffer& outBuffer, std::uint64_t& outOffset, std::byte*& outContents);
 
   // Lazy dummy backing objects and per-pass tracking for Direct Argument
   // Buffer binding at slot 30 (`DirectArgbufWriterObjC`).
@@ -249,8 +239,8 @@ private:
   obj_handle_t boundArgbufVsBuffer_ = NULL_OBJECT_HANDLE;
   obj_handle_t boundArgbufFsBuffer_ = NULL_OBJECT_HANDLE;
 
-  bool reserveUpTransient(std::size_t bytes, std::size_t align,
-      WMT::Buffer& outBuffer, std::uint64_t& outOffset, std::byte*& outContents);
+  bool reserveUpTransient(std::size_t bytes, std::size_t align, WMT::Buffer& outBuffer,
+                          std::uint64_t& outOffset, std::byte*& outContents);
 
   // Shared static triangle-fan index buffer for non-indexed draws up to
   // kStaticFanMaxU16Prims primitives, eliminating per-draw transient allocations
@@ -328,9 +318,8 @@ private:
     std::uint32_t lodBits = 0;
     bool operator==(const DirectSamplerKey&) const = default;
   };
-  static_assert(
-      std::tuple_size_v<decltype(DirectEncodeState::samplerStates)::value_type> == 14u,
-      "DirectSamplerKey assumes 13 sampler state indices (1..13)");
+  static_assert(std::tuple_size_v<decltype(DirectEncodeState::samplerStates)::value_type> == 14u,
+                "DirectSamplerKey assumes 13 sampler state indices (1..13)");
   struct DirectSamplerKeyHash {
     std::size_t operator()(const DirectSamplerKey& k) const noexcept {
       std::uint64_t h = 1469598103934665603ull;
@@ -348,11 +337,13 @@ private:
     std::uint64_t gpuResourceId = 0u;
   };
   std::unordered_map<pipeline::ShaderVariantKey, WMT::Reference<WMT::RenderPipelineState>,
-      pipeline::ShaderVariantKeyHash> localPsoCache_;
+                     pipeline::ShaderVariantKeyHash>
+      localPsoCache_;
   std::unordered_map<DirectSamplerKey, DirectCachedSampler, DirectSamplerKeyHash>
       localSamplerCache_;
   std::unordered_map<pipeline::DepthStencilKey, WMT::Reference<WMT::DepthStencilState>,
-      pipeline::DepthStencilKeyHash> localDepthStencilCache_;
+                     pipeline::DepthStencilKeyHash>
+      localDepthStencilCache_;
 
   DirectBindingShadow bindingShadow_{};
   bool hasLastPsoKey_ = false;
@@ -367,17 +358,15 @@ private:
   bool lastBoundSamplerLodBias_ = false;
   bool hasBoundFfpVs_ = false;
   bool lastFfpVsWasCompact_ = false;
-  std::array<std::byte, (sizeof(state::FfpVsConsts) + 15u) & ~std::size_t{15u}>
-      lastFfpVsUpload_{};
+  std::array<std::byte, (sizeof(state::FfpVsConsts) + 15u) & ~std::size_t{15u}> lastFfpVsUpload_{};
   bool hasBoundFfpPs_ = false;
-  std::array<std::byte, (sizeof(state::FfpPsConsts) + 15u) & ~std::size_t{15u}>
-      lastFfpPsUpload_{};
+  std::array<std::byte, (sizeof(state::FfpPsConsts) + 15u) & ~std::size_t{15u}> lastFfpPsUpload_{};
   bool hasBoundVolatile_ = false;
   state::DrawVolatile lastDrawVolatile_{};
   state::FsVolatile lastFsVolatile_{};
   metal4::Metal4ActiveRecording activeMetal4_{};
   std::uint64_t lastCommittedMetal4Seq_ = 0;
-  void* activeMetal4RenderEncoder_ = nullptr;   // retained id<MTL4RenderCommandEncoder>
+  void* activeMetal4RenderEncoder_ = nullptr;  // retained id<MTL4RenderCommandEncoder>
   bool renderPassOpen_ = false;
   std::uint8_t activeColorStorePendingMask_ = 0u;
   std::uint8_t activeColorDiscardMask_ = 0u;
@@ -400,8 +389,7 @@ private:
     query::OcclusionScopeRef scope;
     std::uint64_t* samples = nullptr;
   };
-  std::shared_ptr<VisibilityBufferPool> visibilityPool_ =
-      std::make_shared<VisibilityBufferPool>();
+  std::shared_ptr<VisibilityBufferPool> visibilityPool_ = std::make_shared<VisibilityBufferPool>();
   bool deviceUsesOcclusionQueries_ = false;
   VisibilityBufferSlice activeCbVisibility_{};
   std::size_t activeCbVisibilityNextSlot_ = 0;
@@ -409,18 +397,14 @@ private:
   obj_handle_t activePassVisibilityBufferHandle_ = NULL_OBJECT_HANDLE;
   std::vector<VisibilityBufferSlice> cbVisibilityBuffers_;
   std::vector<OcclusionContribution> occlusionContributions_;
-  static void resolveOcclusionContributions(
-      const std::vector<OcclusionContribution>& contributions,
-      bool completedOk) noexcept;
-  static void returnVisibilityBuffersToPool(
-      const std::shared_ptr<VisibilityBufferPool>& pool,
-      std::vector<VisibilityBufferSlice>&& buffers) noexcept;
-  static void pinInlineStagingResidency(
-      ResidencySetTracker& residency,
-      const resources::Pool::StagingCopy& sc) noexcept;
+  static void resolveOcclusionContributions(const std::vector<OcclusionContribution>& contributions,
+                                            bool completedOk) noexcept;
+  static void returnVisibilityBuffersToPool(const std::shared_ptr<VisibilityBufferPool>& pool,
+                                            std::vector<VisibilityBufferSlice>&& buffers) noexcept;
+  static void pinInlineStagingResidency(ResidencySetTracker& residency,
+                                        const resources::Pool::StagingCopy& sc) noexcept;
   static void unpinInlineStagingResidency(
-      ResidencySetTracker& residency,
-      std::vector<resources::Pool::StagingCopy>& copies) noexcept;
+      ResidencySetTracker& residency, std::vector<resources::Pool::StagingCopy>& copies) noexcept;
   ActivePassWriteTextures activeWriteTextures_{};
   std::array<WMT::Reference<WMT::DepthStencilState>, 4> clearDepthStencilStates_{};
   std::array<WMT::Reference<WMT::SamplerState>, 2> stretchSamplers_{};
@@ -445,14 +429,12 @@ private:
     cbHazardTracker_.reset();
   }
   bool copySurfaceWithFence(const resources::SurfaceRecord& src,
-                            const resources::SurfaceRecord& dst,
-                            const core::Rect& from,
-                            const core::Rect& to,
-                            bool resolve = false);
+                            const resources::SurfaceRecord& dst, const core::Rect& from,
+                            const core::Rect& to, bool resolve = false);
 
   void* activeMetal4ComputeEncoder_ = nullptr;  // retained id<MTL4ComputeCommandEncoder>
   std::vector<std::uint64_t> activeComputeWrittenTextures_;
-  void* reusablePassDesc4_ = nullptr;           // retained MTL4RenderPassDescriptor*
+  void* reusablePassDesc4_ = nullptr;  // retained MTL4RenderPassDescriptor*
   std::uint64_t lastTableTexEpoch_ = 0;
   std::uint64_t lastTableBufEpoch_ = 0;
 
@@ -475,4 +457,4 @@ private:
   bool signpostsEnabled_ = false;
 };
 
-} // namespace dxmt9::direct_wire
+}  // namespace dxmt9::direct_wire

@@ -24,7 +24,7 @@ std::array<u8, 32> sha256(std::span<const u8> data);
 
 // Low-level LLVM bitstream serializer (little-endian 32-bit word stream).
 class BitstreamWriter {
- public:
+public:
   void emitFixed(u64 value, u32 width);
   void emitVbr(u64 value, u32 width);
   void emitVbrSigned(i64 value, u32 width);
@@ -52,7 +52,7 @@ class BitstreamWriter {
 
   std::vector<u8> finish();
 
- private:
+private:
   struct BlockScope {
     u32 prevAbbrevLen = 2;
     u32 nextAbbrevId = 4;

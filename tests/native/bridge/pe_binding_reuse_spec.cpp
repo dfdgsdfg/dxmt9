@@ -25,12 +25,10 @@ void check(bool condition, std::string_view message) {
   if (!condition) throw Failure(std::string(message));
 }
 
-pe::PeWireObjectRef validWire(std::uint32_t kind, void* raw,
-                              std::uint32_t generation = 1u,
+pe::PeWireObjectRef validWire(std::uint32_t kind, void* raw, std::uint32_t generation = 1u,
                               std::uint64_t objectId = 7u) noexcept {
   return pe::PeWireObjectRef{
-      .identity = {.kind = kind, .generation = generation,
-                   .objectId = objectId},
+      .identity = {.kind = kind, .generation = generation, .objectId = objectId},
       .object = raw,
   };
 }
@@ -64,8 +62,7 @@ struct ReferenceResult {
   bool hrSuccess = false;
 };
 
-ReferenceResult alwaysValidate(AlwaysValidateReference& state,
-                              const ReferenceStep& step) noexcept {
+ReferenceResult alwaysValidate(AlwaysValidateReference& state, const ReferenceStep& step) noexcept {
   if (!step.writeAllowed || !step.valid) return {};
   if (step.recording) {
     ++state.dirtyEffects;
@@ -90,8 +87,7 @@ ReferenceResult alwaysValidate(AlwaysValidateReference& state,
   return {.shortcut = false, .hrSuccess = true};
 }
 
-pe::PeSemanticRetainedBinding retainedProof(
-    const AlwaysValidateReference& state) noexcept {
+pe::PeSemanticRetainedBinding retainedProof(const AlwaysValidateReference& state) noexcept {
   if (state.bound == state.a) {
     return {.ownerDevice = state.owner,
             .publicIdentity = state.a,
@@ -100,8 +96,7 @@ pe::PeSemanticRetainedBinding retainedProof(
   if (state.bound == state.b) {
     return {.ownerDevice = state.owner,
             .publicIdentity = state.b,
-            .wire = validWire(D9C_CHUNK_HANDLE_KIND_SHADER, state.rawB, 2u,
-                              8u)};
+            .wire = validWire(D9C_CHUNK_HANDLE_KIND_SHADER, state.rawB, 2u, 8u)};
   }
   return {.ownerDevice = state.owner};
 }
@@ -113,8 +108,7 @@ void retainedBindingMatchesIndependentReference() {
   int rawA = 0;
   int rawB = 0;
   AlwaysValidateReference reference{
-      .owner = &owner, .a = &a, .b = &b, .rawA = &rawA, .rawB = &rawB,
-      .bound = &a};
+      .owner = &owner, .a = &a, .b = &b, .rawA = &rawA, .rawB = &rawB, .bound = &a};
   constexpr auto kind = D9C_CHUNK_HANDLE_KIND_SHADER;
   const std::array steps{
       ReferenceStep{&a, true, false, true, "A"},
@@ -129,16 +123,14 @@ void retainedBindingMatchesIndependentReference() {
   for (const auto& step : steps) {
     const auto retained = retainedProof(reference);
     const bool actual = pe::peSemanticCanReuseRetainedBinding(
-        step.writeAllowed, step.recording, step.candidate, retained,
-        &owner, kind);
+        step.writeAllowed, step.recording, step.candidate, retained, &owner, kind);
     const auto expected = alwaysValidate(reference, step);
-    check(actual == expected.shortcut,
-          std::string("shortcut differs from always-validate reference: ") +
-              std::string(step.label));
+    check(
+        actual == expected.shortcut,
+        std::string("shortcut differs from always-validate reference: ") + std::string(step.label));
     check(expected.hrSuccess == (step.writeAllowed && step.valid),
           "reference preserves HRESULT success/failure disposition");
-    check(reference.retainedMultiplicity[0] +
-              reference.retainedMultiplicity[1] <= 1u,
+    check(reference.retainedMultiplicity[0] + reference.retainedMultiplicity[1] <= 1u,
           "reference preserves one strong retained slot multiplicity");
   }
   check(reference.retainedMultiplicity == std::array<unsigned, 2u>{0u, 0u},
@@ -161,60 +153,59 @@ void retainedBindingDecisionTruthTable() {
       .wire = validWire(expectedKind, &rawA),
   };
 
-  check(pe::peSemanticCanReuseRetainedBinding(
-            true, false, &publicA, retained, &ownerA, expectedKind),
-        "same retained Live binding is reusable");
-  check(!pe::peSemanticCanReuseRetainedBinding(
-            true, false, nullptr, retained, &ownerA, expectedKind),
-        "null binding remains on the full validation path");
-  check(!pe::peSemanticCanReuseRetainedBinding(
-            true, false, &publicB, retained, &ownerA, expectedKind),
+  check(
+      pe::peSemanticCanReuseRetainedBinding(true, false, &publicA, retained, &ownerA, expectedKind),
+      "same retained Live binding is reusable");
+  check(
+      !pe::peSemanticCanReuseRetainedBinding(true, false, nullptr, retained, &ownerA, expectedKind),
+      "null binding remains on the full validation path");
+  check(!pe::peSemanticCanReuseRetainedBinding(true, false, &publicB, retained, &ownerA,
+                                               expectedKind),
         "replacement or foreign public identity is not reused");
-  check(!pe::peSemanticCanReuseRetainedBinding(
-            true, false, &publicA, retained, &ownerB, expectedKind),
+  check(!pe::peSemanticCanReuseRetainedBinding(true, false, &publicA, retained, &ownerB,
+                                               expectedKind),
         "foreign owner is not reused");
-  check(!pe::peSemanticCanReuseRetainedBinding(
-            true, false, &publicA, retained, &ownerA,
-            D9C_CHUNK_HANDLE_KIND_BUFFER),
+  check(!pe::peSemanticCanReuseRetainedBinding(true, false, &publicA, retained, &ownerA,
+                                               D9C_CHUNK_HANDLE_KIND_BUFFER),
         "wrong wire kind is not reused");
-  check(!pe::peSemanticCanReuseRetainedBinding(
-            true, true, &publicA, retained, &ownerA, expectedKind),
-        "StateBlock Recording excludes the Live shortcut");
-  check(!pe::peSemanticCanReuseRetainedBinding(
-            false, false, &publicA, retained, &ownerA, expectedKind),
+  check(
+      !pe::peSemanticCanReuseRetainedBinding(true, true, &publicA, retained, &ownerA, expectedKind),
+      "StateBlock Recording excludes the Live shortcut");
+  check(!pe::peSemanticCanReuseRetainedBinding(false, false, &publicA, retained, &ownerA,
+                                               expectedKind),
         "Reset/failure write denial excludes the shortcut");
 
   retained.wire.identity.generation = 0u;
-  check(!pe::peSemanticCanReuseRetainedBinding(
-            true, false, &publicA, retained, &ownerA, expectedKind),
+  check(!pe::peSemanticCanReuseRetainedBinding(true, false, &publicA, retained, &ownerA,
+                                               expectedKind),
         "zero generation shape fails closed");
   retained.wire = validWire(expectedKind, &rawA);
   retained.wire.object = nullptr;
-  check(!pe::peSemanticCanReuseRetainedBinding(
-            true, false, &publicA, retained, &ownerA, expectedKind),
+  check(!pe::peSemanticCanReuseRetainedBinding(true, false, &publicA, retained, &ownerA,
+                                               expectedKind),
         "malformed retained wire fails closed");
 
   // A/B/A replacement keeps the exact multiplicity of the strong slot
   // external to this pure decision: repeated hits never acquire another ref.
   retained.wire = validWire(expectedKind, &rawA);
   for (unsigned repeat = 0u; repeat != 3u; ++repeat) {
-    check(pe::peSemanticCanReuseRetainedBinding(
-              true, false, &publicA, retained, &ownerA, expectedKind),
+    check(pe::peSemanticCanReuseRetainedBinding(true, false, &publicA, retained, &ownerA,
+                                                expectedKind),
           "retained A remains reusable without another retain");
   }
   retained.publicIdentity = &publicB;
   retained.wire = validWire(expectedKind, &rawB, 2u, 8u);
-  check(pe::peSemanticCanReuseRetainedBinding(
-            true, false, &publicB, retained, &ownerA, expectedKind),
-        "replacement B is reusable only after its own qualification");
-  check(!pe::peSemanticCanReuseRetainedBinding(
-            true, false, &publicA, retained, &ownerA, expectedKind),
+  check(
+      pe::peSemanticCanReuseRetainedBinding(true, false, &publicB, retained, &ownerA, expectedKind),
+      "replacement B is reusable only after its own qualification");
+  check(!pe::peSemanticCanReuseRetainedBinding(true, false, &publicA, retained, &ownerA,
+                                               expectedKind),
         "old A cannot reuse a replaced slot");
   retained.publicIdentity = &publicA;
   retained.wire = validWire(expectedKind, &rawA, 3u, 9u);
-  check(pe::peSemanticCanReuseRetainedBinding(
-            true, false, &publicA, retained, &ownerA, expectedKind),
-        "A/B/A rebind requires the current retained proof");
+  check(
+      pe::peSemanticCanReuseRetainedBinding(true, false, &publicA, retained, &ownerA, expectedKind),
+      "A/B/A rebind requires the current retained proof");
 }
 
 constexpr std::size_t kStreamSlotCount = 17u;
@@ -249,16 +240,14 @@ struct StreamReuseStep {
 
 enum class StreamReuseResult { Ok, InvalidCall, DeviceLost };
 
-pe::PeSemanticRetainedBinding streamRetainedProof(
-    const StreamReuseState& state, std::size_t slot,
-    bool malformedWire) noexcept {
+pe::PeSemanticRetainedBinding streamRetainedProof(const StreamReuseState& state, std::size_t slot,
+                                                  bool malformedWire) noexcept {
   pe::PeSemanticRetainedBinding retained{.ownerDevice = state.owner,
                                          .publicIdentity = state.bound[slot]};
   for (std::size_t index = 0u; index != state.buffers.size(); ++index) {
     if (state.bound[slot] != state.buffers[index]) continue;
-    retained.wire = validWire(D9C_CHUNK_HANDLE_KIND_BUFFER,
-                               state.rawBuffers[index], 1u,
-                               0x100u + index);
+    retained.wire =
+        validWire(D9C_CHUNK_HANDLE_KIND_BUFFER, state.rawBuffers[index], 1u, 0x100u + index);
     break;
   }
   if (malformedWire) {
@@ -276,8 +265,7 @@ void releaseRetained(StreamReuseState& state, void* prior) noexcept {
   }
 }
 
-std::size_t bufferIndex(const StreamReuseState& state,
-                        void* candidate) noexcept {
+std::size_t bufferIndex(const StreamReuseState& state, void* candidate) noexcept {
   for (std::size_t index = 0u; index != state.buffers.size(); ++index) {
     if (candidate == state.buffers[index]) return index;
   }
@@ -298,8 +286,8 @@ StreamReuseResult applyAlwaysValidate(StreamReuseState& state,
   }
 
   void* const prior = state.bound[step.slot];
-  const bool sameTuple = state.offsets[step.slot] == step.offset &&
-                         state.strides[step.slot] == step.stride;
+  const bool sameTuple =
+      state.offsets[step.slot] == step.offset && state.strides[step.slot] == step.stride;
   if (step.candidate == prior && sameTuple) {
     return StreamReuseResult::Ok;
   }
@@ -337,18 +325,16 @@ StreamReuseResult applyAlwaysValidate(StreamReuseState& state,
   return StreamReuseResult::Ok;
 }
 
-StreamReuseResult applyOptimized(StreamReuseState& state,
-                                 const StreamReuseStep& step,
+StreamReuseResult applyOptimized(StreamReuseState& state, const StreamReuseStep& step,
                                  bool* reused) noexcept {
   *reused = false;
   if (!step.writeAllowed) return StreamReuseResult::DeviceLost;
   if (step.slot >= kLiveStreamCount) return StreamReuseResult::InvalidCall;
 
-  const auto retained =
-      streamRetainedProof(state, step.slot, step.malformedRetainedWire);
-  const bool guard = pe::peSemanticCanReuseRetainedBinding(
-      step.writeAllowed, step.recording, step.candidate, retained,
-      state.owner, D9C_CHUNK_HANDLE_KIND_BUFFER);
+  const auto retained = streamRetainedProof(state, step.slot, step.malformedRetainedWire);
+  const bool guard =
+      pe::peSemanticCanReuseRetainedBinding(step.writeAllowed, step.recording, step.candidate,
+                                            retained, state.owner, D9C_CHUNK_HANDLE_KIND_BUFFER);
   if (!guard) {
     return applyAlwaysValidate(state, step);
   }
@@ -357,8 +343,7 @@ StreamReuseResult applyOptimized(StreamReuseState& state,
   // A retained stream hit has already passed Live/write/Recording checks.
   // Exact tuple is a no-op; a tuple-only change updates the cached wire's
   // metadata through bindStream without changing COM multiplicity.
-  if (state.offsets[step.slot] == step.offset &&
-      state.strides[step.slot] == step.stride) {
+  if (state.offsets[step.slot] == step.offset && state.strides[step.slot] == step.stride) {
     return StreamReuseResult::Ok;
   }
   state.offsets[step.slot] = step.offset;
@@ -367,45 +352,37 @@ StreamReuseResult applyOptimized(StreamReuseState& state,
   return StreamReuseResult::Ok;
 }
 
-void checkStreamStatesEqual(const StreamReuseState& always,
-                            const StreamReuseState& optimized,
+void checkStreamStatesEqual(const StreamReuseState& always, const StreamReuseState& optimized,
                             std::string_view label) {
   check(always.bound == optimized.bound,
         std::string("stream bound differs: ") + std::string(label));
-  check(always.offsets == optimized.offsets &&
-            always.strides == optimized.strides,
+  check(always.offsets == optimized.offsets && always.strides == optimized.strides,
         std::string("stream tuple differs: ") + std::string(label));
   check(always.retainedRefs == optimized.retainedRefs,
-        std::string("stream retained multiplicity differs: ") +
-            std::string(label));
+        std::string("stream retained multiplicity differs: ") + std::string(label));
   check(always.dirtyEffects == optimized.dirtyEffects &&
             always.recordingEffects == optimized.recordingEffects,
         std::string("stream effects differ: ") + std::string(label));
 }
 
-void runStreamDifferential(StreamReuseState& always,
-                           StreamReuseState& optimized,
+void runStreamDifferential(StreamReuseState& always, StreamReuseState& optimized,
                            const StreamReuseStep& step) {
-  const void* boundBefore =
-      step.slot < kLiveStreamCount ? optimized.bound[step.slot] : nullptr;
+  const void* boundBefore = step.slot < kLiveStreamCount ? optimized.bound[step.slot] : nullptr;
   bool reused = false;
   const auto optimizedResult = applyOptimized(optimized, step, &reused);
   const auto alwaysResult = applyAlwaysValidate(always, step);
   check(optimizedResult == alwaysResult,
         std::string("stream result differs: ") + std::string(step.label));
   checkStreamStatesEqual(always, optimized, step.label);
-  const bool expectedReuse =
-      step.writeAllowed && step.slot < kLiveStreamCount &&
-      step.candidateValid && !step.recording && step.candidate != nullptr &&
-      step.candidate == boundBefore &&
-      !step.malformedRetainedWire;
+  const bool expectedReuse = step.writeAllowed && step.slot < kLiveStreamCount &&
+                             step.candidateValid && !step.recording && step.candidate != nullptr &&
+                             step.candidate == boundBefore && !step.malformedRetainedWire;
   check(reused == expectedReuse,
-        std::string("stream retained-guard decision differs: ") +
-            std::string(step.label));
+        std::string("stream retained-guard decision differs: ") + std::string(step.label));
 }
 
-StreamReuseState emptyStreamState(void* owner, void* bufferA, void* bufferB,
-                                  void* rawA, void* rawB) noexcept {
+StreamReuseState emptyStreamState(void* owner, void* bufferA, void* bufferB, void* rawA,
+                                  void* rawB) noexcept {
   return StreamReuseState{
       .owner = owner,
       .buffers = {bufferA, bufferB},
@@ -420,25 +397,20 @@ void retainedStreamBindingTupleDecisionTruthTable() {
   int foreign = 0;
   int rawA = 0;
   int rawB = 0;
-  const auto initial = emptyStreamState(&owner, &bufferA, &bufferB, &rawA,
-                                        &rawB);
+  const auto initial = emptyStreamState(&owner, &bufferA, &bufferB, &rawA, &rawB);
   StreamReuseState always = initial;
   StreamReuseState optimized = initial;
   const std::array steps{
-      StreamReuseStep{0u, &bufferA, 4u, 12u, true, false, false, true,
-                      false, "slot 0 initial A"},
-      StreamReuseStep{1u, &bufferB, 8u, 16u, true, false, false, true,
-                      false, "slot 1 initial B"},
-      StreamReuseStep{0u, &bufferA, 4u, 12u, true, false, false, true,
-                      false, "slot 0 exact A"},
-      StreamReuseStep{0u, &bufferA, 8u, 12u, true, false, false, true,
-                      false, "slot 0 changed offset"},
-      StreamReuseStep{0u, &bufferA, 8u, 16u, true, false, false, true,
-                      false, "slot 0 changed stride"},
-      StreamReuseStep{0u, &bufferB, 8u, 16u, true, false, false, true,
-                      false, "slot 0 replacement B"},
-      StreamReuseStep{0u, &bufferA, 8u, 16u, true, false, false, true,
-                      false, "slot 0 A/B/A"},
+      StreamReuseStep{0u, &bufferA, 4u, 12u, true, false, false, true, false, "slot 0 initial A"},
+      StreamReuseStep{1u, &bufferB, 8u, 16u, true, false, false, true, false, "slot 1 initial B"},
+      StreamReuseStep{0u, &bufferA, 4u, 12u, true, false, false, true, false, "slot 0 exact A"},
+      StreamReuseStep{0u, &bufferA, 8u, 12u, true, false, false, true, false,
+                      "slot 0 changed offset"},
+      StreamReuseStep{0u, &bufferA, 8u, 16u, true, false, false, true, false,
+                      "slot 0 changed stride"},
+      StreamReuseStep{0u, &bufferB, 8u, 16u, true, false, false, true, false,
+                      "slot 0 replacement B"},
+      StreamReuseStep{0u, &bufferA, 8u, 16u, true, false, false, true, false, "slot 0 A/B/A"},
       StreamReuseStep{0u, nullptr, 0u, 0u, true, false, false, true, true,
                       "slot 0 null zero preserves tuple"},
       StreamReuseStep{0u, nullptr, 0u, 0u, true, false, false, true, true,
@@ -457,16 +429,13 @@ void retainedStreamBindingTupleDecisionTruthTable() {
                       "foreign replacement falls through"},
       StreamReuseStep{0u, &bufferA, 3u, 5u, true, true, false, true, false,
                       "malformed retained wire falls through to validation"},
-      StreamReuseStep{0u, &bufferA, 3u, 5u, true, false, false, false, false,
-                      "write denied"},
-      StreamReuseStep{16u, &bufferA, 3u, 5u, true, false, false, true, false,
-                      "slot 16 rejected"},
+      StreamReuseStep{0u, &bufferA, 3u, 5u, true, false, false, false, false, "write denied"},
+      StreamReuseStep{16u, &bufferA, 3u, 5u, true, false, false, true, false, "slot 16 rejected"},
   };
   for (const auto& step : steps) {
     runStreamDifferential(always, optimized, step);
     if (step.nullZero && step.slot == 0u) {
-      check(always.bound[0] == nullptr && always.offsets[0] == 8u &&
-                always.strides[0] == 16u,
+      check(always.bound[0] == nullptr && always.offsets[0] == 8u && always.strides[0] == 16u,
             "null (0,0) detaches without losing the cached tuple");
     }
   }
@@ -475,22 +444,20 @@ void retainedStreamBindingTupleDecisionTruthTable() {
         "A/B/A keeps both Live stream bindings");
   check(always.retainedRefs == std::array<unsigned, 2u>{1u, 1u},
         "two stream slots retain exactly one reference per live buffer");
-  check(always.recordingEffects == 1u,
-        "valid Recording update has no Live reference effect");
+  check(always.recordingEffects == 1u, "valid Recording update has no Live reference effect");
 
   // One-step matrix over reachable Live bindings. The optimized transition
   // always uses the production guard, while the reference always validates
   // the public candidate first; their complete state must agree on every row.
-  const std::array<void*, 3u> bindings{
-      nullptr, static_cast<void*>(&bufferA), static_cast<void*>(&bufferB)};
+  const std::array<void*, 3u> bindings{nullptr, static_cast<void*>(&bufferA),
+                                       static_cast<void*>(&bufferB)};
   const std::array tuples{
       std::pair<std::uint32_t, std::uint32_t>{0u, 0u},
       std::pair<std::uint32_t, std::uint32_t>{4u, 12u},
       std::pair<std::uint32_t, std::uint32_t>{8u, 16u},
   };
-  const std::array<void*, 4u> candidates{
-      static_cast<void*>(&bufferA), static_cast<void*>(&bufferB), nullptr,
-      static_cast<void*>(&foreign)};
+  const std::array<void*, 4u> candidates{static_cast<void*>(&bufferA), static_cast<void*>(&bufferB),
+                                         nullptr, static_cast<void*>(&foreign)};
   for (void* binding : bindings) {
     for (const auto [oldOffset, oldStride] : tuples) {
       for (void* candidate : candidates) {
@@ -507,14 +474,19 @@ void retainedStreamBindingTupleDecisionTruthTable() {
                 matrixAlways.retainedRefs[oldIndex] = 1u;
               }
               StreamReuseState matrixOptimized = matrixAlways;
-              const StreamReuseStep step{
-                  0u, candidate, offset, stride, candidate != &foreign,
-                  binding != nullptr && candidate == binding &&
-                      oldIndex != matrixAlways.buffers.size() &&
-                      offset == oldOffset && stride == oldStride &&
-                      oldOffset == 4u,
-                  recording, writeAllowed, candidate == nullptr && offset == 0u &&
-                      stride == 0u, "one-step stream matrix"};
+              const StreamReuseStep step{0u,
+                                         candidate,
+                                         offset,
+                                         stride,
+                                         candidate != &foreign,
+                                         binding != nullptr && candidate == binding &&
+                                             oldIndex != matrixAlways.buffers.size() &&
+                                             offset == oldOffset && stride == oldStride &&
+                                             oldOffset == 4u,
+                                         recording,
+                                         writeAllowed,
+                                         candidate == nullptr && offset == 0u && stride == 0u,
+                                         "one-step stream matrix"};
               runStreamDifferential(matrixAlways, matrixOptimized, step);
             }
           }
@@ -534,14 +506,10 @@ void inlineConstantCadenceDecisionTruthTable() {
   check(pe::peSemanticConstantPayloadBytes(false, query) == 0u,
         "inline constants OFF contribute zero cadence payload");
   check(queries == 0u, "inline constants OFF issue no six-range query");
-  check(stableCadenceBytes +
-            pe::peSemanticConstantPayloadBytes(false, query) ==
-            stableCadenceBytes,
+  check(stableCadenceBytes + pe::peSemanticConstantPayloadBytes(false, query) == stableCadenceBytes,
         "OFF cadence bytes remain the historical fixed value");
-  const std::size_t enabledPayload =
-      pe::peSemanticConstantPayloadBytes(true, query);
-  check(enabledPayload == 36u,
-        "inline constants ON retain exact payload accounting");
+  const std::size_t enabledPayload = pe::peSemanticConstantPayloadBytes(true, query);
+  check(enabledPayload == 36u, "inline constants ON retain exact payload accounting");
   check(queries == 1u, "one enabled cadence query reads the exact payload");
   check(stableCadenceBytes + enabledPayload == 100u,
         "ON cadence includes the exact queried payload");

@@ -25,20 +25,19 @@ namespace {
 int failures = 0;
 int skips = 0;
 
-void fail_at(int line, const char *message) {
+void fail_at(int line, const char* message) {
   std::printf("FAIL:%d: %s\n", line, message);
   ++failures;
 }
 
-void check_at(int line, bool condition, const char *message) {
+void check_at(int line, bool condition, const char* message) {
   if (!condition) fail_at(line, message);
 }
 
-void check_hr_at(int line, HRESULT actual, HRESULT expected, const char *call) {
+void check_hr_at(int line, HRESULT actual, HRESULT expected, const char* call) {
   if (actual != expected) {
-    std::printf("FAIL:%d: %s returned 0x%08lx, expected 0x%08lx\n",
-        line, call, static_cast<unsigned long>(actual),
-        static_cast<unsigned long>(expected));
+    std::printf("FAIL:%d: %s returned 0x%08lx, expected 0x%08lx\n", line, call,
+                static_cast<unsigned long>(actual), static_cast<unsigned long>(expected));
     ++failures;
   }
 }
@@ -47,16 +46,15 @@ void check_hr_at(int line, HRESULT actual, HRESULT expected, const char *call) {
 #define CHECK_HR(actual, expected) check_hr_at(__LINE__, (actual), (expected), #actual)
 
 template <typename T>
-void release_if(T *object) {
+void release_if(T* object) {
   if (object) object->Release();
 }
 
-LRESULT CALLBACK test_wndproc(HWND window, UINT message, WPARAM wparam,
-    LPARAM lparam) {
+LRESULT CALLBACK test_wndproc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
   return DefWindowProcA(window, message, wparam, lparam);
 }
 
-bool register_window_class(const char *class_name) {
+bool register_window_class(const char* class_name) {
   WNDCLASSA wc = {};
   wc.lpfnWndProc = test_wndproc;
   wc.hInstance = GetModuleHandleA(nullptr);
@@ -65,21 +63,21 @@ bool register_window_class(const char *class_name) {
   if (RegisterClassA(&wc)) return true;
   if (GetLastError() == ERROR_CLASS_ALREADY_EXISTS) return true;
 
-  std::printf("SKIP:%s: RegisterClassA failed, error 0x%08lx\n",
-      class_name, static_cast<unsigned long>(GetLastError()));
+  std::printf("SKIP:%s: RegisterClassA failed, error 0x%08lx\n", class_name,
+              static_cast<unsigned long>(GetLastError()));
   ++skips;
   return false;
 }
 
-HWND create_test_window(const char *class_name, const char *title, DWORD style) {
+HWND create_test_window(const char* class_name, const char* title, DWORD style) {
   RECT rect = {0, 0, 96, 72};
   AdjustWindowRect(&rect, style, FALSE);
-  return CreateWindowA(class_name, title, style, 0, 0,
-      rect.right - rect.left, rect.bottom - rect.top,
-      nullptr, nullptr, GetModuleHandleA(nullptr), nullptr);
+  return CreateWindowA(class_name, title, style, 0, 0, rect.right - rect.left,
+                       rect.bottom - rect.top, nullptr, nullptr, GetModuleHandleA(nullptr),
+                       nullptr);
 }
 
-HWND create_static_window(const char *title) {
+HWND create_static_window(const char* title) {
   return create_test_window("static", title, WS_OVERLAPPEDWINDOW);
 }
 
@@ -95,8 +93,8 @@ D3DPRESENT_PARAMETERS make_present_parameters(HWND device_window) {
   return pp;
 }
 
-IDirect3DDevice9 *create_device(IDirect3D9 *d3d9, HWND focus_window,
-    HWND device_window, DWORD utility_flags = 0) {
+IDirect3DDevice9* create_device(IDirect3D9* d3d9, HWND focus_window, HWND device_window,
+                                DWORD utility_flags = 0) {
   const DWORD flags[] = {
       D3DCREATE_HARDWARE_VERTEXPROCESSING,
       D3DCREATE_MIXED_VERTEXPROCESSING,
@@ -105,9 +103,9 @@ IDirect3DDevice9 *create_device(IDirect3D9 *d3d9, HWND focus_window,
 
   D3DPRESENT_PARAMETERS pp = make_present_parameters(device_window);
   for (DWORD flag : flags) {
-    IDirect3DDevice9 *device = nullptr;
-    HRESULT hr = d3d9->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL,
-        focus_window, flag | utility_flags, &pp, &device);
+    IDirect3DDevice9* device = nullptr;
+    HRESULT hr = d3d9->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, focus_window,
+                                    flag | utility_flags, &pp, &device);
     if (SUCCEEDED(hr)) return device;
   }
 
@@ -116,10 +114,10 @@ IDirect3DDevice9 *create_device(IDirect3D9 *d3d9, HWND focus_window,
 
 struct Fixture {
   HWND window = nullptr;
-  IDirect3D9 *d3d9 = nullptr;
-  IDirect3DDevice9 *device = nullptr;
+  IDirect3D9* d3d9 = nullptr;
+  IDirect3DDevice9* device = nullptr;
 
-  bool init(const char *test_name) {
+  bool init(const char* test_name) {
     window = create_static_window("dxmt9_d3d9_window_cursor");
     if (!window) {
       std::printf("SKIP:%s: failed to create a window\n", test_name);
@@ -169,12 +167,11 @@ void cursor_api_surface_shape() {
   visible = fixture.device->ShowCursor(TRUE);
   CHECK(visible == FALSE);
 
-  CHECK_HR(fixture.device->SetCursorProperties(0, 0, nullptr),
-      D3DERR_INVALIDCALL);
+  CHECK_HR(fixture.device->SetCursorProperties(0, 0, nullptr), D3DERR_INVALIDCALL);
 
-  IDirect3DSurface9 *cursor = nullptr;
-  HRESULT hr = fixture.device->CreateOffscreenPlainSurface(32, 32,
-      D3DFMT_A8R8G8B8, D3DPOOL_SCRATCH, &cursor, nullptr);
+  IDirect3DSurface9* cursor = nullptr;
+  HRESULT hr = fixture.device->CreateOffscreenPlainSurface(32, 32, D3DFMT_A8R8G8B8, D3DPOOL_SCRATCH,
+                                                           &cursor, nullptr);
   CHECK_HR(hr, D3D_OK);
   if (!cursor) return;
 
@@ -201,15 +198,14 @@ void cursor_api_surface_shape() {
       {6, 6, D3DERR_INVALIDCALL},
   };
 
-  for (const CursorSize &size : sizes) {
+  for (const CursorSize& size : sizes) {
     cursor = nullptr;
-    hr = fixture.device->CreateOffscreenPlainSurface(size.width, size.height,
-        D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &cursor, nullptr);
+    hr = fixture.device->CreateOffscreenPlainSurface(size.width, size.height, D3DFMT_A8R8G8B8,
+                                                     D3DPOOL_DEFAULT, &cursor, nullptr);
     CHECK_HR(hr, D3D_OK);
     if (!cursor) continue;
 
-    CHECK_HR(fixture.device->SetCursorProperties(0, 0, cursor),
-        size.expected);
+    CHECK_HR(fixture.device->SetCursorProperties(0, 0, cursor), size.expected);
     release_if(cursor);
   }
 }
@@ -238,8 +234,8 @@ void cursor_position_and_clipping() {
   CHECK(EqualRect(&actual, &expected));
 }
 
-void check_swapchain_window(IDirect3DDevice9 *device, HWND expected_window) {
-  IDirect3DSwapChain9 *swapchain = nullptr;
+void check_swapchain_window(IDirect3DDevice9* device, HWND expected_window) {
+  IDirect3DSwapChain9* swapchain = nullptr;
   CHECK_HR(device->GetSwapChain(0, &swapchain), D3D_OK);
   if (!swapchain) return;
 
@@ -250,13 +246,11 @@ void check_swapchain_window(IDirect3DDevice9 *device, HWND expected_window) {
 }
 
 void window_ownership_wndproc_style() {
-  const char *class_name = "dxmt9_d3d9_window_cursor_wc";
+  const char* class_name = "dxmt9_d3d9_window_cursor_wc";
   if (!register_window_class(class_name)) return;
 
-  HWND focus_window = create_test_window(class_name, "dxmt9_focus",
-      WS_OVERLAPPEDWINDOW);
-  HWND device_window = create_test_window(class_name, "dxmt9_device",
-      WS_OVERLAPPEDWINDOW);
+  HWND focus_window = create_test_window(class_name, "dxmt9_focus", WS_OVERLAPPEDWINDOW);
+  HWND device_window = create_test_window(class_name, "dxmt9_device", WS_OVERLAPPEDWINDOW);
   if (!focus_window || !device_window) {
     std::printf("SKIP:window_ownership_wndproc_style: failed to create windows\n");
     ++skips;
@@ -275,7 +269,7 @@ void window_ownership_wndproc_style() {
   CHECK(GetWindowLongPtrA(focus_window, GWLP_WNDPROC) == expected_proc);
   CHECK(GetWindowLongPtrA(device_window, GWLP_WNDPROC) == expected_proc);
 
-  IDirect3D9 *d3d9 = Direct3DCreate9(D3D_SDK_VERSION);
+  IDirect3D9* d3d9 = Direct3DCreate9(D3D_SDK_VERSION);
   if (!d3d9) {
     std::printf("SKIP:window_ownership_wndproc_style: Direct3DCreate9 failed\n");
     ++skips;
@@ -285,7 +279,7 @@ void window_ownership_wndproc_style() {
     return;
   }
 
-  IDirect3DDevice9 *device = create_device(d3d9, focus_window, device_window);
+  IDirect3DDevice9* device = create_device(d3d9, focus_window, device_window);
   if (!device) {
     std::printf("SKIP:window_ownership_wndproc_style: failed to create a D3D9 device\n");
     ++skips;
@@ -330,7 +324,7 @@ void destroyed_window_device_survives() {
     return;
   }
 
-  IDirect3D9 *d3d9 = Direct3DCreate9(D3D_SDK_VERSION);
+  IDirect3D9* d3d9 = Direct3DCreate9(D3D_SDK_VERSION);
   if (!d3d9) {
     std::printf("SKIP:destroyed_window_device_survives: Direct3DCreate9 failed\n");
     ++skips;
@@ -338,7 +332,7 @@ void destroyed_window_device_survives() {
     return;
   }
 
-  IDirect3DDevice9 *device = create_device(d3d9, window, window);
+  IDirect3DDevice9* device = create_device(d3d9, window, window);
   release_if(d3d9);
   DestroyWindow(window);
 
@@ -349,8 +343,7 @@ void destroyed_window_device_survives() {
   }
 
   CHECK_HR(device->BeginScene(), D3D_OK);
-  CHECK_HR(device->Clear(0, nullptr, D3DCLEAR_TARGET, 0x00000000, 0.0f, 0),
-      D3D_OK);
+  CHECK_HR(device->Clear(0, nullptr, D3DCLEAR_TARGET, 0x00000000, 0.0f, 0), D3D_OK);
   CHECK_HR(device->EndScene(), D3D_OK);
   CHECK_HR(device->Present(nullptr, nullptr, nullptr, nullptr), D3D_OK);
   release_if(device);

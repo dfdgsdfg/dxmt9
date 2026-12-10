@@ -32,8 +32,12 @@
 #include <thread>
 
 namespace {
-struct TestFailure : std::runtime_error { using std::runtime_error::runtime_error; };
-void check(bool c, std::string_view m) { if (!c) throw TestFailure(std::string(m)); }
+struct TestFailure : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
+void check(bool c, std::string_view m) {
+  if (!c) throw TestFailure(std::string(m));
+}
 
 void testOrdinalTargetMath() {
   using dxmt9::kMaxQueuedChunks;
@@ -42,9 +46,9 @@ void testOrdinalTargetMath() {
   check(presentOrdinalBoundaryTarget(3, 3) == 0, "inside latency window");
   check(presentOrdinalBoundaryTarget(4, 3) == 1, "first past-window waits on 1");
   check(presentOrdinalBoundaryTarget(2, 0) == 1, "latency clamps up to 1");
-  check(presentOrdinalBoundaryTarget(1000, 64) ==
-            1000 - static_cast<std::uint64_t>(kMaxQueuedChunks),
-        "latency clamps down to kMaxQueuedChunks");
+  check(
+      presentOrdinalBoundaryTarget(1000, 64) == 1000 - static_cast<std::uint64_t>(kMaxQueuedChunks),
+      "latency clamps down to kMaxQueuedChunks");
 }
 
 void testOrdinalTargetMatchesSeqIdShape() {
@@ -90,7 +94,8 @@ void testPlannerDeferredFirstCallNoWaitStoresNextTarget() {
   // (stored target was 0), and the new stored target becomes
   // presentOrdinalBoundaryTarget(ordinal+1=2, latency=1) == 1.
   const auto plan = planPresentOrdinalWait(BoundaryPolicy::DeferredPresentCompletion, 1, 1, 0);
-  check(plan.waitTargetOrdinal == 0, "Deferred returns the previously stored target as the wait target");
+  check(plan.waitTargetOrdinal == 0,
+        "Deferred returns the previously stored target as the wait target");
   check(plan.storedDeferredTarget == presentOrdinalBoundaryTarget(2, 1),
         "Deferred stores target(ordinal+1, latency)");
   check(plan.storedDeferredTarget == 1, "sanity: target(2,1) == 1");
@@ -103,8 +108,7 @@ void testPlannerDeferredWaitsOnPreviouslyStoredTarget() {
   // Second call: stored=1 (from the previous call) becomes the wait target
   // NOW, and the stored target advances again via monotonic max retention.
   const auto plan = planPresentOrdinalWait(BoundaryPolicy::DeferredPresentCompletion, 2, 1, 1);
-  check(plan.waitTargetOrdinal == 1,
-        "Deferred waits on the target stored by the previous call");
+  check(plan.waitTargetOrdinal == 1, "Deferred waits on the target stored by the previous call");
   check(plan.storedDeferredTarget == std::max<std::uint64_t>(1, presentOrdinalBoundaryTarget(3, 1)),
         "Deferred retains max(old stored, target(ordinal+1, latency))");
   check(plan.storedDeferredTarget == 2, "sanity: max(1, target(3,1)=2) == 2");
@@ -117,8 +121,8 @@ void testPlannerDeferredMonotonicMaxRetention() {
   // next-target would be smaller (e.g. a large latency clamp shrinking the
   // delta) — the planner must retain the max of old vs. new.
   const auto plan = planPresentOrdinalWait(BoundaryPolicy::DeferredPresentCompletion,
-                                            /*presentOrdinal=*/1, /*maxFrameLatency=*/1,
-                                            /*storedDeferredTarget=*/1000);
+                                           /*presentOrdinal=*/1, /*maxFrameLatency=*/1,
+                                           /*storedDeferredTarget=*/1000);
   check(plan.storedDeferredTarget == 1000,
         "monotonic max retention: a small next-target does not regress a larger stored target");
   check(plan.waitTargetOrdinal == 1000,
@@ -135,8 +139,9 @@ void testPlannerDeferredUint64MaxSaturates() {
   const auto plan = planPresentOrdinalWait(BoundaryPolicy::DeferredPresentCompletion, kMax, 1, 0);
   check(plan.storedDeferredTarget == presentOrdinalBoundaryTarget(kMax, 1),
         "u64-max ordinal does not overflow into presentOrdinalBoundaryTarget(0, latency)");
-  check(plan.storedDeferredTarget != 0,
-        "sanity: target(kMax, latency=1) is a large nonzero value, not the overflow-wrapped 0 case");
+  check(
+      plan.storedDeferredTarget != 0,
+      "sanity: target(kMax, latency=1) is a large nonzero value, not the overflow-wrapped 0 case");
 }
 
 // --- Capped present-ordinal frame latency (R-BACK-2.51(h) cap-honoring) -----
@@ -181,8 +186,7 @@ void testImmediateDefaultFrameLatencyResolution() {
                                      /*displaySyncEnabled=*/false) == 1,
         "Immediate present with engine-default maximum resolves to one frame");
   check(effectivePresentFrameLatency(kDefaultFrameLatency,
-                                     /*displaySyncEnabled=*/true) ==
-            kDefaultFrameLatency,
+                                     /*displaySyncEnabled=*/true) == kDefaultFrameLatency,
         "synchronized present retains the engine-default maximum");
   check(effectivePresentFrameLatency(2, /*displaySyncEnabled=*/false) == 2,
         "non-default Immediate maximum remains an explicit wider window");
@@ -193,21 +197,17 @@ void testImmediateDefaultFrameLatencyResolution() {
 void testResolvedPresentFrameLatencyComposition() {
   using dxmt9::resolvedPresentFrameLatency;
   using dxmt9::core::kDefaultFrameLatency;
-  check(resolvedPresentFrameLatency(
-            kDefaultFrameLatency, 1, /*displaySyncEnabled=*/false,
-            /*capEnabled=*/false) == 1,
+  check(resolvedPresentFrameLatency(kDefaultFrameLatency, 1, /*displaySyncEnabled=*/false,
+                                    /*capEnabled=*/false) == 1,
         "Immediate default resolves to one without the back-buffer cap");
-  check(resolvedPresentFrameLatency(
-            kDefaultFrameLatency, 1, /*displaySyncEnabled=*/false,
-            /*capEnabled=*/true) == 1,
+  check(resolvedPresentFrameLatency(kDefaultFrameLatency, 1, /*displaySyncEnabled=*/false,
+                                    /*capEnabled=*/true) == 1,
         "back-buffer cap never raises the Immediate one-frame default");
-  check(resolvedPresentFrameLatency(
-            kDefaultFrameLatency, 1, /*displaySyncEnabled=*/true,
-            /*capEnabled=*/true) == 2,
+  check(resolvedPresentFrameLatency(kDefaultFrameLatency, 1, /*displaySyncEnabled=*/true,
+                                    /*capEnabled=*/true) == 2,
         "synchronized default still composes with the one-backbuffer cap");
-  check(resolvedPresentFrameLatency(
-            3, 1, /*displaySyncEnabled=*/false,
-            /*capEnabled=*/true) == 2,
+  check(resolvedPresentFrameLatency(3, 1, /*displaySyncEnabled=*/false,
+                                    /*capEnabled=*/true) == 2,
         "non-default Immediate window still composes with the back-buffer cap");
 }
 
@@ -324,7 +324,8 @@ void testGateWaitDoneTruthTable() {
   // None of the above: still pending.
   gate.completedOrdinal = 3;
   gate.aborted = false;
-  check(!gate.waitDone(10, /*stopped=*/false), "waitDone false while pending and not stopped/aborted");
+  check(!gate.waitDone(10, /*stopped=*/false),
+        "waitDone false while pending and not stopped/aborted");
 }
 
 // --- PresentOrdinalGate: real cv release mechanics ------------------------
@@ -397,7 +398,8 @@ void testGateCvReleasedByAdvancingCompletedOrdinal() {
   }
   cv.notify_all();
   waiter.join();
-  check(released.load(), "advancing completedOrdinal to target + notify_all releases the cv waiter");
+  check(released.load(),
+        "advancing completedOrdinal to target + notify_all releases the cv waiter");
 }
 }  // namespace
 

@@ -33,8 +33,7 @@ struct PeSemanticSparseAppendPreparation {
   std::uint64_t sourceOrdinal = 0u;
   std::uint64_t recordOrdinal = 0u;
 
-  void setDestination(std::uint32_t, std::uint64_t source,
-                      std::uint64_t record) noexcept {
+  void setDestination(std::uint32_t, std::uint64_t source, std::uint64_t record) noexcept {
     sourceOrdinal = source;
     recordOrdinal = record;
   }
@@ -44,8 +43,7 @@ struct PeSemanticGenericAppendPreparation {
   PeSemanticRecordInput* staged = nullptr;
   PeSemanticRecordInputView inputView{};
 
-  explicit PeSemanticGenericAppendPreparation(
-      PeSemanticRecordInput& input) noexcept
+  explicit PeSemanticGenericAppendPreparation(PeSemanticRecordInput& input) noexcept
       : staged(&input), inputView(borrowPeSemanticRecordInput(input)) {}
 
   void setDestination(std::uint32_t recordType, std::uint64_t sourceOrdinal,
@@ -68,24 +66,23 @@ struct PeSemanticAppendLimits {
 // its cadence bytes.
 template <typename Query>
   requires std::is_nothrow_invocable_r_v<std::size_t, Query&>
-inline std::size_t peSemanticConstantPayloadBytes(bool inlineConstDelta,
-                                                 Query&& query) noexcept {
+inline std::size_t peSemanticConstantPayloadBytes(bool inlineConstDelta, Query&& query) noexcept {
   if (!inlineConstDelta) return 0u;
   return std::forward<Query>(query)();
 }
 
 template <typename Visitor>
-decltype(auto) withPeSemanticAppendPreparation(
-    PeSemanticStagingFamily family, PeSemanticRecordInput& generic,
-    PeSemanticConstantRecordInput& constant, SparseStatePlan& sparse,
-    PeSemanticProducerKind producer, Visitor&& visitor) {
+decltype(auto) withPeSemanticAppendPreparation(PeSemanticStagingFamily family,
+                                               PeSemanticRecordInput& generic,
+                                               PeSemanticConstantRecordInput& constant,
+                                               SparseStatePlan& sparse,
+                                               PeSemanticProducerKind producer, Visitor&& visitor) {
   if (family == PeSemanticStagingFamily::Constant) {
     PeSemanticConstantAppendPreparation preparation{.input = &constant};
     return std::forward<Visitor>(visitor)(preparation);
   }
   if (family == PeSemanticStagingFamily::SparsePlan) {
-    PeSemanticSparseAppendPreparation preparation{.plan = &sparse,
-                                                  .producer = producer};
+    PeSemanticSparseAppendPreparation preparation{.plan = &sparse, .producer = producer};
     return std::forward<Visitor>(visitor)(preparation);
   }
   PeSemanticGenericAppendPreparation preparation{generic};
@@ -93,31 +90,25 @@ decltype(auto) withPeSemanticAppendPreparation(
 }
 
 template <typename Limits>
-inline bool peSemanticFaultWouldFlush(bool enabled, std::size_t records,
-                                      std::size_t payload, std::size_t bytes,
-                                      Limits&& limits) noexcept {
+inline bool peSemanticFaultWouldFlush(bool enabled, std::size_t records, std::size_t payload,
+                                      std::size_t bytes, Limits&& limits) noexcept {
   if (!enabled) return false;
   const auto resolved = std::forward<Limits>(limits)();
-  const bool payloadWouldExceed =
-      payload > resolved.maxBytes ||
-      bytes > resolved.maxBytes - std::min(payload, resolved.maxBytes);
-  return records != 0u &&
-      (records >= resolved.maxRecords || payloadWouldExceed);
+  const bool payloadWouldExceed = payload > resolved.maxBytes ||
+                                  bytes > resolved.maxBytes - std::min(payload, resolved.maxBytes);
+  return records != 0u && (records >= resolved.maxRecords || payloadWouldExceed);
 }
 
 template <typename Preparation>
 inline constexpr bool isPeSemanticConstantAppendPreparation =
-    std::same_as<std::remove_cvref_t<Preparation>,
-                 PeSemanticConstantAppendPreparation>;
+    std::same_as<std::remove_cvref_t<Preparation>, PeSemanticConstantAppendPreparation>;
 
 template <typename Preparation>
 inline constexpr bool isPeSemanticSparseAppendPreparation =
-    std::same_as<std::remove_cvref_t<Preparation>,
-                 PeSemanticSparseAppendPreparation>;
+    std::same_as<std::remove_cvref_t<Preparation>, PeSemanticSparseAppendPreparation>;
 
 template <typename Preparation>
 inline constexpr bool isPeSemanticGenericAppendPreparation =
-    std::same_as<std::remove_cvref_t<Preparation>,
-                 PeSemanticGenericAppendPreparation>;
+    std::same_as<std::remove_cvref_t<Preparation>, PeSemanticGenericAppendPreparation>;
 
 }  // namespace dxmt9::d3d9::pe

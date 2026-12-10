@@ -30,8 +30,7 @@
 #include <type_traits>
 
 struct TestFailure : std::runtime_error {
-  explicit TestFailure(std::string message)
-      : std::runtime_error(std::move(message)) {}
+  explicit TestFailure(std::string message) : std::runtime_error(std::move(message)) {}
 };
 
 void check(bool condition, std::string_view message) {
@@ -46,18 +45,16 @@ void check(bool condition, std::string_view message) {
 // Each key remains one register-sized, trivially copied value. Unlike the old
 // empty enum tags, its raw constructor is closed and invalid construction
 // produces a fail-closed sentinel.
-#define DXMT9_PE_STATIC_ASSERT_ZERO_OVERHEAD_KEY(Key)                        \
-  static_assert(sizeof(Key) == sizeof(std::uint32_t),                       \
-                #Key " must be exactly one uint32_t wide");                 \
-  static_assert(alignof(Key) == alignof(std::uint32_t),                     \
-                #Key " must have uint32_t's alignment");                    \
-  static_assert(std::is_trivially_copyable_v<Key>,                          \
-                #Key " must be trivially copyable (register/stack "         \
-                     "passable, no special member functions)");             \
-  static_assert(std::is_standard_layout_v<Key>,                             \
-                #Key " must be standard-layout (no hidden base/vtable "     \
-                     "state)");                                             \
-  static_assert(!std::is_constructible_v<Key, std::uint32_t>,               \
+#define DXMT9_PE_STATIC_ASSERT_ZERO_OVERHEAD_KEY(Key)                                             \
+  static_assert(sizeof(Key) == sizeof(std::uint32_t), #Key " must be exactly one uint32_t wide"); \
+  static_assert(alignof(Key) == alignof(std::uint32_t), #Key " must have uint32_t's alignment");  \
+  static_assert(std::is_trivially_copyable_v<Key>, #Key                                           \
+                " must be trivially copyable (register/stack "                                    \
+                "passable, no special member functions)");                                        \
+  static_assert(std::is_standard_layout_v<Key>, #Key                                              \
+                " must be standard-layout (no hidden base/vtable "                                \
+                "state)");                                                                        \
+  static_assert(!std::is_constructible_v<Key, std::uint32_t>,                                     \
                 #Key " must reject direct raw construction")
 
 DXMT9_PE_STATIC_ASSERT_ZERO_OVERHEAD_KEY(RenderStateSlot);
@@ -76,88 +73,75 @@ DXMT9_PE_STATIC_ASSERT_ZERO_OVERHEAD_KEY(TransformState);
 static_assert(sizeof(FixedStateTable<kPeRenderStateSlots>) == 1064,
               "FixedStateTable<kPeRenderStateSlots> storage size changed "
               "(was 1064 bytes before typed keys)");
-static_assert(
-    sizeof(FixedStateMatrix<kPeTextureStageSlots, kPeTextureStageStateSlots>) ==
-        2184,
-    "TSS FixedStateMatrix storage size changed (was 2184 bytes before "
-    "typed keys)");
-static_assert(
-    sizeof(FixedStateMatrix<kPeSamplerSlots, kPeSamplerStateSlots>) == 1608,
-    "sampler FixedStateMatrix storage size changed (was 1608 bytes before "
-    "typed keys)");
+static_assert(sizeof(FixedStateMatrix<kPeTextureStageSlots, kPeTextureStageStateSlots>) == 2184,
+              "TSS FixedStateMatrix storage size changed (was 2184 bytes before "
+              "typed keys)");
+static_assert(sizeof(FixedStateMatrix<kPeSamplerSlots, kPeSamplerStateSlots>) == 1608,
+              "sampler FixedStateMatrix storage size changed (was 1608 bytes before "
+              "typed keys)");
 static_assert(sizeof(FixedTransformTable) == 17072,
               "FixedTransformTable storage size changed (was 17072 bytes "
               "before typed keys)");
-static_assert(sizeof(PeHotStateShadow) == 23344,
-              "PeHotStateShadow storage size changed");
+static_assert(sizeof(PeHotStateShadow) == 23344, "PeHotStateShadow storage size changed");
 
-template<typename T>
+template <typename T>
 concept ExposesRawValues = requires(T& value) { value.values; };
-template<typename T>
+template <typename T>
 concept ExposesRawOccupancy = requires(T& value) { value.occupied; };
-template<typename T>
+template <typename T>
 concept ExposesRawCount = requires(T& value) { value.count; };
 
 using RawTableProbe = FixedStateTable<8u>;
 using TrackedTableProbe = FixedTrackedState<std::uint32_t, 8u>;
-static_assert(!ExposesRawValues<RawTableProbe> &&
-              !ExposesRawOccupancy<RawTableProbe> &&
-              !ExposesRawCount<RawTableProbe>,
+static_assert(!ExposesRawValues<RawTableProbe> && !ExposesRawOccupancy<RawTableProbe> &&
+                  !ExposesRawCount<RawTableProbe>,
               "FixedStateTable raw arrays/counter must remain private");
-static_assert(!ExposesRawValues<TrackedTableProbe> &&
-              !ExposesRawOccupancy<TrackedTableProbe> &&
-              !ExposesRawCount<TrackedTableProbe>,
+static_assert(!ExposesRawValues<TrackedTableProbe> && !ExposesRawOccupancy<TrackedTableProbe> &&
+                  !ExposesRawCount<TrackedTableProbe>,
               "FixedTrackedState raw arrays/counter must remain private");
 
-template<typename T>
+template <typename T>
 concept ExposesMutableRenderTable = requires(T& value) {
   { value.renderStates() } -> std::same_as<RenderStateTableView>;
 };
-template<typename T>
-concept ExposesDirectAcceptance = requires(
-    T& value, std::span<const D9CCommandChunkWireRenderState> rows,
-    const dxmt9::d3d9::pe::AppendPlan& plan) {
-  value.acceptRenderStateBatch(rows, plan);
-};
-template<typename T>
+template <typename T>
+concept ExposesDirectAcceptance =
+    requires(T& value, std::span<const D9CCommandChunkWireRenderState> rows,
+             const dxmt9::d3d9::pe::AppendPlan& plan) { value.acceptRenderStateBatch(rows, plan); };
+template <typename T>
 concept ExposesMutableHotTable = requires(T& value) {
   { value.renderStateShadowTyped() } -> std::same_as<RenderStateTableView>;
 };
 
-static_assert(!ExposesMutableRenderTable<LiveShadow> &&
-              !ExposesMutableRenderTable<PendingDelta>,
+static_assert(!ExposesMutableRenderTable<LiveShadow> && !ExposesMutableRenderTable<PendingDelta>,
               "live and pending tables must not expose mutable views");
-static_assert(!ExposesDirectAcceptance<PendingDelta> &&
-              !ExposesDirectAcceptance<PeHotStateShadow>,
+static_assert(!ExposesDirectAcceptance<PendingDelta> && !ExposesDirectAcceptance<PeHotStateShadow>,
               "pending settlement must require an explicit consume capability");
 static_assert(!ExposesMutableHotTable<PeHotStateShadow>);
+static_assert(
+    std::same_as<decltype(std::declval<PeHotStateShadow::Writer&>().renderStateShadowTyped()),
+                 RenderStateTableView>);
 static_assert(std::same_as<
-              decltype(std::declval<PeHotStateShadow::Writer&>()
-                           .renderStateShadowTyped()),
-              RenderStateTableView>);
-static_assert(std::same_as<
-              decltype(std::declval<const PeHotStateShadow::Snapshot&>()
-                           .renderStateShadowTyped()),
+              decltype(std::declval<const PeHotStateShadow::Snapshot&>().renderStateShadowTyped()),
               ConstRenderStateTableView>);
 static_assert(sizeof(PeHotStateShadow::Writer) == sizeof(void*) &&
-              sizeof(PeHotStateShadow::Transition) == sizeof(void*) &&
-              sizeof(PeHotStateShadow::Snapshot) == sizeof(void*) &&
-              sizeof(PeHotStateShadow::Consumer) == sizeof(void*),
+                  sizeof(PeHotStateShadow::Transition) == sizeof(void*) &&
+                  sizeof(PeHotStateShadow::Snapshot) == sizeof(void*) &&
+                  sizeof(PeHotStateShadow::Consumer) == sizeof(void*),
               "phase capabilities must remain one-reference stack values");
-static_assert(sizeof(PeHotStateShadow::ConditionalPendingConsumer) ==
-                  sizeof(void*) * 2u,
+static_assert(sizeof(PeHotStateShadow::ConditionalPendingConsumer) == sizeof(void*) * 2u,
               "conditional settlement keeps its ticket out of Consumer");
 
-static_assert(requires(PeHotStateShadow& shadow, RenderStateSlot render,
-                       TextureStageIndex stage,
-                       TextureStageStateType tss,
-                       SamplerIndex sampler, SamplerStateType samplerType,
-                       TransformState transform, D9CMatrix matrix) {
-  shadow.transition().setRenderState(render, 1u);
-  shadow.transition().setTextureStageState(stage, tss, 2u);
-  shadow.transition().setSamplerState(sampler, samplerType, 3u);
-  shadow.transition().setTransform(transform, matrix);
-}, "ordinary scalar setters must use allocation-free atomic transitions");
+static_assert(
+    requires(PeHotStateShadow& shadow, RenderStateSlot render, TextureStageIndex stage,
+             TextureStageStateType tss, SamplerIndex sampler, SamplerStateType samplerType,
+             TransformState transform, D9CMatrix matrix) {
+      shadow.transition().setRenderState(render, 1u);
+      shadow.transition().setTextureStageState(stage, tss, 2u);
+      shadow.transition().setSamplerState(sampler, samplerType, 3u);
+      shadow.transition().setTransform(transform, matrix);
+    },
+    "ordinary scalar setters must use allocation-free atomic transitions");
 
 // The views themselves are single-reference façades, not extra state: each
 // must be exactly pointer-sized (a reference is implemented as a pointer),
@@ -187,51 +171,42 @@ static_assert(sizeof(TypedTransformTableView) == sizeof(void*),
 // must NOT accept SamplerIndex, TextureStageIndex, TextureStageStateType,
 // SamplerStateType, or TransformState -- the exact "sampler index used as a
 // render-state slot" class of bug the audit flagged.
-static_assert(std::is_invocable_v<decltype(&RenderStateTableView::get),
-                                   RenderStateTableView&, RenderStateSlot,
-                                   std::uint32_t&>,
+static_assert(std::is_invocable_v<decltype(&RenderStateTableView::get), RenderStateTableView&,
+                                  RenderStateSlot, std::uint32_t&>,
               "RenderStateTableView::get must accept RenderStateSlot");
-static_assert(!std::is_invocable_v<decltype(&RenderStateTableView::get),
-                                    RenderStateTableView&, SamplerIndex,
-                                    std::uint32_t&>,
+static_assert(!std::is_invocable_v<decltype(&RenderStateTableView::get), RenderStateTableView&,
+                                   SamplerIndex, std::uint32_t&>,
               "RenderStateTableView::get must reject SamplerIndex");
-static_assert(!std::is_invocable_v<decltype(&RenderStateTableView::get),
-                                    RenderStateTableView&, TransformState,
-                                    std::uint32_t&>,
+static_assert(!std::is_invocable_v<decltype(&RenderStateTableView::get), RenderStateTableView&,
+                                   TransformState, std::uint32_t&>,
               "RenderStateTableView::get must reject TransformState");
-static_assert(!std::is_invocable_v<decltype(&RenderStateTableView::set),
-                                    RenderStateTableView&,
-                                    TextureStageStateType, std::uint32_t>,
+static_assert(!std::is_invocable_v<decltype(&RenderStateTableView::set), RenderStateTableView&,
+                                   TextureStageStateType, std::uint32_t>,
               "RenderStateTableView::set must reject TextureStageStateType");
 
 // TssTableView::get(row, col) must accept (TextureStageIndex,
 // TextureStageStateType) in that order and must NOT accept the axes
 // swapped, and must NOT accept the unrelated sampler-matrix key pair --
 // the "TSS type index used as a transform index" / axis-swap class of bug.
-static_assert(std::is_invocable_v<decltype(&TssTableView::get), TssTableView&,
-                                   TextureStageIndex, TextureStageStateType,
-                                   std::uint32_t&>,
+static_assert(std::is_invocable_v<decltype(&TssTableView::get), TssTableView&, TextureStageIndex,
+                                  TextureStageStateType, std::uint32_t&>,
               "TssTableView::get must accept (TextureStageIndex, "
               "TextureStageStateType)");
 static_assert(!std::is_invocable_v<decltype(&TssTableView::get), TssTableView&,
-                                    TextureStageStateType, TextureStageIndex,
-                                    std::uint32_t&>,
+                                   TextureStageStateType, TextureStageIndex, std::uint32_t&>,
               "TssTableView::get must reject the axes swapped");
-static_assert(!std::is_invocable_v<decltype(&TssTableView::get), TssTableView&,
-                                    SamplerIndex, SamplerStateType,
-                                    std::uint32_t&>,
+static_assert(!std::is_invocable_v<decltype(&TssTableView::get), TssTableView&, SamplerIndex,
+                                   SamplerStateType, std::uint32_t&>,
               "TssTableView::get must reject the sampler-matrix key pair");
 
 // SamplerStateTableView::get(row, col) must accept (SamplerIndex,
 // SamplerStateType) and must NOT accept the TSS matrix's key pair.
-static_assert(std::is_invocable_v<decltype(&SamplerStateTableView::get),
-                                   SamplerStateTableView&, SamplerIndex,
-                                   SamplerStateType, std::uint32_t&>,
+static_assert(std::is_invocable_v<decltype(&SamplerStateTableView::get), SamplerStateTableView&,
+                                  SamplerIndex, SamplerStateType, std::uint32_t&>,
               "SamplerStateTableView::get must accept (SamplerIndex, "
               "SamplerStateType)");
-static_assert(!std::is_invocable_v<decltype(&SamplerStateTableView::get),
-                                    SamplerStateTableView&, TextureStageIndex,
-                                    TextureStageStateType, std::uint32_t&>,
+static_assert(!std::is_invocable_v<decltype(&SamplerStateTableView::get), SamplerStateTableView&,
+                                   TextureStageIndex, TextureStageStateType, std::uint32_t&>,
               "SamplerStateTableView::get must reject the TSS-matrix key "
               "pair");
 
@@ -239,13 +214,11 @@ static_assert(!std::is_invocable_v<decltype(&SamplerStateTableView::get),
 // accept RenderStateSlot (D3DTS_* vs D3DRS_* are numerically overlapping
 // small integers, exactly the kind of value that a stray uint32_t would let
 // through silently).
-static_assert(std::is_invocable_v<decltype(&TypedTransformTableView::get),
-                                   TypedTransformTableView&, TransformState,
-                                   D9CMatrix&>,
+static_assert(std::is_invocable_v<decltype(&TypedTransformTableView::get), TypedTransformTableView&,
+                                  TransformState, D9CMatrix&>,
               "TypedTransformTableView::get must accept TransformState");
 static_assert(!std::is_invocable_v<decltype(&TypedTransformTableView::get),
-                                    TypedTransformTableView&, RenderStateSlot,
-                                    D9CMatrix&>,
+                                   TypedTransformTableView&, RenderStateSlot, D9CMatrix&>,
               "TypedTransformTableView::get must reject RenderStateSlot");
 
 // A bare std::uint32_t (or int, or any other integral type) must not
@@ -253,26 +226,19 @@ static_assert(!std::is_invocable_v<decltype(&TypedTransformTableView::get),
 // so nothing can "launder" a raw index into a typed accessor without going
 // through one of the typed constructors (renderStateSlotKey, ...), each of
 // which documents which untyped clamp/lookup function it wraps.
-template<typename T, typename = void>
+template <typename T, typename = void>
 struct HasRawSlot : std::false_type {};
-template<typename T>
-struct HasRawSlot<T, std::void_t<decltype(rawSlot(std::declval<T>()))>>
-    : std::true_type {};
+template <typename T>
+struct HasRawSlot<T, std::void_t<decltype(rawSlot(std::declval<T>()))>> : std::true_type {};
 
-static_assert(HasRawSlot<RenderStateSlot>::value,
-              "rawSlot must accept RenderStateSlot");
-static_assert(HasRawSlot<TextureStageIndex>::value,
-              "rawSlot must accept TextureStageIndex");
+static_assert(HasRawSlot<RenderStateSlot>::value, "rawSlot must accept RenderStateSlot");
+static_assert(HasRawSlot<TextureStageIndex>::value, "rawSlot must accept TextureStageIndex");
 static_assert(HasRawSlot<TextureStageStateType>::value,
               "rawSlot must accept TextureStageStateType");
-static_assert(HasRawSlot<SamplerIndex>::value,
-              "rawSlot must accept SamplerIndex");
-static_assert(HasRawSlot<SamplerStateType>::value,
-              "rawSlot must accept SamplerStateType");
-static_assert(HasRawSlot<TransformState>::value,
-              "rawSlot must accept TransformState");
-static_assert(!HasRawSlot<std::uint32_t>::value,
-              "rawSlot must reject a bare uint32_t");
+static_assert(HasRawSlot<SamplerIndex>::value, "rawSlot must accept SamplerIndex");
+static_assert(HasRawSlot<SamplerStateType>::value, "rawSlot must accept SamplerStateType");
+static_assert(HasRawSlot<TransformState>::value, "rawSlot must accept TransformState");
+static_assert(!HasRawSlot<std::uint32_t>::value, "rawSlot must reject a bare uint32_t");
 static_assert(!HasRawSlot<int>::value, "rawSlot must reject a bare int");
 
 // ---------------------------------------------------------------------------
@@ -291,8 +257,7 @@ void renderStateTypedMatchesUntyped() {
 
   shadow.writer().pendingRenderStatesTyped().set(renderStateSlotKey(9u), 42u);
   std::uint32_t viaTyped = 0;
-  check(shadow.writer().pendingRenderStatesTyped().get(renderStateSlotKey(9u),
-                                              viaTyped),
+  check(shadow.writer().pendingRenderStatesTyped().get(renderStateSlotKey(9u), viaTyped),
         "pending category API must retain its value");
   check(viaTyped == 42u, "pending value must round-trip unchanged");
 
@@ -334,8 +299,7 @@ void tssTypedMatchesUntyped() {
 void samplerTypedMatchesUntyped() {
   PeHotStateShadow shadow{};
   SamplerIndex samplerIndex{};
-  check(samplerIndexKey(2u, samplerIndex),
-        "fragment sampler 2 must resolve to a SamplerIndex");
+  check(samplerIndexKey(2u, samplerIndex), "fragment sampler 2 must resolve to a SamplerIndex");
   check(rawSlot(samplerIndex) == 2u, "fragment samplers map identity-wise");
 
   SamplerIndex vertexSamplerIndex{};
@@ -377,8 +341,7 @@ void fixedStorageApiRoundTrip() {
   std::uint32_t value = 0u;
   std::size_t visits = 0u;
   raw.forEach([&](std::uint32_t slot, std::uint32_t current) {
-    check(slot == 3u && current == 17u,
-          "FixedStateTable forEach exposes the typed occupied row");
+    check(slot == 3u && current == 17u, "FixedStateTable forEach exposes the typed occupied row");
     ++visits;
   });
   check(visits == 1u && raw.get(3u, value) && value == 17u,
@@ -391,8 +354,7 @@ void fixedStorageApiRoundTrip() {
   tracked.set(5u, 29u);
   visits = 0u;
   tracked.forEach([&](std::size_t slot, std::uint32_t current) {
-    check(slot == 5u && current == 29u,
-          "FixedTrackedState forEach exposes the typed occupied row");
+    check(slot == 5u && current == 29u, "FixedTrackedState forEach exposes the typed occupied row");
     ++visits;
   });
   check(visits == 1u && tracked.get(5u, value) && value == 29u,

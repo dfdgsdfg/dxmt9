@@ -15,19 +15,21 @@ namespace {
 std::vector<TraceEvent> emitted;
 std::size_t batchCalls = 0;
 std::size_t lossCalls = 0;
-}
+}  // namespace
 
-std::uint64_t capture_generation() noexcept { return 7; }
-std::uint64_t now_ns() noexcept { return 100; }
-bool emit_observations(std::span<const TraceEvent> events,
-                       std::uint64_t generation) noexcept {
+std::uint64_t capture_generation() noexcept {
+  return 7;
+}
+std::uint64_t now_ns() noexcept {
+  return 100;
+}
+bool emit_observations(std::span<const TraceEvent> events, std::uint64_t generation) noexcept {
   assert(generation == 7);
   ++batchCalls;
   emitted.assign(events.begin(), events.end());
   return true;
 }
-bool emit_batch_captured(std::span<const TraceEvent> events,
-                         std::uint64_t generation,
+bool emit_batch_captured(std::span<const TraceEvent> events, std::uint64_t generation,
                          std::uint64_t lossCount) noexcept {
   assert(generation == 7);
   assert(events.size() == 1);
@@ -41,17 +43,14 @@ int main() {
   using namespace dxmt9;
   using observations::DiagnosticContext;
   using observations::Source;
-  const DiagnosticContext context{.generation = 7, .timestamp = 100,
-                                  .record = 9, .work = 4};
+  const DiagnosticContext context{.generation = 7, .timestamp = 100, .record = 9, .work = 4};
 
   {
     observations::ValueBatch batch(context);
     for (std::uint64_t i = 0; i < 12; ++i) {
       char key[32]{};
-      std::snprintf(key, sizeof(key), "row-%llu",
-                    static_cast<unsigned long long>(i));
-      batch.value(Source::PerfReport, key, i == 10 ? UINT64_MAX : i * 17,
-                  "count:cumulative");
+      std::snprintf(key, sizeof(key), "row-%llu", static_cast<unsigned long long>(i));
+      batch.value(Source::PerfReport, key, i == 10 ? UINT64_MAX : i * 17, "count:cumulative");
     }
     batch.commit();
   }
@@ -59,8 +58,7 @@ int main() {
   assert(dxmt9::tracing::emitted.size() == 12);
   for (std::size_t i = 0; i < 12; ++i) {
     char key[32]{};
-    std::snprintf(key, sizeof(key), "row-%llu",
-                  static_cast<unsigned long long>(i));
+    std::snprintf(key, sizeof(key), "row-%llu", static_cast<unsigned long long>(i));
     const auto& event = dxmt9::tracing::emitted[i];
     assert(std::strcmp(event.diagnostic_schema, key) == 0);
     assert(event.metric_value == (i == 10 ? UINT64_MAX : i * 17));

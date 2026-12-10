@@ -27,10 +27,8 @@ D9CTraceBatch validBatch() {
   batch.qpcFrequency = 10'000'000;
   batch.sessionGeneration = 12;
   batch.nativeThreadId = 77;
-  batch.events[0] = {1000, 1, 1, 5000, 5002, 1,
-                     D9C_TRACE_EVENT_SCOPE_BEGIN, 0};
-  batch.events[1] = {1100, 1, 1, 6000, 6002, 1,
-                     D9C_TRACE_EVENT_SCOPE_END, 0};
+  batch.events[0] = {1000, 1, 1, 5000, 5002, 1, D9C_TRACE_EVENT_SCOPE_BEGIN, 0};
+  batch.events[1] = {1100, 1, 1, 6000, 6002, 1, D9C_TRACE_EVENT_SCOPE_END, 0};
   return batch;
 }
 
@@ -41,8 +39,7 @@ void testPointerFreePodLayoutAndCurrentBatchBrackets() {
   static_assert(std::is_trivially_copyable_v<D9CTraceBatchReceipt>);
   static_assert(std::is_standard_layout_v<D9CTraceClockProbe>);
   static_assert(offsetof(D9CTraceBatch, events) % alignof(uint64_t) == 0);
-  check(dxmt9c_trace_batch_validate(nullptr) != 0,
-        "null batch must be rejected");
+  check(dxmt9c_trace_batch_validate(nullptr) != 0, "null batch must be rejected");
   auto batch = validBatch();
   check(dxmt9c_trace_batch_validate(&batch) == 0,
         "current-batch endpoint point brackets should validate without a prior batch");
@@ -61,20 +58,16 @@ void testPointerFreePodLayoutAndCurrentBatchBrackets() {
 void testRejectMalformedBatches() {
   auto batch = validBatch();
   batch.version++;
-  check(dxmt9c_trace_batch_validate(&batch) != 0,
-        "unknown ABI version must be rejected");
+  check(dxmt9c_trace_batch_validate(&batch) != 0, "unknown ABI version must be rejected");
   batch = validBatch();
   batch.eventCount++;
-  check(dxmt9c_trace_batch_validate(&batch) != 0,
-        "unbounded event count must be rejected");
+  check(dxmt9c_trace_batch_validate(&batch) != 0, "unbounded event count must be rejected");
   batch = validBatch();
   batch.events[1].sourceOrder++;
-  check(dxmt9c_trace_batch_validate(&batch) != 0,
-        "mismatched source order must be rejected");
+  check(dxmt9c_trace_batch_validate(&batch) != 0, "mismatched source order must be rejected");
   batch = validBatch();
   batch.events[1].qpcTicks = batch.events[0].qpcTicks - 1u;
-  check(dxmt9c_trace_batch_validate(&batch) != 0,
-        "reversed QPC endpoints must be rejected");
+  check(dxmt9c_trace_batch_validate(&batch) != 0, "reversed QPC endpoints must be rejected");
   batch = validBatch();
   batch.events[0].sourceOrder = UINT64_MAX;
   batch.events[1].sourceOrder = UINT64_MAX;
@@ -82,12 +75,10 @@ void testRejectMalformedBatches() {
         "source order overflowing its calibration ID must be rejected");
   batch = validBatch();
   batch.qpcFrequency = 0;
-  check(dxmt9c_trace_batch_validate(&batch) != 0,
-        "missing QPC frequency must be rejected");
+  check(dxmt9c_trace_batch_validate(&batch) != 0, "missing QPC frequency must be rejected");
   batch = validBatch();
   batch.events[0].hostAfterNs = batch.events[0].hostBeforeNs - 1u;
-  check(dxmt9c_trace_batch_validate(&batch) != 0,
-        "reversed host point bracket must be rejected");
+  check(dxmt9c_trace_batch_validate(&batch) != 0, "reversed host point bracket must be rejected");
   batch = validBatch();
   batch.events[0].hostResolutionNs = 0u;
   check(dxmt9c_trace_batch_validate(&batch) != 0,
@@ -96,13 +87,12 @@ void testRejectMalformedBatches() {
 
 void testPointBracketErrorAndSelection() {
   uint64_t uncertainty = 0;
-  check(dxmt9PeTracePointUncertainty(100u, 102u, 1u, 10'000'000u,
-                                     &uncertainty) && uncertainty == 102u,
+  check(dxmt9PeTracePointUncertainty(100u, 102u, 1u, 10'000'000u, &uncertainty) &&
+            uncertainty == 102u,
         "a short point bracket has bounded host, QPC and host-resolution error");
-  check(uncertainty <= 1000u,
-        "positive point bracket qualifies at the one-microsecond limit");
-  check(dxmt9PeTracePointUncertainty(100u, 10'100u, 1u, 10'000'000u,
-                                     &uncertainty) && uncertainty == 5101u,
+  check(uncertainty <= 1000u, "positive point bracket qualifies at the one-microsecond limit");
+  check(dxmt9PeTracePointUncertainty(100u, 10'100u, 1u, 10'000'000u, &uncertainty) &&
+            uncertainty == 5101u,
         "slow probes retain their measured high uncertainty");
   check(dxmt9PeTracePreferPointBracket(5101u, true, 6000u, true),
         "when none qualify, retain the lowest-error slow candidate");
@@ -112,8 +102,7 @@ void testPointBracketErrorAndSelection() {
         "later qualified candidate does not replace the first qualified one");
   check(!dxmt9PeTracePointUncertainty(200u, 100u, 1u, 1u, &uncertainty),
         "reversed host bounds cannot qualify");
-  check(!dxmt9PeTracePointUncertainty(1u, UINT64_MAX, UINT64_MAX, 1u,
-                                      &uncertainty),
+  check(!dxmt9PeTracePointUncertainty(1u, UINT64_MAX, UINT64_MAX, 1u, &uncertainty),
         "uncertainty addition overflow cannot qualify");
   check(dxmt9PeTracePointUncertainty(0u, 1u, 1u, 1u, &uncertainty) == false,
         "zero host clock point cannot qualify");
@@ -128,10 +117,9 @@ void testGenerationAndCalibrationIdentity() {
   failedBracket.hostAfterNs = 400u;
   failedBracket.present = true;
   failedBracket = dxmt9PeTraceClearBracket(failedBracket);
-  check(failedBracket.qpcTicks == 1234u &&
-            failedBracket.sessionGeneration == 9u &&
-            failedBracket.nativeThreadId == 77u &&
-            !failedBracket.present && failedBracket.hostBeforeNs == 0u,
+  check(failedBracket.qpcTicks == 1234u && failedBracket.sessionGeneration == 9u &&
+            failedBracket.nativeThreadId == 77u && !failedBracket.present &&
+            failedBracket.hostBeforeNs == 0u,
         "invalid bounds clear qualification while retaining endpoint identity and QPC");
   check(dxmt9PeTraceGenerationMatches(9u, 9u, 9u, 9u, 77u, 77u, 77u),
         "both endpoint probes and batch admission must share generation and native TID");
@@ -157,8 +145,7 @@ void testReceiptValidation() {
   receipt.nativeThreadId = 77;
   receipt.hostMonotonicNs = 500;
   receipt.hostUncertaintyNs = 1;
-  check(dxmt9c_trace_batch_receipt_validate(&receipt) == 0,
-        "accepted receipt should validate");
+  check(dxmt9c_trace_batch_receipt_validate(&receipt) == 0, "accepted receipt should validate");
   receipt.nativeThreadId = 0;
   check(dxmt9c_trace_batch_receipt_validate(&receipt) != 0,
         "accepted receipt without native TID must be rejected");
@@ -170,8 +157,7 @@ void testDisabledCaptureReceiptDoesNotLatchPeOptInOff() {
 }
 
 void testReceiptTransitions() {
-  auto action = dxmt9PeTraceReceiptAction(
-      0, true, D9C_TRACE_RECEIPT_DISABLED);
+  auto action = dxmt9PeTraceReceiptAction(0, true, D9C_TRACE_RECEIPT_DISABLED);
   check(action == Dxmt9PeTraceReceiptAction::Disabled &&
             dxmt9PeTraceTransitionReceipt(7u, action).droppedBatchCount == 0u,
         "disabled window clears prior inactive loss");

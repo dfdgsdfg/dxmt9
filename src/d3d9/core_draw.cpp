@@ -43,7 +43,7 @@ constexpr u64 kFnvOffset = 1469598103934665603ull;
 constexpr u64 kFnvPrime = 1099511628211ull;
 
 class PerfScope {
- public:
+public:
   explicit PerfScope(void (*record)(std::uint64_t)) : record_(record) {
     if (record_) {
       start_ = std::chrono::steady_clock::now();
@@ -58,7 +58,7 @@ class PerfScope {
   PerfScope(const PerfScope&) = delete;
   PerfScope& operator=(const PerfScope&) = delete;
 
- private:
+private:
   void (*record_)(std::uint64_t) = nullptr;
   std::chrono::steady_clock::time_point start_;
 };
@@ -69,10 +69,10 @@ u64 hashCombine(u64 seed, u64 value) {
   return seed;
 }
 
-template <typename T> u64 hashTrivial(const T &value) {
+template <typename T>
+u64 hashTrivial(const T& value) {
   static_assert(std::is_trivially_copyable_v<T>);
-  const auto *bytes =
-      reinterpret_cast<const std::byte *>(std::addressof(value));
+  const auto* bytes = reinterpret_cast<const std::byte*>(std::addressof(value));
   u64 hash = kFnvOffset;
   for (size_t i = 0; i < sizeof(T); ++i) {
     hash ^= static_cast<u64>(bytes[i]);
@@ -97,22 +97,20 @@ u64 hashStateDigest(std::size_t count, u64 rollingHash) {
 }
 
 template <std::size_t MaxEntries>
-u64 hashStateMap(const StateValueTable<MaxEntries> &values) {
+u64 hashStateMap(const StateValueTable<MaxEntries>& values) {
   return hashStateDigest(values.size(), values.rollingHash);
 }
 
 template <std::size_t MaxEntries, std::size_t SourceEntries>
-FlatStateSet<MaxEntries> makeFlatStateSet(
-    const StateValueTable<SourceEntries> &values) {
+FlatStateSet<MaxEntries> makeFlatStateSet(const StateValueTable<SourceEntries>& values) {
   FlatStateSet<MaxEntries> set{};
   set.hash = hashStateMap(values);
   set.overflow = values.size() > MaxEntries;
-  for (const auto &entry : values) {
+  for (const auto& entry : values) {
     if (set.count >= MaxEntries) {
       break;
     }
-    set.entries[set.count++] =
-        FlatStateEntry{.state = entry.first, .value = entry.second};
+    set.entries[set.count++] = FlatStateEntry{.state = entry.first, .value = entry.second};
   }
   // StateValueTable iterates unique keys in ascending order; no sort is needed.
   return set;
@@ -121,7 +119,7 @@ FlatStateSet<MaxEntries> makeFlatStateSet(
 constexpr auto kFlatRenderStatePreservedKeys = std::to_array<u32>({
     RS_Z_ENABLE,
     RS_FILL_MODE,
-    9u,   // D3DRS_SHADEMODE.
+    9u,  // D3DRS_SHADEMODE.
     RS_Z_WRITE_ENABLE,
     RS_ALPHA_TEST_ENABLE,
     16u,  // D3DRS_LASTPIXEL.
@@ -224,8 +222,8 @@ constexpr auto kFlatRenderStatePreservedKeys = std::to_array<u32>({
 });
 
 template <std::size_t MaxEntries, typename StateTable>
-void appendFlatStateEntryIfPresent(FlatStateSet<MaxEntries> &set,
-                                   const StateTable &values, u32 state) {
+void appendFlatStateEntryIfPresent(FlatStateSet<MaxEntries>& set, const StateTable& values,
+                                   u32 state) {
   for (u32 i = 0; i < set.count; ++i) {
     if (set.entries[i].state == state) {
       return;
@@ -234,15 +232,13 @@ void appendFlatStateEntryIfPresent(FlatStateSet<MaxEntries> &set,
   if (set.count >= MaxEntries || !values.contains(state)) {
     return;
   }
-  set.entries[set.count++] =
-      FlatStateEntry{.state = state, .value = values.at(state)};
+  set.entries[set.count++] = FlatStateEntry{.state = state, .value = values.at(state)};
 }
 
-template <std::size_t MaxEntries, std::size_t SourceEntries,
-          std::size_t PreserveCount>
+template <std::size_t MaxEntries, std::size_t SourceEntries, std::size_t PreserveCount>
 FlatStateSet<MaxEntries> makePrioritizedFlatStateSet(
-    const StateValueTable<SourceEntries> &values,
-    const std::array<u32, PreserveCount> &preservedStates) {
+    const StateValueTable<SourceEntries>& values,
+    const std::array<u32, PreserveCount>& preservedStates) {
   // Priority affects membership only on overflow. A fitting table already
   // supplies a complete, unique, sorted sequence (R-BACK-2.15.3).
   if (values.size() <= MaxEntries) {
@@ -255,27 +251,24 @@ FlatStateSet<MaxEntries> makePrioritizedFlatStateSet(
   for (const u32 state : preservedStates) {
     appendFlatStateEntryIfPresent(set, values, state);
   }
-  for (const auto &entry : values) {
+  for (const auto& entry : values) {
     appendFlatStateEntryIfPresent(set, values, entry.first);
   }
   std::sort(set.entries.begin(), set.entries.begin() + set.count,
-            [](const FlatStateEntry &a, const FlatStateEntry &b) {
-              return a.state < b.state;
-            });
+            [](const FlatStateEntry& a, const FlatStateEntry& b) { return a.state < b.state; });
   return set;
 }
 
-
-u64 hashVertexDeclElements(const VertexDeclSnapshot &decl) {
+u64 hashVertexDeclElements(const VertexDeclSnapshot& decl) {
   u64 hash = hashCombine(kFnvOffset, static_cast<u64>(decl.elements.size()));
   hash = hashCombine(hash, decl.fvf);
-  for (const auto &element : decl.elements) {
+  for (const auto& element : decl.elements) {
     hash = hashCombine(hash, hashTrivial(element));
   }
   return hash;
 }
 
-u64 hashShaderRefSummary(const ShaderRef &shader) {
+u64 hashShaderRefSummary(const ShaderRef& shader) {
   u64 hash = hashCombine(kFnvOffset, static_cast<u64>(shader.kind));
   hash = hashCombine(hash, shader.hash);
   hash = hashCombine(hash, shader.bytecode.hash);
@@ -485,9 +478,7 @@ u32 matrixConstantRows(u32 opcode) {
   }
 }
 
-void noteShaderConstantUsage(ShaderConstantUsageBounds& usage,
-                             u32 registerType,
-                             u32 registerIndex,
+void noteShaderConstantUsage(ShaderConstantUsageBounds& usage, u32 registerType, u32 registerIndex,
                              bool indexed) {
   const auto nextCount = static_cast<std::uint16_t>(
       std::min<u32>(registerIndex + 1u, std::numeric_limits<std::uint16_t>::max()));
@@ -519,7 +510,8 @@ ShaderConstantUsageBounds scanShaderConstantUsage(const ShaderRef& shader) {
     return usage;
   }
 
-  const auto bytes = std::span<const u8>(shader.bytecode.bytes.data(), shader.bytecode.bytes.size());
+  const auto bytes =
+      std::span<const u8>(shader.bytecode.bytes.data(), shader.bytecode.bytes.size());
   const u32 version = readShaderWord(bytes, 0);
   const u32 major = (version >> 8) & 0xffu;
   const u32 minor = version & 0xffu;
@@ -547,8 +539,8 @@ ShaderConstantUsageBounds scanShaderConstantUsage(const ShaderRef& shader) {
       continue;
     }
 
-    u32 operandCount = legacyPixelOperandCount(opcode, major, minor)
-        .value_or(fixedShaderOperandCount(opcode));
+    u32 operandCount =
+        legacyPixelOperandCount(opcode, major, minor).value_or(fixedShaderOperandCount(opcode));
     if (operandCount == 0 && ((token >> 24) & 0xfu) != 0) {
       operandCount = (token >> 24) & 0xfu;
     }
@@ -605,8 +597,7 @@ ShaderConstantUsageBounds scanShaderConstantUsage(const ShaderRef& shader) {
     if (rows > 1 && operandCount > 2) {
       const u32 registerType = shaderRegisterType(operands[2]);
       if (registerType == bc::kD3DSPR_CONST) {
-        noteShaderConstantUsage(usage, registerType,
-                                shaderRegisterIndex(operands[2]) + rows - 1u,
+        noteShaderConstantUsage(usage, registerType, shaderRegisterIndex(operands[2]) + rows - 1u,
                                 indexedOperands[2]);
       }
     }
@@ -615,16 +606,15 @@ ShaderConstantUsageBounds scanShaderConstantUsage(const ShaderRef& shader) {
   return usage;
 }
 
-u64 hashTextureTransforms(
-    const std::array<Matrix4x4, kMaxTextureStages> &transforms) {
+u64 hashTextureTransforms(const std::array<Matrix4x4, kMaxTextureStages>& transforms) {
   u64 hash = hashCombine(kFnvOffset, transforms.size());
-  for (const auto &transform : transforms) {
+  for (const auto& transform : transforms) {
     hash = hashCombine(hash, hashTrivial(transform));
   }
   return hash;
 }
 
-bool matrixIsIdentity(const Matrix4x4 &matrix) {
+bool matrixIsIdentity(const Matrix4x4& matrix) {
   for (u32 row = 0; row < 4; ++row) {
     for (u32 col = 0; col < 4; ++col) {
       const float expected = row == col ? 1.0f : 0.0f;
@@ -637,7 +627,7 @@ bool matrixIsIdentity(const Matrix4x4 &matrix) {
 }
 
 u32 nonIdentityTextureTransformStageMask(
-    const std::array<Matrix4x4, kMaxTextureStages> &transforms) {
+    const std::array<Matrix4x4, kMaxTextureStages>& transforms) {
   u32 mask = 0;
   for (u32 stage = 0; stage < transforms.size(); ++stage) {
     if (!matrixIsIdentity(transforms[stage])) {
@@ -647,24 +637,24 @@ u32 nonIdentityTextureTransformStageMask(
   return mask;
 }
 
-u64 hashBlendWorldViewProj(const std::array<Matrix4x4, 4> &transforms) {
+u64 hashBlendWorldViewProj(const std::array<Matrix4x4, 4>& transforms) {
   u64 hash = hashCombine(kFnvOffset, transforms.size());
-  for (const auto &transform : transforms) {
+  for (const auto& transform : transforms) {
     hash = hashCombine(hash, hashTrivial(transform));
   }
   return hash;
 }
 
-u64 hashClipPlanes(const std::array<ClipPlane, kMaxClipPlanes> &planes) {
+u64 hashClipPlanes(const std::array<ClipPlane, kMaxClipPlanes>& planes) {
   u64 hash = hashCombine(kFnvOffset, planes.size());
-  for (const auto &plane : planes) {
+  for (const auto& plane : planes) {
     hash = hashCombine(hash, hashTrivial(plane));
   }
   return hash;
 }
 
-u64 hashLight(const Light &light);
-u64 hashMaterial(const Material &material);
+u64 hashLight(const Light& light);
+u64 hashMaterial(const Material& material);
 
 struct ShaderConstantHashResult {
   u64 hash = 0;
@@ -683,14 +673,12 @@ struct ShaderConstantHashResult {
 };
 
 struct DrawUniformPayloadHashOptions {
-  const ShaderConstantUsageBounds *vertexUsage = nullptr;
-  const ShaderConstantUsageBounds *pixelUsage = nullptr;
-  const DrawUniformPayloadHashes *reusableNonConstantHashes = nullptr;
-  const DrawUniformPayloadHashes *reusableShaderConstantHashes = nullptr;
-  detail::ShaderConstantHashIndex<kMaxVertexConstants>
-      *vertexConstantHashIndex = nullptr;
-  detail::ShaderConstantHashIndex<kMaxPixelConstants>
-      *pixelConstantHashIndex = nullptr;
+  const ShaderConstantUsageBounds* vertexUsage = nullptr;
+  const ShaderConstantUsageBounds* pixelUsage = nullptr;
+  const DrawUniformPayloadHashes* reusableNonConstantHashes = nullptr;
+  const DrawUniformPayloadHashes* reusableShaderConstantHashes = nullptr;
+  detail::ShaderConstantHashIndex<kMaxVertexConstants>* vertexConstantHashIndex = nullptr;
+  detail::ShaderConstantHashIndex<kMaxPixelConstants>* pixelConstantHashIndex = nullptr;
   u64 vertexConstantGeneration = 0;
   u64 pixelConstantGeneration = 0;
   bool reuseVertexConstantsHash = false;
@@ -701,8 +689,7 @@ struct DrawUniformPayloadHashOptions {
 };
 
 template <std::size_t TreeSize>
-u64 shaderConstantFenwickPrefix(
-    const std::array<u64, TreeSize> &tree, std::size_t count) {
+u64 shaderConstantFenwickPrefix(const std::array<u64, TreeSize>& tree, std::size_t count) {
   count = std::min<std::size_t>(count, TreeSize - 1u);
   u64 hash = 0;
   for (auto index = count; index != 0; index -= index & (~index + 1u)) {
@@ -712,98 +699,88 @@ u64 shaderConstantFenwickPrefix(
 }
 
 template <std::size_t TreeSize>
-void setShaderConstantFenwickValue(
-    std::array<u64, TreeSize> &tree, std::size_t index, u64 value) {
+void setShaderConstantFenwickValue(std::array<u64, TreeSize>& tree, std::size_t index, u64 value) {
   if (index >= TreeSize - 1u) {
     return;
   }
   const auto previous =
-      shaderConstantFenwickPrefix(tree, index + 1u) ^
-      shaderConstantFenwickPrefix(tree, index);
+      shaderConstantFenwickPrefix(tree, index + 1u) ^ shaderConstantFenwickPrefix(tree, index);
   const auto delta = previous ^ value;
-  for (auto cursor = index + 1u; cursor < TreeSize;
-       cursor += cursor & (~cursor + 1u)) {
+  for (auto cursor = index + 1u; cursor < TreeSize; cursor += cursor & (~cursor + 1u)) {
     tree[cursor] ^= delta;
   }
 }
 
 template <typename T>
-u64 hashShaderConstantRegister(const T &value, std::size_t index, u64 domain) {
+u64 hashShaderConstantRegister(const T& value, std::size_t index, u64 domain) {
   u64 hash = hashCombine(kFnvOffset, domain);
   hash = hashCombine(hash, static_cast<u64>(index));
   hash = hashCombine(hash, hashTrivial(value));
   return hash;
 }
 
-void clearShaderConstantHashDirtyRange(
-    detail::ShaderConstantHashDirtyRange &range) {
+void clearShaderConstantHashDirtyRange(detail::ShaderConstantHashDirtyRange& range) {
   range = {};
 }
 
 template <typename Values, std::size_t TreeSize>
-std::uint64_t syncShaderConstantHashDirtyRange(
-    std::array<u64, TreeSize> &tree, const Values &values,
-    detail::ShaderConstantHashDirtyRange &range, u64 domain) {
+std::uint64_t syncShaderConstantHashDirtyRange(std::array<u64, TreeSize>& tree,
+                                               const Values& values,
+                                               detail::ShaderConstantHashDirtyRange& range,
+                                               u64 domain) {
   if (!range.dirty) {
     return 0;
   }
-  const auto begin =
-      std::min<std::size_t>(range.begin, values.size());
+  const auto begin = std::min<std::size_t>(range.begin, values.size());
   const auto end = std::min<std::size_t>(range.end, values.size());
   for (auto index = begin; index < end; ++index) {
-    setShaderConstantFenwickValue(
-        tree, index,
-        hashShaderConstantRegister(values[index], index, domain));
+    setShaderConstantFenwickValue(tree, index,
+                                  hashShaderConstantRegister(values[index], index, domain));
   }
   clearShaderConstantHashDirtyRange(range);
   return static_cast<std::uint64_t>(end - begin) * sizeof(values[0]);
 }
 
 template <std::size_t FloatCount>
-std::uint64_t syncShaderConstantHashIndex(
-    detail::ShaderConstantHashIndex<FloatCount> &index,
-    const ShaderConstantSnapshot<FloatCount> &constants, u64 generation) {
+std::uint64_t syncShaderConstantHashIndex(detail::ShaderConstantHashIndex<FloatCount>& index,
+                                          const ShaderConstantSnapshot<FloatCount>& constants,
+                                          u64 generation) {
   constexpr u64 kFloatDomain = 0x494e4348464c4f41ull;
   constexpr u64 kIntDomain = 0x494e4348494e5420ull;
   constexpr u64 kBoolDomain = 0x494e4348424f4f4cull;
-  const bool hasDirtyRange = index.floatDirty.dirty || index.intDirty.dirty ||
-                             index.boolDirty.dirty;
-  if (!index.valid ||
-      (index.generation != generation && !hasDirtyRange)) {
+  const bool hasDirtyRange =
+      index.floatDirty.dirty || index.intDirty.dirty || index.boolDirty.dirty;
+  if (!index.valid || (index.generation != generation && !hasDirtyRange)) {
     index.floatTree.fill(0);
     index.intTree.fill(0);
     index.boolTree.fill(0);
     for (std::size_t i = 0; i < constants.float4.size(); ++i) {
       setShaderConstantFenwickValue(
-          index.floatTree, i,
-          hashShaderConstantRegister(constants.float4[i], i, kFloatDomain));
+          index.floatTree, i, hashShaderConstantRegister(constants.float4[i], i, kFloatDomain));
     }
     for (std::size_t i = 0; i < constants.int4.size(); ++i) {
-      setShaderConstantFenwickValue(
-          index.intTree, i,
-          hashShaderConstantRegister(constants.int4[i], i, kIntDomain));
+      setShaderConstantFenwickValue(index.intTree, i,
+                                    hashShaderConstantRegister(constants.int4[i], i, kIntDomain));
     }
     for (std::size_t i = 0; i < constants.bools.size(); ++i) {
-      setShaderConstantFenwickValue(
-          index.boolTree, i,
-          hashShaderConstantRegister(constants.bools[i], i, kBoolDomain));
+      setShaderConstantFenwickValue(index.boolTree, i,
+                                    hashShaderConstantRegister(constants.bools[i], i, kBoolDomain));
     }
     clearShaderConstantHashDirtyRange(index.floatDirty);
     clearShaderConstantHashDirtyRange(index.intDirty);
     clearShaderConstantHashDirtyRange(index.boolDirty);
     index.generation = generation;
     index.valid = true;
-    return sizeof(constants.float4) + sizeof(constants.int4) +
-           sizeof(constants.bools);
+    return sizeof(constants.float4) + sizeof(constants.int4) + sizeof(constants.bools);
   }
 
   std::uint64_t bytes = 0;
-  bytes += syncShaderConstantHashDirtyRange(
-      index.floatTree, constants.float4, index.floatDirty, kFloatDomain);
-  bytes += syncShaderConstantHashDirtyRange(
-      index.intTree, constants.int4, index.intDirty, kIntDomain);
-  bytes += syncShaderConstantHashDirtyRange(
-      index.boolTree, constants.bools, index.boolDirty, kBoolDomain);
+  bytes += syncShaderConstantHashDirtyRange(index.floatTree, constants.float4, index.floatDirty,
+                                            kFloatDomain);
+  bytes +=
+      syncShaderConstantHashDirtyRange(index.intTree, constants.int4, index.intDirty, kIntDomain);
+  bytes += syncShaderConstantHashDirtyRange(index.boolTree, constants.bools, index.boolDirty,
+                                            kBoolDomain);
   index.generation = generation;
   index.valid = true;
   return bytes;
@@ -811,28 +788,24 @@ std::uint64_t syncShaderConstantHashIndex(
 
 template <std::size_t FloatCount>
 ShaderConstantHashResult hashShaderConstantsIncrementallyForUsage(
-    detail::ShaderConstantHashIndex<FloatCount> &index,
-    const ShaderConstantSnapshot<FloatCount> &constants, u64 generation,
-    const ShaderConstantUsageBounds *usage) {
+    detail::ShaderConstantHashIndex<FloatCount>& index,
+    const ShaderConstantSnapshot<FloatCount>& constants, u64 generation,
+    const ShaderConstantUsageBounds* usage) {
   const auto bytes = syncShaderConstantHashIndex(index, constants, generation);
   const bool full =
-      !usage || usage->unknown || usage->indexedFloat || usage->indexedInt ||
-      usage->indexedBool;
+      !usage || usage->unknown || usage->indexedFloat || usage->indexedInt || usage->indexedBool;
   const bool indexedFloatOnly =
-      usage && !usage->unknown && usage->indexedFloat && !usage->indexedInt &&
-      !usage->indexedBool;
-  const auto floatCount = static_cast<u16>(
-      full ? FloatCount : std::min<std::size_t>(usage->floatCount, FloatCount));
+      usage && !usage->unknown && usage->indexedFloat && !usage->indexedInt && !usage->indexedBool;
+  const auto floatCount =
+      static_cast<u16>(full ? FloatCount : std::min<std::size_t>(usage->floatCount, FloatCount));
   const auto intCount = static_cast<u16>(
       full && !indexedFloatOnly
           ? kMaxIntegerConstants
-          : std::min<std::size_t>(usage ? usage->intCount : 0u,
-                                  kMaxIntegerConstants));
+          : std::min<std::size_t>(usage ? usage->intCount : 0u, kMaxIntegerConstants));
   const auto boolCount = static_cast<u16>(
       full && !indexedFloatOnly
           ? kMaxBoolConstants
-          : std::min<std::size_t>(usage ? usage->boolCount : 0u,
-                                  kMaxBoolConstants));
+          : std::min<std::size_t>(usage ? usage->boolCount : 0u, kMaxBoolConstants));
 
   u64 flags = full ? 1u : 0u;
   flags |= !usage ? 1u << 1u : 0u;
@@ -845,14 +818,11 @@ ShaderConstantHashResult hashShaderConstantsIncrementallyForUsage(
   u64 hash = hashCombine(kFnvOffset, kIncrementalHashDomain);
   hash = hashCombine(hash, static_cast<u64>(FloatCount));
   hash = hashCombine(hash, static_cast<u64>(floatCount));
-  hash = hashCombine(hash,
-                     shaderConstantFenwickPrefix(index.floatTree, floatCount));
+  hash = hashCombine(hash, shaderConstantFenwickPrefix(index.floatTree, floatCount));
   hash = hashCombine(hash, static_cast<u64>(intCount));
-  hash = hashCombine(hash,
-                     shaderConstantFenwickPrefix(index.intTree, intCount));
+  hash = hashCombine(hash, shaderConstantFenwickPrefix(index.intTree, intCount));
   hash = hashCombine(hash, static_cast<u64>(boolCount));
-  hash = hashCombine(hash,
-                     shaderConstantFenwickPrefix(index.boolTree, boolCount));
+  hash = hashCombine(hash, shaderConstantFenwickPrefix(index.boolTree, boolCount));
   hash = hashCombine(hash, flags);
   return ShaderConstantHashResult{
       .hash = hash,
@@ -870,40 +840,33 @@ ShaderConstantHashResult hashShaderConstantsIncrementallyForUsage(
 }
 
 template <typename T, std::size_t Count>
-u64 hashArrayPrefix(const std::array<T, Count> &values, std::size_t count) {
+u64 hashArrayPrefix(const std::array<T, Count>& values, std::size_t count) {
   static_assert(std::is_trivially_copyable_v<T>);
   const auto clamped = std::min<std::size_t>(count, values.size());
   return hashBytes(std::as_bytes(std::span<const T>(values.data(), clamped)));
 }
 
 template <std::size_t FloatCount>
-std::uint64_t indexedFloatMinimumSafeHashBytes(
-    const ShaderConstantSnapshot<FloatCount> &constants,
-    const ShaderConstantUsageBounds *usage) {
+std::uint64_t indexedFloatMinimumSafeHashBytes(const ShaderConstantSnapshot<FloatCount>& constants,
+                                               const ShaderConstantUsageBounds* usage) {
   if (!usage || !usage->indexedFloat) {
     return sizeof(constants);
   }
-  const auto intCount =
-      std::min<std::size_t>(usage->intCount, constants.int4.size());
-  const auto boolCount =
-      std::min<std::size_t>(usage->boolCount, constants.bools.size());
+  const auto intCount = std::min<std::size_t>(usage->intCount, constants.int4.size());
+  const auto boolCount = std::min<std::size_t>(usage->boolCount, constants.bools.size());
   return sizeof(constants.float4) +
          static_cast<std::uint64_t>(intCount) * sizeof(constants.int4[0]) +
          static_cast<std::uint64_t>(boolCount) * sizeof(constants.bools[0]);
 }
 
 template <std::size_t FloatCount>
-u64 hashIndexedFloatShaderConstantsForUsage(
-    const ShaderConstantSnapshot<FloatCount> &constants,
-    const ShaderConstantUsageBounds &usage) {
-  const auto intCount =
-      std::min<std::size_t>(usage.intCount, constants.int4.size());
-  const auto boolCount =
-      std::min<std::size_t>(usage.boolCount, constants.bools.size());
+u64 hashIndexedFloatShaderConstantsForUsage(const ShaderConstantSnapshot<FloatCount>& constants,
+                                            const ShaderConstantUsageBounds& usage) {
+  const auto intCount = std::min<std::size_t>(usage.intCount, constants.int4.size());
+  const auto boolCount = std::min<std::size_t>(usage.boolCount, constants.bools.size());
 
   u64 hash = hashCombine(kFnvOffset, static_cast<u64>(constants.float4.size()));
-  hash = hashCombine(hash,
-                     hashArrayPrefix(constants.float4, constants.float4.size()));
+  hash = hashCombine(hash, hashArrayPrefix(constants.float4, constants.float4.size()));
   hash = hashCombine(hash, static_cast<u64>(intCount));
   hash = hashCombine(hash, hashArrayPrefix(constants.int4, intCount));
   hash = hashCombine(hash, static_cast<u64>(boolCount));
@@ -913,25 +876,19 @@ u64 hashIndexedFloatShaderConstantsForUsage(
 
 template <std::size_t FloatCount>
 ShaderConstantHashResult hashShaderConstantsForUsage(
-    const ShaderConstantSnapshot<FloatCount> &constants,
-    const ShaderConstantUsageBounds *usage) {
+    const ShaderConstantSnapshot<FloatCount>& constants, const ShaderConstantUsageBounds* usage) {
   const bool full =
-      !usage || usage->unknown || usage->indexedFloat || usage->indexedInt ||
-      usage->indexedBool;
+      !usage || usage->unknown || usage->indexedFloat || usage->indexedInt || usage->indexedBool;
   if (full) {
-    const bool indexedFloatOnly =
-        usage && !usage->unknown && usage->indexedFloat &&
-        !usage->indexedInt && !usage->indexedBool;
-    const auto indexedFloatMinSafeBytes =
-        indexedFloatMinimumSafeHashBytes(constants, usage);
-    const auto indexedFloatPotentialSavedBytes =
-        indexedFloatMinSafeBytes < sizeof(constants)
-            ? sizeof(constants) - indexedFloatMinSafeBytes
-            : 0u;
+    const bool indexedFloatOnly = usage && !usage->unknown && usage->indexedFloat &&
+                                  !usage->indexedInt && !usage->indexedBool;
+    const auto indexedFloatMinSafeBytes = indexedFloatMinimumSafeHashBytes(constants, usage);
+    const auto indexedFloatPotentialSavedBytes = indexedFloatMinSafeBytes < sizeof(constants)
+                                                     ? sizeof(constants) - indexedFloatMinSafeBytes
+                                                     : 0u;
     return ShaderConstantHashResult{
-        .hash = indexedFloatOnly
-            ? hashIndexedFloatShaderConstantsForUsage(constants, *usage)
-            : hashTrivial(constants),
+        .hash = indexedFloatOnly ? hashIndexedFloatShaderConstantsForUsage(constants, *usage)
+                                 : hashTrivial(constants),
         .bytes = indexedFloatOnly ? indexedFloatMinSafeBytes : sizeof(constants),
         .indexedFloatMinSafeBytes = indexedFloatMinSafeBytes,
         .indexedFloatPotentialSavedBytes = indexedFloatPotentialSavedBytes,
@@ -951,12 +908,9 @@ ShaderConstantHashResult hashShaderConstantsForUsage(
     };
   }
 
-  const auto floatCount =
-      std::min<std::size_t>(usage->floatCount, constants.float4.size());
-  const auto intCount =
-      std::min<std::size_t>(usage->intCount, constants.int4.size());
-  const auto boolCount =
-      std::min<std::size_t>(usage->boolCount, constants.bools.size());
+  const auto floatCount = std::min<std::size_t>(usage->floatCount, constants.float4.size());
+  const auto intCount = std::min<std::size_t>(usage->intCount, constants.int4.size());
+  const auto boolCount = std::min<std::size_t>(usage->boolCount, constants.bools.size());
 
   u64 hash = hashCombine(kFnvOffset, static_cast<u64>(floatCount));
   hash = hashCombine(hash, hashArrayPrefix(constants.float4, floatCount));
@@ -965,10 +919,9 @@ ShaderConstantHashResult hashShaderConstantsForUsage(
   hash = hashCombine(hash, static_cast<u64>(boolCount));
   hash = hashCombine(hash, hashArrayPrefix(constants.bools, boolCount));
 
-  const auto bytes =
-      static_cast<std::uint64_t>(floatCount) * sizeof(constants.float4[0]) +
-      static_cast<std::uint64_t>(intCount) * sizeof(constants.int4[0]) +
-      static_cast<std::uint64_t>(boolCount) * sizeof(constants.bools[0]);
+  const auto bytes = static_cast<std::uint64_t>(floatCount) * sizeof(constants.float4[0]) +
+                     static_cast<std::uint64_t>(intCount) * sizeof(constants.int4[0]) +
+                     static_cast<std::uint64_t>(boolCount) * sizeof(constants.bools[0]);
   return ShaderConstantHashResult{
       .hash = hash,
       .bytes = bytes,
@@ -984,39 +937,31 @@ ShaderConstantHashResult hashShaderConstantsForUsage(
   };
 }
 
-void hashDrawUniformShaderConstantSnapshots(
-    const VertexShaderConstants &vsConst, const PixelShaderConstants &psConst,
-    DrawUniformPayloadHashes &hashes,
-    DrawUniformPayloadHashOptions options = {}) {
+void hashDrawUniformShaderConstantSnapshots(const VertexShaderConstants& vsConst,
+                                            const PixelShaderConstants& psConst,
+                                            DrawUniformPayloadHashes& hashes,
+                                            DrawUniformPayloadHashOptions options = {}) {
   const bool recordPerf = options.recordSnapshotPerf && dxmt9::perf::enabled();
-  const bool recordTimes = recordPerf && dxmt9::d3d9::uniformHashObserverTimes(
-      dxmt9::d3d9::uniformHashObserverMode());
-  const bool recordCounts = recordPerf && dxmt9::d3d9::uniformHashObserverCounts(
-      dxmt9::d3d9::uniformHashObserverMode());
-  auto recorder = [&](void (*fn)(std::uint64_t)) {
-    return recordTimes ? fn : nullptr;
-  };
+  const bool recordTimes =
+      recordPerf && dxmt9::d3d9::uniformHashObserverTimes(dxmt9::d3d9::uniformHashObserverMode());
+  const bool recordCounts =
+      recordPerf && dxmt9::d3d9::uniformHashObserverCounts(dxmt9::d3d9::uniformHashObserverMode());
+  auto recorder = [&](void (*fn)(std::uint64_t)) { return recordTimes ? fn : nullptr; };
 
-  if (options.reuseVertexConstantsHash &&
-      options.reusableShaderConstantHashes) {
-    hashes.vertexConstantsHash =
-        options.reusableShaderConstantHashes->vertexConstantsHash;
-    hashes.vertexConstantsBytes =
-        options.reusableShaderConstantHashes->vertexConstantsBytes;
+  if (options.reuseVertexConstantsHash && options.reusableShaderConstantHashes) {
+    hashes.vertexConstantsHash = options.reusableShaderConstantHashes->vertexConstantsHash;
+    hashes.vertexConstantsBytes = options.reusableShaderConstantHashes->vertexConstantsBytes;
     hashes.vertexFloatConstantCount =
         options.reusableShaderConstantHashes->vertexFloatConstantCount;
-    hashes.vertexIntConstantCount =
-        options.reusableShaderConstantHashes->vertexIntConstantCount;
-    hashes.vertexBoolConstantCount =
-        options.reusableShaderConstantHashes->vertexBoolConstantCount;
+    hashes.vertexIntConstantCount = options.reusableShaderConstantHashes->vertexIntConstantCount;
+    hashes.vertexBoolConstantCount = options.reusableShaderConstantHashes->vertexBoolConstantCount;
   } else {
-    PerfScope scope(recorder(
-        dxmt9::perf::countD3D9SnapshotUniformBuildVsConstHashCpuTime));
+    PerfScope scope(recorder(dxmt9::perf::countD3D9SnapshotUniformBuildVsConstHashCpuTime));
     const auto result = options.vertexConstantHashIndex
-        ? hashShaderConstantsIncrementallyForUsage(
-              *options.vertexConstantHashIndex, vsConst,
-              options.vertexConstantGeneration, options.vertexUsage)
-        : hashShaderConstantsForUsage(vsConst, options.vertexUsage);
+                            ? hashShaderConstantsIncrementallyForUsage(
+                                  *options.vertexConstantHashIndex, vsConst,
+                                  options.vertexConstantGeneration, options.vertexUsage)
+                            : hashShaderConstantsForUsage(vsConst, options.vertexUsage);
     hashes.vertexConstantsHash = result.hash;
     hashes.vertexConstantsBytes = result.bytes;
     hashes.vertexFloatConstantCount = result.floatCount;
@@ -1053,26 +998,19 @@ void hashDrawUniformShaderConstantSnapshots(
       }
     }
   }
-  if (options.reusePixelConstantsHash &&
-      options.reusableShaderConstantHashes) {
-    hashes.pixelConstantsHash =
-        options.reusableShaderConstantHashes->pixelConstantsHash;
-    hashes.pixelConstantsBytes =
-        options.reusableShaderConstantHashes->pixelConstantsBytes;
-    hashes.pixelFloatConstantCount =
-        options.reusableShaderConstantHashes->pixelFloatConstantCount;
-    hashes.pixelIntConstantCount =
-        options.reusableShaderConstantHashes->pixelIntConstantCount;
-    hashes.pixelBoolConstantCount =
-        options.reusableShaderConstantHashes->pixelBoolConstantCount;
+  if (options.reusePixelConstantsHash && options.reusableShaderConstantHashes) {
+    hashes.pixelConstantsHash = options.reusableShaderConstantHashes->pixelConstantsHash;
+    hashes.pixelConstantsBytes = options.reusableShaderConstantHashes->pixelConstantsBytes;
+    hashes.pixelFloatConstantCount = options.reusableShaderConstantHashes->pixelFloatConstantCount;
+    hashes.pixelIntConstantCount = options.reusableShaderConstantHashes->pixelIntConstantCount;
+    hashes.pixelBoolConstantCount = options.reusableShaderConstantHashes->pixelBoolConstantCount;
   } else {
-    PerfScope scope(recorder(
-        dxmt9::perf::countD3D9SnapshotUniformBuildPsConstHashCpuTime));
+    PerfScope scope(recorder(dxmt9::perf::countD3D9SnapshotUniformBuildPsConstHashCpuTime));
     const auto result = options.pixelConstantHashIndex
-        ? hashShaderConstantsIncrementallyForUsage(
-              *options.pixelConstantHashIndex, psConst,
-              options.pixelConstantGeneration, options.pixelUsage)
-        : hashShaderConstantsForUsage(psConst, options.pixelUsage);
+                            ? hashShaderConstantsIncrementallyForUsage(
+                                  *options.pixelConstantHashIndex, psConst,
+                                  options.pixelConstantGeneration, options.pixelUsage)
+                            : hashShaderConstantsForUsage(psConst, options.pixelUsage);
     hashes.pixelConstantsHash = result.hash;
     hashes.pixelConstantsBytes = result.bytes;
     hashes.pixelFloatConstantCount = result.floatCount;
@@ -1107,83 +1045,74 @@ void hashDrawUniformShaderConstantSnapshots(
   }
 }
 
-void hashDrawUniformShaderConstantComponents(
-    const DrawUniformPayload &payload, DrawUniformPayloadHashes &hashes,
-    DrawUniformPayloadHashOptions options = {}) {
-  hashDrawUniformShaderConstantSnapshots(payload.vsConst, payload.psConst,
-                                         hashes, options);
+void hashDrawUniformShaderConstantComponents(const DrawUniformPayload& payload,
+                                             DrawUniformPayloadHashes& hashes,
+                                             DrawUniformPayloadHashOptions options = {}) {
+  hashDrawUniformShaderConstantSnapshots(payload.vsConst, payload.psConst, hashes, options);
 }
 
-void hashDrawUniformNonConstantComponents(
-    const DrawUniformPayload &payload, DrawUniformPayloadHashes &hashes,
-    DrawUniformPayloadHashOptions options = {}) {
-  const bool recordPerf = options.recordSnapshotPerf && dxmt9::perf::enabled() &&
-      dxmt9::d3d9::uniformHashObserverTimes(
-          dxmt9::d3d9::uniformHashObserverMode());
-  auto recorder = [&](void (*fn)(std::uint64_t)) {
-    return recordPerf ? fn : nullptr;
-  };
+void hashDrawUniformNonConstantComponents(const DrawUniformPayload& payload,
+                                          DrawUniformPayloadHashes& hashes,
+                                          DrawUniformPayloadHashOptions options = {}) {
+  const bool recordPerf =
+      options.recordSnapshotPerf && dxmt9::perf::enabled() &&
+      dxmt9::d3d9::uniformHashObserverTimes(dxmt9::d3d9::uniformHashObserverMode());
+  auto recorder = [&](void (*fn)(std::uint64_t)) { return recordPerf ? fn : nullptr; };
 
   {
-    PerfScope scope(recorder(
-        dxmt9::perf::countD3D9SnapshotUniformBuildNonConstHashCpuTime));
+    PerfScope scope(recorder(dxmt9::perf::countD3D9SnapshotUniformBuildNonConstHashCpuTime));
     {
-      PerfScope fieldScope(recorder(
-          dxmt9::perf::countD3D9SnapshotUniformBuildNonConstHashWorldViewProjCpuTime));
+      PerfScope fieldScope(
+          recorder(dxmt9::perf::countD3D9SnapshotUniformBuildNonConstHashWorldViewProjCpuTime));
       hashes.worldViewProjHash = hashTrivial(payload.worldViewProj);
     }
     hashes.ffpViewHash = hashTrivial(payload.ffpView);
     {
-      PerfScope fieldScope(recorder(
-          dxmt9::perf::countD3D9SnapshotUniformBuildNonConstHashFfpWorldViewCpuTime));
+      PerfScope fieldScope(
+          recorder(dxmt9::perf::countD3D9SnapshotUniformBuildNonConstHashFfpWorldViewCpuTime));
       hashes.ffpWorldViewHash = hashTrivial(payload.ffpWorldView);
     }
     {
-      PerfScope fieldScope(recorder(
-          dxmt9::perf::countD3D9SnapshotUniformBuildNonConstHashFfpNormalMatrixCpuTime));
+      PerfScope fieldScope(
+          recorder(dxmt9::perf::countD3D9SnapshotUniformBuildNonConstHashFfpNormalMatrixCpuTime));
       hashes.ffpNormalMatrixHash = hashTrivial(payload.ffpNormalMatrix);
     }
     {
-      PerfScope fieldScope(recorder(
-          dxmt9::perf::countD3D9SnapshotUniformBuildNonConstHashMaterialCpuTime));
+      PerfScope fieldScope(
+          recorder(dxmt9::perf::countD3D9SnapshotUniformBuildNonConstHashMaterialCpuTime));
       hashes.materialHash = hashMaterial(payload.material);
     }
     {
-      PerfScope fieldScope(recorder(
-          dxmt9::perf::countD3D9SnapshotUniformBuildNonConstHashLightsCpuTime));
+      PerfScope fieldScope(
+          recorder(dxmt9::perf::countD3D9SnapshotUniformBuildNonConstHashLightsCpuTime));
       for (std::size_t i = 0; i < payload.lights.size(); ++i) {
         hashes.lightHashes[i] = hashLight(payload.lights[i]);
       }
     }
     {
-      PerfScope fieldScope(recorder(
-          dxmt9::perf::countD3D9SnapshotUniformBuildNonConstHashFfpBlendWvpCpuTime));
-      hashes.ffpBlendWorldViewProjHash =
-          hashBlendWorldViewProj(payload.ffpBlendWorldViewProj);
+      PerfScope fieldScope(
+          recorder(dxmt9::perf::countD3D9SnapshotUniformBuildNonConstHashFfpBlendWvpCpuTime));
+      hashes.ffpBlendWorldViewProjHash = hashBlendWorldViewProj(payload.ffpBlendWorldViewProj);
     }
-    hashes.ffpBlendWorldViewHash =
-        hashBlendWorldViewProj(payload.ffpBlendWorldView);
-    hashes.ffpBlendNormalMatrixHash =
-        hashBlendWorldViewProj(payload.ffpBlendNormalMatrix);
+    hashes.ffpBlendWorldViewHash = hashBlendWorldViewProj(payload.ffpBlendWorldView);
+    hashes.ffpBlendNormalMatrixHash = hashBlendWorldViewProj(payload.ffpBlendNormalMatrix);
     {
-      PerfScope fieldScope(recorder(
-          dxmt9::perf::countD3D9SnapshotUniformBuildNonConstHashTextureTransformsCpuTime));
-      hashes.textureTransformsHash =
-          hashTextureTransforms(payload.textureTransforms);
+      PerfScope fieldScope(
+          recorder(dxmt9::perf::countD3D9SnapshotUniformBuildNonConstHashTextureTransformsCpuTime));
+      hashes.textureTransformsHash = hashTextureTransforms(payload.textureTransforms);
       hashes.nonIdentityTextureTransformStageMask =
           nonIdentityTextureTransformStageMask(payload.textureTransforms);
     }
     {
-      PerfScope fieldScope(recorder(
-          dxmt9::perf::countD3D9SnapshotUniformBuildNonConstHashClipPlanesCpuTime));
+      PerfScope fieldScope(
+          recorder(dxmt9::perf::countD3D9SnapshotUniformBuildNonConstHashClipPlanesCpuTime));
       hashes.clipPlanesHash = hashClipPlanes(payload.clipPlanes);
     }
   }
 }
 
-void copyDrawUniformNonConstantHashes(
-    DrawUniformPayloadHashes &dst,
-    const DrawUniformPayloadHashes &src) noexcept {
+void copyDrawUniformNonConstantHashes(DrawUniformPayloadHashes& dst,
+                                      const DrawUniformPayloadHashes& src) noexcept {
   dst.worldViewProjHash = src.worldViewProjHash;
   dst.ffpViewHash = src.ffpViewHash;
   dst.ffpWorldViewHash = src.ffpWorldViewHash;
@@ -1194,23 +1123,18 @@ void copyDrawUniformNonConstantHashes(
   dst.ffpBlendWorldViewHash = src.ffpBlendWorldViewHash;
   dst.ffpBlendNormalMatrixHash = src.ffpBlendNormalMatrixHash;
   dst.textureTransformsHash = src.textureTransformsHash;
-  dst.nonIdentityTextureTransformStageMask =
-      src.nonIdentityTextureTransformStageMask;
+  dst.nonIdentityTextureTransformStageMask = src.nonIdentityTextureTransformStageMask;
   dst.clipPlanesHash = src.clipPlanesHash;
 }
 
-u64 combineDrawUniformPayloadHashes(const DrawUniformPayloadHashes &hashes,
-                                    u32 clipPlaneMask,
+u64 combineDrawUniformPayloadHashes(const DrawUniformPayloadHashes& hashes, u32 clipPlaneMask,
                                     bool recordSnapshotPerf = false) {
-  const bool recordPerf = recordSnapshotPerf && dxmt9::perf::enabled() &&
-      dxmt9::d3d9::uniformHashObserverTimes(
-          dxmt9::d3d9::uniformHashObserverMode());
-  auto recorder = [&](void (*fn)(std::uint64_t)) {
-    return recordPerf ? fn : nullptr;
-  };
+  const bool recordPerf =
+      recordSnapshotPerf && dxmt9::perf::enabled() &&
+      dxmt9::d3d9::uniformHashObserverTimes(dxmt9::d3d9::uniformHashObserverMode());
+  auto recorder = [&](void (*fn)(std::uint64_t)) { return recordPerf ? fn : nullptr; };
 
-  PerfScope scope(recorder(
-      dxmt9::perf::countD3D9SnapshotUniformBuildPayloadCombineHashCpuTime));
+  PerfScope scope(recorder(dxmt9::perf::countD3D9SnapshotUniformBuildPayloadCombineHashCpuTime));
   u64 hash = hashCombine(kFnvOffset, hashes.vertexConstantsHash);
   hash = hashCombine(hash, hashes.pixelConstantsHash);
   hash = hashCombine(hash, hashes.worldViewProjHash);
@@ -1230,8 +1154,7 @@ u64 combineDrawUniformPayloadHashes(const DrawUniformPayloadHashes &hashes,
   return hash;
 }
 
-u64 combineDrawUniformFixedPayloadHash(
-    const DrawUniformPayloadHashes &hashes, u32 clipPlaneMask) {
+u64 combineDrawUniformFixedPayloadHash(const DrawUniformPayloadHashes& hashes, u32 clipPlaneMask) {
   u64 hash = hashCombine(kFnvOffset, hashes.worldViewProjHash);
   hash = hashCombine(hash, hashes.ffpViewHash);
   hash = hashCombine(hash, hashes.ffpWorldViewHash);
@@ -1249,45 +1172,41 @@ u64 combineDrawUniformFixedPayloadHash(
   return hash;
 }
 
-u64 hashDrawUniformPayload(const DrawUniformPayload &payload,
-                           DrawUniformPayloadHashes *componentHashes = nullptr,
+u64 hashDrawUniformPayload(const DrawUniformPayload& payload,
+                           DrawUniformPayloadHashes* componentHashes = nullptr,
                            DrawUniformPayloadHashOptions options = {}) {
   DrawUniformPayloadHashes hashes{};
   hashDrawUniformShaderConstantComponents(payload, hashes, options);
   if (options.reusableNonConstantHashes) {
-    copyDrawUniformNonConstantHashes(
-        hashes, *options.reusableNonConstantHashes);
+    copyDrawUniformNonConstantHashes(hashes, *options.reusableNonConstantHashes);
   } else {
     hashDrawUniformNonConstantComponents(payload, hashes, options);
   }
   if (componentHashes) {
     *componentHashes = hashes;
   }
-  return combineDrawUniformPayloadHashes(
-      hashes, payload.clipPlaneMask, options.recordSnapshotPerf);
+  return combineDrawUniformPayloadHashes(hashes, payload.clipPlaneMask, options.recordSnapshotPerf);
 }
 
-void applyDrawUniformPayloadHashes(FlatDrawStateRecord &hot,
-                                   const DrawUniformPayloadHashes &hashes) {
+void applyDrawUniformPayloadHashes(FlatDrawStateRecord& hot,
+                                   const DrawUniformPayloadHashes& hashes) {
   hot.vertexConstantsHash = hashes.vertexConstantsHash;
   hot.pixelConstantsHash = hashes.pixelConstantsHash;
   hot.worldViewProjHash = hashes.worldViewProjHash;
   hot.ffpBlendWorldViewProjHash = hashes.ffpBlendWorldViewProjHash;
   hot.textureTransformsHash = hashes.textureTransformsHash;
-  hot.nonIdentityTextureTransformStageMask =
-      hashes.nonIdentityTextureTransformStageMask;
+  hot.nonIdentityTextureTransformStageMask = hashes.nonIdentityTextureTransformStageMask;
   hot.clipPlanesHash = hashes.clipPlanesHash;
   hot.key.vertexConstantsHash = hashes.vertexConstantsHash;
   hot.key.pixelConstantsHash = hashes.pixelConstantsHash;
   hot.key.worldViewProjHash = hashes.worldViewProjHash;
   hot.key.ffpBlendWorldViewProjHash = hashes.ffpBlendWorldViewProjHash;
   hot.key.textureTransformsHash = hashes.textureTransformsHash;
-  hot.key.nonIdentityTextureTransformStageMask =
-      hashes.nonIdentityTextureTransformStageMask;
+  hot.key.nonIdentityTextureTransformStageMask = hashes.nonIdentityTextureTransformStageMask;
   hot.key.clipPlanesHash = hashes.clipPlanesHash;
 }
 
-u64 hashViewportScissor(const ViewportScissor &viewport) {
+u64 hashViewportScissor(const ViewportScissor& viewport) {
   u64 hash = hashCombine(kFnvOffset, hashTrivial(viewport.viewport));
   hash = hashCombine(hash, hashTrivial(viewport.scissor));
   hash = hashCombine(hash, viewport.scissorEnabled ? 1u : 0u);
@@ -1295,38 +1214,32 @@ u64 hashViewportScissor(const ViewportScissor &viewport) {
 }
 
 bool renderTraceEnabled() {
-  static const bool enabled = [] {
-    return dxmt9::util::getenvFlag("DXMT_TRACE_RENDER");
-  }();
+  static const bool enabled = [] { return dxmt9::util::getenvFlag("DXMT_TRACE_RENDER"); }();
   return enabled;
 }
 
-
 bool batchMissSemanticReuseProbeEnabled() {
   static const bool enabled = [] {
-    return dxmt9::util::getenvFlag(
-        "DXMT9_PERF_BATCH_MISS_SEMANTIC_REUSE_PROBE");
+    return dxmt9::util::getenvFlag("DXMT9_PERF_BATCH_MISS_SEMANTIC_REUSE_PROBE");
   }();
   return enabled;
 }
 
 bool stateBlockSnapshotEffectObserverEnabled() {
   static const bool enabled = [] {
-    return dxmt9::util::getenvFlag(
-        "DXMT9_PERF_STATEBLOCK_CACHE_EFFECT_OBSERVER");
+    return dxmt9::util::getenvFlag("DXMT9_PERF_STATEBLOCK_CACHE_EFFECT_OBSERVER");
   }();
   return enabled;
 }
 
 bool batchMissShaderHashMemoProbeEnabled() {
   static const bool enabled = [] {
-    return dxmt9::util::getenvFlag(
-        "DXMT9_PERF_BATCH_MISS_SHADER_HASH_MEMO_PROBE");
+    return dxmt9::util::getenvFlag("DXMT9_PERF_BATCH_MISS_SHADER_HASH_MEMO_PROBE");
   }();
   return enabled;
 }
 
-void emitRenderTrace(const char *fmt, ...) {
+void emitRenderTrace(const char* fmt, ...) {
   if (!renderTraceEnabled()) {
     return;
   }
@@ -1369,56 +1282,56 @@ constexpr u32 kDeclTypeFloat16_2 = 15u;
 constexpr u32 kDeclTypeFloat16_4 = 16u;
 u32 declTypeSize(u32 type) {
   switch (type) {
-  case kDeclTypeFloat1:
-    return 4;
-  case kDeclTypeFloat2:
-    return 8;
-  case kDeclTypeFloat3:
-    return 12;
-  case kDeclTypeFloat4:
-    return 16;
-  case kDeclTypeD3DColor:
-  case kDeclTypeUByte4:
-  case kDeclTypeUByte4N:
-  case kDeclTypeShort2:
-  case kDeclTypeShort2N:
-  case kDeclTypeUShort2N:
-  case kDeclTypeUDec3:
-  case kDeclTypeDec3N:
-  case kDeclTypeFloat16_2:
-    return 4;
-  case kDeclTypeShort4:
-  case kDeclTypeShort4N:
-  case kDeclTypeUShort4N:
-  case kDeclTypeFloat16_4:
-    return 8;
-  default:
-    return 0;
+    case kDeclTypeFloat1:
+      return 4;
+    case kDeclTypeFloat2:
+      return 8;
+    case kDeclTypeFloat3:
+      return 12;
+    case kDeclTypeFloat4:
+      return 16;
+    case kDeclTypeD3DColor:
+    case kDeclTypeUByte4:
+    case kDeclTypeUByte4N:
+    case kDeclTypeShort2:
+    case kDeclTypeShort2N:
+    case kDeclTypeUShort2N:
+    case kDeclTypeUDec3:
+    case kDeclTypeDec3N:
+    case kDeclTypeFloat16_2:
+      return 4;
+    case kDeclTypeShort4:
+    case kDeclTypeShort4N:
+    case kDeclTypeUShort4N:
+    case kDeclTypeFloat16_4:
+      return 8;
+    default:
+      return 0;
   }
 }
 
 u32 fvfTexcoordSize(u32 fvf, u32 index) {
   const u32 code = (fvf >> (16u + index * 2u)) & 0x3u;
   switch (code) {
-  case 1u:
-    return 3;
-  case 2u:
-    return 4;
-  case 3u:
-    return 1;
-  default:
-    return 2;
+    case 1u:
+      return 3;
+    case 2u:
+      return 4;
+    case 3u:
+      return 1;
+    default:
+      return 2;
   }
 }
 
-u32 inferStreamZeroStride(const VertexDeclSnapshot &vertexDecl) {
+u32 inferStreamZeroStride(const VertexDeclSnapshot& vertexDecl) {
   if (vertexDecl.streams[0].stride != 0) {
     return vertexDecl.streams[0].stride;
   }
 
   if (!vertexDecl.elements.empty()) {
     u32 stride = 0;
-    for (const auto &element : vertexDecl.elements) {
+    for (const auto& element : vertexDecl.elements) {
       if (element.stream != 0) {
         continue;
       }
@@ -1456,8 +1369,8 @@ u32 inferStreamZeroStride(const VertexDeclSnapshot &vertexDecl) {
   return stride;
 }
 
-std::vector<u8> decomposeTriangleFanVertices(std::span<const u8> vertices,
-                                             u32 primitiveCount, u32 stride) {
+std::vector<u8> decomposeTriangleFanVertices(std::span<const u8> vertices, u32 primitiveCount,
+                                             u32 stride) {
   if (primitiveCount == 0 || stride == 0) {
     return {};
   }
@@ -1469,7 +1382,7 @@ std::vector<u8> decomposeTriangleFanVertices(std::span<const u8> vertices,
   }
 
   std::vector<u8> out(static_cast<size_t>(primitiveCount) * 3u * stride);
-  auto appendVertex = [&](size_t &offset, u32 index) {
+  auto appendVertex = [&](size_t& offset, u32 index) {
     const auto sourceOffset = static_cast<size_t>(index) * stride;
     std::memcpy(out.data() + offset, vertices.data() + sourceOffset, stride);
     offset += stride;
@@ -1485,8 +1398,7 @@ std::vector<u8> decomposeTriangleFanVertices(std::span<const u8> vertices,
 }
 
 template <typename Index>
-bool writeTriangleFanIndexBytes(std::vector<u8> &out,
-                                std::span<const u8> indices,
+bool writeTriangleFanIndexBytes(std::vector<u8>& out, std::span<const u8> indices,
                                 u32 primitiveCount) {
   static_assert(std::is_same_v<Index, u16> || std::is_same_v<Index, u32>);
   if (primitiveCount == 0) {
@@ -1507,7 +1419,7 @@ bool writeTriangleFanIndexBytes(std::vector<u8> &out,
     std::memcpy(&value, indices.data() + index * sizeof(Index), sizeof(Index));
     return value;
   };
-  auto writeIndex = [&](size_t &offset, Index value) {
+  auto writeIndex = [&](size_t& offset, Index value) {
     std::memcpy(out.data() + offset, &value, sizeof(Index));
     offset += sizeof(Index);
   };
@@ -1523,8 +1435,7 @@ bool writeTriangleFanIndexBytes(std::vector<u8> &out,
 }
 
 template <typename Index>
-void writeSequentialTriangleFanIndexBytes(std::vector<u8> &out,
-                                          u32 primitiveCount) {
+void writeSequentialTriangleFanIndexBytes(std::vector<u8>& out, u32 primitiveCount) {
   static_assert(std::is_same_v<Index, u16> || std::is_same_v<Index, u32>);
   if (primitiveCount == 0) {
     out.clear();
@@ -1532,7 +1443,7 @@ void writeSequentialTriangleFanIndexBytes(std::vector<u8> &out,
   }
 
   out.resize(static_cast<size_t>(primitiveCount) * 3u * sizeof(Index));
-  auto writeIndex = [&](size_t &offset, Index value) {
+  auto writeIndex = [&](size_t& offset, Index value) {
     std::memcpy(out.data() + offset, &value, sizeof(Index));
     offset += sizeof(Index);
   };
@@ -1545,10 +1456,8 @@ void writeSequentialTriangleFanIndexBytes(std::vector<u8> &out,
   }
 }
 
-IndexType writeSequentialTriangleFanIndexPayload(std::vector<u8> &out,
-                                                 u32 primitiveCount) {
-  if (primitiveCount <=
-      static_cast<u32>(std::numeric_limits<u16>::max()) - 1u) {
+IndexType writeSequentialTriangleFanIndexPayload(std::vector<u8>& out, u32 primitiveCount) {
+  if (primitiveCount <= static_cast<u32>(std::numeric_limits<u16>::max()) - 1u) {
     writeSequentialTriangleFanIndexBytes<u16>(out, primitiveCount);
     return IndexType::UInt16;
   }
@@ -1556,34 +1465,29 @@ IndexType writeSequentialTriangleFanIndexPayload(std::vector<u8> &out,
   return IndexType::UInt32;
 }
 
-bool writeIndexedTriangleFanIndexPayload(std::vector<u8> &out,
-                                         std::span<const u8> sourceIndexBytes,
-                                         u32 primitiveCount, u32 startIndex,
-                                         IndexType indexType) {
-  const auto indexSize =
-      indexType == IndexType::UInt32 ? sizeof(u32) : sizeof(u16);
+bool writeIndexedTriangleFanIndexPayload(std::vector<u8>& out, std::span<const u8> sourceIndexBytes,
+                                         u32 primitiveCount, u32 startIndex, IndexType indexType) {
+  const auto indexSize = indexType == IndexType::UInt32 ? sizeof(u32) : sizeof(u16);
   const auto firstIndexByte = static_cast<size_t>(startIndex) * indexSize;
   if (firstIndexByte > sourceIndexBytes.size()) {
     return false;
   }
   const auto fanIndexBytes = sourceIndexBytes.subspan(firstIndexByte);
   return indexType == IndexType::UInt32
-             ? writeTriangleFanIndexBytes<u32>(out, fanIndexBytes,
-                                               primitiveCount)
-             : writeTriangleFanIndexBytes<u16>(out, fanIndexBytes,
-                                               primitiveCount);
+             ? writeTriangleFanIndexBytes<u32>(out, fanIndexBytes, primitiveCount)
+             : writeTriangleFanIndexBytes<u16>(out, fanIndexBytes, primitiveCount);
 }
 
-template <typename StateValues> u64 hashMap(const StateValues &values) {
+template <typename StateValues>
+u64 hashMap(const StateValues& values) {
   u64 hash = kFnvOffset;
   std::vector<std::pair<u32, u32>> sorted;
   sorted.reserve(values.size());
-  for (const auto &entry : values) {
+  for (const auto& entry : values) {
     sorted.emplace_back(entry.first, entry.second);
   }
-  std::sort(sorted.begin(), sorted.end(),
-            [](auto &a, auto &b) { return a.first < b.first; });
-  for (const auto &[key, value] : sorted) {
+  std::sort(sorted.begin(), sorted.end(), [](auto& a, auto& b) { return a.first < b.first; });
+  for (const auto& [key, value] : sorted) {
     hash = hashCombine(hash, key);
     hash = hashCombine(hash, value);
   }
@@ -1591,21 +1495,19 @@ template <typename StateValues> u64 hashMap(const StateValues &values) {
 }
 
 template <std::size_t MaxEntries>
-u64 hashMap(const StateValueTable<MaxEntries> &values) {
+u64 hashMap(const StateValueTable<MaxEntries>& values) {
   return hashStateDigest(values.size(), values.rollingHash);
 }
 
-u64 hashMap(const TransformTable &values) {
+u64 hashMap(const TransformTable& values) {
   return hashStateDigest(values.size(), values.rollingHash);
 }
 
-u64 hashColor(const ColorRGBA &color) {
-  return hashCombine(
-      hashCombine(
-          hashCombine(hashCombine(kFnvOffset, std::bit_cast<u32>(color.r)),
-                      std::bit_cast<u32>(color.g)),
-          std::bit_cast<u32>(color.b)),
-      std::bit_cast<u32>(color.a));
+u64 hashColor(const ColorRGBA& color) {
+  return hashCombine(hashCombine(hashCombine(hashCombine(kFnvOffset, std::bit_cast<u32>(color.r)),
+                                             std::bit_cast<u32>(color.g)),
+                                 std::bit_cast<u32>(color.b)),
+                     std::bit_cast<u32>(color.a));
 }
 
 Matrix4x4 identityMatrix() {
@@ -1615,7 +1517,7 @@ Matrix4x4 identityMatrix() {
   return matrix;
 }
 
-Matrix4x4 multiplyMatrix(const Matrix4x4 &left, const Matrix4x4 &right) {
+Matrix4x4 multiplyMatrix(const Matrix4x4& left, const Matrix4x4& right) {
   Matrix4x4 result{};
   for (size_t row = 0; row < 4; ++row) {
     for (size_t col = 0; col < 4; ++col) {
@@ -1629,7 +1531,7 @@ Matrix4x4 multiplyMatrix(const Matrix4x4 &left, const Matrix4x4 &right) {
   return result;
 }
 
-Matrix4x4 transposeMatrix(const Matrix4x4 &matrix) {
+Matrix4x4 transposeMatrix(const Matrix4x4& matrix) {
   Matrix4x4 result{};
   for (size_t row = 0; row < 4; ++row) {
     for (size_t col = 0; col < 4; ++col) {
@@ -1639,7 +1541,7 @@ Matrix4x4 transposeMatrix(const Matrix4x4 &matrix) {
   return result;
 }
 
-bool invertMatrix(const Matrix4x4 &matrix, Matrix4x4 *out) {
+bool invertMatrix(const Matrix4x4& matrix, Matrix4x4* out) {
   std::array<double, 32> aug{};
   for (size_t row = 0; row < 4; ++row) {
     for (size_t col = 0; col < 4; ++col) {
@@ -1694,8 +1596,7 @@ bool invertMatrix(const Matrix4x4 &matrix, Matrix4x4 *out) {
   return true;
 }
 
-ClipPlane transformFfpClipPlane(const Matrix4x4 &inverseViewProjection,
-                                const ClipPlane &plane) {
+ClipPlane transformFfpClipPlane(const Matrix4x4& inverseViewProjection, const ClipPlane& plane) {
   ClipPlane out{};
   for (size_t row = 0; row < 4; ++row) {
     float sum = 0.0f;
@@ -1707,14 +1608,14 @@ ClipPlane transformFfpClipPlane(const Matrix4x4 &inverseViewProjection,
   return out;
 }
 
-Matrix4x4 lookupTransform(const DeviceState &state, u32 key) {
+Matrix4x4 lookupTransform(const DeviceState& state, u32 key) {
   if (state.transforms.contains(key)) {
     return state.transforms.at(key);
   }
   return identityMatrix();
 }
 
-u64 hashLight(const Light &light) {
+u64 hashLight(const Light& light) {
   u64 hash = kFnvOffset;
   hash = hashCombine(hash, static_cast<u64>(light.type));
   hash = hashCombine(hash, static_cast<u64>(light.enabled));
@@ -1737,7 +1638,7 @@ u64 hashLight(const Light &light) {
   return hash;
 }
 
-u64 hashMaterial(const Material &material) {
+u64 hashMaterial(const Material& material) {
   u64 hash = kFnvOffset;
   hash = hashCombine(hash, hashColor(material.emissive));
   hash = hashCombine(hash, hashColor(material.ambient));
@@ -1747,7 +1648,7 @@ u64 hashMaterial(const Material &material) {
   return hash;
 }
 
-u64 hashFfpVertexKey(const FfpVertexKey &key) {
+u64 hashFfpVertexKey(const FfpVertexKey& key) {
   u64 hash = kFnvOffset;
   hash = hashCombine(hash, static_cast<u64>(key.lightingEnabled));
   hash = hashCombine(hash, static_cast<u64>(key.specularEnabled));
@@ -1780,9 +1681,9 @@ u64 hashFfpVertexKey(const FfpVertexKey &key) {
   return hash;
 }
 
-u64 hashFfpPixelKey(const FfpPixelKey &key) {
+u64 hashFfpPixelKey(const FfpPixelKey& key) {
   u64 hash = kFnvOffset;
-  for (const auto &stage : key.stages) {
+  for (const auto& stage : key.stages) {
     hash = hashCombine(hash, stage.colorOp);
     hash = hashCombine(hash, stage.colorArg1);
     hash = hashCombine(hash, stage.colorArg2);
@@ -1802,34 +1703,33 @@ u64 hashFfpPixelKey(const FfpPixelKey &key) {
   return hash;
 }
 
-u64 hashShaderBytecode(const ShaderBytecode &bytecode) {
+u64 hashShaderBytecode(const ShaderBytecode& bytecode) {
   if (bytecode.hash != 0) {
     return bytecode.hash;
   }
-  return hashBytes(std::as_bytes(
-      std::span<const u8>(bytecode.bytes.data(), bytecode.bytes.size())));
+  return hashBytes(
+      std::as_bytes(std::span<const u8>(bytecode.bytes.data(), bytecode.bytes.size())));
 }
 
-u64 hashShaderRef(const ShaderRef &ref) {
+u64 hashShaderRef(const ShaderRef& ref) {
   switch (ref.kind) {
-  case ShaderRef::Kind::Bytecode:
-    return ref.hash != 0 ? ref.hash : hashShaderBytecode(ref.bytecode);
-  case ShaderRef::Kind::FixedFunctionVertex:
-    return ref.vertexKey
-               ? (ref.vertexKey->hash ? ref.vertexKey->hash
-                                      : hashFfpVertexKey(*ref.vertexKey))
-               : 0;
-  case ShaderRef::Kind::FixedFunctionPixel:
-    return ref.pixelKey ? (ref.pixelKey->hash ? ref.pixelKey->hash
-                                              : hashFfpPixelKey(*ref.pixelKey))
-                        : 0;
-  case ShaderRef::Kind::None:
-    return 0;
+    case ShaderRef::Kind::Bytecode:
+      return ref.hash != 0 ? ref.hash : hashShaderBytecode(ref.bytecode);
+    case ShaderRef::Kind::FixedFunctionVertex:
+      return ref.vertexKey
+                 ? (ref.vertexKey->hash ? ref.vertexKey->hash : hashFfpVertexKey(*ref.vertexKey))
+                 : 0;
+    case ShaderRef::Kind::FixedFunctionPixel:
+      return ref.pixelKey
+                 ? (ref.pixelKey->hash ? ref.pixelKey->hash : hashFfpPixelKey(*ref.pixelKey))
+                 : 0;
+    case ShaderRef::Kind::None:
+      return 0;
   }
   return 0;
 }
 
-[[maybe_unused]] u64 hashStateState(const DeviceState &state) {
+[[maybe_unused]] u64 hashStateState(const DeviceState& state) {
   u64 hash = kFnvOffset;
   hash = hashCombine(hash, std::bit_cast<u32>(state.viewport.x));
   hash = hashCombine(hash, std::bit_cast<u32>(state.viewport.y));
@@ -1843,19 +1743,19 @@ u64 hashShaderRef(const ShaderRef &ref) {
   hash = hashCombine(hash, state.scissorRect.right);
   hash = hashCombine(hash, state.scissorRect.bottom);
   hash = hashCombine(hash, hashMap(state.renderStates));
-  for (const auto &stage : state.textureStageStates) {
+  for (const auto& stage : state.textureStageStates) {
     hash = hashCombine(hash, hashMap(stage));
   }
-  for (const auto &sampler : state.samplerStates) {
+  for (const auto& sampler : state.samplerStates) {
     hash = hashCombine(hash, hashMap(sampler));
   }
   hash = hashCombine(hash, hashMap(state.transforms));
-  for (const auto &clipPlane : state.clipPlanes) {
+  for (const auto& clipPlane : state.clipPlanes) {
     for (float value : clipPlane) {
       hash = hashCombine(hash, std::bit_cast<u32>(value));
     }
   }
-  for (const auto &light : state.lights) {
+  for (const auto& light : state.lights) {
     hash = hashCombine(hash, hashLight(light));
   }
   for (bool enabled : state.lightEnabled) {
@@ -1865,15 +1765,13 @@ u64 hashShaderRef(const ShaderRef &ref) {
   hash = hashCombine(hash, state.fvf);
   hash = hashCombine(hash, hashShaderRef(state.vertexShader));
   hash = hashCombine(hash, hashShaderRef(state.pixelShader));
-  hash = hashCombine(hash,
-                     state.indexBuffer ? state.indexBuffer->handle().value : 0);
-  hash =
-      hashCombine(hash, static_cast<u64>(state.indexType == IndexType::UInt32));
-  for (const auto &tex : state.textures) {
+  hash = hashCombine(hash, state.indexBuffer ? state.indexBuffer->handle().value : 0);
+  hash = hashCombine(hash, static_cast<u64>(state.indexType == IndexType::UInt32));
+  for (const auto& tex : state.textures) {
     hash = hashCombine(hash, tex ? tex->handle().value : 0);
     hash = hashCombine(hash, tex ? tex->lod() : 0);
   }
-  for (const auto &rt : state.renderTargets) {
+  for (const auto& rt : state.renderTargets) {
     hash = hashCombine(hash, rt.handle.value);
     hash = hashCombine(hash, rt.level);
   }
@@ -1900,9 +1798,7 @@ std::vector<u32> decomposeTriangleFanIndices(std::span<const u32> indices) {
 }
 
 PrimitiveType canonicalPrimitiveType(PrimitiveType primitiveType) {
-  return primitiveType == PrimitiveType::TriangleFan
-             ? PrimitiveType::TriangleList
-             : primitiveType;
+  return primitiveType == PrimitiveType::TriangleFan ? PrimitiveType::TriangleList : primitiveType;
 }
 
 u32 drawInstanceCountFromState(const DeviceState& state) noexcept {
@@ -1913,7 +1809,7 @@ u32 drawInstanceCountFromState(const DeviceState& state) noexcept {
   return std::max(frequency & kStreamSourceFrequencyMask, 1u);
 }
 
-VertexDeclSnapshot makeVertexDeclSnapshotFromState(const DeviceState &state) {
+VertexDeclSnapshot makeVertexDeclSnapshotFromState(const DeviceState& state) {
   VertexDeclSnapshot decl = state.vertexDecl;
   decl.streams.fill({});
   for (size_t i = 0; i < kMaxStreams; ++i) {
@@ -1924,19 +1820,18 @@ VertexDeclSnapshot makeVertexDeclSnapshotFromState(const DeviceState &state) {
   return decl;
 }
 
-ViewportScissor makeViewportScissorFromState(const DeviceState &state) {
+ViewportScissor makeViewportScissorFromState(const DeviceState& state) {
   ViewportScissor viewport{};
   viewport.viewport = state.viewport;
   viewport.scissor = state.scissorRect;
-  viewport.scissorEnabled =
-      state.renderStates.contains(RS_SCISSOR_TEST_ENABLE) &&
-      state.renderStates.at(RS_SCISSOR_TEST_ENABLE) != 0;
+  viewport.scissorEnabled = state.renderStates.contains(RS_SCISSOR_TEST_ENABLE) &&
+                            state.renderStates.at(RS_SCISSOR_TEST_ENABLE) != 0;
   return viewport;
 }
 
-void refreshShaderLayoutExtraStreamStrides(DrawShaderLayoutContext &shaderLayout,
-                                           const DeviceState &state) {
-  for (auto &stream : shaderLayout.vertexDecl.streams) {
+void refreshShaderLayoutExtraStreamStrides(DrawShaderLayoutContext& shaderLayout,
+                                           const DeviceState& state) {
+  for (auto& stream : shaderLayout.vertexDecl.streams) {
     stream.buffer = nullptr;
     stream.offset = 0;
     stream.stride = 0;
@@ -1946,9 +1841,8 @@ void refreshShaderLayoutExtraStreamStrides(DrawShaderLayoutContext &shaderLayout
   }
 }
 
-u32 clipPlaneMaskFromState(const DeviceState &state) {
-  if (state.renderStates.contains(RS_CLIPPING) &&
-      state.renderStates.at(RS_CLIPPING) == 0u) {
+u32 clipPlaneMaskFromState(const DeviceState& state) {
+  if (state.renderStates.contains(RS_CLIPPING) && state.renderStates.at(RS_CLIPPING) == 0u) {
     return 0u;
   }
   return state.renderStates.contains(RS_CLIP_PLANE_ENABLE)
@@ -1956,43 +1850,39 @@ u32 clipPlaneMaskFromState(const DeviceState &state) {
              : 0u;
 }
 
-std::array<Matrix4x4, kMaxTextureStages>
-makeTextureTransformsFromState(const DeviceState &state) {
+std::array<Matrix4x4, kMaxTextureStages> makeTextureTransformsFromState(const DeviceState& state) {
   std::array<Matrix4x4, kMaxTextureStages> transforms{};
   for (size_t i = 0; i < kMaxTextureStages; ++i) {
-    transforms[i] =
-        lookupTransform(state, XFORM_TEXTURE_BASE + static_cast<u32>(i));
+    transforms[i] = lookupTransform(state, XFORM_TEXTURE_BASE + static_cast<u32>(i));
   }
   return transforms;
 }
 
-std::array<ClipPlane, kMaxClipPlanes>
-makeClipPlanesFromState(const DeviceState &state, u32 clipPlaneMask) {
+std::array<ClipPlane, kMaxClipPlanes> makeClipPlanesFromState(const DeviceState& state,
+                                                              u32 clipPlaneMask) {
   std::array<ClipPlane, kMaxClipPlanes> clipPlanes{};
   // Fixed-function planes are world-space; programmable planes are already
   // in the clip space produced by the app's vertex shader.
-  const bool programmable =
-      state.vertexShader.kind == ShaderRef::Kind::Bytecode;
+  const bool programmable = state.vertexShader.kind == ShaderRef::Kind::Bytecode;
   Matrix4x4 inverseViewProjection{};
   bool hasInverseViewProjection = false;
   if (!programmable) {
     const Matrix4x4 view = lookupTransform(state, XFORM_VIEW);
     const Matrix4x4 projection = lookupTransform(state, XFORM_PROJECTION);
-    hasInverseViewProjection = invertMatrix(
-        multiplyMatrix(view, projection), &inverseViewProjection);
+    hasInverseViewProjection =
+        invertMatrix(multiplyMatrix(view, projection), &inverseViewProjection);
   }
   for (size_t i = 0; i < kMaxClipPlanes; ++i) {
     if ((clipPlaneMask & (1u << i)) != 0) {
       clipPlanes[i] = programmable || !hasInverseViewProjection
                           ? state.clipPlanes[i]
-                          : transformFfpClipPlane(inverseViewProjection,
-                                                  state.clipPlanes[i]);
+                          : transformFfpClipPlane(inverseViewProjection, state.clipPlanes[i]);
     }
   }
   return clipPlanes;
 }
 
-Matrix4x4 makeNormalMatrixFromWorldView(const Matrix4x4 &worldView) {
+Matrix4x4 makeNormalMatrixFromWorldView(const Matrix4x4& worldView) {
   Matrix4x4 inverse{};
   if (!invertMatrix(worldView, &inverse)) {
     return identityMatrix();
@@ -2006,23 +1896,19 @@ struct FfpBlendTransforms {
   std::array<Matrix4x4, 4> normalMatrix{};
 };
 
-FfpBlendTransforms makeBlendTransformsFromState(
-    const DeviceState &state, const Matrix4x4 &view) {
+FfpBlendTransforms makeBlendTransformsFromState(const DeviceState& state, const Matrix4x4& view) {
   FfpBlendTransforms transforms{};
   const Matrix4x4 proj = lookupTransform(state, XFORM_PROJECTION);
   for (size_t i = 0; i < transforms.worldView.size(); ++i) {
-    const Matrix4x4 world =
-        lookupTransform(state, XFORM_WORLD_BASE + static_cast<u32>(i));
+    const Matrix4x4 world = lookupTransform(state, XFORM_WORLD_BASE + static_cast<u32>(i));
     transforms.worldView[i] = multiplyMatrix(world, view);
-    transforms.normalMatrix[i] =
-        makeNormalMatrixFromWorldView(transforms.worldView[i]);
-    transforms.worldViewProj[i] =
-        multiplyMatrix(transforms.worldView[i], proj);
+    transforms.normalMatrix[i] = makeNormalMatrixFromWorldView(transforms.worldView[i]);
+    transforms.worldViewProj[i] = multiplyMatrix(transforms.worldView[i], proj);
   }
   return transforms;
 }
 
-ShaderRef makeVertexShaderRefFromState(const DeviceState &state) {
+ShaderRef makeVertexShaderRefFromState(const DeviceState& state) {
   if (state.vertexShader.kind == ShaderRef::Kind::Bytecode) {
     return state.vertexShader;
   }
@@ -2033,7 +1919,7 @@ ShaderRef makeVertexShaderRefFromState(const DeviceState &state) {
   return shader;
 }
 
-ShaderRef makePixelShaderRefFromState(const DeviceState &state) {
+ShaderRef makePixelShaderRefFromState(const DeviceState& state) {
   if (state.pixelShader.kind == ShaderRef::Kind::Bytecode) {
     return state.pixelShader;
   }
@@ -2044,8 +1930,7 @@ ShaderRef makePixelShaderRefFromState(const DeviceState &state) {
   return shader;
 }
 
-DrawShaderLayoutContext
-makeDrawShaderLayoutContextFromState(const DeviceState &state) {
+DrawShaderLayoutContext makeDrawShaderLayoutContextFromState(const DeviceState& state) {
   DrawShaderLayoutContext context{};
   context.vertexDecl = makeVertexDeclSnapshotFromState(state);
   context.vertexShader = makeVertexShaderRefFromState(state);
@@ -2057,41 +1942,31 @@ makeDrawShaderLayoutContextFromState(const DeviceState &state) {
 }
 
 DrawUniformPayload makeDrawUniformPayloadFromState(
-    const DeviceState &state, u32 clipPlaneMask,
-    DrawUniformPayloadHashes *componentHashes = nullptr,
-    bool recordSnapshotPerf = false,
-    const DrawShaderLayoutContext *shaderLayout = nullptr,
-    const DrawUniformPayloadHashes *reusableNonConstantHashes = nullptr,
-    const DrawUniformPayloadHashes *reusableShaderConstantHashes = nullptr,
-    bool reuseVertexConstantsHash = false,
-    bool reusePixelConstantsHash = false,
-    u64 vertexConstantGeneration = 0,
-    u64 pixelConstantGeneration = 0,
-    detail::ShaderConstantHashIndex<kMaxVertexConstants>
-        *vertexConstantHashIndex = nullptr,
-    detail::ShaderConstantHashIndex<kMaxPixelConstants>
-        *pixelConstantHashIndex = nullptr) {
+    const DeviceState& state, u32 clipPlaneMask,
+    DrawUniformPayloadHashes* componentHashes = nullptr, bool recordSnapshotPerf = false,
+    const DrawShaderLayoutContext* shaderLayout = nullptr,
+    const DrawUniformPayloadHashes* reusableNonConstantHashes = nullptr,
+    const DrawUniformPayloadHashes* reusableShaderConstantHashes = nullptr,
+    bool reuseVertexConstantsHash = false, bool reusePixelConstantsHash = false,
+    u64 vertexConstantGeneration = 0, u64 pixelConstantGeneration = 0,
+    detail::ShaderConstantHashIndex<kMaxVertexConstants>* vertexConstantHashIndex = nullptr,
+    detail::ShaderConstantHashIndex<kMaxPixelConstants>* pixelConstantHashIndex = nullptr) {
   const bool recordPerf = recordSnapshotPerf && dxmt9::perf::enabled();
-  auto recorder = [&](void (*fn)(std::uint64_t)) {
-    return recordPerf ? fn : nullptr;
-  };
+  auto recorder = [&](void (*fn)(std::uint64_t)) { return recordPerf ? fn : nullptr; };
   if (recordPerf) {
     dxmt9::perf::countD3D9SnapshotUniformBuildCall();
   }
   DrawUniformPayload payload{};
   {
-    PerfScope scope(recorder(
-        dxmt9::perf::countD3D9SnapshotUniformBuildVsConstCopyCpuTime));
+    PerfScope scope(recorder(dxmt9::perf::countD3D9SnapshotUniformBuildVsConstCopyCpuTime));
     payload.vsConst = state.vsConst;
   }
   {
-    PerfScope scope(recorder(
-        dxmt9::perf::countD3D9SnapshotUniformBuildPsConstCopyCpuTime));
+    PerfScope scope(recorder(dxmt9::perf::countD3D9SnapshotUniformBuildPsConstCopyCpuTime));
     payload.psConst = state.psConst;
   }
   {
-    PerfScope scope(recorder(
-        dxmt9::perf::countD3D9SnapshotUniformBuildFfpMatrixCpuTime));
+    PerfScope scope(recorder(dxmt9::perf::countD3D9SnapshotUniformBuildFfpMatrixCpuTime));
     payload.ffpView = lookupTransform(state, XFORM_VIEW);
     const auto blendTransforms = makeBlendTransformsFromState(state, payload.ffpView);
     // WORLD0 is already computed by blend slot zero with the same operation
@@ -2104,25 +1979,21 @@ DrawUniformPayload makeDrawUniformPayloadFromState(
     payload.ffpBlendNormalMatrix = blendTransforms.normalMatrix;
   }
   {
-    PerfScope scope(recorder(
-        dxmt9::perf::countD3D9SnapshotUniformBuildFfpMaterialLightCpuTime));
+    PerfScope scope(recorder(dxmt9::perf::countD3D9SnapshotUniformBuildFfpMaterialLightCpuTime));
     payload.material = state.material;
     payload.lights = state.lights;
   }
   {
-    PerfScope scope(recorder(
-        dxmt9::perf::countD3D9SnapshotUniformBuildTextureTransformCpuTime));
+    PerfScope scope(recorder(dxmt9::perf::countD3D9SnapshotUniformBuildTextureTransformCpuTime));
     payload.textureTransforms = makeTextureTransformsFromState(state);
   }
   payload.clipPlaneMask = clipPlaneMask;
   {
-    PerfScope scope(recorder(
-        dxmt9::perf::countD3D9SnapshotUniformBuildClipPlaneCpuTime));
+    PerfScope scope(recorder(dxmt9::perf::countD3D9SnapshotUniformBuildClipPlaneCpuTime));
     payload.clipPlanes = makeClipPlanesFromState(state, clipPlaneMask);
   }
   {
-    PerfScope scope(recorder(
-        dxmt9::perf::countD3D9SnapshotUniformBuildHashCpuTime));
+    PerfScope scope(recorder(dxmt9::perf::countD3D9SnapshotUniformBuildHashCpuTime));
     const DrawUniformPayloadHashOptions options{
         .vertexUsage = shaderLayout ? &shaderLayout->vertexConstantUsage : nullptr,
         .pixelUsage = shaderLayout ? &shaderLayout->pixelConstantUsage : nullptr,
@@ -2150,8 +2021,7 @@ DrawUniformPayload makeDrawUniformPayloadFromState(
     payload.pixelFloatConstantCount = hashes.pixelFloatConstantCount;
     payload.pixelIntConstantCount = hashes.pixelIntConstantCount;
     payload.pixelBoolConstantCount = hashes.pixelBoolConstantCount;
-    payload.fixedPayloadHash =
-        combineDrawUniformFixedPayloadHash(hashes, payload.clipPlaneMask);
+    payload.fixedPayloadHash = combineDrawUniformFixedPayloadHash(hashes, payload.clipPlaneMask);
     if (componentHashes) {
       *componentHashes = hashes;
     }
@@ -2160,38 +2030,28 @@ DrawUniformPayload makeDrawUniformPayloadFromState(
 }
 
 void refreshDrawUniformPayloadShaderConstantsFromState(
-    const DeviceState &state, DrawUniformPayload &payload,
-    DrawUniformPayloadHashes &componentHashes,
-    const DrawShaderLayoutContext &shaderLayout,
-    bool recordSnapshotPerf = false,
-    bool reuseVertexConstants = false,
-    bool reusePixelConstants = false,
-    u64 vertexConstantGeneration = 0,
+    const DeviceState& state, DrawUniformPayload& payload,
+    DrawUniformPayloadHashes& componentHashes, const DrawShaderLayoutContext& shaderLayout,
+    bool recordSnapshotPerf = false, bool reuseVertexConstants = false,
+    bool reusePixelConstants = false, u64 vertexConstantGeneration = 0,
     u64 pixelConstantGeneration = 0,
-    detail::ShaderConstantHashIndex<kMaxVertexConstants>
-        *vertexConstantHashIndex = nullptr,
-    detail::ShaderConstantHashIndex<kMaxPixelConstants>
-        *pixelConstantHashIndex = nullptr) {
+    detail::ShaderConstantHashIndex<kMaxVertexConstants>* vertexConstantHashIndex = nullptr,
+    detail::ShaderConstantHashIndex<kMaxPixelConstants>* pixelConstantHashIndex = nullptr) {
   const bool recordPerf = recordSnapshotPerf && dxmt9::perf::enabled();
-  auto recorder = [&](void (*fn)(std::uint64_t)) {
-    return recordPerf ? fn : nullptr;
-  };
+  auto recorder = [&](void (*fn)(std::uint64_t)) { return recordPerf ? fn : nullptr; };
   if (recordPerf) {
     dxmt9::perf::countD3D9SnapshotUniformBuildCall();
   }
   if (!reuseVertexConstants) {
-    PerfScope scope(recorder(
-        dxmt9::perf::countD3D9SnapshotUniformBuildVsConstCopyCpuTime));
+    PerfScope scope(recorder(dxmt9::perf::countD3D9SnapshotUniformBuildVsConstCopyCpuTime));
     payload.vsConst = state.vsConst;
   }
   if (!reusePixelConstants) {
-    PerfScope scope(recorder(
-        dxmt9::perf::countD3D9SnapshotUniformBuildPsConstCopyCpuTime));
+    PerfScope scope(recorder(dxmt9::perf::countD3D9SnapshotUniformBuildPsConstCopyCpuTime));
     payload.psConst = state.psConst;
   }
   {
-    PerfScope scope(recorder(
-        dxmt9::perf::countD3D9SnapshotUniformBuildHashCpuTime));
+    PerfScope scope(recorder(dxmt9::perf::countD3D9SnapshotUniformBuildHashCpuTime));
     const DrawUniformPayloadHashOptions options{
         .vertexUsage = &shaderLayout.vertexConstantUsage,
         .pixelUsage = &shaderLayout.pixelConstantUsage,
@@ -2202,10 +2062,8 @@ void refreshDrawUniformPayloadShaderConstantsFromState(
         .pixelConstantGeneration = pixelConstantGeneration,
         .reuseVertexConstantsHash = reuseVertexConstants,
         .reusePixelConstantsHash = reusePixelConstants,
-        .vertexUsageFromBytecode =
-            shaderLayout.vertexShader.kind == ShaderRef::Kind::Bytecode,
-        .pixelUsageFromBytecode =
-            shaderLayout.pixelShader.kind == ShaderRef::Kind::Bytecode,
+        .vertexUsageFromBytecode = shaderLayout.vertexShader.kind == ShaderRef::Kind::Bytecode,
+        .pixelUsageFromBytecode = shaderLayout.pixelShader.kind == ShaderRef::Kind::Bytecode,
         .recordSnapshotPerf = recordSnapshotPerf,
     };
     hashDrawUniformShaderConstantComponents(payload, componentHashes, options);
@@ -2217,21 +2075,19 @@ void refreshDrawUniformPayloadShaderConstantsFromState(
     payload.pixelFloatConstantCount = componentHashes.pixelFloatConstantCount;
     payload.pixelIntConstantCount = componentHashes.pixelIntConstantCount;
     payload.pixelBoolConstantCount = componentHashes.pixelBoolConstantCount;
-    payload.fixedPayloadHash = combineDrawUniformFixedPayloadHash(
-        componentHashes, payload.clipPlaneMask);
-    payload.hash = combineDrawUniformPayloadHashes(
-        componentHashes, payload.clipPlaneMask, recordSnapshotPerf);
+    payload.fixedPayloadHash =
+        combineDrawUniformFixedPayloadHash(componentHashes, payload.clipPlaneMask);
+    payload.hash =
+        combineDrawUniformPayloadHashes(componentHashes, payload.clipPlaneMask, recordSnapshotPerf);
   }
 }
 
 namespace fixture {
 
-DrawDesc makeDrawDescFromState(const DeviceState &state,
-                               const DrawCallArgs &args) {
+DrawDesc makeDrawDescFromState(const DeviceState& state, const DrawCallArgs& args) {
   DrawDesc desc;
   const auto shaderLayout = makeDrawShaderLayoutContextFromState(state);
-  const auto uniforms =
-      makeDrawUniformPayloadFromState(state, shaderLayout.clipPlaneMask);
+  const auto uniforms = makeDrawUniformPayloadFromState(state, shaderLayout.clipPlaneMask);
   desc.primitiveType = canonicalPrimitiveType(args.primitiveType);
   desc.primitiveCount = args.primitiveCount;
   desc.startVertex = args.startVertex;
@@ -2243,8 +2099,7 @@ DrawDesc makeDrawDescFromState(const DeviceState &state,
   desc.streamFrequencies = state.streamFrequencies;
   desc.rs.values = state.renderStates;
   for (size_t i = 0; i < kMaxTextures; ++i) {
-    desc.textures[i].handle =
-        state.textures[i] ? state.textures[i]->handle() : Handle{};
+    desc.textures[i].handle = state.textures[i] ? state.textures[i]->handle() : Handle{};
     desc.textures[i].lod = state.textures[i] ? state.textures[i]->lod() : 0;
     if (i < kMaxTextureStages) {
       desc.textures[i].stageStates = state.textureStageStates[i];
@@ -2277,11 +2132,11 @@ DrawDesc makeDrawDescFromState(const DeviceState &state,
   return desc;
 }
 
-FlatDrawStateKey makeFlatDrawStateKey(const DrawDesc &desc) {
+FlatDrawStateKey makeFlatDrawStateKey(const DrawDesc& desc) {
   FlatDrawStateKey key{};
 
   for (size_t i = 0; i < kMaxStreams; ++i) {
-    const auto &stream = desc.vertexDecl.streams[i];
+    const auto& stream = desc.vertexDecl.streams[i];
     key.streamBuffers[i] = stream.buffer ? stream.buffer->handle() : Handle{};
     key.streamOffsets[i] = stream.offset;
     key.streamStrides[i] = stream.stride;
@@ -2301,10 +2156,8 @@ FlatDrawStateKey makeFlatDrawStateKey(const DrawDesc &desc) {
   key.pixelShaderHash = hashShaderRefSummary(desc.pixelShader);
   const auto vertexUsage = scanShaderConstantUsage(desc.vertexShader);
   const auto pixelUsage = scanShaderConstantUsage(desc.pixelShader);
-  key.vertexConstantsHash =
-      hashShaderConstantsForUsage(desc.vsConst, &vertexUsage).hash;
-  key.pixelConstantsHash =
-      hashShaderConstantsForUsage(desc.psConst, &pixelUsage).hash;
+  key.vertexConstantsHash = hashShaderConstantsForUsage(desc.vsConst, &vertexUsage).hash;
+  key.pixelConstantsHash = hashShaderConstantsForUsage(desc.psConst, &pixelUsage).hash;
 
   for (size_t i = 0; i < kMaxTextures; ++i) {
     key.textures[i] = desc.textures[i].handle;
@@ -2313,8 +2166,7 @@ FlatDrawStateKey makeFlatDrawStateKey(const DrawDesc &desc) {
       key.textureMask |= 1u << i;
     }
     if (i < kMaxTextureStages) {
-      key.textureStageStateHashes[i] =
-          hashStateMap(desc.textures[i].stageStates);
+      key.textureStageStateHashes[i] = hashStateMap(desc.textures[i].stageStates);
     }
   }
 
@@ -2346,7 +2198,7 @@ FlatDrawStateKey makeFlatDrawStateKey(const DrawDesc &desc) {
   return key;
 }
 
-FlatDrawStateRecord makeFlatDrawStateRecord(const DrawDesc &desc) {
+FlatDrawStateRecord makeFlatDrawStateRecord(const DrawDesc& desc) {
   FlatDrawStateRecord record{};
   record.key = makeFlatDrawStateKey(desc);
   record.streamBuffers = record.key.streamBuffers;
@@ -2365,8 +2217,7 @@ FlatDrawStateRecord makeFlatDrawStateRecord(const DrawDesc &desc) {
         makeFlatStateSet<kMaxFlatTextureStageStates>(desc.textures[i].stageStates);
   }
   for (size_t i = 0; i < kMaxSamplers; ++i) {
-    record.samplerStates[i] =
-        makeFlatStateSet<kMaxSamplerStates>(desc.samplers[i].states);
+    record.samplerStates[i] = makeFlatStateSet<kMaxSamplerStates>(desc.samplers[i].states);
   }
   record.colorAttachments = record.key.colorAttachments;
   record.depthStencil = record.key.depthStencil;
@@ -2377,18 +2228,17 @@ FlatDrawStateRecord makeFlatDrawStateRecord(const DrawDesc &desc) {
   record.worldViewProjHash = record.key.worldViewProjHash;
   record.ffpBlendWorldViewProjHash = record.key.ffpBlendWorldViewProjHash;
   record.textureTransformsHash = record.key.textureTransformsHash;
-  record.nonIdentityTextureTransformStageMask =
-      record.key.nonIdentityTextureTransformStageMask;
+  record.nonIdentityTextureTransformStageMask = record.key.nonIdentityTextureTransformStageMask;
   record.clipPlaneMask = record.key.clipPlaneMask;
   record.clipPlanesHash = record.key.clipPlanesHash;
   return record;
 }
 
-} // namespace fixture
+}  // namespace fixture
 
 namespace {
 
-void bumpGeneration(u64 &generation) noexcept {
+void bumpGeneration(u64& generation) noexcept {
   ++generation;
   if (generation == 0) {
     generation = 1;
@@ -2398,40 +2248,33 @@ void bumpGeneration(u64 &generation) noexcept {
 struct FlatDrawStateRecordBuildPerfOptions {
   bool recordBatchMissHotBuild = false;
   bool preserveReusableFlatStateSets = false;
-  const FlatRenderStateSet *reusableRenderStates = nullptr;
-  const std::array<FlatStateSet<kMaxFlatTextureStageStates>,
-                   kMaxTextureStages> *reusableTextureStageStates = nullptr;
-  const std::array<FlatStateSet<kMaxSamplerStates>,
-                   kMaxSamplers> *reusableSamplerStates = nullptr;
+  const FlatRenderStateSet* reusableRenderStates = nullptr;
+  const std::array<FlatStateSet<kMaxFlatTextureStageStates>, kMaxTextureStages>*
+      reusableTextureStageStates = nullptr;
+  const std::array<FlatStateSet<kMaxSamplerStates>, kMaxSamplers>* reusableSamplerStates = nullptr;
 };
 
 struct FlatDrawStateUniformInputs {
-  const DrawUniformPayloadHashes *hashes = nullptr;
-  const DrawUniformPayload *payload = nullptr;
+  const DrawUniformPayloadHashes* hashes = nullptr;
+  const DrawUniformPayload* payload = nullptr;
 };
 
 FlatDrawStateKey makeFlatDrawStateKeyFromState(
-    const DeviceState &state, const DrawShaderLayoutContext &shaderLayout,
-    const FlatDrawStateUniformInputs &uniforms,
-    const ViewportScissor &viewport,
+    const DeviceState& state, const DrawShaderLayoutContext& shaderLayout,
+    const FlatDrawStateUniformInputs& uniforms, const ViewportScissor& viewport,
     FlatDrawStateRecordBuildPerfOptions perfOptions = {}) {
-  const bool recordPerf =
-      perfOptions.recordBatchMissHotBuild && dxmt9::perf::enabled();
-  auto recorder = [&](void (*fn)(std::uint64_t)) {
-    return recordPerf ? fn : nullptr;
-  };
+  const bool recordPerf = perfOptions.recordBatchMissHotBuild && dxmt9::perf::enabled();
+  auto recorder = [&](void (*fn)(std::uint64_t)) { return recordPerf ? fn : nullptr; };
   FlatDrawStateKey key = [&] {
-    PerfScope scope(recorder(
-        dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildKeyZeroInitCpuTime));
+    PerfScope scope(
+        recorder(dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildKeyZeroInitCpuTime));
     return FlatDrawStateKey{};
   }();
 
   {
-    PerfScope scope(recorder(
-        dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildKeyStreamCpuTime));
+    PerfScope scope(recorder(dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildKeyStreamCpuTime));
     for (size_t i = 0; i < kMaxStreams; ++i) {
-      key.streamBuffers[i] =
-          state.streamBuffers[i] ? state.streamBuffers[i]->handle() : Handle{};
+      key.streamBuffers[i] = state.streamBuffers[i] ? state.streamBuffers[i]->handle() : Handle{};
       key.streamOffsets[i] = state.streamOffsets[i];
       key.streamStrides[i] = state.streamStrides[i];
       key.streamFrequencies[i] = state.streamFrequencies[i];
@@ -2443,10 +2286,8 @@ FlatDrawStateKey makeFlatDrawStateKeyFromState(
   }
 
   {
-    PerfScope scope(recorder(
-        dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildKeyShaderCpuTime));
-    key.vertexElementCount =
-        static_cast<u32>(shaderLayout.vertexDecl.elements.size());
+    PerfScope scope(recorder(dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildKeyShaderCpuTime));
+    key.vertexElementCount = static_cast<u32>(shaderLayout.vertexDecl.elements.size());
     key.fvf = shaderLayout.vertexDecl.fvf;
     key.vertexDeclHash = hashVertexDeclElements(shaderLayout.vertexDecl);
     key.vertexShaderKind = shaderLayout.vertexShader.kind;
@@ -2456,36 +2297,32 @@ FlatDrawStateKey makeFlatDrawStateKeyFromState(
   }
 
   {
-    PerfScope scope(recorder(
-        dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildKeyConstantCpuTime));
+    PerfScope scope(
+        recorder(dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildKeyConstantCpuTime));
     key.vertexConstantsHash =
-        uniforms.hashes ? uniforms.hashes->vertexConstantsHash
-                        : hashTrivial(state.vsConst);
+        uniforms.hashes ? uniforms.hashes->vertexConstantsHash : hashTrivial(state.vsConst);
     key.pixelConstantsHash =
-        uniforms.hashes ? uniforms.hashes->pixelConstantsHash
-                        : hashTrivial(state.psConst);
+        uniforms.hashes ? uniforms.hashes->pixelConstantsHash : hashTrivial(state.psConst);
   }
 
   {
-    PerfScope scope(recorder(
-        dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildKeyTextureCpuTime));
+    PerfScope scope(
+        recorder(dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildKeyTextureCpuTime));
     for (size_t i = 0; i < kMaxTextures; ++i) {
-      key.textures[i] =
-          state.textures[i] ? state.textures[i]->handle() : Handle{};
+      key.textures[i] = state.textures[i] ? state.textures[i]->handle() : Handle{};
       key.textureLods[i] = state.textures[i] ? state.textures[i]->lod() : 0;
       if (key.textures[i]) {
         key.textureMask |= 1u << i;
       }
       if (i < kMaxTextureStages) {
-        key.textureStageStateHashes[i] =
-            hashStateMap(state.textureStageStates[i]);
+        key.textureStageStateHashes[i] = hashStateMap(state.textureStageStates[i]);
       }
     }
   }
 
   {
-    PerfScope scope(recorder(
-        dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildKeySamplerCpuTime));
+    PerfScope scope(
+        recorder(dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildKeySamplerCpuTime));
     for (size_t i = 0; i < kMaxSamplers; ++i) {
       key.samplerStateHashes[i] = hashStateMap(state.samplerStates[i]);
       if (!state.samplerStates[i].empty()) {
@@ -2495,14 +2332,14 @@ FlatDrawStateKey makeFlatDrawStateKeyFromState(
   }
 
   {
-    PerfScope scope(recorder(dxmt9::perf::
-        countD3D9SnapshotCacheBatchMissHotBuildKeyRenderStateCpuTime));
+    PerfScope scope(
+        recorder(dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildKeyRenderStateCpuTime));
     key.renderStateHash = hashStateMap(state.renderStates);
   }
 
   {
-    PerfScope scope(recorder(dxmt9::perf::
-        countD3D9SnapshotCacheBatchMissHotBuildKeyAttachmentCpuTime));
+    PerfScope scope(
+        recorder(dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildKeyAttachmentCpuTime));
     key.colorAttachments = state.renderTargets;
     key.depthStencil = state.depthStencil;
     for (size_t i = 0; i < kMaxRenderTargets; ++i) {
@@ -2513,60 +2350,45 @@ FlatDrawStateKey makeFlatDrawStateKeyFromState(
   }
 
   {
-    PerfScope scope(recorder(
-        dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildKeyUniformCpuTime));
+    PerfScope scope(
+        recorder(dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildKeyUniformCpuTime));
     DXMT_ASSERT(uniforms.hashes || uniforms.payload);
-    const auto *payload = uniforms.payload;
+    const auto* payload = uniforms.payload;
     key.viewportHash = hashViewportScissor(viewport);
-    key.worldViewProjHash =
-        uniforms.hashes
-            ? uniforms.hashes->worldViewProjHash
-            : (payload ? hashTrivial(payload->worldViewProj) : 0);
+    key.worldViewProjHash = uniforms.hashes ? uniforms.hashes->worldViewProjHash
+                                            : (payload ? hashTrivial(payload->worldViewProj) : 0);
     key.ffpBlendWorldViewProjHash =
-        uniforms.hashes
-            ? uniforms.hashes->ffpBlendWorldViewProjHash
-            : (payload ? hashBlendWorldViewProj(
-                             payload->ffpBlendWorldViewProj)
-                       : 0);
+        uniforms.hashes ? uniforms.hashes->ffpBlendWorldViewProjHash
+                        : (payload ? hashBlendWorldViewProj(payload->ffpBlendWorldViewProj) : 0);
     key.textureTransformsHash =
-        uniforms.hashes
-            ? uniforms.hashes->textureTransformsHash
-            : (payload ? hashTextureTransforms(payload->textureTransforms) : 0);
+        uniforms.hashes ? uniforms.hashes->textureTransformsHash
+                        : (payload ? hashTextureTransforms(payload->textureTransforms) : 0);
     key.nonIdentityTextureTransformStageMask =
         uniforms.hashes
             ? uniforms.hashes->nonIdentityTextureTransformStageMask
-            : (payload ? nonIdentityTextureTransformStageMask(
-                             payload->textureTransforms)
-                       : 0);
+            : (payload ? nonIdentityTextureTransformStageMask(payload->textureTransforms) : 0);
     key.clipPlaneMask = shaderLayout.clipPlaneMask;
-    key.clipPlanesHash =
-        uniforms.hashes ? uniforms.hashes->clipPlanesHash
-                        : (payload ? hashClipPlanes(payload->clipPlanes) : 0);
+    key.clipPlanesHash = uniforms.hashes ? uniforms.hashes->clipPlanesHash
+                                         : (payload ? hashClipPlanes(payload->clipPlanes) : 0);
   }
   return key;
 }
 
-void refreshFlatDrawStateRecordFromState(
-    FlatDrawStateRecord &record, const DeviceState &state,
-    const DrawShaderLayoutContext &shaderLayout,
-    const FlatDrawStateUniformInputs &uniforms,
-    const ViewportScissor &viewport,
-    FlatDrawStateRecordBuildPerfOptions perfOptions = {}) {
-  const bool recordPerf =
-      perfOptions.recordBatchMissHotBuild && dxmt9::perf::enabled();
-  auto recorder = [&](void (*fn)(std::uint64_t)) {
-    return recordPerf ? fn : nullptr;
-  };
+void refreshFlatDrawStateRecordFromState(FlatDrawStateRecord& record, const DeviceState& state,
+                                         const DrawShaderLayoutContext& shaderLayout,
+                                         const FlatDrawStateUniformInputs& uniforms,
+                                         const ViewportScissor& viewport,
+                                         FlatDrawStateRecordBuildPerfOptions perfOptions = {}) {
+  const bool recordPerf = perfOptions.recordBatchMissHotBuild && dxmt9::perf::enabled();
+  auto recorder = [&](void (*fn)(std::uint64_t)) { return recordPerf ? fn : nullptr; };
   {
-    PerfScope scope(recorder(
-        dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildKeyCpuTime));
+    PerfScope scope(recorder(dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildKeyCpuTime));
     record.key =
-        makeFlatDrawStateKeyFromState(state, shaderLayout, uniforms,
-                                      viewport, perfOptions);
+        makeFlatDrawStateKeyFromState(state, shaderLayout, uniforms, viewport, perfOptions);
   }
   {
-    PerfScope scope(recorder(dxmt9::perf::
-        countD3D9SnapshotCacheBatchMissHotBuildBindingCopyCpuTime));
+    PerfScope scope(
+        recorder(dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildBindingCopyCpuTime));
     record.streamBuffers = record.key.streamBuffers;
     record.streamOffsets = record.key.streamOffsets;
     record.streamStrides = record.key.streamStrides;
@@ -2578,8 +2400,8 @@ void refreshFlatDrawStateRecordFromState(
     record.textureMask = record.key.textureMask;
   }
   {
-    PerfScope scope(recorder(dxmt9::perf::
-        countD3D9SnapshotCacheBatchMissHotBuildRenderStateCpuTime));
+    PerfScope scope(
+        recorder(dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildRenderStateCpuTime));
     if (perfOptions.reusableRenderStates) {
       if (!perfOptions.preserveReusableFlatStateSets) {
         record.renderStates = *perfOptions.reusableRenderStates;
@@ -2590,36 +2412,34 @@ void refreshFlatDrawStateRecordFromState(
     }
   }
   {
-    PerfScope scope(recorder(dxmt9::perf::
-        countD3D9SnapshotCacheBatchMissHotBuildTextureStageStateCpuTime));
+    PerfScope scope(
+        recorder(dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildTextureStageStateCpuTime));
     if (perfOptions.reusableTextureStageStates) {
       if (!perfOptions.preserveReusableFlatStateSets) {
         record.textureStageStates = *perfOptions.reusableTextureStageStates;
       }
     } else {
       for (size_t i = 0; i < kMaxTextureStages; ++i) {
-        record.textureStageStates[i] = makeFlatStateSet<
-            kMaxFlatTextureStageStates>(state.textureStageStates[i]);
+        record.textureStageStates[i] =
+            makeFlatStateSet<kMaxFlatTextureStageStates>(state.textureStageStates[i]);
       }
     }
   }
   {
-    PerfScope scope(recorder(dxmt9::perf::
-        countD3D9SnapshotCacheBatchMissHotBuildSamplerStateCpuTime));
+    PerfScope scope(
+        recorder(dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildSamplerStateCpuTime));
     if (perfOptions.reusableSamplerStates) {
       if (!perfOptions.preserveReusableFlatStateSets) {
         record.samplerStates = *perfOptions.reusableSamplerStates;
       }
     } else {
       for (size_t i = 0; i < kMaxSamplers; ++i) {
-        record.samplerStates[i] =
-            makeFlatStateSet<kMaxSamplerStates>(state.samplerStates[i]);
+        record.samplerStates[i] = makeFlatStateSet<kMaxSamplerStates>(state.samplerStates[i]);
       }
     }
   }
   {
-    PerfScope scope(recorder(
-        dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildTailCopyCpuTime));
+    PerfScope scope(recorder(dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildTailCopyCpuTime));
     record.colorAttachments = record.key.colorAttachments;
     record.depthStencil = record.key.depthStencil;
     record.renderTargetMask = record.key.renderTargetMask;
@@ -2629,38 +2449,31 @@ void refreshFlatDrawStateRecordFromState(
     record.worldViewProjHash = record.key.worldViewProjHash;
     record.ffpBlendWorldViewProjHash = record.key.ffpBlendWorldViewProjHash;
     record.textureTransformsHash = record.key.textureTransformsHash;
-    record.nonIdentityTextureTransformStageMask =
-        record.key.nonIdentityTextureTransformStageMask;
+    record.nonIdentityTextureTransformStageMask = record.key.nonIdentityTextureTransformStageMask;
     record.clipPlaneMask = record.key.clipPlaneMask;
     record.clipPlanesHash = record.key.clipPlanesHash;
   }
 }
 
 FlatDrawStateRecord makeFlatDrawStateRecordFromState(
-    const DeviceState &state, const DrawShaderLayoutContext &shaderLayout,
-    const FlatDrawStateUniformInputs &uniforms,
-    const ViewportScissor &viewport,
+    const DeviceState& state, const DrawShaderLayoutContext& shaderLayout,
+    const FlatDrawStateUniformInputs& uniforms, const ViewportScissor& viewport,
     FlatDrawStateRecordBuildPerfOptions perfOptions = {}) {
-  const bool recordPerf =
-      perfOptions.recordBatchMissHotBuild && dxmt9::perf::enabled();
-  auto recorder = [&](void (*fn)(std::uint64_t)) {
-    return recordPerf ? fn : nullptr;
-  };
+  const bool recordPerf = perfOptions.recordBatchMissHotBuild && dxmt9::perf::enabled();
+  auto recorder = [&](void (*fn)(std::uint64_t)) { return recordPerf ? fn : nullptr; };
   FlatDrawStateRecord record = [&] {
-    PerfScope scope(recorder(
-        dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildZeroInitCpuTime));
+    PerfScope scope(recorder(dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildZeroInitCpuTime));
     return FlatDrawStateRecord{};
   }();
-  refreshFlatDrawStateRecordFromState(record, state, shaderLayout, uniforms,
-                                      viewport, perfOptions);
+  refreshFlatDrawStateRecordFromState(record, state, shaderLayout, uniforms, viewport, perfOptions);
   return record;
 }
 
-} // namespace
+}  // namespace
 
 namespace fixture {
 
-DrawShaderLayoutContext makeDrawShaderLayoutContext(const DrawDesc &desc) {
+DrawShaderLayoutContext makeDrawShaderLayoutContext(const DrawDesc& desc) {
   DrawShaderLayoutContext context{};
   context.vertexDecl = desc.vertexDecl;
   context.vertexShader = desc.vertexShader;
@@ -2671,7 +2484,7 @@ DrawShaderLayoutContext makeDrawShaderLayoutContext(const DrawDesc &desc) {
   return context;
 }
 
-DrawUniformPayload makeDrawUniformPayload(const DrawDesc &desc) {
+DrawUniformPayload makeDrawUniformPayload(const DrawDesc& desc) {
   DrawUniformPayload payload{};
   payload.vsConst = desc.vsConst;
   payload.psConst = desc.psConst;
@@ -2697,13 +2510,11 @@ DrawUniformPayload makeDrawUniformPayload(const DrawDesc &desc) {
   payload.pixelFloatConstantCount = hashes.pixelFloatConstantCount;
   payload.pixelIntConstantCount = hashes.pixelIntConstantCount;
   payload.pixelBoolConstantCount = hashes.pixelBoolConstantCount;
-  payload.fixedPayloadHash =
-      combineDrawUniformFixedPayloadHash(hashes, payload.clipPlaneMask);
+  payload.fixedPayloadHash = combineDrawUniformFixedPayloadHash(hashes, payload.clipPlaneMask);
   return payload;
 }
 
-DrawDebugSnapshot makeDrawDebugSnapshot(const DrawDesc &desc,
-                                        const FlatDrawStateRecord &hot) {
+DrawDebugSnapshot makeDrawDebugSnapshot(const DrawDesc& desc, const FlatDrawStateRecord& hot) {
   DrawDebugSnapshot snapshot{};
   snapshot.primitiveType = desc.primitiveType;
   snapshot.primitiveCount = desc.primitiveCount;
@@ -2711,10 +2522,10 @@ DrawDebugSnapshot makeDrawDebugSnapshot(const DrawDesc &desc,
   snapshot.baseVertexIndex = desc.baseVertexIndex;
   snapshot.startIndex = desc.startIndex;
   snapshot.indexType = desc.indexType;
-  snapshot.userVertexBytes = static_cast<u32>(std::min<std::size_t>(
-      desc.userVertexData.size(), std::numeric_limits<u32>::max()));
-  snapshot.userIndexBytes = static_cast<u32>(std::min<std::size_t>(
-      desc.userIndexData.size(), std::numeric_limits<u32>::max()));
+  snapshot.userVertexBytes = static_cast<u32>(
+      std::min<std::size_t>(desc.userVertexData.size(), std::numeric_limits<u32>::max()));
+  snapshot.userIndexBytes = static_cast<u32>(
+      std::min<std::size_t>(desc.userIndexData.size(), std::numeric_limits<u32>::max()));
   snapshot.streamMask = hot.streamMask;
   snapshot.textureMask = hot.textureMask;
   snapshot.samplerStateMask = hot.key.samplerStateMask;
@@ -2726,10 +2537,9 @@ DrawDebugSnapshot makeDrawDebugSnapshot(const DrawDesc &desc,
   return snapshot;
 }
 
-} // namespace fixture
+}  // namespace fixture
 
-DrawDebugSnapshot makeDrawDebugSnapshot(const DrawCallArgs &args,
-                                        const FlatDrawStateRecord &hot) {
+DrawDebugSnapshot makeDrawDebugSnapshot(const DrawCallArgs& args, const FlatDrawStateRecord& hot) {
   DrawDebugSnapshot snapshot{};
   snapshot.primitiveType = canonicalPrimitiveType(args.primitiveType);
   snapshot.primitiveCount = args.primitiveCount;
@@ -2748,83 +2558,70 @@ DrawDebugSnapshot makeDrawDebugSnapshot(const DrawCallArgs &args,
   return snapshot;
 }
 
-CanonicalDrawState makeCanonicalDrawStateFromState(const DeviceState &state,
-                                                   const DrawCallArgs &args) {
+CanonicalDrawState makeCanonicalDrawStateFromState(const DeviceState& state,
+                                                   const DrawCallArgs& args) {
   auto shaderLayout = makeDrawShaderLayoutContextFromState(state);
   DrawUniformPayloadHashes uniformHashes{};
-  makeDrawUniformPayloadFromState(state, shaderLayout.clipPlaneMask,
-                                  &uniformHashes,
-                                  /*recordSnapshotPerf=*/false,
-                                  &shaderLayout);
+  makeDrawUniformPayloadFromState(state, shaderLayout.clipPlaneMask, &uniformHashes,
+                                  /*recordSnapshotPerf=*/false, &shaderLayout);
   const auto viewport = makeViewportScissorFromState(state);
   auto hot = makeFlatDrawStateRecordFromState(
-      state, shaderLayout,
-      FlatDrawStateUniformInputs{.hashes = &uniformHashes}, viewport);
+      state, shaderLayout, FlatDrawStateUniformInputs{.hashes = &uniformHashes}, viewport);
   auto debug = makeDrawDebugSnapshot(args, hot);
-  return CanonicalDrawState{std::move(hot), std::move(shaderLayout),
-                            std::move(debug)};
+  return CanonicalDrawState{std::move(hot), std::move(shaderLayout), std::move(debug)};
 }
 
 namespace {
 
-std::span<const DrawParam>
-drawParamStorageSpan(const DrawParamInlineStorage &storage) noexcept {
+std::span<const DrawParam> drawParamStorageSpan(const DrawParamInlineStorage& storage) noexcept {
   if (storage.overflowMode) {
-    return std::span<const DrawParam>(storage.overflow.data(),
-                                      storage.overflow.size());
+    return std::span<const DrawParam>(storage.overflow.data(), storage.overflow.size());
   }
-  return std::span<const DrawParam>(storage.inlineData.data(),
-                                    storage.inlineSize);
+  return std::span<const DrawParam>(storage.inlineData.data(), storage.inlineSize);
 }
 
-std::span<const u8>
-drawPayloadStorageSpan(const DrawPayloadArenaStorage &storage) noexcept {
+std::span<const u8> drawPayloadStorageSpan(const DrawPayloadArenaStorage& storage) noexcept {
   if (storage.overflowMode) {
-    return std::span<const u8>(storage.overflow.data(),
-                               storage.overflow.size());
+    return std::span<const u8>(storage.overflow.data(), storage.overflow.size());
   }
   return std::span<const u8>(storage.inlineData.data(), storage.inlineSize);
 }
 
-std::size_t
-drawParamStorageSize(const DrawParamInlineStorage &storage) noexcept {
+std::size_t drawParamStorageSize(const DrawParamInlineStorage& storage) noexcept {
   return storage.overflowMode ? storage.overflow.size() : storage.inlineSize;
 }
 
-std::size_t
-drawPayloadStorageSize(const DrawPayloadArenaStorage &storage) noexcept {
+std::size_t drawPayloadStorageSize(const DrawPayloadArenaStorage& storage) noexcept {
   return storage.overflowMode ? storage.overflow.size() : storage.inlineSize;
 }
 
-void reserveDrawParams(DrawParamInlineStorage &storage, std::size_t count) {
+void reserveDrawParams(DrawParamInlineStorage& storage, std::size_t count) {
   if (count <= kDrawRunInlineParamCapacity || storage.overflowMode) {
-    if (storage.overflowMode)
-      storage.overflow.reserve(count);
+    if (storage.overflowMode) storage.overflow.reserve(count);
     return;
   }
   storage.overflow.reserve(count);
-  storage.overflow.insert(storage.overflow.end(), storage.inlineData.begin(),
-                          storage.inlineData.begin() +
-                              static_cast<std::ptrdiff_t>(storage.inlineSize));
+  storage.overflow.insert(
+      storage.overflow.end(), storage.inlineData.begin(),
+      storage.inlineData.begin() + static_cast<std::ptrdiff_t>(storage.inlineSize));
   storage.inlineSize = 0;
   storage.overflowMode = true;
 }
 
-void reserveDrawPayload(DrawPayloadArenaStorage &storage, std::size_t bytes) {
+void reserveDrawPayload(DrawPayloadArenaStorage& storage, std::size_t bytes) {
   if (bytes <= kDrawRunInlinePayloadCapacity || storage.overflowMode) {
-    if (storage.overflowMode)
-      storage.overflow.reserve(bytes);
+    if (storage.overflowMode) storage.overflow.reserve(bytes);
     return;
   }
   storage.overflow.reserve(bytes);
-  storage.overflow.insert(storage.overflow.end(), storage.inlineData.begin(),
-                          storage.inlineData.begin() +
-                              static_cast<std::ptrdiff_t>(storage.inlineSize));
+  storage.overflow.insert(
+      storage.overflow.end(), storage.inlineData.begin(),
+      storage.inlineData.begin() + static_cast<std::ptrdiff_t>(storage.inlineSize));
   storage.inlineSize = 0;
   storage.overflowMode = true;
 }
 
-void appendDrawParam(DrawParamInlineStorage &storage, DrawParam param) {
+void appendDrawParam(DrawParamInlineStorage& storage, DrawParam param) {
   if (storage.overflowMode) {
     storage.overflow.push_back(std::move(param));
     return;
@@ -2837,8 +2634,8 @@ void appendDrawParam(DrawParamInlineStorage &storage, DrawParam param) {
   storage.overflow.push_back(std::move(param));
 }
 
-bool appendDrawPayload(DrawPayloadArenaStorage &storage,
-                       std::span<const u8> bytes, DrawPayloadRange &range) {
+bool appendDrawPayload(DrawPayloadArenaStorage& storage, std::span<const u8> bytes,
+                       DrawPayloadRange& range) {
   range = {};
   if (bytes.empty()) {
     return true;
@@ -2846,8 +2643,8 @@ bool appendDrawPayload(DrawPayloadArenaStorage &storage,
 
   constexpr auto kMaxRange = std::numeric_limits<u32>::max();
   const auto currentSize = drawPayloadStorageSize(storage);
-  const std::uint64_t requiredSize = static_cast<std::uint64_t>(currentSize) +
-                                     static_cast<std::uint64_t>(bytes.size());
+  const std::uint64_t requiredSize =
+      static_cast<std::uint64_t>(currentSize) + static_cast<std::uint64_t>(bytes.size());
   if (requiredSize > kMaxRange) {
     return false;
   }
@@ -2863,8 +2660,7 @@ bool appendDrawPayload(DrawPayloadArenaStorage &storage,
   }
   if (currentSize + bytes.size() <= kDrawRunInlinePayloadCapacity) {
     std::copy(bytes.begin(), bytes.end(),
-              storage.inlineData.begin() +
-                  static_cast<std::ptrdiff_t>(storage.inlineSize));
+              storage.inlineData.begin() + static_cast<std::ptrdiff_t>(storage.inlineSize));
     storage.inlineSize += bytes.size();
     return true;
   }
@@ -2873,8 +2669,7 @@ bool appendDrawPayload(DrawPayloadArenaStorage &storage,
   return true;
 }
 
-bool packDrawParamPayload(DrawParam &param,
-                          DrawPayloadArenaStorage &payloadArena,
+bool packDrawParamPayload(DrawParam& param, DrawPayloadArenaStorage& payloadArena,
                           DrawParamPayloadView payload) {
   const auto vertexBytes = payload.userVertexData;
   const auto indexBytes = payload.userIndexData;
@@ -2893,24 +2688,20 @@ bool packDrawParamPayload(DrawParam &param,
 
   return appendDrawPayload(payloadArena, vertexBytes, param.userVertexRange) &&
          appendDrawPayload(payloadArena, indexBytes, param.userIndexRange) &&
-         appendDrawPayload(payloadArena, bindingOverrideBytes,
-                           param.bindingOverrideRange) &&
-         appendDrawPayload(payloadArena, bindingSnapshotBytes,
-                           param.bindingSnapshotRange);
+         appendDrawPayload(payloadArena, bindingOverrideBytes, param.bindingOverrideRange) &&
+         appendDrawPayload(payloadArena, bindingSnapshotBytes, param.bindingSnapshotRange);
 }
 
-bool drawPayloadRangeValid(std::size_t payloadSize,
-                           DrawPayloadRange range) noexcept {
-  return static_cast<std::uint64_t>(range.offset) +
-             static_cast<std::uint64_t>(range.size) <=
+bool drawPayloadRangeValid(std::size_t payloadSize, DrawPayloadRange range) noexcept {
+  return static_cast<std::uint64_t>(range.offset) + static_cast<std::uint64_t>(range.size) <=
          static_cast<std::uint64_t>(payloadSize);
 }
 
-} // namespace
+}  // namespace
 
 namespace fixture {
 
-void drawRunClear(DrawRunDesc &run) {
+void drawRunClear(DrawRunDesc& run) {
   if (run.scratch_.draws.overflowMode) {
     run.scratch_.draws.overflow.clear();
   } else {
@@ -2923,14 +2714,12 @@ void drawRunClear(DrawRunDesc &run) {
   }
 }
 
-void drawRunReserve(DrawRunDesc &run, std::size_t drawCount,
-                    std::size_t payloadBytes) {
+void drawRunReserve(DrawRunDesc& run, std::size_t drawCount, std::size_t payloadBytes) {
   reserveDrawParams(run.scratch_.draws, drawCount);
   reserveDrawPayload(run.scratch_.payload, payloadBytes);
 }
 
-bool drawRunAppend(DrawRunDesc &run, DrawParam param,
-                   DrawParamPayloadView payload) {
+bool drawRunAppend(DrawRunDesc& run, DrawParam param, DrawParamPayloadView payload) {
   param.userVertexRange = {};
   param.userIndexRange = {};
   param.bindingOverrideRange = {};
@@ -2942,7 +2731,7 @@ bool drawRunAppend(DrawRunDesc &run, DrawParam param,
   return true;
 }
 
-DrawRunView drawRunView(const DrawRunDesc &run) noexcept {
+DrawRunView drawRunView(const DrawRunDesc& run) noexcept {
   return DrawRunView{
       .draws = drawParamStorageSpan(run.scratch_.draws),
       .payloadArena = drawPayloadStorageSpan(run.scratch_.payload),
@@ -2951,51 +2740,46 @@ DrawRunView drawRunView(const DrawRunDesc &run) noexcept {
   };
 }
 
-void drawRunSetUniformPayload(DrawRunDesc &run,
-                              const DrawUniformPayload &payload) noexcept {
+void drawRunSetUniformPayload(DrawRunDesc& run, const DrawUniformPayload& payload) noexcept {
   run.uniforms_ = &payload;
 }
 
-void drawRunSetUniformHandleCandidate(DrawRunDesc &run,
-                                      DrawUniformHandle handle) noexcept {
+void drawRunSetUniformHandleCandidate(DrawRunDesc& run, DrawUniformHandle handle) noexcept {
   run.uniformHandleCandidate_ = handle;
 }
 
-const DrawUniformPayload &
-drawRunUniformPayload(const DrawRunDesc &run) noexcept {
-  DXMT_ASSERT(run.uniforms_ != nullptr &&
-              "draw-run missing uniform payload view");
+const DrawUniformPayload& drawRunUniformPayload(const DrawRunDesc& run) noexcept {
+  DXMT_ASSERT(run.uniforms_ != nullptr && "draw-run missing uniform payload view");
   return *run.uniforms_;
 }
 
-bool drawRunEmpty(const DrawRunDesc &run) noexcept {
+bool drawRunEmpty(const DrawRunDesc& run) noexcept {
   return drawParamStorageSize(run.scratch_.draws) == 0;
 }
 
-std::size_t drawRunDrawCount(const DrawRunDesc &run) noexcept {
+std::size_t drawRunDrawCount(const DrawRunDesc& run) noexcept {
   return drawParamStorageSize(run.scratch_.draws);
 }
 
-std::size_t drawRunPayloadSize(const DrawRunDesc &run) noexcept {
+std::size_t drawRunPayloadSize(const DrawRunDesc& run) noexcept {
   return drawPayloadStorageSize(run.scratch_.payload);
 }
 
-std::span<const DrawParam> drawRunDraws(const DrawRunDesc &run) noexcept {
+std::span<const DrawParam> drawRunDraws(const DrawRunDesc& run) noexcept {
   return drawParamStorageSpan(run.scratch_.draws);
 }
 
-std::span<const u8> drawRunPayloadArena(const DrawRunDesc &run) noexcept {
+std::span<const u8> drawRunPayloadArena(const DrawRunDesc& run) noexcept {
   return drawPayloadStorageSpan(run.scratch_.payload);
 }
 
-std::span<const u8> drawRunPayloadBytes(const DrawRunDesc &run,
-                                        DrawPayloadRange range) noexcept {
+std::span<const u8> drawRunPayloadBytes(const DrawRunDesc& run, DrawPayloadRange range) noexcept {
   return core::drawRunPayloadBytes(range, drawRunPayloadArena(run));
 }
 
-bool drawRunValidate(const DrawRunDesc &run) noexcept {
+bool drawRunValidate(const DrawRunDesc& run) noexcept {
   const auto payloadSize = drawRunPayloadSize(run);
-  for (const auto &param : drawRunDraws(run)) {
+  for (const auto& param : drawRunDraws(run)) {
     if (!drawPayloadRangeValid(payloadSize, param.userVertexRange) ||
         !drawPayloadRangeValid(payloadSize, param.userIndexRange) ||
         !drawPayloadRangeValid(payloadSize, param.bindingOverrideRange) ||
@@ -3006,22 +2790,20 @@ bool drawRunValidate(const DrawRunDesc &run) noexcept {
   return true;
 }
 
-} // namespace fixture
+}  // namespace fixture
 
-DrawParamPayloadView
-drawPayloadAt(std::span<const DrawParamPayloadView> payloads,
-              std::size_t index) {
+DrawParamPayloadView drawPayloadAt(std::span<const DrawParamPayloadView> payloads,
+                                   std::size_t index) {
   if (index < payloads.size()) {
     return payloads[index];
   }
   return {};
 }
 
-bool drawRunUsesBoundIndexBuffer(
-    std::span<const DrawParam> draws,
-    std::span<const DrawParamPayloadView> payloads) {
+bool drawRunUsesBoundIndexBuffer(std::span<const DrawParam> draws,
+                                 std::span<const DrawParamPayloadView> payloads) {
   for (std::size_t i = 0; i < draws.size(); ++i) {
-    const auto &draw = draws[i];
+    const auto& draw = draws[i];
     if (draw.indexed && drawPayloadAt(payloads, i).userIndexData.empty()) {
       return true;
     }
@@ -3030,56 +2812,38 @@ bool drawRunUsesBoundIndexBuffer(
 }
 
 bool drawStateInvalidationIsBindingOnly(u32 reasonMask) noexcept {
-  constexpr u32 kBindingOnlyMask =
-      DrawStateInvalidationDrawPacket |
-      DrawStateInvalidationStream |
-      DrawStateInvalidationIndexBuffer;
-  return reasonMask != DrawStateInvalidationUnknown &&
-         (reasonMask & ~kBindingOnlyMask) == 0;
+  constexpr u32 kBindingOnlyMask = DrawStateInvalidationDrawPacket | DrawStateInvalidationStream |
+                                   DrawStateInvalidationIndexBuffer;
+  return reasonMask != DrawStateInvalidationUnknown && (reasonMask & ~kBindingOnlyMask) == 0;
 }
 
 bool drawStateInvalidationAffectsUniformNonConstants(u32 reasonMask) noexcept {
   constexpr u32 kNonConstantMask =
-      DrawStateInvalidationMutableState |
-      DrawStateInvalidationRenderState |
-      DrawStateInvalidationFfpState |
-      DrawStateInvalidationClipPlane |
-      DrawStateInvalidationStateBlock |
-      DrawStateInvalidationReset |
-      DrawStateInvalidationSwapChain;
-  return reasonMask == DrawStateInvalidationUnknown ||
-         (reasonMask & kNonConstantMask) != 0;
+      DrawStateInvalidationMutableState | DrawStateInvalidationRenderState |
+      DrawStateInvalidationFfpState | DrawStateInvalidationClipPlane |
+      DrawStateInvalidationStateBlock | DrawStateInvalidationReset | DrawStateInvalidationSwapChain;
+  return reasonMask == DrawStateInvalidationUnknown || (reasonMask & kNonConstantMask) != 0;
 }
 
 bool drawStateInvalidationMayAffectShaderConstants(u32 reasonMask) noexcept {
-  constexpr u32 kShaderConstantMask =
-      DrawStateInvalidationMutableState |
-      DrawStateInvalidationStateBlock |
-      DrawStateInvalidationReset;
-  return reasonMask == DrawStateInvalidationUnknown ||
-         (reasonMask & kShaderConstantMask) != 0;
+  constexpr u32 kShaderConstantMask = DrawStateInvalidationMutableState |
+                                      DrawStateInvalidationStateBlock | DrawStateInvalidationReset;
+  return reasonMask == DrawStateInvalidationUnknown || (reasonMask & kShaderConstantMask) != 0;
 }
 
 bool drawStateInvalidationAffectsShaderLayout(u32 reasonMask) noexcept {
   constexpr u32 kShaderLayoutMask =
-      DrawStateInvalidationMutableState |
-      DrawStateInvalidationRenderState |
-      DrawStateInvalidationTexture |
-      DrawStateInvalidationFvfVdecl |
-      DrawStateInvalidationShader |
-      DrawStateInvalidationFfpState |
-      DrawStateInvalidationClipPlane |
-      DrawStateInvalidationStateBlock |
-      DrawStateInvalidationReset |
-      DrawStateInvalidationSwapChain |
-      DrawStateInvalidationTextureStageState;
-  return reasonMask == DrawStateInvalidationUnknown ||
-         (reasonMask & kShaderLayoutMask) != 0;
+      DrawStateInvalidationMutableState | DrawStateInvalidationRenderState |
+      DrawStateInvalidationTexture | DrawStateInvalidationFvfVdecl | DrawStateInvalidationShader |
+      DrawStateInvalidationFfpState | DrawStateInvalidationClipPlane |
+      DrawStateInvalidationStateBlock | DrawStateInvalidationReset |
+      DrawStateInvalidationSwapChain | DrawStateInvalidationTextureStageState;
+  return reasonMask == DrawStateInvalidationUnknown || (reasonMask & kShaderLayoutMask) != 0;
 }
 
-HResult Device::submitDrawRunInternalFromState(
-    DeviceState baseState, std::span<const DrawParam> draws,
-    std::span<const DrawParamPayloadView> payloads) {
+HResult Device::submitDrawRunInternalFromState(DeviceState baseState,
+                                               std::span<const DrawParam> draws,
+                                               std::span<const DrawParamPayloadView> payloads) {
   if (draws.empty()) {
     return D3D_OK;
   }
@@ -3089,19 +2853,16 @@ HResult Device::submitDrawRunInternalFromState(
   auto shaderLayout = makeDrawShaderLayoutContextFromState(baseState);
   DrawUniformPayloadHashes uniformHashes{};
   auto uniforms =
-      makeDrawUniformPayloadFromState(baseState, shaderLayout.clipPlaneMask,
-                                      &uniformHashes,
-                                      /*recordSnapshotPerf=*/false,
-                                      &shaderLayout);
+      makeDrawUniformPayloadFromState(baseState, shaderLayout.clipPlaneMask, &uniformHashes,
+                                      /*recordSnapshotPerf=*/false, &shaderLayout);
   const auto viewport = makeViewportScissorFromState(baseState);
   auto hot = makeFlatDrawStateRecordFromState(
-      baseState, shaderLayout,
-      FlatDrawStateUniformInputs{.hashes = &uniformHashes}, viewport);
-  auto debug = makeDrawDebugSnapshot(
-      DrawCallArgs{draws.front().primitiveType, draws.front().primitiveCount,
-                   draws.front().startVertex, draws.front().baseVertexIndex,
-                   draws.front().startIndex, draws.front().indexType},
-      hot);
+      baseState, shaderLayout, FlatDrawStateUniformInputs{.hashes = &uniformHashes}, viewport);
+  auto debug =
+      makeDrawDebugSnapshot(DrawCallArgs{draws.front().primitiveType, draws.front().primitiveCount,
+                                         draws.front().startVertex, draws.front().baseVertexIndex,
+                                         draws.front().startIndex, draws.front().indexType},
+                            hot);
   CanonicalDrawState state{
       std::move(hot),
       std::move(shaderLayout),
@@ -3111,17 +2872,16 @@ HResult Device::submitDrawRunInternalFromState(
 }
 
 void Device::invalidateDrawStateCache(u32 reasonMask) noexcept {
-  invalidateDrawStateCacheImpl(
-      reasonMask, drawStateInvalidationAffectsUniformNonConstants(reasonMask));
+  invalidateDrawStateCacheImpl(reasonMask,
+                               drawStateInvalidationAffectsUniformNonConstants(reasonMask));
 }
 
 void Device::invalidateDrawRenderStateCache(u32 key) noexcept {
   invalidateDrawStateCacheImpl(DrawStateInvalidationRenderState,
-      dxmt9::d3d9::renderStateAffectsNonconstantUniform(key));
+                               dxmt9::d3d9::renderStateAffectsNonconstantUniform(key));
 }
 
-void Device::invalidateDrawStateCacheImpl(
-    u32 reasonMask, bool affectsNonconstantUniform) noexcept {
+void Device::invalidateDrawStateCacheImpl(u32 reasonMask, bool affectsNonconstantUniform) noexcept {
   if (reasonMask == DrawStateInvalidationUnknown) {
     drawStateInvalidationReasonMask_ = DrawStateInvalidationUnknown;
   } else {
@@ -3153,7 +2913,7 @@ namespace {
 
 template <std::size_t FloatCount>
 void invalidateShaderConstantHashIndex(
-    detail::ShaderConstantHashIndex<FloatCount> &index) noexcept {
+    detail::ShaderConstantHashIndex<FloatCount>& index) noexcept {
   index.valid = false;
   index.generation = 0;
   index.floatDirty = {};
@@ -3161,15 +2921,14 @@ void invalidateShaderConstantHashIndex(
   index.boolDirty = {};
 }
 
-void markShaderConstantHashDirtyRange(
-    detail::ShaderConstantHashDirtyRange &range,
-    u32 start, u32 count, std::size_t limit) noexcept {
+void markShaderConstantHashDirtyRange(detail::ShaderConstantHashDirtyRange& range, u32 start,
+                                      u32 count, std::size_t limit) noexcept {
   if (count == 0 || start >= limit) {
     return;
   }
   const auto begin = static_cast<u16>(start);
-  const auto end = static_cast<u16>(std::min<std::uint64_t>(
-      static_cast<std::uint64_t>(start) + count, limit));
+  const auto end =
+      static_cast<u16>(std::min<std::uint64_t>(static_cast<std::uint64_t>(start) + count, limit));
   if (!range.dirty) {
     range.begin = begin;
     range.end = end;
@@ -3181,12 +2940,11 @@ void markShaderConstantHashDirtyRange(
 }
 
 template <std::size_t FloatCount>
-bool markShaderConstantHashIndexDirty(
-    detail::ShaderConstantHashIndex<FloatCount> &index,
-    detail::ShaderConstantRegisterClass registerClass,
-    u32 start, u32 count) noexcept {
+bool markShaderConstantHashIndexDirty(detail::ShaderConstantHashIndex<FloatCount>& index,
+                                      detail::ShaderConstantRegisterClass registerClass, u32 start,
+                                      u32 count) noexcept {
   std::size_t limit = 0;
-  detail::ShaderConstantHashDirtyRange *range = nullptr;
+  detail::ShaderConstantHashDirtyRange* range = nullptr;
   switch (registerClass) {
     case detail::ShaderConstantRegisterClass::Float:
       limit = FloatCount;
@@ -3208,7 +2966,7 @@ bool markShaderConstantHashIndexDirty(
   return true;
 }
 
-} // namespace
+}  // namespace
 
 void Device::invalidateDrawShaderConstantsCache() noexcept {
   bumpGeneration(drawUniformGeneration_);
@@ -3231,10 +2989,9 @@ void Device::invalidateDrawPixelShaderConstantsCache() noexcept {
 }
 
 void Device::invalidateDrawVertexShaderConstantsCacheRange(
-    detail::ShaderConstantRegisterClass registerClass,
-    u32 start, u32 count) noexcept {
-  if (!markShaderConstantHashIndexDirty(
-          drawVertexShaderConstantHashIndex_, registerClass, start, count)) {
+    detail::ShaderConstantRegisterClass registerClass, u32 start, u32 count) noexcept {
+  if (!markShaderConstantHashIndexDirty(drawVertexShaderConstantHashIndex_, registerClass, start,
+                                        count)) {
     return;
   }
   bumpGeneration(drawUniformGeneration_);
@@ -3242,55 +2999,48 @@ void Device::invalidateDrawVertexShaderConstantsCacheRange(
 }
 
 void Device::invalidateDrawPixelShaderConstantsCacheRange(
-    detail::ShaderConstantRegisterClass registerClass,
-    u32 start, u32 count) noexcept {
-  if (!markShaderConstantHashIndexDirty(
-          drawPixelShaderConstantHashIndex_, registerClass, start, count)) {
+    detail::ShaderConstantRegisterClass registerClass, u32 start, u32 count) noexcept {
+  if (!markShaderConstantHashIndexDirty(drawPixelShaderConstantHashIndex_, registerClass, start,
+                                        count)) {
     return;
   }
   bumpGeneration(drawUniformGeneration_);
   bumpGeneration(drawPixelShaderConstantGeneration_);
 }
 
-DeviceState &Device::mutableVertexShaderFloatConstantsState(
-    u32 start, u32 count) noexcept {
-  invalidateDrawVertexShaderConstantsCacheRange(
-      detail::ShaderConstantRegisterClass::Float, start, count);
+DeviceState& Device::mutableVertexShaderFloatConstantsState(u32 start, u32 count) noexcept {
+  invalidateDrawVertexShaderConstantsCacheRange(detail::ShaderConstantRegisterClass::Float, start,
+                                                count);
   return state_;
 }
 
-DeviceState &Device::mutableVertexShaderIntConstantsState(
-    u32 start, u32 count) noexcept {
-  invalidateDrawVertexShaderConstantsCacheRange(
-      detail::ShaderConstantRegisterClass::Int, start, count);
+DeviceState& Device::mutableVertexShaderIntConstantsState(u32 start, u32 count) noexcept {
+  invalidateDrawVertexShaderConstantsCacheRange(detail::ShaderConstantRegisterClass::Int, start,
+                                                count);
   return state_;
 }
 
-DeviceState &Device::mutableVertexShaderBoolConstantsState(
-    u32 start, u32 count) noexcept {
-  invalidateDrawVertexShaderConstantsCacheRange(
-      detail::ShaderConstantRegisterClass::Bool, start, count);
+DeviceState& Device::mutableVertexShaderBoolConstantsState(u32 start, u32 count) noexcept {
+  invalidateDrawVertexShaderConstantsCacheRange(detail::ShaderConstantRegisterClass::Bool, start,
+                                                count);
   return state_;
 }
 
-DeviceState &Device::mutablePixelShaderFloatConstantsState(
-    u32 start, u32 count) noexcept {
-  invalidateDrawPixelShaderConstantsCacheRange(
-      detail::ShaderConstantRegisterClass::Float, start, count);
+DeviceState& Device::mutablePixelShaderFloatConstantsState(u32 start, u32 count) noexcept {
+  invalidateDrawPixelShaderConstantsCacheRange(detail::ShaderConstantRegisterClass::Float, start,
+                                               count);
   return state_;
 }
 
-DeviceState &Device::mutablePixelShaderIntConstantsState(
-    u32 start, u32 count) noexcept {
-  invalidateDrawPixelShaderConstantsCacheRange(
-      detail::ShaderConstantRegisterClass::Int, start, count);
+DeviceState& Device::mutablePixelShaderIntConstantsState(u32 start, u32 count) noexcept {
+  invalidateDrawPixelShaderConstantsCacheRange(detail::ShaderConstantRegisterClass::Int, start,
+                                               count);
   return state_;
 }
 
-DeviceState &Device::mutablePixelShaderBoolConstantsState(
-    u32 start, u32 count) noexcept {
-  invalidateDrawPixelShaderConstantsCacheRange(
-      detail::ShaderConstantRegisterClass::Bool, start, count);
+DeviceState& Device::mutablePixelShaderBoolConstantsState(u32 start, u32 count) noexcept {
+  invalidateDrawPixelShaderConstantsCacheRange(detail::ShaderConstantRegisterClass::Bool, start,
+                                               count);
   return state_;
 }
 
@@ -3301,61 +3051,47 @@ void Device::invalidateDrawUniformNonConstantCache() noexcept {
 void Device::invalidateDrawFlatStateSetCache(u32 reasonMask) noexcept {
   const bool broad =
       reasonMask == DrawStateInvalidationUnknown ||
-      (reasonMask & (DrawStateInvalidationMutableState |
-                     DrawStateInvalidationStateBlock |
+      (reasonMask & (DrawStateInvalidationMutableState | DrawStateInvalidationStateBlock |
                      DrawStateInvalidationReset)) != 0;
   const bool hasSpecificStageSampler =
-      (reasonMask & (DrawStateInvalidationTextureStageState |
-                     DrawStateInvalidationSamplerState)) != 0;
+      (reasonMask & (DrawStateInvalidationTextureStageState | DrawStateInvalidationSamplerState)) !=
+      0;
   const bool aggregateStageSamplerOnly =
-      !hasSpecificStageSampler &&
-      (reasonMask & DrawStateInvalidationTextureStageSampler) != 0;
+      !hasSpecificStageSampler && (reasonMask & DrawStateInvalidationTextureStageSampler) != 0;
 
   if (broad || (reasonMask & DrawStateInvalidationRenderState) != 0) {
     bumpGeneration(drawRenderStateFlatGeneration_);
   }
-  if (broad ||
-      aggregateStageSamplerOnly ||
+  if (broad || aggregateStageSamplerOnly ||
       (reasonMask & DrawStateInvalidationTextureStageState) != 0) {
     bumpGeneration(drawTextureStageStateFlatGeneration_);
   }
-  if (broad ||
-      aggregateStageSamplerOnly ||
-      (reasonMask & DrawStateInvalidationSamplerState) != 0) {
+  if (broad || aggregateStageSamplerOnly || (reasonMask & DrawStateInvalidationSamplerState) != 0) {
     bumpGeneration(drawSamplerStateFlatGeneration_);
   }
 }
 
-const Device::CachedBaseDrawState &
-Device::cachedBaseDrawState(bool includeIndexBuffer) {
-  auto &cache =
-      includeIndexBuffer ? drawStateCacheWithIndex_ : drawStateCacheNoIndex_;
-  const auto vertexConstantGeneration =
-      drawVertexShaderConstantGeneration_;
-  const auto pixelConstantGeneration =
-      drawPixelShaderConstantGeneration_;
-  auto *vertexConstantHashIndex = &drawVertexShaderConstantHashIndex_;
-  auto *pixelConstantHashIndex = &drawPixelShaderConstantHashIndex_;
+const Device::CachedBaseDrawState& Device::cachedBaseDrawState(bool includeIndexBuffer) {
+  auto& cache = includeIndexBuffer ? drawStateCacheWithIndex_ : drawStateCacheNoIndex_;
+  const auto vertexConstantGeneration = drawVertexShaderConstantGeneration_;
+  const auto pixelConstantGeneration = drawPixelShaderConstantGeneration_;
+  auto* vertexConstantHashIndex = &drawVertexShaderConstantHashIndex_;
+  auto* pixelConstantHashIndex = &drawPixelShaderConstantHashIndex_;
   const auto refreshUniforms = [&]() {
     const bool reuseVertexConstants =
-        cache.vertexShaderConstantGeneration ==
-        drawVertexShaderConstantGeneration_;
+        cache.vertexShaderConstantGeneration == drawVertexShaderConstantGeneration_;
     const bool reusePixelConstants =
-        cache.pixelShaderConstantGeneration ==
-        drawPixelShaderConstantGeneration_;
+        cache.pixelShaderConstantGeneration == drawPixelShaderConstantGeneration_;
     {
-      PerfScope uniformBuildScope(
-          dxmt9::perf::countD3D9SnapshotCacheUniformBuildCpuTime);
+      PerfScope uniformBuildScope(dxmt9::perf::countD3D9SnapshotCacheUniformBuildCpuTime);
       refreshDrawUniformPayloadShaderConstantsFromState(
           state_, cache.uniforms, cache.uniformHashes, cache.shaderLayout,
-          /*recordSnapshotPerf=*/true, reuseVertexConstants,
-          reusePixelConstants, vertexConstantGeneration,
-          pixelConstantGeneration, vertexConstantHashIndex,
+          /*recordSnapshotPerf=*/true, reuseVertexConstants, reusePixelConstants,
+          vertexConstantGeneration, pixelConstantGeneration, vertexConstantHashIndex,
           pixelConstantHashIndex);
     }
     {
-      PerfScope uniformHashScope(
-          dxmt9::perf::countD3D9SnapshotCacheUniformHashCpuTime);
+      PerfScope uniformHashScope(dxmt9::perf::countD3D9SnapshotCacheUniformHashCpuTime);
       applyDrawUniformPayloadHashes(cache.hot, cache.uniformHashes);
     }
     cache.uniformFixedPayload = makeDrawUniformFixedPayload(cache.uniforms);
@@ -3369,36 +3105,29 @@ Device::cachedBaseDrawState(bool includeIndexBuffer) {
   };
   if (cache.valid && cache.generation == drawStateGeneration_) {
     PerfScope hitScope(dxmt9::perf::countD3D9SnapshotCacheHitCpuTime);
-    PerfScope directHitScope(
-        dxmt9::perf::countD3D9SnapshotCacheDirectHitCpuTime);
+    PerfScope directHitScope(dxmt9::perf::countD3D9SnapshotCacheDirectHitCpuTime);
     dxmt9::perf::countD3D9DrawStateCacheLookup(/*hit=*/true, includeIndexBuffer);
-    dxmt9::perf::countD3D9DrawStateCacheDirectLookup(/*hit=*/true,
-                                                     includeIndexBuffer);
+    dxmt9::perf::countD3D9DrawStateCacheDirectLookup(/*hit=*/true, includeIndexBuffer);
     if (cache.uniformGeneration != drawUniformGeneration_) {
       dxmt9::perf::countD3D9DrawStateCacheUniformRefresh();
-      PerfScope uniformRefreshScope(
-          dxmt9::perf::countD3D9SnapshotCacheUniformRefreshCpuTime);
+      PerfScope uniformRefreshScope(dxmt9::perf::countD3D9SnapshotCacheUniformRefreshCpuTime);
       refreshUniforms();
     }
     return cache;
   }
   {
     PerfScope missScope(dxmt9::perf::countD3D9SnapshotCacheMissCpuTime);
-    PerfScope directMissScope(
-        dxmt9::perf::countD3D9SnapshotCacheDirectMissCpuTime);
+    PerfScope directMissScope(dxmt9::perf::countD3D9SnapshotCacheDirectMissCpuTime);
     dxmt9::perf::countD3D9DrawStateCacheLookup(/*hit=*/false, includeIndexBuffer);
-    dxmt9::perf::countD3D9DrawStateCacheDirectLookup(/*hit=*/false,
-                                                     includeIndexBuffer);
-    dxmt9::perf::countD3D9DrawStateCacheMissReason(
-        drawStateInvalidationReasonMask_);
+    dxmt9::perf::countD3D9DrawStateCacheDirectLookup(/*hit=*/false, includeIndexBuffer);
+    dxmt9::perf::countD3D9DrawStateCacheMissReason(drawStateInvalidationReasonMask_);
 
     DeviceState baseState = state_;
     if (!includeIndexBuffer) {
       baseState.indexBuffer.reset();
     }
     const bool hadCachedState = cache.valid;
-    const bool observeSemanticMiss =
-        hadCachedState && batchMissSemanticReuseProbeEnabled();
+    const bool observeSemanticMiss = hadCachedState && batchMissSemanticReuseProbeEnabled();
     FlatDrawStateKey previousSemanticKey{};
     DrawShaderLayoutContext previousSemanticShaderLayout{};
     dxmt9::d3d9::SnapshotMissUniformGenerations previousSemanticGenerations{};
@@ -3413,46 +3142,35 @@ Device::cachedBaseDrawState(bool includeIndexBuffer) {
       };
       previousSemanticUniformPayloadHash = cache.uniformPayloadHash;
     }
-    const auto previousVertexConstantGeneration =
-        cache.vertexShaderConstantGeneration;
-    const auto previousPixelConstantGeneration =
-        cache.pixelShaderConstantGeneration;
-    const auto previousVertexConstantUsage =
-        cache.shaderLayout.vertexConstantUsage;
-    const auto previousPixelConstantUsage =
-        cache.shaderLayout.pixelConstantUsage;
+    const auto previousVertexConstantGeneration = cache.vertexShaderConstantGeneration;
+    const auto previousPixelConstantGeneration = cache.pixelShaderConstantGeneration;
+    const auto previousVertexConstantUsage = cache.shaderLayout.vertexConstantUsage;
+    const auto previousPixelConstantUsage = cache.shaderLayout.pixelConstantUsage;
     {
-      PerfScope shaderLayoutScope(
-          dxmt9::perf::countD3D9SnapshotCacheMissShaderLayoutCpuTime);
+      PerfScope shaderLayoutScope(dxmt9::perf::countD3D9SnapshotCacheMissShaderLayoutCpuTime);
       PerfScope directShaderLayoutScope(
           dxmt9::perf::countD3D9SnapshotCacheDirectMissShaderLayoutCpuTime);
       cache.shaderLayout = makeDrawShaderLayoutContextFromState(baseState);
     }
     const bool reuseVertexConstantsHash =
-        hadCachedState &&
-        previousVertexConstantGeneration == drawVertexShaderConstantGeneration_ &&
+        hadCachedState && previousVertexConstantGeneration == drawVertexShaderConstantGeneration_ &&
         previousVertexConstantUsage == cache.shaderLayout.vertexConstantUsage;
     const bool reusePixelConstantsHash =
-        hadCachedState &&
-        previousPixelConstantGeneration == drawPixelShaderConstantGeneration_ &&
+        hadCachedState && previousPixelConstantGeneration == drawPixelShaderConstantGeneration_ &&
         previousPixelConstantUsage == cache.shaderLayout.pixelConstantUsage;
-    const DrawUniformPayloadHashes *reusableShaderConstantHashes =
-        (reuseVertexConstantsHash || reusePixelConstantsHash)
-            ? &cache.uniformHashes
-            : nullptr;
+    const DrawUniformPayloadHashes* reusableShaderConstantHashes =
+        (reuseVertexConstantsHash || reusePixelConstantsHash) ? &cache.uniformHashes : nullptr;
     DrawUniformPayloadHashes uniformHashes{};
     {
-      PerfScope uniformBuildScope(
-          dxmt9::perf::countD3D9SnapshotCacheMissUniformBuildCpuTime);
+      PerfScope uniformBuildScope(dxmt9::perf::countD3D9SnapshotCacheMissUniformBuildCpuTime);
       PerfScope directUniformBuildScope(
           dxmt9::perf::countD3D9SnapshotCacheDirectMissUniformBuildCpuTime);
       cache.uniforms = makeDrawUniformPayloadFromState(
           baseState, cache.shaderLayout.clipPlaneMask, &uniformHashes,
           /*recordSnapshotPerf=*/true, &cache.shaderLayout,
           /*reusableNonConstantHashes=*/nullptr, reusableShaderConstantHashes,
-          reuseVertexConstantsHash, reusePixelConstantsHash,
-          vertexConstantGeneration, pixelConstantGeneration,
-          vertexConstantHashIndex, pixelConstantHashIndex);
+          reuseVertexConstantsHash, reusePixelConstantsHash, vertexConstantGeneration,
+          pixelConstantGeneration, vertexConstantHashIndex, pixelConstantHashIndex);
       cache.uniformHashes = uniformHashes;
       cache.uniformFixedPayload = makeDrawUniformFixedPayload(cache.uniforms);
       cache.uniformPayloadHash = cache.uniforms.hash;
@@ -3461,14 +3179,12 @@ Device::cachedBaseDrawState(bool includeIndexBuffer) {
       cache.uniformFixedPayloadValid = true;
     }
     {
-      PerfScope hotBuildScope(
-          dxmt9::perf::countD3D9SnapshotCacheMissHotBuildCpuTime);
-      PerfScope directHotBuildScope(
-          dxmt9::perf::countD3D9SnapshotCacheDirectMissHotBuildCpuTime);
+      PerfScope hotBuildScope(dxmt9::perf::countD3D9SnapshotCacheMissHotBuildCpuTime);
+      PerfScope directHotBuildScope(dxmt9::perf::countD3D9SnapshotCacheDirectMissHotBuildCpuTime);
       const auto viewport = makeViewportScissorFromState(baseState);
       cache.hot = makeFlatDrawStateRecordFromState(
-          baseState, cache.shaderLayout,
-          FlatDrawStateUniformInputs{.hashes = &uniformHashes}, viewport);
+          baseState, cache.shaderLayout, FlatDrawStateUniformInputs{.hashes = &uniformHashes},
+          viewport);
     }
     cache.generation = drawStateGeneration_;
     cache.shaderLayoutGeneration = drawShaderLayoutGeneration_;
@@ -3482,8 +3198,8 @@ Device::cachedBaseDrawState(bool includeIndexBuffer) {
     cache.valid = true;
     if (observeSemanticMiss) {
       const auto comparison = dxmt9::d3d9::compareSnapshotMissSemantics(
-          previousSemanticShaderLayout, cache.shaderLayout, previousSemanticKey,
-          cache.hot.key, previousSemanticGenerations,
+          previousSemanticShaderLayout, cache.shaderLayout, previousSemanticKey, cache.hot.key,
+          previousSemanticGenerations,
           dxmt9::d3d9::SnapshotMissUniformGenerations{
               .aggregate = cache.uniformGeneration,
               .vertexConstants = cache.vertexShaderConstantGeneration,
@@ -3500,50 +3216,40 @@ Device::cachedBaseDrawState(bool includeIndexBuffer) {
   return cache;
 }
 
-const Device::CachedBaseDrawState &
-Device::cachedBaseDrawStateForSubmissionBatch() {
-  auto &cache = drawStateCacheBindingAgnostic_;
-  const auto vertexConstantGeneration =
-      drawVertexShaderConstantGeneration_;
-  const auto pixelConstantGeneration =
-      drawPixelShaderConstantGeneration_;
-  auto *vertexConstantHashIndex = &drawVertexShaderConstantHashIndex_;
-  auto *pixelConstantHashIndex = &drawPixelShaderConstantHashIndex_;
+const Device::CachedBaseDrawState& Device::cachedBaseDrawStateForSubmissionBatch() {
+  auto& cache = drawStateCacheBindingAgnostic_;
+  const auto vertexConstantGeneration = drawVertexShaderConstantGeneration_;
+  const auto pixelConstantGeneration = drawPixelShaderConstantGeneration_;
+  auto* vertexConstantHashIndex = &drawVertexShaderConstantHashIndex_;
+  auto* pixelConstantHashIndex = &drawPixelShaderConstantHashIndex_;
   const auto refreshBindingLayout = [&]() {
     refreshShaderLayoutExtraStreamStrides(cache.shaderLayout, state_);
   };
   const auto refreshUniforms = [&]() {
     const bool reuseVertexConstants =
-        cache.vertexShaderConstantGeneration ==
-        drawVertexShaderConstantGeneration_;
+        cache.vertexShaderConstantGeneration == drawVertexShaderConstantGeneration_;
     const bool reusePixelConstants =
-        cache.pixelShaderConstantGeneration ==
-        drawPixelShaderConstantGeneration_;
+        cache.pixelShaderConstantGeneration == drawPixelShaderConstantGeneration_;
     {
       if (!cache.fullUniformsValid) {
         DrawUniformPayloadHashes uniformHashes{};
         {
-          PerfScope uniformBuildScope(
-              dxmt9::perf::countD3D9SnapshotCacheUniformBuildCpuTime);
+          PerfScope uniformBuildScope(dxmt9::perf::countD3D9SnapshotCacheUniformBuildCpuTime);
           cache.uniforms = makeDrawUniformPayloadFromState(
               state_, cache.shaderLayout.clipPlaneMask, &uniformHashes,
               /*recordSnapshotPerf=*/true, &cache.shaderLayout,
-              cache.uniformFixedPayloadValid ? &cache.uniformHashes : nullptr,
-              &cache.uniformHashes, reuseVertexConstants,
-              reusePixelConstants, vertexConstantGeneration,
-              pixelConstantGeneration, vertexConstantHashIndex,
-              pixelConstantHashIndex);
+              cache.uniformFixedPayloadValid ? &cache.uniformHashes : nullptr, &cache.uniformHashes,
+              reuseVertexConstants, reusePixelConstants, vertexConstantGeneration,
+              pixelConstantGeneration, vertexConstantHashIndex, pixelConstantHashIndex);
         }
         cache.uniformHashes = uniformHashes;
       } else {
         {
-          PerfScope uniformBuildScope(
-              dxmt9::perf::countD3D9SnapshotCacheUniformBuildCpuTime);
+          PerfScope uniformBuildScope(dxmt9::perf::countD3D9SnapshotCacheUniformBuildCpuTime);
           refreshDrawUniformPayloadShaderConstantsFromState(
               state_, cache.uniforms, cache.uniformHashes, cache.shaderLayout,
-              /*recordSnapshotPerf=*/true, reuseVertexConstants,
-              reusePixelConstants, vertexConstantGeneration,
-              pixelConstantGeneration, vertexConstantHashIndex,
+              /*recordSnapshotPerf=*/true, reuseVertexConstants, reusePixelConstants,
+              vertexConstantGeneration, pixelConstantGeneration, vertexConstantHashIndex,
               pixelConstantHashIndex);
         }
       }
@@ -3554,8 +3260,7 @@ Device::cachedBaseDrawStateForSubmissionBatch() {
       cache.uniformFixedPayloadValid = true;
     }
     {
-      PerfScope uniformHashScope(
-          dxmt9::perf::countD3D9SnapshotCacheUniformHashCpuTime);
+      PerfScope uniformHashScope(dxmt9::perf::countD3D9SnapshotCacheUniformHashCpuTime);
       applyDrawUniformPayloadHashes(cache.hot, cache.uniformHashes);
       clearDrawStateBindingFields(cache.hot);
     }
@@ -3565,10 +3270,9 @@ Device::cachedBaseDrawStateForSubmissionBatch() {
   };
   if (cache.valid && cache.generation == drawStableStateGeneration_) {
     PerfScope hitScope(dxmt9::perf::countD3D9SnapshotCacheHitCpuTime);
-    PerfScope batchHitScope(
-        dxmt9::perf::countD3D9SnapshotCacheBatchHitCpuTime);
+    PerfScope batchHitScope(dxmt9::perf::countD3D9SnapshotCacheBatchHitCpuTime);
     dxmt9::perf::countD3D9DrawStateCacheLookup(/*hit=*/true,
-                                                /*includeIndexBuffer=*/false);
+                                               /*includeIndexBuffer=*/false);
     dxmt9::perf::countD3D9DrawStateCacheBatchLookup(/*hit=*/true);
     // Debug cross-check for the same-generation trust chain: a hit must mean
     // the cached snapshot still matches the live DeviceState. A stale hit
@@ -3589,8 +3293,7 @@ Device::cachedBaseDrawStateForSubmissionBatch() {
     {
       const auto staleShader = [](const ShaderRef& live, const ShaderRef& cached) {
         if (live.kind == ShaderRef::Kind::Bytecode) {
-          return cached.kind != ShaderRef::Kind::Bytecode ||
-                 !(cached.bytecode == live.bytecode);
+          return cached.kind != ShaderRef::Kind::Bytecode || !(cached.bytecode == live.bytecode);
         }
         return cached.kind == ShaderRef::Kind::Bytecode;
       };
@@ -3603,55 +3306,44 @@ Device::cachedBaseDrawStateForSubmissionBatch() {
       drawStateInvalidationReasonMask_ = DrawStateInvalidationUnknown;
     }
     {
-      PerfScope bindingLayoutScope(
-          dxmt9::perf::countD3D9SnapshotCacheBindingLayoutCpuTime);
+      PerfScope bindingLayoutScope(dxmt9::perf::countD3D9SnapshotCacheBindingLayoutCpuTime);
       refreshBindingLayout();
     }
-    if (cache.uniformGeneration != drawUniformGeneration_ ||
-        !cache.fullUniformsValid) {
+    if (cache.uniformGeneration != drawUniformGeneration_ || !cache.fullUniformsValid) {
       dxmt9::perf::countD3D9DrawStateCacheUniformRefresh();
-      PerfScope uniformRefreshScope(
-          dxmt9::perf::countD3D9SnapshotCacheUniformRefreshCpuTime);
+      PerfScope uniformRefreshScope(dxmt9::perf::countD3D9SnapshotCacheUniformRefreshCpuTime);
       refreshUniforms();
     }
     return cache;
   }
   {
     PerfScope missScope(dxmt9::perf::countD3D9SnapshotCacheMissCpuTime);
-    PerfScope batchMissScope(
-        dxmt9::perf::countD3D9SnapshotCacheBatchMissCpuTime);
+    PerfScope batchMissScope(dxmt9::perf::countD3D9SnapshotCacheBatchMissCpuTime);
     dxmt9::perf::countD3D9DrawStateCacheLookup(/*hit=*/false,
-                                                /*includeIndexBuffer=*/false);
+                                               /*includeIndexBuffer=*/false);
     dxmt9::perf::countD3D9DrawStateCacheBatchLookup(/*hit=*/false);
     const u32 invalidationReasonMask = drawStateInvalidationReasonMask_;
     dxmt9::perf::countD3D9DrawStateCacheMissReason(invalidationReasonMask);
-    dxmt9::perf::countD3D9DrawStateCacheBatchMissReason(
-        invalidationReasonMask);
+    dxmt9::perf::countD3D9DrawStateCacheBatchMissReason(invalidationReasonMask);
     const bool hadCachedState = cache.valid;
     const bool observeStateBlockEffect =
         stateBlockSnapshotEffectObserverEnabled() && hadCachedState &&
         (invalidationReasonMask & DrawStateInvalidationStateBlock) != 0;
-    dxmt9::d3d9::StateBlockSnapshotEffectBaseline* previousStateBlockEffect =
-        nullptr;
+    dxmt9::d3d9::StateBlockSnapshotEffectBaseline* previousStateBlockEffect = nullptr;
     if (observeStateBlockEffect) {
-      previousStateBlockEffect =
-          dxmt9::d3d9::captureStateBlockSnapshotEffectBaseline(
-              cache.shaderLayout, cache.hot.key,
-              dxmt9::d3d9::SnapshotMissUniformGenerations{
-                  .aggregate = cache.uniformGeneration,
-                  .vertexConstants = cache.vertexShaderConstantGeneration,
-                  .pixelConstants = cache.pixelShaderConstantGeneration,
-              },
-              cache.uniformPayloadHash);
+      previousStateBlockEffect = dxmt9::d3d9::captureStateBlockSnapshotEffectBaseline(
+          cache.shaderLayout, cache.hot.key,
+          dxmt9::d3d9::SnapshotMissUniformGenerations{
+              .aggregate = cache.uniformGeneration,
+              .vertexConstants = cache.vertexShaderConstantGeneration,
+              .pixelConstants = cache.pixelShaderConstantGeneration,
+          },
+          cache.uniformPayloadHash);
     }
-    const auto previousVertexConstantGeneration =
-        cache.vertexShaderConstantGeneration;
-    const auto previousPixelConstantGeneration =
-        cache.pixelShaderConstantGeneration;
-    const auto previousVertexConstantUsage =
-        cache.shaderLayout.vertexConstantUsage;
-    const auto previousPixelConstantUsage =
-        cache.shaderLayout.pixelConstantUsage;
+    const auto previousVertexConstantGeneration = cache.vertexShaderConstantGeneration;
+    const auto previousPixelConstantGeneration = cache.pixelShaderConstantGeneration;
+    const auto previousVertexConstantUsage = cache.shaderLayout.vertexConstantUsage;
+    const auto previousPixelConstantUsage = cache.shaderLayout.pixelConstantUsage;
     const auto previousClipPlaneMask = cache.shaderLayout.clipPlaneMask;
     const bool previousProgrammableVertexShader =
         cache.shaderLayout.vertexShader.kind == ShaderRef::Kind::Bytecode;
@@ -3663,10 +3355,8 @@ Device::cachedBaseDrawStateForSubmissionBatch() {
     // under a fresh stable generation (GT1 t=40s giant-triangle bug: rigid
     // props re-drawn with the soldiers' skinning VS + UBYTE4 declaration).
     const bool reuseShaderLayout =
-        cache.valid &&
-        cache.shaderLayoutGeneration == drawShaderLayoutGeneration_;
-    dxmt9::perf::countD3D9SnapshotCacheBatchMissShaderLayoutReuse(
-        reuseShaderLayout);
+        cache.valid && cache.shaderLayoutGeneration == drawShaderLayoutGeneration_;
+    dxmt9::perf::countD3D9SnapshotCacheBatchMissShaderLayoutReuse(reuseShaderLayout);
     const bool recordShaderLayoutCompatibility =
         dxmt9::perf::enabled() && cache.valid && !reuseShaderLayout;
     DrawShaderLayoutContext previousShaderLayout{};
@@ -3675,143 +3365,116 @@ Device::cachedBaseDrawStateForSubmissionBatch() {
     }
 
     if (!reuseShaderLayout) {
-      PerfScope shaderLayoutScope(
-          dxmt9::perf::countD3D9SnapshotCacheMissShaderLayoutCpuTime);
+      PerfScope shaderLayoutScope(dxmt9::perf::countD3D9SnapshotCacheMissShaderLayoutCpuTime);
       PerfScope batchShaderLayoutScope(
           dxmt9::perf::countD3D9SnapshotCacheBatchMissShaderLayoutCpuTime);
       cache.shaderLayout = makeDrawShaderLayoutContextFromState(state_);
     }
     const bool sameClipPlaneCoordinateSpace =
-        !hadCachedState ||
-        (previousClipPlaneMask | cache.shaderLayout.clipPlaneMask) == 0 ||
+        !hadCachedState || (previousClipPlaneMask | cache.shaderLayout.clipPlaneMask) == 0 ||
         previousProgrammableVertexShader ==
             (cache.shaderLayout.vertexShader.kind == ShaderRef::Kind::Bytecode);
     {
-      PerfScope bindingLayoutScope(
-          dxmt9::perf::countD3D9SnapshotCacheBindingLayoutCpuTime);
+      PerfScope bindingLayoutScope(dxmt9::perf::countD3D9SnapshotCacheBindingLayoutCpuTime);
       refreshBindingLayout();
     }
     dxmt9::perf::countD3D9SnapshotCacheBatchMissShaderLayoutCompatible(
         reuseShaderLayout ||
         (recordShaderLayoutCompatibility &&
-         shaderLayoutsCompatibleForDrawRunBatch(previousShaderLayout,
-                                                cache.shaderLayout)));
+         shaderLayoutsCompatibleForDrawRunBatch(previousShaderLayout, cache.shaderLayout)));
     DrawUniformPayloadHashes uniformHashes{};
-    const DrawUniformPayloadHashes *reusableNonConstantHashes =
-        cache.valid &&
-            sameClipPlaneCoordinateSpace &&
-            cache.uniformNonConstantGeneration ==
-                drawUniformNonConstantGeneration_
+    const DrawUniformPayloadHashes* reusableNonConstantHashes =
+        cache.valid && sameClipPlaneCoordinateSpace &&
+                cache.uniformNonConstantGeneration == drawUniformNonConstantGeneration_
             ? &cache.uniformHashes
             : nullptr;
     dxmt9::perf::countD3D9SnapshotCacheBatchMissUniformNonConstHashReuse(
         reusableNonConstantHashes != nullptr);
     const bool reuseVertexConstantsHash =
-        hadCachedState &&
-        previousVertexConstantGeneration == drawVertexShaderConstantGeneration_ &&
+        hadCachedState && previousVertexConstantGeneration == drawVertexShaderConstantGeneration_ &&
         previousVertexConstantUsage == cache.shaderLayout.vertexConstantUsage;
     const bool reusePixelConstantsHash =
-        hadCachedState &&
-        previousPixelConstantGeneration == drawPixelShaderConstantGeneration_ &&
+        hadCachedState && previousPixelConstantGeneration == drawPixelShaderConstantGeneration_ &&
         previousPixelConstantUsage == cache.shaderLayout.pixelConstantUsage;
-    const DrawUniformPayloadHashes *reusableShaderConstantHashes =
-        (reuseVertexConstantsHash || reusePixelConstantsHash)
-            ? &cache.uniformHashes
-            : nullptr;
+    const DrawUniformPayloadHashes* reusableShaderConstantHashes =
+        (reuseVertexConstantsHash || reusePixelConstantsHash) ? &cache.uniformHashes : nullptr;
     const bool matchingUniformPayload =
-        hadCachedState &&
-        sameClipPlaneCoordinateSpace &&
+        hadCachedState && sameClipPlaneCoordinateSpace &&
         cache.uniformNonConstantGeneration == drawUniformNonConstantGeneration_ &&
         previousVertexConstantGeneration == drawVertexShaderConstantGeneration_ &&
         previousPixelConstantGeneration == drawPixelShaderConstantGeneration_ &&
         previousVertexConstantUsage == cache.shaderLayout.vertexConstantUsage &&
         previousPixelConstantUsage == cache.shaderLayout.pixelConstantUsage &&
         previousClipPlaneMask == cache.shaderLayout.clipPlaneMask;
-    const bool reuseUniformPayload =
-        matchingUniformPayload && cache.fullUniformsValid;
+    const bool reuseUniformPayload = matchingUniformPayload && cache.fullUniformsValid;
     const bool canReuseNonConstantPayload =
         reusableNonConstantHashes != nullptr && cache.fullUniformsValid;
-    const bool reuseNonConstantPayload =
-        !reuseUniformPayload && canReuseNonConstantPayload;
-    dxmt9::perf::countD3D9SnapshotCacheBatchMissUniformPayloadPath(
-        reuseUniformPayload, reuseNonConstantPayload);
-    dxmt9::perf::countD3D9SnapshotCacheBatchMissUniformVsConstHashPath(
-        reuseUniformPayload || reuseVertexConstantsHash);
-    dxmt9::perf::countD3D9SnapshotCacheBatchMissUniformPsConstHashPath(
-        reuseUniformPayload || reusePixelConstantsHash);
-    const bool shaderHashMemoProbe =
-        batchMissShaderHashMemoProbeEnabled();
-    const auto probeShaderHashMemo =
-        [](const auto& memo, u64 generation,
-           const ShaderConstantUsageBounds& usage) {
-          for (const auto& entry : memo) {
-            if (entry.valid && entry.generation == generation &&
-                entry.usage == usage) {
-              return true;
-            }
-          }
-          return false;
-        };
-    const auto storeShaderHashMemo =
-        [](auto& memo, u32& cursor, u64 generation,
-           const ShaderConstantUsageBounds& usage, u64 hash) {
-          const auto memoSize = memo.size();
-          auto& slot = memo[cursor % memoSize];
-          slot.usage = usage;
-          slot.generation = generation;
-          slot.hash = hash;
-          slot.valid = true;
-          cursor = static_cast<u32>((cursor + 1u) % memoSize);
-        };
-    if (shaderHashMemoProbe && !reuseUniformPayload &&
-        !reuseVertexConstantsHash) {
-      dxmt9::perf::countD3D9SnapshotCacheBatchMissUniformVsConstHashMemoProbe(
-          probeShaderHashMemo(drawStateCacheBatchMissVsConstHashMemo_,
-                              drawVertexShaderConstantGeneration_,
-                              cache.shaderLayout.vertexConstantUsage));
+    const bool reuseNonConstantPayload = !reuseUniformPayload && canReuseNonConstantPayload;
+    dxmt9::perf::countD3D9SnapshotCacheBatchMissUniformPayloadPath(reuseUniformPayload,
+                                                                   reuseNonConstantPayload);
+    dxmt9::perf::countD3D9SnapshotCacheBatchMissUniformVsConstHashPath(reuseUniformPayload ||
+                                                                       reuseVertexConstantsHash);
+    dxmt9::perf::countD3D9SnapshotCacheBatchMissUniformPsConstHashPath(reuseUniformPayload ||
+                                                                       reusePixelConstantsHash);
+    const bool shaderHashMemoProbe = batchMissShaderHashMemoProbeEnabled();
+    const auto probeShaderHashMemo = [](const auto& memo, u64 generation,
+                                        const ShaderConstantUsageBounds& usage) {
+      for (const auto& entry : memo) {
+        if (entry.valid && entry.generation == generation && entry.usage == usage) {
+          return true;
+        }
+      }
+      return false;
+    };
+    const auto storeShaderHashMemo = [](auto& memo, u32& cursor, u64 generation,
+                                        const ShaderConstantUsageBounds& usage, u64 hash) {
+      const auto memoSize = memo.size();
+      auto& slot = memo[cursor % memoSize];
+      slot.usage = usage;
+      slot.generation = generation;
+      slot.hash = hash;
+      slot.valid = true;
+      cursor = static_cast<u32>((cursor + 1u) % memoSize);
+    };
+    if (shaderHashMemoProbe && !reuseUniformPayload && !reuseVertexConstantsHash) {
+      dxmt9::perf::countD3D9SnapshotCacheBatchMissUniformVsConstHashMemoProbe(probeShaderHashMemo(
+          drawStateCacheBatchMissVsConstHashMemo_, drawVertexShaderConstantGeneration_,
+          cache.shaderLayout.vertexConstantUsage));
     }
-    if (shaderHashMemoProbe && !reuseUniformPayload &&
-        !reusePixelConstantsHash) {
-      dxmt9::perf::countD3D9SnapshotCacheBatchMissUniformPsConstHashMemoProbe(
-          probeShaderHashMemo(drawStateCacheBatchMissPsConstHashMemo_,
-                              drawPixelShaderConstantGeneration_,
-                              cache.shaderLayout.pixelConstantUsage));
+    if (shaderHashMemoProbe && !reuseUniformPayload && !reusePixelConstantsHash) {
+      dxmt9::perf::countD3D9SnapshotCacheBatchMissUniformPsConstHashMemoProbe(probeShaderHashMemo(
+          drawStateCacheBatchMissPsConstHashMemo_, drawPixelShaderConstantGeneration_,
+          cache.shaderLayout.pixelConstantUsage));
     }
     {
       if (reuseUniformPayload) {
         uniformHashes = cache.uniformHashes;
       } else if (reuseNonConstantPayload) {
-        PerfScope uniformBuildScope(
-            dxmt9::perf::countD3D9SnapshotCacheMissUniformBuildCpuTime);
+        PerfScope uniformBuildScope(dxmt9::perf::countD3D9SnapshotCacheMissUniformBuildCpuTime);
         PerfScope batchUniformBuildScope(
             dxmt9::perf::countD3D9SnapshotCacheBatchMissUniformBuildCpuTime);
-        dxmt9::perf::ScopedD3D9SnapshotUniformBuildContext
-            uniformBuildContext(
-                dxmt9::perf::D3D9SnapshotUniformBuildContext::BatchMiss);
+        dxmt9::perf::ScopedD3D9SnapshotUniformBuildContext uniformBuildContext(
+            dxmt9::perf::D3D9SnapshotUniformBuildContext::BatchMiss);
         uniformHashes = cache.uniformHashes;
         refreshDrawUniformPayloadShaderConstantsFromState(
             state_, cache.uniforms, uniformHashes, cache.shaderLayout,
-            /*recordSnapshotPerf=*/true, reuseVertexConstantsHash,
-            reusePixelConstantsHash, vertexConstantGeneration,
-            pixelConstantGeneration, vertexConstantHashIndex,
+            /*recordSnapshotPerf=*/true, reuseVertexConstantsHash, reusePixelConstantsHash,
+            vertexConstantGeneration, pixelConstantGeneration, vertexConstantHashIndex,
             pixelConstantHashIndex);
         cache.uniformHashes = uniformHashes;
       } else {
-        PerfScope uniformBuildScope(
-            dxmt9::perf::countD3D9SnapshotCacheMissUniformBuildCpuTime);
+        PerfScope uniformBuildScope(dxmt9::perf::countD3D9SnapshotCacheMissUniformBuildCpuTime);
         PerfScope batchUniformBuildScope(
             dxmt9::perf::countD3D9SnapshotCacheBatchMissUniformBuildCpuTime);
-        dxmt9::perf::ScopedD3D9SnapshotUniformBuildContext
-            uniformBuildContext(
-                dxmt9::perf::D3D9SnapshotUniformBuildContext::BatchMiss);
+        dxmt9::perf::ScopedD3D9SnapshotUniformBuildContext uniformBuildContext(
+            dxmt9::perf::D3D9SnapshotUniformBuildContext::BatchMiss);
         const auto rebuild = [&] {
           cache.uniforms = makeDrawUniformPayloadFromState(
               state_, cache.shaderLayout.clipPlaneMask, &uniformHashes,
-              /*recordSnapshotPerf=*/true, &cache.shaderLayout,
-              reusableNonConstantHashes, reusableShaderConstantHashes,
-              reuseVertexConstantsHash, reusePixelConstantsHash,
-              vertexConstantGeneration, pixelConstantGeneration,
-              vertexConstantHashIndex, pixelConstantHashIndex);
+              /*recordSnapshotPerf=*/true, &cache.shaderLayout, reusableNonConstantHashes,
+              reusableShaderConstantHashes, reuseVertexConstantsHash, reusePixelConstantsHash,
+              vertexConstantGeneration, pixelConstantGeneration, vertexConstantHashIndex,
+              pixelConstantHashIndex);
         };
         if (dxmt9::d3d9::uniformDependencyProbeEnabled()) {
           dxmt9::d3d9::observeUniformNonconstantRebuild(
@@ -3828,55 +3491,41 @@ Device::cachedBaseDrawStateForSubmissionBatch() {
       cache.uniformFixedPayloadValid = true;
     }
     if (shaderHashMemoProbe) {
-      storeShaderHashMemo(drawStateCacheBatchMissVsConstHashMemo_,
-                          drawStateCacheBatchMissVsConstHashMemoCursor_,
-                          drawVertexShaderConstantGeneration_,
-                          cache.shaderLayout.vertexConstantUsage,
-                          cache.uniformHashes.vertexConstantsHash);
+      storeShaderHashMemo(
+          drawStateCacheBatchMissVsConstHashMemo_, drawStateCacheBatchMissVsConstHashMemoCursor_,
+          drawVertexShaderConstantGeneration_, cache.shaderLayout.vertexConstantUsage,
+          cache.uniformHashes.vertexConstantsHash);
       dxmt9::perf::countD3D9SnapshotCacheBatchMissUniformVsConstHashMemoStore();
       storeShaderHashMemo(drawStateCacheBatchMissPsConstHashMemo_,
                           drawStateCacheBatchMissPsConstHashMemoCursor_,
-                          drawPixelShaderConstantGeneration_,
-                          cache.shaderLayout.pixelConstantUsage,
+                          drawPixelShaderConstantGeneration_, cache.shaderLayout.pixelConstantUsage,
                           cache.uniformHashes.pixelConstantsHash);
       dxmt9::perf::countD3D9SnapshotCacheBatchMissUniformPsConstHashMemoStore();
     }
     {
-      PerfScope hotBuildScope(
-          dxmt9::perf::countD3D9SnapshotCacheMissHotBuildCpuTime);
-      PerfScope batchHotBuildScope(
-          dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildCpuTime);
+      PerfScope hotBuildScope(dxmt9::perf::countD3D9SnapshotCacheMissHotBuildCpuTime);
+      PerfScope batchHotBuildScope(dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildCpuTime);
       const auto viewport = makeViewportScissorFromState(state_);
       const bool reuseRenderStates =
-          cache.valid &&
-          cache.renderStateFlatGeneration == drawRenderStateFlatGeneration_;
-      const bool reuseTextureStageStates =
-          cache.valid &&
-          cache.textureStageStateFlatGeneration ==
-              drawTextureStageStateFlatGeneration_;
+          cache.valid && cache.renderStateFlatGeneration == drawRenderStateFlatGeneration_;
+      const bool reuseTextureStageStates = cache.valid && cache.textureStageStateFlatGeneration ==
+                                                              drawTextureStageStateFlatGeneration_;
       const bool reuseSamplerStates =
-          cache.valid &&
-          cache.samplerStateFlatGeneration == drawSamplerStateFlatGeneration_;
-      dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildFlatRenderReuse(
-          reuseRenderStates);
-      dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildFlatTssReuse(
-          reuseTextureStageStates);
-      dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildFlatSamplerReuse(
-          reuseSamplerStates);
+          cache.valid && cache.samplerStateFlatGeneration == drawSamplerStateFlatGeneration_;
+      dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildFlatRenderReuse(reuseRenderStates);
+      dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildFlatTssReuse(reuseTextureStageStates);
+      dxmt9::perf::countD3D9SnapshotCacheBatchMissHotBuildFlatSamplerReuse(reuseSamplerStates);
       const FlatDrawStateRecordBuildPerfOptions hotBuildPerf{
           .recordBatchMissHotBuild = true,
           .preserveReusableFlatStateSets = true,
-          .reusableRenderStates =
-              reuseRenderStates ? &cache.hot.renderStates : nullptr,
+          .reusableRenderStates = reuseRenderStates ? &cache.hot.renderStates : nullptr,
           .reusableTextureStageStates =
               reuseTextureStageStates ? &cache.hot.textureStageStates : nullptr,
-          .reusableSamplerStates =
-              reuseSamplerStates ? &cache.hot.samplerStates : nullptr,
+          .reusableSamplerStates = reuseSamplerStates ? &cache.hot.samplerStates : nullptr,
       };
-      refreshFlatDrawStateRecordFromState(
-          cache.hot, state_, cache.shaderLayout,
-          FlatDrawStateUniformInputs{.hashes = &uniformHashes}, viewport,
-          hotBuildPerf);
+      refreshFlatDrawStateRecordFromState(cache.hot, state_, cache.shaderLayout,
+                                          FlatDrawStateUniformInputs{.hashes = &uniformHashes},
+                                          viewport, hotBuildPerf);
       clearDrawStateBindingFields(cache.hot);
     }
     if (batchMissSemanticReuseProbeEnabled()) {
@@ -3887,29 +3536,24 @@ Device::cachedBaseDrawStateForSubmissionBatch() {
       std::uint32_t distance = 0;
       for (std::size_t offset = 0; offset < kProbeSize; ++offset) {
         const auto index =
-            (drawStateCacheBatchMissSemanticProbeCursor_ + kProbeSize - 1u -
-             offset) %
-            kProbeSize;
-        const auto &entry = drawStateCacheBatchMissSemanticProbe_[index];
-        if (entry.valid && entry.hash == keyHash &&
-            entry.key == cache.hot.key) {
+            (drawStateCacheBatchMissSemanticProbeCursor_ + kProbeSize - 1u - offset) % kProbeSize;
+        const auto& entry = drawStateCacheBatchMissSemanticProbe_[index];
+        if (entry.valid && entry.hash == keyHash && entry.key == cache.hot.key) {
           hit = true;
           distance = static_cast<std::uint32_t>(offset + 1u);
           break;
         }
       }
-      dxmt9::perf::countD3D9SnapshotCacheBatchMissSemanticReuseProbe(
-          hit, distance);
+      dxmt9::perf::countD3D9SnapshotCacheBatchMissSemanticReuseProbe(hit, distance);
 
-      auto &slot =
-          drawStateCacheBatchMissSemanticProbe_
-              [drawStateCacheBatchMissSemanticProbeCursor_ % kProbeSize];
+      auto& slot =
+          drawStateCacheBatchMissSemanticProbe_[drawStateCacheBatchMissSemanticProbeCursor_ %
+                                                kProbeSize];
       slot.key = cache.hot.key;
       slot.hash = keyHash;
       slot.valid = true;
       drawStateCacheBatchMissSemanticProbeCursor_ =
-          static_cast<u32>((drawStateCacheBatchMissSemanticProbeCursor_ + 1u) %
-                           kProbeSize);
+          static_cast<u32>((drawStateCacheBatchMissSemanticProbeCursor_ + 1u) % kProbeSize);
     }
     cache.generation = drawStableStateGeneration_;
     cache.shaderLayoutGeneration = drawShaderLayoutGeneration_;
@@ -3923,20 +3567,19 @@ Device::cachedBaseDrawStateForSubmissionBatch() {
     cache.valid = true;
     if (previousStateBlockEffect != nullptr) {
       const auto& previous = *previousStateBlockEffect;
-      const auto comparison =
-          dxmt9::d3d9::compareStateBlockSnapshotEffect(
-              previous.shaderLayout, cache.shaderLayout, previous.key,
-              cache.hot.key, previous.uniformGenerations,
-              dxmt9::d3d9::SnapshotMissUniformGenerations{
-                  .aggregate = cache.uniformGeneration,
-                  .vertexConstants = cache.vertexShaderConstantGeneration,
-                  .pixelConstants = cache.pixelShaderConstantGeneration,
-              },
-              previous.uniformPayloadHash, cache.uniformPayloadHash);
+      const auto comparison = dxmt9::d3d9::compareStateBlockSnapshotEffect(
+          previous.shaderLayout, cache.shaderLayout, previous.key, cache.hot.key,
+          previous.uniformGenerations,
+          dxmt9::d3d9::SnapshotMissUniformGenerations{
+              .aggregate = cache.uniformGeneration,
+              .vertexConstants = cache.vertexShaderConstantGeneration,
+              .pixelConstants = cache.pixelShaderConstantGeneration,
+          },
+          previous.uniformPayloadHash, cache.uniformPayloadHash);
       dxmt9::perf::countD3D9SnapshotCacheStateBlockEffectObservation(
-          comparison.sameCanonical, comparison.shaderLayoutChanged,
-          comparison.keyChanged, comparison.uniformGenerationChanged,
-          comparison.uniformPayloadChanged, comparison.resourceIdentityChanged);
+          comparison.sameCanonical, comparison.shaderLayoutChanged, comparison.keyChanged,
+          comparison.uniformGenerationChanged, comparison.uniformPayloadChanged,
+          comparison.resourceIdentityChanged);
     }
     drawStateInvalidationReasonMask_ = DrawStateInvalidationUnknown;
   }
@@ -3944,27 +3587,21 @@ Device::cachedBaseDrawStateForSubmissionBatch() {
 }
 
 HResult Device::submitDrawRunInternalFromCurrentState(
-    std::span<const DrawParam> draws,
-    std::span<const DrawParamPayloadView> payloads) {
+    std::span<const DrawParam> draws, std::span<const DrawParamPayloadView> payloads) {
   if (draws.empty()) {
     return D3D_OK;
   }
-  const auto &cached =
-      cachedBaseDrawState(drawRunUsesBoundIndexBuffer(draws, payloads));
+  const auto& cached = cachedBaseDrawState(drawRunUsesBoundIndexBuffer(draws, payloads));
   CanonicalDrawState state{
       cached.hot,
       cached.shaderLayout,
-      makeDrawDebugSnapshot(
-          DrawCallArgs{draws.front().primitiveType,
-                       draws.front().primitiveCount, draws.front().startVertex,
-                       draws.front().baseVertexIndex, draws.front().startIndex,
-                       draws.front().indexType},
-          cached.hot),
+      makeDrawDebugSnapshot(DrawCallArgs{draws.front().primitiveType, draws.front().primitiveCount,
+                                         draws.front().startVertex, draws.front().baseVertexIndex,
+                                         draws.front().startIndex, draws.front().indexType},
+                            cached.hot),
   };
-  return submitDrawRunInternal(std::move(state), cached.uniforms, draws,
-                               payloads);
+  return submitDrawRunInternal(std::move(state), cached.uniforms, draws, payloads);
 }
-
 
 DrawBindingOverride Device::compatibilityDrawBindingOverride(
     const DrawParam& draw, const CachedBaseDrawState& cached) const noexcept {
@@ -3981,48 +3618,37 @@ DrawBindingOverride Device::compatibilityDrawBindingOverride(
     };
   }
   if (draw.indexed) {
-    bindingOverride.indexBuffer =
-        state_.indexBuffer ? state_.indexBuffer->handle() : Handle{};
+    bindingOverride.indexBuffer = state_.indexBuffer ? state_.indexBuffer->handle() : Handle{};
     bindingOverride.indexType = draw.indexType;
     bindingOverride.indexBufferValid = true;
   }
-  bindingOverride.alphaTestEnable =
-      flatStateOr(cached.hot.renderStates, RS_ALPHA_TEST_ENABLE, 0u);
-  bindingOverride.alphaTestFunc = flatStateOr(
-      cached.hot.renderStates, RS_ALPHA_FUNC,
-      static_cast<u32>(CompareFunc::Always));
-  bindingOverride.alphaTestRef =
-      flatStateOr(cached.hot.renderStates, RS_ALPHA_REF, 0u);
+  bindingOverride.alphaTestEnable = flatStateOr(cached.hot.renderStates, RS_ALPHA_TEST_ENABLE, 0u);
+  bindingOverride.alphaTestFunc =
+      flatStateOr(cached.hot.renderStates, RS_ALPHA_FUNC, static_cast<u32>(CompareFunc::Always));
+  bindingOverride.alphaTestRef = flatStateOr(cached.hot.renderStates, RS_ALPHA_REF, 0u);
   bindingOverride.alphaTestStateValid = true;
   return bindingOverride;
 }
 
-std::array<u64, kCompatibilityDrawBatchGenerationCount>
-Device::compatibilityDrawBatchGenerations() const noexcept {
+std::array<u64, kCompatibilityDrawBatchGenerationCount> Device::compatibilityDrawBatchGenerations()
+    const noexcept {
   using Gen = CompatibilityDrawBatchGeneration;
-  const auto slot = [](Gen value) noexcept {
-    return static_cast<std::size_t>(value);
-  };
+  const auto slot = [](Gen value) noexcept { return static_cast<std::size_t>(value); };
   std::array<u64, kCompatibilityDrawBatchGenerationCount> generations{};
   generations[slot(Gen::StableState)] = drawStableStateGeneration_;
   generations[slot(Gen::ShaderLayout)] = drawShaderLayoutGeneration_;
   generations[slot(Gen::Uniform)] = drawUniformGeneration_;
-  generations[slot(Gen::VertexShaderConstant)] =
-      drawVertexShaderConstantGeneration_;
-  generations[slot(Gen::PixelShaderConstant)] =
-      drawPixelShaderConstantGeneration_;
-  generations[slot(Gen::UniformNonConstant)] =
-      drawUniformNonConstantGeneration_;
+  generations[slot(Gen::VertexShaderConstant)] = drawVertexShaderConstantGeneration_;
+  generations[slot(Gen::PixelShaderConstant)] = drawPixelShaderConstantGeneration_;
+  generations[slot(Gen::UniformNonConstant)] = drawUniformNonConstantGeneration_;
   generations[slot(Gen::RenderStateFlat)] = drawRenderStateFlatGeneration_;
-  generations[slot(Gen::TextureStageStateFlat)] =
-      drawTextureStageStateFlatGeneration_;
+  generations[slot(Gen::TextureStageStateFlat)] = drawTextureStageStateFlatGeneration_;
   generations[slot(Gen::SamplerStateFlat)] = drawSamplerStateFlatGeneration_;
   return generations;
 }
 
 CompatibilityDrawBatchIdentity Device::compatibilityDrawBatchIdentity(
-    const DrawParam& draw,
-    const DrawBindingOverride& binding) const noexcept {
+    const DrawParam& draw, const DrawBindingOverride& binding) const noexcept {
   CompatibilityDrawBatchIdentity identity{};
   identity.generations = compatibilityDrawBatchGenerations();
   for (u32 stream = 0; stream < kMaxStreams; ++stream) {
@@ -4045,8 +3671,7 @@ CompatibilityDrawBatchIdentity Device::compatibilityDrawBatchIdentity(
   return identity;
 }
 
-CompatibilityDrawBatchFlushStatus
-Device::flushCompatibilityReplayDrawBatch() noexcept {
+CompatibilityDrawBatchFlushStatus Device::flushCompatibilityReplayDrawBatch() noexcept {
   if (compatBatchDraws_.empty() || compatBatchFlushing_) {
     return compatBatchFailed_ ? CompatibilityDrawBatchFlushStatus::Failed
                               : CompatibilityDrawBatchFlushStatus::Empty;
@@ -4080,8 +3705,8 @@ Device::flushCompatibilityReplayDrawBatch() noexcept {
       compatBatchEntries_.push_back(DrawRunBatchEntry{
           .state = &run.state,
           .uniforms = &run.uniforms,
-          .draws = std::span<const DrawParam>(
-              compatBatchDraws_.data() + run.firstDraw, run.drawCount),
+          .draws =
+              std::span<const DrawParam>(compatBatchDraws_.data() + run.firstDraw, run.drawCount),
           .payloads = std::span<const DrawParamPayloadView>(
               compatBatchPayloads_.data() + run.firstDraw, run.drawCount),
       });
@@ -4103,26 +3728,22 @@ Device::flushCompatibilityReplayDrawBatch() noexcept {
   }
 }
 
-DirectReplayDrawResult Device::submitCompatibilityReplayDrawBatched(
-    DrawParam draw, DrawParamPayloadView payload) {
+DirectReplayDrawResult Device::submitCompatibilityReplayDrawBatched(DrawParam draw,
+                                                                    DrawParamPayloadView payload) {
   // UP/TriangleFan and tracing still need an isolated effect. Ordinary draws
   // are retained as a bounded sequence of stateful runs and published in one
   // queue transaction at the next observable/control cut.
-  const bool batchable =
-      draw.primitiveType != PrimitiveType::TriangleFan &&
-      payload.userVertexData.empty() && payload.userIndexData.empty() &&
-      !renderTraceEnabled();
+  const bool batchable = draw.primitiveType != PrimitiveType::TriangleFan &&
+                         payload.userVertexData.empty() && payload.userIndexData.empty() &&
+                         !renderTraceEnabled();
   if (!batchable) {
     const auto decision = core::compatibilityDrawBatchAdmission(
-        /*batchable=*/false,
-        static_cast<std::uint32_t>(compatBatchDraws_.size()),
+        /*batchable=*/false, static_cast<std::uint32_t>(compatBatchDraws_.size()),
         compatBatchIdentity_, compatBatchIdentity_);
-    dxmt9::perf::countCompatibilityDrawBatchDecision(
-        decision.admission, decision.cut);
+    dxmt9::perf::countCompatibilityDrawBatchDecision(decision.admission, decision.cut);
     const auto flush = flushCompatibilityReplayDrawBatch();
     if (flush == CompatibilityDrawBatchFlushStatus::Failed) {
-      return {D3DERR_DEVICELOST,
-              DirectReplayDrawDisposition::AcceptedFailStop};
+      return {D3DERR_DEVICELOST, DirectReplayDrawDisposition::AcceptedFailStop};
     }
     return submitDirectReplayDrawFromCurrentState(draw, payload, nullptr);
   }
@@ -4138,44 +3759,37 @@ DirectReplayDrawResult Device::submitCompatibilityReplayDrawBatched(
   const bool openRunCacheIntact =
       !compatBatchRuns_.empty() && drawStateCacheBindingAgnostic_.valid &&
       compatBatchIdentity_.generations == compatibilityDrawBatchGenerations();
-  const auto& cachedForOverride = openRunCacheIntact
-      ? drawStateCacheBindingAgnostic_
-      : cachedBaseDrawStateForSubmissionBatch();
-  const auto bindingOverride =
-      compatibilityDrawBindingOverride(draw, cachedForOverride);
+  const auto& cachedForOverride =
+      openRunCacheIntact ? drawStateCacheBindingAgnostic_ : cachedBaseDrawStateForSubmissionBatch();
+  const auto bindingOverride = compatibilityDrawBindingOverride(draw, cachedForOverride);
   const auto identity = compatibilityDrawBatchIdentity(draw, bindingOverride);
 
   // The old helper's capacity is per identical-state run. Capacity for this
   // source-local batch is the total flat draw storage, handled below; use the
   // full uint32 range here so an identity change only closes the current run.
-  const bool capacityCut =
-      compatBatchDraws_.size() >= core::kCompatibilityDrawBatchMaxDraws;
-  const auto decision = capacityCut
-      ? core::CompatibilityDrawBatchDecision{
-            core::CompatibilityDrawBatchAdmission::FlushAndStart,
-            core::CompatibilityDrawBatchCut::Capacity}
-      : core::compatibilityDrawBatchAdmission(
-            /*batchable=*/true,
-            compatBatchRuns_.empty()
-                ? 0u
-                : static_cast<std::uint32_t>(
-                      compatBatchRuns_.back().drawCount),
-            compatBatchIdentity_, identity,
-            std::numeric_limits<std::uint32_t>::max());
-  dxmt9::perf::countCompatibilityDrawBatchDecision(decision.admission,
-                                                   decision.cut);
+  const bool capacityCut = compatBatchDraws_.size() >= core::kCompatibilityDrawBatchMaxDraws;
+  const auto decision =
+      capacityCut ? core::CompatibilityDrawBatchDecision{core::CompatibilityDrawBatchAdmission::
+                                                             FlushAndStart,
+                                                         core::CompatibilityDrawBatchCut::Capacity}
+                  : core::compatibilityDrawBatchAdmission(
+                        /*batchable=*/true,
+                        compatBatchRuns_.empty()
+                            ? 0u
+                            : static_cast<std::uint32_t>(compatBatchRuns_.back().drawCount),
+                        compatBatchIdentity_, identity, std::numeric_limits<std::uint32_t>::max());
+  dxmt9::perf::countCompatibilityDrawBatchDecision(decision.admission, decision.cut);
   if (capacityCut) {
     const auto flush = flushCompatibilityReplayDrawBatch();
     if (flush == CompatibilityDrawBatchFlushStatus::Failed) {
-      return {D3DERR_DEVICELOST,
-              DirectReplayDrawDisposition::AcceptedFailStop};
+      return {D3DERR_DEVICELOST, DirectReplayDrawDisposition::AcceptedFailStop};
     }
     // The flush scope retired the old runs. The current cache is already the
     // state for this incoming draw and is borrowed only while constructing its
     // new owned run below.
   }
   const bool newRun = compatBatchRuns_.empty() ||
-      decision.admission == core::CompatibilityDrawBatchAdmission::FlushAndStart;
+                      decision.admission == core::CompatibilityDrawBatchAdmission::FlushAndStart;
   if (compatBatchRuns_.empty()) {
     try {
       compatBatchDraws_.reserve(core::kCompatibilityDrawBatchMaxDraws);
@@ -4184,22 +3798,19 @@ DirectReplayDrawResult Device::submitCompatibilityReplayDrawBatched(
       compatBatchEntries_.reserve(core::kCompatibilityDrawBatchMaxDraws);
     } catch (...) {
       compatBatchFailed_ = true;
-      return {D3DERR_DEVICELOST,
-              DirectReplayDrawDisposition::AcceptedFailStop};
+      return {D3DERR_DEVICELOST, DirectReplayDrawDisposition::AcceptedFailStop};
     }
   }
   try {
     if (newRun) {
       DXMT_ASSERT(cachedForOverride.fullUniformsValid);
       CompatibilityBatchRun run{
-          .state = CanonicalDrawState{
-              cachedForOverride.hot,
-              cachedForOverride.shaderLayout,
-              makeDrawDebugSnapshot(
-                  DrawCallArgs{draw.primitiveType, draw.primitiveCount,
-                               draw.startVertex, draw.baseVertexIndex,
-                               draw.startIndex, draw.indexType},
-                  cachedForOverride.hot)},
+          .state = CanonicalDrawState{cachedForOverride.hot, cachedForOverride.shaderLayout,
+                                      makeDrawDebugSnapshot(
+                                          DrawCallArgs{draw.primitiveType, draw.primitiveCount,
+                                                       draw.startVertex, draw.baseVertexIndex,
+                                                       draw.startIndex, draw.indexType},
+                                          cachedForOverride.hot)},
           .uniforms = cachedForOverride.uniforms,
           .bindingOverride = bindingOverride,
           .firstDraw = compatBatchDraws_.size(),
@@ -4217,8 +3828,7 @@ DirectReplayDrawResult Device::submitCompatibilityReplayDrawBatched(
     // A partial stateful batch cannot safely fall back after a source-local
     // publication has begun. Retire it and fail closed instead.
     compatBatchFailed_ = true;
-    return {D3DERR_DEVICELOST,
-            DirectReplayDrawDisposition::AcceptedFailStop};
+    return {D3DERR_DEVICELOST, DirectReplayDrawDisposition::AcceptedFailStop};
   }
   if (activeOcclusionQuery_) {
     activeOcclusionCount_ += draw.primitiveCount;
@@ -4233,14 +3843,11 @@ DirectReplayDrawResult Device::submitDirectReplayDrawFromCurrentState(
     const DirectReplayDrawAppendCapability* appendCapability) {
   // Every queue submission funnel publishes an open compatibility run first, so
   // no later path can overtake draws the sink has already accepted.
-  if (flushCompatibilityReplayDrawBatch() ==
-      CompatibilityDrawBatchFlushStatus::Failed) {
-    return {D3DERR_DEVICELOST,
-            DirectReplayDrawDisposition::AcceptedFailStop};
+  if (flushCompatibilityReplayDrawBatch() == CompatibilityDrawBatchFlushStatus::Failed) {
+    return {D3DERR_DEVICELOST, DirectReplayDrawDisposition::AcceptedFailStop};
   }
   if (draw.primitiveType == PrimitiveType::TriangleFan) {
-    return {D3DERR_INVALIDCALL,
-            DirectReplayDrawDisposition::LegacyPreEffectFailure};
+    return {D3DERR_INVALIDCALL, DirectReplayDrawDisposition::LegacyPreEffectFailure};
   }
 
   draw.primitiveType = canonicalPrimitiveType(draw.primitiveType);
@@ -4249,15 +3856,12 @@ DirectReplayDrawResult Device::submitDirectReplayDrawFromCurrentState(
   payload.bindingOverrideData = drawBindingOverrideBytes(bindingOverride);
 
   if (renderTraceEnabled()) {
-    CanonicalDrawState state{cached.hot, cached.shaderLayout,
-                             DrawDebugSnapshot{}};
+    CanonicalDrawState state{cached.hot, cached.shaderLayout, DrawDebugSnapshot{}};
     const std::span<const DrawParam> draws(&draw, 1u);
     const std::span<const DrawParamPayloadView> payloads(&payload, 1u);
-    const auto hr = submitDrawRunInternal(std::move(state), cached.uniforms,
-                                          draws, payloads);
-    return {hr, hr != D3D_OK
-                ? DirectReplayDrawDisposition::AcceptedFailStop
-                : DirectReplayDrawDisposition::LegacyUnsupported};
+    const auto hr = submitDrawRunInternal(std::move(state), cached.uniforms, draws, payloads);
+    return {hr, hr != D3D_OK ? DirectReplayDrawDisposition::AcceptedFailStop
+                             : DirectReplayDrawDisposition::LegacyUnsupported};
   }
 
   const DirectReplayDrawInput input{
@@ -4266,24 +3870,20 @@ DirectReplayDrawResult Device::submitDirectReplayDrawFromCurrentState(
       .uniforms = &cached.uniforms,
       .uniformFixedPayload = &cached.uniformFixedPayload,
       .debug = makeDrawDebugSnapshot(
-          DrawCallArgs{draw.primitiveType, draw.primitiveCount,
-                       draw.startVertex, draw.baseVertexIndex,
-                       draw.startIndex, draw.indexType},
+          DrawCallArgs{draw.primitiveType, draw.primitiveCount, draw.startVertex,
+                       draw.baseVertexIndex, draw.startIndex, draw.indexType},
           cached.hot),
       .draw = draw,
       .payload = payload,
   };
   DXMT_ASSERT(cached.fullUniformsValid && cached.uniformFixedPayloadValid);
-  const auto disposition = appendCapability
-      ? appendCapability->append(input)
-      : upperDevice_
-            ? upperDevice_->submitDirectReplayDraw(input)
-            : DirectReplayDrawDisposition::AcceptedFailStop;
+  const auto disposition = appendCapability ? appendCapability->append(input)
+                           : upperDevice_   ? upperDevice_->submitDirectReplayDraw(input)
+                                            : DirectReplayDrawDisposition::AcceptedFailStop;
   if (appendCapability) {
     if (disposition != DirectReplayDrawDisposition::Appended) {
-      return {disposition == DirectReplayDrawDisposition::AcceptedFailStop
-                  ? D3DERR_DEVICELOST
-                  : D3DERR_INVALIDCALL,
+      return {disposition == DirectReplayDrawDisposition::AcceptedFailStop ? D3DERR_DEVICELOST
+                                                                           : D3DERR_INVALIDCALL,
               disposition};
     }
   } else if (directReplayDrawPermitsLegacyFallback(disposition)) {
@@ -4293,10 +3893,8 @@ DirectReplayDrawResult Device::submitDirectReplayDrawFromCurrentState(
     CanonicalDrawState state{cached.hot, cached.shaderLayout, input.debug};
     const std::span<const DrawParam> draws(&draw, 1u);
     const std::span<const DrawParamPayloadView> payloads(&payload, 1u);
-    upperDevice_->submitDrawRun(std::move(state), cached.uniforms, draws,
-                                payloads);
-  } else if (disposition ==
-             DirectReplayDrawDisposition::AcceptedFailStop) {
+    upperDevice_->submitDrawRun(std::move(state), cached.uniforms, draws, payloads);
+  } else if (disposition == DirectReplayDrawDisposition::AcceptedFailStop) {
     return {D3DERR_DEVICELOST, disposition};
   }
   if (activeOcclusionQuery_) {
@@ -4307,15 +3905,13 @@ DirectReplayDrawResult Device::submitDirectReplayDrawFromCurrentState(
   return {D3D_OK, disposition};
 }
 
-HResult Device::submitDrawRunInternal(
-    CanonicalDrawState state, const DrawUniformPayload &uniforms,
-    std::span<const DrawParam> draws,
-    std::span<const DrawParamPayloadView> payloads) {
+HResult Device::submitDrawRunInternal(CanonicalDrawState state, const DrawUniformPayload& uniforms,
+                                      std::span<const DrawParam> draws,
+                                      std::span<const DrawParamPayloadView> payloads) {
   // Queue submission funnel: publish an open compatibility draw-run island
   // before any later submission can overtake the draws it already accepted.
   // Re-entrant from the flush itself, which the flush's own guard absorbs.
-  if (flushCompatibilityReplayDrawBatch() ==
-      CompatibilityDrawBatchFlushStatus::Failed) {
+  if (flushCompatibilityReplayDrawBatch() == CompatibilityDrawBatchFlushStatus::Failed) {
     deviceLost_ = true;
     return D3DERR_DEVICELOST;
   }
@@ -4323,19 +3919,19 @@ HResult Device::submitDrawRunInternal(
     return D3D_OK;
   }
   const auto firstPayload = drawPayloadAt(payloads, 0);
-  state.debug = makeDrawDebugSnapshot(
-      DrawCallArgs{draws.front().primitiveType, draws.front().primitiveCount,
-                   draws.front().startVertex, draws.front().baseVertexIndex,
-                   draws.front().startIndex, draws.front().indexType},
-      state.hot);
-  state.debug.userVertexBytes = static_cast<u32>(std::min<std::size_t>(
-      firstPayload.userVertexData.size(), std::numeric_limits<u32>::max()));
-  state.debug.userIndexBytes = static_cast<u32>(std::min<std::size_t>(
-      firstPayload.userIndexData.size(), std::numeric_limits<u32>::max()));
+  state.debug =
+      makeDrawDebugSnapshot(DrawCallArgs{draws.front().primitiveType, draws.front().primitiveCount,
+                                         draws.front().startVertex, draws.front().baseVertexIndex,
+                                         draws.front().startIndex, draws.front().indexType},
+                            state.hot);
+  state.debug.userVertexBytes = static_cast<u32>(
+      std::min<std::size_t>(firstPayload.userVertexData.size(), std::numeric_limits<u32>::max()));
+  state.debug.userIndexBytes = static_cast<u32>(
+      std::min<std::size_t>(firstPayload.userIndexData.size(), std::numeric_limits<u32>::max()));
 
-  const auto &hot = state.hot;
+  const auto& hot = state.hot;
   if (renderTraceEnabled()) {
-    const auto &shader = state.shaderLayout;
+    const auto& shader = state.shaderLayout;
     const auto stageState = [&](size_t stageIndex, u32 key) -> u32 {
       if (stageIndex >= hot.textureStageStates.size()) {
         return 0u;
@@ -4346,7 +3942,7 @@ HResult Device::submitDrawRunInternal(
       return flatStateOr(hot.renderStates, key, fallback);
     };
     for (size_t i = 0; i < draws.size(); ++i) {
-      const auto &draw = draws[i];
+      const auto& draw = draws[i];
       emitRenderTrace(
           "draw seq=%llu primType=%u primCount=%u startVertex=%u baseVertex=%d "
           "startIndex=%u rt0=0x%llx ds=0x%llx tex0=0x%llx vs=%u ps=%u "
@@ -4356,8 +3952,8 @@ HResult Device::submitDrawRunInternal(
           "alphaOp1=%u tcIdx1=0x%x ttff1=0x%x scissor=%u "
           "scissorRect=%d,%d-%d,%d clipMask=0x%x indexed=%u",
           static_cast<unsigned long long>(submittedSequenceId_ + 1 + i),
-          static_cast<unsigned>(draw.primitiveType), draw.primitiveCount,
-          draw.startVertex, draw.baseVertexIndex, draw.startIndex,
+          static_cast<unsigned>(draw.primitiveType), draw.primitiveCount, draw.startVertex,
+          draw.baseVertexIndex, draw.startIndex,
           static_cast<unsigned long long>(hot.colorAttachments[0].handle.value),
           static_cast<unsigned long long>(hot.depthStencil.handle.value),
           static_cast<unsigned long long>(hot.textures[0].value),
@@ -4365,22 +3961,16 @@ HResult Device::submitDrawRunInternal(
           static_cast<unsigned>(shader.pixelShader.kind),
           static_cast<unsigned long long>(hashShaderRef(shader.vertexShader)),
           static_cast<unsigned long long>(hashShaderRef(shader.pixelShader)),
-          static_cast<unsigned long long>(hot.key.renderStateHash),
-          shader.vertexDecl.fvf, renderState(RS_LIGHTING),
-          renderState(RS_CULL_MODE, static_cast<u32>(CullMode::Ccw)),
+          static_cast<unsigned long long>(hot.key.renderStateHash), shader.vertexDecl.fvf,
+          renderState(RS_LIGHTING), renderState(RS_CULL_MODE, static_cast<u32>(CullMode::Ccw)),
           renderState(RS_ALPHA_TEST_ENABLE), renderState(RS_ALPHABLEND_ENABLE),
-          renderState(RS_SRC_BLEND), renderState(RS_DEST_BLEND),
-          stageState(0, TSS_COLOR_OP), stageState(0, TSS_ALPHA_OP),
-          stageState(0, TSS_TEXCOORD_INDEX),
-          stageState(0, TSS_TEXTURE_TRANSFORM_FLAGS),
-          stageState(1, TSS_COLOR_OP), stageState(1, TSS_ALPHA_OP),
-          stageState(1, TSS_TEXCOORD_INDEX),
-          stageState(1, TSS_TEXTURE_TRANSFORM_FLAGS),
-          hot.viewport.scissorEnabled ? 1u : 0u,
-          hot.viewport.scissor.left, hot.viewport.scissor.top,
-          hot.viewport.scissor.right, hot.viewport.scissor.bottom,
-          hot.clipPlaneMask,
-          draw.indexed ? 1u : 0u);
+          renderState(RS_SRC_BLEND), renderState(RS_DEST_BLEND), stageState(0, TSS_COLOR_OP),
+          stageState(0, TSS_ALPHA_OP), stageState(0, TSS_TEXCOORD_INDEX),
+          stageState(0, TSS_TEXTURE_TRANSFORM_FLAGS), stageState(1, TSS_COLOR_OP),
+          stageState(1, TSS_ALPHA_OP), stageState(1, TSS_TEXCOORD_INDEX),
+          stageState(1, TSS_TEXTURE_TRANSFORM_FLAGS), hot.viewport.scissorEnabled ? 1u : 0u,
+          hot.viewport.scissor.left, hot.viewport.scissor.top, hot.viewport.scissor.right,
+          hot.viewport.scissor.bottom, hot.clipPlaneMask, draw.indexed ? 1u : 0u);
     }
   }
 
@@ -4390,7 +3980,7 @@ HResult Device::submitDrawRunInternal(
     return D3DERR_DEVICELOST;
   }
   if (activeOcclusionQuery_) {
-    for (const auto &draw : draws) {
+    for (const auto& draw : draws) {
       activeOcclusionCount_ += draw.primitiveCount;
     }
   }
@@ -4399,7 +3989,6 @@ HResult Device::submitDrawRunInternal(
   DXMT_ASSERT(submittedSequenceId_ >= completedSequenceId_);
   return D3D_OK;
 }
-
 
 HResult Device::drawPrimitiveRun(std::span<const DrawParam> draws) {
   return drawPrimitiveRun(draws, {});
@@ -4419,7 +4008,7 @@ HResult Device::drawPrimitiveRun(std::span<const DrawParam> draws,
   }
 
   for (std::size_t i = 0; i < normalized.size(); ++i) {
-    auto &draw = normalized[i];
+    auto& draw = normalized[i];
     draw.instanceCount = drawInstanceCountFromState(state_);
     const auto originalType = draw.primitiveType;
     draw.primitiveType = canonicalPrimitiveType(draw.primitiveType);
@@ -4427,32 +4016,29 @@ HResult Device::drawPrimitiveRun(std::span<const DrawParam> draws,
       continue;
     }
 
-    auto &indexPayload = indexPayloadStorage[i];
+    auto& indexPayload = indexPayloadStorage[i];
     if (draw.indexed) {
       if (!state_.indexBuffer) {
         return D3DERR_INVALIDCALL;
       }
-      if (!writeIndexedTriangleFanIndexPayload(
-              indexPayload, state_.indexBuffer->bytes(), draw.primitiveCount,
-              draw.startIndex, draw.indexType)) {
+      if (!writeIndexedTriangleFanIndexPayload(indexPayload, state_.indexBuffer->bytes(),
+                                               draw.primitiveCount, draw.startIndex,
+                                               draw.indexType)) {
         return D3DERR_INVALIDCALL;
       }
     } else {
       draw.indexed = true;
       draw.baseVertexIndex = static_cast<i32>(draw.startVertex);
-      draw.indexType = writeSequentialTriangleFanIndexPayload(
-          indexPayload, draw.primitiveCount);
+      draw.indexType = writeSequentialTriangleFanIndexPayload(indexPayload, draw.primitiveCount);
     }
     draw.startIndex = 0;
-    payloads[i].userIndexData =
-        std::span<const u8>(indexPayload.data(), indexPayload.size());
+    payloads[i].userIndexData = std::span<const u8>(indexPayload.data(), indexPayload.size());
   }
 
   return submitDrawRunInternalFromCurrentState(normalized, payloads);
 }
 
-HResult Device::drawPrimitive(PrimitiveType type, u32 primitiveCount,
-                              u32 startVertex) {
+HResult Device::drawPrimitive(PrimitiveType type, u32 primitiveCount, u32 startVertex) {
   DrawParam draw{};
   draw.primitiveType = canonicalPrimitiveType(type);
   draw.primitiveCount = primitiveCount;
@@ -4464,31 +4050,26 @@ HResult Device::drawPrimitive(PrimitiveType type, u32 primitiveCount,
     draw.indexed = true;
     draw.baseVertexIndex = static_cast<i32>(startVertex);
     draw.startIndex = 0;
-    draw.indexType =
-        writeSequentialTriangleFanIndexPayload(upIndexScratch_, primitiveCount);
+    draw.indexType = writeSequentialTriangleFanIndexPayload(upIndexScratch_, primitiveCount);
     const DrawParamPayloadView payload{
-        .userIndexData =
-            std::span<const u8>(upIndexScratch_.data(), upIndexScratch_.size()),
+        .userIndexData = std::span<const u8>(upIndexScratch_.data(), upIndexScratch_.size()),
     };
     const auto hr = submitDrawRunInternalFromCurrentState(
-        std::span<const DrawParam>(&draw, 1),
-        std::span<const DrawParamPayloadView>(&payload, 1));
+        std::span<const DrawParam>(&draw, 1), std::span<const DrawParamPayloadView>(&payload, 1));
     if (state_.inScene) {
       // No-op; draw submission is immediate in the core harness.
     }
     return hr;
   }
-  const auto hr =
-      submitDrawRunInternalFromCurrentState(std::span<const DrawParam>(&draw, 1));
+  const auto hr = submitDrawRunInternalFromCurrentState(std::span<const DrawParam>(&draw, 1));
   if (state_.inScene) {
     // No-op; draw submission is immediate in the core harness.
   }
   return hr;
 }
 
-HResult Device::drawIndexedPrimitive(PrimitiveType type, u32 primitiveCount,
-                                     u32 startVertex, i32 baseVertexIndex,
-                                     u32 startIndex, IndexType indexType) {
+HResult Device::drawIndexedPrimitive(PrimitiveType type, u32 primitiveCount, u32 startVertex,
+                                     i32 baseVertexIndex, u32 startIndex, IndexType indexType) {
   DrawParam draw{};
   draw.primitiveType = canonicalPrimitiveType(type);
   draw.primitiveCount = primitiveCount;
@@ -4502,27 +4083,23 @@ HResult Device::drawIndexedPrimitive(PrimitiveType type, u32 primitiveCount,
     if (!state_.indexBuffer) {
       return D3DERR_INVALIDCALL;
     }
-    if (!writeIndexedTriangleFanIndexPayload(
-            upIndexScratch_, state_.indexBuffer->bytes(), primitiveCount,
-            startIndex, indexType)) {
+    if (!writeIndexedTriangleFanIndexPayload(upIndexScratch_, state_.indexBuffer->bytes(),
+                                             primitiveCount, startIndex, indexType)) {
       return D3DERR_INVALIDCALL;
     }
     draw.startIndex = 0;
     const DrawParamPayloadView payload{
-        .userIndexData =
-            std::span<const u8>(upIndexScratch_.data(), upIndexScratch_.size()),
+        .userIndexData = std::span<const u8>(upIndexScratch_.data(), upIndexScratch_.size()),
     };
     const auto hr = submitDrawRunInternalFromCurrentState(
-        std::span<const DrawParam>(&draw, 1),
-        std::span<const DrawParamPayloadView>(&payload, 1));
+        std::span<const DrawParam>(&draw, 1), std::span<const DrawParamPayloadView>(&payload, 1));
     return hr;
   }
   return submitDrawRunInternalFromCurrentState(std::span<const DrawParam>(&draw, 1));
 }
 
 HResult Device::drawPrimitiveUP(PrimitiveType type, u32 primitiveCount,
-                                std::span<const u8> vertexData,
-                                u32 vertexStride) {
+                                std::span<const u8> vertexData, u32 vertexStride) {
   upVertexScratch_.assign(vertexData.begin(), vertexData.end());
   DeviceState drawState = state_;
   // UP draws source stream 0 from caller memory, not the currently bound VB.
@@ -4537,45 +4114,37 @@ HResult Device::drawPrimitiveUP(PrimitiveType type, u32 primitiveCount,
   draw.indexType = state_.indexType;
   draw.indexed = false;
   if (type == PrimitiveType::TriangleFan) {
-    const u32 stride =
-        vertexStride != 0
-            ? vertexStride
-            : inferStreamZeroStride(makeVertexDeclSnapshotFromState(drawState));
-    auto decomposed =
-        decomposeTriangleFanVertices(vertexData, primitiveCount, stride);
+    const u32 stride = vertexStride != 0
+                           ? vertexStride
+                           : inferStreamZeroStride(makeVertexDeclSnapshotFromState(drawState));
+    auto decomposed = decomposeTriangleFanVertices(vertexData, primitiveCount, stride);
     if (primitiveCount != 0 && decomposed.empty()) {
       return D3DERR_INVALIDCALL;
     }
     const DrawParamPayloadView payload{
-        .userVertexData =
-            std::span<const u8>(decomposed.data(), decomposed.size()),
+        .userVertexData = std::span<const u8>(decomposed.data(), decomposed.size()),
     };
-    return submitDrawRunInternalFromState(
-        drawState, std::span<const DrawParam>(&draw, 1),
-        std::span<const DrawParamPayloadView>(&payload, 1));
+    return submitDrawRunInternalFromState(drawState, std::span<const DrawParam>(&draw, 1),
+                                          std::span<const DrawParamPayloadView>(&payload, 1));
   } else {
     const DrawParamPayloadView payload{
-        .userVertexData = std::span<const u8>(upVertexScratch_.data(),
-                                              upVertexScratch_.size()),
+        .userVertexData = std::span<const u8>(upVertexScratch_.data(), upVertexScratch_.size()),
     };
-    return submitDrawRunInternalFromState(
-        drawState, std::span<const DrawParam>(&draw, 1),
-        std::span<const DrawParamPayloadView>(&payload, 1));
+    return submitDrawRunInternalFromState(drawState, std::span<const DrawParam>(&draw, 1),
+                                          std::span<const DrawParamPayloadView>(&payload, 1));
   }
 }
 
 HResult Device::drawIndexedPrimitiveUP(PrimitiveType type, u32 primitiveCount,
                                        std::span<const u8> vertexData,
-                                       std::span<const u8> indexData,
-                                       IndexType indexType, u32 vertexStride) {
+                                       std::span<const u8> indexData, IndexType indexType,
+                                       u32 vertexStride) {
   upVertexScratch_.assign(vertexData.begin(), vertexData.end());
   if (type == PrimitiveType::TriangleFan) {
     const bool decomposed =
         indexType == IndexType::UInt32
-            ? writeTriangleFanIndexBytes<u32>(upIndexScratch_, indexData,
-                                              primitiveCount)
-            : writeTriangleFanIndexBytes<u16>(upIndexScratch_, indexData,
-                                              primitiveCount);
+            ? writeTriangleFanIndexBytes<u32>(upIndexScratch_, indexData, primitiveCount)
+            : writeTriangleFanIndexBytes<u16>(upIndexScratch_, indexData, primitiveCount);
     if (!decomposed) {
       return D3DERR_INVALIDCALL;
     }
@@ -4596,14 +4165,11 @@ HResult Device::drawIndexedPrimitiveUP(PrimitiveType type, u32 primitiveCount,
   draw.indexType = indexType;
   draw.indexed = true;
   const DrawParamPayloadView payload{
-      .userVertexData =
-          std::span<const u8>(upVertexScratch_.data(), upVertexScratch_.size()),
-      .userIndexData =
-          std::span<const u8>(upIndexScratch_.data(), upIndexScratch_.size()),
+      .userVertexData = std::span<const u8>(upVertexScratch_.data(), upVertexScratch_.size()),
+      .userIndexData = std::span<const u8>(upIndexScratch_.data(), upIndexScratch_.size()),
   };
-  return submitDrawRunInternalFromState(
-      drawState, std::span<const DrawParam>(&draw, 1),
-      std::span<const DrawParamPayloadView>(&payload, 1));
+  return submitDrawRunInternalFromState(drawState, std::span<const DrawParam>(&draw, 1),
+                                        std::span<const DrawParamPayloadView>(&payload, 1));
 }
 
 // Determinism: for a fixed `DeviceState` value, repeated calls produce
@@ -4615,16 +4181,16 @@ HResult Device::drawIndexedPrimitiveUP(PrimitiveType type, u32 primitiveCount,
 // Tests: `tests/native/core/core_ffp_state_key_spec.cpp` and
 // `tests/native/backend/ffp_key_determinism_spec.cpp` enforce both
 // directions.
-FfpVertexKey makeFfpVertexKey(const DeviceState &state) {
+FfpVertexKey makeFfpVertexKey(const DeviceState& state) {
   FfpVertexKey key;
-  key.lightingEnabled = state.renderStates.contains(RS_LIGHTING) &&
-                        state.renderStates.at(RS_LIGHTING) != 0;
+  key.lightingEnabled =
+      state.renderStates.contains(RS_LIGHTING) && state.renderStates.at(RS_LIGHTING) != 0;
   key.specularEnabled = state.renderStates.contains(RS_SPECULAR_ENABLE) &&
                         state.renderStates.at(RS_SPECULAR_ENABLE) != 0;
   key.normalizeNormals = state.renderStates.contains(RS_NORMALIZE_NORMALS) &&
                          state.renderStates.at(RS_NORMALIZE_NORMALS) != 0;
-  key.localViewer = !state.renderStates.contains(RS_LOCAL_VIEWER) ||
-                    state.renderStates.at(RS_LOCAL_VIEWER) != 0;
+  key.localViewer =
+      !state.renderStates.contains(RS_LOCAL_VIEWER) || state.renderStates.at(RS_LOCAL_VIEWER) != 0;
   key.colorVertexEnabled = !state.renderStates.contains(141u /*RS_COLORVERTEX*/) ||
                            state.renderStates.at(141u /*RS_COLORVERTEX*/) != 0;
   for (size_t i = 0; i < kMaxLights; ++i) {
@@ -4641,44 +4207,36 @@ FfpVertexKey makeFfpVertexKey(const DeviceState &state) {
   key.colorMaterialMode[1] = materialSourceState(RS_AMBIENT_MATERIAL_SOURCE);
   key.colorMaterialMode[2] = materialSourceState(RS_DIFFUSE_MATERIAL_SOURCE);
   key.colorMaterialMode[3] = materialSourceState(RS_SPECULAR_MATERIAL_SOURCE);
-  const auto tableFogMode =
-      static_cast<FogMode>(state.renderStates.contains(RS_FOG_TABLE_MODE)
-                               ? state.renderStates.at(RS_FOG_TABLE_MODE)
-                               : 0);
-  const auto vertexFogMode =
-      static_cast<FogMode>(state.renderStates.contains(RS_FOG_FROM_VERTEX)
-                               ? state.renderStates.at(RS_FOG_FROM_VERTEX)
-                               : 0);
+  const auto tableFogMode = static_cast<FogMode>(state.renderStates.contains(RS_FOG_TABLE_MODE)
+                                                     ? state.renderStates.at(RS_FOG_TABLE_MODE)
+                                                     : 0);
+  const auto vertexFogMode = static_cast<FogMode>(state.renderStates.contains(RS_FOG_FROM_VERTEX)
+                                                      ? state.renderStates.at(RS_FOG_FROM_VERTEX)
+                                                      : 0);
   key.fogMode = tableFogMode != FogMode::None ? tableFogMode : vertexFogMode;
   key.fogFromVertex = state.renderStates.contains(RS_FOG_FROM_VERTEX) &&
                       state.renderStates.at(RS_FOG_FROM_VERTEX) != 0;
-  key.rangeFog = state.renderStates.contains(RS_RANGE_FOG) &&
-                 state.renderStates.at(RS_RANGE_FOG) != 0;
+  key.rangeFog =
+      state.renderStates.contains(RS_RANGE_FOG) && state.renderStates.at(RS_RANGE_FOG) != 0;
   for (size_t i = 0; i < kMaxTextureStages; ++i) {
-    key.texCoordGen[i] =
-        state.textureStageStates[i].contains(TSS_TEXCOORD_INDEX)
-            ? state.textureStageStates[i].at(TSS_TEXCOORD_INDEX)
-            : 0;
-    key.texTransformFlags[i] =
-        state.textureStageStates[i].contains(TSS_TEXTURE_TRANSFORM_FLAGS)
-            ? state.textureStageStates[i].at(TSS_TEXTURE_TRANSFORM_FLAGS)
-            : 0;
+    key.texCoordGen[i] = state.textureStageStates[i].contains(TSS_TEXCOORD_INDEX)
+                             ? state.textureStageStates[i].at(TSS_TEXCOORD_INDEX)
+                             : 0;
+    key.texTransformFlags[i] = state.textureStageStates[i].contains(TSS_TEXTURE_TRANSFORM_FLAGS)
+                                   ? state.textureStageStates[i].at(TSS_TEXTURE_TRANSFORM_FLAGS)
+                                   : 0;
   }
-  key.vertexBlend = state.renderStates.contains(RS_VERTEX_BLEND)
-                        ? state.renderStates.at(RS_VERTEX_BLEND)
-                        : 0;
-  key.indexedVertexBlend =
-      state.renderStates.contains(RS_INDEXED_VERTEX_BLEND_ENABLE) &&
-      state.renderStates.at(RS_INDEXED_VERTEX_BLEND_ENABLE) != 0;
+  key.vertexBlend =
+      state.renderStates.contains(RS_VERTEX_BLEND) ? state.renderStates.at(RS_VERTEX_BLEND) : 0;
+  key.indexedVertexBlend = state.renderStates.contains(RS_INDEXED_VERTEX_BLEND_ENABLE) &&
+                           state.renderStates.at(RS_INDEXED_VERTEX_BLEND_ENABLE) != 0;
   key.clipPlaneMask = state.renderStates.contains(RS_CLIP_PLANE_ENABLE)
                           ? state.renderStates.at(RS_CLIP_PLANE_ENABLE)
                           : 0;
-  key.pointSpriteEnable =
-      state.renderStates.contains(RS_POINT_SPRITE_ENABLE) &&
-      state.renderStates.at(RS_POINT_SPRITE_ENABLE) != 0;
-  key.pointScaleEnable =
-      state.renderStates.contains(RS_POINT_SCALE_ENABLE) &&
-      state.renderStates.at(RS_POINT_SCALE_ENABLE) != 0;
+  key.pointSpriteEnable = state.renderStates.contains(RS_POINT_SPRITE_ENABLE) &&
+                          state.renderStates.at(RS_POINT_SPRITE_ENABLE) != 0;
+  key.pointScaleEnable = state.renderStates.contains(RS_POINT_SCALE_ENABLE) &&
+                         state.renderStates.at(RS_POINT_SCALE_ENABLE) != 0;
   key.hash = hashFfpVertexKey(key);
   return key;
 }
@@ -4687,11 +4245,11 @@ FfpVertexKey makeFfpVertexKey(const DeviceState &state) {
 // per-stage field reads from `state.textureStageStates[stage]` with a 0
 // default when absent, so the key is order-independent on the underlying
 // map storage. Guard tests live alongside the vertex builder.
-FfpPixelKey makeFfpPixelKey(const DeviceState &state) {
+FfpPixelKey makeFfpPixelKey(const DeviceState& state) {
   FfpPixelKey key;
   for (size_t stage = 0; stage < kMaxTextureStages; ++stage) {
-    const auto &map = state.textureStageStates[stage];
-    auto &out = key.stages[stage];
+    const auto& map = state.textureStageStates[stage];
+    auto& out = key.stages[stage];
     out.colorOp = map.contains(TSS_COLOR_OP) ? map.at(TSS_COLOR_OP) : 0;
     out.colorArg1 = map.contains(TSS_COLOR_ARG1) ? map.at(TSS_COLOR_ARG1) : 0;
     out.colorArg2 = map.contains(TSS_COLOR_ARG2) ? map.at(TSS_COLOR_ARG2) : 0;
@@ -4704,28 +4262,23 @@ FfpPixelKey makeFfpPixelKey(const DeviceState &state) {
     out.alphaArg0 = map.contains(TSS_ALPHA_ARG0) ? map.at(TSS_ALPHA_ARG0) : 1;
     out.resultArg = map.contains(TSS_RESULT_ARG) ? map.at(TSS_RESULT_ARG) : 0;
     out.texType = map.contains(TSS_TEXTURE_TYPE) ? map.at(TSS_TEXTURE_TYPE) : 0;
-    out.texCoordIndex =
-        map.contains(TSS_TEXCOORD_INDEX) ? map.at(TSS_TEXCOORD_INDEX) : 0;
+    out.texCoordIndex = map.contains(TSS_TEXCOORD_INDEX) ? map.at(TSS_TEXCOORD_INDEX) : 0;
   }
-  const auto tableFogMode =
-      static_cast<FogMode>(state.renderStates.contains(RS_FOG_TABLE_MODE)
-                               ? state.renderStates.at(RS_FOG_TABLE_MODE)
-                               : 0);
-  const auto vertexFogMode =
-      static_cast<FogMode>(state.renderStates.contains(RS_FOG_FROM_VERTEX)
-                               ? state.renderStates.at(RS_FOG_FROM_VERTEX)
-                               : 0);
+  const auto tableFogMode = static_cast<FogMode>(state.renderStates.contains(RS_FOG_TABLE_MODE)
+                                                     ? state.renderStates.at(RS_FOG_TABLE_MODE)
+                                                     : 0);
+  const auto vertexFogMode = static_cast<FogMode>(state.renderStates.contains(RS_FOG_FROM_VERTEX)
+                                                      ? state.renderStates.at(RS_FOG_FROM_VERTEX)
+                                                      : 0);
   key.fogMode = tableFogMode != FogMode::None ? tableFogMode : vertexFogMode;
   key.alphaTestEnable = state.renderStates.contains(RS_ALPHA_TEST_ENABLE) &&
                         state.renderStates.at(RS_ALPHA_TEST_ENABLE) != 0;
-  key.alphaTestFunc = state.renderStates.contains(RS_ALPHA_FUNC)
-                          ? state.renderStates.at(RS_ALPHA_FUNC)
-                          : 0;
-  key.pointSpriteEnable =
-      state.renderStates.contains(RS_POINT_SPRITE_ENABLE) &&
-      state.renderStates.at(RS_POINT_SPRITE_ENABLE) != 0;
+  key.alphaTestFunc =
+      state.renderStates.contains(RS_ALPHA_FUNC) ? state.renderStates.at(RS_ALPHA_FUNC) : 0;
+  key.pointSpriteEnable = state.renderStates.contains(RS_POINT_SPRITE_ENABLE) &&
+                          state.renderStates.at(RS_POINT_SPRITE_ENABLE) != 0;
   key.hash = hashFfpPixelKey(key);
   return key;
 }
 
-} // namespace dxmt9::core
+}  // namespace dxmt9::core

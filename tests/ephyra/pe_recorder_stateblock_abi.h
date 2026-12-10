@@ -48,13 +48,13 @@ int main(void) {
       {5u, 0u, 0u, 0u, 1u, 0u},           // Apply prepare+commit
       {6u, 0u, 0u, 0u, 0u, 0u},           // Commit lifecycle: Seal->Accepted->Capture->Drain->Reset
   };
-  const Dxmt9PeStateBlockResult res = dxmt9_ephyra_pe_recorder_stateblock(
-      commands, sizeof(commands) / sizeof(commands[0]));
-  return (res.error == 0u && res.leaked_refs == 0u &&
-          res.const_flushes >= 1u && res.warm_heap_allocs == 0u)
+  const Dxmt9PeStateBlockResult res =
+      dxmt9_ephyra_pe_recorder_stateblock(commands, sizeof(commands) / sizeof(commands[0]));
+  return (res.error == 0u && res.leaked_refs == 0u && res.const_flushes >= 1u &&
+          res.warm_heap_allocs == 0u)
              ? 0
              : 1;
 }
 #endif
 
-#endif // DXMT9_EPHYRA_PE_RECORDER_STATEBLOCK_ABI_H
+#endif  // DXMT9_EPHYRA_PE_RECORDER_STATEBLOCK_ABI_H

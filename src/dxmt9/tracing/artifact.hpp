@@ -9,7 +9,7 @@ namespace dxmt9::tracing::detail {
 // existing path. Temporary files are private, exclusive, and cleaned up by
 // this object unless publication succeeds.
 class AtomicArtifact {
- public:
+public:
   explicit AtomicArtifact(std::string destination) noexcept;
   AtomicArtifact(const AtomicArtifact&) = delete;
   AtomicArtifact& operator=(const AtomicArtifact&) = delete;
@@ -20,7 +20,7 @@ class AtomicArtifact {
   bool commit() noexcept;
   void abort() noexcept;
 
- private:
+private:
   std::string destination_;
   std::string temporary_;
   std::string directory_;

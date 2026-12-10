@@ -20,8 +20,7 @@ constexpr std::uint32_t lowMask(std::uint32_t count) noexcept {
 }
 
 struct SparseStatePlanBuildGuard {
-  explicit SparseStatePlanBuildGuard(SparseStatePlan& value) noexcept
-      : plan(value) {}
+  explicit SparseStatePlanBuildGuard(SparseStatePlan& value) noexcept : plan(value) {}
 
   SparseStatePlan& plan;
   bool published = false;
@@ -31,8 +30,7 @@ struct SparseStatePlanBuildGuard {
   }
 };
 
-bool prepareConstantRanges(PeConstShadowBlock& constants,
-                           bool inlineConstDelta,
+bool prepareConstantRanges(PeConstShadowBlock& constants, bool inlineConstDelta,
                            SparseStatePlan::SourceFacts& source) noexcept {
   if (!inlineConstDelta) {
     return true;
@@ -51,8 +49,7 @@ bool prepareConstantRanges(PeConstShadowBlock& constants,
       {&constants.psConstB, &source.psBoolConstants, 4u},
   };
   bool anyRange = false;
-  for (std::uint32_t kind = 0u; kind < D9C_DRAW_PACKET_CONST_DELTA_COUNT;
-       ++kind) {
+  for (std::uint32_t kind = 0u; kind < D9C_DRAW_PACKET_CONST_DELTA_COUNT; ++kind) {
     auto& shadow = *ranges[kind].shadow;
     if (!shadow.dirty()) {
       continue;
@@ -62,10 +59,8 @@ bool prepareConstantRanges(PeConstShadowBlock& constants,
     if (!d9c_draw_packet_const_delta_section_range_valid(kind, start, count)) {
       return false;
     }
-    const auto offset = static_cast<std::size_t>(start) *
-                        ranges[kind].elementSize;
-    const auto bytes = static_cast<std::size_t>(count) *
-                       ranges[kind].elementSize;
+    const auto offset = static_cast<std::size_t>(start) * ranges[kind].elementSize;
+    const auto bytes = static_cast<std::size_t>(count) * ranges[kind].elementSize;
     if (shadow.values.size() < offset + bytes) {
       return false;
     }
@@ -73,8 +68,7 @@ bool prepareConstantRanges(PeConstShadowBlock& constants,
         .startRegister = start,
         .registerCount = count,
         .registerBytes = std::span<const std::byte>(
-            reinterpret_cast<const std::byte*>(shadow.values.data()) + offset,
-            bytes),
+            reinterpret_cast<const std::byte*>(shadow.values.data()) + offset, bytes),
     };
     anyRange = true;
   }
@@ -93,14 +87,10 @@ bool constantRangeStillDirty(const ConstShadow& shadow,
 
 }  // namespace
 
-bool buildSparseStatePlan(const RecorderLockCapability& access,
-                          const PeHotStateShadow& shadow,
-                          PeConstShadowBlock& constants,
-                          const PeBindingView& bindings,
-                          const PeDrawPayloads& payloads,
-                          const PeDrawParams& params,
-                          bool forceFullSnapshot,
-                          bool inlineConstDelta,
+bool buildSparseStatePlan(const RecorderLockCapability& access, const PeHotStateShadow& shadow,
+                          PeConstShadowBlock& constants, const PeBindingView& bindings,
+                          const PeDrawPayloads& payloads, const PeDrawParams& params,
+                          bool forceFullSnapshot, bool inlineConstDelta,
                           SparseStatePlan& plan) noexcept {
   if (params.recordType == 0u) {
     plan.invalidate();
@@ -117,30 +107,25 @@ bool buildSparseStatePlan(const RecorderLockCapability& access,
     return false;
   }
   plan.source_.draw = params;
-  plan.source_.fullSnapshot =
-      forceFullSnapshot || dxmt9PeFullSnapshotEnabled();
+  plan.source_.fullSnapshot = forceFullSnapshot || dxmt9PeFullSnapshotEnabled();
   plan.source_.payloads = payloads;
 
   const auto renderStateCount = plan.source_.fullSnapshot
-      ? shadow.renderStateShadowTyped().size()
-      : plan.source_.pendingDelta.pendingRenderStatesTyped().size();
+                                    ? shadow.renderStateShadowTyped().size()
+                                    : plan.source_.pendingDelta.pendingRenderStatesTyped().size();
   const auto tssCount = plan.source_.fullSnapshot
-      ? shadow.tssShadowTyped().size()
-      : plan.source_.pendingDelta.pendingTssTyped().size();
+                            ? shadow.tssShadowTyped().size()
+                            : plan.source_.pendingDelta.pendingTssTyped().size();
   const auto samplerStateCount = plan.source_.fullSnapshot
-      ? shadow.samplerStateShadowTyped().size()
-      : plan.source_.pendingDelta.pendingSamplerStatesTyped().size();
+                                     ? shadow.samplerStateShadowTyped().size()
+                                     : plan.source_.pendingDelta.pendingSamplerStatesTyped().size();
   const auto transformCount = plan.source_.fullSnapshot
-      ? shadow.transformShadowTyped().size()
-      : plan.source_.pendingDelta.pendingTransformsTyped().size();
-  if (renderStateCount > detail::sectionMaxCount(
-          D9C_COMMAND_CHUNK_SECTION_RENDER_STATE) ||
-      tssCount > detail::sectionMaxCount(
-          D9C_COMMAND_CHUNK_SECTION_TEXTURE_STAGE_STATE) ||
-      samplerStateCount > detail::sectionMaxCount(
-          D9C_COMMAND_CHUNK_SECTION_SAMPLER_STATE) ||
-      transformCount > detail::sectionMaxCount(
-          D9C_COMMAND_CHUNK_SECTION_TRANSFORM)) {
+                                  ? shadow.transformShadowTyped().size()
+                                  : plan.source_.pendingDelta.pendingTransformsTyped().size();
+  if (renderStateCount > detail::sectionMaxCount(D9C_COMMAND_CHUNK_SECTION_RENDER_STATE) ||
+      tssCount > detail::sectionMaxCount(D9C_COMMAND_CHUNK_SECTION_TEXTURE_STAGE_STATE) ||
+      samplerStateCount > detail::sectionMaxCount(D9C_COMMAND_CHUNK_SECTION_SAMPLER_STATE) ||
+      transformCount > detail::sectionMaxCount(D9C_COMMAND_CHUNK_SECTION_TRANSFORM)) {
     return false;
   }
   plan.source_.renderStateCount = renderStateCount;
@@ -149,11 +134,11 @@ bool buildSparseStatePlan(const RecorderLockCapability& access,
   plan.source_.transformCount = transformCount;
 
   plan.source_.textureMask = plan.source_.fullSnapshot
-      ? lowMask(D9C_DRAW_PACKET_MAX_TEXTURES)
-      : plan.source_.pendingDelta.pendingTextureMask();
+                                 ? lowMask(D9C_DRAW_PACKET_MAX_TEXTURES)
+                                 : plan.source_.pendingDelta.pendingTextureMask();
   plan.source_.selectedStreamMask = plan.source_.fullSnapshot
-      ? lowMask(D9C_DRAW_PACKET_MAX_STREAMS)
-      : plan.source_.pendingDelta.pendingStreamMask();
+                                        ? lowMask(D9C_DRAW_PACKET_MAX_STREAMS)
+                                        : plan.source_.pendingDelta.pendingStreamMask();
   plan.destination_.streamMask = plan.source_.selectedStreamMask;
   if (plan.source_.fullSnapshot || plan.source_.pendingDelta.pendingVs()) {
     plan.source_.shaderMask |= 1u << D9C_COMMAND_CHUNK_SHADER_STAGE_VERTEX;
@@ -176,33 +161,26 @@ bool buildSparseStatePlan(const RecorderLockCapability& access,
   plan.destination_.indexBuffer = plan.source_.selectedIndexBuffer;
 
   if (plan.source_.fullSnapshot) {
-    for (std::uint32_t slot = 0u;
-         slot < D9C_DRAW_PACKET_MAX_RENDER_TARGETS; ++slot) {
-      if (bindings.rtExplicitMask[slot] ||
-          bindings.renderTargets[slot].object != nullptr) {
+    for (std::uint32_t slot = 0u; slot < D9C_DRAW_PACKET_MAX_RENDER_TARGETS; ++slot) {
+      if (bindings.rtExplicitMask[slot] || bindings.renderTargets[slot].object != nullptr) {
         plan.source_.renderTargetMask |= 1u << slot;
       }
     }
   } else {
     plan.source_.renderTargetMask = plan.source_.pendingDelta.pendingRtMask();
   }
-  plan.source_.depthStencil = plan.source_.fullSnapshot ||
-                              plan.source_.pendingDelta.pendingDs();
-  plan.source_.viewport = plan.source_.fullSnapshot ||
-                          plan.source_.pendingDelta.pendingViewport();
-  plan.source_.scissor = plan.source_.fullSnapshot ||
-                         plan.source_.pendingDelta.pendingScissor();
-  plan.source_.material = plan.source_.fullSnapshot ||
-                          plan.source_.pendingDelta.pendingMaterial();
-  plan.source_.clipPlaneMask = plan.source_.fullSnapshot
-      ? lowMask(6u)
-      : plan.source_.pendingDelta.pendingClipPlaneMask();
+  plan.source_.depthStencil = plan.source_.fullSnapshot || plan.source_.pendingDelta.pendingDs();
+  plan.source_.viewport = plan.source_.fullSnapshot || plan.source_.pendingDelta.pendingViewport();
+  plan.source_.scissor = plan.source_.fullSnapshot || plan.source_.pendingDelta.pendingScissor();
+  plan.source_.material = plan.source_.fullSnapshot || plan.source_.pendingDelta.pendingMaterial();
+  plan.source_.clipPlaneMask =
+      plan.source_.fullSnapshot ? lowMask(6u) : plan.source_.pendingDelta.pendingClipPlaneMask();
   plan.source_.lightMask = plan.source_.fullSnapshot
-      ? lowMask(D9C_DRAW_PACKET_MAX_LIGHTS)
-      : plan.source_.pendingDelta.pendingLightSlotMask();
+                               ? lowMask(D9C_DRAW_PACKET_MAX_LIGHTS)
+                               : plan.source_.pendingDelta.pendingLightSlotMask();
   plan.source_.lightEnableMask = plan.source_.fullSnapshot
-      ? lowMask(D9C_DRAW_PACKET_MAX_LIGHTS)
-      : plan.source_.pendingDelta.pendingLightEnableValidMask();
+                                     ? lowMask(D9C_DRAW_PACKET_MAX_LIGHTS)
+                                     : plan.source_.pendingDelta.pendingLightEnableValidMask();
 
   if (!prepareConstantRanges(constants, inlineConstDelta, plan.source_)) {
     return false;
@@ -210,36 +188,31 @@ bool buildSparseStatePlan(const RecorderLockCapability& access,
 
   constexpr auto allTextures = lowMask(D9C_DRAW_PACKET_MAX_TEXTURES);
   constexpr auto allStreams = lowMask(D9C_DRAW_PACKET_MAX_STREAMS);
-  if (plan.source_.fullSnapshot ||
-      (plan.source_.pendingDelta.pendingTextureMask() == allTextures &&
-       plan.source_.pendingDelta.pendingStreamMask() == allStreams)) {
+  if (plan.source_.fullSnapshot || (plan.source_.pendingDelta.pendingTextureMask() == allTextures &&
+                                    plan.source_.pendingDelta.pendingStreamMask() == allStreams)) {
     plan.source_.drawFlags |= D9C_COMMAND_CHUNK_DRAW_FLAG_FULL_SNAPSHOT;
   }
 
-  const auto usable = [](const PeWireObjectRef& ref,
-                         std::uint32_t kind) noexcept {
+  const auto usable = [](const PeWireObjectRef& ref, std::uint32_t kind) noexcept {
     return ref.object == nullptr || ref.valid(kind);
   };
-  if (!forEachSetBitAscending(
-          plan.source_.textureMask & lowMask(D9C_DRAW_PACKET_MAX_TEXTURES),
-          [&](std::uint32_t slot) noexcept {
-            return usable(bindings.textures[slot],
-                          D9C_CHUNK_HANDLE_KIND_TEXTURE);
-          }) ||
-      !forEachSetBitAscending(
-          plan.destination_.streamMask & lowMask(D9C_DRAW_PACKET_MAX_STREAMS),
-          [&](std::uint32_t slot) noexcept {
-            return usable(bindings.streams[slot].buffer,
-                          D9C_CHUNK_HANDLE_KIND_BUFFER);
-          }))
+  if (!forEachSetBitAscending(plan.source_.textureMask & lowMask(D9C_DRAW_PACKET_MAX_TEXTURES),
+                              [&](std::uint32_t slot) noexcept {
+                                return usable(bindings.textures[slot],
+                                              D9C_CHUNK_HANDLE_KIND_TEXTURE);
+                              }) ||
+      !forEachSetBitAscending(plan.destination_.streamMask & lowMask(D9C_DRAW_PACKET_MAX_STREAMS),
+                              [&](std::uint32_t slot) noexcept {
+                                return usable(bindings.streams[slot].buffer,
+                                              D9C_CHUNK_HANDLE_KIND_BUFFER);
+                              }))
     return false;
   if (((plan.source_.shaderMask & 1u) != 0u &&
        !usable(bindings.vs, D9C_CHUNK_HANDLE_KIND_SHADER)) ||
       ((plan.source_.shaderMask & 2u) != 0u &&
        !usable(bindings.ps, D9C_CHUNK_HANDLE_KIND_SHADER)) ||
       (plan.source_.vertexInput &&
-       plan.source_.vertexInputKind ==
-           D9C_COMMAND_CHUNK_VERTEX_INPUT_DECLARATION &&
+       plan.source_.vertexInputKind == D9C_COMMAND_CHUNK_VERTEX_INPUT_DECLARATION &&
        !usable(bindings.vdecl, D9C_CHUNK_HANDLE_KIND_VERTEX_DECL)) ||
       (plan.destination_.indexBuffer &&
        !usable(bindings.indexBuffer, D9C_CHUNK_HANDLE_KIND_BUFFER)) ||
@@ -248,105 +221,79 @@ bool buildSparseStatePlan(const RecorderLockCapability& access,
     return false;
   }
   if (!forEachSetBitAscending(
-          plan.source_.renderTargetMask &
-              lowMask(D9C_DRAW_PACKET_MAX_RENDER_TARGETS),
+          plan.source_.renderTargetMask & lowMask(D9C_DRAW_PACKET_MAX_RENDER_TARGETS),
           [&](std::uint32_t slot) noexcept {
-            return usable(bindings.renderTargets[slot],
-                          D9C_CHUNK_HANDLE_KIND_SURFACE);
+            return usable(bindings.renderTargets[slot], D9C_CHUNK_HANDLE_KIND_SURFACE);
           }))
     return false;
 
-  const bool destinationDependent =
-      params.recordType == D9C_COMMAND_RECORD_DRAW_PRIMITIVE ||
-      params.recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE;
+  const bool destinationDependent = params.recordType == D9C_COMMAND_RECORD_DRAW_PRIMITIVE ||
+                                    params.recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE;
   plan.destination_.chunkContextFinalized = !destinationDependent;
   plan.source_.prepared = true;
   buildGuard.published = true;
   return true;
 }
 
-bool finalizeSparseStatePlanChunkContext(
-    const RecorderLockCapability& access, const PeChunkContext& chunk,
-    SparseStatePlan& plan) noexcept {
+bool finalizeSparseStatePlanChunkContext(const RecorderLockCapability& access,
+                                         const PeChunkContext& chunk,
+                                         SparseStatePlan& plan) noexcept {
   const auto* const source = plan.source(access);
   if (!source) return false;
-  return plan.withBindingSource(
-             access, [&](const PeBindingView& bindings) noexcept {
-               plan.destination_.streamMask = source->selectedStreamMask;
-               if (!source->fullSnapshot) {
-                 for (std::uint32_t slot = 0u;
-                      slot < D9C_DRAW_PACKET_MAX_STREAMS; ++slot) {
-                   const bool bound =
-                       bindings.streams[slot].buffer.object != nullptr;
-                   const bool retained =
-                       (chunk.retainedStreamMask & (1u << slot)) != 0u;
-                   if (bound && !retained) {
-                     plan.destination_.streamMask |= 1u << slot;
-                   }
-                 }
-               }
-               if (source->draw.recordType ==
-                   D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE) {
-                 const std::uint64_t wire = d9cWireHandleValue(
-                     toWireHandle(bindings.indexBuffer.object));
-                 const bool bound = bindings.indexBuffer.object != nullptr;
-                 plan.destination_.indexBuffer =
-                     source->selectedIndexBuffer ||
-                     !chunk.indexBufferKnown ||
-                     chunk.submittedIndexBufferWire != wire ||
-                     (!chunk.indexBufferRetained && bound);
-               } else {
-                 plan.destination_.indexBuffer = false;
-               }
-               plan.destination_.chunkContextFinalized = true;
-             });
+  return plan.withBindingSource(access, [&](const PeBindingView& bindings) noexcept {
+    plan.destination_.streamMask = source->selectedStreamMask;
+    if (!source->fullSnapshot) {
+      for (std::uint32_t slot = 0u; slot < D9C_DRAW_PACKET_MAX_STREAMS; ++slot) {
+        const bool bound = bindings.streams[slot].buffer.object != nullptr;
+        const bool retained = (chunk.retainedStreamMask & (1u << slot)) != 0u;
+        if (bound && !retained) {
+          plan.destination_.streamMask |= 1u << slot;
+        }
+      }
+    }
+    if (source->draw.recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE) {
+      const std::uint64_t wire = d9cWireHandleValue(toWireHandle(bindings.indexBuffer.object));
+      const bool bound = bindings.indexBuffer.object != nullptr;
+      plan.destination_.indexBuffer = source->selectedIndexBuffer || !chunk.indexBufferKnown ||
+                                      chunk.submittedIndexBufferWire != wire ||
+                                      (!chunk.indexBufferRetained && bound);
+    } else {
+      plan.destination_.indexBuffer = false;
+    }
+    plan.destination_.chunkContextFinalized = true;
+  });
 }
 
-std::size_t sparseStateInputConstantPayloadBytes(
-    const SparseStateInput& state) noexcept {
-  return state.vsFloatConstants.registerBytes.size() +
-         state.vsIntConstants.registerBytes.size() +
-         state.vsBoolConstants.registerBytes.size() +
-         state.psFloatConstants.registerBytes.size() +
-         state.psIntConstants.registerBytes.size() +
-         state.psBoolConstants.registerBytes.size();
+std::size_t sparseStateInputConstantPayloadBytes(const SparseStateInput& state) noexcept {
+  return state.vsFloatConstants.registerBytes.size() + state.vsIntConstants.registerBytes.size() +
+         state.vsBoolConstants.registerBytes.size() + state.psFloatConstants.registerBytes.size() +
+         state.psIntConstants.registerBytes.size() + state.psBoolConstants.registerBytes.size();
 }
 
 static bool acceptSparseStatePlanWithSources(
-    PeHotStateShadow& shadow, PeConstShadowBlock& constants,
-    const PeBindingView& bindings,
+    PeHotStateShadow& shadow, PeConstShadowBlock& constants, const PeBindingView& bindings,
     const SparseStatePlan::SourceFacts& source,
-    const SparseStatePlan::DestinationFacts& destination,
-    const AppendPlan& plan, PeScalarSemanticTokenLedger* tokens,
-    std::uint64_t recordOrdinal,
+    const SparseStatePlan::DestinationFacts& destination, const AppendPlan& plan,
+    PeScalarSemanticTokenLedger* tokens, std::uint64_t recordOrdinal,
     PendingDeltaTicket transactionTicket) noexcept {
-  const PendingDeltaTicket settlementTicket = transactionTicket.valid()
-      ? transactionTicket
-      : source.pendingTicket;
-  if (!plan.valid() || !plan.consumeRepresentedPending() ||
-      !plan.recordDurable() || !source.prepared ||
-      !destination.chunkContextFinalized || !source.pendingDelta.valid() ||
-      (settlementTicket.valid() &&
-       !shadow.pendingTicketMatches(settlementTicket))) {
+  const PendingDeltaTicket settlementTicket =
+      transactionTicket.valid() ? transactionTicket : source.pendingTicket;
+  if (!plan.valid() || !plan.consumeRepresentedPending() || !plan.recordDurable() ||
+      !source.prepared || !destination.chunkContextFinalized || !source.pendingDelta.valid() ||
+      (settlementTicket.valid() && !shadow.pendingTicketMatches(settlementTicket))) {
     return false;
   }
 
-  const auto renderStateCount = source.fullSnapshot
-      ? shadow.renderStateShadowTyped().size()
-      : shadow.pendingRenderStatesTyped().size();
-  const auto tssCount = source.fullSnapshot
-      ? shadow.tssShadowTyped().size()
-      : shadow.pendingTssTyped().size();
-  const auto samplerStateCount = source.fullSnapshot
-      ? shadow.samplerStateShadowTyped().size()
-      : shadow.pendingSamplerStatesTyped().size();
-  const auto transformCount = source.fullSnapshot
-      ? shadow.transformShadowTyped().size()
-      : shadow.pendingTransformsTyped().size();
-  if (renderStateCount != source.renderStateCount ||
-      tssCount != source.textureStageStateCount ||
-      samplerStateCount != source.samplerStateCount ||
-      transformCount != source.transformCount) {
+  const auto renderStateCount = source.fullSnapshot ? shadow.renderStateShadowTyped().size()
+                                                    : shadow.pendingRenderStatesTyped().size();
+  const auto tssCount =
+      source.fullSnapshot ? shadow.tssShadowTyped().size() : shadow.pendingTssTyped().size();
+  const auto samplerStateCount = source.fullSnapshot ? shadow.samplerStateShadowTyped().size()
+                                                     : shadow.pendingSamplerStatesTyped().size();
+  const auto transformCount = source.fullSnapshot ? shadow.transformShadowTyped().size()
+                                                  : shadow.pendingTransformsTyped().size();
+  if (renderStateCount != source.renderStateCount || tssCount != source.textureStageStateCount ||
+      samplerStateCount != source.samplerStateCount || transformCount != source.transformCount) {
     return false;
   }
 
@@ -357,17 +304,12 @@ static bool acceptSparseStatePlanWithSources(
     const auto expectedTextureMask = lowMask(D9C_DRAW_PACKET_MAX_TEXTURES);
     const auto expectedSelectedStreamMask = lowMask(D9C_DRAW_PACKET_MAX_STREAMS);
     const auto expectedShaderMask = std::uint8_t{3u};
-    const auto expectedVertexInputKind =
-        std::uint8_t{D9C_COMMAND_CHUNK_VERTEX_INPUT_DECLARATION};
+    const auto expectedVertexInputKind = std::uint8_t{D9C_COMMAND_CHUNK_VERTEX_INPUT_DECLARATION};
     const bool expectedSelectedIndex =
-        source.draw.recordType ==
-            D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE &&
-        shadow.pendingIb();
+        source.draw.recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE && shadow.pendingIb();
     std::uint32_t expectedRenderTargetMask = 0u;
-    for (std::uint32_t slot = 0u;
-         slot < D9C_DRAW_PACKET_MAX_RENDER_TARGETS; ++slot) {
-      if (bindings.rtExplicitMask[slot] ||
-          bindings.renderTargets[slot].object != nullptr) {
+    for (std::uint32_t slot = 0u; slot < D9C_DRAW_PACKET_MAX_RENDER_TARGETS; ++slot) {
+      if (bindings.rtExplicitMask[slot] || bindings.renderTargets[slot].object != nullptr) {
         expectedRenderTargetMask |= 1u << slot;
       }
     }
@@ -376,39 +318,33 @@ static bool acceptSparseStatePlanWithSources(
         source.shaderMask != expectedShaderMask || !source.vertexInput ||
         source.vertexInputKind != expectedVertexInputKind ||
         source.selectedIndexBuffer != expectedSelectedIndex ||
-        source.renderTargetMask != expectedRenderTargetMask ||
-        !source.depthStencil || !source.viewport || !source.scissor ||
-        !source.material || source.clipPlaneMask != lowMask(6u) ||
+        source.renderTargetMask != expectedRenderTargetMask || !source.depthStencil ||
+        !source.viewport || !source.scissor || !source.material ||
+        source.clipPlaneMask != lowMask(6u) ||
         source.lightMask != lowMask(D9C_DRAW_PACKET_MAX_LIGHTS) ||
         source.lightEnableMask != lowMask(D9C_DRAW_PACKET_MAX_LIGHTS)) {
       return false;
     }
   }
-  const std::uint32_t validStreamMask =
-      lowMask(D9C_DRAW_PACKET_MAX_STREAMS);
-  if ((destination.streamMask & source.selectedStreamMask) !=
-          source.selectedStreamMask ||
+  const std::uint32_t validStreamMask = lowMask(D9C_DRAW_PACKET_MAX_STREAMS);
+  if ((destination.streamMask & source.selectedStreamMask) != source.selectedStreamMask ||
       (destination.streamMask & ~validStreamMask) != 0u) {
     return false;
   }
-  const std::uint32_t addedStreams =
-      destination.streamMask & ~source.selectedStreamMask;
-  if (!forEachSetBitAscending(
-          addedStreams & lowMask(D9C_DRAW_PACKET_MAX_STREAMS),
-          [&](std::uint32_t slot) noexcept {
-            return bindings.streams[slot].buffer.object != nullptr;
-          }))
+  const std::uint32_t addedStreams = destination.streamMask & ~source.selectedStreamMask;
+  if (!forEachSetBitAscending(addedStreams & lowMask(D9C_DRAW_PACKET_MAX_STREAMS),
+                              [&](std::uint32_t slot) noexcept {
+                                return bindings.streams[slot].buffer.object != nullptr;
+                              }))
     return false;
   if (destination.indexBuffer &&
-      source.draw.recordType !=
-          D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE) {
+      source.draw.recordType != D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE) {
     return false;
   }
 
   const SparseConstantRangeInput* acceptedConstants[] = {
-      &source.vsFloatConstants, &source.vsIntConstants,
-      &source.vsBoolConstants,  &source.psFloatConstants,
-      &source.psIntConstants,   &source.psBoolConstants,
+      &source.vsFloatConstants, &source.vsIntConstants, &source.vsBoolConstants,
+      &source.psFloatConstants, &source.psIntConstants, &source.psBoolConstants,
   };
   ConstShadow* constantShadows[] = {
       &constants.vsConstF, &constants.vsConstI, &constants.vsConstB,
@@ -416,20 +352,18 @@ static bool acceptSparseStatePlanWithSources(
   };
   if (source.hasConstantRanges) {
     for (std::size_t i = 0u; i < std::size(acceptedConstants); ++i) {
-      if (!constantRangeStillDirty(*constantShadows[i],
-                                  *acceptedConstants[i])) {
+      if (!constantRangeStillDirty(*constantShadows[i], *acceptedConstants[i])) {
         return false;
       }
     }
   }
 
-  const auto validateToken = [&](ScalarSemanticCategory category,
-                                 std::uint32_t key, std::uint32_t index,
-                                 std::uint32_t value) noexcept {
+  const auto validateToken = [&](ScalarSemanticCategory category, std::uint32_t key,
+                                 std::uint32_t index, std::uint32_t value) noexcept {
     if (!tokens) return true;
     ScalarSemanticProjectionTuple tuple{};
-    return tokens->project(category, key, index, value, recordOrdinal,
-                           tuple) && tokens->canConsumeProjected(tuple);
+    return tokens->project(category, key, index, value, recordOrdinal, tuple) &&
+           tokens->canConsumeProjected(tuple);
   };
   // Normal compact records reuse producer-authenticated selection facts. Full
   // snapshots still compare live values, while the observer path still
@@ -437,37 +371,31 @@ static bool acceptSparseStatePlanWithSources(
   // proof that its payload bytes are immutable.
   if (source.fullSnapshot || tokens) {
     bool scalarValid = true;
-    shadow.pendingRenderStatesTyped().forEach(
-        [&](RenderStateSlot key, std::uint32_t value) {
-          std::uint32_t live = 0u;
-          scalarValid = scalarValid &&
-              (!source.fullSnapshot ||
-               (shadow.renderStateShadowTyped().get(key, live) &&
-                live == value)) &&
-              validateToken(ScalarSemanticCategory::RenderState,
-                            rawSlot(key), 0u, value);
-        });
+    shadow.pendingRenderStatesTyped().forEach([&](RenderStateSlot key, std::uint32_t value) {
+      std::uint32_t live = 0u;
+      scalarValid = scalarValid &&
+                    (!source.fullSnapshot ||
+                     (shadow.renderStateShadowTyped().get(key, live) && live == value)) &&
+                    validateToken(ScalarSemanticCategory::RenderState, rawSlot(key), 0u, value);
+    });
     shadow.pendingTssTyped().forEach(
-        [&](TextureStageIndex stage, TextureStageStateType type,
-            std::uint32_t value) {
+        [&](TextureStageIndex stage, TextureStageStateType type, std::uint32_t value) {
           std::uint32_t live = 0u;
           scalarValid = scalarValid &&
-              (!source.fullSnapshot ||
-               (shadow.tssShadowTyped().get(stage, type, live) &&
-                live == value)) &&
-              validateToken(ScalarSemanticCategory::TextureStageState,
-                            rawSlot(stage), rawSlot(type), value);
+                        (!source.fullSnapshot ||
+                         (shadow.tssShadowTyped().get(stage, type, live) && live == value)) &&
+                        validateToken(ScalarSemanticCategory::TextureStageState, rawSlot(stage),
+                                      rawSlot(type), value);
         });
     shadow.pendingSamplerStatesTyped().forEach(
-        [&](SamplerIndex sampler, SamplerStateType type,
-            std::uint32_t value) {
+        [&](SamplerIndex sampler, SamplerStateType type, std::uint32_t value) {
           std::uint32_t live = 0u;
-          scalarValid = scalarValid &&
+          scalarValid =
+              scalarValid &&
               (!source.fullSnapshot ||
-               (shadow.samplerStateShadowTyped().get(sampler, type, live) &&
-                live == value)) &&
-              validateToken(ScalarSemanticCategory::SamplerState,
-                            rawSlot(sampler), rawSlot(type), value);
+               (shadow.samplerStateShadowTyped().get(sampler, type, live) && live == value)) &&
+              validateToken(ScalarSemanticCategory::SamplerState, rawSlot(sampler), rawSlot(type),
+                            value);
         });
     if (!scalarValid) {
       return false;
@@ -483,32 +411,26 @@ static bool acceptSparseStatePlanWithSources(
   }
 
   if (tokens) {
-    const auto consumeToken = [&](ScalarSemanticCategory category,
-                                  std::uint32_t key, std::uint32_t index,
-                                  std::uint32_t value) noexcept {
+    const auto consumeToken = [&](ScalarSemanticCategory category, std::uint32_t key,
+                                  std::uint32_t index, std::uint32_t value) noexcept {
       ScalarSemanticProjectionTuple tuple{};
-      return tokens->project(category, key, index, value, recordOrdinal,
-                             tuple) && tokens->consumeProjected(tuple);
+      return tokens->project(category, key, index, value, recordOrdinal, tuple) &&
+             tokens->consumeProjected(tuple);
     };
     bool consumed = true;
-    shadow.pendingRenderStatesTyped().forEach(
-        [&](RenderStateSlot key, std::uint32_t value) {
-          consumed = consumed && consumeToken(
-              ScalarSemanticCategory::RenderState, rawSlot(key), 0u, value);
-        });
+    shadow.pendingRenderStatesTyped().forEach([&](RenderStateSlot key, std::uint32_t value) {
+      consumed =
+          consumed && consumeToken(ScalarSemanticCategory::RenderState, rawSlot(key), 0u, value);
+    });
     shadow.pendingTssTyped().forEach(
-        [&](TextureStageIndex stage, TextureStageStateType type,
-            std::uint32_t value) {
-          consumed = consumed && consumeToken(
-              ScalarSemanticCategory::TextureStageState, rawSlot(stage),
-              rawSlot(type), value);
+        [&](TextureStageIndex stage, TextureStageStateType type, std::uint32_t value) {
+          consumed = consumed && consumeToken(ScalarSemanticCategory::TextureStageState,
+                                              rawSlot(stage), rawSlot(type), value);
         });
     shadow.pendingSamplerStatesTyped().forEach(
-        [&](SamplerIndex sampler, SamplerStateType type,
-            std::uint32_t value) {
-          consumed = consumed && consumeToken(
-              ScalarSemanticCategory::SamplerState, rawSlot(sampler),
-              rawSlot(type), value);
+        [&](SamplerIndex sampler, SamplerStateType type, std::uint32_t value) {
+          consumed = consumed && consumeToken(ScalarSemanticCategory::SamplerState,
+                                              rawSlot(sampler), rawSlot(type), value);
         });
     if (!consumed) {
       return false;
@@ -528,8 +450,7 @@ static bool acceptSparseStatePlanWithSources(
   if ((source.shaderMask & 1u) != 0u) consumer.acceptVertexShader();
   if ((source.shaderMask & 2u) != 0u) consumer.acceptPixelShader();
   if (source.vertexInput) {
-    if (source.vertexInputKind ==
-        D9C_COMMAND_CHUNK_VERTEX_INPUT_DECLARATION) {
+    if (source.vertexInputKind == D9C_COMMAND_CHUNK_VERTEX_INPUT_DECLARATION) {
       consumer.acceptVertexDeclaration();
     } else {
       consumer.acceptFvf();
@@ -547,25 +468,20 @@ static bool acceptSparseStatePlanWithSources(
   return true;
 }
 
-bool acceptSparseStatePlan(const RecorderLockCapability& access,
-                           PeHotStateShadow& shadow,
-                           PeConstShadowBlock& constants,
-                           const SparseStatePlan& state,
-                           const AppendPlan& plan,
-                           PeScalarSemanticTokenLedger* tokens,
+bool acceptSparseStatePlan(const RecorderLockCapability& access, PeHotStateShadow& shadow,
+                           PeConstShadowBlock& constants, const SparseStatePlan& state,
+                           const AppendPlan& plan, PeScalarSemanticTokenLedger* tokens,
                            std::uint64_t recordOrdinal,
                            PendingDeltaTicket transactionTicket) noexcept {
   bool accepted = false;
   const bool qualified = state.withQualifiedSources(
-      access,
-      [&](const SparseStatePlan::QualifiedSources& sources) noexcept {
+      access, [&](const SparseStatePlan::QualifiedSources& sources) noexcept {
         if (&sources.shadow != &shadow || &sources.constants != &constants) {
           return;
         }
-        accepted = acceptSparseStatePlanWithSources(
-            shadow, constants, sources.bindings, sources.source,
-            sources.destination, plan, tokens, recordOrdinal,
-            transactionTicket);
+        accepted = acceptSparseStatePlanWithSources(shadow, constants, sources.bindings,
+                                                    sources.source, sources.destination, plan,
+                                                    tokens, recordOrdinal, transactionTicket);
       });
   return qualified && accepted;
 }
@@ -577,16 +493,11 @@ bool acceptSparseStatePlan(const RecorderLockCapability& access,
 // the fat packet, because the
 // differential compares emitted chunk bytes. Every walk therefore goes slot 0
 // upward, which is also what appendSparseRecord's orderedSlot() requires.
-bool buildSparseState(const PeHotStateShadow& shadow,
-                        PeConstShadowBlock& constants,
-                        const PeBindingView& bindings,
-                        const PeDrawPayloads& payloads,
-                        const PeDrawParams& params,
-                        bool forceFullSnapshot,
-                        bool inlineConstDelta,
-                        PeSparseScratch& scratch,
-                        D9CCommandChunkWireDrawHeader& header,
-                        SparseStateInput& out) noexcept {
+bool buildSparseState(const PeHotStateShadow& shadow, PeConstShadowBlock& constants,
+                      const PeBindingView& bindings, const PeDrawPayloads& payloads,
+                      const PeDrawParams& params, bool forceFullSnapshot, bool inlineConstDelta,
+                      PeSparseScratch& scratch, D9CCommandChunkWireDrawHeader& header,
+                      SparseStateInput& out) noexcept {
   // Snapshot mode drains the whole shadow instead of the pending set, so the
   // record is self-contained and replayable out of order. Same gate the fat-
   // packet producer used.
@@ -649,8 +560,7 @@ bool buildSparseState(const PeHotStateShadow& shadow,
 
   // --- shaders -------------------------------------------------------------
   std::size_t shaderCount = 0;
-  const auto appendShader = [&](std::uint32_t stage, bool valid,
-                                const PeWireObjectRef& ref) {
+  const auto appendShader = [&](std::uint32_t stage, bool valid, const PeWireObjectRef& ref) {
     if (!valid) {
       return;
     }
@@ -660,10 +570,8 @@ bool buildSparseState(const PeHotStateShadow& shadow,
     entry.wire.valid = 1u;
     entry.object = ref;
   };
-  appendShader(D9C_COMMAND_CHUNK_SHADER_STAGE_VERTEX,
-               snapshot || shadow.pendingVs(), bindings.vs);
-  appendShader(D9C_COMMAND_CHUNK_SHADER_STAGE_PIXEL,
-               snapshot || shadow.pendingPs(), bindings.ps);
+  appendShader(D9C_COMMAND_CHUNK_SHADER_STAGE_VERTEX, snapshot || shadow.pendingVs(), bindings.vs);
+  appendShader(D9C_COMMAND_CHUNK_SHADER_STAGE_PIXEL, snapshot || shadow.pendingPs(), bindings.ps);
   out.shaders = std::span(scratch.shaders).first(shaderCount);
 
   // --- vertex input --------------------------------------------------------
@@ -706,8 +614,7 @@ bool buildSparseState(const PeHotStateShadow& shadow,
   // does not need. Pinned by the differential's "indexed UP draw ignores a dirty
   // index buffer" fixture, which caught this before the UP call sites were
   // wired: 3 handles / 408 bytes against legacy's 2 / 368.
-  const bool indexedDraw =
-      params.recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE;
+  const bool indexedDraw = params.recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE;
   if (indexedDraw && shadow.pendingIb()) {
     auto& entry = scratch.indexBuffers[indexBufferCount++];
     entry.wire = D9CCommandChunkWireIndexBinding{};
@@ -719,14 +626,12 @@ bool buildSparseState(const PeHotStateShadow& shadow,
   // --- attachments ---------------------------------------------------------
   std::size_t renderTargetCount = 0;
   if (snapshot || shadow.pendingRtMask() != 0u) {
-    for (std::uint32_t slot = 0; slot < D9C_DRAW_PACKET_MAX_RENDER_TARGETS;
-         ++slot) {
+    for (std::uint32_t slot = 0; slot < D9C_DRAW_PACKET_MAX_RENDER_TARGETS; ++slot) {
       // populateDrawPacketAttachmentSnapshot's rule: a slot is present when it
       // is explicitly set or holds a non-null surface.
-      const bool present =
-          snapshot ? (bindings.rtExplicitMask[slot] ||
-                      bindings.renderTargets[slot].object != nullptr)
-                   : (shadow.pendingRtMask() & (1u << slot)) != 0u;
+      const bool present = snapshot ? (bindings.rtExplicitMask[slot] ||
+                                       bindings.renderTargets[slot].object != nullptr)
+                                    : (shadow.pendingRtMask() & (1u << slot)) != 0u;
       if (!present) {
         continue;
       }
@@ -772,8 +677,7 @@ bool buildSparseState(const PeHotStateShadow& shadow,
       }
       auto& entry = scratch.clipPlanes[clipPlaneCount++];
       entry.slot = slot;
-      std::memcpy(entry.values, &shadow.clipPlaneShadow()[slot * 4u],
-                  sizeof(entry.values));
+      std::memcpy(entry.values, &shadow.clipPlaneShadow()[slot * 4u], sizeof(entry.values));
     }
   }
   out.clipPlanes = std::span(scratch.clipPlanes).first(clipPlaneCount);
@@ -782,46 +686,40 @@ bool buildSparseState(const PeHotStateShadow& shadow,
   std::size_t tssCount = 0;
   auto emitTss = [&](const auto& tssTable) {
     if (tssTable.size() > scratch.textureStageStates.size()) return false;
-    tssTable.forEach(
-        [&](TextureStageIndex stage, TextureStageStateType type,
-            std::uint32_t value) {
-          scratch.textureStageStates[tssCount++] =
-              D9CDrawPacketTextureStageState{rawSlot(stage), rawSlot(type), value};
-        });
+    tssTable.forEach([&](TextureStageIndex stage, TextureStageStateType type, std::uint32_t value) {
+      scratch.textureStageStates[tssCount++] =
+          D9CDrawPacketTextureStageState{rawSlot(stage), rawSlot(type), value};
+    });
     return true;
   };
   std::size_t samplerCount = 0;
   auto emitSamplers = [&](const auto& samplerTable) {
     if (samplerTable.size() > scratch.samplerStates.size()) return false;
-    samplerTable.forEach(
-        [&](SamplerIndex sampler, SamplerStateType type, std::uint32_t value) {
-          scratch.samplerStates[samplerCount++] =
-              D9CDrawPacketSamplerState{rawSlot(sampler), rawSlot(type), value};
-        });
+    samplerTable.forEach([&](SamplerIndex sampler, SamplerStateType type, std::uint32_t value) {
+      scratch.samplerStates[samplerCount++] =
+          D9CDrawPacketSamplerState{rawSlot(sampler), rawSlot(type), value};
+    });
     return true;
   };
   std::size_t transformCount = 0;
   auto emitTransforms = [&](const auto& transformTable) {
     if (transformTable.size() > scratch.transforms.size()) return false;
-    transformTable.forEach(
-        [&](TransformState state, const D9CMatrix& matrix) {
-          auto& entry = scratch.transforms[transformCount++];
-          entry.state = rawSlot(state);
-          entry.reserved = 0u;
-          entry.matrix = matrix;
-        });
+    transformTable.forEach([&](TransformState state, const D9CMatrix& matrix) {
+      auto& entry = scratch.transforms[transformCount++];
+      entry.state = rawSlot(state);
+      entry.reserved = 0u;
+      entry.matrix = matrix;
+    });
     return true;
   };
-  if (!(snapshot ? emitTss(shadow.tssShadowTyped())
-                 : emitTss(shadow.pendingTssTyped())) ||
+  if (!(snapshot ? emitTss(shadow.tssShadowTyped()) : emitTss(shadow.pendingTssTyped())) ||
       !(snapshot ? emitSamplers(shadow.samplerStateShadowTyped())
                  : emitSamplers(shadow.pendingSamplerStatesTyped())) ||
       !(snapshot ? emitTransforms(shadow.transformShadowTyped())
                  : emitTransforms(shadow.pendingTransformsTyped()))) {
     return false;
   }
-  out.textureStageStates =
-      std::span(scratch.textureStageStates).first(tssCount);
+  out.textureStageStates = std::span(scratch.textureStageStates).first(tssCount);
   out.samplerStates = std::span(scratch.samplerStates).first(samplerCount);
   out.transforms = std::span(scratch.transforms).first(transformCount);
 
@@ -830,22 +728,19 @@ bool buildSparseState(const PeHotStateShadow& shadow,
   // can contribute a light, an enable, or both.
   std::size_t lightCount = 0;
   std::size_t lightEnableCount = 0;
-  if (snapshot ||
-      (shadow.pendingLightSlotMask() | shadow.pendingLightEnableValidMask()) !=
-          0u) {
+  if (snapshot || (shadow.pendingLightSlotMask() | shadow.pendingLightEnableValidMask()) != 0u) {
     for (std::uint32_t slot = 0; slot < D9C_DRAW_PACKET_MAX_LIGHTS; ++slot) {
       if (snapshot || (shadow.pendingLightSlotMask() & (1u << slot)) != 0u) {
         auto& entry = scratch.lights[lightCount++];
         entry.slot = slot;
         entry.light = shadow.lightShadow()[slot];
       }
-      if (snapshot ||
-          (shadow.pendingLightEnableValidMask() & (1u << slot)) != 0u) {
+      if (snapshot || (shadow.pendingLightEnableValidMask() & (1u << slot)) != 0u) {
         auto& entry = scratch.lightEnables[lightEnableCount++];
         entry.slot = slot;
         // Snapshot reads the shadow; delta reads the pending value mask.
-        const std::uint32_t source = snapshot ? shadow.lightEnableShadow()
-                                              : shadow.pendingLightEnableMask();
+        const std::uint32_t source =
+            snapshot ? shadow.lightEnableShadow() : shadow.pendingLightEnableMask();
         entry.enabled = (source & (1u << slot)) != 0u;
       }
     }
@@ -880,8 +775,7 @@ bool buildSparseState(const PeHotStateShadow& shadow,
         {&constants.psConstI, &out.psIntConstants, 16u},
         {&constants.psConstB, &out.psBoolConstants, 4u},
     };
-    for (std::uint32_t kind = 0u; kind < D9C_DRAW_PACKET_CONST_DELTA_COUNT;
-         ++kind) {
+    for (std::uint32_t kind = 0u; kind < D9C_DRAW_PACKET_CONST_DELTA_COUNT; ++kind) {
       auto& shadowRange = *ranges[kind].shadow;
       if (!shadowRange.dirty()) {
         continue;
@@ -900,9 +794,7 @@ bool buildSparseState(const PeHotStateShadow& shadow,
           .startRegister = start,
           .registerCount = count,
           .registerBytes = std::span<const std::byte>(
-              reinterpret_cast<const std::byte*>(shadowRange.values.data()) +
-                  offset,
-              bytes),
+              reinterpret_cast<const std::byte*>(shadowRange.values.data()) + offset, bytes),
       };
     }
   }
@@ -939,8 +831,7 @@ bool buildSparseState(const PeHotStateShadow& shadow,
                       "identity.",
                       section);
   };
-  const auto checkUsableRefs = [&](auto sections, std::uint32_t kind,
-                                   const char* section) {
+  const auto checkUsableRefs = [&](auto sections, std::uint32_t kind, const char* section) {
     for (const auto& entry : sections) {
       if (entry.object.object != nullptr && !entry.object.valid(kind)) {
         reportUnusableRef(section);
@@ -956,8 +847,7 @@ bool buildSparseState(const PeHotStateShadow& shadow,
   checkUsableRefs(out.depthStencils, D9C_CHUNK_HANDLE_KIND_SURFACE, "depth stencil");
   for (const auto& entry : out.vertexInputs) {
     if (entry.wire.kind == D9C_COMMAND_CHUNK_VERTEX_INPUT_DECLARATION &&
-        entry.object.object != nullptr &&
-        !entry.object.valid(D9C_CHUNK_HANDLE_KIND_VERTEX_DECL)) {
+        entry.object.object != nullptr && !entry.object.valid(D9C_CHUNK_HANDLE_KIND_VERTEX_DECL)) {
       reportUnusableRef("vertex declaration");
       DXMT_ASSERT(false);
     }
@@ -1017,18 +907,16 @@ bool buildSparseState(const PeHotStateShadow& shadow,
   // heuristic exactly, or the emitted flags differ.
   constexpr auto allTextures = (1u << D9C_DRAW_PACKET_MAX_TEXTURES) - 1u;
   constexpr auto allStreams = (1u << D9C_DRAW_PACKET_MAX_STREAMS) - 1u;
-  if (snapshot || (shadow.pendingTextureMask() == allTextures &&
-                   shadow.pendingStreamMask() == allStreams)) {
+  if (snapshot ||
+      (shadow.pendingTextureMask() == allTextures && shadow.pendingStreamMask() == allStreams)) {
     header.flags |= D9C_COMMAND_CHUNK_DRAW_FLAG_FULL_SNAPSHOT;
   }
   return true;
 }
 
-bool acceptInlineConstantDelta(PeConstShadowBlock& constants,
-                               const SparseStateInput& state,
+bool acceptInlineConstantDelta(PeConstShadowBlock& constants, const SparseStateInput& state,
                                const AppendPlan& plan) noexcept {
-  if (!plan.valid() || !plan.consumeRepresentedPending() ||
-      !plan.recordDurable()) {
+  if (!plan.valid() || !plan.consumeRepresentedPending() || !plan.recordDurable()) {
     return false;
   }
   struct ConstRange {
@@ -1047,10 +935,8 @@ bool acceptInlineConstantDelta(PeConstShadowBlock& constants,
     if (!range.accepted->present()) {
       continue;
     }
-    if (!range.shadow->dirty() ||
-        range.shadow->dirtyStart != range.accepted->startRegister ||
-        range.shadow->dirtyEnd - range.shadow->dirtyStart !=
-            range.accepted->registerCount) {
+    if (!range.shadow->dirty() || range.shadow->dirtyStart != range.accepted->startRegister ||
+        range.shadow->dirtyEnd - range.shadow->dirtyStart != range.accepted->registerCount) {
       return false;
     }
   }
@@ -1062,15 +948,11 @@ bool acceptInlineConstantDelta(PeConstShadowBlock& constants,
   return true;
 }
 
-bool acceptPreparedSparseState(PeHotStateShadow& shadow,
-                               PeConstShadowBlock& constants,
-                               const SparseStateInput& state,
-                               const AppendPlan& plan,
-                               PeScalarSemanticTokenLedger* tokens,
-                               std::uint64_t recordOrdinal,
+bool acceptPreparedSparseState(PeHotStateShadow& shadow, PeConstShadowBlock& constants,
+                               const SparseStateInput& state, const AppendPlan& plan,
+                               PeScalarSemanticTokenLedger* tokens, std::uint64_t recordOrdinal,
                                PendingDeltaTicket transactionTicket) noexcept {
-  if (!plan.valid() || !plan.consumeRepresentedPending() ||
-      !plan.recordDurable()) {
+  if (!plan.valid() || !plan.consumeRepresentedPending() || !plan.recordDurable()) {
     return false;
   }
   // The allocation-free production preflight owns category/key/index/value
@@ -1088,12 +970,13 @@ bool acceptPreparedSparseState(PeHotStateShadow& shadow,
     }
     return true;
   };
-  if (!strictlyOrdered(state.renderStates, [](const auto& row) noexcept {
-        return static_cast<std::uint64_t>(row.state);
-      }) ||
-      !strictlyOrdered(state.textureStageStates, [](const auto& row) noexcept {
-        return (static_cast<std::uint64_t>(row.stage) << 32u) | row.type;
-      }) ||
+  if (!strictlyOrdered(
+          state.renderStates,
+          [](const auto& row) noexcept { return static_cast<std::uint64_t>(row.state); }) ||
+      !strictlyOrdered(state.textureStageStates,
+                       [](const auto& row) noexcept {
+                         return (static_cast<std::uint64_t>(row.stage) << 32u) | row.type;
+                       }) ||
       !strictlyOrdered(state.samplerStates, [](const auto& row) noexcept {
         return (static_cast<std::uint64_t>(row.sampler) << 32u) | row.type;
       })) {
@@ -1103,55 +986,52 @@ bool acceptPreparedSparseState(PeHotStateShadow& shadow,
   // When explicitly enabled, the cold observer strengthens the same
   // production transition with exact source and record ordinals. It is proof
   // instrumentation, not a premise of default-path correctness.
-  const auto validateToken = [&](ScalarSemanticCategory category,
-                                 std::uint32_t key, std::uint32_t index,
-                                 std::uint32_t value) noexcept {
+  const auto validateToken = [&](ScalarSemanticCategory category, std::uint32_t key,
+                                 std::uint32_t index, std::uint32_t value) noexcept {
     if (!tokens) return true;
     ScalarSemanticProjectionTuple tuple{};
-    return tokens->project(category, key, index, value, recordOrdinal,
-                           tuple) &&
+    return tokens->project(category, key, index, value, recordOrdinal, tuple) &&
            tokens->canConsumeProjected(tuple);
   };
   for (const auto& entry : state.renderStates) {
     std::uint32_t pending = 0u;
-    const bool hasPending = shadow.pendingRenderStatesTyped().get(
-        renderStateSlotKey(entry.state), pending);
+    const bool hasPending =
+        shadow.pendingRenderStatesTyped().get(renderStateSlotKey(entry.state), pending);
     if (state.fullSnapshot && !hasPending) {
-      if (tokens && tokens->has(ScalarSemanticCategory::RenderState,
-                                entry.state, 0u)) return false;
+      if (tokens && tokens->has(ScalarSemanticCategory::RenderState, entry.state, 0u)) return false;
       continue;
     }
     if (!hasPending || pending != entry.value ||
-        !validateToken(ScalarSemanticCategory::RenderState, entry.state, 0u,
-                       entry.value)) return false;
+        !validateToken(ScalarSemanticCategory::RenderState, entry.state, 0u, entry.value))
+      return false;
   }
   for (const auto& entry : state.textureStageStates) {
     std::uint32_t pending = 0u;
     const bool hasPending = shadow.pendingTssTyped().get(
-        textureStageIndexKey(entry.stage),
-        textureStageStateTypeKey(entry.type), pending);
+        textureStageIndexKey(entry.stage), textureStageStateTypeKey(entry.type), pending);
     if (state.fullSnapshot && !hasPending) {
-      if (tokens && tokens->has(ScalarSemanticCategory::TextureStageState,
-                                entry.stage, entry.type)) return false;
+      if (tokens && tokens->has(ScalarSemanticCategory::TextureStageState, entry.stage, entry.type))
+        return false;
       continue;
     }
     if (!hasPending || pending != entry.value ||
-        !validateToken(ScalarSemanticCategory::TextureStageState, entry.stage,
-                       entry.type, entry.value)) return false;
+        !validateToken(ScalarSemanticCategory::TextureStageState, entry.stage, entry.type,
+                       entry.value))
+      return false;
   }
   for (const auto& entry : state.samplerStates) {
     std::uint32_t pending = 0u;
     const bool hasPending = shadow.pendingSamplerStatesTyped().get(
-        SamplerIndex::fromRaw(entry.sampler),
-        SamplerStateType::fromRaw(entry.type), pending);
+        SamplerIndex::fromRaw(entry.sampler), SamplerStateType::fromRaw(entry.type), pending);
     if (state.fullSnapshot && !hasPending) {
-      if (tokens && tokens->has(ScalarSemanticCategory::SamplerState,
-                                entry.sampler, entry.type)) return false;
+      if (tokens && tokens->has(ScalarSemanticCategory::SamplerState, entry.sampler, entry.type))
+        return false;
       continue;
     }
     if (!hasPending || pending != entry.value ||
-        !validateToken(ScalarSemanticCategory::SamplerState, entry.sampler,
-                       entry.type, entry.value)) return false;
+        !validateToken(ScalarSemanticCategory::SamplerState, entry.sampler, entry.type,
+                       entry.value))
+      return false;
   }
 
   // All scalar PendingDelta/value/ordinal checks have passed. Only now may a
@@ -1160,8 +1040,7 @@ bool acceptPreparedSparseState(PeHotStateShadow& shadow,
   if (!acceptInlineConstantDelta(constants, state, plan)) return false;
 
   const PendingDeltaTicket settlementTicket = transactionTicket;
-  if (settlementTicket.valid() &&
-      !shadow.pendingTicketMatches(settlementTicket)) {
+  if (settlementTicket.valid() && !shadow.pendingTicketMatches(settlementTicket)) {
     return false;
   }
   auto consumer = shadow.consume();
@@ -1171,40 +1050,34 @@ bool acceptPreparedSparseState(PeHotStateShadow& shadow,
   consumer.acceptTransformBatch(state.transforms, plan);
 
   if (tokens) {
-    const auto consume = [&](ScalarSemanticCategory category,
-                             std::uint32_t key, std::uint32_t index,
-                             std::uint32_t value) noexcept {
+    const auto consume = [&](ScalarSemanticCategory category, std::uint32_t key,
+                             std::uint32_t index, std::uint32_t value) noexcept {
       ScalarSemanticProjectionTuple tuple{};
-      return tokens->project(category, key, index, value, recordOrdinal,
-                             tuple) &&
+      return tokens->project(category, key, index, value, recordOrdinal, tuple) &&
              tokens->consumeProjected(tuple);
     };
     for (const auto& entry : state.renderStates) {
       if (state.fullSnapshot &&
-          !tokens->has(ScalarSemanticCategory::RenderState, entry.state,
-                       0u)) {
+          !tokens->has(ScalarSemanticCategory::RenderState, entry.state, 0u)) {
         continue;
       }
-      if (!consume(ScalarSemanticCategory::RenderState, entry.state, 0u,
-                   entry.value)) return false;
+      if (!consume(ScalarSemanticCategory::RenderState, entry.state, 0u, entry.value)) return false;
     }
     for (const auto& entry : state.textureStageStates) {
       if (state.fullSnapshot &&
-          !tokens->has(ScalarSemanticCategory::TextureStageState, entry.stage,
-                       entry.type)) {
+          !tokens->has(ScalarSemanticCategory::TextureStageState, entry.stage, entry.type)) {
         continue;
       }
-      if (!consume(ScalarSemanticCategory::TextureStageState, entry.stage,
-                   entry.type, entry.value)) return false;
+      if (!consume(ScalarSemanticCategory::TextureStageState, entry.stage, entry.type, entry.value))
+        return false;
     }
     for (const auto& entry : state.samplerStates) {
       if (state.fullSnapshot &&
-          !tokens->has(ScalarSemanticCategory::SamplerState, entry.sampler,
-                       entry.type)) {
+          !tokens->has(ScalarSemanticCategory::SamplerState, entry.sampler, entry.type)) {
         continue;
       }
-      if (!consume(ScalarSemanticCategory::SamplerState, entry.sampler,
-                   entry.type, entry.value)) return false;
+      if (!consume(ScalarSemanticCategory::SamplerState, entry.sampler, entry.type, entry.value))
+        return false;
     }
   }
 
@@ -1221,8 +1094,7 @@ bool acceptPreparedSparseState(PeHotStateShadow& shadow,
   for (const auto& entry : state.shaders) {
     if (entry.wire.stage == D9C_COMMAND_CHUNK_SHADER_STAGE_VERTEX) {
       shadow.consume().acceptVertexShader();
-    } else if (entry.wire.stage ==
-               D9C_COMMAND_CHUNK_SHADER_STAGE_PIXEL) {
+    } else if (entry.wire.stage == D9C_COMMAND_CHUNK_SHADER_STAGE_PIXEL) {
       shadow.consume().acceptPixelShader();
     }
   }
@@ -1263,46 +1135,35 @@ bool acceptPreparedSparseState(PeHotStateShadow& shadow,
   return true;
 }
 
-bool buildFullSnapshotState(
-    const PeHotStateShadow& shadow, PeConstShadowBlock& constants,
-    const PeBindingView& bindings, PeSparseScratch& scratch,
-    D9CCommandChunkWireDrawHeader& header, SparseStateInput& out) noexcept {
+bool buildFullSnapshotState(const PeHotStateShadow& shadow, PeConstShadowBlock& constants,
+                            const PeBindingView& bindings, PeSparseScratch& scratch,
+                            D9CCommandChunkWireDrawHeader& header, SparseStateInput& out) noexcept {
   if (!buildSparseState(shadow, constants, bindings, PeDrawPayloads{},
-                        PeDrawParams{.recordType = D9C_COMMAND_RECORD_APPLY_STATE},
-                        true, false, scratch, header, out)) {
+                        PeDrawParams{.recordType = D9C_COMMAND_RECORD_APPLY_STATE}, true, false,
+                        scratch, header, out)) {
     return false;
   }
 
-  const auto setRange = [](const ConstShadow& source,
-                           SparseConstantRangeInput& destination,
-                           std::size_t elementSize,
-                           std::uint32_t maxRegisters) noexcept {
+  const auto setRange = [](const ConstShadow& source, SparseConstantRangeInput& destination,
+                           std::size_t elementSize, std::uint32_t maxRegisters) noexcept {
     if (source.values.empty() || source.values.size() % elementSize != 0u) {
       destination = {};
       return source.values.empty();
     }
     destination = SparseConstantRangeInput{
         .startRegister = 0u,
-        .registerCount = static_cast<std::uint32_t>(source.values.size() /
-                                                     elementSize),
+        .registerCount = static_cast<std::uint32_t>(source.values.size() / elementSize),
         .registerBytes = std::span<const std::byte>(
-            reinterpret_cast<const std::byte*>(source.values.data()),
-            source.values.size()),
+            reinterpret_cast<const std::byte*>(source.values.data()), source.values.size()),
     };
     return destination.registerCount <= maxRegisters;
   };
-  return setRange(constants.vsConstF, out.vsFloatConstants, 16u,
-                  D9C_DRAW_PACKET_MAX_CONST_VS_F) &&
-         setRange(constants.vsConstI, out.vsIntConstants, 16u,
-                  D9C_DRAW_PACKET_MAX_CONST_VS_I) &&
-         setRange(constants.vsConstB, out.vsBoolConstants, 4u,
-                  D9C_DRAW_PACKET_MAX_CONST_VS_B) &&
-         setRange(constants.psConstF, out.psFloatConstants, 16u,
-                  D9C_DRAW_PACKET_MAX_CONST_PS_F) &&
-         setRange(constants.psConstI, out.psIntConstants, 16u,
-                  D9C_DRAW_PACKET_MAX_CONST_PS_I) &&
-         setRange(constants.psConstB, out.psBoolConstants, 4u,
-                  D9C_DRAW_PACKET_MAX_CONST_PS_B);
+  return setRange(constants.vsConstF, out.vsFloatConstants, 16u, D9C_DRAW_PACKET_MAX_CONST_VS_F) &&
+         setRange(constants.vsConstI, out.vsIntConstants, 16u, D9C_DRAW_PACKET_MAX_CONST_VS_I) &&
+         setRange(constants.vsConstB, out.vsBoolConstants, 4u, D9C_DRAW_PACKET_MAX_CONST_VS_B) &&
+         setRange(constants.psConstF, out.psFloatConstants, 16u, D9C_DRAW_PACKET_MAX_CONST_PS_F) &&
+         setRange(constants.psConstI, out.psIntConstants, 16u, D9C_DRAW_PACKET_MAX_CONST_PS_I) &&
+         setRange(constants.psConstB, out.psBoolConstants, 4u, D9C_DRAW_PACKET_MAX_CONST_PS_B);
 }
 
 namespace {
@@ -1344,12 +1205,9 @@ bool validRecordType(const PeDrawParams& params, const char* where) noexcept {
 
 }  // namespace
 
-bool addChunkContextSections(const PeChunkContext& chunk,
-                             const PeHotStateShadow& shadow,
-                             const PeBindingView& bindings,
-                             const PeDrawParams& params,
-                             PeSparseScratch& scratch,
-                             SparseStateInput& out) noexcept {
+bool addChunkContextSections(const PeChunkContext& chunk, const PeHotStateShadow& shadow,
+                             const PeBindingView& bindings, const PeDrawParams& params,
+                             PeSparseScratch& scratch, SparseStateInput& out) noexcept {
   if (!validRecordType(params, "addChunkContextSections")) {
     return false;
   }
@@ -1365,8 +1223,7 @@ bool addChunkContextSections(const PeChunkContext& chunk,
   // Streams: dirty, OR bound and not yet retained by this chunk. One ascending
   // pass so the section order is correct by construction.
   std::size_t streamCount = 0;
-  for (std::uint32_t slot = 0; !snapshot && slot < D9C_DRAW_PACKET_MAX_STREAMS;
-       ++slot) {
+  for (std::uint32_t slot = 0; !snapshot && slot < D9C_DRAW_PACKET_MAX_STREAMS; ++slot) {
     const bool dirty = (shadow.pendingStreamMask() & (1u << slot)) != 0u;
     const bool bound = bindings.streams[slot].buffer.object != nullptr;
     const bool retained = (chunk.retainedStreamMask & (1u << slot)) != 0u;
@@ -1405,16 +1262,12 @@ bool addChunkContextSections(const PeChunkContext& chunk,
   // does not need. Pinned by the differential's "indexed UP draw ignores a dirty
   // index buffer" fixture, which caught this before the UP call sites were
   // wired: 3 handles / 408 bytes against legacy's 2 / 368.
-  const bool indexedDraw =
-      params.recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE;
-  const std::uint64_t ibWire =
-      d9cWireHandleValue(toWireHandle(bindings.indexBuffer.object));
+  const bool indexedDraw = params.recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE;
+  const std::uint64_t ibWire = d9cWireHandleValue(toWireHandle(bindings.indexBuffer.object));
   const bool ibBound = bindings.indexBuffer.object != nullptr;
-  const bool emitIndex =
-      indexedDraw &&
-      (shadow.pendingIb() || !chunk.indexBufferKnown ||
-       chunk.submittedIndexBufferWire != ibWire ||
-       (!chunk.indexBufferRetained && ibBound));
+  const bool emitIndex = indexedDraw && (shadow.pendingIb() || !chunk.indexBufferKnown ||
+                                         chunk.submittedIndexBufferWire != ibWire ||
+                                         (!chunk.indexBufferRetained && ibBound));
   std::size_t indexCount = 0;
   if (emitIndex) {
     auto& entry = scratch.indexBuffers[indexCount++];

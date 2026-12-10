@@ -14,9 +14,8 @@ struct ExportResult {
   uint64_t discarded_chunks = 0;
 };
 
-ExportResult export_pftrace(std::span<const TraceEvent> events,
-                            const char* path, const char* sdk_revision,
-                            uint32_t max_bytes,
+ExportResult export_pftrace(std::span<const TraceEvent> events, const char* path,
+                            const char* sdk_revision, uint32_t max_bytes,
                             uint32_t flush_timeout_ms) noexcept;
 
 }  // namespace dxmt9::tracing::detail

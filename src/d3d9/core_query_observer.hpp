@@ -70,19 +70,17 @@ struct Ledger {
     for (std::size_t type = 0; type < types.size(); ++type) {
       const auto& c = types[type];
       util::logf(util::LogLevel::Info, "dxmt9-query-summary",
-          "type=%zu polls=%llu flush=%llu ok=%llu pending=%llu error=%llu "
-          "elapsed_ms=%.3f issues_total=%llu events=%llu omitted=%llu reports=%llu",
-          type, (unsigned long long)c.polls, (unsigned long long)c.flush,
-          (unsigned long long)c.ok, (unsigned long long)c.pending,
-          (unsigned long long)c.error, double(c.nanos) / 1e6,
-          (unsigned long long)issues, (unsigned long long)events,
-          (unsigned long long)(issues + polls - events),
-          (unsigned long long)reports);
+                 "type=%zu polls=%llu flush=%llu ok=%llu pending=%llu error=%llu "
+                 "elapsed_ms=%.3f issues_total=%llu events=%llu omitted=%llu reports=%llu",
+                 type, (unsigned long long)c.polls, (unsigned long long)c.flush,
+                 (unsigned long long)c.ok, (unsigned long long)c.pending,
+                 (unsigned long long)c.error, double(c.nanos) / 1e6, (unsigned long long)issues,
+                 (unsigned long long)events, (unsigned long long)(issues + polls - events),
+                 (unsigned long long)reports);
     }
     util::logf(util::LogLevel::Info, "dxmt9-query-end-map",
-               "capacity=%zu evictions=%llu invalidations=%llu",
-               kEndCapacity, (unsigned long long)endEvictions,
-               (unsigned long long)endInvalidations);
+               "capacity=%zu evictions=%llu invalidations=%llu", kEndCapacity,
+               (unsigned long long)endEvictions, (unsigned long long)endInvalidations);
   }
   ~Ledger() { report(); }
 
@@ -95,8 +93,8 @@ struct Ledger {
     }
   }
 
-  void recordEnd(u64 identity, u64 issue, u64 epoch, u64 backendQueue,
-                 u64 backendSequence, u64 rawOrdinal) noexcept {
+  void recordEnd(u64 identity, u64 issue, u64 epoch, u64 backendQueue, u64 backendSequence,
+                 u64 rawOrdinal) noexcept {
     EndRecord* destination = nullptr;
     for (auto& entry : ends) {
       if (entry.valid && entry.identity == identity) {
@@ -111,8 +109,8 @@ struct Ledger {
         if (entry.ordinal < destination->ordinal) destination = &entry;
       ++endEvictions;
     }
-    *destination = EndRecord{true, identity, issue, epoch, backendQueue,
-                             backendSequence, rawOrdinal, ++nextEndOrdinal};
+    *destination = EndRecord{true,         identity,        issue,      epoch,
+                             backendQueue, backendSequence, rawOrdinal, ++nextEndOrdinal};
   }
 
   std::optional<EndRecord> endSnapshot(u64 identity) const noexcept {
@@ -129,21 +127,27 @@ struct Ledger {
   }
 };
 
-inline Ledger& ledger() { static Ledger value; return value; }
+inline Ledger& ledger() {
+  static Ledger value;
+  return value;
+}
 
 inline thread_local u64 replayRawOrdinalTls = 0;
 
-inline u64 replayRawOrdinal() noexcept { return replayRawOrdinalTls; }
+inline u64 replayRawOrdinal() noexcept {
+  return replayRawOrdinalTls;
+}
 
 class ScopedReplayRawOrdinal final {
- public:
-  explicit ScopedReplayRawOrdinal(u64 ordinal) noexcept
-      : previous_(replayRawOrdinalTls) { replayRawOrdinalTls = ordinal; }
+public:
+  explicit ScopedReplayRawOrdinal(u64 ordinal) noexcept : previous_(replayRawOrdinalTls) {
+    replayRawOrdinalTls = ordinal;
+  }
   ~ScopedReplayRawOrdinal() { replayRawOrdinalTls = previous_; }
   ScopedReplayRawOrdinal(const ScopedReplayRawOrdinal&) = delete;
   ScopedReplayRawOrdinal& operator=(const ScopedReplayRawOrdinal&) = delete;
 
- private:
+private:
   u64 previous_ = 0;
 };
 
@@ -155,29 +159,27 @@ inline ::dxmt9::query::timeline_diag::Identity timelineIdentity(const Query& q) 
 inline ::dxmt9::query::timeline_diag::MarkerWitness timelineMarker(const Query& q) noexcept {
   const auto owner = q.backendMarkerOwner();
   if (!owner) return {};
-  return {owner->queue, owner->index, owner->generation,
-          owner->storageGeneration};
+  return {owner->queue, owner->index, owner->generation, owner->storageGeneration};
 }
 
-inline void event(const Query& q, const char* action, u32 flags, HResult result,
-                  u64 nanos, query::Progress progress, bool authoritative) {
+inline void event(const Query& q, const char* action, u32 flags, HResult result, u64 nanos,
+                  query::Progress progress, bool authoritative) {
   const auto fence = q.backendFence();
-  util::logf(util::LogLevel::Info, "dxmt9-query-event",
+  util::logf(
+      util::LogLevel::Info, "dxmt9-query-event",
       "action=%s type=%u query=%llu issue=%llu epoch=%llu core_seq=%llu flags=%u hr=%d "
       "authoritative=%u queue=%llu fence_queue=%llu fence=%llu published=%llu completed=%llu "
-      "init_fence=%llu init_published=%llu init_completed=%llu failed=%u elapsed_ns=%llu deferred=%u bound=%u",
+      "init_fence=%llu init_published=%llu init_completed=%llu failed=%u elapsed_ns=%llu "
+      "deferred=%u bound=%u",
       action, unsigned(q.type()), (unsigned long long)q.identity(),
       (unsigned long long)q.issueOrdinal(), (unsigned long long)q.issueDeviceEpoch(),
-      (unsigned long long)q.issuedSequenceId(),
-      flags, int(result), unsigned(authoritative),
+      (unsigned long long)q.issuedSequenceId(), flags, int(result), unsigned(authoritative),
       (unsigned long long)progress.queue, (unsigned long long)fence.queue,
-      (unsigned long long)fence.sequence,
-      (unsigned long long)progress.published, (unsigned long long)progress.completed,
-      (unsigned long long)fence.initializer,
+      (unsigned long long)fence.sequence, (unsigned long long)progress.published,
+      (unsigned long long)progress.completed, (unsigned long long)fence.initializer,
       (unsigned long long)progress.initializerPublished,
-      (unsigned long long)progress.initializerCompleted,
-      unsigned(progress.failed), (unsigned long long)nanos,
-      unsigned(q.deferredBackendFence()),
+      (unsigned long long)progress.initializerCompleted, unsigned(progress.failed),
+      (unsigned long long)nanos, unsigned(q.deferredBackendFence()),
       unsigned(!q.deferredBackendFence() || fence.sequence != 0));
 }
 
@@ -194,25 +196,22 @@ inline void issue(const Query& q, bool begin, bool async, HResult result,
     l.invalidateEnd(identity);
   }
   if (!begin && result == S_OK) {
-    l.recordEnd(identity, q.issueOrdinal(), q.issueDeviceEpoch(), fence.queue,
-                fence.sequence, replayRawOrdinal());
+    l.recordEnd(identity, q.issueOrdinal(), q.issueDeviceEpoch(), fence.queue, fence.sequence,
+                replayRawOrdinal());
   }
   ++l.issues;
   if (l.issues <= 128) {
     ++l.events;
-    event(q, begin ? "begin" : "end", 0, result, 0, progress,
-          async && q.backendFence().valid());
+    event(q, begin ? "begin" : "end", 0, result, 0, progress, async && q.backendFence().valid());
   }
   if (!begin) {
     ::dxmt9::query::timeline_diag::end(
-        {fence.queue, identity, q.issueOrdinal(), q.issueDeviceEpoch()},
-        static_cast<u32>(q.type()), fence.sequence, timelineMarker(q),
-        fence.initializer);
+        {fence.queue, identity, q.issueOrdinal(), q.issueDeviceEpoch()}, static_cast<u32>(q.type()),
+        fence.sequence, timelineMarker(q), fence.initializer);
   }
 }
 
-inline void poll(const Query& q, u32 flags, HResult result, u64 nanos,
-                 query::Progress progress) {
+inline void poll(const Query& q, u32 flags, HResult result, u64 nanos, query::Progress progress) {
   auto& l = ledger();
   std::lock_guard lock(l.mutex);
   const auto type = static_cast<std::size_t>(q.type());
@@ -234,8 +233,8 @@ inline void poll(const Query& q, u32 flags, HResult result, u64 nanos,
     ++l.reports;
     l.report();
   }
-  ::dxmt9::query::timeline_diag::poll(timelineIdentity(q), static_cast<int>(result),
-                             result == S_OK, q.resolvedValue());
+  ::dxmt9::query::timeline_diag::poll(timelineIdentity(q), static_cast<int>(result), result == S_OK,
+                                      q.resolvedValue());
 }
 
 }  // namespace dxmt9::core::querydiag

@@ -211,10 +211,8 @@ using u64 = std::uint64_t;
 
 bool dynamicBufferRenameEnabled() noexcept;
 
-inline u32 fullTextureMipLevelCount(
-    u32 width, u32 height, u32 depth) noexcept {
-  u32 dimension = std::max({std::max(1u, width), std::max(1u, height),
-                            std::max(1u, depth)});
+inline u32 fullTextureMipLevelCount(u32 width, u32 height, u32 depth) noexcept {
+  u32 dimension = std::max({std::max(1u, width), std::max(1u, height), std::max(1u, depth)});
   u32 levels = 1u;
   while (dimension > 1u) {
     dimension >>= 1u;
@@ -225,8 +223,7 @@ inline u32 fullTextureMipLevelCount(
 
 // Model-code binding for the D3D9 AUTOGEN split: TextureDesc::levels is the
 // public topology, while this value sizes the hidden Metal pyramid.
-inline u32 physicalTextureMipLevelCount(
-    const core::TextureDesc& desc) noexcept {
+inline u32 physicalTextureMipLevelCount(const core::TextureDesc& desc) noexcept {
   return (desc.usage & core::UsageAutoGenMipmap) != 0u
              ? fullTextureMipLevelCount(desc.width, desc.height, desc.depth)
              : std::max(1u, desc.levels);
@@ -338,9 +335,7 @@ struct BufferRecord {
   std::vector<BufferRenameRingEntry> renameRing;
   std::vector<ReorderedIndexBufferCacheEntry> reorderedIndexCache;
 
-  bool hasVersionedBacking() const noexcept {
-    return isDynamicRename || isManagedVersioned;
-  }
+  bool hasVersionedBacking() const noexcept { return isDynamicRename || isManagedVersioned; }
 };
 
 struct TextureRecord {
@@ -388,7 +383,8 @@ inline WMT::Texture textureForShaderRead(const TextureRecord& record, bool srgb 
                                   : WMT::Texture{record.texture.handle};
 }
 
-inline u64 textureGpuResourceIdForShaderRead(const TextureRecord& record, bool srgb = false) noexcept {
+inline u64 textureGpuResourceIdForShaderRead(const TextureRecord& record,
+                                             bool srgb = false) noexcept {
   if (srgb && record.srgbShaderReadTexture) {
     return record.srgbShaderReadGpuResourceId;
   }
@@ -453,7 +449,7 @@ struct HandleEncodeCache {
 // counter never wraps during the lifetime of any outstanding handle.
 template <typename Record, ResourceHandleKind Kind>
 class HandleArena {
- public:
+public:
   using RecordType = Record;
 
   core::Handle insert(Record&& record) {
@@ -534,26 +530,22 @@ class HandleArena {
     return rec;
   }
 
-  const Record* findCached(u64 handleValue,
-                           HandleEncodeCache<Record>& cache) const noexcept {
+  const Record* findCached(u64 handleValue, HandleEncodeCache<Record>& cache) const noexcept {
     return const_cast<HandleArena*>(this)->findCached(handleValue, cache);
   }
 
-  u64 structureEpoch() const noexcept {
-    return structureEpoch_.load(std::memory_order_acquire);
-  }
+  u64 structureEpoch() const noexcept { return structureEpoch_.load(std::memory_order_acquire); }
 
   template <typename Fn>
   bool update(u64 handleValue, Fn&& fn) {
-    return withExclusiveLock(UploadLockOperation::Update,
-                             [&]() {
-                               auto* record = findUnlocked(handleValue);
-                               if (!record) {
-                                 return false;
-                               }
-                               fn(*record);
-                               return true;
-                             });
+    return withExclusiveLock(UploadLockOperation::Update, [&]() {
+      auto* record = findUnlocked(handleValue);
+      if (!record) {
+        return false;
+      }
+      fn(*record);
+      return true;
+    });
   }
 
   template <typename Fn>
@@ -561,85 +553,79 @@ class HandleArena {
     if (!decode(handleValue)) {
       return false;
     }
-    return withExclusiveLockNoEpoch(UploadLockOperation::Update,
-                                    [&]() {
-                                      auto* record = findUnlocked(handleValue);
-                                      if (!record) {
-                                        return false;
-                                      }
-                                      fn(*record);
-                                      return true;
-                                    });
+    return withExclusiveLockNoEpoch(UploadLockOperation::Update, [&]() {
+      auto* record = findUnlocked(handleValue);
+      if (!record) {
+        return false;
+      }
+      fn(*record);
+      return true;
+    });
   }
 
   template <typename Fn>
   std::size_t updateManyMetadata(std::span<const core::Handle> handles, Fn&& fn) {
-    return withExclusiveLockNoEpoch(UploadLockOperation::UpdateMany,
-                                    [&]() {
-                                      std::size_t updated = 0;
-                                      for (const auto handle : handles) {
-                                        auto* record = findUnlocked(handle.value);
-                                        if (!record) {
-                                          continue;
-                                        }
-                                        fn(*record);
-                                        ++updated;
-                                      }
-                                      return updated;
-                                    });
+    return withExclusiveLockNoEpoch(UploadLockOperation::UpdateMany, [&]() {
+      std::size_t updated = 0;
+      for (const auto handle : handles) {
+        auto* record = findUnlocked(handle.value);
+        if (!record) {
+          continue;
+        }
+        fn(*record);
+        ++updated;
+      }
+      return updated;
+    });
   }
 
   template <typename Item, typename Project, typename Fn>
-  std::size_t updateManyMetadata(std::span<const Item> items, Project&& project,
-                                 Fn&& fn) {
-    return withExclusiveLockNoEpoch(UploadLockOperation::UpdateMany,
-                                    [&]() {
-                                      std::size_t updated = 0;
-                                      for (const auto& item : items) {
-                                        const auto handleValue = project(item);
-                                        auto* record = findUnlocked(handleValue);
-                                        if (!record) {
-                                          continue;
-                                        }
-                                        fn(*record, item);
-                                        ++updated;
-                                      }
-                                      return updated;
-                                    });
+  std::size_t updateManyMetadata(std::span<const Item> items, Project&& project, Fn&& fn) {
+    return withExclusiveLockNoEpoch(UploadLockOperation::UpdateMany, [&]() {
+      std::size_t updated = 0;
+      for (const auto& item : items) {
+        const auto handleValue = project(item);
+        auto* record = findUnlocked(handleValue);
+        if (!record) {
+          continue;
+        }
+        fn(*record, item);
+        ++updated;
+      }
+      return updated;
+    });
   }
 
   template <typename Fn>
   std::size_t updateMany(std::span<const u64> handleValues, Fn&& fn) {
-    return withExclusiveLock(UploadLockOperation::UpdateMany,
-                             [&]() {
-                               std::size_t updated = 0;
-                               for (const auto handleValue : handleValues) {
-                                 auto* record = findUnlocked(handleValue);
-                                 if (!record) {
-                                   continue;
-                                 }
-                                 fn(*record);
-                                 ++updated;
-                               }
-                               return updated;
-                             });
+    return withExclusiveLock(UploadLockOperation::UpdateMany, [&]() {
+      std::size_t updated = 0;
+      for (const auto handleValue : handleValues) {
+        auto* record = findUnlocked(handleValue);
+        if (!record) {
+          continue;
+        }
+        fn(*record);
+        ++updated;
+      }
+      return updated;
+    });
   }
 
   template <typename Fn>
   std::size_t updateMany(std::span<const core::Handle> handles, Fn&& fn) {
-    return withExclusiveLock(UploadLockOperation::UpdateMany,
-                             [&]() {
-                               std::size_t updated = 0;
-                               for (const auto handle : handles) {
-                                 auto* record = findUnlocked(handle.value);
-                                 if (!record) {
-                                   continue;
-                                 }
-                                 fn(*record);
-                                 ++updated;
-                               }
-                               return updated;
-                             });
+    return withExclusiveLock(UploadLockOperation::UpdateMany, [&]() {
+      std::size_t updated = 0;
+      for (const auto handle : handles) {
+        auto* record = findUnlocked(handle.value);
+        if (!record) {
+          continue;
+        }
+        fn(*record);
+        ++updated;
+      }
+      return updated;
+    });
   }
 
   // Project each bounded input to a complete generation-qualified handle
@@ -647,44 +633,39 @@ class HandleArena {
   // itself is passed to the reducer so captured backing identity cannot escape
   // as a raw record pointer or be reconstructed from a slot index later.
   template <typename Item, typename Project, typename Fn>
-  std::size_t updateMany(std::span<const Item> items, Project&& project,
-                         Fn&& fn) {
-    return withExclusiveLock(UploadLockOperation::UpdateMany,
-                             [&]() {
-                               std::size_t updated = 0;
-                               for (const auto& item : items) {
-                                 const auto handleValue = project(item);
-                                 auto* record = findUnlocked(handleValue);
-                                 if (!record) {
-                                   continue;
-                                 }
-                                 fn(*record, item);
-                                 ++updated;
-                               }
-                               return updated;
-                             });
+  std::size_t updateMany(std::span<const Item> items, Project&& project, Fn&& fn) {
+    return withExclusiveLock(UploadLockOperation::UpdateMany, [&]() {
+      std::size_t updated = 0;
+      for (const auto& item : items) {
+        const auto handleValue = project(item);
+        auto* record = findUnlocked(handleValue);
+        if (!record) {
+          continue;
+        }
+        fn(*record, item);
+        ++updated;
+      }
+      return updated;
+    });
   }
 
   template <typename Fn>
   bool runExclusiveBatch(UploadLockOperation op, Fn&& fn) {
     return withExclusiveLock(op, [&]() {
-      return fn([this](u64 handleValue) -> Record* {
-        return findUnlocked(handleValue);
-      });
+      return fn([this](u64 handleValue) -> Record* { return findUnlocked(handleValue); });
     });
   }
 
   template <typename Fn>
   bool inspect(u64 handleValue, Fn&& fn) const {
-    return withSharedLock(UploadLockOperation::Inspect,
-                          [&]() {
-                            const auto* record = findUnlocked(handleValue);
-                            if (!record) {
-                              return false;
-                            }
-                            fn(*record);
-                            return true;
-                          });
+    return withSharedLock(UploadLockOperation::Inspect, [&]() {
+      const auto* record = findUnlocked(handleValue);
+      if (!record) {
+        return false;
+      }
+      fn(*record);
+      return true;
+    });
   }
 
   // Cold two-phase inspection. Resolve every complete handle and validate all
@@ -692,16 +673,15 @@ class HandleArena {
   // across both phases. Missing/stale records are passed as nullptr. Visitors
   // may not retain record pointers or recursively enter this arena.
   template <typename Item, typename Project, typename Inspect, typename Finish>
-  bool inspectMany(std::span<const Item> items, Project&& project,
-                   Inspect&& inspect, Finish&& finish) const {
-    return withSharedLock(UploadLockOperation::Inspect,
-                          [&]() {
-                            for (std::size_t index = 0u; index < items.size(); ++index) {
-                              const auto* record = findUnlocked(project(items[index]));
-                              if (!inspect(record, items[index], index)) return false;
-                            }
-                            return finish();
-                          });
+  bool inspectMany(std::span<const Item> items, Project&& project, Inspect&& inspect,
+                   Finish&& finish) const {
+    return withSharedLock(UploadLockOperation::Inspect, [&]() {
+      for (std::size_t index = 0u; index < items.size(); ++index) {
+        const auto* record = findUnlocked(project(items[index]));
+        if (!inspect(record, items[index], index)) return false;
+      }
+      return finish();
+    });
   }
 
   bool hasPendingDestroy() const noexcept {
@@ -709,8 +689,7 @@ class HandleArena {
   }
 
   template <typename BeforeErase>
-  bool markDestroyAndTryReclaim(u64 handleValue, u64 completedSeqId,
-                                BeforeErase&& beforeErase,
+  bool markDestroyAndTryReclaim(u64 handleValue, u64 completedSeqId, BeforeErase&& beforeErase,
                                 bool* outReclaimed = nullptr) {
     if (outReclaimed) {
       *outReclaimed = false;
@@ -726,8 +705,7 @@ class HandleArena {
       }
       record->destroyPending = true;
       auto& slot = slots_[decoded->index];
-      if (canReclaimRecord(record->destroyPending, record->lastUsedSeqId,
-                           completedSeqId)) {
+      if (canReclaimRecord(record->destroyPending, record->lastUsedSeqId, completedSeqId)) {
         EpochWriteGuard epochGuard(structureEpoch_);
         beforeErase(*record);
         releaseSlot(decoded->index);
@@ -739,16 +717,14 @@ class HandleArena {
       if (!slot.pendingDestroyTracked) {
         slot.pendingDestroyTracked = true;
         pendingDestroySlots_.push_back(decoded->index);
-        pendingDestroyCount_.store(pendingDestroySlots_.size(),
-                                   std::memory_order_release);
+        pendingDestroyCount_.store(pendingDestroySlots_.size(), std::memory_order_release);
       }
       return true;
     });
   }
 
   template <typename BeforeErase>
-  std::size_t reclaimTrackedPending(u64 completedSeqId,
-                                    BeforeErase&& beforeErase) {
+  std::size_t reclaimTrackedPending(u64 completedSeqId, BeforeErase&& beforeErase) {
     if (pendingDestroyCount_.load(std::memory_order_acquire) == 0u) {
       return 0u;
     }
@@ -770,8 +746,8 @@ class HandleArena {
           pendingDestroySlots_.pop_back();
           continue;
         }
-        if (canReclaimRecord(slot.record->destroyPending,
-                             slot.record->lastUsedSeqId, completedSeqId)) {
+        if (canReclaimRecord(slot.record->destroyPending, slot.record->lastUsedSeqId,
+                             completedSeqId)) {
           if (!epochGuard) {
             epochGuard.emplace(structureEpoch_);
           }
@@ -784,36 +760,32 @@ class HandleArena {
         }
         ++i;
       }
-      pendingDestroyCount_.store(pendingDestroySlots_.size(),
-                                 std::memory_order_release);
+      pendingDestroyCount_.store(pendingDestroySlots_.size(), std::memory_order_release);
       return reclaimedCount;
     });
   }
 
   template <typename BeforeErase>
   void reclaimCompleted(u64 completedSeqId, BeforeErase&& beforeErase) {
-    withExclusiveLockNoEpoch(UploadLockOperation::Reclaim,
-                             [&]() {
-                               std::optional<EpochWriteGuard> epochGuard;
-                               for (std::size_t i = 0; i < slots_.size(); ++i) {
-                                 auto& slot = slots_[i];
-                                 if (!slot.record) {
-                                   continue;
-                                 }
-                                 auto& record = *slot.record;
-                                 // TLA+: ProducerMarkReclaim!Reclaim(r) /
-                                 // ResourceLifetime!FreeResource.
-                                 if (canReclaimRecord(record.destroyPending,
-                                                      record.lastUsedSeqId,
-                                                      completedSeqId)) {
-                                   if (!epochGuard) {
-                                     epochGuard.emplace(structureEpoch_);
-                                   }
-                                   beforeErase(record);
-                                   releaseSlot(static_cast<u32>(i));
-                                 }
-                               }
-                             });
+    withExclusiveLockNoEpoch(UploadLockOperation::Reclaim, [&]() {
+      std::optional<EpochWriteGuard> epochGuard;
+      for (std::size_t i = 0; i < slots_.size(); ++i) {
+        auto& slot = slots_[i];
+        if (!slot.record) {
+          continue;
+        }
+        auto& record = *slot.record;
+        // TLA+: ProducerMarkReclaim!Reclaim(r) /
+        // ResourceLifetime!FreeResource.
+        if (canReclaimRecord(record.destroyPending, record.lastUsedSeqId, completedSeqId)) {
+          if (!epochGuard) {
+            epochGuard.emplace(structureEpoch_);
+          }
+          beforeErase(record);
+          releaseSlot(static_cast<u32>(i));
+        }
+      }
+    });
   }
 
   template <typename BeforeErase>
@@ -835,23 +807,20 @@ class HandleArena {
     clear([](const Record&) {});
   }
 
- private:
+private:
   struct EpochWriteGuard {
     std::atomic<u64>& epoch;
     explicit EpochWriteGuard(std::atomic<u64>& e) noexcept : epoch(e) {
       epoch.fetch_add(1u, std::memory_order_acq_rel);
     }
-    ~EpochWriteGuard() {
-      epoch.fetch_add(1u, std::memory_order_release);
-    }
+    ~EpochWriteGuard() { epoch.fetch_add(1u, std::memory_order_release); }
   };
 
   template <typename Fn>
   decltype(auto) withExclusiveLockNoEpoch(UploadLockOperation operation, Fn&& fn) {
     if constexpr (Kind == ResourceHandleKind::Buffer) {
       if (uploadArenaLockSplitEnabled()) {
-        UploadArenaUniqueLockScope lock(mutex_, UploadLockSite::BufferArena,
-                                        operation,
+        UploadArenaUniqueLockScope lock(mutex_, UploadLockSite::BufferArena, operation,
                                         UploadLockMode::Exclusive);
         return std::forward<Fn>(fn)();
       }
@@ -864,8 +833,7 @@ class HandleArena {
   decltype(auto) withExclusiveLock(UploadLockOperation operation, Fn&& fn) {
     if constexpr (Kind == ResourceHandleKind::Buffer) {
       if (uploadArenaLockSplitEnabled()) {
-        UploadArenaUniqueLockScope lock(mutex_, UploadLockSite::BufferArena,
-                                        operation,
+        UploadArenaUniqueLockScope lock(mutex_, UploadLockSite::BufferArena, operation,
                                         UploadLockMode::Exclusive);
         EpochWriteGuard epochGuard(structureEpoch_);
         return std::forward<Fn>(fn)();
@@ -877,12 +845,11 @@ class HandleArena {
   }
 
   template <typename Fn>
-  decltype(auto) withSharedLock(UploadLockOperation operation,
-                                Fn&& fn) const {
+  decltype(auto) withSharedLock(UploadLockOperation operation, Fn&& fn) const {
     if constexpr (Kind == ResourceHandleKind::Buffer) {
       if (uploadArenaLockSplitEnabled()) {
-        UploadArenaSharedLockScope lock(mutex_, UploadLockSite::BufferArena,
-                                        operation, UploadLockMode::Shared);
+        UploadArenaSharedLockScope lock(mutex_, UploadLockSite::BufferArena, operation,
+                                        UploadLockMode::Shared);
         return std::forward<Fn>(fn)();
       }
     }
@@ -956,8 +923,7 @@ class HandleArena {
     if (kind != static_cast<u64>(Kind)) {
       return std::nullopt;
     }
-    const u32 generation =
-        static_cast<u32>((handleValue >> kGenerationShift) & kGenerationMask);
+    const u32 generation = static_cast<u32>((handleValue >> kGenerationShift) & kGenerationMask);
     if (generation == 0) {
       return std::nullopt;
     }
@@ -1096,51 +1062,36 @@ struct Pool {
   // other pools mirror into the active `contents` directly. Returns true if
   // the handle resolved. The buffer arena's unique lock serializes the
   // record mutation; the caller need not hold the queue mutex.
-  bool uploadBufferData(WMT::Device device,
-                        u64 handleValue,
-                        const std::uint8_t* bytes,
-                        std::size_t byteCount,
-                        u64 completedSeqId);
+  bool uploadBufferData(WMT::Device device, u64 handleValue, const std::uint8_t* bytes,
+                        std::size_t byteCount, u64 completedSeqId);
 
   // Publish only the byte range written by a DEFAULT+DYNAMIC
   // D3DLOCK_NOOVERWRITE lock. The range is validated against the logical
   // buffer extent before either the CPU shadow or the active Shared backing
   // is touched. The buffer arena's unique lock serializes the record
   // mutation; the caller need not hold the queue mutex.
-  bool uploadBufferDataRange(WMT::Device device,
-                             u64 handleValue,
-                             u64 offset,
-                             const std::uint8_t* bytes,
-                             std::size_t byteCount,
-                             u64 completedSeqId);
-  bool uploadBufferDataRanges(
-      WMT::Device device,
-      std::span<const core::BufferRangeUploadSpec> ranges,
-      const std::uint8_t* data,
-      std::size_t dataBytes,
-      u64 completedSeqId = 0u);
+  bool uploadBufferDataRange(WMT::Device device, u64 handleValue, u64 offset,
+                             const std::uint8_t* bytes, std::size_t byteCount, u64 completedSeqId);
+  bool uploadBufferDataRanges(WMT::Device device,
+                              std::span<const core::BufferRangeUploadSpec> ranges,
+                              const std::uint8_t* data, std::size_t dataBytes,
+                              u64 completedSeqId = 0u);
   bool prepareOffloadedBufferDataRanges(
-      WMT::Device device,
-      std::span<const core::BufferRangeUploadSpec> ranges,
-      const std::uint8_t* ringData,
-      std::size_t ringCapacity,
-      u64 completedSeqId,
+      WMT::Device device, std::span<const core::BufferRangeUploadSpec> ranges,
+      const std::uint8_t* ringData, std::size_t ringCapacity, u64 completedSeqId,
       std::vector<direct_wire::DirectBufferUploadCopy>& outOffloadCopies,
       std::uint64_t& outOffloadBytes,
       std::vector<direct_wire::DirectBufferUploadOverride>* outOverrides = nullptr);
 
 private:
   bool uploadBufferDataRangesImpl(
-      WMT::Device device,
-      std::span<const core::BufferRangeUploadSpec> ranges,
-      const std::uint8_t* data,
-      std::size_t dataBytes,
-      u64 completedSeqId,
+      WMT::Device device, std::span<const core::BufferRangeUploadSpec> ranges,
+      const std::uint8_t* data, std::size_t dataBytes, u64 completedSeqId,
       std::vector<direct_wire::DirectBufferUploadCopy>* outOffloadCopies,
       std::uint64_t* outOffloadBytes,
       std::vector<direct_wire::DirectBufferUploadOverride>* outOverrides = nullptr);
-public:
 
+public:
   // R-BACK-44.1 — the pool record's own rename-ring test, exposed so the
   // producer can evaluate the shared admission predicate
   // (`dxmt9_mutation_offload_predicates.hpp`) without reaching into a raw
@@ -1155,8 +1106,8 @@ public:
   // concrete ring-entry lease (R-BACK-44.2a) the task will apply to; an
   // invalid lease means nothing was rotated. Same locking as
   // `uploadBufferData`: the buffer arena's unique lock, no queue mutex needed.
-  ManagedBufferMutationLease rotateManagedBufferForMutation(
-      WMT::Device device, u64 handleValue, u64 completedSeqId);
+  ManagedBufferMutationLease rotateManagedBufferForMutation(WMT::Device device, u64 handleValue,
+                                                            u64 completedSeqId);
 
   // R-BACK-44.3 — the BYTE half, run on the offload worker at the task's
   // reserved FIFO position. Copies the untouched region forward from
@@ -1167,11 +1118,8 @@ public:
   // longer names the same ring entry, which the caller must treat as a
   // fail-stop rather than a skip.
   ManagedBufferMutationApplyResult applyManagedBufferMutation(
-      u64 handleValue,
-      const ManagedBufferMutationLease& lease,
-      u64 offset,
-      const std::uint8_t* bytes,
-      std::size_t byteCount);
+      u64 handleValue, const ManagedBufferMutationLease& lease, u64 offset,
+      const std::uint8_t* bytes, std::size_t byteCount);
 
   // Look up or create immutable Metal index buffers containing reordered index
   // bytes derived from a stable source buffer. Entries are keyed by source
@@ -1183,25 +1131,17 @@ public:
   //
   // findReorderedIndexBuffer is hit-only; it never builds candidate bytes or
   // allocates a Metal buffer.
-  ReorderedIndexBufferLookup findReorderedIndexBuffer(
-      u64 sourceHandle,
-      ReorderedIndexBufferCacheKey key,
-      u64 seqId,
-      u64 completedSeqId);
+  ReorderedIndexBufferLookup findReorderedIndexBuffer(u64 sourceHandle,
+                                                      ReorderedIndexBufferCacheKey key, u64 seqId,
+                                                      u64 completedSeqId);
 
-  bool rememberRejectedReorderedIndexBuffer(
-      u64 sourceHandle,
-      ReorderedIndexBufferCacheKey key,
-      u64 seqId,
-      u64 completedSeqId);
+  bool rememberRejectedReorderedIndexBuffer(u64 sourceHandle, ReorderedIndexBufferCacheKey key,
+                                            u64 seqId, u64 completedSeqId);
 
-  ReorderedIndexBufferLookup getOrCreateReorderedIndexBuffer(
-      WMT::Device device,
-      u64 sourceHandle,
-      ReorderedIndexBufferCacheKey key,
-      std::span<const std::uint8_t> bytes,
-      u64 seqId,
-      u64 completedSeqId);
+  ReorderedIndexBufferLookup getOrCreateReorderedIndexBuffer(WMT::Device device, u64 sourceHandle,
+                                                             ReorderedIndexBufferCacheKey key,
+                                                             std::span<const std::uint8_t> bytes,
+                                                             u64 seqId, u64 completedSeqId);
 
   // Returns the seqId the CPU should wait on before this buffer is safe
   // to CPU-map, given `flags`. Returns 0 if the caller may proceed
@@ -1224,9 +1164,7 @@ public:
   // the CPU pointer. MANAGED rotation is deliberately deferred to writable
   // unlock/upload (R-BACK-5.11), so mapping never mutates an in-flight
   // MANAGED backing.
-  void* finalizeBufferMap(WMT::Device device,
-                          core::BufferHandle handle,
-                          u32 flags,
+  void* finalizeBufferMap(WMT::Device device, core::BufferHandle handle, u32 flags,
                           u64 completedSeqId);
 
   // Allocate a new buffer record (shared-mode WMT buffer + shadow).
@@ -1238,8 +1176,7 @@ public:
 
   // Allocate a new texture record. WMT texture is created for non-system
   // pools; pixel format + storage mode derived from the device limits.
-  core::TextureHandle createTexture(WMT::Device device,
-                                    const core::BackendLimits& limits,
+  core::TextureHandle createTexture(WMT::Device device, const core::BackendLimits& limits,
                                     const core::TextureDesc& desc);
   bool exportSharedTexture(core::TextureHandle handle, SharedTextureBacking& out) const;
   core::TextureHandle importSharedTexture(const core::TextureDesc& desc,
@@ -1248,8 +1185,7 @@ public:
   // Allocate a new surface record (render target / depth-stencil attachment).
   // For MSAA surfaces (sampleCount > 1), also allocates a matching resolve
   // texture.
-  core::SurfaceHandle createSurface(WMT::Device device,
-                                    const core::BackendLimits& limits,
+  core::SurfaceHandle createSurface(WMT::Device device, const core::BackendLimits& limits,
                                     const core::SurfaceDesc& desc);
   bool exportSharedSurface(core::SurfaceHandle handle, SharedSurfaceBacking& out) const;
   core::SurfaceHandle importSharedSurface(const core::SurfaceDesc& desc,
@@ -1258,17 +1194,12 @@ public:
   // Create a surface record that aliases an existing texture's mip level.
   // If the surface covers the full level-0 of the parent, it references the
   // texture directly; otherwise a WMT texture view is created.
-  core::SurfaceHandle createSurfaceForTexture(core::TextureHandle textureHandle,
-                                                u32 level,
-                                                const core::SurfaceDesc& desc);
-  bool promoteMemorylessSurfaceToPrivate(WMT::Device device,
-                                         const core::BackendLimits& limits,
-                                         core::Handle handle,
-                                         u64 retireSeqId);
-  void setSurfaceUndefinedAspectMask(core::Handle handle,
-                                     std::uint8_t mask) noexcept;
-  void updateSurfaceUndefinedAspectMask(core::Handle handle,
-                                        std::uint8_t clearBits,
+  core::SurfaceHandle createSurfaceForTexture(core::TextureHandle textureHandle, u32 level,
+                                              const core::SurfaceDesc& desc);
+  bool promoteMemorylessSurfaceToPrivate(WMT::Device device, const core::BackendLimits& limits,
+                                         core::Handle handle, u64 retireSeqId);
+  void setSurfaceUndefinedAspectMask(core::Handle handle, std::uint8_t mask) noexcept;
+  void updateSurfaceUndefinedAspectMask(core::Handle handle, std::uint8_t clearBits,
                                         std::uint8_t setBits) noexcept;
 
   // Deferred-upload variant. Handles shared-mode inline via replaceRegion
@@ -1336,12 +1267,11 @@ public:
     bool isHeapBacked = false;
     WMT::Reference<WMT::Heap> heap{};
   };
-  InlineTextureUploadTarget inspectTextureForInlineUpload(
-      core::TextureHandle handle, u32 level) const;
+  InlineTextureUploadTarget inspectTextureForInlineUpload(core::TextureHandle handle,
+                                                          u32 level) const;
   static std::span<const std::uint8_t> normalizeTextureUploadBytes(
-      core::Format format, u32 width, u32 height, u32 depth, u32 pitch,
-      u32 slicePitch, std::span<const std::uint8_t> bytes,
-      std::vector<std::uint8_t>& scratch);
+      core::Format format, u32 width, u32 height, u32 depth, u32 pitch, u32 slicePitch,
+      std::span<const std::uint8_t> bytes, std::vector<std::uint8_t>& scratch);
 
   struct TextureUploadStageResult {
     std::optional<StagingCopy> staging{};
@@ -1351,37 +1281,16 @@ public:
     bool stagingRequired = false;
     bool handleInvalid = false;
   };
-  TextureUploadStageResult
-  stageTextureUploadWithOutcome(WMT::Device device,
-                                core::TextureHandle handle,
-                                u32 level,
-                                u32 width,
-                                u32 height,
-                                u32 depth,
-                                u32 pitch,
-                                u32 slicePitch,
-                                const std::uint8_t* bytes,
-                                std::size_t byteCount,
-                                bool forceStagingBlit = false);
-  std::optional<StagingCopy>
-  stageTextureUpload(WMT::Device device,
-                      core::TextureHandle handle,
-                      u32 level,
-                      u32 width,
-                      u32 height,
-                      u32 depth,
-                      u32 pitch,
-                      u32 slicePitch,
-                      const std::uint8_t* bytes,
-                      std::size_t byteCount);
-  bool readbackSharedTextureLevel(core::TextureHandle handle,
-                                  u32 level,
-                                  u32 width,
-                                  u32 height,
-                                  u32 depth,
-                                  u32 pitch,
-                                  u32 slicePitch,
-                                  std::span<u8> dst) const;
+  TextureUploadStageResult stageTextureUploadWithOutcome(
+      WMT::Device device, core::TextureHandle handle, u32 level, u32 width, u32 height, u32 depth,
+      u32 pitch, u32 slicePitch, const std::uint8_t* bytes, std::size_t byteCount,
+      bool forceStagingBlit = false);
+  std::optional<StagingCopy> stageTextureUpload(WMT::Device device, core::TextureHandle handle,
+                                                u32 level, u32 width, u32 height, u32 depth,
+                                                u32 pitch, u32 slicePitch,
+                                                const std::uint8_t* bytes, std::size_t byteCount);
+  bool readbackSharedTextureLevel(core::TextureHandle handle, u32 level, u32 width, u32 height,
+                                  u32 depth, u32 pitch, u32 slicePitch, std::span<u8> dst) const;
   bool hasUnifiedMemory() const noexcept { return hasUnifiedMemory_; }
   u64 textureArenaEpoch() const noexcept { return textureArena_.structureEpoch(); }
   u64 bufferArenaEpoch() const noexcept { return bufferArena_.structureEpoch(); }
@@ -1393,14 +1302,12 @@ public:
   // handle table/backing-residency leases: callers must run them outside the
   // CommandQueue scheduling mutex, with the exact reserved ticket seqId.
   void markBufferUse(core::Handle handle, u64 seqId);
-  void markBufferSnapshotUse(core::Handle handle,
-                             const core::DrawBufferBindingSnapshot& snapshot,
+  void markBufferSnapshotUse(core::Handle handle, const core::DrawBufferBindingSnapshot& snapshot,
                              u64 seqId);
   // The builder admits only captured stamps and bounds the lock to 64 keys.
   // Logical/current marks remain scalar flush fences; raw spans cannot bypass
   // either admission rule.
-  void markBufferSnapshotUsesBatch(const BufferUseStampBatch& stamps,
-                                   u64 seqId);
+  void markBufferSnapshotUsesBatch(const BufferUseStampBatch& stamps, u64 seqId);
   void markTextureUse(core::Handle handle, u64 seqId);
   void markSurfaceUse(core::Handle handle, u64 seqId);
   u64 textureLastUsedSeqId(core::Handle handle) const noexcept;
@@ -1409,8 +1316,7 @@ public:
   void markTextureUsesBatch(std::span<const core::Handle> handles, u64 seqId);
   void markSurfaceUsesBatch(std::span<const core::Handle> handles, u64 seqId);
 
-  core::ChunkBufferBindingSnapshot captureChunkBufferBinding(
-      core::Handle handle) const noexcept;
+  core::ChunkBufferBindingSnapshot captureChunkBufferBinding(core::Handle handle) const noexcept;
 
   // T2b — the commit-time binding capture for one chunk's whole resource
   // ledger, callable WITHOUT `CommandQueue::mutex_`; see this header's
@@ -1425,8 +1331,7 @@ public:
       std::vector<core::ChunkBufferBindingSnapshot>& snapshots) const;
 
   CapturedBufferSnapshotStatus validateCapturedBufferSnapshot(
-      core::Handle handle,
-      const core::DrawBufferBindingSnapshot& snapshot) const noexcept;
+      core::Handle handle, const core::DrawBufferBindingSnapshot& snapshot) const noexcept;
   core::DrawBufferBindingSnapshot snapshotBufferBinding(core::Handle handle) const noexcept;
 
   // Cold producer value pull. All current logical/backing facts come from one
@@ -1458,10 +1363,9 @@ public:
   void markReadbackResources(const core::ReadbackDesc& desc, u64 seqId);
   void markColorFillResources(const core::ColorFillDesc& desc, u64 seqId);
   void markDepthResolveResources(const core::DepthResolveDesc& desc, u64 seqId);
-  void markGenerateMipmapsResources(const core::GenerateMipmapsDesc& desc,
-                                    u64 seqId);
+  void markGenerateMipmapsResources(const core::GenerateMipmapsDesc& desc, u64 seqId);
 
- private:
+private:
   struct RetiredTexture {
     WMT::Reference<WMT::Texture> texture;
     u64 lastUsedSeqId = 0;

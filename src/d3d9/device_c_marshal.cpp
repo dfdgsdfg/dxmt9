@@ -76,26 +76,24 @@ struct Wow64NativePointerRange {
 thread_local std::vector<Wow64NativePointerRange> g_wow64NativePointerAllowances;
 
 #if defined(__APPLE__)
-using NtAllocateVirtualMemoryFn =
-    int32_t (*)(void* process, void** baseAddress, uintptr_t zeroBits,
-                size_t* regionSize, uint32_t allocationType, uint32_t protect);
-using NtFreeVirtualMemoryFn =
-    int32_t (*)(void* process, void** baseAddress, size_t* regionSize, uint32_t freeType);
+using NtAllocateVirtualMemoryFn = int32_t (*)(void* process, void** baseAddress, uintptr_t zeroBits,
+                                              size_t* regionSize, uint32_t allocationType,
+                                              uint32_t protect);
+using NtFreeVirtualMemoryFn = int32_t (*)(void* process, void** baseAddress, size_t* regionSize,
+                                          uint32_t freeType);
 using GetProcessHeapFn = void* (*)();
 using RtlAllocateHeapFn = void* (*)(void* heap, uint32_t flags, size_t size);
 using RtlFreeHeapFn = uint8_t (*)(void* heap, uint32_t flags, void* ptr);
 
 NtAllocateVirtualMemoryFn resolveNtAllocateVirtualMemory() {
-  static const auto fn =
-      dxmt9::util::resolveDefaultSymbol<NtAllocateVirtualMemoryFn>("NtAllocateVirtualMemory",
-                                                                   "_NtAllocateVirtualMemory");
+  static const auto fn = dxmt9::util::resolveDefaultSymbol<NtAllocateVirtualMemoryFn>(
+      "NtAllocateVirtualMemory", "_NtAllocateVirtualMemory");
   return fn;
 }
 
 NtFreeVirtualMemoryFn resolveNtFreeVirtualMemory() {
-  static const auto fn =
-      dxmt9::util::resolveDefaultSymbol<NtFreeVirtualMemoryFn>("NtFreeVirtualMemory",
-                                                               "_NtFreeVirtualMemory");
+  static const auto fn = dxmt9::util::resolveDefaultSymbol<NtFreeVirtualMemoryFn>(
+      "NtFreeVirtualMemory", "_NtFreeVirtualMemory");
   return fn;
 }
 
@@ -139,8 +137,8 @@ Low4GBAllocation allocateLow4GB(size_t size) {
   if (size == 0) {
     return {};
   }
-  const mach_vm_size_t rounded =
-      static_cast<mach_vm_size_t>((size + vm_page_size - 1) & ~(static_cast<size_t>(vm_page_size) - 1));
+  const mach_vm_size_t rounded = static_cast<mach_vm_size_t>(
+      (size + vm_page_size - 1) & ~(static_cast<size_t>(vm_page_size) - 1));
   const uintptr_t limit = 0x100000000ull;
   const uintptr_t step =
       std::max<uintptr_t>(0x10000u, (static_cast<uintptr_t>(rounded) + 0xffffu) & ~0xffffull);
@@ -168,9 +166,8 @@ Low4GBAllocation allocateLow4GB(size_t size) {
     auto tryNtAt = [&](uintptr_t attempt) -> Low4GBAllocation {
       void* base = reinterpret_cast<void*>(attempt);
       size_t region = static_cast<size_t>(rounded);
-      const int32_t status =
-          ntAlloc(reinterpret_cast<void*>(static_cast<intptr_t>(-1)), &base, 0, &region,
-                  0x3000u, 0x04u);
+      const int32_t status = ntAlloc(reinterpret_cast<void*>(static_cast<intptr_t>(-1)), &base, 0,
+                                     &region, 0x3000u, 0x04u);
       if (status != 0) {
         return {};
       }
@@ -334,8 +331,7 @@ size_t computeShadowBytesUpperBound(uint32_t nativePitch, uint32_t rectHeight,
   const uint32_t bh = blockHeight ? blockHeight : 1u;
   // Pad height up to a block boundary so the backing storage's last block
   // row is fully addressable when the game iterates by texel rows.
-  const uint32_t alignedHeight =
-      ((static_cast<uint64_t>(rectHeight) + bh - 1u) / bh) * bh;
+  const uint32_t alignedHeight = ((static_cast<uint64_t>(rectHeight) + bh - 1u) / bh) * bh;
   // For BC formats on tiny mips (e.g. BC3 1x1), guarantee at least one
   // full block tall — the native storage is always at least blockHeight
   // texels, and the game may walk that span via pitch.
@@ -364,14 +360,12 @@ size_t computeShadowBytesUpperBound(uint32_t nativePitch, uint32_t rectHeight,
   // exceeds the floor, so this affects only tiny mips that are
   // already small in absolute byte count.
   constexpr uint64_t kCompressedMipMinBlockRows = 4u;
-  const uint64_t floorBytes = static_cast<uint64_t>(nativePitch) *
-                              static_cast<uint64_t>(bh) *
-                              kCompressedMipMinBlockRows;
+  const uint64_t floorBytes =
+      static_cast<uint64_t>(nativePitch) * static_cast<uint64_t>(bh) * kCompressedMipMinBlockRows;
   return static_cast<size_t>(std::max(paddedBytes, floorBytes));
 }
 
-size_t computeShadowVolumeBytesUpperBound(size_t perSliceBytes,
-                                          size_t shadowSlicePitch,
+size_t computeShadowVolumeBytesUpperBound(size_t perSliceBytes, size_t shadowSlicePitch,
                                           uint32_t slices) {
   if (perSliceBytes == 0 || shadowSlicePitch == 0 || slices == 0) {
     return 0;
@@ -380,8 +374,7 @@ size_t computeShadowVolumeBytesUpperBound(size_t perSliceBytes,
     return perSliceBytes;
   }
   const size_t precedingSlices = static_cast<size_t>(slices - 1u);
-  if (shadowSlicePitch >
-      (std::numeric_limits<size_t>::max() - perSliceBytes) / precedingSlices) {
+  if (shadowSlicePitch > (std::numeric_limits<size_t>::max() - perSliceBytes) / precedingSlices) {
     return 0;
   }
   return precedingSlices * shadowSlicePitch + perSliceBytes;
@@ -411,7 +404,7 @@ ScopedWow64ClientCall::~ScopedWow64ClientCall() {
 }
 
 ScopedWow64NativePointerAllowance::ScopedWow64NativePointerAllowance(const void* ptr, size_t size)
-: ptr_(ptr), size_(size) {
+    : ptr_(ptr), size_(size) {
   if (!ptr_ || size_ == 0) {
     return;
   }
@@ -430,12 +423,11 @@ ScopedWow64NativePointerAllowance::~ScopedWow64NativePointerAllowance() {
   }
   const auto begin = reinterpret_cast<uintptr_t>(ptr_);
   const auto end = begin + size_;
-  const auto it = std::find_if(
-      g_wow64NativePointerAllowances.rbegin(),
-      g_wow64NativePointerAllowances.rend(),
-      [begin, end](const Wow64NativePointerRange& range) {
-        return range.begin == begin && range.end == end;
-      });
+  const auto it =
+      std::find_if(g_wow64NativePointerAllowances.rbegin(), g_wow64NativePointerAllowances.rend(),
+                   [begin, end](const Wow64NativePointerRange& range) {
+                     return range.begin == begin && range.end == end;
+                   });
   if (it != g_wow64NativePointerAllowances.rend()) {
     g_wow64NativePointerAllowances.erase(std::next(it).base());
   }

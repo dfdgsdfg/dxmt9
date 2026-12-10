@@ -123,8 +123,8 @@ bool shouldLog(LogLevel level) {
   return level >= configuredLogLevel() && configuredLogLevel() != LogLevel::None;
 }
 
-static void logLineImpl(LogLevel level, const char* tag, const std::string& line,
-                        bool truncated, bool writeLegacy, bool writeDiagnostic) {
+static void logLineImpl(LogLevel level, const char* tag, const std::string& line, bool truncated,
+                        bool writeLegacy, bool writeDiagnostic) {
   if (writeDiagnostic) diagnostics::report(tag ? tag : "dxmt9", line, truncated);
   if (!writeLegacy) return;
   std::lock_guard lock(logMutex());
@@ -157,9 +157,9 @@ void vlogf(LogLevel level, const char* tag, const char* fmt, std::va_list args) 
     return;
   }
   logLineImpl(level, tag,
-          std::string(buffer.data(),
-                      static_cast<std::size_t>(std::min<int>(written, static_cast<int>(buffer.size() - 1)))),
-          written >= static_cast<int>(buffer.size()), writeLegacy, writeDiagnostic);
+              std::string(buffer.data(), static_cast<std::size_t>(std::min<int>(
+                                             written, static_cast<int>(buffer.size() - 1)))),
+              written >= static_cast<int>(buffer.size()), writeLegacy, writeDiagnostic);
 }
 
 void logf(LogLevel level, const char* tag, const char* fmt, ...) {

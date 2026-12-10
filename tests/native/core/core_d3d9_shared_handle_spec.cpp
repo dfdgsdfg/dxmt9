@@ -76,7 +76,7 @@ constexpr uint32_t kPoolManaged = 1u;
 constexpr uint32_t kPoolSystemMem = 2u;
 constexpr uint32_t kPoolScratch = 3u;
 
-constexpr bool kHandle = true;   // pSharedHandle != NULL
+constexpr bool kHandle = true;     // pSharedHandle != NULL
 constexpr bool kNoHandle = false;  // pSharedHandle == NULL
 
 // ---------------------------------------------------------------------------
@@ -86,8 +86,8 @@ constexpr bool kNoHandle = false;  // pSharedHandle == NULL
 
 // Mirrors validateSharedHandleForTexture().  allowSystemMemUserMemory is true
 // only for 2D textures (cube/volume pass false).
-int32_t mirrorTexture(bool extended, bool hasHandle, uint32_t pool,
-                      uint32_t levels, bool allowSystemMemUserMemory) {
+int32_t mirrorTexture(bool extended, bool hasHandle, uint32_t pool, uint32_t levels,
+                      bool allowSystemMemUserMemory) {
   if (!hasHandle) return kD3D_OK;
   if (!extended) return kE_NOTIMPL;
   if (pool == kPoolSystemMem) {
@@ -109,8 +109,7 @@ int32_t mirrorBuffer(bool extended, bool hasHandle, uint32_t pool) {
 
 // Mirrors validateSharedHandleForSurface().  allowSystemMemUserMemory is true
 // for offscreen plain surfaces.
-int32_t mirrorSurface(bool extended, bool hasHandle, uint32_t pool,
-                      bool allowSystemMemUserMemory) {
+int32_t mirrorSurface(bool extended, bool hasHandle, uint32_t pool, bool allowSystemMemUserMemory) {
   if (!hasHandle) return kD3D_OK;
   if (!extended) return kE_NOTIMPL;
   if (pool == kPoolSystemMem) {
@@ -135,23 +134,23 @@ void testNonExtendedAlwaysNotImpl() {
   // test_shared_handle_policy: every resource class with a non-NULL handle on
   // a NON-extended device returns E_NOTIMPL (out-pointer nulled at call site).
   // CreateTexture DEFAULT.
-  checkEq(mirrorTexture(/*extended=*/false, kHandle, kPoolDefault, 1u, true),
-          kE_NOTIMPL, "non-Ex CreateTexture DEFAULT + handle -> E_NOTIMPL");
+  checkEq(mirrorTexture(/*extended=*/false, kHandle, kPoolDefault, 1u, true), kE_NOTIMPL,
+          "non-Ex CreateTexture DEFAULT + handle -> E_NOTIMPL");
   // CreateTexture SYSTEMMEM.
-  checkEq(mirrorTexture(/*extended=*/false, kHandle, kPoolSystemMem, 1u, true),
-          kE_NOTIMPL, "non-Ex CreateTexture SYSTEMMEM + handle -> E_NOTIMPL");
+  checkEq(mirrorTexture(/*extended=*/false, kHandle, kPoolSystemMem, 1u, true), kE_NOTIMPL,
+          "non-Ex CreateTexture SYSTEMMEM + handle -> E_NOTIMPL");
   // CreateOffscreenPlainSurface DEFAULT.
-  checkEq(mirrorSurface(/*extended=*/false, kHandle, kPoolDefault, true),
-          kE_NOTIMPL, "non-Ex CreateOffscreenPlainSurface + handle -> E_NOTIMPL");
+  checkEq(mirrorSurface(/*extended=*/false, kHandle, kPoolDefault, true), kE_NOTIMPL,
+          "non-Ex CreateOffscreenPlainSurface + handle -> E_NOTIMPL");
   // CreateVertexBuffer DEFAULT.
-  checkEq(mirrorBuffer(/*extended=*/false, kHandle, kPoolDefault),
-          kE_NOTIMPL, "non-Ex CreateVertexBuffer DEFAULT + handle -> E_NOTIMPL");
+  checkEq(mirrorBuffer(/*extended=*/false, kHandle, kPoolDefault), kE_NOTIMPL,
+          "non-Ex CreateVertexBuffer DEFAULT + handle -> E_NOTIMPL");
   // CreateIndexBuffer DEFAULT.
-  checkEq(mirrorBuffer(/*extended=*/false, kHandle, kPoolDefault),
-          kE_NOTIMPL, "non-Ex CreateIndexBuffer DEFAULT + handle -> E_NOTIMPL");
+  checkEq(mirrorBuffer(/*extended=*/false, kHandle, kPoolDefault), kE_NOTIMPL,
+          "non-Ex CreateIndexBuffer DEFAULT + handle -> E_NOTIMPL");
   // RT / DS surfaces.
-  checkEq(mirrorDefaultSurface(/*extended=*/false, kHandle),
-          kE_NOTIMPL, "non-Ex CreateRenderTarget + handle -> E_NOTIMPL");
+  checkEq(mirrorDefaultSurface(/*extended=*/false, kHandle), kE_NOTIMPL,
+          "non-Ex CreateRenderTarget + handle -> E_NOTIMPL");
 }
 
 void testNullHandleAlwaysOk() {
@@ -163,33 +162,32 @@ void testNullHandleAlwaysOk() {
           "no handle -> buffer create proceeds");
   checkEq(mirrorSurface(false, kNoHandle, kPoolScratch, true), kD3D_OK,
           "no handle -> surface create proceeds");
-  checkEq(mirrorDefaultSurface(false, kNoHandle), kD3D_OK,
-          "no handle -> RT/DS create proceeds");
+  checkEq(mirrorDefaultSurface(false, kNoHandle), kD3D_OK, "no handle -> RT/DS create proceeds");
 }
 
 void testExtendedTextureSystemMem() {
   // test_ex_shared_handle_policy: SYSTEMMEM 2D texture, exactly one mip ->
   // S_OK (caller memory aliased).
-  checkEq(mirrorTexture(true, kHandle, kPoolSystemMem, 1u, /*alias=*/true),
-          kD3D_OK, "Ex 2D texture SYSTEMMEM 1 mip + handle -> S_OK (aliased)");
+  checkEq(mirrorTexture(true, kHandle, kPoolSystemMem, 1u, /*alias=*/true), kD3D_OK,
+          "Ex 2D texture SYSTEMMEM 1 mip + handle -> S_OK (aliased)");
   // 0 mips (auto) -> INVALIDCALL.
-  checkEq(mirrorTexture(true, kHandle, kPoolSystemMem, 0u, true),
-          kD3DERR_INVALIDCALL, "Ex 2D texture SYSTEMMEM auto-mip + handle -> INVALIDCALL");
+  checkEq(mirrorTexture(true, kHandle, kPoolSystemMem, 0u, true), kD3DERR_INVALIDCALL,
+          "Ex 2D texture SYSTEMMEM auto-mip + handle -> INVALIDCALL");
   // > 1 mip -> INVALIDCALL.
-  checkEq(mirrorTexture(true, kHandle, kPoolSystemMem, 4u, true),
-          kD3DERR_INVALIDCALL, "Ex 2D texture SYSTEMMEM 4 mip + handle -> INVALIDCALL");
+  checkEq(mirrorTexture(true, kHandle, kPoolSystemMem, 4u, true), kD3DERR_INVALIDCALL,
+          "Ex 2D texture SYSTEMMEM 4 mip + handle -> INVALIDCALL");
   // Cube/volume SYSTEMMEM (no alias scope) -> INVALIDCALL even at 1 mip.
-  checkEq(mirrorTexture(true, kHandle, kPoolSystemMem, 1u, /*alias=*/false),
-          kD3DERR_INVALIDCALL, "Ex cube/volume SYSTEMMEM + handle -> INVALIDCALL");
+  checkEq(mirrorTexture(true, kHandle, kPoolSystemMem, 1u, /*alias=*/false), kD3DERR_INVALIDCALL,
+          "Ex cube/volume SYSTEMMEM + handle -> INVALIDCALL");
 }
 
 void testExtendedTextureScratchAndOther() {
   // SCRATCH -> INVALIDCALL.
-  checkEq(mirrorTexture(true, kHandle, kPoolScratch, 1u, true),
-          kD3DERR_INVALIDCALL, "Ex texture SCRATCH + handle -> INVALIDCALL");
+  checkEq(mirrorTexture(true, kHandle, kPoolScratch, 1u, true), kD3DERR_INVALIDCALL,
+          "Ex texture SCRATCH + handle -> INVALIDCALL");
   // MANAGED (non-DEFAULT, non-SYSTEMMEM) -> INVALIDCALL.
-  checkEq(mirrorTexture(true, kHandle, kPoolManaged, 1u, true),
-          kD3DERR_INVALIDCALL, "Ex texture MANAGED + handle -> INVALIDCALL");
+  checkEq(mirrorTexture(true, kHandle, kPoolManaged, 1u, true), kD3DERR_INVALIDCALL,
+          "Ex texture MANAGED + handle -> INVALIDCALL");
 }
 
 void testExtendedDefaultPoolProceeds() {

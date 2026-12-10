@@ -31,8 +31,8 @@ void check_at(int line, bool condition, const char* message) {
 
 void check_hr_at(int line, HRESULT actual, HRESULT expected, const char* call) {
   if (actual != expected) {
-    std::printf("FAIL:%d: %s returned 0x%08lx, expected 0x%08lx\n",
-                line, call, static_cast<unsigned long>(actual), static_cast<unsigned long>(expected));
+    std::printf("FAIL:%d: %s returned 0x%08lx, expected 0x%08lx\n", line, call,
+                static_cast<unsigned long>(actual), static_cast<unsigned long>(expected));
     ++failures;
   }
 }
@@ -41,15 +41,16 @@ void check_refcount_at(int line, IUnknown* object, ULONG expected, const char* o
   object->AddRef();
   ULONG actual = object->Release();
   if (actual != expected) {
-    std::printf("FAIL:%d: %s refcount is %lu, expected %lu\n",
-                line, object_name, static_cast<unsigned long>(actual), static_cast<unsigned long>(expected));
+    std::printf("FAIL:%d: %s refcount is %lu, expected %lu\n", line, object_name,
+                static_cast<unsigned long>(actual), static_cast<unsigned long>(expected));
     ++failures;
   }
 }
 
 #define CHECK(condition) check_at(__LINE__, !!(condition), #condition)
 #define CHECK_HR(actual, expected) check_hr_at(__LINE__, (actual), (expected), #actual)
-#define CHECK_REFCOUNT(object, expected) check_refcount_at(__LINE__, static_cast<IUnknown*>(object), (expected), #object)
+#define CHECK_REFCOUNT(object, expected) \
+  check_refcount_at(__LINE__, static_cast<IUnknown*>(object), (expected), #object)
 
 IUnknown* dead_unknown() {
   return reinterpret_cast<IUnknown*>(static_cast<std::uintptr_t>(0xdeadbeef));
@@ -58,9 +59,9 @@ IUnknown* dead_unknown() {
 HWND create_window() {
   RECT rect = {0, 0, 64, 64};
   AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
-  return CreateWindowA("static", "dxmt9_d3d9_lifetime", WS_OVERLAPPEDWINDOW,
-                       0, 0, rect.right - rect.left, rect.bottom - rect.top,
-                       nullptr, nullptr, nullptr, nullptr);
+  return CreateWindowA("static", "dxmt9_d3d9_lifetime", WS_OVERLAPPEDWINDOW, 0, 0,
+                       rect.right - rect.left, rect.bottom - rect.top, nullptr, nullptr, nullptr,
+                       nullptr);
 }
 
 IDirect3DDevice9* create_device(IDirect3D9* d3d9, HWND window) {
@@ -83,8 +84,8 @@ IDirect3DDevice9* create_device(IDirect3D9* d3d9, HWND window) {
   };
 
   for (DWORD flags_value : flags) {
-    HRESULT hr = d3d9->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window,
-                                    flags_value, &pp, &device);
+    HRESULT hr =
+        d3d9->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window, flags_value, &pp, &device);
     if (SUCCEEDED(hr)) return device;
   }
 
@@ -151,8 +152,8 @@ void test_resource_get_device_addref() {
   if (!fixture.init("resource_get_device_addref")) return;
 
   IDirect3DSurface9* surface = nullptr;
-  HRESULT hr = fixture.device->CreateOffscreenPlainSurface(
-      4, 4, D3DFMT_A8R8G8B8, D3DPOOL_SCRATCH, &surface, nullptr);
+  HRESULT hr = fixture.device->CreateOffscreenPlainSurface(4, 4, D3DFMT_A8R8G8B8, D3DPOOL_SCRATCH,
+                                                           &surface, nullptr);
   CHECK_HR(hr, D3D_OK);
   if (!surface) return;
 
@@ -173,15 +174,15 @@ void test_resource_get_device_addref() {
 }
 
 void test_private_data_bytes() {
-  static const GUID guid =
-      {0x0e4c4c8c, 0x5bcb, 0x4e0d, {0xa1, 0x77, 0xc5, 0x65, 0x3c, 0xd6, 0xaf, 0x39}};
+  static const GUID guid = {
+      0x0e4c4c8c, 0x5bcb, 0x4e0d, {0xa1, 0x77, 0xc5, 0x65, 0x3c, 0xd6, 0xaf, 0x39}};
 
   Fixture fixture;
   if (!fixture.init("private_data_bytes")) return;
 
   IDirect3DSurface9* surface = nullptr;
-  HRESULT hr = fixture.device->CreateOffscreenPlainSurface(
-      4, 4, D3DFMT_A8R8G8B8, D3DPOOL_SCRATCH, &surface, nullptr);
+  HRESULT hr = fixture.device->CreateOffscreenPlainSurface(4, 4, D3DFMT_A8R8G8B8, D3DPOOL_SCRATCH,
+                                                           &surface, nullptr);
   CHECK_HR(hr, D3D_OK);
   if (!surface) return;
 
@@ -212,17 +213,17 @@ void test_private_data_bytes() {
 }
 
 void test_private_data_iunknown() {
-  static const GUID guid =
-      {0xfdb37466, 0x428f, 0x4edf, {0xa3, 0x7f, 0x9b, 0x1d, 0xf4, 0x88, 0xc5, 0xfc}};
-  static const GUID missing_guid =
-      {0x38fb8fd2, 0x23f2, 0x44a1, {0xb7, 0x9a, 0x4b, 0x9b, 0xb8, 0x14, 0x4f, 0x1e}};
+  static const GUID guid = {
+      0xfdb37466, 0x428f, 0x4edf, {0xa3, 0x7f, 0x9b, 0x1d, 0xf4, 0x88, 0xc5, 0xfc}};
+  static const GUID missing_guid = {
+      0x38fb8fd2, 0x23f2, 0x44a1, {0xb7, 0x9a, 0x4b, 0x9b, 0xb8, 0x14, 0x4f, 0x1e}};
 
   Fixture fixture;
   if (!fixture.init("private_data_iunknown")) return;
 
   IDirect3DSurface9* surface = nullptr;
-  HRESULT hr = fixture.device->CreateOffscreenPlainSurface(
-      4, 4, D3DFMT_A8R8G8B8, D3DPOOL_SCRATCH, &surface, nullptr);
+  HRESULT hr = fixture.device->CreateOffscreenPlainSurface(4, 4, D3DFMT_A8R8G8B8, D3DPOOL_SCRATCH,
+                                                           &surface, nullptr);
   CHECK_HR(hr, D3D_OK);
   if (!surface) return;
 

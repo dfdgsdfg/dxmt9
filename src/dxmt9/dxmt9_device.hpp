@@ -24,13 +24,19 @@
 namespace dxmt9::queue {
 enum class PipelineControl : std::uint8_t { Reset, Teardown };
 enum class PipelineDisposition : std::uint8_t { Reset, Teardown };
-}
+}  // namespace dxmt9::queue
 
 namespace dxmt9 {
 
-namespace resources { struct Pool; }
-namespace pipeline { class Cache; }
-namespace direct_wire { struct DirectBufferUploadCopy; }
+namespace resources {
+struct Pool;
+}
+namespace pipeline {
+class Cache;
+}
+namespace direct_wire {
+struct DirectBufferUploadCopy;
+}
 
 // M6 — device capability snapshot. Computed once at device construction
 // from MTL probes (supportsFamily / supportsCounterSampling). Cached on
@@ -50,7 +56,7 @@ struct DeviceCapabilities {
 };
 
 class Device {
- public:
+public:
   virtual ~Device() = default;
 
   // The retained WMT Metal device.
@@ -73,7 +79,8 @@ class Device {
   virtual direct_wire::DirectEncodeQueue* directEncodeQueue() noexcept { return nullptr; }
   virtual bool drainDirectEncodeQueue() { return true; }
   virtual void registerDirectAdapters(direct_wire::DirectDrawResourceAdapter,
-      direct_wire::DirectQueryIssueAdapter, direct_wire::DirectPresentDescAdapter) {}
+                                      direct_wire::DirectQueryIssueAdapter,
+                                      direct_wire::DirectPresentDescAdapter) {}
   virtual void unregisterDirectAdapters() noexcept {}
   virtual void resetDirectEncodeState() { resetDirectEncodeState({}); }
   virtual void resetDirectEncodeState(const direct_wire::DirectEncodeDefaults&) {}
@@ -125,18 +132,24 @@ class Device {
   virtual core::TextureHandle createTexture(const core::TextureDesc&) { return {}; }
   virtual core::SurfaceHandle createSurface(const core::SurfaceDesc&) { return {}; }
   virtual core::SurfaceHandle createSurfaceForTexture(core::TextureHandle, std::uint32_t,
-                                                       const core::SurfaceDesc&) {
+                                                      const core::SurfaceDesc&) {
     return {};
   }
   virtual bool exportSharedBuffer(core::BufferHandle, SharedBufferBacking&) { return false; }
   virtual core::BufferHandle importSharedBuffer(const core::BufferDesc&,
-                                                 const SharedBufferBacking&) { return {}; }
+                                                const SharedBufferBacking&) {
+    return {};
+  }
   virtual bool exportSharedTexture(core::TextureHandle, SharedTextureBacking&) { return false; }
   virtual core::TextureHandle importSharedTexture(const core::TextureDesc&,
-                                                   const SharedTextureBacking&) { return {}; }
+                                                  const SharedTextureBacking&) {
+    return {};
+  }
   virtual bool exportSharedSurface(core::SurfaceHandle, SharedSurfaceBacking&) { return false; }
   virtual core::SurfaceHandle importSharedSurface(const core::SurfaceDesc&,
-                                                   const SharedSurfaceBacking&) { return {}; }
+                                                  const SharedSurfaceBacking&) {
+    return {};
+  }
   virtual void destroyBuffer(core::BufferHandle) {}
   virtual void destroyTexture(core::TextureHandle) {}
   virtual void destroySurface(core::SurfaceHandle) {}
@@ -144,30 +157,25 @@ class Device {
   virtual void unmapBuffer(core::BufferHandle) {}
   virtual void uploadBufferData(core::BufferHandle, std::span<const std::uint8_t>) {}
   virtual void uploadBufferDataRange(core::BufferHandle handle,
-                                     std::span<const std::uint8_t> fullBytes,
-                                     std::uint64_t offset,
+                                     std::span<const std::uint8_t> fullBytes, std::uint64_t offset,
                                      std::uint64_t byteCount) {
     (void)offset;
     (void)byteCount;
     uploadBufferData(handle, fullBytes);
   }
-  virtual void uploadBufferDataSlice(core::BufferHandle handle,
-                                     std::uint64_t offset,
+  virtual void uploadBufferDataSlice(core::BufferHandle handle, std::uint64_t offset,
                                      std::span<const std::uint8_t> rangeBytes) {
     (void)handle;
     (void)offset;
     (void)rangeBytes;
   }
-  virtual bool uploadBufferDataRanges(
-      std::span<const core::BufferRangeUploadSpec> ranges,
-      std::span<const std::uint8_t> data) {
+  virtual bool uploadBufferDataRanges(std::span<const core::BufferRangeUploadSpec> ranges,
+                                      std::span<const std::uint8_t> data) {
     for (const auto& range : ranges) {
-      if (range.srcOffset > data.size() ||
-          range.size > data.size() - range.srcOffset) {
+      if (range.srcOffset > data.size() || range.size > data.size() - range.srcOffset) {
         return false;
       }
-      uploadBufferDataSlice(core::BufferHandle{range.handleValue},
-                            range.dstOffset,
+      uploadBufferDataSlice(core::BufferHandle{range.handleValue}, range.dstOffset,
                             data.subspan(range.srcOffset, range.size));
     }
     return true;
@@ -177,14 +185,12 @@ class Device {
     std::uint64_t gpuAddress = 0u;
     std::shared_ptr<void> bufferOwner;
   };
-  virtual bool wrapSharedMemoryAsMetalBuffer(void* /*pageAlignedPtr*/,
-                                             std::size_t /*byteLength*/,
+  virtual bool wrapSharedMemoryAsMetalBuffer(void* /*pageAlignedPtr*/, std::size_t /*byteLength*/,
                                              WrappedSharedRingBuffer& /*out*/) {
     return false;
   }
   virtual bool prepareOffloadedBufferDataRanges(
-      std::span<const core::BufferRangeUploadSpec> /*ranges*/,
-      const std::uint8_t* /*ringData*/,
+      std::span<const core::BufferRangeUploadSpec> /*ranges*/, const std::uint8_t* /*ringData*/,
       std::size_t /*ringCapacity*/,
       std::vector<direct_wire::DirectBufferUploadCopy>& /*outOffloadCopies*/,
       std::uint64_t& /*outOffloadBytes*/,
@@ -196,44 +202,44 @@ class Device {
   // `bufferHasVersionedBacking` returning false makes the shared admission
   // predicate reject, which is the same answer the mode-off rollback gives.
   virtual bool bufferHasVersionedBacking(core::BufferHandle) { return false; }
-  virtual resources::ManagedBufferMutationLease
-  rotateManagedBufferForMutation(core::BufferHandle) {
+  virtual resources::ManagedBufferMutationLease rotateManagedBufferForMutation(core::BufferHandle) {
     return {};
   }
-  virtual resources::ManagedBufferMutationApplyResult
-  applyManagedBufferMutation(core::BufferHandle,
-                             const resources::ManagedBufferMutationLease&,
-                             std::uint64_t /*offset*/,
-                             std::span<const std::uint8_t> /*bytes*/) {
+  virtual resources::ManagedBufferMutationApplyResult applyManagedBufferMutation(
+      core::BufferHandle, const resources::ManagedBufferMutationLease&, std::uint64_t /*offset*/,
+      std::span<const std::uint8_t> /*bytes*/) {
     return {};
   }
   virtual void uploadTextureLevel(core::TextureHandle, std::uint32_t /*level*/,
-                                    std::uint32_t /*width*/, std::uint32_t /*height*/,
-                                    std::uint32_t /*depth*/, std::uint32_t /*pitch*/,
-                                    std::uint32_t /*slicePitch*/,
-                                    std::span<const std::uint8_t> /*bytes*/) {}
-  virtual bool supportsManagedTextureMirrorRelease() const noexcept {
+                                  std::uint32_t /*width*/, std::uint32_t /*height*/,
+                                  std::uint32_t /*depth*/, std::uint32_t /*pitch*/,
+                                  std::uint32_t /*slicePitch*/,
+                                  std::span<const std::uint8_t> /*bytes*/) {}
+  virtual bool supportsManagedTextureMirrorRelease() const noexcept { return false; }
+  virtual bool readbackManagedTextureLevel(core::TextureHandle, std::uint32_t /*level*/,
+                                           std::uint32_t /*width*/, std::uint32_t /*height*/,
+                                           std::uint32_t /*depth*/, std::uint32_t /*pitch*/,
+                                           std::uint32_t /*slicePitch*/,
+                                           std::span<std::uint8_t> /*dst*/) {
     return false;
   }
-  virtual bool readbackManagedTextureLevel(
-      core::TextureHandle, std::uint32_t /*level*/, std::uint32_t /*width*/,
-      std::uint32_t /*height*/, std::uint32_t /*depth*/, std::uint32_t /*pitch*/,
-      std::uint32_t /*slicePitch*/, std::span<std::uint8_t> /*dst*/) {
+  virtual bool captureCanonicalD24X8Depth(core::SurfaceHandle, core::CanonicalD24X8Depth&) {
     return false;
   }
-  virtual bool captureCanonicalD24X8Depth(
-      core::SurfaceHandle, core::CanonicalD24X8Depth&) { return false; }
-  virtual bool seedCanonicalD24X8Depth(
-      core::SurfaceHandle, const core::CanonicalD24X8Depth&) { return false; }
+  virtual bool seedCanonicalD24X8Depth(core::SurfaceHandle, const core::CanonicalD24X8Depth&) {
+    return false;
+  }
   // Cold checkpoint callers first drain the deferred PE replay FIFO. The
   // backend itself then retains backing and exclusively drains its own queue.
-  virtual bool captureCanonicalD24S8DepthStencil(
-      core::SurfaceHandle, core::CanonicalD24S8DepthStencil&) { return false; }
-  virtual bool seedCanonicalD24S8DepthStencil(
-      core::SurfaceHandle, const core::CanonicalD24S8DepthStencil&) { return false; }
-  virtual core::HResult generateTextureMipSublevels(core::TextureHandle) {
-    return core::D3D_OK;
+  virtual bool captureCanonicalD24S8DepthStencil(core::SurfaceHandle,
+                                                 core::CanonicalD24S8DepthStencil&) {
+    return false;
   }
+  virtual bool seedCanonicalD24S8DepthStencil(core::SurfaceHandle,
+                                              const core::CanonicalD24S8DepthStencil&) {
+    return false;
+  }
+  virtual core::HResult generateTextureMipSublevels(core::TextureHandle) { return core::D3D_OK; }
 
   // Encode + submit commands. core::Device dispatches compact draw runs
   // through the upper runtime; DeviceImpl forwards to CommandQueue.
@@ -242,8 +248,7 @@ class Device {
   // production-only concern). DeviceImpl forwards to
   // CommandQueue::markChunkResources.
   virtual void markChunkResources(std::span<const core::ChunkHandleEntry> /*entries*/) {}
-  virtual core::ChunkBufferBindingCaptureResult
-  markChunkResourcesAndCaptureBufferBindings(
+  virtual core::ChunkBufferBindingCaptureResult markChunkResourcesAndCaptureBufferBindings(
       std::span<const core::ChunkHandleEntry> entries,
       std::vector<core::ChunkBufferBindingSnapshot>& snapshots) {
     snapshots.clear();
@@ -267,16 +272,13 @@ class Device {
   // Immediate compact draw-run ingress (BaseDrawState + N DrawParam).
   // Borrowed spans are valid for the call only; implementations must copy to
   // their queue/storage before returning.
-  virtual void submitDrawRun(core::CanonicalDrawState,
-                             const core::DrawUniformPayload&,
+  virtual void submitDrawRun(core::CanonicalDrawState, const core::DrawUniformPayload&,
                              std::span<const core::DrawParam>,
                              std::span<const core::DrawParamPayloadView>) {}
-  virtual bool submitDrawRunBatch(
-      std::span<const core::DrawRunBatchEntry> entries) {
+  virtual bool submitDrawRunBatch(std::span<const core::DrawRunBatchEntry> entries) {
     for (const auto& entry : entries) {
       if (entry.valid()) {
-        submitDrawRun(*entry.state, *entry.uniforms, entry.draws,
-                      entry.payloads);
+        submitDrawRun(*entry.state, *entry.uniforms, entry.draws, entry.payloads);
       }
     }
     return true;
@@ -316,23 +318,19 @@ class Device {
   virtual void abortPresentOrdinalWaits() {}
   virtual void flush() {}
   virtual bool waitForTextureGpuIdle(core::TextureHandle) { return true; }
-  virtual bool waitForSurfaceGpuIdle(core::SurfaceHandle, core::TextureHandle) {
-    return true;
-  }
+  virtual bool waitForSurfaceGpuIdle(core::SurfaceHandle, core::TextureHandle) { return true; }
   virtual bool usesAsyncQueryFences() const noexcept { return false; }
   // GPU occlusion is an opt-in provider. The default keeps stub/test devices
   // on the existing query implementation and owns no queue scope.
   virtual bool usesMetalOcclusion() const noexcept { return false; }
-  virtual bool setOcclusionScope(query::OcclusionScopeRef) noexcept {
-    return false;
-  }
+  virtual bool setOcclusionScope(query::OcclusionScopeRef) noexcept { return false; }
   virtual query::EndReceipt publishQueryEnd() noexcept { return {}; }
   virtual query::Poll pollQueryFence(const query::EndReceipt&, bool) noexcept {
     return query::Poll::Invalid;
   }
   virtual query::Progress queryProgress() noexcept { return {}; }
-  virtual void observePipelineControl(
-      queue::PipelineControl, queue::PipelineDisposition) noexcept {}
+  virtual void observePipelineControl(queue::PipelineControl, queue::PipelineDisposition) noexcept {
+  }
   virtual wsi::QuiescenceDisposition beginWsiQuiescence() noexcept {
     return wsi::QuiescenceDisposition::QueueStopped;
   }

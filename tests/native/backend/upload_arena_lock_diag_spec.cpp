@@ -13,7 +13,10 @@ struct FakeClock {
   using time_point = std::chrono::time_point<FakeClock>;
   static inline duration ticks{0};
   static inline int reads = 0;
-  static time_point now() noexcept { ++reads; return time_point(ticks); }
+  static time_point now() noexcept {
+    ++reads;
+    return time_point(ticks);
+  }
 };
 
 struct FakeMutex {
@@ -26,19 +29,23 @@ struct FakeMutex {
     if (fail) throw std::runtime_error("lock failed");
     held = true;
   }
-  void unlock() noexcept { assert(held); held = false; ++releases; }
+  void unlock() noexcept {
+    assert(held);
+    held = false;
+    ++releases;
+  }
   void lock_shared() { lock(); }
   void unlock_shared() noexcept { unlock(); }
 };
 
-UploadLockBucketSnapshot row(UploadLockSite site, UploadLockOperation op,
-                            UploadLockMode mode) {
+UploadLockBucketSnapshot row(UploadLockSite site, UploadLockOperation op, UploadLockMode mode) {
   UploadLockSnapshot snapshot;
   collectUploadArenaLockSnapshot(snapshot);
   assert(snapshot.skippedRows == 0);
   for (const auto& r : snapshot.buckets) {
-    if (r.valid && r.nativeThreadId == uploadArenaNativeThreadId() &&
-        r.site == site && r.operation == op && r.mode == mode) return r;
+    if (r.valid && r.nativeThreadId == uploadArenaNativeThreadId() && r.site == site &&
+        r.operation == op && r.mode == mode)
+      return r;
   }
   return {};
 }
@@ -61,19 +68,18 @@ int main() {
       assert(mutex.held && FakeClock::reads == 2);
       FakeClock::ticks += FakeClock::duration(43);
     }
-    auto r = row(UploadLockSite::QueueMutex, UploadLockOperation::UploadData,
-                 UploadLockMode::Exclusive);
+    auto r =
+        row(UploadLockSite::QueueMutex, UploadLockOperation::UploadData, UploadLockMode::Exclusive);
     assert(!mutex.held && mutex.releases == 1 && FakeClock::reads == 3);
     assert(r.count == 1 && r.waitNs == 17 && r.holdNs == 43 && r.maxHoldNs == 43);
     try {
       UploadLockScope<std::shared_lock<FakeMutex>, FakeClock> scope(
-          mutex, UploadLockSite::BufferArena, UploadLockOperation::Inspect,
-          UploadLockMode::Shared);
+          mutex, UploadLockSite::BufferArena, UploadLockOperation::Inspect, UploadLockMode::Shared);
       FakeClock::ticks += FakeClock::duration(29);
       throw std::runtime_error("callback failed");
-    } catch (const std::runtime_error&) {}
-    r = row(UploadLockSite::BufferArena, UploadLockOperation::Inspect,
-            UploadLockMode::Shared);
+    } catch (const std::runtime_error&) {
+    }
+    r = row(UploadLockSite::BufferArena, UploadLockOperation::Inspect, UploadLockMode::Shared);
     assert(!mutex.held && mutex.releases == 2);
     assert(r.count == 1 && r.waitNs == 17 && r.holdNs == 29);
     mutex.fail = true;
@@ -82,10 +88,12 @@ int main() {
           mutex, UploadLockSite::QueueMutex, UploadLockOperation::UploadData,
           UploadLockMode::Exclusive);
       assert(false);
-    } catch (const std::runtime_error&) {}
+    } catch (const std::runtime_error&) {
+    }
     assert(mutex.releases == 2);
-    assert(row(UploadLockSite::QueueMutex, UploadLockOperation::UploadData,
-               UploadLockMode::Exclusive).count == 1);
+    assert(
+        row(UploadLockSite::QueueMutex, UploadLockOperation::UploadData, UploadLockMode::Exclusive)
+            .count == 1);
   }
 
   // Actual production arena wrappers, including early-return and throw paths.
@@ -97,7 +105,8 @@ int main() {
   try {
     arena.update(handle.value, [](auto&) { throw std::runtime_error("arena"); });
     assert(false);
-  } catch (const std::runtime_error&) {}
+  } catch (const std::runtime_error&) {
+  }
   assert(arena.update(handle.value, [](auto& r) { r.destroyPending = true; }));
   std::array<core::Handle, 2> handles{handle, core::Handle{0}};
   assert(arena.updateMany(std::span<const core::Handle>(handles), [](auto&) {}) == 1);
@@ -117,10 +126,11 @@ int main() {
   std::vector<std::thread> writers;
   for (int t = 0; t < 4; ++t) {
     writers.emplace_back([&] {
-      while (!start.load(std::memory_order_acquire)) std::this_thread::yield();
+      while (!start.load(std::memory_order_acquire))
+        std::this_thread::yield();
       for (int i = 0; i < 10000; ++i)
-        recordUploadArenaLock(UploadLockSite::QueueMutex,
-            UploadLockOperation::UploadRange, UploadLockMode::Exclusive, 7, 11);
+        recordUploadArenaLock(UploadLockSite::QueueMutex, UploadLockOperation::UploadRange,
+                              UploadLockMode::Exclusive, 7, 11);
     });
   }
   start.store(true, std::memory_order_release);
@@ -132,7 +142,8 @@ int main() {
       }
     }
   }
-  for (auto& writer : writers) writer.join();
+  for (auto& writer : writers)
+    writer.join();
   collectUploadArenaLockSnapshot(snapshot);
   std::uint64_t total = 0;
   for (const auto& r : snapshot.buckets)
@@ -142,8 +153,8 @@ int main() {
   // More distinct native TIDs than the bounded table: loss must be visible.
   for (int i = 0; i < 260; ++i) {
     std::thread([] {
-      recordUploadArenaLock(UploadLockSite::QueueMutex,
-          UploadLockOperation::UploadRange, UploadLockMode::Exclusive, 7, 11);
+      recordUploadArenaLock(UploadLockSite::QueueMutex, UploadLockOperation::UploadRange,
+                            UploadLockMode::Exclusive, 7, 11);
     }).join();
   }
   collectUploadArenaLockSnapshot(snapshot);

@@ -45,7 +45,7 @@ bool fileExists(const std::string& path) {
   if (path.empty()) {
     return false;
   }
-  struct stat st {};
+  struct stat st{};
   return ::stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode);
 }
 
@@ -53,7 +53,7 @@ std::uint64_t fileSize(const std::string& path) {
   if (path.empty()) {
     return 0;
   }
-  struct stat st {};
+  struct stat st{};
   if (::stat(path.c_str(), &st) != 0) {
     return 0;
   }
@@ -71,7 +71,7 @@ bool mkdirRecursive(const std::string& path) {
     return true;
   }
   if (errno == EEXIST) {
-    struct stat st {};
+    struct stat st{};
     return ::stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
   }
   if (errno != ENOENT) {
@@ -117,9 +117,12 @@ std::string joinPath(std::string a, const char* b) {
 
 const char* modeName(Mode mode) {
   switch (mode) {
-    case Mode::Disabled: return "disabled";
-    case Mode::Lazy:     return "lazy";
-    case Mode::Full:     return "full";
+    case Mode::Disabled:
+      return "disabled";
+    case Mode::Lazy:
+      return "lazy";
+    case Mode::Full:
+      return "full";
   }
   return "unknown";
 }
@@ -149,9 +152,8 @@ Mode resolveMode() {
   }
   // Case-insensitive token match. Stable tokens documented in design.
   std::string token(env);
-  std::transform(token.begin(), token.end(), token.begin(), [](unsigned char c) {
-    return static_cast<char>(std::tolower(c));
-  });
+  std::transform(token.begin(), token.end(), token.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   if (token == "full" || token == "shipping" || token == "1" || token == "on") {
     return Mode::Full;
   }
@@ -231,15 +233,13 @@ std::string sanitizeGpuFamilyToken(WMT::Device device) {
   return token;
 }
 
-std::string composeArchivePath(const std::string& cacheRoot,
-                               const std::string& gpuFamily,
+std::string composeArchivePath(const std::string& cacheRoot, const std::string& gpuFamily,
                                std::uint32_t abiVersion) {
   if (cacheRoot.empty()) {
     return {};
   }
   char filename[128]{};
-  std::snprintf(filename, sizeof(filename),
-                "dxmt9-shaders-v%u.%s.metallib-archive",
+  std::snprintf(filename, sizeof(filename), "dxmt9-shaders-v%u.%s.metallib-archive",
                 static_cast<unsigned>(abiVersion),
                 gpuFamily.empty() ? "unknown_gpu" : gpuFamily.c_str());
   return joinPath(cacheRoot, filename);
@@ -337,7 +337,7 @@ namespace {
 //       creation).
 //   MTLBinaryArchiveErrorInternalError      = 4  → not classified;
 //       reported through the existing magic-size fallback when present.
-constexpr int64_t kMTLBinaryArchiveErrorInvalidFile       = 1;
+constexpr int64_t kMTLBinaryArchiveErrorInvalidFile = 1;
 constexpr int64_t kMTLBinaryArchiveErrorUnexpectedElement = 2;
 
 enum class FailureClass {
@@ -363,8 +363,7 @@ FailureClass classifyArchiveError(int64_t errCode) {
 
 }  // namespace
 
-WMT::Reference<WMT::BinaryArchive> run(WMT::Device device,
-                                       const std::string& archivePath,
+WMT::Reference<WMT::BinaryArchive> run(WMT::Device device, const std::string& archivePath,
                                        Mode mode) {
   if (mode == Mode::Disabled || archivePath.empty()) {
     return {};
@@ -528,9 +527,8 @@ WMT::Reference<WMT::BinaryArchive> run(WMT::Device device,
   // Prefer the stable `dxmt9-archive` log token so triage tools can
   // filter on it without grepping the prewarm internals.
   dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9-archive",
-                    "prewarm done: path=\"%s\" mode=%s bytes=%llu%s",
-                    archivePath.c_str(), modeName(mode),
-                    static_cast<unsigned long long>(sizeBytes),
+                    "prewarm done: path=\"%s\" mode=%s bytes=%llu%s", archivePath.c_str(),
+                    modeName(mode), static_cast<unsigned long long>(sizeBytes),
                     classifiedFailure ? " (renamed-aside)" : "");
 
   return archiveProbe;
@@ -554,13 +552,12 @@ std::optional<std::uint64_t> parseMaxPrewarmMb(const char* env) noexcept {
 }
 
 std::uint64_t resolveMaxPrewarmBytes() {
-  const auto mb = parseMaxPrewarmMb(std::getenv("DXMT9_ARCHIVE_MAX_PREWARM_MB"))
-                       .value_or(kDefaultMaxPrewarmMb);
+  const auto mb =
+      parseMaxPrewarmMb(std::getenv("DXMT9_ARCHIVE_MAX_PREWARM_MB")).value_or(kDefaultMaxPrewarmMb);
   return mb * (1ull << 20);
 }
 
-bool shouldDemoteForSize(std::uint64_t archiveBytes,
-                         std::uint64_t maxPrewarmBytes) noexcept {
+bool shouldDemoteForSize(std::uint64_t archiveBytes, std::uint64_t maxPrewarmBytes) noexcept {
   return archiveBytes > maxPrewarmBytes;
 }
 
@@ -619,9 +616,8 @@ std::uint64_t archiveEntriesCompiledTotal() noexcept {
   return g_entriesCompiledTotal.load(std::memory_order_relaxed);
 }
 
-std::thread beginAsyncFullLoad(
-    WMT::Device device, std::string archivePath,
-    std::function<void(WMT::Reference<WMT::BinaryArchive>)> onAttach) {
+std::thread beginAsyncFullLoad(WMT::Device device, std::string archivePath,
+                               std::function<void(WMT::Reference<WMT::BinaryArchive>)> onAttach) {
   if (archivePath.empty()) {
     if (onAttach) {
       onAttach({});
@@ -644,8 +640,7 @@ std::thread beginAsyncFullLoad(
                       "prewarm demoted: path=\"%s\" bytes=%llu max_bytes=%llu "
                       "(DXMT9_ARCHIVE_MAX_PREWARM_MB) — skipping Full load, "
                       "falling back to lazy-equivalent compile-and-write",
-                      archivePath.c_str(),
-                      static_cast<unsigned long long>(sizeBytes),
+                      archivePath.c_str(), static_cast<unsigned long long>(sizeBytes),
                       static_cast<unsigned long long>(maxPrewarmBytes));
     if (onAttach) {
       onAttach({});
@@ -655,27 +650,26 @@ std::thread beginAsyncFullLoad(
     return {};
   }
 
-  return std::thread([device, archivePath = std::move(archivePath),
-                      onAttach = std::move(onAttach)]() mutable {
-    const auto start = std::chrono::steady_clock::now();
-    auto loaded = run(device, archivePath, Mode::Full);
-    if (onAttach) {
-      onAttach(std::move(loaded));
-    }
-    const auto elapsed = std::chrono::steady_clock::now() - start;
-    perf::countPrewarmAsyncCompletionCpuTime(static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
-    drainArchiveBackfillLocked();
-    g_archiveLoadPending.store(false, std::memory_order_release);
-  });
+  return std::thread(
+      [device, archivePath = std::move(archivePath), onAttach = std::move(onAttach)]() mutable {
+        const auto start = std::chrono::steady_clock::now();
+        auto loaded = run(device, archivePath, Mode::Full);
+        if (onAttach) {
+          onAttach(std::move(loaded));
+        }
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        perf::countPrewarmAsyncCompletionCpuTime(static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
+        drainArchiveBackfillLocked();
+        g_archiveLoadPending.store(false, std::memory_order_release);
+      });
 }
 
 // ---------------------------------------------------------------------
 // R-BACK-3.10 — milestone save.
 // ---------------------------------------------------------------------
 
-bool shouldMilestoneSave(const MilestoneState& state,
-                         std::uint64_t presentMilestone,
+bool shouldMilestoneSave(const MilestoneState& state, std::uint64_t presentMilestone,
                          std::uint64_t quiescencePresents,
                          std::uint64_t reArmBatchEntries) noexcept {
   if (state.savePoisoned) {
@@ -698,8 +692,7 @@ bool shouldMilestoneSave(const MilestoneState& state,
     return true;
   }
   if (state.savesPerformed == 1) {
-    const auto newSinceLastSave =
-        state.entriesAddedThisSession - state.entriesAddedAtLastSave;
+    const auto newSinceLastSave = state.entriesAddedThisSession - state.entriesAddedAtLastSave;
     return newSinceLastSave >= reArmBatchEntries;
   }
   return false;  // Bounded to at most two saves per process.

@@ -60,7 +60,9 @@ ColorRGBA decodeBmpColor(Format format, const u8* src) {
     case Format::X1R5G5B5: {
       const u16 v = std::bit_cast<u16>(std::array<u8, 2>{src[0], src[1]});
       return {((v >> 10) & 0x1f) / 31.0f, ((v >> 5) & 0x1f) / 31.0f, (v & 0x1f) / 31.0f,
-              format == Format::X1R5G5B5 ? 1.0f : ((v >> 15) & 1u) ? 1.0f : 0.0f};
+              format == Format::X1R5G5B5 ? 1.0f
+              : ((v >> 15) & 1u)         ? 1.0f
+                                         : 0.0f};
     }
     case Format::A4R4G4B4: {
       const u16 v = std::bit_cast<u16>(std::array<u8, 2>{src[0], src[1]});
@@ -77,13 +79,13 @@ ColorRGBA decodeBmpColor(Format format, const u8* src) {
       return {src[0] / 255.0f, src[0] / 255.0f, src[0] / 255.0f, src[1] / 255.0f};
     case Format::A2R10G10B10: {
       const u32 v = std::bit_cast<u32>(std::array<u8, 4>{src[0], src[1], src[2], src[3]});
-      return {((v >> 20) & 0x3ff) / 1023.0f, ((v >> 10) & 0x3ff) / 1023.0f,
-              (v & 0x3ff) / 1023.0f, ((v >> 30) & 0x3) / 3.0f};
+      return {((v >> 20) & 0x3ff) / 1023.0f, ((v >> 10) & 0x3ff) / 1023.0f, (v & 0x3ff) / 1023.0f,
+              ((v >> 30) & 0x3) / 3.0f};
     }
     case Format::A2B10G10R10: {
       const u32 v = std::bit_cast<u32>(std::array<u8, 4>{src[0], src[1], src[2], src[3]});
-      return {(v & 0x3ff) / 1023.0f, ((v >> 10) & 0x3ff) / 1023.0f,
-              ((v >> 20) & 0x3ff) / 1023.0f, ((v >> 30) & 0x3) / 3.0f};
+      return {(v & 0x3ff) / 1023.0f, ((v >> 10) & 0x3ff) / 1023.0f, ((v >> 20) & 0x3ff) / 1023.0f,
+              ((v >> 30) & 0x3) / 3.0f};
     }
     default:
       return {};

@@ -37,7 +37,8 @@ void testRasterStateCoverage() {
   checkNear(fixup[1], 1.0f / 16.0f, 1.0e-6f, "raster half-pixel y");
 
   checkEq(device->setViewport({0, 0, 16, 16, 0.0f, 1.0f}), D3D_OK, "raster viewport");
-  checkEq(device->setRenderState(RS_CULL_MODE, static_cast<u32>(CullMode::Ccw)), D3D_OK, "raster cull ccw");
+  checkEq(device->setRenderState(RS_CULL_MODE, static_cast<u32>(CullMode::Ccw)), D3D_OK,
+          "raster cull ccw");
   checkEq(device->setRenderState(RS_Z_ENABLE, 1), D3D_OK, "raster depth enable");
   checkEq(device->setRenderState(RS_Z_WRITE_ENABLE, 1), D3D_OK, "raster depth write");
   checkEq(device->setRenderState(RS_Z_FUNC, static_cast<u32>(CompareFunc::LessEqual)), D3D_OK,
@@ -47,18 +48,20 @@ void testRasterStateCoverage() {
   const auto& firstDraw = backend->draws.back();
   checkEq(firstDraw.hot.viewport.viewport.width, 16u, "raster draw viewport width");
   checkEq(firstDraw.hot.viewport.viewport.height, 16u, "raster draw viewport height");
-  checkEq(flatStateOr(firstDraw.hot.renderStates, RS_CULL_MODE, 0u), static_cast<u32>(CullMode::Ccw),
-          "raster cull state ccw");
-  checkEq(flatStateOr(firstDraw.hot.renderStates, RS_Z_ENABLE, 0u), 1u, "raster depth enable state");
+  checkEq(flatStateOr(firstDraw.hot.renderStates, RS_CULL_MODE, 0u),
+          static_cast<u32>(CullMode::Ccw), "raster cull state ccw");
+  checkEq(flatStateOr(firstDraw.hot.renderStates, RS_Z_ENABLE, 0u), 1u,
+          "raster depth enable state");
   checkEq(flatStateOr(firstDraw.hot.renderStates, RS_Z_WRITE_ENABLE, 0u), 1u,
           "raster depth write state");
-  checkEq(flatStateOr(firstDraw.hot.renderStates, RS_Z_FUNC, 0u), static_cast<u32>(CompareFunc::LessEqual),
-          "raster depth func state");
-  checkEq(device->setRenderState(RS_CULL_MODE, static_cast<u32>(CullMode::Cw)), D3D_OK, "raster cull cw");
+  checkEq(flatStateOr(firstDraw.hot.renderStates, RS_Z_FUNC, 0u),
+          static_cast<u32>(CompareFunc::LessEqual), "raster depth func state");
+  checkEq(device->setRenderState(RS_CULL_MODE, static_cast<u32>(CullMode::Cw)), D3D_OK,
+          "raster cull cw");
   checkEq(device->drawPrimitive(PrimitiveType::TriangleList, 1), D3D_OK, "raster draw cw");
   const auto& secondDraw = backend->draws.back();
-  checkEq(flatStateOr(secondDraw.hot.renderStates, RS_CULL_MODE, 0u), static_cast<u32>(CullMode::Cw),
-          "raster cull state cw");
+  checkEq(flatStateOr(secondDraw.hot.renderStates, RS_CULL_MODE, 0u),
+          static_cast<u32>(CullMode::Cw), "raster cull state cw");
 }
 
 void testIndexedDrawPolicyContracts() {
@@ -78,21 +81,18 @@ void testIndexedDrawPolicyContracts() {
   auto device = factory.createDevice(0, params);
   check(device != nullptr, "indexed policy device creation");
 
-  checkEq(device->drawIndexedPrimitive(PrimitiveType::TriangleFan, 1, 0, 0, 0,
-                                       IndexType::UInt16),
-          D3DERR_INVALIDCALL,
-          "indexed fan without an index buffer is rejected before recording");
+  checkEq(device->drawIndexedPrimitive(PrimitiveType::TriangleFan, 1, 0, 0, 0, IndexType::UInt16),
+          D3DERR_INVALIDCALL, "indexed fan without an index buffer is rejected before recording");
   std::array<DrawParam, 1> missingIndexFan{};
   missingIndexFan[0].primitiveType = PrimitiveType::TriangleFan;
   missingIndexFan[0].primitiveCount = 1;
   missingIndexFan[0].indexed = true;
   missingIndexFan[0].indexType = IndexType::UInt16;
-  checkEq(device->drawPrimitiveRun(std::span<const DrawParam>(
-              missingIndexFan.data(), missingIndexFan.size())),
+  checkEq(device->drawPrimitiveRun(
+              std::span<const DrawParam>(missingIndexFan.data(), missingIndexFan.size())),
           D3DERR_INVALIDCALL,
           "indexed fan draw-run without an index buffer is rejected before recording");
-  check(backend->draws.empty(),
-        "invalid indexed fan topology does not reach backend recorder");
+  check(backend->draws.empty(), "invalid indexed fan topology does not reach backend recorder");
 
   auto vertexBuffer = device->createBuffer({64, Pool::Default, UsageVertexBuffer});
   auto indexBuffer = device->createBuffer({64, Pool::Default, UsageIndexBuffer});
@@ -101,17 +101,14 @@ void testIndexedDrawPolicyContracts() {
   const std::array<u32, 5> fanSourceIndices{4, 10, 11, 12, 99};
   auto indexRegion = indexBuffer->lock(0, sizeof(fanSourceIndices), 0);
   check(indexRegion.data != nullptr, "indexed policy index buffer lock");
-  std::memcpy(indexRegion.data, fanSourceIndices.data(),
-              sizeof(fanSourceIndices));
+  std::memcpy(indexRegion.data, fanSourceIndices.data(), sizeof(fanSourceIndices));
   indexBuffer->unlock();
 
-  checkEq(device->setStreamSource(0, vertexBuffer, 4, 16), D3D_OK,
-          "indexed policy stream source");
+  checkEq(device->setStreamSource(0, vertexBuffer, 4, 16), D3D_OK, "indexed policy stream source");
   checkEq(device->setIndices(indexBuffer, IndexType::UInt32), D3D_OK,
           "indexed policy bound index buffer");
 
-  checkEq(device->drawIndexedPrimitive(PrimitiveType::TriangleList, 2, 5, -2, 3,
-                                       IndexType::UInt32),
+  checkEq(device->drawIndexedPrimitive(PrimitiveType::TriangleList, 2, 5, -2, 3, IndexType::UInt32),
           D3D_OK, "indexed policy bound indexed draw");
   checkEq(backend->draws.size(), size_t{1}, "indexed policy bound draw count");
   const auto& boundIndexed = backend->draws[0];
@@ -128,10 +125,8 @@ void testIndexedDrawPolicyContracts() {
           "bound indexed draw keeps index buffer in base state");
   checkEq(boundIndexed.hot.streamBuffers[0], vertexBuffer->handle(),
           "bound indexed draw keeps stream buffer in base state");
-  checkEq(boundIndexed.hot.streamOffsets[0], 4u,
-          "bound indexed draw keeps stream offset");
-  checkEq(boundIndexed.hot.streamStrides[0], 16u,
-          "bound indexed draw keeps stream stride");
+  checkEq(boundIndexed.hot.streamOffsets[0], 4u, "bound indexed draw keeps stream offset");
+  checkEq(boundIndexed.hot.streamStrides[0], 16u, "bound indexed draw keeps stream stride");
   check(boundIndexed.param.userIndexRange.empty(),
         "bound indexed draw does not carry user index payload");
 
@@ -153,8 +148,7 @@ void testIndexedDrawPolicyContracts() {
   check(nonIndexedFan.param.indexed, "non-indexed fan is emitted as indexed");
   checkEq(nonIndexedFan.param.primitiveType, PrimitiveType::TriangleList,
           "non-indexed fan canonical primitive type");
-  checkEq(nonIndexedFan.param.primitiveCount, 2u,
-          "non-indexed fan primitive count");
+  checkEq(nonIndexedFan.param.primitiveCount, 2u, "non-indexed fan primitive count");
   checkEq(nonIndexedFan.param.startVertex, 7u,
           "non-indexed fan keeps source start vertex for diagnostics");
   checkEq(nonIndexedFan.param.baseVertexIndex, 7,
@@ -166,10 +160,8 @@ void testIndexedDrawPolicyContracts() {
   checkEq(nonIndexedFan.hot.indexBuffer, Handle{},
           "non-indexed fan strips bound index buffer from base state");
   const std::array<u16, 6> expectedNonIndexedFanIndices{0, 1, 2, 0, 2, 3};
-  std::array<u8, sizeof(expectedNonIndexedFanIndices)>
-      expectedNonIndexedFanIndexBytes{};
-  std::memcpy(expectedNonIndexedFanIndexBytes.data(),
-              expectedNonIndexedFanIndices.data(),
+  std::array<u8, sizeof(expectedNonIndexedFanIndices)> expectedNonIndexedFanIndexBytes{};
+  std::memcpy(expectedNonIndexedFanIndexBytes.data(), expectedNonIndexedFanIndices.data(),
               expectedNonIndexedFanIndexBytes.size());
   checkEq(nonIndexedFan.param.userIndexRange.size,
           static_cast<u32>(expectedNonIndexedFanIndexBytes.size()),
@@ -180,38 +172,31 @@ void testIndexedDrawPolicyContracts() {
                                  expectedNonIndexedFanIndexBytes.size()),
              "non-indexed fan generated index payload");
 
-  checkEq(device->drawIndexedPrimitive(PrimitiveType::TriangleFan, 2, 0, 3, 1,
-                                       IndexType::UInt32),
+  checkEq(device->drawIndexedPrimitive(PrimitiveType::TriangleFan, 2, 0, 3, 1, IndexType::UInt32),
           D3D_OK, "indexed policy indexed fan draw");
   checkEq(backend->draws.size(), size_t{4}, "indexed policy indexed fan draw count");
   const auto& indexedFan = backend->draws[3];
   check(indexedFan.param.indexed, "indexed fan remains indexed");
   checkEq(indexedFan.param.primitiveType, PrimitiveType::TriangleList,
           "indexed fan canonical primitive type");
-  checkEq(indexedFan.param.primitiveCount, 2u,
-          "indexed fan primitive count");
-  checkEq(indexedFan.param.baseVertexIndex, 3,
-          "indexed fan keeps incoming base vertex");
-  checkEq(indexedFan.param.startIndex, 0u,
-          "indexed fan starts generated index payload at zero");
-  checkEq(indexedFan.param.indexType, IndexType::UInt32,
-          "indexed fan keeps source index type");
+  checkEq(indexedFan.param.primitiveCount, 2u, "indexed fan primitive count");
+  checkEq(indexedFan.param.baseVertexIndex, 3, "indexed fan keeps incoming base vertex");
+  checkEq(indexedFan.param.startIndex, 0u, "indexed fan starts generated index payload at zero");
+  checkEq(indexedFan.param.indexType, IndexType::UInt32, "indexed fan keeps source index type");
   checkEq(indexedFan.hot.indexBuffer, Handle{},
           "indexed fan strips source index buffer after payload rewrite");
   const std::array<u32, 6> expectedIndexedFanIndices{10, 11, 12, 10, 12, 99};
-  std::array<u8, sizeof(expectedIndexedFanIndices)>
-      expectedIndexedFanIndexBytes{};
-  std::memcpy(expectedIndexedFanIndexBytes.data(),
-              expectedIndexedFanIndices.data(),
+  std::array<u8, sizeof(expectedIndexedFanIndices)> expectedIndexedFanIndexBytes{};
+  std::memcpy(expectedIndexedFanIndexBytes.data(), expectedIndexedFanIndices.data(),
               expectedIndexedFanIndexBytes.size());
   checkEq(indexedFan.param.userIndexRange.size,
           static_cast<u32>(expectedIndexedFanIndexBytes.size()),
           "indexed fan carries rewritten index payload");
-  checkBytes(payloadSlice(indexedFan, indexedFan.param.userIndexRange,
-                          "indexed fan user index payload range"),
-             std::span<const u8>(expectedIndexedFanIndexBytes.data(),
-                                 expectedIndexedFanIndexBytes.size()),
-             "indexed fan rewritten index payload");
+  checkBytes(
+      payloadSlice(indexedFan, indexedFan.param.userIndexRange,
+                   "indexed fan user index payload range"),
+      std::span<const u8>(expectedIndexedFanIndexBytes.data(), expectedIndexedFanIndexBytes.size()),
+      "indexed fan rewritten index payload");
 
   std::array<DrawParam, 2> fanRun{};
   fanRun[0].primitiveType = PrimitiveType::TriangleFan;
@@ -223,15 +208,13 @@ void testIndexedDrawPolicyContracts() {
   fanRun[1].startIndex = 1;
   fanRun[1].indexType = IndexType::UInt32;
   fanRun[1].indexed = true;
-  checkEq(device->drawPrimitiveRun(std::span<const DrawParam>(fanRun.data(),
-                                                              fanRun.size())),
+  checkEq(device->drawPrimitiveRun(std::span<const DrawParam>(fanRun.data(), fanRun.size())),
           D3D_OK, "indexed policy fan draw run");
   checkEq(backend->draws.size(), size_t{6}, "indexed policy fan draw run count");
   checkEq(backend->drawRuns.back().draws.size(), size_t{2},
           "indexed policy fan run stays coalesced");
   const auto& runNonIndexedFan = backend->draws[4];
-  check(runNonIndexedFan.param.indexed,
-        "draw run non-indexed fan is emitted as indexed");
+  check(runNonIndexedFan.param.indexed, "draw run non-indexed fan is emitted as indexed");
   checkEq(runNonIndexedFan.param.primitiveType, PrimitiveType::TriangleList,
           "draw run non-indexed fan canonical primitive type");
   checkEq(runNonIndexedFan.param.baseVertexIndex, 9,
@@ -258,40 +241,36 @@ void testIndexedDrawPolicyContracts() {
   checkEq(runIndexedFan.param.userIndexRange.size,
           static_cast<u32>(expectedIndexedFanIndexBytes.size()),
           "draw run indexed fan carries rewritten index payload");
-  checkBytes(payloadSlice(runIndexedFan, runIndexedFan.param.userIndexRange,
-                          "draw run indexed fan index payload range"),
-             std::span<const u8>(expectedIndexedFanIndexBytes.data(),
-                                 expectedIndexedFanIndexBytes.size()),
-             "draw run indexed fan rewritten index payload");
+  checkBytes(
+      payloadSlice(runIndexedFan, runIndexedFan.param.userIndexRange,
+                   "draw run indexed fan index payload range"),
+      std::span<const u8>(expectedIndexedFanIndexBytes.data(), expectedIndexedFanIndexBytes.size()),
+      "draw run indexed fan rewritten index payload");
 
   const std::array<u8, 24> upVertices{
-      0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
-      0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27,
-      0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37,
+      0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x20, 0x21, 0x22, 0x23,
+      0x24, 0x25, 0x26, 0x27, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37,
   };
   const std::array<u16, 3> upIndices{2, 1, 0};
   std::array<u8, sizeof(upIndices)> upIndexBytes{};
   std::memcpy(upIndexBytes.data(), upIndices.data(), upIndexBytes.size());
 
-  checkEq(device->drawIndexedPrimitiveUP(
-              PrimitiveType::TriangleList, 1,
-              std::span<const u8>(upVertices.data(), upVertices.size()),
-              std::span<const u8>(upIndexBytes.data(), upIndexBytes.size()),
-              IndexType::UInt16, 8),
-          D3D_OK, "indexed policy indexed UP draw");
+  checkEq(
+      device->drawIndexedPrimitiveUP(
+          PrimitiveType::TriangleList, 1, std::span<const u8>(upVertices.data(), upVertices.size()),
+          std::span<const u8>(upIndexBytes.data(), upIndexBytes.size()), IndexType::UInt16, 8),
+      D3D_OK, "indexed policy indexed UP draw");
   checkEq(backend->draws.size(), size_t{7}, "indexed policy indexed UP draw count");
   const auto& indexedUp = backend->draws[6];
   check(indexedUp.param.indexed, "indexed UP draw remains indexed");
-  checkEq(indexedUp.param.indexType, IndexType::UInt16,
-          "indexed UP draw keeps user index type");
+  checkEq(indexedUp.param.indexType, IndexType::UInt16, "indexed UP draw keeps user index type");
   checkEq(indexedUp.hot.indexBuffer, Handle{},
           "indexed UP draw strips bound index buffer from base state");
   checkEq(indexedUp.hot.streamBuffers[0], Handle{},
           "indexed UP draw strips bound stream buffer from base state");
   checkEq(indexedUp.hot.streamOffsets[0], 0u,
           "indexed UP draw uses caller vertex data from offset zero");
-  checkEq(indexedUp.hot.streamStrides[0], 8u,
-          "indexed UP draw keeps caller vertex stride");
+  checkEq(indexedUp.hot.streamStrides[0], 8u, "indexed UP draw keeps caller vertex stride");
   checkEq(indexedUp.param.userVertexRange.size, static_cast<u32>(upVertices.size()),
           "indexed UP draw carries caller vertex payload");
   checkEq(indexedUp.param.userIndexRange.size, static_cast<u32>(upIndexBytes.size()),
@@ -300,7 +279,6 @@ void testIndexedDrawPolicyContracts() {
                           "indexed UP user index payload range"),
              std::span<const u8>(upIndexBytes.data(), upIndexBytes.size()),
              "indexed UP draw preserves user index payload");
-
 }
 
 // Regression test for the GT1 t=40s giant-triangle bug: rigid prop meshes
@@ -332,8 +310,8 @@ void testCubeTextureSubresourceFlow() {
   auto device = factory.createDevice(0, params);
   check(device != nullptr, "cube test device creation");
 
-  auto cube = device->createTexture(
-      {8, 8, 1, 3, Format::A8R8G8B8, TextureType::Cube, Pool::Managed, UsageTexture | UsageRenderTarget});
+  auto cube = device->createTexture({8, 8, 1, 3, Format::A8R8G8B8, TextureType::Cube, Pool::Managed,
+                                     UsageTexture | UsageRenderTarget});
   check(cube != nullptr, "cube texture creation");
   checkEq(cube->levelCount(), 3u, "cube mip level count");
   checkEq(cube->subresourceCount(), 18u, "cube subresource count");
@@ -351,8 +329,7 @@ void testCubeTextureSubresourceFlow() {
   face1Mip2->fillColor(nullptr, {1.0f, 1.0f, 0.0f, 1.0f});
   const std::array<u8, 4> yellowPixel = bgra(0x00, 0xff, 0xff, 0xff);
   checkBytes(std::span<const u8>(cube->levelBytes(5).data(), 4),
-             std::span<const u8>(yellowPixel.data(), yellowPixel.size()),
-             "cube face mip storage");
+             std::span<const u8>(yellowPixel.data(), yellowPixel.size()), "cube face mip storage");
   check(!backend->textureUploads.empty(), "cube texture upload");
   const auto& upload = backend->textureUploads.back();
   checkEq(upload.level, 5u, "cube upload packed subresource");
@@ -404,9 +381,8 @@ void testAutogenUpdateTextureRegeneratesPhysicalMipPyramid() {
 
   auto src = device->createTexture(
       {2, 2, 1, 1, Format::A8R8G8B8, TextureType::TwoD, Pool::Managed, UsageTexture});
-  auto dst = device->createTexture(
-      {2, 2, 1, 2, Format::A8R8G8B8, TextureType::TwoD, Pool::Managed,
-       UsageTexture | UsageAutoGenMipmap});
+  auto dst = device->createTexture({2, 2, 1, 2, Format::A8R8G8B8, TextureType::TwoD, Pool::Managed,
+                                    UsageTexture | UsageAutoGenMipmap});
   check(src != nullptr && dst != nullptr, "autogen update textures");
 
   src->fillColor(0, nullptr, {1.0f, 0.0f, 0.0f, 1.0f});
@@ -449,8 +425,10 @@ void testMetalSamplerBorderColorCoverage() {
   auto device = factory.createDevice(0, params);
   check(device != nullptr, "metal sampler border device");
   auto backBuffer = device->swapChain()->backBuffer();
-  auto readbackSurface = device->createSurface({64, 64, Format::A8R8G8B8, Pool::Scratch, 0, false, false});
-  auto texture = device->createTexture({1, 1, 1, 1, Format::A8R8G8B8, TextureType::TwoD, Pool::Managed, UsageTexture});
+  auto readbackSurface =
+      device->createSurface({64, 64, Format::A8R8G8B8, Pool::Scratch, 0, false, false});
+  auto texture = device->createTexture(
+      {1, 1, 1, 1, Format::A8R8G8B8, TextureType::TwoD, Pool::Managed, UsageTexture});
   check(backBuffer != nullptr, "metal sampler border back buffer");
   check(readbackSurface != nullptr, "metal sampler border readback");
   check(texture != nullptr, "metal sampler border texture");
@@ -463,12 +441,14 @@ void testMetalSamplerBorderColorCoverage() {
   checkEq(device->setViewport({0, 0, 64, 64, 0.0f, 1.0f}), D3D_OK, "metal sampler border viewport");
   checkEq(device->setFVF(kFvfXyzrhw | kFvfTex1), D3D_OK, "metal sampler border fvf");
   checkEq(device->setTexture(0, texture), D3D_OK, "metal sampler border bind texture");
-  checkEq(device->setTextureStageState(0, TSS_COLOR_OP, static_cast<u32>(TextureOp::SelectArg1)), D3D_OK,
-          "metal sampler border color op");
-  checkEq(device->setTextureStageState(0, TSS_ALPHA_OP, static_cast<u32>(TextureOp::SelectArg1)), D3D_OK,
-          "metal sampler border alpha op");
-  checkEq(device->setSamplerState(0, SAMP_MIN_FILTER, 1), D3D_OK, "metal sampler border min filter");
-  checkEq(device->setSamplerState(0, SAMP_MAG_FILTER, 1), D3D_OK, "metal sampler border mag filter");
+  checkEq(device->setTextureStageState(0, TSS_COLOR_OP, static_cast<u32>(TextureOp::SelectArg1)),
+          D3D_OK, "metal sampler border color op");
+  checkEq(device->setTextureStageState(0, TSS_ALPHA_OP, static_cast<u32>(TextureOp::SelectArg1)),
+          D3D_OK, "metal sampler border alpha op");
+  checkEq(device->setSamplerState(0, SAMP_MIN_FILTER, 1), D3D_OK,
+          "metal sampler border min filter");
+  checkEq(device->setSamplerState(0, SAMP_MAG_FILTER, 1), D3D_OK,
+          "metal sampler border mag filter");
   checkEq(device->setSamplerState(0, SAMP_ADDRESS_U, kTextureAddressBorder), D3D_OK,
           "metal sampler border address u");
   checkEq(device->setSamplerState(0, SAMP_ADDRESS_V, kTextureAddressBorder), D3D_OK,
@@ -479,7 +459,8 @@ void testMetalSamplerBorderColorCoverage() {
   ClearDesc clear{};
   clear.clearColor = true;
   clear.color = {0.0f, 0.0f, 0.0f, 1.0f};
-  clear.colorAttachments[0] = {backBuffer->handle(), backBuffer->level(), backBuffer->multiSampleCount()};
+  clear.colorAttachments[0] = {backBuffer->handle(), backBuffer->level(),
+                               backBuffer->multiSampleCount()};
   checkEq(device->clear(clear), D3D_OK, "metal sampler border clear");
 
   const std::array<ScreenSpaceTexturedVertex, 6> quad{
@@ -494,7 +475,8 @@ void testMetalSamplerBorderColorCoverage() {
   checkEq(device->drawPrimitiveUP(PrimitiveType::TriangleList, 2,
                                   std::span<const u8>(quadBytes, sizeof(quad))),
           D3D_OK, "metal sampler border draw");
-  checkEq(device->getRenderTargetData(backBuffer, readbackSurface), D3D_OK, "metal sampler border readback");
+  checkEq(device->getRenderTargetData(backBuffer, readbackSurface), D3D_OK,
+          "metal sampler border readback");
 
   auto region = readbackSurface->lockRect(nullptr, 0);
   check(region.data != nullptr, "metal sampler border lock");
@@ -535,8 +517,10 @@ void testProgrammableTextureOrientationSmoke() {
   auto device = factory.createDevice(0, params);
   check(device != nullptr, "programmatic texture orientation device");
   auto backBuffer = device->swapChain()->backBuffer();
-  auto readbackSurface = device->createSurface({8, 8, Format::A8R8G8B8, Pool::Scratch, 0, false, false});
-  auto texture = device->createTexture({2, 2, 1, 1, Format::A8R8G8B8, TextureType::TwoD, Pool::Managed, UsageTexture});
+  auto readbackSurface =
+      device->createSurface({8, 8, Format::A8R8G8B8, Pool::Scratch, 0, false, false});
+  auto texture = device->createTexture(
+      {2, 2, 1, 1, Format::A8R8G8B8, TextureType::TwoD, Pool::Managed, UsageTexture});
   check(backBuffer != nullptr, "programmatic texture orientation back buffer");
   check(readbackSurface != nullptr, "programmatic texture orientation readback");
   check(texture != nullptr, "programmatic texture orientation texture");
@@ -557,17 +541,24 @@ void testProgrammableTextureOrientationSmoke() {
   const auto pixelWords = makeTexturedPixelShaderBytecode(0);
   ShaderRef pixelShader{};
   pixelShader.kind = ShaderRef::Kind::Bytecode;
-  pixelShader.bytecode.bytes.assign(reinterpret_cast<const u8*>(pixelWords.data()),
-                                    reinterpret_cast<const u8*>(pixelWords.data() + pixelWords.size()));
-  pixelShader.bytecode.hash = hashBytes(std::as_bytes(std::span<const u32>(pixelWords.data(), pixelWords.size())));
+  pixelShader.bytecode.bytes.assign(
+      reinterpret_cast<const u8*>(pixelWords.data()),
+      reinterpret_cast<const u8*>(pixelWords.data() + pixelWords.size()));
+  pixelShader.bytecode.hash =
+      hashBytes(std::as_bytes(std::span<const u32>(pixelWords.data(), pixelWords.size())));
 
-  checkEq(device->setRenderTarget(0, backBuffer), D3D_OK, "programmatic texture orientation render target");
-  checkEq(device->setViewport({0, 0, 8, 8, 0.0f, 1.0f}), D3D_OK, "programmatic texture orientation viewport");
+  checkEq(device->setRenderTarget(0, backBuffer), D3D_OK,
+          "programmatic texture orientation render target");
+  checkEq(device->setViewport({0, 0, 8, 8, 0.0f, 1.0f}), D3D_OK,
+          "programmatic texture orientation viewport");
   checkEq(device->setFVF(kFvfXyzrhw | kFvfTex1), D3D_OK, "programmatic texture orientation fvf");
   checkEq(device->setTexture(0, texture), D3D_OK, "programmatic texture orientation bind texture");
-  checkEq(device->setPixelShader(pixelShader), D3D_OK, "programmatic texture orientation pixel shader");
-  checkEq(device->setSamplerState(0, SAMP_MIN_FILTER, 1), D3D_OK, "programmatic texture orientation min filter");
-  checkEq(device->setSamplerState(0, SAMP_MAG_FILTER, 1), D3D_OK, "programmatic texture orientation mag filter");
+  checkEq(device->setPixelShader(pixelShader), D3D_OK,
+          "programmatic texture orientation pixel shader");
+  checkEq(device->setSamplerState(0, SAMP_MIN_FILTER, 1), D3D_OK,
+          "programmatic texture orientation min filter");
+  checkEq(device->setSamplerState(0, SAMP_MAG_FILTER, 1), D3D_OK,
+          "programmatic texture orientation mag filter");
   checkEq(device->setSamplerState(0, SAMP_ADDRESS_U, kTextureAddressClamp), D3D_OK,
           "programmatic texture orientation address u");
   checkEq(device->setSamplerState(0, SAMP_ADDRESS_V, kTextureAddressClamp), D3D_OK,
@@ -576,7 +567,8 @@ void testProgrammableTextureOrientationSmoke() {
   ClearDesc clear{};
   clear.clearColor = true;
   clear.color = {0.0f, 0.0f, 0.0f, 1.0f};
-  clear.colorAttachments[0] = {backBuffer->handle(), backBuffer->level(), backBuffer->multiSampleCount()};
+  clear.colorAttachments[0] = {backBuffer->handle(), backBuffer->level(),
+                               backBuffer->multiSampleCount()};
   checkEq(device->clear(clear), D3D_OK, "programmatic texture orientation clear");
 
   const std::array<ScreenSpaceTexturedVertex, 6> quad{
@@ -589,7 +581,8 @@ void testProgrammableTextureOrientationSmoke() {
   };
   const auto* quadBytes = reinterpret_cast<const u8*>(quad.data());
   checkEq(device->drawPrimitiveUP(PrimitiveType::TriangleList, 2,
-                                  std::span<const u8>(quadBytes, sizeof(quad)), sizeof(ScreenSpaceTexturedVertex)),
+                                  std::span<const u8>(quadBytes, sizeof(quad)),
+                                  sizeof(ScreenSpaceTexturedVertex)),
           D3D_OK, "programmatic texture orientation draw");
   checkEq(device->getRenderTargetData(backBuffer, readbackSurface), D3D_OK,
           "programmatic texture orientation readback");
@@ -649,16 +642,17 @@ void testProgrammablePalettizedTextureDrawSmoke() {
   const auto pixelWords = makeTexturedPixelShaderBytecode(0);
   ShaderRef pixelShader{};
   pixelShader.kind = ShaderRef::Kind::Bytecode;
-  pixelShader.bytecode.bytes.assign(reinterpret_cast<const u8*>(pixelWords.data()),
-                                    reinterpret_cast<const u8*>(pixelWords.data() + pixelWords.size()));
-  pixelShader.bytecode.hash = hashBytes(std::as_bytes(std::span<const u32>(pixelWords.data(), pixelWords.size())));
+  pixelShader.bytecode.bytes.assign(
+      reinterpret_cast<const u8*>(pixelWords.data()),
+      reinterpret_cast<const u8*>(pixelWords.data() + pixelWords.size()));
+  pixelShader.bytecode.hash =
+      hashBytes(std::as_bytes(std::span<const u32>(pixelWords.data(), pixelWords.size())));
 
   checkEq(coreDevice->setRenderTarget(0, backBuffer), D3D_OK,
           "programmable palettized texture render target");
   checkEq(coreDevice->setViewport({0, 0, 8, 8, 0.0f, 1.0f}), D3D_OK,
           "programmable palettized texture viewport");
-  checkEq(coreDevice->setFVF(kFvfXyzrhw | kFvfTex1), D3D_OK,
-          "programmable palettized texture fvf");
+  checkEq(coreDevice->setFVF(kFvfXyzrhw | kFvfTex1), D3D_OK, "programmable palettized texture fvf");
   checkEq(coreDevice->setPixelShader(pixelShader), D3D_OK,
           "programmable palettized texture pixel shader");
   checkEq(coreDevice->setSamplerState(0, SAMP_MIN_FILTER, 1), D3D_OK,
@@ -685,47 +679,41 @@ void testProgrammablePalettizedTextureDrawSmoke() {
   const auto bottomLeft = bgra(0x99, 0x88, 0x77, 0xff);
   const auto bottomRight = bgra(0xcc, 0xbb, 0xaa, 0xff);
   const auto checkPixel = [](const LockedRegion& region, u32 x, u32 y,
-                             const std::array<u8, 4>& expected,
-                             const std::string& label) {
+                             const std::array<u8, 4>& expected, const std::string& label) {
     const auto actual = readPixel(region, x, y);
     if (actual != expected) {
       std::ostringstream out;
-      out << label << " got=0x"
-          << std::hex << static_cast<unsigned>(actual[3])
-          << static_cast<unsigned>(actual[2])
-          << static_cast<unsigned>(actual[1])
-          << static_cast<unsigned>(actual[0])
-          << " expected=0x"
-          << static_cast<unsigned>(expected[3])
-          << static_cast<unsigned>(expected[2])
-          << static_cast<unsigned>(expected[1])
-          << static_cast<unsigned>(expected[0]);
+      out << label << " got=0x" << std::hex << static_cast<unsigned>(actual[3])
+          << static_cast<unsigned>(actual[2]) << static_cast<unsigned>(actual[1])
+          << static_cast<unsigned>(actual[0]) << " expected=0x"
+          << static_cast<unsigned>(expected[3]) << static_cast<unsigned>(expected[2])
+          << static_cast<unsigned>(expected[1]) << static_cast<unsigned>(expected[0]);
       fail(out.str());
     }
   };
   const auto checkExpanded = [&](const D9CTexture& texture, std::string_view label) {
     const auto levelBytes = texture.obj->levelBytes(0);
     check(levelBytes.size() >= 16, std::string(label) + " expanded bytes");
-    checkEq(std::array<u8, 4>{levelBytes[0], levelBytes[1], levelBytes[2], levelBytes[3]},
-            topLeft, std::string(label) + " expanded top-left");
-    checkEq(std::array<u8, 4>{levelBytes[4], levelBytes[5], levelBytes[6], levelBytes[7]},
-            topRight, std::string(label) + " expanded top-right");
+    checkEq(std::array<u8, 4>{levelBytes[0], levelBytes[1], levelBytes[2], levelBytes[3]}, topLeft,
+            std::string(label) + " expanded top-left");
+    checkEq(std::array<u8, 4>{levelBytes[4], levelBytes[5], levelBytes[6], levelBytes[7]}, topRight,
+            std::string(label) + " expanded top-right");
     checkEq(std::array<u8, 4>{levelBytes[8], levelBytes[9], levelBytes[10], levelBytes[11]},
             bottomLeft, std::string(label) + " expanded bottom-left");
     checkEq(std::array<u8, 4>{levelBytes[12], levelBytes[13], levelBytes[14], levelBytes[15]},
             bottomRight, std::string(label) + " expanded bottom-right");
   };
   const auto drawAndCheck = [&](const D9CTexture& texture, std::string_view label) {
-    checkEq(coreDevice->setTexture(0, texture.obj), D3D_OK,
-            std::string(label) + " bind texture");
+    checkEq(coreDevice->setTexture(0, texture.obj), D3D_OK, std::string(label) + " bind texture");
     ClearDesc clear{};
     clear.clearColor = true;
     clear.color = {0.0f, 0.0f, 0.0f, 1.0f};
-    clear.colorAttachments[0] = {backBuffer->handle(), backBuffer->level(), backBuffer->multiSampleCount()};
+    clear.colorAttachments[0] = {backBuffer->handle(), backBuffer->level(),
+                                 backBuffer->multiSampleCount()};
     checkEq(coreDevice->clear(clear), D3D_OK, std::string(label) + " clear");
     checkEq(coreDevice->drawPrimitiveUP(PrimitiveType::TriangleList, 2,
-                                       std::span<const u8>(quadBytes, sizeof(quad)),
-                                       sizeof(ScreenSpaceTexturedVertex)),
+                                        std::span<const u8>(quadBytes, sizeof(quad)),
+                                        sizeof(ScreenSpaceTexturedVertex)),
             D3D_OK, std::string(label) + " draw");
     checkEq(coreDevice->getRenderTargetData(backBuffer, readbackSurface), D3D_OK,
             std::string(label) + " readback");
@@ -738,8 +726,7 @@ void testProgrammablePalettizedTextureDrawSmoke() {
     checkPixel(region, 6, 6, bottomRight, std::string(label) + " bottom-right");
     readbackSurface->unlockRect();
 
-    checkEq(coreDevice->setTexture(0, nullptr), D3D_OK,
-            std::string(label) + " unbind texture");
+    checkEq(coreDevice->setTexture(0, nullptr), D3D_OK, std::string(label) + " unbind texture");
   };
 
   const auto runCase = [&](uint32_t format, std::string_view label) {
@@ -775,9 +762,9 @@ void testProgrammablePalettizedTextureDrawSmoke() {
     palette[2] = 0xff445566u;
     palette[3] = 0xff778899u;
     palette[4] = 0xffaabbccu;
-    checkEq(dxmt9c_texture_set_palette(&texture, palette.data(),
-                                        static_cast<uint32_t>(palette.size())),
-            D3D_OK, std::string(label) + " set palette");
+    checkEq(
+        dxmt9c_texture_set_palette(&texture, palette.data(), static_cast<uint32_t>(palette.size())),
+        D3D_OK, std::string(label) + " set palette");
     checkExpanded(texture, label);
     drawAndCheck(texture, label);
   };
@@ -824,7 +811,7 @@ void testProgrammablePalettizedTextureDrawSmoke() {
     sourcePalette[3] = 0xff070809u;
     sourcePalette[4] = 0xff0a0b0cu;
     checkEq(dxmt9c_texture_set_palette(&src, sourcePalette.data(),
-                                        static_cast<uint32_t>(sourcePalette.size())),
+                                       static_cast<uint32_t>(sourcePalette.size())),
             D3D_OK, std::string(label) + " set source palette");
 
     std::array<uint32_t, 256> destinationPalette{};
@@ -833,7 +820,7 @@ void testProgrammablePalettizedTextureDrawSmoke() {
     destinationPalette[3] = 0xff778899u;
     destinationPalette[4] = 0xffaabbccu;
     checkEq(dxmt9c_texture_set_palette(&dst, destinationPalette.data(),
-                                        static_cast<uint32_t>(destinationPalette.size())),
+                                       static_cast<uint32_t>(destinationPalette.size())),
             D3D_OK, std::string(label) + " set destination palette");
 
     // Drive the production bridge entry point, not a hand-rolled imitation of
@@ -864,7 +851,8 @@ void testProgrammablePalettizedTextureDrawSmoke() {
   runUpdateTextureCase(41u, "programmable P8 UpdateTexture destination");
   runUpdateTextureCase(40u, "programmable A8P8 UpdateTexture destination");
 
-  checkEq(coreDevice->setPixelShader({}), D3D_OK, "programmable palettized texture reset pixel shader");
+  checkEq(coreDevice->setPixelShader({}), D3D_OK,
+          "programmable palettized texture reset pixel shader");
 #endif
 }
 

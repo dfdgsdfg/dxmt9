@@ -21,8 +21,8 @@ using core::RS_ALPHA_REF;
 using core::RS_ALPHA_TEST_ENABLE;
 using core::RS_FOG_COLOR;
 using core::RS_FOG_DENSITY;
-using core::RS_FOG_END;
 using core::RS_FOG_ENABLE;
+using core::RS_FOG_END;
 using core::RS_FOG_FROM_VERTEX;
 using core::RS_FOG_START;
 using core::RS_FOG_TABLE_MODE;
@@ -40,7 +40,6 @@ using core::RS_STENCIL_CCW_PASS;
 using core::RS_STENCIL_CCW_WRITEMASK;
 using core::RS_STENCIL_CCW_ZFAIL;
 using core::RS_STENCIL_ENABLE;
-using core::RS_TWO_SIDED_STENCIL_MODE;
 using core::RS_STENCIL_FAIL;
 using core::RS_STENCIL_FUNC;
 using core::RS_STENCIL_MASK;
@@ -49,6 +48,7 @@ using core::RS_STENCIL_REF;
 using core::RS_STENCIL_WRITEMASK;
 using core::RS_STENCIL_ZFAIL;
 using core::RS_TEXTURE_FACTOR;
+using core::RS_TWO_SIDED_STENCIL_MODE;
 using core::RS_Z_ENABLE;
 using core::RS_Z_FUNC;
 using core::RS_Z_WRITE_ENABLE;
@@ -58,16 +58,13 @@ namespace {
 bool probeDisableDepthWriteIsScoped() {
   return debug::probeDisableDepthWriteRow().enabled ||
          debug::probeDisableDepthWriteRows().enabled ||
-         debug::probeDisableDepthWriteClassFilter() !=
-             debug::IndexedTriangleClassFilter::Any ||
+         debug::probeDisableDepthWriteClassFilter() != debug::IndexedTriangleClassFilter::Any ||
          debug::probeDisableDepthWriteClassFilters().count != 0;
 }
 
 bool probeDepthFuncAlwaysIsScoped() {
-  return debug::probeDepthFuncAlwaysRow().enabled ||
-         debug::probeDepthFuncAlwaysRows().enabled ||
-         debug::probeDepthFuncAlwaysClassFilter() !=
-             debug::IndexedTriangleClassFilter::Any ||
+  return debug::probeDepthFuncAlwaysRow().enabled || debug::probeDepthFuncAlwaysRows().enabled ||
+         debug::probeDepthFuncAlwaysClassFilter() != debug::IndexedTriangleClassFilter::Any ||
          debug::probeDepthFuncAlwaysClassFilters().count != 0;
 }
 
@@ -89,24 +86,19 @@ std::array<f32, 4> colorToArray(const core::ColorRGBA& color) {
 }
 
 std::array<f32, 3> transformRowVector(const core::Matrix4x4& matrix,
-                                      const std::array<f32, 3>& value,
-                                      f32 w) {
+                                      const std::array<f32, 3>& value, f32 w) {
   std::array<f32, 3> out{};
   for (std::size_t col = 0; col < out.size(); ++col) {
-    out[col] = value[0] * matrix.m[col] +
-               value[1] * matrix.m[4 + col] +
-               value[2] * matrix.m[8 + col] +
-               w * matrix.m[12 + col];
+    out[col] = value[0] * matrix.m[col] + value[1] * matrix.m[4 + col] +
+               value[2] * matrix.m[8 + col] + w * matrix.m[12 + col];
   }
   return out;
 }
 
-std::array<f32, 3> transformLightDirection(
-    const core::Matrix4x4& view,
-    const std::array<f32, 3>& direction) {
+std::array<f32, 3> transformLightDirection(const core::Matrix4x4& view,
+                                           const std::array<f32, 3>& direction) {
   auto out = transformRowVector(view, direction, 0.0f);
-  const f32 length = std::sqrt(out[0] * out[0] + out[1] * out[1] +
-                               out[2] * out[2]);
+  const f32 length = std::sqrt(out[0] * out[0] + out[1] * out[1] + out[2] * out[2]);
   if (length > 1.0e-8f) {
     for (auto& component : out) {
       component /= length;
@@ -116,10 +108,8 @@ std::array<f32, 3> transformLightDirection(
 }
 
 template <typename T, std::size_t Count>
-void copyArrayPrefixToUpload(std::span<std::byte> dst,
-                             std::size_t offset,
-                             const std::array<T, Count>& src,
-                             std::size_t count) {
+void copyArrayPrefixToUpload(std::span<std::byte> dst, std::size_t offset,
+                             const std::array<T, Count>& src, std::size_t count) {
   static_assert(std::is_trivially_copyable_v<T>);
   const auto clamped = std::min<std::size_t>(count, src.size());
   const auto bytes = clamped * sizeof(T);
@@ -131,10 +121,8 @@ void copyArrayPrefixToUpload(std::span<std::byte> dst,
 }
 
 template <std::size_t Count>
-void copyBoolPrefixToUpload(std::span<std::byte> dst,
-                            std::size_t offset,
-                            const std::array<bool, Count>& src,
-                            std::size_t count) {
+void copyBoolPrefixToUpload(std::span<std::byte> dst, std::size_t offset,
+                            const std::array<bool, Count>& src, std::size_t count) {
   const auto clamped = std::min<std::size_t>(count, src.size());
   if (clamped == 0) {
     return;
@@ -146,10 +134,8 @@ void copyBoolPrefixToUpload(std::span<std::byte> dst,
   }
 }
 
-std::size_t uploadPrefixElementCount(std::size_t byteCount,
-                                     std::size_t offset,
-                                     std::size_t elementBytes,
-                                     std::size_t maxCount) {
+std::size_t uploadPrefixElementCount(std::size_t byteCount, std::size_t offset,
+                                     std::size_t elementBytes, std::size_t maxCount) {
   if (byteCount <= offset) {
     return 0;
   }
@@ -171,12 +157,10 @@ VsConsts buildVsConsts(core::FlatDrawStateView state) {
   return out;
 }
 
-void buildVsConstsUploadBytes(core::FlatDrawStateView state,
-                              uniform::ShaderConstantUploadPlan plan,
+void buildVsConstsUploadBytes(core::FlatDrawStateView state, uniform::ShaderConstantUploadPlan plan,
                               std::span<std::byte> dst) {
   DXMT_ASSERT(state.hasUniformPayload());
-  const auto byteCount =
-      static_cast<std::size_t>(uniform::vsConstantUploadBytes(plan));
+  const auto byteCount = static_cast<std::size_t>(uniform::vsConstantUploadBytes(plan));
   DXMT_ASSERT(dst.size() >= byteCount);
   dst = dst.subspan(0, byteCount);
   std::memset(dst.data(), 0, dst.size());
@@ -185,21 +169,17 @@ void buildVsConstsUploadBytes(core::FlatDrawStateView state,
   // Preserve the exact byte prefix the old full-struct builder uploaded.
   // If int/bool ranges extend the prefix past unused floats/ints, those
   // earlier bytes must still carry the source constants.
-  const auto floatCount = uploadPrefixElementCount(
-      byteCount, offsetof(VsConsts, vsFloatConst),
-      sizeof(VsConsts::vsFloatConst[0]), vsConst.float4.size());
-  const auto intCount = uploadPrefixElementCount(
-      byteCount, offsetof(VsConsts, vsIntConst),
-      sizeof(VsConsts::vsIntConst[0]), vsConst.int4.size());
-  const auto boolCount = uploadPrefixElementCount(
-      byteCount, offsetof(VsConsts, vsBoolConst), sizeof(u32),
-      vsConst.bools.size());
-  copyArrayPrefixToUpload(
-      dst, offsetof(VsConsts, vsFloatConst), vsConst.float4, floatCount);
-  copyArrayPrefixToUpload(
-      dst, offsetof(VsConsts, vsIntConst), vsConst.int4, intCount);
-  copyBoolPrefixToUpload(
-      dst, offsetof(VsConsts, vsBoolConst), vsConst.bools, boolCount);
+  const auto floatCount =
+      uploadPrefixElementCount(byteCount, offsetof(VsConsts, vsFloatConst),
+                               sizeof(VsConsts::vsFloatConst[0]), vsConst.float4.size());
+  const auto intCount =
+      uploadPrefixElementCount(byteCount, offsetof(VsConsts, vsIntConst),
+                               sizeof(VsConsts::vsIntConst[0]), vsConst.int4.size());
+  const auto boolCount = uploadPrefixElementCount(byteCount, offsetof(VsConsts, vsBoolConst),
+                                                  sizeof(u32), vsConst.bools.size());
+  copyArrayPrefixToUpload(dst, offsetof(VsConsts, vsFloatConst), vsConst.float4, floatCount);
+  copyArrayPrefixToUpload(dst, offsetof(VsConsts, vsIntConst), vsConst.int4, intCount);
+  copyBoolPrefixToUpload(dst, offsetof(VsConsts, vsBoolConst), vsConst.bools, boolCount);
 }
 
 PsConsts buildPsConsts(core::FlatDrawStateView state) {
@@ -214,12 +194,10 @@ PsConsts buildPsConsts(core::FlatDrawStateView state) {
   return out;
 }
 
-void buildPsConstsUploadBytes(core::FlatDrawStateView state,
-                              uniform::ShaderConstantUploadPlan plan,
+void buildPsConstsUploadBytes(core::FlatDrawStateView state, uniform::ShaderConstantUploadPlan plan,
                               std::span<std::byte> dst) {
   DXMT_ASSERT(state.hasUniformPayload());
-  const auto byteCount =
-      static_cast<std::size_t>(uniform::psConstantUploadBytes(plan));
+  const auto byteCount = static_cast<std::size_t>(uniform::psConstantUploadBytes(plan));
   DXMT_ASSERT(dst.size() >= byteCount);
   dst = dst.subspan(0, byteCount);
   std::memset(dst.data(), 0, dst.size());
@@ -228,21 +206,17 @@ void buildPsConstsUploadBytes(core::FlatDrawStateView state,
   // Preserve the exact byte prefix the old full-struct builder uploaded.
   // If int/bool ranges extend the prefix past unused floats/ints, those
   // earlier bytes must still carry the source constants.
-  const auto floatCount = uploadPrefixElementCount(
-      byteCount, offsetof(PsConsts, psFloatConst),
-      sizeof(PsConsts::psFloatConst[0]), psConst.float4.size());
-  const auto intCount = uploadPrefixElementCount(
-      byteCount, offsetof(PsConsts, psIntConst),
-      sizeof(PsConsts::psIntConst[0]), psConst.int4.size());
-  const auto boolCount = uploadPrefixElementCount(
-      byteCount, offsetof(PsConsts, psBoolConst), sizeof(u32),
-      psConst.bools.size());
-  copyArrayPrefixToUpload(
-      dst, offsetof(PsConsts, psFloatConst), psConst.float4, floatCount);
-  copyArrayPrefixToUpload(
-      dst, offsetof(PsConsts, psIntConst), psConst.int4, intCount);
-  copyBoolPrefixToUpload(
-      dst, offsetof(PsConsts, psBoolConst), psConst.bools, boolCount);
+  const auto floatCount =
+      uploadPrefixElementCount(byteCount, offsetof(PsConsts, psFloatConst),
+                               sizeof(PsConsts::psFloatConst[0]), psConst.float4.size());
+  const auto intCount =
+      uploadPrefixElementCount(byteCount, offsetof(PsConsts, psIntConst),
+                               sizeof(PsConsts::psIntConst[0]), psConst.int4.size());
+  const auto boolCount = uploadPrefixElementCount(byteCount, offsetof(PsConsts, psBoolConst),
+                                                  sizeof(u32), psConst.bools.size());
+  copyArrayPrefixToUpload(dst, offsetof(PsConsts, psFloatConst), psConst.float4, floatCount);
+  copyArrayPrefixToUpload(dst, offsetof(PsConsts, psIntConst), psConst.int4, intCount);
+  copyBoolPrefixToUpload(dst, offsetof(PsConsts, psBoolConst), psConst.bools, boolCount);
 }
 
 FfpVsConsts buildFfpVsConsts(core::FlatDrawStateView state) {
@@ -261,28 +235,23 @@ FfpVsConsts buildFfpVsConsts(core::FlatDrawStateView state) {
   out.materialAmbient = colorToArray(payload.material.ambient);
   out.materialDiffuse = colorToArray(payload.material.diffuse);
   out.materialSpecular = colorToArray(payload.material.specular);
-  out.globalAmbient =
-      normalizedD3DColor(core::flatStateOr(hot.renderStates, core::RS_AMBIENT, 0u));
+  out.globalAmbient = normalizedD3DColor(core::flatStateOr(hot.renderStates, core::RS_AMBIENT, 0u));
   out.materialPower = {payload.material.power, 0.0f, 0.0f, 0.0f};
   for (std::size_t i = 0; i < core::kMaxLights; ++i) {
     const auto& light = payload.lights[i];
-    const auto lightDirection =
-        transformLightDirection(payload.ffpView, light.direction);
-    const auto lightPosition =
-        transformRowVector(payload.ffpView, light.position, 1.0f);
+    const auto lightDirection = transformLightDirection(payload.ffpView, light.direction);
+    const auto lightPosition = transformRowVector(payload.ffpView, light.position, 1.0f);
     out.lightDiffuse[i] = colorToArray(light.diffuse);
     out.lightSpecular[i] = colorToArray(light.specular);
     out.lightAmbient[i] = colorToArray(light.ambient);
-    out.lightDirection[i] = {lightDirection[0], lightDirection[1],
-                             lightDirection[2], 0.0f};
+    out.lightDirection[i] = {lightDirection[0], lightDirection[1], lightDirection[2], 0.0f};
     // D3D9 §B.5: position/range/atten/falloff/theta/phi for Point/Spot.
     // For Directional lights the shader skips these fields entirely
     // (see emitLightingBlock branch on key.lightType[i]); we still emit
     // a defined value so the uniform layout is fully initialized.
-    out.lightPosition[i] = {lightPosition[0], lightPosition[1],
-                            lightPosition[2], light.range};
-    out.lightAttenuation[i] = {light.attenuation0, light.attenuation1,
-                               light.attenuation2, light.falloff};
+    out.lightPosition[i] = {lightPosition[0], lightPosition[1], lightPosition[2], light.range};
+    out.lightAttenuation[i] = {light.attenuation0, light.attenuation1, light.attenuation2,
+                               light.falloff};
     // Precompute the spot half-angle cosines. D3D9 stores theta/phi as
     // full cone angles in radians; the per-vertex spot factor compares
     // dot(L, -SpotDir) to cos(angle/2). Outer (phi) defines the zero-
@@ -320,12 +289,12 @@ FfpVsConsts buildFfpVsConsts(core::FlatDrawStateView state) {
                         static_cast<f32>(hot.viewport.viewport.y)};
   out.viewportSize = {static_cast<f32>(std::max(1u, hot.viewport.viewport.width)),
                       static_cast<f32>(std::max(1u, hot.viewport.viewport.height))};
-  out.fogStart =
-      std::bit_cast<f32>(core::flatStateOr(hot.renderStates, RS_FOG_START, std::bit_cast<u32>(1.0f)));
+  out.fogStart = std::bit_cast<f32>(
+      core::flatStateOr(hot.renderStates, RS_FOG_START, std::bit_cast<u32>(1.0f)));
   out.fogEnd =
       std::bit_cast<f32>(core::flatStateOr(hot.renderStates, RS_FOG_END, std::bit_cast<u32>(1.0f)));
-  out.fogDensity =
-      std::bit_cast<f32>(core::flatStateOr(hot.renderStates, RS_FOG_DENSITY, std::bit_cast<u32>(1.0f)));
+  out.fogDensity = std::bit_cast<f32>(
+      core::flatStateOr(hot.renderStates, RS_FOG_DENSITY, std::bit_cast<u32>(1.0f)));
   out.fogMode = core::flatStateOr(hot.renderStates, RS_FOG_FROM_VERTEX,
                                   static_cast<u32>(core::FogMode::None));
   out.rangeFog = core::flatStateOr(hot.renderStates, RS_RANGE_FOG, 0u) != 0 ? 1u : 0u;
@@ -379,15 +348,13 @@ bool fragmentAlphaTestEnabled(const core::RenderStateSnapshot& renderStates) {
 }
 
 ResolvedFragmentFog resolveFragmentFog(const core::FlatRenderStateSet& renderStates) {
-  return resolveFragmentFogImpl([&](u32 key, u32 fallback) {
-    return core::flatStateOr(renderStates, key, fallback);
-  });
+  return resolveFragmentFogImpl(
+      [&](u32 key, u32 fallback) { return core::flatStateOr(renderStates, key, fallback); });
 }
 
 ResolvedFragmentFog resolveFragmentFog(const core::RenderStateSnapshot& renderStates) {
-  return resolveFragmentFogImpl([&](u32 key, u32 fallback) {
-    return renderStates.values.valueOr(key, fallback);
-  });
+  return resolveFragmentFogImpl(
+      [&](u32 key, u32 fallback) { return renderStates.values.valueOr(key, fallback); });
 }
 
 bool fragmentFogCouldApply(const core::FlatRenderStateSet& renderStates) {
@@ -416,24 +383,19 @@ static void fillFfpPsConsts(core::FlatDrawStateView state, FfpPsConsts& out) {
   // tile-FFP kernel (makeFfpTilePixelSource) still runtime-gates on them, and
   // ripping the layout is a separate change.
   out.alphaTestEnable = !debug::disableAlphaTest() && fragmentAlphaTestEnabled(rs);
-  out.alphaTestFunc =
-      core::flatStateOr(rs, RS_ALPHA_FUNC, static_cast<u32>(CompareFunc::Always));
+  out.alphaTestFunc = core::flatStateOr(rs, RS_ALPHA_FUNC, static_cast<u32>(CompareFunc::Always));
   const auto fog = resolveFragmentFog(rs);
   out.fogMode = fog.fogMode;
   out.fogSource = fog.fogSource;
   out.fogColor = normalizedD3DColor(core::flatStateOr(rs, RS_FOG_COLOR, 0u));
-  out.alphaRef =
-      static_cast<f32>(core::flatStateOr(rs, RS_ALPHA_REF, 0u)) / 255.0f;
-  out.fogStart =
-      std::bit_cast<f32>(core::flatStateOr(rs, RS_FOG_START, std::bit_cast<u32>(1.0f)));
-  out.fogEnd =
-      std::bit_cast<f32>(core::flatStateOr(rs, RS_FOG_END, std::bit_cast<u32>(1.0f)));
+  out.alphaRef = static_cast<f32>(core::flatStateOr(rs, RS_ALPHA_REF, 0u)) / 255.0f;
+  out.fogStart = std::bit_cast<f32>(core::flatStateOr(rs, RS_FOG_START, std::bit_cast<u32>(1.0f)));
+  out.fogEnd = std::bit_cast<f32>(core::flatStateOr(rs, RS_FOG_END, std::bit_cast<u32>(1.0f)));
   out.fogDensity =
       std::bit_cast<f32>(core::flatStateOr(rs, RS_FOG_DENSITY, std::bit_cast<u32>(1.0f)));
   for (u32 stage = 0; stage < core::kMaxTextureStages; ++stage) {
     const auto& tss = state.hot->textureStageStates[stage];
-    out.stageConstants[stage] =
-        normalizedD3DColor(core::flatStateOr(tss, core::TSS_CONSTANT, 0u));
+    out.stageConstants[stage] = normalizedD3DColor(core::flatStateOr(tss, core::TSS_CONSTANT, 0u));
     out.bumpEnvMat[stage] = {
         std::bit_cast<f32>(core::flatStateOr(tss, core::TSS_BUMPENVMAT00, 0u)),
         std::bit_cast<f32>(core::flatStateOr(tss, core::TSS_BUMPENVMAT01, 0u)),
@@ -453,8 +415,7 @@ FfpPsConsts buildFfpPsConsts(core::FlatDrawStateView state) {
   return out;
 }
 
-void buildFfpPsConstsUploadBytes(core::FlatDrawStateView state,
-                                 std::span<std::byte> dst) {
+void buildFfpPsConstsUploadBytes(core::FlatDrawStateView state, std::span<std::byte> dst) {
   DXMT_ASSERT(dst.size() >= sizeof(FfpPsConsts));
   auto* out = reinterpret_cast<FfpPsConsts*>(dst.data());
   std::construct_at(out);
@@ -468,9 +429,8 @@ SamplerLodBias buildSamplerLodBias(core::FlatDrawStateView state) {
   // into bias(). Default 0.0 keeps the common no-bias case a no-op.
   SamplerLodBias out;
   for (u32 stage = 0; stage < core::kMaxTextureStages; ++stage) {
-    const u32 rawBias = core::flatStateOr(
-        state.hot->samplerStates[stage], core::SAMP_MIPMAP_LOD_BIAS,
-        std::bit_cast<u32>(0.0f));
+    const u32 rawBias = core::flatStateOr(state.hot->samplerStates[stage],
+                                          core::SAMP_MIPMAP_LOD_BIAS, std::bit_cast<u32>(0.0f));
     // GET4/GET1 are vendor control tokens in this slot, not IEEE-754 values.
     out.bias[stage] = (rawBias == core::kFourCcGet4 || rawBias == core::kFourCcGet1)
                           ? 0.0f
@@ -492,8 +452,7 @@ bool anySamplerLodBiasNonzero(core::FlatDrawStateView state) {
   const auto probeStage = debug::probeForceSamplerMipNoneStage();
   const auto probeBias = debug::probeForceSamplerLodBias();
   if (probePs.has_value() && probeStage.has_value() && probeBias.has_value() &&
-      *probeStage < core::kMaxTextureStages && *probeBias != 0 &&
-      state.hasShaderContext() &&
+      *probeStage < core::kMaxTextureStages && *probeBias != 0 && state.hasShaderContext() &&
       state.shaderContext().pixelShader.hash == *probePs) {
     return true;
   }
@@ -505,9 +464,8 @@ bool anySamplerLodBiasNonzero(core::FlatDrawStateView state) {
   // dropping the slot-4 SamplerLodBias param + bind + per-sample bias() to the
   // pre-feature plain-sample form.
   for (u32 stage = 0; stage < core::kMaxTextureStages; ++stage) {
-    const u32 rawBias = core::flatStateOr(
-        state.hot->samplerStates[stage], core::SAMP_MIPMAP_LOD_BIAS,
-        std::bit_cast<u32>(0.0f));
+    const u32 rawBias = core::flatStateOr(state.hot->samplerStates[stage],
+                                          core::SAMP_MIPMAP_LOD_BIAS, std::bit_cast<u32>(0.0f));
     if (rawBias == core::kFourCcGet4 || rawBias == core::kFourCcGet1) {
       continue;
     }
@@ -519,16 +477,14 @@ bool anySamplerLodBiasNonzero(core::FlatDrawStateView state) {
   return false;
 }
 
-DrawVolatile buildDrawVolatile(i32 vertexBaseIndex, u32 vertexStreamOffset,
-                               u32 vertexStreamStride, u32 vsBoolMask) {
-  return buildDrawVolatile(vertexBaseIndex, vertexStreamOffset,
-                           vertexStreamStride, {}, vsBoolMask);
+DrawVolatile buildDrawVolatile(i32 vertexBaseIndex, u32 vertexStreamOffset, u32 vertexStreamStride,
+                               u32 vsBoolMask) {
+  return buildDrawVolatile(vertexBaseIndex, vertexStreamOffset, vertexStreamStride, {}, vsBoolMask);
 }
 
-DrawVolatile buildDrawVolatile(
-    i32 vertexBaseIndex, u32 vertexStreamOffset, u32 vertexStreamStride,
-    const std::array<u32, core::kMaxStreams>& streamFrequencies,
-    u32 vsBoolMask) {
+DrawVolatile buildDrawVolatile(i32 vertexBaseIndex, u32 vertexStreamOffset, u32 vertexStreamStride,
+                               const std::array<u32, core::kMaxStreams>& streamFrequencies,
+                               u32 vsBoolMask) {
   DrawVolatile out;
   out.vertexBaseIndex = vertexBaseIndex;
   out.vertexStreamOffset = vertexStreamOffset;
@@ -544,9 +500,8 @@ DrawVolatile buildDrawVolatile(
   return out;
 }
 
-FsVolatile makeFsVolatile(u32 alphaTestEnable, u32 alphaTestFunc,
-                          u32 alphaTestRefRaw, u32 sampleMask,
-                          u32 psBoolMask) {
+FsVolatile makeFsVolatile(u32 alphaTestEnable, u32 alphaTestFunc, u32 alphaTestRefRaw,
+                          u32 sampleMask, u32 psBoolMask) {
   // H228 — mirrors fillFfpPsConsts exactly: DXMT_DISABLE_ALPHA_TEST forces
   // the runtime state off (the debug strip also removes the generated tail),
   // alphaRef is the raw D3DRS_ALPHAREF byte scaled by 1/255, and the func
@@ -566,19 +521,13 @@ FsVolatile makeFsVolatile(u32 alphaTestEnable, u32 alphaTestFunc,
 FsVolatile buildFsVolatile(core::FlatDrawStateView state) {
   const auto& rs = state.hot->renderStates;
   const u32 sampleMask = state.hot->colorAttachments[0].sampleCount > 1u
-                             ? core::flatStateOr(
-                                   rs, core::RS_MULTISAMPLE_MASK, 0xffffffffu)
+                             ? core::flatStateOr(rs, core::RS_MULTISAMPLE_MASK, 0xffffffffu)
                              : 0xffffffffu;
-  const u32 psBoolMask = state.hasUniformPayload()
-                             ? packBoolConstantMask(state.uniformPayload().psConst.bools)
-                             : 0u;
-  return makeFsVolatile(
-      fragmentAlphaTestEnabled(rs) ? 1u : 0u,
-      core::flatStateOr(rs, RS_ALPHA_FUNC,
-                        static_cast<u32>(CompareFunc::Always)),
-      core::flatStateOr(rs, RS_ALPHA_REF, 0u),
-      sampleMask,
-      psBoolMask);
+  const u32 psBoolMask =
+      state.hasUniformPayload() ? packBoolConstantMask(state.uniformPayload().psConst.bools) : 0u;
+  return makeFsVolatile(fragmentAlphaTestEnabled(rs) ? 1u : 0u,
+                        core::flatStateOr(rs, RS_ALPHA_FUNC, static_cast<u32>(CompareFunc::Always)),
+                        core::flatStateOr(rs, RS_ALPHA_REF, 0u), sampleMask, psBoolMask);
 }
 
 pipeline::DepthStencilKey makeDepthStencilKey(core::FlatDrawStateView state) {
@@ -594,10 +543,9 @@ pipeline::DepthStencilKey makeDepthStencilKey(core::FlatDrawStateView state) {
       debug::probeDepthFuncAlways() && !probeDepthFuncAlwaysIsScoped();
   key.depthWrite = key.depthEnable && !globalDisableDepthWrite &&
                    core::flatStateOr(rs, RS_Z_WRITE_ENABLE, 0u) != 0;
-  key.depthFunc =
-      key.depthEnable && !globalDepthFuncAlways
-          ? core::flatStateOr(rs, RS_Z_FUNC, static_cast<u32>(CompareFunc::Always))
-          : static_cast<u32>(CompareFunc::Always);
+  key.depthFunc = key.depthEnable && !globalDepthFuncAlways
+                      ? core::flatStateOr(rs, RS_Z_FUNC, static_cast<u32>(CompareFunc::Always))
+                      : static_cast<u32>(CompareFunc::Always);
   key.front.enabled = core::flatStateOr(rs, RS_STENCIL_ENABLE, 0u) != 0;
   key.front.compareFunction =
       core::flatStateOr(rs, RS_STENCIL_FUNC, static_cast<u32>(CompareFunc::Always));
@@ -621,10 +569,9 @@ pipeline::DepthStencilKey makeDepthStencilKey(core::FlatDrawStateView state) {
         core::flatStateOr(rs, RS_STENCIL_CCW_FUNC, key.front.compareFunction);
     key.back.failureOperation =
         core::flatStateOr(rs, RS_STENCIL_CCW_FAIL, key.front.failureOperation);
-    key.back.depthFailureOperation = core::flatStateOr(
-        rs, RS_STENCIL_CCW_ZFAIL, key.front.depthFailureOperation);
-    key.back.passOperation =
-        core::flatStateOr(rs, RS_STENCIL_CCW_PASS, key.front.passOperation);
+    key.back.depthFailureOperation =
+        core::flatStateOr(rs, RS_STENCIL_CCW_ZFAIL, key.front.depthFailureOperation);
+    key.back.passOperation = core::flatStateOr(rs, RS_STENCIL_CCW_PASS, key.front.passOperation);
   } else {
     key.back.compareFunction = key.front.compareFunction;
     key.back.failureOperation = key.front.failureOperation;

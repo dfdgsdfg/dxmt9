@@ -33,7 +33,6 @@ struct AirEmitResult {
 // Lowers a verified `dxmt9::ir::IrModule` into a standalone Apple Metal
 // `.metallib` binary payload. Fails closed (`ok == false`, empty bytes) if
 // verification fails or any construct lies outside the supported AIR subset.
-AirEmitResult emitSsaIrToMetallib(const ir::IrModule& mod,
-                                  const AirEmitOptions& opts = {});
+AirEmitResult emitSsaIrToMetallib(const ir::IrModule& mod, const AirEmitOptions& opts = {});
 
 }  // namespace dxmt9::air

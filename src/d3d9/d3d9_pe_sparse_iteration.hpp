@@ -13,8 +13,8 @@ namespace dxmt9::d3d9::pe {
 // each small visitor specialization and add calls even for an empty mask.
 template <typename Visit>
   requires std::is_nothrow_invocable_r_v<bool, Visit&, std::uint32_t>
-__attribute__((always_inline)) inline bool
-forEachSetBitAscending(std::uint32_t mask, Visit&& visit) noexcept {
+__attribute__((always_inline)) inline bool forEachSetBitAscending(std::uint32_t mask,
+                                                                  Visit&& visit) noexcept {
   while (mask != 0u) {
     const auto bit = static_cast<std::uint32_t>(std::countr_zero(mask));
     if (!visit(bit)) return false;

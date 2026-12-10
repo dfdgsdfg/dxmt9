@@ -80,9 +80,7 @@ struct RecordedEvent {
 };
 
 struct RecordingDxmt9Device final : dxmt9::Device {
-  RecordingDxmt9Device()
-      : limits_{},
-        queue_(WMT::Device{NULL_OBJECT_HANDLE}, limits_) {}
+  RecordingDxmt9Device() : limits_{}, queue_(WMT::Device{NULL_OBJECT_HANDLE}, limits_) {}
 
   WMT::Device wmtDevice() override { return WMT::Device{NULL_OBJECT_HANDLE}; }
   dxmt9::CommandQueue& queue() override { return queue_; }
@@ -96,25 +94,17 @@ struct RecordingDxmt9Device final : dxmt9::Device {
     deviceLostObserver = std::move(observer);
   }
 
-  void setPresentationStatusObserver(
-      BackendDevice::PresentationStatusObserver observer) override {
+  void setPresentationStatusObserver(BackendDevice::PresentationStatusObserver observer) override {
     presentationStatusObserver = std::move(observer);
   }
 
-  BufferHandle createBuffer(const BufferDesc&) override {
-    return BufferHandle{nextHandle++};
-  }
+  BufferHandle createBuffer(const BufferDesc&) override { return BufferHandle{nextHandle++}; }
 
-  TextureHandle createTexture(const TextureDesc&) override {
-    return TextureHandle{nextHandle++};
-  }
+  TextureHandle createTexture(const TextureDesc&) override { return TextureHandle{nextHandle++}; }
 
-  SurfaceHandle createSurface(const SurfaceDesc&) override {
-    return SurfaceHandle{nextHandle++};
-  }
+  SurfaceHandle createSurface(const SurfaceDesc&) override { return SurfaceHandle{nextHandle++}; }
 
-  SurfaceHandle createSurfaceForTexture(TextureHandle, std::uint32_t,
-                                        const SurfaceDesc&) override {
+  SurfaceHandle createSurfaceForTexture(TextureHandle, std::uint32_t, const SurfaceDesc&) override {
     return SurfaceHandle{nextHandle++};
   }
 
@@ -145,8 +135,8 @@ struct RecordingDxmt9Device final : dxmt9::Device {
         return {};
       }
       const auto offset = static_cast<u32>(event.drawRun.payloadArena.size());
-      event.drawRun.payloadArena.insert(event.drawRun.payloadArena.end(),
-                                        bytes.begin(), bytes.end());
+      event.drawRun.payloadArena.insert(event.drawRun.payloadArena.end(), bytes.begin(),
+                                        bytes.end());
       return DrawPayloadRange{
           .offset = offset,
           .size = static_cast<u32>(bytes.size()),
@@ -154,7 +144,8 @@ struct RecordingDxmt9Device final : dxmt9::Device {
     };
     for (std::size_t i = 0; i < draws.size(); ++i) {
       DrawParam param = draws[i];
-      const DrawParamPayloadView payload = i < payloads.size() ? payloads[i] : DrawParamPayloadView{};
+      const DrawParamPayloadView payload =
+          i < payloads.size() ? payloads[i] : DrawParamPayloadView{};
       param.userVertexRange = appendPayload(payload.userVertexData);
       param.userIndexRange = appendPayload(payload.userIndexData);
       param.bindingOverrideRange = appendPayload(payload.bindingOverrideData);
@@ -205,9 +196,7 @@ struct RecordingDxmt9Device final : dxmt9::Device {
     events.push_back(std::move(event));
   }
 
-  bool readbackSurface(const ReadbackDesc&, ReadbackPixels&) override {
-    return false;
-  }
+  bool readbackSurface(const ReadbackDesc&, ReadbackPixels&) override { return false; }
 
   BackendLimits limits_{};
   dxmt9::CommandQueue queue_;
@@ -219,8 +208,7 @@ struct RecordingDxmt9Device final : dxmt9::Device {
 
 void testDeviceCSetIndicesInfersIndex32Format() {
   auto upper = std::make_unique<RecordingDxmt9Device>();
-  auto* d3d = dxmt9::com::Direct3DCreate9Ex(dxmt9::com::D3D_SDK_VERSION,
-                                            std::move(upper));
+  auto* d3d = dxmt9::com::Direct3DCreate9Ex(dxmt9::com::D3D_SDK_VERSION, std::move(upper));
   check(d3d != nullptr, "create set-indices recording d3d factory");
 
   PresentParameters params{};
@@ -291,26 +279,22 @@ void testResourcePoolArenaRejectsStaleHandles() {
 
   const auto second = buffers.insert(ArenaTestRecord{});
   check(static_cast<bool>(second), "resource arena allocates recycled buffer handle");
-  check(first.value != second.value,
-        "resource arena bumps generation when reusing a handle index");
+  check(first.value != second.value, "resource arena bumps generation when reusing a handle index");
   check(buffers.find(first.value) == nullptr,
         "resource arena keeps stale generation invalid after reuse");
-  check(buffers.find(second.value) != nullptr,
-        "resource arena finds current generation buffer");
+  check(buffers.find(second.value) != nullptr, "resource arena finds current generation buffer");
 }
 
 void testResourcePoolUsesArenaStorageOnly() {
   auto* resourcePool = new dxmt9::resources::Pool;
 
-  const auto first = resourcePool->createBuffer(
-      WMT::Device{NULL_OBJECT_HANDLE},
-      BufferDesc{
-          .size = 16u,
-          .pool = Pool::SystemMem,
-      });
+  const auto first =
+      resourcePool->createBuffer(WMT::Device{NULL_OBJECT_HANDLE}, BufferDesc{
+                                                                      .size = 16u,
+                                                                      .pool = Pool::SystemMem,
+                                                                  });
   check(static_cast<bool>(first), "resource pool allocates arena buffer handle");
-  check(resourcePool->findBuffer(first.value) != nullptr,
-        "resource pool finds arena buffer");
+  check(resourcePool->findBuffer(first.value) != nullptr, "resource pool finds arena buffer");
   check(resourcePool->findTexture(first.value) == nullptr,
         "resource pool rejects buffer handle as texture");
   check(resourcePool->findSurface(first.value) == nullptr,
@@ -326,15 +310,13 @@ void testResourcePoolUsesArenaStorageOnly() {
   check(resourcePool->findBuffer(first.value) == nullptr,
         "resource pool rejects stale arena buffer after reclaim");
 
-  const auto second = resourcePool->createBuffer(
-      WMT::Device{NULL_OBJECT_HANDLE},
-      BufferDesc{
-          .size = 16u,
-          .pool = Pool::SystemMem,
-      });
+  const auto second =
+      resourcePool->createBuffer(WMT::Device{NULL_OBJECT_HANDLE}, BufferDesc{
+                                                                      .size = 16u,
+                                                                      .pool = Pool::SystemMem,
+                                                                  });
   check(static_cast<bool>(second), "resource pool allocates recycled arena buffer");
-  check(first.value != second.value,
-        "resource pool bumps generation for recycled buffer slot");
+  check(first.value != second.value, "resource pool bumps generation for recycled buffer slot");
   check(resourcePool->findBuffer(first.value) == nullptr,
         "resource pool stale generation remains invalid after slot reuse");
   check(resourcePool->findBuffer(second.value) != nullptr,
@@ -345,34 +327,32 @@ void testResourcePoolTextureAndSurfaceDestroyWaitForUseSeq() {
   auto* resourcePool = new dxmt9::resources::Pool;
   BackendLimits limits{};
 
-  const auto texture = resourcePool->createTexture(
-      WMT::Device{NULL_OBJECT_HANDLE}, limits,
-      TextureDesc{
-          .width = 8u,
-          .height = 4u,
-          .depth = 1u,
-          .levels = 2u,
-          .format = Format::A8R8G8B8,
-          .type = TextureType::TwoD,
-          .pool = Pool::Managed,
-          .usage = UsageTexture,
-      });
+  const auto texture = resourcePool->createTexture(WMT::Device{NULL_OBJECT_HANDLE}, limits,
+                                                   TextureDesc{
+                                                       .width = 8u,
+                                                       .height = 4u,
+                                                       .depth = 1u,
+                                                       .levels = 2u,
+                                                       .format = Format::A8R8G8B8,
+                                                       .type = TextureType::TwoD,
+                                                       .pool = Pool::Managed,
+                                                       .usage = UsageTexture,
+                                                   });
   check(static_cast<bool>(texture), "resource pool allocates texture handle");
   check(resourcePool->findTexture(texture.value) != nullptr,
         "resource pool finds live texture before destroy");
   check(resourcePool->findBuffer(texture.value) == nullptr,
         "resource pool rejects texture handle as buffer");
 
-  const auto surface = resourcePool->createSurface(
-      WMT::Device{NULL_OBJECT_HANDLE}, limits,
-      SurfaceDesc{
-          .width = 8u,
-          .height = 4u,
-          .format = Format::A8R8G8B8,
-          .pool = Pool::Default,
-          .usage = UsageRenderTarget,
-          .renderTarget = true,
-      });
+  const auto surface = resourcePool->createSurface(WMT::Device{NULL_OBJECT_HANDLE}, limits,
+                                                   SurfaceDesc{
+                                                       .width = 8u,
+                                                       .height = 4u,
+                                                       .format = Format::A8R8G8B8,
+                                                       .pool = Pool::Default,
+                                                       .usage = UsageRenderTarget,
+                                                       .renderTarget = true,
+                                                   });
   check(static_cast<bool>(surface), "resource pool allocates surface handle");
   check(resourcePool->findSurface(surface.value) != nullptr,
         "resource pool finds live surface before destroy");
@@ -401,15 +381,13 @@ void testResourcePoolTextureAndSurfaceDestroyWaitForUseSeq() {
 
 void testReorderedIndexRejectedCacheTracksSourceRevision() {
   dxmt9::resources::Pool resourcePool;
-  const auto source = resourcePool.createBuffer(
-      WMT::Device{NULL_OBJECT_HANDLE},
-      BufferDesc{
-          .size = 64u,
-          .pool = Pool::SystemMem,
-          .usage = UsageIndexBuffer,
-      });
-  check(static_cast<bool>(source),
-        "resource pool allocates source index buffer handle");
+  const auto source =
+      resourcePool.createBuffer(WMT::Device{NULL_OBJECT_HANDLE}, BufferDesc{
+                                                                     .size = 64u,
+                                                                     .pool = Pool::SystemMem,
+                                                                     .usage = UsageIndexBuffer,
+                                                                 });
+  check(static_cast<bool>(source), "resource pool allocates source index buffer handle");
 
   dxmt9::resources::ReorderedIndexBufferCacheKey key{};
   key.startIndex = 3u;
@@ -418,19 +396,18 @@ void testReorderedIndexRejectedCacheTracksSourceRevision() {
   key.order = dxmt9::resources::ReorderedIndexOrder::VertexCacheLru32;
   key.cacheSize = 32u;
 
-  auto miss = resourcePool.findReorderedIndexBuffer(
-      source.value, key, /*seqId=*/4u, /*completedSeqId=*/0u);
+  auto miss =
+      resourcePool.findReorderedIndexBuffer(source.value, key, /*seqId=*/4u, /*completedSeqId=*/0u);
   check(!miss.hit, "reordered-index cache initially misses");
 
-  check(resourcePool.rememberRejectedReorderedIndexBuffer(
-            source.value, key, /*seqId=*/5u, /*completedSeqId=*/0u),
+  check(resourcePool.rememberRejectedReorderedIndexBuffer(source.value, key, /*seqId=*/5u,
+                                                          /*completedSeqId=*/0u),
         "reordered-index cache records rejected gain-gate result");
 
-  const auto sourceRevisionBeforeUpload =
-      resourcePool.findBuffer(source.value)->contentRevision;
+  const auto sourceRevisionBeforeUpload = resourcePool.findBuffer(source.value)->contentRevision;
 
-  auto rejected = resourcePool.findReorderedIndexBuffer(
-      source.value, key, /*seqId=*/6u, /*completedSeqId=*/0u);
+  auto rejected =
+      resourcePool.findReorderedIndexBuffer(source.value, key, /*seqId=*/6u, /*completedSeqId=*/0u);
   check(rejected.hit, "reordered-index cache hits rejected key");
   check(rejected.rejected, "reordered-index cache hit is marked rejected");
   check(!rejected.buffer, "rejected reordered-index entry has no Metal buffer");
@@ -438,32 +415,30 @@ void testReorderedIndexRejectedCacheTracksSourceRevision() {
           "rejected reordered-index entry has no byte payload");
 
   const std::uint8_t bytes[] = {0, 1, 2, 3};
-  check(resourcePool.uploadBufferData(WMT::Device{NULL_OBJECT_HANDLE},
-                                      source.value, bytes, sizeof(bytes),
+  check(resourcePool.uploadBufferData(WMT::Device{NULL_OBJECT_HANDLE}, source.value, bytes,
+                                      sizeof(bytes),
                                       /*completedSeqId=*/0u),
         "source index buffer upload advances content revision");
 
-  auto invalidated = resourcePool.findReorderedIndexBuffer(
-      source.value, key, /*seqId=*/7u, /*completedSeqId=*/0u);
-  check(!invalidated.hit,
-        "source content revision invalidates rejected reordered-index key");
+  auto invalidated =
+      resourcePool.findReorderedIndexBuffer(source.value, key, /*seqId=*/7u, /*completedSeqId=*/0u);
+  check(!invalidated.hit, "source content revision invalidates rejected reordered-index key");
 
   auto historicalKey = key;
   historicalKey.sourceRevision = sourceRevisionBeforeUpload;
-  auto historical = resourcePool.findReorderedIndexBuffer(
-      source.value, historicalKey, /*seqId=*/7u, /*completedSeqId=*/0u);
+  auto historical = resourcePool.findReorderedIndexBuffer(source.value, historicalKey, /*seqId=*/7u,
+                                                          /*completedSeqId=*/0u);
   check(historical.hit && historical.rejected,
         "explicit snapshot revision retains the queued historical verdict");
 
-  check(resourcePool.rememberRejectedReorderedIndexBuffer(
-            source.value, key, /*seqId=*/8u, /*completedSeqId=*/0u),
+  check(resourcePool.rememberRejectedReorderedIndexBuffer(source.value, key, /*seqId=*/8u,
+                                                          /*completedSeqId=*/0u),
         "reordered-index cache can record rejection for new source revision");
-  auto rejectedAfterUpload = resourcePool.findReorderedIndexBuffer(
-      source.value, key, /*seqId=*/9u, /*completedSeqId=*/0u);
+  auto rejectedAfterUpload =
+      resourcePool.findReorderedIndexBuffer(source.value, key, /*seqId=*/9u, /*completedSeqId=*/0u);
   check(rejectedAfterUpload.hit,
         "reordered-index cache hits rejected key after source revision refresh");
-  check(rejectedAfterUpload.rejected,
-        "refreshed reordered-index cache hit remains rejected-only");
+  check(rejectedAfterUpload.rejected, "refreshed reordered-index cache hit remains rejected-only");
 }
 
 void testPresentSourceSelectionPrefersExplicitSourceOverCurrentBackBuffer() {
@@ -477,8 +452,7 @@ void testPresentSourceSelectionPrefersExplicitSourceOverCurrentBackBuffer() {
 
   present.sourceSurface = Handle{};
   checkEq(dxmt9::core::metalqueue::selectPresentSourceHandle(present, currentBackBuffer).value,
-          currentBackBuffer.value,
-          "missing present source falls back to current backbuffer");
+          currentBackBuffer.value, "missing present source falls back to current backbuffer");
 }
 
 void testEncodePresentRejectsMissingSourceWithoutStatusCallback() {
@@ -495,9 +469,8 @@ void testEncodePresentRejectsMissingSourceWithoutStatusCallback() {
 
   const bool encoded =
       dxmt9::encodePresentMetal4(rec, /*m4ctx=*/nullptr, resourcePool,
-                                 /*presenter=*/nullptr, /*drawableToken=*/nullptr,
-                                 present, SurfaceHandle{0x12345678u}, 9u,
-                                 false, {}, presentOut);
+                                 /*presenter=*/nullptr, /*drawableToken=*/nullptr, present,
+                                 SurfaceHandle{0x12345678u}, 9u, false, {}, presentOut);
   check(!encoded, "encodePresentMetal4 rejects a missing source surface");
   check(!statusNotified,
         "missing source does not report presentation status without drawable work");
@@ -506,17 +479,15 @@ void testEncodePresentRejectsMissingSourceWithoutStatusCallback() {
 void testEncodePresentRejectsSourceWithoutTexture() {
   BackendLimits limits{};
   dxmt9::resources::Pool resourcePool;
-  const auto source = resourcePool.createSurface(
-      WMT::Device{NULL_OBJECT_HANDLE},
-      limits,
-      SurfaceDesc{
-          .width = 32u,
-          .height = 32u,
-          .format = Format::A8R8G8B8,
-          .pool = Pool::Default,
-          .usage = UsageRenderTarget,
-          .renderTarget = true,
-      });
+  const auto source = resourcePool.createSurface(WMT::Device{NULL_OBJECT_HANDLE}, limits,
+                                                 SurfaceDesc{
+                                                     .width = 32u,
+                                                     .height = 32u,
+                                                     .format = Format::A8R8G8B8,
+                                                     .pool = Pool::Default,
+                                                     .usage = UsageRenderTarget,
+                                                     .renderTarget = true,
+                                                 });
   check(static_cast<bool>(source), "textureless source surface allocated");
   auto* sourceRecord = resourcePool.findSurface(source.value);
   check(sourceRecord != nullptr, "textureless source surface record");
@@ -532,10 +503,9 @@ void testEncodePresentRejectsSourceWithoutTexture() {
   present.height = 32u;
   present.notifyPresentationStatus = [&](bool) { statusNotified = true; };
 
-  const bool encoded =
-      dxmt9::encodePresentMetal4(rec, /*m4ctx=*/nullptr, resourcePool,
-                                 /*presenter=*/nullptr, /*drawableToken=*/nullptr,
-                                 present, source, 10u, false, {}, presentOut);
+  const bool encoded = dxmt9::encodePresentMetal4(rec, /*m4ctx=*/nullptr, resourcePool,
+                                                  /*presenter=*/nullptr, /*drawableToken=*/nullptr,
+                                                  present, source, 10u, false, {}, presentOut);
   check(!encoded, "encodePresentMetal4 rejects a surface with no texture");
   check(!statusNotified,
         "textureless source does not report presentation status without drawable work");

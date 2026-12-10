@@ -38,7 +38,7 @@
 namespace dxmt9::shaders {
 
 class Archive {
- public:
+public:
   Archive() = default;
   // Opens the archive at `path` for the given device. On success,
   // reference() is non-null. On failure (null device, missing/malformed
@@ -86,7 +86,7 @@ class Archive {
   void poisonSave();
   bool savePoisoned() const noexcept { return savePoisoned_; }
 
- private:
+private:
   void triggerSave(const char* reason);
 
   WMT::Reference<WMT::BinaryArchive> ref_{};

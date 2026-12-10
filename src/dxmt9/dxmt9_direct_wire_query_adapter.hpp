@@ -4,7 +4,9 @@
 #include "dxmt9/query_occlusion.hpp"
 #include "dxmt9/device_c.h"
 
-namespace dxmt9 { class CommandQueue; }
+namespace dxmt9 {
+class CommandQueue;
+}
 
 namespace dxmt9::direct_wire {
 
@@ -16,8 +18,8 @@ struct DirectQueryIssueOutcome {
   query::OcclusionScopeRef activeOcclusionScope{};
 };
 struct DirectQueryIssueAdapter {
-  DirectQueryIssueOutcome (*issue)(void* userdata, std::uint64_t queryIdentity,
-      std::uint32_t flags, std::uint64_t chunkSeqId) noexcept = nullptr;
+  DirectQueryIssueOutcome (*issue)(void* userdata, std::uint64_t queryIdentity, std::uint32_t flags,
+                                   std::uint64_t chunkSeqId) noexcept = nullptr;
   bool (*isOcclusionQuery)(void* userdata, std::uint64_t queryIdentity) noexcept = nullptr;
   void* userdata = nullptr;
 };
@@ -30,12 +32,12 @@ void clearDirectWireActiveOcclusionScope(const CommandQueue&) noexcept;
 
 struct DirectPresentDescAdapter {
   bool (*buildSwapDesc)(void* userdata, const D9CCommandChunkWirePresent& wirePresent,
-      core::Handle sourceSurface, std::uint64_t chunkSeqId,
-      std::uint64_t presentOrdinal, core::SwapDesc& out) noexcept = nullptr;
+                        core::Handle sourceSurface, std::uint64_t chunkSeqId,
+                        std::uint64_t presentOrdinal, core::SwapDesc& out) noexcept = nullptr;
   void* userdata = nullptr;
 };
 void registerDirectPresentDescAdapter(const CommandQueue&, DirectPresentDescAdapter);
 void unregisterDirectPresentDescAdapter(const CommandQueue&) noexcept;
 DirectPresentDescAdapter lookupDirectPresentDescAdapter(const CommandQueue&) noexcept;
 
-} // namespace dxmt9::direct_wire
+}  // namespace dxmt9::direct_wire
