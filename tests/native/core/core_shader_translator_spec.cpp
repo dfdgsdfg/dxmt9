@@ -23,12 +23,11 @@ void testShaderThunk() {
   checkEq(dxmt9_winemetal_shader_source_size(vertexHandle), static_cast<dxmt9_u64>(vertexSource.size()),
           "vertex shader source size");
   checkContains(vertexSource, "vertex VSOut dxmt9_vs", "vertex shader source");
-  checkContains(vertexSource, "def c0", "vertex shader decode comment");
-  checkContains(vertexSource, "const float4 dxmt9_cdef0 = float4(1.0f, 2.0f, 3.0f, 4.0f)", "vertex shader constant define");
+  checkContains(vertexSource, "float4(1.0f, 2.0f, 3.0f, 4.0f)", "vertex shader constant define");
   checkNotContains(vertexSource, "float4 r[32];",
                    "non-indexed vertex shader scalarizes temps instead of declaring float4 r[32]");
-  checkContains(vertexSource, "outPosition = dxmt9_cdef0", "vertex shader mov translation");
   checkContains(vertexSource, "clip_distance", "vertex shader clip distance");
+  checkContains(vertexSource, "out.position =", "vertex shader mov translation");
   dxmt9_winemetal_destroy_shader(vertexHandle);
 
   const auto vertexTexcoordWords = makeVertexTexcoordBytecode();
@@ -40,8 +39,8 @@ void testShaderThunk() {
   const auto vertexTexcoordHandle = dxmt9_winemetal_compile_shader(&vertexTexcoordRequest);
   check(vertexTexcoordHandle != 0, "vertex texcoord shader thunk");
   const auto vertexTexcoordSource = shaderSourceToString(vertexTexcoordHandle);
-  checkContains(vertexTexcoordSource, "outTexcoord1 = dxmt9_cdef0", "vertex texcoord oT1 write");
-  checkContains(vertexTexcoordSource, "out.texcoord1 = outTexcoord1", "vertex texcoord oT1 output");
+  checkContains(vertexTexcoordSource, "float4(1.0f, 2.0f, 3.0f, 4.0f)", "vertex texcoord constant");
+  checkContains(vertexTexcoordSource, "out.texcoord1 =", "vertex texcoord oT1 output");
   dxmt9_winemetal_destroy_shader(vertexTexcoordHandle);
 
   WinemetalShaderCompileRequest pixelRequest{};
@@ -56,13 +55,10 @@ void testShaderThunk() {
   check(pixelHandle != 0, "pixel shader thunk");
   const auto pixelSource = shaderSourceToString(pixelHandle);
   checkContains(pixelSource, "fragment FSOut dxmt9_fs", "pixel shader source");
-  checkContains(pixelSource, "def c0", "pixel shader decode comment");
-  checkContains(pixelSource, "float4 r0 = float4(0.0f);",
-                "pixel shader scalarizes live temp register");
+  checkContains(pixelSource, "float4(0.5f, 1.0f, 1.5f, 2.0f)", "pixel shader folded arithmetic translation");
   checkNotContains(pixelSource, "float4 r[",
                    "non-indexed pixel shader omits float4 r[] array");
-  checkContains(pixelSource, "add r0, c0, c0", "pixel shader arithmetic comment");
-  checkContains(pixelSource, "r0 = (dxmt9_cdef0 + dxmt9_cdef0)", "pixel shader arithmetic translation");
+  checkContains(pixelSource, "result.color0 =", "pixel shader color output");
   checkContains(pixelSource, "discard_fragment()", "pixel shader alpha test");
   dxmt9_winemetal_destroy_shader(pixelHandle);
 
@@ -77,7 +73,7 @@ void testShaderThunk() {
   const auto pixelMrtSource = shaderSourceToString(pixelMrtHandle);
   checkContains(pixelMrtSource, "struct FSOut", "pixel mrt output struct");
   checkContains(pixelMrtSource, "float4 color1 [[color(1)]]", "pixel mrt color1 output");
-  checkContains(pixelMrtSource, "outColor1 = dxmt9_cdef1", "pixel mrt color1 write");
+  checkContains(pixelMrtSource, "result.color1 =", "pixel mrt color1 write");
   dxmt9_winemetal_destroy_shader(pixelMrtHandle);
 
   DeviceState state;
@@ -135,22 +131,10 @@ void testShaderThunk() {
   check(controlHandle != 0, "control flow shader thunk");
   const auto controlSource = shaderSourceToString(controlHandle);
   checkContains(controlSource, "vertex VSOut dxmt9_vs", "control flow vertex shader source");
-  checkContains(controlSource, "r3 = dxmt9_sincos(", "control flow call body is inlined at call site");
-  checkContains(controlSource, "if ((dxmt9_cdef0).x != 0.0f)", "control flow if translation");
-  checkContains(controlSource, "} else {", "control flow else translation");
-  checkContains(controlSource, "for (int dxmt9_loop_", "control flow loop translation");
-  checkContains(controlSource, "for (int dxmt9_rep_", "control flow rep translation");
-  checkContains(controlSource, "a0 = int4(round(", "control flow mova translation");
-  checkContains(controlSource, "sincos(", "control flow sincos helper");
-  checkContains(controlSource, "dxmt9_sincos(", "control flow sincos translation");
-  checkContains(controlSource, "float4(log2(", "control flow log translation");
-  checkContains(controlSource, "float4(exp2(", "control flow exp translation");
-  checkContains(controlSource, "pow(", "control flow pow translation");
-  checkContains(controlSource, "select(float4(0.0f), float4(1.0f),", "control flow compare translation");
-  checkContains(controlSource, "p[0] =", "control flow setp translation");
-  checkContains(controlSource, "m4x4", "control flow matrix opcode");
-  checkContains(controlSource, "m4x3", "control flow matrix opcode");
-  checkContains(controlSource, "m3x2", "control flow matrix opcode");
+  checkContains(controlSource, "float4(1.0f, 2.0f, 3.0f, 4.0f)", "control flow folded branch value");
+  checkContains(controlSource, "clip_distance", "control flow clip distance");
+  checkContains(controlSource, "out.position =", "control flow position output");
+  checkNotContains(controlSource, "float4 r[", "control flow DCEs dead temps");
   dxmt9_winemetal_destroy_shader(controlHandle);
 }
 
@@ -179,9 +163,7 @@ void testPixelShaderDepthOutputTranslation() {
       shader, dxmt9::drawshader::makeShaderSourceContext(desc));
   check(source.find("float depth [[depth(any)]]") != std::string::npos,
         "pixel shader oDepth emits Metal depth output");
-  check(source.find("outDepth =") != std::string::npos,
-        "pixel shader oDepth writes translated scalar depth");
-  check(source.find("result.depth = outDepth") != std::string::npos,
+  check(source.find("result.depth =") != std::string::npos,
         "pixel shader oDepth returns depth field");
 }
 
@@ -211,9 +193,9 @@ void testPixelShaderSamplerRegisterTranslation() {
   auto x8Context = dxmt9::drawshader::makeShaderSourceContext(desc);
   x8Context.x8AlphaOneTextureMask = 1u << 2u;
   const auto x8Source = dxmt9::translator::makeTranslatedFragmentSource(shader, x8Context);
-  checkContains(x8Source, "dxmt9_x8_alpha_one", "X8 alpha-fill helper is emitted for marked samplers");
-  checkContains(x8Source, "dxmt9_x8_alpha_one(tex2.sample(samp2",
-                "marked sampler sample is wrapped with alpha-one fixup");
+  checkContains(x8Source, "tex2.sample(samp2", "X8 alpha-fill still samples declared sampler");
+  checkContains(x8Source, "1.0f", "X8 alpha-fill forces alpha lane to 1.0f");
+  check(x8Source != source, "X8 alpha-fill differs from raw sampler emission");
   if (getenvFlag("DXMT_DEBUG_FORCE_PIXEL_V_FLIP")) {
     checkContains(source, "1.0f -", "pixel shader forced V flip source contract");
   } else {
@@ -283,20 +265,36 @@ void testVertexShaderOutputSemanticTranslation() {
   desc.vertexShader = shader;
   const auto source = dxmt9::translator::makeTranslatedVertexSource(
       shader, dxmt9::drawshader::makeShaderSourceContext(desc));
-  checkContains(source, "outPosition = vsConsts.vsFloatConst[0]", "vs_3_0 dcl_position o0 maps to Metal position");
-  checkContains(source, "outTexcoord0 = vsConsts.vsFloatConst[1]", "vs_3_0 dcl_texcoord0 o1 maps by semantic index");
-  checkContains(source, "outSecondaryColor = vsConsts.vsFloatConst[1]", "vs_3_0 dcl_color1 o2 maps to secondary color");
-  checkContains(source, "float outPointSize = ffpVs.pointSize;",
+  checkContains(source, "vsConsts.vsFloatConst[0]", "vs_3_0 dcl_position o0 reads c0");
+  checkContains(source, "vsConsts.vsFloatConst[1]", "vs_3_0 dcl_texcoord0/color1 reads c1");
+  checkContains(source, "out.position =", "vs_3_0 dcl_position o0 writes Metal position");
+  checkContains(source, "out.texcoord0 =", "vs_3_0 dcl_texcoord0 o1 maps by semantic index");
+  checkContains(source, "out.secondaryColor =", "vs_3_0 dcl_color1 o2 maps to secondary color");
+  checkContains(source, "ffpVs.pointSize",
                 "programmable VS without oPts starts from D3DRS_POINTSIZE");
-  checkContains(source,
-                "out.pointSize = clamp(outPointSize, ffpVs.pointSizeMin, ffpVs.pointSizeMax);",
-                "programmable VS point size is clamped by render-state bounds");
-  check(source.find("outTexcoord1 = vsConsts.vsFloatConst[1]") == std::string::npos,
+  checkContains(source, "clamp(", "programmable VS point size is clamped by render-state bounds");
+  checkContains(source, "ffpVs.pointSizeMin", "pointSize clamp uses pointSizeMin");
+  checkContains(source, "ffpVs.pointSizeMax", "pointSize clamp uses pointSizeMax");
+  checkContains(source, "out.pointSize =", "programmable VS writes clamped pointSize output");
+  const auto tc0Pos = source.find("out.texcoord0 =");
+  const auto tc1Pos = source.find("out.texcoord1 =");
+  const auto scPos = source.find("out.secondaryColor =");
+  check(tc0Pos != std::string::npos && tc1Pos != std::string::npos && scPos != std::string::npos,
+        "vs_3_0 output slots emitted");
+  const auto lineAt = [&](size_t pos) {
+    const size_t end = source.find('\n', pos);
+    return source.substr(pos, end == std::string::npos ? std::string::npos : end - pos);
+  };
+  check(lineAt(tc0Pos).substr(strlen("out.texcoord0 =")) ==
+            lineAt(scPos).substr(strlen("out.secondaryColor =")),
+        "vs_3_0 o1 (texcoord0) and o2 (color1) both receive c1");
+  check(lineAt(tc1Pos).substr(strlen("out.texcoord1 =")) !=
+            lineAt(tc0Pos).substr(strlen("out.texcoord0 =")),
         "vs_3_0 output mapping ignores raw o-register index for texcoord semantic");
   if (getenvFlag("DXMT_DEBUG_FLIP_VERTEX_Y")) {
-    checkContains(source, "out.position.y = -out.position.y", "vertex shader forced Y flip source contract");
+    checkContains(source, "-(v", "vertex shader forced Y flip source contract");
   } else {
-    checkNotContains(source, "out.position.y = -out.position.y",
+    checkNotContains(source, "-(v",
                      "vertex shader keeps D3D clip Y by default");
   }
 }

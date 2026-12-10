@@ -7,7 +7,7 @@ tags: [d3d9, shader, ir, msl, air, metallib, d3dbc, unified-backend]
 
 # Unified IrModule Runtime Absorption & Dual MSL/AIR Backends
 
-Status: Proposed specification (`R-CORE-SHADER-13.1` – `R-CORE-SHADER-13.10`)
+Status: Implemented specification (`R-CORE-SHADER-13.1` – `R-CORE-SHADER-13.10`)
 Companions: [requirements.md](requirements.md), [spec.md](spec.md), [ir_air_spec.md](ir_air_spec.md), [d3dbc_batch_gate_spec.md](d3dbc_batch_gate_spec.md)
 
 ## 1. Purpose, Scope, and Single-IR Architecture
@@ -15,7 +15,7 @@ Companions: [requirements.md](requirements.md), [spec.md](spec.md), [ir_air_spec
 `dxmt9` currently translates D3DBC bytecode through two diverging shader IR
 paths:
 
-1. **Legacy runtime MSL path (`dxmt9_shader_metal_ir.cpp` + `dxmt9_shader_ir_opt.cpp`)**:
+1. **Former legacy runtime MSL path (retired in Wave 4)**:
    owns production runtime ABI knobs (`ShaderSourceContext`: `argbufHybrid`,
    `argbufResourceArray`, fragment `fog`/`alphaTest` tails, `clipPlanes`,
    `fetch4`, `x8AlphaOneTextureMask`, `sampledDepthTextureMask`, `samplerLodBias`,
@@ -290,9 +290,9 @@ pure IR->IR pass invoked **after** `verifyIr()` + `optimizeSsaIr()` +
 | Wave | Scope | Exit Gate |
 |---|---|---|
 | **Wave 1: Core IR Completion** | Structured `LoopNode`/`aL`/`BREAK*`, decoder-inlined `CALL*`/`RET`, `SETP`/`p0`, complete SM 1.x (`PHASE`, coissue, modifiers, `r0`, `TEXCOORD`, `TEXDEPTH`, `TEXBEM*`, `TEXREG2*`, `TEXM3x*`) in `lowerD3dbcToSsaIr`; two-pass loop `Phi` in AIR | `dxmt9-shader-corpus-air-diff` hits `225/225` and SFIV `dxmt9-shader-air-batch-gate` reaches `450/450` with `0` GPU/VM mismatches |
-| **Wave 2: `lowerRuntimeAbi` + `emitRuntimeMsl` Shadow Parity** | Implement `IrAbiContract`, new ABI IR nodes, and `lowerRuntimeAbi(IrModule&, ShaderSourceContext&)`; build `emitRuntimeMsl(const IrModule&)` and validate MSL AST/GPU parity against `dxmt9_shader_metal_ir.cpp` across all context permutations (direct, `argbufHybrid`, `argbufResourceArray`, `function_constant`, `clipPlanes`, `fog`, `alphaTest`, `fetch4`, `x8AlphaOne`, `StageIn` vs `RawBufferPull`) | Differential unit + synthetic GPU suite (`0` pixel diffs between legacy MSL and `emitRuntimeMsl` on all ABI permutations); `DXMT9_SHADER_UNIFIED_MSL` canary |
+| **Wave 2: `lowerRuntimeAbi` + `emitRuntimeMsl` Shadow Parity** | Implement `IrAbiContract`, new ABI IR nodes, and `lowerRuntimeAbi(IrModule&, ShaderSourceContext&)`; build `emitRuntimeMsl(const IrModule&)` and validate MSL AST/GPU parity against the legacy runtime MSL translator across all context permutations (direct, `argbufHybrid`, `argbufResourceArray`, `function_constant`, `clipPlanes`, `fog`, `alphaTest`, `fetch4`, `x8AlphaOne`, `StageIn` vs `RawBufferPull`) | Differential unit + synthetic GPU suite (`0` pixel diffs between legacy MSL and `emitRuntimeMsl` on all ABI permutations); `DXMT9_SHADER_UNIFIED_MSL` canary |
 | **Wave 3: AIR Runtime ABI Parity & Wild Qualification** | Implement full `IrAbiContract` lowering in `emitSsaIrToMetallib` (incl. `buffer(30)` argbuf, `buffer(4)`/`buffer(5)` volatiles, `[[function_constant(0..2)]]`, `[[clip_distance]]`, `Fetch4`, `[[sample_mask]]`); cut runtime MSL to `emitRuntimeMsl` and test AIR parity on full ABI diff matrix + wild 3DMark05/06 & SFIV benchmark lanes | `dxmt9-shader-air-runtime-abi-spec`, `dxmt9-shader-dual-backend-prop-spec`, offline batch gates (`0` mismatches), and wild 3DMark05 + SFIV A/B green |
-| **Wave 4: Legacy Retirement** | Delete legacy runtime MSL translator (`src/dxmt9/dxmt9_shader_metal_ir.cpp`) and legacy IR optimizer (`src/dxmt9/dxmt9_shader_ir_opt.cpp`), remove transitional shadow flags, update specs/gaps | Single `IrModule` pipeline in `src/dxmt9/`; native + conformance + batch gate tests green; `git diff --check` clean |
+| **Wave 4: Legacy Retirement** | Delete the legacy runtime MSL translator and legacy IR optimizer files, remove transitional shadow and IR-opt flags, update specs/gaps | Single `IrModule` pipeline in `src/dxmt9/`; native + conformance + batch gate tests green; `git diff --check` clean |
 
 ### 5.1 Traceability to Requirements (`R-CORE-SHADER-13.*`)
 
@@ -305,6 +305,6 @@ pure IR->IR pass invoked **after** `verifyIr()` + `optimizeSsaIr()` +
 | `R-CORE-SHADER-13.5` | §2.1, §2.2, §3.3 | `Fetch4`, `x8AlphaOne`, `sampledDepth`, `SamplerLodBias` (`buffer(4)`), debug probes, `[[sample_mask]]` tests |
 | `R-CORE-SHADER-13.6` | §2.3 | `LoopNode`/`aL`/`BREAK*`, two-pass AIR `Phi` backedges, decoder-inlined `CALL*`/`RET`, `SETP`/`p0` tests |
 | `R-CORE-SHADER-13.7` | §2.4 | Complete SM 1.x (`vs_1_1`, `ps_1_1..1_4`, `PHASE`, coissue, modifiers, `r0`, legacy texture opcodes) -> `225/225` corpus |
-| `R-CORE-SHADER-13.8` | §3, §4.1 | `emitRuntimeMsl` shadow parity against `dxmt9_shader_metal_ir.cpp` across ABI matrix |
+| `R-CORE-SHADER-13.8` | §3, §4.1 | `emitRuntimeMsl` parity against legacy runtime MSL across ABI matrix |
 | `R-CORE-SHADER-13.9` | §4.2, §4.3 | Dual MSL vs AIR equivalence across full `ShaderSourceContext` ABI matrix + cache isolation (`ShaderDualBackendCache.tla`) |
-| `R-CORE-SHADER-13.10` | §5 (Waves 1–4) | Phased cutover + retirement of `dxmt9_shader_metal_ir.cpp` / `dxmt9_shader_ir_opt.cpp` without regression |
+| `R-CORE-SHADER-13.10` | §5 (Waves 1–4) | Phased cutover + retirement of legacy runtime MSL translator & IR optimizer without regression |

@@ -171,7 +171,7 @@ For opcodes where the HLSL frontend cannot exercise the instruction directly, ra
 D3DBC hex blobs (`[pixel shader d3dbc-hex]`) may be used.
 
 **R-TEST-1.5** Each opcode listed in R-TEST-1.3 that is not yet implemented in
-`translateSpirvToMsl()` must have a corresponding `.shader_test` file committed
+`lowerD3dbcToSsaIr()` / `emitRuntimeMsl()` must have a corresponding `.shader_test` file committed
 *before* the implementation. Tests are written first, failing, then the opcode is
 implemented until the relevant transform unit tests pass. If the opcode has
 GPU-visible behaviour that source or descriptor inspection cannot prove, a runtime

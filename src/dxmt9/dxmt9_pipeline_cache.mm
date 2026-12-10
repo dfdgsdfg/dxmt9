@@ -15,7 +15,7 @@
 #include "dxmt9_resource_pool.hpp"
 #include "dxmt9_shader_air_emitter.hpp"
 #include "dxmt9_shader_decoder.hpp"
-#include "dxmt9_shader_ir_opt.hpp"
+#include "dxmt9_shader_runtime_abi.hpp"
 #include "dxmt9_shader_sources.hpp"
 #include "dxmt9_shader_ssa_ir.hpp"
 #include "util/log/log.hpp"
@@ -1256,7 +1256,6 @@ Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
     }
   }
 
-  shaderSource.enableIrOpt = true;
   shaderSource.useFunctionConstants = !key.tileFfpMode && !key.tileFfpBaseColor;
   {
     auto isHalfSafeColorFormat = [](u32 fmt) noexcept -> bool {
@@ -1419,11 +1418,7 @@ Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
   std::optional<air::AirEmitResult> airVsResult;
   std::optional<air::AirEmitResult> airFsResult;
   if (shaders::useAirShaderBackend() && !key.tileFfpMode && !key.tileFfpBaseColor &&
-      !key.fragmentlessDepthOnly && !key.argbufHybridMode && !key.fogActive &&
-      !key.alphaTestActive && !key.samplerLodBias && !key.alphaToCoverage &&
-      !key.multisampleMaskActive && key.x8AlphaOneTextureMask == 0u &&
-      key.fetch4SamplerMask == 0u && !key.clipPlanes && shaderSource.clipPlaneMask == 0u &&
-      shaderSource.useStageInVertexFetch &&
+      !key.fragmentlessDepthOnly &&
       shaderSource.vertexShader.kind == core::ShaderRef::Kind::Bytecode &&
       shaderSource.pixelShader.kind == core::ShaderRef::Kind::Bytecode) {
     auto vsDec = translator::detail_::translateD3DBytecodeToSpirv(
@@ -1435,6 +1430,11 @@ Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
     if (ir::verifyIr(vsIr).ok && ir::verifyIr(fsIr).ok) {
       ir::optimizeSsaIr(vsIr);
       ir::optimizeSsaIr(fsIr);
+      // Direct AIR specializes statically per key without MTLFunctionConstants.
+      auto airShaderSource = shaderSource;
+      airShaderSource.useFunctionConstants = false;
+      ir::lowerRuntimeAbi(vsIr, &vsDec, airShaderSource);
+      ir::lowerRuntimeAbi(fsIr, &fsDec, airShaderSource);
       auto vsAir = air::emitSsaIrToMetallib(
           vsIr, {.abiMode = air::AirAbiMode::RuntimeDirect});
       auto fsAir = air::emitSsaIrToMetallib(

@@ -18,9 +18,11 @@
 #include <vector>
 
 // D3D9 bytecode → SpirvModule decoding layer. Token unpacking, opcode tables,
-// per-module analysis passes, and the streaming bytecode parser. The Metal IR
-// half (dxmt9_shader_metal_ir.cpp) consumes everything declared in
-// dxmt9_shader_decoder.hpp; nothing in this TU emits MSL source text.
+// per-module analysis passes, and the streaming bytecode parser. The unified IR
+// pipeline (dxmt9_shader_ssa_ir.cpp / dxmt9_shader_runtime_abi.cpp /
+// dxmt9_shader_runtime_msl.cpp / dxmt9_shader_translator.cpp) consumes
+// everything declared in dxmt9_shader_decoder.hpp; nothing in this TU emits
+// MSL source text.
 
 namespace dxmt9::translator::detail_ {
 
@@ -1559,8 +1561,8 @@ SpirvModule translateD3DBytecodeToSpirv(const ShaderRef& shader,
       // `dcl_tangent v3` in a binary whose vertex declaration legitimately
       // describes a tangent stream still cannot be lowered (no Metal
       // attribute mapping). Reject only on the vertex-input side; FOG /
-      // DEPTH on vertex-OUTPUT TexCoordOut (lowered by dxmt9_shader_metal_ir
-      // via `vertexOutputMapping`) and pixel-INPUT semantics (carry the
+      // DEPTH on vertex-OUTPUT TexCoordOut (lowered by the SSA IR layer
+      // via vertex output semantic mapping) and pixel-INPUT semantics (carry the
       // VS->PS fog factor as TEXCOORD) must keep flowing.
       if (module.stage == D3DShaderStage::Vertex && dst.kind == D3DRegisterKind::Input) {
         const u32 usage = (instruction.operands[0] & kD3DSP_DCL_USAGE_MASK) >> kD3DSP_DCL_USAGE_SHIFT;

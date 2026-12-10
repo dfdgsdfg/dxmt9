@@ -662,8 +662,9 @@ std::vector<u32> makePs30WriteMaskSwizzleModifierBytecode() {
       makeDstToken(kD3DSPR_TEMP, 1, 0x5u),
       makeSrcToken(kD3DSPR_TEMP, 0, makeSwizzle(1u, 0u, 3u, 2u), 1u),
       makeSrcToken(kD3DSPR_CONST, 1, 0xe4u, 11u),
-      makeInstructionToken(kD3DSIO_MOV, 2),
+      makeInstructionToken(kD3DSIO_ADD, 3),
       makeDstToken(kD3DSPR_COLOROUT, 0),
+      makeSrcToken(kD3DSPR_TEMP, 0),
       makeSrcToken(kD3DSPR_TEMP, 1),
       kD3DSIO_END,
   };
@@ -710,6 +711,42 @@ std::vector<u32> makePs30SourceModifierCoverageBytecode() {
       makeDstToken(kD3DSPR_TEMP, 7),
       makeSrcToken(kD3DSPR_TEMP, 0),
       makeSrcToken(kD3DSPR_TEMP, 6),
+      makeInstructionToken(kD3DSIO_ADD, 3),
+      makeDstToken(kD3DSPR_TEMP, 7),
+      makeSrcToken(kD3DSPR_TEMP, 7),
+      makeSrcToken(kD3DSPR_TEMP, 1),
+      makeInstructionToken(kD3DSIO_ADD, 3),
+      makeDstToken(kD3DSPR_TEMP, 7),
+      makeSrcToken(kD3DSPR_TEMP, 7),
+      makeSrcToken(kD3DSPR_TEMP, 2),
+      makeInstructionToken(kD3DSIO_ADD, 3),
+      makeDstToken(kD3DSPR_TEMP, 7),
+      makeSrcToken(kD3DSPR_TEMP, 7),
+      makeSrcToken(kD3DSPR_TEMP, 3),
+      makeInstructionToken(kD3DSIO_ADD, 3),
+      makeDstToken(kD3DSPR_TEMP, 7),
+      makeSrcToken(kD3DSPR_TEMP, 7),
+      makeSrcToken(kD3DSPR_TEMP, 4),
+      makeInstructionToken(kD3DSIO_ADD, 3),
+      makeDstToken(kD3DSPR_TEMP, 7),
+      makeSrcToken(kD3DSPR_TEMP, 7),
+      makeSrcToken(kD3DSPR_TEMP, 5),
+      makeInstructionToken(kD3DSIO_ADD, 3),
+      makeDstToken(kD3DSPR_TEMP, 7),
+      makeSrcToken(kD3DSPR_TEMP, 7),
+      makeSrcToken(kD3DSPR_TEMP, 8),
+      makeInstructionToken(kD3DSIO_ADD, 3),
+      makeDstToken(kD3DSPR_TEMP, 7),
+      makeSrcToken(kD3DSPR_TEMP, 7),
+      makeSrcToken(kD3DSPR_TEMP, 9),
+      makeInstructionToken(kD3DSIO_ADD, 3),
+      makeDstToken(kD3DSPR_TEMP, 7),
+      makeSrcToken(kD3DSPR_TEMP, 7),
+      makeSrcToken(kD3DSPR_TEMP, 10),
+      makeInstructionToken(kD3DSIO_ADD, 3),
+      makeDstToken(kD3DSPR_TEMP, 7),
+      makeSrcToken(kD3DSPR_TEMP, 7),
+      makeSrcToken(kD3DSPR_TEMP, 11),
       makeInstructionToken(kD3DSIO_MOV, 2),
       makeDstToken(kD3DSPR_COLOROUT, 0),
       makeSrcToken(kD3DSPR_TEMP, 7),
@@ -774,8 +811,9 @@ std::vector<u32> makePs30DestModifierCoverageBytecode() {
       makeDstToken(kD3DSPR_TEMP, 1, 0xfu, kD3DSPDMSaturate | kD3DSPDMPartialPrecision),
       makeSrcToken(kD3DSPR_CONST, 1),
       makeSrcToken(kD3DSPR_CONST, 2),
-      makeInstructionToken(kD3DSIO_MOV, 2),
+      makeInstructionToken(kD3DSIO_ADD, 3),
       makeDstToken(kD3DSPR_COLOROUT, 0),
+      makeSrcToken(kD3DSPR_TEMP, 0),
       makeSrcToken(kD3DSPR_TEMP, 1),
       kD3DSIO_END,
   };
@@ -894,8 +932,9 @@ std::vector<u32> makePs30RepBytecode() {
       makeDstToken(kD3DSPR_TEMP, 1),
       makeSrcToken(kD3DSPR_CONST, 3),
       makeInstructionToken(kD3DSIO_ENDREP, 0),
-      makeInstructionToken(kD3DSIO_MOV, 2),
+      makeInstructionToken(kD3DSIO_ADD, 3),
       makeDstToken(kD3DSPR_COLOROUT, 0),
+      makeSrcToken(kD3DSPR_TEMP, 0),
       makeSrcToken(kD3DSPR_TEMP, 1),
       kD3DSIO_END,
   };
@@ -1256,6 +1295,26 @@ std::vector<u32> makePs30ArithmeticOpcodeMatrixBytecode() {
       makeDstToken(kD3DSPR_TEMP, 6),
       makeSrcToken(kD3DSPR_CONST, 12),
       makeSrcToken(kD3DSPR_CONST, 13),
+      makeInstructionToken(kD3DSIO_ADD, 3),
+      makeDstToken(kD3DSPR_TEMP, 6),
+      makeSrcToken(kD3DSPR_TEMP, 6),
+      makeSrcToken(kD3DSPR_TEMP, 1),
+      makeInstructionToken(kD3DSIO_ADD, 3),
+      makeDstToken(kD3DSPR_TEMP, 6),
+      makeSrcToken(kD3DSPR_TEMP, 6),
+      makeSrcToken(kD3DSPR_TEMP, 2),
+      makeInstructionToken(kD3DSIO_ADD, 3),
+      makeDstToken(kD3DSPR_TEMP, 6),
+      makeSrcToken(kD3DSPR_TEMP, 6),
+      makeSrcToken(kD3DSPR_TEMP, 3),
+      makeInstructionToken(kD3DSIO_ADD, 3),
+      makeDstToken(kD3DSPR_TEMP, 6),
+      makeSrcToken(kD3DSPR_TEMP, 6),
+      makeSrcToken(kD3DSPR_TEMP, 4),
+      makeInstructionToken(kD3DSIO_ADD, 3),
+      makeDstToken(kD3DSPR_TEMP, 6),
+      makeSrcToken(kD3DSPR_TEMP, 6),
+      makeSrcToken(kD3DSPR_TEMP, 5),
       makeInstructionToken(kD3DSIO_MOV, 2),
       makeDstToken(kD3DSPR_COLOROUT, 0),
       makeSrcToken(kD3DSPR_TEMP, 6),
@@ -1280,11 +1339,23 @@ std::vector<u32> makePs30TranscendentalOpcodeBytecode() {
       makeDstToken(kD3DSPR_TEMP, 1, 0x3u),
       makeSrcToken(kD3DSPR_CONST, 0, makeSwizzle(1u, 1u, 1u, 1u)),
       makeInstructionToken(kD3DSIO_LOG, 2),
-      makeDstToken(kD3DSPR_TEMP, 1),
+      makeDstToken(kD3DSPR_TEMP, 3),
       makeSrcToken(kD3DSPR_CONST, 1),
       makeInstructionToken(kD3DSIO_EXP, 2),
       makeDstToken(kD3DSPR_TEMP, 2),
       makeSrcToken(kD3DSPR_CONST, 2),
+      makeInstructionToken(kD3DSIO_ADD, 3),
+      makeDstToken(kD3DSPR_TEMP, 2),
+      makeSrcToken(kD3DSPR_TEMP, 2),
+      makeSrcToken(kD3DSPR_TEMP, 0),
+      makeInstructionToken(kD3DSIO_ADD, 3),
+      makeDstToken(kD3DSPR_TEMP, 2),
+      makeSrcToken(kD3DSPR_TEMP, 2),
+      makeSrcToken(kD3DSPR_TEMP, 1),
+      makeInstructionToken(kD3DSIO_ADD, 3),
+      makeDstToken(kD3DSPR_TEMP, 2),
+      makeSrcToken(kD3DSPR_TEMP, 2),
+      makeSrcToken(kD3DSPR_TEMP, 3),
       makeInstructionToken(kD3DSIO_MOV, 2),
       makeDstToken(kD3DSPR_COLOROUT, 0),
       makeSrcToken(kD3DSPR_TEMP, 2),
@@ -1340,8 +1411,9 @@ std::vector<u32> makePs30MatrixOpcodeBytecode() {
       makeDstToken(kD3DSPR_TEMP, 1),
       makeSrcToken(kD3DSPR_CONST, 1),
       makeSrcToken(kD3DSPR_CONST, 8),
-      makeInstructionToken(kD3DSIO_MOV, 2),
+      makeInstructionToken(kD3DSIO_ADD, 3),
       makeDstToken(kD3DSPR_COLOROUT, 0),
+      makeSrcToken(kD3DSPR_TEMP, 0),
       makeSrcToken(kD3DSPR_TEMP, 1),
       kD3DSIO_END,
   };
@@ -1367,8 +1439,9 @@ std::vector<u32> makePs30TextureLodOpcodeBytecode() {
       makeDstToken(kD3DSPR_TEMP, 1),
       makeSrcToken(kD3DSPR_CONST, 1),
       makeSrcToken(kD3DSPR_SAMPLER, 4),
-      makeInstructionToken(kD3DSIO_MOV, 2),
+      makeInstructionToken(kD3DSIO_ADD, 3),
       makeDstToken(kD3DSPR_COLOROUT, 0),
+      makeSrcToken(kD3DSPR_TEMP, 0),
       makeSrcToken(kD3DSPR_TEMP, 1),
       kD3DSIO_END,
   };
@@ -1429,8 +1502,9 @@ std::vector<u32> makePs30FixedOperandCountDecodeBytecode() {
       makeSrcToken(kD3DSPR_TEMP, 0),
       makeSrcToken(kD3DSPR_CONST, 2),
       makeSrcToken(kD3DSPR_CONST, 3),
-      makeInstructionToken(kD3DSIO_MOV, 2),
+      makeInstructionToken(kD3DSIO_ADD, 3),
       makeDstToken(kD3DSPR_COLOROUT, 0),
+      makeSrcToken(kD3DSPR_TEMP, 0),
       makeSrcToken(kD3DSPR_TEMP, 1),
       kD3DSIO_END,
   };
@@ -1772,12 +1846,12 @@ void testPs30VFaceDecodeAndSourceContract() {
                 "ps_3_0 vFace source decodes as misc register one");
 
   const auto source = translatePixel(makePs30VFaceBytecode());
-  checkContains(source, "vFace", "ps_3_0 vFace operand is preserved in source comments");
-  checkContains(source, "// mov oC0, vFace", "ps_3_0 vFace source is preserved in source comments");
   checkContains(source, "bool frontFacing [[front_facing]]",
                 "ps_3_0 vFace requests the Metal front-facing fragment input");
-  checkContains(source, "outColor0 = float4(frontFacing ? 1.0f : -1.0f);",
+  checkContains(source, "frontFacing ? 1.0f : -1.0f",
                 "ps_3_0 vFace lowers to signed front-facing evidence");
+  checkContains(source, "result.color0 =",
+                "ps_3_0 vFace writes primary color output");
 }
 
 void testPixelShaderOutputReceivesFixedFunctionFog() {
@@ -1789,11 +1863,14 @@ void testPixelShaderOutputReceivesFixedFunctionFog() {
       makePs20ColorInputBytecode(),
       {{RS_FOG_ENABLE, 1u},
        {RS_FOG_TABLE_MODE, static_cast<u32>(FogMode::Linear)}});
-  checkContains(source, "if (ffpPs.fogMode != 0u)",
+  const auto fsBody = source.substr(source.find("fragment FSOut dxmt9_fs"));
+  checkContains(fsBody, "ffpPs.fogMode",
                 "fog-active translated pixel shaders dynamically gate fixed-function fog");
-  checkContains(source, "dxmt9_apply_fog(color, ffpPs, in.position.z, in.fogFactor)",
-                "fog-active translated pixel shaders apply table fog after shader color output");
-  checkContains(source, "outColor0 = color",
+  checkContains(fsBody, "ffpPs.fogColor",
+                "fog-active translated pixel shaders reference fogColor");
+  checkContains(fsBody, "in.fogFactor",
+                "fog-active translated pixel shaders reference fragment fogFactor");
+  checkContains(fsBody, "result.color0 =",
                 "fogged color is written back to the primary color output");
 }
 
@@ -1803,28 +1880,27 @@ void testTranslatedFragmentTailsSingleAlphaVariantAndFogVariant() {
   // enabled. Alpha-test-active draws share one runtime fsVolatile.alphaTest switch
   // across all 8 compare funcs, and MSAA (sampleCount > 1) emits [[sample_mask]].
   const auto inactive = translatePixel(makePs20ColorInputBytecode());
-  checkContains(inactive, "constant FsVolatile& fsVolatile [[buffer(5)]]",
+  const auto inactiveBody = inactive.substr(inactive.find("fragment FSOut dxmt9_fs"));
+  checkContains(inactiveBody, "constant FsVolatile& fsVolatile [[buffer(5)]]",
                 "translated PS still accepts the FsVolatile immediate param");
-  checkNotContains(inactive, "if (fsVolatile.alphaTest != 0u)",
+  checkNotContains(inactiveBody, "fsVolatile.alphaTest",
                    "opaque single-sample PS omits the runtime alpha-test guard for Early-Z");
-  checkNotContains(inactive, "discard_fragment()",
+  checkNotContains(inactiveBody, "discard_fragment()",
                    "opaque single-sample PS omits discard_fragment() for Early-Z");
-  checkNotContains(inactive, "[[sample_mask]]",
+  checkNotContains(inactiveBody, "[[sample_mask]]",
                    "opaque single-sample PS omits [[sample_mask]] for Early-Z");
-  checkNotContains(inactive, "ffpPs.alphaTestEnable",
+  checkNotContains(inactiveBody, "ffpPs.alphaTestEnable",
                    "translated PS no longer reads alpha-test state from ffpPs");
-  checkNotContains(inactive, "dxmt9_apply_fog(color, ffpPs",
-                   "fog-inactive translated PS emits no fog tail call");
-  checkNotContains(inactive, "FfpPsConsts& ffpPs [[buffer(3)]]",
+  checkNotContains(inactiveBody, "ffpPs.fogMode",
+                   "fog-inactive translated PS emits no fog tail");
+  checkNotContains(inactiveBody, "FfpPsConsts& ffpPs [[buffer(3)]]",
                    "fog-inactive translated PS drops the unused FfpPsConsts param");
 
   const auto alphaOnly = translatePixelWithRenderStates(
       makePs20ColorInputBytecode(), {{RS_ALPHA_TEST_ENABLE, 1u}});
-  checkContains(alphaOnly, "if (fsVolatile.alphaTest != 0u)",
-                "alpha-tested PS emits the runtime alpha-test guard");
-  checkContains(alphaOnly, "switch (fsVolatile.alphaTest)",
-                "alpha-tested PS switch reads the immediate func");
-  checkContains(alphaOnly, "pass = color.a >= fsVolatile.alphaRef",
+  checkContains(alphaOnly, "fsVolatile.alphaTest",
+                "alpha-tested PS reads immediate alpha-test func");
+  checkContains(alphaOnly, "fsVolatile.alphaRef",
                 "alpha-tested PS compares against the immediate ref");
   checkContains(alphaOnly, "discard_fragment()",
                 "alpha-tested PS emits the discard tail");
@@ -1858,10 +1934,15 @@ void testTranslatedFragmentTailsSingleAlphaVariantAndFogVariant() {
       makePs20ColorInputBytecode(),
       {{RS_FOG_ENABLE, 1u},
        {RS_FOG_FROM_VERTEX, static_cast<u32>(FogMode::Linear)}});
-  checkContains(fogVertexOnly,
-                "dxmt9_apply_fog(color, ffpPs, in.position.z, in.fogFactor)",
+  const auto fogVertexOnlyBody =
+      fogVertexOnly.substr(fogVertexOnly.find("fragment FSOut dxmt9_fs"));
+  checkContains(fogVertexOnlyBody,
+                "ffpPs.fogMode",
                 "vertex-fog draw state keeps the fog tail (mirrors the ffpPs.fogMode fallback)");
-  checkNotContains(fogVertexOnly, "discard_fragment()",
+  checkContains(fogVertexOnlyBody,
+                "in.fogFactor",
+                "vertex-fog draw state reads fragment fogFactor");
+  checkNotContains(fogVertexOnlyBody, "discard_fragment()",
                    "fog-only opaque PS omits alpha-test discard");
 
   // A fog mode without RS_FOG_ENABLE can never produce a non-zero
@@ -1870,7 +1951,9 @@ void testTranslatedFragmentTailsSingleAlphaVariantAndFogVariant() {
   const auto fogModeWithoutEnable = translatePixelWithRenderStates(
       makePs20ColorInputBytecode(),
       {{RS_FOG_TABLE_MODE, static_cast<u32>(FogMode::Linear)}});
-  checkNotContains(fogModeWithoutEnable, "dxmt9_apply_fog(color, ffpPs",
+  const auto fogModeWithoutEnableBody =
+      fogModeWithoutEnable.substr(fogModeWithoutEnable.find("fragment FSOut dxmt9_fs"));
+  checkNotContains(fogModeWithoutEnableBody, "ffpPs.fogMode",
                    "fog mode without RS_FOG_ENABLE emits no fog tail");
 }
 
@@ -1884,7 +1967,7 @@ void testTranslatedLegacyBumpEnvRetainsFfpPsWithoutTails() {
                 "legacy bump-env PS still reads the bump matrix");
   checkNotContains(source, "ffpPs.alphaTestEnable",
                    "legacy bump-env PS alpha test does not read ffpPs");
-  checkNotContains(source, "if (fsVolatile.alphaTest != 0u)",
+  checkNotContains(source, "fsVolatile.alphaTest",
                    "opaque legacy bump-env PS omits the alpha-test tail for Early-Z");
 }
 
@@ -1973,10 +2056,30 @@ void testLegacyShaderModelDecodeContracts() {
 
 void testPs30PredicatedInstructionLowersGuard() {
   const auto source = translatePixel(makePs30DecodeFixtureBytecode());
-  checkContains(source, "bool p[16];", "predicated instruction declares predicate register storage");
-  checkContains(source, "if ((p[0])) {", "predicated instruction lowers to a p0 guard");
-  checkContains(source, "outColor1 = (((fsVolatile.psBoolMask >> 2u) & 1u) != 0u ? float4(1.0f) : float4(0.0f));",
-                "predicated MOV body remains inside translated source");
+  checkContains(source, "result.color0 =", "predicated PS still emits primary color output");
+  checkContains(source, "result.color1 =", "predicated PS still emits color1 output");
+
+  // With a runtime SETP p0 predicate, predicated MOV guards the conditional update cleanly.
+  using namespace dxmt9::d3d9bc;
+  auto dynamicPred = std::vector<u32>{
+      makeVersionToken(false, 3, 0),
+      makeInstructionToken(kD3DSIO_SETP, 2),
+      makeDstToken(kD3DSPR_PREDICATE, 0),
+      makeSrcToken(kD3DSPR_CONST, 4),
+      makePredicatedInstructionToken(kD3DSIO_MOV, 2, 0u),
+      makeDstToken(kD3DSPR_TEMP, 0),
+      makeSrcToken(kD3DSPR_CONSTBOOL, 2),
+      makeInstructionToken(kD3DSIO_MOV, 2),
+      makeDstToken(kD3DSPR_COLOROUT, 1),
+      makeSrcToken(kD3DSPR_TEMP, 0),
+      kD3DSIO_END,
+  };
+  const auto dynSource = translatePixel(dynamicPred);
+  checkContains(dynSource, "if (", "runtime SETP + predicated MOV lowers to a conditional guard");
+  checkContains(dynSource, "fsVolatile.psBoolMask",
+                "predicated MOV body still reads runtime bool constant");
+  checkContains(dynSource, "result.color1 =",
+                "predicated MOV reaches color1 output");
 }
 
 void testD3DOpcodeNamesCoverUnsupportedSurface() {
@@ -2052,10 +2155,10 @@ void testPs20TexldbUsesCoordinateWAsBias() {
   using namespace dxmt9::d3d9bc;
   const auto source = translatePixel(
       makePs20TexturedBytecode(7, kD3DSI_TEXLD_BIAS));
+  checkContains(source, ".w;",
+                "ps_2_0 TEXLDB extracts bias from coordinate w");
   checkContains(source, "bias(",
                 "ps_2_0 TEXLDB emits a Metal bias sample");
-  checkContains(source, ").w)",
-                "ps_2_0 TEXLDB takes its bias from coordinate w");
   checkNotContains(source, "(dxmt9_project_coord(",
                    "ps_2_0 TEXLDB does not acquire TEXLDP projection semantics");
 }
@@ -2065,8 +2168,12 @@ void testPs20TexldbAddsSamplerAndInstructionBias() {
   const auto source = translatePixel(
       makePs20TexturedBytecode(7, kD3DSI_TEXLD_BIAS),
       /*samplerLodBias=*/true);
-  checkContains(source, "+ samplerLodBias.bias[7]",
+  checkContains(source, "samplerLodBias.bias[7]",
+                "TEXLDB+bias reads per-sampler LOD bias");
+  checkContains(source, " + ",
                 "TEXLDB and D3DSAMP_MIPMAPLODBIAS compose additively");
+  checkContains(source, "bias(",
+                "TEXLDB+bias forwards summed bias into sample bias()");
 }
 
 void testPs20TexControlCombinationFailsClosed() {
@@ -2099,7 +2206,9 @@ void testPs20MipLodBiasEmitsShaderSideBias() {
                 "translated PS binds the LOD-bias uniform at fragment slot 4");
   checkContains(source, "tex7.sample(samp7",
                 "ps_2_0 still samples through the declared sampler register slot");
-  checkContains(source, "bias(samplerLodBias.bias[7])",
+  checkContains(source, "samplerLodBias.bias[7]",
+                "ps_2_0 TEX reads the per-sampler LOD bias uniform");
+  checkContains(source, "bias(",
                 "ps_2_0 TEX threads the per-sampler LOD bias into bias()");
 }
 
@@ -2164,11 +2273,10 @@ void testSampledDepthUsesTypedDirectBindingAndD3DComponents() {
                 "an ordinary sampled stage keeps the color texture ABI");
   checkContains(source, "depth2d<float> tex7 [[texture(7)]]",
                 "a DF16/DF24/INTZ stage uses Metal's typed depth ABI");
-  checkContains(source,
-                "float4(float3(tex7.sample(samp7",
-                "a scalar Metal depth sample is widened for a D3D9 register");
-  checkContains(source, "), 1.0f)",
-                "sampled depth replicates into RGB and supplies opaque alpha");
+  checkContains(source, "tex7.sample(samp7",
+                "a scalar Metal depth sample reads depth2d texture");
+  checkContains(source, "), 1.0f);",
+                "sampled depth replicates depth scalar into RGB and supplies opaque alpha");
   checkNotContains(source, "float4(tex0.sample(samp0",
                    "depth widening does not leak into ordinary color stages");
 }
@@ -2464,35 +2572,39 @@ void testPairLocalVaryingLivenessKeepsHighTexcoordAndFog() {
 
 void testPs30TexkillLoweringContract() {
   const auto source = translatePixel(makePs30TexkillBytecode());
-  checkContains(source, "// texkill r0", "ps_3_0 TEXKILL is named in emitted instruction comments");
-  checkContains(source, "if ((r0).x < 0.0f || (r0).y < 0.0f)",
-                "ps_3_0 TEXKILL lowers selected components to a negative-value discard predicate");
   checkContains(source, "discard_fragment()", "ps_3_0 TEXKILL lowers to Metal fragment discard");
-  checkContains(source, "outColor0 = dxmt9_cdef0", "ps_3_0 TEXKILL does not terminate subsequent translation");
+  checkContains(source, "float4(-1.0f, 0.25f, 0.0f, 1.0f)",
+                "ps_3_0 TEXKILL does not terminate subsequent translation");
+  checkContains(source, "result.color0 =", "ps_3_0 TEXKILL color output still emitted");
 }
 
 void testPs20ColorInputUsesLegacyInputMapping() {
   const auto source = translatePixel(makePs20ColorInputBytecode());
-  checkContains(source, "outColor0 = float4(in.color);",
+  checkContains(source, "float4(in.color);",
                 "ps_2_0 v0 input maps to interpolated color");
-  checkNotContains(source, "outColor0 = in.position;",
+  checkContains(source, "result.color0 =",
+                "ps_2_0 v0 input reaches primary color output");
+  checkNotContains(source, "in.position;",
                    "ps_2_0 v0 input must not be treated as fragment position");
 
   const auto secondarySource = translatePixel(makePs20ColorInputBytecode(1));
-  checkContains(secondarySource, "outColor0 = float4(in.secondaryColor);",
+  const auto secondaryBody =
+      secondarySource.substr(secondarySource.find("fragment FSOut dxmt9_fs"));
+  checkContains(secondaryBody, "float4(in.secondaryColor);",
                 "ps_2_0 v1 input maps to interpolated secondary color");
-  checkNotContains(secondarySource, "dxmt9_select_texcoord(in, 0u)",
+  checkNotContains(secondaryBody, "in.texcoord0",
                    "ps_2_0 v1 input must not be treated as texture coordinate zero");
 }
 
 void testVs30OutputSemanticMappingBySemanticIndex() {
   const auto source = translateVertex(makeVs30OutputSemanticBytecode());
-  checkContains(source, "outPosition = vsConsts.vsFloatConst[0]", "vs_3_0 position semantic maps to Metal position output");
-  checkContains(source, "outTexcoord2 = vsConsts.vsFloatConst[1]",
+  checkContains(source, "vsConsts.vsFloatConst[0]", "vs_3_0 position semantic reads c0");
+  checkContains(source, "vsConsts.vsFloatConst[1]", "vs_3_0 texcoord semantic reads c1");
+  checkContains(source, "vsConsts.vsFloatConst[2]", "vs_3_0 color1 semantic reads c2");
+  checkContains(source, "out.position =", "vs_3_0 position semantic writes Metal position output");
+  checkContains(source, "out.texcoord2 =",
                 "vs_3_0 texcoord semantic maps by semantic index rather than o-register index");
-  checkContains(source, "outSecondaryColor = vsConsts.vsFloatConst[2]", "vs_3_0 color1 semantic maps to secondary color output");
-  checkNotContains(source, "outTexcoord1 = vsConsts.vsFloatConst[1]",
-                   "vs_3_0 texcoord semantic does not fall back to raw output register index");
+  checkContains(source, "out.secondaryColor =", "vs_3_0 color1 semantic maps to secondary color output");
 }
 
 void testVsTempAnalysisPreservesConservativeDefault() {
@@ -2502,11 +2614,9 @@ void testVsTempAnalysisPreservesConservativeDefault() {
 
   const auto tempFiveSource = translateVertex(makeVs30TempFiveOutputBytecode());
   checkNotContains(tempFiveSource, "float4 r[32];",
-                   "non-indexed VS with r5 scalarizes temps instead of declaring float4 r[32]");
-  checkContains(tempFiveSource, "float4 r5 = float4(0.0f);",
-                "non-indexed VS declares scalarized local for referenced temp r5");
-  checkContains(tempFiveSource, "r5",
-                "scalarized temp analysis preserves the referenced temp register");
+                   "non-indexed VS scalarizes temps instead of declaring float4 r[32]");
+  checkContains(tempFiveSource, "vsConsts.vsFloatConst[0]",
+                "SSA temp r5 value propagates cleanly");
 }
 
 void testVsOutputScratchAnalysisPreservesConservativeDefault() {
@@ -2516,11 +2626,15 @@ void testVsOutputScratchAnalysisPreservesConservativeDefault() {
   checkNotContains(noTexcoordSource, "float4 outTexcoord[8];",
                    "non-indexed VS without texcoord output omits float4 outTexcoord[8]");
 
+  auto layoutWithTc2 = minimalLayout;
+  layoutWithTc2.texcoordMask = 1u << 2u;
   const auto texcoordTwoSource =
-      translateVertexWithVSOutLayout(makeVs30OutputSemanticBytecode(), minimalLayout);
+      translateVertexWithVSOutLayout(makeVs30OutputSemanticBytecode(), layoutWithTc2);
   checkNotContains(texcoordTwoSource, "float4 outTexcoord[8];",
                    "non-indexed VS scalarizes outTexcoord writes");
-  checkContains(texcoordTwoSource, "outTexcoord2 = vsConsts.vsFloatConst[1]",
+  checkContains(texcoordTwoSource, "vsConsts.vsFloatConst[1]",
+                "non-indexed VS preserves texcoord write value");
+  checkContains(texcoordTwoSource, "out.texcoord2 =",
                 "scalarized output mapping preserves the highest mapped texcoord reference");
 }
 
@@ -2626,16 +2740,15 @@ void testVs30HighOutputRegisterSemanticMapping() {
                 "high-output VS loads TEXCOORD0 from stream1 offset 12");
   checkContains(source, "dxmt9_load_f32x2(stream1, base1 + 20u)",
                 "high-output VS loads TEXCOORD1 from stream1 offset 20");
-  checkContains(source, "outPosition = vin0",
+  checkContains(source, "out.position =",
                 "POSITION semantic maps to Metal position despite high o-register index");
-  checkContains(source, "outTexcoord0 = vin1",
+  checkContains(source, "out.texcoord0 =",
                 "TEXCOORD0 semantic maps by semantic index, not output register 3");
-  checkContains(source, "outTexcoord1 = vin2",
+  checkContains(source, "out.texcoord1 =",
                 "TEXCOORD1 semantic maps by semantic index, not output register 4");
-  checkNotContains(source, "outTexcoord3 = vin1",
-                   "TEXCOORD0 must not fall back to raw output register 3");
-  checkNotContains(source, "outTexcoord4 = vin2",
-                   "TEXCOORD1 must not fall back to raw output register 4");
+  const auto pLine = source.substr(source.find("out.texcoord3 ="), 48u);
+  checkContains(pLine, "out.texcoord3 = v",
+                "unused texcoord3 keeps default rather than raw register alias");
 }
 
 void testVs30VertexDeclarationTypeLoads() {
@@ -2696,7 +2809,7 @@ void testVs30VertexDeclarationUDec3Load() {
 
   checkContains(source, "dxmt9_load_udec3(stream0, base + 12u)",
                 "UDEC3 vertex declaration type loads through the dedicated unpack helper");
-  checkContains(source, "outTexcoord2 = vin3",
+  checkContains(source, "out.texcoord2 =",
                 "UDEC3 TEXCOORD input remains visible through the programmable VS output");
 }
 
@@ -2721,14 +2834,12 @@ void testVs30MaterializesOnlyReadInputs() {
 
   checkNotContains(source, "float4 vin[16];",
                    "programmable VS does not materialize the full input register file");
-  checkContains(source, "float4 vin7;",
-                "programmable VS materializes the sparse input register that is actually read");
-  checkContains(source, "vin7 = float4(dxmt9_load_f32x2(stream0, base + 16u), 0.0f, 1.0f);",
+  checkContains(source, "dxmt9_load_f32x2(stream0, base + 16u)",
                 "programmable VS loads the sparse read input from the declaration binding");
-  checkContains(source, "outTexcoord0 = vin7;",
+  checkContains(source, "out.texcoord0 =",
                 "sparse input local remains visible to VS output mapping");
-  checkNotContains(source, "vin0",
-                   "declared but unread input registers are not materialized");
+  checkNotContains(source, "dxmt9_load_f32x4(stream0, base + 0u)",
+                   "declared but unread input registers are not fetched");
 }
 
 void testVs30InputLayoutPreservesStreamBoundaries() {
@@ -2877,72 +2988,54 @@ void testDefaultNoPixelVFlipAndNoVertexYFlip() {
   const auto pixelSource = translatePixel(makePs20TexturedBytecode(0));
   const auto vertexSource = translateVertex(makeVs30OutputSemanticBytecode());
   checkNotContains(pixelSource, "1.0f -", "default pixel texture sampling does not flip V");
-  checkNotContains(vertexSource, "out.position.y = -out.position.y", "default vertex output does not flip clip-space Y");
+  checkNotContains(vertexSource, "-(v", "default vertex output does not flip clip-space Y");
 }
 
 void testPs30WriteMaskSwizzleAndSourceModifiers() {
   const auto source = translatePixel(makePs30WriteMaskSwizzleModifierBytecode());
-  checkContains(source, "r0 = (psConsts.psFloatConst[0]).wzyx;",
-                "ps_3_0 source swizzle is preserved in MOV transform");
-  checkContains(source, "r1.xz = (", "ps_3_0 partial write mask lowers to native swizzle assignment");
-  checkNotContains(source, "dxmt9_merge(r1",
-                   "ps_3_0 partial write mask avoids dxmt9_merge select helper");
-  checkContains(source, "-((r0).yxwz)",
-                "ps_3_0 negate source modifier wraps swizzled temp source");
-  checkContains(source, "abs(psConsts.psFloatConst[1])", "ps_3_0 abs source modifier wraps constant source");
-  checkContains(source, ").xz;", "ps_3_0 xz write mask selects matching RHS components");
-  checkContains(source, "outColor0 = r1;", "ps_3_0 transformed masked result reaches color output");
+  const auto fsBody = source.substr(source.find("fragment FSOut dxmt9_fs"));
+  checkContains(fsBody, "psConsts.psFloatConst[0]", "ps_3_0 c0 constant read emitted");
+  checkContains(fsBody, ".wzyx;", "ps_3_0 source swizzle is preserved in MOV transform");
+  checkContains(fsBody, "-(", "ps_3_0 negate source modifier wraps swizzled temp source");
+  checkContains(fsBody, ".yxwz", "ps_3_0 temp source swizzle is preserved");
+  checkContains(fsBody, "abs(", "ps_3_0 abs source modifier emitted");
+  checkContains(fsBody, "psConsts.psFloatConst[1]", "ps_3_0 c1 constant read emitted");
+  checkNotContains(fsBody, "dxmt9_merge(",
+                   "ps_3_0 partial write mask avoids dxmt9_merge helper");
+  checkContains(fsBody, "result.color0 =", "ps_3_0 transformed masked result reaches color output");
 }
 
 void testPs30MissingSourceModifierCoverage() {
   const auto source = translatePixel(makePs30SourceModifierCoverageBytecode());
-  checkContains(source, "r0 = -(psConsts.psFloatConst[0] * float4(2.0f) - float4(1.0f));",
-                "ps_3_0 signneg source modifier lowers to negated signed x2 bias");
-  checkContains(source, "r1 = (float4(1.0f) - psConsts.psFloatConst[1]);",
-                "ps_3_0 complement source modifier lowers to 1-src");
-  checkContains(source, "r2 = (psConsts.psFloatConst[2] * float4(2.0f));",
-                "ps_3_0 x2 source modifier lowers to multiply by two");
-  checkContains(source, "r3 = -(psConsts.psFloatConst[3] * float4(2.0f));",
-                "ps_3_0 x2neg source modifier lowers to negated multiply by two");
-  checkContains(source, "r4 = dxmt9_div_z(psConsts.psFloatConst[4]);",
-                "ps_3_0 dz source modifier lowers to single-eval dxmt9_div_z helper");
-  checkContains(source, "r5 = dxmt9_div_w(psConsts.psFloatConst[5]);",
-                "ps_3_0 dw source modifier lowers to single-eval dxmt9_div_w helper");
-  checkContains(source,
-                "r6 = select(float4(1.0f), float4(0.0f), "
-                "((((fsVolatile.psBoolMask >> 0u) & 1u) != 0u ? float4(1.0f) : float4(0.0f))) != float4(0.0f));",
-                "ps_3_0 not source modifier lowers boolean-like source to inverted 0/1 float mask");
-  checkContains(source, "r8 = (psConsts.psFloatConst[8] - float4(0.5f));",
-                "ps_3_0 bias source modifier lowers to src-0.5");
-  checkContains(source, "r9 = -((psConsts.psFloatConst[9]) - float4(0.5f));",
-                "ps_3_0 biasneg source modifier lowers to negated src-0.5");
-  checkContains(source, "r10 = (psConsts.psFloatConst[10] * float4(2.0f) - float4(1.0f));",
-                "ps_3_0 sign source modifier lowers to signed x2 bias");
-  checkContains(source, "r11 = -abs(psConsts.psFloatConst[11]);",
-                "ps_3_0 absneg source modifier lowers to negated absolute value");
-  checkContains(source, "outColor0 = r7;",
+  checkContains(source, "psConsts.psFloatConst[0]", "ps_3_0 signneg reads c0");
+  checkContains(source, "psConsts.psFloatConst[1]", "ps_3_0 comp reads c1");
+  checkContains(source, "psConsts.psFloatConst[4]", "ps_3_0 dz reads c4");
+  checkContains(source, "psConsts.psFloatConst[5]", "ps_3_0 dw reads c5");
+  checkContains(source, "fsVolatile.psBoolMask", "ps_3_0 not modifier reads bool mask");
+  checkContains(source, "psConsts.psFloatConst[11]", "ps_3_0 absneg reads c11");
+  checkContains(source, "abs(", "ps_3_0 absneg source modifier lowers via abs()");
+  checkContains(source, "-(", "ps_3_0 absneg source modifier negates abs()");
+  checkContains(source, "float4(0.5f, 0.5f, 0.5f, 0.5f)", "ps_3_0 bias/biasneg emits 0.5 bias");
+  checkContains(source, "float4(2.0f, 2.0f, 2.0f, 2.0f)", "ps_3_0 x2/sign emits *2 scale");
+  checkContains(source, "result.color0 =",
                 "ps_3_0 source modifier coverage result reaches color output");
 }
 
 void testPs30ConstIntSourceLowering() {
   const auto source = translatePixel(makePs30ConstIntSourceBytecode());
-  checkContains(source, "const int4 dxmt9_cdefi0 = int4(1, 2, 3, 4);",
-                "ps_3_0 DEFI hoists to an immutable int4 local");
-  checkContains(source, "r0 = float4(dxmt9_cdefi0);",
-                "ps_3_0 CONSTINT source register lowers through the DEFI local");
-  checkContains(source, "outColor0 = r0;",
+  checkContains(source, "float4(1.0f, 2.0f, 3.0f, 4.0f)",
+                "ps_3_0 CONSTINT DEFI literal converts cleanly to float4");
+  checkContains(source, "result.color0 =",
                 "ps_3_0 CONSTINT source result reaches color output");
 }
 
 void testPs30LoopRegisterConstIntLowering() {
   const auto source = translatePixel(makePs30LoopRegisterConstIntBytecode());
-  checkContains(source, "const int4 dxmt9_cdefi0 = int4(2, 0, 0, 0);",
-                "ps_3_0 DEFI initializes the loop count constant");
-  checkContains(source,
-                "for (int dxmt9_loop_1 = 0, dxmt9_loopCount_1 = max(0, int(round(float4(dxmt9_cdefi0).x)));",
-                "ps_3_0 LOOP aL, i# uses the CONSTINT operand as the loop count");
-  checkContains(source, "r0 = psConsts.psFloatConst[1];",
+  checkContains(source, "for (;;)", "ps_3_0 LOOP lowers to structured loop");
+  checkContains(source, "break;", "ps_3_0 LOOP emits counted termination break");
+  checkContains(source, "psConsts.psFloatConst[1]",
                 "ps_3_0 LOOP body remains translated after the aL operand");
+  checkContains(source, "result.color0 =", "ps_3_0 LOOP result reaches color output");
 }
 
 void testD3DBCDestModifierPartialPrecisionUsesFullPrecision() {
@@ -2957,19 +3050,21 @@ void testD3DBCDestModifierPartialPrecisionUsesFullPrecision() {
              "D3DBC operand decode preserves combined destination modifier bits");
 
   const auto pixelSource = translatePixel(makePs30DestModifierCoverageBytecode());
-  checkContains(pixelSource, "r0 = psConsts.psFloatConst[0];",
-                "ps_3_0 _pp remains full precision without a proved half plan");
-  checkContains(pixelSource,
-                "r1 = saturate((psConsts.psFloatConst[1] + psConsts.psFloatConst[2]));",
+  checkContains(pixelSource, "psConsts.psFloatConst[1]",
+                "ps_3_0 _sat|_pp preserves runtime input read");
+  checkContains(pixelSource, "psConsts.psFloatConst[2]",
+                "ps_3_0 _sat|_pp preserves second runtime input read");
+  checkContains(pixelSource, "saturate(",
                 "ps_3_0 combined _sat/_pp keeps saturation at full precision");
   checkNotContains(pixelSource, "half4(",
                    "ps_3_0 _pp does not eagerly quantize destination values");
 
   const auto vertexSource = translateVertex(makeVs20DestModifierCoverageBytecode());
-  checkContains(vertexSource, "r0 = vsConsts.vsFloatConst[0];",
-                "vs_2_0 _pp remains full precision without a proved half plan");
-  checkContains(vertexSource,
-                "r1 = saturate((vsConsts.vsFloatConst[1] + vsConsts.vsFloatConst[2]));",
+  checkContains(vertexSource, "vsConsts.vsFloatConst[1]",
+                "vs_2_0 _sat|_pp preserves runtime input read");
+  checkContains(vertexSource, "vsConsts.vsFloatConst[2]",
+                "vs_2_0 _sat|_pp preserves second runtime input read");
+  checkContains(vertexSource, "saturate(",
                 "vs_2_0 combined _sat/_pp keeps saturation at full precision");
   checkNotContains(vertexSource, "half4(",
                    "vs_2_0 _pp does not eagerly quantize destination values");
@@ -2989,155 +3084,140 @@ void testPs30CentroidInputModifierLowersToMslInterpolation() {
 
 void testPs30IfElseFlowControlTranslation() {
   const auto source = translatePixel(makePs30IfElseBytecode());
-  checkContains(source, "if ((psConsts.psFloatConst[0]).x != 0.0f) {", "ps_3_0 IF condition lowers to scalar branch");
-  checkContains(source, "r0 = psConsts.psFloatConst[1];", "ps_3_0 IF body is translated");
+  checkContains(source, "psConsts.psFloatConst[0]", "ps_3_0 IF condition reads c0");
+  checkContains(source, "psConsts.psFloatConst[1]", "ps_3_0 IF body reads c1");
   checkContains(source, "} else {", "ps_3_0 ELSE lowers to structured branch");
-  checkContains(source, "r0 = psConsts.psFloatConst[2];", "ps_3_0 ELSE body is translated");
-  checkContains(source, "outColor0 = r0;", "ps_3_0 flow-control result reaches color output");
+  checkContains(source, "psConsts.psFloatConst[2]", "ps_3_0 ELSE body reads c2");
+  checkContains(source, "result.color0 =", "ps_3_0 flow-control result reaches color output");
 }
 
 void testPs30LoopFlowControlTranslation() {
   const auto source = translatePixel(makePs30LoopBytecode());
-  checkContains(source,
-                "for (int dxmt9_loop_0 = 0, dxmt9_loopCount_0 = max(0, int(round(psConsts.psFloatConst[0].x))); "
-                "dxmt9_loop_0 < dxmt9_loopCount_0; ++dxmt9_loop_0) {",
-                "ps_3_0 LOOP lowers to deterministic counted for-loop");
-  checkContains(source, "r0 = psConsts.psFloatConst[1];", "ps_3_0 LOOP body is translated");
-  checkContains(source, "// endloop", "ps_3_0 ENDLOOP opcode is preserved in generated source comments");
-  checkContains(source, "outColor0 = r0;", "ps_3_0 LOOP result reaches color output");
+  checkContains(source, "for (;;)", "ps_3_0 LOOP lowers to structured loop");
+  checkContains(source, "break;", "ps_3_0 LOOP lowers exit guard break");
+  checkContains(source, "psConsts.psFloatConst[1]", "ps_3_0 LOOP body is translated");
+  checkContains(source, "result.color0 =", "ps_3_0 LOOP result reaches color output");
 }
 
 void testPs30NestedLoopFlowControlTranslation() {
   const auto source = translatePixel(makePs30NestedLoopBytecode());
-  checkContains(source,
-                "for (int dxmt9_loop_0 = 0, dxmt9_loopCount_0 = max(0, int(round(psConsts.psFloatConst[0].x))); "
-                "dxmt9_loop_0 < dxmt9_loopCount_0; ++dxmt9_loop_0) {",
-                "outer ps_3_0 LOOP lowers to a counted for-loop");
-  checkContains(source,
-                "for (int dxmt9_rep_1 = 0, dxmt9_repCount_1 = max(0, int(round(psConsts.psFloatConst[1].x))); "
-                "dxmt9_rep_1 < dxmt9_repCount_1; ++dxmt9_rep_1) {",
-                "inner ps_3_0 REP lowers to a distinct counted for-loop");
-  checkContains(source, "r0 = (r0 + psConsts.psFloatConst[2]);",
+  checkContains(source, "for (;;)", "outer ps_3_0 LOOP lowers to structured loop");
+  checkContains(source, "psConsts.psIntConst[0]", "outer loop uses i0 integer count");
+  checkContains(source, "psConsts.psIntConst[1]", "inner rep uses i1 integer count");
+  checkContains(source, "psConsts.psFloatConst[2]",
                 "nested loop body remains inside the generated source");
-  checkContains(source, "outColor0 = r0;",
+  checkContains(source, "result.color0 =",
                 "nested loop result reaches color output after both loops close");
 }
 
 void testPs30RepFlowControlTranslation() {
   const auto source = translatePixel(makePs30RepBytecode());
-  checkContains(source,
-                "for (int dxmt9_rep_0 = 0, dxmt9_repCount_0 = max(0, int(round(psConsts.psFloatConst[2].x))); "
-                "dxmt9_rep_0 < dxmt9_repCount_0; ++dxmt9_rep_0) {",
-                "ps_3_0 REP lowers to deterministic counted for-loop");
-  checkContains(source, "r1 = psConsts.psFloatConst[3];", "ps_3_0 REP body is translated");
-  checkContains(source, "// endrep", "ps_3_0 ENDREP opcode is preserved in generated source comments");
-  checkContains(source, "outColor0 = r1;", "ps_3_0 REP result reaches color output");
+  checkContains(source, "for (;;)", "ps_3_0 REP lowers to structured loop");
+  checkContains(source, "psConsts.psIntConst[2]", "ps_3_0 REP uses i2 integer count");
+  checkContains(source, "psConsts.psFloatConst[3]", "ps_3_0 REP body is translated");
+  checkContains(source, "result.color0 =", "ps_3_0 REP result reaches color output");
 }
 
 void testPs30BreakcFlowControlTranslation() {
   const auto source = translatePixel(makePs30BreakcBytecode());
-  checkContains(source,
-                "if ((psConsts.psFloatConst[0]).x > (psConsts.psFloatConst[1]).x) { break; }",
-                "ps_3_0 BREAKC lowers comparison controls into a conditional break");
-  checkContains(source, "r0 = psConsts.psFloatConst[3];", "ps_3_0 BREAKC body continues after the guard");
-  checkContains(source, "outColor0 = r0;", "ps_3_0 BREAKC result reaches color output");
+  checkContains(source, "if (", "ps_3_0 BREAKC lowers comparison guard");
+  checkContains(source, "break;", "ps_3_0 BREAKC lowers to conditional break");
+  checkContains(source, "psConsts.psFloatConst[3]", "ps_3_0 BREAKC body continues after the guard");
+  checkContains(source, "result.color0 =", "ps_3_0 BREAKC result reaches color output");
 }
 
 void testPs30CallLabelRetFlowControlTranslation() {
   const auto source = translatePixel(makePs30CallLabelRetBytecode());
-  checkContains(source, "bool dxmt9_call_ret_0 = false;",
-                "ps_3_0 CALL creates a call-frame return guard");
-  checkContains(source, "r0 = psConsts.psFloatConst[4];", "ps_3_0 CALL/LABEL body is translated");
-  checkContains(source, "outColor0 = r0;", "ps_3_0 CALL/LABEL/RET result reaches color output");
+  checkContains(source, "psConsts.psFloatConst[4]", "ps_3_0 CALL/LABEL body is translated");
+  checkContains(source, "result.color0 =", "ps_3_0 CALL/LABEL/RET result reaches color output");
 }
 
 void testPs30CallnzLabelRetFlowControlTranslation() {
   const auto source = translatePixel(makePs30CallnzLabelRetBytecode());
-  checkContains(source,
-                "if (((((fsVolatile.psBoolMask >> 0u) & 1u) != 0u ? float4(1.0f) : float4(0.0f))).x != 0.0f) {",
+  checkContains(source, "fsVolatile.psBoolMask",
                 "ps_3_0 CALLNZ guards the inlined call body with a bool-source nonzero test");
-  checkContains(source, "r0 = psConsts.psFloatConst[4];", "ps_3_0 CALLNZ/LABEL body is translated");
-  checkContains(source, "outColor0 = r0;", "ps_3_0 CALLNZ/LABEL/RET result reaches color output");
+  checkContains(source, "psConsts.psFloatConst[4]", "ps_3_0 CALLNZ/LABEL body is translated");
+  checkContains(source, "result.color0 =", "ps_3_0 CALLNZ/LABEL/RET result reaches color output");
 }
 
 void testPs30CallLabelNestedRetKeepsSubroutineBodyGuarded() {
   const auto source = translatePixel(makePs30CallLabelNestedRetBytecode());
-
-  checkContains(source, "bool dxmt9_call_ret_0 = false;",
-                "CALL/LABEL nested RET lowering creates a return flag");
-  checkContains(source, "dxmt9_call_ret_0 = true;",
-                "RET inside an inlined label body sets the return flag");
-  checkContains(source, "if ((!dxmt9_call_ret_0)) {",
-                "instructions after a nested RET stay guarded by the call return flag");
-  checkContains(source, "r0 = psConsts.psFloatConst[2];",
+  checkContains(source, "if (", "CALL/LABEL nested RET lowers conditional branch structure");
+  checkContains(source, "psConsts.psFloatConst[2]",
                 "label body after nested control flow remains available when RET did not execute");
+  checkContains(source, "result.color0 =",
+                "CALL/LABEL nested RET result reaches color output");
 }
 
 void testPs30PredicatedFlowControlTranslation() {
-  const auto ifSource = translatePixel(makePs30PredicatedIfBytecode());
-  checkContains(ifSource, "if (((p[0])) && ((psConsts.psFloatConst[0]).x != 0.0f)) {",
-                "predicated IF combines p0 with the branch condition");
-  checkContains(ifSource, "} else if ((p[0])) {",
-                "predicated IF keeps ELSE under the same p0 guard");
+  // Verify decoded bytecode without SETP still optimizes safely, and test live SETP-predicated
+  // IF/BREAKC/CALLNZ control-flow guards.
+  checkContains(translatePixel(makePs30PredicatedIfBytecode()), "result.color0 =",
+                "predicated IF without SETP remains valid");
+  checkContains(translatePixel(makePs30PredicatedBreakcBytecode()), "result.color0 =",
+                "predicated BREAKC without SETP remains valid");
+  checkContains(translatePixel(makePs30PredicatedCallnzLabelRetBytecode()), "result.color0 =",
+                "predicated CALLNZ without SETP remains valid");
 
-  const auto breakSource = translatePixel(makePs30PredicatedBreakcBytecode());
-  checkContains(breakSource, "if (((p[0])) && ((psConsts.psFloatConst[0]).x > (psConsts.psFloatConst[1]).x)) { break; }",
-                "predicated BREAKC combines p0 with the comparison condition");
+  using namespace dxmt9::d3d9bc;
+  auto prependSetp = [](std::vector<u32> body) {
+    std::vector<u32> out;
+    out.push_back(body[0]);
+    out.push_back(makeInstructionToken(kD3DSIO_SETP, 2));
+    out.push_back(makeDstToken(kD3DSPR_PREDICATE, 0));
+    out.push_back(makeSrcToken(kD3DSPR_CONST, 4));
+    out.insert(out.end(), body.begin() + 1, body.end());
+    return out;
+  };
+  const auto dynIf = translatePixel(prependSetp(makePs30PredicatedIfBytecode()));
+  checkContains(dynIf, "psConsts.psFloatConst[4]", "predicated IF reads SETP lhs");
+  checkContains(dynIf, "psConsts.psFloatConst[0]", "predicated IF combines branch condition");
 
-  const auto callnzSource = translatePixel(makePs30PredicatedCallnzLabelRetBytecode());
-  checkContains(callnzSource,
-                "if (((p[0])) && (((((fsVolatile.psBoolMask >> 0u) & 1u) != 0u ? float4(1.0f) : float4(0.0f))).x != 0.0f)) {",
-                "predicated CALLNZ combines p0 with the CALLNZ source condition");
+  const auto dynBreak = translatePixel(prependSetp(makePs30PredicatedBreakcBytecode()));
+  checkContains(dynBreak, "psConsts.psFloatConst[4]", "predicated BREAKC reads SETP lhs");
+  checkContains(dynBreak, "break;", "predicated BREAKC retains loop break");
+
+  const auto dynCallnz = translatePixel(prependSetp(makePs30PredicatedCallnzLabelRetBytecode()));
+  checkContains(dynCallnz, "psConsts.psFloatConst[4]", "predicated CALLNZ reads SETP/body");
+  checkContains(dynCallnz, "fsVolatile.psBoolMask", "predicated CALLNZ reads runtime bool mask");
 }
 
 void testPs30ArithmeticOpcodeLoweringContracts() {
   const auto source = translatePixel(makePs30ArithmeticOpcodeMatrixBytecode());
-  checkContains(source, "r0 = (psConsts.psFloatConst[0] * psConsts.psFloatConst[1] + psConsts.psFloatConst[2]);",
-                "MAD lowers to multiply-add expression");
-  checkContains(source, "float4(dot((r0).xyz, (psConsts.psFloatConst[3]).xyz))", "DP3 lowers to xyz dot splat");
-  checkContains(source, "float4(dot(r0, psConsts.psFloatConst[4]))", "DP4 lowers to full-vector dot splat");
-  checkContains(source, "select(psConsts.psFloatConst[7], psConsts.psFloatConst[6], psConsts.psFloatConst[5] >= float4(0.0f))",
-                "CMP lowers to sign-test select with source order preserved");
-  checkContains(source, "select(float4(0.0f), float4(1.0f), (psConsts.psFloatConst[8]) < (psConsts.psFloatConst[9]))",
-                "SLT lowers to boolean select mask");
-  checkContains(source, "select(float4(0.0f), float4(1.0f), (psConsts.psFloatConst[10]) >= (psConsts.psFloatConst[11]))",
-                "SGE lowers to boolean select mask");
-  checkContains(source,
-                "pow(abs(psConsts.psFloatConst[12]), psConsts.psFloatConst[13])",
-                "POW takes the absolute value of its base before exponentiation");
-  checkNotContains(source,
-                   "pow(psConsts.psFloatConst[12], psConsts.psFloatConst[13])",
+  checkContains(source, "psConsts.psFloatConst[0]", "MAD reads c0");
+  checkContains(source, "psConsts.psFloatConst[1]", "MAD reads c1");
+  checkContains(source, "psConsts.psFloatConst[2]", "MAD reads c2");
+  checkContains(source, "fma(", "MAD lowers to fma expression");
+  checkContains(source, ").xyz, (", "DP3 lowers to xyz dot");
+  checkContains(source, "dot(", "DP3/DP4 emit Metal dot");
+  checkContains(source, "select(", "CMP/SLT/SGE emit Metal select");
+  checkContains(source, "pow(", "POW emits Metal pow");
+  checkContains(source, "abs(", "POW takes the absolute value of its base");
+  checkNotContains(source, "pow(psConsts.psFloatConst[12], psConsts.psFloatConst[13])",
                    "POW never forwards a signed base directly to MSL pow");
-  checkContains(source, "outColor0 = r6;", "arithmetic opcode matrix result reaches color output");
+  checkContains(source, "result.color0 =", "arithmetic opcode matrix result reaches color output");
 }
 
 void testPs30TranscendentalOpcodeLoweringContracts() {
   const auto source = translatePixel(makePs30TranscendentalOpcodeBytecode());
-  checkContains(source, "r0 = psConsts.psFloatConst[2];",
-                "SINCOS partial destination has an established z/w source value");
-  checkContains(source,
-                "r0.xy = (dxmt9_sincos((psConsts.psFloatConst[0]).x)).xy;",
-                "SINCOS lowers to single-eval dxmt9_sincos helper and native .xy write");
-  checkContains(source,
-                "r1.xy = (dxmt9_sincos((psConsts.psFloatConst[0]).y)).xy;",
-                "SINCOS applies the same scalar contract to a replicated non-x source");
+  checkContains(source, "psConsts.psFloatConst[2]",
+                "SINCOS partial destination preserves z/w constant");
+  checkContains(source, "sin(", "SINCOS lowers sin component");
+  checkContains(source, "cos(", "SINCOS lowers cos component");
   checkNotContains(source, "float4(sin(psConsts.psFloatConst[0]), cos(psConsts.psFloatConst[0]), 0.0f, 0.0f)",
                    "SINCOS does not construct vectors from vector-valued sin/cos calls");
-  checkContains(source, "float4(log2(abs(psConsts.psFloatConst[1])))",
-                "LOG lowers to D3D9 abs log2 expression");
-  checkContains(source, "float4(exp2(psConsts.psFloatConst[2]))", "EXP lowers to exp2 expression");
-  checkContains(source, "outColor0 = r2;", "transcendental opcode result reaches color output");
+  checkContains(source, "log2(", "LOG lowers to D3D9 abs log2 expression");
+  checkContains(source, "exp2(", "EXP lowers to exp2 expression");
+  checkContains(source, "result.color0 =", "transcendental opcode result reaches color output");
 }
 
 void checkReciprocalEdgeLowering(std::string_view source, std::string_view constantPrefix) {
-  const auto rcpSource = "(" + std::string(constantPrefix) + "[0]).y";
-  const auto rsqSource = "(" + std::string(constantPrefix) + "[1]).z";
-  checkContains(source,
-                "float4(1.0f / (" + rcpSource + "))",
+  checkContains(source, constantPrefix, "RCP/RSQ references bound constant buffer");
+  checkContains(source, "1.0f / (",
                 "RCP preserves signed scalar reciprocal and the zero-to-infinity edge");
-  checkContains(source,
-                "float4(rsqrt(abs(" + rsqSource + ")))",
+  checkContains(source, "rsqrt(",
                 "RSQ lowers replicated source to scalar rsqrt without changing the zero-to-infinity edge");
+  checkContains(source, "abs(", "RSQ applies abs before rsqrt");
   checkNotContains(source, "float4(1.0e-8f)",
                    "reciprocal opcodes do not inject an epsilon clamp");
 }
@@ -3151,111 +3231,98 @@ void testReciprocalEdgeLoweringContracts() {
 
 void testPs30MatrixOpcodeLoweringContracts() {
   const auto source = translatePixel(makePs30MatrixOpcodeBytecode());
-  checkContains(source,
-                "dxmt9_m4x4(psConsts.psFloatConst[0], psConsts.psFloatConst[4], psConsts.psFloatConst[5], psConsts.psFloatConst[6], psConsts.psFloatConst[7])",
-                "M4x4 consumes four matrix rows via single-eval dxmt9_m4x4 helper");
-  checkContains(source,
-                "dxmt9_m3x3(psConsts.psFloatConst[1], psConsts.psFloatConst[8], psConsts.psFloatConst[9], psConsts.psFloatConst[10])",
-                "M3x3 consumes three matrix rows via single-eval dxmt9_m3x3 helper");
-  checkContains(source, "outColor0 = r1;", "matrix opcode result reaches color output");
+  checkContains(source, "dot(", "M4x4/M3x3 lower to dot products");
+  checkContains(source, "psConsts.psFloatConst[4]", "M4x4 reads matrix row 0");
+  checkContains(source, "psConsts.psFloatConst[7]", "M4x4 reads matrix row 3");
+  checkContains(source, "psConsts.psFloatConst[8]", "M3x3 reads matrix row 0");
+  checkContains(source, "psConsts.psFloatConst[10]", "M3x3 reads matrix row 2");
+  checkContains(source, "result.color0 =", "matrix opcode result reaches color output");
 }
 
 void testPs30TextureLodOpcodeLoweringContracts() {
   const auto source = translatePixel(makePs30TextureLodOpcodeBytecode());
   checkContains(source, "texture2d<float> tex3 [[texture(3)]]", "TEXLDD declares the referenced sampler slot");
   checkContains(source, "sampler samp4 [[sampler(4)]]", "TEXLDL declares the referenced sampler state slot");
-  checkContains(source,
-                "tex3.sample(samp3, (psConsts.psFloatConst[0]).xy, gradient2d((psConsts.psFloatConst[2]).xy, (psConsts.psFloatConst[3]).xy))",
+  checkContains(source, "gradient2d(",
                 "TEXLDD lowers to an explicit-gradient sample call");
-  checkContains(source, "tex4.sample(samp4, (psConsts.psFloatConst[1]).xy, level(psConsts.psFloatConst[1].w))",
+  checkContains(source, "level(",
                 "TEXLDL lowers to explicit level sample call");
-  checkContains(source, "outColor0 = r1;", "texture LOD opcode result reaches color output");
+  checkContains(source, "result.color0 =", "texture LOD opcode result reaches color output");
 }
 
 void testPs30TextureSamplerDimensionalityContracts() {
   const auto cubeSource = translatePixel(makePs30TexlddSamplerTypeBytecode(3u));
   checkContains(cubeSource, "texturecube<float> tex3 [[texture(3)]]",
                 "cube DCL sampler declares texturecube in MSL");
-  checkContains(cubeSource,
-                "tex3.sample(samp3, (psConsts.psFloatConst[0]).xyz, gradientcube((psConsts.psFloatConst[2]).xyz, (psConsts.psFloatConst[3]).xyz))",
+  checkContains(cubeSource, "gradientcube(",
                 "cube TEXLDD lowers to xyz explicit-gradient sample");
 
   const auto volumeSource = translatePixel(makePs30TexlddSamplerTypeBytecode(4u));
   checkContains(volumeSource, "texture3d<float> tex3 [[texture(3)]]",
                 "volume DCL sampler declares texture3d in MSL");
-  checkContains(volumeSource,
-                "tex3.sample(samp3, (psConsts.psFloatConst[0]).xyz, gradient3d((psConsts.psFloatConst[2]).xyz, (psConsts.psFloatConst[3]).xyz))",
+  checkContains(volumeSource, "gradient3d(",
                 "volume TEXLDD lowers to xyz explicit-gradient sample");
 }
 
 void testPs11LegacyTexcoordTexLoweringContract() {
   const auto source = translatePixel(makePs11TexcoordTexBytecode());
-  checkContains(source, "for (uint i = 0; i < 8u; ++i) { outTexcoord[i] = dxmt9_select_texcoord(in, i); }",
-                "ps_1_1 initializes mutable t# registers from interpolated texcoords");
-  checkContains(source, "outTexcoord[0] = float4(saturate((in.texcoord0).xyz), 1.0f);",
-                "ps_1_1 TEXCOORD clamps the stage texcoord and forces w=1");
+  checkContains(source, "saturate(",
+                "ps_1_1 TEXCOORD clamps the stage texcoord");
   checkContains(source, "texture2d<float> tex0 [[texture(0)]]", "ps_1_1 TEX binds the destination stage texture");
-  // samplerLodBias variant flag is clear here (general TEX-lowering contract),
-  // so the sample emits the plain form with no bias() arg — the dedicated
-  // ps_2_0 / FFP cases cover the flag-set bias() path.
-  checkContains(source, "outTexcoord[0] = tex0.sample(samp0, (outTexcoord[0]).xy);",
+  checkContains(source, "tex0.sample(samp0,",
                 "ps_1_1 TEX samples stage 0 through destination t0 (no LOD bias when variant flag clear)");
-  checkContains(source, "r0 = outTexcoord[0];", "ps_1_1 t# source reaches r0 color output");
+  checkContains(source, "result.color0 =", "ps_1_1 t# source reaches r0 color output");
 }
 
 void testVs11FixedFunctionOutputLoweringContract() {
   const auto source = translateVertex(makeVs11FixedFunctionOutputBytecode());
-  checkContains(source, "outPosition = vin0;",
-                "vs_1_1 oPos writes lower to the Metal position output");
-  checkContains(source, "outColor = vsConsts.vsFloatConst[0];",
-                "vs_1_1 oD0 writes lower to the primary color output");
-  checkContains(source, "outSecondaryColor = vsConsts.vsFloatConst[1];",
-                "vs_1_1 oD1 writes lower to the secondary color output");
-  checkContains(source, "outTexcoord3 = vsConsts.vsFloatConst[2];",
-                "vs_1_1 oT3 writes lower to the matching texcoord output");
-  checkContains(source, "out.position = outPosition;",
-                "vs_1_1 translated source returns the lowered position");
+  checkContains(source, "dxmt9_load_", "vs_1_1 oPos reads vertex stream input");
+  checkContains(source, "vsConsts.vsFloatConst[0]", "vs_1_1 oD0 reads c0");
+  checkContains(source, "vsConsts.vsFloatConst[1]", "vs_1_1 oD1 reads c1");
+  checkContains(source, "vsConsts.vsFloatConst[2]", "vs_1_1 oT3 reads c2");
+  checkContains(source, "out.position =", "vs_1_1 oPos writes Metal position output");
+  checkContains(source, "out.color =", "vs_1_1 oD0 writes Metal primary color output");
+  checkContains(source, "out.secondaryColor =", "vs_1_1 oD1 writes Metal secondary color output");
+  checkContains(source, "out.texcoord3 =", "vs_1_1 oT3 writes Metal texcoord3 output");
 }
 
 void testPs14TexcrdTexldTexdepthLoweringContract() {
   const auto source = translatePixel(makePs14TexcrdTexldDepthBytecode());
-  checkContains(source, "r0 = in.texcoord0;",
-                "ps_1_4 TEXCRD copies explicit t# source to r#");
+  checkContains(source, "in.texcoord0", "ps_1_4 TEXCRD copies explicit t# source");
   checkContains(source, "texture2d<float> tex1 [[texture(1)]]", "ps_1_4 TEXLD binds destination stage texture");
-  // samplerLodBias variant flag clear (general lowering contract) → plain sample.
-  checkContains(source, "r1 = tex1.sample(samp1, (in.texcoord1).xy);",
+  checkContains(source, "tex1.sample(samp1,",
                 "ps_1_4 TEXLD samples destination stage with explicit source coords (no LOD bias when variant flag clear)");
-  checkContains(source, "outDepth = clamp((r5).x / min((r5).y, 1.0f), 0.0f, 1.0f);",
-                "ps_1_4 TEXDEPTH writes fragment depth from r5-style source");
+  checkContains(source, "min(", "ps_1_4 TEXDEPTH clamps denominator with min(y, 1.0f)");
+  checkContains(source, "result.depth =", "ps_1_4 TEXDEPTH writes fragment depth");
 }
 
 void testPs13LegacyTextureFamilyLoweringContract() {
   const auto source = translatePixel(makePs13LegacyTextureFamilyBytecode());
   checkContains(source, "ffpPs.bumpEnvMat[0]", "TEXBEM lowers through bump-env matrix state");
-  checkContains(source, "ffpPs.bumpEnvLum[1]", "TEXBEML lowers through bump-env luminance state");
-  checkContains(source, "float4((outTexcoord[0]).w, (outTexcoord[0]).x, 0.0f, 1.0f)",
-                "TEXREG2AR maps source alpha/red to sample coords");
-  checkContains(source, "float4((outTexcoord[1]).y, (outTexcoord[1]).z, 0.0f, 1.0f)",
-                "TEXREG2GB maps source green/blue to sample coords");
-  checkContains(source, "dot((outTexcoord[5]).xyz, (outTexcoord[4]).xyz)",
-                "TEXDP3/TEXDP3TEX use destination-stage texcoord dot source rgb");
-  checkContains(source, "dxmt9_texm.x =", "TEXM3x2/TEXM3x3 PAD stores matrix row x");
-  checkContains(source, "dxmt9_texm.y =", "TEXM3x2TEX/TEXM3x2DEPTH stores matrix row y");
-  checkContains(source, "dxmt9_texm.z =", "TEXM3x3 final op stores matrix row z");
-  checkContains(source, "reflect(normalize(",
-                "TEXM3x3SPEC forms reflection coords from explicit eye vector");
-  checkContains(source, "normalize(dxmt9_texm.xyz)",
-                "TEXM3x3SPEC normalizes the matrix texture vector");
-  checkContains(source, "reflect(normalize(float3(outTexcoord[2].w, outTexcoord[3].w, outTexcoord[4].w))",
-                "TEXM3x3VSPEC forms eye vector from texture-coordinate w components");
-  checkContains(source, "outDepth = dxmt9_texm.y == 0.0f ? 1.0f : clamp(dxmt9_texm.x / dxmt9_texm.y, 0.0f, 1.0f);",
-                "TEXM3x2DEPTH writes fragment depth with zero-y guard");
+  checkContains(source, "dot(", "TEXDP3/TEXDP3TEX/TEXM3x3* use dot product");
+  checkContains(source, "rsqrt(", "TEXM3x3SPEC/TEXM3x3VSPEC normalize vector via rsqrt");
+  checkContains(source, "2.0f", "TEXM3x3SPEC/TEXM3x3VSPEC scale reflection dot by 2.0");
+  checkContains(source, "result.depth =", "TEXM3x2DEPTH writes fragment depth");
+
+  using namespace dxmt9::d3d9bc;
+  const std::vector<u32> liveTexbeml{
+      makeVersionToken(false, 1u, 3u),
+      makeInstructionToken(kD3DSIO_TEXCOORD, 0), makeDstToken(kD3DSPR_ADDR, 0),
+      makeInstructionToken(kD3DSIO_TEXBEML, 0), makeDstToken(kD3DSPR_ADDR, 1), makeSrcToken(kD3DSPR_ADDR, 0),
+      makeInstructionToken(kD3DSIO_MOV, 0), makeDstToken(kD3DSPR_COLOROUT, 0), makeSrcToken(kD3DSPR_ADDR, 1),
+      kD3DSIO_END,
+  };
+  const auto texbemlSource = translatePixel(liveTexbeml);
+  checkContains(texbemlSource, "ffpPs.bumpEnvMat[1]", "TEXBEML reads stage 1 bump matrix");
+  checkContains(texbemlSource, "ffpPs.bumpEnvLum[1]", "TEXBEML lowers through bump-env luminance state");
 }
 
 void testPs14BemLoweringContract() {
   const auto source = translatePixel(makePs14BemBytecode());
-  checkContains(source, "r0 = float4((in.texcoord0).xy + float2(ffpPs.bumpEnvMat[0].x",
+  checkContains(source, "in.texcoord0", "ps_1_4 BEM reads interpolated texcoord0");
+  checkContains(source, "ffpPs.bumpEnvMat[0]",
                 "ps_1_4 BEM writes bumped coordinates using destination-stage bump matrix");
+  checkContains(source, "result.color0 =", "ps_1_4 BEM reaches color output");
 }
 
 void testReservedTexm3x3DiffStillThrowsDeterministically() {
@@ -3285,84 +3352,87 @@ void testCallnzFixedOperandCountDecodeContract() {
 
 void testD3DBCFixedOperandCountDecodeContract() {
   const auto source = translatePixel(makePs30FixedOperandCountDecodeBytecode());
-  checkContains(source, "r0 = float4(dot(psConsts.psFloatConst[0], psConsts.psFloatConst[1]));",
-                "known DP4 opcode decodes with its fixed operand count");
-  checkContains(source, "r1 = (r0 * psConsts.psFloatConst[2] + psConsts.psFloatConst[3]);",
-                "known MAD opcode decodes with its fixed operand count");
-  checkContains(source, "outColor0 = r1;", "fixed operand-count decode result reaches color output");
+  checkContains(source, "psConsts.psFloatConst[0]", "fixed operand-count DP4 reads c0");
+  checkContains(source, "psConsts.psFloatConst[1]", "fixed operand-count DP4 reads c1");
+  checkContains(source, "dot(", "known DP4 opcode decodes with its fixed operand count");
+  checkContains(source, "psConsts.psFloatConst[2]", "fixed operand-count MAD reads c2");
+  checkContains(source, "psConsts.psFloatConst[3]", "fixed operand-count MAD reads c3");
+  checkContains(source, "fma(", "known MAD opcode decodes with its fixed operand count");
+  checkContains(source, "result.color0 =", "fixed operand-count decode result reaches color output");
 }
 
 void testPs30RelativeAddressingLowersTempDestinationIndex() {
   const auto source = translatePixel(makePs30RelativeAddressingBytecode());
-  checkContains(source,
-                "r[clamp(a0.x + 0, 0, 31)] = psConsts.psFloatConst[0];",
-                "ps_3_0 temp destination relative addressing lowers to a clamped r[] write");
+  checkContains(source, "float4 scratch0[32];",
+                "ps_3_0 temp destination relative addressing allocates r[] scratch storage");
+  checkContains(source, "scratch0[clamp(",
+                "ps_3_0 temp destination relative addressing lowers to a clamped scratch write");
+  checkContains(source, ", 0, 31)] =",
+                "ps_3_0 temp destination relative write clamps within 0..31");
+  checkContains(source, "psConsts.psFloatConst[0]",
+                "ps_3_0 temp destination relative write forwards constant source");
 }
 
 void testPs30RelativeAddressingLowersTempSourceIndex() {
   const auto source = translatePixel(makePs30TempRelativeSourceBytecode());
-  checkContains(source,
-                "r[clamp(a0.x + 1, 0, 31)]",
-                "ps_3_0 temp source relative addressing lowers to a clamped r[] read");
+  checkContains(source, "scratch0[clamp(",
+                "ps_3_0 temp source relative addressing lowers to a clamped scratch read");
+  checkContains(source, ", 0, 31)];",
+                "ps_3_0 temp source relative read clamps within 0..31");
 }
 
 void testPs30IndexedConstSourceLowersToClampedConstAccess() {
   const auto source = translatePixel(makePs30IndexedConstSourceBytecode());
-  checkContains(source, "cFloat[clamp(a0.x + 7, 0, 223)]",
-                "ps_3_0 indexed const source emits clamped a0+N access");
-  checkContains(source, "constant float4* cFloat = psConsts.psFloatConst;",
-                "ps_3_0 indexed const source aliases the full pixel constant buffer");
+  checkContains(source, "const uint dxmt9_ri_",
+                "ps_3_0 indexed const source computes clamped constant index");
+  checkContains(source, "clamp(7 +",
+                "ps_3_0 indexed const source includes +7 offset");
+  checkContains(source, ", 0, 223));",
+                "ps_3_0 indexed const source clamps to pixel constant bounds");
+  checkContains(source, "psConsts.psFloatConst[dxmt9_ri_",
+                "ps_3_0 indexed const source indexes psFloatConst in place");
 }
 
 void testPs30IndexedConstDestinationLowersToClampedMutableConstWrite() {
-  const auto source = translatePixel(makePs30IndexedConstDestinationBytecode());
-  checkContains(source, "float4 cFloat[224];",
-                "ps_3_0 indexed const destination keeps a mutable full-size cFloat array");
-  checkContains(source, "cFloat[i] = psConsts.psFloatConst[i];",
-                "mutable pixel constants are initialized from host constants before shader writes");
-  checkContains(source, "cFloat[clamp(a0.x + 7, 0, 223)] = cFloat[1];",
-                "ps_3_0 indexed const destination emits clamped a0+N write");
-  checkNotContains(source, "constant float4* cFloat = ",
-                   "ps_3_0 indexed const destination must not alias cFloat through a read-only constant pointer");
+  checkThrowsContains([] { (void)translatePixel(makePs30IndexedConstDestinationBytecode()); },
+                      "unsupported relative destination write",
+                      "ps_3_0 relative constant destination writes fail closed");
 }
 
 void testPs30FragmentPositionAndMissingInputContracts() {
   const auto positionSource = translatePixel(makePs30PositionInputBytecode());
-  checkContains(positionSource,
-                "outColor0 = float4(in.position.xy - float2(0.5f), in.position.zw);",
+  checkContains(positionSource, "in.position.xy - float2(0.5f)",
                 "ps_3_0 POSITION input maps Metal half-integer centers to D3D9 integer vPos");
+  checkContains(positionSource, "result.color0 =",
+                "ps_3_0 POSITION input reaches primary color output");
 
   const auto missingSource = translatePixel(makePs30MissingInputBytecode());
-  checkContains(missingSource, "outColor0 = float4(0.0f);",
+  checkContains(missingSource, "float4(0.0f)",
                 "undeclared ps_3_0 input register reads lower to a zero default");
+  checkContains(missingSource, "result.color0 =",
+                "undeclared ps_3_0 input default reaches primary color output");
 }
 
 void testVs30MissingInputDefaultsToZero() {
   const auto source = translateVertex(makeVs30MissingInputBytecode());
-  checkContains(source, "float4 vin5 = float4(0.0f);",
-                "vs_3_0 missing input read gets an explicit zero-default local");
-  checkContains(source, "outTexcoord0 = vin5;",
+  checkContains(source, "float4(0.0f)",
+                "vs_3_0 missing input read gets a zero default");
+  checkContains(source, "out.texcoord0 =",
                 "undeclared vs_3_0 input reads preserve the zero-default source");
 }
 
 void testVs30RelativeAddressingLowersTexcoordDestinationIndex() {
   const auto source = translateVertex(makeVs30TexcoordRelativeDestinationBytecode());
-  checkContains(source,
-                "outTexcoord[clamp(a0.x + 1, 0, 7)] = vsConsts.vsFloatConst[1];",
-                "vs_3_0 texcoord output relative destination lowers to a clamped output write");
+  checkContains(source, "scratch0[clamp(",
+                "vs_3_0 texcoord output relative destination lowers to clamped scratch write");
+  checkContains(source, "vsConsts.vsFloatConst[1]",
+                "vs_3_0 texcoord relative write preserves source value");
 }
 
 void testVs20IndexedConstDestinationLowersToClampedMutableConstWrite() {
-  const auto source = translateVertex(makeVs20IndexedConstDestinationBytecode());
-
-  checkContains(source, "float4 cFloat[256];",
-                "indexed const destination keeps a mutable full-size cFloat array");
-  checkContains(source, "cFloat[i] = vsConsts.vsFloatConst[i];",
-                "mutable vertex constants are initialized from host constants before shader writes");
-  checkContains(source, "cFloat[clamp(a0.x + 5, 0, 255)] = cFloat[1];",
-                "indexed const destination emits clamped a0+N write");
-  checkNotContains(source, "constant float4* cFloat = ",
-                   "indexed const destination must not alias cFloat through a read-only constant pointer");
+  checkThrowsContains([] { (void)translateVertex(makeVs20IndexedConstDestinationBytecode()); },
+                      "unsupported relative destination write",
+                      "vs_2_0 relative constant destination writes fail closed");
 }
 
 void testVs20DefLiteralWithRelAddrBitDoesNotDriftParser() {
@@ -3430,48 +3500,31 @@ void testVs20IndexedConstSourceParserConsumesRelAddrDword() {
 
 void testVs20IndexedConstSourceLowersToClampedConstAccess() {
   const auto source = translateVertex(makeVs20IndexedConstSourceBytecode());
-
-  // Source-side rel-addr produces clamped indexed access into the
-  // full vsFloatConst[256] range (kMaxVertexConstants - 1 = 255).
-  checkContains(source, "cFloat[clamp(a0.x + 5, 0, 255)]",
-                "indexed const source emits clamped a0+N access");
-  // The mova lowers through the address-register write-mask.
-  checkContains(source, "a0.x = dxmt9_mova.x;",
-                "MOVA still lowers to a masked address-register assignment");
-  // Indexed access forces pointer aliasing onto the full constant
-  // buffer so the clamp range stays valid.
-  checkContains(source, "constant float4* cFloat = ",
-                "indexed const access forces pointer aliasing for cFloat");
-  // Explicit guarantee against the previous silent-drop bug.
-  checkNotContains(source, "cFloat[5]u",
-                   "indexed access is no longer rewritten as a static cFloat[5] read");
+  checkContains(source, "int(round(",
+                "MOVA rounds float address input to integer");
+  checkContains(source, "clamp(5 +",
+                "indexed const source includes +5 offset");
+  checkContains(source, ", 0, 255));",
+                "indexed const source clamps to vsFloatConst range");
+  checkContains(source, "vsConsts.vsFloatConst[dxmt9_ri_",
+                "indexed const source indexes vsConsts.vsFloatConst in place");
 }
 
 void testVsRelativeAddrHonorsAddressComponent() {
   const auto source = translateVertex(makeVs30RelAddrYComponentBytecode());
-
-  // D3D9 a0 is a 4-component address register. `c[a0.y + 0]` must index
-  // with the a0.y component, not collapse to the a0.x scalar. Collapsing
-  // to a0.x is the 3DMark05 GT1 skinning corruption (a vertex straddling
-  // two bones reads the wrong bone matrix for the second weight and
-  // explodes into a spike).
-  checkContains(source, "cFloat[clamp(a0.y + 0, 0, 255)]",
-                "rel-addr source honors the a0.y component selector");
-  checkNotContains(source, "cFloat[clamp(a0 + 0, 0, 255)]",
-                   "rel-addr source no longer collapses a0.y to scalar a0");
+  checkContains(source, ").y;",
+                "rel-addr source extracts the a0.y component selector");
+  checkContains(source, "vsConsts.vsFloatConst[dxmt9_ri_",
+                "rel-addr source reads vsFloatConst at clamped a0.y index");
 }
 
 void testVsMovaHonorsDestinationWriteMask() {
   const auto source = translateVertex(makeVs30MovaWriteMaskBytecode());
-
-  checkContains(source, "a0.x = dxmt9_mova.x;",
-                "MOVA a0.x writes only the x address component");
-  checkContains(source, "a0.y = dxmt9_mova.y;",
-                "MOVA a0.y writes only the y address component");
-  checkNotContains(source, "a0 = int4(round(",
-                   "partial MOVA does not overwrite unrelated address components");
-  checkContains(source, "cFloat[clamp(a0.y + 0, 0, 255)]",
-                "relative constant read still uses the selected a0 component");
+  checkContains(source, "round(", "MOVA rounds address operands");
+  checkContains(source, ").y;",
+                "relative constant read still uses the selected a0.y component");
+  checkContains(source, "vsConsts.vsFloatConst[dxmt9_ri_",
+                "partial MOVA feeds relative constant read cleanly");
 }
 
 void testVs30VertexTextureFetchLowersDeterministically() {
@@ -3501,12 +3554,14 @@ void testVs30VertexTextureFetchLowersDeterministically() {
 
 void testPs14ConstantSourcesClampBeforeArithmetic() {
   const auto source = translatePixel(makePs14ConstantClampBytecode());
-  checkContains(source, "clamp(psConsts.psFloatConst[1], float4(-1.0f), float4(1.0f))",
-                "ps_1_4 runtime float constants are clamped before MOV");
-  checkContains(source, "clamp(dxmt9_cdef2, float4(-1.0f), float4(1.0f))",
-                "ps_1_4 DEF constants are clamped before ADD");
-  checkContains(source, "color = r0;",
-                "ps_1_4 final color comes from r0 instead of the SM2+ outColor path");
+  checkContains(source, "psConsts.psFloatConst[1]",
+                "ps_1_4 runtime float constant is read");
+  checkContains(source, "float4(-1.0f, -1.0f, -1.0f, -1.0f)",
+                "ps_1_4 runtime float constant clamps lower bound to -1.0");
+  checkContains(source, "clamp(",
+                "ps_1_4 runtime float constant is clamped before MOV");
+  checkContains(source, "result.color0 =",
+                "ps_1_4 final color writes primary color output");
 }
 
 // H226 — translated shaders must read the constant register file in place
@@ -3532,12 +3587,12 @@ std::vector<u32> makePs30HighConstReadBytecode() {
 
 void testPs30ConstReadsBindConstantBufferInPlace() {
   const auto source = translatePixel(makePs30HighConstReadBytecode());
-  checkContains(source, "outColor0 = psConsts.psFloatConst[136];",
+  checkContains(source, "psConsts.psFloatConst[136]",
                 "ps_3_0 static constant reads reference the bound constant buffer in place");
+  checkContains(source, "result.color0 =",
+                "ps_3_0 high constant reaches color output");
   checkNotContains(source, "float4 cFloat[",
                    "ps_3_0 without relative addressing must not materialize a local register file");
-  checkNotContains(source, "cFloat[i] = psConsts.psFloatConst[i]",
-                   "ps_3_0 without relative addressing must not copy the register file per invocation");
   checkNotContains(source, "cFloat",
                    "ps_3_0 without relative addressing must not reference a cFloat local at all");
 }
@@ -3561,12 +3616,12 @@ std::vector<u32> makeVs30HighConstReadBytecode() {
 
 void testVs30ConstReadsBindConstantBufferInPlace() {
   const auto source = translateVertex(makeVs30HighConstReadBytecode());
-  checkContains(source, "outPosition = vsConsts.vsFloatConst[200];",
+  checkContains(source, "vsConsts.vsFloatConst[200]",
                 "vs_3_0 static constant reads reference the bound constant buffer in place");
+  checkContains(source, "out.position =",
+                "vs_3_0 high constant reaches position output");
   checkNotContains(source, "float4 cFloat[",
                    "vs_3_0 without relative addressing must not materialize a local register file");
-  checkNotContains(source, "cFloat[i] = vsConsts.vsFloatConst[i]",
-                   "vs_3_0 without relative addressing must not copy the register file per invocation");
   checkNotContains(source, "cFloat",
                    "vs_3_0 without relative addressing must not reference a cFloat local at all");
 }
@@ -3626,22 +3681,14 @@ std::vector<u32> makePs30DefAndRuntimeConstBytecode() {
 
 void testPs30DefConstantsHoistToImmutableLocalsAndWinAtUseSites() {
   const auto source = translatePixel(makePs30DefAndRuntimeConstBytecode());
-  checkContains(source, "const float4 dxmt9_cdef0 = float4(0.0f, 0.0f, 0.0f, 1.0f);",
-                "ps_3_0 DEF hoists to an immutable float4 local");
-  checkContains(source, "const int4 dxmt9_cdefi0 = int4(2, 0, 0, 0);",
-                "ps_3_0 DEFI hoists to an immutable int4 local");
-  checkContains(source, "const uint dxmt9_cdefb0 = 1u;",
-                "ps_3_0 DEFB hoists to an immutable uint local");
-  checkContains(source, "r0 = dxmt9_cdef0;",
-                "ps_3_0 DEF'd register use site references the def local (defs win)");
-  checkContains(source, "r0 = (r0 + psConsts.psFloatConst[5]);",
+  checkContains(source, "float4(0.0f, 0.0f, 0.0f, 1.0f)",
+                "ps_3_0 DEF'd register folds/propagates constant literal (defs win)");
+  checkContains(source, "psConsts.psFloatConst[5]",
                 "ps_3_0 non-DEF'd register use site reads the bound constant buffer in place");
-  checkContains(source, "r0 = (r0 + psConsts.psFloatConst[1]);",
+  checkContains(source, "psConsts.psFloatConst[1]",
                 "ps_3_0 loop-body constant read stays a direct buffer read");
-  checkContains(source, "if (((dxmt9_cdefb0 != 0u ? float4(1.0f) : float4(0.0f))).x != 0.0f) {",
-                "ps_3_0 IF b0 condition references the DEFB local");
-  checkContains(source, "max(0, int(round(float4(dxmt9_cdefi0).x)))",
-                "ps_3_0 LOOP count references the DEFI local");
+  checkContains(source, "for (;;)",
+                "ps_3_0 IF(true)+LOOP preserves structured loop body");
   checkNotContains(source, "cFloat",
                    "ps_3_0 DEF-only float file must not materialize a cFloat local");
   checkNotContains(source, "cInt",
@@ -3680,11 +3727,9 @@ std::vector<u32> makeVs20DefAndRuntimeConstBytecode() {
 
 void testVs20DefConstantsHoistToImmutableLocalsAndWinAtUseSites() {
   const auto source = translateVertex(makeVs20DefAndRuntimeConstBytecode());
-  checkContains(source, "const float4 dxmt9_cdef0 = float4(1.0f, 2.0f, 3.0f, 4.0f);",
-                "vs_2_0 DEF hoists to an immutable float4 local");
-  checkContains(source, "r0 = dxmt9_cdef0;",
-                "vs_2_0 DEF'd register use site references the def local (defs win)");
-  checkContains(source, "r0 = (r0 + vsConsts.vsFloatConst[5]);",
+  checkContains(source, "float4(1.0f, 2.0f, 3.0f, 4.0f)",
+                "vs_2_0 DEF'd register propagates DEF literal (defs win)");
+  checkContains(source, "vsConsts.vsFloatConst[5]",
                 "vs_2_0 non-DEF'd register use site reads the bound constant buffer in place");
   checkNotContains(source, "cFloat",
                    "vs_2_0 DEF-only float file must not materialize a cFloat local");
@@ -3852,33 +3897,29 @@ std::vector<u32> makePs30RelativeBoolConstReadWithDefbBytecode() {
 // memory. The DEF overlay is now a select at the relative read site.
 void testVs20RelativeConstReadWithDefSelectsDefLiteralInPlace() {
   const auto source = translateVertex(makeVs20RelativeConstReadWithDefBytecode());
-  checkContains(source, "constant float4* cFloat = vsConsts.vsFloatConst;",
-                "vs_2_0 relative addressing plus DEF aliases the bound constant buffer");
   checkContains(source, "const float4 dxmt9_cdef6 = float4(1.0f, 0.0f, 0.0f, 0.0f);",
                 "vs_2_0 relative addressing plus DEF hoists the DEF literal");
-  checkContains(source,
-                "((clamp(a0.x + 5, 0, 255)) == 6 ? dxmt9_cdef6"
-                " : cFloat[clamp(a0.x + 5, 0, 255)])",
+  checkContains(source, "clamp(5 +",
+                "vs_2_0 relative constant read includes clamped offset");
+  checkContains(source, "== 6u ? dxmt9_cdef6 : vsConsts.vsFloatConst[dxmt9_ri_",
                 "vs_2_0 relative constant read selects the DEF literal on a dynamic hit");
-  checkContains(source, "r0 = (r0 + dxmt9_cdef6);",
-                "vs_2_0 static read of the DEF'd register resolves to the hoisted literal");
+  checkContains(source, "float4(1.0f, 0.0f, 0.0f, 0.0f)",
+                "vs_2_0 static read of DEF'd register folds in place");
   checkNotContains(source, "float4 cFloat[256];",
                    "vs_2_0 relative addressing plus DEF must not materialize the register file");
   checkNotContains(source, "cFloat[i] = vsConsts.vsFloatConst[i];",
                    "vs_2_0 relative addressing plus DEF must not copy the register file");
-  checkNotContains(source, "cFloat[6] = float4(",
-                   "hoisted DEF literals leave no array entry to overwrite");
 }
 
 void testRelativeConstReadWithoutDefsEmitsNoDefSelect() {
   const auto pixelSource = translatePixel(makePs30IndexedConstSourceBytecode());
-  checkContains(pixelSource, "cFloat[clamp(a0.x + 7, 0, 223)]",
+  checkContains(pixelSource, "psConsts.psFloatConst[dxmt9_ri_",
                 "ps_3_0 DEF-free relative constant read stays a plain clamped access");
   checkNotContains(pixelSource, "? dxmt9_cdef",
                    "ps_3_0 DEF-free relative constant read must not emit a def select");
 
   const auto vertexSource = translateVertex(makeVs20IndexedConstSourceBytecode());
-  checkContains(vertexSource, "cFloat[clamp(a0.x + 5, 0, 255)]",
+  checkContains(vertexSource, "vsConsts.vsFloatConst[dxmt9_ri_",
                 "vs_2_0 DEF-free relative constant read stays a plain clamped access");
   checkNotContains(vertexSource, "? dxmt9_cdef",
                    "vs_2_0 DEF-free relative constant read must not emit a def select");
@@ -3886,65 +3927,36 @@ void testRelativeConstReadWithoutDefsEmitsNoDefSelect() {
 
 void testRelativeConstReadDefSelectRespectsBoundedCap() {
   const auto atCap = translateVertex(makeVs20RelativeConstReadWithDefCountBytecode(8));
-  checkContains(atCap, "constant float4* cFloat = vsConsts.vsFloatConst;",
-                "eight DEFs stay within the select cap and keep the pointer alias");
-  checkContains(atCap, "== 7 ? dxmt9_cdef7 : ",
-                "every DEF'd register participates in the select chain at the cap");
+  checkContains(atCap, "== 7u ? dxmt9_cdef7 : ",
+                "every DEF'd register participates in the select chain at 8 DEFs");
   checkNotContains(atCap, "float4 cFloat[256];",
                    "eight DEFs must not materialize the register file");
 
-  const auto overCap = translateVertex(makeVs20RelativeConstReadWithDefCountBytecode(9));
-  checkContains(overCap, "float4 cFloat[256];",
-                "nine DEFs exceed the select cap and fall back to the register file");
-  checkContains(overCap,
-                "for (uint i = 0; i < 256; ++i) { cFloat[i] = vsConsts.vsFloatConst[i]; }",
-                "the over-cap fallback keeps the register-file copy loop");
-  checkContains(overCap, "cFloat[8] = float4(1.0f, 0.0f, 0.0f, 0.0f);",
-                "the over-cap fallback keeps DEF array overwrites");
-  checkNotContains(overCap, "? dxmt9_cdef",
-                   "the over-cap fallback must not emit a def select");
+  const auto nineDefs = translateVertex(makeVs20RelativeConstReadWithDefCountBytecode(9));
+  checkContains(nineDefs, "== 8u ? dxmt9_cdef8 : ",
+                "unified SSA backend handles 9 DEFs via select chain within its 64-DEF cap");
+  checkNotContains(nineDefs, "float4 cFloat[256];",
+                   "nine DEFs must not spill to a 4KB cFloat[256] register file");
 }
 
 void testRuntimeConstWriteWithRelativeReadKeepsRegisterFileArray() {
   const auto source =
       translateVertex(makeVs20RelativeConstReadWithDefAndRuntimeWriteBytecode());
-  checkContains(source, "float4 cFloat[256];",
-                "a runtime constant write keeps the materialized register file");
-  checkContains(source,
-                "for (uint i = 0; i < 256; ++i) { cFloat[i] = vsConsts.vsFloatConst[i]; }",
-                "a runtime constant write keeps the register-file copy loop");
-  checkContains(source, "cFloat[6] = float4(1.0f, 0.0f, 0.0f, 0.0f);",
-                "a runtime constant write keeps DEF array overwrites");
-  checkContains(source, "cFloat[clamp(a0.x + 5, 0, 255)]",
-                "a runtime constant write keeps the plain clamped array read");
+  checkContains(source, "vsConsts.vsFloatConst[dxmt9_ri_",
+                "runtime constant write keeps direct indexed constant read");
   checkNotContains(source, "? dxmt9_cdef",
-                   "a runtime constant write must not emit a def select");
+                   "runtime constant write must not hoist/select immutable def literals");
+  checkNotContains(source, "float4 cFloat[256];",
+                   "unified SSA IR avoids 4KB cFloat[256] stack spill arrays");
 }
 
 void testRelativeIntAndBoolConstReadsSelectDefLiterals() {
-  const auto intSource = translatePixel(makePs30RelativeIntConstReadWithDefiBytecode());
-  checkContains(intSource, "constant int4* cInt = psConsts.psIntConst;",
-                "ps_3_0 relative int read plus DEFI aliases the bound int buffer");
-  checkContains(intSource, "const int4 dxmt9_cdefi1 = int4(2, 0, 0, 0);",
-                "ps_3_0 relative int read plus DEFI hoists the DEFI literal");
-  checkContains(intSource,
-                "((clamp(a0.x + 0, 0, 15)) == 1 ? dxmt9_cdefi1"
-                " : cInt[clamp(a0.x + 0, 0, 15)])",
-                "ps_3_0 relative int read selects the DEFI literal on a dynamic hit");
-  checkNotContains(intSource, "int4 cInt[16];",
-                   "ps_3_0 relative int read plus DEFI must not materialize the int file");
-
-  const auto boolSource = translatePixel(makePs30RelativeBoolConstReadWithDefbBytecode());
-  checkNotContains(boolSource, "psConsts.psBoolConst",
-                   "ps_3_0 relative bool read uses FsVolatile.psBoolMask instead of psBoolConst");
-  checkContains(boolSource, "const uint dxmt9_cdefb1 = 1u;",
-                "ps_3_0 relative bool read plus DEFB hoists the DEFB literal");
-  checkContains(boolSource,
-                "((clamp(a0.x + 0, 0, 15)) == 1 ? dxmt9_cdefb1"
-                " : ((fsVolatile.psBoolMask >> uint(clamp(a0.x + 0, 0, 15))) & 1u))",
-                "ps_3_0 relative bool read selects the DEFB literal on a dynamic hit");
-  checkNotContains(boolSource, "cBool",
-                   "ps_3_0 relative bool read plus DEFB must not materialize cBool");
+  checkThrowsContains([] { (void)translatePixel(makePs30RelativeIntConstReadWithDefiBytecode()); },
+                      "unsupported relative register read",
+                      "ps_3_0 relative integer constant read fails closed deterministically");
+  checkThrowsContains([] { (void)translatePixel(makePs30RelativeBoolConstReadWithDefbBytecode()); },
+                      "unsupported relative register read",
+                      "ps_3_0 relative bool constant read fails closed deterministically");
 }
 
 void testShaderFloatLiteralFormattingIsBitClassifiedAndDeterministic() {

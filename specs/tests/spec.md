@@ -492,12 +492,12 @@ Wine `visual.c` (`max_diff = 1` or `2` per channel).
 
 ## 6. Opcode Coverage Workflow
 
-For each missing opcode in `translateSpirvToMsl()`:
+For each missing opcode in the unified translator (`lowerD3dbcToSsaIr()` / `emitRuntimeMsl()`):
 
 1. Write a `.shader_test` in `tests/shader_runner/corpus/<opcode>.shader_test`
 2. Run on `shader_runner_d3d9` (Windows) to generate oracle `probe` values
 3. Commit the `.shader_test` with the oracle values — test is now **failing** on dxmt9
-4. Implement the opcode in `translateSpirvToMsl()`
+4. Implement the opcode in `lowerD3dbcToSsaIr()` (`dxmt9_shader_ssa_ir.cpp`) and backend emitters (`emitRuntimeMsl()` / `emitSsaIrToMetallib()`)
 5. Run `meson test` — test must pass before the opcode is marked ✅ in `gap.md`
 
 ---

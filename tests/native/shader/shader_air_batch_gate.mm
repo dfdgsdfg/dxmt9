@@ -495,6 +495,8 @@ VmResult evalSsaIrVm(const IrModule& mod,
               out.f = p.value;
             } else if constexpr (std::is_same_v<T, ConstInt>) {
               out.i[0] = p.value;
+            } else if constexpr (std::is_same_v<T, ConstUInt>) {
+              out.i[0] = static_cast<i32>(p.value);
             } else if constexpr (std::is_same_v<T, ConstBool>) {
               out.b = p.value;
             } else if constexpr (std::is_same_v<T, LoadInput>) {
@@ -538,6 +540,10 @@ VmResult evalSsaIrVm(const IrModule& mod,
                 for (u8 c = 0; c < inst.type.lanes; ++c) {
                   out.i[c] = static_cast<i32>(std::round(s.f[c]));
                 }
+              } else if (p.op == UnaryKind::IntToFloat) {
+                for (u8 c = 0; c < inst.type.lanes; ++c) {
+                  out.f[c] = static_cast<float>(s.i[c]);
+                }
               } else if (p.op == UnaryKind::Not) {
                 out.b = !s.b;
               } else {
@@ -549,6 +555,7 @@ VmResult evalSsaIrVm(const IrModule& mod,
                     case UnaryKind::Rcp: out.f[c] = 1.0f / x; break;
                     case UnaryKind::Rsq: out.f[c] = 1.0f / std::sqrt(x); break;
                     case UnaryKind::Exp2: out.f[c] = std::exp2(x); break;
+                    case UnaryKind::Exp: out.f[c] = std::exp(x); break;
                     case UnaryKind::Log2: out.f[c] = std::log2(x); break;
                     case UnaryKind::Frc: out.f[c] = x - std::floor(x); break;
                     case UnaryKind::Sin: out.f[c] = std::sin(x); break;
@@ -562,6 +569,7 @@ VmResult evalSsaIrVm(const IrModule& mod,
                     case UnaryKind::CastF32ToF16:
                     case UnaryKind::CastF16ToF32: out.f[c] = x; break;
                     case UnaryKind::FloatToInt:
+                    case UnaryKind::IntToFloat:
                     case UnaryKind::Not: break;
                   }
                 }
@@ -606,6 +614,8 @@ VmResult evalSsaIrVm(const IrModule& mod,
                   break;
                 case BinaryKind::And: out.b = a.b && b.b; break;
                 case BinaryKind::Or: out.b = a.b || b.b; break;
+                case BinaryKind::BitAnd: out.i[0] = a.i[0] & b.i[0]; break;
+                case BinaryKind::Shr: out.i[0] = static_cast<int32_t>(static_cast<uint32_t>(a.i[0]) >> static_cast<uint32_t>(b.i[0] & 31)); break;
               }
             } else if constexpr (std::is_same_v<T, TernaryOp>) {
               const auto& a = vals[p.a.id];

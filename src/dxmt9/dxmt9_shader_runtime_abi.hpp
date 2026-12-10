@@ -1,0 +1,33 @@
+#pragma once
+
+// Pure C++20 runtime ABI lowering over typed SSA `dxmt9::ir::IrModule` and
+// conservative fragment varying liveness analysis. Zero Metal or ObjC++ deps.
+
+#include "dxmt9_shader_sources.hpp"
+#include "dxmt9_shader_ssa_ir.hpp"
+
+namespace dxmt9::d3d9bc {
+struct SpirvModule;
+}
+
+namespace dxmt9::drawshader {
+struct ShaderSourceContext;
+}
+
+namespace dxmt9::ir {
+
+// Lower runtime shader ABI features (binding mode, vertex fetch mode,
+// function constants, clip planes, half-pixel fixup, point-size clamping,
+// fog/alpha-test tails, FETCH4, X8 alpha=1, sampledDepth, SamplerLodBias,
+// unbound texture fallback, VSOut trimming, and debug overrides) directly into
+// `mod` and populate `mod.abiContract`.
+void lowerRuntimeAbi(IrModule& mod,
+                     const d3d9bc::SpirvModule* decodedForLayout,
+                     const drawshader::ShaderSourceContext& ctx);
+
+// Collect conservative VSOut varying liveness from a fragment IrModule
+// (respecting SM1.x implicit texcoord/color reads, fog tail, and debug modes).
+shaders::VSOutLayout collectIrFragmentVaryingLiveness(const IrModule& mod,
+                                                      bool includeFogTail);
+
+}  // namespace dxmt9::ir

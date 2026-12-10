@@ -292,91 +292,91 @@ deferred.
 
 | Opcode | Code | Status | Source anchor | Test anchor | Notes |
 |---|---|---|---|---|---|
-| NOP | 0 | ✅ | dxmt9_d3d9_bytecode.hpp:79; dxmt9_shader_metal_ir.cpp:1349, 2391 | opcode_audit_spec.cpp:62 | emitted as comment |
-| MOV | 1 | ✅ | dxmt9_d3d9_bytecode.hpp:80; dxmt9_shader_metal_ir.cpp:1351, 2435 | opcode_audit_spec.cpp:63 | |
-| ADD | 2 | ✅ | dxmt9_d3d9_bytecode.hpp:81; dxmt9_shader_metal_ir.cpp:1443, 2521 | opcode_audit_spec.cpp:64 | |
-| SUB | 3 | ✅ | dxmt9_d3d9_bytecode.hpp:82; dxmt9_shader_metal_ir.cpp:1444, 2522 | opcode_audit_spec.cpp:65 | |
-| MAD | 4 | ✅ | dxmt9_d3d9_bytecode.hpp:83; dxmt9_shader_metal_ir.cpp:1446, 2524 | opcode_audit_spec.cpp:66 | |
-| MUL | 5 | ✅ | dxmt9_d3d9_bytecode.hpp:84; dxmt9_shader_metal_ir.cpp:1445, 2523 | opcode_audit_spec.cpp:67 | |
-| RCP | 6 | ✅ | dxmt9_d3d9_bytecode.hpp:85; dxmt9_shader_metal_ir.cpp | opcode_audit_spec.cpp:68; shader_transform_spec.cpp:testReciprocalEdgeLoweringContracts | direct reciprocal preserves sign and zero-to-infinity semantics |
-| RSQ | 7 | ✅ | dxmt9_d3d9_bytecode.hpp:86; dxmt9_shader_metal_ir.cpp | opcode_audit_spec.cpp:69; shader_transform_spec.cpp:testReciprocalEdgeLoweringContracts | `rsqrt(abs(src))`; zero remains infinity |
-| DP3 | 8 | ✅ | dxmt9_d3d9_bytecode.hpp:87; dxmt9_shader_metal_ir.cpp:1467, 2545 | opcode_audit_spec.cpp:70 | |
-| DP4 | 9 | ✅ | dxmt9_d3d9_bytecode.hpp:88; dxmt9_shader_metal_ir.cpp:1468, 2546 | opcode_audit_spec.cpp:71 | |
-| MIN | 10 | ✅ | dxmt9_d3d9_bytecode.hpp:89; dxmt9_shader_metal_ir.cpp:1447, 2525 | opcode_audit_spec.cpp:72 | |
-| MAX | 11 | ✅ | dxmt9_d3d9_bytecode.hpp:90; dxmt9_shader_metal_ir.cpp:1448, 2526 | opcode_audit_spec.cpp:73 | |
-| SLT | 12 | ✅ | dxmt9_d3d9_bytecode.hpp:91; dxmt9_shader_metal_ir.cpp:1449, 2527 | opcode_audit_spec.cpp:74 | |
-| SGE | 13 | ✅ | dxmt9_d3d9_bytecode.hpp:92; dxmt9_shader_metal_ir.cpp:1450, 2528 | opcode_audit_spec.cpp:75 | |
-| EXP | 14 | ✅ | dxmt9_d3d9_bytecode.hpp:93; dxmt9_shader_metal_ir.cpp:1451, 2529 | opcode_audit_spec.cpp:76 | |
-| LOG | 15 | ✅ | dxmt9_d3d9_bytecode.hpp:94; dxmt9_shader_metal_ir.cpp:1452, 2530 | opcode_audit_spec.cpp:77 | |
-| LIT | 16 | ✅ | dxmt9_d3d9_bytecode.hpp:95; dxmt9_shader_metal_ir.cpp:1453, 2531 | shader_transform_spec.cpp (via opcode_audit) | covered indirectly |
-| DST | 17 | ✅ | dxmt9_d3d9_bytecode.hpp:96; dxmt9_shader_metal_ir.cpp:1454, 2532 | shader_source_determinism_spec.cpp / opcode_audit_spec.cpp (table) | dedicated lowering case |
-| LRP | 18 | ✅ | dxmt9_d3d9_bytecode.hpp:97; dxmt9_shader_metal_ir.cpp:1466, 2544 | opcode_audit_spec.cpp:78 | |
-| FRC | 19 | ✅ | dxmt9_d3d9_bytecode.hpp:98; dxmt9_shader_metal_ir.cpp:1465, 2543 | opcode_audit_spec.cpp:79 | |
-| M4x4 | 20 | ✅ | dxmt9_d3d9_bytecode.hpp:99; dxmt9_shader_metal_ir.cpp:1458, 2536 | opcode_audit_spec.cpp:80 | |
-| M4x3 | 21 | ✅ | dxmt9_d3d9_bytecode.hpp:100; dxmt9_shader_metal_ir.cpp:1459, 2537 | opcode_audit_spec.cpp:81 | |
-| M3x4 | 22 | ✅ | dxmt9_d3d9_bytecode.hpp:101; dxmt9_shader_metal_ir.cpp:1460, 2538 | opcode_audit_spec.cpp:82 | |
-| M3x3 | 23 | ✅ | dxmt9_d3d9_bytecode.hpp:102; dxmt9_shader_metal_ir.cpp:1461, 2539 | opcode_audit_spec.cpp:83 | |
-| M3x2 | 24 | ✅ | dxmt9_d3d9_bytecode.hpp:103; dxmt9_shader_metal_ir.cpp:1462, 2540 | opcode_audit_spec.cpp:84 | |
-| CALL | 25 | ✅ | dxmt9_d3d9_bytecode.hpp:104; dxmt9_shader_metal_ir.cpp:1195, 2241 | opcode_audit_spec.cpp:85 | inlined via internal markers |
-| CALLNZ | 26 | ✅ | dxmt9_d3d9_bytecode.hpp:105; dxmt9_shader_metal_ir.cpp:1204, 2250 | opcode_audit_spec.cpp:86 | |
-| LOOP | 27 | ⚠️ | dxmt9_d3d9_bytecode.hpp:106; dxmt9_shader_metal_ir.cpp:1280, 2322 | opcode_audit_spec.cpp:87 | audit marks operand count `kUnsupportedFixedOperandCount` |
-| RET | 28 | ✅ | dxmt9_d3d9_bytecode.hpp:107; dxmt9_shader_metal_ir.cpp:1214, 2260 | opcode_audit_spec.cpp:88 | |
-| ENDLOOP | 29 | ✅ | dxmt9_d3d9_bytecode.hpp:108; dxmt9_shader_metal_ir.cpp:1303, 2345 | opcode_audit_spec.cpp:89 | |
-| LABEL | 30 | 🔵 | dxmt9_d3d9_bytecode.hpp:109; dxmt9_shader_metal_ir.cpp:1188, 2234 | opcode_audit_spec.cpp:90; shader_bytecode_validation_spec.cpp:254 | label opcode is inlined, but `D3DSPR_LABEL` reg kind is rejected (DecoderRejectReason::LabelUnsupported) |
-| DCL | 31 | ✅ | dxmt9_d3d9_bytecode.hpp:110; dxmt9_shader_metal_ir.cpp:786, 832, 1775 | opcode_audit_spec.cpp:91; core_shader_translator_spec.cpp:250 | |
-| POW | 32 | ✅ | dxmt9_d3d9_bytecode.hpp:111; dxmt9_shader_metal_ir.cpp | opcode_audit_spec.cpp:92; shader_transform_spec.cpp:testPs30ArithmeticOpcodeLoweringContracts | `pow(abs(src0), src1)` in both GPU emitter paths; PE ProcessVertices interpreter matches |
-| CRS | 33 | ✅ | dxmt9_d3d9_bytecode.hpp:112; dxmt9_shader_metal_ir.cpp:1473, 2551 | opcode_audit_spec.cpp:93 | |
-| SGN | 34 | ✅ | dxmt9_d3d9_bytecode.hpp:113; dxmt9_shader_metal_ir.cpp:1474, 2552 | opcode_audit_spec.cpp:94 | |
-| ABS | 35 | ✅ | dxmt9_d3d9_bytecode.hpp:114; dxmt9_shader_metal_ir.cpp:1475, 2553 | opcode_audit_spec.cpp:95 | |
-| NRM | 36 | ✅ | dxmt9_d3d9_bytecode.hpp:115; dxmt9_shader_metal_ir.cpp:1476, 2554 | opcode_audit_spec.cpp:96 | |
-| SINCOS | 37 | ⚠️ | dxmt9_d3d9_bytecode.hpp:116; dxmt9_shader_metal_ir.cpp:1457, 2535 | opcode_audit_spec.cpp:97 | audit marks operand count `kUnsupportedFixedOperandCount` |
-| REP | 38 | ⚠️ | dxmt9_d3d9_bytecode.hpp:117; dxmt9_shader_metal_ir.cpp:1280, 2322 | opcode_audit_spec.cpp:98 | shares loop control flow, operand count marked unsupported in audit |
-| ENDREP | 39 | ✅ | dxmt9_d3d9_bytecode.hpp:118; dxmt9_shader_metal_ir.cpp:1303, 2345 | opcode_audit_spec.cpp:99 | |
-| IF | 40 | ✅ | dxmt9_d3d9_bytecode.hpp:119; dxmt9_shader_metal_ir.cpp:1228, 2274 | opcode_audit_spec.cpp:100 | |
-| IFC | 41 | ✅ | dxmt9_d3d9_bytecode.hpp:120; dxmt9_shader_metal_ir.cpp:1237, 2283 | opcode_audit_spec.cpp:101 | |
-| ELSE | 42 | ✅ | dxmt9_d3d9_bytecode.hpp:121; dxmt9_shader_metal_ir.cpp:1260, 2302 | opcode_audit_spec.cpp:102 | |
-| ENDIF | 43 | ✅ | dxmt9_d3d9_bytecode.hpp:122; dxmt9_shader_metal_ir.cpp:1272, 2314 | opcode_audit_spec.cpp:103 | |
-| BREAK | 44 | ✅ | dxmt9_d3d9_bytecode.hpp:123; dxmt9_shader_metal_ir.cpp:1313, 2355 | opcode_audit_spec.cpp:104 | |
-| BREAKC | 45 | ✅ | dxmt9_d3d9_bytecode.hpp:124; dxmt9_shader_metal_ir.cpp:1329, 2371 | opcode_audit_spec.cpp:105 | |
-| MOVA | 46 | ✅ | dxmt9_d3d9_bytecode.hpp:125; dxmt9_shader_metal_ir.cpp:1410, 2468 | opcode_audit_spec.cpp:106 | |
-| DEFB | 47 | ✅ | dxmt9_d3d9_bytecode.hpp:126; dxmt9_shader_metal_ir.cpp:1762, 2425 | opcode_audit_spec.cpp:107 | |
-| DEFI | 48 | ✅ | dxmt9_d3d9_bytecode.hpp:127; dxmt9_shader_metal_ir.cpp:1746, 2412 | opcode_audit_spec.cpp:108 | |
+| NOP | 0 | ✅ | dxmt9_d3d9_bytecode.hpp:79; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:62 | emitted as no-op |
+| MOV | 1 | ✅ | dxmt9_d3d9_bytecode.hpp:80; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:63 | |
+| ADD | 2 | ✅ | dxmt9_d3d9_bytecode.hpp:81; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:64 | |
+| SUB | 3 | ✅ | dxmt9_d3d9_bytecode.hpp:82; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:65 | |
+| MAD | 4 | ✅ | dxmt9_d3d9_bytecode.hpp:83; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:66 | |
+| MUL | 5 | ✅ | dxmt9_d3d9_bytecode.hpp:84; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:67 | |
+| RCP | 6 | ✅ | dxmt9_d3d9_bytecode.hpp:85; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:68; shader_transform_spec.cpp:testReciprocalEdgeLoweringContracts | direct reciprocal preserves sign and zero-to-infinity semantics |
+| RSQ | 7 | ✅ | dxmt9_d3d9_bytecode.hpp:86; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:69; shader_transform_spec.cpp:testReciprocalEdgeLoweringContracts | `rsqrt(abs(src))`; zero remains infinity |
+| DP3 | 8 | ✅ | dxmt9_d3d9_bytecode.hpp:87; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:70 | |
+| DP4 | 9 | ✅ | dxmt9_d3d9_bytecode.hpp:88; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:71 | |
+| MIN | 10 | ✅ | dxmt9_d3d9_bytecode.hpp:89; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:72 | |
+| MAX | 11 | ✅ | dxmt9_d3d9_bytecode.hpp:90; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:73 | |
+| SLT | 12 | ✅ | dxmt9_d3d9_bytecode.hpp:91; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:74 | |
+| SGE | 13 | ✅ | dxmt9_d3d9_bytecode.hpp:92; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:75 | |
+| EXP | 14 | ✅ | dxmt9_d3d9_bytecode.hpp:93; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:76 | |
+| LOG | 15 | ✅ | dxmt9_d3d9_bytecode.hpp:94; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:77 | |
+| LIT | 16 | ✅ | dxmt9_d3d9_bytecode.hpp:95; dxmt9_shader_ssa_ir.cpp | shader_transform_spec.cpp (via opcode_audit) | covered indirectly |
+| DST | 17 | ✅ | dxmt9_d3d9_bytecode.hpp:96; dxmt9_shader_ssa_ir.cpp | shader_source_determinism_spec.cpp / opcode_audit_spec.cpp (table) | dedicated lowering case |
+| LRP | 18 | ✅ | dxmt9_d3d9_bytecode.hpp:97; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:78 | |
+| FRC | 19 | ✅ | dxmt9_d3d9_bytecode.hpp:98; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:79 | |
+| M4x4 | 20 | ✅ | dxmt9_d3d9_bytecode.hpp:99; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:80 | |
+| M4x3 | 21 | ✅ | dxmt9_d3d9_bytecode.hpp:100; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:81 | |
+| M3x4 | 22 | ✅ | dxmt9_d3d9_bytecode.hpp:101; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:82 | |
+| M3x3 | 23 | ✅ | dxmt9_d3d9_bytecode.hpp:102; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:83 | |
+| M3x2 | 24 | ✅ | dxmt9_d3d9_bytecode.hpp:103; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:84 | |
+| CALL | 25 | ✅ | dxmt9_d3d9_bytecode.hpp:104; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:85 | inlined during SSA lowering |
+| CALLNZ | 26 | ✅ | dxmt9_d3d9_bytecode.hpp:105; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:86 | |
+| LOOP | 27 | ⚠️ | dxmt9_d3d9_bytecode.hpp:106; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:87 | audit marks operand count `kUnsupportedFixedOperandCount` |
+| RET | 28 | ✅ | dxmt9_d3d9_bytecode.hpp:107; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:88 | |
+| ENDLOOP | 29 | ✅ | dxmt9_d3d9_bytecode.hpp:108; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:89 | |
+| LABEL | 30 | 🔵 | dxmt9_d3d9_bytecode.hpp:109; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:90; shader_bytecode_validation_spec.cpp:254 | label opcode is inlined, but `D3DSPR_LABEL` reg kind is rejected (DecoderRejectReason::LabelUnsupported) |
+| DCL | 31 | ✅ | dxmt9_d3d9_bytecode.hpp:110; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:91; core_shader_translator_spec.cpp:250 | |
+| POW | 32 | ✅ | dxmt9_d3d9_bytecode.hpp:111; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:92; shader_transform_spec.cpp:testPs30ArithmeticOpcodeLoweringContracts | `pow(abs(src0), src1)` in both GPU emitter paths; PE ProcessVertices interpreter matches |
+| CRS | 33 | ✅ | dxmt9_d3d9_bytecode.hpp:112; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:93 | |
+| SGN | 34 | ✅ | dxmt9_d3d9_bytecode.hpp:113; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:94 | |
+| ABS | 35 | ✅ | dxmt9_d3d9_bytecode.hpp:114; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:95 | |
+| NRM | 36 | ✅ | dxmt9_d3d9_bytecode.hpp:115; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:96 | |
+| SINCOS | 37 | ⚠️ | dxmt9_d3d9_bytecode.hpp:116; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:97 | audit marks operand count `kUnsupportedFixedOperandCount` |
+| REP | 38 | ⚠️ | dxmt9_d3d9_bytecode.hpp:117; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:98 | shares loop control flow, operand count marked unsupported in audit |
+| ENDREP | 39 | ✅ | dxmt9_d3d9_bytecode.hpp:118; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:99 | |
+| IF | 40 | ✅ | dxmt9_d3d9_bytecode.hpp:119; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:100 | |
+| IFC | 41 | ✅ | dxmt9_d3d9_bytecode.hpp:120; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:101 | |
+| ELSE | 42 | ✅ | dxmt9_d3d9_bytecode.hpp:121; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:102 | |
+| ENDIF | 43 | ✅ | dxmt9_d3d9_bytecode.hpp:122; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:103 | |
+| BREAK | 44 | ✅ | dxmt9_d3d9_bytecode.hpp:123; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:104 | |
+| BREAKC | 45 | ✅ | dxmt9_d3d9_bytecode.hpp:124; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:105 | |
+| MOVA | 46 | ✅ | dxmt9_d3d9_bytecode.hpp:125; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:106 | |
+| DEFB | 47 | ✅ | dxmt9_d3d9_bytecode.hpp:126; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:107 | |
+| DEFI | 48 | ✅ | dxmt9_d3d9_bytecode.hpp:127; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:108 | |
 | (49..63) | — | — | — | — | unused in D3D9 spec |
-| TEXCOORD | 64 | ✅ | dxmt9_d3d9_bytecode.hpp:128; dxmt9_shader_metal_ir.cpp:1778, 2813 | opcode_audit_spec.cpp:109 | SM1 legacy lowering |
-| TEXKILL | 65 | ✅ | dxmt9_d3d9_bytecode.hpp:129; dxmt9_shader_metal_ir.cpp:1441, 2499 | opcode_audit_spec.cpp:110 | |
-| TEX | 66 | ✅ | `src/dxmt9/dxmt9_d3d9_bytecode.hpp` texture-control constants; `src/dxmt9/dxmt9_shader_metal_ir.cpp` `sampleTexture` and `emitInstruction` | `dxmt9-opcode-audit-spec`, `dxmt9-shader-transform-spec`, `dxmt9-shader-corpus-texture-dxmt9_ps20_texldp_readback`, `dxmt9-shader-corpus-texture-dxmt9_ps20_texldb_readback` | SM2/3 ordinary TEX, TEXLDP projection, and TEXLDB instruction bias are preserved; instruction bias composes with sampler MIPMAPLODBIAS, FETCH4 suppresses bias by compatibility contract, and unsupported controls fail closed. STALKER CoP Day/Sunshafts, Night, and Rain wild runs visually preserve geometry and post-processing with zero command-chunk, shader-decoder, and GPU command-buffer errors. |
-| TEXBEM | 67 | ✅ | dxmt9_d3d9_bytecode.hpp:131; dxmt9_shader_metal_ir.cpp:1779, 2825 | opcode_audit_spec.cpp:112 | |
-| TEXBEML | 68 | ✅ | dxmt9_d3d9_bytecode.hpp:132; dxmt9_shader_metal_ir.cpp:1780, 2826 | opcode_audit_spec.cpp:113 | |
-| TEXREG2AR | 69 | ✅ | dxmt9_d3d9_bytecode.hpp:133; dxmt9_shader_metal_ir.cpp:1781, 2837 | opcode_audit_spec.cpp:114 | |
-| TEXREG2GB | 70 | ✅ | dxmt9_d3d9_bytecode.hpp:134; dxmt9_shader_metal_ir.cpp:1782, 2843 | opcode_audit_spec.cpp:115 | |
-| TEXM3x2PAD | 71 | ✅ | dxmt9_d3d9_bytecode.hpp:135; dxmt9_shader_metal_ir.cpp:1783, 2849 | opcode_audit_spec.cpp:116 | |
-| TEXM3x2TEX | 72 | ✅ | dxmt9_d3d9_bytecode.hpp:136; dxmt9_shader_metal_ir.cpp:1784, 2852 | opcode_audit_spec.cpp:117 | |
-| TEXM3x3PAD | 73 | ✅ | dxmt9_d3d9_bytecode.hpp:137; dxmt9_shader_metal_ir.cpp:1785, 2858 | opcode_audit_spec.cpp:118 | |
-| TEXM3x3TEX | 74 | ✅ | dxmt9_d3d9_bytecode.hpp:138; dxmt9_shader_metal_ir.cpp:1786, 2863 | opcode_audit_spec.cpp:119 | |
-| TEXM3x3DIFF | 75 | ✅ | dxmt9_d3d9_bytecode.hpp:139; dxmt9_shader_metal_ir.cpp:1787, 2870 | opcode_audit_spec.cpp:120 (+ dedicated unsupported-pair case at :217) | |
-| TEXM3x3SPEC | 76 | ✅ | dxmt9_d3d9_bytecode.hpp:140; dxmt9_shader_metal_ir.cpp:1788, 2872 | opcode_audit_spec.cpp:121 | |
-| TEXM3x3VSPEC | 77 | ✅ | dxmt9_d3d9_bytecode.hpp:141; dxmt9_shader_metal_ir.cpp:1789, 2881 | opcode_audit_spec.cpp:122 | |
-| EXPP | 78 | ✅ | dxmt9_d3d9_bytecode.hpp:142; dxmt9_shader_metal_ir.cpp:1455, 2533 | opcode_audit_spec.cpp:123 | |
-| LOGP | 79 | ✅ | dxmt9_d3d9_bytecode.hpp:143; dxmt9_shader_metal_ir.cpp:1456, 2534 | opcode_audit_spec.cpp:124 | |
-| CND | 80 | ✅ | dxmt9_d3d9_bytecode.hpp:144; dxmt9_shader_metal_ir.cpp:1469, 2547 | opcode_audit_spec.cpp:125 | |
-| DEF | 81 | ✅ | dxmt9_d3d9_bytecode.hpp:145; dxmt9_shader_metal_ir.cpp:1724, 2393 | opcode_audit_spec.cpp:126 | |
-| TEXREG2RGB | 82 | ✅ | dxmt9_d3d9_bytecode.hpp:146; dxmt9_shader_metal_ir.cpp:1792, 2902 | opcode_audit_spec.cpp:127 | |
-| TEXDP3TEX | 83 | ✅ | dxmt9_d3d9_bytecode.hpp:147; dxmt9_shader_metal_ir.cpp:1793, 2907 | opcode_audit_spec.cpp:128 | |
-| TEXM3x2DEPTH | 84 | ✅ | dxmt9_d3d9_bytecode.hpp:148; dxmt9_shader_metal_ir.cpp:1794, 2912 | opcode_audit_spec.cpp:129 | |
-| TEXDP3 | 85 | ✅ | dxmt9_d3d9_bytecode.hpp:149; dxmt9_shader_metal_ir.cpp:1795, 2916 | opcode_audit_spec.cpp:130 | |
-| TEXM3x3 | 86 | ✅ | dxmt9_d3d9_bytecode.hpp:150; dxmt9_shader_metal_ir.cpp:1796, 2919 | opcode_audit_spec.cpp:131 | |
-| TEXDEPTH | 87 | ✅ | dxmt9_d3d9_bytecode.hpp:151; dxmt9_shader_metal_ir.cpp:1791, 2898 | opcode_audit_spec.cpp:132 | |
-| CMP | 88 | ✅ | dxmt9_d3d9_bytecode.hpp:152; dxmt9_shader_metal_ir.cpp:1470, 2548 | opcode_audit_spec.cpp:133 | |
-| BEM | 89 | ✅ | dxmt9_d3d9_bytecode.hpp:153; dxmt9_shader_metal_ir.cpp:1790, 2893 | opcode_audit_spec.cpp:134 | |
-| DP2ADD | 90 | ✅ | dxmt9_d3d9_bytecode.hpp:154; dxmt9_shader_metal_ir.cpp:1471, 2549 | opcode_audit_spec.cpp:135 | |
-| DSX | 91 | ✅ | dxmt9_d3d9_bytecode.hpp:155; dxmt9_shader_metal_ir.cpp:1478, 2556 | opcode_audit_spec.cpp:136 | |
-| DSY | 92 | ✅ | dxmt9_d3d9_bytecode.hpp:156; dxmt9_shader_metal_ir.cpp:1479, 2557 | opcode_audit_spec.cpp:137 | |
-| TEXLDD | 93 | ✅ | dxmt9_d3d9_bytecode.hpp:157; dxmt9_shader_metal_ir.cpp:1480, 2558 | opcode_audit_spec.cpp:138; shader_transform_spec.cpp:1284 | |
-| SETP | 94 | ✅ | dxmt9_d3d9_bytecode.hpp:158; dxmt9_shader_metal_ir.cpp:1429, 2487 | opcode_audit_spec.cpp:139 | |
-| TEXLDL | 95 | ✅ | dxmt9_d3d9_bytecode.hpp:159; dxmt9_shader_metal_ir.cpp:1481, 2559 | opcode_audit_spec.cpp:140 | |
-| BREAKP | 96 | ✅ | dxmt9_d3d9_bytecode.hpp:160; dxmt9_shader_metal_ir.cpp:1322, 2364 | opcode_audit_spec.cpp:141 | |
-| PHASE | 0xFFFD | ✅ | dxmt9_d3d9_bytecode.hpp:161; dxmt9_shader_metal_ir.cpp:1037, 2031 | opcode_audit_spec.cpp:142 | filtered out (legacy PS1.4 phase boundary) |
-| COMMENT | 0xFFFE | ✅ | dxmt9_d3d9_bytecode.hpp:162; dxmt9_shader_metal_ir.cpp:1037, 2031 | opcode_audit_spec.cpp:143 | filtered out |
+| TEXCOORD | 64 | ✅ | dxmt9_d3d9_bytecode.hpp:128; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:109 | SM1 legacy lowering |
+| TEXKILL | 65 | ✅ | dxmt9_d3d9_bytecode.hpp:129; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:110 | |
+| TEX | 66 | ✅ | `src/dxmt9/dxmt9_d3d9_bytecode.hpp` texture-control constants; `src/dxmt9/dxmt9_shader_ssa_ir.cpp` and `src/dxmt9/dxmt9_shader_runtime_abi.cpp` (`Fetch4` / `SamplerLodBias`) | `dxmt9-opcode-audit-spec`, `dxmt9-shader-transform-spec`, `dxmt9-shader-corpus-texture-dxmt9_ps20_texldp_readback`, `dxmt9-shader-corpus-texture-dxmt9_ps20_texldb_readback` | SM2/3 ordinary TEX, TEXLDP projection, and TEXLDB instruction bias are preserved; instruction bias composes with sampler MIPMAPLODBIAS, FETCH4 suppresses bias by compatibility contract, and unsupported controls fail closed. STALKER CoP Day/Sunshafts, Night, and Rain wild runs visually preserve geometry and post-processing with zero command-chunk, shader-decoder, and GPU command-buffer errors. |
+| TEXBEM | 67 | ✅ | dxmt9_d3d9_bytecode.hpp:131; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:112 | |
+| TEXBEML | 68 | ✅ | dxmt9_d3d9_bytecode.hpp:132; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:113 | |
+| TEXREG2AR | 69 | ✅ | dxmt9_d3d9_bytecode.hpp:133; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:114 | |
+| TEXREG2GB | 70 | ✅ | dxmt9_d3d9_bytecode.hpp:134; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:115 | |
+| TEXM3x2PAD | 71 | ✅ | dxmt9_d3d9_bytecode.hpp:135; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:116 | |
+| TEXM3x2TEX | 72 | ✅ | dxmt9_d3d9_bytecode.hpp:136; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:117 | |
+| TEXM3x3PAD | 73 | ✅ | dxmt9_d3d9_bytecode.hpp:137; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:118 | |
+| TEXM3x3TEX | 74 | ✅ | dxmt9_d3d9_bytecode.hpp:138; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:119 | |
+| TEXM3x3DIFF | 75 | ✅ | dxmt9_d3d9_bytecode.hpp:139; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:120 (+ dedicated unsupported-pair case at :217) | |
+| TEXM3x3SPEC | 76 | ✅ | dxmt9_d3d9_bytecode.hpp:140; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:121 | |
+| TEXM3x3VSPEC | 77 | ✅ | dxmt9_d3d9_bytecode.hpp:141; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:122 | |
+| EXPP | 78 | ✅ | dxmt9_d3d9_bytecode.hpp:142; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:123 | |
+| LOGP | 79 | ✅ | dxmt9_d3d9_bytecode.hpp:143; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:124 | |
+| CND | 80 | ✅ | dxmt9_d3d9_bytecode.hpp:144; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:125 | |
+| DEF | 81 | ✅ | dxmt9_d3d9_bytecode.hpp:145; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:126 | |
+| TEXREG2RGB | 82 | ✅ | dxmt9_d3d9_bytecode.hpp:146; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:127 | |
+| TEXDP3TEX | 83 | ✅ | dxmt9_d3d9_bytecode.hpp:147; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:128 | |
+| TEXM3x2DEPTH | 84 | ✅ | dxmt9_d3d9_bytecode.hpp:148; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:129 | |
+| TEXDP3 | 85 | ✅ | dxmt9_d3d9_bytecode.hpp:149; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:130 | |
+| TEXM3x3 | 86 | ✅ | dxmt9_d3d9_bytecode.hpp:150; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:131 | |
+| TEXDEPTH | 87 | ✅ | dxmt9_d3d9_bytecode.hpp:151; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:132 | |
+| CMP | 88 | ✅ | dxmt9_d3d9_bytecode.hpp:152; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:133 | |
+| BEM | 89 | ✅ | dxmt9_d3d9_bytecode.hpp:153; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:134 | |
+| DP2ADD | 90 | ✅ | dxmt9_d3d9_bytecode.hpp:154; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:135 | |
+| DSX | 91 | ✅ | dxmt9_d3d9_bytecode.hpp:155; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:136 | |
+| DSY | 92 | ✅ | dxmt9_d3d9_bytecode.hpp:156; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:137 | |
+| TEXLDD | 93 | ✅ | dxmt9_d3d9_bytecode.hpp:157; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:138; shader_transform_spec.cpp:1284 | |
+| SETP | 94 | ✅ | dxmt9_d3d9_bytecode.hpp:158; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:139 | |
+| TEXLDL | 95 | ✅ | dxmt9_d3d9_bytecode.hpp:159; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:140 | |
+| BREAKP | 96 | ✅ | dxmt9_d3d9_bytecode.hpp:160; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:141 | |
+| PHASE | 0xFFFD | ✅ | dxmt9_d3d9_bytecode.hpp:161; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:142 | filtered out (legacy PS1.4 phase boundary) |
+| COMMENT | 0xFFFE | ✅ | dxmt9_d3d9_bytecode.hpp:162; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:143 | filtered out |
 | END | 0xFFFF | ✅ | dxmt9_d3d9_bytecode.hpp:163; dxmt9_shader_decoder.cpp:440 | opcode_audit_spec.cpp:144; shader_bytecode_validation_spec.cpp:119 | terminator |
 
 ### A.2 D3DSPR register kinds
@@ -400,9 +400,9 @@ deferred.
 | CONSTBOOL | 14 | ✅ | dxmt9_d3d9_bytecode.hpp:193; dxmt9_shader_decoder.cpp:237 | shader_transform_spec.cpp:296; shader_transform_spec.cpp:1314 | OOB bounded to kMaxBoolConstants |
 | LOOP | 15 | ✅ | dxmt9_d3d9_bytecode.hpp:194; dxmt9_shader_decoder.cpp:239 | shader_transform_spec.cpp:testPs30LoopRegisterConstIntLowering | defined + decoded; LOOP aL, i# lowering covered |
 | TEMPFLOAT16 | 16 | 🔵 | dxmt9_d3d9_bytecode.hpp:202; dxmt9_shader_decoder.cpp:241-243 | shader_bytecode_validation_spec.cpp:200, 237 | safe-reject via DecoderRejectReason::TempFloat16Unsupported |
-| MISCTYPE | 17 | ✅ | dxmt9_d3d9_bytecode.hpp:203; dxmt9_shader_decoder.cpp:244; dxmt9_shader_metal_ir.cpp:802, 2087 | shader_transform_spec.cpp:750 | vPos / vFace SM3 inputs |
+| MISCTYPE | 17 | ✅ | dxmt9_d3d9_bytecode.hpp:203; dxmt9_shader_decoder.cpp:244; dxmt9_shader_ssa_ir.cpp | shader_transform_spec.cpp:750 | vPos / vFace SM3 inputs |
 | LABEL | 18 | 🔵 | dxmt9_d3d9_bytecode.hpp:210; dxmt9_shader_decoder.cpp:246-248 | shader_bytecode_validation_spec.cpp:201, 261 | safe-reject via DecoderRejectReason::LabelUnsupported (post b9a99d1) |
-| PREDICATE | 19 | ✅ | dxmt9_d3d9_bytecode.hpp:211; dxmt9_shader_decoder.cpp:249 | core_spec_fixtures.hpp:202 | predicate-bit gating in dxmt9_shader_metal_ir.cpp:1142, 2188 |
+| PREDICATE | 19 | ✅ | dxmt9_d3d9_bytecode.hpp:211; dxmt9_shader_decoder.cpp:249 | core_spec_fixtures.hpp:202 | predicate-bit gating in dxmt9_shader_ssa_ir.cpp |
 
 ### A.3 D3DDECLTYPE
 
@@ -470,34 +470,34 @@ explicitly instead of being silently treated as direct vertex fetches.
 
 | Modifier | D3DSPDM | Mask | Status | Source anchor | Test anchor | Notes |
 |---|---|---|---|---|---|---|
-| NONE | _NONE | 0 | ✅ | dxmt9_shader_decoder.cpp:decodeDestModifier; dxmt9_shader_metal_ir.cpp:applyDestModifier | shader_transform_spec.cpp:testD3DBCDestModifierPartialPrecisionUsesFullPrecision | default; emitter leaves the value unchanged |
-| SATURATE | _SATURATE | 0x1 | ✅ | dxmt9_shader_metal_ir.cpp:applyDestModifier | shader_transform_spec.cpp:testD3DBCDestModifierPartialPrecisionUsesFullPrecision; `test_visual_process_vertices_xyzhw_policy` | applied as `clamp(..., 0, 1)` and bitmask-composable with `_pp`; ProcessVertices programmable VS readback covers saturated COLOR0 output |
-| PARTIAL_PRECISION | _PARTIALPRECISION | 0x2 | ✅ | dxmt9_shader_decoder.cpp:decodeDestModifier; dxmt9_shader_metal_ir.cpp:applyDestModifier; dxmt9_shader_ssa_ir.cpp:inferPrecision | shader_transform_spec.cpp:testD3DBCDestModifierPartialPrecisionUsesFullPrecision; shader_air_adversarial_spec.mm | modifier metadata is preserved and `dxmt9::ir::inferPrecision` + the 5-state-class FP16 oracle (`dxmt9-shader-air-adversarial-spec`) are implemented; runtime `VSOut` execution remains full precision (opt-in) until `R-CORE-SHADER-3.10` Xcode counter gate passes |
-| CENTROID | _MSAMPCENTROID | 0x4 | ✅ | dxmt9_shader_decoder.cpp:collectPixelInputSemantics; dxmt9_shader_metal_ir.cpp:makePreludeOptions; dxmt9_shader_sources.cpp:makeShaderPrelude | shader_transform_spec.cpp:testPs30CentroidInputModifierLowersToMslInterpolation | pixel-input DCL modifier lowers to `[[centroid_perspective]]` on matching VSOut varyings |
-| PREDICATED-instr bit | n/a | bit 28 of instr token | ✅ | dxmt9_shader_decoder.cpp:1387; dxmt9_shader_metal_ir.cpp:1142, 2188 | shader_transform_spec.cpp:1289 (`predicated == true`) | per-instruction predicate guard |
+| NONE | _NONE | 0 | ✅ | dxmt9_shader_decoder.cpp:decodeDestModifier; dxmt9_shader_ssa_ir.cpp:applyDstMod | shader_transform_spec.cpp:testD3DBCDestModifierPartialPrecisionUsesFullPrecision | default; emitter leaves the value unchanged |
+| SATURATE | _SATURATE | 0x1 | ✅ | dxmt9_shader_ssa_ir.cpp:applyDstMod | shader_transform_spec.cpp:testD3DBCDestModifierPartialPrecisionUsesFullPrecision; `test_visual_process_vertices_xyzhw_policy` | applied as `clamp(..., 0, 1)` and bitmask-composable with `_pp`; ProcessVertices programmable VS readback covers saturated COLOR0 output |
+| PARTIAL_PRECISION | _PARTIALPRECISION | 0x2 | ✅ | dxmt9_shader_decoder.cpp:decodeDestModifier; dxmt9_shader_ssa_ir.cpp:inferPrecision | shader_transform_spec.cpp:testD3DBCDestModifierPartialPrecisionUsesFullPrecision; shader_air_adversarial_spec.mm | modifier metadata is preserved and `dxmt9::ir::inferPrecision` + the 5-state-class FP16 oracle (`dxmt9-shader-air-adversarial-spec`) are implemented; runtime `VSOut` execution remains full precision (opt-in) until `R-CORE-SHADER-3.10` Xcode counter gate passes |
+| CENTROID | _MSAMPCENTROID | 0x4 | ✅ | dxmt9_shader_decoder.cpp:collectPixelInputSemantics; dxmt9_shader_runtime_abi.cpp; dxmt9_shader_sources.cpp:makeShaderPrelude | shader_transform_spec.cpp:testPs30CentroidInputModifierLowersToMslInterpolation | pixel-input DCL modifier lowers to `[[centroid_perspective]]` on matching VSOut varyings |
+| PREDICATED-instr bit | n/a | bit 28 of instr token | ✅ | dxmt9_shader_decoder.cpp:1387; dxmt9_shader_ssa_ir.cpp | shader_transform_spec.cpp:1289 (`predicated == true`) | per-instruction predicate guard |
 
 #### A.6.2 Src token swizzle + source modifiers (`_src` token, bits 24..27)
 
 | Modifier | D3DSPSM | Code | Status | Source anchor | Test anchor | Notes |
 |---|---|---|---|---|---|---|
-| Swizzle | n/a | bits 16..23 | ✅ | dxmt9_shader_decoder.cpp:173 (decodeSwizzle); dxmt9_shader_metal_ir.cpp:applySwizzle | shader_transform_spec.cpp:1295, 1304 | 4×2-bit component selector |
-| NONE | _NONE | 0 | ✅ | dxmt9_shader_metal_ir.cpp:216 | shader_transform_spec.cpp:testPs30WriteMaskSwizzleAndSourceModifiers | passthrough |
-| NEG | _NEG | 1 | ✅ | dxmt9_shader_metal_ir.cpp:218 | shader_transform_spec.cpp:testPs30WriteMaskSwizzleAndSourceModifiers | unary minus |
-| BIAS | _BIAS | 2 | ✅ | dxmt9_shader_metal_ir.cpp:220 | shader_transform_spec.cpp:testPs30MissingSourceModifierCoverage | (x - 0.5) |
-| BIASNEG | _BIASNEG | 3 | ✅ | dxmt9_shader_metal_ir.cpp:222 | shader_transform_spec.cpp:testPs30MissingSourceModifierCoverage | -(x - 0.5) |
-| SIGN | _SIGN | 4 | ✅ | dxmt9_shader_metal_ir.cpp:224 | shader_transform_spec.cpp:testPs30MissingSourceModifierCoverage | (x*2 - 1) |
-| SIGNNEG | _SIGNNEG | 5 | ✅ | dxmt9_shader_metal_ir.cpp:226 | shader_transform_spec.cpp:testPs30MissingSourceModifierCoverage | -(x*2 - 1) |
-| COMP | _COMP | 6 | ✅ | dxmt9_shader_metal_ir.cpp:228 | shader_transform_spec.cpp:testPs30MissingSourceModifierCoverage | (1 - x) |
-| X2 | _X2 | 7 | ✅ | dxmt9_shader_metal_ir.cpp:230 | shader_transform_spec.cpp:testPs30MissingSourceModifierCoverage | (x*2) |
-| X2NEG | _X2NEG | 8 | ✅ | dxmt9_shader_metal_ir.cpp:232 | shader_transform_spec.cpp:testPs30MissingSourceModifierCoverage | -(x*2) |
-| DZ | _DZ | 9 | ✅ | dxmt9_shader_metal_ir.cpp:234 | shader_transform_spec.cpp:testPs30MissingSourceModifierCoverage | (x / x.z) |
-| DW | _DW | 10 | ✅ | dxmt9_shader_metal_ir.cpp:236 | shader_transform_spec.cpp:testPs30MissingSourceModifierCoverage | (x / x.w) |
-| ABS | _ABS | 11 | ✅ | dxmt9_shader_metal_ir.cpp:238 | shader_transform_spec.cpp:1308 (`modifier == 11u`) | abs(x) |
-| ABSNEG | _ABSNEG | 12 | ✅ | dxmt9_shader_metal_ir.cpp:240 | shader_transform_spec.cpp:testPs30MissingSourceModifierCoverage | -abs(x) |
-| NOT | _NOT | 13 | ✅ | dxmt9_shader_metal_ir.cpp:242 | shader_transform_spec.cpp:testPs30MissingSourceModifierCoverage | predicate-style select |
+| Swizzle | n/a | bits 16..23 | ✅ | dxmt9_shader_decoder.cpp:173 (decodeSwizzle); dxmt9_shader_ssa_ir.cpp:applySwizzle | shader_transform_spec.cpp:1295, 1304 | 4×2-bit component selector |
+| NONE | _NONE | 0 | ✅ | dxmt9_shader_ssa_ir.cpp:applySrcMod | shader_transform_spec.cpp:testPs30WriteMaskSwizzleAndSourceModifiers | passthrough |
+| NEG | _NEG | 1 | ✅ | dxmt9_shader_ssa_ir.cpp:applySrcMod | shader_transform_spec.cpp:testPs30WriteMaskSwizzleAndSourceModifiers | unary minus |
+| BIAS | _BIAS | 2 | ✅ | dxmt9_shader_ssa_ir.cpp:applySrcMod | shader_transform_spec.cpp:testPs30MissingSourceModifierCoverage | (x - 0.5) |
+| BIASNEG | _BIASNEG | 3 | ✅ | dxmt9_shader_ssa_ir.cpp:applySrcMod | shader_transform_spec.cpp:testPs30MissingSourceModifierCoverage | -(x - 0.5) |
+| SIGN | _SIGN | 4 | ✅ | dxmt9_shader_ssa_ir.cpp:applySrcMod | shader_transform_spec.cpp:testPs30MissingSourceModifierCoverage | (x*2 - 1) |
+| SIGNNEG | _SIGNNEG | 5 | ✅ | dxmt9_shader_ssa_ir.cpp:applySrcMod | shader_transform_spec.cpp:testPs30MissingSourceModifierCoverage | -(x*2 - 1) |
+| COMP | _COMP | 6 | ✅ | dxmt9_shader_ssa_ir.cpp:applySrcMod | shader_transform_spec.cpp:testPs30MissingSourceModifierCoverage | (1 - x) |
+| X2 | _X2 | 7 | ✅ | dxmt9_shader_ssa_ir.cpp:applySrcMod | shader_transform_spec.cpp:testPs30MissingSourceModifierCoverage | (x*2) |
+| X2NEG | _X2NEG | 8 | ✅ | dxmt9_shader_ssa_ir.cpp:applySrcMod | shader_transform_spec.cpp:testPs30MissingSourceModifierCoverage | -(x*2) |
+| DZ | _DZ | 9 | ✅ | dxmt9_shader_ssa_ir.cpp:applySrcMod | shader_transform_spec.cpp:testPs30MissingSourceModifierCoverage | (x / x.z) |
+| DW | _DW | 10 | ✅ | dxmt9_shader_ssa_ir.cpp:applySrcMod | shader_transform_spec.cpp:testPs30MissingSourceModifierCoverage | (x / x.w) |
+| ABS | _ABS | 11 | ✅ | dxmt9_shader_ssa_ir.cpp:applySrcMod | shader_transform_spec.cpp:1308 (`modifier == 11u`) | abs(x) |
+| ABSNEG | _ABSNEG | 12 | ✅ | dxmt9_shader_ssa_ir.cpp:applySrcMod | shader_transform_spec.cpp:testPs30MissingSourceModifierCoverage | -abs(x) |
+| NOT | _NOT | 13 | ✅ | dxmt9_shader_ssa_ir.cpp:applySrcMod | shader_transform_spec.cpp:testPs30MissingSourceModifierCoverage | predicate-style select |
 | Relative addressing | n/a | bit 13 | ✅ | dxmt9_shader_decoder.cpp:198 (tokenHasRelativeAddressing); 1404-1422 (per-opcode register-vs-literal probe) | shader_transform_spec.cpp:1324 (tokenHasRelativeAddressingForTest) | extra DWORD per rel-addr operand |
 | WriteMask (dst) | n/a | bits 16..19 | ✅ | dxmt9_shader_decoder.cpp:194 (decodeWriteMask) | shader_transform_spec.cpp:1298 | 4-bit per-component write mask |
-| Coissue (instr) | n/a | bit 30 | ✅ | dxmt9_shader_decoder.cpp:decoded `coissue`; dxmt9_shader_metal_ir.cpp:CND PS1.x branch | shader_runner/corpus/legacy_sm1/dxmt9_ps13_cnd_coissue_readback.shader_test | PS1.x coissued CND alpha path is lowered; other coissue uses are scheduling hints and execute serially |
+| Coissue (instr) | n/a | bit 30 | ✅ | dxmt9_shader_decoder.cpp:decoded `coissue`; dxmt9_shader_ssa_ir.cpp:CND PS1.x branch | shader_runner/corpus/legacy_sm1/dxmt9_ps13_cnd_coissue_readback.shader_test | PS1.x coissued CND alpha path is lowered; other coissue uses are scheduling hints and execute serially |
 
 ### A.7 Section summary
 
@@ -525,7 +525,7 @@ rg -n 'kD3DSIO_|kD3DSPR_' src/dxmt9/dxmt9_d3d9_bytecode.hpp
 rg -n 'kD3DDeclType|kD3DDeclUsage|kD3DDeclMethod' src/dxmt9/dxmt9_ffp_shaders.hpp
 
 # dxmt9 register-kind + opcode emission:
-rg -n 'kD3DSIO_|kD3DSPR_' src/dxmt9/dxmt9_shader_decoder.cpp src/dxmt9/dxmt9_shader_metal_ir.cpp
+rg -n 'kD3DSIO_|kD3DSPR_' src/dxmt9/dxmt9_shader_decoder.cpp src/dxmt9/dxmt9_shader_ssa_ir.cpp
 
 # Dst/src modifier handling:
 rg -nE 'decodeSourceModifier|decodeDestModifier|decodeWriteMask|applySourceModifier|decodeSwizzle' \

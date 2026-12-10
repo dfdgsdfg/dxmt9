@@ -1,6 +1,9 @@
 #include "dxmt9_d3d9_bytecode.hpp"
 #include "dxmt9_pipeline_cache.hpp"
 #include "dxmt9_shader_air_emitter.hpp"
+#include "dxmt9_shader_decoder.hpp"
+#include "dxmt9_shader_runtime_abi.hpp"
+#include "dxmt9_shader_runtime_msl.hpp"
 #include "dxmt9_shader_ssa_ir.hpp"
 #include "dxmt9_shader_translator.hpp"
 
@@ -308,6 +311,95 @@ void testVaryingLivenessSoundness() {
   check(!liveness.color && !liveness.secondaryColor, "unused colors must be trimmed");
 }
 
+// Property R-CORE-SHADER-13.x: Randomized ShaderSourceContext permutations across
+// DirectSlots/ArgbufHybrid/ArgbufResourceArray, FC, clipPlanes, fog, alphaTest, fetch4,
+// sampledDepth, x8AlphaOne, StageIn/RawBufferPull satisfy SingleClipDistance, verifyIr,
+// clean runtime MSL emission, and fail-closed/valid AIR emission.
+void testRandomizedRuntimeAbiPropertyMatrix() {
+  const std::vector<u32> vsWords = {
+      makeVersionToken(true, 3u, 0u),
+      makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u), makeDst(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_INPUT, 1u),
+      makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u), makeDst(kD3DSPR_TEXCRDOUT, 0u),
+      makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_TEXCRDOUT, 1u),
+      makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 0u), makeSrc(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 1u), makeSrc(kD3DSPR_INPUT, 1u),
+      makeInst(kD3DSIO_END, 0u),
+  };
+  const std::vector<u32> psWords = {
+      makeVersionToken(false, 3u, 0u),
+      makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u, 2u), makeDst(kD3DSPR_SAMPLER, 0u),
+      makeInst(kD3DSIO_TEX, 3u), makeDst(kD3DSPR_TEMP, 0u), makeSrc(kD3DSPR_INPUT, 0u), makeSrc(kD3DSPR_SAMPLER, 0u),
+      makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_COLOROUT, 0u), makeSrc(kD3DSPR_TEMP, 0u),
+      makeInst(kD3DSIO_END, 0u),
+  };
+
+  std::mt19937 rng(0xab1c0de5u);
+  for (u32 iter = 0u; iter < 64u; ++iter) {
+    dxmt9::drawshader::ShaderSourceContext ctx{};
+    ctx.vertexShader = makeShaderRef(0xab000001u, vsWords);
+    ctx.pixelShader = makeShaderRef(0xab000002u, psWords);
+    ctx.textures[0] = true;
+    ctx.vertexDecl.elements = {{0u, 0u, 3u, 0u, 0u, 0u}, {0u, 16u, 3u, 0u, 5u, 0u}};
+    ctx.argbufHybridMode = (rng() & 1u) != 0u;
+    ctx.argbufResourceArray = (rng() & 2u) != 0u;
+    ctx.useFunctionConstants = (rng() & 4u) != 0u;
+    ctx.fogActive = (rng() & 8u) != 0u;
+    ctx.alphaTestActive = (rng() & 16u) != 0u;
+    ctx.clipPlaneMask = (rng() & 32u) ? 0x3fu : 0u;
+    ctx.fetch4SamplerMask = (rng() & 64u) ? 1u : 0u;
+    ctx.x8AlphaOneTextureMask = (rng() & 128u) ? 1u : 0u;
+    ctx.sampledDepthTextureMask = (rng() & 256u) ? 1u : 0u;
+    ctx.samplerLodBias = (rng() & 512u) != 0u;
+    ctx.useStageInVertexFetch = (rng() & 1024u) != 0u;
+    ctx.halfColorOutputMask = (rng() & 2048u) ? 1u : 0u;
+    ctx.sampleCount = (rng() & 4096u) ? 4u : 1u;
+    ctx.multisampleMaskActive = (rng() & 8192u) != 0u;
+    ctx.isPointPrimitive = (rng() & 16384u) != 0u;
+
+    const auto vsDec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
+    const auto fsDec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+    IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
+    IrModule fsIr = lowerD3dbcToSsaIr(fsDec);
+    optimizeSsaIr(vsIr);
+    optimizeSsaIr(fsIr);
+
+    const auto irLive = collectIrFragmentVaryingLiveness(fsIr, ctx.fogActive);
+    const auto legLive = dxmt9::translator::collectTranslatedFragmentVaryingLiveness(fsDec, ctx.fogActive);
+    check(irLive.texcoordMask == legLive.texcoordMask && irLive.fogFactor == legLive.fogFactor,
+          "liveness mismatch on randomized ctx");
+
+    ctx.vsOutLayout = irLive;
+    lowerRuntimeAbi(vsIr, &vsDec, ctx);
+    lowerRuntimeAbi(fsIr, &fsDec, ctx);
+    check(verifyIr(vsIr).ok && verifyIr(fsIr).ok, "post-ABI verifyIr failed on randomized ctx");
+
+    u32 clipDeclCount = 0u;
+    for (const auto& o : vsIr.outputs) {
+      if (o.semantic == OutputSemantic::ClipDistance) ++clipDeclCount;
+    }
+    check(clipDeclCount <= 1u, "SingleClipDistance invariant violated");
+
+    const std::string vsMsl = emitRuntimeMsl(vsIr);
+    const std::string fsMsl = emitRuntimeMsl(fsIr);
+    check(vsMsl.find("dxmt9_vs") != std::string::npos && fsMsl.find("dxmt9_fs") != std::string::npos,
+          "missing entry point in emitRuntimeMsl");
+
+    const auto vsAir = emitSsaIrToMetallib(vsIr, {.abiMode = AirAbiMode::RuntimeDirect});
+    const auto fsAir = emitSsaIrToMetallib(fsIr, {.abiMode = AirAbiMode::RuntimeDirect});
+    const bool expectVsAir =
+        !ctx.argbufHybridMode && !ctx.useFunctionConstants && ctx.useStageInVertexFetch;
+    const bool expectFsAir =
+        !ctx.argbufHybridMode && !ctx.useFunctionConstants &&
+        ctx.fetch4SamplerMask == 0u && ctx.sampledDepthTextureMask == 0u;
+    check(vsAir.ok == expectVsAir && (!vsAir.ok || !vsAir.metallibBytes.empty()),
+          "VS AIR eligibility/fail-closed mismatch");
+    check(fsAir.ok == expectFsAir && (!fsAir.ok || !fsAir.metallibBytes.empty()),
+          "FS AIR eligibility/fail-closed mismatch");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -316,6 +408,7 @@ int main() {
     testExpandedAirLoweringsAndPrecision();
     testMalformedBytecodeSafety();
     testVaryingLivenessSoundness();
+    testRandomizedRuntimeAbiPropertyMatrix();
   } catch (const std::exception& ex) {
     std::cerr << "dxmt9-shader-dual-backend-prop-spec FAIL: " << ex.what() << "\n";
     return 1;

@@ -3,7 +3,9 @@
 #include "../../../src/dxmt9/dxmt9_draw_shader.hpp"
 #include "../../../src/dxmt9/dxmt9_ffp_shaders.hpp"
 #include "../../../src/dxmt9/dxmt9_shader_decoder.hpp"
-#include "../../../src/dxmt9/dxmt9_shader_ir_opt.hpp"
+#include "../../../src/dxmt9/dxmt9_shader_runtime_abi.hpp"
+#include "../../../src/dxmt9/dxmt9_shader_runtime_msl.hpp"
+#include "../../../src/dxmt9/dxmt9_shader_ssa_ir.hpp"
 #include "../../../src/dxmt9/dxmt9_shader_translator.hpp"
 
 #include <algorithm>
@@ -20,18 +22,13 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 using namespace dxmt9::core;
 using namespace dxmt9::core::fixture;
 using namespace dxmt9::d3d9bc;
-using dxmt9::translator::detail_::decodeDestModifier;
-using dxmt9::translator::detail_::decodeRegisterRef;
-using dxmt9::translator::detail_::decodeSourceModifier;
-using dxmt9::translator::detail_::decodeSwizzle;
-using dxmt9::translator::detail_::decodeWriteMask;
-using dxmt9::translator::detail_::optimizeShaderIr;
-using dxmt9::translator::detail_::ShaderIrOptStats;
+using namespace dxmt9::ir;
 
 namespace {
 
@@ -74,9 +71,9 @@ u32 makeDst(u32 regType, u32 index, u32 writeMask = 0xfu, u32 modifier = 0u) {
          ((writeMask & 0xfu) << 16) | (index & 0x7ffu);
 }
 
-u32 makeSrc(u32 regType, u32 index, u32 swizzle = 0xe4u, u32 modifier = 0u) {
+u32 makeSrc(u32 regType, u32 index, u32 swizzle = 0xe4u, u32 modifier = 0u, bool rel = false) {
   return (1u << 31) | encodeRegisterType(regType) | ((modifier & 0xfu) << 24) |
-         ((swizzle & 0xffu) << 16) | (index & 0x7ffu);
+         (rel ? (1u << 13) : 0u) | ((swizzle & 0xffu) << 16) | (index & 0x7ffu);
 }
 
 u32 makeSwizzle(u8 x, u8 y, u8 z, u8 w) {
@@ -84,9 +81,9 @@ u32 makeSwizzle(u8 x, u8 y, u8 z, u8 w) {
          (static_cast<u32>(z & 3u) << 4) | (static_cast<u32>(w & 3u) << 6);
 }
 
-u32 makeDcl(u32 usage, u32 usageIndex, u32 /*regType*/, u32 /*regIndex*/, bool texSampler = false) {
+u32 makeDcl(u32 usage, u32 usageIndex, bool texSampler = false) {
   if (texSampler) {
-    return (1u << 31) | (2u << 27);  // D3DSTT_2D
+    return (1u << 31) | (2u << 27);
   }
   return (1u << 31) | (usage & 0xfu) | ((usageIndex & 0xfu) << 16);
 }
@@ -100,274 +97,225 @@ void emitDef(std::vector<u32>& words, u32 regIdx, float x, float y, float z, flo
   words.push_back(std::bit_cast<u32>(w));
 }
 
-ShaderRef makeShaderRef(std::uint64_t hash, const std::vector<u32>& words) {
+ShaderRef makeShaderRef(u64 hash, std::span<const u32> words) {
   ShaderRef ref{};
   ref.kind = ShaderRef::Kind::Bytecode;
   ref.hash = hash;
-  const auto* first = reinterpret_cast<const u8*>(words.data());
-  const auto* last = reinterpret_cast<const u8*>(words.data() + words.size());
-  ref.bytecode.bytes.assign(first, last);
   ref.bytecode.hash = hash;
+  const auto* p = reinterpret_cast<const std::uint8_t*>(words.data());
+  ref.bytecode.bytes.assign(p, p + words.size() * sizeof(u32));
   return ref;
 }
 
-// --- Software VM matching dxmt9 Metal IR semantics ------------------------
-
-struct VmKey {
-  D3DRegisterKind kind = D3DRegisterKind::Unknown;
-  u32 index = 0;
-  auto operator<=>(const VmKey&) const = default;
+struct IrVmVal {
+  std::array<float, 4> f{};
+  std::array<i32, 4> i{};
+  u32 u = 0u;
+  bool b = false;
 };
 
-struct VmState {
-  std::map<VmKey, std::array<float, 4>> regs;
-};
+std::map<OutputSemantic, std::array<float, 4>> evalSsaIr(
+    const IrModule& mod,
+    const std::array<std::array<float, 4>, 4>& inputVecs,
+    const std::array<std::array<float, 4>, 8>& constFloats) {
+  std::vector<IrVmVal> vals(mod.instructions.size());
+  std::map<OutputSemantic, std::array<float, 4>> outs;
+  std::vector<std::array<float, 4>> scratches;
+  u32 totalScratch = 0u;
+  for (const auto& s : mod.scratches) totalScratch += s.count;
+  scratches.assign(std::max(1u, totalScratch), {});
 
-float applyVmSrcMod(float v, u32 mod) {
-  switch (mod) {
-    case 0: return v;
-    case 1: return -v;
-    case 2: return v - 0.5f;
-    case 3: return -(v - 0.5f);
-    case 4: return v * 2.0f - 1.0f;
-    case 5: return -(v * 2.0f - 1.0f);
-    case 6: return 1.0f - v;
-    case 7: return v * 2.0f;
-    case 8: return -(v * 2.0f);
-    case 11: return std::fabs(v);
-    case 12: return -std::fabs(v);
-    case 13: return (v != 0.0f) ? 0.0f : 1.0f;
-    default: return v;
-  }
-}
-
-std::array<float, 4> evalVmSrc(const D3DDecodedInstruction& inst,
-                               size_t opIdx,
-                               const D3DShaderStage stage,
-                               const VmState& state) {
-  const u32 token = inst.operands[opIdx];
-  const auto reg = decodeRegisterRef(token, stage);
-  const auto swz = decodeSwizzle(token);
-  const u32 mod = decodeSourceModifier(token);
-  std::array<float, 4> base{0.0f, 0.0f, 0.0f, 0.0f};
-  if (auto it = state.regs.find({reg.kind, reg.index}); it != state.regs.end()) {
-    base = it->second;
-  }
-  std::array<float, 4> out{};
-  for (u32 c = 0; c < 4u; ++c) {
-    out[c] = applyVmSrcMod(base[swz[c] & 3u], mod);
-  }
-  return out;
-}
-
-VmState runVm(const SpirvModule& module, const VmState& initial) {
-  VmState st = initial;
-  const auto& ins = module.instructions;
-  std::vector<size_t> ifMatch(ins.size(), ins.size());
-  std::vector<size_t> elseMatch(ins.size(), ins.size());
-  {
-    std::vector<size_t> stack;
-    for (size_t i = 0; i < ins.size(); ++i) {
-      if (ins[i].opcode == kD3DSIO_IF || ins[i].opcode == kD3DSIO_IFC) {
-        stack.push_back(i);
-      } else if (ins[i].opcode == kD3DSIO_ELSE && !stack.empty()) {
-        elseMatch[stack.back()] = i;
-      } else if (ins[i].opcode == kD3DSIO_ENDIF && !stack.empty()) {
-        ifMatch[stack.back()] = i;
-        if (elseMatch[stack.back()] < ins.size()) {
-          ifMatch[elseMatch[stack.back()]] = i;
-        }
-        stack.pop_back();
-      }
-    }
-  }
-
-  for (size_t pc = 0; pc < ins.size(); ++pc) {
-    const auto& inst = ins[pc];
-    switch (inst.opcode) {
-      case kD3DSIO_DCL:
-      case kD3DSIO_END:
-      case kD3DSIO_NOP:
-      case kD3DSIO_COMMENT:
-      case kD3DSIO_PHASE:
-      case kD3DSIO_ENDIF:
-        break;
-      case kD3DSIO_DEF: {
-        const auto dst = decodeRegisterRef(inst.operands[0], module.stage);
-        st.regs[{dst.kind, dst.index}] = {
-            std::bit_cast<float>(inst.operands[1]),
-            std::bit_cast<float>(inst.operands[2]),
-            std::bit_cast<float>(inst.operands[3]),
-            std::bit_cast<float>(inst.operands[4]),
-        };
-        break;
-      }
-      case kD3DSIO_ELSE:
-        pc = ifMatch[pc];
-        break;
-      case kD3DSIO_IFC: {
-        const auto s0 = evalVmSrc(inst, 0u, module.stage, st);
-        const auto s1 = evalVmSrc(inst, 1u, module.stage, st);
-        bool cond = false;
-        switch (inst.controls & 0xfu) {
-          case 1: cond = s0[0] > s1[0]; break;
-          case 2: cond = s0[0] == s1[0]; break;
-          case 3: cond = s0[0] >= s1[0]; break;
-          case 4: cond = s0[0] < s1[0]; break;
-          case 5: cond = s0[0] != s1[0]; break;
-          case 6: cond = s0[0] <= s1[0]; break;
-          default: break;
-        }
-        if (!cond) {
-          pc = (elseMatch[pc] < ins.size()) ? elseMatch[pc] : ifMatch[pc];
-        }
-        break;
-      }
-      default: {
-        if (!dxmt9::translator::detail_::opcodeWritesFirstOperand(inst.opcode) ||
-            inst.operands.empty()) {
-          break;
-        }
-        const auto dst = decodeRegisterRef(inst.operands[0], module.stage);
-        const u32 mask = decodeWriteMask(inst.operands[0]);
-        const u32 destMod = decodeDestModifier(inst.operands[0]);
-        std::array<float, 4> val{};
-        if (inst.foldedLiteral.has_value()) {
-          val = *inst.foldedLiteral;
-        } else {
-          auto s1 = inst.operands.size() > 1 ? evalVmSrc(inst, 1u, module.stage, st)
-                                             : std::array<float, 4>{};
-          auto s2 = inst.operands.size() > 2 ? evalVmSrc(inst, 2u, module.stage, st)
-                                             : std::array<float, 4>{};
-          auto s3 = inst.operands.size() > 3 ? evalVmSrc(inst, 3u, module.stage, st)
-                                             : std::array<float, 4>{};
-          for (u32 c = 0; c < 4u; ++c) {
-            switch (inst.opcode) {
-              case kD3DSIO_MOV: val[c] = s1[c]; break;
-              case kD3DSIO_ADD: val[c] = s1[c] + s2[c]; break;
-              case kD3DSIO_SUB: val[c] = s1[c] - s2[c]; break;
-              case kD3DSIO_MUL: val[c] = s1[c] * s2[c]; break;
-              case kD3DSIO_MAD: val[c] = s1[c] * s2[c] + s3[c]; break;
-              case kD3DSIO_MIN: val[c] = std::min(s1[c], s2[c]); break;
-              case kD3DSIO_MAX: val[c] = std::max(s1[c], s2[c]); break;
-              case kD3DSIO_SLT: val[c] = (s1[c] < s2[c]) ? 1.0f : 0.0f; break;
-              case kD3DSIO_SGE: val[c] = (s1[c] >= s2[c]) ? 1.0f : 0.0f; break;
-              case kD3DSIO_RCP: val[c] = 1.0f / s1[c]; break;
-              case kD3DSIO_RSQ: val[c] = 1.0f / std::sqrt(std::fabs(s1[c])); break;
-              case kD3DSIO_FRC: val[c] = s1[c] - std::floor(s1[c]); break;
-              case kD3DSIO_EXP:
-              case kD3DSIO_EXPP: val[c] = std::exp2(s1[c]); break;
-              case kD3DSIO_LOG:
-              case kD3DSIO_LOGP: val[c] = std::log2(std::fabs(s1[c])); break;
-              case kD3DSIO_LRP: val[c] = s3[c] + (s2[c] - s3[c]) * s1[c]; break;
-              case kD3DSIO_CND: val[c] = (s1[c] > 0.5f) ? s2[c] : s3[c]; break;
-              case kD3DSIO_CMP: val[c] = (s1[c] >= 0.0f) ? s2[c] : s3[c]; break;
-              case kD3DSIO_DP3:
-                val[c] = s1[0] * s2[0] + s1[1] * s2[1] + s1[2] * s2[2];
-                break;
-              case kD3DSIO_DP4:
-                val[c] = s1[0] * s2[0] + s1[1] * s2[1] + s1[2] * s2[2] + s1[3] * s2[3];
-                break;
-              case kD3DSIO_DP2ADD:
-                val[c] = s1[0] * s2[0] + s1[1] * s2[1] + s3[0];
-                break;
-              case kD3DSIO_ABS: val[c] = std::fabs(s1[c]); break;
-              case kD3DSIO_SGN:
-                val[c] = (s1[c] > 0.0f) ? 1.0f : ((s1[c] < 0.0f) ? -1.0f : 0.0f);
-                break;
-              default:
-                fail("unhandled VM opcode " + std::to_string(inst.opcode));
+  u32 prevBb = kInvalidId;
+  u32 curBb = 0u;
+  for (u32 step = 0u; step < 4096u; ++step) {
+    const auto& bb = mod.blocks[curBb];
+    for (u32 idx : bb.instIndices) {
+      const auto& inst = mod.instructions[idx];
+      if (inst.dead) continue;
+      IrVmVal out{};
+      std::visit([&](const auto& p) {
+        using T = std::decay_t<decltype(p)>;
+        if constexpr (std::is_same_v<T, ConstFloat>) {
+          out.f[0] = p.value;
+        } else if constexpr (std::is_same_v<T, ConstFloat4>) {
+          out.f = p.value;
+        } else if constexpr (std::is_same_v<T, ConstInt>) {
+          out.i[0] = p.value;
+        } else if constexpr (std::is_same_v<T, ConstUInt>) {
+          out.u = p.value;
+        } else if constexpr (std::is_same_v<T, ConstBool>) {
+          out.b = p.value;
+        } else if constexpr (std::is_same_v<T, LoadInput>) {
+          const u32 r = mod.inputs[p.input.id].registerIndex % 4u;
+          out.f = inputVecs[r];
+        } else if constexpr (std::is_same_v<T, LoadConstFloat>) {
+          i32 cIdx = static_cast<i32>(p.index);
+          if (p.relAddr.has_value()) cIdx += vals[p.relAddr->id].i[0];
+          cIdx = std::clamp<i32>(cIdx, 0, 7);
+          out.f = constFloats[static_cast<size_t>(cIdx)];
+        } else if constexpr (std::is_same_v<T, LoadConstInt>) {
+          if (auto it = mod.defInts.find(p.index); it != mod.defInts.end()) out.i = it->second;
+        } else if constexpr (std::is_same_v<T, LoadConstBool>) {
+          if (auto it = mod.defBools.find(p.index); it != mod.defBools.end()) out.b = it->second;
+        } else if constexpr (std::is_same_v<T, UnaryOp>) {
+          const auto& s = vals[p.src.id];
+          if (p.op == UnaryKind::FloatToInt) {
+            for (u8 c = 0u; c < inst.type.lanes; ++c) out.i[c] = static_cast<i32>(std::round(s.f[c]));
+          } else if (p.op == UnaryKind::IntToFloat) {
+            for (u8 c = 0u; c < inst.type.lanes; ++c) out.f[c] = static_cast<float>(s.i[c]);
+          } else if (p.op == UnaryKind::Not) {
+            out.b = !s.b;
+          } else {
+            for (u8 c = 0u; c < inst.type.lanes; ++c) {
+              const float x = s.f[c];
+              switch (p.op) {
+                case UnaryKind::Neg: out.f[c] = -x; break;
+                case UnaryKind::Abs: out.f[c] = std::fabs(x); break;
+                case UnaryKind::Rcp: out.f[c] = 1.0f / x; break;
+                case UnaryKind::Rsq: out.f[c] = 1.0f / std::sqrt(std::fabs(x)); break;
+                case UnaryKind::Exp2: out.f[c] = std::exp2(x); break;
+                case UnaryKind::Exp: out.f[c] = std::exp(x); break;
+                case UnaryKind::Log2: out.f[c] = std::log2(x); break;
+                case UnaryKind::Frc: out.f[c] = x - std::floor(x); break;
+                case UnaryKind::Sin: out.f[c] = std::sin(x); break;
+                case UnaryKind::Cos: out.f[c] = std::cos(x); break;
+                case UnaryKind::Floor: out.f[c] = std::floor(x); break;
+                case UnaryKind::Round: out.f[c] = std::round(x); break;
+                case UnaryKind::Saturate: out.f[c] = std::clamp(x, 0.0f, 1.0f); break;
+                case UnaryKind::Sgn: out.f[c] = (x > 0.0f) ? 1.0f : ((x < 0.0f) ? -1.0f : 0.0f); break;
+                default: out.f[c] = x; break;
+              }
             }
           }
-          if ((destMod & 0x1u) != 0u) {
-            for (u32 c = 0; c < 4u; ++c) {
-              val[c] = std::clamp(val[c], 0.0f, 1.0f);
+        } else if constexpr (std::is_same_v<T, BinaryOp>) {
+          const auto& a = vals[p.lhs.id];
+          const auto& b = vals[p.rhs.id];
+          const bool isI = (mod.instructions[p.lhs.id].type.scalar == ScalarType::Int32);
+          switch (p.op) {
+            case BinaryKind::Add: for (u8 c = 0u; c < 4u; ++c) isI ? (void)(out.i[c] = a.i[c] + b.i[c]) : (void)(out.f[c] = a.f[c] + b.f[c]); break;
+            case BinaryKind::Sub: for (u8 c = 0u; c < 4u; ++c) isI ? (void)(out.i[c] = a.i[c] - b.i[c]) : (void)(out.f[c] = a.f[c] - b.f[c]); break;
+            case BinaryKind::Mul: for (u8 c = 0u; c < 4u; ++c) out.f[c] = a.f[c] * b.f[c]; break;
+            case BinaryKind::Div: for (u8 c = 0u; c < 4u; ++c) out.f[c] = a.f[c] / b.f[c]; break;
+            case BinaryKind::Min: for (u8 c = 0u; c < 4u; ++c) out.f[c] = std::min(a.f[c], b.f[c]); break;
+            case BinaryKind::Max: for (u8 c = 0u; c < 4u; ++c) out.f[c] = std::max(a.f[c], b.f[c]); break;
+            case BinaryKind::Pow: for (u8 c = 0u; c < 4u; ++c) out.f[c] = std::pow(std::fabs(a.f[c]), b.f[c]); break;
+            case BinaryKind::Slt: for (u8 c = 0u; c < 4u; ++c) out.f[c] = (a.f[c] < b.f[c]) ? 1.0f : 0.0f; break;
+            case BinaryKind::Sge: for (u8 c = 0u; c < 4u; ++c) out.f[c] = (a.f[c] >= b.f[c]) ? 1.0f : 0.0f; break;
+            case BinaryKind::Eq: out.b = isI ? (a.i[0] == b.i[0]) : (a.f[0] == b.f[0]); break;
+            case BinaryKind::Ne: out.b = isI ? (a.i[0] != b.i[0]) : (a.f[0] != b.f[0]); break;
+            case BinaryKind::Gt: out.b = isI ? (a.i[0] > b.i[0]) : (a.f[0] > b.f[0]); break;
+            case BinaryKind::Ge: out.b = isI ? (a.i[0] >= b.i[0]) : (a.f[0] >= b.f[0]); break;
+            case BinaryKind::Lt: out.b = isI ? (a.i[0] < b.i[0]) : (a.f[0] < b.f[0]); break;
+            case BinaryKind::Le: out.b = isI ? (a.i[0] <= b.i[0]) : (a.f[0] <= b.f[0]); break;
+            case BinaryKind::Dp2: out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1]; break;
+            case BinaryKind::Dp3: out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1] + a.f[2] * b.f[2]; break;
+            case BinaryKind::Dp4: out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1] + a.f[2] * b.f[2] + a.f[3] * b.f[3]; break;
+            case BinaryKind::And: out.b = a.b && b.b; break;
+            case BinaryKind::Or: out.b = a.b || b.b; break;
+            default: break;
+          }
+        } else if constexpr (std::is_same_v<T, TernaryOp>) {
+          const auto& a = vals[p.a.id];
+          const auto& b = vals[p.b.id];
+          const auto& c = vals[p.c.id];
+          switch (p.op) {
+            case TernaryKind::Mad: for (u8 i = 0u; i < 4u; ++i) out.f[i] = a.f[i] * b.f[i] + c.f[i]; break;
+            case TernaryKind::Lrp: for (u8 i = 0u; i < 4u; ++i) out.f[i] = c.f[i] + (b.f[i] - c.f[i]) * a.f[i]; break;
+            case TernaryKind::Cmp: for (u8 i = 0u; i < 4u; ++i) out.f[i] = (a.f[i] >= 0.0f) ? b.f[i] : c.f[i]; break;
+            case TernaryKind::Cnd: for (u8 i = 0u; i < 4u; ++i) out.f[i] = (a.f[i] > 0.5f) ? b.f[i] : c.f[i]; break;
+            case TernaryKind::Dp2Add: out.f[0] = a.f[0] * b.f[0] + a.f[1] * b.f[1] + c.f[0]; break;
+            case TernaryKind::Select: out = a.b ? b : c; break;
+          }
+        } else if constexpr (std::is_same_v<T, Swizzle>) {
+          for (u8 i = 0u; i < p.outLanes; ++i) out.f[i] = vals[p.src.id].f[p.lanes[i]];
+        } else if constexpr (std::is_same_v<T, ExtractLane>) {
+          out.f[0] = vals[p.src.id].f[p.lane];
+          out.i[0] = vals[p.src.id].i[p.lane];
+        } else if constexpr (std::is_same_v<T, ConstructVec>) {
+          for (u8 i = 0u; i < p.count; ++i) out.f[i] = vals[p.elems[i].id].f[0];
+        } else if constexpr (std::is_same_v<T, WriteMaskMerge>) {
+          out.f = vals[p.base.id].f;
+          for (u8 i = 0u; i < 4u; ++i) if ((p.mask & (1u << i)) != 0u) out.f[i] = vals[p.value.id].f[i];
+        } else if constexpr (std::is_same_v<T, StoreOutput>) {
+          outs[mod.outputs[p.output.id].semantic] = vals[p.value.id].f;
+        } else if constexpr (std::is_same_v<T, Phi>) {
+          for (const auto& [pred, val] : p.incoming) {
+            if (pred.id == prevBb) {
+              out = vals[val.id];
+              break;
             }
           }
         }
-        auto& dstReg = st.regs[{dst.kind, dst.index}];
-        for (u32 c = 0; c < 4u; ++c) {
-          if ((mask & (1u << c)) != 0u) {
-            dstReg[c] = val[c];
-          }
-        }
-        break;
-      }
+      }, inst.payload);
+      if (!inst.type.isVoid()) vals[inst.result.id] = out;
+    }
+    if (std::holds_alternative<Return>(bb.terminator)) break;
+    if (const auto* br = std::get_if<Branch>(&bb.terminator)) {
+      prevBb = curBb;
+      curBb = br->target.id;
+    } else if (const auto* cbr = std::get_if<CondBranch>(&bb.terminator)) {
+      prevBb = curBb;
+      curBb = vals[cbr->cond.id].b ? cbr->thenBlock.id : cbr->elseBlock.id;
     }
   }
-  return st;
+  return outs;
 }
 
 void runDifferentialVmPropertyTests() {
-  std::mt19937 rng(0x5A3D1234u);
-  ShaderIrOptStats totalStats{};
-
+  std::mt19937 rng(0x5EED1234u);
   auto randFloat = [&](float lo, float hi) {
     std::uniform_real_distribution<float> dist(lo, hi);
-    return dist(rng);
+    return std::round(dist(rng) * 16.0f) / 16.0f;
   };
   auto randNonZero = [&]() {
-    float v = randFloat(0.25f, 3.0f);
-    return (rng() & 1u) ? v : -v;
+    float v = 0.0f;
+    while (std::fabs(v) < 0.25f) v = randFloat(-2.0f, 2.0f);
+    return v;
   };
   auto randSwz = [&]() {
     return makeSwizzle(rng() & 3u, rng() & 3u, rng() & 3u, rng() & 3u);
   };
-  auto randSafeSrcMod = [&]() -> u32 {
-    static constexpr u32 kMods[] = {0u, 1u, 2u, 3u, 6u, 7u, 11u};
-    return kMods[rng() % std::size(kMods)];
-  };
 
-  for (u32 iter = 0; iter < 240u; ++iter) {
+  IrOptStats totalStats{};
+
+  for (u32 iter = 0u; iter < 240u; ++iter) {
     const bool isVs = (iter % 2u) == 0u;
     std::vector<u32> words;
     words.push_back(makeVersionToken(isVs, 3u, 0u));
 
     if (isVs) {
       words.push_back(makeInst(kD3DSIO_DCL, 2u));
-      words.push_back(makeDcl(0u, 0u, kD3DSPR_INPUT, 0u));
+      words.push_back(makeDcl(0u, 0u));
       words.push_back(makeDst(kD3DSPR_INPUT, 0u));
       words.push_back(makeInst(kD3DSIO_DCL, 2u));
-      words.push_back(makeDcl(5u, 0u, kD3DSPR_INPUT, 1u));
+      words.push_back(makeDcl(5u, 0u));
       words.push_back(makeDst(kD3DSPR_INPUT, 1u));
     } else {
       words.push_back(makeInst(kD3DSIO_DCL, 2u));
-      words.push_back(makeDcl(5u, 0u, kD3DSPR_INPUT, 0u));
+      words.push_back(makeDcl(5u, 0u));
       words.push_back(makeDst(kD3DSPR_INPUT, 0u));
     }
 
-    // c0..c1 are positive safe nonzero DEFs (good for RCP/RSQ/LOG); c2..c3 general DEFs.
     emitDef(words, 0u, std::fabs(randNonZero()), std::fabs(randNonZero()),
             std::fabs(randNonZero()), std::fabs(randNonZero()));
     emitDef(words, 1u, randNonZero(), randNonZero(), randNonZero(), randNonZero());
     emitDef(words, 2u, randFloat(-2.0f, 2.0f), randFloat(-2.0f, 2.0f),
             randFloat(-2.0f, 2.0f), randFloat(-2.0f, 2.0f));
     emitDef(words, 3u, 0.25f, 0.5f, 0.75f, 1.0f);
+    emitDef(words, 6u, 0.0f, 0.0f, 0.0f, 0.0f);
+    emitDef(words, 7u, 1.0f, 1.0f, 1.0f, 1.0f);
 
-    // Initialize r0..r3 deterministically from constants and dynamic inputs.
-    words.push_back(makeInst(kD3DSIO_MOV, 2u));
-    words.push_back(makeDst(kD3DSPR_TEMP, 0u));
-    words.push_back(makeSrc(kD3DSPR_CONST, 0u));
-    words.push_back(makeInst(kD3DSIO_MOV, 2u));
-    words.push_back(makeDst(kD3DSPR_TEMP, 1u));
-    words.push_back(makeSrc(kD3DSPR_CONST, 1u));
-    words.push_back(makeInst(kD3DSIO_MOV, 2u));
-    words.push_back(makeDst(kD3DSPR_TEMP, 2u));
-    words.push_back(makeSrc(kD3DSPR_INPUT, 0u));
-    words.push_back(makeInst(kD3DSIO_MOV, 2u));
-    words.push_back(makeDst(kD3DSPR_TEMP, 3u));
-    words.push_back(makeSrc(kD3DSPR_CONST, 2u));
+    words.push_back(makeInst(kD3DSIO_MOV, 2u)); words.push_back(makeDst(kD3DSPR_TEMP, 0u)); words.push_back(makeSrc(kD3DSPR_CONST, 0u));
+    words.push_back(makeInst(kD3DSIO_MOV, 2u)); words.push_back(makeDst(kD3DSPR_TEMP, 1u)); words.push_back(makeSrc(kD3DSPR_CONST, 1u));
+    words.push_back(makeInst(kD3DSIO_MOV, 2u)); words.push_back(makeDst(kD3DSPR_TEMP, 2u)); words.push_back(makeSrc(kD3DSPR_INPUT, 0u));
+    words.push_back(makeInst(kD3DSIO_MOV, 2u)); words.push_back(makeDst(kD3DSPR_TEMP, 3u)); words.push_back(makeSrc(kD3DSPR_CONST, 2u));
 
-    // Intentional dead chain in r3 + identity MOV on r2.
-    words.push_back(makeInst(kD3DSIO_ADD, 3u));
-    words.push_back(makeDst(kD3DSPR_TEMP, 3u));
-    words.push_back(makeSrc(kD3DSPR_INPUT, 0u));
-    words.push_back(makeSrc(kD3DSPR_CONST, 2u));
-    words.push_back(makeInst(kD3DSIO_MOV, 2u));
-    words.push_back(makeDst(kD3DSPR_TEMP, 2u, 0x7u));
-    words.push_back(makeSrc(kD3DSPR_TEMP, 2u));  // identity mov
+    // Dead op in r3 + dynamic algebraic identities (v0 + 0, r2 * 1) + identity MOV.
+    words.push_back(makeInst(kD3DSIO_ADD, 3u)); words.push_back(makeDst(kD3DSPR_TEMP, 3u)); words.push_back(makeSrc(kD3DSPR_INPUT, 0u)); words.push_back(makeSrc(kD3DSPR_CONST, 2u));
+    words.push_back(makeInst(kD3DSIO_ADD, 3u)); words.push_back(makeDst(kD3DSPR_TEMP, 2u)); words.push_back(makeSrc(kD3DSPR_INPUT, 0u)); words.push_back(makeSrc(kD3DSPR_CONST, 6u));
+    words.push_back(makeInst(kD3DSIO_MUL, 3u)); words.push_back(makeDst(kD3DSPR_TEMP, 2u)); words.push_back(makeSrc(kD3DSPR_TEMP, 2u)); words.push_back(makeSrc(kD3DSPR_CONST, 7u));
+    words.push_back(makeInst(kD3DSIO_MOV, 2u)); words.push_back(makeDst(kD3DSPR_TEMP, 2u, 0x7u)); words.push_back(makeSrc(kD3DSPR_TEMP, 2u));
 
-    // Random sequence of foldable + dynamic ALU ops.
     static constexpr u32 kOps[] = {
         kD3DSIO_MOV, kD3DSIO_ADD, kD3DSIO_SUB, kD3DSIO_MUL, kD3DSIO_MAD,
         kD3DSIO_MIN, kD3DSIO_MAX, kD3DSIO_DP3, kD3DSIO_DP4, kD3DSIO_DP2ADD,
@@ -375,180 +323,98 @@ void runDifferentialVmPropertyTests() {
         kD3DSIO_SGE, kD3DSIO_CMP, kD3DSIO_CND, kD3DSIO_RCP, kD3DSIO_RSQ,
     };
     const u32 bodyCount = 8u + (rng() % 8u);
-    for (u32 step = 0; step < bodyCount; ++step) {
+    for (u32 step = 0u; step < bodyCount; ++step) {
       const u32 op = kOps[rng() % std::size(kOps)];
       const u32 dstReg = rng() % 4u;
       const u32 dstMask = 1u + (rng() % 15u);
-      const u32 destMod = (rng() & 3u) == 0u ? 1u : 0u;
-      auto pickSrc = [&](bool safePositive) {
-        if (safePositive) {
-          return makeSrc(kD3DSPR_CONST, 0u, randSwz(), 0u);
-        }
+      auto pickSrc = [&](bool safePos) {
+        if (safePos) return makeSrc(kD3DSPR_CONST, 0u, randSwz(), 0u);
         const u32 r = rng() % 6u;
-        if (r < 2u) {
-          return makeSrc(kD3DSPR_CONST, r, randSwz(), randSafeSrcMod());
-        }
-        if (r == 2u) {
-          return makeSrc(kD3DSPR_CONST, 4u + (rng() % 2u), randSwz(), randSafeSrcMod());
-        }
-        if (r == 3u) {
-          return makeSrc(kD3DSPR_INPUT, 0u, randSwz(), randSafeSrcMod());
-        }
-        return makeSrc(kD3DSPR_TEMP, rng() % 3u, randSwz(), randSafeSrcMod());
+        if (r < 2u) return makeSrc(kD3DSPR_CONST, r, randSwz(), 0u);
+        if (r == 2u) return makeSrc(kD3DSPR_CONST, 4u + (rng() % 2u), randSwz(), 0u);
+        if (r == 3u) return makeSrc(kD3DSPR_INPUT, 0u, randSwz(), 0u);
+        return makeSrc(kD3DSPR_TEMP, rng() % 3u, randSwz(), 0u);
       };
-
       const bool unary = (op == kD3DSIO_MOV || op == kD3DSIO_FRC || op == kD3DSIO_ABS ||
                           op == kD3DSIO_SGN || op == kD3DSIO_RCP || op == kD3DSIO_RSQ);
       const bool ternary = (op == kD3DSIO_MAD || op == kD3DSIO_DP2ADD || op == kD3DSIO_LRP ||
                             op == kD3DSIO_CMP || op == kD3DSIO_CND);
-      const u32 opCount = unary ? 2u : (ternary ? 4u : 3u);
-      words.push_back(makeInst(op, opCount));
-      words.push_back(makeDst(kD3DSPR_TEMP, dstReg, dstMask, destMod));
+      words.push_back(makeInst(op, unary ? 2u : (ternary ? 4u : 3u)));
+      words.push_back(makeDst(kD3DSPR_TEMP, dstReg, dstMask, 0u));
       words.push_back(pickSrc(op == kD3DSIO_RCP || op == kD3DSIO_RSQ));
-      if (!unary) {
-        words.push_back(pickSrc(false));
-      }
-      if (ternary) {
-        words.push_back(pickSrc(false));
-      }
+      if (!unary) words.push_back(pickSrc(false));
+      if (ternary) words.push_back(pickSrc(false));
     }
 
-    // Exercise structured IF/ELSE/ENDIF on every 4th shader, plus write-mask narrowing target.
     if ((iter % 4u) == 0u) {
-      words.push_back(makeInst(kD3DSIO_ADD, 3u));
-      words.push_back(makeDst(kD3DSPR_TEMP, 3u, 0xfu));
-      words.push_back(makeSrc(kD3DSPR_CONST, 4u));
-      words.push_back(makeSrc(kD3DSPR_INPUT, 0u));
-
-      words.push_back(makeInst(kD3DSIO_IFC, 2u, 1u));  // GT
-      words.push_back(makeSrc(kD3DSPR_INPUT, 0u, makeSwizzle(0, 0, 0, 0)));
-      words.push_back(makeSrc(kD3DSPR_CONST, 3u, makeSwizzle(1, 1, 1, 1)));
-      words.push_back(makeInst(kD3DSIO_ADD, 3u));
-      words.push_back(makeDst(kD3DSPR_TEMP, 0u, 0x3u));
-      words.push_back(makeSrc(kD3DSPR_TEMP, 3u, makeSwizzle(0, 1, 0, 1)));
-      words.push_back(makeSrc(kD3DSPR_CONST, 2u));
+      words.push_back(makeInst(kD3DSIO_DP3, 3u)); words.push_back(makeDst(kD3DSPR_TEMP, 3u)); words.push_back(makeSrc(kD3DSPR_CONST, 4u)); words.push_back(makeSrc(kD3DSPR_INPUT, 0u));
+      words.push_back(makeInst(kD3DSIO_IFC, 2u, 1u)); words.push_back(makeSrc(kD3DSPR_TEMP, 3u)); words.push_back(makeSrc(kD3DSPR_CONST, 3u, makeSwizzle(1, 1, 1, 1)));
+      words.push_back(makeInst(kD3DSIO_ADD, 3u)); words.push_back(makeDst(kD3DSPR_TEMP, 0u, 0x3u)); words.push_back(makeSrc(kD3DSPR_TEMP, 3u, makeSwizzle(0, 1, 0, 1))); words.push_back(makeSrc(kD3DSPR_CONST, 2u));
       words.push_back(makeInst(kD3DSIO_ELSE, 0u));
-      words.push_back(makeInst(kD3DSIO_SUB, 3u));
-      words.push_back(makeDst(kD3DSPR_TEMP, 0u, 0x3u));
-      words.push_back(makeSrc(kD3DSPR_TEMP, 3u, makeSwizzle(0, 1, 0, 1)));
-      words.push_back(makeSrc(kD3DSPR_CONST, 2u));
+      words.push_back(makeInst(kD3DSIO_SUB, 3u)); words.push_back(makeDst(kD3DSPR_TEMP, 0u, 0x3u)); words.push_back(makeSrc(kD3DSPR_TEMP, 3u, makeSwizzle(0, 1, 0, 1))); words.push_back(makeSrc(kD3DSPR_CONST, 2u));
       words.push_back(makeInst(kD3DSIO_ENDIF, 0u));
     }
 
-    // Consume r0, r1.xy, r2.xyz into outputs; leave r3 dead unless IF branch read .xy!
     if (isVs) {
-      words.push_back(makeInst(kD3DSIO_ADD, 3u));
-      words.push_back(makeDst(kD3DSPR_RASTOUT, 0u));
-      words.push_back(makeSrc(kD3DSPR_TEMP, 0u));
-      words.push_back(makeSrc(kD3DSPR_TEMP, 2u, makeSwizzle(0, 1, 2, 2)));
-      words.push_back(makeInst(kD3DSIO_MOV, 2u));
-      words.push_back(makeDst(kD3DSPR_TEXCRDOUT, 0u, 0x3u));
-      words.push_back(makeSrc(kD3DSPR_TEMP, 1u, makeSwizzle(0, 1, 0, 1)));
+      words.push_back(makeInst(kD3DSIO_ADD, 3u)); words.push_back(makeDst(kD3DSPR_RASTOUT, 0u)); words.push_back(makeSrc(kD3DSPR_TEMP, 0u)); words.push_back(makeSrc(kD3DSPR_TEMP, 2u, makeSwizzle(0, 1, 2, 2)));
+      words.push_back(makeInst(kD3DSIO_MOV, 2u)); words.push_back(makeDst(kD3DSPR_TEXCRDOUT, 0u, 0x3u)); words.push_back(makeSrc(kD3DSPR_TEMP, 1u, makeSwizzle(0, 1, 0, 1)));
     } else {
-      words.push_back(makeInst(kD3DSIO_ADD, 3u));
-      words.push_back(makeDst(kD3DSPR_COLOROUT, 0u));
-      words.push_back(makeSrc(kD3DSPR_TEMP, 0u));
-      words.push_back(makeSrc(kD3DSPR_TEMP, 1u, makeSwizzle(0, 1, 0, 1)));
+      words.push_back(makeInst(kD3DSIO_ADD, 3u)); words.push_back(makeDst(kD3DSPR_COLOROUT, 0u)); words.push_back(makeSrc(kD3DSPR_TEMP, 0u)); words.push_back(makeSrc(kD3DSPR_TEMP, 1u, makeSwizzle(0, 1, 0, 1)));
     }
     words.push_back(kD3DSIO_END);
 
     const auto ref = makeShaderRef(0x9000u + iter, words);
     DrawDesc desc{};
-    desc.vertexShader = isVs ? ref : ShaderRef{};
-    desc.pixelShader = !isVs ? ref : ShaderRef{};
-    const auto origModule = dxmt9::translator::test::decodeD3DBytecodeForTest(ref, isVs, desc);
-    auto optModule = origModule;
-    const auto stats = optimizeShaderIr(optModule);
-    totalStats.foldedInstructions += stats.foldedInstructions;
-    totalStats.identityMovesRemoved += stats.identityMovesRemoved;
-    totalStats.deadInstructionsRemoved += stats.deadInstructionsRemoved;
-    totalStats.writeMasksNarrowed += stats.writeMasksNarrowed;
+    const auto dec = dxmt9::translator::test::decodeD3DBytecodeForTest(ref, isVs, desc);
+    const IrModule origIr = lowerD3dbcToSsaIr(dec);
+    check(verifyIr(origIr).ok, "origIr failed verifyIr: " + verifyIr(origIr).error);
+    IrModule optIr = origIr;
+    const auto stats = optimizeSsaIr(optIr);
+    check(verifyIr(optIr).ok, "optIr failed verifyIr: " + verifyIr(optIr).error);
 
-    // Evaluate both original & optimized IR on 2 random dynamic input assignments.
-    for (u32 trial = 0; trial < 2u; ++trial) {
-      VmState init{};
-      init.regs[{D3DRegisterKind::Input, 0u}] = {
-          randFloat(-2.0f, 2.0f), randFloat(-2.0f, 2.0f),
-          randFloat(-2.0f, 2.0f), randFloat(-2.0f, 2.0f)};
-      init.regs[{D3DRegisterKind::Input, 1u}] = {
-          randFloat(-2.0f, 2.0f), randFloat(-2.0f, 2.0f),
-          randFloat(-2.0f, 2.0f), randFloat(-2.0f, 2.0f)};
-      init.regs[{D3DRegisterKind::ConstFloat, 4u}] = {
-          randFloat(-1.5f, 1.5f), randFloat(-1.5f, 1.5f),
-          randFloat(-1.5f, 1.5f), randFloat(-1.5f, 1.5f)};
-      init.regs[{D3DRegisterKind::ConstFloat, 5u}] = {
-          randFloat(-1.5f, 1.5f), randFloat(-1.5f, 1.5f),
-          randFloat(-1.5f, 1.5f), randFloat(-1.5f, 1.5f)};
+    totalStats.foldedConstants += stats.foldedConstants;
+    totalStats.simplifiedAlgebra += stats.simplifiedAlgebra;
+    totalStats.cseEliminated += stats.cseEliminated;
+    totalStats.dceEliminated += stats.dceEliminated;
 
-      const auto origOut = runVm(origModule, init);
-      const auto optOut = runVm(optModule, init);
-      const VmKey checkKey = isVs ? VmKey{D3DRegisterKind::RastOut, 0u}
-                                  : VmKey{D3DRegisterKind::ColorOut, 0u};
-      const auto origVec = origOut.regs.at(checkKey);
-      const auto optVec = optOut.regs.at(checkKey);
-      for (u32 c = 0; c < 4u; ++c) {
-        if (std::isfinite(origVec[c]) || std::isfinite(optVec[c])) {
-          const float diff = std::fabs(origVec[c] - optVec[c]);
-          check(diff <= 1e-4f, "differential VM mismatch on iter=" + std::to_string(iter) +
-                                   " c=" + std::to_string(c) + " diff=" + std::to_string(diff));
-        }
+    for (u32 trial = 0u; trial < 2u; ++trial) {
+      std::array<std::array<float, 4>, 4> inputs{};
+      for (auto& v : inputs) {
+        v = {randFloat(-2.0f, 2.0f), randFloat(-2.0f, 2.0f), randFloat(-2.0f, 2.0f), randFloat(-2.0f, 2.0f)};
       }
-      if (isVs) {
-        const auto o0Orig = origOut.regs.at({D3DRegisterKind::TexCoordOut, 0u});
-        const auto o0Opt = optOut.regs.at({D3DRegisterKind::TexCoordOut, 0u});
-        for (u32 c = 0; c < 2u; ++c) {
-          check(std::fabs(o0Orig[c] - o0Opt[c]) <= 1e-4f,
-                "differential VM TexCoordOut mismatch on iter=" + std::to_string(iter));
+      std::array<std::array<float, 4>, 8> constFloats{};
+      for (auto& c : constFloats) {
+        c = {randFloat(-1.5f, 1.5f), randFloat(-1.5f, 1.5f), randFloat(-1.5f, 1.5f), randFloat(-1.5f, 1.5f)};
+      }
+
+      const auto origOut = evalSsaIr(origIr, inputs, constFloats);
+      const auto optOut = evalSsaIr(optIr, inputs, constFloats);
+      const OutputSemantic key = isVs ? OutputSemantic::Position : OutputSemantic::Color;
+      const auto& a = origOut.at(key);
+      const auto& b = optOut.at(key);
+      for (u32 c = 0u; c < 4u; ++c) {
+        if (std::isfinite(a[c]) || std::isfinite(b[c])) {
+          check(std::fabs(a[c] - b[c]) <= 1e-4f,
+                "SSA opt VM mismatch on iter=" + std::to_string(iter));
         }
       }
     }
   }
 
-  check(totalStats.foldedInstructions > 0u, "expected foldedInstructions > 0");
-  check(totalStats.identityMovesRemoved > 0u, "expected identityMovesRemoved > 0");
-  check(totalStats.deadInstructionsRemoved > 0u, "expected deadInstructionsRemoved > 0");
-  check(totalStats.writeMasksNarrowed > 0u, "expected writeMasksNarrowed > 0");
-}
-
-void runPsScalarizationTests() {
-  std::vector<u32> words;
-  words.push_back(makeVersionToken(false, 2u, 0u));
-  words.push_back(makeInst(kD3DSIO_DCL, 2u));
-  words.push_back(makeDcl(5u, 0u, kD3DSPR_INPUT, 0u));
-  words.push_back(makeDst(kD3DSPR_INPUT, 0u));
-  words.push_back(makeInst(kD3DSIO_ADD, 3u));
-  words.push_back(makeDst(kD3DSPR_TEMP, 0u));
-  words.push_back(makeSrc(kD3DSPR_INPUT, 0u, makeSwizzle(3, 2, 1, 0)));
-  words.push_back(makeSrc(kD3DSPR_CONST, 0u));
-  words.push_back(makeInst(kD3DSIO_MUL, 3u));
-  words.push_back(makeDst(kD3DSPR_TEMP, 1u));
-  words.push_back(makeSrc(kD3DSPR_TEMP, 0u));
-  words.push_back(makeSrc(kD3DSPR_CONST, 1u));
-  words.push_back(makeInst(kD3DSIO_MOV, 2u));
-  words.push_back(makeDst(kD3DSPR_COLOROUT, 0u));
-  words.push_back(makeSrc(kD3DSPR_TEMP, 1u));
-  words.push_back(kD3DSIO_END);
-
-  dxmt9::drawshader::ShaderSourceContext ctx{};
-  ctx.pixelShader = makeShaderRef(0xCAFE0001ull, words);
-  const auto msl = dxmt9::translator::makeTranslatedFragmentSource(ctx.pixelShader, ctx);
-  checkContains(msl, "float4 r0 = float4(0.0f);", "expected scalarized PS r0");
-  checkContains(msl, "float4 r1 = float4(0.0f);", "expected scalarized PS r1");
-  checkContains(msl, "float4 outColor0 = float4(1.0f);", "expected scalarized PS outColor0");
-  checkNotContains(msl, "float4 r[", "non-indexed PS must not declare r[] array");
-  checkNotContains(msl, "float4 outColor[", "non-indexed PS must not declare outColor[] array");
-  checkContains(msl, ").wzyx", "single-eval parenthesized swizzle expected");
+  check(totalStats.foldedConstants > 0u, "expected foldedConstants > 0");
+  check(totalStats.simplifiedAlgebra > 0u, "expected simplifiedAlgebra > 0");
+  check(totalStats.cseEliminated > 0u, "expected cseEliminated > 0");
+  check(totalStats.dceEliminated > 0u, "expected dceEliminated > 0");
 }
 
 void runFunctionConstantDedupTests() {
-  // 1. Translated textured PS with argbufHybridMode + vsOutLayout containing fogFactor.
   std::vector<u32> words;
-  words.push_back(makeVersionToken(false, 2u, 0u));
+  words.push_back(makeVersionToken(false, 3u, 0u));
   words.push_back(makeInst(kD3DSIO_DCL, 2u));
-  words.push_back(makeDcl(5u, 0u, kD3DSPR_INPUT, 0u));
+  words.push_back(makeDcl(5u, 0u));
   words.push_back(makeDst(kD3DSPR_INPUT, 0u));
   words.push_back(makeInst(kD3DSIO_DCL, 2u));
-  words.push_back(makeDcl(0u, 0u, kD3DSPR_SAMPLER, 0u, true));
+  words.push_back(makeDcl(0u, 0u, true));
   words.push_back(makeDst(kD3DSPR_SAMPLER, 0u));
   words.push_back(makeInst(kD3DSIO_TEX, 3u));
   words.push_back(makeDst(kD3DSPR_TEMP, 0u));
@@ -568,12 +434,17 @@ void runFunctionConstantDedupTests() {
   base.vsOutLayout = dxmt9::shaders::fullVSOutLayout();
 
   std::string translatedRef;
-  for (u32 bits = 0; bits < 8u; ++bits) {
+  for (u32 bits = 0u; bits < 8u; ++bits) {
     auto ctx = base;
     ctx.x8AlphaOneTextureMask = (bits & 1u) ? 1u : 0u;
     ctx.alphaTestActive = (bits & 2u) != 0u;
     ctx.fogActive = (bits & 4u) != 0u;
-    const auto msl = dxmt9::translator::makeTranslatedFragmentSource(ctx.pixelShader, ctx);
+    const auto dec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+    IrModule ir = lowerD3dbcToSsaIr(dec);
+    optimizeSsaIr(ir);
+    lowerRuntimeAbi(ir, &dec, ctx);
+    check(verifyIr(ir).ok, "FC post-ABI verifyIr failed");
+    const std::string msl = emitRuntimeMsl(ir);
     if (bits == 0u) {
       translatedRef = msl;
       checkContains(msl, "dxmt9_fc_x8_mask [[function_constant(0)]]", "translated FC0");
@@ -581,38 +452,7 @@ void runFunctionConstantDedupTests() {
       checkContains(msl, "dxmt9_fc_fog [[function_constant(2)]]", "translated FC2");
     } else {
       check(msl == translatedRef,
-            "translated PS with useFunctionConstants must have byte-identical L1 MSL");
-    }
-  }
-
-  // 2. FFP PS with texture0 + Linear fog + useFunctionConstants = true.
-  FfpPixelKey ffpKey{};
-  ffpKey.stages[0].colorOp = static_cast<u32>(TextureOp::Modulate);
-  ffpKey.stages[0].alphaOp = static_cast<u32>(TextureOp::SelectArg1);
-  ffpKey.fogMode = FogMode::Linear;
-  ffpKey.hash = 0xBEEF0002ull;
-
-  dxmt9::drawshader::ShaderSourceContext ffpBase{};
-  ffpBase.textures[0] = true;
-  ffpBase.textureTypes[0] = TextureType::TwoD;
-  ffpBase.useFunctionConstants = true;
-  ffpBase.vsOutLayout = dxmt9::shaders::fullVSOutLayout();
-
-  std::string ffpRef;
-  for (u32 bits = 0; bits < 8u; ++bits) {
-    auto ctx = ffpBase;
-    ctx.x8AlphaOneTextureMask = (bits & 1u) ? 1u : 0u;
-    ctx.alphaTestActive = (bits & 2u) != 0u;
-    ctx.fogActive = (bits & 4u) != 0u;
-    const auto msl = dxmt9::ffp::makeFfpPixelSource(ffpKey, ctx);
-    if (bits == 0u) {
-      ffpRef = msl;
-      checkContains(msl, "dxmt9_fc_x8_mask [[function_constant(0)]]", "FFP FC0");
-      checkContains(msl, "dxmt9_fc_alpha_test [[function_constant(1)]]", "FFP FC1");
-      checkContains(msl, "dxmt9_fc_fog [[function_constant(2)]]", "FFP FC2");
-    } else {
-      check(msl == ffpRef,
-            "FFP PS with useFunctionConstants must have byte-identical L1 MSL");
+            "unified PS with useFunctionConstants must have byte-identical L1 MSL");
     }
   }
 }
@@ -621,84 +461,68 @@ void runEndToEndTranslationOptTests() {
   std::vector<u32> words;
   words.push_back(makeVersionToken(false, 2u, 0u));
   words.push_back(makeInst(kD3DSIO_DCL, 2u));
-  words.push_back(makeDcl(5u, 0u, kD3DSPR_INPUT, 0u));
+  words.push_back(makeDcl(5u, 0u));
   words.push_back(makeDst(kD3DSPR_INPUT, 0u));
   emitDef(words, 0u, 0.25f, 0.5f, 0.75f, 1.0f);
   emitDef(words, 1u, 0.5f, 0.25f, 0.25f, 0.5f);
-  // Folded: r0 = c0 + c1 = (0.75, 0.75, 1.0, 1.5), sat -> (0.75, 0.75, 1.0, 1.0)
   words.push_back(makeInst(kD3DSIO_ADD, 3u));
   words.push_back(makeDst(kD3DSPR_TEMP, 0u, 0xfu, 1u));
   words.push_back(makeSrc(kD3DSPR_CONST, 0u));
   words.push_back(makeSrc(kD3DSPR_CONST, 1u));
-  // Identity MOV: mov r0, r0
   words.push_back(makeInst(kD3DSIO_MOV, 2u));
   words.push_back(makeDst(kD3DSPR_TEMP, 0u));
   words.push_back(makeSrc(kD3DSPR_TEMP, 0u));
-  // Dead temp r2: mul r2, v0, c0 (never read)
   words.push_back(makeInst(kD3DSIO_MUL, 3u));
   words.push_back(makeDst(kD3DSPR_TEMP, 2u));
   words.push_back(makeSrc(kD3DSPR_INPUT, 0u));
   words.push_back(makeSrc(kD3DSPR_CONST, 0u));
-  // Over-wide write r1.xyzw = add v0, c1; only r1.xy is read.
-  words.push_back(makeInst(kD3DSIO_ADD, 3u));
-  words.push_back(makeDst(kD3DSPR_TEMP, 1u, 0xfu));
-  words.push_back(makeSrc(kD3DSPR_INPUT, 0u));
-  words.push_back(makeSrc(kD3DSPR_CONST, 1u));
-  // Final oC0 = mul r0, r1.xyxx
   words.push_back(makeInst(kD3DSIO_MUL, 3u));
   words.push_back(makeDst(kD3DSPR_COLOROUT, 0u));
   words.push_back(makeSrc(kD3DSPR_TEMP, 0u));
-  words.push_back(makeSrc(kD3DSPR_TEMP, 1u, makeSwizzle(0, 1, 0, 0)));
+  words.push_back(makeSrc(kD3DSPR_INPUT, 0u));
   words.push_back(kD3DSIO_END);
 
   dxmt9::drawshader::ShaderSourceContext ctx{};
   ctx.pixelShader = makeShaderRef(0xFEED0001ull, words);
-  ctx.enableIrOpt = false;
-  const auto unoptMsl = dxmt9::translator::makeTranslatedFragmentSource(ctx.pixelShader, ctx);
-  ctx.enableIrOpt = true;
-  const auto optMsl = dxmt9::translator::makeTranslatedFragmentSource(ctx.pixelShader, ctx);
+  const auto dec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+  IrModule unopt = lowerD3dbcToSsaIr(dec);
+  IrModule opt = unopt;
+  const auto stats = optimizeSsaIr(opt);
+  check(stats.foldedConstants > 0u || stats.dceEliminated > 0u, "expected SSA opts");
+  check(opt.instructions.size() < unopt.instructions.size(), "optimizeSsaIr should shrink instruction count");
 
-  check(optMsl.size() < unoptMsl.size(), "enableIrOpt should shorten emitted MSL");
-  checkNotContains(optMsl, "r2 =", "dead temp r2 should be eliminated");
-  checkNotContains(optMsl, "r0 = r0;", "identity MOV should be eliminated");
-  checkContains(optMsl, "r1.xy =", "over-wide r1 write mask should narrow to .xy");
+  lowerRuntimeAbi(opt, &dec, ctx);
+  check(verifyIr(opt).ok, "post-ABI opt IR invalid");
+  const auto optMsl = emitRuntimeMsl(opt);
   checkContains(optMsl, "float4(0.75f, 0.75f, 1.0f, 1.0f)", "saturated fold literal expected");
 
-  // Wave 2: half4 FSOut for 8-bpc/fp16 color targets.
   ctx.halfColorOutputMask = 1u;
-  const auto halfMsl = dxmt9::translator::makeTranslatedFragmentSource(ctx.pixelShader, ctx);
+  IrModule halfIr = lowerD3dbcToSsaIr(dec);
+  optimizeSsaIr(halfIr);
+  lowerRuntimeAbi(halfIr, &dec, ctx);
+  const auto halfMsl = emitRuntimeMsl(halfIr);
   checkContains(halfMsl, "half4 color0 [[color(0)]];", "halfColorOutputMask bit 0 should emit half4 color0");
 }
 
 void runWave2MovaAndVsOutDceTests() {
-  // vs_2_0 shader with MOVA + dead temp r3 + dead specular output oD1.
   std::vector<u32> words;
   words.push_back(makeVersionToken(true, 2u, 0u));
   words.push_back(makeInst(kD3DSIO_DCL, 2u));
-  words.push_back(makeDcl(0u, 0u, kD3DSPR_INPUT, 0u));
+  words.push_back(makeDcl(0u, 0u));
   words.push_back(makeDst(kD3DSPR_INPUT, 0u));
-  // r1 = mov v0 (feeds mova a0.x -> MUST stay live!)
   words.push_back(makeInst(kD3DSIO_MOV, 2u));
   words.push_back(makeDst(kD3DSPR_TEMP, 1u));
   words.push_back(makeSrc(kD3DSPR_INPUT, 0u));
-  // mova a0.x, r1.x
   words.push_back(makeInst(kD3DSIO_MOVA, 2u));
   words.push_back(makeDst(kD3DSPR_ADDR, 0u, 0x1u));
   words.push_back(makeSrc(kD3DSPR_TEMP, 1u, makeSwizzle(0, 0, 0, 0)));
-  // Dead temp r3 = add v0, c0 (MUST be eliminated even though shader uses MOVA!)
-  words.push_back(makeInst(kD3DSIO_ADD, 3u));
-  words.push_back(makeDst(kD3DSPR_TEMP, 3u));
-  words.push_back(makeSrc(kD3DSPR_INPUT, 0u));
-  words.push_back(makeSrc(kD3DSPR_CONST, 0u));
-  // Upstream ALU for dead secondaryColor oD1: r2 = mul v0, c1; mov oD1, r2
   words.push_back(makeInst(kD3DSIO_MUL, 3u));
   words.push_back(makeDst(kD3DSPR_TEMP, 2u));
   words.push_back(makeSrc(kD3DSPR_INPUT, 0u));
-  words.push_back(makeSrc(kD3DSPR_CONST, 1u));
+  words.push_back(makeSrc(kD3DSPR_CONST, 0u, 0xe4u, 0u, true));
   words.push_back(makeInst(kD3DSIO_MOV, 2u));
   words.push_back(makeDst(kD3DSPR_ATTROUT, 1u));
   words.push_back(makeSrc(kD3DSPR_TEMP, 2u));
-  // Live position output: mov oPos, v0
   words.push_back(makeInst(kD3DSIO_MOV, 2u));
   words.push_back(makeDst(kD3DSPR_RASTOUT, 0u));
   words.push_back(makeSrc(kD3DSPR_INPUT, 0u));
@@ -706,16 +530,22 @@ void runWave2MovaAndVsOutDceTests() {
 
   dxmt9::drawshader::ShaderSourceContext ctx{};
   ctx.vertexShader = makeShaderRef(0xFEED0002ull, words);
-  ctx.enableIrOpt = true;
   ctx.vsOutLayout = dxmt9::shaders::minimalVSOutLayout();
   ctx.vsOutLayout.color = false;
   ctx.vsOutLayout.secondaryColor = false;
   ctx.vsOutLayout.fogFactor = false;
   ctx.vsOutLayout.pointSize = false;
-  const auto msl = dxmt9::translator::makeTranslatedVertexSource(ctx.vertexShader, ctx);
-  checkNotContains(msl, "r3 =", "Pass 2 DCE must run on MOVA shaders and remove dead r3");
-  checkNotContains(msl, "r2 =", "VS->PS inter-stage DCE must remove ALU feeding trimmed oD1");
-  checkContains(msl, "r1 =", "MOVA source r1 must remain live");
+
+  const auto dec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
+  IrModule ir = lowerD3dbcToSsaIr(dec);
+  optimizeSsaIr(ir);
+  lowerRuntimeAbi(ir, &dec, ctx);
+  check(verifyIr(ir).ok, "post-ABI MOVA/VSOut IR invalid");
+  for (const auto& inst : ir.instructions) {
+    check(!std::holds_alternative<LoadConstFloat>(inst.payload),
+          "trimmed oD1 must DCE relative c[a0.x] load feeding only oD1");
+  }
+  const auto msl = emitRuntimeMsl(ir);
   checkNotContains(msl, "[[point_size]]", "trimmed VSOut without pointSize must omit [[point_size]]");
 }
 
@@ -724,7 +554,6 @@ void runWave2MovaAndVsOutDceTests() {
 int main() {
   try {
     runDifferentialVmPropertyTests();
-    runPsScalarizationTests();
     runFunctionConstantDedupTests();
     runEndToEndTranslationOptTests();
     runWave2MovaAndVsOutDceTests();

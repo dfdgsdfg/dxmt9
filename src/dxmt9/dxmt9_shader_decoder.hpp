@@ -1,9 +1,9 @@
 #pragma once
 
 // Internal interface between dxmt9_shader_decoder.cpp (D3D9 bytecode parsing)
-// and dxmt9_shader_metal_ir.cpp (Metal source emission). The public translator
-// API stays in dxmt9_shader_translator.hpp; this header is intentionally
-// scoped to the two translator implementation files.
+// and the unified shader IR pipeline (dxmt9_shader_translator.cpp / dxmt9_shader_ssa_ir.cpp).
+// The public translator API stays in dxmt9_shader_translator.hpp; this header
+// is intentionally scoped to the translator implementation files.
 //
 // All symbols here live in `dxmt9::translator::detail_`, mirroring the namespace
 // the original monolithic dxmt9_shader_translator.cpp used. Function-name
@@ -139,12 +139,6 @@ struct ConstantUsage {
   u32 floatCount = 0;
   u32 intCount = 0;
   u32 boolCount = 0;
-};
-
-struct FlowBlock {
-  u32 opcode = 0;
-  bool sawElse = false;
-  std::string guard;
 };
 
 // DCL-usage codes that the translator special-cases. Mirrored from

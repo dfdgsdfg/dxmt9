@@ -803,7 +803,7 @@ GPU/VM/AGX regressions.
 ## 13. Unified IrModule Runtime Absorption & Dual Backends
 
 **R-CORE-SHADER-13.1** All remaining D3D9 shader translation semantics and
-runtime ABI lowering owned by `dxmt9_shader_metal_ir.cpp` must be absorbed
+runtime ABI lowering required for D3D9 runtime execution must be absorbed
 into `dxmt9::ir::IrModule` via a pure two-stage pipeline: D3DBC semantic
 lowering (`lowerD3dbcToSsaIr` + `verifyIr` + `optimizeSsaIr` + `inferPrecision`)
 followed by a dedicated `lowerRuntimeAbi(IrModule&, const ShaderSourceContext&)`
@@ -852,15 +852,15 @@ fragment `r0` epilogue, and all legacy texture opcodes (`TEXCOORD`, `TEXBEM`,
 
 **R-CORE-SHADER-13.8** The new runtime MSL backend (`emitRuntimeMsl`) must act as
 a pure emitter over the post-ABI `IrModule` with zero duplicated tail/ABI logic
-and must achieve zero pixel diff against legacy `dxmt9_shader_metal_ir.cpp`
-across all `ShaderSourceContext` permutations before cutover.
+and must achieve zero pixel diff across all `ShaderSourceContext` permutations
+before cutover.
 
 **R-CORE-SHADER-13.9** `emitSsaIrToMetallib` and `emitRuntimeMsl` must emit
 semantically equivalent programs for every supported post-ABI `IrModule` (or
 fail closed with explicit `FallbackReason` diagnostics), while keeping pipeline
 cache keys backend- and ABI-isolated under `ShaderDualBackendCache.tla`.
 
-**R-CORE-SHADER-13.10** Legacy translators (`dxmt9_shader_metal_ir.cpp` and
-`dxmt9_shader_ir_opt.cpp`) must not be retired until Waves 1–3 meet all exit
+**R-CORE-SHADER-13.10** Legacy runtime MSL translators and transitional flags
+must not be retired until Waves 1–3 meet all exit
 gates (`225/225` corpus diff, `450/450` SFIV batch gate, full `ShaderSourceContext`
 ABI differential suite, and wild 3DMark05/06 + SFIV A/B qualification).

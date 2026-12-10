@@ -7,8 +7,8 @@ function's declared return type. dxmt9 emits `dxmt9_fs` with one of three
 declared return shapes:
 
   - `FSOut`     -- every D3D9-bytecode-translated pixel shader
-                   (`dxmt9_shader_metal_ir.cpp` hardcodes
-                   `usesFragmentOutStruct = true`). This is the dominant
+                   (`dxmt9_shader_runtime_msl.cpp` always emits `FSOut`
+                   via `usesFragmentOutStruct`). This is the dominant
                    real shape for the per-draw shaders this harness dumps
                    and replays.
   - `FfpFsOut`  -- fixed-function draws (`dxmt9_ffp_shaders.cpp`); its
