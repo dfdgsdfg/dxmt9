@@ -20,7 +20,6 @@ probe-class → flag → `docs/perfomance/` mapping.
 | `DXMT_DEBUG_FRAGMENT_MODE` | Override fragment shader mode. `sanitize_nonfinite` preserves finite outputs and replaces only a non-finite final fragment color with magenta, making NaN/Inf contamination visible without short-circuiting the shader body | unset |
 | `DXMT_DEBUG_FFP_ALPHA` / `DXMT_DEBUG_FFP_TEXTURE` / `DXMT_DEBUG_FFP_UV` | FFP pipeline debug toggles | `0` |
 | `DXMT_DEBUG_DISABLE_SHADER_ARCHIVE` | Skip shader archive load/save | `0` |
-| `DXMT_DISABLE_SHADER_IR_OPT` | Disable DXBC→MSL IR optimization passes during shader translation (diagnostic comparison only) | `0` |
 | `DXMT9_SHADER_AIR_BACKEND` | Opt-in experimental clean-room direct AIR `.metallib` shader backend (`R-CORE-SHADER-10.5`); falls back automatically to MSL when unsupported or on error | `0` |
 | `DXMT9_DIRECT_ARGBUF` | Direct-wire slot-30 Direct Argument Buffer writer with 8x32 VS float constant bank splitting (`dxmt9_vs_const_banks.hpp`) and fragment resource-array table caching. Default ON (`1`); set `0` to fall back to direct slot 0/3/resource bindings. | `1` |
 | `DXMT9_TILE_FFP` | FFP route selector with values `off` / `auto` / `force`. `off` is the default portable provider. `auto` currently fails closed to portable (`R-BACK-13.7`). `force` is a correctness-invalid diagnostic for focused full-attachment fixtures. Read once at first use by `selectTileFfpForPass`. | `off` |

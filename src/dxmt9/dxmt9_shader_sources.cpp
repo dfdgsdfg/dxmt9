@@ -370,7 +370,7 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
     // Apple-supported slot by writing `min(d_i)` over the enabled
     // planes — a fragment is clipped iff ANY plane's dot is < 0, which
     // is equivalent to `min(d_i) < 0`. See `makeFfpVertexSource` /
-    // `dxmt9_shader_metal_ir.cpp` for the runtime min-fold. Wine
+    // `dxmt9_shader_runtime_abi.cpp` for the runtime min-fold. Wine
     // `clip_planes_test` regression coverage:
     // tests/shader_runner/corpus/render_state/dxmt9_clip_plane_halfspace_readback.shader_test
     out << "  float clipDistance0 [[clip_distance]];\n";

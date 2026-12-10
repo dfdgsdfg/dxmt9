@@ -56,11 +56,12 @@ dxmt9_shader_pipeline_srcs = files(
   'dxmt9_ffp_shaders.cpp',
   'dxmt9_shader_air_emitter.cpp',
   'dxmt9_shader_decoder.cpp',
-  'dxmt9_shader_ir_opt.cpp',
-  'dxmt9_shader_metal_ir.cpp',
   'dxmt9_shader_request.cpp',
+  'dxmt9_shader_runtime_abi.cpp',
+  'dxmt9_shader_runtime_msl.cpp',
   'dxmt9_shader_sources.cpp',
   'dxmt9_shader_ssa_ir.cpp',
+  'dxmt9_shader_translator.cpp',
 )
 
 dxmt9_runtime_srcs = files(

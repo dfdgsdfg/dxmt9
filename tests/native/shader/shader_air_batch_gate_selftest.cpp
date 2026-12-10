@@ -212,15 +212,15 @@ int main(int argc, char** argv) {
     vsClipped.push_back(makeInst(kD3DSIO_END, 0u));
     writeBinWords(tmpDir / "vs_clipped_vm.bin", vsClipped);
 
-    // 6. Unsupported PS opcode (SETP) -> must fail closed in fallback_histogram
+    // 6. Unsupported PS opcode (TEXM3x3DIFF) -> must fail closed in fallback_histogram
     const std::vector<u32> psUnsupported = {
         makeVersionToken(false, 2u, 0u),
         makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_INPUT, 0u),
-        makeInst(kD3DSIO_SETP, 3u, 2u), makeDst(kD3DSPR_PREDICATE, 0u), makeSrc(kD3DSPR_INPUT, 0u), makeSrc(kD3DSPR_CONST, 0u),
-        makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_COLOROUT, 0u), makeSrc(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_TEXM3x3DIFF, 2u), makeDst(kD3DSPR_TEMP, 0u), makeSrc(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_COLOROUT, 0u), makeSrc(kD3DSPR_TEMP, 0u),
         makeInst(kD3DSIO_END, 0u),
     };
-    writeBinWords(tmpDir / "ps_unsupported_setp.bin", psUnsupported);
+    writeBinWords(tmpDir / "ps_unsupported_op.bin", psUnsupported);
 
     // 7. Malformed 3-byte .bin -> ingest_invalid == 1
     {

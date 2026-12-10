@@ -108,7 +108,7 @@ EXECUTION_PROOF_CERTIFIES = (
 VSOUT_RE = re.compile(r"struct\s+VSOut\s*\{(?P<body>.*?)\};", re.S)
 # dxmt9_fs is declared with one of three return shapes depending on which
 # emitter produced it: `FSOut` (every D3D9-bytecode-translated pixel shader --
-# dxmt9_shader_metal_ir.cpp hardcodes usesFragmentOutStruct = true, making
+# dxmt9_shader_runtime_msl.cpp emits FSOut for all D3D9 PS, making
 # this the dominant real shape for the per-draw shaders this harness dumps
 # and replays), `FfpFsOut` (fixed-function draws, dxmt9_ffp_shaders.cpp), or
 # a bare `float4` (only dxmt9's internal blit/gamma-apply/debug-fill utility

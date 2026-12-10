@@ -1,0 +1,1036 @@
+#include "dxmt9_shader_runtime_msl.hpp"
+
+#include "dxmt9_ffp_shaders.hpp"
+#include "dxmt9_shader_sources.hpp"
+#include "dxmt9_vertex_descriptor.hpp"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <charconv>
+#include <iomanip>
+#include <limits>
+#include <map>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace dxmt9::ir {
+
+namespace {
+
+template <class... Ts>
+struct Overloaded : Ts... {
+  using Ts::operator()...;
+};
+
+constexpr const char* kLaneChars = "xyzw";
+char laneChar(u8 lane) noexcept { return kLaneChars[lane & 3u]; }
+
+std::string formatFloatLiteral(float value) {
+  return formatMslFloatLiteralBits(std::bit_cast<u32>(value));
+}
+
+std::string scalarTypeMslName(ScalarType s, u8 lanes) {
+  std::string base = "float";
+  switch (s) {
+    case ScalarType::Void: return "void";
+    case ScalarType::Bool: base = "bool"; break;
+    case ScalarType::Int32: base = "int"; break;
+    case ScalarType::UInt32: base = "uint"; break;
+    case ScalarType::Float16: base = "half"; break;
+    case ScalarType::Float32: base = "float"; break;
+  }
+  if (lanes <= 1u) return base;
+  return base + std::to_string(lanes);
+}
+
+std::string textureTypeName(core::TextureType tt, bool depth) {
+  if (depth && tt == core::TextureType::TwoD) return "depth2d<float>";
+  switch (tt) {
+    case core::TextureType::Cube: return "texturecube<float>";
+    case core::TextureType::Volume: return "texture3d<float>";
+    case core::TextureType::TwoD:
+    case core::TextureType::Array2D:
+    default: return "texture2d<float>";
+  }
+}
+
+shaders::VSOutLayout toShaderVsOutLayout(const VsOutLayoutContract& c) noexcept {
+  shaders::VSOutLayout l;
+  l.texcoordMask = c.texcoordMask;
+  l.color = c.color;
+  l.secondaryColor = c.secondaryColor;
+  l.fogFactor = c.fogFactor;
+  l.pointSize = c.pointSize;
+  return l;
+}
+
+core::TextureType textureTypeForStage(const IrModule& mod, u32 stage) noexcept {
+  for (const auto& s : mod.samplers) {
+    if (s.index == stage) return s.textureType;
+  }
+  return core::TextureType::TwoD;
+}
+
+std::string emitRawVertexLoadExpr(const LoadVertexStream& lvs) {
+  const std::string stream = "stream" + std::to_string(lvs.stream);
+  const std::string base = (lvs.stream == 0u) ? "base" : ("base" + std::to_string(lvs.stream));
+  const std::string off = base + " + " + std::to_string(lvs.offsetBytes) + "u";
+  switch (lvs.d3dType) {
+    case 0u: return "float4(dxmt9_load_f32(" + stream + ", " + off + "), 0.0f, 0.0f, 1.0f)";
+    case 1u: return "float4(dxmt9_load_f32x2(" + stream + ", " + off + "), 0.0f, 1.0f)";
+    case 2u: return "float4(dxmt9_load_f32x3(" + stream + ", " + off + "), 1.0f)";
+    case 3u: return "dxmt9_load_f32x4(" + stream + ", " + off + ")";
+    case 4u: return "dxmt9_load_d3dcolor(" + stream + ", " + off + ")";
+    case 5u: return "dxmt9_load_u8x4(" + stream + ", " + off + ")";
+    case 6u: return "float4(dxmt9_load_i16x2(" + stream + ", " + off + "), 0.0f, 1.0f)";
+    case 7u: return "dxmt9_load_i16x4(" + stream + ", " + off + ")";
+    case 8u: return "dxmt9_load_u8x4_unorm(" + stream + ", " + off + ")";
+    case 9u: return "float4(dxmt9_load_i16x2_snorm(" + stream + ", " + off + "), 0.0f, 1.0f)";
+    case 10u: return "dxmt9_load_i16x4_snorm(" + stream + ", " + off + ")";
+    case 11u: return "float4(dxmt9_load_u16x2_unorm(" + stream + ", " + off + "), 0.0f, 1.0f)";
+    case 12u: return "dxmt9_load_u16x4_unorm(" + stream + ", " + off + ")";
+    case 13u: return "dxmt9_load_udec3(" + stream + ", " + off + ")";
+    case 14u: return "dxmt9_load_dec3n(" + stream + ", " + off + ")";
+    case 15u: return "float4(dxmt9_load_f16x2(" + stream + ", " + off + "), 0.0f, 1.0f)";
+    case 16u: return "dxmt9_load_f16x4(" + stream + ", " + off + ")";
+    default: return "float4(0.0f)";
+  }
+}
+
+std::string emitPixelInputExpr(const IrModule& mod,
+                               const IrAbiContract& abi,
+                               const InputDecl& inDecl) {
+  switch (inDecl.semantic) {
+    case InputSemantic::VPos:
+      return "float4(in.position.xy - float2(0.5f), in.position.zw)";
+    case InputSemantic::VFace:
+      return "float4(frontFacing ? 1.0f : -1.0f)";
+    case InputSemantic::Fog:
+      return abi.vsOutLayout.fogFactor ? "float4(in.fogFactor)" : "float4(1.0f)";
+    case InputSemantic::PointSize:
+      return abi.vsOutLayout.pointSize ? "float4(in.pointSize)" : "float4(1.0f)";
+    case InputSemantic::Texcoord: {
+      const u32 tcIdx = mod.major >= 3u ? inDecl.usageIndex : inDecl.registerIndex;
+      if (tcIdx < core::kMaxTextureStages &&
+          (abi.vsOutLayout.texcoordMask & (1u << tcIdx)) != 0u) {
+        return "in.texcoord" + std::to_string(tcIdx);
+      }
+      return "float4(0.0f, 0.0f, 0.0f, 1.0f)";
+    }
+    case InputSemantic::Color: {
+      if (mod.major >= 3u) {
+        if (inDecl.usageIndex == 0u) {
+          return abi.vsOutLayout.color ? "float4(in.color)" : "float4(1.0f)";
+        }
+        if (inDecl.usageIndex == 1u) {
+          return abi.vsOutLayout.secondaryColor ? "float4(in.secondaryColor)" : "float4(0.0f)";
+        }
+        return "float4(0.0f)";
+      }
+      if (inDecl.registerIndex == 0u) {
+        return abi.vsOutLayout.color ? "float4(in.color)" : "float4(1.0f)";
+      }
+      if (inDecl.registerIndex == 1u) {
+        return abi.vsOutLayout.secondaryColor ? "float4(in.secondaryColor)" : "float4(0.0f)";
+      }
+      if (inDecl.registerIndex == 3u) {
+        return abi.vsOutLayout.fogFactor ? "float4(in.fogFactor)" : "float4(0.0f)";
+      }
+      return "float4(0.0f)";
+    }
+    case InputSemantic::Other: {
+      if (inDecl.registerIndex < core::kMaxTextureStages &&
+          (abi.vsOutLayout.texcoordMask & (1u << inDecl.registerIndex)) != 0u) {
+        return "in.texcoord" + std::to_string(inDecl.registerIndex);
+      }
+      return "float4(0.0f, 0.0f, 0.0f, 1.0f)";
+    }
+    default:
+      return "float4(0.0f)";
+  }
+}
+
+std::string emitRuntimeUniformExpr(const IrAbiContract& abi, const LoadRuntimeUniform& u) {
+  const std::string vsConstsPrefix = "ffpVs.";
+  const std::string psConstsPrefix = "ffpPs.";
+  switch (u.field) {
+    case RuntimeUniformField::ProgVsHalfPixelFixup:
+      return vsConstsPrefix + "halfPixelFixup";
+    case RuntimeUniformField::ProgVsClipPlaneMask:
+      return vsConstsPrefix + "clipPlaneMask";
+    case RuntimeUniformField::ProgVsClipPlanes:
+      return vsConstsPrefix + "clipPlanes[" + std::to_string(u.index) + "]";
+    case RuntimeUniformField::ProgVsPointSize:
+      return vsConstsPrefix + "pointSize";
+    case RuntimeUniformField::ProgVsPointSizeMin:
+      return vsConstsPrefix + "pointSizeMin";
+    case RuntimeUniformField::ProgVsPointSizeMax:
+      return vsConstsPrefix + "pointSizeMax";
+    case RuntimeUniformField::FfpPsBumpEnvMat:
+      return psConstsPrefix + "bumpEnvMat[" + std::to_string(u.index) + "]";
+    case RuntimeUniformField::FfpPsBumpEnvLum:
+      return "float4(" + psConstsPrefix + "bumpEnvLum[" + std::to_string(u.index) + "], 0.0f, 0.0f)";
+    case RuntimeUniformField::FfpPsFogColor:
+      return psConstsPrefix + "fogColor";
+    case RuntimeUniformField::FfpPsFogMode:
+      return psConstsPrefix + "fogMode";
+    case RuntimeUniformField::FfpPsFogSource:
+      return psConstsPrefix + "fogSource";
+    case RuntimeUniformField::FfpPsFogStart:
+      return psConstsPrefix + "fogStart";
+    case RuntimeUniformField::FfpPsFogEnd:
+      return psConstsPrefix + "fogEnd";
+    case RuntimeUniformField::FfpPsFogDensity:
+      return psConstsPrefix + "fogDensity";
+    case RuntimeUniformField::DrawVolatileVsBoolMask:
+      return "drawVolatile.vsBoolMask";
+    case RuntimeUniformField::DrawVolatileVertexBaseIndex:
+      return "drawVolatile.vertexBaseIndex";
+    case RuntimeUniformField::DrawVolatileVertexStreamOffset:
+      return "drawVolatile.vertexStreamOffset";
+    case RuntimeUniformField::DrawVolatileVertexStreamStride:
+      return "drawVolatile.vertexStreamStride";
+    case RuntimeUniformField::DrawVolatileStreamInstanceDivisor:
+      return "drawVolatile.streamInstanceDivisors[" + std::to_string(u.index) + "]";
+    case RuntimeUniformField::FsVolatileAlphaTest:
+      return "fsVolatile.alphaTest";
+    case RuntimeUniformField::FsVolatileAlphaRef:
+      return "fsVolatile.alphaRef";
+    case RuntimeUniformField::FsVolatileSampleMask:
+      return "fsVolatile.sampleMask";
+    case RuntimeUniformField::FsVolatilePsBoolMask:
+      return "fsVolatile.psBoolMask";
+    case RuntimeUniformField::SamplerLodBiasValue:
+      return abi.samplerLodBias
+                 ? ("samplerLodBias.bias[" + std::to_string(u.index) + "]")
+                 : "0.0f";
+    case RuntimeUniformField::RawFloat4:
+    default:
+      return "float4(0.0f)";
+  }
+}
+
+void emitFragmentDebugReturnBody(std::ostringstream& out,
+                                 const IrAbiContract& abi,
+                                 const std::string& expr) {
+  out << "  FSOut result;\n";
+  for (u32 i = 0u; i < abi.colorOutputCount; ++i) {
+    const bool isHalf = i < 4u && ((abi.halfColorOutputMask & (1u << i)) != 0u);
+    out << "  result.color" << i << " = " << (isHalf ? ("half4(" + expr + ")") : expr) << ";\n";
+  }
+  if (abi.writesDepth) {
+    out << "  result.depth = in.position.z;\n";
+  }
+  if (abi.multisampleMaskActive) {
+    out << "  result.sampleMask = fsVolatile.sampleMask;\n";
+  }
+  out << "  return result;\n";
+}
+
+}  // namespace
+
+std::string formatMslFloatLiteralBits(std::uint32_t bits) {
+  const u32 magnitude = bits & 0x7fffffffu;
+  const u32 exponent = magnitude & 0x7f800000u;
+  const u32 mantissa = magnitude & 0x007fffffu;
+  if (exponent == 0x7f800000u && mantissa != 0u) {
+    return std::string("NAN");
+  }
+  if (exponent == 0x7f800000u) {
+    return (bits & 0x80000000u) != 0u
+        ? std::string("-INFINITY")
+        : std::string("INFINITY");
+  }
+  const float value = (magnitude == 0u) ? 0.0f : std::bit_cast<float>(bits);
+  std::array<char, 64> buffer{};
+  const auto converted = std::to_chars(
+      buffer.data(), buffer.data() + buffer.size(), value,
+      std::chars_format::general, std::numeric_limits<float>::max_digits10);
+  if (converted.ec != std::errc{}) {
+    throw std::runtime_error("failed to format finite shader float literal");
+  }
+  std::string text(buffer.data(), converted.ptr);
+  if (text.find_first_of(".eE") == std::string::npos) {
+    text += ".0";
+  }
+  if (text == "-0" || text == "-0.0") {
+    text = "0.0";
+  }
+  text += "f";
+  return text;
+}
+
+std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
+  if (mod.hasUnsupportedLowering) {
+    throw std::runtime_error(mod.diagnostic.empty() ? "unsupported IR lowering" : mod.diagnostic);
+  }
+  if (!mod.abiContract.has_value()) {
+    throw std::runtime_error("emitRuntimeMsl requires post-ABI IrModule (call lowerRuntimeAbi)");
+  }
+  const IrAbiContract& abi = *mod.abiContract;
+  const VerifyResult vr = verifyIr(mod);
+  if (!vr.ok) {
+    throw std::runtime_error("unverified IrModule in emitRuntimeMsl: " + vr.error);
+  }
+
+  const bool isVs = (mod.stage == d3d9bc::D3DShaderStage::Vertex);
+  const bool argbufHybrid =
+      abi.bindingMode == BindingMode::ArgbufHybrid ||
+      abi.bindingMode == BindingMode::ArgbufResourceArray;
+  const bool fragArgbufArray =
+      !isVs && abi.bindingMode == BindingMode::ArgbufResourceArray;
+  const bool textured = abi.usedSamplerMask != 0u;
+
+  std::ostringstream out;
+  shaders::ShaderPreludeOptions preludeOpts;
+  preludeOpts.withClipDistances = (abi.clipPlaneMask != 0u);
+  preludeOpts.vsOutLayout = toShaderVsOutLayout(abi.vsOutLayout);
+  preludeOpts.centroidColor = abi.centroidColor;
+  preludeOpts.centroidSecondaryColor = abi.centroidSecondaryColor;
+  preludeOpts.centroidTexcoordMask = abi.centroidTexcoordMask;
+  preludeOpts.centroidFogFactor = abi.centroidFogFactor;
+
+  if (fragArgbufArray) {
+    out << shaders::makeShaderPreludeArgbufResourceArray(preludeOpts);
+  } else if (argbufHybrid) {
+    out << shaders::makeShaderPreludeArgbufHybrid(preludeOpts);
+  } else {
+    out << shaders::makeShaderPrelude(preludeOpts);
+  }
+
+  if (isVs) {
+    if (abi.vertexFetchMode == VertexFetchMode::StageIn) {
+      out << "struct VSIn {\n";
+      for (size_t i = 0u; i < abi.vertexInputs.size(); ++i) {
+        const auto& vb = abi.vertexInputs[i];
+        if (!vb.valid || !vb.read) continue;
+        const auto info = shaders::vertexFormatInfo(vb.d3dType);
+        out << "  " << info.mslType << " a" << i << " [[attribute(" << i << ")]];\n";
+      }
+      out << "};\n";
+    }
+
+    auto emitVsSamplers = [&] {
+      for (u32 s = 0u; s < core::kMaxVertexTextureSamplers; ++s) {
+        if ((abi.usedSamplerMask & (1u << s)) == 0u) continue;
+        out << "                     " << textureTypeName(textureTypeForStage(mod, s), false)
+            << " tex" << s << " [[texture(" << s << ")]], "
+            << "sampler samp" << s << " [[sampler(" << s << ")]],\n";
+      }
+    };
+
+    out << "vertex VSOut dxmt9_vs(uint vid [[vertex_id]],\n";
+    out << "                     uint iid [[instance_id]],\n";
+    if (abi.vertexFetchMode == VertexFetchMode::StageIn) {
+      out << "                     VSIn stageIn [[stage_in]],\n";
+    }
+    if (argbufHybrid) {
+      out << "                     constant ArgbufLayout& abuf [[buffer("
+          << shaders::kArgbufHybridBindSlot << ")]],\n";
+    } else {
+      out << "                     constant VsConsts& vsConsts [[buffer(0)]],\n";
+    }
+    if (abi.vertexFetchMode == VertexFetchMode::RawBufferPull) {
+      out << "                     device const uchar* stream0 [[buffer(1)]],\n";
+      for (u32 s = 1u; s < 16u; ++s) {
+        if ((abi.vertexStreamMask & (1u << s)) == 0u) continue;
+        out << "                     device const uchar* stream" << s
+            << " [[buffer(" << ffp::vertexShaderStreamBufferSlot(s) << ")]],\n";
+      }
+    }
+    if (!argbufHybrid) {
+      out << "                     constant ProgVsFixupConsts& ffpVs [[buffer(3)]],\n";
+    }
+    emitVsSamplers();
+    out << "                     constant DrawVolatile& drawVolatile [[buffer(5)]]) {\n";
+    if (argbufHybrid) {
+      out << "  constant VsConsts& vsConsts = *abuf.vsConsts;\n";
+      out << "  constant ProgVsFixupConsts& ffpVs = *reinterpret_cast<constant ProgVsFixupConsts*>(abuf.ffpVs);\n";
+    }
+    out << "  (void)vsConsts;\n";
+    out << "  (void)ffpVs;\n";
+    out << "  (void)vid;\n";
+    out << "  (void)iid;\n";
+    out << "  (void)drawVolatile;\n";
+    out << "  VSOut out;\n";
+    out << "  float2 dxmt9_positions[3] = { float2(-1.0f, -1.0f), float2(3.0f, -1.0f), float2(-1.0f, 3.0f) };\n";
+    out << "  (void)dxmt9_positions;\n";
+
+    if (abi.forceFullscreenVertex) {
+      out << "  out.position = float4(dxmt9_positions[vid % 3], 0.0f, 1.0f);\n";
+      if (abi.vsOutLayout.color) out << "  out.color = float4(1.0f);\n";
+      if (abi.vsOutLayout.secondaryColor) out << "  out.secondaryColor = float4(0.0f);\n";
+      for (u32 i = 0u; i < core::kMaxTextureStages; ++i) {
+        if ((abi.vsOutLayout.texcoordMask & (1u << i)) != 0u) {
+          out << "  out.texcoord" << i << " = float4(0.0f, 0.0f, 0.0f, 1.0f);\n";
+        }
+      }
+      if (abi.vsOutLayout.fogFactor) out << "  out.fogFactor = 1.0f;\n";
+      if (abi.vsOutLayout.pointSize) {
+        out << "  out.pointSize = clamp(ffpVs.pointSize, ffpVs.pointSizeMin, ffpVs.pointSizeMax);\n";
+      }
+      if (abi.clipPlaneMask != 0u) out << "  out.clipDistance0 = 1.0f;\n";
+      out << "  return out;\n";
+      out << "}\n";
+      out << "// decoded d3d hash " << mod.hash << "\n";
+      return out.str();
+    }
+
+    if (abi.vertexFetchMode == VertexFetchMode::RawBufferPull) {
+      out << "  const uint stride = drawVolatile.vertexStreamStride != 0u ? drawVolatile.vertexStreamStride : "
+          << abi.vertexDefaultStride << "u;\n";
+      out << "  const int vertexIndex = max(0, int(vid) + drawVolatile.vertexBaseIndex);\n";
+      out << "  const uint base = drawVolatile.vertexStreamOffset + uint(vertexIndex) * stride;\n";
+      out << "  (void)base;\n";
+      for (u32 s = 1u; s < 16u; ++s) {
+        if ((abi.vertexStreamMask & (1u << s)) == 0u) continue;
+        out << "  const uint stride" << s << " = " << abi.vertexStreamStrides[s] << "u;\n";
+        out << "  const uint element" << s << " = drawVolatile.streamInstanceDivisors[" << s
+            << "] != 0u ? iid / drawVolatile.streamInstanceDivisors[" << s
+            << "] : uint(vertexIndex);\n";
+        out << "  const uint base" << s << " = element" << s << " * stride" << s << ";\n";
+      }
+    }
+  } else {
+    out << "struct FSOut {\n";
+    for (u32 i = 0u; i < abi.colorOutputCount; ++i) {
+      const bool isHalf = i < 4u && ((abi.halfColorOutputMask & (1u << i)) != 0u);
+      out << "  " << (isHalf ? "half4" : "float4")
+          << " color" << i << " [[color(" << i << ")]];\n";
+    }
+    if (abi.writesDepth) {
+      out << "  float depth [[depth(any)]];\n";
+    }
+    if (abi.multisampleMaskActive) {
+      out << "  uint sampleMask [[sample_mask]];\n";
+    }
+    out << "};\n";
+
+    if (abi.usesSamplerLodBias) {
+      out << "struct SamplerLodBias {\n";
+      out << "  float bias[" << core::kMaxTextureStages << "];\n";
+      out << "};\n";
+    }
+    if (abi.useFunctionConstants) {
+      out << "constant uint dxmt9_fc_x8_mask [[function_constant(0)]];\n";
+      out << "constant bool dxmt9_fc_alpha_test [[function_constant(1)]];\n";
+      out << "constant bool dxmt9_fc_fog [[function_constant(2)]];\n";
+    }
+
+    out << "fragment FSOut dxmt9_fs(VSOut in [[stage_in]],\n";
+    if (abi.usesVFaceInput) {
+      out << "                     bool frontFacing [[front_facing]],\n";
+    }
+    if (argbufHybrid) {
+      out << "                     constant ArgbufLayout& abuf [[buffer("
+          << shaders::kArgbufHybridBindSlot << ")]]";
+      if (textured && !fragArgbufArray) {
+        for (u32 s = 0u; s < core::kMaxSamplers; ++s) {
+          if ((abi.usedSamplerMask & (1u << s)) == 0u) continue;
+          const bool depth = (abi.sampledDepthUsedMask & (1u << s)) != 0u;
+          out << ",\n                     "
+              << textureTypeName(textureTypeForStage(mod, s), depth)
+              << " tex" << s << " [[texture(" << s << ")]], "
+              << "sampler samp" << s << " [[sampler(" << s << ")]]";
+        }
+      }
+    } else {
+      out << "                     constant PsConsts& psConsts [[buffer(0)]]";
+      if (abi.usesFfpPsConsts) {
+        out << ",\n                     constant FfpPsConsts& ffpPs [[buffer(3)]]";
+      }
+      if (textured) {
+        for (u32 s = 0u; s < core::kMaxSamplers; ++s) {
+          if ((abi.usedSamplerMask & (1u << s)) == 0u) continue;
+          const bool depth = (abi.sampledDepthUsedMask & (1u << s)) != 0u;
+          out << ",\n                     "
+              << textureTypeName(textureTypeForStage(mod, s), depth)
+              << " tex" << s << " [[texture(" << s << ")]], "
+              << "sampler samp" << s << " [[sampler(" << s << ")]]";
+        }
+      }
+    }
+    if (abi.usesSamplerLodBias) {
+      out << ",\n                     constant SamplerLodBias& samplerLodBias [[buffer(4)]]";
+    }
+    out << ",\n                     constant FsVolatile& fsVolatile [[buffer(5)]]) {\n";
+    if (argbufHybrid) {
+      out << "  constant PsConsts& psConsts = *abuf.psConsts;\n";
+      if (abi.usesFfpPsConsts) {
+        out << "  constant FfpPsConsts& ffpPs = *abuf.ffpPs;\n";
+      }
+      if (fragArgbufArray) {
+        for (u32 s = 0u; s < core::kMaxSamplers; ++s) {
+          if ((abi.usedSamplerMask & (1u << s)) == 0u) continue;
+          out << "  texture2d<float> tex" << s << " = abuf.textures[" << s << "];\n";
+          out << "  sampler samp" << s << " = abuf.samplers[" << s << "];\n";
+        }
+      }
+    }
+    out << "  (void)psConsts;\n";
+    out << "  (void)fsVolatile;\n";
+    if (abi.usesFfpPsConsts) {
+      out << "  (void)ffpPs;\n";
+    }
+
+    if (abi.forceFragmentColor) {
+      emitFragmentDebugReturnBody(out, abi, "float4(1.0f, 0.0f, 1.0f, 1.0f)");
+      out << "}\n";
+      out << "// decoded d3d hash " << mod.hash << "\n";
+      return out.str();
+    }
+    if (abi.fragmentDebugMode != 0u) {
+      std::string dbgExpr = "float4(0.0f, 1.0f, 0.0f, 1.0f)";
+      switch (abi.fragmentDebugMode) {
+        case 1u: dbgExpr = "float4(fract(dxmt9_select_texcoord(in, 0u).xy), 0.0f, 1.0f)"; break;
+        case 2u: dbgExpr = "float4(saturate(dxmt9_select_texcoord(in, 0u).xy), 0.0f, 1.0f)"; break;
+        case 3u: if (textured) dbgExpr = "tex0.sample(samp0, float2(0.5f, 0.5f))"; break;
+        case 4u: if (textured) dbgExpr = "tex0.sample(samp0, dxmt9_select_texcoord(in, 0u).xy)"; break;
+        case 5u:
+          if (textured) {
+            dbgExpr = "tex0.sample(samp0, clamp(dxmt9_select_texcoord(in, 0u).xy, float2(0.0f), float2(1.0f)))";
+          }
+          break;
+        case 6u:
+          if (textured) {
+            dbgExpr = "tex0.sample(samp0, float2(dxmt9_select_texcoord(in, 0u).x, 1.0f - dxmt9_select_texcoord(in, 0u).y))";
+          }
+          break;
+        default: break;
+      }
+      emitFragmentDebugReturnBody(out, abi, dbgExpr);
+      out << "}\n";
+      out << "// decoded d3d hash " << mod.hash << "\n";
+      return out.str();
+    }
+    out << "  FSOut result;\n";
+  }
+
+  // Hoist DEF literals if needed for relative constant lookups.
+  const bool hoistDefFloats =
+      !mod.hasRuntimeConstWrites && !mod.defFloats.empty() &&
+      mod.defFloats.size() <= 64u && mod.hasRelativeConstReads;
+  if (hoistDefFloats) {
+    for (const auto& [k, v] : mod.defFloats) {
+      out << "  const float4 dxmt9_cdef" << k << " = float4("
+          << formatFloatLiteral(v[0]) << ", " << formatFloatLiteral(v[1]) << ", "
+          << formatFloatLiteral(v[2]) << ", " << formatFloatLiteral(v[3]) << ");\n";
+    }
+  }
+
+  for (const auto& sc : mod.scratches) {
+    const u32 count = std::max(1u, sc.count);
+    out << "  float4 scratch" << sc.id.id << "[" << count << "];\n";
+    out << "  for (uint i = 0u; i < " << count << "u; ++i) { scratch" << sc.id.id << "[i] = float4(0.0f); }\n";
+  }
+
+  const ShaderPrecisionPlan precPlan = inferPrecision(mod, opts.emitHalfPrecision);
+  auto effScalar = [&](u32 instIdx) -> ScalarType {
+    const auto& inst = mod.instructions[instIdx];
+    if (opts.emitHalfPrecision && inst.type.isFloat() &&
+        instIdx < precPlan.valuePrecision.size() &&
+        precPlan.valuePrecision[instIdx] == Precision::Half) {
+      return ScalarType::Float16;
+    }
+    return inst.type.scalar;
+  };
+  auto effTypeName = [&](u32 instIdx) {
+    return scalarTypeMslName(effScalar(instIdx), mod.instructions[instIdx].type.lanes);
+  };
+  auto vname = [&](ValueId v) { return "v" + std::to_string(v.id); };
+  auto castExpr = [&](ValueId v, ScalarType targetScalar) -> std::string {
+    const ScalarType srcScalar = effScalar(v.id);
+    if (srcScalar == targetScalar) return vname(v);
+    return scalarTypeMslName(targetScalar, mod.instructions[v.id].type.lanes) + "(" + vname(v) + ")";
+  };
+
+  using EdgeKey = std::pair<u32, u32>;
+  std::map<EdgeKey, std::vector<std::pair<ValueId, ValueId>>> edgePhiCopies;
+  for (u32 b = 0u; b < mod.blocks.size(); ++b) {
+    for (u32 idx : mod.blocks[b].instIndices) {
+      const auto& inst = mod.instructions[idx];
+      if (inst.dead) continue;
+      if (const auto* phi = std::get_if<Phi>(&inst.payload)) {
+        out << "  " << effTypeName(idx) << " " << vname(inst.result) << ";\n";
+        for (const auto& [predBb, inVal] : phi->incoming) {
+          edgePhiCopies[{predBb.id, b}].push_back({inst.result, inVal});
+        }
+      }
+    }
+  }
+
+  const u32 maxConstIdx = isVs ? (core::kMaxVertexConstants - 1u)
+                               : (core::kMaxPixelConstants - 1u);
+
+  auto emitConstFloatExpr = [&](const LoadConstFloat& x, const std::string& indent, u32 instIdx) {
+    if (!x.relAddr.has_value()) {
+      if (!mod.hasRuntimeConstWrites) {
+        if (auto it = mod.defFloats.find(x.index); it != mod.defFloats.end()) {
+          const auto& v = it->second;
+          return "float4(" + formatFloatLiteral(v[0]) + ", " + formatFloatLiteral(v[1]) +
+                 ", " + formatFloatLiteral(v[2]) + ", " + formatFloatLiteral(v[3]) + ")";
+        }
+      }
+      if (isVs && abi.usesVsBankedFloat) {
+        const u32 c = std::min(x.index, maxConstIdx);
+        return "abuf.vsBank" + std::to_string(c >> 5u) + "[" + std::to_string(c & 31u) + "]";
+      }
+      const u32 c = std::min(x.index, maxConstIdx);
+      return std::string(isVs ? "vsConsts.vsFloatConst[" : "psConsts.psFloatConst[") +
+             std::to_string(c) + "]";
+    }
+    const std::string riVar = "dxmt9_ri_" + std::to_string(instIdx);
+    out << indent << "const uint " << riVar << " = uint(clamp("
+        << static_cast<i32>(x.index) << " + " << vname(*x.relAddr) << ", 0, "
+        << static_cast<i32>(maxConstIdx) << "));\n";
+    std::string expr = (isVs && abi.usesVsBankedFloat)
+                           ? ("dxmt9_read_vs_bank(abuf, " + riVar + ")")
+                           : (std::string(isVs ? "vsConsts.vsFloatConst[" : "psConsts.psFloatConst[") +
+                              riVar + "]");
+    if (hoistDefFloats) {
+      std::ostringstream sel;
+      for (const auto& [k, _] : mod.defFloats) {
+        sel << "(" << riVar << " == " << k << "u ? dxmt9_cdef" << k << " : ";
+      }
+      sel << expr;
+      for (size_t k = 0u; k < mod.defFloats.size(); ++k) {
+        sel << ")";
+      }
+      expr = sel.str();
+    }
+    return expr;
+  };
+
+  auto emitInst = [&](u32 instIdx, const std::string& indent) {
+    const auto& inst = mod.instructions[instIdx];
+    if (inst.dead) return;
+    const ScalarType dstScalar = effScalar(instIdx);
+    const std::string dstTypeStr = effTypeName(instIdx);
+    const std::string decl = inst.type.isVoid() ? std::string() : (dstTypeStr + " " + vname(inst.result) + " = ");
+
+    std::visit(Overloaded{
+        [&](const ConstFloat& x) {
+          const std::string lit = formatFloatLiteral(x.value);
+          out << indent << decl << (dstScalar == ScalarType::Float16 ? ("half(" + lit + ")") : lit) << ";\n";
+        },
+        [&](const ConstFloat4& x) {
+          out << indent << decl << dstTypeStr << "(" << formatFloatLiteral(x.value[0]) << ", "
+              << formatFloatLiteral(x.value[1]) << ", " << formatFloatLiteral(x.value[2]) << ", "
+              << formatFloatLiteral(x.value[3]) << ");\n";
+        },
+        [&](const ConstInt& x) {
+          out << indent << decl << x.value << ";\n";
+        },
+        [&](const ConstUInt& x) {
+          out << indent << decl << x.value << "u;\n";
+        },
+        [&](const ConstBool& x) {
+          out << indent << decl << (x.value ? "true" : "false") << ";\n";
+        },
+        [&](const LoadInput& x) {
+          const auto& inDecl = mod.inputs[x.input.id];
+          if (isVs) {
+            std::string expr = (inDecl.registerIndex == 0u)
+                                   ? "float4(dxmt9_positions[vid % 3], 0.0f, 1.0f)"
+                                   : "float4(0.0f)";
+            if (abi.vertexFetchMode == VertexFetchMode::StageIn &&
+                inDecl.registerIndex < abi.vertexInputs.size() &&
+                abi.vertexInputs[inDecl.registerIndex].valid) {
+              expr = shaders::emitStageInToFloat4Expr(
+                  abi.vertexInputs[inDecl.registerIndex].d3dType,
+                  "stageIn.a" + std::to_string(inDecl.registerIndex));
+            }
+            out << indent << decl << expr << ";\n";
+          } else {
+            out << indent << decl << emitPixelInputExpr(mod, abi, inDecl) << ";\n";
+          }
+        },
+        [&](const LoadVertexStream& x) {
+          out << indent << decl << emitRawVertexLoadExpr(x) << ";\n";
+        },
+        [&](const LoadConstFloat& x) {
+          std::string expr = emitConstFloatExpr(x, indent, instIdx);
+          if (dstScalar == ScalarType::Float16) {
+            expr = dstTypeStr + "(" + expr + ")";
+          }
+          out << indent << decl << expr << ";\n";
+        },
+        [&](const LoadConstInt& x) {
+          if (auto it = mod.defInts.find(x.index); it != mod.defInts.end()) {
+            const auto& v = it->second;
+            out << indent << decl << "int4(" << v[0] << ", " << v[1] << ", "
+                << v[2] << ", " << v[3] << ");\n";
+          } else {
+            const u32 c = std::min(x.index, core::kMaxIntegerConstants - 1u);
+            out << indent << decl << (isVs ? "vsConsts.vsIntConst[" : "psConsts.psIntConst[")
+                << c << "];\n";
+          }
+        },
+        [&](const LoadConstBool& x) {
+          if (auto it = mod.defBools.find(x.index); it != mod.defBools.end()) {
+            out << indent << decl << (it->second ? "true" : "false") << ";\n";
+          } else {
+            const u32 bit = x.index & 31u;
+            out << indent << decl << "(((" << (isVs ? "drawVolatile.vsBoolMask" : "fsVolatile.psBoolMask")
+                << " >> " << bit << "u) & 1u) != 0u);\n";
+          }
+        },
+        [&](const LoadRuntimeUniform& x) {
+          std::string expr = emitRuntimeUniformExpr(abi, x);
+          if (dstScalar == ScalarType::Float16) {
+            expr = dstTypeStr + "(" + expr + ")";
+          }
+          out << indent << decl << expr << ";\n";
+        },
+        [&](const LoadFunctionConstant& x) {
+          const char* name = "dxmt9_fc_x8_mask";
+          if (x.id == FunctionConstantId::AlphaTestEnable) name = "dxmt9_fc_alpha_test";
+          else if (x.id == FunctionConstantId::FogEnable) name = "dxmt9_fc_fog";
+          out << indent << decl << name << ";\n";
+        },
+        [&](const LoadScratch& x) {
+          const u32 cap = mod.scratches[x.scratch.id].count;
+          out << indent << decl << "scratch" << x.scratch.id << "[clamp(" << vname(x.index)
+              << ", 0, " << static_cast<i32>(cap ? cap - 1u : 0u) << ")];\n";
+        },
+        [&](const StoreScratch& x) {
+          const u32 cap = mod.scratches[x.scratch.id].count;
+          const std::string idxExpr = "clamp(" + vname(x.index) + ", 0, " +
+                                      std::to_string(cap ? cap - 1u : 0u) + ")";
+          if (x.writeMask == 0xfu) {
+            out << indent << "scratch" << x.scratch.id << "[" << idxExpr << "] = " << vname(x.value) << ";\n";
+          } else if (x.writeMask != 0u) {
+            std::string m;
+            for (u8 c = 0u; c < 4u; ++c) {
+              if ((x.writeMask & (1u << c)) != 0u) m += laneChar(c);
+            }
+            out << indent << "scratch" << x.scratch.id << "[" << idxExpr << "]." << m << " = ("
+                << vname(x.value) << ")." << m << ";\n";
+          }
+        },
+        [&](const UnaryOp& x) {
+          const std::string s = castExpr(x.src, dstScalar);
+          std::string expr;
+          switch (x.op) {
+            case UnaryKind::Neg: expr = "-(" + s + ")"; break;
+            case UnaryKind::Abs: expr = "abs(" + s + ")"; break;
+            case UnaryKind::Rcp: expr = std::string(dstScalar == ScalarType::Float16 ? "1.0h" : "1.0f") + " / (" + s + ")"; break;
+            case UnaryKind::Rsq: expr = "rsqrt(" + s + ")"; break;
+            case UnaryKind::Exp2: expr = "exp2(" + s + ")"; break;
+            case UnaryKind::Exp: expr = "exp(" + s + ")"; break;
+            case UnaryKind::Log2: expr = "log2(" + s + ")"; break;
+            case UnaryKind::Frc: expr = "fract(" + s + ")"; break;
+            case UnaryKind::Sin: expr = "sin(" + s + ")"; break;
+            case UnaryKind::Cos: expr = "cos(" + s + ")"; break;
+            case UnaryKind::Floor: expr = "floor(" + s + ")"; break;
+            case UnaryKind::Round: expr = "round(" + s + ")"; break;
+            case UnaryKind::Saturate: expr = "saturate(" + s + ")"; break;
+            case UnaryKind::Sgn: expr = "sign(" + s + ")"; break;
+            case UnaryKind::Ddx: expr = "dfdx(" + s + ")"; break;
+            case UnaryKind::Ddy: expr = "dfdy(" + s + ")"; break;
+            case UnaryKind::CastF32ToF16: expr = dstTypeStr + "(" + vname(x.src) + ")"; break;
+            case UnaryKind::CastF16ToF32: expr = dstTypeStr + "(" + vname(x.src) + ")"; break;
+            case UnaryKind::FloatToInt:
+              expr = dstTypeStr + "(round(" + castExpr(x.src, ScalarType::Float32) + "))";
+              break;
+            case UnaryKind::IntToFloat: expr = dstTypeStr + "(" + vname(x.src) + ")"; break;
+            case UnaryKind::Not: expr = "!(" + vname(x.src) + ")"; break;
+          }
+          out << indent << decl << expr << ";\n";
+        },
+        [&](const BinaryOp& x) {
+          const ScalarType opScalar = mod.instructions[x.lhs.id].type.isFloat()
+                                          ? ((dstScalar == ScalarType::Float16 &&
+                                              mod.instructions[x.lhs.id].type.scalar == ScalarType::Float32 &&
+                                              effScalar(x.lhs.id) == ScalarType::Float16 &&
+                                              effScalar(x.rhs.id) == ScalarType::Float16)
+                                                 ? ScalarType::Float16
+                                                 : (dstScalar == ScalarType::Float16 ? ScalarType::Float16 : ScalarType::Float32))
+                                          : mod.instructions[x.lhs.id].type.scalar;
+          const std::string a = castExpr(x.lhs, opScalar), b = castExpr(x.rhs, opScalar);
+          const std::string zero4 = opScalar == ScalarType::Float16 ? "half4(0.0h)" : "float4(0.0f)";
+          const std::string one4 = opScalar == ScalarType::Float16 ? "half4(1.0h)" : "float4(1.0f)";
+          std::string expr;
+          switch (x.op) {
+            case BinaryKind::Add: expr = a + " + " + b; break;
+            case BinaryKind::Sub: expr = a + " - " + b; break;
+            case BinaryKind::Mul: expr = a + " * " + b; break;
+            case BinaryKind::Div: expr = a + " / " + b; break;
+            case BinaryKind::Min: expr = "min(" + a + ", " + b + ")"; break;
+            case BinaryKind::Max: expr = "max(" + a + ", " + b + ")"; break;
+            case BinaryKind::Pow: expr = "pow(" + a + ", " + b + ")"; break;
+            case BinaryKind::Slt: expr = "select(" + zero4 + ", " + one4 + ", " + a + " < " + b + ")"; break;
+            case BinaryKind::Sge: expr = "select(" + zero4 + ", " + one4 + ", " + a + " >= " + b + ")"; break;
+            case BinaryKind::Eq: expr = "(" + a + " == " + b + ")"; break;
+            case BinaryKind::Ne: expr = "(" + a + " != " + b + ")"; break;
+            case BinaryKind::Gt: expr = "(" + a + " > " + b + ")"; break;
+            case BinaryKind::Ge: expr = "(" + a + " >= " + b + ")"; break;
+            case BinaryKind::Lt: expr = "(" + a + " < " + b + ")"; break;
+            case BinaryKind::Le: expr = "(" + a + " <= " + b + ")"; break;
+            case BinaryKind::Dp2: expr = "dot((" + a + ").xy, (" + b + ").xy)"; break;
+            case BinaryKind::Dp3: expr = "dot((" + a + ").xyz, (" + b + ").xyz)"; break;
+            case BinaryKind::Dp4: expr = "dot(" + a + ", " + b + ")"; break;
+            case BinaryKind::Crs:
+              expr = std::string(opScalar == ScalarType::Float16 ? "half4" : "float4") +
+                     "(cross((" + a + ").xyz, (" + b + ").xyz), 0.0f)";
+              break;
+            case BinaryKind::And: expr = "(" + a + " && " + b + ")"; break;
+            case BinaryKind::Or: expr = "(" + a + " || " + b + ")"; break;
+            case BinaryKind::BitAnd: expr = "(" + a + " & " + b + ")"; break;
+            case BinaryKind::Shr: expr = "(" + a + " >> " + b + ")"; break;
+          }
+          if (inst.type.isFloat() && opScalar != dstScalar) {
+            expr = dstTypeStr + "(" + expr + ")";
+          }
+          out << indent << decl << expr << ";\n";
+        },
+        [&](const TernaryOp& x) {
+          const ScalarType opScalar = mod.instructions[x.b.id].type.isFloat() ? dstScalar : mod.instructions[x.b.id].type.scalar;
+          const std::string a = (x.op == TernaryKind::Select) ? vname(x.a) : castExpr(x.a, opScalar);
+          const std::string b = castExpr(x.b, opScalar), c = castExpr(x.c, opScalar);
+          const std::string zero4 = opScalar == ScalarType::Float16 ? "half4(0.0h)" : "float4(0.0f)";
+          const std::string half4 = opScalar == ScalarType::Float16 ? "half4(0.5h)" : "float4(0.5f)";
+          std::string expr;
+          switch (x.op) {
+            case TernaryKind::Mad: expr = "fma(" + a + ", " + b + ", " + c + ")"; break;
+            case TernaryKind::Lrp: expr = "mix(" + c + ", " + b + ", " + a + ")"; break;
+            case TernaryKind::Cmp: expr = "select(" + c + ", " + b + ", " + a + " >= " + zero4 + ")"; break;
+            case TernaryKind::Cnd: expr = "select(" + c + ", " + b + ", " + a + " > " + half4 + ")"; break;
+            case TernaryKind::Dp2Add: expr = "dot((" + a + ").xy, (" + b + ").xy) + (" + c + ").x"; break;
+            case TernaryKind::Select: expr = "select(" + c + ", " + b + ", " + a + ")"; break;
+          }
+          out << indent << decl << expr << ";\n";
+        },
+        [&](const Swizzle& x) {
+          std::string swz;
+          for (u8 i = 0u; i < x.outLanes; ++i) swz += laneChar(x.lanes[i]);
+          out << indent << decl << "(" << castExpr(x.src, dstScalar) << ")." << swz << ";\n";
+        },
+        [&](const ExtractLane& x) {
+          out << indent << decl << "(" << castExpr(x.src, dstScalar) << ")." << laneChar(x.lane) << ";\n";
+        },
+        [&](const ConstructVec& x) {
+          out << indent << decl << dstTypeStr << "(";
+          for (u8 i = 0u; i < x.count; ++i) {
+            if (i > 0u) out << ", ";
+            out << castExpr(x.elems[i], dstScalar);
+          }
+          out << ");\n";
+        },
+        [&](const WriteMaskMerge& x) {
+          const std::string base = castExpr(x.base, dstScalar);
+          const std::string val = castExpr(x.value, dstScalar);
+          out << indent << decl << dstTypeStr << "(";
+          for (u8 c = 0u; c < 4u; ++c) {
+            if (c > 0u) out << ", ";
+            out << (((x.mask & (1u << c)) != 0u) ? val : base) << "." << laneChar(c);
+          }
+          out << ");\n";
+        },
+        [&](const SampleTex& x) {
+          const auto& sDecl = mod.samplers[x.sampler.id];
+          const u32 stage = sDecl.index;
+          const std::string tex = "tex" + std::to_string(stage);
+          const std::string samp = "samp" + std::to_string(stage);
+          std::string coordExpr = castExpr(x.coord, ScalarType::Float32);
+          const bool doProj =
+              (x.projected || x.kind == SampleKind::Project) &&
+              sDecl.textureType != core::TextureType::Cube;
+          if (doProj) {
+            coordExpr = "dxmt9_project_coord(" + coordExpr + ")";
+          }
+          const bool is2D =
+              sDecl.textureType == core::TextureType::TwoD ||
+              sDecl.textureType == core::TextureType::Array2D;
+          std::string coordArg;
+          if (!is2D) {
+            coordArg = "(" + coordExpr + ").xyz";
+          } else if (x.flip2D) {
+            coordArg = "float2((" + coordExpr + ").x, 1.0f - (" + coordExpr + ").y)";
+          } else {
+            coordArg = "(" + coordExpr + ").xy";
+          }
+          std::string sampleCall;
+          if (x.kind == SampleKind::Fetch4) {
+            sampleCall = tex + ".gather(" + samp + ", " + coordArg +
+                         " + float2(0.498046875f) / float2(" + tex + ".get_width(), " +
+                         tex + ".get_height()), int2(0), component::x).zxyw";
+          } else {
+            sampleCall = tex + ".sample(" + samp + ", " + coordArg;
+            if (x.kind == SampleKind::Bias && x.biasOrLod) {
+              sampleCall += ", bias(" + castExpr(*x.biasOrLod, ScalarType::Float32) + ")";
+            } else if (x.kind == SampleKind::Lod && x.biasOrLod) {
+              sampleCall += ", level(" + castExpr(*x.biasOrLod, ScalarType::Float32) + ")";
+            } else if (x.kind == SampleKind::Grad && x.ddx && x.ddy) {
+              if (is2D) {
+                sampleCall += ", gradient2d((" + castExpr(*x.ddx, ScalarType::Float32) + ").xy, (" +
+                              castExpr(*x.ddy, ScalarType::Float32) + ").xy)";
+              } else if (sDecl.textureType == core::TextureType::Volume) {
+                sampleCall += ", gradient3d((" + castExpr(*x.ddx, ScalarType::Float32) + ").xyz, (" +
+                              castExpr(*x.ddy, ScalarType::Float32) + ").xyz)";
+              } else {
+                sampleCall += ", gradientcube((" + castExpr(*x.ddx, ScalarType::Float32) + ").xyz, (" +
+                              castExpr(*x.ddy, ScalarType::Float32) + ").xyz)";
+              }
+            }
+            sampleCall += ")";
+            if (stage < 16u && ((abi.sampledDepthUsedMask & (1u << stage)) != 0u)) {
+              sampleCall = "float4(" + sampleCall + ")";
+            }
+          }
+          if (dstScalar == ScalarType::Float16) {
+            sampleCall = dstTypeStr + "(" + sampleCall + ")";
+          }
+          out << indent << decl << sampleCall << ";\n";
+        },
+        [&](const Discard& x) {
+          if (x.condition) {
+            out << indent << "if (" << vname(*x.condition) << ") { discard_fragment(); }\n";
+          } else {
+            out << indent << "discard_fragment();\n";
+          }
+        },
+        [&](const StoreOutput& x) {
+          const auto& o = mod.outputs[x.output.id];
+          const std::string val = vname(x.value);
+          if (isVs) {
+            switch (o.semantic) {
+              case OutputSemantic::Position: out << indent << "out.position = " << val << ";\n"; break;
+              case OutputSemantic::Color: out << indent << "out.color = " << val << ";\n"; break;
+              case OutputSemantic::SecondaryColor: out << indent << "out.secondaryColor = " << val << ";\n"; break;
+              case OutputSemantic::Texcoord: out << indent << "out.texcoord" << o.usageIndex << " = " << val << ";\n"; break;
+              case OutputSemantic::Fog: out << indent << "out.fogFactor = " << val << ";\n"; break;
+              case OutputSemantic::PointSize: out << indent << "out.pointSize = " << val << ";\n"; break;
+              case OutputSemantic::ClipDistance: out << indent << "out.clipDistance0 = " << val << ";\n"; break;
+              default: break;
+            }
+          } else {
+            switch (o.semantic) {
+              case OutputSemantic::Color:
+                if (o.registerIndex == 0u && abi.sanitizeNonFinite) {
+                  const char* ty = (o.type.scalar == ScalarType::Float16) ? "half4" : "float4";
+                  out << indent << "result.color0 = all(isfinite(" << val << ")) ? " << val
+                      << " : " << ty << "(1.0f, 0.0f, 1.0f, 1.0f);\n";
+                } else {
+                  out << indent << "result.color" << o.registerIndex << " = " << val << ";\n";
+                }
+                break;
+              case OutputSemantic::Depth: out << indent << "result.depth = " << val << ";\n"; break;
+              case OutputSemantic::SampleMask: out << indent << "result.sampleMask = " << val << ";\n"; break;
+              default: break;
+            }
+          }
+        },
+        [&](const Phi&) {},
+    }, inst.payload);
+  };
+
+  auto hasEdgePhiCopies = [&](u32 predBb, u32 targetBb) -> bool {
+    auto it = edgePhiCopies.find({predBb, targetBb});
+    return it != edgePhiCopies.end() && !it->second.empty();
+  };
+
+  auto emitEdgePhiCopies = [&](u32 predBb, u32 targetBb, const std::string& indent) {
+    auto it = edgePhiCopies.find({predBb, targetBb});
+    if (it == edgePhiCopies.end()) return;
+    const auto& copies = it->second;
+    if (copies.size() == 1u) {
+      out << indent << vname(copies[0].first) << " = "
+          << castExpr(copies[0].second, effScalar(copies[0].first.id)) << ";\n";
+    } else if (copies.size() > 1u) {
+      for (size_t i = 0u; i < copies.size(); ++i) {
+        const ScalarType dstS = effScalar(copies[i].first.id);
+        out << indent << effTypeName(copies[i].first.id)
+            << " dxmt9_phi_tmp_" << predBb << "_" << targetBb << "_" << i << " = "
+            << castExpr(copies[i].second, dstS) << ";\n";
+      }
+      for (size_t i = 0u; i < copies.size(); ++i) {
+        out << indent << vname(copies[i].first)
+            << " = dxmt9_phi_tmp_" << predBb << "_" << targetBb << "_" << i << ";\n";
+      }
+    }
+  };
+
+  auto emitBlockInsts = [&](u32 blockId, const std::string& indent) {
+    for (u32 idx : mod.blocks[blockId].instIndices) {
+      emitInst(idx, indent);
+    }
+  };
+
+  auto emitBlockBody = [&](u32 blockId, const std::string& indent) {
+    emitBlockInsts(blockId, indent);
+    if (const auto* br = std::get_if<Branch>(&mod.blocks[blockId].terminator)) {
+      emitEdgePhiCopies(blockId, br->target.id, indent);
+    }
+  };
+
+  auto emitStructured = [&](auto& self, const std::vector<StructuredNode>& nodes,
+                            const std::string& indent) -> void {
+    for (const auto& node : nodes) {
+      std::visit(Overloaded{
+          [&](const BlockNode& bn) { emitBlockBody(bn.block.id, indent); },
+          [&](const IfNode& ifn) {
+            out << indent << "if (" << vname(ifn.cond) << ") {\n";
+            self(self, ifn.thenBody, indent + "  ");
+            if (!ifn.elseBody.empty()) {
+              out << indent << "} else {\n";
+              self(self, ifn.elseBody, indent + "  ");
+            } else if (ifn.mergeBlock.valid() &&
+                       hasEdgePhiCopies(ifn.condBlock.id, ifn.mergeBlock.id)) {
+              out << indent << "} else {\n";
+              emitEdgePhiCopies(ifn.condBlock.id, ifn.mergeBlock.id, indent + "  ");
+            }
+            out << indent << "}\n";
+          },
+          [&](const LoopNode& ln) {
+            out << indent << "for (;;) {\n";
+            emitBlockInsts(ln.header.id, indent + "  ");
+            if (ln.continueCond.valid()) {
+              out << indent << "  if (!(" << vname(ln.continueCond) << ")) {\n";
+              emitEdgePhiCopies(ln.header.id, ln.exitBlock.id, indent + "    ");
+              out << indent << "    break;\n";
+              out << indent << "  }\n";
+            }
+            self(self, ln.body, indent + "  ");
+            out << indent << "}\n";
+          },
+          [&](const BreakNode& bn) {
+            if (bn.cond.has_value()) {
+              out << indent << "if (" << vname(*bn.cond) << ") {\n";
+              emitEdgePhiCopies(bn.fromBlock.id, bn.exitBlock.id, indent + "  ");
+              out << indent << "  break;\n";
+              out << indent << "}\n";
+            } else {
+              emitEdgePhiCopies(bn.fromBlock.id, bn.exitBlock.id, indent);
+              out << indent << "break;\n";
+            }
+          },
+          [&](const CallNode& cn) {
+            out << indent << "[&]() {\n";
+            self(self, cn.body, indent + "  ");
+            out << indent << "}();\n";
+          },
+          [&](const CallRetNode& crn) {
+            emitEdgePhiCopies(crn.fromBlock.id, crn.exitBlock.id, indent);
+            out << indent << "return;\n";
+          },
+          [&](const ReturnNode&) {
+            out << indent << "return " << (isVs ? "out" : "result") << ";\n";
+          },
+      }, node);
+    }
+  };
+
+  emitStructured(emitStructured, mod.structuredBody, "  ");
+  out << "  return " << (isVs ? "out" : "result") << ";\n";
+  out << "}\n";
+  out << "// decoded d3d hash " << mod.hash << "\n";
+  return out.str();
+}
+
+}  // namespace dxmt9::ir

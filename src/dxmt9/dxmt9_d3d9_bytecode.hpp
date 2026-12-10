@@ -62,11 +62,6 @@ struct D3DDecodedInstruction {
   // that immediately followed the corresponding operand token in the
   // bytecode stream. Empty (or all-zero) when no operand has rel-addr.
   std::vector<u32> relAddrTokens;
-  // Optional compile-time constant vector computed by the shader IR optimizer
-  // (`dxmt9_shader_ir_opt.*`). When populated, all active write-mask lanes have
-  // exact statically known float values (including saturation / dest mods),
-  // so emitters can replace ALU computation with `*foldedLiteral` directly.
-  std::optional<std::array<float, 4>> foldedLiteral;
 };
 
 struct SpirvModule {

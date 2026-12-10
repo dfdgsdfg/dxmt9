@@ -376,9 +376,9 @@ without checking the function's declared return type. dxmt9 emits
 `dxmt9_fs` with one of three declared return shapes depending on which
 emitter produced it, not two: every real translated per-draw pixel
 shader declares `FSOut`, a struct, because
-`src/dxmt9/dxmt9_shader_metal_ir.cpp` hardcodes
-`usesFragmentOutStruct = true` unconditionally
-(`dxmt9_shader_metal_ir.cpp:2576`) — `FSOut` is therefore the dominant
+`src/dxmt9/dxmt9_shader_runtime_msl.cpp` emits
+`FSOut` unconditionally (`usesFragmentOutStruct` is always enabled)
+— `FSOut` is therefore the dominant
 real shape for exactly the per-draw shaders this harness dumps and
 replays, not a secondary case; every fixed-function-pipeline (FFP)
 shader declares a different struct, `FfpFsOut`

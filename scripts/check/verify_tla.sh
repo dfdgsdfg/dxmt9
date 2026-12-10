@@ -74,12 +74,13 @@ normal_models=(
   ZeroCopyUmaRingAndRename
   DenseResourceIdAndSpscQueue
   ShaderDualBackendCache
+  UnifiedShaderIrPipeline
 )
 
-expected_normal_count=64
+expected_normal_count=65
 expected_progress_count=4
-expected_counterexample_count=159
-expected_cfg_count=227
+expected_counterexample_count=162
+expected_cfg_count=231
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -282,6 +283,9 @@ counterexample_models=(
   "ShaderDualBackendCache|.omit-backend-from-key.counterexample|Invariant BackendKeyIsolation is violated"
   "ShaderDualBackendCache|.cache-failed-air-without-fallback.counterexample|Invariant FailClosedFallbackSafety is violated"
   "ShaderDualBackendCache|.cross-backend-archive-alias.counterexample|Invariant ArchiveNoCrossBackendPollution is violated"
+  "UnifiedShaderIrPipeline|.bypass-abi.counterexample|Invariant (SingleIrIdentity|NoBypassAbiContract) is violated"
+  "UnifiedShaderIrPipeline|.dual-clip-distance.counterexample|Invariant SingleClipDistanceInvariant is violated"
+  "UnifiedShaderIrPipeline|.air-bypass-fallback.counterexample|Invariant FailClosedAirFallback is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept

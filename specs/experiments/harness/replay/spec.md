@@ -281,7 +281,8 @@ local-alias lines the argbuf shape otherwise requires.
 `agents/rules/environment_variables_encoder.rules.md`) causes the
 engine to bind constants directly instead of through an argument
 buffer. Verified against
-`src/dxmt9/dxmt9_shader_metal_ir.cpp:1502,1505,2706-2739`: the emitted
+`src/dxmt9/dxmt9_shader_runtime_abi.cpp` and
+`src/dxmt9/dxmt9_shader_runtime_msl.cpp`: the emitted
 VS signature carries `constant VsConsts& vsConsts [[buffer(0)]]` and
 `constant FfpVsConsts& ffpVs [[buffer(3)]]`; the emitted FS signature
 carries `constant PsConsts& psConsts [[buffer(0)]]` and
@@ -324,23 +325,16 @@ this section
 exists to make explicit.
 
 **`FSOut`** — the shape every real translated per-draw pixel shader
-declares, because `src/dxmt9/dxmt9_shader_metal_ir.cpp` hardcodes
-`const bool usesFragmentOutStruct = true;` unconditionally
-(`dxmt9_shader_metal_ir.cpp:2576`; there is no code path where this is
-`false`). The struct itself (`dxmt9_shader_metal_ir.cpp:2598-2606`) has
+declares, because `src/dxmt9/dxmt9_shader_runtime_msl.cpp` emits
+`FSOut` unconditionally for translated fragment shaders (`usesFragmentOutStruct`).
+The struct itself has
 a per-variant field layout — `color0..colorN [[color(i)]]` for
 `colorOutputCount` render targets, an optional `float depth
 [[depth(any)]]`, and a `uint sampleMask [[sample_mask]]` — and the
 emitter also always emits a matching constructor helper,
-`inline FSOut dxmt9_make_fs_out(float4 color, uint sampleMask)`
-(`dxmt9_shader_metal_ir.cpp:2607-2617`). `fragmentReturnType` is
-assigned via
-`const char* fragmentReturnType = usesFragmentOutStruct ? "FSOut" : "float4";`
-at `dxmt9_shader_metal_ir.cpp:2637` — a ternary whose `"float4"` false
-branch is dead code today, since `usesFragmentOutStruct` is hardcoded
-`true` at `:2576` with no code path that sets it `false`. The
-resolved value, `"FSOut"`, is used verbatim at every `dxmt9_fs`
-emission site (`:2658`, `:2686`, `:2702`, `:2720`, `:2732`). Because
+`inline FSOut dxmt9_make_fs_out(float4 color, uint sampleMask)`.
+`fragmentReturnType` is resolved to `"FSOut"` at the fragment entry signature.
+Because
 this is the shape for every translated per-draw
 pixel shader — exactly what `probe`-domain geometry dumps capture and
 this domain replays — `FSOut` is the **dominant real case**, not a
@@ -454,7 +448,7 @@ tell what the contract is protecting against.
    `buffer(5)`.** dxmt9 emits a `constant FsVolatile& fsVolatile
    [[buffer(5)]]` parameter alongside the generated alpha-test tail
    (`dxmt9_ffp_shaders.cpp:1098-1099`,
-   `dxmt9_shader_metal_ir.cpp:2643`), and the shader drives from its
+   `src/dxmt9/dxmt9_shader_runtime_msl.cpp`), and the shader drives from its
    contents both an alpha-test switch ending in `discard_fragment()`
    and the `[[sample_mask]]` output. All 17 shader variants in the GT1
    frame60 `enc1` capture declare it. Reading an unbound Metal buffer
@@ -498,9 +492,9 @@ tell what the contract is protecting against.
    body with a bare `return float4(1.0f, 0.0f, 1.0f, 1.0f);` without
    checking the function's declared return type. dxmt9 declares
    `dxmt9_fs` with one of **three** shapes, not two (§6.2): every real
-   translated per-draw pixel shader declares `FSOut` — dxmt9
-   hardcodes `usesFragmentOutStruct = true` unconditionally
-   (`src/dxmt9/dxmt9_shader_metal_ir.cpp:2576`), so `FSOut` is the
+   translated per-draw pixel shader declares `FSOut` — the unified MSL
+   emitter uses `FSOut` unconditionally
+   (`src/dxmt9/dxmt9_shader_runtime_msl.cpp`), so `FSOut` is the
    dominant real case for exactly the shaders this harness dumps and
    replays, not a secondary one; every FFP shader declares a different
    struct, `FfpFsOut`

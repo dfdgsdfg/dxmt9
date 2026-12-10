@@ -18,7 +18,6 @@ CPP_EXTS = {".cpp", ".hpp", ".mm"}
 LEGACY_TAB_FILES = {
     "src/d3d9/d3d9_pe_device_impl.hpp",
     "src/d3d9/d3d9_pe_device_swvp.cpp",
-    "src/dxmt9/dxmt9_shader_metal_ir.cpp",
 }
 LEGACY_NO_PRAGMA_ONCE = {
     "src/winemetal/winemetal.h",

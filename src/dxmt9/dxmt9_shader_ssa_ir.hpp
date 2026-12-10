@@ -23,6 +23,7 @@
 namespace dxmt9::ir {
 
 using u8 = std::uint8_t;
+using u16 = std::uint16_t;
 using u32 = std::uint32_t;
 using i32 = std::int32_t;
 using u64 = std::uint64_t;
@@ -118,6 +119,7 @@ enum class UnaryKind : u8 {
   Frc,
   Sin,
   Cos,
+  Exp,
   Floor,
   Round,
   Saturate,
@@ -127,6 +129,7 @@ enum class UnaryKind : u8 {
   CastF32ToF16,
   CastF16ToF32,
   FloatToInt,
+  IntToFloat,
   Not,
 };
 
@@ -152,6 +155,8 @@ enum class BinaryKind : u8 {
   Crs,
   And,
   Or,
+  BitAnd,
+  Shr,
 };
 
 enum class TernaryKind : u8 {
@@ -169,6 +174,7 @@ enum class SampleKind : u8 {
   Bias,
   Grad,
   Lod,
+  Fetch4,
 };
 
 enum class InputSemantic : u8 {
@@ -191,6 +197,8 @@ enum class OutputSemantic : u8 {
   SecondaryColor,
   Fog,
   PointSize,
+  ClipDistance,
+  SampleMask,
 };
 
 struct InputDecl {
@@ -227,7 +235,81 @@ struct ScratchDecl {
   d3d9bc::D3DRegisterKind originKind = d3d9bc::D3DRegisterKind::Temp;
 };
 
-// --- Closed ADT Instruction Payloads ----------------------------------------
+enum class RuntimeUniformSource : u8 {
+  VsConsts,
+  PsConsts,
+  ProgVsFixupConsts,
+  FfpVsConsts,
+  FfpPsConsts,
+  DrawVolatile,
+  FsVolatile,
+  SamplerLodBias,
+  ArgbufLayout,
+};
+
+enum class RuntimeUniformField : u16 {
+  RawFloat4 = 0,
+  FfpPsBumpEnvMat,
+  FfpPsBumpEnvLum,
+  ProgVsHalfPixelFixup,
+  ProgVsClipPlaneMask,
+  ProgVsClipPlanes,
+  ProgVsPointSize,
+  ProgVsPointSizeMin,
+  ProgVsPointSizeMax,
+  FfpPsFogColor,
+  FfpPsFogMode,
+  FfpPsFogSource,
+  FfpPsFogStart,
+  FfpPsFogEnd,
+  FfpPsFogDensity,
+  DrawVolatileVsBoolMask,
+  DrawVolatileVertexBaseIndex,
+  DrawVolatileVertexStreamOffset,
+  DrawVolatileVertexStreamStride,
+  DrawVolatileStreamInstanceDivisor,
+  FsVolatileAlphaTest,
+  FsVolatileAlphaRef,
+  FsVolatileSampleMask,
+  FsVolatilePsBoolMask,
+  SamplerLodBiasValue,
+};
+
+enum class BindingMode : u8 {
+  Standalone = 0,
+  DirectSlots,
+  ArgbufHybrid,
+  ArgbufResourceArray,
+};
+
+enum class VertexFetchMode : u8 {
+  StageIn = 0,
+  RawBufferPull,
+};
+
+enum class FunctionConstantId : u8 {
+  X8AlphaOneMask = 0,
+  AlphaTestEnable = 1,
+  FogEnable = 2,
+};
+
+struct LoadFunctionConstant {
+  FunctionConstantId id = FunctionConstantId::X8AlphaOneMask;
+};
+
+struct LoadVertexStream {
+  u8 stream = 0;
+  u16 offsetBytes = 0;
+  u8 d3dType = 0;
+  u32 staticStride = 0;
+  InputId input{};
+};
+
+struct LoadRuntimeUniform {
+  RuntimeUniformSource source = RuntimeUniformSource::FfpPsConsts;
+  RuntimeUniformField field = RuntimeUniformField::RawFloat4;
+  u16 index = 0;
+};
 
 struct ConstFloat {
   float value = 0.0f;
@@ -239,6 +321,10 @@ struct ConstFloat4 {
 
 struct ConstInt {
   i32 value = 0;
+};
+
+struct ConstUInt {
+  u32 value = 0;
 };
 
 struct ConstBool {
@@ -321,6 +407,8 @@ struct SampleTex {
   std::optional<ValueId> biasOrLod;
   std::optional<ValueId> ddx;
   std::optional<ValueId> ddy;
+  bool projected = false;
+  bool flip2D = false;
 };
 
 struct Discard {
@@ -340,6 +428,7 @@ using InstPayload = std::variant<
     ConstFloat,
     ConstFloat4,
     ConstInt,
+    ConstUInt,
     ConstBool,
     LoadInput,
     LoadConstFloat,
@@ -357,6 +446,9 @@ using InstPayload = std::variant<
     SampleTex,
     Discard,
     StoreOutput,
+    LoadRuntimeUniform,
+    LoadFunctionConstant,
+    LoadVertexStream,
     Phi>;
 
 // --- Closed ADT Block Terminators -------------------------------------------
@@ -380,8 +472,19 @@ using Terminator = std::variant<Return, Branch, CondBranch>;
 struct BlockNode;
 struct IfNode;
 struct LoopNode;
+struct BreakNode;
+struct CallNode;
+struct CallRetNode;
+struct ReturnNode;
 
-using StructuredNode = std::variant<BlockNode, IfNode, LoopNode>;
+using StructuredNode = std::variant<
+    BlockNode,
+    IfNode,
+    LoopNode,
+    BreakNode,
+    CallNode,
+    CallRetNode,
+    ReturnNode>;
 
 struct BlockNode {
   BlockId block{};
@@ -397,8 +500,31 @@ struct IfNode {
 
 struct LoopNode {
   BlockId header{};
+  ValueId continueCond{};
+  std::vector<StructuredNode> body;
+  BlockId latch{};
+  BlockId exitBlock{};
+};
+
+struct BreakNode {
+  BlockId fromBlock{};
+  BlockId exitBlock{};
+  std::optional<ValueId> cond;
+};
+
+struct CallNode {
+  u32 callId = 0;
   std::vector<StructuredNode> body;
   BlockId exitBlock{};
+};
+
+struct CallRetNode {
+  BlockId fromBlock{};
+  BlockId exitBlock{};
+};
+
+struct ReturnNode {
+  BlockId fromBlock{};
 };
 
 struct BasicBlock {
@@ -414,6 +540,76 @@ struct IrInstruction {
   PrecisionHint precision = PrecisionHint::Full;
   bool dead = false;
   InstPayload payload = ConstFloat{};
+};
+
+struct VertexInputAbiBinding {
+  bool valid = false;
+  bool read = false;
+  u8 stream = 0;
+  u16 offset = 0;
+  u8 d3dType = 0;
+  u8 usage = 0;
+  u8 usageIndex = 0;
+};
+
+struct VsOutLayoutContract {
+  u32 texcoordMask = 0xffu;
+  bool color = true;
+  bool secondaryColor = true;
+  bool fogFactor = true;
+  bool pointSize = true;
+};
+
+struct IrAbiContract {
+  BindingMode bindingMode = BindingMode::DirectSlots;
+  VertexFetchMode vertexFetchMode = VertexFetchMode::StageIn;
+  bool useFunctionConstants = false;
+  bool fcFogEligible = false;
+  VsOutLayoutContract vsOutLayout{};
+  u8 halfColorOutputMask = 0u;
+  u8 clipPlaneMask = 0u;
+  bool isPointPrimitive = false;
+  bool fragmentlessDepthOnly = false;
+  bool fogActive = false;
+  bool alphaTestActive = false;
+  bool multisampleMaskActive = false;
+  bool stripAlphaTestForDebug = false;
+  bool stripFogForDebug = false;
+  bool flipVertexY = false;
+  bool forcePixelVFlip = false;
+  bool forceFullscreenVertex = false;
+  bool forceFragmentColor = false;
+  u8 fragmentDebugMode = 0u;  // 0=none, 1=uv, 2=uv_saturate, 3=tex0_center, 4=tex0_uv, 5=tex0_uv_clamp, 6=tex0_uv_flip, 7=solid_green
+  bool sanitizeNonFinite = false;
+  u32 sampleCount = 1u;
+  u16 usedSamplerMask = 0u;
+  u16 fetch4SamplerMask = 0u;
+  u16 x8AlphaOneTextureMask = 0u;
+  u16 sampledDepthTextureMask = 0u;
+  u16 sampledDepthUsedMask = 0u;
+  u16 boundTextureMask = 0xffffu;
+  bool samplerLodBias = false;
+  bool unboundTextureFallback = false;
+  u32 colorOutputCount = 1u;
+  bool writesDepth = false;
+  bool usesVFaceInput = false;
+  bool centroidColor = false;
+  bool centroidSecondaryColor = false;
+  u32 centroidTexcoordMask = 0u;
+  bool centroidFogFactor = false;
+  std::array<VertexInputAbiBinding, 16> vertexInputs{};
+  u32 vertexStreamMask = 0u;
+  std::array<u32, 16> vertexStreamStrides{};
+  u32 vertexDefaultStride = 0u;
+  bool needsVertexFetch = false;
+  bool usesVsConsts = false;
+  bool usesPsConsts = false;
+  bool usesProgVsFixup = false;
+  bool usesFfpPsConsts = false;
+  bool usesDrawVolatile = false;
+  bool usesFsVolatile = false;
+  bool usesSamplerLodBias = false;
+  bool usesVsBankedFloat = false;
 };
 
 struct IrModule {
@@ -435,6 +631,7 @@ struct IrModule {
   bool hasRelativeConstReads = false;
   bool hasUnsupportedLowering = false;
   std::string diagnostic;
+  std::optional<IrAbiContract> abiContract;
 
   const IrInstruction* getInst(ValueId v) const noexcept {
     if (!v.valid() || v.id >= instructions.size()) {

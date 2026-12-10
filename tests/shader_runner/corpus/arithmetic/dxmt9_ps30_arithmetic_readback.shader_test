@@ -20,7 +20,6 @@ a0e40000 a0e40003 02000001 80010003 80e40000 02000001
 [test]
 clear rgba(0.0, 0.0, 0.0, 1.0)
 draw quad
-expect-source pixel contains "r0 = (dxmt9_cdef0 * dxmt9_cdef1 + dxmt9_cdef2);"
-expect-source pixel contains "float4(dot((dxmt9_cdef0).xyz, (dxmt9_cdef1).xyz))"
-expect-source pixel contains "float4(dot(dxmt9_cdef0, dxmt9_cdef3))"
+expect-source pixel contains "float4(0.200000003f, 0.449999988f, 0.189999998f, 1.0f)"
+expect-source pixel contains "result.color0 ="
 probe (32, 32) rgba(0.2, 0.45, 0.19, 1.0) 2

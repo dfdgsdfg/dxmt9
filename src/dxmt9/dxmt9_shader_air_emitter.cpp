@@ -91,13 +91,17 @@ constexpr u32 kBinopAdd = 0u;
 constexpr u32 kBinopSub = 1u;
 constexpr u32 kBinopMul = 2u;
 constexpr u32 kBinopFDiv = 4u;
+constexpr u32 kBinopLshr = 8u;
 constexpr u32 kBinopAnd = 10u;
 constexpr u32 kBinopOr = 11u;
 constexpr u32 kBinopXor = 12u;
 
 constexpr u32 kCastFpToSi = 4u;
+constexpr u32 kCastUiToFp = 5u;
+constexpr u32 kCastSiToFp = 6u;
 constexpr u32 kCastFpTrunc = 7u;
 constexpr u32 kCastFpExt = 8u;
+constexpr u32 kCastBitcast = 11u;
 
 constexpr u32 kFcmpOeq = 1u;
 constexpr u32 kFcmpOgt = 2u;
@@ -106,8 +110,16 @@ constexpr u32 kFcmpOlt = 4u;
 constexpr u32 kFcmpOle = 5u;
 constexpr u32 kFcmpOne = 6u;
 
+constexpr u32 kIcmpEq = 32u;
+constexpr u32 kIcmpNe = 33u;
+constexpr u32 kIcmpUgt = 34u;
+constexpr u32 kIcmpUge = 35u;
+constexpr u32 kIcmpUlt = 36u;
+constexpr u32 kIcmpUle = 37u;
 constexpr u32 kIcmpSgt = 38u;
+constexpr u32 kIcmpSge = 39u;
 constexpr u32 kIcmpSlt = 40u;
+constexpr u32 kIcmpSle = 41u;
 
 constexpr u32 kMdStringOld = 1u;
 constexpr u32 kMdValue = 2u;
@@ -661,21 +673,6 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
     result.error = "SSA IR verification failed: " + vr.error;
     return result;
   }
-  // Reject loops / backward branches (outside DAG AIR subset).
-  for (u32 bIdx = 0; bIdx < inputMod.blocks.size(); ++bIdx) {
-    const auto& term = inputMod.blocks[bIdx].terminator;
-    if (const auto* br = std::get_if<Branch>(&term)) {
-      if (br->target.id <= bIdx) {
-        result.error = "loop backedges are outside the clean-room AIR subset";
-        return result;
-      }
-    } else if (const auto* cbr = std::get_if<CondBranch>(&term)) {
-      if (cbr->thenBlock.id <= bIdx || cbr->elseBlock.id <= bIdx) {
-        result.error = "loop backedges are outside the clean-room AIR subset";
-        return result;
-      }
-    }
-  }
   const IrModule mod = expandConditionalDiscards(inputMod);
 
   const bool isVs = (mod.stage == D3DShaderStage::Vertex);
@@ -762,11 +759,77 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
     return b.f32Ty;
   };
 
+  if (mod.abiContract.has_value()) {
+    const auto& abi = *mod.abiContract;
+    if (abi.bindingMode == BindingMode::ArgbufHybrid ||
+        abi.bindingMode == BindingMode::ArgbufResourceArray) {
+      result.error = "ArgbufHybrid/ArgbufResourceArray not enabled in AIR emitter";
+      return result;
+    }
+    if (abi.useFunctionConstants) {
+      result.error = "function_constant not enabled in AIR emitter";
+      return result;
+    }
+    if (abi.sampledDepthUsedMask != 0u) {
+      result.error = "sampledDepth depth2d not enabled in AIR emitter";
+      return result;
+    }
+    if (isVs && abi.vertexFetchMode == VertexFetchMode::RawBufferPull) {
+      result.error = "RawBufferPull vertex fetch not enabled in AIR emitter";
+      return result;
+    }
+    if (isVs && abi.vertexFetchMode == VertexFetchMode::StageIn) {
+      for (const auto& vb : abi.vertexInputs) {
+        if (!vb.valid || !vb.read) continue;
+        // Raw integer/half StageIn attribute types require distinct air.vertex_input types.
+        if (vb.d3dType == 5u || vb.d3dType == 6u || vb.d3dType == 7u ||
+            vb.d3dType == 13u || vb.d3dType == 15u || vb.d3dType == 16u) {
+          result.error = "raw integer/half StageIn attribute format not enabled in AIR emitter";
+          return result;
+        }
+      }
+    }
+    if (abi.forceFullscreenVertex || abi.forceFragmentColor ||
+        abi.fragmentDebugMode != 0u || abi.sanitizeNonFinite) {
+      result.error = "shader debug override uses MSL emitter";
+      return result;
+    }
+  }
+
   bool usesConsts = false;
+  bool usesProgVsFixup = false;
+  bool usesFfpPsConsts = false;
+  bool usesSamplerLodBias = false;
+  bool usesDrawVolatile = false;
+  bool usesFsVolatile = false;
   for (const auto& inst : mod.instructions) {
-    if (std::holds_alternative<LoadConstFloat>(inst.payload)) {
+    if (inst.dead) continue;
+    if (std::holds_alternative<LoadConstFloat>(inst.payload) ||
+        std::holds_alternative<LoadConstInt>(inst.payload)) {
       usesConsts = true;
-      break;
+    } else if (std::holds_alternative<LoadConstBool>(inst.payload)) {
+      if (isVs) usesDrawVolatile = true;
+      else usesFsVolatile = true;
+    } else if (const auto* lru = std::get_if<LoadRuntimeUniform>(&inst.payload)) {
+      switch (lru->source) {
+        case RuntimeUniformSource::ProgVsFixupConsts: usesProgVsFixup = true; break;
+        case RuntimeUniformSource::FfpPsConsts: usesFfpPsConsts = true; break;
+        case RuntimeUniformSource::SamplerLodBias: usesSamplerLodBias = true; break;
+        case RuntimeUniformSource::DrawVolatile: usesDrawVolatile = true; break;
+        case RuntimeUniformSource::FsVolatile: usesFsVolatile = true; break;
+        default:
+          result.error = "unsupported RuntimeUniformSource in AIR emitter";
+          return result;
+      }
+    } else if (std::holds_alternative<LoadFunctionConstant>(inst.payload) ||
+               std::holds_alternative<LoadVertexStream>(inst.payload)) {
+      result.error = "post-ABI node not yet enabled in AIR emitter";
+      return result;
+    } else if (const auto* st = std::get_if<SampleTex>(&inst.payload)) {
+      if (st->kind == SampleKind::Fetch4) {
+        result.error = "Fetch4 not yet enabled in AIR emitter";
+        return result;
+      }
     }
   }
 
@@ -778,6 +841,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   bool hasFragPosInput = false;
   u32 fragPosParamIndex = kInvalidId;
   std::vector<MetallibVertexAttribute> mtlbAttrs;
+  const bool useRuntimeSlots = (opts.abiMode == AirAbiMode::RuntimeDirect || mod.abiContract.has_value());
 
   for (size_t i = 0; i < mod.inputs.size(); ++i) {
     const auto& in = mod.inputs[i];
@@ -789,6 +853,9 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
     } else if (!isVs && in.semantic == InputSemantic::VFace) {
       inputParamIndices[i] = static_cast<u32>(paramTypes.size());
       paramTypes.push_back(b.i1Ty);
+    } else if (!isVs && useRuntimeSlots && in.semantic == InputSemantic::Fog) {
+      inputParamIndices[i] = static_cast<u32>(paramTypes.size());
+      paramTypes.push_back(b.f32Ty);
     } else {
       inputParamIndices[i] = static_cast<u32>(paramTypes.size());
       paramTypes.push_back(llvmTypeForIr(in.type));
@@ -807,6 +874,31 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   u32 constPtrParamIndex = kInvalidId;
   if (usesConsts) {
     constPtrParamIndex = static_cast<u32>(paramTypes.size());
+    paramTypes.push_back(f32x4ConstPtrTy);
+  }
+  u32 progVsFixupPtrParamIndex = kInvalidId;
+  if (usesProgVsFixup) {
+    progVsFixupPtrParamIndex = static_cast<u32>(paramTypes.size());
+    paramTypes.push_back(f32x4ConstPtrTy);
+  }
+  u32 ffpPsPtrParamIndex = kInvalidId;
+  if (usesFfpPsConsts) {
+    ffpPsPtrParamIndex = static_cast<u32>(paramTypes.size());
+    paramTypes.push_back(f32x4ConstPtrTy);
+  }
+  u32 lodBiasPtrParamIndex = kInvalidId;
+  if (usesSamplerLodBias) {
+    lodBiasPtrParamIndex = static_cast<u32>(paramTypes.size());
+    paramTypes.push_back(f32x4ConstPtrTy);
+  }
+  u32 drawVolatilePtrParamIndex = kInvalidId;
+  if (usesDrawVolatile) {
+    drawVolatilePtrParamIndex = static_cast<u32>(paramTypes.size());
+    paramTypes.push_back(f32x4ConstPtrTy);
+  }
+  u32 fsVolatilePtrParamIndex = kInvalidId;
+  if (usesFsVolatile) {
+    fsVolatilePtrParamIndex = static_cast<u32>(paramTypes.size());
     paramTypes.push_back(f32x4ConstPtrTy);
   }
 
@@ -877,6 +969,9 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
             case UnaryKind::Exp2:
               getOrDeclareIntrinsic("air.fast_exp2" + suffix, irTy, {irTy});
               break;
+            case UnaryKind::Exp:
+              getOrDeclareIntrinsic("air.fast_exp2" + suffix, irTy, {irTy});
+              break;
             case UnaryKind::Log2:
               getOrDeclareIntrinsic("air.fast_log2" + suffix, irTy, {irTy});
               break;
@@ -910,6 +1005,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
             case UnaryKind::CastF32ToF16:
             case UnaryKind::CastF16ToF32:
             case UnaryKind::FloatToInt:
+            case UnaryKind::IntToFloat:
             case UnaryKind::Not:
               break;
           }
@@ -989,6 +1085,9 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   // Reserve useful constants before emitting function body.
   const u32 cZeroF32 = b.getOrAddConstFloat(0.0f);
   const u32 cOneF32 = b.getOrAddConstFloat(1.0f);
+  const u32 cLog2EF32 = b.getOrAddConstFloat(1.4426950408889634f);
+  const u32 cLog2EF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{
+      1.4426950408889634f, 1.4426950408889634f, 1.4426950408889634f, 1.4426950408889634f});
   const u32 cNegZeroF32 = b.getOrAddConstFloat(-0.0f);
   const u32 cZeroF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{0.0f, 0.0f, 0.0f, 0.0f});
   const u32 cOneF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{1.0f, 1.0f, 1.0f, 1.0f});
@@ -996,6 +1095,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   const u32 cHalfF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{0.5f, 0.5f, 0.5f, 0.5f});
   const u32 cNegZeroF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{-0.0f, -0.0f, -0.0f, -0.0f});
   const u32 cPosInitF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{0.0f, 0.0f, 0.0f, 1.0f});
+  const u32 cUndefF32x2 = b.getOrAddConstUndef(f32x2Ty);
   const u32 cUndefF32x4 = b.getOrAddConstUndef(f32x4Ty);
   const u32 cUndefOutStruct = b.getOrAddConstUndef(outStructTy);
   const u32 cZeroI32 = b.getOrAddConstInt(b.i32Ty, 0);
@@ -1050,11 +1150,69 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
         [&](const ConstInt& x) {
           irConstToConstIdx[i] = b.getOrAddConstInt(b.i32Ty, x.value);
         },
+        [&](const ConstUInt& x) {
+          irConstToConstIdx[i] = b.getOrAddConstInt(b.i32Ty, static_cast<i64>(x.value));
+        },
         [&](const ConstBool& x) {
           irConstToConstIdx[i] = x.value ? cTrueI1 : cFalseI1;
         },
         [&](const LoadConstFloat& x) {
           loadConstIdxConstIdx[i] = b.getOrAddConstInt(b.i32Ty, static_cast<i64>(x.index));
+        },
+        [&](const LoadConstInt& x) {
+          const u32 baseF4 = isVs ? 256u : 224u;
+          loadConstIdxConstIdx[i] = b.getOrAddConstInt(b.i32Ty, static_cast<i64>(baseF4 + x.index));
+        },
+        [&](const LoadConstBool& x) {
+          loadConstIdxConstIdx[i] = b.getOrAddConstInt(b.i32Ty, static_cast<i64>(x.index & 31u));
+        },
+        [&](const LoadRuntimeUniform& x) {
+          u32 f4Idx = 0u;
+          switch (x.field) {
+            case RuntimeUniformField::ProgVsClipPlanes: f4Idx = x.index; break;
+            case RuntimeUniformField::ProgVsHalfPixelFixup:
+            case RuntimeUniformField::ProgVsClipPlaneMask:
+            case RuntimeUniformField::ProgVsPointSize:
+              f4Idx = 6u;
+              break;
+            case RuntimeUniformField::ProgVsPointSizeMin:
+            case RuntimeUniformField::ProgVsPointSizeMax:
+              f4Idx = 7u;
+              break;
+            case RuntimeUniformField::FfpPsFogStart:
+            case RuntimeUniformField::FfpPsFogEnd:
+            case RuntimeUniformField::FfpPsFogDensity:
+              f4Idx = 9u;
+              break;
+            case RuntimeUniformField::FfpPsFogMode:
+            case RuntimeUniformField::FfpPsFogSource:
+              f4Idx = 10u;
+              break;
+            case RuntimeUniformField::FfpPsBumpEnvMat: f4Idx = 11u + static_cast<u32>(x.index); break;
+            case RuntimeUniformField::FfpPsBumpEnvLum: f4Idx = 19u + static_cast<u32>(x.index) / 2u; break;
+            case RuntimeUniformField::FfpPsFogColor: f4Idx = 23u; break;
+            case RuntimeUniformField::SamplerLodBiasValue: f4Idx = static_cast<u32>(x.index) / 4u; break;
+            case RuntimeUniformField::DrawVolatileVertexBaseIndex:
+            case RuntimeUniformField::DrawVolatileVertexStreamOffset:
+            case RuntimeUniformField::DrawVolatileVertexStreamStride:
+            case RuntimeUniformField::DrawVolatileVsBoolMask:
+              f4Idx = 0u;
+              break;
+            case RuntimeUniformField::DrawVolatileStreamInstanceDivisor:
+              f4Idx = 1u + static_cast<u32>(x.index) / 4u;
+              break;
+            case RuntimeUniformField::FsVolatileAlphaTest:
+            case RuntimeUniformField::FsVolatileAlphaRef:
+            case RuntimeUniformField::FsVolatileSampleMask:
+            case RuntimeUniformField::FsVolatilePsBoolMask:
+              f4Idx = 0u;
+              break;
+            case RuntimeUniformField::RawFloat4:
+            default:
+              f4Idx = 0u;
+              break;
+          }
+          loadConstIdxConstIdx[i] = b.getOrAddConstInt(b.i32Ty, static_cast<i64>(f4Idx));
         },
         [&](const Swizzle& x) {
           std::vector<i32> lanes;
@@ -1106,7 +1264,6 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   }
   const u32 cZeroHalfF32 = b.getOrAddConstFloat(0.5f);
   const u32 cVPosOffsetF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{0.5f, 0.5f, 0.0f, 0.0f});
-  const u32 cNullI32x4 = b.getOrAddConstNull(i32x4Ty);
   std::vector<u32> instUndefConstIdx(mod.instructions.size(), kInvalidId);
   for (u32 i = 0; i < mod.instructions.size(); ++i) {
     const auto& inst = mod.instructions[i];
@@ -1147,6 +1304,18 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
               b.mdString("air.arg_type_name"), b.mdString("float4"),
               b.mdString("air.arg_name"), b.mdString("position"),
           }));
+        } else if (o.semantic == OutputSemantic::PointSize) {
+          outMds.push_back(b.mdTuple({
+              b.mdString("air.point_size"),
+              b.mdString("air.arg_type_name"), b.mdString("float"),
+              b.mdString("air.arg_name"), b.mdString("pointSize"),
+          }));
+        } else if (o.semantic == OutputSemantic::ClipDistance) {
+          outMds.push_back(b.mdTuple({
+              b.mdString("air.clip_distance"),
+              b.mdString("air.arg_type_name"), b.mdString("float"),
+              b.mdString("air.arg_name"), b.mdString("clipDistance0"),
+          }));
         } else {
           outMds.push_back(b.mdTuple({
               b.mdString("air.vertex_output"),
@@ -1165,12 +1334,19 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
               b.mdString("air.arg_type_name"), b.mdString("float"),
               b.mdString("air.arg_name"), b.mdString("depth"),
           }));
+        } else if (o.semantic == OutputSemantic::SampleMask) {
+          outMds.push_back(b.mdTuple({
+              b.mdString("air.sample_mask"),
+              b.mdString("air.arg_type_name"), b.mdString("uint"),
+              b.mdString("air.arg_name"), b.mdString("sampleMask"),
+          }));
         } else {
+          const bool isHalf = (o.type.scalar == ScalarType::Float16);
           outMds.push_back(b.mdTuple({
               b.mdString("air.render_target"),
               b.mdInt32(o.registerIndex),
               b.mdInt32(0u),
-              b.mdString("air.arg_type_name"), b.mdString("float4"),
+              b.mdString("air.arg_type_name"), b.mdString(isHalf ? "half4" : "float4"),
               b.mdString("air.arg_name"),
               b.mdString("color" + std::to_string(o.registerIndex)),
           }));
@@ -1226,37 +1402,57 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
             b.mdString("air.arg_name"), b.mdString("frontFacing"),
         }));
       } else {
+        const bool isScalar = ((useRuntimeSlots && in.semantic == InputSemantic::Fog) || in.type.lanes == 1u);
         inMds.push_back(b.mdTuple({
             b.mdInt32(pIdx),
             b.mdString("air.fragment_input"),
             b.mdString("user(locn" + std::to_string(in.locationIndex) + ")"),
             b.mdString(in.centroid ? "air.centroid" : "air.center"),
             b.mdString("air.perspective"),
-            b.mdString("air.arg_type_name"), b.mdString("float4"),
+            b.mdString("air.arg_type_name"), b.mdString(isScalar ? "float" : "float4"),
             b.mdString("air.arg_name"), b.mdString("in" + std::to_string(in.id.id)),
         }));
       }
     }
-    if (usesConsts) {
-      const u32 bufSlot = (opts.abiMode == AirAbiMode::RuntimeDirect || isVs) ? 0u : 3u;
+    auto addBufferInMd = [&](u32 pIdx, u32 slot, u32 byteSize, const char* typeName, const char* argName) {
       inMds.push_back(b.mdTuple({
-          b.mdInt32(constPtrParamIndex),
+          b.mdInt32(pIdx),
           b.mdString("air.buffer"),
           b.mdString("air.location_index"),
-          b.mdInt32(bufSlot),
+          b.mdInt32(slot),
           b.mdInt32(1u),
           b.mdString("air.read"),
           b.mdString("air.address_space"),
           b.mdInt32(static_cast<u32>(kAddrSpaceConstant)),
           b.mdString("air.arg_type_size"),
-          b.mdInt32(16u),
+          b.mdInt32(byteSize),
           b.mdString("air.arg_type_align_size"),
           b.mdInt32(16u),
           b.mdString("air.arg_type_name"),
-          b.mdString("float4"),
+          b.mdString(typeName),
           b.mdString("air.arg_name"),
-          b.mdString("cConsts"),
+          b.mdString(argName),
       }));
+    };
+    if (usesConsts) {
+      const u32 bufSlot = (useRuntimeSlots || isVs) ? 0u : 3u;
+      addBufferInMd(constPtrParamIndex, bufSlot, 16u, "float4", "cConsts");
+    }
+    if (usesProgVsFixup) {
+      addBufferInMd(progVsFixupPtrParamIndex, 3u, 128u, "ProgVsFixupConsts", "ffpVs");
+    }
+    if (usesFfpPsConsts) {
+      const u32 ffpPsSlot = (usesConsts && !useRuntimeSlots && !isVs) ? 6u : 3u;
+      addBufferInMd(ffpPsPtrParamIndex, ffpPsSlot, 384u, "FfpPsConsts", "ffpPs");
+    }
+    if (usesSamplerLodBias) {
+      addBufferInMd(lodBiasPtrParamIndex, 4u, 32u, "SamplerLodBias", "samplerLodBias");
+    }
+    if (usesDrawVolatile) {
+      addBufferInMd(drawVolatilePtrParamIndex, 5u, 80u, "DrawVolatile", "drawVolatile");
+    }
+    if (usesFsVolatile) {
+      addBufferInMd(fsVolatilePtrParamIndex, 5u, 16u, "FsVolatile", "fsVolatile");
     }
     for (size_t s = 0; s < mod.samplers.size(); ++s) {
       const auto& smpDecl = mod.samplers[s];
@@ -1308,7 +1504,44 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   // or check block ordering: `lowerRange` creates `condBlock < thenEntry < elseEntry < mergeBlock`,
   // so block indices are ALREADY topological!
 
-  std::vector<std::vector<LlvmInstrRecord>> fnBlocks(mod.blocks.size());
+  std::vector<u32> rpoOrder;
+  std::vector<u32> bbToEmitIdx(mod.blocks.size(), kInvalidId);
+  {
+    std::vector<u32> post;
+    std::vector<bool> vis(mod.blocks.size(), false);
+    auto dfs = [&](auto& self, u32 bId) -> void {
+      vis[bId] = true;
+      const auto& t = mod.blocks[bId].terminator;
+      if (const auto* br = std::get_if<Branch>(&t)) {
+        if (br->target.valid() && br->target.id < mod.blocks.size() && !vis[br->target.id]) {
+          self(self, br->target.id);
+        }
+      } else if (const auto* cbr = std::get_if<CondBranch>(&t)) {
+        if (cbr->elseBlock.valid() && cbr->elseBlock.id < mod.blocks.size() && !vis[cbr->elseBlock.id]) {
+          self(self, cbr->elseBlock.id);
+        }
+        if (cbr->thenBlock.valid() && cbr->thenBlock.id < mod.blocks.size() && !vis[cbr->thenBlock.id]) {
+          self(self, cbr->thenBlock.id);
+        }
+      }
+      post.push_back(bId);
+    };
+    if (!mod.blocks.empty()) {
+      dfs(dfs, 0u);
+    }
+    rpoOrder.assign(post.rbegin(), post.rend());
+    for (u32 e = 0; e < rpoOrder.size(); ++e) {
+      bbToEmitIdx[rpoOrder[e]] = e;
+    }
+  }
+
+  std::vector<std::vector<LlvmInstrRecord>> fnBlocks(rpoOrder.size());
+  struct DeferredPhiRef {
+    u32 emitBb = 0u;
+    size_t recIdx = 0u;
+    u32 irInstIdx = 0u;
+  };
+  std::vector<DeferredPhiRef> deferredPhis;
 
   auto emitInstr = [&](u32 bbIdx, u32 code, bool producesVal, std::vector<u64> rawOps,
                        std::vector<bool> relFlags) -> u32 {
@@ -1367,6 +1600,11 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                      {lhsAbs, rhsAbs, pred},
                      {true, true, false});
   };
+  auto emitIcmp = [&](u32 bbIdx, u32 pred, u32 lhsAbs, u32 rhsAbs) -> u32 {
+    return emitInstr(bbIdx, kFuncInstCmp2, true,
+                     {lhsAbs, rhsAbs, pred},
+                     {true, true, false});
+  };
 
   auto emitSplatFloat = [&](u32 bbIdx, u32 scalarAbs, u8 lanes) -> u32 {
     if (lanes == 1u) return scalarAbs;
@@ -1409,8 +1647,8 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
     }
   }
 
-  for (u32 bbIdx = 0; bbIdx < mod.blocks.size(); ++bbIdx) {
-    const auto& bb = mod.blocks[bbIdx];
+  for (u32 bbIdx = 0; bbIdx < static_cast<u32>(rpoOrder.size()); ++bbIdx) {
+    const auto& bb = mod.blocks[rpoOrder[bbIdx]];
     u32 outAggVal = b.constValueId(cUndefOutStruct);
 
     for (u32 instIdx : bb.instIndices) {
@@ -1431,6 +1669,9 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
           [&](const ConstInt&) {
             irValToLlvmVal[instIdx] = b.constValueId(irConstToConstIdx[instIdx]);
           },
+          [&](const ConstUInt&) {
+            irValToLlvmVal[instIdx] = b.constValueId(irConstToConstIdx[instIdx]);
+          },
           [&](const ConstBool&) {
             irValToLlvmVal[instIdx] = b.constValueId(irConstToConstIdx[instIdx]);
           },
@@ -1443,6 +1684,9 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
             } else if (!isVs && mod.inputs[x.input.id].semantic == InputSemantic::VFace) {
               irValToLlvmVal[instIdx] = emitSelect(
                   bbIdx, pVal, b.constValueId(cOneF32x4), b.constValueId(cNegOneF32x4));
+            } else if (!isVs && useRuntimeSlots && mod.inputs[x.input.id].semantic == InputSemantic::Fog &&
+                       mod.inputs[x.input.id].type.lanes == 4u) {
+              irValToLlvmVal[instIdx] = emitSplatFloat(bbIdx, pVal, 4u);
             } else {
               irValToLlvmVal[instIdx] = pVal;
             }
@@ -1462,11 +1706,134 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                                                 {gepVal, f32x4Ty, 5u /* align 16 */, 0u},
                                                 {true, false, false, false});
           },
+          [&](const LoadRuntimeUniform& lru) {
+            u32 ptrParamIdx = ffpPsPtrParamIndex;
+            switch (lru.source) {
+              case RuntimeUniformSource::ProgVsFixupConsts: ptrParamIdx = progVsFixupPtrParamIndex; break;
+              case RuntimeUniformSource::FfpPsConsts: ptrParamIdx = ffpPsPtrParamIndex; break;
+              case RuntimeUniformSource::SamplerLodBias: ptrParamIdx = lodBiasPtrParamIndex; break;
+              case RuntimeUniformSource::DrawVolatile: ptrParamIdx = drawVolatilePtrParamIndex; break;
+              case RuntimeUniformSource::FsVolatile: ptrParamIdx = fsVolatilePtrParamIndex; break;
+              default: break;
+            }
+            const u32 ptrParam = paramBaseValId + ptrParamIdx;
+            const u32 idxAbs = b.constValueId(loadConstIdxConstIdx[instIdx]);
+            const u32 gepVal = emitInstr(bbIdx, kFuncInstGep, true,
+                                         {1u, f32x4Ty, ptrParam, idxAbs},
+                                         {false, false, true, true});
+            const u32 loaded = emitInstr(bbIdx, kFuncInstLoad, true,
+                                         {gepVal, f32x4Ty, 5u, 0u},
+                                         {true, false, false, false});
+            auto extractF32 = [&](u32 lane) -> u32 {
+              return emitInstr(bbIdx, kFuncInstExtractElt, true,
+                               {loaded, b.constValueId(laneConstI32(lane))}, {true, true});
+            };
+            auto extractU32 = [&](u32 lane) -> u32 {
+              const u32 f = extractF32(lane);
+              return emitInstr(bbIdx, kFuncInstCast, true,
+                               {f, b.i32Ty, kCastBitcast}, {true, false, false});
+            };
+            switch (lru.field) {
+              case RuntimeUniformField::RawFloat4:
+              case RuntimeUniformField::FfpPsBumpEnvMat:
+              case RuntimeUniformField::ProgVsClipPlanes:
+              case RuntimeUniformField::FfpPsFogColor:
+                irValToLlvmVal[instIdx] = loaded;
+                break;
+              case RuntimeUniformField::FfpPsBumpEnvLum: {
+                const u32 baseLane = (lru.index & 1u) * 2u;
+                const u32 e0 = extractF32(baseLane);
+                const u32 e1 = extractF32(baseLane + 1u);
+                u32 vec = b.constValueId(cZeroF32x4);
+                vec = emitInstr(bbIdx, kFuncInstInsertElt, true,
+                                {vec, e0, b.constValueId(cZeroI32)}, {true, true, true});
+                vec = emitInstr(bbIdx, kFuncInstInsertElt, true,
+                                {vec, e1, b.constValueId(cOneI32)}, {true, true, true});
+                irValToLlvmVal[instIdx] = vec;
+                break;
+              }
+              case RuntimeUniformField::ProgVsHalfPixelFixup: {
+                u32 vec2 = b.constValueId(cUndefF32x2);
+                vec2 = emitInstr(bbIdx, kFuncInstInsertElt, true,
+                                 {vec2, extractF32(0u), b.constValueId(cZeroI32)}, {true, true, true});
+                vec2 = emitInstr(bbIdx, kFuncInstInsertElt, true,
+                                 {vec2, extractF32(1u), b.constValueId(cOneI32)}, {true, true, true});
+                irValToLlvmVal[instIdx] = vec2;
+                break;
+              }
+              case RuntimeUniformField::ProgVsClipPlaneMask:
+              case RuntimeUniformField::FfpPsFogMode:
+                irValToLlvmVal[instIdx] = extractU32(2u);
+                break;
+              case RuntimeUniformField::ProgVsPointSize:
+              case RuntimeUniformField::FfpPsFogDensity:
+              case RuntimeUniformField::FfpPsFogEnd:
+                irValToLlvmVal[instIdx] = extractF32(
+                    lru.field == RuntimeUniformField::FfpPsFogEnd ? 2u : 3u);
+                break;
+              case RuntimeUniformField::ProgVsPointSizeMin:
+                irValToLlvmVal[instIdx] = extractF32(0u);
+                break;
+              case RuntimeUniformField::FfpPsFogStart:
+              case RuntimeUniformField::FsVolatileAlphaRef:
+                irValToLlvmVal[instIdx] = extractF32(1u);
+                break;
+              case RuntimeUniformField::ProgVsPointSizeMax:
+                irValToLlvmVal[instIdx] = extractF32(1u);
+                break;
+              case RuntimeUniformField::FfpPsFogSource:
+              case RuntimeUniformField::DrawVolatileVsBoolMask:
+              case RuntimeUniformField::FsVolatilePsBoolMask:
+                irValToLlvmVal[instIdx] = extractU32(3u);
+                break;
+              case RuntimeUniformField::DrawVolatileVertexBaseIndex:
+              case RuntimeUniformField::FsVolatileAlphaTest:
+                irValToLlvmVal[instIdx] = extractU32(0u);
+                break;
+              case RuntimeUniformField::DrawVolatileVertexStreamOffset:
+                irValToLlvmVal[instIdx] = extractU32(1u);
+                break;
+              case RuntimeUniformField::DrawVolatileVertexStreamStride:
+              case RuntimeUniformField::FsVolatileSampleMask:
+                irValToLlvmVal[instIdx] = extractU32(2u);
+                break;
+              case RuntimeUniformField::DrawVolatileStreamInstanceDivisor:
+              case RuntimeUniformField::SamplerLodBiasValue:
+                irValToLlvmVal[instIdx] =
+                    (lru.field == RuntimeUniformField::SamplerLodBiasValue)
+                        ? extractF32(lru.index & 3u)
+                        : extractU32(lru.index & 3u);
+                break;
+            }
+          },
           [&](const LoadConstInt&) {
-            irValToLlvmVal[instIdx] = b.constValueId(cNullI32x4);
+            const u32 ptrParam = paramBaseValId + constPtrParamIndex;
+            const u32 idxAbs = b.constValueId(loadConstIdxConstIdx[instIdx]);
+            const u32 gepVal = emitInstr(bbIdx, kFuncInstGep, true,
+                                         {1u, f32x4Ty, ptrParam, idxAbs},
+                                         {false, false, true, true});
+            const u32 loaded = emitInstr(bbIdx, kFuncInstLoad, true,
+                                         {gepVal, f32x4Ty, 5u, 0u},
+                                         {true, false, false, false});
+            irValToLlvmVal[instIdx] = emitInstr(bbIdx, kFuncInstCast, true,
+                                                {loaded, i32x4Ty, kCastBitcast},
+                                                {true, false, false});
           },
           [&](const LoadConstBool&) {
-            irValToLlvmVal[instIdx] = b.constValueId(cFalseI1);
+            const u32 ptrParam = paramBaseValId + (isVs ? drawVolatilePtrParamIndex : fsVolatilePtrParamIndex);
+            const u32 gepVal = emitInstr(bbIdx, kFuncInstGep, true,
+                                         {1u, f32x4Ty, ptrParam, b.constValueId(cZeroI32)},
+                                         {false, false, true, true});
+            const u32 loaded = emitInstr(bbIdx, kFuncInstLoad, true,
+                                         {gepVal, f32x4Ty, 5u, 0u},
+                                         {true, false, false, false});
+            const u32 f = emitInstr(bbIdx, kFuncInstExtractElt, true,
+                                    {loaded, b.constValueId(cThreeI32)}, {true, true});
+            const u32 maskU = emitInstr(bbIdx, kFuncInstCast, true,
+                                        {f, b.i32Ty, kCastBitcast}, {true, false, false});
+            const u32 shifted = emitBinop(bbIdx, kBinopLshr, maskU, b.constValueId(loadConstIdxConstIdx[instIdx]));
+            const u32 bit = emitBinop(bbIdx, kBinopAnd, shifted, b.constValueId(cOneI32));
+            irValToLlvmVal[instIdx] = emitIcmp(bbIdx, kIcmpNe, bit, b.constValueId(cZeroI32));
           },
           [&](const LoadScratch& x) {
             const u32 clampedIdx = clampIntRange(bbIdx, irValToLlvmVal[x.index.id],
@@ -1521,6 +1888,12 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
               case UnaryKind::Exp2:
                 irValToLlvmVal[instIdx] = emitCall(bbIdx, intrinsicFnIndices["air.fast_exp2" + suffix], true, {s});
                 break;
+              case UnaryKind::Exp: {
+                const u32 l2e = b.constValueId(inst.type.lanes == 1u ? cLog2EF32 : cLog2EF32x4);
+                const u32 scaled = emitBinop(bbIdx, kBinopMul, s, l2e);
+                irValToLlvmVal[instIdx] = emitCall(bbIdx, intrinsicFnIndices["air.fast_exp2" + suffix], true, {scaled});
+                break;
+              }
               case UnaryKind::Log2:
                 irValToLlvmVal[instIdx] = emitCall(bbIdx, intrinsicFnIndices["air.fast_log2" + suffix], true, {s});
                 break;
@@ -1570,6 +1943,14 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                 irValToLlvmVal[instIdx] = emitInstr(bbIdx, kFuncInstCast, true,
                                                     {s, irTy, kCastFpToSi}, {true, false, false});
                 break;
+              case UnaryKind::IntToFloat: {
+                const u32 castOp = (mod.instructions[u.src.id].type.scalar == ScalarType::UInt32)
+                                       ? kCastUiToFp
+                                       : kCastSiToFp;
+                irValToLlvmVal[instIdx] = emitInstr(bbIdx, kFuncInstCast, true,
+                                                    {s, irTy, castOp}, {true, false, false});
+                break;
+              }
               case UnaryKind::Not: {
                 const u32 tr = b.constValueId(cTrueI1);
                 irValToLlvmVal[instIdx] = emitBinop(bbIdx, kBinopXor, s, tr);
@@ -1611,14 +1992,47 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                 irValToLlvmVal[instIdx] = emitSelect(bbIdx, cmp, one, zero);
                 break;
               }
-              case BinaryKind::Eq: irValToLlvmVal[instIdx] = emitFcmp(bbIdx, kFcmpOeq, a, rhs); break;
-              case BinaryKind::Ne: irValToLlvmVal[instIdx] = emitFcmp(bbIdx, kFcmpOne, a, rhs); break;
-              case BinaryKind::Gt: irValToLlvmVal[instIdx] = emitFcmp(bbIdx, kFcmpOgt, a, rhs); break;
-              case BinaryKind::Ge: irValToLlvmVal[instIdx] = emitFcmp(bbIdx, kFcmpOge, a, rhs); break;
-              case BinaryKind::Lt: irValToLlvmVal[instIdx] = emitFcmp(bbIdx, kFcmpOlt, a, rhs); break;
-              case BinaryKind::Le: irValToLlvmVal[instIdx] = emitFcmp(bbIdx, kFcmpOle, a, rhs); break;
-              case BinaryKind::And: irValToLlvmVal[instIdx] = emitBinop(bbIdx, kBinopAnd, a, rhs); break;
+              case BinaryKind::Eq:
+              case BinaryKind::Ne:
+              case BinaryKind::Gt:
+              case BinaryKind::Ge:
+              case BinaryKind::Lt:
+              case BinaryKind::Le: {
+                const bool isFloat = mod.instructions[bin.lhs.id].type.isFloat();
+                if (isFloat) {
+                  u32 fp = kFcmpOeq;
+                  switch (bin.op) {
+                    case BinaryKind::Eq: fp = kFcmpOeq; break;
+                    case BinaryKind::Ne: fp = kFcmpOne; break;
+                    case BinaryKind::Gt: fp = kFcmpOgt; break;
+                    case BinaryKind::Ge: fp = kFcmpOge; break;
+                    case BinaryKind::Lt: fp = kFcmpOlt; break;
+                    case BinaryKind::Le: fp = kFcmpOle; break;
+                    default: break;
+                  }
+                  irValToLlvmVal[instIdx] = emitFcmp(bbIdx, fp, a, rhs);
+                } else {
+                  const bool isUnsigned =
+                      (mod.instructions[bin.lhs.id].type.scalar == ScalarType::UInt32);
+                  u32 ip = kIcmpEq;
+                  switch (bin.op) {
+                    case BinaryKind::Eq: ip = kIcmpEq; break;
+                    case BinaryKind::Ne: ip = kIcmpNe; break;
+                    case BinaryKind::Gt: ip = isUnsigned ? kIcmpUgt : kIcmpSgt; break;
+                    case BinaryKind::Ge: ip = isUnsigned ? kIcmpUge : kIcmpSge; break;
+                    case BinaryKind::Lt: ip = isUnsigned ? kIcmpUlt : kIcmpSlt; break;
+                    case BinaryKind::Le: ip = isUnsigned ? kIcmpUle : kIcmpSle; break;
+                    default: break;
+                  }
+                  irValToLlvmVal[instIdx] = emitIcmp(bbIdx, ip, a, rhs);
+                }
+                break;
+              }
+              case BinaryKind::And:
+              case BinaryKind::BitAnd:
+                irValToLlvmVal[instIdx] = emitBinop(bbIdx, kBinopAnd, a, rhs); break;
               case BinaryKind::Or: irValToLlvmVal[instIdx] = emitBinop(bbIdx, kBinopOr, a, rhs); break;
+              case BinaryKind::Shr: irValToLlvmVal[instIdx] = emitBinop(bbIdx, kBinopLshr, a, rhs); break;
               case BinaryKind::Dp2:
               case BinaryKind::Dp3:
               case BinaryKind::Dp4: {
@@ -1745,7 +2159,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
             const u32 texArg = paramBaseValId + texParamIndices[st.sampler.id];
             const u32 smpArg = paramBaseValId + smpParamIndices[st.sampler.id];
             u32 coord = irValToLlvmVal[st.coord.id];
-            if (st.kind == SampleKind::Project && tt != core::TextureType::Cube) {
+            if ((st.projected || st.kind == SampleKind::Project) && tt != core::TextureType::Cube) {
               const u32 w = emitInstr(bbIdx, kFuncInstExtractElt, true,
                                       {coord, b.constValueId(cThreeI32)}, {true, true});
               const u32 wVec = emitSplatFloat(bbIdx, w, mod.instructions[st.coord.id].type.lanes);
@@ -1759,7 +2173,14 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
               return emitInstr(bbIdx, kFuncInstShuffleVec, true,
                                {v, v, sliceMask}, {true, true, true});
             };
-            const u32 coordVec = sliceVec(coord, coordLanes);
+            u32 coordVec = sliceVec(coord, coordLanes);
+            if (st.flip2D && (tt == core::TextureType::TwoD || tt == core::TextureType::Array2D)) {
+              const u32 oldY = emitInstr(bbIdx, kFuncInstExtractElt, true,
+                                         {coordVec, b.constValueId(cOneI32)}, {true, true});
+              const u32 flippedY = emitBinop(bbIdx, kBinopSub, b.constValueId(cOneF32), oldY);
+              coordVec = emitInstr(bbIdx, kFuncInstInsertElt, true,
+                                   {coordVec, flippedY, b.constValueId(cOneI32)}, {true, true, true});
+            }
             const std::string fnBase = std::string("air.sample_") + airTexSuffix(tt);
             u32 callAgg = kInvalidId;
             if (st.kind == SampleKind::Grad) {
@@ -1814,16 +2235,14 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                                   {outAggVal, valAbs, fieldIdx},
                                   {true, true, false});
           },
-          [&](const Phi& phi) {
+          [&](const Phi&) {
             LlvmInstrRecord rec;
             rec.isPhi = true;
             rec.producesValue = true;
             rec.resultValueId = nextInstValId++;
             rec.phiTypeId = irTy;
-            for (const auto& [predBb, inVal] : phi.incoming) {
-              rec.phiEdges.push_back({irValToLlvmVal[inVal.id], predBb.id});
-            }
             irValToLlvmVal[instIdx] = rec.resultValueId;
+            deferredPhis.push_back({bbIdx, fnBlocks[bbIdx].size(), instIdx});
             fnBlocks[bbIdx].push_back(std::move(rec));
           },
           [&](const auto&) {},
@@ -1846,14 +2265,30 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
           (void)emitInstr(bbIdx, kFuncInstRet, false, {outAggVal}, {true});
         },
         [&](const Branch& br) {
-          (void)emitInstr(bbIdx, kFuncInstBr, false, {br.target.id}, {false});
+          (void)emitInstr(bbIdx, kFuncInstBr, false, {bbToEmitIdx[br.target.id]}, {false});
         },
         [&](const CondBranch& cbr) {
           (void)emitInstr(bbIdx, kFuncInstBr, false,
-                          {cbr.thenBlock.id, cbr.elseBlock.id, irValToLlvmVal[cbr.cond.id]},
+                          {bbToEmitIdx[cbr.thenBlock.id], bbToEmitIdx[cbr.elseBlock.id],
+                           irValToLlvmVal[cbr.cond.id]},
                           {false, false, true});
         },
     }, bb.terminator);
+  }
+
+  // Two-pass loop/forward Phi edge resolution using final LLVM value IDs & emitted BB indices.
+  for (const auto& dp : deferredPhis) {
+    const auto* phi = std::get_if<Phi>(&mod.instructions[dp.irInstIdx].payload);
+    auto& rec = fnBlocks[dp.emitBb][dp.recIdx];
+    for (const auto& [predBb, inVal] : phi->incoming) {
+      const u32 predEmit = (predBb.id < bbToEmitIdx.size()) ? bbToEmitIdx[predBb.id] : kInvalidId;
+      const u32 valLlvm = (inVal.id < irValToLlvmVal.size()) ? irValToLlvmVal[inVal.id] : kInvalidId;
+      if (predEmit == kInvalidId || valLlvm == kInvalidId) {
+        result.error = "unresolved Phi incoming edge during AIR emission";
+        return result;
+      }
+      rec.phiEdges.push_back({valLlvm, predEmit});
+    }
   }
 
   if (b.constants.size() != numConstants) {

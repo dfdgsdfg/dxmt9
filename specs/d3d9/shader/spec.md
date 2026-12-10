@@ -45,7 +45,7 @@ flowchart LR
     P1["Required passes\n(constant usage,\nsampler usage,\nvertex output sem,\npixel input sem,\nmax temp)"]
     P2["Optional passes\n(VSOut liveness,\nprecision inference)"]
     PLAN[["Analysis plans\n(value types)"]]
-    EMIT["MSL emitter\ndxmt9_shader_metal_ir.cpp"]
+    EMIT["Unified IR & MSL emitter\ndxmt9_shader_ssa_ir.cpp +\ndxmt9_shader_runtime_abi.cpp +\ndxmt9_shader_runtime_msl.cpp"]
     MSL["MSL translation\nunit (string)"]
     ARCH["Shader archive\n(MTLBinaryArchive)"]
     PSO["MTLRenderPipelineState\n(backend / pipeline cache)"]
@@ -70,7 +70,7 @@ Ownership map:
 | Decode | `dxmt9_shader_decoder.cpp` | bytecode → IR, hash, semantic decode |
 | Required passes | `dxmt9_shader_decoder.cpp` (collect* helpers) | constant, sampler, VS/PS semantic, max temp |
 | Optional passes | (mixed; some inline in emitter today) | liveness, trim, precision |
-| Emit | `dxmt9_shader_metal_ir.cpp` | IR + plans → MSL string |
+| Lower + Emit | `dxmt9_shader_ssa_ir.cpp`, `dxmt9_shader_runtime_abi.cpp`, `dxmt9_shader_runtime_msl.cpp`, `dxmt9_shader_translator.cpp` | IR → optimized SSA IR → runtime ABI IR → MSL string |
 | Cache | `dxmt9_shader_archive.cpp`, `dxmt9_pipeline_cache.cpp` | hash key, archive load/save, prewarm |
 | FFP path | `dxmt9_ffp_shaders.cpp` | `FFPKeyVS` / `FFPKeyPS` → MSL string |
 
@@ -422,7 +422,7 @@ Each is a pure function over `const SpirvModule&`:
 | `shaderUsesPredicateRegisters` | `bool` | predicate emission |
 | `maxTempIndex` (inside `ConstantUsage`) | `u32` | sizes fragment `r[]`; fallback bound when vertex `r[]` is indexed |
 | `collectVertexOutputScratchUsage` | max index + indexed-access bit | advisory output-use analysis; fallback bound when vertex `outTexcoord[]` is indexed |
-| `collectVertexScratchUsage` (`dxmt9_shader_metal_ir.cpp`) | `VertexScratchUsage` (temp/texcoord masks + indexed bits) | scalarizes non-indexed VS temps (`r0`, ...) and texcoord outputs (`outTexcoord0`, ...) |
+| `lowerD3dbcToSsaIr` (`dxmt9_shader_ssa_ir.cpp`) | SSA values vs `ScratchDecl` (indexed-only) | scalarizes non-indexed VS temps (`r0`, ...) and texcoord outputs into SSA values |
 
 These passes are the minimum set required for a correct default emit
 (R-CORE-SHADER-4.5).
