@@ -951,20 +951,21 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(core::TextureHandle handle
           return logDirectWireFailure(activeSeqId_);
         }
         if (activeSeqId_ != 0) {
-          // Pool tracks lastUsedSeqId >= activeSeqId_ so destTexture/destHeap
-          // remain alive and resident in queue_.residencySet() until CB
-          // completion; texUploadRing_.buffer is permanently resident.
           pool.markTextureUse(handle, activeSeqId_);
-        } else {
-          // Orphan inline blit (activeSeqId_ == 0): retain destination texture
-          // and pin residency until the unretained CB completes.
-          resources::Pool::StagingCopy keepAlive{};
-          keepAlive.destTexture = target.texture;
-          keepAlive.destIsHeapBacked = target.isHeapBacked;
-          keepAlive.destHeap = target.heap;
-          pinInlineStagingResidency(queue_.residencySet(), keepAlive);
-          cbInlineStagingCopies_.push_back(std::move(keepAlive));
         }
+        // Keep the destination texture (and its heap, if heap-backed) retained
+        // and resident until this unretained CB completes: DirectTextureUploadTask
+        // runs outside beginChunk() while activeSeqId_ still holds the prior
+        // chunk's seq (or 0), so immediate app Release() could otherwise GC or
+        // unpin the destination before this CB finishes on the GPU.
+        // Note: ResidencySetTracker::addAllocation only marks dirty on 0->1, so
+        // pinning an already-resident destination triggers zero [set commit].
+        resources::Pool::StagingCopy keepAlive{};
+        keepAlive.destTexture = target.texture;
+        keepAlive.destIsHeapBacked = target.isHeapBacked;
+        keepAlive.destHeap = target.heap;
+        pinInlineStagingResidency(queue_.residencySet(), keepAlive);
+        cbInlineStagingCopies_.push_back(std::move(keepAlive));
         activeCbHasEncodedWork_ = true;
         return true;
       }
