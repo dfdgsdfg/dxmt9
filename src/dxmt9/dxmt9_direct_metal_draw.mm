@@ -2998,7 +2998,10 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
                   texHazardPlan);
             }
           }
-          cbHazardTracker_.recordActivePassSampledTexture(texOwningId, isVertStage);
+          const bool isWritableAttachment =
+              (t->desc.usage & (core::UsageRenderTarget | core::UsageDepthStencil)) != 0u;
+          cbHazardTracker_.recordActivePassSampledTexture(
+              texOwningId, isVertStage, isWritableAttachment);
         }
         if (i < kMaxFragmentSamplers) {
           if (i < shaders::kArgbufResourceArrayStageCount) {

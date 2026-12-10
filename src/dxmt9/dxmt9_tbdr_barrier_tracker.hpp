@@ -144,8 +144,11 @@ class CbHazardTracker {
     }
     const std::uint8_t cons = vertexStage ? cb_stage::Vertex : cb_stage::Fragment;
     const std::uint32_t waited = vertexStage ? waitedEpochVertex_ : waitedEpochFragment_;
+    if (waited >= currentEpoch_) {
+      return plan;
+    }
     if (overflowed_) {
-      if (globalWrittenStages_ != cb_stage::None && waited < currentEpoch_) {
+      if (globalWrittenStages_ != cb_stage::None) {
         plan.waitNeeded = true;
         plan.producerStages = globalWrittenStages_;
         plan.consumerStages = cons;
@@ -198,6 +201,14 @@ class CbHazardTracker {
           plan.producerStages |= e->lastReadStages;
           plan.consumerStages |= cb_stage::Blit;
         }
+      } else if (globalReadStages_ != cb_stage::None &&
+                 waitedEpochBlit_ < currentEpoch_) {
+        // Non-RT/DS asset texture reads are not inserted into entries_ to avoid
+        // overflowing tracking capacity; conservatively guard blit writes to
+        // untracked textures against prior render reads in the same CB.
+        plan.waitNeeded = true;
+        plan.producerStages |= globalReadStages_;
+        plan.consumerStages |= cb_stage::Blit;
       }
     }
     advanceWaitedStages(plan);
@@ -240,11 +251,16 @@ class CbHazardTracker {
   }
 
   // Record a draw-time sampled texture read inside an active render pass.
+  // Callers may set `trackResource == false` for immutable non-RT/DS asset
+  // textures so static material textures do not overflow `entries_` (blit
+  // writes to untracked textures still observe `globalReadStages_`).
   void recordActivePassSampledTexture(std::uint64_t owningTexId,
-                                      bool vertexStage) noexcept {
+                                      bool vertexStage,
+                                      bool trackResource = true) noexcept {
     if (owningTexId == 0u) return;
     const std::uint8_t rstage = vertexStage ? cb_stage::Vertex : cb_stage::Fragment;
     globalReadStages_ |= rstage;
+    if (!trackResource) return;
     if (Entry* e = findOrInsert(owningTexId)) {
       e->lastReadEpoch = currentEpoch_ + 1u;
       e->lastReadStages |= rstage;

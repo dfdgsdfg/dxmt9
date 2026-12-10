@@ -7,6 +7,9 @@
 #include "../winemetal/Metal.hpp"
 
 #include <cstring>
+#if defined(__APPLE__)
+#include <sys/sysctl.h>
+#endif
 #include <mutex>
 #include <new>
 
@@ -462,11 +465,29 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
             ringStorage->dataBaseOffset =
                 static_cast<std::uint32_t>(sizeof(D9CSharedUploadRingHeader));
             ringStorage->memoryOwner = std::move(ringMemOwner);
-            dxmt9::Device::WrappedSharedRingBuffer wrapped{};
-            if (upper->wrapSharedMemoryAsMetalBuffer(rawHdr, ringBytes, wrapped)) {
-              ringStorage->metalBufferHandle = wrapped.metalHandle;
-              ringStorage->metalGpuAddress = wrapped.gpuAddress;
-              ringStorage->metalBufferOwner = std::move(wrapped.bufferOwner);
+            auto isRunningUnderRosetta = []() noexcept -> bool {
+#if defined(__APPLE__)
+              int translated = 0;
+              std::size_t size = sizeof(translated);
+              return ::sysctlbyname("sysctl.proc_translated", &translated, &size,
+                                    nullptr, 0) == 0 &&
+                     translated != 0;
+#else
+              return false;
+#endif
+            };
+            // On Apple Silicon under Rosetta 2 (x86_64/WoW64 Wine), wrapping a
+            // low-4GB region with newBufferWithBytesNoCopy forces slow Rosetta
+            // runtime write traps on every x86 store into the upload ring.
+            // Keep zero-copy Metal wrapping on native ARM64 while retaining
+            // cached DRAM + in-stream DISCARD rename under Rosetta.
+            if (!isRunningUnderRosetta()) {
+              dxmt9::Device::WrappedSharedRingBuffer wrapped{};
+              if (upper->wrapSharedMemoryAsMetalBuffer(rawHdr, ringBytes, wrapped)) {
+                ringStorage->metalBufferHandle = wrapped.metalHandle;
+                ringStorage->metalGpuAddress = wrapped.gpuAddress;
+                ringStorage->metalBufferOwner = std::move(wrapped.bufferOwner);
+              }
             }
             d->sharedUploadRing = std::move(ringStorage);
             d->sharedQueueProgress->sharedUploadRingAddr =
