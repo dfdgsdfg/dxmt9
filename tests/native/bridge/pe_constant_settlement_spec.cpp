@@ -70,7 +70,8 @@ struct ShadowSnapshot {
 };
 
 ShadowSnapshot snapshot(const ConstShadow& shadow) {
-  return {shadow.values, shadow.dirtyWords, shadow.dirtyStart, shadow.dirtyEnd};
+  return {std::vector<std::uint8_t>(shadow.values.begin(), shadow.values.end()),
+          shadow.dirtyWords, shadow.dirtyStart, shadow.dirtyEnd};
 }
 
 bool same(const ConstShadow& shadow, const ShadowSnapshot& expected) {

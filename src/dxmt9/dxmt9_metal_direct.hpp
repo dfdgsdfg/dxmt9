@@ -29,14 +29,6 @@ inline id<MTLDevice> mtlDevice(WMT::Device d) noexcept {
   return (__bridge id<MTLDevice>)(void*)d.handle;
 }
 
-inline id<MTLCommandQueue> mtlCommandQueue(WMT::CommandQueue q) noexcept {
-  return (__bridge id<MTLCommandQueue>)(void*)q.handle;
-}
-
-inline id<MTLCommandBuffer> mtlCommandBuffer(WMT::CommandBuffer cb) noexcept {
-  return (__bridge id<MTLCommandBuffer>)(void*)cb.handle;
-}
-
 inline id<MTLBuffer> mtlBuffer(WMT::Buffer b) noexcept {
   return (__bridge id<MTLBuffer>)(void*)b.handle;
 }
@@ -55,11 +47,6 @@ inline id<MTLHeap> mtlHeap(WMT::Heap h) noexcept {
 
 inline id<MTLEvent> mtlEvent(obj_handle_t h) noexcept {
   return (__bridge id<MTLEvent>)(void*)h;
-}
-
-inline id<MTLRenderCommandEncoder> mtlRenderEncoder(
-    WMT::RenderCommandEncoder enc) noexcept {
-  return (__bridge id<MTLRenderCommandEncoder>)(void*)enc.handle;
 }
 
 inline id<MTLRenderPipelineState> mtlRenderPipeline(
@@ -130,15 +117,7 @@ inline WMT::Reference<WmtType> adoptNewRetained(ObjCType obj) noexcept {
       reinterpret_cast<std::uintptr_t>((__bridge void*)obj)));
 }
 
-inline void blitUseHeap(id<MTLBlitCommandEncoder> enc, id<MTLHeap> heap) noexcept {
-  if (!enc || !heap) return;
-  if ([enc respondsToSelector:@selector(useHeap:)]) {
-    const auto fn = reinterpret_cast<void (*)(id, SEL, id)>(objc_msgSend);
-    fn(enc, @selector(useHeap:), heap);
-  }
-}
-
-// Writes Metal 3 tier-2 Direct Argument Buffer slots using direct ObjC calls
+// Writes tier-2 Direct Argument Buffer slots using direct ObjC calls
 // (`gpuAddress` / `gpuResourceID`), bypassing cross-DSO WMT C thunks.
 struct DirectArgbufWriterObjC {
   std::uint8_t* base = nullptr;
@@ -475,77 +454,6 @@ inline WMT::Reference<WMT::RenderPipelineState> newTileRenderPipelineStateDirect
   return adoptNewRetained<WMT::RenderPipelineState>(pso);
 }
 
-inline MTLRenderPassDescriptor* newMtlRenderPassDescriptor(
-    const WMTRenderPassInfo& info) noexcept {
-  MTLRenderPassDescriptor* desc = [[MTLRenderPassDescriptor alloc] init];
-  if (!desc) {
-    return nil;
-  }
-  for (unsigned i = 0; i < 8u; ++i) {
-    desc.colorAttachments[i].clearColor = MTLClearColorMake(
-        info.colors[i].clear_color.r, info.colors[i].clear_color.g,
-        info.colors[i].clear_color.b, info.colors[i].clear_color.a);
-    desc.colorAttachments[i].level = info.colors[i].level;
-    desc.colorAttachments[i].slice = info.colors[i].slice;
-    desc.colorAttachments[i].depthPlane = info.colors[i].depth_plane;
-    desc.colorAttachments[i].texture = mtlTexture(WMT::Texture{info.colors[i].texture});
-    desc.colorAttachments[i].loadAction = static_cast<MTLLoadAction>(info.colors[i].load_action);
-    desc.colorAttachments[i].storeAction = static_cast<MTLStoreAction>(info.colors[i].store_action);
-    desc.colorAttachments[i].resolveTexture =
-        mtlTexture(WMT::Texture{info.colors[i].resolve_texture});
-    desc.colorAttachments[i].resolveLevel = info.colors[i].resolve_level;
-    desc.colorAttachments[i].resolveSlice = info.colors[i].resolve_slice;
-    desc.colorAttachments[i].resolveDepthPlane = info.colors[i].resolve_depth_plane;
-  }
-  if (info.depth.texture) {
-    desc.depthAttachment.clearDepth = info.depth.clear_depth;
-    desc.depthAttachment.depthPlane = info.depth.depth_plane;
-    desc.depthAttachment.level = info.depth.level;
-    desc.depthAttachment.slice = info.depth.slice;
-    desc.depthAttachment.texture = mtlTexture(WMT::Texture{info.depth.texture});
-    desc.depthAttachment.loadAction = static_cast<MTLLoadAction>(info.depth.load_action);
-    desc.depthAttachment.storeAction = static_cast<MTLStoreAction>(info.depth.store_action);
-    if (info.depth.resolve_texture) {
-      desc.depthAttachment.resolveTexture =
-          mtlTexture(WMT::Texture{info.depth.resolve_texture});
-      desc.depthAttachment.depthResolveFilter =
-          static_cast<MTLMultisampleDepthResolveFilter>(info.depth.resolve_filter);
-    }
-  }
-  if (info.stencil.texture) {
-    desc.stencilAttachment.clearStencil = info.stencil.clear_stencil;
-    desc.stencilAttachment.depthPlane = info.stencil.depth_plane;
-    desc.stencilAttachment.level = info.stencil.level;
-    desc.stencilAttachment.slice = info.stencil.slice;
-    desc.stencilAttachment.texture = mtlTexture(WMT::Texture{info.stencil.texture});
-    desc.stencilAttachment.loadAction = static_cast<MTLLoadAction>(info.stencil.load_action);
-    desc.stencilAttachment.storeAction = static_cast<MTLStoreAction>(info.stencil.store_action);
-  }
-  desc.defaultRasterSampleCount = info.default_raster_sample_count;
-  desc.renderTargetArrayLength = info.render_target_array_length;
-  desc.renderTargetHeight = info.render_target_height;
-  desc.renderTargetWidth = info.render_target_width;
-  desc.visibilityResultBuffer = mtlBuffer(WMT::Buffer{info.visibility_buffer});
-  const uint8_t sampleCount = std::min<uint8_t>(info.num_sample_buffer_attachments, 4u);
-  for (uint8_t i = 0; i < sampleCount; ++i) {
-    const auto& att = info.sample_buffer_attachments[i];
-    if (!att.sample_buffer) continue;
-    desc.sampleBufferAttachments[i].sampleBuffer =
-        (__bridge id<MTLCounterSampleBuffer>)(void*)att.sample_buffer;
-    desc.sampleBufferAttachments[i].startOfVertexSampleIndex =
-        static_cast<NSUInteger>(att.start_of_encoder_sample_index);
-    desc.sampleBufferAttachments[i].endOfVertexSampleIndex = MTLCounterDontSample;
-    desc.sampleBufferAttachments[i].startOfFragmentSampleIndex = MTLCounterDontSample;
-    desc.sampleBufferAttachments[i].endOfFragmentSampleIndex =
-        static_cast<NSUInteger>(att.end_of_encoder_sample_index);
-  }
-  if (info.tile_width && info.tile_height) {
-    desc.tileWidth = info.tile_width;
-    desc.tileHeight = info.tile_height;
-  }
-  return desc;
-}
-
 inline void setPipelineLabelDirect(WMT::RenderPipelineState pso,
                                    NSString* label) noexcept {
   if (!pso.handle || !label) return;
@@ -553,18 +461,6 @@ inline void setPipelineLabelDirect(WMT::RenderPipelineState pso,
   if ([obj respondsToSelector:@selector(setLabel:)]) {
     [obj setLabel:label];
   }
-}
-
-inline id<MTLRenderCommandEncoder> renderCommandEncoderDirect(
-    WMT::CommandBuffer cmd,
-    const WMTRenderPassInfo& info) noexcept {
-  if (!cmd) return nil;
-  MTLRenderPassDescriptor* desc = newMtlRenderPassDescriptor(info);
-  if (!desc) return nil;
-  id<MTLRenderCommandEncoder> enc =
-      [mtlCommandBuffer(cmd) renderCommandEncoderWithDescriptor:desc];
-  [desc release];
-  return enc;
 }
 
 }  // namespace dxmt9::metal_direct

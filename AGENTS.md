@@ -60,7 +60,7 @@ Key boundaries, all enforced (see `codebase_conventions.rules.md`):
 
 `src/dxmt9/` runtime internals: `dxmt9_command_queue.mm` (submission
 + completion waterline + `MTLResidencySet` + SPSC completion deque),
-`dxmt9_direct_metal_draw.mm` / `dxmt9_direct_metal_pass.mm` (Metal 3 & Metal 4
+`dxmt9_direct_metal_draw.mm` / `dxmt9_direct_metal_pass.mm` (Metal 4
 DirectWire pass/draw encode, `CbHazardTracker` per-resource TBDR barriers,
 zero-copy UMA upload ring + in-stream `DISCARD` rename),
 `dxmt9_pipeline_cache.mm` (PSO cache + FFP/tile-FFP selection + lookahead

@@ -267,7 +267,7 @@ flowchart LR
 | **Wire & control-bridge ABI (`R-ARCH-8.4`)** | Keep fixed-width, little-endian, pointer-free POD layouts and one uniform `DXMT9_WINEMETAL_CALL_ABI_HASH` across `x86_64`, `i386`, `arm64ec`, and `arm64`. | `include/dxmt9/device_c.h`, `src/winemetal/winemetal_thunks.hpp`, `scripts/codegen/gen_wine_bridge.py` |
 | **Page size & granularity (`R-ARCH-8.6`)** | Align macOS host mappings to `max(16 KiB, vm_page_size)` and Windows-shared pools to `64 KiB` granularity (`max(4 KiB, hostPageSize)` backing for the 4 KiB Control Page). | `src/dxmt9/dxmt9_resource_pool.mm` (`allocateDirectDynamicBuffer`), `src/d3d9/device_c_low4gb_pool.hpp` (`Low4GBBlockPool`) |
 | **WoW64 continuity (`R-ARCH-8.5`)** | Export lockstep `__wine_unix_call_funcs` and `__wine_unix_call_wow64_funcs` on `aarch64-unix` and enforce strict sub-4 GiB shared buffers (`Low4GBBackingBudget`). | `src/winemetal/unix/winemetal_unix.cpp`, `include/dxmt9/core_low4gb_backing.hpp` |
-| **WSI & Metal ownership (`R-ARCH-8.1`, `R-ARCH-8.7`)** | Keep WSI surface acquisition (`specs/winemetal/spec.md`) and Metal 3/4 encoding host-architecture neutral; Rosetta-only out-of-process sidecars remain non-default absent `xctrace` bottleneck proof. | `specs/winemetal/spec.md`, `DirectMetalEncoder`, `CommandQueue` |
+| **WSI & Metal ownership (`R-ARCH-8.1`, `R-ARCH-8.7`)** | Keep WSI surface acquisition (`specs/winemetal/spec.md`) and Metal 4 encoding host-architecture neutral; Rosetta-only out-of-process sidecars remain non-default absent `xctrace` bottleneck proof. | `specs/winemetal/spec.md`, `DirectMetalEncoder`, `CommandQueue` |
 
 ---
 
