@@ -3071,7 +3071,7 @@ std::string translateSpirvToMsl(const SpirvModule& module,
       shaders::vsoutEmitFogFactor(context.vsOutLayout) && argbufHybrid;
   const bool emitAlphaTestTail =
       (fcEnabled || context.alphaTestActive) && !context.stripAlphaTestForDebug;
-  const bool emitSampleMask = context.sampleCount > 1u;
+  const bool emitSampleMask = context.sampleCount > 1u && context.multisampleMaskActive;
   const bool emitFogTail = (fcFogEligible || context.fogActive) && !context.stripFogForDebug;
   const bool usesFfpBumpEnv = std::any_of(
       module.instructions.begin(), module.instructions.end(),

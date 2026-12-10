@@ -217,13 +217,13 @@ struct DirectRenderEncoder {
         uploadBytes(uploadFn),
         uploadCtx(ctx) {}
 
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
   void setRenderPipelineState(WMT::RenderPipelineState pso) {
     id<MTLRenderPipelineState> obj =
         (__bridge id<MTLRenderPipelineState>)(void*)pso.handle;
     if (mtl4) {
-      if (@available(macOS 26.0, *)) {
-        [(__bridge id<MTL4RenderCommandEncoder>)mtl4 setRenderPipelineState:obj];
-      }
+      [(__bridge id<MTL4RenderCommandEncoder>)mtl4 setRenderPipelineState:obj];
       return;
     }
     [mtl setRenderPipelineState:obj];
@@ -233,11 +233,9 @@ struct DirectRenderEncoder {
     id<MTLDepthStencilState> obj =
         (__bridge id<MTLDepthStencilState>)(void*)dss.handle;
     if (mtl4) {
-      if (@available(macOS 26.0, *)) {
-        id<MTL4RenderCommandEncoder> enc4 = (__bridge id<MTL4RenderCommandEncoder>)mtl4;
-        [enc4 setDepthStencilState:obj];
-        [enc4 setStencilReferenceValue:stencilRef];
-      }
+      id<MTL4RenderCommandEncoder> enc4 = (__bridge id<MTL4RenderCommandEncoder>)mtl4;
+      [enc4 setDepthStencilState:obj];
+      [enc4 setStencilReferenceValue:stencilRef];
       return;
     }
     [mtl setDepthStencilState:obj];
@@ -246,9 +244,7 @@ struct DirectRenderEncoder {
 
   void setStencilReferenceValue(std::uint8_t stencilRef) {
     if (mtl4) {
-      if (@available(macOS 26.0, *)) {
-        [(__bridge id<MTL4RenderCommandEncoder>)mtl4 setStencilReferenceValue:stencilRef];
-      }
+      [(__bridge id<MTL4RenderCommandEncoder>)mtl4 setStencilReferenceValue:stencilRef];
       return;
     }
     [mtl setStencilReferenceValue:stencilRef];
@@ -256,11 +252,9 @@ struct DirectRenderEncoder {
 
   void setBlendColorAndStencilRef(float r, float g, float b, float a, std::uint8_t stencilRef) {
     if (mtl4) {
-      if (@available(macOS 26.0, *)) {
-        id<MTL4RenderCommandEncoder> enc4 = (__bridge id<MTL4RenderCommandEncoder>)mtl4;
-        [enc4 setBlendColorRed:r green:g blue:b alpha:a];
-        [enc4 setStencilReferenceValue:stencilRef];
-      }
+      id<MTL4RenderCommandEncoder> enc4 = (__bridge id<MTL4RenderCommandEncoder>)mtl4;
+      [enc4 setBlendColorRed:r green:g blue:b alpha:a];
+      [enc4 setStencilReferenceValue:stencilRef];
       return;
     }
     [mtl setBlendColorRed:r green:g blue:b alpha:a];
@@ -272,21 +266,19 @@ struct DirectRenderEncoder {
       WMTDepthClipMode clipMode, WMTWinding winding,
       float depthBias, float slopeScale, float depthBiasClamp) {
     if (mtl4) {
-      if (@available(macOS 26.0, *)) {
-        id<MTL4RenderCommandEncoder> enc4 = (__bridge id<MTL4RenderCommandEncoder>)mtl4;
-        if (delta.fillChanged) {
-          [enc4 setTriangleFillMode:static_cast<MTLTriangleFillMode>(fillMode)];
-        }
-        if (delta.cullChanged) {
-          [enc4 setCullMode:static_cast<MTLCullMode>(cullMode)];
-        }
-        if (delta.initClipWinding) {
-          [enc4 setDepthClipMode:static_cast<MTLDepthClipMode>(clipMode)];
-          [enc4 setFrontFacingWinding:static_cast<MTLWinding>(winding)];
-        }
-        if (delta.biasChanged) {
-          [enc4 setDepthBias:depthBias slopeScale:slopeScale clamp:depthBiasClamp];
-        }
+      id<MTL4RenderCommandEncoder> enc4 = (__bridge id<MTL4RenderCommandEncoder>)mtl4;
+      if (delta.fillChanged) {
+        [enc4 setTriangleFillMode:static_cast<MTLTriangleFillMode>(fillMode)];
+      }
+      if (delta.cullChanged) {
+        [enc4 setCullMode:static_cast<MTLCullMode>(cullMode)];
+      }
+      if (delta.initClipWinding) {
+        [enc4 setDepthClipMode:static_cast<MTLDepthClipMode>(clipMode)];
+        [enc4 setFrontFacingWinding:static_cast<MTLWinding>(winding)];
+      }
+      if (delta.biasChanged) {
+        [enc4 setDepthBias:depthBias slopeScale:slopeScale clamp:depthBiasClamp];
       }
       return;
     }
@@ -308,9 +300,7 @@ struct DirectRenderEncoder {
   void setViewport(const WMTViewport& vp) {
     const MTLViewport mv{vp.originX, vp.originY, vp.width, vp.height, vp.znear, vp.zfar};
     if (mtl4) {
-      if (@available(macOS 26.0, *)) {
-        [(__bridge id<MTL4RenderCommandEncoder>)mtl4 setViewport:mv];
-      }
+      [(__bridge id<MTL4RenderCommandEncoder>)mtl4 setViewport:mv];
       return;
     }
     [mtl setViewport:mv];
@@ -321,22 +311,20 @@ struct DirectRenderEncoder {
         static_cast<NSUInteger>(sr.x), static_cast<NSUInteger>(sr.y),
         static_cast<NSUInteger>(sr.width), static_cast<NSUInteger>(sr.height)};
     if (mtl4) {
-      if (@available(macOS 26.0, *)) {
-        [(__bridge id<MTL4RenderCommandEncoder>)mtl4 setScissorRect:msr];
-      }
+      [(__bridge id<MTL4RenderCommandEncoder>)mtl4 setScissorRect:msr];
       return;
     }
     [mtl setScissorRect:msr];
   }
 
-  void setVertexBuffer(WMT::Buffer buf, u64 off, u32 idx) {
+  void setVertexBuffer(WMT::Buffer buf, u64 off, u32 idx, u64 cachedGpuAddr = 0u) {
     if (mtl4) {
-      if (@available(macOS 26.0, *)) {
-        const std::uint64_t addr = buf.handle
-            ? static_cast<std::uint64_t>([(__bridge id<MTLBuffer>)(void*)buf.handle gpuAddress]) + off
-            : 0u;
-        [(__bridge id<MTL4ArgumentTable>)vsTable setAddress:addr atIndex:idx];
-      }
+      const std::uint64_t addr = cachedGpuAddr
+          ? (cachedGpuAddr + off)
+          : (buf.handle
+                 ? static_cast<std::uint64_t>([(__bridge id<MTLBuffer>)(void*)buf.handle gpuAddress]) + off
+                 : 0u);
+      [(__bridge id<MTL4ArgumentTable>)vsTable setAddress:addr atIndex:idx];
       return;
     }
     [mtl setVertexBuffer:(__bridge id<MTLBuffer>)(void*)buf.handle
@@ -344,22 +332,22 @@ struct DirectRenderEncoder {
                  atIndex:idx];
   }
 
-  void setVertexBufferOffset(WMT::Buffer buf, u64 off, u32 idx) {
+  void setVertexBufferOffset(WMT::Buffer buf, u64 off, u32 idx, u64 cachedGpuAddr = 0u) {
     if (mtl4) {
-      setVertexBuffer(buf, off, idx);
+      setVertexBuffer(buf, off, idx, cachedGpuAddr);
       return;
     }
     [mtl setVertexBufferOffset:static_cast<NSUInteger>(off) atIndex:idx];
   }
 
-  void setFragmentBuffer(WMT::Buffer buf, u64 off, u32 idx) {
+  void setFragmentBuffer(WMT::Buffer buf, u64 off, u32 idx, u64 cachedGpuAddr = 0u) {
     if (mtl4) {
-      if (@available(macOS 26.0, *)) {
-        const std::uint64_t addr = buf.handle
-            ? static_cast<std::uint64_t>([(__bridge id<MTLBuffer>)(void*)buf.handle gpuAddress]) + off
-            : 0u;
-        [(__bridge id<MTL4ArgumentTable>)fsTable setAddress:addr atIndex:idx];
-      }
+      const std::uint64_t addr = cachedGpuAddr
+          ? (cachedGpuAddr + off)
+          : (buf.handle
+                 ? static_cast<std::uint64_t>([(__bridge id<MTLBuffer>)(void*)buf.handle gpuAddress]) + off
+                 : 0u);
+      [(__bridge id<MTL4ArgumentTable>)fsTable setAddress:addr atIndex:idx];
       return;
     }
     [mtl setFragmentBuffer:(__bridge id<MTLBuffer>)(void*)buf.handle
@@ -367,9 +355,9 @@ struct DirectRenderEncoder {
                    atIndex:idx];
   }
 
-  void setFragmentBufferOffset(WMT::Buffer buf, u64 off, u32 idx) {
+  void setFragmentBufferOffset(WMT::Buffer buf, u64 off, u32 idx, u64 cachedGpuAddr = 0u) {
     if (mtl4) {
-      setFragmentBuffer(buf, off, idx);
+      setFragmentBuffer(buf, off, idx, cachedGpuAddr);
       return;
     }
     [mtl setFragmentBufferOffset:static_cast<NSUInteger>(off) atIndex:idx];
@@ -408,11 +396,9 @@ struct DirectRenderEncoder {
 
   void setVertexBytes(const void* ptr, std::size_t len, u32 idx) {
     if (mtl4) {
-      if (@available(macOS 26.0, *)) {
-        const std::uint64_t addr =
-            uploadBytes ? uploadBytes(uploadCtx, ptr, len) : 0u;
-        [(__bridge id<MTL4ArgumentTable>)vsTable setAddress:addr atIndex:idx];
-      }
+      const std::uint64_t addr =
+          uploadBytes ? uploadBytes(uploadCtx, ptr, len) : 0u;
+      [(__bridge id<MTL4ArgumentTable>)vsTable setAddress:addr atIndex:idx];
       return;
     }
     [mtl setVertexBytes:ptr length:static_cast<NSUInteger>(len) atIndex:idx];
@@ -420,40 +406,38 @@ struct DirectRenderEncoder {
 
   void setFragmentBytes(const void* ptr, std::size_t len, u32 idx) {
     if (mtl4) {
-      if (@available(macOS 26.0, *)) {
-        const std::uint64_t addr =
-            uploadBytes ? uploadBytes(uploadCtx, ptr, len) : 0u;
-        [(__bridge id<MTL4ArgumentTable>)fsTable setAddress:addr atIndex:idx];
-      }
+      const std::uint64_t addr =
+          uploadBytes ? uploadBytes(uploadCtx, ptr, len) : 0u;
+      [(__bridge id<MTL4ArgumentTable>)fsTable setAddress:addr atIndex:idx];
       return;
     }
     [mtl setFragmentBytes:ptr length:static_cast<NSUInteger>(len) atIndex:idx];
   }
 
-  void setFragmentTexture(WMT::Texture tex, u32 idx) {
+  void setFragmentTexture(WMT::Texture tex, u32 idx, u64 cachedGpuId = 0u) {
     if (mtl4) {
-      if (@available(macOS 26.0, *)) {
-        const MTLResourceID rid = tex.handle
-            ? [(__bridge id<MTLTexture>)(void*)tex.handle gpuResourceID]
-            : MTLResourceID{0};
-        [(__bridge id<MTL4ArgumentTable>)fsTable setTexture:rid atIndex:idx];
-      }
+      const MTLResourceID rid = cachedGpuId
+          ? MTLResourceID{cachedGpuId}
+          : (tex.handle
+                 ? [(__bridge id<MTLTexture>)(void*)tex.handle gpuResourceID]
+                 : MTLResourceID{0});
+      [(__bridge id<MTL4ArgumentTable>)fsTable setTexture:rid atIndex:idx];
       return;
     }
     [mtl setFragmentTexture:(__bridge id<MTLTexture>)(void*)tex.handle atIndex:idx];
   }
 
-  void setFragmentTextures(const WMT::Texture* texs, u32 start, u32 count) {
+  void setFragmentTextures(const WMT::Texture* texs, const u64* cachedGpuIds,
+                           u32 start, u32 count) {
     if (mtl4) {
-      if (@available(macOS 26.0, *)) {
-        id<MTL4ArgumentTable> tbl = (__bridge id<MTL4ArgumentTable>)fsTable;
-        for (u32 i = 0; i < count; ++i) {
-          const auto h = texs[start + i].handle;
-          const MTLResourceID rid = h
-              ? [(__bridge id<MTLTexture>)(void*)h gpuResourceID]
-              : MTLResourceID{0};
-          [tbl setTexture:rid atIndex:start + i];
-        }
+      id<MTL4ArgumentTable> tbl = (__bridge id<MTL4ArgumentTable>)fsTable;
+      for (u32 i = 0; i < count; ++i) {
+        const u64 cid = cachedGpuIds ? cachedGpuIds[start + i] : 0u;
+        const auto h = texs[start + i].handle;
+        const MTLResourceID rid = cid
+            ? MTLResourceID{cid}
+            : (h ? [(__bridge id<MTLTexture>)(void*)h gpuResourceID] : MTLResourceID{0});
+        [tbl setTexture:rid atIndex:start + i];
       }
       return;
     }
@@ -463,30 +447,30 @@ struct DirectRenderEncoder {
     [mtl setFragmentTextures:objs withRange:NSMakeRange(start, count)];
   }
 
-  void setVertexTexture(WMT::Texture tex, u32 idx) {
+  void setVertexTexture(WMT::Texture tex, u32 idx, u64 cachedGpuId = 0u) {
     if (mtl4) {
-      if (@available(macOS 26.0, *)) {
-        const MTLResourceID rid = tex.handle
-            ? [(__bridge id<MTLTexture>)(void*)tex.handle gpuResourceID]
-            : MTLResourceID{0};
-        [(__bridge id<MTL4ArgumentTable>)vsTable setTexture:rid atIndex:idx];
-      }
+      const MTLResourceID rid = cachedGpuId
+          ? MTLResourceID{cachedGpuId}
+          : (tex.handle
+                 ? [(__bridge id<MTLTexture>)(void*)tex.handle gpuResourceID]
+                 : MTLResourceID{0});
+      [(__bridge id<MTL4ArgumentTable>)vsTable setTexture:rid atIndex:idx];
       return;
     }
     [mtl setVertexTexture:(__bridge id<MTLTexture>)(void*)tex.handle atIndex:idx];
   }
 
-  void setVertexTextures(const WMT::Texture* texs, u32 start, u32 count) {
+  void setVertexTextures(const WMT::Texture* texs, const u64* cachedGpuIds,
+                         u32 start, u32 count) {
     if (mtl4) {
-      if (@available(macOS 26.0, *)) {
-        id<MTL4ArgumentTable> tbl = (__bridge id<MTL4ArgumentTable>)vsTable;
-        for (u32 i = 0; i < count; ++i) {
-          const auto h = texs[start + i].handle;
-          const MTLResourceID rid = h
-              ? [(__bridge id<MTLTexture>)(void*)h gpuResourceID]
-              : MTLResourceID{0};
-          [tbl setTexture:rid atIndex:start + i];
-        }
+      id<MTL4ArgumentTable> tbl = (__bridge id<MTL4ArgumentTable>)vsTable;
+      for (u32 i = 0; i < count; ++i) {
+        const u64 cid = cachedGpuIds ? cachedGpuIds[start + i] : 0u;
+        const auto h = texs[start + i].handle;
+        const MTLResourceID rid = cid
+            ? MTLResourceID{cid}
+            : (h ? [(__bridge id<MTLTexture>)(void*)h gpuResourceID] : MTLResourceID{0});
+        [tbl setTexture:rid atIndex:start + i];
       }
       return;
     }
@@ -496,30 +480,30 @@ struct DirectRenderEncoder {
     [mtl setVertexTextures:objs withRange:NSMakeRange(start, count)];
   }
 
-  void setFragmentSamplerState(WMT::SamplerState samp, u32 idx) {
+  void setFragmentSamplerState(WMT::SamplerState samp, u32 idx, u64 cachedGpuId = 0u) {
     if (mtl4) {
-      if (@available(macOS 26.0, *)) {
-        const MTLResourceID rid = samp.handle
-            ? [(__bridge id<MTLSamplerState>)(void*)samp.handle gpuResourceID]
-            : MTLResourceID{0};
-        [(__bridge id<MTL4ArgumentTable>)fsTable setSamplerState:rid atIndex:idx];
-      }
+      const MTLResourceID rid = cachedGpuId
+          ? MTLResourceID{cachedGpuId}
+          : (samp.handle
+                 ? [(__bridge id<MTLSamplerState>)(void*)samp.handle gpuResourceID]
+                 : MTLResourceID{0});
+      [(__bridge id<MTL4ArgumentTable>)fsTable setSamplerState:rid atIndex:idx];
       return;
     }
     [mtl setFragmentSamplerState:(__bridge id<MTLSamplerState>)(void*)samp.handle atIndex:idx];
   }
 
-  void setFragmentSamplerStates(const WMT::SamplerState* samps, u32 start, u32 count) {
+  void setFragmentSamplerStates(const WMT::SamplerState* samps, const u64* cachedGpuIds,
+                                u32 start, u32 count) {
     if (mtl4) {
-      if (@available(macOS 26.0, *)) {
-        id<MTL4ArgumentTable> tbl = (__bridge id<MTL4ArgumentTable>)fsTable;
-        for (u32 i = 0; i < count; ++i) {
-          const auto h = samps[start + i].handle;
-          const MTLResourceID rid = h
-              ? [(__bridge id<MTLSamplerState>)(void*)h gpuResourceID]
-              : MTLResourceID{0};
-          [tbl setSamplerState:rid atIndex:start + i];
-        }
+      id<MTL4ArgumentTable> tbl = (__bridge id<MTL4ArgumentTable>)fsTable;
+      for (u32 i = 0; i < count; ++i) {
+        const u64 cid = cachedGpuIds ? cachedGpuIds[start + i] : 0u;
+        const auto h = samps[start + i].handle;
+        const MTLResourceID rid = cid
+            ? MTLResourceID{cid}
+            : (h ? [(__bridge id<MTLSamplerState>)(void*)h gpuResourceID] : MTLResourceID{0});
+        [tbl setSamplerState:rid atIndex:start + i];
       }
       return;
     }
@@ -529,30 +513,30 @@ struct DirectRenderEncoder {
     [mtl setFragmentSamplerStates:objs withRange:NSMakeRange(start, count)];
   }
 
-  void setVertexSamplerState(WMT::SamplerState samp, u32 idx) {
+  void setVertexSamplerState(WMT::SamplerState samp, u32 idx, u64 cachedGpuId = 0u) {
     if (mtl4) {
-      if (@available(macOS 26.0, *)) {
-        const MTLResourceID rid = samp.handle
-            ? [(__bridge id<MTLSamplerState>)(void*)samp.handle gpuResourceID]
-            : MTLResourceID{0};
-        [(__bridge id<MTL4ArgumentTable>)vsTable setSamplerState:rid atIndex:idx];
-      }
+      const MTLResourceID rid = cachedGpuId
+          ? MTLResourceID{cachedGpuId}
+          : (samp.handle
+                 ? [(__bridge id<MTLSamplerState>)(void*)samp.handle gpuResourceID]
+                 : MTLResourceID{0});
+      [(__bridge id<MTL4ArgumentTable>)vsTable setSamplerState:rid atIndex:idx];
       return;
     }
     [mtl setVertexSamplerState:(__bridge id<MTLSamplerState>)(void*)samp.handle atIndex:idx];
   }
 
-  void setVertexSamplerStates(const WMT::SamplerState* samps, u32 start, u32 count) {
+  void setVertexSamplerStates(const WMT::SamplerState* samps, const u64* cachedGpuIds,
+                              u32 start, u32 count) {
     if (mtl4) {
-      if (@available(macOS 26.0, *)) {
-        id<MTL4ArgumentTable> tbl = (__bridge id<MTL4ArgumentTable>)vsTable;
-        for (u32 i = 0; i < count; ++i) {
-          const auto h = samps[start + i].handle;
-          const MTLResourceID rid = h
-              ? [(__bridge id<MTLSamplerState>)(void*)h gpuResourceID]
-              : MTLResourceID{0};
-          [tbl setSamplerState:rid atIndex:start + i];
-        }
+      id<MTL4ArgumentTable> tbl = (__bridge id<MTL4ArgumentTable>)vsTable;
+      for (u32 i = 0; i < count; ++i) {
+        const u64 cid = cachedGpuIds ? cachedGpuIds[start + i] : 0u;
+        const auto h = samps[start + i].handle;
+        const MTLResourceID rid = cid
+            ? MTLResourceID{cid}
+            : (h ? [(__bridge id<MTLSamplerState>)(void*)h gpuResourceID] : MTLResourceID{0});
+        [tbl setSamplerState:rid atIndex:start + i];
       }
       return;
     }
@@ -563,23 +547,26 @@ struct DirectRenderEncoder {
   }
 
   void drawIndexedPrimitives(WMTPrimitiveType prim, WMTIndexType idxType, u64 count,
-      WMT::Buffer ib, u64 ibOff, u32 instances, std::int32_t baseVertex, u32 baseInstance) {
+      WMT::Buffer ib, u64 ibOff, u32 instances, std::int32_t baseVertex, u32 baseInstance,
+      u64 cachedIbGpuAddr = 0u, u64 cachedIbBytes = 0u) {
     id<MTLBuffer> mtlIb = (__bridge id<MTLBuffer>)(void*)ib.handle;
     if (mtl4) {
-      if (@available(macOS 26.0, *)) {
-        const std::uint64_t ibLen = mtlIb ? static_cast<std::uint64_t>([mtlIb length]) : 0u;
-        const std::uint64_t ibAddr = mtlIb ? static_cast<std::uint64_t>([mtlIb gpuAddress]) + ibOff : 0u;
-        const std::uint64_t availLen = ibLen > ibOff ? (ibLen - ibOff) : 0u;
-        [(__bridge id<MTL4RenderCommandEncoder>)mtl4
-            drawIndexedPrimitives:static_cast<MTLPrimitiveType>(prim)
-                       indexCount:static_cast<NSUInteger>(count)
-                        indexType:static_cast<MTLIndexType>(idxType)
-                      indexBuffer:ibAddr
-                indexBufferLength:static_cast<NSUInteger>(availLen)
-                    instanceCount:static_cast<NSUInteger>(instances)
-                       baseVertex:static_cast<NSInteger>(baseVertex)
-                     baseInstance:static_cast<NSUInteger>(baseInstance)];
-      }
+      const std::uint64_t ibLen = cachedIbBytes
+          ? cachedIbBytes
+          : (mtlIb ? static_cast<std::uint64_t>([mtlIb length]) : 0u);
+      const std::uint64_t ibAddr = cachedIbGpuAddr
+          ? (cachedIbGpuAddr + ibOff)
+          : (mtlIb ? static_cast<std::uint64_t>([mtlIb gpuAddress]) + ibOff : 0u);
+      const std::uint64_t availLen = ibLen > ibOff ? (ibLen - ibOff) : 0u;
+      [(__bridge id<MTL4RenderCommandEncoder>)mtl4
+          drawIndexedPrimitives:static_cast<MTLPrimitiveType>(prim)
+                     indexCount:static_cast<NSUInteger>(count)
+                      indexType:static_cast<MTLIndexType>(idxType)
+                    indexBuffer:ibAddr
+              indexBufferLength:static_cast<NSUInteger>(availLen)
+                  instanceCount:static_cast<NSUInteger>(instances)
+                     baseVertex:static_cast<NSInteger>(baseVertex)
+                   baseInstance:static_cast<NSUInteger>(baseInstance)];
       return;
     }
     [mtl drawIndexedPrimitives:static_cast<MTLPrimitiveType>(prim)
@@ -594,14 +581,12 @@ struct DirectRenderEncoder {
 
   void drawPrimitives(WMTPrimitiveType prim, u32 vertexStart, u32 count, u32 instances) {
     if (mtl4) {
-      if (@available(macOS 26.0, *)) {
-        [(__bridge id<MTL4RenderCommandEncoder>)mtl4
-            drawPrimitives:static_cast<MTLPrimitiveType>(prim)
-               vertexStart:static_cast<NSUInteger>(vertexStart)
-               vertexCount:static_cast<NSUInteger>(count)
-             instanceCount:static_cast<NSUInteger>(instances)
-              baseInstance:0];
-      }
+      [(__bridge id<MTL4RenderCommandEncoder>)mtl4
+          drawPrimitives:static_cast<MTLPrimitiveType>(prim)
+             vertexStart:static_cast<NSUInteger>(vertexStart)
+             vertexCount:static_cast<NSUInteger>(count)
+           instanceCount:static_cast<NSUInteger>(instances)
+            baseInstance:0];
       return;
     }
     [mtl drawPrimitives:static_cast<MTLPrimitiveType>(prim)
@@ -610,6 +595,7 @@ struct DirectRenderEncoder {
           instanceCount:static_cast<NSUInteger>(instances)
            baseInstance:0];
   }
+#pragma clang diagnostic pop
 };
 
 std::mutex adapterMutex;
@@ -1066,6 +1052,8 @@ bool MetalDirectBackendOps::ensureStaticFanIndexBuffer(std::uint32_t primitiveCo
     dst[i * 3u + 2u] = static_cast<std::uint16_t>(i + 2u);
   }
   [buf setLabel:@"direct_wire_static_fan_ib"];
+  staticFanIndexGpuAddr_ = static_cast<std::uint64_t>([buf gpuAddress]);
+  staticFanIndexBytes_ = static_cast<std::uint64_t>(len);
   staticFanIndexBuffer_ = metal_direct::adoptNewRetained<WMT::Buffer>(buf);
   queue_.residencySet().addAllocation(staticFanIndexBuffer_.handle);
   staticFanCapacityPrims_ = kStaticFanMaxU16Prims;
@@ -1092,60 +1080,96 @@ state::ProgVsFixupConsts progVsFixupConstants(const DirectEncodeState& s) {
 }
 state::FfpVsConsts ffpVertexConstants(const DirectEncodeState& s) {
   state::FfpVsConsts out;
+  const u32 clipMask = s.renderStates[RS_CLIPPING] ? s.renderStates[RS_CLIP_PLANE_ENABLE] : 0u;
   if (!s.vertexShader) {
-  const auto view = matrix(s.transforms[XFORM_VIEW]);
-  const auto projection = matrix(s.transforms[XFORM_PROJECTION]);
-  for (unsigned i = 0; i < 4; ++i) {
-    const auto wv = product(matrix(s.transforms[XFORM_WORLD_BASE + i]), view);
-    out.ffpBlendWorldView[i] = rows(wv);
-    out.ffpBlendWorldViewProj[i] = rows(product(wv, projection));
+    const auto view = matrix(s.transforms[XFORM_VIEW]);
+    const auto projection = matrix(s.transforms[XFORM_PROJECTION]);
+    const u32 vertexBlend = s.renderStates[RS_VERTEX_BLEND];
+    const u32 blendCount =
+        vertexBlend == 0u ? 1u : std::min<u32>(4u, (vertexBlend & 0xffu) + 1u);
+    const bool lighting = s.renderStates[RS_LIGHTING] != 0u;
+    bool needsNormalMatrix = lighting;
+    if (!needsNormalMatrix) {
+      for (unsigned i = 0; i < kMaxTextureStages; ++i) {
+        const u32 gen = s.textureStageStates[i][TSS_TEXCOORD_INDEX] & 0xffff0000u;
+        if (gen == 0x00010000u || gen == 0x00030000u || gen == 0x00040000u) {
+          needsNormalMatrix = true;
+          break;
+        }
+      }
+    }
+    for (unsigned i = 0; i < blendCount; ++i) {
+      const auto wv = product(matrix(s.transforms[XFORM_WORLD_BASE + i]), view);
+      out.ffpBlendWorldView[i] = rows(wv);
+      out.ffpBlendWorldViewProj[i] = rows(product(wv, projection));
+      if (needsNormalMatrix) {
+        Matrix4x4 inv;
+        if (inverse(wv, inv)) out.ffpBlendNormalMatrix[i] = rows(inv, true);
+        else {
+          out.ffpBlendNormalMatrix[i] = {};
+          for (unsigned j = 0; j < 4; ++j) out.ffpBlendNormalMatrix[i][j][j] = 1;
+        }
+      } else {
+        for (unsigned j = 0; j < 4; ++j) out.ffpBlendNormalMatrix[i][j][j] = 1;
+      }
+    }
+    out.ffpWorldView = out.ffpBlendWorldView[0];
+    out.ffpWorldViewProj = out.ffpBlendWorldViewProj[0];
+    out.ffpNormalMatrix = out.ffpBlendNormalMatrix[0];
+    if (lighting) {
+      out.materialEmissive = color(s.material.emissive);
+      out.materialAmbient = color(s.material.ambient);
+      out.materialDiffuse = color(s.material.diffuse);
+      out.materialSpecular = color(s.material.specular);
+      out.materialPower = {s.material.power, 0, 0, 0};
+      out.globalAmbient = argb(s.renderStates[RS_AMBIENT]);
+      for (unsigned i = 0; i < kMaxLights; ++i) {
+        if (!s.lights[i].enabled) continue;
+        const auto& l = s.lights[i].light;
+        out.lightDiffuse[i] = color(l.diffuse);
+        out.lightAmbient[i] = color(l.ambient);
+        out.lightSpecular[i] = color(l.specular);
+        float lenSq = 0.0f;
+        for (unsigned c = 0; c < 3; ++c) {
+          float dir = 0.0f, pos = view.m[12 + c];
+          for (unsigned r = 0; r < 3; ++r) {
+            dir += l.direction[r] * view.m[r * 4 + c];
+            pos += l.position[r] * view.m[r * 4 + c];
+          }
+          out.lightDirection[i][c] = dir;
+          lenSq += dir * dir;
+          out.lightPosition[i][c] = pos;
+        }
+        const float len = std::sqrt(lenSq);
+        if (len > 1.0e-8f) {
+          const float invLen = 1.0f / len;
+          for (unsigned c = 0; c < 3; ++c) out.lightDirection[i][c] *= invLen;
+        }
+        out.lightPosition[i][3] = l.range;
+        out.lightAttenuation[i] = {l.attenuation0, l.attenuation1, l.attenuation2, l.falloff};
+        out.lightSpotCone[i] = {std::cos(l.theta * 0.5f), std::cos(l.phi * 0.5f), 0, 0};
+      }
+    }
+    for (unsigned i = 0; i < kMaxTextureStages; ++i) {
+      if (s.textureStageStates[i][TSS_TEXTURE_TRANSFORM_FLAGS] != 0u) {
+        out.ffpTextureTransforms[i] = rows(matrix(s.transforms[XFORM_TEXTURE_BASE + i]));
+      }
+    }
+  }
+  out.clipPlaneMask = clipMask;
+  if (clipMask != 0u) {
     Matrix4x4 inv;
-    if (inverse(wv, inv)) out.ffpBlendNormalMatrix[i] = rows(inv, true);
-    else {
-      out.ffpBlendNormalMatrix[i] = {};
-      for (unsigned j = 0; j < 4; ++j) out.ffpBlendNormalMatrix[i][j][j] = 1;
+    const bool transformPlanes = !s.vertexShader &&
+        inverse(product(matrix(s.transforms[XFORM_VIEW]), matrix(s.transforms[XFORM_PROJECTION])), inv);
+    for (unsigned i = 0; i < kMaxClipPlanes; ++i) {
+      if (!(clipMask & (1u << i))) continue;
+      out.clipPlanes[i] = s.clipPlanes[i];
+      if (transformPlanes)
+        for (unsigned r = 0; r < 4; ++r) {
+          out.clipPlanes[i][r] = 0;
+          for (unsigned c = 0; c < 4; ++c) out.clipPlanes[i][r] += inv.m[r * 4 + c] * s.clipPlanes[i][c];
+        }
     }
-  }
-  out.ffpWorldView = out.ffpBlendWorldView[0];
-  out.ffpWorldViewProj = out.ffpBlendWorldViewProj[0];
-  out.ffpNormalMatrix = out.ffpBlendNormalMatrix[0];
-  out.materialEmissive = color(s.material.emissive); out.materialAmbient = color(s.material.ambient);
-  out.materialDiffuse = color(s.material.diffuse); out.materialSpecular = color(s.material.specular);
-  out.materialPower = {s.material.power, 0, 0, 0}; out.globalAmbient = argb(s.renderStates[RS_AMBIENT]);
-  for (unsigned i = 0; i < kMaxLights; ++i) {
-    const auto& l = s.lights[i].light;
-    out.lightDiffuse[i] = color(l.diffuse); out.lightAmbient[i] = color(l.ambient);
-    out.lightSpecular[i] = color(l.specular);
-    float length = 0;
-    for (unsigned c = 0; c < 3; ++c) {
-      float dir = 0, pos = view.m[12 + c];
-      for (unsigned r = 0; r < 3; ++r) {
-        dir += l.direction[r] * view.m[r * 4 + c]; pos += l.position[r] * view.m[r * 4 + c];
-      }
-      out.lightDirection[i][c] = dir; length += dir * dir;
-      out.lightPosition[i][c] = pos;
-    }
-    if (std::sqrt(length) > 1.0e-8f)
-      for (unsigned c = 0; c < 3; ++c) out.lightDirection[i][c] /= std::sqrt(length);
-    out.lightPosition[i][3] = l.range;
-    out.lightAttenuation[i] = {l.attenuation0, l.attenuation1, l.attenuation2, l.falloff};
-    out.lightSpotCone[i] = {std::cos(l.theta * 0.5f), std::cos(l.phi * 0.5f), 0, 0};
-  }
-  for (unsigned i = 0; i < kMaxTextureStages; ++i)
-    out.ffpTextureTransforms[i] = rows(matrix(s.transforms[XFORM_TEXTURE_BASE + i]));
-  }
-  Matrix4x4 inv;
-  const bool transformPlanes = !s.vertexShader &&
-      inverse(product(matrix(s.transforms[XFORM_VIEW]), matrix(s.transforms[XFORM_PROJECTION])), inv);
-  out.clipPlaneMask = s.renderStates[RS_CLIPPING] ? s.renderStates[RS_CLIP_PLANE_ENABLE] : 0;
-  for (unsigned i = 0; i < kMaxClipPlanes; ++i) {
-    if (!(out.clipPlaneMask & (1u << i))) continue;
-    out.clipPlanes[i] = s.clipPlanes[i];
-    if (transformPlanes)
-      for (unsigned r = 0; r < 4; ++r) {
-        out.clipPlanes[i][r] = 0;
-        for (unsigned c = 0; c < 4; ++c) out.clipPlanes[i][r] += inv.m[r * 4 + c] * s.clipPlanes[i][c];
-      }
   }
   out.halfPixelFixup = s.viewport.width && s.viewport.height
       ? std::array<float, 2>{1.0f / s.viewport.width, 1.0f / s.viewport.height}
@@ -1234,19 +1258,24 @@ void setFloatMaskPrefix(std::array<std::uint64_t, 4>& mask,
 
 // A captured entry is authoritative, including failure: never substitute the
 // mutable rename-ring mirror when a captured identity is missing or invalid.
-struct BufferView { WMT::Buffer buffer{}; u64 offset = 0, size = 0; const std::byte* contents = nullptr; };
+struct BufferView {
+  WMT::Buffer buffer{};
+  u64 offset = 0, size = 0, gpuAddress = 0;
+  const std::byte* contents = nullptr;
+};
 bool bufferView(resources::Pool& pool, resources::BufferHandleCache& bufCache,
     Handle handle, std::span<const DirectWireBufferSnapshot> snapshots, BufferView& out) {
   for (const auto& b : snapshots) {
     if (b.buffer != handle) continue;
     if (!b.backingIdentity || b.offset > std::numeric_limits<u64>::max() - b.size) return false;
-    out = {WMT::Buffer{b.backingIdentity}, b.offset, b.size,
+    out = {WMT::Buffer{b.backingIdentity}, b.offset, b.size, b.gpuAddress,
         reinterpret_cast<const std::byte*>(b.contentsAddress)};
     return true;
   }
   const auto* b = pool.findBuffer(handle.value, bufCache);
   if (!b || !b->buffer || b->hasVersionedBacking()) return false;
-  out = {WMT::Buffer{b->buffer.handle}, 0, b->desc.size, static_cast<const std::byte*>(b->contents)};
+  out = {WMT::Buffer{b->buffer.handle}, 0, b->desc.size, b->gpuAddress,
+      static_cast<const std::byte*>(b->contents)};
   return true;
 }
 u64 vertexCount(u32 type, u32 primitives) {
@@ -1318,13 +1347,22 @@ MetalDirectBackendOps::CachedShaderUsage MetalDirectBackendOps::resolveShaderUsa
           result.hasNon2dOrHighSampler = true;
         }
       }
-      result.readsFfpPs = std::any_of(
-          module.instructions.begin(), module.instructions.end(),
-          [](const auto& instruction) {
-            return instruction.opcode == kD3DSIO_TEXBEM ||
-                   instruction.opcode == kD3DSIO_TEXBEML ||
-                   instruction.opcode == kD3DSIO_BEM;
-          });
+      for (const auto& instruction : module.instructions) {
+        if (instruction.opcode == kD3DSIO_TEXBEM ||
+            instruction.opcode == kD3DSIO_TEXBEML ||
+            instruction.opcode == kD3DSIO_BEM) {
+          result.readsFfpPs = true;
+        }
+        if (instruction.opcode == kD3DSIO_TEXKILL) {
+          result.psUsesDiscard = true;
+        }
+        if (opcodeWritesFirstOperand(instruction.opcode) && !instruction.operands.empty()) {
+          const auto dst = decodeRegisterRef(instruction.operands[0], module.stage);
+          if (dst.kind == D3DRegisterKind::DepthOut) {
+            result.psWritesDepth = true;
+          }
+        }
+      }
       result.psLivenessNoFog =
           translator::collectTranslatedFragmentVaryingLiveness(module, false);
       result.psLivenessWithFog =
@@ -1832,6 +1870,8 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
           source.samplerLodBias = key.samplerLodBias;
           source.argbufHybridMode = key.argbufHybridMode;
           source.argbufResourceArray = key.argbufResourceArray;
+          source.fragmentlessDepthOnly = key.fragmentlessDepthOnly;
+          source.multisampleMaskActive = key.multisampleMaskActive;
           auto& archive = queue_.shaderArchive();
           auto dev = WMT::Reference<WMT::Device>(queue_.device());
           if (cache.prefetchDrawPipeline(dev, key, std::move(source), &archive.reference())) {
@@ -1891,6 +1931,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
       return 0u;
     }
     std::memcpy(dst, ptr, len);
+    if (buf.handle == self->constRing_.buffer.handle && self->constRing_.gpuAddress != 0u) {
+      return self->constRing_.gpuAddress + off;
+    }
     return static_cast<std::uint64_t>([metal_direct::mtlBuffer(buf) gpuAddress]) + off;
   };
   DirectRenderEncoder encoder = activeMetal4RenderEncoder_
@@ -1978,53 +2021,74 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
   }
   const std::int32_t base = indexed ? draw.baseVertex : static_cast<std::int32_t>(draw.startVertex);
   u32 stride = up ? draw.stride : s.streams[0].stride;
-  std::optional<ffp::FixedFunctionVertexLayout> fixedFfpLayout;
-  if (!s.vertexShader || (!up && !stride)) {
-    for (unsigned i = 0; i < kMaxStreams; ++i) {
-      cachedDeclSnapshot_.streams[i].offset = s.streams[i].offset;
-      cachedDeclSnapshot_.streams[i].stride = (up && i == 0) ? draw.stride : s.streams[i].stride;
-    }
-    fixedFfpLayout = ffp::decodeFixedFunctionVertexLayout(cachedDeclSnapshot_);
-    if (!up && !stride) {
-      stride = fixedFfpLayout ? fixedFfpLayout->stride
-                              : ffp::computeVertexDeclStride(cachedDeclSnapshot_);
-    }
-  }
-  shaders::VertexDescriptorSpec stageInSpec{};
-  bool useStageIn = false;
-  if (!debug::forceFullscreenVertexShader()) {
-    shaders::VertexStreamRuntimeFacts streamFacts{};
-    streamFacts.nonNullMask = up ? 1u : 0u;
-    streamFacts.validOffsetMask = up ? 1u : 0u;
-    for (unsigned i = 0; i < kMaxStreams; ++i) {
-      streamFacts.strides[i] = (up && i == 0) ? stride : s.streams[i].stride;
-      streamFacts.frequencies[i] = cachedStreamFrequencies_[i];
-      if ((cachedConsumedStreams_ & (1u << i)) == 0u || (up && i == 0)) {
-        continue;
+  const bool baseVertexNeg = indexed && draw.baseVertex < 0;
+  const bool stageInDirty = !cachedStageInValid_ ||
+      has(dirty, DirectDirtyMask::Streams | DirectDirtyMask::Pipeline) ||
+      up != cachedStageInUp_ ||
+      indexed != cachedStageInIndexed_ ||
+      baseVertexNeg != cachedStageInBaseVertexNeg_ ||
+      (up && stride != cachedStageInStride_);
+  if (stageInDirty) {
+    std::optional<ffp::FixedFunctionVertexLayout> fixedFfpLayout;
+    if (!s.vertexShader || (!up && !stride)) {
+      for (unsigned i = 0; i < kMaxStreams; ++i) {
+        cachedDeclSnapshot_.streams[i].offset = s.streams[i].offset;
+        cachedDeclSnapshot_.streams[i].stride = (up && i == 0) ? draw.stride : s.streams[i].stride;
       }
-      BufferView checkView;
-      if (s.streams[i].handle &&
-          bufferView(pool, bufHandleCache_, s.streams[i].handle, snapshots, checkView) &&
-          s.streams[i].offset <= checkView.size) {
-        streamFacts.nonNullMask |= (1u << i);
-        if (((checkView.offset + s.streams[i].offset) & 3u) == 0u) {
-          streamFacts.validOffsetMask |= (1u << i);
+      fixedFfpLayout = ffp::decodeFixedFunctionVertexLayout(cachedDeclSnapshot_);
+      if (!up && !stride) {
+        stride = fixedFfpLayout ? fixedFfpLayout->stride
+                                : ffp::computeVertexDeclStride(cachedDeclSnapshot_);
+      }
+    }
+    shaders::VertexDescriptorSpec stageInSpec{};
+    bool useStageInLocal = false;
+    if (!debug::forceFullscreenVertexShader()) {
+      shaders::VertexStreamRuntimeFacts streamFacts{};
+      streamFacts.nonNullMask = up ? 1u : 0u;
+      streamFacts.validOffsetMask = up ? 1u : 0u;
+      for (unsigned i = 0; i < kMaxStreams; ++i) {
+        streamFacts.strides[i] = (up && i == 0) ? stride : s.streams[i].stride;
+        streamFacts.frequencies[i] = cachedStreamFrequencies_[i];
+        if ((cachedConsumedStreams_ & (1u << i)) == 0u || (up && i == 0)) {
+          continue;
+        }
+        BufferView checkView;
+        if (s.streams[i].handle &&
+            bufferView(pool, bufHandleCache_, s.streams[i].handle, snapshots, checkView) &&
+            s.streams[i].offset <= checkView.size) {
+          streamFacts.nonNullMask |= (1u << i);
+          if (((checkView.offset + s.streams[i].offset) & 3u) == 0u) {
+            streamFacts.validOffsetMask |= (1u << i);
+          }
         }
       }
+      if (s.vertexShader) {
+        useStageInLocal = shaders::buildProgrammableVertexDescriptorSpec(
+            cachedDeclSnapshot_, cachedVsUsage_.vertexInputs, streamFacts,
+            indexed, draw.baseVertex, stageInSpec);
+      } else if (fixedFfpLayout && !baseVertexNeg) {
+        useStageInLocal = ffp::buildFfpVertexDescriptorSpec(
+            *fixedFfpLayout, stride,
+            (streamFacts.nonNullMask & 1u) != 0u,
+            (streamFacts.validOffsetMask & 1u) != 0u,
+            stageInSpec);
+      }
     }
-    if (s.vertexShader) {
-      useStageIn = shaders::buildProgrammableVertexDescriptorSpec(
-          cachedDeclSnapshot_, cachedVsUsage_.vertexInputs, streamFacts,
-          indexed, draw.baseVertex, stageInSpec);
-    } else if (fixedFfpLayout && !(indexed && draw.baseVertex < 0)) {
-      useStageIn = ffp::buildFfpVertexDescriptorSpec(
-          *fixedFfpLayout, stride,
-          (streamFacts.nonNullMask & 1u) != 0u,
-          (streamFacts.validOffsetMask & 1u) != 0u,
-          stageInSpec);
-    }
+    cachedStageInUse_ = useStageInLocal;
+    cachedStageInSpec_ = stageInSpec;
+    cachedStageInHash_ = useStageInLocal ? stageInSpec.hash() : 0ull;
+    cachedStageInUp_ = up;
+    cachedStageInIndexed_ = indexed;
+    cachedStageInBaseVertexNeg_ = baseVertexNeg;
+    cachedStageInStride_ = stride;
+    cachedStageInValid_ = true;
+  } else if (!up && !stride) {
+    stride = cachedStageInStride_;
   }
-  const std::uint64_t stageInHash = useStageIn ? stageInSpec.hash() : 0ull;
+  const shaders::VertexDescriptorSpec& stageInSpec = cachedStageInSpec_;
+  const bool useStageIn = cachedStageInUse_;
+  const std::uint64_t stageInHash = cachedStageInHash_;
   if (useStageIn != lastDrawUsedStageIn_ ||
       (useStageIn && stageInHash != lastDrawStageInHash_)) {
     dirty = dirty | DirectDirtyMask::Pipeline;
@@ -2291,6 +2355,24 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     }
     key.argbufHybridMode = useArgbuf;
     key.argbufResourceArray = drawUsesResourceArray;
+    // Enable fragmentless depth-only PSOs when every attached color target has
+    // colorWriteMask == 0 and the fragment stage has no discard / depth-write /
+    // alpha-test / A2C side effects (shadow maps, Z-prepass).
+    bool allColorWritesMasked = true;
+    for (unsigned ci = 0u; ci < core::kMaxRenderTargets; ++ci) {
+      if (formats[ci] != 0u && (key.blend[ci].colorWriteMask & 0xfu) != 0u) {
+        allColorWritesMasked = false;
+        break;
+      }
+    }
+    const bool psSideEffectFree = !key.alphaTestActive && !key.alphaToCoverage &&
+        !key.multisampleMaskActive &&
+        !debug::forceFragmentShaderColor() &&
+        (!s.pixelShader || (!cachedPsUsage_.psWritesDepth && !cachedPsUsage_.psUsesDiscard));
+    if (allColorWritesMasked && psSideEffectFree &&
+        (activeDepthFormat() != 0u || activeStencilFormat() != 0u)) {
+      key.fragmentlessDepthOnly = true;
+    }
     lastPsoArgbufResourceArray_ = drawUsesResourceArray;
     const auto probeKey = pipeline::makeShaderVariantProbeKey(key);
     lodBiasBecameActive = key.samplerLodBias && !lastBoundSamplerLodBias_;
@@ -2324,6 +2406,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
           source.samplerLodBias = key.samplerLodBias;
           source.argbufHybridMode = key.argbufHybridMode;
           source.argbufResourceArray = key.argbufResourceArray;
+          source.fragmentlessDepthOnly = key.fragmentlessDepthOnly;
+          source.multisampleMaskActive = key.multisampleMaskActive;
           auto& archive = queue_.shaderArchive();
           auto device = WMT::Reference<WMT::Device>(queue_.device());
           builtPso = cache.getOrBuildDrawPipeline(device, key, std::move(source),
@@ -2700,14 +2784,17 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
       }
       const u64 constOffset = uploadedConstOffset_[stage];
       if (!useArgbuf) {
+        const u64 constBaseGpuAddr = uploadedConstGpuAddr_[stage] >= constOffset
+            ? (uploadedConstGpuAddr_[stage] - constOffset)
+            : 0u;
         const auto action = bindingShadow_.decideConstBind(
             stage, uploadedConstBuffer_[stage].handle, constOffset);
         if (action == BufferBindAction::SetOffset) {
-          if (vertex) encoder.setVertexBufferOffset(uploadedConstBuffer_[stage], constOffset, 0);
-          else encoder.setFragmentBufferOffset(uploadedConstBuffer_[stage], constOffset, 0);
+          if (vertex) encoder.setVertexBufferOffset(uploadedConstBuffer_[stage], constOffset, 0, constBaseGpuAddr);
+          else encoder.setFragmentBufferOffset(uploadedConstBuffer_[stage], constOffset, 0, constBaseGpuAddr);
         } else if (action == BufferBindAction::SetBuffer) {
-          if (vertex) encoder.setVertexBuffer(uploadedConstBuffer_[stage], constOffset, 0);
-          else encoder.setFragmentBuffer(uploadedConstBuffer_[stage], constOffset, 0);
+          if (vertex) encoder.setVertexBuffer(uploadedConstBuffer_[stage], constOffset, 0, constBaseGpuAddr);
+          else encoder.setFragmentBuffer(uploadedConstBuffer_[stage], constOffset, 0, constBaseGpuAddr);
         }
       }
       boundConstVersion_[stage] = version;
@@ -2834,9 +2921,13 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
             : 0xffffffffu;
     std::optional<WMT::Reference<WMT::Device>> samplerDevice;
     std::array<WMT::Texture, kMaxFragmentSamplers> fragTexToBind{};
+    std::array<u64, kMaxFragmentSamplers> fragTexGpuIds{};
     std::array<WMT::Texture, kMaxVertexTextureSamplers> vertTexToBind{};
+    std::array<u64, kMaxVertexTextureSamplers> vertTexGpuIds{};
     std::array<WMT::SamplerState, kMaxFragmentSamplers> fragSampToBind{};
+    std::array<u64, kMaxFragmentSamplers> fragSampGpuIds{};
     std::array<WMT::SamplerState, kMaxVertexTextureSamplers> vertSampToBind{};
+    std::array<u64, kMaxVertexTextureSamplers> vertSampGpuIds{};
     u32 fragTexBindMask = 0u;
     u32 vertTexBindMask = 0u;
     u32 fragSampBindMask = 0u;
@@ -2870,6 +2961,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
           if (!drawUsesResourceArray || i >= shaders::kArgbufResourceArrayStageCount) {
             if (bindingShadow_.decideFragTexBind(i, texture.handle)) {
               fragTexToBind[i] = texture;
+              fragTexGpuIds[i] = texGpuId;
               fragTexBindMask |= 1u << i;
             }
           }
@@ -2877,6 +2969,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
           const unsigned vi = i - kMaxFragmentSamplers;
           if (bindingShadow_.decideVertTexBind(vi, texture.handle)) {
             vertTexToBind[vi] = texture;
+            vertTexGpuIds[vi] = texGpuId;
             vertTexBindMask |= 1u << vi;
           }
         }
@@ -2924,6 +3017,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
           if (!drawUsesResourceArray || i >= shaders::kArgbufResourceArrayStageCount) {
             if (bindingShadow_.decideFragSampBind(i, sampler.handle)) {
               fragSampToBind[i] = sampler;
+              fragSampGpuIds[i] = sampGpuId;
               fragSampBindMask |= 1u << i;
             }
           }
@@ -2931,6 +3025,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
           const unsigned vi = i - kMaxFragmentSamplers;
           if (bindingShadow_.decideVertSampBind(vi, sampler.handle)) {
             vertSampToBind[vi] = sampler;
+            vertSampGpuIds[vi] = sampGpuId;
             vertSampBindMask |= 1u << vi;
           }
         }
@@ -2941,10 +3036,12 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
       for (unsigned i = 0; i < shaders::kArgbufResourceArrayStageCount; ++i) {
         if (bindingShadow_.decideFragTexBind(i, currentArgbufFragTex_[i].handle)) {
           fragTexToBind[i] = currentArgbufFragTex_[i];
+          fragTexGpuIds[i] = currentArgbufFragTexGpuId_[i];
           fragTexBindMask |= 1u << i;
         }
         if (bindingShadow_.decideFragSampBind(i, currentArgbufFragSamp_[i].handle)) {
           fragSampToBind[i] = currentArgbufFragSamp_[i];
+          fragSampGpuIds[i] = currentArgbufFragSampGpuId_[i];
           fragSampBindMask |= 1u << i;
         }
       }
@@ -2962,27 +3059,27 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     };
     flushRanges(
         fragTexBindMask,
-        [&](u32 idx) { encoder.setFragmentTexture(fragTexToBind[idx], idx); },
+        [&](u32 idx) { encoder.setFragmentTexture(fragTexToBind[idx], idx, fragTexGpuIds[idx]); },
         [&](u32 start, u32 len) {
-          encoder.setFragmentTextures(fragTexToBind.data(), start, len);
+          encoder.setFragmentTextures(fragTexToBind.data(), fragTexGpuIds.data(), start, len);
         });
     flushRanges(
         vertTexBindMask,
-        [&](u32 idx) { encoder.setVertexTexture(vertTexToBind[idx], idx); },
+        [&](u32 idx) { encoder.setVertexTexture(vertTexToBind[idx], idx, vertTexGpuIds[idx]); },
         [&](u32 start, u32 len) {
-          encoder.setVertexTextures(vertTexToBind.data(), start, len);
+          encoder.setVertexTextures(vertTexToBind.data(), vertTexGpuIds.data(), start, len);
         });
     flushRanges(
         fragSampBindMask,
-        [&](u32 idx) { encoder.setFragmentSamplerState(fragSampToBind[idx], idx); },
+        [&](u32 idx) { encoder.setFragmentSamplerState(fragSampToBind[idx], idx, fragSampGpuIds[idx]); },
         [&](u32 start, u32 len) {
-          encoder.setFragmentSamplerStates(fragSampToBind.data(), start, len);
+          encoder.setFragmentSamplerStates(fragSampToBind.data(), fragSampGpuIds.data(), start, len);
         });
     flushRanges(
         vertSampBindMask,
-        [&](u32 idx) { encoder.setVertexSamplerState(vertSampToBind[idx], idx); },
+        [&](u32 idx) { encoder.setVertexSamplerState(vertSampToBind[idx], idx, vertSampGpuIds[idx]); },
         [&](u32 start, u32 len) {
-          encoder.setVertexSamplerStates(vertSampToBind.data(), start, len);
+          encoder.setVertexSamplerStates(vertSampToBind.data(), vertSampGpuIds.data(), start, len);
         });
     clean(s, dirty & (DirectDirtyMask::Textures | DirectDirtyMask::Samplers));
   }
@@ -3160,13 +3257,17 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     if (!reserveUpTransient(upVertexBytes.size(), 16, upBuf, upOff, upPtr))
       return logDirectWireFailure(activeSeqId_);
     std::memcpy(upPtr, upVertexBytes.data(), upVertexBytes.size());
-    vertex = {upBuf, upOff, upVertexBytes.size(), upPtr};
+    const u64 upGpuAddr =
+        (upBuf.handle == constRing_.buffer.handle && constRing_.gpuAddress != 0u)
+            ? constRing_.gpuAddress
+            : 0u;
+    vertex = {upBuf, upOff, upVertexBytes.size(), upGpuAddr, upPtr};
     const auto upAction =
         bindingShadow_.decideStreamBind(0u, vertex.buffer.handle, vertex.offset);
     if (upAction == BufferBindAction::SetOffset) {
-      encoder.setVertexBufferOffset(vertex.buffer, vertex.offset, 1);
+      encoder.setVertexBufferOffset(vertex.buffer, vertex.offset, 1, vertex.gpuAddress);
     } else if (upAction == BufferBindAction::SetBuffer) {
-      encoder.setVertexBuffer(vertex.buffer, vertex.offset, 1);
+      encoder.setVertexBuffer(vertex.buffer, vertex.offset, 1, vertex.gpuAddress);
     }
   }
   if (has(dirty, DirectDirtyMask::Streams)) {
@@ -3181,9 +3282,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
       const auto streamAction =
           bindingShadow_.decideStreamBind(i, b.buffer.handle, streamOffset);
       if (streamAction == BufferBindAction::SetOffset) {
-        encoder.setVertexBufferOffset(b.buffer, streamOffset, slot);
+        encoder.setVertexBufferOffset(b.buffer, streamOffset, slot, b.gpuAddress);
       } else if (streamAction == BufferBindAction::SetBuffer) {
-        encoder.setVertexBuffer(b.buffer, streamOffset, slot);
+        encoder.setVertexBuffer(b.buffer, streamOffset, slot, b.gpuAddress);
       }
       s.dirtyStreamMask &= ~(1u << i);
     }
@@ -3201,7 +3302,11 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
       if (!reserveUpTransient(upIndexBytes.size(), 16, upIbBuf, upIbOff, upIbPtr))
         return logDirectWireFailure(activeSeqId_);
       std::memcpy(upIbPtr, upIndexBytes.data(), upIndexBytes.size());
-      indices = {upIbBuf, upIbOff, upIndexBytes.size(), upIbPtr};
+      const u64 upIbGpuAddr =
+          (upIbBuf.handle == constRing_.buffer.handle && constRing_.gpuAddress != 0u)
+              ? constRing_.gpuAddress
+              : 0u;
+      indices = {upIbBuf, upIbOff, upIndexBytes.size(), upIbGpuAddr, upIbPtr};
     } else {
       if (!s.indexBuffer) return logDirectWireFailure(activeSeqId_);
       if (!cachedIbViewValid_ || s.indexBuffer != cachedIbHandle_ ||
@@ -3217,11 +3322,12 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
         cachedIbBuffer_ = WMT::Buffer{indices.buffer.handle};
         cachedIbOffset_ = indices.offset;
         cachedIbSize_ = indices.size;
+        cachedIbGpuAddr_ = indices.gpuAddress;
         cachedIbContents_ = indices.contents;
         cachedIbViewValid_ = true;
       } else {
         indices = {WMT::Buffer{cachedIbBuffer_.handle}, cachedIbOffset_, cachedIbSize_,
-            cachedIbContents_};
+            cachedIbGpuAddr_, cachedIbContents_};
       }
       type = cachedIbType_;
     }
@@ -3284,7 +3390,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
         ensureStaticFanIndexBuffer(draw.primitiveCount)) {
       encoder.drawIndexedPrimitives(WMTPrimitiveTypeTriangle, WMTIndexTypeUInt16,
           u64(draw.primitiveCount) * 3u, WMT::Buffer{staticFanIndexBuffer_.handle}, 0,
-          instances, hwBaseVertex, 0);
+          instances, hwBaseVertex, 0, staticFanIndexGpuAddr_, staticFanIndexBytes_);
     } else {
       if (indexed && !indices.contents) return logDirectWireFailure(activeSeqId_);
       const u64 triangleIndices = u64(draw.primitiveCount) * 3;
@@ -3330,7 +3436,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     encoder.drawIndexedPrimitives(convert::toPrimitiveType(topology),
         convert::toIndexType(type), count, indices.buffer,
         indices.offset + u64(draw.startIndex) * (type == IndexType::UInt32 ? 4 : 2),
-        instances, hwBaseVertex, 0);
+        instances, hwBaseVertex, 0, indices.gpuAddress,
+        indices.offset + indices.size);
   } else {
     encoder.drawPrimitives(convert::toPrimitiveType(topology),
         hwVertexStart, static_cast<u32>(count), instances);

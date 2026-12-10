@@ -3,6 +3,7 @@
 // Unix-only Metal contract shared by the direct pass/draw/ops/decoder TUs.
 // Never import this header into the pointer-free wire or PE boundary.
 #include "dxmt9_direct_metal_encoder.hpp"
+#include "dxmt9_direct_wire_query_adapter.hpp"
 #include "dxmt9_direct_argbuf_cache.hpp"
 #include "dxmt9_direct_binding_shadow.hpp"
 #include "dxmt9_command_queue.hpp"
@@ -134,6 +135,8 @@ private:
     std::array<std::uint64_t, 4> usedFloatMask{};
     std::uint32_t samplerMask = 0;
     bool readsFfpPs = false;
+    bool psWritesDepth = false;
+    bool psUsesDiscard = false;
     bool hasNon2dOrHighSampler = false;
     bool hasPsLiveness = false;
     shaders::VSOutLayout psLivenessNoFog{};
@@ -253,6 +256,8 @@ private:
   // and CPU index generation.
   static constexpr std::uint32_t kStaticFanMaxU16Prims = 1024u;
   WMT::Reference<WMT::Buffer> staticFanIndexBuffer_{};
+  std::uint64_t staticFanIndexGpuAddr_ = 0u;
+  std::uint64_t staticFanIndexBytes_ = 0u;
   std::uint32_t staticFanCapacityPrims_ = 0;
   bool ensureStaticFanIndexBuffer(std::uint32_t primitiveCount);
 
@@ -272,6 +277,8 @@ private:
   // Ingress retains these identities through chunk completion. Retain
   // resolved metadata across chunks while the device metadata epoch is unchanged.
   DirectDrawResourceAdapter cachedDrawAdapter_{};
+  DirectQueryIssueAdapter cachedQueryAdapter_{};
+  DirectPresentDescAdapter cachedPresentAdapter_{};
   void* lastMetadataUserdata_ = nullptr;
   std::uint64_t lastMetadataEpoch_ = 0u;
   bool chunkSnapshotsBound_ = false;
@@ -291,8 +298,17 @@ private:
   WMT::Buffer cachedIbBuffer_{};
   std::uint64_t cachedIbOffset_ = 0;
   std::uint64_t cachedIbSize_ = 0;
+  std::uint64_t cachedIbGpuAddr_ = 0;
   const std::byte* cachedIbContents_ = nullptr;
   bool cachedIbViewValid_ = false;
+  bool cachedStageInValid_ = false;
+  bool cachedStageInUse_ = false;
+  bool cachedStageInUp_ = false;
+  bool cachedStageInIndexed_ = false;
+  bool cachedStageInBaseVertexNeg_ = false;
+  std::uint32_t cachedStageInStride_ = 0u;
+  std::uint64_t cachedStageInHash_ = 0u;
+  shaders::VertexDescriptorSpec cachedStageInSpec_{};
   std::array<std::uint32_t, core::kMaxStreams> cachedStreamFrequencies_{};
   std::uint32_t cachedInstances_ = 1u;
   bool cachedStreamFreqValid_ = false;

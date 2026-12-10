@@ -1838,14 +1838,21 @@ void testTranslatedFragmentTailsSingleAlphaVariantAndFogVariant() {
   checkEqual(alphaLess, alphaOnly,
              "alpha compare-func toggle produces byte-identical translated fragment source");
 
-  const auto msaaOpaque = translatePixelWithRenderStates(
+  const auto msaaOpaqueDefaultMask = translatePixelWithRenderStates(
       makePs20ColorInputBytecode(), {}, 4u);
-  checkContains(msaaOpaque, "uint sampleMask [[sample_mask]]",
-                "MSAA PS (sampleCount > 1) emits [[sample_mask]]");
-  checkContains(msaaOpaque, "fsVolatile.sampleMask",
-                "MSAA PS forwards fsVolatile.sampleMask");
-  checkNotContains(msaaOpaque, "discard_fragment()",
+  checkNotContains(msaaOpaqueDefaultMask, "[[sample_mask]]",
+                   "MSAA opaque PS with full multisample mask omits [[sample_mask]] for Early-Z");
+  checkNotContains(msaaOpaqueDefaultMask, "discard_fragment()",
                    "MSAA opaque PS still omits discard_fragment()");
+
+  const auto msaaOpaquePartialMask = translatePixelWithRenderStates(
+      makePs20ColorInputBytecode(), {{RS_MULTISAMPLE_MASK, 0x5u}}, 4u);
+  checkContains(msaaOpaquePartialMask, "uint sampleMask [[sample_mask]]",
+                "MSAA PS with partial multisample mask emits [[sample_mask]]");
+  checkContains(msaaOpaquePartialMask, "fsVolatile.sampleMask",
+                "MSAA PS with partial multisample mask forwards fsVolatile.sampleMask");
+  checkNotContains(msaaOpaquePartialMask, "discard_fragment()",
+                   "MSAA opaque PS with partial mask still omits discard_fragment()");
 
   const auto fogVertexOnly = translatePixelWithRenderStates(
       makePs20ColorInputBytecode(),
@@ -2337,11 +2344,12 @@ void testTranslatedAlphaTestDebugStripOmitsTailDiscard() {
                    "alpha-test debug strip removes translated PS alpha-test discard");
 
   const auto msaaNormal = translatePixelWithRenderStates(
-      makePs20ColorInputBytecode(), {{RS_ALPHA_TEST_ENABLE, 1u}}, 4u);
+      makePs20ColorInputBytecode(),
+      {{RS_ALPHA_TEST_ENABLE, 1u}, {RS_MULTISAMPLE_MASK, 0x5u}}, 4u);
   checkContains(msaaNormal, "uint sampleMask [[sample_mask]]",
-                "MSAA translated PS returns the D3D9 sample mask semantic");
+                "MSAA translated PS with partial mask returns the D3D9 sample mask semantic");
   checkContains(msaaNormal, "fsVolatile.sampleMask",
-                "MSAA translated PS preserves sample-mask output");
+                "MSAA translated PS with partial mask preserves sample-mask output");
 }
 
 void testFfpAlphaTestDebugStripOmitsDiscard() {
@@ -2388,9 +2396,14 @@ void testFfpAlphaTestDebugStripOmitsDiscard() {
 
   auto msaaContext = dxmt9::drawshader::makeShaderSourceContext(desc);
   msaaContext.sampleCount = 4u;
+  msaaContext.multisampleMaskActive = false;
+  const auto msaaFullMask = dxmt9::ffp::makeFfpPixelSource(key, msaaContext);
+  checkNotContains(msaaFullMask, "[[sample_mask]]",
+                   "MSAA FFP PS with full mask omits [[sample_mask]] for Early-Z");
+  msaaContext.multisampleMaskActive = true;
   const auto msaaNormal = dxmt9::ffp::makeFfpPixelSource(key, msaaContext);
   checkContains(msaaNormal, "uint sampleMask [[sample_mask]]",
-                "MSAA FFP PS returns the D3D9 sample mask semantic");
+                "MSAA FFP PS with partial mask returns the D3D9 sample mask semantic");
   msaaContext.stripAlphaTestForDebug = true;
   const auto msaaStripped = dxmt9::ffp::makeFfpPixelSource(key, msaaContext);
   checkContains(msaaStripped, "fsVolatile.sampleMask",

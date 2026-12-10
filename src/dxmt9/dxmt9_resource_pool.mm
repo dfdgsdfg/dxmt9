@@ -606,10 +606,14 @@ core::BufferHandle Pool::createBuffer(WMT::Device device, const core::BufferDesc
         perf::countUseResource();
       }
     }
+    if (record.buffer) {
+      record.gpuAddress = metal_direct::bufferGpuAddress(WMT::Buffer{record.buffer.handle});
+    }
     if (record.hasVersionedBacking()) {
       BufferRenameRingEntry entry;
       entry.buffer = record.buffer;
       entry.contents = record.contents;
+      entry.gpuAddress = record.gpuAddress;
       entry.lastUsedSeqId = 0;
       entry.isDirectMapped = record.isDirectMapped;
       record.renameRing.push_back(std::move(entry));
@@ -1565,6 +1569,7 @@ Pool::captureChunkBufferBinding(core::Handle handle) const noexcept {
     capture.snapshot.metalHandle = rec.buffer.handle;
     capture.snapshot.contentsAddress =
         static_cast<u64>(reinterpret_cast<std::uintptr_t>(rec.contents));
+    capture.snapshot.gpuAddress = rec.gpuAddress;
     capture.snapshot.byteSize = rec.desc.size;
     capture.snapshot.contentRevision = rec.contentRevision;
     if (rec.renameActiveIndex < rec.renameRing.size()) {
@@ -1597,6 +1602,7 @@ core::ChunkBufferBindingCaptureResult Pool::captureChunkBufferBindings(
             capture.snapshot.metalHandle = rec->buffer.handle;
             capture.snapshot.contentsAddress =
                 static_cast<u64>(reinterpret_cast<std::uintptr_t>(rec->contents));
+            capture.snapshot.gpuAddress = rec->gpuAddress;
             capture.snapshot.byteSize = rec->desc.size;
             capture.snapshot.contentRevision = rec->contentRevision;
             if (rec->renameActiveIndex < rec->renameRing.size()) {
@@ -2338,6 +2344,7 @@ BufferBackingSelection rotateBufferBacking(WMT::Device device,
     auto& entry = record.renameRing[choice.slotIndex];
     record.buffer = entry.buffer;
     record.contents = entry.contents;
+    record.gpuAddress = entry.gpuAddress;
     record.isDirectMapped = entry.isDirectMapped;
     return BufferBackingSelection::ReusedIdle;
   }
@@ -2362,6 +2369,7 @@ BufferBackingSelection rotateBufferBacking(WMT::Device device,
   }
   entry.lastUsedSeqId = 0;
   if (entry.buffer) {
+    entry.gpuAddress = metal_direct::bufferGpuAddress(WMT::Buffer{entry.buffer.handle});
     perf::countMetalBuffer(static_cast<std::size_t>(record.desc.size));
     perf::countUseResource();
     if (residencySet) {
@@ -2373,6 +2381,7 @@ BufferBackingSelection rotateBufferBacking(WMT::Device device,
   auto& active = record.renameRing.back();
   record.buffer = active.buffer;
   record.contents = active.contents;
+  record.gpuAddress = active.gpuAddress;
   record.isDirectMapped = active.isDirectMapped;
   return BufferBackingSelection::Fresh;
 }

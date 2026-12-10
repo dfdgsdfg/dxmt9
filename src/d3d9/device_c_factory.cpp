@@ -545,6 +545,13 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
     };
     direct_wire::DirectQueryIssueAdapter query;
     query.userdata = d;
+    query.isOcclusionQuery = [](void* ctx, std::uint64_t identity) noexcept -> bool {
+      auto* owner = static_cast<D9CDevice*>(ctx);
+      std::lock_guard lock(owner->directMetadataMutex);
+      const auto it = owner->directQueries.find(identity);
+      return it != owner->directQueries.end() && it->second && it->second->obj &&
+          it->second->obj->type() == core::QueryType::Occlusion;
+    };
     query.issue = [](void* ctx, std::uint64_t identity, std::uint32_t flags,
         std::uint64_t seq) noexcept {
       direct_wire::DirectQueryIssueOutcome out;

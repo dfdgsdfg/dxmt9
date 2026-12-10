@@ -972,6 +972,7 @@ inline std::span<const u8> drawPayloadRangeBytes(
 struct DrawBufferBindingSnapshot {
   u64 metalHandle = 0;
   u64 contentsAddress = 0;
+  u64 gpuAddress = 0;
   u64 byteSize = 0;
   u64 contentRevision = 0;
 
@@ -2114,6 +2115,7 @@ class Surface : public std::enable_shared_from_this<Surface> {
  private:
   friend class Device;
 
+  void ensureStandaloneBytes();
   std::weak_ptr<Device> owner_;
   std::shared_ptr<dxmt9::Device> backend_;
   std::weak_ptr<Texture> textureContainer_;

@@ -256,6 +256,20 @@ void fillDrawRenderPipelineInfo(WMTRenderPipelineInfo& info,
   info.depth_pixel_format = static_cast<WMTPixelFormat>(sourceKey.depthFormat);
   info.stencil_pixel_format = static_cast<WMTPixelFormat>(sourceKey.stencilFormat);
   info.rasterization_enabled = true;
+  // Mark constant/volatile/argbuf buffers as immutable so AGX promotes
+  // constant loads to uniform registers / preloads. Each draw binds a fresh
+  // monotonic ring slice or inline set*Bytes payload, never mutated in-flight.
+  info.immutable_vertex_buffers =
+      (1u << 0u) | (1u << 3u) | (1u << 5u) |
+      (sourceKey.argbufHybridMode ? (1u << 30u) : 0u);
+  if (fragmentFunction != NULL_OBJECT_HANDLE) {
+    info.immutable_fragment_buffers =
+        (1u << 0u) | (1u << 3u) | (1u << 5u) |
+        (sourceKey.samplerLodBias ? (1u << 4u) : 0u) |
+        (sourceKey.argbufHybridMode ? (1u << 30u) : 0u);
+  } else {
+    info.immutable_fragment_buffers = 0u;
+  }
   for (std::size_t i = 0; i < core::kMaxRenderTargets; ++i) {
     auto& ca = info.colors[i];
     ca.pixel_format = static_cast<WMTPixelFormat>(sourceKey.colorFormats[i]);
@@ -797,6 +811,7 @@ std::size_t ShaderVariantKeyHash::operator()(const ShaderVariantKey& key) const 
   hash = mix(hash, static_cast<u64>(key.fogActive));
   hash = mix(hash, static_cast<u64>(key.alphaTestActive));
   hash = mix(hash, static_cast<u64>(key.alphaToCoverage));
+  hash = mix(hash, static_cast<u64>(key.multisampleMaskActive));
   // R-BACK-13.3: tile_ffp_mode participates in the PSO key hash so the
   // fragment-stage and tile-stage variants of the same FFPKeyPS hit
   // distinct cache entries.
@@ -1870,6 +1885,11 @@ ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
   // encoder's slot-4 bind, keeping declaration and binding in lockstep.
   key.samplerLodBias = state::anySamplerLodBiasNonzero(state);
   key.sampleCount = std::max(1u, hot.colorAttachments[0].sampleCount);
+  {
+    const u32 msMask = core::flatStateOr(hot.renderStates, core::RS_MULTISAMPLE_MASK, 0xffffffffu);
+    const u32 allBits = key.sampleCount >= 32u ? 0xffffffffu : ((1u << key.sampleCount) - 1u);
+    key.multisampleMaskActive = key.sampleCount > 1u && ((msMask & allBits) != allBits);
+  }
   for (std::size_t i = 0; i < core::kMaxTextureStages; ++i) {
     key.textureTypes[i] =
         core::flatStateOr(hot.textureStageStates[i], core::TSS_TEXTURE_TYPE,
@@ -1940,6 +1960,11 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
   key.useStageInVertexFetch = input.useStageInVertexFetch;
   key.vertexDescriptorHash = input.vertexDescriptorHash;
   key.sampleCount = std::max(1u, input.sampleCount);
+  {
+    const u32 msMask = stateOr(core::RS_MULTISAMPLE_MASK, 0xffffffffu);
+    const u32 allBits = key.sampleCount >= 32u ? 0xffffffffu : ((1u << key.sampleCount) - 1u);
+    key.multisampleMaskActive = key.sampleCount > 1u && ((msMask & allBits) != allBits);
+  }
   for (std::size_t i = 0; i < core::kMaxTextureStages; ++i) {
     if (input.boundTexShapes) {
       const std::uint8_t shape = (*input.boundTexShapes)[i];

@@ -57,7 +57,7 @@ using u64 = std::uint64_t;
 // bit is gone.
 // Debug-env schema v3 retires four rejected translated-VS/VSOut diagnostic
 // axes; the remaining key covers only live source-affecting env surfaces.
-inline constexpr u32 kShaderEmitterVersion = 13u;
+inline constexpr u32 kShaderEmitterVersion = 14u;
 inline constexpr u32 kShaderSourceLayoutVersion = 5u;
 inline constexpr u32 kShaderDebugEnvSchemaVersion = 4u;
 
@@ -135,6 +135,7 @@ struct ShaderVariantKey {
   bool fogActive = false;
   bool alphaTestActive = false;
   bool alphaToCoverage = false;
+  bool multisampleMaskActive = false;
   // R-BACK-13.3 — tile-FFP-mode bit. Two draws with the same FFPKeyPS
   // but different tile-mode selection compile separate pipeline states
   // (one fragment PSO, one tile PSO). The portable-path key always sets
