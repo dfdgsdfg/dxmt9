@@ -248,7 +248,6 @@ struct BufferRenameRingEntry {
   void* contents = nullptr;  // shared-mode CPU pointer
   u64 gpuAddress = 0;
   u64 lastUsedSeqId = 0;
-  bool isDirectMapped = false;
   // One reference belongs to this ring entry; admitted raw chunks copy it
   // into ChunkBufferBindingSnapshot. A use_count above one therefore means
   // replay has not consumed every immutable snapshot of this backing yet.
@@ -335,7 +334,6 @@ struct BufferRecord {
   // watermarks and replay residency retain their independent obligations.
   bool isDynamicRename = false;
   bool isManagedVersioned = false;
-  bool isDirectMapped = false;
   u32 renameActiveIndex = 0;
   std::vector<BufferRenameRingEntry> renameRing;
   std::vector<ReorderedIndexBufferCacheEntry> reorderedIndexCache;

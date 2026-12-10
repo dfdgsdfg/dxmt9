@@ -55,15 +55,6 @@ void* MetalDirectBackendOps::ensureIntraCbFenceRaw() noexcept {
   return intraCbFence_;
 }
 
-void MetalDirectBackendOps::waitIntraCbFenceRender(void* enc) noexcept {
-  if (!enc || !activeCbNeedsIntraFenceWait_ || !intraCbFence_) {
-    return;
-  }
-  [(__bridge id<MTLRenderCommandEncoder>)enc
-      waitForFence:(__bridge id<MTLFence>)intraCbFence_
-      beforeStages:MTLRenderStageVertex | MTLRenderStageFragment];
-}
-
 void MetalDirectBackendOps::waitIntraCbFenceRenderPlan(
     void* enc, const CbBarrierPlan& plan) noexcept {
   if (!enc || !plan.waitNeeded || !intraCbFence_) {
@@ -128,14 +119,6 @@ void MetalDirectBackendOps::updateIntraCbFenceRender(void* enc) noexcept {
         afterStages:MTLRenderStageFragment];
     activeCbNeedsIntraFenceWait_ = true;
   }
-}
-
-void MetalDirectBackendOps::waitIntraCbFenceBlit(void* blit) noexcept {
-  if (!blit || !activeCbNeedsIntraFenceWait_ || !intraCbFence_) {
-    return;
-  }
-  [(__bridge id<MTLBlitCommandEncoder>)blit
-      waitForFence:(__bridge id<MTLFence>)intraCbFence_];
 }
 
 void MetalDirectBackendOps::waitIntraCbFenceBlitPlan(

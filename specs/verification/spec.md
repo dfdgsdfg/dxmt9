@@ -9,11 +9,8 @@ tags: [specs, verification, spec]
 
 ## Architecture and ownership
 
-DirectWireEncode is the sole documented execution architecture. Its lifecycle
-and state models replace the retired replay, final-slot, frame-graph, tape,
-session and parallel-pass models. Cutover is in progress; T17 Wine correctness
-and T18 matched observer-off performance qualification are next, not implied by
-removal of legacy proof artifacts.
+DirectWireEncode is the sole documented execution architecture. Former replay,
+final-slot, frame-graph, tape, session, and parallel-pass models are retired.
 
 PE owns recording and StateBlock semantics, unix ingress owns validation and
 capture, the bounded FIFO owns ordering, Encode owns Metal/state, and GPU/Finish
@@ -23,21 +20,21 @@ not permission to restore an alternative execution provider.
 
 ## Exact active TLC inventory
 
-The runner `scripts/check/verify_tla.sh` declares **37 safety models + 4 progress
-configurations + 98 expected counterexamples = 139 configurations**. Every
+The runner `scripts/check/verify_tla.sh` declares **63 safety models + 4 progress
+configurations + 153 expected counterexamples = 220 configurations**. Every
 on-disk `.cfg` must be declared exactly once; missing pairs, duplicates, extras
 and count drift fail before TLC. Generated helper modules are imports, not
 standalone safety models.
 
 | Owner | Safety models (`tla/<name>.tla` and `.cfg`) |
 |---|---|
-| DirectWireEncode | [`DirectWireEncodeLifecycle`](tla/DirectWireEncodeLifecycle.tla), [`DirectWireStateRefinement`](tla/DirectWireStateRefinement.tla) |
-| Queue and completion | [`CommandQueue`](tla/CommandQueue.tla), [`ConcurrentProgressSignals`](tla/ConcurrentProgressSignals.tla), [`QueueLifecycleRefinement`](tla/QueueLifecycleRefinement.tla), [`StateBlockOrderedReplay`](tla/StateBlockOrderedReplay.tla) |
-| Resources and synchronization | [`ResourceLifetime`](tla/ResourceLifetime.tla), [`WireObjectRegistry`](tla/WireObjectRegistry.tla), [`BufferBackingVersioning`](tla/BufferBackingVersioning.tla), [`NoOverwriteByteRange`](tla/NoOverwriteByteRange.tla), [`LockScopeRefinement`](tla/LockScopeRefinement.tla), [`ProducerMarkReclaim`](tla/ProducerMarkReclaim.tla), [`AutogenMipGeneration`](tla/AutogenMipGeneration.tla) |
-| Metal identity and encoders | [`DrawPsoIdentity`](tla/DrawPsoIdentity.tla), [`PsoSlotPublication`](tla/PsoSlotPublication.tla), [`EncoderLifecycle`](tla/EncoderLifecycle.tla) |
-| PE recorder and StateBlock | [`PeRecorderCommit`](tla/PeRecorderCommit.tla), [`PeRecorderScalarProjection`](tla/PeRecorderScalarProjection.tla), [`PeRecorderSemanticProjection`](tla/PeRecorderSemanticProjection.tla), [`PeRecorderSettlement`](tla/PeRecorderSettlement.tla), [`PeRecorderTransition`](tla/PeRecorderTransition.tla), [`PeStateBlockTransaction`](tla/PeStateBlockTransaction.tla), [`PeStateBlockValues`](tla/PeStateBlockValues.tla), [`SegmentedTransportV1`](tla/SegmentedTransportV1.tla) |
-| Presentation and WSI | [`DrawableToken`](tla/DrawableToken.tla), [`PresentFrameLatency`](tla/PresentFrameLatency.tla), [`PresentIdAba`](tla/PresentIdAba.tla), [`WsiPresenterReplacement`](tla/WsiPresenterReplacement.tla) |
-| Queries | [`QuerySeqId`](tla/QuerySeqId.tla), [`QueryPublicationFence`](tla/QueryPublicationFence.tla), [`QueryCoveredPending`](tla/QueryCoveredPending.tla), [`QueryReplayReceipt`](tla/QueryReplayReceipt.tla), [`QueryInitializerFence`](tla/QueryInitializerFence.tla), [`QueryOcclusionResults`](tla/QueryOcclusionResults.tla) |
+| DirectWireEncode & pass DAG | [`DirectWireEncodeLifecycle`](tla/DirectWireEncodeLifecycle.tla), [`DirectWireStateRefinement`](tla/DirectWireStateRefinement.tla), [`DirectBindingShadowRefinement`](tla/DirectBindingShadowRefinement.tla), [`DirectMetalArgbufCache`](tla/DirectMetalArgbufCache.tla), [`ChunkPassDagRefinement`](tla/ChunkPassDagRefinement.tla), [`CrossChunkRenderGraph`](tla/CrossChunkRenderGraph.tla), [`PassStoreElisionRefinement`](tla/PassStoreElisionRefinement.tla), [`RenderPassLoadAndMemoryless`](tla/RenderPassLoadAndMemoryless.tla), [`TbdrBarrierLiveness`](tla/TbdrBarrierLiveness.tla) |
+| Queue, SPSC & shared rings | [`CommandQueue`](tla/CommandQueue.tla), [`ConcurrentProgressSignals`](tla/ConcurrentProgressSignals.tla), [`QueueLifecycleRefinement`](tla/QueueLifecycleRefinement.tla), [`StateBlockOrderedReplay`](tla/StateBlockOrderedReplay.tla), [`SharedCommandRing`](tla/SharedCommandRing.tla), [`SharedCommandRingDoorbell`](tla/SharedCommandRingDoorbell.tla), [`SharedUploadRing`](tla/SharedUploadRing.tla), [`DirectRingPayloadAndUploadCommit`](tla/DirectRingPayloadAndUploadCommit.tla), [`ZeroCopyUmaRingAndRename`](tla/ZeroCopyUmaRingAndRename.tla), [`DenseResourceIdAndSpscQueue`](tla/DenseResourceIdAndSpscQueue.tla) |
+| Resources & synchronization | [`ResourceLifetime`](tla/ResourceLifetime.tla), [`WireObjectRegistry`](tla/WireObjectRegistry.tla), [`DirectWireWarmPinCache`](tla/DirectWireWarmPinCache.tla), [`LockFreeHandleCache`](tla/LockFreeHandleCache.tla), [`BufferBackingVersioning`](tla/BufferBackingVersioning.tla), [`DynamicBufferStagedRingRefinement`](tla/DynamicBufferStagedRingRefinement.tla), [`NoOverwriteByteRange`](tla/NoOverwriteByteRange.tla), [`LockScopeRefinement`](tla/LockScopeRefinement.tla), [`ProducerMarkReclaim`](tla/ProducerMarkReclaim.tla), [`SurfaceUploadRing`](tla/SurfaceUploadRing.tla), [`InlineTextureStaging`](tla/InlineTextureStaging.tla), [`HeapUntrackedAndMirrorDedup`](tla/HeapUntrackedAndMirrorDedup.tla), [`AutogenMipGeneration`](tla/AutogenMipGeneration.tla) |
+| Metal 3/4, PSO & encoders | [`DrawPsoIdentity`](tla/DrawPsoIdentity.tla), [`PsoSlotPublication`](tla/PsoSlotPublication.tla), [`AsyncPsoPrefetch`](tla/AsyncPsoPrefetch.tla), [`FunctionConstantSpecialization`](tla/FunctionConstantSpecialization.tla), [`VsConstantBankSplit`](tla/VsConstantBankSplit.tla), [`EncoderLifecycle`](tla/EncoderLifecycle.tla), [`Metal4CommandAllocatorAndSync`](tla/Metal4CommandAllocatorAndSync.tla) |
+| PE recorder & StateBlock | [`PeRecorderCommit`](tla/PeRecorderCommit.tla), [`PeRecorderScalarProjection`](tla/PeRecorderScalarProjection.tla), [`PeRecorderSemanticProjection`](tla/PeRecorderSemanticProjection.tla), [`PeRecorderSettlement`](tla/PeRecorderSettlement.tla), [`PeRecorderTransition`](tla/PeRecorderTransition.tla), [`PeStateBlockTransaction`](tla/PeStateBlockTransaction.tla), [`PeStateBlockValues`](tla/PeStateBlockValues.tla), [`SegmentedTransportV1`](tla/SegmentedTransportV1.tla) |
+| Presentation & WSI | [`DrawableToken`](tla/DrawableToken.tla), [`PresentFrameLatency`](tla/PresentFrameLatency.tla), [`PresentIdAba`](tla/PresentIdAba.tla), [`PresentCbSplit`](tla/PresentCbSplit.tla), [`WsiPresenterReplacement`](tla/WsiPresenterReplacement.tla) |
+| Queries | [`QuerySeqId`](tla/QuerySeqId.tla), [`QueryPublicationFence`](tla/QueryPublicationFence.tla), [`QueryCoveredPending`](tla/QueryCoveredPending.tla), [`QueryReplayReceipt`](tla/QueryReplayReceipt.tla), [`QueryInitializerFence`](tla/QueryInitializerFence.tla), [`QueryOcclusionResults`](tla/QueryOcclusionResults.tla), [`SharedQueryTable`](tla/SharedQueryTable.tla) |
 | Tracing | [`TracingBatchTransport`](tla/TracingBatchTransport.tla), [`TracingGpuRetirement`](tla/TracingGpuRetirement.tla), [`TracingSessionLifecycle`](tla/TracingSessionLifecycle.tla) |
 
 ### Progress configurations
@@ -49,109 +46,12 @@ standalone safety models.
 
 ### Expected counterexamples
 
-Every configuration below must fail at its named runner predicate, rather than
-merely return a nonzero process status. ResourceLifetime additionally requires
-the historical staged-upload/destroy/free trace. A negative control turning
-green is a verification failure.
-
-- [DirectWireEncodeLifecycle.mutation-reorder.counterexample.cfg](tla/DirectWireEncodeLifecycle.mutation-reorder.counterexample.cfg)
-- [DirectWireEncodeLifecycle.post-effect-skip-drain.counterexample.cfg](tla/DirectWireEncodeLifecycle.post-effect-skip-drain.counterexample.cfg)
-- [DirectWireEncodeLifecycle.premature-slab-reuse.counterexample.cfg](tla/DirectWireEncodeLifecycle.premature-slab-reuse.counterexample.cfg)
-- [DirectWireEncodeLifecycle.stale-snapshot.counterexample.cfg](tla/DirectWireEncodeLifecycle.stale-snapshot.counterexample.cfg)
-- [DirectWireStateRefinement.lost-pending-clear.counterexample.cfg](tla/DirectWireStateRefinement.lost-pending-clear.counterexample.cfg)
-- [DirectWireStateRefinement.missed-raw-hazard.counterexample.cfg](tla/DirectWireStateRefinement.missed-raw-hazard.counterexample.cfg)
-- [DirectWireStateRefinement.missing-reopen-dirty.counterexample.cfg](tla/DirectWireStateRefinement.missing-reopen-dirty.counterexample.cfg)
-- [LockScopeRefinement.missing-prepublish-flush.counterexample.cfg](tla/LockScopeRefinement.missing-prepublish-flush.counterexample.cfg)
-- [LockScopeRefinement.stale-destination.counterexample.cfg](tla/LockScopeRefinement.stale-destination.counterexample.cfg)
-- [LockScopeRefinement.unretained-input.counterexample.cfg](tla/LockScopeRefinement.unretained-input.counterexample.cfg)
-- [LockScopeRefinement.wrong-backing-collapse.counterexample.cfg](tla/LockScopeRefinement.wrong-backing-collapse.counterexample.cfg)
-- [NoOverwriteByteRange.counterexample.cfg](tla/NoOverwriteByteRange.counterexample.cfg)
-- [PeRecorderCommit.early-reset.counterexample.cfg](tla/PeRecorderCommit.early-reset.counterexample.cfg)
-- [PeRecorderCommit.parent-before-alias.counterexample.cfg](tla/PeRecorderCommit.parent-before-alias.counterexample.cfg)
-- [PeRecorderCommit.stuck-success.counterexample.cfg](tla/PeRecorderCommit.stuck-success.counterexample.cfg)
-- [PeRecorderScalarProjection.category.counterexample.cfg](tla/PeRecorderScalarProjection.category.counterexample.cfg)
-- [PeRecorderScalarProjection.duplicate.counterexample.cfg](tla/PeRecorderScalarProjection.duplicate.counterexample.cfg)
-- [PeRecorderScalarProjection.key.counterexample.cfg](tla/PeRecorderScalarProjection.key.counterexample.cfg)
-- [PeRecorderScalarProjection.missing.counterexample.cfg](tla/PeRecorderScalarProjection.missing.counterexample.cfg)
-- [PeRecorderScalarProjection.no-token.counterexample.cfg](tla/PeRecorderScalarProjection.no-token.counterexample.cfg)
-- [PeRecorderScalarProjection.record-ordinal.counterexample.cfg](tla/PeRecorderScalarProjection.record-ordinal.counterexample.cfg)
-- [PeRecorderScalarProjection.source-ordinal.counterexample.cfg](tla/PeRecorderScalarProjection.source-ordinal.counterexample.cfg)
-- [PeRecorderScalarProjection.value.counterexample.cfg](tla/PeRecorderScalarProjection.value.counterexample.cfg)
-- [PeRecorderSemanticProjection.aba.counterexample.cfg](tla/PeRecorderSemanticProjection.aba.counterexample.cfg)
-- [PeRecorderSemanticProjection.bridge-retry.counterexample.cfg](tla/PeRecorderSemanticProjection.bridge-retry.counterexample.cfg)
-- [PeRecorderSemanticProjection.capture-retract.counterexample.cfg](tla/PeRecorderSemanticProjection.capture-retract.counterexample.cfg)
-- [PeRecorderSemanticProjection.missing-range.counterexample.cfg](tla/PeRecorderSemanticProjection.missing-range.counterexample.cfg)
-- [PeRecorderSemanticProjection.missing-source.counterexample.cfg](tla/PeRecorderSemanticProjection.missing-source.counterexample.cfg)
-- [PeRecorderSemanticProjection.wrong-identity.counterexample.cfg](tla/PeRecorderSemanticProjection.wrong-identity.counterexample.cfg)
-- [PeRecorderSemanticProjection.wrong-producer.counterexample.cfg](tla/PeRecorderSemanticProjection.wrong-producer.counterexample.cfg)
-- [PeRecorderSemanticProjection.wrong-record.counterexample.cfg](tla/PeRecorderSemanticProjection.wrong-record.counterexample.cfg)
-- [PeRecorderSemanticProjection.wrong-source.counterexample.cfg](tla/PeRecorderSemanticProjection.wrong-source.counterexample.cfg)
-- [PeRecorderSemanticProjection.wrong-value.counterexample.cfg](tla/PeRecorderSemanticProjection.wrong-value.counterexample.cfg)
-- [PeRecorderSettlement.bridge-retry.counterexample.cfg](tla/PeRecorderSettlement.bridge-retry.counterexample.cfg)
-- [PeRecorderSettlement.capacity-pre-consume.counterexample.cfg](tla/PeRecorderSettlement.capacity-pre-consume.counterexample.cfg)
-- [PeRecorderSettlement.capture-retract.counterexample.cfg](tla/PeRecorderSettlement.capture-retract.counterexample.cfg)
-- [PeRecorderSettlement.early-reset.counterexample.cfg](tla/PeRecorderSettlement.early-reset.counterexample.cfg)
-- [PeRecorderTransition.accepted-witness.counterexample.cfg](tla/PeRecorderTransition.accepted-witness.counterexample.cfg)
-- [PeRecorderTransition.consume-witness.counterexample.cfg](tla/PeRecorderTransition.consume-witness.counterexample.cfg)
-- [PeRecorderTransition.counterexample.cfg](tla/PeRecorderTransition.counterexample.cfg)
-- [PeRecorderTransition.prior-pending.counterexample.cfg](tla/PeRecorderTransition.prior-pending.counterexample.cfg)
-- [PeRecorderTransition.stale.counterexample.cfg](tla/PeRecorderTransition.stale.counterexample.cfg)
-- [PeStateBlockTransaction.lost-duplicate.counterexample.cfg](tla/PeStateBlockTransaction.lost-duplicate.counterexample.cfg)
-- [PeStateBlockTransaction.no-poison.counterexample.cfg](tla/PeStateBlockTransaction.no-poison.counterexample.cfg)
-- [PeStateBlockTransaction.no-release.counterexample.cfg](tla/PeStateBlockTransaction.no-release.counterexample.cfg)
-- [PeStateBlockTransaction.poison-leak.counterexample.cfg](tla/PeStateBlockTransaction.poison-leak.counterexample.cfg)
-- [PeStateBlockTransaction.stale-capability.counterexample.cfg](tla/PeStateBlockTransaction.stale-capability.counterexample.cfg)
-- [PeStateBlockTransaction.stale-open.counterexample.cfg](tla/PeStateBlockTransaction.stale-open.counterexample.cfg)
-- [PeStateBlockValues.failed-capture.counterexample.cfg](tla/PeStateBlockValues.failed-capture.counterexample.cfg)
-- [PeStateBlockValues.mutable-tracked.counterexample.cfg](tla/PeStateBlockValues.mutable-tracked.counterexample.cfg)
-- [PeStateBlockValues.stale-apply.counterexample.cfg](tla/PeStateBlockValues.stale-apply.counterexample.cfg)
-- [ProducerMarkReclaim.capture.counterexample.cfg](tla/ProducerMarkReclaim.capture.counterexample.cfg)
-- [ProducerMarkReclaim.counterexample.cfg](tla/ProducerMarkReclaim.counterexample.cfg)
-- [ProducerMarkReclaim.restamp.counterexample.cfg](tla/ProducerMarkReclaim.restamp.counterexample.cfg)
-- [PsoSlotPublication.counterexample.cfg](tla/PsoSlotPublication.counterexample.cfg)
-- [QueryCoveredPending.early-request.counterexample.cfg](tla/QueryCoveredPending.early-request.counterexample.cfg)
-- [QueryCoveredPending.early-wake.counterexample.cfg](tla/QueryCoveredPending.early-wake.counterexample.cfg)
-- [QueryCoveredPending.identity.counterexample.cfg](tla/QueryCoveredPending.identity.counterexample.cfg)
-- [QueryCoveredPending.terminal.counterexample.cfg](tla/QueryCoveredPending.terminal.counterexample.cfg)
-- [QueryCoveredPending.upload.counterexample.cfg](tla/QueryCoveredPending.upload.counterexample.cfg)
-- [QueryInitializerFence.capacity.counterexample.cfg](tla/QueryInitializerFence.capacity.counterexample.cfg)
-- [QueryInitializerFence.ignore-upload.counterexample.cfg](tla/QueryInitializerFence.ignore-upload.counterexample.cfg)
-- [QueryInitializerFence.signal-only.counterexample.cfg](tla/QueryInitializerFence.signal-only.counterexample.cfg)
-- [QueryOcclusionResults.missing-failure.counterexample.cfg](tla/QueryOcclusionResults.missing-failure.counterexample.cfg)
-- [QueryOcclusionResults.read-before-fence.counterexample.cfg](tla/QueryOcclusionResults.read-before-fence.counterexample.cfg)
-- [QueryOcclusionResults.stale-redirect.counterexample.cfg](tla/QueryOcclusionResults.stale-redirect.counterexample.cfg)
-- [QueryPublicationFence.drop-request.counterexample.cfg](tla/QueryPublicationFence.drop-request.counterexample.cfg)
-- [QueryPublicationFence.early-completion.counterexample.cfg](tla/QueryPublicationFence.early-completion.counterexample.cfg)
-- [QueryPublicationFence.ignore-failure.counterexample.cfg](tla/QueryPublicationFence.ignore-failure.counterexample.cfg)
-- [QueryPublicationFence.old-issue.counterexample.cfg](tla/QueryPublicationFence.old-issue.counterexample.cfg)
-- [QueryPublicationFence.retire-on-publish.counterexample.cfg](tla/QueryPublicationFence.retire-on-publish.counterexample.cfg)
-- [QueryReplayReceipt.ignore-superseded.counterexample.cfg](tla/QueryReplayReceipt.ignore-superseded.counterexample.cfg)
-- [QueryReplayReceipt.ignore-terminal-reset.counterexample.cfg](tla/QueryReplayReceipt.ignore-terminal-reset.counterexample.cfg)
-- [QueryReplayReceipt.missing-completion.counterexample.cfg](tla/QueryReplayReceipt.missing-completion.counterexample.cfg)
-- [QueryReplayReceipt.missing-gpu-completion.counterexample.cfg](tla/QueryReplayReceipt.missing-gpu-completion.counterexample.cfg)
-- [QueryReplayReceipt.mutable-receipt.counterexample.cfg](tla/QueryReplayReceipt.mutable-receipt.counterexample.cfg)
-- [ResourceLifetime.counterexample.cfg](tla/ResourceLifetime.counterexample.cfg)
-- [SegmentedTransportV1.fallback-after-effect.counterexample.cfg](tla/SegmentedTransportV1.fallback-after-effect.counterexample.cfg)
-- [SegmentedTransportV1.lost-checkpoint.counterexample.cfg](tla/SegmentedTransportV1.lost-checkpoint.counterexample.cfg)
-- [SegmentedTransportV1.missing-wake.counterexample.cfg](tla/SegmentedTransportV1.missing-wake.counterexample.cfg)
-- [SegmentedTransportV1.partial-adoption.counterexample.cfg](tla/SegmentedTransportV1.partial-adoption.counterexample.cfg)
-- [SegmentedTransportV1.partial-ledger.counterexample.cfg](tla/SegmentedTransportV1.partial-ledger.counterexample.cfg)
-- [SegmentedTransportV1.partial-reservation.counterexample.cfg](tla/SegmentedTransportV1.partial-reservation.counterexample.cfg)
-- [StateBlockOrderedReplay.non-fifo.counterexample.cfg](tla/StateBlockOrderedReplay.non-fifo.counterexample.cfg)
-- [TracingBatchTransport.early-publication.counterexample.cfg](tla/TracingBatchTransport.early-publication.counterexample.cfg)
-- [TracingBatchTransport.early-recycle.counterexample.cfg](tla/TracingBatchTransport.early-recycle.counterexample.cfg)
-- [TracingBatchTransport.live-reuse.counterexample.cfg](tla/TracingBatchTransport.live-reuse.counterexample.cfg)
-- [TracingGpuRetirement.early-publication.counterexample.cfg](tla/TracingGpuRetirement.early-publication.counterexample.cfg)
-- [TracingGpuRetirement.early-retire.counterexample.cfg](tla/TracingGpuRetirement.early-retire.counterexample.cfg)
-- [TracingGpuRetirement.early-reuse.counterexample.cfg](tla/TracingGpuRetirement.early-reuse.counterexample.cfg)
-- [TracingGpuRetirement.reader-retire.counterexample.cfg](tla/TracingGpuRetirement.reader-retire.counterexample.cfg)
-- [TracingGpuRetirement.session-reuse.counterexample.cfg](tla/TracingGpuRetirement.session-reuse.counterexample.cfg)
-- [TracingGpuRetirement.stale-ticket.counterexample.cfg](tla/TracingGpuRetirement.stale-ticket.counterexample.cfg)
-- [TracingSessionLifecycle.append-after-seal.counterexample.cfg](tla/TracingSessionLifecycle.append-after-seal.counterexample.cfg)
-- [TracingSessionLifecycle.late-admission.counterexample.cfg](tla/TracingSessionLifecycle.late-admission.counterexample.cfg)
-- [TracingSessionLifecycle.premature-seal.counterexample.cfg](tla/TracingSessionLifecycle.premature-seal.counterexample.cfg)
-- [TracingSessionLifecycle.reuse-before-quiescence.counterexample.cfg](tla/TracingSessionLifecycle.reuse-before-quiescence.counterexample.cfg)
-- [TracingSessionLifecycle.stale-generation.counterexample.cfg](tla/TracingSessionLifecycle.stale-generation.counterexample.cfg)
+Every counterexample configuration declared in `scripts/check/verify_tla.sh`
+(153 total) must fail at its named runner predicate, rather than merely return
+a nonzero process status. `ResourceLifetime` additionally requires the
+historical staged-upload/destroy/free trace. A negative control turning green
+is a verification failure. `scripts/check/verify_tla.sh` is the single
+authoritative manifest checked against disk on every run.
 
 ## Execution and evidence limits
 

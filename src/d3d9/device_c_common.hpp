@@ -515,7 +515,6 @@ struct D9CBuffer {
   D9CBufferDesc desc{};
   bool lastLockReadOnly = false;
   bool sharedOpened = false;
-  bool everDirectMapped = false;
   uint32_t lastLockOffset = 0;
   uint32_t lastLockSize = 0;
   uint32_t lastLockFlags = 0;

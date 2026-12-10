@@ -440,12 +440,10 @@ private:
   core::Handle activeDs_{};
 
   void* ensureIntraCbFenceRaw() noexcept;
-  void waitIntraCbFenceRender(void* enc) noexcept;
   void waitIntraCbFenceRenderPlan(void* enc, const CbBarrierPlan& plan) noexcept;
   void waitMetal4RenderBarrierPlan(void* enc4, const CbBarrierPlan& plan) noexcept;
   void waitMetal4ComputeBarrierPlan(void* comp4, const CbBarrierPlan& plan) noexcept;
   void updateIntraCbFenceRender(void* enc) noexcept;
-  void waitIntraCbFenceBlit(void* blit) noexcept;
   void waitIntraCbFenceBlitPlan(void* blit, const CbBarrierPlan& plan) noexcept;
   void updateIntraCbFenceBlit(void* blit) noexcept;
   void resetIntraCbHazardState() noexcept {

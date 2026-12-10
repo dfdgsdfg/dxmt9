@@ -438,6 +438,7 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
             if (ringLow) {
               freeLow4GB(ringLow);
             }
+#if !defined(_WIN32)
             if constexpr (sizeof(void*) == 8u) {
               void* fallbackMem = nullptr;
               if (::posix_memalign(&fallbackMem, kPageAlign, ringBytes) == 0 && fallbackMem) {
@@ -447,6 +448,7 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
                     fallbackMem, [](void* p) noexcept { std::free(p); });
               }
             }
+#endif
           }
           if (rawHdr && ringMemOwner) {
             rawHdr->capacity = D9CSharedUploadRingStorage::kDefaultCapacity;
@@ -492,15 +494,17 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
             if (cmdLow) {
               freeLow4GB(cmdLow);
             }
+#if !defined(_WIN32)
             if constexpr (sizeof(void*) == 8u) {
               void* alignedPtr = nullptr;
-              if (posix_memalign(&alignedPtr, 16384u, cmdRingBytes) == 0 && alignedPtr) {
+              if (::posix_memalign(&alignedPtr, 16384u, cmdRingBytes) == 0 && alignedPtr) {
                 std::memset(alignedPtr, 0, sizeof(D9CSharedCommandRingHeader));
                 rawCmdHdr = static_cast<D9CSharedCommandRingHeader*>(alignedPtr);
                 cmdMemOwner = std::shared_ptr<void>(
                     alignedPtr, [](void* p) noexcept { std::free(p); });
               }
             }
+#endif
           }
           if (rawCmdHdr && cmdMemOwner) {
             rawCmdHdr->slotCount = D9C_SHARED_COMMAND_RING_SLOTS;
