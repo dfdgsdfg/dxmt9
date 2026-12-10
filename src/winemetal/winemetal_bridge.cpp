@@ -10,6 +10,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <winternl.h>
+#include <atomic>
 #include <cstdarg>
 #include <cstdint>
 #include <cwchar>
@@ -116,6 +117,7 @@ enum class BridgeDetail : std::size_t {
 
 struct BridgeState {
   std::once_flag initialized;
+  std::atomic<bool> ready{false};
   const WCHAR* module_name = nullptr;
   BridgeLocatorMode locator_mode = BridgeLocatorMode::AppLocal;
   HMODULE ntdll = nullptr;
@@ -966,7 +968,13 @@ void initializeWinemetalUnixBridge() {
 }
 
 NTSTATUS ensureBridgeReady(BridgeState& state, void (*initializer)()) {
-  std::call_once(state.initialized, initializer);
+  if (state.ready.load(std::memory_order_acquire)) [[likely]] {
+    return state.status;
+  }
+  std::call_once(state.initialized, [&]() {
+    initializer();
+    state.ready.store(true, std::memory_order_release);
+  });
   return state.status;
 }
 

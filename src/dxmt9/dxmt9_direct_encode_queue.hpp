@@ -4,10 +4,11 @@
 #include "dxmt9_direct_wire_storage.hpp"
 #include "dxmt9/device_c.h"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
-#include <map>
+#include <deque>
 #include <memory>
 #include <variant>
 
@@ -165,6 +166,12 @@ public:
   std::uint64_t encodedOrdinalFast() const noexcept {
     return encodedOrdinalAtomic_.load(std::memory_order_acquire);
   }
+  std::uint64_t completedSeqIdFast() const noexcept {
+    return completedSeqAtomic_.load(std::memory_order_acquire);
+  }
+  std::uint64_t presentCompletedSeqIdFast() const noexcept {
+    return presentCompletedSeqAtomic_.load(std::memory_order_acquire);
+  }
   bool isStoppedOrFailStoppedFast() const noexcept {
     return stoppedAtomic_.load(std::memory_order_acquire) ||
         failStopAtomic_.load(std::memory_order_acquire);
@@ -192,9 +199,14 @@ private:
   std::atomic<std::uint64_t> lastAdmittedOrdinalAtomic_{0};
   std::atomic<std::uint64_t> encodedOrdinalAtomic_{0};
   std::atomic<std::uint64_t> completedSeqAtomic_{0};
+  std::atomic<std::uint64_t> presentCompletedSeqAtomic_{0};
   std::atomic<std::uint64_t> committedSeqAtomic_{0};
   std::atomic<std::uint64_t> flushThroughSeqAtomic_{0};
+  std::atomic<std::size_t> queuedItemsAtomic_{0};
+  std::atomic<std::size_t> queuedBytesAtomic_{0};
   std::atomic<std::uint32_t> deviceEpochAtomic_{0};
+  std::atomic<bool> flushRequestedAtomic_{false};
+  std::atomic<bool> consumerWaitingAtomic_{false};
   std::atomic<bool> failStopAtomic_{false};
   std::atomic<bool> stoppedAtomic_{false};
   std::mutex ingestCallbackMutex_;
@@ -204,7 +216,7 @@ private:
   std::shared_ptr<void> sharedProgressOwner_;
   D9CSharedQueueProgress* sharedProgress_ = nullptr;
   DirectQueueProgress progress_;
-  std::map<std::uint64_t, DirectWireCompletionRecord> pending_;
+  std::deque<DirectWireCompletionRecord> pending_;
 };
 
 } // namespace dxmt9::direct_wire

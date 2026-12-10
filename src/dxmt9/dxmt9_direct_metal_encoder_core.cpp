@@ -356,13 +356,16 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
           ++result.openedPasses;
         }
         std::span<const std::byte> vertex, index;
-        for (unsigned section = 0; section < draw.sectionCount; ++section) {
-          const auto desc = load<D9CCommandChunkWireSectionDesc>(payload.data() +
-              draw.sectionTableOffset + section * sizeof(D9CCommandChunkWireSectionDesc));
-          if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA)
-            vertex = payload.subspan(desc.payloadOffset, desc.byteSize);
-          if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA)
-            index = payload.subspan(desc.payloadOffset, desc.byteSize);
+        if (record.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
+            record.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) {
+          for (unsigned section = 0; section < draw.sectionCount; ++section) {
+            const auto desc = load<D9CCommandChunkWireSectionDesc>(payload.data() +
+                draw.sectionTableOffset + section * sizeof(D9CCommandChunkWireSectionDesc));
+            if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA)
+              vertex = payload.subspan(desc.payloadOffset, desc.byteSize);
+            else if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA)
+              index = payload.subspan(desc.payloadOffset, desc.byteSize);
+          }
         }
         if (!ops.flushDirtyBindingsAndDraw(state_, record.type, draw, chunk.handles,
             chunk.bufferSnapshots, vertex, index)) return fail();

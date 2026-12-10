@@ -488,8 +488,19 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
             rawCmdHdr = static_cast<D9CSharedCommandRingHeader*>(cmdLow.ptr);
             cmdMemOwner = std::shared_ptr<void>(
                 cmdLow.ptr, [cmdLow](void*) noexcept { freeLow4GB(cmdLow); });
-          } else if (cmdLow) {
-            freeLow4GB(cmdLow);
+          } else {
+            if (cmdLow) {
+              freeLow4GB(cmdLow);
+            }
+            if constexpr (sizeof(void*) == 8u) {
+              void* alignedPtr = nullptr;
+              if (posix_memalign(&alignedPtr, 16384u, cmdRingBytes) == 0 && alignedPtr) {
+                std::memset(alignedPtr, 0, sizeof(D9CSharedCommandRingHeader));
+                rawCmdHdr = static_cast<D9CSharedCommandRingHeader*>(alignedPtr);
+                cmdMemOwner = std::shared_ptr<void>(
+                    alignedPtr, [](void* p) noexcept { std::free(p); });
+              }
+            }
           }
           if (rawCmdHdr && cmdMemOwner) {
             rawCmdHdr->slotCount = D9C_SHARED_COMMAND_RING_SLOTS;
@@ -527,39 +538,29 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
     draw.resolveVertexShader = [](void* ctx, core::Handle h, core::ShaderRef& out) noexcept {
       if (!h) { out = {}; return true; }
       auto* owner = static_cast<D9CDevice*>(ctx);
-      std::lock_guard lock(owner->directMetadataMutex);
-      const auto it = owner->directShaders.find(h.value);
-      if (it == owner->directShaders.end()) return false;
-      out = it->second->ref;
+      auto* shader = owner->directShaders.findLockFree(h.value);
+      if (!shader) return false;
+      out = shader->ref;
       return true;
     };
     draw.resolvePixelShader = draw.resolveVertexShader;
     draw.resolveVertexDecl = [](void* ctx, core::Handle h, core::VertexDeclSnapshot& out) noexcept {
       if (!h) { out = {}; return true; }
       auto* owner = static_cast<D9CDevice*>(ctx);
-      std::lock_guard lock(owner->directMetadataMutex);
-      const auto it = owner->directVertexDecls.find(h.value);
-      if (it == owner->directVertexDecls.end()) return false;
-      const auto& elements = it->second->elements;
+      auto* decl = owner->directVertexDecls.findLockFree(h.value);
+      if (!decl) return false;
+      const auto& elements = decl->elements;
       if (elements.size() > core::kMaxVertexElements) return false;
       out.elements.assign(elements);
       return true;
     };
     draw.resolveIndexType = [](void* ctx, core::Handle h, core::IndexType& out) noexcept {
       auto* owner = static_cast<D9CDevice*>(ctx);
-      std::lock_guard lock(owner->directMetadataMutex);
-      const auto it = owner->directIndexTypes.find(h.value);
-      if (it == owner->directIndexTypes.end()) return false;
-      out = it->second;
-      return true;
+      return owner->directIndexTypes.findLockFree(h.value, out);
     };
     draw.resolveTextureLod = [](void* ctx, core::Handle h, std::uint32_t& out) noexcept {
       auto* owner = static_cast<D9CDevice*>(ctx);
-      std::lock_guard lock(owner->directMetadataMutex);
-      const auto it = owner->directTextureLods.find(h.value);
-      if (it == owner->directTextureLods.end()) return false;
-      out = it->second;
-      return true;
+      return owner->directTextureLods.findLockFree(h.value, out);
     };
     draw.metadataEpoch = [](void* ctx) noexcept {
       auto* owner = static_cast<const D9CDevice*>(ctx);
@@ -569,22 +570,15 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
     query.userdata = d;
     query.isOcclusionQuery = [](void* ctx, std::uint64_t identity) noexcept -> bool {
       auto* owner = static_cast<D9CDevice*>(ctx);
-      std::lock_guard lock(owner->directMetadataMutex);
-      const auto it = owner->directQueries.find(identity);
-      return it != owner->directQueries.end() && it->second && it->second->obj &&
-          it->second->obj->type() == core::QueryType::Occlusion;
+      auto* q = owner->directQueries.findLockFree(identity);
+      return q && q->obj && q->obj->type() == core::QueryType::Occlusion;
     };
     query.issue = [](void* ctx, std::uint64_t identity, std::uint32_t flags,
         std::uint64_t seq) noexcept {
       direct_wire::DirectQueryIssueOutcome out;
       auto* owner = static_cast<D9CDevice*>(ctx);
-      D9CQuery* q = nullptr;
-      {
-        std::lock_guard lock(owner->directMetadataMutex);
-        const auto it = owner->directQueries.find(identity);
-        if (it == owner->directQueries.end()) return out;
-        q = it->second;
-      }
+      D9CQuery* q = owner->directQueries.findLockFree(identity);
+      if (!q) return out;
       // Ingress retains every referenced wrapper through tail completion.
       if (!q->obj || !q->pollState) return out;
       try {

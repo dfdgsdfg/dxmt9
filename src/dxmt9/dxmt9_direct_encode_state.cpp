@@ -272,29 +272,39 @@ bool DirectEncodeState::applyValidatedSparseSections(std::span<const std::byte> 
     std::span<const DirectWireHandleRef> handles, bool fullSnapshot) {
   DXMT_ASSERT_OWNED_BY(ownership_);
   (void)fullSnapshot;
-  return sparse(payload, handles, true);
+  return sparse<DirectWireHandleRef, true>(payload, handles, true);
 }
 
-template<class HandleEntry>
+template<class HandleEntry, bool Validated>
 bool DirectEncodeState::sparse(std::span<const std::byte> payload,
     std::span<const HandleEntry> handles, bool apply) {
   using D = DirectDirtyMask;
-  if (payload.size() < sizeof(D9CCommandChunkWireDrawHeader)) return false;
+  if constexpr (!Validated) {
+    if (payload.size() < sizeof(D9CCommandChunkWireDrawHeader)) return false;
+  }
   const auto header = load<D9CCommandChunkWireDrawHeader>(payload);
-  const auto tableEnd = std::uint64_t(header.sectionTableOffset) +
-      std::uint64_t(header.sectionCount) * sizeof(D9CCommandChunkWireSectionDesc);
-  if (header.reserved0 || header.sectionCount > D9C_COMMAND_CHUNK_SECTION_COUNT ||
-      header.sectionTableOffset < sizeof(header) || header.sectionTableOffset % 4 ||
-      !fits(payload.size(), header.sectionTableOffset,
-          std::uint64_t(header.sectionCount) * sizeof(D9CCommandChunkWireSectionDesc)) ||
-      header.sectionPayloadOffset < tableEnd || header.sectionPayloadOffset % 4 ||
-      header.sectionPayloadOffset > payload.size()) return false;
+  if constexpr (!Validated) {
+    const auto tableEnd = std::uint64_t(header.sectionTableOffset) +
+        std::uint64_t(header.sectionCount) * sizeof(D9CCommandChunkWireSectionDesc);
+    if (header.reserved0 || header.sectionCount > D9C_COMMAND_CHUNK_SECTION_COUNT ||
+        header.sectionTableOffset < sizeof(header) || header.sectionTableOffset % 4 ||
+        !fits(payload.size(), header.sectionTableOffset,
+            std::uint64_t(header.sectionCount) * sizeof(D9CCommandChunkWireSectionDesc)) ||
+        header.sectionPayloadOffset < tableEnd || header.sectionPayloadOffset % 4 ||
+        header.sectionPayloadOffset > payload.size()) return false;
+  }
   std::uint16_t previousKind = 0;
   std::uint64_t previousEnd = header.sectionPayloadOffset;
+  (void)previousKind;
+  (void)previousEnd;
   auto mark = [&](D bit) { if (apply) stateDirty = stateDirty | bit; };
   auto validHandle = [&](unsigned valid, unsigned index) {
-    return valid <= 1 && (index == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX || index < handles.size()) &&
-        (valid || index == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX);
+    if constexpr (Validated) {
+      return true;
+    } else {
+      return valid <= 1 && (index == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX || index < handles.size()) &&
+          (valid || index == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX);
+    }
   };
   auto handle = [&](unsigned index) -> core::Handle {
     if (index == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX) return {};
@@ -304,32 +314,44 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
   for (unsigned section = 0; section < header.sectionCount; ++section) {
     const auto desc = load<D9CCommandChunkWireSectionDesc>(payload,
         header.sectionTableOffset + section * sizeof(D9CCommandChunkWireSectionDesc));
-    const auto* rule = d3d9::sectionRule(desc.kind);
-    if (!rule || desc.kind <= previousKind || desc.elementSize != rule->elementSize ||
-        desc.count > rule->maxCount || !desc.count || desc.payloadOffset < previousEnd ||
-        desc.payloadOffset % rule->payloadAlignment ||
-        !fits(payload.size(), desc.payloadOffset, desc.byteSize)) return false;
-    previousKind = desc.kind;
-    previousEnd = std::uint64_t(desc.payloadOffset) + desc.byteSize;
+    if constexpr (!Validated) {
+      const auto* rule = d3d9::sectionRule(desc.kind);
+      if (!rule || desc.kind <= previousKind || desc.elementSize != rule->elementSize ||
+          desc.count > rule->maxCount || !desc.count || desc.payloadOffset < previousEnd ||
+          desc.payloadOffset % rule->payloadAlignment ||
+          !fits(payload.size(), desc.payloadOffset, desc.byteSize)) return false;
+      previousKind = desc.kind;
+      previousEnd = std::uint64_t(desc.payloadOffset) + desc.byteSize;
+    }
     const auto bytes = payload.subspan(desc.payloadOffset, desc.byteSize);
-    if (rule->ruleFlags & d3d9::SectionRuleConstantRange) {
-      if (bytes.size() < sizeof(D9CCommandChunkWireConstantRange) ||
-          load<D9CCommandChunkWireConstantRange>(bytes).registerCount != desc.count ||
-          !constants(desc.kind - D9C_COMMAND_CHUNK_SECTION_VS_CONST_F, bytes, apply)) return false;
+    if (desc.kind >= D9C_COMMAND_CHUNK_SECTION_VS_CONST_F &&
+        desc.kind <= D9C_COMMAND_CHUNK_SECTION_PS_CONST_B) {
+      if constexpr (!Validated) {
+        if (bytes.size() < sizeof(D9CCommandChunkWireConstantRange) ||
+            load<D9CCommandChunkWireConstantRange>(bytes).registerCount != desc.count)
+          return false;
+      }
+      if (!constants(desc.kind - D9C_COMMAND_CHUNK_SECTION_VS_CONST_F, bytes, apply)) return false;
       continue;
     }
-    if (desc.byteSize != std::uint64_t(desc.count) * desc.elementSize) return false;
-    if (rule->ruleFlags & d3d9::SectionRuleRawBytes) continue;
+    if constexpr (!Validated) {
+      if (desc.byteSize != std::uint64_t(desc.count) * desc.elementSize) return false;
+    }
+    if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA ||
+        desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA) continue;
     std::uint32_t previousSlot = 0;
+    (void)previousSlot;
     for (unsigned i = 0; i < desc.count; ++i) {
       const auto element = bytes.subspan(i * desc.elementSize, desc.elementSize);
-      // Canonical slot sections must be strictly ordered, not duplicate writes.
-      const bool ordered = desc.kind == 2 || desc.kind == 3 || desc.kind == 4 ||
-          desc.kind == 7 || desc.kind == 12 || desc.kind == 16 || desc.kind == 17;
-      if (ordered) {
-        auto slot = load<std::uint32_t>(element);
-        if (i && slot <= previousSlot) return false;
-        previousSlot = slot;
+      if constexpr (!Validated) {
+        // Canonical slot sections must be strictly ordered, not duplicate writes.
+        const bool ordered = desc.kind == 2 || desc.kind == 3 || desc.kind == 4 ||
+            desc.kind == 7 || desc.kind == 12 || desc.kind == 16 || desc.kind == 17;
+        if (ordered) {
+          auto slot = load<std::uint32_t>(element);
+          if (i && slot <= previousSlot) return false;
+          previousSlot = slot;
+        }
       }
       switch (desc.kind) {
         case D9C_COMMAND_CHUNK_SECTION_RENDER_STATE: {

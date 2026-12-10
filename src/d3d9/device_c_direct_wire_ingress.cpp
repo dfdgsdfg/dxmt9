@@ -558,9 +558,26 @@ core::Handle directProject(std::uint32_t kind, void* object) noexcept {
     auto* wrapper = static_cast<D9CBuffer*>(object);
     return wrapper->obj ? wrapper->obj->handle() : core::Handle{};
   }
+  case D9C_CHUNK_HANDLE_KIND_SHADER: {
+    auto* wrapper = static_cast<D9CShader*>(object);
+    return core::Handle{wrapper->denseId != 0u
+                            ? wrapper->denseId
+                            : static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(object))};
+  }
+  case D9C_CHUNK_HANDLE_KIND_VERTEX_DECL: {
+    auto* wrapper = static_cast<D9CVertexDecl*>(object);
+    return core::Handle{wrapper->denseId != 0u
+                            ? wrapper->denseId
+                            : static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(object))};
+  }
+  case D9C_CHUNK_HANDLE_KIND_QUERY: {
+    auto* wrapper = static_cast<D9CQuery*>(object);
+    return core::Handle{wrapper->denseId != 0u
+                            ? wrapper->denseId
+                            : static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(object))};
+  }
   default:
-    // These wrappers have no core arena handle. Keep their retained Unix
-    // identity available to the decoder, never a PE or borrowed wire pointer.
+    // Fallback for any unknown wrapper kind.
     return core::Handle{reinterpret_cast<std::uintptr_t>(object)};
   }
 }
@@ -749,7 +766,7 @@ std::int32_t commitDirectWireChunk(D9CDevice* device, const D9CCommandChunk& chu
       [&](auto& owned, auto& queryIssues, auto& touchedSlots) {
         const auto status = captureValidatedView(view, device->wireObjects,
             directHooks(device), &pool, owned, queryIssues, nullptr,
-            &device->warmPinCache, queue.progress().completedSeqId, &touchedSlots);
+            &device->warmPinCache, queue.completedSeqIdFast(), &touchedSlots);
         if (status != DirectWireIngressStatus::Accepted) return status;
         if (hasUploads && !prepareInStreamUploadsForChunk(device, view, owned)) {
           return DirectWireIngressStatus::InvalidWire;
@@ -758,7 +775,7 @@ std::int32_t commitDirectWireChunk(D9CDevice* device, const D9CCommandChunk& chu
       },
       &device->warmPinCache, &observedPresentOrd);
   if (hr == core::D3D_OK && observedPresentOrd != 0u) {
-    device->warmPinCache.sweepIdle(queue.progress().completedSeqId, 2u);
+    device->warmPinCache.sweepIdle(queue.completedSeqIdFast(), 2u);
   }
   return hr;
 }
@@ -783,7 +800,7 @@ std::int32_t commitDirectWireChunk(D9CDevice* device,
       [&](auto& owned, auto& queryIssues, auto& touchedSlots) {
         const auto status = captureValidatedView(view, device->wireObjects,
             directHooks(device), &pool, owned, queryIssues, nullptr,
-            &device->warmPinCache, queue.progress().completedSeqId, &touchedSlots);
+            &device->warmPinCache, queue.completedSeqIdFast(), &touchedSlots);
         if (status != DirectWireIngressStatus::Accepted) return status;
         if (hasUploads && !prepareInStreamUploadsForChunk(device, view, owned)) {
           return DirectWireIngressStatus::InvalidWire;
@@ -792,7 +809,7 @@ std::int32_t commitDirectWireChunk(D9CDevice* device,
       },
       &device->warmPinCache, &observedPresentOrd);
   if (hr == core::D3D_OK && observedPresentOrd != 0u) {
-    device->warmPinCache.sweepIdle(queue.progress().completedSeqId, 2u);
+    device->warmPinCache.sweepIdle(queue.completedSeqIdFast(), 2u);
   }
   return hr;
 }
@@ -931,7 +948,7 @@ std::int32_t ingestPendingSharedCommandSlots(
           const auto status = captureValidatedView(
               view, device->wireObjects, directHooks(device), nullptr,
               owned, queryIssues, &adopted, &device->warmPinCache,
-              queue.progress().completedSeqId, &touchedSlots);
+              queue.completedSeqIdFast(), &touchedSlots);
           if (status != DirectWireIngressStatus::Accepted) return status;
           if (hasUploadCommit && !prepareInStreamUploadsForChunk(device, view, owned)) {
             return DirectWireIngressStatus::InvalidWire;
@@ -954,7 +971,7 @@ std::int32_t ingestPendingSharedCommandSlots(
     }
     __atomic_store_n(&hdr->consumerSeq, cons + 1u, __ATOMIC_RELEASE);
     if (observedPresentOrd != 0u) {
-      device->warmPinCache.sweepIdle(queue.progress().completedSeqId, 2u);
+      device->warmPinCache.sweepIdle(queue.completedSeqIdFast(), 2u);
     }
     if (outPresentOrdinal && slotPresentOrdinal != 0u) {
       *outPresentOrdinal = slotPresentOrdinal;
@@ -1054,7 +1071,7 @@ std::int32_t commitDirectWireSharedCommandSlot(
         const auto status = captureValidatedView(
             view, device->wireObjects, directHooks(device), nullptr,
             owned, queryIssues, &adopted, &device->warmPinCache,
-            queue.progress().completedSeqId, &touchedSlots);
+            queue.completedSeqIdFast(), &touchedSlots);
         if (status != DirectWireIngressStatus::Accepted) return status;
         if ((hasUploadCommit || hasUploadCommitRecord(view)) &&
             !prepareInStreamUploadsForChunk(device, view, owned)) {
@@ -1072,7 +1089,7 @@ std::int32_t commitDirectWireSharedCommandSlot(
       },
       &device->warmPinCache, &observedPresentOrd);
   if (hr == core::D3D_OK && observedPresentOrd != 0u) {
-    device->warmPinCache.sweepIdle(queue.progress().completedSeqId, 2u);
+    device->warmPinCache.sweepIdle(queue.completedSeqIdFast(), 2u);
   }
   return hr;
 }

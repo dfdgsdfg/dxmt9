@@ -126,7 +126,7 @@ struct DirectEncodeState {
   bool applyConstantRecord(std::uint32_t recordType, std::span<const std::byte> payload);
 
  private:
-  template<class HandleEntry>
+  template<class HandleEntry, bool Validated = false>
   bool sparse(std::span<const std::byte>, std::span<const HandleEntry>, bool apply);
   bool constants(unsigned bank, std::span<const std::byte>, bool apply);
   [[no_unique_address]] core::ThreadOwnershipToken ownership_{core::deferThreadOwnership};

@@ -47,10 +47,36 @@ std::uint32_t allocateWireRegistryId() {
 WireObjectRegistry::WireObjectRegistry()
     : registryId_(allocateWireRegistryId()) {}
 
-bool WireObjectRegistry::identityMatches(const Slot& slot, std::uint32_t kind,
-                                         std::uint32_t generation) {
-  return !slot.retired && slot.object != nullptr && slot.kind == kind &&
-         slot.generation == generation && generation != 0u;
+WireObjectRegistry::~WireObjectRegistry() {
+  for (auto& p : pages_) {
+    delete p.load(std::memory_order_relaxed);
+  }
+}
+
+bool WireObjectRegistry::identityMatchesLocked(const Slot& slot,
+                                               std::uint32_t kind,
+                                               std::uint32_t generation) noexcept {
+  if (generation == 0u || kind > D9C_CHUNK_HANDLE_KIND_QUERY) return false;
+  const std::uint64_t expected = packMeta(kind, generation, true, false);
+  return slot.meta.load(std::memory_order_relaxed) == expected &&
+         slot.object.load(std::memory_order_relaxed) != nullptr;
+}
+
+bool WireObjectRegistry::readVerifiedObjectLockFree(
+    const Slot& slot, std::uint32_t kind, std::uint32_t generation,
+    void*& outObject) noexcept {
+  if (generation == 0u || kind > D9C_CHUNK_HANDLE_KIND_QUERY) return false;
+  const std::uint64_t expected = packMeta(kind, generation, true, false);
+  if (slot.meta.load(std::memory_order_acquire) != expected) {
+    return false;
+  }
+  void* obj = slot.object.load(std::memory_order_relaxed);
+  std::atomic_thread_fence(std::memory_order_acquire);
+  if (slot.meta.load(std::memory_order_relaxed) != expected || !obj) {
+    return false;
+  }
+  outObject = obj;
+  return true;
 }
 
 D9CWireObjectIdentity WireObjectRegistry::insert(std::uint32_t kind,
@@ -68,23 +94,39 @@ D9CWireObjectIdentity WireObjectRegistry::insert(std::uint32_t kind,
     slotIndex = freeSlots_.back();
     freeSlots_.pop_back();
   } else {
-    if (slots_.size() >= std::numeric_limits<std::uint32_t>::max()) {
+    if (nextSlot_ >= kMaxPages * kPageSize) {
       return {};
     }
-    slotIndex = static_cast<std::uint32_t>(slots_.size());
-    slots_.push_back({});
+    slotIndex = nextSlot_++;
   }
 
-  auto& slot = slots_[static_cast<std::size_t>(slotIndex)];
-  if (slot.retired || slot.object || slot.generation == 0u) {
+  const std::size_t pageIdx = static_cast<std::size_t>(slotIndex) >> kPageShift;
+  SlotPage* page = pages_[pageIdx].load(std::memory_order_relaxed);
+  if (!page) {
+    page = new (std::nothrow) SlotPage();
+    if (!page) {
+      return {};
+    }
+    pages_[pageIdx].store(page, std::memory_order_release);
+  }
+
+  auto& slot = page->slots[slotIndex & kPageMask];
+  const std::uint64_t curMeta = slot.meta.load(std::memory_order_relaxed);
+  const bool retired = (curMeta & kMetaRetiredBit) != 0u;
+  const bool occupied = (curMeta & kMetaOccupiedBit) != 0u;
+  const std::uint32_t generation = static_cast<std::uint32_t>(curMeta & 0xffffffffu);
+  if (retired || occupied || generation == 0u ||
+      slot.object.load(std::memory_order_relaxed) != nullptr) {
     return {};
   }
-  slot.object = object;
-  slot.kind = kind;
+
+  slot.object.store(object, std::memory_order_relaxed);
+  slot.meta.store(packMeta(kind, generation, true, false),
+                  std::memory_order_release);
   ++activeCount_;
   return D9CWireObjectIdentity{
       .kind = kind,
-      .generation = slot.generation,
+      .generation = generation,
       .objectId = (static_cast<std::uint64_t>(registryId_) << 32u) |
                   (static_cast<std::uint64_t>(slotIndex) + 1u),
   };
@@ -101,18 +143,19 @@ bool WireObjectRegistry::erase(const D9CWireObjectIdentity& identity,
 
   std::lock_guard lock(mutex_);
   auto* slot = findLocked(identity.objectId);
-  if (!slot || !identityMatches(*slot, identity.kind, identity.generation) ||
-      slot->object != object) {
+  if (!slot ||
+      !identityMatchesLocked(*slot, identity.kind, identity.generation) ||
+      slot->object.load(std::memory_order_relaxed) != object) {
     return false;
   }
 
-  slot->object = nullptr;
-  slot->kind = 0u;
+  const auto advance = advanceGeneration(identity.generation);
+  // Publish unoccupied + bumped generation BEFORE clearing object pointer.
+  slot->meta.store(packMeta(0u, advance.generation, false, advance.retired),
+                   std::memory_order_release);
+  slot->object.store(nullptr, std::memory_order_relaxed);
   --activeCount_;
-  const auto advance = advanceGeneration(slot->generation);
-  slot->generation = advance.generation;
-  slot->retired = advance.retired;
-  if (!slot->retired) {
+  if (!advance.retired) {
     freeSlots_.push_back(
         static_cast<std::uint32_t>((identity.objectId & 0xffffffffu) - 1u));
   }
@@ -124,10 +167,14 @@ bool WireObjectRegistry::contains(const D9CWireObjectIdentity& identity,
   if (wireRegistryRetainCallbackActive()) {
     return false;
   }
-  std::lock_guard lock(mutex_);
-  const auto* slot = findLocked(identity.objectId);
-  return slot && identityMatches(*slot, identity.kind, identity.generation) &&
-         (!object || slot->object == object);
+  const auto* slot = findLockFree(identity.objectId);
+  void* resolved = nullptr;
+  if (!slot ||
+      !readVerifiedObjectLockFree(*slot, identity.kind, identity.generation,
+                                  resolved)) {
+    return false;
+  }
+  return !object || resolved == object;
 }
 
 bool WireObjectRegistry::resolveBorrowedBatch(
@@ -137,13 +184,15 @@ bool WireObjectRegistry::resolveBorrowedBatch(
   if (wireRegistryRetainCallbackActive() || objects.size() != entries.size()) {
     return false;
   }
-  std::lock_guard lock(mutex_);
   for (std::size_t i = 0; i < entries.size(); ++i) {
-    const auto* slot = findLocked(entries[i].objectId);
-    if (!slot || !identityMatches(*slot, kind, entries[i].generation)) {
+    const auto* slot = findLockFree(entries[i].objectId);
+    void* resolved = nullptr;
+    if (!slot ||
+        !readVerifiedObjectLockFree(*slot, kind, entries[i].generation,
+                                    resolved)) {
       return false;
     }
-    objects[i] = slot->object;
+    objects[i] = resolved;
   }
   return true;
 }
@@ -162,7 +211,8 @@ bool WireObjectRegistry::resolveAndRetain(
   std::lock_guard lock(mutex_);
   for (std::size_t i = 0; i < entries.size(); ++i) {
     const auto* slot = findLocked(entries[i].objectId);
-    if (!slot || !identityMatches(*slot, entries[i].kind, entries[i].generation)) {
+    if (!slot ||
+        !identityMatchesLocked(*slot, entries[i].kind, entries[i].generation)) {
       return false;
     }
   }
@@ -170,7 +220,7 @@ bool WireObjectRegistry::resolveAndRetain(
   WireRegistryRetainCallbackScope callbackScope;
   for (std::size_t i = 0; i < entries.size(); ++i) {
     const auto* slot = findLocked(entries[i].objectId);
-    objects[i] = slot->object;
+    objects[i] = slot->object.load(std::memory_order_relaxed);
     retain(entries[i].kind, objects[i]);
   }
   return true;
@@ -190,17 +240,46 @@ bool WireObjectRegistry::snapshotAndRetainKind(std::uint32_t kind,
       wireRegistryRetainCallbackActive()) return false;
   std::lock_guard lock(mutex_);
   std::vector<RetainedEntry> pending;
-  for (std::size_t i = 0; i < slots_.size(); ++i) {
-    const auto& slot = slots_[i];
-    if (!identityMatches(slot, kind, slot.generation)) continue;
+  for (std::uint32_t i = 0u; i < nextSlot_; ++i) {
+    const SlotPage* page = pages_[i >> kPageShift].load(std::memory_order_relaxed);
+    if (!page) continue;
+    const auto& slot = page->slots[i & kPageMask];
+    const std::uint64_t m = slot.meta.load(std::memory_order_relaxed);
+    if ((m & kMetaRetiredBit) != 0u || (m & kMetaOccupiedBit) == 0u) continue;
+    const std::uint32_t slotKind = static_cast<std::uint32_t>((m >> 32u) & 0xffu);
+    const std::uint32_t slotGen = static_cast<std::uint32_t>(m & 0xffffffffu);
+    void* obj = slot.object.load(std::memory_order_relaxed);
+    if (slotKind != kind || slotGen == 0u || !obj) continue;
     if (pending.size() == limit) return false;
-    pending.push_back({{kind, slot.generation,
-        (std::uint64_t(registryId_) << 32u) | (i + 1u)}, slot.object});
+    pending.push_back({{kind, slotGen,
+        (std::uint64_t(registryId_) << 32u) | (static_cast<std::uint64_t>(i) + 1u)}, obj});
   }
   WireRegistryRetainCallbackScope callbackScope;
   for (const auto& entry : pending) retain(kind, entry.object);
   out = std::move(pending);
   return true;
+}
+
+const WireObjectRegistry::Slot* WireObjectRegistry::findLockFree(
+    std::uint64_t objectId) const noexcept {
+  if (objectId == 0u) {
+    return nullptr;
+  }
+  const auto registryId = static_cast<std::uint32_t>(objectId >> 32u);
+  const auto slotId = static_cast<std::uint32_t>(objectId & 0xffffffffu);
+  if (registryId != registryId_ || slotId == 0u) {
+    return nullptr;
+  }
+  const std::uint32_t slotIndex = slotId - 1u;
+  const std::size_t pageIdx = static_cast<std::size_t>(slotIndex) >> kPageShift;
+  if (pageIdx >= kMaxPages) {
+    return nullptr;
+  }
+  const SlotPage* page = pages_[pageIdx].load(std::memory_order_acquire);
+  if (!page) {
+    return nullptr;
+  }
+  return &page->slots[slotIndex & kPageMask];
 }
 
 const WireObjectRegistry::Slot* WireObjectRegistry::findLocked(
@@ -210,10 +289,17 @@ const WireObjectRegistry::Slot* WireObjectRegistry::findLocked(
   }
   const auto registryId = static_cast<std::uint32_t>(objectId >> 32u);
   const auto slotId = static_cast<std::uint32_t>(objectId & 0xffffffffu);
-  if (registryId != registryId_ || slotId == 0u || slotId > slots_.size()) {
+  if (registryId != registryId_ || slotId == 0u || slotId > nextSlot_) {
     return nullptr;
   }
-  return &slots_[static_cast<std::size_t>(slotId - 1u)];
+  const std::uint32_t slotIndex = slotId - 1u;
+  const SlotPage* page =
+      pages_[static_cast<std::size_t>(slotIndex) >> kPageShift].load(
+          std::memory_order_relaxed);
+  if (!page) {
+    return nullptr;
+  }
+  return &page->slots[slotIndex & kPageMask];
 }
 
 WireObjectRegistry::Slot* WireObjectRegistry::findLocked(

@@ -11,6 +11,7 @@
 // devicec namespace and the D9C* wrapper structs declared below.
 
 #include "device_c_chunk_registry.hpp"
+#include "device_c_dense_table.hpp"
 #include "device_c_warm_pin_cache.hpp"
 #include "../dxmt9/dxmt9_direct_wire_storage.hpp"
 
@@ -221,13 +222,12 @@ struct D9CDevice {
   // Mock upper devices may omit the physical DirectWire queue.
   bool directWireEnabled = false;
   std::unique_ptr<dxmt9::direct_wire::DirectWireSlabPool> directWireSlabPool;
-  std::mutex directMetadataMutex;
   std::atomic<std::uint64_t> directMetadataEpoch{1u};
-  std::unordered_map<std::uint64_t, dxmt9::core::IndexType> directIndexTypes;
-  std::unordered_map<std::uint64_t, std::uint32_t> directTextureLods;
-  std::unordered_map<std::uint64_t, D9CShader*> directShaders;
-  std::unordered_map<std::uint64_t, D9CVertexDecl*> directVertexDecls;
-  std::unordered_map<std::uint64_t, D9CQuery*> directQueries;
+  dxmt9::d3d9::DenseHandleMetadataTable<dxmt9::core::IndexType> directIndexTypes;
+  dxmt9::d3d9::DenseHandleMetadataTable<std::uint32_t> directTextureLods;
+  dxmt9::d3d9::DenseDeviceSlotTable<D9CShader> directShaders;
+  dxmt9::d3d9::DenseDeviceSlotTable<D9CVertexDecl> directVertexDecls;
+  dxmt9::d3d9::DenseDeviceSlotTable<D9CQuery> directQueries;
   dxmt9::d3d9::WireObjectRegistry wireObjects;
   dxmt9::d3d9::DirectWireWarmPinCache warmPinCache;
   // Latched by the one-time PE/unix negotiation. A segmented entry is
@@ -476,8 +476,7 @@ struct D9CTexture {
       wireIdentity = device->wireObjects.insert(
           D9C_CHUNK_HANDLE_KIND_TEXTURE, this);
       if (device->directWireEnabled && obj) {
-        std::lock_guard lock(device->directMetadataMutex);
-        device->directTextureLods[obj->handle().value] = obj->lod();
+        device->directTextureLods.set(obj->handle().value, obj->lod());
         device->directMetadataEpoch.fetch_add(1u, std::memory_order_release);
       }
     }
@@ -485,7 +484,6 @@ struct D9CTexture {
 
   ~D9CTexture() {
     if (device && device->directWireEnabled && obj) {
-      std::lock_guard lock(device->directMetadataMutex);
       device->directTextureLods.erase(obj->handle().value);
       device->directMetadataEpoch.fetch_add(1u, std::memory_order_release);
     }
@@ -537,7 +535,6 @@ struct D9CBuffer {
 
   ~D9CBuffer() {
     if (device && device->directWireEnabled && obj) {
-      std::lock_guard lock(device->directMetadataMutex);
       device->directIndexTypes.erase(obj->handle().value);
       device->directMetadataEpoch.fetch_add(1u, std::memory_order_release);
     }
@@ -587,6 +584,7 @@ struct D9CShader {
   std::vector<uint32_t> bytecodeWords;
   D9CDevice* device = nullptr;
   D9CWireObjectIdentity wireIdentity{};
+  std::uint64_t denseId = 0u;
   std::atomic<uint32_t> refs{1};
 
   explicit D9CShader(D9CDevice* d = nullptr) : device(d) {
@@ -594,17 +592,15 @@ struct D9CShader {
       wireIdentity = device->wireObjects.insert(
           D9C_CHUNK_HANDLE_KIND_SHADER, this);
       if (device->directWireEnabled) {
-        std::lock_guard lock(device->directMetadataMutex);
-        device->directShaders.emplace(reinterpret_cast<std::uintptr_t>(this), this);
+        denseId = device->directShaders.insert(this);
         device->directMetadataEpoch.fetch_add(1u, std::memory_order_release);
       }
     }
   }
 
   ~D9CShader() {
-    if (device && device->directWireEnabled) {
-      std::lock_guard lock(device->directMetadataMutex);
-      device->directShaders.erase(reinterpret_cast<std::uintptr_t>(this));
+    if (device && device->directWireEnabled && denseId != 0u) {
+      device->directShaders.erase(denseId, this);
       device->directMetadataEpoch.fetch_add(1u, std::memory_order_release);
     }
     if (device && wireIdentity.objectId != 0u) {
@@ -618,6 +614,7 @@ struct D9CVertexDecl {
   std::vector<D9CVertexElement> raw;
   D9CDevice* device = nullptr;
   D9CWireObjectIdentity wireIdentity{};
+  std::uint64_t denseId = 0u;
   std::atomic<uint32_t> refs{1};
 
   explicit D9CVertexDecl(D9CDevice* d = nullptr) : device(d) {
@@ -625,17 +622,15 @@ struct D9CVertexDecl {
       wireIdentity = device->wireObjects.insert(
           D9C_CHUNK_HANDLE_KIND_VERTEX_DECL, this);
       if (device->directWireEnabled) {
-        std::lock_guard lock(device->directMetadataMutex);
-        device->directVertexDecls.emplace(reinterpret_cast<std::uintptr_t>(this), this);
+        denseId = device->directVertexDecls.insert(this);
         device->directMetadataEpoch.fetch_add(1u, std::memory_order_release);
       }
     }
   }
 
   ~D9CVertexDecl() {
-    if (device && device->directWireEnabled) {
-      std::lock_guard lock(device->directMetadataMutex);
-      device->directVertexDecls.erase(reinterpret_cast<std::uintptr_t>(this));
+    if (device && device->directWireEnabled && denseId != 0u) {
+      device->directVertexDecls.erase(denseId, this);
       device->directMetadataEpoch.fetch_add(1u, std::memory_order_release);
     }
     if (device && wireIdentity.objectId != 0u) {
@@ -659,6 +654,7 @@ struct D9CQuery {
   std::shared_ptr<dxmt9::core::Query> obj;
   D9CDevice* device{nullptr};
   D9CWireObjectIdentity wireIdentity{};
+  std::uint64_t denseId = 0u;
   std::atomic<uint32_t> refs{1};
   std::shared_ptr<D9CQueryPollState> pollState;
   std::uint32_t sharedSlotIndex = D9C_SHARED_QUERY_INVALID_SLOT;
@@ -683,16 +679,14 @@ struct D9CQuery {
              obj->type() == dxmt9::core::QueryType::Event)) {
           sharedSlotIndex = device->allocSharedQuerySlot();
         }
-        std::lock_guard lock(device->directMetadataMutex);
-        device->directQueries.emplace(reinterpret_cast<std::uintptr_t>(this), this);
+        denseId = device->directQueries.insert(this);
       }
     }
   }
 
   ~D9CQuery() {
-    if (device && device->directWireEnabled) {
-      std::lock_guard lock(device->directMetadataMutex);
-      device->directQueries.erase(reinterpret_cast<std::uintptr_t>(this));
+    if (device && device->directWireEnabled && denseId != 0u) {
+      device->directQueries.erase(denseId, this);
     }
     if (device && sharedSlotIndex != D9C_SHARED_QUERY_INVALID_SLOT) {
       device->releaseSharedQuerySlot(sharedSlotIndex);
