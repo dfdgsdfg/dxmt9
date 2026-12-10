@@ -669,6 +669,12 @@ VmResult evalSsaIrVm(const IrModule& mod,
 
 // --- Companion MSL Synthesis ------------------------------------------------
 
+std::string fmtFloatLiteral(float v) {
+  char buf[32];
+  std::snprintf(buf, sizeof(buf), "%.6ff", v);
+  return std::string(buf);
+}
+
 std::string synthesizeCompanionVsMsl(const IrModule& psIr) {
   std::set<u32> locs;
   for (const auto& in : psIr.inputs) {
@@ -695,10 +701,11 @@ std::string synthesizeCompanionVsMsl(const IrModule& psIr) {
   for (u32 loc : locs) {
     const float k0 = 0.17f * static_cast<float>(loc + 1u);
     const float k1 = 0.23f * static_cast<float>((loc % 5u) + 1u);
+    const float k2 = 0.05f * static_cast<float>(loc);
     out << "  out.u" << loc << " = float4("
-        << "in.uv.x + " << k0 << "f, "
-        << "in.uv.y + " << k1 << "f, "
-        << "0.5f * in.uv.x + 0.5f * in.uv.y + " << (0.05f * loc) << "f, "
+        << "in.uv.x + " << fmtFloatLiteral(k0) << ", "
+        << "in.uv.y + " << fmtFloatLiteral(k1) << ", "
+        << "0.5f * in.uv.x + 0.5f * in.uv.y + " << fmtFloatLiteral(k2) << ", "
         << "1.0f + 0.35f * in.uv.x);\n";
   }
   out << "  return out;\n"
@@ -749,8 +756,8 @@ std::string synthesizeCompanionFsMsl(const IrModule& vsIr, u32& outRtCount) {
     }
     out << "  {\n"
         << "    float4 v = " << valExpr << ";\n"
-        << "    a0 += v * float4(" << w0 << "f, " << (w0 * 0.8f) << "f, " << (w0 * 0.6f) << "f, " << (w0 * 0.4f) << "f);\n"
-        << "    a1 += v.yzwx * float4(" << w1 << "f, " << (w1 * 0.7f) << "f, " << (w1 * 0.5f) << "f, " << (w1 * 0.3f) << "f);\n"
+        << "    a0 += v * float4(" << fmtFloatLiteral(w0) << ", " << fmtFloatLiteral(w0 * 0.8f) << ", " << fmtFloatLiteral(w0 * 0.6f) << ", " << fmtFloatLiteral(w0 * 0.4f) << ");\n"
+        << "    a1 += v.yzwx * float4(" << fmtFloatLiteral(w1) << ", " << fmtFloatLiteral(w1 * 0.7f) << ", " << fmtFloatLiteral(w1 * 0.5f) << ", " << fmtFloatLiteral(w1 * 0.3f) << ");\n"
         << "  }\n";
   }
   out << "  out.color0 = a0;\n"
@@ -1670,6 +1677,10 @@ GateOptions parseArgs(int argc, char** argv) {
   }
   if (opts.dir.empty()) {
     throw std::runtime_error("missing required --dir <path>");
+  }
+  if (opts.agxAudit &&
+      (opts.extractorPath.empty() || opts.pythonPath.empty() || opts.disasmPath.empty())) {
+    throw std::runtime_error("--agx-audit requires --extractor, --python, and --disasm paths");
   }
   return opts;
 }
