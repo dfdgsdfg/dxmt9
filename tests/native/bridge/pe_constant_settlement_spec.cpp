@@ -189,6 +189,36 @@ void emptyTicketIsAccepted() {
         "empty ticket remains accepted");
 }
 
+void sparseDirtyRangeRequiresMergedSpan() {
+  PeConstShadowBlock constants;
+  PeHotStateShadow pendingState;
+  constexpr std::size_t elemBytes = sizeof(float) * 4u;
+  auto& shadow = constants.vsConstF;
+  shadow.values.assign(22u * elemBytes, 0xa5u);
+  shadow.dirtyWords = {};
+  shadow.markDirtyRange(0u, 2u);
+  shadow.markDirtyRange(20u, 22u);
+  shadow.dirtyStart = 0u;
+  shadow.dirtyEnd = 22u;
+  const auto before = snapshot(shadow);
+
+  const auto splitBytes = bytesFor(2u * elemBytes);
+  PeSemanticConstantSettlement splitAttempt(constants, pendingState, pendingState.pendingTicket());
+  check(!splitAttempt.settle(PeSemanticProducerKind::VsFloatConstant, {0u, 2u}, splitBytes),
+        "partial sub-run of sparse dirty range rejects settlement");
+  check(same(shadow, before), "rejected partial sub-run leaves sparse shadow untouched");
+
+  const auto mergedBytes = bytesFor(22u * elemBytes);
+  PeSemanticConstantSettlement mergedAttempt(constants, pendingState, pendingState.pendingTicket());
+  check(mergedAttempt.settle(PeSemanticProducerKind::VsFloatConstant, {0u, 22u}, mergedBytes),
+        "merged [dirtyStart, dirtyEnd) span settles atomically");
+  check(!shadow.dirty() && shadow.dirtyStart == 0u && shadow.dirtyEnd == 0u,
+        "merged settlement clears dirty bounds");
+  check(std::all_of(shadow.dirtyWords.begin(), shadow.dirtyWords.end(),
+                    [](auto word) { return word == 0ull; }),
+        "merged settlement clears every dirty bit");
+}
+
 }  // namespace
 
 int main() {
@@ -198,6 +228,7 @@ int main() {
     invalidProducerPreservesAllFamilies();
     retryIsReusableWithNoObservationInput();
     emptyTicketIsAccepted();
+    sparseDirtyRangeRequiresMergedSpan();
   } catch (const TestFailure& failure) {
     std::cerr << "pe_constant_settlement_spec failed: " << failure.what() << '\n';
     return 1;

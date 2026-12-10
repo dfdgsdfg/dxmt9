@@ -3,8 +3,11 @@
 
 #include "dxmt9/device_c.h"
 #include "device_c_common.hpp"
+#include "device_c_direct_queue.hpp"
+#include "dxmt9_device.hpp"
 #include "dxmt9_direct_wire_storage.hpp"
 #include "dxmt9_direct_encode_state.hpp"
+#include "dxmt9_resource_pool.hpp"
 
 #include <array>
 #include <cstdio>
@@ -125,12 +128,113 @@ void testSinglePassConstantApplyMatchesExactDirtyMask() {
           "identical constant replay must not bump version or dirty mask");
 }
 
+void testSegmentedDeferredChunkPreparesInStreamUpload() {
+  D9CFactory* fac = dxmt9c_factory_create();
+  require(fac != nullptr, "factory creation succeeded");
+  D9CPresentParams pp{};
+  pp.backBufferWidth = 64u;
+  pp.backBufferHeight = 64u;
+  pp.backBufferFormat = 21u;  // A8R8G8B8
+  pp.backBufferCount = 1u;
+  pp.swapEffect = 1u;  // DISCARD
+  pp.windowed = 1u;
+  D9CDevice* dev = dxmt9c_factory_create_device(fac, 0u, &pp, 0x40u, nullptr);
+  require(dev != nullptr, "device creation succeeded");
+  require(dev->sharedUploadRing != nullptr, "sharedUploadRing allocated");
+  dev->commandChunkTransport = D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1;
+
+  // D3DPOOL_DEFAULT (0), D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY (0x208)
+  D9CBuffer* buf = dxmt9c_device_create_vertex_buffer(dev, 64u, 0x208u, 0u, 0u);
+  require(buf != nullptr, "vertex buffer created");
+  require(buf->wireIdentity.objectId != 0u && buf->wireIdentity.generation != 0u,
+          "buffer wireIdentity populated");
+
+  std::array<std::uint32_t, 16> sentinel{};
+  sentinel.fill(0x5A3C1E7Fu);
+  std::memcpy(dev->sharedUploadRing->data, sentinel.data(), sizeof(sentinel));
+  __atomic_store_n(&dev->sharedUploadRing->header->consumerOffset, 0u, __ATOMIC_RELEASE);
+
+  struct UploadPayload {
+    D9CCommandRecordCommitSharedUploadRanges hdr{};
+    D9CBufferRangeUpload range{};
+  };
+  alignas(8) UploadPayload payload{};
+  payload.hdr.rangeCount = 1u;
+  payload.hdr.newProducerOffset = 64u;
+  payload.range.objectId = buf->wireIdentity.objectId;
+  payload.range.generation = buf->wireIdentity.generation;
+  payload.range.dstOffset = 0u;
+  payload.range.srcOffset = 0u;
+  payload.range.size = 64u;
+  payload.range.flags = D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD;
+  payload.range.reserved = 0u;
+
+  constexpr std::uint32_t kRecordOffset = D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE;
+  constexpr std::uint32_t kHandleOffset =
+      kRecordOffset + D9C_COMMAND_CHUNK_WIRE_RECORD_HEADER_SIZE;
+  constexpr std::uint32_t kPayloadOffset = kHandleOffset;
+
+  alignas(8) D9CCommandChunkWireRecordHeader record{};
+  record.type = D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES;
+  record.flags = D9C_COMMAND_CHUNK_RECORD_FLAG_NONE;
+  record.payloadOffset = 0u;
+  record.payloadSize = sizeof(payload);
+  record.firstHandle = 0u;
+  record.handleCount = 0u;
+
+  D9CCommandChunkSegmentedTransportV1 transport{};
+  transport.header.version = D9C_COMMAND_CHUNK_WIRE_VERSION;
+  transport.header.headerSize = D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE;
+  transport.header.recordHeaderSize = D9C_COMMAND_CHUNK_WIRE_RECORD_HEADER_SIZE;
+  transport.header.handleEntrySize = D9C_COMMAND_CHUNK_WIRE_HANDLE_ENTRY_SIZE;
+  transport.header.recordTableOffset = kRecordOffset;
+  transport.header.recordCount = 1u;
+  transport.header.handleTableOffset = kHandleOffset;
+  transport.header.handleCount = 0u;
+  transport.header.payloadArenaOffset = kPayloadOffset;
+  transport.header.payloadArenaSize = sizeof(payload);
+
+  const auto toHandle = [](const void* p) noexcept -> D9CWireHandle {
+    const auto addr = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(p));
+    return D9CWireHandle{static_cast<std::uint32_t>(addr & 0xffffffffull),
+                         static_cast<std::uint32_t>(addr >> 32u)};
+  };
+  transport.records = toHandle(&record);
+  transport.recordBytes = sizeof(record);
+  transport.handles = {};
+  transport.handleBytes = 0u;
+  transport.payload = toHandle(&payload);
+  transport.payloadBytes = sizeof(payload);
+
+  require(dxmt9c_device_commit_chunk_segmented(dev, &transport) == 0,
+          "segmented deferred commit with UploadCommit record succeeded");
+  require(dxmt9::d3d9::drainDirectQueue(dev), "encode worker drained without fail-stop");
+
+  const auto upper = dev->dev().upperDevice();
+  require(upper && upper->directEncodeQueue() &&
+              !upper->directEncodeQueue()->isStoppedOrFailStopped(),
+          "encode worker must not fail-stop on deferred segmented UploadCommit record");
+  require(__atomic_load_n(&dev->sharedUploadRing->header->consumerOffset, __ATOMIC_ACQUIRE) == 64u,
+          "shared upload ring consumerOffset advanced after deferred segmented upload commit");
+
+  const auto* bufRecord = upper->pool()->findBuffer(buf->obj->handle().value);
+  require(bufRecord != nullptr && bufRecord->contents != nullptr,
+          "Metal buffer backing record must have non-null contents");
+  require(std::memcmp(bufRecord->contents, sentinel.data(), sizeof(sentinel)) == 0,
+          "uploaded sentinel bytes match in rotated Metal buffer after deferred segmented UploadCommit");
+
+  dxmt9c_buffer_release(buf);
+  dxmt9c_device_release(dev);
+  dxmt9c_factory_release(fac);
+}
+
 }  // namespace
 
 int main() {
   @autoreleasepool {
     testSharedUploadRingGpuVisibleAndWaterlineRetire();
     testSinglePassConstantApplyMatchesExactDirtyMask();
+    testSegmentedDeferredChunkPreparesInStreamUpload();
   }
   std::printf("zero_copy_uma_ring_prop_spec: ALL PASS\n");
   return 0;

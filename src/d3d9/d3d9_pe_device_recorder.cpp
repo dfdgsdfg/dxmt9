@@ -1846,34 +1846,11 @@ HRESULT D3D9DeviceImpl::flushConstShadow(ConstShadow& shadow, uint32_t recordTyp
                                currentPixelShaderHash(), start, count, dirtyRegs, count);
     }
   };
-  // Walk dirtyWords to emit maximal dirty runs (coalescing tiny <=3 register
-  // gaps) instead of copying large clean gaps between sparse registers.
-  if (shadow.dirtyEnd - shadow.dirtyStart <= 8u || shadow.dirtyEnd > ConstShadow::kMaxRegisters) {
-    emitRun(shadow.dirtyStart, shadow.dirtyEnd);
-  } else {
-    constexpr std::uint32_t kMaxCoalesceGap = 3u;
-    std::uint32_t cursor = shadow.dirtyStart;
-    std::uint32_t runStart = shadow.dirtyEnd;
-    std::uint32_t runEnd = shadow.dirtyStart;
-    while (cursor < shadow.dirtyEnd && SUCCEEDED(hr)) {
-      if (shadow.isDirty(cursor)) {
-        if (runStart == shadow.dirtyEnd) {
-          runStart = cursor;
-          runEnd = cursor + 1u;
-        } else if (cursor - runEnd <= kMaxCoalesceGap) {
-          runEnd = cursor + 1u;
-        } else {
-          emitRun(runStart, runEnd);
-          runStart = cursor;
-          runEnd = cursor + 1u;
-        }
-      }
-      ++cursor;
-    }
-    if (SUCCEEDED(hr) && runStart < runEnd) {
-      emitRun(runStart, runEnd);
-    }
-  }
+  // PeSemanticConstantSettlement settles the exact merged [dirtyStart, dirtyEnd)
+  // span atomically (matching R-BACK-2.52(d) inline const-delta equivalence) and
+  // clears the entire shadow on acceptance; splitting into partial sub-runs
+  // fails settlement with D3DERR_INVALIDCALL.
+  emitRun(shadow.dirtyStart, shadow.dirtyEnd);
   recordPeConstFlushCpu(recordType, flushEntryNs, flushedRecords, flushedRegs);
   return hr;
 }
