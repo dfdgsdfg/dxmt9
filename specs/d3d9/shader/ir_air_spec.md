@@ -263,6 +263,13 @@ TLA+:
    - `dxmt9-shader-air-adversarial-spec`: IEEE-754 numerical edge cases on `RGBA16Float`, `dsx`/`dsy` + partial `TEXKILL`, and all 5 FP16 precision oracle state classes.
    - `dxmt9-shader-corpus-air-diff`: scans all 266 corpus files (`MANIFEST.toml`), validates 191/191 SSA-verified `Standalone` + `RuntimeDirect` `.metallib` loads on `MTLDevice` (`air_mismatch=0`), and runs all 4 `direct_wire/` runtime corpus tests under `DXMT9_SHADER_AIR_BACKEND=1`.
 
+To bridge these isolated corpus/unit fixtures and wild Wine benchmarks,
+[d3dbc_batch_gate_spec.md](d3dbc_batch_gate_spec.md) (`R-CORE-SHADER-12.*`)
+specifies the offline real-world D3DBC batch gate (`dxmt9-shader-air-batch-gate`)
+combining static `.metallib` loading, synthetic-input PS/VS GPU pixel diff,
+and opt-in `applegpu` AGX disassembly over locally cached application shader
+dumps.
+
 Promotion from default-off (`DXMT9_SHADER_AIR_BACKEND=0`) to default-on is
 blocked until argbuf hybrid ABI parity, remaining corpus opcodes/control flow
 (`texcoord`, `setp`, `texdepth`, loop/subroutine), and wild benchmark lanes

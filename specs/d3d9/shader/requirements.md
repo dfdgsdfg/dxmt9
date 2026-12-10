@@ -726,3 +726,76 @@ non-regressing `sample_mask`/`zs_emit` behaviour.
 **R-CORE-SHADER-11.5** `dxmt9-shader-air-diff-spec` must measure and report
 cold-compile latency comparing `newLibraryWithSource:` (MSL) against
 `newLibraryWithData:` (AIR `.metallib`) across distinct shader pairs.
+
+---
+
+## 12. Real-World D3DBC Batch Verification Gate
+
+**R-CORE-SHADER-12.1** An offline native batch verification runner
+(`dxmt9-shader-air-batch-gate`) must accept a directory containing captured raw
+D3DBC bytecode dumps (`DXMT_DUMP_SHADER_BYTECODE_DIR`, `*.bin`), validate its
+per-bundle `MANIFEST.toml` provenance (`dxmt9.d3dbc_dump_manifest.v1`) by default
+unless `--allow-unmanifested` is specified, check alignment and size bounds
+(`byteSize % 4 == 0`, `<= 65536` DWORDs, valid D3DBC version header), and
+deduplicate identical bytecode payloads deterministically by content hash.
+
+**R-CORE-SHADER-12.2** Third-party D3DBC dumps (`*.bin`, `*.txt`) and per-bundle
+`MANIFEST.toml` provenance manifests must remain strictly outside git history in
+gitignored local bundles (`experiments/shader-dumps/<bundle-id>/`, ignoring
+`experiments/shader-dumps/*` except `README.md`, with `$DXMT9_D3DBC_CACHE_DIR`
+as an optional external override). The repository may contain only MIT-licensed
+clean-room runner code, `experiments/shader-dumps/README.md`, and synthetic
+self-tests.
+
+**R-CORE-SHADER-12.3** For every valid unique D3DBC shader in the batch, Stage 1
+must run `decodeD3DBytecodeForTest()` → `lowerD3dbcToSsaIr()` →
+`optimizeSsaIr()` → `verifyIr()` → `emitSsaIrToMetallib()` in both
+`AirAbiMode::Standalone` and `AirAbiMode::RuntimeDirect` modes, enforce the
+fail-closed contract (`!verifyIr.ok` or `!emit.ok` implies empty
+`metallibBytes`), record an exact ranked fallback histogram, and Stage 2 must
+verify that every emitted `.metallib` loads cleanly via
+`[MTLDevice newLibraryWithData:error:]` and resolves its stage entry point
+(`air_load_mismatch == 0`).
+
+**R-CORE-SHADER-12.4** Stage 3 must run an offscreen synthetic-input GPU pixel
+differential oracle comparing `emitSsaIrToMsl()` (`newLibraryWithSource:`) as
+reference against `emitSsaIrToMetallib()` (`newLibraryWithData:`) for every
+supported pixel shader, synthesizing a matching gradient companion VS (with both
+CCW and CW primitives for `VFace`), shared mipmapped procedural 2D/Cube/3D
+textures, multi-seed constants, `RGBA16Float` MRT targets initialized to a
+non-trivial finite sentinel for discard-mask detection, and `Depth32Float` when
+`oDepth` is written. Write/discard masks must match identically; both-finite
+channels must agree within tolerance (`<= 2e-3` abs/rel for `RGBA16Float`,
+`<= 1 LSB` under optional `RGBA8Unorm`, `<= 1e-4` for depth); any one-sided
+non-finite output (`NaN`/`Inf` on one backend only) must fail the gate.
+
+**R-CORE-SHADER-12.5** Stage 3 must verify every supported vertex shader using a
+two-part oracle: (a) a conditioned-MVP affine-constant rasterized MRT-fold GPU
+pass matching clip coverage and folded varying outputs between MSL and AIR
+while explicitly reporting `gpu_diff_vacuous_clipped` if all fallback seeds
+clip identically on both backends (never counting clipped draws as GPU pixel
+passes), and (b) a mandatory `dxmt9::ir` software VM vs D3DBC VM output
+comparison over synthetic vertex inputs.
+
+**R-CORE-SHADER-12.6** Negative mutation tests in
+`dxmt9-shader-air-batch-gate-selftest` must prove that Stage 3 detects injected
+arithmetic, discard-mask, depth, or varying regressions and reports structured
+failure coordinates.
+
+**R-CORE-SHADER-12.7** The batch runner must emit a structured machine-readable
+JSON report (`dxmt9.d3dbc_batch_gate_report.v1`) capturing `bundle_provenance`,
+ingest/decode counts, stage breakdown, ranked `fallback_histogram`, GPU
+diff/non-finite/vacuous telemetry, and structured `mismatches[]` records.
+
+**R-CORE-SHADER-12.8** An opt-in Stage 4 (`--agx-audit`) must compile paired
+MSL and AIR binaries through `dxmt9-agx-archive-compile` and verify via
+`subprojects/applegpu` G13 disassembly that AIR exhibits
+`air.stack_ops <= msl.stack_ops`, `air.todo_ops <= msl.todo_ops`, non-regressing
+`sample_mask`/`zs_emit`, and bounded instruction-count percentiles (`p50`/`p95`).
+
+**R-CORE-SHADER-12.9** A clean-room CI self-test target
+(`dxmt9-shader-air-batch-gate-selftest`) must exercise Stages 1–3 on generated
+temporary `.bin` dumps without external game assets, and wild promotion of
+`DXMT9_SHADER_AIR_BACKEND` must remain blocked until local real-game batch
+caches (e.g., 3DMark05/06, SFIV) pass with `air_load_mismatch == 0` and zero
+GPU/VM/AGX regressions.
