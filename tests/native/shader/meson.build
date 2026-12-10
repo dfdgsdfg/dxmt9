@@ -176,4 +176,39 @@ if host_machine.system() == 'darwin' and not meson.is_cross_build()
        suite: ['shader', 'agx'],
        is_parallel: false,
        timeout: 120)
+
+  shader_air_batch_gate = executable(
+    'dxmt9-shader-air-batch-gate',
+    'shader_air_batch_gate.mm',
+    objcpp_args: ['-fobjc-arc'],
+    include_directories: dxmt9_inc,
+    dependencies: [
+      dxmt9_dep,
+      dxmt9_frontend_dep,
+      dependency('appleframeworks', modules: ['Foundation', 'Metal']),
+    ],
+    link_args: dxmt9_test_link_args,
+    install: false,
+  )
+
+  shader_air_batch_gate_selftest = executable(
+    'dxmt9-shader-air-batch-gate-selftest',
+    'shader_air_batch_gate_selftest.cpp',
+    include_directories: dxmt9_inc,
+    dependencies: [dxmt9_dep, dxmt9_frontend_dep],
+    link_args: dxmt9_test_link_args,
+    install: false,
+  )
+
+  test('dxmt9-shader-air-batch-gate-selftest', shader_air_batch_gate_selftest,
+       args: [
+         '--gate', shader_air_batch_gate.full_path(),
+         '--extractor', applegpu_extractor.full_path(),
+         '--python', python3.full_path(),
+         '--disasm', join_paths(meson.project_source_root(), 'subprojects/applegpu/disassemble.py'),
+       ],
+       depends: [shader_air_batch_gate, applegpu_extractor],
+       suite: ['shader', 'agx'],
+       is_parallel: false,
+       timeout: 120)
 endif
