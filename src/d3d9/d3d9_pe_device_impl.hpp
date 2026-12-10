@@ -839,6 +839,7 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
     // Borrowed from the canonical swap-chain/back-buffer allocation caches;
     // guarded with those caches and cleared before their private credits.
     IDirect3DSurface9*         cachedBackBuffer0_ = nullptr;
+    D3D9PeValidatedSurface     cachedPresentSource0_{};
     /* Per-swap-chain wrapper cache: Wine d3d9 contract
      * (test_swapchain_backbuffer_getter_policy) is that
      * IDirect3DDevice9::GetBackBuffer(sc, idx, …) returns the same COM
@@ -2544,19 +2545,27 @@ public:
             return barrierHr;
         }
         IDirect3DSurface9* presentSource = nullptr;
-        const HRESULT presentSourceHr = GetBackBuffer(
-            0u, 0u, D3DBACKBUFFER_TYPE_MONO, &presentSource);
-        if (FAILED(presentSourceHr) || !presentSource) {
-            return FAILED(presentSourceHr) ? presentSourceHr
-                                           : D3DERR_INVALIDCALL;
-        }
         D3D9PeValidatedSurface validatedPresentSource{};
-        const HRESULT presentValidationHr = D3D9PeValidateSurface(
-            presentSource, static_cast<IDirect3DDevice9*>(this),
-            &validatedPresentSource);
-        if (FAILED(presentValidationHr) || !validatedPresentSource.wire().valid()) {
-            presentSource->Release();
-            return D3DERR_INVALIDCALL;
+        if (cachedPresentSource0_.publicIdentity() &&
+            cachedPresentSource0_.wire().valid()) {
+            presentSource = cachedPresentSource0_.publicIdentity();
+            presentSource->AddRef();
+            validatedPresentSource = cachedPresentSource0_;
+        } else {
+            const HRESULT presentSourceHr = GetBackBuffer(
+                0u, 0u, D3DBACKBUFFER_TYPE_MONO, &presentSource);
+            if (FAILED(presentSourceHr) || !presentSource) {
+                return FAILED(presentSourceHr) ? presentSourceHr
+                                               : D3DERR_INVALIDCALL;
+            }
+            const HRESULT presentValidationHr = D3D9PeValidateSurface(
+                presentSource, static_cast<IDirect3DDevice9*>(this),
+                &validatedPresentSource);
+            if (FAILED(presentValidationHr) || !validatedPresentSource.wire().valid()) {
+                presentSource->Release();
+                return D3DERR_INVALIDCALL;
+            }
+            cachedPresentSource0_ = validatedPresentSource;
         }
         const auto presentSourceWire = validatedPresentSource.wire();
         const dxmt9::d3d9::pe::PePresentBatch presentBatch{

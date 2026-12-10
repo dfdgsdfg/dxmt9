@@ -798,6 +798,11 @@ void D3D9PeInvalidateVertexBufferReadonlyCache(
       revalidated.raw() != buffer.raw()) {
     return;
   }
-  auto* impl = dynamic_cast<D3D9VertexBufferImpl*>(buffer.publicIdentity());
+  auto* pub = buffer.publicIdentity();
+  const void* vptr = pub ? *reinterpret_cast<const void* const*>(pub) : nullptr;
+  const void* expectedVptr = g_vertexBufferVtable.load(std::memory_order_acquire);
+  D3D9VertexBufferImpl* impl = (vptr && vptr == expectedVptr)
+      ? static_cast<D3D9VertexBufferImpl*>(pub)
+      : dynamic_cast<D3D9VertexBufferImpl*>(pub);
   if (impl) impl->invalidateReadonlyCache();
 }

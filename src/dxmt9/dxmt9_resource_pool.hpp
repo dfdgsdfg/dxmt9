@@ -557,6 +557,58 @@ class HandleArena {
   }
 
   template <typename Fn>
+  bool updateMetadata(u64 handleValue, Fn&& fn) {
+    if (!decode(handleValue)) {
+      return false;
+    }
+    return withExclusiveLockNoEpoch(UploadLockOperation::Update,
+                                    [&]() {
+                                      auto* record = findUnlocked(handleValue);
+                                      if (!record) {
+                                        return false;
+                                      }
+                                      fn(*record);
+                                      return true;
+                                    });
+  }
+
+  template <typename Fn>
+  std::size_t updateManyMetadata(std::span<const core::Handle> handles, Fn&& fn) {
+    return withExclusiveLockNoEpoch(UploadLockOperation::UpdateMany,
+                                    [&]() {
+                                      std::size_t updated = 0;
+                                      for (const auto handle : handles) {
+                                        auto* record = findUnlocked(handle.value);
+                                        if (!record) {
+                                          continue;
+                                        }
+                                        fn(*record);
+                                        ++updated;
+                                      }
+                                      return updated;
+                                    });
+  }
+
+  template <typename Item, typename Project, typename Fn>
+  std::size_t updateManyMetadata(std::span<const Item> items, Project&& project,
+                                 Fn&& fn) {
+    return withExclusiveLockNoEpoch(UploadLockOperation::UpdateMany,
+                                    [&]() {
+                                      std::size_t updated = 0;
+                                      for (const auto& item : items) {
+                                        const auto handleValue = project(item);
+                                        auto* record = findUnlocked(handleValue);
+                                        if (!record) {
+                                          continue;
+                                        }
+                                        fn(*record, item);
+                                        ++updated;
+                                      }
+                                      return updated;
+                                    });
+  }
+
+  template <typename Fn>
   std::size_t updateMany(std::span<const u64> handleValues, Fn&& fn) {
     return withExclusiveLock(UploadLockOperation::UpdateMany,
                              [&]() {
@@ -667,7 +719,7 @@ class HandleArena {
     if (!decoded) {
       return false;
     }
-    return withExclusiveLock(UploadLockOperation::Reclaim, [&]() {
+    return withExclusiveLockNoEpoch(UploadLockOperation::Reclaim, [&]() {
       auto* record = findUnlocked(handleValue);
       if (!record) {
         return false;
@@ -676,6 +728,7 @@ class HandleArena {
       auto& slot = slots_[decoded->index];
       if (canReclaimRecord(record->destroyPending, record->lastUsedSeqId,
                            completedSeqId)) {
+        EpochWriteGuard epochGuard(structureEpoch_);
         beforeErase(*record);
         releaseSlot(decoded->index);
         if (outReclaimed) {
@@ -699,8 +752,9 @@ class HandleArena {
     if (pendingDestroyCount_.load(std::memory_order_acquire) == 0u) {
       return 0u;
     }
-    return withExclusiveLock(UploadLockOperation::Reclaim, [&]() {
+    return withExclusiveLockNoEpoch(UploadLockOperation::Reclaim, [&]() {
       std::size_t reclaimedCount = 0u;
+      std::optional<EpochWriteGuard> epochGuard;
       std::size_t i = 0u;
       while (i < pendingDestroySlots_.size()) {
         const u32 index = pendingDestroySlots_[i];
@@ -718,6 +772,9 @@ class HandleArena {
         }
         if (canReclaimRecord(slot.record->destroyPending,
                              slot.record->lastUsedSeqId, completedSeqId)) {
+          if (!epochGuard) {
+            epochGuard.emplace(structureEpoch_);
+          }
           beforeErase(*slot.record);
           releaseSlot(index);
           pendingDestroySlots_[i] = pendingDestroySlots_.back();
@@ -735,24 +792,28 @@ class HandleArena {
 
   template <typename BeforeErase>
   void reclaimCompleted(u64 completedSeqId, BeforeErase&& beforeErase) {
-    withExclusiveLock(UploadLockOperation::Reclaim,
-                      [&]() {
-                        for (std::size_t i = 0; i < slots_.size(); ++i) {
-                          auto& slot = slots_[i];
-                          if (!slot.record) {
-                            continue;
-                          }
-                          auto& record = *slot.record;
-                          // TLA+: ProducerMarkReclaim!Reclaim(r) /
-                          // ResourceLifetime!FreeResource.
-                          if (canReclaimRecord(record.destroyPending,
-                                               record.lastUsedSeqId,
-                                               completedSeqId)) {
-                            beforeErase(record);
-                            releaseSlot(static_cast<u32>(i));
-                          }
-                        }
-                      });
+    withExclusiveLockNoEpoch(UploadLockOperation::Reclaim,
+                             [&]() {
+                               std::optional<EpochWriteGuard> epochGuard;
+                               for (std::size_t i = 0; i < slots_.size(); ++i) {
+                                 auto& slot = slots_[i];
+                                 if (!slot.record) {
+                                   continue;
+                                 }
+                                 auto& record = *slot.record;
+                                 // TLA+: ProducerMarkReclaim!Reclaim(r) /
+                                 // ResourceLifetime!FreeResource.
+                                 if (canReclaimRecord(record.destroyPending,
+                                                      record.lastUsedSeqId,
+                                                      completedSeqId)) {
+                                   if (!epochGuard) {
+                                     epochGuard.emplace(structureEpoch_);
+                                   }
+                                   beforeErase(record);
+                                   releaseSlot(static_cast<u32>(i));
+                                 }
+                               }
+                             });
   }
 
   template <typename BeforeErase>
@@ -784,6 +845,20 @@ class HandleArena {
       epoch.fetch_add(1u, std::memory_order_release);
     }
   };
+
+  template <typename Fn>
+  decltype(auto) withExclusiveLockNoEpoch(UploadLockOperation operation, Fn&& fn) {
+    if constexpr (Kind == ResourceHandleKind::Buffer) {
+      if (uploadArenaLockSplitEnabled()) {
+        UploadArenaUniqueLockScope lock(mutex_, UploadLockSite::BufferArena,
+                                        operation,
+                                        UploadLockMode::Exclusive);
+        return std::forward<Fn>(fn)();
+      }
+    }
+    std::unique_lock lock(mutex_);
+    return std::forward<Fn>(fn)();
+  }
 
   template <typename Fn>
   decltype(auto) withExclusiveLock(UploadLockOperation operation, Fn&& fn) {

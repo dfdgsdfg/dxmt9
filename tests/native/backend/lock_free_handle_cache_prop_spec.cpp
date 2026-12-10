@@ -61,18 +61,39 @@ void testHandleCacheLifecycleAndAba() {
   auto* r1Updated = arena.findCached(h1.value, cache);
   check(r1Updated && r1Updated->tag == 202u, "post-update lookup observes new tag");
 
-  // Mark destroy while GPU watermark has not passed -> still resolvable.
+  // Metadata-only updates (lastUsedSeqId / undefinedAspectMask) and no-op
+  // pending destroy / reclaim sweeps must NOT bump structureEpoch_ or wipe
+  // HandleEncodeCache entries.
+  const std::uint64_t preMetaEpoch = arena.structureEpoch();
+  const std::uint32_t preMetaGen = cache.cacheGen;
+  check(arena.updateMetadata(h1.value, [](DummyRecord& rec) { rec.lastUsedSeqId = 6u; }),
+        "updateMetadata succeeds");
+  const std::array<Handle, 1> batchHandles{h1};
+  check(arena.updateManyMetadata(batchHandles, [](DummyRecord& rec) { rec.lastUsedSeqId = 7u; }) == 1u,
+        "updateManyMetadata succeeds");
+  check(arena.structureEpoch() == preMetaEpoch, "metadata updates must not bump structureEpoch");
+  auto* r1MetaHit = arena.findCached(h1.value, cache);
+  check(r1MetaHit == r1Updated && r1MetaHit->lastUsedSeqId == 7u && cache.cacheGen == preMetaGen,
+        "cache survives metadata updates without invalidation");
+
+  // Mark destroy while GPU watermark has not passed -> still resolvable and
+  // does NOT bump structureEpoch_ until actually reclaimed.
   bool reclaimed = false;
   check(arena.markDestroyAndTryReclaim(
-            h1.value, 4u, [](const DummyRecord&) {}, &reclaimed),
+            h1.value, 6u, [](const DummyRecord&) {}, &reclaimed),
         "markDestroy succeeds");
   check(!reclaimed, "in-flight record is not reclaimed early");
+  check(arena.structureEpoch() == preMetaEpoch, "deferred markDestroy does not bump structureEpoch");
+  check(arena.reclaimTrackedPending(6u, [](const DummyRecord&) {}) == 0u,
+        "no-op reclaimTrackedPending returns 0");
+  check(arena.structureEpoch() == preMetaEpoch, "no-op reclaimTrackedPending does not bump structureEpoch");
   auto* r1Pending = arena.findCached(h1.value, cache);
   check(r1Pending && r1Pending->destroyPending, "pending record remains visible");
 
   // Reclaim pending -> stale handle must return nullptr even through cache!
-  const std::size_t freed = arena.reclaimTrackedPending(5u, [](const DummyRecord&) {});
+  const std::size_t freed = arena.reclaimTrackedPending(7u, [](const DummyRecord&) {});
   check(freed == 1u, "reclaimTrackedPending frees completed record");
+  check(arena.structureEpoch() == preMetaEpoch + 2u, "reclaimTrackedPending bumps epoch on actual erase");
   check(arena.findCached(h1.value, cache) == nullptr,
         "stale handle returns nullptr after reclaim");
 

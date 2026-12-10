@@ -124,15 +124,16 @@ struct PeRecorderState {
 
 // The transaction owner is intentionally part of the recorder footprint; its
 // phase/checkpoint state replaces the former split local observers.
+// (Includes inline alignas(16) ConstShadow storage for zero-heap SSE2 writes.)
 #if defined(_WIN64)
-static_assert(sizeof(PeRecorderState) == 82632u + sizeof(PeRecorderChunkTransaction));
-static_assert(sizeof(PeRecorderState) == 82808u);
+static_assert(sizeof(PeRecorderState) == 107304u + sizeof(PeRecorderChunkTransaction));
+static_assert(sizeof(PeRecorderState) == 107480u);
 #elif defined(_WIN32)
-static_assert(sizeof(PeRecorderState) == 81984u + sizeof(PeRecorderChunkTransaction));
-static_assert(sizeof(PeRecorderState) == 82104u);
+static_assert(sizeof(PeRecorderState) == 106608u + sizeof(PeRecorderChunkTransaction));
+static_assert(sizeof(PeRecorderState) == 106728u);
 #else
-static_assert(sizeof(PeRecorderState) == 82656u + sizeof(PeRecorderChunkTransaction));
-static_assert(sizeof(PeRecorderState) == 82832u);
+static_assert(sizeof(PeRecorderState) == 107328u + sizeof(PeRecorderChunkTransaction));
+static_assert(sizeof(PeRecorderState) == 107504u);
 #endif
 
 }  // namespace dxmt9::d3d9::pe

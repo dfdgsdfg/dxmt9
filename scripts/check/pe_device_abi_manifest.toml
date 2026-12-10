@@ -11,17 +11,15 @@ linker_id = "ld.lld"
 configuration = "release"
 
 [recorder_state]
-# The canonical stream-frequency array moved into PeRecorderState.  The
-# former DeviceImpl-local array was removed at the same time, so the device
-# footprint remains unchanged while each recorder pin grows by 64 bytes.
-sizeof_x64 = 82808
-sizeof_x86 = 82104
-sizeof_host = 82832
+# Includes inline ConstShadow byte buffers (zero heap alloc + SSE2/NEON compare).
+sizeof_x64 = 107480
+sizeof_x86 = 106728
+sizeof_host = 107504
 
 [device_layout]
-sizeof_x64 = 85120
+sizeof_x64 = 109856
 alignof_x64 = 8
-sizeof_x86 = 84080
+sizeof_x86 = 108760
 alignof_x86 = 8
 
 [layout]
