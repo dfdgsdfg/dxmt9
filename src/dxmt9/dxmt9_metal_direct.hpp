@@ -9,10 +9,6 @@
 
 #include "../winemetal/Metal.hpp"
 
-namespace dxmt9::metal4 {
-bool metal4Requested() noexcept;
-}  // namespace dxmt9::metal4
-
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -330,10 +326,10 @@ inline WMT::Reference<WMT::SamplerState> newSamplerStateDirect(
   desc.lodMaxClamp = info.lod_max_clamp;
   desc.maxAnisotropy = static_cast<NSUInteger>(info.max_anisotroy);
   desc.normalizedCoordinates = info.normalized_coords;
-  const bool supportArgbuf =
-      info.support_argument_buffers || dxmt9::metal4::metal4Requested();
+  // Metal 4 argument tables require sampler states with supportArgumentBuffers = YES.
+  constexpr bool supportArgbuf = true;
   desc.lodAverage = info.lod_average;
-  desc.supportArgumentBuffers = supportArgbuf;
+  desc.supportArgumentBuffers = YES;
   id<MTLSamplerState> s = [mtlDevice(device) newSamplerStateWithDescriptor:desc];
   [desc release];
   if (!s) {

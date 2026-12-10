@@ -518,7 +518,6 @@ constexpr CounterEntry kCounterTable[] = {
     {"heap_fragmentation_failure_count", CounterEntry::Kind::UnsignedCount, &Counters::heapFragmentationFailureCount, nullptr, nullptr, 0.0},
     {"heap_compaction_count", CounterEntry::Kind::UnsignedCount, &Counters::heapCompactionCount, nullptr, nullptr, 0.0},
     {"heap_alloc_failure_count", CounterEntry::Kind::UnsignedCount, &Counters::heapAllocFailureCount, nullptr, nullptr, 0.0},
-    {"use_heap_calls", CounterEntry::Kind::UnsignedCount, &Counters::useHeapCalls, nullptr, nullptr, 0.0},
     {"use_resource_calls", CounterEntry::Kind::UnsignedCount, &Counters::useResourceCalls, nullptr, nullptr, 0.0},
     {"surface_lock_shadow_pool_hits", CounterEntry::Kind::UnsignedCount, &Counters::surfaceLockShadowPoolHits, nullptr, nullptr, 0.0},
     {"surface_lock_shadow_pool_misses", CounterEntry::Kind::UnsignedCount, &Counters::surfaceLockShadowPoolMisses, nullptr, nullptr, 0.0},

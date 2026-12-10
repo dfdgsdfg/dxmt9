@@ -92,13 +92,13 @@ class HeapManager {
   HeapManager(const HeapManager&) = delete;
   HeapManager& operator=(const HeapManager&) = delete;
 
-  // Bind to the queue's WMT device + cached unified-memory probe. When `sharedResidency`
-  // is active, heaps share the queue-wide MTLResidencySet instead of attaching a second set.
-  void init(WMT::Device device, bool hasUnifiedMemory, WMT::CommandQueue queue = {},
+  // Bind to the queue's WMT device + cached unified-memory probe and shared
+  // Metal 4 queue-wide MTLResidencySet.
+  void init(WMT::Device device, bool hasUnifiedMemory,
             ResidencySetTracker* sharedResidency = nullptr) noexcept;
 
   bool usesResidencySet() const noexcept {
-    return bool(residencySet_) || (sharedResidency_ && sharedResidency_->active());
+    return sharedResidency_ && sharedResidency_->active();
   }
 
   // R-BACK-14.2: classify a hypothetical allocation. Returns eligibility
@@ -185,8 +185,6 @@ class HeapManager {
 
   std::array<Family, static_cast<std::size_t>(HeapFamily::Count)> families_{};
   WMT::Device device_{};
-  WMT::CommandQueue queue_{};
-  WMT::Reference<WMT::ResidencySet> residencySet_{};
   ResidencySetTracker* sharedResidency_ = nullptr;
   bool hasUnifiedMemory_ = false;
   bool initialized_ = false;

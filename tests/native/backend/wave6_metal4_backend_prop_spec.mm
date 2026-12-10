@@ -435,7 +435,7 @@ std::vector<std::uint8_t> runRenderAndCopyScenario(Fixture& f) {
   return f.readTarget(f.copyDst);
 }
 
-// Suite 2: Live Metal 4 vs Metal 3 differential GPU oracle.
+// Suite 2: Live Metal 4 GPU render + texture + copy + readback oracle.
 void testSuite2Metal4VsMetal3Oracle() {
   id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
   check(dev != nil, "Metal device");
@@ -443,28 +443,17 @@ void testSuite2Metal4VsMetal3Oracle() {
   const bool supported = metal4::metal4SupportedOnDevice(wmtDev);
 
   if (!supported) {
-    Fixture fallback(true);
-    check(!fallback.upper()->queue().usesMetal4(),
-          "unsupported GPU must fall back cleanly to Metal 3");
-    std::printf("PASS: wave6-suite2-metal4-graceful-fallback (MTLGPUFamilyMetal4 unsupported on host)\n");
+    std::printf("SKIP: wave6-suite2-metal4-oracle (MTLGPUFamilyMetal4 unsupported on host)\n");
     return;
   }
 
-  std::vector<std::uint8_t> metal3Pixels;
-  {
-    Fixture f3(false);
-    check(!f3.upper()->queue().usesMetal4(), "DXMT9_METAL4=0 must select Metal 3");
-    metal3Pixels = runRenderAndCopyScenario(f3);
-  }
   std::vector<std::uint8_t> metal4Pixels;
   {
     Fixture f4(true);
-    check(f4.upper()->queue().usesMetal4(), "DXMT9_METAL4=1 must activate Metal 4");
+    check(f4.upper()->queue().started() && f4.upper()->queue().metal4() != nullptr,
+          "Metal 4 backend must be active unconditionally");
     metal4Pixels = runRenderAndCopyScenario(f4);
   }
-
-  check(metal3Pixels == metal4Pixels,
-        "Metal 4 render+texture+copy+readback must match Metal 3 bit-exact");
 
   // Verify non-trivial content: border pixel (0,0) = clear color BGRA(80,20,10,ff),
   // center pixel (8,8) = textured quad BGRA(60,d0,20,ff).
@@ -479,10 +468,10 @@ void testSuite2Metal4VsMetal3Oracle() {
         "border clear color matches");
   check(center[0] == 0x60 && center[1] == 0xd0 && center[2] == 0x20 && center[3] == 0xff,
         "center textured quad matches");
-  std::printf("PASS: wave6-suite2-metal4-vs-metal3-oracle (bit-exact RGBA match)\n");
+  std::printf("PASS: wave6-suite2-metal4-oracle (bit-exact RGBA match)\n");
 }
 
-// Suite 3: 20-CB sequential allocator recycling & cross-queue sync stress.
+// Suite 3: 20-CB sequential allocator recycling & single-queue sync stress.
 void testSuite3AllocatorRecyclingStress() {
   id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
   const WMT::Device wmtDev{reinterpret_cast<obj_handle_t>(dev)};
@@ -491,7 +480,8 @@ void testSuite3AllocatorRecyclingStress() {
     return;
   }
   Fixture f(true);
-  check(f.upper()->queue().usesMetal4(), "Metal 4 active for stress test");
+  check(f.upper()->queue().started() && f.upper()->queue().metal4() != nullptr,
+        "Metal 4 active for stress test");
 
   for (unsigned i = 0; i < 20u; ++i) {
     const std::uint8_t r = static_cast<std::uint8_t>((i * 11u + 17u) & 0xffu);
@@ -535,10 +525,9 @@ void testSuite4OffscreenPresentMetal4() {
     return;
   }
 
-  setenv("DXMT9_METAL4", "1", 1);
   core::BackendLimits limits{};
   CommandQueue queue(wmtDev, limits);
-  check(queue.started() && queue.usesMetal4(), "Metal 4 CommandQueue started");
+  check(queue.started() && queue.metal4() != nullptr, "Metal 4 CommandQueue started");
 
   // Create source texture (BGRA8Unorm) and destination offscreen output texture
   WMTTextureInfo texInfo{};
@@ -590,9 +579,8 @@ void testSuite4OffscreenPresentMetal4() {
   check(output->scheduledCount() == 1u, "OffscreenPresentOutput scheduled");
 
   std::atomic<bool> completedOk{false};
-  const auto seq = queue.commitMetal4WithCrossCbSync(
-      rec, NULL_OBJECT_HANDLE, 0u, presentOut.drawable.handle,
-      presentOut.minPresentDuration,
+  const auto seq = queue.metal4()->commitCommandBuffer(
+      rec, presentOut.drawable.handle, presentOut.minPresentDuration,
       [&](bool ok, double, double) { completedOk.store(ok, std::memory_order_release); });
   check(seq > 0u, "Metal 4 present committed");
   check(queue.metal4()->waitForSeq(seq), "Metal 4 present completed");

@@ -711,12 +711,7 @@ void testSuite4UploadRingAndMirrorDedup() {
   check(ops.commitSubCommandBuffer(true, 1u, false, 0u), "commit inline upload CB");
 
   // Wait GPU completion before reading back Metal shared/private storage.
-  auto fence = q.newCommandBuffer();
-  q.encodeCrossCbWait(WMT::CommandBuffer{fence.handle});
-  q.commitCommandBufferWithCrossCbSignal(WMT::CommandBuffer{fence.handle});
-  [metal_direct::mtlCommandBuffer(fence) waitUntilCompleted];
-  check([metal_direct::mtlCommandBuffer(fence) status] == MTLCommandBufferStatusCompleted,
-        "GPU completed inline uploads cleanly");
+  q.metal4()->waitUntilIdle();
   q.completeDirectWireChunk(1u, false, 0u, true);
 
   // Also check 4C: Managed texture mirror deduplication + re-hydration on real D9CDevice

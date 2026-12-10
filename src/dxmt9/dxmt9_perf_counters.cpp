@@ -1830,7 +1830,6 @@ void countHeapDirectFallback() { add(counters().heapDirectFallbackCount); }
 void countHeapFragmentationFailure() { add(counters().heapFragmentationFailureCount); }
 void countHeapCompaction() { add(counters().heapCompactionCount); }
 void countHeapAllocFailure() { add(counters().heapAllocFailureCount); }
-void countUseHeap() { add(counters().useHeapCalls); }
 void countUseResource() { add(counters().useResourceCalls); }
 
 void countSurfaceLockShadowPoolHit() { add(counters().surfaceLockShadowPoolHits); }

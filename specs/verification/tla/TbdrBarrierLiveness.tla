@@ -2,127 +2,219 @@
 EXTENDS Naturals, TLC
 
 \* Formal safety refinement model for `dxmt9::direct_wire::CbHazardTracker`
-\* (`src/dxmt9/dxmt9_tbdr_barrier_tracker.hpp`).
+\* (`src/dxmt9/dxmt9_tbdr_barrier_tracker.hpp`) on single-queue Metal 4.
 \*
-\* Models per-resource monotonic barrier epochs across RenderPass (Vertex /
-\* Fragment stages) and Blit encoders within one CommandBuffer, proving that
-\* eliding blanket MTLFence / MTLStageAll barriers between independent passes
-\* never misses a RAW, WAR, or WAW hazard.
+\* Models the 3x3 (consumerStage x producerStage) barrier epoch matrix across
+\* RenderPass (Vertex / Fragment stages), dynamic draw-time sampled textures,
+\* Blit encoders, and cross-CB commits without MTLEvent drains.
+\*
+\* Separates `tracked` state (what CbHazardTracker believes) from `hw` state
+\* (actual GPU queue timeline) so bugs like conflating producer stages or
+\* resetting epochs on CB commit are caught as hardware hazard violations.
 
 CONSTANTS
   SkipRawWait,
-  SkipWarWait
+  SkipWarWait,
+  ConflateProducerStages,
+  ResetOnCommit
 
 Resources == {1, 2}
-MaxEpoch == 4
+Stages == {"B", "V", "F"}
+MaxEpoch == 3
 
 VARIABLES
-  epoch,          \* 0..MaxEpoch (number of barrier-producing encoders completed)
-  waitedVertex,   \* 0..MaxEpoch
-  waitedFragment, \* 0..MaxEpoch
-  waitedBlit,     \* 0..MaxEpoch
-  lastWrite,      \* [r \in Resources |-> 0..MaxEpoch]
-  lastRead,       \* [r \in Resources |-> 0..MaxEpoch]
-  rawFault,       \* BOOLEAN
-  warFault,       \* BOOLEAN
-  wawFault        \* BOOLEAN
+  epoch,
+  waited,           \* [c \in Stages |-> [p \in Stages |-> 0..MaxEpoch]] (tracker)
+  hwWaited,         \* [c \in Stages |-> [p \in Stages |-> 0..MaxEpoch]] (GPU)
+  trkWrite,         \* [r \in Resources |-> 0..MaxEpoch]
+  trkWriteStage,    \* [r \in Resources |-> {"None", "B", "F"}]
+  trkRead,          \* [r \in Resources |-> 0..MaxEpoch]
+  trkReadStage,     \* [r \in Resources |-> {"None", "B", "V", "F"}]
+  hwWrite,          \* [r \in Resources |-> 0..MaxEpoch]
+  hwWriteStage,     \* [r \in Resources |-> {"None", "B", "F"}]
+  hwRead,           \* [r \in Resources |-> 0..MaxEpoch]
+  hwReadStage,      \* [r \in Resources |-> {"None", "B", "V", "F"}]
+  rawFault,
+  warFault,
+  wawFault
 
 vars == <<
-  epoch, waitedVertex, waitedFragment, waitedBlit,
-  lastWrite, lastRead, rawFault, warFault, wawFault
+  epoch, waited, hwWaited,
+  trkWrite, trkWriteStage, trkRead, trkReadStage,
+  hwWrite, hwWriteStage, hwRead, hwReadStage,
+  rawFault, warFault, wawFault
 >>
+
+ZeroMatrix == [c \in Stages |-> [p \in Stages |-> 0]]
 
 Init ==
   /\ epoch = 0
-  /\ waitedVertex = 0
-  /\ waitedFragment = 0
-  /\ waitedBlit = 0
-  /\ lastWrite = [r \in Resources |-> 0]
-  /\ lastRead = [r \in Resources |-> 0]
+  /\ waited = ZeroMatrix
+  /\ hwWaited = ZeroMatrix
+  /\ trkWrite = [r \in Resources |-> 0]
+  /\ trkWriteStage = [r \in Resources |-> "None"]
+  /\ trkRead = [r \in Resources |-> 0]
+  /\ trkReadStage = [r \in Resources |-> "None"]
+  /\ hwWrite = [r \in Resources |-> 0]
+  /\ hwWriteStage = [r \in Resources |-> "None"]
+  /\ hwRead = [r \in Resources |-> 0]
+  /\ hwReadStage = [r \in Resources |-> "None"]
   /\ rawFault = FALSE
   /\ warFault = FALSE
   /\ wawFault = FALSE
 
-\* RenderPass writes `w` (Fragment/Attachment stage) and samples `s` (either
-\* Fragment or Vertex stage when `s /= 0`).
+\* Advance a 3x3 matrix for consumer set C and producer set P to target epoch e.
+AdvanceMatrix(M, C, P, e) ==
+  [c \in Stages |->
+    [p \in Stages |->
+      IF (c \in C) /\ (p \in P) /\ (e > M[c][p]) THEN e ELSE M[c][p]]]
+
+\* RenderPass writes `w` (Fragment stage) and dynamically samples `s` (either
+\* Fragment or Vertex stage when `s /= 0`) after pass-open WAW/WAR planning.
 RenderPass(w, s, vertSample) ==
   /\ epoch < MaxEpoch
   /\ w \in Resources
   /\ s \in {0} \cup (Resources \ {w})
-  /\ LET needFragForWaw == lastWrite[w] > waitedFragment
-         needFragForWar == (~SkipWarWait) /\ (lastRead[w] > waitedFragment)
-         needFragForRaw == (~SkipRawWait) /\ (s /= 0) /\ (~vertSample) /\ (lastWrite[s] > waitedFragment)
-         needVertForRaw == (~SkipRawWait) /\ (s /= 0) /\ vertSample /\ (lastWrite[s] > waitedVertex)
-         newWaitedFrag == IF needFragForWaw \/ needFragForWar \/ needFragForRaw THEN epoch ELSE waitedFragment
-         newWaitedVert == IF needVertForRaw THEN epoch ELSE waitedVertex
-         rawViolated == (s /= 0) /\ (IF vertSample THEN lastWrite[s] > newWaitedVert ELSE lastWrite[s] > newWaitedFrag)
-         warViolated == lastRead[w] > newWaitedFrag
-         wawViolated == lastWrite[w] > newWaitedFrag
+  /\ LET \* Step 1: Pass-open WAW/WAR barrier on attachment `w` (consumer = "F").
+         wawProd ==
+           IF trkWriteStage[w] /= "None" /\ trkWrite[w] > waited["F"][trkWriteStage[w]]
+           THEN {trkWriteStage[w]} ELSE {}
+         warProd ==
+           IF (~SkipWarWait) /\ trkReadStage[w] /= "None" /\ trkRead[w] > waited["F"][trkReadStage[w]]
+           THEN {trkReadStage[w]} ELSE {}
+         openProd == wawProd \cup warProd
+         \* Hardware only waits for the exact producer stages passed to the barrier.
+         hwAfterOpen ==
+           IF openProd /= {} THEN AdvanceMatrix(hwWaited, {"F"}, openProd, epoch) ELSE hwWaited
+         \* Buggy tracker (ConflateProducerStages) marks ALL producers as waited for "F".
+         trkAfterOpen ==
+           IF openProd /= {}
+           THEN AdvanceMatrix(waited, {"F"}, IF ConflateProducerStages THEN Stages ELSE openProd, epoch)
+           ELSE waited
+         \* Step 2: Draw-time RAW guard on sampled texture `s` (consumer = V or F).
+         rawCons == IF vertSample THEN "V" ELSE "F"
+         rawProd ==
+           IF (~SkipRawWait) /\ (s /= 0) /\ trkWriteStage[s] /= "None" /\
+              trkWrite[s] > trkAfterOpen[rawCons][trkWriteStage[s]]
+           THEN {trkWriteStage[s]} ELSE {}
+         hwAfterDraw ==
+           IF rawProd /= {} THEN AdvanceMatrix(hwAfterOpen, {rawCons}, rawProd, epoch) ELSE hwAfterOpen
+         trkAfterDraw ==
+           IF rawProd /= {}
+           THEN AdvanceMatrix(trkAfterOpen, {rawCons}, IF ConflateProducerStages THEN Stages ELSE rawProd, epoch)
+           ELSE trkAfterOpen
+         \* Hardware hazard checks against `hwAfterDraw`:
+         rawViolated == (s /= 0) /\ hwWriteStage[s] /= "None" /\ hwWrite[s] > hwAfterDraw[rawCons][hwWriteStage[s]]
+         warViolated == hwReadStage[w] /= "None" /\ hwRead[w] > hwAfterDraw["F"][hwReadStage[w]]
+         wawViolated == hwWriteStage[w] /= "None" /\ hwWrite[w] > hwAfterDraw["F"][hwWriteStage[w]]
          nextEpoch == epoch + 1
      IN
        /\ rawFault' = (rawFault \/ rawViolated)
        /\ warFault' = (warFault \/ warViolated)
        /\ wawFault' = (wawFault \/ wawViolated)
-       /\ waitedFragment' = newWaitedFrag
-       /\ waitedVertex' = newWaitedVert
-       /\ waitedBlit' = waitedBlit
+       /\ waited' = trkAfterDraw
+       /\ hwWaited' = hwAfterDraw
        /\ epoch' = nextEpoch
-       /\ lastWrite' = [lastWrite EXCEPT ![w] = nextEpoch]
-       /\ lastRead' = IF s /= 0 THEN [lastRead EXCEPT ![s] = nextEpoch] ELSE lastRead
+       /\ trkWrite' = [trkWrite EXCEPT ![w] = nextEpoch]
+       /\ trkWriteStage' = [trkWriteStage EXCEPT ![w] = "F"]
+       /\ hwWrite' = [hwWrite EXCEPT ![w] = nextEpoch]
+       /\ hwWriteStage' = [hwWriteStage EXCEPT ![w] = "F"]
+       /\ trkRead' = IF s /= 0 THEN [trkRead EXCEPT ![s] = nextEpoch] ELSE trkRead
+       /\ trkReadStage' = IF s /= 0 THEN [trkReadStage EXCEPT ![s] = rawCons] ELSE trkReadStage
+       /\ hwRead' = IF s /= 0 THEN [hwRead EXCEPT ![s] = nextEpoch] ELSE hwRead
+       /\ hwReadStage' = IF s /= 0 THEN [hwReadStage EXCEPT ![s] = rawCons] ELSE hwReadStage
 
-\* Blit copies from `r` (optional) into `w`.
+\* Blit copies from `r` (optional) into `w` (stage = "B").
 BlitCopy(r, w) ==
   /\ epoch < MaxEpoch
   /\ w \in Resources
   /\ r \in {0} \cup (Resources \ {w})
-  /\ LET needForRaw == (~SkipRawWait) /\ (r /= 0) /\ (lastWrite[r] > waitedBlit)
-         needForWaw == lastWrite[w] > waitedBlit
-         needForWar == (~SkipWarWait) /\ (lastRead[w] > waitedBlit)
-         newWaitedBlit == IF needForRaw \/ needForWaw \/ needForWar THEN epoch ELSE waitedBlit
-         rawViolated == (r /= 0) /\ (lastWrite[r] > newWaitedBlit)
-         warViolated == lastRead[w] > newWaitedBlit
-         wawViolated == lastWrite[w] > newWaitedBlit
+  /\ LET rawProd ==
+           IF (~SkipRawWait) /\ (r /= 0) /\ trkWriteStage[r] /= "None" /\
+              trkWrite[r] > waited["B"][trkWriteStage[r]]
+           THEN {trkWriteStage[r]} ELSE {}
+         wawProd ==
+           IF trkWriteStage[w] /= "None" /\ trkWrite[w] > waited["B"][trkWriteStage[w]]
+           THEN {trkWriteStage[w]} ELSE {}
+         warProd ==
+           IF (~SkipWarWait) /\ trkReadStage[w] /= "None" /\ trkRead[w] > waited["B"][trkReadStage[w]]
+           THEN {trkReadStage[w]} ELSE {}
+         blitProd == rawProd \cup wawProd \cup warProd
+         hwAfter ==
+           IF blitProd /= {} THEN AdvanceMatrix(hwWaited, {"B"}, blitProd, epoch) ELSE hwWaited
+         trkAfter ==
+           IF blitProd /= {}
+           THEN AdvanceMatrix(waited, {"B"}, IF ConflateProducerStages THEN Stages ELSE blitProd, epoch)
+           ELSE waited
+         rawViolated == (r /= 0) /\ hwWriteStage[r] /= "None" /\ hwWrite[r] > hwAfter["B"][hwWriteStage[r]]
+         warViolated == hwReadStage[w] /= "None" /\ hwRead[w] > hwAfter["B"][hwReadStage[w]]
+         wawViolated == hwWriteStage[w] /= "None" /\ hwWrite[w] > hwAfter["B"][hwWriteStage[w]]
          nextEpoch == epoch + 1
      IN
        /\ rawFault' = (rawFault \/ rawViolated)
        /\ warFault' = (warFault \/ warViolated)
        /\ wawFault' = (wawFault \/ wawViolated)
-       /\ waitedBlit' = newWaitedBlit
-       /\ waitedVertex' = waitedVertex
-       /\ waitedFragment' = waitedFragment
+       /\ waited' = trkAfter
+       /\ hwWaited' = hwAfter
        /\ epoch' = nextEpoch
-       /\ lastWrite' = [lastWrite EXCEPT ![w] = nextEpoch]
-       /\ lastRead' = IF r /= 0 THEN [lastRead EXCEPT ![r] = nextEpoch] ELSE lastRead
+       /\ trkWrite' = [trkWrite EXCEPT ![w] = nextEpoch]
+       /\ trkWriteStage' = [trkWriteStage EXCEPT ![w] = "B"]
+       /\ hwWrite' = [hwWrite EXCEPT ![w] = nextEpoch]
+       /\ hwWriteStage' = [hwWriteStage EXCEPT ![w] = "B"]
+       /\ trkRead' = IF r /= 0 THEN [trkRead EXCEPT ![r] = nextEpoch] ELSE trkRead
+       /\ trkReadStage' = IF r /= 0 THEN [trkReadStage EXCEPT ![r] = "B"] ELSE trkReadStage
+       /\ hwRead' = IF r /= 0 THEN [hwRead EXCEPT ![r] = nextEpoch] ELSE hwRead
+       /\ hwReadStage' = IF r /= 0 THEN [hwReadStage EXCEPT ![r] = "B"] ELSE hwReadStage
 
-\* CommandBuffer boundary resets all intra-CB hazard epochs (cross-CB event orders them).
+\* Single-queue Metal 4 CB commit: no MTLEvent drain occurs on GPU (`hw*` persists).
+\* Production `onCommandBufferCommitted()` compacts only entries already waited by
+\* all consumers; buggy `ResetOnCommit` wipes tracked state across CB boundaries.
 CommitCb ==
   /\ epoch > 0
-  /\ epoch' = 0
-  /\ waitedVertex' = 0
-  /\ waitedFragment' = 0
-  /\ waitedBlit' = 0
-  /\ lastWrite' = [r \in Resources |-> 0]
-  /\ lastRead' = [r \in Resources |-> 0]
-  /\ UNCHANGED <<rawFault, warFault, wawFault>>
+  /\ IF ResetOnCommit
+     THEN /\ trkWrite' = [r \in Resources |-> 0]
+          /\ trkWriteStage' = [r \in Resources |-> "None"]
+          /\ trkRead' = [r \in Resources |-> 0]
+          /\ trkReadStage' = [r \in Resources |-> "None"]
+          /\ waited' = ZeroMatrix
+     ELSE /\ trkWrite' = [r \in Resources |->
+              IF trkWriteStage[r] /= "None" /\
+                 (\A c \in Stages : waited[c][trkWriteStage[r]] >= trkWrite[r])
+              THEN 0 ELSE trkWrite[r]]
+          /\ trkWriteStage' = [r \in Resources |->
+              IF trkWriteStage[r] /= "None" /\
+                 (\A c \in Stages : waited[c][trkWriteStage[r]] >= trkWrite[r])
+              THEN "None" ELSE trkWriteStage[r]]
+          /\ trkRead' = [r \in Resources |->
+              IF trkReadStage[r] /= "None" /\
+                 (\A c \in Stages : waited[c][trkReadStage[r]] >= trkRead[r])
+              THEN 0 ELSE trkRead[r]]
+          /\ trkReadStage' = [r \in Resources |->
+              IF trkReadStage[r] /= "None" /\
+                 (\A c \in Stages : waited[c][trkReadStage[r]] >= trkRead[r])
+              THEN "None" ELSE trkReadStage[r]]
+          /\ UNCHANGED waited
+  /\ UNCHANGED <<epoch, hwWaited, hwWrite, hwWriteStage, hwRead, hwReadStage,
+                 rawFault, warFault, wawFault>>
+
+Done ==
+  /\ epoch = MaxEpoch
+  /\ UNCHANGED vars
 
 Next ==
   \/ \E w \in Resources, s \in ({0} \cup Resources), v \in BOOLEAN : RenderPass(w, s, v)
   \/ \E r \in ({0} \cup Resources), w \in Resources : BlitCopy(r, w)
   \/ CommitCb
+  \/ Done
 
 Spec == Init /\ [][Next]_vars
 
 TypeOK ==
   /\ epoch \in 0..MaxEpoch
-  /\ waitedVertex \in 0..MaxEpoch
-  /\ waitedFragment \in 0..MaxEpoch
-  /\ waitedBlit \in 0..MaxEpoch
-  /\ waitedVertex <= epoch
-  /\ waitedFragment <= epoch
-  /\ waitedBlit <= epoch
   /\ rawFault \in BOOLEAN
   /\ warFault \in BOOLEAN
   /\ wawFault \in BOOLEAN
+  /\ \A c \in Stages, p \in Stages : waited[c][p] \in 0..MaxEpoch /\ hwWaited[c][p] \in 0..MaxEpoch
 
 NoRawHazardViolation == ~rawFault
 NoWarHazardViolation == ~warFault

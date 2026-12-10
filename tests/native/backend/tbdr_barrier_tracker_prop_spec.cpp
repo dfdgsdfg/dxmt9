@@ -275,6 +275,122 @@ void testUntrackedAssetReadBlitGuardNoRedundantBarriers() {
           "repeat blit write to same texture must still emit Blit->Blit WAW barrier");
 }
 
+void testCrossCbPersistenceAndExternalBlit() {
+  CbHazardTracker t;
+  const std::array<std::uint64_t, 1> rtA{42u};
+  const std::array<std::uint64_t, 1> rtB{99u};
+
+  // CB 1: render pass writes rtA, then CB commits WITHOUT cross-CB MTLEvent drain.
+  (void)t.planRenderPass(rtA, {}, false, false);
+  t.recordRenderPass(rtA, {}, false, false);
+  t.onCommandBufferCommitted();
+
+  // CB 2: sampling rtA must still see the cross-CB Fragment->Fragment RAW hazard!
+  const auto p2 = t.planRenderPass(rtB, rtA, false, false);
+  require(p2.waitNeeded && (p2.producerStages & cb_stage::Fragment) != 0u &&
+              p2.consumerStages == cb_stage::Fragment,
+          "cross-CB RAW after onCommandBufferCommitted must preserve Fragment->Fragment barrier");
+  t.recordRenderPass(rtB, rtA, false, false);
+
+  // External blit (e.g. Initializer::flushToWait on the same MTL4CommandQueue)
+  // writes an untracked texture; next render pass sampling any texture must wait Blit.
+  t.recordExternalBlit();
+  const auto p3 = t.planRenderPass(rtA, rtB, false, false);
+  require(p3.waitNeeded && (p3.producerStages & cb_stage::Blit) != 0u,
+          "render pass after recordExternalBlit must wait Blit producer stage");
+  t.recordRenderPass(rtA, rtB, false, false);
+
+  // Randomized cross-CB oracle: commit CBs randomly without resetting epochs and
+  // verify zero missed RAW/WAR/WAW hazards across CB boundaries.
+  std::mt19937_64 rng(0x4CB0A1Eull);
+  constexpr std::uint64_t kNumResources = 8u;
+  CbHazardTracker rtTracker;
+  struct RefRes {
+    std::uint64_t lastWrite = 0u;
+    std::uint64_t lastRead = 0u;
+  };
+  std::array<RefRes, kNumResources + 1u> ref{};
+  std::uint64_t refEpoch = 0u;
+  std::uint64_t refWaitV = 0u, refWaitF = 0u, refWaitB = 0u;
+
+  for (int op = 0; op < 600; ++op) {
+    if ((rng() % 5u) == 0u) {
+      rtTracker.onCommandBufferCommitted();
+    }
+    const int kind = static_cast<int>(rng() % 3u);
+    if (kind == 0) {
+      const std::uint64_t w = 1u + (rng() % kNumResources);
+      std::uint64_t s = (rng() % 2u) ? (1u + (rng() % kNumResources)) : 0u;
+      if (s == w) s = 0u;
+      const bool vertSample = (rng() % 4u) == 0u;
+      const std::array<std::uint64_t, 1> writes{w};
+      const std::array<std::uint64_t, 1> samples{s};
+      const auto sampleSpan = s ? std::span<const std::uint64_t>(samples)
+                                : std::span<const std::uint64_t>{};
+      const auto plan = rtTracker.planRenderPass(writes, sampleSpan, false, vertSample);
+      if (plan.waitNeeded) {
+        if (plan.consumerStages & cb_stage::Fragment) refWaitF = refEpoch;
+        if (plan.consumerStages & cb_stage::Vertex) refWaitV = refEpoch;
+      }
+      require(ref[w].lastWrite <= refWaitF, "cross-CB oracle detected missed WAW");
+      require(ref[w].lastRead <= refWaitF, "cross-CB oracle detected missed WAR");
+      if (s != 0u) {
+        const std::uint64_t effWait = vertSample ? refWaitV : refWaitF;
+        require(ref[s].lastWrite <= effWait, "cross-CB oracle detected missed RAW");
+      }
+      rtTracker.recordRenderPass(writes, sampleSpan, false, vertSample);
+      ++refEpoch;
+      ref[w].lastWrite = refEpoch;
+      if (s != 0u) ref[s].lastRead = refEpoch;
+    } else if (kind == 1) {
+      const std::uint64_t w = 1u + (rng() % kNumResources);
+      std::uint64_t r = (rng() % 2u) ? (1u + (rng() % kNumResources)) : 0u;
+      if (r == w) r = 0u;
+      const auto plan = rtTracker.planBlit(r, w);
+      if (plan.waitNeeded) refWaitB = refEpoch;
+      require(ref[w].lastWrite <= refWaitB, "cross-CB oracle detected missed blit WAW");
+      require(ref[w].lastRead <= refWaitB, "cross-CB oracle detected missed blit WAR");
+      if (r != 0u) require(ref[r].lastWrite <= refWaitB, "cross-CB oracle detected missed blit RAW");
+      rtTracker.recordBlit(r, w);
+      ++refEpoch;
+      ref[w].lastWrite = refEpoch;
+      if (r != 0u) ref[r].lastRead = refEpoch;
+    } else {
+      rtTracker.recordExternalBlit();
+      ++refEpoch;
+      for (std::uint64_t id = 1u; id <= kNumResources; ++id) {
+        ref[id].lastWrite = refEpoch;
+      }
+    }
+  }
+}
+
+void testFragmentBarrierDoesNotSuppressBlitRaw() {
+  CbHazardTracker t;
+  const std::array<std::uint64_t, 1> rtA{10u};
+  const std::uint64_t texB = 20u;
+
+  // Pass 0 writes rtA (Fragment stage).
+  (void)t.planRenderPass(rtA, {}, false, false);
+  t.recordRenderPass(rtA, {}, false, false);
+  // Blit uploads texB (Blit stage) and CB commits on single MTL4CommandQueue.
+  (void)t.planBlit(0u, texB);
+  t.recordBlit(0u, texB);
+  t.onCommandBufferCommitted();
+
+  // Pass 1 opens writing rtA without DAG hint for texB -> emits Fragment->Fragment WAW.
+  const auto p1 = t.planRenderPass(rtA, {}, false, false);
+  require(p1.waitNeeded && p1.producerStages == cb_stage::Fragment &&
+              p1.consumerStages == cb_stage::Fragment,
+          "pass 1 open should emit Fragment->Fragment WAW barrier only");
+
+  // Draw inside Pass 1 samples texB -> MUST still emit Blit->Fragment RAW barrier!
+  const auto drawGuard = t.planDrawSampledTexture(texB, /*vertexStage=*/false);
+  require(drawGuard.waitNeeded && (drawGuard.producerStages & cb_stage::Blit) != 0u &&
+              drawGuard.consumerStages == cb_stage::Fragment,
+          "Fragment->Fragment barrier must NEVER suppress unwaited Blit->Fragment RAW");
+}
+
 }  // namespace
 
 int main() {
@@ -284,6 +400,8 @@ int main() {
   testRandomizedAgainstOracle();
   testO1CircularRingPlacementOracle();
   testUntrackedAssetReadBlitGuardNoRedundantBarriers();
+  testCrossCbPersistenceAndExternalBlit();
+  testFragmentBarrierDoesNotSuppressBlitRaw();
   std::printf("tbdr_barrier_tracker_prop_spec: ALL PASS\n");
   return 0;
 }

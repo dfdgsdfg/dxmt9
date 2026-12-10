@@ -13,7 +13,9 @@
 #include "dxmt9_resource_pool.hpp"
 
 #include <array>
+#include <atomic>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <vector>
@@ -75,6 +77,9 @@ class Initializer {
   // Caller must hold CommandQueue::mutex_. This is a queue-side boundary
   // predicate for EncodeSession append decisions; it does not flush work.
   bool hasPendingUploadsUnlocked() const noexcept;
+  bool hasPendingUploadsAcquire() const noexcept {
+    return hasPendingUploads_.load(std::memory_order_acquire);
+  }
   // Query owns a prefix of this separate submission stream as well as the
   // ordinary queue. Callers hold CommandQueue::mutex_; no completion wait.
   std::optional<std::uint64_t> publishQueryPrefixUnlocked();
@@ -99,12 +104,15 @@ class Initializer {
   WMT::Reference<WMT::SharedEvent> event_;
   std::uint64_t nextEventValue_ = 1;
   std::uint64_t lastSignaledValue_ = 0;
+  std::atomic<std::uint64_t> lastSignaledValueAtomic_{0};
+  std::atomic<bool> hasPendingUploads_{false};
   std::vector<Pool::StagingCopy> pendingUploads_;
   // Async query mode retains a bounded FIFO of upload submissions so
-  // shared-event signaling cannot hide an errored command buffer. No callback
-  // captures Initializer/Query lifetime and polling never waits for the GPU.
+  // shared-event signaling cannot hide an errored command buffer. Each entry
+  // stores a tiny atomic status (0=Pending, 1=Complete, 2=Failed) updated by
+  // Metal 4 commit feedback without capturing Initializer/Query lifetime.
   bool queryTrackingEnabled_ = false;
-  query::UploadTracker<WMT::Reference<WMT::CommandBuffer>, 64> queryUploads_;
+  query::UploadTracker<std::shared_ptr<std::atomic<std::uint8_t>>, 64> queryUploads_;
 
 };
 

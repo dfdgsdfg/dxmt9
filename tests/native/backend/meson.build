@@ -17,13 +17,6 @@ test('dxmt9-direct-wire-metal-oracle-argbuf-spec', direct_wire_metal_oracle_spec
   ],
   is_parallel: false, timeout: 60)
 
-test('dxmt9-direct-wire-metal-oracle-metal4-spec', direct_wire_metal_oracle_spec,
-  env: dxmt9_native_test_env_vars + [
-    'MTL_DEBUG_LAYER=1',
-    'DXMT9_METAL4=1',
-  ],
-  is_parallel: false, timeout: 60)
-
 direct_wire_metal_lifecycle_spec = executable(
   'dxmt9-direct-wire-metal-lifecycle-spec', 'direct_wire_metal_lifecycle_spec.mm',
   include_directories: dxmt9_inc,

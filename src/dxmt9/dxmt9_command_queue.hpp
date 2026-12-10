@@ -43,7 +43,7 @@ class CommandQueue {
   CommandQueue(const CommandQueue&) = delete;
   CommandQueue& operator=(const CommandQueue&) = delete;
 
-  bool started() const noexcept { return bool(queue_); }
+  bool started() const noexcept { return static_cast<bool>(metal4_); }
   direct_wire::ExecutionLane executionLane() const noexcept {
     return direct_wire::ExecutionLane::DirectWireEncode;
   }
@@ -57,26 +57,13 @@ class CommandQueue {
       std::uint64_t ordinal, bool succeeded);
 
   WMT::Device device() const noexcept { return device_; }
-  WMT::CommandQueue& raw() noexcept { return queueView_; }
-  WMT::Reference<WMT::CommandBuffer> newCommandBuffer();
-  WMT::Reference<WMT::CommandBuffer> newUnretainedCommandBuffer();
-  void encodeCrossCbWait(WMT::CommandBuffer cb);
-  void commitCommandBufferWithCrossCbSignal(WMT::CommandBuffer cb);
   resources::Pool& pool() noexcept { return pool_; }
   pipeline::Cache& pipelineCache() noexcept { return pipelineCache_; }
   shaders::Archive& shaderArchive() noexcept { return shaderArchive_; }
   ResidencySetTracker& residencySet() noexcept { return residencySet_; }
   bool usesFullResidencySet() const noexcept { return residencySet_.active(); }
   void commitResidencySetIfDirty() noexcept { residencySet_.commitIfDirty(); }
-  bool usesMetal4() const noexcept { return static_cast<bool>(metal4_); }
   metal4::Metal4Context* metal4() noexcept { return metal4_.get(); }
-  std::uint64_t commitMetal4WithCrossCbSync(
-      metal4::Metal4ActiveRecording& rec,
-      obj_handle_t initEvent,
-      std::uint64_t initValue,
-      obj_handle_t drawable,
-      double minPresentDuration,
-      metal4::Metal4Context::CommitCompletionFn onComplete);
   const core::BackendLimits& limits() const noexcept { return limits_; }
 
   struct InitializerFlush {
@@ -85,6 +72,7 @@ class CommandQueue {
     bool didFlush = false;
   };
   InitializerFlush flushInitializerUploads();
+  bool hasPendingInitializerUploads() const noexcept;
   void uploadTextureLevel(core::TextureHandle handle, std::uint32_t level,
       std::uint32_t width, std::uint32_t height, std::uint32_t depth,
       std::uint32_t pitch, std::uint32_t slicePitch,
@@ -155,11 +143,6 @@ class CommandQueue {
   std::uint64_t presentCompletedSeqId_ = 0;
   const std::uint64_t queryQueueIdentity_;
   WMT::Reference<WMT::Device> device_;
-  WMT::Reference<WMT::CommandQueue> queue_;
-  WMT::CommandQueue queueView_{};
-  WMT::Reference<WMT::Event> crossCbEvent_;
-  std::mutex crossCbMutex_;
-  std::uint64_t crossCbSignalValue_ = 0;
   core::BackendLimits limits_;
   ResidencySetTracker residencySet_{};
   std::unique_ptr<metal4::Metal4Context> metal4_;

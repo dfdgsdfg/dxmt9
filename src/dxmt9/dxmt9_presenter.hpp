@@ -307,7 +307,6 @@ class Presenter {
 
   std::shared_ptr<PresentDrawableToken> acquireDrawable(const AcquireParams& params);
   std::shared_ptr<PresentDrawableToken> beginAcquireDrawable(const AcquireParams& params);
-  EncodeResult encodeCommands(WMT::CommandBuffer& commandBuffer, const EncodeParams& params);
   EncodeResult encodeCommandsMetal4(metal4::Metal4ActiveRecording& rec,
                                     metal4::Metal4Context& m4ctx,
                                     const EncodeParams& params,
@@ -367,6 +366,7 @@ class Presenter {
   WMTLayerProps cachedLayerProps_{};
   uint32_t cachedMaxDrawableCount_ = 0;
   bool cachedLayerPropsValid_ = false;
+  void* attachedMetal4Queue_ = nullptr;
   std::mutex preAcquireMutex_{};
   std::condition_variable preAcquireCv_{};
   std::thread preAcquireThread_{};
@@ -408,17 +408,8 @@ class Presenter {
 // acquire-before-present experiment (CommandQueue::takeDrawableToken on
 // the same id). The legacy shared_ptr / Presenter* fields no longer
 // live on the PE-visible core::SwapDesc.
-bool encodePresent(WMT::CommandBuffer& commandBuffer,
-                   resources::Pool& pool,
-                   Presenter* presenter,
-                   std::shared_ptr<PresentDrawableToken> drawableToken,
-                   const core::SwapDesc& present,
-                   core::Handle sourceHandle,
-                   std::uint64_t seqId,
-                   std::span<const WMTSampleBufferAttachmentInfo> sampleBufferAttachments = {});
-
 bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec,
-                         metal4::Metal4Context& m4ctx,
+                         metal4::Metal4Context* m4ctx,
                          resources::Pool& pool,
                          Presenter* presenter,
                          std::shared_ptr<PresentDrawableToken> drawableToken,
