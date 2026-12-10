@@ -191,6 +191,7 @@ class Metal4Context {
   std::uint64_t submittedSeq() const noexcept {
     return submittedSeq_.load(std::memory_order_acquire);
   }
+  bool waitForGpuSeq(std::uint64_t targetSeq) noexcept;
   bool waitForSeq(std::uint64_t targetSeq) noexcept;
   void waitUntilIdle() noexcept;
 
