@@ -14,6 +14,7 @@ namespace dxmt9::direct_wire {
 
 MetalDirectBackendOps::~MetalDirectBackendOps() {
   auto& residency = queue_.residencySet();
+  unpinInlineStagingResidency(residency, cbInlineStagingCopies_);
   auto untrackBuf = [&](obj_handle_t h) {
     if (h) residency.removeAllocation(h);
   };

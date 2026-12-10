@@ -479,6 +479,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
   };
   const auto flushDeferred = [&]() -> bool {
     if (!lastDeferredSeq) {
+      passesInOpenCb = 0;
       if (!ops.hasActiveCommandBuffer()) {
         if (orphanCbActive_.exchange(false, std::memory_order_acq_rel)) {
           std::lock_guard lock(mutex_);
@@ -591,8 +592,14 @@ void CommandQueue::runDirectWireEncodeLoop() {
         if (encoder.state().passOpen && !ops.hasOpenRenderPass()) {
           encoder.noteExternalRenderPassClosed();
         }
-        if (ops.hasActiveCommandBuffer() && lastDeferredSeq == 0) {
-          orphanCbActive_.store(true, std::memory_order_release);
+        if (succeeded && ops.hasActiveCommandBuffer()) {
+          ++passesInOpenCb;
+          if (lastDeferredSeq == 0) {
+            orphanCbActive_.store(true, std::memory_order_release);
+          }
+          if (passesInOpenCb >= kMaxPassesPerCb) {
+            if (!flushDeferred()) return;
+          }
         }
       } else {
         if (!flushDeferred()) return;

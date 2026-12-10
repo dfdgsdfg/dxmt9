@@ -170,6 +170,35 @@ void MetalDirectBackendOps::returnVisibilityBuffersToPool(
   }
 }
 
+void MetalDirectBackendOps::pinInlineStagingResidency(
+    ResidencySetTracker& residency,
+    const resources::Pool::StagingCopy& sc) noexcept {
+  if (sc.stagingTexture.handle) {
+    residency.addAllocation(sc.stagingTexture.handle);
+  }
+  if (sc.destIsHeapBacked && sc.destHeap.handle) {
+    residency.addAllocation(sc.destHeap.handle);
+  } else if (sc.destTexture.handle) {
+    residency.addAllocation(sc.destTexture.handle);
+  }
+}
+
+void MetalDirectBackendOps::unpinInlineStagingResidency(
+    ResidencySetTracker& residency,
+    std::vector<resources::Pool::StagingCopy>& copies) noexcept {
+  for (const auto& sc : copies) {
+    if (sc.stagingTexture.handle) {
+      residency.removeAllocation(sc.stagingTexture.handle);
+    }
+    if (sc.destIsHeapBacked && sc.destHeap.handle) {
+      residency.removeAllocation(sc.destHeap.handle);
+    } else if (sc.destTexture.handle) {
+      residency.removeAllocation(sc.destTexture.handle);
+    }
+  }
+  copies.clear();
+}
+
 bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
   if (queue_.usesMetal4()) {
     if (!activeMetal4_.valid()) {
@@ -206,7 +235,9 @@ bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
         NULL_OBJECT_HANDLE, 0.0,
         [inlineCopies, visBuffers = std::move(visBuffers), visPool, queue](
             bool ok, double, double) mutable {
-          if (inlineCopies) inlineCopies->clear();
+          if (inlineCopies) {
+            unpinInlineStagingResidency(queue->residencySet(), *inlineCopies);
+          }
           if (!visBuffers.empty()) {
             returnVisibilityBuffersToPool(visPool, std::move(visBuffers));
           }
@@ -249,7 +280,9 @@ bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
   queue_.noteOrphanBlitSubmitted();
   [native addCompletedHandler:^(id<MTLCommandBuffer> completed) {
     const bool ok = completed.status == MTLCommandBufferStatusCompleted;
-    if (inlineCopies) inlineCopies->clear();
+    if (inlineCopies) {
+      unpinInlineStagingResidency(queue->residencySet(), *inlineCopies);
+    }
     if (!visBuffers.empty()) {
       auto owned = visBuffers;
       returnVisibilityBuffersToPool(visPool, std::move(owned));
@@ -296,15 +329,18 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
           chunkPrefixFailed_ = std::make_shared<std::atomic<bool>>(false);
         }
         const auto prefixFailed = chunkPrefixFailed_;
+        CommandQueue* queue = &queue_;
         retireCbRingSpans(seq, false, false);
         queue_.commitResidencySetIfDirty();
         lastCommittedMetal4Seq_ = queue_.commitMetal4WithCrossCbSync(
             activeMetal4_, pendingMetal4InitEvent_, pendingMetal4InitValue_,
             NULL_OBJECT_HANDLE, 0.0,
             [contributions, visBuffers = std::move(visBuffers), visPool, recordPerf,
-             inlineCopies, prefixFailed, seq](
+             inlineCopies, prefixFailed, queue, seq](
                 bool ok, double gpuStart, double gpuEnd) mutable {
-              if (inlineCopies) inlineCopies->clear();
+              if (inlineCopies) {
+                unpinInlineStagingResidency(queue->residencySet(), *inlineCopies);
+              }
               if (!ok && prefixFailed) {
                 prefixFailed->store(true, std::memory_order_release);
               }
@@ -397,7 +433,9 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
         [contributions, visBuffers = std::move(visBuffers), visPool, queue, prefixFailed,
          inlineCopies, recordPerf, seq, present, ordinal](
             bool selfOk, double gpuStart, double gpuEnd) mutable {
-          if (inlineCopies) inlineCopies->clear();
+          if (inlineCopies) {
+            unpinInlineStagingResidency(queue->residencySet(), *inlineCopies);
+          }
           if (!contributions.empty()) {
             resolveOcclusionContributions(contributions, selfOk);
           }
@@ -448,10 +486,13 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
         chunkPrefixFailed_ = std::make_shared<std::atomic<bool>>(false);
       }
       const auto prefixFailed = chunkPrefixFailed_;
+      CommandQueue* queue = &queue_;
       id<MTLCommandBuffer> native = (__bridge id<MTLCommandBuffer>)(void*)activeCommandBuffer_.handle;
       [native addCompletedHandler:^(id<MTLCommandBuffer> completed) {
         const bool ok = completed.status == MTLCommandBufferStatusCompleted;
-        if (inlineCopies) inlineCopies->clear();
+        if (inlineCopies) {
+          unpinInlineStagingResidency(queue->residencySet(), *inlineCopies);
+        }
         if (!ok && prefixFailed) {
           prefixFailed->store(true, std::memory_order_release);
         }
@@ -537,7 +578,9 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
   id<MTLCommandBuffer> native = (__bridge id<MTLCommandBuffer>)(void*)activeCommandBuffer_.handle;
   [native addCompletedHandler:^(id<MTLCommandBuffer> completed) {
     const bool selfOk = completed.status == MTLCommandBufferStatusCompleted;
-    if (inlineCopies) inlineCopies->clear();
+    if (inlineCopies) {
+      unpinInlineStagingResidency(queue->residencySet(), *inlineCopies);
+    }
     if (!contributions.empty()) {
       resolveOcclusionContributions(contributions, selfOk);
     }
@@ -590,7 +633,7 @@ bool MetalDirectBackendOps::drainCommittedPrefixFence() {
       c.scope->results[i]->pending.fetch_sub(1, std::memory_order_release);
   }
   occlusionContributions_.clear();
-  cbInlineStagingCopies_.clear();
+  unpinInlineStagingResidency(queue_.residencySet(), cbInlineStagingCopies_);
   cbVisibilityBuffers_.clear();
   activeCbVisibility_ = {};
   activeCbVisibilityNextSlot_ = 0;
