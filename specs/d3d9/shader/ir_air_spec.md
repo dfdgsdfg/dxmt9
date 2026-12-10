@@ -271,8 +271,11 @@ and opt-in `applegpu` AGX disassembly over locally cached application shader
 dumps.
 
 Promotion from default-off (`DXMT9_SHADER_AIR_BACKEND=0`) to default-on is
-blocked until argbuf hybrid ABI parity, remaining corpus opcodes/control flow
-(`texcoord`, `setp`, `texdepth`, loop/subroutine), and wild benchmark lanes
+blocked until all legacy runtime MSL semantics and ABI knobs (`argbufHybrid`,
+`fog`/`alphaTest` tails, `clipPlanes`, `fetch4`, `x8AlphaOne`, `loop`/`subroutine`,
+`setp`, and complete SM 1.x opcodes) are unified into `IrModule` per
+[unified_ir_backends_spec.md](unified_ir_backends_spec.md) (`R-CORE-SHADER-13.*`),
+dual MSL/AIR backends achieve full corpus/batch parity, and wild benchmark lanes
 (3DMark05, SFIV) show zero pixel regressions and neutral/improved GPU counters.
 
 ---
