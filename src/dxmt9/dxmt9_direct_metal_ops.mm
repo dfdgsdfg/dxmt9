@@ -165,7 +165,9 @@ bool MetalDirectBackendOps::emitQueryIssue(std::span<const std::byte> payload,
   if (failed_ || renderPassOpen_ || !decode(payload, issue)) return logDirectWireFailure(activeSeqId_);
   auto h = handleAt(handles, issue.queryHandleIndex, D9C_CHUNK_HANDLE_KIND_QUERY);
   if (!h || !seq || !ensureActiveCommandBuffer()) return logDirectWireFailure(seq);
-  const auto adapter = lookupDirectQueryIssueAdapter(queue_);
+  const auto adapter = cachedQueryAdapter_.issue
+      ? cachedQueryAdapter_
+      : lookupDirectQueryIssueAdapter(queue_);
   if (!adapter.issue) return logDirectWireFailure(seq);
   auto outcome = adapter.issue(adapter.userdata, h.value, issue.flags, seq);
   if (!outcome.ok) return logDirectWireFailure(seq);
@@ -185,12 +187,6 @@ InPassQueryResult MetalDirectBackendOps::tryEmitInPassQueryIssue(
   if (failed_ || !renderPassOpen_ ||
       (!activeRenderEncoder_ && !activeMetal4RenderEncoder_))
     return InPassQueryResult::NeedsPassClose;
-  if (!activePassHasVisibilityBuffer_ ||
-      activePassVisibilityBufferHandle_ != activeCbVisibility_.buffer.handle ||
-      !activeCbVisibility_.ptr ||
-      activeCbVisibilityNextSlot_ >= kVisibilitySlotsPerBuffer) {
-    return InPassQueryResult::NeedsPassClose;
-  }
   D9CCommandChunkWireQueryIssue issue{};
   if (!decode(payload, issue)) {
     logDirectWireFailure(activeSeqId_);
@@ -201,10 +197,23 @@ InPassQueryResult MetalDirectBackendOps::tryEmitInPassQueryIssue(
     logDirectWireFailure(seq);
     return InPassQueryResult::Failed;
   }
-  const auto adapter = lookupDirectQueryIssueAdapter(queue_);
+  const auto adapter = cachedQueryAdapter_.issue
+      ? cachedQueryAdapter_
+      : lookupDirectQueryIssueAdapter(queue_);
   if (!adapter.issue) {
     logDirectWireFailure(seq);
     return InPassQueryResult::Failed;
+  }
+  // EVENT and TIMESTAMP queries do not touch the render-pass visibility
+  // result buffer, so they never need to split an open render pass.
+  const bool needsVisibilityBuffer =
+      !adapter.isOcclusionQuery || adapter.isOcclusionQuery(adapter.userdata, h.value);
+  if (needsVisibilityBuffer &&
+      (!activePassHasVisibilityBuffer_ ||
+       activePassVisibilityBufferHandle_ != activeCbVisibility_.buffer.handle ||
+       !activeCbVisibility_.ptr ||
+       activeCbVisibilityNextSlot_ >= kVisibilitySlotsPerBuffer)) {
+    return InPassQueryResult::NeedsPassClose;
   }
   auto outcome = adapter.issue(adapter.userdata, h.value, issue.flags, seq);
   if (!outcome.ok) {
@@ -303,7 +312,9 @@ bool MetalDirectBackendOps::emitPresentTail(std::span<const std::byte> payload,
     source = handleAt(handles, wire.sourceHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE);
     if (!source || !validSurface(findCachedSurface(source.value))) return logDirectWireFailure(seq);
   }
-  const auto adapter = lookupDirectPresentDescAdapter(queue_);
+  const auto adapter = cachedPresentAdapter_.buildSwapDesc
+      ? cachedPresentAdapter_
+      : lookupDirectPresentDescAdapter(queue_);
   core::SwapDesc desc{};
   if (!adapter.buildSwapDesc || !adapter.buildSwapDesc(adapter.userdata, wire, source, seq, ordinal, desc) ||
       !desc.presentId || !desc.sourceSurface || !desc.width || !desc.height ||

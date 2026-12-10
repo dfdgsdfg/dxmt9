@@ -97,6 +97,11 @@ struct ShaderSourceContext {
   // fsVolatile.alphaTest switch across all 8 compare funcs so func toggles do
   // not split the PSO). Paired PSO-key bit: ShaderVariantKey::alphaTestActive.
   bool alphaTestActive = false;
+  // Compile-time [[sample_mask]] gate when sampleCount > 1. Bare contexts
+  // default true for conservative compatibility; runtime state builders clear
+  // this when D3DRS_MULTISAMPLEMASK covers all active samples so AGX keeps
+  // Early-Z / HSR active on ordinary MSAA draws.
+  bool multisampleMaskActive = true;
   // Diagnostic alpha-test source stripper. When DXMT_DISABLE_ALPHA_TEST is set,
   // generated fragment shaders omit the alpha-test discard path instead of only
   // guarding it with a runtime uniform. This isolates Metal backend shape

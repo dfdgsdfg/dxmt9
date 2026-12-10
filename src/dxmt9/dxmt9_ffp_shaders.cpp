@@ -1169,7 +1169,7 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
   const bool emitFog = emitFogAlphaTest && !context.stripFogForDebug;
   const bool emitAlphaTest =
       emitFogAlphaTest && (fcEnabled || context.alphaTestActive) && !context.stripAlphaTestForDebug;
-  const bool emitSampleMask = context.sampleCount > 1u;
+  const bool emitSampleMask = context.sampleCount > 1u && context.multisampleMaskActive;
   shaders::ShaderPreludeOptions preludeOptions{};
   preludeOptions.withClipDistances = context.clipPlaneMask != 0;
   preludeOptions.vsOutLayout = context.vsOutLayout;

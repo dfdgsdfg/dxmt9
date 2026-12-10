@@ -346,6 +346,7 @@ DirectWireIngressStatus capture(const ImportedChunkView& view,
     ref.generation = candidate.handles[matchedIdx].generation;
     ref.backingIdentity = snapshot.snapshot.metalHandle;
     ref.contentsAddress = snapshot.snapshot.contentsAddress;
+    ref.gpuAddress = snapshot.snapshot.gpuAddress;
     ref.size = snapshot.snapshot.byteSize;
     ref.contentRevision = snapshot.snapshot.contentRevision;
     ref.sharedResidency = snapshot.backingResidency;

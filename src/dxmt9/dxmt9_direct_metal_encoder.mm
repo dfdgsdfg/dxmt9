@@ -16,6 +16,8 @@ std::unique_ptr<DirectMetalBackendOps> createMetalDirectBackendOps(CommandQueue&
 
 void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters, bool signposts) {
   cachedDrawAdapter_ = lookupDirectDrawResourceAdapter(queue_);
+  cachedQueryAdapter_ = lookupDirectQueryIssueAdapter(queue_);
+  cachedPresentAdapter_ = lookupDirectPresentDescAdapter(queue_);
   const std::uint64_t newEpoch = cachedDrawAdapter_.metadataEpoch
       ? cachedDrawAdapter_.metadataEpoch(cachedDrawAdapter_.userdata)
       : 0u;
@@ -43,8 +45,10 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters, bool si
   cachedIbBuffer_ = {};
   cachedIbOffset_ = 0;
   cachedIbSize_ = 0;
+  cachedIbGpuAddr_ = 0;
   cachedIbContents_ = nullptr;
   cachedIbViewValid_ = false;
+  cachedStageInValid_ = false;
   cachedStreamFrequencies_ = {};
   cachedInstances_ = 1u;
   cachedStreamFreqValid_ = false;

@@ -246,6 +246,7 @@ enum class CapturedBufferSnapshotStatus : u8 {
 struct BufferRenameRingEntry {
   WMT::Reference<WMT::Buffer> buffer;
   void* contents = nullptr;  // shared-mode CPU pointer
+  u64 gpuAddress = 0;
   u64 lastUsedSeqId = 0;
   bool isDirectMapped = false;
   // One reference belongs to this ring entry; admitted raw chunks copy it
@@ -303,6 +304,7 @@ struct BufferRecord {
   core::BufferDesc desc{};
   WMT::Reference<WMT::Buffer> buffer;
   void* contents = nullptr;  // CPU-mapped pointer (shared mode only)
+  u64 gpuAddress = 0;
   std::vector<u8> shadow;
   bool destroyPending = false;
   u64 lastUsedSeqId = 0;

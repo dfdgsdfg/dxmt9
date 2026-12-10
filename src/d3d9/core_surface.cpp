@@ -34,6 +34,20 @@ Surface::Surface(std::shared_ptr<Device> owner, SurfaceHandle handle,
   // off isNullRenderTarget() to reject readback.
   if (desc_.width != 0 && desc_.height != 0) {
     standalonePitch_ = formatRowPitch(desc_.format, desc_.width);
+    // Avoid eagerly allocating and zero-filling dead CPU mirrors for
+    // non-lockable Pool::Default surfaces (RTs, depth-stencil, memoryless,
+    // backbuffers). NullRt stays eager for the lock-scratch contract.
+    const bool lazyCpuMirror = desc_.pool == Pool::Default &&
+        !desc_.lockable && desc_.format != Format::NullRt;
+    if (!lazyCpuMirror) {
+      standaloneBytes_.resize(
+          formatByteSize(desc_.format, desc_.width, desc_.height), 0);
+    }
+  }
+}
+
+void Surface::ensureStandaloneBytes() {
+  if (standaloneBytes_.empty() && desc_.width != 0 && desc_.height != 0) {
     standaloneBytes_.resize(
         formatByteSize(desc_.format, desc_.width, desc_.height), 0);
   }
@@ -78,6 +92,8 @@ LockedRegion Surface::lockRect(const Rect *rect, u32 flags) {
   if ((flags & UsageDiscard) != 0) {
     standaloneBytes_.assign(
         formatByteSize(desc_.format, desc_.width, desc_.height), 0);
+  } else {
+    ensureStandaloneBytes();
   }
   locked_ = true;
   if (standaloneLockCount_ < 255u) {
@@ -134,6 +150,7 @@ void Surface::fillColor(const Rect *rect, ColorRGBA color) {
     }
     return;
   }
+  ensureStandaloneBytes();
   fillBuffer(standaloneBytes_.span(), standalonePitch_, desc_.width, desc_.height,
              desc_.format, rect, color);
 }
@@ -170,6 +187,7 @@ void Surface::copyFrom(const Surface &src) {
   if (src.containerKind_ == ContainerKind::Texture) {
     if (auto srcTex = src.textureContainer_.lock()) {
       if (!srcTex->levelBytes(src.level_).empty()) {
+        ensureStandaloneBytes();
         const auto bytes = srcTex->levelBytes(src.level_);
         const size_t count = std::min(bytes.size(), standaloneBytes_.size());
         std::copy_n(bytes.begin(), count, standaloneBytes_.data());
@@ -177,6 +195,10 @@ void Surface::copyFrom(const Surface &src) {
     }
     return;
   }
+  if (src.standaloneBytes_.empty()) {
+    return;
+  }
+  ensureStandaloneBytes();
   const size_t count =
       std::min(standaloneBytes_.size(), src.standaloneBytes_.size());
   std::copy_n(src.standaloneBytes_.data(), count, standaloneBytes_.data());

@@ -466,7 +466,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
   }();
   static const std::uint32_t kMaxInPassQueriesPerCb = []() -> std::uint32_t {
     const auto val = dxmt9::util::getenvU32("DXMT9_MAX_IN_PASS_QUERIES_PER_CB");
-    return (val && *val >= 1u) ? *val : 16u;
+    return (val && *val >= 1u) ? *val : 256u;
   }();
   static const std::uint32_t kDeferredCbTimeoutMs = []() -> std::uint32_t {
     const auto val = dxmt9::util::getenvU32("DXMT9_DEFERRED_CB_TIMEOUT_MS");
@@ -666,8 +666,12 @@ void CommandQueue::runDirectWireEncodeLoop() {
           if (snapshot.backingIdentity == 0 ||
               !markSnaps.append(snapshot.buffer, snapshot.backingIdentity)) {
             pool_.markBufferSnapshotUse(snapshot.buffer,
-                core::DrawBufferBindingSnapshot{snapshot.backingIdentity,
-                    snapshot.contentsAddress, snapshot.size, snapshot.contentRevision},
+                core::DrawBufferBindingSnapshot{
+                    .metalHandle = snapshot.backingIdentity,
+                    .contentsAddress = snapshot.contentsAddress,
+                    .gpuAddress = snapshot.gpuAddress,
+                    .byteSize = snapshot.size,
+                    .contentRevision = snapshot.contentRevision},
                 chunk.chunkSeqId);
           }
         }

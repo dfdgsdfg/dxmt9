@@ -18,6 +18,7 @@ struct DirectQueryIssueOutcome {
 struct DirectQueryIssueAdapter {
   DirectQueryIssueOutcome (*issue)(void* userdata, std::uint64_t queryIdentity,
       std::uint32_t flags, std::uint64_t chunkSeqId) noexcept = nullptr;
+  bool (*isOcclusionQuery)(void* userdata, std::uint64_t queryIdentity) noexcept = nullptr;
   void* userdata = nullptr;
 };
 void registerDirectQueryIssueAdapter(const CommandQueue&, DirectQueryIssueAdapter);

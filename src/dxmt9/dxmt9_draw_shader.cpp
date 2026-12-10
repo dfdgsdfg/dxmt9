@@ -252,6 +252,13 @@ ShaderSourceContext makeShaderSourceContext(const DrawShaderLayoutContext& layou
   // stays runtime-evaluated via FsVolatile so func changes share one PSO.
   context.fogActive = state::fragmentFogCouldApply(hot.renderStates);
   context.alphaTestActive = state::fragmentAlphaTestEnabled(hot.renderStates);
+  {
+    const u32 sampleMask = flatStateOr(hot.renderStates, RS_MULTISAMPLE_MASK, 0xffffffffu);
+    const u32 allSampleBits =
+        context.sampleCount >= 32u ? 0xffffffffu : ((1u << context.sampleCount) - 1u);
+    context.multisampleMaskActive =
+        context.sampleCount > 1u && ((sampleMask & allSampleBits) != allSampleBits);
+  }
   return context;
 }
 
@@ -274,6 +281,14 @@ ShaderSourceContext makeShaderSourceContext(const fixture::DrawDesc& desc) {
   // logical draw state.
   context.fogActive = state::fragmentFogCouldApply(desc.rs);
   context.alphaTestActive = state::fragmentAlphaTestEnabled(desc.rs);
+  {
+    const auto it = desc.rs.values.find(RS_MULTISAMPLE_MASK);
+    const u32 sampleMask = it != desc.rs.values.end() ? it->second : 0xffffffffu;
+    const u32 allSampleBits =
+        context.sampleCount >= 32u ? 0xffffffffu : ((1u << context.sampleCount) - 1u);
+    context.multisampleMaskActive =
+        context.sampleCount > 1u && ((sampleMask & allSampleBits) != allSampleBits);
+  }
   return context;
 }
 

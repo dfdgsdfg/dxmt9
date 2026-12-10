@@ -1344,8 +1344,13 @@ SpirvModule translateD3DBytecodeToSpirv(const ShaderRef& shader,
   const u64 bytecodeHash = shader.bytecode.hash
       ? shader.bytecode.hash
       : hashBytes(std::as_bytes(bytes));
-  module.hash = bytecodeHash ^ (vertex ? 0x5356505653455254ull : 0x5350465348454453ull) ^
-                context.clipPlaneMask ^ (static_cast<u64>(context.sampleCount) << 32);
+  // Only mix stage-relevant specialization bits into module.hash so the L1
+  // sourceLibraries cache is not busted by unrelated MSAA / clip-plane changes.
+  const u64 stageSalt = vertex
+      ? (0x5356505653455254ull ^ context.clipPlaneMask)
+      : (0x5350465348454453ull ^
+         ((context.sampleCount > 1u && context.multisampleMaskActive) ? (1ull << 32) : 0ull));
+  module.hash = bytecodeHash ^ stageSalt;
   module.words.reserve(bytes.size() / sizeof(u32));
   module.stage = vertex ? D3DShaderStage::Vertex : D3DShaderStage::Pixel;
 
