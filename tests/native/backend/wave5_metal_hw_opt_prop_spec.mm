@@ -783,6 +783,23 @@ void testSuite4UploadRingAndMirrorDedup() {
     check(mngXrgb->obj->isLevelAllocated(0),
           "X8R8G8B8 preserves CPU mirror because upload mutates X-byte alpha");
     dxmt9c_texture_release(mngXrgb);
+
+    // Regression: immediate Release() after inline upload into an open
+    // unretained CB must keep the destination MTLTexture/MTLHeap alive until
+    // GPU completion (prevents MTLDebugCommandBuffer preCommit dealloc fault).
+    for (int iter = 0; iter < 8; ++iter) {
+      D9CTexture* tmpTex = dxmt9c_device_create_texture(
+          f.device, 32, 32, 1, 0, kD3DFmtA8R8G8B8, 1 /*D3DPOOL_MANAGED*/);
+      check(tmpTex != nullptr, "create short-lived Managed texture");
+      D9CLockedRect tlr2{};
+      check(dxmt9c_texture_lock_rect(tmpTex, 0, &tlr2, nullptr, 0) == 0 && tlr2.bits != nullptr,
+            "lock short-lived Managed texture");
+      std::memset(tlr2.bits, 0x77 + iter, static_cast<std::size_t>(tlr2.pitch) * 32);
+      check(dxmt9c_texture_unlock_rect(tmpTex, 0) == 0, "unlock short-lived Managed texture");
+      dxmt9c_texture_release(tmpTex);
+    }
+    check(d3d9::drainDirectQueue(f.device, "drain short-lived inline uploads"),
+          "drain short-lived inline uploads without InvalidResource");
   }
   (void)argbTex;
   (void)dxtTex0;
