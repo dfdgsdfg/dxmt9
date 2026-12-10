@@ -298,6 +298,12 @@ void testWarmPinCacheProperty() {
         chunkRec.fallbackOwners.emplace_back(resolvedObjects[i], &mockReleaseThunk);
       }
     }
+    {
+      auto sortedSlots = touchedSlots;
+      std::sort(sortedSlots.begin(), sortedSlots.end());
+      check(std::adjacent_find(sortedSlots.begin(), sortedSlots.end()) == sortedSlots.end(),
+            "WarmPinCache touchedSlots must be deduplicated per capture");
+    }
     cache.finishCapture(touchedSlots, seq, true);
     inFlight.push_back(std::move(chunkRec));
 

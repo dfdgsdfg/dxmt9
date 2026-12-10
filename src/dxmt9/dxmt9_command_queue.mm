@@ -517,12 +517,19 @@ void CommandQueue::runDirectWireEncodeLoop() {
       markTexs.clear();
       markSurfs.clear();
       markSnaps.clear();
+      auto hasSnapshot = [&](core::Handle h) noexcept -> bool {
+        if (chunk.bufferSnapshots.empty()) return false;
+        const auto it =
+            std::lower_bound(chunk.bufferSnapshots.begin(), chunk.bufferSnapshots.end(), h.value,
+                             [](const direct_wire::DirectWireBufferSnapshot& s, std::uint64_t val) {
+                               return s.buffer.value < val;
+                             });
+        return it != chunk.bufferSnapshots.end() && it->buffer == h;
+      };
       for (const auto& ref : chunk.handles) {
         switch (ref.kind) {
           case D9C_CHUNK_HANDLE_KIND_BUFFER:
-            if (chunk.bufferSnapshots.empty() ||
-                std::none_of(chunk.bufferSnapshots.begin(), chunk.bufferSnapshots.end(),
-                             [&](const auto& snapshot) { return snapshot.buffer == ref.handle; })) {
+            if (!hasSnapshot(ref.handle)) {
               markBufs.push_back(ref.handle);
             }
             break;
@@ -562,6 +569,15 @@ void CommandQueue::runDirectWireEncodeLoop() {
           }
         }
       }
+      auto dedupHandles = [](std::vector<core::Handle>& v) {
+        if (v.size() <= 1u) return;
+        std::sort(v.begin(), v.end(),
+                  [](core::Handle a, core::Handle b) { return a.value < b.value; });
+        v.erase(std::unique(v.begin(), v.end()), v.end());
+      };
+      dedupHandles(markBufs);
+      dedupHandles(markTexs);
+      dedupHandles(markSurfs);
       if (!markBufs.empty()) pool_.markBufferUsesBatch(markBufs, chunk.chunkSeqId);
       if (!markTexs.empty()) pool_.markTextureUsesBatch(markTexs, chunk.chunkSeqId);
       if (!markSurfs.empty()) pool_.markSurfaceUsesBatch(markSurfs, chunk.chunkSeqId);
