@@ -10,6 +10,7 @@
 
 #include "dxmt9/core.hpp"
 #include "dxmt9_shader_sources.hpp"
+#include "dxmt9_vertex_descriptor.hpp"
 
 #include <array>
 #include <cstdint>
@@ -146,6 +147,10 @@ struct ShaderSourceContext {
   // x8AlphaOneTextureMask, alphaTestActive, and fogActive so distinct L2 PSO
   // variants share one L1 MTLLibrary compilation.
   bool useFunctionConstants = false;
+  // Hardware MTLVertexDescriptor + [[stage_in]] vertex fetch + native
+  // baseVertex/vertexStart (replaces manual stream byte pulling on VS).
+  bool useStageInVertexFetch = false;
+  shaders::VertexDescriptorSpec vertexDescriptor{};
 };
 
 ShaderSourceContext makeShaderSourceContext(const core::DrawShaderLayoutContext& layout,

@@ -1764,6 +1764,22 @@ class BackendDevice {
     (void)slicePitch;
     (void)bytes;
   }
+  virtual bool supportsManagedTextureMirrorRelease() const noexcept {
+    return false;
+  }
+  virtual bool readbackManagedTextureLevel(TextureHandle handle, u32 level, u32 width,
+                                           u32 height, u32 depth, u32 pitch,
+                                           u32 slicePitch, std::span<u8> dst) {
+    (void)handle;
+    (void)level;
+    (void)width;
+    (void)height;
+    (void)depth;
+    (void)pitch;
+    (void)slicePitch;
+    (void)dst;
+    return false;
+  }
   // Immediate draw-run submission. `draws`, `payloads`, and `uniforms` are
   // borrowed for this call only; implementations must copy them into their own
   // queue/storage before returning and must never retain the spans.
@@ -1984,6 +2000,7 @@ class Texture : public std::enable_shared_from_this<Texture> {
 
   void finishOffloadedUnlock(u32 subresource);
   std::optional<InlineUploadData> prepareInlineUpload(u32 subresource) const;
+  void releaseCpuMirrorIfEligible(u32 subresource);
   void unlockRectReadOnly(u32 subresource);
   std::shared_ptr<Surface> surfaceLevel(u32 subresource);
   std::span<const u8> levelBytes(u32 subresource) const;
@@ -2016,6 +2033,7 @@ class Texture : public std::enable_shared_from_this<Texture> {
     mutable LevelByteStorage bytes;
     u8 lockCount = 0;
     bool dirty = false;
+    mutable bool cpuMirrorReleased = false;
   };
 
   std::weak_ptr<Device> owner_;
@@ -2028,6 +2046,7 @@ class Texture : public std::enable_shared_from_this<Texture> {
   bool valid_ = true;
   bool locked_ = false;
 
+  void ensureLevelHydrated(u32 subresource, bool discardContents) const;
   void ensureLevelAllocated(u32 subresource) const;
   void syncLevelToBackend(u32 level);
 };

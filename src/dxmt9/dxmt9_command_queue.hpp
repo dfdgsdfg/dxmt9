@@ -59,6 +59,8 @@ class CommandQueue {
   WMT::CommandQueue& raw() noexcept { return queueView_; }
   WMT::Reference<WMT::CommandBuffer> newCommandBuffer();
   WMT::Reference<WMT::CommandBuffer> newUnretainedCommandBuffer();
+  void encodeCrossCbWait(WMT::CommandBuffer cb);
+  void commitCommandBufferWithCrossCbSignal(WMT::CommandBuffer cb);
   resources::Pool& pool() noexcept { return pool_; }
   pipeline::Cache& pipelineCache() noexcept { return pipelineCache_; }
   shaders::Archive& shaderArchive() noexcept { return shaderArchive_; }
@@ -77,6 +79,13 @@ class CommandQueue {
       std::uint32_t width, std::uint32_t height, std::uint32_t depth,
       std::uint32_t pitch, std::uint32_t slicePitch,
       std::span<const std::uint8_t> bytes);
+  bool supportsManagedTextureMirrorRelease() const noexcept {
+    return pool_.hasUnifiedMemory();
+  }
+  bool readbackManagedTextureLevel(core::TextureHandle handle, std::uint32_t level,
+      std::uint32_t width, std::uint32_t height, std::uint32_t depth,
+      std::uint32_t pitch, std::uint32_t slicePitch,
+      std::span<std::uint8_t> dst);
   void initializeTextureZero(core::TextureHandle handle);
   core::HResult generateTextureMipSublevels(core::TextureHandle handle);
   using TransientBufferSlice = transient::BufferSlice;
@@ -124,6 +133,7 @@ class CommandQueue {
   std::atomic<std::uint64_t> directEncodedSeqId_{0};
   std::atomic<std::uint64_t> orphanBlitSubmitted_{0};
   std::atomic<std::uint64_t> orphanBlitCompleted_{0};
+  std::atomic<bool> orphanCbActive_{false};
   direct_wire::DirectEncodeDefaults directEncodeDefaults_{}; // Protected by mutex_.
   std::atomic<bool> directEncodeResetPending_{false};
   std::atomic<bool> queryPendingTerminal_{false};
@@ -137,6 +147,9 @@ class CommandQueue {
   WMT::Reference<WMT::Device> device_;
   WMT::Reference<WMT::CommandQueue> queue_;
   WMT::CommandQueue queueView_{};
+  WMT::Reference<WMT::Event> crossCbEvent_;
+  std::mutex crossCbMutex_;
+  std::uint64_t crossCbSignalValue_ = 0;
   core::BackendLimits limits_;
   ResidencySetTracker residencySet_{};
   resources::Pool pool_;

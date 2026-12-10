@@ -488,8 +488,10 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
   const std::uint64_t value = nextEventValue_++;
   bool ok = false;
   @autoreleasepool {
+    WMT::CommandBuffer cmdView{commandBuffer.handle};
+    queue_->encodeCrossCbWait(cmdView);
     id<MTLCommandBuffer> mtlCb =
-        metal_direct::mtlCommandBuffer(WMT::CommandBuffer{commandBuffer.handle});
+        metal_direct::mtlCommandBuffer(cmdView);
     id<MTLBlitCommandEncoder> blit = [mtlCb blitCommandEncoder];
     if (blit) {
       if (!pool_ || !pool_->heapManager().usesResidencySet()) {
@@ -540,8 +542,10 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
       }
       if (queue_) {
         queue_->commitResidencySetIfDirty();
+        queue_->commitCommandBufferWithCrossCbSignal(cmdView);
+      } else {
+        [mtlCb commit];
       }
-      [mtlCb commit];
       ok = true;
     }
   }

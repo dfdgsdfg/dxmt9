@@ -1,8 +1,10 @@
 #pragma once
 
 #include "../winemetal/Metal.hpp"
+#include "dxmt9_vertex_descriptor.hpp"
 
 #include <functional>
+#include <optional>
 #include <string>
 
 namespace dxmt9::metal_async {
@@ -20,13 +22,15 @@ void compileRenderPipelineAsync(
     WMT::Reference<WMT::Function> fragmentFunction,
     WMTRenderPipelineInfo info,
     WMT::Reference<WMT::BinaryArchive> archive,
-    std::function<void(WMT::Reference<WMT::RenderPipelineState>, bool archiveHit)> onDone);
+    std::function<void(WMT::Reference<WMT::RenderPipelineState>, bool archiveHit)> onDone,
+    std::optional<shaders::VertexDescriptorSpec> vertexDescriptor = std::nullopt);
 
 WMT::Reference<WMT::RenderPipelineState> compileRenderPipelineSync(
     WMT::Device device,
     const WMTRenderPipelineInfo& info,
     WMT::BinaryArchive archive,
-    bool& outArchiveHit);
+    bool& outArchiveHit,
+    const shaders::VertexDescriptorSpec* vertexDescriptor = nullptr);
 
 bool serializeBinaryArchive(
     WMT::BinaryArchive archive,

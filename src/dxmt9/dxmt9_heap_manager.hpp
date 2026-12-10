@@ -119,7 +119,8 @@ class HeapManager {
   // useHeap()/retire bookkeeping.
   WMT::Reference<WMT::Buffer> allocBuffer(HeapFamily family, u64 length,
                                            WMTResourceOptions options,
-                                           WMT::Heap& outHeap);
+                                           WMT::Heap& outHeap,
+                                           void** outContents = nullptr);
   WMT::Reference<WMT::Texture> allocTexture(HeapFamily family,
                                              WMTTextureInfo& info,
                                              WMT::Heap& outHeap);

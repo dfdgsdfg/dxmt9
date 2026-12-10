@@ -54,9 +54,40 @@ MTLCompileOptions* newCompileOptions() {
   return options;
 }
 
+MTLVertexFormat toMetalVertexFormat(shaders::VertexAttrMetalFormat fmt) noexcept {
+  switch (fmt) {
+    case shaders::VertexAttrMetalFormat::Float: return MTLVertexFormatFloat;
+    case shaders::VertexAttrMetalFormat::Float2: return MTLVertexFormatFloat2;
+    case shaders::VertexAttrMetalFormat::Float3: return MTLVertexFormatFloat3;
+    case shaders::VertexAttrMetalFormat::Float4: return MTLVertexFormatFloat4;
+    case shaders::VertexAttrMetalFormat::UChar4NormalizedBGRA:
+      return MTLVertexFormatUChar4Normalized_BGRA;
+    case shaders::VertexAttrMetalFormat::UChar4: return MTLVertexFormatUChar4;
+    case shaders::VertexAttrMetalFormat::Short2: return MTLVertexFormatShort2;
+    case shaders::VertexAttrMetalFormat::Short4: return MTLVertexFormatShort4;
+    case shaders::VertexAttrMetalFormat::UChar4Normalized:
+      return MTLVertexFormatUChar4Normalized;
+    case shaders::VertexAttrMetalFormat::Short2Normalized:
+      return MTLVertexFormatShort2Normalized;
+    case shaders::VertexAttrMetalFormat::Short4Normalized:
+      return MTLVertexFormatShort4Normalized;
+    case shaders::VertexAttrMetalFormat::UShort2Normalized:
+      return MTLVertexFormatUShort2Normalized;
+    case shaders::VertexAttrMetalFormat::UShort4Normalized:
+      return MTLVertexFormatUShort4Normalized;
+    case shaders::VertexAttrMetalFormat::UInt: return MTLVertexFormatUInt;
+    case shaders::VertexAttrMetalFormat::Int1010102Normalized:
+      return MTLVertexFormatInt1010102Normalized;
+    case shaders::VertexAttrMetalFormat::Half2: return MTLVertexFormatHalf2;
+    case shaders::VertexAttrMetalFormat::Half4: return MTLVertexFormatHalf4;
+    default: return MTLVertexFormatInvalid;
+  }
+}
+
 MTLRenderPipelineDescriptor* newRenderPipelineDescriptor(
     const WMTRenderPipelineInfo& info,
-    WMT::BinaryArchive archive) {
+    WMT::BinaryArchive archive,
+    const shaders::VertexDescriptorSpec* vertexDescriptor = nullptr) {
   MTLRenderPipelineDescriptor* desc = [[MTLRenderPipelineDescriptor alloc] init];
   if (!desc) {
     return nil;
@@ -103,6 +134,28 @@ MTLRenderPipelineDescriptor* newRenderPipelineDescriptor(
   desc.maxTessellationFactor = info.max_tessellation_factor;
   desc.vertexFunction = (__bridge id<MTLFunction>)(void*)info.vertex_function;
   desc.fragmentFunction = (__bridge id<MTLFunction>)(void*)info.fragment_function;
+  if (vertexDescriptor && vertexDescriptor->attributeCount > 0u) {
+    MTLVertexDescriptor* vd = [MTLVertexDescriptor vertexDescriptor];
+    for (std::uint8_t i = 0; i < vertexDescriptor->attributeCount; ++i) {
+      const auto& a = vertexDescriptor->attributes[i];
+      MTLVertexAttributeDescriptor* ad = vd.attributes[a.attrIndex];
+      ad.format = toMetalVertexFormat(a.format);
+      ad.offset = a.offset;
+      ad.bufferIndex = a.bufferIndex;
+    }
+    for (std::uint8_t i = 0; i < vertexDescriptor->layoutCount; ++i) {
+      const auto& l = vertexDescriptor->layouts[i];
+      MTLVertexBufferLayoutDescriptor* ld = vd.layouts[l.bufferIndex];
+      ld.stride = l.stride;
+      ld.stepFunction = (l.stepFunction == shaders::kVertexStepPerInstance)
+          ? MTLVertexStepFunctionPerInstance
+          : MTLVertexStepFunctionPerVertex;
+      ld.stepRate = (l.stepFunction == shaders::kVertexStepPerInstance)
+          ? std::max<std::uint32_t>(1u, l.stepRate)
+          : 1u;
+    }
+    desc.vertexDescriptor = vd;
+  }
   if (archive) {
     id<MTLBinaryArchive> mtlArchive = (__bridge id<MTLBinaryArchive>)(void*)archive.handle;
     if (mtlArchive) {
@@ -193,7 +246,8 @@ void compileRenderPipelineAsync(
     WMT::Reference<WMT::Function> fragmentFunction,
     WMTRenderPipelineInfo info,
     WMT::Reference<WMT::BinaryArchive> archive,
-    std::function<void(WMT::Reference<WMT::RenderPipelineState>, bool archiveHit)> onDone) {
+    std::function<void(WMT::Reference<WMT::RenderPipelineState>, bool archiveHit)> onDone,
+    std::optional<shaders::VertexDescriptorSpec> vertexDescriptor) {
   if (!device || !vertexFunction) {
     if (onDone) onDone({}, false);
     return;
@@ -202,8 +256,12 @@ void compileRenderPipelineAsync(
     id<MTLDevice> mtlDevice = metal_direct::mtlDevice(WMT::Device{device.handle});
     info.vertex_function = vertexFunction.handle;
     info.fragment_function = fragmentFunction ? fragmentFunction.handle : NULL_OBJECT_HANDLE;
+    const shaders::VertexDescriptorSpec* vdPtr =
+        (vertexDescriptor && vertexDescriptor->attributeCount > 0u)
+            ? &*vertexDescriptor
+            : nullptr;
     MTLRenderPipelineDescriptor* desc =
-        newRenderPipelineDescriptor(info, archive ? WMT::BinaryArchive{archive.handle} : WMT::BinaryArchive{});
+        newRenderPipelineDescriptor(info, archive ? WMT::BinaryArchive{archive.handle} : WMT::BinaryArchive{}, vdPtr);
     if (!mtlDevice || !desc) {
       if (desc) [desc release];
       if (onDone) onDone({}, false);
@@ -268,14 +326,16 @@ WMT::Reference<WMT::RenderPipelineState> compileRenderPipelineSync(
     WMT::Device device,
     const WMTRenderPipelineInfo& info,
     WMT::BinaryArchive archive,
-    bool& outArchiveHit) {
+    bool& outArchiveHit,
+    const shaders::VertexDescriptorSpec* vertexDescriptor) {
   outArchiveHit = false;
   if (!device) {
     return {};
   }
   @autoreleasepool {
     id<MTLDevice> mtlDevice = metal_direct::mtlDevice(device);
-    MTLRenderPipelineDescriptor* desc = newRenderPipelineDescriptor(info, archive);
+    MTLRenderPipelineDescriptor* desc =
+        newRenderPipelineDescriptor(info, archive, vertexDescriptor);
     if (!mtlDevice || !desc) {
       if (desc) [desc release];
       return {};

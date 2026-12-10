@@ -588,6 +588,7 @@ extern "C" D9CTexture* dxmt9c_device_create_texture_shared(D9CDevice* d, uint32_
   desc.pool = poolFromD3D(pool);
   desc.usage = usageFromD3D(usage);
   desc.type = dxmt9::core::TextureType::TwoD;
+  desc.shared = (sharedHandle != nullptr);
   const SharedTextureSignature sharedSignature{
       w, h, 1u, desc.levels, usage, fmt, pool,
       static_cast<uint32_t>(desc.type)};
@@ -648,6 +649,7 @@ extern "C" D9CTexture* dxmt9c_device_create_cube_texture_shared(D9CDevice* d, ui
   desc.pool = poolFromD3D(pool);
   desc.usage = usageFromD3D(usage);
   desc.type = dxmt9::core::TextureType::Cube;
+  desc.shared = (sharedHandle != nullptr);
   const SharedTextureSignature sharedSignature{
       size, size, 1u, desc.levels, usage, fmt, pool,
       static_cast<uint32_t>(desc.type)};
@@ -705,6 +707,7 @@ extern "C" D9CTexture* dxmt9c_device_create_volume_texture_shared(
   desc.pool = poolFromD3D(pool);
   desc.usage = usageFromD3D(usage);
   desc.type = dxmt9::core::TextureType::Volume;
+  desc.shared = (sharedHandle != nullptr);
   const SharedTextureSignature sharedSignature{
       w, h, depth, desc.levels, usage, fmt, pool,
       static_cast<uint32_t>(desc.type)};
@@ -853,6 +856,10 @@ extern "C" D9CSurface* dxmt9c_device_create_render_target(D9CDevice* d, uint32_t
   desc.format = fmtFromD3D(fmt);
   desc.renderTarget = true;
   desc.multiSampleType = msTypeFromD3D(msType);
+  desc.lockable = lockable != 0u;
+  desc.shared = sharedHandle != nullptr;
+  desc.discardable = (desc.multiSampleType != dxmt9::core::MultiSampleType::None) &&
+                     !desc.lockable && !desc.shared;
   const SharedSurfaceSignature sharedSignature{
       w, h, fmt, msType, msQuality, lockable, 0u, 1u};
   std::shared_ptr<dxmt9::core::Surface> sharedSource;
@@ -894,6 +901,9 @@ extern "C" D9CSurface* dxmt9c_device_create_depth_stencil(D9CDevice* d, uint32_t
   desc.format = fmtFromD3D(fmt);
   desc.depthStencil = true;
   desc.multiSampleType = msTypeFromD3D(msType);
+  desc.lockable = dxmt9::core::isLockableDepthFormat(desc.format);
+  desc.shared = sharedHandle != nullptr;
+  desc.discardable = (discard != 0u) && !desc.lockable && !desc.shared;
   const SharedSurfaceSignature sharedSignature{
       w, h, fmt, msType, msQuality, discard, 0u, 2u};
   std::shared_ptr<dxmt9::core::Surface> sharedSource;
@@ -934,6 +944,7 @@ extern "C" D9CSurface* dxmt9c_device_create_offscreen_surface(D9CDevice* d, uint
   desc.height = h;
   desc.format = fmtFromD3D(fmt);
   desc.pool = poolFromD3D(pool);
+  desc.shared = sharedHandle != nullptr;
   const SharedSurfaceSignature sharedSignature{
       w, h, fmt, 0u, 0u, 0u, pool, 3u};
   std::shared_ptr<dxmt9::core::Surface> sharedSource;
@@ -1078,6 +1089,9 @@ bool executeTextureUploadInlineTask(
         prepared->width, prepared->height, prepared->depth,
         prepared->pitch, prepared->slicePitch,
         prepared->bytes.data(), prepared->bytes.size());
+    if (ok) {
+      state->texture->releaseCpuMirrorIfEligible(state->subresource);
+    }
   }
   // Host storage has already been copied into an immutable Metal staging
   // texture before encodeFn returns, so re-lock waiters can proceed now

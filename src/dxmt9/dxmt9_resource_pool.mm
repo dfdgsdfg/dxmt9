@@ -203,7 +203,8 @@ WMT::Reference<WMT::Buffer> allocateDirectDynamicBuffer(
   id<MTLBuffer> mtlBuf = [metal_direct::mtlDevice(device)
       newBufferWithBytesNoCopy:ptr
                         length:static_cast<NSUInteger>(alignedSize)
-                       options:MTLResourceStorageModeShared
+                       options:MTLResourceStorageModeShared |
+                               MTLResourceHazardTrackingModeUntracked
                    deallocator:^(void* pointer, NSUInteger /*len*/) {
                      releaseDirectDynamicBackingMem(pointer, alignedSize, viaNt);
                    }];
@@ -428,7 +429,7 @@ void untrackRecordResidency(ResidencySetTracker* residencySet,
   if (!residencySet) {
     return;
   }
-  if (record.texture) {
+  if (record.texture && !record.isMemoryless) {
     residencySet->removeAllocation(record.texture.handle);
   }
   if (record.resolveTexture) {
@@ -450,6 +451,11 @@ void reclaimArenaPending(Arena& arena, u64 completedSeqId,
 }  // namespace
 
 void Pool::reclaimCompleted(u64 completedSeqId) {
+  if (!retiredTextures_.empty()) {
+    std::erase_if(retiredTextures_, [completedSeqId](const RetiredTexture& rt) {
+      return rt.lastUsedSeqId <= completedSeqId;
+    });
+  }
   if (bufferArena_.hasPendingDestroy() ||
       textureArena_.hasPendingDestroy() ||
       surfaceArena_.hasPendingDestroy()) {
@@ -464,6 +470,7 @@ void Pool::reclaimCompleted(u64 completedSeqId) {
 }
 
 void Pool::purgeAll() noexcept {
+  retiredTextures_.clear();
   bufferArena_.clear([&](const BufferRecord& record) {
     untrackRecordResidency(residencySet_, record);
   });
@@ -560,7 +567,8 @@ core::BufferHandle Pool::createBuffer(WMT::Device device, const core::BufferDesc
   if (desc.pool != core::Pool::SystemMem && desc.pool != core::Pool::Scratch) {
     WMTBufferInfo info{};
     info.length = desc.size;
-    info.options = WMTResourceStorageModeShared;
+    info.options = static_cast<WMTResourceOptions>(
+        WMTResourceStorageModeShared | WMTResourceHazardTrackingModeUntracked);
     if (tryDirectMap) {
       void* directPtr = nullptr;
       auto directBuf = allocateDirectDynamicBuffer(device, desc.size, directPtr);
@@ -577,13 +585,14 @@ core::BufferHandle Pool::createBuffer(WMT::Device device, const core::BufferDesc
           heapManager_.classifyBuffer(info.length, desc.pool, desc.usage);
       if (eligibility.eligible) {
         WMT::Heap heap{};
+        void* heapContents = nullptr;
         auto heapBuf = heapManager_.allocBuffer(eligibility.family, info.length,
-                                                  info.options, heap);
+                                                  info.options, heap, &heapContents);
         if (heapBuf) {
           record.buffer = std::move(heapBuf);
           record.isHeapBacked = true;
           record.heap = heap;
-          record.contents = nullptr;
+          record.contents = heapContents;
           perf::countMetalBuffer(static_cast<std::size_t>(info.length));
         } else {
           perf::countHeapDirectFallback();
@@ -609,9 +618,7 @@ core::BufferHandle Pool::createBuffer(WMT::Device device, const core::BufferDesc
       record.renameActiveIndex = 0;
     }
   }
-  if (!record.isDirectMapped &&
-      !(record.isDynamicRename && (desc.usage & core::UsageWriteOnly) != 0u &&
-        record.contents != nullptr)) {
+  if (record.contents == nullptr) {
     record.shadow.resize(static_cast<std::size_t>(desc.size));
   }
   const auto handle = bufferArena_.insert(std::move(record));
@@ -648,7 +655,9 @@ core::BufferHandle Pool::importSharedBuffer(const core::BufferDesc& desc,
   record.desc = desc;
   record.buffer = backing.buffer;
   record.contents = backing.contents;
-  record.shadow.resize(static_cast<std::size_t>(desc.size));
+  if (record.contents == nullptr) {
+    record.shadow.resize(static_cast<std::size_t>(desc.size));
+  }
   record.isDynamicRename =
       desc.pool == core::Pool::Default && (desc.usage & core::UsageDynamic) != 0u;
   record.isManagedVersioned = desc.pool == core::Pool::Managed;
@@ -706,7 +715,10 @@ core::TextureHandle Pool::createTexture(WMT::Device device,
     // probe. On Apple Silicon, MANAGED collapses to Shared (no staging);
     // on discrete, MANAGED becomes Managed (staging blit is wired up
     // below). Selection is one-shot at create time.
-    info.options = convert::toResourceOptions(desc.pool, desc.usage, hasUnifiedMemory_);
+    const auto baseStorage = convert::toResourceOptions(desc.pool, desc.usage, hasUnifiedMemory_);
+    info.options = desc.shared
+        ? baseStorage
+        : static_cast<WMTResourceOptions>(baseStorage | WMTResourceHazardTrackingModeUntracked);
     info.usage = formatPolicy.usage;
     // R-BACK-14.* — heap-eligibility probe. The footprint estimate uses
     // bytesPerPixel + width*height*depth (compressed-format rows are
@@ -766,9 +778,9 @@ core::TextureHandle Pool::createTexture(WMT::Device device,
     // observable counter (`countManagedTextureUploadBlit`) for the
     // R-BACK-5.7 regression check (Apple Silicon must keep that counter
     // at 0). Shared storage uses `replaceRegion` directly — no blit.
-    record.needsStagingBlit = (info.options == WMTResourceStorageModePrivate) ||
-                              (info.options == WMTResourceStorageModeManaged);
-    record.isManagedDiscrete = (info.options == WMTResourceStorageModeManaged);
+    record.needsStagingBlit = (baseStorage == WMTResourceStorageModePrivate) ||
+                              (baseStorage == WMTResourceStorageModeManaged);
+    record.isManagedDiscrete = (baseStorage == WMTResourceStorageModeManaged);
     record.gpuResourceId = metal_direct::textureGpuResourceId(
         WMT::Texture{record.texture.handle});
     record.shaderReadGpuResourceId = metal_direct::textureGpuResourceId(
@@ -911,20 +923,38 @@ core::SurfaceHandle Pool::createSurface(WMT::Device device,
     // surfaces never carry, but we pass the flag for symmetry with the
     // texture path so a future surface category change picks the right
     // mode automatically.
-    info.options = convert::toResourceOptions(desc.pool, desc.usage, hasUnifiedMemory_);
+    const auto baseStorage = convert::toResourceOptions(desc.pool, desc.usage, hasUnifiedMemory_);
+    info.options = desc.shared
+        ? baseStorage
+        : static_cast<WMTResourceOptions>(baseStorage | WMTResourceHazardTrackingModeUntracked);
     info.usage = formatPolicy.usage;
-    record.texture = metal_direct::newTextureDirect(device, info);
-    if (record.texture && formatPolicy.supportsSrgbView) {
-      WMTTextureSwizzleChannels swizzle{
-          WMTTextureSwizzleRed, WMTTextureSwizzleGreen,
-          WMTTextureSwizzleBlue, WMTTextureSwizzleAlpha};
-      record.srgbTexture = metal_direct::newTextureViewDirect(
-          WMT::Texture{record.texture.handle}, formatPolicy.srgbPixelFormat,
-          static_cast<WMTTextureType>(
-              [metal_direct::mtlTexture(WMT::Texture{record.texture.handle}) textureType]),
-          0, 1, 0, 1, swizzle);
+    const bool eligibleMemoryless =
+        hasUnifiedMemory_ && supportsApple3_ && desc.discardable && !desc.lockable &&
+        !desc.shared && (desc.depthStencil || sc > 1u) &&
+        baseStorage == WMTResourceStorageModePrivate;
+    if (eligibleMemoryless) {
+      WMTTextureInfo mlInfo = info;
+      mlInfo.options = static_cast<WMTResourceOptions>(MTLResourceStorageModeMemoryless);
+      mlInfo.usage = WMTTextureUsageRenderTarget;
+      record.texture = metal_direct::newTextureDirect(device, mlInfo);
+      if (record.texture) {
+        record.isMemoryless = true;
+      }
     }
-    if (sc > 1) {
+    if (!record.texture) {
+      record.texture = metal_direct::newTextureDirect(device, info);
+      if (record.texture && formatPolicy.supportsSrgbView) {
+        WMTTextureSwizzleChannels swizzle{
+            WMTTextureSwizzleRed, WMTTextureSwizzleGreen,
+            WMTTextureSwizzleBlue, WMTTextureSwizzleAlpha};
+        record.srgbTexture = metal_direct::newTextureViewDirect(
+            WMT::Texture{record.texture.handle}, formatPolicy.srgbPixelFormat,
+            static_cast<WMTTextureType>(
+                [metal_direct::mtlTexture(WMT::Texture{record.texture.handle}) textureType]),
+            0, 1, 0, 1, swizzle);
+      }
+    }
+    if (sc > 1u && !desc.depthStencil) {
       WMTTextureInfo resolveInfo = info;
       resolveInfo.sample_count = 1;
       resolveInfo.type = WMTTextureType2D;
@@ -932,6 +962,7 @@ core::SurfaceHandle Pool::createSurface(WMT::Device device,
           static_cast<WMTTextureUsage>(WMTTextureUsageShaderRead | WMTTextureUsageRenderTarget);
       record.resolveTexture = metal_direct::newTextureDirect(device, resolveInfo);
     }
+    record.undefinedAspectMask = !desc.shared ? 0x7u : 0u;
   }
   const auto handle = surfaceArena_.insert(std::move(record));
   auto* stored = surfaceArena_.find(handle.value);
@@ -939,12 +970,13 @@ core::SurfaceHandle Pool::createSurface(WMT::Device device,
     @autoreleasepool {
       if (stored->texture) {
         [metal_direct::mtlTexture(WMT::Texture{stored->texture.handle})
-            setLabel:[NSString stringWithFormat:@"pool_rt_h0x%llx_fmt%u_%ux%u_msaa%u",
+            setLabel:[NSString stringWithFormat:@"pool_rt_h0x%llx_fmt%u_%ux%u_msaa%u%s",
                                                 static_cast<unsigned long long>(handle.value),
                                                 static_cast<unsigned>(desc.format),
                                                 std::max(1u, desc.width),
                                                 std::max(1u, desc.height),
-                                                std::max(1u, core::sampleCount(desc.multiSampleType))]];
+                                                std::max(1u, core::sampleCount(desc.multiSampleType)),
+                                                stored->isMemoryless ? "_ml" : ""]];
       }
       if (stored->resolveTexture) {
         [metal_direct::mtlTexture(WMT::Texture{stored->resolveTexture.handle})
@@ -956,7 +988,7 @@ core::SurfaceHandle Pool::createSurface(WMT::Device device,
       }
     }
     if (residencySet_) {
-      if (stored->texture) {
+      if (stored->texture && !stored->isMemoryless) {
         residencySet_->addAllocation(stored->texture.handle);
       }
       if (stored->resolveTexture) {
@@ -1068,13 +1100,146 @@ core::SurfaceHandle Pool::createSurfaceForTexture(core::TextureHandle textureHan
   return handle;
 }
 
-namespace {
+bool Pool::promoteMemorylessSurfaceToPrivate(WMT::Device device,
+                                           const core::BackendLimits& limits,
+                                           core::Handle handle,
+                                           u64 retireSeqId) {
+  bool promoted = false;
+  surfaceArena_.update(handle.value, [&](SurfaceRecord& record) {
+    if (!record.isMemoryless) {
+      promoted = static_cast<bool>(record.texture);
+      return;
+    }
+    const auto formatPolicy = convert::toFormatMetalPolicy(record.desc, limits);
+    const uint32_t sc = std::max(1u, core::sampleCount(record.desc.multiSampleType));
+    WMTTextureInfo info{};
+    info.type = convert::toTextureType(
+        core::TextureType::TwoD, record.desc.multiSampleType != core::MultiSampleType::None);
+    info.pixel_format = formatPolicy.pixelFormat;
+    info.width = std::max(1u, record.desc.width);
+    info.height = std::max(1u, record.desc.height);
+    info.depth = 1;
+    info.mipmap_level_count = 1;
+    info.sample_count = sc;
+    info.array_length = 1;
+    info.options = record.desc.shared
+        ? WMTResourceStorageModePrivate
+        : static_cast<WMTResourceOptions>(
+              WMTResourceStorageModePrivate | WMTResourceHazardTrackingModeUntracked);
+    info.usage = formatPolicy.usage;
+    auto privTex = metal_direct::newTextureDirect(device, info);
+    if (!privTex) {
+      return;
+    }
+    WMT::Reference<WMT::Texture> privSrgb{};
+    if (formatPolicy.supportsSrgbView) {
+      WMTTextureSwizzleChannels swizzle{
+          WMTTextureSwizzleRed, WMTTextureSwizzleGreen,
+          WMTTextureSwizzleBlue, WMTTextureSwizzleAlpha};
+      privSrgb = metal_direct::newTextureViewDirect(
+          WMT::Texture{privTex.handle}, formatPolicy.srgbPixelFormat,
+          static_cast<WMTTextureType>(
+              [metal_direct::mtlTexture(WMT::Texture{privTex.handle}) textureType]),
+          0, 1, 0, 1, swizzle);
+    }
+    @autoreleasepool {
+      [metal_direct::mtlTexture(WMT::Texture{privTex.handle})
+          setLabel:[NSString stringWithFormat:@"pool_rt_h0x%llx_fmt%u_%ux%u_msaa%u_prom",
+                                              static_cast<unsigned long long>(handle.value),
+                                              static_cast<unsigned>(record.desc.format),
+                                              std::max(1u, record.desc.width),
+                                              std::max(1u, record.desc.height),
+                                              sc]];
+    }
+    if (record.texture) {
+      retiredTextures_.push_back(
+          RetiredTexture{std::move(record.texture), std::max(retireSeqId, record.lastUsedSeqId)});
+    }
+    record.texture = std::move(privTex);
+    record.srgbTexture = std::move(privSrgb);
+    record.isMemoryless = false;
+    record.undefinedAspectMask = 0x7u;
+    if (residencySet_) {
+      residencySet_->addAllocation(record.texture.handle);
+    }
+    promoted = true;
+  });
+  return promoted;
+}
 
-std::span<const std::uint8_t> normalizeUploadBytes(core::Format format, u32 width, u32 height,
-                                                     u32 depth, u32 pitch,
-                                                     u32 slicePitch,
-                                                     std::span<const std::uint8_t> bytes,
-                                                     std::vector<std::uint8_t>& scratch) {
+void Pool::setSurfaceUndefinedAspectMask(core::Handle handle,
+                                         std::uint8_t mask) noexcept {
+  surfaceArena_.update(handle.value, [mask](SurfaceRecord& record) {
+    if (!record.aliasTexture && !record.desc.shared) {
+      record.undefinedAspectMask = static_cast<std::uint8_t>(mask & 0x7u);
+    }
+  });
+}
+
+void Pool::updateSurfaceUndefinedAspectMask(core::Handle handle,
+                                            std::uint8_t clearBits,
+                                            std::uint8_t setBits) noexcept {
+  surfaceArena_.update(handle.value, [clearBits, setBits](SurfaceRecord& record) {
+    if (!record.aliasTexture && !record.desc.shared) {
+      record.undefinedAspectMask = static_cast<std::uint8_t>(
+          ((record.undefinedAspectMask & ~clearBits) | setBits) & 0x7u);
+    }
+  });
+}
+
+bool Pool::readbackSharedTextureLevel(core::TextureHandle handle,
+                                      u32 level,
+                                      u32 width,
+                                      u32 height,
+                                      u32 depth,
+                                      u32 pitch,
+                                      u32 slicePitch,
+                                      std::span<u8> dst) const {
+  if (!handle || dst.empty() || pitch == 0) {
+    return false;
+  }
+  core::TextureDesc desc{};
+  WMT::Reference<WMT::Texture> textureRef{};
+  bool needsStagingBlit = true;
+  textureArena_.inspect(handle.value, [&](const TextureRecord& rec) {
+    desc = rec.desc;
+    textureRef = rec.texture;
+    needsStagingBlit = rec.needsStagingBlit;
+  });
+  if (!textureRef || needsStagingBlit ||
+      !textureUploadSubresourceValid(desc.type, desc.levels, level)) {
+    return false;
+  }
+  const auto subresource = decodeTextureSubresource(desc, level);
+  if (!subresource.valid) {
+    return false;
+  }
+  const u32 mipWidth = std::max(1u, width);
+  const u32 mipHeight = std::max(1u, height);
+  const u32 mipDepth = std::max(1u, depth);
+  const u32 rowCount = core::formatRowCount(desc.format, mipHeight);
+  const u32 imagePitch = slicePitch != 0 ? slicePitch : pitch * rowCount;
+  const std::size_t expectedBytes =
+      static_cast<std::size_t>(imagePitch) * static_cast<std::size_t>(mipDepth);
+  if (expectedBytes == 0 || dst.size() < expectedBytes) {
+    return false;
+  }
+  const u32 readImagePitch =
+      desc.type == core::TextureType::Volume ? imagePitch : 0u;
+  [metal_direct::mtlTexture(WMT::Texture{textureRef.handle})
+           getBytes:dst.data()
+        bytesPerRow:pitch
+      bytesPerImage:readImagePitch
+         fromRegion:MTLRegionMake3D(0, 0, 0, mipWidth, mipHeight, mipDepth)
+        mipmapLevel:subresource.mipLevel
+              slice:subresource.slice];
+  return true;
+}
+
+std::span<const std::uint8_t> Pool::normalizeTextureUploadBytes(
+    core::Format format, u32 width, u32 height, u32 depth, u32 pitch,
+    u32 slicePitch, std::span<const std::uint8_t> bytes,
+    std::vector<std::uint8_t>& scratch) {
   if (bytes.empty()) {
     return bytes;
   }
@@ -1124,7 +1289,36 @@ std::span<const std::uint8_t> normalizeUploadBytes(core::Format format, u32 widt
   }
 }
 
-}  // namespace
+Pool::InlineTextureUploadTarget Pool::inspectTextureForInlineUpload(
+    core::TextureHandle handle, u32 level) const {
+  InlineTextureUploadTarget out{};
+  textureArena_.inspect(handle.value, [&](const TextureRecord& rec) {
+    out.destinationPresent = true;
+    out.physicalBackingPresent = static_cast<bool>(rec.texture);
+    out.desc = rec.desc;
+    out.texture = rec.texture;
+    out.lastUsedSeqId = rec.lastUsedSeqId;
+    out.needsStagingBlit = rec.needsStagingBlit;
+    out.isManagedDiscrete = rec.isManagedDiscrete;
+    out.isHeapBacked = rec.isHeapBacked;
+    out.heap = rec.heap;
+  });
+  if (!out.destinationPresent || !out.physicalBackingPresent) {
+    return out;
+  }
+  out.subresourceValid = textureUploadSubresourceValid(out.desc.type, out.desc.levels, level);
+  if (!out.subresourceValid) {
+    return out;
+  }
+  const auto subresource = decodeTextureSubresource(out.desc, level);
+  if (!subresource.valid) {
+    out.subresourceValid = false;
+    return out;
+  }
+  out.mipLevel = subresource.mipLevel;
+  out.slice = subresource.slice;
+  return out;
+}
 
 Pool::TextureUploadStageResult
 Pool::stageTextureUploadWithOutcome(WMT::Device device,
@@ -1166,8 +1360,8 @@ Pool::stageTextureUploadWithOutcome(WMT::Device device,
 
   thread_local std::vector<u8> tlsScratch;
   const auto normalized =
-      normalizeUploadBytes(desc.format, width, height, depth, pitch,
-                           slicePitch, {bytes, byteCount}, tlsScratch);
+      normalizeTextureUploadBytes(desc.format, width, height, depth, pitch,
+                                  slicePitch, {bytes, byteCount}, tlsScratch);
 
   const auto subresource = decodeTextureSubresource(desc, level);
   if (!subresource.valid) {
@@ -2031,7 +2225,8 @@ ReorderedIndexBufferLookup Pool::getOrCreateReorderedIndexBuffer(
     }
 
     auto buffer = metal_direct::newBufferWithBytesDirect(
-        device, bytes.data(), bytes.size(), MTLResourceStorageModeShared);
+        device, bytes.data(), bytes.size(),
+        MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked);
     if (!buffer) {
       return;
     }
@@ -2163,7 +2358,9 @@ BufferBackingSelection rotateBufferBacking(WMT::Device device,
   }
   if (!entry.buffer) {
     entry.buffer = metal_direct::newBufferDirect(
-        device, record.desc.size, MTLResourceStorageModeShared, &entry.contents);
+        device, record.desc.size,
+        MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked,
+        &entry.contents);
   }
   entry.lastUsedSeqId = 0;
   if (entry.buffer) {
@@ -2217,13 +2414,16 @@ bool Pool::uploadBufferData(WMT::Device device,
     ++record.contentRevision;
     const std::size_t copySize =
         std::min(byteCount, static_cast<std::size_t>(record.desc.size));
-    if (record.shadow.size() != static_cast<std::size_t>(record.desc.size)) {
-      record.shadow.resize(static_cast<std::size_t>(record.desc.size));
+    if (record.contents == nullptr) {
+      if (record.shadow.size() != static_cast<std::size_t>(record.desc.size)) {
+        record.shadow.resize(static_cast<std::size_t>(record.desc.size));
+      }
+      if (copySize != 0) {
+        std::memcpy(record.shadow.data(), bytes, copySize);
+      }
+      return;
     }
-    if (copySize != 0) {
-      std::memcpy(record.shadow.data(), bytes, copySize);
-    }
-    if (copySize == 0 || !record.contents) {
+    if (copySize == 0) {
       return;
     }
     if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
@@ -2257,6 +2457,8 @@ ManagedBufferMutationLease Pool::rotateManagedBufferForMutation(
     if (!record.isManagedVersioned || record.renameRing.empty()) {
       return;
     }
+    const u32 prevIdx = record.renameActiveIndex;
+    void* prevPtr = record.renameRing[prevIdx].contents;
     const auto selection = rotateBufferBacking(device, record, completedSeqId, residencySet_);
     // TLA+: BufferBackingVersioning.NoUploadOverwriteInFlight — unchanged by
     // deferring the copy, because the selection logic itself is unchanged and
@@ -2289,6 +2491,11 @@ ManagedBufferMutationLease Pool::rotateManagedBufferForMutation(
     lease.contentRevision = record.contentRevision;
     lease.byteSize = record.desc.size;
     lease.backingResidency = active.replayResidency;
+    lease.prevRenameIndex = prevIdx;
+    lease.prevContents = prevPtr;
+    if (prevIdx != record.renameActiveIndex && prevIdx < record.renameRing.size()) {
+      lease.prevBackingResidency = record.renameRing[prevIdx].replayResidency;
+    }
   });
   return lease;
 }
@@ -2317,47 +2524,43 @@ ManagedBufferMutationApplyResult Pool::applyManagedBufferMutation(
       return;
     }
     const auto size = static_cast<std::size_t>(record.desc.size);
-    if (record.shadow.size() != size) {
-      record.shadow.resize(size);
-    }
     const auto patchOffset =
         std::min(static_cast<std::size_t>(offset), size);
     const auto patchLength = std::min(byteCount, size - patchOffset);
     const auto tailOffset = patchOffset + patchLength;
     const auto tailLength = size - tailOffset;
     auto* contents = static_cast<std::uint8_t*>(entry.contents);
-    // Copy-forward FIRST, while `record.shadow` still holds the pre-mutation
-    // content; patching it below is what makes it post-mutation.
-    if (contents) {
-      if (patchOffset != 0u) {
-        if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
-                dxmt9::core::CopyMaterializationOwner::Unix)) {
-          dxmt9::core::CopyMaterializationEvent uploadEvent(
-              ledger, dxmt9::core::CopyMaterializationClass::GpuUploadCopy,
-              patchOffset);
-          std::memcpy(contents, record.shadow.data(), patchOffset);
-        } else {
-          std::memcpy(contents, record.shadow.data(), patchOffset);
+    if (contents != nullptr) {
+      if (lease.prevRenameIndex != lease.renameIndex) {
+        const auto* prevBytes =
+            static_cast<const std::uint8_t*>(lease.prevContents);
+        if (prevBytes != nullptr) {
+          if (patchOffset != 0u) {
+            if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
+                    dxmt9::core::CopyMaterializationOwner::Unix)) {
+              dxmt9::core::CopyMaterializationEvent uploadEvent(
+                  ledger, dxmt9::core::CopyMaterializationClass::GpuUploadCopy,
+                  patchOffset);
+              std::memcpy(contents, prevBytes, patchOffset);
+            } else {
+              std::memcpy(contents, prevBytes, patchOffset);
+            }
+          }
+          if (tailLength != 0u) {
+            if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
+                    dxmt9::core::CopyMaterializationOwner::Unix)) {
+              dxmt9::core::CopyMaterializationEvent uploadEvent(
+                  ledger, dxmt9::core::CopyMaterializationClass::GpuUploadCopy,
+                  tailLength);
+              std::memcpy(contents + tailOffset, prevBytes + tailOffset, tailLength);
+            } else {
+              std::memcpy(contents + tailOffset, prevBytes + tailOffset, tailLength);
+            }
+          }
+          result.copyForwardBytes = patchOffset + tailLength;
         }
       }
-      if (tailLength != 0u) {
-        if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
-                dxmt9::core::CopyMaterializationOwner::Unix)) {
-          dxmt9::core::CopyMaterializationEvent uploadEvent(
-              ledger, dxmt9::core::CopyMaterializationClass::GpuUploadCopy,
-              tailLength);
-          std::memcpy(contents + tailOffset,
-                      record.shadow.data() + tailOffset, tailLength);
-        } else {
-          std::memcpy(contents + tailOffset,
-                      record.shadow.data() + tailOffset, tailLength);
-        }
-      }
-      result.copyForwardBytes = patchOffset + tailLength;
-    }
-    if (patchLength != 0u && bytes != nullptr) {
-      std::memcpy(record.shadow.data() + patchOffset, bytes, patchLength);
-      if (contents) {
+      if (patchLength != 0u && bytes != nullptr) {
         if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
                 dxmt9::core::CopyMaterializationOwner::Unix)) {
           dxmt9::core::CopyMaterializationEvent uploadEvent(
@@ -2367,8 +2570,16 @@ ManagedBufferMutationApplyResult Pool::applyManagedBufferMutation(
         } else {
           std::memcpy(contents + patchOffset, bytes, patchLength);
         }
+        result.patchBytes = patchLength;
       }
-      result.patchBytes = patchLength;
+    } else {
+      if (record.shadow.size() != size) {
+        record.shadow.resize(size);
+      }
+      if (patchLength != 0u && bytes != nullptr) {
+        std::memcpy(record.shadow.data() + patchOffset, bytes, patchLength);
+        result.patchBytes = patchLength;
+      }
     }
     result.applied = true;
   });
@@ -2411,9 +2622,7 @@ bool Pool::uploadBufferDataRange(WMT::Device device,
     accepted = true;
     const auto rangeOffset = static_cast<std::size_t>(offset);
     ++record.contentRevision;
-    const bool skipShadowMirror =
-        record.contents != nullptr &&
-        (record.desc.usage & core::UsageWriteOnly) != 0u;
+    const bool skipShadowMirror = record.contents != nullptr;
     if (!skipShadowMirror &&
         record.shadow.size() != static_cast<std::size_t>(record.desc.size)) {
       record.shadow.resize(static_cast<std::size_t>(record.desc.size));
@@ -2529,9 +2738,7 @@ bool Pool::uploadBufferDataRangesImpl(
             rotateBufferBacking(device, *record, completedSeqId, residencySet_);
           }
           ++record->contentRevision;
-          const bool skipShadowMirror =
-              record->contents != nullptr &&
-              (record->desc.usage & core::UsageWriteOnly) != 0u;
+          const bool skipShadowMirror = record->contents != nullptr;
           if (!skipShadowMirror &&
               record->shadow.size() !=
                   static_cast<std::size_t>(record->desc.size)) {
@@ -2645,10 +2852,11 @@ void* Pool::finalizeBufferMap(WMT::Device device,
           (record.desc.usage & core::UsageWriteOnly) != 0u &&
           record.contents != nullptr;
       if (!skipDiscardZeroFill) {
-        std::fill(record.shadow.begin(), record.shadow.end(), 0);
         if (record.contents) {
           std::memset(record.contents, 0,
                       static_cast<std::size_t>(record.desc.size));
+        } else {
+          std::fill(record.shadow.begin(), record.shadow.end(), 0);
         }
       }
     }

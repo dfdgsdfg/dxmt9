@@ -639,116 +639,87 @@ std::array<float, 4> argb(u32 v) {
 bool MetalDirectBackendOps::reserveUpTransient(std::size_t bytes, std::size_t align,
     WMT::Buffer& outBuffer, std::uint64_t& outOffset, std::byte*& outContents) {
   align = std::max<std::size_t>(align, 16u);
-  const std::size_t alignedBytes = (bytes + align - 1u) & ~(align - 1u);
-  constexpr std::size_t kUpBumpMinChunk = 16384u;
-  constexpr std::size_t kUpBumpMaxChunk = 262144u;
-  if (alignedBytes > kUpBumpMaxChunk) {
-    auto b = queue_.reserveTransientBuffer(bytes, align, activeSeqId_);
-    if (!b.contents) return false;
-    outBuffer = b.slice.buffer;
-    outOffset = b.slice.offset;
-    outContents = static_cast<std::byte*>(b.contents);
-    return true;
-  }
-  if (upBumpSeq_ != activeCbEpoch_) {
-    upBumpNextChunk_ = kUpBumpMinChunk;
-  }
-  if (upBumpSeq_ != activeCbEpoch_ || !upBumpContents_ ||
-      alignedBytes > upBumpUsable_ - upBumpCursor_) {
-    const std::size_t usable = std::max(upBumpNextChunk_, alignedBytes);
-    auto reservation = queue_.reserveTransientBuffer(usable, align, activeSeqId_);
-    if (!reservation.contents) return false;
-    upBumpSeq_ = activeCbEpoch_;
-    upBumpBuffer_ = reservation.slice.buffer;
-    upBumpBaseOffset_ = reservation.slice.offset;
-    upBumpContents_ = static_cast<std::byte*>(reservation.contents);
-    upBumpCursor_ = 0;
-    upBumpUsable_ = usable;
-    upBumpNextChunk_ = std::min(kUpBumpMaxChunk, upBumpNextChunk_ * 2u);
-  }
-  outBuffer = upBumpBuffer_;
-  outOffset = upBumpBaseOffset_ + upBumpCursor_;
-  outContents = upBumpContents_ + upBumpCursor_;
-  upBumpCursor_ += alignedBytes;
-  return true;
+  const std::size_t alignedBytes =
+      std::max<std::size_t>(align, (bytes + align - 1u) & ~(align - 1u));
+  return reserveConstBump(bytes, align, alignedBytes, outBuffer, outOffset, outContents);
 }
 
-void MetalDirectBackendOps::recomputeConstRingSafeEnd() noexcept {
-  if (!constRingContents_) {
-    constRingSafeEnd_ = 0u;
+void MetalDirectBackendOps::recomputeRingSafeEnd(SharedBumpRingState& ring) noexcept {
+  if (!ring.contents) {
+    ring.safeEnd = 0u;
     return;
   }
-  std::size_t safeEnd = constRingCapacity_;
+  std::size_t safeEnd = ring.capacity;
   const auto clampSpan = [&](std::size_t begin, std::size_t end) noexcept {
-    if (end <= constRingCursor_) return;
-    const std::size_t limit = (begin <= constRingCursor_) ? constRingCursor_ : begin;
+    if (end <= ring.cursor) return;
+    const std::size_t limit = (begin <= ring.cursor) ? ring.cursor : begin;
     if (limit < safeEnd) safeEnd = limit;
   };
-  for (const auto& s : constRingInFlight_) {
+  for (const auto& s : ring.inFlight) {
     clampSpan(s.begin, s.end);
   }
-  for (const auto& s : constRingCurrentCbSpans_) {
+  for (const auto& s : ring.currentCbSpans) {
     clampSpan(s.begin, s.end);
   }
-  constRingSafeEnd_ = safeEnd;
+  ring.safeEnd = safeEnd;
 }
 
-void MetalDirectBackendOps::retireConstRingCbSpans(std::uint64_t committedSeq,
-    bool tailCommit, bool drainedCompleted) noexcept {
+void MetalDirectBackendOps::retireRingCbSpans(SharedBumpRingState& ring,
+    std::uint64_t committedSeq, bool tailCommit, bool drainedCompleted) noexcept {
   if (drainedCompleted) {
-    constRingCurrentCbSpans_.clear();
-    for (const auto& buf : constRingCurrentCbRetired_) {
+    ring.currentCbSpans.clear();
+    for (const auto& buf : ring.currentCbRetired) {
       queue_.residencySet().removeAllocation(buf.handle);
     }
-    constRingCurrentCbRetired_.clear();
-    constRingCbStart_ = constRingCursor_;
-    constRingCbHasSpan_ = false;
-    ++activeCbEpoch_;
-    argbufTableCache_.clear();
-    recomputeConstRingSafeEnd();
+    ring.currentCbRetired.clear();
+    ring.cbStart = ring.cursor;
+    ring.cbHasSpan = false;
+    recomputeRingSafeEnd(ring);
     return;
   }
   if (!tailCommit) {
-    if (constRingCbHasSpan_ && constRingCursor_ > constRingCbStart_) {
-      constRingCurrentCbSpans_.push_back({constRingCbStart_, constRingCursor_, 0u});
+    if (ring.cbHasSpan && ring.cursor > ring.cbStart) {
+      ring.currentCbSpans.push_back({ring.cbStart, ring.cursor, 0u});
     }
-    constRingCbStart_ = constRingCursor_;
-    constRingCbHasSpan_ = false;
-    ++activeCbEpoch_;
-    argbufTableCache_.clear();
-    recomputeConstRingSafeEnd();
+    ring.cbStart = ring.cursor;
+    ring.cbHasSpan = false;
+    recomputeRingSafeEnd(ring);
     return;
   }
   if (committedSeq != 0u) {
-    for (auto& span : constRingCurrentCbSpans_) {
+    for (auto& span : ring.currentCbSpans) {
       if (span.end > span.begin) {
-        constRingInFlight_.push_back({span.begin, span.end, committedSeq});
+        ring.inFlight.push_back({span.begin, span.end, committedSeq});
       }
     }
-    if (constRingCbHasSpan_ && constRingCursor_ > constRingCbStart_) {
-      constRingInFlight_.push_back({constRingCbStart_, constRingCursor_, committedSeq});
+    if (ring.cbHasSpan && ring.cursor > ring.cbStart) {
+      ring.inFlight.push_back({ring.cbStart, ring.cursor, committedSeq});
     }
-    for (auto& oldBuf : constRingCurrentCbRetired_) {
+    for (auto& oldBuf : ring.currentCbRetired) {
       if (oldBuf) {
-        constRingRetired_.push_back({std::move(oldBuf), committedSeq});
+        ring.retired.push_back({std::move(oldBuf), committedSeq});
       }
     }
-    lastConstRingCommittedSeq_ =
-        std::max(lastConstRingCommittedSeq_, committedSeq);
+    ring.lastCommittedSeq = std::max(ring.lastCommittedSeq, committedSeq);
   }
-  constRingCurrentCbSpans_.clear();
-  constRingCurrentCbRetired_.clear();
-  constRingCbStart_ = constRingCursor_;
-  constRingCbHasSpan_ = false;
-  ++activeCbEpoch_;
-  argbufTableCache_.clear();
-  recomputeConstRingSafeEnd();
+  ring.currentCbSpans.clear();
+  ring.currentCbRetired.clear();
+  ring.cbStart = ring.cursor;
+  ring.cbHasSpan = false;
+  recomputeRingSafeEnd(ring);
 }
 
-bool MetalDirectBackendOps::reserveConstBump(std::size_t bytes, std::size_t align,
-    std::size_t validationTail, WMT::Buffer& outBuffer,
-    std::uint64_t& outOffset, std::byte*& outContents) {
-  constexpr std::size_t kInitialConstRingCapacity = 2u * 1024u * 1024u;
+void MetalDirectBackendOps::retireCbRingSpans(std::uint64_t committedSeq,
+    bool tailCommit, bool drainedCompleted) noexcept {
+  retireRingCbSpans(constRing_, committedSeq, tailCommit, drainedCompleted);
+  retireRingCbSpans(texUploadRing_, committedSeq, tailCommit, drainedCompleted);
+  ++activeCbEpoch_;
+  argbufTableCache_.clear();
+}
+
+bool MetalDirectBackendOps::reserveRingBump(SharedBumpRingState& ring,
+    std::size_t bytes, std::size_t align, std::size_t validationTail,
+    WMT::Buffer& outBuffer, std::uint64_t& outOffset, std::byte*& outContents) {
   align = std::max<std::size_t>(align, 16u);
   const std::size_t alignedBytes =
       std::max<std::size_t>(align, (bytes + align - 1u) & ~(align - 1u));
@@ -756,111 +727,120 @@ bool MetalDirectBackendOps::reserveConstBump(std::size_t bytes, std::size_t alig
   const auto alignUp = [align](std::size_t v) noexcept -> std::size_t {
     return (v + align - 1u) & ~(align - 1u);
   };
-  std::size_t cand = alignUp(constRingCursor_);
-  if (constRingContents_ && cand <= constRingSafeEnd_ &&
-      requiredTail <= constRingSafeEnd_ - cand) {
-    if (!constRingCbHasSpan_) {
-      constRingCbStart_ = cand;
-      constRingCbHasSpan_ = true;
+  std::size_t cand = alignUp(ring.cursor);
+  if (ring.contents && cand <= ring.safeEnd &&
+      requiredTail <= ring.safeEnd - cand) {
+    if (!ring.cbHasSpan) {
+      ring.cbStart = cand;
+      ring.cbHasSpan = true;
     }
-    outBuffer = WMT::Buffer{constRingBuffer_.handle};
+    outBuffer = WMT::Buffer{ring.buffer.handle};
     outOffset = cand;
-    outContents = constRingContents_ + cand;
-    constRingCursor_ = cand + alignedBytes;
+    outContents = ring.contents + cand;
+    ring.cursor = cand + alignedBytes;
     return true;
   }
 
   const auto completedSeq = queue_.completedSeqIdAcquire();
-  while (!constRingInFlight_.empty() &&
-         constRingInFlight_.front().seqId <= completedSeq) {
-    constRingInFlight_.pop_front();
+  while (!ring.inFlight.empty() &&
+         ring.inFlight.front().seqId <= completedSeq) {
+    ring.inFlight.pop_front();
   }
-  while (!constRingRetired_.empty() &&
-         constRingRetired_.front().seqId <= completedSeq) {
-    queue_.residencySet().removeAllocation(constRingRetired_.front().buffer.handle);
-    constRingRetired_.pop_front();
+  while (!ring.retired.empty() &&
+         ring.retired.front().seqId <= completedSeq) {
+    queue_.residencySet().removeAllocation(ring.retired.front().buffer.handle);
+    ring.retired.pop_front();
   }
   const auto overlapsAny = [&](std::size_t begin, std::size_t end) noexcept -> bool {
-    for (const auto& s : constRingInFlight_) {
+    for (const auto& s : ring.inFlight) {
       if (begin < s.end && end > s.begin) return true;
     }
-    for (const auto& s : constRingCurrentCbSpans_) {
+    for (const auto& s : ring.currentCbSpans) {
       if (begin < s.end && end > s.begin) return true;
     }
-    if (constRingCbHasSpan_ && begin < constRingCursor_ && end > constRingCbStart_) {
+    if (ring.cbHasSpan && begin < ring.cursor && end > ring.cbStart) {
       return true;
     }
     return false;
   };
 
-  bool needGrow = !constRingContents_ ||
-      cand > constRingCapacity_ ||
-      requiredTail > constRingCapacity_ - cand ||
+  bool needGrow = !ring.contents ||
+      cand > ring.capacity ||
+      requiredTail > ring.capacity - cand ||
       overlapsAny(cand, cand + alignedBytes);
-  if (needGrow && constRingContents_ && requiredTail <= constRingCapacity_ &&
+  if (needGrow && ring.contents && requiredTail <= ring.capacity &&
       !overlapsAny(0u, alignedBytes)) {
-    if (constRingCbHasSpan_ && constRingCursor_ > constRingCbStart_) {
-      constRingCurrentCbSpans_.push_back({constRingCbStart_, constRingCursor_, 0u});
+    if (ring.cbHasSpan && ring.cursor > ring.cbStart) {
+      ring.currentCbSpans.push_back({ring.cbStart, ring.cursor, 0u});
     }
-    constRingCursor_ = 0u;
-    constRingCbStart_ = 0u;
-    constRingCbHasSpan_ = false;
+    ring.cursor = 0u;
+    ring.cbStart = 0u;
+    ring.cbHasSpan = false;
     cand = 0u;
     needGrow = false;
   }
   if (needGrow) {
     std::size_t newCap = std::max<std::size_t>(
-        kInitialConstRingCapacity,
-        constRingCapacity_ ? constRingCapacity_ * 2u : 0u);
+        ring.initialCapacity,
+        ring.capacity ? ring.capacity * 2u : 0u);
     while (newCap < requiredTail) {
       newCap *= 2u;
     }
     id<MTLDevice> dev = metal_direct::mtlDevice(queue_.device());
     id<MTLBuffer> newBuf = dev
-        ? [dev newBufferWithLength:newCap options:MTLResourceStorageModeShared]
+        ? [dev newBufferWithLength:newCap
+                           options:MTLResourceStorageModeShared |
+                                   MTLResourceHazardTrackingModeUntracked]
         : nil;
     void* newPtr = newBuf ? [newBuf contents] : nullptr;
     if (!newBuf || !newPtr) {
       if (newBuf) [newBuf release];
       return false;
     }
-    [newBuf setLabel:@"direct_wire_const_ring"];
-    if (constRingBuffer_) {
-      if (constRingCbHasSpan_ || !constRingCurrentCbSpans_.empty()) {
-        constRingCurrentCbRetired_.push_back(std::move(constRingBuffer_));
+    [newBuf setLabel:[NSString stringWithUTF8String:ring.label]];
+    if (ring.buffer) {
+      if (ring.cbHasSpan || !ring.currentCbSpans.empty()) {
+        ring.currentCbRetired.push_back(std::move(ring.buffer));
       } else {
-        const std::uint64_t retireSeq = !constRingInFlight_.empty()
-            ? constRingInFlight_.back().seqId
-            : lastConstRingCommittedSeq_;
+        const std::uint64_t retireSeq = !ring.inFlight.empty()
+            ? ring.inFlight.back().seqId
+            : ring.lastCommittedSeq;
         if (retireSeq > completedSeq) {
-          constRingRetired_.push_back({std::move(constRingBuffer_), retireSeq});
+          ring.retired.push_back({std::move(ring.buffer), retireSeq});
         } else {
-          queue_.residencySet().removeAllocation(constRingBuffer_.handle);
+          queue_.residencySet().removeAllocation(ring.buffer.handle);
         }
       }
     }
-    constRingInFlight_.clear();
-    constRingCurrentCbSpans_.clear();
-    constRingBuffer_ = metal_direct::adoptNewRetained<WMT::Buffer>(newBuf);
-    queue_.residencySet().addAllocation(constRingBuffer_.handle);
-    constRingContents_ = static_cast<std::byte*>(newPtr);
-    constRingGpuAddress_ = static_cast<std::uint64_t>([newBuf gpuAddress]);
-    constRingCapacity_ = newCap;
-    constRingCursor_ = 0u;
-    constRingCbStart_ = 0u;
-    constRingCbHasSpan_ = false;
+    ring.inFlight.clear();
+    ring.currentCbSpans.clear();
+    ring.buffer = metal_direct::adoptNewRetained<WMT::Buffer>(newBuf);
+    queue_.residencySet().addAllocation(ring.buffer.handle);
+    ring.contents = static_cast<std::byte*>(newPtr);
+    ring.gpuAddress = static_cast<std::uint64_t>([newBuf gpuAddress]);
+    ring.capacity = newCap;
+    ring.cursor = 0u;
+    ring.cbStart = 0u;
+    ring.cbHasSpan = false;
     cand = 0u;
   }
-  if (!constRingCbHasSpan_) {
-    constRingCbStart_ = cand;
-    constRingCbHasSpan_ = true;
+  if (!ring.cbHasSpan) {
+    ring.cbStart = cand;
+    ring.cbHasSpan = true;
   }
-  outBuffer = WMT::Buffer{constRingBuffer_.handle};
+  outBuffer = WMT::Buffer{ring.buffer.handle};
   outOffset = cand;
-  outContents = constRingContents_ + cand;
-  constRingCursor_ = cand + alignedBytes;
-  recomputeConstRingSafeEnd();
+  outContents = ring.contents + cand;
+  ring.cursor = cand + alignedBytes;
+  recomputeRingSafeEnd(ring);
   return true;
+}
+
+bool MetalDirectBackendOps::reserveConstBump(std::size_t bytes, std::size_t align,
+    std::size_t validationTail, WMT::Buffer& outBuffer,
+    std::uint64_t& outOffset, std::byte*& outContents) {
+  return reserveRingBump(constRing_, bytes, align, validationTail,
+                         outBuffer, outOffset, outContents);
 }
 
 bool MetalDirectBackendOps::ensureArgbufDummyResources() {
@@ -874,7 +854,9 @@ bool MetalDirectBackendOps::ensureArgbufDummyResources() {
   if (!argbufDummyBuffer_) {
     const std::size_t bufLen = std::max({sizeof(state::VsConsts), sizeof(state::FfpVsConsts),
                                          sizeof(state::PsConsts), sizeof(state::FfpPsConsts)});
-    id<MTLBuffer> buf = [dev newBufferWithLength:bufLen options:MTLResourceStorageModeShared];
+    id<MTLBuffer> buf = [dev newBufferWithLength:bufLen
+                                         options:MTLResourceStorageModeShared |
+                                                 MTLResourceHazardTrackingModeUntracked];
     if (!buf) return false;
     if (void* ptr = [buf contents]) {
       std::memset(ptr, 0, bufLen);
@@ -893,6 +875,7 @@ bool MetalDirectBackendOps::ensureArgbufDummyResources() {
                                                        mipmapped:NO];
       if (texDesc) {
         texDesc.storageMode = MTLStorageModeShared;
+        texDesc.hazardTrackingMode = MTLHazardTrackingModeUntracked;
         texDesc.usage = MTLTextureUsageShaderRead;
         id<MTLTexture> tex = [dev newTextureWithDescriptor:texDesc];
         if (tex) {
@@ -940,7 +923,8 @@ bool MetalDirectBackendOps::ensureStaticFanIndexBuffer(std::uint32_t primitiveCo
   const std::size_t len = std::size_t{kStaticFanMaxU16Prims} * 3u * sizeof(std::uint16_t);
   id<MTLBuffer> buf = [metal_direct::mtlDevice(queue_.device())
       newBufferWithLength:len
-                  options:MTLResourceStorageModeShared];
+                  options:MTLResourceStorageModeShared |
+                          MTLResourceHazardTrackingModeUntracked];
   auto* dst = buf ? static_cast<std::uint16_t*>([buf contents]) : nullptr;
   if (!buf || !dst) {
     if (buf) [buf release];
@@ -1220,6 +1204,34 @@ MetalDirectBackendOps::CachedShaderUsage MetalDirectBackendOps::resolveShaderUsa
       result.hasPsLiveness = true;
     } else {
       for (const auto& instruction : module.instructions) {
+        if (instruction.opcode == kD3DSIO_DCL && instruction.operands.size() >= 2) {
+          const u32 semanticToken = instruction.operands[0];
+          const auto dst = decodeRegisterRef(instruction.operands[1], module.stage);
+          if (dst.kind == D3DRegisterKind::Input && dst.index < 16u) {
+            result.vertexInputs.dclMask |= static_cast<std::uint16_t>(1u << dst.index);
+            result.vertexInputs.usage[dst.index] = static_cast<std::uint8_t>(
+                (semanticToken & kD3DSP_DCL_USAGE_MASK) >> kD3DSP_DCL_USAGE_SHIFT);
+            result.vertexInputs.usageIndex[dst.index] = static_cast<std::uint8_t>(
+                (semanticToken & kD3DSP_DCL_USAGEINDEX_MASK) >> kD3DSP_DCL_USAGEINDEX_SHIFT);
+            result.vertexInputs.valid = true;
+          }
+          continue;
+        }
+        if (instruction.opcode != kD3DSIO_COMMENT && instruction.opcode != kD3DSIO_PHASE &&
+            instruction.opcode != kD3DSIO_DEF && instruction.opcode != kD3DSIO_DEFI &&
+            instruction.opcode != kD3DSIO_DEFB) {
+          const size_t firstSrc = opcodeWritesFirstOperand(instruction.opcode) ? 1u : 0u;
+          for (size_t i = firstSrc; i < instruction.operands.size(); ++i) {
+            const auto reg = decodeRegisterRef(instruction.operands[i], module.stage);
+            if (reg.kind != D3DRegisterKind::Input) continue;
+            if (i < instruction.relAddrTokens.size() && instruction.relAddrTokens[i] != 0u) {
+              result.vertexInputs.indexedInputRead = true;
+            }
+            if (reg.index < 16u) {
+              result.vertexInputs.readMask |= static_cast<std::uint16_t>(1u << reg.index);
+            }
+          }
+        }
         if (!isTextureSampleOpcode(instruction.opcode)) continue;
         const u32 s = textureSamplerIndex(instruction, module.stage);
         if (s < kMaxVertexTextureSamplers)
@@ -1563,6 +1575,32 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
         keyInput.stencilFormat = activeStencilFormat();
         keyInput.sampleCount = activeSampleCount();
         keyInput.colorFormats = formats;
+        shaders::VertexDescriptorSpec prefetchStageInSpec{};
+        bool prefetchUseStageIn = false;
+        if (!debug::forceFullscreenVertexShader()) {
+          shaders::VertexStreamRuntimeFacts pfFacts{};
+          pfFacts.nonNullMask = 0u;
+          pfFacts.validOffsetMask = 0xffffu;
+          for (unsigned i = 0; i < kMaxStreams; ++i) {
+            pfFacts.strides[i] = currentState.streams[i].stride;
+            pfFacts.frequencies[i] = currentState.streams[i].frequency;
+            if (currentState.streams[i].handle) pfFacts.nonNullMask |= (1u << i);
+          }
+          if (vsRef.kind == ShaderRef::Kind::Bytecode) {
+            prefetchUseStageIn = shaders::buildProgrammableVertexDescriptorSpec(
+                cachedDeclSnapshot_, vsUsage.vertexInputs, pfFacts, false, 0, prefetchStageInSpec);
+          } else {
+            const auto fixedLayout = ffp::decodeFixedFunctionVertexLayout(cachedDeclSnapshot_);
+            if (fixedLayout) {
+              const u32 pfStride = pfFacts.strides[0] ? pfFacts.strides[0] : fixedLayout->stride;
+              prefetchUseStageIn = ffp::buildFfpVertexDescriptorSpec(
+                  *fixedLayout, pfStride, (pfFacts.nonNullMask & 1u) != 0u, true,
+                  prefetchStageInSpec);
+            }
+          }
+        }
+        keyInput.useStageInVertexFetch = prefetchUseStageIn;
+        keyInput.vertexDescriptorHash = prefetchUseStageIn ? prefetchStageInSpec.hash() : 0ull;
         auto key = pipeline::makeDirectShaderVariantKey(keyInput);
         shaders::VSOutLayout resolvedVsOut = shaders::fullVSOutLayout();
         if (shaders::vsoutTrimEnabled() &&
@@ -1659,6 +1697,10 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
           }
           auto source = drawshader::makeShaderSourceContext(layout, hot);
           source.vsOutLayout = resolvedVsOut;
+          source.useStageInVertexFetch = key.useStageInVertexFetch;
+          if (key.useStageInVertexFetch) {
+            source.vertexDescriptor = prefetchStageInSpec;
+          }
           source.fetch4SamplerMask = key.fetch4SamplerMask;
           source.sampledDepthTextureMask = key.sampledDepthTextureMask;
           source.samplerLodBias = key.samplerLodBias;
@@ -1779,6 +1821,73 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
       }
     }
   }
+  // Evaluate stream frequencies, stride, and stage_in MTLVertexDescriptor eligibility
+  // prior to PSO lookup so stage_in <-> pulling transitions update Pipeline cleanly.
+  if (!cachedStreamFreqValid_ || has(dirty, DirectDirtyMask::Streams)) {
+    u32 maxInst = 1u;
+    for (unsigned i = 0; i < kMaxStreams; ++i) {
+      const u32 freq = s.streams[i].frequency;
+      cachedStreamFrequencies_[i] = freq;
+      if (freq & 0x40000000u)
+        maxInst = std::max(maxInst, freq & 0x3fffffffu);
+    }
+    cachedInstances_ = maxInst;
+    cachedStreamFreqValid_ = true;
+  }
+  const std::int32_t base = indexed ? draw.baseVertex : static_cast<std::int32_t>(draw.startVertex);
+  u32 stride = up ? draw.stride : s.streams[0].stride;
+  std::optional<ffp::FixedFunctionVertexLayout> fixedFfpLayout;
+  if (!s.vertexShader || (!up && !stride)) {
+    for (unsigned i = 0; i < kMaxStreams; ++i) {
+      cachedDeclSnapshot_.streams[i].offset = s.streams[i].offset;
+      cachedDeclSnapshot_.streams[i].stride = (up && i == 0) ? draw.stride : s.streams[i].stride;
+    }
+    fixedFfpLayout = ffp::decodeFixedFunctionVertexLayout(cachedDeclSnapshot_);
+    if (!up && !stride) {
+      stride = fixedFfpLayout ? fixedFfpLayout->stride
+                              : ffp::computeVertexDeclStride(cachedDeclSnapshot_);
+    }
+  }
+  shaders::VertexDescriptorSpec stageInSpec{};
+  bool useStageIn = false;
+  if (!debug::forceFullscreenVertexShader()) {
+    shaders::VertexStreamRuntimeFacts streamFacts{};
+    streamFacts.nonNullMask = up ? 1u : 0u;
+    streamFacts.validOffsetMask = up ? 1u : 0u;
+    for (unsigned i = 0; i < kMaxStreams; ++i) {
+      streamFacts.strides[i] = (up && i == 0) ? stride : s.streams[i].stride;
+      streamFacts.frequencies[i] = cachedStreamFrequencies_[i];
+      if ((cachedConsumedStreams_ & (1u << i)) == 0u || (up && i == 0)) {
+        continue;
+      }
+      BufferView checkView;
+      if (s.streams[i].handle &&
+          bufferView(pool, bufHandleCache_, s.streams[i].handle, snapshots, checkView) &&
+          s.streams[i].offset <= checkView.size) {
+        streamFacts.nonNullMask |= (1u << i);
+        if (((checkView.offset + s.streams[i].offset) & 3u) == 0u) {
+          streamFacts.validOffsetMask |= (1u << i);
+        }
+      }
+    }
+    if (s.vertexShader) {
+      useStageIn = shaders::buildProgrammableVertexDescriptorSpec(
+          cachedDeclSnapshot_, cachedVsUsage_.vertexInputs, streamFacts,
+          indexed, draw.baseVertex, stageInSpec);
+    } else if (fixedFfpLayout && !(indexed && draw.baseVertex < 0)) {
+      useStageIn = ffp::buildFfpVertexDescriptorSpec(
+          *fixedFfpLayout, stride,
+          (streamFacts.nonNullMask & 1u) != 0u,
+          (streamFacts.validOffsetMask & 1u) != 0u,
+          stageInSpec);
+    }
+  }
+  const std::uint64_t stageInHash = useStageIn ? stageInSpec.hash() : 0ull;
+  if (useStageIn != lastDrawUsedStageIn_ ||
+      (useStageIn && stageInHash != lastDrawStageInHash_)) {
+    dirty = dirty | DirectDirtyMask::Pipeline;
+  }
+
   // Keep large value projections out of constant/stream-only draws. The
   // canonical pure helpers remain the authority for keys and sampler probes.
   const bool psNeedsFfpPs = !s.pixelShader || cachedPsUsage_.readsFfpPs ||
@@ -1880,6 +1989,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
       }
       key = pipeline::makeShaderVariantKey(view, formats, blend,
           activeDepthFormat(), activeStencilFormat(), false);
+      key.useStageInVertexFetch = useStageIn;
+      key.vertexDescriptorHash = stageInHash;
       key.sampleCount = activeSampleCount();
       vsRefPtr = &layoutStorage->vertexShader;
       psRefPtr = &layoutStorage->pixelShader;
@@ -1953,6 +2064,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
       keyInput.colorFormats = formats;
       keyInput.forceTextureWhiteOverride = false;
       keyInput.tileFfpMode = false;
+      keyInput.useStageInVertexFetch = useStageIn;
+      keyInput.vertexDescriptorHash = stageInHash;
       key = pipeline::makeDirectShaderVariantKey(keyInput);
     }
 
@@ -2061,6 +2174,10 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
           populateHotAndLayout(/*fullTssAndSamplers=*/true);
           auto source = drawshader::makeShaderSourceContext(*layoutStorage, *hotStorage);
           source.vsOutLayout = resolvedVsOut;
+          source.useStageInVertexFetch = useStageIn;
+          if (useStageIn) {
+            source.vertexDescriptor = stageInSpec;
+          }
           source.fetch4SamplerMask = key.fetch4SamplerMask;
           source.sampledDepthTextureMask = key.sampledDepthTextureMask;
           source.samplerLodBias = key.samplerLodBias;
@@ -2083,6 +2200,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
       }
       lastPsoKey_ = probeKey;
       hasLastPsoKey_ = true;
+      lastDrawUsedStageIn_ = useStageIn;
+      lastDrawStageInHash_ = stageInHash;
       clean(s, DirectDirtyMask::Pipeline);
     }
   }
@@ -2297,8 +2416,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
           uploadedVsBankBuffer_[b] = dstBuf;
           uploadedVsBankOffset_[b] = dstOffset;
           uploadedVsBankGpuAddr_[b] =
-              (dstBuf.handle == constRingBuffer_.handle && constRingGpuAddress_ != 0u)
-                  ? (constRingGpuAddress_ + dstOffset)
+              (dstBuf.handle == constRing_.buffer.handle && constRing_.gpuAddress != 0u)
+                  ? (constRing_.gpuAddress + dstOffset)
                   : (metal_direct::bufferGpuAddress(dstBuf) + dstOffset);
           uploadedVsBankBytes_[b] = dec.uploadBytes;
           uploadedVsBankSeq_[b] = activeCbEpoch_;
@@ -2336,8 +2455,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
           uploadedConstBuffer_[0] = dstBuf;
           uploadedConstOffset_[0] = dstOffset;
           uploadedConstGpuAddr_[0] =
-              (dstBuf.handle == constRingBuffer_.handle && constRingGpuAddress_ != 0u)
-                  ? (constRingGpuAddress_ + dstOffset)
+              (dstBuf.handle == constRing_.buffer.handle && constRing_.gpuAddress != 0u)
+                  ? (constRing_.gpuAddress + dstOffset)
                   : (metal_direct::bufferGpuAddress(dstBuf) + dstOffset);
           uploadedConstVersion_[0] = version;
           uploadedConstBytes_[0] = intBytes;
@@ -2428,8 +2547,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
         uploadedConstBuffer_[stage] = dstBuf;
         uploadedConstOffset_[stage] = dstOffset;
         uploadedConstGpuAddr_[stage] =
-            (dstBuf.handle == constRingBuffer_.handle && constRingGpuAddress_ != 0u)
-                ? (constRingGpuAddress_ + dstOffset)
+            (dstBuf.handle == constRing_.buffer.handle && constRing_.gpuAddress != 0u)
+                ? (constRing_.gpuAddress + dstOffset)
                 : (metal_direct::bufferGpuAddress(dstBuf) + dstOffset);
         uploadedConstVersion_[stage] = version;
         uploadedConstBytes_[stage] = bytes;
@@ -2497,8 +2616,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
         uploadedFfpVsBuffer_ = buf;
         uploadedFfpVsOffset_ = off;
         uploadedFfpVsGpuAddr_ =
-            (buf.handle == constRingBuffer_.handle && constRingGpuAddress_ != 0u)
-                ? (constRingGpuAddress_ + off)
+            (buf.handle == constRing_.buffer.handle && constRing_.gpuAddress != 0u)
+                ? (constRing_.gpuAddress + off)
                 : (metal_direct::bufferGpuAddress(buf) + off);
         uploadedFfpVsSeq_ = activeCbEpoch_;
         std::memcpy(lastFfpVsUpload_.data(), uploadPtr, uploadSize);
@@ -2530,8 +2649,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
         uploadedFfpPsBuffer_ = buf;
         uploadedFfpPsOffset_ = off;
         uploadedFfpPsGpuAddr_ =
-            (buf.handle == constRingBuffer_.handle && constRingGpuAddress_ != 0u)
-                ? (constRingGpuAddress_ + off)
+            (buf.handle == constRing_.buffer.handle && constRing_.gpuAddress != 0u)
+                ? (constRing_.gpuAddress + off)
                 : (metal_direct::bufferGpuAddress(buf) + off);
         uploadedFfpPsSeq_ = activeCbEpoch_;
         lastFfpPsUpload_ = upload;
@@ -2970,17 +3089,6 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     if (u64(draw.startIndex) * width > indices.size || count * width > indices.size - u64(draw.startIndex) * width)
       return logDirectWireFailure(activeSeqId_);
   }
-  // Vertex pulling applies base/start through slot 5, not Metal baseVertex.
-  const std::int32_t base = indexed ? draw.baseVertex : static_cast<std::int32_t>(draw.startVertex);
-  u32 stride = up ? draw.stride : s.streams[0].stride;
-  if (!up && !stride) {
-    for (unsigned i = 0; i < kMaxStreams; ++i) {
-      cachedDeclSnapshot_.streams[i].offset = s.streams[i].offset;
-      cachedDeclSnapshot_.streams[i].stride = s.streams[i].stride;
-    }
-    const auto fixedLayout = ffp::decodeFixedFunctionVertexLayout(cachedDeclSnapshot_);
-    stride = fixedLayout ? fixedLayout->stride : ffp::computeVertexDeclStride(cachedDeclSnapshot_);
-  }
   if (has(dirty, DirectDirtyMask::VsConstB)) {
     const auto& r = s.constDirtyRanges[2];
     if (r.minDirtyReg > r.maxDirtyReg || r.maxDirtyReg > 16u)
@@ -3005,20 +3113,11 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     cachedPsBoolMask_ = state::packBoolConstantMask(s.psConstB);
     cachedPsBoolValid_ = true;
   }
-  if (!cachedStreamFreqValid_ || has(dirty, DirectDirtyMask::Streams)) {
-    u32 maxInst = 1u;
-    for (unsigned i = 0; i < kMaxStreams; ++i) {
-      const u32 freq = s.streams[i].frequency;
-      cachedStreamFrequencies_[i] = freq;
-      if (freq & 0x40000000u)
-        maxInst = std::max(maxInst, freq & 0x3fffffffu);
-    }
-    cachedInstances_ = maxInst;
-    cachedStreamFreqValid_ = true;
-  }
   if (has(dirty, DirectDirtyMask::DrawVolatile)) {
-    const auto vol = state::buildDrawVolatile(
-        base, 0, stride, cachedStreamFrequencies_, cachedVsBoolMask_);
+    static constexpr std::array<u32, kMaxStreams> kZeroStreamFreqs{};
+    const auto vol = useStageIn
+        ? state::buildDrawVolatile(0, 0, 0, kZeroStreamFreqs, cachedVsBoolMask_)
+        : state::buildDrawVolatile(base, 0, stride, cachedStreamFrequencies_, cachedVsBoolMask_);
     if (!hasBoundVolatile_ || std::memcmp(&vol, &lastDrawVolatile_, sizeof(vol)) != 0) {
       encoder.setVertexBytes(&vol, sizeof(vol), 5);
       lastDrawVolatile_ = vol;
@@ -3038,12 +3137,14 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     clean(s, DirectDirtyMask::DrawVolatile);
   }
   const u32 instances = cachedInstances_;
+  const std::int32_t hwBaseVertex = useStageIn ? base : 0;
+  const u32 hwVertexStart = useStageIn ? static_cast<u32>(draw.startVertex) : 0u;
   if (draw.primitiveType == 6) {
     if (!indexed && draw.primitiveCount <= kStaticFanMaxU16Prims &&
         ensureStaticFanIndexBuffer(draw.primitiveCount)) {
       encoder.drawIndexedPrimitives(WMTPrimitiveTypeTriangle, WMTIndexTypeUInt16,
           u64(draw.primitiveCount) * 3u, WMT::Buffer{staticFanIndexBuffer_.handle}, 0,
-          instances, 0, 0);
+          instances, hwBaseVertex, 0);
     } else {
       if (indexed && !indices.contents) return logDirectWireFailure(activeSeqId_);
       const u64 triangleIndices = u64(draw.primitiveCount) * 3;
@@ -3075,23 +3176,24 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
           std::memcpy(dst + u64(i) * sizeof(tri), tri, sizeof(tri));
         }
         encoder.drawIndexedPrimitives(WMTPrimitiveTypeTriangle, WMTIndexTypeUInt16,
-            triangleIndices, fanBuf, fanOff, instances, 0, 0);
+            triangleIndices, fanBuf, fanOff, instances, hwBaseVertex, 0);
       } else {
         for (u32 i = 0; i < draw.primitiveCount; ++i) {
           const u32 tri[]{sourceIndex(0), sourceIndex(i + 1), sourceIndex(i + 2)};
           std::memcpy(dst + u64(i) * sizeof(tri), tri, sizeof(tri));
         }
         encoder.drawIndexedPrimitives(WMTPrimitiveTypeTriangle, WMTIndexTypeUInt32,
-            triangleIndices, fanBuf, fanOff, instances, 0, 0);
+            triangleIndices, fanBuf, fanOff, instances, hwBaseVertex, 0);
       }
     }
   } else if (indexed) {
     encoder.drawIndexedPrimitives(convert::toPrimitiveType(topology),
         convert::toIndexType(type), count, indices.buffer,
-        indices.offset + u64(draw.startIndex) * (type == IndexType::UInt32 ? 4 : 2), instances, 0, 0);
+        indices.offset + u64(draw.startIndex) * (type == IndexType::UInt32 ? 4 : 2),
+        instances, hwBaseVertex, 0);
   } else {
     encoder.drawPrimitives(convert::toPrimitiveType(topology),
-        0, static_cast<u32>(count), instances);
+        hwVertexStart, static_cast<u32>(count), instances);
   }
   if (countersEnabled_) perf::countDrawCall(draw.primitiveType, draw.primitiveCount,
       count, indexed, draw.primitiveType == 6, upVertexBytes.size(), upIndexBytes.size());

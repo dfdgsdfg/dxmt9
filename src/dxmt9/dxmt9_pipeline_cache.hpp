@@ -57,7 +57,7 @@ using u64 = std::uint64_t;
 // bit is gone.
 // Debug-env schema v3 retires four rejected translated-VS/VSOut diagnostic
 // axes; the remaining key covers only live source-affecting env surfaces.
-inline constexpr u32 kShaderEmitterVersion = 12u;
+inline constexpr u32 kShaderEmitterVersion = 13u;
 inline constexpr u32 kShaderSourceLayoutVersion = 5u;
 inline constexpr u32 kShaderDebugEnvSchemaVersion = 4u;
 
@@ -200,6 +200,8 @@ struct ShaderVariantKey {
   // separate from textureTypes because it is format/contract state, not Metal
   // dimensionality state.
   u32 x8AlphaOneTextureMask = 0;
+  bool useStageInVertexFetch = false;
+  u64 vertexDescriptorHash = 0;
   u32 sampleCount = 1;
   std::array<u32, core::kMaxTextureStages> textureTypes{};
   std::array<u32, core::kMaxRenderTargets> colorFormats{};
@@ -268,6 +270,8 @@ struct DirectShaderVariantKeyInput {
   std::span<const u32> colorFormats{};
   std::optional<bool> forceTextureWhiteOverride = false;
   bool tileFfpMode = false;
+  bool useStageInVertexFetch = false;
+  u64 vertexDescriptorHash = 0;
 };
 
 ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& input);

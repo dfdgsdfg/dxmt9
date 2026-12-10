@@ -1072,6 +1072,9 @@ struct SwapDesc {
   bool pacedByPresentOrdinal = false;
 };
 
+inline constexpr u32 kPresentFlagLockableBackBuffer = 0x00000001u;
+inline constexpr u32 kPresentFlagDiscardDepthStencil = 0x00000002u;
+
 struct PresentParameters {
   u32 backBufferWidth = 0;
   u32 backBufferHeight = 0;
@@ -1106,6 +1109,7 @@ struct TextureDesc {
   TextureType type = TextureType::TwoD;
   Pool pool = Pool::Default;
   u32 usage = 0;
+  bool shared = false;
 };
 
 struct SurfaceDesc {
@@ -1117,7 +1121,15 @@ struct SurfaceDesc {
   bool renderTarget = false;
   bool depthStencil = false;
   MultiSampleType multiSampleType = MultiSampleType::None;
+  bool discardable = false;
+  bool lockable = false;
+  bool shared = false;
 };
+
+constexpr bool isLockableDepthFormat(Format format) noexcept {
+  return format == Format::D16_LOCKABLE || format == Format::D32_LOCKABLE ||
+         format == Format::D32F_LOCKABLE;
+}
 
 struct BackendLimits {
   u32 maxTextureSize = 16384;

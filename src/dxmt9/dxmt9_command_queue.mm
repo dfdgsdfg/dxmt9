@@ -54,6 +54,7 @@ CommandQueue::CommandQueue(WMT::Device device, core::BackendLimits limits)
   queue_ = metal_direct::adoptNewRetained<WMT::CommandQueue>([mtlDev newCommandQueue]);
   if (!queue_) return;
   queueView_ = WMT::CommandQueue{queue_.handle};
+  crossCbEvent_ = metal_direct::adoptNewRetained<WMT::Event>([mtlDev newEvent]);
   residencySet_.init(device_, queueView_);
   transientArena_.init(device_, &residencySet_);
   pool_.setHasUnifiedMemory([mtlDev hasUnifiedMemory] != NO);
@@ -173,6 +174,39 @@ void CommandQueue::uploadTextureLevel(core::TextureHandle handle,
   }
 }
 
+bool CommandQueue::readbackManagedTextureLevel(
+    core::TextureHandle handle,
+    std::uint32_t level,
+    std::uint32_t width,
+    std::uint32_t height,
+    std::uint32_t depth,
+    std::uint32_t pitch,
+    std::uint32_t slicePitch,
+    std::span<std::uint8_t> dst) {
+  if (!handle || !queue_ || !pool_.hasUnifiedMemory()) {
+    return false;
+  }
+  if (!drainDirectEncodeQueue()) {
+    return false;
+  }
+  const auto uploads = flushInitializerUploads();
+  if (uploads.didFlush && uploads.event && uploads.value > 0) {
+    auto cb = newCommandBuffer();
+    if (!cb) {
+      return false;
+    }
+    WMT::CommandBuffer cbView{cb.handle};
+    encodeCrossCbWait(cbView);
+    [metal_direct::mtlCommandBuffer(cbView)
+        encodeWaitForEvent:metal_direct::mtlEvent(uploads.event.handle)
+                     value:uploads.value];
+    commitCommandBufferWithCrossCbSignal(cbView);
+    [metal_direct::mtlCommandBuffer(cbView) waitUntilCompleted];
+  }
+  return pool_.readbackSharedTextureLevel(
+      handle, level, width, height, depth, pitch, slicePitch, dst);
+}
+
 void CommandQueue::initializeTextureZero(core::TextureHandle handle) {
   if (initializer_) {
     initializer_->initializeTextureZero(handle);
@@ -263,6 +297,36 @@ WMT::Reference<WMT::CommandBuffer> CommandQueue::newUnretainedCommandBuffer() {
   }
 }
 
+void CommandQueue::encodeCrossCbWait(WMT::CommandBuffer cb) {
+  if (!cb || !crossCbEvent_) {
+    return;
+  }
+  std::uint64_t value = 0;
+  {
+    std::lock_guard lock(crossCbMutex_);
+    value = crossCbSignalValue_;
+  }
+  if (value > 0) {
+    [metal_direct::mtlCommandBuffer(cb)
+        encodeWaitForEvent:metal_direct::mtlEvent(crossCbEvent_.handle)
+                     value:value];
+  }
+}
+
+void CommandQueue::commitCommandBufferWithCrossCbSignal(WMT::CommandBuffer cb) {
+  if (!cb) {
+    return;
+  }
+  id<MTLCommandBuffer> mtlCb = metal_direct::mtlCommandBuffer(cb);
+  std::lock_guard lock(crossCbMutex_);
+  if (crossCbEvent_) {
+    const std::uint64_t signalValue = ++crossCbSignalValue_;
+    [mtlCb encodeSignalEvent:metal_direct::mtlEvent(crossCbEvent_.handle)
+                       value:signalValue];
+  }
+  [mtlCb commit];
+}
+
 
 bool CommandQueue::drainDirectEncodeQueue() {
   directEncodeQueue_.requestFlush();
@@ -273,12 +337,14 @@ bool CommandQueue::drainDirectEncodeQueue() {
   // Every admitted chunk commits a tail CB that publishes this waterline.
   // CPU-only managed mutations are already covered by waitDrained().
   if (completedSeqIdAcquire() < target ||
+      orphanCbActive_.load(std::memory_order_acquire) ||
       orphanBlitCompleted_.load(std::memory_order_acquire) <
           orphanBlitSubmitted_.load(std::memory_order_acquire)) {
     directEncodeQueue_.requestFlush();
     std::unique_lock lock(mutex_);
     presentCompletedCv_.wait(lock, [&] {
       return (completedSeqIdAcquire() >= target &&
+              !orphanCbActive_.load(std::memory_order_acquire) &&
               orphanBlitCompleted_.load(std::memory_order_acquire) >=
                   orphanBlitSubmitted_.load(std::memory_order_acquire)) ||
              queryPendingTerminal_.load();
@@ -286,6 +352,7 @@ bool CommandQueue::drainDirectEncodeQueue() {
   }
   return !directEncodeQueue_.progress().failStop &&
       completedSeqIdAcquire() >= target &&
+      !orphanCbActive_.load(std::memory_order_acquire) &&
       orphanBlitCompleted_.load(std::memory_order_acquire) >=
           orphanBlitSubmitted_.load(std::memory_order_acquire);
 }
@@ -398,6 +465,10 @@ void CommandQueue::runDirectWireEncodeLoop() {
   const auto flushDeferred = [&]() -> bool {
     if (!lastDeferredSeq) {
       if (!ops.hasActiveCommandBuffer()) {
+        if (orphanCbActive_.exchange(false, std::memory_order_acq_rel)) {
+          std::lock_guard lock(mutex_);
+          presentCompletedCv_.notify_all();
+        }
         return true;
       }
       if (encoder.state().passOpen && !ops.hasOpenRenderPass()) {
@@ -405,7 +476,13 @@ void CommandQueue::runDirectWireEncodeLoop() {
       } else if (encoder.state().passOpen) {
         (void)encoder.finishDeferredPass(ops);
       }
-      return ops.commitOrphanActiveCommandBuffer();
+      const bool committed = ops.commitOrphanActiveCommandBuffer();
+      orphanCbActive_.store(false, std::memory_order_release);
+      {
+        std::lock_guard lock(mutex_);
+        presentCompletedCv_.notify_all();
+      }
+      return committed;
     }
     const auto first = firstDeferredSeq;
     const auto committedSeq = lastDeferredSeq;
@@ -498,6 +575,9 @@ void CommandQueue::runDirectWireEncodeLoop() {
             texUpload->applyCtx, &encodeInlineTextureTrampoline, &ops);
         if (encoder.state().passOpen && !ops.hasOpenRenderPass()) {
           encoder.noteExternalRenderPassClosed();
+        }
+        if (ops.hasActiveCommandBuffer() && lastDeferredSeq == 0) {
+          orphanCbActive_.store(true, std::memory_order_release);
         }
       } else {
         if (!flushDeferred()) return;
@@ -611,10 +691,18 @@ void CommandQueue::runDirectWireEncodeLoop() {
       }
       if (!directEncodeQueue_.recordPendingCompletion(std::move(completion))) std::terminate();
       if (!succeeded) {
+        if (orphanCbActive_.exchange(false, std::memory_order_acq_rel)) {
+          std::lock_guard lock(mutex_);
+          presentCompletedCv_.notify_all();
+        }
         if (drained) retireFailed(firstDeferredSeq ? firstDeferredSeq : seq);
         firstDeferredSeq = lastDeferredSeq = 0;
         chunksInOpenCb = passesInOpenCb = inPassQueriesInOpenCb = 0;
       } else if (canDefer) {
+        if (orphanCbActive_.exchange(false, std::memory_order_acq_rel)) {
+          std::lock_guard lock(mutex_);
+          presentCompletedCv_.notify_all();
+        }
         if (!firstDeferredSeq) firstDeferredSeq = seq;
         lastDeferredSeq = seq;
         ++chunksInOpenCb;
@@ -624,6 +712,10 @@ void CommandQueue::runDirectWireEncodeLoop() {
           if (!flushDeferred()) return;
         }
       } else {
+        if (orphanCbActive_.exchange(false, std::memory_order_acq_rel)) {
+          std::lock_guard lock(mutex_);
+          presentCompletedCv_.notify_all();
+        }
         firstDeferredSeq = lastDeferredSeq = 0;
         chunksInOpenCb = passesInOpenCb = inPassQueriesInOpenCb = 0;
         if (succeeded) {
@@ -640,6 +732,10 @@ void CommandQueue::runDirectWireEncodeLoop() {
       directEncodedSeqId_.store(encodedSeq, std::memory_order_release);
   }
   (void)flushDeferred();
+  if (orphanCbActive_.exchange(false, std::memory_order_acq_rel)) {
+    std::lock_guard lock(mutex_);
+    presentCompletedCv_.notify_all();
+  }
 }
 
 

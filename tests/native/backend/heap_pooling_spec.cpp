@@ -79,16 +79,15 @@ void testClassifyRejectsTooLargeFootprint() {
   check(!rejectedOverThreshold.eligible,
         "classifyTexture: footprint over threshold must be rejected");
 
-  // R-BACK-14.* — heap-backed buffer suballocation is temporarily disabled
-  // because the bridge does not expose the host-mapped pointer of a
-  // heap-suballocated MTLBuffer (see dxmt9_heap_manager.cpp::classifyBuffer
-  // for the full rationale). Until that is restored, every classifyBuffer
-  // call must short-circuit to direct allocation.
   const auto bufBelow =
       m.classifyBuffer(2048u, Pool::Default, 0u);
-  check(!bufBelow.eligible,
-        "classifyBuffer: small DEFAULT buffer falls back to direct alloc "
-        "while heap path is disabled");
+  check(bufBelow.eligible && bufBelow.family == HeapFamily::SharedBuffer,
+        "classifyBuffer: small static DEFAULT buffer maps to SharedBuffer family");
+
+  const auto bufManaged =
+      m.classifyBuffer(2048u, Pool::Managed, 0u);
+  check(!bufManaged.eligible,
+        "classifyBuffer: MANAGED buffer uses renameRing and must stay off heaps");
 
   const auto bufRejected =
       m.classifyBuffer(kHeapEligibilityFootprintBytes + 1u, Pool::Default, 0u);

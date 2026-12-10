@@ -404,6 +404,8 @@ struct SurfaceRecord {
   u32 level = 0;
   u32 slice = 0;
   bool destroyPending = false;
+  bool isMemoryless = false;
+  std::uint8_t undefinedAspectMask = 0u;
   u64 lastUsedSeqId = 0;
 };
 
@@ -1182,6 +1184,15 @@ public:
   core::SurfaceHandle createSurfaceForTexture(core::TextureHandle textureHandle,
                                                 u32 level,
                                                 const core::SurfaceDesc& desc);
+  bool promoteMemorylessSurfaceToPrivate(WMT::Device device,
+                                         const core::BackendLimits& limits,
+                                         core::Handle handle,
+                                         u64 retireSeqId);
+  void setSurfaceUndefinedAspectMask(core::Handle handle,
+                                     std::uint8_t mask) noexcept;
+  void updateSurfaceUndefinedAspectMask(core::Handle handle,
+                                        std::uint8_t clearBits,
+                                        std::uint8_t setBits) noexcept;
 
   // Deferred-upload variant. Handles shared-mode inline via replaceRegion
   // (no command buffer work). For private-mode textures, allocates a
@@ -1234,6 +1245,27 @@ public:
     bool isGenerateMipmaps = false;
     WMT::Reference<WMT::Heap> destHeap;
   };
+  struct InlineTextureUploadTarget {
+    core::TextureDesc desc{};
+    WMT::Reference<WMT::Texture> texture{};
+    u32 mipLevel = 0;
+    u32 slice = 0;
+    u64 lastUsedSeqId = 0;
+    bool destinationPresent = false;
+    bool physicalBackingPresent = false;
+    bool subresourceValid = false;
+    bool needsStagingBlit = false;
+    bool isManagedDiscrete = false;
+    bool isHeapBacked = false;
+    WMT::Heap heap{};
+  };
+  InlineTextureUploadTarget inspectTextureForInlineUpload(
+      core::TextureHandle handle, u32 level) const;
+  static std::span<const std::uint8_t> normalizeTextureUploadBytes(
+      core::Format format, u32 width, u32 height, u32 depth, u32 pitch,
+      u32 slicePitch, std::span<const std::uint8_t> bytes,
+      std::vector<std::uint8_t>& scratch);
+
   struct TextureUploadStageResult {
     std::optional<StagingCopy> staging{};
     bool destinationPresent = false;
@@ -1265,6 +1297,15 @@ public:
                       u32 slicePitch,
                       const std::uint8_t* bytes,
                       std::size_t byteCount);
+  bool readbackSharedTextureLevel(core::TextureHandle handle,
+                                  u32 level,
+                                  u32 width,
+                                  u32 height,
+                                  u32 depth,
+                                  u32 pitch,
+                                  u32 slicePitch,
+                                  std::span<u8> dst) const;
+  bool hasUnifiedMemory() const noexcept { return hasUnifiedMemory_; }
 
   // Stamp lastUsedSeqId on a record so the finish-thread GC respects the
   // in-flight watermark. No-ops on zero handle. These operations synchronize
@@ -1342,6 +1383,11 @@ public:
                                     u64 seqId);
 
  private:
+  struct RetiredTexture {
+    WMT::Reference<WMT::Texture> texture;
+    u64 lastUsedSeqId = 0;
+  };
+  std::vector<RetiredTexture> retiredTextures_;
   detail::HandleArena<BufferRecord, detail::ResourceHandleKind::Buffer> bufferArena_;
   detail::HandleArena<TextureRecord, detail::ResourceHandleKind::Texture> textureArena_;
   detail::HandleArena<SurfaceRecord, detail::ResourceHandleKind::Surface> surfaceArena_;

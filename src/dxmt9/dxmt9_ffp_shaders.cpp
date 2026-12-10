@@ -2,6 +2,7 @@
 #include "dxmt9_debug_trace.hpp"
 #include "dxmt9_draw_shader.hpp"
 #include "dxmt9_shader_sources.hpp"
+#include "dxmt9_vertex_descriptor.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -538,6 +539,10 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
   const bool argbufHybrid =
       context.argbufHybridMode && !context.argbufDirectCbufMode;
   const auto layout = decodeFixedFunctionVertexLayout(context.vertexDecl);
+  shaders::VertexDescriptorSpec ffpStageInSpec{};
+  const bool useStageIn =
+      context.useStageInVertexFetch && layout &&
+      buildFfpVertexDescriptorSpec(*layout, layout->stride, true, true, ffpStageInSpec);
   constexpr u32 kTciIndexMask = 0x0000ffffu;
   constexpr u32 kTciGenMask = 0xffff0000u;
   constexpr u32 kTciCameraSpaceNormal = 0x00010000u;
@@ -551,10 +556,32 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
       const u32 texCoordGen = key.texCoordGen[stage] & kTciGenMask;
       shader << "  float4 dxmt9_texcoord" << stage << " = float4(0.0f, 0.0f, 1.0f, 1.0f);\n";
       if (layout && texCoordIndex < layout->hasTexcoord.size() && layout->hasTexcoord[texCoordIndex]) {
-        shader << "  dxmt9_texcoord" << stage << " = "
-               << texcoordLoadExpression(layout->texcoordOffset[texCoordIndex],
-                                          layout->texcoordComponents[texCoordIndex])
-               << ";\n";
+        if (useStageIn) {
+          const u32 comps = layout->texcoordComponents[texCoordIndex];
+          const std::string field = "stageIn.aTex" + std::to_string(texCoordIndex);
+          shader << "  dxmt9_texcoord" << stage << " = ";
+          switch (comps) {
+            case 1u:
+              shader << "float4(" << field << ", 0.0f, 1.0f, 1.0f)";
+              break;
+            case 3u:
+              shader << "float4(" << field << ", 1.0f)";
+              break;
+            case 4u:
+              shader << field;
+              break;
+            case 2u:
+            default:
+              shader << "float4(" << field << ", 1.0f, 1.0f)";
+              break;
+          }
+          shader << ";\n";
+        } else {
+          shader << "  dxmt9_texcoord" << stage << " = "
+                 << texcoordLoadExpression(layout->texcoordOffset[texCoordIndex],
+                                           layout->texcoordComponents[texCoordIndex])
+                 << ";\n";
+        }
       }
       if (texCoordGen == kTciCameraSpacePosition && !(layout && layout->preTransformed)) {
         shader << "  dxmt9_texcoord" << stage << " = float4(dxmt9_cameraPosition.xyz, 1.0f);\n";
@@ -614,10 +641,47 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
   // off the argbuf so the existing reads (e.g. `ffpVs.halfPixelFixup`,
   // `ffpVs.ffpWorldViewProj[0]`, helper calls taking
   // `constant FfpVsConsts&`) compile unchanged.
-  const auto emitVertexSig = [&](bool withStream) {
+  if (useStageIn && layout) {
+    out << "struct VSIn {\n";
+    out << "  " << (layout->positionComponents == 4u ? "float4" : "float3")
+        << " aPos [[attribute(0)]];\n";
+    if (layout->hasNormal) {
+      out << "  float3 aNormal [[attribute(1)]];\n";
+    }
+    if (layout->hasDiffuse) {
+      out << "  float4 aDiffuse [[attribute(2)]];\n";
+    }
+    if (layout->hasSpecular) {
+      out << "  float4 aSpecular [[attribute(3)]];\n";
+    }
+    if (layout->hasPointSize) {
+      out << "  float aPointSize [[attribute(4)]];\n";
+    }
+    if (layout->hasBlendWeight) {
+      static constexpr const char* kBwTypes[] = {"float", "float2", "float3", "float4"};
+      out << "  " << kBwTypes[std::min<u32>(layout->blendWeightComponents, 4u) - 1u]
+          << " aBlendWeight [[attribute(5)]];\n";
+    }
+    if (layout->hasBlendIndices) {
+      out << "  uint4 aBlendIndices [[attribute(6)]];\n";
+    }
+    for (u32 st = 0u; st < kMaxTextureStages; ++st) {
+      if (!layout->hasTexcoord[st]) continue;
+      static constexpr const char* kTcTypes[] = {"float", "float2", "float3", "float4"};
+      out << "  " << kTcTypes[std::min<u32>(layout->texcoordComponents[st], 4u) - 1u]
+          << " aTex" << st << " [[attribute(" << (7u + st) << ")]];\n";
+    }
+    out << "};\n";
+  }
+  const auto emitVertexSig = [&](bool withStream, bool withStageIn) {
     if (argbufHybrid) {
-      out << "vertex VSOut dxmt9_vs(uint vid [[vertex_id]], "
-             "constant ArgbufLayout& abuf [[buffer("
+      out << "vertex VSOut dxmt9_vs(";
+      if (withStageIn) {
+        out << "VSIn stageIn [[stage_in]], ";
+      } else {
+        out << "uint vid [[vertex_id]], ";
+      }
+      out << "constant ArgbufLayout& abuf [[buffer("
           << shaders::kArgbufHybridBindSlot << ")]], ";
       if (withStream) {
         out << "device const uchar* stream0 [[buffer(1)]], ";
@@ -626,8 +690,13 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
       out << "  constant VsConsts& vsConsts = *abuf.vsConsts;\n";
       out << "  constant FfpVsConsts& ffpVs = *abuf.ffpVs;\n";
     } else {
-      out << "vertex VSOut dxmt9_vs(uint vid [[vertex_id]], "
-             "constant VsConsts& vsConsts [[buffer(0)]], ";
+      out << "vertex VSOut dxmt9_vs(";
+      if (withStageIn) {
+        out << "VSIn stageIn [[stage_in]], ";
+      } else {
+        out << "uint vid [[vertex_id]], ";
+      }
+      out << "constant VsConsts& vsConsts [[buffer(0)]], ";
       if (withStream) {
         out << "device const uchar* stream0 [[buffer(1)]], ";
       }
@@ -636,14 +705,19 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
     }
   };
   if (layout && layout->preTransformed) {
-    emitVertexSig(/*withStream=*/true);
+    emitVertexSig(/*withStream=*/!useStageIn, /*withStageIn=*/useStageIn);
     out << "  (void)vsConsts;\n";
     out << "  VSOut out;\n";
-    out << "  const uint stride = drawVolatile.vertexStreamStride != 0u ? drawVolatile.vertexStreamStride : "
-        << layout->stride << "u;\n";
-    out << "  const int vertexIndex = max(0, int(vid) + drawVolatile.vertexBaseIndex);\n";
-    out << "  const uint base = drawVolatile.vertexStreamOffset + uint(vertexIndex) * stride;\n";
-    out << "  float4 inPosition = dxmt9_load_f32x4(stream0, base + " << layout->positionOffset << "u);\n";
+    if (useStageIn) {
+      out << "  (void)drawVolatile;\n";
+      out << "  float4 inPosition = stageIn.aPos;\n";
+    } else {
+      out << "  const uint stride = drawVolatile.vertexStreamStride != 0u ? drawVolatile.vertexStreamStride : "
+          << layout->stride << "u;\n";
+      out << "  const int vertexIndex = max(0, int(vid) + drawVolatile.vertexBaseIndex);\n";
+      out << "  const uint base = drawVolatile.vertexStreamOffset + uint(vertexIndex) * stride;\n";
+      out << "  float4 inPosition = dxmt9_load_f32x4(stream0, base + " << layout->positionOffset << "u);\n";
+    }
     out << "  float clipW = fabs(inPosition.w) > 1.0e-8f ? (1.0f / inPosition.w) : 1.0f;\n";
     out << "  float2 viewportSize = max(ffpVs.viewportSize, float2(1.0f));\n";
     // D3D9 POSITIONT pixel centers are integral; Metal centers are at +0.5.
@@ -655,8 +729,11 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
     out << "  out.position = float4(ndc * clipW, inPosition.z * clipW, clipW);\n";
     if (shaders::vsoutEmitColor(context.vsOutLayout) && layout->hasDiffuse) {
       out << "  out.color = "
-          << vsoutFloat4Write(context, "dxmt9_load_d3dcolor(stream0, base + " +
-                                           std::to_string(layout->diffuseOffset) + "u)")
+          << vsoutFloat4Write(context,
+                              useStageIn
+                                  ? std::string("stageIn.aDiffuse")
+                                  : ("dxmt9_load_d3dcolor(stream0, base + " +
+                                     std::to_string(layout->diffuseOffset) + "u)"))
           << ";\n";
     } else if (shaders::vsoutEmitColor(context.vsOutLayout)) {
       out << "  out.color = " << vsoutFloat4Write(context, "float4(1.0)")
@@ -664,8 +741,11 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
     }
     if (shaders::vsoutEmitSecondaryColor(context.vsOutLayout) && layout->hasSpecular) {
       out << "  out.secondaryColor = "
-          << vsoutFloat4Write(context, "dxmt9_load_d3dcolor(stream0, base + " +
-                                           std::to_string(layout->specularOffset) + "u)")
+          << vsoutFloat4Write(context,
+                              useStageIn
+                                  ? std::string("stageIn.aSpecular")
+                                  : ("dxmt9_load_d3dcolor(stream0, base + " +
+                                     std::to_string(layout->specularOffset) + "u)"))
           << ";\n";
     } else if (shaders::vsoutEmitSecondaryColor(context.vsOutLayout)) {
       out << "  out.secondaryColor = "
@@ -686,8 +766,12 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
     }
     if (shaders::vsoutEmitPointSize(context.vsOutLayout)) {
       if (layout->hasPointSize) {
-        out << "  float dxmt9_pointSize = dxmt9_load_f32(stream0, base + "
-            << layout->pointSizeOffset << "u);\n";
+        if (useStageIn) {
+          out << "  float dxmt9_pointSize = stageIn.aPointSize;\n";
+        } else {
+          out << "  float dxmt9_pointSize = dxmt9_load_f32(stream0, base + "
+              << layout->pointSizeOffset << "u);\n";
+        }
       } else {
         out << "  float dxmt9_pointSize = ffpVs.pointSize;\n";
       }
@@ -697,31 +781,46 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
       out << "  out.pointSize = clamp(dxmt9_pointSize, ffpVs.pointSizeMin, ffpVs.pointSizeMax);\n";
     }
   } else if (layout) {
-    emitVertexSig(/*withStream=*/true);
+    emitVertexSig(/*withStream=*/!useStageIn, /*withStageIn=*/useStageIn);
     out << "  (void)vsConsts;\n";
     out << "  VSOut out;\n";
-    out << "  const uint stride = drawVolatile.vertexStreamStride != 0u ? drawVolatile.vertexStreamStride : "
-        << layout->stride << "u;\n";
-    out << "  const int vertexIndex = max(0, int(vid) + drawVolatile.vertexBaseIndex);\n";
-    out << "  const uint base = drawVolatile.vertexStreamOffset + uint(vertexIndex) * stride;\n";
-    if (layout->positionComponents == 4) {
-      out << "  float4 inPosition = dxmt9_load_f32x4(stream0, base + " << layout->positionOffset << "u);\n";
-      // Wine `test_ffp_w` (visual.c:28095) proves D3DFVF_XYZW / FLOAT4
-      // POSITION inputs feed the FFP transform with W forced to 1.0, not
-      // the buffer value. The XYZ stay verbatim, only the homogeneous W is
-      // overridden before the WorldViewProjection multiply. This path is
-      // never taken for pre-transformed POSITIONT — that hits the
-      // `preTransformed` branch above.
-      out << "  inPosition.w = 1.0f;\n";
+    if (useStageIn) {
+      out << "  (void)drawVolatile;\n";
+      if (layout->positionComponents == 4) {
+        out << "  float4 inPosition = stageIn.aPos;\n";
+        out << "  inPosition.w = 1.0f;\n";
+      } else {
+        out << "  float4 inPosition = float4(stageIn.aPos, 1.0f);\n";
+      }
+      if (layout->hasNormal) {
+        out << "  float3 inNormal = stageIn.aNormal;\n";
+      } else {
+        out << "  float3 inNormal = float3(0.0f);\n";
+      }
     } else {
-      out << "  float4 inPosition = float4(dxmt9_load_f32x3(stream0, base + " << layout->positionOffset
-          << "u), 1.0f);\n";
-    }
-    if (layout->hasNormal) {
-      out << "  float3 inNormal = dxmt9_load_f32x3(stream0, base + " << layout->normalOffset << "u);\n";
-    } else {
-      // D3DRS_LIGHTING specifies dot(N, L) == 0 when NORMAL is absent.
-      out << "  float3 inNormal = float3(0.0f);\n";
+      out << "  const uint stride = drawVolatile.vertexStreamStride != 0u ? drawVolatile.vertexStreamStride : "
+          << layout->stride << "u;\n";
+      out << "  const int vertexIndex = max(0, int(vid) + drawVolatile.vertexBaseIndex);\n";
+      out << "  const uint base = drawVolatile.vertexStreamOffset + uint(vertexIndex) * stride;\n";
+      if (layout->positionComponents == 4) {
+        out << "  float4 inPosition = dxmt9_load_f32x4(stream0, base + " << layout->positionOffset << "u);\n";
+        // Wine `test_ffp_w` (visual.c:28095) proves D3DFVF_XYZW / FLOAT4
+        // POSITION inputs feed the FFP transform with W forced to 1.0, not
+        // the buffer value. The XYZ stay verbatim, only the homogeneous W is
+        // overridden before the WorldViewProjection multiply. This path is
+        // never taken for pre-transformed POSITIONT — that hits the
+        // `preTransformed` branch above.
+        out << "  inPosition.w = 1.0f;\n";
+      } else {
+        out << "  float4 inPosition = float4(dxmt9_load_f32x3(stream0, base + " << layout->positionOffset
+            << "u), 1.0f);\n";
+      }
+      if (layout->hasNormal) {
+        out << "  float3 inNormal = dxmt9_load_f32x3(stream0, base + " << layout->normalOffset << "u);\n";
+      } else {
+        // D3DRS_LIGHTING specifies dot(N, L) == 0 when NORMAL is absent.
+        out << "  float3 inNormal = float3(0.0f);\n";
+      }
     }
     out << "  float4 dxmt9_cameraPosition;\n";
     out << "  dxmt9_cameraPosition.x = dot(float4(ffpVs.ffpWorldView[0].x, ffpVs.ffpWorldView[1].x,\n";
@@ -745,20 +844,35 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
       out << "  float3 blendedCameraNormal = float3(0.0f);\n";
       out << "  float4 blendWeights = float4(0.0f);\n";
       out << "  uint4 blendMatrixIndices = uint4(0u, 1u, 2u, 3u);\n";
-      if (layout->blendWeightComponents == 1) {
-        out << "  blendWeights.x = dxmt9_load_f32(stream0, base + " << layout->blendWeightOffset << "u);\n";
-      } else if (layout->blendWeightComponents == 2) {
-        out << "  blendWeights.xy = dxmt9_load_f32x2(stream0, base + " << layout->blendWeightOffset << "u);\n";
-      } else if (layout->blendWeightComponents == 3) {
-        out << "  blendWeights.xyz = dxmt9_load_f32x3(stream0, base + " << layout->blendWeightOffset << "u);\n";
+      if (useStageIn) {
+        if (layout->blendWeightComponents == 1) {
+          out << "  blendWeights.x = stageIn.aBlendWeight;\n";
+        } else if (layout->blendWeightComponents == 2) {
+          out << "  blendWeights.xy = stageIn.aBlendWeight;\n";
+        } else if (layout->blendWeightComponents == 3) {
+          out << "  blendWeights.xyz = stageIn.aBlendWeight;\n";
+        } else {
+          out << "  blendWeights = stageIn.aBlendWeight;\n";
+        }
+        if (key.indexedVertexBlend && layout->hasBlendIndices) {
+          out << "  blendMatrixIndices = uint4(stageIn.aBlendIndices);\n";
+        }
       } else {
-        out << "  blendWeights = dxmt9_load_f32x4(stream0, base + " << layout->blendWeightOffset << "u);\n";
-      }
-      if (key.indexedVertexBlend && layout->hasBlendIndices) {
-        out << "  float4 rawBlendIndices = dxmt9_load_u8x4(stream0, base + "
-            << layout->blendIndicesOffset << "u);\n";
-        out << "  blendMatrixIndices = uint4(uint(rawBlendIndices.x), uint(rawBlendIndices.y),\n";
-        out << "                             uint(rawBlendIndices.z), uint(rawBlendIndices.w));\n";
+        if (layout->blendWeightComponents == 1) {
+          out << "  blendWeights.x = dxmt9_load_f32(stream0, base + " << layout->blendWeightOffset << "u);\n";
+        } else if (layout->blendWeightComponents == 2) {
+          out << "  blendWeights.xy = dxmt9_load_f32x2(stream0, base + " << layout->blendWeightOffset << "u);\n";
+        } else if (layout->blendWeightComponents == 3) {
+          out << "  blendWeights.xyz = dxmt9_load_f32x3(stream0, base + " << layout->blendWeightOffset << "u);\n";
+        } else {
+          out << "  blendWeights = dxmt9_load_f32x4(stream0, base + " << layout->blendWeightOffset << "u);\n";
+        }
+        if (key.indexedVertexBlend && layout->hasBlendIndices) {
+          out << "  float4 rawBlendIndices = dxmt9_load_u8x4(stream0, base + "
+              << layout->blendIndicesOffset << "u);\n";
+          out << "  blendMatrixIndices = uint4(uint(rawBlendIndices.x), uint(rawBlendIndices.y),\n";
+          out << "                             uint(rawBlendIndices.z), uint(rawBlendIndices.w));\n";
+        }
       }
       out << "  blendWeights = clamp(blendWeights, float4(0.0f), float4(1.0f));\n";
       out << "  float4 matrixWeight = float4(0.0f);\n";
@@ -860,8 +974,11 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
     out << "  out.position.xy += ffpVs.halfPixelFixup * out.position.w;\n";
     if (shaders::vsoutEmitColor(context.vsOutLayout) && layout->hasDiffuse) {
       out << "  out.color = "
-          << vsoutFloat4Write(context, "dxmt9_load_d3dcolor(stream0, base + " +
-                                           std::to_string(layout->diffuseOffset) + "u)")
+          << vsoutFloat4Write(context,
+                              useStageIn
+                                  ? std::string("stageIn.aDiffuse")
+                                  : ("dxmt9_load_d3dcolor(stream0, base + " +
+                                     std::to_string(layout->diffuseOffset) + "u)"))
           << ";\n";
     } else if (shaders::vsoutEmitColor(context.vsOutLayout)) {
       out << "  out.color = " << vsoutFloat4Write(context, "float4(1.0)")
@@ -869,8 +986,11 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
     }
     if (shaders::vsoutEmitSecondaryColor(context.vsOutLayout) && layout->hasSpecular) {
       out << "  out.secondaryColor = "
-          << vsoutFloat4Write(context, "dxmt9_load_d3dcolor(stream0, base + " +
-                                           std::to_string(layout->specularOffset) + "u)")
+          << vsoutFloat4Write(context,
+                              useStageIn
+                                  ? std::string("stageIn.aSpecular")
+                                  : ("dxmt9_load_d3dcolor(stream0, base + " +
+                                     std::to_string(layout->specularOffset) + "u)"))
           << ";\n";
     } else if (shaders::vsoutEmitSecondaryColor(context.vsOutLayout)) {
       out << "  out.secondaryColor = "
@@ -891,8 +1011,12 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
     }
     if (shaders::vsoutEmitPointSize(context.vsOutLayout)) {
       if (layout->hasPointSize) {
-        out << "  float dxmt9_pointSize = dxmt9_load_f32(stream0, base + "
-            << layout->pointSizeOffset << "u);\n";
+        if (useStageIn) {
+          out << "  float dxmt9_pointSize = stageIn.aPointSize;\n";
+        } else {
+          out << "  float dxmt9_pointSize = dxmt9_load_f32(stream0, base + "
+              << layout->pointSizeOffset << "u);\n";
+        }
       } else {
         out << "  float dxmt9_pointSize = ffpVs.pointSize;\n";
       }
@@ -905,7 +1029,7 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
       out << "  out.pointSize = clamp(dxmt9_pointSize, ffpVs.pointSizeMin, ffpVs.pointSizeMax);\n";
     }
   } else {
-    emitVertexSig(/*withStream=*/false);
+    emitVertexSig(/*withStream=*/false, /*withStageIn=*/false);
     out << "  (void)vsConsts; (void)drawVolatile;\n";
     out << "  VSOut out;\n";
     out << "  float2 p[3] = { float2(-1.0, -1.0), float2(3.0, -1.0), float2(-1.0, 3.0) };\n";

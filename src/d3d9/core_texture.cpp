@@ -93,14 +93,52 @@ u32 Texture::mipLevelForSubresource(u32 subresource) const noexcept {
   return subresource;
 }
 
-void Texture::ensureLevelAllocated(u32 subresource) const {
+namespace {
+bool isManagedMirrorReleaseFormat(Format format) noexcept {
+  switch (format) {
+    case Format::A8R8G8B8:
+    case Format::A8B8G8R8:
+    case Format::DXT1:
+    case Format::DXT3:
+    case Format::DXT5:
+    case Format::ATI1:
+    case Format::ATI2:
+    case Format::A8:
+    case Format::R16F:
+    case Format::G16R16F:
+    case Format::A16B16G16R16F:
+    case Format::R32F:
+    case Format::G32R32F:
+    case Format::A32B32G32R32F:
+    case Format::A2R10G10B10:
+    case Format::A2B10G10R10:
+    case Format::G16R16:
+    case Format::A16B16G16R16:
+      return true;
+    default:
+      return false;
+  }
+}
+}  // namespace
+
+void Texture::ensureLevelHydrated(u32 subresource, bool discardContents) const {
   if (subresource >= levels_.size()) {
     return;
   }
   const auto& storage = levels_[subresource];
   if (storage.bytes.empty() && storage.expectedByteSize != 0u) {
     storage.bytes.resize(storage.expectedByteSize, 0u);
+    if (storage.cpuMirrorReleased && !discardContents && backend_ && handle_) {
+      (void)backend_->readbackManagedTextureLevel(
+          handle_, subresource, storage.width, storage.height, storage.depth,
+          storage.pitch, storage.slicePitch, storage.bytes.span());
+    }
+    storage.cpuMirrorReleased = false;
   }
+}
+
+void Texture::ensureLevelAllocated(u32 subresource) const {
+  ensureLevelHydrated(subresource, false);
 }
 
 LockedRegion Texture::lockRect(u32 subresource, const Rect *rect, u32 flags) {
@@ -108,7 +146,8 @@ LockedRegion Texture::lockRect(u32 subresource, const Rect *rect, u32 flags) {
     return {};
   }
   LevelStorage &storage = levels_[subresource];
-  ensureLevelAllocated(subresource);
+  const bool discardWholeLevel = ((flags & UsageDiscard) != 0) && rect == nullptr;
+  ensureLevelHydrated(subresource, discardWholeLevel);
   if ((flags & UsageDiscard) != 0) {
     // state-churn-encode-append-decomposition.24/.26: candidate (a) for
     // dxmt9c_surface_lock_rect's 1.33 ms/call cost. D3DLOCK_DISCARD does not
@@ -407,6 +446,7 @@ std::optional<Texture::InlineUploadData> Texture::prepareInlineUpload(
   if (!valid_ || subresource >= levels_.size()) {
     return std::nullopt;
   }
+  ensureLevelAllocated(subresource);
   const auto& storage = levels_[subresource];
   if (storage.bytes.empty() || storage.width == 0 || storage.height == 0 ||
       storage.pitch == 0) {
@@ -470,6 +510,23 @@ std::optional<Texture::InlineUploadData> Texture::prepareInlineUpload(
   };
 }
 
+void Texture::releaseCpuMirrorIfEligible(u32 subresource) {
+  if (!valid_ || locked_ || subresource >= levels_.size()) {
+    return;
+  }
+  if (desc_.pool != Pool::Managed || !isManagedMirrorReleaseFormat(desc_.format) ||
+      desc_.shared || !backend_ || !handle_ ||
+      !backend_->supportsManagedTextureMirrorRelease()) {
+    return;
+  }
+  auto& storage = levels_[subresource];
+  if (storage.bytes.isLow4GBPromoted() || storage.bytes.empty()) {
+    return;
+  }
+  storage.bytes.releaseHeap();
+  storage.cpuMirrorReleased = true;
+}
+
 void Texture::syncLevelToBackend(u32 subresource) {
   if (!backend_ || !handle_) {
     return;
@@ -481,6 +538,7 @@ void Texture::syncLevelToBackend(u32 subresource) {
   backend_->uploadTextureLevel(
       handle_, subresource, prepared->width, prepared->height, prepared->depth,
       prepared->pitch, prepared->slicePitch, prepared->bytes);
+  releaseCpuMirrorIfEligible(subresource);
 }
 
 void Texture::invalidate() {

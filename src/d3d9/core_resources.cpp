@@ -682,13 +682,21 @@ void SwapChain::resize(const PresentParameters &params) {
 
   const u32 width = std::max(1u, params_.backBufferWidth);
   const u32 height = std::max(1u, params_.backBufferHeight);
-  backBuffer_ = owner->createSurface({width, height, params_.backBufferFormat,
-                                      Pool::Default, UsageRenderTarget, true,
-                                      false, params_.multiSampleType});
+  const bool bbLockable = (params_.flags & kPresentFlagLockableBackBuffer) != 0u;
+  const bool bbDiscardable =
+      params_.multiSampleType != MultiSampleType::None && !bbLockable;
+  backBuffer_ = owner->createSurface(
+      {width, height, params_.backBufferFormat, Pool::Default,
+       UsageRenderTarget, true, false, params_.multiSampleType,
+       bbDiscardable, bbLockable, false});
   if (params_.enableAutoDepthStencil) {
+    const bool dsLockable = isLockableDepthFormat(params_.autoDepthStencilFormat);
+    const bool dsDiscardable =
+        (params_.flags & kPresentFlagDiscardDepthStencil) != 0u && !dsLockable;
     depthStencilSurface_ = owner->createSurface(
         {width, height, params_.autoDepthStencilFormat, Pool::Default,
-         UsageDepthStencil, false, true, params_.multiSampleType});
+         UsageDepthStencil, false, true, params_.multiSampleType,
+         dsDiscardable, dsLockable, false});
   } else {
     depthStencilSurface_.reset();
   }
@@ -718,18 +726,26 @@ Device::createAdditionalSwapChain(const PresentParameters &params) {
     return {};
   }
   const auto normalized = normalizePresentParameters(adapter_, params);
+  const bool bbLockable = (normalized.flags & kPresentFlagLockableBackBuffer) != 0u;
+  const bool bbDiscardable =
+      normalized.multiSampleType != MultiSampleType::None && !bbLockable;
   auto backBuffer = createSurface({std::max(1u, normalized.backBufferWidth),
                                    std::max(1u, normalized.backBufferHeight),
                                    normalized.backBufferFormat, Pool::Default,
                                    UsageRenderTarget, true, false,
-                                   normalized.multiSampleType});
+                                   normalized.multiSampleType,
+                                   bbDiscardable, bbLockable, false});
   std::shared_ptr<Surface> depth;
   if (normalized.enableAutoDepthStencil) {
+    const bool dsLockable = isLockableDepthFormat(normalized.autoDepthStencilFormat);
+    const bool dsDiscardable =
+        (normalized.flags & kPresentFlagDiscardDepthStencil) != 0u && !dsLockable;
     depth = createSurface({std::max(1u, normalized.backBufferWidth),
                            std::max(1u, normalized.backBufferHeight),
                            normalized.autoDepthStencilFormat, Pool::Default,
                            UsageDepthStencil, false, true,
-                           normalized.multiSampleType});
+                           normalized.multiSampleType,
+                           dsDiscardable, dsLockable, false});
   }
   auto swapChain = std::make_shared<SwapChain>(
       shared_from_this(), Handle{nextHandle_++}, normalized, backBuffer, depth);
@@ -743,15 +759,23 @@ void Device::initializeDefaultSwapChain() {
   }
   const u32 width = std::max(1u, presentParameters_.backBufferWidth);
   const u32 height = std::max(1u, presentParameters_.backBufferHeight);
+  const bool bbLockable = (presentParameters_.flags & kPresentFlagLockableBackBuffer) != 0u;
+  const bool bbDiscardable =
+      presentParameters_.multiSampleType != MultiSampleType::None && !bbLockable;
   auto backBuffer = createSurface(
       {width, height, presentParameters_.backBufferFormat, Pool::Default,
-       UsageRenderTarget, true, false, presentParameters_.multiSampleType});
+       UsageRenderTarget, true, false, presentParameters_.multiSampleType,
+       bbDiscardable, bbLockable, false});
   std::shared_ptr<Surface> depth;
   if (presentParameters_.enableAutoDepthStencil) {
+    const bool dsLockable = isLockableDepthFormat(presentParameters_.autoDepthStencilFormat);
+    const bool dsDiscardable =
+        (presentParameters_.flags & kPresentFlagDiscardDepthStencil) != 0u && !dsLockable;
     depth =
         createSurface({width, height, presentParameters_.autoDepthStencilFormat,
                        Pool::Default, UsageDepthStencil, false, true,
-                       presentParameters_.multiSampleType});
+                       presentParameters_.multiSampleType,
+                       dsDiscardable, dsLockable, false});
   }
   swapChains_.push_back(
       std::make_shared<SwapChain>(shared_from_this(), Handle{nextHandle_++},

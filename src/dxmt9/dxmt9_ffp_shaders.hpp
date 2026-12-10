@@ -7,6 +7,7 @@
 // has not set explicit shaders.
 
 #include "dxmt9/core.hpp"
+#include "dxmt9_vertex_descriptor.hpp"
 
 #include <array>
 #include <cstdint>
@@ -19,6 +20,7 @@ struct ShaderSourceContext;
 
 namespace dxmt9::ffp {
 
+using u8 = std::uint8_t;
 using u32 = std::uint32_t;
 using u64 = std::uint64_t;
 
@@ -153,6 +155,83 @@ u64 hashVertexDeclaration(const core::VertexDeclSnapshot& decl);
 // Returns nullopt if the declaration doesn't describe a position attribute
 // recognizable as FFP (e.g., it's a programmable-pipeline decl).
 std::optional<FixedFunctionVertexLayout> decodeFixedFunctionVertexLayout(const core::VertexDeclSnapshot& decl);
+
+// Build hardware MTLVertexDescriptor spec for FFP stream-0 layouts. Returns false
+// when alignment, stride, or stream backing prevents [[stage_in]] execution.
+inline bool buildFfpVertexDescriptorSpec(
+    const FixedFunctionVertexLayout& layout,
+    u32 stream0Stride,
+    bool stream0NonNull,
+    bool stream0OffsetAligned4,
+    shaders::VertexDescriptorSpec& out) noexcept {
+  out = shaders::VertexDescriptorSpec{};
+  if (!layout.valid || !stream0NonNull || !stream0OffsetAligned4 ||
+      stream0Stride == 0u || (stream0Stride % 4u) != 0u) {
+    return false;
+  }
+  const u8 posType = static_cast<u8>(
+      layout.positionComponents == 4u ? kD3DDeclTypeFloat4 : kD3DDeclTypeFloat3);
+  if (!out.addAttributeAndLayout(0u, 1u, posType, layout.positionOffset, stream0Stride,
+                                 shaders::kVertexStepPerVertex, 1u)) {
+    return false;
+  }
+  if (layout.hasNormal &&
+      !out.addAttributeAndLayout(1u, 1u, static_cast<u8>(kD3DDeclTypeFloat3),
+                                 layout.normalOffset, stream0Stride,
+                                 shaders::kVertexStepPerVertex, 1u)) {
+    return false;
+  }
+  if (layout.hasDiffuse &&
+      !out.addAttributeAndLayout(2u, 1u, static_cast<u8>(kD3DDeclTypeD3DColor),
+                                 layout.diffuseOffset, stream0Stride,
+                                 shaders::kVertexStepPerVertex, 1u)) {
+    return false;
+  }
+  if (layout.hasSpecular &&
+      !out.addAttributeAndLayout(3u, 1u, static_cast<u8>(kD3DDeclTypeD3DColor),
+                                 layout.specularOffset, stream0Stride,
+                                 shaders::kVertexStepPerVertex, 1u)) {
+    return false;
+  }
+  if (layout.hasPointSize &&
+      !out.addAttributeAndLayout(4u, 1u, static_cast<u8>(kD3DDeclTypeFloat1),
+                                 layout.pointSizeOffset, stream0Stride,
+                                 shaders::kVertexStepPerVertex, 1u)) {
+    return false;
+  }
+  if (layout.hasBlendWeight) {
+    if (layout.blendWeightComponents == 0u || layout.blendWeightComponents > 4u) {
+      return false;
+    }
+    const u8 bwType = static_cast<u8>(kD3DDeclTypeFloat1 + (layout.blendWeightComponents - 1u));
+    if (!out.addAttributeAndLayout(5u, 1u, bwType, layout.blendWeightOffset,
+                                   stream0Stride, shaders::kVertexStepPerVertex, 1u)) {
+      return false;
+    }
+  }
+  if (layout.hasBlendIndices &&
+      !out.addAttributeAndLayout(6u, 1u, static_cast<u8>(kD3DDeclTypeUByte4),
+                                 layout.blendIndicesOffset, stream0Stride,
+                                 shaders::kVertexStepPerVertex, 1u)) {
+    return false;
+  }
+  for (u32 st = 0u; st < core::kMaxTextureStages; ++st) {
+    if (!layout.hasTexcoord[st]) {
+      continue;
+    }
+    const u32 comps = layout.texcoordComponents[st];
+    if (comps == 0u || comps > 4u) {
+      return false;
+    }
+    const u8 tcType = static_cast<u8>(kD3DDeclTypeFloat1 + (comps - 1u));
+    if (!out.addAttributeAndLayout(static_cast<u8>(7u + st), 1u, tcType,
+                                   layout.texcoordOffset[st], stream0Stride,
+                                   shaders::kVertexStepPerVertex, 1u)) {
+      return false;
+    }
+  }
+  return out.attributeCount > 0u;
+}
 
 // Generate Metal Shading Language source for the FFP vertex / pixel
 // shaders keyed by (key, ShaderSourceContext). Outputs a complete standalone MSL

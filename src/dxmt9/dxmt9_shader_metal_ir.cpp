@@ -7,6 +7,7 @@
 #include "dxmt9_shader_decoder.hpp"
 #include "dxmt9_shader_ir_opt.hpp"
 #include "dxmt9_shader_sources.hpp"
+#include "dxmt9_vertex_descriptor.hpp"
 #include "dxmt9/assert.hpp"
 
 #include <algorithm>
@@ -1801,6 +1802,35 @@ std::string translateSpirvToMsl(const SpirvModule& module,
   }
   if (vertex) {
     const auto inputLayout = decodeVertexShaderInputLayout(module, context);
+    const auto inputReadUsage = collectVertexInputReadUsage(module);
+    const bool useVertexInputArray = inputReadUsage.indexedRead;
+    bool needsVertexFetch = false;
+    bool allStageInSupported = true;
+    if (inputLayout) {
+      for (size_t i = 0; i < inputLayout->inputs.size(); ++i) {
+        if ((useVertexInputArray || inputReadUsage.reads[i]) && inputLayout->inputs[i].valid) {
+          needsVertexFetch = true;
+          if (!shaders::vertexFormatInfo(static_cast<std::uint8_t>(inputLayout->inputs[i].type)).supported) {
+            allStageInSupported = false;
+          }
+        }
+      }
+    }
+    const bool useStageIn =
+        context.useStageInVertexFetch && needsVertexFetch && allStageInSupported &&
+        !::dxmt9::debug::forceFullscreenVertexShader();
+    if (useStageIn) {
+      out << "struct VSIn {\n";
+      for (size_t i = 0; i < inputLayout->inputs.size(); ++i) {
+        const auto& binding = inputLayout->inputs[i];
+        if (!binding.valid || (!useVertexInputArray && !inputReadUsage.reads[i])) {
+          continue;
+        }
+        const auto info = shaders::vertexFormatInfo(static_cast<std::uint8_t>(binding.type));
+        out << "  " << info.mslType << " a" << i << " [[attribute(" << i << ")]];\n";
+      }
+      out << "};\n";
+    }
     const auto outputSemantics = collectVertexOutputSemantics(module);
     [[maybe_unused]] const auto outputScratchUsage =
         collectVertexOutputScratchUsage(module, outputSemantics, context.vsOutLayout);
@@ -1865,10 +1895,15 @@ std::string translateSpirvToMsl(const SpirvModule& module,
       // the argbuf so downstream emission continues to read by name.
       out << "vertex VSOut dxmt9_vs(uint vid [[vertex_id]],\n";
       out << "                     uint iid [[instance_id]],\n";
+      if (useStageIn) {
+        out << "                     VSIn stageIn [[stage_in]],\n";
+      }
       out << "                     constant ArgbufLayout& abuf [[buffer("
           << kArgbufHybridBindSlot << ")]],\n";
-      out << "                     device const uchar* stream0 [[buffer(1)]],\n";
-      emitExtraVertexStreamParameters(out, inputLayout);
+      if (!useStageIn) {
+        out << "                     device const uchar* stream0 [[buffer(1)]],\n";
+        emitExtraVertexStreamParameters(out, inputLayout);
+      }
       emitVertexTextureArguments(out, vertexSamplerUsage, module, context);
       out << "                     constant DrawVolatile& drawVolatile [[buffer(5)]]) {\n";
       out << "  constant VsConsts& vsConsts = *abuf.vsConsts;\n";
@@ -1876,9 +1911,14 @@ std::string translateSpirvToMsl(const SpirvModule& module,
     } else {
       out << "vertex VSOut dxmt9_vs(uint vid [[vertex_id]],\n";
       out << "                     uint iid [[instance_id]],\n";
+      if (useStageIn) {
+        out << "                     VSIn stageIn [[stage_in]],\n";
+      }
       out << "                     constant VsConsts& vsConsts [[buffer(0)]],\n";
-      out << "                     device const uchar* stream0 [[buffer(1)]],\n";
-      emitExtraVertexStreamParameters(out, inputLayout);
+      if (!useStageIn) {
+        out << "                     device const uchar* stream0 [[buffer(1)]],\n";
+        emitExtraVertexStreamParameters(out, inputLayout);
+      }
       out << "                     constant ProgVsFixupConsts& ffpVs [[buffer(3)]],\n";
       emitVertexTextureArguments(out, vertexSamplerUsage, module, context);
       out << "                     constant DrawVolatile& drawVolatile [[buffer(5)]]) {\n";
@@ -1940,17 +1980,6 @@ std::string translateSpirvToMsl(const SpirvModule& module,
       out << "}\n";
       out << "// decoded d3d hash " << module.hash << "\n";
       return out.str();
-    }
-    const auto inputReadUsage = collectVertexInputReadUsage(module);
-    const bool useVertexInputArray = inputReadUsage.indexedRead;
-    bool needsVertexFetch = false;
-    if (inputLayout) {
-      for (size_t i = 0; i < inputLayout->inputs.size(); ++i) {
-        if ((useVertexInputArray || inputReadUsage.reads[i]) && inputLayout->inputs[i].valid) {
-          needsVertexFetch = true;
-          break;
-        }
-      }
     }
     auto emitVertexInputLoad = [&](const VertexInputBinding& binding, const std::string& target) {
       const std::string streamName = vertexStreamName(binding.stream);
@@ -2040,31 +2069,50 @@ std::string translateSpirvToMsl(const SpirvModule& module,
       }
     }
     if (inputLayout && needsVertexFetch) {
-      out << "  const uint stride = drawVolatile.vertexStreamStride != 0u ? drawVolatile.vertexStreamStride : "
-          << inputLayout->stride << "u;\n";
-      out << "  const int vertexIndex = max(0, int(vid) + drawVolatile.vertexBaseIndex);\n";
-      out << "  const uint base = drawVolatile.vertexStreamOffset + uint(vertexIndex) * stride;\n";
-      for (u32 stream = 1; stream < inputLayout->streamStrides.size(); ++stream) {
-        if ((inputLayout->streamMask & (1u << stream)) == 0u) {
-          continue;
+      if (useStageIn) {
+        out << "  (void)iid;\n";
+        out << "  (void)drawVolatile;\n";
+        for (size_t i = 0; i < inputLayout->inputs.size(); ++i) {
+          const auto& binding = inputLayout->inputs[i];
+          if (!binding.valid || (!useVertexInputArray && !inputReadUsage.reads[i])) {
+            continue;
+          }
+          const std::string target =
+              useVertexInputArray ? ("vin[" + std::to_string(i) + "]")
+                                  : vertexInputName(static_cast<u32>(i));
+          out << "  " << target << " = "
+              << shaders::emitStageInToFloat4Expr(
+                     static_cast<std::uint8_t>(binding.type),
+                     "stageIn.a" + std::to_string(i))
+              << ";\n";
         }
-        out << "  const uint stride" << stream << " = " << inputLayout->streamStrides[stream] << "u;\n";
-        out << "  const uint element" << stream
-            << " = drawVolatile.streamInstanceDivisors[" << stream
-            << "] != 0u ? iid / drawVolatile.streamInstanceDivisors["
-            << stream << "] : uint(vertexIndex);\n";
-        out << "  const uint base" << stream << " = element" << stream
-            << " * stride" << stream << ";\n";
-      }
-      for (size_t i = 0; i < inputLayout->inputs.size(); ++i) {
-        const auto& binding = inputLayout->inputs[i];
-        if (!binding.valid || (!useVertexInputArray && !inputReadUsage.reads[i])) {
-          continue;
+      } else {
+        out << "  const uint stride = drawVolatile.vertexStreamStride != 0u ? drawVolatile.vertexStreamStride : "
+            << inputLayout->stride << "u;\n";
+        out << "  const int vertexIndex = max(0, int(vid) + drawVolatile.vertexBaseIndex);\n";
+        out << "  const uint base = drawVolatile.vertexStreamOffset + uint(vertexIndex) * stride;\n";
+        for (u32 stream = 1; stream < inputLayout->streamStrides.size(); ++stream) {
+          if ((inputLayout->streamMask & (1u << stream)) == 0u) {
+            continue;
+          }
+          out << "  const uint stride" << stream << " = " << inputLayout->streamStrides[stream] << "u;\n";
+          out << "  const uint element" << stream
+              << " = drawVolatile.streamInstanceDivisors[" << stream
+              << "] != 0u ? iid / drawVolatile.streamInstanceDivisors["
+              << stream << "] : uint(vertexIndex);\n";
+          out << "  const uint base" << stream << " = element" << stream
+              << " * stride" << stream << ";\n";
         }
-        const std::string target =
-            useVertexInputArray ? ("vin[" + std::to_string(i) + "]")
-                                : vertexInputName(static_cast<u32>(i));
-        emitVertexInputLoad(binding, target);
+        for (size_t i = 0; i < inputLayout->inputs.size(); ++i) {
+          const auto& binding = inputLayout->inputs[i];
+          if (!binding.valid || (!useVertexInputArray && !inputReadUsage.reads[i])) {
+            continue;
+          }
+          const std::string target =
+              useVertexInputArray ? ("vin[" + std::to_string(i) + "]")
+                                  : vertexInputName(static_cast<u32>(i));
+          emitVertexInputLoad(binding, target);
+        }
       }
     }
 	    out << "  int4 a0 = int4(0);\n";

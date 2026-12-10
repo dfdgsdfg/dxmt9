@@ -131,7 +131,9 @@ bool ResourceArena::ensureSlabUnlocked(std::size_t minimumCapacity) {
       nextPowerOfTwo(std::max(kInitialSlabCapacity, minimumCapacity));
   void* contents = nullptr;
   auto buffer = metal_direct::newBufferDirect(
-      device_, capacity, MTLResourceStorageModeShared, &contents);
+      device_, capacity,
+      MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked,
+      &contents);
   if (!buffer || !contents) {
     return false;
   }
@@ -196,7 +198,8 @@ BufferSlice ResourceArena::uploadBuffer(std::span<const std::byte> bytes,
 
   auto uploadDedicated = [&]() -> BufferSlice {
     auto buffer = metal_direct::newBufferWithBytesDirect(
-        device_, bytes.data(), bytes.size(), MTLResourceStorageModeShared);
+        device_, bytes.data(), bytes.size(),
+        MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked);
     if (!buffer) {
       recordUploadTime();
       return {};
@@ -353,7 +356,8 @@ std::vector<BufferSlice> ResourceArena::uploadBufferBatch(
 
     auto uploadDedicated = [&]() -> BufferSlice {
       auto buffer = metal_direct::newBufferWithBytesDirect(
-          device_, bytes.data(), bytes.size(), MTLResourceStorageModeShared);
+          device_, bytes.data(), bytes.size(),
+          MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked);
       if (!buffer) return {};
       // See the single-upload path: the implicit Metal transfer is counted,
       // but allocation/driver latency is deliberately excluded from copy_ns.
@@ -458,7 +462,9 @@ BufferReservation ResourceArena::reserveBuffer(std::size_t size,
   auto reserveDedicated = [&]() -> BufferReservation {
     void* contents = nullptr;
     auto buffer = metal_direct::newBufferDirect(
-        device_, size, MTLResourceStorageModeShared, &contents);
+        device_, size,
+        MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked,
+        &contents);
     if (!buffer || !contents) {
       recordUploadTime();
       return {};

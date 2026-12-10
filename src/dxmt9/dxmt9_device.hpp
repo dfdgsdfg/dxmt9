@@ -201,6 +201,15 @@ class Device {
                                     std::uint32_t /*depth*/, std::uint32_t /*pitch*/,
                                     std::uint32_t /*slicePitch*/,
                                     std::span<const std::uint8_t> /*bytes*/) {}
+  virtual bool supportsManagedTextureMirrorRelease() const noexcept {
+    return false;
+  }
+  virtual bool readbackManagedTextureLevel(
+      core::TextureHandle, std::uint32_t /*level*/, std::uint32_t /*width*/,
+      std::uint32_t /*height*/, std::uint32_t /*depth*/, std::uint32_t /*pitch*/,
+      std::uint32_t /*slicePitch*/, std::span<std::uint8_t> /*dst*/) {
+    return false;
+  }
   virtual bool captureCanonicalD24X8Depth(
       core::SurfaceHandle, core::CanonicalD24X8Depth&) { return false; }
   virtual bool seedCanonicalD24X8Depth(
