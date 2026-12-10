@@ -343,6 +343,7 @@ void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present,
       perf::countCompletedPresentOrdinal();
       presentCompletedSeqId_ = std::max(presentCompletedSeqId_, seq);
       completedPresentOrdinal_ = std::max(completedPresentOrdinal_, ordinal);
+      directEncodeQueue_.publishCompletedPresentOrdinal(completedPresentOrdinal_);
     }
     pool_.reclaimCompleted(seq);
     transientArena_.reclaim(seq);

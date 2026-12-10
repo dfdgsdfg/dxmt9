@@ -240,6 +240,7 @@ counterexample_models=(
   "SharedCommandRing|.early-release-before-decode.counterexample|Invariant NoOverwriteBeforeDecode is violated"
   "SharedCommandRing|.overwrite-submitted-slot.counterexample|Invariant NoOverwriteBeforeDecode is violated"
   "SharedCommandRingDoorbell|.no-dekker-recheck.counterexample|Invariant NoLostWakeup is violated"
+  "SharedCommandRingDoorbell|.no-flush-dekker-recheck.counterexample|Invariant NoLostFlushWakeup is violated"
   "SharedCommandRingDoorbell|.barrier-without-ingest.counterexample|Invariant NoBarrierBypass is violated"
   "VsConstantBankSplit|.skip-epoch-invalidation.counterexample|Invariant NoCrossCbBankReuse is violated"
   "VsConstantBankSplit|.clear-ever-written-on-cb.counterexample|Invariant GpuReadsExactHostValues is violated"

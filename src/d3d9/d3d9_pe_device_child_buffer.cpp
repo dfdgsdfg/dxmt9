@@ -272,7 +272,7 @@ lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
   }
 
   constexpr UINT kPeDiscardWholeBufferMaxBytes = 2u * 1024u * 1024u;
-  if (dynamicWriteOnly &&
+  if (dynamicMutable &&
       recorder != nullptr &&
       wireObject.valid() &&
       (flags & D3DLOCK_DISCARD) != 0u &&

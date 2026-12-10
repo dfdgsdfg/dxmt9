@@ -379,6 +379,13 @@ public:
                 if (pData != nullptr && size >= sizeof(pixels)) {
                   std::memcpy(pData, &pixels, sizeof(pixels));
                 }
+              } else if (type_ == D3DQUERYTYPE_TIMESTAMP) {
+                const UINT64 ts = slotVal;
+                std::memcpy(resolvedBytes_.data(), &ts, sizeof(ts));
+                resolvedSize_ = sizeof(ts);
+                if (pData != nullptr && size >= sizeof(ts)) {
+                  std::memcpy(pData, &ts, sizeof(ts));
+                }
               } else {
                 const BOOL signaled = TRUE;
                 std::memcpy(resolvedBytes_.data(), &signaled, sizeof(signaled));
@@ -397,9 +404,16 @@ public:
             if ((flags & D3DGETDATA_FLUSH) == 0u || flushedForCurrentIssue_) {
               return S_FALSE;
             }
+            if (context_ && context_->RequestSharedRingFlushForChild()) {
+              flushedForCurrentIssue_ = true;
+              return S_FALSE;
+            }
           }
         } else if ((flags & D3DGETDATA_FLUSH) == 0u ||
                    flushedForCurrentIssue_) {
+          return S_FALSE;
+        } else if (context_ && context_->RequestSharedRingFlushForChild()) {
+          flushedForCurrentIssue_ = true;
           return S_FALSE;
         }
       }

@@ -903,6 +903,7 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
                 semanticRecorderState_->sharedCommandRingActive) {
               auto* sr = semanticRecorderState_.get();
               auto* hdr = sr->sharedCommandRingHeader;
+              sr->lastCommitUsedSharedCommandRing = true;
               auto& slotMeta = hdr->slots[sharedCommandSlotIndex];
               const std::uint64_t nextSeq = ++sr->sharedCommandRingSeqToken;
               const bool syncRequired = semanticOwner->hasPresentOrReadback();
@@ -953,6 +954,9 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
                 bridgeHr = S_OK;
               }
             } else {
+              if (semanticRecorderState_) {
+                semanticRecorderState_->lastCommitUsedSharedCommandRing = false;
+              }
               bridgeHr = hr32(
                   segmented
                       ? dxmt9c_device_commit_chunk_segmented(
@@ -1145,6 +1149,41 @@ void D3D9DeviceImpl::ensureSharedCommandRingInitializedLocked() noexcept {
       sr->sharedCommandRingCursor = 0u;
       sr->sharedCommandRingActive = true;
     }
+}
+
+bool D3D9DeviceImpl::RequestSharedRingFlushForChild() noexcept {
+    assertRecorderThreadConfined();
+    PeRecorderGuard recorderLock(recorderState_.recorderMutex,
+                                 recorderState_.recorderLockRequired);
+    if (!semanticRecorderState_) return false;
+    ensureSharedCommandRingInitializedLocked();
+    auto* sr = semanticRecorderState_.get();
+    auto* hdr = sr->sharedCommandRingHeader;
+    if (!sr->sharedCommandRingActive || !hdr ||
+        !sr->lastCommitUsedSharedCommandRing ||
+        sr->sharedCommandRingSeqToken == 0u ||
+        __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u) {
+      return false;
+    }
+    const std::uint64_t targetSeq = sr->sharedCommandRingSeqToken;
+    std::uint64_t prev =
+        __atomic_load_n(&hdr->requestedFlushProducerSeq, __ATOMIC_RELAXED);
+    bool advanced = false;
+    while (targetSeq > prev) {
+      if (__atomic_compare_exchange_n(&hdr->requestedFlushProducerSeq, &prev,
+                                      targetSeq, false, __ATOMIC_SEQ_CST,
+                                      __ATOMIC_RELAXED)) {
+        advanced = true;
+        break;
+      }
+    }
+    if (advanced &&
+        __atomic_load_n(&hdr->consumerSleeping, __ATOMIC_SEQ_CST) != 0u) {
+      const D9CCommandChunkProducerIdentity dummyId{};
+      (void)dxmt9c_device_commit_shared_command_slot(
+          dev_, D9C_SHARED_COMMAND_RING_DOORBELL, 0u, &dummyId);
+    }
+    return true;
 }
 
 void D3D9DeviceImpl::ensureDirectRingSlotAttachedLocked() noexcept {

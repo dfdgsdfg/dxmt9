@@ -185,6 +185,7 @@ struct PeProductionSemanticRecorderState {
   std::uint64_t sharedCommandRingSeqToken = 0u;
   bool sharedCommandRingChecked = false;
   bool sharedCommandRingActive = false;
+  bool lastCommitUsedSharedCommandRing = false;
   bool chunkHasInStreamUploadCommit = false;
   bool chunkUsedPayloadFirst = false;
   bool inSyncUploadFlush = false;

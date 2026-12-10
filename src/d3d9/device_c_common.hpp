@@ -675,7 +675,8 @@ struct D9CQuery {
       if (device->directWireEnabled) {
         if (device->sharedQueryTable && obj &&
             (obj->type() == dxmt9::core::QueryType::Occlusion ||
-             obj->type() == dxmt9::core::QueryType::Event)) {
+             obj->type() == dxmt9::core::QueryType::Event ||
+             obj->type() == dxmt9::core::QueryType::Timestamp)) {
           sharedSlotIndex = device->allocSharedQuerySlot();
         }
         denseId = device->directQueries.insert(this);
