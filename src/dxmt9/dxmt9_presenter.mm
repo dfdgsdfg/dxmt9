@@ -316,6 +316,12 @@ Presenter::Presenter(WMT::Device device, std::shared_ptr<PresentOutput> output,
       archivePath_(archivePath) {}
 
 Presenter::~Presenter() {
+  if (reusablePresentPassDesc4_) {
+    if (@available(macOS 26.0, *)) {
+      [(__bridge MTL4RenderPassDescriptor*)reusablePresentPassDesc4_ release];
+    }
+    reusablePresentPassDesc4_ = nullptr;
+  }
   {
     std::lock_guard lock(mirrorMutex_);
     if (mirror_ && mirror_->ticket) {
@@ -779,7 +785,13 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
       }
 
       if (!encodedPrimary) {
-        MTL4RenderPassDescriptor* desc = [[MTL4RenderPassDescriptor alloc] init];
+        MTL4RenderPassDescriptor* desc =
+            reusablePresentPassDesc4_
+                ? (__bridge MTL4RenderPassDescriptor*)reusablePresentPassDesc4_
+                : [[MTL4RenderPassDescriptor alloc] init];
+        if (desc && !reusablePresentPassDesc4_) {
+          reusablePresentPassDesc4_ = (void*)desc;
+        }
         id<MTL4RenderCommandEncoder> enc = nil;
         if (desc) {
           MTLRenderPassColorAttachmentDescriptor* ca = desc.colorAttachments[0];
@@ -793,7 +805,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
           }
           ca.storeAction = MTLStoreActionStore;
           enc = [cb renderCommandEncoderWithDescriptor:desc];
-          [desc release];
+          ca.texture = nil;
         }
         if (!enc) {
           presentimpl::traceEvent("encoder.nil", params.seqId, hwnd_);
@@ -805,8 +817,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
                      visibilityOptions:MTL4VisibilityOptionDevice];
           barrierConsumed = true;
         }
-        [enc setLabel:[NSString stringWithFormat:@"Present4[seq=%llu]",
-                                                 static_cast<unsigned long long>(params.seqId)]];
+        [enc setLabel:@"Present4"];
         [enc setArgumentTable:fsTable atStages:MTLRenderStageFragment];
         [enc setRenderPipelineState:metal_direct::mtlRenderPipeline(
                                         WMT::RenderPipelineState{pipeline.handle})];
@@ -830,7 +841,13 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
       PresentOutputTarget mirrorTarget{};
       std::shared_ptr<PresentMirrorTicket> mirrorTicket;
       if (takePresentMirror(mirrorTarget, mirrorTicket)) {
-        MTL4RenderPassDescriptor* mirrorDesc = [[MTL4RenderPassDescriptor alloc] init];
+        MTL4RenderPassDescriptor* mirrorDesc =
+            reusablePresentPassDesc4_
+                ? (__bridge MTL4RenderPassDescriptor*)reusablePresentPassDesc4_
+                : [[MTL4RenderPassDescriptor alloc] init];
+        if (mirrorDesc && !reusablePresentPassDesc4_) {
+          reusablePresentPassDesc4_ = (void*)mirrorDesc;
+        }
         id<MTL4RenderCommandEncoder> mirrorEnc = nil;
         if (mirrorDesc) {
           MTLRenderPassColorAttachmentDescriptor* mca = mirrorDesc.colorAttachments[0];
@@ -842,7 +859,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
           }
           mca.storeAction = MTLStoreActionStore;
           mirrorEnc = [cb renderCommandEncoderWithDescriptor:mirrorDesc];
-          [mirrorDesc release];
+          mca.texture = nil;
         }
         if (!mirrorEnc) {
           mirrorTicket->cancel();

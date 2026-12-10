@@ -16,7 +16,8 @@ CONSTANTS
   SkipRawWait,
   SkipWarWait,
   ConflateProducerStages,
-  ResetOnCommit
+  ResetOnCommit,
+  SkipWatermarkWait
 
 Resources == {1, 2}
 Stages == {"B", "V", "F"}
@@ -30,6 +31,8 @@ VARIABLES
   trkWriteStage,    \* [r \in Resources |-> {"None", "B", "F"}]
   trkRead,          \* [r \in Resources |-> 0..MaxEpoch]
   trkReadStage,     \* [r \in Resources |-> {"None", "B", "V", "F"}]
+  untrackedWrite,   \* [p \in Stages |-> 0..MaxEpoch] (external/evicted write watermarks)
+  untrackedRead,    \* [p \in Stages |-> 0..MaxEpoch] (unknown/evicted read watermarks)
   hwWrite,          \* [r \in Resources |-> 0..MaxEpoch]
   hwWriteStage,     \* [r \in Resources |-> {"None", "B", "F"}]
   hwRead,           \* [r \in Resources |-> 0..MaxEpoch]
@@ -41,11 +44,13 @@ VARIABLES
 vars == <<
   epoch, waited, hwWaited,
   trkWrite, trkWriteStage, trkRead, trkReadStage,
+  untrackedWrite, untrackedRead,
   hwWrite, hwWriteStage, hwRead, hwReadStage,
   rawFault, warFault, wawFault
 >>
 
 ZeroMatrix == [c \in Stages |-> [p \in Stages |-> 0]]
+ZeroStageVec == [p \in Stages |-> 0]
 
 Init ==
   /\ epoch = 0
@@ -55,6 +60,8 @@ Init ==
   /\ trkWriteStage = [r \in Resources |-> "None"]
   /\ trkRead = [r \in Resources |-> 0]
   /\ trkReadStage = [r \in Resources |-> "None"]
+  /\ untrackedWrite = ZeroStageVec
+  /\ untrackedRead = ZeroStageVec
   /\ hwWrite = [r \in Resources |-> 0]
   /\ hwWriteStage = [r \in Resources |-> "None"]
   /\ hwRead = [r \in Resources |-> 0]
@@ -69,6 +76,10 @@ AdvanceMatrix(M, C, P, e) ==
     [p \in Stages |->
       IF (c \in C) /\ (p \in P) /\ (e > M[c][p]) THEN e ELSE M[c][p]]]
 
+WatermarkProducers(W, M, cons) ==
+  IF SkipWatermarkWait THEN {}
+  ELSE {p \in Stages : W[p] > 0 /\ W[p] > M[cons][p]}
+
 \* RenderPass writes `w` (Fragment stage) and dynamically samples `s` (either
 \* Fragment or Vertex stage when `s /= 0`) after pass-open WAW/WAR planning.
 RenderPass(w, s, vertSample) ==
@@ -77,11 +88,14 @@ RenderPass(w, s, vertSample) ==
   /\ s \in {0} \cup (Resources \ {w})
   /\ LET \* Step 1: Pass-open WAW/WAR barrier on attachment `w` (consumer = "F").
          wawProd ==
-           IF trkWriteStage[w] /= "None" /\ trkWrite[w] > waited["F"][trkWriteStage[w]]
-           THEN {trkWriteStage[w]} ELSE {}
+           (IF trkWriteStage[w] /= "None" /\ trkWrite[w] > waited["F"][trkWriteStage[w]]
+            THEN {trkWriteStage[w]} ELSE {})
+           \cup WatermarkProducers(untrackedWrite, waited, "F")
          warProd ==
-           IF (~SkipWarWait) /\ trkReadStage[w] /= "None" /\ trkRead[w] > waited["F"][trkReadStage[w]]
-           THEN {trkReadStage[w]} ELSE {}
+           IF SkipWarWait THEN {}
+           ELSE (IF trkReadStage[w] /= "None" /\ trkRead[w] > waited["F"][trkReadStage[w]]
+                 THEN {trkReadStage[w]} ELSE {})
+                \cup WatermarkProducers(untrackedRead, waited, "F")
          openProd == wawProd \cup warProd
          \* Hardware only waits for the exact producer stages passed to the barrier.
          hwAfterOpen ==
@@ -94,9 +108,11 @@ RenderPass(w, s, vertSample) ==
          \* Step 2: Draw-time RAW guard on sampled texture `s` (consumer = V or F).
          rawCons == IF vertSample THEN "V" ELSE "F"
          rawProd ==
-           IF (~SkipRawWait) /\ (s /= 0) /\ trkWriteStage[s] /= "None" /\
-              trkWrite[s] > trkAfterOpen[rawCons][trkWriteStage[s]]
-           THEN {trkWriteStage[s]} ELSE {}
+           IF SkipRawWait \/ (s = 0) THEN {}
+           ELSE (IF trkWriteStage[s] /= "None" /\
+                    trkWrite[s] > trkAfterOpen[rawCons][trkWriteStage[s]]
+                 THEN {trkWriteStage[s]} ELSE {})
+                \cup WatermarkProducers(untrackedWrite, trkAfterOpen, rawCons)
          hwAfterDraw ==
            IF rawProd /= {} THEN AdvanceMatrix(hwAfterOpen, {rawCons}, rawProd, epoch) ELSE hwAfterOpen
          trkAfterDraw ==
@@ -123,6 +139,7 @@ RenderPass(w, s, vertSample) ==
        /\ trkReadStage' = IF s /= 0 THEN [trkReadStage EXCEPT ![s] = rawCons] ELSE trkReadStage
        /\ hwRead' = IF s /= 0 THEN [hwRead EXCEPT ![s] = nextEpoch] ELSE hwRead
        /\ hwReadStage' = IF s /= 0 THEN [hwReadStage EXCEPT ![s] = rawCons] ELSE hwReadStage
+       /\ UNCHANGED <<untrackedWrite, untrackedRead>>
 
 \* Blit copies from `r` (optional) into `w` (stage = "B").
 BlitCopy(r, w) ==
@@ -130,15 +147,20 @@ BlitCopy(r, w) ==
   /\ w \in Resources
   /\ r \in {0} \cup (Resources \ {w})
   /\ LET rawProd ==
-           IF (~SkipRawWait) /\ (r /= 0) /\ trkWriteStage[r] /= "None" /\
-              trkWrite[r] > waited["B"][trkWriteStage[r]]
-           THEN {trkWriteStage[r]} ELSE {}
+           IF SkipRawWait \/ (r = 0) THEN {}
+           ELSE (IF trkWriteStage[r] /= "None" /\
+                    trkWrite[r] > waited["B"][trkWriteStage[r]]
+                 THEN {trkWriteStage[r]} ELSE {})
+                \cup WatermarkProducers(untrackedWrite, waited, "B")
          wawProd ==
-           IF trkWriteStage[w] /= "None" /\ trkWrite[w] > waited["B"][trkWriteStage[w]]
-           THEN {trkWriteStage[w]} ELSE {}
+           (IF trkWriteStage[w] /= "None" /\ trkWrite[w] > waited["B"][trkWriteStage[w]]
+            THEN {trkWriteStage[w]} ELSE {})
+           \cup WatermarkProducers(untrackedWrite, waited, "B")
          warProd ==
-           IF (~SkipWarWait) /\ trkReadStage[w] /= "None" /\ trkRead[w] > waited["B"][trkReadStage[w]]
-           THEN {trkReadStage[w]} ELSE {}
+           IF SkipWarWait THEN {}
+           ELSE (IF trkReadStage[w] /= "None" /\ trkRead[w] > waited["B"][trkReadStage[w]]
+                 THEN {trkReadStage[w]} ELSE {})
+                \cup WatermarkProducers(untrackedRead, waited, "B")
          blitProd == rawProd \cup wawProd \cup warProd
          hwAfter ==
            IF blitProd /= {} THEN AdvanceMatrix(hwWaited, {"B"}, blitProd, epoch) ELSE hwWaited
@@ -165,6 +187,41 @@ BlitCopy(r, w) ==
        /\ trkReadStage' = IF r /= 0 THEN [trkReadStage EXCEPT ![r] = "B"] ELSE trkReadStage
        /\ hwRead' = IF r /= 0 THEN [hwRead EXCEPT ![r] = nextEpoch] ELSE hwRead
        /\ hwReadStage' = IF r /= 0 THEN [hwReadStage EXCEPT ![r] = "B"] ELSE hwReadStage
+       /\ UNCHANGED <<untrackedWrite, untrackedRead>>
+
+\* Out-of-band external blit (Initializer zero-init/mipgen) writes an arbitrary
+\* resource `w` in Blit stage, modeled via `untrackedWrite["B"]` watermark.
+ExternalBlit(w) ==
+  /\ epoch < MaxEpoch
+  /\ w \in Resources
+  /\ LET nextEpoch == epoch + 1
+     IN
+       /\ epoch' = nextEpoch
+       /\ untrackedWrite' = [untrackedWrite EXCEPT !["B"] = nextEpoch]
+       /\ hwWrite' = [hwWrite EXCEPT ![w] = nextEpoch]
+       /\ hwWriteStage' = [hwWriteStage EXCEPT ![w] = "B"]
+       /\ UNCHANGED <<waited, hwWaited, trkWrite, trkWriteStage, trkRead, trkReadStage,
+                      untrackedRead, hwRead, hwReadStage, rawFault, warFault, wawFault>>
+
+\* Capacity eviction folds a tracked entry's live write/read epochs into the
+\* sound per-stage watermarks without dropping hazards or latching global state.
+EvictEntry(r) ==
+  /\ r \in Resources
+  /\ (trkWriteStage[r] /= "None" \/ trkReadStage[r] /= "None")
+  /\ untrackedWrite' =
+       IF trkWriteStage[r] /= "None" /\ trkWrite[r] > untrackedWrite[trkWriteStage[r]]
+       THEN [untrackedWrite EXCEPT ![trkWriteStage[r]] = trkWrite[r]]
+       ELSE untrackedWrite
+  /\ untrackedRead' =
+       IF trkReadStage[r] /= "None" /\ trkRead[r] > untrackedRead[trkReadStage[r]]
+       THEN [untrackedRead EXCEPT ![trkReadStage[r]] = trkRead[r]]
+       ELSE untrackedRead
+  /\ trkWrite' = [trkWrite EXCEPT ![r] = 0]
+  /\ trkWriteStage' = [trkWriteStage EXCEPT ![r] = "None"]
+  /\ trkRead' = [trkRead EXCEPT ![r] = 0]
+  /\ trkReadStage' = [trkReadStage EXCEPT ![r] = "None"]
+  /\ UNCHANGED <<epoch, waited, hwWaited, hwWrite, hwWriteStage, hwRead, hwReadStage,
+                 rawFault, warFault, wawFault>>
 
 \* Single-queue Metal 4 CB commit: no MTLEvent drain occurs on GPU (`hw*` persists).
 \* Production `onCommandBufferCommitted()` compacts only entries already waited by
@@ -176,6 +233,8 @@ CommitCb ==
           /\ trkWriteStage' = [r \in Resources |-> "None"]
           /\ trkRead' = [r \in Resources |-> 0]
           /\ trkReadStage' = [r \in Resources |-> "None"]
+          /\ untrackedWrite' = ZeroStageVec
+          /\ untrackedRead' = ZeroStageVec
           /\ waited' = ZeroMatrix
      ELSE /\ trkWrite' = [r \in Resources |->
               IF trkWriteStage[r] /= "None" /\
@@ -193,7 +252,7 @@ CommitCb ==
               IF trkReadStage[r] /= "None" /\
                  (\A c \in Stages : waited[c][trkReadStage[r]] >= trkRead[r])
               THEN "None" ELSE trkReadStage[r]]
-          /\ UNCHANGED waited
+          /\ UNCHANGED <<waited, untrackedWrite, untrackedRead>>
   /\ UNCHANGED <<epoch, hwWaited, hwWrite, hwWriteStage, hwRead, hwReadStage,
                  rawFault, warFault, wawFault>>
 
@@ -204,6 +263,8 @@ Done ==
 Next ==
   \/ \E w \in Resources, s \in ({0} \cup Resources), v \in BOOLEAN : RenderPass(w, s, v)
   \/ \E r \in ({0} \cup Resources), w \in Resources : BlitCopy(r, w)
+  \/ \E w \in Resources : ExternalBlit(w)
+  \/ \E r \in Resources : EvictEntry(r)
   \/ CommitCb
   \/ Done
 
@@ -215,6 +276,7 @@ TypeOK ==
   /\ warFault \in BOOLEAN
   /\ wawFault \in BOOLEAN
   /\ \A c \in Stages, p \in Stages : waited[c][p] \in 0..MaxEpoch /\ hwWaited[c][p] \in 0..MaxEpoch
+  /\ \A p \in Stages : untrackedWrite[p] \in 0..MaxEpoch /\ untrackedRead[p] \in 0..MaxEpoch
 
 NoRawHazardViolation == ~rawFault
 NoWarHazardViolation == ~warFault
