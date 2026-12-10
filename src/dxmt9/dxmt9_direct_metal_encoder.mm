@@ -96,6 +96,8 @@ bool MetalDirectBackendOps::ensureActiveCommandBuffer() {
     failed_ = true;
     return logDirectWireFailure(activeSeqId_);
   }
+  activeCbNeedsIntraFenceWait_ = false;
+  queue_.encodeCrossCbWait(activeCommandBuffer_);
   if (uploads.event && uploads.value) {
     [metal_direct::mtlCommandBuffer(activeCommandBuffer_)
         encodeWaitForEvent:metal_direct::mtlEvent(uploads.event.handle)
@@ -147,6 +149,7 @@ bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
     activeCommandBuffer_ = {};
     activeCommandBufferOwner_ = {};
     committedPrefixFence_ = {};
+    activeCbNeedsIntraFenceWait_ = false;
     return true;
   }
   auto inlineCopies = std::make_shared<std::vector<resources::Pool::StagingCopy>>(
@@ -169,13 +172,14 @@ bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
     }
     queue->completeOrphanBlit(ok);
   }];
-  retireConstRingCbSpans(0u, false, false);
+  retireCbRingSpans(0u, false, false);
   queue_.commitResidencySetIfDirty();
-  [native commit];
+  queue_.commitCommandBufferWithCrossCbSignal(activeCommandBuffer_);
   activeCommandBuffer_ = {};
   activeCommandBufferOwner_ = {};
   committedPrefixFence_ = {};
   activeCbHasEncodedWork_ = false;
+  activeCbNeedsIntraFenceWait_ = false;
   return true;
 }
 
@@ -231,21 +235,23 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
             perf::countGpuCommandBufferTime(static_cast<std::uint64_t>((gpuEnd - gpuStart) * 1.0e9));
         }
       }];
-      retireConstRingCbSpans(seq, false, false);
+      retireCbRingSpans(seq, false, false);
       queue_.commitResidencySetIfDirty();
-      [native commit];
+      queue_.commitCommandBufferWithCrossCbSignal(activeCommandBuffer_);
       committedPrefixFence_ = activeCommandBufferOwner_;
       ++committedSubCbs_;
       activeCommandBuffer_ = {};
       activeCommandBufferOwner_ = {};
       activeCbHasEncodedWork_ = false;
+      activeCbNeedsIntraFenceWait_ = false;
     }
     return true;
   }
   // Commit accumulated offscreen rendering BEFORE acquiring CAMetalDrawable so
   // the GPU starts offscreen passes immediately while nextDrawable waits or
   // completes on a separate lightweight Present CB.
-  if (stagedPresentPending_ && activeCommandBuffer_ && activeCbHasEncodedWork_) {
+  if (stagedPresentPending_ && activeCommandBuffer_ &&
+      (activeCbHasEncodedWork_ || activeCbNeedsIntraFenceWait_)) {
     if (!commitSubCommandBuffer(false, seq, false, 0)) {
       return false;
     }
@@ -317,14 +323,15 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
          [metal_direct::mtlCommandBuffer(WMT::CommandBuffer{prefix.handle}) status] ==
              MTLCommandBufferStatusCompleted));
   }];
-  retireConstRingCbSpans(seq, true, false);
+  retireCbRingSpans(seq, true, false);
   queue_.commitResidencySetIfDirty();
-  [native commit];
+  queue_.commitCommandBufferWithCrossCbSignal(activeCommandBuffer_);
   activeCommandBuffer_ = {};
   activeCommandBufferOwner_ = {};
   committedPrefixFence_ = {};
   chunkPrefixFailed_.reset();
   activeCbHasEncodedWork_ = false;
+  activeCbNeedsIntraFenceWait_ = false;
   deferredTailSeq_ = 0;
   ++committedSubCbs_;
   return true;
@@ -347,15 +354,18 @@ bool MetalDirectBackendOps::drainCommittedPrefixFence() {
   activeCommandBuffer_ = {};
   activeCommandBufferOwner_ = {};
   activeCbHasEncodedWork_ = false;
+  activeCbNeedsIntraFenceWait_ = false;
   chunkPrefixFailed_.reset();
-  retireConstRingCbSpans(0u, false, true);
+  retireCbRingSpans(0u, false, true);
   // A fresh same-queue fence also covers earlier chunks when this chunk
   // failed before its first prefix. It never publishes a successful tail.
   auto fence = committedPrefixFence_;
   if (!fence) {
     fence = queue_.newCommandBuffer();
     if (!fence) return logDirectWireFailure(activeSeqId_);
-    [metal_direct::mtlCommandBuffer(fence) commit];
+    WMT::CommandBuffer fenceView{fence.handle};
+    queue_.encodeCrossCbWait(fenceView);
+    queue_.commitCommandBufferWithCrossCbSignal(fenceView);
   }
   id<MTLCommandBuffer> mtlFence = metal_direct::mtlCommandBuffer(fence);
   [mtlFence waitUntilCompleted];

@@ -187,6 +187,13 @@ class LevelByteStorage final {
     logicalSize_ = n;
   }
 
+  void releaseHeap() noexcept {
+    if (!promoted_) {
+      std::vector<std::uint8_t>().swap(heapBytes_);
+      logicalSize_ = 0u;
+    }
+  }
+
   void copyFrom(std::span<const std::uint8_t> src) {
     if (promoted_) {
       if (src.size() <= low4gb_.capacity) {

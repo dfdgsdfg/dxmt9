@@ -98,6 +98,10 @@ public:
       const D9CViewport& viewport, const D9CRect& scissor,
       bool scissorEnabled) = 0;
   virtual std::uint64_t resolveOwningTextureId(core::Handle surfaceOrTex) const = 0;
+  virtual bool resolveSurfaceIsMsaa(core::Handle surface) const {
+    (void)surface;
+    return false;
+  }
   virtual std::uint64_t resolveSampledTextureOwningId(core::Handle tex) const {
     return resolveOwningTextureId(tex);
   }
@@ -165,6 +169,12 @@ public:
   virtual bool emitPresentTail(std::span<const std::byte> payload,
       std::span<const DirectWireHandleRef> resolvedHandles,
       std::uint64_t chunkSeqId, std::uint64_t presentOrdinal) = 0;
+  virtual void notifyPresentDiscard(core::Handle autoDepthStencil,
+      bool discardBackbuffer, bool discardDepthStencil) {
+    (void)autoDepthStencil;
+    (void)discardBackbuffer;
+    (void)discardDepthStencil;
+  }
 
   // T11: sub-CB lifecycle. Only isTail may publish successful sequence/Present
   // completion; prefix commits carry no completion waterline/frame-token effect.

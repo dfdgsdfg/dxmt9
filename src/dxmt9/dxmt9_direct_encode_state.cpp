@@ -80,6 +80,10 @@ bool PendingClearState::mustFlushBefore(PendingClearFlushReason reason,
 void DirectEncodeState::applyDefaults(const DirectEncodeDefaults& defaults) noexcept {
   renderTargets[0] = defaults.renderTarget0;
   depthStencil = defaults.depthStencil;
+  defaultBackbufferHandle = defaults.renderTarget0;
+  autoDepthStencilHandle = defaults.depthStencil;
+  discardDepthStencilOnPresent = defaults.discardDepthStencilOnPresent;
+  discardBackbufferOnPresent = defaults.discardBackbufferOnPresent;
   viewport = defaults.viewport;
   scissorRect = defaults.scissorRect;
   renderStates[core::RS_Z_ENABLE] = defaults.zEnable ? 1u : 0u;
@@ -147,6 +151,10 @@ void DirectEncodeState::reset() noexcept {
   clipPlanes = {};
   renderTargets = {};
   depthStencil = {};
+  defaultBackbufferHandle = {};
+  autoDepthStencilHandle = {};
+  discardDepthStencilOnPresent = false;
+  discardBackbufferOnPresent = true;
   vsConstF = {}; vsConstI = {}; vsConstB = {};
   psConstF = {}; psConstI = {}; psConstB = {};
   constDirtyRanges = {};

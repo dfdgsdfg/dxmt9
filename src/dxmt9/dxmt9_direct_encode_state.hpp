@@ -19,6 +19,8 @@ struct DirectEncodeDefaults {
   D9CViewport viewport{0, 0, 0, 0, 0.0f, 1.0f};
   D9CRect scissorRect{0, 0, 0, 0};
   bool zEnable = true;
+  bool discardDepthStencilOnPresent = false;
+  bool discardBackbufferOnPresent = true;
 };
 
 struct DirectConstBankRange {
@@ -42,6 +44,10 @@ struct PendingClearState {
   std::uint32_t stencil = 0;
   std::array<core::Handle, 4> renderTargets{};
   core::Handle depthStencil{};
+  core::Handle defaultBackbufferHandle{};
+  core::Handle autoDepthStencilHandle{};
+  bool discardDepthStencilOnPresent = false;
+  bool discardBackbufferOnPresent = true;
   bool canCoalesce(const PendingClearEligibilityInput& input,
       const std::array<core::Handle, 4>& rts, core::Handle ds) const noexcept;
   bool coalesce(const PendingClearEligibilityInput& input,
@@ -73,6 +79,10 @@ struct DirectEncodeState {
   std::array<std::array<float, 4>, 6> clipPlanes{};
   std::array<core::Handle, 4> renderTargets{};
   core::Handle depthStencil{};
+  core::Handle defaultBackbufferHandle{};
+  core::Handle autoDepthStencilHandle{};
+  bool discardDepthStencilOnPresent = false;
+  bool discardBackbufferOnPresent = true;
   std::array<std::array<float, 4>, 256> vsConstF{};
   std::array<std::array<std::int32_t, 4>, 16> vsConstI{};
   std::array<std::uint32_t, 16> vsConstB{};

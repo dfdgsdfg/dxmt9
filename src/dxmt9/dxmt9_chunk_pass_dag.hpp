@@ -47,6 +47,11 @@ public:
     std::uint64_t dsHandle = 0u;
     std::uint64_t dsOwningTex = 0u;
     std::uint64_t presentSourceOwningTex = 0u;
+    std::uint64_t presentSourceHandle = 0u;
+    std::uint64_t autoDsHandle = 0u;
+    bool presentSourceIsMsaa = false;
+    bool discardDepthStencilOnPresent = false;
+    bool discardBackbufferOnPresent = true;
     std::array<std::uint64_t, kMaxPassSampledTex> sampledTexIds{};
     std::uint8_t sampledTexCount = 0u;
     std::uint8_t pendingClearAspects = 0u;
@@ -94,7 +99,8 @@ public:
   template <typename ResolveOwningTexIdFn,
             typename ResolveSampledTexOwningIdFn,
             typename ResolveSampledMaskFn,
-            typename ResolveClearFactsFn>
+            typename ResolveClearFactsFn,
+            typename ResolveSurfaceIsMsaaFn = std::nullptr_t>
   bool build(std::span<const std::byte> slab,
              std::span<const DirectWireHandleRef> handles,
              std::uint32_t recordCount,
@@ -107,7 +113,8 @@ public:
              ResolveSampledTexOwningIdFn&& resolveSampledTexOwningId,
              ResolveSampledMaskFn&& resolveSampledMaskForShaders,
              ResolveClearFactsFn&& resolveClearFacts,
-             std::span<const ChunkLookaheadView> lookaheadChunks = {}) noexcept {
+             std::span<const ChunkLookaheadView> lookaheadChunks = {},
+             ResolveSurfaceIsMsaaFn&& resolveSurfaceIsMsaa = nullptr) noexcept {
     reset();
     if (slab.size() < sizeof(D9CCommandChunkWireHeader) || recordCount == 0u) {
       return false;
@@ -667,6 +674,8 @@ public:
             drawsInWindow = 0u;
           }
           std::uint64_t presentSrcOwningId = 0u;
+          std::uint64_t presentSrcHandle = 0u;
+          bool presentSrcMsaa = false;
           if (payload.size() >= sizeof(D9CCommandChunkWirePresent)) {
             D9CCommandChunkWirePresent wirePresent{};
             std::memcpy(&wirePresent, payload.data(), sizeof(wirePresent));
@@ -675,7 +684,11 @@ public:
                 wirePresent.sourceHandleIndex < curHandles.size()) {
               const core::Handle srcH = curHandles[wirePresent.sourceHandleIndex].handle;
               if (srcH) {
+                presentSrcHandle = srcH.value;
                 presentSrcOwningId = resolveOwningTexId(srcH);
+                if constexpr (!std::is_same_v<std::decay_t<ResolveSurfaceIsMsaaFn>, std::nullptr_t>) {
+                  presentSrcMsaa = resolveSurfaceIsMsaa(srcH);
+                }
               }
             }
           }
@@ -683,6 +696,11 @@ public:
             DagEvent presEv{};
             presEv.kind = EventKind::Present;
             presEv.presentSourceOwningTex = presentSrcOwningId;
+            presEv.presentSourceHandle = presentSrcHandle;
+            presEv.presentSourceIsMsaa = presentSrcMsaa;
+            presEv.autoDsHandle = initialState.autoDepthStencilHandle.value;
+            presEv.discardDepthStencilOnPresent = initialState.discardDepthStencilOnPresent;
+            presEv.discardBackbufferOnPresent = initialState.discardBackbufferOnPresent;
             presEv.isLookahead = inLookahead;
             if (pushEvent(presEv) == kInvalidIndex) return false;
           } else {
@@ -820,7 +838,15 @@ private:
     for (std::uint32_t rev = eventCount_; rev > 0u; --rev) {
       DagEvent& ev = events_[rev - 1u];
       if (ev.kind == EventKind::Present) {
-        setLiveByOwningId(ev.presentSourceOwningTex, 1u);
+        if (!ev.presentSourceIsMsaa) {
+          setLiveByOwningId(ev.presentSourceOwningTex, 1u);
+        } else if (ev.discardBackbufferOnPresent && ev.presentSourceHandle != 0u) {
+          // Present reads the 1x resolveTexture; 4x MSAA samples are dead after Present.
+          clearLiveByHandle(ev.presentSourceHandle, 1u);
+        }
+        if (ev.discardDepthStencilOnPresent && ev.autoDsHandle != 0u) {
+          clearLiveByHandle(ev.autoDsHandle, 2u | 4u);
+        }
         continue;
       }
       if (ev.kind == EventKind::Barrier) {

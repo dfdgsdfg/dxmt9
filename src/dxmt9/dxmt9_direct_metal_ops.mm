@@ -3,6 +3,8 @@
 #include "dxmt9_direct_wire_error.hpp"
 #include "dxmt9_direct_wire_query_adapter.hpp"
 #include "dxmt9_blit_encoders.hpp"
+#include "dxmt9_perf_counters.hpp"
+#include "dxmt9/copy_materialization_ledger.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -48,21 +50,24 @@ void useSurfaceHeap(id<MTLBlitCommandEncoder> blit, resources::Pool& pool,
   if (auto* t = pool.findTexture(s.aliasTexture.value, texCache); t && t->isHeapBacked && t->heap.handle)
     metal_direct::blitUseHeap(blit, metal_direct::mtlHeap(t->heap));
 }
-bool copySurface(WMT::CommandBuffer cb, resources::Pool& pool,
-    resources::TextureHandleCache& texCache,
+} // namespace
+
+bool MetalDirectBackendOps::copySurfaceWithFence(WMT::CommandBuffer cb,
     const resources::SurfaceRecord& src, const resources::SurfaceRecord& dst,
-    const core::Rect& from, const core::Rect& to, bool resolve = false) {
+    const core::Rect& from, const core::Rect& to, bool resolve) {
   if (!validRect(from, src) || !validRect(to, dst) || src.desc.format != dst.desc.format ||
       from.right - from.left != to.right - to.left || from.bottom - from.top != to.bottom - to.top ||
       core::sampleCount(dst.desc.multiSampleType) > 1 ||
       (!resolve && core::sampleCount(src.desc.multiSampleType) > 1) ||
       (resolve && core::sampleCount(src.desc.multiSampleType) > 1 && !src.resolveTexture)) return false;
+  auto& pool = queue_.pool();
   bool ok = false;
   @autoreleasepool {
     id<MTLBlitCommandEncoder> blit = [metal_direct::mtlCommandBuffer(cb) blitCommandEncoder];
     if (blit) {
-      useSurfaceHeap(blit, pool, texCache, src);
-      useSurfaceHeap(blit, pool, texCache, dst);
+      waitIntraCbFenceBlit((__bridge void*)blit);
+      useSurfaceHeap(blit, pool, texHandleCache_, src);
+      useSurfaceHeap(blit, pool, texHandleCache_, dst);
       id<MTLTexture> srcTex = metal_direct::mtlTexture(
           WMT::Texture{resolve && src.resolveTexture ? src.resolveTexture.handle : src.texture.handle});
       id<MTLTexture> dstTex = metal_direct::mtlTexture(WMT::Texture{dst.texture.handle});
@@ -76,13 +81,13 @@ bool copySurface(WMT::CommandBuffer cb, resources::Pool& pool,
            destinationSlice:dst.slice
            destinationLevel:dst.level
           destinationOrigin:MTLOriginMake(std::uint64_t(to.left), std::uint64_t(to.top), 0)];
+      updateIntraCbFenceBlit((__bridge void*)blit);
       [blit endEncoding];
       ok = true;
     }
   }
   return ok;
 }
-} // namespace
 
 void registerDirectQueryIssueAdapter(const CommandQueue& q, DirectQueryIssueAdapter a) {
   std::lock_guard lock(adapterMutex);
@@ -202,15 +207,43 @@ bool MetalDirectBackendOps::emitReadback(std::span<const std::byte> payload,
     std::span<const DirectWireHandleRef> handles) {
   D9CCommandChunkWireReadback wire{};
   if (failed_ || renderPassOpen_ || !decode(payload, wire)) return logDirectWireFailure(activeSeqId_);
-  auto* src = findCachedSurface(handleAt(handles, wire.srcHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE).value);
-  auto* dst = findCachedSurface(handleAt(handles, wire.dstHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE).value);
+  const auto srcH = handleAt(handles, wire.srcHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE);
+  const auto dstH = handleAt(handles, wire.dstHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE);
+  auto* src = findCachedSurface(srcH.value);
+  auto* dst = findCachedSurface(dstH.value);
   if (!validSurface(src) || !validSurface(dst) || !ensureActiveCommandBuffer() || !activeCommandBuffer_) return logDirectWireFailure(activeSeqId_);
+  auto& pool = queue_.pool();
+  if (src->isMemoryless && !src->resolveTexture) {
+    if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), srcH, activeSeqId_)) {
+      return logDirectWireFailure(activeSeqId_);
+    }
+    src = findCachedSurface(srcH.value);
+  }
+  if (dst->isMemoryless) {
+    if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), dstH, activeSeqId_)) {
+      return logDirectWireFailure(activeSeqId_);
+    }
+    dst = findCachedSurface(dstH.value);
+  }
+  if (!validSurface(src) || !validSurface(dst)) return logDirectWireFailure(activeSeqId_);
   // The producer waits on the chunk tail; this copy must not commit a separate
   // CB or publish completion ahead of the direct queue's successful waterline.
-  if (!copySurface(activeCommandBuffer_, queue_.pool(), texHandleCache_, *src, *dst, fullRect(*src), fullRect(*dst), true))
+  if (!copySurfaceWithFence(activeCommandBuffer_, *src, *dst, fullRect(*src), fullRect(*dst), true))
     return false;
+  pool.updateSurfaceUndefinedAspectMask(dstH, 1u, 0u);
   activeCbHasEncodedWork_ = true;
   return true;
+}
+
+void MetalDirectBackendOps::notifyPresentDiscard(core::Handle autoDepthStencil,
+    bool discardBackbuffer, bool discardDepthStencil) {
+  auto& pool = queue_.pool();
+  if (discardBackbuffer && stagedPresentPending_ && stagedPresentPayload_.sourceSurface) {
+    pool.updateSurfaceUndefinedAspectMask(stagedPresentPayload_.sourceSurface, 0u, 1u);
+  }
+  if (discardDepthStencil && autoDepthStencil) {
+    pool.updateSurfaceUndefinedAspectMask(autoDepthStencil, 0u, 2u | 4u);
+  }
 }
 
 bool MetalDirectBackendOps::emitPresentTail(std::span<const std::byte> payload,
@@ -260,8 +293,13 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
     D9CCommandChunkWireGenerateMipmaps w{};
     if (!decode(payload, w)) return logDirectWireFailure(activeSeqId_);
     auto h = handleAt(handles, w.textureHandleIndex, D9C_CHUNK_HANDLE_KIND_TEXTURE);
-    if (!h || !ready() || !encoders::encodeGenerateMipmaps(activeCommandBuffer_, pool, {h}))
+    if (!h || !ready()) return logDirectWireFailure(activeSeqId_);
+    bool updatedFence = false;
+    if (!encoders::encodeGenerateMipmaps(
+            activeCommandBuffer_, pool, {h}, ensureIntraCbFenceRaw(),
+            activeCbNeedsIntraFenceWait_, &updatedFence))
       return false;
+    if (updatedFence) activeCbNeedsIntraFenceWait_ = true;
     activeCbHasEncodedWork_ = true;
     return true;
   }
@@ -280,6 +318,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
       id<MTLBlitCommandEncoder> blit =
           [metal_direct::mtlCommandBuffer(activeCommandBuffer_) blitCommandEncoder];
       if (blit) {
+        waitIntraCbFenceBlit((__bridge void*)blit);
         if (!pool.heapManager().usesResidencySet()) {
           if (src->isHeapBacked && src->heap.handle)
             metal_direct::blitUseHeap(blit, metal_direct::mtlHeap(src->heap));
@@ -304,20 +343,30 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
                  destinationSlice:s
                  destinationLevel:l
                 destinationOrigin:MTLOriginMake(0, 0, 0)];
+        updateIntraCbFenceBlit((__bridge void*)blit);
         [blit endEncoding];
         blitOk = true;
       }
     }
     if (!blitOk) return logDirectWireFailure(activeSeqId_);
     activeCbHasEncodedWork_ = true;
-    if (dst->desc.usage & core::UsageAutoGenMipmap)
-      return encoders::encodeGenerateMipmaps(activeCommandBuffer_, pool,
-          {handleAt(handles, w.dstHandleIndex, D9C_CHUNK_HANDLE_KIND_TEXTURE)});
+    if (dst->desc.usage & core::UsageAutoGenMipmap) {
+      bool updatedFence = false;
+      if (!encoders::encodeGenerateMipmaps(
+              activeCommandBuffer_, pool,
+              {handleAt(handles, w.dstHandleIndex, D9C_CHUNK_HANDLE_KIND_TEXTURE)},
+              ensureIntraCbFenceRaw(), activeCbNeedsIntraFenceWait_, &updatedFence)) {
+        return false;
+      }
+      if (updatedFence) activeCbNeedsIntraFenceWait_ = true;
+    }
     return true;
   }
   if (type == D9C_COMMAND_RECORD_UPDATE_SURFACE) {
     D9CCommandChunkWireUpdateSurface w{};
     if (!decode(payload, w)) return logDirectWireFailure(activeSeqId_);
+    const auto srcH = handleAt(handles, w.srcHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE);
+    const auto dstH = handleAt(handles, w.dstHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE);
     auto* src = surface(w.srcHandleIndex); auto* dst = surface(w.dstHandleIndex);
     if (!validSurface(src) || !validSurface(dst)) return logDirectWireFailure(activeSeqId_);
     auto from = w.hasSrcRect ? rect(w.srcRect) : core::Rect{0, 0,
@@ -328,15 +377,27 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
     const std::int64_t y = w.hasDstPoint ? w.dstPoint.top : 0;
     const auto right = x + from.right - from.left, bottom = y + from.bottom - from.top;
     if (x < 0 || y < 0 || right > dst->desc.width || bottom > dst->desc.height || !ready()) return logDirectWireFailure(activeSeqId_);
-    if (!copySurface(activeCommandBuffer_, pool, texHandleCache_, *src, *dst, from,
+    if (src->isMemoryless) {
+      if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), srcH, activeSeqId_))
+        return logDirectWireFailure(activeSeqId_);
+      src = surface(w.srcHandleIndex);
+    }
+    if (dst->isMemoryless) {
+      if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), dstH, activeSeqId_))
+        return logDirectWireFailure(activeSeqId_);
+      dst = surface(w.dstHandleIndex);
+    }
+    if (!copySurfaceWithFence(activeCommandBuffer_, *src, *dst, from,
         {std::int32_t(x), std::int32_t(y), std::int32_t(right), std::int32_t(bottom)}))
       return false;
+    pool.updateSurfaceUndefinedAspectMask(dstH, 1u, 0u);
     activeCbHasEncodedWork_ = true;
     return true;
   }
   if (type == D9C_COMMAND_RECORD_RESZ_DEPTH_RESOLVE) {
     D9CCommandChunkWireReszDepthResolve w{};
     if (!decode(payload, w)) return logDirectWireFailure(activeSeqId_);
+    const auto srcH = handleAt(handles, w.msaaDepthHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE);
     auto* src = surface(w.msaaDepthHandleIndex);
     auto* dst = texture(w.intzDestHandleIndex);
     if (!validSurface(src) || !dst || !dst->texture || !src->desc.depthStencil ||
@@ -344,6 +405,12 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
         !convert::formatHasDepthAspect(src->desc.format) || !convert::formatHasDepthAspect(dst->desc.format) ||
         core::sampleCount(src->desc.multiSampleType) <= 1 ||
         src->desc.width != dst->desc.width || src->desc.height != dst->desc.height || !ready()) return logDirectWireFailure(activeSeqId_);
+    if (src->isMemoryless) {
+      if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), srcH, activeSeqId_))
+        return logDirectWireFailure(activeSeqId_);
+      src = surface(w.msaaDepthHandleIndex);
+      if (!validSurface(src)) return logDirectWireFailure(activeSeqId_);
+    }
     bool ok = false;
     @autoreleasepool {
       MTLRenderPassDescriptor* desc = [[MTLRenderPassDescriptor alloc] init];
@@ -357,7 +424,10 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
             [metal_direct::mtlCommandBuffer(activeCommandBuffer_) renderCommandEncoderWithDescriptor:desc];
         [desc release];
         if (encoder) {
+          waitIntraCbFenceRender((__bridge void*)encoder);
+          updateIntraCbFenceRender((__bridge void*)encoder);
           [encoder endEncoding];
+          pool.updateSurfaceUndefinedAspectMask(srcH, 2u, 0u);
           activeCbHasEncodedWork_ = true;
           ok = true;
         }
@@ -368,17 +438,28 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
   if (type == D9C_COMMAND_RECORD_COLOR_FILL) {
     D9CCommandChunkWireColorFill w{};
     if (!decode(payload, w)) return logDirectWireFailure(activeSeqId_);
+    const auto dstH = handleAt(handles, w.surfaceHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE);
     auto* dst = surface(w.surfaceHandleIndex);
     if (!validSurface(dst) || dst->desc.depthStencil || !ready()) return logDirectWireFailure(activeSeqId_);
     const auto r = w.hasRect ? rect(w.rect) : fullRect(*dst);
     if (!validRect(r, *dst)) return logDirectWireFailure(activeSeqId_);
+    const bool fullRectFill = !w.hasRect ||
+        (r.left == 0 && r.top == 0 &&
+         std::uint32_t(r.right) == dst->desc.width &&
+         std::uint32_t(r.bottom) == dst->desc.height);
+    if (dst->isMemoryless) {
+      if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), dstH, activeSeqId_))
+        return logDirectWireFailure(activeSeqId_);
+      dst = surface(w.surfaceHandleIndex);
+      if (!validSurface(dst)) return logDirectWireFailure(activeSeqId_);
+    }
     constexpr float k = 1.0f / 255.0f;
     core::ColorRGBA color{float((w.colorARGB >> 16) & 255) * k,
         float((w.colorARGB >> 8) & 255) * k, float(w.colorARGB & 255) * k, float(w.colorARGB >> 24) * k};
     auto& archive = queue_.shaderArchive();
     id<MTLTexture> dstTex = metal_direct::mtlTexture(WMT::Texture{dst->texture.handle});
     WMT::RenderPipelineState pipeline{};
-    if (w.hasRect) {
+    if (!fullRectFill) {
       pipeline = queue_.pipelineCache().getOrBuildFillPipeline(WMT::Reference<WMT::Device>(queue_.device()),
           static_cast<WMTPixelFormat>([dstTex pixelFormat]), &archive.reference(), &archive.path(),
           std::max(1u, core::sampleCount(dst->desc.multiSampleType))).get();
@@ -390,7 +471,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
       if (desc) {
         MTLRenderPassColorAttachmentDescriptor* ca = desc.colorAttachments[0];
         ca.texture = dstTex;
-        ca.loadAction = w.hasRect ? MTLLoadActionLoad : MTLLoadActionClear;
+        ca.loadAction = fullRectFill ? MTLLoadActionClear : MTLLoadActionLoad;
         ca.storeAction = static_cast<MTLStoreAction>(
             encoders::clearColorStoreAction(bool(dst->resolveTexture)));
         if (dst->resolveTexture) {
@@ -401,7 +482,8 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
             [metal_direct::mtlCommandBuffer(activeCommandBuffer_) renderCommandEncoderWithDescriptor:desc];
         [desc release];
         if (encoder) {
-          if (w.hasRect) {
+          waitIntraCbFenceRender((__bridge void*)encoder);
+          if (!fullRectFill) {
             const float rgba[4] = {color.r, color.g, color.b, color.a};
             [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipeline)];
             [encoder setFragmentBytes:rgba length:sizeof(rgba) atIndex:0];
@@ -410,7 +492,9 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
                 std::uint64_t(r.right - r.left), std::uint64_t(r.bottom - r.top)}];
             [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
           }
+          updateIntraCbFenceRender((__bridge void*)encoder);
           [encoder endEncoding];
+          pool.updateSurfaceUndefinedAspectMask(dstH, 1u, 0u);
           activeCbHasEncodedWork_ = true;
           ok = true;
         }
@@ -421,6 +505,8 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
   if (type == D9C_COMMAND_RECORD_STRETCH_RECT) {
     D9CCommandChunkWireStretchRect w{};
     if (!decode(payload, w)) return logDirectWireFailure(activeSeqId_);
+    const auto srcH = handleAt(handles, w.srcHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE);
+    const auto dstH = handleAt(handles, w.dstHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE);
     auto* src = surface(w.srcHandleIndex); auto* dst = surface(w.dstHandleIndex);
     if (!validSurface(src) || !validSurface(dst)) return logDirectWireFailure(activeSeqId_);
     const auto from = w.hasSrcRect ? rect(w.srcRect) : fullRect(*src);
@@ -429,11 +515,36 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
     if (src->desc.format == dst->desc.format && from.right - from.left == to.right - to.left &&
         from.bottom - from.top == to.bottom - to.top && !src->resolveTexture && !dst->resolveTexture &&
         core::sampleCount(src->desc.multiSampleType) <= 1 && core::sampleCount(dst->desc.multiSampleType) <= 1) {
-      if (!copySurface(activeCommandBuffer_, pool, texHandleCache_, *src, *dst, from, to)) return false;
+      if (src->isMemoryless) {
+        if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), srcH, activeSeqId_))
+          return logDirectWireFailure(activeSeqId_);
+        src = surface(w.srcHandleIndex);
+      }
+      if (dst->isMemoryless) {
+        if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), dstH, activeSeqId_))
+          return logDirectWireFailure(activeSeqId_);
+        dst = surface(w.dstHandleIndex);
+      }
+      if (!copySurfaceWithFence(activeCommandBuffer_, *src, *dst, from, to)) return false;
+      pool.updateSurfaceUndefinedAspectMask(dstH, 1u, 0u);
       activeCbHasEncodedWork_ = true;
       return true;
     }
     if (src->desc.depthStencil || dst->desc.depthStencil) return logDirectWireFailure(activeSeqId_);
+    if (src->isMemoryless && !src->resolveTexture) {
+      if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), srcH, activeSeqId_))
+        return logDirectWireFailure(activeSeqId_);
+      src = surface(w.srcHandleIndex);
+    }
+    if (dst->isMemoryless) {
+      if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), dstH, activeSeqId_))
+        return logDirectWireFailure(activeSeqId_);
+      dst = surface(w.dstHandleIndex);
+    }
+    if (!validSurface(src) || !validSurface(dst)) return logDirectWireFailure(activeSeqId_);
+    const bool fullDst = (to.left == 0 && to.top == 0 &&
+                          std::uint32_t(to.right) == dst->desc.width &&
+                          std::uint32_t(to.bottom) == dst->desc.height);
     core::StretchRectDesc stretch{};
     stretch.source = handleAt(handles, w.srcHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE);
     stretch.destination = handleAt(handles, w.dstHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE);
@@ -477,7 +588,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
       if (desc) {
         MTLRenderPassColorAttachmentDescriptor* ca = desc.colorAttachments[0];
         ca.texture = dstTex;
-        ca.loadAction = MTLLoadActionLoad;
+        ca.loadAction = fullDst ? MTLLoadActionDontCare : MTLLoadActionLoad;
         ca.storeAction = static_cast<MTLStoreAction>(
             encoders::clearColorStoreAction(bool(dst->resolveTexture)));
         if (dst->resolveTexture) {
@@ -487,6 +598,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
             [metal_direct::mtlCommandBuffer(activeCommandBuffer_) renderCommandEncoderWithDescriptor:desc];
         [desc release];
         if (encoder) {
+          waitIntraCbFenceRender((__bridge void*)encoder);
           [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipeline)];
           [encoder setFragmentTexture:metal_direct::mtlTexture(
               WMT::Texture{src->resolveTexture ? src->resolveTexture.handle : src->texture.handle})
@@ -504,7 +616,9 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
           [encoder setScissorRect:MTLScissorRect{std::uint64_t(to.left), std::uint64_t(to.top),
               std::uint64_t(to.right - to.left), std::uint64_t(to.bottom - to.top)}];
           [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+          updateIntraCbFenceRender((__bridge void*)encoder);
           [encoder endEncoding];
+          pool.updateSurfaceUndefinedAspectMask(dstH, 1u, 0u);
           activeCbHasEncodedWork_ = true;
           ok = true;
         }
@@ -528,6 +642,161 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(
     return false;
   }
   auto& pool = queue_.pool();
+  const auto target = pool.inspectTextureForInlineUpload(handle, level);
+  if (!target.destinationPresent || !target.physicalBackingPresent ||
+      !target.subresourceValid || bytes.empty()) {
+    return target.destinationPresent && target.physicalBackingPresent &&
+           target.subresourceValid && bytes.empty();
+  }
+
+  const std::uint32_t mipWidth = std::max(1u, width);
+  const std::uint32_t mipHeight = std::max(1u, height);
+  const std::uint32_t mipDepth = std::max(1u, depth);
+  const std::uint32_t rowCount = core::formatRowCount(target.desc.format, mipHeight);
+  const std::uint32_t srcImagePitch =
+      slicePitch != 0 ? slicePitch : pitch * rowCount;
+
+  thread_local std::vector<std::uint8_t> tlsScratch;
+  const auto normalized = resources::Pool::normalizeTextureUploadBytes(
+      target.desc.format, mipWidth, mipHeight, mipDepth, pitch, srcImagePitch,
+      bytes, tlsScratch);
+
+  // Fast Path A: unified-memory Shared texture that is completely idle and
+  // untouched by any open CB can be written directly via replaceRegion.
+  if (!target.needsStagingBlit && !activeCbHasEncodedWork_ &&
+      !activeCommandBuffer_ && target.lastUsedSeqId != 0 &&
+      target.lastUsedSeqId <= queue_.completedSeqIdAcquire()) {
+    [metal_direct::mtlTexture(WMT::Texture{target.texture.handle})
+        replaceRegion:MTLRegionMake3D(0, 0, 0, mipWidth, mipHeight, mipDepth)
+          mipmapLevel:target.mipLevel
+                slice:target.slice
+            withBytes:normalized.data()
+          bytesPerRow:pitch
+        bytesPerImage:(target.desc.type == core::TextureType::Volume ? srcImagePitch : 0u)];
+    if (auto* ledger = core::activeCopyMaterializationLedger(
+            core::CopyMaterializationOwner::Unix)) {
+      ledger->record(core::CopyMaterializationClass::GpuUploadCopy,
+                     normalized.size());
+    }
+    return true;
+  }
+
+  // Fast Path B: copy through persistent GPU-visible Shared texUploadRing_
+  // via [blit copyFromBuffer:toTexture:], eliminating per-upload staging
+  // MTLTexture creation for all non-depth/stencil mips up to 16 MB.
+  const bool isDepthStencil =
+      convert::formatHasDepthAspect(target.desc.format) ||
+      convert::formatHasStencilAspect(target.desc.format);
+  constexpr std::size_t kMaxRingUploadBytes = 16u * 1024u * 1024u;
+  if (!isDepthStencil) {
+    const bool compressed = core::isCompressedFormat(target.desc.format);
+    const std::size_t elementBytes = compressed
+        ? static_cast<std::size_t>(core::formatBlockBytes(target.desc.format))
+        : static_cast<std::size_t>(core::bytesPerPixel(target.desc.format));
+    const std::size_t rowElements = compressed
+        ? static_cast<std::size_t>(
+              (mipWidth + core::formatBlockWidth(target.desc.format) - 1u) /
+              core::formatBlockWidth(target.desc.format))
+        : static_cast<std::size_t>(mipWidth);
+    const std::size_t minRowBytes = rowElements * elementBytes;
+    const std::size_t rowAlign = std::max<std::size_t>(16u, elementBytes);
+    const std::size_t alignedRowBytes =
+        (minRowBytes + rowAlign - 1u) & ~(rowAlign - 1u);
+    const std::size_t imageBytes = alignedRowBytes * rowCount;
+    const std::size_t totalBytes = imageBytes * mipDepth;
+
+    if (elementBytes > 0u && rowCount > 0u && totalBytes > 0u &&
+        totalBytes <= kMaxRingUploadBytes && minRowBytes <= pitch) {
+      if (target.isManagedDiscrete) {
+        perf::countManagedTextureUploadBlit(bytes.size());
+      }
+      if (renderPassOpen_) {
+        closeRenderPass();
+      }
+      if (!ensureActiveCommandBuffer() || !activeCommandBuffer_) {
+        return false;
+      }
+      WMT::Buffer ringBuf{};
+      std::uint64_t ringOffset = 0;
+      std::byte* ringPtr = nullptr;
+      if (reserveRingBump(texUploadRing_, totalBytes, 256u, totalBytes,
+                          ringBuf, ringOffset, ringPtr)) {
+        auto* dstBytes = reinterpret_cast<std::uint8_t*>(ringPtr);
+        const auto copyPayload = [&]() {
+          if (alignedRowBytes == pitch &&
+              (mipDepth == 1u || imageBytes == srcImagePitch) &&
+              totalBytes <= normalized.size()) {
+            std::memcpy(dstBytes, normalized.data(), totalBytes);
+            return;
+          }
+          for (std::uint32_t z = 0; z < mipDepth; ++z) {
+            const std::size_t srcSliceOff = static_cast<std::size_t>(z) * srcImagePitch;
+            std::uint8_t* dstSlice = dstBytes + static_cast<std::size_t>(z) * imageBytes;
+            for (std::uint32_t y = 0; y < rowCount; ++y) {
+              const std::size_t srcRowOff =
+                  srcSliceOff + static_cast<std::size_t>(y) * pitch;
+              std::uint8_t* dstRow = dstSlice + static_cast<std::size_t>(y) * alignedRowBytes;
+              if (srcRowOff < normalized.size()) {
+                const std::size_t avail = normalized.size() - srcRowOff;
+                const std::size_t copyLen = std::min(minRowBytes, avail);
+                std::memcpy(dstRow, normalized.data() + srcRowOff, copyLen);
+                if (alignedRowBytes > copyLen) {
+                  std::memset(dstRow + copyLen, 0, alignedRowBytes - copyLen);
+                }
+              } else {
+                std::memset(dstRow, 0, alignedRowBytes);
+              }
+            }
+          }
+        };
+        if (auto* ledger = core::activeCopyMaterializationLedger(
+                core::CopyMaterializationOwner::Unix)) {
+          core::CopyMaterializationEvent uploadEvent(
+              ledger, core::CopyMaterializationClass::GpuUploadCopy, totalBytes);
+          copyPayload();
+        } else {
+          copyPayload();
+        }
+
+        bool blitOk = false;
+        @autoreleasepool {
+          id<MTLBlitCommandEncoder> blit =
+              [metal_direct::mtlCommandBuffer(activeCommandBuffer_) blitCommandEncoder];
+          if (blit) {
+            waitIntraCbFenceBlit((__bridge void*)blit);
+            if (!pool.heapManager().usesResidencySet() &&
+                target.isHeapBacked && target.heap.handle) {
+              metal_direct::blitUseHeap(blit, metal_direct::mtlHeap(target.heap));
+            }
+            id<MTLTexture> destMtl =
+                metal_direct::mtlTexture(WMT::Texture{target.texture.handle});
+            [blit copyFromBuffer:metal_direct::mtlBuffer(ringBuf)
+                    sourceOffset:static_cast<NSUInteger>(ringOffset)
+               sourceBytesPerRow:static_cast<NSUInteger>(alignedRowBytes)
+             sourceBytesPerImage:static_cast<NSUInteger>(imageBytes)
+                      sourceSize:MTLSizeMake(mipWidth, mipHeight, mipDepth)
+                       toTexture:destMtl
+                destinationSlice:target.slice
+                destinationLevel:target.mipLevel
+               destinationOrigin:MTLOriginMake(0, 0, 0)];
+            updateIntraCbFenceBlit((__bridge void*)blit);
+            [blit endEncoding];
+            blitOk = true;
+          }
+        }
+        if (!blitOk) {
+          return logDirectWireFailure(activeSeqId_);
+        }
+        if (activeSeqId_ != 0) {
+          pool.markTextureUse(handle, activeSeqId_);
+        }
+        activeCbHasEncodedWork_ = true;
+        return true;
+      }
+    }
+  }
+
+  // Fallback for depth/stencil formats or oversized (> 16 MB) mips.
   auto staged = pool.stageTextureUploadWithOutcome(
       queue_.device(), handle, level, width, height, depth, pitch, slicePitch,
       bytes.data(), bytes.size(), /*forceStagingBlit=*/true);
@@ -547,6 +816,7 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(
     id<MTLBlitCommandEncoder> blit =
         [metal_direct::mtlCommandBuffer(activeCommandBuffer_) blitCommandEncoder];
     if (blit) {
+      waitIntraCbFenceBlit((__bridge void*)blit);
       if (!pool.heapManager().usesResidencySet() && sc.destIsHeapBacked && sc.destHeap.handle) {
         metal_direct::blitUseHeap(blit, metal_direct::mtlHeap(sc.destHeap));
       }
@@ -562,6 +832,7 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(
            destinationSlice:sc.slice
            destinationLevel:sc.mipLevel
           destinationOrigin:MTLOriginMake(0, 0, 0)];
+      updateIntraCbFenceBlit((__bridge void*)blit);
       [blit endEncoding];
       blitOk = true;
     }

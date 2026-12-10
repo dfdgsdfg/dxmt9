@@ -176,6 +176,8 @@ bool readbackRawColorTexture(CommandQueue& queue, resources::Pool& pool,
   const auto uploads = queue.flushInitializerUploads();
   auto command = queue.newCommandBuffer();
   if (!command) return false;
+  WMT::CommandBuffer cmdView{command.handle};
+  queue.encodeCrossCbWait(cmdView);
   if (uploads.event && uploads.value > 0) {
     [metal_direct::mtlCommandBuffer(command)
         encodeWaitForEvent:metal_direct::mtlEvent(uploads.event.handle)
@@ -206,7 +208,7 @@ bool readbackRawColorTexture(CommandQueue& queue, resources::Pool& pool,
   }
   queue.commitResidencySetIfDirty();
   id<MTLCommandBuffer> mtlCmd = metal_direct::mtlCommandBuffer(command);
-  [mtlCmd commit];
+  queue.commitCommandBufferWithCrossCbSignal(cmdView);
   const auto started = std::chrono::steady_clock::now();
   [mtlCmd waitUntilCompleted];
   perf::countSyncWait(static_cast<std::uint64_t>(
@@ -429,7 +431,10 @@ void encodeSurfaceCopy(WMT::CommandBuffer& commandBuffer,
 
 bool encodeGenerateMipmaps(WMT::CommandBuffer& commandBuffer,
                            resources::Pool& pool,
-                           const core::GenerateMipmapsDesc& generate) {
+                           const core::GenerateMipmapsDesc& generate,
+                           void* intraCbFence,
+                           bool waitIntraCbFence,
+                           bool* outUpdatedIntraCbFence) {
   auto* record = pool.findTexture(generate.texture.value);
   if (!record || !record->texture) {
     return false;
@@ -443,6 +448,9 @@ bool encodeGenerateMipmaps(WMT::CommandBuffer& commandBuffer,
     if (!blit) {
       return false;
     }
+    if (waitIntraCbFence && intraCbFence) {
+      [blit waitForFence:(__bridge id<MTLFence>)intraCbFence];
+    }
     setEncoderLabelDirect(blit, labels::makeLabelStringFmt(
         "Blit[GenerateMipmaps texture=0x%llx]",
         static_cast<unsigned long long>(generate.texture.value)));
@@ -452,6 +460,12 @@ bool encodeGenerateMipmaps(WMT::CommandBuffer& commandBuffer,
       perf::countUseHeap();
     }
     [blit generateMipmapsForTexture:metal_direct::mtlTexture(WMT::Texture{record->texture.handle})];
+    if (intraCbFence) {
+      [blit updateFence:(__bridge id<MTLFence>)intraCbFence];
+      if (outUpdatedIntraCbFence) {
+        *outUpdatedIntraCbFence = true;
+      }
+    }
     [blit endEncoding];
   }
   return true;
@@ -908,6 +922,8 @@ bool readbackSurface(CommandQueue& queue,
   if (!commandBuffer) {
     return false;
   }
+  WMT::CommandBuffer cmdView{commandBuffer.handle};
+  queue.encodeCrossCbWait(cmdView);
   if (uploads.event && uploads.value > 0) {
     [metal_direct::mtlCommandBuffer(commandBuffer)
         encodeWaitForEvent:metal_direct::mtlEvent(uploads.event.handle)
@@ -952,7 +968,7 @@ bool readbackSurface(CommandQueue& queue,
   }
   queue.commitResidencySetIfDirty();
   id<MTLCommandBuffer> mtlCmd = metal_direct::mtlCommandBuffer(commandBuffer);
-  [mtlCmd commit];
+  queue.commitCommandBufferWithCrossCbSignal(cmdView);
   const auto copyStarted = std::chrono::steady_clock::now();
   [mtlCmd waitUntilCompleted];
   const auto copyElapsed = std::chrono::steady_clock::now() - copyStarted;
@@ -1056,7 +1072,7 @@ bool commandBufferCompleted(CommandQueue& queue,
   if (!commandBuffer) return false;
   queue.commitResidencySetIfDirty();
   id<MTLCommandBuffer> mtlCmd = metal_direct::mtlCommandBuffer(commandBuffer);
-  [mtlCmd commit];
+  queue.commitCommandBufferWithCrossCbSignal(WMT::CommandBuffer{commandBuffer.handle});
   const auto started = std::chrono::steady_clock::now();
   [mtlCmd waitUntilCompleted];
   perf::countSyncWait(static_cast<std::uint64_t>(
@@ -1116,6 +1132,7 @@ bool captureCanonicalD24X8Depth(CommandQueue& queue,
 
   auto commandBuffer = queue.newCommandBuffer();
   if (!commandBuffer) return false;
+  queue.encodeCrossCbWait(WMT::CommandBuffer{commandBuffer.handle});
   WMTRenderPassInfo pass{};
   pass.colors[0].texture = canonical.handle;
   pass.colors[0].load_action = WMTLoadActionDontCare;
@@ -1210,6 +1227,7 @@ bool seedCanonicalD24X8Depth(CommandQueue& queue,
 
   auto commandBuffer = queue.newCommandBuffer();
   if (!commandBuffer) return false;
+  queue.encodeCrossCbWait(WMT::CommandBuffer{commandBuffer.handle});
   WMTRenderPassInfo pass{};
   pass.depth.texture = destinationTexture.handle;
   pass.depth.load_action = WMTLoadActionDontCare;

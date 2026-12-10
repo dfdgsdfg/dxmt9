@@ -34,6 +34,13 @@ direct_wire::DirectEncodeDefaults directEncodeDefaultsFromDevice(const core::Dev
   defaults.viewport = {0, 0, w, h, 0.0f, 1.0f};
   defaults.scissorRect = {0, 0, static_cast<int32_t>(w), static_cast<int32_t>(h)};
   defaults.zEnable = pp.enableAutoDepthStencil;
+  defaults.discardDepthStencilOnPresent =
+      pp.enableAutoDepthStencil &&
+      ((pp.flags & core::kPresentFlagDiscardDepthStencil) != 0u) &&
+      !core::isLockableDepthFormat(pp.autoDepthStencilFormat);
+  defaults.discardBackbufferOnPresent =
+      pp.discardSwapEffect &&
+      ((pp.flags & core::kPresentFlagLockableBackBuffer) == 0u);
   return defaults;
 }
 
@@ -386,6 +393,16 @@ class DeviceImpl final : public Device {
                            std::span<const std::uint8_t> bytes) override {
     queue_.uploadTextureLevel(handle, level, width, height, depth, pitch,
                               slicePitch, bytes);
+  }
+  bool supportsManagedTextureMirrorRelease() const noexcept override {
+    return queue_.supportsManagedTextureMirrorRelease();
+  }
+  bool readbackManagedTextureLevel(
+      core::TextureHandle handle, std::uint32_t level, std::uint32_t width,
+      std::uint32_t height, std::uint32_t depth, std::uint32_t pitch,
+      std::uint32_t slicePitch, std::span<std::uint8_t> dst) override {
+    return queue_.readbackManagedTextureLevel(
+        handle, level, width, height, depth, pitch, slicePitch, dst);
   }
   core::HResult generateTextureMipSublevels(core::TextureHandle handle) override {
     return queue_.generateTextureMipSublevels(handle);

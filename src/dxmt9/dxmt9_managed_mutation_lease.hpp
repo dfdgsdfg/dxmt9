@@ -43,6 +43,13 @@ struct ManagedBufferMutationLease {
   // capture takes. Holding it is what makes the leased entry ineligible for
   // reuse by a later rotation while this task is still queued.
   std::shared_ptr<void> backingResidency;
+  // Pre-rotation active slot & residency lease so `applyManagedBufferMutation`
+  // can copy untouched prefix/tail bytes directly from `prevContents` (skipping
+  // copy-forward completely when `prevRenameIndex == renameIndex`) without
+  // maintaining a duplicate `BufferRecord::shadow` allocation.
+  std::uint32_t prevRenameIndex = 0;
+  void* prevContents = nullptr;
+  std::shared_ptr<void> prevBackingResidency;
 };
 
 struct ManagedBufferMutationApplyResult {

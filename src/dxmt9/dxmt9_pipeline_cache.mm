@@ -242,8 +242,10 @@ WMT::Reference<WMT::RenderPipelineState> compileRenderPipelineWithArchiveLookup(
     WMT::Device device,
     WMTRenderPipelineInfo& info,
     WMT::BinaryArchive archive,
-    bool& outArchiveHit) {
-  return metal_async::compileRenderPipelineSync(device, info, archive, outArchiveHit);
+    bool& outArchiveHit,
+    const shaders::VertexDescriptorSpec* vertexDescriptor = nullptr) {
+  return metal_async::compileRenderPipelineSync(
+      device, info, archive, outArchiveHit, vertexDescriptor);
 }
 
 void fillDrawRenderPipelineInfo(WMTRenderPipelineInfo& info,
@@ -832,6 +834,8 @@ std::size_t ShaderVariantKeyHash::operator()(const ShaderVariantKey& key) const 
   hash = mix(hash, static_cast<u64>(key.fragmentlessDepthOnly));
   hash = mix(hash, key.vsOutLayoutKey);
   hash = mix(hash, key.x8AlphaOneTextureMask);
+  hash = mix(hash, static_cast<u64>(key.useStageInVertexFetch));
+  hash = mix(hash, key.vertexDescriptorHash);
   hash = mix(hash, key.sampleCount);
   for (auto type : key.textureTypes) {
     hash = mix(hash, type);
@@ -1377,10 +1381,14 @@ Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
     WMT::Reference<WMT::BinaryArchive> archiveSnapshot =
         (archive && *archive) ? *archive : WMT::Reference<WMT::BinaryArchive>{};
     std::shared_future<WMT::Reference<WMT::RenderPipelineState>> shared;
+    const std::optional<shaders::VertexDescriptorSpec> vdOpt =
+        (shaderSource.useStageInVertexFetch && shaderSource.vertexDescriptor.attributeCount > 0u)
+            ? std::optional<shaders::VertexDescriptorSpec>{shaderSource.vertexDescriptor}
+            : std::nullopt;
     if (useAsyncDirect) {
       if (archive && !archiveSnapshot && archive_prewarm::archiveLoadInFlight()) {
         archive_prewarm::queueArchiveBackfill(
-            [device, sourceKey, vertexLibrary, fragmentLibrary, archive]() mutable {
+            [device, sourceKey, vertexLibrary, fragmentLibrary, archive, vdOpt]() mutable {
               if (!archive || !*archive) return;
               auto vsLib = vertexLibrary.get();
               WMT::Reference<WMT::Library> fsLib{};
@@ -1405,7 +1413,8 @@ Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
                   sourceKey.fragmentlessDepthOnly ? NULL_OBJECT_HANDLE : fs.handle);
               bool archiveHit = false;
               auto pso = compileRenderPipelineWithArchiveLookup(
-                  device, info, WMT::BinaryArchive{(*archive).handle}, archiveHit);
+                  device, info, WMT::BinaryArchive{(*archive).handle}, archiveHit,
+                  vdOpt ? &*vdOpt : nullptr);
               if (pso && !archiveHit) {
                 archive_prewarm::noteArchiveEntryCompiled();
               }
@@ -1415,7 +1424,7 @@ Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
           std::make_shared<std::promise<WMT::Reference<WMT::RenderPipelineState>>>();
       shared = promise->get_future().share();
       pipelineCompileQueue().submitDetached(
-          [device, sourceKey, vertexLibrary, fragmentLibrary, archiveSnapshot,
+          [device, sourceKey, vertexLibrary, fragmentLibrary, archiveSnapshot, vdOpt,
            promise = std::move(promise)]() mutable {
             auto vsLib = vertexLibrary.get();
             WMT::Reference<WMT::Library> fsLib{};
@@ -1493,11 +1502,12 @@ Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
                     }
                   }
                   promise->set_value(std::move(pso));
-                });
+                },
+                vdOpt);
           });
     } else {
       shared = submitPipelineBuild(
-          [device, sourceKey, vertexLibrary, fragmentLibrary, archive]() mutable {
+          [device, sourceKey, vertexLibrary, fragmentLibrary, archive, vdOpt]() mutable {
             auto vsLib = vertexLibrary.get();
             WMT::Reference<WMT::Library> fsLib{};
             if (!sourceKey.fragmentlessDepthOnly) {
@@ -1544,7 +1554,8 @@ Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
                 (archive && *archive) ? WMT::BinaryArchive{(*archive).handle} : WMT::BinaryArchive{};
             bool archiveHit = false;
             auto pso = compileRenderPipelineWithArchiveLookup(
-                device, info, archiveRef, archiveHit);
+                device, info, archiveRef, archiveHit,
+                vdOpt ? &*vdOpt : nullptr);
             if (!archiveHit) {
               perf::countColdCompileAfterWarm();
               if (pso) {
@@ -1936,6 +1947,8 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
     }
   }
   key.samplerLodBias = lodBiasNonzero;
+  key.useStageInVertexFetch = input.useStageInVertexFetch;
+  key.vertexDescriptorHash = input.vertexDescriptorHash;
   key.sampleCount = std::max(1u, input.sampleCount);
   for (std::size_t i = 0; i < core::kMaxTextureStages; ++i) {
     if (input.boundTexShapes) {

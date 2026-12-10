@@ -67,12 +67,14 @@ normal_models=(
   FunctionConstantSpecialization
   DirectRingPayloadAndUploadCommit
   DirectWireWarmPinCache
+  RenderPassLoadAndMemoryless
+  HeapUntrackedAndMirrorDedup
 )
 
-expected_normal_count=57
+expected_normal_count=59
 expected_progress_count=4
-expected_counterexample_count=141
-expected_cfg_count=202
+expected_counterexample_count=145
+expected_cfg_count=208
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -257,6 +259,10 @@ counterexample_models=(
   "DirectRingPayloadAndUploadCommit|.advance-upload-before-copy.counterexample|Invariant NoOverwriteUnreadUploadSlice is violated"
   "DirectWireWarmPinCache|.evict-before-waterline.counterexample|Invariant NoUseAfterRelease is violated"
   "DirectWireWarmPinCache|.skip-reset-drain.counterexample|Invariant NoPinLeakAfterResetDrain is violated"
+  "RenderPassLoadAndMemoryless|.load-memoryless-without-promote.counterexample|Invariant NoInvalidMemorylessLoadOrStore is violated"
+  "RenderPassLoadAndMemoryless|.dontcare-after-store.counterexample|Invariant ObservedMatchesReference is violated"
+  "HeapUntrackedAndMirrorDedup|.unpinned-prev-slot-copy-forward.counterexample|Invariant NoCopyForwardFromRecycledPrevSlot is violated"
+  "HeapUntrackedAndMirrorDedup|.missing-cross-cb-event.counterexample|Invariant UntrackedHazardSynchronized is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept

@@ -156,7 +156,8 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
             const D9CRect& sc, bool scEn) {
           return ops.resolveAttachmentClearFacts(rts, ds, clearFlags, vp, sc, scEn);
         },
-        options.lookaheadChunks);
+        options.lookaheadChunks,
+        [&](core::Handle h) { return ops.resolveSurfaceIsMsaa(h); });
   }
   ops.prefetchLookaheadShaders(
       std::span<const std::byte>(chunk.slab.data(), chunk.slab.size()),
@@ -451,6 +452,11 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
           ok = ops.emitReadback(payload, chunk.handles); break;
         case DirectWireOpcodeClass::Present:
           ok = ops.emitPresentTail(payload, chunk.handles, chunk.chunkSeqId, chunk.presentOrdinal);
+          if (ok) {
+            ops.notifyPresentDiscard(state_.autoDepthStencilHandle,
+                state_.discardBackbufferOnPresent,
+                state_.discardDepthStencilOnPresent);
+          }
           break;
         default: break;
       }

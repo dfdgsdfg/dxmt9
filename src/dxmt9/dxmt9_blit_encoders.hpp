@@ -155,7 +155,10 @@ void encodeDepthResolve(WMT::CommandBuffer& commandBuffer,
 
 bool encodeGenerateMipmaps(WMT::CommandBuffer& commandBuffer,
                            resources::Pool& pool,
-                           const core::GenerateMipmapsDesc& generate);
+                           const core::GenerateMipmapsDesc& generate,
+                           void* intraCbFence = nullptr,
+                           bool waitIntraCbFence = false,
+                           bool* outUpdatedIntraCbFence = nullptr);
 
 }  // namespace dxmt9::encoders
 

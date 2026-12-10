@@ -34,8 +34,8 @@ WMTResourceOptions familyStorageOptions(HeapFamily family) noexcept {
 }
 
 WMTResourceStorageMode storageModeOf(WMTResourceOptions opts) noexcept {
-  // WMTResourceOptions storage bits are 0 / 16 / 32 / 48 — see winemetal.h.
-  switch (opts) {
+  // WMTResourceOptions storage bits are 0 / 16 / 32 / 48 (mask 0x30) — see winemetal.h.
+  switch (opts & WMTResourceStorageModeMemoryless) {
     case WMTResourceStorageModePrivate:
       return WMTStorageModePrivate;
     case WMTResourceStorageModeShared:
@@ -173,26 +173,18 @@ HeapEligibility HeapManager::classifyTexture(u64 footprintBytes,
 HeapEligibility HeapManager::classifyBuffer(u64 footprintBytes,
                                              core::Pool pool,
                                              u32 usage) const noexcept {
-  // R-BACK-14.* — heap-backed buffer suballocations are temporarily
-  // disabled. The bridge does not expose the host-mapped pointer of a
-  // heap-suballocated MTLBuffer (heap.makeBuffer returns the buffer
-  // reference but not `info.memory.ptr`), so `Pool::createBuffer`
-  // pins `record.contents = nullptr` on the heap path. The intended
-  // shadow-fallback in `uploadBufferData` was never wired: when
-  // `record.contents` is null the writer short-circuits, leaving the
-  // CPU-side write to never reach the GPU. The visible failure was
-  // every D3DPOOL_DEFAULT vertex/index buffer smaller than the heap
-  // footprint threshold ending up zero-filled at draw time —
-  // conf-d3d9-triangle's 36-byte VB landed exactly here, the GPU
-  // sampled (0,0,0,0) for every vertex, and the triangle collapsed
-  // to a degenerate point. Falling back to direct allocation puts
-  // the buffer on the same `device.newBuffer` path the encoder has
-  // always relied on, which does populate `info.memory.ptr`. Restore
-  // the heap-buffer fast path once the bridge exposes a Shared-mode
-  // `MTLBuffer.contents()` (or equivalent) so contents stays non-null.
-  (void)footprintBytes;
-  (void)pool;
-  (void)usage;
+  if (!initialized_) {
+    return {};
+  }
+  if (footprintBytes == 0 || footprintBytes > kHeapEligibilityFootprintBytes) {
+    return {};
+  }
+  if (usageBlocksHeap(usage)) {
+    return {};
+  }
+  if (pool == core::Pool::Default) {
+    return {true, HeapFamily::SharedBuffer};
+  }
   return {};
 }
 
@@ -210,7 +202,7 @@ HeapManager::Instance* HeapManager::growFamily(Family& family) {
       desc.storageMode =
           static_cast<MTLStorageMode>(storageModeOf(family.storageOptions));
       desc.cpuCacheMode = MTLCPUCacheModeDefaultCache;
-      desc.hazardTrackingMode = MTLHazardTrackingModeTracked;
+      desc.hazardTrackingMode = MTLHazardTrackingModeUntracked;
       id<MTLHeap> mtlHeap = [metal_direct::mtlDevice(device_) newHeapWithDescriptor:desc];
       [desc release];
       if (mtlHeap) {
@@ -254,12 +246,18 @@ HeapManager::Instance* HeapManager::growFamily(Family& family) {
 
 WMT::Reference<WMT::Buffer> HeapManager::allocBuffer(HeapFamily f, u64 length,
                                                       WMTResourceOptions options,
-                                                      WMT::Heap& outHeap) {
+                                                      WMT::Heap& outHeap,
+                                                      void** outContents) {
+  if (outContents) {
+    *outContents = nullptr;
+  }
   if (!initialized_) {
     return {};
   }
   auto& family = familyRef(f);
-  const MTLResourceOptions mtlOpts = static_cast<MTLResourceOptions>(options);
+  const MTLResourceOptions mtlOpts =
+      (static_cast<MTLResourceOptions>(options) & ~MTLResourceHazardTrackingModeMask) |
+      MTLResourceHazardTrackingModeUntracked;
   // R-BACK-14.5 — fragmentation walk: try every existing heap before
   // growing. heap.makeBuffer returning nil while usedSize <
   // currentAllocatedSize is the canonical fragmentation signal.
@@ -272,6 +270,9 @@ WMT::Reference<WMT::Buffer> HeapManager::allocBuffer(HeapFamily f, u64 length,
                                              options:mtlOpts];
     if (buf) {
       outHeap = WMT::Heap{instance.heap.handle};
+      if (outContents) {
+        *outContents = ([buf storageMode] == MTLStorageModePrivate) ? nullptr : [buf contents];
+      }
       perf::countHeapAlloc(length);
       return metal_direct::adoptNewRetained<WMT::Buffer>(buf);
     }
@@ -297,6 +298,9 @@ WMT::Reference<WMT::Buffer> HeapManager::allocBuffer(HeapFamily f, u64 length,
     return {};
   }
   outHeap = WMT::Heap{fresh->heap.handle};
+  if (outContents) {
+    *outContents = ([buf storageMode] == MTLStorageModePrivate) ? nullptr : [buf contents];
+  }
   perf::countHeapAlloc(length);
   return metal_direct::adoptNewRetained<WMT::Buffer>(buf);
 }
@@ -312,6 +316,7 @@ WMT::Reference<WMT::Texture> HeapManager::allocTexture(HeapFamily f,
   if (!texDesc) {
     return {};
   }
+  texDesc.hazardTrackingMode = MTLHazardTrackingModeUntracked;
   for (auto& instance : family.heaps) {
     if (!instance.heap) {
       continue;

@@ -150,6 +150,17 @@ public:
       backend_->uploadTextureLevel(handle, level, w, h, depth, pitch,
                                    slicePitch, bytes);
   }
+  bool supportsManagedTextureMirrorRelease() const noexcept override {
+    return backend_ && backend_->supportsManagedTextureMirrorRelease();
+  }
+  bool readbackManagedTextureLevel(TextureHandle handle, std::uint32_t level,
+                                   std::uint32_t w, std::uint32_t h,
+                                   std::uint32_t depth, std::uint32_t pitch,
+                                   std::uint32_t slicePitch,
+                                   std::span<std::uint8_t> dst) override {
+    return backend_ && backend_->readbackManagedTextureLevel(
+        handle, level, w, h, depth, pitch, slicePitch, dst);
+  }
   void submitDrawRun(CanonicalDrawState state,
                      const DrawUniformPayload &uniforms,
                      std::span<const DrawParam> draws,

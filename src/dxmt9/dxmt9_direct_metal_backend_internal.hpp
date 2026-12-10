@@ -9,6 +9,7 @@
 #include "dxmt9_format_convert.hpp"
 #include "dxmt9_direct_wire_draw_adapter.hpp"
 #include "dxmt9_draw_state.hpp"
+#include "dxmt9_vertex_descriptor.hpp"
 #include "util/config/config.hpp"
 
 #include <array>
@@ -74,6 +75,7 @@ public:
       const D9CViewport& viewport, const D9CRect& scissor,
       bool scissorEnabled) override;
   std::uint64_t resolveOwningTextureId(core::Handle surfaceOrTex) const override;
+  bool resolveSurfaceIsMsaa(core::Handle surface) const override;
   std::uint64_t resolveSampledTextureOwningId(core::Handle tex) const noexcept override {
     return tex.value;
   }
@@ -110,6 +112,8 @@ public:
   bool emitPresentTail(std::span<const std::byte> payload,
       std::span<const DirectWireHandleRef> resolvedHandles,
       std::uint64_t chunkSeqId, std::uint64_t presentOrdinal) override;
+  void notifyPresentDiscard(core::Handle autoDepthStencil,
+      bool discardBackbuffer, bool discardDepthStencil) override;
   bool commitSubCommandBuffer(bool isTail, std::uint64_t chunkSeqId,
       bool hasPresent, std::uint64_t presentOrdinal) override;
   bool drainCommittedPrefixFence() override;
@@ -141,6 +145,7 @@ private:
     bool hasPsLiveness = false;
     shaders::VSOutLayout psLivenessNoFog{};
     shaders::VSOutLayout psLivenessWithFog{};
+    shaders::ProgrammableVertexDclSemantics vertexInputs{};
   };
   CachedShaderUsage resolveShaderUsage(const core::ShaderRef& ref, bool vertex);
   core::ShaderConstantUsageBounds resolveShaderConstantUsage(
@@ -167,34 +172,45 @@ private:
   std::array<std::size_t, shaders::kArgbufVsBankCount> uploadedVsBankBytes_{};
   std::array<std::uint64_t, shaders::kArgbufVsBankCount> uploadedVsBankSeq_{};
   std::uint8_t everWrittenVsBankMask_ = 0u;
-  // Persistent CB-watermark constant ring owned directly by DirectWire backend
-  // ops so consecutive chunks/CBs suballocate constants with zero transient
-  // arena churn while retaining validationTail bytes past each bound offset.
-  struct ConstRingSpan {
+  // Persistent CB-watermark bump ring shared between D3D9 constants / UP
+  // vertices (`constRing_`, 2 MB initial) and inline texture uploads
+  // (`texUploadRing_`, 16 MB initial).
+  struct RingSpan {
     std::size_t begin = 0;
     std::size_t end = 0;
     std::uint64_t seqId = 0;
   };
-  struct RetiredConstRing {
+  struct RetiredRingBuffer {
     WMT::Reference<WMT::Buffer> buffer{};
     std::uint64_t seqId = 0;
   };
-  WMT::Reference<WMT::Buffer> constRingBuffer_{};
-  std::byte* constRingContents_ = nullptr;
-  std::uint64_t constRingGpuAddress_ = 0;
-  std::size_t constRingCapacity_ = 0;
-  std::size_t constRingCursor_ = 0;
-  std::size_t constRingSafeEnd_ = 0;
-  std::size_t constRingCbStart_ = 0;
-  bool constRingCbHasSpan_ = false;
-  std::uint64_t lastConstRingCommittedSeq_ = 0;
-  std::vector<ConstRingSpan> constRingCurrentCbSpans_{};
-  std::deque<ConstRingSpan> constRingInFlight_{};
-  std::vector<WMT::Reference<WMT::Buffer>> constRingCurrentCbRetired_{};
-  std::deque<RetiredConstRing> constRingRetired_{};
-  void recomputeConstRingSafeEnd() noexcept;
-  void retireConstRingCbSpans(std::uint64_t committedSeq,
+  struct SharedBumpRingState {
+    const char* label = "direct_wire_const_ring";
+    std::size_t initialCapacity = 2u * 1024u * 1024u;
+    WMT::Reference<WMT::Buffer> buffer{};
+    std::byte* contents = nullptr;
+    std::uint64_t gpuAddress = 0;
+    std::size_t capacity = 0;
+    std::size_t cursor = 0;
+    std::size_t safeEnd = 0;
+    std::size_t cbStart = 0;
+    bool cbHasSpan = false;
+    std::uint64_t lastCommittedSeq = 0;
+    std::vector<RingSpan> currentCbSpans{};
+    std::deque<RingSpan> inFlight{};
+    std::vector<WMT::Reference<WMT::Buffer>> currentCbRetired{};
+    std::deque<RetiredRingBuffer> retired{};
+  };
+  SharedBumpRingState constRing_{"direct_wire_const_ring", 2u * 1024u * 1024u};
+  SharedBumpRingState texUploadRing_{"direct_wire_tex_upload_ring", 16u * 1024u * 1024u};
+  void recomputeRingSafeEnd(SharedBumpRingState& ring) noexcept;
+  void retireRingCbSpans(SharedBumpRingState& ring, std::uint64_t committedSeq,
       bool tailCommit, bool drainedCompleted) noexcept;
+  void retireCbRingSpans(std::uint64_t committedSeq,
+      bool tailCommit, bool drainedCompleted) noexcept;
+  bool reserveRingBump(SharedBumpRingState& ring, std::size_t bytes, std::size_t align,
+      std::size_t validationTail, WMT::Buffer& outBuffer,
+      std::uint64_t& outOffset, std::byte*& outContents);
   bool reserveConstBump(std::size_t bytes, std::size_t align,
       std::size_t validationTail, WMT::Buffer& outBuffer,
       std::uint64_t& outOffset, std::byte*& outContents);
@@ -236,15 +252,6 @@ private:
   std::vector<obj_handle_t> usedArgbufBuffers_{};
   std::vector<obj_handle_t> usedArgbufTextures_{};
 
-  // Per-sequence sub-allocator carved from transientArena_ for UP
-  // vertex/index uploads and overflow fan expansions.
-  std::uint64_t upBumpSeq_ = 0;
-  WMT::Buffer upBumpBuffer_{};
-  std::uint64_t upBumpBaseOffset_ = 0;
-  std::byte* upBumpContents_ = nullptr;
-  std::size_t upBumpCursor_ = 0;
-  std::size_t upBumpUsable_ = 0;
-  std::size_t upBumpNextChunk_ = 16384u;
   bool reserveUpTransient(std::size_t bytes, std::size_t align,
       WMT::Buffer& outBuffer, std::uint64_t& outOffset, std::byte*& outContents);
 
@@ -339,6 +346,8 @@ private:
   DirectBindingShadow bindingShadow_{};
   bool hasLastPsoKey_ = false;
   pipeline::ShaderVariantKey lastPsoKey_{};
+  bool lastDrawUsedStageIn_ = false;
+  std::uint64_t lastDrawStageInHash_ = 0u;
   bool hasBoundDepthState_ = false;
   pipeline::DepthStencilKey lastDepthKey_{};
   std::uint8_t lastStencilRef_ = 0;
@@ -363,6 +372,8 @@ private:
   WMT::RenderCommandEncoder activeRenderEncoder_{};
   bool renderPassOpen_ = false;
   std::uint8_t activeColorStorePendingMask_ = 0u;
+  std::uint8_t activeColorDiscardMask_ = 0u;
+  std::uint8_t activeColorResolveMask_ = 0u;
   bool activeDepthStorePending_ = false;
   bool activeStencilStorePending_ = false;
   bool activeDepthEagerDiscard_ = false;
@@ -407,6 +418,20 @@ private:
   std::array<core::Handle, 4> activeRts_{};
   core::Handle activeDs_{};
 
+  void* ensureIntraCbFenceRaw() noexcept;
+  void waitIntraCbFenceRender(void* enc) noexcept;
+  void updateIntraCbFenceRender(void* enc) noexcept;
+  void waitIntraCbFenceBlit(void* blit) noexcept;
+  void updateIntraCbFenceBlit(void* blit) noexcept;
+  bool copySurfaceWithFence(WMT::CommandBuffer cb,
+                            const resources::SurfaceRecord& src,
+                            const resources::SurfaceRecord& dst,
+                            const core::Rect& from,
+                            const core::Rect& to,
+                            bool resolve = false);
+
+  void* intraCbFence_ = nullptr; // retained id<MTLFence>
+  bool activeCbNeedsIntraFenceWait_ = false;
   std::vector<resources::Pool::StagingCopy> cbInlineStagingCopies_;
   std::shared_ptr<std::atomic<bool>> chunkPrefixFailed_;
   bool activeCbHasEncodedWork_ = false;
