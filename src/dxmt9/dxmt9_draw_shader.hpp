@@ -149,6 +149,12 @@ struct ShaderSourceContext {
   // baseVertex/vertexStart (replaces manual stream byte pulling on VS).
   bool useStageInVertexFetch = false;
   shaders::VertexDescriptorSpec vertexDescriptor{};
+  // Per-RT bitmask (bits 0..3) requesting half4 [[color(N)]] FSOut fields for
+  // 8-bpc UNORM/sRGB, 16-bit packed UNORM, and 16-bit float color targets.
+  std::uint8_t halfColorOutputMask = 0u;
+  // True when drawing D3DPT_POINTLIST (or conservative offline/test context);
+  // false for triangle/line draws so VSOut drops [[point_size]].
+  bool isPointPrimitive = true;
 };
 
 ShaderSourceContext makeShaderSourceContext(const core::DrawShaderLayoutContext& layout,

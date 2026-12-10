@@ -144,7 +144,6 @@ shaders::VSOutLayout ffpPixelVaryingLivenessImpl(
     bool fogActive,
     bool stripFogForDebug) {
   auto layout = shaders::minimalVSOutLayout();
-  keepTexcoord(layout, 0u);
   // makeFfpPixelSource currently materializes these unconditionally as
   // `color`, `current`, `diffuse`, and `specular`.
   layout.color = true;
@@ -216,10 +215,8 @@ shaders::VSOutLayout resolveVSOutLayoutForShaderPair(const ShaderSourceContext& 
         context.fogActive && !context.stripFogAlphaTestForTileBase,
         context.stripFogForDebug);
   }
-  // point_size is consumed by rasterization rather than the fragment shader.
-  // It must survive fragment-input liveness trimming so a programmable VS
-  // with no oPts write can still receive D3DRS_POINTSIZE.
-  layout.pointSize = true;
+  // point_size is consumed by rasterization only for D3DPT_POINTLIST draws.
+  layout.pointSize = context.isPointPrimitive;
   return layout;
 }
 

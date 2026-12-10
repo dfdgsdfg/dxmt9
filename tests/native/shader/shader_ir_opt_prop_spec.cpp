@@ -663,6 +663,60 @@ void runEndToEndTranslationOptTests() {
   checkNotContains(optMsl, "r0 = r0;", "identity MOV should be eliminated");
   checkContains(optMsl, "r1.xy =", "over-wide r1 write mask should narrow to .xy");
   checkContains(optMsl, "float4(0.75f, 0.75f, 1.0f, 1.0f)", "saturated fold literal expected");
+
+  // Wave 2: half4 FSOut for 8-bpc/fp16 color targets.
+  ctx.halfColorOutputMask = 1u;
+  const auto halfMsl = dxmt9::translator::makeTranslatedFragmentSource(ctx.pixelShader, ctx);
+  checkContains(halfMsl, "half4 color0 [[color(0)]];", "halfColorOutputMask bit 0 should emit half4 color0");
+}
+
+void runWave2MovaAndVsOutDceTests() {
+  // vs_2_0 shader with MOVA + dead temp r3 + dead specular output oD1.
+  std::vector<u32> words;
+  words.push_back(makeVersionToken(true, 2u, 0u));
+  words.push_back(makeInst(kD3DSIO_DCL, 2u));
+  words.push_back(makeDcl(0u, 0u, kD3DSPR_INPUT, 0u));
+  words.push_back(makeDst(kD3DSPR_INPUT, 0u));
+  // r1 = mov v0 (feeds mova a0.x -> MUST stay live!)
+  words.push_back(makeInst(kD3DSIO_MOV, 2u));
+  words.push_back(makeDst(kD3DSPR_TEMP, 1u));
+  words.push_back(makeSrc(kD3DSPR_INPUT, 0u));
+  // mova a0.x, r1.x
+  words.push_back(makeInst(kD3DSIO_MOVA, 2u));
+  words.push_back(makeDst(kD3DSPR_ADDR, 0u, 0x1u));
+  words.push_back(makeSrc(kD3DSPR_TEMP, 1u, makeSwizzle(0, 0, 0, 0)));
+  // Dead temp r3 = add v0, c0 (MUST be eliminated even though shader uses MOVA!)
+  words.push_back(makeInst(kD3DSIO_ADD, 3u));
+  words.push_back(makeDst(kD3DSPR_TEMP, 3u));
+  words.push_back(makeSrc(kD3DSPR_INPUT, 0u));
+  words.push_back(makeSrc(kD3DSPR_CONST, 0u));
+  // Upstream ALU for dead secondaryColor oD1: r2 = mul v0, c1; mov oD1, r2
+  words.push_back(makeInst(kD3DSIO_MUL, 3u));
+  words.push_back(makeDst(kD3DSPR_TEMP, 2u));
+  words.push_back(makeSrc(kD3DSPR_INPUT, 0u));
+  words.push_back(makeSrc(kD3DSPR_CONST, 1u));
+  words.push_back(makeInst(kD3DSIO_MOV, 2u));
+  words.push_back(makeDst(kD3DSPR_ATTROUT, 1u));
+  words.push_back(makeSrc(kD3DSPR_TEMP, 2u));
+  // Live position output: mov oPos, v0
+  words.push_back(makeInst(kD3DSIO_MOV, 2u));
+  words.push_back(makeDst(kD3DSPR_RASTOUT, 0u));
+  words.push_back(makeSrc(kD3DSPR_INPUT, 0u));
+  words.push_back(kD3DSIO_END);
+
+  dxmt9::drawshader::ShaderSourceContext ctx{};
+  ctx.vertexShader = makeShaderRef(0xFEED0002ull, words);
+  ctx.enableIrOpt = true;
+  ctx.vsOutLayout = dxmt9::shaders::minimalVSOutLayout();
+  ctx.vsOutLayout.color = false;
+  ctx.vsOutLayout.secondaryColor = false;
+  ctx.vsOutLayout.fogFactor = false;
+  ctx.vsOutLayout.pointSize = false;
+  const auto msl = dxmt9::translator::makeTranslatedVertexSource(ctx.vertexShader, ctx);
+  checkNotContains(msl, "r3 =", "Pass 2 DCE must run on MOVA shaders and remove dead r3");
+  checkNotContains(msl, "r2 =", "VS->PS inter-stage DCE must remove ALU feeding trimmed oD1");
+  checkContains(msl, "r1 =", "MOVA source r1 must remain live");
+  checkNotContains(msl, "[[point_size]]", "trimmed VSOut without pointSize must omit [[point_size]]");
 }
 
 }  // namespace
@@ -673,6 +727,7 @@ int main() {
     runPsScalarizationTests();
     runFunctionConstantDedupTests();
     runEndToEndTranslationOptTests();
+    runWave2MovaAndVsOutDceTests();
     std::cout << "shader_ir_opt_prop_spec: ALL PASSED\n";
     return 0;
   } catch (const std::exception& ex) {
