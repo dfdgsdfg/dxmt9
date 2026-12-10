@@ -1219,9 +1219,11 @@ HRESULT D3D9DeviceImpl::maybeEmitInStreamSharedUploadRangesLocked(
       }
     }
     if (hasDiscard && semanticOwner->size() > 0u) {
-      if (!allowFlushBeforeDiscard) return S_FALSE;
+      if (!allowFlushBeforeDiscard || state.inSyncUploadFlush) return S_FALSE;
+      state.inSyncUploadFlush = true;
       const HRESULT flushHr =
           flushPendingCommandChunk(PeRecorderFlushReason::CapacityPre);
+      state.inSyncUploadFlush = false;
       if (FAILED(flushHr)) return flushHr;
     }
     const std::size_t payloadBytes =
@@ -1287,9 +1289,12 @@ HRESULT D3D9DeviceImpl::maybeEmitInStreamSharedUploadRangesLocked(
     };
     const HRESULT firstHr = tryAppendOnce();
     if (firstHr != S_FALSE) return firstHr;
-    if (semanticOwner->size() > 0u) {
+    if (allowFlushBeforeDiscard && !state.inSyncUploadFlush &&
+        semanticOwner->size() > 0u) {
+      state.inSyncUploadFlush = true;
       const HRESULT flushHr =
           flushPendingCommandChunk(PeRecorderFlushReason::CapacityPre);
+      state.inSyncUploadFlush = false;
       if (FAILED(flushHr)) return flushHr;
       return tryAppendOnce();
     }

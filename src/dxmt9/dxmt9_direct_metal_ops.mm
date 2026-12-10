@@ -1096,6 +1096,16 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(
         if (activeSeqId_ != 0) {
           pool.markTextureUse(handle, activeSeqId_);
         }
+        // Keep the destination texture (and its heap, if heap-backed) retained
+        // until the unretained command buffer completes: an orphan inline blit
+        // (activeSeqId_ == 0) or immediate app Release() can otherwise GC the
+        // destination before the CB even commits (MTLDebugCommandBuffer
+        // preCommit / kIOGPUCommandBufferCallbackErrorInvalidResource).
+        resources::Pool::StagingCopy keepAlive{};
+        keepAlive.destTexture = target.texture;
+        keepAlive.destIsHeapBacked = target.isHeapBacked;
+        keepAlive.destHeap = target.heap;
+        cbInlineStagingCopies_.push_back(std::move(keepAlive));
         activeCbHasEncodedWork_ = true;
         return true;
       }

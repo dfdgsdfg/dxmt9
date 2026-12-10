@@ -627,8 +627,16 @@ void CommandQueue::runDirectWireEncodeLoop() {
             break;
         }
       }
-      // Inherited bindings (notably implicit swapchain defaults) need not
-      // appear in this chunk's handle table. Stamp before any tail commits.
+      // Inherited bindings (notably implicit swapchain defaults and sticky
+      // streams/index/textures) need not appear in this chunk's handle table.
+      // Stamp before any tail commits so unretained CBs cannot observe a GC'd
+      // backing while open or in flight.
+      for (const auto& stream : encoder.state().streams) {
+        if (stream.handle) markBufs.push_back(stream.handle);
+      }
+      if (const auto ib = encoder.state().indexBuffer) {
+        markBufs.push_back(ib);
+      }
       for (const auto rt : encoder.state().renderTargets) {
         if (rt) markSurfs.push_back(rt);
       }

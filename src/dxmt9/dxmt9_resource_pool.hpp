@@ -1257,7 +1257,7 @@ public:
     bool needsStagingBlit = false;
     bool isManagedDiscrete = false;
     bool isHeapBacked = false;
-    WMT::Heap heap{};
+    WMT::Reference<WMT::Heap> heap{};
   };
   InlineTextureUploadTarget inspectTextureForInlineUpload(
       core::TextureHandle handle, u32 level) const;
