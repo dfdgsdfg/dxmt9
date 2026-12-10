@@ -81,8 +81,7 @@ void check(bool condition, std::string_view message) {
 // state, address-of-static) without making the spec slow.
 constexpr int kRepeatN = 100;
 
-dxmt9::drawshader::ShaderSourceContext makeContext(const DrawDesc& desc,
-                                                    bool argbufHybridMode) {
+dxmt9::drawshader::ShaderSourceContext makeContext(const DrawDesc& desc, bool argbufHybridMode) {
   auto context = dxmt9::drawshader::makeShaderSourceContext(desc);
   context.argbufHybridMode = argbufHybridMode;
   return context;
@@ -97,21 +96,19 @@ std::string assertByteStable(Generator&& generator, std::string_view label) {
     const std::string next = generator();
     if (next != baseline) {
       std::ostringstream out;
-      out << label << ": MSL source drifted on iteration " << i
-          << " (baseline " << baseline.size() << " bytes, next "
-          << next.size() << " bytes)";
+      out << label << ": MSL source drifted on iteration " << i << " (baseline " << baseline.size()
+          << " bytes, next " << next.size() << " bytes)";
       fail(out.str());
     }
   }
   return baseline;
 }
 
-void assertDiffers(const std::string& a, const std::string& b,
-                   std::string_view label) {
+void assertDiffers(const std::string& a, const std::string& b, std::string_view label) {
   if (a == b) {
     std::ostringstream out;
-    out << label << ": expected emitted MSL to change but it was identical ("
-        << a.size() << " bytes)";
+    out << label << ": expected emitted MSL to change but it was identical (" << a.size()
+        << " bytes)";
     fail(out.str());
   }
 }
@@ -122,9 +119,8 @@ void assertDiffers(const std::string& a, const std::string& b,
 // vs_3_0: dcl_position o0; mov o0, c0.
 std::vector<u32> makeVs30Bytecode() {
   return {
-      0xfffe0300u,
-      0x0200001fu, 0x80000000u, 0xc00f0000u,  // dcl_position o0
-      0x02000001u, 0xc00f0000u, 0xa0e40000u,  // mov o0, c0
+      0xfffe0300u, 0x0200001fu, 0x80000000u, 0xc00f0000u,  // dcl_position o0
+      0x02000001u, 0xc00f0000u, 0xa0e40000u,               // mov o0, c0
       0x0000ffffu,
   };
 }
@@ -143,24 +139,28 @@ std::vector<u32> makeVs20DstBytecode() {
   return {
       0xfffe0200u,
       // dcl_position o0
-      0x0200001fu, 0x80000000u, 0xc00f0000u,
+      0x0200001fu,
+      0x80000000u,
+      0xc00f0000u,
       // dst r0, r1, r2 — opcode 17, op-count 3, dst TEMP r0 mask=0xf,
       // src TEMP r1 swizzle=0xe4, src TEMP r2 swizzle=0xe4.
-      0x03000011u, 0x800f0000u, 0x80e40001u, 0x80e40002u,
+      0x03000011u,
+      0x800f0000u,
+      0x80e40001u,
+      0x80e40002u,
       // mov o0, r0
-      0x02000001u, 0xc00f0000u, 0x80e40000u,
+      0x02000001u,
+      0xc00f0000u,
+      0x80e40000u,
       0x0000ffffu,
   };
 }
 
 // ps_2_0: dcl t0; dcl_2d s0; texld r0, t0, s0; mov oC0, r0.
 const std::array<u32, 15> kPs20Bytecode = {
-    0xffff0200u,
-    0x0200001fu, 0x90000000u, 0xb0030000u,
-    0x0200001fu, 0x90000000u, 0xa00f0800u,
-    0x03000042u, 0x800f0000u, 0xb0e40000u, 0xa0e40800u,
-    0x02000001u, 0x800f0800u, 0x80e40000u,
-    0x0000ffffu,
+    0xffff0200u, 0x0200001fu, 0x90000000u, 0xb0030000u, 0x0200001fu,
+    0x90000000u, 0xa00f0800u, 0x03000042u, 0x800f0000u, 0xb0e40000u,
+    0xa0e40800u, 0x02000001u, 0x800f0800u, 0x80e40000u, 0x0000ffffu,
 };
 
 std::array<u32, 15> makePs30Bytecode() {
@@ -174,8 +174,7 @@ ShaderRef makeBytecodeShaderRef(std::span<const u32> words) {
   shader.kind = ShaderRef::Kind::Bytecode;
   const auto* base = reinterpret_cast<const u8*>(words.data());
   shader.bytecode.bytes.assign(base, base + words.size_bytes());
-  shader.bytecode.hash =
-      hashBytes(std::as_bytes(std::span<const u32>(words.data(), words.size())));
+  shader.bytecode.hash = hashBytes(std::as_bytes(std::span<const u32>(words.data(), words.size())));
   return shader;
 }
 
@@ -235,8 +234,7 @@ FfpPixelKey makeMinimalFfpPixelKey() {
 DrawDesc makeFfpDrawDesc() {
   DrawDesc desc{};
   desc.vertexDecl.fvf =
-      dxmt9::ffp::kFvfXyz | dxmt9::ffp::kFvfDiffuse |
-      (1u << dxmt9::ffp::kFvfTexCountShift);
+      dxmt9::ffp::kFvfXyz | dxmt9::ffp::kFvfDiffuse | (1u << dxmt9::ffp::kFvfTexCountShift);
   desc.textures[0].handle = Handle{1};
   return desc;
 }
@@ -253,15 +251,13 @@ DrawDesc makeBytecodeDrawDesc(const ShaderRef& vs, const ShaderRef& ps) {
 // Positive (determinism) cases.
 
 void testTranslatedVertexIsDeterministic() {
-  for (const auto& bytecode : {makeVs20Bytecode(), makeVs30Bytecode(),
-                               makeVs20DstBytecode()}) {
+  for (const auto& bytecode : {makeVs20Bytecode(), makeVs30Bytecode(), makeVs20DstBytecode()}) {
     const auto vs = makeBytecodeShaderRef(bytecode);
     const auto desc = makeBytecodeDrawDesc(vs, ShaderRef{});
     for (const bool argbuf : {false, true}) {
       const auto context = makeContext(desc, argbuf);
-      assertByteStable(
-          [&] { return dxmt9::translator::makeTranslatedVertexSource(vs, context); },
-          argbuf ? "translated vs (argbuf hybrid)" : "translated vs (stage 1)");
+      assertByteStable([&] { return dxmt9::translator::makeTranslatedVertexSource(vs, context); },
+                       argbuf ? "translated vs (argbuf hybrid)" : "translated vs (stage 1)");
     }
   }
 }
@@ -269,14 +265,12 @@ void testTranslatedVertexIsDeterministic() {
 void testTranslatedFragmentIsDeterministic() {
   const auto ps20 = makePs30Bytecode();  // mutable buffer for span
   for (const auto* words : {&kPs20Bytecode, &ps20}) {
-    const auto ps = makeBytecodeShaderRef(
-        std::span<const u32>(words->data(), words->size()));
+    const auto ps = makeBytecodeShaderRef(std::span<const u32>(words->data(), words->size()));
     const auto desc = makeBytecodeDrawDesc(ShaderRef{}, ps);
     for (const bool argbuf : {false, true}) {
       const auto context = makeContext(desc, argbuf);
-      assertByteStable(
-          [&] { return dxmt9::translator::makeTranslatedFragmentSource(ps, context); },
-          argbuf ? "translated ps (argbuf hybrid)" : "translated ps (stage 1)");
+      assertByteStable([&] { return dxmt9::translator::makeTranslatedFragmentSource(ps, context); },
+                       argbuf ? "translated ps (argbuf hybrid)" : "translated ps (stage 1)");
     }
   }
 }
@@ -290,8 +284,7 @@ void testFfpVertexIsDeterministic() {
       const auto context = makeContext(desc, argbuf);
       assertByteStable(
           [&] { return dxmt9::ffp::makeFfpVertexSource(key, context); },
-          argbuf ? "FFP vs (lighting on, argbuf hybrid)"
-                 : "FFP vs (lighting on, stage 1)");
+          argbuf ? "FFP vs (lighting on, argbuf hybrid)" : "FFP vs (lighting on, stage 1)");
     }
   }
   // Minimal key (lighting off, no lights, no clip planes).
@@ -299,9 +292,8 @@ void testFfpVertexIsDeterministic() {
     const auto key = makeMinimalFfpVertexKey();
     const auto desc = makeFfpDrawDesc();
     const auto context = makeContext(desc, /*argbufHybridMode=*/false);
-    assertByteStable(
-        [&] { return dxmt9::ffp::makeFfpVertexSource(key, context); },
-        "FFP vs (lighting off)");
+    assertByteStable([&] { return dxmt9::ffp::makeFfpVertexSource(key, context); },
+                     "FFP vs (lighting off)");
   }
 }
 
@@ -312,10 +304,8 @@ void testFfpPixelIsDeterministic() {
     const auto desc = makeFfpDrawDesc();
     for (const bool argbuf : {false, true}) {
       const auto context = makeContext(desc, argbuf);
-      assertByteStable(
-          [&] { return dxmt9::ffp::makeFfpPixelSource(key, context); },
-          argbuf ? "FFP ps (textured, argbuf hybrid)"
-                 : "FFP ps (textured, stage 1)");
+      assertByteStable([&] { return dxmt9::ffp::makeFfpPixelSource(key, context); },
+                       argbuf ? "FFP ps (textured, argbuf hybrid)" : "FFP ps (textured, stage 1)");
     }
   }
   // Minimal key + no textures — passthrough branch.
@@ -326,8 +316,7 @@ void testFfpPixelIsDeterministic() {
       const auto context = makeContext(desc, argbuf);
       assertByteStable(
           [&] { return dxmt9::ffp::makeFfpPixelSource(key, context); },
-          argbuf ? "FFP ps (no texture, argbuf hybrid)"
-                 : "FFP ps (no texture, stage 1)");
+          argbuf ? "FFP ps (no texture, argbuf hybrid)" : "FFP ps (no texture, stage 1)");
     }
   }
 }
@@ -339,25 +328,22 @@ void testMakeDrawShaderSourceIsDeterministic() {
   {
     const auto vs = makeBytecodeShaderRef(makeVs30Bytecode());
     const auto context = makeContext(makeBytecodeDrawDesc(vs, ShaderRef{}), false);
-    assertByteStable(
-        [&] { return dxmt9::drawshader::makeDrawShaderSource(context, true); },
-        "makeDrawShaderSource(bytecode VS)");
+    assertByteStable([&] { return dxmt9::drawshader::makeDrawShaderSource(context, true); },
+                     "makeDrawShaderSource(bytecode VS)");
   }
   {
     const auto ps = makeBytecodeShaderRef(kPs20Bytecode);
     const auto context = makeContext(makeBytecodeDrawDesc(ShaderRef{}, ps), false);
-    assertByteStable(
-        [&] { return dxmt9::drawshader::makeDrawShaderSource(context, false); },
-        "makeDrawShaderSource(bytecode PS)");
+    assertByteStable([&] { return dxmt9::drawshader::makeDrawShaderSource(context, false); },
+                     "makeDrawShaderSource(bytecode PS)");
   }
   {
     auto desc = makeFfpDrawDesc();
     desc.vertexShader.kind = ShaderRef::Kind::FixedFunctionVertex;
     desc.vertexShader.vertexKey = makeRepresentativeFfpVertexKey();
     const auto context = makeContext(desc, false);
-    assertByteStable(
-        [&] { return dxmt9::drawshader::makeDrawShaderSource(context, true); },
-        "makeDrawShaderSource(FFP VS)");
+    assertByteStable([&] { return dxmt9::drawshader::makeDrawShaderSource(context, true); },
+                     "makeDrawShaderSource(FFP VS)");
   }
   {
     DrawDesc desc{};
@@ -365,19 +351,16 @@ void testMakeDrawShaderSourceIsDeterministic() {
     desc.pixelShader.kind = ShaderRef::Kind::FixedFunctionPixel;
     desc.pixelShader.pixelKey = makeRepresentativeFfpPixelKey();
     const auto context = makeContext(desc, false);
-    assertByteStable(
-        [&] { return dxmt9::drawshader::makeDrawShaderSource(context, false); },
-        "makeDrawShaderSource(FFP PS)");
+    assertByteStable([&] { return dxmt9::drawshader::makeDrawShaderSource(context, false); },
+                     "makeDrawShaderSource(FFP PS)");
   }
   {
     DrawDesc desc{};
     const auto context = makeContext(desc, false);
-    assertByteStable(
-        [&] { return dxmt9::drawshader::makeDrawShaderSource(context, true); },
-        "makeDrawShaderSource(builtin VS)");
-    assertByteStable(
-        [&] { return dxmt9::drawshader::makeDrawShaderSource(context, false); },
-        "makeDrawShaderSource(builtin PS)");
+    assertByteStable([&] { return dxmt9::drawshader::makeDrawShaderSource(context, true); },
+                     "makeDrawShaderSource(builtin VS)");
+    assertByteStable([&] { return dxmt9::drawshader::makeDrawShaderSource(context, false); },
+                     "makeDrawShaderSource(builtin PS)");
   }
 }
 
@@ -431,10 +414,9 @@ void testClipPlaneMaskFlipsTranslatedVertex() {
   contextA.clipPlaneMask = 0u;
   auto contextB = contextA;
   contextB.clipPlaneMask = 0b1011u;
-  assertDiffers(
-      dxmt9::translator::makeTranslatedVertexSource(vs, contextA),
-      dxmt9::translator::makeTranslatedVertexSource(vs, contextB),
-      "translated vs clipPlaneMask change");
+  assertDiffers(dxmt9::translator::makeTranslatedVertexSource(vs, contextA),
+                dxmt9::translator::makeTranslatedVertexSource(vs, contextB),
+                "translated vs clipPlaneMask change");
 }
 
 // `sampleCount` participates in the built-in fallback variant hash.
@@ -444,10 +426,9 @@ void testSampleCountFlipsBuiltinFragment() {
   contextA.sampleCount = 1u;
   auto contextB = contextA;
   contextB.sampleCount = 4u;
-  assertDiffers(
-      dxmt9::drawshader::makeDrawShaderSource(contextA, false),
-      dxmt9::drawshader::makeDrawShaderSource(contextB, false),
-      "builtin ps sampleCount change");
+  assertDiffers(dxmt9::drawshader::makeDrawShaderSource(contextA, false),
+                dxmt9::drawshader::makeDrawShaderSource(contextB, false),
+                "builtin ps sampleCount change");
 }
 
 // `textures[0]` selects between generic-fullscreen and textured-fullscreen
@@ -458,10 +439,9 @@ void testTextureBindToggleFlipsBuiltinVertex() {
   noTex.textures[0] = false;
   auto withTex = noTex;
   withTex.textures[0] = true;
-  assertDiffers(
-      dxmt9::drawshader::makeDrawShaderSource(noTex, true),
-      dxmt9::drawshader::makeDrawShaderSource(withTex, true),
-      "builtin vs textures[0] toggle");
+  assertDiffers(dxmt9::drawshader::makeDrawShaderSource(noTex, true),
+                dxmt9::drawshader::makeDrawShaderSource(withTex, true),
+                "builtin vs textures[0] toggle");
 }
 
 // Both FFP source generators embed `key.hash` as a textual comment.
@@ -474,9 +454,8 @@ void testFfpKeyHashEmbeddedInSource() {
     const auto base = dxmt9::ffp::makeFfpVertexSource(key, context);
     auto mutated = key;
     mutated.hash ^= 1ull;
-    assertDiffers(
-        base, dxmt9::ffp::makeFfpVertexSource(mutated, context),
-        "FFP vs key.hash change");
+    assertDiffers(base, dxmt9::ffp::makeFfpVertexSource(mutated, context),
+                  "FFP vs key.hash change");
   }
   {
     auto key = makeRepresentativeFfpPixelKey();
@@ -484,19 +463,16 @@ void testFfpKeyHashEmbeddedInSource() {
     const auto base = dxmt9::ffp::makeFfpPixelSource(key, context);
     auto mutated = key;
     mutated.hash ^= 1ull;
-    assertDiffers(
-        base, dxmt9::ffp::makeFfpPixelSource(mutated, context),
-        "FFP ps key.hash change");
+    assertDiffers(base, dxmt9::ffp::makeFfpPixelSource(mutated, context), "FFP ps key.hash change");
   }
 }
 
 void testClearLiteralRoundtrip() {
   const ColorRGBA color{0.0f, 1.0f, 0.123456791f, -0.0f};
-  const auto source = assertByteStable([&] {
-    return dxmt9::shaders::makeGenericFragmentSource(color, 7u);
-  }, "clear fragment literals");
-  check(source.find(", 1f") == std::string::npos,
-        "integer alpha is not emitted as invalid MSL 1f");
+  const auto source =
+      assertByteStable([&] { return dxmt9::shaders::makeGenericFragmentSource(color, 7u); },
+                       "clear fragment literals");
+  check(source.find(", 1f") == std::string::npos, "integer alpha is not emitted as invalid MSL 1f");
   const auto start = source.find("return float4(") + std::string_view("return float4(").size();
   std::size_t cursor = start;
   for (const auto expected : {color.r, color.g, color.b, color.a}) {
@@ -507,9 +483,8 @@ void testClearLiteralRoundtrip() {
           "clear literal preserves all float bits, including signed zero");
     cursor = end + 2u;
   }
-  const auto fillSource = assertByteStable([&] {
-    return dxmt9::shaders::makeFillFragmentSource(7u);
-  }, "uniform fill fragment shader");
+  const auto fillSource = assertByteStable(
+      [&] { return dxmt9::shaders::makeFillFragmentSource(7u); }, "uniform fill fragment shader");
   check(fillSource.find("constant float4& fillColor [[buffer(0)]]") != std::string::npos,
         "uniform fill shader binds fillColor at buffer(0)");
   check(fillSource.find("return fillColor;") != std::string::npos,
@@ -543,12 +518,10 @@ int main() {
     testFfpKeyHashEmbeddedInSource();
     testClearLiteralRoundtrip();
   } catch (const TestFailure& failure) {
-    std::cerr << "shader_source_determinism_spec failed: " << failure.what()
-              << '\n';
+    std::cerr << "shader_source_determinism_spec failed: " << failure.what() << '\n';
     return 1;
   } catch (const std::exception& ex) {
-    std::cerr << "shader_source_determinism_spec unexpected exception: "
-              << ex.what() << '\n';
+    std::cerr << "shader_source_determinism_spec unexpected exception: " << ex.what() << '\n';
     return 1;
   }
   std::cout << "shader_source_determinism_spec passed\n";

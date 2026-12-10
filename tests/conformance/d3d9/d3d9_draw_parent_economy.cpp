@@ -70,9 +70,8 @@ struct WindowFixture {
     klass.lpszClassName = kWindowClass;
     atom = RegisterClassExA(&klass);
     if (atom == 0u && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
-    window = CreateWindowExA(0u, kWindowClass, "dxmt9-h300", WS_OVERLAPPED,
-                             0, 0, kSize, kSize, nullptr, nullptr, instance,
-                             nullptr);
+    window = CreateWindowExA(0u, kWindowClass, "dxmt9-h300", WS_OVERLAPPED, 0, 0, kSize, kSize,
+                             nullptr, nullptr, instance, nullptr);
     return window != nullptr;
   }
 
@@ -187,8 +186,7 @@ struct InputSnapshot {
 };
 
 struct ProcessClock {
-  enum class Status { Valid, Unsupported, NonMonotonic, Zero } status =
-      Status::Unsupported;
+  enum class Status { Valid, Unsupported, NonMonotonic, Zero } status = Status::Unsupported;
   std::uint64_t user100ns = 0u;
   std::uint64_t kernel100ns = 0u;
 };
@@ -206,14 +204,20 @@ enum class Case : std::uint8_t {
 };
 
 constexpr std::array<const char*, 9u> kCaseNames{{
-    "steady", "viewport", "viewport_scissor", "scalar", "stream_offset",
-    "six_constants", "vs_f3_equal", "vs_f3_changed", "vs_f4_changed",
+    "steady",
+    "viewport",
+    "viewport_scissor",
+    "scalar",
+    "stream_offset",
+    "six_constants",
+    "vs_f3_equal",
+    "vs_f3_changed",
+    "vs_f4_changed",
 }};
 
 enum class Path : std::uint8_t { SettersOnly, Primitive, Indexed };
 
-constexpr std::array<const char*, 3u> kPathNames{{
-    "setters_only", "primitive", "indexed"}};
+constexpr std::array<const char*, 3u> kPathNames{{"setters_only", "primitive", "indexed"}};
 
 bool qpcNow(std::uint64_t& result) noexcept {
   LARGE_INTEGER value{};
@@ -228,33 +232,30 @@ bool addQpcTicks(std::uint64_t& total, std::uint64_t ticks) noexcept {
   return true;
 }
 
-bool envBounded(const char* name, int fallback, int low, int high,
-                int& result) noexcept {
+bool envBounded(const char* name, int fallback, int low, int high, int& result) noexcept {
   result = fallback;
   const char* value = std::getenv(name);
   if (!value || !*value) return true;
   char* end = nullptr;
   const long parsed = std::strtol(value, &end, 10);
-  if (end == value || *end != '\0' || parsed < low || parsed > high)
-    return false;
+  if (end == value || *end != '\0' || parsed < low || parsed > high) return false;
   result = static_cast<int>(parsed);
   return true;
 }
 
-void traceMarker(bool trace, const char* marker, const char* caseName,
-                 const char* path, int group) noexcept {
+void traceMarker(bool trace, const char* marker, const char* caseName, const char* path,
+                 int group) noexcept {
   if (!trace) return;
   // The canonical runner concatenates stdout then stderr. All owned records
   // use the recorder logger's stderr stream to preserve temporal ordering.
-  std::fprintf(stderr, "draw_parent_trace phase=%s case=%s path=%s group=%d\n", marker,
-              caseName, path, group);
+  std::fprintf(stderr, "draw_parent_trace phase=%s case=%s path=%s group=%d\n", marker, caseName,
+               path, group);
   std::fflush(stderr);
 }
 
 bool checked(HRESULT hr, const char* label) noexcept {
   if (SUCCEEDED(hr)) return true;
-  std::fprintf(stderr, "FAIL: %s hr=0x%08lx\n", label,
-               static_cast<unsigned long>(hr));
+  std::fprintf(stderr, "FAIL: %s hr=0x%08lx\n", label, static_cast<unsigned long>(hr));
   return false;
 }
 
@@ -274,51 +275,42 @@ bool createDevice(WindowFixture& window, Fixture& fixture) noexcept {
   fixture.present.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
   // The fixture is intentionally HARDWARE-only: a silent software fallback
   // would measure a different entry path and is a qualification failure.
-  return checked(fixture.d3d->CreateDevice(
-                     0u, D3DDEVTYPE_HAL, window.window,
-                     D3DCREATE_HARDWARE_VERTEXPROCESSING, &fixture.present,
-                     &fixture.device),
+  return checked(fixture.d3d->CreateDevice(0u, D3DDEVTYPE_HAL, window.window,
+                                           D3DCREATE_HARDWARE_VERTEXPROCESSING, &fixture.present,
+                                           &fixture.device),
                  "CreateDevice(HARDWARE_VERTEXPROCESSING)");
 }
 
 bool createResources(Fixture& fixture) noexcept {
-  HRESULT hr = fixture.device->CreateRenderTarget(
-      kSize, kSize, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, 0u, FALSE,
-      &fixture.renderTarget, nullptr);
+  HRESULT hr =
+      fixture.device->CreateRenderTarget(kSize, kSize, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, 0u,
+                                         FALSE, &fixture.renderTarget, nullptr);
   if (!checked(hr, "CreateRenderTarget")) return false;
-  hr = fixture.device->CreateOffscreenPlainSurface(
-      kSize, kSize, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &fixture.readback,
-      nullptr);
+  hr = fixture.device->CreateOffscreenPlainSurface(kSize, kSize, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM,
+                                                   &fixture.readback, nullptr);
   if (!checked(hr, "CreateOffscreenPlainSurface")) return false;
   hr = fixture.device->CreateQuery(D3DQUERYTYPE_EVENT, &fixture.eventQuery);
   if (!checked(hr, "CreateQuery(EVENT)")) return false;
 
   static const Vertex vertices[6] = {
-      {1.0f, 1.0f, 0.5f, 1.0f, 0xff00ff00u},
-      {30.0f, 1.0f, 0.5f, 1.0f, 0xff00ff00u},
-      {1.0f, 30.0f, 0.5f, 1.0f, 0xff00ff00u},
-      {1.0f, 1.0f, 0.5f, 1.0f, 0xff00ff00u},
-      {30.0f, 1.0f, 0.5f, 1.0f, 0xff00ff00u},
-      {1.0f, 30.0f, 0.5f, 1.0f, 0xff00ff00u},
+      {1.0f, 1.0f, 0.5f, 1.0f, 0xff00ff00u},  {30.0f, 1.0f, 0.5f, 1.0f, 0xff00ff00u},
+      {1.0f, 30.0f, 0.5f, 1.0f, 0xff00ff00u}, {1.0f, 1.0f, 0.5f, 1.0f, 0xff00ff00u},
+      {30.0f, 1.0f, 0.5f, 1.0f, 0xff00ff00u}, {1.0f, 30.0f, 0.5f, 1.0f, 0xff00ff00u},
   };
-  hr = fixture.device->CreateVertexBuffer(
-      sizeof(vertices), D3DUSAGE_WRITEONLY, kFvf, D3DPOOL_MANAGED,
-      &fixture.vertexBuffer, nullptr);
+  hr = fixture.device->CreateVertexBuffer(sizeof(vertices), D3DUSAGE_WRITEONLY, kFvf,
+                                          D3DPOOL_MANAGED, &fixture.vertexBuffer, nullptr);
   if (!checked(hr, "CreateVertexBuffer")) return false;
   void* mapped = nullptr;
   hr = fixture.vertexBuffer->Lock(0u, sizeof(vertices), &mapped, 0u);
   if (!checked(hr, "VertexBuffer::Lock")) return false;
   std::memcpy(mapped, vertices, sizeof(vertices));
-  if (!checked(fixture.vertexBuffer->Unlock(), "VertexBuffer::Unlock"))
-    return false;
+  if (!checked(fixture.vertexBuffer->Unlock(), "VertexBuffer::Unlock")) return false;
   const WORD indices[3] = {0u, 1u, 2u};
-  hr = fixture.device->CreateIndexBuffer(
-      sizeof(indices), D3DUSAGE_WRITEONLY, D3DFMT_INDEX16, D3DPOOL_MANAGED,
-      &fixture.indexBuffer, nullptr);
+  hr = fixture.device->CreateIndexBuffer(sizeof(indices), D3DUSAGE_WRITEONLY, D3DFMT_INDEX16,
+                                         D3DPOOL_MANAGED, &fixture.indexBuffer, nullptr);
   if (!checked(hr, "CreateIndexBuffer")) return false;
   mapped = nullptr;
-  if (!checked(fixture.indexBuffer->Lock(0u, sizeof(indices), &mapped, 0u),
-               "IndexBuffer::Lock"))
+  if (!checked(fixture.indexBuffer->Lock(0u, sizeof(indices), &mapped, 0u), "IndexBuffer::Lock"))
     return false;
   std::memcpy(mapped, indices, sizeof(indices));
   return checked(fixture.indexBuffer->Unlock(), "IndexBuffer::Unlock");
@@ -415,8 +407,7 @@ void addVsF3Equal(Fixture& f, UINT iteration, CallAggregate& a) noexcept {
 }
 
 void addVsF3Changed(Fixture& f, UINT iteration, CallAggregate& a) noexcept {
-  const auto& values = (iteration & 1u) == 0u ? f.vsF3ChangedOne
-                                               : f.vsF3ChangedTwo;
+  const auto& values = (iteration & 1u) == 0u ? f.vsF3ChangedOne : f.vsF3ChangedTwo;
   a.add(f.device->SetVertexShaderConstantF(1u, values.data(), 3u));
 }
 
@@ -456,8 +447,7 @@ void applyCase(Fixture& f, Case c, UINT iteration, CallAggregate& a) noexcept {
   }
 }
 
-bool drainEvent(Fixture& fixture, CallAggregate& a,
-                TailDetail* detail = nullptr) noexcept {
+bool drainEvent(Fixture& fixture, CallAggregate& a, TailDetail* detail = nullptr) noexcept {
   const ULONGLONG deadline = GetTickCount64() + 5000ull;
   for (;;) {
     std::uint64_t start = 0u;
@@ -465,29 +455,25 @@ bool drainEvent(Fixture& fixture, CallAggregate& a,
       std::fprintf(stderr, "FAIL: QueryPerformanceCounter(GetData start)\n");
       return false;
     }
-    const HRESULT hr = fixture.eventQuery->GetData(nullptr, 0u,
-                                                    D3DGETDATA_FLUSH);
+    const HRESULT hr = fixture.eventQuery->GetData(nullptr, 0u, D3DGETDATA_FLUSH);
     a.add(hr);
     if (detail) {
       std::uint64_t end = 0u;
-      if (!qpcNow(end) || end < start ||
-          !addQpcTicks(detail->getDataQpcTicks, end - start)) {
+      if (!qpcNow(end) || end < start || !addQpcTicks(detail->getDataQpcTicks, end - start)) {
         std::fprintf(stderr, "FAIL: GetData QPC span\n");
         return false;
       }
     }
     if (hr == S_OK) return true;
     if (hr != S_FALSE || GetTickCount64() >= deadline) {
-      std::fprintf(stderr, "FAIL: event query drain hr=0x%08lx\n",
-                   static_cast<unsigned long>(hr));
+      std::fprintf(stderr, "FAIL: event query drain hr=0x%08lx\n", static_cast<unsigned long>(hr));
       return false;
     }
     Sleep(0);
   }
 }
 
-bool issueAndDrain(Fixture& fixture, CallAggregate& a,
-                   TailDetail* detail = nullptr) noexcept {
+bool issueAndDrain(Fixture& fixture, CallAggregate& a, TailDetail* detail = nullptr) noexcept {
   std::uint64_t start = 0u;
   if (detail && !qpcNow(start)) {
     std::fprintf(stderr, "FAIL: QueryPerformanceCounter(Issue start)\n");
@@ -496,8 +482,7 @@ bool issueAndDrain(Fixture& fixture, CallAggregate& a,
   a.add(fixture.eventQuery->Issue(D3DISSUE_END));
   if (detail) {
     std::uint64_t end = 0u;
-    if (!qpcNow(end) || end < start ||
-        !addQpcTicks(detail->issueQpcTicks, end - start)) {
+    if (!qpcNow(end) || end < start || !addQpcTicks(detail->issueQpcTicks, end - start)) {
       std::fprintf(stderr, "FAIL: Issue QPC span\n");
       return false;
     }
@@ -519,16 +504,13 @@ bool beginGroup(Fixture& fixture, Path path, CallAggregate& a) noexcept {
 
 void seedChangedVs(Fixture& fixture, Case c, CallAggregate& a) noexcept {
   if (c == Case::VsF3Changed)
-    a.add(fixture.device->SetVertexShaderConstantF(
-        1u, fixture.vsF3ChangedTwo.data(), 3u));
+    a.add(fixture.device->SetVertexShaderConstantF(1u, fixture.vsF3ChangedTwo.data(), 3u));
   else if (c == Case::VsF4Changed)
-    a.add(fixture.device->SetVertexShaderConstantF(
-        1u, fixture.vsF4Two.data(), 4u));
+    a.add(fixture.device->SetVertexShaderConstantF(1u, fixture.vsF4Two.data(), 4u));
 }
 
 bool pixelOracle(Fixture& fixture, DWORD& center, DWORD& corner) noexcept {
-  if (!checked(fixture.device->GetRenderTargetData(fixture.renderTarget,
-                                                    fixture.readback),
+  if (!checked(fixture.device->GetRenderTargetData(fixture.renderTarget, fixture.readback),
                "GetRenderTargetData"))
     return false;
   D3DLOCKED_RECT locked{};
@@ -538,19 +520,16 @@ bool pixelOracle(Fixture& fixture, DWORD& center, DWORD& corner) noexcept {
   const auto* pixels = static_cast<const std::uint8_t*>(locked.pBits);
   const auto read = [&](UINT x, UINT y) {
     DWORD value = 0u;
-    std::memcpy(&value, pixels + y * locked.Pitch + x * sizeof(DWORD),
-                sizeof(value));
+    std::memcpy(&value, pixels + y * locked.Pitch + x * sizeof(DWORD), sizeof(value));
     return value;
   };
   center = read(4u, 4u);
   corner = read(31u, 31u);
-  if (!checked(fixture.readback->UnlockRect(), "Readback::UnlockRect"))
-    return false;
+  if (!checked(fixture.readback->UnlockRect(), "Readback::UnlockRect")) return false;
   return center == 0xff00ff00u && corner == 0xff000000u;
 }
 
-bool validateFinalState(Fixture& fixture, Case c, bool settersRan,
-                        CallAggregate& a) noexcept {
+bool validateFinalState(Fixture& fixture, Case c, bool settersRan, CallAggregate& a) noexcept {
   IDirect3DDevice9* d = fixture.device;
   D3DVIEWPORT9 viewport{};
   RECT scissor{};
@@ -589,11 +568,9 @@ bool validateFinalState(Fixture& fixture, Case c, bool settersRan,
   UINT stride = std::numeric_limits<UINT>::max();
   a.add(d->GetStreamSource(0u, &actualBuffer, &offset, &stride));
   if (a.failures != 0u) return false;
-  const UINT expectedOffset = c == Case::StreamOffset && settersRan
-                                  ? kSecondTriangleOffset
-                                  : 0u;
-  valid = valid && actualBuffer == fixture.vertexBuffer &&
-          offset == expectedOffset && stride == kVertexStride;
+  const UINT expectedOffset = c == Case::StreamOffset && settersRan ? kSecondTriangleOffset : 0u;
+  valid = valid && actualBuffer == fixture.vertexBuffer && offset == expectedOffset &&
+          stride == kVertexStride;
   release(actualBuffer);
   IDirect3DIndexBuffer9* actualIndex = nullptr;
   a.add(d->GetIndices(&actualIndex));
@@ -604,13 +581,10 @@ bool validateFinalState(Fixture& fixture, Case c, bool settersRan,
   if (c == Case::SixConstants) {
     const float expectedValue = settersRan ? 2.0f : 1.0f;
     const int expectedInteger = settersRan ? 2 : 1;
-    const float expectedF[4] = {expectedValue, expectedValue, expectedValue,
-                                expectedValue};
-    const int expectedI[4] = {expectedInteger, expectedInteger, expectedInteger,
-                               expectedInteger};
-    const BOOL expectedB[4] = {
-        settersRan ? FALSE : TRUE, settersRan ? FALSE : TRUE,
-        settersRan ? FALSE : TRUE, settersRan ? FALSE : TRUE};
+    const float expectedF[4] = {expectedValue, expectedValue, expectedValue, expectedValue};
+    const int expectedI[4] = {expectedInteger, expectedInteger, expectedInteger, expectedInteger};
+    const BOOL expectedB[4] = {settersRan ? FALSE : TRUE, settersRan ? FALSE : TRUE,
+                               settersRan ? FALSE : TRUE, settersRan ? FALSE : TRUE};
     float vf[4]{};
     float pf[4]{};
     int vi[4]{};
@@ -624,12 +598,11 @@ bool validateFinalState(Fixture& fixture, Case c, bool settersRan,
     a.add(d->GetVertexShaderConstantB(0u, vb, 1u));
     a.add(d->GetPixelShaderConstantB(0u, pb, 1u));
     if (a.failures != 0u) return false;
-    valid = valid &&
-            std::memcmp(vf, expectedF, sizeof(vf)) == 0 &&
+    valid = valid && std::memcmp(vf, expectedF, sizeof(vf)) == 0 &&
             std::memcmp(pf, expectedF, sizeof(pf)) == 0 &&
             std::memcmp(vi, expectedI, sizeof(vi)) == 0 &&
-            std::memcmp(pi, expectedI, sizeof(pi)) == 0 &&
-            vb[0] == expectedB[0] && pb[0] == expectedB[0];
+            std::memcmp(pi, expectedI, sizeof(pi)) == 0 && vb[0] == expectedB[0] &&
+            pb[0] == expectedB[0];
   }
   float vsF[32]{};
   a.add(d->GetVertexShaderConstantF(0u, vsF, 8u));
@@ -660,11 +633,10 @@ bool validateFinalState(Fixture& fixture, Case c, bool settersRan,
                  "FAIL: final getter state case=%s viewport=%lux%lu "
                  "scissor_enable=%lu texture_coord=%lu address=%lu "
                  "texture_factor=0x%08lx offset=%u stride=%u\n",
-                 kCaseNames[static_cast<std::size_t>(c)], viewport.Width,
-                 viewport.Height, static_cast<unsigned long>(renderState),
-                 static_cast<unsigned long>(textureCoord),
-                 static_cast<unsigned long>(address),
-                 static_cast<unsigned long>(textureFactor), offset, stride);
+                 kCaseNames[static_cast<std::size_t>(c)], viewport.Width, viewport.Height,
+                 static_cast<unsigned long>(renderState), static_cast<unsigned long>(textureCoord),
+                 static_cast<unsigned long>(address), static_cast<unsigned long>(textureFactor),
+                 offset, stride);
   }
   return valid;
 }
@@ -687,29 +659,22 @@ InputSnapshot captureInputs(const Fixture& fixture) noexcept {
           .constBTwo = fixture.constBTwo};
 }
 
-bool inputsSnapshotValid(const Fixture& fixture,
-                         const InputSnapshot& snapshot) noexcept {
-  return fixture.vsValuesOne == snapshot.vsValuesOne &&
-         fixture.vsF3One == snapshot.vsF3One &&
+bool inputsSnapshotValid(const Fixture& fixture, const InputSnapshot& snapshot) noexcept {
+  return fixture.vsValuesOne == snapshot.vsValuesOne && fixture.vsF3One == snapshot.vsF3One &&
          fixture.vsF3Equal == snapshot.vsF3Equal &&
          fixture.vsF3ChangedOne == snapshot.vsF3ChangedOne &&
-         fixture.vsF3ChangedTwo == snapshot.vsF3ChangedTwo &&
-         fixture.vsF4One == snapshot.vsF4One &&
-         fixture.vsF4Two == snapshot.vsF4Two &&
-         fixture.constFOne == snapshot.constFOne &&
-         fixture.constFTwo == snapshot.constFTwo &&
-         fixture.constIOne == snapshot.constIOne &&
-         fixture.constITwo == snapshot.constITwo &&
-         fixture.constBOne == snapshot.constBOne &&
+         fixture.vsF3ChangedTwo == snapshot.vsF3ChangedTwo && fixture.vsF4One == snapshot.vsF4One &&
+         fixture.vsF4Two == snapshot.vsF4Two && fixture.constFOne == snapshot.constFOne &&
+         fixture.constFTwo == snapshot.constFTwo && fixture.constIOne == snapshot.constIOne &&
+         fixture.constITwo == snapshot.constITwo && fixture.constBOne == snapshot.constBOne &&
          fixture.constBTwo == snapshot.constBTwo;
 }
 
 bool runRow(Fixture& fixture, Case c, Path path, int warmGroups, int groups,
-            std::uint64_t emptyQpcTicks, bool trace, bool groupDetail,
-            bool tailDetail, std::uint32_t completionWindow,
-            GroupSample* groupSamples, std::size_t groupSampleCapacity,
-            std::size_t& groupSampleCount, const InputSnapshot& snapshot,
-            Row& row) noexcept {
+            std::uint64_t emptyQpcTicks, bool trace, bool groupDetail, bool tailDetail,
+            std::uint32_t completionWindow, GroupSample* groupSamples,
+            std::size_t groupSampleCapacity, std::size_t& groupSampleCount,
+            const InputSnapshot& snapshot, Row& row) noexcept {
   row.name = kCaseNames[static_cast<std::size_t>(c)];
   row.path = kPathNames[static_cast<std::size_t>(path)];
   row.groups = static_cast<std::uint64_t>(groups);
@@ -720,18 +685,15 @@ bool runRow(Fixture& fixture, Case c, Path path, int warmGroups, int groups,
   if (!captureProcessClock(before)) return false;
   for (int group = 0; group < warmGroups + groups; ++group) {
     const bool measured = group >= warmGroups;
-    const std::uint32_t phaseOrdinal =
-        measured ? static_cast<std::uint32_t>(group - warmGroups + 1)
-                 : static_cast<std::uint32_t>(group + 1);
+    const std::uint32_t phaseOrdinal = measured ? static_cast<std::uint32_t>(group - warmGroups + 1)
+                                                : static_cast<std::uint32_t>(group + 1);
     const std::uint32_t phaseCount =
-        measured ? static_cast<std::uint32_t>(groups)
-                 : static_cast<std::uint32_t>(warmGroups);
-    const bool drain = dxmt9::draw_parent_completion::shouldDrain(
-        phaseOrdinal, phaseCount, completionWindow);
+        measured ? static_cast<std::uint32_t>(groups) : static_cast<std::uint32_t>(warmGroups);
+    const bool drain =
+        dxmt9::draw_parent_completion::shouldDrain(phaseOrdinal, phaseCount, completionWindow);
     traceMarker(trace, "begin", row.name, row.path, group);
     CallAggregate setup{};
-    if (!setBaseState(fixture, setup) || !beginGroup(fixture, path, setup))
-      return false;
+    if (!setBaseState(fixture, setup) || !beginGroup(fixture, path, setup)) return false;
     seedChangedVs(fixture, c, setup);
     if (setup.failures != 0u) return false;
     if (group == 0) {
@@ -742,8 +704,7 @@ bool runRow(Fixture& fixture, Case c, Path path, int warmGroups, int groups,
       if (!row.initial) return false;
     }
     if (path != Path::SettersOnly)
-      setup.add(fixture.device->Clear(0u, nullptr, D3DCLEAR_TARGET,
-                                      0xff000000u, 1.0f, 0u));
+      setup.add(fixture.device->Clear(0u, nullptr, D3DCLEAR_TARGET, 0xff000000u, 1.0f, 0u));
     if (setup.failures != 0u) return false;
     CallAggregate timed{};
     traceMarker(trace, "timed_begin", row.name, row.path, group);
@@ -755,11 +716,9 @@ bool runRow(Fixture& fixture, Case c, Path path, int warmGroups, int groups,
     for (UINT iteration = 0u; iteration < kIterations; ++iteration) {
       applyCase(fixture, c, iteration, timed);
       if (path == Path::Primitive)
-        timed.add(fixture.device->DrawPrimitive(
-            D3DPT_TRIANGLELIST, 0u, 1u));
+        timed.add(fixture.device->DrawPrimitive(D3DPT_TRIANGLELIST, 0u, 1u));
       else if (path == Path::Indexed)
-        timed.add(fixture.device->DrawIndexedPrimitive(
-            D3DPT_TRIANGLELIST, 0u, 0u, 3u, 0u, 1u));
+        timed.add(fixture.device->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0u, 0u, 3u, 0u, 1u));
     }
     std::uint64_t end = 0u;
     if (!qpcNow(end) || end < start) {
@@ -777,23 +736,20 @@ bool runRow(Fixture& fixture, Case c, Path path, int warmGroups, int groups,
     TailDetail* tailDetailPtr = tailDetail ? &tailDetailData : nullptr;
     std::uint64_t endSceneStart = 0u;
     if (tailDetailPtr && !qpcNow(endSceneStart)) {
-      std::fprintf(stderr,
-                   "FAIL: QueryPerformanceCounter(EndScene start)\n");
+      std::fprintf(stderr, "FAIL: QueryPerformanceCounter(EndScene start)\n");
       return false;
     }
     tail.add(fixture.device->EndScene());
     if (tailDetailPtr) {
       std::uint64_t endSceneEnd = 0u;
       if (!qpcNow(endSceneEnd) || endSceneEnd < endSceneStart ||
-          !addQpcTicks(tailDetailData.endSceneQpcTicks,
-                        endSceneEnd - endSceneStart)) {
+          !addQpcTicks(tailDetailData.endSceneQpcTicks, endSceneEnd - endSceneStart)) {
         std::fprintf(stderr, "FAIL: EndScene QPC span\n");
         return false;
       }
     }
     const bool drained =
-        tail.failures == 0u &&
-        (!drain || issueAndDrain(fixture, tail, tailDetailPtr));
+        tail.failures == 0u && (!drain || issueAndDrain(fixture, tail, tailDetailPtr));
     if (!drained || timed.failures != 0u || tail.failures != 0u) return false;
     std::uint64_t tailEnd = 0u;
     if (groupDetail && (!qpcNow(tailEnd) || tailEnd < tailStart)) {
@@ -802,8 +758,7 @@ bool runRow(Fixture& fixture, Case c, Path path, int warmGroups, int groups,
     }
     if (groupDetail) {
       const bool tailCallsValid = drain ? tail.calls >= 3u : tail.calls == 1u;
-      if (groupSamples == nullptr || groupSampleCount >= groupSampleCapacity ||
-          !tailCallsValid) {
+      if (groupSamples == nullptr || groupSampleCount >= groupSampleCapacity || !tailCallsValid) {
         std::fprintf(stderr, "FAIL: draw-parent group sample storage\n");
         return false;
       }
@@ -834,17 +789,14 @@ bool runRow(Fixture& fixture, Case c, Path path, int warmGroups, int groups,
     }
     if (group == warmGroups + groups - 1) {
       CallAggregate finalGetters{};
-      row.finalState = validateFinalState(fixture, c, c != Case::Steady,
-                                           finalGetters);
-      row.pixelValid = row.finalState && pixelOracle(fixture, row.centerPixel,
-                                                 row.cornerPixel);
+      row.finalState = validateFinalState(fixture, c, c != Case::Steady, finalGetters);
+      row.pixelValid = row.finalState && pixelOracle(fixture, row.centerPixel, row.cornerPixel);
       row.inputs = inputsSnapshotValid(fixture, snapshot);
       if (!row.finalState || !row.pixelValid || !row.inputs) return false;
     }
     if (measured) {
       const std::uint64_t drawTicks = end - start;
-      if (row.qpcTicks > std::numeric_limits<std::uint64_t>::max() -
-                              drawTicks) {
+      if (row.qpcTicks > std::numeric_limits<std::uint64_t>::max() - drawTicks) {
         std::fprintf(stderr, "FAIL: draw-parent QPC sum overflow\n");
         return false;
       }
@@ -865,8 +817,7 @@ bool runRow(Fixture& fixture, Case c, Path path, int warmGroups, int groups,
 
 bool captureProcessClock(ProcessClock& clock) noexcept {
   FILETIME creation{}, exit{}, kernel{}, user{};
-  if (!GetProcessTimes(GetCurrentProcess(), &creation, &exit, &kernel, &user))
-    return false;
+  if (!GetProcessTimes(GetCurrentProcess(), &creation, &exit, &kernel, &user)) return false;
   ULARGE_INTEGER kernelValue{};
   ULARGE_INTEGER userValue{};
   kernelValue.LowPart = kernel.dwLowDateTime;
@@ -882,17 +833,14 @@ bool captureProcessClock(ProcessClock& clock) noexcept {
 bool inspectDrawPrimitiveBinding(IDirect3DDevice9* device) noexcept {
   HMODULE module = GetModuleHandleA("d3d9.dll");
   char modulePath[MAX_PATH]{};
-  const DWORD pathLength = module
-      ? GetModuleFileNameA(module, modulePath, sizeof(modulePath))
-      : 0u;
+  const DWORD pathLength = module ? GetModuleFileNameA(module, modulePath, sizeof(modulePath)) : 0u;
   void** const vtable = *reinterpret_cast<void***>(device);
   void* const drawPrimitive = vtable[81u];
   void* const drawIndexedPrimitive = vtable[82u];
   const auto inModule = [&](void* address) {
     MEMORY_BASIC_INFORMATION memory{};
     return module && pathLength != 0u && address != nullptr &&
-           VirtualQuery(address, &memory, sizeof(memory)) != 0 &&
-           memory.AllocationBase == module;
+           VirtualQuery(address, &memory, sizeof(memory)) != 0 && memory.AllocationBase == module;
   };
   if (!inModule(drawPrimitive) || !inModule(drawIndexedPrimitive)) {
     std::fprintf(stderr, "FAIL: DrawPrimitive/DrawIndexedPrimitive vtable binding\n");
@@ -907,49 +855,46 @@ bool inspectDrawPrimitiveBinding(IDirect3DDevice9* device) noexcept {
   }
   const auto primitiveRva = reinterpret_cast<const std::uint8_t*>(drawPrimitive) - base;
   const auto indexedRva = reinterpret_cast<const std::uint8_t*>(drawIndexedPrimitive) - base;
-  std::fprintf(stderr, "draw_parent_binding module=%s machine=0x%04x primitive_rva=0x%zx indexed_rva=0x%zx\n",
-              modulePath, static_cast<unsigned>(machine),
-              static_cast<std::size_t>(primitiveRva),
-              static_cast<std::size_t>(indexedRva));
+  std::fprintf(
+      stderr,
+      "draw_parent_binding module=%s machine=0x%04x primitive_rva=0x%zx indexed_rva=0x%zx\n",
+      modulePath, static_cast<unsigned>(machine), static_cast<std::size_t>(primitiveRva),
+      static_cast<std::size_t>(indexedRva));
   std::fflush(stderr);
   return true;
 }
 
 void printRow(const Row& row) noexcept {
   std::fprintf(stderr,
-      "draw_parent_row case=%s path=%s groups=%llu iterations=%u "
-      "qpc_ticks=%llu emptyqpc_ticks=%llu calls=%llu "
-      "hresult_failures=%llu status=0x%08x initial=%s final=%s inputs=%s "
-      "pixel_center=0x%08lx pixel_corner=0x%08lx "
-      "cpu_scope=process cpu_includes=setup_warm_drain_oracle "
-      "cpu_user_start_100ns=%llu cpu_user_end_100ns=%llu "
-      "cpu_kernel_start_100ns=%llu cpu_kernel_end_100ns=%llu pid=%lu tid=%lu\n",
-      row.name, row.path, static_cast<unsigned long long>(row.groups),
-      kIterations, static_cast<unsigned long long>(row.qpcTicks),
-      static_cast<unsigned long long>(row.emptyQpcTicks),
-      static_cast<unsigned long long>(row.calls),
-      static_cast<unsigned long long>(row.failures),
-      row.statusBits, row.initial ? "pass" : "fail",
-      row.finalState ? "pass" : "fail", row.inputs ? "pass" : "fail",
-      static_cast<unsigned long>(row.centerPixel),
-      static_cast<unsigned long>(row.cornerPixel),
-      static_cast<unsigned long long>(row.cpuUserStart),
-      static_cast<unsigned long long>(row.cpuUserEnd),
-      static_cast<unsigned long long>(row.cpuKernelStart),
-      static_cast<unsigned long long>(row.cpuKernelEnd), row.pid, row.tid);
+               "draw_parent_row case=%s path=%s groups=%llu iterations=%u "
+               "qpc_ticks=%llu emptyqpc_ticks=%llu calls=%llu "
+               "hresult_failures=%llu status=0x%08x initial=%s final=%s inputs=%s "
+               "pixel_center=0x%08lx pixel_corner=0x%08lx "
+               "cpu_scope=process cpu_includes=setup_warm_drain_oracle "
+               "cpu_user_start_100ns=%llu cpu_user_end_100ns=%llu "
+               "cpu_kernel_start_100ns=%llu cpu_kernel_end_100ns=%llu pid=%lu tid=%lu\n",
+               row.name, row.path, static_cast<unsigned long long>(row.groups), kIterations,
+               static_cast<unsigned long long>(row.qpcTicks),
+               static_cast<unsigned long long>(row.emptyQpcTicks),
+               static_cast<unsigned long long>(row.calls),
+               static_cast<unsigned long long>(row.failures), row.statusBits,
+               row.initial ? "pass" : "fail", row.finalState ? "pass" : "fail",
+               row.inputs ? "pass" : "fail", static_cast<unsigned long>(row.centerPixel),
+               static_cast<unsigned long>(row.cornerPixel),
+               static_cast<unsigned long long>(row.cpuUserStart),
+               static_cast<unsigned long long>(row.cpuUserEnd),
+               static_cast<unsigned long long>(row.cpuKernelStart),
+               static_cast<unsigned long long>(row.cpuKernelEnd), row.pid, row.tid);
 }
 
-void printGroupSamples(const GroupSample* samples,
-                       std::size_t sampleCount) noexcept {
+void printGroupSamples(const GroupSample* samples, std::size_t sampleCount) noexcept {
   for (std::size_t i = 0u; i < sampleCount; ++i) {
     const GroupSample& sample = samples[i];
     std::fprintf(stderr,
                  "draw_parent_group case=%s path=%s group=%llu measured=%d "
                  "qpc_ticks=%llu tail_qpc_ticks=%llu tail_getdata_calls=%llu\n",
-                 sample.name, sample.path,
-                 static_cast<unsigned long long>(sample.group),
-                 sample.measured ? 1 : 0,
-                 static_cast<unsigned long long>(sample.qpcTicks),
+                 sample.name, sample.path, static_cast<unsigned long long>(sample.group),
+                 sample.measured ? 1 : 0, static_cast<unsigned long long>(sample.qpcTicks),
                  static_cast<unsigned long long>(sample.tailQpcTicks),
                  static_cast<unsigned long long>(sample.tailGetDataCalls));
     if (sample.tailDetail) {
@@ -957,8 +902,7 @@ void printGroupSamples(const GroupSample* samples,
                    "draw_parent_tail case=%s path=%s group=%llu "
                    "end_scene_qpc_ticks=%llu issue_qpc_ticks=%llu "
                    "getdata_qpc_ticks=%llu other_qpc_ticks=%llu\n",
-                   sample.name, sample.path,
-                   static_cast<unsigned long long>(sample.group),
+                   sample.name, sample.path, static_cast<unsigned long long>(sample.group),
                    static_cast<unsigned long long>(sample.endSceneQpcTicks),
                    static_cast<unsigned long long>(sample.issueQpcTicks),
                    static_cast<unsigned long long>(sample.getDataQpcTicks),
@@ -972,9 +916,9 @@ bool cleanup(Fixture& fixture) noexcept {
   CallAggregate aggregate{};
   if (fixture.device) {
     valid = checked(fixture.device->SetStreamSource(0u, nullptr, 0u, 0u),
-                    "cleanup SetStreamSource(null)") && valid;
-    valid = checked(fixture.device->SetIndices(nullptr),
-                    "cleanup SetIndices(null)") && valid;
+                    "cleanup SetStreamSource(null)") &&
+            valid;
+    valid = checked(fixture.device->SetIndices(nullptr), "cleanup SetIndices(null)") && valid;
     // Fence the final public state transition before releasing resources.
     if (fixture.eventQuery) {
       valid = issueAndDrain(fixture, aggregate) && valid;
@@ -992,8 +936,9 @@ bool cleanup(Fixture& fixture) noexcept {
     // Do not acquire an implicit backbuffer merely for cleanup.  Reset is the
     // established D3D9 fixture boundary that detaches the swapchain-owned
     // default target after caller-owned resources have been released.
-    valid = checked(fixture.device->Reset(&fixture.present),
-                    "cleanup Reset(detach default target)") && valid;
+    valid =
+        checked(fixture.device->Reset(&fixture.present), "cleanup Reset(detach default target)") &&
+        valid;
     IDirect3DDevice9* device = fixture.device;
     fixture.device = nullptr;
     const ULONG references = device->Release();
@@ -1006,8 +951,7 @@ bool cleanup(Fixture& fixture) noexcept {
     valid = d3dRefs == 0u && valid;
   }
   std::fprintf(stderr, "draw_parent_release refs=%lu\n",
-              static_cast<unsigned long>(
-                  valid ? 0u : std::max<ULONG>(1u, d3dRefs)));
+               static_cast<unsigned long>(valid ? 0u : std::max<ULONG>(1u, d3dRefs)));
   return valid;
 }
 
@@ -1027,23 +971,18 @@ int runDrawParentEconomy() {
   int tailDetailValue = 0;
   int completionWindowValue = 1;
   if (!envBounded("DXMT9_TEST_DRAW_PARENT_GROUPS", 512, 1, 8192, groups) ||
-      !envBounded("DXMT9_TEST_DRAW_PARENT_WARM_GROUPS", 8, 0, 128,
-                  warmGroups) ||
+      !envBounded("DXMT9_TEST_DRAW_PARENT_WARM_GROUPS", 8, 0, 128, warmGroups) ||
       !envBounded("DXMT9_TEST_DRAW_PARENT_TRACE", 0, 0, 1, traceValue) ||
-      !envBounded("DXMT9_TEST_DRAW_PARENT_GROUP_DETAIL", 0, 0, 1,
-                  groupDetailValue) ||
-      !envBounded("DXMT9_TEST_DRAW_PARENT_TAIL_DETAIL", 0, 0, 1,
-                  tailDetailValue) ||
-      !envBounded("DXMT9_TEST_DRAW_PARENT_COMPLETION_WINDOW", 1, 1, 64,
-                  completionWindowValue)) {
+      !envBounded("DXMT9_TEST_DRAW_PARENT_GROUP_DETAIL", 0, 0, 1, groupDetailValue) ||
+      !envBounded("DXMT9_TEST_DRAW_PARENT_TAIL_DETAIL", 0, 0, 1, tailDetailValue) ||
+      !envBounded("DXMT9_TEST_DRAW_PARENT_COMPLETION_WINDOW", 1, 1, 64, completionWindowValue)) {
     std::fprintf(stderr, "FAIL: invalid draw-parent environment bounds\n");
     return 1;
   }
   const bool trace = traceValue != 0;
   const bool groupDetail = groupDetailValue != 0;
   const bool tailDetail = tailDetailValue != 0;
-  const std::uint32_t completionWindow =
-      static_cast<std::uint32_t>(completionWindowValue);
+  const std::uint32_t completionWindow = static_cast<std::uint32_t>(completionWindowValue);
   if (completionWindow > 1u && (!groupDetail || !tailDetail)) {
     std::fprintf(stderr,
                  "FAIL: DXMT9_TEST_DRAW_PARENT_COMPLETION_WINDOW>1 "
@@ -1070,8 +1009,8 @@ int runDrawParentEconomy() {
                  "groups=%d warm_groups=%d iterations=%u trace=%d "
                  "group_detail=1 tail_detail=1 completion_window=%u "
                  "pid=%lu tid=%lu\n",
-                 arch, static_cast<unsigned long long>(qpcFrequency), groups,
-                 warmGroups, kIterations, trace ? 1 : 0, completionWindow,
+                 arch, static_cast<unsigned long long>(qpcFrequency), groups, warmGroups,
+                 kIterations, trace ? 1 : 0, completionWindow,
                  static_cast<unsigned long>(GetCurrentProcessId()),
                  static_cast<unsigned long>(GetCurrentThreadId()));
   } else if (tailDetail) {
@@ -1079,35 +1018,32 @@ int runDrawParentEconomy() {
                  "draw_parent_meta schema=3 arch=%s qpc_frequency=%llu "
                  "groups=%d warm_groups=%d iterations=%u trace=%d "
                  "group_detail=1 tail_detail=1 pid=%lu tid=%lu\n",
-                 arch, static_cast<unsigned long long>(qpcFrequency), groups,
-                 warmGroups, kIterations, trace ? 1 : 0,
-                 static_cast<unsigned long>(GetCurrentProcessId()),
+                 arch, static_cast<unsigned long long>(qpcFrequency), groups, warmGroups,
+                 kIterations, trace ? 1 : 0, static_cast<unsigned long>(GetCurrentProcessId()),
                  static_cast<unsigned long>(GetCurrentThreadId()));
   } else if (groupDetail) {
     std::fprintf(stderr,
                  "draw_parent_meta schema=2 arch=%s qpc_frequency=%llu "
                  "groups=%d warm_groups=%d iterations=%u trace=%d "
                  "group_detail=1 pid=%lu tid=%lu\n",
-                 arch, static_cast<unsigned long long>(qpcFrequency), groups,
-                 warmGroups, kIterations, trace ? 1 : 0,
-                 static_cast<unsigned long>(GetCurrentProcessId()),
+                 arch, static_cast<unsigned long long>(qpcFrequency), groups, warmGroups,
+                 kIterations, trace ? 1 : 0, static_cast<unsigned long>(GetCurrentProcessId()),
                  static_cast<unsigned long>(GetCurrentThreadId()));
   } else {
     std::fprintf(stderr,
                  "draw_parent_meta schema=1 arch=%s qpc_frequency=%llu "
                  "groups=%d warm_groups=%d iterations=%u trace=%d pid=%lu "
                  "tid=%lu\n",
-                 arch, static_cast<unsigned long long>(qpcFrequency), groups,
-                 warmGroups, kIterations, trace ? 1 : 0,
-                 static_cast<unsigned long>(GetCurrentProcessId()),
+                 arch, static_cast<unsigned long long>(qpcFrequency), groups, warmGroups,
+                 kIterations, trace ? 1 : 0, static_cast<unsigned long>(GetCurrentProcessId()),
                  static_cast<unsigned long>(GetCurrentThreadId()));
   }
   std::fflush(stderr);
 
   WindowFixture window{};
   Fixture fixture{};
-  if (!window.create() || !createDevice(window, fixture) ||
-      !createResources(fixture) || !inspectDrawPrimitiveBinding(fixture.device)) {
+  if (!window.create() || !createDevice(window, fixture) || !createResources(fixture) ||
+      !inspectDrawPrimitiveBinding(fixture.device)) {
     if (!cleanup(fixture)) std::fprintf(stderr, "FAIL: cleanup\n");
     return 1;
   }
@@ -1115,8 +1051,7 @@ int runDrawParentEconomy() {
   const std::size_t groupCountPerRow =
       static_cast<std::size_t>(warmGroups) + static_cast<std::size_t>(groups);
   const std::size_t rowCount = kCaseNames.size() * kPathNames.size();
-  const std::size_t groupSampleCapacity =
-      groupDetail ? rowCount * groupCountPerRow : 0u;
+  const std::size_t groupSampleCapacity = groupDetail ? rowCount * groupCountPerRow : 0u;
   GroupSample* groupSamples = nullptr;
   if (groupDetail) {
     groupSamples = new (std::nothrow) GroupSample[groupSampleCapacity];
@@ -1131,15 +1066,11 @@ int runDrawParentEconomy() {
   std::array<Row, 27u> rows{};
   std::size_t rowIndex = 0u;
   bool success = true;
-  for (std::size_t caseIndex = 0u;
-       caseIndex < kCaseNames.size() && success; ++caseIndex) {
+  for (std::size_t caseIndex = 0u; caseIndex < kCaseNames.size() && success; ++caseIndex) {
     for (const Path path : {Path::SettersOnly, Path::Primitive, Path::Indexed}) {
-      if (!runRow(fixture, static_cast<Case>(caseIndex), path, warmGroups,
-                  groups, emptyQpcTicks, trace, groupDetail, tailDetail,
-                  completionWindow,
-                  groupSamples,
-                  groupSampleCapacity, groupSampleCount, inputSnapshot,
-                  rows[rowIndex])) {
+      if (!runRow(fixture, static_cast<Case>(caseIndex), path, warmGroups, groups, emptyQpcTicks,
+                  trace, groupDetail, tailDetail, completionWindow, groupSamples,
+                  groupSampleCapacity, groupSampleCount, inputSnapshot, rows[rowIndex])) {
         success = false;
         break;
       }
@@ -1158,7 +1089,8 @@ int runDrawParentEconomy() {
     return 1;
   }
   if (groupDetail) printGroupSamples(groupSamples, groupSampleCount);
-  for (const Row& row : rows) printRow(row);
+  for (const Row& row : rows)
+    printRow(row);
   delete[] groupSamples;
   if (!cleanup(fixture)) return 1;
   if (completionWindow > 1u)

@@ -22,13 +22,14 @@ struct PeSemanticRetainedBinding {
 
 static_assert(std::is_trivially_copyable_v<PeSemanticRetainedBinding>);
 
-inline bool peSemanticCanReuseRetainedBinding(
-    bool writeAllowed, bool recording, const void* candidate,
-    const PeSemanticRetainedBinding& retained, const void* expectedOwner,
-    std::uint32_t expectedWireKind) noexcept {
+inline bool peSemanticCanReuseRetainedBinding(bool writeAllowed, bool recording,
+                                              const void* candidate,
+                                              const PeSemanticRetainedBinding& retained,
+                                              const void* expectedOwner,
+                                              std::uint32_t expectedWireKind) noexcept {
   return writeAllowed && !recording && candidate != nullptr &&
-      retained.publicIdentity == candidate &&
-      retained.ownerDevice == expectedOwner && retained.wire.valid(expectedWireKind);
+         retained.publicIdentity == candidate && retained.ownerDevice == expectedOwner &&
+         retained.wire.valid(expectedWireKind);
 }
 
 }  // namespace dxmt9::d3d9::pe

@@ -19,9 +19,8 @@ struct FormatMetalPolicy {
   WMTPixelFormat pixelFormat = WMTPixelFormatInvalid;
   WMTPixelFormat srgbPixelFormat = WMTPixelFormatInvalid;
   WMTTextureUsage usage = WMTTextureUsageUnknown;
-  WMTTextureSwizzleChannels shaderReadSwizzle{
-      WMTTextureSwizzleRed, WMTTextureSwizzleGreen,
-      WMTTextureSwizzleBlue, WMTTextureSwizzleAlpha};
+  WMTTextureSwizzleChannels shaderReadSwizzle{WMTTextureSwizzleRed, WMTTextureSwizzleGreen,
+                                              WMTTextureSwizzleBlue, WMTTextureSwizzleAlpha};
   bool needsShaderReadView = false;
   bool supportsSrgbView = false;
 };
@@ -37,8 +36,7 @@ WMTPixelFormat toSrgbPixelFormat(WMTPixelFormat format);
 // value. Preserve the logical D3D9 precision when its Metal backing differs
 // (notably DF24 -> Depth32Float). Convert only the constant factor; slope
 // scale already has matching semantics.
-float toMetalDepthBiasConstant(float normalizedBias,
-                               core::Format logicalDepthFormat,
+float toMetalDepthBiasConstant(float normalizedBias, core::Format logicalDepthFormat,
                                WMTPixelFormat metalDepthFormat);
 
 bool formatHasStencilAspect(core::Format format);

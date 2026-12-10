@@ -28,11 +28,8 @@ public:
   DirectWireSlab& operator=(const DirectWireSlab&) = delete;
   DirectWireSlab(DirectWireSlab&& other) noexcept;
   DirectWireSlab& operator=(DirectWireSlab&& other) noexcept;
-  static DirectWireSlab adoptExternal(std::byte* data,
-                                      std::size_t size,
-                                      std::size_t capacity,
-                                      std::size_t slotId,
-                                      ExternalReleaseFn releaseFn,
+  static DirectWireSlab adoptExternal(std::byte* data, std::size_t size, std::size_t capacity,
+                                      std::size_t slotId, ExternalReleaseFn releaseFn,
                                       void* releaseCtx,
                                       std::shared_ptr<void> lifetimeOwner) noexcept;
   std::byte* data() noexcept { return data_; }
@@ -62,7 +59,7 @@ enum class SlabAcquireStatus { Acquired, InvalidSize, Exhausted, AllocationFaile
 
 class DirectWireSlabPool {
 public:
-  static constexpr std::size_t kDefaultSlabCount = 32; // kCommandChunkCount
+  static constexpr std::size_t kDefaultSlabCount = 32;  // kCommandChunkCount
   explicit DirectWireSlabPool(std::size_t count = kDefaultSlabCount);
   ~DirectWireSlabPool();
   DirectWireSlabPool(const DirectWireSlabPool&) = delete;
@@ -102,6 +99,7 @@ public:
   DirectWireOwner(DirectWireOwner&& other) noexcept;
   DirectWireOwner& operator=(DirectWireOwner&& other) noexcept;
   void reset() noexcept;
+
 private:
   void* token_ = nullptr;
   Release release_ = nullptr;
@@ -202,8 +200,7 @@ struct ValidatedWireChunk {
   bool hasPresent = false, hasReadback = false;
   std::uint32_t recordCount = 0, handleCount = 0;
   using DeferredValidateFn = bool (*)(
-      std::span<const std::byte> slab, std::uint32_t recordCount,
-      std::uint32_t handleCount,
+      std::span<const std::byte> slab, std::uint32_t recordCount, std::uint32_t handleCount,
       const D9CCommandChunkProducerIdentity& producerIdentity) noexcept;
   bool sectionsValidated = true;
   D9CCommandChunkProducerIdentity producerIdentity{};
@@ -220,4 +217,4 @@ struct ChunkLookaheadView {
   bool hasReadback = false;
 };
 
-} // namespace dxmt9::direct_wire
+}  // namespace dxmt9::direct_wire

@@ -7,12 +7,16 @@ struct ParityVertex {
   float u, v;
 };
 
-std::vector<ParityVertex> parityVertices(float l, float t, float r, float b,
-                                        bool programmable, bool fan) {
+std::vector<ParityVertex> parityVertices(float l, float t, float r, float b, bool programmable,
+                                         bool fan) {
   auto vertex = [=](float x, float y, float u, float v) {
     return ParityVertex{programmable ? x / 32.0f - 1.0f : x,
                         programmable ? 1.0f - y / 32.0f : y,
-                        0, 1, 0xff00ff00u, u, v};
+                        0,
+                        1,
+                        0xff00ff00u,
+                        u,
+                        v};
   };
   const auto a = vertex(l, t, 0, 0), c = vertex(r, b, 1, 1);
   const auto d = vertex(l, b, 0, 1), e = vertex(r, t, 1, 0);
@@ -24,10 +28,12 @@ void parityCheck(bool condition, const char* message) {
   if (!condition) fail(message);
 }
 
-
-
 struct ParityWire {
-  struct Section { u16 kind, size; u32 count; std::vector<std::byte> bytes; };
+  struct Section {
+    u16 kind, size;
+    u32 count;
+    std::vector<std::byte> bytes;
+  };
   D9CDevice* device;
   std::vector<D9CCommandChunkWireHandleEntry> handles;
   std::vector<Section> sections;
@@ -35,13 +41,15 @@ struct ParityWire {
   std::vector<std::byte> arena;
   u32 firstHandle = 0;
 
-  template<class T> u32 handle(T* object, u32 kind) {
+  template <class T>
+  u32 handle(T* object, u32 kind) {
     parityCheck(object != nullptr, "missing wire resource");
     const auto index = static_cast<u32>(handles.size());
     handles.push_back({kind, object->wireIdentity.generation, object->wireIdentity.objectId});
     return index;
   }
-  template<class T> void section(u16 kind, const T& value) {
+  template <class T>
+  void section(u16 kind, const T& value) {
     Section section{kind, sizeof(T), 1, {}};
     auto bytes = std::as_bytes(std::span(&value, 1));
     section.bytes.assign(bytes.begin(), bytes.end());
@@ -51,9 +59,8 @@ struct ParityWire {
     sections.push_back({kind, 1, static_cast<u32>(bytes.size()), {bytes.begin(), bytes.end()}});
   }
   void submit(u16 opcode, std::span<const std::byte> payload) {
-    records.push_back({opcode, 0, static_cast<u32>(arena.size()),
-        static_cast<u32>(payload.size()), firstHandle,
-        static_cast<u32>(handles.size()) - firstHandle, 0, 0});
+    records.push_back({opcode, 0, static_cast<u32>(arena.size()), static_cast<u32>(payload.size()),
+                       firstHandle, static_cast<u32>(handles.size()) - firstHandle, 0, 0});
     firstHandle = handles.size();
     arena.insert(arena.end(), payload.begin(), payload.end());
   }
@@ -71,9 +78,11 @@ struct ParityWire {
     header.payloadArenaSize = arena.size();
     std::vector<std::byte> bytes(header.payloadArenaOffset + arena.size());
     std::memcpy(bytes.data(), &header, sizeof(header));
-    std::memcpy(bytes.data() + header.recordTableOffset, records.data(), records.size() * sizeof(records[0]));
+    std::memcpy(bytes.data() + header.recordTableOffset, records.data(),
+                records.size() * sizeof(records[0]));
     if (!handles.empty())
-      std::memcpy(bytes.data() + header.handleTableOffset, handles.data(), handles.size() * sizeof(handles[0]));
+      std::memcpy(bytes.data() + header.handleTableOffset, handles.data(),
+                  handles.size() * sizeof(handles[0]));
     std::memcpy(bytes.data() + header.payloadArenaOffset, arena.data(), arena.size());
     auto address = reinterpret_cast<std::uintptr_t>(bytes.data());
     D9CCommandChunk chunk{};
@@ -88,21 +97,24 @@ struct ParityWire {
     arena.clear();
     handles.clear();
   }
-  template<class T> void fixed(u16 opcode, const T& value) {
+  template <class T>
+  void fixed(u16 opcode, const T& value) {
     submit(opcode, std::as_bytes(std::span(&value, 1)));
   }
-  void state(u16 opcode = D9C_COMMAND_RECORD_APPLY_STATE,
-             D9CCommandChunkWireDrawHeader draw = {}) {
-    std::sort(sections.begin(), sections.end(), [](const auto& a, const auto& b) { return a.kind < b.kind; });
+  void state(u16 opcode = D9C_COMMAND_RECORD_APPLY_STATE, D9CCommandChunkWireDrawHeader draw = {}) {
+    std::sort(sections.begin(), sections.end(),
+              [](const auto& a, const auto& b) { return a.kind < b.kind; });
     draw.sectionCount = sections.size();
     draw.sectionTableOffset = sizeof(draw);
-    draw.sectionPayloadOffset = sizeof(draw) + sections.size() * sizeof(D9CCommandChunkWireSectionDesc);
+    draw.sectionPayloadOffset =
+        sizeof(draw) + sections.size() * sizeof(D9CCommandChunkWireSectionDesc);
     std::vector<std::byte> bytes(draw.sectionPayloadOffset);
     std::memcpy(bytes.data(), &draw, sizeof(draw));
     for (size_t i = 0; i < sections.size(); ++i) {
       const auto& section = sections[i];
       D9CCommandChunkWireSectionDesc desc{section.kind, section.size, section.count,
-          static_cast<u32>(bytes.size()), static_cast<u32>(section.bytes.size())};
+                                          static_cast<u32>(bytes.size()),
+                                          static_cast<u32>(section.bytes.size())};
       std::memcpy(bytes.data() + sizeof(draw) + i * sizeof(desc), &desc, sizeof(desc));
       bytes.insert(bytes.end(), section.bytes.begin(), section.bytes.end());
     }
@@ -115,16 +127,21 @@ void runDirectWire(const CorpusTest& test) {
   // Deliberately narrow registration: never turn an unimplemented legacy draw
   // helper into a passing clear-only test. Extend this adapter with each new
   // representative fixture rather than silently skipping its effects.
-  parityCheck(!test.drawDxmt9VsColorTriangle && !test.drawDxmt9VsIndexedColorTriangle &&
-      !test.drawDxmt9VsIndexedUpColorTriangle && !test.drawDxmt9VsMultistreamColorTriangle &&
-      !test.drawDxmt9FfpThenVsColorTriangle && !test.drawDxmt9VsColorTriangleThenFfp &&
-      test.renderTargetSetups.empty() && !test.clearDepth && test.transformSetups.empty() &&
-      test.textureTransformSetups.empty() && test.textureUpdates.empty() &&
-      test.textureMipGenerations.empty() && test.textureLods.empty(),
+  parityCheck(
+      !test.drawDxmt9VsColorTriangle && !test.drawDxmt9VsIndexedColorTriangle &&
+          !test.drawDxmt9VsIndexedUpColorTriangle && !test.drawDxmt9VsMultistreamColorTriangle &&
+          !test.drawDxmt9FfpThenVsColorTriangle && !test.drawDxmt9VsColorTriangleThenFfp &&
+          test.renderTargetSetups.empty() && !test.clearDepth && test.transformSetups.empty() &&
+          test.textureTransformSetups.empty() && test.textureUpdates.empty() &&
+          test.textureMipGenerations.empty() && test.textureLods.empty(),
       "fixture uses an unsupported direct parity operation");
-  const D9CPresentParams params{.backBufferWidth = 64, .backBufferHeight = 64,
-      .backBufferFormat = 21, .backBufferCount = 1, .swapEffect = 1,
-      .windowed = 1, .presentationInterval = 0x80000000u};
+  const D9CPresentParams params{.backBufferWidth = 64,
+                                .backBufferHeight = 64,
+                                .backBufferFormat = 21,
+                                .backBufferCount = 1,
+                                .swapEffect = 1,
+                                .windowed = 1,
+                                .presentationInterval = 0x80000000u};
   auto factory = dxmt9c_factory_create();
   parityCheck(factory != nullptr, "parity factory creation failed");
   auto device = dxmt9c_factory_create_device(factory, 0, &params, 0, nullptr);
@@ -151,7 +168,8 @@ void runDirectWire(const CorpusTest& test) {
     wire.section(9, D9CViewport{v.x, v.y, v.width, v.height, v.minZ, v.maxZ});
     wire.state();
   }
-  for (const auto& state : test.renderStateSetups) renderState(state.state, state.value);
+  for (const auto& state : test.renderStateSetups)
+    renderState(state.state, state.value);
   if (test.zEnable) renderState(RS_Z_ENABLE, *test.zEnable);
   if (test.cullMode) renderState(RS_CULL_MODE, *test.cullMode);
   if (test.colorWriteMask) renderState(RS_COLOR_WRITE_ENABLE, *test.colorWriteMask);
@@ -161,8 +179,8 @@ void runDirectWire(const CorpusTest& test) {
     std::vector<u32> words(section->bytecode.size() / 4);
     std::memcpy(words.data(), section->bytecode.data(), section->bytecode.size());
     auto object = section->kind == ShaderSection::Kind::Vertex
-        ? dxmt9c_device_create_vertex_shader(device, words.data())
-        : dxmt9c_device_create_pixel_shader(device, words.data());
+                      ? dxmt9c_device_create_vertex_shader(device, words.data())
+                      : dxmt9c_device_create_pixel_shader(device, words.data());
     parityCheck(object != nullptr, "parity shader creation failed");
     shaders.push_back(object);
     return object;
@@ -170,14 +188,18 @@ void runDirectWire(const CorpusTest& test) {
   auto vertexShader = shader(test.vertexShader), pixelShader = shader(test.pixelShader);
   auto bindShader = [&](bool vs, D9CShader* object) {
     // valid=0 leaves a slot unchanged; explicit FFP unbinding is valid + null.
-    wire.section(4, D9CCommandChunkWireShaderBinding{vs ? 0u : 1u, 1u,
-        object ? wire.handle(object, 3) : D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX, 0});
+    wire.section(4, D9CCommandChunkWireShaderBinding{
+                        vs ? 0u : 1u, 1u,
+                        object ? wire.handle(object, 3) : D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX, 0});
     wire.state();
   };
   bindShader(true, vertexShader);
   bindShader(false, pixelShader);
   auto constant = [&](bool vs, u32 index, const std::array<float, 4>& values) {
-    struct Payload { D9CCommandChunkWireSetConst range; std::array<float, 4> value; };
+    struct Payload {
+      D9CCommandChunkWireSetConst range;
+      std::array<float, 4> value;
+    };
     wire.fixed(vs ? 14 : 17, Payload{{index, 1}, values});
   };
   for (const auto& value : test.shaderFloatConsts)
@@ -189,7 +211,7 @@ void runDirectWire(const CorpusTest& test) {
                 "direct parity texture format not implemented");
     const auto& level = setup.levels.front();
     auto texture = dxmt9c_device_create_texture(device, level.width, level.height,
-        setup.levels.size(), 0, 21, 1);
+                                                setup.levels.size(), 0, 21, 1);
     parityCheck(texture != nullptr, "parity texture creation failed");
     textures.push_back(texture);
     textureIds[setup.id] = texture;
@@ -201,7 +223,8 @@ void runDirectWire(const CorpusTest& test) {
       for (u32 y = 0; y < data.height; ++y)
         std::memcpy(static_cast<u8*>(lock.bits) + y * lock.pitch,
                     data.texels.data() + y * data.width, data.width * 4);
-      parityCheck(dxmt9c_texture_unlock_rect(texture, mip) == D3D_OK, "parity texture unlock failed");
+      parityCheck(dxmt9c_texture_unlock_rect(texture, mip) == D3D_OK,
+                  "parity texture unlock failed");
     }
   }
   for (const auto& binding : test.textureBinds) {
@@ -209,34 +232,40 @@ void runDirectWire(const CorpusTest& test) {
     wire.section(2, D9CCommandChunkWireTextureBinding{binding.stage, 1, wire.handle(object, 0), 0});
     wire.state();
   }
-  for (const auto& setup : test.samplerSetups) for (auto [state, value] : setup.states) {
-    wire.section(14, D9CDrawPacketSamplerState{setup.stage, state, value});
-    wire.state();
-  }
-  for (const auto& setup : test.textureStageSetups) for (auto [state, value] : setup.states) {
-    wire.section(13, D9CDrawPacketTextureStageState{setup.stage, state, value});
-    wire.state();
-  }
+  for (const auto& setup : test.samplerSetups)
+    for (auto [state, value] : setup.states) {
+      wire.section(14, D9CDrawPacketSamplerState{setup.stage, state, value});
+      wire.state();
+    }
+  for (const auto& setup : test.textureStageSetups)
+    for (auto [state, value] : setup.states) {
+      wire.section(13, D9CDrawPacketTextureStageState{setup.stage, state, value});
+      wire.state();
+    }
   std::optional<D9CRect> activeScissor;
   auto clear = [&](ColorRGBA color) {
     const auto bgra = toBGRA(color);
-    const u32 argb = u32(bgra[0]) | (u32(bgra[1]) << 8) | (u32(bgra[2]) << 16) | (u32(bgra[3]) << 24);
-    const D9CCommandChunkWireClear header{1, argb, 1, 0, activeScissor ? 1u : 0u,
-        sizeof(D9CCommandChunkWireClear)};
+    const u32 argb =
+        u32(bgra[0]) | (u32(bgra[1]) << 8) | (u32(bgra[2]) << 16) | (u32(bgra[3]) << 24);
+    const D9CCommandChunkWireClear header{
+        1, argb, 1, 0, activeScissor ? 1u : 0u, sizeof(D9CCommandChunkWireClear)};
     if (activeScissor) {
       // Sequence clears explicitly use the active rectangle; D3D9 Clear itself
       // ignores draw scissor state, so it must travel as a trailing clearRect.
-      struct Payload { D9CCommandChunkWireClear clear; D9CRect rect; };
+      struct Payload {
+        D9CCommandChunkWireClear clear;
+        D9CRect rect;
+      };
       wire.fixed(20, Payload{header, *activeScissor});
-    } else wire.fixed(20, header);
+    } else
+      wire.fixed(20, header);
   };
   clear(test.clearColor.value_or(ColorRGBA{0, 0, 0, 1}));
   bool vs = vertexShader != nullptr;
-  const D9CVertexElement elements[] = {
-      {0, 0, kDeclTypeFloat4, 0, kDeclUsagePosition, 0},
-      {0, 16, kDeclTypeD3DColor, 0, kDeclUsageColor, 0},
-      {0, 20, 1, 0, 5, 0},
-      {0xff, 0, 17, 0, 0, 0}};
+  const D9CVertexElement elements[] = {{0, 0, kDeclTypeFloat4, 0, kDeclUsagePosition, 0},
+                                       {0, 16, kDeclTypeD3DColor, 0, kDeclUsageColor, 0},
+                                       {0, 20, 1, 0, 5, 0},
+                                       {0xff, 0, 17, 0, 0, 0}};
   auto declaration = dxmt9c_device_create_vertex_declaration(device, elements);
   parityCheck(declaration != nullptr, "parity declaration creation failed");
   std::vector<D9CBuffer*> buffers;
@@ -244,22 +273,26 @@ void runDirectWire(const CorpusTest& test) {
     parityCheck(mode == "fan" || mode == "up" || mode == "bound" || mode == "indexed",
                 "unknown direct draw mode");
     auto vertices = parityVertices(l, t, r, b, vs, mode == "fan");
-    wire.section(5, D9CCommandChunkWireVertexInput{1, vs ? 1u : 0u,
-        fvf ? fvf : (vs ? kFvfXyzw : kFvfXyzrhw) | kFvfDiffuse | kFvfTex1,
-        vs ? wire.handle(declaration, 4) : D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX});
+    wire.section(
+        5, D9CCommandChunkWireVertexInput{
+               1, vs ? 1u : 0u, fvf ? fvf : (vs ? kFvfXyzw : kFvfXyzrhw) | kFvfDiffuse | kFvfTex1,
+               vs ? wire.handle(declaration, 4) : D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX});
     D9CCommandChunkWireDrawHeader header{};
     header.primitiveType = mode == "fan" ? 6 : 4;
     header.primitiveCount = 2;
     u16 opcode = 3;
     if (mode == "bound") {
-      auto buffer = dxmt9c_device_create_vertex_buffer(device, vertices.size() * sizeof(ParityVertex), 0, 0, 0);
+      auto buffer = dxmt9c_device_create_vertex_buffer(
+          device, vertices.size() * sizeof(ParityVertex), 0, 0, 0);
       parityCheck(buffer != nullptr, "parity vertex buffer creation failed");
       buffers.push_back(buffer);
       void* mapped = nullptr;
-      parityCheck(dxmt9c_buffer_lock(buffer, 0, 0, &mapped, 0) == D3D_OK, "parity buffer lock failed");
+      parityCheck(dxmt9c_buffer_lock(buffer, 0, 0, &mapped, 0) == D3D_OK,
+                  "parity buffer lock failed");
       std::memcpy(mapped, vertices.data(), vertices.size() * sizeof(ParityVertex));
       parityCheck(dxmt9c_buffer_unlock(buffer) == D3D_OK, "parity buffer unlock failed");
-      wire.section(3, D9CCommandChunkWireStreamBinding{0, 1, wire.handle(buffer, 2), 0, sizeof(ParityVertex), 1, 0});
+      wire.section(3, D9CCommandChunkWireStreamBinding{0, 1, wire.handle(buffer, 2), 0,
+                                                       sizeof(ParityVertex), 1, 0});
       opcode = 1;
     } else {
       header.stride = sizeof(ParityVertex);
@@ -276,7 +309,8 @@ void runDirectWire(const CorpusTest& test) {
   };
   if (test.drawQuad || test.drawDxmt9SolidQuad) draw("up", 0, 0, 64, 64);
   if (test.drawDxmt9TexturedQuad) draw("up", 0, 0, 64, 64);
-  for (const auto& rect : test.solidRectDraws) draw("up", rect.left, rect.top, rect.right, rect.bottom);
+  for (const auto& rect : test.solidRectDraws)
+    draw("up", rect.left, rect.top, rect.right, rect.bottom);
   for (const auto& command : test.sequenceCommands) {
     std::istringstream in(command);
     std::string op;
@@ -311,17 +345,18 @@ void runDirectWire(const CorpusTest& test) {
       float l, t, r, b;
       in >> mode >> l >> t >> r >> b;
       draw(mode, l, t, r, b);
-    } else fail("unknown direct sequence command");
+    } else
+      fail("unknown direct sequence command");
     parityCheck(!in.fail(), "malformed direct sequence command");
   }
   wire.commit();
   parityCheck(dxmt9::d3d9::drainDirectQueue(device), "direct lane drain failed");
   const auto progress = upper->directEncodeQueue()->progress();
   // encodedOrdinal is the existing cold progress counter (not encodedItems).
-  parityCheck(device->directWireEnabled &&
-              progress.encodedOrdinal > 0 && !progress.failStop &&
-              progress.encodedOrdinal == progress.lastAdmittedOrdinal &&
-              progress.completedSeqId == progress.lastAdmittedSeqId && progress.completedSeqId > 0,
+  parityCheck(device->directWireEnabled && progress.encodedOrdinal > 0 && !progress.failStop &&
+                  progress.encodedOrdinal == progress.lastAdmittedOrdinal &&
+                  progress.completedSeqId == progress.lastAdmittedSeqId &&
+                  progress.completedSeqId > 0,
               "direct lane coverage assertion failed");
   dxmt9::core::ReadbackDesc readback{};
   readback.source = rt->obj->handle();
@@ -334,22 +369,27 @@ void runDirectWire(const CorpusTest& test) {
     std::array<u8, 4> actual{};
     std::memcpy(actual.data(), pixels.bytes.data() + offset, 4);
     if (probe.acceptAnyNonClear) {
-      parityCheck(actual != toBGRA(test.clearColor.value_or(ColorRGBA{0, 0, 0, 1})), "direct probe-completed failed");
-    } else for (size_t i = 0; i < 4; ++i) {
-      if (static_cast<u32>(std::abs(int(actual[i]) - int(probe.expected[i]))) > probe.tolerance) {
-        std::ostringstream message;
-        message << test.path << ": direct probe (" << probe.x << ", " << probe.y
-                << ") channel " << i << " expected " << unsigned(probe.expected[i])
-                << " got " << unsigned(actual[i]);
-        fail(message.str());
+      parityCheck(actual != toBGRA(test.clearColor.value_or(ColorRGBA{0, 0, 0, 1})),
+                  "direct probe-completed failed");
+    } else
+      for (size_t i = 0; i < 4; ++i) {
+        if (static_cast<u32>(std::abs(int(actual[i]) - int(probe.expected[i]))) > probe.tolerance) {
+          std::ostringstream message;
+          message << test.path << ": direct probe (" << probe.x << ", " << probe.y << ") channel "
+                  << i << " expected " << unsigned(probe.expected[i]) << " got "
+                  << unsigned(actual[i]);
+          fail(message.str());
+        }
       }
-    }
   }
   std::cout << "direct-wire coverage: enabled=1 replayOffload=null encodedOrdinal="
             << progress.encodedOrdinal << " probes=" << test.probes.size() << '\n';
-  for (auto buffer : buffers) dxmt9c_buffer_release(buffer);
-  for (auto texture : textures) dxmt9c_texture_release(texture);
-  for (auto object : shaders) dxmt9c_shader_release(object);
+  for (auto buffer : buffers)
+    dxmt9c_buffer_release(buffer);
+  for (auto texture : textures)
+    dxmt9c_texture_release(texture);
+  for (auto object : shaders)
+    dxmt9c_shader_release(object);
   dxmt9c_vdecl_release(declaration);
   dxmt9c_surface_release(rt);
   dxmt9c_device_release(device);

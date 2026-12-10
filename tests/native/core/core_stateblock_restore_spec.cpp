@@ -32,11 +32,8 @@ std::shared_ptr<Device> makeDevice() {
   return device;
 }
 
-std::shared_ptr<Texture> makeTexture(
-    const std::shared_ptr<Device>& device,
-    u32 width,
-    u32 height,
-    TextureType type = TextureType::TwoD) {
+std::shared_ptr<Texture> makeTexture(const std::shared_ptr<Device>& device, u32 width, u32 height,
+                                     TextureType type = TextureType::TwoD) {
   auto texture = device->createTexture(TextureDesc{
       .width = width,
       .height = height,
@@ -51,11 +48,9 @@ std::shared_ptr<Texture> makeTexture(
   return texture;
 }
 
-std::shared_ptr<Surface> makeRenderTarget(
-    const std::shared_ptr<Device>& device,
-    u32 width,
-    u32 height,
-    MultiSampleType samples = MultiSampleType::None) {
+std::shared_ptr<Surface> makeRenderTarget(const std::shared_ptr<Device>& device, u32 width,
+                                          u32 height,
+                                          MultiSampleType samples = MultiSampleType::None) {
   auto surface = device->createSurface(SurfaceDesc{
       .width = width,
       .height = height,
@@ -70,11 +65,9 @@ std::shared_ptr<Surface> makeRenderTarget(
   return surface;
 }
 
-std::shared_ptr<Surface> makeDepthStencil(
-    const std::shared_ptr<Device>& device,
-    u32 width,
-    u32 height,
-    MultiSampleType samples = MultiSampleType::None) {
+std::shared_ptr<Surface> makeDepthStencil(const std::shared_ptr<Device>& device, u32 width,
+                                          u32 height,
+                                          MultiSampleType samples = MultiSampleType::None) {
   auto surface = device->createSurface(SurfaceDesc{
       .width = width,
       .height = height,
@@ -110,51 +103,41 @@ void testAllStateBlockRestoresTextureSamplerTssAndRenderTargets() {
 
   checkEq(device->setTexture(0, texture0), D3D_OK, "set snapshot texture 0");
   checkEq(device->setTexture(7, texture7), D3D_OK, "set snapshot texture 7");
-  checkEq(device->setTextureStageState(0, TSS_COLOR_OP,
-                                       static_cast<u32>(TextureOp::SelectArg2)),
+  checkEq(device->setTextureStageState(0, TSS_COLOR_OP, static_cast<u32>(TextureOp::SelectArg2)),
           D3D_OK, "set snapshot TSS stage 0");
-  checkEq(device->setTextureStageState(7, TSS_TEXCOORD_INDEX, 13u),
-          D3D_OK, "set snapshot TSS stage 7");
-  checkEq(device->setSamplerState(0, SAMP_ADDRESS_U, 3u),
-          D3D_OK, "set snapshot sampler 0");
-  checkEq(device->setSamplerState(15, SAMP_MAX_ANISOTROPY, 12u),
-          D3D_OK, "set snapshot sampler 15");
+  checkEq(device->setTextureStageState(7, TSS_TEXCOORD_INDEX, 13u), D3D_OK,
+          "set snapshot TSS stage 7");
+  checkEq(device->setSamplerState(0, SAMP_ADDRESS_U, 3u), D3D_OK, "set snapshot sampler 0");
+  checkEq(device->setSamplerState(15, SAMP_MAX_ANISOTROPY, 12u), D3D_OK, "set snapshot sampler 15");
   checkEq(device->setRenderTarget(0, rt0), D3D_OK, "set snapshot RT0");
   checkEq(device->setRenderTarget(2, rt2), D3D_OK, "set snapshot RT2");
   checkEq(device->setDepthStencilSurface(depth), D3D_OK, "set snapshot DS");
-  checkEq(device->setStreamSourceFreq(0, kStreamSourceIndexedData | 3u),
-          D3D_OK, "set snapshot stream0 instance count");
-  checkEq(device->setStreamSourceFreq(1, kStreamSourceInstanceData | 2u),
-          D3D_OK, "set snapshot stream1 instance divisor");
+  checkEq(device->setStreamSourceFreq(0, kStreamSourceIndexedData | 3u), D3D_OK,
+          "set snapshot stream0 instance count");
+  checkEq(device->setStreamSourceFreq(1, kStreamSourceInstanceData | 2u), D3D_OK,
+          "set snapshot stream1 instance divisor");
 
   auto block = device->createStateBlock(StateBlockType::All);
   check(block != nullptr, "all stateblock capture");
 
   checkEq(device->setTexture(0, replacementTexture), D3D_OK, "mutate texture 0");
   checkEq(device->setTexture(7, nullptr), D3D_OK, "mutate texture 7");
-  checkEq(device->setTextureStageState(0, TSS_COLOR_OP,
-                                       static_cast<u32>(TextureOp::Modulate4x)),
+  checkEq(device->setTextureStageState(0, TSS_COLOR_OP, static_cast<u32>(TextureOp::Modulate4x)),
           D3D_OK, "mutate TSS stage 0");
-  checkEq(device->setTextureStageState(7, TSS_TEXCOORD_INDEX, 2u),
-          D3D_OK, "mutate TSS stage 7");
-  checkEq(device->setSamplerState(0, SAMP_ADDRESS_U, 1u),
-          D3D_OK, "mutate sampler 0");
-  checkEq(device->setSamplerState(15, SAMP_MAX_ANISOTROPY, 1u),
-          D3D_OK, "mutate sampler 15");
+  checkEq(device->setTextureStageState(7, TSS_TEXCOORD_INDEX, 2u), D3D_OK, "mutate TSS stage 7");
+  checkEq(device->setSamplerState(0, SAMP_ADDRESS_U, 1u), D3D_OK, "mutate sampler 0");
+  checkEq(device->setSamplerState(15, SAMP_MAX_ANISOTROPY, 1u), D3D_OK, "mutate sampler 15");
   checkEq(device->setRenderTarget(0, replacementRt), D3D_OK, "mutate RT0");
   checkEq(device->setRenderTarget(2, nullptr), D3D_OK, "mutate RT2");
   checkEq(device->setDepthStencilSurface(replacementDepth), D3D_OK, "mutate DS");
-  checkEq(device->setStreamSourceFreq(0, 1u), D3D_OK,
-          "mutate stream0 instance count");
-  checkEq(device->setStreamSourceFreq(1, 1u), D3D_OK,
-          "mutate stream1 instance divisor");
+  checkEq(device->setStreamSourceFreq(0, 1u), D3D_OK, "mutate stream0 instance count");
+  checkEq(device->setStreamSourceFreq(1, 1u), D3D_OK, "mutate stream1 instance divisor");
 
   checkEq(device->applyStateBlock(*block), D3D_OK, "apply all stateblock");
   const auto& state = device->state();
   check(state.textures[0] == texture0, "all stateblock restores texture slot 0");
   check(state.textures[7] == texture7, "all stateblock restores texture slot 7");
-  checkEq(device->getTextureStageState(0, TSS_COLOR_OP),
-          static_cast<u32>(TextureOp::SelectArg2),
+  checkEq(device->getTextureStageState(0, TSS_COLOR_OP), static_cast<u32>(TextureOp::SelectArg2),
           "all stateblock restores TSS stage 0 value");
   checkEq(device->getTextureStageState(7, TSS_TEXCOORD_INDEX), 13u,
           "all stateblock restores high-stage TSS value");
@@ -166,8 +149,7 @@ void testAllStateBlockRestoresTextureSamplerTssAndRenderTargets() {
           "all stateblock restores RT0 handle/level/sample payload");
   checkEq(state.renderTargets[2], attachmentOf(rt2),
           "all stateblock restores sparse RT2 handle/level/sample payload");
-  checkEq(state.depthStencil, attachmentOf(depth),
-          "all stateblock restores depth-stencil payload");
+  checkEq(state.depthStencil, attachmentOf(depth), "all stateblock restores depth-stencil payload");
   checkEq(state.streamFrequencies[0], kStreamSourceIndexedData | 3u,
           "all stateblock restores stream0 instance count");
   checkEq(state.streamFrequencies[1], kStreamSourceInstanceData | 2u,
@@ -265,16 +247,12 @@ void testRecordedDeltaStateBlockCapturesShaderConstantPayloads() {
             "recorded stateblock captures full VS float constant register");
   checkNear(state.vsConst.float4[6][0], 41.0f, 1.0e-6f,
             "recorded stateblock leaves unrecorded VS float register alone");
-  checkEq(state.vsConst.int4[2][2], -303,
-          "recorded stateblock captures current VS int constant");
-  checkEq(state.vsConst.bools[3], true,
-          "recorded stateblock captures current VS bool constant");
+  checkEq(state.vsConst.int4[2][2], -303, "recorded stateblock captures current VS int constant");
+  checkEq(state.vsConst.bools[3], true, "recorded stateblock captures current VS bool constant");
   checkNear(state.psConst.float4[4][2], 33.0f, 1.0e-6f,
             "recorded stateblock captures current PS float constant");
-  checkEq(state.psConst.int4[1][3], 504,
-          "recorded stateblock captures current PS int constant");
-  checkEq(state.psConst.bools[5], false,
-          "recorded stateblock captures false PS bool constant");
+  checkEq(state.psConst.int4[1][3], 504, "recorded stateblock captures current PS int constant");
+  checkEq(state.psConst.bools[5], false, "recorded stateblock captures false PS bool constant");
   checkEq(state.psConst.bools[7], false,
           "recorded stateblock leaves unrecorded PS bool register alone");
 }
@@ -334,16 +312,12 @@ void testRecordedCaptureKeepsFixedQualifiedTrackedSet() {
   block.apply(*device);
 
   const auto& state = device->state();
-  checkEq(state.renderStates.valueOr(7u, 0u), 21u,
-          "Capture refreshes tracked render key");
-  checkEq(state.renderStates.valueOr(8u, 0u), 310u,
-          "Capture never enlarges render tracked set");
-  checkEq(state.textureStageStates[0].valueOr(7u, 0u), 22u,
-          "Capture refreshes tracked TSS key");
+  checkEq(state.renderStates.valueOr(7u, 0u), 21u, "Capture refreshes tracked render key");
+  checkEq(state.renderStates.valueOr(8u, 0u), 310u, "Capture never enlarges render tracked set");
+  checkEq(state.textureStageStates[0].valueOr(7u, 0u), 22u, "Capture refreshes tracked TSS key");
   checkEq(state.textureStageStates[1].valueOr(7u, 0u), 320u,
           "Capture never enlarges TSS tracked set");
-  checkEq(state.samplerStates[0].valueOr(7u, 0u), 23u,
-          "Capture refreshes tracked sampler key");
+  checkEq(state.samplerStates[0].valueOr(7u, 0u), 23u, "Capture refreshes tracked sampler key");
   checkEq(state.samplerStates[1].valueOr(7u, 0u), 330u,
           "Capture never enlarges sampler tracked set");
   checkEq(state.transforms.valueOr(2u, Matrix4x4{}), scale(24.0f),

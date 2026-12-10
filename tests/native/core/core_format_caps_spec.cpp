@@ -25,12 +25,12 @@ void testFormatAndCaps() {
   const auto* dxt1 = findFormatInfo(Format::DXT1);
   check(dxt1 != nullptr, "DXT1 format info missing");
   checkEq(dxt1->backendFormat, BackendPixelFormat::BC1_RGBA, "DXT1 backend format");
-  checkEq(dxmt9::convert::toPixelFormat(Format::DXT1, BackendLimits{}),
-          WMTPixelFormatBC1_RGBA, "DXT1 WMT format");
-  checkEq(dxmt9::convert::toCullMode(static_cast<u32>(CullMode::Cw)),
-          WMTCullModeFront, "D3DCULL_CW culls clockwise front faces");
-  checkEq(dxmt9::convert::toCullMode(static_cast<u32>(CullMode::Ccw)),
-          WMTCullModeBack, "D3DCULL_CCW culls counter-clockwise back faces");
+  checkEq(dxmt9::convert::toPixelFormat(Format::DXT1, BackendLimits{}), WMTPixelFormatBC1_RGBA,
+          "DXT1 WMT format");
+  checkEq(dxmt9::convert::toCullMode(static_cast<u32>(CullMode::Cw)), WMTCullModeFront,
+          "D3DCULL_CW culls clockwise front faces");
+  checkEq(dxmt9::convert::toCullMode(static_cast<u32>(CullMode::Ccw)), WMTCullModeBack,
+          "D3DCULL_CCW culls counter-clockwise back faces");
 
   BackendLimits limits{};
   limits.maxTextureSize = 4096;
@@ -46,10 +46,10 @@ void testFormatAndCaps() {
   checkEq(factory.caps(0).numSimultaneousRTs, 2u, "simultaneous RT count");
   checkEq(factory.caps(0).maxAnisotropy, 8u, "max anisotropy");
 
-  checkEq(factory.checkDeviceType(0, DeviceType::Hal, Format::A8R8G8B8, Format::A8R8G8B8, true), D3D_OK,
-          "HAL windowed device type");
-  checkEq(factory.checkDeviceType(0, DeviceType::Hal, Format::A8R8G8B8, Format::A8R8G8B8, false), D3D_OK,
-          "HAL fullscreen device type");
+  checkEq(factory.checkDeviceType(0, DeviceType::Hal, Format::A8R8G8B8, Format::A8R8G8B8, true),
+          D3D_OK, "HAL windowed device type");
+  checkEq(factory.checkDeviceType(0, DeviceType::Hal, Format::A8R8G8B8, Format::A8R8G8B8, false),
+          D3D_OK, "HAL fullscreen device type");
   checkEq(factory.checkDeviceType(0, DeviceType::Ref, Format::A8R8G8B8, Format::A8R8G8B8, true),
           D3DERR_NOTAVAILABLE, "non-HAL device type");
   const auto modes = factory.enumAdapterModes(0, Format::A8R8G8B8);
@@ -70,20 +70,19 @@ void testFormatAndCaps() {
   // dedicated alphaCmpCaps slot (not from alphaBlendCaps) and must
   // expose the standard D3D9 comparison set. Every Metal-capable GPU
   // supports all eight comparison ops.
-  constexpr u32 kD3DPCMPCAPS_NEVER        = 0x00000001u;
-  constexpr u32 kD3DPCMPCAPS_LESS         = 0x00000002u;
-  constexpr u32 kD3DPCMPCAPS_EQUAL        = 0x00000004u;
-  constexpr u32 kD3DPCMPCAPS_LESSEQUAL    = 0x00000008u;
-  constexpr u32 kD3DPCMPCAPS_GREATER      = 0x00000010u;
-  constexpr u32 kD3DPCMPCAPS_NOTEQUAL     = 0x00000020u;
+  constexpr u32 kD3DPCMPCAPS_NEVER = 0x00000001u;
+  constexpr u32 kD3DPCMPCAPS_LESS = 0x00000002u;
+  constexpr u32 kD3DPCMPCAPS_EQUAL = 0x00000004u;
+  constexpr u32 kD3DPCMPCAPS_LESSEQUAL = 0x00000008u;
+  constexpr u32 kD3DPCMPCAPS_GREATER = 0x00000010u;
+  constexpr u32 kD3DPCMPCAPS_NOTEQUAL = 0x00000020u;
   constexpr u32 kD3DPCMPCAPS_GREATEREQUAL = 0x00000040u;
-  constexpr u32 kD3DPCMPCAPS_ALWAYS       = 0x00000080u;
-  constexpr u32 kAlphaCmpRequired = kD3DPCMPCAPS_NEVER | kD3DPCMPCAPS_LESS |
-                                    kD3DPCMPCAPS_EQUAL | kD3DPCMPCAPS_LESSEQUAL |
-                                    kD3DPCMPCAPS_GREATER | kD3DPCMPCAPS_NOTEQUAL |
-                                    kD3DPCMPCAPS_GREATEREQUAL |
+  constexpr u32 kD3DPCMPCAPS_ALWAYS = 0x00000080u;
+  constexpr u32 kAlphaCmpRequired = kD3DPCMPCAPS_NEVER | kD3DPCMPCAPS_LESS | kD3DPCMPCAPS_EQUAL |
+                                    kD3DPCMPCAPS_LESSEQUAL | kD3DPCMPCAPS_GREATER |
+                                    kD3DPCMPCAPS_NOTEQUAL | kD3DPCMPCAPS_GREATEREQUAL |
                                     kD3DPCMPCAPS_ALWAYS;
-  const auto &caps0 = factory.caps(0);
+  const auto& caps0 = factory.caps(0);
   // R-CAPS-8: accepted shadow state is not equivalent to backend support.
   constexpr u32 kD3DPRASTERCAPS_DITHER = 0x00000001u;
   check((caps0.rasterCaps & kD3DPRASTERCAPS_DITHER) == 0u,
@@ -91,8 +90,7 @@ void testFormatAndCaps() {
   // R-CAPS-9: SetCursorProperties/SetCursorPosition/ShowCursor do not have a
   // presenter or WindowServer consumer yet, so hardware cursor caps must stay
   // clear even though PE validation and shadow state remain available.
-  checkEq(caps0.cursorCaps, 0u,
-          "CursorCaps must stay clear while cursor behavior is shadow-only");
+  checkEq(caps0.cursorCaps, 0u, "CursorCaps must stay clear while cursor behavior is shadow-only");
   check(caps0.alphaCmpCaps != 0u,
         "AlphaCmpCaps must be non-zero (zero GUID-equivalent for legacy apps)");
   check((caps0.alphaCmpCaps & kAlphaCmpRequired) == kAlphaCmpRequired,
@@ -103,8 +101,7 @@ void testFormatAndCaps() {
   // the canonical source for D3DCAPS9::AlphaCmpCaps.
   D9CCaps cCaps{};
   dxmt9::d3d9::devicec::fillCCaps(caps0, &cCaps);
-  checkEq(cCaps.cursorCaps, 0u,
-          "fillCCaps must preserve the shadow-only cursor capability policy");
+  checkEq(cCaps.cursorCaps, 0u, "fillCCaps must preserve the shadow-only cursor capability policy");
   checkEq(cCaps.alphaCmpCaps, caps0.alphaCmpCaps,
           "fillCCaps must mirror core::DeviceCaps::alphaCmpCaps into the "
           "dedicated D9CCaps::alphaCmpCaps slot (specs/d3d9/gap_d3d9.md §C.7 fix)");
@@ -123,8 +120,7 @@ void testFormatAndCaps() {
       break;
     }
   }
-  check(anyNonZero,
-        "AdapterIdentifier::deviceIdentifier must not be the zero GUID");
+  check(anyNonZero, "AdapterIdentifier::deviceIdentifier must not be the zero GUID");
 
   // Two consecutive calls must return byte-equal GUIDs (determinism
   // contract — used as an installation fingerprint).
@@ -135,22 +131,18 @@ void testFormatAndCaps() {
 
   // WHQL level intentionally stays 0 — Apple Silicon GPUs are not
   // WHQL-certified, which the D3D9 spec allows.
-  checkEq(identifier.whqlLevel, 0u,
-          "AdapterIdentifier::whqlLevel stays 0 on Apple Silicon");
+  checkEq(identifier.whqlLevel, 0u, "AdapterIdentifier::whqlLevel stays 0 on Apple Silicon");
 
-  checkEq(factory.checkDeviceFormat(0, Format::A8R8G8B8, UsageTexture), D3D_OK, "A8R8G8B8 texture support");
+  checkEq(factory.checkDeviceFormat(0, Format::A8R8G8B8, UsageTexture), D3D_OK,
+          "A8R8G8B8 texture support");
   checkEq(factory.checkDeviceFormat(0, Format::A16B16G16R16F,
-                                    UsageTexture | UsageRenderTarget |
-                                        UsageAutoGenMipmap),
+                                    UsageTexture | UsageRenderTarget | UsageAutoGenMipmap),
           D3D_OK, "RGBA16Float render-target AUTOGEN support");
-  checkEq(factory.checkDeviceFormat(0, Format::DXT1,
-                                    UsageTexture | UsageAutoGenMipmap),
+  checkEq(factory.checkDeviceFormat(0, Format::DXT1, UsageTexture | UsageAutoGenMipmap),
           D3DERR_NOTAVAILABLE, "compressed AUTOGEN rejects unsupported Metal generation");
-  checkEq(factory.checkDeviceFormat(0, Format::D24S8,
-                                    UsageTexture | UsageAutoGenMipmap),
+  checkEq(factory.checkDeviceFormat(0, Format::D24S8, UsageTexture | UsageAutoGenMipmap),
           D3DERR_NOTAVAILABLE, "depth AUTOGEN rejects unsupported color pyramid");
-  checkEq(factory.checkDeviceFormat(0, Format::A32B32G32R32F,
-                                    UsageTexture | UsageAutoGenMipmap),
+  checkEq(factory.checkDeviceFormat(0, Format::A32B32G32R32F, UsageTexture | UsageAutoGenMipmap),
           D3DERR_NOTAVAILABLE, "non-filterable 32-bit float AUTOGEN rejects");
   checkEq(factory.checkDeviceFormat(0, Format::L8, UsageRenderTarget), D3DERR_NOTAVAILABLE,
           "L8 render-target support");
@@ -172,8 +164,8 @@ void testFormatAndCaps() {
           "invalid adapter index");
   checkEq(factory.checkDeviceMultiSampleType(0, Format::A8R8G8B8, MultiSampleType::Four), D3D_OK,
           "4x MSAA support");
-  checkEq(factory.checkDeviceMultiSampleType(0, Format::A8R8G8B8, MultiSampleType::Eight), D3DERR_NOTAVAILABLE,
-          "8x MSAA support");
+  checkEq(factory.checkDeviceMultiSampleType(0, Format::A8R8G8B8, MultiSampleType::Eight),
+          D3DERR_NOTAVAILABLE, "8x MSAA support");
 }
 
 void testSigned3DcAndUnsupportedFormatCaps() {
@@ -185,65 +177,53 @@ void testSigned3DcAndUnsupportedFormatCaps() {
 
   const auto* v8u8 = findFormatInfo(Format::V8U8);
   check(v8u8 != nullptr, "V8U8 format info missing");
-  checkEq(v8u8->backendFormat, BackendPixelFormat::RG8Snorm,
-          "V8U8 backend format");
+  checkEq(v8u8->backendFormat, BackendPixelFormat::RG8Snorm, "V8U8 backend format");
   checkEq(v8u8->support, FormatClass::Required, "V8U8 support class");
   checkEq(v8u8->bytesPerPixel, 2u, "V8U8 bytes per pixel");
-  checkEq(dxmt9::convert::toPixelFormat(Format::V8U8, limits),
-          WMTPixelFormatRG8Snorm, "V8U8 WMT signed-normal pixel format");
-  checkEq(factory.checkDeviceFormat(0, Format::V8U8, UsageTexture), D3D_OK,
-          "V8U8 texture caps");
+  checkEq(dxmt9::convert::toPixelFormat(Format::V8U8, limits), WMTPixelFormatRG8Snorm,
+          "V8U8 WMT signed-normal pixel format");
+  checkEq(factory.checkDeviceFormat(0, Format::V8U8, UsageTexture), D3D_OK, "V8U8 texture caps");
 
   const auto* q8w8v8u8 = findFormatInfo(Format::Q8W8V8U8);
   check(q8w8v8u8 != nullptr, "Q8W8V8U8 format info missing");
-  checkEq(q8w8v8u8->backendFormat, BackendPixelFormat::RGBA8Snorm,
-          "Q8W8V8U8 backend format");
+  checkEq(q8w8v8u8->backendFormat, BackendPixelFormat::RGBA8Snorm, "Q8W8V8U8 backend format");
   checkEq(q8w8v8u8->bytesPerPixel, 4u, "Q8W8V8U8 bytes per pixel");
-  checkEq(dxmt9::convert::toPixelFormat(Format::Q8W8V8U8, limits),
-          WMTPixelFormatRGBA8Snorm,
+  checkEq(dxmt9::convert::toPixelFormat(Format::Q8W8V8U8, limits), WMTPixelFormatRGBA8Snorm,
           "Q8W8V8U8 WMT signed-normal pixel format");
 
   const auto* v16u16 = findFormatInfo(Format::V16U16);
   check(v16u16 != nullptr, "V16U16 format info missing");
-  checkEq(v16u16->backendFormat, BackendPixelFormat::RG16Snorm,
-          "V16U16 backend format");
+  checkEq(v16u16->backendFormat, BackendPixelFormat::RG16Snorm, "V16U16 backend format");
   checkEq(v16u16->bytesPerPixel, 4u, "V16U16 bytes per pixel");
-  checkEq(dxmt9::convert::toPixelFormat(Format::V16U16, limits),
-          WMTPixelFormatRG16Snorm,
+  checkEq(dxmt9::convert::toPixelFormat(Format::V16U16, limits), WMTPixelFormatRG16Snorm,
           "V16U16 WMT signed-normal pixel format");
 
   const auto* ati2 = findFormatInfo(Format::ATI2);
   check(ati2 != nullptr, "ATI2 format info missing");
-  checkEq(ati2->backendFormat, BackendPixelFormat::BC5_RGUnorm,
-          "ATI2 backend format");
+  checkEq(ati2->backendFormat, BackendPixelFormat::BC5_RGUnorm, "ATI2 backend format");
   checkEq(dxmt9::d3d9::devicec::fmtFromD3D(843666497u), Format::ATI2,
           "ATI2 FOURCC maps to core format");
-  checkEq(dxmt9::d3d9::devicec::fmtToD3D(Format::BC5), 843666497u,
-          "BC5 maps to ATI2 D3D FOURCC");
-  checkEq(dxmt9::convert::toPixelFormat(Format::ATI2, limits),
-          WMTPixelFormatBC5_RGUnorm, "ATI2 WMT BC5 pixel format");
+  checkEq(dxmt9::d3d9::devicec::fmtToD3D(Format::BC5), 843666497u, "BC5 maps to ATI2 D3D FOURCC");
+  checkEq(dxmt9::convert::toPixelFormat(Format::ATI2, limits), WMTPixelFormatBC5_RGUnorm,
+          "ATI2 WMT BC5 pixel format");
   checkEq(formatBlockBytes(Format::ATI2), 16u, "ATI2 block bytes");
-  checkEq(formatRowPitch(Format::ATI2, 5u), 32u,
-          "ATI2 row pitch rounds to 4-wide blocks");
+  checkEq(formatRowPitch(Format::ATI2, 5u), 32u, "ATI2 row pitch rounds to 4-wide blocks");
   checkEq(formatByteSize(Format::ATI2, 5u, 7u), std::size_t{64},
           "ATI2 byte size rounds to 4x4 blocks");
-  checkEq(factory.checkDeviceFormat(0, Format::ATI2, UsageTexture), D3D_OK,
-          "ATI2 texture caps");
-  checkEq(factory.checkDeviceFormat(0, Format::ATI2, UsageRenderTarget),
-          D3DERR_NOTAVAILABLE, "ATI2 render-target caps rejected");
+  checkEq(factory.checkDeviceFormat(0, Format::ATI2, UsageTexture), D3D_OK, "ATI2 texture caps");
+  checkEq(factory.checkDeviceFormat(0, Format::ATI2, UsageRenderTarget), D3DERR_NOTAVAILABLE,
+          "ATI2 render-target caps rejected");
 
   const auto* cxv8u8 = findFormatInfo(Format::CxV8U8);
   check(cxv8u8 != nullptr, "CxV8U8 format info missing");
-  checkEq(cxv8u8->support, FormatClass::Unsupported,
-          "CxV8U8 unsupported vendor format class");
-  checkEq(cxv8u8->backendFormat, BackendPixelFormat::Unknown,
-          "CxV8U8 has no backend format");
+  checkEq(cxv8u8->support, FormatClass::Unsupported, "CxV8U8 unsupported vendor format class");
+  checkEq(cxv8u8->backendFormat, BackendPixelFormat::Unknown, "CxV8U8 has no backend format");
   checkEq(dxmt9::d3d9::devicec::fmtFromD3D(117u), Format::CxV8U8,
           "CxV8U8 D3DFORMAT maps to explicit unsupported core value");
-  checkEq(factory.checkDeviceFormat(0, Format::CxV8U8, UsageTexture),
-          D3DERR_NOTAVAILABLE, "CxV8U8 texture caps rejected");
-  checkEq(factory.checkDeviceFormat(0, Format::Unknown, UsageTexture),
-          D3DERR_NOTAVAILABLE, "unknown/null-like format caps rejected");
+  checkEq(factory.checkDeviceFormat(0, Format::CxV8U8, UsageTexture), D3DERR_NOTAVAILABLE,
+          "CxV8U8 texture caps rejected");
+  checkEq(factory.checkDeviceFormat(0, Format::Unknown, UsageTexture), D3DERR_NOTAVAILABLE,
+          "unknown/null-like format caps rejected");
 }
 
 void testVendorDepthPseudoFormats() {
@@ -255,8 +235,8 @@ void testVendorDepthPseudoFormats() {
   // FOURCC bytes (little-endian, matching the INTZ literal convention):
   //   'DF16' = 'D'|'F'<<8|'1'<<16|'6'<<24 = 0x36314644 = 909198916
   //   'DF24' = 'D'|'F'<<8|'2'<<16|'4'<<24 = 0x34324644 = 875710020
-  constexpr u32 kD3DFmtDF16 = 909198916u;   // 0x36314644
-  constexpr u32 kD3DFmtDF24 = 875710020u;   // 0x34324644
+  constexpr u32 kD3DFmtDF16 = 909198916u;  // 0x36314644
+  constexpr u32 kD3DFmtDF24 = 875710020u;  // 0x34324644
 
   checkEq(dxmt9::d3d9::devicec::fmtFromD3D(kD3DFmtDF16), Format::DF16,
           "DF16 FOURCC maps to core Format::DF16");
@@ -296,10 +276,10 @@ void testVendorDepthPseudoFormats() {
           "DF16 depth-stencil texture support");
   checkEq(factory.checkDeviceFormat(0, Format::DF24, UsageDepthStencil), D3D_OK,
           "DF24 depth-stencil texture support");
-  checkEq(factory.checkDeviceFormat(0, Format::DF16, UsageRenderTarget),
-          D3DERR_NOTAVAILABLE, "DF16 color render-target usage rejected");
-  checkEq(factory.checkDeviceFormat(0, Format::DF24, UsageRenderTarget),
-          D3DERR_NOTAVAILABLE, "DF24 color render-target usage rejected");
+  checkEq(factory.checkDeviceFormat(0, Format::DF16, UsageRenderTarget), D3DERR_NOTAVAILABLE,
+          "DF16 color render-target usage rejected");
+  checkEq(factory.checkDeviceFormat(0, Format::DF24, UsageRenderTarget), D3DERR_NOTAVAILABLE,
+          "DF24 color render-target usage rejected");
 }
 
 void testD32LockableAndQ16W16V16U16Formats() {
@@ -313,10 +293,10 @@ void testD32LockableAndQ16W16V16U16Formats() {
   constexpr u32 kD3DFmtD32Lockable = 84u;
   constexpr u32 kD3DFmtQ16W16V16U16 = 110u;
 
-  checkEq(dxmt9::d3d9::devicec::fmtFromD3D(kD3DFmtD32Lockable),
-          Format::D32_LOCKABLE, "D32_LOCKABLE code 84 maps to Format::D32_LOCKABLE");
-  checkEq(dxmt9::d3d9::devicec::fmtFromD3D(kD3DFmtQ16W16V16U16),
-          Format::Q16W16V16U16, "Q16W16V16U16 code 110 maps to Format::Q16W16V16U16");
+  checkEq(dxmt9::d3d9::devicec::fmtFromD3D(kD3DFmtD32Lockable), Format::D32_LOCKABLE,
+          "D32_LOCKABLE code 84 maps to Format::D32_LOCKABLE");
+  checkEq(dxmt9::d3d9::devicec::fmtFromD3D(kD3DFmtQ16W16V16U16), Format::Q16W16V16U16,
+          "Q16W16V16U16 code 110 maps to Format::Q16W16V16U16");
   checkEq(dxmt9::d3d9::devicec::fmtToD3D(Format::D32_LOCKABLE), kD3DFmtD32Lockable,
           "D32_LOCKABLE round-trips back to code 84");
   checkEq(dxmt9::d3d9::devicec::fmtToD3D(Format::Q16W16V16U16), kD3DFmtQ16W16V16U16,
@@ -365,8 +345,8 @@ void testD32LockableAndQ16W16V16U16Formats() {
   limits.supportsDepth24Stencil8 = true;
   limits.supportsDepth32FloatStencil8 = true;
   Factory factory(limits);
-  checkEq(factory.checkDeviceFormat(0, Format::D32_LOCKABLE, UsageDepthStencil),
-          D3D_OK, "D32_LOCKABLE depth-stencil texture support");
+  checkEq(factory.checkDeviceFormat(0, Format::D32_LOCKABLE, UsageDepthStencil), D3D_OK,
+          "D32_LOCKABLE depth-stencil texture support");
   checkEq(factory.checkDeviceFormat(0, Format::D32_LOCKABLE, UsageTexture), D3D_OK,
           "D32_LOCKABLE texture usage support");
   checkEq(factory.checkDeviceFormat(0, Format::Q16W16V16U16, UsageTexture), D3D_OK,
@@ -377,31 +357,24 @@ void testD32LockableAndQ16W16V16U16Formats() {
 
 void testMetalDepthBiasConversion() {
   constexpr float kShadowBias = 0.00045f;
-  checkNear(dxmt9::convert::toMetalDepthBiasConstant(
-                kShadowBias, Format::D16, WMTPixelFormatDepth16Unorm),
-            kShadowBias * 65536.0f, 0.001f,
-            "D16 normalized depth bias converts to Metal units");
-  checkNear(dxmt9::convert::toMetalDepthBiasConstant(
-                kShadowBias, Format::D24S8,
-                WMTPixelFormatDepth24Unorm_Stencil8),
-            kShadowBias * 16777216.0f, 0.01f,
-            "D24 normalized depth bias converts to Metal units");
-  checkNear(dxmt9::convert::toMetalDepthBiasConstant(
-                kShadowBias, Format::D32F_LOCKABLE,
-                WMTPixelFormatDepth32Float_Stencil8),
-            kShadowBias * 8388608.0f, 0.01f,
-            "D32F normalized depth bias converts to Metal units");
-  checkNear(dxmt9::convert::toMetalDepthBiasConstant(
-                -kShadowBias, Format::D32F_LOCKABLE,
-                WMTPixelFormatDepth32Float),
-            -kShadowBias * 8388608.0f, 0.01f,
-            "negative normalized depth bias preserves its sign");
-  checkNear(dxmt9::convert::toMetalDepthBiasConstant(
-                kShadowBias, Format::DF24, WMTPixelFormatDepth32Float),
+  checkNear(dxmt9::convert::toMetalDepthBiasConstant(kShadowBias, Format::D16,
+                                                     WMTPixelFormatDepth16Unorm),
+            kShadowBias * 65536.0f, 0.001f, "D16 normalized depth bias converts to Metal units");
+  checkNear(dxmt9::convert::toMetalDepthBiasConstant(kShadowBias, Format::D24S8,
+                                                     WMTPixelFormatDepth24Unorm_Stencil8),
+            kShadowBias * 16777216.0f, 0.01f, "D24 normalized depth bias converts to Metal units");
+  checkNear(dxmt9::convert::toMetalDepthBiasConstant(kShadowBias, Format::D32F_LOCKABLE,
+                                                     WMTPixelFormatDepth32Float_Stencil8),
+            kShadowBias * 8388608.0f, 0.01f, "D32F normalized depth bias converts to Metal units");
+  checkNear(dxmt9::convert::toMetalDepthBiasConstant(-kShadowBias, Format::D32F_LOCKABLE,
+                                                     WMTPixelFormatDepth32Float),
+            -kShadowBias * 8388608.0f, 0.01f, "negative normalized depth bias preserves its sign");
+  checkNear(dxmt9::convert::toMetalDepthBiasConstant(kShadowBias, Format::DF24,
+                                                     WMTPixelFormatDepth32Float),
             kShadowBias * 16777216.0f, 0.01f,
             "DF24 keeps logical 24-bit bias units on Depth32Float backing");
-  checkEq(dxmt9::convert::toMetalDepthBiasConstant(
-              kShadowBias, Format::A8R8G8B8, WMTPixelFormatBGRA8Unorm),
+  checkEq(dxmt9::convert::toMetalDepthBiasConstant(kShadowBias, Format::A8R8G8B8,
+                                                   WMTPixelFormatBGRA8Unorm),
           0.0f, "non-depth formats reject depth bias conversion");
 }
 
@@ -462,15 +435,13 @@ void testFourccPseudoFormatClassification() {
   check(nvdb != nullptr, "NVDB format info missing");
   if (nvdb != nullptr) {
     checkEq(nvdb->support, FormatClass::Unsupported, "NVDB is Unsupported");
-    checkEq(nvdb->backendFormat, BackendPixelFormat::Unknown,
-            "NVDB has no Metal pixel format");
+    checkEq(nvdb->backendFormat, BackendPixelFormat::Unknown, "NVDB has no Metal pixel format");
   }
   const auto* rawz = findFormatInfo(Format::Rawz);
   check(rawz != nullptr, "RAWZ format info missing");
   if (rawz != nullptr) {
     checkEq(rawz->support, FormatClass::Unsupported, "RAWZ is Unsupported");
-    checkEq(rawz->backendFormat, BackendPixelFormat::Unknown,
-            "RAWZ has no Metal pixel format");
+    checkEq(rawz->backendFormat, BackendPixelFormat::Unknown, "RAWZ has no Metal pixel format");
   }
 
   BackendLimits limits{};
@@ -479,8 +450,8 @@ void testFourccPseudoFormatClassification() {
   Factory factory(limits);
 
   // R-FORMAT-12: CheckDeviceFormat(NULL, RENDERTARGET) -> D3D_OK.
-  checkEq(factory.checkDeviceFormat(0, Format::NullRt, UsageRenderTarget),
-          D3D_OK, "NULL render-target usage supported");
+  checkEq(factory.checkDeviceFormat(0, Format::NullRt, UsageRenderTarget), D3D_OK,
+          "NULL render-target usage supported");
 
   // R-FORMAT-11: CheckDeviceFormat(RESZ) -> D3DERR_NOTAVAILABLE. RESZ is a
   // write-only MSAA-depth-resolve trigger (the D3DRS_POINTSIZE sentinel), NOT
@@ -493,18 +464,17 @@ void testFourccPseudoFormatClassification() {
   // R-FORMAT-13: CheckDeviceFormat(ATOC) -> D3D_OK consistently. ATOC is a
   // render-state hack surfaced as a creatable-looking FOURCC; classification
   // reports support, the alpha-to-coverage behaviour is a follow-up agent.
-  checkEq(factory.checkDeviceFormat(0, Format::Atoc, 0u), D3D_OK,
-          "ATOC usage supported");
+  checkEq(factory.checkDeviceFormat(0, Format::Atoc, 0u), D3D_OK, "ATOC usage supported");
 
   // R-FORMAT-14 + RAWZ: both probes report NOTAVAILABLE for any usage.
   checkEq(factory.checkDeviceFormat(0, Format::Nvdb, 0u), D3DERR_NOTAVAILABLE,
           "NVDB reports NOTAVAILABLE");
   checkEq(factory.checkDeviceFormat(0, Format::Rawz, 0u), D3DERR_NOTAVAILABLE,
           "RAWZ reports NOTAVAILABLE");
-  checkEq(factory.checkDeviceFormat(0, Format::Nvdb, UsageTexture),
-          D3DERR_NOTAVAILABLE, "NVDB texture usage rejected");
-  checkEq(factory.checkDeviceFormat(0, Format::Rawz, UsageTexture),
-          D3DERR_NOTAVAILABLE, "RAWZ texture usage rejected");
+  checkEq(factory.checkDeviceFormat(0, Format::Nvdb, UsageTexture), D3DERR_NOTAVAILABLE,
+          "NVDB texture usage rejected");
+  checkEq(factory.checkDeviceFormat(0, Format::Rawz, UsageTexture), D3DERR_NOTAVAILABLE,
+          "RAWZ texture usage rejected");
 }
 
 void testHelpers() {

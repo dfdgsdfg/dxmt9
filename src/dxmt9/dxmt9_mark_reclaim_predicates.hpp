@@ -28,8 +28,7 @@ namespace dxmt9::resources {
 // that named it. Pins are deliberately absent here — a pinned record cannot
 // reach `destroyPending` in the first place, which is the ordering premise
 // the model checks and the counterexample configuration removes.
-inline constexpr bool canReclaimRecord(bool destroyPending,
-                                       std::uint64_t lastUsedSeqId,
+inline constexpr bool canReclaimRecord(bool destroyPending, std::uint64_t lastUsedSeqId,
                                        std::uint64_t completedSeqId) noexcept {
   return destroyPending && lastUsedSeqId <= completedSeqId;
 }
@@ -40,8 +39,7 @@ inline constexpr bool canReclaimRecord(bool destroyPending,
 // A monotone max, so a stamp never moves a record's watermark backwards no
 // matter what order concurrent marks land in. Ties keep the current value,
 // matching `std::max(current, stamp)`.
-inline constexpr std::uint64_t markStampUpper(std::uint64_t current,
-                                              std::uint64_t stamp) noexcept {
+inline constexpr std::uint64_t markStampUpper(std::uint64_t current, std::uint64_t stamp) noexcept {
   return stamp > current ? stamp : current;
 }
 

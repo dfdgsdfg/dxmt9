@@ -74,44 +74,43 @@ typedef struct D9CTraceBatchReceipt {
 } D9CTraceBatchReceipt;
 
 /* Shared validation for PE, unix and native fixtures. Zero means valid. */
-static inline uint32_t dxmt9c_trace_batch_validate(const D9CTraceBatch *batch) {
+static inline uint32_t dxmt9c_trace_batch_validate(const D9CTraceBatch* batch) {
   if (batch == 0) return 1u;
   if (batch->structSize != (uint32_t)sizeof(D9CTraceBatch)) return 2u;
   if (batch->version != D9C_TRACE_BATCH_VERSION) return 3u;
   if (batch->eventCount != D9C_TRACE_BATCH_MAX_EVENTS) return 4u;
-  if (batch->flags != 0u || batch->guestProcessId == 0u ||
-      batch->guestThreadId == 0u || batch->qpcFrequency == 0u ||
-      batch->processCreateTime100ns == 0u ||
-      batch->threadCreateTime100ns == 0u) return 5u;
+  if (batch->flags != 0u || batch->guestProcessId == 0u || batch->guestThreadId == 0u ||
+      batch->qpcFrequency == 0u || batch->processCreateTime100ns == 0u ||
+      batch->threadCreateTime100ns == 0u)
+    return 5u;
   if (batch->events[0].eventKind != D9C_TRACE_EVENT_SCOPE_BEGIN ||
-      batch->events[1].eventKind != D9C_TRACE_EVENT_SCOPE_END ||
-      batch->events[0].reserved != 0u || batch->events[1].reserved != 0u ||
-      batch->events[0].sourceOrder == 0u ||
+      batch->events[1].eventKind != D9C_TRACE_EVENT_SCOPE_END || batch->events[0].reserved != 0u ||
+      batch->events[1].reserved != 0u || batch->events[0].sourceOrder == 0u ||
       batch->events[0].sourceOrder > (UINT64_MAX - 1u) / 2u ||
       batch->events[0].sourceOrder != batch->events[1].sourceOrder ||
-      batch->events[0].scopeId == 0u ||
-      batch->events[0].scopeId != batch->events[1].scopeId ||
-      batch->events[0].qpcTicks > batch->events[1].qpcTicks) return 6u;
+      batch->events[0].scopeId == 0u || batch->events[0].scopeId != batch->events[1].scopeId ||
+      batch->events[0].qpcTicks > batch->events[1].qpcTicks)
+    return 6u;
   if (batch->sessionGeneration == 0u || batch->nativeThreadId == 0u) return 7u;
   for (uint32_t i = 0; i < D9C_TRACE_BATCH_MAX_EVENTS; ++i) {
-    const D9CTraceBatchEvent *event = &batch->events[i];
+    const D9CTraceBatchEvent* event = &batch->events[i];
     if ((event->hostBeforeNs == 0u) != (event->hostAfterNs == 0u) ||
         (event->hostBeforeNs == 0u) != (event->hostResolutionNs == 0u) ||
-        (event->hostBeforeNs != 0u &&
-         event->hostAfterNs < event->hostBeforeNs)) return 8u;
+        (event->hostBeforeNs != 0u && event->hostAfterNs < event->hostBeforeNs))
+      return 8u;
   }
   return 0u;
 }
 
-static inline uint32_t dxmt9c_trace_batch_receipt_validate(
-    const D9CTraceBatchReceipt *receipt) {
+static inline uint32_t dxmt9c_trace_batch_receipt_validate(const D9CTraceBatchReceipt* receipt) {
   if (receipt == 0) return 1u;
   if (receipt->structSize != (uint32_t)sizeof(D9CTraceBatchReceipt)) return 2u;
   if (receipt->version != D9C_TRACE_BATCH_VERSION) return 3u;
   if (receipt->status > D9C_TRACE_RECEIPT_DROPPED) return 4u;
   if (receipt->status == D9C_TRACE_RECEIPT_ACCEPTED &&
       (receipt->nativeThreadId == 0u || receipt->hostClockId == 0u ||
-       receipt->hostMonotonicNs == 0u || receipt->hostUncertaintyNs == 0u)) return 5u;
+       receipt->hostMonotonicNs == 0u || receipt->hostUncertaintyNs == 0u))
+    return 5u;
   return 0u;
 }
 

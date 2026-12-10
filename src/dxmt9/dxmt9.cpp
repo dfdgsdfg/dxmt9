@@ -3,4 +3,3 @@
 extern "C" const char* dxmt9_version(void) {
   return DXMT9_VERSION;
 }
-

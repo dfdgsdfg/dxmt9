@@ -65,8 +65,8 @@ WMT::Reference<WMT::Library> makeLibraryFromData(WMT::Device& device,
     return {};
   }
   @autoreleasepool {
-    dispatch_data_t data = dispatch_data_create(
-        metallibData.data(), metallibData.size(), nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+    dispatch_data_t data = dispatch_data_create(metallibData.data(), metallibData.size(), nullptr,
+                                                DISPATCH_DATA_DESTRUCTOR_DEFAULT);
     if (!data) {
       return {};
     }
@@ -91,8 +91,8 @@ bool validateMetallibLoadOnSystemDevice(std::span<const std::uint8_t> metallibDa
     if (!dev) {
       return false;
     }
-    dispatch_data_t data = dispatch_data_create(
-        metallibData.data(), metallibData.size(), nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+    dispatch_data_t data = dispatch_data_create(metallibData.data(), metallibData.size(), nullptr,
+                                                DISPATCH_DATA_DESTRUCTOR_DEFAULT);
     if (!data) {
       [dev release];
       return false;
@@ -153,15 +153,14 @@ void persistShaderArchive(WMT::BinaryArchive& archive, const std::string& path) 
   archive_prewarm::releaseArchiveWriteLock(lockFd);
   if (!ok) {
     dxmt9::util::logf(dxmt9::util::LogLevel::Warn, "dxmt9-archive",
-                      "persistShaderArchive failed: path=\"%s\" err=\"%s\"",
-                      path.c_str(), errMsg.empty() ? "unknown" : errMsg.c_str());
+                      "persistShaderArchive failed: path=\"%s\" err=\"%s\"", path.c_str(),
+                      errMsg.empty() ? "unknown" : errMsg.c_str());
   }
 }
 
 namespace {
 
-void persistArchiveSerialized(WMT::Reference<WMT::BinaryArchive>& ref,
-                            const std::string& path) {
+void persistArchiveSerialized(WMT::Reference<WMT::BinaryArchive>& ref, const std::string& path) {
   if (!ref || path.empty()) {
     return;
   }
@@ -174,13 +173,12 @@ void persistArchiveSerialized(WMT::Reference<WMT::BinaryArchive>& ref,
     return;
   }
   std::string errMsg;
-  const bool ok = metal_async::serializeBinaryArchive(
-      WMT::BinaryArchive{ref.handle}, path, errMsg);
+  const bool ok = metal_async::serializeBinaryArchive(WMT::BinaryArchive{ref.handle}, path, errMsg);
   archive_prewarm::releaseArchiveWriteLock(lockFd);
   if (!ok) {
     dxmt9::util::logf(dxmt9::util::LogLevel::Warn, "dxmt9-archive",
-                      "serializeBinaryArchive failed: path=\"%s\" err=\"%s\"",
-                      path.c_str(), errMsg.empty() ? "unknown" : errMsg.c_str());
+                      "serializeBinaryArchive failed: path=\"%s\" err=\"%s\"", path.c_str(),
+                      errMsg.empty() ? "unknown" : errMsg.c_str());
   }
 }
 
@@ -228,8 +226,7 @@ void Archive::beginAsyncFullLoad(WMT::Device device, std::string path) {
     return;
   }
   loadThread_ = archive_prewarm::beginAsyncFullLoad(
-      device, path_,
-      [this](WMT::Reference<WMT::BinaryArchive> loaded) {
+      device, path_, [this](WMT::Reference<WMT::BinaryArchive> loaded) {
         std::lock_guard<std::mutex> lock(mutex_);
         ref_ = std::move(loaded);
       });
@@ -291,8 +288,7 @@ void Archive::triggerSave(const char* reason) {
     // can race this read.
     persistArchiveSerialized(ref_, path_);
     dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9-archive",
-                      "mid-session save: path=\"%s\" reason=%s",
-                      path_.c_str(), reasonTag.c_str());
+                      "mid-session save: path=\"%s\" reason=%s", path_.c_str(), reasonTag.c_str());
   });
 }
 

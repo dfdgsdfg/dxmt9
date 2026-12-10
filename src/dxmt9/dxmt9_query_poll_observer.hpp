@@ -9,11 +9,20 @@
 #include <mutex>
 
 namespace dxmt9::query::polldiag {
-enum class Phase : unsigned { QueueWait, Classify, Marker, RequestSetup,
-  PendingWait, Decision, Wake, Exit, Count };
+enum class Phase : unsigned {
+  QueueWait,
+  Classify,
+  Marker,
+  RequestSetup,
+  PendingWait,
+  Decision,
+  Wake,
+  Exit,
+  Count
+};
 enum class Request : unsigned { None, Rejected, ExistingTarget, Submitted, New, Count };
-inline constexpr std::array phaseNames{"queue_wait", "classify", "marker",
-  "request_setup", "pending_wait", "decision", "wake", "exit"};
+inline constexpr std::array phaseNames{"queue_wait",   "classify", "marker", "request_setup",
+                                       "pending_wait", "decision", "wake",   "exit"};
 inline constexpr std::array requestNames{"none", "rejected", "existing_target", "submitted", "new"};
 inline unsigned mode() noexcept {
   static const unsigned value = [] {
@@ -24,7 +33,8 @@ inline unsigned mode() noexcept {
 }
 inline std::uint64_t now() noexcept {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(
-      std::chrono::steady_clock::now().time_since_epoch()).count();
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
 }
 struct Sample {
   bool timed = false, invalid = false, marker = false, coveredPending = false;
@@ -33,8 +43,10 @@ struct Sample {
   std::array<std::uint64_t, phaseNames.size()> ns{};
   void at(Phase phase, std::uint64_t t) noexcept {
     if (!timed) return;
-    if (t < last) invalid = true;
-    else ns[static_cast<unsigned>(phase)] += t - last;
+    if (t < last)
+      invalid = true;
+    else
+      ns[static_cast<unsigned>(phase)] += t - last;
     last = t;
   }
 };
@@ -45,12 +57,17 @@ struct Totals {
   std::array<std::uint64_t, 4> results{};
   std::array<std::uint64_t, phaseNames.size()> ns{}, maximum{};
   void add(const Sample& sample, bool f, Poll result) noexcept {
-    ++calls; flush += f; markers += sample.marker;
+    ++calls;
+    flush += f;
+    markers += sample.marker;
     coveredPending += sample.coveredPending;
     ++requests[static_cast<unsigned>(sample.request)];
     ++results[static_cast<unsigned>(result)];
     if (!sample.timed) return;
-    if (sample.invalid) { ++invalid; return; }
+    if (sample.invalid) {
+      ++invalid;
+      return;
+    }
     ++samples;
     for (unsigned i = 0; i < ns.size(); ++i) {
       ns[i] += sample.ns[i];
@@ -59,32 +76,48 @@ struct Totals {
   }
 };
 inline thread_local Sample* active = nullptr;
-template<bool Observe> inline void mark(Phase p) noexcept {
-  if constexpr (Observe) { if (active->timed) active->at(p, now()); }
+template <bool Observe>
+inline void mark(Phase p) noexcept {
+  if constexpr (Observe) {
+    if (active->timed) active->at(p, now());
+  }
 }
-template<bool Observe> inline void request(Request r) noexcept {
+template <bool Observe>
+inline void request(Request r) noexcept {
   if constexpr (Observe) active->request = r;
 }
-template<bool Observe> inline void marker() noexcept {
+template <bool Observe>
+inline void marker() noexcept {
   if constexpr (Observe) active->marker = true;
 }
 // Cold value projection: totals already contain the original sampled timings.
 inline void project(const Totals& t, unsigned observerMode) noexcept {
   if (!tracing::enabled()) return;
-  observations::SnapshotSink sink(observations::Source::QueryBackend,
-      observerMode, observerMode == 2 ? 64 : 0);
+  observations::SnapshotSink sink(observations::Source::QueryBackend, observerMode,
+                                  observerMode == 2 ? 64 : 0);
   std::uint16_t index = 0;
   auto put = [&](std::uint64_t v) { sink.value(index++, v); };
-  put(t.calls); put(t.flush); put(t.samples); put(t.invalid);
-  put(t.markers); put(t.coveredPending);
-  for (auto v : t.requests) put(v);
-  for (auto v : t.results) put(v);
-  for (auto v : t.ns) put(v);
-  for (auto v : t.maximum) put(v);
+  put(t.calls);
+  put(t.flush);
+  put(t.samples);
+  put(t.invalid);
+  put(t.markers);
+  put(t.coveredPending);
+  for (auto v : t.requests)
+    put(v);
+  for (auto v : t.results)
+    put(v);
+  for (auto v : t.ns)
+    put(v);
+  for (auto v : t.maximum)
+    put(v);
 }
 class Ledger {
- public:
-  ~Ledger() { std::lock_guard lock(mutex_); emit(); }
+public:
+  ~Ledger() {
+    std::lock_guard lock(mutex_);
+    emit();
+  }
   bool sample() { return ticket_.fetch_add(1, std::memory_order_relaxed) % 64 == 0; }
   void add(const Sample& sample, bool flush, Poll result) {
     std::lock_guard lock(mutex_);
@@ -92,25 +125,27 @@ class Ledger {
     if (totals_.calls == 1) project(totals_, mode());
     if (totals_.calls % 4096 == 0 && reports_ < 64) emit();
   }
- private:
+
+private:
   void emit() {
     ++reports_;
     project(totals_, mode());
     const auto u = [](std::uint64_t x) { return static_cast<unsigned long long>(x); };
     util::logf(util::LogLevel::Info, "dxmt9-query-backend",
-        "calls=%llu flush=%llu samples=%llu invalid_clocks=%llu markers=%llu reports=%u covered_pending=%llu slow=%llu",
-        u(totals_.calls), u(totals_.flush), u(totals_.samples), u(totals_.invalid),
-        u(totals_.markers), reports_, u(totals_.coveredPending),
-        u(totals_.calls - totals_.coveredPending));
+               "calls=%llu flush=%llu samples=%llu invalid_clocks=%llu markers=%llu reports=%u "
+               "covered_pending=%llu slow=%llu",
+               u(totals_.calls), u(totals_.flush), u(totals_.samples), u(totals_.invalid),
+               u(totals_.markers), reports_, u(totals_.coveredPending),
+               u(totals_.calls - totals_.coveredPending));
     for (unsigned i = 0; i < requestNames.size(); ++i)
-      util::logf(util::LogLevel::Info, "dxmt9-query-backend-request",
-          "kind=%s calls=%llu", requestNames[i], u(totals_.requests[i]));
+      util::logf(util::LogLevel::Info, "dxmt9-query-backend-request", "kind=%s calls=%llu",
+                 requestNames[i], u(totals_.requests[i]));
     for (unsigned i = 0; i < totals_.results.size(); ++i)
-      util::logf(util::LogLevel::Info, "dxmt9-query-backend-result",
-          "kind=%u calls=%llu", i, u(totals_.results[i]));
+      util::logf(util::LogLevel::Info, "dxmt9-query-backend-result", "kind=%u calls=%llu", i,
+                 u(totals_.results[i]));
     for (unsigned i = 0; i < phaseNames.size(); ++i)
-      util::logf(util::LogLevel::Info, "dxmt9-query-backend-phase",
-          "phase=%s ns=%llu max_ns=%llu", phaseNames[i], u(totals_.ns[i]), u(totals_.maximum[i]));
+      util::logf(util::LogLevel::Info, "dxmt9-query-backend-phase", "phase=%s ns=%llu max_ns=%llu",
+                 phaseNames[i], u(totals_.ns[i]), u(totals_.maximum[i]));
   }
   std::mutex mutex_;
   Totals totals_{};
@@ -127,17 +162,21 @@ inline Ledger& ledger() {
   static Ledger value;
   return value;
 }
-template<typename Work> Poll observe(bool flush, Work&& work) {
+template <typename Work>
+Poll observe(bool flush, Work&& work) {
   auto& sink = ledger();
   Sample sample;
   sample.timed = mode() == 2 && sink.sample();
   if (sample.timed) sample.last = now();
   auto* previous = active;
   active = &sample;
-  struct Restore { Sample* previous; ~Restore() { active = previous; } } restore{previous};
-  const auto result = work(); // Production poll is noexcept and owns failure handling.
-  mark<true>(Phase::Exit); // After the runtime queue mutex has been released.
+  struct Restore {
+    Sample* previous;
+    ~Restore() { active = previous; }
+  } restore{previous};
+  const auto result = work();  // Production poll is noexcept and owns failure handling.
+  mark<true>(Phase::Exit);     // After the runtime queue mutex has been released.
   sink.add(sample, flush, result);
   return result;
 }
-} // namespace dxmt9::query::polldiag
+}  // namespace dxmt9::query::polldiag

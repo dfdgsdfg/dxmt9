@@ -13,106 +13,87 @@ class D3D9DeviceImpl;
 class D3D9StateBlockShadow;
 
 struct D3D9PeStateBlockContext {
-  D3D9DeviceImpl *device = nullptr;
+  D3D9DeviceImpl* device = nullptr;
   HRESULT FlushPeRecorderForChild() noexcept;
   bool IsStateBlockRecordingForChild() const noexcept;
   void LockStateBlockOperationForChild() noexcept;
   void UnlockStateBlockOperationForChild() noexcept;
   bool IsStateBlockRecorderPoisonedForChild() const noexcept;
   bool IsChunkRecorderEnabledForChild() const noexcept;
-  HRESULT EnsureStateBlockApplyCapacityForChild(
-      const D3D9StateBlockShadow &) noexcept;
-  HRESULT PrepareStateBlockApplyForChild(const D3D9StateBlockShadow &) noexcept;
-  void CommitStateBlockApplyForChild(
-      const D3D9StateBlockShadow &, StateBlockCaptureDisposition) noexcept;
+  HRESULT EnsureStateBlockApplyCapacityForChild(const D3D9StateBlockShadow&) noexcept;
+  HRESULT PrepareStateBlockApplyForChild(const D3D9StateBlockShadow&) noexcept;
+  void CommitStateBlockApplyForChild(const D3D9StateBlockShadow&,
+                                     StateBlockCaptureDisposition) noexcept;
   void DiscardPreparedStateBlockApplyForChild() noexcept;
   void PoisonStateBlockRecorderForChild() noexcept;
-  HRESULT CaptureStateBlockShadowForChild(
-      D3D9StateBlockShadow &, StateBlockCaptureDisposition) noexcept;
+  HRESULT CaptureStateBlockShadowForChild(D3D9StateBlockShadow&,
+                                          StateBlockCaptureDisposition) noexcept;
 };
 
 struct D3D9PeBufferContext {
-  D3D9DeviceImpl *device = nullptr;
+  D3D9DeviceImpl* device = nullptr;
   HRESULT FlushPeRecorderForChild() noexcept;
-  HRESULT FlushPeRecorderForBufferHazardForChild(
-      const dxmt9::d3d9::pe::BufferRef &) noexcept;
-  bool TryAcquireStagedDynamicForChild(
-      const dxmt9::d3d9::pe::BufferRef &buffer,
-      std::uint32_t dstOffset,
-      std::uint32_t size,
-      bool isDiscard,
-      void **outPtr,
-      std::uint32_t &outSrcOffset) noexcept;
-  void CommitStagedDynamicForChild(
-      const dxmt9::d3d9::pe::BufferRef &buffer,
-      std::uint32_t dstOffset,
-      std::uint32_t srcOffset,
-      std::uint32_t size,
-      bool isDiscard) noexcept;
-  bool TryAcquireStagedNoOverwriteForChild(
-      const dxmt9::d3d9::pe::BufferRef &buffer,
-      std::uint32_t dstOffset,
-      std::uint32_t size,
-      void **outPtr,
-      std::uint32_t &outSrcOffset) noexcept;
-  void CommitStagedNoOverwriteForChild(
-      const dxmt9::d3d9::pe::BufferRef &buffer,
-      std::uint32_t dstOffset,
-      std::uint32_t srcOffset,
-      std::uint32_t size) noexcept;
+  HRESULT FlushPeRecorderForBufferHazardForChild(const dxmt9::d3d9::pe::BufferRef&) noexcept;
+  bool TryAcquireStagedDynamicForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
+                                       std::uint32_t dstOffset, std::uint32_t size, bool isDiscard,
+                                       void** outPtr, std::uint32_t& outSrcOffset) noexcept;
+  void CommitStagedDynamicForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
+                                   std::uint32_t dstOffset, std::uint32_t srcOffset,
+                                   std::uint32_t size, bool isDiscard) noexcept;
+  bool TryAcquireStagedNoOverwriteForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
+                                           std::uint32_t dstOffset, std::uint32_t size,
+                                           void** outPtr, std::uint32_t& outSrcOffset) noexcept;
+  void CommitStagedNoOverwriteForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
+                                       std::uint32_t dstOffset, std::uint32_t srcOffset,
+                                       std::uint32_t size) noexcept;
   HRESULT FlushStagedBufferUploadsIfPendingForChild() noexcept;
   void AddDefaultPoolResourceRefForChild() noexcept;
   void ReleaseDefaultPoolResourceRefForChild() noexcept;
 };
 
 struct D3D9PeSurfaceTextureContext {
-  D3D9DeviceImpl *device = nullptr;
+  D3D9DeviceImpl* device = nullptr;
   HRESULT FlushPeRecorderForChild() noexcept;
-  HRESULT FlushPeRecorderForTextureHazardForChild(
-      const dxmt9::d3d9::pe::TextureRef &) noexcept;
-  HRESULT FlushPeRecorderForSurfaceHazardForChild(
-      const dxmt9::d3d9::pe::SurfaceRef &,
-      const dxmt9::d3d9::pe::TextureRef &) noexcept;
+  HRESULT FlushPeRecorderForTextureHazardForChild(const dxmt9::d3d9::pe::TextureRef&) noexcept;
+  HRESULT FlushPeRecorderForSurfaceHazardForChild(const dxmt9::d3d9::pe::SurfaceRef&,
+                                                  const dxmt9::d3d9::pe::TextureRef&) noexcept;
   void AddDefaultPoolResourceRefForChild() noexcept;
   void ReleaseDefaultPoolResourceRefForChild() noexcept;
 };
 
 struct D3D9PeQueryContext {
-  D3D9DeviceImpl *device = nullptr;
+  D3D9DeviceImpl* device = nullptr;
   HRESULT FlushPeRecorderForChild() noexcept;
   bool IsChunkRecorderEnabledForChild() const noexcept;
-  bool PendingChunkReferencesQueryForChild(
-      const dxmt9::d3d9::pe::QueryRef &) noexcept;
-  const D9CSharedQueueProgress *SharedQueueProgressForChild() const noexcept;
+  bool PendingChunkReferencesQueryForChild(const dxmt9::d3d9::pe::QueryRef&) noexcept;
+  const D9CSharedQueueProgress* SharedQueueProgressForChild() const noexcept;
   bool RequestSharedRingFlushForChild() noexcept;
-  HRESULT AppendQueryIssueForChild(
-      std::uint32_t, const dxmt9::d3d9::pe::QueryRef &) noexcept;
+  HRESULT AppendQueryIssueForChild(std::uint32_t, const dxmt9::d3d9::pe::QueryRef&) noexcept;
 };
 
 struct D3D9PePresentationContext {
-  D3D9DeviceImpl *device = nullptr;
+  D3D9DeviceImpl* device = nullptr;
   HRESULT FlushPeRecorderForChild() noexcept;
   void LockStateBlockOperationForChild() noexcept;
   void UnlockStateBlockOperationForChild() noexcept;
-  D3D9PeSurfaceTextureContext *surfaceTextureContextForChild() noexcept;
-  HRESULT PresentPrimarySwapChainForChild(const RECT *src, const RECT *dst,
-                                          HWND wnd, const RGNDATA *dirty,
-                                          DWORD flags) noexcept;
+  D3D9PeSurfaceTextureContext* surfaceTextureContextForChild() noexcept;
+  HRESULT PresentPrimarySwapChainForChild(const RECT* src, const RECT* dst, HWND wnd,
+                                          const RGNDATA* dirty, DWORD flags) noexcept;
 };
 
 struct D3D9PeShaderDeclarationContext {
-  D3D9DeviceImpl *device = nullptr;
+  D3D9DeviceImpl* device = nullptr;
 };
 
 static_assert(std::is_standard_layout_v<D3D9PeStateBlockContext> &&
-                  sizeof(D3D9PeStateBlockContext) == sizeof(void *));
+              sizeof(D3D9PeStateBlockContext) == sizeof(void*));
 static_assert(std::is_standard_layout_v<D3D9PeBufferContext> &&
-                  sizeof(D3D9PeBufferContext) == sizeof(void *));
+              sizeof(D3D9PeBufferContext) == sizeof(void*));
 static_assert(std::is_standard_layout_v<D3D9PeSurfaceTextureContext> &&
-                  sizeof(D3D9PeSurfaceTextureContext) == sizeof(void *));
+              sizeof(D3D9PeSurfaceTextureContext) == sizeof(void*));
 static_assert(std::is_standard_layout_v<D3D9PeQueryContext> &&
-                  sizeof(D3D9PeQueryContext) == sizeof(void *));
+              sizeof(D3D9PeQueryContext) == sizeof(void*));
 static_assert(std::is_standard_layout_v<D3D9PePresentationContext> &&
-                  sizeof(D3D9PePresentationContext) == sizeof(void *));
+              sizeof(D3D9PePresentationContext) == sizeof(void*));
 static_assert(std::is_standard_layout_v<D3D9PeShaderDeclarationContext> &&
-                  sizeof(D3D9PeShaderDeclarationContext) == sizeof(void *));
+              sizeof(D3D9PeShaderDeclarationContext) == sizeof(void*));

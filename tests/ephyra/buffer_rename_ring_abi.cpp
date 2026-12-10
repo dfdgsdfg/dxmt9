@@ -12,25 +12,37 @@
 namespace {
 thread_local bool measuring = false;
 thread_local uint64_t allocations = 0;
-} // namespace
+}  // namespace
 
 void* operator new(size_t n) {
   if (measuring) ++allocations;
   if (void* p = std::malloc(n ? n : 1)) return p;
   throw std::bad_alloc{};
 }
-void* operator new[](size_t n) { return ::operator new(n); }
-void operator delete(void* p) noexcept { std::free(p); }
-void operator delete[](void* p) noexcept { std::free(p); }
+void* operator new[](size_t n) {
+  return ::operator new(n);
+}
+void operator delete(void* p) noexcept {
+  std::free(p);
+}
+void operator delete[](void* p) noexcept {
+  std::free(p);
+}
 void* operator new(size_t n, std::align_val_t a) {
   if (measuring) ++allocations;
   void* p = nullptr;
   if (!posix_memalign(&p, static_cast<size_t>(a), n ? n : 1)) return p;
   throw std::bad_alloc{};
 }
-void* operator new[](size_t n, std::align_val_t a) { return ::operator new(n, a); }
-void operator delete(void* p, std::align_val_t) noexcept { std::free(p); }
-void operator delete[](void* p, std::align_val_t) noexcept { std::free(p); }
+void* operator new[](size_t n, std::align_val_t a) {
+  return ::operator new(n, a);
+}
+void operator delete(void* p, std::align_val_t) noexcept {
+  std::free(p);
+}
+void operator delete[](void* p, std::align_val_t) noexcept {
+  std::free(p);
+}
 
 namespace {
 using dxmt9::resources::BufferBackingSelection;
@@ -125,10 +137,10 @@ struct RingModel {
       auto& b = buffers[e.buf];
       if ((e.flags & 1u) != 0u) {
         std::array<RenameSlotMeta, kMaxSlots> metas{};
-        for (uint32_t s = 0; s < b.ringSize; ++s) metas[s] = b.ring[s].meta;
+        for (uint32_t s = 0; s < b.ringSize; ++s)
+          metas[s] = b.ring[s].meta;
         const auto choice = selectDiscardRenameSlot(
-            std::span<const RenameSlotMeta>(metas.data(), b.ringSize),
-            b.activeIndex, completedSeq);
+            std::span<const RenameSlotMeta>(metas.data(), b.ringSize), b.activeIndex, completedSeq);
         if (choice.selection == BufferBackingSelection::Fresh) {
           if (b.ringSize >= kMaxSlots) {
             errCode = 4u;
@@ -191,15 +203,16 @@ struct RingModel {
       inFlight[inFlightCount++] = slotDraw;
     }
     pendingDrawCount = 0;
-    for (auto& b : buffers) b.pendingChunkRef = false;
+    for (auto& b : buffers)
+      b.pendingChunkRef = false;
     ++nextSeq;
     return verifyDraws(res, errCode);
   }
 };
-} // namespace
+}  // namespace
 
-extern "C" Dxmt9RenameResult dxmt9_ephyra_buffer_rename_ring(
-    const Dxmt9RenameCommand* commands, size_t count) {
+extern "C" Dxmt9RenameResult dxmt9_ephyra_buffer_rename_ring(const Dxmt9RenameCommand* commands,
+                                                             size_t count) {
   Dxmt9RenameResult res{};
   if (count > 0 && commands == nullptr) {
     res.error = 1u;
@@ -229,15 +242,14 @@ extern "C" Dxmt9RenameResult dxmt9_ephyra_buffer_rename_ring(
     };
 
     switch (cmd.op) {
-      case 0u:   // StageNoOverwrite
-      case 1u: { // StageDiscard
-        if (cmd.buf >= kNumBuffers || cmd.size == 0u ||
-            cmd.offset > kBufferBytes || cmd.size > kBufferBytes - cmd.offset) {
+      case 0u:    // StageNoOverwrite
+      case 1u: {  // StageDiscard
+        if (cmd.buf >= kNumBuffers || cmd.size == 0u || cmd.offset > kBufferBytes ||
+            cmd.size > kBufferBytes - cmd.offset) {
           return fail(1u);
         }
         const bool isDiscard = (cmd.op == 1u);
-        if (requiresChunkSealBeforeStagedLock(
-                isDiscard, model.buffers[cmd.buf].pendingChunkRef)) {
+        if (requiresChunkSealBeforeStagedLock(isDiscard, model.buffers[cmd.buf].pendingChunkRef)) {
           if (!model.commitChunk(res, errCode)) return fail(errCode);
           ++res.hazard_seals;
         }
@@ -251,26 +263,27 @@ extern "C" Dxmt9RenameResult dxmt9_ephyra_buffer_rename_ring(
         model.stagedBytesUsed += cmd.size;
         std::memset(model.buffers[cmd.buf].peShadow.data() + cmd.offset, fill, cmd.size);
         const uint32_t flags = isDiscard ? 1u : 0u;
-        if (isDiscard) ++res.staged_discard;
-        else ++res.staged_nooverwrite;
+        if (isDiscard)
+          ++res.staged_discard;
+        else
+          ++res.staged_nooverwrite;
 
         if (model.stagedCount > 0u) {
           auto& prev = model.staged[model.stagedCount - 1u];
-          if (canCoalesceStagedRange(prev.buf, prev.gen, prev.dstOff, prev.srcOff,
-                                     prev.size, prev.flags, cmd.buf, 1u,
-                                     cmd.offset, srcOff, flags)) {
+          if (canCoalesceStagedRange(prev.buf, prev.gen, prev.dstOff, prev.srcOff, prev.size,
+                                     prev.flags, cmd.buf, 1u, cmd.offset, srcOff, flags)) {
             prev.size += cmd.size;
             ++res.coalesced_uploads;
             break;
           }
         }
-        model.staged[model.stagedCount++] = StagedEntry{
-            cmd.buf, 1u, cmd.offset, srcOff, cmd.size, flags};
+        model.staged[model.stagedCount++] =
+            StagedEntry{cmd.buf, 1u, cmd.offset, srcOff, cmd.size, flags};
         break;
       }
-      case 2u: { // RecordDraw
-        if (cmd.buf >= kNumBuffers || cmd.size == 0u ||
-            cmd.offset > kBufferBytes || cmd.size > kBufferBytes - cmd.offset) {
+      case 2u: {  // RecordDraw
+        if (cmd.buf >= kNumBuffers || cmd.size == 0u || cmd.offset > kBufferBytes ||
+            cmd.size > kBufferBytes - cmd.offset) {
           return fail(1u);
         }
         if (model.pendingDrawCount >= kPendingDrawCap) {
@@ -280,27 +293,25 @@ extern "C" Dxmt9RenameResult dxmt9_ephyra_buffer_rename_ring(
         pd.buf = cmd.buf;
         pd.off = cmd.offset;
         pd.size = cmd.size;
-        std::memcpy(pd.expected.data(),
-                    model.buffers[cmd.buf].peShadow.data() + cmd.offset,
+        std::memcpy(pd.expected.data(), model.buffers[cmd.buf].peShadow.data() + cmd.offset,
                     cmd.size);
         model.pendingDraws[model.pendingDrawCount++] = pd;
         model.buffers[cmd.buf].pendingChunkRef = true;
         break;
       }
-      case 3u: { // CommitChunk
+      case 3u: {  // CommitChunk
         if (!model.commitChunk(res, errCode)) return fail(errCode);
         break;
       }
-      case 4u: { // GpuComplete
+      case 4u: {  // GpuComplete
         if (!model.verifyDraws(res, errCode)) return fail(errCode);
         const uint64_t maxDone = (model.nextSeq > 1u) ? (model.nextSeq - 1u) : 0u;
         const uint64_t advance = cmd.val ? cmd.val : 1u;
-        model.completedSeq = (model.completedSeq + advance <= maxDone)
-            ? (model.completedSeq + advance)
-            : maxDone;
+        model.completedSeq =
+            (model.completedSeq + advance <= maxDone) ? (model.completedSeq + advance) : maxDone;
         break;
       }
-      case 5u: { // SetReplayPin
+      case 5u: {  // SetReplayPin
         if (cmd.buf >= kNumBuffers) return fail(1u);
         const uint32_t slot = cmd.offset % model.buffers[cmd.buf].ringSize;
         model.buffers[cmd.buf].ring[slot].meta.replayResident = (cmd.val != 0u);

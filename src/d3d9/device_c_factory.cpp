@@ -21,8 +21,7 @@ void registerLow4GBTextureBackingOpsOnce() noexcept {
   static std::once_flag once;
   std::call_once(once, []() noexcept {
     dxmt9::core::setLow4GBBackingOps(dxmt9::core::Low4GBBackingOps{
-        .acquire = [](std::size_t bytes,
-                      dxmt9::core::Low4GBBackingBlock& out) noexcept -> bool {
+        .acquire = [](std::size_t bytes, dxmt9::core::Low4GBBackingBlock& out) noexcept -> bool {
           const auto alloc = allocateLow4GB(bytes);
           if (!alloc || !pointerFits32Bit(alloc.ptr) || alloc.size < bytes) {
             if (alloc) freeLow4GB(alloc);
@@ -30,21 +29,21 @@ void registerLow4GBTextureBackingOpsOnce() noexcept {
           }
           out.ptr = alloc.ptr;
           out.capacity = alloc.size;
-          out.opaque0 = (alloc.viaNt ? 1ull : 0ull) |
-                        (alloc.viaHeap ? 2ull : 0ull);
+          out.opaque0 = (alloc.viaNt ? 1ull : 0ull) | (alloc.viaHeap ? 2ull : 0ull);
           out.opaque1 = 0u;
           return true;
         },
-        .release = [](dxmt9::core::Low4GBBackingBlock& block) noexcept {
-          if (!block.ptr || block.capacity == 0u) return;
-          Low4GBAllocation alloc{};
-          alloc.ptr = block.ptr;
-          alloc.size = block.capacity;
-          alloc.viaNt = (block.opaque0 & 1ull) != 0ull;
-          alloc.viaHeap = (block.opaque0 & 2ull) != 0ull;
-          freeLow4GB(alloc);
-          block = {};
-        },
+        .release =
+            [](dxmt9::core::Low4GBBackingBlock& block) noexcept {
+              if (!block.ptr || block.capacity == 0u) return;
+              Low4GBAllocation alloc{};
+              alloc.ptr = block.ptr;
+              alloc.size = block.capacity;
+              alloc.viaNt = (block.opaque0 & 1ull) != 0ull;
+              alloc.viaHeap = (block.opaque0 & 2ull) != 0ull;
+              freeLow4GB(alloc);
+              block = {};
+            },
     });
   });
 }
@@ -76,16 +75,13 @@ uint32_t usageFromResourceType(uint32_t resourceType) {
   }
 }
 
-bool supportedPalettizedTextureQuery(uint32_t d3dFmt, uint32_t usage,
-                                     uint32_t resourceType) {
+bool supportedPalettizedTextureQuery(uint32_t d3dFmt, uint32_t usage, uint32_t resourceType) {
   if ((d3dFmt != kD3DFmtP8 && d3dFmt != kD3DFmtA8P8) ||
-      (resourceType != kD3DResourceTypeTexture &&
-       resourceType != kD3DResourceTypeVolumeTexture &&
+      (resourceType != kD3DResourceTypeTexture && resourceType != kD3DResourceTypeVolumeTexture &&
        resourceType != kD3DResourceTypeCubeTexture)) {
     return false;
   }
-  return (usage & (kD3DUsageRenderTarget | kD3DUsageDepthStencil |
-                   kD3DUsageAutoGenMipmap)) == 0;
+  return (usage & (kD3DUsageRenderTarget | kD3DUsageDepthStencil | kD3DUsageAutoGenMipmap)) == 0;
 }
 
 }  // namespace
@@ -139,8 +135,7 @@ extern "C" uint32_t dxmt9c_factory_adapter_count(D9CFactory* f) {
   return static_cast<uint32_t>(f->iface->GetAdapterCount());
 }
 
-extern "C" int32_t dxmt9c_factory_get_adapter_identifier(D9CFactory* f,
-                                                         uint32_t adapter,
+extern "C" int32_t dxmt9c_factory_get_adapter_identifier(D9CFactory* f, uint32_t adapter,
                                                          D9CAdapterIdentifier* out) {
   if (!out) {
     return dxmt9::core::D3DERR_INVALIDCALL;
@@ -163,14 +158,12 @@ extern "C" int32_t dxmt9c_factory_get_adapter_identifier(D9CFactory* f,
   // deterministic across consecutive calls on the same machine.
   static_assert(sizeof(out->deviceIdentifier) == 16,
                 "D9CAdapterIdentifier::deviceIdentifier must be 16 bytes");
-  std::memcpy(out->deviceIdentifier, id.deviceIdentifier.data(),
-              sizeof(out->deviceIdentifier));
+  std::memcpy(out->deviceIdentifier, id.deviceIdentifier.data(), sizeof(out->deviceIdentifier));
   out->whqlLevel = id.whqlLevel;
   return dxmt9::core::D3D_OK;
 }
 
-extern "C" uint32_t dxmt9c_factory_get_adapter_mode_count(D9CFactory* f,
-                                                          uint32_t adapter,
+extern "C" uint32_t dxmt9c_factory_get_adapter_mode_count(D9CFactory* f, uint32_t adapter,
                                                           uint32_t d3dFmt) {
   if (adapter >= f->iface->GetAdapterCount()) {
     return 0;
@@ -263,9 +256,9 @@ extern "C" int32_t dxmt9c_factory_check_device_format2(D9CFactory* f, uint32_t a
   if (supportedPalettizedTextureQuery(d3dFmt, usage, resourceType)) {
     return dxmt9::core::D3D_OK;
   }
-  return f->iface->CheckDeviceFormat(adapter, fmtFromD3D(d3dFmt),
-                                     checkDeviceFormatUsageFromD3D(usage) |
-                                         usageFromResourceType(resourceType));
+  return f->iface->CheckDeviceFormat(
+      adapter, fmtFromD3D(d3dFmt),
+      checkDeviceFormatUsageFromD3D(usage) | usageFromResourceType(resourceType));
 }
 
 extern "C" int32_t dxmt9c_factory_check_device_multisample(D9CFactory* f, uint32_t adapter,
@@ -275,8 +268,7 @@ extern "C" int32_t dxmt9c_factory_check_device_multisample(D9CFactory* f, uint32
     (void)windowed;
     return dxmt9::core::D3DERR_NOTAVAILABLE;
   }
-  return f->iface->CheckDeviceMultiSampleType(adapter, fmtFromD3D(d3dFmt),
-                                              msTypeFromD3D(msType));
+  return f->iface->CheckDeviceMultiSampleType(adapter, fmtFromD3D(d3dFmt), msTypeFromD3D(msType));
 }
 
 extern "C" int32_t dxmt9c_factory_get_caps(D9CFactory* f, uint32_t adapter, D9CCaps* out) {
@@ -319,13 +311,13 @@ extern "C" D9CDevice* dxmt9c_factory_create_device(D9CFactory* f, uint32_t adapt
                                                    uint32_t behaviorFlags,
                                                    const D9CDisplayModeEx* fullscreen) {
   D9CDevice* device = nullptr;
-  const int32_t hr = dxmt9c_factory_create_device2(f, adapter, pp, behaviorFlags, fullscreen, &device);
+  const int32_t hr =
+      dxmt9c_factory_create_device2(f, adapter, pp, behaviorFlags, fullscreen, &device);
   return hr == dxmt9::core::D3D_OK ? device : nullptr;
 }
 
 extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter,
-                                                 const D9CPresentParams* pp,
-                                                 uint32_t behaviorFlags,
+                                                 const D9CPresentParams* pp, uint32_t behaviorFlags,
                                                  const D9CDisplayModeEx* fullscreen,
                                                  D9CDevice** outDevice) {
   if (outDevice) {
@@ -366,16 +358,14 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
       if (low.ptr) {
         std::memset(low.ptr, 0, sizeof(D9CSharedQueueProgress));
         d->sharedQueueProgress = static_cast<D9CSharedQueueProgress*>(low.ptr);
-        d->sharedQueueProgressOwner = std::shared_ptr<void>(
-            low.ptr, [low](void*) noexcept { freeLow4GB(low); });
+        d->sharedQueueProgressOwner =
+            std::shared_ptr<void>(low.ptr, [low](void*) noexcept { freeLow4GB(low); });
       } else if constexpr (sizeof(void*) == 8u) {
         auto* fallback = new (std::align_val_t{64}, std::nothrow) D9CSharedQueueProgress{};
         if (fallback) {
           d->sharedQueueProgress = fallback;
           d->sharedQueueProgressOwner = std::shared_ptr<void>(
-              fallback, [](void* p) noexcept {
-                ::operator delete(p, std::align_val_t{64});
-              });
+              fallback, [](void* p) noexcept { ::operator delete(p, std::align_val_t{64}); });
         }
       }
       if (d->sharedQueueProgress) {
@@ -395,15 +385,13 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
               freeLow4GB(tableLow);
             }
             if constexpr (sizeof(void*) == 8u) {
-              void* fallbackMem = ::operator new(
-                  tableBytes, std::align_val_t{64}, std::nothrow);
+              void* fallbackMem = ::operator new(tableBytes, std::align_val_t{64}, std::nothrow);
               if (fallbackMem) {
                 std::memset(fallbackMem, 0, tableBytes);
                 rawSlots = static_cast<D9CSharedQuerySlot*>(fallbackMem);
-                tableMemOwner = std::shared_ptr<void>(
-                    fallbackMem, [](void* p) noexcept {
-                      ::operator delete(p, std::align_val_t{64});
-                    });
+                tableMemOwner = std::shared_ptr<void>(fallbackMem, [](void* p) noexcept {
+                  ::operator delete(p, std::align_val_t{64});
+                });
               }
             }
           }
@@ -418,8 +406,7 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
             d->sharedQueryTable = std::move(storage);
             d->sharedQueueProgress->sharedQueryTableAddr =
                 static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(rawSlots));
-            d->sharedQueueProgress->sharedQueryTableCount =
-                D9CSharedQueryTableStorage::kSlotCount;
+            d->sharedQueueProgress->sharedQueryTableCount = D9CSharedQueryTableStorage::kSlotCount;
             d->sharedQueueProgress->sharedFlags |= D9C_SHARED_PROGRESS_FLAG_QUERY_TABLE;
           }
         }
@@ -427,8 +414,7 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
           constexpr std::size_t kPageAlign = 16384u;
           const std::size_t rawRingBytes =
               sizeof(D9CSharedUploadRingHeader) + D9CSharedUploadRingStorage::kDefaultCapacity;
-          const std::size_t ringBytes =
-              (rawRingBytes + kPageAlign - 1u) & ~(kPageAlign - 1u);
+          const std::size_t ringBytes = (rawRingBytes + kPageAlign - 1u) & ~(kPageAlign - 1u);
           auto ringLow = allocateLow4GB(ringBytes);
           D9CSharedUploadRingHeader* rawHdr = nullptr;
           std::shared_ptr<void> ringMemOwner;
@@ -447,8 +433,8 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
               if (::posix_memalign(&fallbackMem, kPageAlign, ringBytes) == 0 && fallbackMem) {
                 std::memset(fallbackMem, 0, sizeof(D9CSharedUploadRingHeader));
                 rawHdr = static_cast<D9CSharedUploadRingHeader*>(fallbackMem);
-                ringMemOwner = std::shared_ptr<void>(
-                    fallbackMem, [](void* p) noexcept { std::free(p); });
+                ringMemOwner =
+                    std::shared_ptr<void>(fallbackMem, [](void* p) noexcept { std::free(p); });
               }
             }
 #endif
@@ -469,8 +455,8 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
 #if defined(__APPLE__)
               int translated = 0;
               std::size_t size = sizeof(translated);
-              return ::sysctlbyname("sysctl.proc_translated", &translated, &size,
-                                    nullptr, 0) == 0 &&
+              return ::sysctlbyname("sysctl.proc_translated", &translated, &size, nullptr, 0) ==
+                         0 &&
                      translated != 0;
 #else
               return false;
@@ -501,16 +487,15 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
           const std::size_t cmdArenaBytes =
               static_cast<std::size_t>(D9C_SHARED_COMMAND_RING_SLOTS) *
               static_cast<std::size_t>(D9C_SHARED_COMMAND_RING_SLOT_SIZE);
-          const std::size_t cmdRingBytes =
-              sizeof(D9CSharedCommandRingHeader) + cmdArenaBytes;
+          const std::size_t cmdRingBytes = sizeof(D9CSharedCommandRingHeader) + cmdArenaBytes;
           auto cmdLow = allocateLow4GB(cmdRingBytes);
           D9CSharedCommandRingHeader* rawCmdHdr = nullptr;
           std::shared_ptr<void> cmdMemOwner;
           if (cmdLow.ptr && pointerFits32Bit(cmdLow.ptr)) {
             std::memset(cmdLow.ptr, 0, sizeof(D9CSharedCommandRingHeader));
             rawCmdHdr = static_cast<D9CSharedCommandRingHeader*>(cmdLow.ptr);
-            cmdMemOwner = std::shared_ptr<void>(
-                cmdLow.ptr, [cmdLow](void*) noexcept { freeLow4GB(cmdLow); });
+            cmdMemOwner =
+                std::shared_ptr<void>(cmdLow.ptr, [cmdLow](void*) noexcept { freeLow4GB(cmdLow); });
           } else {
             if (cmdLow) {
               freeLow4GB(cmdLow);
@@ -521,8 +506,8 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
               if (::posix_memalign(&alignedPtr, 16384u, cmdRingBytes) == 0 && alignedPtr) {
                 std::memset(alignedPtr, 0, sizeof(D9CSharedCommandRingHeader));
                 rawCmdHdr = static_cast<D9CSharedCommandRingHeader*>(alignedPtr);
-                cmdMemOwner = std::shared_ptr<void>(
-                    alignedPtr, [](void* p) noexcept { std::free(p); });
+                cmdMemOwner =
+                    std::shared_ptr<void>(alignedPtr, [](void* p) noexcept { std::free(p); });
               }
             }
 #endif
@@ -547,8 +532,7 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
             d->sharedCommandRing = std::move(cmdStorage);
             d->sharedQueueProgress->sharedCommandRingAddr =
                 static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(rawCmdHdr));
-            d->sharedQueueProgress->sharedCommandRingSlotCount =
-                D9C_SHARED_COMMAND_RING_SLOTS;
+            d->sharedQueueProgress->sharedCommandRingSlotCount = D9C_SHARED_COMMAND_RING_SLOTS;
             d->sharedQueueProgress->sharedCommandRingSlotCapacity =
                 D9C_SHARED_COMMAND_RING_SLOT_SIZE;
             d->sharedQueueProgress->sharedFlags |= D9C_SHARED_PROGRESS_FLAG_COMMAND_RING;
@@ -556,15 +540,18 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
                 &dxmt9::d3d9::ingestSharedCommandRingFromWorker, d, rawCmdHdr);
           }
         }
-        upper->directEncodeQueue()->setSharedProgress(
-            d->sharedQueueProgress, d->sharedQueueProgressOwner);
+        upper->directEncodeQueue()->setSharedProgress(d->sharedQueueProgress,
+                                                      d->sharedQueueProgressOwner);
       }
     }
     d->directWireSlabPool = std::make_unique<direct_wire::DirectWireSlabPool>();
     direct_wire::DirectDrawResourceAdapter draw;
     draw.userdata = d;
     draw.resolveVertexShader = [](void* ctx, core::Handle h, core::ShaderRef& out) noexcept {
-      if (!h) { out = {}; return true; }
+      if (!h) {
+        out = {};
+        return true;
+      }
       auto* owner = static_cast<D9CDevice*>(ctx);
       auto* shader = owner->directShaders.findLockFree(h.value);
       if (!shader) return false;
@@ -573,7 +560,10 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
     };
     draw.resolvePixelShader = draw.resolveVertexShader;
     draw.resolveVertexDecl = [](void* ctx, core::Handle h, core::VertexDeclSnapshot& out) noexcept {
-      if (!h) { out = {}; return true; }
+      if (!h) {
+        out = {};
+        return true;
+      }
       auto* owner = static_cast<D9CDevice*>(ctx);
       auto* decl = owner->directVertexDecls.findLockFree(h.value);
       if (!decl) return false;
@@ -602,7 +592,7 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
       return q && q->obj && q->obj->type() == core::QueryType::Occlusion;
     };
     query.issue = [](void* ctx, std::uint64_t identity, std::uint32_t flags,
-        std::uint64_t seq) noexcept {
+                     std::uint64_t seq) noexcept {
       direct_wire::DirectQueryIssueOutcome out;
       auto* owner = static_cast<D9CDevice*>(ctx);
       D9CQuery* q = owner->directQueries.findLockFree(identity);
@@ -612,32 +602,32 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
       try {
         std::lock_guard lock(q->pollState->mutex);
         const bool isBegin = (flags & 2u) != 0u;
-        out.ok = owner->dev().issueDirectWireQuery(q->obj, isBegin,
-            seq, out.occlusionScopeChanged, out.activeOcclusionScope) >= 0;
+        out.ok = owner->dev().issueDirectWireQuery(q->obj, isBegin, seq, out.occlusionScopeChanged,
+                                                   out.activeOcclusionScope) >= 0;
         q->pollState->snapshot = owner->dev().captureQueryPollSnapshot(q->obj);
         q->pollState->snapshot.failed |= !out.ok;
-        if (q->sharedSlotIndex != D9C_SHARED_QUERY_INVALID_SLOT &&
-            owner->sharedQueryTable &&
+        if (q->sharedSlotIndex != D9C_SHARED_QUERY_INVALID_SLOT && owner->sharedQueryTable &&
             q->sharedSlotIndex < D9CSharedQueryTableStorage::kSlotCount) {
           auto& table = *owner->sharedQueryTable;
           auto* slot = &table.slots[q->sharedSlotIndex];
           auto* spin = &table.locks[q->sharedSlotIndex];
           const auto runtimeUpper = owner->dev().upperDevice();
-          const std::uint32_t devEpoch = (runtimeUpper && runtimeUpper->directEncodeQueue())
-              ? runtimeUpper->directEncodeQueue()->sharedProgressEpochFast()
-              : static_cast<std::uint32_t>(q->pollState->snapshot.issueDeviceEpoch);
+          const std::uint32_t devEpoch =
+              (runtimeUpper && runtimeUpper->directEncodeQueue())
+                  ? runtimeUpper->directEncodeQueue()->sharedProgressEpochFast()
+                  : static_cast<std::uint32_t>(q->pollState->snapshot.issueDeviceEpoch);
           if (q->obj->type() == core::QueryType::Occlusion) {
             if (isBegin) {
-              while (spin->test_and_set(std::memory_order_acquire)) {}
-              const auto tok =
-                  __atomic_load_n(&slot->activeToken, __ATOMIC_RELAXED) + 2u;
+              while (spin->test_and_set(std::memory_order_acquire)) {
+              }
+              const auto tok = __atomic_load_n(&slot->activeToken, __ATOMIC_RELAXED) + 2u;
               __atomic_store_n(&slot->activeToken, tok, __ATOMIC_RELEASE);
               __atomic_store_n(&slot->readyGen, 0u, __ATOMIC_RELEASE);
               spin->clear(std::memory_order_release);
               if (out.ok && q->pollState->snapshot.occlusionResult) {
-                q->pollState->snapshot.occlusionResult->bindSharedSlot(
-                    slot, spin, owner->sharedQueryTable, tok,
-                    /*addBeginSentinel=*/true);
+                q->pollState->snapshot.occlusionResult->bindSharedSlot(slot, spin,
+                                                                       owner->sharedQueryTable, tok,
+                                                                       /*addBeginSentinel=*/true);
                 q->sharedBeginBound = true;
               } else {
                 q->sharedBeginBound = false;
@@ -651,9 +641,9 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
                                        /*hadBeginSentinel=*/true);
               } else {
                 q->sharedBeginBound = false;
-                while (spin->test_and_set(std::memory_order_acquire)) {}
-                const auto tok =
-                    __atomic_load_n(&slot->activeToken, __ATOMIC_RELAXED) + 2u;
+                while (spin->test_and_set(std::memory_order_acquire)) {
+                }
+                const auto tok = __atomic_load_n(&slot->activeToken, __ATOMIC_RELAXED) + 2u;
                 __atomic_store_n(&slot->activeToken, tok, __ATOMIC_RELEASE);
                 __atomic_store_n(&slot->endSeqId, seq, __ATOMIC_RELAXED);
                 __atomic_store_n(&slot->resultValue, 0u, __ATOMIC_RELAXED);
@@ -664,13 +654,14 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
               }
             }
           } else if ((q->obj->type() == core::QueryType::Event ||
-                      q->obj->type() == core::QueryType::Timestamp) && !isBegin) {
+                      q->obj->type() == core::QueryType::Timestamp) &&
+                     !isBegin) {
             const std::uint64_t endGen = ++q->unixEndGen;
             const std::uint64_t publishedVal =
                 (q->obj->type() == core::QueryType::Timestamp) ? seq : 1u;
-            while (spin->test_and_set(std::memory_order_acquire)) {}
-            const auto tok =
-                __atomic_load_n(&slot->activeToken, __ATOMIC_RELAXED) + 2u;
+            while (spin->test_and_set(std::memory_order_acquire)) {
+            }
+            const auto tok = __atomic_load_n(&slot->activeToken, __ATOMIC_RELAXED) + 2u;
             __atomic_store_n(&slot->activeToken, tok, __ATOMIC_RELEASE);
             __atomic_store_n(&slot->endSeqId, seq, __ATOMIC_RELAXED);
             __atomic_store_n(&slot->resultValue, publishedVal, __ATOMIC_RELAXED);
@@ -680,21 +671,21 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
             spin->clear(std::memory_order_release);
           }
         }
-        const auto encoded =
-            q->pollState->encodedIssueCount.load(std::memory_order_relaxed);
-        const auto admitted =
-            q->pollState->admittedIssueCount.load(std::memory_order_acquire);
+        const auto encoded = q->pollState->encodedIssueCount.load(std::memory_order_relaxed);
+        const auto admitted = q->pollState->admittedIssueCount.load(std::memory_order_acquire);
         if (encoded < admitted) {
-          q->pollState->encodedIssueCount.store(encoded + 1u,
-                                                std::memory_order_release);
+          q->pollState->encodedIssueCount.store(encoded + 1u, std::memory_order_release);
         }
-      } catch (...) { out.ok = false; }
+      } catch (...) {
+        out.ok = false;
+      }
       return out;
     };
     direct_wire::DirectPresentDescAdapter present;
     present.userdata = d;
     present.buildSwapDesc = [](void* ctx, const D9CCommandChunkWirePresent& wire,
-        core::Handle source, std::uint64_t, std::uint64_t, core::SwapDesc& out) noexcept {
+                               core::Handle source, std::uint64_t, std::uint64_t,
+                               core::SwapDesc& out) noexcept {
       auto* owner = static_cast<D9CDevice*>(ctx);
       try {
         out = owner->dev().snapshotSwapDesc();
@@ -703,7 +694,9 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
         if (auto runtime = owner->dev().upperDevice())
           out.maxFrameLatency = runtime->maxFrameLatency();
         return true;
-      } catch (...) { return false; }
+      } catch (...) {
+        return false;
+      }
     };
     upper->registerDirectAdapters(draw, query, present);
     upper->resetDirectEncodeState(directEncodeDefaultsFromDevice(d->dev()));

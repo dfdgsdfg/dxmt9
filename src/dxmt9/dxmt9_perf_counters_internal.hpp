@@ -21,23 +21,20 @@ namespace dxmt9::perf::detail {
 // shifts the published percentile by a full bucket. Sort cost at shutdown is
 // O(N log N) on N=256 — irrelevant against the rest of the report.
 class PercentileRing {
- public:
+public:
   static constexpr std::size_t kCapacity = 256;
 
   void record(std::uint64_t nanoseconds) {
-    const auto slot =
-        head_.fetch_add(1, std::memory_order_relaxed) % kCapacity;
+    const auto slot = head_.fetch_add(1, std::memory_order_relaxed) % kCapacity;
     samples_[slot].store(nanoseconds, std::memory_order_relaxed);
     auto current = count_.load(std::memory_order_relaxed);
     while (current < kCapacity &&
-           !count_.compare_exchange_weak(current, current + 1,
-                                         std::memory_order_relaxed)) {
+           !count_.compare_exchange_weak(current, current + 1, std::memory_order_relaxed)) {
     }
   }
 
   std::vector<std::uint64_t> snapshot() const {
-    const auto size = std::min<std::size_t>(
-        count_.load(std::memory_order_relaxed), kCapacity);
+    const auto size = std::min<std::size_t>(count_.load(std::memory_order_relaxed), kCapacity);
     std::vector<std::uint64_t> out;
     out.reserve(size);
     for (std::size_t i = 0; i < size; ++i) {
@@ -50,7 +47,9 @@ class PercentileRing {
   // p in [0.0, 1.0]. Returns 0 when the ring is empty. Uses nearest-rank
   // (ceil) over the sorted snapshot, stable for the kCapacity range used here
   // and matching what runbook scripts expect.
-  struct Observation { std::uint64_t value, samples; };
+  struct Observation {
+    std::uint64_t value, samples;
+  };
   Observation observePercentile(double p) const {
     const auto sorted = snapshot();
     if (sorted.empty()) {
@@ -71,7 +70,7 @@ class PercentileRing {
 
   std::uint64_t percentile(double p) const { return observePercentile(p).value; }
 
- private:
+private:
   std::array<std::atomic<std::uint64_t>, kCapacity> samples_{};
   std::atomic<std::uint32_t> head_{0};
   std::atomic<std::uint32_t> count_{0};
@@ -456,7 +455,8 @@ struct Counters {
   std::atomic<std::uint64_t> d3d9SnapshotUniformBuildPsConstHashFullUnknownNonBytecode{0};
   std::atomic<std::uint64_t> d3d9SnapshotUniformBuildVsConstHashFullIndexedFloat{0};
   std::atomic<std::uint64_t> d3d9SnapshotUniformBuildVsConstHashFullIndexedFloatMinSafeBytes{0};
-  std::atomic<std::uint64_t> d3d9SnapshotUniformBuildVsConstHashFullIndexedFloatPotentialSavedBytes{0};
+  std::atomic<std::uint64_t> d3d9SnapshotUniformBuildVsConstHashFullIndexedFloatPotentialSavedBytes{
+      0};
   std::atomic<std::uint64_t> d3d9SnapshotUniformBuildPsConstHashFullIndexedFloat{0};
   std::atomic<std::uint64_t> d3d9SnapshotUniformBuildVsConstHashFullIndexedInt{0};
   std::atomic<std::uint64_t> d3d9SnapshotUniformBuildPsConstHashFullIndexedInt{0};
@@ -475,13 +475,16 @@ struct Counters {
   std::atomic<std::uint64_t> d3d9SnapshotCacheBatchMissUniformBuildVsConstHashCpuNs{0};
   std::atomic<std::uint64_t> d3d9SnapshotCacheBatchMissUniformBuildPsConstHashCpuNs{0};
   std::atomic<std::uint64_t> d3d9SnapshotCacheBatchMissUniformBuildNonConstHashCpuNs{0};
-  std::atomic<std::uint64_t> d3d9SnapshotCacheBatchMissUniformBuildNonConstHashWorldViewProjCpuNs{0};
+  std::atomic<std::uint64_t> d3d9SnapshotCacheBatchMissUniformBuildNonConstHashWorldViewProjCpuNs{
+      0};
   std::atomic<std::uint64_t> d3d9SnapshotCacheBatchMissUniformBuildNonConstHashFfpWorldViewCpuNs{0};
-  std::atomic<std::uint64_t> d3d9SnapshotCacheBatchMissUniformBuildNonConstHashFfpNormalMatrixCpuNs{0};
+  std::atomic<std::uint64_t> d3d9SnapshotCacheBatchMissUniformBuildNonConstHashFfpNormalMatrixCpuNs{
+      0};
   std::atomic<std::uint64_t> d3d9SnapshotCacheBatchMissUniformBuildNonConstHashMaterialCpuNs{0};
   std::atomic<std::uint64_t> d3d9SnapshotCacheBatchMissUniformBuildNonConstHashLightsCpuNs{0};
   std::atomic<std::uint64_t> d3d9SnapshotCacheBatchMissUniformBuildNonConstHashFfpBlendWvpCpuNs{0};
-  std::atomic<std::uint64_t> d3d9SnapshotCacheBatchMissUniformBuildNonConstHashTextureTransformsCpuNs{0};
+  std::atomic<std::uint64_t>
+      d3d9SnapshotCacheBatchMissUniformBuildNonConstHashTextureTransformsCpuNs{0};
   std::atomic<std::uint64_t> d3d9SnapshotCacheBatchMissUniformBuildNonConstHashClipPlanesCpuNs{0};
   std::atomic<std::uint64_t> d3d9SnapshotCacheBatchMissUniformBuildPayloadCombineHashCpuNs{0};
   std::atomic<std::uint64_t> d3d9SnapshotCacheBatchMissUniformBuildVsConstHashFull{0};
@@ -490,13 +493,19 @@ struct Counters {
   std::atomic<std::uint64_t> d3d9SnapshotCacheBatchMissUniformBuildPsConstHashFullNoUsage{0};
   std::atomic<std::uint64_t> d3d9SnapshotCacheBatchMissUniformBuildVsConstHashFullUnknown{0};
   std::atomic<std::uint64_t> d3d9SnapshotCacheBatchMissUniformBuildPsConstHashFullUnknown{0};
-  std::atomic<std::uint64_t> d3d9SnapshotCacheBatchMissUniformBuildVsConstHashFullUnknownBytecode{0};
-  std::atomic<std::uint64_t> d3d9SnapshotCacheBatchMissUniformBuildPsConstHashFullUnknownBytecode{0};
-  std::atomic<std::uint64_t> d3d9SnapshotCacheBatchMissUniformBuildVsConstHashFullUnknownNonBytecode{0};
-  std::atomic<std::uint64_t> d3d9SnapshotCacheBatchMissUniformBuildPsConstHashFullUnknownNonBytecode{0};
+  std::atomic<std::uint64_t> d3d9SnapshotCacheBatchMissUniformBuildVsConstHashFullUnknownBytecode{
+      0};
+  std::atomic<std::uint64_t> d3d9SnapshotCacheBatchMissUniformBuildPsConstHashFullUnknownBytecode{
+      0};
+  std::atomic<std::uint64_t>
+      d3d9SnapshotCacheBatchMissUniformBuildVsConstHashFullUnknownNonBytecode{0};
+  std::atomic<std::uint64_t>
+      d3d9SnapshotCacheBatchMissUniformBuildPsConstHashFullUnknownNonBytecode{0};
   std::atomic<std::uint64_t> d3d9SnapshotCacheBatchMissUniformBuildVsConstHashFullIndexedFloat{0};
-  std::atomic<std::uint64_t> d3d9SnapshotCacheBatchMissUniformBuildVsConstHashFullIndexedFloatMinSafeBytes{0};
-  std::atomic<std::uint64_t> d3d9SnapshotCacheBatchMissUniformBuildVsConstHashFullIndexedFloatPotentialSavedBytes{0};
+  std::atomic<std::uint64_t>
+      d3d9SnapshotCacheBatchMissUniformBuildVsConstHashFullIndexedFloatMinSafeBytes{0};
+  std::atomic<std::uint64_t>
+      d3d9SnapshotCacheBatchMissUniformBuildVsConstHashFullIndexedFloatPotentialSavedBytes{0};
   std::atomic<std::uint64_t> d3d9SnapshotCacheBatchMissUniformBuildPsConstHashFullIndexedFloat{0};
   std::atomic<std::uint64_t> d3d9SnapshotCacheBatchMissUniformBuildVsConstHashFullIndexedInt{0};
   std::atomic<std::uint64_t> d3d9SnapshotCacheBatchMissUniformBuildPsConstHashFullIndexedInt{0};
@@ -793,8 +802,7 @@ struct Counters {
 };
 
 __attribute__((visibility("hidden"))) Counters& counters();
-__attribute__((visibility("hidden")))
-std::uint64_t load(const std::atomic<std::uint64_t>& value);
+__attribute__((visibility("hidden"))) std::uint64_t load(const std::atomic<std::uint64_t>& value);
 __attribute__((visibility("hidden"))) void report();
 
 }  // namespace dxmt9::perf::detail

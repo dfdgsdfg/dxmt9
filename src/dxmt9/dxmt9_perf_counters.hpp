@@ -61,7 +61,8 @@ struct SchedulingProgressFrontierSnapshot {
   std::uint64_t offloadPushWaitCurrent = 0;
   std::uint64_t offloadReplayInflightRaw = 0;
   std::uint64_t offloadReplayStage = 0;
-};SchedulingProgressFrontierSnapshot snapshotSchedulingProgressFrontier();
+};
+SchedulingProgressFrontierSnapshot snapshotSchedulingProgressFrontier();
 void reportSchedulingProgressThreshold();
 
 enum class PipelineKind : std::uint8_t {
@@ -209,17 +210,15 @@ enum class ChunkPublishTailCommandKind : std::uint8_t {
 };
 
 class ScopedD3D9SnapshotUniformBuildContext {
- public:
-  explicit ScopedD3D9SnapshotUniformBuildContext(
-      D3D9SnapshotUniformBuildContext context) noexcept;
+public:
+  explicit ScopedD3D9SnapshotUniformBuildContext(D3D9SnapshotUniformBuildContext context) noexcept;
   ~ScopedD3D9SnapshotUniformBuildContext();
 
-  ScopedD3D9SnapshotUniformBuildContext(
-      const ScopedD3D9SnapshotUniformBuildContext&) = delete;
-  ScopedD3D9SnapshotUniformBuildContext& operator=(
-      const ScopedD3D9SnapshotUniformBuildContext&) = delete;
+  ScopedD3D9SnapshotUniformBuildContext(const ScopedD3D9SnapshotUniformBuildContext&) = delete;
+  ScopedD3D9SnapshotUniformBuildContext& operator=(const ScopedD3D9SnapshotUniformBuildContext&) =
+      delete;
 
- private:
+private:
   D3D9SnapshotUniformBuildContext previous_;
 };
 
@@ -254,7 +253,7 @@ enum class DirectChunkSlotReplayOutcome : std::uint8_t {
   CommitFailed,
   Committed,
   Count,
-};// Lease-span routing observability (R-BACK-2.102). Count-only and perf-gated:
+};  // Lease-span routing observability (R-BACK-2.102). Count-only and perf-gated:
 // `ordinaryFallbackDraws` and `soaGrowthAfterReserve` both target zero, so a
 // non-zero row is the signal that a direct span degraded or that a reserved
 // destination grew inside its transaction.
@@ -286,9 +285,8 @@ struct ReplayEmissionPlanObservation {
 // include/dxmt9/core_compat_draw_batch.hpp). `published` counts queue
 // acquisitions: one per island, however many draws it folded.
 void countCompatibilityDrawBatchPublished(std::uint64_t draws);
-void countCompatibilityDrawBatchDecision(
-    core::CompatibilityDrawBatchAdmission admission,
-    core::CompatibilityDrawBatchCut cut);
+void countCompatibilityDrawBatchDecision(core::CompatibilityDrawBatchAdmission admission,
+                                         core::CompatibilityDrawBatchCut cut);
 void countRingArenaHeapFallback(RingArenaKind kind, std::uint64_t bytes);
 
 void countStretchBlitCopy();
@@ -401,11 +399,9 @@ struct RenderTapeReplaySnapshot {
   std::uint64_t continuationCapacityRejected = 0u;
   std::uint64_t continuationPopulatedFallback = 0u;
   std::uint64_t continuationCapacityRotated = 0u;
-  std::array<std::uint64_t,
-             static_cast<std::size_t>(DirectChunkSlotReplayDisposition::Count)>
+  std::array<std::uint64_t, static_cast<std::size_t>(DirectChunkSlotReplayDisposition::Count)>
       dispositions{};
-  std::array<std::uint64_t,
-             static_cast<std::size_t>(DirectChunkSlotReplayOutcome::Count)>
+  std::array<std::uint64_t, static_cast<std::size_t>(DirectChunkSlotReplayOutcome::Count)>
       outcomes{};
   std::uint64_t directLeases = 0;
   std::uint64_t directLeaseDraws = 0;
@@ -436,9 +432,8 @@ struct ParallelPassAdapterCertificateInvalidSnapshot {
   std::uint64_t arithmetic = 0;
 
   constexpr std::uint64_t total() const noexcept {
-    return missingSnapshot + sourceIdentity + passIdentity +
-        coordinatorProof + attachmentProof + resourceProof +
-        firstDrawProof + childCapacity + childPlan + coverage + arithmetic;
+    return missingSnapshot + sourceIdentity + passIdentity + coordinatorProof + attachmentProof +
+           resourceProof + firstDrawProof + childCapacity + childPlan + coverage + arithmetic;
   }
 };
 
@@ -459,13 +454,13 @@ struct ParallelPassAdapterSelectionSnapshot {
   std::uint64_t invalidCandidateOrdinal = 0;
 
   constexpr std::uint64_t total() const noexcept {
-    return empty + invalidPlan + invalidEconomics + nonPositiveBenefit +
-        arithmetic + invalidCandidateOrdinal;
+    return empty + invalidPlan + invalidEconomics + nonPositiveBenefit + arithmetic +
+           invalidCandidateOrdinal;
   }
 };
 
-ParallelPassAdapterSelectionSnapshot
-snapshotParallelPassAdapterSelection() noexcept;enum class CpuReadyMultiSourceFallbackReason : std::uint8_t {
+ParallelPassAdapterSelectionSnapshot snapshotParallelPassAdapterSelection() noexcept;
+enum class CpuReadyMultiSourceFallbackReason : std::uint8_t {
   Eligibility,
   NaturalPlan,
   InvalidPlan,
@@ -514,7 +509,9 @@ struct CpuReadyMultiSourceSeedMergeAttribution {
   std::uint64_t commandAfter = 0;
   std::uint64_t emptyIntervening = 0;
   bool missing = false;
-};void countCommandBuffer();void countGpuCommandBufferError();
+};
+void countCommandBuffer();
+void countGpuCommandBufferError();
 void countMetalBuffer(std::size_t bytes);
 // R-BACK-39.2 (Task B11, L1 subset) — frame-graph observe-path counters,
 // driven from FrameGraphBackend's observe path
@@ -543,19 +540,21 @@ struct FramegraphSourceLocalPassCoalesceDiagnostic {
   std::uint64_t semanticIntervener = 0;
   std::uint64_t commandlessIntervener = 0;
   std::uint64_t commandlessReturn = 0;
-};enum class FramegraphSourceLocalReplayOutcome : std::uint8_t {
+};
+enum class FramegraphSourceLocalReplayOutcome : std::uint8_t {
   FinalInvalid,
   // The final source-local command order is natural. A DCE-only drop may still
   // activate a replay plan without changing that order.
   FinalNaturalOrder,
   // A reordered plan was installed in EncodeChunkOptions and passed to encode.
   FinalReorderedActivated,
-};enum class FramegraphSourceLocalFrontierRollbackReason : std::uint8_t {
+};
+enum class FramegraphSourceLocalFrontierRollbackReason : std::uint8_t {
   InvalidPlan,
   LiveSetMismatch,
   DuplicateCommand,
   MovedHeadUnproved,
-};// Production active-render planning diagnostics. One typed call keeps the
+};  // Production active-render planning diagnostics. One typed call keeps the
 // encode hot path free of strings and maps each conservative decision to a
 // stable report key.
 enum class FramegraphActiveRenderSeedOutcome : std::uint8_t {
@@ -578,7 +577,8 @@ enum class FramegraphActiveRenderSeedOutcome : std::uint8_t {
 void countPipelineBuild();
 void countPipelineCacheHit(PipelineKind kind);
 void countPipelineCacheMiss(PipelineKind kind);
-void countPipelineBuild(PipelineKind kind);void recordSourceLibraryEntryCount(std::uint64_t count);
+void countPipelineBuild(PipelineKind kind);
+void recordSourceLibraryEntryCount(std::uint64_t count);
 enum class PsoCacheLookupDisposition : std::uint8_t {
   Hit,
   Miss,
@@ -622,15 +622,13 @@ enum class PsoBackendIdentityAxis : std::uint8_t {
 // path does not allocate or construct a diagnostic payload.
 bool psoCacheDiagnosticsEnabled();
 void recordPsoCacheProbeLookup(PsoCacheLookupDisposition disposition) noexcept;
-void recordPsoCacheFinalLookup(PsoCacheLookupDisposition disposition,
-                               bool hitAfterSource) noexcept;
+void recordPsoCacheFinalLookup(PsoCacheLookupDisposition disposition, bool hitAfterSource) noexcept;
 void recordPsoCacheFinalInsertion() noexcept;
-void recordPsoCacheSourceGeneration(bool success,
-                                     std::uint64_t sourceBytes) noexcept;
-void recordPsoCacheSourceLibraryLookup(bool hit, bool insertion) noexcept;void recordPsoCacheDiagnosticTrackerOverflow() noexcept;
+void recordPsoCacheSourceGeneration(bool success, std::uint64_t sourceBytes) noexcept;
+void recordPsoCacheSourceLibraryLookup(bool hit, bool insertion) noexcept;
+void recordPsoCacheDiagnosticTrackerOverflow() noexcept;
 void recordPsoCacheDistinctKeyAxis(PsoCacheKeyAxis axis) noexcept;
-void recordPsoBackendDistinctIdentityAxis(
-    PsoBackendIdentityAxis axis) noexcept;
+void recordPsoBackendDistinctIdentityAxis(PsoBackendIdentityAxis axis) noexcept;
 void recordPsoCacheFinalFanout(std::uint64_t fanout) noexcept;
 void countPipelineBuildFailDraw();
 void countPipelineBuildFailLibrary();
@@ -686,29 +684,28 @@ void countD3D9SnapshotCacheBatchMissHotBuildFlatRenderReuse(bool reused);
 void countD3D9SnapshotCacheBatchMissHotBuildFlatTssReuse(bool reused);
 void countD3D9SnapshotCacheBatchMissHotBuildFlatSamplerReuse(bool reused);
 void countD3D9SnapshotCacheBatchMissUniformNonConstHashReuse(bool reused);
-void countD3D9SnapshotCacheBatchMissUniformPayloadPath(
-    bool reusedFullPayload,
-    bool reusedNonConstantPayload);
+void countD3D9SnapshotCacheBatchMissUniformPayloadPath(bool reusedFullPayload,
+                                                       bool reusedNonConstantPayload);
 void countD3D9SnapshotCacheBatchMissUniformVsConstHashPath(bool reused);
 void countD3D9SnapshotCacheBatchMissUniformPsConstHashPath(bool reused);
 void countD3D9SnapshotCacheBatchMissUniformVsConstHashMemoProbe(bool hit);
 void countD3D9SnapshotCacheBatchMissUniformPsConstHashMemoProbe(bool hit);
 void countD3D9SnapshotCacheBatchMissUniformVsConstHashMemoStore();
 void countD3D9SnapshotCacheBatchMissUniformPsConstHashMemoStore();
-void countD3D9SnapshotCacheBatchMissSemanticReuseProbe(bool hit,
-                                                       std::uint32_t distance);
+void countD3D9SnapshotCacheBatchMissSemanticReuseProbe(bool hit, std::uint32_t distance);
 // Opt-in semantic classification of a batch snapshot-cache miss. These
 // counters are intentionally separate from the reuse-probe history: this
 // observer compares the previous lane snapshot with the rebuilt snapshot and
 // reports which semantic dimensions changed, without affecting cache use.
-void countD3D9SnapshotCacheBatchMissSemanticObservation(
-    bool sameSemantic, bool shaderLayoutChanged,
-    bool uniformGenerationChanged, bool uniformPayloadChanged,
-    bool resourceIdentityChanged);
-void countD3D9SnapshotCacheStateBlockEffectObservation(
-    bool sameCanonical, bool shaderLayoutChanged, bool keyChanged,
-    bool uniformGenerationChanged, bool uniformPayloadChanged,
-    bool resourceIdentityChanged);
+void countD3D9SnapshotCacheBatchMissSemanticObservation(bool sameSemantic, bool shaderLayoutChanged,
+                                                        bool uniformGenerationChanged,
+                                                        bool uniformPayloadChanged,
+                                                        bool resourceIdentityChanged);
+void countD3D9SnapshotCacheStateBlockEffectObservation(bool sameCanonical, bool shaderLayoutChanged,
+                                                       bool keyChanged,
+                                                       bool uniformGenerationChanged,
+                                                       bool uniformPayloadChanged,
+                                                       bool resourceIdentityChanged);
 void countD3D9SnapshotUniformBuildCall();
 void countD3D9SnapshotUniformBuildVsConstCopyCpuTime(std::uint64_t nanoseconds);
 void countD3D9SnapshotUniformBuildPsConstCopyCpuTime(std::uint64_t nanoseconds);
@@ -741,7 +738,8 @@ void countD3D9SnapshotUniformBuildVsConstHashFullUnknownNonBytecode();
 void countD3D9SnapshotUniformBuildPsConstHashFullUnknownNonBytecode();
 void countD3D9SnapshotUniformBuildVsConstHashFullIndexedFloat();
 void countD3D9SnapshotUniformBuildVsConstHashFullIndexedFloatMinSafeBytes(std::uint64_t bytes);
-void countD3D9SnapshotUniformBuildVsConstHashFullIndexedFloatPotentialSavedBytes(std::uint64_t bytes);
+void countD3D9SnapshotUniformBuildVsConstHashFullIndexedFloatPotentialSavedBytes(
+    std::uint64_t bytes);
 void countD3D9SnapshotUniformBuildPsConstHashFullIndexedFloat();
 void countD3D9SnapshotUniformBuildVsConstHashFullIndexedInt();
 void countD3D9SnapshotUniformBuildPsConstHashFullIndexedInt();
@@ -763,18 +761,12 @@ void countGpuCommandBufferTime(std::uint64_t nanoseconds);
 // helper bucket; psoHandle is (generation << 32) | slot when the encoder
 // carries a resolved PsoHandle.
 inline constexpr std::size_t kCompatibleIndexedDrawMergeRejectCount = 10u;
-inline constexpr std::size_t
-    kCompatibleIndexedDrawMergeRelaxationSetCount = 8u;
+inline constexpr std::size_t kCompatibleIndexedDrawMergeRelaxationSetCount = 8u;
 void countTransientUploadCpuTime(std::uint64_t nanoseconds, std::size_t bytes);
-void countD3D9BufferLock(std::uint64_t nanoseconds,
-                         std::uint64_t bytes,
-                         std::uint64_t shadowAllocNanoseconds,
-                         std::uint64_t shadowCopyNanoseconds,
-                         std::uint32_t d3dFlags,
-                         std::uint32_t usage,
-                         std::uint32_t pool,
-                         bool fullResource,
-                         bool shadowCopy);
+void countD3D9BufferLock(std::uint64_t nanoseconds, std::uint64_t bytes,
+                         std::uint64_t shadowAllocNanoseconds, std::uint64_t shadowCopyNanoseconds,
+                         std::uint32_t d3dFlags, std::uint32_t usage, std::uint32_t pool,
+                         bool fullResource, bool shadowCopy);
 // dxmt9c_buffer_unlock attribution (present-pacing-bridge-crossing-decomposition.237:
 // unmeasured 82.1us/call PE round-trip, 3x lock's, with two candidate owners —
 // the wow64 shadow->native writeback memcpy and the core b->obj->unlock() call
@@ -783,12 +775,9 @@ void countD3D9BufferLock(std::uint64_t nanoseconds,
 // the shadow writeback memcpy (0/0 when no shadow writeback ran); coreNanoseconds
 // times b->obj->unlock(); uploaded is !lastLockReadOnly at call time; shadowActive
 // is b->wow64Lock.active on entry.
-void countD3D9BufferUnlock(std::uint64_t nanoseconds,
-                           std::uint64_t writebackNanoseconds,
-                           std::uint64_t coreNanoseconds,
-                           std::uint64_t writebackBytes,
-                           bool uploaded,
-                           bool shadowActive);
+void countD3D9BufferUnlock(std::uint64_t nanoseconds, std::uint64_t writebackNanoseconds,
+                           std::uint64_t coreNanoseconds, std::uint64_t writebackBytes,
+                           bool uploaded, bool shadowActive);
 // R-BACK-44.2 — the Managed mutation-offload subset of the family above, so the
 // synchronous half's shrink is attributable rather than inferred from the
 // aggregate. `stagedBytes` is the exact dirty span copied into task-owned
@@ -809,11 +798,8 @@ void countD3D9BufferUnlock(std::uint64_t nanoseconds,
 // also takes the range path; `discard` distinguishes that admitted case so an
 // A/B can gate on the mechanism firing (d3d9_buffer_upload_range_discard_calls
 // / _bytes) without splitting the shared range timing.
-void countD3D9BufferUploadFull(std::uint64_t nanoseconds,
-                                std::uint64_t bytes,
-                                std::uint32_t pool);
-void countD3D9BufferUploadRange(std::uint64_t nanoseconds, std::uint64_t bytes,
-                                 bool discard);
+void countD3D9BufferUploadFull(std::uint64_t nanoseconds, std::uint64_t bytes, std::uint32_t pool);
+void countD3D9BufferUploadRange(std::uint64_t nanoseconds, std::uint64_t bytes, bool discard);
 void countD3D9BufferUnmap(std::uint64_t nanoseconds);
 // dxmt9c_surface_lock_rect attribution (state-churn-encode-append-decomposition.24/.26:
 // 1.33 ms/call, 0.58 ms/present on GT2, confirmed NOT a drain-fence wait).
@@ -821,10 +807,8 @@ void countD3D9BufferUnmap(std::uint64_t nanoseconds);
 // lockRect; shadowNanoseconds times the whole wow64-pointer-shadow block
 // (alloc-or-reuse + copyNativeToShadow) when the wow64 shadow path is taken (0
 // on 64-bit or when the native pointer already fits 32 bits).
-void countD3D9SurfaceLockRect(std::uint64_t coreNanoseconds,
-                              std::uint64_t shadowNanoseconds,
-                              std::uint64_t bytes,
-                              bool discard);
+void countD3D9SurfaceLockRect(std::uint64_t coreNanoseconds, std::uint64_t shadowNanoseconds,
+                              std::uint64_t bytes, bool discard);
 // Micro-split of the surface shadow block above: alloc covers the
 // releaseShadowLock + allocateLow4GB pair when the cached shadow was missing
 // or too small; copy covers copyNativeToShadow on every shadowed lock.
@@ -833,10 +817,8 @@ void countSurfaceLockShadowCopy(std::uint64_t nanoseconds, std::uint64_t bytes);
 // dxmt9c_texture_lock_rect equivalent of the surface counters above; shares
 // the same opcode family and cost shape (core lockRect call vs. wow64 shadow
 // alloc/copy block).
-void countD3D9TextureLockRect(std::uint64_t coreNanoseconds,
-                              std::uint64_t shadowNanoseconds,
-                              std::uint64_t bytes,
-                              bool discard);
+void countD3D9TextureLockRect(std::uint64_t coreNanoseconds, std::uint64_t shadowNanoseconds,
+                              std::uint64_t bytes, bool discard);
 // Times the D3DLOCK_DISCARD zero-fill (`storage.bytes.assign(...)`) inside
 // core Texture::lockRect (src/d3d9/core_texture.cpp). Texture::lockRect is
 // the single non-palettized lockRect body shared by both
@@ -1118,7 +1100,8 @@ struct CpuReadySupplySnapshot {
   std::uint64_t arenaPublishToDequeue = 0;
   std::uint64_t attributionMisses = 0;
   std::uint64_t ledgerOverflows = 0;
-};}  // namespace test
+};
+}  // namespace test
 
 // R-BACK-3.7 / 3.8 / 4.8 — MTLBinaryArchive prewarming counters.
 void countPrewarmEntriesLoaded(std::uint64_t entries);
@@ -1215,7 +1198,7 @@ enum class CpuReadySupplyClass : std::uint8_t {
 enum class CpuReadySupplyStage : std::uint8_t {
   ReplayEntryToPublish,
   PublishToEncodeDequeue,
-};// R-BACK-5.11 — MANAGED buffer CPU-shadow upload/backing-version outcomes.
+};  // R-BACK-5.11 — MANAGED buffer CPU-shadow upload/backing-version outcomes.
 void countManagedBufferUpload(std::uint64_t bytes);
 void countManagedBufferBackingInPlace();
 void countManagedBufferBackingReuse();
@@ -1233,20 +1216,12 @@ void countPresentOrdinalBoundaryWaitNs(std::uint64_t nanoseconds);
 void countPresentEncoded();
 void countPresentSkipped();
 void countPresentFullscreen();
-void countPresentSourceResolved(bool hasSurface,
-                                bool hasTexture,
-                                bool hasResolveTexture,
-                                bool invalidSize,
-                                std::uint32_t width,
-                                std::uint32_t height,
-                                std::uint32_t format,
-                                std::uint32_t sampleCount,
-                                std::uint64_t sourceHandle,
-                                std::uint64_t textureHandle);
-void countPresentPass(std::uint32_t sourceWidth,
-                      std::uint32_t sourceHeight,
-                      std::uint64_t targetWidth,
-                      std::uint64_t targetHeight);
+void countPresentSourceResolved(bool hasSurface, bool hasTexture, bool hasResolveTexture,
+                                bool invalidSize, std::uint32_t width, std::uint32_t height,
+                                std::uint32_t format, std::uint32_t sampleCount,
+                                std::uint64_t sourceHandle, std::uint64_t textureHandle);
+void countPresentPass(std::uint32_t sourceWidth, std::uint32_t sourceHeight,
+                      std::uint64_t targetWidth, std::uint64_t targetHeight);
 void countPresentSchedule(bool requestedDisplaySync, double minimumPresentDuration);
 void countPresentAcquireWait(std::uint64_t nanoseconds);
 void countPresentAsyncAcquireWait(std::uint64_t nanoseconds);
@@ -1358,8 +1333,7 @@ struct CounterSnapshot {
 
 bool frameSamplingEnabled();
 CounterSnapshot snapshot();
-void emitFrameDelta(std::uint64_t frameId,
-                    const CounterSnapshot& prev,
+void emitFrameDelta(std::uint64_t frameId, const CounterSnapshot& prev,
                     const CounterSnapshot& curr);
 
 inline constexpr std::size_t kEncoderBreakdownMaxStreams = 16;

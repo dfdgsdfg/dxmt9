@@ -15,13 +15,12 @@ std::array<Owner, 256> owners;
 std::atomic<uint64_t> nextOwner{1};
 std::atomic<uint64_t> nextObservation{1};
 std::mutex ownerMutex;
-}
+}  // namespace
 
 void register_owner(const void* owner) noexcept {
   if (!owner) return;
   std::lock_guard lock(ownerMutex);
-  const uint64_t generation =
-      g_trace_owner_registration_generation.load(std::memory_order_acquire);
+  const uint64_t generation = g_trace_owner_registration_generation.load(std::memory_order_acquire);
   if (!generation) return;
   for (auto& entry : owners) {
     if (entry.address.load(std::memory_order_relaxed) == owner) return;
@@ -30,8 +29,7 @@ void register_owner(const void* owner) noexcept {
     // Tokens mark slots as permanently consumed. Clearing an address at
     // destruction never permits an old owner token or slot to be reused.
     if (entry.token.load(std::memory_order_relaxed) != 0) continue;
-    entry.token.store(nextOwner.fetch_add(1, std::memory_order_relaxed),
-                      std::memory_order_relaxed);
+    entry.token.store(nextOwner.fetch_add(1, std::memory_order_relaxed), std::memory_order_relaxed);
     entry.generation.store(generation, std::memory_order_relaxed);
     entry.address.store(owner, std::memory_order_release);
     return;
@@ -41,8 +39,7 @@ void register_owner(const void* owner) noexcept {
 
 void enable_owner_registration(uint64_t generation) noexcept {
   std::lock_guard lock(ownerMutex);
-  g_trace_owner_registration_generation.store(generation,
-                                               std::memory_order_release);
+  g_trace_owner_registration_generation.store(generation, std::memory_order_release);
 }
 
 void disable_owner_registration() noexcept {
@@ -67,12 +64,10 @@ void unregister_owner(const void* owner) noexcept {
     for (auto& entry : owners)
       if (entry.address.load(std::memory_order_relaxed)) last = false;
     if (last) {
-      uint64_t expected =
-          g_trace_owner_registration_generation.load(std::memory_order_acquire);
+      uint64_t expected = g_trace_owner_registration_generation.load(std::memory_order_acquire);
       if (expected == ownerGeneration)
         (void)g_trace_owner_registration_generation.compare_exchange_strong(
-            expected, 0, std::memory_order_acq_rel,
-            std::memory_order_acquire);
+            expected, 0, std::memory_order_acq_rel, std::memory_order_acquire);
     }
   }
   // Called after the device's normal replay/queue teardown, outside its locks.
@@ -89,16 +84,18 @@ uint64_t owner_id(const void* owner) noexcept {
     if (entry.address.load(std::memory_order_acquire) == owner)
       return entry.token.load(std::memory_order_relaxed);
   }
-  return 0; // Explicitly unknown; consumers must reject owner-dependent joins.
+  return 0;  // Explicitly unknown; consumers must reject owner-dependent joins.
 }
 
-void observe(Category category, EventId event, uint64_t owner, uint64_t work,
-             uint64_t related, Phase phase, uint64_t related_owner) noexcept {
-  (void)emit({.timestamp_ns = now_ns(), .work_id = work,
-              .arg0 = owner, .arg1 = related,
+void observe(Category category, EventId event, uint64_t owner, uint64_t work, uint64_t related,
+             Phase phase, uint64_t related_owner) noexcept {
+  (void)emit({.timestamp_ns = now_ns(),
+              .work_id = work,
+              .arg0 = owner,
+              .arg1 = related,
               .related_owner_id = related_owner,
               .event_id = static_cast<uint16_t>(event),
               .category = static_cast<uint8_t>(category),
               .phase = static_cast<uint8_t>(phase)});
 }
-} // namespace dxmt9::tracing
+}  // namespace dxmt9::tracing

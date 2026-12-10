@@ -55,10 +55,11 @@ constexpr u32 makeDst(u32 regType, u32 regNum, u32 mask = 0xfu, u32 resultMod = 
   return (1u << 31) | ((regType & 0x7u) << 28) | (((regType >> 3) & 0x3u) << 11) |
          (regNum & 0x7ffu) | ((mask & 0xfu) << 16) | ((resultMod & 0xfu) << 20);
 }
-constexpr u32 makeSrc(u32 regType, u32 regNum, u32 swizzle = 0xe4u, u32 srcMod = 0u, bool rel = false) {
+constexpr u32 makeSrc(u32 regType, u32 regNum, u32 swizzle = 0xe4u, u32 srcMod = 0u,
+                      bool rel = false) {
   return (1u << 31) | ((regType & 0x7u) << 28) | (((regType >> 3) & 0x3u) << 11) |
-         (regNum & 0x7ffu) | (rel ? (1u << 13) : 0u) |
-         ((swizzle & 0xffu) << 16) | ((srcMod & 0xfu) << 24);
+         (regNum & 0x7ffu) | (rel ? (1u << 13) : 0u) | ((swizzle & 0xffu) << 16) |
+         ((srcMod & 0xfu) << 24);
 }
 void emitDef(std::vector<u32>& out, u32 regIdx, float x, float y, float z, float w) {
   out.push_back(makeInst(kD3DSIO_DEF, 5u));
@@ -84,11 +85,15 @@ float fp16ToFloat(uint16_t h) {
   const uint32_t mant = h & 0x3ffu;
   uint32_t fBits = 0u;
   if (exp == 0u) {
-    if (mant == 0u) fBits = sign;
+    if (mant == 0u)
+      fBits = sign;
     else {
       uint32_t m = mant;
       int e = -14;
-      while ((m & 0x400u) == 0u) { m <<= 1u; --e; }
+      while ((m & 0x400u) == 0u) {
+        m <<= 1u;
+        --e;
+      }
       fBits = sign | (static_cast<uint32_t>(e + 127) << 23) | ((m & 0x3ffu) << 13);
     }
   } else if (exp == 0x1fu) {
@@ -109,17 +114,16 @@ constexpr u32 kRtSize = 16u;
 
 std::vector<u32> makeBaseVs() {
   std::vector<u32> w = {
-      makeVersionToken(true, 3u, 0u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u), makeDst(kD3DSPR_INPUT, 0u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u), makeDst(kD3DSPR_INPUT, 1u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_INPUT, 2u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u), makeDst(kD3DSPR_TEXCRDOUT, 0u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u), makeDst(kD3DSPR_TEXCRDOUT, 1u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_TEXCRDOUT, 2u),
-      makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 0u), makeSrc(kD3DSPR_INPUT, 0u),
-      makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 1u), makeSrc(kD3DSPR_INPUT, 1u),
-      makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 2u), makeSrc(kD3DSPR_INPUT, 2u),
-      makeInst(kD3DSIO_END, 0u),
+      makeVersionToken(true, 3u, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u),
+      makeDst(kD3DSPR_INPUT, 0u),     makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u),
+      makeDst(kD3DSPR_INPUT, 1u),     makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u),
+      makeDst(kD3DSPR_INPUT, 2u),     makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 1u), makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 2u), makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 0u),
+      makeSrc(kD3DSPR_INPUT, 0u),     makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 1u),
+      makeSrc(kD3DSPR_INPUT, 1u),     makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 2u),
+      makeSrc(kD3DSPR_INPUT, 2u),     makeInst(kD3DSIO_END, 0u),
   };
   return w;
 }
@@ -145,9 +149,9 @@ void testNumericalEdgesAndDerivatives(id<MTLDevice> dev, id<MTLCommandQueue> q) 
   // 1. Transcendentals + signed modifiers (RCP, RSQ, EXP, LOG, POW, ABS, NEG, SAT) in RGBA16Float
   {
     std::vector<u32> ps = {
-        makeVersionToken(false, 3u, 0u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u), makeDst(kD3DSPR_INPUT, 0u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_INPUT, 1u),
+        makeVersionToken(false, 3u, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u),
+        makeDst(kD3DSPR_INPUT, 0u),      makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u),
+        makeDst(kD3DSPR_INPUT, 1u),
     };
     emitDef(ps, 0u, 0.25f, 0.5f, 0.75f, 1.5f);
     emitDef(ps, 1u, -0.5f, 0.0f, 1.25f, 2.0f);
@@ -186,22 +190,34 @@ void testNumericalEdgesAndDerivatives(id<MTLDevice> dev, id<MTLCommandQueue> q) 
     ps.push_back(makeSrc(kD3DSPR_TEMP, 1u));
     ps.push_back(makeInst(kD3DSIO_END, 0u));
 
-    const auto fsDec = dxmt9::translator::test::decodeD3DBytecodeForTest(
-        makeShaderRef(0xc001u, ps), false, DrawDesc{});
+    const auto fsDec = dxmt9::translator::test::decodeD3DBytecodeForTest(makeShaderRef(0xc001u, ps),
+                                                                         false, DrawDesc{});
     IrModule fsIr = lowerD3dbcToSsaIr(fsDec);
     optimizeSsaIr(fsIr);
 
     NSError* err = nil;
-    id<MTLLibrary> vsMslLib = [dev newLibraryWithSource:[NSString stringWithUTF8String:emitSsaIrToMsl(vsIr).c_str()]
-                                                options:nil error:&err];
-    id<MTLLibrary> fsMslLib = [dev newLibraryWithSource:[NSString stringWithUTF8String:emitSsaIrToMsl(fsIr).c_str()]
-                                                options:nil error:&err];
+    id<MTLLibrary> vsMslLib =
+        [dev newLibraryWithSource:[NSString stringWithUTF8String:emitSsaIrToMsl(vsIr).c_str()]
+                          options:nil
+                            error:&err];
+    id<MTLLibrary> fsMslLib =
+        [dev newLibraryWithSource:[NSString stringWithUTF8String:emitSsaIrToMsl(fsIr).c_str()]
+                          options:nil
+                            error:&err];
     check(vsMslLib && fsMslLib, "MSL edge compile failed");
     const auto vsAir = emitSsaIrToMetallib(vsIr);
     const auto fsAir = emitSsaIrToMetallib(fsIr);
     check(vsAir.ok && fsAir.ok, "AIR edge emit failed");
-    id<MTLLibrary> vsAirLib = [dev newLibraryWithData:dispatch_data_create(vsAir.metallibBytes.data(), vsAir.metallibBytes.size(), nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT) error:&err];
-    id<MTLLibrary> fsAirLib = [dev newLibraryWithData:dispatch_data_create(fsAir.metallibBytes.data(), fsAir.metallibBytes.size(), nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT) error:&err];
+    id<MTLLibrary> vsAirLib =
+        [dev newLibraryWithData:dispatch_data_create(vsAir.metallibBytes.data(),
+                                                     vsAir.metallibBytes.size(), nullptr,
+                                                     DISPATCH_DATA_DESTRUCTOR_DEFAULT)
+                          error:&err];
+    id<MTLLibrary> fsAirLib =
+        [dev newLibraryWithData:dispatch_data_create(fsAir.metallibBytes.data(),
+                                                     fsAir.metallibBytes.size(), nullptr,
+                                                     DISPATCH_DATA_DESTRUCTOR_DEFAULT)
+                          error:&err];
     check(vsAirLib && fsAirLib, "AIR edge library load failed");
 
     auto build = [&](id<MTLLibrary> vl, id<MTLLibrary> fl) {
@@ -214,14 +230,18 @@ void testNumericalEdgesAndDerivatives(id<MTLDevice> dev, id<MTLCommandQueue> q) 
     };
     const Vertex verts[6] = {
         {{-1, -1, 0.2f, 1}, {0.2f, 0.4f, 0.6f, 1}, {0.1f, 0.1f, 0, 1}},
-        {{ 1, -1, 0.2f, 1}, {0.8f, 0.2f, 0.4f, 1}, {0.9f, 0.1f, 0, 1}},
-        {{ 1,  1, 0.2f, 1}, {0.4f, 0.8f, 0.2f, 1}, {0.9f, 0.9f, 0, 1}},
+        {{1, -1, 0.2f, 1}, {0.8f, 0.2f, 0.4f, 1}, {0.9f, 0.1f, 0, 1}},
+        {{1, 1, 0.2f, 1}, {0.4f, 0.8f, 0.2f, 1}, {0.9f, 0.9f, 0, 1}},
         {{-1, -1, 0.2f, 1}, {0.2f, 0.4f, 0.6f, 1}, {0.1f, 0.1f, 0, 1}},
-        {{ 1,  1, 0.2f, 1}, {0.4f, 0.8f, 0.2f, 1}, {0.9f, 0.9f, 0, 1}},
-        {{-1,  1, 0.2f, 1}, {0.5f, 0.5f, 0.5f, 1}, {0.1f, 0.9f, 0, 1}},
+        {{1, 1, 0.2f, 1}, {0.4f, 0.8f, 0.2f, 1}, {0.9f, 0.9f, 0, 1}},
+        {{-1, 1, 0.2f, 1}, {0.5f, 0.5f, 0.5f, 1}, {0.1f, 0.9f, 0, 1}},
     };
     auto run = [&](id<MTLRenderPipelineState> pso) {
-      MTLTextureDescriptor* td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:kRtSize height:kRtSize mipmapped:NO];
+      MTLTextureDescriptor* td =
+          [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
+                                                             width:kRtSize
+                                                            height:kRtSize
+                                                         mipmapped:NO];
       td.usage = MTLTextureUsageRenderTarget;
       td.storageMode = MTLStorageModeShared;
       id<MTLTexture> rt = [dev newTextureWithDescriptor:td];
@@ -239,7 +259,10 @@ void testNumericalEdgesAndDerivatives(id<MTLDevice> dev, id<MTLCommandQueue> q) 
       [cb commit];
       [cb waitUntilCompleted];
       std::vector<uint16_t> out(kRtSize * kRtSize * 4u);
-      [rt getBytes:out.data() bytesPerRow:kRtSize * 8u fromRegion:MTLRegionMake2D(0, 0, kRtSize, kRtSize) mipmapLevel:0];
+      [rt getBytes:out.data()
+          bytesPerRow:kRtSize * 8u
+           fromRegion:MTLRegionMake2D(0, 0, kRtSize, kRtSize)
+          mipmapLevel:0];
       return out;
     };
     const auto m = run(build(vsMslLib, fsMslLib));
@@ -248,7 +271,8 @@ void testNumericalEdgesAndDerivatives(id<MTLDevice> dev, id<MTLCommandQueue> q) 
       const float mf = fp16ToFloat(m[i]);
       const float af = fp16ToFloat(a[i]);
       check(std::isfinite(mf) && std::isfinite(af), "non-finite edge pixel");
-      check(std::fabs(mf - af) <= 2e-3f + 2e-3f * std::fabs(mf), "RGBA16F edge diff exceeded tolerance");
+      check(std::fabs(mf - af) <= 2e-3f + 2e-3f * std::fabs(mf),
+            "RGBA16F edge diff exceeded tolerance");
     }
     std::cout << "  adversarial [numerical_edges_rgba16f]: PASS\n";
   }
@@ -257,7 +281,9 @@ void testNumericalEdgesAndDerivatives(id<MTLDevice> dev, id<MTLCommandQueue> q) 
   {
     std::vector<u32> ps = {
         makeVersionToken(false, 3u, 0u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_INPUT, 1u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(5u, 0u),
+        makeDst(kD3DSPR_INPUT, 1u),
     };
     emitDef(ps, 0u, 0.5f, 4.0f, 1.0f, 1.0f);
     ps.push_back(makeInst(kD3DSIO_DSX, 2u));
@@ -281,18 +307,32 @@ void testNumericalEdgesAndDerivatives(id<MTLDevice> dev, id<MTLCommandQueue> q) 
     ps.push_back(makeSrc(kD3DSPR_CONST, 0u, 0xffu));
     ps.push_back(makeInst(kD3DSIO_END, 0u));
 
-    const auto fsDec = dxmt9::translator::test::decodeD3DBytecodeForTest(
-        makeShaderRef(0xc002u, ps), false, DrawDesc{});
+    const auto fsDec = dxmt9::translator::test::decodeD3DBytecodeForTest(makeShaderRef(0xc002u, ps),
+                                                                         false, DrawDesc{});
     IrModule fsIr = lowerD3dbcToSsaIr(fsDec);
     optimizeSsaIr(fsIr);
     NSError* err = nil;
-    id<MTLLibrary> vsMslLib = [dev newLibraryWithSource:[NSString stringWithUTF8String:emitSsaIrToMsl(vsIr).c_str()] options:nil error:&err];
-    id<MTLLibrary> fsMslLib = [dev newLibraryWithSource:[NSString stringWithUTF8String:emitSsaIrToMsl(fsIr).c_str()] options:nil error:&err];
+    id<MTLLibrary> vsMslLib =
+        [dev newLibraryWithSource:[NSString stringWithUTF8String:emitSsaIrToMsl(vsIr).c_str()]
+                          options:nil
+                            error:&err];
+    id<MTLLibrary> fsMslLib =
+        [dev newLibraryWithSource:[NSString stringWithUTF8String:emitSsaIrToMsl(fsIr).c_str()]
+                          options:nil
+                            error:&err];
     const auto vsAir = emitSsaIrToMetallib(vsIr);
     const auto fsAir = emitSsaIrToMetallib(fsIr);
     check(vsAir.ok && fsAir.ok, "DSX/DSY+TEXKILL AIR emit failed");
-    id<MTLLibrary> vsAirLib = [dev newLibraryWithData:dispatch_data_create(vsAir.metallibBytes.data(), vsAir.metallibBytes.size(), nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT) error:&err];
-    id<MTLLibrary> fsAirLib = [dev newLibraryWithData:dispatch_data_create(fsAir.metallibBytes.data(), fsAir.metallibBytes.size(), nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT) error:&err];
+    id<MTLLibrary> vsAirLib =
+        [dev newLibraryWithData:dispatch_data_create(vsAir.metallibBytes.data(),
+                                                     vsAir.metallibBytes.size(), nullptr,
+                                                     DISPATCH_DATA_DESTRUCTOR_DEFAULT)
+                          error:&err];
+    id<MTLLibrary> fsAirLib =
+        [dev newLibraryWithData:dispatch_data_create(fsAir.metallibBytes.data(),
+                                                     fsAir.metallibBytes.size(), nullptr,
+                                                     DISPATCH_DATA_DESTRUCTOR_DEFAULT)
+                          error:&err];
 
     auto run8 = [&](id<MTLLibrary> vl, id<MTLLibrary> fl) {
       MTLRenderPipelineDescriptor* d = [MTLRenderPipelineDescriptor new];
@@ -302,17 +342,21 @@ void testNumericalEdgesAndDerivatives(id<MTLDevice> dev, id<MTLCommandQueue> q) 
       d.vertexDescriptor = makeVertexDesc(vsIr);
       id<MTLRenderPipelineState> pso = [dev newRenderPipelineStateWithDescriptor:d error:&err];
       check(pso != nil, "dsx/dsy PSO failed");
-      MTLTextureDescriptor* td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:kRtSize height:kRtSize mipmapped:NO];
+      MTLTextureDescriptor* td =
+          [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                             width:kRtSize
+                                                            height:kRtSize
+                                                         mipmapped:NO];
       td.usage = MTLTextureUsageRenderTarget;
       td.storageMode = MTLStorageModeShared;
       id<MTLTexture> rt = [dev newTextureWithDescriptor:td];
       const Vertex verts[6] = {
           {{-1, -1, 0.2f, 1}, {1, 1, 1, 1}, {0, 0, 0, 1}},
-          {{ 1, -1, 0.2f, 1}, {1, 1, 1, 1}, {1, 0, 0, 1}},
-          {{ 1,  1, 0.2f, 1}, {1, 1, 1, 1}, {1, 1, 0, 1}},
+          {{1, -1, 0.2f, 1}, {1, 1, 1, 1}, {1, 0, 0, 1}},
+          {{1, 1, 0.2f, 1}, {1, 1, 1, 1}, {1, 1, 0, 1}},
           {{-1, -1, 0.2f, 1}, {1, 1, 1, 1}, {0, 0, 0, 1}},
-          {{ 1,  1, 0.2f, 1}, {1, 1, 1, 1}, {1, 1, 0, 1}},
-          {{-1,  1, 0.2f, 1}, {1, 1, 1, 1}, {0, 1, 0, 1}},
+          {{1, 1, 0.2f, 1}, {1, 1, 1, 1}, {1, 1, 0, 1}},
+          {{-1, 1, 0.2f, 1}, {1, 1, 1, 1}, {0, 1, 0, 1}},
       };
       MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
       rpd.colorAttachments[0].texture = rt;
@@ -328,7 +372,10 @@ void testNumericalEdgesAndDerivatives(id<MTLDevice> dev, id<MTLCommandQueue> q) 
       [cb commit];
       [cb waitUntilCompleted];
       std::vector<u8> out(kRtSize * kRtSize * 4u);
-      [rt getBytes:out.data() bytesPerRow:kRtSize * 4u fromRegion:MTLRegionMake2D(0, 0, kRtSize, kRtSize) mipmapLevel:0];
+      [rt getBytes:out.data()
+          bytesPerRow:kRtSize * 4u
+           fromRegion:MTLRegionMake2D(0, 0, kRtSize, kRtSize)
+          mipmapLevel:0];
       return out;
     };
     const auto m = run8(vsMslLib, fsMslLib);
@@ -336,17 +383,21 @@ void testNumericalEdgesAndDerivatives(id<MTLDevice> dev, id<MTLCommandQueue> q) 
     u32 discarded = 0u, active = 0u;
     for (size_t i = 0; i < m.size(); i += 4u) {
       check((m[i + 3] == 0u) == (a[i + 3] == 0u), "dsx/dsy texkill alpha mismatch");
-      if (m[i + 3] == 0u) ++discarded;
-      else ++active;
+      if (m[i + 3] == 0u)
+        ++discarded;
+      else
+        ++active;
       for (size_t c = 0; c < 4u; ++c) {
-        check(std::abs(static_cast<int>(m[i + c]) - static_cast<int>(a[i + c])) <= 1, "dsx/dsy color diff > 1 LSB");
+        check(std::abs(static_cast<int>(m[i + c]) - static_cast<int>(a[i + c])) <= 1,
+              "dsx/dsy color diff > 1 LSB");
       }
     }
     if (discarded == 0u || active == 0u) {
       std::cerr << "discarded=" << discarded << " active=" << active << "\n"
                 << emitSsaIrToMsl(fsIr) << "\n";
     }
-    check(discarded > 0u && active > 0u, "partial-quad texkill must have both active & discarded pixels");
+    check(discarded > 0u && active > 0u,
+          "partial-quad texkill must have both active & discarded pixels");
     std::cout << "  adversarial [dsx_dsy_partial_texkill]: PASS\n";
   }
 }
@@ -360,9 +411,9 @@ void testFiveStateClassFp16Oracle(id<MTLDevice> dev, id<MTLCommandQueue> q) {
 
   // _pp fragment ALU chain feeding color output so inferPrecision yields Half on internal arithmetic.
   std::vector<u32> ps = {
-      makeVersionToken(false, 3u, 0u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u), makeDst(kD3DSPR_INPUT, 0u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_INPUT, 1u),
+      makeVersionToken(false, 3u, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u),
+      makeDst(kD3DSPR_INPUT, 0u),      makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u),
+      makeDst(kD3DSPR_INPUT, 1u),
   };
   emitDef(ps, 0u, 0.5f, 0.25f, 0.75f, 0.8f);
   ps.push_back(makeInst(kD3DSIO_MUL, 3u));
@@ -378,8 +429,8 @@ void testFiveStateClassFp16Oracle(id<MTLDevice> dev, id<MTLCommandQueue> q) {
   ps.push_back(makeSrc(kD3DSPR_TEMP, 0u));
   ps.push_back(makeInst(kD3DSIO_END, 0u));
 
-  const auto fsDec = dxmt9::translator::test::decodeD3DBytecodeForTest(
-      makeShaderRef(0xc101u, ps), false, DrawDesc{});
+  const auto fsDec = dxmt9::translator::test::decodeD3DBytecodeForTest(makeShaderRef(0xc101u, ps),
+                                                                       false, DrawDesc{});
   IrModule fsIr = lowerD3dbcToSsaIr(fsDec);
   optimizeSsaIr(fsIr);
 
@@ -389,9 +440,17 @@ void testFiveStateClassFp16Oracle(id<MTLDevice> dev, id<MTLCommandQueue> q) {
   check(fsMslF16.find("half4") != std::string::npos, "FP16 oracle expected half4 codegen");
 
   NSError* err = nil;
-  id<MTLLibrary> vsLib = [dev newLibraryWithSource:[NSString stringWithUTF8String:vsMsl.c_str()] options:nil error:&err];
-  id<MTLLibrary> fsLibF32 = [dev newLibraryWithSource:[NSString stringWithUTF8String:fsMslF32.c_str()] options:nil error:&err];
-  id<MTLLibrary> fsLibF16 = [dev newLibraryWithSource:[NSString stringWithUTF8String:fsMslF16.c_str()] options:nil error:&err];
+  id<MTLLibrary> vsLib = [dev newLibraryWithSource:[NSString stringWithUTF8String:vsMsl.c_str()]
+                                           options:nil
+                                             error:&err];
+  id<MTLLibrary> fsLibF32 =
+      [dev newLibraryWithSource:[NSString stringWithUTF8String:fsMslF32.c_str()]
+                        options:nil
+                          error:&err];
+  id<MTLLibrary> fsLibF16 =
+      [dev newLibraryWithSource:[NSString stringWithUTF8String:fsMslF16.c_str()]
+                        options:nil
+                          error:&err];
   check(vsLib && fsLibF32 && fsLibF16, "5-class precision library build failed");
 
   struct StateClass {
@@ -404,20 +463,25 @@ void testFiveStateClassFp16Oracle(id<MTLDevice> dev, id<MTLCommandQueue> q) {
     MTLBlendFactor dstRgb;
   };
   const StateClass classes[] = {
-      {"depth_write_opaque", true, true, MTLCompareFunctionLess, false, MTLBlendFactorOne, MTLBlendFactorZero},
-      {"depth_read_noblend", true, false, MTLCompareFunctionLessEqual, false, MTLBlendFactorOne, MTLBlendFactorZero},
-      {"blend_off", false, false, MTLCompareFunctionAlways, false, MTLBlendFactorOne, MTLBlendFactorZero},
-      {"alpha_blend", false, false, MTLCompareFunctionAlways, true, MTLBlendFactorSourceAlpha, MTLBlendFactorOneMinusSourceAlpha},
-      {"screen_blend", false, false, MTLCompareFunctionAlways, true, MTLBlendFactorOne, MTLBlendFactorOneMinusSourceColor},
+      {"depth_write_opaque", true, true, MTLCompareFunctionLess, false, MTLBlendFactorOne,
+       MTLBlendFactorZero},
+      {"depth_read_noblend", true, false, MTLCompareFunctionLessEqual, false, MTLBlendFactorOne,
+       MTLBlendFactorZero},
+      {"blend_off", false, false, MTLCompareFunctionAlways, false, MTLBlendFactorOne,
+       MTLBlendFactorZero},
+      {"alpha_blend", false, false, MTLCompareFunctionAlways, true, MTLBlendFactorSourceAlpha,
+       MTLBlendFactorOneMinusSourceAlpha},
+      {"screen_blend", false, false, MTLCompareFunctionAlways, true, MTLBlendFactorOne,
+       MTLBlendFactorOneMinusSourceColor},
   };
 
   const Vertex verts[6] = {
       {{-1, -1, 0.3f, 1}, {0.4f, 0.6f, 0.8f, 0.7f}, {0.2f, 0.1f, 0, 1}},
-      {{ 1, -1, 0.3f, 1}, {0.8f, 0.4f, 0.2f, 0.7f}, {0.1f, 0.2f, 0, 1}},
-      {{ 1,  1, 0.3f, 1}, {0.2f, 0.8f, 0.4f, 0.7f}, {0.3f, 0.3f, 0, 1}},
+      {{1, -1, 0.3f, 1}, {0.8f, 0.4f, 0.2f, 0.7f}, {0.1f, 0.2f, 0, 1}},
+      {{1, 1, 0.3f, 1}, {0.2f, 0.8f, 0.4f, 0.7f}, {0.3f, 0.3f, 0, 1}},
       {{-1, -1, 0.3f, 1}, {0.4f, 0.6f, 0.8f, 0.7f}, {0.2f, 0.1f, 0, 1}},
-      {{ 1,  1, 0.3f, 1}, {0.2f, 0.8f, 0.4f, 0.7f}, {0.3f, 0.3f, 0, 1}},
-      {{-1,  1, 0.3f, 1}, {0.5f, 0.5f, 0.5f, 0.7f}, {0.15f, 0.25f, 0, 1}},
+      {{1, 1, 0.3f, 1}, {0.2f, 0.8f, 0.4f, 0.7f}, {0.3f, 0.3f, 0, 1}},
+      {{-1, 1, 0.3f, 1}, {0.5f, 0.5f, 0.5f, 0.7f}, {0.15f, 0.25f, 0, 1}},
   };
 
   for (const auto& sc : classes) {
@@ -439,16 +503,25 @@ void testFiveStateClassFp16Oracle(id<MTLDevice> dev, id<MTLCommandQueue> q) {
       MTLDepthStencilDescriptor* dsd = [MTLDepthStencilDescriptor new];
       dsd.depthWriteEnabled = sc.depthWrite ? YES : NO;
       dsd.depthCompareFunction = sc.depthFunc;
-      id<MTLDepthStencilState> ds = sc.depthEnabled ? [dev newDepthStencilStateWithDescriptor:dsd] : nil;
+      id<MTLDepthStencilState> ds =
+          sc.depthEnabled ? [dev newDepthStencilStateWithDescriptor:dsd] : nil;
 
-      MTLTextureDescriptor* td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:kRtSize height:kRtSize mipmapped:NO];
+      MTLTextureDescriptor* td =
+          [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                             width:kRtSize
+                                                            height:kRtSize
+                                                         mipmapped:NO];
       td.usage = MTLTextureUsageRenderTarget;
       td.storageMode = MTLStorageModeShared;
       id<MTLTexture> rt = [dev newTextureWithDescriptor:td];
 
       id<MTLTexture> depth = nil;
       if (sc.depthEnabled) {
-        MTLTextureDescriptor* dd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float width:kRtSize height:kRtSize mipmapped:NO];
+        MTLTextureDescriptor* dd =
+            [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float
+                                                               width:kRtSize
+                                                              height:kRtSize
+                                                           mipmapped:NO];
         dd.usage = MTLTextureUsageRenderTarget;
         dd.storageMode = MTLStorageModePrivate;
         depth = [dev newTextureWithDescriptor:dd];
@@ -475,7 +548,10 @@ void testFiveStateClassFp16Oracle(id<MTLDevice> dev, id<MTLCommandQueue> q) {
       [cb commit];
       [cb waitUntilCompleted];
       std::vector<u8> out(kRtSize * kRtSize * 4u);
-      [rt getBytes:out.data() bytesPerRow:kRtSize * 4u fromRegion:MTLRegionMake2D(0, 0, kRtSize, kRtSize) mipmapLevel:0];
+      [rt getBytes:out.data()
+          bytesPerRow:kRtSize * 4u
+           fromRegion:MTLRegionMake2D(0, 0, kRtSize, kRtSize)
+          mipmapLevel:0];
       return out;
     };
 
@@ -520,7 +596,8 @@ int runCmd(const std::string& cmd, std::string* capturedStdout = nullptr) {
 void writeFile(const std::filesystem::path& p, std::span<const u8> bytes) {
   std::ofstream ofs(p, std::ios::binary);
   check(ofs.good(), "failed to open " + p.string());
-  ofs.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+  ofs.write(reinterpret_cast<const char*>(bytes.data()),
+            static_cast<std::streamsize>(bytes.size()));
 }
 void writeText(const std::filesystem::path& p, std::string_view text) {
   std::ofstream ofs(p);
@@ -529,7 +606,8 @@ void writeText(const std::filesystem::path& p, std::string_view text) {
 }
 
 void testAgxBatchGate(const ToolPaths& tools) {
-  if (tools.extractor.empty() || tools.compiler.empty() || tools.python.empty() || tools.disasm.empty()) {
+  if (tools.extractor.empty() || tools.compiler.empty() || tools.python.empty() ||
+      tools.disasm.empty()) {
     std::cout << "  AGX batch gate: skipped (tool args missing)\n";
     return;
   }
@@ -544,9 +622,9 @@ void testAgxBatchGate(const ToolPaths& tools) {
 
   // Case 1: Textured + Branch + TEXKILL
   std::vector<u32> psTexBranch = {
-      makeVersionToken(false, 3u, 0u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_INPUT, 0u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u, 2u), makeDst(kD3DSPR_SAMPLER, 0u),
+      makeVersionToken(false, 3u, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u),
+      makeDst(kD3DSPR_INPUT, 0u),      makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u, 2u),
+      makeDst(kD3DSPR_SAMPLER, 0u),
   };
   emitDef(psTexBranch, 0u, 0.5f, 0.25f, 0.75f, 1.0f);
   psTexBranch.push_back(makeInst(kD3DSIO_TEX, 3u));
@@ -572,13 +650,24 @@ void testAgxBatchGate(const ToolPaths& tools) {
   // Case 2: oDepth + TEXKILL
   std::vector<u32> psODepth = {
       makeVersionToken(false, 3u, 0u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_INPUT, 0u),
-      makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_COLOROUT, 0u), makeSrc(kD3DSPR_INPUT, 0u),
-      makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_DEPTHOUT, 0u, 0x1u), makeSrc(kD3DSPR_INPUT, 0u, 0x00u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(5u, 0u),
+      makeDst(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_MOV, 2u),
+      makeDst(kD3DSPR_COLOROUT, 0u),
+      makeSrc(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_MOV, 2u),
+      makeDst(kD3DSPR_DEPTHOUT, 0u, 0x1u),
+      makeSrc(kD3DSPR_INPUT, 0u, 0x00u),
       makeInst(kD3DSIO_END, 0u),
   };
 
-  struct Case { const char* name; std::vector<u32> ps; bool expectZs; bool expectMask; };
+  struct Case {
+    const char* name;
+    std::vector<u32> ps;
+    bool expectZs;
+    bool expectMask;
+  };
   const Case cases[] = {
       {"tex_branch_texkill", std::move(psTexBranch), false, true},
       {"odepth_write", std::move(psODepth), true, false},
@@ -607,9 +696,11 @@ void testAgxBatchGate(const ToolPaths& tools) {
 
     const std::string depthFlag = c.expectZs ? " --with-depth" : "";
     const std::string cmdMsl = "\"" + tools.compiler + "\" --output \"" + mslBin.string() +
-                               "\" --vs \"" + vsMslP.string() + "\" --fs \"" + fsMslP.string() + "\"" + depthFlag;
+                               "\" --vs \"" + vsMslP.string() + "\" --fs \"" + fsMslP.string() +
+                               "\"" + depthFlag;
     const std::string cmdAir = "\"" + tools.compiler + "\" --output \"" + airBin.string() +
-                               "\" --vs-metallib \"" + vsAirP.string() + "\" --fs-metallib \"" + fsAirP.string() + "\"" + depthFlag;
+                               "\" --vs-metallib \"" + vsAirP.string() + "\" --fs-metallib \"" +
+                               fsAirP.string() + "\"" + depthFlag;
     check(runCmd(cmdMsl) == 0, std::string("MSL archive compile failed on ") + c.name);
     check(runCmd(cmdAir) == 0, std::string("AIR archive compile failed on ") + c.name);
 
@@ -686,13 +777,14 @@ for st in report["msl"]:
             f"air.{st} todo_ops={report['air'][st]['todo_ops']} > msl={report['msl'][st]['todo_ops']}"
         )
 )PY");
-    const std::string pyCmd =
-        "\"" + tools.python + "\" \"" + pyAuditP.string() + "\" \"" + tools.extractor + "\" \"" +
-        tools.disasm + "\" \"" + mslBin.string() + "\" \"" + airBin.string() + "\" " +
-        (c.expectZs ? "1" : "0") + " " + (c.expectMask ? "1" : "0");
+    const std::string pyCmd = "\"" + tools.python + "\" \"" + pyAuditP.string() + "\" \"" +
+                              tools.extractor + "\" \"" + tools.disasm + "\" \"" + mslBin.string() +
+                              "\" \"" + airBin.string() + "\" " + (c.expectZs ? "1" : "0") + " " +
+                              (c.expectMask ? "1" : "0");
     std::string outJson;
     check(runCmd(pyCmd, &outJson) == 0, std::string("AGX disasm failed on ") + c.name);
-    while (!outJson.empty() && (outJson.back() == '\n' || outJson.back() == '\r')) outJson.pop_back();
+    while (!outJson.empty() && (outJson.back() == '\n' || outJson.back() == '\r'))
+      outJson.pop_back();
     std::cout << "  AGX adversarial [" << c.name << "]: " << outJson << "\n";
   }
   std::error_code ec;
@@ -705,10 +797,14 @@ int main(int argc, char** argv) {
   ToolPaths tools{};
   for (int i = 1; i + 1 < argc; ++i) {
     const std::string_view k = argv[i];
-    if (k == "--extractor") tools.extractor = argv[++i];
-    else if (k == "--compiler") tools.compiler = argv[++i];
-    else if (k == "--python") tools.python = argv[++i];
-    else if (k == "--disasm") tools.disasm = argv[++i];
+    if (k == "--extractor")
+      tools.extractor = argv[++i];
+    else if (k == "--compiler")
+      tools.compiler = argv[++i];
+    else if (k == "--python")
+      tools.python = argv[++i];
+    else if (k == "--disasm")
+      tools.disasm = argv[++i];
   }
 
   @autoreleasepool {

@@ -114,14 +114,15 @@ std::optional<MetalCaptureRequest> MetalCaptureController::maybeCaptureAtChunkBe
   activeSession_ = MetalCaptureRequest{
       .frame = config_.targetFrame,
       .seqId = seqId,
-      .path = config_.path.empty() ? defaultMetalCapturePath(config_.targetFrame, seqId)
-                                   : config_.path,
+      .path =
+          config_.path.empty() ? defaultMetalCapturePath(config_.targetFrame, seqId) : config_.path,
       .destination = config_.destination,
   };
   return activeSession_;
 }
 
-std::optional<MetalCaptureRequest> MetalCaptureController::maybePresentChunkClosesSession(u64 seqId) {
+std::optional<MetalCaptureRequest> MetalCaptureController::maybePresentChunkClosesSession(
+    u64 seqId) {
   (void)seqId;
   if (!enabled()) {
     return std::nullopt;
@@ -171,8 +172,7 @@ bool perDrawDebugGroupsEnabled() {
   static const bool enabled = [] {
     // Explicit override wins in both directions, so a capture-less run can turn
     // the labels on and a capture run can turn them off.
-    if (const char* env = std::getenv("DXMT9_PER_DRAW_DEBUG_GROUPS");
-        env && env[0] != '\0') {
+    if (const char* env = std::getenv("DXMT9_PER_DRAW_DEBUG_GROUPS"); env && env[0] != '\0') {
       return env[0] != '0';
     }
     if (metalCaptureConfigFromEnv().targetFrame != 0) {
@@ -222,21 +222,18 @@ bool startMetalCapture(const WMT::Device& device, const MetalCaptureRequest& req
     const bool started = [captureManager startCaptureWithDescriptor:desc error:&error] != NO;
     [desc release];
     if (!started && error) {
-      dxmt9::util::logf(dxmt9::util::LogLevel::Warn,
-                        "dxmt9-capture",
+      dxmt9::util::logf(dxmt9::util::LogLevel::Warn, "dxmt9-capture",
                         "Metal capture startCapture failed domain=%s code=%ld msg=%s",
                         error.domain ? [error.domain UTF8String] : "(none)",
                         static_cast<long>(error.code),
                         error.localizedDescription ? [error.localizedDescription UTF8String] : "");
     }
-    dxmt9::util::logf(started ? dxmt9::util::LogLevel::Info : dxmt9::util::LogLevel::Warn,
-                      "dxmt9-capture",
-                      "Metal capture frame=%llu seq=%llu destination=%u %s path=%s",
-                      static_cast<unsigned long long>(request.frame),
-                      static_cast<unsigned long long>(request.seqId),
-                      static_cast<unsigned>(request.destination),
-                      started ? "started" : "failed",
-                      request.path.c_str());
+    dxmt9::util::logf(
+        started ? dxmt9::util::LogLevel::Info : dxmt9::util::LogLevel::Warn, "dxmt9-capture",
+        "Metal capture frame=%llu seq=%llu destination=%u %s path=%s",
+        static_cast<unsigned long long>(request.frame),
+        static_cast<unsigned long long>(request.seqId), static_cast<unsigned>(request.destination),
+        started ? "started" : "failed", request.path.c_str());
     return started;
   }
 }
@@ -251,8 +248,7 @@ void stopMetalCapture(const MetalCaptureRequest& request) {
                     "Metal capture frame=%llu seq=%llu destination=%u stopped path=%s",
                     static_cast<unsigned long long>(request.frame),
                     static_cast<unsigned long long>(request.seqId),
-                    static_cast<unsigned>(request.destination),
-                    request.path.c_str());
+                    static_cast<unsigned>(request.destination), request.path.c_str());
 }
 
 }  // namespace dxmt9::core::metalcapture

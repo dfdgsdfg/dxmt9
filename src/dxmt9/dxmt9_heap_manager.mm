@@ -52,8 +52,7 @@ WMTResourceStorageMode storageModeOf(WMTResourceOptions opts) noexcept {
 // R-BACK-14.2 — usage flags incompatible with heap allocation: render
 // targets, depth/stencil, and dynamic-rename buffers always go direct.
 bool usageBlocksHeap(u32 usage) noexcept {
-  return (usage & core::UsageRenderTarget) != 0 ||
-         (usage & core::UsageDepthStencil) != 0 ||
+  return (usage & core::UsageRenderTarget) != 0 || (usage & core::UsageDepthStencil) != 0 ||
          (usage & core::UsageDynamic) != 0;
 }
 
@@ -76,9 +75,8 @@ void HeapManager::init(WMT::Device device, bool hasUnifiedMemory,
   }
 }
 
-HeapEligibility HeapManager::classifyTexture(u64 footprintBytes,
-                                              core::Pool pool,
-                                              u32 usage) const noexcept {
+HeapEligibility HeapManager::classifyTexture(u64 footprintBytes, core::Pool pool,
+                                             u32 usage) const noexcept {
   if (!initialized_) {
     return {};
   }
@@ -112,9 +110,8 @@ HeapEligibility HeapManager::classifyTexture(u64 footprintBytes,
   return {};
 }
 
-HeapEligibility HeapManager::classifyBuffer(u64 footprintBytes,
-                                             core::Pool pool,
-                                             u32 usage) const noexcept {
+HeapEligibility HeapManager::classifyBuffer(u64 footprintBytes, core::Pool pool,
+                                            u32 usage) const noexcept {
   if (!initialized_) {
     return {};
   }
@@ -141,8 +138,7 @@ HeapManager::Instance* HeapManager::growFamily(Family& family) {
     if (desc) {
       desc.size = static_cast<NSUInteger>(heapSize);
       desc.type = MTLHeapTypeAutomatic;
-      desc.storageMode =
-          static_cast<MTLStorageMode>(storageModeOf(family.storageOptions));
+      desc.storageMode = static_cast<MTLStorageMode>(storageModeOf(family.storageOptions));
       desc.cpuCacheMode = MTLCPUCacheModeDefaultCache;
       desc.hazardTrackingMode = MTLHazardTrackingModeUntracked;
       id<MTLHeap> mtlHeap = [metal_direct::mtlDevice(device_) newHeapWithDescriptor:desc];
@@ -173,16 +169,14 @@ HeapManager::Instance* HeapManager::growFamily(Family& family) {
   family.heaps.push_back(std::move(instance));
   // R-BACK-5.10 — geometric doubling capped at kHeapMaxBytesPerFamily.
   if (family.nextHeapBytes < kHeapMaxBytesPerFamily) {
-    family.nextHeapBytes = std::min(family.nextHeapBytes * 2u,
-                                     kHeapMaxBytesPerFamily);
+    family.nextHeapBytes = std::min(family.nextHeapBytes * 2u, kHeapMaxBytesPerFamily);
   }
   return &family.heaps.back();
 }
 
 WMT::Reference<WMT::Buffer> HeapManager::allocBuffer(HeapFamily f, u64 length,
-                                                      WMTResourceOptions options,
-                                                      WMT::Heap& outHeap,
-                                                      void** outContents) {
+                                                     WMTResourceOptions options, WMT::Heap& outHeap,
+                                                     void** outContents) {
   if (outContents) {
     *outContents = nullptr;
   }
@@ -240,9 +234,8 @@ WMT::Reference<WMT::Buffer> HeapManager::allocBuffer(HeapFamily f, u64 length,
   return metal_direct::adoptNewRetained<WMT::Buffer>(buf);
 }
 
-WMT::Reference<WMT::Texture> HeapManager::allocTexture(HeapFamily f,
-                                                        WMTTextureInfo& info,
-                                                        WMT::Heap& outHeap) {
+WMT::Reference<WMT::Texture> HeapManager::allocTexture(HeapFamily f, WMTTextureInfo& info,
+                                                       WMT::Heap& outHeap) {
   if (!initialized_) {
     return {};
   }
@@ -261,8 +254,7 @@ WMT::Reference<WMT::Texture> HeapManager::allocTexture(HeapFamily f,
     if (tex) {
       [texDesc release];
       outHeap = WMT::Heap{instance.heap.handle};
-      perf::countHeapAlloc(info.width * info.height *
-                           std::max<u64>(1u, info.depth));
+      perf::countHeapAlloc(info.width * info.height * std::max<u64>(1u, info.depth));
       return metal_direct::adoptNewRetained<WMT::Texture>(tex);
     }
     const auto used = [mtlHeap usedSize];
@@ -284,8 +276,7 @@ WMT::Reference<WMT::Texture> HeapManager::allocTexture(HeapFamily f,
     return {};
   }
   outHeap = WMT::Heap{fresh->heap.handle};
-  perf::countHeapAlloc(info.width * info.height *
-                       std::max<u64>(1u, info.depth));
+  perf::countHeapAlloc(info.width * info.height * std::max<u64>(1u, info.depth));
   return metal_direct::adoptNewRetained<WMT::Texture>(tex);
 }
 

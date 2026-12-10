@@ -74,11 +74,11 @@ inline constexpr bool isPlainWritableLock(std::uint32_t lockFlags) noexcept {
 // path. `hasVersionedBacking` is the pool record's own rename-ring test: a
 // non-versioned record has no second entry to rotate to, so R-BACK-44.2 step 2
 // has nothing to do.
-inline constexpr bool admitsManagedMutationOffload(
-    bool modeEnabled, bool offloadReplayActive, std::uint32_t pool,
-    std::uint32_t lockFlags, bool hasVersionedBacking) noexcept {
-  return modeEnabled && offloadReplayActive && pool == kPoolManaged &&
-         hasVersionedBacking && isPlainWritableLock(lockFlags);
+inline constexpr bool admitsManagedMutationOffload(bool modeEnabled, bool offloadReplayActive,
+                                                   std::uint32_t pool, std::uint32_t lockFlags,
+                                                   bool hasVersionedBacking) noexcept {
+  return modeEnabled && offloadReplayActive && pool == kPoolManaged && hasVersionedBacking &&
+         isPlainWritableLock(lockFlags);
 }
 
 // TLA+: `BufferMutationOffload!FifoOrdinalPrecedes`.
@@ -87,10 +87,8 @@ inline constexpr bool admitsManagedMutationOffload(
 // position in the queue can impose no order, and must not be mistaken for one
 // that sits at the head. Reserving is what fixes the position (R-BACK-44.2
 // step 1), which is why the ordinal is taken before anything visible happens.
-inline constexpr bool fifoOrdinalPrecedes(std::uint64_t earlier,
-                                          std::uint64_t later) noexcept {
-  return earlier != kUnreservedOrdinal && later != kUnreservedOrdinal &&
-         earlier < later;
+inline constexpr bool fifoOrdinalPrecedes(std::uint64_t earlier, std::uint64_t later) noexcept {
+  return earlier != kUnreservedOrdinal && later != kUnreservedOrdinal && earlier < later;
 }
 
 // TLA+: `BufferMutationOffload!MutationBlocksChunkReplay` — the `ReplayChunk`
@@ -101,8 +99,7 @@ inline constexpr bool fifoOrdinalPrecedes(std::uint64_t earlier,
 // `BufferMutationOffload.counterexample.cfg` models, and the model reports the
 // damage as `EncodeReadsAppliedBytes`: the chunk is encoded reading a backing
 // that still holds pre-mutation bytes.
-inline constexpr bool mutationBlocksChunkReplay(std::uint64_t mutationOrdinal,
-                                                bool mutationApplied,
+inline constexpr bool mutationBlocksChunkReplay(std::uint64_t mutationOrdinal, bool mutationApplied,
                                                 std::uint64_t chunkOrdinal) noexcept {
   return fifoOrdinalPrecedes(mutationOrdinal, chunkOrdinal) && !mutationApplied;
 }
@@ -115,8 +112,7 @@ inline constexpr bool mutationBlocksChunkReplay(std::uint64_t mutationOrdinal,
 // symmetric helper because they are separate obligations: this one keeps the
 // mutation from overwriting bytes a not-yet-replayed chunk is about to read,
 // the other keeps a chunk from reading bytes that have not landed yet.
-inline constexpr bool chunkBlocksMutationApply(std::uint64_t chunkOrdinal,
-                                               bool chunkReplayed,
+inline constexpr bool chunkBlocksMutationApply(std::uint64_t chunkOrdinal, bool chunkReplayed,
                                                std::uint64_t mutationOrdinal) noexcept {
   return fifoOrdinalPrecedes(chunkOrdinal, mutationOrdinal) && !chunkReplayed;
 }
@@ -133,8 +129,8 @@ inline constexpr bool chunkBlocksMutationApply(std::uint64_t chunkOrdinal,
 // it. That is why this is a separate invariant with its own counterexample
 // configuration (`BufferMutationOffload.rotation.counterexample.cfg`) rather
 // than a consequence of the visibility one.
-inline constexpr bool captureRevisionIsCurrent(
-    std::uint64_t capturedRevision, std::uint64_t publishedRevision) noexcept {
+inline constexpr bool captureRevisionIsCurrent(std::uint64_t capturedRevision,
+                                               std::uint64_t publishedRevision) noexcept {
   return capturedRevision == publishedRevision;
 }
 

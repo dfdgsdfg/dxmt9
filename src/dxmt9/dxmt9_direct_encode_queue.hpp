@@ -43,17 +43,12 @@ struct DirectBufferUploadTask {
   std::uint64_t totalBytes = 0u;
 };
 
-using DirectInlineTextureEncodeFn = bool (*)(
-    void* encoderCtx,
-    core::TextureHandle handle,
-    std::uint32_t level,
-    std::uint32_t width,
-    std::uint32_t height,
-    std::uint32_t depth,
-    std::uint32_t pitch,
-    std::uint32_t slicePitch,
-    const std::uint8_t* bytes,
-    std::size_t byteCount) noexcept;
+using DirectInlineTextureEncodeFn = bool (*)(void* encoderCtx, core::TextureHandle handle,
+                                             std::uint32_t level, std::uint32_t width,
+                                             std::uint32_t height, std::uint32_t depth,
+                                             std::uint32_t pitch, std::uint32_t slicePitch,
+                                             const std::uint8_t* bytes,
+                                             std::size_t byteCount) noexcept;
 
 struct DirectTextureUploadTask {
   DirectTextureUploadTask() = default;
@@ -100,16 +95,15 @@ public:
   static constexpr std::size_t kDefaultMaxItems = 31;
   static constexpr std::size_t kDefaultMaxBytes = 64u * 1024u * 1024u;
   explicit DirectEncodeQueue(std::size_t maxItems = kDefaultMaxItems,
-      std::size_t maxBytes = kDefaultMaxBytes);
+                             std::size_t maxBytes = kDefaultMaxBytes);
   DirectEncodeQueue(const DirectEncodeQueue&) = delete;
   DirectEncodeQueue& operator=(const DirectEncodeQueue&) = delete;
   // Consumes ownership even on rejection; sequence identities change only on success.
   bool enqueueWireChunk(ValidatedWireChunk&& chunk, bool waitIfFull,
-      std::uint64_t* outPresentOrdinal = nullptr,
-      std::uint64_t* outFifoOrdinal = nullptr,
-      std::uint64_t* outChunkSeqId = nullptr);
-  void setSharedProgress(D9CSharedQueueProgress* ptr,
-      std::shared_ptr<void> lifetimeOwner) noexcept;
+                        std::uint64_t* outPresentOrdinal = nullptr,
+                        std::uint64_t* outFifoOrdinal = nullptr,
+                        std::uint64_t* outChunkSeqId = nullptr);
+  void setSharedProgress(D9CSharedQueueProgress* ptr, std::shared_ptr<void> lifetimeOwner) noexcept;
   void bumpSharedProgressEpoch() noexcept;
   std::uint32_t sharedProgressEpochFast() const noexcept {
     return deviceEpochAtomic_.load(std::memory_order_acquire);
@@ -128,14 +122,15 @@ public:
   bool isFlushRequestedForSeq(std::uint64_t seqId) const;
   using SharedCommandIngestFn = bool (*)(void* ctx) noexcept;
   void setSharedCommandIngestCallback(SharedCommandIngestFn fn, void* ctx,
-      D9CSharedCommandRingHeader* hdr) noexcept;
+                                      D9CSharedCommandRingHeader* hdr) noexcept;
   void clearSharedCommandIngestCallback() noexcept;
   bool pollSharedCommandIngest() noexcept;
   void notifyConsumer() noexcept;
   bool hasAdmissionRoom(std::size_t bytes) const noexcept;
   DequeueStatus dequeueNextWireChunkForDeferred(DirectQueueItem& out,
-      std::chrono::milliseconds timeout, std::uint64_t lastDeferredSeq = 0,
-      bool allowManagedMutation = false);
+                                                std::chrono::milliseconds timeout,
+                                                std::uint64_t lastDeferredSeq = 0,
+                                                bool allowManagedMutation = false);
   bool hasNextWireChunkReady() const;
   std::size_t peekQueuedWireChunkLookahead(std::span<ChunkLookaheadView> out) const noexcept;
   bool markItemEncoded(std::uint64_t fifoOrdinal);
@@ -143,8 +138,7 @@ public:
   bool recordPendingCompletion(DirectWireCompletionRecord&& completion);
   bool markFailedPrefixDrained(std::uint64_t chunkSeqId);
   void markFailedPrefixDrainedFrom(std::uint64_t firstSeqId);
-  bool advanceWaterlineAndRetire(std::uint64_t completedSeqId,
-      std::uint64_t presentCompletedSeqId);
+  bool advanceWaterlineAndRetire(std::uint64_t completedSeqId, std::uint64_t presentCompletedSeqId);
   void publishCompletedPresentOrdinal(std::uint64_t completedPresentOrdinal) noexcept;
   bool waitDrained();
   bool waitOrdinalEncoded(std::uint64_t targetOrdinal);
@@ -175,14 +169,12 @@ public:
   }
   bool isStoppedOrFailStoppedFast() const noexcept {
     return stoppedAtomic_.load(std::memory_order_acquire) ||
-        failStopAtomic_.load(std::memory_order_acquire);
+           failStopAtomic_.load(std::memory_order_acquire);
   }
 
 private:
-  bool enqueue(DirectQueueItem&& item, bool waitIfFull,
-      std::uint64_t* outPresentOrdinal = nullptr,
-      std::uint64_t* outFifoOrdinal = nullptr,
-      std::uint64_t* outChunkSeqId = nullptr);
+  bool enqueue(DirectQueueItem&& item, bool waitIfFull, std::uint64_t* outPresentOrdinal = nullptr,
+               std::uint64_t* outFifoOrdinal = nullptr, std::uint64_t* outChunkSeqId = nullptr);
   bool waitOrdinalLocked(std::unique_lock<std::mutex>& lock, std::uint64_t target);
   void syncSharedFlushRequestLocked(D9CSharedCommandRingHeader* hdr) noexcept;
   bool spinWaitSharedCommandRing(D9CSharedCommandRingHeader* hdr,
@@ -198,7 +190,7 @@ private:
   std::uint64_t committedSeqId_ = 0;
   std::uint64_t acknowledgedSharedFlushSeq_ = 0;
   std::uint64_t nextExecuteOrdinal_ = 1, executingOrdinal_ = 0;
-  std::uint64_t failedSeqId_ = 0; // Never advance success across a failed tail.
+  std::uint64_t failedSeqId_ = 0;  // Never advance success across a failed tail.
   std::size_t retiringCompletions_ = 0;
   std::atomic<std::uint64_t> lastAdmittedSeqAtomic_{0};
   std::atomic<std::uint64_t> lastAdmittedOrdinalAtomic_{0};
@@ -225,4 +217,4 @@ private:
   std::deque<DirectWireCompletionRecord> pending_;
 };
 
-} // namespace dxmt9::direct_wire
+}  // namespace dxmt9::direct_wire

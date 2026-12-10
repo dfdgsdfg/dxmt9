@@ -2,7 +2,8 @@
 
 namespace dxmt9::util {
 
-void* resolveModuleSymbol(void* module, const char* primaryName, const char* alternateName = nullptr);
+void* resolveModuleSymbol(void* module, const char* primaryName,
+                          const char* alternateName = nullptr);
 void* resolveDefaultSymbol(const char* primaryName, const char* alternateName = nullptr);
 
 template <typename T>

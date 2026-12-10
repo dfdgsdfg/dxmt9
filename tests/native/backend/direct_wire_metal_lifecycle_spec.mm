@@ -29,7 +29,7 @@ void require(bool value, std::source_location where = std::source_location::curr
     std::abort();
   }
 }
-}
+}  // namespace
 
 int main() {
   @autoreleasepool {
@@ -84,20 +84,31 @@ int main() {
     draw.sectionPayloadOffset = sizeof(draw) + 2 * sizeof(D9CCommandChunkWireSectionDesc);
     const D9CCommandChunkWireRenderTargetBinding binding{0, 1, 0, 0};
     const D9CViewport viewport{0, 0, 4, 4, 0, 1};
-    const std::array<D9CCommandChunkWireSectionDesc, 2> sections{{
-        {7, sizeof(binding), 1, draw.sectionPayloadOffset, sizeof(binding)},
-        {9, sizeof(viewport), 1, draw.sectionPayloadOffset + static_cast<unsigned>(sizeof(binding)), sizeof(viewport)}}};
+    const std::array<D9CCommandChunkWireSectionDesc, 2> sections{
+        {{7, sizeof(binding), 1, draw.sectionPayloadOffset, sizeof(binding)},
+         {9, sizeof(viewport), 1,
+          draw.sectionPayloadOffset + static_cast<unsigned>(sizeof(binding)), sizeof(viewport)}}};
     const auto drawBytes = draw.sectionPayloadOffset + sizeof(binding) + sizeof(viewport);
     const D9CCommandChunkWireClear clear{1, 0xff336699, 1, 0, 0, 0};
-    std::array<D9CCommandChunkWireRecordHeader, 2> records{{
-        {28, 0, 0, static_cast<unsigned>(drawBytes), 0, 0, 0, 0},
-        {20, 0, static_cast<unsigned>(drawBytes), sizeof(clear), 0, 0, 0, 0}}};
+    std::array<D9CCommandChunkWireRecordHeader, 2> records{
+        {{28, 0, 0, static_cast<unsigned>(drawBytes), 0, 0, 0, 0},
+         {20, 0, static_cast<unsigned>(drawBytes), sizeof(clear), 0, 0, 0, 0}}};
     const D9CCommandChunkWireHandleEntry wireHandle{D9C_CHUNK_HANDLE_KIND_SURFACE, 1, rt.value};
-    D9CCommandChunkWireHeader header{2, 48, 32, 16, 48, 2,
-        48 + sizeof(records), 1, 48 + sizeof(records) + sizeof(wireHandle),
-        static_cast<unsigned>(drawBytes + sizeof(clear)), 0, 0};
+    D9CCommandChunkWireHeader header{2,
+                                     48,
+                                     32,
+                                     16,
+                                     48,
+                                     2,
+                                     48 + sizeof(records),
+                                     1,
+                                     48 + sizeof(records) + sizeof(wireHandle),
+                                     static_cast<unsigned>(drawBytes + sizeof(clear)),
+                                     0,
+                                     0};
     ValidatedWireChunk chunk;
-    auto slab = queue.directWireSlabPool().tryAcquire(header.payloadArenaOffset + header.payloadArenaSize);
+    auto slab =
+        queue.directWireSlabPool().tryAcquire(header.payloadArenaOffset + header.payloadArenaSize);
     require(slab.has_value());
     chunk.slab = std::move(*slab);
     auto* bytes = chunk.slab.data();
@@ -122,7 +133,7 @@ int main() {
       std::memcpy(next.slab.data(), clearBytes.data(), clearBytes.size());
       if (invalid) {
         auto bad = records[0];
-        bad.type = 5; // Internal malformed chunk fails before any successful tail.
+        bad.type = 5;  // Internal malformed chunk fails before any successful tail.
         std::memcpy(next.slab.data() + header.recordTableOffset, &bad, sizeof(bad));
       }
       next.recordCount = 2;
@@ -201,7 +212,8 @@ int main() {
     blocked.applyCtx = &release;
     blocked.applyFn = [](void* p, const DirectManagedMutationTask&) noexcept {
       auto* gate = static_cast<std::atomic<bool>*>(p);
-      while (!gate->load()) std::this_thread::yield();
+      while (!gate->load())
+        std::this_thread::yield();
       return true;
     };
     // FIFO ensures the gate is active before the map's completion is tested.
@@ -210,7 +222,8 @@ int main() {
       entered.store(true);
       return queue.mapBuffer(plain, 0);
     });
-    while (!entered.load()) std::this_thread::yield();
+    while (!entered.load())
+      std::this_thread::yield();
     const bool scoped = mapped.wait_for(std::chrono::seconds(1)) == std::future_status::ready;
     release.store(true);
     require(mapped.get() != nullptr);
@@ -221,8 +234,8 @@ int main() {
     core::ReadbackDesc rbDesc{};
     rbDesc.source = rt;
     rbDesc.sourceRect = core::Rect{0, 0, 4, 4};
-    require(encoders::readbackSurface(queue, queue.pool(), queue.device(), queue.limits(),
-                                      rbDesc, rbPixels));
+    require(encoders::readbackSurface(queue, queue.pool(), queue.device(), queue.limits(), rbDesc,
+                                      rbPixels));
     require(rbPixels.pitch == 16u && rbPixels.bytes.size() == 64u);
     for (unsigned y = 0; y < 4; ++y)
       for (unsigned x = 0; x < 4; ++x) {
@@ -231,7 +244,9 @@ int main() {
       }
     // Gate the worker so all compatible chunks are ready before it starts.
     const auto enqueueGated = [&](unsigned count, bool failLast) {
-      struct Gate { std::atomic<bool> entered{false}, release{false}; } gate;
+      struct Gate {
+        std::atomic<bool> entered{false}, release{false};
+      } gate;
       DirectManagedMutationTask task;
       task.size = 1;
       task.stagedBytes.resize(1);
@@ -239,13 +254,16 @@ int main() {
       task.applyFn = [](void* p, const DirectManagedMutationTask&) noexcept {
         auto& g = *static_cast<Gate*>(p);
         g.entered.store(true);
-        while (!g.release.load()) std::this_thread::yield();
+        while (!g.release.load())
+          std::this_thread::yield();
         return true;
       };
       require(queue.directEncodeQueue().enqueueManagedMutation(std::move(task), true));
-      while (!gate.entered.load()) std::this_thread::yield();
+      while (!gate.entered.load())
+        std::this_thread::yield();
       for (unsigned i = 0; i < count; ++i)
-        require(queue.directEncodeQueue().enqueueWireChunk(makeClearChunk(failLast && i + 1 == count), true));
+        require(queue.directEncodeQueue().enqueueWireChunk(
+            makeClearChunk(failLast && i + 1 == count), true));
       gate.release.store(true);
       // Keep the stack gate alive until the mutation has returned.
       const auto ordinal = queue.directEncodeQueue().progress().lastAdmittedOrdinal - count;
@@ -284,25 +302,31 @@ int main() {
     // Exercise the real sink synchronously so producer scheduling cannot hide
     // a pass reopen, and inspect the exact pixels after its deferred tail.
     const auto makeDrawChunk = [&] {
-      struct Vertex { float x, y, z, rhw; unsigned color; };
-      const std::array<Vertex, 3> vertices{{
-          {-1, -1, .5f, 1, 0xff224488}, {9, -1, .5f, 1, 0xff224488},
-          {-1, 9, .5f, 1, 0xff224488}}};
+      struct Vertex {
+        float x, y, z, rhw;
+        unsigned color;
+      };
+      const std::array<Vertex, 3> vertices{
+          {{-1, -1, .5f, 1, 0xff224488}, {9, -1, .5f, 1, 0xff224488}, {-1, 9, .5f, 1, 0xff224488}}};
       D9CCommandChunkWireDrawHeader h{};
-      h.primitiveType = 4; h.primitiveCount = 1;
+      h.primitiveType = 4;
+      h.primitiveCount = 1;
       h.stride = sizeof(Vertex);
-      h.sectionCount = 3; h.sectionTableOffset = sizeof(h);
+      h.sectionCount = 3;
+      h.sectionTableOffset = sizeof(h);
       h.sectionPayloadOffset = sizeof(h) + 3 * sizeof(D9CCommandChunkWireSectionDesc);
       const D9CCommandChunkWireRenderState cull{core::RS_CULL_MODE, 1};
       const D9CCommandChunkWireVertexInput input{1, 0, 0x44, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX};
       std::vector<std::byte> payload(h.sectionPayloadOffset);
       std::memcpy(payload.data(), &h, sizeof(h));
       unsigned sectionIndex = 0;
-      const auto append = [&](unsigned kind, unsigned width, unsigned count,
-          const void* data, unsigned size) {
+      const auto append = [&](unsigned kind, unsigned width, unsigned count, const void* data,
+                              unsigned size) {
         const D9CCommandChunkWireSectionDesc s{static_cast<std::uint16_t>(kind),
-            static_cast<std::uint16_t>(width), count, static_cast<unsigned>(payload.size()), size};
-        std::memcpy(payload.data() + h.sectionTableOffset + sectionIndex++ * sizeof(s), &s, sizeof(s));
+                                               static_cast<std::uint16_t>(width), count,
+                                               static_cast<unsigned>(payload.size()), size};
+        std::memcpy(payload.data() + h.sectionTableOffset + sectionIndex++ * sizeof(s), &s,
+                    sizeof(s));
         const auto old = payload.size();
         payload.resize(old + size);
         std::memcpy(payload.data() + old, data, size);
@@ -310,10 +334,10 @@ int main() {
       append(1, sizeof(cull), 1, &cull, sizeof(cull));
       append(5, sizeof(input), 1, &input, sizeof(input));
       append(25, 1, sizeof(vertices), vertices.data(), sizeof(vertices));
-      D9CCommandChunkWireHeader wire{2, 48, 32, 16, 48, 1, 80, 0, 80,
-          static_cast<unsigned>(payload.size()), 0, 0};
-      D9CCommandChunkWireRecordHeader record{3, 0, 0,
-          static_cast<unsigned>(payload.size()), 0, 0, 0, 0};
+      D9CCommandChunkWireHeader wire{
+          2, 48, 32, 16, 48, 1, 80, 0, 80, static_cast<unsigned>(payload.size()), 0, 0};
+      D9CCommandChunkWireRecordHeader record{3, 0, 0, static_cast<unsigned>(payload.size()),
+                                             0, 0, 0, 0};
       ValidatedWireChunk next;
       auto storage = queue.directWireSlabPool().tryAcquire(80 + payload.size());
       require(storage.has_value());
@@ -399,8 +423,7 @@ int main() {
       reentrantChunk.handles.push_back(std::move(extra));
       require(queue.directEncodeQueue().enqueueWireChunk(std::move(reentrantChunk), true));
       require(queue.drainDirectEncodeQueue());
-      const auto reentrantDeadline =
-          std::chrono::steady_clock::now() + std::chrono::seconds(5);
+      const auto reentrantDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
       do {
         coalesced = queue.directEncodeQueue().progress();
         if (coalesced.pendingCompletions == 0 && probe.reentered.load()) break;
@@ -427,7 +450,8 @@ int main() {
     require(coalesced.completedSeqId == beforeFailure);
     require(coalescedLeases.load() == 0);
     require(queue.directWireSlabPool().inUseCount() == 0);
-    std::puts("PASS: direct Metal pixels, coalesced tails, failure drain, slab recycling and retirement");
+    std::puts(
+        "PASS: direct Metal pixels, coalesced tails, failure drain, slab recycling and retirement");
     [native release];
   }
 }

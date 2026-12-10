@@ -39,11 +39,10 @@ constexpr std::uint32_t peRecorderFaultBit(PeRecorderFaultPoint point) noexcept 
 // This is intentionally a line-oriented test receipt rather than a public
 // ABI.  It is emitted only from the cold, fault-enabled consume path below;
 // the runner uses the exact line to reject stale binaries and wrong seams.
-inline bool peRecorderFaultReceiptLineMatches(const char *line,
-                                              const char *selector) noexcept {
+inline bool peRecorderFaultReceiptLineMatches(const char* line, const char* selector) noexcept {
   constexpr const char prefix[] = "DXMT9_PE_RECORDER_FAULT_CONSUMED=";
   if (!line || !selector) return false;
-  const char *expected = prefix;
+  const char* expected = prefix;
   while (*expected != '\0' && *line == *expected) {
     ++line;
     ++expected;
@@ -56,7 +55,7 @@ inline bool peRecorderFaultReceiptLineMatches(const char *line,
   return *selector == '\0' && *line == '\0';
 }
 
-inline void peRecorderFaultEmitReceipt(const char *selector) noexcept {
+inline void peRecorderFaultEmitReceipt(const char* selector) noexcept {
   if (!selector || *selector == '\0') return;
   std::fputs("DXMT9_PE_RECORDER_FAULT_CONSUMED=", stdout);
   std::fputs(selector, stdout);
@@ -64,8 +63,8 @@ inline void peRecorderFaultEmitReceipt(const char *selector) noexcept {
   std::fflush(stdout);
 }
 
-inline bool peRecorderFaultName(const char *begin, const char *end,
-                                PeRecorderFaultPoint &point) noexcept {
+inline bool peRecorderFaultName(const char* begin, const char* end,
+                                PeRecorderFaultPoint& point) noexcept {
   constexpr PeRecorderFaultPoint points[] = {
       PeRecorderFaultPoint::CapacityPreReserve,
       PeRecorderFaultPoint::RetainAcquire,
@@ -76,14 +75,13 @@ inline bool peRecorderFaultName(const char *begin, const char *end,
       PeRecorderFaultPoint::Reset,
       PeRecorderFaultPoint::Teardown,
   };
-  constexpr const char *names[] = {
-      "capacity_pre_reserve", "retain_acquire", "bridge_pre",
-      "bridge_entered", "capture_disposition", "capture_throw", "reset",
-      "teardown",
+  constexpr const char* names[] = {
+      "capacity_pre_reserve", "retain_acquire", "bridge_pre", "bridge_entered",
+      "capture_disposition",  "capture_throw",  "reset",      "teardown",
   };
   for (std::size_t i = 0u; i < sizeof(points) / sizeof(points[0]); ++i) {
-    const char *cursor = begin;
-    const char *text = names[i];
+    const char* cursor = begin;
+    const char* text = names[i];
     while (cursor != end && *text != '\0' && *cursor == *text) {
       ++cursor;
       ++text;
@@ -96,20 +94,18 @@ inline bool peRecorderFaultName(const char *begin, const char *end,
   return false;
 }
 
-inline std::int32_t peRecorderFaultDefaultHresult(
-    PeRecorderFaultPoint point) noexcept {
+inline std::int32_t peRecorderFaultDefaultHresult(PeRecorderFaultPoint point) noexcept {
   return point == PeRecorderFaultPoint::CapacityPreReserve ||
                  point == PeRecorderFaultPoint::RetainAcquire
-             ? static_cast<std::int32_t>(0x8007000eu) // E_OUTOFMEMORY
-             : static_cast<std::int32_t>(0x80004005u); // E_FAIL
+             ? static_cast<std::int32_t>(0x8007000eu)   // E_OUTOFMEMORY
+             : static_cast<std::int32_t>(0x80004005u);  // E_FAIL
 }
 
-inline bool peRecorderFaultParseHresult(const char *begin, const char *end,
-                                        std::int32_t &result) noexcept {
+inline bool peRecorderFaultParseHresult(const char* begin, const char* end,
+                                        std::int32_t& result) noexcept {
   if (begin == end) return false;
   unsigned base = 10u;
-  if (end - begin > 2 && begin[0] == '0' &&
-      (begin[1] == 'x' || begin[1] == 'X')) {
+  if (end - begin > 2 && begin[0] == '0' && (begin[1] == 'x' || begin[1] == 'X')) {
     base = 16u;
     begin += 2;
   }
@@ -117,10 +113,14 @@ inline bool peRecorderFaultParseHresult(const char *begin, const char *end,
   std::uint32_t value = 0u;
   for (; begin != end; ++begin) {
     unsigned digit = 0u;
-    if (*begin >= '0' && *begin <= '9') digit = *begin - '0';
-    else if (base == 16u && *begin >= 'a' && *begin <= 'f') digit = *begin - 'a' + 10u;
-    else if (base == 16u && *begin >= 'A' && *begin <= 'F') digit = *begin - 'A' + 10u;
-    else return false;
+    if (*begin >= '0' && *begin <= '9')
+      digit = *begin - '0';
+    else if (base == 16u && *begin >= 'a' && *begin <= 'f')
+      digit = *begin - 'a' + 10u;
+    else if (base == 16u && *begin >= 'A' && *begin <= 'F')
+      digit = *begin - 'A' + 10u;
+    else
+      return false;
     if (digit >= base || value > (0xffffffffu - digit) / base) return false;
     value = value * base + digit;
   }
@@ -128,8 +128,8 @@ inline bool peRecorderFaultParseHresult(const char *begin, const char *end,
   return true;
 }
 
-inline bool peRecorderFaultParseUnsigned(const char *begin, const char *end,
-                                          std::uint32_t &result) noexcept {
+inline bool peRecorderFaultParseUnsigned(const char* begin, const char* end,
+                                         std::uint32_t& result) noexcept {
   if (begin == end) return false;
   std::uint32_t value = 0u;
   for (; begin != end; ++begin) {
@@ -142,25 +142,25 @@ inline bool peRecorderFaultParseUnsigned(const char *begin, const char *end,
   return true;
 }
 
-inline PeRecorderFaultConfig peRecorderFaultConfigFromString(
-    const char *value) noexcept {
+inline PeRecorderFaultConfig peRecorderFaultConfigFromString(const char* value) noexcept {
   PeRecorderFaultConfig config{};
   if (!value || *value == '\0') return config;
-  const char *cursor = value;
+  const char* cursor = value;
   while (*cursor != '\0') {
-    const char *token = cursor;
-    while (*cursor != '\0' && *cursor != ',') ++cursor;
-    const char *equals = token;
-    while (equals != cursor && *equals != '=') ++equals;
+    const char* token = cursor;
+    while (*cursor != '\0' && *cursor != ',')
+      ++cursor;
+    const char* equals = token;
+    while (equals != cursor && *equals != '=')
+      ++equals;
     PeRecorderFaultPoint point{};
     if (peRecorderFaultName(token, equals, point)) {
       std::int32_t hr = peRecorderFaultDefaultHresult(point);
       if (equals != cursor) {
-        const char *parameter = equals + 1;
+        const char* parameter = equals + 1;
         std::uint32_t retainBudget = 0u;
-        const bool parsedBudget =
-            point == PeRecorderFaultPoint::RetainAcquire &&
-            peRecorderFaultParseUnsigned(parameter, cursor, retainBudget);
+        const bool parsedBudget = point == PeRecorderFaultPoint::RetainAcquire &&
+                                  peRecorderFaultParseUnsigned(parameter, cursor, retainBudget);
         if (parsedBudget) {
           config.retainSuccessesBeforeFailure = retainBudget;
         } else if (!peRecorderFaultParseHresult(parameter, cursor, hr)) {
@@ -194,10 +194,10 @@ struct PeRecorderFaultState {
   std::int32_t retainFaultResult = 0;
 };
 
-inline PeRecorderFaultState &peRecorderFaultState() noexcept {
+inline PeRecorderFaultState& peRecorderFaultState() noexcept {
   static PeRecorderFaultState state{};
   static const bool initialized = [&] {
-    const char *selector = std::getenv("DXMT9_PE_RECORDER_FAULT");
+    const char* selector = std::getenv("DXMT9_PE_RECORDER_FAULT");
     std::size_t selectorBytes = 0u;
     if (selector) {
       while (selector[selectorBytes] != '\0' &&
@@ -213,19 +213,16 @@ inline PeRecorderFaultState &peRecorderFaultState() noexcept {
     state.config = peRecorderFaultConfigFromString(state.selector);
     state.remainingMask.store(state.config.mask, std::memory_order_relaxed);
     state.retainFaultArmed =
-        (state.config.mask & peRecorderFaultBit(
-            PeRecorderFaultPoint::RetainAcquire)) != 0u;
-    state.remainingRetainSuccesses =
-        state.config.retainSuccessesBeforeFailure;
+        (state.config.mask & peRecorderFaultBit(PeRecorderFaultPoint::RetainAcquire)) != 0u;
+    state.remainingRetainSuccesses = state.config.retainSuccessesBeforeFailure;
     return true;
   }();
   (void)initialized;
   return state;
 }
 
-inline bool dxmt9PeConsumeRecorderRetainFault(
-    std::int32_t &result) noexcept {
-  auto &state = peRecorderFaultState();
+inline bool dxmt9PeConsumeRecorderRetainFault(std::int32_t& result) noexcept {
+  auto& state = peRecorderFaultState();
   if (!state.retainFaultArmed) return false;
   if (state.remainingRetainSuccesses != 0u) {
     --state.remainingRetainSuccesses;
@@ -233,15 +230,14 @@ inline bool dxmt9PeConsumeRecorderRetainFault(
   }
   state.retainFaultArmed = false;
   state.retainFaultResultPending = true;
-  state.retainFaultResult = state.config.hresult[static_cast<std::size_t>(
-      PeRecorderFaultPoint::RetainAcquire)];
+  state.retainFaultResult =
+      state.config.hresult[static_cast<std::size_t>(PeRecorderFaultPoint::RetainAcquire)];
   result = state.retainFaultResult;
   return true;
 }
 
-inline bool dxmt9PeTakeRecorderRetainFaultResult(
-    std::int32_t &result) noexcept {
-  auto &state = peRecorderFaultState();
+inline bool dxmt9PeTakeRecorderRetainFaultResult(std::int32_t& result) noexcept {
+  auto& state = peRecorderFaultState();
   if (!state.retainFaultResultPending) return false;
   state.retainFaultResultPending = false;
   result = state.retainFaultResult;
@@ -256,31 +252,27 @@ inline bool dxmt9PeRecorderFaultsEnabled() noexcept {
 // Only the failed admission exit may consume this receipt, after rollback.
 // The retainer's bool result deliberately carries no diagnostic HRESULT;
 // the cold one-shot receipt preserves it without widening hot owner APIs.
-inline std::int32_t dxmt9PeRecorderAdmissionFailureHresult(
-    std::int32_t fallback) noexcept {
+inline std::int32_t dxmt9PeRecorderAdmissionFailureHresult(std::int32_t fallback) noexcept {
   std::int32_t injectedResult;
-  if (dxmt9PeRecorderFaultsEnabled() &&
-      dxmt9PeTakeRecorderRetainFaultResult(injectedResult)) {
+  if (dxmt9PeRecorderFaultsEnabled() && dxmt9PeTakeRecorderRetainFaultResult(injectedResult)) {
     return injectedResult;
   }
   return fallback;
 }
 
-inline bool dxmt9PeConsumeRecorderFault(PeRecorderFaultPoint point,
-                                        std::int32_t &result) noexcept {
+inline bool dxmt9PeConsumeRecorderFault(PeRecorderFaultPoint point, std::int32_t& result) noexcept {
   if (point == PeRecorderFaultPoint::RetainAcquire) {
-    auto &state = peRecorderFaultState();
+    auto& state = peRecorderFaultState();
     const bool consumed = dxmt9PeConsumeRecorderRetainFault(result);
     if (consumed) peRecorderFaultEmitReceipt(state.selector);
     return consumed;
   }
-  auto &state = peRecorderFaultState();
+  auto& state = peRecorderFaultState();
   const auto bit = peRecorderFaultBit(point);
   auto mask = state.remainingMask.load(std::memory_order_relaxed);
   while ((mask & bit) != 0u) {
-    if (state.remainingMask.compare_exchange_weak(
-            mask, mask & ~bit, std::memory_order_relaxed,
-            std::memory_order_relaxed)) {
+    if (state.remainingMask.compare_exchange_weak(mask, mask & ~bit, std::memory_order_relaxed,
+                                                  std::memory_order_relaxed)) {
       result = state.config.hresult[static_cast<std::size_t>(point)];
       peRecorderFaultEmitReceipt(state.selector);
       return true;

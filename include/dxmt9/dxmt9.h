@@ -11,4 +11,3 @@ const char* dxmt9_version(void);
 #ifdef __cplusplus
 }
 #endif
-

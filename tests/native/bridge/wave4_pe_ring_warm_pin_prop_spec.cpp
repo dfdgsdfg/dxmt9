@@ -12,7 +12,9 @@
 #include <random>
 #include <vector>
 
-struct RefCounter { std::uint32_t refs = 1u; };
+struct RefCounter {
+  std::uint32_t refs = 1u;
+};
 struct D9CSurface : RefCounter {};
 struct D9CTexture : RefCounter {};
 struct D9CBuffer : RefCounter {};
@@ -20,18 +22,42 @@ struct D9CShader : RefCounter {};
 struct D9CVertexDecl : RefCounter {};
 struct D9CQuery : RefCounter {};
 
-extern "C" void dxmt9c_surface_addref(D9CSurface* p) { ++p->refs; }
-extern "C" std::uint32_t dxmt9c_surface_release(D9CSurface* p) { return --p->refs; }
-extern "C" void dxmt9c_texture_addref(D9CTexture* p) { ++p->refs; }
-extern "C" std::uint32_t dxmt9c_texture_release(D9CTexture* p) { return --p->refs; }
-extern "C" void dxmt9c_buffer_addref(D9CBuffer* p) { ++p->refs; }
-extern "C" std::uint32_t dxmt9c_buffer_release(D9CBuffer* p) { return --p->refs; }
-extern "C" void dxmt9c_shader_addref(D9CShader* p) { ++p->refs; }
-extern "C" std::uint32_t dxmt9c_shader_release(D9CShader* p) { return --p->refs; }
-extern "C" void dxmt9c_vdecl_addref(D9CVertexDecl* p) { ++p->refs; }
-extern "C" std::uint32_t dxmt9c_vdecl_release(D9CVertexDecl* p) { return --p->refs; }
-extern "C" void dxmt9c_query_addref(D9CQuery* p) { ++p->refs; }
-extern "C" std::uint32_t dxmt9c_query_release(D9CQuery* p) { return --p->refs; }
+extern "C" void dxmt9c_surface_addref(D9CSurface* p) {
+  ++p->refs;
+}
+extern "C" std::uint32_t dxmt9c_surface_release(D9CSurface* p) {
+  return --p->refs;
+}
+extern "C" void dxmt9c_texture_addref(D9CTexture* p) {
+  ++p->refs;
+}
+extern "C" std::uint32_t dxmt9c_texture_release(D9CTexture* p) {
+  return --p->refs;
+}
+extern "C" void dxmt9c_buffer_addref(D9CBuffer* p) {
+  ++p->refs;
+}
+extern "C" std::uint32_t dxmt9c_buffer_release(D9CBuffer* p) {
+  return --p->refs;
+}
+extern "C" void dxmt9c_shader_addref(D9CShader* p) {
+  ++p->refs;
+}
+extern "C" std::uint32_t dxmt9c_shader_release(D9CShader* p) {
+  return --p->refs;
+}
+extern "C" void dxmt9c_vdecl_addref(D9CVertexDecl* p) {
+  ++p->refs;
+}
+extern "C" std::uint32_t dxmt9c_vdecl_release(D9CVertexDecl* p) {
+  return --p->refs;
+}
+extern "C" void dxmt9c_query_addref(D9CQuery* p) {
+  ++p->refs;
+}
+extern "C" std::uint32_t dxmt9c_query_release(D9CQuery* p) {
+  return --p->refs;
+}
 
 namespace {
 
@@ -83,15 +109,10 @@ void testSplitFixedShadowProperty() {
   PeHotStateShadow sut;
   std::array<std::uint32_t, kPeRenderStateSlots> refRs{};
   std::array<bool, kPeRenderStateSlots> refRsPend{};
-  std::array<std::array<std::uint32_t, kPeTextureStageStateSlots>,
-             kPeTextureStageSlots>
-      refTss{};
-  std::array<std::array<bool, kPeTextureStageStateSlots>, kPeTextureStageSlots>
-      refTssPend{};
-  std::array<std::array<std::uint32_t, kPeSamplerStateSlots>, kPeSamplerSlots>
-      refSmp{};
-  std::array<std::array<bool, kPeSamplerStateSlots>, kPeSamplerSlots>
-      refSmpPend{};
+  std::array<std::array<std::uint32_t, kPeTextureStageStateSlots>, kPeTextureStageSlots> refTss{};
+  std::array<std::array<bool, kPeTextureStageStateSlots>, kPeTextureStageSlots> refTssPend{};
+  std::array<std::array<std::uint32_t, kPeSamplerStateSlots>, kPeSamplerSlots> refSmp{};
+  std::array<std::array<bool, kPeSamplerStateSlots>, kPeSamplerSlots> refSmpPend{};
 
   std::mt19937 rng(0x57A0DE55u);
   for (unsigned step = 0u; step < 500u; ++step) {
@@ -105,19 +126,17 @@ void testSplitFixedShadowProperty() {
         refRsPend[state] = true;
       }
     } else if (op == 1u) {
-      const std::uint32_t stage =
-          static_cast<std::uint32_t>(rng() % kPeTextureStageSlots);
+      const std::uint32_t stage = static_cast<std::uint32_t>(rng() % kPeTextureStageSlots);
       const std::uint32_t type = static_cast<std::uint32_t>(rng() % 34u);
       const std::uint32_t val = static_cast<std::uint32_t>(rng());
-      sut.transition().setTextureStageState(
-          textureStageIndexKey(stage), textureStageStateTypeKey(type), val);
+      sut.transition().setTextureStageState(textureStageIndexKey(stage),
+                                            textureStageStateTypeKey(type), val);
       if (type < kPeTextureStageStateSlots) {
         refTss[stage][type] = val;
         refTssPend[stage][type] = true;
       }
     } else if (op == 2u) {
-      const std::uint32_t smp =
-          static_cast<std::uint32_t>(rng() % kPeFragmentSamplerSlots);
+      const std::uint32_t smp = static_cast<std::uint32_t>(rng() % kPeFragmentSamplerSlots);
       const std::uint32_t type = 1u + static_cast<std::uint32_t>(rng() % 13u);
       const std::uint32_t val = static_cast<std::uint32_t>(rng());
       SamplerIndex smpKey;
@@ -140,13 +159,14 @@ void testSplitFixedShadowProperty() {
       c.acceptAllSamplerStates();
       c.acceptAllTransforms();
       refRsPend.fill(false);
-      for (auto& row : refTssPend) row.fill(false);
-      for (auto& row : refSmpPend) row.fill(false);
+      for (auto& row : refTssPend)
+        row.fill(false);
+      for (auto& row : refSmpPend)
+        row.fill(false);
     }
 
     // Verify all pending render states read identically from single live backing.
-    const auto pendRs =
-        static_cast<const PeHotStateShadow&>(sut).pendingRenderStates();
+    const auto pendRs = static_cast<const PeHotStateShadow&>(sut).pendingRenderStates();
     std::size_t rsSeen = 0u;
     pendRs.forEach([&](RenderStateSlot s, std::uint32_t v) noexcept {
       const std::uint32_t slot = rawSlot(s);
@@ -154,8 +174,8 @@ void testSplitFixedShadowProperty() {
             "SplitFixedStateTable value & pending mask match oracle");
       ++rsSeen;
     });
-    const std::size_t refRsCount = static_cast<std::size_t>(
-        std::count(refRsPend.begin(), refRsPend.end(), true));
+    const std::size_t refRsCount =
+        static_cast<std::size_t>(std::count(refRsPend.begin(), refRsPend.end(), true));
     check(rsSeen == refRsCount, "SplitFixedStateTable pending count exact");
   }
 }
@@ -226,9 +246,7 @@ void testWarmPinCacheProperty() {
       gSimCompletedSeq = seq - 6u;
       inFlight.erase(
           std::remove_if(inFlight.begin(), inFlight.end(),
-                         [](const InFlightChunk& c) {
-                           return c.seq <= gSimCompletedSeq;
-                         }),
+                         [](const InFlightChunk& c) { return c.seq <= gSimCompletedSeq; }),
           inFlight.end());
     }
 
@@ -238,9 +256,8 @@ void testWarmPinCacheProperty() {
     for (std::size_t h = 0u; h < handleCount; ++h) {
       // 92% hot working set (first 24 objects) -> >95% steady-state hit rate
       // after warmup + intra-chunk duplicate stress.
-      const std::size_t idx = (rng() % 100u) < 92u
-          ? (rng() % 24u)
-          : (24u + (rng() % (kPoolSize - 24u)));
+      const std::size_t idx =
+          (rng() % 100u) < 92u ? (rng() % 24u) : (24u + (rng() % (kPoolSize - 24u)));
       auto& obj = pool[idx];
       check(!obj.freed, "Referenced handle is alive at ingress");
       chunkObjs.push_back(&obj);
@@ -252,9 +269,8 @@ void testWarmPinCacheProperty() {
     }
 
     touchedSlots.clear();
-    cache.lookupAndBeginCapture(
-        handles, resolvedObjects, warmHit, touchedSlots,
-        uniqueMissIdx, missGroupIdx, uniqueMissEntries);
+    cache.lookupAndBeginCapture(handles, resolvedObjects, warmHit, touchedSlots, uniqueMissIdx,
+                                missGroupIdx, uniqueMissEntries);
     if (!uniqueMissEntries.empty()) {
       resolvedUnique.resize(uniqueMissEntries.size());
       for (std::size_t m = 0u; m < uniqueMissEntries.size(); ++m) {
@@ -263,9 +279,9 @@ void testWarmPinCacheProperty() {
         pool[poolIdx].refs.fetch_add(1, std::memory_order_acq_rel);
         resolvedUnique[m] = &pool[poolIdx];
       }
-      cache.insertMissesAndBeginCapture(
-          handles, uniqueMissIdx, resolvedUnique, mockThunkFn, gSimCompletedSeq,
-          resolvedObjects, warmHit, touchedSlots, missGroupIdx, attachFallback);
+      cache.insertMissesAndBeginCapture(handles, uniqueMissIdx, resolvedUnique, mockThunkFn,
+                                        gSimCompletedSeq, resolvedObjects, warmHit, touchedSlots,
+                                        missGroupIdx, attachFallback);
     } else {
       attachFallback.assign(handles.size(), 0u);
     }
@@ -279,8 +295,7 @@ void testWarmPinCacheProperty() {
         chunkRec.usedObjs[i]->lastReferencedSeq = seq;
       }
       if (attachFallback[i] != 0u) {
-        chunkRec.fallbackOwners.emplace_back(
-            resolvedObjects[i], &mockReleaseThunk);
+        chunkRec.fallbackOwners.emplace_back(resolvedObjects[i], &mockReleaseThunk);
       }
     }
     cache.finishCapture(touchedSlots, seq, true);
@@ -298,8 +313,7 @@ void testWarmPinCacheProperty() {
 
   const auto st = cache.stats();
   check(st.liveEntries == 0u, "WarmPinCache liveEntries == 0 after drainAll");
-  const double hitRate = static_cast<double>(st.hits) /
-      static_cast<double>(st.hits + st.misses);
+  const double hitRate = static_cast<double>(st.hits) / static_cast<double>(st.hits + st.misses);
   check(hitRate > 0.95, "WarmPinCache hit rate > 95% on hot working set");
 
   // Release initial pool ref -> all refcounts must return cleanly to 0.
@@ -323,12 +337,27 @@ void testPayloadFirstAndPrevalidatedProperty() {
         "directRingSlotIndex matches attached slot");
 
   const std::array<D9CBufferRangeUpload, 3> ranges{{
-      {.objectId = 0x101u, .generation = 1u, .dstOffset = 0u, .srcOffset = 0u,
-       .size = 128u, .flags = D9C_BUFFER_RANGE_UPLOAD_FLAG_NONE, .reserved = 0u},
-      {.objectId = 0x102u, .generation = 1u, .dstOffset = 64u, .srcOffset = 128u,
-       .size = 256u, .flags = D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD, .reserved = 0u},
-      {.objectId = 0x103u, .generation = 1u, .dstOffset = 0u, .srcOffset = 384u,
-       .size = 64u, .flags = D9C_BUFFER_RANGE_UPLOAD_FLAG_NONE, .reserved = 0u},
+      {.objectId = 0x101u,
+       .generation = 1u,
+       .dstOffset = 0u,
+       .srcOffset = 0u,
+       .size = 128u,
+       .flags = D9C_BUFFER_RANGE_UPLOAD_FLAG_NONE,
+       .reserved = 0u},
+      {.objectId = 0x102u,
+       .generation = 1u,
+       .dstOffset = 64u,
+       .srcOffset = 128u,
+       .size = 256u,
+       .flags = D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD,
+       .reserved = 0u},
+      {.objectId = 0x103u,
+       .generation = 1u,
+       .dstOffset = 0u,
+       .srcOffset = 384u,
+       .size = 64u,
+       .flags = D9C_BUFFER_RANGE_UPLOAD_FLAG_NONE,
+       .reserved = 0u},
   }};
   check(owner.tryAppendCommitSharedUploadRanges(ranges, 512u, 1u, 1u),
         "tryAppendCommitSharedUploadRanges admits into PayloadFirst slot");
@@ -336,9 +365,8 @@ void testPayloadFirstAndPrevalidatedProperty() {
   D9CCommandChunkWireDrawHeader dpHdr{};
   dpHdr.primitiveType = 4u;
   dpHdr.primitiveCount = 2u;
-  check(owner.tryAppendZeroDeltaDrawRecord(
-            PeSemanticProducerKind::DrawPrimitive,
-            D9C_COMMAND_RECORD_DRAW_PRIMITIVE, dpHdr, 2u, 2u),
+  check(owner.tryAppendZeroDeltaDrawRecord(PeSemanticProducerKind::DrawPrimitive,
+                                           D9C_COMMAND_RECORD_DRAW_PRIMITIVE, dpHdr, 2u, 2u),
         "DrawPrimitive appends after CommitSharedUploadRanges");
 
   PeSemanticExactFixedEmission pfEmission{};
@@ -363,8 +391,7 @@ void testPayloadFirstAndPrevalidatedProperty() {
   ImportedChunkView imported{};
   check(importPrevalidatedCommandChunk(pfEmission.wire, env, imported) &&
             imported.records.size() == 2u &&
-            imported.records[0].type ==
-                D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES,
+            imported.records[0].type == D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES,
         "importPrevalidatedCommandChunk imports valid PayloadFirst chunk");
 
   // Hardened rejection checks on corrupted PayloadFirst blobs:
@@ -378,27 +405,32 @@ void testPayloadFirstAndPrevalidatedProperty() {
     ImportedChunkView out{};
     check(!importPrevalidatedCommandChunk(copy, env, out), reason);
   };
-  corruptHeader([](D9CCommandChunkWireHeader& h, auto&) {
-    h.recordTableOffset = h.payloadArenaOffset;
-  }, "importPrevalidatedCommandChunk rejects overlapping record & payload regions");
-  corruptHeader([](D9CCommandChunkWireHeader& h, auto&) {
-    h.recordTableOffset = 16u;
-  }, "importPrevalidatedCommandChunk rejects region overlapping wire header");
-  corruptHeader([](D9CCommandChunkWireHeader& h, std::vector<std::byte>& copy) {
-    auto* recs = reinterpret_cast<D9CCommandChunkWireRecordHeader*>(
-        copy.data() + h.recordTableOffset);
-    recs[0].payloadSize = h.payloadArenaSize + 4u;
-  }, "importPrevalidatedCommandChunk rejects OOB record payload slice");
-  corruptHeader([](D9CCommandChunkWireHeader& h, std::vector<std::byte>& copy) {
-    auto* recs = reinterpret_cast<D9CCommandChunkWireRecordHeader*>(
-        copy.data() + h.recordTableOffset);
-    recs[0].handleCount = 1u;
-  }, "importPrevalidatedCommandChunk rejects OOB record handle slice");
-  corruptHeader([](D9CCommandChunkWireHeader& h, std::vector<std::byte>& copy) {
-    auto* recs = reinterpret_cast<D9CCommandChunkWireRecordHeader*>(
-        copy.data() + h.recordTableOffset);
-    recs[0].type = 99u;
-  }, "importPrevalidatedCommandChunk rejects invalid opcode");
+  corruptHeader(
+      [](D9CCommandChunkWireHeader& h, auto&) { h.recordTableOffset = h.payloadArenaOffset; },
+      "importPrevalidatedCommandChunk rejects overlapping record & payload regions");
+  corruptHeader([](D9CCommandChunkWireHeader& h, auto&) { h.recordTableOffset = 16u; },
+                "importPrevalidatedCommandChunk rejects region overlapping wire header");
+  corruptHeader(
+      [](D9CCommandChunkWireHeader& h, std::vector<std::byte>& copy) {
+        auto* recs =
+            reinterpret_cast<D9CCommandChunkWireRecordHeader*>(copy.data() + h.recordTableOffset);
+        recs[0].payloadSize = h.payloadArenaSize + 4u;
+      },
+      "importPrevalidatedCommandChunk rejects OOB record payload slice");
+  corruptHeader(
+      [](D9CCommandChunkWireHeader& h, std::vector<std::byte>& copy) {
+        auto* recs =
+            reinterpret_cast<D9CCommandChunkWireRecordHeader*>(copy.data() + h.recordTableOffset);
+        recs[0].handleCount = 1u;
+      },
+      "importPrevalidatedCommandChunk rejects OOB record handle slice");
+  corruptHeader(
+      [](D9CCommandChunkWireHeader& h, std::vector<std::byte>& copy) {
+        auto* recs =
+            reinterpret_cast<D9CCommandChunkWireRecordHeader*>(copy.data() + h.recordTableOffset);
+        recs[0].type = 99u;
+      },
+      "importPrevalidatedCommandChunk rejects invalid opcode");
 
   check(owner.settle(false) && !owner.hasDirectRingSlot(),
         "settle clears directRingSlot attachment");
@@ -415,12 +447,10 @@ void testFfpAndUpSinglePassDifferential() {
   D9CSurface rt0{};
   const auto tex0Wire = localRef<D9C_CHUNK_HANDLE_KIND_TEXTURE>(&tex0, 0x7101u);
   const auto vb0Wire = localRef<D9C_CHUNK_HANDLE_KIND_BUFFER>(&vb0, 0x7201u);
-  const auto decl0Wire =
-      localRef<D9C_CHUNK_HANDLE_KIND_VERTEX_DECL>(&decl0, 0x7301u);
+  const auto decl0Wire = localRef<D9C_CHUNK_HANDLE_KIND_VERTEX_DECL>(&decl0, 0x7301u);
   const auto rt0Wire = localRef<D9C_CHUNK_HANDLE_KIND_SURFACE>(&rt0, 0x7401u);
 
-  auto populateFfpAndBindings = [&](PeHotStateShadow& s, PeConstShadowBlock& c,
-                                    PeBindingView& b) {
+  auto populateFfpAndBindings = [&](PeHotStateShadow& s, PeConstShadowBlock& c, PeBindingView& b) {
     b.textures[0] = tex0Wire;
     b.streams[0].buffer = vb0Wire;
     b.streams[0].stride = 16u;
@@ -462,36 +492,30 @@ void testFfpAndUpSinglePassDifferential() {
     c.vsConstF.dirtyEnd = 2u;
   };
 
-  auto appendRef = [&](ProdOwner& owner, PeHotStateShadow& shadow,
-                       PeConstShadowBlock& constants,
-                       const PeBindingView& bindings,
-                       const PeDrawPayloads& payloads,
-                       PeSemanticProducerKind prod,
-                       const PeDrawParams& p, std::uint64_t ord) {
+  auto appendRef = [&](ProdOwner& owner, PeHotStateShadow& shadow, PeConstShadowBlock& constants,
+                       const PeBindingView& bindings, const PeDrawPayloads& payloads,
+                       PeSemanticProducerKind prod, const PeDrawParams& p, std::uint64_t ord) {
     dxmt9::core::ThreadOwnershipToken ownerThread;
     ownerThread.bindToCurrentThread();
     std::recursive_mutex mutex;
     RecorderLockGuard guard(mutex, false);
     SparseStatePlan plan;
-    const bool ok = guard.withCapability(
-        ownerThread, 1u, [&](const auto& access) noexcept {
-          PeChunkContext chunk{};
-          if (!buildSparseStatePlan(access, shadow, constants, bindings, payloads,
-                                    p, false, true, plan) ||
-              (!plan.destination().chunkContextFinalized &&
-               !finalizeSparseStatePlanChunkContext(access, chunk, plan))) {
-            return false;
-          }
-          const auto acc = settleRecorderAppend(
-              {.phase = AppendSettlement::Prepared, .appendSucceeded = true});
-          return owner.tryAppendSparseStatePlan(
-              access, plan, prod, p.recordType,
-              D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, ord, ord,
-              [&]() noexcept {
-                return acceptSparseStatePlan(access, shadow, constants, plan, acc,
-                                             nullptr, ord);
-              });
-        });
+    const bool ok = guard.withCapability(ownerThread, 1u, [&](const auto& access) noexcept {
+      PeChunkContext chunk{};
+      if (!buildSparseStatePlan(access, shadow, constants, bindings, payloads, p, false, true,
+                                plan) ||
+          (!plan.destination().chunkContextFinalized &&
+           !finalizeSparseStatePlanChunkContext(access, chunk, plan))) {
+        return false;
+      }
+      const auto acc =
+          settleRecorderAppend({.phase = AppendSettlement::Prepared, .appendSucceeded = true});
+      return owner.tryAppendSparseStatePlan(
+          access, plan, prod, p.recordType, D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, ord, ord,
+          [&]() noexcept {
+            return acceptSparseStatePlan(access, shadow, constants, plan, acc, nullptr, ord);
+          });
+    });
     check(ok, "Reference SparseStatePlan FFP/UP append succeeded");
   };
 
@@ -526,9 +550,8 @@ void testFfpAndUpSinglePassDifferential() {
             PeSemanticProducerKind::DrawPrimitiveUp, dpUp, 1u);
   ProdOwner::PeDirectSparseDrawReceipt receipt1{};
   check(fastOwner.tryAppendDirectSparseDrawRecord(
-            PeSemanticProducerKind::DrawPrimitiveUp, dpUp.recordType, dpUpHdr,
-            fastShadow, fastConst, fastBind, true, 0u, false, 0u, false, 1u, 1u,
-            receipt1, up1Payloads) &&
+            PeSemanticProducerKind::DrawPrimitiveUp, dpUp.recordType, dpUpHdr, fastShadow,
+            fastConst, fastBind, true, 0u, false, 0u, false, 1u, 1u, receipt1, up1Payloads) &&
             !fastShadow.hasPendingHotState() && !fastConst.anyDirty(),
         "Direct-sparse DrawPrimitiveUP + FFP admits in single pass");
 
@@ -560,17 +583,14 @@ void testFfpAndUpSinglePassDifferential() {
             PeSemanticProducerKind::DrawIndexedPrimitiveUp, dipUp, 2u);
   ProdOwner::PeDirectSparseDrawReceipt receipt2{};
   check(fastOwner.tryAppendDirectSparseDrawRecord(
-            PeSemanticProducerKind::DrawIndexedPrimitiveUp, dipUp.recordType,
-            dipUpHdr, fastShadow, fastConst, fastBind, true, 0u, false, 0u,
-            false, 2u, 2u, receipt2, up2Payloads),
+            PeSemanticProducerKind::DrawIndexedPrimitiveUp, dipUp.recordType, dipUpHdr, fastShadow,
+            fastConst, fastBind, true, 0u, false, 0u, false, 2u, 2u, receipt2, up2Payloads),
         "Direct-sparse DrawIndexedPrimitiveUP admits in single pass");
 
   PeSemanticExactFixedEmission refExact{}, fastExact{};
-  check(refOwner.emitExactFixed(refExact) &&
-            fastOwner.emitExactFixed(fastExact) &&
+  check(refOwner.emitExactFixed(refExact) && fastOwner.emitExactFixed(fastExact) &&
             refExact.wireBytes == fastExact.wireBytes &&
-            std::equal(refExact.wire.begin(), refExact.wire.end(),
-                       fastExact.wire.begin()),
+            std::equal(refExact.wire.begin(), refExact.wire.end(), fastExact.wire.begin()),
         "FFP + DrawPrimitiveUP + DrawIndexedPrimitiveUP match SparseStatePlan byte-for-byte");
 }
 
@@ -581,7 +601,6 @@ int main() {
   testWarmPinCacheProperty();
   testPayloadFirstAndPrevalidatedProperty();
   testFfpAndUpSinglePassDifferential();
-  std::cout << "wave4_pe_ring_warm_pin_prop_spec passed (" << gChecks
-            << " checks)\n";
+  std::cout << "wave4_pe_ring_warm_pin_prop_spec passed (" << gChecks << " checks)\n";
   return 0;
 }

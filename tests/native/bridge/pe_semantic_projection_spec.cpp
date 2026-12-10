@@ -31,55 +31,42 @@ void exactProjectionAndRetry() {
   check(ledger.empty(), "fresh ledger is explicit no-token");
   check(ledger.canRecord(ScalarSemanticCategory::RenderState, 7u),
         "new render key has bounded capacity");
-  check(ledger.record(ScalarSemanticCategory::RenderState, 7u),
-        "render source ordinal records");
-  const auto first = ledger.sourceOrdinalFor(
-      ScalarSemanticCategory::RenderState, 7u);
+  check(ledger.record(ScalarSemanticCategory::RenderState, 7u), "render source ordinal records");
+  const auto first = ledger.sourceOrdinalFor(ScalarSemanticCategory::RenderState, 7u);
   ScalarSemanticProjectionTuple tuple{};
-  check(ledger.project(ScalarSemanticCategory::RenderState, 7u, 0u,
-                       0x1234u, 41u, tuple),
+  check(ledger.project(ScalarSemanticCategory::RenderState, 7u, 0u, 0x1234u, 41u, tuple),
         "exact projection tuple is ephemeral");
-  check(tuple.key == 7u && tuple.value == 0x1234u &&
-            tuple.sourceOrdinal == first && tuple.recordOrdinal == 41u,
+  check(tuple.key == 7u && tuple.value == 0x1234u && tuple.sourceOrdinal == first &&
+            tuple.recordOrdinal == 41u,
         "projection carries category/key/value/source/record ordinals");
   ScalarSemanticProjectionTuple invalid{};
-  check(!ledger.project(ScalarSemanticCategory::RenderState, 7u, 0u,
-                        0x1234u, 0u, invalid),
+  check(!ledger.project(ScalarSemanticCategory::RenderState, 7u, 0u, 0x1234u, 0u, invalid),
         "zero record ordinal is rejected");
   check(ledger.canConsumeProjected(tuple),
         "projected tuple is a valid allocation-free transition witness");
-  check(!ledger.consume(ScalarSemanticCategory::RenderState, 7u, 0u,
-                        first + 1u),
+  check(!ledger.consume(ScalarSemanticCategory::RenderState, 7u, 0u, first + 1u),
         "stale retry witness cannot consume pending metadata");
-  check(ledger.has(ScalarSemanticCategory::RenderState, 7u),
-        "failed retry preserves metadata");
-  check(ledger.consumeProjected(tuple),
-        "accepted projected tuple consumes its exact source token");
+  check(ledger.has(ScalarSemanticCategory::RenderState, 7u), "failed retry preserves metadata");
+  check(ledger.consumeProjected(tuple), "accepted projected tuple consumes its exact source token");
   check(ledger.empty(), "accepted token is no longer pending");
   check(ledger.record(ScalarSemanticCategory::RenderState, 8u),
         "second projected source ordinal records");
   ScalarSemanticProjectionTuple older{};
-  check(ledger.project(ScalarSemanticCategory::RenderState, 8u, 0u,
-                       0x5678u, 40u, older),
+  check(ledger.project(ScalarSemanticCategory::RenderState, 8u, 0u, 0x5678u, 40u, older),
         "older ordinal remains a representable tuple");
-  check(!ledger.consumeProjected(older),
-        "older record ordinal cannot consume a projected token");
+  check(!ledger.consumeProjected(older), "older record ordinal cannot consume a projected token");
 }
 
 void replacementAndDomainCapacity() {
   PeScalarSemanticTokenLedger ledger{};
-  check(ledger.record(ScalarSemanticCategory::TextureStageState, 1u, 2u),
-        "TSS key records");
-  const auto first = ledger.sourceOrdinalFor(
-      ScalarSemanticCategory::TextureStageState, 1u, 2u);
+  check(ledger.record(ScalarSemanticCategory::TextureStageState, 1u, 2u), "TSS key records");
+  const auto first = ledger.sourceOrdinalFor(ScalarSemanticCategory::TextureStageState, 1u, 2u);
   check(ledger.record(ScalarSemanticCategory::TextureStageState, 1u, 2u),
         "TSS replacement records without another slot");
-  check(ledger.size() == 1u && ledger.sourceOrdinalFor(
-                                 ScalarSemanticCategory::TextureStageState,
-                                 1u, 2u) != first,
+  check(ledger.size() == 1u &&
+            ledger.sourceOrdinalFor(ScalarSemanticCategory::TextureStageState, 1u, 2u) != first,
         "replacement is O(1) and advances source ordinal");
-  check(ledger.record(ScalarSemanticCategory::SamplerState, 3u, 4u),
-        "sampler key records");
+  check(ledger.record(ScalarSemanticCategory::SamplerState, 3u, 4u), "sampler key records");
   check(ledger.eraseSuperseded(ScalarSemanticCategory::SamplerState, 3u, 4u),
         "ordered direct supersession removes its cold witness");
   check(!ledger.has(ScalarSemanticCategory::SamplerState, 3u, 4u),
@@ -88,8 +75,7 @@ void replacementAndDomainCapacity() {
         "out-of-domain sampler key fails closed");
   ledger.clear();
   check(!ledger.has(ScalarSemanticCategory::TextureStageState, 1u, 2u) &&
-            ledger.sourceOrdinalFor(ScalarSemanticCategory::SamplerState,
-                                    3u, 4u) == 0u,
+            ledger.sourceOrdinalFor(ScalarSemanticCategory::SamplerState, 3u, 4u) == 0u,
         "clear masks stale ordinal arrays without bulk scrubbing");
 }
 
@@ -99,28 +85,24 @@ void everyDistinctScalarSlotIsRepresentable() {
   for (std::uint32_t state = 0u; state < 256u; ++state) {
     check(ledger.record(ScalarSemanticCategory::RenderState, state),
           "every render-state slot records");
-    check(ledger.sourceOrdinalFor(ScalarSemanticCategory::RenderState,
-                                  state) == ++expectedSource,
+    check(ledger.sourceOrdinalFor(ScalarSemanticCategory::RenderState, state) == ++expectedSource,
           "render-state source ordinal is exact");
   }
   for (std::uint32_t stage = 0u; stage < 8u; ++stage) {
     for (std::uint32_t type = 0u; type < 64u; ++type) {
-      check(ledger.record(ScalarSemanticCategory::TextureStageState,
-                          stage, type),
+      check(ledger.record(ScalarSemanticCategory::TextureStageState, stage, type),
             "every TSS slot records");
-      check(ledger.sourceOrdinalFor(
-                ScalarSemanticCategory::TextureStageState, stage, type) ==
+      check(ledger.sourceOrdinalFor(ScalarSemanticCategory::TextureStageState, stage, type) ==
                 ++expectedSource,
             "TSS source ordinal is exact");
     }
   }
   for (std::uint32_t sampler = 0u; sampler < 20u; ++sampler) {
     for (std::uint32_t type = 0u; type < 16u; ++type) {
-      check(ledger.record(ScalarSemanticCategory::SamplerState,
-                          sampler, type),
+      check(ledger.record(ScalarSemanticCategory::SamplerState, sampler, type),
             "every sampler slot records");
-      check(ledger.sourceOrdinalFor(ScalarSemanticCategory::SamplerState,
-                                    sampler, type) == ++expectedSource,
+      check(ledger.sourceOrdinalFor(ScalarSemanticCategory::SamplerState, sampler, type) ==
+                ++expectedSource,
             "sampler source ordinal is exact");
     }
   }
@@ -133,8 +115,7 @@ void everyDistinctScalarSlotIsRepresentable() {
 
 void exhaustiveHeterogeneousSettlementPredicate() {
   using namespace dxmt9::d3d9::pe;
-  for (unsigned kindValue = 0u;
-       kindValue < static_cast<unsigned>(PeSemanticEnvelopeKind::Count);
+  for (unsigned kindValue = 0u; kindValue < static_cast<unsigned>(PeSemanticEnvelopeKind::Count);
        ++kindValue) {
     const auto kind = static_cast<PeSemanticEnvelopeKind>(kindValue);
     for (unsigned accepted = 0u; accepted < 2u; ++accepted) {
@@ -150,13 +131,11 @@ void exhaustiveHeterogeneousSettlementPredicate() {
                   .byteRangeValid = range != 0u,
                   .exactSemanticMatch = exact != 0u,
               });
-              const auto expected = accepted == 0u
-                  ? PeSemanticProjectionAction::PreserveForRetry
-                  : (source && record && range && exact
-                         ? PeSemanticProjectionAction::Accept
-                         : PeSemanticProjectionAction::FailStop);
-              check(action == expected,
-                    "every typed semantic settlement row is exhaustive");
+              const auto expected = accepted == 0u ? PeSemanticProjectionAction::PreserveForRetry
+                                                   : (source && record && range && exact
+                                                          ? PeSemanticProjectionAction::Accept
+                                                          : PeSemanticProjectionAction::FailStop);
+              check(action == expected, "every typed semantic settlement row is exhaustive");
             }
           }
         }
@@ -198,10 +177,16 @@ void typedEnvelopesRejectSameSizeSurrogates() {
         "same-size matrix with different bits is not a semantic match");
 
   const std::array constantBytes = {
-      std::byte{0x01}, std::byte{0x02}, std::byte{0x03}, std::byte{0x04},
+      std::byte{0x01},
+      std::byte{0x02},
+      std::byte{0x03},
+      std::byte{0x04},
   };
   const std::array otherConstantBytes = {
-      std::byte{0x01}, std::byte{0x02}, std::byte{0x03}, std::byte{0x05},
+      std::byte{0x01},
+      std::byte{0x02},
+      std::byte{0x03},
+      std::byte{0x05},
   };
   PeConstantSemanticEnvelope constant{
       .stage = PeConstantStage::Vertex,
@@ -236,10 +221,16 @@ void typedEnvelopesRejectSameSizeSurrogates() {
         "COM binding identity includes category, slot, kind, generation and id");
 
   const std::array drawValue = {
-      std::byte{0x10}, std::byte{0x20}, std::byte{0x30}, std::byte{0x40},
+      std::byte{0x10},
+      std::byte{0x20},
+      std::byte{0x30},
+      std::byte{0x40},
   };
   const std::array presentValue = {
-      std::byte{0x10}, std::byte{0x20}, std::byte{0x30}, std::byte{0x41},
+      std::byte{0x10},
+      std::byte{0x20},
+      std::byte{0x30},
+      std::byte{0x41},
   };
   PeHeterogeneousRecordSemanticEnvelope record{
       .category = PeHeterogeneousRecordCategory::Draw,
@@ -261,11 +252,10 @@ void typedEnvelopesRejectSameSizeSurrogates() {
         "pre-effect rejection preserves the exact heterogeneous source token");
 }
 
-void prepareExactIdentities(
-    dxmt9::d3d9::pe::PeAllFamilySemanticTokenLedger& ledger,
-    std::uint64_t sourceOrdinal, std::uint64_t recordOrdinal,
-    dxmt9::d3d9::pe::PeSemanticByteRange range,
-    std::uint32_t count, std::uint64_t objectSeed) {
+void prepareExactIdentities(dxmt9::d3d9::pe::PeAllFamilySemanticTokenLedger& ledger,
+                            std::uint64_t sourceOrdinal, std::uint64_t recordOrdinal,
+                            dxmt9::d3d9::pe::PeSemanticByteRange range, std::uint32_t count,
+                            std::uint64_t objectSeed) {
   using namespace dxmt9::d3d9::pe;
   check(ledger.beginIdentityProjection(sourceOrdinal, recordOrdinal, range),
         "exact identity projection begins");
@@ -281,15 +271,17 @@ void prepareExactIdentities(
           }),
           "every exact qualified identity is admitted in ordinal order");
   }
-  check(ledger.finishIdentityProjection(count),
-        "exact identity projection count settles");
+  check(ledger.finishIdentityProjection(count), "exact identity projection count settles");
 }
 
 void everyProductionFamilyBindsExactToken() {
   using namespace dxmt9::d3d9::pe;
   PeAllFamilySemanticTokenLedger ledger{};
   const std::array exactValue = {
-      std::byte{0x10}, std::byte{0x20}, std::byte{0x30}, std::byte{0x40},
+      std::byte{0x10},
+      std::byte{0x20},
+      std::byte{0x30},
+      std::byte{0x40},
   };
   std::uint64_t recordOrdinal = 1u;
   for (const auto& row : kPeSemanticProducerPolicyTable) {
@@ -312,19 +304,14 @@ void everyProductionFamilyBindsExactToken() {
           }) == PeSemanticProjectionAction::Accept,
           "every production family accepts only its exact committed token");
     const auto& token = ledger.pending(ledger.pendingCount() - 1u);
-    const auto identities = ledger.pendingExactIdentities(
-        ledger.pendingCount() - 1u);
+    const auto identities = ledger.pendingExactIdentities(ledger.pendingCount() - 1u);
     check(token.producer == row.kind && token.category == row.category &&
-              token.semanticKey == row.recordType &&
-              token.recordType == row.recordType &&
-              token.sourceOrdinal == sourceOrdinal &&
-              token.recordOrdinal == recordOrdinal &&
-              token.exactValueBytes == exactValue.size() &&
-              token.exactIdentityCount == 2u &&
-              peSemanticBytesEqual(
-                  ledger.pendingExactValue(ledger.pendingCount() - 1u),
-                  exactValue) && identities.size() == 2u &&
-              identities[0].generation == 1u &&
+              token.semanticKey == row.recordType && token.recordType == row.recordType &&
+              token.sourceOrdinal == sourceOrdinal && token.recordOrdinal == recordOrdinal &&
+              token.exactValueBytes == exactValue.size() && token.exactIdentityCount == 2u &&
+              peSemanticBytesEqual(ledger.pendingExactValue(ledger.pendingCount() - 1u),
+                                   exactValue) &&
+              identities.size() == 2u && identities[0].generation == 1u &&
               identities[0].objectId == 0x10000u + recordOrdinal * 4u &&
               identities[1].generation == 2u,
           "category/key/value-or-identity/source/record/range remain qualified");
@@ -346,22 +333,20 @@ void exhaustiveAllFamilyCounterexamples() {
     for (unsigned recordValid = 0u; recordValid < 2u; ++recordValid) {
       for (unsigned rangeValid = 0u; rangeValid < 2u; ++rangeValid) {
         for (unsigned valueValid = 0u; valueValid < 2u; ++valueValid) {
-          for (unsigned identitiesValid = 0u; identitiesValid < 2u;
-               ++identitiesValid) {
+          for (unsigned identitiesValid = 0u; identitiesValid < 2u; ++identitiesValid) {
             const auto facts = PeCommittedSemanticProjectionFacts{
                 .recordType = recordType,
                 .sourceOrdinal = sourceValid ? 1u : 0u,
                 .recordOrdinal = recordValid ? 1u : 0u,
-                .wireRange = rangeValid
-                    ? PeSemanticByteRange{.offset = 8u, .length = 2u}
-                    : PeSemanticByteRange{},
-                .exactValue = valueValid ? std::span<const std::byte>(value)
-                                         : std::span<const std::byte>{},
+                .wireRange = rangeValid ? PeSemanticByteRange{.offset = 8u, .length = 2u}
+                                        : PeSemanticByteRange{},
+                .exactValue =
+                    valueValid ? std::span<const std::byte>(value) : std::span<const std::byte>{},
                 .exactIdentityCount = 1u,
                 .exactIdentitiesValid = identitiesValid != 0u,
             };
-            const bool exact = sourceValid && recordValid && rangeValid &&
-                               valueValid && identitiesValid;
+            const bool exact =
+                sourceValid && recordValid && rangeValid && valueValid && identitiesValid;
             check(planCommittedPeSemanticProjection(facts) ==
                       (exact ? PeSemanticProjectionAction::Accept
                              : PeSemanticProjectionAction::FailStop),
@@ -380,23 +365,20 @@ void exhaustiveAllFamilyCounterexamples() {
       .exactIdentityCount = 0u,
       .exactIdentitiesValid = true,
   };
-  check(planCommittedPeSemanticProjection(unknown) ==
-            PeSemanticProjectionAction::FailStop,
+  check(planCommittedPeSemanticProjection(unknown) == PeSemanticProjectionAction::FailStop,
         "unknown same-size record families fail closed");
 }
 
 void allFamilyRetryPoisonAndDifferential() {
   using namespace dxmt9::d3d9::pe;
-  const std::array value = {std::byte{0x01}, std::byte{0x02},
-                            std::byte{0x03}, std::byte{0x04}};
+  const std::array value = {std::byte{0x01}, std::byte{0x02}, std::byte{0x03}, std::byte{0x04}};
   PeAllFamilySemanticTokenLedger legacy{};
   PeAllFamilySemanticTokenLedger direct{};
   std::uint64_t recordOrdinal = 1u;
   for (const auto& row : kPeSemanticProducerPolicyTable) {
     const auto legacySource = legacy.beginSource(row.recordType);
     const auto directSource = direct.beginSource(row.recordType);
-    check(legacySource == directSource,
-          "legacy/direct source ordinals are differential inputs");
+    check(legacySource == directSource, "legacy/direct source ordinals are differential inputs");
     const PeCommittedSemanticProjectionFacts facts{
         .recordType = row.recordType,
         .sourceOrdinal = legacySource,
@@ -404,58 +386,44 @@ void allFamilyRetryPoisonAndDifferential() {
         .wireRange = {.offset = static_cast<std::uint32_t>(recordOrdinal * 4u),
                       .length = static_cast<std::uint32_t>(value.size())},
         .exactValue = value,
-        .exactIdentityCount =
-            static_cast<std::uint32_t>(recordOrdinal % 3u),
+        .exactIdentityCount = static_cast<std::uint32_t>(recordOrdinal % 3u),
         .exactIdentitiesValid = true,
     };
-    prepareExactIdentities(legacy, legacySource, recordOrdinal,
-                           facts.wireRange, facts.exactIdentityCount,
-                           0x20000u + recordOrdinal * 8u);
-    prepareExactIdentities(direct, directSource, recordOrdinal,
-                           facts.wireRange, facts.exactIdentityCount,
-                           0x20000u + recordOrdinal * 8u);
+    prepareExactIdentities(legacy, legacySource, recordOrdinal, facts.wireRange,
+                           facts.exactIdentityCount, 0x20000u + recordOrdinal * 8u);
+    prepareExactIdentities(direct, directSource, recordOrdinal, facts.wireRange,
+                           facts.exactIdentityCount, 0x20000u + recordOrdinal * 8u);
     check(legacy.accept(facts) == PeSemanticProjectionAction::Accept &&
               direct.accept(facts) == PeSemanticProjectionAction::Accept,
           "legacy/direct paths accept the same immutable all-family batch");
     const auto& a = legacy.pending(legacy.pendingCount() - 1u);
     const auto& b = direct.pending(direct.pendingCount() - 1u);
     check(a.producer == b.producer && a.recordType == b.recordType &&
-              a.sourceOrdinal == b.sourceOrdinal &&
-              a.recordOrdinal == b.recordOrdinal &&
+              a.sourceOrdinal == b.sourceOrdinal && a.recordOrdinal == b.recordOrdinal &&
               a.wireRange.offset == b.wireRange.offset &&
-              a.wireRange.length == b.wireRange.length &&
-              a.exactValueBytes == b.exactValueBytes &&
+              a.wireRange.length == b.wireRange.length && a.exactValueBytes == b.exactValueBytes &&
               a.exactIdentityCount == b.exactIdentityCount &&
-              peSemanticBytesEqual(
-                  legacy.pendingExactValue(legacy.pendingCount() - 1u),
-                  direct.pendingExactValue(direct.pendingCount() - 1u)) &&
-              std::equal(
-                  legacy.pendingExactIdentities(legacy.pendingCount() - 1u)
-                      .begin(),
-                  legacy.pendingExactIdentities(legacy.pendingCount() - 1u)
-                      .end(),
-                  direct.pendingExactIdentities(direct.pendingCount() - 1u)
-                      .begin()),
+              peSemanticBytesEqual(legacy.pendingExactValue(legacy.pendingCount() - 1u),
+                                   direct.pendingExactValue(direct.pendingCount() - 1u)) &&
+              std::equal(legacy.pendingExactIdentities(legacy.pendingCount() - 1u).begin(),
+                         legacy.pendingExactIdentities(legacy.pendingCount() - 1u).end(),
+                         direct.pendingExactIdentities(direct.pendingCount() - 1u).begin()),
           "legacy/direct semantic tokens are byte-range and identity exact");
     ++recordOrdinal;
   }
-  const auto retry = legacy.beginSource(
-      kPeSemanticProducerPolicyTable.front().recordType);
+  const auto retry = legacy.beginSource(kPeSemanticProducerPolicyTable.front().recordType);
   legacy.preserveForRetry(retry);
   check(legacy.preservedForRetryCount() == 1u &&
-            legacy.beginSource(
-                kPeSemanticProducerPolicyTable.front().recordType) == retry,
+            legacy.beginSource(kPeSemanticProducerPolicyTable.front().recordType) == retry,
         "pre-effect failure preserves and reissues the exact source ordinal");
   legacy.bridgeEffectUnknown();
-  check(legacy.effectUnknown() &&
-            !legacy.settleCapture(PeSemanticCaptureDisposition::Rejected) &&
+  check(legacy.effectUnknown() && !legacy.settleCapture(PeSemanticCaptureDisposition::Rejected) &&
             legacy.pendingCount() == kPeSemanticProducerPolicyTable.size(),
         "effect-unknown bridge failure poisons without retracting tokens");
   legacy.discard();
   check(!legacy.effectUnknown() && legacy.pendingCount() == 0u,
         "explicit reset/teardown discard releases poisoned token ownership");
-  check(direct.settleCapture(PeSemanticCaptureDisposition::Skipped) &&
-            direct.pendingCount() == 0u,
+  check(direct.settleCapture(PeSemanticCaptureDisposition::Skipped) && direct.pendingCount() == 0u,
         "capture-skipped settlement accepts the command and clears tokens");
 }
 
@@ -471,20 +439,20 @@ void allFamilyLatestIssuanceBinding() {
   const auto sourceA1 = aba.beginSource(recordTypeA);
   const auto sourceB = aba.beginSource(recordTypeB);
   const auto sourceA2 = aba.beginSource(recordTypeA);
-  check(sourceA1 != 0u && sourceB != 0u && sourceA2 != 0u &&
-            sourceA1 != sourceB && sourceB != sourceA2,
+  check(sourceA1 != 0u && sourceB != 0u && sourceA2 != 0u && sourceA1 != sourceB &&
+            sourceB != sourceA2,
         "A/B/A issues distinct source ordinals");
   const PeSemanticByteRange rangeA1{.offset = 8u, .length = 2u};
   prepareExactIdentities(aba, sourceA1, 1u, rangeA1, 0u, 0u);
   check(aba.accept({
-              .recordType = recordTypeA,
-              .sourceOrdinal = sourceA1,
-              .recordOrdinal = 1u,
-              .wireRange = rangeA1,
-              .exactValue = value,
-              .exactIdentityCount = 0u,
-              .exactIdentitiesValid = true,
-          }) == PeSemanticProjectionAction::FailStop &&
+            .recordType = recordTypeA,
+            .sourceOrdinal = sourceA1,
+            .recordOrdinal = 1u,
+            .wireRange = rangeA1,
+            .exactValue = value,
+            .exactIdentityCount = 0u,
+            .exactIdentitiesValid = true,
+        }) == PeSemanticProjectionAction::FailStop &&
             aba.pendingCount() == 0u,
         "A/B/A rejects the older A despite structurally valid facts");
 
@@ -493,17 +461,16 @@ void allFamilyLatestIssuanceBinding() {
   PeAllFamilySemanticTokenLedger wrongProducer{};
   const auto producerSource = wrongProducer.beginSource(recordTypeA);
   const PeSemanticByteRange producerRange{.offset = 16u, .length = 2u};
-  prepareExactIdentities(wrongProducer, producerSource, 1u, producerRange, 0u,
-                         0u);
+  prepareExactIdentities(wrongProducer, producerSource, 1u, producerRange, 0u, 0u);
   check(wrongProducer.accept({
-              .recordType = recordTypeB,
-              .sourceOrdinal = producerSource,
-              .recordOrdinal = 1u,
-              .wireRange = producerRange,
-              .exactValue = value,
-              .exactIdentityCount = 0u,
-              .exactIdentitiesValid = true,
-          }) == PeSemanticProjectionAction::FailStop,
+            .recordType = recordTypeB,
+            .sourceOrdinal = producerSource,
+            .recordOrdinal = 1u,
+            .wireRange = producerRange,
+            .exactValue = value,
+            .exactIdentityCount = 0u,
+            .exactIdentitiesValid = true,
+        }) == PeSemanticProjectionAction::FailStop,
         "wrong producer family cannot consume the latest issuance");
 
   // The source value alone is not enough: a fabricated or stale source must
@@ -512,17 +479,16 @@ void allFamilyLatestIssuanceBinding() {
   const auto issuedSource = wrongSource.beginSource(recordTypeA);
   const auto fabricatedSource = issuedSource + 1u;
   const PeSemanticByteRange sourceRange{.offset = 24u, .length = 2u};
-  prepareExactIdentities(wrongSource, fabricatedSource, 1u, sourceRange, 0u,
-                         0u);
+  prepareExactIdentities(wrongSource, fabricatedSource, 1u, sourceRange, 0u, 0u);
   check(wrongSource.accept({
-              .recordType = recordTypeA,
-              .sourceOrdinal = fabricatedSource,
-              .recordOrdinal = 1u,
-              .wireRange = sourceRange,
-              .exactValue = value,
-              .exactIdentityCount = 0u,
-              .exactIdentitiesValid = true,
-          }) == PeSemanticProjectionAction::FailStop,
+            .recordType = recordTypeA,
+            .sourceOrdinal = fabricatedSource,
+            .recordOrdinal = 1u,
+            .wireRange = sourceRange,
+            .exactValue = value,
+            .exactIdentityCount = 0u,
+            .exactIdentitiesValid = true,
+        }) == PeSemanticProjectionAction::FailStop,
         "wrong source ordinal cannot consume the latest issuance");
 
   // A failed append still preserves its exact issuance for retry, even when
@@ -537,25 +503,25 @@ void allFamilyLatestIssuanceBinding() {
   const PeSemanticByteRange retryRange{.offset = 32u, .length = 2u};
   prepareExactIdentities(retry, retrySource, 1u, retryRange, 0u, 0u);
   check(retry.accept({
-              .recordType = recordTypeA,
-              .sourceOrdinal = retrySource,
-              .recordOrdinal = 1u,
-              .wireRange = retryRange,
-              .exactValue = value,
-              .exactIdentityCount = 0u,
-              .exactIdentitiesValid = true,
-          }) == PeSemanticProjectionAction::Accept,
+            .recordType = recordTypeA,
+            .sourceOrdinal = retrySource,
+            .recordOrdinal = 1u,
+            .wireRange = retryRange,
+            .exactValue = value,
+            .exactIdentityCount = 0u,
+            .exactIdentitiesValid = true,
+        }) == PeSemanticProjectionAction::Accept,
         "exact latest retry issuance remains accepted");
   prepareExactIdentities(retry, retrySource, 2u, retryRange, 0u, 0u);
   check(retry.accept({
-              .recordType = recordTypeA,
-              .sourceOrdinal = retrySource,
-              .recordOrdinal = 2u,
-              .wireRange = retryRange,
-              .exactValue = value,
-              .exactIdentityCount = 0u,
-              .exactIdentitiesValid = true,
-          }) == PeSemanticProjectionAction::FailStop &&
+            .recordType = recordTypeA,
+            .sourceOrdinal = retrySource,
+            .recordOrdinal = 2u,
+            .wireRange = retryRange,
+            .exactValue = value,
+            .exactIdentityCount = 0u,
+            .exactIdentitiesValid = true,
+        }) == PeSemanticProjectionAction::FailStop &&
             retry.pendingCount() == 1u,
         "a consumed issuance cannot be accepted a second time");
 }
@@ -574,7 +540,8 @@ void exactQualifiedIdentityTokens() {
             .kind = D9C_CHUNK_HANDLE_KIND_SURFACE,
             .generation = 9u,
             .objectId = 0x12345678u,
-        }) && ledger.finishIdentityProjection(1u),
+        }) &&
+            ledger.finishIdentityProjection(1u),
         "kind/generation/object identity is consumed exactly");
   check(ledger.beginIdentityProjection(3u, 8u, range),
         "second identity projection begins independently");
@@ -586,7 +553,8 @@ void exactQualifiedIdentityTokens() {
             .kind = D9C_CHUNK_HANDLE_KIND_SURFACE,
             .generation = 0u,
             .objectId = 0x12345678u,
-        }) && !ledger.finishIdentityProjection(1u),
+        }) &&
+            !ledger.finishIdentityProjection(1u),
         "stale zero-generation identity is an executable counterexample");
 }
 
@@ -606,8 +574,7 @@ int main() {
     exactQualifiedIdentityTokens();
     std::cout << "pe semantic projection spec: PASS\n";
   } catch (const Failure& failure) {
-    std::cerr << "pe semantic projection spec: FAIL: " << failure.what()
-              << '\n';
+    std::cerr << "pe semantic projection spec: FAIL: " << failure.what() << '\n';
     return 1;
   }
   return 0;

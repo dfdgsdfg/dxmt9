@@ -24,8 +24,7 @@ struct DirectBindingShadow {
   static constexpr std::size_t kConstStages = 2u;
   static constexpr std::size_t kMaxStreams = core::kMaxStreams;
   static constexpr std::size_t kMaxFragSamplers = core::kMaxFragmentSamplers;
-  static constexpr std::size_t kMaxVertSamplers =
-      core::kMaxTextures - core::kMaxFragmentSamplers;
+  static constexpr std::size_t kMaxVertSamplers = core::kMaxTextures - core::kMaxFragmentSamplers;
 
   std::uint64_t lastBoundPsoHandle = 0;
   std::array<std::uint64_t, kConstStages> boundConstBufferHandle{};
@@ -111,8 +110,8 @@ struct DirectBindingShadow {
     return true;
   }
 
-  [[nodiscard]] BufferBindAction decideConstBind(
-      unsigned stage, std::uint64_t handle, std::uint64_t offset) noexcept {
+  [[nodiscard]] BufferBindAction decideConstBind(unsigned stage, std::uint64_t handle,
+                                                 std::uint64_t offset) noexcept {
     if (stage >= kConstStages) return BufferBindAction::SetBuffer;
     if (boundConstBufferHandle[stage] == handle && handle != 0) {
       if (boundConstOffset[stage] != offset) {
@@ -126,8 +125,8 @@ struct DirectBindingShadow {
     return BufferBindAction::SetBuffer;
   }
 
-  [[nodiscard]] BufferBindAction decideStreamBind(
-      unsigned slot, std::uint64_t handle, std::uint64_t offset) noexcept {
+  [[nodiscard]] BufferBindAction decideStreamBind(unsigned slot, std::uint64_t handle,
+                                                  std::uint64_t offset) noexcept {
     if (slot >= kMaxStreams) return BufferBindAction::SetBuffer;
     if (boundStreamValid[slot] && boundStreamBufferHandle[slot] == handle) {
       if (handle != 0) {
@@ -187,8 +186,8 @@ struct DirectBindingShadow {
   };
 
   [[nodiscard]] RasterizerBindDelta decideRasterizerBindDelta(
-      std::uint32_t fillMode, std::uint32_t cullMode,
-      std::uint32_t depthBiasBits, std::uint32_t slopeBiasBits) noexcept {
+      std::uint32_t fillMode, std::uint32_t cullMode, std::uint32_t depthBiasBits,
+      std::uint32_t slopeBiasBits) noexcept {
     RasterizerBindDelta delta{};
     if (!hasBoundRasterizer) {
       delta.initClipWinding = true;
@@ -198,8 +197,8 @@ struct DirectBindingShadow {
     } else {
       delta.fillChanged = (lastFillMode != fillMode);
       delta.cullChanged = (lastCullMode != cullMode);
-      delta.biasChanged = (lastDepthBiasBits != depthBiasBits ||
-                           lastSlopeBiasBits != slopeBiasBits);
+      delta.biasChanged =
+          (lastDepthBiasBits != depthBiasBits || lastSlopeBiasBits != slopeBiasBits);
     }
     lastFillMode = fillMode;
     lastCullMode = cullMode;
@@ -209,20 +208,16 @@ struct DirectBindingShadow {
     return delta;
   }
 
-  [[nodiscard]] bool decideRasterizerBind(
-      std::uint32_t fillMode, std::uint32_t cullMode,
-      std::uint32_t depthBiasBits, std::uint32_t slopeBiasBits) noexcept {
-    return decideRasterizerBindDelta(
-        fillMode, cullMode, depthBiasBits, slopeBiasBits).any();
+  [[nodiscard]] bool decideRasterizerBind(std::uint32_t fillMode, std::uint32_t cullMode,
+                                          std::uint32_t depthBiasBits,
+                                          std::uint32_t slopeBiasBits) noexcept {
+    return decideRasterizerBindDelta(fillMode, cullMode, depthBiasBits, slopeBiasBits).any();
   }
 
-  [[nodiscard]] bool decideViewportBind(
-      double originX, double originY, double width, double height,
-      double znear, double zfar) noexcept {
-    const std::array<double, 6> next{
-        originX, originY, width, height, znear, zfar};
-    if (hasBoundViewport &&
-        std::memcmp(lastViewport.data(), next.data(), sizeof(next)) == 0) {
+  [[nodiscard]] bool decideViewportBind(double originX, double originY, double width, double height,
+                                        double znear, double zfar) noexcept {
+    const std::array<double, 6> next{originX, originY, width, height, znear, zfar};
+    if (hasBoundViewport && std::memcmp(lastViewport.data(), next.data(), sizeof(next)) == 0) {
       return false;
     }
     lastViewport = next;
@@ -230,12 +225,10 @@ struct DirectBindingShadow {
     return true;
   }
 
-  [[nodiscard]] bool decideScissorBind(
-      std::uint64_t x, std::uint64_t y,
-      std::uint64_t width, std::uint64_t height) noexcept {
+  [[nodiscard]] bool decideScissorBind(std::uint64_t x, std::uint64_t y, std::uint64_t width,
+                                       std::uint64_t height) noexcept {
     const std::array<std::uint64_t, 4> next{x, y, width, height};
-    if (hasBoundScissor &&
-        std::memcmp(lastScissor.data(), next.data(), sizeof(next)) == 0) {
+    if (hasBoundScissor && std::memcmp(lastScissor.data(), next.data(), sizeof(next)) == 0) {
       return false;
     }
     lastScissor = next;
@@ -262,4 +255,4 @@ struct DirectBindingShadow {
   }
 };
 
-} // namespace dxmt9::direct_wire
+}  // namespace dxmt9::direct_wire

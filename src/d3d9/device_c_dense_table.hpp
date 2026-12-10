@@ -21,7 +21,7 @@ namespace dxmt9::d3d9 {
 // specs/verification/tla/DenseResourceIdAndSpscQueue.tla).
 template <typename T>
 class DenseDeviceSlotTable {
- public:
+public:
   static constexpr std::size_t kPageShift = 8u;
   static constexpr std::size_t kPageSize = std::size_t{1u} << kPageShift;  // 256
   static constexpr std::size_t kPageMask = kPageSize - 1u;
@@ -72,8 +72,7 @@ class DenseDeviceSlotTable {
     }
 
     slot.ptr.store(object, std::memory_order_relaxed);
-    slot.tag.store((static_cast<std::uint64_t>(gen) << 1u) | 1ull,
-                   std::memory_order_release);
+    slot.tag.store((static_cast<std::uint64_t>(gen) << 1u) | 1ull, std::memory_order_release);
     return packId(slotIndex, gen);
   }
 
@@ -92,8 +91,7 @@ class DenseDeviceSlotTable {
     if (!page) return false;
 
     auto& slot = page->slots[slotIndex & kPageMask];
-    const std::uint64_t expectedTag =
-        (static_cast<std::uint64_t>(gen) << 1u) | 1ull;
+    const std::uint64_t expectedTag = (static_cast<std::uint64_t>(gen) << 1u) | 1ull;
     if (slot.tag.load(std::memory_order_relaxed) != expectedTag ||
         slot.ptr.load(std::memory_order_relaxed) != expected) {
       return false;
@@ -102,8 +100,7 @@ class DenseDeviceSlotTable {
     const bool retire = (gen >= kMaxGeneration);
     const std::uint32_t nextGen = retire ? kMaxGeneration : (gen + 1u);
     // Clear occupied bit and advance generation BEFORE clearing ptr.
-    slot.tag.store(static_cast<std::uint64_t>(nextGen) << 1u,
-                   std::memory_order_release);
+    slot.tag.store(static_cast<std::uint64_t>(nextGen) << 1u, std::memory_order_release);
     slot.ptr.store(nullptr, std::memory_order_relaxed);
     if (!retire) {
       freeSlots_.push_back(slotIndex);
@@ -125,8 +122,7 @@ class DenseDeviceSlotTable {
     if (!page) return nullptr;
 
     const auto& slot = page->slots[slotIndex & kPageMask];
-    const std::uint64_t expectedTag =
-        (static_cast<std::uint64_t>(gen) << 1u) | 1ull;
+    const std::uint64_t expectedTag = (static_cast<std::uint64_t>(gen) << 1u) | 1ull;
     if (slot.tag.load(std::memory_order_acquire) != expectedTag) {
       return nullptr;
     }
@@ -145,7 +141,7 @@ class DenseDeviceSlotTable {
            (static_cast<std::uint64_t>(slotIndex) + 1u);
   }
 
- private:
+private:
   struct Slot {
     // (generation << 1) | occupiedBit. Generation starts at 1.
     std::atomic<std::uint64_t> tag{std::uint64_t{1u} << 1u};
@@ -168,7 +164,7 @@ class DenseDeviceSlotTable {
 // map only if handle values ever exceed kInlineCapacity (~1M handles).
 template <typename ValueT>
 class DenseHandleMetadataTable {
- public:
+public:
   static_assert(sizeof(ValueT) <= sizeof(std::uint32_t));
   static constexpr std::size_t kPageShift = 9u;
   static constexpr std::size_t kPageSize = std::size_t{1u} << kPageShift;  // 512
@@ -190,8 +186,7 @@ class DenseHandleMetadataTable {
   void set(std::uint64_t handleValue, ValueT value) noexcept {
     if (handleValue == 0u) return;
     if (handleValue < kInlineCapacity) {
-      const std::size_t pageIdx =
-          static_cast<std::size_t>(handleValue >> kPageShift);
+      const std::size_t pageIdx = static_cast<std::size_t>(handleValue >> kPageShift);
       Page* page = pages_[pageIdx].load(std::memory_order_acquire);
       if (!page) {
         std::lock_guard lock(fallbackMutex_);
@@ -202,8 +197,7 @@ class DenseHandleMetadataTable {
           pages_[pageIdx].store(page, std::memory_order_release);
         }
       }
-      const std::uint64_t packed =
-          (std::uint64_t{1u} << 32u) | static_cast<std::uint32_t>(value);
+      const std::uint64_t packed = (std::uint64_t{1u} << 32u) | static_cast<std::uint32_t>(value);
       page->entries[static_cast<std::size_t>(handleValue) & kPageMask].store(
           packed, std::memory_order_release);
       return;
@@ -215,8 +209,7 @@ class DenseHandleMetadataTable {
   void erase(std::uint64_t handleValue) noexcept {
     if (handleValue == 0u) return;
     if (handleValue < kInlineCapacity) {
-      const std::size_t pageIdx =
-          static_cast<std::size_t>(handleValue >> kPageShift);
+      const std::size_t pageIdx = static_cast<std::size_t>(handleValue >> kPageShift);
       Page* page = pages_[pageIdx].load(std::memory_order_acquire);
       if (page) {
         page->entries[static_cast<std::size_t>(handleValue) & kPageMask].store(
@@ -231,8 +224,7 @@ class DenseHandleMetadataTable {
   bool findLockFree(std::uint64_t handleValue, ValueT& out) const noexcept {
     if (handleValue == 0u) return false;
     if (handleValue < kInlineCapacity) {
-      const std::size_t pageIdx =
-          static_cast<std::size_t>(handleValue >> kPageShift);
+      const std::size_t pageIdx = static_cast<std::size_t>(handleValue >> kPageShift);
       const Page* page = pages_[pageIdx].load(std::memory_order_acquire);
       if (!page) return false;
       const std::uint64_t packed =
@@ -249,7 +241,7 @@ class DenseHandleMetadataTable {
     return true;
   }
 
- private:
+private:
   struct Page {
     std::array<std::atomic<std::uint64_t>, kPageSize> entries{};
   };

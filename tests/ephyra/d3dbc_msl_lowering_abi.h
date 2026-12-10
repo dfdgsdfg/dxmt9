@@ -32,8 +32,8 @@ typedef struct Dxmt9ShaderLoweringResult {
   uint32_t failed_step;
 } Dxmt9ShaderLoweringResult;
 
-Dxmt9ShaderLoweringResult dxmt9_ephyra_run_d3dbc_msl(
-    const Dxmt9ShaderLoweringCommand* commands, size_t count);
+Dxmt9ShaderLoweringResult dxmt9_ephyra_run_d3dbc_msl(const Dxmt9ShaderLoweringCommand* commands,
+                                                     size_t count);
 
 #ifdef __cplusplus
 }
@@ -49,11 +49,10 @@ int main(void) {
       {5u, 0u, 0u, 0u, 0u, 0u, 55ull},  // DrawPsoIdentity + SegmentedImmutableSlotTable publish
       {0u, 0u, 0u, 0u, 0u, 0u, 0ull},   // Reset
   };
-  const Dxmt9ShaderLoweringResult res = dxmt9_ephyra_run_d3dbc_msl(
-      commands, sizeof(commands) / sizeof(commands[0]));
-  return (res.error == 0u && res.vertex_translations >= 1u &&
-          res.fragment_translations >= 1u && res.paired_translations >= 1u &&
-          res.pso_slots_published >= 1u && res.max_msl_bytes > 0u)
+  const Dxmt9ShaderLoweringResult res =
+      dxmt9_ephyra_run_d3dbc_msl(commands, sizeof(commands) / sizeof(commands[0]));
+  return (res.error == 0u && res.vertex_translations >= 1u && res.fragment_translations >= 1u &&
+          res.paired_translations >= 1u && res.pso_slots_published >= 1u && res.max_msl_bytes > 0u)
              ? 0
              : 1;
 }

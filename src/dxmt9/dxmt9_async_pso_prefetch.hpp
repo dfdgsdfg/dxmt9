@@ -47,8 +47,7 @@ enum class SchedulerKeyState : std::uint8_t {
 
 inline std::size_t resolveCompileWorkerCount() noexcept {
   std::size_t workers = 0u;
-  if (const char* env = std::getenv("DXMT9_PSO_COMPILE_THREADS");
-      env && env[0] != '\0') {
+  if (const char* env = std::getenv("DXMT9_PSO_COMPILE_THREADS"); env && env[0] != '\0') {
     char* end = nullptr;
     const auto parsed = std::strtoull(env, &end, 10);
     if (end != env) {
@@ -63,8 +62,7 @@ inline std::size_t resolveCompileWorkerCount() noexcept {
 }
 
 inline std::size_t resolvePrefetchCapFromEnv(std::size_t defaultCap = 16u) noexcept {
-  if (const char* env = std::getenv("DXMT9_PSO_PREFETCH_CAP");
-      env && env[0] != '\0') {
+  if (const char* env = std::getenv("DXMT9_PSO_PREFETCH_CAP"); env && env[0] != '\0') {
     char* end = nullptr;
     const auto parsed = std::strtoull(env, &end, 10);
     if (end != env) {
@@ -89,8 +87,7 @@ public:
     if (st == SchedulerKeyState::Ready) {
       return PrefetchSubmitOutcome::DedupAlreadyReady;
     }
-    if (st == SchedulerKeyState::QueuedUrgent ||
-        st == SchedulerKeyState::QueuedPrefetch ||
+    if (st == SchedulerKeyState::QueuedUrgent || st == SchedulerKeyState::QueuedPrefetch ||
         st == SchedulerKeyState::Compiling) {
       return PrefetchSubmitOutcome::DedupAlreadyInFlight;
     }
@@ -229,8 +226,8 @@ public:
                                 std::size_t maxPendingPrefetch = resolvePrefetchCapFromEnv())
       : maxPendingPrefetch_(maxPendingPrefetch) {
     const std::size_t workers = workerCountOverride != 0u
-        ? std::clamp<std::size_t>(workerCountOverride, 1u, 8u)
-        : resolveCompileWorkerCount();
+                                    ? std::clamp<std::size_t>(workerCountOverride, 1u, 8u)
+                                    : resolveCompileWorkerCount();
     workers_.reserve(workers);
     for (std::size_t i = 0u; i < workers; ++i) {
       workers_.emplace_back([this] { run(); });
@@ -311,9 +308,7 @@ private:
       bool isPrefetch = false;
       {
         std::unique_lock lock(mutex_);
-        cv_.wait(lock, [this] {
-          return stop_ || !urgentJobs_.empty() || !prefetchJobs_.empty();
-        });
+        cv_.wait(lock, [this] { return stop_ || !urgentJobs_.empty() || !prefetchJobs_.empty(); });
         if (!urgentJobs_.empty()) {
           task = std::move(urgentJobs_.front());
           urgentJobs_.pop_front();

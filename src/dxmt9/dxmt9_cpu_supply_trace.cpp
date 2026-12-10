@@ -44,8 +44,7 @@ std::uint64_t nativeCpuNs(std::uint64_t tid) noexcept {
   // dxmt9-thread-cpu against THREAD_BASIC_INFO, including kernel CPU time.
   proc_threadinfo info{};
   static const auto pid = getpid();
-  if (proc_pidinfo(pid, PROC_PIDTHREADID64INFO, tid, &info, sizeof(info)) !=
-      sizeof(info)) return 0;
+  if (proc_pidinfo(pid, PROC_PIDTHREADID64INFO, tid, &info, sizeof(info)) != sizeof(info)) return 0;
   return info.pth_user_time + info.pth_system_time;
 #else
   return 0;
@@ -88,18 +87,19 @@ struct Sink {
     for (std::size_t i = 0; i < count && i < kCapacity; ++i) {
       if (!rows.read(i)) ++incomplete;
     }
-    std::fprintf(file, "# cpu-supply-v2 first=%llu last=%llu closed=%u overflow=%llu incomplete=%llu cpu_clock=1 pid=%d acquisition_version=1 trace_attempted=%llu trace_accepted=%llu\n",
-        first, last, closed ? 1u : 0u,
-        count > kCapacity ? count - kCapacity : 0ull, incomplete, getpid(),
-        traceAttempted.load(), traceAccepted.load());
+    std::fprintf(
+        file,
+        "# cpu-supply-v2 first=%llu last=%llu closed=%u overflow=%llu incomplete=%llu cpu_clock=1 "
+        "pid=%d acquisition_version=1 trace_attempted=%llu trace_accepted=%llu\n",
+        first, last, closed ? 1u : 0u, count > kCapacity ? count - kCapacity : 0ull, incomplete,
+        getpid(), traceAttempted.load(), traceAccepted.load());
     std::fprintf(file, "wall_ns,cpu_ns,tid,owner,id,value,frame,event\n");
     for (std::size_t i = 0; i < count && i < kCapacity; ++i) {
       const auto* published = rows.read(i);
       if (!published) continue;
       const auto& r = *published;
-      std::fprintf(file, "%llu,%llu,%llu,%llu,%llu,%llu,%llu,%u\n",
-          r.wall, r.cpu, r.tid, r.owner, r.id, r.value, r.frame,
-          static_cast<unsigned>(r.event));
+      std::fprintf(file, "%llu,%llu,%llu,%llu,%llu,%llu,%llu,%u\n", r.wall, r.cpu, r.tid, r.owner,
+                   r.id, r.value, r.frame, static_cast<unsigned>(r.event));
     }
     if (std::fclose(file) != 0) {
       // The parser also requires complete endpoint/event coverage; a failed
@@ -125,8 +125,7 @@ bool windowActive() noexcept {
   return s.rows && !s.finished.load() && frame >= s.first && frame <= s.last;
 }
 
-void record(Event event, const void* owner, std::uint64_t id,
-            std::uint64_t value) noexcept {
+void record(Event event, const void* owner, std::uint64_t id, std::uint64_t value) noexcept {
   auto& s = sink();
   const auto frame = s.frame.load(std::memory_order_relaxed);
   if (!s.rows || frame < s.first || frame > s.last) return;
@@ -142,7 +141,8 @@ void record(Event event, const void* owner, std::uint64_t id,
   }
   auto& r = s.rows.writable(index);
   const auto traceGeneration = tracing::enabled() ? tracing::capture_generation() : 0;
-  const auto point = observations::endpoint(traceGeneration, [] { return clockNs(CLOCK_MONOTONIC); });
+  const auto point =
+      observations::endpoint(traceGeneration, [] { return clockNs(CLOCK_MONOTONIC); });
   r.wall = point.source;
   static thread_local const std::uint64_t tid = [] {
     std::uint64_t result = 0;
@@ -167,14 +167,23 @@ void record(Event event, const void* owner, std::uint64_t id,
     c.record = index + 1;
     c.work = id;
     const std::array<std::uint64_t, observations::cpu_supply_row_fields.size()> fields = {
-        r.wall, r.cpu, r.tid, r.owner, r.id, r.value, r.frame,
-        static_cast<std::uint64_t>(r.event), point.qualified() ? 1u : 0u,
-        point.before, point.after, point.resolution};
-    (void)observations::emit_detail_row(observations::Source::CpuDetail,
-        "cpu-supply-row-v2", c, fields);
+        r.wall,
+        r.cpu,
+        r.tid,
+        r.owner,
+        r.id,
+        r.value,
+        r.frame,
+        static_cast<std::uint64_t>(r.event),
+        point.qualified() ? 1u : 0u,
+        point.before,
+        point.after,
+        point.resolution};
+    (void)observations::emit_detail_row(observations::Source::CpuDetail, "cpu-supply-row-v2", c,
+                                        fields);
     if (point.qualified()) {
       auto endpoint = observations::endpoint_event(observations::Source::CpuDetail, c, point,
-          "cpu-supply.endpoint");
+                                                   "cpu-supply.endpoint");
       endpoint.metric_value = static_cast<std::uint32_t>(event);
       endpoint.arg0 = r.owner;
       endpoint.arg1 = r.value;
@@ -183,8 +192,8 @@ void record(Event event, const void* owner, std::uint64_t id,
   }
   if (traceGeneration && r.cpu) {
     s.traceAttempted.fetch_add(1, std::memory_order_relaxed);
-    if (observations::counter(traceGeneration, observations::Source::CpuSupply,
-          index, cpuQueryTime, tracing::Metric::NativeThreadCpuNs, r.cpu))
+    if (observations::counter(traceGeneration, observations::Source::CpuSupply, index, cpuQueryTime,
+                              tracing::Metric::NativeThreadCpuNs, r.cpu))
       s.traceAccepted.fetch_add(1, std::memory_order_relaxed);
   }
   s.writers.fetch_sub(1);
@@ -195,7 +204,8 @@ void present(std::uint64_t ordinal) noexcept {
   s.frame.store(ordinal, std::memory_order_relaxed);
   if (traceOnly() && !tracing::enabled() &&
       !s.missingTraceReported.exchange(true, std::memory_order_relaxed))
-    std::fprintf(stderr, "[cpu-supply] perfetto consumer selected without an active trace session\n");
+    std::fprintf(stderr,
+                 "[cpu-supply] perfetto consumer selected without an active trace session\n");
   record(Event::Present, nullptr, ordinal);
   // Export outside the measured interval. Readers acquire each row's ready
   // flag; an in-flight writer is counted as incomplete, never raced or waited.

@@ -35,15 +35,14 @@ Dxmt9DirectResult dxmt9_ephyra_direct_state(const Dxmt9DirectCommand*, size_t);
 #ifdef DXMT9_EPHYRA_SMOKE_MAIN
 #include <stdio.h>
 int main(void) {
-  const Dxmt9DirectCommand commands[] = {
-    {1, 7, 0, 0, 4, 1, 0}, {1, 8, 0, 0, 8, 1, 0},
-    {3, 2, 0, 0, 0x3f000000, 1, 0}, {3, 4, 0, 0, 7, 1, 0},
-    {5, 0, 0, 0, 0, 0, 0}, {7, 0, 5, 0, 0, 0, 0},
-    {6, 0, 0, 0, 0, 0, 0}, {5, 0, 0, 0, 0, 0, 0},
-    {7, 0, 99, 0, 0, 0, 0}, {4, 8, 0, 0, 0, 0, 0}
-  };
-  Dxmt9DirectResult r = dxmt9_ephyra_direct_state(commands, sizeof(commands)/sizeof(commands[0]));
-  printf("Direct state C smoke: error=%u steps=%llu draws=%llu hazards=%llu warm_heap_allocs=%llu\n",
+  const Dxmt9DirectCommand commands[] = {{1, 7, 0, 0, 4, 1, 0},          {1, 8, 0, 0, 8, 1, 0},
+                                         {3, 2, 0, 0, 0x3f000000, 1, 0}, {3, 4, 0, 0, 7, 1, 0},
+                                         {5, 0, 0, 0, 0, 0, 0},          {7, 0, 5, 0, 0, 0, 0},
+                                         {6, 0, 0, 0, 0, 0, 0},          {5, 0, 0, 0, 0, 0, 0},
+                                         {7, 0, 99, 0, 0, 0, 0},         {4, 8, 0, 0, 0, 0, 0}};
+  Dxmt9DirectResult r = dxmt9_ephyra_direct_state(commands, sizeof(commands) / sizeof(commands[0]));
+  printf(
+      "Direct state C smoke: error=%u steps=%llu draws=%llu hazards=%llu warm_heap_allocs=%llu\n",
       r.error, (unsigned long long)r.steps, (unsigned long long)r.draws,
       (unsigned long long)r.hazards, (unsigned long long)r.warm_heap_allocs);
   return r.error != 0 || r.draws != 2 || r.hazards != 1;

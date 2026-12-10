@@ -29,4 +29,4 @@ inline bool coveredPendingEnabled() noexcept {
   }();
   return enabled && asynchronousFencesEnabled();
 }
-} // namespace dxmt9::query
+}  // namespace dxmt9::query

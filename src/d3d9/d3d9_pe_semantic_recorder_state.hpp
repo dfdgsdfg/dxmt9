@@ -23,13 +23,12 @@ enum class PeSemanticStagingFamily : std::uint8_t {
 // generic input cannot retain direct refs or variable spans from the prior
 // family.  Same-family calls overwrite every active field and need no 844-byte
 // aggregate construction/copy.
-inline void stagePeSemanticDrawInput(
-    dxmt9::d3d9::pe::PeSemanticRecordInput& staged,
-    PeSemanticStagingFamily& family, bool& valid,
-    dxmt9::d3d9::pe::PeSemanticProducerKind producer,
-    std::uint32_t recordType,
-    const D9CCommandChunkWireDrawHeader& draw,
-    const dxmt9::d3d9::pe::SparseStateInput& sparse) noexcept {
+inline void stagePeSemanticDrawInput(dxmt9::d3d9::pe::PeSemanticRecordInput& staged,
+                                     PeSemanticStagingFamily& family, bool& valid,
+                                     dxmt9::d3d9::pe::PeSemanticProducerKind producer,
+                                     std::uint32_t recordType,
+                                     const D9CCommandChunkWireDrawHeader& draw,
+                                     const dxmt9::d3d9::pe::SparseStateInput& sparse) noexcept {
   valid = false;
   if (family != PeSemanticStagingFamily::Draw) {
     staged.setConst = {};
@@ -66,12 +65,12 @@ inline void stagePeSemanticDrawInput(
   valid = true;
 }
 
-inline void stagePeSemanticConstantInput(
-    dxmt9::d3d9::pe::PeSemanticConstantRecordInput& staged,
-    PeSemanticStagingFamily& family, bool& valid,
-    dxmt9::d3d9::pe::PeSemanticProducerKind producer,
-    std::uint32_t recordType, const D9CCommandChunkWireSetConst& setConst,
-    std::span<const std::byte> constantBytes) noexcept {
+inline void stagePeSemanticConstantInput(dxmt9::d3d9::pe::PeSemanticConstantRecordInput& staged,
+                                         PeSemanticStagingFamily& family, bool& valid,
+                                         dxmt9::d3d9::pe::PeSemanticProducerKind producer,
+                                         std::uint32_t recordType,
+                                         const D9CCommandChunkWireSetConst& setConst,
+                                         std::span<const std::byte> constantBytes) noexcept {
   valid = false;
   staged.producer = producer;
   staged.recordType = recordType;
@@ -87,12 +86,12 @@ inline void stagePeSemanticConstantInput(
 // Generic staging remains available to cold/oracle fixtures whose full input
 // envelope is itself the authority. Production constant arming selects the
 // narrow overload above.
-inline void stagePeSemanticConstantInput(
-    dxmt9::d3d9::pe::PeSemanticRecordInput& staged,
-    PeSemanticStagingFamily& family, bool& valid,
-    dxmt9::d3d9::pe::PeSemanticProducerKind producer,
-    std::uint32_t recordType, const D9CCommandChunkWireSetConst& setConst,
-    std::span<const std::byte> constantBytes) noexcept {
+inline void stagePeSemanticConstantInput(dxmt9::d3d9::pe::PeSemanticRecordInput& staged,
+                                         PeSemanticStagingFamily& family, bool& valid,
+                                         dxmt9::d3d9::pe::PeSemanticProducerKind producer,
+                                         std::uint32_t recordType,
+                                         const D9CCommandChunkWireSetConst& setConst,
+                                         std::span<const std::byte> constantBytes) noexcept {
   valid = false;
   if (family != PeSemanticStagingFamily::Constant) {
     staged.draw = {};
@@ -132,9 +131,9 @@ inline void stagePeSemanticConstantInput(
 // Mandatory production final-wire ownership. Keep this state separate from
 // optional diagnostics and capture owners: every negotiated PE device has one
 // transaction, while observers remain nullable and cold.
-using PeProductionSemanticBatchOwner = dxmt9::d3d9::pe::PeSemanticBatchOwner<
-    1024u, 1024u, 5242880u, 2048u, 4096u,
-    dxmt9::core::ProductionCopyMaterializationLedgerAccess>;
+using PeProductionSemanticBatchOwner =
+    dxmt9::d3d9::pe::PeSemanticBatchOwner<1024u, 1024u, 5242880u, 2048u, 4096u,
+                                          dxmt9::core::ProductionCopyMaterializationLedgerAccess>;
 
 struct PeProductionSemanticRecorderState {
   PeProductionSemanticRecorderState() {

@@ -16,7 +16,7 @@ constexpr bool drawableTokenMayFulfill(bool ready) noexcept {
 // on the first take.
 template <typename Token>
 class SingleUseTokenSlot {
- public:
+public:
   bool stash(std::shared_ptr<Token> token) noexcept {
     if (!token || pending_) {
       return false;
@@ -25,14 +25,12 @@ class SingleUseTokenSlot {
     return true;
   }
 
-  std::shared_ptr<Token> take() noexcept {
-    return std::exchange(pending_, {});
-  }
+  std::shared_ptr<Token> take() noexcept { return std::exchange(pending_, {}); }
 
   void reset() noexcept { pending_.reset(); }
   bool occupied() const noexcept { return static_cast<bool>(pending_); }
 
- private:
+private:
   std::shared_ptr<Token> pending_{};
 };
 

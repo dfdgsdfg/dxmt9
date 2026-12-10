@@ -41,18 +41,15 @@ struct FailingAllocator {
 
 void testAllocationFailureSelectsLinearTruthSource() {
   bool fail = true;
-  dxmt9::d3d9::PresenceTable<
-      int, std::hash<int>, std::equal_to<int>, FailingAllocator<int>>
+  dxmt9::d3d9::PresenceTable<int, std::hash<int>, std::equal_to<int>, FailingAllocator<int>>
       presence{FailingAllocator<int>(&fail)};
   presence.reset(8u);
-  check(presence.overflowed(),
-        "actual vector allocator failure disables the accelerator");
+  check(presence.overflowed(), "actual vector allocator failure disables the accelerator");
 
   std::vector<int> truthSource{4, 9, 12};
   const auto contains = [&](int value) {
     return presence.overflowed()
-               ? std::find(truthSource.begin(), truthSource.end(), value) !=
-                     truthSource.end()
+               ? std::find(truthSource.begin(), truthSource.end(), value) != truthSource.end()
                : presence.contains(value);
   };
   check(contains(9) && !contains(7),

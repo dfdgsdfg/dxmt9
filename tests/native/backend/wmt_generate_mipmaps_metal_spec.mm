@@ -113,8 +113,7 @@ std::vector<std::uint16_t> encodeSource(const std::vector<Pixel>& pixels) {
       std::uint32_t bits = 0u;
       std::memcpy(&bits, &channel, sizeof(bits));
       const std::uint32_t sign = (bits >> 16u) & 0x8000u;
-      const std::int32_t exponent =
-          static_cast<std::int32_t>((bits >> 23u) & 0xffu) - 127 + 15;
+      const std::int32_t exponent = static_cast<std::int32_t>((bits >> 23u) & 0xffu) - 127 + 15;
       const std::uint32_t fraction = bits & 0x7fffffu;
       if (exponent <= 0) {
         encoded.push_back(static_cast<std::uint16_t>(sign));
@@ -122,37 +121,33 @@ std::vector<std::uint16_t> encodeSource(const std::vector<Pixel>& pixels) {
         encoded.push_back(static_cast<std::uint16_t>(sign | 0x7c00u));
       } else {
         encoded.push_back(static_cast<std::uint16_t>(
-            sign | (static_cast<std::uint32_t>(exponent) << 10u) |
-            (fraction >> 13u)));
+            sign | (static_cast<std::uint32_t>(exponent) << 10u) | (fraction >> 13u)));
       }
     }
   }
   return encoded;
 }
 
-std::vector<Pixel> readLevel(id<MTLTexture> metalTexture, std::uint32_t level,
-                             std::uint32_t width, std::uint32_t height) {
+std::vector<Pixel> readLevel(id<MTLTexture> metalTexture, std::uint32_t level, std::uint32_t width,
+                             std::uint32_t height) {
   std::vector<std::uint16_t> bytes(static_cast<std::size_t>(width) * height * 4u);
   [metalTexture getBytes:bytes.data()
-              bytesPerRow:static_cast<NSUInteger>(width) * 8u
-            bytesPerImage:static_cast<NSUInteger>(width) * height * 8u
-             fromRegion:MTLRegionMake2D(0, 0, width, height)
-            mipmapLevel:level
-                  slice:0];
+             bytesPerRow:static_cast<NSUInteger>(width) * 8u
+           bytesPerImage:static_cast<NSUInteger>(width) * height * 8u
+              fromRegion:MTLRegionMake2D(0, 0, width, height)
+             mipmapLevel:level
+                   slice:0];
   std::vector<Pixel> pixels;
   pixels.reserve(static_cast<std::size_t>(width) * height);
-  for (std::size_t index = 0; index < static_cast<std::size_t>(width) * height;
-       ++index) {
-    pixels.push_back({halfToFloat(bytes[index * 4u]),
-                      halfToFloat(bytes[index * 4u + 1u]),
-                      halfToFloat(bytes[index * 4u + 2u]),
-                      halfToFloat(bytes[index * 4u + 3u])});
+  for (std::size_t index = 0; index < static_cast<std::size_t>(width) * height; ++index) {
+    pixels.push_back({halfToFloat(bytes[index * 4u]), halfToFloat(bytes[index * 4u + 1u]),
+                      halfToFloat(bytes[index * 4u + 2u]), halfToFloat(bytes[index * 4u + 3u])});
   }
   return pixels;
 }
 
-std::vector<Pixel> downsample(const std::vector<Pixel>& source,
-                              std::uint32_t width, std::uint32_t height) {
+std::vector<Pixel> downsample(const std::vector<Pixel>& source, std::uint32_t width,
+                              std::uint32_t height) {
   const std::uint32_t nextWidth = std::max(1u, width / 2u);
   const std::uint32_t nextHeight = std::max(1u, height / 2u);
   std::vector<Pixel> result(static_cast<std::size_t>(nextWidth) * nextHeight);
@@ -180,15 +175,15 @@ std::vector<Pixel> downsample(const std::vector<Pixel>& source,
   return result;
 }
 
-void compareLevel(const std::vector<Pixel>& actual,
-                  const std::vector<Pixel>& expected, std::uint32_t level) {
+void compareLevel(const std::vector<Pixel>& actual, const std::vector<Pixel>& expected,
+                  std::uint32_t level) {
   check(actual.size() == expected.size(), "mip readback has expected size");
   float maxError = 0.0f;
   for (std::size_t index = 0; index < actual.size(); ++index) {
     const Pixel& a = actual[index];
     const Pixel& e = expected[index];
-    maxError = std::max({maxError, std::fabs(a.r - e.r), std::fabs(a.g - e.g),
-                         std::fabs(a.b - e.b), std::fabs(a.a - e.a)});
+    maxError = std::max({maxError, std::fabs(a.r - e.r), std::fabs(a.g - e.g), std::fabs(a.b - e.b),
+                         std::fabs(a.a - e.a)});
   }
   if (maxError > kTolerance) {
     std::cerr << "mip " << level << " max error " << maxError << '\n';
@@ -203,10 +198,8 @@ int main() {
   autogenDesc.width = kWidth;
   autogenDesc.height = kHeight;
   autogenDesc.levels = 1u;
-  autogenDesc.usage = dxmt9::core::UsageRenderTarget |
-                      dxmt9::core::UsageAutoGenMipmap;
-  check(dxmt9::resources::physicalTextureMipLevelCount(autogenDesc) ==
-            kMipCount,
+  autogenDesc.usage = dxmt9::core::UsageRenderTarget | dxmt9::core::UsageAutoGenMipmap;
+  check(dxmt9::resources::physicalTextureMipLevelCount(autogenDesc) == kMipCount,
         "AUTOGEN public level 0 maps to an 11-level physical pyramid");
   autogenDesc.usage = dxmt9::core::UsageRenderTarget;
   check(dxmt9::resources::physicalTextureMipLevelCount(autogenDesc) == 1u,
@@ -221,18 +214,17 @@ int main() {
     id<MTLCommandQueue> queue = [device newCommandQueueWithMaxCommandBufferCount:2u];
     check(queue != nil, "Metal creates a command queue");
 
-    MTLTextureDescriptor* textureDesc = [MTLTextureDescriptor
-        texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
-                                     width:kWidth
-                                    height:kHeight
-                                 mipmapped:YES];
+    MTLTextureDescriptor* textureDesc =
+        [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
+                                                           width:kWidth
+                                                          height:kHeight
+                                                       mipmapped:YES];
     textureDesc.mipmapLevelCount = kMipCount;
     textureDesc.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
     textureDesc.storageMode = MTLStorageModeShared;
     id<MTLTexture> texture = [device newTextureWithDescriptor:textureDesc];
     check(texture != nil, "Metal creates the RGBA16Float mip texture");
-    check(texture.mipmapLevelCount == kMipCount,
-          "Metal texture has all 11 mip levels");
+    check(texture.mipmapLevelCount == kMipCount, "Metal texture has all 11 mip levels");
 
     const auto expectedSource = makeSource();
     const auto encodedSource = encodeSource(expectedSource);
@@ -271,8 +263,7 @@ int main() {
                                 std::fabs(actual.front().g - level1First.g) +
                                 std::fabs(actual.front().b - level1First.b) +
                                 std::fabs(actual.front().a - level1First.a);
-        check(cropDelta > 1.0f,
-              "mip2 is not a top-left crop of mip1");
+        check(cropDelta > 1.0f, "mip2 is not a top-left crop of mip1");
       }
       if (level + 1u < kMipCount) {
         expected = downsample(expected, width, height);
@@ -280,8 +271,8 @@ int main() {
         height = std::max(1u, height / 2u);
       }
     }
-    std::cout << "wmt_generate_mipmaps_metal_spec passed (RGBA16Float 1024x1024, "
-              << kMipCount << " levels)\n";
+    std::cout << "wmt_generate_mipmaps_metal_spec passed (RGBA16Float 1024x1024, " << kMipCount
+              << " levels)\n";
   }
   return 0;
 }

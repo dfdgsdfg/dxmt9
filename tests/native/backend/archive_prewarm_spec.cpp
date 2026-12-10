@@ -19,10 +19,10 @@
 
 namespace {
 
-using dxmt9::archive_prewarm::MilestoneState;
 using dxmt9::archive_prewarm::kDefaultMilestonePresents;
 using dxmt9::archive_prewarm::kDefaultQuiescencePresents;
 using dxmt9::archive_prewarm::kDefaultReArmBatchEntries;
+using dxmt9::archive_prewarm::MilestoneState;
 using dxmt9::archive_prewarm::parseMaxPrewarmMb;
 using dxmt9::archive_prewarm::shouldDemoteForSize;
 using dxmt9::archive_prewarm::shouldMilestoneSave;
@@ -51,8 +51,7 @@ void testParseNullIsNullopt() {
 }
 
 void testParseEmptyIsNullopt() {
-  check(parseMaxPrewarmMb("") == std::nullopt,
-        "empty-string env parses to nullopt");
+  check(parseMaxPrewarmMb("") == std::nullopt, "empty-string env parses to nullopt");
 }
 
 void testParseZeroIsNullopt() {
@@ -64,13 +63,11 @@ void testParseZeroIsNullopt() {
 }
 
 void testParseGarbageIsNullopt() {
-  check(parseMaxPrewarmMb("not-a-number") == std::nullopt,
-        "non-numeric env parses to nullopt");
+  check(parseMaxPrewarmMb("not-a-number") == std::nullopt, "non-numeric env parses to nullopt");
 }
 
 void testParseValidNumber() {
-  check(parseMaxPrewarmMb("256") == std::optional<std::uint64_t>(256),
-        "\"256\" parses to 256");
+  check(parseMaxPrewarmMb("256") == std::optional<std::uint64_t>(256), "\"256\" parses to 256");
 }
 
 void testParseLeadingDigitsStopAtFirstNonDigit() {
@@ -123,24 +120,21 @@ MilestoneState baseState() {
 void testNoSaveBeforeMilestonePresents() {
   MilestoneState s = baseState();
   s.presentCount = kDefaultMilestonePresents - 1;
-  check(!shouldMilestoneSave(s),
-        "present count below the milestone never saves");
+  check(!shouldMilestoneSave(s), "present count below the milestone never saves");
 }
 
 void testNoSaveWhileStillActivelyCompiling() {
   MilestoneState s = baseState();
   // Only a handful of presents since the last new entry -> not quiescent.
   s.lastNewEntryPresent = s.presentCount - (kDefaultQuiescencePresents - 1);
-  check(!shouldMilestoneSave(s),
-        "compile set still active (not quiescent) never saves");
+  check(!shouldMilestoneSave(s), "compile set still active (not quiescent) never saves");
 }
 
 void testNoSaveWhenNoNewEntriesEver() {
   MilestoneState s = baseState();
   s.entriesAddedThisSession = 0;
   s.entriesAddedAtLastSave = 0;
-  check(!shouldMilestoneSave(s),
-        "no archive entries compiled this session -> nothing to save");
+  check(!shouldMilestoneSave(s), "no archive entries compiled this session -> nothing to save");
 }
 
 void testFirstMilestoneSaveFires() {
@@ -152,8 +146,7 @@ void testFirstMilestoneSaveFires() {
 void testSavePoisonedNeverSaves() {
   MilestoneState s = baseState();
   s.savePoisoned = true;
-  check(!shouldMilestoneSave(s),
-        "R-BACK-3.11: savePoisoned short-circuits to never-save");
+  check(!shouldMilestoneSave(s), "R-BACK-3.11: savePoisoned short-circuits to never-save");
 }
 
 void testSecondSaveBlockedWithoutLargeBatch() {

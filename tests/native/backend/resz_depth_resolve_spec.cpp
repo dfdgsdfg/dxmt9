@@ -38,8 +38,7 @@ void testReszSentinelDetection() {
   // The exact sentinel on RS_POINTSIZE is the resolve trigger.
   check(isReszDepthResolveSentinel(RS_POINTSIZE, kReszDepthResolveSentinel),
         "RESZ sentinel on RS_POINTSIZE is recognised as the resolve trigger");
-  checkEq(kReszDepthResolveSentinel, 0x7FA05000u,
-          "RESZ sentinel value is exactly 0x7FA05000");
+  checkEq(kReszDepthResolveSentinel, 0x7FA05000u, "RESZ sentinel value is exactly 0x7FA05000");
   checkEq(RS_POINTSIZE, 154u, "D3DRS_POINTSIZE is render-state code 154");
 
   // Ordinary point sizes (and near-miss values) on RS_POINTSIZE are NOT the
@@ -47,8 +46,7 @@ void testReszSentinelDetection() {
   const u32 pointSizeOneBits = std::bit_cast<u32>(1.0f);
   check(!isReszDepthResolveSentinel(RS_POINTSIZE, pointSizeOneBits),
         "ordinary point size (1.0f bits) is not the RESZ sentinel");
-  check(!isReszDepthResolveSentinel(RS_POINTSIZE, 0u),
-        "zero point size is not the RESZ sentinel");
+  check(!isReszDepthResolveSentinel(RS_POINTSIZE, 0u), "zero point size is not the RESZ sentinel");
   check(!isReszDepthResolveSentinel(RS_POINTSIZE, kReszDepthResolveSentinel - 1u),
         "near-miss below the sentinel does not trigger");
   check(!isReszDepthResolveSentinel(RS_POINTSIZE, kReszDepthResolveSentinel + 1u),
@@ -177,8 +175,7 @@ int main() {
     std::cerr << "resz_depth_resolve_spec failed: " << error.what() << '\n';
     return EXIT_FAILURE;
   } catch (const std::exception& error) {
-    std::cerr << "resz_depth_resolve_spec unexpected exception: "
-              << error.what() << '\n';
+    std::cerr << "resz_depth_resolve_spec unexpected exception: " << error.what() << '\n';
     return EXIT_FAILURE;
   }
   std::cout << "resz_depth_resolve_spec passed\n";

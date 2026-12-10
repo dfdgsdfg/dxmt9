@@ -74,8 +74,7 @@ void testProductionRangeUpload() {
     std::exit(77);
   }
 
-  auto upper = dxmt9::CreateDXMT9Device(
-      dxmt9::DEVICE_DESC{.device = devices.object(0u)});
+  auto upper = dxmt9::CreateDXMT9Device(dxmt9::DEVICE_DESC{.device = devices.object(0u)});
   if (!upper) {
     std::cerr << "SKIP: production dxmt9 device is unavailable\n";
     std::exit(77);
@@ -105,7 +104,7 @@ void testProductionRangeUpload() {
   const auto beforeRevision = record->contentRevision;
 
   const std::array<std::uint8_t, 8> patch = {0xa1u, 0xa2u, 0xa3u, 0xa4u,
-                                              0xa5u, 0xa6u, 0xa7u, 0xa8u};
+                                             0xa5u, 0xa6u, 0xa7u, 0xa8u};
   auto uploadBytes = initial;
   std::copy(patch.begin(), patch.end(), uploadBytes.begin() + 16);
   bool completed = false;
@@ -125,13 +124,11 @@ void testProductionRangeUpload() {
     });
     {
       std::unique_lock lock(completionMutex);
-      completedWhileQueueWasHeld =
-          completionCv.wait_for(lock, 2s, [&] { return completed; });
+      completedWhileQueueWasHeld = completionCv.wait_for(lock, 2s, [&] { return completed; });
     }
   }
   uploader.join();
-  check(completedWhileQueueWasHeld,
-        "range upload completes while queue mutex is held elsewhere");
+  check(completedWhileQueueWasHeld, "range upload completes while queue mutex is held elsewhere");
 
   record = upper->pool()->findBuffer(handle.value);
   check(record != nullptr, "record survives the valid range upload");
@@ -152,8 +149,7 @@ void testProductionRangeUpload() {
     const auto* contents = static_cast<const std::uint8_t*>(record->contents);
     check(std::equal(patch.begin(), patch.end(), contents + 16),
           "valid range upload patches the shared backing at the offset");
-    check(std::all_of(contents, contents + 16,
-                      [](std::uint8_t value) { return value == 0x1cu; }),
+    check(std::all_of(contents, contents + 16, [](std::uint8_t value) { return value == 0x1cu; }),
           "valid range upload preserves the backing prefix");
     check(std::all_of(contents + 24, contents + initial.size(),
                       [](std::uint8_t value) { return value == 0x1cu; }),
@@ -165,19 +161,16 @@ void testProductionRangeUpload() {
   std::vector<std::uint8_t> beforeRejectedContents(initial.size());
   if (record->contents) {
     const auto* contents = static_cast<const std::uint8_t*>(record->contents);
-    std::copy(contents, contents + beforeRejectedContents.size(),
-              beforeRejectedContents.begin());
+    std::copy(contents, contents + beforeRejectedContents.size(), beforeRejectedContents.begin());
   }
   upper->uploadBufferDataRange(handle, uploadBytes, 63u, 2u);
   record = upper->pool()->findBuffer(handle.value);
   check(record->contentRevision == beforeRejectedRevision,
         "invalid range leaves contentRevision unchanged");
-  check(record->shadow == beforeRejectedShadow,
-        "invalid range leaves the CPU shadow unchanged");
+  check(record->shadow == beforeRejectedShadow, "invalid range leaves the CPU shadow unchanged");
   if (record->contents) {
     const auto* contents = static_cast<const std::uint8_t*>(record->contents);
-    check(std::equal(beforeRejectedContents.begin(),
-                     beforeRejectedContents.end(), contents),
+    check(std::equal(beforeRejectedContents.begin(), beforeRejectedContents.end(), contents),
           "invalid range leaves the shared backing unchanged");
   }
 }
@@ -188,12 +181,10 @@ int main() {
   try {
     testProductionRangeUpload();
   } catch (const TestFailure& failure) {
-    std::cerr << "range_upload_lock_scope_spec failed: " << failure.what()
-              << '\n';
+    std::cerr << "range_upload_lock_scope_spec failed: " << failure.what() << '\n';
     return EXIT_FAILURE;
   } catch (const std::exception& failure) {
-    std::cerr << "range_upload_lock_scope_spec unexpected exception: "
-              << failure.what() << '\n';
+    std::cerr << "range_upload_lock_scope_spec unexpected exception: " << failure.what() << '\n';
     return EXIT_FAILURE;
   }
   return EXIT_SUCCESS;

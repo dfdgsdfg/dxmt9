@@ -603,20 +603,6 @@ Format parseDxmt9Format(std::string_view text) {
   fail("unsupported dxmt9 format");
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 u8 hexNibble(char value) {
   if (value >= '0' && value <= '9') {
     return static_cast<u8>(value - '0');
@@ -631,8 +617,7 @@ u8 hexNibble(char value) {
 }
 
 std::vector<u8> parseHexBytes(std::string_view text) {
-  if (text.size() >= 2 && text[0] == '0' &&
-      (text[1] == 'x' || text[1] == 'X')) {
+  if (text.size() >= 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) {
     text.remove_prefix(2);
   }
   if ((text.size() & 1u) != 0) {
@@ -641,8 +626,7 @@ std::vector<u8> parseHexBytes(std::string_view text) {
   std::vector<u8> bytes;
   bytes.reserve(text.size() / 2u);
   for (size_t i = 0; i < text.size(); i += 2u) {
-    bytes.push_back(static_cast<u8>((hexNibble(text[i]) << 4u) |
-                                    hexNibble(text[i + 1u])));
+    bytes.push_back(static_cast<u8>((hexNibble(text[i]) << 4u) | hexNibble(text[i + 1u])));
   }
   return bytes;
 }
@@ -712,10 +696,8 @@ u32 parseFogMode(std::string_view text) {
 
 u32 parseD3DColorValue(std::string_view text) {
   if (auto bgra = parseRgbaColor(text)) {
-    return (static_cast<u32>((*bgra)[3]) << 24u) |
-           (static_cast<u32>((*bgra)[2]) << 16u) |
-           (static_cast<u32>((*bgra)[1]) << 8u) |
-           static_cast<u32>((*bgra)[0]);
+    return (static_cast<u32>((*bgra)[3]) << 24u) | (static_cast<u32>((*bgra)[2]) << 16u) |
+           (static_cast<u32>((*bgra)[1]) << 8u) | static_cast<u32>((*bgra)[0]);
   }
   return parseU32Value(text);
 }
@@ -731,35 +713,35 @@ u32 parseBlendFactor(std::string_view text) {
   if (token == "srccolor" || token == "sourcecolor") {
     return static_cast<u32>(BlendFactor::SrcColor);
   }
-  if (token == "invsrccolor" || token == "invsourcecolor" ||
-      token == "oneminussrccolor" || token == "oneminussourcecolor") {
+  if (token == "invsrccolor" || token == "invsourcecolor" || token == "oneminussrccolor" ||
+      token == "oneminussourcecolor") {
     return static_cast<u32>(BlendFactor::InvSrcColor);
   }
   if (token == "srcalpha" || token == "sourcealpha") {
     return static_cast<u32>(BlendFactor::SrcAlpha);
   }
-  if (token == "invsrcalpha" || token == "invsourcealpha" ||
-      token == "oneminussrcalpha" || token == "oneminussourcealpha") {
+  if (token == "invsrcalpha" || token == "invsourcealpha" || token == "oneminussrcalpha" ||
+      token == "oneminussourcealpha") {
     return static_cast<u32>(BlendFactor::InvSrcAlpha);
   }
   if (token == "destalpha" || token == "dstalpha" || token == "destinationalpha") {
     return static_cast<u32>(BlendFactor::DestAlpha);
   }
-  if (token == "invdestalpha" || token == "invdstalpha" ||
-      token == "invdestinationalpha" || token == "oneminusdestalpha" ||
-      token == "oneminusdstalpha" || token == "oneminusdestinationalpha") {
+  if (token == "invdestalpha" || token == "invdstalpha" || token == "invdestinationalpha" ||
+      token == "oneminusdestalpha" || token == "oneminusdstalpha" ||
+      token == "oneminusdestinationalpha") {
     return static_cast<u32>(BlendFactor::InvDestAlpha);
   }
   if (token == "destcolor" || token == "dstcolor" || token == "destinationcolor") {
     return static_cast<u32>(BlendFactor::DestColor);
   }
-  if (token == "invdestcolor" || token == "invdstcolor" ||
-      token == "invdestinationcolor" || token == "oneminusdestcolor" ||
-      token == "oneminusdstcolor" || token == "oneminusdestinationcolor") {
+  if (token == "invdestcolor" || token == "invdstcolor" || token == "invdestinationcolor" ||
+      token == "oneminusdestcolor" || token == "oneminusdstcolor" ||
+      token == "oneminusdestinationcolor") {
     return static_cast<u32>(BlendFactor::InvDestColor);
   }
-  if (token == "srcalphasat" || token == "sourcealphasat" ||
-      token == "srcalphasaturate" || token == "sourcealphasaturate") {
+  if (token == "srcalphasat" || token == "sourcealphasat" || token == "srcalphasaturate" ||
+      token == "sourcealphasaturate") {
     return static_cast<u32>(BlendFactor::SrcAlphaSat);
   }
   if (token == "blendfactor") {
@@ -907,16 +889,14 @@ u32 parseTextureCoordIndex(std::string_view text) {
   if (token == "passthru" || token == "passthrough") {
     return 0u;
   }
-  if (token == "cameraspaceposition" || token == "cameraposition" ||
-      token == "position") {
+  if (token == "cameraspaceposition" || token == "cameraposition" || token == "position") {
     return 0x00020000u;
   }
-  if (token == "cameraspacenormal" || token == "cameranormal" ||
-      token == "normal") {
+  if (token == "cameraspacenormal" || token == "cameranormal" || token == "normal") {
     return 0x00010000u;
   }
-  if (token == "cameraspacereflectionvector" ||
-      token == "camerareflection" || token == "reflection") {
+  if (token == "cameraspacereflectionvector" || token == "camerareflection" ||
+      token == "reflection") {
     return 0x00030000u;
   }
   if (token == "spheremap" || token == "sphere") {
@@ -1100,10 +1080,9 @@ bool parseDxmt9TextureMip(CorpusTest& test, std::string_view line) {
     fail("dxmt9-texture-mip texel count does not match dimensions");
   }
 
-  auto existing = std::find_if(test.textureSetups.begin(), test.textureSetups.end(),
-                               [textureId](const TextureSetup& setup) {
-                                 return setup.id == textureId;
-                               });
+  auto existing =
+      std::find_if(test.textureSetups.begin(), test.textureSetups.end(),
+                   [textureId](const TextureSetup& setup) { return setup.id == textureId; });
   if (existing == test.textureSetups.end()) {
     TextureSetup setup;
     setup.id = textureId;
@@ -1379,8 +1358,8 @@ std::optional<ShaderFloatConstSetup> parseDxmt9ShaderFloatConst(std::string_view
   } else {
     return std::nullopt;
   }
-  if (!(stream >> setup.index >> setup.value[0] >> setup.value[1] >>
-        setup.value[2] >> setup.value[3])) {
+  if (!(stream >> setup.index >> setup.value[0] >> setup.value[1] >> setup.value[2] >>
+        setup.value[3])) {
     fail("invalid dxmt9 shader float constant command");
   }
   std::string extra;
@@ -1524,7 +1503,8 @@ u32 parseBoolState(std::string_view text) {
   if (token == "true" || token == "enable" || token == "enabled" || token == "on" || token == "1") {
     return 1u;
   }
-  if (token == "false" || token == "disable" || token == "disabled" || token == "off" || token == "0") {
+  if (token == "false" || token == "disable" || token == "disabled" || token == "off" ||
+      token == "0") {
     return 0u;
   }
   fail("unsupported dxmt9 boolean state");
@@ -1579,12 +1559,11 @@ bool parseDxmt9RenderState(CorpusTest& test, std::string_view line) {
     } else if (key == "fill" || key == "fillmode") {
       test.renderStateSetups.push_back({RS_FILL_MODE, parseFillMode(value)});
       sawState = true;
-    } else if (key == "clipplanes" || key == "clipplane" ||
-               key == "clipplaneenable" || key == "clipplaneenabled") {
+    } else if (key == "clipplanes" || key == "clipplane" || key == "clipplaneenable" ||
+               key == "clipplaneenabled") {
       test.renderStateSetups.push_back({RS_CLIP_PLANE_ENABLE, parseU32Value(value)});
       sawState = true;
-    } else if (key == "srgbwrite" || key == "srgbwriteenable" ||
-               key == "srgbwriteenabled") {
+    } else if (key == "srgbwrite" || key == "srgbwriteenable" || key == "srgbwriteenabled") {
       test.renderStateSetups.push_back({RS_SRGB_WRITE_ENABLE, parseBoolState(value)});
       sawState = true;
     } else if (key == "lighting") {
@@ -1608,30 +1587,26 @@ bool parseDxmt9RenderState(CorpusTest& test, std::string_view line) {
     } else if (key == "fogcolor" || key == "fogcolour") {
       test.renderStateSetups.push_back({RS_FOG_COLOR, parseD3DColorValue(value)});
       sawState = true;
-    } else if (key == "fogvertexmode" || key == "fogvertex" ||
-               key == "vertexfogmode" || key == "vertexfog") {
+    } else if (key == "fogvertexmode" || key == "fogvertex" || key == "vertexfogmode" ||
+               key == "vertexfog") {
       test.renderStateSetups.push_back({RS_FOG_FROM_VERTEX, parseFogMode(value)});
       sawState = true;
-    } else if (key == "rangefog" || key == "rangefogenable" ||
-               key == "rangefogenabled") {
+    } else if (key == "rangefog" || key == "rangefogenable" || key == "rangefogenabled") {
       test.renderStateSetups.push_back({RS_RANGE_FOG, parseBoolState(value)});
       sawState = true;
-    } else if (key == "alphablend" || key == "alphablendenable" ||
-               key == "alphablendenabled") {
+    } else if (key == "alphablend" || key == "alphablendenable" || key == "alphablendenabled") {
       test.renderStateSetups.push_back({RS_ALPHABLEND_ENABLE, parseBoolState(value)});
       sawState = true;
     } else if (key == "srcblend" || key == "sourceblend") {
       test.renderStateSetups.push_back({RS_SRC_BLEND, parseBlendFactor(value)});
       sawState = true;
-    } else if (key == "destblend" || key == "dstblend" ||
-               key == "destinationblend") {
+    } else if (key == "destblend" || key == "dstblend" || key == "destinationblend") {
       test.renderStateSetups.push_back({RS_DEST_BLEND, parseBlendFactor(value)});
       sawState = true;
     } else if (key == "blendop" || key == "blendoperation") {
       test.renderStateSetups.push_back({RS_BLEND_OP, parseBlendOp(value)});
       sawState = true;
-    } else if (key == "separatealphablend" ||
-               key == "separatealphablendenable" ||
+    } else if (key == "separatealphablend" || key == "separatealphablendenable" ||
                key == "separatealphablendenabled") {
       test.renderStateSetups.push_back({RS_SEPARATE_ALPHA_BLEND_ENABLE, parseBoolState(value)});
       sawState = true;
@@ -1648,8 +1623,8 @@ bool parseDxmt9RenderState(CorpusTest& test, std::string_view line) {
     } else if (key == "texturefactor" || key == "tfactor") {
       test.renderStateSetups.push_back({RS_TEXTURE_FACTOR, parseU32Value(value)});
       sawState = true;
-    } else if (key == "scissor" || key == "scissortest" ||
-               key == "scissortestenable" || key == "scissortestenabled") {
+    } else if (key == "scissor" || key == "scissortest" || key == "scissortestenable" ||
+               key == "scissortestenabled") {
       test.renderStateSetups.push_back({RS_SCISSOR_TEST_ENABLE, parseBoolState(value)});
       sawState = true;
     } else if (key == "depthbias" || key == "depth_bias") {
@@ -1712,7 +1687,8 @@ std::vector<u8> parseHexWords(std::string_view text) {
     if (token.starts_with("0x") || token.starts_with("0X")) {
       token = token.substr(2);
     }
-    token.erase(std::remove_if(token.begin(), token.end(), [](unsigned char c) { return c == ',' || c == ';'; }),
+    token.erase(std::remove_if(token.begin(), token.end(),
+                               [](unsigned char c) { return c == ',' || c == ';'; }),
                 token.end());
     if (token.empty()) {
       continue;
@@ -1736,7 +1712,8 @@ std::optional<SourceExpectation> parseSourceExpectation(std::string_view line) {
     return std::nullopt;
   }
   SourceExpectation expectation;
-  expectation.kind = normalizeToken(source) == "vertex" ? ShaderSection::Kind::Vertex : ShaderSection::Kind::Pixel;
+  expectation.kind =
+      normalizeToken(source) == "vertex" ? ShaderSection::Kind::Vertex : ShaderSection::Kind::Pixel;
   const auto firstQuote = line.find('"');
   const auto lastQuote = line.rfind('"');
   if (firstQuote == std::string_view::npos || lastQuote == firstQuote) {
@@ -1753,10 +1730,10 @@ std::optional<ProbeExpectation> parseProbe(std::string_view line) {
   float b = 0.0f;
   float a = 0.0f;
   unsigned tolerance = 0;
-  if (std::sscanf(std::string(line).c_str(), "probe (%u, %u) rgba(%f , %f , %f , %f) %u", &probe.x, &probe.y, &r, &g,
-                  &b, &a, &tolerance) != 7 &&
-      std::sscanf(std::string(line).c_str(), "probe (%u, %u) rgba(%f,%f,%f,%f) %u", &probe.x, &probe.y, &r, &g, &b,
-                  &a, &tolerance) != 7) {
+  if (std::sscanf(std::string(line).c_str(), "probe (%u, %u) rgba(%f , %f , %f , %f) %u", &probe.x,
+                  &probe.y, &r, &g, &b, &a, &tolerance) != 7 &&
+      std::sscanf(std::string(line).c_str(), "probe (%u, %u) rgba(%f,%f,%f,%f) %u", &probe.x,
+                  &probe.y, &r, &g, &b, &a, &tolerance) != 7) {
     return std::nullopt;
   }
   probe.expected = toBGRA({r, g, b, a});
@@ -1770,8 +1747,7 @@ std::optional<ProbeExpectation> parseProbeCompleted(std::string_view line) {
   // for fp_special-style IEEE-754 special-value probes where the
   // implementation-defined hardware output may not be predictable.
   ProbeExpectation probe;
-  if (std::sscanf(std::string(line).c_str(), "probe-completed (%u, %u)",
-                  &probe.x, &probe.y) != 2) {
+  if (std::sscanf(std::string(line).c_str(), "probe-completed (%u, %u)", &probe.x, &probe.y) != 2) {
     return std::nullopt;
   }
   probe.acceptAnyNonClear = true;
@@ -1801,7 +1777,8 @@ std::optional<ColorRGBA> parseClear(std::string_view line) {
   float g = 0.0f;
   float b = 0.0f;
   float a = 0.0f;
-  if (std::sscanf(std::string(line).c_str(), "clear rgba(%f , %f , %f , %f)", &r, &g, &b, &a) != 4 &&
+  if (std::sscanf(std::string(line).c_str(), "clear rgba(%f , %f , %f , %f)", &r, &g, &b, &a) !=
+          4 &&
       std::sscanf(std::string(line).c_str(), "clear rgba(%f,%f,%f,%f)", &r, &g, &b, &a) != 4) {
     return std::nullopt;
   }
@@ -2299,20 +2276,16 @@ CorpusTest parseCorpusFile(const std::string& path) {
         }
         break;
       }
-      case Section::VertexHex:
-        {
-          auto chunk = parseHexWords(trimmed);
-          auto& bytecode = test.vertexShader->bytecode;
-          bytecode.insert(bytecode.end(), chunk.begin(), chunk.end());
-        }
-        break;
-      case Section::PixelHex:
-        {
-          auto chunk = parseHexWords(trimmed);
-          auto& bytecode = test.pixelShader->bytecode;
-          bytecode.insert(bytecode.end(), chunk.begin(), chunk.end());
-        }
-        break;
+      case Section::VertexHex: {
+        auto chunk = parseHexWords(trimmed);
+        auto& bytecode = test.vertexShader->bytecode;
+        bytecode.insert(bytecode.end(), chunk.begin(), chunk.end());
+      } break;
+      case Section::PixelHex: {
+        auto chunk = parseHexWords(trimmed);
+        auto& bytecode = test.pixelShader->bytecode;
+        bytecode.insert(bytecode.end(), chunk.begin(), chunk.end());
+      } break;
       case Section::Test:
         parseTestLine(test, trimmed);
         break;
@@ -2375,7 +2348,8 @@ std::string compileDefaultFfpSource(ShaderSection::Kind kind, const CorpusTest& 
   if (test.alphaTestEnable) {
     state.renderStates[RS_ALPHA_TEST_ENABLE] = 1;
     state.renderStates[RS_ALPHA_FUNC] = static_cast<u32>(test.alphaTestFunc);
-    state.renderStates[RS_ALPHA_REF] = static_cast<u32>(std::lround(std::clamp(test.alphaRef, 0.0f, 1.0f) * 255.0f));
+    state.renderStates[RS_ALPHA_REF] =
+        static_cast<u32>(std::lround(std::clamp(test.alphaRef, 0.0f, 1.0f) * 255.0f));
   }
 
   WinemetalShaderCompileRequest request{};
@@ -2384,9 +2358,9 @@ std::string compileDefaultFfpSource(ShaderSection::Kind kind, const CorpusTest& 
   request.alphaTestFunc = static_cast<u32>(test.alphaTestFunc);
   request.alphaRef = test.alphaRef;
   request.textured = std::any_of(test.textureBinds.begin(), test.textureBinds.end(),
-                                 [](const TextureBind& bind) {
-                                   return bind.stage == 0;
-                                 }) ? 1u : 0u;
+                                 [](const TextureBind& bind) { return bind.stage == 0; })
+                         ? 1u
+                         : 0u;
 
   if (kind == ShaderSection::Kind::Vertex) {
     const auto key = makeFfpVertexKey(state);
@@ -2413,100 +2387,8 @@ std::string compileDefaultFfpSource(ShaderSection::Kind kind, const CorpusTest& 
   return source;
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 template <typename T, size_t N>
-std::shared_ptr<Buffer> createVertexBufferWithData(
-    Device& device,
-    const std::array<T, N>& data) {
+std::shared_ptr<Buffer> createVertexBufferWithData(Device& device, const std::array<T, N>& data) {
   auto buffer = device.createBuffer({
       static_cast<u32>(sizeof(T) * N),
       Pool::Default,
@@ -2525,9 +2407,7 @@ std::shared_ptr<Buffer> createVertexBufferWithData(
 }
 
 template <typename T, size_t N>
-std::shared_ptr<Buffer> createIndexBufferWithData(
-    Device& device,
-    const std::array<T, N>& data) {
+std::shared_ptr<Buffer> createIndexBufferWithData(Device& device, const std::array<T, N>& data) {
   auto buffer = device.createBuffer({
       static_cast<u32>(sizeof(T) * N),
       Pool::Default,
@@ -2545,45 +2425,8 @@ std::shared_ptr<Buffer> createIndexBufferWithData(
   return buffer;
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-void expectContains(const std::string& haystack, const std::string& needle, const std::string& path) {
+void expectContains(const std::string& haystack, const std::string& needle,
+                    const std::string& path) {
   if (haystack.find(needle) == std::string::npos) {
     std::ostringstream out;
     out << path << ": missing expected substring: " << needle;
@@ -2598,14 +2441,12 @@ void runCorpusFile(const std::string& path) {
 
   std::string vertexSource;
   std::string pixelSource;
-  const bool needsVertexSource = std::any_of(test.sourceExpectations.begin(), test.sourceExpectations.end(),
-                                             [](const auto& expectation) {
-                                               return expectation.kind == ShaderSection::Kind::Vertex;
-                                             });
-  const bool needsPixelSource = std::any_of(test.sourceExpectations.begin(), test.sourceExpectations.end(),
-                                            [](const auto& expectation) {
-                                              return expectation.kind == ShaderSection::Kind::Pixel;
-                                            });
+  const bool needsVertexSource = std::any_of(
+      test.sourceExpectations.begin(), test.sourceExpectations.end(),
+      [](const auto& expectation) { return expectation.kind == ShaderSection::Kind::Vertex; });
+  const bool needsPixelSource = std::any_of(
+      test.sourceExpectations.begin(), test.sourceExpectations.end(),
+      [](const auto& expectation) { return expectation.kind == ShaderSection::Kind::Pixel; });
   if (test.vertexShader) {
     vertexSource = compileShaderSource(*test.vertexShader, test);
   } else if (needsVertexSource) {
@@ -2618,63 +2459,41 @@ void runCorpusFile(const std::string& path) {
   }
 
   for (const auto& expectation : test.sourceExpectations) {
-    const auto& source = expectation.kind == ShaderSection::Kind::Vertex ? vertexSource : pixelSource;
+    const auto& source =
+        expectation.kind == ShaderSection::Kind::Vertex ? vertexSource : pixelSource;
     expectContains(source, expectation.needle, path);
   }
 
-  const bool needsRuntime = test.clearColor.has_value() || !test.probes.empty() || test.drawQuad ||
-                            test.drawDxmt9TexturedQuad ||
-                            test.drawDxmt9TexturedQuadDiffuseAlpha ||
-                            test.drawDxmt9TexturedQuadRhwGradient ||
-                            test.drawDxmt9TexturedQuadTex2 ||
-                            test.drawDxmt9TexturedQuadTex3.has_value() ||
-                            test.drawDxmt9TexturedQuadOverscan ||
-                            test.drawDxmt9TexturedQuadXyz || test.drawDxmt9SolidQuad ||
-                            test.drawDxmt9VsColorTriangle ||
-                            test.drawDxmt9VsIndexedColorTriangle ||
-                            test.drawDxmt9VsIndexedUpColorTriangle ||
-                            test.drawDxmt9VsMultistreamColorTriangle ||
-                            test.drawDxmt9FfpThenVsColorTriangle ||
-                            test.drawDxmt9VsColorTriangleThenFfp ||
-                            test.drawDxmt9VsNormalColorTriangle ||
-                            test.drawDxmt9VsNormalDeclTransition ||
-                            test.drawDxmt9VFaceFacingQuads ||
-                            test.drawDxmt9PositionIndexQuad ||
-                            test.drawDxmt9VsMultistreamTexturedQuad ||
-                            test.drawDxmt9VsSkinnedTriangle ||
-                            test.drawDxmt9VsFloat16ColorQuads ||
-                            test.drawDxmt9FfpVertexBlendTriangle ||
-                            test.drawDxmt9FfpGeneratedNormalQuad ||
-                            test.drawDxmt9FfpFlatNormalQuad ||
-                            test.drawDxmt9FfpDeclDefaultsQuad ||
-                            test.drawDxmt9FfpColorVertexQuad ||
-                            test.drawDxmt9FfpLitDirectionalQuad ||
-                            test.drawDxmt9FfpSpecularDirectionalQuad ||
-                            test.drawDxmt9FfpPositionTSpecularQuad ||
-                            test.drawDxmt9FfpXyzwColorQuad ||
-                            test.drawDxmt9FfpAmbientEmissiveMaterialQuad ||
-                            test.drawDxmt9FfpAmbientColorEmissiveMaterialQuad ||
-                            test.drawDxmt9FfpGouraudTriangle ||
-                            test.drawDxmt9FfpPointDefault ||
-                            test.drawDxmt9ODepthOverlap ||
-                            test.drawDxmt9ZWriteDisableOverlap ||
-                            test.drawDxmt9NullRtDepthOcclusion ||
-                            test.drawDxmt9ReszIntzSample ||
-                            !test.solidRectDraws.empty() ||
-                            !test.solidQuadXyzDepthDraws.empty() ||
-                            !test.textureSetups.empty() || !test.samplerSetups.empty() ||
-                            !test.textureStageSetups.empty() || !test.textureTransformSetups.empty() ||
-                            !test.textureBinds.empty() || !test.renderTargetSetups.empty() ||
-                            !test.textureUpdates.empty() ||
-                            !test.textureMipGenerations.empty() ||
-                            !test.textureLods.empty() ||
-                            !test.clipPlaneSetups.empty() ||
-                            !test.renderStateSetups.empty() ||
-                            test.viewport.has_value() || test.scissor.has_value() ||
-                            test.colorWriteMask.has_value() || test.zEnable.has_value() ||
-                            test.zWriteEnable.has_value() || test.zFunc.has_value() ||
-                            test.cullMode.has_value() ||
-                            test.clearDepth.has_value() || test.alphaTestEnable;
+  const bool needsRuntime =
+      test.clearColor.has_value() || !test.probes.empty() || test.drawQuad ||
+      test.drawDxmt9TexturedQuad || test.drawDxmt9TexturedQuadDiffuseAlpha ||
+      test.drawDxmt9TexturedQuadRhwGradient || test.drawDxmt9TexturedQuadTex2 ||
+      test.drawDxmt9TexturedQuadTex3.has_value() || test.drawDxmt9TexturedQuadOverscan ||
+      test.drawDxmt9TexturedQuadXyz || test.drawDxmt9SolidQuad || test.drawDxmt9VsColorTriangle ||
+      test.drawDxmt9VsIndexedColorTriangle || test.drawDxmt9VsIndexedUpColorTriangle ||
+      test.drawDxmt9VsMultistreamColorTriangle || test.drawDxmt9FfpThenVsColorTriangle ||
+      test.drawDxmt9VsColorTriangleThenFfp || test.drawDxmt9VsNormalColorTriangle ||
+      test.drawDxmt9VsNormalDeclTransition || test.drawDxmt9VFaceFacingQuads ||
+      test.drawDxmt9PositionIndexQuad || test.drawDxmt9VsMultistreamTexturedQuad ||
+      test.drawDxmt9VsSkinnedTriangle || test.drawDxmt9VsFloat16ColorQuads ||
+      test.drawDxmt9FfpVertexBlendTriangle || test.drawDxmt9FfpGeneratedNormalQuad ||
+      test.drawDxmt9FfpFlatNormalQuad || test.drawDxmt9FfpDeclDefaultsQuad ||
+      test.drawDxmt9FfpColorVertexQuad || test.drawDxmt9FfpLitDirectionalQuad ||
+      test.drawDxmt9FfpSpecularDirectionalQuad || test.drawDxmt9FfpPositionTSpecularQuad ||
+      test.drawDxmt9FfpXyzwColorQuad || test.drawDxmt9FfpAmbientEmissiveMaterialQuad ||
+      test.drawDxmt9FfpAmbientColorEmissiveMaterialQuad || test.drawDxmt9FfpGouraudTriangle ||
+      test.drawDxmt9FfpPointDefault || test.drawDxmt9ODepthOverlap ||
+      test.drawDxmt9ZWriteDisableOverlap || test.drawDxmt9NullRtDepthOcclusion ||
+      test.drawDxmt9ReszIntzSample || !test.solidRectDraws.empty() ||
+      !test.solidQuadXyzDepthDraws.empty() || !test.textureSetups.empty() ||
+      !test.samplerSetups.empty() || !test.textureStageSetups.empty() ||
+      !test.textureTransformSetups.empty() || !test.textureBinds.empty() ||
+      !test.renderTargetSetups.empty() || !test.textureUpdates.empty() ||
+      !test.textureMipGenerations.empty() || !test.textureLods.empty() ||
+      !test.clipPlaneSetups.empty() || !test.renderStateSetups.empty() ||
+      test.viewport.has_value() || test.scissor.has_value() || test.colorWriteMask.has_value() ||
+      test.zEnable.has_value() || test.zWriteEnable.has_value() || test.zFunc.has_value() ||
+      test.cullMode.has_value() || test.clearDepth.has_value() || test.alphaTestEnable;
   if (!needsRuntime) {
     return;
   }
@@ -2748,24 +2567,25 @@ int runDiffAirManifest(const std::string& manifestPath) {
     dxmt9::ir::optimizeSsaIr(ir);
     const auto vr = dxmt9::ir::verifyIr(ir);
     if (!vr.ok) {
-      const auto sFail = dxmt9::air::emitSsaIrToMetallib(
-          ir, {.abiMode = dxmt9::air::AirAbiMode::Standalone});
-      const auto rFail = dxmt9::air::emitSsaIrToMetallib(
-          ir, {.abiMode = dxmt9::air::AirAbiMode::RuntimeDirect});
+      const auto sFail =
+          dxmt9::air::emitSsaIrToMetallib(ir, {.abiMode = dxmt9::air::AirAbiMode::Standalone});
+      const auto rFail =
+          dxmt9::air::emitSsaIrToMetallib(ir, {.abiMode = dxmt9::air::AirAbiMode::RuntimeDirect});
       if (sFail.ok || rFail.ok || !sFail.metallibBytes.empty() || !rFail.metallibBytes.empty()) {
         std::cerr << "AIR fail-closed violation on invalid SSA IR in " << file << "\n";
         ++airMismatch;
       }
-      const std::string key = std::string("ssa_verify:") + (vr.error.empty() ? "unknown" : vr.error);
+      const std::string key =
+          std::string("ssa_verify:") + (vr.error.empty() ? "unknown" : vr.error);
       ++fallbackCounts[key];
       return;
     }
     ++ssaVerified;
 
-    const auto standalone = dxmt9::air::emitSsaIrToMetallib(
-        ir, {.abiMode = dxmt9::air::AirAbiMode::Standalone});
-    const auto runtimeDirect = dxmt9::air::emitSsaIrToMetallib(
-        ir, {.abiMode = dxmt9::air::AirAbiMode::RuntimeDirect});
+    const auto standalone =
+        dxmt9::air::emitSsaIrToMetallib(ir, {.abiMode = dxmt9::air::AirAbiMode::Standalone});
+    const auto runtimeDirect =
+        dxmt9::air::emitSsaIrToMetallib(ir, {.abiMode = dxmt9::air::AirAbiMode::RuntimeDirect});
 
     if (!standalone.ok && !standalone.metallibBytes.empty()) {
       std::cerr << "AIR fail-closed non-empty bytes (Standalone) in " << file << "\n";
@@ -2782,14 +2602,16 @@ int runDiffAirManifest(const std::string& manifestPath) {
     }
 
     ++airEmitted;
-    const bool okStandalone = dxmt9::shaders::validateMetallibLoadOnSystemDevice(standalone.metallibBytes);
-    const bool okRuntime = dxmt9::shaders::validateMetallibLoadOnSystemDevice(runtimeDirect.metallibBytes);
+    const bool okStandalone =
+        dxmt9::shaders::validateMetallibLoadOnSystemDevice(standalone.metallibBytes);
+    const bool okRuntime =
+        dxmt9::shaders::validateMetallibLoadOnSystemDevice(runtimeDirect.metallibBytes);
     if (okStandalone && okRuntime) {
       ++airMetalLoaded;
     } else {
-      std::cerr << "MTLDevice newLibraryWithData rejected AIR metallib for " << file
-                << " (" << (isVertex ? "VS" : "PS")
-                << ", standalone=" << okStandalone << ", runtime=" << okRuntime << ")\n";
+      std::cerr << "MTLDevice newLibraryWithData rejected AIR metallib for " << file << " ("
+                << (isVertex ? "VS" : "PS") << ", standalone=" << okStandalone
+                << ", runtime=" << okRuntime << ")\n";
       ++airMismatch;
     }
   };
@@ -2832,27 +2654,21 @@ int runDiffAirManifest(const std::string& manifestPath) {
   }
 
   std::cout << "air-diff summary:"
-            << " total_files=" << totalFiles
-            << " parse_skipped=" << parseSkipped
-            << " decode_empty=" << decodeEmpty
-            << " programmable_shaders=" << programmableShaders
-            << " ssa_verified=" << ssaVerified
-            << " air_emitted=" << airEmitted
-            << " air_metal_loaded=" << airMetalLoaded
-            << " air_mismatch=" << airMismatch
-            << " direct_wire_air_run=" << directWireRun
-            << "\n";
+            << " total_files=" << totalFiles << " parse_skipped=" << parseSkipped
+            << " decode_empty=" << decodeEmpty << " programmable_shaders=" << programmableShaders
+            << " ssa_verified=" << ssaVerified << " air_emitted=" << airEmitted
+            << " air_metal_loaded=" << airMetalLoaded << " air_mismatch=" << airMismatch
+            << " direct_wire_air_run=" << directWireRun << "\n";
 
   std::vector<std::pair<u64, std::string>> sortedFallbacks;
   sortedFallbacks.reserve(fallbackCounts.size());
   for (const auto& [reason, count] : fallbackCounts) {
     sortedFallbacks.emplace_back(count, reason);
   }
-  std::sort(sortedFallbacks.begin(), sortedFallbacks.end(),
-            [](const auto& a, const auto& b) {
-              if (a.first != b.first) return a.first > b.first;
-              return a.second < b.second;
-            });
+  std::sort(sortedFallbacks.begin(), sortedFallbacks.end(), [](const auto& a, const auto& b) {
+    if (a.first != b.first) return a.first > b.first;
+    return a.second < b.second;
+  });
   for (const auto& [count, reason] : sortedFallbacks) {
     std::cout << "  air_fallback[" << count << "]: " << reason << "\n";
   }
@@ -2868,7 +2684,8 @@ int runDiffAirManifest(const std::string& manifestPath) {
 int main(int argc, char** argv) {
   try {
     if (argc < 2) {
-      std::cerr << "usage: shader_runner_dxmt9 [--manifest manifest.toml | --diff-air-manifest manifest.toml | file.shader_test ...]\n";
+      std::cerr << "usage: shader_runner_dxmt9 [--manifest manifest.toml | --diff-air-manifest "
+                   "manifest.toml | file.shader_test ...]\n";
       return 1;
     }
 

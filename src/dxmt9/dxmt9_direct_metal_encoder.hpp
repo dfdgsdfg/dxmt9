@@ -71,32 +71,30 @@ public:
   // T08: pass/clear/hazard adapter. Null pendingClear means ordinary loads;
   // uncleared aspects Load, and stores remain conservative. writesOut contains
   // at most five canonical owning texture identities, never surface/view IDs.
-  virtual bool openRenderPass(const std::array<core::Handle, 4>& rts,
-      core::Handle ds, const PendingClearState* pendingClear,
-      ActivePassWriteTextures& writesOut,
-      std::uint8_t eagerDiscardAspects = 0u,
-      bool deferDsStore = false) = 0;
-  virtual bool openRenderPassWithHints(const std::array<core::Handle, 4>& rts,
-      core::Handle ds, const PendingClearState* pendingClear,
-      ActivePassWriteTextures& writesOut,
-      const PassDagHints& hints,
-      bool& outStencilAttached) {
+  virtual bool openRenderPass(const std::array<core::Handle, 4>& rts, core::Handle ds,
+                              const PendingClearState* pendingClear,
+                              ActivePassWriteTextures& writesOut,
+                              std::uint8_t eagerDiscardAspects = 0u, bool deferDsStore = false) = 0;
+  virtual bool openRenderPassWithHints(const std::array<core::Handle, 4>& rts, core::Handle ds,
+                                       const PendingClearState* pendingClear,
+                                       ActivePassWriteTextures& writesOut,
+                                       const PassDagHints& hints, bool& outStencilAttached) {
     outStencilAttached = static_cast<bool>(ds);
-    return openRenderPass(rts, ds, pendingClear, writesOut,
-        hints.dsDiscardMask, hints.deferDsStore);
+    return openRenderPass(rts, ds, pendingClear, writesOut, hints.dsDiscardMask,
+                          hints.deferDsStore);
   }
   virtual void closeRenderPass() = 0;
   virtual void closeRenderPassWithDiscard(std::uint8_t discardAspects,
-      std::uint8_t colorDiscardMask = 0u) {
+                                          std::uint8_t colorDiscardMask = 0u) {
     (void)discardAspects;
     (void)colorDiscardMask;
     closeRenderPass();
   }
   virtual bool emitImmediateClear(const D9CCommandChunkWireClear& clear,
-      std::span<const D9CRect> clearRects,
-      const std::array<core::Handle, 4>& rts, core::Handle ds,
-      const D9CViewport& viewport, const D9CRect& scissor,
-      bool scissorEnabled) = 0;
+                                  std::span<const D9CRect> clearRects,
+                                  const std::array<core::Handle, 4>& rts, core::Handle ds,
+                                  const D9CViewport& viewport, const D9CRect& scissor,
+                                  bool scissorEnabled) = 0;
   virtual std::uint64_t resolveOwningTextureId(core::Handle surfaceOrTex) const = 0;
   virtual bool resolveSurfaceIsMsaa(core::Handle surface) const {
     (void)surface;
@@ -110,23 +108,21 @@ public:
   virtual std::uint32_t resolveSampledTextureMask(const DirectEncodeState& state) {
     return state.nonNullTextureMask;
   }
-  virtual std::uint32_t resolveSampledTextureMaskForShaders(
-      core::Handle vs, core::Handle ps, std::uint32_t ffpStageMask) {
+  virtual std::uint32_t resolveSampledTextureMaskForShaders(core::Handle vs, core::Handle ps,
+                                                            std::uint32_t ffpStageMask) {
     (void)vs;
     (void)ps;
     (void)ffpStageMask;
     return 0xfffffu;
   }
   virtual PendingClearEligibilityInput resolveAttachmentClearFacts(
-      const std::array<core::Handle, 4>& rts, core::Handle ds,
-      std::uint32_t clearFlags, const D9CViewport& viewport,
-      const D9CRect& scissor, bool scissorEnabled) const = 0;
-  virtual void prefetchLookaheadShaders(
-      std::span<const std::byte> currentSlab,
-      std::span<const DirectWireHandleRef> currentHandles,
-      std::uint32_t currentRecordCount,
-      const DirectEncodeState& currentState,
-      std::span<const ChunkLookaheadView> lookaheadChunks) {
+      const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t clearFlags,
+      const D9CViewport& viewport, const D9CRect& scissor, bool scissorEnabled) const = 0;
+  virtual void prefetchLookaheadShaders(std::span<const std::byte> currentSlab,
+                                        std::span<const DirectWireHandleRef> currentHandles,
+                                        std::uint32_t currentRecordCount,
+                                        const DirectEncodeState& currentState,
+                                        std::span<const ChunkLookaheadView> lookaheadChunks) {
     (void)currentSlab;
     (void)currentHandles;
     (void)currentRecordCount;
@@ -137,33 +133,29 @@ public:
   // T09: draw/constant/binding adapter. Apply state deltas before this call;
   // consume stateDirty | encoderDirty, clearing only successfully bound domains.
   // Versioned buffers use captured snapshots, never mutable current backings.
-  virtual void applyInStreamBufferOverrides(
-      std::span<const DirectBufferUploadOverride> overrides,
-      DirectEncodeState& state) {
+  virtual void applyInStreamBufferOverrides(std::span<const DirectBufferUploadOverride> overrides,
+                                            DirectEncodeState& state) {
     (void)overrides;
     (void)state;
   }
-  virtual bool flushDirtyBindingsAndDraw(DirectEncodeState& state,
-      std::uint32_t recordType,
-      const D9CCommandChunkWireDrawHeader& drawHeader,
-      std::span<const DirectWireHandleRef> resolvedHandles,
-      std::span<const DirectWireBufferSnapshot> bufferSnapshots,
-      std::span<const std::byte> upVertexBytes,
-      std::span<const std::byte> upIndexBytes) = 0;
+  virtual bool flushDirtyBindingsAndDraw(DirectEncodeState& state, std::uint32_t recordType,
+                                         const D9CCommandChunkWireDrawHeader& drawHeader,
+                                         std::span<const DirectWireHandleRef> resolvedHandles,
+                                         std::span<const DirectWireBufferSnapshot> bufferSnapshots,
+                                         std::span<const std::byte> upVertexBytes,
+                                         std::span<const std::byte> upIndexBytes) = 0;
 
   // T10: non-draw adapters. Payload spans cover the entire record payload;
   // resolved handles retain the wire handle table's indexing. Surface ops are
   // STRETCH_RECT, COLOR_FILL, UPDATE_TEXTURE, UPDATE_SURFACE,
   // RESZ_DEPTH_RESOLVE, and GENERATE_MIPMAPS.
-  virtual bool emitSurfaceOp(std::uint32_t recordType,
-      std::span<const std::byte> payload,
-      std::span<const DirectWireHandleRef> resolvedHandles) = 0;
+  virtual bool emitSurfaceOp(std::uint32_t recordType, std::span<const std::byte> payload,
+                             std::span<const DirectWireHandleRef> resolvedHandles) = 0;
   virtual bool emitQueryIssue(std::span<const std::byte> payload,
-      std::span<const DirectWireHandleRef> resolvedHandles,
-      std::uint64_t chunkSeqId) = 0;
+                              std::span<const DirectWireHandleRef> resolvedHandles,
+                              std::uint64_t chunkSeqId) = 0;
   virtual InPassQueryResult tryEmitInPassQueryIssue(
-      std::span<const std::byte> payload,
-      std::span<const DirectWireHandleRef> resolvedHandles,
+      std::span<const std::byte> payload, std::span<const DirectWireHandleRef> resolvedHandles,
       std::uint64_t chunkSeqId) {
     (void)payload;
     (void)resolvedHandles;
@@ -171,12 +163,12 @@ public:
     return InPassQueryResult::NeedsPassClose;
   }
   virtual bool emitReadback(std::span<const std::byte> payload,
-      std::span<const DirectWireHandleRef> resolvedHandles) = 0;
+                            std::span<const DirectWireHandleRef> resolvedHandles) = 0;
   virtual bool emitPresentTail(std::span<const std::byte> payload,
-      std::span<const DirectWireHandleRef> resolvedHandles,
-      std::uint64_t chunkSeqId, std::uint64_t presentOrdinal) = 0;
-  virtual void notifyPresentDiscard(core::Handle autoDepthStencil,
-      bool discardBackbuffer, bool discardDepthStencil) {
+                               std::span<const DirectWireHandleRef> resolvedHandles,
+                               std::uint64_t chunkSeqId, std::uint64_t presentOrdinal) = 0;
+  virtual void notifyPresentDiscard(core::Handle autoDepthStencil, bool discardBackbuffer,
+                                    bool discardDepthStencil) {
     (void)autoDepthStencil;
     (void)discardBackbuffer;
     (void)discardDepthStencil;
@@ -184,8 +176,8 @@ public:
 
   // T11: sub-CB lifecycle. Only isTail may publish successful sequence/Present
   // completion; prefix commits carry no completion waterline/frame-token effect.
-  virtual bool commitSubCommandBuffer(bool isTail, std::uint64_t chunkSeqId,
-      bool hasPresent, std::uint64_t presentOrdinal) = 0;
+  virtual bool commitSubCommandBuffer(bool isTail, std::uint64_t chunkSeqId, bool hasPresent,
+                                      std::uint64_t presentOrdinal) = 0;
   // True only after a same-queue fence drains committed work (including earlier
   // chunks). Failure does not authorize lease release or successful completion.
   virtual bool drainCommittedPrefixFence() = 0;
@@ -196,8 +188,8 @@ public:
 // quiescence; it is not a render-pass close or a completion-retirement operation.
 class DirectMetalEncoder {
 public:
-  DirectEncodeChunkResult encodeWireChunk(ValidatedWireChunk& chunk,
-      DirectMetalBackendOps& ops, const DirectEncodeChunkOptions& options);
+  DirectEncodeChunkResult encodeWireChunk(ValidatedWireChunk& chunk, DirectMetalBackendOps& ops,
+                                          const DirectEncodeChunkOptions& options);
 
   bool finishDeferredPass(DirectMetalBackendOps& ops);
   void noteExternalRenderPassClosed() noexcept;
@@ -220,4 +212,4 @@ private:
 // or Metal linkage. Queue lifetime must exceed that of the returned sink.
 std::unique_ptr<DirectMetalBackendOps> createMetalDirectBackendOps(dxmt9::CommandQueue& queue);
 
-} // namespace dxmt9::direct_wire
+}  // namespace dxmt9::direct_wire

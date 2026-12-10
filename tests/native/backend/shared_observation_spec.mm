@@ -23,11 +23,26 @@ static std::atomic<unsigned> liveSources{0};
 - (NSData*)resolveCounterRange:(NSRange)range;
 @end
 @implementation CountingGpuSource
-- (id)init { self = [super init]; if (self) ++liveSources; return self; }
-- (void)dealloc { --liveSources; [super dealloc]; }
-- (double)GPUStartTime { ++startReads; return 1.0; }
-- (double)GPUEndTime { ++endReads; return 2.0; }
-- (NSUInteger)sampleCount { return 4; }
+- (id)init {
+  self = [super init];
+  if (self) ++liveSources;
+  return self;
+}
+- (void)dealloc {
+  --liveSources;
+  [super dealloc];
+}
+- (double)GPUStartTime {
+  ++startReads;
+  return 1.0;
+}
+- (double)GPUEndTime {
+  ++endReads;
+  return 2.0;
+}
+- (NSUInteger)sampleCount {
+  return 4;
+}
 - (NSData*)resolveCounterRange:(NSRange)range {
   ++resolves;
   assert(range.length == 2 && range.location < 4);
@@ -50,17 +65,19 @@ void concurrentSources() {
   assert(!hasCounterSource(counterHandle));
   assert(prepareCounterSource(counterHandle));
   std::vector<std::thread> consumers;
-  for (int i = 0; i != 8; ++i) consumers.emplace_back([&] {
-    @autoreleasepool {
-      for (int j = 0; j != 20; ++j) {
-        const auto time = commandBufferEndpoints(cbHandle);
-        assert(time.begin == 1000000000 && time.end == 2000000000);
-        const auto pair = counterPairEndpoints(counterHandle, 0);
-        assert(pair.begin == 100 && pair.end == 200);
+  for (int i = 0; i != 8; ++i)
+    consumers.emplace_back([&] {
+      @autoreleasepool {
+        for (int j = 0; j != 20; ++j) {
+          const auto time = commandBufferEndpoints(cbHandle);
+          assert(time.begin == 1000000000 && time.end == 2000000000);
+          const auto pair = counterPairEndpoints(counterHandle, 0);
+          assert(pair.begin == 100 && pair.end == 200);
+        }
       }
-    }
-  });
-  for (auto& consumer : consumers) consumer.join();
+    });
+  for (auto& consumer : consumers)
+    consumer.join();
   assert(cb->startReads == 2 && cb->endReads == 2);
   assert(counter->resolves == 1);
   assert(!counterPairEndpoints(counterHandle, 1).valid());
@@ -69,13 +86,13 @@ void concurrentSources() {
   assert(!counterPairEndpoints(counterHandle, 2).valid());
   counter->missing = false;
   assert(!counterPairEndpoints(counterHandle, 2).valid());
-  assert(counter->resolves == 2); // Missing is immutable, never silently retried.
+  assert(counter->resolves == 2);  // Missing is immutable, never silently retried.
   [cb release];
   [counter release];
   auto* fresh = [[CountingGpuSource alloc] init];
   assert(prepareCounterSource((obj_handle_t)fresh));
   assert(counterPairEndpoints((obj_handle_t)fresh, 2).valid());
-  assert(fresh->resolves == 1); // A new object never inherits cached evidence.
+  assert(fresh->resolves == 1);  // A new object never inherits cached evidence.
   [fresh release];
   assert(liveSources == 0);
 }
@@ -88,13 +105,15 @@ void boundedPublication() {
   records.writable(unpublished) = {42, 84};
   assert(!records.read(unpublished));
   std::vector<std::thread> writers;
-  for (unsigned i = 0; i != 40; ++i) writers.emplace_back([&, i] {
-    const auto index = records.reserve();
-    if (index >= 32) return;
-    records.writable(index) = {i, i * 2};
-    records.publish(index);
-  });
-  for (auto& writer : writers) writer.join();
+  for (unsigned i = 0; i != 40; ++i)
+    writers.emplace_back([&, i] {
+      const auto index = records.reserve();
+      if (index >= 32) return;
+      records.writable(index) = {i, i * 2};
+      records.publish(index);
+    });
+  for (auto& writer : writers)
+    writer.join();
   assert(records.size() == 41 && !records.read(32));
   assert(!records.read(unpublished));
   records.publish(unpublished);
@@ -140,9 +159,11 @@ void metalSharedStage() {
   assert(liveSources == 1 && !retained.canRetire());
   auto wrongWork = work;
   ++wrongWork.deviceGeneration;
-  assert(!retained.resolve(retainedTicket.ticket, {wrongWork, CommandBufferStatus::Failed, true}, failed));
+  assert(!retained.resolve(retainedTicket.ticket, {wrongWork, CommandBufferStatus::Failed, true},
+                           failed));
   assert(liveSources == 1);
-  assert(retained.resolve(retainedTicket.ticket, {work, CommandBufferStatus::Failed, true}, failed));
+  assert(
+      retained.resolve(retainedTicket.ticket, {work, CommandBufferStatus::Failed, true}, failed));
   assert(liveSources == 0 && retained.canRetire());
 
   StageSampleBuffer trace;
@@ -163,8 +184,8 @@ void metalSharedStage() {
   csbDesc.storageMode = MTLStorageModeShared;
   csbDesc.sampleCount = 4;
   NSError* csbError = nil;
-  id<MTLCounterSampleBuffer> legacy =
-      [metal newCounterSampleBufferWithDescriptor:csbDesc error:&csbError];
+  id<MTLCounterSampleBuffer> legacy = [metal newCounterSampleBufferWithDescriptor:csbDesc
+                                                                            error:&csbError];
   [csbDesc release];
   assert(legacy && !csbError);
   const obj_handle_t legacyHandle = (obj_handle_t)(__bridge void*)legacy;
@@ -179,7 +200,9 @@ void metalSharedStage() {
   id<MTLCommandQueue> queue = [metal newCommandQueue];
   id<MTLCommandBuffer> cb = [queue commandBuffer];
   auto* td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
-      width:16 height:16 mipmapped:NO];
+                                                                width:16
+                                                               height:16
+                                                            mipmapped:NO];
   td.usage = MTLTextureUsageRenderTarget;
   id<MTLTexture> texture = [metal newTextureWithDescriptor:td];
   auto* pass = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -194,17 +217,21 @@ void metalSharedStage() {
   id<MTLRenderCommandEncoder> encoder = [cb renderCommandEncoderWithDescriptor:pass];
   assert(encoder);
   NSError* error = nil;
-  id<MTLLibrary> library = [metal newLibraryWithSource:
-      @"#include <metal_stdlib>\nusing namespace metal;\n"
-       "vertex float4 v(uint i [[vertex_id]]) { float2 p[3] = {float2(-1,-1),float2(3,-1),float2(-1,3)}; return float4(p[i],0,1); }\n"
-       "fragment float4 f() { return float4(1,0,0,1); }"
-      options:nil error:&error];
+  id<MTLLibrary> library =
+      [metal newLibraryWithSource:
+                 @"#include <metal_stdlib>\nusing namespace metal;\n"
+                  "vertex float4 v(uint i [[vertex_id]]) { float2 p[3] = "
+                  "{float2(-1,-1),float2(3,-1),float2(-1,3)}; return float4(p[i],0,1); }\n"
+                  "fragment float4 f() { return float4(1,0,0,1); }"
+                          options:nil
+                            error:&error];
   assert(library && !error);
   auto* pipelineDesc = [[MTLRenderPipelineDescriptor alloc] init];
   pipelineDesc.vertexFunction = [library newFunctionWithName:@"v"];
   pipelineDesc.fragmentFunction = [library newFunctionWithName:@"f"];
   pipelineDesc.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
-  id<MTLRenderPipelineState> pipeline = [metal newRenderPipelineStateWithDescriptor:pipelineDesc error:&error];
+  id<MTLRenderPipelineState> pipeline = [metal newRenderPipelineStateWithDescriptor:pipelineDesc
+                                                                              error:&error];
   assert(pipeline && !error);
   [encoder setRenderPipelineState:pipeline];
   [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
@@ -220,7 +247,7 @@ void metalSharedStage() {
   assert(!trace.resolve(shared.ticket, {work, CommandBufferStatus::Completed, false}, result));
   assert(prepareCommandBufferSource((obj_handle_t)cb));
   [cb commit];
-  [cb waitUntilCompleted]; // Test driver only; production never waits for profiling.
+  [cb waitUntilCompleted];  // Test driver only; production never waits for profiling.
   assert(cb.status == MTLCommandBufferStatusCompleted);
   const auto legacyResult = counterPairEndpoints(legacyHandle, 0);
   assert(legacyResult.valid());

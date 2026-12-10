@@ -25,49 +25,40 @@ uint64_t nativeThreadId() noexcept {
 uint64_t hostClockResolutionNs() noexcept {
   static const uint64_t resolution = []() noexcept {
     mach_timebase_info_data_t scale{};
-    if (mach_timebase_info(&scale) != KERN_SUCCESS || scale.denom == 0u)
-      return 0u;
-    return scale.numer / scale.denom +
-        (scale.numer % scale.denom != 0u);
+    if (mach_timebase_info(&scale) != KERN_SUCCESS || scale.denom == 0u) return 0u;
+    return scale.numer / scale.denom + (scale.numer % scale.denom != 0u);
   }();
   return resolution;
 }
 
-void initializeReceipt(D9CTraceBatchReceipt* receipt,
-                       uint32_t status) noexcept {
+void initializeReceipt(D9CTraceBatchReceipt* receipt, uint32_t status) noexcept {
   *receipt = {};
   receipt->structSize = static_cast<uint32_t>(sizeof(*receipt));
   receipt->version = D9C_TRACE_BATCH_VERSION;
   receipt->status = status;
 }
 
-bool mapPointBracket(const D9CTraceBatchEvent& source, uint64_t qpcFrequency,
-                     uint64_t endpoint,
-                     uint64_t* hostNs, uint64_t* uncertaintyNs,
-                     double* scale, double* offset) noexcept {
-  if (!hostNs || !uncertaintyNs || !scale || !offset ||
-      source.hostBeforeNs == 0u || source.hostAfterNs < source.hostBeforeNs ||
-      source.hostResolutionNs == 0u || qpcFrequency == 0u || endpoint > 1u)
+bool mapPointBracket(const D9CTraceBatchEvent& source, uint64_t qpcFrequency, uint64_t endpoint,
+                     uint64_t* hostNs, uint64_t* uncertaintyNs, double* scale,
+                     double* offset) noexcept {
+  if (!hostNs || !uncertaintyNs || !scale || !offset || source.hostBeforeNs == 0u ||
+      source.hostAfterNs < source.hostBeforeNs || source.hostResolutionNs == 0u ||
+      qpcFrequency == 0u || endpoint > 1u)
     return false;
   if (!dxmt9PeTracePointUncertainty(source.hostBeforeNs, source.hostAfterNs,
-                                   source.hostResolutionNs, qpcFrequency,
-                                   uncertaintyNs))
+                                    source.hostResolutionNs, qpcFrequency, uncertaintyNs))
     return false;
-  const uint64_t midpoint = source.hostBeforeNs +
-      (source.hostAfterNs - source.hostBeforeNs) / 2u;
+  const uint64_t midpoint = source.hostBeforeNs + (source.hostAfterNs - source.hostBeforeNs) / 2u;
   if (midpoint == 0u) return false;
   *hostNs = midpoint;
-  *scale = static_cast<double>(kHostMonotonicClockFrequency) /
-      static_cast<double>(qpcFrequency);
-  *offset = static_cast<double>(midpoint) -
-      static_cast<double>(source.qpcTicks) * *scale;
+  *scale = static_cast<double>(kHostMonotonicClockFrequency) / static_cast<double>(qpcFrequency);
+  *offset = static_cast<double>(midpoint) - static_cast<double>(source.qpcTicks) * *scale;
   return true;
 }
 
 }  // namespace
 
-extern "C" int32_t dxmt9c_trace_clock_probe(
-    D9CDevice*, D9CTraceClockProbe* outProbe) {
+extern "C" int32_t dxmt9c_trace_clock_probe(D9CDevice*, D9CTraceClockProbe* outProbe) {
   if (!outProbe) return 1;
   *outProbe = {};
   outProbe->structSize = static_cast<uint32_t>(sizeof(*outProbe));
@@ -93,14 +84,12 @@ extern "C" int32_t dxmt9c_trace_clock_probe(
   return 0;
 }
 
-extern "C" int32_t dxmt9c_device_trace_batch(
-    D9CDevice*, const D9CTraceBatch* batch,
-    D9CTraceBatchReceipt* outReceipt) {
+extern "C" int32_t dxmt9c_device_trace_batch(D9CDevice*, const D9CTraceBatch* batch,
+                                             D9CTraceBatchReceipt* outReceipt) {
   if (!outReceipt) return 1;
   initializeReceipt(outReceipt, D9C_TRACE_RECEIPT_REJECTED);
   if (dxmt9c_trace_batch_validate(batch) != 0u) return 2;
-  const uint64_t capturedGeneration =
-      dxmt9::tracing::capture_generation();
+  const uint64_t capturedGeneration = dxmt9::tracing::capture_generation();
   if (capturedGeneration == 0u) {
     outReceipt->status = D9C_TRACE_RECEIPT_DISABLED;
     return 0;
@@ -138,12 +127,9 @@ extern "C" int32_t dxmt9c_device_trace_batch(
     event.source_clock_id = D9C_TRACE_CLOCK_QPC;
     uint64_t alignedNs = 0u;
     uint64_t uncertaintyNs = 0u;
-    if (dxmt9PeTraceCalibrationId(source.sourceOrder, i,
-                                    &event.calibration_id) &&
-        mapPointBracket(source, batch->qpcFrequency, i,
-                        &alignedNs, &uncertaintyNs,
-                        &event.calibration_scale,
-                        &event.calibration_offset)) {
+    if (dxmt9PeTraceCalibrationId(source.sourceOrder, i, &event.calibration_id) &&
+        mapPointBracket(source, batch->qpcFrequency, i, &alignedNs, &uncertaintyNs,
+                        &event.calibration_scale, &event.calibration_offset)) {
       event.timestamp_ns = alignedNs;
       event.clock_id = kHostMonotonicClockId;
       event.uncertainty_ns = uncertaintyNs;
@@ -157,22 +143,18 @@ extern "C" int32_t dxmt9c_device_trace_batch(
     } else {
       event.calibration_id = 0u;
     }
-    event.event_id = static_cast<uint16_t>(
-        source.eventKind == D9C_TRACE_EVENT_SCOPE_BEGIN
-            ? dxmt9::tracing::EventId::PeChunkCommitBegin
-            : dxmt9::tracing::EventId::PeChunkCommitEnd);
+    event.event_id = static_cast<uint16_t>(source.eventKind == D9C_TRACE_EVENT_SCOPE_BEGIN
+                                               ? dxmt9::tracing::EventId::PeChunkCommitBegin
+                                               : dxmt9::tracing::EventId::PeChunkCommitEnd);
     event.category = static_cast<uint8_t>(dxmt9::tracing::Category::Pe);
-    event.phase = static_cast<uint8_t>(
-        source.eventKind == D9C_TRACE_EVENT_SCOPE_BEGIN
-            ? dxmt9::tracing::Phase::Begin
-            : dxmt9::tracing::Phase::End);
+    event.phase = static_cast<uint8_t>(source.eventKind == D9C_TRACE_EVENT_SCOPE_BEGIN
+                                           ? dxmt9::tracing::Phase::Begin
+                                           : dxmt9::tracing::Phase::End);
   }
   const bool emitted = dxmt9::tracing::emit_batch_captured(
-      std::span<const dxmt9::tracing::TraceEvent>(events.data(),
-                                                  batch->eventCount),
+      std::span<const dxmt9::tracing::TraceEvent>(events.data(), batch->eventCount),
       batch->sessionGeneration, batch->droppedBatchCount);
-  outReceipt->status = emitted ? D9C_TRACE_RECEIPT_ACCEPTED
-                               : D9C_TRACE_RECEIPT_DROPPED;
+  outReceipt->status = emitted ? D9C_TRACE_RECEIPT_ACCEPTED : D9C_TRACE_RECEIPT_DROPPED;
   outReceipt->nativeThreadId = nativeTid;
   outReceipt->hostClockId = kHostMonotonicClockId;
   outReceipt->hostMonotonicNs = dxmt9::tracing::now_ns();
@@ -181,14 +163,13 @@ extern "C" int32_t dxmt9c_device_trace_batch(
   return 0;
 }
 
-extern "C" int32_t dxmt9c_device_diagnostic_report(
-    D9CDevice*, const D9CDiagnosticReport* report) {
+extern "C" int32_t dxmt9c_device_diagnostic_report(D9CDevice*, const D9CDiagnosticReport* report) {
   if (dxmt9c_diagnostic_report_validate(report)) return 2;
   using namespace dxmt9;
   const auto generation = tracing::capture_generation();
-  if (!generation)
-    return report->encoding == D9C_DIAGNOSTIC_ENCODING_U64_LE ? 4 : 0;
-  if (generation != report->sessionGeneration || nativeThreadId() != report->nativeThreadId) return 3;
+  if (!generation) return report->encoding == D9C_DIAGNOSTIC_ENCODING_U64_LE ? 4 : 0;
+  if (generation != report->sessionGeneration || nativeThreadId() != report->nativeThreadId)
+    return 3;
   observations::DiagnosticContext context;
   context.generation = generation;
   context.record = report->sourceOrder;
@@ -231,5 +212,8 @@ extern "C" int32_t dxmt9c_device_diagnostic_report(
     (void)tracing::emit_batch_captured({&invalid, 1}, generation, report->droppedReports);
   }
   return observations::report(observations::Source::PeReport, report->schema,
-      {report->payload, report->length}, context, report->truncated, &identity, true) ? 0 : 4;
+                              {report->payload, report->length}, context, report->truncated,
+                              &identity, true)
+             ? 0
+             : 4;
 }

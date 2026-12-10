@@ -27,18 +27,15 @@ void check(bool condition, std::string_view message) {
 }
 
 void testUnsetIsFalse() {
-  check(::dxmt9::resolveDisableVsync(nullptr) == false,
-        "unset env (nullptr) keeps vsync enabled");
+  check(::dxmt9::resolveDisableVsync(nullptr) == false, "unset env (nullptr) keeps vsync enabled");
 }
 
 void testEmptyIsFalse() {
-  check(::dxmt9::resolveDisableVsync("") == false,
-        "empty-string env keeps vsync enabled");
+  check(::dxmt9::resolveDisableVsync("") == false, "empty-string env keeps vsync enabled");
 }
 
 void testLiteralZeroIsFalse() {
-  check(::dxmt9::resolveDisableVsync("0") == false,
-        "DXMT9_DISABLE_VSYNC=0 keeps vsync enabled");
+  check(::dxmt9::resolveDisableVsync("0") == false, "DXMT9_DISABLE_VSYNC=0 keeps vsync enabled");
 }
 
 void testZeroPrefixedStringIsFalse() {
@@ -49,18 +46,15 @@ void testZeroPrefixedStringIsFalse() {
 }
 
 void testLiteralOneIsTrue() {
-  check(::dxmt9::resolveDisableVsync("1") == true,
-        "DXMT9_DISABLE_VSYNC=1 disables vsync");
+  check(::dxmt9::resolveDisableVsync("1") == true, "DXMT9_DISABLE_VSYNC=1 disables vsync");
 }
 
 void testYesIsTrue() {
-  check(::dxmt9::resolveDisableVsync("yes") == true,
-        "DXMT9_DISABLE_VSYNC=yes disables vsync");
+  check(::dxmt9::resolveDisableVsync("yes") == true, "DXMT9_DISABLE_VSYNC=yes disables vsync");
 }
 
 void testNonZeroDigitIsTrue() {
-  check(::dxmt9::resolveDisableVsync("2") == true,
-        "DXMT9_DISABLE_VSYNC=2 disables vsync");
+  check(::dxmt9::resolveDisableVsync("2") == true, "DXMT9_DISABLE_VSYNC=2 disables vsync");
 }
 
 void testArbitraryStringIsTrue() {

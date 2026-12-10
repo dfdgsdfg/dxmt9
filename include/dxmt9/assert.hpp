@@ -14,11 +14,11 @@ namespace dxmt9::core::detail {
 }  // namespace dxmt9::core::detail
 
 #ifndef NDEBUG
-#define DXMT_ASSERT(expr)                                                             \
-  do {                                                                                \
-    if (!(expr)) {                                                                    \
-      ::dxmt9::core::detail::assertFail(#expr, __FILE__, __LINE__, __func__);         \
-    }                                                                                 \
+#define DXMT_ASSERT(expr)                                                     \
+  do {                                                                        \
+    if (!(expr)) {                                                            \
+      ::dxmt9::core::detail::assertFail(#expr, __FILE__, __LINE__, __func__); \
+    }                                                                         \
   } while (false)
 #else
 #define DXMT_ASSERT(expr) ((void)0)

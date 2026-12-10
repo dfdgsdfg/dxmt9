@@ -38,7 +38,9 @@ SourceStorage* source(id owner, bool counterBuffer) noexcept {
         value->pairs.reset(new (std::nothrow) EndpointCell[value->pairCount]);
         if (!value->pairs) return nullptr;
       }
-      SourceBlock newBlock = ^SourceStorage* { return value.get(); };
+      SourceBlock newBlock = ^SourceStorage* {
+        return value.get();
+      };
       objc_setAssociatedObject(owner, &sourceKey, newBlock, OBJC_ASSOCIATION_COPY_NONATOMIC);
       sourcesInstalled.store(true, std::memory_order_release);
       return value.get();
@@ -80,8 +82,7 @@ GpuEndpoints commandBufferEndpoints(obj_handle_t handle) noexcept {
   return storage ? storage->commandBuffer.read(acquire) : acquire();
 }
 
-GpuEndpoints counterPairEndpoints(obj_handle_t handle,
-                                   std::uint32_t firstIndex) noexcept {
+GpuEndpoints counterPairEndpoints(obj_handle_t handle, std::uint32_t firstIndex) noexcept {
   if (!handle || (firstIndex & 1u)) return {};
   auto* storage = existing(handle);
   if (!storage || firstIndex / 2 >= storage->pairCount) return {};
@@ -91,8 +92,7 @@ GpuEndpoints counterPairEndpoints(obj_handle_t handle,
       id<MTLCounterSampleBuffer> buf = (__bridge id<MTLCounterSampleBuffer>)(void*)handle;
       NSData* data = [buf resolveCounterRange:NSMakeRange(firstIndex, 2)];
       if (data && [data length] >= 2u * sizeof(MTLCounterResultTimestamp)) {
-        const auto* timestamps =
-            reinterpret_cast<const MTLCounterResultTimestamp*>([data bytes]);
+        const auto* timestamps = reinterpret_cast<const MTLCounterResultTimestamp*>([data bytes]);
         values[0] = timestamps[0].timestamp;
         values[1] = timestamps[1].timestamp;
       }

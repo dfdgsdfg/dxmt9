@@ -21,10 +21,10 @@
 #include <optional>
 #include <string_view>
 
-using dxmt9::uniform::DirtyBit;
-using dxmt9::uniform::DirtyState;
 using dxmt9::uniform::DirectCbufPayloadCounts;
 using dxmt9::uniform::DirectCbufPayloadSourceHashes;
+using dxmt9::uniform::DirtyBit;
+using dxmt9::uniform::DirtyState;
 using dxmt9::uniform::DrawBindingAbi;
 using dxmt9::uniform::DrawBindingHotStateIdentity;
 using dxmt9::uniform::DrawBindingPath;
@@ -43,8 +43,7 @@ void check(bool condition, std::string_view message) {
 template <typename T, typename U>
 void checkEq(const T& actual, const U& expected, std::string_view message) {
   if (!(actual == expected)) {
-    std::cerr << "FAIL: " << message
-              << " actual=" << static_cast<std::uint64_t>(actual)
+    std::cerr << "FAIL: " << message << " actual=" << static_cast<std::uint64_t>(actual)
               << " expected=" << static_cast<std::uint64_t>(expected) << '\n';
     std::exit(1);
   }
@@ -69,20 +68,16 @@ void testBitmaskGranularity() {
   checkEq(bitValue(DirtyBit::FfpPsFog), 1u << 9, "FfpPsFog == 1<<9");
   checkEq(bitValue(DirtyBit::FfpPsAlpha), 1u << 10, "FfpPsAlpha == 1<<10");
   checkEq(bitValue(DirtyBit::FfpPsTexFactor), 1u << 11, "FfpPsTexFactor == 1<<11");
-  checkEq(bitValue(DirtyBit::FfpPsTssConstant), 1u << 12,
-          "FfpPsTssConstant == 1<<12");
+  checkEq(bitValue(DirtyBit::FfpPsTssConstant), 1u << 12, "FfpPsTssConstant == 1<<12");
 
   // All thirteen bits should be distinct and pack into the low 13 bits of u16.
-  const std::uint16_t allBits = bitValue(DirtyBit::VsF) | bitValue(DirtyBit::VsI) |
-                                bitValue(DirtyBit::VsB) | bitValue(DirtyBit::PsF) |
-                                bitValue(DirtyBit::PsI) | bitValue(DirtyBit::PsB) |
-                                bitValue(DirtyBit::FfpVsTransforms) |
-                                bitValue(DirtyBit::FfpVsClip) |
-                                bitValue(DirtyBit::FfpVsViewport) |
-                                bitValue(DirtyBit::FfpPsFog) |
-                                bitValue(DirtyBit::FfpPsAlpha) |
-                                bitValue(DirtyBit::FfpPsTexFactor) |
-                                bitValue(DirtyBit::FfpPsTssConstant);
+  const std::uint16_t allBits =
+      bitValue(DirtyBit::VsF) | bitValue(DirtyBit::VsI) | bitValue(DirtyBit::VsB) |
+      bitValue(DirtyBit::PsF) | bitValue(DirtyBit::PsI) | bitValue(DirtyBit::PsB) |
+      bitValue(DirtyBit::FfpVsTransforms) | bitValue(DirtyBit::FfpVsClip) |
+      bitValue(DirtyBit::FfpVsViewport) | bitValue(DirtyBit::FfpPsFog) |
+      bitValue(DirtyBit::FfpPsAlpha) | bitValue(DirtyBit::FfpPsTexFactor) |
+      bitValue(DirtyBit::FfpPsTssConstant);
   checkEq(allBits, static_cast<std::uint16_t>(0x1FFFu), "all 13 bits pack as 0x1FFF");
 }
 
@@ -128,8 +123,7 @@ void testApplyHelpersSetMatchingBit() {
   {
     DirtyState s{};
     dxmt9::uniform::applyClipPlaneChange(s);
-    checkEq(s.mask, bitValue(DirtyBit::FfpVsClip),
-            "applyClipPlaneChange sets only FfpVsClip");
+    checkEq(s.mask, bitValue(DirtyBit::FfpVsClip), "applyClipPlaneChange sets only FfpVsClip");
   }
   {
     DirtyState s{};
@@ -140,14 +134,12 @@ void testApplyHelpersSetMatchingBit() {
   {
     DirtyState s{};
     dxmt9::uniform::applyRenderStateFog(s);
-    checkEq(s.mask, bitValue(DirtyBit::FfpPsFog),
-            "applyRenderStateFog sets only FfpPsFog");
+    checkEq(s.mask, bitValue(DirtyBit::FfpPsFog), "applyRenderStateFog sets only FfpPsFog");
   }
   {
     DirtyState s{};
     dxmt9::uniform::applyRenderStateAlpha(s);
-    checkEq(s.mask, bitValue(DirtyBit::FfpPsAlpha),
-            "applyRenderStateAlpha sets only FfpPsAlpha");
+    checkEq(s.mask, bitValue(DirtyBit::FfpPsAlpha), "applyRenderStateAlpha sets only FfpPsAlpha");
   }
   {
     DirtyState s{};
@@ -245,8 +237,8 @@ void testClearBit() {
   dxmt9::uniform::applyConstantSetPsF(s, 0, 8);
   dxmt9::uniform::applyTransformChange(s);
 
-  const std::uint16_t before = bitValue(DirtyBit::VsF) | bitValue(DirtyBit::PsF) |
-                               bitValue(DirtyBit::FfpVsTransforms);
+  const std::uint16_t before =
+      bitValue(DirtyBit::VsF) | bitValue(DirtyBit::PsF) | bitValue(DirtyBit::FfpVsTransforms);
   checkEq(s.mask, before, "before clearBit, VsF | PsF | FfpVsTransforms set");
 
   dxmt9::uniform::clearBit(s, DirtyBit::VsF);
@@ -286,8 +278,7 @@ void testClearBitsResetsOnlyConsumedRanges() {
 void testMarkAllDirty() {
   DirtyState s{};
   dxmt9::uniform::markAllDirty(s);
-  checkEq(s.mask, static_cast<std::uint16_t>(0x1FFFu),
-          "markAllDirty sets all 13 category bits");
+  checkEq(s.mask, static_cast<std::uint16_t>(0x1FFFu), "markAllDirty sets all 13 category bits");
 
   // Every named bit must be present.
   check(dxmt9::uniform::isDirty(s, DirtyBit::VsF), "markAllDirty: VsF dirty");
@@ -298,16 +289,11 @@ void testMarkAllDirty() {
   check(dxmt9::uniform::isDirty(s, DirtyBit::PsB), "markAllDirty: PsB dirty");
   check(dxmt9::uniform::isDirty(s, DirtyBit::FfpVsTransforms),
         "markAllDirty: FfpVsTransforms dirty");
-  check(dxmt9::uniform::isDirty(s, DirtyBit::FfpVsClip),
-        "markAllDirty: FfpVsClip dirty");
-  check(dxmt9::uniform::isDirty(s, DirtyBit::FfpVsViewport),
-        "markAllDirty: FfpVsViewport dirty");
-  check(dxmt9::uniform::isDirty(s, DirtyBit::FfpPsFog),
-        "markAllDirty: FfpPsFog dirty");
-  check(dxmt9::uniform::isDirty(s, DirtyBit::FfpPsAlpha),
-        "markAllDirty: FfpPsAlpha dirty");
-  check(dxmt9::uniform::isDirty(s, DirtyBit::FfpPsTexFactor),
-        "markAllDirty: FfpPsTexFactor dirty");
+  check(dxmt9::uniform::isDirty(s, DirtyBit::FfpVsClip), "markAllDirty: FfpVsClip dirty");
+  check(dxmt9::uniform::isDirty(s, DirtyBit::FfpVsViewport), "markAllDirty: FfpVsViewport dirty");
+  check(dxmt9::uniform::isDirty(s, DirtyBit::FfpPsFog), "markAllDirty: FfpPsFog dirty");
+  check(dxmt9::uniform::isDirty(s, DirtyBit::FfpPsAlpha), "markAllDirty: FfpPsAlpha dirty");
+  check(dxmt9::uniform::isDirty(s, DirtyBit::FfpPsTexFactor), "markAllDirty: FfpPsTexFactor dirty");
   check(dxmt9::uniform::isDirty(s, DirtyBit::FfpPsTssConstant),
         "markAllDirty: FfpPsTssConstant dirty");
 }
@@ -321,8 +307,7 @@ void testIsDirtyConsistency() {
 
   dxmt9::uniform::setBit(s, DirtyBit::VsF);
   check(dxmt9::uniform::isDirty(s, DirtyBit::VsF), "after setBit: VsF dirty");
-  check(!dxmt9::uniform::isDirty(s, DirtyBit::PsF),
-        "after setBit(VsF): PsF still not dirty");
+  check(!dxmt9::uniform::isDirty(s, DirtyBit::PsF), "after setBit(VsF): PsF still not dirty");
 
   dxmt9::uniform::clearBit(s, DirtyBit::VsF);
   check(!dxmt9::uniform::isDirty(s, DirtyBit::VsF), "after clearBit: VsF not dirty");
@@ -341,14 +326,10 @@ void testShaderUsageAwareUploadPlanIsConservative() {
   usage.boolCount = 0;
 
   const auto plan = dxmt9::uniform::makeVsConstantUploadPlan(s, usage);
-  check(!plan.fullStructRequired,
-        "known non-indexed VS constants can use a range upload plan");
-  checkEq(plan.floatCount, 8u,
-          "VS upload float count covers max(dirty high-water, shader usage)");
-  checkEq(plan.intCount, 3u,
-          "VS upload int count covers shader usage when it exceeds dirty range");
-  checkEq(plan.boolCount, 1u,
-          "VS upload bool count covers dirty range when usage is lower");
+  check(!plan.fullStructRequired, "known non-indexed VS constants can use a range upload plan");
+  checkEq(plan.floatCount, 8u, "VS upload float count covers max(dirty high-water, shader usage)");
+  checkEq(plan.intCount, 3u, "VS upload int count covers shader usage when it exceeds dirty range");
+  checkEq(plan.boolCount, 1u, "VS upload bool count covers dirty range when usage is lower");
   checkEq(dxmt9::uniform::vsConstantUploadBytes(plan), 4144u,
           "VS buffer-0 prefix covers only float/int ranges (bools travel via DrawVolatile)");
 
@@ -448,73 +429,51 @@ void testDirectCbufPayloadSourceDirtyRebind() {
       .pixelInt = 7,
   };
 
-  const auto initial = dxmt9::uniform::classifyDirectCbufPayloadSourceChange(
-      false, {}, sourceA);
-  check(!initial.vertex && !initial.pixel,
-        "first payload relies on pass-initial dirty state");
+  const auto initial = dxmt9::uniform::classifyDirectCbufPayloadSourceChange(false, {}, sourceA);
+  check(!initial.vertex && !initial.pixel, "first payload relies on pass-initial dirty state");
 
   const auto unchanged =
-      dxmt9::uniform::classifyDirectCbufPayloadSourceChange(
-          true, sourceA, sourceA);
+      dxmt9::uniform::classifyDirectCbufPayloadSourceChange(true, sourceA, sourceA);
   DirtyState dirty{};
-  dxmt9::uniform::applyDirectCbufPayloadSourceChange(
-      dirty, unchanged, countsA);
+  dxmt9::uniform::applyDirectCbufPayloadSourceChange(dirty, unchanged, countsA);
   checkEq(dirty.mask, 0u, "unchanged payload source does not dirty cbufs");
 
-  const auto aToB = dxmt9::uniform::classifyDirectCbufPayloadSourceChange(
-      true, sourceA, sourceB);
-  dxmt9::uniform::applyDirectCbufPayloadSourceChange(
-      dirty, aToB, countsB);
-  checkEq(dirty.mask,
-          bitValue(DirtyBit::VsF) | bitValue(DirtyBit::VsB) |
-              bitValue(DirtyBit::PsI),
+  const auto aToB = dxmt9::uniform::classifyDirectCbufPayloadSourceChange(true, sourceA, sourceB);
+  dxmt9::uniform::applyDirectCbufPayloadSourceChange(dirty, aToB, countsB);
+  checkEq(dirty.mask, bitValue(DirtyBit::VsF) | bitValue(DirtyBit::VsB) | bitValue(DirtyBit::PsI),
           "A to B dirties only B's live VS/PS categories");
   checkEq(dirty.maxChangedVsF, 5u, "A to B uses B VS float range");
   checkEq(dirty.maxChangedVsB, 6u, "A to B uses B VS bool range");
   checkEq(dirty.maxChangedPsI, 7u, "A to B uses B PS int range");
 
-  dxmt9::uniform::clearBits(
-      dirty, dxmt9::uniform::kVsAny | dxmt9::uniform::kPsAny);
-  const auto bToA = dxmt9::uniform::classifyDirectCbufPayloadSourceChange(
-      true, sourceB, sourceA);
-  dxmt9::uniform::applyDirectCbufPayloadSourceChange(
-      dirty, bToA, countsA);
+  dxmt9::uniform::clearBits(dirty, dxmt9::uniform::kVsAny | dxmt9::uniform::kPsAny);
+  const auto bToA = dxmt9::uniform::classifyDirectCbufPayloadSourceChange(true, sourceB, sourceA);
+  dxmt9::uniform::applyDirectCbufPayloadSourceChange(dirty, bToA, countsA);
   checkEq(dirty.mask,
-          bitValue(DirtyBit::VsF) | bitValue(DirtyBit::VsI) |
-              bitValue(DirtyBit::PsF) | bitValue(DirtyBit::PsB),
+          bitValue(DirtyBit::VsF) | bitValue(DirtyBit::VsI) | bitValue(DirtyBit::PsF) |
+              bitValue(DirtyBit::PsB),
           "B to A re-dirties A instead of treating its old binding as current");
   checkEq(dirty.maxChangedVsF, 2u, "B to A restores A VS float range");
   checkEq(dirty.maxChangedVsI, 1u, "B to A restores A VS int range");
   checkEq(dirty.maxChangedPsF, 3u, "B to A restores A PS float range");
   checkEq(dirty.maxChangedPsB, 4u, "B to A restores A PS bool range");
 
-  dxmt9::uniform::clearBits(
-      dirty, dxmt9::uniform::kVsAny | dxmt9::uniform::kPsAny);
-  const auto aToEmpty =
-      dxmt9::uniform::classifyDirectCbufPayloadSourceChange(
-          true, sourceA, {});
-  dxmt9::uniform::applyDirectCbufPayloadSourceChange(
-      dirty, aToEmpty, {});
-  checkEq(dirty.mask,
-          bitValue(DirtyBit::VsF) | bitValue(DirtyBit::PsF),
+  dxmt9::uniform::clearBits(dirty, dxmt9::uniform::kVsAny | dxmt9::uniform::kPsAny);
+  const auto aToEmpty = dxmt9::uniform::classifyDirectCbufPayloadSourceChange(true, sourceA, {});
+  dxmt9::uniform::applyDirectCbufPayloadSourceChange(dirty, aToEmpty, {});
+  checkEq(dirty.mask, bitValue(DirtyBit::VsF) | bitValue(DirtyBit::PsF),
           "empty payload source keeps sentinel dirty bits for minimum slabs");
-  checkEq(dirty.maxChangedVsF, 0u,
-          "empty VS payload does not invent a live register range");
-  checkEq(dirty.maxChangedPsF, 0u,
-          "empty PS payload does not invent a live register range");
+  checkEq(dirty.maxChangedVsF, 0u, "empty VS payload does not invent a live register range");
+  checkEq(dirty.maxChangedPsF, 0u, "empty PS payload does not invent a live register range");
 
-  dxmt9::uniform::clearBits(
-      dirty, dxmt9::uniform::kVsAny | dxmt9::uniform::kPsAny);
-  const auto vertexOnly =
-      dxmt9::uniform::classifyDirectCbufPayloadSourceChange(
-          true,
-          sourceA,
-          DirectCbufPayloadSourceHashes{
-              .vertexConstants = sourceB.vertexConstants,
-              .pixelConstants = sourceA.pixelConstants,
-          });
-  dxmt9::uniform::applyDirectCbufPayloadSourceChange(
-      dirty, vertexOnly, countsB);
+  dxmt9::uniform::clearBits(dirty, dxmt9::uniform::kVsAny | dxmt9::uniform::kPsAny);
+  const auto vertexOnly = dxmt9::uniform::classifyDirectCbufPayloadSourceChange(
+      true, sourceA,
+      DirectCbufPayloadSourceHashes{
+          .vertexConstants = sourceB.vertexConstants,
+          .pixelConstants = sourceA.pixelConstants,
+      });
+  dxmt9::uniform::applyDirectCbufPayloadSourceChange(dirty, vertexOnly, countsB);
   check(dxmt9::uniform::anyDirty(dirty, dxmt9::uniform::kVsAny),
         "vertex-only source change dirties VS");
   check(!dxmt9::uniform::anyDirty(dirty, dxmt9::uniform::kPsAny),
@@ -547,42 +506,33 @@ void testDrawBindingTransitionTruthTable() {
   DirtyState child0{};
   DirtyState child1{};
   auto first = dxmt9::uniform::planDrawBindingTransition(
-      false, {}, a, DrawBindingAbi::Stage2DirectCbuf,
-      DrawBindingPath::Direct);
-  check(first.psoBindingAbiCompatible,
-        "Stage 2b PSO matches direct child binding");
-  check(!first.constantSourceChange.vertex &&
-            !first.constantSourceChange.pixel &&
+      false, {}, a, DrawBindingAbi::Stage2DirectCbuf, DrawBindingPath::Direct);
+  check(first.psoBindingAbiCompatible, "Stage 2b PSO matches direct child binding");
+  check(!first.constantSourceChange.vertex && !first.constantSourceChange.pixel &&
             !first.fixedFunctionChanged,
         "first draw relies on the child-open all-dirty transition");
 
   const auto same = dxmt9::uniform::planDrawBindingTransition(
-      true, a, a, DrawBindingAbi::Stage2DirectCbuf,
-      DrawBindingPath::Direct);
+      true, a, a, DrawBindingAbi::Stage2DirectCbuf, DrawBindingPath::Direct);
   check(dxmt9::uniform::applyDrawBindingTransition(child0, same, counts),
         "Stage 2b direct-cbuf PSO is direct-binding ABI compatible");
   checkEq(child0.mask, 0u, "A to A does not create dirty work");
 
   const auto aToB = dxmt9::uniform::planDrawBindingTransition(
-      true, a, b, DrawBindingAbi::Stage2DirectCbuf,
-      DrawBindingPath::Direct);
+      true, a, b, DrawBindingAbi::Stage2DirectCbuf, DrawBindingPath::Direct);
   check(dxmt9::uniform::applyDrawBindingTransition(child0, aToB, counts),
         "A to B transition applies");
-  check(dxmt9::uniform::anyDirty(child0, dxmt9::uniform::kVsAny),
-        "A to B dirties VS constants");
-  check(dxmt9::uniform::anyDirty(child0, dxmt9::uniform::kPsAny),
-        "A to B dirties PS constants");
+  check(dxmt9::uniform::anyDirty(child0, dxmt9::uniform::kVsAny), "A to B dirties VS constants");
+  check(dxmt9::uniform::anyDirty(child0, dxmt9::uniform::kPsAny), "A to B dirties PS constants");
   check(dxmt9::uniform::anyDirty(child0, dxmt9::uniform::kFfpVsAny),
         "A to B dirties FFP VS payload");
   check(dxmt9::uniform::anyDirty(child0, dxmt9::uniform::kFfpPsAny),
         "A to B dirties FFP PS payload");
-  checkEq(child1.mask, 0u,
-          "child binding shadows stay isolated across sibling transition");
+  checkEq(child1.mask, 0u, "child binding shadows stay isolated across sibling transition");
 
   dxmt9::uniform::clearBits(child0, 0x1fffu);
   const auto bToA = dxmt9::uniform::planDrawBindingTransition(
-      true, b, a, DrawBindingAbi::Stage2DirectCbuf,
-      DrawBindingPath::Direct);
+      true, b, a, DrawBindingAbi::Stage2DirectCbuf, DrawBindingPath::Direct);
   check(dxmt9::uniform::applyDrawBindingTransition(child0, bToA, counts),
         "Stage 2b B to A transition applies instead of reusing stale A history");
   check(dxmt9::uniform::anyDirty(child0, dxmt9::uniform::kVsAny) &&
@@ -594,8 +544,7 @@ void testDrawBindingTransitionTruthTable() {
   vsOnly.pixelConstants = a.pixelConstants;
   vsOnly.fixedFunction = a.fixedFunction;
   const auto vsPlan = dxmt9::uniform::planDrawBindingTransition(
-      true, a, vsOnly, DrawBindingAbi::Stage2DirectCbuf,
-      DrawBindingPath::Direct);
+      true, a, vsOnly, DrawBindingAbi::Stage2DirectCbuf, DrawBindingPath::Direct);
   dxmt9::uniform::applyDrawBindingTransition(stageOnly, vsPlan, counts);
   check(dxmt9::uniform::anyDirty(stageOnly, dxmt9::uniform::kVsAny) &&
             !dxmt9::uniform::anyDirty(stageOnly, dxmt9::uniform::kPsAny),
@@ -605,8 +554,7 @@ void testDrawBindingTransitionTruthTable() {
   auto psOnly = a;
   psOnly.pixelConstants = b.pixelConstants;
   const auto psPlan = dxmt9::uniform::planDrawBindingTransition(
-      true, a, psOnly, DrawBindingAbi::Stage2DirectCbuf,
-      DrawBindingPath::Direct);
+      true, a, psOnly, DrawBindingAbi::Stage2DirectCbuf, DrawBindingPath::Direct);
   dxmt9::uniform::applyDrawBindingTransition(stageOnly, psPlan, counts);
   check(!dxmt9::uniform::anyDirty(stageOnly, dxmt9::uniform::kVsAny) &&
             dxmt9::uniform::anyDirty(stageOnly, dxmt9::uniform::kPsAny),
@@ -616,11 +564,9 @@ void testDrawBindingTransitionTruthTable() {
   auto ffpOnly = a;
   ffpOnly.fixedFunction = b.fixedFunction;
   const auto ffpPlan = dxmt9::uniform::planDrawBindingTransition(
-      true, a, ffpOnly, DrawBindingAbi::Stage2DirectCbuf,
-      DrawBindingPath::Direct);
+      true, a, ffpOnly, DrawBindingAbi::Stage2DirectCbuf, DrawBindingPath::Direct);
   dxmt9::uniform::applyDrawBindingTransition(stageOnly, ffpPlan, counts);
-  check(!dxmt9::uniform::anyDirty(
-            stageOnly, dxmt9::uniform::kVsAny | dxmt9::uniform::kPsAny),
+  check(!dxmt9::uniform::anyDirty(stageOnly, dxmt9::uniform::kVsAny | dxmt9::uniform::kPsAny),
         "FFP-only identity change leaves programmable constants clean");
   check(dxmt9::uniform::anyDirty(stageOnly, dxmt9::uniform::kFfpVsAny) &&
             dxmt9::uniform::anyDirty(stageOnly, dxmt9::uniform::kFfpPsAny),
@@ -628,13 +574,10 @@ void testDrawBindingTransitionTruthTable() {
 
   DirtyState incompatible{};
   const auto wrongAbi = dxmt9::uniform::planDrawBindingTransition(
-      true, a, b, DrawBindingAbi::Stage2ArgumentTable,
-      DrawBindingPath::Direct);
-  check(!dxmt9::uniform::applyDrawBindingTransition(
-            incompatible, wrongAbi, counts),
+      true, a, b, DrawBindingAbi::Stage2ArgumentTable, DrawBindingPath::Direct);
+  check(!dxmt9::uniform::applyDrawBindingTransition(incompatible, wrongAbi, counts),
         "slot-30 PSO fails closed before a direct child binding");
-  checkEq(incompatible.mask, 0u,
-          "ABI rejection has no partial dirty-state side effect");
+  checkEq(incompatible.mask, 0u, "ABI rejection has no partial dirty-state side effect");
 
   DirtyState grow{};
   const DirectCbufPayloadCounts grown{
@@ -642,25 +585,19 @@ void testDrawBindingTransitionTruthTable() {
       .pixelFloat = 9,
   };
   dxmt9::uniform::applyDrawBindingTransition(grow, aToB, grown);
-  checkEq(grow.maxChangedVsF, 12u,
-          "constant-count growth uses the current payload range");
-  checkEq(grow.maxChangedPsF, 9u,
-          "pixel constant-count growth uses the current payload range");
-  dxmt9::uniform::clearBits(
-      grow, dxmt9::uniform::kVsAny | dxmt9::uniform::kPsAny);
+  checkEq(grow.maxChangedVsF, 12u, "constant-count growth uses the current payload range");
+  checkEq(grow.maxChangedPsF, 9u, "pixel constant-count growth uses the current payload range");
+  dxmt9::uniform::clearBits(grow, dxmt9::uniform::kVsAny | dxmt9::uniform::kPsAny);
   const DirectCbufPayloadCounts shrunk{
       .vertexFloat = 1,
       .pixelFloat = 2,
   };
   dxmt9::uniform::applyDrawBindingTransition(grow, bToA, shrunk);
-  checkEq(grow.maxChangedVsF, 1u,
-          "constant-count shrink binds the smaller current payload range");
-  checkEq(grow.maxChangedPsF, 2u,
-          "pixel constant-count shrink binds the smaller current range");
+  checkEq(grow.maxChangedVsF, 1u, "constant-count shrink binds the smaller current payload range");
+  checkEq(grow.maxChangedPsF, 2u, "pixel constant-count shrink binds the smaller current range");
 }
 
-DrawBindingPayloadIdentity hotRowPayloadIdentity(
-    DrawBindingHotStateIdentity hotState) {
+DrawBindingPayloadIdentity hotRowPayloadIdentity(DrawBindingHotStateIdentity hotState) {
   return DrawBindingPayloadIdentity{
       .vertexConstants = 0x10u,
       .pixelConstants = 0x20u,
@@ -682,14 +619,12 @@ void testHotRowTransitionExhaustive() {
       }
     }
   }
-  constexpr std::array abis{
-      DrawBindingAbi::Stage1Direct, DrawBindingAbi::Stage2DirectCbuf,
-      DrawBindingAbi::Stage2ArgumentTable};
-  constexpr std::array paths{
-      DrawBindingPath::Direct, DrawBindingPath::ArgumentTable};
+  constexpr std::array abis{DrawBindingAbi::Stage1Direct, DrawBindingAbi::Stage2DirectCbuf,
+                            DrawBindingAbi::Stage2ArgumentTable};
+  constexpr std::array paths{DrawBindingPath::Direct, DrawBindingPath::ArgumentTable};
   constexpr std::array flags{false, true};
-  constexpr auto ffpMask = static_cast<std::uint16_t>(
-      dxmt9::uniform::kFfpVsAny | dxmt9::uniform::kFfpPsAny);
+  constexpr auto ffpMask =
+      static_cast<std::uint16_t>(dxmt9::uniform::kFfpVsAny | dxmt9::uniform::kFfpPsAny);
   const DirectCbufPayloadCounts counts{.vertexFloat = 3, .pixelFloat = 4};
   std::size_t cases = 0;
   for (const auto& previous : identities) {
@@ -701,10 +636,10 @@ void testHotRowTransitionExhaustive() {
           for (auto abi : abis) {
             for (auto path : paths) {
               const bool compatible = path == DrawBindingPath::Direct
-                  ? abi != DrawBindingAbi::Stage2ArgumentTable
-                  : abi == DrawBindingAbi::Stage2ArgumentTable;
-              const bool changed = hasPrevious &&
-                  (fixedChanged || previous.hotState != current.hotState);
+                                          ? abi != DrawBindingAbi::Stage2ArgumentTable
+                                          : abi == DrawBindingAbi::Stage2ArgumentTable;
+              const bool changed =
+                  hasPrevious && (fixedChanged || previous.hotState != current.hotState);
               const auto transition = dxmt9::uniform::planDrawBindingTransition(
                   hasPrevious, previous, current, abi, path);
               check(transition.next == current,
@@ -713,25 +648,23 @@ void testHotRowTransitionExhaustive() {
                     "hot-row identity does not alter ABI acceptance");
               check(transition.fixedFunctionChanged == changed,
                     "hot-row and fixed-payload edges independently dirty FFP");
-              check(!transition.constantSourceChange.vertex &&
-                        !transition.constantSourceChange.pixel,
-                    "hot-row changes do not alter programmable constants");
+              check(
+                  !transition.constantSourceChange.vertex && !transition.constantSourceChange.pixel,
+                  "hot-row changes do not alter programmable constants");
               DirtyState dirty{};
               if (!hasPrevious) {
                 dxmt9::uniform::markAllDirty(dirty);
               }
               const auto initialMask = dirty.mask;
-              check(dxmt9::uniform::applyDrawBindingTransition(
-                        dirty, transition, counts) == compatible,
+              check(dxmt9::uniform::applyDrawBindingTransition(dirty, transition, counts) ==
+                        compatible,
                     "hot-row application rejects incompatible bindings");
-              const auto expectedMask = static_cast<std::uint16_t>(
-                  initialMask | (compatible && changed ? ffpMask : 0u));
+              const auto expectedMask =
+                  static_cast<std::uint16_t>(initialMask | (compatible && changed ? ffpMask : 0u));
               checkEq(dirty.mask, expectedMask,
                       "hot-row application has exactly the expected mask");
-              checkEq(dirty.maxChangedVsF, 0u,
-                      "hot-row edge does not invent a VS constant range");
-              checkEq(dirty.maxChangedPsF, 0u,
-                      "hot-row edge does not invent a PS constant range");
+              checkEq(dirty.maxChangedVsF, 0u, "hot-row edge does not invent a VS constant range");
+              checkEq(dirty.maxChangedPsF, 0u, "hot-row edge does not invent a PS constant range");
               ++cases;
             }
           }
@@ -765,12 +698,11 @@ void testHotRowLegacyPredicateCounterexample() {
     DirtyState legacy{};
     check(dxmt9::uniform::applyDrawBindingTransition(legacy, transition, {}),
           "legacy counterexample uses the production application seam");
-    checkEq(legacy.mask, 0u,
-            "old fixed-payload-only predicate misses the hot-row change");
-    const auto correctedBound = dxmt9::uniform::anyDirty(
-        corrected, dxmt9::uniform::kFfpPsAny) ? b.hotState : a.hotState;
-    const auto legacyBound = dxmt9::uniform::anyDirty(
-        legacy, dxmt9::uniform::kFfpPsAny) ? b.hotState : a.hotState;
+    checkEq(legacy.mask, 0u, "old fixed-payload-only predicate misses the hot-row change");
+    const auto correctedBound =
+        dxmt9::uniform::anyDirty(corrected, dxmt9::uniform::kFfpPsAny) ? b.hotState : a.hotState;
+    const auto legacyBound =
+        dxmt9::uniform::anyDirty(legacy, dxmt9::uniform::kFfpPsAny) ? b.hotState : a.hotState;
     check(correctedBound == b.hotState && legacyBound != b.hotState,
           "old predicate is a concrete stale-binding-generation counterexample");
   }
@@ -795,8 +727,7 @@ void testHotRowEncoderOwnerProtocol() {
   const auto a = hotRowPayloadIdentity({100u, 0u, 0u});
   const auto b = hotRowPayloadIdentity({100u, 0u, 1u});
   const std::array draws{a, b, a};
-  constexpr std::array abis{
-      DrawBindingAbi::Stage1Direct, DrawBindingAbi::Stage2DirectCbuf};
+  constexpr std::array abis{DrawBindingAbi::Stage1Direct, DrawBindingAbi::Stage2DirectCbuf};
   std::size_t cases = 0;
   for (auto abi : abis) {
     for (unsigned resetMask = 0; resetMask < 8; ++resetMask) {
@@ -815,25 +746,20 @@ void testHotRowEncoderOwnerProtocol() {
             }
             const auto previousBefore = child.previous;
             const auto transition = dxmt9::uniform::planDrawBindingTransition(
-                child.previous.has_value(), child.previous.value_or(
-                    DrawBindingPayloadIdentity{}), draws[draw], abi,
-                DrawBindingPath::Direct);
-            check(dxmt9::uniform::applyDrawBindingTransition(
-                      child.dirty, transition, {}),
+                child.previous.has_value(), child.previous.value_or(DrawBindingPayloadIdentity{}),
+                draws[draw], abi, DrawBindingPath::Direct);
+            check(dxmt9::uniform::applyDrawBindingTransition(child.dirty, transition, {}),
                   "direct child hot-row transition applies");
             if ((failureMask & (1u << draw)) == 0u) {
-              if (dxmt9::uniform::anyDirty(
-                      child.dirty, dxmt9::uniform::kFfpVsAny)) {
+              if (dxmt9::uniform::anyDirty(child.dirty, dxmt9::uniform::kFfpVsAny)) {
                 child.boundVs = draws[draw].hotState;
               }
-              if (dxmt9::uniform::anyDirty(
-                      child.dirty, dxmt9::uniform::kFfpPsAny)) {
+              if (dxmt9::uniform::anyDirty(child.dirty, dxmt9::uniform::kFfpPsAny)) {
                 child.boundPs = draws[draw].hotState;
               }
               dxmt9::uniform::clearBits(child.dirty, 0x1fffu);
               child.previous = transition.next;
-              check(child.boundVs == draws[draw].hotState &&
-                        child.boundPs == draws[draw].hotState,
+              check(child.boundVs == draws[draw].hotState && child.boundPs == draws[draw].hotState,
                     "persistent/reset child consumes the required hot row");
             } else {
               check(child.previous == previousBefore,

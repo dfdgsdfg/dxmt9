@@ -22,8 +22,8 @@
 namespace {
 
 using dxmt9::core::BackendLimits;
-using dxmt9::core::ColorRGBA;
 using dxmt9::core::ClearDesc;
+using dxmt9::core::ColorRGBA;
 using dxmt9::core::Format;
 using dxmt9::core::MultiSampleType;
 using dxmt9::core::Rect;
@@ -35,11 +35,9 @@ using Pixel = std::array<std::uint8_t, 4>;
 
 extern "C" bool dxmt9_commit_and_wait_command_buffer(obj_handle_t cbHandle);
 
-extern "C" bool dxmt9_read_depth_stencil(obj_handle_t textureHandle,
-                                          std::uint32_t width,
-                                          std::uint32_t height,
-                                          float* depthOut,
-                                          std::uint8_t* stencilOut);
+extern "C" bool dxmt9_read_depth_stencil(obj_handle_t textureHandle, std::uint32_t width,
+                                         std::uint32_t height, float* depthOut,
+                                         std::uint8_t* stencilOut);
 
 [[noreturn]] void fail(std::string_view message) {
   std::cerr << "FAIL: " << message << '\n';
@@ -65,8 +63,8 @@ std::uint32_t packArgb(ColorRGBA color) {
   return (ch(color.a) << 24) | (ch(color.r) << 16) | (ch(color.g) << 8) | ch(color.b);
 }
 
-void runClear(dxmt9::CommandQueue& queue, dxmt9::core::SurfaceHandle surface,
-              ColorRGBA color, std::span<const Rect> rects,
+void runClear(dxmt9::CommandQueue& queue, dxmt9::core::SurfaceHandle surface, ColorRGBA color,
+              std::span<const Rect> rects,
               std::span<const dxmt9::core::RenderTargetAttachment> extra = {}) {
   static std::uint64_t nextSeq = 1u;
   auto ops = dxmt9::direct_wire::createMetalDirectBackendOps(queue);
@@ -83,7 +81,8 @@ void runClear(dxmt9::CommandQueue& queue, dxmt9::core::SurfaceHandle surface,
                    static_cast<std::int32_t>(s0->desc.height)};
   std::vector<D9CRect> d9Rects;
   d9Rects.reserve(rects.size());
-  for (const auto& r : rects) d9Rects.push_back(D9CRect{r.left, r.top, r.right, r.bottom});
+  for (const auto& r : rects)
+    d9Rects.push_back(D9CRect{r.left, r.top, r.right, r.bottom});
   D9CCommandChunkWireClear wire{};
   wire.flags = 1u;
   wire.colorARGB = packArgb(color);
@@ -93,14 +92,12 @@ void runClear(dxmt9::CommandQueue& queue, dxmt9::core::SurfaceHandle surface,
   const std::uint64_t seq = nextSeq++;
   check(ops->emitImmediateClear(wire, d9Rects, rts, {}, vp, sc, false),
         "Metal 4 color clear encodes");
-  check(ops->commitSubCommandBuffer(true, seq, false, 0u),
-        "Metal 4 color clear commits");
+  check(ops->commitSubCommandBuffer(true, seq, false, 0u), "Metal 4 color clear commits");
   queue.metal4()->waitUntilIdle();
 }
 
-void runDepthStencilClear(dxmt9::CommandQueue& queue,
-                          dxmt9::core::SurfaceHandle surface, bool depth,
-                          bool stencil, float depthValue, std::uint32_t stencilValue,
+void runDepthStencilClear(dxmt9::CommandQueue& queue, dxmt9::core::SurfaceHandle surface,
+                          bool depth, bool stencil, float depthValue, std::uint32_t stencilValue,
                           std::span<const Rect> rects) {
   static std::uint64_t nextDsSeq = 10000u;
   auto ops = dxmt9::direct_wire::createMetalDirectBackendOps(queue);
@@ -112,7 +109,8 @@ void runDepthStencilClear(dxmt9::CommandQueue& queue,
                    static_cast<std::int32_t>(ds->desc.height)};
   std::vector<D9CRect> d9Rects;
   d9Rects.reserve(rects.size());
-  for (const auto& r : rects) d9Rects.push_back(D9CRect{r.left, r.top, r.right, r.bottom});
+  for (const auto& r : rects)
+    d9Rects.push_back(D9CRect{r.left, r.top, r.right, r.bottom});
   D9CCommandChunkWireClear wire{};
   wire.flags = (depth ? 2u : 0u) | (stencil ? 4u : 0u);
   wire.z = depthValue;
@@ -122,8 +120,7 @@ void runDepthStencilClear(dxmt9::CommandQueue& queue,
   const std::uint64_t seq = nextDsSeq++;
   check(ops->emitImmediateClear(wire, d9Rects, noRts, surface, vp, sc, false),
         "Metal 4 depth/stencil clear encodes");
-  check(ops->commitSubCommandBuffer(true, seq, false, 0u),
-        "Metal 4 depth/stencil clear commits");
+  check(ops->commitSubCommandBuffer(true, seq, false, 0u), "Metal 4 depth/stencil clear commits");
   queue.metal4()->waitUntilIdle();
 }
 
@@ -133,11 +130,10 @@ std::vector<std::uint8_t> readSurface(dxmt9::CommandQueue& queue,
                                       std::uint32_t height = kHeight) {
   dxmt9::core::ReadbackDesc desc{};
   desc.source = surface;
-  desc.sourceRect = Rect{0, 0, static_cast<std::int32_t>(width),
-                         static_cast<std::int32_t>(height)};
+  desc.sourceRect = Rect{0, 0, static_cast<std::int32_t>(width), static_cast<std::int32_t>(height)};
   dxmt9::core::ReadbackPixels pixels{};
-  check(dxmt9::encoders::readbackSurface(queue, queue.pool(), queue.device(), queue.limits(),
-                                         desc, pixels),
+  check(dxmt9::encoders::readbackSurface(queue, queue.pool(), queue.device(), queue.limits(), desc,
+                                         pixels),
         "surface readback succeeds");
   check(pixels.pitch == width * 4u &&
             pixels.bytes.size() == static_cast<std::size_t>(pixels.pitch) * height,
@@ -145,8 +141,7 @@ std::vector<std::uint8_t> readSurface(dxmt9::CommandQueue& queue,
   return pixels.bytes;
 }
 
-void expectSolid(const std::vector<std::uint8_t>& bytes, Pixel expected,
-                 std::string_view message) {
+void expectSolid(const std::vector<std::uint8_t>& bytes, Pixel expected, std::string_view message) {
   for (std::size_t i = 0; i < bytes.size(); i += 4u) {
     if (!std::equal(expected.begin(), expected.end(), bytes.begin() + i)) fail(message);
   }
@@ -154,8 +149,7 @@ void expectSolid(const std::vector<std::uint8_t>& bytes, Pixel expected,
 
 void expectRectImage(const std::vector<std::uint8_t>& bytes, Pixel base, Pixel fill,
                      std::span<const Rect> rects, std::string_view message,
-                     std::uint32_t width = kWidth,
-                     std::uint32_t height = kHeight) {
+                     std::uint32_t width = kWidth, std::uint32_t height = kHeight) {
   check(bytes.size() == static_cast<std::size_t>(width) * height * 4u,
         "rect image readback has the expected bounded size");
   for (std::uint32_t y = 0; y < height; ++y) {
@@ -176,11 +170,10 @@ void expectRectImage(const std::vector<std::uint8_t>& bytes, Pixel base, Pixel f
   }
 }
 
-void expectClearSequence(
-    const std::vector<std::uint8_t>& bytes, Pixel initial,
-    std::span<const std::pair<Rect, Pixel>> operations,
-    std::string_view message, std::uint32_t width = kWidth,
-    std::uint32_t height = kHeight) {
+void expectClearSequence(const std::vector<std::uint8_t>& bytes, Pixel initial,
+                         std::span<const std::pair<Rect, Pixel>> operations,
+                         std::string_view message, std::uint32_t width = kWidth,
+                         std::uint32_t height = kHeight) {
   check(bytes.size() == static_cast<std::size_t>(width) * height * 4u,
         "composed image readback has the expected bounded size");
   std::vector<Pixel> expected(static_cast<std::size_t>(width) * height, initial);
@@ -315,8 +308,8 @@ void testDepthStencilAspectPreservation(dxmt9::CommandQueue& queue) {
   runDepthStencilClear(queue, surface, true, true, 0.25f, 0x12u, full);
   std::vector<float> seededDepth(kWidth * kHeight);
   std::vector<std::uint8_t> seededStencil(kWidth * kHeight);
-  check(dxmt9_read_depth_stencil(record->texture.handle, kWidth, kHeight,
-                                 seededDepth.data(), seededStencil.data()),
+  check(dxmt9_read_depth_stencil(record->texture.handle, kWidth, kHeight, seededDepth.data(),
+                                 seededStencil.data()),
         "D24S8 depth/stencil readback succeeds");
   for (std::size_t i = 0; i < seededDepth.size(); ++i) {
     check(seededDepth[i] == 0.25f && seededStencil[i] == 0x12u,
@@ -327,8 +320,8 @@ void testDepthStencilAspectPreservation(dxmt9::CommandQueue& queue) {
   runDepthStencilClear(queue, surface, true, false, 0.75f, 0u, depthRect);
   std::vector<float> depthOnly(kWidth * kHeight);
   std::vector<std::uint8_t> depthOnlyStencil(kWidth * kHeight);
-  check(dxmt9_read_depth_stencil(record->texture.handle, kWidth, kHeight,
-                                 depthOnly.data(), depthOnlyStencil.data()),
+  check(dxmt9_read_depth_stencil(record->texture.handle, kWidth, kHeight, depthOnly.data(),
+                                 depthOnlyStencil.data()),
         "depth-only D24S8 readback succeeds");
   for (std::uint32_t y = 0; y < kHeight; ++y) {
     for (std::uint32_t x = 0; x < kWidth; ++x) {
@@ -345,8 +338,8 @@ void testDepthStencilAspectPreservation(dxmt9::CommandQueue& queue) {
   runDepthStencilClear(queue, surface, false, true, 0.0f, 0x1a5u, stencilRect);
   std::vector<float> stencilOnlyDepth(kWidth * kHeight);
   std::vector<std::uint8_t> stencilOnly(kWidth * kHeight);
-  check(dxmt9_read_depth_stencil(record->texture.handle, kWidth, kHeight,
-                                 stencilOnlyDepth.data(), stencilOnly.data()),
+  check(dxmt9_read_depth_stencil(record->texture.handle, kWidth, kHeight, stencilOnlyDepth.data(),
+                                 stencilOnly.data()),
         "stencil-only D24S8 readback succeeds");
   for (std::uint32_t y = 0; y < kHeight; ++y) {
     for (std::uint32_t x = 0; x < kWidth; ++x) {

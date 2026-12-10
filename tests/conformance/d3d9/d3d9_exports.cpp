@@ -18,29 +18,29 @@ namespace {
 int failures = 0;
 int skips = 0;
 
-using D3DPERF_BeginEventProc = int(WINAPI *)(D3DCOLOR, const WCHAR *);
-using D3DPERF_EndEventProc = int(WINAPI *)(void);
-using D3DPERF_GetStatusProc = DWORD(WINAPI *)(void);
-using D3DPERF_QueryRepeatFrameProc = BOOL(WINAPI *)(void);
-using D3DPERF_SetMarkerProc = void(WINAPI *)(D3DCOLOR, const WCHAR *);
-using D3DPERF_SetOptionsProc = void(WINAPI *)(DWORD);
-using D3DPERF_SetRegionProc = void(WINAPI *)(D3DCOLOR, const WCHAR *);
-using DebugSetMuteProc = void(WINAPI *)(void);
+using D3DPERF_BeginEventProc = int(WINAPI*)(D3DCOLOR, const WCHAR*);
+using D3DPERF_EndEventProc = int(WINAPI*)(void);
+using D3DPERF_GetStatusProc = DWORD(WINAPI*)(void);
+using D3DPERF_QueryRepeatFrameProc = BOOL(WINAPI*)(void);
+using D3DPERF_SetMarkerProc = void(WINAPI*)(D3DCOLOR, const WCHAR*);
+using D3DPERF_SetOptionsProc = void(WINAPI*)(DWORD);
+using D3DPERF_SetRegionProc = void(WINAPI*)(D3DCOLOR, const WCHAR*);
+using DebugSetMuteProc = void(WINAPI*)(void);
 
-void fail_at(int line, const char *message) {
+void fail_at(int line, const char* message) {
   std::printf("FAIL:%d: %s\n", line, message);
   ++failures;
 }
 
-void check_at(int line, bool condition, const char *message) {
+void check_at(int line, bool condition, const char* message) {
   if (!condition) fail_at(line, message);
 }
 
 #define CHECK(condition) check_at(__LINE__, !!(condition), #condition)
 
-void strip_filename(char *path) {
-  char *slash = std::strrchr(path, '\\');
-  char *alt_slash = std::strrchr(path, '/');
+void strip_filename(char* path) {
+  char* slash = std::strrchr(path, '\\');
+  char* alt_slash = std::strrchr(path, '/');
 
   if (!slash || alt_slash > slash) slash = alt_slash;
   if (slash) *slash = '\0';
@@ -66,7 +66,7 @@ HMODULE load_d3d9_module() {
   return LoadLibraryA("d3d9.dll");
 }
 
-FARPROC require_export(HMODULE module, const char *name) {
+FARPROC require_export(HMODULE module, const char* name) {
   FARPROC proc = GetProcAddress(module, name);
   if (!proc) {
     std::printf("FAIL: missing d3d9 export %s\n", name);
@@ -81,22 +81,21 @@ void export_smoke_and_perf_noops(HMODULE module) {
   require_export(module, "Direct3DShaderValidatorCreate9");
   require_export(module, "Direct3DCreate9On12");
 
-  auto begin_event = reinterpret_cast<D3DPERF_BeginEventProc>(
-      require_export(module, "D3DPERF_BeginEvent"));
-  auto end_event = reinterpret_cast<D3DPERF_EndEventProc>(
-      require_export(module, "D3DPERF_EndEvent"));
-  auto get_status = reinterpret_cast<D3DPERF_GetStatusProc>(
-      require_export(module, "D3DPERF_GetStatus"));
+  auto begin_event =
+      reinterpret_cast<D3DPERF_BeginEventProc>(require_export(module, "D3DPERF_BeginEvent"));
+  auto end_event =
+      reinterpret_cast<D3DPERF_EndEventProc>(require_export(module, "D3DPERF_EndEvent"));
+  auto get_status =
+      reinterpret_cast<D3DPERF_GetStatusProc>(require_export(module, "D3DPERF_GetStatus"));
   auto query_repeat_frame = reinterpret_cast<D3DPERF_QueryRepeatFrameProc>(
       require_export(module, "D3DPERF_QueryRepeatFrame"));
-  auto set_marker = reinterpret_cast<D3DPERF_SetMarkerProc>(
-      require_export(module, "D3DPERF_SetMarker"));
-  auto set_options = reinterpret_cast<D3DPERF_SetOptionsProc>(
-      require_export(module, "D3DPERF_SetOptions"));
-  auto set_region = reinterpret_cast<D3DPERF_SetRegionProc>(
-      require_export(module, "D3DPERF_SetRegion"));
-  auto debug_set_mute = reinterpret_cast<DebugSetMuteProc>(
-      require_export(module, "DebugSetMute"));
+  auto set_marker =
+      reinterpret_cast<D3DPERF_SetMarkerProc>(require_export(module, "D3DPERF_SetMarker"));
+  auto set_options =
+      reinterpret_cast<D3DPERF_SetOptionsProc>(require_export(module, "D3DPERF_SetOptions"));
+  auto set_region =
+      reinterpret_cast<D3DPERF_SetRegionProc>(require_export(module, "D3DPERF_SetRegion"));
+  auto debug_set_mute = reinterpret_cast<DebugSetMuteProc>(require_export(module, "DebugSetMute"));
 
   if (begin_event && end_event) {
     CHECK(begin_event(0xff00ff00u, L"dxmt9-export-smoke") == 0);

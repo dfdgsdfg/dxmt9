@@ -43,7 +43,9 @@ struct UploadLockTable {
 // Constant initialization avoids a lazy-initialization guard while an outer
 // upload queue lock may still be held. No runtime allocation is involved.
 constinit UploadLockTable storage;
-UploadLockTable& table() noexcept { return storage; }
+UploadLockTable& table() noexcept {
+  return storage;
+}
 
 std::uint64_t mix(std::uint64_t value) noexcept {
   value ^= value >> 30;
@@ -53,8 +55,7 @@ std::uint64_t mix(std::uint64_t value) noexcept {
   return value ^ (value >> 31);
 }
 
-std::uint64_t bucketHash(std::uint64_t tid, UploadLockSite site,
-                         UploadLockOperation operation,
+std::uint64_t bucketHash(std::uint64_t tid, UploadLockSite site, UploadLockOperation operation,
                          UploadLockMode mode) noexcept {
   std::uint64_t value = tid;
   value ^= static_cast<std::uint64_t>(site) * 0x9e3779b97f4a7c15ull;
@@ -65,13 +66,12 @@ std::uint64_t bucketHash(std::uint64_t tid, UploadLockSite site,
 
 bool sameKey(const Bucket& bucket, std::uint64_t tid, UploadLockSite site,
              UploadLockOperation operation, UploadLockMode mode) noexcept {
-  return bucket.nativeThreadId == tid && bucket.site == site &&
-      bucket.operation == operation && bucket.mode == mode;
+  return bucket.nativeThreadId == tid && bucket.site == site && bucket.operation == operation &&
+         bucket.mode == mode;
 }
 
 const char* siteName(UploadLockSite site) noexcept {
-  return site == UploadLockSite::QueueMutex ? "upload_queue_mutex"
-                                             : "buffer_arena";
+  return site == UploadLockSite::QueueMutex ? "upload_queue_mutex" : "buffer_arena";
 }
 
 const char* operationName(UploadLockOperation operation) noexcept {
@@ -118,11 +118,8 @@ std::uint64_t uploadArenaNativeThreadId() noexcept {
   return cached;
 }
 
-void recordUploadArenaLock(UploadLockSite site,
-                           UploadLockOperation operation,
-                           UploadLockMode mode,
-                           std::uint64_t waitNs,
-                           std::uint64_t holdNs) noexcept {
+void recordUploadArenaLock(UploadLockSite site, UploadLockOperation operation, UploadLockMode mode,
+                           std::uint64_t waitNs, std::uint64_t holdNs) noexcept {
   auto& t = table();
   const auto tid = uploadArenaNativeThreadId();
   if (tid == 0) {
@@ -145,9 +142,8 @@ void recordUploadArenaLock(UploadLockSite site,
       }
     } else {
       std::uint8_t expected = 0;
-      if (!bucket.state.compare_exchange_strong(
-              expected, 1, std::memory_order_acq_rel,
-              std::memory_order_acquire)) {
+      if (!bucket.state.compare_exchange_strong(expected, 1, std::memory_order_acq_rel,
+                                                std::memory_order_acquire)) {
         continue;
       }
       bucket.nativeThreadId = tid;
@@ -233,9 +229,8 @@ void snapshotUploadArenaLockSites(std::uint64_t snapshotOrdinal) noexcept {
                "hold_ns=%llu max_hold_ns=%llu overflow=%llu dropped=%llu "
                "inconsistent=%llu skipped_rows=%llu",
                static_cast<unsigned long long>(snapshotOrdinal),
-               static_cast<unsigned long long>(bucket.nativeThreadId),
-               siteName(bucket.site), operationName(bucket.operation),
-               modeName(bucket.mode),
+               static_cast<unsigned long long>(bucket.nativeThreadId), siteName(bucket.site),
+               operationName(bucket.operation), modeName(bucket.mode),
                static_cast<unsigned long long>(bucket.count),
                static_cast<unsigned long long>(bucket.waitNs),
                static_cast<unsigned long long>(bucket.holdNs),

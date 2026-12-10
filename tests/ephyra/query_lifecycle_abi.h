@@ -29,8 +29,7 @@ typedef struct Dxmt9QueryResult {
   uint32_t failed_step;
 } Dxmt9QueryResult;
 
-Dxmt9QueryResult dxmt9_ephyra_query_lifecycle(
-    const Dxmt9QueryCommand* commands, size_t count);
+Dxmt9QueryResult dxmt9_ephyra_query_lifecycle(const Dxmt9QueryCommand* commands, size_t count);
 
 #ifdef __cplusplus
 }
@@ -39,21 +38,18 @@ Dxmt9QueryResult dxmt9_ephyra_query_lifecycle(
 #ifdef DXMT9_EPHYRA_SMOKE_MAIN
 int main(void) {
   const Dxmt9QueryCommand commands[] = {
-      {0u, 0u, 0u, 0u},      // IssueBegin q0
-      {2u, 0u, 150u, 0u},    // PassDrawContribution +150
-      {1u, 0u, 0u, 0u},      // IssueEnd q0
-      {3u, 0u, 0u, 0u},      // AdvanceInitializerFence
-      {4u, 0u, 150u, 0u},    // CompletePassContribution (before flush -> still S_FALSE!)
-      {6u, 0u, 0u, 0u},      // GetData(doNotFlush)
-      {6u, 0u, 0u, 1u},      // GetData(flush) -> reaches S_OK == 150!
+      {0u, 0u, 0u, 0u},    // IssueBegin q0
+      {2u, 0u, 150u, 0u},  // PassDrawContribution +150
+      {1u, 0u, 0u, 0u},    // IssueEnd q0
+      {3u, 0u, 0u, 0u},    // AdvanceInitializerFence
+      {4u, 0u, 150u, 0u},  // CompletePassContribution (before flush -> still S_FALSE!)
+      {6u, 0u, 0u, 0u},    // GetData(doNotFlush)
+      {6u, 0u, 0u, 1u},    // GetData(flush) -> reaches S_OK == 150!
   };
-  const Dxmt9QueryResult res = dxmt9_ephyra_query_lifecycle(
-      commands, sizeof(commands) / sizeof(commands[0]));
-  return (res.error == 0u && res.ready_reads == 1u &&
-          res.warm_heap_allocs == 0u)
-             ? 0
-             : 1;
+  const Dxmt9QueryResult res =
+      dxmt9_ephyra_query_lifecycle(commands, sizeof(commands) / sizeof(commands[0]));
+  return (res.error == 0u && res.ready_reads == 1u && res.warm_heap_allocs == 0u) ? 0 : 1;
 }
 #endif
 
-#endif // DXMT9_EPHYRA_QUERY_LIFECYCLE_ABI_H
+#endif  // DXMT9_EPHYRA_QUERY_LIFECYCLE_ABI_H

@@ -2,7 +2,9 @@
 #include <iostream>
 #include <stdexcept>
 namespace diag = dxmt9::query::polldiag;
-void check(bool b, const char* m) { if (!b) throw std::runtime_error(m); }
+void check(bool b, const char* m) {
+  if (!b) throw std::runtime_error(m);
+}
 int main() try {
   diag::Sample sample;
   sample.timed = true;
@@ -16,7 +18,7 @@ int main() try {
   diag::Totals total;
   total.add(sample, true, dxmt9::query::Poll::Pending);
   check(total.calls == 1 && total.samples == 1 && total.flush == 1, "sample census");
-  check(total.ns == std::array<std::uint64_t, 8>{20,10,0,0,30,5,0,5},
+  check(total.ns == std::array<std::uint64_t, 8>{20, 10, 0, 0, 30, 5, 0, 5},
         "disjoint outer and inner lock intervals");
   check(total.maximum == total.ns, "sample maxima");
   check(total.requests[2] == 1 && total.results[2] == 1, "request and result populations");
@@ -25,8 +27,8 @@ int main() try {
   diag::Totals census;
   census.add(fast, true, dxmt9::query::Poll::Pending);
   census.add(sample, false, dxmt9::query::Poll::Complete);
-  check(census.calls == 2 && census.coveredPending == 1 &&
-        census.results[2] == 1 && census.results[3] == 1,
+  check(census.calls == 2 && census.coveredPending == 1 && census.results[2] == 1 &&
+            census.results[3] == 1,
         "full route census includes covered pending and slow calls");
   sample.at(diag::Phase::Exit, 1);
   total.add(sample, false, dxmt9::query::Poll::Failed);
@@ -40,7 +42,8 @@ int main() try {
     ++calls;
     auto* outer = diag::active;
     check(diag::observe(false, [] { return dxmt9::query::Poll::Complete; }) ==
-        dxmt9::query::Poll::Complete, "nested result unchanged");
+              dxmt9::query::Poll::Complete,
+          "nested result unchanged");
     check(diag::active == outer, "nested observer restoration");
     return dxmt9::query::Poll::Pending;
   });
@@ -48,4 +51,7 @@ int main() try {
         "exactly-once operation and result preservation");
   std::cout << "query backend observer spec passed\n";
   return 0;
-} catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
+} catch (const std::exception& e) {
+  std::cerr << e.what() << '\n';
+  return 1;
+}

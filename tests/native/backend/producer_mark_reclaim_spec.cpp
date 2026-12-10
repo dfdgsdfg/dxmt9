@@ -167,8 +167,7 @@ void testMarkStampUpperTruthTable() {
   checkEq(markStampUpper(once, 9), once, "re-stamp is idempotent");
 
   // Order independence: two concurrent marks landing in either order agree.
-  checkEq(markStampUpper(markStampUpper(0, 7), 4),
-          markStampUpper(markStampUpper(0, 4), 7),
+  checkEq(markStampUpper(markStampUpper(0, 7), 4), markStampUpper(markStampUpper(0, 4), 7),
           "concurrent stamps commute");
 
   const u64 maxSeq = ~u64{0};
@@ -230,25 +229,44 @@ constexpr std::uint32_t mask(std::size_t index) {
 
 const char* actionName(Action action) {
   switch (action) {
-    case Action::PinChunkResources: return "PinChunkResources";
-    case Action::BeginMark:         return "BeginMark";
-    case Action::StampMark:         return "StampMark";
-    case Action::CaptureRead:       return "CaptureRead";
-    case Action::EndCommit:         return "EndCommit";
-    case Action::ReleasePins:       return "ReleasePins";
-    case Action::MapFastRead:       return "MapFastRead";
-    case Action::SlotAdvance:       return "SlotAdvance";
-    case Action::WorkerBeginBatch:  return "WorkerBeginBatch";
-    case Action::WorkerStampMark:   return "WorkerStampMark";
-    case Action::WorkerEndStamping: return "WorkerEndStamping";
-    case Action::WorkerRestamp:     return "WorkerRestamp";
-    case Action::WorkerAppend:      return "WorkerAppend";
-    case Action::WorkerReleaseBatchRefs: return "WorkerReleaseBatchRefs";
-    case Action::WorkerRetireBatch: return "WorkerRetireBatch";
-    case Action::WorkerReleaseRefs: return "WorkerReleaseRefs";
-    case Action::SetDestroyPending: return "SetDestroyPending";
-    case Action::Reclaim:           return "Reclaim";
-    case Action::AdvanceCompleted:  return "AdvanceCompleted";
+    case Action::PinChunkResources:
+      return "PinChunkResources";
+    case Action::BeginMark:
+      return "BeginMark";
+    case Action::StampMark:
+      return "StampMark";
+    case Action::CaptureRead:
+      return "CaptureRead";
+    case Action::EndCommit:
+      return "EndCommit";
+    case Action::ReleasePins:
+      return "ReleasePins";
+    case Action::MapFastRead:
+      return "MapFastRead";
+    case Action::SlotAdvance:
+      return "SlotAdvance";
+    case Action::WorkerBeginBatch:
+      return "WorkerBeginBatch";
+    case Action::WorkerStampMark:
+      return "WorkerStampMark";
+    case Action::WorkerEndStamping:
+      return "WorkerEndStamping";
+    case Action::WorkerRestamp:
+      return "WorkerRestamp";
+    case Action::WorkerAppend:
+      return "WorkerAppend";
+    case Action::WorkerReleaseBatchRefs:
+      return "WorkerReleaseBatchRefs";
+    case Action::WorkerRetireBatch:
+      return "WorkerRetireBatch";
+    case Action::WorkerReleaseRefs:
+      return "WorkerReleaseRefs";
+    case Action::SetDestroyPending:
+      return "SetDestroyPending";
+    case Action::Reclaim:
+      return "Reclaim";
+    case Action::AdvanceCompleted:
+      return "AdvanceCompleted";
   }
   return "<unknown>";
 }
@@ -256,7 +274,7 @@ const char* actionName(Action action) {
 // One-to-one with the model's VARIABLES. Transitions that the model expresses
 // through CanReclaimRecord / MarkStampUpper call the shared C++ predicates.
 class Machine {
- public:
+public:
   explicit Machine(PinDiscipline discipline,
                    RestampDiscipline restamp = RestampDiscipline::Enforced)
       : discipline_(discipline), restamp_(restamp) {}
@@ -267,9 +285,7 @@ class Machine {
   u64 observedCompletedSeqId() const noexcept { return observedCompletedSeqId_; }
   bool freed(std::size_t r) const noexcept { return freed_[r]; }
   bool destroyPending(std::size_t r) const noexcept { return destroyPending_[r]; }
-  bool pinned(std::size_t r) const noexcept {
-    return retainerPinned_[r] || workerPinned_[r];
-  }
+  bool pinned(std::size_t r) const noexcept { return retainerPinned_[r] || workerPinned_[r]; }
   CommitPhase commitPhase() const noexcept { return phase_; }
   WorkerPhase workerPhase() const noexcept { return workerPhase_; }
   u64 workerTicket() const noexcept { return workerTicket_; }
@@ -279,8 +295,7 @@ class Machine {
   // TLA+: ProducerMarkReclaim!WorkerAppendCoveredByStamps — the re-stamp
   // obligation, stated directly rather than through the fault flag.
   bool workerAppendCoveredByStamps() const noexcept {
-    if (workerPhase_ != WorkerPhase::Appended &&
-        workerPhase_ != WorkerPhase::Pending) {
+    if (workerPhase_ != WorkerPhase::Appended && workerPhase_ != WorkerPhase::Pending) {
       return true;
     }
     for (std::size_t r = 0; r < kResources; ++r) {
@@ -303,23 +318,17 @@ class Machine {
   // TLA+: ProducerMarkReclaim!StampsPrecedeCapture — spec §4's third ordering
   // protocol, which T2b turns from a side effect of one mutex hold into a real
   // obligation.
-  bool stampsPrecedeCapture() const noexcept {
-    return (captured_ & ~marked_) == 0;
-  }
+  bool stampsPrecedeCapture() const noexcept { return (captured_ & ~marked_) == 0; }
 
   // Returns false when the model's guard for `step` is not enabled — i.e. the
   // encoded trace is not a behaviour of the spec.
   bool step(const Step& s);
 
- private:
+private:
   bool commitInFlight() const noexcept { return phase_ != CommitPhase::Idle; }
   u64 chunkSeqId() const noexcept { return commitSeqId_; }
-  bool inChunk(std::size_t r) const noexcept {
-    return (chunkNamed_ & mask(r)) != 0;
-  }
-  bool workerHoldsQueueMutex() const noexcept {
-    return workerPhase_ == WorkerPhase::Marked;
-  }
+  bool inChunk(std::size_t r) const noexcept { return (chunkNamed_ & mask(r)) != 0; }
+  bool workerHoldsQueueMutex() const noexcept { return workerPhase_ == WorkerPhase::Marked; }
   // TLA+: ProducerMarkReclaim!WorkerRecordInUse(r).
   bool workerRecordInUse(std::size_t r) const noexcept {
     if ((workerBatch_ & mask(r)) == 0) return false;
@@ -512,8 +521,7 @@ bool Machine::step(const Step& s) {
       // TLA+: WorkerAppend — the records enter the open slot, which will be
       // published as `nextSeqId_`.
       if (workerPhase_ != WorkerPhase::Marked) return false;
-      if (restamp_ == RestampDiscipline::Enforced &&
-          workerTicket_ != nextSeqId_) {
+      if (restamp_ == RestampDiscipline::Enforced && workerTicket_ != nextSeqId_) {
         return false;
       }
       workerAppendSeqId_ = nextSeqId_;
@@ -570,14 +578,11 @@ bool Machine::step(const Step& s) {
       const std::size_t r = s.argument;
       if (r >= kResources) return false;
       if (freed_[r]) return false;
-      if (!canReclaimRecord(destroyPending_[r], lastUsedSeqId_[r],
-                            completedSeqId_)) {
+      if (!canReclaimRecord(destroyPending_[r], lastUsedSeqId_[r], completedSeqId_)) {
         return false;
       }
       freed_[r] = true;
-      useAfterFree_ = useAfterFree_ ||
-                      (commitInFlight() && inChunk(r)) ||
-                      workerRecordInUse(r);
+      useAfterFree_ = useAfterFree_ || (commitInFlight() && inChunk(r)) || workerRecordInUse(r);
       return true;
     }
     case Action::AdvanceCompleted: {
@@ -593,8 +598,7 @@ bool Machine::step(const Step& s) {
 // Replays a translated TLC trace. A step whose guard is not enabled means the
 // translation is wrong, so it fails the test rather than being ignored.
 template <std::size_t N>
-Machine replay(PinDiscipline discipline,
-               const std::array<Step, N>& steps,
+Machine replay(PinDiscipline discipline, const std::array<Step, N>& steps,
                std::string_view traceName,
                RestampDiscipline restamp = RestampDiscipline::Enforced) {
   Machine machine(discipline, restamp);
@@ -634,8 +638,8 @@ void testTraceHappyPathCommit() {
   checkEq(machine.lastUsedSeqId(kR2), u64{1}, "r2 stamped with chunk ticket 1");
   check(!machine.pinned(kR1), "worker released r1");
   check(!machine.pinned(kR2), "worker released r2");
-  checkEq(static_cast<int>(machine.commitPhase()),
-          static_cast<int>(CommitPhase::Idle), "commit window closed");
+  checkEq(static_cast<int>(machine.commitPhase()), static_cast<int>(CommitPhase::Idle),
+          "commit window closed");
 }
 
 // Trace B — T2a/T2b concurrency, the case the relaxation exists for. While the
@@ -665,8 +669,7 @@ void testTraceWorkerReclaimsDuringMarkWindow() {
       {Action::Reclaim, kR2},
       {Action::StampMark, kR1},
   }};
-  const Machine machine =
-      replay(PinDiscipline::Enforced, steps, "worker-reclaim-during-mark");
+  const Machine machine = replay(PinDiscipline::Enforced, steps, "worker-reclaim-during-mark");
 
   check(!machine.useAfterFree(), "reclaim outside the chunk must not fault");
   check(machine.freed(kR2), "r2 was reclaimed");
@@ -696,8 +699,7 @@ void testTraceRetainerPinBlocksDestroyPending() {
       {Action::StampMark, kR1},
       {Action::CaptureRead, kR1},
   }};
-  Machine machine =
-      replay(PinDiscipline::Enforced, steps, "retainer-pin-blocks-destroy");
+  Machine machine = replay(PinDiscipline::Enforced, steps, "retainer-pin-blocks-destroy");
 
   check(machine.pinned(kR1), "retainer still pins r1");
   // The premise, stated as an enabledness fact: destroy-pending cannot be set.
@@ -706,8 +708,8 @@ void testTraceRetainerPinBlocksDestroyPending() {
   check(!machine.destroyPending(kR1), "r1 never became destroy-pending");
   // And with destroyPending false the reclaim gate is closed regardless of the
   // watermark — this is the shared predicate, not a restatement of it.
-  check(!canReclaimRecord(machine.destroyPending(kR1),
-                          machine.lastUsedSeqId(kR1), machine.completedSeqId()),
+  check(!canReclaimRecord(machine.destroyPending(kR1), machine.lastUsedSeqId(kR1),
+                          machine.completedSeqId()),
         "reclaim gate closed for a pinned record");
   check(!machine.step({Action::Reclaim, kR1}), "Reclaim must be disabled");
   check(!machine.useAfterFree(), "production discipline must not fault");
@@ -728,12 +730,10 @@ void testTraceCounterexampleUseAfterFree() {
       {Action::SetDestroyPending, kR1},
       {Action::Reclaim, kR1},
   }};
-  const Machine machine =
-      replay(PinDiscipline::Removed, steps, "tlc-counterexample");
+  const Machine machine = replay(PinDiscipline::Removed, steps, "tlc-counterexample");
 
   check(machine.freed(kR1), "r1 was reclaimed inside the commit window");
-  check(machine.useAfterFree(),
-        "counterexample trace must reproduce the use-after-free fault");
+  check(machine.useAfterFree(), "counterexample trace must reproduce the use-after-free fault");
 }
 
 // Trace E — the counterexample continued past TLC's stopping point, to show
@@ -750,8 +750,7 @@ void testTraceCounterexampleLateStampAndCapture() {
       {Action::StampMark, kR1},
       {Action::CaptureRead, kR1},
   }};
-  const Machine machine =
-      replay(PinDiscipline::Removed, steps, "tlc-counterexample-late-stamp");
+  const Machine machine = replay(PinDiscipline::Removed, steps, "tlc-counterexample-late-stamp");
 
   check(machine.useAfterFree(), "late stamp/capture on a freed record faults");
   // The stamp still ran and moved the watermark past the completed waterline —
@@ -793,8 +792,7 @@ void testTraceMapFastReadStaleButSound() {
   // Re-reading the same value is not a transition (the model requires strict
   // progress), and reading ahead of the truth is never enabled.
   check(!machine.step({Action::MapFastRead, 1}), "re-read of same value is not a step");
-  check(!machine.step({Action::MapFastRead, 2}),
-        "read ahead of completedSeqId must be disabled");
+  check(!machine.step({Action::MapFastRead, 2}), "read ahead of completedSeqId must be disabled");
   check(!machine.useAfterFree(), "map fast path must not fault");
 }
 
@@ -814,8 +812,7 @@ void testTraceWorkerRestampCoversAdvancedSlotSeq() {
       {Action::WorkerRestamp},                // frozen re-read: 1 != 2, restamp
       {Action::WorkerAppend},                 // records land under seq 2
   }};
-  Machine machine =
-      replay(PinDiscipline::Enforced, steps, "worker-restamp-covers-advance");
+  Machine machine = replay(PinDiscipline::Enforced, steps, "worker-restamp-covers-advance");
 
   checkEq(machine.workerAppendSeqId(), u64{2}, "records appended under seq 2");
   checkEq(machine.lastUsedSeqId(kR2), u64{2},
@@ -843,8 +840,8 @@ void testTraceWorkerRestampCoversAdvancedSlotSeq() {
   check(machine.step({Action::SlotAdvance}), "the appended chunk is published");
   check(machine.step({Action::AdvanceCompleted}), "GPU completes seq 1");
   check(machine.step({Action::SetDestroyPending, kR2}), "last ref dropped");
-  check(!canReclaimRecord(machine.destroyPending(kR2),
-                          machine.lastUsedSeqId(kR2), machine.completedSeqId()),
+  check(!canReclaimRecord(machine.destroyPending(kR2), machine.lastUsedSeqId(kR2),
+                          machine.completedSeqId()),
         "re-stamped record is NOT reclaimable while its chunk is pending");
   check(!machine.step({Action::Reclaim, kR2}), "Reclaim must be disabled");
   check(!machine.useAfterFree(), "production discipline must not fault");
@@ -878,8 +875,7 @@ void testTraceCounterexampleStaleTicketPrematureReclaim() {
       {Action::SetDestroyPending, kR2},
       {Action::Reclaim, kR2},
   }};
-  const Machine machine = replay(PinDiscipline::Enforced, steps,
-                                 "tlc-restamp-counterexample",
+  const Machine machine = replay(PinDiscipline::Enforced, steps, "tlc-restamp-counterexample",
                                  RestampDiscipline::Removed);
 
   checkEq(machine.workerTicket(), u64{1}, "worker stamped the stale ticket");
@@ -888,8 +884,7 @@ void testTraceCounterexampleStaleTicketPrematureReclaim() {
   check(!machine.workerAppendCoveredByStamps(),
         "without the re-stamp the append is not covered by its stamps");
   check(machine.freed(kR2), "r2 was reclaimed while chunk 2 was pending");
-  check(machine.useAfterFree(),
-        "restamp counterexample must reproduce the premature reclaim");
+  check(machine.useAfterFree(), "restamp counterexample must reproduce the premature reclaim");
 
   // The same trace under the production discipline cannot reach the append:
   // WorkerAppend is guarded on the ticket being current, so the worker must
@@ -945,8 +940,7 @@ void testTraceCaptureInterleavesWithWorkerReclaim() {
       // The capture then reads r1, concurrently with all of that.
       {Action::CaptureRead, kR1},
   }};
-  Machine machine =
-      replay(PinDiscipline::Enforced, steps, "capture-interleaves-with-reclaim");
+  Machine machine = replay(PinDiscipline::Enforced, steps, "capture-interleaves-with-reclaim");
 
   check(machine.freed(kR2), "the unnamed record was reclaimed mid-capture");
   check(!machine.freed(kR1), "the captured record stayed live");
@@ -975,19 +969,16 @@ void testTraceCaptureInterleavesWithWorkerReclaim() {
 void testTraceCaptureNeedsNoRestampAnalog() {
   const std::array<Step, 4> steps{{
       {Action::PinChunkResources, mask(kR1)},
-      {Action::BeginMark},           // commitSeqId = 1, nextSeqId -> 2
-      {Action::StampMark, kR1},      // stamps 1
-      {Action::SlotAdvance},         // nextSeqId -> 3, ticket now stale
+      {Action::BeginMark},       // commitSeqId = 1, nextSeqId -> 2
+      {Action::StampMark, kR1},  // stamps 1
+      {Action::SlotAdvance},     // nextSeqId -> 3, ticket now stale
   }};
-  Machine machine =
-      replay(PinDiscipline::Enforced, steps, "capture-needs-no-restamp");
+  Machine machine = replay(PinDiscipline::Enforced, steps, "capture-needs-no-restamp");
 
   checkEq(machine.nextSeqId(), u64{3}, "a publish moved the seq mid-window");
   const u64 stampBeforeCapture = machine.lastUsedSeqId(kR1);
-  check(machine.step({Action::CaptureRead, kR1}),
-        "capture is still enabled after the seq moved");
-  checkEq(machine.lastUsedSeqId(kR1), stampBeforeCapture,
-          "capture reads no seq and writes no seq");
+  check(machine.step({Action::CaptureRead, kR1}), "capture is still enabled after the seq moved");
+  checkEq(machine.lastUsedSeqId(kR1), stampBeforeCapture, "capture reads no seq and writes no seq");
   check(machine.noCaptureAfterFree(), "capture stayed sound across the advance");
   check(!machine.useAfterFree(), "no fault from the moved ticket");
 
@@ -1015,8 +1006,7 @@ void testTraceCaptureRequiresItsOwnStamp() {
         "capture must be disabled before this commit's stamp");
   check(machine.step({Action::StampMark, kR1}), "stamp r1");
   check(machine.step({Action::CaptureRead, kR1}), "capture enabled after stamp");
-  check(!machine.step({Action::CaptureRead, kR2}),
-        "r2's capture is still gated on r2's own stamp");
+  check(!machine.step({Action::CaptureRead, kR2}), "r2's capture is still gated on r2's own stamp");
   check(machine.stampsPrecedeCapture(), "ordering protocol holds");
   // EndCommit needs BOTH loops complete for every named record — the commit
   // cannot return having captured a subset.
@@ -1051,14 +1041,12 @@ void testTraceCounterexampleCaptureAfterFree() {
       {Action::StampMark, kR1},
       {Action::CaptureRead, kR1},
   }};
-  const Machine machine =
-      replay(PinDiscipline::Removed, steps, "tlc-capture-counterexample");
+  const Machine machine = replay(PinDiscipline::Removed, steps, "tlc-capture-counterexample");
 
   check(machine.freed(kR1), "r1 was reclaimed inside the commit window");
   check(!machine.noCaptureAfterFree(),
         "capture counterexample must violate the capture-side invariant");
-  check(machine.useAfterFree(),
-        "and the shared fault flag trips too — same axis, longer trace");
+  check(machine.useAfterFree(), "and the shared fault flag trips too — same axis, longer trace");
 
   // Under the production discipline the trace dies at its third step, which is
   // precisely what licenses the capture to run without the queue mutex.
@@ -1092,8 +1080,7 @@ void testDeferredIngressBoundedHandoff() {
     while (!pending.empty()) {
       const auto state = pending.back();
       pending.pop_back();
-      const auto [phase, next, stamp, published, completed, pin, freed,
-                  overwritten] = state;
+      const auto [phase, next, stamp, published, completed, pin, freed, overwritten] = state;
       const bool outstanding = phase < 2 || completed < published;
       if ((freed && outstanding) || (overwritten && outstanding)) {
         ++bad;
@@ -1105,32 +1092,31 @@ void testDeferredIngressBoundedHandoff() {
       if (phase == 0) {
         auto successor = state;
         successor[0] = 1;
-        push(successor); // Queue adoption; raw owner keeps the pin.
+        push(successor);  // Queue adoption; raw owner keeps the pin.
       }
       if (next == 1) {
         auto successor = state;
         successor[1] = 2;
-        push(successor); // Competing publication advances nextSeqId.
+        push(successor);  // Competing publication advances nextSeqId.
       }
       if (next >= 2 && completed == 0 && published != 1) {
         auto successor = state;
         successor[4] = 1;
-        push(successor); // Only the competing sequence has completed.
+        push(successor);  // Only the competing sequence has completed.
       }
       if (phase == 1 && !freed && !overwritten) {
         auto successor = state;
         successor[0] = 2;
         successor[1] = next + 1;
-        successor[2] = markStampUpper(
-            stamp, fault == Fault::StaleStamp ? 1 : next);
+        successor[2] = markStampUpper(stamp, fault == Fault::StaleStamp ? 1 : next);
         successor[3] = next;
-        push(successor); // Replay publishes with final-use protection.
+        push(successor);  // Replay publishes with final-use protection.
       }
       if (phase == 2) {
         auto successor = state;
         successor[0] = 3;
         successor[5] = 0;
-        push(successor); // Replay completion releases raw ownership.
+        push(successor);  // Replay completion releases raw ownership.
       }
       if (fault == Fault::EarlyRelease && phase == 1 && pin) {
         auto successor = state;
@@ -1140,7 +1126,7 @@ void testDeferredIngressBoundedHandoff() {
       if (published != 0 && completed < published) {
         auto successor = state;
         successor[4] = published;
-        push(successor); // Actual GPU completion, not replay completion.
+        push(successor);  // Actual GPU completion, not replay completion.
       }
       if (!freed && canReclaimRecord(!pin, stamp, completed)) {
         auto successor = state;
@@ -1190,8 +1176,7 @@ int main() {
     std::cerr << "producer_mark_reclaim_spec failed: " << failure.what() << '\n';
     return 1;
   } catch (const std::exception& ex) {
-    std::cerr << "producer_mark_reclaim_spec unexpected exception: " << ex.what()
-              << '\n';
+    std::cerr << "producer_mark_reclaim_spec unexpected exception: " << ex.what() << '\n';
     return 1;
   }
 

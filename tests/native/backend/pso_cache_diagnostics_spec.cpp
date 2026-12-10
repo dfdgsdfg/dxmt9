@@ -9,9 +9,9 @@
 
 namespace {
 
+using dxmt9::pipeline::diagnostics::PsoBackendIdentityAxes;
 using dxmt9::pipeline::diagnostics::PsoCacheKeyAxes;
 using dxmt9::pipeline::diagnostics::PsoCacheKeyCardinality;
-using dxmt9::pipeline::diagnostics::PsoBackendIdentityAxes;
 
 struct TestFailure : std::runtime_error {
   using std::runtime_error::runtime_error;
@@ -86,10 +86,8 @@ void testAxisCardinalityIsDistinctAndBounded() {
   check(tiny.observe(axes(1u)).newAxes[0], "bounded table admits first value");
   check(tiny.observe(axes(2u)).newAxes[0], "bounded table admits second value");
   const auto overflow = tiny.observe(axes(3u));
-  check(!overflow.newAxes[0],
-        "bounded table rejects values after saturation");
-  check(overflow.overflowedAxes[0],
-        "bounded table exposes saturation instead of hiding it");
+  check(!overflow.newAxes[0], "bounded table rejects values after saturation");
+  check(overflow.overflowedAxes[0], "bounded table exposes saturation instead of hiding it");
   const auto latchedOverflow = tiny.observe(axes(4u));
   check(!latchedOverflow.newAxes[0] && latchedOverflow.overflowedAxes[0],
         "saturation remains fail-closed without reopening the table");
@@ -97,10 +95,8 @@ void testAxisCardinalityIsDistinctAndBounded() {
 
 void testFanoutCountsPerSourceTuple() {
   PsoCacheKeyCardinality cardinality(8u);
-  check(cardinality.observeFinalFanout(77u) == 1u,
-        "first final key has fanout one");
-  check(cardinality.observeFinalFanout(77u) == 2u,
-        "same source tuple increments fanout");
+  check(cardinality.observeFinalFanout(77u) == 1u, "first final key has fanout one");
+  check(cardinality.observeFinalFanout(77u) == 2u, "same source tuple increments fanout");
   check(cardinality.observeFinalFanout(88u) == 1u,
         "different source tuple starts independent fanout");
   check(cardinality.observeFinalFanout(77u) == 3u,
@@ -136,12 +132,9 @@ void testBackendIdentityAxesAreIndependentAndBounded() {
   changed = backendAxes(10u);
   changed.stream0Offset = 901u;
   const auto streamDelta = cardinality.observeBackendIdentity(changed);
-  check(streamDelta.newAxes[5],
-        "runtime stream-zero offset is independently observable");
-  check(!streamDelta.newAxes[4],
-        "stream offset does not alter declaration-element identity");
-  check(!streamDelta.newAxes[7],
-        "stream offset does not alter stream-zero stride identity");
+  check(streamDelta.newAxes[5], "runtime stream-zero offset is independently observable");
+  check(!streamDelta.newAxes[4], "stream offset does not alter declaration-element identity");
+  check(!streamDelta.newAxes[7], "stream offset does not alter stream-zero stride identity");
 
   PsoCacheKeyCardinality tiny(2u);
   check(tiny.observeBackendIdentity(backendAxes(1u)).newAxes[0],
@@ -161,12 +154,10 @@ int main() {
     testFanoutCountsPerSourceTuple();
     testBackendIdentityAxesAreIndependentAndBounded();
   } catch (const TestFailure& failure) {
-    std::cerr << "pso_cache_diagnostics_spec failed: " << failure.what()
-              << '\n';
+    std::cerr << "pso_cache_diagnostics_spec failed: " << failure.what() << '\n';
     return 1;
   } catch (const std::exception& exception) {
-    std::cerr << "pso_cache_diagnostics_spec unexpected exception: "
-              << exception.what() << '\n';
+    std::cerr << "pso_cache_diagnostics_spec unexpected exception: " << exception.what() << '\n';
     return 1;
   }
   std::cout << "pso_cache_diagnostics_spec passed\n";

@@ -49,19 +49,24 @@ std::uint32_t vsoutLayoutKey(const VSOutLayout& layout) {
 }
 
 bool vsoutEmitTexcoord(const VSOutLayout& layout, std::size_t index) {
-  return index < core::kMaxTextureStages &&
-         ((layout.texcoordMask & (1u << index)) != 0u);
+  return index < core::kMaxTextureStages && ((layout.texcoordMask & (1u << index)) != 0u);
 }
 
-bool vsoutEmitColor(const VSOutLayout& layout) { return layout.color; }
+bool vsoutEmitColor(const VSOutLayout& layout) {
+  return layout.color;
+}
 
 bool vsoutEmitSecondaryColor(const VSOutLayout& layout) {
   return layout.secondaryColor;
 }
 
-bool vsoutEmitFogFactor(const VSOutLayout& layout) { return layout.fogFactor; }
+bool vsoutEmitFogFactor(const VSOutLayout& layout) {
+  return layout.fogFactor;
+}
 
-bool vsoutEmitPointSize(const VSOutLayout& layout) { return layout.pointSize; }
+bool vsoutEmitPointSize(const VSOutLayout& layout) {
+  return layout.pointSize;
+}
 
 std::string centroidAttribute(bool enabled) {
   return enabled ? " [[centroid_perspective]]" : "";
@@ -96,7 +101,8 @@ std::string makeGenericFragmentSource(const core::ColorRGBA& color, u64 variantH
   out << "struct VSOut { float4 position [[position, invariant]]; };\n";
   out << "fragment float4 dxmt9_fs(VSOut in [[stage_in]]) {\n";
   out << "  (void)in;\n";
-  out << "  return float4(" << color.r << "f, " << color.g << "f, " << color.b << "f, " << color.a << "f);\n";
+  out << "  return float4(" << color.r << "f, " << color.g << "f, " << color.b << "f, " << color.a
+      << "f);\n";
   out << "}\n";
   out << "// variant " << variantHash << "\n";
   return out.str();
@@ -115,8 +121,7 @@ std::string makeFillFragmentSource(u64 variantHash) {
   return out.str();
 }
 
-std::string makeDepthStencilClearFragmentSource(bool writeDepth,
-                                                u64 variantHash) {
+std::string makeDepthStencilClearFragmentSource(bool writeDepth, u64 variantHash) {
   std::ostringstream out;
   out << "#include <metal_stdlib>\nusing namespace metal;\n";
   out << "struct VSOut { float4 position [[position, invariant]]; };\n";
@@ -156,7 +161,8 @@ std::string makeTexturedFragmentSource(u64 variantHash, bool forceOpaqueAlpha) {
   std::ostringstream out;
   out << "#include <metal_stdlib>\nusing namespace metal;\n";
   out << "struct VSOut { float4 position [[position, invariant]]; float2 uv; };\n";
-  out << "fragment float4 dxmt9_fs(VSOut in [[stage_in]], texture2d<float> tex0 [[texture(0)]], sampler samp0 [[sampler(0)]]) {\n";
+  out << "fragment float4 dxmt9_fs(VSOut in [[stage_in]], texture2d<float> tex0 [[texture(0)]], "
+         "sampler samp0 [[sampler(0)]]) {\n";
   out << "  float4 color = tex0.sample(samp0, in.uv);\n";
   if (forceOpaqueAlpha) {
     out << "  color.a = 1.0;\n";
@@ -334,24 +340,20 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
   out << "struct VSOut {\n";
   out << "  float4 position [[position, invariant]];\n";
   if (vsoutEmitColor(options.vsOutLayout)) {
-    out << "  float4 color"
-        << centroidAttribute(options.centroidColor) << ";\n";
+    out << "  float4 color" << centroidAttribute(options.centroidColor) << ";\n";
   }
   if (vsoutEmitSecondaryColor(options.vsOutLayout)) {
-    out << "  float4 secondaryColor"
-        << centroidAttribute(options.centroidSecondaryColor) << ";\n";
+    out << "  float4 secondaryColor" << centroidAttribute(options.centroidSecondaryColor) << ";\n";
   }
   for (size_t i = 0; i < core::kMaxTextureStages; ++i) {
     if (!vsoutEmitTexcoord(options.vsOutLayout, i)) {
       continue;
     }
     const bool centroid = (options.centroidTexcoordMask & (1u << i)) != 0u;
-    out << "  float4 texcoord" << i
-        << centroidAttribute(centroid) << ";\n";
+    out << "  float4 texcoord" << i << centroidAttribute(centroid) << ";\n";
   }
   if (vsoutEmitFogFactor(options.vsOutLayout)) {
-    out << "  float fogFactor"
-        << centroidAttribute(options.centroidFogFactor) << ";\n";
+    out << "  float fogFactor" << centroidAttribute(options.centroidFogFactor) << ";\n";
   }
   if (vsoutEmitPointSize(options.vsOutLayout)) {
     out << "  float pointSize [[point_size]];\n";
@@ -409,7 +411,8 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
   out << "  return float4(dot(v, r0), dot(v, r1), dot(v, r2), 0.0f);\n";
   out << "}\n";
   out << "inline float4 dxmt9_m3x4(float4 v, float4 r0, float4 r1, float4 r2, float4 r3) {\n";
-  out << "  return float4(dot(v.xyz, r0.xyz), dot(v.xyz, r1.xyz), dot(v.xyz, r2.xyz), dot(v.xyz, r3.xyz));\n";
+  out << "  return float4(dot(v.xyz, r0.xyz), dot(v.xyz, r1.xyz), dot(v.xyz, r2.xyz), dot(v.xyz, "
+         "r3.xyz));\n";
   out << "}\n";
   out << "inline float4 dxmt9_m3x3(float4 v, float4 r0, float4 r1, float4 r2) {\n";
   out << "  return float4(dot(v.xyz, r0.xyz), dot(v.xyz, r1.xyz), dot(v.xyz, r2.xyz), 0.0f);\n";
@@ -425,7 +428,8 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
   out << "}\n";
   out << "inline float4 dxmt9_load_f32x4(const device uchar* base, uint offset) {\n";
   out << "  return float4(dxmt9_load_f32(base, offset), dxmt9_load_f32(base, offset + 4u),\n";
-  out << "                dxmt9_load_f32(base, offset + 8u), dxmt9_load_f32(base, offset + 12u));\n";
+  out << "                dxmt9_load_f32(base, offset + 8u), dxmt9_load_f32(base, offset + "
+         "12u));\n";
   out << "}\n";
   out << "inline float3 dxmt9_load_f32x3(const device uchar* base, uint offset) {\n";
   out << "  return float3(dxmt9_load_f32(base, offset), dxmt9_load_f32(base, offset + 4u),\n";
@@ -433,7 +437,8 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
   out << "}\n";
   out << "inline float4 dxmt9_load_d3dcolor(const device uchar* base, uint offset) {\n";
   out << "  const uint raw = *reinterpret_cast<const device uint*>(base + offset);\n";
-  out << "  return float4(float((raw >> 16) & 0xffu), float((raw >> 8) & 0xffu), float(raw & 0xffu),\n";
+  out << "  return float4(float((raw >> 16) & 0xffu), float((raw >> 8) & 0xffu), float(raw & "
+         "0xffu),\n";
   out << "                float((raw >> 24) & 0xffu)) / 255.0f;\n";
   out << "}\n";
   out << "inline float2 dxmt9_load_i16x2(const device uchar* base, uint offset) {\n";
@@ -445,10 +450,12 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
   out << "  return float4(float(p[0]), float(p[1]), float(p[2]), float(p[3]));\n";
   out << "}\n";
   out << "inline float2 dxmt9_load_i16x2_snorm(const device uchar* base, uint offset) {\n";
-  out << "  return clamp(dxmt9_load_i16x2(base, offset) / 32767.0f, float2(-1.0f), float2(1.0f));\n";
+  out << "  return clamp(dxmt9_load_i16x2(base, offset) / 32767.0f, float2(-1.0f), "
+         "float2(1.0f));\n";
   out << "}\n";
   out << "inline float4 dxmt9_load_i16x4_snorm(const device uchar* base, uint offset) {\n";
-  out << "  return clamp(dxmt9_load_i16x4(base, offset) / 32767.0f, float4(-1.0f), float4(1.0f));\n";
+  out << "  return clamp(dxmt9_load_i16x4(base, offset) / 32767.0f, float4(-1.0f), "
+         "float4(1.0f));\n";
   out << "}\n";
   out << "inline float2 dxmt9_load_u16x2_unorm(const device uchar* base, uint offset) {\n";
   out << "  const device ushort* p = reinterpret_cast<const device ushort*>(base + offset);\n";
@@ -477,7 +484,8 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
   out << "}\n";
   out << "inline float4 dxmt9_load_udec3(const device uchar* base, uint offset) {\n";
   out << "  const uint raw = *reinterpret_cast<const device uint*>(base + offset);\n";
-  out << "  return float4(float(raw & 0x3ffu), float((raw >> 10) & 0x3ffu), float((raw >> 20) & 0x3ffu), 1.0f);\n";
+  out << "  return float4(float(raw & 0x3ffu), float((raw >> 10) & 0x3ffu), float((raw >> 20) & "
+         "0x3ffu), 1.0f);\n";
   out << "}\n";
   out << "inline float dxmt9_snorm10(uint raw) {\n";
   out << "  int value = int(raw & 0x3ffu);\n";
@@ -486,7 +494,8 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
   out << "}\n";
   out << "inline float4 dxmt9_load_dec3n(const device uchar* base, uint offset) {\n";
   out << "  const uint raw = *reinterpret_cast<const device uint*>(base + offset);\n";
-  out << "  return float4(dxmt9_snorm10(raw), dxmt9_snorm10(raw >> 10), dxmt9_snorm10(raw >> 20), 1.0f);\n";
+  out << "  return float4(dxmt9_snorm10(raw), dxmt9_snorm10(raw >> 10), dxmt9_snorm10(raw >> 20), "
+         "1.0f);\n";
   out << "}\n";
   out << "inline float4 dxmt9_apply_texture_arg_flags(float4 value, uint arg) {\n";
   out << "  if ((arg & 0x20u) != 0u) value = value.aaaa;\n";
@@ -494,7 +503,8 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
   out << "  return value;\n";
   out << "}\n";
   out << "inline float4 dxmt9_select_texture_arg(uint arg, float4 current, float4 diffuse,\n";
-  out << "                                       float4 specular, float4 texture, float4 tfactor,\n";
+  out << "                                       float4 specular, float4 texture, float4 "
+         "tfactor,\n";
   out << "                                       float4 temp, float4 stageConstant) {\n";
   out << "  float4 value = current;\n";
   out << "  switch (arg & 0x0fu) {\n";
@@ -526,7 +536,8 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
   }
   out << "  }\n";
   out << "}\n";
-  out << "inline float4 dxmt9_apply_texture_op(uint op, float4 arg1, float4 arg2, float4 current) {\n";
+  out << "inline float4 dxmt9_apply_texture_op(uint op, float4 arg1, float4 arg2, float4 current) "
+         "{\n";
   out << "  switch (op) {\n";
   out << "    case 1u: return current;\n";
   out << "    case 2u: return arg1;\n";
@@ -540,7 +551,8 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
   out << "    case 10u: return saturate(arg1 - arg2);\n";
   out << "    case 11u: return saturate(arg1 + arg2 - arg1 * arg2);\n";
   out << "    case 24u: {\n";
-  out << "      float value = clamp(dot(arg1.rgb * 2.0f - 1.0f, arg2.rgb * 2.0f - 1.0f), 0.0f, 1.0f);\n";
+  out << "      float value = clamp(dot(arg1.rgb * 2.0f - 1.0f, arg2.rgb * 2.0f - 1.0f), 0.0f, "
+         "1.0f);\n";
   out << "      return float4(value, value, value, value);\n";
   out << "    }\n";
   out << "    case 26u: return mix(arg2, arg1, current);\n";
@@ -607,8 +619,8 @@ std::string makeShaderPreludeArgbufHybrid(const ShaderPreludeOptions& options) {
   out << "  constant PsConsts*    psConsts [[id(2)]];\n";
   out << "  constant FfpPsConsts* ffpPs    [[id(3)]];\n";
   for (std::uint32_t bank = 0u; bank < kArgbufVsBankCount; ++bank) {
-    out << "  constant float4*      vsBank" << bank << " [[id("
-        << (kArgbufVsBankBaseId + bank) << ")]];\n";
+    out << "  constant float4*      vsBank" << bank << " [[id(" << (kArgbufVsBankBaseId + bank)
+        << ")]];\n";
   }
   out << "};\n";
   out << "inline float4 dxmt9_read_vs_bank(constant ArgbufLayout& abuf, uint idx) {\n";
@@ -657,13 +669,13 @@ std::string makeShaderPreludeArgbufResourceArray(const ShaderPreludeOptions& opt
   out << "  constant PsConsts*    psConsts [[id(2)]];\n";
   out << "  constant FfpPsConsts* ffpPs    [[id(3)]];\n";
   for (std::uint32_t bank = 0u; bank < kArgbufVsBankCount; ++bank) {
-    out << "  constant float4*      vsBank" << bank << " [[id("
-        << (kArgbufVsBankBaseId + bank) << ")]];\n";
+    out << "  constant float4*      vsBank" << bank << " [[id(" << (kArgbufVsBankBaseId + bank)
+        << ")]];\n";
   }
-  out << "  array<texture2d<float>, " << kArgbufResourceArrayStageCount
-      << "> textures [[id(" << kArgbufResourceArrayTextureBaseId << ")]];\n";
-  out << "  array<sampler, " << kArgbufResourceArrayStageCount
-      << "> samplers [[id(" << kArgbufResourceArraySamplerBaseId << ")]];\n";
+  out << "  array<texture2d<float>, " << kArgbufResourceArrayStageCount << "> textures [[id("
+      << kArgbufResourceArrayTextureBaseId << ")]];\n";
+  out << "  array<sampler, " << kArgbufResourceArrayStageCount << "> samplers [[id("
+      << kArgbufResourceArraySamplerBaseId << ")]];\n";
   out << "};\n";
   out << "inline float4 dxmt9_read_vs_bank(constant ArgbufLayout& abuf, uint idx) {\n";
   out << "  const uint c = min(idx, 255u);\n";

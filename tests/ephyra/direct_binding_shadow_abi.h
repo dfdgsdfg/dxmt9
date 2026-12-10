@@ -32,8 +32,8 @@ typedef struct Dxmt9ShadowResult {
   uint32_t failed_step;
 } Dxmt9ShadowResult;
 
-Dxmt9ShadowResult dxmt9_ephyra_direct_binding_shadow(
-    const Dxmt9ShadowCommand* commands, size_t count);
+Dxmt9ShadowResult dxmt9_ephyra_direct_binding_shadow(const Dxmt9ShadowCommand* commands,
+                                                     size_t count);
 
 #ifdef __cplusplus
 }
@@ -42,24 +42,19 @@ Dxmt9ShadowResult dxmt9_ephyra_direct_binding_shadow(
 #ifdef DXMT9_EPHYRA_SMOKE_MAIN
 int main(void) {
   const Dxmt9ShadowCommand commands[] = {
-      {0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u},
-      {2u, 0u, 1u, 0u, 0u, 0u, 0u, 0u},
-      {4u, 0u, 10u, 0u, 0u, 0u, 0u, 0u},
-      {4u, 0u, 10u, 64u, 0u, 0u, 0u, 0u},
-      {13u, 0u, 0u, 0u, 0u, 0u, 0u, 0u},
-      {5u, 0u, 0x8001u, 128u, 0u, 0u, 0u, 0u},
-      {13u, 0u, 0u, 0u, 0u, 0u, 0u, 0u},
-      {4u, 0u, 10u, 64u, 0u, 0u, 0u, 0u},
-      {13u, 0u, 0u, 0u, 0u, 0u, 0u, 0u},
-      {1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u},
+      {0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u},  {2u, 0u, 1u, 0u, 0u, 0u, 0u, 0u},
+      {4u, 0u, 10u, 0u, 0u, 0u, 0u, 0u}, {4u, 0u, 10u, 64u, 0u, 0u, 0u, 0u},
+      {13u, 0u, 0u, 0u, 0u, 0u, 0u, 0u}, {5u, 0u, 0x8001u, 128u, 0u, 0u, 0u, 0u},
+      {13u, 0u, 0u, 0u, 0u, 0u, 0u, 0u}, {4u, 0u, 10u, 64u, 0u, 0u, 0u, 0u},
+      {13u, 0u, 0u, 0u, 0u, 0u, 0u, 0u}, {1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u},
   };
-  const Dxmt9ShadowResult result = dxmt9_ephyra_direct_binding_shadow(
-      commands, sizeof(commands) / sizeof(commands[0]));
-  return (result.error == 0u && result.draws == 4u &&
-          result.set_offset_ops == 1u && result.warm_heap_allocs == 0u)
+  const Dxmt9ShadowResult result =
+      dxmt9_ephyra_direct_binding_shadow(commands, sizeof(commands) / sizeof(commands[0]));
+  return (result.error == 0u && result.draws == 4u && result.set_offset_ops == 1u &&
+          result.warm_heap_allocs == 0u)
              ? 0
              : 1;
 }
 #endif
 
-#endif // DXMT9_EPHYRA_DIRECT_BINDING_SHADOW_ABI_H
+#endif  // DXMT9_EPHYRA_DIRECT_BINDING_SHADOW_ABI_H

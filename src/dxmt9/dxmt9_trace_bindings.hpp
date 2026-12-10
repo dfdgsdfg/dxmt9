@@ -14,8 +14,7 @@ uint64_t owner_id(const void* owner) noexcept;
 uint64_t next_observation_id() noexcept;
 
 // Call only behind enabled(): all diagnostic payload construction stays here.
-void observe(Category category, EventId event, uint64_t owner, uint64_t work,
-             uint64_t related = 0, Phase phase = Phase::Instant,
-             uint64_t related_owner = 0) noexcept;
+void observe(Category category, EventId event, uint64_t owner, uint64_t work, uint64_t related = 0,
+             Phase phase = Phase::Instant, uint64_t related_owner = 0) noexcept;
 
-} // namespace dxmt9::tracing
+}  // namespace dxmt9::tracing

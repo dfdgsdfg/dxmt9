@@ -11,9 +11,9 @@ namespace dxmt9::tracing {
 
 // Cold worker persistence policy. A failed/partial write never increments the
 // complete-record count. The owning worker retains the span until this returns.
-template<class Record, class Write>
-bool persistBatch(std::span<const Record> records, uint64_t retained,
-                  uint64_t maximum, Write write) noexcept {
+template <class Record, class Write>
+bool persistBatch(std::span<const Record> records, uint64_t retained, uint64_t maximum,
+                  Write write) noexcept {
   if (retained > maximum || records.size() > maximum - retained) return false;
   const char* bytes = reinterpret_cast<const char*>(records.data());
   size_t remaining = records.size_bytes();
@@ -29,9 +29,9 @@ bool persistBatch(std::span<const Record> records, uint64_t retained,
 // Producers own their partial block exclusively.
 // The consumer sees only a
 // release-published initialized prefix, and releases it only after persistence.
-template<class Record, uint32_t MaxProducers = 256>
+template <class Record, uint32_t MaxProducers = 256>
 class BatchTransport {
- public:
+public:
   enum class State : uint8_t { Free, ProducerOwned, Published, ConsumerOwned };
   struct Block {
     std::atomic<State> state{State::Free};
@@ -56,12 +56,12 @@ class BatchTransport {
       block.state.store(State::Free, std::memory_order_relaxed);
       block.count = 0;
       block.generation = generation;
-      block.capacity = i < producers_ * 2 ? threshold :
-          (events - producers_ * 2 * threshold) / 2;
+      block.capacity = i < producers_ * 2 ? threshold : (events - producers_ * 2 * threshold) / 2;
       block.records = storage_.get() + offset;
       offset += block.capacity;
     }
-    for (auto& producer : producer_) producer = {};
+    for (auto& producer : producer_)
+      producer = {};
     epoch_.store(0);
     sequence_.store(0);
     return true;
@@ -70,11 +70,12 @@ class BatchTransport {
   void request_partials() noexcept { epoch_.fetch_add(1, std::memory_order_relaxed); }
 
   // prepare is called only after whole-batch capacity has been secured.
-  template<class Prepare, class Include>
-  bool append(uint32_t producer, std::span<const Record> records, bool report,
-              uint64_t generation, Prepare prepare, Include include) noexcept {
+  template <class Prepare, class Include>
+  bool append(uint32_t producer, std::span<const Record> records, bool report, uint64_t generation,
+              Prepare prepare, Include include) noexcept {
     uint32_t accepted = 0;
-    for (const auto& record : records) if (include(record)) ++accepted;
+    for (const auto& record : records)
+      if (include(record)) ++accepted;
     if (!accepted) return true;
     if (generation != generation_ || producer >= producers_ || records.empty()) return false;
     if (report) {
@@ -83,7 +84,8 @@ class BatchTransport {
         if (accepted > block.capacity) continue;
         State expected = State::Free;
         if (!block.state.compare_exchange_strong(expected, State::ProducerOwned,
-              std::memory_order_acquire)) continue;
+                                                 std::memory_order_acquire))
+          continue;
         block.count = 0;
         for (const auto& record : records)
           if (include(record)) block.records[block.count++] = prepare(record);
@@ -109,7 +111,7 @@ class BatchTransport {
       for (uint32_t i = producer * 2; i < producer * 2 + 2; ++i) {
         State expected = State::Free;
         if (blocks_[i].state.compare_exchange_strong(expected, State::ProducerOwned,
-              std::memory_order_acquire)) {
+                                                     std::memory_order_acquire)) {
           blocks_[i].count = 0;
           owner.current = i;
           break;
@@ -119,7 +121,7 @@ class BatchTransport {
     if (owner.current == UINT32_MAX) return false;
     Block& block = blocks_[owner.current];
     for (const auto& record : records)
-          if (include(record)) block.records[block.count++] = prepare(record);
+      if (include(record)) block.records[block.count++] = prepare(record);
     if (block.count == block.capacity) {
       publish(block);
       owner.current = UINT32_MAX;
@@ -137,22 +139,24 @@ class BatchTransport {
       }
     }
   }
-  template<class Consume>
+  template <class Consume>
   bool drain(Consume consume) noexcept {
     bool consumed = false;
     for (uint32_t i = 0; i < slots_; ++i) {
       Block& block = blocks_[i];
       State expected = State::Published;
       if (!block.state.compare_exchange_strong(expected, State::ConsumerOwned,
-            std::memory_order_acquire)) continue;
-      consume(std::span<const Record>(block.records, block.count),
-              block.generation, block.sequence);
+                                               std::memory_order_acquire))
+        continue;
+      consume(std::span<const Record>(block.records, block.count), block.generation,
+              block.sequence);
       block.state.store(State::Free, std::memory_order_release);
       consumed = true;
     }
     return consumed;
   }
- private:
+
+private:
   void publish(Block& block) noexcept {
     block.sequence = sequence_.fetch_add(1, std::memory_order_relaxed) + 1;
     block.state.store(State::Published, std::memory_order_release);

@@ -41,8 +41,7 @@ namespace dxmt9::d3d9::pe {
 // d3d9_pe_draw_packet.hpp until Task 10 deleted that header: it was the only
 // declaration there that outlived the fat packet, and it belongs next to the
 // PeBindingView field that holds it.
-using PeRtExplicitMask =
-    std::array<bool, D9C_DRAW_PACKET_MAX_RENDER_TARGETS>;
+using PeRtExplicitMask = std::array<bool, D9C_DRAW_PACKET_MAX_RENDER_TARGETS>;
 
 // Qualified buffer identity plus the device's authoritative offset/stride.
 struct PeStreamBinding {
@@ -70,8 +69,7 @@ struct PeBindingView {
   DeclarationRef vdecl{};
   BufferRef indexBuffer{};
   SurfaceRef depthStencil{};
-  std::array<SurfaceRef, D9C_DRAW_PACKET_MAX_RENDER_TARGETS>
-      renderTargets{};
+  std::array<SurfaceRef, D9C_DRAW_PACKET_MAX_RENDER_TARGETS> renderTargets{};
   // Per-slot bool array, NOT a bitmask: this mirrors the device's
   // currentRtExplicitMask(), whose type is PeRtExplicitMask
   // (std::array<bool, 4>), and populateDrawPacketAttachmentSnapshot binds it
@@ -109,23 +107,19 @@ struct PeChunkContext {
 // have been resolved.
 template <typename Retention>
 concept SparseStreamRetentionFn =
-    std::is_nothrow_invocable_r_v<
-        bool, Retention&, std::uint32_t, const BufferRef&>;
+    std::is_nothrow_invocable_r_v<bool, Retention&, std::uint32_t, const BufferRef&>;
 
 template <typename Retention>
   requires SparseStreamRetentionFn<Retention>
 std::uint32_t resolveSparseStreamMask(
-    std::uint32_t selectedStreamMask, const PeBindingView& bindings,
-    Retention&& retained,
-    std::uint32_t candidateStreamMask =
-        (D9C_DRAW_PACKET_MAX_STREAMS >= 32u
-             ? 0xffffffffu
-             : (1u << D9C_DRAW_PACKET_MAX_STREAMS) - 1u)) noexcept {
+    std::uint32_t selectedStreamMask, const PeBindingView& bindings, Retention&& retained,
+    std::uint32_t candidateStreamMask = (D9C_DRAW_PACKET_MAX_STREAMS >= 32u
+                                             ? 0xffffffffu
+                                             : (1u << D9C_DRAW_PACKET_MAX_STREAMS) - 1u)) noexcept {
   std::uint32_t result = selectedStreamMask;
   std::uint32_t candidates = candidateStreamMask & ~selectedStreamMask;
   while (candidates != 0u) {
-    const auto slot = static_cast<std::uint32_t>(
-        std::countr_zero(candidates));
+    const auto slot = static_cast<std::uint32_t>(std::countr_zero(candidates));
     candidates &= candidates - 1u;
     const auto& stream = bindings.streams[slot];
     if (stream.buffer.object != nullptr && !retained(slot, stream.buffer)) {
@@ -137,11 +131,9 @@ std::uint32_t resolveSparseStreamMask(
 
 template <typename Retention>
   requires std::is_nothrow_invocable_r_v<bool, Retention&, const BufferRef&>
-bool resolveSparseIndexBuffer(bool indexedDraw, bool selectedIndexBuffer,
-                              bool indexBufferKnown,
+bool resolveSparseIndexBuffer(bool indexedDraw, bool selectedIndexBuffer, bool indexBufferKnown,
                               std::uint64_t submittedIndexBufferWire,
-                              std::uint64_t currentIndexBufferWire,
-                              const BufferRef& indexBuffer,
+                              std::uint64_t currentIndexBufferWire, const BufferRef& indexBuffer,
                               Retention&& retained) noexcept {
   if (!indexedDraw) return false;
   if (selectedIndexBuffer || !indexBufferKnown ||
@@ -209,9 +201,8 @@ struct SparseStatePlan {
   bool validFor(const RecorderLockCapability& access) const noexcept {
     // Qualify every borrowed source against the fresh authority before
     // consulting PendingDeltaView, which dereferences the borrowed shadow.
-    return source_.prepared && source_.pendingTicket.valid() &&
-           sourceDomain_.validFor(access) && sourceShadow_ != nullptr &&
-           sourceConstants_ != nullptr && sourceBindings_ != nullptr &&
+    return source_.prepared && source_.pendingTicket.valid() && sourceDomain_.validFor(access) &&
+           sourceShadow_ != nullptr && sourceConstants_ != nullptr && sourceBindings_ != nullptr &&
            source_.pendingDelta.valid();
   }
 
@@ -269,7 +260,7 @@ struct SparseStatePlan {
   // This lets a writer, finalizer, or settlement visitor reuse one lexical
   // qualification instead of rechecking the same borrows for every source.
   class QualifiedSources final {
-   public:
+  public:
     QualifiedSources(const QualifiedSources&) = delete;
     QualifiedSources& operator=(const QualifiedSources&) = delete;
     QualifiedSources(QualifiedSources&&) = delete;
@@ -281,11 +272,9 @@ struct SparseStatePlan {
     PeConstShadowBlock& constants;
     const PeBindingView& bindings;
 
-   private:
-    QualifiedSources(const SourceFacts& source,
-                     const DestinationFacts& destination,
-                     const PeHotStateShadow& shadow,
-                     PeConstShadowBlock& constants,
+  private:
+    QualifiedSources(const SourceFacts& source, const DestinationFacts& destination,
+                     const PeHotStateShadow& shadow, PeConstShadowBlock& constants,
                      const PeBindingView& bindings) noexcept
         : source(source),
           destination(destination),
@@ -297,63 +286,48 @@ struct SparseStatePlan {
   };
 
   template <typename Fn>
-    requires (std::is_nothrow_invocable_v<Fn&&, const QualifiedSources&> &&
-              std::is_same_v<std::invoke_result_t<Fn&&, const QualifiedSources&>,
-                             void>)
-  bool withQualifiedSources(const RecorderLockCapability& access,
-                            Fn&& fn) const noexcept {
+    requires(std::is_nothrow_invocable_v<Fn&&, const QualifiedSources&> &&
+             std::is_same_v<std::invoke_result_t<Fn&&, const QualifiedSources&>, void>)
+  bool withQualifiedSources(const RecorderLockCapability& access, Fn&& fn) const noexcept {
     // This is the one public-entry qualification for the whole synchronous
     // operation. The private domain and typed pointers below are used only
     // after it has succeeded, and cannot be obtained as unchecked getters.
     if (!validFor(access)) return false;
-    const QualifiedSources sources{
-        source_, destination_, *sourceShadow_, *sourceConstants_,
-        *sourceBindings_};
+    const QualifiedSources sources{source_, destination_, *sourceShadow_, *sourceConstants_,
+                                   *sourceBindings_};
     std::forward<Fn>(fn)(sources);
     return true;
   }
 
   template <typename Fn>
-    requires (std::is_nothrow_invocable_v<Fn&&, const PeBindingView&> &&
-              std::is_same_v<std::invoke_result_t<Fn&&, const PeBindingView&>,
-                             void>)
-  bool withBindingSource(const RecorderLockCapability& access,
-                         Fn&& fn) const noexcept {
-    return withQualifiedSources(
-        access, [&](const QualifiedSources& sources) noexcept {
-          std::forward<Fn>(fn)(sources.bindings);
-        });
+    requires(std::is_nothrow_invocable_v<Fn&&, const PeBindingView&> &&
+             std::is_same_v<std::invoke_result_t<Fn&&, const PeBindingView&>, void>)
+  bool withBindingSource(const RecorderLockCapability& access, Fn&& fn) const noexcept {
+    return withQualifiedSources(access, [&](const QualifiedSources& sources) noexcept {
+      std::forward<Fn>(fn)(sources.bindings);
+    });
   }
 
   template <typename Fn>
-    requires (std::is_nothrow_invocable_v<
-                  Fn&&, const PeHotStateShadow&, const PeBindingView&> &&
-              std::is_same_v<std::invoke_result_t<
-                                 Fn&&, const PeHotStateShadow&,
-                                 const PeBindingView&>, void>)
-  bool withEmitSources(const RecorderLockCapability& access,
-                       Fn&& fn) const noexcept {
-    return withQualifiedSources(
-        access, [&](const QualifiedSources& sources) noexcept {
-          std::forward<Fn>(fn)(sources.shadow, sources.bindings);
-        });
+    requires(std::is_nothrow_invocable_v<Fn&&, const PeHotStateShadow&, const PeBindingView&> &&
+             std::is_same_v<
+                 std::invoke_result_t<Fn&&, const PeHotStateShadow&, const PeBindingView&>, void>)
+  bool withEmitSources(const RecorderLockCapability& access, Fn&& fn) const noexcept {
+    return withQualifiedSources(access, [&](const QualifiedSources& sources) noexcept {
+      std::forward<Fn>(fn)(sources.shadow, sources.bindings);
+    });
   }
 
   template <typename Fn>
-    requires (std::is_nothrow_invocable_v<
-                  Fn&&, const PeHotStateShadow&, PeConstShadowBlock&,
-                  const PeBindingView&> &&
-              std::is_same_v<std::invoke_result_t<
-                                 Fn&&, const PeHotStateShadow&,
-                                 PeConstShadowBlock&, const PeBindingView&>,
-                             void>)
-  bool withSettlementSources(const RecorderLockCapability& access,
-                             Fn&& fn) const noexcept {
-    return withQualifiedSources(
-        access, [&](const QualifiedSources& sources) noexcept {
-          std::forward<Fn>(fn)(sources.shadow, sources.constants,
-                               sources.bindings);
-        });
+    requires(std::is_nothrow_invocable_v<Fn&&, const PeHotStateShadow&, PeConstShadowBlock&,
+                                         const PeBindingView&> &&
+             std::is_same_v<std::invoke_result_t<Fn&&, const PeHotStateShadow&, PeConstShadowBlock&,
+                                                 const PeBindingView&>,
+                            void>)
+  bool withSettlementSources(const RecorderLockCapability& access, Fn&& fn) const noexcept {
+    return withQualifiedSources(access, [&](const QualifiedSources& sources) noexcept {
+      std::forward<Fn>(fn)(sources.shadow, sources.constants, sources.bindings);
+    });
   }
 
   const SourceFacts* source(const RecorderLockCapability& access) const noexcept {
@@ -365,13 +339,11 @@ struct SparseStatePlan {
   bool prepared() const noexcept { return source_.prepared; }
   std::uint32_t recordType() const noexcept { return source_.draw.recordType; }
   std::uint32_t drawFlags() const noexcept { return source_.drawFlags; }
-  PendingDeltaTicket pendingTicket() const noexcept {
-    return source_.pendingTicket;
-  }
+  PendingDeltaTicket pendingTicket() const noexcept { return source_.pendingTicket; }
 
   const DestinationFacts& destination() const noexcept { return destination_; }
 
- private:
+private:
   void reset() noexcept {
     // Build entry is the only point that needs bounded initialization.  Draw
     // parameters, payloads, counts, and masks are assigned unconditionally
@@ -396,10 +368,8 @@ struct SparseStatePlan {
     source_.psBoolConstants = {};
   }
 
-  bool bindSources(const RecorderLockCapability& access,
-                   const PeHotStateShadow& shadow,
-                   PeConstShadowBlock& constants,
-                   const PeBindingView& bindings) noexcept {
+  bool bindSources(const RecorderLockCapability& access, const PeHotStateShadow& shadow,
+                   PeConstShadowBlock& constants, const PeBindingView& bindings) noexcept {
     if (!access.valid()) {
       sourceDomain_.invalidate();
       sourceShadow_ = nullptr;
@@ -425,34 +395,29 @@ struct SparseStatePlan {
   PeConstShadowBlock* sourceConstants_ = nullptr;
   const PeBindingView* sourceBindings_ = nullptr;
 
-  friend bool buildSparseStatePlan(const RecorderLockCapability&,
-                                   const PeHotStateShadow&,
-                                   PeConstShadowBlock&, const PeBindingView&,
-                                   const PeDrawPayloads&, const PeDrawParams&,
-                                   bool, bool, SparseStatePlan&) noexcept;
-  friend bool finalizeSparseStatePlanChunkContext(
-      const RecorderLockCapability&, const PeChunkContext&,
-      SparseStatePlan&) noexcept;
+  friend bool buildSparseStatePlan(const RecorderLockCapability&, const PeHotStateShadow&,
+                                   PeConstShadowBlock&, const PeBindingView&, const PeDrawPayloads&,
+                                   const PeDrawParams&, bool, bool, SparseStatePlan&) noexcept;
+  friend bool finalizeSparseStatePlanChunkContext(const RecorderLockCapability&,
+                                                  const PeChunkContext&, SparseStatePlan&) noexcept;
   template <typename Retention>
     requires SparseStreamRetentionFn<Retention>
-  friend bool finalizeSparseStatePlanChunkContext(
-      const RecorderLockCapability&, const PeChunkContext&, SparseStatePlan&,
-      Retention&&) noexcept;
+  friend bool finalizeSparseStatePlanChunkContext(const RecorderLockCapability&,
+                                                  const PeChunkContext&, SparseStatePlan&,
+                                                  Retention&&) noexcept;
   template <typename Retention>
     requires SparseStreamRetentionFn<Retention>
-  friend bool finalizeSparseStatePlanChunkContext(
-      const RecorderLockCapability&, const PeChunkContext&, SparseStatePlan&,
-      Retention&&, PendingDeltaTicket, PendingDeltaTicket,
-      std::uint32_t) noexcept;
+  friend bool finalizeSparseStatePlanChunkContext(const RecorderLockCapability&,
+                                                  const PeChunkContext&, SparseStatePlan&,
+                                                  Retention&&, PendingDeltaTicket,
+                                                  PendingDeltaTicket, std::uint32_t) noexcept;
 };
 
 inline std::uint32_t sparseStatePlanSectionCount(
     const SparseStatePlan::SourceFacts& source,
     const SparseStatePlan::DestinationFacts& destination) noexcept {
   std::uint32_t count = 0u;
-  const auto add = [&count](bool present) noexcept {
-    count += present ? 1u : 0u;
-  };
+  const auto add = [&count](bool present) noexcept { count += present ? 1u : 0u; };
   add(source.renderStateCount != 0u);
   add(source.textureMask != 0u);
   add(destination.streamMask != 0u);
@@ -483,11 +448,9 @@ inline std::uint32_t sparseStatePlanSectionCount(
 
 inline std::size_t sparseStatePlanConstantPayloadBytes(
     const SparseStatePlan::SourceFacts& source) noexcept {
-  return source.vsFloatConstants.registerBytes.size() +
-         source.vsIntConstants.registerBytes.size() +
+  return source.vsFloatConstants.registerBytes.size() + source.vsIntConstants.registerBytes.size() +
          source.vsBoolConstants.registerBytes.size() +
-         source.psFloatConstants.registerBytes.size() +
-         source.psIntConstants.registerBytes.size() +
+         source.psFloatConstants.registerBytes.size() + source.psIntConstants.registerBytes.size() +
          source.psBoolConstants.registerBytes.size();
 }
 
@@ -529,9 +492,9 @@ inline D9CCommandChunkWireDrawHeader sparseStatePlanDrawHeader(
 }
 
 static_assert(!std::is_copy_constructible_v<SparseStatePlan> &&
-              !std::is_move_constructible_v<SparseStatePlan> &&
-              !std::is_copy_assignable_v<SparseStatePlan> &&
-              !std::is_move_assignable_v<SparseStatePlan>,
+                  !std::is_move_constructible_v<SparseStatePlan> &&
+                  !std::is_copy_assignable_v<SparseStatePlan> &&
+                  !std::is_move_assignable_v<SparseStatePlan>,
               "SparseStatePlan borrows must remain call-scope only");
 
 // Device-owned, reused compatibility/oversized storage. SparseStateInput spans
@@ -553,42 +516,34 @@ static_assert(!std::is_copy_constructible_v<SparseStatePlan> &&
 // addressed the same way and SparseStateInput's spans can point at them
 // uniformly.
 struct PeSparseScratch {
-  std::array<D9CCommandChunkWireRenderState,
-             D9C_DRAW_PACKET_MAX_RENDER_STATES> renderStates{};
-  std::array<SparseBindingInput<D9CCommandChunkWireTextureBinding>,
-             D9C_DRAW_PACKET_MAX_TEXTURES> textures{};
-  std::array<SparseBindingInput<D9CCommandChunkWireStreamBinding>,
-             D9C_DRAW_PACKET_MAX_STREAMS> streams{};
+  std::array<D9CCommandChunkWireRenderState, D9C_DRAW_PACKET_MAX_RENDER_STATES> renderStates{};
+  std::array<SparseBindingInput<D9CCommandChunkWireTextureBinding>, D9C_DRAW_PACKET_MAX_TEXTURES>
+      textures{};
+  std::array<SparseBindingInput<D9CCommandChunkWireStreamBinding>, D9C_DRAW_PACKET_MAX_STREAMS>
+      streams{};
   // Two shader stages (vertex, pixel).
-  std::array<SparseBindingInput<D9CCommandChunkWireShaderBinding>, 2>
-      shaders{};
+  std::array<SparseBindingInput<D9CCommandChunkWireShaderBinding>, 2> shaders{};
   // ONE vertex input, not two. The section is SectionRuleSingle with
   // maxCount 1: FVF and vertex declaration are the two values of the entry's
   // `kind` field, not two entries. Declaration wins when both are dirty, and
   // `value` carries the FVF either way -- see buildSparseState's vertex-input
   // block in d3d9_pe_producer.cpp.
-  std::array<SparseBindingInput<D9CCommandChunkWireVertexInput>, 1>
-      vertexInputs{};
-  std::array<SparseBindingInput<D9CCommandChunkWireIndexBinding>, 1>
-      indexBuffers{};
+  std::array<SparseBindingInput<D9CCommandChunkWireVertexInput>, 1> vertexInputs{};
+  std::array<SparseBindingInput<D9CCommandChunkWireIndexBinding>, 1> indexBuffers{};
   std::array<SparseBindingInput<D9CCommandChunkWireRenderTargetBinding>,
-             D9C_DRAW_PACKET_MAX_RENDER_TARGETS> renderTargets{};
-  std::array<SparseBindingInput<D9CCommandChunkWireDepthStencilBinding>, 1>
-      depthStencils{};
+             D9C_DRAW_PACKET_MAX_RENDER_TARGETS>
+      renderTargets{};
+  std::array<SparseBindingInput<D9CCommandChunkWireDepthStencilBinding>, 1> depthStencils{};
   std::array<D9CViewport, 1> viewports{};
   std::array<D9CRect, 1> scissors{};
   std::array<D9CMaterial, 1> materials{};
   // D3D9 exposes six clip planes; the packet carries clipPlanes[6 * 4] floats.
   std::array<D9CCommandChunkWireClipPlane, 6> clipPlanes{};
-  std::array<D9CDrawPacketTextureStageState, D9C_DRAW_PACKET_MAX_TSS>
-      textureStageStates{};
-  std::array<D9CDrawPacketSamplerState, D9C_DRAW_PACKET_MAX_SAMPLER>
-      samplerStates{};
-  std::array<D9CDrawPacketTransform, D9C_DRAW_PACKET_MAX_TRANSFORMS>
-      transforms{};
+  std::array<D9CDrawPacketTextureStageState, D9C_DRAW_PACKET_MAX_TSS> textureStageStates{};
+  std::array<D9CDrawPacketSamplerState, D9C_DRAW_PACKET_MAX_SAMPLER> samplerStates{};
+  std::array<D9CDrawPacketTransform, D9C_DRAW_PACKET_MAX_TRANSFORMS> transforms{};
   std::array<D9CCommandChunkWireLight, D9C_DRAW_PACKET_MAX_LIGHTS> lights{};
-  std::array<D9CCommandChunkWireLightEnable, D9C_DRAW_PACKET_MAX_LIGHTS>
-      lightEnables{};
+  std::array<D9CCommandChunkWireLightEnable, D9C_DRAW_PACKET_MAX_LIGHTS> lightEnables{};
 };
 
 // Tie every scratch capacity to the canonical schema rather than to a copied macro,
@@ -601,11 +556,10 @@ constexpr std::uint32_t sectionMaxCount(std::uint16_t kind) {
   return rule != nullptr ? rule->maxCount : 0u;
 }
 
-#define DXMT9_ASSERT_SCRATCH_CAP(member, sectionKind)                        \
-  static_assert(std::tuple_size_v<decltype(PeSparseScratch::member)> ==      \
-                    sectionMaxCount(sectionKind),                            \
-                "PeSparseScratch::" #member                                  \
-                " must equal the canonical schema maxCount for " #sectionKind)
+#define DXMT9_ASSERT_SCRATCH_CAP(member, sectionKind)                                       \
+  static_assert(                                                                            \
+      std::tuple_size_v<decltype(PeSparseScratch::member)> == sectionMaxCount(sectionKind), \
+      "PeSparseScratch::" #member " must equal the canonical schema maxCount for " #sectionKind)
 
 DXMT9_ASSERT_SCRATCH_CAP(renderStates, D9C_COMMAND_CHUNK_SECTION_RENDER_STATE);
 DXMT9_ASSERT_SCRATCH_CAP(textures, D9C_COMMAND_CHUNK_SECTION_TEXTURE);
@@ -619,8 +573,7 @@ DXMT9_ASSERT_SCRATCH_CAP(viewports, D9C_COMMAND_CHUNK_SECTION_VIEWPORT);
 DXMT9_ASSERT_SCRATCH_CAP(scissors, D9C_COMMAND_CHUNK_SECTION_SCISSOR);
 DXMT9_ASSERT_SCRATCH_CAP(materials, D9C_COMMAND_CHUNK_SECTION_MATERIAL);
 DXMT9_ASSERT_SCRATCH_CAP(clipPlanes, D9C_COMMAND_CHUNK_SECTION_CLIP_PLANE);
-DXMT9_ASSERT_SCRATCH_CAP(textureStageStates,
-                         D9C_COMMAND_CHUNK_SECTION_TEXTURE_STAGE_STATE);
+DXMT9_ASSERT_SCRATCH_CAP(textureStageStates, D9C_COMMAND_CHUNK_SECTION_TEXTURE_STAGE_STATE);
 DXMT9_ASSERT_SCRATCH_CAP(samplerStates, D9C_COMMAND_CHUNK_SECTION_SAMPLER_STATE);
 DXMT9_ASSERT_SCRATCH_CAP(transforms, D9C_COMMAND_CHUNK_SECTION_TRANSFORM);
 DXMT9_ASSERT_SCRATCH_CAP(lights, D9C_COMMAND_CHUNK_SECTION_LIGHT);
@@ -630,8 +583,7 @@ DXMT9_ASSERT_SCRATCH_CAP(lightEnables, D9C_COMMAND_CHUNK_SECTION_LIGHT_ENABLE);
 
 // PeBindingView::textures indexes the PE shadow's texture slots, so the two
 // must agree; today both are 20 but nothing else ties them together.
-static_assert(std::tuple_size_v<decltype(PeBindingView::textures)> ==
-                  kPeTextureSlots,
+static_assert(std::tuple_size_v<decltype(PeBindingView::textures)> == kPeTextureSlots,
               "PeBindingView::textures must cover every PE texture slot");
 
 }  // namespace detail

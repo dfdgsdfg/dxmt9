@@ -45,19 +45,16 @@ void testAutogenDirtyTransitionTruthTable() {
   using dxmt9::d3d9::pe::AutogenMipmapState;
   using dxmt9::d3d9::pe::transitionAutogenMipmap;
 
-  const auto disabled = transitionAutogenMipmap(
-      AutogenMipmapState{}, AutogenMipmapEvent::RenderTargetWrite);
+  const auto disabled =
+      transitionAutogenMipmap(AutogenMipmapState{}, AutogenMipmapEvent::RenderTargetWrite);
   check(!disabled.generationRequired(), "disabled AUTOGEN ignores writes");
 
   const AutogenMipmapState clean{.enabled = true, .dirty = false};
-  const auto dirty = transitionAutogenMipmap(
-      clean, AutogenMipmapEvent::RenderTargetWrite);
+  const auto dirty = transitionAutogenMipmap(clean, AutogenMipmapEvent::RenderTargetWrite);
   check(dirty.generationRequired(), "RT write makes AUTOGEN dirty");
-  const auto failed = transitionAutogenMipmap(
-      dirty, AutogenMipmapEvent::GenerationFailed);
+  const auto failed = transitionAutogenMipmap(dirty, AutogenMipmapEvent::GenerationFailed);
   check(failed.generationRequired(), "failed generation preserves dirty");
-  const auto settled = transitionAutogenMipmap(
-      failed, AutogenMipmapEvent::GenerationSucceeded);
+  const auto settled = transitionAutogenMipmap(failed, AutogenMipmapEvent::GenerationSucceeded);
   check(!settled.generationRequired(), "successful generation settles clean");
 }
 
@@ -100,9 +97,7 @@ struct PublicDevice {
     }
   }
 
-  D9CDevice* c() const noexcept {
-    return cDevice.get();
-  }
+  D9CDevice* c() const noexcept { return cDevice.get(); }
 
   std::shared_ptr<RecordingBackend> backend;
   dxmt9::com::IDirect3D9Ex* d3d = nullptr;
@@ -118,14 +113,12 @@ void testGenerateMipSubLevels2D() {
   PublicDevice fixture;
 
   auto texture = UniqueTexture(dxmt9c_device_create_texture(
-      fixture.c(), 4, 4, 0,
-      kD3DUsageAutoGenMipmap, kD3DFmtA8R8G8B8, kD3DPoolManaged));
+      fixture.c(), 4, 4, 0, kD3DUsageAutoGenMipmap, kD3DFmtA8R8G8B8, kD3DPoolManaged));
   check(texture != nullptr, "2D AUTOGENMIPMAP texture creation");
   // levels=0 with AUTOGENMIPMAP collapses to one declared level on the
   // public ABI; the backend keeps the full mip pyramid internally so
   // generate_mip_sublevels has something to fill.
-  checkEq(texture->obj->levelCount(), 1u,
-          "2D AUTOGENMIPMAP exposes only level 0");
+  checkEq(texture->obj->levelCount(), 1u, "2D AUTOGENMIPMAP exposes only level 0");
   checkEq(fixture.backend->createdTextures.back().levels, 1u,
           "backend descriptor preserves the public AUTOGEN topology");
 
@@ -148,15 +141,13 @@ void testGenerateMipSubLevelsCube() {
   PublicDevice fixture;
 
   auto cube = UniqueTexture(dxmt9c_device_create_cube_texture(
-      fixture.c(), 4, 0, kD3DUsageAutoGenMipmap,
-      kD3DFmtA8R8G8B8, kD3DPoolManaged));
+      fixture.c(), 4, 0, kD3DUsageAutoGenMipmap, kD3DFmtA8R8G8B8, kD3DPoolManaged));
   check(cube != nullptr, "cube AUTOGENMIPMAP texture creation");
 
   D9CSurfaceDesc desc{};
   checkEq(dxmt9c_texture_get_level_desc(cube.get(), 0, &desc), D3D_OK,
           "cube AUTOGENMIPMAP get_level_desc");
-  check((desc.usage & kD3DUsageAutoGenMipmap) != 0u,
-        "cube AUTOGENMIPMAP usage bit round-trips");
+  check((desc.usage & kD3DUsageAutoGenMipmap) != 0u, "cube AUTOGENMIPMAP usage bit round-trips");
 
   checkEq(dxmt9c_texture_generate_mip_sublevels(cube.get()), D3D_OK,
           "cube GenerateMipSubLevels succeeds via C ABI");
@@ -168,15 +159,13 @@ void testGenerateMipSubLevelsVolume() {
   PublicDevice fixture;
 
   auto volume = UniqueTexture(dxmt9c_device_create_volume_texture(
-      fixture.c(), 4, 4, 2, 0, kD3DUsageAutoGenMipmap,
-      kD3DFmtA8R8G8B8, kD3DPoolManaged));
+      fixture.c(), 4, 4, 2, 0, kD3DUsageAutoGenMipmap, kD3DFmtA8R8G8B8, kD3DPoolManaged));
   check(volume != nullptr, "volume AUTOGENMIPMAP texture creation");
 
   D9CSurfaceDesc desc{};
   checkEq(dxmt9c_texture_get_level_desc(volume.get(), 0, &desc), D3D_OK,
           "volume AUTOGENMIPMAP get_level_desc");
-  check((desc.usage & kD3DUsageAutoGenMipmap) != 0u,
-        "volume AUTOGENMIPMAP usage bit round-trips");
+  check((desc.usage & kD3DUsageAutoGenMipmap) != 0u, "volume AUTOGENMIPMAP usage bit round-trips");
 
   checkEq(dxmt9c_texture_generate_mip_sublevels(volume.get()), D3D_OK,
           "volume GenerateMipSubLevels succeeds via C ABI");
@@ -198,16 +187,14 @@ void testGenerateMipSubLevelsNullHandle() {
 void testGenerateMipSubLevelsBackendIsUngated() {
   PublicDevice fixture;
 
-  auto texture = UniqueTexture(dxmt9c_device_create_texture(
-      fixture.c(), 4, 4, 0, /*usage*/ 0u,
-      kD3DFmtA8R8G8B8, kD3DPoolManaged));
+  auto texture = UniqueTexture(dxmt9c_device_create_texture(fixture.c(), 4, 4, 0, /*usage*/ 0u,
+                                                            kD3DFmtA8R8G8B8, kD3DPoolManaged));
   check(texture != nullptr, "non-AUTOGENMIPMAP texture creation");
 
   D9CSurfaceDesc desc{};
   checkEq(dxmt9c_texture_get_level_desc(texture.get(), 0, &desc), D3D_OK,
           "non-AUTOGENMIPMAP get_level_desc");
-  checkEq(desc.usage & kD3DUsageAutoGenMipmap, 0u,
-          "non-AUTOGENMIPMAP usage bit unset");
+  checkEq(desc.usage & kD3DUsageAutoGenMipmap, 0u, "non-AUTOGENMIPMAP usage bit unset");
 
   // Backend C ABI succeeds regardless of usage; the PE wrapper is what
   // turns this into a no-op for non-AUTOGENMIPMAP textures.

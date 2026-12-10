@@ -154,37 +154,33 @@ u64 hashVertexDeclaration(const core::VertexDeclSnapshot& decl);
 // Decode a vertex declaration into a FixedFunctionVertexLayout.
 // Returns nullopt if the declaration doesn't describe a position attribute
 // recognizable as FFP (e.g., it's a programmable-pipeline decl).
-std::optional<FixedFunctionVertexLayout> decodeFixedFunctionVertexLayout(const core::VertexDeclSnapshot& decl);
+std::optional<FixedFunctionVertexLayout> decodeFixedFunctionVertexLayout(
+    const core::VertexDeclSnapshot& decl);
 
 // Build hardware MTLVertexDescriptor spec for FFP stream-0 layouts. Returns false
 // when alignment, stride, or stream backing prevents [[stage_in]] execution.
-inline bool buildFfpVertexDescriptorSpec(
-    const FixedFunctionVertexLayout& layout,
-    u32 stream0Stride,
-    bool stream0NonNull,
-    bool stream0OffsetAligned4,
-    shaders::VertexDescriptorSpec& out) noexcept {
+inline bool buildFfpVertexDescriptorSpec(const FixedFunctionVertexLayout& layout, u32 stream0Stride,
+                                         bool stream0NonNull, bool stream0OffsetAligned4,
+                                         shaders::VertexDescriptorSpec& out) noexcept {
   out = shaders::VertexDescriptorSpec{};
-  if (!layout.valid || !stream0NonNull || !stream0OffsetAligned4 ||
-      stream0Stride == 0u || (stream0Stride % 4u) != 0u) {
+  if (!layout.valid || !stream0NonNull || !stream0OffsetAligned4 || stream0Stride == 0u ||
+      (stream0Stride % 4u) != 0u) {
     return false;
   }
-  const u8 posType = static_cast<u8>(
-      layout.positionComponents == 4u ? kD3DDeclTypeFloat4 : kD3DDeclTypeFloat3);
+  const u8 posType =
+      static_cast<u8>(layout.positionComponents == 4u ? kD3DDeclTypeFloat4 : kD3DDeclTypeFloat3);
   if (!out.addAttributeAndLayout(0u, 1u, posType, layout.positionOffset, stream0Stride,
                                  shaders::kVertexStepPerVertex, 1u)) {
     return false;
   }
   if (layout.hasNormal &&
-      !out.addAttributeAndLayout(1u, 1u, static_cast<u8>(kD3DDeclTypeFloat3),
-                                 layout.normalOffset, stream0Stride,
-                                 shaders::kVertexStepPerVertex, 1u)) {
+      !out.addAttributeAndLayout(1u, 1u, static_cast<u8>(kD3DDeclTypeFloat3), layout.normalOffset,
+                                 stream0Stride, shaders::kVertexStepPerVertex, 1u)) {
     return false;
   }
-  if (layout.hasDiffuse &&
-      !out.addAttributeAndLayout(2u, 1u, static_cast<u8>(kD3DDeclTypeD3DColor),
-                                 layout.diffuseOffset, stream0Stride,
-                                 shaders::kVertexStepPerVertex, 1u)) {
+  if (layout.hasDiffuse && !out.addAttributeAndLayout(2u, 1u, static_cast<u8>(kD3DDeclTypeD3DColor),
+                                                      layout.diffuseOffset, stream0Stride,
+                                                      shaders::kVertexStepPerVertex, 1u)) {
     return false;
   }
   if (layout.hasSpecular &&
@@ -193,10 +189,9 @@ inline bool buildFfpVertexDescriptorSpec(
                                  shaders::kVertexStepPerVertex, 1u)) {
     return false;
   }
-  if (layout.hasPointSize &&
-      !out.addAttributeAndLayout(4u, 1u, static_cast<u8>(kD3DDeclTypeFloat1),
-                                 layout.pointSizeOffset, stream0Stride,
-                                 shaders::kVertexStepPerVertex, 1u)) {
+  if (layout.hasPointSize && !out.addAttributeAndLayout(4u, 1u, static_cast<u8>(kD3DDeclTypeFloat1),
+                                                        layout.pointSizeOffset, stream0Stride,
+                                                        shaders::kVertexStepPerVertex, 1u)) {
     return false;
   }
   if (layout.hasBlendWeight) {
@@ -204,8 +199,8 @@ inline bool buildFfpVertexDescriptorSpec(
       return false;
     }
     const u8 bwType = static_cast<u8>(kD3DDeclTypeFloat1 + (layout.blendWeightComponents - 1u));
-    if (!out.addAttributeAndLayout(5u, 1u, bwType, layout.blendWeightOffset,
-                                   stream0Stride, shaders::kVertexStepPerVertex, 1u)) {
+    if (!out.addAttributeAndLayout(5u, 1u, bwType, layout.blendWeightOffset, stream0Stride,
+                                   shaders::kVertexStepPerVertex, 1u)) {
       return false;
     }
   }
@@ -224,9 +219,8 @@ inline bool buildFfpVertexDescriptorSpec(
       return false;
     }
     const u8 tcType = static_cast<u8>(kD3DDeclTypeFloat1 + (comps - 1u));
-    if (!out.addAttributeAndLayout(static_cast<u8>(7u + st), 1u, tcType,
-                                   layout.texcoordOffset[st], stream0Stride,
-                                   shaders::kVertexStepPerVertex, 1u)) {
+    if (!out.addAttributeAndLayout(static_cast<u8>(7u + st), 1u, tcType, layout.texcoordOffset[st],
+                                   stream0Stride, shaders::kVertexStepPerVertex, 1u)) {
       return false;
     }
   }
@@ -251,8 +245,8 @@ std::string makeFfpPixelSource(const core::FfpPixelKey& key,
 // only for 8-bpc unorm formats whose attachment quantization already
 // discards precision below `half`; wider formats use `float4`.
 std::string makeFfpTilePixelSource(const core::FfpPixelKey& key,
-                                    const drawshader::ShaderSourceContext& context,
-                                    std::uint32_t colorAttachmentPixelFormat);
+                                   const drawshader::ShaderSourceContext& context,
+                                   std::uint32_t colorAttachmentPixelFormat);
 
 // Selector classification + counter wiring helpers (R-BACK-13.1..13.6).
 // Pure value transforms; tested via tile_ffp_selector_spec without standing

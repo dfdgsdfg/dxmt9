@@ -100,27 +100,22 @@ void selectedPreparationCarriesOnlyItsFamily() {
   pe::PeSemanticRecordInput generic{};
   pe::PeSemanticConstantRecordInput constant{};
   pe::SparseStatePlan sparse{};
-  for (const auto family : {PeSemanticStagingFamily::Constant,
-                            PeSemanticStagingFamily::SparsePlan,
-                            PeSemanticStagingFamily::Cold,
-                            PeSemanticStagingFamily::Draw,
+  for (const auto family : {PeSemanticStagingFamily::Constant, PeSemanticStagingFamily::SparsePlan,
+                            PeSemanticStagingFamily::Cold, PeSemanticStagingFamily::Draw,
                             PeSemanticStagingFamily::None}) {
     unsigned calls = 0u;
     const bool selected = pe::withPeSemanticAppendPreparation(
-        family, generic, constant, sparse,
-        pe::PeSemanticProducerKind::DrawIndexedPrimitive,
+        family, generic, constant, sparse, pe::PeSemanticProducerKind::DrawIndexedPrimitive,
         [&](auto& preparation) {
           ++calls;
           using P = std::remove_cvref_t<decltype(preparation)>;
           preparation.setDestination(17u, 31u, 41u);
           if constexpr (pe::isPeSemanticConstantAppendPreparation<P>) {
             static_assert(sizeof(P) == sizeof(void*));
-            return family == PeSemanticStagingFamily::Constant &&
-                   preparation.input == &constant &&
+            return family == PeSemanticStagingFamily::Constant && preparation.input == &constant &&
                    constant.sourceOrdinal == 31u && constant.recordOrdinal == 41u;
           } else if constexpr (pe::isPeSemanticSparseAppendPreparation<P>) {
-            return family == PeSemanticStagingFamily::SparsePlan &&
-                   preparation.plan == &sparse &&
+            return family == PeSemanticStagingFamily::SparsePlan && preparation.plan == &sparse &&
                    preparation.producer == pe::PeSemanticProducerKind::DrawIndexedPrimitive &&
                    preparation.sourceOrdinal == 31u && preparation.recordOrdinal == 41u;
           } else {
@@ -135,9 +130,9 @@ void selectedPreparationCarriesOnlyItsFamily() {
   }
   bool propagated = false;
   try {
-    pe::withPeSemanticAppendPreparation(
-        PeSemanticStagingFamily::Constant, generic, constant, sparse,
-        constant.producer, [](auto&) -> bool { throw Failure("sentinel"); });
+    pe::withPeSemanticAppendPreparation(PeSemanticStagingFamily::Constant, generic, constant,
+                                        sparse, constant.producer,
+                                        [](auto&) -> bool { throw Failure("sentinel"); });
   } catch (const Failure&) {
     propagated = true;
   }
@@ -148,21 +143,19 @@ void faultThresholdTruthTable() {
   const auto maximum = std::numeric_limits<std::size_t>::max();
   for (const bool enabled : {false, true})
     for (const std::size_t records : {0u, 1u, 3u, 4u})
-      for (const auto payload : {std::size_t{0u}, std::size_t{15u},
-                                std::size_t{16u}, std::size_t{17u}, maximum})
-        for (const auto bytes : {std::size_t{0u}, std::size_t{1u},
-                                std::size_t{16u}, std::size_t{17u}, maximum}) {
+      for (const auto payload :
+           {std::size_t{0u}, std::size_t{15u}, std::size_t{16u}, std::size_t{17u}, maximum})
+        for (const auto bytes :
+             {std::size_t{0u}, std::size_t{1u}, std::size_t{16u}, std::size_t{17u}, maximum}) {
           unsigned queries = 0u;
-          const bool actual = pe::peSemanticFaultWouldFlush(
-              enabled, records, payload, bytes, [&]() noexcept {
+          const bool actual =
+              pe::peSemanticFaultWouldFlush(enabled, records, payload, bytes, [&]() noexcept {
                 ++queries;
                 return pe::PeSemanticAppendLimits{3u, 16u};
               });
           // Independent overflow-free spelling of the old payload threshold.
-          const bool overflow = payload > 16u ||
-                                (payload <= 16u && bytes > 16u - payload);
-          const bool expected = enabled && records != 0u &&
-                                (records >= 3u || overflow);
+          const bool overflow = payload > 16u || (payload <= 16u && bytes > 16u - payload);
+          const bool expected = enabled && records != 0u && (records >= 3u || overflow);
           check(actual == expected && (enabled ? queries <= 1u : queries == 0u),
                 "fault-OFF skips limits; enabled payload boundary preserves truth table");
         }
@@ -184,10 +177,9 @@ bool appendGeneric(O& owner, pe::PeSemanticRecordInput& input, bool settle = tru
       [&](auto& preparation) noexcept {
         using P = std::remove_cvref_t<decltype(preparation)>;
         if constexpr (pe::isPeSemanticGenericAppendPreparation<P>) {
-          preparation.setDestination(input.recordType, input.sourceOrdinal,
-                                     input.recordOrdinal);
-          return owner.tryAppendOwnedRecord(
-              preparation.inputView, [settle]() noexcept { return settle; });
+          preparation.setDestination(input.recordType, input.sourceOrdinal, input.recordOrdinal);
+          return owner.tryAppendOwnedRecord(preparation.inputView,
+                                            [settle]() noexcept { return settle; });
         }
         return false;
       });
@@ -217,8 +209,7 @@ void genericTraceMatchesCapacityAndFailureEdges() {
             !reference.tryAppendOwnedRecord(input, []() noexcept { return false; }) &&
             actual.size() == 0u && surface.refs == 1u,
         "generic settlement rollback releases pins before same-ordinal retry");
-  check(appendGeneric(actual, input) && reference.admit(input) &&
-            wire(actual) == wire(reference),
+  check(appendGeneric(actual, input) && reference.admit(input) && wire(actual) == wire(reference),
         "generic retry preserves exact source identity and wire");
   actual.reset();
   reference.reset();
@@ -230,9 +221,11 @@ void genericTraceMatchesCapacityAndFailureEdges() {
 }
 
 void constantDifferentialAndSettlement() {
-  struct Family { pe::PeSemanticProducerKind producer;
-                  ConstShadow PeConstShadowBlock::* shadow;
-                  std::size_t bytes; };
+  struct Family {
+    pe::PeSemanticProducerKind producer;
+    ConstShadow PeConstShadowBlock::* shadow;
+    std::size_t bytes;
+  };
   const std::array families{
       Family{pe::PeSemanticProducerKind::VsFloatConstant, &PeConstShadowBlock::vsConstF, 16u},
       Family{pe::PeSemanticProducerKind::VsIntConstant, &PeConstShadowBlock::vsConstI, 16u},
@@ -288,8 +281,8 @@ void constantDifferentialAndSettlement() {
                 wire(actual) == wire(reference),
             "six constant families preserve A/B/A, real settlement failure, retry and bytes");
       if (accepted)
-        check(pe::appendSetConstants(canonical, input.recordType, 0u, 1u,
-                                     input.constantBytes), "canonical constant oracle appends");
+        check(pe::appendSetConstants(canonical, input.recordType, 0u, 1u, input.constantBytes),
+              "canonical constant oracle appends");
     }
     const auto sealed = canonical.seal();
     check(sealed.valid() &&
@@ -305,37 +298,35 @@ void compactTraceUsesRealPlanAdapter() {
   PeConstShadowBlock constants;
   pe::PeBindingView bindings;
   pe::PeDrawPayloads payloads;
-  pe::PeDrawParams params{.recordType = D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
-                          .primitiveType = 4u, .primitiveCount = 1u};
+  pe::PeDrawParams params{
+      .recordType = D9C_COMMAND_RECORD_DRAW_PRIMITIVE, .primitiveType = 4u, .primitiveCount = 1u};
   pe::PeChunkContext chunk{};
   pe::SparseStatePlan plan;
   std::recursive_mutex mutex;
   dxmt9::core::ThreadOwnershipToken thread;
   std::uint64_t epoch = 1u;
   pe::RecorderLockGuard guard(mutex, false);
-  const bool accepted = guard.withCapability(
-      thread, epoch, [&](const auto& access) noexcept {
-        if (!pe::buildSparseStatePlan(access, shadow, constants, bindings,
-                                      payloads, params, false, false, plan) ||
-            !pe::finalizeSparseStatePlanChunkContext(access, chunk, plan))
+  const bool accepted = guard.withCapability(thread, epoch, [&](const auto& access) noexcept {
+    if (!pe::buildSparseStatePlan(access, shadow, constants, bindings, payloads, params, false,
+                                  false, plan) ||
+        !pe::finalizeSparseStatePlanChunkContext(access, chunk, plan))
+      return false;
+    pe::PeSemanticRecordInput generic;
+    pe::PeSemanticConstantRecordInput constant;
+    return pe::withPeSemanticAppendPreparation(
+        PeSemanticStagingFamily::SparsePlan, generic, constant, plan,
+        pe::PeSemanticProducerKind::DrawPrimitive, [&](auto& preparation) noexcept {
+          using P = std::remove_cvref_t<decltype(preparation)>;
+          if constexpr (pe::isPeSemanticSparseAppendPreparation<P>) {
+            preparation.setDestination(params.recordType, 1u, 1u);
+            return owner.tryAppendSparseStatePlan(
+                access, *preparation.plan, preparation.producer, params.recordType,
+                D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, preparation.sourceOrdinal,
+                preparation.recordOrdinal, []() noexcept { return true; });
+          }
           return false;
-        pe::PeSemanticRecordInput generic;
-        pe::PeSemanticConstantRecordInput constant;
-        return pe::withPeSemanticAppendPreparation(
-            PeSemanticStagingFamily::SparsePlan, generic, constant, plan,
-            pe::PeSemanticProducerKind::DrawPrimitive,
-            [&](auto& preparation) noexcept {
-              using P = std::remove_cvref_t<decltype(preparation)>;
-              if constexpr (pe::isPeSemanticSparseAppendPreparation<P>) {
-                preparation.setDestination(params.recordType, 1u, 1u);
-                return owner.tryAppendSparseStatePlan(
-                    access, *preparation.plan, preparation.producer, params.recordType,
-                    D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, preparation.sourceOrdinal,
-                    preparation.recordOrdinal, []() noexcept { return true; });
-              }
-              return false;
-            });
-      });
+        });
+  });
   check(accepted && owner.size() == 1u, "compact adapter drives real owner admission");
 }
 

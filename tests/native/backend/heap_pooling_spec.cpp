@@ -69,8 +69,7 @@ void testClassifyRejectsTooLargeFootprint() {
   // 64 KB exact is eligible; 64 KB + 1 byte is not.
   const auto eligibleAtThreshold =
       m.classifyTexture(kHeapEligibilityFootprintBytes, Pool::Default, 0u);
-  check(eligibleAtThreshold.eligible,
-        "classifyTexture: footprint at threshold should be eligible");
+  check(eligibleAtThreshold.eligible, "classifyTexture: footprint at threshold should be eligible");
   check(eligibleAtThreshold.family == HeapFamily::PrivateTexture,
         "classifyTexture: DEFAULT pool maps to PrivateTexture family");
 
@@ -79,20 +78,16 @@ void testClassifyRejectsTooLargeFootprint() {
   check(!rejectedOverThreshold.eligible,
         "classifyTexture: footprint over threshold must be rejected");
 
-  const auto bufBelow =
-      m.classifyBuffer(2048u, Pool::Default, 0u);
+  const auto bufBelow = m.classifyBuffer(2048u, Pool::Default, 0u);
   check(bufBelow.eligible && bufBelow.family == HeapFamily::SharedBuffer,
         "classifyBuffer: small static DEFAULT buffer maps to SharedBuffer family");
 
-  const auto bufManaged =
-      m.classifyBuffer(2048u, Pool::Managed, 0u);
+  const auto bufManaged = m.classifyBuffer(2048u, Pool::Managed, 0u);
   check(!bufManaged.eligible,
         "classifyBuffer: MANAGED buffer uses renameRing and must stay off heaps");
 
-  const auto bufRejected =
-      m.classifyBuffer(kHeapEligibilityFootprintBytes + 1u, Pool::Default, 0u);
-  check(!bufRejected.eligible,
-        "classifyBuffer: footprint over threshold must be rejected");
+  const auto bufRejected = m.classifyBuffer(kHeapEligibilityFootprintBytes + 1u, Pool::Default, 0u);
+  check(!bufRejected.eligible, "classifyBuffer: footprint over threshold must be rejected");
 }
 
 void testClassifyRejectsRenderTargetAndDepthStencil() {
@@ -101,16 +96,13 @@ void testClassifyRejectsRenderTargetAndDepthStencil() {
   HeapManager m;
   initManager(m, /*hasUnifiedMemory=*/true);
   const auto rt = m.classifyTexture(1024u, Pool::Default, UsageRenderTarget);
-  check(!rt.eligible,
-        "classifyTexture: UsageRenderTarget must always allocate direct");
+  check(!rt.eligible, "classifyTexture: UsageRenderTarget must always allocate direct");
 
   const auto ds = m.classifyTexture(1024u, Pool::Default, UsageDepthStencil);
-  check(!ds.eligible,
-        "classifyTexture: UsageDepthStencil must always allocate direct");
+  check(!ds.eligible, "classifyTexture: UsageDepthStencil must always allocate direct");
 
   const auto dynBuf = m.classifyBuffer(1024u, Pool::Default, UsageDynamic);
-  check(!dynBuf.eligible,
-        "classifyBuffer: UsageDynamic (rename ring) must always allocate direct");
+  check(!dynBuf.eligible, "classifyBuffer: UsageDynamic (rename ring) must always allocate direct");
 }
 
 void testClassifyManagedDependsOnUnifiedMemory() {
@@ -119,16 +111,13 @@ void testClassifyManagedDependsOnUnifiedMemory() {
 
   HeapManager unified;
   initManager(unified, /*hasUnifiedMemory=*/true);
-  const auto unifiedManaged =
-      unified.classifyTexture(1024u, Pool::Managed, 0u);
-  check(unifiedManaged.eligible &&
-            unifiedManaged.family == HeapFamily::SharedTextureUm,
+  const auto unifiedManaged = unified.classifyTexture(1024u, Pool::Managed, 0u);
+  check(unifiedManaged.eligible && unifiedManaged.family == HeapFamily::SharedTextureUm,
         "classifyTexture: MANAGED on unified memory targets SharedTextureUm");
 
   HeapManager discrete;
   initManager(discrete, /*hasUnifiedMemory=*/false);
-  const auto discreteManaged =
-      discrete.classifyTexture(1024u, Pool::Managed, 0u);
+  const auto discreteManaged = discrete.classifyTexture(1024u, Pool::Managed, 0u);
   check(!discreteManaged.eligible,
         "classifyTexture: MANAGED on discrete memory must allocate direct");
 }
@@ -156,8 +145,7 @@ void testUninitializedManagerNeverEligible() {
         "uninitialized HeapManager rejects all classify requests");
   check(!m.classifyBuffer(1024u, Pool::Default, 0u).eligible,
         "uninitialized HeapManager rejects all buffer requests too");
-  check(m.totalInstanceCount() == 0u,
-        "uninitialized HeapManager reports zero instances");
+  check(m.totalInstanceCount() == 0u, "uninitialized HeapManager reports zero instances");
   // retireFreedHeaps is a no-op on an empty manager.
   check(m.retireFreedHeaps(/*completedSeqId=*/123u) == 0u,
         "retireFreedHeaps on empty HeapManager retires nothing");
@@ -172,15 +160,11 @@ void testInitializedManagerStartsEmpty() {
   initManager(m, /*hasUnifiedMemory=*/true);
   check(m.totalInstanceCount() == 0u,
         "freshly initialized HeapManager has no heaps until first alloc");
-  check(m.instanceCount(HeapFamily::PrivateTexture) == 0u,
-        "PrivateTexture family starts empty");
-  check(m.instanceCount(HeapFamily::SharedTextureUm) == 0u,
-        "SharedTextureUm family starts empty");
-  check(m.instanceCount(HeapFamily::SharedBuffer) == 0u,
-        "SharedBuffer family starts empty");
+  check(m.instanceCount(HeapFamily::PrivateTexture) == 0u, "PrivateTexture family starts empty");
+  check(m.instanceCount(HeapFamily::SharedTextureUm) == 0u, "SharedTextureUm family starts empty");
+  check(m.instanceCount(HeapFamily::SharedBuffer) == 0u, "SharedBuffer family starts empty");
   m.purgeAll();  // teardown safe before any alloc
-  check(m.totalInstanceCount() == 0u,
-        "purgeAll on empty manager keeps the count at zero");
+  check(m.totalInstanceCount() == 0u, "purgeAll on empty manager keeps the count at zero");
 }
 
 void testEligibilityThresholdConstants() {
@@ -189,8 +173,7 @@ void testEligibilityThresholdConstants() {
   check(kHeapEligibilityFootprintBytes == 64u * 1024u,
         "kHeapEligibilityFootprintBytes default must match R-BACK-14.2 (64 KB)");
   // R-BACK-5.10 — geometric growth bounds.
-  check(kHeapInitialBytes == 4ull * 1024ull * 1024ull,
-        "kHeapInitialBytes default must be 4 MB");
+  check(kHeapInitialBytes == 4ull * 1024ull * 1024ull, "kHeapInitialBytes default must be 4 MB");
   check(kHeapMaxBytesPerFamily == 256ull * 1024ull * 1024ull,
         "kHeapMaxBytesPerFamily default must be 256 MB");
   check(kHeapMaxBytesPerFamily > kHeapInitialBytes,

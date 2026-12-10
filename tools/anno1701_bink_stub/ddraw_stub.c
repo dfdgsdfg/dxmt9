@@ -44,13 +44,8 @@ struct FakeClipper {
 };
 
 static void stub_log(const char* prefix, const char* fmt, ...) {
-  HANDLE file = CreateFileA(kLogPath,
-                            FILE_APPEND_DATA,
-                            FILE_SHARE_READ | FILE_SHARE_WRITE,
-                            NULL,
-                            OPEN_ALWAYS,
-                            FILE_ATTRIBUTE_NORMAL,
-                            NULL);
+  HANDLE file = CreateFileA(kLogPath, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                            OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
   if (file == INVALID_HANDLE_VALUE) {
     return;
   }
@@ -111,7 +106,8 @@ static FakeClipper* fake_clipper_from_iface(IDirectDrawClipper* iface) {
   return (FakeClipper*)iface;
 }
 
-static HRESULT WINAPI fake_clipper_QueryInterface(IDirectDrawClipper* iface, REFIID riid, void** out) {
+static HRESULT WINAPI fake_clipper_QueryInterface(IDirectDrawClipper* iface, REFIID riid,
+                                                  void** out) {
   if (!out) {
     return E_POINTER;
   }
@@ -156,7 +152,8 @@ static HRESULT WINAPI fake_clipper_GetHWnd(IDirectDrawClipper* iface, HWND* hwnd
   return DD_OK;
 }
 
-static HRESULT WINAPI fake_clipper_Initialize(IDirectDrawClipper* iface, LPDIRECTDRAW dd, DWORD flags) {
+static HRESULT WINAPI fake_clipper_Initialize(IDirectDrawClipper* iface, LPDIRECTDRAW dd,
+                                              DWORD flags) {
   (void)iface;
   (void)dd;
   (void)flags;
@@ -186,18 +183,13 @@ static HRESULT WINAPI fake_clipper_SetHWnd(IDirectDrawClipper* iface, DWORD flag
 }
 
 static const IDirectDrawClipperVtbl g_fake_clipper_vtbl = {
-  fake_clipper_QueryInterface,
-  fake_clipper_AddRef,
-  fake_clipper_Release,
-  fake_clipper_GetClipList,
-  fake_clipper_GetHWnd,
-  fake_clipper_Initialize,
-  fake_clipper_IsClipListChanged,
-  fake_clipper_SetClipList,
-  fake_clipper_SetHWnd,
+    fake_clipper_QueryInterface,    fake_clipper_AddRef,      fake_clipper_Release,
+    fake_clipper_GetClipList,       fake_clipper_GetHWnd,     fake_clipper_Initialize,
+    fake_clipper_IsClipListChanged, fake_clipper_SetClipList, fake_clipper_SetHWnd,
 };
 
-static HRESULT WINAPI fake_surface_QueryInterface(IDirectDrawSurface7* iface, REFIID riid, void** out) {
+static HRESULT WINAPI fake_surface_QueryInterface(IDirectDrawSurface7* iface, REFIID riid,
+                                                  void** out) {
   if (!out) {
     return E_POINTER;
   }
@@ -241,8 +233,8 @@ static HRESULT WINAPI fake_surface_AddOverlayDirtyRect(IDirectDrawSurface7* ifac
 }
 
 static HRESULT WINAPI fake_surface_Blt(IDirectDrawSurface7* iface, LPRECT dst_rect,
-                                       LPDIRECTDRAWSURFACE7 src_iface, LPRECT src_rect,
-                                       DWORD flags, LPDDBLTFX fx) {
+                                       LPDIRECTDRAWSURFACE7 src_iface, LPRECT src_rect, DWORD flags,
+                                       LPDDBLTFX fx) {
   FakeSurface7* dst = fake_surface_from_iface(iface);
   (void)dst_rect;
   (void)src_rect;
@@ -366,7 +358,8 @@ static HRESULT WINAPI fake_surface_GetFlipStatus(IDirectDrawSurface7* iface, DWO
   return DD_OK;
 }
 
-static HRESULT WINAPI fake_surface_GetOverlayPosition(IDirectDrawSurface7* iface, LPLONG x, LPLONG y) {
+static HRESULT WINAPI fake_surface_GetOverlayPosition(IDirectDrawSurface7* iface, LPLONG x,
+                                                      LPLONG y) {
   (void)iface;
   if (x) {
     *x = 0;
@@ -527,8 +520,8 @@ static HRESULT WINAPI fake_surface_PageUnlock(IDirectDrawSurface7* iface, DWORD 
   return DD_OK;
 }
 
-static HRESULT WINAPI fake_surface_SetSurfaceDesc(IDirectDrawSurface7* iface,
-                                                  LPDDSURFACEDESC2 desc, DWORD flags) {
+static HRESULT WINAPI fake_surface_SetSurfaceDesc(IDirectDrawSurface7* iface, LPDDSURFACEDESC2 desc,
+                                                  DWORD flags) {
   FakeSurface7* surface = fake_surface_from_iface(iface);
   (void)flags;
   if (!desc) {
@@ -607,55 +600,55 @@ static HRESULT WINAPI fake_surface_GetLOD(IDirectDrawSurface7* iface, LPDWORD lo
 }
 
 static const IDirectDrawSurface7Vtbl g_fake_surface_vtbl = {
-  fake_surface_QueryInterface,
-  fake_surface_AddRef,
-  fake_surface_Release,
-  fake_surface_AddAttachedSurface,
-  fake_surface_AddOverlayDirtyRect,
-  fake_surface_Blt,
-  fake_surface_BltBatch,
-  fake_surface_BltFast,
-  fake_surface_DeleteAttachedSurface,
-  fake_surface_EnumAttachedSurfaces,
-  fake_surface_EnumOverlayZOrders,
-  fake_surface_Flip,
-  fake_surface_GetAttachedSurface,
-  fake_surface_GetBltStatus,
-  fake_surface_GetCaps,
-  fake_surface_GetClipper,
-  fake_surface_GetColorKey,
-  fake_surface_GetDC,
-  fake_surface_GetFlipStatus,
-  fake_surface_GetOverlayPosition,
-  fake_surface_GetPalette,
-  fake_surface_GetPixelFormat,
-  fake_surface_GetSurfaceDesc,
-  fake_surface_Initialize,
-  fake_surface_IsLost,
-  fake_surface_Lock,
-  fake_surface_ReleaseDC,
-  fake_surface_Restore,
-  fake_surface_SetClipper,
-  fake_surface_SetColorKey,
-  fake_surface_SetOverlayPosition,
-  fake_surface_SetPalette,
-  fake_surface_Unlock,
-  fake_surface_UpdateOverlay,
-  fake_surface_UpdateOverlayDisplay,
-  fake_surface_UpdateOverlayZOrder,
-  fake_surface_GetDDInterface,
-  fake_surface_PageLock,
-  fake_surface_PageUnlock,
-  fake_surface_SetSurfaceDesc,
-  fake_surface_SetPrivateData,
-  fake_surface_GetPrivateData,
-  fake_surface_FreePrivateData,
-  fake_surface_GetUniquenessValue,
-  fake_surface_ChangeUniquenessValue,
-  fake_surface_SetPriority,
-  fake_surface_GetPriority,
-  fake_surface_SetLOD,
-  fake_surface_GetLOD,
+    fake_surface_QueryInterface,
+    fake_surface_AddRef,
+    fake_surface_Release,
+    fake_surface_AddAttachedSurface,
+    fake_surface_AddOverlayDirtyRect,
+    fake_surface_Blt,
+    fake_surface_BltBatch,
+    fake_surface_BltFast,
+    fake_surface_DeleteAttachedSurface,
+    fake_surface_EnumAttachedSurfaces,
+    fake_surface_EnumOverlayZOrders,
+    fake_surface_Flip,
+    fake_surface_GetAttachedSurface,
+    fake_surface_GetBltStatus,
+    fake_surface_GetCaps,
+    fake_surface_GetClipper,
+    fake_surface_GetColorKey,
+    fake_surface_GetDC,
+    fake_surface_GetFlipStatus,
+    fake_surface_GetOverlayPosition,
+    fake_surface_GetPalette,
+    fake_surface_GetPixelFormat,
+    fake_surface_GetSurfaceDesc,
+    fake_surface_Initialize,
+    fake_surface_IsLost,
+    fake_surface_Lock,
+    fake_surface_ReleaseDC,
+    fake_surface_Restore,
+    fake_surface_SetClipper,
+    fake_surface_SetColorKey,
+    fake_surface_SetOverlayPosition,
+    fake_surface_SetPalette,
+    fake_surface_Unlock,
+    fake_surface_UpdateOverlay,
+    fake_surface_UpdateOverlayDisplay,
+    fake_surface_UpdateOverlayZOrder,
+    fake_surface_GetDDInterface,
+    fake_surface_PageLock,
+    fake_surface_PageUnlock,
+    fake_surface_SetSurfaceDesc,
+    fake_surface_SetPrivateData,
+    fake_surface_GetPrivateData,
+    fake_surface_FreePrivateData,
+    fake_surface_GetUniquenessValue,
+    fake_surface_ChangeUniquenessValue,
+    fake_surface_SetPriority,
+    fake_surface_GetPriority,
+    fake_surface_SetLOD,
+    fake_surface_GetLOD,
 };
 
 static HRESULT fake_surface_create(FakeDirectDraw7* owner, LPDDSURFACEDESC2 requested,
@@ -696,7 +689,8 @@ static HRESULT fake_surface_create(FakeDirectDraw7* owner, LPDDSURFACEDESC2 requ
     surface->desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY;
     surface->desc.dwFlags |= DDSD_CAPS;
   }
-  surface->pitch = (surface->desc.dwWidth * max(surface->desc.ddpfPixelFormat.dwRGBBitCount, 32u)) / 8u;
+  surface->pitch =
+      (surface->desc.dwWidth * max(surface->desc.ddpfPixelFormat.dwRGBBitCount, 32u)) / 8u;
   surface->desc.lPitch = (LONG)surface->pitch;
   surface->desc.dwFlags |= DDSD_PITCH;
   surface->pixels = (BYTE*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY,
@@ -708,8 +702,8 @@ static HRESULT fake_surface_create(FakeDirectDraw7* owner, LPDDSURFACEDESC2 requ
   }
   surface->uniqueness = 1;
   *out = &surface->iface;
-  stub_log("ddraw", "CreateSurface size=%lux%lu caps=0x%lx -> %p",
-           surface->desc.dwWidth, surface->desc.dwHeight, surface->desc.ddsCaps.dwCaps, surface);
+  stub_log("ddraw", "CreateSurface size=%lux%lu caps=0x%lx -> %p", surface->desc.dwWidth,
+           surface->desc.dwHeight, surface->desc.ddsCaps.dwCaps, surface);
   return DD_OK;
 }
 
@@ -926,7 +920,8 @@ static HRESULT WINAPI fake_ddraw_SetDisplayMode(IDirectDraw7* iface, DWORD width
   return DD_OK;
 }
 
-static HRESULT WINAPI fake_ddraw_WaitForVerticalBlank(IDirectDraw7* iface, DWORD flags, HANDLE event) {
+static HRESULT WINAPI fake_ddraw_WaitForVerticalBlank(IDirectDraw7* iface, DWORD flags,
+                                                      HANDLE event) {
   (void)iface;
   (void)flags;
   if (event) {
@@ -1002,36 +997,36 @@ static HRESULT WINAPI fake_ddraw_EvaluateMode(IDirectDraw7* iface, DWORD flags, 
 }
 
 static const IDirectDraw7Vtbl g_fake_ddraw_vtbl = {
-  fake_ddraw_QueryInterface,
-  fake_ddraw_AddRef,
-  fake_ddraw_Release,
-  fake_ddraw_Compact,
-  fake_ddraw_CreateClipper,
-  fake_ddraw_CreatePalette,
-  fake_ddraw_CreateSurface,
-  fake_ddraw_DuplicateSurface,
-  fake_ddraw_EnumDisplayModes,
-  fake_ddraw_EnumSurfaces,
-  fake_ddraw_FlipToGDISurface,
-  fake_ddraw_GetCaps,
-  fake_ddraw_GetDisplayMode,
-  fake_ddraw_GetFourCCCodes,
-  fake_ddraw_GetGDISurface,
-  fake_ddraw_GetMonitorFrequency,
-  fake_ddraw_GetScanLine,
-  fake_ddraw_GetVerticalBlankStatus,
-  fake_ddraw_Initialize,
-  fake_ddraw_RestoreDisplayMode,
-  fake_ddraw_SetCooperativeLevel,
-  fake_ddraw_SetDisplayMode,
-  fake_ddraw_WaitForVerticalBlank,
-  fake_ddraw_GetAvailableVidMem,
-  fake_ddraw_GetSurfaceFromDC,
-  fake_ddraw_RestoreAllSurfaces,
-  fake_ddraw_TestCooperativeLevel,
-  fake_ddraw_GetDeviceIdentifier,
-  fake_ddraw_StartModeTest,
-  fake_ddraw_EvaluateMode,
+    fake_ddraw_QueryInterface,
+    fake_ddraw_AddRef,
+    fake_ddraw_Release,
+    fake_ddraw_Compact,
+    fake_ddraw_CreateClipper,
+    fake_ddraw_CreatePalette,
+    fake_ddraw_CreateSurface,
+    fake_ddraw_DuplicateSurface,
+    fake_ddraw_EnumDisplayModes,
+    fake_ddraw_EnumSurfaces,
+    fake_ddraw_FlipToGDISurface,
+    fake_ddraw_GetCaps,
+    fake_ddraw_GetDisplayMode,
+    fake_ddraw_GetFourCCCodes,
+    fake_ddraw_GetGDISurface,
+    fake_ddraw_GetMonitorFrequency,
+    fake_ddraw_GetScanLine,
+    fake_ddraw_GetVerticalBlankStatus,
+    fake_ddraw_Initialize,
+    fake_ddraw_RestoreDisplayMode,
+    fake_ddraw_SetCooperativeLevel,
+    fake_ddraw_SetDisplayMode,
+    fake_ddraw_WaitForVerticalBlank,
+    fake_ddraw_GetAvailableVidMem,
+    fake_ddraw_GetSurfaceFromDC,
+    fake_ddraw_RestoreAllSurfaces,
+    fake_ddraw_TestCooperativeLevel,
+    fake_ddraw_GetDeviceIdentifier,
+    fake_ddraw_StartModeTest,
+    fake_ddraw_EvaluateMode,
 };
 
 static HRESULT create_ddraw7_instance(void** out) {
@@ -1061,7 +1056,8 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
   return TRUE;
 }
 
-__declspec(dllexport) HRESULT WINAPI DirectDrawCreate(GUID* guid, LPDIRECTDRAW* out, IUnknown* outer) {
+__declspec(dllexport) HRESULT WINAPI DirectDrawCreate(GUID* guid, LPDIRECTDRAW* out,
+                                                      IUnknown* outer) {
   (void)guid;
   (void)outer;
   if (out) {
@@ -1071,14 +1067,15 @@ __declspec(dllexport) HRESULT WINAPI DirectDrawCreate(GUID* guid, LPDIRECTDRAW* 
   return DDERR_NODIRECTDRAWSUPPORT;
 }
 
-__declspec(dllexport) HRESULT WINAPI DirectDrawCreateEx(GUID* guid, void** out, REFIID iid, IUnknown* outer) {
+__declspec(dllexport) HRESULT WINAPI DirectDrawCreateEx(GUID* guid, void** out, REFIID iid,
+                                                        IUnknown* outer) {
   LPOLESTR iid_str = NULL;
   HRESULT hr;
   (void)guid;
   (void)outer;
   StringFromIID(iid, &iid_str);
-  stub_log("ddraw", "DirectDrawCreateEx guid=%p out=%p iid=%ls outer=%p",
-           guid, out, iid_str ? iid_str : L"(null)", outer);
+  stub_log("ddraw", "DirectDrawCreateEx guid=%p out=%p iid=%ls outer=%p", guid, out,
+           iid_str ? iid_str : L"(null)", outer);
   if (iid_str) {
     CoTaskMemFree(iid_str);
   }
@@ -1094,7 +1091,8 @@ __declspec(dllexport) HRESULT WINAPI DirectDrawCreateEx(GUID* guid, void** out, 
   return hr;
 }
 
-__declspec(dllexport) HRESULT WINAPI DirectDrawEnumerateA(LPDDENUMCALLBACKA callback, void* context) {
+__declspec(dllexport) HRESULT WINAPI DirectDrawEnumerateA(LPDDENUMCALLBACKA callback,
+                                                          void* context) {
   stub_log("ddraw", "DirectDrawEnumerateA callback=%p context=%p", callback, context);
   if (callback) {
     callback(NULL, "dxmt9 ddraw stub", "dxmt9 ddraw stub", context);
@@ -1103,10 +1101,9 @@ __declspec(dllexport) HRESULT WINAPI DirectDrawEnumerateA(LPDDENUMCALLBACKA call
 }
 
 __declspec(dllexport) HRESULT WINAPI DirectDrawEnumerateExA(LPDDENUMCALLBACKEXA callback,
-                                                            void* context,
-                                                            DWORD flags) {
-  stub_log("ddraw", "DirectDrawEnumerateExA callback=%p context=%p flags=0x%lx",
-           callback, context, flags);
+                                                            void* context, DWORD flags) {
+  stub_log("ddraw", "DirectDrawEnumerateExA callback=%p context=%p flags=0x%lx", callback, context,
+           flags);
   if (callback) {
     callback(NULL, "dxmt9 ddraw stub", "dxmt9 ddraw stub", context, NULL);
   }

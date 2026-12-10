@@ -112,9 +112,7 @@ ShaderPair buildRandomShaderPair(u32 seed, bool allowIf, bool allowTexkill) {
     std::uniform_real_distribution<float> dist(lo, hi);
     return dist(rng);
   };
-  auto randSwz = [&]() {
-    return makeSwizzle(rng() & 3u, rng() & 3u, rng() & 3u, rng() & 3u);
-  };
+  auto randSwz = [&]() { return makeSwizzle(rng() & 3u, rng() & 3u, rng() & 3u, rng() & 3u); };
   auto randSafeMod = [&]() -> u32 {
     static constexpr u32 kMods[] = {0u, 1u, 2u, 6u, 7u, 11u};
     return kMods[rng() % std::size(kMods)];
@@ -122,16 +120,15 @@ ShaderPair buildRandomShaderPair(u32 seed, bool allowIf, bool allowTexkill) {
 
   // VS: inputs v0 (Position), v1 (Color0); outputs Position, Color0 (locn0), Texcoord0 (locn2).
   std::vector<u32> vsWords = {
-      makeVersionToken(true, 3u, 0u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u), makeDst(kD3DSPR_INPUT, 0u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u), makeDst(kD3DSPR_INPUT, 1u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u), makeDst(kD3DSPR_TEXCRDOUT, 0u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u), makeDst(kD3DSPR_TEXCRDOUT, 1u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_TEXCRDOUT, 2u),
+      makeVersionToken(true, 3u, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u),
+      makeDst(kD3DSPR_INPUT, 0u),     makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u),
+      makeDst(kD3DSPR_INPUT, 1u),     makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 1u), makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 2u),
   };
   emitDef(vsWords, 0u, 0.25f, 0.5f, 0.75f, 1.0f);
-  emitDef(vsWords, 1u, randFloat(0.2f, 0.9f), randFloat(0.2f, 0.9f),
-          randFloat(0.2f, 0.9f), 1.0f);
+  emitDef(vsWords, 1u, randFloat(0.2f, 0.9f), randFloat(0.2f, 0.9f), randFloat(0.2f, 0.9f), 1.0f);
   vsWords.push_back(makeInst(kD3DSIO_MOV, 2u));
   vsWords.push_back(makeDst(kD3DSPR_TEMP, 0u));
   vsWords.push_back(makeSrc(kD3DSPR_INPUT, 1u));
@@ -140,13 +137,13 @@ ShaderPair buildRandomShaderPair(u32 seed, bool allowIf, bool allowTexkill) {
   vsWords.push_back(makeSrc(kD3DSPR_CONST, 1u));
 
   static constexpr u32 kVsOps[] = {
-      kD3DSIO_MOV, kD3DSIO_ADD, kD3DSIO_SUB, kD3DSIO_MUL, kD3DSIO_MAD,
-      kD3DSIO_MIN, kD3DSIO_MAX, kD3DSIO_LRP, kD3DSIO_FRC, kD3DSIO_ABS,
-      kD3DSIO_DP3, kD3DSIO_SINCOS,
+      kD3DSIO_MOV, kD3DSIO_ADD, kD3DSIO_SUB, kD3DSIO_MUL, kD3DSIO_MAD, kD3DSIO_MIN,
+      kD3DSIO_MAX, kD3DSIO_LRP, kD3DSIO_FRC, kD3DSIO_ABS, kD3DSIO_DP3, kD3DSIO_SINCOS,
   };
   for (u32 i = 0; i < 4u; ++i) {
     const u32 op = kVsOps[rng() % std::size(kVsOps)];
-    const bool unary = (op == kD3DSIO_MOV || op == kD3DSIO_FRC || op == kD3DSIO_ABS || op == kD3DSIO_SINCOS);
+    const bool unary =
+        (op == kD3DSIO_MOV || op == kD3DSIO_FRC || op == kD3DSIO_ABS || op == kD3DSIO_SINCOS);
     const bool ternary = (op == kD3DSIO_MAD || op == kD3DSIO_LRP);
     const u32 opCnt = unary ? 2u : (ternary ? 4u : 3u);
     vsWords.push_back(makeInst(op, opCnt));
@@ -154,7 +151,8 @@ ShaderPair buildRandomShaderPair(u32 seed, bool allowIf, bool allowTexkill) {
     if (op == kD3DSIO_SINCOS) {
       vsWords.push_back(makeSrc(kD3DSPR_INPUT, 1u, 0x00u, 0u));
     } else {
-      vsWords.push_back(makeSrc(rng() & 1u ? kD3DSPR_INPUT : kD3DSPR_TEMP, rng() & 1u, randSwz(), randSafeMod()));
+      vsWords.push_back(
+          makeSrc(rng() & 1u ? kD3DSPR_INPUT : kD3DSPR_TEMP, rng() & 1u, randSwz(), randSafeMod()));
     }
     if (!unary) vsWords.push_back(makeSrc(kD3DSPR_CONST, 2u + (rng() % 2u), randSwz(), 0u));
     if (ternary) vsWords.push_back(makeSrc(kD3DSPR_CONST, 0u, randSwz(), 0u));
@@ -172,13 +170,13 @@ ShaderPair buildRandomShaderPair(u32 seed, bool allowIf, bool allowTexkill) {
 
   // FS: reads Color0 (locn0) and Texcoord0 (locn2), exercises random ALU + optional IF/ELSE + optional TEXKILL.
   std::vector<u32> fsWords = {
-      makeVersionToken(false, 3u, 0u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u), makeDst(kD3DSPR_INPUT, 0u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_INPUT, 1u),
+      makeVersionToken(false, 3u, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u),
+      makeDst(kD3DSPR_INPUT, 0u),      makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u),
+      makeDst(kD3DSPR_INPUT, 1u),
   };
   emitDef(fsWords, 0u, 0.35f, 0.55f, 0.75f, 1.0f);
-  emitDef(fsWords, 1u, randFloat(0.25f, 0.85f), randFloat(0.25f, 0.85f),
-          randFloat(0.25f, 0.85f), 1.0f);
+  emitDef(fsWords, 1u, randFloat(0.25f, 0.85f), randFloat(0.25f, 0.85f), randFloat(0.25f, 0.85f),
+          1.0f);
 
   fsWords.push_back(makeInst(kD3DSIO_MOV, 2u));
   fsWords.push_back(makeDst(kD3DSPR_TEMP, 0u));
@@ -188,11 +186,10 @@ ShaderPair buildRandomShaderPair(u32 seed, bool allowIf, bool allowTexkill) {
   fsWords.push_back(makeSrc(kD3DSPR_CONST, 1u));
 
   static constexpr u32 kFsOps[] = {
-      kD3DSIO_MOV, kD3DSIO_ADD, kD3DSIO_SUB, kD3DSIO_MUL, kD3DSIO_MAD,
-      kD3DSIO_MIN, kD3DSIO_MAX, kD3DSIO_DP3, kD3DSIO_DP4, kD3DSIO_DP2ADD,
-      kD3DSIO_FRC, kD3DSIO_ABS, kD3DSIO_SGN, kD3DSIO_LRP, kD3DSIO_SLT,
-      kD3DSIO_SGE, kD3DSIO_CMP, kD3DSIO_CND, kD3DSIO_RCP, kD3DSIO_RSQ,
-      kD3DSIO_POW, kD3DSIO_EXP, kD3DSIO_LOG, kD3DSIO_SINCOS,
+      kD3DSIO_MOV, kD3DSIO_ADD, kD3DSIO_SUB, kD3DSIO_MUL,    kD3DSIO_MAD, kD3DSIO_MIN,
+      kD3DSIO_MAX, kD3DSIO_DP3, kD3DSIO_DP4, kD3DSIO_DP2ADD, kD3DSIO_FRC, kD3DSIO_ABS,
+      kD3DSIO_SGN, kD3DSIO_LRP, kD3DSIO_SLT, kD3DSIO_SGE,    kD3DSIO_CMP, kD3DSIO_CND,
+      kD3DSIO_RCP, kD3DSIO_RSQ, kD3DSIO_POW, kD3DSIO_EXP,    kD3DSIO_LOG, kD3DSIO_SINCOS,
   };
   for (u32 i = 0; i < 6u; ++i) {
     const u32 op = kFsOps[rng() % std::size(kFsOps)];
@@ -213,8 +210,8 @@ ShaderPair buildRandomShaderPair(u32 seed, bool allowIf, bool allowTexkill) {
       fsWords.push_back(makeSrc(kD3DSPR_TEMP, rng() % 2u, randSwz(), randSafeMod()));
     }
     if (!unary) {
-      fsWords.push_back(makeSrc(kD3DSPR_CONST, (op == kD3DSIO_POW) ? 0u : (2u + (rng() % 2u)),
-                                randSwz(), 0u));
+      fsWords.push_back(
+          makeSrc(kD3DSPR_CONST, (op == kD3DSIO_POW) ? 0u : (2u + (rng() % 2u)), randSwz(), 0u));
     }
     if (ternary) {
       fsWords.push_back(makeSrc(kD3DSPR_CONST, 1u, randSwz(), 0u));
@@ -277,19 +274,23 @@ struct VertexData {
   float color[4];
 };
 
-id<MTLRenderPipelineState> buildMslPso(id<MTLDevice> device,
-                                       const IrModule& vsIr,
-                                       const IrModule& fsIr,
-                                       MTLPixelFormat fmt) {
+id<MTLRenderPipelineState> buildMslPso(id<MTLDevice> device, const IrModule& vsIr,
+                                       const IrModule& fsIr, MTLPixelFormat fmt) {
   const std::string vsMsl = emitSsaIrToMsl(vsIr);
   const std::string fsMsl = emitSsaIrToMsl(fsIr);
   NSError* err = nil;
   id<MTLLibrary> vsLib = [device newLibraryWithSource:[NSString stringWithUTF8String:vsMsl.c_str()]
-                                              options:nil error:&err];
-  if (!vsLib) fail("MSL VS compile failed: " + std::string(err ? [[err localizedDescription] UTF8String] : ""));
+                                              options:nil
+                                                error:&err];
+  if (!vsLib)
+    fail("MSL VS compile failed: " +
+         std::string(err ? [[err localizedDescription] UTF8String] : ""));
   id<MTLLibrary> fsLib = [device newLibraryWithSource:[NSString stringWithUTF8String:fsMsl.c_str()]
-                                              options:nil error:&err];
-  if (!fsLib) fail("MSL FS compile failed: " + std::string(err ? [[err localizedDescription] UTF8String] : ""));
+                                              options:nil
+                                                error:&err];
+  if (!fsLib)
+    fail("MSL FS compile failed: " +
+         std::string(err ? [[err localizedDescription] UTF8String] : ""));
 
   MTLRenderPipelineDescriptor* desc = [MTLRenderPipelineDescriptor new];
   desc.vertexFunction = [vsLib newFunctionWithName:@"vertexMain"];
@@ -305,34 +306,37 @@ id<MTLRenderPipelineState> buildMslPso(id<MTLDevice> device,
   vd.layouts[1].stepFunction = MTLVertexStepFunctionPerVertex;
   desc.vertexDescriptor = vd;
   id<MTLRenderPipelineState> pso = [device newRenderPipelineStateWithDescriptor:desc error:&err];
-  if (!pso) fail("MSL PSO failed: " + std::string(err ? [[err localizedDescription] UTF8String] : ""));
+  if (!pso)
+    fail("MSL PSO failed: " + std::string(err ? [[err localizedDescription] UTF8String] : ""));
   return pso;
 }
 
-id<MTLRenderPipelineState> buildAirPso(id<MTLDevice> device,
-                                       const IrModule& vsIr,
-                                       const IrModule& fsIr,
-                                       MTLPixelFormat fmt) {
+id<MTLRenderPipelineState> buildAirPso(id<MTLDevice> device, const IrModule& vsIr,
+                                       const IrModule& fsIr, MTLPixelFormat fmt) {
   const auto vsRes = emitSsaIrToMetallib(vsIr);
   check(vsRes.ok, "AIR VS emit failed: " + vsRes.error);
   const auto fsRes = emitSsaIrToMetallib(fsIr);
   check(fsRes.ok, "AIR FS emit failed: " + fsRes.error);
 
   NSError* err = nil;
-  dispatch_data_t vsData = dispatch_data_create(vsRes.metallibBytes.data(), vsRes.metallibBytes.size(),
-                                                dispatch_get_global_queue(0, 0),
-                                                DISPATCH_DATA_DESTRUCTOR_DEFAULT);
-  dispatch_data_t fsData = dispatch_data_create(fsRes.metallibBytes.data(), fsRes.metallibBytes.size(),
-                                                dispatch_get_global_queue(0, 0),
-                                                DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+  dispatch_data_t vsData =
+      dispatch_data_create(vsRes.metallibBytes.data(), vsRes.metallibBytes.size(),
+                           dispatch_get_global_queue(0, 0), DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+  dispatch_data_t fsData =
+      dispatch_data_create(fsRes.metallibBytes.data(), fsRes.metallibBytes.size(),
+                           dispatch_get_global_queue(0, 0), DISPATCH_DATA_DESTRUCTOR_DEFAULT);
   id<MTLLibrary> vsLib = [device newLibraryWithData:vsData error:&err];
-  if (!vsLib) fail("AIR VS load failed: " + std::string(err ? [[err localizedDescription] UTF8String] : ""));
+  if (!vsLib)
+    fail("AIR VS load failed: " + std::string(err ? [[err localizedDescription] UTF8String] : ""));
   id<MTLLibrary> fsLib = [device newLibraryWithData:fsData error:&err];
-  if (!fsLib) fail("AIR FS load failed: " + std::string(err ? [[err localizedDescription] UTF8String] : ""));
+  if (!fsLib)
+    fail("AIR FS load failed: " + std::string(err ? [[err localizedDescription] UTF8String] : ""));
 
   MTLRenderPipelineDescriptor* desc = [MTLRenderPipelineDescriptor new];
-  desc.vertexFunction = [vsLib newFunctionWithName:[NSString stringWithUTF8String:vsRes.entryName.c_str()]];
-  desc.fragmentFunction = [fsLib newFunctionWithName:[NSString stringWithUTF8String:fsRes.entryName.c_str()]];
+  desc.vertexFunction =
+      [vsLib newFunctionWithName:[NSString stringWithUTF8String:vsRes.entryName.c_str()]];
+  desc.fragmentFunction =
+      [fsLib newFunctionWithName:[NSString stringWithUTF8String:fsRes.entryName.c_str()]];
   desc.colorAttachments[0].pixelFormat = fmt;
   MTLVertexDescriptor* vd = [MTLVertexDescriptor vertexDescriptor];
   for (const auto& in : vsIr.inputs) {
@@ -344,15 +348,14 @@ id<MTLRenderPipelineState> buildAirPso(id<MTLDevice> device,
   vd.layouts[1].stepFunction = MTLVertexStepFunctionPerVertex;
   desc.vertexDescriptor = vd;
   id<MTLRenderPipelineState> pso = [device newRenderPipelineStateWithDescriptor:desc error:&err];
-  if (!pso) fail("AIR PSO failed: " + std::string(err ? [[err localizedDescription] UTF8String] : ""));
+  if (!pso)
+    fail("AIR PSO failed: " + std::string(err ? [[err localizedDescription] UTF8String] : ""));
   return pso;
 }
 
 template <typename PixelT>
-std::vector<PixelT> renderQuadAndReadback(id<MTLDevice> device,
-                                          id<MTLCommandQueue> queue,
-                                          id<MTLRenderPipelineState> pso,
-                                          MTLPixelFormat fmt) {
+std::vector<PixelT> renderQuadAndReadback(id<MTLDevice> device, id<MTLCommandQueue> queue,
+                                          id<MTLRenderPipelineState> pso, MTLPixelFormat fmt) {
   constexpr u32 kW = 32u;
   constexpr u32 kH = 32u;
   MTLTextureDescriptor* td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:fmt
@@ -365,17 +368,15 @@ std::vector<PixelT> renderQuadAndReadback(id<MTLDevice> device,
 
   static const VertexData kVerts[6] = {
       {{-1.0f, -1.0f, 0.0f, 1.0f}, {0.10f, 0.20f, 0.80f, 1.0f}},
-      {{ 1.0f, -1.0f, 0.0f, 1.0f}, {0.90f, 0.30f, 0.40f, 1.0f}},
-      {{-1.0f,  1.0f, 0.0f, 1.0f}, {0.20f, 0.85f, 0.30f, 1.0f}},
-      {{-1.0f,  1.0f, 0.0f, 1.0f}, {0.20f, 0.85f, 0.30f, 1.0f}},
-      {{ 1.0f, -1.0f, 0.0f, 1.0f}, {0.90f, 0.30f, 0.40f, 1.0f}},
-      {{ 1.0f,  1.0f, 0.0f, 1.0f}, {0.75f, 0.90f, 0.15f, 1.0f}},
+      {{1.0f, -1.0f, 0.0f, 1.0f}, {0.90f, 0.30f, 0.40f, 1.0f}},
+      {{-1.0f, 1.0f, 0.0f, 1.0f}, {0.20f, 0.85f, 0.30f, 1.0f}},
+      {{-1.0f, 1.0f, 0.0f, 1.0f}, {0.20f, 0.85f, 0.30f, 1.0f}},
+      {{1.0f, -1.0f, 0.0f, 1.0f}, {0.90f, 0.30f, 0.40f, 1.0f}},
+      {{1.0f, 1.0f, 0.0f, 1.0f}, {0.75f, 0.90f, 0.15f, 1.0f}},
   };
   static const float kConsts[4 * 4] = {
-      0.40f, 0.60f, 0.80f, 1.0f,
-      0.20f, 0.30f, 0.50f, 1.0f,
-      0.70f, 0.25f, 0.45f, 1.0f,
-      0.15f, 0.85f, 0.65f, 1.0f,
+      0.40f, 0.60f, 0.80f, 1.0f, 0.20f, 0.30f, 0.50f, 1.0f,
+      0.70f, 0.25f, 0.45f, 1.0f, 0.15f, 0.85f, 0.65f, 1.0f,
   };
 
   id<MTLCommandBuffer> cb = [queue commandBuffer];
@@ -399,9 +400,9 @@ std::vector<PixelT> renderQuadAndReadback(id<MTLDevice> device,
 
   std::vector<PixelT> out(kW * kH * 4u);
   [tex getBytes:out.data()
-    bytesPerRow:kW * 4u * sizeof(PixelT)
-     fromRegion:MTLRegionMake2D(0u, 0u, kW, kH)
-    mipmapLevel:0u];
+      bytesPerRow:kW * 4u * sizeof(PixelT)
+       fromRegion:MTLRegionMake2D(0u, 0u, kW, kH)
+      mipmapLevel:0u];
   return out;
 }
 
@@ -430,10 +431,14 @@ void runDifferentialGpuFuzzing(id<MTLDevice> device, id<MTLCommandQueue> queue) 
     const auto pair = buildRandomShaderPair(seed, useIf, useTexkill);
 
     // Check RGBA8Unorm parity (<= 1 LSB color, exact alpha/discard).
-    id<MTLRenderPipelineState> msl8 = buildMslPso(device, pair.vs, pair.fs, MTLPixelFormatRGBA8Unorm);
-    id<MTLRenderPipelineState> air8 = buildAirPso(device, pair.vs, pair.fs, MTLPixelFormatRGBA8Unorm);
-    const auto pMsl8 = renderQuadAndReadback<uint8_t>(device, queue, msl8, MTLPixelFormatRGBA8Unorm);
-    const auto pAir8 = renderQuadAndReadback<uint8_t>(device, queue, air8, MTLPixelFormatRGBA8Unorm);
+    id<MTLRenderPipelineState> msl8 =
+        buildMslPso(device, pair.vs, pair.fs, MTLPixelFormatRGBA8Unorm);
+    id<MTLRenderPipelineState> air8 =
+        buildAirPso(device, pair.vs, pair.fs, MTLPixelFormatRGBA8Unorm);
+    const auto pMsl8 =
+        renderQuadAndReadback<uint8_t>(device, queue, msl8, MTLPixelFormatRGBA8Unorm);
+    const auto pAir8 =
+        renderQuadAndReadback<uint8_t>(device, queue, air8, MTLPixelFormatRGBA8Unorm);
 
     u32 activePixels = 0u;
     u32 discardedPixels = 0u;
@@ -441,7 +446,8 @@ void runDifferentialGpuFuzzing(id<MTLDevice> device, id<MTLCommandQueue> queue) 
       const bool mAlive = pMsl8[i + 3] != 0u;
       const bool aAlive = pAir8[i + 3] != 0u;
       if (mAlive != aAlive) {
-        fail("RGBA8 alpha/discard mismatch on " + pair.name + " at pixel " + std::to_string(i / 4u));
+        fail("RGBA8 alpha/discard mismatch on " + pair.name + " at pixel " +
+             std::to_string(i / 4u));
       }
       if (mAlive) {
         ++activePixels;
@@ -463,14 +469,19 @@ void runDifferentialGpuFuzzing(id<MTLDevice> device, id<MTLCommandQueue> queue) 
 
     // Also verify RGBA16Float parity on every 4th seed.
     if ((seed % 4u) == 0u) {
-      id<MTLRenderPipelineState> msl16 = buildMslPso(device, pair.vs, pair.fs, MTLPixelFormatRGBA16Float);
-      id<MTLRenderPipelineState> air16 = buildAirPso(device, pair.vs, pair.fs, MTLPixelFormatRGBA16Float);
-      const auto pMsl16 = renderQuadAndReadback<uint16_t>(device, queue, msl16, MTLPixelFormatRGBA16Float);
-      const auto pAir16 = renderQuadAndReadback<uint16_t>(device, queue, air16, MTLPixelFormatRGBA16Float);
+      id<MTLRenderPipelineState> msl16 =
+          buildMslPso(device, pair.vs, pair.fs, MTLPixelFormatRGBA16Float);
+      id<MTLRenderPipelineState> air16 =
+          buildAirPso(device, pair.vs, pair.fs, MTLPixelFormatRGBA16Float);
+      const auto pMsl16 =
+          renderQuadAndReadback<uint16_t>(device, queue, msl16, MTLPixelFormatRGBA16Float);
+      const auto pAir16 =
+          renderQuadAndReadback<uint16_t>(device, queue, air16, MTLPixelFormatRGBA16Float);
       for (size_t i = 0; i < pMsl16.size(); ++i) {
         const float mf = fp16ToFloat(pMsl16[i]);
         const float af = fp16ToFloat(pAir16[i]);
-        check(std::isfinite(mf) && std::isfinite(af), "non-finite RGBA16Float pixel on " + pair.name);
+        check(std::isfinite(mf) && std::isfinite(af),
+              "non-finite RGBA16Float pixel on " + pair.name);
         const float tol = 2e-3f + 2e-3f * std::max(std::fabs(mf), std::fabs(af));
         if (std::fabs(mf - af) > tol) {
           fail("RGBA16Float mismatch on " + pair.name + " msl=" + std::to_string(mf) +
@@ -494,7 +505,8 @@ struct ToolPaths {
 void writeBinaryFile(const std::filesystem::path& p, std::span<const u8> bytes) {
   std::ofstream ofs(p, std::ios::binary);
   check(ofs.good(), "failed to open output file " + p.string());
-  ofs.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+  ofs.write(reinterpret_cast<const char*>(bytes.data()),
+            static_cast<std::streamsize>(bytes.size()));
   check(ofs.good(), "failed to write output file " + p.string());
 }
 
@@ -506,7 +518,8 @@ void writeTextFile(const std::filesystem::path& p, std::string_view text) {
 }
 
 void runAgxBinaryComparison(const ToolPaths& tools) {
-  if (tools.extractor.empty() || tools.compiler.empty() || tools.python.empty() || tools.disasm.empty()) {
+  if (tools.extractor.empty() || tools.compiler.empty() || tools.python.empty() ||
+      tools.disasm.empty()) {
     std::cout << "  AGX binary comparison: skipped (no CLI tool paths passed)\n";
     return;
   }
@@ -548,7 +561,8 @@ void runAgxBinaryComparison(const ToolPaths& tools) {
     writeBinaryFile(fsAirP, fsAir.metallibBytes);
 
     const std::string cmdMsl = "\"" + tools.compiler + "\" --output \"" + mslBinP.string() +
-                               "\" --vs \"" + vsMslP.string() + "\" --fs \"" + fsMslP.string() + "\" >/dev/null";
+                               "\" --vs \"" + vsMslP.string() + "\" --fs \"" + fsMslP.string() +
+                               "\" >/dev/null";
     const std::string cmdAir = "\"" + tools.compiler + "\" --output \"" + airBinP.string() +
                                "\" --vs-metallib \"" + vsAirP.string() + "\" --fs-metallib \"" +
                                fsAirP.string() + "\" >/dev/null";
@@ -640,7 +654,8 @@ print(json.dumps({"msl": m, "air": a}))
     }
     const int rc = pclose(pipe);
     check(rc == 0, "AGX binary comparison failed on " + c.label + ": " + out);
-    while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r'))
+      out.pop_back();
     std::cout << "  AGX [" << c.label << "]: " << out << "\n";
   }
 
@@ -670,10 +685,14 @@ void runColdCompileBenchmark(id<MTLDevice> device) {
   for (u32 i = 0; i < kCount; ++i) {
     NSError* err = nil;
     const auto t0 = clock::now();
-    id<MTLLibrary> vLib = [device newLibraryWithSource:[NSString stringWithUTF8String:vsMsls[i].c_str()]
-                                               options:nil error:&err];
-    id<MTLLibrary> fLib = [device newLibraryWithSource:[NSString stringWithUTF8String:fsMsls[i].c_str()]
-                                               options:nil error:&err];
+    id<MTLLibrary> vLib =
+        [device newLibraryWithSource:[NSString stringWithUTF8String:vsMsls[i].c_str()]
+                             options:nil
+                               error:&err];
+    id<MTLLibrary> fLib =
+        [device newLibraryWithSource:[NSString stringWithUTF8String:fsMsls[i].c_str()]
+                             options:nil
+                               error:&err];
     const auto t1 = clock::now();
     MTLRenderPipelineDescriptor* d = [MTLRenderPipelineDescriptor new];
     d.vertexFunction = [vLib newFunctionWithName:@"vertexMain"];
@@ -698,16 +717,20 @@ void runColdCompileBenchmark(id<MTLDevice> device) {
   for (u32 i = 0; i < kCount; ++i) {
     NSError* err = nil;
     const auto t0 = clock::now();
-    dispatch_data_t vData = dispatch_data_create(vsAirs[i].metallibBytes.data(), vsAirs[i].metallibBytes.size(),
-                                                 dispatch_get_global_queue(0, 0), DISPATCH_DATA_DESTRUCTOR_DEFAULT);
-    dispatch_data_t fData = dispatch_data_create(fsAirs[i].metallibBytes.data(), fsAirs[i].metallibBytes.size(),
-                                                 dispatch_get_global_queue(0, 0), DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+    dispatch_data_t vData =
+        dispatch_data_create(vsAirs[i].metallibBytes.data(), vsAirs[i].metallibBytes.size(),
+                             dispatch_get_global_queue(0, 0), DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+    dispatch_data_t fData =
+        dispatch_data_create(fsAirs[i].metallibBytes.data(), fsAirs[i].metallibBytes.size(),
+                             dispatch_get_global_queue(0, 0), DISPATCH_DATA_DESTRUCTOR_DEFAULT);
     id<MTLLibrary> vLib = [device newLibraryWithData:vData error:&err];
     id<MTLLibrary> fLib = [device newLibraryWithData:fData error:&err];
     const auto t1 = clock::now();
     MTLRenderPipelineDescriptor* d = [MTLRenderPipelineDescriptor new];
-    d.vertexFunction = [vLib newFunctionWithName:[NSString stringWithUTF8String:vsAirs[i].entryName.c_str()]];
-    d.fragmentFunction = [fLib newFunctionWithName:[NSString stringWithUTF8String:fsAirs[i].entryName.c_str()]];
+    d.vertexFunction =
+        [vLib newFunctionWithName:[NSString stringWithUTF8String:vsAirs[i].entryName.c_str()]];
+    d.fragmentFunction =
+        [fLib newFunctionWithName:[NSString stringWithUTF8String:fsAirs[i].entryName.c_str()]];
     d.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
     MTLVertexDescriptor* vd = [MTLVertexDescriptor vertexDescriptor];
     for (const auto& in : pairs[i].vs.inputs) {
@@ -742,10 +765,14 @@ int main(int argc, const char** argv) {
     try {
       ToolPaths tools{};
       for (int i = 1; i + 1 < argc; ++i) {
-        if (std::strcmp(argv[i], "--extractor") == 0) tools.extractor = argv[++i];
-        else if (std::strcmp(argv[i], "--compiler") == 0) tools.compiler = argv[++i];
-        else if (std::strcmp(argv[i], "--python") == 0) tools.python = argv[++i];
-        else if (std::strcmp(argv[i], "--disasm") == 0) tools.disasm = argv[++i];
+        if (std::strcmp(argv[i], "--extractor") == 0)
+          tools.extractor = argv[++i];
+        else if (std::strcmp(argv[i], "--compiler") == 0)
+          tools.compiler = argv[++i];
+        else if (std::strcmp(argv[i], "--python") == 0)
+          tools.python = argv[++i];
+        else if (std::strcmp(argv[i], "--disasm") == 0)
+          tools.disasm = argv[++i];
       }
 
       runDeterminismAndHooksCheck();

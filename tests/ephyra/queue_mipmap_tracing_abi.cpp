@@ -33,8 +33,7 @@ void releaseDummyOwner(void* raw) noexcept {
   }
 }
 
-bool applyDummyMutation(void* raw,
-                        const DirectManagedMutationTask&) noexcept {
+bool applyDummyMutation(void* raw, const DirectManagedMutationTask&) noexcept {
   auto* ctx = static_cast<OwnerContext*>(raw);
   if (ctx) {
     ctx->mutationCalls.fetch_add(1u, std::memory_order_acq_rel);
@@ -88,8 +87,7 @@ Dxmt9QueueMipmapTracingResult dxmt9_ephyra_queue_mipmap_tracing(
     uint64_t maxQueuedSeqPending = 0u;
 
     BoundAutogenTextureSlots boundAutogen{};
-    std::array<AutogenMipmapState, BoundAutogenTextureSlots::kSlotCount>
-        mipStates{};
+    std::array<AutogenMipmapState, BoundAutogenTextureSlots::kSlotCount> mipStates{};
     for (auto& st : mipStates) {
       st.enabled = true;
       st.dirty = false;
@@ -100,14 +98,11 @@ Dxmt9QueueMipmapTracingResult dxmt9_ephyra_queue_mipmap_tracing(
     auto fail = [&](uint32_t err, size_t step) {
       // Drain completions cleanly before destructors run so Debug asserts don't abort.
       const auto p = queue.progress();
-      if (firstFailedSeq == 0u && awaitingSubmit.empty() &&
-          p.pendingCompletions > 0u) {
-        queue.advanceWaterlineAndRetire(p.lastAdmittedSeqId,
-                                        p.lastAdmittedSeqId);
+      if (firstFailedSeq == 0u && awaitingSubmit.empty() && p.pendingCompletions > 0u) {
+        queue.advanceWaterlineAndRetire(p.lastAdmittedSeqId, p.lastAdmittedSeqId);
       } else if (firstFailedSeq != 0u) {
         queue.markFailedPrefixDrainedFrom(firstFailedSeq);
-        queue.advanceWaterlineAndRetire(p.completedSeqId,
-                                        p.presentCompletedSeqId);
+        queue.advanceWaterlineAndRetire(p.completedSeqId, p.presentCompletedSeqId);
       }
       for (auto& c : awaitingSubmit) {
         c.terminalFailure = true;
@@ -117,8 +112,7 @@ Dxmt9QueueMipmapTracingResult dxmt9_ephyra_queue_mipmap_tracing(
       awaitingSubmit.clear();
       res.error = err;
       res.failed_step = static_cast<uint32_t>(step);
-      res.leaked_owners =
-          static_cast<uint64_t>(ctx.aliveOwners.load(std::memory_order_acquire));
+      res.leaked_owners = static_cast<uint64_t>(ctx.aliveOwners.load(std::memory_order_acquire));
       return res;
     };
 
@@ -129,8 +123,7 @@ Dxmt9QueueMipmapTracingResult dxmt9_ephyra_queue_mipmap_tracing(
       switch (cmd.op) {
         case 0u: {
           // Enqueue ValidatedWireChunk
-          const size_t bytes =
-              std::clamp<size_t>(cmd.size, 16u, 512u);
+          const size_t bytes = std::clamp<size_t>(cmd.size, 16u, 512u);
           DirectWireSlab slab;
           if (pool.tryAcquire(bytes, slab) != SlabAcquireStatus::Acquired) {
             res.rejected_enqueues += 1u;
@@ -151,8 +144,8 @@ Dxmt9QueueMipmapTracingResult dxmt9_ephyra_queue_mipmap_tracing(
 
           uint64_t presentOrd = 0u;
           uint64_t fifoOrd = 0u;
-          const bool admitted = queue.enqueueWireChunk(
-              std::move(chunk), false, &presentOrd, &fifoOrd);
+          const bool admitted =
+              queue.enqueueWireChunk(std::move(chunk), false, &presentOrd, &fifoOrd);
           if (admitted) {
             expectedAdmittedOrdinal += 1u;
             expectedAdmittedSeq += 1u;
@@ -203,15 +196,14 @@ Dxmt9QueueMipmapTracingResult dxmt9_ephyra_queue_mipmap_tracing(
             if (!canReleaseWireSlabAfterDecode(true, false)) return fail(3u, i);
             auto comp = wire->splitForCompletion();
             if (!comp.has_value() || comp->empty()) return fail(3u, i);
-            if ((cmd.flags & 1u) != 0u && awaitingSubmit.empty() &&
-                firstFailedSeq == 0u && queue.progress().pendingCompletions == 0u) {
+            if ((cmd.flags & 1u) != 0u && awaitingSubmit.empty() && firstFailedSeq == 0u &&
+                queue.progress().pendingCompletions == 0u) {
               // Optional flush-through check while in flight
               queue.requestFlushThroughSeq(comp->chunkSeqId);
             }
             maxQueuedSeqPending = std::max(maxQueuedSeqPending, comp->chunkSeqId);
             awaitingSubmit.push_back(std::move(*comp));
-          } else if (auto* mut =
-                         std::get_if<DirectManagedMutationTask>(&item.payload)) {
+          } else if (auto* mut = std::get_if<DirectManagedMutationTask>(&item.payload)) {
             (void)mut->applyFn(mut->applyCtx, *mut);
           }
 
@@ -228,9 +220,8 @@ Dxmt9QueueMipmapTracingResult dxmt9_ephyra_queue_mipmap_tracing(
             DirectWireCompletionRecord rec = std::move(awaitingSubmit.front());
             awaitingSubmit.pop_front();
             const uint64_t seq = rec.chunkSeqId;
-            const bool makeFail =
-                (cmd.flags & 1u) != 0u && firstFailedSeq == 0u &&
-                seq > queue.progress().completedSeqId;
+            const bool makeFail = (cmd.flags & 1u) != 0u && firstFailedSeq == 0u &&
+                                  seq > queue.progress().completedSeqId;
             if (makeFail) {
               rec.terminalFailure = true;
               firstFailedSeq = seq;
@@ -245,8 +236,7 @@ Dxmt9QueueMipmapTracingResult dxmt9_ephyra_queue_mipmap_tracing(
 
           const auto prog = queue.progress();
           const uint64_t maxSafeSeq =
-              firstFailedSeq != 0u ? (firstFailedSeq - 1u)
-                                   : prog.lastAdmittedSeqId;
+              firstFailedSeq != 0u ? (firstFailedSeq - 1u) : prog.lastAdmittedSeqId;
           if (maxSafeSeq > prog.completedSeqId && awaitingSubmit.empty()) {
             const uint64_t targetCompleted = maxSafeSeq;
             uint64_t targetPresentCompleted = prog.presentCompletedSeqId;
@@ -260,23 +250,20 @@ Dxmt9QueueMipmapTracingResult dxmt9_ephyra_queue_mipmap_tracing(
               return fail(4u, i);
             }
             const size_t beforePending = prog.pendingCompletions;
-            if (!queue.advanceWaterlineAndRetire(targetCompleted,
-                                                 targetPresentCompleted)) {
+            if (!queue.advanceWaterlineAndRetire(targetCompleted, targetPresentCompleted)) {
               return fail(4u, i);
             }
             queue.markSeqCommitted(targetCompleted);
             committedWaterline = std::max(committedWaterline, targetCompleted);
             const auto afterProg = queue.progress();
             if (beforePending > afterProg.pendingCompletions) {
-              res.completions_retired +=
-                  beforePending - afterProg.pendingCompletions;
+              res.completions_retired += beforePending - afterProg.pendingCompletions;
             }
           }
 
           // Verify crossing failedSeqId is always rejected!
           if (firstFailedSeq != 0u) {
-            if (queue.advanceWaterlineAndRetire(firstFailedSeq,
-                                                prog.presentCompletedSeqId)) {
+            if (queue.advanceWaterlineAndRetire(firstFailedSeq, prog.presentCompletedSeqId)) {
               return fail(4u, i);
             }
           }
@@ -296,8 +283,7 @@ Dxmt9QueueMipmapTracingResult dxmt9_ephyra_queue_mipmap_tracing(
           if ((cmd.flags & 1u) != 0u) {
             queue.enterFailStop();
             if (!queue.isStoppedOrFailStopped() ||
-                __atomic_load_n(&sharedProgress->failStopOrLost,
-                                __ATOMIC_ACQUIRE) != 1u) {
+                __atomic_load_n(&sharedProgress->failStopOrLost, __ATOMIC_ACQUIRE) != 1u) {
               return fail(5u, i);
             }
           }
@@ -312,8 +298,7 @@ Dxmt9QueueMipmapTracingResult dxmt9_ephyra_queue_mipmap_tracing(
           const auto p = queue.progress();
           const auto fast = queue.queryProgressFast();
           if (fast.lastAdmittedSeqId != p.lastAdmittedSeqId ||
-              fast.completedSeqId != p.completedSeqId ||
-              fast.failStop != p.failStop) {
+              fast.completedSeqId != p.completedSeqId || fast.failStop != p.failStop) {
             return fail(5u, i);
           }
           if (!directWireWaterlinesValid(p.presentCompletedSeqId, p.completedSeqId,
@@ -333,13 +318,12 @@ Dxmt9QueueMipmapTracingResult dxmt9_ephyra_queue_mipmap_tracing(
             boundAutogen.publish(s, !enable);
             if (boundAutogen.mask() != before) return fail(6u, i);
           } else {
-            const bool bit =
-                (boundAutogen.mask() & (uint32_t{1u} << s)) != 0u;
+            const bool bit = (boundAutogen.mask() & (uint32_t{1u} << s)) != 0u;
             if (bit != enable) return fail(6u, i);
             const auto ev = static_cast<AutogenMipmapEvent>(cmd.flags % 3u);
             mipStates[s] = transitionAutogenMipmap(mipStates[s], ev);
-            if (ev == AutogenMipmapEvent::GenerationFailed &&
-                mipStates[s].enabled && !mipStates[s].dirty) {
+            if (ev == AutogenMipmapEvent::GenerationFailed && mipStates[s].enabled &&
+                !mipStates[s].dirty) {
               return fail(6u, i);
             }
             if (ev == AutogenMipmapEvent::GenerationSucceeded &&
@@ -354,8 +338,7 @@ Dxmt9QueueMipmapTracingResult dxmt9_ephyra_queue_mipmap_tracing(
           // TracingGpuRetirement / TracingSessionLifecycle / TracingBatchTransport
           const uint32_t s = cmd.slot % TracingModel::kSlots;
           if (!tracing.sessionOpen) {
-            if (canBeginSession(tracing.sessionOpen,
-                                tracing.activeReservations(),
+            if (canBeginSession(tracing.sessionOpen, tracing.activeReservations(),
                                 tracing.allFree())) {
               tracing.sessionOpen = true;
               tracing.currentSessionId += 1u;
@@ -377,16 +360,13 @@ Dxmt9QueueMipmapTracingResult dxmt9_ephyra_queue_mipmap_tracing(
               case SlotState::Reserved:
                 st = SlotState::Completing;
                 // Stale ticket mismatch must return false
-                if (completionTicketMatches(tracing.currentSessionId, s,
-                                            tracing.generations[s],
+                if (completionTicketMatches(tracing.currentSessionId, s, tracing.generations[s],
                                             tracing.currentSessionId + 1u, s,
                                             tracing.generations[s])) {
                   return fail(7u, i);
                 }
-                if (!completionTicketMatches(tracing.currentSessionId, s,
-                                             tracing.generations[s],
-                                             tracing.currentSessionId, s,
-                                             tracing.generations[s])) {
+                if (!completionTicketMatches(tracing.currentSessionId, s, tracing.generations[s],
+                                             tracing.currentSessionId, s, tracing.generations[s])) {
                   return fail(7u, i);
                 }
                 break;
@@ -398,10 +378,8 @@ Dxmt9QueueMipmapTracingResult dxmt9_ephyra_queue_mipmap_tracing(
                 st = SlotState::Draining;
                 tracing.readers += 1u;
                 // Cannot retire while open & reader > 0
-                if (mayRetireStorage(tracing.sessionOpen,
-                                     tracing.activeObservers,
-                                     tracing.pendingSamples, tracing.allFree(),
-                                     tracing.readers)) {
+                if (mayRetireStorage(tracing.sessionOpen, tracing.activeObservers,
+                                     tracing.pendingSamples, tracing.allFree(), tracing.readers)) {
                   return fail(7u, i);
                 }
                 tracing.readers -= 1u;
@@ -420,10 +398,8 @@ Dxmt9QueueMipmapTracingResult dxmt9_ephyra_queue_mipmap_tracing(
               tracing.readers = 0u;
               tracing.activeObservers = 0u;
               tracing.sessionOpen = false;
-              if (!mayRetireStorage(tracing.sessionOpen,
-                                    tracing.activeObservers,
-                                    tracing.pendingSamples, tracing.allFree(),
-                                    tracing.readers)) {
+              if (!mayRetireStorage(tracing.sessionOpen, tracing.activeObservers,
+                                    tracing.pendingSamples, tracing.allFree(), tracing.readers)) {
                 return fail(7u, i);
               }
             }
@@ -469,8 +445,7 @@ Dxmt9QueueMipmapTracingResult dxmt9_ephyra_queue_mipmap_tracing(
             return fail(8u, count);
           }
         }
-      } else if (auto* mut =
-                     std::get_if<DirectManagedMutationTask>(&rem.payload)) {
+      } else if (auto* mut = std::get_if<DirectManagedMutationTask>(&rem.payload)) {
         (void)mut->applyFn(mut->applyCtx, *mut);
       }
       (void)queue.markItemEncoded(rem.fifoOrdinal);
@@ -504,8 +479,7 @@ Dxmt9QueueMipmapTracingResult dxmt9_ephyra_queue_mipmap_tracing(
     (void)snapshotAtStop;
   }
 
-  res.leaked_owners =
-      static_cast<uint64_t>(ctx.aliveOwners.load(std::memory_order_acquire));
+  res.leaked_owners = static_cast<uint64_t>(ctx.aliveOwners.load(std::memory_order_acquire));
   if (res.leaked_owners != 0u || pool.inUseCount() != 0u) {
     res.error = 9u;
     res.failed_step = static_cast<uint32_t>(count);

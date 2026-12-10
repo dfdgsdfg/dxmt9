@@ -13,15 +13,12 @@ namespace dxmt9::translator {
 
 namespace {
 
-std::string translateViaUnifiedPipeline(
-    const ::dxmt9::core::ShaderRef& shader,
-    bool vertex,
-    const ::dxmt9::drawshader::ShaderSourceContext& context) {
+std::string translateViaUnifiedPipeline(const ::dxmt9::core::ShaderRef& shader, bool vertex,
+                                        const ::dxmt9::drawshader::ShaderSourceContext& context) {
   const auto dec = detail_::translateD3DBytecodeToSpirv(shader, vertex, context);
   ir::IrModule ir;
   if (dec.instructions.empty()) {
-    ir.stage = vertex ? d3d9bc::D3DShaderStage::Vertex
-                      : d3d9bc::D3DShaderStage::Pixel;
+    ir.stage = vertex ? d3d9bc::D3DShaderStage::Vertex : d3d9bc::D3DShaderStage::Pixel;
     ir.major = 2u;
     ir.minor = 0u;
     ir.hash = dec.hash;
@@ -40,30 +37,26 @@ std::string translateViaUnifiedPipeline(
 
 }  // namespace
 
-std::string makeTranslatedVertexSource(
-    const ::dxmt9::core::ShaderRef& shader,
-    const ::dxmt9::drawshader::ShaderSourceContext& context) {
+std::string makeTranslatedVertexSource(const ::dxmt9::core::ShaderRef& shader,
+                                       const ::dxmt9::drawshader::ShaderSourceContext& context) {
   return translateViaUnifiedPipeline(shader, /*vertex=*/true, context);
 }
 
-std::string makeTranslatedFragmentSource(
-    const ::dxmt9::core::ShaderRef& shader,
-    const ::dxmt9::drawshader::ShaderSourceContext& context) {
+std::string makeTranslatedFragmentSource(const ::dxmt9::core::ShaderRef& shader,
+                                         const ::dxmt9::drawshader::ShaderSourceContext& context) {
   return translateViaUnifiedPipeline(shader, /*vertex=*/false, context);
 }
 
 ::dxmt9::shaders::VSOutLayout collectTranslatedFragmentVaryingLiveness(
     const ::dxmt9::core::ShaderRef& shader,
     const ::dxmt9::drawshader::ShaderSourceContext& context) {
-  const auto dec =
-      detail_::translateD3DBytecodeToSpirv(shader, /*vertex=*/false, context);
-  return collectTranslatedFragmentVaryingLiveness(
-      dec, context.fogActive && !context.stripFogForDebug);
+  const auto dec = detail_::translateD3DBytecodeToSpirv(shader, /*vertex=*/false, context);
+  return collectTranslatedFragmentVaryingLiveness(dec,
+                                                  context.fogActive && !context.stripFogForDebug);
 }
 
 ::dxmt9::shaders::VSOutLayout collectTranslatedFragmentVaryingLiveness(
-    const ::dxmt9::d3d9bc::SpirvModule& module,
-    bool includeFogTail) {
+    const ::dxmt9::d3d9bc::SpirvModule& module, bool includeFogTail) {
   ir::IrModule ir = ir::lowerD3dbcToSsaIr(module);
   ir::optimizeSsaIr(ir);
   return ir::collectIrFragmentVaryingLiveness(ir, includeFogTail);
@@ -72,16 +65,14 @@ std::string makeTranslatedFragmentSource(
 namespace test {
 
 ::dxmt9::d3d9bc::SpirvModule decodeD3DBytecodeForTest(
-    const ::dxmt9::core::ShaderRef& shader,
-    bool vertex,
+    const ::dxmt9::core::ShaderRef& shader, bool vertex,
     const ::dxmt9::core::fixture::DrawDesc& desc) {
-  return detail_::translateD3DBytecodeToSpirv(
-      shader, vertex, ::dxmt9::drawshader::makeShaderSourceContext(desc));
+  return detail_::translateD3DBytecodeToSpirv(shader, vertex,
+                                              ::dxmt9::drawshader::makeShaderSourceContext(desc));
 }
 
-::dxmt9::d3d9bc::D3DRegisterRef decodeRegisterRefForTest(
-    std::uint32_t token,
-    ::dxmt9::d3d9bc::D3DShaderStage stage) {
+::dxmt9::d3d9bc::D3DRegisterRef decodeRegisterRefForTest(std::uint32_t token,
+                                                         ::dxmt9::d3d9bc::D3DShaderStage stage) {
   return detail_::decodeRegisterRef(token, stage);
 }
 

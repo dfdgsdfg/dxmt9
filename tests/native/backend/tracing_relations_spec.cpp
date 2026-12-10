@@ -9,12 +9,12 @@ using dxmt9::tracing::Category;
 using dxmt9::tracing::EventId;
 using dxmt9::tracing::Phase;
 using dxmt9::tracing::TraceEvent;
-using dxmt9::tracing::detail::RelationType;
 using dxmt9::tracing::detail::build_relations;
+using dxmt9::tracing::detail::RelationType;
 
 namespace {
-TraceEvent event(uint64_t source, EventId id, uint64_t owner, uint64_t work,
-                 uint64_t related = 0, uint64_t related_owner = 0) {
+TraceEvent event(uint64_t source, EventId id, uint64_t owner, uint64_t work, uint64_t related = 0,
+                 uint64_t related_owner = 0) {
   TraceEvent result{};
   result.source_record = source;
   result.process_id = 1;
@@ -66,10 +66,8 @@ int main() {
   auto reordered_time = build_relations(events);
   assert(reordered_time.relations.size() == result.relations.size());
   for (size_t index = 0; index < result.relations.size(); ++index) {
-    assert(reordered_time.relations[index].source_record ==
-           result.relations[index].source_record);
-    assert(reordered_time.relations[index].target_record ==
-           result.relations[index].target_record);
+    assert(reordered_time.relations[index].source_record == result.relations[index].source_record);
+    assert(reordered_time.relations[index].target_record == result.relations[index].target_record);
   }
 
   // Duplicate exact endpoints are diagnosed and never emitted as ambiguous
@@ -80,8 +78,7 @@ int main() {
   assert(duplicate.diagnostics.ambiguous_replay_publish == 1);
   assert(duplicate.diagnostics.ambiguous_queue_publish == 2);
   assert(duplicate.relations.size() == 1);
-  assert(duplicate.relations.front().type ==
-         RelationType::SubmitToGpuCommandBuffer);
+  assert(duplicate.relations.front().type == RelationType::SubmitToGpuCommandBuffer);
 
   std::cout << "Tracing relation builder passed\n";
 }

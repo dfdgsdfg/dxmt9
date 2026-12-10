@@ -7,26 +7,38 @@ namespace dxmt9::d3d9 {
 struct DirectQueueFailure {
   operator std::int32_t() const noexcept { return core::D3DERR_DEVICELOST; }
   operator std::uint32_t() const noexcept { return 0u; }
-  template <typename T> operator T*() const noexcept { return nullptr; }
+  template <typename T>
+  operator T*() const noexcept {
+    return nullptr;
+  }
 };
 
 bool drainDirectQueue(D9CDevice* device);
 bool directQueueTerminal(D9CDevice* device) noexcept;
 
-inline D9CDevice* directQueueOwner(D9CDevice* d) { return d; }
-inline D9CDevice* directQueueOwner(D9CSwapChain* s) { return s ? s->owner : nullptr; }
-template <typename T> D9CDevice* directQueueOwner(T* object) {
+inline D9CDevice* directQueueOwner(D9CDevice* d) {
+  return d;
+}
+inline D9CDevice* directQueueOwner(D9CSwapChain* s) {
+  return s ? s->owner : nullptr;
+}
+template <typename T>
+D9CDevice* directQueueOwner(T* object) {
   return object ? object->device : nullptr;
 }
-template <typename T> bool drainDirectQueue(T* object, const char* = nullptr) {
+template <typename T>
+bool drainDirectQueue(T* object, const char* = nullptr) {
   return drainDirectQueue(directQueueOwner(object));
 }
-template <typename T> bool directQueueTerminal(T* object) noexcept {
+template <typename T>
+bool directQueueTerminal(T* object) noexcept {
   return directQueueTerminal(directQueueOwner(object));
 }
 
 enum class DirectMutationResult : std::uint8_t {
-  NotAdmitted, RejectedPreEffect, Committed,
+  NotAdmitted,
+  RejectedPreEffect,
+  Committed,
 };
 bool drainDirectQueueForBufferLock(D9CBuffer* buffer, std::uint32_t lockFlags);
 bool drainDirectQueueForBufferUnlock(D9CBuffer* buffer);
@@ -35,11 +47,10 @@ bool drainDirectQueueForTextureUnlock(D9CTexture* texture, std::uint32_t level =
 bool drainDirectQueueForSurfaceLock(D9CSurface* surface, std::uint32_t lockFlags);
 bool drainDirectQueueForSurfaceUnlock(D9CSurface* surface);
 DirectMutationResult enqueueDirectManagedMutation(D9CBuffer* buffer);
-std::int32_t pollDirectWireQueryData(D9CQuery* query, void* data,
-                                     std::uint32_t size, std::uint32_t flags);
-std::int32_t pollDirectWireQueryDataWithHint(
-    D9CQuery* query, void* data, std::uint32_t size, std::uint32_t flags,
-    std::uint64_t* outWaitTarget, std::uint32_t* outWaitKind,
-    std::uint32_t* outEpoch);
+std::int32_t pollDirectWireQueryData(D9CQuery* query, void* data, std::uint32_t size,
+                                     std::uint32_t flags);
+std::int32_t pollDirectWireQueryDataWithHint(D9CQuery* query, void* data, std::uint32_t size,
+                                             std::uint32_t flags, std::uint64_t* outWaitTarget,
+                                             std::uint32_t* outWaitKind, std::uint32_t* outEpoch);
 
-} // namespace dxmt9::d3d9
+}  // namespace dxmt9::d3d9

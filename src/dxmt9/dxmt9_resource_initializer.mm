@@ -50,15 +50,16 @@ bool shouldDumpGpuTexture(Handle handle) {
   return wanted != 0ull && handle.value == wanted;
 }
 
-void emitUploadTrace(Pool& pool, TextureHandle handle, u32 level,
-                      u32 width, u32 height, u32 pitch, std::span<const u8> bytes) {
+void emitUploadTrace(Pool& pool, TextureHandle handle, u32 level, u32 width, u32 height, u32 pitch,
+                     std::span<const u8> bytes) {
   u32 minAlpha = 255u;
   u32 maxAlpha = 0u;
   u64 nonZeroAlpha = 0u;
   u64 nonZeroRgb = 0u;
   auto* rec = pool.findTexture(handle.value);
-  if (rec && (rec->desc.format == Format::A8R8G8B8 || rec->desc.format == Format::A8B8G8R8 ||
-              rec->desc.format == Format::X8R8G8B8 || rec->desc.format == Format::X8B8G8R8) &&
+  if (rec &&
+      (rec->desc.format == Format::A8R8G8B8 || rec->desc.format == Format::A8B8G8R8 ||
+       rec->desc.format == Format::X8R8G8B8 || rec->desc.format == Format::X8B8G8R8) &&
       pitch >= width * 4u) {
     for (u32 y = 0; y < height; ++y) {
       const u8* row = bytes.data() + static_cast<std::size_t>(y) * pitch;
@@ -76,28 +77,21 @@ void emitUploadTrace(Pool& pool, TextureHandle handle, u32 level,
   }
   std::ostringstream out;
   out << "[dxmt9-texture] upload handle=0x" << std::hex << handle.value << std::dec
-      << " level=" << level
-      << " size=" << width << "x" << height
-      << " pitch=" << pitch
-      << " bytes=" << bytes.size()
-      << " alphaMin=" << minAlpha
-      << " alphaMax=" << maxAlpha
-      << " nonZeroAlpha=" << nonZeroAlpha
-      << " nonZeroRgb=" << nonZeroRgb
-      << " head=";
+      << " level=" << level << " size=" << width << "x" << height << " pitch=" << pitch
+      << " bytes=" << bytes.size() << " alphaMin=" << minAlpha << " alphaMax=" << maxAlpha
+      << " nonZeroAlpha=" << nonZeroAlpha << " nonZeroRgb=" << nonZeroRgb << " head=";
   const std::size_t preview = std::min<std::size_t>(16, bytes.size());
   for (std::size_t i = 0; i < preview; ++i) {
     if (i) out << ',';
-    out << std::hex << std::setw(2) << std::setfill('0') << static_cast<unsigned>(bytes[i]) << std::dec;
+    out << std::hex << std::setw(2) << std::setfill('0') << static_cast<unsigned>(bytes[i])
+        << std::dec;
   }
   emitTextureTraceLine(out.str());
 }
 
 bool shouldZeroInitializeTexture(const TextureDesc& desc) {
-  return desc.pool == core::Pool::Default &&
-         (desc.usage & core::UsageRenderTarget) != 0u &&
-         (desc.usage & core::UsageDepthStencil) == 0u &&
-         desc.type != core::TextureType::Volume &&
+  return desc.pool == core::Pool::Default && (desc.usage & core::UsageRenderTarget) != 0u &&
+         (desc.usage & core::UsageDepthStencil) == 0u && desc.type != core::TextureType::Volume &&
          core::bytesPerPixel(desc.format) != 0u;
 }
 
@@ -113,19 +107,15 @@ void emitZeroInitTrace(TextureHandle handle, const TextureDesc& desc, u32 subres
   std::ostringstream out;
   out << "[dxmt9-texture] zero-init handle=0x" << std::hex << handle.value << std::dec
       << " size=" << desc.width << "x" << desc.height << "x" << desc.depth
-      << " levels=" << std::max(1u, desc.levels)
-      << " subresources=" << subresourceCount
-      << " fmt=" << static_cast<unsigned>(desc.format)
-      << " usage=0x" << std::hex << desc.usage << std::dec;
+      << " levels=" << std::max(1u, desc.levels) << " subresources=" << subresourceCount
+      << " fmt=" << static_cast<unsigned>(desc.format) << " usage=0x" << std::hex << desc.usage
+      << std::dec;
   emitTextureTraceLine(out.str());
 }
 
-void dumpTextureSnapshotUnlocked(CommandQueue& queue,
-                                   Pool& pool,
-                                   WMT::Reference<WMT::Device> device,
-                                   Handle handle,
-                                   const TextureDesc& desc,
-                                   obj_handle_t sourceTextureHandle) {
+void dumpTextureSnapshotUnlocked(CommandQueue& queue, Pool& pool,
+                                 WMT::Reference<WMT::Device> device, Handle handle,
+                                 const TextureDesc& desc, obj_handle_t sourceTextureHandle) {
   if (!sourceTextureHandle || !shouldDumpGpuTexture(handle) ||
       pool.dumpedGpuTextures.contains(handle.value)) {
     return;
@@ -152,8 +142,8 @@ void dumpTextureSnapshotUnlocked(CommandQueue& queue,
   const u32 pitch = w * 4u;
   std::vector<u8> bytes(static_cast<std::size_t>(pitch) * h);
   void* readPtr = nullptr;
-  auto readBuf = metal_direct::newBufferDirect(
-      device, bytes.size(), MTLResourceStorageModeShared, &readPtr);
+  auto readBuf =
+      metal_direct::newBufferDirect(device, bytes.size(), MTLResourceStorageModeShared, &readPtr);
   if (!readBuf || !readPtr) return;
   perf::countMetalBuffer(bytes.size());
 
@@ -176,14 +166,14 @@ void dumpTextureSnapshotUnlocked(CommandQueue& queue,
                        beforeStages:MTLStageBlit
                   visibilityOptions:MTL4VisibilityOptionDevice];
       [comp copyFromTexture:srcMtlTex
-                sourceSlice:0
-                sourceLevel:0
-               sourceOrigin:MTLOriginMake(0, 0, 0)
-                 sourceSize:MTLSizeMake(w, h, 1)
-                   toBuffer:metal_direct::mtlBuffer(WMT::Buffer{readBuf.handle})
-          destinationOffset:0
-     destinationBytesPerRow:pitch
-   destinationBytesPerImage:0];
+                       sourceSlice:0
+                       sourceLevel:0
+                      sourceOrigin:MTLOriginMake(0, 0, 0)
+                        sourceSize:MTLSizeMake(w, h, 1)
+                          toBuffer:metal_direct::mtlBuffer(WMT::Buffer{readBuf.handle})
+                 destinationOffset:0
+            destinationBytesPerRow:pitch
+          destinationBytesPerImage:0];
       [comp endEncoding];
     }
   }
@@ -192,16 +182,17 @@ void dumpTextureSnapshotUnlocked(CommandQueue& queue,
   if (seq != 0u) {
     m4->waitForSeq(seq);
   }
-  perf::countSyncWait(static_cast<std::uint64_t>(
-      std::chrono::duration_cast<std::chrono::nanoseconds>(
-          std::chrono::steady_clock::now() - dumpStarted).count()));
+  perf::countSyncWait(
+      static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                     std::chrono::steady_clock::now() - dumpStarted)
+                                     .count()));
   std::memcpy(bytes.data(), readPtr, bytes.size());
   const bool wrote = writeTextureBmp(path, desc.format, w, h, pitch, bytes);
   std::ostringstream out;
   out << "[dxmt9-texture] gpu-dump handle=0x" << std::hex << handle.value << std::dec
       << " size=" << desc.width << "x" << desc.height
-      << " format=" << static_cast<unsigned>(desc.format)
-      << " path=" << path << " wrote=" << (wrote ? 1 : 0);
+      << " format=" << static_cast<unsigned>(desc.format) << " path=" << path
+      << " wrote=" << (wrote ? 1 : 0);
   emitTextureTraceLine(out.str());
   pool.dumpedGpuTextures.insert(handle.value);
 }
@@ -220,14 +211,10 @@ Initializer::Initializer(CommandQueue& queue, Pool& pool, WMT::Reference<WMT::De
   }
 }
 
-void Initializer::uploadTextureLevel(core::TextureHandle handle,
-                                       std::uint32_t level,
-                                       std::uint32_t width,
-                                       std::uint32_t height,
-                                       std::uint32_t depth,
-                                       std::uint32_t pitch,
-                                       std::uint32_t slicePitch,
-                                       std::span<const std::uint8_t> bytes) {
+void Initializer::uploadTextureLevel(core::TextureHandle handle, std::uint32_t level,
+                                     std::uint32_t width, std::uint32_t height, std::uint32_t depth,
+                                     std::uint32_t pitch, std::uint32_t slicePitch,
+                                     std::span<const std::uint8_t> bytes) {
   if (debug::shouldTraceTexture(handle)) {
     std::lock_guard lock(queue_->mutex_);
     emitUploadTrace(*pool_, handle, level, width, height, pitch, bytes);
@@ -235,9 +222,8 @@ void Initializer::uploadTextureLevel(core::TextureHandle handle,
   // stageTextureUploadWithOutcome either does an immediate replaceRegion
   // (shared mode, returns nullopt staging) or allocates+populates a staging
   // texture (private mode, returns StagingCopy) without holding queue_->mutex_.
-  auto staged = pool_->stageTextureUploadWithOutcome(
-      device_, handle, level, width, height, depth, pitch, slicePitch,
-      bytes.data(), bytes.size());
+  auto staged = pool_->stageTextureUploadWithOutcome(device_, handle, level, width, height, depth,
+                                                     pitch, slicePitch, bytes.data(), bytes.size());
   const auto outcome = textureUploadStageOutcome({
       .destinationPresent = staged.destinationPresent,
       .physicalBackingPresent = staged.physicalBackingPresent,
@@ -269,7 +255,8 @@ void Initializer::uploadTextureLevel(core::TextureHandle handle,
                          timeoutMS:1000];
       }
       if (auto* rec = pool_->findTexture(handle.value); rec && rec->texture) {
-        dumpTextureSnapshotUnlocked(*queue_, *pool_, device_, handle, rec->desc, rec->texture.handle);
+        dumpTextureSnapshotUnlocked(*queue_, *pool_, device_, handle, rec->desc,
+                                    rec->texture.handle);
       }
     }
   }
@@ -296,13 +283,11 @@ void Initializer::initializeTextureZero(core::TextureHandle handle) {
     for (u32 mip = 0; mip < mipLevels; ++mip) {
       const u32 width = std::max(1u, desc.width >> mip);
       const u32 height = std::max(1u, desc.height >> mip);
-      const u32 depth = desc.type == core::TextureType::Volume
-                            ? std::max(1u, desc.depth >> mip)
-                            : 1u;
+      const u32 depth =
+          desc.type == core::TextureType::Volume ? std::max(1u, desc.depth >> mip) : 1u;
       const u32 pitch = core::formatRowPitch(desc.format, width);
       const std::size_t slicePitchBytes = core::formatByteSize(desc.format, width, height);
-      if (pitch == 0 || slicePitchBytes == 0 ||
-          slicePitchBytes > std::numeric_limits<u32>::max()) {
+      if (pitch == 0 || slicePitchBytes == 0 || slicePitchBytes > std::numeric_limits<u32>::max()) {
         failTextureUploadUnlocked();
         return;
       }
@@ -317,13 +302,13 @@ void Initializer::initializeTextureZero(core::TextureHandle handle) {
       }
       zeros.assign(byteCount, 0u);
       auto staging = pool_->stageTextureUpload(
-          device_, handle, subresourceIndexForZeroInit(desc, slice, mip), width, height,
-          depth, pitch, static_cast<u32>(slicePitchBytes), zeros.data(), zeros.size());
+          device_, handle, subresourceIndexForZeroInit(desc, slice, mip), width, height, depth,
+          pitch, static_cast<u32>(slicePitchBytes), zeros.data(), zeros.size());
       const auto outcome = textureUploadStageOutcome({
           .destinationPresent = true,
           .physicalBackingPresent = bool(record->texture),
-          .subresourceValid = textureUploadSubresourceValid(desc.type, desc.levels,
-              subresourceIndexForZeroInit(desc, slice, mip)),
+          .subresourceValid = textureUploadSubresourceValid(
+              desc.type, desc.levels, subresourceIndexForZeroInit(desc, slice, mip)),
           .sourceNonempty = !zeros.empty(),
           .stagingRequired = record->needsStagingBlit,
           .stagingProduced = staging.has_value(),
@@ -384,17 +369,17 @@ std::optional<std::uint64_t> Initializer::publishQueryPrefixUnlocked() {
 }
 
 Initializer::QueryProgress Initializer::queryProgressUnlocked() noexcept {
-  const auto signaled = event_
-      ? static_cast<std::uint64_t>([metal_direct::mtlSharedEvent(event_) signaledValue])
-      : 0ull;
+  const auto signaled =
+      event_ ? static_cast<std::uint64_t>([metal_direct::mtlSharedEvent(event_) signaledValue])
+             : 0ull;
   if (!queryTrackingEnabled_) {
     return {lastSignaledValue_, signaled, queryUploads_.failed()};
   }
   const auto completed = queryUploads_.poll(signaled, [](const auto& statusAtom) {
     const std::uint8_t st = statusAtom ? statusAtom->load(std::memory_order_acquire) : 2u;
-    return st == 2u ? query::UploadStatus::Failed :
-           st == 1u ? query::UploadStatus::Complete :
-                      query::UploadStatus::Pending;
+    return st == 2u   ? query::UploadStatus::Failed
+           : st == 1u ? query::UploadStatus::Complete
+                      : query::UploadStatus::Pending;
   });
   if (queryUploads_.failed()) queue_->requestSchedulingStopLocked();
   return {lastSignaledValue_, completed, queryUploads_.failed()};
@@ -423,7 +408,6 @@ void Initializer::enqueuePendingUploadUnlocked(Pool::StagingCopy staging) {
     failTextureUploadUnlocked();
     throw;
   }
-
 }
 
 Initializer::FlushResult Initializer::flushToWaitUnlocked() {
@@ -461,8 +445,7 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
   }
   const std::uint64_t value = nextEventValue_++;
   auto& residency = queue_->residencySet();
-  auto pinnedUploads = std::make_shared<std::vector<Pool::StagingCopy>>(
-      std::move(pendingUploads_));
+  auto pinnedUploads = std::make_shared<std::vector<Pool::StagingCopy>>(std::move(pendingUploads_));
   pendingUploads_.clear();
   hasPendingUploads_.store(false, std::memory_order_release);
   for (const auto& u : *pinnedUploads) {
@@ -493,12 +476,10 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
         std::vector<obj_handle_t> writtenDestTextures;
         writtenDestTextures.reserve(pinnedUploads->size());
         for (const auto& u : *pinnedUploads) {
-          DXMT_ASSERT(lifetime::pendingInitializerReferenceSafe(
-              true, u.destTexture.handle != 0));
+          DXMT_ASSERT(lifetime::pendingInitializerReferenceSafe(true, u.destTexture.handle != 0));
           const obj_handle_t destH = u.destTexture.handle;
-          const bool priorWrite =
-              std::find(writtenDestTextures.begin(), writtenDestTextures.end(), destH) !=
-              writtenDestTextures.end();
+          const bool priorWrite = std::find(writtenDestTextures.begin(), writtenDestTextures.end(),
+                                            destH) != writtenDestTextures.end();
           if (u.isGenerateMipmaps || priorWrite) {
             [comp barrierAfterEncoderStages:MTLStageBlit
                         beforeEncoderStages:MTLStageBlit
@@ -541,8 +522,7 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
               pinnedUploads->clear();
               statusAtom->store(cbOk ? 1u : 2u, std::memory_order_release);
             },
-            event_ ? event_.handle : NULL_OBJECT_HANDLE,
-            event_ ? value : 0u);
+            event_ ? event_.handle : NULL_OBJECT_HANDLE, event_ ? value : 0u);
         ok = (submitted != 0u);
       } else {
         m4->abortCommandBuffer(rec);
@@ -552,8 +532,10 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
   if (!ok) {
     for (const auto& u : *pinnedUploads) {
       if (u.stagingTexture.handle) residency.removeAllocation(u.stagingTexture.handle);
-      if (u.destIsHeapBacked && u.destHeap.handle) residency.removeAllocation(u.destHeap.handle);
-      else if (u.destTexture.handle) residency.removeAllocation(u.destTexture.handle);
+      if (u.destIsHeapBacked && u.destHeap.handle)
+        residency.removeAllocation(u.destHeap.handle);
+      else if (u.destTexture.handle)
+        residency.removeAllocation(u.destTexture.handle);
     }
     if (queryTrackingEnabled_) {
       queryUploads_.fail();

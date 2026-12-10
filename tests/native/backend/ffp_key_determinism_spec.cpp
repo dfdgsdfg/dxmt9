@@ -84,27 +84,22 @@ DeviceState makeRepresentativeFfpState() {
 
   // Pixel-side FFP state.
   state.renderStates[RS_ALPHA_TEST_ENABLE] = 1;
-  state.renderStates[RS_ALPHA_FUNC] =
-      static_cast<u32>(CompareFunc::GreaterEqual);
+  state.renderStates[RS_ALPHA_FUNC] = static_cast<u32>(CompareFunc::GreaterEqual);
 
-  state.textureStageStates[0][TSS_COLOR_OP] =
-      static_cast<u32>(TextureOp::SelectArg1);
+  state.textureStageStates[0][TSS_COLOR_OP] = static_cast<u32>(TextureOp::SelectArg1);
   state.textureStageStates[0][TSS_COLOR_ARG1] = 2u;
   state.textureStageStates[0][TSS_COLOR_ARG2] = 0u;
-  state.textureStageStates[0][TSS_ALPHA_OP] =
-      static_cast<u32>(TextureOp::Modulate);
+  state.textureStageStates[0][TSS_ALPHA_OP] = static_cast<u32>(TextureOp::Modulate);
   state.textureStageStates[0][TSS_ALPHA_ARG1] = 2u;
   state.textureStageStates[0][TSS_ALPHA_ARG2] = 1u;
   state.textureStageStates[0][TSS_TEXCOORD_INDEX] = 4u;
   state.textureStageStates[0][TSS_TEXTURE_TRANSFORM_FLAGS] = 7u;
   state.textureStageStates[0][TSS_TEXTURE_TYPE] = 2u;
 
-  state.textureStageStates[1][TSS_COLOR_OP] =
-      static_cast<u32>(TextureOp::Modulate);
+  state.textureStageStates[1][TSS_COLOR_OP] = static_cast<u32>(TextureOp::Modulate);
   state.textureStageStates[1][TSS_COLOR_ARG1] = 2u;
   state.textureStageStates[1][TSS_COLOR_ARG2] = 1u;
-  state.textureStageStates[1][TSS_ALPHA_OP] =
-      static_cast<u32>(TextureOp::SelectArg1);
+  state.textureStageStates[1][TSS_ALPHA_OP] = static_cast<u32>(TextureOp::SelectArg1);
   state.textureStageStates[1][TSS_TEXCOORD_INDEX] = 1u;
 
   return state;
@@ -122,8 +117,7 @@ void testVertexKeyDeterministicAcrossRepeatedBuilds() {
   for (int i = 0; i < kRepeatN; ++i) {
     const auto k = makeFfpVertexKey(state);
     checkEq(k, baseline, "vertex key drifted across repeated builds");
-    checkEq(k.hash, baseline.hash,
-            "vertex key hash drifted across repeated builds");
+    checkEq(k.hash, baseline.hash, "vertex key hash drifted across repeated builds");
   }
 }
 
@@ -137,8 +131,7 @@ void testPixelKeyDeterministicAcrossRepeatedBuilds() {
   for (int i = 0; i < kRepeatN; ++i) {
     const auto k = makeFfpPixelKey(state);
     checkEq(k, baseline, "pixel key drifted across repeated builds");
-    checkEq(k.hash, baseline.hash,
-            "pixel key hash drifted across repeated builds");
+    checkEq(k.hash, baseline.hash, "pixel key hash drifted across repeated builds");
   }
 }
 
@@ -165,37 +158,30 @@ void testPixelKeySensitiveToTssPerturbations() {
   }};
   for (const auto& c : cases) {
     auto perturbed = base;
-    const u32 prior =
-        static_cast<u32>(perturbed.textureStageStates[0][c.tss]);
+    const u32 prior = static_cast<u32>(perturbed.textureStageStates[0][c.tss]);
     perturbed.textureStageStates[0][c.tss] = prior ^ c.delta;
     const auto k = makeFfpPixelKey(perturbed);
     checkNe(k, baseKey, "pixel key did not change under TSS perturbation");
-    checkNe(k.hash, baseKey.hash,
-            "pixel key hash did not change under TSS perturbation");
+    checkNe(k.hash, baseKey.hash, "pixel key hash did not change under TSS perturbation");
   }
 
   // Stage-2 perturbation also flips the key (proves cross-stage
   // sensitivity, not just stage-0 coverage).
   auto stage2 = base;
-  stage2.textureStageStates[2][TSS_COLOR_OP] =
-      static_cast<u32>(TextureOp::Add);
+  stage2.textureStageStates[2][TSS_COLOR_OP] = static_cast<u32>(TextureOp::Add);
   const auto stage2Key = makeFfpPixelKey(stage2);
-  checkNe(stage2Key, baseKey,
-          "pixel key insensitive to stage-2 TSS_COLOR_OP");
+  checkNe(stage2Key, baseKey, "pixel key insensitive to stage-2 TSS_COLOR_OP");
 
   // Alpha-test toggles flip the key too (RS-side, but still pixel-key).
   auto alphaOff = base;
   alphaOff.renderStates[RS_ALPHA_TEST_ENABLE] = 0;
   const auto alphaOffKey = makeFfpPixelKey(alphaOff);
-  checkNe(alphaOffKey, baseKey,
-          "pixel key insensitive to RS_ALPHA_TEST_ENABLE toggle");
+  checkNe(alphaOffKey, baseKey, "pixel key insensitive to RS_ALPHA_TEST_ENABLE toggle");
 
   auto alphaFunc = base;
-  alphaFunc.renderStates[RS_ALPHA_FUNC] =
-      static_cast<u32>(CompareFunc::Less);
+  alphaFunc.renderStates[RS_ALPHA_FUNC] = static_cast<u32>(CompareFunc::Less);
   const auto alphaFuncKey = makeFfpPixelKey(alphaFunc);
-  checkNe(alphaFuncKey, baseKey,
-          "pixel key insensitive to RS_ALPHA_FUNC change");
+  checkNe(alphaFuncKey, baseKey, "pixel key insensitive to RS_ALPHA_FUNC change");
 }
 
 // Case 4: VS-side perturbations (light enable, light type, vertex blend
@@ -207,14 +193,12 @@ void testVertexKeySensitiveToVsStatePerturbations() {
   // Light-enable toggle.
   auto lightOff = base;
   lightOff.lightEnabled[0] = false;
-  checkNe(makeFfpVertexKey(lightOff), baseKey,
-          "vertex key insensitive to lightEnabled[0] toggle");
+  checkNe(makeFfpVertexKey(lightOff), baseKey, "vertex key insensitive to lightEnabled[0] toggle");
 
   // Light-type change.
   auto lightType = base;
   lightType.lights[0].type = LightType::Spot;
-  checkNe(makeFfpVertexKey(lightType), baseKey,
-          "vertex key insensitive to lights[0].type change");
+  checkNe(makeFfpVertexKey(lightType), baseKey, "vertex key insensitive to lights[0].type change");
 
   // Vertex blend change.
   auto vertexBlend = base;
@@ -231,8 +215,7 @@ void testVertexKeySensitiveToVsStatePerturbations() {
   // Clip plane mask change.
   auto clip = base;
   clip.renderStates[RS_CLIP_PLANE_ENABLE] = 0xffu;
-  checkNe(makeFfpVertexKey(clip), baseKey,
-          "vertex key insensitive to RS_CLIP_PLANE_ENABLE change");
+  checkNe(makeFfpVertexKey(clip), baseKey, "vertex key insensitive to RS_CLIP_PLANE_ENABLE change");
 
   // Texcoord transform flag change.
   auto transform = base;
@@ -250,20 +233,17 @@ void testVertexKeySensitiveToVsStatePerturbations() {
   auto colorVertexOff = base;
   colorVertexOff.renderStates[141u /*RS_COLORVERTEX*/] = 0u;
   const auto colorVertexOffKey = makeFfpVertexKey(colorVertexOff);
-  checkNe(colorVertexOffKey, baseKey,
-          "vertex key insensitive to RS_COLORVERTEX toggle");
+  checkNe(colorVertexOffKey, baseKey, "vertex key insensitive to RS_COLORVERTEX toggle");
   check(!colorVertexOffKey.colorVertexEnabled,
         "RS_COLORVERTEX=false is preserved in the FFP vertex key");
   for (u32 mode : colorVertexOffKey.colorMaterialMode) {
-    checkEq(mode, 0u,
-            "RS_COLORVERTEX=false forces material-source modes to material");
+    checkEq(mode, 0u, "RS_COLORVERTEX=false forces material-source modes to material");
   }
 
   // Lighting toggle.
   auto lightingOff = base;
   lightingOff.renderStates[RS_LIGHTING] = 0u;
-  checkNe(makeFfpVertexKey(lightingOff), baseKey,
-          "vertex key insensitive to RS_LIGHTING toggle");
+  checkNe(makeFfpVertexKey(lightingOff), baseKey, "vertex key insensitive to RS_LIGHTING toggle");
 
   // Normalize-normals toggle.
   auto normalize = base;
@@ -292,40 +272,33 @@ void testPointSpriteAndScaleKeyBitsAreKeyOnly() {
   sprite.renderStates[RS_POINT_SPRITE_ENABLE] = 1u;
   const auto spriteVk = makeFfpVertexKey(sprite);
   const auto spritePk = makeFfpPixelKey(sprite);
-  checkNe(spriteVk, baseVk,
-          "vertex key insensitive to RS_POINT_SPRITE_ENABLE toggle");
-  checkNe(spritePk, basePk,
-          "pixel key insensitive to RS_POINT_SPRITE_ENABLE toggle");
+  checkNe(spriteVk, baseVk, "vertex key insensitive to RS_POINT_SPRITE_ENABLE toggle");
+  checkNe(spritePk, basePk, "pixel key insensitive to RS_POINT_SPRITE_ENABLE toggle");
 
   // POINTSCALEENABLE flips only the vertex key (FS does not branch on it).
   auto scale = base;
   scale.renderStates[RS_POINT_SCALE_ENABLE] = 1u;
   const auto scaleVk = makeFfpVertexKey(scale);
   const auto scalePk = makeFfpPixelKey(scale);
-  checkNe(scaleVk, baseVk,
-          "vertex key insensitive to RS_POINT_SCALE_ENABLE toggle");
-  checkEq(scalePk, basePk,
-          "pixel key incorrectly sensitive to RS_POINT_SCALE_ENABLE");
+  checkNe(scaleVk, baseVk, "vertex key insensitive to RS_POINT_SCALE_ENABLE toggle");
+  checkEq(scalePk, basePk, "pixel key incorrectly sensitive to RS_POINT_SCALE_ENABLE");
 
   // Both enabled produces a vertex key distinct from either single-enable.
   auto both = base;
   both.renderStates[RS_POINT_SPRITE_ENABLE] = 1u;
   both.renderStates[RS_POINT_SCALE_ENABLE] = 1u;
   const auto bothVk = makeFfpVertexKey(both);
-  checkNe(bothVk, baseVk,
-          "vertex key insensitive to combined POINTSPRITE+POINTSCALE");
-  checkNe(bothVk, spriteVk,
-          "vertex key sprite==sprite+scale (POINTSCALE absorbed)");
-  checkNe(bothVk, scaleVk,
-          "vertex key scale==sprite+scale (POINTSPRITE absorbed)");
+  checkNe(bothVk, baseVk, "vertex key insensitive to combined POINTSPRITE+POINTSCALE");
+  checkNe(bothVk, spriteVk, "vertex key sprite==sprite+scale (POINTSCALE absorbed)");
+  checkNe(bothVk, scaleVk, "vertex key scale==sprite+scale (POINTSPRITE absorbed)");
 
   // The six size/scale uniforms (POINTSIZE, _MIN, _MAX, SCALE_A/B/C) are
   // uniform-only and MUST NOT flip the variant key. They participate in
   // the FfpVsConsts record instead -- buildFfpVsConsts coverage is
   // exercised by the backend-side ffp uniform fixtures.
   const std::array<u32, 6> uniformRs{
-      RS_POINTSIZE,     RS_POINTSIZE_MIN, RS_POINTSIZE_MAX,
-      RS_POINTSCALE_A, RS_POINTSCALE_B, RS_POINTSCALE_C,
+      RS_POINTSIZE,    RS_POINTSIZE_MIN, RS_POINTSIZE_MAX,
+      RS_POINTSCALE_A, RS_POINTSCALE_B,  RS_POINTSCALE_C,
   };
   for (u32 rs : uniformRs) {
     auto perturbed = base;
@@ -344,19 +317,17 @@ void testPointStateKeysDeterministic() {
   auto state = makeRepresentativeFfpState();
   state.renderStates[RS_POINT_SPRITE_ENABLE] = 1u;
   state.renderStates[RS_POINT_SCALE_ENABLE] = 1u;
-  state.renderStates[RS_POINTSIZE] = 0x40400000u;       // 3.0f
-  state.renderStates[RS_POINTSIZE_MIN] = 0x3f800000u;   // 1.0f
-  state.renderStates[RS_POINTSIZE_MAX] = 0x42800000u;   // 64.0f
+  state.renderStates[RS_POINTSIZE] = 0x40400000u;      // 3.0f
+  state.renderStates[RS_POINTSIZE_MIN] = 0x3f800000u;  // 1.0f
+  state.renderStates[RS_POINTSIZE_MAX] = 0x42800000u;  // 64.0f
   state.renderStates[RS_POINTSCALE_A] = 0x3f800000u;
-  state.renderStates[RS_POINTSCALE_B] = 0x3dcccccdu;    // 0.1f
-  state.renderStates[RS_POINTSCALE_C] = 0x3c23d70au;    // 0.01f
+  state.renderStates[RS_POINTSCALE_B] = 0x3dcccccdu;  // 0.1f
+  state.renderStates[RS_POINTSCALE_C] = 0x3c23d70au;  // 0.01f
 
   const auto baselineVk = makeFfpVertexKey(state);
   const auto baselinePk = makeFfpPixelKey(state);
-  check(baselineVk.hash != 0,
-        "point-state vertex key baseline hash is nonzero");
-  check(baselinePk.hash != 0,
-        "point-state pixel key baseline hash is nonzero");
+  check(baselineVk.hash != 0, "point-state vertex key baseline hash is nonzero");
+  check(baselinePk.hash != 0, "point-state pixel key baseline hash is nonzero");
   for (int i = 0; i < kRepeatN; ++i) {
     checkEq(makeFfpVertexKey(state), baselineVk,
             "point-state vertex key drifted across repeated builds");
@@ -387,10 +358,8 @@ void testVertexKeySensitiveToPerLightType() {
 
   checkEq(k1.lightType[0], static_cast<u32>(LightType::Directional),
           "directional fixture light type");
-  checkEq(k2.lightType[0], static_cast<u32>(LightType::Point),
-          "point fixture light type");
-  checkEq(k3.lightType[0], static_cast<u32>(LightType::Spot),
-          "spot fixture light type");
+  checkEq(k2.lightType[0], static_cast<u32>(LightType::Point), "point fixture light type");
+  checkEq(k3.lightType[0], static_cast<u32>(LightType::Spot), "spot fixture light type");
   checkNe(k1, k2, "Directional/Point keys must differ on slot 0 type");
   checkNe(k1, k3, "Directional/Spot keys must differ on slot 0 type");
   checkNe(k2, k3, "Point/Spot keys must differ on slot 0 type");
@@ -404,8 +373,7 @@ void testVertexKeySensitiveToPerLightType() {
   slot1.lights[0].type = LightType::Directional;
   slot1.lights[1].type = LightType::Spot;
   const auto k1Slot1Spot = makeFfpVertexKey(slot1);
-  checkNe(k1Slot1Spot, k1,
-          "Slot-1 type change must flip vertex key independently");
+  checkNe(k1Slot1Spot, k1, "Slot-1 type change must flip vertex key independently");
 }
 
 // Case 5: directly brace-initialized keys round-trip through operator==
@@ -467,18 +435,14 @@ void testBuilderIgnoresMapInsertionOrder() {
   a.renderStates[RS_SPECULAR_ENABLE] = 1u;
   a.renderStates[RS_ALPHA_TEST_ENABLE] = 1u;
   a.renderStates[RS_ALPHA_FUNC] = static_cast<u32>(CompareFunc::Less);
-  a.textureStageStates[0][TSS_COLOR_OP] =
-      static_cast<u32>(TextureOp::Modulate);
-  a.textureStageStates[0][TSS_ALPHA_OP] =
-      static_cast<u32>(TextureOp::SelectArg1);
+  a.textureStageStates[0][TSS_COLOR_OP] = static_cast<u32>(TextureOp::Modulate);
+  a.textureStageStates[0][TSS_ALPHA_OP] = static_cast<u32>(TextureOp::SelectArg1);
 
   DeviceState b;
   b.reset();
   // Same final state values, inserted in a different order.
-  b.textureStageStates[0][TSS_ALPHA_OP] =
-      static_cast<u32>(TextureOp::SelectArg1);
-  b.textureStageStates[0][TSS_COLOR_OP] =
-      static_cast<u32>(TextureOp::Modulate);
+  b.textureStageStates[0][TSS_ALPHA_OP] = static_cast<u32>(TextureOp::SelectArg1);
+  b.textureStageStates[0][TSS_COLOR_OP] = static_cast<u32>(TextureOp::Modulate);
   b.renderStates[RS_ALPHA_FUNC] = static_cast<u32>(CompareFunc::Less);
   b.renderStates[RS_ALPHA_TEST_ENABLE] = 1u;
   b.renderStates[RS_SPECULAR_ENABLE] = 1u;

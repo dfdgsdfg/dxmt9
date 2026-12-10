@@ -37,8 +37,7 @@ struct PresenterSlot {
 };
 
 constexpr uint64_t encodePresentId(uint32_t slot, uint32_t generation) noexcept {
-  return (static_cast<uint64_t>(generation & 0xffffffu) << 32u) |
-         static_cast<uint64_t>(slot + 1u);
+  return (static_cast<uint64_t>(generation & 0xffffffu) << 32u) | static_cast<uint64_t>(slot + 1u);
 }
 
 }  // namespace
@@ -48,14 +47,24 @@ void* operator new(size_t n) {
   if (void* p = std::malloc(n ? n : 1)) return p;
   throw std::bad_alloc{};
 }
-void* operator new[](size_t n) { return ::operator new(n); }
-void operator delete(void* p) noexcept { std::free(p); }
-void operator delete[](void* p) noexcept { std::free(p); }
-void operator delete(void* p, size_t) noexcept { std::free(p); }
-void operator delete[](void* p, size_t) noexcept { std::free(p); }
+void* operator new[](size_t n) {
+  return ::operator new(n);
+}
+void operator delete(void* p) noexcept {
+  std::free(p);
+}
+void operator delete[](void* p) noexcept {
+  std::free(p);
+}
+void operator delete(void* p, size_t) noexcept {
+  std::free(p);
+}
+void operator delete[](void* p, size_t) noexcept {
+  std::free(p);
+}
 
-Dxmt9PresentWsiResult dxmt9_ephyra_present_wsi_tokens(
-    const Dxmt9PresentWsiCommand* commands, size_t count) {
+Dxmt9PresentWsiResult dxmt9_ephyra_present_wsi_tokens(const Dxmt9PresentWsiCommand* commands,
+                                                      size_t count) {
   Dxmt9PresentWsiResult res{};
 
   // Pre-allocate token pool outside the measured zero-alloc region.
@@ -120,23 +129,18 @@ Dxmt9PresentWsiResult dxmt9_ephyra_present_wsi_tokens(
         if (!vsync && maxLat == dxmt9::core::kDefaultFrameLatency && eff != 1u) {
           return fail(2u, i);
         }
-        const uint32_t resolved =
-            dxmt9::resolvedPresentFrameLatency(maxLat, backBuf, vsync, capEn);
+        const uint32_t resolved = dxmt9::resolvedPresentFrameLatency(maxLat, backBuf, vsync, capEn);
         if (resolved < 1u || resolved > maxLat) return fail(2u, i);
         if (capEn && resolved > dxmt9::backBufferLatencyCap(backBuf)) {
           return fail(2u, i);
         }
 
-        const auto policy = static_cast<dxmt9::BoundaryPolicy>(
-            cmd.slot % 6u);
-        const auto action =
-            dxmt9::resolvePresentBoundaryAction(pacedByOrdinal, policy);
-        if (pacedByOrdinal &&
-            action != dxmt9::PresentBoundaryAction::SkipPacedByOffloadOrdinal) {
+        const auto policy = static_cast<dxmt9::BoundaryPolicy>(cmd.slot % 6u);
+        const auto action = dxmt9::resolvePresentBoundaryAction(pacedByOrdinal, policy);
+        if (pacedByOrdinal && action != dxmt9::PresentBoundaryAction::SkipPacedByOffloadOrdinal) {
           return fail(2u, i);
         }
-        if (!pacedByOrdinal &&
-            policy == dxmt9::BoundaryPolicy::DeferredPresentCompletion &&
+        if (!pacedByOrdinal && policy == dxmt9::BoundaryPolicy::DeferredPresentCompletion &&
             action != dxmt9::PresentBoundaryAction::Defer) {
           return fail(2u, i);
         }
@@ -153,11 +157,10 @@ Dxmt9PresentWsiResult dxmt9_ephyra_present_wsi_tokens(
         const uint32_t lat = std::max<uint32_t>(1u, cmd.latency % 6u);
         ++nextPresentOrdinal;
 
-        const auto plan = dxmt9::planPresentOrdinalWait(
-            policy, nextPresentOrdinal, lat, gate.deferredTarget);
+        const auto plan =
+            dxmt9::planPresentOrdinalWait(policy, nextPresentOrdinal, lat, gate.deferredTarget);
         if (policy == dxmt9::BoundaryPolicy::Disabled) {
-          if (plan.waitTargetOrdinal != 0u ||
-              plan.storedDeferredTarget != gate.deferredTarget) {
+          if (plan.waitTargetOrdinal != 0u || plan.storedDeferredTarget != gate.deferredTarget) {
             return fail(3u, i);
           }
         } else if (policy == dxmt9::BoundaryPolicy::DeferredPresentCompletion) {
@@ -169,8 +172,8 @@ Dxmt9PresentWsiResult dxmt9_ephyra_present_wsi_tokens(
         }
         // Check MAX overflow boundary invariant
         const auto maxPlan = dxmt9::planPresentOrdinalWait(
-            dxmt9::BoundaryPolicy::DeferredPresentCompletion,
-            std::numeric_limits<uint64_t>::max(), lat, gate.deferredTarget);
+            dxmt9::BoundaryPolicy::DeferredPresentCompletion, std::numeric_limits<uint64_t>::max(),
+            lat, gate.deferredTarget);
         if (maxPlan.storedDeferredTarget < gate.deferredTarget) return fail(3u, i);
 
         // Advance completedOrdinal & verify gate.needsWait / gate.waitDone
@@ -218,12 +221,10 @@ Dxmt9PresentWsiResult dxmt9_ephyra_present_wsi_tokens(
         if (taken) {
           // Second take returns empty
           if (slot.take()) return fail(4u, i);
-          const bool canFulfill0 =
-              dxmt9::detail::drawableTokenMayFulfill(tokenReady[cmd.slot]);
+          const bool canFulfill0 = dxmt9::detail::drawableTokenMayFulfill(tokenReady[cmd.slot]);
           if (!canFulfill0) return fail(4u, i);
           tokenReady[cmd.slot] = true;
-          const bool canFulfill1 =
-              dxmt9::detail::drawableTokenMayFulfill(tokenReady[cmd.slot]);
+          const bool canFulfill1 = dxmt9::detail::drawableTokenMayFulfill(tokenReady[cmd.slot]);
           if (canFulfill1) return fail(4u, i);
           res.token_takes += 1u;
           res.token_fulfills += 1u;

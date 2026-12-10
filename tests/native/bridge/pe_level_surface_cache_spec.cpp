@@ -58,16 +58,12 @@ void testStoreDoesNotOverwrite() {
 
 void testUncacheableIndexRefused() {
   Cache cache;
-  check(!Cache::cacheable(Cache::kMaxCachedIndex),
-        "the bound itself is not cacheable");
-  check(Cache::cacheable(Cache::kMaxCachedIndex - 1u),
-        "one below the bound is cacheable");
+  check(!Cache::cacheable(Cache::kMaxCachedIndex), "the bound itself is not cacheable");
+  check(Cache::cacheable(Cache::kMaxCachedIndex - 1u), "one below the bound is cacheable");
   check(cache.store(Cache::kMaxCachedIndex, FakeEntry{1}) == nullptr,
         "store refuses an index at the bound");
-  check(cache.find(Cache::kMaxCachedIndex) == nullptr,
-        "find refuses an index at the bound");
-  check(cache.store(0xffffffffu, FakeEntry{1}) == nullptr,
-        "store refuses a bogus index");
+  check(cache.find(Cache::kMaxCachedIndex) == nullptr, "find refuses an index at the bound");
+  check(cache.store(0xffffffffu, FakeEntry{1}) == nullptr, "store refuses a bogus index");
   check(cache.resolvedCount() == 0u, "refused stores resolve nothing");
 }
 
@@ -105,8 +101,7 @@ void testReuseAfterRelease() {
   cache.store(4u, FakeEntry{7});
   cache.releaseAll([](FakeEntry&) {});
   const auto* again = cache.store(4u, FakeEntry{9});
-  check(again != nullptr && again->handle == 9,
-        "the cache is reusable after releaseAll");
+  check(again != nullptr && again->handle == 9, "the cache is reusable after releaseAll");
   check(cache.resolvedCount() == 1u, "resolved count restarts after release");
 }
 

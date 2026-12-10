@@ -23,10 +23,10 @@ class Device;
 // publication. The backend classification supplies queue identity, prefix and
 // terminal validation; a nonzero marker is still required and remains retained
 // so cancellation is never discarded while adapting the receipt.
-constexpr bool queryPollPublishedReceiptAdmitted(bool valid, bool hasMarker,
-    u64 sequence, bool cancelled, query::Poll poll) noexcept {
+constexpr bool queryPollPublishedReceiptAdmitted(bool valid, bool hasMarker, u64 sequence,
+                                                 bool cancelled, query::Poll poll) noexcept {
   return valid && hasMarker && sequence && !cancelled &&
-      (poll == query::Poll::Pending || poll == query::Poll::Complete);
+         (poll == query::Poll::Pending || poll == query::Poll::Complete);
 }
 
 // A by-value, core-owned view of one Query issue.  The source Query is not
@@ -57,16 +57,15 @@ struct QueryPollSnapshot {
   bool publishedOnly = false;
 
   bool constant() const noexcept {
-    return type == QueryType::TimestampFreq ||
-           type == QueryType::TimestampDisjoint;
+    return type == QueryType::TimestampFreq || type == QueryType::TimestampDisjoint;
   }
   bool preIssue() const noexcept { return issueOrdinal == 0; }
   bool deferredBackendFence() const noexcept {
     return backendFence.marker && !backendFence.marker->independentPolling();
   }
   bool publishedReceiptAdmitted(query::Poll poll) const noexcept {
-    return queryPollPublishedReceiptAdmitted(backendFence.valid(),
-        bool(backendFence.marker),
+    return queryPollPublishedReceiptAdmitted(
+        backendFence.valid(), bool(backendFence.marker),
         backendFence.marker ? backendFence.marker->sequence() : 0,
         backendFence.marker && backendFence.marker->cancelled(), poll);
   }
@@ -76,17 +75,20 @@ struct QueryPollSnapshot {
 // handled by the caller; this function only preserves the old write contract.
 inline std::size_t queryPollResultBytes(QueryType type) noexcept {
   switch (type) {
-  case QueryType::TimestampFreq:
-  case QueryType::Timestamp: return sizeof(u64);
-  case QueryType::TimestampDisjoint:
-  case QueryType::Occlusion: return sizeof(u32);
-  case QueryType::Event: return 0;  // Preserve the current reference contract.
+    case QueryType::TimestampFreq:
+    case QueryType::Timestamp:
+      return sizeof(u64);
+    case QueryType::TimestampDisjoint:
+    case QueryType::Occlusion:
+      return sizeof(u32);
+    case QueryType::Event:
+      return 0;  // Preserve the current reference contract.
   }
   return 0;
 }
 
-inline HResult formatQueryPollResult(QueryType type, std::optional<u64> value,
-                                     void* output, std::size_t size) noexcept {
+inline HResult formatQueryPollResult(QueryType type, std::optional<u64> value, void* output,
+                                     std::size_t size) noexcept {
   if (type == QueryType::TimestampFreq) {
     if (output && size >= sizeof(u64)) {
       *static_cast<u64*>(output) = 1000000000ull;
@@ -108,8 +110,8 @@ inline HResult formatQueryPollResult(QueryType type, std::optional<u64> value,
       return S_OK;
     }
     if (size >= sizeof(u32)) {
-      *static_cast<u32*>(output) = static_cast<u32>(
-          std::min<u64>(resolved, std::numeric_limits<u32>::max()));
+      *static_cast<u32*>(output) =
+          static_cast<u32>(std::min<u64>(resolved, std::numeric_limits<u32>::max()));
     }
     return S_OK;
   }

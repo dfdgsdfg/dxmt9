@@ -29,14 +29,11 @@ struct SplitCbModel {
   bool presentCompleted = false;
   bool presentOk = true;
   bool presentRetainedReleased = false;
-  std::shared_ptr<std::atomic<bool>> prefixFailedLatch =
-      std::make_shared<std::atomic<bool>>(false);
+  std::shared_ptr<std::atomic<bool>> prefixFailedLatch = std::make_shared<std::atomic<bool>>(false);
   bool finalReported = false;
   bool finalOk = false;
 
-  void addMidPrefix(bool succeeds) {
-    prefixes.push_back(PrefixCb{false, succeeds, false});
-  }
+  void addMidPrefix(bool succeeds) { prefixes.push_back(PrefixCb{false, succeeds, false}); }
 
   void commitOffscreenAndPresent(bool offscreenOk, bool presentSucceeds) {
     // Model PresentCbSplit contract: offscreen CB committed strictly before drawable acquire.
@@ -108,7 +105,8 @@ void testMissingLatchNegativeControlDropsEarlierPrefixFailure() {
   buggy.completePrefixesInOrder();
   buggy.completePresentTail();
   check(buggy.finalOk == true,
-        "negative control: without chunkPrefixFailed_ latch, failing mid-prefix is dropped when last prefix + present succeed");
+        "negative control: without chunkPrefixFailed_ latch, failing mid-prefix is dropped when "
+        "last prefix + present succeed");
 }
 
 }  // namespace

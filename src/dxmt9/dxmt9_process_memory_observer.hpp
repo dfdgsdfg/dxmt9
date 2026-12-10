@@ -21,10 +21,9 @@ struct LowAddressMapSummary {
 // [0, 4 GiB), while reversed endpoints/overflow fail closed rather than
 // producing address-space evidence. Out-of-order non-reversed input is not a
 // supported contract and may be treated as already-covered overlap.
-inline constexpr LowAddressMapSummary addLowAddressMappedInterval(
-    LowAddressMapSummary state,
-    std::uint64_t begin,
-    std::uint64_t end) noexcept {
+inline constexpr LowAddressMapSummary addLowAddressMappedInterval(LowAddressMapSummary state,
+                                                                  std::uint64_t begin,
+                                                                  std::uint64_t end) noexcept {
   if (!state.valid) {
     return state;
   }
@@ -42,13 +41,11 @@ inline constexpr LowAddressMapSummary addLowAddressMappedInterval(
   }
   const auto clippedBegin = std::max(begin, state.cursor);
   if (clippedBegin > state.cursor) {
-    state.largestGapBytes = std::max(
-        state.largestGapBytes, clippedBegin - state.cursor);
+    state.largestGapBytes = std::max(state.largestGapBytes, clippedBegin - state.cursor);
   }
   if (end > clippedBegin) {
     const auto bytes = end - clippedBegin;
-    if (bytes > std::numeric_limits<std::uint64_t>::max() -
-                    state.mappedBytes) {
+    if (bytes > std::numeric_limits<std::uint64_t>::max() - state.mappedBytes) {
       state.valid = false;
       return state;
     }
@@ -64,8 +61,7 @@ inline constexpr LowAddressMapSummary finishLowAddressMapSummary(
     state.valid = false;
     return state;
   }
-  state.largestGapBytes = std::max(
-      state.largestGapBytes, kLow4GiBDomainEnd - state.cursor);
+  state.largestGapBytes = std::max(state.largestGapBytes, kLow4GiBDomainEnd - state.cursor);
   return state;
 }
 

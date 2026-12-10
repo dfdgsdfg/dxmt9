@@ -46,9 +46,8 @@ struct FailingAllocator {
 };
 
 using CacheValue = std::pair<const unsigned, FakeCom*>;
-using Cache = std::unordered_map<
-    unsigned, FakeCom*, std::hash<unsigned>, std::equal_to<unsigned>,
-    FailingAllocator<CacheValue>>;
+using Cache = std::unordered_map<unsigned, FakeCom*, std::hash<unsigned>, std::equal_to<unsigned>,
+                                 FailingAllocator<CacheValue>>;
 
 using dxmt9::d3d9::pe::CachedComAction;
 using dxmt9::d3d9::pe::CachedComLifetime;
@@ -64,12 +63,10 @@ struct PrivateFakeCom {
   bool destroyed = false;
 
   unsigned AddRef() noexcept {
-    return lifetime.transition(CachedComAction::AcquireExternal)
-        .externalRefs;
+    return lifetime.transition(CachedComAction::AcquireExternal).externalRefs;
   }
   unsigned Release() noexcept {
-    const auto transition =
-        lifetime.transition(CachedComAction::ReleaseExternal);
+    const auto transition = lifetime.transition(CachedComAction::ReleaseExternal);
     destroyed = destroyed || transition.destroy;
     return transition.externalRefs;
   }
@@ -78,26 +75,22 @@ struct PrivateFakeCom {
 struct PrivateCacheCredit {
   template <typename Interface>
   static void acquire(Interface* object) noexcept {
-    const auto transition =
-        object->lifetime.transition(CachedComAction::AcquireCache);
-    if (transition.valid)
-      ++object->cacheAcquires;
+    const auto transition = object->lifetime.transition(CachedComAction::AcquireCache);
+    if (transition.valid) ++object->cacheAcquires;
   }
 
   template <typename Interface>
   static void release(Interface* object) noexcept {
-    const auto transition =
-        object->lifetime.transition(CachedComAction::ReleaseCache);
-    if (transition.valid)
-      ++object->cacheReleases;
+    const auto transition = object->lifetime.transition(CachedComAction::ReleaseCache);
+    if (transition.valid) ++object->cacheReleases;
     object->destroyed = object->destroyed || transition.destroy;
   }
 };
 
 using PrivateCacheValue = std::pair<const unsigned, PrivateFakeCom*>;
-using PrivateCache = std::unordered_map<
-    unsigned, PrivateFakeCom*, std::hash<unsigned>, std::equal_to<unsigned>,
-    FailingAllocator<PrivateCacheValue>>;
+using PrivateCache =
+    std::unordered_map<unsigned, PrivateFakeCom*, std::hash<unsigned>, std::equal_to<unsigned>,
+                       FailingAllocator<PrivateCacheValue>>;
 
 void testCanonicalDuplicateOwnership() {
   bool fail = false;
@@ -106,14 +99,14 @@ void testCanonicalDuplicateOwnership() {
   FakeCom first;
   FakeCom* canonical = nullptr;
   check(D3D9PeCanonicalizeComCacheInsertion(cache, 3u, &first, &canonical) ==
-            D3D9PeComCacheInsertStatus::Inserted &&
+                D3D9PeComCacheInsertStatus::Inserted &&
             canonical == &first && first.refs == 2u,
         "first insertion leaves one caller and one cache reference");
 
   FakeCom loser;
   canonical = nullptr;
   check(D3D9PeCanonicalizeComCacheInsertion(cache, 3u, &loser, &canonical) ==
-            D3D9PeComCacheInsertStatus::Existing &&
+                D3D9PeComCacheInsertStatus::Existing &&
             canonical == &first && loser.refs == 0u && first.refs == 3u,
         "duplicate insertion destroys the loser and returns canonical ref");
   canonical->Release();
@@ -129,9 +122,8 @@ void testActualAllocatorFailureBalancesCandidate() {
               FailingAllocator<CacheValue>(&fail));
   FakeCom candidate;
   FakeCom* canonical = reinterpret_cast<FakeCom*>(0x1u);
-  check(D3D9PeCanonicalizeComCacheInsertion(
-            cache, 7u, &candidate, &canonical) ==
-            D3D9PeComCacheInsertStatus::OutOfMemory &&
+  check(D3D9PeCanonicalizeComCacheInsertion(cache, 7u, &candidate, &canonical) ==
+                D3D9PeComCacheInsertStatus::OutOfMemory &&
             canonical == nullptr && candidate.refs == 0u && cache.empty(),
         "real unordered_map allocation failure consumes both candidate refs");
 }
@@ -142,22 +134,18 @@ void testPrivateCacheCreditCanonicalOwnership() {
                      FailingAllocator<PrivateCacheValue>(&fail));
   PrivateFakeCom first;
   PrivateFakeCom* canonical = nullptr;
-  check(D3D9PeCanonicalizeComCacheInsertion<PrivateCacheCredit>(
-            cache, 3u, &first, &canonical) ==
+  check(D3D9PeCanonicalizeComCacheInsertion<PrivateCacheCredit>(cache, 3u, &first, &canonical) ==
                 D3D9PeComCacheInsertStatus::Inserted &&
-            canonical == &first && first.cacheAcquires == 1u &&
-            first.cacheReleases == 0u &&
+            canonical == &first && first.cacheAcquires == 1u && first.cacheReleases == 0u &&
             first.lifetime.packed() == (1u | kCachedComCacheCredit),
         "private cache credit inserts with public one plus cache one");
 
   PrivateFakeCom loser;
   canonical = nullptr;
-  check(D3D9PeCanonicalizeComCacheInsertion<PrivateCacheCredit>(
-            cache, 3u, &loser, &canonical) ==
+  check(D3D9PeCanonicalizeComCacheInsertion<PrivateCacheCredit>(cache, 3u, &loser, &canonical) ==
                 D3D9PeComCacheInsertStatus::Existing &&
-            canonical == &first && loser.cacheAcquires == 1u &&
-            loser.cacheReleases == 1u && loser.destroyed &&
-            loser.lifetime.packed() == 0u &&
+            canonical == &first && loser.cacheAcquires == 1u && loser.cacheReleases == 1u &&
+            loser.destroyed && loser.lifetime.packed() == 0u &&
             first.lifetime.packed() == (2u | kCachedComCacheCredit),
         "private duplicate releases loser cache credit before public ref");
 
@@ -177,19 +165,17 @@ void testPrivateCacheCreditAllocatorFailure() {
                      FailingAllocator<PrivateCacheValue>(&fail));
   PrivateFakeCom candidate;
   PrivateFakeCom* canonical = reinterpret_cast<PrivateFakeCom*>(0x1u);
-  check(D3D9PeCanonicalizeComCacheInsertion<PrivateCacheCredit>(
-            cache, 7u, &candidate, &canonical) ==
-                D3D9PeComCacheInsertStatus::OutOfMemory &&
-            canonical == nullptr && candidate.cacheAcquires == 1u &&
-            candidate.cacheReleases == 1u && candidate.destroyed &&
-            candidate.lifetime.packed() == 0u && cache.empty(),
-        "private allocator failure releases cache then public ownership");
+  check(
+      D3D9PeCanonicalizeComCacheInsertion<PrivateCacheCredit>(cache, 7u, &candidate, &canonical) ==
+              D3D9PeComCacheInsertStatus::OutOfMemory &&
+          canonical == nullptr && candidate.cacheAcquires == 1u && candidate.cacheReleases == 1u &&
+          candidate.destroyed && candidate.lifetime.packed() == 0u && cache.empty(),
+      "private allocator failure releases cache then public ownership");
 }
 
 void checkTransitionShape(std::uint32_t packed, CachedComAction action,
                           const CachedComTransition& transition) {
-  check(transition.externalRefs ==
-            (transition.next & kCachedComExternalMask),
+  check(transition.externalRefs == (transition.next & kCachedComExternalMask),
         "transition exposes the next public external count");
   if (transition.valid) {
     check(transition.next != packed || action == CachedComAction::AcquireExternal,
@@ -197,8 +183,8 @@ void checkTransitionShape(std::uint32_t packed, CachedComAction action,
     check(!(transition.acquireParents && transition.releaseParents),
           "one transition cannot acquire and release parent holds");
   } else {
-    check(transition.next == packed && !transition.destroy &&
-              !transition.acquireParents && !transition.releaseParents,
+    check(transition.next == packed && !transition.destroy && !transition.acquireParents &&
+              !transition.releaseParents,
           "invalid transition is side-effect free");
   }
 }
@@ -218,47 +204,44 @@ void testCachedLifetimeReducerSmallDomain() {
         checkTransitionShape(packed, action, transition);
         const bool expected = [&] {
           switch (action) {
-          case CachedComAction::AcquireExternal:
-            return packed != 0u;
-          case CachedComAction::ReleaseExternal:
-            return external != 0u;
-          case CachedComAction::AcquireCache:
-            return packed != 0u && !cached;
-          case CachedComAction::ReleaseCache:
-            return cached;
+            case CachedComAction::AcquireExternal:
+              return packed != 0u;
+            case CachedComAction::ReleaseExternal:
+              return external != 0u;
+            case CachedComAction::AcquireCache:
+              return packed != 0u && !cached;
+            case CachedComAction::ReleaseCache:
+              return cached;
           }
           return false;
         }();
         check(transition.valid == expected,
               "small-domain action validity follows terminal/cache state");
-        if (!transition.valid)
-          continue;
+        if (!transition.valid) continue;
         switch (action) {
-        case CachedComAction::AcquireExternal:
-          check(transition.externalRefs == external + 1u &&
-                    transition.acquireParents == (external == 0u) &&
-                    !transition.destroy &&
-                    !transition.releaseParents,
-                "external acquire updates parent hold only on 0-to-1");
-          break;
-        case CachedComAction::ReleaseExternal:
-          check(transition.externalRefs == external - 1u &&
-                    transition.releaseParents == (external == 1u) &&
-                    transition.destroy == (external == 1u && !cached),
-                "external release updates parent hold only on 1-to-0");
-          break;
-        case CachedComAction::AcquireCache:
-          check(transition.next == (packed | kCachedComCacheCredit) &&
-                    !transition.acquireParents && !transition.releaseParents &&
-                    !transition.destroy,
-                "first cache acquire consumes only one private credit");
-          break;
-        case CachedComAction::ReleaseCache:
-          check(transition.next == external && !transition.acquireParents &&
-                    !transition.releaseParents &&
-                    transition.destroy == (external == 0u),
-                "cache release drops only the private credit");
-          break;
+          case CachedComAction::AcquireExternal:
+            check(transition.externalRefs == external + 1u &&
+                      transition.acquireParents == (external == 0u) && !transition.destroy &&
+                      !transition.releaseParents,
+                  "external acquire updates parent hold only on 0-to-1");
+            break;
+          case CachedComAction::ReleaseExternal:
+            check(transition.externalRefs == external - 1u &&
+                      transition.releaseParents == (external == 1u) &&
+                      transition.destroy == (external == 1u && !cached),
+                  "external release updates parent hold only on 1-to-0");
+            break;
+          case CachedComAction::AcquireCache:
+            check(transition.next == (packed | kCachedComCacheCredit) &&
+                      !transition.acquireParents && !transition.releaseParents &&
+                      !transition.destroy,
+                  "first cache acquire consumes only one private credit");
+            break;
+          case CachedComAction::ReleaseCache:
+            check(transition.next == external && !transition.acquireParents &&
+                      !transition.releaseParents && transition.destroy == (external == 0u),
+                  "cache release drops only the private credit");
+            break;
         }
       }
     }
@@ -267,8 +250,7 @@ void testCachedLifetimeReducerSmallDomain() {
 
 void testCachedLifetimeExtremaAndTerminalRules() {
   const auto maxExternal = kCachedComExternalMask;
-  check(!planCachedComTransition(maxExternal, CachedComAction::AcquireExternal)
-             .valid,
+  check(!planCachedComTransition(maxExternal, CachedComAction::AcquireExternal).valid,
         "public reference overflow is rejected");
   check(!planCachedComTransition(maxExternal | kCachedComCacheCredit,
                                  CachedComAction::AcquireExternal)
@@ -280,47 +262,39 @@ void testCachedLifetimeExtremaAndTerminalRules() {
         "dead object cannot release an external reference");
   check(!planCachedComTransition(0u, CachedComAction::ReleaseCache).valid,
         "dead object cannot release a duplicate cache credit");
-  check(!planCachedComTransition(kCachedComCacheCredit,
-                                 CachedComAction::ReleaseExternal)
-             .valid,
+  check(!planCachedComTransition(kCachedComCacheCredit, CachedComAction::ReleaseExternal).valid,
         "cache-only object cannot release a missing external reference");
-  check(!planCachedComTransition(kCachedComCacheCredit,
-                                 CachedComAction::AcquireCache)
-             .valid,
+  check(!planCachedComTransition(kCachedComCacheCredit, CachedComAction::AcquireCache).valid,
         "duplicate cache acquisition is rejected");
 
-  const auto lastExternal = planCachedComTransition(
-      1u, CachedComAction::ReleaseExternal);
-  check(lastExternal.valid && lastExternal.next == 0u &&
-            lastExternal.externalRefs == 0u && lastExternal.destroy,
+  const auto lastExternal = planCachedComTransition(1u, CachedComAction::ReleaseExternal);
+  check(lastExternal.valid && lastExternal.next == 0u && lastExternal.externalRefs == 0u &&
+            lastExternal.destroy,
         "uncached final external release reaches terminal state");
-  const auto lastCachedExternal = planCachedComTransition(
-      1u | kCachedComCacheCredit, CachedComAction::ReleaseExternal);
-  check(lastCachedExternal.valid &&
-            lastCachedExternal.next == kCachedComCacheCredit &&
+  const auto lastCachedExternal =
+      planCachedComTransition(1u | kCachedComCacheCredit, CachedComAction::ReleaseExternal);
+  check(lastCachedExternal.valid && lastCachedExternal.next == kCachedComCacheCredit &&
             lastCachedExternal.releaseParents && !lastCachedExternal.destroy,
         "cache credit keeps the object alive after final external release");
-  const auto cacheOnlyReacquire = planCachedComTransition(
-      kCachedComCacheCredit, CachedComAction::AcquireExternal);
+  const auto cacheOnlyReacquire =
+      planCachedComTransition(kCachedComCacheCredit, CachedComAction::AcquireExternal);
   check(cacheOnlyReacquire.valid && cacheOnlyReacquire.externalRefs == 1u &&
             cacheOnlyReacquire.next == kCachedComCacheCredit + 1u &&
             cacheOnlyReacquire.acquireParents,
         "live cache permits a guarded external reacquire");
 
-  const auto invalidAction = planCachedComTransition(
-      1u, static_cast<CachedComAction>(0xffu));
+  const auto invalidAction = planCachedComTransition(1u, static_cast<CachedComAction>(0xffu));
   check(!invalidAction.valid, "unknown action is rejected");
 }
 
 void testCachedLifetimeReleaseOrders() {
   CachedComLifetime first;
   const auto cache = first.transition(CachedComAction::AcquireCache);
-  check(!cache.acquireParents && !cache.releaseParents && first.packed() ==
-                                      (1u | kCachedComCacheCredit),
+  check(!cache.acquireParents && !cache.releaseParents &&
+            first.packed() == (1u | kCachedComCacheCredit),
         "cache acquisition records one private credit without parent effects");
   const auto external = first.transition(CachedComAction::ReleaseExternal);
-  check(external.externalRefs == 0u && !external.destroy &&
-            external.releaseParents &&
+  check(external.externalRefs == 0u && !external.destroy && external.releaseParents &&
             first.packed() == kCachedComCacheCredit,
         "last external release leaves a cache-only object alive");
   const auto destroy = first.transition(CachedComAction::ReleaseCache);
@@ -361,16 +335,14 @@ struct LifetimeNode {
   LifetimeNode* child = nullptr;
   bool strongCache = false;
 
-  LifetimeNode(NodeReceipt& value, LifetimeNode* d = nullptr,
-               LifetimeNode* c = nullptr)
+  LifetimeNode(NodeReceipt& value, LifetimeNode* d = nullptr, LifetimeNode* c = nullptr)
       : receipt(&value), device(d), container(c) {
     if (device) device->AddRef();
     if (container) container->AddRef();
   }
   ~LifetimeNode() noexcept(false) {
     check(!device || device->receipt->alive, "device survives child destructor");
-    check(!container || container->receipt->alive,
-          "container survives child destructor");
+    check(!container || container->receipt->alive, "container survives child destructor");
     clearCache();
     check(receipt->alive && receipt->destroyed == 0u,
           "wrapper is physically destroyed exactly once");
@@ -406,16 +378,20 @@ struct LifetimeNode {
     check(child == nullptr, "one canonical child per bounded parent");
     child = value;
     strongCache = strong;
-    if (strong) child->AddRef();
-    else child->lifetime.transition(CachedComAction::AcquireCache);
+    if (strong)
+      child->AddRef();
+    else
+      child->lifetime.transition(CachedComAction::AcquireCache);
   }
   void clearCache() {
     auto* const saved = child;
     const bool strong = strongCache;
-    child = nullptr; // Detach before a callback can reentrantly delete this.
+    child = nullptr;  // Detach before a callback can reentrantly delete this.
     if (saved) {
-      if (strong) saved->Release();
-      else saved->releaseCache();
+      if (strong)
+        saved->Release();
+      else
+        saved->releaseCache();
     }
   }
 };
@@ -424,9 +400,8 @@ void testReentrantSurfaceSwapchainCacheComposition() {
   // Exhaust all six caller-release orders for implicit and additional chains.
   // Each operation includes recursive cache eviction and parent Release calls,
   // not a separate test-only counter adjustment after the operation.
-  constexpr unsigned orders[][3] = {
-      {0, 1, 2}, {0, 2, 1}, {1, 0, 2},
-      {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
+  constexpr unsigned orders[][3] = {{0, 1, 2}, {0, 2, 1}, {1, 0, 2},
+                                    {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
   for (const bool implicit : {false, true}) {
     for (const auto& order : orders) {
       NodeReceipt receipts[3]{};
@@ -436,7 +411,8 @@ void testReentrantSurfaceSwapchainCacheComposition() {
       nodes[2] = new LifetimeNode(receipts[2], nodes[0], nodes[1]);
       if (implicit) nodes[0]->setCache(nodes[1]);
       nodes[1]->setCache(nodes[2]);
-      for (const auto index : order) nodes[index]->Release();
+      for (const auto index : order)
+        nodes[index]->Release();
       for (const auto& receipt : receipts)
         check(!receipt.alive && receipt.destroyed == 1u,
               "all release orders retire device, swapchain and surface once");
@@ -456,7 +432,7 @@ void testReentrantSurfaceSwapchainCacheComposition() {
   surface->AddRef();
   check(device->lifetime.packed() == 3u,
         "cache-only surface reacquires both device and container parent holds");
-  device->clearCache(); // Reset evicts cache, but external surface stays valid.
+  device->clearCache();  // Reset evicts cache, but external surface stays valid.
   check(receipts[1].alive && receipts[2].alive, "external child survives eviction");
   surface->Release();
   check(!receipts[1].alive && !receipts[2].alive,

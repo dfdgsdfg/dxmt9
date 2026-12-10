@@ -35,8 +35,7 @@ constexpr PeExactProductionPolicyRow peExactProductionPolicy(
   switch (producer) {
     case PeSemanticProducerKind::Present:
     case PeSemanticProducerKind::Readback:
-      return {producer, PeExactProductionDisposition::ExactSingleton,
-              PeExactFallbackReason::None};
+      return {producer, PeExactProductionDisposition::ExactSingleton, PeExactFallbackReason::None};
     case PeSemanticProducerKind::DrawPrimitive:
     case PeSemanticProducerKind::DrawIndexedPrimitive:
     case PeSemanticProducerKind::ApplyState:
@@ -77,22 +76,18 @@ constexpr PeExactProductionPolicyRow peExactProductionPolicy(
 }
 
 consteval auto makePeExactProductionPolicyTable() noexcept {
-  std::array<PeExactProductionPolicyRow,
-             static_cast<std::size_t>(PeSemanticProducerKind::Count)>
+  std::array<PeExactProductionPolicyRow, static_cast<std::size_t>(PeSemanticProducerKind::Count)>
       rows{};
   for (std::size_t index = 0u; index < rows.size(); ++index) {
-    rows[index] = peExactProductionPolicy(
-        static_cast<PeSemanticProducerKind>(index));
+    rows[index] = peExactProductionPolicy(static_cast<PeSemanticProducerKind>(index));
   }
   return rows;
 }
 
-inline constexpr auto kPeExactProductionPolicyTable =
-    makePeExactProductionPolicyTable();
+inline constexpr auto kPeExactProductionPolicyTable = makePeExactProductionPolicyTable();
 
 consteval bool peExactProductionPolicyComplete() noexcept {
-  for (std::size_t index = 0u;
-       index < kPeExactProductionPolicyTable.size(); ++index) {
+  for (std::size_t index = 0u; index < kPeExactProductionPolicyTable.size(); ++index) {
     const auto& row = kPeExactProductionPolicyTable[index];
     if (row.producer != static_cast<PeSemanticProducerKind>(index) ||
         (row.disposition == PeExactProductionDisposition::ExactSingleton) !=
@@ -105,10 +100,8 @@ consteval bool peExactProductionPolicyComplete() noexcept {
 
 static_assert(peExactProductionPolicyComplete());
 
-bool preparePeExactSingleton(CommandChunkBuilder& builder,
-                             PeSemanticProducerKind producer,
-                             std::uint32_t handleCount,
-                             std::uint32_t payloadBytes) noexcept;
+bool preparePeExactSingleton(CommandChunkBuilder& builder, PeSemanticProducerKind producer,
+                             std::uint32_t handleCount, std::uint32_t payloadBytes) noexcept;
 
 // The first bounded batch value owner is the Present record. It owns values,
 // not a callback/span borrowed from a COM entry, so the same object is
@@ -118,9 +111,7 @@ struct PePresentBatch {
   D9CCommandChunkWirePresent command{};
   SurfaceRef source{};
 
-  bool valid() const noexcept {
-    return source.valid();
-  }
+  bool valid() const noexcept { return source.valid(); }
 };
 
 static_assert(std::is_trivially_copyable_v<PePresentBatch>);
@@ -130,9 +121,7 @@ struct PePresentBatchPlan {
 
   bool valid() const noexcept { return layout.valid(); }
   std::size_t recordCount() const noexcept { return layout.recordCount; }
-  std::size_t uniqueHandleCount() const noexcept {
-    return layout.handleCount;
-  }
+  std::size_t uniqueHandleCount() const noexcept { return layout.handleCount; }
   std::size_t payloadBytes() const noexcept { return layout.payloadBytes; }
 };
 
@@ -159,8 +148,7 @@ struct PeSemanticTransactionCheckpoint {
   constexpr bool valid() const noexcept {
     return sourceOrdinal != 0u && recordOrdinal != 0u &&
            (!pendingWitness || pendingGeneration != 0u) &&
-           (!captureReserved ||
-            (captureToken != 0u && captureOrdinal != 0u));
+           (!captureReserved || (captureToken != 0u && captureOrdinal != 0u));
   }
 };
 
@@ -175,9 +163,7 @@ struct PeReadbackBatch {
   SurfaceRef source{};
   SurfaceRef destination{};
 
-  bool valid() const noexcept {
-    return source.valid() && destination.valid();
-  }
+  bool valid() const noexcept { return source.valid() && destination.valid(); }
 };
 
 static_assert(std::is_trivially_copyable_v<PeReadbackBatch>);
@@ -193,16 +179,15 @@ static_assert(std::is_trivially_copyable_v<PeReadbackBatch>);
 // and their existing appendRecord transaction must remain the sole place
 // that owns CapacityPre/Post, capture, bridge, and retry state.
 class PeOwnedRecordCandidate final {
- public:
+public:
   static constexpr std::size_t maxHandles = 2u;
 
   PeOwnedRecordCandidate() noexcept = default;
 
-  static PeOwnedRecordCandidate present(
-      const D9CCommandChunkWirePresent& command,
-      const SurfaceRef& source) noexcept;
-  static PeOwnedRecordCandidate readback(
-      const SurfaceRef& source, const SurfaceRef& destination) noexcept;
+  static PeOwnedRecordCandidate present(const D9CCommandChunkWirePresent& command,
+                                        const SurfaceRef& source) noexcept;
+  static PeOwnedRecordCandidate readback(const SurfaceRef& source,
+                                         const SurfaceRef& destination) noexcept;
 
   bool valid() const noexcept;
   PeSemanticProducerKind producer() const noexcept { return producer_; }
@@ -217,7 +202,7 @@ class PeOwnedRecordCandidate final {
   bool emitLegacy(CommandChunkBuilder& builder) const noexcept;
   bool emitExact(CommandChunkBuilder& builder) const noexcept;
 
- private:
+private:
   bool identityValid() const noexcept;
   D9CCommandChunkWirePresent presentCommand() const noexcept;
   SurfaceRef surface(std::size_t index) const noexcept;
@@ -243,7 +228,7 @@ static_assert(sizeof(PeOwnedRecordCandidate) <= 128u);
 // PePrewireChunkTransaction below.  It is not the all-family owner; that is
 // PeSemanticBatchOwner in d3d9_pe_semantic_owner.hpp.
 class PeSemanticChunkOwner final {
- public:
+public:
   static constexpr std::size_t maxCandidates = 1u;
 
   bool bind(const PeOwnedRecordCandidate& candidate) noexcept {
@@ -252,7 +237,10 @@ class PeSemanticChunkOwner final {
     bound_ = true;
     return true;
   }
-  void clear() noexcept { bound_ = false; candidate_ = {}; }
+  void clear() noexcept {
+    bound_ = false;
+    candidate_ = {};
+  }
 
   bool bound() const noexcept { return bound_; }
   const PeOwnedRecordCandidate& candidate() const noexcept { return candidate_; }
@@ -261,7 +249,7 @@ class PeSemanticChunkOwner final {
   bool emitLegacy(CommandChunkBuilder& builder) const noexcept;
   bool emitExact(CommandChunkBuilder& builder) const noexcept;
 
- private:
+private:
   PeOwnedRecordCandidate candidate_{};
   bool bound_ = false;
 };
@@ -287,7 +275,7 @@ struct PeSemanticChunkPlan {
 // consumed synchronously by the typed builder sinks, while the new
 // PeSemanticBatchOwner acquires typed physical pins at admission.
 class PePrewireChunkTransaction final {
- public:
+public:
   static constexpr std::size_t maxRecords = 64u;
 
   PePrewireChunkTransaction() noexcept = default;
@@ -309,10 +297,11 @@ class PePrewireChunkTransaction final {
   std::size_t size() const noexcept { return count_; }
   bool emitted() const noexcept { return emitted_; }
   bool poisoned() const noexcept { return poisoned_; }
-  const PeSemanticTransactionCheckpoint& checkpoint(
-      std::size_t index) const noexcept { return checkpoints_[index]; }
+  const PeSemanticTransactionCheckpoint& checkpoint(std::size_t index) const noexcept {
+    return checkpoints_[index];
+  }
 
- private:
+private:
   std::array<PeOwnedRecordCandidate, maxRecords> candidates_{};
   std::array<PeSemanticTransactionCheckpoint, maxRecords> checkpoints_{};
   std::size_t count_ = 0u;
@@ -340,12 +329,11 @@ bool appendPeLegacyReadbackSingleton(CommandChunkBuilder& builder,
 // backed by its builder and cannot outlive this owner. Reset permits a
 // retry/rebuild with the same owned values and fixed final layout.
 class PePresentBatchTransaction final {
- public:
+public:
   explicit PePresentBatchTransaction(PePresentBatch batch);
 
   PePresentBatchTransaction(const PePresentBatchTransaction&) = delete;
-  PePresentBatchTransaction& operator=(const PePresentBatchTransaction&) =
-      delete;
+  PePresentBatchTransaction& operator=(const PePresentBatchTransaction&) = delete;
   PePresentBatchTransaction(PePresentBatchTransaction&&) = delete;
   PePresentBatchTransaction& operator=(PePresentBatchTransaction&&) = delete;
 
@@ -363,7 +351,7 @@ class PePresentBatchTransaction final {
 
   bool emitted() const noexcept { return emitted_; }
 
- private:
+private:
   PePresentBatch batch_{};
   PePresentBatchPlan plan_{};
   CommandChunkBuilder builder_;

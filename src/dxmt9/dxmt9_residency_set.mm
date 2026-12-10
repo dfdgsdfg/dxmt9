@@ -155,8 +155,7 @@ void ResidencySetTracker::removeAllocation(obj_handle_t allocHandle) noexcept {
 }
 
 void ResidencySetTracker::commitIfDirty() noexcept {
-  if (!active_.load(std::memory_order_acquire) ||
-      !dirty_.load(std::memory_order_acquire)) {
+  if (!active_.load(std::memory_order_acquire) || !dirty_.load(std::memory_order_acquire)) {
     return;
   }
   if (@available(macOS 15.0, *)) {

@@ -57,13 +57,8 @@ typedef struct FakeBinkHandle {
 } FakeBinkHandle;
 
 static void stub_log(const char* fmt, ...) {
-  HANDLE file = CreateFileA(kLogPath,
-                            FILE_APPEND_DATA,
-                            FILE_SHARE_READ | FILE_SHARE_WRITE,
-                            NULL,
-                            OPEN_ALWAYS,
-                            FILE_ATTRIBUTE_NORMAL,
-                            NULL);
+  HANDLE file = CreateFileA(kLogPath, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                            OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
   if (file == INVALID_HANDLE_VALUE) {
     return;
   }
@@ -206,24 +201,35 @@ static int32_t fake_bink_surface_type_override(void) {
 
 static int32_t map_bink_surface_type(uint32_t format) {
   switch (format) {
-    case 20u: return kBinkSurface1;
-    case 21u: return kBinkSurface3;
-    case 22u: return kBinkSurface5;
-    case 23u: return kBinkSurface10;
-    case 24u: return kBinkSurface1;
-    case 25u: return kBinkSurface9;
-    case 26u: return kBinkSurface8;
-    case 30u: return kBinkSurface7;
-    case 0x32595559u: return kBinkSurfaceYUY2;
-    case 0x59565955u: return kBinkSurfaceUYVY;
-    default: return kBinkSurfaceUnknown;
+    case 20u:
+      return kBinkSurface1;
+    case 21u:
+      return kBinkSurface3;
+    case 22u:
+      return kBinkSurface5;
+    case 23u:
+      return kBinkSurface10;
+    case 24u:
+      return kBinkSurface1;
+    case 25u:
+      return kBinkSurface9;
+    case 26u:
+      return kBinkSurface8;
+    case 30u:
+      return kBinkSurface7;
+    case 0x32595559u:
+      return kBinkSurfaceYUY2;
+    case 0x59565955u:
+      return kBinkSurfaceUYVY;
+    default:
+      return kBinkSurfaceUnknown;
   }
 }
 
 static int32_t query_bink_surface_type(void* object) {
   uint32_t format = 0u;
   void*** com = (void***)object;
-  typedef HRESULT(__stdcall *QueryFormatFn)(void* self, void* out_desc);
+  typedef HRESULT(__stdcall * QueryFormatFn)(void* self, void* out_desc);
   QueryFormatFn query_format = NULL;
 
   if (!object || !com || !*com) {
@@ -261,7 +267,8 @@ static int realtime_bink_wait(void) {
 
 static uint32_t fake_bink_frame_delay_ms(const FakeBinkHandle* handle) {
   uint32_t rate = handle && handle->header.frame_rate ? handle->header.frame_rate : kFakeFrameRate;
-  uint32_t div = handle && handle->header.frame_rate_div ? handle->header.frame_rate_div : kFakeFrameRateDiv;
+  uint32_t div =
+      handle && handle->header.frame_rate_div ? handle->header.frame_rate_div : kFakeFrameRateDiv;
   const uint32_t denom = rate / (div ? div : 1u);
   if (denom == 0u) {
     return 33u;
@@ -279,23 +286,23 @@ static FakeBinkHandle* fake_bink_from_handle(void* handle) {
 
 __declspec(dllexport) void* __stdcall BinkOpen(const char* path, uint32_t flags) {
   const int low_probe = ((uintptr_t)path < 0x10000u);
-  const uint32_t low_probe_open_count = low_probe ? consume_low_bink_open_slot((uintptr_t)path) : 0u;
+  const uint32_t low_probe_open_count =
+      low_probe ? consume_low_bink_open_slot((uintptr_t)path) : 0u;
   const uint32_t low_probe_max_fakes = low_probe ? low_bink_max_fake_opens() : 0u;
   if (low_probe && reject_low_bink_open()) {
-    stub_log("BinkOpen path=%p '%s' flags=0x%x -> rejected low-address open",
-             path, safe_bink_path(path), flags);
+    stub_log("BinkOpen path=%p '%s' flags=0x%x -> rejected low-address open", path,
+             safe_bink_path(path), flags);
     return NULL;
   }
   if (low_probe && low_probe_open_count > low_probe_max_fakes) {
-    stub_log("BinkOpen path=%p '%s' flags=0x%x -> low-address open limit hit count=%u max=%u",
-             path, safe_bink_path(path), flags, low_probe_open_count, low_probe_max_fakes);
+    stub_log("BinkOpen path=%p '%s' flags=0x%x -> low-address open limit hit count=%u max=%u", path,
+             safe_bink_path(path), flags, low_probe_open_count, low_probe_max_fakes);
     return NULL;
   }
-  FakeBinkHandle* handle = (FakeBinkHandle*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY,
-                                                      sizeof(FakeBinkHandle));
+  FakeBinkHandle* handle =
+      (FakeBinkHandle*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(FakeBinkHandle));
   if (!handle) {
-    stub_log("BinkOpen path=%p '%s' flags=0x%x -> alloc failed",
-             path, safe_bink_path(path), flags);
+    stub_log("BinkOpen path=%p '%s' flags=0x%x -> alloc failed", path, safe_bink_path(path), flags);
     return NULL;
   }
   handle->header.width = kFakeVideoWidth;
@@ -316,9 +323,11 @@ __declspec(dllexport) void* __stdcall BinkOpen(const char* path, uint32_t flags)
   handle->sound_on = low_probe ? 0u : 1u;
   handle->completed = low_probe ? 1u : 0u;
   handle->next_frame_tick = GetTickCount();
-  stub_log("BinkOpen path=%p '%s' flags=0x%x -> fake handle=%p size=%u bytes low_probe=%d openCount=%u max=%u completed=%u",
-           path, safe_bink_path(path), flags, handle, (unsigned)sizeof(FakeBinkHandle),
-           low_probe, low_probe_open_count, low_probe_max_fakes, handle->completed);
+  stub_log(
+      "BinkOpen path=%p '%s' flags=0x%x -> fake handle=%p size=%u bytes low_probe=%d openCount=%u "
+      "max=%u completed=%u",
+      path, safe_bink_path(path), flags, handle, (unsigned)sizeof(FakeBinkHandle), low_probe,
+      low_probe_open_count, low_probe_max_fakes, handle->completed);
   return handle;
 }
 
@@ -331,8 +340,8 @@ __declspec(dllexport) int32_t __stdcall BinkDX9SurfaceType(void* device) {
   const int32_t override = fake_bink_surface_type_override();
   const int32_t detected = query_bink_surface_type(device);
   const int32_t result = (override != INT32_MIN) ? override : detected;
-  stub_log("BinkDX9SurfaceType device=%p detected=%d override=%d result=%d",
-           device, detected, override, result);
+  stub_log("BinkDX9SurfaceType device=%p detected=%d override=%d result=%d", device, detected,
+           override, result);
   return result;
 }
 
@@ -348,12 +357,13 @@ __declspec(dllexport) uint32_t __stdcall BinkWait(void* handle) {
   if (bink && realtime_bink_wait() && !bink->completed && !bink->paused) {
     const uint32_t now = GetTickCount();
     if ((int32_t)(bink->next_frame_tick - now) > 0) {
-      stub_log("BinkWait handle=%p completed=%u paused=%d -> wait", handle, bink->completed, bink->paused);
+      stub_log("BinkWait handle=%p completed=%u paused=%d -> wait", handle, bink->completed,
+               bink->paused);
       return 1u;
     }
   }
-  stub_log("BinkWait handle=%p completed=%u paused=%d",
-           handle, bink ? bink->completed : 0u, bink ? bink->paused : 0);
+  stub_log("BinkWait handle=%p completed=%u paused=%d", handle, bink ? bink->completed : 0u,
+           bink ? bink->paused : 0);
   return 0;
 }
 
@@ -370,12 +380,9 @@ __declspec(dllexport) void __stdcall BinkNextFrame(void* handle) {
       bink->next_frame_tick = GetTickCount() + fake_bink_frame_delay_ms(bink);
     }
   }
-  stub_log("BinkNextFrame handle=%p frame=%u/%u last=%u completed=%u",
-           handle,
-           bink ? bink->header.frame_num : 0u,
-           bink ? bink->header.frames : 0u,
-           bink ? bink->header.last_frame_num : 0u,
-           bink ? bink->completed : 0u);
+  stub_log("BinkNextFrame handle=%p frame=%u/%u last=%u completed=%u", handle,
+           bink ? bink->header.frame_num : 0u, bink ? bink->header.frames : 0u,
+           bink ? bink->header.last_frame_num : 0u, bink ? bink->completed : 0u);
 }
 
 __declspec(dllexport) int32_t __stdcall BinkDoFrame(void* handle) {
@@ -386,12 +393,9 @@ __declspec(dllexport) int32_t __stdcall BinkDoFrame(void* handle) {
       bink->completed = 1u;
     }
   }
-  stub_log("BinkDoFrame handle=%p frame=%u/%u last=%u completed=%u",
-           handle,
-           bink ? bink->header.frame_num : 0u,
-           bink ? bink->header.frames : 0u,
-           bink ? bink->header.last_frame_num : 0u,
-           bink ? bink->completed : 0u);
+  stub_log("BinkDoFrame handle=%p frame=%u/%u last=%u completed=%u", handle,
+           bink ? bink->header.frame_num : 0u, bink ? bink->header.frames : 0u,
+           bink ? bink->header.last_frame_num : 0u, bink ? bink->completed : 0u);
   return 1;
 }
 
@@ -447,8 +451,7 @@ __declspec(dllexport) int32_t __stdcall BinkOpenMiles(void* state) {
   return 1;
 }
 
-__declspec(dllexport) int32_t __stdcall BinkSetMixBinVolumes(void* handle,
-                                                             uint32_t track_id,
+__declspec(dllexport) int32_t __stdcall BinkSetMixBinVolumes(void* handle, uint32_t track_id,
                                                              const int32_t* mix_bins,
                                                              const int32_t* volumes,
                                                              uint32_t count) {
@@ -461,8 +464,7 @@ __declspec(dllexport) int32_t __stdcall BinkSetMixBinVolumes(void* handle,
   return 0;
 }
 
-__declspec(dllexport) int32_t __stdcall BinkSetVolume(void* handle,
-                                                      uint32_t track_id,
+__declspec(dllexport) int32_t __stdcall BinkSetVolume(void* handle, uint32_t track_id,
                                                       int32_t volume) {
   FakeBinkHandle* bink = fake_bink_from_handle(handle);
   if (bink) {
@@ -475,19 +477,14 @@ __declspec(dllexport) int32_t __stdcall BinkSetVolume(void* handle,
   return 0;
 }
 
-__declspec(dllexport) int32_t __stdcall BinkCopyToBufferRect(void* handle,
-                                                             void* dest,
+__declspec(dllexport) int32_t __stdcall BinkCopyToBufferRect(void* handle, void* dest,
                                                              int32_t dest_pitch,
-                                                             uint32_t dest_height,
-                                                             uint32_t dest_x,
-                                                             uint32_t dest_y,
-                                                             uint32_t src_x,
-                                                             uint32_t src_y,
-                                                             uint32_t src_w,
-                                                             uint32_t src_h,
-                                                             uint32_t flags) {
-  stub_log("BinkCopyToBufferRect handle=%p dest=%p pitch=%d size=%ux%u flags=0x%x",
-           handle, dest, dest_pitch, src_w, src_h, flags);
+                                                             uint32_t dest_height, uint32_t dest_x,
+                                                             uint32_t dest_y, uint32_t src_x,
+                                                             uint32_t src_y, uint32_t src_w,
+                                                             uint32_t src_h, uint32_t flags) {
+  stub_log("BinkCopyToBufferRect handle=%p dest=%p pitch=%d size=%ux%u flags=0x%x", handle, dest,
+           dest_pitch, src_w, src_h, flags);
   if (dest && dest_pitch > 0 && src_h > 0) {
     size_t bytes = (size_t)dest_pitch * (size_t)src_h;
     memset(dest, 0, bytes);

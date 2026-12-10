@@ -22,20 +22,19 @@ namespace {
 int failures = 0;
 int skips = 0;
 
-void fail_at(int line, const char *message) {
+void fail_at(int line, const char* message) {
   std::printf("FAIL:%d: %s\n", line, message);
   ++failures;
 }
 
-void check_at(int line, bool condition, const char *message) {
+void check_at(int line, bool condition, const char* message) {
   if (!condition) fail_at(line, message);
 }
 
-void check_hr_at(int line, HRESULT actual, HRESULT expected, const char *call) {
+void check_hr_at(int line, HRESULT actual, HRESULT expected, const char* call) {
   if (actual != expected) {
-    std::printf("FAIL:%d: %s returned 0x%08lx, expected 0x%08lx\n",
-        line, call, static_cast<unsigned long>(actual),
-        static_cast<unsigned long>(expected));
+    std::printf("FAIL:%d: %s returned 0x%08lx, expected 0x%08lx\n", line, call,
+                static_cast<unsigned long>(actual), static_cast<unsigned long>(expected));
     ++failures;
   }
 }
@@ -44,19 +43,19 @@ void check_hr_at(int line, HRESULT actual, HRESULT expected, const char *call) {
 #define CHECK_HR(actual, expected) check_hr_at(__LINE__, (actual), (expected), #actual)
 
 template <typename T>
-void release_if(T *object) {
+void release_if(T* object) {
   if (object) object->Release();
 }
 
 HWND create_window() {
   RECT rect = {0, 0, 64, 64};
   AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
-  return CreateWindowA("static", "dxmt9_d3d9_resources", WS_OVERLAPPEDWINDOW,
-      0, 0, rect.right - rect.left, rect.bottom - rect.top,
-      nullptr, nullptr, nullptr, nullptr);
+  return CreateWindowA("static", "dxmt9_d3d9_resources", WS_OVERLAPPEDWINDOW, 0, 0,
+                       rect.right - rect.left, rect.bottom - rect.top, nullptr, nullptr, nullptr,
+                       nullptr);
 }
 
-IDirect3DDevice9 *create_device(IDirect3D9 *d3d9, HWND window) {
+IDirect3DDevice9* create_device(IDirect3D9* d3d9, HWND window) {
   D3DPRESENT_PARAMETERS pp = {};
   pp.BackBufferWidth = 64;
   pp.BackBufferHeight = 64;
@@ -75,18 +74,18 @@ IDirect3DDevice9 *create_device(IDirect3D9 *d3d9, HWND window) {
   };
 
   for (DWORD flag : flags) {
-    IDirect3DDevice9 *device = nullptr;
-    if (SUCCEEDED(d3d9->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL,
-            window, flag, &pp, &device))) {
+    IDirect3DDevice9* device = nullptr;
+    if (SUCCEEDED(
+            d3d9->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window, flag, &pp, &device))) {
       return device;
     }
   }
 
   pp.AutoDepthStencilFormat = D3DFMT_D16;
   for (DWORD flag : flags) {
-    IDirect3DDevice9 *device = nullptr;
-    if (SUCCEEDED(d3d9->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL,
-            window, flag, &pp, &device))) {
+    IDirect3DDevice9* device = nullptr;
+    if (SUCCEEDED(
+            d3d9->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window, flag, &pp, &device))) {
       return device;
     }
   }
@@ -96,10 +95,10 @@ IDirect3DDevice9 *create_device(IDirect3D9 *d3d9, HWND window) {
 
 struct Fixture {
   HWND window = nullptr;
-  IDirect3D9 *d3d9 = nullptr;
-  IDirect3DDevice9 *device = nullptr;
+  IDirect3D9* d3d9 = nullptr;
+  IDirect3DDevice9* device = nullptr;
 
-  bool init(const char *test_name) {
+  bool init(const char* test_name) {
     window = create_window();
     if (!window) {
       std::printf("SKIP:%s: failed to create a window\n", test_name);
@@ -131,22 +130,21 @@ struct Fixture {
   }
 };
 
-void check_surface_container(IDirect3DSurface9 *surface, IDirect3DTexture9 *texture) {
-  IUnknown *container = nullptr;
-  CHECK_HR(surface->GetContainer(IID_IUnknown, reinterpret_cast<void **>(&container)),
-      D3D_OK);
-  CHECK(container == static_cast<IUnknown *>(texture));
+void check_surface_container(IDirect3DSurface9* surface, IDirect3DTexture9* texture) {
+  IUnknown* container = nullptr;
+  CHECK_HR(surface->GetContainer(IID_IUnknown, reinterpret_cast<void**>(&container)), D3D_OK);
+  CHECK(container == static_cast<IUnknown*>(texture));
   release_if(container);
 
   container = nullptr;
-  CHECK_HR(surface->GetContainer(IID_IDirect3DTexture9,
-      reinterpret_cast<void **>(&container)), D3D_OK);
-  CHECK(container == static_cast<IUnknown *>(texture));
+  CHECK_HR(surface->GetContainer(IID_IDirect3DTexture9, reinterpret_cast<void**>(&container)),
+           D3D_OK);
+  CHECK(container == static_cast<IUnknown*>(texture));
   release_if(container);
 
-  container = reinterpret_cast<IUnknown *>(static_cast<UINT_PTR>(0xdeadbeef));
-  CHECK_HR(surface->GetContainer(IID_IDirect3DSurface9,
-      reinterpret_cast<void **>(&container)), E_NOINTERFACE);
+  container = reinterpret_cast<IUnknown*>(static_cast<UINT_PTR>(0xdeadbeef));
+  CHECK_HR(surface->GetContainer(IID_IDirect3DSurface9, reinterpret_cast<void**>(&container)),
+           E_NOINTERFACE);
   CHECK(container == nullptr);
 }
 
@@ -154,20 +152,20 @@ void resource_container_level_desc_and_locks() {
   Fixture fixture;
   if (!fixture.init("resource_container_level_desc_and_locks")) return;
 
-  IDirect3DTexture9 *texture = nullptr;
-  HRESULT hr = fixture.device->CreateTexture(16, 8, 3, 0, D3DFMT_A8R8G8B8,
-      D3DPOOL_MANAGED, &texture, nullptr);
+  IDirect3DTexture9* texture = nullptr;
+  HRESULT hr = fixture.device->CreateTexture(16, 8, 3, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED,
+                                             &texture, nullptr);
   CHECK_HR(hr, D3D_OK);
   if (!texture) return;
 
-  IDirect3DSurface9 *surface = nullptr;
+  IDirect3DSurface9* surface = nullptr;
   CHECK_HR(texture->GetSurfaceLevel(0, &surface), D3D_OK);
   if (surface) {
     check_surface_container(surface, texture);
     release_if(surface);
   }
 
-  surface = reinterpret_cast<IDirect3DSurface9 *>(static_cast<UINT_PTR>(0xdeadbeef));
+  surface = reinterpret_cast<IDirect3DSurface9*>(static_cast<UINT_PTR>(0xdeadbeef));
   CHECK_HR(texture->GetSurfaceLevel(3, &surface), D3DERR_INVALIDCALL);
   CHECK(surface == nullptr);
 
@@ -187,9 +185,8 @@ void resource_container_level_desc_and_locks() {
   CHECK_HR(texture->UnlockRect(0), D3DERR_INVALIDCALL);
   release_if(texture);
 
-  texture = reinterpret_cast<IDirect3DTexture9 *>(static_cast<UINT_PTR>(0xdeadbeef));
-  hr = fixture.device->CreateTexture(2, 4, 1, 0, D3DFMT_DXT1,
-      D3DPOOL_SCRATCH, &texture, nullptr);
+  texture = reinterpret_cast<IDirect3DTexture9*>(static_cast<UINT_PTR>(0xdeadbeef));
+  hr = fixture.device->CreateTexture(2, 4, 1, 0, D3DFMT_DXT1, D3DPOOL_SCRATCH, &texture, nullptr);
   CHECK_HR(hr, D3DERR_INVALIDCALL);
   CHECK(texture == nullptr);
 
@@ -201,24 +198,25 @@ void resource_container_level_desc_and_locks() {
     return;
   }
 
-  IDirect3DVolumeTexture9 *volume_texture = nullptr;
-  hr = fixture.device->CreateVolumeTexture(4, 4, 4, 1, 0, D3DFMT_A8R8G8B8,
-      D3DPOOL_MANAGED, &volume_texture, nullptr);
+  IDirect3DVolumeTexture9* volume_texture = nullptr;
+  hr = fixture.device->CreateVolumeTexture(4, 4, 4, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED,
+                                           &volume_texture, nullptr);
   CHECK_HR(hr, D3D_OK);
   if (!volume_texture) return;
 
-  IDirect3DVolume9 *volume = nullptr;
+  IDirect3DVolume9* volume = nullptr;
   CHECK_HR(volume_texture->GetVolumeLevel(0, &volume), D3D_OK);
   if (volume) {
-    IUnknown *container = nullptr;
-    CHECK_HR(volume->GetContainer(IID_IDirect3DVolumeTexture9,
-        reinterpret_cast<void **>(&container)), D3D_OK);
-    CHECK(container == static_cast<IUnknown *>(volume_texture));
+    IUnknown* container = nullptr;
+    CHECK_HR(
+        volume->GetContainer(IID_IDirect3DVolumeTexture9, reinterpret_cast<void**>(&container)),
+        D3D_OK);
+    CHECK(container == static_cast<IUnknown*>(volume_texture));
     release_if(container);
 
-    container = reinterpret_cast<IUnknown *>(static_cast<UINT_PTR>(0xdeadbeef));
-    CHECK_HR(volume->GetContainer(IID_IDirect3DVolume9,
-        reinterpret_cast<void **>(&container)), E_NOINTERFACE);
+    container = reinterpret_cast<IUnknown*>(static_cast<UINT_PTR>(0xdeadbeef));
+    CHECK_HR(volume->GetContainer(IID_IDirect3DVolume9, reinterpret_cast<void**>(&container)),
+             E_NOINTERFACE);
     CHECK(container == nullptr);
     release_if(volume);
   }
@@ -232,10 +230,10 @@ void resource_container_level_desc_and_locks() {
   release_if(volume_texture);
 }
 
-void check_getdc(IDirect3DDevice9 *device) {
-  IDirect3DSurface9 *surface = nullptr;
-  HRESULT hr = device->CreateOffscreenPlainSurface(16, 16, D3DFMT_A8R8G8B8,
-      D3DPOOL_SYSTEMMEM, &surface, nullptr);
+void check_getdc(IDirect3DDevice9* device) {
+  IDirect3DSurface9* surface = nullptr;
+  HRESULT hr = device->CreateOffscreenPlainSurface(16, 16, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM,
+                                                   &surface, nullptr);
   CHECK_HR(hr, D3D_OK);
   if (!surface) return;
 
@@ -252,10 +250,10 @@ void check_getdc(IDirect3DDevice9 *device) {
   release_if(surface);
 }
 
-void check_lod(IDirect3DDevice9 *device) {
-  IDirect3DTexture9 *texture = nullptr;
-  HRESULT hr = device->CreateTexture(128, 128, 3, 0, D3DFMT_A8R8G8B8,
-      D3DPOOL_DEFAULT, &texture, nullptr);
+void check_lod(IDirect3DDevice9* device) {
+  IDirect3DTexture9* texture = nullptr;
+  HRESULT hr =
+      device->CreateTexture(128, 128, 3, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &texture, nullptr);
   CHECK_HR(hr, D3D_OK);
   if (texture) {
     CHECK(texture->SetLOD(1) == 0);
@@ -264,8 +262,7 @@ void check_lod(IDirect3DDevice9 *device) {
   }
 
   texture = nullptr;
-  hr = device->CreateTexture(128, 128, 3, 0, D3DFMT_A8R8G8B8,
-      D3DPOOL_MANAGED, &texture, nullptr);
+  hr = device->CreateTexture(128, 128, 3, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &texture, nullptr);
   CHECK_HR(hr, D3D_OK);
   if (!texture) return;
   CHECK(texture->SetLOD(2) == 0);
@@ -274,15 +271,15 @@ void check_lod(IDirect3DDevice9 *device) {
   release_if(texture);
 }
 
-void check_autogen(Fixture *fixture) {
-  HRESULT hr = fixture->d3d9->CheckDeviceFormat(D3DADAPTER_DEFAULT,
-      D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, D3DUSAGE_AUTOGENMIPMAP,
-      D3DRTYPE_TEXTURE, D3DFMT_X8R8G8B8);
+void check_autogen(Fixture* fixture) {
+  HRESULT hr =
+      fixture->d3d9->CheckDeviceFormat(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8,
+                                       D3DUSAGE_AUTOGENMIPMAP, D3DRTYPE_TEXTURE, D3DFMT_X8R8G8B8);
   CHECK_HR(hr, D3D_OK);
 
-  IDirect3DTexture9 *texture = nullptr;
-  hr = fixture->device->CreateTexture(64, 64, 0, D3DUSAGE_AUTOGENMIPMAP,
-      D3DFMT_X8R8G8B8, D3DPOOL_MANAGED, &texture, nullptr);
+  IDirect3DTexture9* texture = nullptr;
+  hr = fixture->device->CreateTexture(64, 64, 0, D3DUSAGE_AUTOGENMIPMAP, D3DFMT_X8R8G8B8,
+                                      D3DPOOL_MANAGED, &texture, nullptr);
   CHECK_HR(hr, D3D_OK);
   if (!texture) return;
 
@@ -294,15 +291,14 @@ void check_autogen(Fixture *fixture) {
   release_if(texture);
 }
 
-bool fill_texture_level0(IDirect3DTexture9 *texture, UINT width, UINT height,
-                         D3DCOLOR color) {
+bool fill_texture_level0(IDirect3DTexture9* texture, UINT width, UINT height, D3DCOLOR color) {
   D3DLOCKED_RECT locked = {};
   if (FAILED(texture->LockRect(0, &locked, nullptr, 0))) return false;
   for (UINT y = 0; y < height; ++y) {
-    auto *row = reinterpret_cast<D3DCOLOR *>(
-        static_cast<std::uint8_t *>(locked.pBits) +
-        static_cast<std::size_t>(y) * locked.Pitch);
-    for (UINT x = 0; x < width; ++x) row[x] = color;
+    auto* row = reinterpret_cast<D3DCOLOR*>(static_cast<std::uint8_t*>(locked.pBits) +
+                                            static_cast<std::size_t>(y) * locked.Pitch);
+    for (UINT x = 0; x < width; ++x)
+      row[x] = color;
   }
   return SUCCEEDED(texture->UnlockRect(0));
 }
@@ -319,26 +315,26 @@ void resource_autogen_stateblock_apply_latest_mip() {
   if (!fixture.init("resource_autogen_stateblock_apply_latest_mip")) return;
 
   D3DDISPLAYMODE display_mode = {};
-  const HRESULT display_hr = fixture.d3d9->GetAdapterDisplayMode(
-      D3DADAPTER_DEFAULT, &display_mode);
+  const HRESULT display_hr = fixture.d3d9->GetAdapterDisplayMode(D3DADAPTER_DEFAULT, &display_mode);
   CHECK_HR(display_hr, D3D_OK);
   if (display_hr != D3D_OK) return;
-  const HRESULT format_hr = fixture.d3d9->CheckDeviceFormat(
-      D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, display_mode.Format,
-      D3DUSAGE_AUTOGENMIPMAP, D3DRTYPE_TEXTURE, D3DFMT_A8R8G8B8);
+  const HRESULT format_hr =
+      fixture.d3d9->CheckDeviceFormat(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, display_mode.Format,
+                                      D3DUSAGE_AUTOGENMIPMAP, D3DRTYPE_TEXTURE, D3DFMT_A8R8G8B8);
   if (format_hr != D3D_OK) {
-    std::printf("SKIP:resource_autogen_stateblock_apply_latest_mip: "
-                "A8R8G8B8 AUTOGENMIPMAP unsupported (0x%08lx)\n",
-                static_cast<unsigned long>(format_hr));
+    std::printf(
+        "SKIP:resource_autogen_stateblock_apply_latest_mip: "
+        "A8R8G8B8 AUTOGENMIPMAP unsupported (0x%08lx)\n",
+        static_cast<unsigned long>(format_hr));
     ++skips;
     return;
   }
 
-  IDirect3DTexture9 *autogen = nullptr;
-  IDirect3DTexture9 *ordinary = nullptr;
-  IDirect3DSurface9 *render_target = nullptr;
-  IDirect3DSurface9 *readback = nullptr;
-  IDirect3DStateBlock9 *stateblock = nullptr;
+  IDirect3DTexture9* autogen = nullptr;
+  IDirect3DTexture9* ordinary = nullptr;
+  IDirect3DSurface9* render_target = nullptr;
+  IDirect3DSurface9* readback = nullptr;
+  IDirect3DStateBlock9* stateblock = nullptr;
   const auto cleanup = [&]() {
     release_if(stateblock);
     release_if(readback);
@@ -347,9 +343,9 @@ void resource_autogen_stateblock_apply_latest_mip() {
     release_if(autogen);
   };
 
-  CHECK_HR(fixture.device->CreateTexture(
-      kTextureSize, kTextureSize, 0, D3DUSAGE_AUTOGENMIPMAP,
-      D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &autogen, nullptr), D3D_OK);
+  CHECK_HR(fixture.device->CreateTexture(kTextureSize, kTextureSize, 0, D3DUSAGE_AUTOGENMIPMAP,
+                                         D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &autogen, nullptr),
+           D3D_OK);
   CHECK(autogen != nullptr);
   if (!autogen) {
     cleanup();
@@ -357,9 +353,9 @@ void resource_autogen_stateblock_apply_latest_mip() {
   }
   CHECK(fill_texture_level0(autogen, kTextureSize, kTextureSize, kRed));
 
-  CHECK_HR(fixture.device->CreateTexture(
-      kTextureSize, kTextureSize, 1, 0, D3DFMT_A8R8G8B8,
-      D3DPOOL_MANAGED, &ordinary, nullptr), D3D_OK);
+  CHECK_HR(fixture.device->CreateTexture(kTextureSize, kTextureSize, 1, 0, D3DFMT_A8R8G8B8,
+                                         D3DPOOL_MANAGED, &ordinary, nullptr),
+           D3D_OK);
   CHECK(ordinary != nullptr);
   if (!ordinary) {
     cleanup();
@@ -367,12 +363,13 @@ void resource_autogen_stateblock_apply_latest_mip() {
   }
   CHECK(fill_texture_level0(ordinary, kTextureSize, kTextureSize, kYellow));
 
-  CHECK_HR(fixture.device->CreateRenderTarget(
-      kRenderSize, kRenderSize, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE,
-      0, FALSE, &render_target, nullptr), D3D_OK);
-  CHECK_HR(fixture.device->CreateOffscreenPlainSurface(
-      kRenderSize, kRenderSize, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM,
-      &readback, nullptr), D3D_OK);
+  CHECK_HR(
+      fixture.device->CreateRenderTarget(kRenderSize, kRenderSize, D3DFMT_A8R8G8B8,
+                                         D3DMULTISAMPLE_NONE, 0, FALSE, &render_target, nullptr),
+      D3D_OK);
+  CHECK_HR(fixture.device->CreateOffscreenPlainSurface(kRenderSize, kRenderSize, D3DFMT_A8R8G8B8,
+                                                       D3DPOOL_SYSTEMMEM, &readback, nullptr),
+           D3D_OK);
   CHECK(render_target != nullptr && readback != nullptr);
   if (!render_target || !readback) {
     cleanup();
@@ -386,67 +383,51 @@ void resource_autogen_stateblock_apply_latest_mip() {
   CHECK_HR(fixture.device->SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX1), D3D_OK);
   CHECK_HR(fixture.device->SetRenderState(D3DRS_ZENABLE, FALSE), D3D_OK);
   CHECK_HR(fixture.device->SetRenderState(D3DRS_LIGHTING, FALSE), D3D_OK);
-  CHECK_HR(fixture.device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE),
-      D3D_OK);
-  CHECK_HR(fixture.device->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE),
-      D3D_OK);
-  CHECK_HR(fixture.device->SetTextureStageState(
-      0, D3DTSS_COLOROP, D3DTOP_SELECTARG1), D3D_OK);
-  CHECK_HR(fixture.device->SetTextureStageState(
-      0, D3DTSS_COLORARG1, D3DTA_TEXTURE), D3D_OK);
-  CHECK_HR(fixture.device->SetTextureStageState(
-      0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1), D3D_OK);
-  CHECK_HR(fixture.device->SetTextureStageState(
-      0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE), D3D_OK);
-  CHECK_HR(fixture.device->SetSamplerState(0, D3DSAMP_MINFILTER,
-                                           D3DTEXF_POINT), D3D_OK);
-  CHECK_HR(fixture.device->SetSamplerState(0, D3DSAMP_MAGFILTER,
-                                           D3DTEXF_POINT), D3D_OK);
-  CHECK_HR(fixture.device->SetSamplerState(0, D3DSAMP_MIPFILTER,
-                                           D3DTEXF_POINT), D3D_OK);
-  CHECK_HR(fixture.device->SetSamplerState(0, D3DSAMP_ADDRESSU,
-                                           D3DTADDRESS_CLAMP), D3D_OK);
-  CHECK_HR(fixture.device->SetSamplerState(0, D3DSAMP_ADDRESSV,
-                                           D3DTADDRESS_CLAMP), D3D_OK);
+  CHECK_HR(fixture.device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE), D3D_OK);
+  CHECK_HR(fixture.device->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE), D3D_OK);
+  CHECK_HR(fixture.device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1), D3D_OK);
+  CHECK_HR(fixture.device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE), D3D_OK);
+  CHECK_HR(fixture.device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1), D3D_OK);
+  CHECK_HR(fixture.device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE), D3D_OK);
+  CHECK_HR(fixture.device->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_POINT), D3D_OK);
+  CHECK_HR(fixture.device->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_POINT), D3D_OK);
+  CHECK_HR(fixture.device->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_POINT), D3D_OK);
+  CHECK_HR(fixture.device->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP), D3D_OK);
+  CHECK_HR(fixture.device->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP), D3D_OK);
 
   const struct AutogenVertex {
     float x, y, z, rhw;
     float u, v;
   } quad[] = {
       {-0.5f, -0.5f, 0.5f, 1.0f, 0.0f, 0.0f},
-      { 7.5f, -0.5f, 0.5f, 1.0f, 1.0f, 0.0f},
-      {-0.5f,  7.5f, 0.5f, 1.0f, 0.0f, 1.0f},
-      { 7.5f,  7.5f, 0.5f, 1.0f, 1.0f, 1.0f},
+      {7.5f, -0.5f, 0.5f, 1.0f, 1.0f, 0.0f},
+      {-0.5f, 7.5f, 0.5f, 1.0f, 0.0f, 1.0f},
+      {7.5f, 7.5f, 0.5f, 1.0f, 1.0f, 1.0f},
   };
-  const auto draw_and_check = [&](D3DCOLOR expected, const char *label) {
-    CHECK_HR(fixture.device->Clear(0, nullptr, D3DCLEAR_TARGET,
-                                    D3DCOLOR_ARGB(255, 0, 0, 0), 1.0f, 0),
+  const auto draw_and_check = [&](D3DCOLOR expected, const char* label) {
+    CHECK_HR(
+        fixture.device->Clear(0, nullptr, D3DCLEAR_TARGET, D3DCOLOR_ARGB(255, 0, 0, 0), 1.0f, 0),
         D3D_OK);
     CHECK_HR(fixture.device->BeginScene(), D3D_OK);
-    CHECK_HR(fixture.device->DrawPrimitiveUP(
-        D3DPT_TRIANGLESTRIP, 2, quad, sizeof(AutogenVertex)), D3D_OK);
+    CHECK_HR(fixture.device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(AutogenVertex)),
+             D3D_OK);
     CHECK_HR(fixture.device->EndScene(), D3D_OK);
-    CHECK_HR(fixture.device->GetRenderTargetData(render_target, readback),
-        D3D_OK);
+    CHECK_HR(fixture.device->GetRenderTargetData(render_target, readback), D3D_OK);
     D3DLOCKED_RECT locked = {};
-    const HRESULT lock_hr = readback->LockRect(
-        &locked, nullptr, D3DLOCK_READONLY);
+    const HRESULT lock_hr = readback->LockRect(&locked, nullptr, D3DLOCK_READONLY);
     CHECK_HR(lock_hr, D3D_OK);
     if (SUCCEEDED(lock_hr)) {
-      const auto *row = static_cast<const std::uint8_t *>(locked.pBits) +
-          static_cast<std::size_t>(kRenderSize / 2u) * locked.Pitch;
-      const auto actual = reinterpret_cast<const D3DCOLOR *>(row)[
-          kRenderSize / 2u];
+      const auto* row = static_cast<const std::uint8_t*>(locked.pBits) +
+                        static_cast<std::size_t>(kRenderSize / 2u) * locked.Pitch;
+      const auto actual = reinterpret_cast<const D3DCOLOR*>(row)[kRenderSize / 2u];
       std::printf("%s pixel: actual=0x%08lx expected=0x%08lx\n", label,
-                  static_cast<unsigned long>(actual),
-                  static_cast<unsigned long>(expected));
+                  static_cast<unsigned long>(actual), static_cast<unsigned long>(expected));
       CHECK(actual == expected);
       CHECK_HR(readback->UnlockRect(), D3D_OK);
     }
   };
-  const auto check_bound = [&](IDirect3DBaseTexture9 *expected,
-                               const char *label) {
-    IDirect3DBaseTexture9 *bound = nullptr;
+  const auto check_bound = [&](IDirect3DBaseTexture9* expected, const char* label) {
+    IDirect3DBaseTexture9* bound = nullptr;
     CHECK_HR(fixture.device->GetTexture(0, &bound), D3D_OK);
     if (bound != expected) std::printf("%s binding changed\n", label);
     CHECK(bound == expected);
@@ -480,17 +461,18 @@ void resource_autogen_stateblock_apply_latest_mip() {
   cleanup();
 }
 
-void check_format_unknown(IDirect3DDevice9 *device) {
-  IDirect3DSurface9 *surface =
-      reinterpret_cast<IDirect3DSurface9 *>(static_cast<UINT_PTR>(0xdeadbeef));
-  CHECK_HR(device->CreateRenderTarget(64, 64, D3DFMT_UNKNOWN,
-      D3DMULTISAMPLE_NONE, 0, FALSE, &surface, nullptr), D3DERR_INVALIDCALL);
+void check_format_unknown(IDirect3DDevice9* device) {
+  IDirect3DSurface9* surface =
+      reinterpret_cast<IDirect3DSurface9*>(static_cast<UINT_PTR>(0xdeadbeef));
+  CHECK_HR(device->CreateRenderTarget(64, 64, D3DFMT_UNKNOWN, D3DMULTISAMPLE_NONE, 0, FALSE,
+                                      &surface, nullptr),
+           D3DERR_INVALIDCALL);
   CHECK(surface == nullptr);
 
-  IDirect3DTexture9 *texture =
-      reinterpret_cast<IDirect3DTexture9 *>(static_cast<UINT_PTR>(0xdeadbeef));
-  CHECK_HR(device->CreateTexture(64, 64, 1, 0, D3DFMT_UNKNOWN,
-      D3DPOOL_DEFAULT, &texture, nullptr), D3DERR_INVALIDCALL);
+  IDirect3DTexture9* texture =
+      reinterpret_cast<IDirect3DTexture9*>(static_cast<UINT_PTR>(0xdeadbeef));
+  CHECK_HR(device->CreateTexture(64, 64, 1, 0, D3DFMT_UNKNOWN, D3DPOOL_DEFAULT, &texture, nullptr),
+           D3DERR_INVALIDCALL);
   CHECK(texture == nullptr);
 }
 

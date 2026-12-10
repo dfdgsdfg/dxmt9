@@ -36,11 +36,21 @@ void observerValues() {
   for (unsigned group = 0; group < 5; ++group) {
     auto b = a;
     switch (group) {
-    case 0: b.ffpBlendNormalMatrix[3].m[7] = -0.0f; break;
-    case 1: b.material.power = -0.0f; break;
-    case 2: b.lights[7].theta = -0.0f; break;
-    case 3: b.textureTransforms[7].m[8] = -0.0f; break;
-    case 4: b.clipPlanes[5][3] = -0.0f; break;
+      case 0:
+        b.ffpBlendNormalMatrix[3].m[7] = -0.0f;
+        break;
+      case 1:
+        b.material.power = -0.0f;
+        break;
+      case 2:
+        b.lights[7].theta = -0.0f;
+        break;
+      case 3:
+        b.textureTransforms[7].m[8] = -0.0f;
+        break;
+      case 4:
+        b.clipPlanes[5][3] = -0.0f;
+        break;
     }
     const auto same = compareUniformNonconstantValues(fixed, b);
     for (unsigned i = 0; i < same.size(); ++i)
@@ -54,8 +64,8 @@ void observerValues() {
   Light light{};
   auto other = light;
   auto* bytes = reinterpret_cast<unsigned char*>(&other);
-  for (auto i = offsetof(Light, enabled) + sizeof(light.enabled);
-       i < offsetof(Light, diffuse); ++i) bytes[i] ^= 0xff;
+  for (auto i = offsetof(Light, enabled) + sizeof(light.enabled); i < offsetof(Light, diffuse); ++i)
+    bytes[i] ^= 0xff;
   check(uniformLightEqual(light, other), "padding is not a semantic light value");
   other.enabled = !light.enabled;
   check(!uniformLightEqual(light, other), "light enable remains semantic");
@@ -66,47 +76,48 @@ void keyDependencyTable() {
   for (u32 key = 0; key < kMaxStateSlots; ++key)
     dependent += renderStateAffectsNonconstantUniform(key);
   check(dependent == 2 && renderStateAffectsNonconstantUniform(RS_CLIPPING) &&
-        renderStateAffectsNonconstantUniform(RS_CLIP_PLANE_ENABLE),
+            renderStateAffectsNonconstantUniform(RS_CLIP_PLANE_ENABLE),
         "exactly two supported render-state dependencies");
   check(!renderStateAffectsNonconstantUniform(kMaxStateSlots) &&
-        !renderStateAffectsNonconstantUniform(0xffffffffu),
+            !renderStateAffectsNonconstantUniform(0xffffffffu),
         "out-of-table known setters cannot change the fixed payload");
 
   // Fresh construction is independent of cached invalidation. Cover FFP and
   // programmable clip spaces, invertible and singular matrix fallback.
-  for (bool programmable : {false, true}) for (bool singular : {false, true}) {
-    DeviceState initial{};
-    Matrix4x4 transform{};
-    transform.m = {2, 0, 0, 0, 0, 3, 0, 0, 0, 0, 4, 0, 5, 6, 7, 1};
-    initial.transforms[XFORM_WORLD_BASE] = transform;
-    initial.transforms[XFORM_VIEW] = transform;
-    if (singular) transform.m[0] = 0;
-    initial.transforms[XFORM_PROJECTION] = transform;
-    initial.transforms[XFORM_TEXTURE_BASE] = transform;
-    initial.material.power = 3;
-    initial.lights[0].position = {3, 5, 7};
-    initial.lights[0].enabled = true;
-    initial.clipPlanes[0] = {2, 3, 5, 7};
-    initial.renderStates[RS_CLIPPING] = 1;
-    initial.renderStates[RS_CLIP_PLANE_ENABLE] = 1;
-    if (programmable) initial.vertexShader.kind = ShaderRef::Kind::Bytecode;
-    const auto baseline = makeDrawUniformFixedPayload(
-        makeDrawUniformPayload(makeDrawDescFromState(initial, {})));
-    for (u32 key = 0; key < kMaxStateSlots; ++key) {
-      bool witnessedChange = false;
-      for (u32 value : {0u, 1u, 0xffu, 0x80000000u}) {
-        auto changed = initial;
-        changed.renderStates[key] = value;
-        const auto fresh = makeDrawUniformPayload(makeDrawDescFromState(changed, {}));
-        const bool same = sameFixed(baseline, fresh);
-        witnessedChange |= !same;
-        check(renderStateAffectsNonconstantUniform(key) || same,
-              "nondependent key cannot change freshly constructed fixed values");
+  for (bool programmable : {false, true})
+    for (bool singular : {false, true}) {
+      DeviceState initial{};
+      Matrix4x4 transform{};
+      transform.m = {2, 0, 0, 0, 0, 3, 0, 0, 0, 0, 4, 0, 5, 6, 7, 1};
+      initial.transforms[XFORM_WORLD_BASE] = transform;
+      initial.transforms[XFORM_VIEW] = transform;
+      if (singular) transform.m[0] = 0;
+      initial.transforms[XFORM_PROJECTION] = transform;
+      initial.transforms[XFORM_TEXTURE_BASE] = transform;
+      initial.material.power = 3;
+      initial.lights[0].position = {3, 5, 7};
+      initial.lights[0].enabled = true;
+      initial.clipPlanes[0] = {2, 3, 5, 7};
+      initial.renderStates[RS_CLIPPING] = 1;
+      initial.renderStates[RS_CLIP_PLANE_ENABLE] = 1;
+      if (programmable) initial.vertexShader.kind = ShaderRef::Kind::Bytecode;
+      const auto baseline =
+          makeDrawUniformFixedPayload(makeDrawUniformPayload(makeDrawDescFromState(initial, {})));
+      for (u32 key = 0; key < kMaxStateSlots; ++key) {
+        bool witnessedChange = false;
+        for (u32 value : {0u, 1u, 0xffu, 0x80000000u}) {
+          auto changed = initial;
+          changed.renderStates[key] = value;
+          const auto fresh = makeDrawUniformPayload(makeDrawDescFromState(changed, {}));
+          const bool same = sameFixed(baseline, fresh);
+          witnessedChange |= !same;
+          check(renderStateAffectsNonconstantUniform(key) || same,
+                "nondependent key cannot change freshly constructed fixed values");
+        }
+        check(witnessedChange == renderStateAffectsNonconstantUniform(key),
+              "both classified dependencies have a distinguishing fresh value");
       }
-      check(witnessedChange == renderStateAffectsNonconstantUniform(key),
-            "both classified dependencies have a distinguishing fresh value");
     }
-  }
 }
 
 struct Model {
@@ -126,39 +137,52 @@ struct Model {
 bool step(Model& m, unsigned action, u32 omittedKey) {
   bool invalidate = false;
   switch (action) {
-  case 0: invalidate = renderStateAffectsNonconstantUniform(RS_Z_ENABLE); break;
-  case 1:
-    m.clipping = !m.clipping;
-    invalidate = RS_CLIPPING != omittedKey && renderStateAffectsNonconstantUniform(RS_CLIPPING);
-    break;
-  case 2:
-    m.mask = !m.mask;
-    invalidate = RS_CLIP_PLANE_ENABLE != omittedKey && renderStateAffectsNonconstantUniform(RS_CLIP_PLANE_ENABLE);
-    break;
-  case 3: m.matrix = !m.matrix; invalidate = true; break;
-  case 4:
-    m.clipping = m.mask = true; m.matrix = m.programmable = false;
-    invalidate = true; break;
-  case 5: m.programmable = !m.programmable; invalidate = true; break;
-  default: {
-    const auto lane = action - 6;
-    if (m.dirty[lane]) { m.cached[lane] = m.serialValue(); m.dirty[lane] = false; }
-    return m.cached[lane] == m.serialValue();
-  }
+    case 0:
+      invalidate = renderStateAffectsNonconstantUniform(RS_Z_ENABLE);
+      break;
+    case 1:
+      m.clipping = !m.clipping;
+      invalidate = RS_CLIPPING != omittedKey && renderStateAffectsNonconstantUniform(RS_CLIPPING);
+      break;
+    case 2:
+      m.mask = !m.mask;
+      invalidate = RS_CLIP_PLANE_ENABLE != omittedKey &&
+                   renderStateAffectsNonconstantUniform(RS_CLIP_PLANE_ENABLE);
+      break;
+    case 3:
+      m.matrix = !m.matrix;
+      invalidate = true;
+      break;
+    case 4:
+      m.clipping = m.mask = true;
+      m.matrix = m.programmable = false;
+      invalidate = true;
+      break;
+    case 5:
+      m.programmable = !m.programmable;
+      invalidate = true;
+      break;
+    default: {
+      const auto lane = action - 6;
+      if (m.dirty[lane]) {
+        m.cached[lane] = m.serialValue();
+        m.dirty[lane] = false;
+      }
+      return m.cached[lane] == m.serialValue();
+    }
   }
   if (invalidate) m.dirty.fill(true);
   return true;
 }
 
-bool explore(Model m, unsigned depth, u32 omittedKey, std::uint64_t& edges,
-             unsigned trace = 0) {
+bool explore(Model m, unsigned depth, u32 omittedKey, std::uint64_t& edges, unsigned trace = 0) {
   if (!depth) return true;
   for (unsigned action = 0; action < 8; ++action) {
     auto next = m;
     ++edges;
     if (!step(next, action, omittedKey)) {
-      std::printf("expected stale-value counterexample: omitted=%u trace(octal)=%o\n",
-                  omittedKey, trace * 8 + action);
+      std::printf("expected stale-value counterexample: omitted=%u trace(octal)=%o\n", omittedKey,
+                  trace * 8 + action);
       return false;
     }
     if (!explore(next, depth - 1, omittedKey, edges, trace * 8 + action)) return false;
@@ -166,7 +190,7 @@ bool explore(Model m, unsigned depth, u32 omittedKey, std::uint64_t& edges,
   return true;
 }
 
-} // namespace
+}  // namespace
 
 int main() {
   observerValues();

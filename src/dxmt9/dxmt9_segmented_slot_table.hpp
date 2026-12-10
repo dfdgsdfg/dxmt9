@@ -19,8 +19,7 @@
 
 namespace dxmt9::detail {
 
-template <typename T, std::size_t BlockSize = 64,
-          typename Index = std::uint16_t>
+template <typename T, std::size_t BlockSize = 64, typename Index = std::uint16_t>
 class SegmentedImmutableSlotTable {
   static_assert(BlockSize != 0, "slot table blocks must not be empty");
   static_assert(std::is_unsigned_v<Index>, "slot indices must be unsigned");
@@ -34,16 +33,13 @@ class SegmentedImmutableSlotTable {
     std::array<Slot, BlockSize> slots{};
   };
 
- public:
+public:
   static constexpr Index kInvalidIndex = std::numeric_limits<Index>::max();
   static constexpr std::size_t kCapacity = static_cast<std::size_t>(kInvalidIndex);
   static constexpr std::size_t kSegmentSize = BlockSize;
-  static constexpr std::size_t kBlockCount =
-      (kCapacity + BlockSize - 1u) / BlockSize;
+  static constexpr std::size_t kBlockCount = (kCapacity + BlockSize - 1u) / BlockSize;
 
-  static constexpr std::size_t segmentStorageBytes() noexcept {
-    return sizeof(Block);
-  }
+  static constexpr std::size_t segmentStorageBytes() noexcept { return sizeof(Block); }
 
   SegmentedImmutableSlotTable() noexcept {
     for (auto& block : blocks_) {
@@ -82,12 +78,10 @@ class SegmentedImmutableSlotTable {
 
   const T* lookup(Index index) const noexcept {
     const std::size_t numericIndex = static_cast<std::size_t>(index);
-    if (index == kInvalidIndex ||
-        numericIndex >= publishedSize_.load(std::memory_order_acquire)) {
+    if (index == kInvalidIndex || numericIndex >= publishedSize_.load(std::memory_order_acquire)) {
       return nullptr;
     }
-    const Block* block = blocks_[numericIndex / BlockSize].load(
-        std::memory_order_acquire);
+    const Block* block = blocks_[numericIndex / BlockSize].load(std::memory_order_acquire);
     if (!block) {
       return nullptr;
     }
@@ -98,11 +92,9 @@ class SegmentedImmutableSlotTable {
     return &slot.value;
   }
 
-  std::size_t size() const noexcept {
-    return publishedSize_.load(std::memory_order_acquire);
-  }
+  std::size_t size() const noexcept { return publishedSize_.load(std::memory_order_acquire); }
 
- private:
+private:
   std::array<std::atomic<Block*>, kBlockCount> blocks_{};
   // This vector is writer-owned.  It is deliberately not used by readers;
   // its only purpose is to retain blocks for the table's lifetime.

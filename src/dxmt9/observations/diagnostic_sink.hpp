@@ -19,11 +19,17 @@ inline void diagnostic_loss(std::uint64_t generation) noexcept {
 }
 inline tracing::Category category(Source source) noexcept {
   switch (source) {
-    case Source::QueryReport: case Source::WaitDetail: return tracing::Category::Wait;
-    case Source::CpuDetail: return tracing::Category::Replay;
-    case Source::PeReport: return tracing::Category::Pe;
-    case Source::QueueReport: return tracing::Category::Queue;
-    default: return tracing::Category::Encode;
+    case Source::QueryReport:
+    case Source::WaitDetail:
+      return tracing::Category::Wait;
+    case Source::CpuDetail:
+      return tracing::Category::Replay;
+    case Source::PeReport:
+      return tracing::Category::Pe;
+    case Source::QueueReport:
+      return tracing::Category::Queue;
+    default:
+      return tracing::Category::Encode;
   }
 }
 struct DiagnosticContext {
@@ -46,7 +52,8 @@ inline tracing::TraceEvent diagnostic_event(Source source, const DiagnosticConte
 // The native report is admitted atomically. Compatibility output is independent.
 inline bool report(Source source, std::string_view schema, std::string_view data,
                    const DiagnosticContext& c = {}, bool truncated = false,
-                   const tracing::TraceEvent* identity = nullptr, bool allowFiltered = false) noexcept {
+                   const tracing::TraceEvent* identity = nullptr,
+                   bool allowFiltered = false) noexcept {
   if (!c.generation) return false;
   constexpr std::size_t payload = 191, capacity = 64;
   const auto count = std::max<std::size_t>(1, (data.size() + payload - 1) / payload);
@@ -71,16 +78,17 @@ inline bool report(Source source, std::string_view schema, std::string_view data
     if (size) std::memcpy(e.diagnostic_payload, data.data() + offset, size);
     e.diagnostic_part = static_cast<std::uint16_t>(i);
     e.diagnostic_parts = static_cast<std::uint16_t>(count);
-    e.observation_mode = 1; // Exact acquired report bytes, source-defined units.
+    e.observation_mode = 1;  // Exact acquired report bytes, source-defined units.
   }
   return allowFiltered ? tracing::emit_batch_captured({events.data(), count}, c.generation)
-      : tracing::emit_observations({events.data(), count}, c.generation);
+                       : tracing::emit_observations({events.data(), count}, c.generation);
 }
-inline bool value(Source source, std::string_view key, std::uint64_t value,
-                  const char* semantics, const DiagnosticContext& c = {}) noexcept {
+inline bool value(Source source, std::string_view key, std::uint64_t value, const char* semantics,
+                  const DiagnosticContext& c = {}) noexcept {
   if (!c.generation) return false;
   if (key.size() >= 128 || std::strlen(semantics) >= 192) {
-    diagnostic_loss(c.generation); return false;
+    diagnostic_loss(c.generation);
+    return false;
   }
   auto e = diagnostic_event(source, c);
   std::memcpy(e.diagnostic_schema, key.data(), key.size());
@@ -98,20 +106,26 @@ inline void consume_report(const char* tag, std::string_view data, bool truncate
   if (!tracing::enabled()) return;
   const std::string_view name(tag);
   Source source;
-  if (name.find("query") != name.npos) source = Source::QueryReport;
-  else if (name.find("pe-") != name.npos) source = Source::PeReport;
-  else if (name.find("perf") != name.npos) source = Source::PerfReport;
-  else if (name.find("queue") != name.npos) source = Source::QueueReport;
-  else if (name.starts_with("dxmt9") || name.starts_with("dxmt")) source = Source::Renderer;
-  else return;
+  if (name.find("query") != name.npos)
+    source = Source::QueryReport;
+  else if (name.find("pe-") != name.npos)
+    source = Source::PeReport;
+  else if (name.find("perf") != name.npos)
+    source = Source::PerfReport;
+  else if (name.find("queue") != name.npos)
+    source = Source::QueueReport;
+  else if (name.starts_with("dxmt9") || name.starts_with("dxmt"))
+    source = Source::Renderer;
+  else
+    return;
   (void)report(source, name, data, {}, truncated);
 }
 inline bool interested_report(const char* tag) noexcept {
   if (!tracing::enabled() || !tag) return false;
   const std::string_view name(tag);
   return name.find("query") != name.npos || name.find("pe-") != name.npos ||
-      name.find("perf") != name.npos || name.find("queue") != name.npos ||
-      name.starts_with("dxmt9") || name.starts_with("dxmt");
+         name.find("perf") != name.npos || name.find("queue") != name.npos ||
+         name.starts_with("dxmt9") || name.starts_with("dxmt");
 }
 inline void install_diagnostic_consumer() noexcept {
   diagnostics::interest.store(interested_report, std::memory_order_release);

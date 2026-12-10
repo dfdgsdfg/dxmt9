@@ -13,25 +13,35 @@
 namespace {
 bool countAllocations = false;
 std::size_t allocations = 0;
-}
+}  // namespace
 void* operator new(std::size_t size) {
   if (countAllocations) ++allocations;
   if (void* p = std::malloc(size ? size : 1)) return p;
   throw std::bad_alloc();
 }
-void operator delete(void* p) noexcept { std::free(p); }
-void* operator new[](std::size_t size) { return ::operator new(size); }
-void operator delete[](void* p) noexcept { ::operator delete(p); }
+void operator delete(void* p) noexcept {
+  std::free(p);
+}
+void* operator new[](std::size_t size) {
+  return ::operator new(size);
+}
+void operator delete[](void* p) noexcept {
+  ::operator delete(p);
+}
 
 using namespace dxmt9;
 using namespace dxmt9::direct_wire;
 namespace {
 void check(bool value, int line) {
-  if (!value) { std::fprintf(stderr, "check failed at %d\n", line); std::abort(); }
+  if (!value) {
+    std::fprintf(stderr, "check failed at %d\n", line);
+    std::abort();
+  }
 }
 #define CHECK(...) check((__VA_ARGS__), __LINE__)
 
-template<class T> void put(std::vector<std::byte>& bytes, std::size_t offset, const T& value) {
+template <class T>
+void put(std::vector<std::byte>& bytes, std::size_t offset, const T& value) {
   std::memcpy(bytes.data() + offset, &value, sizeof(value));
 }
 struct Payload {
@@ -43,28 +53,30 @@ struct Payload {
     header.sectionCount = 1;
     header.sectionTableOffset = sizeof(header);
     header.sectionPayloadOffset = sizeof(header) + sizeof(D9CCommandChunkWireSectionDesc);
-    D9CCommandChunkWireSectionDesc desc{static_cast<std::uint16_t>(kind), rule->elementSize,
-      count, header.sectionPayloadOffset, static_cast<unsigned>(data.size())};
+    D9CCommandChunkWireSectionDesc desc{static_cast<std::uint16_t>(kind), rule->elementSize, count,
+                                        header.sectionPayloadOffset,
+                                        static_cast<unsigned>(data.size())};
     bytes.resize(desc.payloadOffset + data.size());
     put(bytes, 0, header);
     put(bytes, header.sectionTableOffset, desc);
     std::memcpy(bytes.data() + desc.payloadOffset, data.data(), data.size());
   }
-  template<class T> Payload(unsigned kind, const T& value)
-      : Payload(kind, std::as_bytes(std::span(&value, 1))) {}
+  template <class T>
+  Payload(unsigned kind, const T& value) : Payload(kind, std::as_bytes(std::span(&value, 1))) {}
 };
 const std::array<core::Handle, 2> handles{{{0x100000001ull}, {0x200000002ull}}};
 void clean(DirectEncodeState& state) {
   state.stateDirty = state.encoderDirty = DirectDirtyMask::None;
   state.dirtyStreamMask = 0;
   state.dirtyTextureMask = state.dirtySamplerMask = 0;
-  for (auto& range : state.constDirtyRanges) range.clear();
+  for (auto& range : state.constDirtyRanges)
+    range.clear();
 }
 bool dirty(const DirectEncodeState& state, DirectDirtyMask mask) {
   return (state.stateDirty & mask) == mask;
 }
-template<class T> void apply(DirectEncodeState& state, unsigned kind, const T& value,
-    DirectDirtyMask bits) {
+template <class T>
+void apply(DirectEncodeState& state, unsigned kind, const T& value, DirectDirtyMask bits) {
   Payload payload(kind, value);
   clean(state);
   countAllocations = true;
@@ -94,10 +106,14 @@ void defaults() {
     CHECK(s.textureStageStates[i][11] == i);
   }
   for (auto& matrix : s.transforms)
-    for (unsigned i = 0; i < 16; ++i) CHECK(matrix.m[i] == (i % 5 == 0 ? 1.0f : 0.0f));
-  for (auto& stream : s.streams) CHECK(!stream.handle && stream.frequency == 1);
-  for (auto& reg : s.vsConstF) CHECK(reg == std::array<float, 4>{});
-  for (auto& reg : s.psConstF) CHECK(reg == std::array<float, 4>{});
+    for (unsigned i = 0; i < 16; ++i)
+      CHECK(matrix.m[i] == (i % 5 == 0 ? 1.0f : 0.0f));
+  for (auto& stream : s.streams)
+    CHECK(!stream.handle && stream.frequency == 1);
+  for (auto& reg : s.vsConstF)
+    CHECK(reg == std::array<float, 4>{});
+  for (auto& reg : s.psConstF)
+    CHECK(reg == std::array<float, 4>{});
   CHECK(s.stateDirty == kAllEncoderDirtyBits && s.encoderDirty == kAllEncoderDirtyBits);
   CHECK(s.constDirtyRanges[0].maxDirtyReg == 256 && s.constDirtyRanges[3].maxDirtyReg == 224);
   CHECK(!s.passOpen && !s.pendingClear.aspects && s.viewport.maxZ == 1.0f);
@@ -131,18 +147,26 @@ void sections() {
   CHECK(std::memcmp(&s.viewport, &viewport, sizeof(viewport)) == 0);
   apply(s, 10, D9CRect{1, 2, 300, 400}, D::Scissor);
   CHECK(s.scissorRect.right == 300);
-  D9CMaterial material{}; material.power = 9;
-  apply(s, 11, material, D::FfpVs); CHECK(s.material.power == 9);
+  D9CMaterial material{};
+  material.power = 9;
+  apply(s, 11, material, D::FfpVs);
+  CHECK(s.material.power == 9);
   apply(s, 12, D9CCommandChunkWireClipPlane{5, 0, {1, 2, 3, 4}}, D::FfpVs);
   CHECK(s.clipPlanes[5][3] == 4);
   apply(s, 13, D9CDrawPacketTextureStageState{7, 32, 42}, D::FfpPs);
   CHECK(s.textureStageStates[7][32] == 42);
   apply(s, 14, D9CDrawPacketSamplerState{19, 13, 9}, D::Samplers);
   CHECK(s.samplerStates[19][13] == 9 && s.dirtySamplerMask == (1u << 19));
-  D9CDrawPacketTransform transform{}; transform.state = 511; transform.matrix.m[0] = 8;
-  apply(s, 15, transform, D::FfpVs); CHECK(s.transforms[511].m[0] == 8);
-  D9CCommandChunkWireLight light{}; light.slot = 7; light.light.type = 3;
-  apply(s, 16, light, D::FfpVs); CHECK(s.lights[7].light.type == 3);
+  D9CDrawPacketTransform transform{};
+  transform.state = 511;
+  transform.matrix.m[0] = 8;
+  apply(s, 15, transform, D::FfpVs);
+  CHECK(s.transforms[511].m[0] == 8);
+  D9CCommandChunkWireLight light{};
+  light.slot = 7;
+  light.light.type = 3;
+  apply(s, 16, light, D::FfpVs);
+  CHECK(s.lights[7].light.type == 3);
   apply(s, 17, D9CCommandChunkWireLightEnable{7, 1}, D::FfpVs);
   CHECK(s.lights[7].enabled);
   const std::array<std::byte, 4> up{};
@@ -176,16 +200,19 @@ void constants() {
     CHECK(s.constDirtyRanges[bank].maxDirtyReg == caps[bank]);
     CHECK((static_cast<unsigned>(s.stateDirty) & (1u << (12 + bank))) != 0);
     std::array<const void*, 6> files{s.vsConstF.data(), s.vsConstI.data(), s.vsConstB.data(),
-      s.psConstF.data(), s.psConstI.data(), s.psConstB.data()};
+                                     s.psConstF.data(), s.psConstI.data(), s.psConstB.data()};
     CHECK(std::memcmp(static_cast<const std::byte*>(files[bank]) + (caps[bank] - 2) * width,
-      data.data() + 8, 2 * width) == 0);
+                      data.data() + 8, 2 * width) == 0);
     put(data, 0, D9CCommandChunkWireSetConst{1, 2});
     CHECK(s.applyConstantRecord(14 + bank, data));
-    CHECK(s.constDirtyRanges[bank].minDirtyReg == 1 && s.constDirtyRanges[bank].maxDirtyReg == caps[bank]);
-    CHECK(std::memcmp(static_cast<const std::byte*>(files[bank]) + width, data.data() + 8, 2 * width) == 0);
+    CHECK(s.constDirtyRanges[bank].minDirtyReg == 1 &&
+          s.constDirtyRanges[bank].maxDirtyReg == caps[bank]);
+    CHECK(std::memcmp(static_cast<const std::byte*>(files[bank]) + width, data.data() + 8,
+                      2 * width) == 0);
     put(data, 0, D9CCommandChunkWireSetConst{caps[bank] - 1, 2});
     CHECK(!s.applyConstantRecord(14 + bank, data));
-    data.pop_back(); CHECK(!s.applyConstantRecord(14 + bank, data));
+    data.pop_back();
+    CHECK(!s.applyConstantRecord(14 + bank, data));
   }
   CHECK(!s.applyConstantRecord(20, {}));
 }
@@ -199,11 +226,11 @@ void transitions() {
   Payload snapshot(1, D9CCommandChunkWireRenderState{57, 11});
   clean(s);
   CHECK(s.applySparseSections(snapshot.bytes, handles, true) && !dirty(s, D::StencilRef));
-  CHECK(s.samplerStates[0][1] == 1); // absent state is not reset
+  CHECK(s.samplerStates[0][1] == 1);  // absent state is not reset
   Payload changedSnapshot(1, D9CCommandChunkWireRenderState{57, 33});
-  CHECK(s.applySparseSections(changedSnapshot.bytes, handles, true) &&
-        dirty(s, D::StencilRef) && s.renderStates[57] == 33);
-  CHECK(s.samplerStates[0][1] == 1); // absent state is not reset
+  CHECK(s.applySparseSections(changedSnapshot.bytes, handles, true) && dirty(s, D::StencilRef) &&
+        s.renderStates[57] == 33);
+  CHECK(s.samplerStates[0][1] == 1);  // absent state is not reset
   apply(s, 1, D9CCommandChunkWireRenderState{57, 11}, D::StencilRef);
   clean(s);
   apply(s, 1, D9CCommandChunkWireRenderState{27, 1}, D::Pipeline);
@@ -228,7 +255,8 @@ void transitions() {
   CHECK(effectiveDrawDirtyMask(s.stateDirty, s.encoderDirty) == kAllEncoderDirtyBits);
   CHECK(s.checkActivePassRawHazard(0) && s.checkActivePassRawHazard(100));
   CHECK(!s.checkActivePassRawHazard(101));
-  s.onRenderPassClosed(); CHECK(!s.checkActivePassRawHazard(77));
+  s.onRenderPassClosed();
+  CHECK(!s.checkActivePassRawHazard(77));
   auto& p = s.pendingClear;
   PendingClearEligibilityInput input{0, false, false, true, 1, 7, false, true};
   D9CCommandChunkWireClear clear{1, 0xaabbccdd, 0.5f, 7, 0, 0};
@@ -240,17 +268,22 @@ void transitions() {
   CHECK(p.coalesce(input, clear, s.renderTargets, s.depthStencil));
   CHECK(p.aspects == 7 && p.stencil == 7);
   CHECK(!p.canCoalesce(input, s.renderTargets, handles[1]));
-  input.activePassOpen = true; CHECK(!p.canCoalesce(input, s.renderTargets, s.depthStencil));
-  input.activePassOpen = false; input.rectCount = 1;
+  input.activePassOpen = true;
   CHECK(!p.canCoalesce(input, s.renderTargets, s.depthStencil));
-  for (auto reason : {PendingClearFlushReason::RenderTargetSwitch, PendingClearFlushReason::Barrier,
-      PendingClearFlushReason::SurfaceOp, PendingClearFlushReason::Readback,
-      PendingClearFlushReason::Present, PendingClearFlushReason::IncompatiblePartialClear,
-      PendingClearFlushReason::ChunkEnd}) CHECK(p.mustFlushBefore(reason));
+  input.activePassOpen = false;
+  input.rectCount = 1;
+  CHECK(!p.canCoalesce(input, s.renderTargets, s.depthStencil));
+  for (auto reason :
+       {PendingClearFlushReason::RenderTargetSwitch, PendingClearFlushReason::Barrier,
+        PendingClearFlushReason::SurfaceOp, PendingClearFlushReason::Readback,
+        PendingClearFlushReason::Present, PendingClearFlushReason::IncompatiblePartialClear,
+        PendingClearFlushReason::ChunkEnd})
+    CHECK(p.mustFlushBefore(reason));
   CHECK(!p.mustFlushBefore(PendingClearFlushReason::CompatibleClear));
   CHECK(!p.mustFlushBefore(PendingClearFlushReason::CompatibleDraw));
   CHECK(!p.mustFlushBefore(PendingClearFlushReason::ChunkEnd, false));
-  s.reset(); CHECK(!s.pendingClear.aspects && !s.passOpen && s.renderStates[57] == 0);
+  s.reset();
+  CHECK(!s.pendingClear.aspects && !s.passOpen && s.renderStates[57] == 0);
 }
 void malformed() {
   DirectEncodeState s;
@@ -279,7 +312,9 @@ void malformed() {
   auto multi = original;
   multi.resize(112);
   D9CCommandChunkWireDrawHeader header{};
-  header.sectionCount = 2; header.sectionTableOffset = 56; header.sectionPayloadOffset = 88;
+  header.sectionCount = 2;
+  header.sectionTableOffset = 56;
+  header.sectionPayloadOffset = 88;
   put(multi, 0, header);
   put(multi, 56, D9CCommandChunkWireSectionDesc{1, 8, 1, 88, 8});
   put(multi, 72, D9CCommandChunkWireSectionDesc{2, 16, 1, 96, 16});
@@ -289,8 +324,13 @@ void malformed() {
   CHECK(!s.applySparseSections(multi, handles, false));
   CHECK(s.renderStates[57] == 0 && s.stateDirty == DirectDirtyMask::None);
 }
-} // namespace
+}  // namespace
 int main() {
-  defaults(); sections(); constants(); transitions(); malformed();
-  std::puts("Direct wire state specs passed (all 25 sections, 6 constant banks, zero warm allocations).");
+  defaults();
+  sections();
+  constants();
+  transitions();
+  malformed();
+  std::puts(
+      "Direct wire state specs passed (all 25 sections, 6 constant banks, zero warm allocations).");
 }

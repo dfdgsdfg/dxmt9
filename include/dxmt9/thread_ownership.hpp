@@ -77,7 +77,7 @@ struct DeferThreadOwnership {};
 inline constexpr DeferThreadOwnership deferThreadOwnership{};
 
 class ThreadOwnershipToken {
- public:
+public:
   // Shape (a): binds to the constructing thread.
   ThreadOwnershipToken() noexcept { bindToCurrentThread(); }
   // Shape (b): starts unowned. An unowned token accepts every thread, so a
@@ -90,8 +90,7 @@ class ThreadOwnershipToken {
   // Claim ownership for the calling thread (shape (b) acquisition point).
   void bindToCurrentThread() noexcept {
 #ifndef NDEBUG
-    owner_.store(detail::currentThreadOwnershipIdentity(),
-                 std::memory_order_relaxed);
+    owner_.store(detail::currentThreadOwnershipIdentity(), std::memory_order_relaxed);
 #endif
   }
 
@@ -105,8 +104,7 @@ class ThreadOwnershipToken {
   bool ownedByCurrentThread() const noexcept {
 #ifndef NDEBUG
     const void* const owner = owner_.load(std::memory_order_relaxed);
-    return owner == nullptr ||
-           owner == detail::currentThreadOwnershipIdentity();
+    return owner == nullptr || owner == detail::currentThreadOwnershipIdentity();
 #else
     return true;
 #endif
@@ -124,8 +122,7 @@ class ThreadOwnershipToken {
 #ifndef NDEBUG
     const void* const self = detail::currentThreadOwnershipIdentity();
     const void* expected = nullptr;
-    if (owner_.compare_exchange_strong(expected, self,
-                                       std::memory_order_relaxed)) {
+    if (owner_.compare_exchange_strong(expected, self, std::memory_order_relaxed)) {
       return true;
     }
     return expected == self;
@@ -134,7 +131,7 @@ class ThreadOwnershipToken {
 #endif
   }
 
- private:
+private:
 #ifndef NDEBUG
   // Atomic because a rebindable token is legitimately written by one thread
   // and read by another (the shape-(c) exception); a plain member would make
@@ -153,8 +150,7 @@ class ThreadOwnershipToken {
 
 // Shape (d): the first checking thread becomes the owner; later checks
 // assert it. See ThreadOwnershipToken::bindOrOwnedByCurrentThread.
-#define DXMT_ASSERT_OWNED_OR_BIND(token) \
-  DXMT_ASSERT((token).bindOrOwnedByCurrentThread())
+#define DXMT_ASSERT_OWNED_OR_BIND(token) DXMT_ASSERT((token).bindOrOwnedByCurrentThread())
 
 // R-BACK-43.5 shape (c) — owner OR a documented lock holder. `lockedWitness`
 // must be an expression that actually observes the lock (e.g.

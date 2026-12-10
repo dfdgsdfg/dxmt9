@@ -33,19 +33,17 @@ std::uint64_t load(const std::atomic<std::uint64_t>& value) {
 }  // namespace detail
 
 using detail::Counters;
-using detail::PercentileRing;
 using detail::counters;
 using detail::load;
+using detail::PercentileRing;
 
 namespace {
 
-thread_local D3D9SnapshotUniformBuildContext
-    gD3D9SnapshotUniformBuildContext =
-        D3D9SnapshotUniformBuildContext::None;
+thread_local D3D9SnapshotUniformBuildContext gD3D9SnapshotUniformBuildContext =
+    D3D9SnapshotUniformBuildContext::None;
 
 bool inD3D9SnapshotUniformBuildBatchMissContext() noexcept {
-  return gD3D9SnapshotUniformBuildContext ==
-      D3D9SnapshotUniformBuildContext::BatchMiss;
+  return gD3D9SnapshotUniformBuildContext == D3D9SnapshotUniformBuildContext::BatchMiss;
 }
 
 bool enabledFlag() {
@@ -197,15 +195,13 @@ void add(std::atomic<std::uint64_t>& counter, std::uint64_t value = 1) {
 
 // Call only after one outer enabled() decision. Diagnostic batch recorders use
 // this to avoid repeating the runtime gate and issuing zero-valued atomics.
-void addEnabledNonZero(std::atomic<std::uint64_t>& counter,
-                       std::uint64_t value) {
+void addEnabledNonZero(std::atomic<std::uint64_t>& counter, std::uint64_t value) {
   if (value != 0) {
     counter.fetch_add(value, std::memory_order_relaxed);
   }
 }
 
-void addBatchMissUniformBuild(std::atomic<std::uint64_t>& counter,
-                              std::uint64_t value = 1) {
+void addBatchMissUniformBuild(std::atomic<std::uint64_t>& counter, std::uint64_t value = 1) {
   if (!inD3D9SnapshotUniformBuildBatchMissContext()) {
     return;
   }
@@ -228,8 +224,7 @@ void updateMin(std::atomic<std::uint64_t>& counter, std::uint64_t value) {
   }
   auto current = counter.load(std::memory_order_relaxed);
   while ((current == 0 || current > value) &&
-         !counter.compare_exchange_weak(current, value,
-                                        std::memory_order_relaxed)) {
+         !counter.compare_exchange_weak(current, value, std::memory_order_relaxed)) {
   }
 }
 
@@ -237,12 +232,12 @@ void sampleProcessMemory() {
   observations::DiagnosticContext sample;
   task_vm_info_data_t taskInfo{};
   mach_msg_type_number_t taskInfoCount = TASK_VM_INFO_COUNT;
-  if (task_info(mach_task_self(), TASK_VM_INFO,
-                reinterpret_cast<task_info_t>(&taskInfo),
+  if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&taskInfo),
                 &taskInfoCount) != KERN_SUCCESS) {
     add(counters().processMemoryQueryFailures);
     sample.timestamp = sample.generation ? tracing::now_ns() : 0;
-    observations::value(observations::Source::ProcessMemory, "sample_status", 0, "bool:sample-failed", sample);
+    observations::value(observations::Source::ProcessMemory, "sample_status", 0,
+                        "bool:sample-failed", sample);
     return;
   }
   // task_info is versioned: never report fields beyond the returned word
@@ -250,7 +245,8 @@ void sampleProcessMemory() {
   if (taskInfoCount < TASK_VM_INFO_COUNT) {
     add(counters().processMemoryQueryFailures);
     sample.timestamp = sample.generation ? tracing::now_ns() : 0;
-    observations::value(observations::Source::ProcessMemory, "sample_status", 0, "bool:sample-failed", sample);
+    observations::value(observations::Source::ProcessMemory, "sample_status", 0,
+                        "bool:sample-failed", sample);
     return;
   }
 
@@ -261,16 +257,17 @@ void sampleProcessMemory() {
     mach_vm_size_t size = 0;
     vm_region_submap_info_data_64_t region{};
     mach_msg_type_number_t regionCount = VM_REGION_SUBMAP_INFO_COUNT_64;
-    const auto result = mach_vm_region_recurse(
-        mach_task_self(), &address, &size, &depth,
-        reinterpret_cast<vm_region_recurse_info_t>(&region), &regionCount);
+    const auto result =
+        mach_vm_region_recurse(mach_task_self(), &address, &size, &depth,
+                               reinterpret_cast<vm_region_recurse_info_t>(&region), &regionCount);
     if (result == KERN_INVALID_ADDRESS) {
       break;
     }
     if (result != KERN_SUCCESS || size == 0) {
       add(counters().processMemoryQueryFailures);
       sample.timestamp = sample.generation ? tracing::now_ns() : 0;
-      observations::value(observations::Source::ProcessMemory, "sample_status", 0, "bool:sample-failed", sample);
+      observations::value(observations::Source::ProcessMemory, "sample_status", 0,
+                          "bool:sample-failed", sample);
       return;
     }
     if (region.is_submap) {
@@ -280,13 +277,14 @@ void sampleProcessMemory() {
     const auto begin = static_cast<std::uint64_t>(address);
     const auto extent = static_cast<std::uint64_t>(size);
     const auto end = extent > std::numeric_limits<std::uint64_t>::max() - begin
-        ? std::numeric_limits<std::uint64_t>::max()
-        : begin + extent;
+                         ? std::numeric_limits<std::uint64_t>::max()
+                         : begin + extent;
     low4 = addLowAddressMappedInterval(low4, begin, end);
     if (!low4.valid || end <= begin) {
       add(counters().processMemoryQueryFailures);
       sample.timestamp = sample.generation ? tracing::now_ns() : 0;
-      observations::value(observations::Source::ProcessMemory, "sample_status", 0, "bool:sample-failed", sample);
+      observations::value(observations::Source::ProcessMemory, "sample_status", 0,
+                          "bool:sample-failed", sample);
       return;
     }
     address = static_cast<mach_vm_address_t>(end);
@@ -295,35 +293,36 @@ void sampleProcessMemory() {
   if (!low4.valid) {
     add(counters().processMemoryQueryFailures);
     sample.timestamp = sample.generation ? tracing::now_ns() : 0;
-    observations::value(observations::Source::ProcessMemory, "sample_status", 0, "bool:sample-failed", sample);
+    observations::value(observations::Source::ProcessMemory, "sample_status", 0,
+                        "bool:sample-failed", sample);
     return;
   }
 
   auto& c = counters();
   add(c.processMemorySamples);
-  c.processMemoryRssBytes.store(taskInfo.resident_size,
-                                std::memory_order_relaxed);
+  c.processMemoryRssBytes.store(taskInfo.resident_size, std::memory_order_relaxed);
   updateMax(c.processMemoryRssPeakBytes, taskInfo.resident_size);
-  c.processMemoryVmBytes.store(taskInfo.virtual_size,
-                               std::memory_order_relaxed);
+  c.processMemoryVmBytes.store(taskInfo.virtual_size, std::memory_order_relaxed);
   updateMax(c.processMemoryVmPeakBytes, taskInfo.virtual_size);
-  c.processMemoryPhysicalFootprintBytes.store(taskInfo.phys_footprint,
-                                              std::memory_order_relaxed);
-  updateMax(c.processMemoryPhysicalFootprintPeakBytes,
-            taskInfo.phys_footprint);
-  c.processMemoryLow4MappedBytes.store(low4.mappedBytes,
-                                       std::memory_order_relaxed);
+  c.processMemoryPhysicalFootprintBytes.store(taskInfo.phys_footprint, std::memory_order_relaxed);
+  updateMax(c.processMemoryPhysicalFootprintPeakBytes, taskInfo.phys_footprint);
+  c.processMemoryLow4MappedBytes.store(low4.mappedBytes, std::memory_order_relaxed);
   updateMax(c.processMemoryLow4MappedPeakBytes, low4.mappedBytes);
-  c.processMemoryLow4LargestGapBytes.store(low4.largestGapBytes,
-                                           std::memory_order_relaxed);
+  c.processMemoryLow4LargestGapBytes.store(low4.largestGapBytes, std::memory_order_relaxed);
   updateMin(c.processMemoryLow4LargestGapMinBytes, low4.largestGapBytes);
   sample.timestamp = sample.generation ? tracing::now_ns() : 0;
-  observations::value(observations::Source::ProcessMemory, "sample_status", 1, "bool:sample-valid", sample);
-  observations::value(observations::Source::ProcessMemory, "rss", taskInfo.resident_size, "bytes:sample", sample);
-  observations::value(observations::Source::ProcessMemory, "vm", taskInfo.virtual_size, "bytes:sample", sample);
-  observations::value(observations::Source::ProcessMemory, "physical_footprint", taskInfo.phys_footprint, "bytes:sample", sample);
-  observations::value(observations::Source::ProcessMemory, "low4_mapped", low4.mappedBytes, "bytes:sample", sample);
-  observations::value(observations::Source::ProcessMemory, "low4_largest_gap", low4.largestGapBytes, "bytes:sample", sample);
+  observations::value(observations::Source::ProcessMemory, "sample_status", 1, "bool:sample-valid",
+                      sample);
+  observations::value(observations::Source::ProcessMemory, "rss", taskInfo.resident_size,
+                      "bytes:sample", sample);
+  observations::value(observations::Source::ProcessMemory, "vm", taskInfo.virtual_size,
+                      "bytes:sample", sample);
+  observations::value(observations::Source::ProcessMemory, "physical_footprint",
+                      taskInfo.phys_footprint, "bytes:sample", sample);
+  observations::value(observations::Source::ProcessMemory, "low4_mapped", low4.mappedBytes,
+                      "bytes:sample", sample);
+  observations::value(observations::Source::ProcessMemory, "low4_largest_gap", low4.largestGapBytes,
+                      "bytes:sample", sample);
 }
 void store(std::atomic<std::uint64_t>& counter, std::uint64_t value) {
   if (!enabled()) {
@@ -363,39 +362,38 @@ void countCompatibilityDrawBatchPublished(std::uint64_t draws) {
   updateMax(counters().compatDrawBatchMaxDraws, draws);
 }
 
-void countCompatibilityDrawBatchDecision(
-    core::CompatibilityDrawBatchAdmission admission,
-    core::CompatibilityDrawBatchCut cut) {
+void countCompatibilityDrawBatchDecision(core::CompatibilityDrawBatchAdmission admission,
+                                         core::CompatibilityDrawBatchCut cut) {
   if (!enabled()) return;
   switch (admission) {
-  case core::CompatibilityDrawBatchAdmission::Start:
-    add(counters().compatDrawBatchStarts);
-    break;
-  case core::CompatibilityDrawBatchAdmission::Extend:
-    add(counters().compatDrawBatchExtends);
-    break;
-  case core::CompatibilityDrawBatchAdmission::FlushAndStart:
-    add(counters().compatDrawBatchStarts);
-    break;
-  case core::CompatibilityDrawBatchAdmission::Unbatchable:
-    add(counters().compatDrawBatchUnbatchedDraws);
-    break;
-  case core::CompatibilityDrawBatchAdmission::Count:
-    break;
+    case core::CompatibilityDrawBatchAdmission::Start:
+      add(counters().compatDrawBatchStarts);
+      break;
+    case core::CompatibilityDrawBatchAdmission::Extend:
+      add(counters().compatDrawBatchExtends);
+      break;
+    case core::CompatibilityDrawBatchAdmission::FlushAndStart:
+      add(counters().compatDrawBatchStarts);
+      break;
+    case core::CompatibilityDrawBatchAdmission::Unbatchable:
+      add(counters().compatDrawBatchUnbatchedDraws);
+      break;
+    case core::CompatibilityDrawBatchAdmission::Count:
+      break;
   }
   switch (cut) {
-  case core::CompatibilityDrawBatchCut::Identity:
-    add(counters().compatDrawBatchCutIdentity);
-    break;
-  case core::CompatibilityDrawBatchCut::Capacity:
-    add(counters().compatDrawBatchCutCapacity);
-    break;
-  case core::CompatibilityDrawBatchCut::Unbatchable:
-    add(counters().compatDrawBatchCutUnbatchable);
-    break;
-  case core::CompatibilityDrawBatchCut::None:
-  case core::CompatibilityDrawBatchCut::Count:
-    break;
+    case core::CompatibilityDrawBatchCut::Identity:
+      add(counters().compatDrawBatchCutIdentity);
+      break;
+    case core::CompatibilityDrawBatchCut::Capacity:
+      add(counters().compatDrawBatchCutCapacity);
+      break;
+    case core::CompatibilityDrawBatchCut::Unbatchable:
+      add(counters().compatDrawBatchCutUnbatchable);
+      break;
+    case core::CompatibilityDrawBatchCut::None:
+    case core::CompatibilityDrawBatchCut::Count:
+      break;
   }
 }
 
@@ -522,23 +520,19 @@ void recordPsoCacheFinalInsertion() noexcept {
   counters().psoCacheFinalInsertions.fetch_add(1, std::memory_order_relaxed);
 }
 
-void recordPsoCacheSourceGeneration(bool success,
-                                    std::uint64_t sourceBytes) noexcept {
+void recordPsoCacheSourceGeneration(bool success, std::uint64_t sourceBytes) noexcept {
   if (!psoCacheDiagnosticsEnabled()) {
     return;
   }
   auto& c = counters();
   c.psoCacheSourceGenerationAttempts.fetch_add(1, std::memory_order_relaxed);
   if (success) {
-    c.psoCacheSourceGenerationSuccess.fetch_add(1,
-                                                std::memory_order_relaxed);
+    c.psoCacheSourceGenerationSuccess.fetch_add(1, std::memory_order_relaxed);
   } else {
-    c.psoCacheSourceGenerationFailure.fetch_add(1,
-                                                std::memory_order_relaxed);
+    c.psoCacheSourceGenerationFailure.fetch_add(1, std::memory_order_relaxed);
   }
   if (sourceBytes != 0) {
-    c.psoCacheSourceGenerationBytes.fetch_add(sourceBytes,
-                                              std::memory_order_relaxed);
+    c.psoCacheSourceGenerationBytes.fetch_add(sourceBytes, std::memory_order_relaxed);
   }
 }
 
@@ -554,16 +548,14 @@ void recordPsoCacheSourceLibraryLookup(bool hit, bool insertion) noexcept {
     c.psoCacheSourceLibraryMisses.fetch_add(1, std::memory_order_relaxed);
   }
   if (insertion) {
-    c.psoCacheSourceLibraryInsertions.fetch_add(1,
-                                                std::memory_order_relaxed);
+    c.psoCacheSourceLibraryInsertions.fetch_add(1, std::memory_order_relaxed);
   }
 }
 void recordPsoCacheDiagnosticTrackerOverflow() noexcept {
   if (!psoCacheDiagnosticsEnabled()) {
     return;
   }
-  counters().psoCacheDiagnosticTrackerOverflow.fetch_add(
-      1, std::memory_order_relaxed);
+  counters().psoCacheDiagnosticTrackerOverflow.fetch_add(1, std::memory_order_relaxed);
 }
 
 void recordPsoCacheDistinctKeyAxis(PsoCacheKeyAxis axis) noexcept {
@@ -625,8 +617,7 @@ void recordPsoCacheDistinctKeyAxis(PsoCacheKeyAxis axis) noexcept {
   counter->fetch_add(1, std::memory_order_relaxed);
 }
 
-void recordPsoBackendDistinctIdentityAxis(
-    PsoBackendIdentityAxis axis) noexcept {
+void recordPsoBackendDistinctIdentityAxis(PsoBackendIdentityAxis axis) noexcept {
   if (!psoCacheDiagnosticsEnabled()) {
     return;
   }
@@ -714,12 +705,10 @@ void countD3D9DrawStateCacheLookup(bool hit, bool includeIndexBuffer) {
   auto& c = counters();
   if (hit) {
     add(c.d3d9DrawStateCacheHits);
-    add(includeIndexBuffer ? c.d3d9DrawStateCacheHitWithIndex
-                           : c.d3d9DrawStateCacheHitNoIndex);
+    add(includeIndexBuffer ? c.d3d9DrawStateCacheHitWithIndex : c.d3d9DrawStateCacheHitNoIndex);
   } else {
     add(c.d3d9DrawStateCacheMisses);
-    add(includeIndexBuffer ? c.d3d9DrawStateCacheMissWithIndex
-                           : c.d3d9DrawStateCacheMissNoIndex);
+    add(includeIndexBuffer ? c.d3d9DrawStateCacheMissWithIndex : c.d3d9DrawStateCacheMissNoIndex);
   }
 }
 
@@ -738,8 +727,7 @@ void countD3D9DrawStateCacheDirectLookup(bool hit, bool includeIndexBuffer) {
 
 void countD3D9DrawStateCacheBatchLookup(bool hit) {
   auto& c = counters();
-  add(hit ? c.d3d9DrawStateCacheBatchHits
-          : c.d3d9DrawStateCacheBatchMisses);
+  add(hit ? c.d3d9DrawStateCacheBatchHits : c.d3d9DrawStateCacheBatchMisses);
 }
 
 void countD3D9DrawStateCacheUniformRefresh() {
@@ -774,22 +762,17 @@ void countD3D9DrawStateCacheBatchMissReason(std::uint32_t reasonMask) {
   };
 
   includeIf(DrawStateInvalidationRenderState, CategoryRenderState);
-  includeIf(DrawStateInvalidationTexture | DrawStateInvalidationTextureLod,
-            CategoryTexture);
+  includeIf(DrawStateInvalidationTexture | DrawStateInvalidationTextureLod, CategoryTexture);
   includeIf(DrawStateInvalidationFvfVdecl, CategoryFvfVdecl);
   includeIf(DrawStateInvalidationShader, CategoryShader);
   includeIf(DrawStateInvalidationRenderTargetDepth, CategoryRtDepth);
   includeIf(DrawStateInvalidationViewportScissor, CategoryViewportScissor);
-  includeIf(DrawStateInvalidationTextureStageSampler |
-                DrawStateInvalidationTextureStageState |
+  includeIf(DrawStateInvalidationTextureStageSampler | DrawStateInvalidationTextureStageState |
                 DrawStateInvalidationSamplerState,
             CategoryTssSampler);
-  includeIf(DrawStateInvalidationFfpState | DrawStateInvalidationClipPlane,
-            CategoryFfpClip);
-  includeIf(DrawStateInvalidationMutableState |
-                DrawStateInvalidationStateBlock |
-                DrawStateInvalidationReset |
-                DrawStateInvalidationSwapChain |
+  includeIf(DrawStateInvalidationFfpState | DrawStateInvalidationClipPlane, CategoryFfpClip);
+  includeIf(DrawStateInvalidationMutableState | DrawStateInvalidationStateBlock |
+                DrawStateInvalidationReset | DrawStateInvalidationSwapChain |
                 DrawStateInvalidationStreamFrequency,
             CategoryBroad);
 
@@ -803,24 +786,15 @@ void countD3D9DrawStateCacheBatchMissReason(std::uint32_t reasonMask) {
       add(counter);
     }
   };
-  addIfCategory(CategoryRenderState,
-                c.d3d9DrawStateCacheBatchMissReasonHasRenderState);
-  addIfCategory(CategoryTexture,
-                c.d3d9DrawStateCacheBatchMissReasonHasTexture);
-  addIfCategory(CategoryFvfVdecl,
-                c.d3d9DrawStateCacheBatchMissReasonHasFvfVdecl);
-  addIfCategory(CategoryShader,
-                c.d3d9DrawStateCacheBatchMissReasonHasShader);
-  addIfCategory(CategoryRtDepth,
-                c.d3d9DrawStateCacheBatchMissReasonHasRtDepth);
-  addIfCategory(CategoryViewportScissor,
-                c.d3d9DrawStateCacheBatchMissReasonHasViewportScissor);
-  addIfCategory(CategoryTssSampler,
-                c.d3d9DrawStateCacheBatchMissReasonHasTssSampler);
-  addIfCategory(CategoryFfpClip,
-                c.d3d9DrawStateCacheBatchMissReasonHasFfpClip);
-  addIfCategory(CategoryBroad,
-                c.d3d9DrawStateCacheBatchMissReasonHasBroad);
+  addIfCategory(CategoryRenderState, c.d3d9DrawStateCacheBatchMissReasonHasRenderState);
+  addIfCategory(CategoryTexture, c.d3d9DrawStateCacheBatchMissReasonHasTexture);
+  addIfCategory(CategoryFvfVdecl, c.d3d9DrawStateCacheBatchMissReasonHasFvfVdecl);
+  addIfCategory(CategoryShader, c.d3d9DrawStateCacheBatchMissReasonHasShader);
+  addIfCategory(CategoryRtDepth, c.d3d9DrawStateCacheBatchMissReasonHasRtDepth);
+  addIfCategory(CategoryViewportScissor, c.d3d9DrawStateCacheBatchMissReasonHasViewportScissor);
+  addIfCategory(CategoryTssSampler, c.d3d9DrawStateCacheBatchMissReasonHasTssSampler);
+  addIfCategory(CategoryFfpClip, c.d3d9DrawStateCacheBatchMissReasonHasFfpClip);
+  addIfCategory(CategoryBroad, c.d3d9DrawStateCacheBatchMissReasonHasBroad);
   const auto addIfAllCategories = [&](std::uint32_t mask, auto& counter) {
     if ((categories & mask) == mask) {
       add(counter);
@@ -842,9 +816,8 @@ void countD3D9DrawStateCacheBatchMissReason(std::uint32_t reasonMask) {
                      c.d3d9DrawStateCacheBatchMissReasonHasTextureFvfVdeclTssSampler);
   addIfAllCategories(CategoryShader | CategoryFvfVdecl | CategoryTssSampler,
                      c.d3d9DrawStateCacheBatchMissReasonHasShaderFvfVdeclTssSampler);
-  addIfAllCategories(
-      CategoryTexture | CategoryShader | CategoryFvfVdecl | CategoryTssSampler,
-      c.d3d9DrawStateCacheBatchMissReasonHasTextureShaderFvfVdeclTssSampler);
+  addIfAllCategories(CategoryTexture | CategoryShader | CategoryFvfVdecl | CategoryTssSampler,
+                     c.d3d9DrawStateCacheBatchMissReasonHasTextureShaderFvfVdeclTssSampler);
 
   const auto countBits = [](std::uint32_t value) {
     std::uint32_t count = 0;
@@ -869,41 +842,40 @@ void countD3D9DrawStateCacheBatchMissReason(std::uint32_t reasonMask) {
   }
 
   switch (categories) {
-  case CategoryRenderState:
-    add(c.d3d9DrawStateCacheBatchMissReasonSingleRenderState);
-    break;
-  case CategoryTexture:
-    add(c.d3d9DrawStateCacheBatchMissReasonSingleTexture);
-    break;
-  case CategoryFvfVdecl:
-    add(c.d3d9DrawStateCacheBatchMissReasonSingleFvfVdecl);
-    break;
-  case CategoryShader:
-    add(c.d3d9DrawStateCacheBatchMissReasonSingleShader);
-    break;
-  case CategoryRtDepth:
-    add(c.d3d9DrawStateCacheBatchMissReasonSingleRtDepth);
-    break;
-  case CategoryViewportScissor:
-    add(c.d3d9DrawStateCacheBatchMissReasonSingleViewportScissor);
-    break;
-  case CategoryTssSampler:
-    add(c.d3d9DrawStateCacheBatchMissReasonSingleTssSampler);
-    break;
-  case CategoryFfpClip:
-    add(c.d3d9DrawStateCacheBatchMissReasonSingleFfpClip);
-    break;
-  case CategoryBroad:
-    add(c.d3d9DrawStateCacheBatchMissReasonSingleBroad);
-    break;
-  default:
-    add(c.d3d9DrawStateCacheBatchMissReasonUnknown);
-    break;
+    case CategoryRenderState:
+      add(c.d3d9DrawStateCacheBatchMissReasonSingleRenderState);
+      break;
+    case CategoryTexture:
+      add(c.d3d9DrawStateCacheBatchMissReasonSingleTexture);
+      break;
+    case CategoryFvfVdecl:
+      add(c.d3d9DrawStateCacheBatchMissReasonSingleFvfVdecl);
+      break;
+    case CategoryShader:
+      add(c.d3d9DrawStateCacheBatchMissReasonSingleShader);
+      break;
+    case CategoryRtDepth:
+      add(c.d3d9DrawStateCacheBatchMissReasonSingleRtDepth);
+      break;
+    case CategoryViewportScissor:
+      add(c.d3d9DrawStateCacheBatchMissReasonSingleViewportScissor);
+      break;
+    case CategoryTssSampler:
+      add(c.d3d9DrawStateCacheBatchMissReasonSingleTssSampler);
+      break;
+    case CategoryFfpClip:
+      add(c.d3d9DrawStateCacheBatchMissReasonSingleFfpClip);
+      break;
+    case CategoryBroad:
+      add(c.d3d9DrawStateCacheBatchMissReasonSingleBroad);
+      break;
+    default:
+      add(c.d3d9DrawStateCacheBatchMissReasonUnknown);
+      break;
   }
 }
 
-void countD3D9SnapshotCacheBatchMissSemanticReuseProbe(bool hit,
-                                                       std::uint32_t distance) {
+void countD3D9SnapshotCacheBatchMissSemanticReuseProbe(bool hit, std::uint32_t distance) {
   auto& c = counters();
   add(c.d3d9SnapshotCacheBatchMissSemanticReuseProbeSamples);
   if (!hit) {
@@ -923,10 +895,10 @@ void countD3D9SnapshotCacheBatchMissSemanticReuseProbe(bool hit,
   }
 }
 
-void countD3D9SnapshotCacheBatchMissSemanticObservation(
-    bool sameSemantic, bool shaderLayoutChanged,
-    bool uniformGenerationChanged, bool uniformPayloadChanged,
-    bool resourceIdentityChanged) {
+void countD3D9SnapshotCacheBatchMissSemanticObservation(bool sameSemantic, bool shaderLayoutChanged,
+                                                        bool uniformGenerationChanged,
+                                                        bool uniformPayloadChanged,
+                                                        bool resourceIdentityChanged) {
   auto& c = counters();
   add(c.d3d9SnapshotCacheBatchMissSemanticObserverSamples);
   add(sameSemantic ? c.d3d9SnapshotCacheBatchMissSemanticObserverSame
@@ -945,10 +917,11 @@ void countD3D9SnapshotCacheBatchMissSemanticObservation(
   }
 }
 
-void countD3D9SnapshotCacheStateBlockEffectObservation(
-    bool sameCanonical, bool shaderLayoutChanged, bool keyChanged,
-    bool uniformGenerationChanged, bool uniformPayloadChanged,
-    bool resourceIdentityChanged) {
+void countD3D9SnapshotCacheStateBlockEffectObservation(bool sameCanonical, bool shaderLayoutChanged,
+                                                       bool keyChanged,
+                                                       bool uniformGenerationChanged,
+                                                       bool uniformPayloadChanged,
+                                                       bool resourceIdentityChanged) {
   auto& c = counters();
   add(c.d3d9SnapshotCacheStateBlockEffectObserverSamples);
   add(sameCanonical ? c.d3d9SnapshotCacheStateBlockEffectObserverSame
@@ -982,48 +955,32 @@ void countD3D9DrawStateCacheMissReason(std::uint32_t reasonMask) {
   };
   countIf(dxmt9::core::DrawStateInvalidationMutableState,
           c.d3d9DrawStateCacheMissAfterMutableState);
-  countIf(dxmt9::core::DrawStateInvalidationDrawPacket,
-          c.d3d9DrawStateCacheMissAfterDrawPacket);
-  countIf(dxmt9::core::DrawStateInvalidationRenderState,
-          c.d3d9DrawStateCacheMissAfterRenderState);
-  countIf(dxmt9::core::DrawStateInvalidationTexture,
-          c.d3d9DrawStateCacheMissAfterTexture);
-  countIf(dxmt9::core::DrawStateInvalidationStream |
-              dxmt9::core::DrawStateInvalidationStreamFrequency,
-          c.d3d9DrawStateCacheMissAfterStream);
-  countIf(dxmt9::core::DrawStateInvalidationIndexBuffer,
-          c.d3d9DrawStateCacheMissAfterIndexBuffer);
-  countIf(dxmt9::core::DrawStateInvalidationFvfVdecl,
-          c.d3d9DrawStateCacheMissAfterFvfVdecl);
-  countIf(dxmt9::core::DrawStateInvalidationShader,
-          c.d3d9DrawStateCacheMissAfterShader);
+  countIf(dxmt9::core::DrawStateInvalidationDrawPacket, c.d3d9DrawStateCacheMissAfterDrawPacket);
+  countIf(dxmt9::core::DrawStateInvalidationRenderState, c.d3d9DrawStateCacheMissAfterRenderState);
+  countIf(dxmt9::core::DrawStateInvalidationTexture, c.d3d9DrawStateCacheMissAfterTexture);
+  countIf(
+      dxmt9::core::DrawStateInvalidationStream | dxmt9::core::DrawStateInvalidationStreamFrequency,
+      c.d3d9DrawStateCacheMissAfterStream);
+  countIf(dxmt9::core::DrawStateInvalidationIndexBuffer, c.d3d9DrawStateCacheMissAfterIndexBuffer);
+  countIf(dxmt9::core::DrawStateInvalidationFvfVdecl, c.d3d9DrawStateCacheMissAfterFvfVdecl);
+  countIf(dxmt9::core::DrawStateInvalidationShader, c.d3d9DrawStateCacheMissAfterShader);
   countIf(dxmt9::core::DrawStateInvalidationRenderTargetDepth,
           c.d3d9DrawStateCacheMissAfterRenderTargetDepth);
   countIf(dxmt9::core::DrawStateInvalidationViewportScissor,
           c.d3d9DrawStateCacheMissAfterViewportScissor);
   countIf(dxmt9::core::DrawStateInvalidationTextureStageSampler,
           c.d3d9DrawStateCacheMissAfterTextureStageSampler);
-  countIf(dxmt9::core::DrawStateInvalidationFfpState,
-          c.d3d9DrawStateCacheMissAfterFfpState);
-  countIf(dxmt9::core::DrawStateInvalidationClipPlane,
-          c.d3d9DrawStateCacheMissAfterClipPlane);
-  countIf(dxmt9::core::DrawStateInvalidationStateBlock,
-          c.d3d9DrawStateCacheMissAfterStateBlock);
-  countIf(dxmt9::core::DrawStateInvalidationReset,
-          c.d3d9DrawStateCacheMissAfterReset);
-  countIf(dxmt9::core::DrawStateInvalidationSwapChain,
-          c.d3d9DrawStateCacheMissAfterSwapChain);
-  countIf(dxmt9::core::DrawStateInvalidationTextureLod,
-          c.d3d9DrawStateCacheMissAfterTextureLod);
+  countIf(dxmt9::core::DrawStateInvalidationFfpState, c.d3d9DrawStateCacheMissAfterFfpState);
+  countIf(dxmt9::core::DrawStateInvalidationClipPlane, c.d3d9DrawStateCacheMissAfterClipPlane);
+  countIf(dxmt9::core::DrawStateInvalidationStateBlock, c.d3d9DrawStateCacheMissAfterStateBlock);
+  countIf(dxmt9::core::DrawStateInvalidationReset, c.d3d9DrawStateCacheMissAfterReset);
+  countIf(dxmt9::core::DrawStateInvalidationSwapChain, c.d3d9DrawStateCacheMissAfterSwapChain);
+  countIf(dxmt9::core::DrawStateInvalidationTextureLod, c.d3d9DrawStateCacheMissAfterTextureLod);
 }
 
-void countDrawCall(std::uint32_t primitiveType,
-                   std::uint32_t primitiveCount,
-                   std::uint64_t vertexCount,
-                   bool indexed,
-                   bool expandedIndexed,
-                   std::size_t userVertexBytes,
-                   std::size_t userIndexBytes) {
+void countDrawCall(std::uint32_t primitiveType, std::uint32_t primitiveCount,
+                   std::uint64_t vertexCount, bool indexed, bool expandedIndexed,
+                   std::size_t userVertexBytes, std::size_t userIndexBytes) {
   add(counters().drawCalls);
   if (indexed) {
     add(counters().drawIndexedCalls);
@@ -1038,16 +995,11 @@ void countDrawCall(std::uint32_t primitiveType,
   add(counters().drawUpIndexBytes, static_cast<std::uint64_t>(userIndexBytes));
 }
 
-void countBaseStateBind(std::uint32_t textureBinds,
-                        std::uint32_t samplerBinds,
-                        std::uint32_t vertexBufferBinds,
-                        std::uint32_t indexBufferBinds,
-                        std::uint32_t uniformBufferBinds,
-                        std::uint32_t pipelineBinds,
-                        std::uint32_t depthStateBinds,
-                        std::uint32_t viewportBinds,
-                        std::uint32_t scissorBinds,
-                        std::uint32_t rasterizerBinds) {
+void countBaseStateBind(std::uint32_t textureBinds, std::uint32_t samplerBinds,
+                        std::uint32_t vertexBufferBinds, std::uint32_t indexBufferBinds,
+                        std::uint32_t uniformBufferBinds, std::uint32_t pipelineBinds,
+                        std::uint32_t depthStateBinds, std::uint32_t viewportBinds,
+                        std::uint32_t scissorBinds, std::uint32_t rasterizerBinds) {
   if (!enabled()) return;
   auto& c = counters();
   addEnabledNonZero(c.bindTexture, textureBinds);
@@ -1062,20 +1014,16 @@ void countBaseStateBind(std::uint32_t textureBinds,
   addEnabledNonZero(c.bindRasterizer, rasterizerBinds);
 }
 
-void countBaseStateBindSkip(std::uint32_t textureBinds,
-                            std::uint32_t samplerBinds) {
+void countBaseStateBindSkip(std::uint32_t textureBinds, std::uint32_t samplerBinds) {
   if (!enabled()) return;
   auto& c = counters();
   addEnabledNonZero(c.bindTextureSkipped, textureBinds);
   addEnabledNonZero(c.bindSamplerSkipped, samplerBinds);
 }
 
-void countBaseStateBindSkipExtended(std::uint32_t vertexBufferBinds,
-                                    std::uint32_t indexBufferBinds,
-                                    std::uint32_t pipelineBinds,
-                                    std::uint32_t depthStateBinds,
-                                    std::uint32_t viewportBinds,
-                                    std::uint32_t scissorBinds,
+void countBaseStateBindSkipExtended(std::uint32_t vertexBufferBinds, std::uint32_t indexBufferBinds,
+                                    std::uint32_t pipelineBinds, std::uint32_t depthStateBinds,
+                                    std::uint32_t viewportBinds, std::uint32_t scissorBinds,
                                     std::uint32_t rasterizerBinds) {
   if (!enabled()) return;
   auto& c = counters();
@@ -1087,17 +1035,10 @@ void countBaseStateBindSkipExtended(std::uint32_t vertexBufferBinds,
   addEnabledNonZero(c.bindScissorSkipped, scissorBinds);
   addEnabledNonZero(c.bindRasterizerSkipped, rasterizerBinds);
 }
-void countDrawGeometryDiagnostics(bool fixedFunctionPath,
-                                  bool indexed,
-                                  bool index32,
-                                  bool direct,
-                                  bool up,
-                                  bool expanded,
-                                  bool nonZeroBaseVertex,
-                                  bool nonZeroStartIndex,
-                                  bool nonZeroStream0Offset,
-                                  std::uint32_t stream0Stride,
-                                  std::uint64_t vertexDeclHash) {
+void countDrawGeometryDiagnostics(bool fixedFunctionPath, bool indexed, bool index32, bool direct,
+                                  bool up, bool expanded, bool nonZeroBaseVertex,
+                                  bool nonZeroStartIndex, bool nonZeroStream0Offset,
+                                  std::uint32_t stream0Stride, std::uint64_t vertexDeclHash) {
   if (!enabled()) {
     return;
   }
@@ -1312,9 +1253,8 @@ void countD3D9SnapshotCacheBatchMissUniformNonConstHashReuse(bool reused) {
              : c.d3d9SnapshotCacheBatchMissUniformNonConstHashReuseMisses);
 }
 
-void countD3D9SnapshotCacheBatchMissUniformPayloadPath(
-    bool reusedFullPayload,
-    bool reusedNonConstantPayload) {
+void countD3D9SnapshotCacheBatchMissUniformPayloadPath(bool reusedFullPayload,
+                                                       bool reusedNonConstantPayload) {
   auto& c = counters();
   if (reusedFullPayload) {
     add(c.d3d9SnapshotCacheBatchMissUniformPayloadReuseFull);
@@ -1361,92 +1301,78 @@ void countD3D9SnapshotCacheBatchMissUniformPsConstHashMemoStore() {
 
 void countD3D9SnapshotUniformBuildCall() {
   add(counters().d3d9SnapshotUniformBuildCalls);
-  addBatchMissUniformBuild(
-      counters().d3d9SnapshotCacheBatchMissUniformBuildCalls);
+  addBatchMissUniformBuild(counters().d3d9SnapshotCacheBatchMissUniformBuildCalls);
 }
 
 void countD3D9SnapshotUniformBuildVsConstCopyCpuTime(std::uint64_t nanoseconds) {
   add(counters().d3d9SnapshotUniformBuildVsConstCopyCpuNs, nanoseconds);
-  addBatchMissUniformBuild(
-      counters().d3d9SnapshotCacheBatchMissUniformBuildVsConstCopyCpuNs,
-      nanoseconds);
+  addBatchMissUniformBuild(counters().d3d9SnapshotCacheBatchMissUniformBuildVsConstCopyCpuNs,
+                           nanoseconds);
 }
 
 void countD3D9SnapshotUniformBuildPsConstCopyCpuTime(std::uint64_t nanoseconds) {
   add(counters().d3d9SnapshotUniformBuildPsConstCopyCpuNs, nanoseconds);
-  addBatchMissUniformBuild(
-      counters().d3d9SnapshotCacheBatchMissUniformBuildPsConstCopyCpuNs,
-      nanoseconds);
+  addBatchMissUniformBuild(counters().d3d9SnapshotCacheBatchMissUniformBuildPsConstCopyCpuNs,
+                           nanoseconds);
 }
 
 void countD3D9SnapshotUniformBuildFfpMatrixCpuTime(std::uint64_t nanoseconds) {
   add(counters().d3d9SnapshotUniformBuildFfpMatrixCpuNs, nanoseconds);
-  addBatchMissUniformBuild(
-      counters().d3d9SnapshotCacheBatchMissUniformBuildFfpMatrixCpuNs,
-      nanoseconds);
+  addBatchMissUniformBuild(counters().d3d9SnapshotCacheBatchMissUniformBuildFfpMatrixCpuNs,
+                           nanoseconds);
 }
 
 void countD3D9SnapshotUniformBuildFfpMaterialLightCpuTime(std::uint64_t nanoseconds) {
   add(counters().d3d9SnapshotUniformBuildFfpMaterialLightCpuNs, nanoseconds);
-  addBatchMissUniformBuild(
-      counters().d3d9SnapshotCacheBatchMissUniformBuildFfpMaterialLightCpuNs,
-      nanoseconds);
+  addBatchMissUniformBuild(counters().d3d9SnapshotCacheBatchMissUniformBuildFfpMaterialLightCpuNs,
+                           nanoseconds);
 }
 
 void countD3D9SnapshotUniformBuildTextureTransformCpuTime(std::uint64_t nanoseconds) {
   add(counters().d3d9SnapshotUniformBuildTextureTransformCpuNs, nanoseconds);
-  addBatchMissUniformBuild(
-      counters().d3d9SnapshotCacheBatchMissUniformBuildTextureTransformCpuNs,
-      nanoseconds);
+  addBatchMissUniformBuild(counters().d3d9SnapshotCacheBatchMissUniformBuildTextureTransformCpuNs,
+                           nanoseconds);
 }
 
 void countD3D9SnapshotUniformBuildClipPlaneCpuTime(std::uint64_t nanoseconds) {
   add(counters().d3d9SnapshotUniformBuildClipPlaneCpuNs, nanoseconds);
-  addBatchMissUniformBuild(
-      counters().d3d9SnapshotCacheBatchMissUniformBuildClipPlaneCpuNs,
-      nanoseconds);
+  addBatchMissUniformBuild(counters().d3d9SnapshotCacheBatchMissUniformBuildClipPlaneCpuNs,
+                           nanoseconds);
 }
 
 void countD3D9SnapshotUniformBuildHashCpuTime(std::uint64_t nanoseconds) {
   add(counters().d3d9SnapshotUniformBuildHashCpuNs, nanoseconds);
-  addBatchMissUniformBuild(
-      counters().d3d9SnapshotCacheBatchMissUniformBuildHashCpuNs,
-      nanoseconds);
+  addBatchMissUniformBuild(counters().d3d9SnapshotCacheBatchMissUniformBuildHashCpuNs, nanoseconds);
 }
 
 void countD3D9SnapshotUniformBuildVsConstHashCpuTime(std::uint64_t nanoseconds) {
   add(counters().d3d9SnapshotUniformBuildVsConstHashCpuNs, nanoseconds);
-  addBatchMissUniformBuild(
-      counters().d3d9SnapshotCacheBatchMissUniformBuildVsConstHashCpuNs,
-      nanoseconds);
+  addBatchMissUniformBuild(counters().d3d9SnapshotCacheBatchMissUniformBuildVsConstHashCpuNs,
+                           nanoseconds);
 }
 
 void countD3D9SnapshotUniformBuildPsConstHashCpuTime(std::uint64_t nanoseconds) {
   add(counters().d3d9SnapshotUniformBuildPsConstHashCpuNs, nanoseconds);
-  addBatchMissUniformBuild(
-      counters().d3d9SnapshotCacheBatchMissUniformBuildPsConstHashCpuNs,
-      nanoseconds);
+  addBatchMissUniformBuild(counters().d3d9SnapshotCacheBatchMissUniformBuildPsConstHashCpuNs,
+                           nanoseconds);
 }
 
 void countD3D9SnapshotUniformBuildNonConstHashCpuTime(std::uint64_t nanoseconds) {
   add(counters().d3d9SnapshotUniformBuildNonConstHashCpuNs, nanoseconds);
-  addBatchMissUniformBuild(
-      counters().d3d9SnapshotCacheBatchMissUniformBuildNonConstHashCpuNs,
-      nanoseconds);
+  addBatchMissUniformBuild(counters().d3d9SnapshotCacheBatchMissUniformBuildNonConstHashCpuNs,
+                           nanoseconds);
 }
 
 void countD3D9SnapshotUniformBuildNonConstHashWorldViewProjCpuTime(std::uint64_t nanoseconds) {
   add(counters().d3d9SnapshotUniformBuildNonConstHashWorldViewProjCpuNs, nanoseconds);
   addBatchMissUniformBuild(
-      counters().d3d9SnapshotCacheBatchMissUniformBuildNonConstHashWorldViewProjCpuNs,
-      nanoseconds);
+      counters().d3d9SnapshotCacheBatchMissUniformBuildNonConstHashWorldViewProjCpuNs, nanoseconds);
 }
 
 void countD3D9SnapshotUniformBuildNonConstHashFfpWorldViewCpuTime(std::uint64_t nanoseconds) {
   add(counters().d3d9SnapshotUniformBuildNonConstHashFfpWorldViewCpuNs, nanoseconds);
   addBatchMissUniformBuild(
-      counters().d3d9SnapshotCacheBatchMissUniformBuildNonConstHashFfpWorldViewCpuNs,
-      nanoseconds);
+      counters().d3d9SnapshotCacheBatchMissUniformBuildNonConstHashFfpWorldViewCpuNs, nanoseconds);
 }
 
 void countD3D9SnapshotUniformBuildNonConstHashFfpNormalMatrixCpuTime(std::uint64_t nanoseconds) {
@@ -1459,22 +1385,19 @@ void countD3D9SnapshotUniformBuildNonConstHashFfpNormalMatrixCpuTime(std::uint64
 void countD3D9SnapshotUniformBuildNonConstHashMaterialCpuTime(std::uint64_t nanoseconds) {
   add(counters().d3d9SnapshotUniformBuildNonConstHashMaterialCpuNs, nanoseconds);
   addBatchMissUniformBuild(
-      counters().d3d9SnapshotCacheBatchMissUniformBuildNonConstHashMaterialCpuNs,
-      nanoseconds);
+      counters().d3d9SnapshotCacheBatchMissUniformBuildNonConstHashMaterialCpuNs, nanoseconds);
 }
 
 void countD3D9SnapshotUniformBuildNonConstHashLightsCpuTime(std::uint64_t nanoseconds) {
   add(counters().d3d9SnapshotUniformBuildNonConstHashLightsCpuNs, nanoseconds);
-  addBatchMissUniformBuild(
-      counters().d3d9SnapshotCacheBatchMissUniformBuildNonConstHashLightsCpuNs,
-      nanoseconds);
+  addBatchMissUniformBuild(counters().d3d9SnapshotCacheBatchMissUniformBuildNonConstHashLightsCpuNs,
+                           nanoseconds);
 }
 
 void countD3D9SnapshotUniformBuildNonConstHashFfpBlendWvpCpuTime(std::uint64_t nanoseconds) {
   add(counters().d3d9SnapshotUniformBuildNonConstHashFfpBlendWvpCpuNs, nanoseconds);
   addBatchMissUniformBuild(
-      counters().d3d9SnapshotCacheBatchMissUniformBuildNonConstHashFfpBlendWvpCpuNs,
-      nanoseconds);
+      counters().d3d9SnapshotCacheBatchMissUniformBuildNonConstHashFfpBlendWvpCpuNs, nanoseconds);
 }
 
 void countD3D9SnapshotUniformBuildNonConstHashTextureTransformsCpuTime(std::uint64_t nanoseconds) {
@@ -1487,51 +1410,43 @@ void countD3D9SnapshotUniformBuildNonConstHashTextureTransformsCpuTime(std::uint
 void countD3D9SnapshotUniformBuildNonConstHashClipPlanesCpuTime(std::uint64_t nanoseconds) {
   add(counters().d3d9SnapshotUniformBuildNonConstHashClipPlanesCpuNs, nanoseconds);
   addBatchMissUniformBuild(
-      counters().d3d9SnapshotCacheBatchMissUniformBuildNonConstHashClipPlanesCpuNs,
-      nanoseconds);
+      counters().d3d9SnapshotCacheBatchMissUniformBuildNonConstHashClipPlanesCpuNs, nanoseconds);
 }
 
 void countD3D9SnapshotUniformBuildPayloadCombineHashCpuTime(std::uint64_t nanoseconds) {
   add(counters().d3d9SnapshotUniformBuildPayloadCombineHashCpuNs, nanoseconds);
-  addBatchMissUniformBuild(
-      counters().d3d9SnapshotCacheBatchMissUniformBuildPayloadCombineHashCpuNs,
-      nanoseconds);
+  addBatchMissUniformBuild(counters().d3d9SnapshotCacheBatchMissUniformBuildPayloadCombineHashCpuNs,
+                           nanoseconds);
 }
 
 void countD3D9SnapshotUniformBuildVsConstHashFull() {
   add(counters().d3d9SnapshotUniformBuildVsConstHashFull);
-  addBatchMissUniformBuild(
-      counters().d3d9SnapshotCacheBatchMissUniformBuildVsConstHashFull);
+  addBatchMissUniformBuild(counters().d3d9SnapshotCacheBatchMissUniformBuildVsConstHashFull);
 }
 
 void countD3D9SnapshotUniformBuildPsConstHashFull() {
   add(counters().d3d9SnapshotUniformBuildPsConstHashFull);
-  addBatchMissUniformBuild(
-      counters().d3d9SnapshotCacheBatchMissUniformBuildPsConstHashFull);
+  addBatchMissUniformBuild(counters().d3d9SnapshotCacheBatchMissUniformBuildPsConstHashFull);
 }
 
 void countD3D9SnapshotUniformBuildVsConstHashFullNoUsage() {
   add(counters().d3d9SnapshotUniformBuildVsConstHashFullNoUsage);
-  addBatchMissUniformBuild(
-      counters().d3d9SnapshotCacheBatchMissUniformBuildVsConstHashFullNoUsage);
+  addBatchMissUniformBuild(counters().d3d9SnapshotCacheBatchMissUniformBuildVsConstHashFullNoUsage);
 }
 
 void countD3D9SnapshotUniformBuildPsConstHashFullNoUsage() {
   add(counters().d3d9SnapshotUniformBuildPsConstHashFullNoUsage);
-  addBatchMissUniformBuild(
-      counters().d3d9SnapshotCacheBatchMissUniformBuildPsConstHashFullNoUsage);
+  addBatchMissUniformBuild(counters().d3d9SnapshotCacheBatchMissUniformBuildPsConstHashFullNoUsage);
 }
 
 void countD3D9SnapshotUniformBuildVsConstHashFullUnknown() {
   add(counters().d3d9SnapshotUniformBuildVsConstHashFullUnknown);
-  addBatchMissUniformBuild(
-      counters().d3d9SnapshotCacheBatchMissUniformBuildVsConstHashFullUnknown);
+  addBatchMissUniformBuild(counters().d3d9SnapshotCacheBatchMissUniformBuildVsConstHashFullUnknown);
 }
 
 void countD3D9SnapshotUniformBuildPsConstHashFullUnknown() {
   add(counters().d3d9SnapshotUniformBuildPsConstHashFullUnknown);
-  addBatchMissUniformBuild(
-      counters().d3d9SnapshotCacheBatchMissUniformBuildPsConstHashFullUnknown);
+  addBatchMissUniformBuild(counters().d3d9SnapshotCacheBatchMissUniformBuildPsConstHashFullUnknown);
 }
 
 void countD3D9SnapshotUniformBuildVsConstHashFullUnknownBytecode() {
@@ -1564,10 +1479,8 @@ void countD3D9SnapshotUniformBuildVsConstHashFullIndexedFloat() {
       counters().d3d9SnapshotCacheBatchMissUniformBuildVsConstHashFullIndexedFloat);
 }
 
-void countD3D9SnapshotUniformBuildVsConstHashFullIndexedFloatMinSafeBytes(
-    std::uint64_t bytes) {
-  add(counters().d3d9SnapshotUniformBuildVsConstHashFullIndexedFloatMinSafeBytes,
-      bytes);
+void countD3D9SnapshotUniformBuildVsConstHashFullIndexedFloatMinSafeBytes(std::uint64_t bytes) {
+  add(counters().d3d9SnapshotUniformBuildVsConstHashFullIndexedFloatMinSafeBytes, bytes);
   addBatchMissUniformBuild(
       counters().d3d9SnapshotCacheBatchMissUniformBuildVsConstHashFullIndexedFloatMinSafeBytes,
       bytes);
@@ -1575,10 +1488,10 @@ void countD3D9SnapshotUniformBuildVsConstHashFullIndexedFloatMinSafeBytes(
 
 void countD3D9SnapshotUniformBuildVsConstHashFullIndexedFloatPotentialSavedBytes(
     std::uint64_t bytes) {
-  add(counters().d3d9SnapshotUniformBuildVsConstHashFullIndexedFloatPotentialSavedBytes,
-      bytes);
+  add(counters().d3d9SnapshotUniformBuildVsConstHashFullIndexedFloatPotentialSavedBytes, bytes);
   addBatchMissUniformBuild(
-      counters().d3d9SnapshotCacheBatchMissUniformBuildVsConstHashFullIndexedFloatPotentialSavedBytes,
+      counters()
+          .d3d9SnapshotCacheBatchMissUniformBuildVsConstHashFullIndexedFloatPotentialSavedBytes,
       bytes);
 }
 
@@ -1614,16 +1527,14 @@ void countD3D9SnapshotUniformBuildPsConstHashFullIndexedBool() {
 
 void countD3D9SnapshotUniformBuildVsConstHashBytes(std::uint64_t bytes) {
   add(counters().d3d9SnapshotUniformBuildVsConstHashBytes, bytes);
-  addBatchMissUniformBuild(
-      counters().d3d9SnapshotCacheBatchMissUniformBuildVsConstHashBytes,
-      bytes);
+  addBatchMissUniformBuild(counters().d3d9SnapshotCacheBatchMissUniformBuildVsConstHashBytes,
+                           bytes);
 }
 
 void countD3D9SnapshotUniformBuildPsConstHashBytes(std::uint64_t bytes) {
   add(counters().d3d9SnapshotUniformBuildPsConstHashBytes, bytes);
-  addBatchMissUniformBuild(
-      counters().d3d9SnapshotCacheBatchMissUniformBuildPsConstHashBytes,
-      bytes);
+  addBatchMissUniformBuild(counters().d3d9SnapshotCacheBatchMissUniformBuildPsConstHashBytes,
+                           bytes);
 }
 void countTransientUploadCpuTime(std::uint64_t nanoseconds, std::size_t bytes) {
   add(counters().transientUploadCalls);
@@ -1633,15 +1544,10 @@ void countTransientUploadCpuTime(std::uint64_t nanoseconds, std::size_t bytes) {
   recordRing(counters().transientUploadCpuRing, nanoseconds);
 }
 
-void countD3D9BufferLock(std::uint64_t nanoseconds,
-                         std::uint64_t bytes,
-                         std::uint64_t shadowAllocNanoseconds,
-                         std::uint64_t shadowCopyNanoseconds,
-                         std::uint32_t d3dFlags,
-                         std::uint32_t usage,
-                         std::uint32_t pool,
-                         bool fullResource,
-                         bool shadowCopy) {
+void countD3D9BufferLock(std::uint64_t nanoseconds, std::uint64_t bytes,
+                         std::uint64_t shadowAllocNanoseconds, std::uint64_t shadowCopyNanoseconds,
+                         std::uint32_t d3dFlags, std::uint32_t usage, std::uint32_t pool,
+                         bool fullResource, bool shadowCopy) {
   static constexpr std::uint32_t kD3DLockReadOnly = 0x00000010u;
   static constexpr std::uint32_t kD3DLockNoOverwrite = 0x00001000u;
   static constexpr std::uint32_t kD3DLockDiscard = 0x00002000u;
@@ -1690,12 +1596,9 @@ void countD3D9BufferLock(std::uint64_t nanoseconds,
   if ((usage & kUsageWriteOnly) != 0) add(c.d3d9BufferLockWriteOnly);
 }
 
-void countD3D9BufferUnlock(std::uint64_t nanoseconds,
-                           std::uint64_t writebackNanoseconds,
-                           std::uint64_t coreNanoseconds,
-                           std::uint64_t writebackBytes,
-                           bool uploaded,
-                           bool shadowActive) {
+void countD3D9BufferUnlock(std::uint64_t nanoseconds, std::uint64_t writebackNanoseconds,
+                           std::uint64_t coreNanoseconds, std::uint64_t writebackBytes,
+                           bool uploaded, bool shadowActive) {
   auto& c = counters();
   add(c.d3d9BufferUnlockCalls);
   add(c.d3d9BufferUnlockCpuNs, nanoseconds);
@@ -1713,9 +1616,7 @@ void countD3D9BufferUnlock(std::uint64_t nanoseconds,
   }
   if (shadowActive) add(c.d3d9BufferUnlockShadowCalls);
 }
-void countD3D9BufferUploadFull(std::uint64_t nanoseconds,
-                                std::uint64_t bytes,
-                                std::uint32_t pool) {
+void countD3D9BufferUploadFull(std::uint64_t nanoseconds, std::uint64_t bytes, std::uint32_t pool) {
   auto& c = counters();
   add(c.d3d9BufferUploadFullCalls);
   add(c.d3d9BufferUploadFullNs, nanoseconds);
@@ -1735,8 +1636,7 @@ void countD3D9BufferUploadFull(std::uint64_t nanoseconds,
   }
 }
 
-void countD3D9BufferUploadRange(std::uint64_t nanoseconds, std::uint64_t bytes,
-                                 bool discard) {
+void countD3D9BufferUploadRange(std::uint64_t nanoseconds, std::uint64_t bytes, bool discard) {
   auto& c = counters();
   add(c.d3d9BufferUploadRangeCalls);
   add(c.d3d9BufferUploadRangeNs, nanoseconds);
@@ -1755,10 +1655,8 @@ void countD3D9BufferUnmap(std::uint64_t nanoseconds) {
   updateMax(c.d3d9BufferUnmapMaxNs, nanoseconds);
 }
 
-void countD3D9SurfaceLockRect(std::uint64_t coreNanoseconds,
-                              std::uint64_t shadowNanoseconds,
-                              std::uint64_t bytes,
-                              bool discard) {
+void countD3D9SurfaceLockRect(std::uint64_t coreNanoseconds, std::uint64_t shadowNanoseconds,
+                              std::uint64_t bytes, bool discard) {
   auto& c = counters();
   add(c.surfaceLockRectCalls);
   add(c.surfaceLockRectCoreNs, coreNanoseconds);
@@ -1780,10 +1678,8 @@ void countSurfaceLockShadowCopy(std::uint64_t nanoseconds, std::uint64_t bytes) 
   add(c.surfaceLockShadowCopyBytes, bytes);
 }
 
-void countD3D9TextureLockRect(std::uint64_t coreNanoseconds,
-                              std::uint64_t shadowNanoseconds,
-                              std::uint64_t bytes,
-                              bool discard) {
+void countD3D9TextureLockRect(std::uint64_t coreNanoseconds, std::uint64_t shadowNanoseconds,
+                              std::uint64_t bytes, bool discard) {
   auto& c = counters();
   add(c.textureLockRectCalls);
   add(c.textureLockRectCoreNs, coreNanoseconds);
@@ -1825,16 +1721,34 @@ void countHeapAlloc(std::uint64_t bytes) {
   add(counters().heapAllocCount);
   add(counters().heapBytesAllocated, bytes);
 }
-void countHeapInstance() { add(counters().heapInstanceCount); }
-void countHeapDirectFallback() { add(counters().heapDirectFallbackCount); }
-void countHeapFragmentationFailure() { add(counters().heapFragmentationFailureCount); }
-void countHeapCompaction() { add(counters().heapCompactionCount); }
-void countHeapAllocFailure() { add(counters().heapAllocFailureCount); }
-void countUseResource() { add(counters().useResourceCalls); }
+void countHeapInstance() {
+  add(counters().heapInstanceCount);
+}
+void countHeapDirectFallback() {
+  add(counters().heapDirectFallbackCount);
+}
+void countHeapFragmentationFailure() {
+  add(counters().heapFragmentationFailureCount);
+}
+void countHeapCompaction() {
+  add(counters().heapCompactionCount);
+}
+void countHeapAllocFailure() {
+  add(counters().heapAllocFailureCount);
+}
+void countUseResource() {
+  add(counters().useResourceCalls);
+}
 
-void countSurfaceLockShadowPoolHit() { add(counters().surfaceLockShadowPoolHits); }
-void countSurfaceLockShadowPoolMiss() { add(counters().surfaceLockShadowPoolMisses); }
-void countSurfaceLockShadowPoolEviction() { add(counters().surfaceLockShadowPoolEvictions); }
+void countSurfaceLockShadowPoolHit() {
+  add(counters().surfaceLockShadowPoolHits);
+}
+void countSurfaceLockShadowPoolMiss() {
+  add(counters().surfaceLockShadowPoolMisses);
+}
+void countSurfaceLockShadowPoolEviction() {
+  add(counters().surfaceLockShadowPoolEvictions);
+}
 // R-BACK-3.7 / 3.8 / 4.8 — MTLBinaryArchive prewarming + cross-process.
 void countPrewarmEntriesLoaded(std::uint64_t entries) {
   add(counters().prewarmEntriesLoaded, entries);
@@ -1913,32 +1827,49 @@ void countShaderDecoderRejectDeclMethodUnsupported() {
 void countRenderPassStoreActionColor(std::uint32_t action) {
   auto& c = counters();
   switch (action) {
-    case 0: add(c.renderPassStoreActionDontCare); break;
-    case 1: add(c.renderPassStoreActionStore); break;
-    case 2: add(c.renderPassStoreActionResolve); break;
+    case 0:
+      add(c.renderPassStoreActionDontCare);
+      break;
+    case 1:
+      add(c.renderPassStoreActionStore);
+      break;
+    case 2:
+      add(c.renderPassStoreActionResolve);
+      break;
     case 3:
       add(c.renderPassStoreActionStore);
       add(c.renderPassStoreActionResolve);
       break;
-    default: break;
+    default:
+      break;
   }
 }
 
 void countRenderPassStoreActionDepth(std::uint32_t action) {
   auto& c = counters();
   switch (action) {
-    case 0: add(c.renderPassStoreActionDepthDontCare); break;
-    case 1: add(c.renderPassStoreActionDepthStore); break;
-    default: break;
+    case 0:
+      add(c.renderPassStoreActionDepthDontCare);
+      break;
+    case 1:
+      add(c.renderPassStoreActionDepthStore);
+      break;
+    default:
+      break;
   }
 }
 
 void countRenderPassStoreActionStencil(std::uint32_t action) {
   auto& c = counters();
   switch (action) {
-    case 0: add(c.renderPassStoreActionStencilDontCare); break;
-    case 1: add(c.renderPassStoreActionStencilStore); break;
-    default: break;
+    case 0:
+      add(c.renderPassStoreActionStencilDontCare);
+      break;
+    case 1:
+      add(c.renderPassStoreActionStencilStore);
+      break;
+    default:
+      break;
   }
 }
 void countSyncWait(std::uint64_t nanoseconds) {
@@ -1979,8 +1910,7 @@ void countPresentEncoded() {
   if (!enabled()) {
     return;
   }
-  const auto value =
-      counters().presentEncoded.fetch_add(1, std::memory_order_relaxed) + 1;
+  const auto value = counters().presentEncoded.fetch_add(1, std::memory_order_relaxed) + 1;
   if (::dxmt9::supply::enabled()) ::dxmt9::supply::present(value);
   if (::dxmt9::waittrace::enabled()) ::dxmt9::waittrace::present(value);
   const auto memoryInterval = processMemoryPresentInterval();
@@ -2000,16 +1930,10 @@ void countPresentSkipped() {
 void countPresentFullscreen() {
   add(counters().presentFullscreen);
 }
-void countPresentSourceResolved(bool hasSurface,
-                                bool hasTexture,
-                                bool hasResolveTexture,
-                                bool invalidSize,
-                                std::uint32_t width,
-                                std::uint32_t height,
-                                std::uint32_t format,
-                                std::uint32_t sampleCount,
-                                std::uint64_t sourceHandle,
-                                std::uint64_t textureHandle) {
+void countPresentSourceResolved(bool hasSurface, bool hasTexture, bool hasResolveTexture,
+                                bool invalidSize, std::uint32_t width, std::uint32_t height,
+                                std::uint32_t format, std::uint32_t sampleCount,
+                                std::uint64_t sourceHandle, std::uint64_t textureHandle) {
   if (!enabled()) {
     return;
   }
@@ -2035,10 +1959,8 @@ void countPresentSourceResolved(bool hasSurface,
   store(counters().presentSourceTextureHandle, textureHandle);
 }
 
-void countPresentPass(std::uint32_t sourceWidth,
-                      std::uint32_t sourceHeight,
-                      std::uint64_t targetWidth,
-                      std::uint64_t targetHeight) {
+void countPresentPass(std::uint32_t sourceWidth, std::uint32_t sourceHeight,
+                      std::uint64_t targetWidth, std::uint64_t targetHeight) {
   if (!enabled()) {
     return;
   }

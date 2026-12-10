@@ -44,10 +44,8 @@ static_assert(std::is_trivially_copyable_v<CompatibilityDrawBatchDecision>);
 // that silently dropped a field would still be caught.
 CompatibilityDrawBatchIdentity identityFor(unsigned stateClass) {
   CompatibilityDrawBatchIdentity identity{};
-  identity.generations[static_cast<std::size_t>(
-      CompatibilityDrawBatchGeneration::StableState)] = 7;
-  identity.generations[static_cast<std::size_t>(
-      CompatibilityDrawBatchGeneration::Uniform)] = 11;
+  identity.generations[static_cast<std::size_t>(CompatibilityDrawBatchGeneration::StableState)] = 7;
+  identity.generations[static_cast<std::size_t>(CompatibilityDrawBatchGeneration::Uniform)] = 11;
   identity.streamBuffers[0] = 0x1000;
   identity.streamStrides[0] = 32;
   identity.streamMask = 1;
@@ -56,29 +54,29 @@ CompatibilityDrawBatchIdentity identityFor(unsigned stateClass) {
   identity.indexBufferValid = true;
   identity.alphaTestStateValid = true;
   switch (stateClass) {
-  case 0:
-    break;
-  case 1:
-    // A different uniform generation: same bindings, different constants.
-    identity.generations[static_cast<std::size_t>(
-        CompatibilityDrawBatchGeneration::StableState)] = 8;
-    identity.generations[static_cast<std::size_t>(
-        CompatibilityDrawBatchGeneration::Uniform)] = 12;
-    break;
-  case 2:
-    // Same generations, different stream binding. This is the case a
-    // generation-only identity would wrongly fold: the binding-agnostic draw
-    // state cache deliberately ignores bindings.
-    identity.streamOffsets[0] = 64;
-    break;
-  case 3:
-    // Same generations and bindings, different live stride on an unbound
-    // stream -- what refreshShaderLayoutExtraStreamStrides reads.
-    identity.streamStrides[3] = 16;
-    break;
-  default:
-    identity.alphaTestRef = stateClass;
-    break;
+    case 0:
+      break;
+    case 1:
+      // A different uniform generation: same bindings, different constants.
+      identity
+          .generations[static_cast<std::size_t>(CompatibilityDrawBatchGeneration::StableState)] = 8;
+      identity.generations[static_cast<std::size_t>(CompatibilityDrawBatchGeneration::Uniform)] =
+          12;
+      break;
+    case 2:
+      // Same generations, different stream binding. This is the case a
+      // generation-only identity would wrongly fold: the binding-agnostic draw
+      // state cache deliberately ignores bindings.
+      identity.streamOffsets[0] = 64;
+      break;
+    case 3:
+      // Same generations and bindings, different live stride on an unbound
+      // stream -- what refreshShaderLayoutExtraStreamStrides reads.
+      identity.streamStrides[3] = 16;
+      break;
+    default:
+      identity.alphaTestRef = stateClass;
+      break;
   }
   return identity;
 }
@@ -95,19 +93,15 @@ void admissionTruthTable() {
     for (std::uint32_t open = 0; open <= kMax + 1u; ++open) {
       for (const bool same : {false, true}) {
         const auto& incoming = same ? a : b;
-        const auto decision = compatibilityDrawBatchAdmission(
-            batchable, open, a, incoming, kMax);
-        const std::string label =
-            "batchable=" + std::to_string(batchable) +
-            " open=" + std::to_string(open) + " same=" + std::to_string(same);
+        const auto decision = compatibilityDrawBatchAdmission(batchable, open, a, incoming, kMax);
+        const std::string label = "batchable=" + std::to_string(batchable) +
+                                  " open=" + std::to_string(open) + " same=" + std::to_string(same);
 
         if (!batchable) {
-          check(decision.admission ==
-                    CompatibilityDrawBatchAdmission::Unbatchable,
+          check(decision.admission == CompatibilityDrawBatchAdmission::Unbatchable,
                 label + ": a non-batchable draw is never admitted to a run");
-          check(decision.cut ==
-                    (open != 0u ? CompatibilityDrawBatchCut::Unbatchable
-                                : CompatibilityDrawBatchCut::None),
+          check(decision.cut == (open != 0u ? CompatibilityDrawBatchCut::Unbatchable
+                                            : CompatibilityDrawBatchCut::None),
                 label + ": an unbatchable draw cuts only an open run");
           continue;
         }
@@ -118,15 +112,13 @@ void admissionTruthTable() {
           continue;
         }
         if (!same) {
-          check(decision.admission ==
-                        CompatibilityDrawBatchAdmission::FlushAndStart &&
+          check(decision.admission == CompatibilityDrawBatchAdmission::FlushAndStart &&
                     decision.cut == CompatibilityDrawBatchCut::Identity,
                 label + ": a differing identity cuts on Identity");
           continue;
         }
         if (open >= kMax) {
-          check(decision.admission ==
-                        CompatibilityDrawBatchAdmission::FlushAndStart &&
+          check(decision.admission == CompatibilityDrawBatchAdmission::FlushAndStart &&
                     decision.cut == CompatibilityDrawBatchCut::Capacity,
                 label + ": a full run cuts on Capacity, not Identity");
           continue;
@@ -140,8 +132,7 @@ void admissionTruthTable() {
 
   // A zero ceiling must degenerate to the pre-batching lane rather than read as
   // "unbounded".
-  const auto degenerate =
-      compatibilityDrawBatchAdmission(true, 1, a, a, /*maxDraws=*/0);
+  const auto degenerate = compatibilityDrawBatchAdmission(true, 1, a, a, /*maxDraws=*/0);
   check(degenerate.admission == CompatibilityDrawBatchAdmission::FlushAndStart &&
             degenerate.cut == CompatibilityDrawBatchCut::Capacity,
         "a zero draw ceiling publishes every draw on its own");
@@ -169,14 +160,12 @@ void admissionTruthTable() {
   // Every distinct state class must be distinguishable from every other one.
   for (unsigned left = 0; left < 6; ++left) {
     for (unsigned right = 0; right < 6; ++right) {
-      const auto decision = compatibilityDrawBatchAdmission(
-          true, 1, identityFor(left), identityFor(right), kMax);
-      const bool extended =
-          decision.admission == CompatibilityDrawBatchAdmission::Extend;
-      check(extended == (left == right),
-            "identity class " + std::to_string(left) + " vs " +
-                std::to_string(right) +
-                ": exactly the equal pair may share a run");
+      const auto decision =
+          compatibilityDrawBatchAdmission(true, 1, identityFor(left), identityFor(right), kMax);
+      const bool extended = decision.admission == CompatibilityDrawBatchAdmission::Extend;
+      check(extended == (left == right), "identity class " + std::to_string(left) + " vs " +
+                                             std::to_string(right) +
+                                             ": exactly the equal pair may share a run");
     }
   }
 }
@@ -185,12 +174,12 @@ void admissionTruthTable() {
 // 2. The production cut discipline, as a model over record streams.
 
 enum class Token : std::uint8_t {
-  DrawA = 0,   // batchable draw, state class 0
-  DrawB,       // batchable draw, state class 1
-  DrawUp,      // UP / TriangleFan draw: replays alone through the legacy sink
-  StateRecord, // resource-bearing/state-apply or observable non-draw record
-  ConstantNoOp, // pure ConstantUpload projection with unchanged bytes
-  ConstantChanged, // pure ConstantUpload projection that bumps uniform generation
+  DrawA = 0,        // batchable draw, state class 0
+  DrawB,            // batchable draw, state class 1
+  DrawUp,           // UP / TriangleFan draw: replays alone through the legacy sink
+  StateRecord,      // resource-bearing/state-apply or observable non-draw record
+  ConstantNoOp,     // pure ConstantUpload projection with unchanged bytes
+  ConstantChanged,  // pure ConstantUpload projection that bumps uniform generation
   Count,
 };
 
@@ -233,7 +222,8 @@ ModelResult runModel(const std::vector<Token>& stream, std::uint32_t maxDraws) {
   };
   const auto pendingDrawCount = [&]() {
     std::size_t count = 0;
-    for (const auto& run : pendingTransaction) count += run.size();
+    for (const auto& run : pendingTransaction)
+      count += run.size();
     return count;
   };
   const auto closeRun = [&](Cause cause) {
@@ -266,8 +256,7 @@ ModelResult runModel(const std::vector<Token>& stream, std::uint32_t maxDraws) {
     if (token == Token::DrawUp) {
       // The sink publishes, then submits this draw on its own.
       const auto decision = compatibilityDrawBatchAdmission(
-          false, static_cast<std::uint32_t>(open.size()), openIdentity,
-          openIdentity, maxDraws);
+          false, static_cast<std::uint32_t>(open.size()), openIdentity, openIdentity, maxDraws);
       check(decision.admission == CompatibilityDrawBatchAdmission::Unbatchable,
             "a UP draw is never batchable");
       result.published.push_back({-1});
@@ -280,11 +269,11 @@ ModelResult runModel(const std::vector<Token>& stream, std::uint32_t maxDraws) {
     }
     const int stateClass = token == Token::DrawA ? 0 : 1;
     auto incoming = identityFor(static_cast<unsigned>(stateClass));
-    incoming.generations[static_cast<std::size_t>(
-        CompatibilityDrawBatchGeneration::Uniform)] += uniformGenerationBump;
-    const auto decision = compatibilityDrawBatchAdmission(
-        true, static_cast<std::uint32_t>(open.size()), openIdentity, incoming,
-        std::numeric_limits<std::uint32_t>::max());
+    incoming.generations[static_cast<std::size_t>(CompatibilityDrawBatchGeneration::Uniform)] +=
+        uniformGenerationBump;
+    const auto decision =
+        compatibilityDrawBatchAdmission(true, static_cast<std::uint32_t>(open.size()), openIdentity,
+                                        incoming, std::numeric_limits<std::uint32_t>::max());
     if (pendingDrawCount() + open.size() >= maxDraws) {
       closeRun(Cause::Capacity);
       pendingCapacityCut = !pendingTransaction.empty();
@@ -318,7 +307,8 @@ void modelStreamProperties() {
   std::vector<Token> stream;
   for (std::size_t length = 1; length <= kMaxLength; ++length) {
     std::size_t total = 1;
-    for (std::size_t i = 0; i < length; ++i) total *= tokenCount;
+    for (std::size_t i = 0; i < length; ++i)
+      total *= tokenCount;
     for (std::size_t encoded = 0; encoded < total; ++encoded) {
       stream.clear();
       auto value = encoded;
@@ -333,7 +323,8 @@ void modelStreamProperties() {
       //     the source draw sequence exactly once, in order.
       std::vector<int> flattened;
       for (const auto& run : result.published) {
-        for (const auto entry : run) flattened.push_back(entry);
+        for (const auto entry : run)
+          flattened.push_back(entry);
       }
       check(flattened == drawSequence(stream),
             "published runs flatten to the exact source draw order");
@@ -343,10 +334,8 @@ void modelStreamProperties() {
         check(!run.empty(), "a published run is never empty");
         check(run.size() <= kMax, "a published run never exceeds the ceiling");
         for (const auto entry : run) {
-          check(entry == run.front(),
-                "a published run folds exactly one state identity");
-          check(entry != -1 || run.size() == 1u,
-                "an unbatched legacy draw is published alone");
+          check(entry == run.front(), "a published run folds exactly one state identity");
+          check(entry != -1 || run.size() == 1u, "an unbatched legacy draw is published alone");
         }
       }
 
@@ -361,8 +350,7 @@ void modelStreamProperties() {
         const auto& previous = result.published[i - 1];
         const auto& current = result.published[i];
         if (previous.front() != current.front() || previous.front() == -1 ||
-            result.publishedIdentities[i - 1] !=
-                result.publishedIdentities[i]) {
+            result.publishedIdentities[i - 1] != result.publishedIdentities[i]) {
           continue;
         }
         const auto cause = result.causes[i - 1];
@@ -375,21 +363,18 @@ void modelStreamProperties() {
       // published twice.
       check(result.queueAcquisitions == result.transactions.size(),
             "one queue acquisition per published batch/transaction");
-      check(result.queueAcquisitions <= flattened.size() ||
-                flattened.empty(),
+      check(result.queueAcquisitions <= flattened.size() || flattened.empty(),
             "batching never adds a queue acquisition");
       check(result.transactionCapacityCuts.size() == result.transactions.size(),
             "every transaction records whether capacity caused its publication");
-      for (std::size_t transactionIndex = 0;
-           transactionIndex < result.transactions.size(); ++transactionIndex) {
+      for (std::size_t transactionIndex = 0; transactionIndex < result.transactions.size();
+           ++transactionIndex) {
         std::size_t transactionDraws = 0;
         for (const auto& run : result.transactions[transactionIndex]) {
           transactionDraws += run.size();
         }
-        check(transactionDraws <= kMax,
-              "a published batch never exceeds the total draw ceiling");
-        check(!result.transactionCapacityCuts[transactionIndex] ||
-                  transactionDraws == kMax,
+        check(transactionDraws <= kMax, "a published batch never exceeds the total draw ceiling");
+        check(!result.transactionCapacityCuts[transactionIndex] || transactionDraws == kMax,
               "capacity publication follows a full batch, not a full run");
       }
     }
@@ -400,8 +385,7 @@ void modelStreamProperties() {
     expectedSequences *= tokenCount;
     expectedCases += expectedSequences;
   }
-  check(cases == expectedCases,
-        "the stream truth table covered every sequence of length 1..5");
+  check(cases == expectedCases, "the stream truth table covered every sequence of length 1..5");
 }
 
 // ---------------------------------------------------------------------------
@@ -411,21 +395,20 @@ void namedShapes() {
   constexpr std::uint32_t kMax = 8;
   const auto sizes = [](const ModelResult& result) {
     std::vector<std::size_t> out;
-    for (const auto& run : result.published) out.push_back(run.size());
+    for (const auto& run : result.published)
+      out.push_back(run.size());
     return out;
   };
 
   {
-    const auto result =
-        runModel({Token::DrawA, Token::DrawA, Token::DrawA}, kMax);
+    const auto result = runModel({Token::DrawA, Token::DrawA, Token::DrawA}, kMax);
     check(sizes(result) == std::vector<std::size_t>{3},
           "three identical adjacent draws take one queue acquisition");
   }
   {
     // The A->B->A case named in the requirement: the second A compares against
     // the pending B, not against a history, so it must not rejoin the first.
-    const auto result =
-        runModel({Token::DrawA, Token::DrawB, Token::DrawA}, kMax);
+    const auto result = runModel({Token::DrawA, Token::DrawB, Token::DrawA}, kMax);
     check(sizes(result) == std::vector<std::size_t>{1, 1, 1},
           "A -> B -> A stays three distinct runs");
     check(result.queueAcquisitions == 1u && result.transactions.size() == 1u,
@@ -435,36 +418,30 @@ void namedShapes() {
     // A state record between two identical draws is the interesting shape: the
     // record walk cuts before it because replaying it may mutate the device
     // state the open run borrows.
-    const auto result = runModel(
-        {Token::DrawA, Token::StateRecord, Token::DrawA}, kMax);
+    const auto result = runModel({Token::DrawA, Token::StateRecord, Token::DrawA}, kMax);
     check(sizes(result) == std::vector<std::size_t>{1, 1},
           "a record between two draws cuts the run at its exact position");
   }
   {
-    const auto result =
-        runModel({Token::DrawA, Token::ConstantNoOp, Token::DrawA}, kMax);
+    const auto result = runModel({Token::DrawA, Token::ConstantNoOp, Token::DrawA}, kMax);
     check(sizes(result) == std::vector<std::size_t>{2},
           "a no-op constant projection stays inside the draw island");
   }
   {
-    const auto result = runModel(
-        {Token::DrawA, Token::ConstantChanged, Token::DrawB}, kMax);
+    const auto result = runModel({Token::DrawA, Token::ConstantChanged, Token::DrawB}, kMax);
     check(sizes(result) == std::vector<std::size_t>{1, 1},
           "a changed constant cuts the island on the next draw");
     check(result.causes.front() == Cause::Identity,
           "a changed constant is reported as an identity cut on the next draw");
   }
   {
-    const auto result = runModel(
-        {Token::DrawA, Token::DrawA, Token::DrawUp, Token::DrawA}, kMax);
+    const auto result = runModel({Token::DrawA, Token::DrawA, Token::DrawUp, Token::DrawA}, kMax);
     check(sizes(result) == std::vector<std::size_t>{2, 1, 1},
           "a UP draw publishes the open run and then submits alone");
-    check(result.unbatchedDraws == 1u,
-          "the UP draw is the only per-draw fallback in that stream");
+    check(result.unbatchedDraws == 1u, "the UP draw is the only per-draw fallback in that stream");
   }
   {
-    const auto result = runModel(
-        {Token::DrawA, Token::DrawA, Token::DrawA, Token::DrawA}, 2);
+    const auto result = runModel({Token::DrawA, Token::DrawA, Token::DrawA, Token::DrawA}, 2);
     check(sizes(result) == std::vector<std::size_t>{2, 2},
           "the ceiling splits a long identical run without losing a draw");
   }

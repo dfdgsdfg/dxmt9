@@ -86,9 +86,7 @@ struct AbiBuilder {
     return ty.isVoid() ? ValueId{} : ValueId{id};
   }
 
-  void emitVoid(InstPayload payload) {
-    (void)emit(ValueType::voidTy(), std::move(payload));
-  }
+  void emitVoid(InstPayload payload) { (void)emit(ValueType::voidTy(), std::move(payload)); }
 
   ValueId constF32(float v) { return emit(ValueType::f32Ty(1u), ConstFloat{v}); }
   ValueId constF32x4(float x, float y, float z, float w) {
@@ -97,11 +95,10 @@ struct AbiBuilder {
   ValueId constU32(u32 v) { return emit(ValueType::u32Ty(1u), ConstUInt{v}); }
   ValueId constBool(bool v) { return emit(ValueType::boolTy(1u), ConstBool{v}); }
 
-  ValueId splat4(ValueId s) {
-    return emit(ValueType::f32Ty(4u), ConstructVec{{s, s, s, s}, 4u});
-  }
+  ValueId splat4(ValueId s) { return emit(ValueType::f32Ty(4u), ConstructVec{{s, s, s, s}, 4u}); }
 
-  ValueId uniform(ValueType ty, RuntimeUniformSource src, RuntimeUniformField field, u16 index = 0u) {
+  ValueId uniform(ValueType ty, RuntimeUniformSource src, RuntimeUniformField field,
+                  u16 index = 0u) {
     return emit(ty, LoadRuntimeUniform{src, field, index});
   }
 };
@@ -122,8 +119,7 @@ u16 collectLiveSamplerUsage(const IrModule& mod) noexcept {
   return mask;
 }
 
-bool pixelResourceArrayEligible(const IrModule& mod,
-                                const drawshader::ShaderSourceContext& ctx,
+bool pixelResourceArrayEligible(const IrModule& mod, const drawshader::ShaderSourceContext& ctx,
                                 u16 usedSamplerMask) noexcept {
   for (u32 stage = 0u; stage < core::kMaxSamplers; ++stage) {
     if ((usedSamplerMask & (1u << stage)) == 0u) {
@@ -148,16 +144,11 @@ bool pixelResourceArrayEligible(const IrModule& mod,
   return true;
 }
 
-InputId findOrCreateInput(IrModule& mod,
-                          InputSemantic sem,
-                          u32 regIdx,
-                          u32 usage,
-                          u32 usageIndex,
+InputId findOrCreateInput(IrModule& mod, InputSemantic sem, u32 regIdx, u32 usage, u32 usageIndex,
                           ValueType ty) {
   for (const auto& in : mod.inputs) {
     if (in.semantic == sem &&
-        (sem == InputSemantic::VPos || sem == InputSemantic::VFace ||
-         in.registerIndex == regIdx)) {
+        (sem == InputSemantic::VPos || sem == InputSemantic::VFace || in.registerIndex == regIdx)) {
       return in.id;
     }
   }
@@ -175,13 +166,8 @@ InputId findOrCreateInput(IrModule& mod,
   return id;
 }
 
-OutputId addOutputDecl(IrModule& mod,
-                       OutputSemantic sem,
-                       u32 regIdx,
-                       u32 locIdx,
-                       u32 usage,
-                       u32 usageIdx,
-                       ValueType ty) {
+OutputId addOutputDecl(IrModule& mod, OutputSemantic sem, u32 regIdx, u32 locIdx, u32 usage,
+                       u32 usageIdx, ValueType ty) {
   OutputId id{static_cast<u32>(mod.outputs.size())};
   OutputDecl decl;
   decl.id = id;
@@ -204,11 +190,11 @@ struct OutputSlotKey {
 void buildPostAbiOutputs(IrModule& mod, const IrAbiContract& abi) {
   mod.outputs.clear();
   if (mod.stage == D3DShaderStage::Vertex) {
-    addOutputDecl(mod, OutputSemantic::Position, 0u, 0u,
-                  translator::detail_::kD3DDeclUsagePosition, 0u, ValueType::f32Ty(4u));
+    addOutputDecl(mod, OutputSemantic::Position, 0u, 0u, translator::detail_::kD3DDeclUsagePosition,
+                  0u, ValueType::f32Ty(4u));
     if (abi.vsOutLayout.color) {
-      addOutputDecl(mod, OutputSemantic::Color, 0u, 0u,
-                    translator::detail_::kD3DDeclUsageColor, 0u, ValueType::f32Ty(4u));
+      addOutputDecl(mod, OutputSemantic::Color, 0u, 0u, translator::detail_::kD3DDeclUsageColor, 0u,
+                    ValueType::f32Ty(4u));
     }
     if (abi.vsOutLayout.secondaryColor) {
       addOutputDecl(mod, OutputSemantic::SecondaryColor, 1u, 1u,
@@ -221,24 +207,22 @@ void buildPostAbiOutputs(IrModule& mod, const IrAbiContract& abi) {
       }
     }
     if (abi.vsOutLayout.fogFactor) {
-      addOutputDecl(mod, OutputSemantic::Fog, 1u, 10u,
-                    translator::detail_::kD3DDeclUsageFog, 0u, ValueType::f32Ty(1u));
+      addOutputDecl(mod, OutputSemantic::Fog, 1u, 10u, translator::detail_::kD3DDeclUsageFog, 0u,
+                    ValueType::f32Ty(1u));
     }
     if (abi.vsOutLayout.pointSize) {
       addOutputDecl(mod, OutputSemantic::PointSize, 2u, 11u,
                     translator::detail_::kD3DDeclUsagePSize, 0u, ValueType::f32Ty(1u));
     }
     if (abi.clipPlaneMask != 0u) {
-      addOutputDecl(mod, OutputSemantic::ClipDistance, 0u, 12u,
-                    0u, 0u, ValueType::f32Ty(1u));
+      addOutputDecl(mod, OutputSemantic::ClipDistance, 0u, 12u, 0u, 0u, ValueType::f32Ty(1u));
     }
     return;
   }
 
   for (u32 i = 0u; i < abi.colorOutputCount; ++i) {
     const bool isHalf = i < 4u && ((abi.halfColorOutputMask & (1u << i)) != 0u);
-    addOutputDecl(mod, OutputSemantic::Color, i, i,
-                  translator::detail_::kD3DDeclUsageColor, i,
+    addOutputDecl(mod, OutputSemantic::Color, i, i, translator::detail_::kD3DDeclUsageColor, i,
                   isHalf ? ValueType::f16Ty(4u) : ValueType::f32Ty(4u));
   }
   if (abi.writesDepth) {
@@ -251,7 +235,8 @@ void buildPostAbiOutputs(IrModule& mod, const IrAbiContract& abi) {
   }
 }
 
-std::optional<OutputId> findOutputSlot(const IrModule& mod, OutputSemantic sem, u32 regIdx) noexcept {
+std::optional<OutputId> findOutputSlot(const IrModule& mod, OutputSemantic sem,
+                                       u32 regIdx) noexcept {
   for (const auto& o : mod.outputs) {
     if (o.semantic == sem && (sem != OutputSemantic::Texcoord && sem != OutputSemantic::Color
                                   ? true
@@ -262,25 +247,21 @@ std::optional<OutputId> findOutputSlot(const IrModule& mod, OutputSemantic sem, 
   return std::nullopt;
 }
 
-ValueId emitSampleTransform(AbiBuilder& b,
-                            SampleTex st,
-                            const IrAbiContract& abi,
+ValueId emitSampleTransform(AbiBuilder& b, SampleTex st, const IrAbiContract& abi,
                             const drawshader::ShaderSourceContext& ctx) {
   const auto& sDecl = b.mod.samplers[st.sampler.id];
   const u32 stage = sDecl.index;
 
-  const bool forceWhite =
-      (ctx.forceTextureWhiteForDebug &&
-       (ctx.forceTextureWhiteSamplerMaskForDebug == 0u ||
-        (stage < core::kMaxSamplers &&
-         (ctx.forceTextureWhiteSamplerMaskForDebug & (1u << stage)) != 0u))) ||
-      (ctx.forceSampledDepthWhiteForDebug && stage < core::kMaxSamplers &&
-       (ctx.sampledDepthTextureMask & (1u << stage)) != 0u);
+  const bool forceWhite = (ctx.forceTextureWhiteForDebug &&
+                           (ctx.forceTextureWhiteSamplerMaskForDebug == 0u ||
+                            (stage < core::kMaxSamplers &&
+                             (ctx.forceTextureWhiteSamplerMaskForDebug & (1u << stage)) != 0u))) ||
+                          (ctx.forceSampledDepthWhiteForDebug && stage < core::kMaxSamplers &&
+                           (ctx.sampledDepthTextureMask & (1u << stage)) != 0u);
   if (forceWhite) {
     return b.constF32x4(1.0f, 1.0f, 1.0f, 1.0f);
   }
-  if (abi.unboundTextureFallback &&
-      (stage >= ctx.textures.size() || !ctx.textures[stage])) {
+  if (abi.unboundTextureFallback && (stage >= ctx.textures.size() || !ctx.textures[stage])) {
     return b.constF32x4(0.0f, 0.0f, 0.0f, 1.0f);
   }
 
@@ -289,8 +270,7 @@ ValueId emitSampleTransform(AbiBuilder& b,
     st.projected = true;
   }
 
-  const bool isFetch4 =
-      stage < core::kMaxSamplers && (abi.fetch4SamplerMask & (1u << stage)) != 0u;
+  const bool isFetch4 = stage < core::kMaxSamplers && (abi.fetch4SamplerMask & (1u << stage)) != 0u;
   if (isFetch4 && sDecl.textureType == core::TextureType::TwoD) {
     st.kind = SampleKind::Fetch4;
     st.biasOrLod.reset();
@@ -301,10 +281,10 @@ ValueId emitSampleTransform(AbiBuilder& b,
         (st.kind == SampleKind::Plain || st.kind == SampleKind::Project ||
          st.kind == SampleKind::Bias)) {
       ValueId biasU = b.uniform(ValueType::f32Ty(1u), RuntimeUniformSource::SamplerLodBias,
-                                RuntimeUniformField::SamplerLodBiasValue,
-                                static_cast<u16>(stage));
+                                RuntimeUniformField::SamplerLodBiasValue, static_cast<u16>(stage));
       if (st.biasOrLod.has_value()) {
-        st.biasOrLod = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, *st.biasOrLod, biasU});
+        st.biasOrLod =
+            b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, *st.biasOrLod, biasU});
       } else {
         st.biasOrLod = biasU;
       }
@@ -318,13 +298,12 @@ ValueId emitSampleTransform(AbiBuilder& b,
       (abi.sampledDepthTextureMask & (1u << stage)) != 0u &&
       sDecl.textureType == core::TextureType::TwoD) {
     ValueId d0 = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 0u});
-    res = b.emit(ValueType::f32Ty(4u),
-                 ConstructVec{{d0, d0, d0, b.constF32(1.0f)}, 4u});
+    res = b.emit(ValueType::f32Ty(4u), ConstructVec{{d0, d0, d0, b.constF32(1.0f)}, 4u});
   }
 
   if (stage < core::kMaxSamplers) {
-    const bool staticX8 = !abi.useFunctionConstants &&
-                          ((abi.x8AlphaOneTextureMask & (1u << stage)) != 0u);
+    const bool staticX8 =
+        !abi.useFunctionConstants && ((abi.x8AlphaOneTextureMask & (1u << stage)) != 0u);
     if (staticX8 || abi.useFunctionConstants) {
       ValueId r = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 0u});
       ValueId g = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 1u});
@@ -334,8 +313,8 @@ ValueId emitSampleTransform(AbiBuilder& b,
       if (staticX8) {
         res = forced;
       } else {
-        ValueId fcMask = b.emit(ValueType::u32Ty(1u),
-                                LoadFunctionConstant{FunctionConstantId::X8AlphaOneMask});
+        ValueId fcMask =
+            b.emit(ValueType::u32Ty(1u), LoadFunctionConstant{FunctionConstantId::X8AlphaOneMask});
         ValueId bit = b.constU32(1u << stage);
         ValueId masked = b.emit(ValueType::u32Ty(1u), BinaryOp{BinaryKind::BitAnd, fcMask, bit});
         ValueId zeroU = b.constU32(0u);
@@ -360,8 +339,7 @@ OutputSlotKey normalizedPreAbiKey(D3DShaderStage stage, const OutputDecl& o) noe
   }
 }
 
-void emitVertexReturnEpilogue(AbiBuilder& b,
-                              const IrAbiContract& abi,
+void emitVertexReturnEpilogue(AbiBuilder& b, const IrAbiContract& abi,
                               const std::map<OutputSlotKey, ValueId>& oldOutputs) {
   auto findOld = [&](OutputSemantic sem, u32 idx) -> std::optional<ValueId> {
     auto it = oldOutputs.find({sem, idx});
@@ -369,7 +347,8 @@ void emitVertexReturnEpilogue(AbiBuilder& b,
     return std::nullopt;
   };
 
-  ValueId pos = findOld(OutputSemantic::Position, 0u).value_or(b.constF32x4(0.0f, 0.0f, 0.0f, 1.0f));
+  ValueId pos =
+      findOld(OutputSemantic::Position, 0u).value_or(b.constF32x4(0.0f, 0.0f, 0.0f, 1.0f));
   if (abi.flipVertexY) {
     ValueId px = b.emit(ValueType::f32Ty(1u), ExtractLane{pos, 0u});
     ValueId py = b.emit(ValueType::f32Ty(1u), ExtractLane{pos, 1u});
@@ -400,14 +379,14 @@ void emitVertexReturnEpilogue(AbiBuilder& b,
     b.emitVoid(StoreOutput{*findOutputSlot(b.mod, OutputSemantic::Color, 0u), c0});
   }
   if (abi.vsOutLayout.secondaryColor) {
-    ValueId c1 = findOld(OutputSemantic::SecondaryColor, 0u)
-                     .value_or(b.constF32x4(0.0f, 0.0f, 0.0f, 0.0f));
+    ValueId c1 =
+        findOld(OutputSemantic::SecondaryColor, 0u).value_or(b.constF32x4(0.0f, 0.0f, 0.0f, 0.0f));
     b.emitVoid(StoreOutput{*findOutputSlot(b.mod, OutputSemantic::SecondaryColor, 0u), c1});
   }
   for (u32 i = 0u; i < core::kMaxTextureStages; ++i) {
     if ((abi.vsOutLayout.texcoordMask & (1u << i)) == 0u) continue;
-    ValueId tc = findOld(OutputSemantic::Texcoord, i)
-                     .value_or(b.constF32x4(0.0f, 0.0f, 0.0f, 1.0f));
+    ValueId tc =
+        findOld(OutputSemantic::Texcoord, i).value_or(b.constF32x4(0.0f, 0.0f, 0.0f, 1.0f));
     b.emitVoid(StoreOutput{*findOutputSlot(b.mod, OutputSemantic::Texcoord, i), tc});
   }
   if (abi.vsOutLayout.fogFactor) {
@@ -415,9 +394,10 @@ void emitVertexReturnEpilogue(AbiBuilder& b,
     b.emitVoid(StoreOutput{*findOutputSlot(b.mod, OutputSemantic::Fog, 1u), fog});
   }
   if (abi.vsOutLayout.pointSize) {
-    ValueId ps = findOld(OutputSemantic::PointSize, 0u).value_or(
-        b.uniform(ValueType::f32Ty(1u), RuntimeUniformSource::ProgVsFixupConsts,
-                  RuntimeUniformField::ProgVsPointSize));
+    ValueId ps =
+        findOld(OutputSemantic::PointSize, 0u)
+            .value_or(b.uniform(ValueType::f32Ty(1u), RuntimeUniformSource::ProgVsFixupConsts,
+                                RuntimeUniformField::ProgVsPointSize));
     ValueId pMin = b.uniform(ValueType::f32Ty(1u), RuntimeUniformSource::ProgVsFixupConsts,
                              RuntimeUniformField::ProgVsPointSizeMin);
     ValueId pMax = b.uniform(ValueType::f32Ty(1u), RuntimeUniformSource::ProgVsFixupConsts,
@@ -439,8 +419,8 @@ void emitVertexReturnEpilogue(AbiBuilder& b,
       ValueId plane = b.uniform(ValueType::f32Ty(4u), RuntimeUniformSource::ProgVsFixupConsts,
                                 RuntimeUniformField::ProgVsClipPlanes, i);
       ValueId d = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp4, plane, finalPos});
-      ValueId contrib = b.emit(ValueType::f32Ty(1u),
-                               TernaryOp{TernaryKind::Select, enabled, d, oneF});
+      ValueId contrib =
+          b.emit(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, enabled, d, oneF});
       minClip = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Min, minClip, contrib});
     }
     b.emitVoid(StoreOutput{*findOutputSlot(b.mod, OutputSemantic::ClipDistance, 0u), minClip});
@@ -478,8 +458,8 @@ ValueId emitAlphaTestTail(AbiBuilder& b, const IrAbiContract& abi, ValueId color
   ValueId zeroU = b.constU32(0u);
   ValueId active = b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Ne, func, zeroU});
   if (abi.useFunctionConstants) {
-    ValueId fcAlpha = b.emit(ValueType::boolTy(1u),
-                             LoadFunctionConstant{FunctionConstantId::AlphaTestEnable});
+    ValueId fcAlpha =
+        b.emit(ValueType::boolTy(1u), LoadFunctionConstant{FunctionConstantId::AlphaTestEnable});
     active = b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::And, fcAlpha, active});
   }
   ValueId fail = b.emit(ValueType::boolTy(1u), UnaryOp{UnaryKind::Not, pass});
@@ -488,10 +468,7 @@ ValueId emitAlphaTestTail(AbiBuilder& b, const IrAbiContract& abi, ValueId color
   return color0;
 }
 
-ValueId emitFogTail(AbiBuilder& b,
-                    const IrAbiContract& abi,
-                    ValueId color0,
-                    InputId vposIn,
+ValueId emitFogTail(AbiBuilder& b, const IrAbiContract& abi, ValueId color0, InputId vposIn,
                     std::optional<InputId> fogIn) {
   ValueId fogMode = b.uniform(ValueType::u32Ty(1u), RuntimeUniformSource::FfpPsConsts,
                               RuntimeUniformField::FfpPsFogMode);
@@ -543,10 +520,9 @@ ValueId emitFogTail(AbiBuilder& b,
     ValueId fogRaw = b.emit(ValueType::f32Ty(1u), ExtractLane{fogVec, 0u});
     vFog = b.emit(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Saturate, fogRaw});
   }
-  ValueId useVertex = b.emit(ValueType::boolTy(1u),
-                             BinaryOp{BinaryKind::Ne, fogSource, b.constU32(0u)});
-  ValueId factor = b.emit(ValueType::f32Ty(1u),
-                          TernaryOp{TernaryKind::Select, useVertex, vFog, f});
+  ValueId useVertex =
+      b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Ne, fogSource, b.constU32(0u)});
+  ValueId factor = b.emit(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, useVertex, vFog, f});
   ValueId f4 = b.splat4(factor);
   ValueId mixed = b.emit(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Lrp, f4, color0, fogColor});
 
@@ -556,20 +532,17 @@ ValueId emitFogTail(AbiBuilder& b,
   ValueId ca = b.emit(ValueType::f32Ty(1u), ExtractLane{color0, 3u});
   ValueId fogged = b.emit(ValueType::f32Ty(4u), ConstructVec{{m0, m1, m2, ca}, 4u});
 
-  ValueId active = b.emit(ValueType::boolTy(1u),
-                          BinaryOp{BinaryKind::Ne, fogMode, b.constU32(0u)});
+  ValueId active = b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Ne, fogMode, b.constU32(0u)});
   if (abi.fcFogEligible) {
-    ValueId fcFog = b.emit(ValueType::boolTy(1u),
-                           LoadFunctionConstant{FunctionConstantId::FogEnable});
+    ValueId fcFog =
+        b.emit(ValueType::boolTy(1u), LoadFunctionConstant{FunctionConstantId::FogEnable});
     active = b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::And, fcFog, active});
   }
   return b.emit(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Select, active, fogged, color0});
 }
 
-void emitFragmentReturnEpilogue(AbiBuilder& b,
-                                const IrAbiContract& abi,
-                                const std::map<OutputSlotKey, ValueId>& oldOutputs,
-                                InputId vposIn,
+void emitFragmentReturnEpilogue(AbiBuilder& b, const IrAbiContract& abi,
+                                const std::map<OutputSlotKey, ValueId>& oldOutputs, InputId vposIn,
                                 std::optional<InputId> fogIn) {
   auto findOld = [&](OutputSemantic sem, u32 idx) -> std::optional<ValueId> {
     auto it = oldOutputs.find({sem, idx});
@@ -577,8 +550,8 @@ void emitFragmentReturnEpilogue(AbiBuilder& b,
     return std::nullopt;
   };
 
-  ValueId color0 = findOld(OutputSemantic::Color, 0u)
-                       .value_or(b.constF32x4(1.0f, 1.0f, 1.0f, 1.0f));
+  ValueId color0 =
+      findOld(OutputSemantic::Color, 0u).value_or(b.constF32x4(1.0f, 1.0f, 1.0f, 1.0f));
   if (abi.alphaTestActive) {
     color0 = emitAlphaTestTail(b, abi, color0);
   }
@@ -587,9 +560,10 @@ void emitFragmentReturnEpilogue(AbiBuilder& b,
   }
 
   for (u32 i = 0u; i < abi.colorOutputCount; ++i) {
-    ValueId ci = (i == 0u) ? color0
-                           : findOld(OutputSemantic::Color, i)
-                                 .value_or(b.constF32x4(1.0f, 1.0f, 1.0f, 1.0f));
+    ValueId ci =
+        (i == 0u)
+            ? color0
+            : findOld(OutputSemantic::Color, i).value_or(b.constF32x4(1.0f, 1.0f, 1.0f, 1.0f));
     const OutputId oid = *findOutputSlot(b.mod, OutputSemantic::Color, i);
     if (b.mod.outputs[oid.id].type.scalar == ScalarType::Float16) {
       ci = b.emit(ValueType::f16Ty(4u), UnaryOp{UnaryKind::CastF32ToF16, ci});
@@ -606,7 +580,7 @@ void emitFragmentReturnEpilogue(AbiBuilder& b,
   }
   if (abi.multisampleMaskActive) {
     ValueId sm = b.uniform(ValueType::u32Ty(1u), RuntimeUniformSource::FsVolatile,
-                          RuntimeUniformField::FsVolatileSampleMask);
+                           RuntimeUniformField::FsVolatileSampleMask);
     b.emitVoid(StoreOutput{*findOutputSlot(b.mod, OutputSemantic::SampleMask, 0u), sm});
   }
 }
@@ -650,8 +624,7 @@ void remapPhisAndControlFlow(IrModule& mod, const std::vector<ValueId>& remap) {
 
 }  // namespace
 
-shaders::VSOutLayout collectIrFragmentVaryingLiveness(const IrModule& mod,
-                                                      bool includeFogTail) {
+shaders::VSOutLayout collectIrFragmentVaryingLiveness(const IrModule& mod, bool includeFogTail) {
   auto layout = shaders::minimalVSOutLayout();
   if (mod.stage != D3DShaderStage::Pixel) {
     return layout;
@@ -712,8 +685,7 @@ shaders::VSOutLayout collectIrFragmentVaryingLiveness(const IrModule& mod,
   return layout;
 }
 
-void lowerRuntimeAbi(IrModule& mod,
-                     const SpirvModule* decodedForLayout,
+void lowerRuntimeAbi(IrModule& mod, const SpirvModule* decodedForLayout,
                      const drawshader::ShaderSourceContext& ctx) {
   if (mod.hasUnsupportedLowering || mod.blocks.empty()) {
     return;
@@ -740,12 +712,10 @@ void lowerRuntimeAbi(IrModule& mod,
   }
 
   abi.useFunctionConstants = ctx.useFunctionConstants;
-  const bool argbufAny =
-      abi.bindingMode == BindingMode::ArgbufHybrid ||
-      abi.bindingMode == BindingMode::ArgbufResourceArray;
-  abi.fcFogEligible =
-      ctx.useFunctionConstants && !ctx.stripFogForDebug &&
-      shaders::vsoutEmitFogFactor(ctx.vsOutLayout) && argbufAny;
+  const bool argbufAny = abi.bindingMode == BindingMode::ArgbufHybrid ||
+                         abi.bindingMode == BindingMode::ArgbufResourceArray;
+  abi.fcFogEligible = ctx.useFunctionConstants && !ctx.stripFogForDebug &&
+                      shaders::vsoutEmitFogFactor(ctx.vsOutLayout) && argbufAny;
   abi.vsOutLayout = toContractLayout(ctx.vsOutLayout);
   abi.halfColorOutputMask = ctx.halfColorOutputMask;
   abi.clipPlaneMask = static_cast<u8>(ctx.clipPlaneMask & 0x3fu);
@@ -765,8 +735,7 @@ void lowerRuntimeAbi(IrModule& mod,
   abi.forceFragmentColor =
       (mod.stage == D3DShaderStage::Pixel) && debug::forceFragmentShaderColor();
   abi.fragmentDebugMode = (mod.stage == D3DShaderStage::Pixel) ? parseFragmentDebugMode() : 0u;
-  abi.sanitizeNonFinite =
-      (mod.stage == D3DShaderStage::Pixel) && isSanitizeNonFiniteDebugMode();
+  abi.sanitizeNonFinite = (mod.stage == D3DShaderStage::Pixel) && isSanitizeNonFiniteDebugMode();
   abi.fetch4SamplerMask = static_cast<u16>(ctx.fetch4SamplerMask & 0xffffu);
   abi.x8AlphaOneTextureMask = static_cast<u16>(ctx.x8AlphaOneTextureMask & 0xffffu);
   abi.sampledDepthTextureMask = static_cast<u16>(ctx.sampledDepthTextureMask & 0xffffu);
@@ -778,8 +747,7 @@ void lowerRuntimeAbi(IrModule& mod,
       abi.boundTextureMask |= static_cast<u16>(1u << i);
     }
   }
-  abi.sampledDepthUsedMask =
-      static_cast<u16>(abi.usedSamplerMask & abi.sampledDepthTextureMask);
+  abi.sampledDepthUsedMask = static_cast<u16>(abi.usedSamplerMask & abi.sampledDepthTextureMask);
 
   if (mod.stage == D3DShaderStage::Vertex) {
     std::array<bool, 16> reads{};
@@ -823,9 +791,8 @@ void lowerRuntimeAbi(IrModule& mod,
         abi.vertexInputs[i].read = reads[i];
       }
     }
-    const bool useStageIn =
-        ctx.useStageInVertexFetch && abi.needsVertexFetch && allStageInSupported &&
-        !abi.forceFullscreenVertex;
+    const bool useStageIn = ctx.useStageInVertexFetch && abi.needsVertexFetch &&
+                            allStageInSupported && !abi.forceFullscreenVertex;
     abi.vertexFetchMode = useStageIn ? VertexFetchMode::StageIn : VertexFetchMode::RawBufferPull;
     abi.usesVsConsts = true;
     abi.usesProgVsFixup = true;
@@ -865,9 +832,12 @@ void lowerRuntimeAbi(IrModule& mod,
         continue;
       }
       if (in.semantic == InputSemantic::Color) {
-        if (in.usageIndex == 0u && mod.major >= 3u) abi.centroidColor = true;
-        else if (in.usageIndex == 1u) abi.centroidSecondaryColor = true;
-        else if (in.registerIndex == 0u) abi.centroidColor = true;
+        if (in.usageIndex == 0u && mod.major >= 3u)
+          abi.centroidColor = true;
+        else if (in.usageIndex == 1u)
+          abi.centroidSecondaryColor = true;
+        else if (in.registerIndex == 0u)
+          abi.centroidColor = true;
       } else if (in.semantic == InputSemantic::Fog) {
         abi.centroidFogFactor = true;
       } else if (in.semantic == InputSemantic::Texcoord) {
@@ -875,7 +845,8 @@ void lowerRuntimeAbi(IrModule& mod,
         if (tcIdx < core::kMaxTextureStages) {
           abi.centroidTexcoordMask |= (1u << tcIdx);
         }
-      } else if (in.semantic == InputSemantic::Other && in.registerIndex < core::kMaxTextureStages) {
+      } else if (in.semantic == InputSemantic::Other &&
+                 in.registerIndex < core::kMaxTextureStages) {
         abi.centroidTexcoordMask |= (1u << in.registerIndex);
       }
     }
@@ -884,13 +855,13 @@ void lowerRuntimeAbi(IrModule& mod,
   InputId fragVposIn{};
   std::optional<InputId> fragFogIn;
   if (mod.stage == D3DShaderStage::Pixel && (abi.fogActive || abi.writesDepth)) {
-    fragVposIn = findOrCreateInput(mod, InputSemantic::VPos, 0u,
-                                   translator::detail_::kD3DDeclUsagePosition, 0u,
-                                   ValueType::f32Ty(4u));
+    fragVposIn =
+        findOrCreateInput(mod, InputSemantic::VPos, 0u, translator::detail_::kD3DDeclUsagePosition,
+                          0u, ValueType::f32Ty(4u));
     if (abi.fogActive && abi.vsOutLayout.fogFactor) {
-      fragFogIn = findOrCreateInput(mod, InputSemantic::Fog, 3u,
-                                    translator::detail_::kD3DDeclUsageFog, 0u,
-                                    ValueType::f32Ty(4u));
+      fragFogIn =
+          findOrCreateInput(mod, InputSemantic::Fog, 3u, translator::detail_::kD3DDeclUsageFog, 0u,
+                            ValueType::f32Ty(4u));
     }
   }
 
@@ -910,39 +881,58 @@ void lowerRuntimeAbi(IrModule& mod,
   };
   auto rewriteOperands = [&](InstPayload& p) {
     std::visit(Overloaded{
-        [](ConstFloat&) {},
-        [](ConstFloat4&) {},
-        [](ConstInt&) {},
-        [](ConstUInt&) {},
-        [](ConstBool&) {},
-        [](LoadInput&) {},
-        [&](LoadConstFloat& x) { if (x.relAddr) resolveVal(*x.relAddr); },
-        [](LoadConstInt&) {},
-        [](LoadConstBool&) {},
-        [&](LoadScratch& x) { resolveVal(x.index); },
-        [&](StoreScratch& x) { resolveVal(x.index); resolveVal(x.value); },
-        [&](UnaryOp& x) { resolveVal(x.src); },
-        [&](BinaryOp& x) { resolveVal(x.lhs); resolveVal(x.rhs); },
-        [&](TernaryOp& x) { resolveVal(x.a); resolveVal(x.b); resolveVal(x.c); },
-        [&](Swizzle& x) { resolveVal(x.src); },
-        [&](ExtractLane& x) { resolveVal(x.src); },
-        [&](ConstructVec& x) {
-          for (u8 c = 0u; c < x.count && c < 4u; ++c) resolveVal(x.elems[c]);
-        },
-        [&](WriteMaskMerge& x) { resolveVal(x.base); resolveVal(x.value); },
-        [&](SampleTex& x) {
-          resolveVal(x.coord);
-          if (x.biasOrLod) resolveVal(*x.biasOrLod);
-          if (x.ddx) resolveVal(*x.ddx);
-          if (x.ddy) resolveVal(*x.ddy);
-        },
-        [&](Discard& x) { if (x.condition) resolveVal(*x.condition); },
-        [&](StoreOutput& x) { resolveVal(x.value); },
-        [](LoadRuntimeUniform&) {},
-        [](LoadFunctionConstant&) {},
-        [](LoadVertexStream&) {},
-        [](Phi&) {},
-    }, p);
+                   [](ConstFloat&) {},
+                   [](ConstFloat4&) {},
+                   [](ConstInt&) {},
+                   [](ConstUInt&) {},
+                   [](ConstBool&) {},
+                   [](LoadInput&) {},
+                   [&](LoadConstFloat& x) {
+                     if (x.relAddr) resolveVal(*x.relAddr);
+                   },
+                   [](LoadConstInt&) {},
+                   [](LoadConstBool&) {},
+                   [&](LoadScratch& x) { resolveVal(x.index); },
+                   [&](StoreScratch& x) {
+                     resolveVal(x.index);
+                     resolveVal(x.value);
+                   },
+                   [&](UnaryOp& x) { resolveVal(x.src); },
+                   [&](BinaryOp& x) {
+                     resolveVal(x.lhs);
+                     resolveVal(x.rhs);
+                   },
+                   [&](TernaryOp& x) {
+                     resolveVal(x.a);
+                     resolveVal(x.b);
+                     resolveVal(x.c);
+                   },
+                   [&](Swizzle& x) { resolveVal(x.src); },
+                   [&](ExtractLane& x) { resolveVal(x.src); },
+                   [&](ConstructVec& x) {
+                     for (u8 c = 0u; c < x.count && c < 4u; ++c)
+                       resolveVal(x.elems[c]);
+                   },
+                   [&](WriteMaskMerge& x) {
+                     resolveVal(x.base);
+                     resolveVal(x.value);
+                   },
+                   [&](SampleTex& x) {
+                     resolveVal(x.coord);
+                     if (x.biasOrLod) resolveVal(*x.biasOrLod);
+                     if (x.ddx) resolveVal(*x.ddx);
+                     if (x.ddy) resolveVal(*x.ddy);
+                   },
+                   [&](Discard& x) {
+                     if (x.condition) resolveVal(*x.condition);
+                   },
+                   [&](StoreOutput& x) { resolveVal(x.value); },
+                   [](LoadRuntimeUniform&) {},
+                   [](LoadFunctionConstant&) {},
+                   [](LoadVertexStream&) {},
+                   [](Phi&) {},
+               },
+               p);
   };
 
   for (u32 bIdx = 0u; bIdx < mod.blocks.size(); ++bIdx) {
@@ -966,9 +956,9 @@ void lowerRuntimeAbi(IrModule& mod,
             const auto& vb = abi.vertexInputs[r];
             const u32 stride =
                 vb.stream == 0u ? abi.vertexDefaultStride : abi.vertexStreamStrides[vb.stream];
-            ValueId loaded = builder.emit(
-                ValueType::f32Ty(4u),
-                LoadVertexStream{vb.stream, vb.offset, vb.d3dType, stride, li->input});
+            ValueId loaded =
+                builder.emit(ValueType::f32Ty(4u),
+                             LoadVertexStream{vb.stream, vb.offset, vb.d3dType, stride, li->input});
             remap[idx] = loaded;
             mod.instructions[idx].dead = true;
             continue;
@@ -1005,8 +995,7 @@ void lowerRuntimeAbi(IrModule& mod,
       if (isRetBlock) {
         if (const auto* so = std::get_if<StoreOutput>(&inst.payload)) {
           if (so->output.valid() && so->output.id < preAbiOutputs.size()) {
-            oldRetOutputs[normalizedPreAbiKey(mod.stage, preAbiOutputs[so->output.id])] =
-                so->value;
+            oldRetOutputs[normalizedPreAbiKey(mod.stage, preAbiOutputs[so->output.id])] = so->value;
           }
           mod.instructions[idx].dead = true;
           continue;

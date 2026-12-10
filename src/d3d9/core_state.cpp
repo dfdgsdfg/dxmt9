@@ -21,7 +21,7 @@ u64 hashCombineForState(u64 seed, u64 value) {
   return seed;
 }
 
-u64 hashFfpVertexKeyForState(const FfpVertexKey &key) {
+u64 hashFfpVertexKeyForState(const FfpVertexKey& key) {
   u64 hash = kFnvOffset;
   hash = hashCombineForState(hash, static_cast<u64>(key.lightingEnabled));
   hash = hashCombineForState(hash, static_cast<u64>(key.specularEnabled));
@@ -52,9 +52,9 @@ u64 hashFfpVertexKeyForState(const FfpVertexKey &key) {
   return hash;
 }
 
-u64 hashFfpPixelKeyForState(const FfpPixelKey &key) {
+u64 hashFfpPixelKeyForState(const FfpPixelKey& key) {
   u64 hash = kFnvOffset;
-  for (const auto &stage : key.stages) {
+  for (const auto& stage : key.stages) {
     hash = hashCombineForState(hash, stage.colorOp);
     hash = hashCombineForState(hash, stage.colorArg1);
     hash = hashCombineForState(hash, stage.colorArg2);
@@ -73,40 +73,37 @@ u64 hashFfpPixelKeyForState(const FfpPixelKey &key) {
   return hash;
 }
 
-u64 hashShaderRefForState(const ShaderRef &ref) {
+u64 hashShaderRefForState(const ShaderRef& ref) {
   switch (ref.kind) {
-  case ShaderRef::Kind::Bytecode:
-    return ref.hash != 0
-               ? ref.hash
-               : hashBytes(std::as_bytes(std::span<const u8>(
-                     ref.bytecode.bytes.data(), ref.bytecode.bytes.size())));
-  case ShaderRef::Kind::FixedFunctionVertex:
-    return ref.vertexKey ? (ref.vertexKey->hash
-                                ? ref.vertexKey->hash
-                                : hashFfpVertexKeyForState(*ref.vertexKey))
-                         : 0;
-  case ShaderRef::Kind::FixedFunctionPixel:
-    return ref.pixelKey
-               ? (ref.pixelKey->hash ? ref.pixelKey->hash
-                                     : hashFfpPixelKeyForState(*ref.pixelKey))
-               : 0;
-  case ShaderRef::Kind::None:
-    return 0;
+    case ShaderRef::Kind::Bytecode:
+      return ref.hash != 0 ? ref.hash
+                           : hashBytes(std::as_bytes(std::span<const u8>(
+                                 ref.bytecode.bytes.data(), ref.bytecode.bytes.size())));
+    case ShaderRef::Kind::FixedFunctionVertex:
+      return ref.vertexKey ? (ref.vertexKey->hash ? ref.vertexKey->hash
+                                                  : hashFfpVertexKeyForState(*ref.vertexKey))
+                           : 0;
+    case ShaderRef::Kind::FixedFunctionPixel:
+      return ref.pixelKey ? (ref.pixelKey->hash ? ref.pixelKey->hash
+                                                : hashFfpPixelKeyForState(*ref.pixelKey))
+                          : 0;
+    case ShaderRef::Kind::None:
+      return 0;
   }
   return 0;
 }
 
-} // namespace
+}  // namespace
 
 void DeviceState::reset() {
   viewport = {};
   scissorRect = {};
   scissorEnabled = false;
   renderStates.clear();
-  for (auto &stage : textureStageStates) {
+  for (auto& stage : textureStageStates) {
     stage.clear();
   }
-  for (auto &sampler : samplerStates) {
+  for (auto& sampler : samplerStates) {
     sampler.clear();
   }
   transforms.clear();
@@ -202,27 +199,24 @@ void DeviceState::reset() {
   renderStates.set(RS_STENCIL_CCW_MASK, 0xffffffffu);
   renderStates.set(RS_STENCIL_CCW_WRITEMASK, 0xffffffffu);
 
-  for (size_t stageIndex = 0; stageIndex < textureStageStates.size();
-       ++stageIndex) {
-    auto &stage = textureStageStates[stageIndex];
+  for (size_t stageIndex = 0; stageIndex < textureStageStates.size(); ++stageIndex) {
+    auto& stage = textureStageStates[stageIndex];
     stage.set(TSS_COLOR_OP,
-              static_cast<u32>(stageIndex == 0 ? TextureOp::Modulate
-                                               : TextureOp::Disable));
-    stage.set(TSS_COLOR_ARG1, 2); // D3DTA_TEXTURE
-    stage.set(TSS_COLOR_ARG2, 1); // D3DTA_CURRENT
+              static_cast<u32>(stageIndex == 0 ? TextureOp::Modulate : TextureOp::Disable));
+    stage.set(TSS_COLOR_ARG1, 2);  // D3DTA_TEXTURE
+    stage.set(TSS_COLOR_ARG2, 1);  // D3DTA_CURRENT
     stage.set(TSS_ALPHA_OP,
-              static_cast<u32>(stageIndex == 0 ? TextureOp::SelectArg1
-                                               : TextureOp::Disable));
-    stage.set(TSS_ALPHA_ARG1, 2); // D3DTA_TEXTURE
-    stage.set(TSS_ALPHA_ARG2, 1); // D3DTA_CURRENT
-    stage.set(TSS_RESULT_ARG, 1); // D3DTA_CURRENT
+              static_cast<u32>(stageIndex == 0 ? TextureOp::SelectArg1 : TextureOp::Disable));
+    stage.set(TSS_ALPHA_ARG1, 2);  // D3DTA_TEXTURE
+    stage.set(TSS_ALPHA_ARG2, 1);  // D3DTA_CURRENT
+    stage.set(TSS_RESULT_ARG, 1);  // D3DTA_CURRENT
     stage.set(TSS_TEXCOORD_INDEX, static_cast<u32>(stageIndex));
     stage.set(TSS_TEXTURE_TRANSFORM_FLAGS, 0);
     stage.set(TSS_CONSTANT, 0);
     stage.set(TSS_TEXTURE_TYPE, 0);
   }
 
-  for (auto &sampler : samplerStates) {
+  for (auto& sampler : samplerStates) {
     sampler.set(SAMP_MIN_FILTER, 1);
     sampler.set(SAMP_MAG_FILTER, 1);
     sampler.set(SAMP_MIP_FILTER, 0);
@@ -240,26 +234,26 @@ void DeviceState::reset() {
 namespace {
 
 template <typename Map, typename Key, typename Value>
-void setMapValue(Map &dst, const Key &key, const Value &value) {
+void setMapValue(Map& dst, const Key& key, const Value& value) {
   dst[key] = value;
 }
 
 template <std::size_t MaxEntries>
-void setMapValue(StateValueTable<MaxEntries> &dst, u32 key, u32 value) {
+void setMapValue(StateValueTable<MaxEntries>& dst, u32 key, u32 value) {
   dst.set(key, value);
 }
 
 template <typename Map>
-void applyMapDelta(Map &dst, const Map &before, const Map &after) {
-  for (const auto &entry : after) {
+void applyMapDelta(Map& dst, const Map& before, const Map& after) {
+  for (const auto& entry : after) {
     const auto key = entry.first;
-    const auto &value = entry.second;
+    const auto& value = entry.second;
     const auto beforeIt = before.find(key);
     if (beforeIt == before.end() || beforeIt->second != value) {
       setMapValue(dst, key, value);
     }
   }
-  for (const auto &entry : before) {
+  for (const auto& entry : before) {
     const auto key = entry.first;
     if (!after.contains(key)) {
       dst.erase(key);
@@ -268,11 +262,10 @@ void applyMapDelta(Map &dst, const Map &before, const Map &after) {
 }
 
 template <typename Map>
-void captureMapDelta(Map &snapshot, const Map &before, const Map &recorded,
-                     const Map &current) {
-  for (const auto &entry : recorded) {
+void captureMapDelta(Map& snapshot, const Map& before, const Map& recorded, const Map& current) {
+  for (const auto& entry : recorded) {
     const auto key = entry.first;
-    const auto &value = entry.second;
+    const auto& value = entry.second;
     const auto beforeIt = before.find(key);
     if (beforeIt == before.end() || beforeIt->second != value) {
       const auto currentIt = current.find(key);
@@ -283,9 +276,9 @@ void captureMapDelta(Map &snapshot, const Map &before, const Map &recorded,
       }
     }
   }
-  for (const auto &entry : before) {
+  for (const auto& entry : before) {
     const auto key = entry.first;
-    const auto &value = entry.second;
+    const auto& value = entry.second;
     if (!recorded.contains(key)) {
       const auto currentIt = current.find(key);
       if (currentIt == current.end() || currentIt->second != value) {
@@ -300,25 +293,23 @@ void captureMapDelta(Map &snapshot, const Map &before, const Map &recorded,
 }
 
 template <typename T>
-void applyIfChanged(T &dst, const T &before, const T &after) {
+void applyIfChanged(T& dst, const T& before, const T& after) {
   if (!(before == after)) {
     dst = after;
   }
 }
 
 template <typename T>
-void captureIfRecorded(T &snapshot, const T &before, const T &recorded,
-                       const T &current) {
+void captureIfRecorded(T& snapshot, const T& before, const T& recorded, const T& current) {
   if (!(before == recorded)) {
     snapshot = current;
   }
 }
 
 template <size_t FloatCount>
-void applyShaderConstantsDelta(
-    ShaderConstantSnapshot<FloatCount> &dst,
-    const ShaderConstantSnapshot<FloatCount> &before,
-    const ShaderConstantSnapshot<FloatCount> &after) {
+void applyShaderConstantsDelta(ShaderConstantSnapshot<FloatCount>& dst,
+                               const ShaderConstantSnapshot<FloatCount>& before,
+                               const ShaderConstantSnapshot<FloatCount>& after) {
   for (size_t i = 0; i < after.float4.size(); ++i) {
     if (before.float4[i] != after.float4[i]) {
       dst.float4[i] = after.float4[i];
@@ -337,11 +328,10 @@ void applyShaderConstantsDelta(
 }
 
 template <size_t FloatCount>
-void captureShaderConstantsDelta(
-    ShaderConstantSnapshot<FloatCount> &snapshot,
-    const ShaderConstantSnapshot<FloatCount> &before,
-    const ShaderConstantSnapshot<FloatCount> &recorded,
-    const ShaderConstantSnapshot<FloatCount> &current) {
+void captureShaderConstantsDelta(ShaderConstantSnapshot<FloatCount>& snapshot,
+                                 const ShaderConstantSnapshot<FloatCount>& before,
+                                 const ShaderConstantSnapshot<FloatCount>& recorded,
+                                 const ShaderConstantSnapshot<FloatCount>& current) {
   for (size_t i = 0; i < recorded.float4.size(); ++i) {
     if (before.float4[i] != recorded.float4[i]) {
       snapshot.float4[i] = current.float4[i];
@@ -523,8 +513,7 @@ constexpr auto kVertexStateTextureStageStates = std::to_array<u32>({
 });
 
 template <size_t N>
-void copyRenderStates(DeviceState &dst, const DeviceState &src,
-                      const std::array<u32, N> &keys) {
+void copyRenderStates(DeviceState& dst, const DeviceState& src, const std::array<u32, N>& keys) {
   for (u32 key : keys) {
     const auto it = src.renderStates.find(key);
     if (it != src.renderStates.end()) {
@@ -536,10 +525,9 @@ void copyRenderStates(DeviceState &dst, const DeviceState &src,
 }
 
 template <size_t N>
-void copyTextureStageStateSlice(
-    std::array<TextureStageStateTable, kMaxTextureStages> &dst,
-    const std::array<TextureStageStateTable, kMaxTextureStages> &src,
-    const std::array<u32, N> &keys) {
+void copyTextureStageStateSlice(std::array<TextureStageStateTable, kMaxTextureStages>& dst,
+                                const std::array<TextureStageStateTable, kMaxTextureStages>& src,
+                                const std::array<u32, N>& keys) {
   for (size_t stage = 0; stage < kMaxTextureStages; ++stage) {
     for (u32 key : keys) {
       const auto it = src[stage].find(key);
@@ -552,48 +540,46 @@ void copyTextureStageStateSlice(
   }
 }
 
-void syncRenderStateDerived(DeviceState &state) {
+void syncRenderStateDerived(DeviceState& state) {
   const auto scissorIt = state.renderStates.find(RS_SCISSOR_TEST_ENABLE);
-  state.scissorEnabled =
-      scissorIt != state.renderStates.end() && scissorIt->second != 0;
+  state.scissorEnabled = scissorIt != state.renderStates.end() && scissorIt->second != 0;
 }
 
-void applyFullSnapshotState(DeviceState &dst, const DeviceState &src,
-                            StateBlockType type) {
+void applyFullSnapshotState(DeviceState& dst, const DeviceState& src, StateBlockType type) {
   switch (type) {
-  case StateBlockType::All:
-  case StateBlockType::Recorded: {
-    const bool inScene = dst.inScene;
-    dst = src;
-    dst.inScene = inScene;
-    return;
-  }
-  case StateBlockType::PixelState:
-    copyRenderStates(dst, src, kPixelStateRenderStates);
-    dst.textureStageStates = src.textureStageStates;
-    dst.samplerStates = src.samplerStates;
-    dst.pixelShader = src.pixelShader;
-    dst.psConst = src.psConst;
-    syncRenderStateDerived(dst);
-    return;
-  case StateBlockType::VertexState:
-    copyRenderStates(dst, src, kVertexStateRenderStates);
-    copyTextureStageStateSlice(dst.textureStageStates, src.textureStageStates,
-                               kVertexStateTextureStageStates);
-    dst.vertexDecl = src.vertexDecl;
-    dst.fvf = src.fvf;
-    dst.vertexShader = src.vertexShader;
-    dst.vsConst = src.vsConst;
-    dst.lights = src.lights;
-    dst.lightEnabled = src.lightEnabled;
-    syncRenderStateDerived(dst);
-    return;
+    case StateBlockType::All:
+    case StateBlockType::Recorded: {
+      const bool inScene = dst.inScene;
+      dst = src;
+      dst.inScene = inScene;
+      return;
+    }
+    case StateBlockType::PixelState:
+      copyRenderStates(dst, src, kPixelStateRenderStates);
+      dst.textureStageStates = src.textureStageStates;
+      dst.samplerStates = src.samplerStates;
+      dst.pixelShader = src.pixelShader;
+      dst.psConst = src.psConst;
+      syncRenderStateDerived(dst);
+      return;
+    case StateBlockType::VertexState:
+      copyRenderStates(dst, src, kVertexStateRenderStates);
+      copyTextureStageStateSlice(dst.textureStageStates, src.textureStageStates,
+                                 kVertexStateTextureStageStates);
+      dst.vertexDecl = src.vertexDecl;
+      dst.fvf = src.fvf;
+      dst.vertexShader = src.vertexShader;
+      dst.vsConst = src.vsConst;
+      dst.lights = src.lights;
+      dst.lightEnabled = src.lightEnabled;
+      syncRenderStateDerived(dst);
+      return;
   }
 }
 
-} // namespace
+}  // namespace
 
-void StateBlock::capture(const DeviceState &state) {
+void StateBlock::capture(const DeviceState& state) {
   if (mode_ == CaptureMode::FullSnapshot) {
     snapshot_ = state;
     baseline_ = {};
@@ -602,12 +588,11 @@ void StateBlock::capture(const DeviceState &state) {
   }
 
   const DeviceState recorded = snapshot_;
-  captureIfRecorded(snapshot_.viewport, baseline_.viewport, recorded.viewport,
-                    state.viewport);
-  captureIfRecorded(snapshot_.scissorRect, baseline_.scissorRect,
-                    recorded.scissorRect, state.scissorRect);
-  captureIfRecorded(snapshot_.scissorEnabled, baseline_.scissorEnabled,
-                    recorded.scissorEnabled, state.scissorEnabled);
+  captureIfRecorded(snapshot_.viewport, baseline_.viewport, recorded.viewport, state.viewport);
+  captureIfRecorded(snapshot_.scissorRect, baseline_.scissorRect, recorded.scissorRect,
+                    state.scissorRect);
+  captureIfRecorded(snapshot_.scissorEnabled, baseline_.scissorEnabled, recorded.scissorEnabled,
+                    state.scissorEnabled);
   if (!recordedRenderStates_.empty()) {
     for (u32 key : recordedRenderStates_) {
       const auto currentIt = state.renderStates.find(key);
@@ -618,28 +603,26 @@ void StateBlock::capture(const DeviceState &state) {
       }
     }
   } else {
-    captureMapDelta(snapshot_.renderStates, baseline_.renderStates,
-                    recorded.renderStates, state.renderStates);
+    captureMapDelta(snapshot_.renderStates, baseline_.renderStates, recorded.renderStates,
+                    state.renderStates);
   }
   for (size_t i = 0; i < snapshot_.textureStageStates.size(); ++i) {
-    captureMapDelta(
-        snapshot_.textureStageStates[i], baseline_.textureStageStates[i],
-        recorded.textureStageStates[i], state.textureStageStates[i]);
+    captureMapDelta(snapshot_.textureStageStates[i], baseline_.textureStageStates[i],
+                    recorded.textureStageStates[i], state.textureStageStates[i]);
   }
   for (size_t i = 0; i < snapshot_.samplerStates.size(); ++i) {
     captureMapDelta(snapshot_.samplerStates[i], baseline_.samplerStates[i],
                     recorded.samplerStates[i], state.samplerStates[i]);
   }
-  captureMapDelta(snapshot_.transforms, baseline_.transforms,
-                  recorded.transforms, state.transforms);
+  captureMapDelta(snapshot_.transforms, baseline_.transforms, recorded.transforms,
+                  state.transforms);
   for (size_t i = 0; i < snapshot_.lights.size(); ++i) {
-    captureIfRecorded(snapshot_.lights[i], baseline_.lights[i],
-                      recorded.lights[i], state.lights[i]);
+    captureIfRecorded(snapshot_.lights[i], baseline_.lights[i], recorded.lights[i],
+                      state.lights[i]);
     captureIfRecorded(snapshot_.lightEnabled[i], baseline_.lightEnabled[i],
                       recorded.lightEnabled[i], state.lightEnabled[i]);
   }
-  captureIfRecorded(snapshot_.material, baseline_.material, recorded.material,
-                    state.material);
+  captureIfRecorded(snapshot_.material, baseline_.material, recorded.material, state.material);
   for (size_t i = 0; i < snapshot_.streamBuffers.size(); ++i) {
     if (baseline_.streamBuffers[i] != recorded.streamBuffers[i] ||
         baseline_.streamOffsets[i] != recorded.streamOffsets[i] ||
@@ -651,40 +634,38 @@ void StateBlock::capture(const DeviceState &state) {
       snapshot_.streamFrequencies[i] = state.streamFrequencies[i];
     }
   }
-  if (baseline_.indexBuffer != recorded.indexBuffer ||
-      baseline_.indexType != recorded.indexType) {
+  if (baseline_.indexBuffer != recorded.indexBuffer || baseline_.indexType != recorded.indexType) {
     snapshot_.indexBuffer = state.indexBuffer;
     snapshot_.indexType = state.indexType;
   }
-  captureIfRecorded(snapshot_.vertexDecl, baseline_.vertexDecl,
-                    recorded.vertexDecl, state.vertexDecl);
+  captureIfRecorded(snapshot_.vertexDecl, baseline_.vertexDecl, recorded.vertexDecl,
+                    state.vertexDecl);
   captureIfRecorded(snapshot_.fvf, baseline_.fvf, recorded.fvf, state.fvf);
-  captureIfRecorded(snapshot_.vertexShader, baseline_.vertexShader,
-                    recorded.vertexShader, state.vertexShader);
-  captureIfRecorded(snapshot_.pixelShader, baseline_.pixelShader,
-                    recorded.pixelShader, state.pixelShader);
-  captureShaderConstantsDelta(snapshot_.vsConst, baseline_.vsConst,
-                              recorded.vsConst, state.vsConst);
-  captureShaderConstantsDelta(snapshot_.psConst, baseline_.psConst,
-                              recorded.psConst, state.psConst);
+  captureIfRecorded(snapshot_.vertexShader, baseline_.vertexShader, recorded.vertexShader,
+                    state.vertexShader);
+  captureIfRecorded(snapshot_.pixelShader, baseline_.pixelShader, recorded.pixelShader,
+                    state.pixelShader);
+  captureShaderConstantsDelta(snapshot_.vsConst, baseline_.vsConst, recorded.vsConst,
+                              state.vsConst);
+  captureShaderConstantsDelta(snapshot_.psConst, baseline_.psConst, recorded.psConst,
+                              state.psConst);
   for (size_t i = 0; i < snapshot_.textures.size(); ++i) {
-    captureIfRecorded(snapshot_.textures[i], baseline_.textures[i],
-                      recorded.textures[i], state.textures[i]);
+    captureIfRecorded(snapshot_.textures[i], baseline_.textures[i], recorded.textures[i],
+                      state.textures[i]);
   }
   for (size_t i = 0; i < snapshot_.renderTargets.size(); ++i) {
     captureIfRecorded(snapshot_.renderTargets[i], baseline_.renderTargets[i],
                       recorded.renderTargets[i], state.renderTargets[i]);
   }
-  captureIfRecorded(snapshot_.depthStencil, baseline_.depthStencil,
-                    recorded.depthStencil, state.depthStencil);
+  captureIfRecorded(snapshot_.depthStencil, baseline_.depthStencil, recorded.depthStencil,
+                    state.depthStencil);
   for (size_t i = 0; i < snapshot_.clipPlanes.size(); ++i) {
-    captureIfRecorded(snapshot_.clipPlanes[i], baseline_.clipPlanes[i],
-                      recorded.clipPlanes[i], state.clipPlanes[i]);
+    captureIfRecorded(snapshot_.clipPlanes[i], baseline_.clipPlanes[i], recorded.clipPlanes[i],
+                      state.clipPlanes[i]);
   }
 }
 
-void StateBlock::captureDelta(const DeviceState &before,
-                              const DeviceState &after) {
+void StateBlock::captureDelta(const DeviceState& before, const DeviceState& after) {
   mode_ = CaptureMode::Delta;
   type_ = StateBlockType::Recorded;
   baseline_ = before;
@@ -692,9 +673,8 @@ void StateBlock::captureDelta(const DeviceState &before,
   recordedRenderStates_.clear();
 }
 
-void StateBlock::captureDelta(
-    const DeviceState &before, const DeviceState &after,
-    const std::unordered_set<u32> &recordedRenderStates) {
+void StateBlock::captureDelta(const DeviceState& before, const DeviceState& after,
+                              const std::unordered_set<u32>& recordedRenderStates) {
   mode_ = CaptureMode::Delta;
   type_ = StateBlockType::Recorded;
   baseline_ = before;
@@ -702,18 +682,16 @@ void StateBlock::captureDelta(
   recordedRenderStates_ = recordedRenderStates;
 }
 
-void StateBlock::apply(Device &device) const {
-  auto &state = device.mutableState(DrawStateInvalidationStateBlock);
+void StateBlock::apply(Device& device) const {
+  auto& state = device.mutableState(DrawStateInvalidationStateBlock);
   if (mode_ == CaptureMode::FullSnapshot) {
     applyFullSnapshotState(state, snapshot_, type_);
     return;
   }
 
   applyIfChanged(state.viewport, baseline_.viewport, snapshot_.viewport);
-  applyIfChanged(state.scissorRect, baseline_.scissorRect,
-                 snapshot_.scissorRect);
-  applyIfChanged(state.scissorEnabled, baseline_.scissorEnabled,
-                 snapshot_.scissorEnabled);
+  applyIfChanged(state.scissorRect, baseline_.scissorRect, snapshot_.scissorRect);
+  applyIfChanged(state.scissorEnabled, baseline_.scissorEnabled, snapshot_.scissorEnabled);
   if (!recordedRenderStates_.empty()) {
     for (u32 key : recordedRenderStates_) {
       const auto snapshotIt = snapshot_.renderStates.find(key);
@@ -724,8 +702,7 @@ void StateBlock::apply(Device &device) const {
       }
     }
   } else {
-    applyMapDelta(state.renderStates, baseline_.renderStates,
-                  snapshot_.renderStates);
+    applyMapDelta(state.renderStates, baseline_.renderStates, snapshot_.renderStates);
   }
   syncRenderStateDerived(state);
   for (size_t i = 0; i < state.textureStageStates.size(); ++i) {
@@ -733,14 +710,12 @@ void StateBlock::apply(Device &device) const {
                   snapshot_.textureStageStates[i]);
   }
   for (size_t i = 0; i < state.samplerStates.size(); ++i) {
-    applyMapDelta(state.samplerStates[i], baseline_.samplerStates[i],
-                  snapshot_.samplerStates[i]);
+    applyMapDelta(state.samplerStates[i], baseline_.samplerStates[i], snapshot_.samplerStates[i]);
   }
   applyMapDelta(state.transforms, baseline_.transforms, snapshot_.transforms);
   for (size_t i = 0; i < state.lights.size(); ++i) {
     applyIfChanged(state.lights[i], baseline_.lights[i], snapshot_.lights[i]);
-    applyIfChanged(state.lightEnabled[i], baseline_.lightEnabled[i],
-                   snapshot_.lightEnabled[i]);
+    applyIfChanged(state.lightEnabled[i], baseline_.lightEnabled[i], snapshot_.lightEnabled[i]);
   }
   applyIfChanged(state.material, baseline_.material, snapshot_.material);
   for (size_t i = 0; i < state.streamBuffers.size(); ++i) {
@@ -761,32 +736,23 @@ void StateBlock::apply(Device &device) const {
   }
   applyIfChanged(state.vertexDecl, baseline_.vertexDecl, snapshot_.vertexDecl);
   applyIfChanged(state.fvf, baseline_.fvf, snapshot_.fvf);
-  applyIfChanged(state.vertexShader, baseline_.vertexShader,
-                 snapshot_.vertexShader);
-  applyIfChanged(state.pixelShader, baseline_.pixelShader,
-                 snapshot_.pixelShader);
-  applyShaderConstantsDelta(state.vsConst, baseline_.vsConst,
-                            snapshot_.vsConst);
-  applyShaderConstantsDelta(state.psConst, baseline_.psConst,
-                            snapshot_.psConst);
+  applyIfChanged(state.vertexShader, baseline_.vertexShader, snapshot_.vertexShader);
+  applyIfChanged(state.pixelShader, baseline_.pixelShader, snapshot_.pixelShader);
+  applyShaderConstantsDelta(state.vsConst, baseline_.vsConst, snapshot_.vsConst);
+  applyShaderConstantsDelta(state.psConst, baseline_.psConst, snapshot_.psConst);
   for (size_t i = 0; i < state.textures.size(); ++i) {
-    applyIfChanged(state.textures[i], baseline_.textures[i],
-                   snapshot_.textures[i]);
+    applyIfChanged(state.textures[i], baseline_.textures[i], snapshot_.textures[i]);
   }
   for (size_t i = 0; i < state.renderTargets.size(); ++i) {
-    applyIfChanged(state.renderTargets[i], baseline_.renderTargets[i],
-                   snapshot_.renderTargets[i]);
+    applyIfChanged(state.renderTargets[i], baseline_.renderTargets[i], snapshot_.renderTargets[i]);
   }
-  applyIfChanged(state.depthStencil, baseline_.depthStencil,
-                 snapshot_.depthStencil);
+  applyIfChanged(state.depthStencil, baseline_.depthStencil, snapshot_.depthStencil);
   for (size_t i = 0; i < state.clipPlanes.size(); ++i) {
-    applyIfChanged(state.clipPlanes[i], baseline_.clipPlanes[i],
-                   snapshot_.clipPlanes[i]);
+    applyIfChanged(state.clipPlanes[i], baseline_.clipPlanes[i], snapshot_.clipPlanes[i]);
   }
 }
 
-std::shared_ptr<StateBlock>
-Device::createStateBlock(StateBlockType type) const {
+std::shared_ptr<StateBlock> Device::createStateBlock(StateBlockType type) const {
   auto block = std::make_shared<StateBlock>(type);
   block->capture(state_);
   return block;
@@ -796,7 +762,7 @@ std::shared_ptr<StateBlock> Device::captureStateBlock() const {
   return createStateBlock();
 }
 
-HResult Device::applyStateBlock(const StateBlock &block) {
+HResult Device::applyStateBlock(const StateBlock& block) {
   block.apply(*this);
   invalidateDrawStateCache(DrawStateInvalidationStateBlock);
   return D3D_OK;
@@ -818,8 +784,7 @@ HResult Device::setRenderStateFloat(u32 key, f32 value) {
 }
 
 u32 Device::getRenderState(u32 key) const {
-  if (auto it = state_.renderStates.find(key);
-      it != state_.renderStates.end()) {
+  if (auto it = state_.renderStates.find(key); it != state_.renderStates.end()) {
     return it->second;
   }
 
@@ -828,32 +793,31 @@ u32 Device::getRenderState(u32 key) const {
   // expanding every hot draw snapshot with values whose backend consumers
   // already use the same defaults.
   switch (key) {
-  case RS_FILL_MODE:
-    return 3u;  // D3DFILL_SOLID.
-  case RS_TEXTURE_FACTOR:
-    return 0xffffffffu;
-  case RS_POINTSIZE:
-  case RS_POINTSIZE_MIN:
-  case RS_POINTSCALE_A:
-    return std::bit_cast<u32>(1.0f);
-  case RS_POINTSIZE_MAX:
-    return std::bit_cast<u32>(caps_.maxPointSize);
-  case kRsPositionDegree:
-    return 3u;  // D3DDEGREE_CUBIC.
-  case kRsNormalDegree:
-    return 1u;  // D3DDEGREE_LINEAR.
-  case kRsMinTessellationLevel:
-  case kRsMaxTessellationLevel:
-  case kRsAdaptiveTessZ:
-    return std::bit_cast<u32>(1.0f);
-  default:
-    return 0;
+    case RS_FILL_MODE:
+      return 3u;  // D3DFILL_SOLID.
+    case RS_TEXTURE_FACTOR:
+      return 0xffffffffu;
+    case RS_POINTSIZE:
+    case RS_POINTSIZE_MIN:
+    case RS_POINTSCALE_A:
+      return std::bit_cast<u32>(1.0f);
+    case RS_POINTSIZE_MAX:
+      return std::bit_cast<u32>(caps_.maxPointSize);
+    case kRsPositionDegree:
+      return 3u;  // D3DDEGREE_CUBIC.
+    case kRsNormalDegree:
+      return 1u;  // D3DDEGREE_LINEAR.
+    case kRsMinTessellationLevel:
+    case kRsMaxTessellationLevel:
+    case kRsAdaptiveTessZ:
+      return std::bit_cast<u32>(1.0f);
+    default:
+      return 0;
   }
 }
 
 f32 Device::getRenderStateFloat(u32 key, f32 defaultValue) const {
-  if (auto it = state_.renderStates.find(key);
-      it != state_.renderStates.end()) {
+  if (auto it = state_.renderStates.find(key); it != state_.renderStates.end()) {
     return std::bit_cast<f32>(it->second);
   }
   return defaultValue;
@@ -872,31 +836,29 @@ u32 Device::getTextureStageState(u32 stage, u32 key) const {
   if (stage >= kMaxTextureStages) {
     return 0;
   }
-  const auto &map = state_.textureStageStates[stage];
+  const auto& map = state_.textureStageStates[stage];
   if (auto it = map.find(key); it != map.end()) {
     return it->second;
   }
 
   switch (key) {
-  case TSS_COLOR_OP:
-    return static_cast<u32>(stage == 0 ? TextureOp::Modulate
-                                       : TextureOp::Disable);
-  case TSS_COLOR_ARG1:
-  case TSS_ALPHA_ARG1:
-    return 2u;  // D3DTA_TEXTURE.
-  case TSS_COLOR_ARG2:
-  case TSS_ALPHA_ARG2:
-  case TSS_COLOR_ARG0:
-  case TSS_ALPHA_ARG0:
-  case TSS_RESULT_ARG:
-    return 1u;  // D3DTA_CURRENT.
-  case TSS_ALPHA_OP:
-    return static_cast<u32>(stage == 0 ? TextureOp::SelectArg1
-                                       : TextureOp::Disable);
-  case TSS_TEXCOORD_INDEX:
-    return stage;
-  default:
-    return 0;
+    case TSS_COLOR_OP:
+      return static_cast<u32>(stage == 0 ? TextureOp::Modulate : TextureOp::Disable);
+    case TSS_COLOR_ARG1:
+    case TSS_ALPHA_ARG1:
+      return 2u;  // D3DTA_TEXTURE.
+    case TSS_COLOR_ARG2:
+    case TSS_ALPHA_ARG2:
+    case TSS_COLOR_ARG0:
+    case TSS_ALPHA_ARG0:
+    case TSS_RESULT_ARG:
+      return 1u;  // D3DTA_CURRENT.
+    case TSS_ALPHA_OP:
+      return static_cast<u32>(stage == 0 ? TextureOp::SelectArg1 : TextureOp::Disable);
+    case TSS_TEXCOORD_INDEX:
+      return stage;
+    default:
+      return 0;
   }
 }
 
@@ -914,16 +876,16 @@ u32 Device::getSamplerState(u32 sampler, u32 key) const {
   if (sampler >= kMaxSamplers) {
     return 0;
   }
-  const auto &map = state_.samplerStates[sampler];
+  const auto& map = state_.samplerStates[sampler];
   if (auto it = map.find(key); it != map.end()) {
     return it->second;
   }
   return 0;
 }
 
-void Device::notifyTextureLodChanged(const Texture &texture) {
+void Device::notifyTextureLodChanged(const Texture& texture) {
   const auto handle = texture.handle();
-  for (const auto &bound : state_.textures) {
+  for (const auto& bound : state_.textures) {
     if (bound && bound->handle() == handle) {
       invalidateDrawStateCache(DrawStateInvalidationTextureLod);
       return;
@@ -931,13 +893,13 @@ void Device::notifyTextureLodChanged(const Texture &texture) {
   }
 }
 
-HResult Device::setTransform(u32 key, const Matrix4x4 &matrix) {
+HResult Device::setTransform(u32 key, const Matrix4x4& matrix) {
   state_.transforms.set(key, matrix);
   invalidateDrawStateCache(DrawStateInvalidationFfpState);
   return D3D_OK;
 }
 
-HResult Device::setLight(u32 index, const Light &light) {
+HResult Device::setLight(u32 index, const Light& light) {
   if (index >= kMaxLights) {
     return D3DERR_INVALIDCALL;
   }
@@ -956,7 +918,7 @@ HResult Device::lightEnable(u32 index, bool enable) {
   return D3D_OK;
 }
 
-HResult Device::setMaterial(const Material &material) {
+HResult Device::setMaterial(const Material& material) {
   state_.material = material;
   invalidateDrawStateCache(DrawStateInvalidationFfpState);
   return D3D_OK;
@@ -971,19 +933,17 @@ HResult Device::setTexture(u32 stage, std::shared_ptr<Texture> texture) {
     state_.textureStageStates[stage].set(TSS_TEXTURE_TYPE, type);
   }
   state_.textures[stage] = std::move(texture);
-  invalidateDrawStateCache(DrawStateInvalidationTexture |
-                           DrawStateInvalidationTextureStageSampler |
+  invalidateDrawStateCache(DrawStateInvalidationTexture | DrawStateInvalidationTextureStageSampler |
                            DrawStateInvalidationTextureStageState);
   return D3D_OK;
 }
 
-HResult Device::setStreamSource(u32 stream, std::shared_ptr<Buffer> buffer,
-                                u32 offset, u32 stride) {
+HResult Device::setStreamSource(u32 stream, std::shared_ptr<Buffer> buffer, u32 offset,
+                                u32 stride) {
   if (stream >= kMaxStreams) {
     return D3DERR_INVALIDCALL;
   }
-  if (state_.streamBuffers[stream] == buffer &&
-      state_.streamOffsets[stream] == offset &&
+  if (state_.streamBuffers[stream] == buffer && state_.streamOffsets[stream] == offset &&
       state_.streamStrides[stream] == stride) {
     return D3D_OK;
   }
@@ -1012,8 +972,7 @@ HResult Device::setStreamSourceFreq(u32 stream, u32 frequency) {
   return D3D_OK;
 }
 
-HResult Device::setIndices(std::shared_ptr<Buffer> buffer,
-                           IndexType indexType) {
+HResult Device::setIndices(std::shared_ptr<Buffer> buffer, IndexType indexType) {
   if (state_.indexBuffer == buffer && state_.indexType == indexType) {
     return D3D_OK;
   }
@@ -1038,7 +997,7 @@ HResult Device::setVertexDeclaration(std::vector<VertexElement> elements) {
   return D3D_OK;
 }
 
-HResult Device::setVertexShader(const ShaderRef &shader) {
+HResult Device::setVertexShader(const ShaderRef& shader) {
   state_.vertexShader = shader;
   if (state_.vertexShader.hash == 0) {
     state_.vertexShader.hash = hashShaderRefForState(state_.vertexShader);
@@ -1047,7 +1006,7 @@ HResult Device::setVertexShader(const ShaderRef &shader) {
   return D3D_OK;
 }
 
-HResult Device::setPixelShader(const ShaderRef &shader) {
+HResult Device::setPixelShader(const ShaderRef& shader) {
   state_.pixelShader = shader;
   if (state_.pixelShader.hash == 0) {
     state_.pixelShader.hash = hashShaderRefForState(state_.pixelShader);
@@ -1056,7 +1015,7 @@ HResult Device::setPixelShader(const ShaderRef &shader) {
   return D3D_OK;
 }
 
-HResult Device::setClipPlane(u32 index, const ClipPlane &plane) {
+HResult Device::setClipPlane(u32 index, const ClipPlane& plane) {
   if (index >= kMaxClipPlanes) {
     return D3DERR_INVALIDCALL;
   }
@@ -1065,10 +1024,9 @@ HResult Device::setClipPlane(u32 index, const ClipPlane &plane) {
   return D3D_OK;
 }
 
-HResult Device::setViewport(const Viewport &viewport) {
-  if (viewport.width == 0 || viewport.height == 0 ||
-      !std::isfinite(viewport.minZ) || !std::isfinite(viewport.maxZ) ||
-      viewport.minZ < 0.0f || viewport.maxZ > 1.0f ||
+HResult Device::setViewport(const Viewport& viewport) {
+  if (viewport.width == 0 || viewport.height == 0 || !std::isfinite(viewport.minZ) ||
+      !std::isfinite(viewport.maxZ) || viewport.minZ < 0.0f || viewport.maxZ > 1.0f ||
       viewport.minZ > viewport.maxZ) {
     return D3DERR_INVALIDCALL;
   }
@@ -1077,7 +1035,7 @@ HResult Device::setViewport(const Viewport &viewport) {
   return D3D_OK;
 }
 
-HResult Device::setScissorRect(const Rect &rect) {
+HResult Device::setScissorRect(const Rect& rect) {
   state_.scissorRect = rect;
   invalidateDrawStateCache(DrawStateInvalidationViewportScissor);
   return D3D_OK;
@@ -1088,11 +1046,11 @@ HResult Device::setRenderTarget(u32 index, std::shared_ptr<Surface> surface) {
     return D3DERR_INVALIDCALL;
   }
   state_.renderTargets[index] =
-      surface ? RenderTargetAttachment{surface->handle(), surface->level(),
-                                       surface->multiSampleCount()}
-              : RenderTargetAttachment{};
+      surface
+          ? RenderTargetAttachment{surface->handle(), surface->level(), surface->multiSampleCount()}
+          : RenderTargetAttachment{};
   if (index == 0 && surface) {
-    const auto &desc = surface->desc();
+    const auto& desc = surface->desc();
     const u32 width = std::max(1u, desc.width);
     const u32 height = std::max(1u, desc.height);
     state_.viewport = {0, 0, width, height, 0.0f, 1.0f};
@@ -1104,10 +1062,9 @@ HResult Device::setRenderTarget(u32 index, std::shared_ptr<Surface> surface) {
 }
 
 HResult Device::setDepthStencilSurface(std::shared_ptr<Surface> surface) {
-  state_.depthStencil =
-      surface ? RenderTargetAttachment{surface->handle(), surface->level(),
-                                       surface->multiSampleCount()}
-              : RenderTargetAttachment{};
+  state_.depthStencil = surface ? RenderTargetAttachment{surface->handle(), surface->level(),
+                                                         surface->multiSampleCount()}
+                                : RenderTargetAttachment{};
   invalidateDrawStateCache(DrawStateInvalidationRenderTargetDepth);
   return D3D_OK;
 }
@@ -1135,4 +1092,4 @@ void Device::resetState() {
   invalidateDrawStateCache(DrawStateInvalidationReset);
 }
 
-} // namespace dxmt9::core
+}  // namespace dxmt9::core

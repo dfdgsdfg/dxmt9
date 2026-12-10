@@ -201,7 +201,8 @@ uint32_t shaderFixedOperandCount(uint32_t opcode, bool* known) {
 
 }  // namespace
 
-void maybeDumpShaderBytecode(const char* label, const uint32_t* bytecode, size_t wordCount, uint64_t hash) {
+void maybeDumpShaderBytecode(const char* label, const uint32_t* bytecode, size_t wordCount,
+                             uint64_t hash) {
   const char* dir = dxmt9ShaderDumpDir();
   if (!dir || !label || !bytecode || wordCount == 0) {
     return;
@@ -211,14 +212,14 @@ void maybeDumpShaderBytecode(const char* label, const uint32_t* bytecode, size_t
   if (ec) {
     return;
   }
-  const auto base = std::filesystem::path(dir) /
-                    (std::string(label) + "-" + std::to_string(hash));
+  const auto base = std::filesystem::path(dir) / (std::string(label) + "-" + std::to_string(hash));
   const auto binPath = base.string() + ".bin";
   const auto txtPath = base.string() + ".txt";
   if (!std::filesystem::exists(binPath, ec)) {
     std::ofstream bin(binPath, std::ios::binary);
     if (bin) {
-      bin.write(reinterpret_cast<const char*>(bytecode), static_cast<std::streamsize>(wordCount * sizeof(uint32_t)));
+      bin.write(reinterpret_cast<const char*>(bytecode),
+                static_cast<std::streamsize>(wordCount * sizeof(uint32_t)));
     }
   }
   if (!std::filesystem::exists(txtPath, ec)) {
@@ -240,8 +241,7 @@ bool computeShaderBytecodeWordCount(const uint32_t* bytecode, size_t* outWords) 
     return false;
   }
   const uint32_t version = bytecode[0];
-  const bool legacyPixel = (version >> 16) == 0xffffu &&
-                           ((version >> 8) & 0xffu) == 1u;
+  const bool legacyPixel = (version >> 16) == 0xffffu && ((version >> 8) & 0xffu) == 1u;
   const uint32_t minor = version & 0xffu;
   size_t words = 1;
   while (words < kMaxShaderDwords) {

@@ -32,9 +32,9 @@ void maybeDumpShaderSource(const char* label, u64 shaderHash, const std::string&
   std::error_code ec;
   std::filesystem::create_directories(dir, ec);
   const u64 sourceHash = hashBytes(std::as_bytes(std::span(source)));
-  const auto path = std::filesystem::path(dir) /
-                    (std::string(label) + "-shader-" + std::to_string(shaderHash) +
-                     "-source-" + std::to_string(sourceHash) + ".metal");
+  const auto path =
+      std::filesystem::path(dir) / (std::string(label) + "-shader-" + std::to_string(shaderHash) +
+                                    "-source-" + std::to_string(sourceHash) + ".metal");
   if (std::filesystem::exists(path, ec)) {
     return;
   }
@@ -62,11 +62,9 @@ TextureType textureTypeFromStateValue(u32 value) {
 
 }  // namespace
 
-std::uint32_t activeFragmentTextureMaskForShader(
-    const ShaderRef& pixelShader,
-    std::uint32_t textureMask) {
-  constexpr std::uint32_t fragmentMask =
-      (1u << core::kMaxFragmentSamplers) - 1u;
+std::uint32_t activeFragmentTextureMaskForShader(const ShaderRef& pixelShader,
+                                                 std::uint32_t textureMask) {
+  constexpr std::uint32_t fragmentMask = (1u << core::kMaxFragmentSamplers) - 1u;
   std::uint32_t activeMask = textureMask & fragmentMask;
   if (pixelShader.kind != ShaderRef::Kind::FixedFunctionPixel ||
       !pixelShader.pixelKey.has_value()) {
@@ -76,9 +74,8 @@ std::uint32_t activeFragmentTextureMaskForShader(
   std::uint32_t ffpMask = 0u;
   const auto& key = *pixelShader.pixelKey;
   for (std::size_t stage = 0; stage < core::kMaxTextureStages; ++stage) {
-    const bool stageEnabled =
-        key.stages[stage].colorOp != static_cast<u32>(TextureOp::Disable) ||
-        key.stages[stage].alphaOp != static_cast<u32>(TextureOp::Disable);
+    const bool stageEnabled = key.stages[stage].colorOp != static_cast<u32>(TextureOp::Disable) ||
+                              key.stages[stage].alphaOp != static_cast<u32>(TextureOp::Disable);
     if (stageEnabled) {
       ffpMask |= 1u << stage;
     }
@@ -100,8 +97,8 @@ bool hashListContains(const char* text, std::uint64_t hash) {
 
   const char* cursor = text;
   while (*cursor) {
-    while (*cursor == ',' || *cursor == ';' || *cursor == ':' ||
-           *cursor == ' ' || *cursor == '\t' || *cursor == '\n') {
+    while (*cursor == ',' || *cursor == ';' || *cursor == ':' || *cursor == ' ' ||
+           *cursor == '\t' || *cursor == '\n') {
       ++cursor;
     }
     if (!*cursor) {
@@ -111,8 +108,8 @@ bool hashListContains(const char* text, std::uint64_t hash) {
     char* end = nullptr;
     const auto value = std::strtoull(cursor, &end, 0);
     if (end == cursor) {
-      while (*cursor && *cursor != ',' && *cursor != ';' && *cursor != ':' &&
-             *cursor != ' ' && *cursor != '\t' && *cursor != '\n') {
+      while (*cursor && *cursor != ',' && *cursor != ';' && *cursor != ':' && *cursor != ' ' &&
+             *cursor != '\t' && *cursor != '\n') {
         ++cursor;
       }
       continue;
@@ -128,8 +125,7 @@ bool hashListContains(const char* text, std::uint64_t hash) {
 bool trimAllowlistMatches(std::uint64_t vsHash, std::uint64_t psHash) {
   const char* vsHashes = std::getenv("DXMT9_TRIM_UNUSED_VARYINGS_VS_HASHES");
   const char* psHashes = std::getenv("DXMT9_TRIM_UNUSED_VARYINGS_PS_HASHES");
-  return hashListContains(vsHashes, vsHash) &&
-         hashListContains(psHashes, psHash);
+  return hashListContains(vsHashes, vsHash) && hashListContains(psHashes, psHash);
 }
 
 void keepTexcoord(shaders::VSOutLayout& layout, std::uint32_t index) {
@@ -138,11 +134,9 @@ void keepTexcoord(shaders::VSOutLayout& layout, std::uint32_t index) {
   }
 }
 
-shaders::VSOutLayout ffpPixelVaryingLivenessImpl(
-    const core::FfpPixelKey& key,
-    std::uint32_t textureMask,
-    bool fogActive,
-    bool stripFogForDebug) {
+shaders::VSOutLayout ffpPixelVaryingLivenessImpl(const core::FfpPixelKey& key,
+                                                 std::uint32_t textureMask, bool fogActive,
+                                                 bool stripFogForDebug) {
   auto layout = shaders::minimalVSOutLayout();
   // makeFfpPixelSource currently materializes these unconditionally as
   // `color`, `current`, `diffuse`, and `specular`.
@@ -161,9 +155,8 @@ shaders::VSOutLayout ffpPixelVaryingLivenessImpl(
 
   for (std::size_t stage = 0; stage < core::kMaxTextureStages; ++stage) {
     const auto& stageKey = key.stages[stage];
-    const bool stageEnabled =
-        stageKey.colorOp != static_cast<u32>(TextureOp::Disable) ||
-        stageKey.alphaOp != static_cast<u32>(TextureOp::Disable);
+    const bool stageEnabled = stageKey.colorOp != static_cast<u32>(TextureOp::Disable) ||
+                              stageKey.alphaOp != static_cast<u32>(TextureOp::Disable);
     if (!stageEnabled || (textureMask & (1u << stage)) == 0u) {
       continue;
     }
@@ -181,11 +174,9 @@ bool vsoutTrimAllowlistMatches(std::uint64_t vsHash, std::uint64_t psHash) {
   return trimAllowlistMatches(vsHash, psHash);
 }
 
-shaders::VSOutLayout resolveFfpPixelVaryingLiveness(
-    const core::FfpPixelKey& key,
-    std::uint32_t textureMask,
-    bool fogActive,
-    bool stripFogForDebug) {
+shaders::VSOutLayout resolveFfpPixelVaryingLiveness(const core::FfpPixelKey& key,
+                                                    std::uint32_t textureMask, bool fogActive,
+                                                    bool stripFogForDebug) {
   auto layout = ffpPixelVaryingLivenessImpl(key, textureMask, fogActive, stripFogForDebug);
   layout.pointSize = true;
   return layout;
@@ -199,8 +190,7 @@ shaders::VSOutLayout resolveVSOutLayoutForShaderPair(const ShaderSourceContext& 
 
   shaders::VSOutLayout layout = shaders::fullVSOutLayout();
   if (context.pixelShader.kind == ShaderRef::Kind::Bytecode) {
-    layout = translator::collectTranslatedFragmentVaryingLiveness(
-        context.pixelShader, context);
+    layout = translator::collectTranslatedFragmentVaryingLiveness(context.pixelShader, context);
   } else if (context.pixelShader.kind == ShaderRef::Kind::FixedFunctionPixel &&
              context.pixelShader.pixelKey.has_value()) {
     std::uint32_t textureMask = 0u;
@@ -209,11 +199,9 @@ shaders::VSOutLayout resolveVSOutLayoutForShaderPair(const ShaderSourceContext& 
         textureMask |= 1u << stage;
       }
     }
-    layout = ffpPixelVaryingLivenessImpl(
-        *context.pixelShader.pixelKey,
-        textureMask,
-        context.fogActive && !context.stripFogAlphaTestForTileBase,
-        context.stripFogForDebug);
+    layout = ffpPixelVaryingLivenessImpl(*context.pixelShader.pixelKey, textureMask,
+                                         context.fogActive && !context.stripFogAlphaTestForTileBase,
+                                         context.stripFogForDebug);
   }
   // point_size is consumed by rasterization only for D3DPT_POINTLIST draws.
   layout.pointSize = context.isPointPrimitive;
@@ -230,12 +218,11 @@ ShaderSourceContext makeShaderSourceContext(const DrawShaderLayoutContext& layou
       activeFragmentTextureMaskForShader(layout.pixelShader, hot.textureMask);
   for (std::size_t i = 0; i < context.textures.size(); ++i) {
     const bool fragmentSlot = i < core::kMaxFragmentSamplers;
-    context.textures[i] =
-        hot.textures[i] != Handle{} &&
-        (!fragmentSlot || ((activeFragmentTextureMask & (1u << i)) != 0u));
+    context.textures[i] = hot.textures[i] != Handle{} &&
+                          (!fragmentSlot || ((activeFragmentTextureMask & (1u << i)) != 0u));
     if (i < hot.textureStageStates.size()) {
-      context.textureTypes[i] = textureTypeFromStateValue(
-          flatStateOr(hot.textureStageStates[i], TSS_TEXTURE_TYPE, static_cast<u32>(TextureType::TwoD)));
+      context.textureTypes[i] = textureTypeFromStateValue(flatStateOr(
+          hot.textureStageStates[i], TSS_TEXTURE_TYPE, static_cast<u32>(TextureType::TwoD)));
     }
   }
   context.sampleCount = std::max(1u, hot.colorAttachments[0].sampleCount);
@@ -266,8 +253,8 @@ ShaderSourceContext makeShaderSourceContext(const fixture::DrawDesc& desc) {
   context.pixelShader = layout.pixelShader;
   for (std::size_t i = 0; i < context.textures.size(); ++i) {
     context.textures[i] = desc.textures[i].handle != Handle{};
-    context.textureTypes[i] = textureTypeFromStateValue(
-        desc.textures[i].stageStates.valueOr(TSS_TEXTURE_TYPE, static_cast<u32>(TextureType::TwoD)));
+    context.textureTypes[i] = textureTypeFromStateValue(desc.textures[i].stageStates.valueOr(
+        TSS_TEXTURE_TYPE, static_cast<u32>(TextureType::TwoD)));
   }
   context.sampleCount = std::max(1u, desc.rts.color[0].sampleCount);
   context.clipPlaneMask = layout.clipPlaneMask;
@@ -294,7 +281,8 @@ std::string makeDrawShaderSource(const ShaderSourceContext& context, bool vertex
       maybeDumpShaderSource("translated-vs", context.vertexShader.hash, source);
       return source;
     }
-    if (context.vertexShader.kind == ShaderRef::Kind::FixedFunctionVertex && context.vertexShader.vertexKey) {
+    if (context.vertexShader.kind == ShaderRef::Kind::FixedFunctionVertex &&
+        context.vertexShader.vertexKey) {
       auto source = ffp::makeFfpVertexSource(*context.vertexShader.vertexKey, context);
       maybeDumpShaderSource("ffp-vs", context.vertexShader.hash, source);
       return source;
@@ -311,15 +299,16 @@ std::string makeDrawShaderSource(const ShaderSourceContext& context, bool vertex
     maybeDumpShaderSource("translated-fs", context.pixelShader.hash, source);
     return source;
   }
-  if (context.pixelShader.kind == ShaderRef::Kind::FixedFunctionPixel && context.pixelShader.pixelKey) {
+  if (context.pixelShader.kind == ShaderRef::Kind::FixedFunctionPixel &&
+      context.pixelShader.pixelKey) {
     auto source = ffp::makeFfpPixelSource(*context.pixelShader.pixelKey, context);
     maybeDumpShaderSource("ffp-fs", context.pixelShader.hash, source);
     return source;
   }
   const u64 variantHash = context.pixelShader.hash ^ context.clipPlaneMask ^ context.sampleCount;
   auto source = context.textures[0] ? shaders::makeTexturedFragmentSource(variantHash)
-                                    : shaders::makeGenericFragmentSource(ColorRGBA{1.0f, 1.0f, 1.0f, 1.0f},
-                                                                          variantHash);
+                                    : shaders::makeGenericFragmentSource(
+                                          ColorRGBA{1.0f, 1.0f, 1.0f, 1.0f}, variantHash);
   maybeDumpShaderSource("builtin-fs", variantHash, source);
   return source;
 }

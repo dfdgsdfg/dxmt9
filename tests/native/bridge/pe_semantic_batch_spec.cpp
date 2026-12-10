@@ -16,7 +16,9 @@
 #include <type_traits>
 #include <vector>
 
-struct RefCounter { std::uint32_t refs = 1u; };
+struct RefCounter {
+  std::uint32_t refs = 1u;
+};
 struct D9CSurface : RefCounter {};
 struct D9CTexture : RefCounter {};
 struct D9CBuffer : RefCounter {};
@@ -24,20 +26,50 @@ struct D9CShader : RefCounter {};
 struct D9CVertexDecl : RefCounter {};
 struct D9CQuery : RefCounter {};
 
-template <typename T> void addRef(T* value) { ++value->refs; }
-template <typename T> std::uint32_t release(T* value) { return --value->refs; }
-extern "C" void dxmt9c_surface_addref(D9CSurface* value) { addRef(value); }
-extern "C" std::uint32_t dxmt9c_surface_release(D9CSurface* value) { return release(value); }
-extern "C" void dxmt9c_texture_addref(D9CTexture* value) { addRef(value); }
-extern "C" std::uint32_t dxmt9c_texture_release(D9CTexture* value) { return release(value); }
-extern "C" void dxmt9c_buffer_addref(D9CBuffer* value) { addRef(value); }
-extern "C" std::uint32_t dxmt9c_buffer_release(D9CBuffer* value) { return release(value); }
-extern "C" void dxmt9c_shader_addref(D9CShader* value) { addRef(value); }
-extern "C" std::uint32_t dxmt9c_shader_release(D9CShader* value) { return release(value); }
-extern "C" void dxmt9c_vdecl_addref(D9CVertexDecl* value) { addRef(value); }
-extern "C" std::uint32_t dxmt9c_vdecl_release(D9CVertexDecl* value) { return release(value); }
-extern "C" void dxmt9c_query_addref(D9CQuery* value) { addRef(value); }
-extern "C" std::uint32_t dxmt9c_query_release(D9CQuery* value) { return release(value); }
+template <typename T>
+void addRef(T* value) {
+  ++value->refs;
+}
+template <typename T>
+std::uint32_t release(T* value) {
+  return --value->refs;
+}
+extern "C" void dxmt9c_surface_addref(D9CSurface* value) {
+  addRef(value);
+}
+extern "C" std::uint32_t dxmt9c_surface_release(D9CSurface* value) {
+  return release(value);
+}
+extern "C" void dxmt9c_texture_addref(D9CTexture* value) {
+  addRef(value);
+}
+extern "C" std::uint32_t dxmt9c_texture_release(D9CTexture* value) {
+  return release(value);
+}
+extern "C" void dxmt9c_buffer_addref(D9CBuffer* value) {
+  addRef(value);
+}
+extern "C" std::uint32_t dxmt9c_buffer_release(D9CBuffer* value) {
+  return release(value);
+}
+extern "C" void dxmt9c_shader_addref(D9CShader* value) {
+  addRef(value);
+}
+extern "C" std::uint32_t dxmt9c_shader_release(D9CShader* value) {
+  return release(value);
+}
+extern "C" void dxmt9c_vdecl_addref(D9CVertexDecl* value) {
+  addRef(value);
+}
+extern "C" std::uint32_t dxmt9c_vdecl_release(D9CVertexDecl* value) {
+  return release(value);
+}
+extern "C" void dxmt9c_query_addref(D9CQuery* value) {
+  addRef(value);
+}
+extern "C" std::uint32_t dxmt9c_query_release(D9CQuery* value) {
+  return release(value);
+}
 
 namespace {
 using namespace dxmt9::d3d9;
@@ -46,13 +78,14 @@ using namespace dxmt9::d3d9::pe::semantic_batch;
 using BatchOwner = ImmutableSemanticBatchOwner<32u, 16384u, 128u>;
 using BatchPlan = SemanticBatchCountPlan<32u, 16384u, 128u>;
 
-struct Failure : std::runtime_error { using std::runtime_error::runtime_error; };
+struct Failure : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
 void check(bool condition, std::string_view message) {
   if (!condition) throw Failure(std::string(message));
 }
 PeWireObjectRef wireRef(void* object, std::uint32_t kind, std::uint64_t id) {
-  return {.identity = {.kind = kind, .generation = 11u, .objectId = id},
-          .object = object};
+  return {.identity = {.kind = kind, .generation = 11u, .objectId = id}, .object = object};
 }
 
 struct FamilyFixture {
@@ -62,20 +95,20 @@ struct FamilyFixture {
   D9CVertexDecl declaration;
   D9CSurface sourceSurface, destinationSurface;
   D9CQuery query;
-  TextureRef sourceTextureRef{qualifyLocalRef<TextureRef>(
-      wireRef(&sourceTexture, D9C_CHUNK_HANDLE_KIND_TEXTURE, 0xc100u))};
+  TextureRef sourceTextureRef{
+      qualifyLocalRef<TextureRef>(wireRef(&sourceTexture, D9C_CHUNK_HANDLE_KIND_TEXTURE, 0xc100u))};
   TextureRef destinationTextureRef{qualifyLocalRef<TextureRef>(
       wireRef(&destinationTexture, D9C_CHUNK_HANDLE_KIND_TEXTURE, 0xc200u))};
-  SurfaceRef sourceSurfaceRef{qualifyLocalRef<SurfaceRef>(
-      wireRef(&sourceSurface, D9C_CHUNK_HANDLE_KIND_SURFACE, 0xc300u))};
+  SurfaceRef sourceSurfaceRef{
+      qualifyLocalRef<SurfaceRef>(wireRef(&sourceSurface, D9C_CHUNK_HANDLE_KIND_SURFACE, 0xc300u))};
   SurfaceRef destinationSurfaceRef{qualifyLocalRef<SurfaceRef>(
       wireRef(&destinationSurface, D9C_CHUNK_HANDLE_KIND_SURFACE, 0xc400u))};
-  QueryRef queryRef{qualifyLocalRef<QueryRef>(
-      wireRef(&query, D9C_CHUNK_HANDLE_KIND_QUERY, 0xc500u))};
-  BufferRef bufferRef{qualifyLocalRef<BufferRef>(
-      wireRef(&buffer, D9C_CHUNK_HANDLE_KIND_BUFFER, 0xc600u))};
-  ShaderRef shaderRef{qualifyLocalRef<ShaderRef>(
-      wireRef(&shader, D9C_CHUNK_HANDLE_KIND_SHADER, 0xc700u))};
+  QueryRef queryRef{
+      qualifyLocalRef<QueryRef>(wireRef(&query, D9C_CHUNK_HANDLE_KIND_QUERY, 0xc500u))};
+  BufferRef bufferRef{
+      qualifyLocalRef<BufferRef>(wireRef(&buffer, D9C_CHUNK_HANDLE_KIND_BUFFER, 0xc600u))};
+  ShaderRef shaderRef{
+      qualifyLocalRef<ShaderRef>(wireRef(&shader, D9C_CHUNK_HANDLE_KIND_SHADER, 0xc700u))};
   DeclarationRef declarationRef{qualifyLocalRef<DeclarationRef>(
       wireRef(&declaration, D9C_CHUNK_HANDLE_KIND_VERTEX_DECL, 0xc800u))};
   std::array<std::byte, 16u> wideConstant{};
@@ -94,31 +127,25 @@ struct FamilyFixture {
         // family in the batch oracle. The owner under test only receives the
         // validated bytes/identities from this record, so this catches a
         // family omission without sharing its prepared layout implementation.
-        const std::array textures = {SparseBindingInput<
-            D9CCommandChunkWireTextureBinding>{
+        const std::array textures = {SparseBindingInput<D9CCommandChunkWireTextureBinding>{
             .wire = {.slot = 3u, .valid = 1u}, .object = sourceTextureRef}};
-        const std::array streams = {SparseBindingInput<
-            D9CCommandChunkWireStreamBinding>{
-            .wire = {.slot = 4u, .valid = 1u, .offset = 8u, .stride = 16u,
-                     .frequency = 1u}, .object = bufferRef}};
-        const std::array shaders = {SparseBindingInput<
-            D9CCommandChunkWireShaderBinding>{
-            .wire = {.stage = D9C_COMMAND_CHUNK_SHADER_STAGE_VERTEX,
-                     .valid = 1u}, .object = shaderRef}};
-        const std::array vertexInputs = {SparseBindingInput<
-            D9CCommandChunkWireVertexInput>{
-            .wire = {.valid = 1u,
-                     .kind = D9C_COMMAND_CHUNK_VERTEX_INPUT_DECLARATION},
+        const std::array streams = {SparseBindingInput<D9CCommandChunkWireStreamBinding>{
+            .wire = {.slot = 4u, .valid = 1u, .offset = 8u, .stride = 16u, .frequency = 1u},
+            .object = bufferRef}};
+        const std::array shaders = {SparseBindingInput<D9CCommandChunkWireShaderBinding>{
+            .wire = {.stage = D9C_COMMAND_CHUNK_SHADER_STAGE_VERTEX, .valid = 1u},
+            .object = shaderRef}};
+        const std::array vertexInputs = {SparseBindingInput<D9CCommandChunkWireVertexInput>{
+            .wire = {.valid = 1u, .kind = D9C_COMMAND_CHUNK_VERTEX_INPUT_DECLARATION},
             .object = declarationRef}};
-        const std::array indexBuffers = {SparseBindingInput<
-            D9CCommandChunkWireIndexBinding>{
+        const std::array indexBuffers = {SparseBindingInput<D9CCommandChunkWireIndexBinding>{
             .wire = {.valid = 1u}, .object = bufferRef}};
-        const std::array renderTargets = {SparseBindingInput<
-            D9CCommandChunkWireRenderTargetBinding>{
-            .wire = {.slot = 2u, .valid = 1u}, .object = sourceSurfaceRef}};
-        const std::array depthStencils = {SparseBindingInput<
-            D9CCommandChunkWireDepthStencilBinding>{
-            .wire = {.valid = 1u}, .object = sourceSurfaceRef}};
+        const std::array renderTargets = {
+            SparseBindingInput<D9CCommandChunkWireRenderTargetBinding>{
+                .wire = {.slot = 2u, .valid = 1u}, .object = sourceSurfaceRef}};
+        const std::array depthStencils = {
+            SparseBindingInput<D9CCommandChunkWireDepthStencilBinding>{.wire = {.valid = 1u},
+                                                                       .object = sourceSurfaceRef}};
         const SparseStateInput sparse{
             .textures = textures,
             .streams = streams,
@@ -130,27 +157,29 @@ struct FamilyFixture {
         };
         return appendSparseRecord(
             builder, D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
-            D9CCommandChunkWireDrawHeader{.primitiveType = 4u,
-                                          .primitiveCount = 1u},
-            sparse);
+            D9CCommandChunkWireDrawHeader{.primitiveType = 4u, .primitiveCount = 1u}, sparse);
       }
       case Kind::DrawIndexedPrimitive:
         return appendSparseRecord(builder, D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE,
-            D9CCommandChunkWireDrawHeader{.primitiveType = 4u, .numVertices = 3u,
-                                          .primitiveCount = 1u}, {});
+                                  D9CCommandChunkWireDrawHeader{
+                                      .primitiveType = 4u, .numVertices = 3u, .primitiveCount = 1u},
+                                  {});
       case Kind::DrawPrimitiveUp:
-        return appendSparseRecord(builder, D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP,
-            D9CCommandChunkWireDrawHeader{.primitiveType = 4u, .primitiveCount = 1u,
-                                          .stride = 4u},
+        return appendSparseRecord(
+            builder, D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP,
+            D9CCommandChunkWireDrawHeader{.primitiveType = 4u, .primitiveCount = 1u, .stride = 4u},
             SparseStateInput{.upVertexData = vertices});
       case Kind::DrawIndexedPrimitiveUp:
-        return appendSparseRecord(builder, D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP,
-            D9CCommandChunkWireDrawHeader{.primitiveType = 4u, .numVertices = 3u,
-                .primitiveCount = 1u, .stride = 4u, .indexFormat = 101u},
+        return appendSparseRecord(
+            builder, D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP,
+            D9CCommandChunkWireDrawHeader{.primitiveType = 4u,
+                                          .numVertices = 3u,
+                                          .primitiveCount = 1u,
+                                          .stride = 4u,
+                                          .indexFormat = 101u},
             SparseStateInput{.upIndexData = indices, .upVertexData = vertices});
       case Kind::ApplyState:
-        return appendApplyState(builder, 0u,
-                                SparseStateInput{.renderStates = renderStates});
+        return appendApplyState(builder, 0u, SparseStateInput{.renderStates = renderStates});
       case Kind::VsFloatConstant:
         return appendSetConstants(builder, D9C_COMMAND_RECORD_SET_VS_CONST_F, 0u, 1u, wideConstant);
       case Kind::VsIntConstant:
@@ -164,8 +193,9 @@ struct FamilyFixture {
       case Kind::PsBoolConstant:
         return appendSetConstants(builder, D9C_COMMAND_RECORD_SET_PS_CONST_B, 0u, 1u, boolConstant);
       case Kind::Clear:
-        return appendClear(builder, D9CCommandChunkWireClear{
-            .flags = 1u, .colorARGB = 0xff010203u, .z = 1.0f}, clearRects);
+        return appendClear(
+            builder, D9CCommandChunkWireClear{.flags = 1u, .colorARGB = 0xff010203u, .z = 1.0f},
+            clearRects);
       case Kind::StretchRect:
         return appendStretchRect(builder, {}, sourceSurfaceRef, destinationSurfaceRef);
       case Kind::ColorFill:
@@ -191,10 +221,9 @@ struct FamilyFixture {
     return false;
   }
   bool refsBalanced() const noexcept {
-    return sourceTexture.refs == 1u && destinationTexture.refs == 1u &&
-           buffer.refs == 1u && shader.refs == 1u && declaration.refs == 1u &&
-           sourceSurface.refs == 1u && destinationSurface.refs == 1u &&
-           query.refs == 1u;
+    return sourceTexture.refs == 1u && destinationTexture.refs == 1u && buffer.refs == 1u &&
+           shader.refs == 1u && declaration.refs == 1u && sourceSurface.refs == 1u &&
+           destinationSurface.refs == 1u && query.refs == 1u;
   }
 };
 
@@ -208,28 +237,23 @@ void exactFixedMatchesCanonicalAllFamilyWire() {
   const auto sealed = builder.seal();
   check(sealed.valid(), "all-family source seals");
   const std::vector<std::byte> canonical(sealed.blob.begin(), sealed.blob.end());
-  const CommandChunkEnvelope envelope{
-      .version = D9C_COMMAND_CHUNK_VERSION,
-      .recordCount = sealed.recordCount,
-      .handleCount = sealed.handleCount};
+  const CommandChunkEnvelope envelope{.version = D9C_COMMAND_CHUNK_VERSION,
+                                      .recordCount = sealed.recordCount,
+                                      .handleCount = sealed.handleCount};
   ImportedChunkView imported;
   check(validateCommandChunk(canonical, envelope, &imported).valid(),
         "all-family source validates");
   const auto allBindingRows = imported.record(0u);
   constexpr std::array<std::uint16_t, 7u> bindingKinds{
-      D9C_COMMAND_CHUNK_SECTION_TEXTURE,
-      D9C_COMMAND_CHUNK_SECTION_STREAM,
-      D9C_COMMAND_CHUNK_SECTION_SHADER,
-      D9C_COMMAND_CHUNK_SECTION_VERTEX_INPUT,
-      D9C_COMMAND_CHUNK_SECTION_INDEX_BUFFER,
-      D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET,
+      D9C_COMMAND_CHUNK_SECTION_TEXTURE,      D9C_COMMAND_CHUNK_SECTION_STREAM,
+      D9C_COMMAND_CHUNK_SECTION_SHADER,       D9C_COMMAND_CHUNK_SECTION_VERTEX_INPUT,
+      D9C_COMMAND_CHUNK_SECTION_INDEX_BUFFER, D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET,
       D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL};
   check(allBindingRows.sections.size() == bindingKinds.size(),
         "all seven canonical binding families are present in one row");
   for (std::size_t index = 0u; index < bindingKinds.size(); ++index) {
     const auto section = allBindingRows.section(index);
-    check(section.descriptor.kind == bindingKinds[index] &&
-              section.descriptor.count == 1u &&
+    check(section.descriptor.kind == bindingKinds[index] && section.descriptor.count == 1u &&
               std::any_of(section.payload.begin(), section.payload.end(),
                           [](std::byte value) { return value != std::byte{}; }),
           "canonical binding family row retains ordered nonzero values");
@@ -254,34 +278,35 @@ void exactFixedMatchesCanonicalAllFamilyWire() {
     check(record.handleCount <= identities.size(), "identity slice is bounded");
     for (std::size_t offset = 0u; offset < record.handleCount; ++offset) {
       const auto& source = imported.handles[record.firstHandle + offset];
-      identities[offset] = {.kind = source.kind, .generation = source.generation,
-                            .objectId = source.objectId};
+      identities[offset] = {
+          .kind = source.kind, .generation = source.generation, .objectId = source.objectId};
     }
     const auto* policy = peSemanticProducerPolicy(record.type);
-    check(policy && owner.append({
-        .producer = policy->kind, .recordType = record.type,
-        .recordFlags = record.flags,
-        .exactPayload = imported.payloadArena.subspan(record.payloadOffset,
-                                                       record.payloadSize),
-        .identities = {identities.data(), record.handleCount},
-        .sourceOrdinal = 100u + index, .recordOrdinal = 1u + index,
-        .pendingWitness = index % 2u == 0u, .pendingKey = 0x10u + index,
-        .pendingValue = 0x20u + index, .captureWitness = index == 0u,
-        .retainerWitness = record.handleCount != 0u}),
-        "owner copies an exact canonical family row");
+    check(policy && owner.append({.producer = policy->kind,
+                                  .recordType = record.type,
+                                  .recordFlags = record.flags,
+                                  .exactPayload = imported.payloadArena.subspan(
+                                      record.payloadOffset, record.payloadSize),
+                                  .identities = {identities.data(), record.handleCount},
+                                  .sourceOrdinal = 100u + index,
+                                  .recordOrdinal = 1u + index,
+                                  .pendingWitness = index % 2u == 0u,
+                                  .pendingKey = 0x10u + index,
+                                  .pendingValue = 0x20u + index,
+                                  .captureWitness = index == 0u,
+                                  .retainerWitness = record.handleCount != 0u}),
+          "owner copies an exact canonical family row");
   }
   check(owner.freeze(), "role and semantic batch extents conserve at freeze");
   BatchPlan plan;
-  check(planSemanticBatch(owner, plan) &&
-            plan.recordCount == imported.records.size() &&
+  check(planSemanticBatch(owner, plan) && plan.recordCount == imported.records.size() &&
             plan.handleCount == imported.handles.size(),
         "pure plan preserves canonical unique handles");
   std::size_t priorPayloadEnd = 0u;
   for (std::size_t index = 0u; index < plan.recordCount; ++index) {
     const auto& planned = plan.records[index];
     const auto* rule = recordRule(imported.records[index].type);
-    check(rule != nullptr &&
-              planned.payloadOffset % rule->payloadAlignment == 0u &&
+    check(rule != nullptr && planned.payloadOffset % rule->payloadAlignment == 0u &&
               planned.payloadOffset >= priorPayloadEnd,
           "pure batch plan preserves each record's canonical alignment");
     priorPayloadEnd = planned.payloadOffset + planned.payloadBytes;
@@ -294,8 +319,7 @@ void exactFixedMatchesCanonicalAllFamilyWire() {
   ++forgedPlan.records[0].payloadOffset;
   check(!emitExactFixed(owner, forgedPlan, destination, emission),
         "ExactFixed rejects a plan that does not match its immutable owner");
-  check(emitExactFixed(owner, plan, destination, emission),
-        "ExactFixed emits once");
+  check(emitExactFixed(owner, plan, destination, emission), "ExactFixed emits once");
   check(emission.wireBytes == canonical.size() &&
             std::equal(emission.wire.begin(), emission.wire.end(), canonical.begin()),
         "all 21 families are byte-identical to contiguous D9C V2");
@@ -321,26 +345,24 @@ void ownershipAndFailureCutsFailClosed() {
         "half-bound capture identity rejects before adoption");
 
   SemanticBatchSettlement pre;
-  check(!pre.reserveAll(false) && pre.rollbackPreEffect() &&
-            pre.fallbackOnce() && !pre.fallbackOnce(),
+  check(!pre.reserveAll(false) && pre.rollbackPreEffect() && pre.fallbackOnce() &&
+            !pre.fallbackOnce(),
         "pre-effect rollback permits one fallback");
   SemanticBatchSettlement partial;
   check(partial.reserveAll(true) && !partial.adoptAll(false) &&
-            partial.phase() == BatchPhase::Poisoned &&
-            !partial.rollbackPreEffect(),
+            partial.phase() == BatchPhase::Poisoned && !partial.rollbackPreEffect(),
         "partial adoption is fail-stop");
   SemanticBatchSettlement post;
   check(post.reserveAll(true) && post.adoptAll(true) && post.exactFixed(true) &&
-            !post.settle(true, true, false) &&
-            post.phase() == BatchPhase::Poisoned,
+            !post.settle(true, true, false) && post.phase() == BatchPhase::Poisoned,
         "post-emission settlement failure is fail-stop");
 }
 
 void preWireCandidateOwnershipAndRetry() {
   D9CSurface source;
   D9CSurface destination;
-  const auto sourceRef = qualifyLocalRef<SurfaceRef>(wireRef(
-      &source, D9C_CHUNK_HANDLE_KIND_SURFACE, 0xd100u));
+  const auto sourceRef =
+      qualifyLocalRef<SurfaceRef>(wireRef(&source, D9C_CHUNK_HANDLE_KIND_SURFACE, 0xd100u));
   D9CCommandChunkWirePresent command{
       .hwnd = 0x1020304050607080ull,
       .flags = 3u,
@@ -359,16 +381,13 @@ void preWireCandidateOwnershipAndRetry() {
   PeSemanticChunkOwner legacyOwner;
   check(legacyOwner.bind(candidate), "legacy owner binds candidate once");
   CommandChunkBuilder legacy;
-  check(legacyOwner.emitLegacy(legacy),
-        "legacy emitter consumes the owned candidate");
+  check(legacyOwner.emitLegacy(legacy), "legacy emitter consumes the owned candidate");
   const auto legacyWire = legacy.seal();
   check(legacyWire.valid(), "legacy candidate wire seals");
   ImportedChunkView legacyImported;
   check(validateCommandChunk(
-            std::span<const std::byte>(legacyWire.blob.data(),
-                                        legacyWire.blob.size()),
-            {D9C_COMMAND_CHUNK_VERSION, legacyWire.recordCount,
-             legacyWire.handleCount},
+            std::span<const std::byte>(legacyWire.blob.data(), legacyWire.blob.size()),
+            {D9C_COMMAND_CHUNK_VERSION, legacyWire.recordCount, legacyWire.handleCount},
             &legacyImported)
             .valid(),
         "legacy candidate wire validates");
@@ -383,22 +402,17 @@ void preWireCandidateOwnershipAndRetry() {
   PeSemanticChunkOwner exactOwner;
   check(exactOwner.bind(candidate), "exact owner binds the same candidate");
   CommandChunkBuilder exact;
-  check(exact.prepareExactFinalLayout(exactOwner.exactLayout()) &&
-            exactOwner.emitExact(exact),
+  check(exact.prepareExactFinalLayout(exactOwner.exactLayout()) && exactOwner.emitExact(exact),
         "exact emitter consumes the same candidate without post-wire copy");
   const auto exactWire = exact.seal();
   check(exactWire.valid() &&
-            std::equal(exactWire.blob.begin(), exactWire.blob.end(),
-                       legacyWire.blob.begin()),
+            std::equal(exactWire.blob.begin(), exactWire.blob.end(), legacyWire.blob.begin()),
         "legacy and exact candidate sinks are byte-identical");
-  check(!exactOwner.emitLegacy(exact),
-        "legacy emission cannot mix into an exact candidate chunk");
+  check(!exactOwner.emitLegacy(exact), "legacy emission cannot mix into an exact candidate chunk");
   exact.resetAndReleaseRetained();
 
-  const auto duplicate = PeOwnedRecordCandidate::readback(
-      sourceRef, sourceRef);
-  check(duplicate.valid() && duplicate.handleCount() == 2u &&
-            duplicate.uniqueHandleCount() == 1u,
+  const auto duplicate = PeOwnedRecordCandidate::readback(sourceRef, sourceRef);
+  check(duplicate.valid() && duplicate.handleCount() == 2u && duplicate.uniqueHandleCount() == 1u,
         "qualified identity dedup is preserved in the candidate");
   PeSemanticChunkOwner duplicateOwner;
   check(duplicateOwner.bind(duplicate), "duplicate candidate binds once");
@@ -412,27 +426,24 @@ void preWireCandidateOwnershipAndRetry() {
   duplicateExact.resetAndReleaseRetained();
 
   const auto conflicting = PeOwnedRecordCandidate::readback(
-      sourceRef, qualifyLocalRef<SurfaceRef>(wireRef(
-          &destination, D9C_CHUNK_HANDLE_KIND_SURFACE, 0xd100u)));
+      sourceRef,
+      qualifyLocalRef<SurfaceRef>(wireRef(&destination, D9C_CHUNK_HANDLE_KIND_SURFACE, 0xd100u)));
   check(!conflicting.valid() && conflicting.uniqueHandleCount() == 0u,
         "identity collision with a different wrapper fails closed");
 
-  CommandChunkBuilder rollback(
-      CommandChunkBuilderCapacities{.records = 1u, .handles = 0u,
-                                    .payloadBytes = 128u, .sealedBytes = 128u});
+  CommandChunkBuilder rollback(CommandChunkBuilderCapacities{
+      .records = 1u, .handles = 0u, .payloadBytes = 128u, .sealedBytes = 128u});
   PeSemanticChunkOwner rollbackOwner;
   check(rollbackOwner.bind(candidate), "rollback owner binds candidate");
   // Deliberately under-plan the final handle table to force a failure after
   // the typed append starts; this exercises the builder checkpoint rather
   // than relying on spare-vector capacities in exact mode.
-  check(rollback.prepareExactFinalLayout(planExactCommandChunkLayout(
-              1u, 0u, sizeof(D9CCommandChunkWirePresent))) &&
-            !rollbackOwner.emitExact(rollback) &&
-            rollback.recordCount() == 0u && rollback.handleCount() == 0u &&
-            rollbackOwner.bound() && source.refs == 1u,
+  check(rollback.prepareExactFinalLayout(
+            planExactCommandChunkLayout(1u, 0u, sizeof(D9CCommandChunkWirePresent))) &&
+            !rollbackOwner.emitExact(rollback) && rollback.recordCount() == 0u &&
+            rollback.handleCount() == 0u && rollbackOwner.bound() && source.refs == 1u,
         "failed exact emission rolls back candidate retention");
-  check(rollback.returnToMutableLayout(),
-        "failed exact emission restores the legacy sink");
+  check(rollback.returnToMutableLayout(), "failed exact emission restores the legacy sink");
 
   PeAllFamilySemanticTokenLedger ordinals;
   const auto first = ordinals.beginSource(D9C_COMMAND_RECORD_PRESENT);
@@ -450,10 +461,10 @@ void preWireCandidateOwnershipAndRetry() {
 void callLocalPilotTransactionPlanAndEmission() {
   D9CSurface source;
   D9CSurface destination;
-  const auto sourceRef = qualifyLocalRef<SurfaceRef>(wireRef(
-      &source, D9C_CHUNK_HANDLE_KIND_SURFACE, 0xe100u));
-  const auto destinationRef = qualifyLocalRef<SurfaceRef>(wireRef(
-      &destination, D9C_CHUNK_HANDLE_KIND_SURFACE, 0xe200u));
+  const auto sourceRef =
+      qualifyLocalRef<SurfaceRef>(wireRef(&source, D9C_CHUNK_HANDLE_KIND_SURFACE, 0xe100u));
+  const auto destinationRef =
+      qualifyLocalRef<SurfaceRef>(wireRef(&destination, D9C_CHUNK_HANDLE_KIND_SURFACE, 0xe200u));
   const PePresentBatch present{
       .command = D9CCommandChunkWirePresent{.hwnd = 0x1234u},
       .source = sourceRef,
@@ -463,25 +474,28 @@ void callLocalPilotTransactionPlanAndEmission() {
       .destination = destinationRef,
   };
   PePrewireChunkTransaction owner;
-  check(owner.append(PeOwnedRecordCandidate::present(
-                        present.command, present.source),
-                    {.sourceOrdinal = 11u, .recordOrdinal = 101u,
-                     .pendingGeneration = 7u, .pendingKey = 1u,
-                     .pendingValue = 2u, .retainerCheckpoint = 3u,
-                     .pendingWitness = true, .retainerCheckpointValid = true}),
+  check(owner.append(PeOwnedRecordCandidate::present(present.command, present.source),
+                     {.sourceOrdinal = 11u,
+                      .recordOrdinal = 101u,
+                      .pendingGeneration = 7u,
+                      .pendingKey = 1u,
+                      .pendingValue = 2u,
+                      .retainerCheckpoint = 3u,
+                      .pendingWitness = true,
+                      .retainerCheckpointValid = true}),
         "call-local pilot admits first typed candidate");
-  check(owner.append(PeOwnedRecordCandidate::readback(
-                        readback.source, readback.destination),
-                    {.sourceOrdinal = 12u, .recordOrdinal = 102u,
-                     .captureToken = 9u, .captureOrdinal = 10u,
-                     .captureReserved = true}),
+  check(owner.append(PeOwnedRecordCandidate::readback(readback.source, readback.destination),
+                     {.sourceOrdinal = 12u,
+                      .recordOrdinal = 102u,
+                      .captureToken = 9u,
+                      .captureOrdinal = 10u,
+                      .captureReserved = true}),
         "call-local pilot admits second typed candidate");
   const auto plan = owner.plan();
-  check(plan.valid() && plan.recordCount == 2u &&
-            plan.uniqueHandleCount == 3u && owner.size() == 2u,
-        "call-local pilot computes bounded multi-record count and dedup plan");
-  check(owner.checkpoint(0u).recordOrdinal == 101u &&
-            owner.checkpoint(1u).captureOrdinal == 10u,
+  check(
+      plan.valid() && plan.recordCount == 2u && plan.uniqueHandleCount == 3u && owner.size() == 2u,
+      "call-local pilot computes bounded multi-record count and dedup plan");
+  check(owner.checkpoint(0u).recordOrdinal == 101u && owner.checkpoint(1u).captureOrdinal == 10u,
         "call-local pilot retains source/record checkpoints");
 
   CommandChunkBuilder occupied;
@@ -492,14 +506,11 @@ void callLocalPilotTransactionPlanAndEmission() {
   occupied.resetAndReleaseRetained();
 
   CommandChunkBuilder underplanned;
-  check(underplanned.prepareExactFinalLayout(
-            planExactCommandChunkLayout(2u, 0u, 1u)),
+  check(underplanned.prepareExactFinalLayout(planExactCommandChunkLayout(2u, 0u, 1u)),
         "under-planned exact layout reserves");
-  check(!owner.emitExact(underplanned),
-        "under-planned exact emission rejects");
+  check(!owner.emitExact(underplanned), "under-planned exact emission rejects");
   check(!owner.emitted(), "under-planned owner remains retryable");
-  check(!underplanned.exactFinalLayout(),
-        "under-planned builder returns to legacy storage");
+  check(!underplanned.exactFinalLayout(), "under-planned builder returns to legacy storage");
   check(owner.plan().valid(), "under-planned owner retains its immutable plan");
 
   CommandChunkBuilder legacy;
@@ -511,8 +522,7 @@ void callLocalPilotTransactionPlanAndEmission() {
         "call-local pilot emits the same candidates into final layout once");
   const auto exactWire = owner.seal();
   check(exactWire.valid() && exactWire.blob.size() == legacyWire.blob.size() &&
-            std::equal(exactWire.blob.begin(), exactWire.blob.end(),
-                       legacyWire.blob.begin()),
+            std::equal(exactWire.blob.begin(), exactWire.blob.end(), legacyWire.blob.begin()),
         "multi-record exact and legacy bytes are identical");
   check(!owner.emitExact(exact), "exact emission cannot run twice");
   owner.resetAndReleaseRetained();
@@ -522,16 +532,15 @@ void callLocalPilotTransactionPlanAndEmission() {
         "multi-record owner rollback/reset releases retained identities");
 
   PePrewireChunkTransaction residual;
-  const auto unsupported = PeExactProductionPolicyRow{
-      .producer = PeSemanticProducerKind::DrawPrimitive,
-      .disposition = PeExactProductionDisposition::LegacyFallback,
-      .fallbackReason = PeExactFallbackReason::DeferredStateSettlement};
+  const auto unsupported =
+      PeExactProductionPolicyRow{.producer = PeSemanticProducerKind::DrawPrimitive,
+                                 .disposition = PeExactProductionDisposition::LegacyFallback,
+                                 .fallbackReason = PeExactFallbackReason::DeferredStateSettlement};
   check(unsupported.producer == PeSemanticProducerKind::DrawPrimitive &&
             peExactProductionPolicy(unsupported.producer).fallbackReason !=
                 PeExactFallbackReason::None,
         "unsupported family remains explicitly classified as residual");
-  check(!residual.append(PeOwnedRecordCandidate{},
-                         {.sourceOrdinal = 1u, .recordOrdinal = 1u}),
+  check(!residual.append(PeOwnedRecordCandidate{}, {.sourceOrdinal = 1u, .recordOrdinal = 1u}),
         "untyped residual cannot enter the exact owner");
   for (const auto& row : kPeExactProductionPolicyTable) {
     check(row.producer != PeSemanticProducerKind::Count,
@@ -547,32 +556,26 @@ void hotStagingFamiliesResetAuthorityAndPreserveAcceptedBytes() {
   std::array<D9CCommandChunkWireRenderState, 1u> renderStates{
       D9CCommandChunkWireRenderState{.state = 9u, .value = 0x1234u}};
   const SparseStateInput drawSparse{.renderStates = renderStates};
-  const D9CCommandChunkWireDrawHeader firstDraw{
-      .primitiveType = 4u, .primitiveCount = 1u};
+  const D9CCommandChunkWireDrawHeader firstDraw{.primitiveType = 4u, .primitiveCount = 1u};
   D9CSurface staleSurface;
   std::array<std::byte, 4u> staleConstant{};
-  staged.surface0 = qualifyLocalRef<SurfaceRef>(wireRef(
-      &staleSurface, D9C_CHUNK_HANDLE_KIND_SURFACE, 0xca11u));
+  staged.surface0 =
+      qualifyLocalRef<SurfaceRef>(wireRef(&staleSurface, D9C_CHUNK_HANDLE_KIND_SURFACE, 0xca11u));
   staged.setConst.registerCount = 1u;
   staged.constantBytes = staleConstant;
-  stagePeSemanticDrawInput(
-      staged, family, valid, PeSemanticProducerKind::DrawPrimitive,
-      D9C_COMMAND_RECORD_DRAW_PRIMITIVE, firstDraw, drawSparse);
-  check(valid && family == PeSemanticStagingFamily::Draw &&
-            staged.draw.primitiveType == 4u &&
-            staged.sparse.renderStates.size() == 1u &&
-            staged.constantBytes.empty() && staged.clearRects.empty() &&
-            staged.surface0.object == nullptr,
+  stagePeSemanticDrawInput(staged, family, valid, PeSemanticProducerKind::DrawPrimitive,
+                           D9C_COMMAND_RECORD_DRAW_PRIMITIVE, firstDraw, drawSparse);
+  check(valid && family == PeSemanticStagingFamily::Draw && staged.draw.primitiveType == 4u &&
+            staged.sparse.renderStates.size() == 1u && staged.constantBytes.empty() &&
+            staged.clearRects.empty() && staged.surface0.object == nullptr,
         "draw adapter publishes only its initialized sparse frontier");
 
-  const D9CCommandChunkWireDrawHeader secondDraw{
-      .primitiveType = 5u, .primitiveCount = 2u};
-  stagePeSemanticDrawInput(
-      staged, family, valid, PeSemanticProducerKind::DrawIndexedPrimitive,
-      D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE, secondDraw, {});
-  check(valid && staged.draw.primitiveType == 5u &&
-            staged.draw.primitiveCount == 2u && staged.sparse.renderStates.empty() &&
-            staged.constantBytes.empty() && staged.surface0.object == nullptr,
+  const D9CCommandChunkWireDrawHeader secondDraw{.primitiveType = 5u, .primitiveCount = 2u};
+  stagePeSemanticDrawInput(staged, family, valid, PeSemanticProducerKind::DrawIndexedPrimitive,
+                           D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE, secondDraw, {});
+  check(valid && staged.draw.primitiveType == 5u && staged.draw.primitiveCount == 2u &&
+            staged.sparse.renderStates.empty() && staged.constantBytes.empty() &&
+            staged.surface0.object == nullptr,
         "same-family draw reuse replaces sparse values without stale authority");
 
   std::array<std::byte, 16u> acceptedBytes{};
@@ -582,8 +585,7 @@ void hotStagingFamiliesResetAuthorityAndPreserveAcceptedBytes() {
   stagePeSemanticConstantInput(
       stagedConstant, family, valid, PeSemanticProducerKind::VsFloatConstant,
       D9C_COMMAND_RECORD_SET_VS_CONST_F,
-      D9CCommandChunkWireSetConst{.startRegister = 3u, .registerCount = 1u},
-      acceptedBytes);
+      D9CCommandChunkWireSetConst{.startRegister = 3u, .registerCount = 1u}, acceptedBytes);
   check(valid && family == PeSemanticStagingFamily::Constant &&
             stagedConstant.setConst.startRegister == 3u &&
             stagedConstant.constantBytes.data() == acceptedBytes.data(),
@@ -599,17 +601,14 @@ void hotStagingFamiliesResetAuthorityAndPreserveAcceptedBytes() {
   acceptedBytes[0] = std::byte{0x5a};
   PeSemanticExactFixedEmission emission;
   check(owner.emitExactFixed(emission), "accepted constant emits exact bytes");
-  check(std::search(emission.wire.begin(), emission.wire.end(),
-                    originalBytes.begin(), originalBytes.end()) !=
-            emission.wire.end(),
+  check(std::search(emission.wire.begin(), emission.wire.end(), originalBytes.begin(),
+                    originalBytes.end()) != emission.wire.end(),
         "accepted bytes remain immutable after source mutation");
 
-  stagePeSemanticDrawInput(
-      staged, family, valid, PeSemanticProducerKind::DrawPrimitive,
-      D9C_COMMAND_RECORD_DRAW_PRIMITIVE, firstDraw, {});
-  check(valid && family == PeSemanticStagingFamily::Draw &&
-            staged.constantBytes.empty() && staged.setConst.registerCount == 0u &&
-            staged.sparse.renderStates.empty(),
+  stagePeSemanticDrawInput(staged, family, valid, PeSemanticProducerKind::DrawPrimitive,
+                           D9C_COMMAND_RECORD_DRAW_PRIMITIVE, firstDraw, {});
+  check(valid && family == PeSemanticStagingFamily::Draw && staged.constantBytes.empty() &&
+            staged.setConst.registerCount == 0u && staged.sparse.renderStates.empty(),
         "A/B/A family transition clears prior constant bytes");
 }
 
@@ -645,26 +644,25 @@ struct StagingAuthorityFixture {
     staged.updateFlags = 10u;
     staged.reszFlags = 11u;
     staged.mipmapFlags = 12u;
-    staged.surface0 = qualifyLocalRef<SurfaceRef>(wireRef(
-        &surface0, D9C_CHUNK_HANDLE_KIND_SURFACE, 0xf001u));
-    staged.surface1 = qualifyLocalRef<SurfaceRef>(wireRef(
-        &surface1, D9C_CHUNK_HANDLE_KIND_SURFACE, 0xf002u));
-    staged.texture0 = qualifyLocalRef<TextureRef>(wireRef(
-        &texture0, D9C_CHUNK_HANDLE_KIND_TEXTURE, 0xf003u));
-    staged.texture1 = qualifyLocalRef<TextureRef>(wireRef(
-        &texture1, D9C_CHUNK_HANDLE_KIND_TEXTURE, 0xf004u));
-    staged.buffer0 = qualifyLocalRef<BufferRef>(wireRef(
-        &buffer0, D9C_CHUNK_HANDLE_KIND_BUFFER, 0xf005u));
-    staged.buffer1 = qualifyLocalRef<BufferRef>(wireRef(
-        &buffer1, D9C_CHUNK_HANDLE_KIND_BUFFER, 0xf006u));
-    staged.shader0 = qualifyLocalRef<ShaderRef>(wireRef(
-        &shader0, D9C_CHUNK_HANDLE_KIND_SHADER, 0xf007u));
-    staged.shader1 = qualifyLocalRef<ShaderRef>(wireRef(
-        &shader1, D9C_CHUNK_HANDLE_KIND_SHADER, 0xf008u));
-    staged.declaration = qualifyLocalRef<DeclarationRef>(wireRef(
-        &declaration, D9C_CHUNK_HANDLE_KIND_VERTEX_DECL, 0xf009u));
-    staged.query = qualifyLocalRef<QueryRef>(wireRef(
-        &query, D9C_CHUNK_HANDLE_KIND_QUERY, 0xf00au));
+    staged.surface0 =
+        qualifyLocalRef<SurfaceRef>(wireRef(&surface0, D9C_CHUNK_HANDLE_KIND_SURFACE, 0xf001u));
+    staged.surface1 =
+        qualifyLocalRef<SurfaceRef>(wireRef(&surface1, D9C_CHUNK_HANDLE_KIND_SURFACE, 0xf002u));
+    staged.texture0 =
+        qualifyLocalRef<TextureRef>(wireRef(&texture0, D9C_CHUNK_HANDLE_KIND_TEXTURE, 0xf003u));
+    staged.texture1 =
+        qualifyLocalRef<TextureRef>(wireRef(&texture1, D9C_CHUNK_HANDLE_KIND_TEXTURE, 0xf004u));
+    staged.buffer0 =
+        qualifyLocalRef<BufferRef>(wireRef(&buffer0, D9C_CHUNK_HANDLE_KIND_BUFFER, 0xf005u));
+    staged.buffer1 =
+        qualifyLocalRef<BufferRef>(wireRef(&buffer1, D9C_CHUNK_HANDLE_KIND_BUFFER, 0xf006u));
+    staged.shader0 =
+        qualifyLocalRef<ShaderRef>(wireRef(&shader0, D9C_CHUNK_HANDLE_KIND_SHADER, 0xf007u));
+    staged.shader1 =
+        qualifyLocalRef<ShaderRef>(wireRef(&shader1, D9C_CHUNK_HANDLE_KIND_SHADER, 0xf008u));
+    staged.declaration = qualifyLocalRef<DeclarationRef>(
+        wireRef(&declaration, D9C_CHUNK_HANDLE_KIND_VERTEX_DECL, 0xf009u));
+    staged.query = qualifyLocalRef<QueryRef>(wireRef(&query, D9C_CHUNK_HANDLE_KIND_QUERY, 0xf00au));
     staged.sparse.renderStates = oldRenderStates;
     staged.sparse.upVertexData = oldUpVertices;
     staged.sparse.upIndexData = oldUpIndices;
@@ -674,20 +672,18 @@ struct StagingAuthorityFixture {
 };
 
 void checkNoStaleSemanticAuthority(const PeSemanticRecordInput& staged,
-                                  bool constantFamily = false) {
+                                   bool constantFamily = false) {
   if (!constantFamily) {
-    check(staged.setConst.startRegister == 0u &&
-              staged.setConst.registerCount == 0u && staged.constantBytes.empty(),
+    check(staged.setConst.startRegister == 0u && staged.setConst.registerCount == 0u &&
+              staged.constantBytes.empty(),
           "staging clears stale constant authority outside constant family");
   }
-  check(staged.clear.flags == 0u && staged.clear.colorARGB == 0u &&
-            staged.clear.z == 0.0f,
+  check(staged.clear.flags == 0u && staged.clear.colorARGB == 0u && staged.clear.z == 0.0f,
         "staging clears stale clear authority");
   check(staged.present.hwnd == 0u && staged.stretchRect.srcRect.left == 0 &&
-            staged.colorFill.colorARGB == 0u &&
-            staged.updateSurface.srcRect.left == 0 &&
-            staged.queryIssue.flags == 0u && staged.updateFlags == 0u &&
-            staged.reszFlags == 0u && staged.mipmapFlags == 0u,
+            staged.colorFill.colorARGB == 0u && staged.updateSurface.srcRect.left == 0 &&
+            staged.queryIssue.flags == 0u && staged.updateFlags == 0u && staged.reszFlags == 0u &&
+            staged.mipmapFlags == 0u,
         "staging clears stale cold fixed authorities");
   check(staged.surface0.object == nullptr && staged.surface1.object == nullptr &&
             staged.texture0.object == nullptr && staged.texture1.object == nullptr &&
@@ -698,16 +694,13 @@ void checkNoStaleSemanticAuthority(const PeSemanticRecordInput& staged,
   check(staged.clearRects.empty(), "staging clears stale rectangle spans");
 }
 
-using StagingCompareOwner =
-    PeSemanticBatchOwner<8u, 32u, 4096u, 8u, 32u>;
+using StagingCompareOwner = PeSemanticBatchOwner<8u, 32u, 4096u, 8u, 32u>;
 
 void compareSemanticOwnerBytes(const StagingCompareOwner& actual,
-                               const StagingCompareOwner& expected,
-                               std::string_view message) {
+                               const StagingCompareOwner& expected, std::string_view message) {
   PeSemanticExactFixedEmission actualEmission;
   PeSemanticExactFixedEmission expectedEmission;
-  check(actual.emitExactFixed(actualEmission) &&
-            expected.emitExactFixed(expectedEmission),
+  check(actual.emitExactFixed(actualEmission) && expected.emitExactFixed(expectedEmission),
         "staged and generic owners emit exact bytes");
   check(actualEmission.wireBytes == expectedEmission.wireBytes &&
             std::equal(actualEmission.wire.begin(), actualEmission.wire.end(),
@@ -715,12 +708,9 @@ void compareSemanticOwnerBytes(const StagingCompareOwner& actual,
         message);
 }
 
-void admitStagedAndFreshGeneric(const PeSemanticRecordInput& staged,
-                                PeSemanticRecordInput generic,
-                                std::uint64_t ordinal,
-                                StagingCompareOwner& actual,
-                                StagingCompareOwner& expected,
-                                std::string_view message) {
+void admitStagedAndFreshGeneric(const PeSemanticRecordInput& staged, PeSemanticRecordInput generic,
+                                std::uint64_t ordinal, StagingCompareOwner& actual,
+                                StagingCompareOwner& expected, std::string_view message) {
   auto view = borrowPeSemanticRecordInput(staged);
   view.destination.sourceOrdinal = ordinal;
   view.destination.recordOrdinal = ordinal;
@@ -731,12 +721,9 @@ void admitStagedAndFreshGeneric(const PeSemanticRecordInput& staged,
   compareSemanticOwnerBytes(actual, expected, message);
 }
 
-void admitStagedAndFreshGeneric(PeSemanticConstantRecordInput staged,
-                                PeSemanticRecordInput generic,
-                                std::uint64_t ordinal,
-                                StagingCompareOwner& actual,
-                                StagingCompareOwner& expected,
-                                std::string_view message) {
+void admitStagedAndFreshGeneric(PeSemanticConstantRecordInput staged, PeSemanticRecordInput generic,
+                                std::uint64_t ordinal, StagingCompareOwner& actual,
+                                StagingCompareOwner& expected, std::string_view message) {
   staged.sourceOrdinal = staged.recordOrdinal = ordinal;
   generic.sourceOrdinal = generic.recordOrdinal = ordinal;
   check(actual.admit(staged), "narrow staged constant input admits");
@@ -759,14 +746,12 @@ void stagedFamiliesClearColdAuthoritiesAndMatchGenericAdmission() {
   fixture.seedColdAuthorities();
   PeSemanticStagingFamily family = PeSemanticStagingFamily::Cold;
   bool valid = false;
-  stagePeSemanticDrawInput(
-      fixture.staged, family, valid, PeSemanticProducerKind::DrawPrimitive,
-      D9C_COMMAND_RECORD_DRAW_PRIMITIVE, draw, drawSparse);
+  stagePeSemanticDrawInput(fixture.staged, family, valid, PeSemanticProducerKind::DrawPrimitive,
+                           D9C_COMMAND_RECORD_DRAW_PRIMITIVE, draw, drawSparse);
   check(valid && family == PeSemanticStagingFamily::Draw &&
             fixture.staged.sparse.renderStates.data() == drawStates.data() &&
             fixture.staged.sparse.upVertexData.empty() &&
-            fixture.staged.sparse.upIndexData.empty() &&
-            fixture.staged.constantBytes.empty() &&
+            fixture.staged.sparse.upIndexData.empty() && fixture.staged.constantBytes.empty() &&
             fixture.staged.clearRects.empty(),
         "Cold to Draw replaces old sparse and variable authorities");
   checkNoStaleSemanticAuthority(fixture.staged);
@@ -781,10 +766,9 @@ void stagedFamiliesClearColdAuthoritiesAndMatchGenericAdmission() {
   admitStagedAndFreshGeneric(fixture.staged, genericDraw, 1u, actual, expected,
                              "Draw bytes match fresh generic admission");
 
-  stagePeSemanticDrawInput(
-      fixture.staged, family, valid,
-      PeSemanticProducerKind::DrawIndexedPrimitive,
-      D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE, changedDraw, {});
+  stagePeSemanticDrawInput(fixture.staged, family, valid,
+                           PeSemanticProducerKind::DrawIndexedPrimitive,
+                           D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE, changedDraw, {});
   check(valid && family == PeSemanticStagingFamily::Draw &&
             fixture.staged.draw.primitiveType == changedDraw.primitiveType &&
             fixture.staged.sparse.renderStates.empty(),
@@ -793,13 +777,11 @@ void stagedFamiliesClearColdAuthoritiesAndMatchGenericAdmission() {
   genericChangedDraw.producer = PeSemanticProducerKind::DrawIndexedPrimitive;
   genericChangedDraw.recordType = D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE;
   genericChangedDraw.draw = changedDraw;
-  admitStagedAndFreshGeneric(fixture.staged, genericChangedDraw, 2u, actual,
-                             expected,
+  admitStagedAndFreshGeneric(fixture.staged, genericChangedDraw, 2u, actual, expected,
                              "same-family Draw bytes match generic admission");
 
-  stagePeSemanticDrawInput(
-      fixture.staged, family, valid, PeSemanticProducerKind::ApplyState,
-      D9C_COMMAND_RECORD_APPLY_STATE, {}, applySparse);
+  stagePeSemanticDrawInput(fixture.staged, family, valid, PeSemanticProducerKind::ApplyState,
+                           D9C_COMMAND_RECORD_APPLY_STATE, {}, applySparse);
   check(valid && family == PeSemanticStagingFamily::Draw &&
             fixture.staged.sparse.renderStates.data() == applyStates.data(),
         "ApplyState remains in the draw-family staging frontier");
@@ -820,14 +802,11 @@ void stagedFamiliesClearColdAuthoritiesAndMatchGenericAdmission() {
   constantA[15] = std::byte{0xb2};
   constantB[0] = std::byte{0xc3};
   constantB[15] = std::byte{0xd4};
-  const D9CCommandChunkWireSetConst setA{
-      .startRegister = 3u, .registerCount = 1u};
-  const D9CCommandChunkWireSetConst setB{
-      .startRegister = 8u, .registerCount = 1u};
-  stagePeSemanticConstantInput(
-      stagedConstant, family, valid,
-      PeSemanticProducerKind::VsFloatConstant,
-      D9C_COMMAND_RECORD_SET_VS_CONST_F, setA, constantA);
+  const D9CCommandChunkWireSetConst setA{.startRegister = 3u, .registerCount = 1u};
+  const D9CCommandChunkWireSetConst setB{.startRegister = 8u, .registerCount = 1u};
+  stagePeSemanticConstantInput(stagedConstant, family, valid,
+                               PeSemanticProducerKind::VsFloatConstant,
+                               D9C_COMMAND_RECORD_SET_VS_CONST_F, setA, constantA);
   check(valid && family == PeSemanticStagingFamily::Constant &&
             stagedConstant.constantBytes.data() == constantA.data() &&
             constantFixture.staged.surface0.object != nullptr &&
@@ -841,37 +820,31 @@ void stagedFamiliesClearColdAuthoritiesAndMatchGenericAdmission() {
   genericA.recordType = D9C_COMMAND_RECORD_SET_VS_CONST_F;
   genericA.setConst = setA;
   genericA.constantBytes = constantA;
-  admitStagedAndFreshGeneric(stagedConstant, genericA, 1u,
-                             constantActual, constantExpected,
+  admitStagedAndFreshGeneric(stagedConstant, genericA, 1u, constantActual, constantExpected,
                              "constant A bytes match fresh generic admission");
 
-  stagePeSemanticConstantInput(
-      stagedConstant, family, valid,
-      PeSemanticProducerKind::PsFloatConstant,
-      D9C_COMMAND_RECORD_SET_PS_CONST_F, setB, constantB);
+  stagePeSemanticConstantInput(stagedConstant, family, valid,
+                               PeSemanticProducerKind::PsFloatConstant,
+                               D9C_COMMAND_RECORD_SET_PS_CONST_F, setB, constantB);
   PeSemanticRecordInput genericB{};
   genericB.producer = PeSemanticProducerKind::PsFloatConstant;
   genericB.recordType = D9C_COMMAND_RECORD_SET_PS_CONST_F;
   genericB.setConst = setB;
   genericB.constantBytes = constantB;
-  admitStagedAndFreshGeneric(stagedConstant, genericB, 2u,
-                             constantActual, constantExpected,
+  admitStagedAndFreshGeneric(stagedConstant, genericB, 2u, constantActual, constantExpected,
                              "constant B bytes match fresh generic admission");
 
-  stagePeSemanticConstantInput(
-      stagedConstant, family, valid,
-      PeSemanticProducerKind::VsFloatConstant,
-      D9C_COMMAND_RECORD_SET_VS_CONST_F, setA, constantA);
+  stagePeSemanticConstantInput(stagedConstant, family, valid,
+                               PeSemanticProducerKind::VsFloatConstant,
+                               D9C_COMMAND_RECORD_SET_VS_CONST_F, setA, constantA);
   PeSemanticRecordInput genericAgainA{};
   genericAgainA.producer = PeSemanticProducerKind::VsFloatConstant;
   genericAgainA.recordType = D9C_COMMAND_RECORD_SET_VS_CONST_F;
   genericAgainA.setConst = setA;
   genericAgainA.constantBytes = constantA;
-  admitStagedAndFreshGeneric(stagedConstant, genericAgainA, 3u,
-                             constantActual, constantExpected,
+  admitStagedAndFreshGeneric(stagedConstant, genericAgainA, 3u, constantActual, constantExpected,
                              "constant A-B-A bytes match generic admission");
-  check(constantActual.retainedCount() == 0u &&
-            constantFixture.surface0.refs == 1u &&
+  check(constantActual.retainedCount() == 0u && constantFixture.surface0.refs == 1u &&
             constantFixture.texture0.refs == 1u,
         "dormant generic refs do not leak into narrow constant admission");
 }

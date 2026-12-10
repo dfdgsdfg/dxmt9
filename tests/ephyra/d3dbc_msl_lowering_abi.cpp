@@ -173,8 +173,9 @@ std::vector<u32> buildStructuredPixelShader(const Dxmt9ShaderLoweringCommand& cm
   words.push_back(makeDclSamplerToken(2u));
   words.push_back(makeDstToken(kD3DSPR_SAMPLER, sampler));
 
-  const u32 texControls =
-      (cmd.flags & 1u) != 0u ? kD3DSI_TEXLD_PROJECT : ((cmd.flags & 2u) != 0u ? kD3DSI_TEXLD_BIAS : 0u);
+  const u32 texControls = (cmd.flags & 1u) != 0u
+                              ? kD3DSI_TEXLD_PROJECT
+                              : ((cmd.flags & 2u) != 0u ? kD3DSI_TEXLD_BIAS : 0u);
   words.push_back(makeInstructionToken(kD3DSIO_TEX, 3u, texControls));
   words.push_back(makeDstToken(kD3DSPR_TEMP, 0u));
   words.push_back(makeSrcToken(kD3DSPR_INPUT, 0u));
@@ -244,8 +245,8 @@ std::vector<u32> buildAdversarialBytecode(const Dxmt9ShaderLoweringCommand& cmd)
       // Unsupported TEMPFLOAT16 / LABEL register kind
       words.push_back(makeVersionToken(vertex, 3u, 0u));
       words.push_back(makeInstructionToken(kD3DSIO_MOV, 2u));
-      words.push_back(makeDstToken(
-          (cmd.flags & 1u) != 0u ? kD3DSPR_TEMPFLOAT16 : kD3DSPR_LABEL, 0u));
+      words.push_back(
+          makeDstToken((cmd.flags & 1u) != 0u ? kD3DSPR_TEMPFLOAT16 : kD3DSPR_LABEL, 0u));
       words.push_back(makeSrcToken(kD3DSPR_CONST, 0u));
       words.push_back(kD3DSIO_END);
       return words;
@@ -293,8 +294,8 @@ struct LoweringModelState {
 
 }  // namespace
 
-Dxmt9ShaderLoweringResult dxmt9_ephyra_run_d3dbc_msl(
-    const Dxmt9ShaderLoweringCommand* commands, size_t count) {
+Dxmt9ShaderLoweringResult dxmt9_ephyra_run_d3dbc_msl(const Dxmt9ShaderLoweringCommand* commands,
+                                                     size_t count) {
   Dxmt9ShaderLoweringResult res{};
   LoweringModelState model;
 
@@ -313,8 +314,7 @@ Dxmt9ShaderLoweringResult dxmt9_ephyra_run_d3dbc_msl(
         DrawDesc desc{};
         desc.vertexShader = shader;
         try {
-          const auto mod = dxmt9::translator::test::decodeD3DBytecodeForTest(
-              shader, true, desc);
+          const auto mod = dxmt9::translator::test::decodeD3DBytecodeForTest(shader, true, desc);
           if (mod.stage != D3DShaderStage::Vertex || mod.instructions.empty()) {
             res.error = kErrDecodeFailed;
             res.failed_step = static_cast<uint32_t>(i);
@@ -358,8 +358,7 @@ Dxmt9ShaderLoweringResult dxmt9_ephyra_run_d3dbc_msl(
         DrawDesc desc{};
         desc.pixelShader = shader;
         try {
-          const auto mod = dxmt9::translator::test::decodeD3DBytecodeForTest(
-              shader, false, desc);
+          const auto mod = dxmt9::translator::test::decodeD3DBytecodeForTest(shader, false, desc);
           if (mod.stage != D3DShaderStage::Pixel || mod.instructions.empty()) {
             res.error = kErrDecodeFailed;
             res.failed_step = static_cast<uint32_t>(i);
@@ -457,9 +456,8 @@ Dxmt9ShaderLoweringResult dxmt9_ephyra_run_d3dbc_msl(
         try {
           (void)dxmt9::translator::test::decodeD3DBytecodeForTest(shader, isVertex, desc);
           const auto ctx = dxmt9::drawshader::makeShaderSourceContext(desc);
-          const auto msl = isVertex
-                               ? dxmt9::translator::makeTranslatedVertexSource(shader, ctx)
-                               : dxmt9::translator::makeTranslatedFragmentSource(shader, ctx);
+          const auto msl = isVertex ? dxmt9::translator::makeTranslatedVertexSource(shader, ctx)
+                                    : dxmt9::translator::makeTranslatedFragmentSource(shader, ctx);
           if (msl.size() > kMaxMslBytesBudget) {
             res.error = kErrCostBudgetExceeded;
             res.failed_step = static_cast<uint32_t>(i);
@@ -508,8 +506,7 @@ Dxmt9ShaderLoweringResult dxmt9_ephyra_run_d3dbc_msl(
             probe.debugEnvKey != key.debugEnvKey || probe.textured != key.textured ||
             probe.textureMask != key.textureMask ||
             probe.sampledDepthTextureMask != key.sampledDepthTextureMask ||
-            probe.fogActive != key.fogActive ||
-            probe.alphaTestActive != key.alphaTestActive ||
+            probe.fogActive != key.fogActive || probe.alphaTestActive != key.alphaTestActive ||
             probe.tileFfpMode != key.tileFfpMode ||
             probe.tileFfpBaseColor != key.tileFfpBaseColor ||
             probe.argbufHybridMode != key.argbufHybridMode) {

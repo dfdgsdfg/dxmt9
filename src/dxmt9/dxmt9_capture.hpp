@@ -37,7 +37,7 @@ MetalCaptureConfig metalCaptureConfigFromEnv();
 std::string defaultMetalCapturePath(u64 frame, u64 seqId);
 
 class MetalCaptureController {
- public:
+public:
   MetalCaptureController();
   explicit MetalCaptureController(MetalCaptureConfig config);
 
@@ -63,7 +63,7 @@ class MetalCaptureController {
   // Kept for callers that haven't migrated to the begin+close pair.
   std::optional<MetalCaptureRequest> maybeCapturePresentChunk(u64 seqId);
 
- private:
+private:
   MetalCaptureConfig config_{};
   u64 observedPresentFrames_ = 0;
   bool requested_ = false;

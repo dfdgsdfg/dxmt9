@@ -19,8 +19,7 @@ struct BufferUseStamp {
   core::Handle handle{};
   std::uint64_t backing = 0;
 
-  friend constexpr bool operator==(const BufferUseStamp&, const BufferUseStamp&) =
-      default;
+  friend constexpr bool operator==(const BufferUseStamp&, const BufferUseStamp&) = default;
 };
 
 static_assert(std::is_trivially_copyable_v<BufferUseStamp>);
@@ -32,7 +31,7 @@ static_assert(std::is_trivially_copyable_v<BufferUseStamp>);
 // may rotate between two marks.  Captured stamps are deduplicated only against
 // the exact same full handle/backing pair in this block.
 class BufferUseStampBatch {
- public:
+public:
   static constexpr std::size_t kCapacity = 64;
 
   // Returns false when stamp is logical (backing == 0), or when the block is
@@ -47,8 +46,7 @@ class BufferUseStampBatch {
     if (stamp.backing == 0) {
       return false;
     }
-    for (const auto existing :
-         std::span<const BufferUseStamp>(stamps_.data(), count_)) {
+    for (const auto existing : std::span<const BufferUseStamp>(stamps_.data(), count_)) {
       if (existing == stamp) {
         return true;
       }
@@ -74,7 +72,7 @@ class BufferUseStampBatch {
     return std::span<const BufferUseStamp>(stamps_.data(), count_);
   }
 
- private:
+private:
   std::array<BufferUseStamp, kCapacity> stamps_{};
   std::size_t count_ = 0;
 };

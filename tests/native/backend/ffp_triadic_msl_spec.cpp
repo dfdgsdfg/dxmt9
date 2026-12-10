@@ -49,8 +49,7 @@ void check(bool condition, std::string_view message) {
   }
 }
 
-void checkContains(const std::string& haystack, std::string_view needle,
-                   std::string_view message) {
+void checkContains(const std::string& haystack, std::string_view needle, std::string_view message) {
   if (haystack.find(needle) == std::string::npos) {
     std::ostringstream out;
     out << message << " (expected substring '" << needle << "' not found)";
@@ -90,8 +89,8 @@ dxmt9::drawshader::ShaderSourceContext makeUnboundContext(const FfpPixelKey& key
   return dxmt9::drawshader::makeShaderSourceContext(layout, hot);
 }
 
-dxmt9::drawshader::ShaderSourceContext makeSingleStageContext(
-    const FfpPixelKey& key, size_t stage, bool argbufHybrid) {
+dxmt9::drawshader::ShaderSourceContext makeSingleStageContext(const FfpPixelKey& key, size_t stage,
+                                                              bool argbufHybrid) {
   DrawDesc desc{};
   desc.pixelShader.kind = ShaderRef::Kind::FixedFunctionPixel;
   desc.pixelShader.pixelKey = key;
@@ -108,13 +107,11 @@ dxmt9::drawshader::ShaderSourceContext makeSingleStageContext(
 DeviceState makeTriadicState() {
   DeviceState state;
   state.reset();
-  state.textureStageStates[0][TSS_COLOR_OP] =
-      static_cast<u32>(TextureOp::MultiplyAdd);
-  state.textureStageStates[0][TSS_COLOR_ARG1] = 2u;   // D3DTA_TEXTURE
-  state.textureStageStates[0][TSS_COLOR_ARG2] = 0u;   // D3DTA_DIFFUSE
-  state.textureStageStates[0][TSS_COLOR_ARG0] = 1u;   // D3DTA_CURRENT
-  state.textureStageStates[0][TSS_ALPHA_OP] =
-      static_cast<u32>(TextureOp::MultiplyAdd);
+  state.textureStageStates[0][TSS_COLOR_OP] = static_cast<u32>(TextureOp::MultiplyAdd);
+  state.textureStageStates[0][TSS_COLOR_ARG1] = 2u;  // D3DTA_TEXTURE
+  state.textureStageStates[0][TSS_COLOR_ARG2] = 0u;  // D3DTA_DIFFUSE
+  state.textureStageStates[0][TSS_COLOR_ARG0] = 1u;  // D3DTA_CURRENT
+  state.textureStageStates[0][TSS_ALPHA_OP] = static_cast<u32>(TextureOp::MultiplyAdd);
   state.textureStageStates[0][TSS_ALPHA_ARG1] = 2u;
   state.textureStageStates[0][TSS_ALPHA_ARG2] = 0u;
   state.textureStageStates[0][TSS_ALPHA_ARG0] = 1u;
@@ -128,26 +125,20 @@ void testArg0KeysAreSensitive() {
   const auto base = makeTriadicState();
   const auto baseKey = makeFfpPixelKey(base);
   check(baseKey.hash != 0, "triadic base key hash is nonzero");
-  check(baseKey.stages[0].colorArg0 == 1u,
-        "colorArg0 captured into the pixel key stage");
-  check(baseKey.stages[0].alphaArg0 == 1u,
-        "alphaArg0 captured into the pixel key stage");
+  check(baseKey.stages[0].colorArg0 == 1u, "colorArg0 captured into the pixel key stage");
+  check(baseKey.stages[0].alphaArg0 == 1u, "alphaArg0 captured into the pixel key stage");
 
   auto colorArg0Changed = base;
   colorArg0Changed.textureStageStates[0][TSS_COLOR_ARG0] = 3u;  // D3DTA_TFACTOR
   const auto colorKey = makeFfpPixelKey(colorArg0Changed);
-  check(!(colorKey == baseKey),
-        "pixel key insensitive to TSS_COLOR_ARG0 change");
-  check(colorKey.hash != baseKey.hash,
-        "pixel key hash insensitive to TSS_COLOR_ARG0 change");
+  check(!(colorKey == baseKey), "pixel key insensitive to TSS_COLOR_ARG0 change");
+  check(colorKey.hash != baseKey.hash, "pixel key hash insensitive to TSS_COLOR_ARG0 change");
 
   auto alphaArg0Changed = base;
   alphaArg0Changed.textureStageStates[0][TSS_ALPHA_ARG0] = 3u;
   const auto alphaKey = makeFfpPixelKey(alphaArg0Changed);
-  check(!(alphaKey == baseKey),
-        "pixel key insensitive to TSS_ALPHA_ARG0 change");
-  check(alphaKey.hash != baseKey.hash,
-        "pixel key hash insensitive to TSS_ALPHA_ARG0 change");
+  check(!(alphaKey == baseKey), "pixel key insensitive to TSS_ALPHA_ARG0 change");
+  check(alphaKey.hash != baseKey.hash, "pixel key hash insensitive to TSS_ALPHA_ARG0 change");
 }
 
 // Case 2: the triadic op helper emits MULTIPLYADD and LERP bodies that read
@@ -164,8 +155,7 @@ void testTriadicSourceEmission() {
   checkContains(src, "float4 alphaArg0_0 = dxmt9_select_texture_arg(",
                 "stage-0 emits an alphaArg0 selector");
   // The triadic op helper accepts an arg0 parameter.
-  checkContains(src, "float4 arg0",
-                "FFP texop helper takes an explicit arg0 parameter");
+  checkContains(src, "float4 arg0", "FFP texop helper takes an explicit arg0 parameter");
   // MULTIPLYADD (op 25): saturate(arg1 * arg2 + arg0) per wined3d.
   checkContains(src, "case 25u: return saturate(arg1 * arg2 + arg0);",
                 "MULTIPLYADD body reads arg0 (arg1*arg2 + arg0)");
@@ -178,11 +168,9 @@ void testTriadicSourceEmission() {
 void testUnboundEnabledStageStillEmitsCombiner() {
   DeviceState state;
   state.reset();
-  state.textureStageStates[0][TSS_COLOR_OP] =
-      static_cast<u32>(TextureOp::SelectArg1);
+  state.textureStageStates[0][TSS_COLOR_OP] = static_cast<u32>(TextureOp::SelectArg1);
   state.textureStageStates[0][TSS_COLOR_ARG1] = 3u;  // D3DTA_TFACTOR
-  state.textureStageStates[0][TSS_ALPHA_OP] =
-      static_cast<u32>(TextureOp::SelectArg1);
+  state.textureStageStates[0][TSS_ALPHA_OP] = static_cast<u32>(TextureOp::SelectArg1);
   state.textureStageStates[0][TSS_ALPHA_ARG1] = 3u;
 
   const auto key = makeFfpPixelKey(state);
@@ -194,38 +182,30 @@ void testUnboundEnabledStageStillEmitsCombiner() {
                 "unbound enabled FFP stage still resolves COLORARG1");
   checkContains(src, "float4 alphaArg1_0 = dxmt9_select_texture_arg(3u",
                 "unbound enabled FFP stage still resolves ALPHAARG1");
-  checkContains(src, "color = current;",
-                "unbound enabled FFP stage writes the combiner result");
+  checkContains(src, "color = current;", "unbound enabled FFP stage writes the combiner result");
   checkContains(src, "return dxmt9_make_ffp_fs_out(color);",
                 "unbound enabled single-sample FFP stage omits [[sample_mask]] for Early-Z");
   checkNotContains(src, "[[sample_mask]]",
                    "unbound enabled single-sample FFP stage omits [[sample_mask]] attribute");
   checkNotContains(src, "[[texture(0)]]",
                    "unbound enabled FFP stage must not declare texture params");
-  checkNotContains(src, "tex0.sample",
-                   "unbound enabled FFP stage must not sample texture 0");
+  checkNotContains(src, "tex0.sample", "unbound enabled FFP stage must not sample texture 0");
 }
 
 void testNonzeroTextureStageEmitsMatchingTextureParameter() {
   DeviceState state;
   state.reset();
-  state.textureStageStates[0][TSS_COLOR_OP] =
-      static_cast<u32>(TextureOp::Disable);
-  state.textureStageStates[0][TSS_ALPHA_OP] =
-      static_cast<u32>(TextureOp::Disable);
-  state.textureStageStates[1][TSS_COLOR_OP] =
-      static_cast<u32>(TextureOp::SelectArg1);
+  state.textureStageStates[0][TSS_COLOR_OP] = static_cast<u32>(TextureOp::Disable);
+  state.textureStageStates[0][TSS_ALPHA_OP] = static_cast<u32>(TextureOp::Disable);
+  state.textureStageStates[1][TSS_COLOR_OP] = static_cast<u32>(TextureOp::SelectArg1);
   state.textureStageStates[1][TSS_COLOR_ARG1] = 2u;  // D3DTA_TEXTURE
-  state.textureStageStates[1][TSS_ALPHA_OP] =
-      static_cast<u32>(TextureOp::SelectArg1);
+  state.textureStageStates[1][TSS_ALPHA_OP] = static_cast<u32>(TextureOp::SelectArg1);
   state.textureStageStates[1][TSS_ALPHA_ARG1] = 2u;
 
   const auto key = makeFfpPixelKey(state);
-  const auto src = dxmt9::ffp::makeFfpPixelSource(
-      key, makeSingleStageContext(key, 1u, true));
+  const auto src = dxmt9::ffp::makeFfpPixelSource(key, makeSingleStageContext(key, 1u, true));
 
-  checkContains(src, "[[buffer(30)]]",
-                "Stage 2 FFP source keeps constants on the argument buffer");
+  checkContains(src, "[[buffer(30)]]", "Stage 2 FFP source keeps constants on the argument buffer");
   checkContains(src, "texture2d<float> tex1 [[texture(1)]], sampler samp1 [[sampler(1)]]",
                 "nonzero FFP texture stage declares matching texture/sampler params");
   checkContains(src, "float4 texColor1 = tex1.sample(samp1",
@@ -234,8 +214,7 @@ void testNonzeroTextureStageEmitsMatchingTextureParameter() {
                 "nonzero FFP texture stage resolves D3DTA_TEXTURE");
   checkNotContains(src, "[[texture(0)]]",
                    "nonzero-only FFP texture stage must not declare texture 0");
-  checkNotContains(src, "tex0.sample",
-                   "nonzero-only FFP texture stage must not sample texture 0");
+  checkNotContains(src, "tex0.sample", "nonzero-only FFP texture stage must not sample texture 0");
 }
 
 }  // namespace
@@ -250,8 +229,7 @@ int main() {
     std::cerr << "ffp_triadic_msl_spec failed: " << failure.what() << '\n';
     return 1;
   } catch (const std::exception& ex) {
-    std::cerr << "ffp_triadic_msl_spec unexpected exception: " << ex.what()
-              << '\n';
+    std::cerr << "ffp_triadic_msl_spec unexpected exception: " << ex.what() << '\n';
     return 1;
   }
 

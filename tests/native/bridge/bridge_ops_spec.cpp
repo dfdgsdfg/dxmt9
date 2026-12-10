@@ -40,15 +40,13 @@ unsigned int opcode(dxmt9::bridge::BridgeOpcode value) {
 
 void testBridgeOpcodeCountMatchesEnumSpan() {
   const auto first = opcode(dxmt9::bridge::BridgeOpcode::dxmt9c_factory_create);
-  const auto last =
-      opcode(dxmt9::bridge::BridgeOpcode::dxmt9c_vdecl_get_declaration);
+  const auto last = opcode(dxmt9::bridge::BridgeOpcode::dxmt9c_vdecl_get_declaration);
 
   checkEq(first, static_cast<unsigned int>(DXMT9_WINEMETAL_BRIDGE_OP_BASE),
           "device_c bridge starts after shader unix-call slots");
   // SegmentedTransportV1 is an additional bridge operation; canonical D9C V2
   // remains the payload grammar used by both commit entries.
-  checkEq(dxmt9::bridge::kBridgeOpcodeCount, 169u,
-          "generated bridge opcode count");
+  checkEq(dxmt9::bridge::kBridgeOpcodeCount, 169u, "generated bridge opcode count");
   check(last >= first, "bridge opcode enum is monotonic");
   checkEq(last - first + 1u, dxmt9::bridge::kBridgeOpcodeCount,
           "bridge opcode count matches enum span");
@@ -62,50 +60,35 @@ void testCommandChunkBridgeOpsAreGenerated() {
     return encoded >= first && encoded < first + count;
   };
 
-  check(inRange(dxmt9::bridge::BridgeOpcode::
-                    dxmt9c_device_negotiate_command_chunk),
+  check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_device_negotiate_command_chunk),
         "canonical negotiation opcode is generated");
-  check(inRange(dxmt9::bridge::BridgeOpcode::
-                    dxmt9c_device_get_shared_progress),
+  check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_device_get_shared_progress),
         "shared progress opcode is generated");
-  check(inRange(dxmt9::bridge::BridgeOpcode::
-                    dxmt9c_query_get_data_wait_hint),
+  check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_query_get_data_wait_hint),
         "query wait hint opcode is generated");
-  check(inRange(dxmt9::bridge::BridgeOpcode::
-                    dxmt9c_device_commit_chunk_segmented),
+  check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_device_commit_chunk_segmented),
         "segmented transport opcode is generated");
-  check(inRange(dxmt9::bridge::BridgeOpcode::
-                    dxmt9c_device_upload_buffer_ranges),
+  check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_device_upload_buffer_ranges),
         "batched buffer range upload opcode is generated");
-  check(inRange(dxmt9::bridge::BridgeOpcode::
-                    dxmt9c_device_upload_shared_ring_ranges),
+  check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_device_upload_shared_ring_ranges),
         "shared upload ring opcode is generated");
-  check(inRange(dxmt9::bridge::BridgeOpcode::
-                    dxmt9c_device_commit_shared_command_slot),
+  check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_device_commit_shared_command_slot),
         "shared command slot commit opcode is generated");
-  check(inRange(dxmt9::bridge::BridgeOpcode::
-                    dxmt9c_texture_get_wire_identity),
+  check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_texture_get_wire_identity),
         "texture identity opcode is generated");
-  check(inRange(dxmt9::bridge::BridgeOpcode::
-                    dxmt9c_surface_get_wire_identity),
+  check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_surface_get_wire_identity),
         "surface identity opcode is generated");
-  check(inRange(dxmt9::bridge::BridgeOpcode::
-                    dxmt9c_buffer_get_wire_identity),
+  check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_buffer_get_wire_identity),
         "buffer identity opcode is generated");
-  check(inRange(dxmt9::bridge::BridgeOpcode::
-                    dxmt9c_shader_get_wire_identity),
+  check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_shader_get_wire_identity),
         "shader identity opcode is generated");
-  check(inRange(dxmt9::bridge::BridgeOpcode::
-                    dxmt9c_vdecl_get_wire_identity),
+  check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_vdecl_get_wire_identity),
         "vertex declaration identity opcode is generated");
-  check(inRange(dxmt9::bridge::BridgeOpcode::
-                    dxmt9c_query_get_wire_identity),
+  check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_query_get_wire_identity),
         "query identity opcode is generated");
-  check(inRange(dxmt9::bridge::BridgeOpcode::
-                    dxmt9c_swapchain_adopt_wsi_surface),
+  check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_swapchain_adopt_wsi_surface),
         "cold WSI adoption opcode is generated");
-  check(inRange(dxmt9::bridge::BridgeOpcode::
-                    dxmt9c_swapchain_teardown_wsi_surface),
+  check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_swapchain_teardown_wsi_surface),
         "cold WSI teardown opcode is generated");
 }
 
@@ -113,10 +96,8 @@ void testDodChunkBridgeOpsStaySingleCallShape() {
   const auto first = opcode(dxmt9::bridge::BridgeOpcode::dxmt9c_factory_create);
   const auto count = dxmt9::bridge::kBridgeOpcodeCount;
 
-  const auto commitChunk =
-      opcode(dxmt9::bridge::BridgeOpcode::dxmt9c_device_commit_chunk);
-  const auto legacyDraw =
-      opcode(dxmt9::bridge::BridgeOpcode::dxmt9c_device_draw_primitive);
+  const auto commitChunk = opcode(dxmt9::bridge::BridgeOpcode::dxmt9c_device_commit_chunk);
+  const auto legacyDraw = opcode(dxmt9::bridge::BridgeOpcode::dxmt9c_device_draw_primitive);
 
   check(commitChunk >= first && commitChunk < first + count,
         "DOD commit chunk opcode is inside generated bridge range");
@@ -140,8 +121,7 @@ void testWow64OpaqueHandleRegistryKeepsRetainedTokensAlive() {
 
   check(dxmt9::util::marshal::wow64::releaseHandle(token),
         "final wow64 opaque handle release succeeds");
-  checkEq(dxmt9::util::marshal::wow64::decodeHandle<int*>(token),
-          static_cast<int*>(nullptr),
+  checkEq(dxmt9::util::marshal::wow64::decodeHandle<int*>(token), static_cast<int*>(nullptr),
           "wow64 opaque handle is erased after final release");
 }
 
@@ -151,8 +131,7 @@ void testBridgeAbiHashIsNonZeroAndStable() {
   // time, but assert at runtime as well so a regression in the python
   // codegen that emits a literal 0 is caught by this spec target rather
   // than only by a downstream link-time error.
-  check(dxmt9::bridge::kBridgeAbiHash != 0u,
-        "kBridgeAbiHash must be non-zero");
+  check(dxmt9::bridge::kBridgeAbiHash != 0u, "kBridgeAbiHash must be non-zero");
 
   // Slot 4 is the reserved fixed-position ABI-hash slot; bridge ops must
   // start at slot 5. If either drifts, the PE-side DllMain handshake

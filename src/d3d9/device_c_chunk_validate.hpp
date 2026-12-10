@@ -91,13 +91,14 @@ struct CommandChunkValidationScratch {
   std::vector<std::uint8_t> referencedHandles;
 };
 
-CommandChunkValidationResult validateCommandChunk(
-    std::span<const std::byte> blob, const CommandChunkEnvelope& envelope,
-    ImportedChunkView* out, CommandChunkValidationScratch& scratch) noexcept;
+CommandChunkValidationResult validateCommandChunk(std::span<const std::byte> blob,
+                                                  const CommandChunkEnvelope& envelope,
+                                                  ImportedChunkView* out,
+                                                  CommandChunkValidationScratch& scratch) noexcept;
 
-CommandChunkValidationResult validateCommandChunk(
-    std::span<const std::byte> blob, const CommandChunkEnvelope& envelope,
-    ImportedChunkView* out = nullptr) noexcept;
+CommandChunkValidationResult validateCommandChunk(std::span<const std::byte> blob,
+                                                  const CommandChunkEnvelope& envelope,
+                                                  ImportedChunkView* out = nullptr) noexcept;
 
 CommandChunkValidationResult validatePayloadFirstCommandChunk(
     std::span<const std::byte> blob, const CommandChunkEnvelope& envelope,
@@ -106,42 +107,40 @@ CommandChunkValidationResult validatePayloadFirstCommandChunk(
 // Rebuilds the span-only imported view after verifying disjoint region geometry
 // and O(recordCount) record bounds/opcodes. Preserves a safe internal contract
 // without re-parsing sparse section bodies on the worker path.
-bool importPrevalidatedCommandChunk(
-    std::span<const std::byte> blob, const CommandChunkEnvelope& envelope,
-    ImportedChunkView& out) noexcept;
+bool importPrevalidatedCommandChunk(std::span<const std::byte> blob,
+                                    const CommandChunkEnvelope& envelope,
+                                    ImportedChunkView& out) noexcept;
 
 CommandChunkValidationResult validateSegmentedCommandChunk(
-    const D9CCommandChunkSegmentedTransportV1& transport,
-    std::span<const std::byte> records, std::span<const std::byte> handles,
-    std::span<const std::byte> payload, const CommandChunkEnvelope& envelope,
-    ImportedChunkView* out = nullptr) noexcept;
+    const D9CCommandChunkSegmentedTransportV1& transport, std::span<const std::byte> records,
+    std::span<const std::byte> handles, std::span<const std::byte> payload,
+    const CommandChunkEnvelope& envelope, ImportedChunkView* out = nullptr) noexcept;
 
 // Validates only the producer identity, transport/header metadata, canonical
 // virtual layout, exact role extents, and live role-span geometry. It never
 // reads a record, handle, or payload body and performs no scratch allocation.
 CommandChunkValidationResult validateSegmentedCommandChunkEnvelope(
-    const D9CCommandChunkSegmentedTransportV1& transport,
-    std::span<const std::byte> records, std::span<const std::byte> handles,
-    std::span<const std::byte> payload,
+    const D9CCommandChunkSegmentedTransportV1& transport, std::span<const std::byte> records,
+    std::span<const std::byte> handles, std::span<const std::byte> payload,
     const CommandChunkEnvelope& envelope) noexcept;
 
 // Validates segmented envelope geometry, handle entries, canonical record/handle
 // /payload layout, alignment, padding, and fixed records synchronously on
 // ingress while deferring sparse draw/apply section-body validation to worker.
 CommandChunkValidationResult validateSegmentedChunkIngressHeader(
-    const D9CCommandChunkSegmentedTransportV1& transport,
-    std::span<const std::byte> records, std::span<const std::byte> handles,
-    std::span<const std::byte> payload, const CommandChunkEnvelope& envelope,
-    ImportedChunkView* out = nullptr) noexcept;
+    const D9CCommandChunkSegmentedTransportV1& transport, std::span<const std::byte> records,
+    std::span<const std::byte> handles, std::span<const std::byte> payload,
+    const CommandChunkEnvelope& envelope, ImportedChunkView* out = nullptr) noexcept;
 
 CommandChunkValidationResult validateContiguousChunkIngressHeader(
     std::span<const std::byte> blob, const CommandChunkEnvelope& envelope,
     ImportedChunkView* out = nullptr) noexcept;
 
-bool importPrevalidatedSegmentedCommandChunk(
-    const D9CCommandChunkWireHeader& header,
-    std::span<const std::byte> records, std::span<const std::byte> handles,
-    std::span<const std::byte> payload, const CommandChunkEnvelope& envelope,
-    ImportedChunkView& out) noexcept;
+bool importPrevalidatedSegmentedCommandChunk(const D9CCommandChunkWireHeader& header,
+                                             std::span<const std::byte> records,
+                                             std::span<const std::byte> handles,
+                                             std::span<const std::byte> payload,
+                                             const CommandChunkEnvelope& envelope,
+                                             ImportedChunkView& out) noexcept;
 
 }  // namespace dxmt9::d3d9

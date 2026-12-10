@@ -1,28 +1,27 @@
 #include "device_c_provider_api.hpp"
 #include "device_c_direct_queue.hpp"
 
-#define DXMT9_DRAIN_OR_RETURN(...)                                      \
-  do {                                                                  \
-    if (!dxmt9::d3d9::drainDirectQueue(__VA_ARGS__)) {               \
-      return dxmt9::d3d9::DirectQueueFailure{};                         \
-    }                                                                   \
+#define DXMT9_DRAIN_OR_RETURN(...)                     \
+  do {                                                 \
+    if (!dxmt9::d3d9::drainDirectQueue(__VA_ARGS__)) { \
+      return dxmt9::d3d9::DirectQueueFailure{};        \
+    }                                                  \
   } while (false)
-#define DXMT9_DRAIN_OR_RETURN_VOID(...)                                 \
-  do {                                                                  \
-    if (!dxmt9::d3d9::drainDirectQueue(__VA_ARGS__)) {               \
-      return;                                                           \
-    }                                                                   \
+#define DXMT9_DRAIN_OR_RETURN_VOID(...)                \
+  do {                                                 \
+    if (!dxmt9::d3d9::drainDirectQueue(__VA_ARGS__)) { \
+      return;                                          \
+    }                                                  \
   } while (false)
-#define DXMT9_TERMINAL_OR_RETURN(device)                                 \
-  do {                                                                  \
-    if (dxmt9::d3d9::directQueueTerminal(device)) {                           \
-      return dxmt9::d3d9::DirectQueueFailure{};                         \
-    }                                                                   \
+#define DXMT9_TERMINAL_OR_RETURN(device)            \
+  do {                                              \
+    if (dxmt9::d3d9::directQueueTerminal(device)) { \
+      return dxmt9::d3d9::DirectQueueFailure{};     \
+    }                                               \
   } while (false)
 
 extern "C" int32_t dxmt9c_device_wait_for_pending_work(D9CDevice* device) {
-  if (!dxmt9::d3d9::drainDirectQueue(device))
-    return dxmt9::d3d9::DirectQueueFailure{};
+  if (!dxmt9::d3d9::drainDirectQueue(device)) return dxmt9::d3d9::DirectQueueFailure{};
   return 0;
 }
 
@@ -38,14 +37,13 @@ extern "C" uint32_t dxmt9c_device_release(D9CDevice* arg0) {
   return dxmt9p_device_release(arg0);
 }
 
-extern "C" int32_t dxmt9c_device_negotiate_command_chunk(
-    D9CDevice* arg0, D9CCommandChunkNegotiation* arg1) {
+extern "C" int32_t dxmt9c_device_negotiate_command_chunk(D9CDevice* arg0,
+                                                         D9CCommandChunkNegotiation* arg1) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_negotiate_command_chunk");
   return dxmt9p_device_negotiate_command_chunk(arg0, arg1);
 }
 
-extern "C" int32_t dxmt9c_device_get_shared_progress(D9CDevice* arg0,
-                                                     uint64_t* outAddress) {
+extern "C" int32_t dxmt9c_device_get_shared_progress(D9CDevice* arg0, uint64_t* outAddress) {
   DXMT9_TERMINAL_OR_RETURN(arg0);
   return dxmt9p_device_get_shared_progress(arg0, outAddress);
 }
@@ -70,12 +68,15 @@ extern "C" int32_t dxmt9c_device_reset(D9CDevice* arg0, const D9CPresentParams* 
   return dxmt9p_device_reset(arg0, arg1);
 }
 
-extern "C" int32_t dxmt9c_device_reset_ex(D9CDevice* arg0, const D9CPresentParams* arg1, const D9CDisplayModeEx* arg2) {
+extern "C" int32_t dxmt9c_device_reset_ex(D9CDevice* arg0, const D9CPresentParams* arg1,
+                                          const D9CDisplayModeEx* arg2) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_reset_ex");
   return dxmt9p_device_reset_ex(arg0, arg1, arg2);
 }
 
-extern "C" int32_t dxmt9c_device_present(D9CDevice* arg0, const D9CRect* src, const D9CRect* dst, uint64_t destWindowOverride, const void* dirtyRegion, uint32_t flags) {
+extern "C" int32_t dxmt9c_device_present(D9CDevice* arg0, const D9CRect* src, const D9CRect* dst,
+                                         uint64_t destWindowOverride, const void* dirtyRegion,
+                                         uint32_t flags) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_present");
   return dxmt9p_device_present(arg0, src, dst, destWindowOverride, dirtyRegion, flags);
 }
@@ -95,7 +96,9 @@ extern "C" int32_t dxmt9c_device_end_scene(D9CDevice* arg0) {
   return dxmt9p_device_end_scene(arg0);
 }
 
-extern "C" int32_t dxmt9c_device_clear(D9CDevice* arg0, uint32_t count, const D9CRect* rects, uint32_t flags, uint32_t colorARGB, float z, uint32_t stencil) {
+extern "C" int32_t dxmt9c_device_clear(D9CDevice* arg0, uint32_t count, const D9CRect* rects,
+                                       uint32_t flags, uint32_t colorARGB, float z,
+                                       uint32_t stencil) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_clear");
   return dxmt9p_device_clear(arg0, count, rects, flags, colorARGB, z, stencil);
 }
@@ -120,7 +123,8 @@ extern "C" void dxmt9c_device_get_scissor_rect(D9CDevice* arg0, D9CRect* arg1) {
   dxmt9p_device_get_scissor_rect(arg0, arg1);
 }
 
-extern "C" int32_t dxmt9c_device_set_transform(D9CDevice* arg0, uint32_t state, const D9CMatrix* arg2) {
+extern "C" int32_t dxmt9c_device_set_transform(D9CDevice* arg0, uint32_t state,
+                                               const D9CMatrix* arg2) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_set_transform");
   return dxmt9p_device_set_transform(arg0, state, arg2);
 }
@@ -160,27 +164,32 @@ extern "C" uint32_t dxmt9c_device_get_render_state(D9CDevice* arg0, uint32_t sta
   return dxmt9p_device_get_render_state(arg0, state);
 }
 
-extern "C" int32_t dxmt9c_device_set_texture_stage_state(D9CDevice* arg0, uint32_t stage, uint32_t type, uint32_t value) {
+extern "C" int32_t dxmt9c_device_set_texture_stage_state(D9CDevice* arg0, uint32_t stage,
+                                                         uint32_t type, uint32_t value) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_set_texture_stage_state");
   return dxmt9p_device_set_texture_stage_state(arg0, stage, type, value);
 }
 
-extern "C" uint32_t dxmt9c_device_get_texture_stage_state(D9CDevice* arg0, uint32_t stage, uint32_t type) {
+extern "C" uint32_t dxmt9c_device_get_texture_stage_state(D9CDevice* arg0, uint32_t stage,
+                                                          uint32_t type) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_get_texture_stage_state");
   return dxmt9p_device_get_texture_stage_state(arg0, stage, type);
 }
 
-extern "C" int32_t dxmt9c_device_set_sampler_state(D9CDevice* arg0, uint32_t sampler, uint32_t type, uint32_t value) {
+extern "C" int32_t dxmt9c_device_set_sampler_state(D9CDevice* arg0, uint32_t sampler, uint32_t type,
+                                                   uint32_t value) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_set_sampler_state");
   return dxmt9p_device_set_sampler_state(arg0, sampler, type, value);
 }
 
-extern "C" uint32_t dxmt9c_device_get_sampler_state(D9CDevice* arg0, uint32_t sampler, uint32_t type) {
+extern "C" uint32_t dxmt9c_device_get_sampler_state(D9CDevice* arg0, uint32_t sampler,
+                                                    uint32_t type) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_get_sampler_state");
   return dxmt9p_device_get_sampler_state(arg0, sampler, type);
 }
 
-extern "C" int32_t dxmt9c_device_set_clip_plane(D9CDevice* arg0, uint32_t index, const float plane[4]) {
+extern "C" int32_t dxmt9c_device_set_clip_plane(D9CDevice* arg0, uint32_t index,
+                                                const float plane[4]) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_set_clip_plane");
   return dxmt9p_device_set_clip_plane(arg0, index, plane);
 }
@@ -205,12 +214,15 @@ extern "C" int32_t dxmt9c_device_set_vertex_declaration(D9CDevice* arg0, D9CVert
   return dxmt9p_device_set_vertex_declaration(arg0, arg1);
 }
 
-extern "C" int32_t dxmt9c_device_set_stream_source(D9CDevice* arg0, uint32_t stream, D9CBuffer* arg2, uint32_t offset, uint32_t stride) {
+extern "C" int32_t dxmt9c_device_set_stream_source(D9CDevice* arg0, uint32_t stream,
+                                                   D9CBuffer* arg2, uint32_t offset,
+                                                   uint32_t stride) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_set_stream_source");
   return dxmt9p_device_set_stream_source(arg0, stream, arg2, offset, stride);
 }
 
-extern "C" int32_t dxmt9c_device_set_stream_source_freq(D9CDevice* arg0, uint32_t stream, uint32_t freq) {
+extern "C" int32_t dxmt9c_device_set_stream_source_freq(D9CDevice* arg0, uint32_t stream,
+                                                        uint32_t freq) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_set_stream_source_freq");
   return dxmt9p_device_set_stream_source_freq(arg0, stream, freq);
 }
@@ -235,47 +247,56 @@ extern "C" int32_t dxmt9c_device_set_pixel_shader(D9CDevice* arg0, D9CShader* ar
   return dxmt9p_device_set_pixel_shader(arg0, arg1);
 }
 
-extern "C" int32_t dxmt9c_device_set_vs_const_f(D9CDevice* arg0, uint32_t start, const float* data, uint32_t count) {
+extern "C" int32_t dxmt9c_device_set_vs_const_f(D9CDevice* arg0, uint32_t start, const float* data,
+                                                uint32_t count) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_set_vs_const_f");
   return dxmt9p_device_set_vs_const_f(arg0, start, data, count);
 }
 
-extern "C" int32_t dxmt9c_device_get_vs_const_f(D9CDevice* arg0, uint32_t start, float* data, uint32_t count) {
+extern "C" int32_t dxmt9c_device_get_vs_const_f(D9CDevice* arg0, uint32_t start, float* data,
+                                                uint32_t count) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_get_vs_const_f");
   return dxmt9p_device_get_vs_const_f(arg0, start, data, count);
 }
 
-extern "C" int32_t dxmt9c_device_set_ps_const_f(D9CDevice* arg0, uint32_t start, const float* data, uint32_t count) {
+extern "C" int32_t dxmt9c_device_set_ps_const_f(D9CDevice* arg0, uint32_t start, const float* data,
+                                                uint32_t count) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_set_ps_const_f");
   return dxmt9p_device_set_ps_const_f(arg0, start, data, count);
 }
 
-extern "C" int32_t dxmt9c_device_get_ps_const_f(D9CDevice* arg0, uint32_t start, float* data, uint32_t count) {
+extern "C" int32_t dxmt9c_device_get_ps_const_f(D9CDevice* arg0, uint32_t start, float* data,
+                                                uint32_t count) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_get_ps_const_f");
   return dxmt9p_device_get_ps_const_f(arg0, start, data, count);
 }
 
-extern "C" int32_t dxmt9c_device_set_vs_const_i(D9CDevice* arg0, uint32_t start, const int32_t* data, uint32_t count) {
+extern "C" int32_t dxmt9c_device_set_vs_const_i(D9CDevice* arg0, uint32_t start,
+                                                const int32_t* data, uint32_t count) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_set_vs_const_i");
   return dxmt9p_device_set_vs_const_i(arg0, start, data, count);
 }
 
-extern "C" int32_t dxmt9c_device_set_ps_const_i(D9CDevice* arg0, uint32_t start, const int32_t* data, uint32_t count) {
+extern "C" int32_t dxmt9c_device_set_ps_const_i(D9CDevice* arg0, uint32_t start,
+                                                const int32_t* data, uint32_t count) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_set_ps_const_i");
   return dxmt9p_device_set_ps_const_i(arg0, start, data, count);
 }
 
-extern "C" int32_t dxmt9c_device_set_vs_const_b(D9CDevice* arg0, uint32_t start, const uint32_t* data, uint32_t count) {
+extern "C" int32_t dxmt9c_device_set_vs_const_b(D9CDevice* arg0, uint32_t start,
+                                                const uint32_t* data, uint32_t count) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_set_vs_const_b");
   return dxmt9p_device_set_vs_const_b(arg0, start, data, count);
 }
 
-extern "C" int32_t dxmt9c_device_set_ps_const_b(D9CDevice* arg0, uint32_t start, const uint32_t* data, uint32_t count) {
+extern "C" int32_t dxmt9c_device_set_ps_const_b(D9CDevice* arg0, uint32_t start,
+                                                const uint32_t* data, uint32_t count) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_set_ps_const_b");
   return dxmt9p_device_set_ps_const_b(arg0, start, data, count);
 }
 
-extern "C" int32_t dxmt9c_device_set_render_target(D9CDevice* arg0, uint32_t index, D9CSurface* arg2) {
+extern "C" int32_t dxmt9c_device_set_render_target(D9CDevice* arg0, uint32_t index,
+                                                   D9CSurface* arg2) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_set_render_target");
   return dxmt9p_device_set_render_target(arg0, index, arg2);
 }
@@ -295,7 +316,8 @@ extern "C" D9CSurface* dxmt9c_device_get_depth_stencil(D9CDevice* arg0) {
   return dxmt9p_device_get_depth_stencil(arg0);
 }
 
-extern "C" int32_t dxmt9c_device_draw_primitive(D9CDevice* arg0, uint32_t type, uint32_t startVertex, uint32_t count) {
+extern "C" int32_t dxmt9c_device_draw_primitive(D9CDevice* arg0, uint32_t type,
+                                                uint32_t startVertex, uint32_t count) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_draw_primitive");
   return dxmt9p_device_draw_primitive(arg0, type, startVertex, count);
 }
@@ -305,36 +327,42 @@ extern "C" int32_t dxmt9c_device_commit_chunk(D9CDevice* arg0, const D9CCommandC
 }
 
 extern "C" int32_t dxmt9c_device_commit_chunk_segmented(
-    D9CDevice* arg0,
-    const D9CCommandChunkSegmentedTransportV1* transport) {
+    D9CDevice* arg0, const D9CCommandChunkSegmentedTransportV1* transport) {
   return dxmt9p_device_commit_chunk_segmented(arg0, transport);
 }
 
 extern "C" int32_t dxmt9c_device_commit_shared_command_slot(
-    D9CDevice* arg0,
-    uint32_t slotIndex,
-    uint32_t wireBytes,
+    D9CDevice* arg0, uint32_t slotIndex, uint32_t wireBytes,
     const D9CCommandChunkProducerIdentity* producerIdentity) {
-  return dxmt9p_device_commit_shared_command_slot(
-      arg0, slotIndex, wireBytes, producerIdentity);
+  return dxmt9p_device_commit_shared_command_slot(arg0, slotIndex, wireBytes, producerIdentity);
 }
 
-extern "C" int32_t dxmt9c_device_draw_indexed_primitive(D9CDevice* arg0, uint32_t type, int32_t baseVertex, uint32_t minVertex, uint32_t numVertices, uint32_t startIndex, uint32_t count) {
+extern "C" int32_t dxmt9c_device_draw_indexed_primitive(D9CDevice* arg0, uint32_t type,
+                                                        int32_t baseVertex, uint32_t minVertex,
+                                                        uint32_t numVertices, uint32_t startIndex,
+                                                        uint32_t count) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_draw_indexed_primitive");
-  return dxmt9p_device_draw_indexed_primitive(arg0, type, baseVertex, minVertex, numVertices, startIndex, count);
+  return dxmt9p_device_draw_indexed_primitive(arg0, type, baseVertex, minVertex, numVertices,
+                                              startIndex, count);
 }
 
-extern "C" int32_t dxmt9c_device_draw_primitive_up(D9CDevice* arg0, uint32_t type, uint32_t count, const void* data, uint32_t stride) {
+extern "C" int32_t dxmt9c_device_draw_primitive_up(D9CDevice* arg0, uint32_t type, uint32_t count,
+                                                   const void* data, uint32_t stride) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_draw_primitive_up");
   return dxmt9p_device_draw_primitive_up(arg0, type, count, data, stride);
 }
 
-extern "C" int32_t dxmt9c_device_draw_indexed_primitive_up(D9CDevice* arg0, uint32_t type, uint32_t minVertex, uint32_t numVertices, uint32_t count, const void* indexData, uint32_t indexFmt, const void* vertexData, uint32_t stride) {
+extern "C" int32_t dxmt9c_device_draw_indexed_primitive_up(
+    D9CDevice* arg0, uint32_t type, uint32_t minVertex, uint32_t numVertices, uint32_t count,
+    const void* indexData, uint32_t indexFmt, const void* vertexData, uint32_t stride) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_draw_indexed_primitive_up");
-  return dxmt9p_device_draw_indexed_primitive_up(arg0, type, minVertex, numVertices, count, indexData, indexFmt, vertexData, stride);
+  return dxmt9p_device_draw_indexed_primitive_up(arg0, type, minVertex, numVertices, count,
+                                                 indexData, indexFmt, vertexData, stride);
 }
 
-extern "C" int32_t dxmt9c_device_update_surface(D9CDevice* arg0, D9CSurface* src, const D9CRect* srcRect, D9CSurface* dst, const D9CRect* dstPt) {
+extern "C" int32_t dxmt9c_device_update_surface(D9CDevice* arg0, D9CSurface* src,
+                                                const D9CRect* srcRect, D9CSurface* dst,
+                                                const D9CRect* dstPt) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_update_surface");
   return dxmt9p_device_update_surface(arg0, src, srcRect, dst, dstPt);
 }
@@ -344,17 +372,21 @@ extern "C" int32_t dxmt9c_device_update_texture(D9CDevice* arg0, D9CTexture* src
   return dxmt9p_device_update_texture(arg0, src, dst);
 }
 
-extern "C" int32_t dxmt9c_device_stretch_rect(D9CDevice* arg0, D9CSurface* src, const D9CRect* srcRect, D9CSurface* dst, const D9CRect* dstRect, uint32_t filter) {
+extern "C" int32_t dxmt9c_device_stretch_rect(D9CDevice* arg0, D9CSurface* src,
+                                              const D9CRect* srcRect, D9CSurface* dst,
+                                              const D9CRect* dstRect, uint32_t filter) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_stretch_rect");
   return dxmt9p_device_stretch_rect(arg0, src, srcRect, dst, dstRect, filter);
 }
 
-extern "C" int32_t dxmt9c_device_color_fill(D9CDevice* arg0, D9CSurface* arg1, const D9CRect* arg2, uint32_t colorARGB) {
+extern "C" int32_t dxmt9c_device_color_fill(D9CDevice* arg0, D9CSurface* arg1, const D9CRect* arg2,
+                                            uint32_t colorARGB) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_color_fill");
   return dxmt9p_device_color_fill(arg0, arg1, arg2, colorARGB);
 }
 
-extern "C" int32_t dxmt9c_device_get_render_target_data(D9CDevice* arg0, D9CSurface* rt, D9CSurface* dst) {
+extern "C" int32_t dxmt9c_device_get_render_target_data(D9CDevice* arg0, D9CSurface* rt,
+                                                        D9CSurface* dst) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_get_render_target_data");
   return dxmt9p_device_get_render_target_data(arg0, rt, dst);
 }
@@ -374,7 +406,8 @@ extern "C" int32_t dxmt9c_device_wait_for_vblank(D9CDevice* arg0, uint32_t swapC
   return dxmt9p_device_wait_for_vblank(arg0, swapChainIndex);
 }
 
-extern "C" int32_t dxmt9c_device_check_device_multisample(D9CDevice* arg0, uint32_t fmt, uint32_t msType, uint32_t windowed) {
+extern "C" int32_t dxmt9c_device_check_device_multisample(D9CDevice* arg0, uint32_t fmt,
+                                                          uint32_t msType, uint32_t windowed) {
   DXMT9_TERMINAL_OR_RETURN(arg0);
   return dxmt9p_device_check_device_multisample(arg0, fmt, msType, windowed);
 }

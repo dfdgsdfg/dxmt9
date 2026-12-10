@@ -69,7 +69,7 @@ struct ScheduleStall : std::runtime_error {
 inline constexpr std::chrono::seconds kStallBudget{20};
 
 class Schedule {
- public:
+public:
   using Op = std::function<void()>;
 
   explicit Schedule(int threadCount)
@@ -83,23 +83,17 @@ class Schedule {
   Schedule(const Schedule&) = delete;
   Schedule& operator=(const Schedule&) = delete;
 
-  int threadCount() const noexcept {
-    return static_cast<int>(programs_.size());
-  }
+  int threadCount() const noexcept { return static_cast<int>(programs_.size()); }
 
   std::size_t stepCount() const noexcept { return order_.size(); }
 
   // Run `op` on thread `tid` when the script reaches this step; the cursor
   // advances only after `op` returns.
-  Schedule& sync(int tid, Op op) {
-    return push(tid, Entry::Kind::Sync, std::move(op), 0);
-  }
+  Schedule& sync(int tid, Op op) { return push(tid, Entry::Kind::Sync, std::move(op), 0); }
 
   // Advance the cursor, THEN run `op` on thread `tid`. Use only for an op
   // that is expected to block on a lock held across script steps.
-  Schedule& async(int tid, Op op) {
-    return push(tid, Entry::Kind::Async, std::move(op), 0);
-  }
+  Schedule& async(int tid, Op op) { return push(tid, Entry::Kind::Async, std::move(op), 0); }
 
   // A step on `observerTid` that waits for `targetTid`'s async op to return.
   Schedule& joinAsync(int observerTid, int targetTid) {
@@ -141,7 +135,7 @@ class Schedule {
     }
   }
 
- private:
+private:
   struct Entry {
     enum class Kind { Sync, Async, JoinAsync };
     Kind kind = Kind::Sync;
@@ -150,8 +144,7 @@ class Schedule {
   };
 
   Schedule& push(int tid, Entry::Kind kind, Op op, int target) {
-    programs_[static_cast<std::size_t>(tid)].push_back(
-        Entry{kind, std::move(op), target});
+    programs_[static_cast<std::size_t>(tid)].push_back(Entry{kind, std::move(op), target});
     order_.push_back(tid);
     return *this;
   }
@@ -173,8 +166,8 @@ class Schedule {
       }
       if (std::chrono::steady_clock::now() > deadline) {
         std::ostringstream out;
-        out << "schedule stalled at step " << cursor << " (owned by thread "
-            << order_[cursor] << "); thread " << tid << " was still waiting";
+        out << "schedule stalled at step " << cursor << " (owned by thread " << order_[cursor]
+            << "); thread " << tid << " was still waiting";
         abortWith(out.str());
         return false;
       }
@@ -191,8 +184,7 @@ class Schedule {
   // spec would then report instead of the real finding.
   void abortWith(std::string message) {
     bool expected = false;
-    if (aborted_.compare_exchange_strong(expected, true,
-                                         std::memory_order_acq_rel)) {
+    if (aborted_.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
       std::lock_guard<std::mutex> guard(diagnosticMutex_);
       stallMessage_ = std::move(message);
     }
@@ -227,8 +219,7 @@ class Schedule {
           break;
 
         case Entry::Kind::Async: {
-          asyncDone_[static_cast<std::size_t>(tid)].store(
-              false, std::memory_order_release);
+          asyncDone_[static_cast<std::size_t>(tid)].store(false, std::memory_order_release);
           // Cursor first: the op is allowed — expected — to block.
           advance();
           try {
@@ -236,8 +227,7 @@ class Schedule {
           } catch (...) {
             captureFailure();
           }
-          asyncDone_[static_cast<std::size_t>(tid)].store(
-              true, std::memory_order_release);
+          asyncDone_[static_cast<std::size_t>(tid)].store(true, std::memory_order_release);
           break;
         }
 
@@ -301,7 +291,7 @@ inline void freeRunning(std::vector<std::function<void()>> bodies) {
 // and every standard library — which `std::mt19937` plus a distribution does
 // not guarantee across implementations.
 class DeterministicRandom {
- public:
+public:
   explicit DeterministicRandom(std::uint64_t seed) noexcept : state_(seed) {}
 
   std::uint64_t next() noexcept {
@@ -319,7 +309,7 @@ class DeterministicRandom {
     return bound == 0 ? 0 : static_cast<std::size_t>(next() % bound);
   }
 
- private:
+private:
   std::uint64_t state_;
 };
 

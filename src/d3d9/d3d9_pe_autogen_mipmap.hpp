@@ -7,7 +7,7 @@ namespace dxmt9::d3d9::pe {
 // Derived only from immutable texture-creation metadata. Dirty is deliberately
 // not cached here: a bound render target can become dirty without rebinding.
 class BoundAutogenTextureSlots {
- public:
+public:
   static constexpr std::uint32_t kSlotCount = 20u;
 
   constexpr void publish(std::uint32_t slot, bool enabled) noexcept {
@@ -19,7 +19,7 @@ class BoundAutogenTextureSlots {
   constexpr void clear() noexcept { mask_ = 0u; }
   [[nodiscard]] constexpr std::uint32_t mask() const noexcept { return mask_; }
 
- private:
+private:
   std::uint32_t mask_ = 0u;
 };
 
@@ -35,15 +35,12 @@ struct AutogenMipmapState {
   bool enabled = false;
   bool dirty = false;
 
-  [[nodiscard]] constexpr bool generationRequired() const noexcept {
-    return enabled && dirty;
-  }
+  [[nodiscard]] constexpr bool generationRequired() const noexcept { return enabled && dirty; }
 };
 
 [[nodiscard]] constexpr AutogenMipmapState transitionAutogenMipmap(
     AutogenMipmapState state, AutogenMipmapEvent event) noexcept {
-  if (!state.enabled)
-    return state;
+  if (!state.enabled) return state;
   switch (event) {
     case AutogenMipmapEvent::RenderTargetWrite:
       state.dirty = true;
@@ -59,4 +56,4 @@ struct AutogenMipmapState {
   return state;
 }
 
-} // namespace dxmt9::d3d9::pe
+}  // namespace dxmt9::d3d9::pe

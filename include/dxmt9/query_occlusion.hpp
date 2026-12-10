@@ -37,19 +37,19 @@ struct OcclusionResult {
   std::atomic<bool> abandoned{false};
   OcclusionSharedSlotBinding sharedSlot{};
 
-  OcclusionResult(std::uint64_t object, std::uint64_t issue,
-                  std::uint64_t epoch) noexcept
+  OcclusionResult(std::uint64_t object, std::uint64_t issue, std::uint64_t epoch) noexcept
       : object(object), issue(issue), epoch(epoch) {}
 
-  static constexpr std::uint64_t addSaturated(std::uint64_t a,
-                                             std::uint64_t b) noexcept {
+  static constexpr std::uint64_t addSaturated(std::uint64_t a, std::uint64_t b) noexcept {
     return b > std::numeric_limits<std::uint64_t>::max() - a
-        ? std::numeric_limits<std::uint64_t>::max() : a + b;
+               ? std::numeric_limits<std::uint64_t>::max()
+               : a + b;
   }
   void add(std::uint64_t value) noexcept {
     auto old = samples.load(std::memory_order_relaxed);
-    while (!samples.compare_exchange_weak(old, addSaturated(old, value),
-              std::memory_order_acq_rel, std::memory_order_relaxed)) {}
+    while (!samples.compare_exchange_weak(old, addSaturated(old, value), std::memory_order_acq_rel,
+                                          std::memory_order_relaxed)) {
+    }
   }
   void bindSharedSlot(D9CSharedQuerySlot* slot, std::atomic_flag* spinLock,
                       std::shared_ptr<void> tableOwner, std::uint64_t token,
@@ -71,28 +71,21 @@ struct OcclusionResult {
     if (!sharedSlot.slot || !sharedSlot.spinLock || !sharedSlot.endSet) {
       return;
     }
-    while (sharedSlot.spinLock->test_and_set(std::memory_order_acquire)) {}
-    if (__atomic_load_n(&sharedSlot.slot->activeToken, __ATOMIC_ACQUIRE) ==
-        sharedSlot.token) {
-      const bool isFailed =
-          sharedSlot.endFailed || failed.load(std::memory_order_acquire);
-      __atomic_store_n(&sharedSlot.slot->endSeqId, sharedSlot.endSeqId,
+    while (sharedSlot.spinLock->test_and_set(std::memory_order_acquire)) {
+    }
+    if (__atomic_load_n(&sharedSlot.slot->activeToken, __ATOMIC_ACQUIRE) == sharedSlot.token) {
+      const bool isFailed = sharedSlot.endFailed || failed.load(std::memory_order_acquire);
+      __atomic_store_n(&sharedSlot.slot->endSeqId, sharedSlot.endSeqId, __ATOMIC_RELAXED);
+      __atomic_store_n(&sharedSlot.slot->resultValue, samples.load(std::memory_order_acquire),
                        __ATOMIC_RELAXED);
-      __atomic_store_n(&sharedSlot.slot->resultValue,
-                       samples.load(std::memory_order_acquire),
-                       __ATOMIC_RELAXED);
-      __atomic_store_n(&sharedSlot.slot->epoch, sharedSlot.epoch,
-                       __ATOMIC_RELAXED);
-      __atomic_store_n(&sharedSlot.slot->failed, isFailed ? 1u : 0u,
-                       __ATOMIC_RELAXED);
-      __atomic_store_n(&sharedSlot.slot->readyGen, sharedSlot.endGen,
-                       __ATOMIC_RELEASE);
+      __atomic_store_n(&sharedSlot.slot->epoch, sharedSlot.epoch, __ATOMIC_RELAXED);
+      __atomic_store_n(&sharedSlot.slot->failed, isFailed ? 1u : 0u, __ATOMIC_RELAXED);
+      __atomic_store_n(&sharedSlot.slot->readyGen, sharedSlot.endGen, __ATOMIC_RELEASE);
     }
     sharedSlot.spinLock->clear(std::memory_order_release);
   }
-  void markSharedSlotEnd(std::uint64_t endGen, std::uint64_t endSeqId,
-                         std::uint32_t devEpoch, bool endFailed,
-                         bool hadBeginSentinel) noexcept {
+  void markSharedSlotEnd(std::uint64_t endGen, std::uint64_t endSeqId, std::uint32_t devEpoch,
+                         bool endFailed, bool hadBeginSentinel) noexcept {
     sharedSlot.endGen = endGen;
     sharedSlot.endSeqId = endSeqId;
     sharedSlot.epoch = devEpoch;
@@ -109,8 +102,7 @@ struct OcclusionResult {
   // This is an additional condition, never a substitute for the actual END
   // fence. In particular pending==0 before encoding does not mean complete.
   bool readableAfterFence() const noexcept {
-    return !failed.load(std::memory_order_acquire) &&
-        pending.load(std::memory_order_acquire) == 0;
+    return !failed.load(std::memory_order_acquire) && pending.load(std::memory_order_acquire) == 0;
   }
 };
 
@@ -134,4 +126,4 @@ struct OcclusionScope {
 
 using OcclusionScopeRef = std::shared_ptr<const OcclusionScope>;
 
-} // namespace dxmt9::query
+}  // namespace dxmt9::query

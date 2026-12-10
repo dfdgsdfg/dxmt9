@@ -17,9 +17,10 @@ namespace dxmt9::core {
 // stretchRect, updateSurface, getRenderTargetData). Helpers shared with
 // core_resources.cpp live in core_resources_internal.hpp.
 
-Surface::Surface(std::shared_ptr<Device> owner, SurfaceHandle handle,
-                 SurfaceDesc desc)
-    : owner_(std::move(owner)), handle_(handle), desc_(desc),
+Surface::Surface(std::shared_ptr<Device> owner, SurfaceHandle handle, SurfaceDesc desc)
+    : owner_(std::move(owner)),
+      handle_(handle),
+      desc_(desc),
       containerKind_(ContainerKind::Device) {
   if (auto ownerPtr = owner_.lock()) {
     backend_ = ownerPtr->upperDevice();
@@ -37,26 +38,27 @@ Surface::Surface(std::shared_ptr<Device> owner, SurfaceHandle handle,
     // Avoid eagerly allocating and zero-filling dead CPU mirrors for
     // non-lockable Pool::Default surfaces (RTs, depth-stencil, memoryless,
     // backbuffers). NullRt stays eager for the lock-scratch contract.
-    const bool lazyCpuMirror = desc_.pool == Pool::Default &&
-        !desc_.lockable && desc_.format != Format::NullRt;
+    const bool lazyCpuMirror =
+        desc_.pool == Pool::Default && !desc_.lockable && desc_.format != Format::NullRt;
     if (!lazyCpuMirror) {
-      standaloneBytes_.resize(
-          formatByteSize(desc_.format, desc_.width, desc_.height), 0);
+      standaloneBytes_.resize(formatByteSize(desc_.format, desc_.width, desc_.height), 0);
     }
   }
 }
 
 void Surface::ensureStandaloneBytes() {
   if (standaloneBytes_.empty() && desc_.width != 0 && desc_.height != 0) {
-    standaloneBytes_.resize(
-        formatByteSize(desc_.format, desc_.width, desc_.height), 0);
+    standaloneBytes_.resize(formatByteSize(desc_.format, desc_.width, desc_.height), 0);
   }
 }
 
 Surface::Surface(std::shared_ptr<Device> owner, SurfaceHandle handle,
                  std::shared_ptr<Texture> texture, u32 level)
-    : owner_(std::move(owner)), textureContainer_(std::move(texture)),
-      handle_(handle), level_(level), containerKind_(ContainerKind::Texture) {
+    : owner_(std::move(owner)),
+      textureContainer_(std::move(texture)),
+      handle_(handle),
+      level_(level),
+      containerKind_(ContainerKind::Texture) {
   if (auto ownerPtr = owner_.lock()) {
     backend_ = ownerPtr->upperDevice();
   }
@@ -72,9 +74,11 @@ Surface::Surface(std::shared_ptr<Device> owner, SurfaceHandle handle,
   }
 }
 
-Surface::~Surface() { invalidate(); }
+Surface::~Surface() {
+  invalidate();
+}
 
-LockedRegion Surface::lockRect(const Rect *rect, u32 flags) {
+LockedRegion Surface::lockRect(const Rect* rect, u32 flags) {
   if (!valid_) {
     return {};
   }
@@ -90,8 +94,7 @@ LockedRegion Surface::lockRect(const Rect *rect, u32 flags) {
     return {};
   }
   if ((flags & UsageDiscard) != 0) {
-    standaloneBytes_.assign(
-        formatByteSize(desc_.format, desc_.width, desc_.height), 0);
+    standaloneBytes_.assign(formatByteSize(desc_.format, desc_.width, desc_.height), 0);
   } else {
     ensureStandaloneBytes();
   }
@@ -110,14 +113,12 @@ LockedRegion Surface::lockRect(const Rect *rect, u32 flags) {
     const u32 blockBytes = formatBlockBytes(desc_.format);
     const u32 blockX = std::min(left, desc_.width - 1u) / blockWidth;
     const u32 blockY = std::min(top, desc_.height - 1u) / blockHeight;
-    return {standaloneBytes_.data() +
-                static_cast<size_t>(blockY) * standalonePitch_ +
+    return {standaloneBytes_.data() + static_cast<size_t>(blockY) * standalonePitch_ +
                 static_cast<size_t>(blockX) * blockBytes,
             standalonePitch_};
   }
   const u32 bpp = bytesPerPixel(desc_.format);
-  return {standaloneBytes_.data() +
-              static_cast<size_t>(top) * standalonePitch_ +
+  return {standaloneBytes_.data() + static_cast<size_t>(top) * standalonePitch_ +
               static_cast<size_t>(left) * bpp,
           standalonePitch_};
 }
@@ -140,7 +141,7 @@ void Surface::unlockRectReadOnly() {
   locked_ = false;
 }
 
-void Surface::fillColor(const Rect *rect, ColorRGBA color) {
+void Surface::fillColor(const Rect* rect, ColorRGBA color) {
   if (!valid_) {
     return;
   }
@@ -151,26 +152,25 @@ void Surface::fillColor(const Rect *rect, ColorRGBA color) {
     return;
   }
   ensureStandaloneBytes();
-  fillBuffer(standaloneBytes_.span(), standalonePitch_, desc_.width, desc_.height,
-             desc_.format, rect, color);
+  fillBuffer(standaloneBytes_.span(), standalonePitch_, desc_.width, desc_.height, desc_.format,
+             rect, color);
 }
 
 bool Surface::isStandaloneLow4GBPromoted() const noexcept {
-  return containerKind_ == ContainerKind::Device &&
-         standaloneBytes_.isLow4GBPromoted();
+  return containerKind_ == ContainerKind::Device && standaloneBytes_.isLow4GBPromoted();
 }
 
-bool Surface::tryPromoteStandaloneToLow4GB(
-    std::size_t minCapacityBytes, bool preserveBytes,
-    std::size_t budgetCapBytes, Low4GBBackingBudget* budgetOverride) noexcept {
+bool Surface::tryPromoteStandaloneToLow4GB(std::size_t minCapacityBytes, bool preserveBytes,
+                                           std::size_t budgetCapBytes,
+                                           Low4GBBackingBudget* budgetOverride) noexcept {
   if (!valid_ || locked_ || containerKind_ != ContainerKind::Device) {
     return false;
   }
-  return standaloneBytes_.tryPromoteToLow4GB(
-      minCapacityBytes, preserveBytes, budgetCapBytes, budgetOverride);
+  return standaloneBytes_.tryPromoteToLow4GB(minCapacityBytes, preserveBytes, budgetCapBytes,
+                                             budgetOverride);
 }
 
-void Surface::copyFrom(const Surface &src) {
+void Surface::copyFrom(const Surface& src) {
   if (!valid_ || !src.valid_ || desc_.format != src.desc_.format) {
     return;
   }
@@ -199,8 +199,7 @@ void Surface::copyFrom(const Surface &src) {
     return;
   }
   ensureStandaloneBytes();
-  const size_t count =
-      std::min(standaloneBytes_.size(), src.standaloneBytes_.size());
+  const size_t count = std::min(standaloneBytes_.size(), src.standaloneBytes_.size());
   std::copy_n(src.standaloneBytes_.data(), count, standaloneBytes_.data());
 }
 
@@ -212,9 +211,8 @@ void Surface::invalidate() {
   handle_ = {};
 }
 
-std::shared_ptr<Surface> Device::createSurface(const SurfaceDesc &desc) {
-  auto handle =
-      upperDevice_ ? upperDevice_->createSurface(desc) : SurfaceHandle{};
+std::shared_ptr<Surface> Device::createSurface(const SurfaceDesc& desc) {
+  auto handle = upperDevice_ ? upperDevice_->createSurface(desc) : SurfaceHandle{};
   if (!handle) {
     handle = Handle{nextHandle_++};
   }
@@ -223,8 +221,7 @@ std::shared_ptr<Surface> Device::createSurface(const SurfaceDesc &desc) {
   return surface;
 }
 
-std::shared_ptr<Surface> Device::openSharedSurface(
-    const std::shared_ptr<Surface>& source) {
+std::shared_ptr<Surface> Device::openSharedSurface(const std::shared_ptr<Surface>& source) {
   if (!source || !source->valid()) {
     return {};
   }
@@ -248,12 +245,12 @@ std::shared_ptr<Surface> Device::openSharedSurface(
   return surface;
 }
 
-void Device::registerSurface(const std::shared_ptr<Surface> &surface) {
+void Device::registerSurface(const std::shared_ptr<Surface>& surface) {
   surfaces_.push_back(surface);
 }
 
-HResult Device::fillSurface(const std::shared_ptr<Surface> &surface,
-                            const Rect *rect, ColorRGBA color) {
+HResult Device::fillSurface(const std::shared_ptr<Surface>& surface, const Rect* rect,
+                            ColorRGBA color) {
   if (!surface || !surface->valid()) {
     return D3DERR_INVALIDCALL;
   }
@@ -271,10 +268,8 @@ HResult Device::fillSurface(const std::shared_ptr<Surface> &surface,
   return D3D_OK;
 }
 
-HResult Device::stretchRect(const std::shared_ptr<Surface> &src,
-                            const Rect *srcRect,
-                            const std::shared_ptr<Surface> &dst,
-                            const Rect *dstRect, bool linear) {
+HResult Device::stretchRect(const std::shared_ptr<Surface>& src, const Rect* srcRect,
+                            const std::shared_ptr<Surface>& dst, const Rect* dstRect, bool linear) {
   if (!src || !dst || !src->valid() || !dst->valid()) {
     return D3DERR_INVALIDCALL;
   }
@@ -310,8 +305,8 @@ HResult Device::stretchRect(const std::shared_ptr<Surface> &src,
     }
   }
 
-  auto extractRegion = [&](const std::shared_ptr<Surface> &surface,
-                           const Rect &area) -> std::vector<u8> {
+  auto extractRegion = [&](const std::shared_ptr<Surface>& surface,
+                           const Rect& area) -> std::vector<u8> {
     const u32 bpp = bytesPerPixel(surface->desc().format);
     const u32 width = static_cast<u32>(std::max(0, area.right - area.left));
     const u32 height = static_cast<u32>(std::max(0, area.bottom - area.top));
@@ -323,7 +318,7 @@ HResult Device::stretchRect(const std::shared_ptr<Surface> &src,
       return {};
     }
     std::vector<u8> out(static_cast<size_t>(width) * height * bpp);
-    const auto *srcBytes = static_cast<const u8 *>(region.data);
+    const auto* srcBytes = static_cast<const u8*>(region.data);
     for (u32 y = 0; y < height; ++y) {
       std::memcpy(out.data() + static_cast<size_t>(y) * width * bpp,
                   srcBytes + static_cast<size_t>(y) * region.pitch,
@@ -333,9 +328,9 @@ HResult Device::stretchRect(const std::shared_ptr<Surface> &src,
     return out;
   };
 
-  auto blitRegion = [&](const std::shared_ptr<Surface> &surface,
-                        const Rect &area, std::span<const u8> bytes,
-                        u32 srcWidthPixels, u32 srcHeightPixels) -> HResult {
+  auto blitRegion = [&](const std::shared_ptr<Surface>& surface, const Rect& area,
+                        std::span<const u8> bytes, u32 srcWidthPixels,
+                        u32 srcHeightPixels) -> HResult {
     const u32 bpp = bytesPerPixel(surface->desc().format);
     if (bpp == 0) {
       return D3DERR_INVALIDCALL;
@@ -352,19 +347,17 @@ HResult Device::stretchRect(const std::shared_ptr<Surface> &src,
     } else {
       temp.resize(static_cast<size_t>(dstW) * dstH * bpp);
       std::vector<u8> srcCopy(bytes.begin(), bytes.end());
-      if (!stretchPixels(temp, dstW * bpp, dstW, dstH, surface->desc().format,
-                         srcCopy, srcWidthPixels * bpp, srcWidthPixels,
-                         srcHeightPixels, surface->desc().format)) {
+      if (!stretchPixels(temp, dstW * bpp, dstW, dstH, surface->desc().format, srcCopy,
+                         srcWidthPixels * bpp, srcWidthPixels, srcHeightPixels,
+                         surface->desc().format)) {
         surface->unlockRect();
         return D3DERR_INVALIDCALL;
       }
     }
-    const auto *srcBytes = temp.data();
+    const auto* srcBytes = temp.data();
     for (u32 y = 0; y < dstH; ++y) {
-      std::memcpy(static_cast<u8 *>(region.data) +
-                      static_cast<size_t>(y) * region.pitch,
-                  srcBytes + static_cast<size_t>(y) * dstW * bpp,
-                  static_cast<size_t>(dstW) * bpp);
+      std::memcpy(static_cast<u8*>(region.data) + static_cast<size_t>(y) * region.pitch,
+                  srcBytes + static_cast<size_t>(y) * dstW * bpp, static_cast<size_t>(dstW) * bpp);
     }
     surface->unlockRect();
     return D3D_OK;
@@ -375,19 +368,17 @@ HResult Device::stretchRect(const std::shared_ptr<Surface> &src,
     return D3DERR_INVALIDCALL;
   }
 
-  const HResult result = blitRegion(
-      dst, dstArea, std::span<const u8>(srcBytes.data(), srcBytes.size()),
-      static_cast<u32>(srcWidth), static_cast<u32>(srcHeight));
+  const HResult result =
+      blitRegion(dst, dstArea, std::span<const u8>(srcBytes.data(), srcBytes.size()),
+                 static_cast<u32>(srcWidth), static_cast<u32>(srcHeight));
   if (result != D3D_OK) {
     return result;
   }
   return D3D_OK;
 }
 
-HResult Device::updateSurface(const std::shared_ptr<Surface> &src,
-                              const Rect *srcRect,
-                              const std::shared_ptr<Surface> &dst,
-                              i32 dstX, i32 dstY) {
+HResult Device::updateSurface(const std::shared_ptr<Surface>& src, const Rect* srcRect,
+                              const std::shared_ptr<Surface>& dst, i32 dstX, i32 dstY) {
   if (!src || !dst || !src->valid() || !dst->valid()) {
     return D3DERR_INVALIDCALL;
   }
@@ -395,13 +386,10 @@ HResult Device::updateSurface(const std::shared_ptr<Surface> &src,
     return D3DERR_NOTAVAILABLE;
   }
 
-  const Rect srcArea = srcRect
-                           ? *srcRect
-                           : Rect{0, 0,
-                                  static_cast<i32>(std::min(src->desc().width,
-                                                            dst->desc().width)),
-                                  static_cast<i32>(std::min(src->desc().height,
-                                                            dst->desc().height))};
+  const Rect srcArea =
+      srcRect ? *srcRect
+              : Rect{0, 0, static_cast<i32>(std::min(src->desc().width, dst->desc().width)),
+                     static_cast<i32>(std::min(src->desc().height, dst->desc().height))};
   const i32 width = srcArea.right - srcArea.left;
   const i32 height = srcArea.bottom - srcArea.top;
   const Rect dstArea{dstX, dstY, dstX + width, dstY + height};
@@ -427,21 +415,16 @@ HResult Device::updateSurface(const std::shared_ptr<Surface> &src,
     return D3DERR_INVALIDCALL;
   }
 
-  const u32 rowBytes = formatRowPitch(src->desc().format,
-                                      static_cast<u32>(width));
-  const u32 rows = formatRowCount(src->desc().format,
-                                  static_cast<u32>(height));
-  if (rowBytes == 0 || rows == 0 || srcRegion.pitch < rowBytes ||
-      dstRegion.pitch < rowBytes) {
+  const u32 rowBytes = formatRowPitch(src->desc().format, static_cast<u32>(width));
+  const u32 rows = formatRowCount(src->desc().format, static_cast<u32>(height));
+  if (rowBytes == 0 || rows == 0 || srcRegion.pitch < rowBytes || dstRegion.pitch < rowBytes) {
     src->unlockRect();
     dst->unlockRect();
     return D3DERR_INVALIDCALL;
   }
   for (u32 y = 0; y < rows; ++y) {
-    std::memcpy(static_cast<u8 *>(dstRegion.data) +
-                    static_cast<size_t>(y) * dstRegion.pitch,
-                static_cast<const u8 *>(srcRegion.data) +
-                    static_cast<size_t>(y) * srcRegion.pitch,
+    std::memcpy(static_cast<u8*>(dstRegion.data) + static_cast<size_t>(y) * dstRegion.pitch,
+                static_cast<const u8*>(srcRegion.data) + static_cast<size_t>(y) * srcRegion.pitch,
                 rowBytes);
   }
   src->unlockRect();
@@ -449,8 +432,8 @@ HResult Device::updateSurface(const std::shared_ptr<Surface> &src,
   return D3D_OK;
 }
 
-HResult Device::getRenderTargetData(const std::shared_ptr<Surface> &src,
-                                    const std::shared_ptr<Surface> &dst) {
+HResult Device::getRenderTargetData(const std::shared_ptr<Surface>& src,
+                                    const std::shared_ptr<Surface>& dst) {
   if (!src || !dst || !src->valid() || !dst->valid()) {
     return D3DERR_INVALIDCALL;
   }
@@ -461,9 +444,9 @@ HResult Device::getRenderTargetData(const std::shared_ptr<Surface> &src,
   }
   if (backend_) {
     const auto readRoute = attachmentReadRoute(backend_->attachmentContentOwner(),
-        detail::backendOwnsSurfaceContents(src->desc()), backend_->supportsGpuReadback());
-    if (readRoute == AttachmentReadRoute::Unavailable)
-      return D3DERR_NOTAVAILABLE;
+                                               detail::backendOwnsSurfaceContents(src->desc()),
+                                               backend_->supportsGpuReadback());
+    if (readRoute == AttachmentReadRoute::Unavailable) return D3DERR_NOTAVAILABLE;
     ReadbackDesc backendDesc;
     backendDesc.source = src->handle();
     backendDesc.destination = dst->handle();
@@ -491,23 +474,20 @@ HResult Device::getRenderTargetData(const std::shared_ptr<Surface> &src,
         return D3DERR_INVALIDCALL;
       }
       for (u32 y = 0; y < height; ++y) {
-        std::memcpy(static_cast<u8 *>(dstRegion.data) +
-                        static_cast<size_t>(y) * dstRegion.pitch,
-                    pixels.bytes.data() + static_cast<size_t>(y) * pixels.pitch,
-                    rowBytes);
+        std::memcpy(static_cast<u8*>(dstRegion.data) + static_cast<size_t>(y) * dstRegion.pitch,
+                    pixels.bytes.data() + static_cast<size_t>(y) * pixels.pitch, rowBytes);
       }
       dst->unlockRect();
       return D3D_OK;
     }
     // The allocation may hold a seed, never the pixels produced by rendering.
-    if (readRoute == AttachmentReadRoute::GpuReadback)
-      return D3DERR_NOTAVAILABLE;
+    if (readRoute == AttachmentReadRoute::GpuReadback) return D3DERR_NOTAVAILABLE;
   }
   return updateSurface(src, nullptr, dst, 0, 0);
 }
 
-HResult Device::reszDepthResolve(const std::shared_ptr<Surface> &msaaDepth,
-                                 const std::shared_ptr<Texture> &intzDest) {
+HResult Device::reszDepthResolve(const std::shared_ptr<Surface>& msaaDepth,
+                                 const std::shared_ptr<Texture>& intzDest) {
   // R-FORMAT-11 — RESZ is fire-and-forget on real hardware: a missing or
   // invalid binding is a benign no-op rather than an error (mirrors the PE
   // emit's no-op guard in requestReszDepthResolve).
@@ -530,4 +510,4 @@ HResult Device::reszDepthResolve(const std::shared_ptr<Surface> &msaaDepth,
   return D3D_OK;
 }
 
-} // namespace dxmt9::core
+}  // namespace dxmt9::core

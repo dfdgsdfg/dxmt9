@@ -50,8 +50,15 @@ void testFullChainA8R8G8B8_256x256() {
 
   // Expected dims per level: 256, 128, 64, 32, 16, 8, 4, 2, 1.
   const std::array<LevelDims, 9> expected{{
-      {256, 256}, {128, 128}, {64, 64}, {32, 32}, {16, 16},
-      {8, 8}, {4, 4}, {2, 2}, {1, 1},
+      {256, 256},
+      {128, 128},
+      {64, 64},
+      {32, 32},
+      {16, 16},
+      {8, 8},
+      {4, 4},
+      {2, 2},
+      {1, 1},
   }};
 
   // Each level is 4 bytes per pixel; verify pitch + byte size match
@@ -62,8 +69,7 @@ void testFullChainA8R8G8B8_256x256() {
     checkEq(w, expected[i].width, "A8R8G8B8 mip width");
     checkEq(h, expected[i].height, "A8R8G8B8 mip height");
     checkEq(formatRowPitch(format, w), w * 4u, "A8R8G8B8 mip row pitch");
-    checkEq(formatByteSize(format, w, h), std::size_t{w} * h * 4u,
-            "A8R8G8B8 mip byte size");
+    checkEq(formatByteSize(format, w, h), std::size_t{w} * h * 4u, "A8R8G8B8 mip byte size");
   }
 }
 
@@ -87,8 +93,7 @@ void testFullChainA8R8G8B8_257x129() {
   checkEq(levelExtent(baseHeight, 1), 64u, "A8R8G8B8 NPOT level1 height");
   // Pitch tracks the truncated level extent — no block-rounding for
   // uncompressed formats.
-  checkEq(formatRowPitch(format, 128u), 128u * 4u,
-          "A8R8G8B8 NPOT level1 row pitch");
+  checkEq(formatRowPitch(format, 128u), 128u * 4u, "A8R8G8B8 NPOT level1 row pitch");
 }
 
 void testFullChainDXT1_64x64() {
@@ -113,12 +118,24 @@ void testFullChainDXT1_64x64() {
   const std::array<u32, 7> expectedExtents{{64u, 32u, 16u, 8u, 4u, 2u, 1u}};
   const std::array<u32, 7> expectedPitch{{
       // 64/4*8, 32/4*8, 16/4*8, 8/4*8, 4/4*8, ceil(2/4)*8, ceil(1/4)*8.
-      128u, 64u, 32u, 16u, 8u, 8u, 8u,
+      128u,
+      64u,
+      32u,
+      16u,
+      8u,
+      8u,
+      8u,
   }};
   const std::array<std::size_t, 7> expectedBytes{{
       // rowCount * rowPitch. For levels 5 and 6 the row count rounds up
       // to one block as well, so the byte size is one 8-byte block.
-      128u * 16u, 64u * 8u, 32u * 4u, 16u * 2u, 8u * 1u, 8u, 8u,
+      128u * 16u,
+      64u * 8u,
+      32u * 4u,
+      16u * 2u,
+      8u * 1u,
+      8u,
+      8u,
   }};
 
   for (u32 i = 0; i < levels; ++i) {
@@ -126,10 +143,8 @@ void testFullChainDXT1_64x64() {
     const u32 h = levelExtent(baseHeight, i);
     checkEq(w, expectedExtents[i], "DXT1 mip extent (width)");
     checkEq(h, expectedExtents[i], "DXT1 mip extent (height)");
-    checkEq(formatRowPitch(format, w), expectedPitch[i],
-            "DXT1 mip row pitch (block-aligned)");
-    checkEq(formatByteSize(format, w, h), expectedBytes[i],
-            "DXT1 mip byte size (block-aligned)");
+    checkEq(formatRowPitch(format, w), expectedPitch[i], "DXT1 mip row pitch (block-aligned)");
+    checkEq(formatByteSize(format, w, h), expectedBytes[i], "DXT1 mip byte size (block-aligned)");
   }
 
   // Level 5 (extent 2): block-aligned dims are 4x4, byte size = 8.
@@ -159,10 +174,8 @@ void testFullChainDXT1_4x4() {
   for (u32 i = 0; i < levels; ++i) {
     const u32 w = levelExtent(baseWidth, i);
     const u32 h = levelExtent(baseHeight, i);
-    checkEq(formatRowPitch(format, w), 8u,
-            "DXT1 4x4 mip row pitch is one block per row");
-    checkEq(formatByteSize(format, w, h), std::size_t{8u},
-            "DXT1 4x4 mip byte size is one block");
+    checkEq(formatRowPitch(format, w), 8u, "DXT1 4x4 mip row pitch is one block per row");
+    checkEq(formatByteSize(format, w, h), std::size_t{8u}, "DXT1 4x4 mip byte size is one block");
   }
 }
 

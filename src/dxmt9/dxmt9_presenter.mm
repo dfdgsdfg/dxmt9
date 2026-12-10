@@ -25,8 +25,7 @@ namespace dxmt9 {
 
 namespace {
 
-void setLayerPropsOnMain(obj_handle_t layer,
-                         const WMTLayerProps& props,
+void setLayerPropsOnMain(obj_handle_t layer, const WMTLayerProps& props,
                          uint32_t maxDrawableCount) {
   if (!layer) {
     return;
@@ -71,8 +70,7 @@ bool layerDisplaySyncEnabled() {
 // triage, or user-controlled "vsync off" without modifying the D3D9 app.
 // Default off. Set to "1" / "yes" / non-empty non-"0" to enable.
 bool disableVsyncEnv() {
-  static const bool value =
-      ::dxmt9::resolveDisableVsync(std::getenv("DXMT9_DISABLE_VSYNC"));
+  static const bool value = ::dxmt9::resolveDisableVsync(std::getenv("DXMT9_DISABLE_VSYNC"));
   return value;
 }
 
@@ -112,20 +110,15 @@ double minimumPresentDuration(core::PresentInterval interval) {
 }
 
 bool sameLayerProps(const WMTLayerProps& a, const WMTLayerProps& b) {
-  return a.device == b.device &&
-         a.contents_scale == b.contents_scale &&
-         a.drawable_width == b.drawable_width &&
-         a.drawable_height == b.drawable_height &&
-         a.opaque == b.opaque &&
-         a.display_sync_enabled == b.display_sync_enabled &&
-         a.framebuffer_only == b.framebuffer_only &&
-         a.pixel_format == b.pixel_format;
+  return a.device == b.device && a.contents_scale == b.contents_scale &&
+         a.drawable_width == b.drawable_width && a.drawable_height == b.drawable_height &&
+         a.opaque == b.opaque && a.display_sync_enabled == b.display_sync_enabled &&
+         a.framebuffer_only == b.framebuffer_only && a.pixel_format == b.pixel_format;
 }
 
 }  // namespace
 
-AcquirePolicy resolveAcquirePolicy(const char* asyncEnv,
-                                   const char* onSubmitEnv,
+AcquirePolicy resolveAcquirePolicy(const char* asyncEnv, const char* onSubmitEnv,
                                    const char* preAcquireEnv) {
   // Priority order — see AcquirePolicy doc-comment. Each branch is
   // checked independently so that callers can pass arbitrary
@@ -144,8 +137,7 @@ AcquirePolicy resolveAcquirePolicy(const char* asyncEnv,
 
 AcquirePolicy resolveAcquirePolicyFromEnv() {
   static const AcquirePolicy value = resolveAcquirePolicy(
-      std::getenv("DXMT9_PRESENT_ASYNC_ACQUIRE"),
-      std::getenv("DXMT9_PRESENT_ACQUIRE_ON_SUBMIT"),
+      std::getenv("DXMT9_PRESENT_ASYNC_ACQUIRE"), std::getenv("DXMT9_PRESENT_ACQUIRE_ON_SUBMIT"),
       std::getenv("DXMT9_PRESENT_PREACQUIRE"));
   return value;
 }
@@ -179,10 +171,8 @@ bool layerFramebufferOnlyEnabled() noexcept {
 }
 }  // namespace
 
-BoundaryPolicy resolveBoundaryPolicy(const char* disableEnv,
-                                     const char* deferredEnv,
-                                     const char* presentCompletionEnv,
-                                     const char* completionEnv,
+BoundaryPolicy resolveBoundaryPolicy(const char* disableEnv, const char* deferredEnv,
+                                     const char* presentCompletionEnv, const char* completionEnv,
                                      const char* afterAcquireEnv) {
   // Priority order — see BoundaryPolicy doc-comment. Disabled
   // short-circuits the whole boundary, so it is consulted first. The
@@ -213,8 +203,7 @@ BoundaryPolicy resolveBoundaryPolicy(const char* disableEnv,
 
 BoundaryPolicy resolveBoundaryPolicyFromEnv() {
   static const BoundaryPolicy value = resolveBoundaryPolicy(
-      std::getenv("DXMT9_DISABLE_PRESENT_BOUNDARY"),
-      std::getenv("DXMT9_PRESENT_BOUNDARY_DEFERRED"),
+      std::getenv("DXMT9_DISABLE_PRESENT_BOUNDARY"), std::getenv("DXMT9_PRESENT_BOUNDARY_DEFERRED"),
       std::getenv("DXMT9_PRESENT_BOUNDARY_PRESENT_COMPLETION"),
       std::getenv("DXMT9_PRESENT_BOUNDARY_COMPLETION"),
       std::getenv("DXMT9_PRESENT_BOUNDARY_AFTER_ACQUIRE"));
@@ -265,14 +254,12 @@ PresentOutputTarget OffscreenPresentOutput::acquire(std::uint64_t) noexcept {
   return target_;
 }
 
-void OffscreenPresentOutput::schedule(WMT::CommandBuffer&,
-                                      std::uint64_t) noexcept {
+void OffscreenPresentOutput::schedule(WMT::CommandBuffer&, std::uint64_t) noexcept {
   scheduledCount_.fetch_add(1u, std::memory_order_release);
 }
 
-bool Presenter::reservePresentMirror(
-    PresentOutputTarget target,
-    std::shared_ptr<PresentMirrorTicket> ticket) noexcept {
+bool Presenter::reservePresentMirror(PresentOutputTarget target,
+                                     std::shared_ptr<PresentMirrorTicket> ticket) noexcept {
   if (!target.texture || target.width == 0u || target.height == 0u || !ticket) {
     return false;
   }
@@ -284,8 +271,7 @@ bool Presenter::reservePresentMirror(
   return true;
 }
 
-void Presenter::cancelPresentMirror(
-    const std::shared_ptr<PresentMirrorTicket>& ticket) noexcept {
+void Presenter::cancelPresentMirror(const std::shared_ptr<PresentMirrorTicket>& ticket) noexcept {
   std::lock_guard lock(mirrorMutex_);
   if (mirror_ && mirror_->ticket == ticket) {
     mirror_->ticket->cancel();
@@ -295,9 +281,8 @@ void Presenter::cancelPresentMirror(
   }
 }
 
-bool Presenter::takePresentMirror(
-    PresentOutputTarget& target,
-    std::shared_ptr<PresentMirrorTicket>& ticket) noexcept {
+bool Presenter::takePresentMirror(PresentOutputTarget& target,
+                                  std::shared_ptr<PresentMirrorTicket>& ticket) noexcept {
   std::lock_guard lock(mirrorMutex_);
   if (!mirror_) {
     return false;
@@ -308,27 +293,27 @@ bool Presenter::takePresentMirror(
   return true;
 }
 
-Presenter::Presenter(WMT::Device device, uint64_t hwnd, uint32_t protocol,
-                     uint64_t layerToken,
-                     WMT::Reference<WMT::BinaryArchive>* archive,
-                     const std::string* archivePath)
-    : device_(device), hwnd_(hwnd),
-      acquisition_(protocol == static_cast<uint32_t>(
-                                    wsi::SurfaceProtocol::ExtEscapeV1)
-          ? presentimpl::borrowLayerForHwnd(hwnd, layerToken, 0ull)
-          : protocol == static_cast<uint32_t>(
-                            wsi::SurfaceProtocol::LegacyMacdrvSymbols)
-              ? presentimpl::acquireLegacyLayerForHwnd(hwnd, 0ull)
-              : presentimpl::LayerAcquisition{}),
+Presenter::Presenter(WMT::Device device, uint64_t hwnd, uint32_t protocol, uint64_t layerToken,
+                     WMT::Reference<WMT::BinaryArchive>* archive, const std::string* archivePath)
+    : device_(device),
+      hwnd_(hwnd),
+      acquisition_(protocol == static_cast<uint32_t>(wsi::SurfaceProtocol::ExtEscapeV1)
+                       ? presentimpl::borrowLayerForHwnd(hwnd, layerToken, 0ull)
+                   : protocol == static_cast<uint32_t>(wsi::SurfaceProtocol::LegacyMacdrvSymbols)
+                       ? presentimpl::acquireLegacyLayerForHwnd(hwnd, 0ull)
+                       : presentimpl::LayerAcquisition{}),
       layer_(acquisition_.layerHandle),
       policy_(resolveAcquirePolicyFromEnv()),
-      archive_(archive), archivePath_(archivePath) {}
+      archive_(archive),
+      archivePath_(archivePath) {}
 
 Presenter::Presenter(WMT::Device device, std::shared_ptr<PresentOutput> output,
-                     WMT::Reference<WMT::BinaryArchive>* archive,
-                     const std::string* archivePath)
-    : device_(device), output_(std::move(output)),
-      policy_(AcquirePolicy::Sync), archive_(archive), archivePath_(archivePath) {}
+                     WMT::Reference<WMT::BinaryArchive>* archive, const std::string* archivePath)
+    : device_(device),
+      output_(std::move(output)),
+      policy_(AcquirePolicy::Sync),
+      archive_(archive),
+      archivePath_(archivePath) {}
 
 Presenter::~Presenter() {
   {
@@ -369,19 +354,16 @@ Presenter::~Presenter() {
   layer_ = WMT::MetalLayer{};
 }
 
-std::shared_future<WMT::Reference<WMT::RenderPipelineState>>&
-Presenter::pipelineFor(bool opaqueAlpha, bool applyGamma) {
-  auto& slot = applyGamma
-                   ? (opaqueAlpha ? pipelineGammaOpaque_ : pipelineGammaAlpha_)
-                   : (opaqueAlpha ? pipelineOpaque_ : pipelineAlpha_);
+std::shared_future<WMT::Reference<WMT::RenderPipelineState>>& Presenter::pipelineFor(
+    bool opaqueAlpha, bool applyGamma) {
+  auto& slot = applyGamma ? (opaqueAlpha ? pipelineGammaOpaque_ : pipelineGammaAlpha_)
+                          : (opaqueAlpha ? pipelineOpaque_ : pipelineAlpha_);
   if (!slot.valid()) {
     slot = applyGamma
-               ? pipeline::buildGammaApplyPresentPipeline(
-                     WMT::Reference<WMT::Device>{device_},
-                     opaqueAlpha, archive_, archivePath_)
-               : pipeline::buildPresentPipeline(
-                     WMT::Reference<WMT::Device>{device_},
-                     opaqueAlpha, archive_, archivePath_);
+               ? pipeline::buildGammaApplyPresentPipeline(WMT::Reference<WMT::Device>{device_},
+                                                          opaqueAlpha, archive_, archivePath_)
+               : pipeline::buildPresentPipeline(WMT::Reference<WMT::Device>{device_}, opaqueAlpha,
+                                                archive_, archivePath_);
   }
   return slot;
 }
@@ -398,13 +380,11 @@ void Presenter::configureLayer(const AcquireParams& params) {
   // default, and let the D3D9/queue layer own latency boundaries.
   // DXMT9_DISABLE_VSYNC=1 forces the layer path off independently of the
   // env-var that controls the layer-side opt-in.
-  props.display_sync_enabled = !disableVsyncEnv()
-                               && layerDisplaySyncEnabled()
-                               && params.displaySyncEnabled;
+  props.display_sync_enabled =
+      !disableVsyncEnv() && layerDisplaySyncEnabled() && params.displaySyncEnabled;
   props.contents_scale = params.contentsScale;
   const auto maxDrawableCount = std::clamp<uint32_t>(params.maxDrawableCount, 1u, 3u);
-  if (!cachedLayerPropsValid_ ||
-      !sameLayerProps(cachedLayerProps_, props) ||
+  if (!cachedLayerPropsValid_ || !sameLayerProps(cachedLayerProps_, props) ||
       cachedMaxDrawableCount_ != maxDrawableCount) {
     discardPrefetchedDrawable();
     const auto propsStarted = std::chrono::steady_clock::now();
@@ -473,9 +453,8 @@ std::shared_ptr<PresentDrawableToken> Presenter::beginAcquireDrawable(const Acqu
 WMT::Reference<WMT::MetalDrawable> Presenter::takeOrWaitForPrefetchedDrawable() {
   std::unique_lock lock(preAcquireMutex_);
   if (!prefetchedDrawable_ && preAcquireInFlight_) {
-    preAcquireCv_.wait(lock, [this] {
-      return preAcquireStop_ || prefetchedDrawable_ || !preAcquireInFlight_;
-    });
+    preAcquireCv_.wait(
+        lock, [this] { return preAcquireStop_ || prefetchedDrawable_ || !preAcquireInFlight_; });
   }
   WMT::Reference<WMT::MetalDrawable> drawable = std::move(prefetchedDrawable_);
   return drawable;
@@ -588,9 +567,7 @@ void Presenter::runPreAcquireLoop() {
     uint64_t generation = 0;
     {
       std::unique_lock lock(preAcquireMutex_);
-      preAcquireCv_.wait(lock, [this] {
-        return preAcquireStop_ || preAcquireRequested_;
-      });
+      preAcquireCv_.wait(lock, [this] { return preAcquireStop_ || preAcquireRequested_; });
       if (preAcquireStop_) {
         return;
       }
@@ -629,12 +606,8 @@ void Presenter::runPreAcquireLoop() {
 }
 
 Presenter::EncodeResult Presenter::encodeCommandsMetal4(
-    metal4::Metal4ActiveRecording& rec,
-    metal4::Metal4Context& m4ctx,
-    const EncodeParams& params,
-    bool needsBarrier,
-    const UploadBytesFn& uploadBytes,
-    Metal4PresentOutput& outPresent) {
+    metal4::Metal4ActiveRecording& rec, metal4::Metal4Context& m4ctx, const EncodeParams& params,
+    bool needsBarrier, const UploadBytesFn& uploadBytes, Metal4PresentOutput& outPresent) {
   outPresent = {};
   EncodeResult result{};
   if ((!layer_ && !output_) || !rec.valid()) {
@@ -735,9 +708,8 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
           perf::countPresentPreAcquireMiss();
         }
         if (!drawable) {
-          drawable = WMT::MetalDrawable{
-              static_cast<obj_handle_t>(reinterpret_cast<std::uintptr_t>(
-                  [metal_direct::mtlLayer(layer_) nextDrawable]))};
+          drawable = WMT::MetalDrawable{static_cast<obj_handle_t>(
+              reinterpret_cast<std::uintptr_t>([metal_direct::mtlLayer(layer_) nextDrawable]))};
         }
       }
     }
@@ -765,28 +737,22 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
       id<MTL4CommandBuffer> cb = (__bridge id<MTL4CommandBuffer>)rec.commandBuffer;
       id<MTL4ArgumentTable> fsTable = (__bridge id<MTL4ArgumentTable>)rec.fsTable;
       id<CAMetalDrawable> mtlDrawableObj = drawable ? metal_direct::mtlDrawable(drawable) : nil;
-      id<MTLTexture> drawableMtlTex = output_
-          ? metal_direct::mtlTexture(outputTarget.texture)
-          : [mtlDrawableObj texture];
-      const auto drawableWidth = output_
-          ? outputTarget.width
-          : static_cast<std::uint64_t>([drawableMtlTex width]);
-      const auto drawableHeight = output_
-          ? outputTarget.height
-          : static_cast<std::uint64_t>([drawableMtlTex height]);
-      const auto fallbackWidth =
-          static_cast<std::uint64_t>(std::max<uint32_t>(1u, params.width));
-      const auto fallbackHeight =
-          static_cast<std::uint64_t>(std::max<uint32_t>(1u, params.height));
+      id<MTLTexture> drawableMtlTex =
+          output_ ? metal_direct::mtlTexture(outputTarget.texture) : [mtlDrawableObj texture];
+      const auto drawableWidth =
+          output_ ? outputTarget.width : static_cast<std::uint64_t>([drawableMtlTex width]);
+      const auto drawableHeight =
+          output_ ? outputTarget.height : static_cast<std::uint64_t>([drawableMtlTex height]);
+      const auto fallbackWidth = static_cast<std::uint64_t>(std::max<uint32_t>(1u, params.width));
+      const auto fallbackHeight = static_cast<std::uint64_t>(std::max<uint32_t>(1u, params.height));
       const auto targetWidth = drawableWidth ? drawableWidth : fallbackWidth;
       const auto targetHeight = drawableHeight ? drawableHeight : fallbackHeight;
 
       bool encodedPrimary = false;
       bool barrierConsumed = !needsBarrier;
       id<MTLTexture> sourceMtlTex = metal_direct::mtlTexture(params.source);
-      if (!output_ && !layerFramebufferOnlyEnabled() && !applyGamma &&
-          !params.opaqueAlpha && sourceMtlTex && drawableMtlTex &&
-          [sourceMtlTex width] == targetWidth &&
+      if (!output_ && !layerFramebufferOnlyEnabled() && !applyGamma && !params.opaqueAlpha &&
+          sourceMtlTex && drawableMtlTex && [sourceMtlTex width] == targetWidth &&
           [sourceMtlTex height] == targetHeight &&
           [sourceMtlTex pixelFormat] == [drawableMtlTex pixelFormat]) {
         if (id<MTL4ComputeCommandEncoder> comp = [cb computeCommandEncoder]) {
@@ -846,8 +812,8 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
                                         WMT::RenderPipelineState{pipeline.handle})];
         [fsTable setTexture:[sourceMtlTex gpuResourceID] atIndex:0];
         if (sampler_) {
-          [fsTable setSamplerState:[metal_direct::mtlSampler(
-                                        WMT::SamplerState{sampler_.handle}) gpuResourceID]
+          [fsTable setSamplerState:[metal_direct::mtlSampler(WMT::SamplerState{sampler_.handle})
+                                       gpuResourceID]
                            atIndex:0];
         }
         if (gammaGpuAddr) {
@@ -882,23 +848,23 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
           mirrorTicket->cancel();
           presentimpl::traceEvent("mirror.encoder.nil", params.seqId, hwnd_);
         } else {
-          [mirrorEnc setLabel:[NSString stringWithFormat:@"PresentMirror4[seq=%llu]",
-                                                         static_cast<unsigned long long>(params.seqId)]];
+          [mirrorEnc
+              setLabel:[NSString stringWithFormat:@"PresentMirror4[seq=%llu]",
+                                                  static_cast<unsigned long long>(params.seqId)]];
           [mirrorEnc setArgumentTable:fsTable atStages:MTLRenderStageFragment];
           [mirrorEnc setRenderPipelineState:metal_direct::mtlRenderPipeline(
                                                 WMT::RenderPipelineState{pipeline.handle})];
           [fsTable setTexture:[sourceMtlTex gpuResourceID] atIndex:0];
           if (sampler_) {
-            [fsTable setSamplerState:[metal_direct::mtlSampler(
-                                          WMT::SamplerState{sampler_.handle}) gpuResourceID]
+            [fsTable setSamplerState:[metal_direct::mtlSampler(WMT::SamplerState{sampler_.handle})
+                                         gpuResourceID]
                              atIndex:0];
           }
           if (gammaGpuAddr) {
             [fsTable setAddress:gammaGpuAddr atIndex:0];
           }
-          [mirrorEnc setViewport:MTLViewport{
-              0.0, 0.0, static_cast<double>(mirrorTarget.width),
-              static_cast<double>(mirrorTarget.height), 0.0, 1.0}];
+          [mirrorEnc setViewport:MTLViewport{0.0, 0.0, static_cast<double>(mirrorTarget.width),
+                                             static_cast<double>(mirrorTarget.height), 0.0, 1.0}];
           [mirrorEnc setScissorRect:MTLScissorRect{0, 0, mirrorTarget.width, mirrorTarget.height}];
           [mirrorEnc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
           [mirrorEnc endEncoding];
@@ -951,15 +917,11 @@ std::uint64_t forcedPresentTextureHandle() {
 
 }  // namespace
 
-bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec,
-                         metal4::Metal4Context* m4ctx,
-                         resources::Pool& pool,
-                         Presenter* presenter,
+bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec, metal4::Metal4Context* m4ctx,
+                         resources::Pool& pool, Presenter* presenter,
                          std::shared_ptr<PresentDrawableToken> drawableToken,
-                         const core::SwapDesc& present,
-                         core::Handle sourceHandle,
-                         std::uint64_t seqId,
-                         bool needsBarrier,
+                         const core::SwapDesc& present, core::Handle sourceHandle,
+                         std::uint64_t seqId, bool needsBarrier,
                          const Presenter::UploadBytesFn& uploadBytes,
                          Presenter::Metal4PresentOutput& outPresent) {
   outPresent = {};
@@ -985,24 +947,18 @@ bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec,
       source->desc.multiSampleType == core::MultiSampleType::None
           ? 1u
           : core::sampleCount(source->desc.multiSampleType);
-  perf::countPresentSourceResolved(true,
-                                   true,
-                                   static_cast<bool>(source->resolveTexture),
-                                   source->desc.width == 0 || source->desc.height == 0 ||
-                                       sourceTextureHandle == 0,
-                                   source->desc.width,
-                                   source->desc.height,
-                                   static_cast<std::uint32_t>(source->desc.format),
-                                   sourceSampleCount,
-                                   sourceHandle.value,
-                                   sourceTextureHandle);
+  perf::countPresentSourceResolved(
+      true, true, static_cast<bool>(source->resolveTexture),
+      source->desc.width == 0 || source->desc.height == 0 || sourceTextureHandle == 0,
+      source->desc.width, source->desc.height, static_cast<std::uint32_t>(source->desc.format),
+      sourceSampleCount, sourceHandle.value, sourceTextureHandle);
   if (!presenter || !m4ctx) {
     perf::countPresentSkipped();
     presentimpl::traceEvent("missing-layer", seqId, present.window.value);
     return false;
   }
   const bool opaqueAlpha = source->desc.format == core::Format::X8R8G8B8 ||
-                            source->desc.format == core::Format::X8B8G8R8;
+                           source->desc.format == core::Format::X8B8G8R8;
   Presenter::EncodeParams params{};
   params.source = WMT::Texture{sourceTextureHandle};
   params.width = present.width;
@@ -1010,9 +966,7 @@ bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec,
   params.displaySyncEnabled = present.displaySyncEnabled;
   params.contentsScale = 1.0;
   params.minimumPresentDuration =
-      !disableVsyncEnv()
-              && !layerDisplaySyncEnabled()
-              && present.displaySyncEnabled
+      !disableVsyncEnv() && !layerDisplaySyncEnabled() && present.displaySyncEnabled
           ? minimumPresentDuration(present.interval)
           : 0.0;
   params.maxDrawableCount = kDefaultMetalDrawableCount;
@@ -1023,8 +977,8 @@ bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec,
   params.gammaRamp = &present.gammaRamp;
   params.gammaRampIsIdentity = present.gammaRampIsIdentity;
 
-  const auto presentResult = presenter->encodeCommandsMetal4(
-      rec, *m4ctx, params, needsBarrier, uploadBytes, outPresent);
+  const auto presentResult =
+      presenter->encodeCommandsMetal4(rec, *m4ctx, params, needsBarrier, uploadBytes, outPresent);
   if (presentResult.encoded) {
     perf::countPresentEncoded();
   } else {

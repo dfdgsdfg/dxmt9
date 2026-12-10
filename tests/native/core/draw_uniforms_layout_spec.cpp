@@ -17,9 +17,9 @@
 namespace {
 
 using dxmt9::state::DrawVolatile;
-using dxmt9::state::FsVolatile;
 using dxmt9::state::FfpPsConsts;
 using dxmt9::state::FfpVsConsts;
+using dxmt9::state::FsVolatile;
 using dxmt9::state::PsConsts;
 using dxmt9::state::VsConsts;
 
@@ -121,8 +121,7 @@ static_assert(offsetof(FsVolatile, psBoolMask) == 12);
 void requireSubstring(const std::string& haystack, std::string_view needle,
                       std::string_view context) {
   if (haystack.find(needle) == std::string::npos) {
-    std::cerr << "FAIL: " << context << ": MSL prelude is missing substring \""
-              << needle << "\"\n";
+    std::cerr << "FAIL: " << context << ": MSL prelude is missing substring \"" << needle << "\"\n";
     std::exit(1);
   }
 }
@@ -167,8 +166,7 @@ void checkMslPreludeContainsStructDecls() {
   requireSubstring(prelude, "float4 lightSpotCone[8]", "FfpVsConsts.lightSpotCone");
   requireSubstring(prelude, "float4 ffpBlendWorldViewProj[4][4]",
                    "FfpVsConsts.ffpBlendWorldViewProj");
-  requireSubstring(prelude, "float4 ffpBlendWorldView[4][4]",
-                   "FfpVsConsts.ffpBlendWorldView");
+  requireSubstring(prelude, "float4 ffpBlendWorldView[4][4]", "FfpVsConsts.ffpBlendWorldView");
   requireSubstring(prelude, "float4 ffpBlendNormalMatrix[4][4]",
                    "FfpVsConsts.ffpBlendNormalMatrix");
   requireSubstring(prelude, "float4 ffpTextureTransforms[8][4]",

@@ -82,11 +82,11 @@ inline constexpr u64 kHeapEligibilityFootprintBytes = 64u * 1024u;
 // R-BACK-5.10 — geometric growth bounds. Per-family starting heap size
 // and per-family per-heap ceiling. New heaps double until they hit the
 // ceiling, then stay at the ceiling.
-inline constexpr u64 kHeapInitialBytes = 4ull * 1024ull * 1024ull;     // 4 MB
+inline constexpr u64 kHeapInitialBytes = 4ull * 1024ull * 1024ull;         // 4 MB
 inline constexpr u64 kHeapMaxBytesPerFamily = 256ull * 1024ull * 1024ull;  // 256 MB
 
 class HeapManager {
- public:
+public:
   HeapManager() = default;
   ~HeapManager();
   HeapManager(const HeapManager&) = delete;
@@ -97,18 +97,14 @@ class HeapManager {
   void init(WMT::Device device, bool hasUnifiedMemory,
             ResidencySetTracker* sharedResidency = nullptr) noexcept;
 
-  bool usesResidencySet() const noexcept {
-    return sharedResidency_ && sharedResidency_->active();
-  }
+  bool usesResidencySet() const noexcept { return sharedResidency_ && sharedResidency_->active(); }
 
   // R-BACK-14.2: classify a hypothetical allocation. Returns eligibility
   // + family. Inputs match what the resource pool already has at create
   // time. `usage` carries D3D9 usage bits (UsageRenderTarget /
   // UsageDepthStencil / UsageDynamic).
-  HeapEligibility classifyTexture(u64 footprintBytes, core::Pool pool,
-                                   u32 usage) const noexcept;
-  HeapEligibility classifyBuffer(u64 footprintBytes, core::Pool pool,
-                                  u32 usage) const noexcept;
+  HeapEligibility classifyTexture(u64 footprintBytes, core::Pool pool, u32 usage) const noexcept;
+  HeapEligibility classifyBuffer(u64 footprintBytes, core::Pool pool, u32 usage) const noexcept;
 
   // R-BACK-14.5 / R-BACK-14.6: try to allocate from `family`. Returns a
   // null Reference if the heap path failed at every step (fragmentation
@@ -117,13 +113,10 @@ class HeapManager {
   // `outHeap` is set to a non-owning view of the heap that satisfied the
   // alloc, suitable for storing on the resource record for later
   // useHeap()/retire bookkeeping.
-  WMT::Reference<WMT::Buffer> allocBuffer(HeapFamily family, u64 length,
-                                           WMTResourceOptions options,
-                                           WMT::Heap& outHeap,
-                                           void** outContents = nullptr);
-  WMT::Reference<WMT::Texture> allocTexture(HeapFamily family,
-                                             WMTTextureInfo& info,
-                                             WMT::Heap& outHeap);
+  WMT::Reference<WMT::Buffer> allocBuffer(HeapFamily family, u64 length, WMTResourceOptions options,
+                                          WMT::Heap& outHeap, void** outContents = nullptr);
+  WMT::Reference<WMT::Texture> allocTexture(HeapFamily family, WMTTextureInfo& info,
+                                            WMT::Heap& outHeap);
 
   // R-BACK-14.4: bump the live-member count for a heap. Pool calls this
   // when it stores a heap-backed record. Symmetric `releaseHeapMember`
@@ -146,7 +139,7 @@ class HeapManager {
   u32 instanceCount(HeapFamily family) const noexcept;
   u32 totalInstanceCount() const noexcept;
 
- private:
+private:
   // Per-heap bookkeeping. The Reference owns the MTLHeap; liveMembers
   // tracks how many resource records still reference it; lastUsedSeqId
   // is the max of all members' lastUsedSeqId.
@@ -165,9 +158,7 @@ class HeapManager {
     WMTResourceOptions storageOptions = WMTResourceStorageModePrivate;
   };
 
-  Family& familyRef(HeapFamily f) noexcept {
-    return families_[static_cast<std::size_t>(f)];
-  }
+  Family& familyRef(HeapFamily f) noexcept { return families_[static_cast<std::size_t>(f)]; }
   const Family& familyRef(HeapFamily f) const noexcept {
     return families_[static_cast<std::size_t>(f)];
   }

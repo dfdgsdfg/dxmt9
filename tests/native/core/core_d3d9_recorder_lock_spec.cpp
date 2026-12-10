@@ -40,48 +40,36 @@ constexpr std::uint32_t kD3DCreateSoftwareVertexProcessing = 0x00000020u;
 constexpr std::uint32_t kD3DCreateHardwareVertexProcessing = 0x00000040u;
 
 template <typename Guard>
-concept HasPublicCapabilityFactory = requires(
-    Guard& guard, const dxmt9::core::ThreadOwnershipToken& owner,
-    const std::uint64_t& epoch) {
-  guard.capability(owner, epoch);
-};
+concept HasPublicCapabilityFactory =
+    requires(Guard& guard, const dxmt9::core::ThreadOwnershipToken& owner,
+             const std::uint64_t& epoch) { guard.capability(owner, epoch); };
 
 template <typename Guard, typename Capability>
 concept AcceptsNonBoolRecorderCallback = requires(
-    Guard& guard, const dxmt9::core::ThreadOwnershipToken& owner,
-    const std::uint64_t& epoch) {
-  guard.withCapability(owner, epoch,
-                       [](const Capability&) noexcept { return 1; });
+    Guard& guard, const dxmt9::core::ThreadOwnershipToken& owner, const std::uint64_t& epoch) {
+  guard.withCapability(owner, epoch, [](const Capability&) noexcept { return 1; });
 };
 
 template <typename Guard, typename Capability>
 concept AcceptsPointerRecorderCallback = requires(
-    Guard& guard, const dxmt9::core::ThreadOwnershipToken& owner,
-    const std::uint64_t& epoch) {
+    Guard& guard, const dxmt9::core::ThreadOwnershipToken& owner, const std::uint64_t& epoch) {
   guard.withCapability(owner, epoch,
-                       [](const Capability&) noexcept -> const void* {
-                         return nullptr;
-                       });
+                       [](const Capability&) noexcept -> const void* { return nullptr; });
 };
 
 template <typename Guard, typename Capability>
 concept AcceptsThrowingRecorderCallback = requires(
-    Guard& guard, const dxmt9::core::ThreadOwnershipToken& owner,
-    const std::uint64_t& epoch) {
-  guard.withCapability(owner, epoch,
-                       [](const Capability&) { return true; });
+    Guard& guard, const dxmt9::core::ThreadOwnershipToken& owner, const std::uint64_t& epoch) {
+  guard.withCapability(owner, epoch, [](const Capability&) { return true; });
 };
 
 void testFlagSetLocksRegardlessOfEnv() {
-  check(dxmt9::d3d9::pe::recorderLockRequired(
-            kD3DCreateMultithreaded, false),
+  check(dxmt9::d3d9::pe::recorderLockRequired(kD3DCreateMultithreaded, false),
         "D3DCREATE_MULTITHREADED alone requires the lock");
-  check(dxmt9::d3d9::pe::recorderLockRequired(
-            kD3DCreateMultithreaded, true),
+  check(dxmt9::d3d9::pe::recorderLockRequired(kD3DCreateMultithreaded, true),
         "D3DCREATE_MULTITHREADED plus the force env still requires the lock");
   check(dxmt9::d3d9::pe::recorderLockRequired(
-            kD3DCreateMultithreaded | kD3DCreateHardwareVertexProcessing,
-            false),
+            kD3DCreateMultithreaded | kD3DCreateHardwareVertexProcessing, false),
         "D3DCREATE_MULTITHREADED combined with unrelated flags still locks");
 }
 
@@ -91,28 +79,25 @@ void testFlagClearEnvSetLocks() {
   // (e.g. release resources from a loader thread) without passing the flag.
   check(dxmt9::d3d9::pe::recorderLockRequired(0u, true),
         "no behavior flags but the force env is set -> locked");
-  check(dxmt9::d3d9::pe::recorderLockRequired(
-            kD3DCreateHardwareVertexProcessing, true),
+  check(dxmt9::d3d9::pe::recorderLockRequired(kD3DCreateHardwareVertexProcessing, true),
         "unrelated behavior flags plus the force env -> locked");
 }
 
 void testFlagClearEnvClearUnlocked() {
   // The common case for 3DMark05 (behavior=0x40,
   // D3DCREATE_HARDWARE_VERTEXPROCESSING only): no lock is paid.
-  check(!dxmt9::d3d9::pe::recorderLockRequired(
-            kD3DCreateHardwareVertexProcessing, false),
+  check(!dxmt9::d3d9::pe::recorderLockRequired(kD3DCreateHardwareVertexProcessing, false),
         "hardware vertex processing only, no force env -> unlocked");
   check(!dxmt9::d3d9::pe::recorderLockRequired(0u, false),
         "no behavior flags, no force env -> unlocked");
-  check(!dxmt9::d3d9::pe::recorderLockRequired(
-            kD3DCreateSoftwareVertexProcessing, false),
+  check(!dxmt9::d3d9::pe::recorderLockRequired(kD3DCreateSoftwareVertexProcessing, false),
         "software vertex processing only, no force env -> unlocked");
 }
 
 void testRecorderAccessPredicateExhaustive() {
+  using dxmt9::d3d9::pe::planRecorderAccess;
   using dxmt9::d3d9::pe::RecorderAccessFacts;
   using dxmt9::d3d9::pe::RecorderAccessLane;
-  using dxmt9::d3d9::pe::planRecorderAccess;
   for (unsigned required = 0u; required < 2u; ++required) {
     for (unsigned held = 0u; held < 2u; ++held) {
       for (unsigned owner = 0u; owner < 2u; ++owner) {
@@ -121,13 +106,10 @@ void testRecorderAccessPredicateExhaustive() {
             .lockHeld = held != 0u,
             .ownerThread = owner != 0u,
         });
-        const auto expected = required != 0u
-            ? (held != 0u ? RecorderAccessLane::Locked
-                          : RecorderAccessLane::Denied)
-            : (owner != 0u ? RecorderAccessLane::Owner
-                           : RecorderAccessLane::Denied);
-        check(lane == expected,
-              "all owner/conditional-lock witness rows use one predicate");
+        const auto expected =
+            required != 0u ? (held != 0u ? RecorderAccessLane::Locked : RecorderAccessLane::Denied)
+                           : (owner != 0u ? RecorderAccessLane::Owner : RecorderAccessLane::Denied);
+        check(lane == expected, "all owner/conditional-lock witness rows use one predicate");
       }
     }
   }
@@ -138,12 +120,9 @@ void testScopedBorrowEpochAndTypeClosure() {
   using Borrow = dxmt9::d3d9::pe::RecorderBorrow<const std::uint32_t>;
   static_assert(!std::is_copy_constructible_v<Capability> &&
                 !std::is_move_constructible_v<Capability> &&
-                !std::is_copy_assignable_v<Capability> &&
-                !std::is_move_assignable_v<Capability>);
-  static_assert(!std::is_copy_constructible_v<Borrow> &&
-                !std::is_move_constructible_v<Borrow> &&
-                !std::is_copy_assignable_v<Borrow> &&
-                !std::is_move_assignable_v<Borrow>);
+                !std::is_copy_assignable_v<Capability> && !std::is_move_assignable_v<Capability>);
+  static_assert(!std::is_copy_constructible_v<Borrow> && !std::is_move_constructible_v<Borrow> &&
+                !std::is_copy_assignable_v<Borrow> && !std::is_move_assignable_v<Borrow>);
   using Guard = dxmt9::d3d9::pe::RecorderLockGuard;
   static_assert(!HasPublicCapabilityFactory<Guard>);
   static_assert(!AcceptsNonBoolRecorderCallback<Guard, Capability>);
@@ -157,40 +136,33 @@ void testScopedBorrowEpochAndTypeClosure() {
   Borrow borrow;
   const std::uint32_t value = 0x12345678u;
   std::uint32_t observed = 0u;
-  const bool ownerAccess = guard.withCapability(
-      owner, epoch, [&](const auto& access) noexcept {
-        check(access.valid() &&
-                  access.lane() ==
-                      dxmt9::d3d9::pe::RecorderAccessLane::Owner,
-              "no-MT producer ownership issues the scoped production capability");
-        check(access.bind(borrow, value),
-              "valid access binds an immutable borrow");
-        return borrow.with(access, [&](const std::uint32_t& current) noexcept {
-          observed = current;
-        });
-      });
-  check(ownerAccess && observed == value,
-        "current-epoch borrow visits synchronously");
+  const bool ownerAccess = guard.withCapability(owner, epoch, [&](const auto& access) noexcept {
+    check(access.valid() && access.lane() == dxmt9::d3d9::pe::RecorderAccessLane::Owner,
+          "no-MT producer ownership issues the scoped production capability");
+    check(access.bind(borrow, value), "valid access binds an immutable borrow");
+    return borrow.with(access, [&](const std::uint32_t& current) noexcept { observed = current; });
+  });
+  check(ownerAccess && observed == value, "current-epoch borrow visits synchronously");
   {
     dxmt9::d3d9::pe::RecorderLockGuard lockedGuard(mutex, true);
-    check(lockedGuard.withCapability(
-              owner, epoch, [&](const auto& lockedAccess) noexcept {
-                return lockedAccess.valid() &&
-                       lockedAccess.lane() ==
-                           dxmt9::d3d9::pe::RecorderAccessLane::Locked;
-              }),
+    check(lockedGuard.withCapability(owner, epoch,
+                                     [&](const auto& lockedAccess) noexcept {
+                                       return lockedAccess.valid() &&
+                                              lockedAccess.lane() ==
+                                                  dxmt9::d3d9::pe::RecorderAccessLane::Locked;
+                                     }),
           "the multithreaded lane issues the same capability under its lock");
   }
   dxmt9::d3d9::pe::RecorderLockGuard nestedMtGuard(mutex, true);
   Borrow nestedBorrow;
   check(nestedMtGuard.withCapability(
-            owner, epoch, [&](const auto& access) noexcept {
+            owner, epoch,
+            [&](const auto& access) noexcept {
               return access.bind(nestedBorrow, value) &&
                      nestedMtGuard.withCapability(
                          owner, epoch, [&](const auto& nestedAccess) noexcept {
-                           return nestedBorrow.with(
-                               nestedAccess,
-                               [&](const std::uint32_t&) noexcept {});
+                           return nestedBorrow.with(nestedAccess,
+                                                    [&](const std::uint32_t&) noexcept {});
                          });
             }),
         "nested multithreaded same-lane access can revisit a borrow");
@@ -198,35 +170,31 @@ void testScopedBorrowEpochAndTypeClosure() {
   dxmt9::d3d9::pe::RecorderLockGuard freshOwnerGuard(mutex, false);
   Borrow freshBorrow;
   check(freshOwnerGuard.withCapability(
-            owner, epoch, [&](const auto& freshAccess) noexcept {
+            owner, epoch,
+            [&](const auto& freshAccess) noexcept {
               return freshAccess.bind(freshBorrow, value) &&
-                     freshBorrow.with(
-                         freshAccess,
-                         [&](const std::uint32_t&) noexcept {});
+                     freshBorrow.with(freshAccess, [&](const std::uint32_t&) noexcept {});
             }),
         "fresh same-recorder same-lane access can revisit a borrow");
   dxmt9::core::ThreadOwnershipToken otherOwner;
   dxmt9::d3d9::pe::RecorderLockGuard otherGuard(mutex, false);
   bool wrongOwnerVisited = false;
-  check(!otherGuard.withCapability(
-              otherOwner, epoch,
-              [&](const auto& otherAccess) noexcept {
-                return freshBorrow.with(
-                    otherAccess,
-                    [&](const std::uint32_t&) noexcept {
-                      wrongOwnerVisited = true;
-                    });
-              }) &&
+  check(!otherGuard.withCapability(otherOwner, epoch,
+                                   [&](const auto& otherAccess) noexcept {
+                                     return freshBorrow.with(otherAccess,
+                                                             [&](const std::uint32_t&) noexcept {
+                                                               wrongOwnerVisited = true;
+                                                             });
+                                   }) &&
             !wrongOwnerVisited,
         "same epoch address from another owner cannot visit a borrow");
 
   ++epoch;
-  check(!borrow.valid() &&
-            !guard.withCapability(
-                owner, epoch, [&](const auto& access) noexcept {
-                  return borrow.with(access,
-                                     [&](const std::uint32_t&) noexcept {});
-                }),
+  check(!borrow.valid() && !guard.withCapability(
+                               owner, epoch,
+                               [&](const auto& access) noexcept {
+                                 return borrow.with(access, [&](const std::uint32_t&) noexcept {});
+                               }),
         "epoch advance invalidates the source borrow");
 }
 
@@ -283,13 +251,11 @@ void testDefaultPoolResetLegalityInterval() {
     while (!releaseStarted.load(std::memory_order_acquire)) {
       std::this_thread::yield();
     }
-    check(defaultPoolRefs == 1u &&
-              !releaseFinished.load(std::memory_order_acquire),
+    check(defaultPoolRefs == 1u && !releaseFinished.load(std::memory_order_acquire),
           "Reset legality and default-pool child release share one interval");
   }
   release.join();
-  check(defaultPoolRefs == 0u &&
-            releaseFinished.load(std::memory_order_acquire),
+  check(defaultPoolRefs == 0u && releaseFinished.load(std::memory_order_acquire),
         "default-pool child release settles after Reset leaves the interval");
 
   // The single-thread contract stays branch-only: a disabled guard must not

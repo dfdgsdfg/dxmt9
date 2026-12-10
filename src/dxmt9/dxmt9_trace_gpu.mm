@@ -28,10 +28,10 @@ bool supportsCounterSamplingDirect(id<MTLDevice> dev, MTLCounterSamplingPoint po
   return [dev supportsCounterSampling:point] != NO;
 }
 
-WMT::Reference<WMT::CounterSampleBuffer> newTimestampCounterBufferDirect(
-    id<MTLDevice> dev, uint32_t sampleCount, bool shared) noexcept {
-  if (!dev || sampleCount == 0u ||
-      ![dev respondsToSelector:@selector(counterSets)] ||
+WMT::Reference<WMT::CounterSampleBuffer> newTimestampCounterBufferDirect(id<MTLDevice> dev,
+                                                                         uint32_t sampleCount,
+                                                                         bool shared) noexcept {
+  if (!dev || sampleCount == 0u || ![dev respondsToSelector:@selector(counterSets)] ||
       ![dev respondsToSelector:@selector(newCounterSampleBufferWithDescriptor:error:)]) {
     return {};
   }
@@ -93,13 +93,12 @@ constexpr std::uint64_t kCallGateCountMask = ~kCallGateClosed;
 
 class StageCallLease {
 public:
-  StageCallLease(std::atomic<std::uint64_t>& gate,
-                 std::atomic<void*>& impl) noexcept : gate_(gate) {
+  StageCallLease(std::atomic<std::uint64_t>& gate, std::atomic<void*>& impl) noexcept
+      : gate_(gate) {
     auto value = gate_.load(std::memory_order_acquire);
     while (!(value & kCallGateClosed)) {
-      if (gate_.compare_exchange_weak(value, value + 1u,
-                                     std::memory_order_acq_rel,
-                                     std::memory_order_acquire)) {
+      if (gate_.compare_exchange_weak(value, value + 1u, std::memory_order_acq_rel,
+                                      std::memory_order_acquire)) {
         impl_ = static_cast<StageImpl*>(impl.load(std::memory_order_acquire));
         acquired_ = true;
         return;
@@ -119,8 +118,7 @@ private:
 };
 
 bool closeCallGateAndWait(std::atomic<std::uint64_t>& gate) noexcept {
-  const auto previous = gate.fetch_or(kCallGateClosed,
-                                      std::memory_order_acq_rel);
+  const auto previous = gate.fetch_or(kCallGateClosed, std::memory_order_acq_rel);
   if (previous & kCallGateClosed) return false;
   while ((gate.load(std::memory_order_acquire) & kCallGateCountMask) != 0) {
     std::this_thread::yield();
@@ -129,8 +127,7 @@ bool closeCallGateAndWait(std::atomic<std::uint64_t>& gate) noexcept {
 }
 
 bool closeCallGateBounded(std::atomic<std::uint64_t>& gate) noexcept {
-  const auto previous = gate.fetch_or(kCallGateClosed,
-                                      std::memory_order_acq_rel);
+  const auto previous = gate.fetch_or(kCallGateClosed, std::memory_order_acq_rel);
   if (previous & kCallGateClosed) return false;
   for (std::uint32_t attempt = 0; attempt < 4096; ++attempt) {
     if ((gate.load(std::memory_order_acquire) & kCallGateCountMask) == 0) {
@@ -140,9 +137,9 @@ bool closeCallGateBounded(std::atomic<std::uint64_t>& gate) noexcept {
   }
   auto value = gate.load(std::memory_order_acquire);
   while (value & kCallGateClosed) {
-    if (gate.compare_exchange_weak(value, value & kCallGateCountMask,
-                                   std::memory_order_release,
-                                   std::memory_order_acquire)) break;
+    if (gate.compare_exchange_weak(value, value & kCallGateCountMask, std::memory_order_release,
+                                   std::memory_order_acquire))
+      break;
   }
   return false;
 }
@@ -151,12 +148,10 @@ std::mutex gQuarantineMutex;
 std::atomic<std::uint32_t> gStageImplCount{0};
 
 bool canRetire(const StageImpl& impl) noexcept {
-  if ((impl.admissionGate.load(std::memory_order_acquire) &
-       kAdmissionCountMask) != 0) {
+  if ((impl.admissionGate.load(std::memory_order_acquire) & kAdmissionCountMask) != 0) {
     return false;
   }
-  const std::uint32_t count = std::min(
-      impl.cursor.load(std::memory_order_acquire), impl.capacity);
+  const std::uint32_t count = std::min(impl.cursor.load(std::memory_order_acquire), impl.capacity);
   for (std::uint32_t index = 0; index < count; ++index) {
     const auto state = impl.slots[index].state.load(std::memory_order_acquire);
     if (state == StageSlot::Reserved || state == StageSlot::Reserving ||
@@ -181,8 +176,7 @@ void destroyOrQuarantine(StageImpl* impl) noexcept {
   std::lock_guard lock(gQuarantineMutex);
   for (auto& slot : gQuarantine) {
     StageImpl* expected = nullptr;
-    if (slot.compare_exchange_strong(expected, impl,
-                                     std::memory_order_release,
+    if (slot.compare_exchange_strong(expected, impl, std::memory_order_release,
                                      std::memory_order_relaxed)) {
       return;
     }
@@ -196,9 +190,8 @@ bool acquireAdmission(StageImpl& impl) noexcept {
   for (;;) {
     if (gate & kAdmissionClosed) return false;
     if ((gate & kAdmissionCountMask) == kAdmissionCountMask) return false;
-    if (impl.admissionGate.compare_exchange_weak(
-            gate, gate + 1u, std::memory_order_acq_rel,
-            std::memory_order_acquire)) {
+    if (impl.admissionGate.compare_exchange_weak(gate, gate + 1u, std::memory_order_acq_rel,
+                                                 std::memory_order_acquire)) {
       return true;
     }
   }
@@ -208,8 +201,7 @@ void releaseAdmission(StageImpl& impl) noexcept {
   impl.admissionGate.fetch_sub(1u, std::memory_order_release);
 }
 
-bool resolveStagePair(StageImpl& impl, StagePairTicket ticket,
-                      const CompletionEvidence& evidence,
+bool resolveStagePair(StageImpl& impl, StagePairTicket ticket, const CompletionEvidence& evidence,
                       StagePairResult& result) noexcept {
   if (!ticket || ticket.sessionGeneration != impl.sessionGeneration ||
       ticket.pairIndex >= impl.capacity) {
@@ -221,23 +213,21 @@ bool resolveStagePair(StageImpl& impl, StagePairTicket ticket,
       slot.work.deviceGeneration != evidence.work.deviceGeneration ||
       slot.work.queueGeneration != evidence.work.queueGeneration ||
       slot.work.commandBufferId != evidence.work.commandBufferId ||
-      slot.work.sequenceId != evidence.work.sequenceId ||
-      !evidence.observedAfterCompletion) {
+      slot.work.sequenceId != evidence.work.sequenceId || !evidence.observedAfterCompletion) {
     impl.stale.fetch_add(1, std::memory_order_relaxed);
     return false;
   }
   std::uint8_t expected = StageSlot::Reserved;
-  if (!slot.state.compare_exchange_strong(expected, StageSlot::Resolving,
-                                           std::memory_order_acq_rel,
-                                           std::memory_order_relaxed)) {
+  if (!slot.state.compare_exchange_strong(expected, StageSlot::Resolving, std::memory_order_acq_rel,
+                                          std::memory_order_relaxed)) {
     impl.stale.fetch_add(1, std::memory_order_relaxed);
     return false;
   }
   if (evidence.status != CommandBufferStatus::Completed) {
     slot.result.validity = ResultValidity::CommandBufferFailed;
   } else {
-    const auto endpoints = observations::counterPairEndpoints(
-        slot.sourceBuffer.handle, slot.firstSample);
+    const auto endpoints =
+        observations::counterPairEndpoints(slot.sourceBuffer.handle, slot.firstSample);
     const std::uint64_t timestamps[2] = {endpoints.begin, endpoints.end};
     slot.result.startTimestamp = timestamps[0];
     slot.result.endTimestamp = timestamps[1];
@@ -264,8 +254,7 @@ std::uint64_t machToNs(std::uint64_t ticks) noexcept {
   if (mach_timebase_info(&timebase) != KERN_SUCCESS || timebase.denom == 0) {
     return 0;
   }
-  const long double ns = static_cast<long double>(ticks) * timebase.numer /
-      timebase.denom;
+  const long double ns = static_cast<long double>(ticks) * timebase.numer / timebase.denom;
   if (ns <= 0.0L || ns > static_cast<long double>(UINT64_MAX)) {
     return 0;
   }
@@ -276,14 +265,12 @@ std::uint64_t machToNs(std::uint64_t ticks) noexcept {
 
 StageSampleBuffer::~StageSampleBuffer() {
   (void)closeCallGateAndWait(callGate_);
-  destroyOrQuarantine(static_cast<StageImpl*>(
-      impl_.exchange(nullptr, std::memory_order_acq_rel)));
+  destroyOrQuarantine(static_cast<StageImpl*>(impl_.exchange(nullptr, std::memory_order_acq_rel)));
 }
 
 StageSampleBuffer::StageSampleBuffer(StageSampleBuffer&& other) noexcept {
   (void)closeCallGateAndWait(other.callGate_);
-  impl_.store(other.impl_.exchange(nullptr, std::memory_order_acq_rel),
-              std::memory_order_release);
+  impl_.store(other.impl_.exchange(nullptr, std::memory_order_acq_rel), std::memory_order_release);
   other.callGate_.store(0, std::memory_order_release);
 }
 
@@ -291,8 +278,8 @@ StageSampleBuffer& StageSampleBuffer::operator=(StageSampleBuffer&& other) noexc
   if (this != &other) {
     closeCallGateAndWait(callGate_);
     closeCallGateAndWait(other.callGate_);
-    destroyOrQuarantine(static_cast<StageImpl*>(
-        impl_.exchange(nullptr, std::memory_order_acq_rel)));
+    destroyOrQuarantine(
+        static_cast<StageImpl*>(impl_.exchange(nullptr, std::memory_order_acq_rel)));
     impl_.store(other.impl_.exchange(nullptr, std::memory_order_acq_rel),
                 std::memory_order_release);
     callGate_.store(0, std::memory_order_release);
@@ -301,12 +288,10 @@ StageSampleBuffer& StageSampleBuffer::operator=(StageSampleBuffer&& other) noexc
   return *this;
 }
 
-bool StageSampleBuffer::start(WMT::Device& device,
-                              std::uint64_t sessionGeneration,
+bool StageSampleBuffer::start(WMT::Device& device, std::uint64_t sessionGeneration,
                               std::uint32_t pairCapacity) noexcept {
   id<MTLDevice> mtlDev = metal_direct::mtlDevice(device);
-  if (sessionGeneration == 0 || pairCapacity == 0 ||
-      pairCapacity > kMaxStagePairs ||
+  if (sessionGeneration == 0 || pairCapacity == 0 || pairCapacity > kMaxStagePairs ||
       !supportsCounterSamplingDirect(mtlDev, MTLCounterSamplingPointAtStageBoundary)) {
     return false;
   }
@@ -315,8 +300,7 @@ bool StageSampleBuffer::start(WMT::Device& device,
   auto* current = static_cast<StageImpl*>(impl_.load(std::memory_order_acquire));
   if (current) {
     if (current->open.load(std::memory_order_acquire) ||
-        (current->admissionGate.load(std::memory_order_acquire) &
-         kAdmissionCountMask) != 0) {
+        (current->admissionGate.load(std::memory_order_acquire) & kAdmissionCountMask) != 0) {
       reopen();
       return false;
     }
@@ -328,8 +312,7 @@ bool StageSampleBuffer::start(WMT::Device& device,
       }
     }
   }
-  if (gStageImplCount.fetch_add(1, std::memory_order_acq_rel) >=
-      kQuarantineCapacity) {
+  if (gStageImplCount.fetch_add(1, std::memory_order_acq_rel) >= kQuarantineCapacity) {
     gStageImplCount.fetch_sub(1, std::memory_order_release);
     reopen();
     return false;
@@ -356,12 +339,12 @@ bool StageSampleBuffer::start(WMT::Device& device,
 }
 
 StagePairReservation StageSampleBuffer::reserve(
-    const WorkIdentity& work,
-    const WMTSampleBufferAttachmentInfo* sharedAttachment) noexcept {
-  if (sharedAttachment && (!sharedAttachment->sample_buffer ||
-      (sharedAttachment->start_of_encoder_sample_index & 1u) ||
-      sharedAttachment->end_of_encoder_sample_index !=
-          sharedAttachment->start_of_encoder_sample_index + 1u)) return {};
+    const WorkIdentity& work, const WMTSampleBufferAttachmentInfo* sharedAttachment) noexcept {
+  if (sharedAttachment &&
+      (!sharedAttachment->sample_buffer || (sharedAttachment->start_of_encoder_sample_index & 1u) ||
+       sharedAttachment->end_of_encoder_sample_index !=
+           sharedAttachment->start_of_encoder_sample_index + 1u))
+    return {};
   StageCallLease lease(callGate_, impl_);
   auto* impl = lease.get();
   if (!impl || !acquireAdmission(*impl)) {
@@ -372,8 +355,7 @@ StagePairReservation StageSampleBuffer::reserve(
     return {};
   }
   const std::uint32_t index = impl->cursor.fetch_add(1, std::memory_order_relaxed);
-  if (index >= impl->capacity ||
-      !impl->open.load(std::memory_order_acquire)) {
+  if (index >= impl->capacity || !impl->open.load(std::memory_order_acquire)) {
     if (index >= impl->capacity) {
       impl->lostCapacity.fetch_add(1, std::memory_order_relaxed);
     }
@@ -382,8 +364,7 @@ StagePairReservation StageSampleBuffer::reserve(
   }
   auto& slot = impl->slots[index];
   std::uint8_t expected = StageSlot::Free;
-  if (!slot.state.compare_exchange_strong(expected, StageSlot::Reserving,
-                                          std::memory_order_acq_rel,
+  if (!slot.state.compare_exchange_strong(expected, StageSlot::Reserving, std::memory_order_acq_rel,
                                           std::memory_order_relaxed)) {
     impl->lostCapacity.fetch_add(1, std::memory_order_relaxed);
     releaseAdmission(*impl);
@@ -398,10 +379,10 @@ StagePairReservation StageSampleBuffer::reserve(
     return {};
   }
   slot.work = work;
-  slot.sourceBuffer = WMT::CounterSampleBuffer{
-      sharedAttachment ? sharedAttachment->sample_buffer : impl->buffer.handle};
-  slot.firstSample = sharedAttachment
-      ? sharedAttachment->start_of_encoder_sample_index : index * 2u;
+  slot.sourceBuffer = WMT::CounterSampleBuffer{sharedAttachment ? sharedAttachment->sample_buffer
+                                                                : impl->buffer.handle};
+  slot.firstSample =
+      sharedAttachment ? sharedAttachment->start_of_encoder_sample_index : index * 2u;
   slot.state.store(StageSlot::Reserved, std::memory_order_release);
   if (!impl->open.load(std::memory_order_acquire)) {
     slot.sourceBuffer = nullptr;
@@ -413,28 +394,28 @@ StagePairReservation StageSampleBuffer::reserve(
   const std::uint32_t firstSample = slot.firstSample;
   StagePairReservation reservation{
       .ticket = StagePairTicket{impl->sessionGeneration, index, slot.generation},
-      .attachment = WMTSampleBufferAttachmentInfo{
-          .sample_buffer = slot.sourceBuffer.handle,
-          .start_of_encoder_sample_index = firstSample,
-          .end_of_encoder_sample_index = firstSample + 1u,
-      },
+      .attachment =
+          WMTSampleBufferAttachmentInfo{
+              .sample_buffer = slot.sourceBuffer.handle,
+              .start_of_encoder_sample_index = firstSample,
+              .end_of_encoder_sample_index = firstSample + 1u,
+          },
   };
   impl->selected.fetch_add(1, std::memory_order_relaxed);
   releaseAdmission(*impl);
   return reservation;
 }
 
-bool StageSampleBuffer::resolve(StagePairTicket ticket,
-                                const CompletionEvidence& evidence,
+bool StageSampleBuffer::resolve(StagePairTicket ticket, const CompletionEvidence& evidence,
                                 StagePairResult& result) noexcept {
   StageCallLease lease(callGate_, impl_);
   auto* impl = lease.get();
   return impl && resolveStagePair(*impl, ticket, evidence, result);
 }
 
-bool StageSampleBuffer::resolveQuarantined(
-    StagePairTicket ticket, const CompletionEvidence& evidence,
-    StagePairResult& result) noexcept {
+bool StageSampleBuffer::resolveQuarantined(StagePairTicket ticket,
+                                           const CompletionEvidence& evidence,
+                                           StagePairResult& result) noexcept {
   std::lock_guard lock(gQuarantineMutex);
   for (auto& entry : gQuarantine) {
     auto* impl = entry.load(std::memory_order_acquire);
@@ -442,11 +423,9 @@ bool StageSampleBuffer::resolveQuarantined(
         !resolveStagePair(*impl, ticket, evidence, result)) {
       continue;
     }
-    if (!impl->open.load(std::memory_order_acquire) &&
-        dxmt9::trace::gpu::canRetire(*impl)) {
+    if (!impl->open.load(std::memory_order_acquire) && dxmt9::trace::gpu::canRetire(*impl)) {
       StageImpl* expected = impl;
-      if (entry.compare_exchange_strong(expected, nullptr,
-                                        std::memory_order_acq_rel,
+      if (entry.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel,
                                         std::memory_order_relaxed)) {
         delete impl;
         gStageImplCount.fetch_sub(1, std::memory_order_release);
@@ -474,8 +453,7 @@ bool StageSampleBuffer::isOpen() const noexcept {
 bool StageSampleBuffer::canRetire() const noexcept {
   StageCallLease lease(callGate_, impl_);
   const auto* impl = lease.get();
-  return impl && !impl->open.load(std::memory_order_acquire) &&
-      dxmt9::trace::gpu::canRetire(*impl);
+  return impl && !impl->open.load(std::memory_order_acquire) && dxmt9::trace::gpu::canRetire(*impl);
 }
 
 StageCounters StageSampleBuffer::counters() const noexcept {
@@ -506,8 +484,8 @@ bool sampleClockAnchor(WMT::Device& device, ClockAnchor& anchor) noexcept {
       .gpuTimestamp = gpuTimestamp,
       .hostAfterNs = machToNs(after),
   };
-  return anchor.hostBeforeNs != 0 && anchor.cpuTimestamp != 0 &&
-      anchor.gpuTimestamp != 0 && anchor.hostAfterNs >= anchor.hostBeforeNs;
+  return anchor.hostBeforeNs != 0 && anchor.cpuTimestamp != 0 && anchor.gpuTimestamp != 0 &&
+         anchor.hostAfterNs >= anchor.hostBeforeNs;
 }
 
 Capabilities queryCapabilities(WMT::Device& device) noexcept {
@@ -521,25 +499,21 @@ Capabilities queryCapabilities(WMT::Device& device) noexcept {
   }
   return Capabilities{
       .commandBufferTime = Support::Supported,
-      .stageBoundary = hasTimestampBuffer
-          ? Support::Supported
-          : Support::Unsupported,
-      .drawBoundary = supportsCounterSamplingDirect(
-                          mtlDev, MTLCounterSamplingPointAtDrawBoundary)
-          ? Support::Supported
-          : Support::Unsupported,
-      .blitBoundary = supportsCounterSamplingDirect(
-                          mtlDev, MTLCounterSamplingPointAtBlitBoundary)
-          ? Support::Supported
-          : Support::Unsupported,
-      .dispatchBoundary = supportsCounterSamplingDirect(
-                              mtlDev, MTLCounterSamplingPointAtDispatchBoundary)
-          ? Support::Supported
-          : Support::Unsupported,
-      .tileDispatchBoundary = supportsCounterSamplingDirect(
-                                  mtlDev, MTLCounterSamplingPointAtTileDispatchBoundary)
-          ? Support::Supported
-          : Support::Unsupported,
+      .stageBoundary = hasTimestampBuffer ? Support::Supported : Support::Unsupported,
+      .drawBoundary = supportsCounterSamplingDirect(mtlDev, MTLCounterSamplingPointAtDrawBoundary)
+                          ? Support::Supported
+                          : Support::Unsupported,
+      .blitBoundary = supportsCounterSamplingDirect(mtlDev, MTLCounterSamplingPointAtBlitBoundary)
+                          ? Support::Supported
+                          : Support::Unsupported,
+      .dispatchBoundary =
+          supportsCounterSamplingDirect(mtlDev, MTLCounterSamplingPointAtDispatchBoundary)
+              ? Support::Supported
+              : Support::Unsupported,
+      .tileDispatchBoundary =
+          supportsCounterSamplingDirect(mtlDev, MTLCounterSamplingPointAtTileDispatchBoundary)
+              ? Support::Supported
+              : Support::Unsupported,
   };
 }
 

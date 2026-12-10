@@ -159,11 +159,9 @@ void testNoThrowOperandCountProbeMatchesThrowingCompatibilitySeam() {
   for (const auto& entry : kOpcodeAudit) {
     const auto count = detail::fixedOperandCountIfKnown(entry.opcode);
     if (entry.fixedOperandCount == kUnsupportedFixedOperandCount) {
-      check(!count.has_value(),
-            "unsupported opcode stays absent on the no-throw decode path");
+      check(!count.has_value(), "unsupported opcode stays absent on the no-throw decode path");
     } else {
-      check(count.has_value() &&
-                static_cast<int>(*count) == entry.fixedOperandCount,
+      check(count.has_value() && static_cast<int>(*count) == entry.fixedOperandCount,
             "known opcode preserves its fixed operand count on the no-throw "
             "decode path");
     }
@@ -195,24 +193,12 @@ void testKnownD3DSIOOpcodesHaveStableClassification() {
 
 void testLegacyTextureOpcodesKeepSpecialDecodeClassification() {
   constexpr std::array<u32, 19> kLegacyTextureOpcodes = {{
-      bc::kD3DSIO_TEXCOORD,
-      bc::kD3DSIO_TEXBEM,
-      bc::kD3DSIO_TEXBEML,
-      bc::kD3DSIO_TEXREG2AR,
-      bc::kD3DSIO_TEXREG2GB,
-      bc::kD3DSIO_TEXM3x2PAD,
-      bc::kD3DSIO_TEXM3x2TEX,
-      bc::kD3DSIO_TEXM3x3PAD,
-      bc::kD3DSIO_TEXM3x3TEX,
-      bc::kD3DSIO_TEXM3x3DIFF,
-      bc::kD3DSIO_TEXM3x3SPEC,
-      bc::kD3DSIO_TEXM3x3VSPEC,
-      bc::kD3DSIO_TEXREG2RGB,
-      bc::kD3DSIO_TEXDP3TEX,
-      bc::kD3DSIO_TEXM3x2DEPTH,
-      bc::kD3DSIO_TEXDP3,
-      bc::kD3DSIO_TEXM3x3,
-      bc::kD3DSIO_TEXDEPTH,
+      bc::kD3DSIO_TEXCOORD,    bc::kD3DSIO_TEXBEM,      bc::kD3DSIO_TEXBEML,
+      bc::kD3DSIO_TEXREG2AR,   bc::kD3DSIO_TEXREG2GB,   bc::kD3DSIO_TEXM3x2PAD,
+      bc::kD3DSIO_TEXM3x2TEX,  bc::kD3DSIO_TEXM3x3PAD,  bc::kD3DSIO_TEXM3x3TEX,
+      bc::kD3DSIO_TEXM3x3DIFF, bc::kD3DSIO_TEXM3x3SPEC, bc::kD3DSIO_TEXM3x3VSPEC,
+      bc::kD3DSIO_TEXREG2RGB,  bc::kD3DSIO_TEXDP3TEX,   bc::kD3DSIO_TEXM3x2DEPTH,
+      bc::kD3DSIO_TEXDP3,      bc::kD3DSIO_TEXM3x3,     bc::kD3DSIO_TEXDEPTH,
       bc::kD3DSIO_BEM,
   }};
 

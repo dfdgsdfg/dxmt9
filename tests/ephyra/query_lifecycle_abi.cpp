@@ -13,25 +13,37 @@
 namespace {
 thread_local bool measuring = false;
 thread_local uint64_t allocations = 0;
-} // namespace
+}  // namespace
 
 void* operator new(size_t n) {
   if (measuring) ++allocations;
   if (void* p = std::malloc(n ? n : 1)) return p;
   throw std::bad_alloc{};
 }
-void* operator new[](size_t n) { return ::operator new(n); }
-void operator delete(void* p) noexcept { std::free(p); }
-void operator delete[](void* p) noexcept { std::free(p); }
+void* operator new[](size_t n) {
+  return ::operator new(n);
+}
+void operator delete(void* p) noexcept {
+  std::free(p);
+}
+void operator delete[](void* p) noexcept {
+  std::free(p);
+}
 void* operator new(size_t n, std::align_val_t a) {
   if (measuring) ++allocations;
   void* p = nullptr;
   if (!posix_memalign(&p, static_cast<size_t>(a), n ? n : 1)) return p;
   throw std::bad_alloc{};
 }
-void* operator new[](size_t n, std::align_val_t a) { return ::operator new(n, a); }
-void operator delete(void* p, std::align_val_t) noexcept { std::free(p); }
-void operator delete[](void* p, std::align_val_t) noexcept { std::free(p); }
+void* operator new[](size_t n, std::align_val_t a) {
+  return ::operator new(n, a);
+}
+void operator delete(void* p, std::align_val_t) noexcept {
+  std::free(p);
+}
+void operator delete[](void* p, std::align_val_t) noexcept {
+  std::free(p);
+}
 
 namespace {
 using dxmt9::direct_wire::directWireWaterlinesValid;
@@ -60,13 +72,13 @@ struct QueryObjectPool {
     slot->pending.store(0u, std::memory_order_relaxed);
     slot->failed.store(false, std::memory_order_relaxed);
     slot->abandoned.store(false, std::memory_order_relaxed);
-    (void)obj; (void)issue; (void)epoch;
+    (void)obj;
+    (void)issue;
+    (void)epoch;
     return slot;
   }
 
-  void recycleAll() noexcept {
-    next = 0;
-  }
+  void recycleAll() noexcept { next = 0; }
 };
 
 struct PassContribution {
@@ -85,10 +97,10 @@ struct QuerySlot {
   bool refFailed = false;
   std::shared_ptr<OcclusionResult> current{};
 };
-} // namespace
+}  // namespace
 
-extern "C" Dxmt9QueryResult dxmt9_ephyra_query_lifecycle(
-    const Dxmt9QueryCommand* commands, size_t count) {
+extern "C" Dxmt9QueryResult dxmt9_ephyra_query_lifecycle(const Dxmt9QueryCommand* commands,
+                                                         size_t count) {
   Dxmt9QueryResult res{};
   if (count > 0 && commands == nullptr) {
     res.error = 1u;
@@ -149,7 +161,7 @@ extern "C" Dxmt9QueryResult dxmt9_ephyra_query_lifecycle(
     }
 
     switch (cmd.op) {
-      case 0u: { // IssueBegin(q) (restart/abandon previous active gen in D3D9 style)
+      case 0u: {  // IssueBegin(q) (restart/abandon previous active gen in D3D9 style)
         if (cmd.query >= kNumQueries) return fail(1u);
         auto& q = slots[cmd.query];
         if (q.current) {
@@ -178,7 +190,8 @@ extern "C" Dxmt9QueryResult dxmt9_ephyra_query_lifecycle(
           }
           passCount = 0;
           objPool.recycleAll();
-          for (auto& s : slots) s = QuerySlot{};
+          for (auto& s : slots)
+            s = QuerySlot{};
           activeScope.count = 0;
         }
         q.current = objPool.acquire(cmd.query, i + 1u, i + 1u);
@@ -194,7 +207,7 @@ extern "C" Dxmt9QueryResult dxmt9_ephyra_query_lifecycle(
         ++res.begins;
         break;
       }
-      case 1u: { // IssueEnd(q)
+      case 1u: {  // IssueEnd(q)
         if (cmd.query >= kNumQueries) return fail(1u);
         auto& q = slots[cmd.query];
         if (!q.begun) break;
@@ -213,7 +226,7 @@ extern "C" Dxmt9QueryResult dxmt9_ephyra_query_lifecycle(
         ++res.ends;
         break;
       }
-      case 2u: { // RecordPassDrawContribution(samples)
+      case 2u: {  // RecordPassDrawContribution(samples)
         if (activeScope.count == 0u || passCount >= inflightPasses.size()) break;
         auto& p = inflightPasses[passCount++];
         p = PassContribution{};
@@ -230,12 +243,12 @@ extern "C" Dxmt9QueryResult dxmt9_ephyra_query_lifecycle(
         ++res.scope_samples;
         break;
       }
-      case 3u: { // AdvanceInitializerFence(q)
+      case 3u: {  // AdvanceInitializerFence(q)
         if (cmd.query >= kNumQueries) return fail(1u);
         slots[cmd.query].initReady = true;
         break;
       }
-      case 4u: { // CompleteNextPassContribution
+      case 4u: {  // CompleteNextPassContribution
         for (size_t p = 0; p < passCount; ++p) {
           if (!inflightPasses[p].completed && !inflightPasses[p].failed) {
             for (size_t k = 0; k < inflightPasses[p].scope.count; ++k) {
@@ -248,7 +261,7 @@ extern "C" Dxmt9QueryResult dxmt9_ephyra_query_lifecycle(
         }
         break;
       }
-      case 5u: { // FailNextPassContribution
+      case 5u: {  // FailNextPassContribution
         for (size_t p = 0; p < passCount; ++p) {
           if (!inflightPasses[p].completed && !inflightPasses[p].failed) {
             inflightPasses[p].scope.fail();
@@ -266,7 +279,7 @@ extern "C" Dxmt9QueryResult dxmt9_ephyra_query_lifecycle(
         }
         break;
       }
-      case 6u: { // GetData(q, flush = cmd.flags & 1)
+      case 6u: {  // GetData(q, flush = cmd.flags & 1)
         if (cmd.query >= kNumQueries) return fail(1u);
         auto& q = slots[cmd.query];
         if (!q.ended || !q.current) break;
@@ -279,7 +292,8 @@ extern "C" Dxmt9QueryResult dxmt9_ephyra_query_lifecycle(
                 inflightPasses[p].scope.contains(q.current)) {
               for (size_t k = 0; k < inflightPasses[p].scope.count; ++k) {
                 inflightPasses[p].scope.results[k]->add(inflightPasses[p].samples);
-                inflightPasses[p].scope.results[k]->pending.fetch_sub(1u, std::memory_order_release);
+                inflightPasses[p].scope.results[k]->pending.fetch_sub(1u,
+                                                                      std::memory_order_release);
               }
               inflightPasses[p].completed = true;
             }
@@ -306,8 +320,10 @@ extern "C" Dxmt9QueryResult dxmt9_ephyra_query_lifecycle(
   }
 
   activeScope.count = 0;
-  for (auto& p : inflightPasses) p.scope.count = 0;
-  for (auto& s : slots) s.current.reset();
+  for (auto& p : inflightPasses)
+    p.scope.count = 0;
+  for (auto& s : slots)
+    s.current.reset();
   objPool.recycleAll();
   res.warm_heap_allocs = allocations;
   return res;

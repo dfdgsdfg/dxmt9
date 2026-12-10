@@ -50,12 +50,10 @@ int main(void) {
       {4u, 0u, 0u, 1u},    // Enter failStop + reject further enqueue
   };
   const Dxmt9QueueMipmapTracingResult res =
-      dxmt9_ephyra_queue_mipmap_tracing(commands,
-                                        sizeof(commands) / sizeof(commands[0]));
-  return (res.error == 0u && res.chunks_enqueued == 1u &&
-          res.mutations_enqueued == 1u && res.items_encoded == 2u &&
-          res.completions_retired == 1u && res.mipmap_transitions >= 1u &&
-          res.tracing_transitions >= 1u && res.leaked_owners == 0u)
+      dxmt9_ephyra_queue_mipmap_tracing(commands, sizeof(commands) / sizeof(commands[0]));
+  return (res.error == 0u && res.chunks_enqueued == 1u && res.mutations_enqueued == 1u &&
+          res.items_encoded == 2u && res.completions_retired == 1u &&
+          res.mipmap_transitions >= 1u && res.tracing_transitions >= 1u && res.leaked_owners == 0u)
              ? 0
              : 1;
 }

@@ -24,7 +24,7 @@ namespace dxmt9::scratch {
 using u64 = std::uint64_t;
 
 class RingArena {
- public:
+public:
   explicit RingArena(std::size_t capacity = 1 << 20,
                      perf::RingArenaKind kind = perf::RingArenaKind::Unknown)
       : storage_(capacity), kind_(kind) {}
@@ -88,7 +88,7 @@ class RingArena {
     return reinterpret_cast<T*>(allocateBytes(sizeof(T) * count, alignof(T), seqId));
   }
 
- private:
+private:
   struct Allocation {
     std::size_t offset = 0;
     std::size_t size = 0;

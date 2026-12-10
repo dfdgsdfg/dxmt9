@@ -154,8 +154,7 @@ void testPlainWritableLockTruthTable() {
 
   // Unrelated bits are transparent, in isolation and beside an exclusion.
   check(isPlainWritableLock(kDoNotWait), "DONOTWAIT alone stays plain");
-  check(!isPlainWritableLock(kDoNotWait | kDiscard),
-        "DONOTWAIT does not rescue DISCARD");
+  check(!isPlainWritableLock(kDoNotWait | kDiscard), "DONOTWAIT does not rescue DISCARD");
 
   // The exact bit values matter: these are mirrored from
   // `d3d9_pe_buffer_hazard.hpp`, and a drift there is a silent scope change.
@@ -201,8 +200,7 @@ void testAdmissionTruthTable() {
         "NOOVERWRITE skips the PE hazard seal");
   check(!admitsManagedMutationOffload(true, true, kPoolManaged, kDiscard, true),
         "DISCARD zero-fills beyond the staged span");
-  check(!admitsManagedMutationOffload(true, true, kPoolManaged,
-                                      kNoOverwrite | kDiscard, true),
+  check(!admitsManagedMutationOffload(true, true, kPoolManaged, kNoOverwrite | kDiscard, true),
         "a combined excluded lock class stays excluded");
   check(admitsManagedMutationOffload(true, true, kPoolManaged, kDoNotWait, true),
         "an unrelated lock flag does not narrow the scope");
@@ -212,8 +210,7 @@ void testAdmissionTruthTable() {
         "non-versioned backing has nothing to rotate");
 
   // And the combinations that fail for more than one reason still fail.
-  check(!admitsManagedMutationOffload(false, false, kPoolDefault,
-                                      kReadOnly, false),
+  check(!admitsManagedMutationOffload(false, false, kPoolDefault, kReadOnly, false),
         "nothing admitted when every conjunct is false");
 }
 
@@ -250,8 +247,7 @@ void testFifoBlockingTruthTable() {
   // land first, and only while it is unapplied.
   check(mutationBlocksChunkReplay(1, /*applied=*/false, 2),
         "an unapplied earlier mutation blocks the chunk");
-  check(!mutationBlocksChunkReplay(1, /*applied=*/true, 2),
-        "an applied earlier mutation does not");
+  check(!mutationBlocksChunkReplay(1, /*applied=*/true, 2), "an applied earlier mutation does not");
   check(!mutationBlocksChunkReplay(3, /*applied=*/false, 2),
         "a later mutation never blocks an earlier chunk");
   check(!mutationBlocksChunkReplay(2, /*applied=*/false, 2),
@@ -263,12 +259,10 @@ void testFifoBlockingTruthTable() {
   // keeps the mutation from overwriting bytes a pending chunk still reads.
   check(chunkBlocksMutationApply(1, /*replayed=*/false, 2),
         "an unreplayed earlier chunk blocks the mutation");
-  check(!chunkBlocksMutationApply(1, /*replayed=*/true, 2),
-        "a replayed earlier chunk does not");
+  check(!chunkBlocksMutationApply(1, /*replayed=*/true, 2), "a replayed earlier chunk does not");
   check(!chunkBlocksMutationApply(3, /*replayed=*/false, 2),
         "a later chunk never blocks an earlier mutation");
-  check(!chunkBlocksMutationApply(2, /*replayed=*/false, 2),
-        "equal ordinals do not block");
+  check(!chunkBlocksMutationApply(2, /*replayed=*/false, 2), "equal ordinals do not block");
   check(!chunkBlocksMutationApply(mo::kUnreservedOrdinal, false, 2),
         "an unreserved chunk blocks nothing");
 
@@ -302,8 +296,7 @@ void testCaptureRevisionTruthTable() {
   const u64 maxRevision = ~u64{0};
   checkEq(captureRevisionIsCurrent(maxRevision, maxRevision), true,
           "saturated revisions compare equal");
-  checkEq(captureRevisionIsCurrent(maxRevision - 1, maxRevision), false,
-          "and one short does not");
+  checkEq(captureRevisionIsCurrent(maxRevision - 1, maxRevision), false, "and one short does not");
 }
 
 // TLA+: ReplayScopedDrain!ScopedReturnSafe (R-BACK-2.51(d)(i)), the fence
@@ -323,10 +316,10 @@ void testDirectReaderFenceTruthTable() {
 // ===========================================================================
 
 // Matches the production configuration's CONSTANTS.
-constexpr std::size_t kChunks = 3;      // NumChunks = 3
-constexpr std::size_t kMutations = 2;   // NumMutations = 2
-constexpr std::size_t kBackings = 3;    // Backings = {b1, b2, b3}
-constexpr u64 kMaxOrdinal = 6;          // MAX_ORDINAL = 6
+constexpr std::size_t kChunks = 3;     // NumChunks = 3
+constexpr std::size_t kMutations = 2;  // NumMutations = 2
+constexpr std::size_t kBackings = 3;   // Backings = {b1, b2, b3}
+constexpr u64 kMaxOrdinal = 6;         // MAX_ORDINAL = 6
 // Mirrors CONSTANT NoBacking: one past the last real ring entry.
 constexpr std::size_t kNoBacking = kBackings;
 
@@ -362,14 +355,22 @@ struct Step {
 
 const char* actionName(Action action) {
   switch (action) {
-    case Action::Reserve:        return "Reserve";
-    case Action::AbortReserve:   return "AbortReserve";
-    case Action::Rotate:         return "Rotate";
-    case Action::CommitMutation: return "CommitMutation";
-    case Action::CommitChunk:    return "CommitChunk";
-    case Action::ReplayChunk:    return "ReplayChunk";
-    case Action::ApplyMutation:  return "ApplyMutation";
-    case Action::EncodeChunk:    return "EncodeChunk";
+    case Action::Reserve:
+      return "Reserve";
+    case Action::AbortReserve:
+      return "AbortReserve";
+    case Action::Rotate:
+      return "Rotate";
+    case Action::CommitMutation:
+      return "CommitMutation";
+    case Action::CommitChunk:
+      return "CommitChunk";
+    case Action::ReplayChunk:
+      return "ReplayChunk";
+    case Action::ApplyMutation:
+      return "ApplyMutation";
+    case Action::EncodeChunk:
+      return "EncodeChunk";
   }
   return "<unknown>";
 }
@@ -377,7 +378,7 @@ const char* actionName(Action action) {
 // One-to-one with the model's VARIABLES. Transitions the model expresses
 // through the shared predicate vocabulary call the shared C++ predicates.
 class Machine {
- public:
+public:
   explicit Machine(FifoDiscipline fifo = FifoDiscipline::Enforced,
                    RotationDiscipline rotation = RotationDiscipline::Synchronous)
       : fifo_(fifo), rotation_(rotation) {}
@@ -391,22 +392,12 @@ class Machine {
   u64 backingContent(std::size_t b) const noexcept { return backingContent_[b]; }
   ChunkPhase chunkPhase(std::size_t c) const noexcept { return chunkPhase_[c]; }
   u64 chunkOrdinal(std::size_t c) const noexcept { return chunkOrdinal_[c]; }
-  std::size_t capturedBacking(std::size_t c) const noexcept {
-    return capturedBacking_[c];
-  }
-  u64 capturedRevision(std::size_t c) const noexcept {
-    return capturedRevision_[c];
-  }
-  MutationPhase mutationPhase(std::size_t m) const noexcept {
-    return mutationPhase_[m];
-  }
+  std::size_t capturedBacking(std::size_t c) const noexcept { return capturedBacking_[c]; }
+  u64 capturedRevision(std::size_t c) const noexcept { return capturedRevision_[c]; }
+  MutationPhase mutationPhase(std::size_t m) const noexcept { return mutationPhase_[m]; }
   u64 mutationOrdinal(std::size_t m) const noexcept { return mutationOrdinal_[m]; }
-  std::size_t mutationTarget(std::size_t m) const noexcept {
-    return mutationTarget_[m];
-  }
-  u64 mutationRevision(std::size_t m) const noexcept {
-    return mutationRevision_[m];
-  }
+  std::size_t mutationTarget(std::size_t m) const noexcept { return mutationTarget_[m]; }
+  u64 mutationRevision(std::size_t m) const noexcept { return mutationRevision_[m]; }
 
   // TLA+: BufferMutationOffload!EncodeReadsAppliedBytes.
   bool encodeReadsAppliedBytes() const noexcept { return !staleEncodeRead_; }
@@ -434,8 +425,7 @@ class Machine {
     for (std::size_t c = 0; c < kChunks; ++c) {
       if (!chunkReplayed(c)) continue;
       for (std::size_t m = 0; m < kMutations; ++m) {
-        if (mutationBlocksChunkReplay(mutationOrdinal_[m], mutationApplied(m),
-                                      chunkOrdinal_[c])) {
+        if (mutationBlocksChunkReplay(mutationOrdinal_[m], mutationApplied(m), chunkOrdinal_[c])) {
           return false;
         }
       }
@@ -443,8 +433,7 @@ class Machine {
     for (std::size_t m = 0; m < kMutations; ++m) {
       if (!mutationApplied(m)) continue;
       for (std::size_t c = 0; c < kChunks; ++c) {
-        if (chunkBlocksMutationApply(chunkOrdinal_[c], chunkReplayed(c),
-                                     mutationOrdinal_[m])) {
+        if (chunkBlocksMutationApply(chunkOrdinal_[c], chunkReplayed(c), mutationOrdinal_[m])) {
           return false;
         }
       }
@@ -490,9 +479,8 @@ class Machine {
 
   // Every safety invariant the production configuration lists, in one call.
   bool safety() const noexcept {
-    return encodeReadsAppliedBytes() && snapshotRevisionIsCurrent() &&
-           noLiveCaptureOverwritten() && fifoApplicationOrder() &&
-           publishedRevisionCount() && recordRevisionCountsRotations() &&
+    return encodeReadsAppliedBytes() && snapshotRevisionIsCurrent() && noLiveCaptureOverwritten() &&
+           fifoApplicationOrder() && publishedRevisionCount() && recordRevisionCountsRotations() &&
            taskCarriesRotatedTarget();
   }
 
@@ -500,17 +488,13 @@ class Machine {
   // encoded trace is not a behaviour of the spec.
   bool step(const Step& s);
 
- private:
-  bool chunkCommitted(std::size_t c) const noexcept {
-    return chunkPhase_[c] != ChunkPhase::Idle;
-  }
+private:
+  bool chunkCommitted(std::size_t c) const noexcept { return chunkPhase_[c] != ChunkPhase::Idle; }
   bool chunkReplayed(std::size_t c) const noexcept {
-    return chunkPhase_[c] == ChunkPhase::Replayed ||
-           chunkPhase_[c] == ChunkPhase::Encoded;
+    return chunkPhase_[c] == ChunkPhase::Replayed || chunkPhase_[c] == ChunkPhase::Encoded;
   }
   bool chunkLive(std::size_t c) const noexcept {
-    return chunkPhase_[c] == ChunkPhase::Committed ||
-           chunkPhase_[c] == ChunkPhase::Replayed;
+    return chunkPhase_[c] == ChunkPhase::Committed || chunkPhase_[c] == ChunkPhase::Replayed;
   }
   bool mutationApplied(std::size_t m) const noexcept {
     return mutationPhase_[m] == MutationPhase::Applied;
@@ -553,8 +537,7 @@ class Machine {
   u64 nextOrdinal_ = 1;
   std::array<ChunkPhase, kChunks> chunkPhase_{};
   std::array<u64, kChunks> chunkOrdinal_{};
-  std::array<std::size_t, kChunks> capturedBacking_{
-      {kNoBacking, kNoBacking, kNoBacking}};
+  std::array<std::size_t, kChunks> capturedBacking_{{kNoBacking, kNoBacking, kNoBacking}};
   std::array<u64, kChunks> capturedRevision_{};
   std::array<MutationPhase, kMutations> mutationPhase_{};
   std::array<u64, kMutations> mutationOrdinal_{};
@@ -639,8 +622,8 @@ bool Machine::step(const Step& s) {
       capturedBacking_[c] = recordBacking_;
       capturedRevision_[c] = recordRevision_;
       chunkPhase_[c] = ChunkPhase::Committed;
-      staleSnapshot_ = staleSnapshot_ ||
-                       !captureRevisionIsCurrent(recordRevision_, logicalRevision_);
+      staleSnapshot_ =
+          staleSnapshot_ || !captureRevisionIsCurrent(recordRevision_, logicalRevision_);
       return true;
     }
     case Action::ReplayChunk: {
@@ -650,8 +633,7 @@ bool Machine::step(const Step& s) {
       if (c >= kChunks) return false;
       if (chunkPhase_[c] != ChunkPhase::Committed) return false;
       for (std::size_t c2 = 0; c2 < kChunks; ++c2) {
-        if (fifoOrdinalPrecedes(chunkOrdinal_[c2], chunkOrdinal_[c]) &&
-            !chunkReplayed(c2)) {
+        if (fifoOrdinalPrecedes(chunkOrdinal_[c2], chunkOrdinal_[c]) && !chunkReplayed(c2)) {
           return false;
         }
       }
@@ -681,8 +663,7 @@ bool Machine::step(const Step& s) {
       }
       if (fifo_ == FifoDiscipline::Enforced) {
         for (std::size_t c = 0; c < kChunks; ++c) {
-          if (chunkBlocksMutationApply(chunkOrdinal_[c], chunkReplayed(c),
-                                       mutationOrdinal_[m])) {
+          if (chunkBlocksMutationApply(chunkOrdinal_[c], chunkReplayed(c), mutationOrdinal_[m])) {
             return false;
           }
         }
@@ -713,8 +694,8 @@ bool Machine::step(const Step& s) {
       if (c >= kChunks) return false;
       if (chunkPhase_[c] != ChunkPhase::Replayed) return false;
       chunkPhase_[c] = ChunkPhase::Encoded;
-      staleEncodeRead_ = staleEncodeRead_ ||
-                         backingContent_[capturedBacking_[c]] != capturedRevision_[c];
+      staleEncodeRead_ =
+          staleEncodeRead_ || backingContent_[capturedBacking_[c]] != capturedRevision_[c];
       return true;
     }
   }
@@ -732,8 +713,7 @@ Machine replay(const std::array<Step, N>& steps, std::string_view traceName,
     if (!machine.step(steps[i])) {
       std::ostringstream out;
       out << traceName << ": step " << i << " (" << actionName(steps[i].action)
-          << ", item=" << steps[i].item << ", backing=" << steps[i].backing
-          << ") was not enabled";
+          << ", item=" << steps[i].item << ", backing=" << steps[i].backing << ") was not enabled";
       fail(out.str());
     }
   }
@@ -747,14 +727,14 @@ Machine replay(const std::array<Step, N>& steps, std::string_view traceName,
 // in order. Both chunks then encode to the content they captured.
 void testTraceProductionOrdering() {
   const std::array<Step, 10> steps{{
-      {Action::CommitChunk, kC1},              // ordinal 1, captures (b1, rev0)
-      {Action::Reserve, kM1},                  // ordinal 2
-      {Action::Rotate, kM1, kB2},              // b1 is live-captured by c1
-      {Action::CommitMutation, kM1},           // unlock returns; published = 1
-      {Action::CommitChunk, kC2},              // ordinal 3, captures (b2, rev1)
-      {Action::ReplayChunk, kC1},              // FIFO position 1
-      {Action::ApplyMutation, kM1},            // FIFO position 2
-      {Action::ReplayChunk, kC2},              // FIFO position 3
+      {Action::CommitChunk, kC1},     // ordinal 1, captures (b1, rev0)
+      {Action::Reserve, kM1},         // ordinal 2
+      {Action::Rotate, kM1, kB2},     // b1 is live-captured by c1
+      {Action::CommitMutation, kM1},  // unlock returns; published = 1
+      {Action::CommitChunk, kC2},     // ordinal 3, captures (b2, rev1)
+      {Action::ReplayChunk, kC1},     // FIFO position 1
+      {Action::ApplyMutation, kM1},   // FIFO position 2
+      {Action::ReplayChunk, kC2},     // FIFO position 3
       {Action::EncodeChunk, kC1},
       {Action::EncodeChunk, kC2},
   }};
@@ -778,15 +758,15 @@ void testTraceProductionOrdering() {
 // the backing that still-live chunk captured.
 void testTraceEncodeDecoupledFromMutation() {
   const std::array<Step, 9> steps{{
-      {Action::CommitChunk, kC1},     // ordinal 1, captures (b1, rev0)
-      {Action::ReplayChunk, kC1},     // replayed, but NOT encoded
-      {Action::Reserve, kM1},         // ordinal 2
+      {Action::CommitChunk, kC1},  // ordinal 1, captures (b1, rev0)
+      {Action::ReplayChunk, kC1},  // replayed, but NOT encoded
+      {Action::Reserve, kM1},      // ordinal 2
       {Action::Rotate, kM1, kB2},
       {Action::CommitMutation, kM1},
-      {Action::CommitChunk, kC2},     // ordinal 3, captures (b2, rev1)
-      {Action::ApplyMutation, kM1},   // applies while c1 is still unencoded
+      {Action::CommitChunk, kC2},    // ordinal 3, captures (b2, rev1)
+      {Action::ApplyMutation, kM1},  // applies while c1 is still unencoded
       {Action::ReplayChunk, kC2},
-      {Action::EncodeChunk, kC2},     // the LATER chunk encodes first
+      {Action::EncodeChunk, kC2},  // the LATER chunk encodes first
   }};
   Machine machine = replay(steps, "encode-decoupled");
 
@@ -814,8 +794,7 @@ void testTraceTransactionOrder() {
   Machine machine;
   // Rotation before the reservation is not a step at all: the ordinal must be
   // fixed before anything externally visible happens.
-  check(!machine.step({Action::Rotate, kM1, kB2}),
-        "Rotate must be disabled before Reserve");
+  check(!machine.step({Action::Rotate, kM1, kB2}), "Rotate must be disabled before Reserve");
   check(!machine.step({Action::CommitMutation, kM1}),
         "CommitMutation must be disabled before Reserve");
 
@@ -836,8 +815,7 @@ void testTraceTransactionOrder() {
   checkEq(machine.recordBacking(), kB2, "rotation published the new entry");
   checkEq(machine.mutationTarget(kM1), kB2, "the task leased that entry");
   checkEq(machine.mutationRevision(kM1), u64{1}, "and the revision it publishes");
-  checkEq(machine.backingContent(kB2), u64{0},
-          "but the bytes have not moved: that is the offload");
+  checkEq(machine.backingContent(kB2), u64{0}, "but the bytes have not moved: that is the offload");
 
   check(machine.step({Action::CommitMutation, kM1}), "commit enabled");
   check(machine.taskCarriesRotatedTarget(), "R-BACK-44.2a lease is concrete");
@@ -858,8 +836,7 @@ void testTraceAbortedReservationIsPreEffect() {
   checkEq(machine.recordRevision(), u64{0}, "no revision bump");
   checkEq(machine.recordBacking(), kB1, "no rotation");
   checkEq(machine.logicalRevision(), u64{0}, "nothing published");
-  checkEq(machine.mutationOrdinal(kM1), mo::kUnreservedOrdinal,
-          "the reservation was released");
+  checkEq(machine.mutationOrdinal(kM1), mo::kUnreservedOrdinal, "the reservation was released");
   check(machine.publishedRevisionCount(), "published count still zero");
   check(machine.recordRevisionCountsRotations(), "rotation count still zero");
   check(machine.safety(), "an aborted reservation leaves a safe state");
@@ -868,8 +845,7 @@ void testTraceAbortedReservationIsPreEffect() {
   // forward, which is what keeps a retry from landing ahead of work already
   // admitted.
   checkEq(machine.nextOrdinal(), ordinalAfterReserve, "cursor did not regress");
-  check(!machine.step({Action::CommitMutation, kM1}),
-        "an aborted task cannot be committed");
+  check(!machine.step({Action::CommitMutation, kM1}), "an aborted task cannot be committed");
 
   // And the retry is a clean transaction with a fresh, later ordinal.
   check(machine.step({Action::Reserve, kM1}), "retry enabled");
@@ -886,18 +862,18 @@ void testTraceAbortedReservationIsPreEffect() {
 // captured the first entry has finished encoding by then.
 void testTraceBackingReuseAfterEncode() {
   const std::array<Step, 12> steps{{
-      {Action::CommitChunk, kC1},      // ordinal 1, captures (b1, rev0)
-      {Action::Reserve, kM1},          // ordinal 2
+      {Action::CommitChunk, kC1},  // ordinal 1, captures (b1, rev0)
+      {Action::Reserve, kM1},      // ordinal 2
       {Action::Rotate, kM1, kB2},
       {Action::CommitMutation, kM1},
       {Action::ReplayChunk, kC1},
-      {Action::ApplyMutation, kM1},    // b2 := rev1
-      {Action::EncodeChunk, kC1},      // c1 is done with b1
-      {Action::Reserve, kM2},          // ordinal 3
-      {Action::Rotate, kM2, kB1},      // reuse b1 — legal now, not before
+      {Action::ApplyMutation, kM1},  // b2 := rev1
+      {Action::EncodeChunk, kC1},    // c1 is done with b1
+      {Action::Reserve, kM2},        // ordinal 3
+      {Action::Rotate, kM2, kB1},    // reuse b1 — legal now, not before
       {Action::CommitMutation, kM2},
-      {Action::CommitChunk, kC2},      // ordinal 4, captures (b1, rev2)
-      {Action::ApplyMutation, kM2},    // b1 := rev2
+      {Action::CommitChunk, kC2},    // ordinal 4, captures (b1, rev2)
+      {Action::ApplyMutation, kM2},  // b1 := rev2
   }};
   Machine machine = replay(steps, "backing-reuse-after-encode");
 
@@ -934,15 +910,13 @@ void testTraceCounterexampleSecondQueue() {
       {Action::ReplayChunk, kC1},
       {Action::EncodeChunk, kC1},
   }};
-  const Machine machine =
-      replay(steps, "tlc-fifo-counterexample", FifoDiscipline::Removed);
+  const Machine machine = replay(steps, "tlc-fifo-counterexample", FifoDiscipline::Removed);
 
   checkEq(machine.capturedRevision(kC1), u64{1}, "c1 captured the new revision");
   checkEq(machine.backingContent(kB1), u64{0}, "the bytes never landed");
   check(!machine.encodeReadsAppliedBytes(),
         "the second-queue trace must reproduce the stale encode read");
-  check(!machine.fifoApplicationOrder(),
-        "and it violates the ordering premise it deleted");
+  check(!machine.fifoApplicationOrder(), "and it violates the ordering premise it deleted");
   // Everything else is untouched: the deletion is surgical.
   check(machine.snapshotRevisionIsCurrent(), "rotation stayed synchronous");
   check(machine.noLiveCaptureOverwritten(), "the ring gate still held");
@@ -982,8 +956,8 @@ void testTraceCounterexampleDeferredRotation() {
       {Action::CommitMutation, kM1},
       {Action::CommitChunk, kC1},
   }};
-  Machine machine = replay(steps, "tlc-rotation-counterexample",
-                           FifoDiscipline::Enforced, RotationDiscipline::Deferred);
+  Machine machine = replay(steps, "tlc-rotation-counterexample", FifoDiscipline::Enforced,
+                           RotationDiscipline::Deferred);
 
   checkEq(machine.logicalRevision(), u64{1}, "the app published revision 1");
   checkEq(machine.recordRevision(), u64{0}, "the record still says revision 0");
@@ -991,8 +965,7 @@ void testTraceCounterexampleDeferredRotation() {
   checkEq(machine.capturedBacking(kC1), kB1, "and names the pre-rotation entry");
   check(!machine.snapshotRevisionIsCurrent(),
         "the deferred-rotation trace must reproduce the stale snapshot");
-  check(!captureRevisionIsCurrent(machine.capturedRevision(kC1),
-                                  machine.logicalRevision()),
+  check(!captureRevisionIsCurrent(machine.capturedRevision(kC1), machine.logicalRevision()),
         "the shared predicate reports it, not a restatement of it");
 
   // The damage is invisible to the visibility invariant: continue the trace
@@ -1039,8 +1012,7 @@ int main() {
     std::cerr << "buffer_mutation_offload_spec failed: " << failure.what() << '\n';
     return 1;
   } catch (const std::exception& ex) {
-    std::cerr << "buffer_mutation_offload_spec unexpected exception: "
-              << ex.what() << '\n';
+    std::cerr << "buffer_mutation_offload_spec unexpected exception: " << ex.what() << '\n';
     return 1;
   }
 

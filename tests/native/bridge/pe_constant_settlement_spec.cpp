@@ -19,8 +19,7 @@ namespace {
 using namespace dxmt9::d3d9::pe;
 
 struct TestFailure : std::runtime_error {
-  explicit TestFailure(std::string message)
-      : std::runtime_error(std::move(message)) {}
+  explicit TestFailure(std::string message) : std::runtime_error(std::move(message)) {}
 };
 
 void check(bool condition, std::string_view message) {
@@ -28,18 +27,15 @@ void check(bool condition, std::string_view message) {
 }
 
 template <typename Settlement>
-concept HasConcreteSettle = requires(
-    Settlement& settlement, PeSemanticProducerKind producer,
-    const D9CCommandChunkWireSetConst& setConst,
-    std::span<const std::byte> bytes) {
-  { settlement.settle(producer, setConst, bytes) } -> std::same_as<bool>;
-};
+concept HasConcreteSettle =
+    requires(Settlement& settlement, PeSemanticProducerKind producer,
+             const D9CCommandChunkWireSetConst& setConst, std::span<const std::byte> bytes) {
+      { settlement.settle(producer, setConst, bytes) } -> std::same_as<bool>;
+    };
 
 static_assert(HasConcreteSettle<PeSemanticConstantSettlement>);
-static_assert(std::is_nothrow_constructible_v<PeSemanticConstantSettlement,
-                                              PeConstShadowBlock&,
-                                              const PeHotStateShadow&,
-                                              PendingDeltaTicket>);
+static_assert(std::is_nothrow_constructible_v<PeSemanticConstantSettlement, PeConstShadowBlock&,
+                                              const PeHotStateShadow&, PendingDeltaTicket>);
 
 struct Family {
   PeSemanticProducerKind producer;
@@ -70,19 +66,16 @@ struct ShadowSnapshot {
 };
 
 ShadowSnapshot snapshot(const ConstShadow& shadow) {
-  return {std::vector<std::uint8_t>(shadow.values.begin(), shadow.values.end()),
-          shadow.dirtyWords, shadow.dirtyStart, shadow.dirtyEnd};
+  return {std::vector<std::uint8_t>(shadow.values.begin(), shadow.values.end()), shadow.dirtyWords,
+          shadow.dirtyStart, shadow.dirtyEnd};
 }
 
 bool same(const ConstShadow& shadow, const ShadowSnapshot& expected) {
-  return shadow.values == expected.values &&
-         shadow.dirtyWords == expected.dirtyWords &&
-         shadow.dirtyStart == expected.dirtyStart &&
-         shadow.dirtyEnd == expected.dirtyEnd;
+  return shadow.values == expected.values && shadow.dirtyWords == expected.dirtyWords &&
+         shadow.dirtyStart == expected.dirtyStart && shadow.dirtyEnd == expected.dirtyEnd;
 }
 
-void seed(ConstShadow& shadow, std::uint32_t start, std::uint32_t count,
-          std::size_t elementBytes) {
+void seed(ConstShadow& shadow, std::uint32_t start, std::uint32_t count, std::size_t elementBytes) {
   shadow.values.assign((start + count) * elementBytes, 0xa5u);
   shadow.dirtyWords = {};
   shadow.markDirtyRange(start, start + count);
@@ -96,8 +89,7 @@ std::vector<std::byte> bytesFor(std::size_t size) {
 }
 
 void allSixFamiliesClearOnlySelectedShadow() {
-  for (std::size_t familyIndex = 0u; familyIndex < kFamilies.size();
-       ++familyIndex) {
+  for (std::size_t familyIndex = 0u; familyIndex < kFamilies.size(); ++familyIndex) {
     const auto& family = kFamilies[familyIndex];
     PeConstShadowBlock constants;
     PeHotStateShadow pendingState;
@@ -110,13 +102,11 @@ void allSixFamiliesClearOnlySelectedShadow() {
       before[i] = snapshot(constants.*kFamilies[i].shadow);
     const auto bytes = bytesFor(family.elementBytes * count);
 
-    PeSemanticConstantSettlement settlement(constants, pendingState,
-                                            pendingState.pendingTicket());
+    PeSemanticConstantSettlement settlement(constants, pendingState, pendingState.pendingTicket());
     const D9CCommandChunkWireSetConst setConst{start, count};
     check(settlement.settle(family.producer, setConst, bytes),
           "valid six-family settlement succeeds");
-    check((constants.*family.shadow).dirtyStart == 0u &&
-              (constants.*family.shadow).dirtyEnd == 0u,
+    check((constants.*family.shadow).dirtyStart == 0u && (constants.*family.shadow).dirtyEnd == 0u,
           "success clears only selected dirty range state");
     check((constants.*family.shadow).values == before[familyIndex].values,
           "success preserves selected values");
@@ -134,16 +124,14 @@ void allSixFamiliesClearOnlySelectedShadow() {
 
 void failedValidationPreservesValuesAndDirty() {
   for (const auto& family : kFamilies) {
-    const auto attempt = [&](D9CCommandChunkWireSetConst setConst,
-                             std::span<const std::byte> bytes,
+    const auto attempt = [&](D9CCommandChunkWireSetConst setConst, std::span<const std::byte> bytes,
                              PendingDeltaTicket ticket) {
       PeConstShadowBlock constants;
       PeHotStateShadow pendingState;
       seed(constants.*family.shadow, 3u, 2u, family.elementBytes);
       const auto before = snapshot(constants.*family.shadow);
       PeSemanticConstantSettlement settlement(constants, pendingState, ticket);
-      check(!settlement.settle(family.producer, setConst, bytes),
-            "malformed settlement rejects");
+      check(!settlement.settle(family.producer, setConst, bytes), "malformed settlement rejects");
       check(same(constants.*family.shadow, before),
             "failed settlement preserves values and dirty range");
     };
@@ -181,12 +169,9 @@ void retryIsReusableWithNoObservationInput() {
     seed(constants.*family.shadow, 3u, 1u, family.elementBytes);
     const auto bytes = bytesFor(family.elementBytes);
     const D9CCommandChunkWireSetConst setConst{3u, 1u};
-    PeSemanticConstantSettlement retry(constants, pendingState,
-                                       PendingDeltaTicket{2u});
-    check(!retry.settle(family.producer, setConst, bytes),
-          "stale ticket leaves a reusable retry");
-    PeSemanticConstantSettlement accepted(constants, pendingState,
-                                          pendingState.pendingTicket());
+    PeSemanticConstantSettlement retry(constants, pendingState, PendingDeltaTicket{2u});
+    check(!retry.settle(family.producer, setConst, bytes), "stale ticket leaves a reusable retry");
+    PeSemanticConstantSettlement accepted(constants, pendingState, pendingState.pendingTicket());
     check(accepted.settle(family.producer, setConst, bytes),
           "same settlement retries after ticket refresh");
     check(!constants.vsConstF.dirty(), "retry clears after valid ticket");
@@ -200,8 +185,7 @@ void emptyTicketIsAccepted() {
   seed(constants.vsConstB, 1u, 1u, sizeof(std::int32_t));
   const auto bytes = bytesFor(sizeof(std::int32_t));
   PeSemanticConstantSettlement settlement(constants, pendingState, {});
-  check(settlement.settle(PeSemanticProducerKind::VsBoolConstant, {1u, 1u},
-                          bytes),
+  check(settlement.settle(PeSemanticProducerKind::VsBoolConstant, {1u, 1u}, bytes),
         "empty ticket remains accepted");
 }
 
@@ -215,8 +199,7 @@ int main() {
     retryIsReusableWithNoObservationInput();
     emptyTicketIsAccepted();
   } catch (const TestFailure& failure) {
-    std::cerr << "pe_constant_settlement_spec failed: " << failure.what()
-              << '\n';
+    std::cerr << "pe_constant_settlement_spec failed: " << failure.what() << '\n';
     return 1;
   }
   return 0;

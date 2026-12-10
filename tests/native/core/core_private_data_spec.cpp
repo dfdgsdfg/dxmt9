@@ -132,7 +132,8 @@ void testOverwriteFreesOldByteBlob() {
   checkEq(store.getData(kGuidA, &size, actual), D3DERR_MOREDATA,
           "stale small buffer now too small for new blob");
   checkEq(size, static_cast<UINT>(sizeof(second)), "overwrite updates required size");
-  checkEq(actual[0], static_cast<std::uint8_t>(0xcc), "MOREDATA leaves buffer untouched after overwrite");
+  checkEq(actual[0], static_cast<std::uint8_t>(0xcc),
+          "MOREDATA leaves buffer untouched after overwrite");
 
   size = sizeof(actual);
   std::memset(actual, 0, sizeof(actual));
@@ -175,7 +176,8 @@ void testIUnknownAddRefAndRelease() {
     UINT tooSmall = 1;
     checkEq(store.getData(kGuidA, &tooSmall, &tooSmallOut), D3DERR_MOREDATA,
             "interface get with small buffer returns MOREDATA");
-    checkEq(tooSmall, static_cast<UINT>(sizeof(IUnknown*)), "interface MOREDATA reports pointer size");
+    checkEq(tooSmall, static_cast<UINT>(sizeof(IUnknown*)),
+            "interface MOREDATA reports pointer size");
     checkEq(obj.addRefs, 2L, "interface MOREDATA did not AddRef");
     check(tooSmallOut == reinterpret_cast<IUnknown*>(0xdeadbeef),
           "interface MOREDATA leaves caller pointer untouched");

@@ -30,9 +30,7 @@ void check(bool condition, std::string_view message) {
   }
 }
 
-AcquirePolicy resolve(const char* asyncEnv,
-                      const char* onSubmitEnv,
-                      const char* preAcquireEnv) {
+AcquirePolicy resolve(const char* asyncEnv, const char* onSubmitEnv, const char* preAcquireEnv) {
   return dxmt9::resolveAcquirePolicy(asyncEnv, onSubmitEnv, preAcquireEnv);
 }
 
@@ -42,10 +40,8 @@ void testAllUnsetFallsBackToSync() {
 }
 
 void testEmptyStringAndZeroCountAsUnset() {
-  check(resolve("", "", "") == AcquirePolicy::Sync,
-        "empty-string env values resolve to Sync");
-  check(resolve("0", "0", "0") == AcquirePolicy::Sync,
-        "literal \"0\" env values resolve to Sync");
+  check(resolve("", "", "") == AcquirePolicy::Sync, "empty-string env values resolve to Sync");
+  check(resolve("0", "0", "0") == AcquirePolicy::Sync, "literal \"0\" env values resolve to Sync");
 }
 
 void testAsyncEnvSelectsAsync() {
@@ -79,8 +75,7 @@ void testSyncOnSubmitWinsOverPreAcquire() {
 }
 
 void testAllThreeSetPicksAsync() {
-  check(resolve("1", "1", "1") == AcquirePolicy::Async,
-        "all-three set still resolves to Async");
+  check(resolve("1", "1", "1") == AcquirePolicy::Async, "all-three set still resolves to Async");
 }
 
 void testNonZeroStringsCountAsSet() {
@@ -109,12 +104,10 @@ int main() {
     testAllThreeSetPicksAsync();
     testNonZeroStringsCountAsSet();
   } catch (const TestFailure& failure) {
-    std::cerr << "present_acquire_policy_spec failed: "
-              << failure.what() << '\n';
+    std::cerr << "present_acquire_policy_spec failed: " << failure.what() << '\n';
     return 1;
   } catch (const std::exception& ex) {
-    std::cerr << "present_acquire_policy_spec unexpected exception: "
-              << ex.what() << '\n';
+    std::cerr << "present_acquire_policy_spec unexpected exception: " << ex.what() << '\n';
     return 1;
   }
   std::cout << "present_acquire_policy_spec passed\n";

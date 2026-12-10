@@ -73,11 +73,10 @@ void testCompressedVolumeShadowAdmissionDoesNotDependOnNativeAddress() {
         for (const bool compressed : {false, true}) {
           for (const uint32_t depth : {1u, 2u, 16u}) {
             for (const uint32_t height : {1u, 2u, 8u}) {
-              const bool expected = wow64 &&
-                  (!fits32 || (volume && compressed && depth > 1u &&
-                               height > 1u));
-              checkEq(textureLockRequiresPointerShadow(
-                          wow64, fits32, volume, compressed, depth, height),
+              const bool expected =
+                  wow64 && (!fits32 || (volume && compressed && depth > 1u && height > 1u));
+              checkEq(textureLockRequiresPointerShadow(wow64, fits32, volume, compressed, depth,
+                                                       height),
                       expected, "volume shadow admission matrix");
             }
           }
@@ -108,14 +107,11 @@ void testSfivBc3Level9RegressionShadowFloorClearsObservedFaultOffsets() {
   // (second run after the initial padded+slack fix). The floor must
   // strictly exceed both so the post-buffer page stays mapped under
   // either game write pattern.
-  check(bytes > 0x1000u,
-        "BC3 1x1 shadow must exceed offset 0x1000 (first observed fault)");
-  check(bytes > 0x2000u,
-        "BC3 1x1 shadow must exceed offset 0x2000 (second observed fault)");
+  check(bytes > 0x1000u, "BC3 1x1 shadow must exceed offset 0x1000 (first observed fault)");
+  check(bytes > 0x2000u, "BC3 1x1 shadow must exceed offset 0x2000 (second observed fault)");
   // The floor formula is `pitch * blockHeight * 4` = 1024 * 4 * 4 = 16384,
   // i.e., four 4KB pages — leaves comfortable headroom past 0x2000.
-  checkEq(bytes, size_t{16384},
-          "BC3 1x1 shadow floor (pitch * blockHeight * 4)");
+  checkEq(bytes, size_t{16384}, "BC3 1x1 shadow floor (pitch * blockHeight * 4)");
 }
 
 void testNonCompressedFormatIsPitchTimesHeight() {
@@ -125,8 +121,7 @@ void testNonCompressedFormatIsPitchTimesHeight() {
   const size_t bytes = computeShadowBytesUpperBound(/*nativePitch=*/1024,
                                                     /*rectHeight=*/32,
                                                     /*blockHeight=*/1);
-  checkEq(bytes, size_t{1024} * 32u,
-          "uncompressed lock above the floor keeps pitch*height");
+  checkEq(bytes, size_t{1024} * 32u, "uncompressed lock above the floor keeps pitch*height");
 }
 
 void testCompressedRectHeightRoundsUpToBlock() {
@@ -137,8 +132,7 @@ void testCompressedRectHeightRoundsUpToBlock() {
   const size_t bytes = computeShadowBytesUpperBound(/*nativePitch=*/512,
                                                     /*rectHeight=*/5,
                                                     /*blockHeight=*/4);
-  checkEq(bytes, size_t{8192},
-          "small partial compressed rect is lifted to the floor");
+  checkEq(bytes, size_t{8192}, "small partial compressed rect is lifted to the floor");
 }
 
 void testCompressedLargeMipKeepsNaturalBound() {
@@ -147,15 +141,13 @@ void testCompressedLargeMipKeepsNaturalBound() {
   const size_t bytes = computeShadowBytesUpperBound(/*nativePitch=*/1024,
                                                     /*rectHeight=*/256,
                                                     /*blockHeight=*/4);
-  checkEq(bytes, size_t{1024} * 256u,
-          "BC3 256x256 lock keeps pitch*height (well above floor)");
+  checkEq(bytes, size_t{1024} * 256u, "BC3 256x256 lock keeps pitch*height (well above floor)");
 }
 
 void testZeroDimensionsReturnZero() {
   // Defensive: an empty rect or zero pitch returns 0 so the caller's
   // existing zero-byte short circuit still applies.
-  checkEq(computeShadowBytesUpperBound(0, 4, 1), size_t{0},
-          "zero pitch returns zero shadow bytes");
+  checkEq(computeShadowBytesUpperBound(0, 4, 1), size_t{0}, "zero pitch returns zero shadow bytes");
   checkEq(computeShadowBytesUpperBound(1024, 0, 4), size_t{0},
           "zero rect height returns zero shadow bytes");
 }
@@ -167,8 +159,7 @@ void testBlockHeightZeroFallsBackToOne() {
   const size_t bytes = computeShadowBytesUpperBound(/*nativePitch=*/64,
                                                     /*rectHeight=*/3,
                                                     /*blockHeight=*/0);
-  checkEq(bytes, size_t{256},
-          "zero blockHeight is treated as 1 and protected by the floor");
+  checkEq(bytes, size_t{256}, "zero blockHeight is treated as 1 and protected by the floor");
 }
 
 void testVolumeShadowCoversEverySlice() {

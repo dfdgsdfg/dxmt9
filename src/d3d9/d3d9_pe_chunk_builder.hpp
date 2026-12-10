@@ -30,7 +30,7 @@ template <typename T>
 struct IsApprovedWirePayloadValue : std::false_type {};
 
 #define DXMT9_PE_APPROVED_WIRE_PAYLOAD(Type) \
-  template <>                                  \
+  template <>                                \
   struct IsApprovedWirePayloadValue<Type> : std::true_type {}
 
 DXMT9_PE_APPROVED_WIRE_PAYLOAD(D9CCommandChunkWireDrawHeader);
@@ -53,8 +53,7 @@ DXMT9_PE_APPROVED_WIRE_PAYLOAD(std::uint32_t);
 template <typename T>
 inline constexpr bool isWireSafePayloadValue =
     std::is_standard_layout_v<std::remove_cv_t<T>> &&
-    std::is_trivially_copyable_v<std::remove_cv_t<T>> &&
-    !std::is_reference_v<T> &&
+    std::is_trivially_copyable_v<std::remove_cv_t<T>> && !std::is_reference_v<T> &&
     IsApprovedWirePayloadValue<std::remove_cv_t<T>>::value;
 
 // Exact section-kind qualification for every POD section payload emitted by
@@ -62,41 +61,36 @@ inline constexpr bool isWireSafePayloadValue =
 // this registry, which is the auditable pointer-free boundary for typed array
 // copies. Byte-addressed constant and UP-data sections are admitted only by
 // their dedicated, rule-checked adapters.
-#define DXMT9_PE_WIRE_SECTION_SCHEMA(X)                                    \
-  X(D9CCommandChunkWireRenderState, D9C_COMMAND_CHUNK_SECTION_RENDER_STATE) \
-  X(D9CCommandChunkWireTextureBinding, D9C_COMMAND_CHUNK_SECTION_TEXTURE)   \
-  X(D9CCommandChunkWireStreamBinding, D9C_COMMAND_CHUNK_SECTION_STREAM)     \
-  X(D9CCommandChunkWireShaderBinding, D9C_COMMAND_CHUNK_SECTION_SHADER)     \
-  X(D9CCommandChunkWireVertexInput, D9C_COMMAND_CHUNK_SECTION_VERTEX_INPUT) \
-  X(D9CCommandChunkWireIndexBinding,                                        \
-    D9C_COMMAND_CHUNK_SECTION_INDEX_BUFFER)                                 \
-  X(D9CCommandChunkWireRenderTargetBinding,                                 \
-    D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET)                                \
-  X(D9CCommandChunkWireDepthStencilBinding,                                 \
-    D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL)                                \
-  X(D9CViewport, D9C_COMMAND_CHUNK_SECTION_VIEWPORT)                        \
-  X(D9CRect, D9C_COMMAND_CHUNK_SECTION_SCISSOR)                             \
-  X(D9CMaterial, D9C_COMMAND_CHUNK_SECTION_MATERIAL)                        \
-  X(D9CCommandChunkWireClipPlane, D9C_COMMAND_CHUNK_SECTION_CLIP_PLANE)     \
-  X(D9CDrawPacketTextureStageState,                                         \
-    D9C_COMMAND_CHUNK_SECTION_TEXTURE_STAGE_STATE)                          \
-  X(D9CDrawPacketSamplerState, D9C_COMMAND_CHUNK_SECTION_SAMPLER_STATE)     \
-  X(D9CDrawPacketTransform, D9C_COMMAND_CHUNK_SECTION_TRANSFORM)            \
-  X(D9CCommandChunkWireLight, D9C_COMMAND_CHUNK_SECTION_LIGHT)              \
+#define DXMT9_PE_WIRE_SECTION_SCHEMA(X)                                              \
+  X(D9CCommandChunkWireRenderState, D9C_COMMAND_CHUNK_SECTION_RENDER_STATE)          \
+  X(D9CCommandChunkWireTextureBinding, D9C_COMMAND_CHUNK_SECTION_TEXTURE)            \
+  X(D9CCommandChunkWireStreamBinding, D9C_COMMAND_CHUNK_SECTION_STREAM)              \
+  X(D9CCommandChunkWireShaderBinding, D9C_COMMAND_CHUNK_SECTION_SHADER)              \
+  X(D9CCommandChunkWireVertexInput, D9C_COMMAND_CHUNK_SECTION_VERTEX_INPUT)          \
+  X(D9CCommandChunkWireIndexBinding, D9C_COMMAND_CHUNK_SECTION_INDEX_BUFFER)         \
+  X(D9CCommandChunkWireRenderTargetBinding, D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET) \
+  X(D9CCommandChunkWireDepthStencilBinding, D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL) \
+  X(D9CViewport, D9C_COMMAND_CHUNK_SECTION_VIEWPORT)                                 \
+  X(D9CRect, D9C_COMMAND_CHUNK_SECTION_SCISSOR)                                      \
+  X(D9CMaterial, D9C_COMMAND_CHUNK_SECTION_MATERIAL)                                 \
+  X(D9CCommandChunkWireClipPlane, D9C_COMMAND_CHUNK_SECTION_CLIP_PLANE)              \
+  X(D9CDrawPacketTextureStageState, D9C_COMMAND_CHUNK_SECTION_TEXTURE_STAGE_STATE)   \
+  X(D9CDrawPacketSamplerState, D9C_COMMAND_CHUNK_SECTION_SAMPLER_STATE)              \
+  X(D9CDrawPacketTransform, D9C_COMMAND_CHUNK_SECTION_TRANSFORM)                     \
+  X(D9CCommandChunkWireLight, D9C_COMMAND_CHUNK_SECTION_LIGHT)                       \
   X(D9CCommandChunkWireLightEnable, D9C_COMMAND_CHUNK_SECTION_LIGHT_ENABLE)
 
 template <typename T>
 struct ApprovedWireSectionPayload {
-  static constexpr std::uint16_t kind =
-      std::numeric_limits<std::uint16_t>::max();
+  static constexpr std::uint16_t kind = std::numeric_limits<std::uint16_t>::max();
 };
 
-#define DXMT9_PE_APPROVED_WIRE_SECTION(Type, Kind)              \
-  template <>                                                   \
-  struct ApprovedWireSectionPayload<Type> {                     \
-    static_assert(std::is_standard_layout_v<Type>);             \
-    static_assert(std::is_trivially_copyable_v<Type>);          \
-    static constexpr std::uint16_t kind = Kind;                 \
+#define DXMT9_PE_APPROVED_WIRE_SECTION(Type, Kind)     \
+  template <>                                          \
+  struct ApprovedWireSectionPayload<Type> {            \
+    static_assert(std::is_standard_layout_v<Type>);    \
+    static_assert(std::is_trivially_copyable_v<Type>); \
+    static constexpr std::uint16_t kind = Kind;        \
   };
 DXMT9_PE_WIRE_SECTION_SCHEMA(DXMT9_PE_APPROVED_WIRE_SECTION)
 #undef DXMT9_PE_APPROVED_WIRE_SECTION
@@ -108,24 +102,21 @@ struct WireSectionPayloadDescriptor {
 
 #define DXMT9_PE_WIRE_SECTION_DESCRIPTOR(Type, Kind) \
   WireSectionPayloadDescriptor{Kind, sizeof(Type)},
-inline constexpr auto kWireSectionPayloadDescriptors = std::array{
-    DXMT9_PE_WIRE_SECTION_SCHEMA(DXMT9_PE_WIRE_SECTION_DESCRIPTOR)
-};
+inline constexpr auto kWireSectionPayloadDescriptors =
+    std::array{DXMT9_PE_WIRE_SECTION_SCHEMA(DXMT9_PE_WIRE_SECTION_DESCRIPTOR)};
 #undef DXMT9_PE_WIRE_SECTION_DESCRIPTOR
 
 consteval bool wireSectionPayloadRegistryComplete() noexcept {
   std::size_t typedRuleCount = 0u;
   for (const auto& rule : kSectionRules) {
-    if ((rule.ruleFlags &
-         (SectionRuleConstantRange | SectionRuleRawBytes)) != 0u) {
+    if ((rule.ruleFlags & (SectionRuleConstantRange | SectionRuleRawBytes)) != 0u) {
       continue;
     }
     ++typedRuleCount;
     std::size_t matches = 0u;
     for (const auto descriptor : kWireSectionPayloadDescriptors) {
-      matches += descriptor.kind == rule.kind &&
-                         descriptor.elementSize == rule.elementSize
-          ? 1u : 0u;
+      matches +=
+          descriptor.kind == rule.kind && descriptor.elementSize == rule.elementSize ? 1u : 0u;
     }
     if (matches != 1u) return false;
   }
@@ -140,8 +131,8 @@ static_assert(wireSectionPayloadRegistryComplete(),
 template <typename T>
 inline constexpr bool isWireSafeSectionPayload =
     std::is_standard_layout_v<std::remove_cv_t<T>> &&
-    std::is_trivially_copyable_v<std::remove_cv_t<T>> &&
-    !std::is_reference_v<T> && !std::is_pointer_v<std::remove_cv_t<T>> &&
+    std::is_trivially_copyable_v<std::remove_cv_t<T>> && !std::is_reference_v<T> &&
+    !std::is_pointer_v<std::remove_cv_t<T>> &&
     ApprovedWireSectionPayload<std::remove_cv_t<T>>::kind !=
         std::numeric_limits<std::uint16_t>::max();
 
@@ -151,8 +142,8 @@ struct PeWireObjectRef {
 
   bool valid(std::uint32_t expectedKind) const noexcept {
     return object && identity.kind == expectedKind &&
-           identity.kind <= D9C_CHUNK_HANDLE_KIND_QUERY &&
-           identity.generation != 0u && identity.objectId != 0u;
+           identity.kind <= D9C_CHUNK_HANDLE_KIND_QUERY && identity.generation != 0u &&
+           identity.objectId != 0u;
   }
 };
 
@@ -178,13 +169,11 @@ struct PeLocalObjectIdentity {
   std::uint32_t kind = 0u;
   void* object = nullptr;
 
-  friend bool operator==(const PeLocalObjectIdentity&,
-                         const PeLocalObjectIdentity&) = default;
+  friend bool operator==(const PeLocalObjectIdentity&, const PeLocalObjectIdentity&) = default;
 };
 
-template <std::size_t MaxRecords, std::size_t MaxPins,
-          std::size_t MaxSemanticBytes, std::size_t MaxRects,
-          std::size_t MaxSparseValues, typename LedgerAccess>
+template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
+          std::size_t MaxRects, std::size_t MaxSparseValues, typename LedgerAccess>
 class PeSemanticBatchOwner;
 
 // A logical Render Tape pending-chunk lease may only be issued by a final-wire
@@ -193,34 +182,29 @@ class PeSemanticBatchOwner;
 // private so a registry cannot manufacture a lease from a wire identity
 // alone; the token is only a witness and owns no retain/release operation.
 class CommittedPendingChunkLease final {
- public:
+public:
   CommittedPendingChunkLease(const CommittedPendingChunkLease&) = delete;
-  CommittedPendingChunkLease& operator=(
-      const CommittedPendingChunkLease&) = delete;
+  CommittedPendingChunkLease& operator=(const CommittedPendingChunkLease&) = delete;
   CommittedPendingChunkLease(CommittedPendingChunkLease&&) = delete;
   CommittedPendingChunkLease& operator=(CommittedPendingChunkLease&&) = delete;
 
   const PeWireObjectRef& object() const noexcept { return object_; }
   PeLocalObjectIdentity localIdentity() const noexcept {
-    return PeLocalObjectIdentity{.kind = object_.identity.kind,
-                                 .object = object_.object};
+    return PeLocalObjectIdentity{.kind = object_.identity.kind, .object = object_.object};
   }
 
- private:
+private:
   friend class CommandChunkBuilder;
-  template <std::size_t, std::size_t, std::size_t, std::size_t,
-            std::size_t, typename>
+  template <std::size_t, std::size_t, std::size_t, std::size_t, std::size_t, typename>
   friend class PeSemanticBatchOwner;
 
-  explicit CommittedPendingChunkLease(PeWireObjectRef object) noexcept
-      : object_(object) {}
+  explicit CommittedPendingChunkLease(PeWireObjectRef object) noexcept : object_(object) {}
 
   PeWireObjectRef object_{};
 };
 
 template <std::uint32_t Kind>
-constexpr PeLocalObjectIdentity localIdentity(
-    const PeLocalObjectRef<Kind>& object) noexcept {
+constexpr PeLocalObjectIdentity localIdentity(const PeLocalObjectRef<Kind>& object) noexcept {
   return PeLocalObjectIdentity{.kind = Kind, .object = object.object};
 }
 
@@ -236,8 +220,8 @@ constexpr Ref qualifyLocalRef(const PeWireObjectRef& object) noexcept {
   return out;
 }
 
-#define DXMT9_PE_PIN_LOCAL_REF(Type)                      \
-  static_assert(sizeof(Type) == sizeof(PeWireObjectRef)); \
+#define DXMT9_PE_PIN_LOCAL_REF(Type)                        \
+  static_assert(sizeof(Type) == sizeof(PeWireObjectRef));   \
   static_assert(alignof(Type) == alignof(PeWireObjectRef)); \
   static_assert(std::is_trivially_copyable_v<Type>)
 
@@ -254,16 +238,16 @@ void noteWireIdentityGetterCall() noexcept;
 std::uint64_t wireIdentityGetterCallCount() noexcept;
 
 template <typename Object, typename Getter>
-bool cacheWireObjectRef(Object* object, std::uint32_t expectedKind,
-                        Getter&& getter, PeWireObjectRef& out) {
+bool cacheWireObjectRef(Object* object, std::uint32_t expectedKind, Getter&& getter,
+                        PeWireObjectRef& out) {
   out = {};
   if (!object) {
     return false;
   }
   noteWireIdentityGetterCall();
   D9CWireObjectIdentity identity{};
-  if (getter(object, &identity) < 0 || identity.kind != expectedKind ||
-      identity.generation == 0u || identity.objectId == 0u) {
+  if (getter(object, &identity) < 0 || identity.kind != expectedKind || identity.generation == 0u ||
+      identity.objectId == 0u) {
     return false;
   }
   out.identity = identity;
@@ -284,8 +268,8 @@ bool cacheWireObjectRef(Object* object, Getter&& getter, Ref& out) {
   }
   noteWireIdentityGetterCall();
   D9CWireObjectIdentity identity{};
-  if (getter(object, &identity) < 0 || identity.kind != Ref::kind ||
-      identity.generation == 0u || identity.objectId == 0u) {
+  if (getter(object, &identity) < 0 || identity.kind != Ref::kind || identity.generation == 0u ||
+      identity.objectId == 0u) {
     return false;
   }
   out.identity = identity;
@@ -328,24 +312,19 @@ struct ExactCommandChunkLayoutPlan {
     };
     const std::uint64_t recordEnd =
         static_cast<std::uint64_t>(recordTableOffset) +
-        static_cast<std::uint64_t>(recordCount) *
-            D9C_COMMAND_CHUNK_WIRE_RECORD_HEADER_SIZE;
+        static_cast<std::uint64_t>(recordCount) * D9C_COMMAND_CHUNK_WIRE_RECORD_HEADER_SIZE;
     std::uint64_t expectedHandleTableOffset = 0u;
     const std::uint64_t handleEnd =
         static_cast<std::uint64_t>(handleTableOffset) +
-        static_cast<std::uint64_t>(handleCount) *
-            D9C_COMMAND_CHUNK_WIRE_HANDLE_ENTRY_SIZE;
+        static_cast<std::uint64_t>(handleCount) * D9C_COMMAND_CHUNK_WIRE_HANDLE_ENTRY_SIZE;
     std::uint64_t expectedPayloadArenaOffset = 0u;
     return totalBytes >= D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE &&
            recordTableOffset == D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE &&
-           alignUp(recordEnd, alignof(D9CCommandChunkWireHandleEntry),
-                   expectedHandleTableOffset) &&
+           alignUp(recordEnd, alignof(D9CCommandChunkWireHandleEntry), expectedHandleTableOffset) &&
            expectedHandleTableOffset == handleTableOffset &&
-           alignUp(handleEnd, alignof(std::uint32_t),
-                   expectedPayloadArenaOffset) &&
+           alignUp(handleEnd, alignof(std::uint32_t), expectedPayloadArenaOffset) &&
            expectedPayloadArenaOffset == payloadArenaOffset &&
-           static_cast<std::uint64_t>(payloadArenaOffset) + payloadBytes ==
-               totalBytes;
+           static_cast<std::uint64_t>(payloadArenaOffset) + payloadBytes == totalBytes;
   }
 };
 
@@ -353,17 +332,12 @@ static_assert(sizeof(ExactCommandChunkLayoutPlan) == 28u);
 static_assert(alignof(ExactCommandChunkLayoutPlan) == 4u);
 static_assert(std::is_trivially_copyable_v<ExactCommandChunkLayoutPlan>);
 
-[[nodiscard]] constexpr ExactCommandChunkLayoutPlan
-planExactCommandChunkLayout(std::uint32_t recordCount,
-                            std::uint32_t handleCount,
-                            std::uint32_t payloadBytes) noexcept {
-  constexpr std::uint64_t kLimit =
-      std::numeric_limits<std::uint32_t>::max();
-  const std::uint64_t recordTableOffset =
-      D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE;
-  const std::uint64_t recordEnd =
-      recordTableOffset + static_cast<std::uint64_t>(recordCount) *
-                              D9C_COMMAND_CHUNK_WIRE_RECORD_HEADER_SIZE;
+[[nodiscard]] constexpr ExactCommandChunkLayoutPlan planExactCommandChunkLayout(
+    std::uint32_t recordCount, std::uint32_t handleCount, std::uint32_t payloadBytes) noexcept {
+  constexpr std::uint64_t kLimit = std::numeric_limits<std::uint32_t>::max();
+  const std::uint64_t recordTableOffset = D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE;
+  const std::uint64_t recordEnd = recordTableOffset + static_cast<std::uint64_t>(recordCount) *
+                                                          D9C_COMMAND_CHUNK_WIRE_RECORD_HEADER_SIZE;
   const auto alignUp = [](std::uint64_t value, std::uint64_t alignment,
                           std::uint64_t& result) constexpr noexcept {
     if (alignment == 0u) {
@@ -378,20 +352,17 @@ planExactCommandChunkLayout(std::uint32_t recordCount,
     return true;
   };
   std::uint64_t handleTableOffset = 0u;
-  if (!alignUp(recordEnd, alignof(D9CCommandChunkWireHandleEntry),
-               handleTableOffset)) {
+  if (!alignUp(recordEnd, alignof(D9CCommandChunkWireHandleEntry), handleTableOffset)) {
     return {};
   }
-  const std::uint64_t handleEnd =
-      handleTableOffset + static_cast<std::uint64_t>(handleCount) *
-                              D9C_COMMAND_CHUNK_WIRE_HANDLE_ENTRY_SIZE;
+  const std::uint64_t handleEnd = handleTableOffset + static_cast<std::uint64_t>(handleCount) *
+                                                          D9C_COMMAND_CHUNK_WIRE_HANDLE_ENTRY_SIZE;
   std::uint64_t payloadArenaOffset = 0u;
   if (!alignUp(handleEnd, alignof(std::uint32_t), payloadArenaOffset)) {
     return {};
   }
   const std::uint64_t totalBytes = payloadArenaOffset + payloadBytes;
-  if (handleTableOffset > kLimit || payloadArenaOffset > kLimit ||
-      totalBytes > kLimit) {
+  if (handleTableOffset > kLimit || payloadArenaOffset > kLimit || totalBytes > kLimit) {
     return {};
   }
   return ExactCommandChunkLayoutPlan{
@@ -406,29 +377,27 @@ planExactCommandChunkLayout(std::uint32_t recordCount,
 }
 
 static_assert(planExactCommandChunkLayout(2u, 3u, 40u).valid());
-static_assert(planExactCommandChunkLayout(2u, 3u, 40u).handleTableOffset ==
-              112u);
+static_assert(planExactCommandChunkLayout(2u, 3u, 40u).handleTableOffset == 112u);
 static_assert(planExactCommandChunkLayout(2u, 3u, 40u).handleTableOffset %
                   alignof(D9CCommandChunkWireHandleEntry) ==
               0u);
-static_assert(planExactCommandChunkLayout(2u, 3u, 40u).payloadArenaOffset ==
-              160u);
+static_assert(planExactCommandChunkLayout(2u, 3u, 40u).payloadArenaOffset == 160u);
 static_assert(planExactCommandChunkLayout(2u, 3u, 40u).payloadArenaOffset %
                   alignof(std::uint32_t) ==
               0u);
 static_assert(planExactCommandChunkLayout(2u, 3u, 40u).totalBytes == 200u);
 static_assert(!ExactCommandChunkLayoutPlan{
-                   .recordCount = 2u,
-                   .handleCount = 3u,
-                   .payloadBytes = 40u,
-                   .recordTableOffset = 48u,
-                   .handleTableOffset = 113u,
-                   .payloadArenaOffset = 161u,
-                   .totalBytes = 201u,
-               }.valid());
-static_assert(!planExactCommandChunkLayout(
-                   std::numeric_limits<std::uint32_t>::max(), 0u, 0u)
+    .recordCount = 2u,
+    .handleCount = 3u,
+    .payloadBytes = 40u,
+    .recordTableOffset = 48u,
+    .handleTableOffset = 113u,
+    .payloadArenaOffset = 161u,
+    .totalBytes = 201u,
+}
                    .valid());
+static_assert(
+    !planExactCommandChunkLayout(std::numeric_limits<std::uint32_t>::max(), 0u, 0u).valid());
 
 struct SealedCommandChunk {
   std::span<const std::byte> blob{};
@@ -450,26 +419,22 @@ struct SegmentedCommandChunk {
   std::uint32_t wireBytes = 0u;
 
   bool valid() const noexcept {
-    const auto expectedRecordBytes = static_cast<std::uint64_t>(
-        transport.header.recordCount) *
-        sizeof(D9CCommandChunkWireRecordHeader);
-    const auto expectedHandleBytes = static_cast<std::uint64_t>(
-        transport.header.handleCount) * sizeof(D9CCommandChunkWireHandleEntry);
-    const auto roleValid = [](D9CWireHandle role,
-                              std::uint32_t bytes) noexcept {
+    const auto expectedRecordBytes = static_cast<std::uint64_t>(transport.header.recordCount) *
+                                     sizeof(D9CCommandChunkWireRecordHeader);
+    const auto expectedHandleBytes = static_cast<std::uint64_t>(transport.header.handleCount) *
+                                     sizeof(D9CCommandChunkWireHandleEntry);
+    const auto roleValid = [](D9CWireHandle role, std::uint32_t bytes) noexcept {
       return (bytes == 0u) == (d9cWireHandleValue(role) == 0u);
     };
     return transport.header.version == D9C_COMMAND_CHUNK_WIRE_VERSION &&
            transport.header.recordCount != 0u &&
-           transport.header.recordTableOffset ==
-               D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE &&
+           transport.header.recordTableOffset == D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE &&
            expectedRecordBytes == transport.recordBytes &&
            expectedHandleBytes == transport.handleBytes &&
            transport.payloadBytes == transport.header.payloadArenaSize &&
            roleValid(transport.records, transport.recordBytes) &&
            roleValid(transport.handles, transport.handleBytes) &&
-           roleValid(transport.payload, transport.payloadBytes) &&
-           wireBytes != 0u;
+           roleValid(transport.payload, transport.payloadBytes) && wireBytes != 0u;
   }
 };
 
@@ -494,9 +459,8 @@ struct PeCommittedRecordSemanticView {
 // builder-local construction-bound token would be incorrect under
 // `D3DCREATE_MULTITHREADED` rather than merely duplicated.
 class CommandChunkBuilder {
- public:
-  explicit CommandChunkBuilder(
-      const CommandChunkBuilderCapacities& capacities = {});
+public:
+  explicit CommandChunkBuilder(const CommandChunkBuilderCapacities& capacities = {});
   // Internal exact-count primitive. Production uses the in-place preparation
   // below for complete singleton transactions; general multi-record recording
   // still lacks a replayable whole-batch owner for this constructor's plan.
@@ -513,8 +477,7 @@ class CommandChunkBuilder {
   // their crossing multiplicity remain identical to the legacy chunk lane.
   // Allocation is transactional: on failure the builder remains an empty
   // legacy builder and the caller may use its typed fallback.
-  bool prepareExactFinalLayout(
-      const ExactCommandChunkLayoutPlan& plan) noexcept;
+  bool prepareExactFinalLayout(const ExactCommandChunkLayoutPlan& plan) noexcept;
 
   // Returns a successfully committed/reset exact transaction to the legacy
   // staging lane. Entered bridge failures keep their sealed exact bytes and
@@ -522,33 +485,28 @@ class CommandChunkBuilder {
   bool returnToMutableLayout() noexcept;
 
   template <typename T>
-  bool appendPayloadValue(const T& value,
-                          std::uint32_t* recordRelativeOffset = nullptr) {
+  bool appendPayloadValue(const T& value, std::uint32_t* recordRelativeOffset = nullptr) {
     static_assert(isWireSafePayloadValue<T>,
-                  "appendPayloadValue requires a standard-layout, trivially-copyable, pointer-free wire value");
+                  "appendPayloadValue requires a standard-layout, trivially-copyable, pointer-free "
+                  "wire value");
     return appendPayload(
-        std::span<const std::byte>(
-            reinterpret_cast<const std::byte*>(&value), sizeof(value)),
+        std::span<const std::byte>(reinterpret_cast<const std::byte*>(&value), sizeof(value)),
         alignof(T), recordRelativeOffset);
   }
 
   template <typename T>
     requires isWireSafeSectionPayload<T>
-  bool appendSectionPayload(
-      std::uint16_t kind, std::span<const T> values,
-      std::uint32_t* recordRelativeOffset = nullptr) noexcept {
+  bool appendSectionPayload(std::uint16_t kind, std::span<const T> values,
+                            std::uint32_t* recordRelativeOffset = nullptr) noexcept {
     const auto* rule = sectionRule(kind);
     const auto* activeRule = active_.active ? recordRule(active_.type) : nullptr;
-    if (!rule || !activeRule ||
-        (activeRule->ruleFlags & RecordRuleSparseState) == 0u ||
-        kind != ApprovedWireSectionPayload<std::remove_cv_t<T>>::kind ||
-        values.empty() || values.size() > rule->maxCount ||
-        sizeof(T) != rule->elementSize ||
+    if (!rule || !activeRule || (activeRule->ruleFlags & RecordRuleSparseState) == 0u ||
+        kind != ApprovedWireSectionPayload<std::remove_cv_t<T>>::kind || values.empty() ||
+        values.size() > rule->maxCount || sizeof(T) != rule->elementSize ||
         values.size() > std::numeric_limits<std::uint32_t>::max()) {
       return failActiveRecord();
     }
-    return appendPayload(std::as_bytes(values), rule->payloadAlignment,
-                         recordRelativeOffset);
+    return appendPayload(std::as_bytes(values), rule->payloadAlignment, recordRelativeOffset);
   }
 
   // Materializes a typed section directly into its final record payload.
@@ -559,17 +517,14 @@ class CommandChunkBuilder {
   // borrowed pointer, while removing the former section-sized staging array.
   template <typename T, typename Generate>
     requires isWireSafeSectionPayload<T> &&
-        std::is_nothrow_invocable_r_v<bool, Generate&, std::size_t, T&>
-  bool appendGeneratedSectionPayload(
-      std::uint16_t kind, std::size_t count, Generate&& generate,
-      std::uint32_t* recordRelativeOffset = nullptr) noexcept {
+             std::is_nothrow_invocable_r_v<bool, Generate&, std::size_t, T&>
+  bool appendGeneratedSectionPayload(std::uint16_t kind, std::size_t count, Generate&& generate,
+                                     std::uint32_t* recordRelativeOffset = nullptr) noexcept {
     const auto* rule = sectionRule(kind);
     const auto* activeRule = active_.active ? recordRule(active_.type) : nullptr;
-    if (!rule || !activeRule ||
-        (activeRule->ruleFlags & RecordRuleSparseState) == 0u ||
-        kind != ApprovedWireSectionPayload<std::remove_cv_t<T>>::kind ||
-        count == 0u || count > rule->maxCount ||
-        sizeof(T) != rule->elementSize ||
+    if (!rule || !activeRule || (activeRule->ruleFlags & RecordRuleSparseState) == 0u ||
+        kind != ApprovedWireSectionPayload<std::remove_cv_t<T>>::kind || count == 0u ||
+        count > rule->maxCount || sizeof(T) != rule->elementSize ||
         count > std::numeric_limits<std::uint32_t>::max() ||
         count > std::numeric_limits<std::size_t>::max() / sizeof(T)) {
       return failActiveRecord();
@@ -587,8 +542,7 @@ class CommandChunkBuilder {
       // Re-derive the address after the callback. Binding generators may
       // append handles and retain wrappers, but the final payload is named by
       // offset rather than by a pointer borrowed across that work.
-      const std::size_t relative =
-          static_cast<std::size_t>(offset) + i * sizeof(T);
+      const std::size_t relative = static_cast<std::size_t>(offset) + i * sizeof(T);
       if (!writeReservedPayloadValue(relative, value)) {
         return failActiveRecord();
       }
@@ -605,16 +559,13 @@ class CommandChunkBuilder {
   // retention. Rejection rolls the complete active-record checkpoint back.
   template <typename T, typename Visit>
     requires isWireSafeSectionPayload<T>
-  bool appendVisitedSectionPayload(
-      std::uint16_t kind, std::size_t count, Visit&& visit,
-      std::uint32_t* recordRelativeOffset = nullptr) noexcept {
+  bool appendVisitedSectionPayload(std::uint16_t kind, std::size_t count, Visit&& visit,
+                                   std::uint32_t* recordRelativeOffset = nullptr) noexcept {
     const auto* rule = sectionRule(kind);
     const auto* activeRule = active_.active ? recordRule(active_.type) : nullptr;
-    if (!rule || !activeRule ||
-        (activeRule->ruleFlags & RecordRuleSparseState) == 0u ||
-        kind != ApprovedWireSectionPayload<std::remove_cv_t<T>>::kind ||
-        count == 0u || count > rule->maxCount ||
-        sizeof(T) != rule->elementSize ||
+    if (!rule || !activeRule || (activeRule->ruleFlags & RecordRuleSparseState) == 0u ||
+        kind != ApprovedWireSectionPayload<std::remove_cv_t<T>>::kind || count == 0u ||
+        count > rule->maxCount || sizeof(T) != rule->elementSize ||
         count > std::numeric_limits<std::uint32_t>::max() ||
         count > std::numeric_limits<std::size_t>::max() / sizeof(T)) {
       return failActiveRecord();
@@ -629,16 +580,14 @@ class CommandChunkBuilder {
       if (emitted >= count) {
         return false;
       }
-      const std::size_t relative =
-          static_cast<std::size_t>(offset) + emitted * sizeof(T);
+      const std::size_t relative = static_cast<std::size_t>(offset) + emitted * sizeof(T);
       if (!writeReservedPayloadValue(relative, value)) {
         return false;
       }
       ++emitted;
       return true;
     };
-    static_assert(std::is_nothrow_invocable_r_v<
-                      bool, Visit&, const decltype(emit)&>,
+    static_assert(std::is_nothrow_invocable_r_v<bool, Visit&, const decltype(emit)&>,
                   "visited section producers must be noexcept");
     if (!visit(emit) || emitted != count) {
       return failActiveRecord();
@@ -649,24 +598,19 @@ class CommandChunkBuilder {
     return true;
   }
 
-  bool appendConstantSectionPayload(
-      std::uint16_t kind, std::uint32_t startRegister,
-      std::uint32_t registerCount, std::span<const std::byte> registerBytes,
-      std::uint32_t* recordRelativeOffset = nullptr) noexcept;
-  bool appendUpDataSectionPayload(
-      std::uint16_t kind, std::span<const std::byte> bytes,
-      std::uint32_t* recordRelativeOffset = nullptr) noexcept;
-  bool appendSectionTable(
-      std::span<const D9CCommandChunkWireSectionDesc> sections) noexcept;
-  bool overwriteSectionTable(
-      std::uint32_t recordRelativeOffset,
-      std::span<const D9CCommandChunkWireSectionDesc> sections) noexcept;
-  bool appendConstantRecordTail(
-      std::uint32_t registerCount,
-      std::span<const std::byte> registerBytes) noexcept;
+  bool appendConstantSectionPayload(std::uint16_t kind, std::uint32_t startRegister,
+                                    std::uint32_t registerCount,
+                                    std::span<const std::byte> registerBytes,
+                                    std::uint32_t* recordRelativeOffset = nullptr) noexcept;
+  bool appendUpDataSectionPayload(std::uint16_t kind, std::span<const std::byte> bytes,
+                                  std::uint32_t* recordRelativeOffset = nullptr) noexcept;
+  bool appendSectionTable(std::span<const D9CCommandChunkWireSectionDesc> sections) noexcept;
+  bool overwriteSectionTable(std::uint32_t recordRelativeOffset,
+                             std::span<const D9CCommandChunkWireSectionDesc> sections) noexcept;
+  bool appendConstantRecordTail(std::uint32_t registerCount,
+                                std::span<const std::byte> registerBytes) noexcept;
   bool appendClearRectTail(std::span<const D9CRect> rects) noexcept;
-  bool appendHandle(const PeWireObjectRef& object,
-                    std::uint32_t expectedKind,
+  bool appendHandle(const PeWireObjectRef& object, std::uint32_t expectedKind,
                     std::uint32_t& absoluteIndex) noexcept;
   bool commitRecord() noexcept;
   void rollbackRecord() noexcept;
@@ -676,9 +620,8 @@ class CommandChunkBuilder {
   // Unlike seal(), this performs no table/payload relocation and no final
   // allocation: records_, handles_, and payload_ become immutable until the
   // next reset, and the bridge receives them as the three fixed roles.
-  SegmentedCommandChunk sealSegmented(
-      std::uint64_t renderTapeCaptureToken = 0u,
-      std::uint64_t renderTapeEventOrdinal = 0u) noexcept;
+  SegmentedCommandChunk sealSegmented(std::uint64_t renderTapeCaptureToken = 0u,
+                                      std::uint64_t renderTapeEventOrdinal = 0u) noexcept;
   // Chunk boundary after a successful commit: keeps recently-named wrapper
   // pins warm across the boundary (see D3D9PePendingCommandRetainer).
   void reset() noexcept;
@@ -699,9 +642,7 @@ class CommandChunkBuilder {
   std::size_t retainedObjectCount() const noexcept { return retainer_.size(); }
   // Unique local ordinal of the most recently committed record. This is PE
   // bookkeeping only; it never enters the D9C wire ABI.
-  std::uint64_t lastCommittedRecordOrdinal() const noexcept {
-    return lastCommittedRecordOrdinal_;
-  }
+  std::uint64_t lastCommittedRecordOrdinal() const noexcept { return lastCommittedRecordOrdinal_; }
   // The active ordinal is assigned by beginRecord() before emission. Emitters
   // must bind semantic witnesses to this record, not to the prior commit.
   std::uint64_t activeRecordOrdinal() const noexcept {
@@ -712,8 +653,7 @@ class CommandChunkBuilder {
   // The span is synchronous and const; it never exposes mutable builder
   // storage or survives a later append/seal/reset.
   template <typename Visit>
-    requires std::is_nothrow_invocable_r_v<
-        bool, Visit&, const PeCommittedRecordSemanticView&>
+    requires std::is_nothrow_invocable_r_v<bool, Visit&, const PeCommittedRecordSemanticView&>
   bool visitLastCommittedRecord(Visit&& visit) const noexcept {
     const auto count = recordCount();
     if (count == 0u || lastCommittedRecordOrdinal_ == 0u) return false;
@@ -733,8 +673,8 @@ class CommandChunkBuilder {
     for (std::uint32_t index = 0u; index < record.handleCount; ++index) {
       D9CCommandChunkWireHandleEntry handle{};
       if (!readHandleEntry(record.firstHandle + index, handle) ||
-          handle.kind > D9C_CHUNK_HANDLE_KIND_QUERY ||
-          handle.generation == 0u || handle.objectId == 0u) {
+          handle.kind > D9C_CHUNK_HANDLE_KIND_QUERY || handle.generation == 0u ||
+          handle.objectId == 0u) {
         handlesValid = false;
         break;
       }
@@ -742,29 +682,25 @@ class CommandChunkBuilder {
     return visit(PeCommittedRecordSemanticView{
         .record = record,
         .recordOrdinal = lastCommittedRecordOrdinal_,
-        .exactPayload = std::span<const std::byte>(
-            data + record.payloadOffset, record.payloadSize),
+        .exactPayload = std::span<const std::byte>(data + record.payloadOffset, record.payloadSize),
         .exactHandleIdentitiesValid = handlesValid,
     });
   }
 
   template <typename Visit>
-    requires std::is_nothrow_invocable_r_v<
-        bool, Visit&, std::uint32_t,
-        const D9CCommandChunkWireHandleEntry&>
+    requires std::is_nothrow_invocable_r_v<bool, Visit&, std::uint32_t,
+                                           const D9CCommandChunkWireHandleEntry&>
   bool visitLastCommittedRecordHandles(Visit&& visit) const noexcept {
     const auto count = recordCount();
     if (count == 0u || lastCommittedRecordOrdinal_ == 0u) return false;
     D9CCommandChunkWireRecordHeader record{};
-    if (!readRecordEntry(count - 1u, record) ||
-        record.firstHandle > handleCount() ||
+    if (!readRecordEntry(count - 1u, record) || record.firstHandle > handleCount() ||
         record.handleCount > handleCount() - record.firstHandle) {
       return false;
     }
     for (std::uint32_t index = 0u; index < record.handleCount; ++index) {
       D9CCommandChunkWireHandleEntry handle{};
-      if (!readHandleEntry(record.firstHandle + index, handle) ||
-          !visit(index, handle)) {
+      if (!readHandleEntry(record.firstHandle + index, handle) || !visit(index, handle)) {
         return false;
       }
     }
@@ -778,30 +714,23 @@ class CommandChunkBuilder {
   // logical pending lease; an active+committed identity can still do so from
   // its committed occurrence. The callback is invoked at most once.
   template <typename Visit>
-    requires std::is_nothrow_invocable_r_v<
-        bool, Visit&, const CommittedPendingChunkLease&>
+    requires std::is_nothrow_invocable_r_v<bool, Visit&, const CommittedPendingChunkLease&>
   bool visitCommittedPendingChunkLease(const PeWireObjectRef& expected,
                                        Visit&& visit) const noexcept {
-    if (!expected.object ||
-        expected.identity.kind > D9C_CHUNK_HANDLE_KIND_QUERY ||
-        expected.identity.generation == 0u ||
-        expected.identity.objectId == 0u) {
+    if (!expected.object || expected.identity.kind > D9C_CHUNK_HANDLE_KIND_QUERY ||
+        expected.identity.generation == 0u || expected.identity.objectId == 0u) {
       return false;
     }
-    const std::size_t committedCount = active_.active
-        ? active_.handleCheckpoint : handleCount();
-    if (committedCount > handleCount() ||
-        committedCount > handleObjects_.size()) {
+    const std::size_t committedCount = active_.active ? active_.handleCheckpoint : handleCount();
+    if (committedCount > handleCount() || committedCount > handleObjects_.size()) {
       return false;
     }
     for (std::size_t i = 0u; i < committedCount; ++i) {
       D9CCommandChunkWireHandleEntry wire{};
       const auto& local = handleObjects_[i];
-      if (!readHandleEntry(i, wire) ||
-          wire.kind != expected.identity.kind ||
+      if (!readHandleEntry(i, wire) || wire.kind != expected.identity.kind ||
           wire.generation != expected.identity.generation ||
-          wire.objectId != expected.identity.objectId ||
-          local.kind != expected.identity.kind ||
+          wire.objectId != expected.identity.objectId || local.kind != expected.identity.kind ||
           local.object != expected.object) {
         continue;
       }
@@ -818,108 +747,79 @@ class CommandChunkBuilder {
   // wire handles are intentionally visited: the logical lifetime state owns
   // the exactly-once guard, while the builder remains the physical pin owner.
   template <typename Visit>
-    requires std::is_nothrow_invocable_v<
-        Visit&, const CommittedPendingChunkLease&>
+    requires std::is_nothrow_invocable_v<Visit&, const CommittedPendingChunkLease&>
   void visitCommittedPendingChunkLeases(Visit&& visit) const noexcept {
-    const std::size_t committedCount = active_.active
-        ? active_.handleCheckpoint : handleCount();
-    if (committedCount > handleCount() ||
-        committedCount > handleObjects_.size()) {
+    const std::size_t committedCount = active_.active ? active_.handleCheckpoint : handleCount();
+    if (committedCount > handleCount() || committedCount > handleObjects_.size()) {
       return;
     }
     for (std::size_t i = 0u; i < committedCount; ++i) {
       D9CCommandChunkWireHandleEntry wire{};
       const auto& local = handleObjects_[i];
-      if (!readHandleEntry(i, wire) || !local.object ||
-          wire.kind > D9C_CHUNK_HANDLE_KIND_QUERY ||
-          wire.generation == 0u || wire.objectId == 0u ||
-          wire.kind != local.kind) {
+      if (!readHandleEntry(i, wire) || !local.object || wire.kind > D9C_CHUNK_HANDLE_KIND_QUERY ||
+          wire.generation == 0u || wire.objectId == 0u || wire.kind != local.kind) {
         continue;
       }
       visit(CommittedPendingChunkLease(PeWireObjectRef{
-          .identity = D9CWireObjectIdentity{
-              .kind = wire.kind,
-              .generation = wire.generation,
-              .objectId = wire.objectId},
+          .identity =
+              D9CWireObjectIdentity{
+                  .kind = wire.kind, .generation = wire.generation, .objectId = wire.objectId},
           .object = local.object}));
     }
   }
 
-  const std::vector<D9CCommandChunkWireRecordHeader>& recordsForTest()
-      const noexcept {
+  const std::vector<D9CCommandChunkWireRecordHeader>& recordsForTest() const noexcept {
     return records_;
   }
-  const std::vector<D9CCommandChunkWireHandleEntry>& handlesForTest()
-      const noexcept {
+  const std::vector<D9CCommandChunkWireHandleEntry>& handlesForTest() const noexcept {
     return handles_;
   }
-  const std::vector<std::byte>& payloadForTest() const noexcept {
-    return payload_;
-  }
+  const std::vector<std::byte>& payloadForTest() const noexcept { return payload_; }
   // Native fixtures use these to pin the warm-storage contract across the
   // default exact singleton path. They expose allocation shape only; no
   // production recorder code relies on them.
-  std::size_t recordsCapacityForTest() const noexcept {
-    return records_.capacity();
-  }
-  std::size_t handlesCapacityForTest() const noexcept {
-    return handles_.capacity();
-  }
-  std::size_t handleObjectsCapacityForTest() const noexcept {
-    return handleObjects_.capacity();
-  }
-  std::size_t payloadCapacityForTest() const noexcept {
-    return payload_.capacity();
-  }
-  std::size_t sealedBlobCapacityForTest() const noexcept {
-    return sealedBlob_.capacity();
-  }
+  std::size_t recordsCapacityForTest() const noexcept { return records_.capacity(); }
+  std::size_t handlesCapacityForTest() const noexcept { return handles_.capacity(); }
+  std::size_t handleObjectsCapacityForTest() const noexcept { return handleObjects_.capacity(); }
+  std::size_t payloadCapacityForTest() const noexcept { return payload_.capacity(); }
+  std::size_t sealedBlobCapacityForTest() const noexcept { return sealedBlob_.capacity(); }
 
- private:
+private:
   template <typename T>
-  bool readActivePayloadValue(std::uint32_t recordRelativeOffset,
-                              T& value) const noexcept {
+  bool readActivePayloadValue(std::uint32_t recordRelativeOffset, T& value) const noexcept {
     static_assert(std::is_trivially_copyable_v<T>);
     const auto payloadSize = currentPayloadBytes();
-    if (!active_.active || sealed_ ||
-        active_.payloadStart > payloadSize ||
+    if (!active_.active || sealed_ || active_.payloadStart > payloadSize ||
         recordRelativeOffset > payloadSize - active_.payloadStart ||
-        sizeof(T) > payloadSize - active_.payloadStart -
-                        recordRelativeOffset) {
+        sizeof(T) > payloadSize - active_.payloadStart - recordRelativeOffset) {
       return false;
     }
     const auto* data = payloadData();
     if (!data) {
       return false;
     }
-    std::memcpy(&value, data + active_.payloadStart + recordRelativeOffset,
-                sizeof(T));
+    std::memcpy(&value, data + active_.payloadStart + recordRelativeOffset, sizeof(T));
     return true;
   }
 
   template <typename T>
-  bool writeReservedPayloadValue(std::size_t recordRelativeOffset,
-                                 const T& value) noexcept {
+  bool writeReservedPayloadValue(std::size_t recordRelativeOffset, const T& value) noexcept {
     static_assert(std::is_trivially_copyable_v<T>);
     const auto payloadSize = currentPayloadBytes();
-    if (!active_.active || sealed_ ||
-        active_.payloadStart > payloadSize ||
+    if (!active_.active || sealed_ || active_.payloadStart > payloadSize ||
         recordRelativeOffset > payloadSize - active_.payloadStart ||
-        sizeof(T) > payloadSize - active_.payloadStart -
-                        recordRelativeOffset) {
+        sizeof(T) > payloadSize - active_.payloadStart - recordRelativeOffset) {
       return false;
     }
     auto* data = payloadData();
     if (!data) {
       return false;
     }
-    std::memcpy(data + active_.payloadStart + recordRelativeOffset, &value,
-                sizeof(T));
+    std::memcpy(data + active_.payloadStart + recordRelativeOffset, &value, sizeof(T));
     return true;
   }
 
-  bool appendPayload(std::span<const std::byte> bytes,
-                     std::uint32_t alignment = 1u,
+  bool appendPayload(std::span<const std::byte> bytes, std::uint32_t alignment = 1u,
                      std::uint32_t* recordRelativeOffset = nullptr) noexcept;
   bool reservePayload(std::size_t byteCount, std::uint32_t alignment,
                       std::uint32_t* recordRelativeOffset) noexcept;
@@ -933,18 +833,12 @@ class CommandChunkBuilder {
   const std::byte* payloadData() const noexcept;
   bool setExactCounts(std::size_t recordCount, std::size_t handleCount,
                       std::size_t payloadBytes) noexcept;
-  bool readHandleEntry(
-      std::size_t index,
-      D9CCommandChunkWireHandleEntry& entry) const noexcept;
-  bool readRecordEntry(
-      std::size_t index,
-      D9CCommandChunkWireRecordHeader& entry) const noexcept;
-  bool writeExactRecordEntry(
-      std::size_t index,
-      const D9CCommandChunkWireRecordHeader& record) noexcept;
-  bool writeExactHandleEntry(
-      std::size_t index,
-      const D9CCommandChunkWireHandleEntry& handle) noexcept;
+  bool readHandleEntry(std::size_t index, D9CCommandChunkWireHandleEntry& entry) const noexcept;
+  bool readRecordEntry(std::size_t index, D9CCommandChunkWireRecordHeader& entry) const noexcept;
+  bool writeExactRecordEntry(std::size_t index,
+                             const D9CCommandChunkWireRecordHeader& record) noexcept;
+  bool writeExactHandleEntry(std::size_t index,
+                             const D9CCommandChunkWireHandleEntry& handle) noexcept;
   void resetExactStorage() noexcept;
 
   struct ActiveRecord {
@@ -995,8 +889,7 @@ class CommandChunkBuilder {
 
     void init(std::size_t handleCapacityHint) noexcept {
       std::size_t capacity = 64u;
-      const std::size_t target =
-          std::max<std::size_t>(handleCapacityHint * 2u, 64u);
+      const std::size_t target = std::max<std::size_t>(handleCapacityHint * 2u, 64u);
       while (capacity < target) {
         capacity <<= 1u;
       }
@@ -1153,15 +1046,13 @@ class CommandChunkBuilder {
     std::size_t occupied = 0u;
     bool overflowed = false;
 
-    static std::size_t hashIdentity(
-        const D9CWireObjectIdentity& identity) noexcept {
+    static std::size_t hashIdentity(const D9CWireObjectIdentity& identity) noexcept {
       // Plain multiplicative mix over the three identity fields; this table
       // is chunk-local and never persisted, so no cross-process stability
       // requirement applies, only in-memory distribution.
       std::uint64_t h = identity.objectId;
       h ^= static_cast<std::uint64_t>(identity.kind) * 0x9e3779b97f4a7c15ull;
-      h ^= static_cast<std::uint64_t>(identity.generation) *
-           0xc2b2ae3d27d4eb4full;
+      h ^= static_cast<std::uint64_t>(identity.generation) * 0xc2b2ae3d27d4eb4full;
       h ^= h >> 33u;
       h *= 0xff51afd7ed558ccdull;
       h ^= h >> 33u;
@@ -1170,8 +1061,7 @@ class CommandChunkBuilder {
 
     void init(std::size_t handleCapacityHint) noexcept {
       std::size_t capacity = 64u;
-      const std::size_t target =
-          std::max<std::size_t>(handleCapacityHint * 2u, 64u);
+      const std::size_t target = std::max<std::size_t>(handleCapacityHint * 2u, 64u);
       while (capacity < target) {
         capacity <<= 1u;
       }
@@ -1197,9 +1087,8 @@ class CommandChunkBuilder {
     //    fresh insert belongs in (either genuinely empty, or holding a
     //    stale-ordinal entry for the same identity that is safe to
     //    overwrite in place).
-    Lookup findForRecord(const D9CWireObjectIdentity& identity,
-                         std::uint64_t recordOrdinal, Slot** insertAt,
-                         std::uint32_t* outIndex, void** outObject) noexcept {
+    Lookup findForRecord(const D9CWireObjectIdentity& identity, std::uint64_t recordOrdinal,
+                         Slot** insertAt, std::uint32_t* outIndex, void** outObject) noexcept {
       if (insertAt) {
         *insertAt = nullptr;
       }
@@ -1246,9 +1135,8 @@ class CommandChunkBuilder {
       return Lookup::kOverflowed;
     }
 
-    void insert(Slot& slot, const D9CWireObjectIdentity& identity,
-               std::uint64_t recordOrdinal, std::uint32_t handleIndex,
-               void* object) noexcept {
+    void insert(Slot& slot, const D9CWireObjectIdentity& identity, std::uint64_t recordOrdinal,
+                std::uint32_t handleIndex, void* object) noexcept {
       const bool wasUsed = slot.used;
       slot.used = true;
       slot.kind = identity.kind;
@@ -1264,8 +1152,7 @@ class CommandChunkBuilder {
   };
 
   bool failActiveRecord() noexcept;
-  bool appendNewHandleEntry(const PeWireObjectRef& object,
-                            std::uint32_t& absoluteIndex) noexcept;
+  bool appendNewHandleEntry(const PeWireObjectRef& object, std::uint32_t& absoluteIndex) noexcept;
 
   std::vector<D9CCommandChunkWireRecordHeader> records_;
   std::vector<D9CCommandChunkWireHandleEntry> handles_;
@@ -1312,20 +1199,13 @@ struct SparseStateInput {
   // PendingDelta tokens.
   bool fullSnapshot = false;
   std::span<const D9CCommandChunkWireRenderState> renderStates{};
-  std::span<const SparseBindingInput<
-      D9CCommandChunkWireTextureBinding>> textures{};
-  std::span<const SparseBindingInput<
-      D9CCommandChunkWireStreamBinding>> streams{};
-  std::span<const SparseBindingInput<
-      D9CCommandChunkWireShaderBinding>> shaders{};
-  std::span<const SparseBindingInput<
-      D9CCommandChunkWireVertexInput>> vertexInputs{};
-  std::span<const SparseBindingInput<
-      D9CCommandChunkWireIndexBinding>> indexBuffers{};
-  std::span<const SparseBindingInput<
-      D9CCommandChunkWireRenderTargetBinding>> renderTargets{};
-  std::span<const SparseBindingInput<
-      D9CCommandChunkWireDepthStencilBinding>> depthStencils{};
+  std::span<const SparseBindingInput<D9CCommandChunkWireTextureBinding>> textures{};
+  std::span<const SparseBindingInput<D9CCommandChunkWireStreamBinding>> streams{};
+  std::span<const SparseBindingInput<D9CCommandChunkWireShaderBinding>> shaders{};
+  std::span<const SparseBindingInput<D9CCommandChunkWireVertexInput>> vertexInputs{};
+  std::span<const SparseBindingInput<D9CCommandChunkWireIndexBinding>> indexBuffers{};
+  std::span<const SparseBindingInput<D9CCommandChunkWireRenderTargetBinding>> renderTargets{};
+  std::span<const SparseBindingInput<D9CCommandChunkWireDepthStencilBinding>> depthStencils{};
   std::span<const D9CViewport> viewports{};
   std::span<const D9CRect> scissors{};
   std::span<const D9CMaterial> materials{};
@@ -1345,49 +1225,32 @@ struct SparseStateInput {
   std::span<const std::byte> upVertexData{};
 };
 
-bool appendSparseRecord(CommandChunkBuilder& builder,
-                          std::uint32_t type,
-                          D9CCommandChunkWireDrawHeader draw,
-                          const SparseStateInput& state) noexcept;
-bool appendApplyState(CommandChunkBuilder& builder,
-                        std::uint32_t flags,
-                        const SparseStateInput& state) noexcept;
+bool appendSparseRecord(CommandChunkBuilder& builder, std::uint32_t type,
+                        D9CCommandChunkWireDrawHeader draw, const SparseStateInput& state) noexcept;
+bool appendApplyState(CommandChunkBuilder& builder, std::uint32_t flags,
+                      const SparseStateInput& state) noexcept;
 
-bool appendSetConstants(
-    CommandChunkBuilder& builder, std::uint32_t type,
-    std::uint32_t startRegister, std::uint32_t registerCount,
-    std::span<const std::byte> registerBytes) noexcept;
-bool appendClear(CommandChunkBuilder& builder,
-                   D9CCommandChunkWireClear fixed,
-                   std::span<const D9CRect> rects) noexcept;
-bool appendPresent(CommandChunkBuilder& builder,
-                     D9CCommandChunkWirePresent fixed,
-                     const SurfaceRef& source) noexcept;
-bool appendStretchRect(CommandChunkBuilder& builder,
-                         D9CCommandChunkWireStretchRect fixed,
-                         const SurfaceRef& src,
-                         const SurfaceRef& dst) noexcept;
-bool appendColorFill(CommandChunkBuilder& builder,
-                       D9CCommandChunkWireColorFill fixed,
-                       const SurfaceRef& surface) noexcept;
-bool appendUpdateTexture(CommandChunkBuilder& builder,
-                           const TextureRef& src,
-                           const TextureRef& dst) noexcept;
-bool appendUpdateSurface(CommandChunkBuilder& builder,
-                           D9CCommandChunkWireUpdateSurface fixed,
-                           const SurfaceRef& src,
-                           const SurfaceRef& dst) noexcept;
-bool appendQueryIssue(CommandChunkBuilder& builder,
-                        std::uint32_t flags,
-                        const QueryRef& query) noexcept;
-bool appendReadback(CommandChunkBuilder& builder,
-                      const SurfaceRef& src,
-                      const SurfaceRef& dst) noexcept;
-bool appendReszDepthResolve(CommandChunkBuilder& builder,
-                            const SurfaceRef& msaaDepth,
+bool appendSetConstants(CommandChunkBuilder& builder, std::uint32_t type,
+                        std::uint32_t startRegister, std::uint32_t registerCount,
+                        std::span<const std::byte> registerBytes) noexcept;
+bool appendClear(CommandChunkBuilder& builder, D9CCommandChunkWireClear fixed,
+                 std::span<const D9CRect> rects) noexcept;
+bool appendPresent(CommandChunkBuilder& builder, D9CCommandChunkWirePresent fixed,
+                   const SurfaceRef& source) noexcept;
+bool appendStretchRect(CommandChunkBuilder& builder, D9CCommandChunkWireStretchRect fixed,
+                       const SurfaceRef& src, const SurfaceRef& dst) noexcept;
+bool appendColorFill(CommandChunkBuilder& builder, D9CCommandChunkWireColorFill fixed,
+                     const SurfaceRef& surface) noexcept;
+bool appendUpdateTexture(CommandChunkBuilder& builder, const TextureRef& src,
+                         const TextureRef& dst) noexcept;
+bool appendUpdateSurface(CommandChunkBuilder& builder, D9CCommandChunkWireUpdateSurface fixed,
+                         const SurfaceRef& src, const SurfaceRef& dst) noexcept;
+bool appendQueryIssue(CommandChunkBuilder& builder, std::uint32_t flags,
+                      const QueryRef& query) noexcept;
+bool appendReadback(CommandChunkBuilder& builder, const SurfaceRef& src,
+                    const SurfaceRef& dst) noexcept;
+bool appendReszDepthResolve(CommandChunkBuilder& builder, const SurfaceRef& msaaDepth,
                             const TextureRef& intzDest) noexcept;
-bool appendGenerateMipmaps(CommandChunkBuilder& builder,
-                           const TextureRef& texture) noexcept;
-
+bool appendGenerateMipmaps(CommandChunkBuilder& builder, const TextureRef& texture) noexcept;
 
 }  // namespace dxmt9::d3d9::pe

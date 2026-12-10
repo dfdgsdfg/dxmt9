@@ -91,10 +91,14 @@ ToolPaths parseTools(int argc, char** argv) {
   ToolPaths t;
   for (int i = 1; i + 1 < argc; i += 2) {
     const std::string_view k(argv[i]);
-    if (k == "--gate") t.gate = argv[i + 1];
-    else if (k == "--extractor") t.extractor = argv[i + 1];
-    else if (k == "--python") t.python = argv[i + 1];
-    else if (k == "--disasm") t.disasm = argv[i + 1];
+    if (k == "--gate")
+      t.gate = argv[i + 1];
+    else if (k == "--extractor")
+      t.extractor = argv[i + 1];
+    else if (k == "--python")
+      t.python = argv[i + 1];
+    else if (k == "--disasm")
+      t.disasm = argv[i + 1];
   }
   check(!t.gate.empty() && !t.extractor.empty() && !t.python.empty() && !t.disasm.empty(),
         "missing required --gate / --extractor / --python / --disasm args");
@@ -106,7 +110,8 @@ ToolPaths parseTools(int argc, char** argv) {
 int main(int argc, char** argv) {
   try {
     const ToolPaths tools = parseTools(argc, argv);
-    const fs::path tmpDir = fs::temp_directory_path() / ("dxmt9-batch-gate-selftest-" + std::to_string(getpid()));
+    const fs::path tmpDir =
+        fs::temp_directory_path() / ("dxmt9-batch-gate-selftest-" + std::to_string(getpid()));
     std::error_code ec;
     fs::remove_all(tmpDir, ec);
     fs::create_directories(tmpDir / "sub");
@@ -152,16 +157,17 @@ int main(int argc, char** argv) {
 
     // 2. PS SampleTex 2D + Cube + Volume
     const std::vector<u32> psSamplers = {
-        makeVersionToken(false, 3u, 0u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_INPUT, 0u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u, 2u), makeDst(kD3DSPR_SAMPLER, 0u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u, 3u), makeDst(kD3DSPR_SAMPLER, 1u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u, 4u), makeDst(kD3DSPR_SAMPLER, 2u),
-        makeInst(kD3DSIO_TEX, 3u), makeDst(kD3DSPR_TEMP, 0u), makeSrc(kD3DSPR_INPUT, 0u), makeSrc(kD3DSPR_SAMPLER, 0u),
-        makeInst(kD3DSIO_TEX, 3u), makeDst(kD3DSPR_TEMP, 1u), makeSrc(kD3DSPR_INPUT, 0u), makeSrc(kD3DSPR_SAMPLER, 1u),
-        makeInst(kD3DSIO_TEX, 3u), makeDst(kD3DSPR_TEMP, 2u), makeSrc(kD3DSPR_INPUT, 0u), makeSrc(kD3DSPR_SAMPLER, 2u),
-        makeInst(kD3DSIO_ADD, 3u), makeDst(kD3DSPR_TEMP, 0u), makeSrc(kD3DSPR_TEMP, 0u), makeSrc(kD3DSPR_TEMP, 1u),
-        makeInst(kD3DSIO_ADD, 3u), makeDst(kD3DSPR_COLOROUT, 0u), makeSrc(kD3DSPR_TEMP, 0u), makeSrc(kD3DSPR_TEMP, 2u),
+        makeVersionToken(false, 3u, 0u), makeInst(kD3DSIO_DCL, 2u),    makeDcl(5u, 0u),
+        makeDst(kD3DSPR_INPUT, 0u),      makeInst(kD3DSIO_DCL, 2u),    makeDcl(0u, 0u, 2u),
+        makeDst(kD3DSPR_SAMPLER, 0u),    makeInst(kD3DSIO_DCL, 2u),    makeDcl(0u, 0u, 3u),
+        makeDst(kD3DSPR_SAMPLER, 1u),    makeInst(kD3DSIO_DCL, 2u),    makeDcl(0u, 0u, 4u),
+        makeDst(kD3DSPR_SAMPLER, 2u),    makeInst(kD3DSIO_TEX, 3u),    makeDst(kD3DSPR_TEMP, 0u),
+        makeSrc(kD3DSPR_INPUT, 0u),      makeSrc(kD3DSPR_SAMPLER, 0u), makeInst(kD3DSIO_TEX, 3u),
+        makeDst(kD3DSPR_TEMP, 1u),       makeSrc(kD3DSPR_INPUT, 0u),   makeSrc(kD3DSPR_SAMPLER, 1u),
+        makeInst(kD3DSIO_TEX, 3u),       makeDst(kD3DSPR_TEMP, 2u),    makeSrc(kD3DSPR_INPUT, 0u),
+        makeSrc(kD3DSPR_SAMPLER, 2u),    makeInst(kD3DSIO_ADD, 3u),    makeDst(kD3DSPR_TEMP, 0u),
+        makeSrc(kD3DSPR_TEMP, 0u),       makeSrc(kD3DSPR_TEMP, 1u),    makeInst(kD3DSIO_ADD, 3u),
+        makeDst(kD3DSPR_COLOROUT, 0u),   makeSrc(kD3DSPR_TEMP, 0u),    makeSrc(kD3DSPR_TEMP, 2u),
         makeInst(kD3DSIO_END, 0u),
     };
     writeBinWords(tmpDir / "ps_samplers_2d_cube_3d.bin", psSamplers);
@@ -169,11 +175,23 @@ int main(int argc, char** argv) {
     // 3. PS VFace + MRT (color0, color1) + oDepth
     const std::vector<u32> psVFaceMrtDepth = {
         makeVersionToken(false, 3u, 0u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_INPUT, 0u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u), makeDst(kD3DSPR_MISCTYPE, 1u),
-        makeInst(kD3DSIO_ADD, 3u), makeDst(kD3DSPR_COLOROUT, 0u), makeSrc(kD3DSPR_INPUT, 0u), makeSrc(kD3DSPR_MISCTYPE, 1u),
-        makeInst(kD3DSIO_MUL, 3u), makeDst(kD3DSPR_COLOROUT, 1u), makeSrc(kD3DSPR_INPUT, 0u), makeSrc(kD3DSPR_CONST, 0u),
-        makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_DEPTHOUT, 0u, 0x1u), makeSrc(kD3DSPR_INPUT, 0u, 0x00u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(5u, 0u),
+        makeDst(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(0u, 0u),
+        makeDst(kD3DSPR_MISCTYPE, 1u),
+        makeInst(kD3DSIO_ADD, 3u),
+        makeDst(kD3DSPR_COLOROUT, 0u),
+        makeSrc(kD3DSPR_INPUT, 0u),
+        makeSrc(kD3DSPR_MISCTYPE, 1u),
+        makeInst(kD3DSIO_MUL, 3u),
+        makeDst(kD3DSPR_COLOROUT, 1u),
+        makeSrc(kD3DSPR_INPUT, 0u),
+        makeSrc(kD3DSPR_CONST, 0u),
+        makeInst(kD3DSIO_MOV, 2u),
+        makeDst(kD3DSPR_DEPTHOUT, 0u, 0x1u),
+        makeSrc(kD3DSPR_INPUT, 0u, 0x00u),
         makeInst(kD3DSIO_END, 0u),
     };
     writeBinWords(tmpDir / "ps_vface_mrt_depth.bin", psVFaceMrtDepth);
@@ -181,26 +199,48 @@ int main(int argc, char** argv) {
     // 4. VS conditioned-MVP matrix transform + oColor + oTexcoord0 + oFog
     const std::vector<u32> vsMvp = {
         makeVersionToken(true, 3u, 0u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u), makeDst(kD3DSPR_INPUT, 0u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_INPUT, 1u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u), makeDst(kD3DSPR_TEXCRDOUT, 0u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u), makeDst(kD3DSPR_TEXCRDOUT, 1u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_TEXCRDOUT, 2u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(11u, 0u), makeDst(kD3DSPR_TEXCRDOUT, 3u, 0x1u),
-        makeInst(kD3DSIO_M4x4, 3u), makeDst(kD3DSPR_TEXCRDOUT, 0u), makeSrc(kD3DSPR_INPUT, 0u), makeSrc(kD3DSPR_CONST, 0u),
-        makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 1u), makeSrc(kD3DSPR_INPUT, 1u),
-        makeInst(kD3DSIO_MUL, 3u), makeDst(kD3DSPR_TEXCRDOUT, 2u), makeSrc(kD3DSPR_INPUT, 1u), makeSrc(kD3DSPR_CONST, 4u),
-        makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 3u, 0x1u), makeSrc(kD3DSPR_INPUT, 1u, 0x00u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(0u, 0u),
+        makeDst(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(5u, 0u),
+        makeDst(kD3DSPR_INPUT, 1u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(0u, 0u),
+        makeDst(kD3DSPR_TEXCRDOUT, 0u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(10u, 0u),
+        makeDst(kD3DSPR_TEXCRDOUT, 1u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(5u, 0u),
+        makeDst(kD3DSPR_TEXCRDOUT, 2u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(11u, 0u),
+        makeDst(kD3DSPR_TEXCRDOUT, 3u, 0x1u),
+        makeInst(kD3DSIO_M4x4, 3u),
+        makeDst(kD3DSPR_TEXCRDOUT, 0u),
+        makeSrc(kD3DSPR_INPUT, 0u),
+        makeSrc(kD3DSPR_CONST, 0u),
+        makeInst(kD3DSIO_MOV, 2u),
+        makeDst(kD3DSPR_TEXCRDOUT, 1u),
+        makeSrc(kD3DSPR_INPUT, 1u),
+        makeInst(kD3DSIO_MUL, 3u),
+        makeDst(kD3DSPR_TEXCRDOUT, 2u),
+        makeSrc(kD3DSPR_INPUT, 1u),
+        makeSrc(kD3DSPR_CONST, 4u),
+        makeInst(kD3DSIO_MOV, 2u),
+        makeDst(kD3DSPR_TEXCRDOUT, 3u, 0x1u),
+        makeSrc(kD3DSPR_INPUT, 1u, 0x00u),
         makeInst(kD3DSIO_END, 0u),
     };
     writeBinWords(tmpDir / "vs_mvp_mrt.bin", vsMvp);
 
     // 5. VS guaranteed-clipped (vacuous clip telemetry + software VM must still run & pass)
     std::vector<u32> vsClipped = {
-        makeVersionToken(true, 3u, 0u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u), makeDst(kD3DSPR_INPUT, 0u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u), makeDst(kD3DSPR_TEXCRDOUT, 0u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u), makeDst(kD3DSPR_TEXCRDOUT, 1u),
+        makeVersionToken(true, 3u, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u),
+        makeDst(kD3DSPR_INPUT, 0u),     makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u),
+        makeDst(kD3DSPR_TEXCRDOUT, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u),
+        makeDst(kD3DSPR_TEXCRDOUT, 1u),
     };
     emitDef(vsClipped, 0u, 5.0f, 5.0f, 5.0f, 1.0f);
     vsClipped.push_back(makeInst(kD3DSIO_MOV, 2u));
@@ -215,9 +255,15 @@ int main(int argc, char** argv) {
     // 6. Unsupported PS opcode (TEXM3x3DIFF) -> must fail closed in fallback_histogram
     const std::vector<u32> psUnsupported = {
         makeVersionToken(false, 2u, 0u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_INPUT, 0u),
-        makeInst(kD3DSIO_TEXM3x3DIFF, 2u), makeDst(kD3DSPR_TEMP, 0u), makeSrc(kD3DSPR_INPUT, 0u),
-        makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_COLOROUT, 0u), makeSrc(kD3DSPR_TEMP, 0u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(5u, 0u),
+        makeDst(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_TEXM3x3DIFF, 2u),
+        makeDst(kD3DSPR_TEMP, 0u),
+        makeSrc(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_MOV, 2u),
+        makeDst(kD3DSPR_COLOROUT, 0u),
+        makeSrc(kD3DSPR_TEMP, 0u),
         makeInst(kD3DSIO_END, 0u),
     };
     writeBinWords(tmpDir / "ps_unsupported_op.bin", psUnsupported);
@@ -234,26 +280,37 @@ int main(int argc, char** argv) {
 
     // A) Fail-closed when MANIFEST.toml is absent
     {
-      const int rc = runCommandCapture("\"" + tools.gate + "\" --dir \"" + tmpDir.string() + "\"", out);
+      const int rc =
+          runCommandCapture("\"" + tools.gate + "\" --dir \"" + tmpDir.string() + "\"", out);
       check(rc != 0, "expected non-zero exit without MANIFEST.toml");
     }
 
     // B) Write MANIFEST.toml provenance via --write-manifest + full Stages 1-4 run
     {
-      const std::string cmd = "\"" + tools.gate + "\""
-          " --dir \"" + tmpDir.string() + "\""
-          " --write-manifest"
-          " --bundle-id selftest-bundle"
-          " --app-id selftest-app"
-          " --source-kind synthetic-selftest"
-          " --license-scope local-only-third-party"
-          " --git-sha selftest"
-          " --rgba8-oracle"
-          " --agx-audit"
-          " --extractor \"" + tools.extractor + "\""
-          " --python \"" + tools.python + "\""
-          " --disasm \"" + tools.disasm + "\""
-          " --report-json \"" + reportPath.string() + "\"";
+      const std::string cmd = "\"" + tools.gate +
+                              "\""
+                              " --dir \"" +
+                              tmpDir.string() +
+                              "\""
+                              " --write-manifest"
+                              " --bundle-id selftest-bundle"
+                              " --app-id selftest-app"
+                              " --source-kind synthetic-selftest"
+                              " --license-scope local-only-third-party"
+                              " --git-sha selftest"
+                              " --rgba8-oracle"
+                              " --agx-audit"
+                              " --extractor \"" +
+                              tools.extractor +
+                              "\""
+                              " --python \"" +
+                              tools.python +
+                              "\""
+                              " --disasm \"" +
+                              tools.disasm +
+                              "\""
+                              " --report-json \"" +
+                              reportPath.string() + "\"";
       const int rc = runCommandCapture(cmd, out);
       if (rc != 0 && fs::exists(reportPath)) {
         out += "\nreport=" + readFile(reportPath);
@@ -294,18 +351,24 @@ assert a["mask_or_zs_regressions"] == 0, a
 print("SELFTEST_JSON_OK")
 )PY";
       }
-      const int rc = runCommandCapture("\"" + tools.python + "\" \"" + pyVerify.string() + "\" \"" + reportPath.string() + "\"", out);
-      check(rc == 0 && out.find("SELFTEST_JSON_OK") != std::string::npos, "JSON assertion failed: " + out);
+      const int rc = runCommandCapture(
+          "\"" + tools.python + "\" \"" + pyVerify.string() + "\" \"" + reportPath.string() + "\"",
+          out);
+      check(rc == 0 && out.find("SELFTEST_JSON_OK") != std::string::npos,
+            "JSON assertion failed: " + out);
     }
 
     // C) Negative mutation checks: color, discard, depth, vs
     for (const std::string& kind : {"color", "discard", "depth", "vs"}) {
       const fs::path mutReport = tmpDir / ("mut_" + kind + ".json");
-      const std::string cmd = "\"" + tools.gate + "\""
-          " --dir \"" + tmpDir.string() + "\""
-          " --synth-seeds 1"
-          " --selftest-inject-mismatch " + kind +
-          " --report-json \"" + mutReport.string() + "\"";
+      const std::string cmd = "\"" + tools.gate +
+                              "\""
+                              " --dir \"" +
+                              tmpDir.string() +
+                              "\""
+                              " --synth-seeds 1"
+                              " --selftest-inject-mismatch " +
+                              kind + " --report-json \"" + mutReport.string() + "\"";
       const int rc = runCommandCapture(cmd, out);
       check(rc != 0, "expected injected mismatch (" + kind + ") to fail non-zero");
       const std::string repStr = readFile(mutReport);

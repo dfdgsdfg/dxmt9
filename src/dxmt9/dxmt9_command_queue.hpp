@@ -31,13 +31,14 @@
 #include <vector>
 
 namespace dxmt9 {
-namespace resources { class Initializer; }
+namespace resources {
+class Initializer;
+}
 // Pure present frame-latency and boundary policy helpers live in
 // dxmt9_present_policy.hpp.
 
-
 class CommandQueue {
- public:
+public:
   CommandQueue(WMT::Device device, core::BackendLimits limits);
   ~CommandQueue();
   CommandQueue(const CommandQueue&) = delete;
@@ -53,8 +54,8 @@ class CommandQueue {
   void resetDirectEncodeState() { resetDirectEncodeState({}); }
   void resetDirectEncodeState(const direct_wire::DirectEncodeDefaults& defaults);
   void runDirectWireEncodeLoop();
-  void completeDirectWireChunk(std::uint64_t seq, bool present,
-      std::uint64_t ordinal, bool succeeded);
+  void completeDirectWireChunk(std::uint64_t seq, bool present, std::uint64_t ordinal,
+                               bool succeeded);
 
   WMT::Device device() const noexcept { return device_; }
   resources::Pool& pool() noexcept { return pool_; }
@@ -73,23 +74,20 @@ class CommandQueue {
   };
   InitializerFlush flushInitializerUploads();
   bool hasPendingInitializerUploads() const noexcept;
-  void uploadTextureLevel(core::TextureHandle handle, std::uint32_t level,
-      std::uint32_t width, std::uint32_t height, std::uint32_t depth,
-      std::uint32_t pitch, std::uint32_t slicePitch,
-      std::span<const std::uint8_t> bytes);
-  bool supportsManagedTextureMirrorRelease() const noexcept {
-    return pool_.hasUnifiedMemory();
-  }
+  void uploadTextureLevel(core::TextureHandle handle, std::uint32_t level, std::uint32_t width,
+                          std::uint32_t height, std::uint32_t depth, std::uint32_t pitch,
+                          std::uint32_t slicePitch, std::span<const std::uint8_t> bytes);
+  bool supportsManagedTextureMirrorRelease() const noexcept { return pool_.hasUnifiedMemory(); }
   bool readbackManagedTextureLevel(core::TextureHandle handle, std::uint32_t level,
-      std::uint32_t width, std::uint32_t height, std::uint32_t depth,
-      std::uint32_t pitch, std::uint32_t slicePitch,
-      std::span<std::uint8_t> dst);
+                                   std::uint32_t width, std::uint32_t height, std::uint32_t depth,
+                                   std::uint32_t pitch, std::uint32_t slicePitch,
+                                   std::span<std::uint8_t> dst);
   void initializeTextureZero(core::TextureHandle handle);
   core::HResult generateTextureMipSublevels(core::TextureHandle handle);
   using TransientBufferSlice = transient::BufferSlice;
   using TransientBufferReservation = transient::BufferReservation;
-  TransientBufferReservation reserveTransientBuffer(std::size_t size,
-      std::size_t alignment, std::uint64_t seqId);
+  TransientBufferReservation reserveTransientBuffer(std::size_t size, std::size_t alignment,
+                                                    std::uint64_t seqId);
   void* mapBuffer(core::BufferHandle handle, std::uint32_t flags);
   bool readbackSurface(const core::ReadbackDesc&, core::ReadbackPixels&);
   void submitFlush();
@@ -100,7 +98,7 @@ class CommandQueue {
   query::Poll pollQueryFence(const query::EndReceipt&, bool flush) noexcept;
   query::EndReceipt publishQueryEnd() noexcept;
   void waitPresentOrdinalBoundary(std::uint64_t ordinal, std::uint32_t latency,
-      std::uint32_t backBufferCount, bool displaySyncEnabled);
+                                  std::uint32_t backBufferCount, bool displaySyncEnabled);
   void abortPresentOrdinalWaits();
   void notePresentDequeued(std::uint64_t seqId);
   void noteOrphanBlitSubmitted() noexcept;
@@ -123,7 +121,7 @@ class CommandQueue {
   }
   core::metalhud::SubmissionDiagnosticsController submissionDiagnostics_;
 
- private:
+private:
   direct_wire::DirectWireSlabPool directWireSlabPool_;
   direct_wire::DirectEncodeQueue directEncodeQueue_{kMaxQueuedChunks};
   // Queue progress exposes FIFO ordinals (including CPU mutations), not
@@ -132,7 +130,7 @@ class CommandQueue {
   std::atomic<std::uint64_t> orphanBlitSubmitted_{0};
   std::atomic<std::uint64_t> orphanBlitCompleted_{0};
   std::atomic<bool> orphanCbActive_{false};
-  direct_wire::DirectEncodeDefaults directEncodeDefaults_{}; // Protected by mutex_.
+  direct_wire::DirectEncodeDefaults directEncodeDefaults_{};  // Protected by mutex_.
   std::atomic<bool> directEncodeResetPending_{false};
   std::atomic<bool> queryPendingTerminal_{false};
   std::condition_variable presentCompletedCv_;
@@ -160,7 +158,7 @@ class CommandQueue {
     detail::SingleUseTokenSlot<PresentDrawableToken> pendingToken{};
   };
   static constexpr std::uint64_t encodePresentId(std::uint32_t slot,
-      std::uint32_t generation) noexcept {
+                                                 std::uint32_t generation) noexcept {
     return (std::uint64_t(generation) << 32) | (std::uint64_t(slot) + 1);
   }
   static constexpr std::uint32_t decodePresentIdSlot(core::PresentId id) noexcept {

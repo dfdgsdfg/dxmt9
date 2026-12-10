@@ -12,9 +12,15 @@ void* operator new(std::size_t size) {
   if (void* p = std::malloc(size ? size : 1)) return p;
   throw std::bad_alloc();
 }
-void* operator new[](std::size_t size) { return ::operator new(size); }
-void operator delete(void* p) noexcept { std::free(p); }
-void operator delete[](void* p) noexcept { std::free(p); }
+void* operator new[](std::size_t size) {
+  return ::operator new(size);
+}
+void operator delete(void* p) noexcept {
+  std::free(p);
+}
+void operator delete[](void* p) noexcept {
+  std::free(p);
+}
 
 using namespace dxmt9;
 using namespace dxmt9::direct_wire;
@@ -23,31 +29,42 @@ namespace {
 unsigned checks = 0;
 void require(bool value) {
   ++checks;
-  if (!value) { std::fprintf(stderr, "check %u failed\n", checks); std::abort(); }
+  if (!value) {
+    std::fprintf(stderr, "check %u failed\n", checks);
+    std::abort();
+  }
 }
-template<class T> std::vector<std::byte> bytes(const T& v) {
+template <class T>
+std::vector<std::byte> bytes(const T& v) {
   std::vector<std::byte> out(sizeof(v));
   std::memcpy(out.data(), &v, sizeof(v));
   return out;
 }
-struct Section { unsigned kind, width, count; std::vector<std::byte> data; };
-template<class T> Section section(unsigned kind, T value) {
+struct Section {
+  unsigned kind, width, count;
+  std::vector<std::byte> data;
+};
+template <class T>
+Section section(unsigned kind, T value) {
   return {kind, sizeof(T), 1, bytes(value)};
 }
 std::vector<std::byte> draw(std::vector<Section> sections = {}, unsigned topology = 4) {
   std::sort(sections.begin(), sections.end(), [](auto& a, auto& b) { return a.kind < b.kind; });
   D9CCommandChunkWireDrawHeader h{};
-  h.primitiveType = topology; h.primitiveCount = 1;
-  h.sectionCount = sections.size(); h.sectionTableOffset = sizeof(h);
+  h.primitiveType = topology;
+  h.primitiveCount = 1;
+  h.sectionCount = sections.size();
+  h.sectionTableOffset = sizeof(h);
   h.sectionPayloadOffset = sizeof(h) + sections.size() * sizeof(D9CCommandChunkWireSectionDesc);
   auto out = bytes(h);
   out.resize(h.sectionPayloadOffset);
   for (unsigned i = 0; i < sections.size(); ++i) {
     auto& s = sections[i];
-    while (out.size() % 4) out.push_back(std::byte{});
-    D9CCommandChunkWireSectionDesc d{static_cast<std::uint16_t>(s.kind),
-        static_cast<std::uint16_t>(s.width), s.count, static_cast<unsigned>(out.size()),
-        static_cast<unsigned>(s.data.size())};
+    while (out.size() % 4)
+      out.push_back(std::byte{});
+    D9CCommandChunkWireSectionDesc d{
+        static_cast<std::uint16_t>(s.kind), static_cast<std::uint16_t>(s.width), s.count,
+        static_cast<unsigned>(out.size()), static_cast<unsigned>(s.data.size())};
     std::memcpy(out.data() + h.sectionTableOffset + i * sizeof(d), &d, sizeof(d));
     out.insert(out.end(), s.data.begin(), s.data.end());
   }
@@ -61,7 +78,8 @@ struct Builder {
   Builder() {
     chunk.chunkSeqId = 17;
     for (unsigned i = 0; i < 12; ++i) {
-      DirectWireHandleRef ref; ref.handle = core::Handle{2 + i};
+      DirectWireHandleRef ref;
+      ref.handle = core::Handle{2 + i};
       chunk.handles.push_back(std::move(ref));
     }
   }
@@ -72,47 +90,66 @@ struct Builder {
     }
   }
   void add(unsigned type, std::vector<std::byte> payload) {
-    while (arena.size() % 8) arena.push_back(std::byte{});
+    while (arena.size() % 8)
+      arena.push_back(std::byte{});
     records.push_back({type, 0, static_cast<unsigned>(arena.size()),
-        static_cast<unsigned>(payload.size()), 0, 0, 0, 0});
+                       static_cast<unsigned>(payload.size()), 0, 0, 0, 0});
     arena.insert(arena.end(), payload.begin(), payload.end());
-    if (type == 21) { chunk.hasPresent = true; chunk.presentOrdinal = 9; }
+    if (type == 21) {
+      chunk.hasPresent = true;
+      chunk.presentOrdinal = 9;
+    }
   }
   void seal() {
-    D9CCommandChunkWireHeader h{2, 48, 32, 16, 48, static_cast<unsigned>(records.size()),
-        0, 0, static_cast<unsigned>(48 + records.size() * 32),
-        static_cast<unsigned>(arena.size()), 0, 0};
+    D9CCommandChunkWireHeader h{2,
+                                48,
+                                32,
+                                16,
+                                48,
+                                static_cast<unsigned>(records.size()),
+                                0,
+                                0,
+                                static_cast<unsigned>(48 + records.size() * 32),
+                                static_cast<unsigned>(arena.size()),
+                                0,
+                                0};
     auto slab = pool.tryAcquire(h.payloadArenaOffset + arena.size());
-    require(slab.has_value()); chunk.slab = std::move(*slab);
+    require(slab.has_value());
+    chunk.slab = std::move(*slab);
     std::memcpy(chunk.slab.data(), &h, sizeof(h));
     std::memcpy(chunk.slab.data() + 48, records.data(), records.size() * 32);
     std::memcpy(chunk.slab.data() + h.payloadArenaOffset, arena.data(), arena.size());
-    chunk.recordCount = records.size(); chunk.handleCount = chunk.handles.size();
+    chunk.recordCount = records.size();
+    chunk.handleCount = chunk.handles.size();
   }
   void bind() {
     add(28, draw({section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, 0, 0}),
-        section(8, D9CCommandChunkWireDepthStencilBinding{1, 2})}));
+                  section(8, D9CCommandChunkWireDepthStencilBinding{1, 2})}));
   }
   void constant(unsigned bank, unsigned value) {
     auto p = bytes(D9CCommandChunkWireSetConst{0, 1});
     unsigned width = bank % 3 == 2 ? 4 : 16;
     p.resize(8 + width);
-    for (unsigned i = 0; i < width; ++i) p[8 + i] = std::byte(value);
+    for (unsigned i = 0; i < width; ++i)
+      p[8 + i] = std::byte(value);
     add(14 + bank, p);
   }
   void clear(unsigned flags = 7, unsigned color = 123, bool partial = false) {
     auto p = bytes(D9CCommandChunkWireClear{flags, color, 0.25f, color, partial ? 1u : 0u,
-        partial ? 24u : 0u});
+                                            partial ? 24u : 0u});
     if (partial) p.resize(24 + sizeof(D9CRect));
     add(20, p);
   }
 };
 DirectEncodeChunkResult differential(Builder& b, DirectEncodeChunkOptions options = {},
-    bool clipped = false) {
+                                     bool clipped = false) {
   SerialReferenceOracle reference;
-  reference.clipped = clipped; reference.run(b.chunk);
-  DirectMetalEncoder encoder; encoder.state().bindToCurrentThread();
-  FakeMetalBackendOps fake; fake.clipped = clipped;
+  reference.clipped = clipped;
+  reference.run(b.chunk);
+  DirectMetalEncoder encoder;
+  encoder.state().bindToCurrentThread();
+  FakeMetalBackendOps fake;
+  fake.clipped = clipped;
   auto result = encoder.encodeWireChunk(b.chunk, fake, options);
   require(result.succeeded && !result.terminalFailure);
   require(fake.semantic.observations == reference.semantic.observations);
@@ -120,10 +157,14 @@ DirectEncodeChunkResult differential(Builder& b, DirectEncodeChunkOptions option
   return result;
 }
 void coverage() {
-  Builder b; b.bind();
-  for (unsigned bank = 0; bank < 6; ++bank) b.constant(bank, bank + 1);
-  for (unsigned type = 1; type <= 4; ++type) b.add(type, draw({}, 6));
-  b.clear(); b.clear(2, 456);
+  Builder b;
+  b.bind();
+  for (unsigned bank = 0; bank < 6; ++bank)
+    b.constant(bank, bank + 1);
+  for (unsigned type = 1; type <= 4; ++type)
+    b.add(type, draw({}, 6));
+  b.clear();
+  b.clear(2, 456);
   b.add(22, bytes(D9CCommandChunkWireStretchRect{}));
   b.add(23, bytes(D9CCommandChunkWireColorFill{}));
   b.add(24, bytes(D9CCommandChunkWireUpdateTexture{}));
@@ -132,12 +173,15 @@ void coverage() {
   b.add(27, bytes(D9CCommandChunkWireReadback{}));
   b.add(29, bytes(D9CCommandChunkWireReszDepthResolve{}));
   b.add(30, bytes(D9CCommandChunkWireGenerateMipmaps{}));
-  b.add(21, bytes(D9CCommandChunkWirePresent{})); b.seal();
+  b.add(21, bytes(D9CCommandChunkWirePresent{}));
+  b.seal();
   std::array<bool, 31> covered{};
-  for (auto r : b.records) covered[r.type] = true;
+  for (auto r : b.records)
+    covered[r.type] = true;
   require(std::count(covered.begin(), covered.end(), true) == 21);
   for (auto policy : {MidChunkCommitPolicy::Off, MidChunkCommitPolicy::PerRenderPass,
-      MidChunkCommitPolicy::PerNRecords}) differential(b, {policy, 2});
+                      MidChunkCommitPolicy::PerNRecords})
+    differential(b, {policy, 2});
 }
 void constantVersions() {
   DirectEncodeState s;
@@ -156,14 +200,13 @@ void constantVersions() {
     require(s.applyConstantRecord(14 + bank, payload));
     require(s.vsConstVersion == vs + (bank < 3));
     require(s.psConstVersion == ps + (bank >= 3));
-    require(s.stateDirty == static_cast<DirectDirtyMask>(
-        static_cast<unsigned>(DirectDirtyMask::VsConstF) << bank));
-    require(s.constDirtyRanges[bank].minDirtyReg == 3 &&
-        s.constDirtyRanges[bank].maxDirtyReg == 4);
+    require(s.stateDirty ==
+            static_cast<DirectDirtyMask>(static_cast<unsigned>(DirectDirtyMask::VsConstF) << bank));
+    require(s.constDirtyRanges[bank].minDirtyReg == 3 && s.constDirtyRanges[bank].maxDirtyReg == 4);
     const auto dirty = s.stateDirty;
     require(s.applyConstantRecord(14 + bank, payload));
     require(s.stateDirty == dirty && s.vsConstVersion == vs + (bank < 3) &&
-        s.psConstVersion == ps + (bank >= 3));
+            s.psConstVersion == ps + (bank >= 3));
   }
   const auto generation = s.renderPassGeneration;
   s.onRenderPassOpened({}, {}, {});
@@ -176,9 +219,11 @@ void constantVersions() {
   require(s.vsConstVersion == vs + 1 && s.psConstVersion == ps + 1);
 }
 void constantsAndFailure() {
-  Builder b; b.bind();
+  Builder b;
+  b.bind();
   for (unsigned generation : {1u, 2u, 1u}) {
-    for (unsigned bank = 0; bank < 6; ++bank) b.constant(bank, generation);
+    for (unsigned bank = 0; bank < 6; ++bank)
+      b.constant(bank, generation);
     b.add(1, draw());
     b.add(26, bytes(D9CCommandChunkWireQueryIssue{}));
   }
@@ -186,15 +231,20 @@ void constantsAndFailure() {
   differential(b, {MidChunkCommitPolicy::PerNRecords, 1});
   differential(b, {MidChunkCommitPolicy::PerRenderPass, 1});
   FakeMetalBackendOps baseline;
-  DirectMetalEncoder encoder; encoder.state().bindToCurrentThread();
+  DirectMetalEncoder encoder;
+  encoder.state().bindToCurrentThread();
   auto result = encoder.encodeWireChunk(b.chunk, baseline, {MidChunkCommitPolicy::PerNRecords, 1});
   require(result.succeeded);
-  for (auto mask : baseline.drawDirty) require(mask == kAllEncoderDirtyBits);
+  for (auto mask : baseline.drawDirty)
+    require(mask == kAllEncoderDirtyBits);
   for (auto ranges : baseline.drawRanges)
-    for (auto range : ranges) require(range.maxDirtyReg > 0);
+    for (auto range : ranges)
+      require(range.maxDirtyReg > 0);
   for (std::size_t fault = 0; fault < baseline.steps; ++fault) {
-    DirectMetalEncoder failing; failing.state().bindToCurrentThread();
-    FakeMetalBackendOps fake; fake.failAt = fault;
+    DirectMetalEncoder failing;
+    failing.state().bindToCurrentThread();
+    FakeMetalBackendOps fake;
+    fake.failAt = fault;
     auto r = failing.encodeWireChunk(b.chunk, fake, {MidChunkCommitPolicy::PerNRecords, 1});
     require(!r.succeeded && r.terminalFailure && fake.tails == 0);
     require(r.prefixDrained == (r.committedSubCbs != 0));
@@ -204,52 +254,78 @@ void constantsAndFailure() {
 }
 void clears() {
   for (unsigned barrier : {0u, 21u, 22u, 26u, 27u}) {
-    Builder b; b.bind(); b.clear(1, 3); b.clear(6, 7); b.clear(1, 9);
+    Builder b;
+    b.bind();
+    b.clear(1, 3);
+    b.clear(6, 7);
+    b.clear(1, 9);
     if (barrier) b.add(barrier, std::vector<std::byte>(64));
     b.seal();
     auto r = differential(b);
     require(r.pendingClearsFused == 3 && r.pendingClearsFlushed == 1);
   }
   for (bool clipped : {false, true}) {
-    Builder b; b.bind(); b.clear(7, 3, !clipped); b.add(1, draw()); b.seal();
+    Builder b;
+    b.bind();
+    b.clear(7, 3, !clipped);
+    b.add(1, draw());
+    b.seal();
     auto r = differential(b, {}, clipped);
     require(r.pendingClearsFused == 0);
   }
-  Builder changed; changed.bind(); changed.clear();
+  Builder changed;
+  changed.bind();
+  changed.clear();
   changed.add(28, draw({section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, 4, 0})}));
-  changed.clear(1, 19); changed.seal();
+  changed.clear(1, 19);
+  changed.seal();
   require(differential(changed).pendingClearsFlushed == 2);
 }
 void hazardAndUp() {
-  Builder b; b.bind(); b.add(1, draw());
+  Builder b;
+  b.bind();
+  b.add(1, draw());
   b.add(1, draw({section(2, D9CCommandChunkWireTextureBinding{0, 1, 1, 0})}));
   Section indices{24, 1, 6, std::vector<std::byte>(6, std::byte{3})};
   Section vertices{25, 1, 36, std::vector<std::byte>(36, std::byte{7})};
-  b.add(3, draw({vertices}, 6)); b.add(4, draw({indices, vertices}, 6));
-  b.add(1, draw()); b.seal();
+  b.add(3, draw({vertices}, 6));
+  b.add(4, draw({indices, vertices}, 6));
+  b.add(1, draw());
+  b.seal();
   require(differential(b, {MidChunkCommitPolicy::Off, 0}).rawHazardSplits == 4);
   // Non-alias UP -> ordinary draws must restore transient bindings.
-  Builder up; up.bind(); up.add(3, draw({vertices})); up.add(1, draw());
-  up.add(4, draw({indices, vertices})); up.add(2, draw()); up.seal();
-  FakeMetalBackendOps fake; DirectMetalEncoder encoder; encoder.state().bindToCurrentThread();
+  Builder up;
+  up.bind();
+  up.add(3, draw({vertices}));
+  up.add(1, draw());
+  up.add(4, draw({indices, vertices}));
+  up.add(2, draw());
+  up.seal();
+  FakeMetalBackendOps fake;
+  DirectMetalEncoder encoder;
+  encoder.state().bindToCurrentThread();
   require(encoder.encodeWireChunk(up.chunk, fake, {MidChunkCommitPolicy::Off, 0}).succeeded);
   require((fake.drawDirty[1] & DirectDirtyMask::Streams) != DirectDirtyMask::None);
   require((fake.drawDirty[3] & DirectDirtyMask::IndexBuffer) != DirectDirtyMask::None);
   differential(up);
 }
 void shaderAndAllocation() {
-  Builder b; b.bind(); b.add(1, draw());
+  Builder b;
+  b.bind();
+  b.add(1, draw());
   b.add(1, draw({section(4, D9CCommandChunkWireShaderBinding{0, 1, 7, 0})}));
   b.add(1, draw({section(5, D9CCommandChunkWireVertexInput{1, 0, 0x44,
-      D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX})}));
+                                                           D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX})}));
   b.add(1, draw({section(5, D9CCommandChunkWireVertexInput{1, 1, 0, 7})}));
   b.seal();
-  DirectMetalEncoder encoder; encoder.state().bindToCurrentThread(); FakeMetalBackendOps fake;
+  DirectMetalEncoder encoder;
+  encoder.state().bindToCurrentThread();
+  FakeMetalBackendOps fake;
   require(encoder.encodeWireChunk(b.chunk, fake, {MidChunkCommitPolicy::Off, 0}).succeeded);
   const auto mask = fake.drawDirty[1];
   require((mask & DirectDirtyMask::Pipeline) != DirectDirtyMask::None);
   for (auto bit : {DirectDirtyMask::Streams, DirectDirtyMask::Textures, DirectDirtyMask::Samplers,
-      DirectDirtyMask::VsConstF, DirectDirtyMask::PsConstB})
+                   DirectDirtyMask::VsConstF, DirectDirtyMask::PsConstB})
     require((mask & bit) == DirectDirtyMask::None);
   require((fake.drawDirty[2] & DirectDirtyMask::Streams) != DirectDirtyMask::None);
   require((fake.drawDirty[3] & DirectDirtyMask::Streams) != DirectDirtyMask::None);
@@ -274,7 +350,8 @@ void sparseNoOpsAndTextureMask() {
     for (unsigned index : {0u, 1u, 0u, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX}) {
       state.stateDirty = DirectDirtyMask::None;
       apply(section(2, D9CCommandChunkWireTextureBinding{slot, 1, index, 0}));
-      require(state.nonNullTextureMask == (index == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX ? 0u : 1u << slot));
+      require(state.nonNullTextureMask ==
+              (index == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX ? 0u : 1u << slot));
       state.stateDirty = DirectDirtyMask::None;
       apply(section(2, D9CCommandChunkWireTextureBinding{slot, 1, index, 0}));
       require(state.stateDirty == DirectDirtyMask::None);
@@ -282,12 +359,15 @@ void sparseNoOpsAndTextureMask() {
   }
   for (unsigned value : {0u, 1u, 0u}) {
     for (unsigned domain = 0; domain < 3; ++domain) {
-      auto change = domain == 0 ? section(1, D9CCommandChunkWireRenderState{27, value}) :
-          domain == 1 ? section(13, D9CDrawPacketTextureStageState{0, 1, value}) :
-          section(14, D9CDrawPacketSamplerState{0, core::SAMP_SRGB_TEXTURE, value});
-      const bool changedSrgb = domain == 2 && state.samplerStates[0][core::SAMP_SRGB_TEXTURE] != value;
+      auto change = domain == 0 ? section(1, D9CCommandChunkWireRenderState{27, value})
+                    : domain == 1
+                        ? section(13, D9CDrawPacketTextureStageState{0, 1, value})
+                        : section(14, D9CDrawPacketSamplerState{0, core::SAMP_SRGB_TEXTURE, value});
+      const bool changedSrgb =
+          domain == 2 && state.samplerStates[0][core::SAMP_SRGB_TEXTURE] != value;
       apply(change);
-      if (changedSrgb) require((state.stateDirty & DirectDirtyMask::Textures) != DirectDirtyMask::None);
+      if (changedSrgb)
+        require((state.stateDirty & DirectDirtyMask::Textures) != DirectDirtyMask::None);
       state.stateDirty = DirectDirtyMask::None;
       apply(change);
       require(state.stateDirty == DirectDirtyMask::None);
@@ -297,20 +377,27 @@ void sparseNoOpsAndTextureMask() {
   require(state.nonNullTextureMask == 0);
 }
 void policies() {
-  Builder b; b.bind();
-  for (unsigned i = 0; i < 5; ++i) b.add(1, draw());
+  Builder b;
+  b.bind();
+  for (unsigned i = 0; i < 5; ++i)
+    b.add(1, draw());
   b.seal();
   require(differential(b, {MidChunkCommitPolicy::Off, 1}).committedSubCbs == 1);
   require(differential(b, {MidChunkCommitPolicy::PerNRecords, 2}).committedSubCbs == 3);
   require(differential(b, {MidChunkCommitPolicy::PerNRecords, 0}).committedSubCbs == 1);
-  Builder passes; passes.bind();
+  Builder passes;
+  passes.bind();
   for (unsigned i = 0; i < 5; ++i) {
-    passes.add(1, draw()); passes.add(26, bytes(D9CCommandChunkWireQueryIssue{}));
+    passes.add(1, draw());
+    passes.add(26, bytes(D9CCommandChunkWireQueryIssue{}));
   }
   passes.seal();
   require(differential(passes, {MidChunkCommitPolicy::PerRenderPass, 2}).committedSubCbs == 3);
-  FakeMetalBackendOps fake; fake.failAt = 3; fake.drainSucceeds = false;
-  DirectMetalEncoder encoder; encoder.state().bindToCurrentThread();
+  FakeMetalBackendOps fake;
+  fake.failAt = 3;
+  fake.drainSucceeds = false;
+  DirectMetalEncoder encoder;
+  encoder.state().bindToCurrentThread();
   auto r = encoder.encodeWireChunk(b.chunk, fake, {MidChunkCommitPolicy::PerNRecords, 1});
   require(r.terminalFailure && !r.prefixDrained && r.committedSubCbs == 1 && !fake.tails);
 }
@@ -321,25 +408,35 @@ void modelStateTraces() {
   for (unsigned boundary = 0; boundary < 4; ++boundary) {
     for (unsigned mask = 1; mask <= 7; ++mask) {
       for (unsigned value = 0; value < 2; ++value) {
-        Builder b; b.bind();
+        Builder b;
+        b.bind();
         for (unsigned generation : {0u, 1u, 0u}) {
-          b.constant(0, generation); b.add(1, draw());
+          b.constant(0, generation);
+          b.add(1, draw());
         }
         if (boundary == 0)
           b.add(28, draw({section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, 4, 0})}));
-        else if (boundary >= 2) b.add(22, bytes(D9CCommandChunkWireStretchRect{}));
+        else if (boundary >= 2)
+          b.add(22, bytes(D9CCommandChunkWireStretchRect{}));
         b.add(1, draw());
-        b.add(1, draw({section(2, D9CCommandChunkWireTextureBinding{
-            0, 1, boundary == 0 ? 5u : 1u, 0})}));
-        b.clear(mask, value); b.clear(2, 1 - value);
+        b.add(1, draw({section(
+                     2, D9CCommandChunkWireTextureBinding{0, 1, boundary == 0 ? 5u : 1u, 0})}));
+        b.clear(mask, value);
+        b.clear(2, 1 - value);
         b.add(28, draw({section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, 6, 0})}));
-        b.clear(mask, value); b.add(27, bytes(D9CCommandChunkWireReadback{}));
-        b.add(1, draw()); b.clear(mask, value); b.clear(mask, value);
-        b.clear(mask, 1 - value, true); b.add(1, draw());
-        b.clear(mask, value); b.add(1, draw()); b.clear(mask, value);
+        b.clear(mask, value);
+        b.add(27, bytes(D9CCommandChunkWireReadback{}));
+        b.add(1, draw());
+        b.clear(mask, value);
+        b.clear(mask, value);
+        b.clear(mask, 1 - value, true);
+        b.add(1, draw());
+        b.clear(mask, value);
+        b.add(1, draw());
+        b.clear(mask, value);
         b.seal();
-        auto r = differential(b, {boundary == 1 ? MidChunkCommitPolicy::PerNRecords :
-            MidChunkCommitPolicy::Off, 1});
+        auto r = differential(
+            b, {boundary == 1 ? MidChunkCommitPolicy::PerNRecords : MidChunkCommitPolicy::Off, 1});
         require(r.rawHazardSplits >= 1 || boundary == 1);
       }
     }
@@ -347,25 +444,30 @@ void modelStateTraces() {
 }
 void sparseDomains() {
   Builder b;
-  D9CDrawPacketTransform transform{}; transform.state = 256; transform.matrix.m[0] = 9;
-  D9CLight light{}; light.type = 1;
-  b.add(28, draw({
-      section(1, D9CCommandChunkWireRenderState{174, 1}),
-      section(2, D9CCommandChunkWireTextureBinding{3, 1, 8, 0}),
-      section(3, D9CCommandChunkWireStreamBinding{1, 1, 3, 8, 12, 1, 0}),
-      section(4, D9CCommandChunkWireShaderBinding{0, 1, 7, 0}),
-      section(5, D9CCommandChunkWireVertexInput{1, 0, 0x112, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX}),
-      section(6, D9CCommandChunkWireIndexBinding{1, 4}),
-      section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, 0, 0}),
-      section(8, D9CCommandChunkWireDepthStencilBinding{1, 2}),
-      section(9, D9CViewport{0, 0, 64, 64, 0, 1}),
-      section(10, D9CRect{1, 2, 30, 40}), section(11, D9CMaterial{}),
-      section(12, D9CCommandChunkWireClipPlane{1, 0, {1, 2, 3, 4}}),
-      section(13, D9CDrawPacketTextureStageState{0, 1, 2}),
-      section(14, D9CDrawPacketSamplerState{2, 1, 3}), section(15, transform),
-      section(16, D9CCommandChunkWireLight{0, 0, light}),
-      section(17, D9CCommandChunkWireLightEnable{0, 1})}));
-  b.add(1, draw()); b.seal(); differential(b);
+  D9CDrawPacketTransform transform{};
+  transform.state = 256;
+  transform.matrix.m[0] = 9;
+  D9CLight light{};
+  light.type = 1;
+  b.add(28, draw({section(1, D9CCommandChunkWireRenderState{174, 1}),
+                  section(2, D9CCommandChunkWireTextureBinding{3, 1, 8, 0}),
+                  section(3, D9CCommandChunkWireStreamBinding{1, 1, 3, 8, 12, 1, 0}),
+                  section(4, D9CCommandChunkWireShaderBinding{0, 1, 7, 0}),
+                  section(5, D9CCommandChunkWireVertexInput{1, 0, 0x112,
+                                                            D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX}),
+                  section(6, D9CCommandChunkWireIndexBinding{1, 4}),
+                  section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, 0, 0}),
+                  section(8, D9CCommandChunkWireDepthStencilBinding{1, 2}),
+                  section(9, D9CViewport{0, 0, 64, 64, 0, 1}), section(10, D9CRect{1, 2, 30, 40}),
+                  section(11, D9CMaterial{}),
+                  section(12, D9CCommandChunkWireClipPlane{1, 0, {1, 2, 3, 4}}),
+                  section(13, D9CDrawPacketTextureStageState{0, 1, 2}),
+                  section(14, D9CDrawPacketSamplerState{2, 1, 3}), section(15, transform),
+                  section(16, D9CCommandChunkWireLight{0, 0, light}),
+                  section(17, D9CCommandChunkWireLightEnable{0, 1})}));
+  b.add(1, draw());
+  b.seal();
+  differential(b);
 }
 void deferredPasses() {
   DirectEncodeChunkOptions options;
@@ -373,15 +475,20 @@ void deferredPasses() {
   options.deferEndOfChunkClose = true;
   // Exhaust the cross-chunk continuation / target switch / RAW / clear grammar.
   for (unsigned boundary = 0; boundary < 4; ++boundary) {
-    Builder first; first.bind(); first.add(1, draw()); first.seal();
+    Builder first;
+    first.bind();
+    first.add(1, draw());
+    first.seal();
     Builder second;
     if (boundary == 1)
       second.add(28, draw({section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, 4, 0})}));
     if (boundary == 2)
       second.add(28, draw({section(2, D9CCommandChunkWireTextureBinding{0, 1, 1, 0})}));
     if (boundary == 3) second.clear(1, 19, true);
-    second.add(1, draw()); second.seal();
-    DirectMetalEncoder encoder; encoder.state().bindToCurrentThread();
+    second.add(1, draw());
+    second.seal();
+    DirectMetalEncoder encoder;
+    encoder.state().bindToCurrentThread();
     FakeMetalBackendOps fake;
     auto a = encoder.encodeWireChunk(first.chunk, fake, options);
     require(a.succeeded && a.openedPasses == 1 && fake.passOpen && encoder.state().passOpen);
@@ -397,8 +504,12 @@ void deferredPasses() {
     const auto events = fake.events.size();
     require(encoder.finishDeferredPass(fake) && fake.events.size() == events);
   }
-  Builder clear; clear.bind(); clear.clear(); clear.seal();
-  DirectMetalEncoder encoder; encoder.state().bindToCurrentThread();
+  Builder clear;
+  clear.bind();
+  clear.clear();
+  clear.seal();
+  DirectMetalEncoder encoder;
+  encoder.state().bindToCurrentThread();
   FakeMetalBackendOps fake;
   auto result = encoder.encodeWireChunk(clear.chunk, fake, options);
   require(result.succeeded && result.openedPasses == 0 && encoder.state().pendingClear.aspects);
@@ -408,7 +519,10 @@ void deferredPasses() {
   require(encoder.finishDeferredPass(fake));
   require(fake.fusedOpens == 1 && !fake.passOpen && !encoder.state().pendingClear.aspects);
 
-  Builder first; first.bind(); first.add(1, draw()); first.seal();
+  Builder first;
+  first.bind();
+  first.add(1, draw());
+  first.seal();
   require(encoder.encodeWireChunk(first.chunk, fake, options).succeeded);
   fake.closeRenderPass();
   encoder.noteExternalRenderPassClosed();
@@ -426,10 +540,10 @@ void lifecycleNegativeTraces() {
   // Companion lifecycle model faults belong to ingress/queue/storage, not the
   // decoder. Pin rejection predicates here; owner tests exercise actual FIFO,
   // generation capture and slab transactions.
-  require(!canReleaseWireSlabAfterDecode(false, true)); // PrematureSlab
-  require(!canExecuteDirectWireFifoItem(1, 2, false)); // MutationReorder
-  require(!canAdmitDirectWireIngress(true, false, true, false, false)); // StaleSnapshot
-  require(!canRetireChunkCompletion(0, 17, true, false)); // SkipDrain
+  require(!canReleaseWireSlabAfterDecode(false, true));                  // PrematureSlab
+  require(!canExecuteDirectWireFifoItem(1, 2, false));                   // MutationReorder
+  require(!canAdmitDirectWireIngress(true, false, true, false, false));  // StaleSnapshot
+  require(!canRetireChunkCompletion(0, 17, true, false));                // SkipDrain
 }
 void sampledTextureHazardMask() {
   DirectEncodeChunkOptions options;
@@ -439,14 +553,14 @@ void sampledTextureHazardMask() {
   DirectMetalEncoder encoder;
   encoder.state().bindToCurrentThread();
   FakeMetalBackendOps fake;
-  fake.sampledMaskOverride = 1u; // Only s0 is sampled; s3 is unused.
+  fake.sampledMaskOverride = 1u;  // Only s0 is sampled; s3 is unused.
 
   Builder first;
-  first.bind(); // RT handle index 0 (core::Handle{2}), DS index 2 (core::Handle{4})
+  first.bind();  // RT handle index 0 (core::Handle{2}), DS index 2 (core::Handle{4})
   std::vector<std::byte> texPair(2 * sizeof(D9CCommandChunkWireTextureBinding));
   const std::array<D9CCommandChunkWireTextureBinding, 2> bindings{{
-      {0, 1, 8, 0}, // s0 -> handle 10 (no alias)
-      {3, 1, 0, 0}, // s3 -> handle 2 (aliases active RT!)
+      {0, 1, 8, 0},  // s0 -> handle 10 (no alias)
+      {3, 1, 0, 0},  // s3 -> handle 2 (aliases active RT!)
   }};
   std::memcpy(texPair.data(), bindings.data(), texPair.size());
   first.add(28, draw({{2, sizeof(D9CCommandChunkWireTextureBinding), 2, texPair}}));
@@ -495,7 +609,8 @@ void deferredDepthStencilStoreDiscard() {
                       (dsMatch && zeroRect && vpCov && (!scEn || scCov) && pres)
                           ? static_cast<std::uint8_t>((req & back) & (2u | 4u))
                           : 0u;
-                  require(computePassCloseDiscardAspects(openDs, boundDs, f, rectCount) == expected);
+                  require(computePassCloseDiscardAspects(openDs, boundDs, f, rectCount) ==
+                          expected);
                 }
               }
             }
@@ -521,7 +636,8 @@ void deferredDepthStencilStoreDiscard() {
     b.seal();
     const auto r = encoder.encodeWireChunk(b.chunk, fake, options);
     require(r.succeeded && r.discardedDepthStores == 1 && r.discardedStencilStores == 1);
-    require(fake.closeDiscards.size() == 2 && fake.closeDiscards[0] == 6u && fake.closeDiscards[1] == 0u);
+    require(fake.closeDiscards.size() == 2 && fake.closeDiscards[0] == 6u &&
+            fake.closeDiscards[1] == 0u);
   }
   // 3) Draw(RT0, DS) -> FullClear(Z only): discards D only (stencil still Stored).
   {
@@ -535,7 +651,8 @@ void deferredDepthStencilStoreDiscard() {
     b.seal();
     const auto r = encoder.encodeWireChunk(b.chunk, fake, options);
     require(r.succeeded && r.discardedDepthStores == 1 && r.discardedStencilStores == 0);
-    require(fake.closeDiscards.size() == 2 && fake.closeDiscards[0] == 2u && fake.closeDiscards[1] == 0u);
+    require(fake.closeDiscards.size() == 2 && fake.closeDiscards[0] == 2u &&
+            fake.closeDiscards[1] == 0u);
   }
   // 4) Partial rect clear or scissor-clipped clear -> must Store (discardAspects == 0).
   for (int mode = 0; mode < 2; ++mode) {
@@ -565,7 +682,8 @@ void deferredDepthStencilStoreDiscard() {
     b.seal();
     const auto r = encoder.encodeWireChunk(b.chunk, fake, options);
     require(r.succeeded && r.discardedDepthStores == 0 && r.discardedStencilStores == 0);
-    require(fake.closeDiscards.size() == 2 && fake.closeDiscards[0] == 0u && fake.closeDiscards[1] == 0u);
+    require(fake.closeDiscards.size() == 2 && fake.closeDiscards[0] == 0u &&
+            fake.closeDiscards[1] == 0u);
   }
   // 6) Draw(RT0, DS0) -> ApplyState(RT1, same DS0) -> FullClear(Z on DS0): discards Z!
   {
@@ -580,7 +698,8 @@ void deferredDepthStencilStoreDiscard() {
     b.seal();
     const auto r = encoder.encodeWireChunk(b.chunk, fake, options);
     require(r.succeeded && r.discardedDepthStores == 1 && r.discardedStencilStores == 0);
-    require(fake.closeDiscards.size() == 2 && fake.closeDiscards[0] == 2u && fake.closeDiscards[1] == 0u);
+    require(fake.closeDiscards.size() == 2 && fake.closeDiscards[0] == 2u &&
+            fake.closeDiscards[1] == 0u);
   }
   // 7) Draw(RT0, DS0) -> SurfaceOp(ColorFill RT0) -> FullClear(DS0):
   //    Targeted SurfaceOp tracks RT0 only, so unrelated DS0 can still discard before FullClear(DS0).
@@ -596,7 +715,8 @@ void deferredDepthStencilStoreDiscard() {
     b.seal();
     const auto r = encoder.encodeWireChunk(b.chunk, fake, options);
     require(r.succeeded && r.discardedDepthStores == 1 && r.discardedStencilStores == 1);
-    require(fake.closeDiscards.size() == 2 && fake.closeDiscards[0] == 0u && fake.closeDiscards[1] == 0u);
+    require(fake.closeDiscards.size() == 2 && fake.closeDiscards[0] == 0u &&
+            fake.closeDiscards[1] == 0u);
   }
 }
 
@@ -618,8 +738,8 @@ void eagerDepthStencilStoreElision() {
     b.seal();
     const auto r = encoder.encodeWireChunk(b.chunk, fake, options);
     require(r.succeeded && r.discardedDepthStores == 1 && r.discardedStencilStores == 1);
-    require(fake.openEagerDiscards.size() == 2 &&
-            fake.openEagerDiscards[0] == 6u && fake.openEagerDiscards[1] == 0u);
+    require(fake.openEagerDiscards.size() == 2 && fake.openEagerDiscards[0] == 6u &&
+            fake.openEagerDiscards[1] == 0u);
     require(allocations == 0);
   }
   // 2) Partial rect / scissor clip / DS switch / RAW hazard / chunk end -> eager=0.
@@ -631,8 +751,10 @@ void eagerDepthStencilStoreElision() {
     Builder b;
     b.bind();
     b.add(1, draw());
-    if (scenario == 0) b.clear(6u, 0u, true);
-    else if (scenario == 1) b.clear(6u);
+    if (scenario == 0)
+      b.clear(6u, 0u, true);
+    else if (scenario == 1)
+      b.clear(6u);
     else if (scenario == 2) {
       b.add(28, draw({section(8, D9CCommandChunkWireDepthStencilBinding{1, 3})}));
       b.clear(6u);
@@ -670,7 +792,8 @@ void eagerDepthStencilStoreElision() {
     FakeMetalBackendOps fake;
     Builder b;
     b.bind();
-    for (unsigned i = 0; i < 80; ++i) b.add(1, draw());
+    for (unsigned i = 0; i < 80; ++i)
+      b.add(1, draw());
     b.add(28, draw({section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, 1, 0})}));
     b.clear(6u);
     b.seal();
@@ -778,7 +901,8 @@ void dirtyConstFloatMaskTracking() {
   DirectEncodeState s;
   s.bindToCurrentThread();
   s.dirtyConstFloatMask[0] = {};
-  std::vector<std::byte> regWrite(sizeof(D9CCommandChunkWireConstantRange) + 4u * 16u, std::byte{0});
+  std::vector<std::byte> regWrite(sizeof(D9CCommandChunkWireConstantRange) + 4u * 16u,
+                                  std::byte{0});
   D9CCommandChunkWireConstantRange hdr{8u, 4u};
   std::memcpy(regWrite.data(), &hdr, sizeof(hdr));
   // Modify ONLY register 10 (index 2 inside range 8..11)
@@ -796,22 +920,26 @@ void omitUnusedDepthStencilPass() {
     std::uint32_t draws = 0;
     std::uint32_t closes = 0;
     bool openRenderPass(const std::array<core::Handle, 4>& rts, core::Handle ds,
-        const PendingClearState*, ActivePassWriteTextures& writes,
-        std::uint8_t = 0u, bool = false) override {
+                        const PendingClearState*, ActivePassWriteTextures& writes,
+                        std::uint8_t = 0u, bool = false) override {
       openDepths.push_back(ds);
       writes = {};
-      for (auto rt : rts) if (rt) writes.owningTextures[writes.count++] = resolveOwningTextureId(rt);
+      for (auto rt : rts)
+        if (rt) writes.owningTextures[writes.count++] = resolveOwningTextureId(rt);
       if (ds) writes.owningTextures[writes.count++] = resolveOwningTextureId(ds);
       return true;
     }
     void closeRenderPass() override { ++closes; }
     bool emitImmediateClear(const D9CCommandChunkWireClear&, std::span<const D9CRect>,
-        const std::array<core::Handle, 4>&, core::Handle, const D9CViewport&,
-        const D9CRect&, bool) override { return true; }
+                            const std::array<core::Handle, 4>&, core::Handle, const D9CViewport&,
+                            const D9CRect&, bool) override {
+      return true;
+    }
     std::uint64_t resolveOwningTextureId(core::Handle h) const override { return h.value / 2; }
-    PendingClearEligibilityInput resolveAttachmentClearFacts(
-        const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t flags,
-        const D9CViewport&, const D9CRect&, bool) const override {
+    PendingClearEligibilityInput resolveAttachmentClearFacts(const std::array<core::Handle, 4>& rts,
+                                                             core::Handle ds, std::uint32_t flags,
+                                                             const D9CViewport&, const D9CRect&,
+                                                             bool) const override {
       std::uint8_t backing = ds ? 6 : 0;
       for (auto rt : rts) {
         if (rt) {
@@ -822,24 +950,31 @@ void omitUnusedDepthStencilPass() {
       return {0, false, true, true, static_cast<std::uint8_t>(flags), backing, false, true};
     }
     bool flushDirtyBindingsAndDraw(DirectEncodeState& s, std::uint32_t,
-        const D9CCommandChunkWireDrawHeader&, std::span<const DirectWireHandleRef>,
-        std::span<const DirectWireBufferSnapshot>, std::span<const std::byte>,
-        std::span<const std::byte>) override {
+                                   const D9CCommandChunkWireDrawHeader&,
+                                   std::span<const DirectWireHandleRef>,
+                                   std::span<const DirectWireBufferSnapshot>,
+                                   std::span<const std::byte>,
+                                   std::span<const std::byte>) override {
       ++draws;
       s.stateDirty = s.encoderDirty = DirectDirtyMask::None;
       return true;
     }
     bool emitSurfaceOp(std::uint32_t, std::span<const std::byte>,
-        std::span<const DirectWireHandleRef>) override { return true; }
-    bool emitQueryIssue(std::span<const std::byte>, std::span<const DirectWireHandleRef>,
-        std::uint64_t) override { return true; }
-    bool emitReadback(std::span<const std::byte>,
-        std::span<const DirectWireHandleRef>) override { return true; }
-    bool emitPresentTail(std::span<const std::byte>, std::span<const DirectWireHandleRef>,
-        std::uint64_t, std::uint64_t) override { return true; }
-    bool commitSubCommandBuffer(bool, std::uint64_t, bool, std::uint64_t) override {
+                       std::span<const DirectWireHandleRef>) override {
       return true;
     }
+    bool emitQueryIssue(std::span<const std::byte>, std::span<const DirectWireHandleRef>,
+                        std::uint64_t) override {
+      return true;
+    }
+    bool emitReadback(std::span<const std::byte>, std::span<const DirectWireHandleRef>) override {
+      return true;
+    }
+    bool emitPresentTail(std::span<const std::byte>, std::span<const DirectWireHandleRef>,
+                         std::uint64_t, std::uint64_t) override {
+      return true;
+    }
+    bool commitSubCommandBuffer(bool, std::uint64_t, bool, std::uint64_t) override { return true; }
     bool drainCommittedPrefixFence() override { return true; }
   };
 
@@ -911,9 +1046,10 @@ void omitUnusedDepthStencilPass() {
     OmitDsSpyOps spy;
     Builder b;
     b.bind();
-    b.add(28, draw({
-        section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX, 0}),
-        rsPair({7, 0}, {52, 0})}));
+    b.add(28, draw({section(7,
+                            D9CCommandChunkWireRenderTargetBinding{
+                                0, 1, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX, 0}),
+                    rsPair({7, 0}, {52, 0})}));
     b.add(1, draw());
     b.seal();
     const auto r = encoder.encodeWireChunk(b.chunk, spy, options);
@@ -923,13 +1059,11 @@ void omitUnusedDepthStencilPass() {
 }
 
 bool deferredAcceptFn(std::span<const std::byte> slab, std::uint32_t recordCount,
-                      std::uint32_t handleCount,
-                      const D9CCommandChunkProducerIdentity&) noexcept {
-  return slab.size() >= sizeof(D9CCommandChunkWireHeader) &&
-         recordCount == 1u && handleCount == 12u;
+                      std::uint32_t handleCount, const D9CCommandChunkProducerIdentity&) noexcept {
+  return slab.size() >= sizeof(D9CCommandChunkWireHeader) && recordCount == 1u &&
+         handleCount == 12u;
 }
-bool deferredRejectFn(std::span<const std::byte>, std::uint32_t,
-                      std::uint32_t,
+bool deferredRejectFn(std::span<const std::byte>, std::uint32_t, std::uint32_t,
                       const D9CCommandChunkProducerIdentity&) noexcept {
   return false;
 }
@@ -979,13 +1113,24 @@ void deferredWorkerValidationHook() {
             fake.semantic.observations.empty());
   }
 }
-} // namespace
+}  // namespace
 int main() {
-  constantVersions(); coverage(); constantsAndFailure(); clears(); hazardAndUp(); shaderAndAllocation();
+  constantVersions();
+  coverage();
+  constantsAndFailure();
+  clears();
+  hazardAndUp();
+  shaderAndAllocation();
   sparseNoOpsAndTextureMask();
-  deferredPasses(); lifecycleNegativeTraces(); sampledTextureHazardMask();
-  deferredDepthStencilStoreDiscard(); eagerDepthStencilStoreElision();
-  policies(); modelStateTraces(); sparseDomains(); dirtyConstFloatMaskTracking();
+  deferredPasses();
+  lifecycleNegativeTraces();
+  sampledTextureHazardMask();
+  deferredDepthStencilStoreDiscard();
+  eagerDepthStencilStoreElision();
+  policies();
+  modelStateTraces();
+  sparseDomains();
+  dirtyConstFloatMaskTracking();
   omitUnusedDepthStencilPass();
   deferredWorkerValidationHook();
   std::printf("%u checks passed; warm encode allocations: %zu\n", checks, allocations);

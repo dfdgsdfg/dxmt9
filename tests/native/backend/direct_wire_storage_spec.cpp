@@ -13,9 +13,14 @@ namespace {
 unsigned checks = 0;
 void check(bool value, const char* message) {
   ++checks;
-  if (!value) { std::cerr << "FAIL: " << message << '\n'; std::exit(1); }
+  if (!value) {
+    std::cerr << "FAIL: " << message << '\n';
+    std::exit(1);
+  }
 }
-void released(void* counter) noexcept { ++*static_cast<unsigned*>(counter); }
+void released(void* counter) noexcept {
+  ++*static_cast<unsigned*>(counter);
+}
 
 void slabWaits() {
   using namespace std::chrono_literals;
@@ -23,17 +28,16 @@ void slabWaits() {
   check(pool.slotCount() == 1 && empty.slotCount() == 0, "fixed slot counts");
   dw::DirectWireSlab slab, rejected;
   check(pool.tryAcquire(0, rejected) == dw::SlabAcquireStatus::InvalidSize,
-      "detailed invalid size");
-  check(pool.tryAcquire(8, slab) == dw::SlabAcquireStatus::Acquired,
-      "detailed acquire");
+        "detailed invalid size");
+  check(pool.tryAcquire(8, slab) == dw::SlabAcquireStatus::Acquired, "detailed acquire");
   check(pool.tryAcquire(8, rejected) == dw::SlabAcquireStatus::Exhausted,
-      "exhaustion distinct from allocation failure");
+        "exhaustion distinct from allocation failure");
   check(!pool.waitForFreeSlot(10ms), "full pool times out");
   auto waiter = std::async(std::launch::async, [&] { return pool.waitForFreeSlot(2s); });
   check(waiter.wait_for(20ms) == std::future_status::timeout, "wait parks while full");
   check(slab.finishDecode() && pool.release(std::move(slab)), "release wakes waiter");
   check(waiter.wait_for(200ms) == std::future_status::ready && waiter.get(),
-      "free slot wakes promptly");
+        "free slot wakes promptly");
   check(pool.waitForFreeSlot(0ms) && !empty.waitForFreeSlot(0ms), "immediate predicate");
 }
 
@@ -61,7 +65,8 @@ void slabs() {
   a = pool.tryAcquire(100);
   check(a && a->slabId() == id && a->data() == data && a->capacity() == 128,
         "recycle allocation identity and capacity");
-  a.reset(); b.reset(); // ingress rollback is local RAII
+  a.reset();
+  b.reset();  // ingress rollback is local RAII
   const auto allocations = pool.allocationCount();
   for (unsigned i = 0; i < 100; ++i) {
     auto x = pool.tryAcquire(128), y = pool.tryAcquire(256);
@@ -107,16 +112,19 @@ void chunks() {
     chunk.recordCount = 3;
     chunk.handleCount = 1;
     check(chunk.slab.beginRead(), "encode starts reading");
-    check(!chunk.splitForCompletion(completion) && completion.empty(), "split rejects active reader");
+    check(!chunk.splitForCompletion(completion) && completion.empty(),
+          "split rejects active reader");
     check(chunk.slab.endRead() && chunk.splitForCompletion(completion), "split after decode");
     check(chunk.slab.empty() && pool.inUseCount() == 0 && pool.tryAcquire(64).has_value(),
           "wire slab recycles before GPU completion");
     check(completion.chunkSeqId == 17 && completion.presentOrdinal == 6 && completion.hasPresent,
           "completion identity preserved");
     check(completion.handles()[0].handle.value == 123 && completion.handles()[0].generation == 4 &&
-          completion.bufferSnapshots()[0].backingIdentity == 567 &&
-          completion.bufferSnapshots()[0].offset == 16 && completion.bufferSnapshots()[0].size == 32 &&
-          completion.bufferSnapshots()[0].contentRevision == 9, "immutable captured backing preserved");
+              completion.bufferSnapshots()[0].backingIdentity == 567 &&
+              completion.bufferSnapshots()[0].offset == 16 &&
+              completion.bufferSnapshots()[0].size == 32 &&
+              completion.bufferSnapshots()[0].contentRevision == 9,
+          "immutable captured backing preserved");
     check(!chunk.splitForCompletion(completion), "cannot split twice");
   }
   check(handleReleases == 0 && snapshotReleases == 0, "chunk destruction retains GPU leases");
@@ -179,10 +187,11 @@ void chunks() {
   reusable.handles.resize(1);
   reusable.bufferSnapshots.resize(1);
   check(reusable.handles.data() == handleStorage &&
-        reusable.bufferSnapshots.data() == snapshotStorage && pool.allocationCount() == allocations,
+            reusable.bufferSnapshots.data() == snapshotStorage &&
+            pool.allocationCount() == allocations,
         "warm ownership arrays circulate without allocation");
 }
-} // namespace
+}  // namespace
 
 int main() {
   static_assert(!std::is_copy_constructible_v<dw::DirectWireSlab>);

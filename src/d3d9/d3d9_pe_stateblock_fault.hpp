@@ -43,18 +43,14 @@ inline bool peStateBlockFaultName(const char* begin, const char* end,
     return cursor == end && *text == '\0';
   };
   constexpr PeStateBlockFaultPoint points[] = {
-      PeStateBlockFaultPoint::CapturePre,
-      PeStateBlockFaultPoint::ApplyPre,
-      PeStateBlockFaultPoint::EndPre,
-      PeStateBlockFaultPoint::AllocPre,
-      PeStateBlockFaultPoint::BridgePre,
-      PeStateBlockFaultPoint::CaptureEntered,
-      PeStateBlockFaultPoint::ApplyEntered,
-      PeStateBlockFaultPoint::EndEntered,
+      PeStateBlockFaultPoint::CapturePre,    PeStateBlockFaultPoint::ApplyPre,
+      PeStateBlockFaultPoint::EndPre,        PeStateBlockFaultPoint::AllocPre,
+      PeStateBlockFaultPoint::BridgePre,     PeStateBlockFaultPoint::CaptureEntered,
+      PeStateBlockFaultPoint::ApplyEntered,  PeStateBlockFaultPoint::EndEntered,
       PeStateBlockFaultPoint::BridgeEntered,
   };
   constexpr const char* names[] = {
-      "capture_pre", "apply_pre", "end_pre", "alloc_pre", "bridge_pre",
+      "capture_pre",     "apply_pre",     "end_pre",     "alloc_pre",      "bridge_pre",
       "capture_entered", "apply_entered", "end_entered", "bridge_entered",
   };
   for (unsigned i = 0; i < sizeof(points) / sizeof(points[0]); ++i) {
@@ -66,21 +62,18 @@ inline bool peStateBlockFaultName(const char* begin, const char* end,
   return false;
 }
 
-inline std::int32_t peStateBlockFaultDefaultHresult(
-    PeStateBlockFaultPoint point) noexcept {
+inline std::int32_t peStateBlockFaultDefaultHresult(PeStateBlockFaultPoint point) noexcept {
   // E_OUTOFMEMORY is the natural allocation seam result; the other injected
   // boundaries use E_FAIL unless a caller supplies an explicit HRESULT.
-  return point == PeStateBlockFaultPoint::AllocPre
-             ? static_cast<std::int32_t>(0x8007000eu)
-             : static_cast<std::int32_t>(0x80004005u);
+  return point == PeStateBlockFaultPoint::AllocPre ? static_cast<std::int32_t>(0x8007000eu)
+                                                   : static_cast<std::int32_t>(0x80004005u);
 }
 
 inline bool peStateBlockFaultParseHresult(const char* begin, const char* end,
                                           std::int32_t& result) noexcept {
   if (begin == end) return false;
   unsigned base = 10u;
-  if (end - begin > 2 && begin[0] == '0' &&
-      (begin[1] == 'x' || begin[1] == 'X')) {
+  if (end - begin > 2 && begin[0] == '0' && (begin[1] == 'x' || begin[1] == 'X')) {
     base = 16u;
     begin += 2;
   }
@@ -88,10 +81,14 @@ inline bool peStateBlockFaultParseHresult(const char* begin, const char* end,
   std::uint32_t value = 0u;
   for (; begin != end; ++begin) {
     unsigned digit = 0u;
-    if (*begin >= '0' && *begin <= '9') digit = *begin - '0';
-    else if (base == 16u && *begin >= 'a' && *begin <= 'f') digit = *begin - 'a' + 10u;
-    else if (base == 16u && *begin >= 'A' && *begin <= 'F') digit = *begin - 'A' + 10u;
-    else return false;
+    if (*begin >= '0' && *begin <= '9')
+      digit = *begin - '0';
+    else if (base == 16u && *begin >= 'a' && *begin <= 'f')
+      digit = *begin - 'a' + 10u;
+    else if (base == 16u && *begin >= 'A' && *begin <= 'F')
+      digit = *begin - 'A' + 10u;
+    else
+      return false;
     if (digit >= base || value > (0xffffffffu - digit) / base) return false;
     value = value * base + digit;
   }
@@ -99,21 +96,21 @@ inline bool peStateBlockFaultParseHresult(const char* begin, const char* end,
   return true;
 }
 
-inline PeStateBlockFaultConfig peStateBlockFaultConfigFromString(
-    const char* value) noexcept {
+inline PeStateBlockFaultConfig peStateBlockFaultConfigFromString(const char* value) noexcept {
   PeStateBlockFaultConfig config{};
   if (!value || *value == '\0') return config;
   const char* cursor = value;
   while (*cursor != '\0') {
     const char* token = cursor;
-    while (*cursor != '\0' && *cursor != ',') ++cursor;
+    while (*cursor != '\0' && *cursor != ',')
+      ++cursor;
     const char* equals = token;
-    while (equals != cursor && *equals != '=') ++equals;
+    while (equals != cursor && *equals != '=')
+      ++equals;
     PeStateBlockFaultPoint point{};
     if (peStateBlockFaultName(token, equals, point)) {
       std::int32_t hr = peStateBlockFaultDefaultHresult(point);
-      if (equals != cursor &&
-          !peStateBlockFaultParseHresult(equals + 1, cursor, hr)) {
+      if (equals != cursor && !peStateBlockFaultParseHresult(equals + 1, cursor, hr)) {
         hr = peStateBlockFaultDefaultHresult(point);
       }
       const auto index = static_cast<std::size_t>(point);
@@ -133,8 +130,7 @@ struct PeStateBlockFaultState {
 inline PeStateBlockFaultState& peStateBlockFaultState() noexcept {
   static PeStateBlockFaultState state{};
   static const bool initialized = [&] {
-    state.config = peStateBlockFaultConfigFromString(
-        std::getenv("DXMT9_PE_STATEBLOCK_FAULT"));
+    state.config = peStateBlockFaultConfigFromString(std::getenv("DXMT9_PE_STATEBLOCK_FAULT"));
     state.remainingMask.store(state.config.mask, std::memory_order_relaxed);
     return true;
   }();
@@ -143,14 +139,13 @@ inline PeStateBlockFaultState& peStateBlockFaultState() noexcept {
 }
 
 inline bool dxmt9PeConsumeStateBlockFault(PeStateBlockFaultPoint point,
-                                           std::int32_t& result) noexcept {
+                                          std::int32_t& result) noexcept {
   auto& state = peStateBlockFaultState();
   const auto bit = peStateBlockFaultBit(point);
   auto mask = state.remainingMask.load(std::memory_order_relaxed);
   while ((mask & bit) != 0u) {
-    if (state.remainingMask.compare_exchange_weak(
-            mask, mask & ~bit, std::memory_order_relaxed,
-            std::memory_order_relaxed)) {
+    if (state.remainingMask.compare_exchange_weak(mask, mask & ~bit, std::memory_order_relaxed,
+                                                  std::memory_order_relaxed)) {
       result = state.config.hresult[static_cast<std::size_t>(point)];
       return true;
     }
@@ -158,9 +153,8 @@ inline bool dxmt9PeConsumeStateBlockFault(PeStateBlockFaultPoint point,
   return false;
 }
 
-inline bool dxmt9PeConsumeStateBlockEnteredFault(
-    PeStateBlockFaultPoint operation, std::int32_t& result) noexcept {
+inline bool dxmt9PeConsumeStateBlockEnteredFault(PeStateBlockFaultPoint operation,
+                                                 std::int32_t& result) noexcept {
   return dxmt9PeConsumeStateBlockFault(operation, result) ||
-         dxmt9PeConsumeStateBlockFault(PeStateBlockFaultPoint::BridgeEntered,
-                                       result);
+         dxmt9PeConsumeStateBlockFault(PeStateBlockFaultPoint::BridgeEntered, result);
 }

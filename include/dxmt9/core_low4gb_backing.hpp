@@ -31,7 +31,7 @@ bool low4GBTextureBackingEnabled() noexcept;
 std::size_t low4GBTextureBackingBudgetBytes() noexcept;
 
 class Low4GBBackingBudget final {
- public:
+public:
   constexpr Low4GBBackingBudget() noexcept = default;
   Low4GBBackingBudget(const Low4GBBackingBudget&) = delete;
   Low4GBBackingBudget& operator=(const Low4GBBackingBudget&) = delete;
@@ -41,9 +41,8 @@ class Low4GBBackingBudget final {
     std::size_t cur = usedBytes_.load(std::memory_order_relaxed);
     while (true) {
       if (bytes > capBytes || cur > capBytes - bytes) return false;
-      if (usedBytes_.compare_exchange_weak(
-              cur, cur + bytes, std::memory_order_acq_rel,
-              std::memory_order_relaxed)) {
+      if (usedBytes_.compare_exchange_weak(cur, cur + bytes, std::memory_order_acq_rel,
+                                           std::memory_order_relaxed)) {
         return true;
       }
     }
@@ -54,15 +53,11 @@ class Low4GBBackingBudget final {
     usedBytes_.fetch_sub(bytes, std::memory_order_release);
   }
 
-  std::size_t usedBytes() const noexcept {
-    return usedBytes_.load(std::memory_order_acquire);
-  }
+  std::size_t usedBytes() const noexcept { return usedBytes_.load(std::memory_order_acquire); }
 
-  void resetForTesting() noexcept {
-    usedBytes_.store(0u, std::memory_order_release);
-  }
+  void resetForTesting() noexcept { usedBytes_.store(0u, std::memory_order_release); }
 
- private:
+private:
   std::atomic<std::size_t> usedBytes_{0};
 };
 
@@ -74,13 +69,12 @@ Low4GBBackingBudget& low4GBTextureBackingBudget() noexcept;
 // unless bytes grow beyond low4gb_.capacity, in which case it safely demotes
 // back to heapBytes_ and releases its low-4GB budget reservation.
 class LevelByteStorage final {
- public:
+public:
   LevelByteStorage() noexcept = default;
   ~LevelByteStorage() { releaseLow4GB(); }
 
   LevelByteStorage(const LevelByteStorage& other)
-      : heapBytes_(other.data(), other.data() + other.size()),
-        logicalSize_(other.size()) {}
+      : heapBytes_(other.data(), other.data() + other.size()), logicalSize_(other.size()) {}
 
   LevelByteStorage& operator=(const LevelByteStorage& other) {
     if (this == &other) return *this;
@@ -128,13 +122,10 @@ class LevelByteStorage final {
   }
 
   const std::uint8_t* data() const noexcept {
-    return promoted_ ? static_cast<const std::uint8_t*>(low4gb_.ptr)
-                     : heapBytes_.data();
+    return promoted_ ? static_cast<const std::uint8_t*>(low4gb_.ptr) : heapBytes_.data();
   }
 
-  std::size_t size() const noexcept {
-    return promoted_ ? logicalSize_ : heapBytes_.size();
-  }
+  std::size_t size() const noexcept { return promoted_ ? logicalSize_ : heapBytes_.size(); }
 
   std::size_t backingCapacity() const noexcept {
     return promoted_ ? low4gb_.capacity : heapBytes_.capacity();
@@ -143,18 +134,12 @@ class LevelByteStorage final {
   bool empty() const noexcept { return size() == 0u; }
   bool isLow4GBPromoted() const noexcept { return promoted_; }
 
-  std::span<std::uint8_t> span() noexcept {
-    return {data(), size()};
-  }
+  std::span<std::uint8_t> span() noexcept { return {data(), size()}; }
 
-  std::span<const std::uint8_t> constSpan() const noexcept {
-    return {data(), size()};
-  }
+  std::span<const std::uint8_t> constSpan() const noexcept { return {data(), size()}; }
 
   std::uint8_t& operator[](std::size_t idx) noexcept { return data()[idx]; }
-  const std::uint8_t& operator[](std::size_t idx) const noexcept {
-    return data()[idx];
-  }
+  const std::uint8_t& operator[](std::size_t idx) const noexcept { return data()[idx]; }
 
   void resize(std::size_t n, std::uint8_t val = 0u) {
     if (promoted_) {
@@ -209,10 +194,9 @@ class LevelByteStorage final {
     logicalSize_ = src.size();
   }
 
-  bool tryPromoteToLow4GB(
-      std::size_t minCapacityBytes, bool preserveBytes,
-      std::size_t budgetCapBytes = low4GBTextureBackingBudgetBytes(),
-      Low4GBBackingBudget* budgetOverride = nullptr) noexcept {
+  bool tryPromoteToLow4GB(std::size_t minCapacityBytes, bool preserveBytes,
+                          std::size_t budgetCapBytes = low4GBTextureBackingBudgetBytes(),
+                          Low4GBBackingBudget* budgetOverride = nullptr) noexcept {
     const std::size_t curSize = size();
     const std::size_t reqBytes = std::max(curSize, minCapacityBytes);
     if (reqBytes == 0u) return false;
@@ -221,18 +205,14 @@ class LevelByteStorage final {
     }
     const auto ops = getLow4GBBackingOps();
     if (!ops.acquire || !ops.release) return false;
-    auto& budget =
-        budgetOverride ? *budgetOverride : low4GBTextureBackingBudget();
-    const std::size_t oldReserved =
-        (promoted_ && budgetAccounted_) ? low4gb_.capacity : 0u;
-    const std::size_t reqDelta =
-        reqBytes > oldReserved ? reqBytes - oldReserved : 0u;
+    auto& budget = budgetOverride ? *budgetOverride : low4GBTextureBackingBudget();
+    const std::size_t oldReserved = (promoted_ && budgetAccounted_) ? low4gb_.capacity : 0u;
+    const std::size_t reqDelta = reqBytes > oldReserved ? reqBytes - oldReserved : 0u;
     if (reqDelta != 0u && !budget.tryReserve(reqDelta, budgetCapBytes)) {
       return false;
     }
     Low4GBBackingBlock next{};
-    if (!ops.acquire(reqBytes, next) || !next.valid() ||
-        next.capacity < reqBytes) {
+    if (!ops.acquire(reqBytes, next) || !next.valid() || next.capacity < reqBytes) {
       if (next.valid()) ops.release(next);
       budget.release(reqDelta);
       return false;
@@ -248,8 +228,7 @@ class LevelByteStorage final {
     if (preserveBytes && curSize != 0u && data() != nullptr) {
       std::memcpy(next.ptr, data(), curSize);
       if (next.capacity > curSize) {
-        std::memset(static_cast<std::uint8_t*>(next.ptr) + curSize, 0,
-                    next.capacity - curSize);
+        std::memset(static_cast<std::uint8_t*>(next.ptr) + curSize, 0, next.capacity - curSize);
       }
     } else {
       std::memset(next.ptr, 0, next.capacity);
@@ -273,7 +252,7 @@ class LevelByteStorage final {
     return true;
   }
 
- private:
+private:
   void releaseLow4GB() noexcept {
     if (!promoted_) return;
     const std::size_t reserved = budgetAccounted_ ? low4gb_.capacity : 0u;

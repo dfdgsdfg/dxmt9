@@ -62,7 +62,8 @@ struct ShadowLock {
 };
 
 void dxmt9DebugLog(const char* fmt, ...);
-void maybeDumpShaderBytecode(const char* label, const uint32_t* bytecode, size_t wordCount, uint64_t hash);
+void maybeDumpShaderBytecode(const char* label, const uint32_t* bytecode, size_t wordCount,
+                             uint64_t hash);
 
 uint32_t usageFromD3D(uint32_t usage);
 uint32_t checkDeviceFormatUsageFromD3D(uint32_t usage);
@@ -105,12 +106,11 @@ bool isWow64NativePointerAllowed(uint64_t value);
 // address does not remove that layout difference: this narrow case needs the
 // same shadow conversion as a high address. Linear and 2D locks keep their
 // established pointer-only admission policy.
-constexpr bool textureLockRequiresPointerShadow(
-    bool wow64Client, bool nativePointerFits32Bit, bool volume,
-    bool blockCompressed, uint32_t depth, uint32_t logicalHeight) noexcept {
-  return wow64Client &&
-      (!nativePointerFits32Bit ||
-       (volume && blockCompressed && depth > 1u && logicalHeight > 1u));
+constexpr bool textureLockRequiresPointerShadow(bool wow64Client, bool nativePointerFits32Bit,
+                                                bool volume, bool blockCompressed, uint32_t depth,
+                                                uint32_t logicalHeight) noexcept {
+  return wow64Client && (!nativePointerFits32Bit ||
+                         (volume && blockCompressed && depth > 1u && logicalHeight > 1u));
 }
 
 // Wow64 lock-rect shadow allocation upper bound.
@@ -139,12 +139,11 @@ size_t computeShadowBytesUpperBound(uint32_t nativePitch, uint32_t rectHeight,
 // Extends a one-slice shadow bound across a volume's app-visible SlicePitch.
 // Returns zero on an empty input or overflow so callers fail closed instead of
 // returning a truncated low-4GB range to D3DX.
-size_t computeShadowVolumeBytesUpperBound(size_t perSliceBytes,
-                                          size_t shadowSlicePitch,
+size_t computeShadowVolumeBytesUpperBound(size_t perSliceBytes, size_t shadowSlicePitch,
                                           uint32_t slices);
 
 class ScopedWow64ClientCall {
- public:
+public:
   ScopedWow64ClientCall();
   ~ScopedWow64ClientCall();
   ScopedWow64ClientCall(const ScopedWow64ClientCall&) = delete;
@@ -152,13 +151,13 @@ class ScopedWow64ClientCall {
 };
 
 class ScopedWow64NativePointerAllowance {
- public:
+public:
   ScopedWow64NativePointerAllowance(const void* ptr, size_t size);
   ~ScopedWow64NativePointerAllowance();
   ScopedWow64NativePointerAllowance(const ScopedWow64NativePointerAllowance&) = delete;
   ScopedWow64NativePointerAllowance& operator=(const ScopedWow64NativePointerAllowance&) = delete;
 
- private:
+private:
   const void* ptr_ = nullptr;
   size_t size_ = 0;
 };
@@ -237,8 +236,7 @@ struct D9CDevice {
   std::uint32_t commandChunkPePreferredVersion = 0u;
   std::uint32_t commandChunkPeSupportedTransports = 0u;
   std::uint32_t commandChunkPePreferredTransport = 0u;
-  std::uint32_t commandChunkTransport =
-      D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
+  std::uint32_t commandChunkTransport = D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
   D9CSharedQueueProgress* sharedQueueProgress = nullptr;
   std::shared_ptr<void> sharedQueueProgressOwner;
   std::shared_ptr<D9CSharedQueryTableStorage> sharedQueryTable;
@@ -267,10 +265,10 @@ struct D9CDevice {
       return;
     }
     auto* spin = &sharedQueryTable->locks[idx];
-    while (spin->test_and_set(std::memory_order_acquire)) {}
+    while (spin->test_and_set(std::memory_order_acquire)) {
+    }
     auto* slot = &sharedQueryTable->slots[idx];
-    const auto nextTok =
-        __atomic_load_n(&slot->activeToken, __ATOMIC_RELAXED) + 2u;
+    const auto nextTok = __atomic_load_n(&slot->activeToken, __ATOMIC_RELAXED) + 2u;
     __atomic_store_n(&slot->activeToken, nextTok, __ATOMIC_RELEASE);
     __atomic_store_n(&slot->readyGen, 0u, __ATOMIC_RELEASE);
     spin->clear(std::memory_order_release);
@@ -341,9 +339,8 @@ struct TextureUploadSyncState {
     }
     std::unique_lock lock(mutex);
     cv.wait(lock, [&] {
-      return subresource < 64u
-                 ? (pendingSubresourceMask & (1ull << subresource)) == 0u
-                 : pendingOverflowCount == 0u;
+      return subresource < 64u ? (pendingSubresourceMask & (1ull << subresource)) == 0u
+                               : pendingOverflowCount == 0u;
     });
   }
 
@@ -466,15 +463,13 @@ struct D9CTexture {
     }
   }
 
-  D9CTexture(std::shared_ptr<dxmt9::core::Texture> o, D9CDevice* d)
-      : obj(std::move(o)), device(d) {
+  D9CTexture(std::shared_ptr<dxmt9::core::Texture> o, D9CDevice* d) : obj(std::move(o)), device(d) {
     if (obj && (obj->desc().usage &
                 (dxmt9::core::UsageRenderTarget | dxmt9::core::UsageDepthStencil)) != 0u) {
       writtenLevelMask = ~0ull;
     }
     if (device) {
-      wireIdentity = device->wireObjects.insert(
-          D9C_CHUNK_HANDLE_KIND_TEXTURE, this);
+      wireIdentity = device->wireObjects.insert(D9C_CHUNK_HANDLE_KIND_TEXTURE, this);
       if (device->directWireEnabled && obj) {
         device->directTextureLods.set(obj->handle().value, obj->lod());
         device->directMetadataEpoch.fetch_add(1u, std::memory_order_release);
@@ -499,12 +494,9 @@ void dxmt9c_expand_palettized_subresource(D9CTexture* texture, uint32_t subresou
 // re-expands the destination through the DESTINATION's palette. Returns false
 // when the pair is not a palettized-to-palettized copy this can serve, in
 // which case the caller must fall back to its normal path.
-bool dxmt9c_copy_palettized_subresource(D9CTexture* srcTexture,
-                                        uint32_t srcSubresource,
-                                        D9CTexture* dstTexture,
-                                        uint32_t dstSubresource,
-                                        const D9CRect* srcRect,
-                                        const D9CRect* dstPoint);
+bool dxmt9c_copy_palettized_subresource(D9CTexture* srcTexture, uint32_t srcSubresource,
+                                        D9CTexture* dstTexture, uint32_t dstSubresource,
+                                        const D9CRect* srcRect, const D9CRect* dstPoint);
 
 struct D9CBuffer {
   std::shared_ptr<dxmt9::core::Buffer> obj;
@@ -523,12 +515,10 @@ struct D9CBuffer {
   // Admission is decided once before the unlock mutates backing storage.
   bool mutationOffloadPlanned = false;
 
-  explicit D9CBuffer(std::shared_ptr<dxmt9::core::Buffer> o,
-                     D9CDevice* d = nullptr)
+  explicit D9CBuffer(std::shared_ptr<dxmt9::core::Buffer> o, D9CDevice* d = nullptr)
       : obj(std::move(o)), device(d) {
     if (device) {
-      wireIdentity = device->wireObjects.insert(
-          D9C_CHUNK_HANDLE_KIND_BUFFER, this);
+      wireIdentity = device->wireObjects.insert(D9C_CHUNK_HANDLE_KIND_BUFFER, this);
     }
   }
 
@@ -557,17 +547,16 @@ struct D9CSurface {
   bool sharedOpened = false;
   std::atomic<bool> everAdmittedToDirectWire{false};
 
-  explicit D9CSurface(std::shared_ptr<dxmt9::core::Surface> o,
-                      D9CTexture* owner = nullptr,
-                      uint32_t level = 0,
-                      D9CDevice* d = nullptr)
+  explicit D9CSurface(std::shared_ptr<dxmt9::core::Surface> o, D9CTexture* owner = nullptr,
+                      uint32_t level = 0, D9CDevice* d = nullptr)
       : obj(std::move(o)),
-        device(d ? d : owner ? owner->device : nullptr),
+        device(d       ? d
+               : owner ? owner->device
+                       : nullptr),
         ownerTex(owner),
         ownerLevel(level) {
     if (device) {
-      wireIdentity = device->wireObjects.insert(
-          D9C_CHUNK_HANDLE_KIND_SURFACE, this);
+      wireIdentity = device->wireObjects.insert(D9C_CHUNK_HANDLE_KIND_SURFACE, this);
     }
   }
 
@@ -588,8 +577,7 @@ struct D9CShader {
 
   explicit D9CShader(D9CDevice* d = nullptr) : device(d) {
     if (device) {
-      wireIdentity = device->wireObjects.insert(
-          D9C_CHUNK_HANDLE_KIND_SHADER, this);
+      wireIdentity = device->wireObjects.insert(D9C_CHUNK_HANDLE_KIND_SHADER, this);
       if (device->directWireEnabled) {
         denseId = device->directShaders.insert(this);
         device->directMetadataEpoch.fetch_add(1u, std::memory_order_release);
@@ -618,8 +606,7 @@ struct D9CVertexDecl {
 
   explicit D9CVertexDecl(D9CDevice* d = nullptr) : device(d) {
     if (device) {
-      wireIdentity = device->wireObjects.insert(
-          D9C_CHUNK_HANDLE_KIND_VERTEX_DECL, this);
+      wireIdentity = device->wireObjects.insert(D9C_CHUNK_HANDLE_KIND_VERTEX_DECL, this);
       if (device->directWireEnabled) {
         denseId = device->directVertexDecls.insert(this);
         device->directMetadataEpoch.fetch_add(1u, std::memory_order_release);
@@ -662,16 +649,14 @@ struct D9CQuery {
 
   D9CQuery() = default;
 
-  D9CQuery(std::shared_ptr<dxmt9::core::Query> o, D9CDevice* d)
-      : obj(std::move(o)), device(d) {
+  D9CQuery(std::shared_ptr<dxmt9::core::Query> o, D9CDevice* d) : obj(std::move(o)), device(d) {
     pollState = std::make_shared<D9CQueryPollState>();
     if (device && obj) {
       pollState->snapshot = device->dev().captureQueryPollSnapshot(obj);
       pollState->isConstant = pollState->snapshot.constant();
     }
     if (device) {
-      wireIdentity = device->wireObjects.insert(
-          D9C_CHUNK_HANDLE_KIND_QUERY, this);
+      wireIdentity = device->wireObjects.insert(D9C_CHUNK_HANDLE_KIND_QUERY, this);
       if (device->directWireEnabled) {
         if (device->sharedQueryTable && obj &&
             (obj->type() == dxmt9::core::QueryType::Occlusion ||
@@ -706,13 +691,11 @@ struct D9CStateBlock {
 
 namespace dxmt9::d3d9 {
 bool drainDirectQueue(D9CDevice* device);
-bool prepareSharedUploadRingRangesForIngress(
-    D9CDevice* device,
-    const D9CBufferRangeUpload* ranges,
-    std::uint32_t rangeCount,
-    std::uint32_t newProducerOffset,
-    std::uint32_t recordIndex,
-    dxmt9::direct_wire::DirectInStreamUpload& outUpload,
-    std::span<const std::uint8_t> zeroCopyEligible = {},
-    bool* outUsedZeroCopy = nullptr) noexcept;
-} // namespace dxmt9::d3d9
+bool prepareSharedUploadRingRangesForIngress(D9CDevice* device, const D9CBufferRangeUpload* ranges,
+                                             std::uint32_t rangeCount,
+                                             std::uint32_t newProducerOffset,
+                                             std::uint32_t recordIndex,
+                                             dxmt9::direct_wire::DirectInStreamUpload& outUpload,
+                                             std::span<const std::uint8_t> zeroCopyEligible = {},
+                                             bool* outUsedZeroCopy = nullptr) noexcept;
+}  // namespace dxmt9::d3d9

@@ -42,8 +42,7 @@ extern "C" IDirect3D9* WINAPI dxmt9_pe_create9(UINT sdkVersion) {
   return result;
 }
 
-extern "C" HRESULT WINAPI dxmt9_pe_create9_ex(UINT sdkVersion,
-                                              IDirect3D9Ex** ppD3D) {
+extern "C" HRESULT WINAPI dxmt9_pe_create9_ex(UINT sdkVersion, IDirect3D9Ex** ppD3D) {
   if (!ppD3D) {
     return E_POINTER;
   }
@@ -64,9 +63,8 @@ extern "C" HRESULT WINAPI dxmt9_pe_create9_ex(UINT sdkVersion,
   return *ppD3D ? S_OK : E_OUTOFMEMORY;
 }
 
-extern "C" IDirect3D9* WINAPI dxmt9_pe_create9_on12(UINT sdkVersion,
-                                                     void* d3d9On12Args,
-                                                     UINT d3d9On12ArgsCount) {
+extern "C" IDirect3D9* WINAPI dxmt9_pe_create9_on12(UINT sdkVersion, void* d3d9On12Args,
+                                                    UINT d3d9On12ArgsCount) {
   (void)d3d9On12Args;
   (void)d3d9On12ArgsCount;
 
@@ -96,14 +94,10 @@ extern "C" BOOL WINAPI dxmt9_pe_perf_query_repeat_frame(void) {
   return FALSE;
 }
 
-extern "C" void WINAPI dxmt9_pe_perf_set_marker(D3DCOLOR, const WCHAR*) {
-}
+extern "C" void WINAPI dxmt9_pe_perf_set_marker(D3DCOLOR, const WCHAR*) {}
 
-extern "C" void WINAPI dxmt9_pe_perf_set_options(DWORD) {
-}
+extern "C" void WINAPI dxmt9_pe_perf_set_options(DWORD) {}
 
-extern "C" void WINAPI dxmt9_pe_perf_set_region(D3DCOLOR, const WCHAR*) {
-}
+extern "C" void WINAPI dxmt9_pe_perf_set_region(D3DCOLOR, const WCHAR*) {}
 
-extern "C" void WINAPI dxmt9_pe_debug_set_mute(void) {
-}
+extern "C" void WINAPI dxmt9_pe_debug_set_mute(void) {}

@@ -12,13 +12,10 @@ using Interest = bool (*)(const char*) noexcept;
 inline std::atomic<Consumer> consumer{nullptr};
 inline std::atomic<Interest> interest{nullptr};
 inline bool interested(const char* schema) noexcept {
-  if (auto predicate = interest.load(std::memory_order_relaxed))
-    return predicate(schema);
+  if (auto predicate = interest.load(std::memory_order_relaxed)) return predicate(schema);
   return false;
 }
-inline void report(const char* schema, std::string_view data,
-                   bool truncated = false) noexcept {
-  if (auto sink = consumer.load(std::memory_order_relaxed))
-    sink(schema, data, truncated);
+inline void report(const char* schema, std::string_view data, bool truncated = false) noexcept {
+  if (auto sink = consumer.load(std::memory_order_relaxed)) sink(schema, data, truncated);
 }
 }  // namespace dxmt9::diagnostics

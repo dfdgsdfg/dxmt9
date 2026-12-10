@@ -48,7 +48,7 @@ constexpr NTSTATUS DXMT9_STATUS_NOT_SUPPORTED = static_cast<NTSTATUS>(0xC00000BB
 
 #ifdef WINE_UNIX_LIB
 
-typedef NTSTATUS (*unixlib_entry_t)(void *args);
+typedef NTSTATUS (*unixlib_entry_t)(void* args);
 
 #ifdef __cplusplus
 extern "C" {
@@ -65,24 +65,21 @@ extern DECLSPEC_EXPORT const unixlib_entry_t __wine_unix_call_wow64_funcs[];
 #ifdef __cplusplus
 extern "C" {
 #endif
-extern NTSTATUS (WINAPI *__wine_unix_call_dispatcher)(unixlib_handle_t handle,
-                                                      unsigned int code,
-                                                      void *args);
+extern NTSTATUS(WINAPI* __wine_unix_call_dispatcher)(unixlib_handle_t handle, unsigned int code,
+                                                     void* args);
 extern unixlib_handle_t __wine_unixlib_handle;
-extern NTSTATUS WINAPI __wine_unix_call(unixlib_handle_t handle,
-                                        unsigned int code,
-                                        void *args);
+extern NTSTATUS WINAPI __wine_unix_call(unixlib_handle_t handle, unsigned int code, void* args);
 extern NTSTATUS WINAPI __wine_init_unix_call(void);
-extern NTSTATUS WINAPI __wine_load_unix_lib(const UNICODE_STRING *name,
-                                            unixlib_module_t *lib,
-                                            unixlib_handle_t *handle);
+extern NTSTATUS WINAPI __wine_load_unix_lib(const UNICODE_STRING* name, unixlib_module_t* lib,
+                                            unixlib_handle_t* handle);
 extern NTSTATUS WINAPI __wine_unload_unix_lib(unixlib_module_t lib);
 #ifdef __cplusplus
 }
 #endif
 
 #ifndef WINE_UNIX_CALL
-#define WINE_UNIX_CALL(code, args) __wine_unix_call_dispatcher(__wine_unixlib_handle, (code), (args))
+#define WINE_UNIX_CALL(code, args) \
+  __wine_unix_call_dispatcher(__wine_unixlib_handle, (code), (args))
 #endif
 
 #endif

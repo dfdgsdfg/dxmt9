@@ -43,81 +43,63 @@ void testWireLayoutAndEscapeValidation() {
         "positive fixed-cbOutput call with both tokens is valid");
   check(!dxmt9::wsi::validGetSurfaceEscapeCall(0, sizeof(valid), valid),
         "failed get escape is rejected");
-  check(!dxmt9::wsi::validGetSurfaceEscapeCall(
-            1, sizeof(valid) - 1u, valid),
+  check(!dxmt9::wsi::validGetSurfaceEscapeCall(1, sizeof(valid) - 1u, valid),
         "incorrect cbOutput call shape is rejected");
-  check(!dxmt9::wsi::validGetSurfaceEscapeCall(
-            1, sizeof(valid), macdrv_escape_surface{0u, valid.layer}),
+  check(!dxmt9::wsi::validGetSurfaceEscapeCall(1, sizeof(valid),
+                                               macdrv_escape_surface{0u, valid.layer}),
         "zero surface token is rejected");
-  check(!dxmt9::wsi::validGetSurfaceEscapeCall(
-            1, sizeof(valid), macdrv_escape_surface{valid.surface, 0u}),
+  check(!dxmt9::wsi::validGetSurfaceEscapeCall(1, sizeof(valid),
+                                               macdrv_escape_surface{valid.surface, 0u}),
         "zero layer token is rejected");
 }
 
 void testUnsupportedQueryAndLegacySelection() {
-  check(dxmt9::wsi::selectSurfaceProtocol(false, false) ==
-            SurfaceProtocol::Unsupported,
+  check(dxmt9::wsi::selectSurfaceProtocol(false, false) == SurfaceProtocol::Unsupported,
         "unsupported query without qualification fails closed");
-  check(dxmt9::wsi::selectSurfaceProtocol(false, true) ==
-            SurfaceProtocol::LegacyMacdrvSymbols,
+  check(dxmt9::wsi::selectSurfaceProtocol(false, true) == SurfaceProtocol::LegacyMacdrvSymbols,
         "unsupported query selects the explicitly qualified legacy path");
-  check(dxmt9::wsi::selectSurfaceProtocol(true, true) ==
-            SurfaceProtocol::ExtEscapeV1,
+  check(dxmt9::wsi::selectSurfaceProtocol(true, true) == SurfaceProtocol::ExtEscapeV1,
         "ExtEscape takes precedence over legacy qualification");
-  check(dxmt9::wsi::isLegacyProtocolDeclaration(
-            "legacy-macdrv-symbols:fixture-a", "fixture-a"),
+  check(dxmt9::wsi::isLegacyProtocolDeclaration("legacy-macdrv-symbols:fixture-a", "fixture-a"),
         "identity-qualified legacy manifest value is accepted");
-  check(!dxmt9::wsi::isLegacyProtocolDeclaration(
-            "legacy-macdrv-symbols", "fixture-a"),
+  check(!dxmt9::wsi::isLegacyProtocolDeclaration("legacy-macdrv-symbols", "fixture-a"),
         "unqualified legacy declaration is rejected");
-  check(!dxmt9::wsi::isLegacyProtocolDeclaration(
-            "legacy-macdrv-symbols:fixture-b", "fixture-a"),
+  check(!dxmt9::wsi::isLegacyProtocolDeclaration("legacy-macdrv-symbols:fixture-b", "fixture-a"),
         "legacy declaration for a different runtime is rejected");
-  check(!dxmt9::wsi::isLegacyProtocolDeclaration(
-            "macdrv_functions", "fixture-a"),
+  check(!dxmt9::wsi::isLegacyProtocolDeclaration("macdrv_functions", "fixture-a"),
         "generic aggregate-table discovery is not manifest qualification");
-  check(!dxmt9::wsi::isLegacyProtocolDeclaration(
-            "legacy-macdrv-symbols-v2:fixture-a", "fixture-a"),
+  check(!dxmt9::wsi::isLegacyProtocolDeclaration("legacy-macdrv-symbols-v2:fixture-a", "fixture-a"),
         "near-match legacy declaration is rejected");
 }
 
 void testCandidateFailureAndQuiescenceDisposition() {
   using dxmt9::wsi::QuiescenceDisposition;
-  check(!dxmt9::wsi::presenterReplacementMayCommit(
-            false, false, QuiescenceDisposition::Complete),
+  check(!dxmt9::wsi::presenterReplacementMayCommit(false, false, QuiescenceDisposition::Complete),
         "candidate construction failure preserves the current Presenter");
-  check(!dxmt9::wsi::presenterReplacementMayCommit(
-            true, false, QuiescenceDisposition::Complete),
+  check(!dxmt9::wsi::presenterReplacementMayCommit(true, false, QuiescenceDisposition::Complete),
         "candidate registry failure preserves the current PresentId");
-  check(!dxmt9::wsi::presenterReplacementMayCommit(
-            true, true, QuiescenceDisposition::ActiveArena),
+  check(!dxmt9::wsi::presenterReplacementMayCommit(true, true, QuiescenceDisposition::ActiveArena),
         "active arena cannot masquerade as WSI quiescence");
-  check(!dxmt9::wsi::presenterReplacementMayCommit(
-            true, true, QuiescenceDisposition::QueueStopped),
+  check(!dxmt9::wsi::presenterReplacementMayCommit(true, true, QuiescenceDisposition::QueueStopped),
         "stopped queue cannot acknowledge WSI quiescence");
-  check(dxmt9::wsi::presenterReplacementMayCommit(
-            true, true, QuiescenceDisposition::Complete),
+  check(dxmt9::wsi::presenterReplacementMayCommit(true, true, QuiescenceDisposition::Complete),
         "only a valid registered candidate plus actual quiescence may commit");
 }
 
 void testLegacyHostViewClaimsAndFinalizerBound() {
   auto release = dxmt9::wsi::releaseLegacyHostViewClaim(2u);
-  check(release.valid && release.remainingClaims == 1u &&
-            !release.releaseHostView,
+  check(release.valid && release.remainingClaims == 1u && !release.releaseHostView,
         "releasing the old Presenter keeps an aliased Wine host view live");
   release = dxmt9::wsi::releaseLegacyHostViewClaim(1u);
-  check(release.valid && release.remainingClaims == 0u &&
-            release.releaseHostView,
+  check(release.valid && release.remainingClaims == 0u && release.releaseHostView,
         "only the final Presenter claim releases the Wine host view");
   release = dxmt9::wsi::releaseLegacyHostViewClaim(0u);
   check(!release.valid && !release.releaseHostView,
         "an unknown host-view claim never authorizes a raw release");
 
   check(dxmt9::wsi::mayRetryFinalWsiTeardown(1u) &&
-            dxmt9::wsi::mayRetryFinalWsiTeardown(
-                dxmt9::wsi::kFinalWsiTeardownAttemptLimit - 1u) &&
-            !dxmt9::wsi::mayRetryFinalWsiTeardown(
-                dxmt9::wsi::kFinalWsiTeardownAttemptLimit),
+            dxmt9::wsi::mayRetryFinalWsiTeardown(dxmt9::wsi::kFinalWsiTeardownAttemptLimit - 1u) &&
+            !dxmt9::wsi::mayRetryFinalWsiTeardown(dxmt9::wsi::kFinalWsiTeardownAttemptLimit),
         "terminal bridge retries have a finite production bound");
 }
 
@@ -128,35 +110,31 @@ void testAdoptionRollbackPredicate() {
   candidate.surfaceToken = 0x400u;
   candidate.layerToken = 0x500u;
 
-  check(dxmt9::wsi::preserveCurrentBindingOnAdoptionFailure(
-            current, candidate, false),
+  check(dxmt9::wsi::preserveCurrentBindingOnAdoptionFailure(current, candidate, false),
         "failed candidate adoption preserves the current valid binding");
-  check(!dxmt9::wsi::preserveCurrentBindingOnAdoptionFailure(
-            current, candidate, true),
+  check(!dxmt9::wsi::preserveCurrentBindingOnAdoptionFailure(current, candidate, true),
         "successful adoption does not request rollback");
   candidate.layerToken = 0u;
-  check(!dxmt9::wsi::preserveCurrentBindingOnAdoptionFailure(
-            current, candidate, false),
+  check(!dxmt9::wsi::preserveCurrentBindingOnAdoptionFailure(current, candidate, false),
         "malformed candidate cannot enter adoption rollback");
 }
 
 void testTypedOutputRestoreKeepsExtEscapeLayer() {
   SurfaceBindingState binding = escapeBinding();
   binding.unixAdopted = true;
-  check(dxmt9::wsi::validPresenterRestoreBinding(
-            binding.protocol, binding.hwnd, binding.layerToken),
-        "typed PresentOutput restore accepts the persisted ExtEscape layer");
+  check(
+      dxmt9::wsi::validPresenterRestoreBinding(binding.protocol, binding.hwnd, binding.layerToken),
+      "typed PresentOutput restore accepts the persisted ExtEscape layer");
 
   binding.surfaceToken = 0u;
-  check(dxmt9::wsi::validPresenterRestoreBinding(
-            binding.protocol, binding.hwnd, binding.layerToken),
-        "unix restore does not revalidate the PE-owned surface token");
+  check(
+      dxmt9::wsi::validPresenterRestoreBinding(binding.protocol, binding.hwnd, binding.layerToken),
+      "unix restore does not revalidate the PE-owned surface token");
 }
 
 void testReleaseIsExactlyOnceAfterQuiescence() {
   SurfaceBindingState binding = escapeBinding();
-  check(!binding.unixAdopted,
-        "fresh Wine acquisition models a failed unix adoption candidate");
+  check(!binding.unixAdopted, "fresh Wine acquisition models a failed unix adoption candidate");
   check(dxmt9::wsi::hasRetainedReleaseCapability(binding, true),
         "acquisition HDC remains a deterministic release capability");
   check(!dxmt9::wsi::canAttemptWineRelease(binding, true, false),
@@ -192,27 +170,23 @@ void testProductionReleaseSeamBalancesCounts() {
   std::uint32_t escapeCalls = 0;
   std::uint32_t releaseDcCalls = 0;
   auto disposition = dxmt9::wsi::dischargeWineRelease(
-      binding, true, true, [&] { ++escapeCalls; },
-      [&] { ++releaseDcCalls; });
-  check(disposition == WineReleaseDisposition::SurfaceAttemptedAndDcBalanced &&
-            escapeCalls == 1u && releaseDcCalls == 1u &&
-            binding.releaseAttempted,
+      binding, true, true, [&] { ++escapeCalls; }, [&] { ++releaseDcCalls; });
+  check(disposition == WineReleaseDisposition::SurfaceAttemptedAndDcBalanced && escapeCalls == 1u &&
+            releaseDcCalls == 1u && binding.releaseAttempted,
         "live token attempts 6791 once and balances its retained DC once");
 
   disposition = dxmt9::wsi::dischargeWineRelease(
-      binding, false, true, [&] { ++escapeCalls; },
-      [&] { ++releaseDcCalls; });
-  check(disposition == WineReleaseDisposition::MissingCapability &&
-            escapeCalls == 1u && releaseDcCalls == 1u,
+      binding, false, true, [&] { ++escapeCalls; }, [&] { ++releaseDcCalls; });
+  check(disposition == WineReleaseDisposition::MissingCapability && escapeCalls == 1u &&
+            releaseDcCalls == 1u,
         "missing HDC keeps the live token as a visible obligation");
 
   SurfaceBindingState partial{};
   partial.hwnd = 0x100u;
   disposition = dxmt9::wsi::dischargeWineRelease(
-      partial, true, true, [&] { ++escapeCalls; },
-      [&] { ++releaseDcCalls; });
-  check(disposition == WineReleaseDisposition::DcBalanced &&
-            escapeCalls == 1u && releaseDcCalls == 2u,
+      partial, true, true, [&] { ++escapeCalls; }, [&] { ++releaseDcCalls; });
+  check(disposition == WineReleaseDisposition::DcBalanced && escapeCalls == 1u &&
+            releaseDcCalls == 2u,
         "partial state still balances a retained acquisition DC exactly once");
 }
 

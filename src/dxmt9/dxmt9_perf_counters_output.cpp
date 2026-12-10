@@ -15,7 +15,6 @@ using detail::Counters;
 using detail::counters;
 using detail::load;
 
-
 // --- Per-frame snapshot mode (opt-in) ---------------------------------------
 // The cumulative `[dxmt9-perf]` line at process exit hides which frame caused
 // a spike. When DXMT9_PERF_FRAME_SAMPLING=1 the encode-thread Present handler
@@ -64,17 +63,12 @@ CounterSnapshot snapshot() {
   s.encodeDrawFvfDecodeCpuNs = 0ull;
   s.encodeDrawBindingPacketCpuNs = 0ull;
   s.encodeDrawBindingPacketPlanCpuNs = 0ull;
-  s.encodeDrawBindingPacketPlanFragmentCpuNs =
-      0ull;
-  s.encodeDrawBindingPacketPlanVertexCpuNs =
-      0ull;
-  s.encodeDrawBindingPacketPlanExtraStreamCpuNs =
-      0ull;
-  s.encodeDrawBindingPacketPlanRasterCpuNs =
-      0ull;
+  s.encodeDrawBindingPacketPlanFragmentCpuNs = 0ull;
+  s.encodeDrawBindingPacketPlanVertexCpuNs = 0ull;
+  s.encodeDrawBindingPacketPlanExtraStreamCpuNs = 0ull;
+  s.encodeDrawBindingPacketPlanRasterCpuNs = 0ull;
   s.encodeDrawBindingPacketCacheCpuNs = 0ull;
-  s.encodeDrawBindingPacketTextureRecordCpuNs =
-      0ull;
+  s.encodeDrawBindingPacketTextureRecordCpuNs = 0ull;
   s.encodeDrawArgbufSetupCpuNs = 0ull;
   s.encodeDrawArgbufOpenCpuNs = 0ull;
   s.encodeDrawArgbufCbufUpdateCpuNs = 0ull;
@@ -119,16 +113,14 @@ CounterSnapshot snapshot() {
   return s;
 }
 
-void emitFrameDelta(std::uint64_t frameId,
-                    const CounterSnapshot& prev,
+void emitFrameDelta(std::uint64_t frameId, const CounterSnapshot& prev,
                     const CounterSnapshot& curr) {
   using Clock = std::chrono::steady_clock;
   static thread_local Clock::time_point prevEmitTime{};
   const auto now = Clock::now();
   double wallMs = 0.0;
   if (prevEmitTime != Clock::time_point{}) {
-    wallMs =
-        std::chrono::duration<double, std::milli>(now - prevEmitTime).count();
+    wallMs = std::chrono::duration<double, std::milli>(now - prevEmitTime).count();
   }
   prevEmitTime = now;
   const double fps = wallMs > 0.0 ? 1000.0 / wallMs : 0.0;
@@ -142,11 +134,16 @@ void emitFrameDelta(std::uint64_t frameId,
   if (::dxmt9::tracing::enabled()) {
     observations::project_frame(frameId, prev, curr);
     using namespace ::dxmt9::tracing;
-    counter(Category::Encode, Metric::FrameDrawCalls, delta(prev.drawCalls, curr.drawCalls), 0, frameId);
-    counter(Category::Encode, Metric::FrameCommandBuffers, delta(prev.commandBuffers, curr.commandBuffers), 0, frameId);
-    counter(Category::Encode, Metric::FramePresentEncoded, delta(prev.presentEncoded, curr.presentEncoded), 0, frameId);
-    counter(Category::Encode, Metric::FrameEncodeChunkElapsedNs, delta(prev.encodeChunkCpuNs, curr.encodeChunkCpuNs), 0, frameId);
-    counter(Category::Encode, Metric::FrameEncodeDrawElapsedNs, delta(prev.encodeDrawCpuNs, curr.encodeDrawCpuNs), 0, frameId);
+    counter(Category::Encode, Metric::FrameDrawCalls, delta(prev.drawCalls, curr.drawCalls), 0,
+            frameId);
+    counter(Category::Encode, Metric::FrameCommandBuffers,
+            delta(prev.commandBuffers, curr.commandBuffers), 0, frameId);
+    counter(Category::Encode, Metric::FramePresentEncoded,
+            delta(prev.presentEncoded, curr.presentEncoded), 0, frameId);
+    counter(Category::Encode, Metric::FrameEncodeChunkElapsedNs,
+            delta(prev.encodeChunkCpuNs, curr.encodeChunkCpuNs), 0, frameId);
+    counter(Category::Encode, Metric::FrameEncodeDrawElapsedNs,
+            delta(prev.encodeDrawCpuNs, curr.encodeDrawCpuNs), 0, frameId);
   }
   std::fprintf(
       stderr,
@@ -182,9 +179,7 @@ void emitFrameDelta(std::uint64_t frameId,
       "gpu_command_buffer_time_ms=%.3f gpu_command_buffer_time_samples=%llu "
       "render_encoder_gpu_time_ms=%.3f render_encoder_gpu_time_samples=%llu "
       "gpu_command_buffer_errors=%llu sub_command_buffers=%llu]\n",
-      static_cast<unsigned long long>(frameId),
-      wallMs,
-      fps,
+      static_cast<unsigned long long>(frameId), wallMs, fps,
       static_cast<unsigned long long>(delta(prev.submitDraw, curr.submitDraw)),
       static_cast<unsigned long long>(delta(prev.submitClear, curr.submitClear)),
       static_cast<unsigned long long>(delta(prev.submitStretch, curr.submitStretch)),
@@ -204,73 +199,58 @@ void emitFrameDelta(std::uint64_t frameId,
       static_cast<unsigned long long>(delta(prev.encodeChunkCalls, curr.encodeChunkCalls)),
       static_cast<double>(delta(prev.encodeChunkCpuNs, curr.encodeChunkCpuNs)) / 1000000.0,
       static_cast<double>(delta(prev.encodeDrawCpuNs, curr.encodeDrawCpuNs)) / 1000000.0,
-      static_cast<double>(delta(prev.encodeDrawPipelineLookupCpuNs,
-                                 curr.encodeDrawPipelineLookupCpuNs)) /
-          1000000.0,
-      static_cast<double>(delta(prev.encodeDrawUniformBuildCpuNs,
-                                 curr.encodeDrawUniformBuildCpuNs)) /
-          1000000.0,
-      static_cast<double>(delta(prev.encodeDrawFvfDecodeCpuNs,
-                                 curr.encodeDrawFvfDecodeCpuNs)) /
-          1000000.0,
-      static_cast<double>(delta(prev.encodeDrawBindingPacketCpuNs,
-                                 curr.encodeDrawBindingPacketCpuNs)) /
-          1000000.0,
-      static_cast<double>(delta(prev.encodeDrawBindingPacketPlanCpuNs,
-                                 curr.encodeDrawBindingPacketPlanCpuNs)) /
+      static_cast<double>(
+          delta(prev.encodeDrawPipelineLookupCpuNs, curr.encodeDrawPipelineLookupCpuNs)) /
           1000000.0,
       static_cast<double>(
-          delta(prev.encodeDrawBindingPacketPlanFragmentCpuNs,
-                curr.encodeDrawBindingPacketPlanFragmentCpuNs)) /
+          delta(prev.encodeDrawUniformBuildCpuNs, curr.encodeDrawUniformBuildCpuNs)) /
+          1000000.0,
+      static_cast<double>(delta(prev.encodeDrawFvfDecodeCpuNs, curr.encodeDrawFvfDecodeCpuNs)) /
           1000000.0,
       static_cast<double>(
-          delta(prev.encodeDrawBindingPacketPlanVertexCpuNs,
-                curr.encodeDrawBindingPacketPlanVertexCpuNs)) /
+          delta(prev.encodeDrawBindingPacketCpuNs, curr.encodeDrawBindingPacketCpuNs)) /
           1000000.0,
       static_cast<double>(
-          delta(prev.encodeDrawBindingPacketPlanExtraStreamCpuNs,
-                curr.encodeDrawBindingPacketPlanExtraStreamCpuNs)) /
+          delta(prev.encodeDrawBindingPacketPlanCpuNs, curr.encodeDrawBindingPacketPlanCpuNs)) /
+          1000000.0,
+      static_cast<double>(delta(prev.encodeDrawBindingPacketPlanFragmentCpuNs,
+                                curr.encodeDrawBindingPacketPlanFragmentCpuNs)) /
+          1000000.0,
+      static_cast<double>(delta(prev.encodeDrawBindingPacketPlanVertexCpuNs,
+                                curr.encodeDrawBindingPacketPlanVertexCpuNs)) /
+          1000000.0,
+      static_cast<double>(delta(prev.encodeDrawBindingPacketPlanExtraStreamCpuNs,
+                                curr.encodeDrawBindingPacketPlanExtraStreamCpuNs)) /
+          1000000.0,
+      static_cast<double>(delta(prev.encodeDrawBindingPacketPlanRasterCpuNs,
+                                curr.encodeDrawBindingPacketPlanRasterCpuNs)) /
           1000000.0,
       static_cast<double>(
-          delta(prev.encodeDrawBindingPacketPlanRasterCpuNs,
-                curr.encodeDrawBindingPacketPlanRasterCpuNs)) /
+          delta(prev.encodeDrawBindingPacketCacheCpuNs, curr.encodeDrawBindingPacketCacheCpuNs)) /
           1000000.0,
-      static_cast<double>(delta(prev.encodeDrawBindingPacketCacheCpuNs,
-                                 curr.encodeDrawBindingPacketCacheCpuNs)) /
+      static_cast<double>(delta(prev.encodeDrawBindingPacketTextureRecordCpuNs,
+                                curr.encodeDrawBindingPacketTextureRecordCpuNs)) /
+          1000000.0,
+      static_cast<double>(delta(prev.encodeDrawArgbufSetupCpuNs, curr.encodeDrawArgbufSetupCpuNs)) /
+          1000000.0,
+      static_cast<double>(delta(prev.encodeDrawArgbufOpenCpuNs, curr.encodeDrawArgbufOpenCpuNs)) /
           1000000.0,
       static_cast<double>(
-          delta(prev.encodeDrawBindingPacketTextureRecordCpuNs,
-                curr.encodeDrawBindingPacketTextureRecordCpuNs)) /
+          delta(prev.encodeDrawArgbufCbufUpdateCpuNs, curr.encodeDrawArgbufCbufUpdateCpuNs)) /
           1000000.0,
-      static_cast<double>(delta(prev.encodeDrawArgbufSetupCpuNs,
-                                 curr.encodeDrawArgbufSetupCpuNs)) /
+      static_cast<double>(delta(prev.encodeDrawStreamBindCpuNs, curr.encodeDrawStreamBindCpuNs)) /
           1000000.0,
-      static_cast<double>(delta(prev.encodeDrawArgbufOpenCpuNs,
-                                 curr.encodeDrawArgbufOpenCpuNs)) /
+      static_cast<double>(delta(prev.encodeDrawIssueCpuNs, curr.encodeDrawIssueCpuNs)) / 1000000.0,
+      static_cast<double>(delta(prev.transientUploadCpuNs, curr.transientUploadCpuNs)) / 1000000.0,
+      static_cast<double>(delta(prev.commandBufferCreateCpuNs, curr.commandBufferCreateCpuNs)) /
           1000000.0,
-      static_cast<double>(delta(prev.encodeDrawArgbufCbufUpdateCpuNs,
-                                 curr.encodeDrawArgbufCbufUpdateCpuNs)) /
-          1000000.0,
-      static_cast<double>(delta(prev.encodeDrawStreamBindCpuNs,
-                                 curr.encodeDrawStreamBindCpuNs)) /
-          1000000.0,
-      static_cast<double>(delta(prev.encodeDrawIssueCpuNs, curr.encodeDrawIssueCpuNs)) /
-          1000000.0,
-      static_cast<double>(delta(prev.transientUploadCpuNs, curr.transientUploadCpuNs)) /
-          1000000.0,
-      static_cast<double>(delta(prev.commandBufferCreateCpuNs,
-                                 curr.commandBufferCreateCpuNs)) /
-          1000000.0,
-      static_cast<double>(delta(prev.commandBufferCommitCpuNs,
-                                 curr.commandBufferCommitCpuNs)) /
+      static_cast<double>(delta(prev.commandBufferCommitCpuNs, curr.commandBufferCommitCpuNs)) /
           1000000.0,
       static_cast<double>(delta(prev.completionWaitNs, curr.completionWaitNs)) / 1000000.0,
-      static_cast<double>(delta(prev.presentAcquireWaitNs, curr.presentAcquireWaitNs)) /
-          1000000.0,
+      static_cast<double>(delta(prev.presentAcquireWaitNs, curr.presentAcquireWaitNs)) / 1000000.0,
       static_cast<double>(delta(prev.presentBoundaryWaitNs, curr.presentBoundaryWaitNs)) /
           1000000.0,
-      static_cast<double>(delta(prev.presentTokenWaitNs, curr.presentTokenWaitNs)) /
-          1000000.0,
+      static_cast<double>(delta(prev.presentTokenWaitNs, curr.presentTokenWaitNs)) / 1000000.0,
       static_cast<double>(delta(prev.gpuCommandBufferTimeNs, curr.gpuCommandBufferTimeNs)) /
           1000000.0,
       static_cast<unsigned long long>(

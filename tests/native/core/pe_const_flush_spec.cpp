@@ -24,9 +24,8 @@ void clearConstShadowReference(ConstShadow& shadow) {
   shadow.dirtyWords = {};
 }
 
-std::vector<std::uint8_t> constFlushTraceBytes(std::size_t elemSize,
-                                             std::uint32_t seed,
-                                             std::uint32_t count) {
+std::vector<std::uint8_t> constFlushTraceBytes(std::size_t elemSize, std::uint32_t seed,
+                                               std::uint32_t count) {
   std::vector<std::uint8_t> bytes(static_cast<std::size_t>(count) * elemSize);
   for (std::size_t i = 0u; i < bytes.size(); ++i) {
     bytes[i] = static_cast<std::uint8_t>(seed + i * 13u + 1u);
@@ -44,27 +43,37 @@ std::uint32_t constFlushTraceHighRegister(std::size_t family) {
   return 12u;
 }
 
-ConstShadow& constFlushTraceFamily(PeConstShadowBlock& shadows,
-                                   std::size_t family) {
+ConstShadow& constFlushTraceFamily(PeConstShadowBlock& shadows, std::size_t family) {
   switch (family) {
-  case 0u: return shadows.vsConstF;
-  case 1u: return shadows.vsConstI;
-  case 2u: return shadows.vsConstB;
-  case 3u: return shadows.psConstF;
-  case 4u: return shadows.psConstI;
-  default: return shadows.psConstB;
+    case 0u:
+      return shadows.vsConstF;
+    case 1u:
+      return shadows.vsConstI;
+    case 2u:
+      return shadows.vsConstB;
+    case 3u:
+      return shadows.psConstF;
+    case 4u:
+      return shadows.psConstI;
+    default:
+      return shadows.psConstB;
   }
 }
 
-const ConstShadow& constFlushTraceFamily(const PeConstShadowBlock& shadows,
-                                         std::size_t family) {
+const ConstShadow& constFlushTraceFamily(const PeConstShadowBlock& shadows, std::size_t family) {
   switch (family) {
-  case 0u: return shadows.vsConstF;
-  case 1u: return shadows.vsConstI;
-  case 2u: return shadows.vsConstB;
-  case 3u: return shadows.psConstF;
-  case 4u: return shadows.psConstI;
-  default: return shadows.psConstB;
+    case 0u:
+      return shadows.vsConstF;
+    case 1u:
+      return shadows.vsConstI;
+    case 2u:
+      return shadows.vsConstB;
+    case 3u:
+      return shadows.psConstF;
+    case 4u:
+      return shadows.psConstI;
+    default:
+      return shadows.psConstB;
   }
 }
 
@@ -91,20 +100,16 @@ struct ConstFlushDifferentialTrace {
     for (std::size_t index = 0u; index < 6u; ++index) {
       const auto& actual = constFlushTraceFamily(candidate, index);
       const auto& expected = constFlushTraceFamily(reference, index);
-      check(actual.dirtyStart <= actual.dirtyEnd &&
-                actual.dirtyEnd <= ConstShadow::kMaxRegisters,
+      check(actual.dirtyStart <= actual.dirtyEnd && actual.dirtyEnd <= ConstShadow::kMaxRegisters,
             "production writes preserve bounded dirty interval");
       for (std::uint32_t reg = 0u; reg < ConstShadow::kMaxRegisters; ++reg) {
-        check(!actual.isDirty(reg) ||
-                  (actual.dirtyStart <= reg && reg < actual.dirtyEnd),
+        check(!actual.isDirty(reg) || (actual.dirtyStart <= reg && reg < actual.dirtyEnd),
               "production dirty interval contains every pending bit");
       }
-      check(actual.values == expected.values,
-            "clear differential preserves materialized values");
+      check(actual.values == expected.values, "clear differential preserves materialized values");
       check(actual.dirtyWords == expected.dirtyWords,
             "clear differential preserves dirty bitmap membership");
-      check(actual.dirtyStart == expected.dirtyStart &&
-                actual.dirtyEnd == expected.dirtyEnd,
+      check(actual.dirtyStart == expected.dirtyStart && actual.dirtyEnd == expected.dirtyEnd,
             "clear differential preserves dirty interval");
       check(actual.values.size() == expected.values.size(),
             "clear differential preserves materialized extents");
@@ -124,31 +129,28 @@ struct ConstFlushDifferentialTrace {
       return;
     }
     switch (elemSize) {
-    case 4u:
-      applyConstShadowLiveFixedWidth<4u>(shadow, start, count, bytes.data());
-      return;
-    case 16u:
-      applyConstShadowLiveFixedWidth<16u>(shadow, start, count, bytes.data());
-      return;
-    default:
-      check(false, "clear differential uses a supported constant width");
+      case 4u:
+        applyConstShadowLiveFixedWidth<4u>(shadow, start, count, bytes.data());
+        return;
+      case 16u:
+        applyConstShadowLiveFixedWidth<16u>(shadow, start, count, bytes.data());
+        return;
+      default:
+        check(false, "clear differential uses a supported constant width");
     }
   }
 
-  void write(std::uint32_t start, std::uint32_t count,
-             const std::vector<std::uint8_t>& bytes, bool fixedWidth) {
-    apply(constFlushTraceFamily(candidate, family), start, count, bytes,
-          fixedWidth);
-    apply(constFlushTraceFamily(reference, family), start, count, bytes,
-          fixedWidth);
+  void write(std::uint32_t start, std::uint32_t count, const std::vector<std::uint8_t>& bytes,
+             bool fixedWidth) {
+    apply(constFlushTraceFamily(candidate, family), start, count, bytes, fixedWidth);
+    apply(constFlushTraceFamily(reference, family), start, count, bytes, fixedWidth);
     compare();
   }
 
   void restore(StateBlockConstShadow& recorded) {
     const auto publish = [&](ConstShadow& shadow) {
       (void)recorded.forEachRange(
-          elemSize, [&](std::uint32_t start, std::uint32_t count,
-                        const std::uint8_t* bytes) {
+          elemSize, [&](std::uint32_t start, std::uint32_t count, const std::uint8_t* bytes) {
             const std::size_t begin = static_cast<std::size_t>(start) * elemSize;
             const std::size_t end = begin + static_cast<std::size_t>(count) * elemSize;
             if (shadow.values.size() < end) shadow.values.resize(end);
@@ -183,15 +185,12 @@ struct ConstFlushDifferentialTrace {
           if (!shadow.dirty()) return 0;
           if (static_cast<int>(flushFamily) == failureFamily) return -9;
           records.push_back(ConstFlushTraceRecord{
-              flushFamily, shadow.dirtyStart,
-              shadow.dirtyEnd - shadow.dirtyStart,
+              flushFamily, shadow.dirtyStart, shadow.dirtyEnd - shadow.dirtyStart,
               std::vector<std::uint8_t>(
-                  shadow.values.begin() +
-                      static_cast<std::size_t>(shadow.dirtyStart) *
-                          constFlushTraceElementSize(flushFamily),
-                  shadow.values.begin() +
-                      static_cast<std::size_t>(shadow.dirtyEnd) *
-                          constFlushTraceElementSize(flushFamily))});
+                  shadow.values.begin() + static_cast<std::size_t>(shadow.dirtyStart) *
+                                              constFlushTraceElementSize(flushFamily),
+                  shadow.values.begin() + static_cast<std::size_t>(shadow.dirtyEnd) *
+                                              constFlushTraceElementSize(flushFamily))});
           if (candidatePath) {
             shadow.clear();
           } else {
@@ -214,8 +213,7 @@ void testConstShadowClearDifferential() {
       trace.elemSize = constFlushTraceElementSize(family);
       const auto high = constFlushTraceHighRegister(family);
 
-      trace.write(high, 1u,
-                  constFlushTraceBytes(trace.elemSize, 3u, 1u), fixedWidth);
+      trace.write(high, 1u, constFlushTraceBytes(trace.elemSize, 3u, 1u), fixedWidth);
       const auto candidateValuesCapacity =
           constFlushTraceFamily(trace.candidate, family).values.capacity();
       check(constFlushTraceFamily(trace.candidate, family).dirty(),
@@ -232,14 +230,12 @@ void testConstShadowClearDifferential() {
       check(constFlushTraceFamily(trace.candidate, family).values.capacity() ==
                 candidateValuesCapacity,
             "reset while dirty retains capacity");
-      trace.write(0u, 1u,
-                  constFlushTraceBytes(trace.elemSize, 4u, 1u), fixedWidth);
+      trace.write(0u, 1u, constFlushTraceBytes(trace.elemSize, 4u, 1u), fixedWidth);
       check(trace.flush(true, false, -1) == trace.flush(false, false, -1),
             "post-reset low-write flush settles identically");
       trace.compare();
 
-      trace.write(high, 1u,
-                  constFlushTraceBytes(trace.elemSize, 5u, 1u), fixedWidth);
+      trace.write(high, 1u, constFlushTraceBytes(trace.elemSize, 5u, 1u), fixedWidth);
       check(trace.flush(true, false, -1) == trace.flush(false, false, -1),
             "high-register flush settles identically");
       trace.compare();
@@ -247,18 +243,14 @@ void testConstShadowClearDifferential() {
       // Repeated low writes after a high-register materialization exercise the
       // grow-only bitmap extent without reintroducing historical dirtiness.
       for (std::uint32_t seed = 10u; seed < 14u; ++seed) {
-        trace.write(0u, 1u,
-                    constFlushTraceBytes(trace.elemSize, seed, 1u),
-                    fixedWidth);
+        trace.write(0u, 1u, constFlushTraceBytes(trace.elemSize, seed, 1u), fixedWidth);
         check(trace.flush(true, false, -1) == trace.flush(false, false, -1),
               "repeated low-write flush settles identically");
         trace.compare();
       }
 
-      trace.write(2u, 1u,
-                  constFlushTraceBytes(trace.elemSize, 21u, 1u), fixedWidth);
-      trace.write(high - 1u, 1u,
-                  constFlushTraceBytes(trace.elemSize, 22u, 1u), fixedWidth);
+      trace.write(2u, 1u, constFlushTraceBytes(trace.elemSize, 21u, 1u), fixedWidth);
+      trace.write(high - 1u, 1u, constFlushTraceBytes(trace.elemSize, 22u, 1u), fixedWidth);
       check(trace.flush(true, false, -1) == trace.flush(false, false, -1),
             "disjoint writes retain one merged flush range");
       trace.compare();
@@ -283,8 +275,7 @@ void testConstShadowClearDifferential() {
             "A/B/A flush settles identically");
       trace.compare();
 
-      trace.write(9u, 2u,
-                  constFlushTraceBytes(trace.elemSize, 61u, 2u), fixedWidth);
+      trace.write(9u, 2u, constFlushTraceBytes(trace.elemSize, 61u, 2u), fixedWidth);
       check(trace.flush(true, false, static_cast<int>(family)) ==
                 trace.flush(false, false, static_cast<int>(family)),
             "failed flush preserves pending settlement for retry");
@@ -339,8 +330,8 @@ void testConstShadowClearValidMasks() {
     check(std::all_of(candidate.dirtyWords.begin(), candidate.dirtyWords.end(),
                       [](std::uint64_t value) { return value == 0ull; }),
           "bounded clear settles every valid membership mask");
-    check(candidate.dirtyStart == 0u && candidate.dirtyEnd == 0u &&
-              reference.dirtyStart == 0u && reference.dirtyEnd == 0u,
+    check(candidate.dirtyStart == 0u && candidate.dirtyEnd == 0u && reference.dirtyStart == 0u &&
+              reference.dirtyEnd == 0u,
           "bounded clear and reference reset zero bounds");
   }
 }
@@ -363,9 +354,9 @@ void testDispatchSequenceExhaustiveMasks() {
   for (const bool observeEmpty : {false, true}) {
     for (unsigned mask = 0u; mask < (1u << 6u); ++mask) {
       PeConstShadowBlock shadows{};
-      const std::array<ConstShadow*, 6> shadowList = {
-          &shadows.vsConstF, &shadows.vsConstI, &shadows.vsConstB,
-          &shadows.psConstF, &shadows.psConstI, &shadows.psConstB};
+      const std::array<ConstShadow*, 6> shadowList = {&shadows.vsConstF, &shadows.vsConstI,
+                                                      &shadows.vsConstB, &shadows.psConstF,
+                                                      &shadows.psConstI, &shadows.psConstB};
       for (std::size_t family = 0u; family < shadowList.size(); ++family) {
         if ((mask & (1u << family)) != 0u) {
           shadowList[family]->dirtyStart = 1u;
@@ -387,16 +378,14 @@ void testDispatchSequenceExhaustiveMasks() {
 
       std::size_t expectedCount = 0u;
       for (std::size_t family = 0u; family < shadowList.size(); ++family) {
-        const bool expected = observeEmpty ||
-            ((mask & (1u << family)) != 0u);
+        const bool expected = observeEmpty || ((mask & (1u << family)) != 0u);
         if (!expected) continue;
         check(expectedCount < callCount, "expected flush family was dispatched");
         check(calls[expectedCount] == family,
               "flush families retain VS/PS float/int/bool ordering");
         ++expectedCount;
       }
-      check(callCount == expectedCount,
-            "dispatch count matches the observation/dirty truth table");
+      check(callCount == expectedCount, "dispatch count matches the observation/dirty truth table");
     }
   }
 }
@@ -408,9 +397,9 @@ void testDispatchStopsAtFirstFailure() {
   for (const bool observeEmpty : {false, true}) {
     for (std::size_t failureFamily = 0u; failureFamily < 6u; ++failureFamily) {
       PeConstShadowBlock shadows{};
-      const std::array<ConstShadow*, 6> shadowList = {
-          &shadows.vsConstF, &shadows.vsConstI, &shadows.vsConstB,
-          &shadows.psConstF, &shadows.psConstI, &shadows.psConstB};
+      const std::array<ConstShadow*, 6> shadowList = {&shadows.vsConstF, &shadows.vsConstI,
+                                                      &shadows.vsConstB, &shadows.psConstF,
+                                                      &shadows.psConstI, &shadows.psConstB};
       for (ConstShadow* shadow : shadowList) {
         shadow->dirtyStart = 1u;
         shadow->dirtyEnd = 2u;
@@ -426,11 +415,9 @@ void testDispatchStopsAtFirstFailure() {
           },
           [](int status) noexcept { return status < 0; });
       check(result == -1, "first failed flush result propagates");
-      check(callCount == failureFamily + 1u,
-            "flush sequence stops immediately at first failure");
+      check(callCount == failureFamily + 1u, "flush sequence stops immediately at first failure");
       for (std::size_t index = 0u; index < callCount; ++index) {
-        check(calls[index] == index,
-              "failure propagation does not reorder preceding flushes");
+        check(calls[index] == index, "failure propagation does not reorder preceding flushes");
       }
     }
   }
@@ -487,8 +474,7 @@ void testSerialRefinement() {
     }
 
     int append(ConstShadow& shadow, std::size_t family) {
-      if (decimation != 0u &&
-          PeDecimatedScopeTimer::shouldSample(stats, decimation))
+      if (decimation != 0u && PeDecimatedScopeTimer::shouldSample(stats, decimation))
         PeDecimatedScopeTimer::recordSample(stats, 1u);
       if (!shadow.dirty()) return 0;
       if (static_cast<int>(family) == failureFamily) return -9;

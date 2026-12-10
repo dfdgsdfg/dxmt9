@@ -21,8 +21,7 @@
 #include <utility>
 
 struct TestFailure : std::runtime_error {
-  explicit TestFailure(std::string message)
-      : std::runtime_error(std::move(message)) {}
+  explicit TestFailure(std::string message) : std::runtime_error(std::move(message)) {}
 };
 
 void check(bool condition, std::string_view message) {
@@ -34,95 +33,81 @@ void check(bool condition, std::string_view message) {
 namespace pe = dxmt9::d3d9::pe;
 
 template <typename Plan>
-concept HasPublicSparsePlanReset = requires(Plan& plan) {
-  plan.reset();
-};
+concept HasPublicSparsePlanReset = requires(Plan& plan) { plan.reset(); };
 
 template <typename Plan>
-concept HasPublicSparsePlanBindSources = requires(
-    Plan& plan, const pe::RecorderLockCapability& access,
-    const PeHotStateShadow& shadow, PeConstShadowBlock& constants,
-    const pe::PeBindingView& bindings) {
-  plan.bindSources(access, shadow, constants, bindings);
-};
+concept HasPublicSparsePlanBindSources =
+    requires(Plan& plan, const pe::RecorderLockCapability& access, const PeHotStateShadow& shadow,
+             PeConstShadowBlock& constants, const pe::PeBindingView& bindings) {
+      plan.bindSources(access, shadow, constants, bindings);
+    };
 
 template <typename Plan>
-concept HasPublicSparsePlanSourceWrite = requires(Plan& plan) {
-  (plan.source_.prepared) = true;
-};
+concept HasPublicSparsePlanSourceWrite = requires(Plan& plan) { (plan.source_.prepared) = true; };
 
 template <typename Plan>
-concept HasMutableSparsePlanSourceView = requires(Plan& plan) {
-  (plan.source().textureMask) = std::uint32_t{0u};
-};
+concept HasMutableSparsePlanSourceView =
+    requires(Plan& plan) { (plan.source().textureMask) = std::uint32_t{0u}; };
 
 template <typename Plan>
-concept HasUnqualifiedSparsePlanSource = requires(const Plan& plan) {
-  plan.source();
-};
+concept HasUnqualifiedSparsePlanSource = requires(const Plan& plan) { plan.source(); };
 
 template <typename Plan>
-concept HasMutableSparsePlanDestinationView = requires(Plan& plan) {
-  (plan.destination().streamMask) = std::uint32_t{0u};
-};
+concept HasMutableSparsePlanDestinationView =
+    requires(Plan& plan) { (plan.destination().streamMask) = std::uint32_t{0u}; };
 
 template <typename Plan>
-concept HasUnqualifiedSparsePlanVisitor = requires(Plan& plan) {
-  plan.withBindingSource([](const pe::PeBindingView&) noexcept {
-  });
-};
+concept HasUnqualifiedSparsePlanVisitor =
+    requires(Plan& plan) { plan.withBindingSource([](const pe::PeBindingView&) noexcept {}); };
 
 template <typename Plan>
 concept HasUnqualifiedSparsePlanEmitVisitor = requires(Plan& plan) {
-  plan.withEmitSources([](const PeHotStateShadow&,
-                          const pe::PeBindingView&) noexcept {});
+  plan.withEmitSources([](const PeHotStateShadow&, const pe::PeBindingView&) noexcept {});
 };
 
 template <typename Plan>
 concept HasUnqualifiedSparsePlanSettlementVisitor = requires(Plan& plan) {
-  plan.withSettlementSources([](const PeHotStateShadow&,
-                                PeConstShadowBlock&,
-                                const pe::PeBindingView&) noexcept {});
+  plan.withSettlementSources(
+      [](const PeHotStateShadow&, PeConstShadowBlock&, const pe::PeBindingView&) noexcept {});
 };
 
 template <typename Plan>
-concept AcceptsEscapingSparsePlanSources = requires(
-    const Plan& plan, const pe::RecorderLockCapability& access) {
-  plan.withQualifiedSources(
-      access, [](const typename Plan::QualifiedSources& sources) noexcept
-          -> const void* { return &sources; });
-};
+concept AcceptsEscapingSparsePlanSources =
+    requires(const Plan& plan, const pe::RecorderLockCapability& access) {
+      plan.withQualifiedSources(
+          access, [](const typename Plan::QualifiedSources& sources) noexcept -> const void* {
+            return &sources;
+          });
+    };
 
 template <typename Plan>
-concept AcceptsEscapingSparsePlanBinding = requires(
-    const Plan& plan, const pe::RecorderLockCapability& access) {
-  plan.withBindingSource(
-      access, [](const pe::PeBindingView& bindings) noexcept -> const void* {
+concept AcceptsEscapingSparsePlanBinding =
+    requires(const Plan& plan, const pe::RecorderLockCapability& access) {
+      plan.withBindingSource(access, [](const pe::PeBindingView& bindings) noexcept -> const void* {
         return &bindings;
       });
-};
+    };
 
 template <typename Plan>
-concept AcceptsEscapingSparsePlanEmit = requires(
-    const Plan& plan, const pe::RecorderLockCapability& access) {
-  plan.withEmitSources(
-      access, [](const PeHotStateShadow&, const pe::PeBindingView&) noexcept
-          -> const void* { return nullptr; });
-};
+concept AcceptsEscapingSparsePlanEmit =
+    requires(const Plan& plan, const pe::RecorderLockCapability& access) {
+      plan.withEmitSources(
+          access, [](const PeHotStateShadow&, const pe::PeBindingView&) noexcept -> const void* {
+            return nullptr;
+          });
+    };
 
 template <typename Plan>
-concept AcceptsEscapingSparsePlanSettlement = requires(
-    const Plan& plan, const pe::RecorderLockCapability& access) {
-  plan.withSettlementSources(
-      access, [](const PeHotStateShadow&, PeConstShadowBlock&,
-                 const pe::PeBindingView&) noexcept -> const void* {
-        return nullptr;
-      });
-};
+concept AcceptsEscapingSparsePlanSettlement =
+    requires(const Plan& plan, const pe::RecorderLockCapability& access) {
+      plan.withSettlementSources(
+          access,
+          [](const PeHotStateShadow&, PeConstShadowBlock&,
+             const pe::PeBindingView&) noexcept -> const void* { return nullptr; });
+    };
 
 template <typename Plan>
-concept HasUnqualifiedSparsePlanFinalizer = requires(
-    Plan& plan, const pe::PeChunkContext& chunk) {
+concept HasUnqualifiedSparsePlanFinalizer = requires(Plan& plan, const pe::PeChunkContext& chunk) {
   pe::finalizeSparseStatePlanChunkContext(chunk, plan);
 };
 
@@ -135,12 +120,10 @@ void viewsAreTriviallyCopyable() {
 }
 
 void sparsePlanAuthorityHasNoPublicWriter() {
-  static_assert(std::is_same_v<
-                decltype(std::declval<const pe::SparseStatePlan&>().source(
-                    std::declval<const pe::RecorderLockCapability&>())),
-                const pe::SparseStatePlan::SourceFacts*>);
-  static_assert(std::is_same_v<decltype(std::declval<const pe::SparseStatePlan&>()
-                                            .destination()),
+  static_assert(std::is_same_v<decltype(std::declval<const pe::SparseStatePlan&>().source(
+                                   std::declval<const pe::RecorderLockCapability&>())),
+                               const pe::SparseStatePlan::SourceFacts*>);
+  static_assert(std::is_same_v<decltype(std::declval<const pe::SparseStatePlan&>().destination()),
                                const pe::SparseStatePlan::DestinationFacts&>);
   static_assert(!HasPublicSparsePlanReset<pe::SparseStatePlan>);
   static_assert(!HasPublicSparsePlanBindSources<pe::SparseStatePlan>);
@@ -156,16 +139,13 @@ void sparsePlanAuthorityHasNoPublicWriter() {
   static_assert(!AcceptsEscapingSparsePlanBinding<pe::SparseStatePlan>);
   static_assert(!AcceptsEscapingSparsePlanEmit<pe::SparseStatePlan>);
   static_assert(!AcceptsEscapingSparsePlanSettlement<pe::SparseStatePlan>);
-  static_assert(!std::is_copy_constructible_v<
-                pe::SparseStatePlan::QualifiedSources>);
-  static_assert(!std::is_move_constructible_v<
-                pe::SparseStatePlan::QualifiedSources>);
+  static_assert(!std::is_copy_constructible_v<pe::SparseStatePlan::QualifiedSources>);
+  static_assert(!std::is_move_constructible_v<pe::SparseStatePlan::QualifiedSources>);
   static_assert(!std::is_copy_constructible_v<pe::SparseStatePlan>);
   static_assert(!std::is_copy_assignable_v<pe::SparseStatePlan>);
   static_assert(!std::is_move_constructible_v<pe::SparseStatePlan>);
   static_assert(!std::is_move_assignable_v<pe::SparseStatePlan>);
-  check(!pe::SparseStatePlan{}.prepared() &&
-            pe::SparseStatePlan{}.recordType() == 0u &&
+  check(!pe::SparseStatePlan{}.prepared() && pe::SparseStatePlan{}.recordType() == 0u &&
             pe::SparseStatePlan{}.drawFlags() == 0u &&
             !pe::SparseStatePlan{}.pendingTicket().valid(),
         "unpublished sparse plan exposes only copied metadata");
@@ -185,60 +165,53 @@ void sparsePlanSourceRequiresFreshMatchingAuthority() {
   params.recordType = D9C_COMMAND_RECORD_APPLY_STATE;
   pe::SparseStatePlan plan{};
 
-  check(guard.withCapability(
-            owner, epoch, [&](const auto& access) noexcept {
-              return pe::buildSparseStatePlan(
-                  access, shadow, constants, bindings, {}, params, false,
-                  false, plan);
-            }),
+  check(guard.withCapability(owner, epoch,
+                             [&](const auto& access) noexcept {
+                               return pe::buildSparseStatePlan(access, shadow, constants, bindings,
+                                                               {}, params, false, false, plan);
+                             }),
         "source test plan prepares under its owner");
-  check(guard.withCapability(
-            owner, epoch, [&](const auto& access) noexcept {
-              const auto* const source = plan.source(access);
-              return source != nullptr && source->draw.recordType ==
-                  D9C_COMMAND_RECORD_APPLY_STATE;
-            }),
+  check(guard.withCapability(owner, epoch,
+                             [&](const auto& access) noexcept {
+                               const auto* const source = plan.source(access);
+                               return source != nullptr &&
+                                      source->draw.recordType == D9C_COMMAND_RECORD_APPLY_STATE;
+                             }),
         "a fresh capability reacquires the qualified source");
   bool qualifiedVisited = false;
   check(guard.withCapability(
-            owner, epoch, [&](const auto& access) noexcept {
-              return plan.withQualifiedSources(
-                  access, [&](const auto& sources) noexcept {
-                    qualifiedVisited =
-                        sources.source.draw.recordType ==
-                            D9C_COMMAND_RECORD_APPLY_STATE &&
-                        &sources.shadow == &shadow &&
-                        &sources.constants == &constants &&
-                        &sources.bindings == &bindings;
-                  });
+            owner, epoch,
+            [&](const auto& access) noexcept {
+              return plan.withQualifiedSources(access, [&](const auto& sources) noexcept {
+                qualifiedVisited =
+                    sources.source.draw.recordType == D9C_COMMAND_RECORD_APPLY_STATE &&
+                    &sources.shadow == &shadow && &sources.constants == &constants &&
+                    &sources.bindings == &bindings;
+              });
             }) &&
             qualifiedVisited,
         "one lexical view exposes all producer sources");
 
   bool wrongOwnerVisited = false;
-  check(!wrongOwnerGuard.withCapability(
-              wrongOwner, epoch,
-              [&](const auto& access) noexcept {
-                wrongOwnerVisited = plan.source(access) != nullptr;
-                return wrongOwnerVisited;
-              }) &&
+  check(!wrongOwnerGuard.withCapability(wrongOwner, epoch,
+                                        [&](const auto& access) noexcept {
+                                          wrongOwnerVisited = plan.source(access) != nullptr;
+                                          return wrongOwnerVisited;
+                                        }) &&
             !wrongOwnerVisited,
         "same epoch pointer/value from another owner cannot qualify source");
 
   ++epoch;
   check(!guard.withCapability(
-              owner, epoch,
-              [&](const auto& access) noexcept {
-                return plan.source(access) != nullptr;
-              }),
+            owner, epoch,
+            [&](const auto& access) noexcept { return plan.source(access) != nullptr; }),
         "a stale source cannot be exposed through a newer epoch");
-  check(guard.withCapability(
-            owner, epoch, [&](const auto& access) noexcept {
-              return pe::buildSparseStatePlan(
-                         access, shadow, constants, bindings, {}, params, false,
-                         false, plan) &&
-                     plan.source(access) != nullptr;
-            }),
+  check(guard.withCapability(owner, epoch,
+                             [&](const auto& access) noexcept {
+                               return pe::buildSparseStatePlan(access, shadow, constants, bindings,
+                                                               {}, params, false, false, plan) &&
+                                      plan.source(access) != nullptr;
+                             }),
         "rebuilding under fresh authority restores source access");
 }
 
@@ -252,8 +225,7 @@ void sparsePlanGroupedBorrowMatchesIndependentDomain() {
     bool pendingTicketValid = false;
 
     bool validFor(const dxmt9::core::ThreadOwnershipToken& candidateOwner,
-                  const std::uint64_t& candidateEpoch,
-                  std::uint64_t candidateEpochValue,
+                  const std::uint64_t& candidateEpoch, std::uint64_t candidateEpochValue,
                   pe::RecorderAccessLane candidateLane) const noexcept {
       return hasSources && pendingTicketValid && owner == &candidateOwner &&
              epoch == &candidateEpoch && issuedEpoch == candidateEpochValue &&
@@ -273,12 +245,12 @@ void sparsePlanGroupedBorrowMatchesIndependentDomain() {
   pe::SparseStatePlan plan{};
   pe::RecorderLockGuard ownerGuard(mutex, false);
 
-  check(ownerGuard.withCapability(
-            owner, epoch, [&](const auto& access) noexcept {
-              return pe::buildSparseStatePlan(
-                  access, shadow, constants, bindings, {}, params, false,
-                  false, plan);
-            }),
+  check(ownerGuard.withCapability(owner, epoch,
+                                  [&](const auto& access) noexcept {
+                                    return pe::buildSparseStatePlan(access, shadow, constants,
+                                                                    bindings, {}, params, false,
+                                                                    false, plan);
+                                  }),
         "grouped borrow test prepares through the production plan");
   const IndependentDomain reference{
       .owner = &owner,
@@ -289,47 +261,41 @@ void sparsePlanGroupedBorrowMatchesIndependentDomain() {
       .pendingTicketValid = true,
   };
 
-  auto compare = [&](const char* message,
-                     const dxmt9::core::ThreadOwnershipToken& candidateOwner,
-                     const std::uint64_t& candidateEpoch,
-                     std::uint64_t candidateEpochValue,
+  auto compare = [&](const char* message, const dxmt9::core::ThreadOwnershipToken& candidateOwner,
+                     const std::uint64_t& candidateEpoch, std::uint64_t candidateEpochValue,
                      pe::RecorderAccessLane candidateLane) {
-    pe::RecorderLockGuard candidateGuard(
-        mutex, candidateLane == pe::RecorderAccessLane::Locked);
+    pe::RecorderLockGuard candidateGuard(mutex, candidateLane == pe::RecorderAccessLane::Locked);
     bool production = false;
     bool exactReferences = false;
     const bool invoked = candidateGuard.withCapability(
         candidateOwner, candidateEpoch, [&](const auto& access) noexcept {
           production = plan.withQualifiedSources(
-              access, [&](const pe::SparseStatePlan::QualifiedSources& sources)
-                          noexcept {
-                            exactReferences = &sources.shadow == &shadow &&
-                                         &sources.constants == &constants &&
-                                         &sources.bindings == &bindings;
-                          });
+              access, [&](const pe::SparseStatePlan::QualifiedSources& sources) noexcept {
+                exactReferences = &sources.shadow == &shadow && &sources.constants == &constants &&
+                                  &sources.bindings == &bindings;
+              });
           return production;
         });
-    const bool expected = reference.validFor(
-        candidateOwner, candidateEpoch, candidateEpochValue, candidateLane);
-    check(invoked == expected && production == expected &&
-              exactReferences == expected, message);
+    const bool expected =
+        reference.validFor(candidateOwner, candidateEpoch, candidateEpochValue, candidateLane);
+    check(invoked == expected && production == expected && exactReferences == expected, message);
   };
 
-  compare("fresh owner domain exposes all exact typed references", owner, epoch,
-          epoch, pe::RecorderAccessLane::Owner);
-  compare("wrong owner is rejected by the grouped domain", otherOwner, epoch,
-          epoch, pe::RecorderAccessLane::Owner);
+  compare("fresh owner domain exposes all exact typed references", owner, epoch, epoch,
+          pe::RecorderAccessLane::Owner);
+  compare("wrong owner is rejected by the grouped domain", otherOwner, epoch, epoch,
+          pe::RecorderAccessLane::Owner);
 
   std::uint64_t sameValueEpoch = epoch;
-  compare("same epoch value at another address is rejected", owner,
-          sameValueEpoch, sameValueEpoch, pe::RecorderAccessLane::Owner);
+  compare("same epoch value at another address is rejected", owner, sameValueEpoch, sameValueEpoch,
+          pe::RecorderAccessLane::Owner);
 
   ++epoch;
   compare("changed epoch at the same address is rejected", owner, epoch, epoch,
           pe::RecorderAccessLane::Owner);
   --epoch;
-  compare("owner-lane source is rejected in the locked lane", owner, epoch,
-          epoch, pe::RecorderAccessLane::Locked);
+  compare("owner-lane source is rejected in the locked lane", owner, epoch, epoch,
+          pe::RecorderAccessLane::Locked);
 
 #ifndef NDEBUG
   // ThreadOwnershipToken is a debug-only affinity assertion; release keeps
@@ -337,16 +303,14 @@ void sparsePlanGroupedBorrowMatchesIndependentDomain() {
   bool deniedCallbackEntered = false;
   bool deniedResult = true;
   std::thread deniedThread([&] {
-    deniedResult = ownerGuard.withCapability(
-        owner, epoch, [&](const auto& access) noexcept {
-          deniedCallbackEntered = true;
-          return plan.source(access) != nullptr;
-        });
+    deniedResult = ownerGuard.withCapability(owner, epoch, [&](const auto& access) noexcept {
+      deniedCallbackEntered = true;
+      return plan.source(access) != nullptr;
+    });
   });
   deniedThread.join();
   check(!deniedResult && !deniedCallbackEntered &&
-            !reference.validFor(owner, epoch, epoch,
-                                pe::RecorderAccessLane::Denied),
+            !reference.validFor(owner, epoch, epoch, pe::RecorderAccessLane::Denied),
         "a non-owner denied lane cannot expose grouped sources");
 #endif
 
@@ -363,42 +327,37 @@ void sparsePlanGroupedBorrowMatchesIndependentDomain() {
     (void)invalidatesPending;
   }
   bool invalidPendingExposed = true;
-  const bool invalidPendingInvoked = ownerGuard.withCapability(
-      owner, epoch, [&](const auto& access) noexcept {
+  const bool invalidPendingInvoked =
+      ownerGuard.withCapability(owner, epoch, [&](const auto& access) noexcept {
         invalidPendingExposed = plan.source(access) != nullptr;
         return invalidPendingExposed;
       });
   check(!invalidPendingInvoked && !invalidPendingExposed &&
-            !invalidPendingReference.validFor(
-                owner, epoch, epoch, pe::RecorderAccessLane::Owner),
+            !invalidPendingReference.validFor(owner, epoch, epoch, pe::RecorderAccessLane::Owner),
         "stale PendingDelta ticket rejects the complete grouped source set");
 
   // Invalidation is aggregate: no source can be exposed after reset, and a
   // retry binds the exact same typed references under the fresh domain.
   plan.invalidate();
-  const bool missing = ownerGuard.withCapability(
-      owner, epoch, [&](const auto& access) noexcept {
-        return plan.source(access) == nullptr &&
-               !plan.withQualifiedSources(
-                   access, [&](const pe::SparseStatePlan::QualifiedSources&)
-                               noexcept {});
-      });
+  const bool missing = ownerGuard.withCapability(owner, epoch, [&](const auto& access) noexcept {
+    return plan.source(access) == nullptr &&
+           !plan.withQualifiedSources(
+               access, [&](const pe::SparseStatePlan::QualifiedSources&) noexcept {});
+  });
   check(missing, "aggregate invalidation rejects a missing source set");
 
   bool retryReferencesMatch = false;
   check(ownerGuard.withCapability(
-            owner, epoch, [&](const auto& access) noexcept {
-              return pe::buildSparseStatePlan(
-                         access, shadow, constants, bindings, {}, params, false,
-                         false, plan) &&
+            owner, epoch,
+            [&](const auto& access) noexcept {
+              return pe::buildSparseStatePlan(access, shadow, constants, bindings, {}, params,
+                                              false, false, plan) &&
                      plan.withQualifiedSources(
                          access,
-                         [&](const pe::SparseStatePlan::QualifiedSources& sources)
-                             noexcept {
-                           retryReferencesMatch =
-                               &sources.shadow == &shadow &&
-                               &sources.constants == &constants &&
-                               &sources.bindings == &bindings;
+                         [&](const pe::SparseStatePlan::QualifiedSources& sources) noexcept {
+                           retryReferencesMatch = &sources.shadow == &shadow &&
+                                                  &sources.constants == &constants &&
+                                                  &sources.bindings == &bindings;
                          });
             }) &&
             retryReferencesMatch,
@@ -409,22 +368,21 @@ void sparsePlanGroupedBorrowMatchesIndependentDomain() {
   int invalidTexture = 0;
   bindings.textures[0].object = &invalidTexture;
   check(ownerGuard.withCapability(
-            owner, epoch, [&](const auto& access) noexcept {
-              return !pe::buildSparseStatePlan(
-                         access, shadow, constants, bindings, {}, params, true,
-                         false, plan) &&
+            owner, epoch,
+            [&](const auto& access) noexcept {
+              return !pe::buildSparseStatePlan(access, shadow, constants, bindings, {}, params,
+                                               true, false, plan) &&
                      plan.source(access) == nullptr &&
-                     !plan.withQualifiedSources(
-                         access, [](const auto&) noexcept {});
+                     !plan.withQualifiedSources(access, [](const auto&) noexcept {});
             }),
         "post-bind build failure revokes the complete previous source set");
   bindings.textures[0] = {};
-  check(ownerGuard.withCapability(
-            owner, epoch, [&](const auto& access) noexcept {
-              return pe::buildSparseStatePlan(
-                  access, shadow, constants, bindings, {}, params, false,
-                  false, plan);
-            }),
+  check(ownerGuard.withCapability(owner, epoch,
+                                  [&](const auto& access) noexcept {
+                                    return pe::buildSparseStatePlan(access, shadow, constants,
+                                                                    bindings, {}, params, false,
+                                                                    false, plan);
+                                  }),
         "post-bind failure retries through fresh production qualification");
 }
 
@@ -450,8 +408,7 @@ void defaultBindingViewIsAllNull() {
     check(texture.object == nullptr, "default texture ref must be null");
   }
   for (const auto& stream : bindings.streams) {
-    check(stream.buffer.object == nullptr,
-          "default stream buffer must be null");
+    check(stream.buffer.object == nullptr, "default stream buffer must be null");
     check(stream.offset == 0u, "default stream offset must be zero");
     check(stream.stride == 0u, "default stream stride must be zero");
   }
@@ -549,9 +506,9 @@ void unstampedRecordTypeIsRefused() {
   shadow.writer().pendingIb() = true;
 
   pe::PeDrawParams unstamped{};  // recordType stays 0
-  check(!pe::addChunkContextSections(pe::PeChunkContext{}, shadow, bindings,
-                                     unstamped, scratch, out),
-        "an unstamped recordType must be refused, not treated as non-indexed");
+  check(
+      !pe::addChunkContextSections(pe::PeChunkContext{}, shadow, bindings, unstamped, scratch, out),
+      "an unstamped recordType must be refused, not treated as non-indexed");
 }
 
 void indexedDrawKeepsItsIndexSection() {
@@ -575,8 +532,7 @@ void indexedDrawKeepsItsIndexSection() {
 
   pe::PeDrawParams indexed{};
   indexed.recordType = D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE;
-  check(pe::addChunkContextSections(pe::PeChunkContext{}, shadow, bindings,
-                                    indexed, scratch, out),
+  check(pe::addChunkContextSections(pe::PeChunkContext{}, shadow, bindings, indexed, scratch, out),
         "an indexed draw with a dirty IB must succeed");
   check(out.indexBuffers.size() == 1,
         "an indexed draw with a dirty IB must keep its index section");
@@ -587,11 +543,10 @@ void indexedDrawKeepsItsIndexSection() {
   pe::SparseStateInput nonIndexedOut{};
   pe::PeDrawParams nonIndexed{};
   nonIndexed.recordType = D9C_COMMAND_RECORD_DRAW_PRIMITIVE;
-  check(pe::addChunkContextSections(pe::PeChunkContext{}, shadow, bindings,
-                                    nonIndexed, scratch, nonIndexedOut),
+  check(pe::addChunkContextSections(pe::PeChunkContext{}, shadow, bindings, nonIndexed, scratch,
+                                    nonIndexedOut),
         "a non-indexed draw must succeed");
-  check(nonIndexedOut.indexBuffers.empty(),
-        "a non-indexed draw must carry no index section");
+  check(nonIndexedOut.indexBuffers.empty(), "a non-indexed draw must carry no index section");
 }
 
 void acceptedScalarProjectionConsumesExactValues() {
@@ -605,8 +560,7 @@ void acceptedScalarProjectionConsumesExactValues() {
         "production scalar source ordinal records");
 
   const std::array<float, 4> constantValue{1.0f, 0.0f, 0.0f, 0.0f};
-  touchConstShadow(constants.vsConstF, 0u, 1u, constantValue.data(),
-                   sizeof(constantValue));
+  touchConstShadow(constants.vsConstF, 0u, 1u, constantValue.data(), sizeof(constantValue));
   std::array<D9CCommandChunkWireRenderState, 1> renderStates{
       D9CCommandChunkWireRenderState{.state = 7u, .value = 41u}};
   pe::SparseStateInput state{};
@@ -615,27 +569,23 @@ void acceptedScalarProjectionConsumesExactValues() {
       .startRegister = 0u,
       .registerCount = 1u,
       .registerBytes = std::span<const std::byte>(
-          reinterpret_cast<const std::byte*>(constants.vsConstF.values.data()),
-          sizeof(float) * 4u),
+          reinterpret_cast<const std::byte*>(constants.vsConstF.values.data()), sizeof(float) * 4u),
   };
   const auto accepted = pe::settleRecorderAppend({
       .phase = pe::AppendSettlement::Prepared,
       .appendSucceeded = true,
   });
-  check(!pe::acceptPreparedSparseState(shadow, constants, state, accepted,
-                                      nullptr, 11u),
+  check(!pe::acceptPreparedSparseState(shadow, constants, state, accepted, nullptr, 11u),
         "default production preflight rejects scalar value mismatch");
   check(pending.contains(key) && constants.vsConstF.dirty() && tokens.size() == 1u,
         "default value mismatch preserves scalar, constant, and observer state");
-  check(!pe::acceptPreparedSparseState(shadow, constants, state, accepted,
-                                       &tokens, 11u),
+  check(!pe::acceptPreparedSparseState(shadow, constants, state, accepted, &tokens, 11u),
         "scalar value mismatch rejects before any consumer");
   check(pending.contains(key) && constants.vsConstF.dirty() && tokens.size() == 1u,
         "value mismatch preserves scalar, constant, and ordinal state");
 
   renderStates[0].value = 42u;
-  check(pe::acceptPreparedSparseState(shadow, constants, state, accepted,
-                                      &tokens, 11u),
+  check(pe::acceptPreparedSparseState(shadow, constants, state, accepted, &tokens, 11u),
         "exact production projection accepts");
   check(!pending.contains(key) && !constants.vsConstF.dirty() && tokens.empty(),
         "accepted projection consumes scalar and constant state exactly once");
@@ -662,19 +612,14 @@ void scalarProjectionRejectsDuplicateAndOrderMismatchAtomically() {
   }};
   pe::SparseStateInput state{};
   state.renderStates = rows;
-  check(!pe::acceptPreparedSparseState(shadow, constants, state, accepted,
-                                       &tokens, 21u),
+  check(!pe::acceptPreparedSparseState(shadow, constants, state, accepted, &tokens, 21u),
         "duplicate scalar tuple is rejected");
-  check(pending.size() == 2u && tokens.size() == 2u,
-        "duplicate rejection is atomic");
+  check(pending.size() == 2u && tokens.size() == 2u, "duplicate rejection is atomic");
 
-  rows = {{{.state = 7u, .value = 70u},
-           {.state = 3u, .value = 30u}}};
-  check(!pe::acceptPreparedSparseState(shadow, constants, state, accepted,
-                                       &tokens, 21u),
+  rows = {{{.state = 7u, .value = 70u}, {.state = 3u, .value = 30u}}};
+  check(!pe::acceptPreparedSparseState(shadow, constants, state, accepted, &tokens, 21u),
         "non-canonical scalar order is rejected");
-  check(pending.size() == 2u && tokens.size() == 2u,
-        "order rejection is atomic");
+  check(pending.size() == 2u && tokens.size() == 2u, "order rejection is atomic");
 }
 
 void oversizedScalarProjectionConservesTokensAcrossBatches() {
@@ -690,15 +635,12 @@ void oversizedScalarProjectionConservesTokensAcrossBatches() {
     const auto key = renderStateSlotKey(static_cast<std::uint32_t>(i));
     const auto value = static_cast<std::uint32_t>(100u + i);
     pending.set(key, value);
-    check(tokens.record(pe::ScalarSemanticCategory::RenderState,
-                        static_cast<std::uint32_t>(i)),
+    check(tokens.record(pe::ScalarSemanticCategory::RenderState, static_cast<std::uint32_t>(i)),
           "oversized batch source ordinal records");
     if (i < firstBatchCount) {
-      firstBatch[i] = {
-          .state = static_cast<std::uint32_t>(i), .value = value};
+      firstBatch[i] = {.state = static_cast<std::uint32_t>(i), .value = value};
     } else {
-      secondBatch[0] = {
-          .state = static_cast<std::uint32_t>(i), .value = value};
+      secondBatch[0] = {.state = static_cast<std::uint32_t>(i), .value = value};
     }
   }
   pe::SparseStateInput firstState{};
@@ -707,15 +649,13 @@ void oversizedScalarProjectionConservesTokensAcrossBatches() {
       .phase = pe::AppendSettlement::Prepared,
       .appendSucceeded = true,
   });
-  check(pe::acceptPreparedSparseState(shadow, constants, firstState, accepted,
-                                      &tokens, 17u),
+  check(pe::acceptPreparedSparseState(shadow, constants, firstState, accepted, &tokens, 17u),
         "first oversized scalar batch accepts exactly");
   check(pending.size() == 1u && tokens.size() == 1u,
         "first oversized batch leaves one pending scalar and token");
   pe::SparseStateInput secondState{};
   secondState.renderStates = secondBatch;
-  check(pe::acceptPreparedSparseState(shadow, constants, secondState, accepted,
-                                      &tokens, 18u),
+  check(pe::acceptPreparedSparseState(shadow, constants, secondState, accepted, &tokens, 18u),
         "second oversized scalar batch accepts exactly");
   check(pending.empty() && tokens.empty(),
         "oversized scalar batches conserve pending and token state");
@@ -723,10 +663,8 @@ void oversizedScalarProjectionConservesTokensAcrossBatches() {
 
 void fullSnapshotScalarSettlementRoutes() {
   const std::array<std::uint32_t, 5> recordTypes = {
-      D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
-      D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE,
-      D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP,
-      D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP,
+      D9C_COMMAND_RECORD_DRAW_PRIMITIVE,    D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE,
+      D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP, D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP,
       D9C_COMMAND_RECORD_APPLY_STATE,
   };
   for (const std::uint32_t recordType : recordTypes) {
@@ -752,8 +690,7 @@ void fullSnapshotScalarSettlementRoutes() {
     D9CCommandChunkWireDrawHeader header{};
     check(pe::buildSparseState(shadow, constants, bindings, payloads, params,
                                /*forceFullSnapshot=*/true,
-                               /*inlineConstDelta=*/false, scratch, header,
-                               state),
+                               /*inlineConstDelta=*/false, scratch, header, state),
           "full snapshot route builds");
     check(state.fullSnapshot && state.renderStates.size() == 2u,
           "full snapshot route carries effective disposition and clean row");
@@ -762,9 +699,8 @@ void fullSnapshotScalarSettlementRoutes() {
         .phase = pe::AppendSettlement::Prepared,
         .appendSucceeded = true,
     });
-    check(pe::acceptPreparedSparseState(
-              shadow, constants, state, accepted, &tokens,
-              /*recordOrdinal=*/1u),
+    check(pe::acceptPreparedSparseState(shadow, constants, state, accepted, &tokens,
+                                        /*recordOrdinal=*/1u),
           "full snapshot route settles");
     check(shadow.pendingRenderStatesTyped().empty() && tokens.empty(),
           "full snapshot route consumes represented pending row exactly once");
@@ -793,8 +729,7 @@ void fullSnapshotScalarSettlementRoutes() {
       .phase = pe::AppendSettlement::Prepared,
       .appendSucceeded = true,
   });
-  check(pe::acceptPreparedSparseState(shadow, constants, cleanOnlyState,
-                                      accepted, &tokens, 1u),
+  check(pe::acceptPreparedSparseState(shadow, constants, cleanOnlyState, accepted, &tokens, 1u),
         "clean-only snapshot projection settles");
   check(shadow.pendingRenderStatesTyped().contains(unrepresentedKey) &&
             tokens.has(pe::ScalarSemanticCategory::RenderState, 9u),
@@ -802,26 +737,24 @@ void fullSnapshotScalarSettlementRoutes() {
 
   // Append failure is retryable and must leave the mixed snapshot inputs
   // untouched, including the clean/live projection and pending token.
-  check(!pe::acceptPreparedSparseState(
-            shadow, constants, cleanOnlyState,
-            pe::settleRecorderAppend({
-                .phase = pe::AppendSettlement::Prepared,
-                .appendSucceeded = false,
-            }),
-            &tokens, 2u),
+  check(!pe::acceptPreparedSparseState(shadow, constants, cleanOnlyState,
+                                       pe::settleRecorderAppend({
+                                           .phase = pe::AppendSettlement::Prepared,
+                                           .appendSucceeded = false,
+                                       }),
+                                       &tokens, 2u),
         "failed full snapshot settlement rejects");
   check(shadow.pendingRenderStatesTyped().contains(unrepresentedKey) &&
             tokens.has(pe::ScalarSemanticCategory::RenderState, 9u),
         "failed full snapshot settlement preserves retry state");
 
-  check(!pe::acceptPreparedSparseState(
-            shadow, constants, cleanOnlyState,
-            pe::settleRecorderAppend({
-                .phase = pe::AppendSettlement::Prepared,
-                .appendSucceeded = false,
-                .explicitDiscard = true,
-            }),
-            &tokens, 2u),
+  check(!pe::acceptPreparedSparseState(shadow, constants, cleanOnlyState,
+                                       pe::settleRecorderAppend({
+                                           .phase = pe::AppendSettlement::Prepared,
+                                           .appendSucceeded = false,
+                                           .explicitDiscard = true,
+                                       }),
+                                       &tokens, 2u),
         "discarded full snapshot settlement rejects");
   check(shadow.pendingRenderStatesTyped().contains(unrepresentedKey) &&
             tokens.has(pe::ScalarSemanticCategory::RenderState, 9u),
@@ -844,34 +777,28 @@ void candidateStreamMaskAndSchemaLookupMatchFullScan() {
   auto isRetained = [&](std::uint32_t slot, const pe::BufferRef&) noexcept {
     return (retainedMask & (1u << slot)) != 0u;
   };
-  const std::uint32_t fullScan =
-      pe::resolveSparseStreamMask(selected, bindings, isRetained);
+  const std::uint32_t fullScan = pe::resolveSparseStreamMask(selected, bindings, isRetained);
   std::uint32_t callbackCalls = 0u;
-  auto countedRetained = [&](std::uint32_t slot,
-                             const pe::BufferRef& ref) noexcept {
+  auto countedRetained = [&](std::uint32_t slot, const pe::BufferRef& ref) noexcept {
     ++callbackCalls;
     return isRetained(slot, ref);
   };
   const std::uint32_t candidateMask = nonNullMask & ~retainedMask;
-  const std::uint32_t fastScan = pe::resolveSparseStreamMask(
-      selected, bindings, countedRetained, candidateMask);
-  check(fullScan == ((1u << 0) | (1u << 5)) && fastScan == fullScan &&
-            callbackCalls == 1u,
+  const std::uint32_t fastScan =
+      pe::resolveSparseStreamMask(selected, bindings, countedRetained, candidateMask);
+  check(fullScan == ((1u << 0) | (1u << 5)) && fastScan == fullScan && callbackCalls == 1u,
         "candidateStreamMask matches full scan while skipping already-retained slots");
 
   check(dxmt9::d3d9::sectionRule(0u) == nullptr &&
-            dxmt9::d3d9::sectionRule(D9C_COMMAND_CHUNK_SECTION_COUNT + 1u) ==
-                nullptr,
+            dxmt9::d3d9::sectionRule(D9C_COMMAND_CHUNK_SECTION_COUNT + 1u) == nullptr,
         "sectionRule rejects out-of-range section kinds");
-  for (std::uint16_t kind = 1u; kind <= D9C_COMMAND_CHUNK_SECTION_COUNT;
-       ++kind) {
+  for (std::uint16_t kind = 1u; kind <= D9C_COMMAND_CHUNK_SECTION_COUNT; ++kind) {
     const auto* rule = dxmt9::d3d9::sectionRule(kind);
     check(rule != nullptr && rule->kind == kind,
           "O(1) sectionRule matches every valid section kind");
     const auto* handleRule = dxmt9::d3d9::sectionHandleFieldRule(kind);
-    const bool expectHandle =
-        kind >= D9C_COMMAND_CHUNK_SECTION_TEXTURE &&
-        kind <= D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL;
+    const bool expectHandle = kind >= D9C_COMMAND_CHUNK_SECTION_TEXTURE &&
+                              kind <= D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL;
     check(expectHandle ? (handleRule != nullptr && handleRule->sectionKind == kind)
                        : (handleRule == nullptr),
           "O(1) sectionHandleFieldRule matches handle-bearing sections");

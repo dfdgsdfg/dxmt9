@@ -57,8 +57,7 @@ enum class CompatibilityDrawBatchGeneration : std::uint8_t {
   SamplerStateFlat,
 };
 
-static_assert(static_cast<std::size_t>(
-                  CompatibilityDrawBatchGeneration::SamplerStateFlat) + 1u ==
+static_assert(static_cast<std::size_t>(CompatibilityDrawBatchGeneration::SamplerStateFlat) + 1u ==
                   kCompatibilityDrawBatchGenerationCount,
               "generation ordinal alphabet drifted from the array bound");
 
@@ -79,8 +78,7 @@ static_assert(static_cast<std::size_t>(
 // strides are carried separately because `refreshShaderLayoutExtraStreamStrides`
 // reads `streamStrides[1..kMaxStreams)` for streams that carry no buffer at all.
 struct CompatibilityDrawBatchIdentity {
-  std::array<std::uint64_t, kCompatibilityDrawBatchGenerationCount>
-      generations{};
+  std::array<std::uint64_t, kCompatibilityDrawBatchGenerationCount> generations{};
   std::array<std::uint64_t, kMaxStreams> streamBuffers{};
   std::array<std::uint32_t, kMaxStreams> streamOffsets{};
   std::array<std::uint32_t, kMaxStreams> streamStrides{};
@@ -95,8 +93,7 @@ struct CompatibilityDrawBatchIdentity {
   bool alphaTestStateValid = false;
 
   friend constexpr bool operator==(const CompatibilityDrawBatchIdentity&,
-                                   const CompatibilityDrawBatchIdentity&) =
-      default;
+                                   const CompatibilityDrawBatchIdentity&) = default;
 };
 
 // What the sink must do with the incoming draw, before it appends anything.
@@ -130,13 +127,11 @@ enum class CompatibilityDrawBatchCut : std::uint8_t {
 };
 
 struct CompatibilityDrawBatchDecision {
-  CompatibilityDrawBatchAdmission admission =
-      CompatibilityDrawBatchAdmission::Start;
+  CompatibilityDrawBatchAdmission admission = CompatibilityDrawBatchAdmission::Start;
   CompatibilityDrawBatchCut cut = CompatibilityDrawBatchCut::None;
 
   friend constexpr bool operator==(const CompatibilityDrawBatchDecision&,
-                                   const CompatibilityDrawBatchDecision&) =
-      default;
+                                   const CompatibilityDrawBatchDecision&) = default;
 };
 
 // --------------------------------------------------------------------------
@@ -204,12 +199,10 @@ struct CompatibilityDrawBatchRecordFacts {
   bool stateBlockRecording = false;
 
   friend constexpr bool operator==(const CompatibilityDrawBatchRecordFacts&,
-                                   const CompatibilityDrawBatchRecordFacts&) =
-      default;
+                                   const CompatibilityDrawBatchRecordFacts&) = default;
 };
 
-constexpr CompatibilityDrawBatchRecordClass
-classifyCompatibilityDrawBatchRecord(
+constexpr CompatibilityDrawBatchRecordClass classifyCompatibilityDrawBatchRecord(
     const CompatibilityDrawBatchRecordFacts& facts) noexcept {
   if (facts.stateBlockRecording) {
     return CompatibilityDrawBatchRecordClass::ObservableEffect;
@@ -217,8 +210,7 @@ classifyCompatibilityDrawBatchRecord(
   if (facts.batchableDraw) {
     return CompatibilityDrawBatchRecordClass::BatchableDraw;
   }
-  if (facts.mutatesDeviceState && !facts.referencesResources &&
-      !facts.barrier) {
+  if (facts.mutatesDeviceState && !facts.referencesResources && !facts.barrier) {
     return CompatibilityDrawBatchRecordClass::PureProjection;
   }
   return CompatibilityDrawBatchRecordClass::ObservableEffect;
@@ -254,31 +246,26 @@ inline constexpr std::uint32_t kCompatibilityDrawBatchMaxDraws = 256;
 // A caller that passes `openDraws != 0` guarantees it is holding exactly that
 // many draws whose folded identity is `open`.
 constexpr CompatibilityDrawBatchDecision compatibilityDrawBatchAdmission(
-    bool batchable, std::uint32_t openDraws,
-    const CompatibilityDrawBatchIdentity& open,
+    bool batchable, std::uint32_t openDraws, const CompatibilityDrawBatchIdentity& open,
     const CompatibilityDrawBatchIdentity& incoming,
     std::uint32_t maxDraws = kCompatibilityDrawBatchMaxDraws) noexcept {
   if (!batchable) {
-    return {CompatibilityDrawBatchAdmission::Unbatchable,
-            openDraws != 0u ? CompatibilityDrawBatchCut::Unbatchable
-                            : CompatibilityDrawBatchCut::None};
+    return {
+        CompatibilityDrawBatchAdmission::Unbatchable,
+        openDraws != 0u ? CompatibilityDrawBatchCut::Unbatchable : CompatibilityDrawBatchCut::None};
   }
   if (openDraws == 0u) {
-    return {CompatibilityDrawBatchAdmission::Start,
-            CompatibilityDrawBatchCut::None};
+    return {CompatibilityDrawBatchAdmission::Start, CompatibilityDrawBatchCut::None};
   }
   if (!(open == incoming)) {
-    return {CompatibilityDrawBatchAdmission::FlushAndStart,
-            CompatibilityDrawBatchCut::Identity};
+    return {CompatibilityDrawBatchAdmission::FlushAndStart, CompatibilityDrawBatchCut::Identity};
   }
   // A zero or one draw ceiling degenerates to the pre-batching lane rather
   // than to an unbounded run, so the cap can never be read as "no cap".
   if (maxDraws == 0u || openDraws >= maxDraws) {
-    return {CompatibilityDrawBatchAdmission::FlushAndStart,
-            CompatibilityDrawBatchCut::Capacity};
+    return {CompatibilityDrawBatchAdmission::FlushAndStart, CompatibilityDrawBatchCut::Capacity};
   }
-  return {CompatibilityDrawBatchAdmission::Extend,
-          CompatibilityDrawBatchCut::None};
+  return {CompatibilityDrawBatchAdmission::Extend, CompatibilityDrawBatchCut::None};
 }
 
 }  // namespace dxmt9::core

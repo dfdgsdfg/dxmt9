@@ -23,16 +23,14 @@ namespace dxmt9::d3d9::pe {
 // from its own destructor via `releaseAll`.
 template <typename Entry>
 class LevelSurfaceCache {
- public:
+public:
   // Subresource indices at or above this bound are never memoized. D3D9 tops
   // out at 15 mip levels (6 * 15 for a cube), so the bound only exists so a
   // bogus index from the app cannot size the slot vector; such calls fall back
   // to the owning per-call path.
   static constexpr std::uint32_t kMaxCachedIndex = 1024u;
 
-  static constexpr bool cacheable(std::uint32_t index) noexcept {
-    return index < kMaxCachedIndex;
-  }
+  static constexpr bool cacheable(std::uint32_t index) noexcept { return index < kMaxCachedIndex; }
 
   // Resolved entry for `index`, or nullptr when the index has not been resolved
   // yet or is outside the cacheable window.
@@ -87,7 +85,7 @@ class LevelSurfaceCache {
 
   std::size_t resolvedCount() const noexcept { return resolved_; }
 
- private:
+private:
   struct Slot {
     Entry entry{};
     bool resolved = false;

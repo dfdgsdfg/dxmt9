@@ -56,8 +56,7 @@ void testDepthAttachmentResolveFieldsPresentAndZeroInit() {
   // attachment must not accidentally request a resolve.
   checkEq(static_cast<unsigned long long>(depth.resolve_texture), 0ull,
           "zero-init WMTDepthAttachmentInfo.resolve_texture must be 0 (no resolve)");
-  checkEq(static_cast<int>(depth.resolve_filter), 0,
-          "zero-init resolve_filter must be Sample (0)");
+  checkEq(static_cast<int>(depth.resolve_filter), 0, "zero-init resolve_filter must be Sample (0)");
 
   // The resolve shape mirrors the color attachment: an obj_handle_t resolve
   // target. Round-trip a sentinel handle + filter through the struct.
@@ -66,16 +65,14 @@ void testDepthAttachmentResolveFieldsPresentAndZeroInit() {
   depth.store_action = WMTStoreActionMultisampleResolve;
   checkEq(static_cast<unsigned long long>(depth.resolve_texture), 0xDEADBEEFull,
           "resolve_texture must round-trip the assigned handle");
-  checkEq(static_cast<int>(depth.store_action),
-          static_cast<int>(WMTStoreActionMultisampleResolve),
+  checkEq(static_cast<int>(depth.store_action), static_cast<int>(WMTStoreActionMultisampleResolve),
           "store_action must accept WMTStoreActionMultisampleResolve");
 
   // resolve_texture must be the same wire type as the color attachment's
   // resolve_texture — they are marshalled by the same obj_handle_t path.
-  static_assert(
-      std::is_same_v<decltype(WMTDepthAttachmentInfo{}.resolve_texture),
-                     decltype(WMTColorAttachmentInfo{}.resolve_texture)>,
-      "depth/color resolve_texture must share the obj_handle_t wire type");
+  static_assert(std::is_same_v<decltype(WMTDepthAttachmentInfo{}.resolve_texture),
+                               decltype(WMTColorAttachmentInfo{}.resolve_texture)>,
+                "depth/color resolve_texture must share the obj_handle_t wire type");
 }
 
 void testStoreActionContract() {
@@ -93,8 +90,7 @@ int main() {
   testDepthAttachmentResolveFieldsPresentAndZeroInit();
   testStoreActionContract();
   if (g_failures != 0) {
-    std::cerr << "wmt_depth_resolve_abi_spec failed: " << g_failures
-              << " check(s)\n";
+    std::cerr << "wmt_depth_resolve_abi_spec failed: " << g_failures << " check(s)\n";
     return EXIT_FAILURE;
   }
   std::cout << "wmt_depth_resolve_abi_spec passed\n";

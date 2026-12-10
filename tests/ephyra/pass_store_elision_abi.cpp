@@ -12,25 +12,37 @@
 namespace {
 thread_local bool measuring = false;
 thread_local uint64_t allocations = 0;
-} // namespace
+}  // namespace
 
 void* operator new(size_t n) {
   if (measuring) ++allocations;
   if (void* p = std::malloc(n ? n : 1)) return p;
   throw std::bad_alloc{};
 }
-void* operator new[](size_t n) { return ::operator new(n); }
-void operator delete(void* p) noexcept { std::free(p); }
-void operator delete[](void* p) noexcept { std::free(p); }
+void* operator new[](size_t n) {
+  return ::operator new(n);
+}
+void operator delete(void* p) noexcept {
+  std::free(p);
+}
+void operator delete[](void* p) noexcept {
+  std::free(p);
+}
 void* operator new(size_t n, std::align_val_t a) {
   if (measuring) ++allocations;
   void* p = nullptr;
   if (!posix_memalign(&p, static_cast<size_t>(a), n ? n : 1)) return p;
   throw std::bad_alloc{};
 }
-void* operator new[](size_t n, std::align_val_t a) { return ::operator new(n, a); }
-void operator delete(void* p, std::align_val_t) noexcept { std::free(p); }
-void operator delete[](void* p, std::align_val_t) noexcept { std::free(p); }
+void* operator new[](size_t n, std::align_val_t a) {
+  return ::operator new(n, a);
+}
+void operator delete(void* p, std::align_val_t) noexcept {
+  std::free(p);
+}
+void operator delete[](void* p, std::align_val_t) noexcept {
+  std::free(p);
+}
 
 namespace {
 using namespace dxmt9;
@@ -87,14 +99,15 @@ struct ChunkBuilder {
 
   uint32_t payloadBase() const noexcept {
     return static_cast<uint32_t>(sizeof(D9CCommandChunkWireHeader) +
-        kMaxRecords * sizeof(D9CCommandChunkWireRecordHeader) +
-        kMaxHandles * sizeof(DirectWireHandleRef));
+                                 kMaxRecords * sizeof(D9CCommandChunkWireRecordHeader) +
+                                 kMaxHandles * sizeof(DirectWireHandleRef));
   }
 
-  bool appendDrawOrState(uint32_t opcode, uint32_t sectionKind,
-                         const void* elem, uint32_t elemSize) noexcept {
+  bool appendDrawOrState(uint32_t opcode, uint32_t sectionKind, const void* elem,
+                         uint32_t elemSize) noexcept {
     if (recCount >= kMaxRecords) return false;
-    while (payCursor % 4u) ++payCursor;
+    while (payCursor % 4u)
+      ++payCursor;
     D9CCommandChunkWireDrawHeader hdr{};
     hdr.primitiveType = 4u;
     hdr.primitiveCount = 1u;
@@ -104,28 +117,28 @@ struct ChunkBuilder {
     const uint32_t secCount = sectionKind ? 1u : 0u;
     hdr.sectionCount = secCount;
     hdr.sectionTableOffset = sizeof(hdr);
-    hdr.sectionPayloadOffset =
-        sizeof(hdr) + secCount * sizeof(D9CCommandChunkWireSectionDesc);
+    hdr.sectionPayloadOffset = sizeof(hdr) + secCount * sizeof(D9CCommandChunkWireSectionDesc);
     const uint32_t recSize = hdr.sectionPayloadOffset + (secCount ? elemSize : 0u);
     if (payloadBase() + payCursor + recSize > kSlabCap) return false;
     std::byte* base = slab.data() + payloadBase() + payCursor;
     putObj(base, hdr);
     if (secCount) {
-      D9CCommandChunkWireSectionDesc d{
-          static_cast<uint16_t>(sectionKind), static_cast<uint16_t>(elemSize),
-          1u, hdr.sectionPayloadOffset, elemSize};
+      D9CCommandChunkWireSectionDesc d{static_cast<uint16_t>(sectionKind),
+                                       static_cast<uint16_t>(elemSize), 1u,
+                                       hdr.sectionPayloadOffset, elemSize};
       putObj(base + hdr.sectionTableOffset, d);
       std::memcpy(base + hdr.sectionPayloadOffset, elem, elemSize);
     }
-    recs[recCount++] = D9CCommandChunkWireRecordHeader{
-        opcode, 0u, payCursor, recSize, 0u, 0u, 0u, 0u};
+    recs[recCount++] =
+        D9CCommandChunkWireRecordHeader{opcode, 0u, payCursor, recSize, 0u, 0u, 0u, 0u};
     payCursor += recSize;
     return true;
   }
 
   bool appendClear(uint32_t aspects, uint32_t rectCount, uint32_t val) noexcept {
     if (recCount >= kMaxRecords) return false;
-    while (payCursor % 4u) ++payCursor;
+    while (payCursor % 4u)
+      ++payCursor;
     const uint32_t rectBytes = rectCount * sizeof(D9CRect);
     const uint32_t recSize = static_cast<uint32_t>(sizeof(D9CCommandChunkWireClear)) + rectBytes;
     if (payloadBase() + payCursor + recSize > kSlabCap) return false;
@@ -150,7 +163,8 @@ struct ChunkBuilder {
 
   bool appendConst() noexcept {
     if (recCount >= kMaxRecords) return false;
-    while (payCursor % 4u) ++payCursor;
+    while (payCursor % 4u)
+      ++payCursor;
     const uint32_t recSize = sizeof(D9CCommandChunkWireSetConst) + 16u;
     if (payloadBase() + payCursor + recSize > kSlabCap) return false;
     std::byte* base = slab.data() + payloadBase() + payCursor;
@@ -165,7 +179,8 @@ struct ChunkBuilder {
 
   bool appendQuery() noexcept {
     if (recCount >= kMaxRecords) return false;
-    while (payCursor % 4u) ++payCursor;
+    while (payCursor % 4u)
+      ++payCursor;
     const uint32_t recSize = sizeof(D9CCommandChunkWireQueryIssue);
     if (payloadBase() + payCursor + recSize > kSlabCap) return false;
     std::byte* base = slab.data() + payloadBase() + payCursor;
@@ -288,13 +303,9 @@ struct StateTrack {
   std::array<core::Handle, 4> openRts{};
 };
 
-PendingClearEligibilityInput clearFactsFn(
-    const std::array<core::Handle, 4>& rts,
-    core::Handle ds,
-    uint32_t clearFlags,
-    const D9CViewport& vp,
-    const D9CRect& sc,
-    bool scEn) noexcept {
+PendingClearEligibilityInput clearFactsFn(const std::array<core::Handle, 4>& rts, core::Handle ds,
+                                          uint32_t clearFlags, const D9CViewport& vp,
+                                          const D9CRect& sc, bool scEn) noexcept {
   (void)rts;
   PendingClearEligibilityInput f{};
   f.scissorEnabled = scEn;
@@ -306,14 +317,13 @@ PendingClearEligibilityInput clearFactsFn(
   return f;
 }
 
-bool simulateChunk(ChunkBuilder& b, PassSim& refSim, PassSim& sutSim, StateTrack& st,
-                   bool perN, uint32_t perNCap, Dxmt9ElisionResult& res) noexcept {
+bool simulateChunk(ChunkBuilder& b, PassSim& refSim, PassSim& sutSim, StateTrack& st, bool perN,
+                   uint32_t perNCap, Dxmt9ElisionResult& res) noexcept {
   b.seal();
   ++res.chunks;
   const uint32_t payBase = b.payloadBase();
   const auto handles = std::span<const DirectWireHandleRef>(b.handles.data(), b.handleCount);
-  const auto slabSpan = std::span<const std::byte>(
-      b.slab.data(), payBase + b.payCursor);
+  const auto slabSpan = std::span<const std::byte>(b.slab.data(), payBase + b.payCursor);
 
   uint32_t recordsInWindow = 0;
   uint32_t pendingDrawVal = 1u;
@@ -328,8 +338,7 @@ bool simulateChunk(ChunkBuilder& b, PassSim& refSim, PassSim& sutSim, StateTrack
       continue;
     }
 
-    if (opClass == DirectWireOpcodeClass::ApplyState ||
-        opClass == DirectWireOpcodeClass::Draw) {
+    if (opClass == DirectWireOpcodeClass::ApplyState || opClass == DirectWireOpcodeClass::Draw) {
       const auto dh = getObj<D9CCommandChunkWireDrawHeader>(pay);
       for (unsigned s = 0; s < dh.sectionCount; ++s) {
         const auto sd = getObj<D9CCommandChunkWireSectionDesc>(
@@ -364,8 +373,7 @@ bool simulateChunk(ChunkBuilder& b, PassSim& refSim, PassSim& sutSim, StateTrack
             }
           }
         }
-        const bool attChanged = sutSim.passOpen &&
-            (st.openRts != st.rts || st.openRtsDs != st.ds);
+        const bool attChanged = sutSim.passOpen && (st.openRts != st.rts || st.openRtsDs != st.ds);
         if (hazard || attChanged) {
           refSim.close();
           sutSim.close();
@@ -377,9 +385,8 @@ bool simulateChunk(ChunkBuilder& b, PassSim& refSim, PassSim& sutSim, StateTrack
             const uint32_t perNRemaining =
                 (perN && perNCap > recordsInWindow) ? (perNCap - recordsInWindow) : 0u;
             eager = predictEagerDsDiscardAspects(
-                slabSpan, handles, b.recCount, i + 1u, st.rts, st.ds,
-                st.viewport, st.scissor, st.scissorEnabled, st.textures,
-                perN, perNRemaining, owningTexId, clearFactsFn);
+                slabSpan, handles, b.recCount, i + 1u, st.rts, st.ds, st.viewport, st.scissor,
+                st.scissorEnabled, st.textures, perN, perNRemaining, owningTexId, clearFactsFn);
           }
           if (!refSim.open(st.ds, 0u) || !sutSim.open(st.ds, eager)) return false;
           st.openRts = st.rts;
@@ -408,9 +415,10 @@ bool simulateChunk(ChunkBuilder& b, PassSim& refSim, PassSim& sutSim, StateTrack
       const auto cl = getObj<D9CCommandChunkWireClear>(pay);
       refSim.close();
       sutSim.close();
-      const auto f = clearFactsFn(st.rts, st.ds, cl.flags, st.viewport, st.scissor, st.scissorEnabled);
+      const auto f =
+          clearFactsFn(st.rts, st.ds, cl.flags, st.viewport, st.scissor, st.scissorEnabled);
       const bool full = (cl.rectCount == 0u) && f.viewportCoversAttachment &&
-          (!f.scissorEnabled || f.scissorCoversAttachment);
+                        (!f.scissorEnabled || f.scissorCoversAttachment);
       refSim.clearDs(st.ds, cl.flags, full, cl.stencil);
       sutSim.clearDs(st.ds, cl.flags, full, cl.stencil);
       if (!full) ++res.partial_kept;
@@ -427,10 +435,10 @@ bool simulateChunk(ChunkBuilder& b, PassSim& refSim, PassSim& sutSim, StateTrack
   sutSim.close();
   return sutSim.mem.ds == refSim.mem.ds;
 }
-} // namespace
+}  // namespace
 
-extern "C" Dxmt9ElisionResult dxmt9_ephyra_pass_store_elision(
-    const Dxmt9ElisionCommand* commands, size_t count) {
+extern "C" Dxmt9ElisionResult dxmt9_ephyra_pass_store_elision(const Dxmt9ElisionCommand* commands,
+                                                              size_t count) {
   Dxmt9ElisionResult res{};
   if (count > 0 && commands == nullptr) {
     res.error = 1u;
@@ -466,35 +474,36 @@ extern "C" Dxmt9ElisionResult dxmt9_ephyra_pass_store_elision(
     };
 
     switch (cmd.op) {
-      case 0u: { // BindAttachments (rt, ds)
+      case 0u: {  // BindAttachments (rt, ds)
         const uint32_t rtIdx = 1u + (cmd.aux % 2u);
         const uint32_t dsIdx = (cmd.ds == 0u) ? 0u : (3u + ((cmd.ds - 1u) % 2u));
         const D9CCommandChunkWireRenderTargetBinding rtb{0u, 1u, rtIdx, 0u};
         const D9CCommandChunkWireDepthStencilBinding dsb{
             dsIdx ? 1u : 0u, dsIdx ? dsIdx : D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX};
         if (!builder.appendDrawOrState(D9C_COMMAND_RECORD_APPLY_STATE,
-                                       D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET,
-                                       &rtb, sizeof(rtb)) ||
+                                       D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET, &rtb,
+                                       sizeof(rtb)) ||
             !builder.appendDrawOrState(D9C_COMMAND_RECORD_APPLY_STATE,
-                                       D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL,
-                                       &dsb, sizeof(dsb))) {
+                                       D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL, &dsb,
+                                       sizeof(dsb))) {
           return fail(1u);
         }
         pendingCommit = true;
         break;
       }
-      case 1u: { // Draw
+      case 1u: {  // Draw
         if (!builder.appendDrawOrState(D9C_COMMAND_RECORD_DRAW_PRIMITIVE, 0u, nullptr, 0u)) {
           return fail(1u);
         }
         pendingCommit = true;
         break;
       }
-      case 2u: { // Clear
+      case 2u: {  // Clear
         const uint32_t rc = (cmd.rect_count > 1u) ? 1u : cmd.rect_count;
         const D9CViewport vp{0u, 0u, cmd.full_clip ? 64u : 32u, 64u, 0.0f, 1.0f};
         const D9CRect sc{0, 0, cmd.full_clip ? 64 : 32, 64};
-        const D9CCommandChunkWireRenderState rs{core::RS_SCISSOR_TEST_ENABLE, cmd.scissor_en ? 1u : 0u};
+        const D9CCommandChunkWireRenderState rs{core::RS_SCISSOR_TEST_ENABLE,
+                                                cmd.scissor_en ? 1u : 0u};
         if (!builder.appendDrawOrState(D9C_COMMAND_RECORD_APPLY_STATE,
                                        D9C_COMMAND_CHUNK_SECTION_VIEWPORT, &vp, sizeof(vp)) ||
             !builder.appendDrawOrState(D9C_COMMAND_RECORD_APPLY_STATE,
@@ -507,28 +516,27 @@ extern "C" Dxmt9ElisionResult dxmt9_ephyra_pass_store_elision(
         pendingCommit = true;
         break;
       }
-      case 3u: { // ConstUpload
+      case 3u: {  // ConstUpload
         if (!builder.appendConst()) return fail(1u);
         pendingCommit = true;
         break;
       }
-      case 4u: { // BindTexture (aux=3/4 aliases DS1/DS2; aux=5 non-aliasing; aux=0 clears)
-        const uint32_t texIdx = (cmd.aux == 0u) ? D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX
-                                                : (cmd.aux % 6u);
-        const D9CCommandChunkWireTextureBinding tb{
-            0u, (cmd.aux != 0u) ? 1u : 0u, texIdx, 0u};
+      case 4u: {  // BindTexture (aux=3/4 aliases DS1/DS2; aux=5 non-aliasing; aux=0 clears)
+        const uint32_t texIdx =
+            (cmd.aux == 0u) ? D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX : (cmd.aux % 6u);
+        const D9CCommandChunkWireTextureBinding tb{0u, (cmd.aux != 0u) ? 1u : 0u, texIdx, 0u};
         if (!builder.appendDrawOrState(D9C_COMMAND_RECORD_APPLY_STATE,
-                                       D9C_COMMAND_CHUNK_SECTION_TEXTURE,
-                                       &tb, sizeof(tb))) {
+                                       D9C_COMMAND_CHUNK_SECTION_TEXTURE, &tb, sizeof(tb))) {
           return fail(1u);
         }
         pendingCommit = true;
         break;
       }
-      case 5u: { // MutateViewportScissor
+      case 5u: {  // MutateViewportScissor
         const D9CViewport vp{0u, 0u, cmd.full_clip ? 64u : 32u, 64u, 0.0f, 1.0f};
         const D9CRect sc{0, 0, cmd.full_clip ? 64 : 32, 64};
-        const D9CCommandChunkWireRenderState rs{core::RS_SCISSOR_TEST_ENABLE, cmd.scissor_en ? 1u : 0u};
+        const D9CCommandChunkWireRenderState rs{core::RS_SCISSOR_TEST_ENABLE,
+                                                cmd.scissor_en ? 1u : 0u};
         if (!builder.appendDrawOrState(D9C_COMMAND_RECORD_APPLY_STATE,
                                        D9C_COMMAND_CHUNK_SECTION_VIEWPORT, &vp, sizeof(vp)) ||
             !builder.appendDrawOrState(D9C_COMMAND_RECORD_APPLY_STATE,
@@ -540,12 +548,12 @@ extern "C" Dxmt9ElisionResult dxmt9_ephyra_pass_store_elision(
         pendingCommit = true;
         break;
       }
-      case 6u: { // Query
+      case 6u: {  // Query
         if (!builder.appendQuery()) return fail(1u);
         pendingCommit = true;
         break;
       }
-      case 7u: { // CommitChunk
+      case 7u: {  // CommitChunk
         perN = (cmd.aux != 0u);
         perNCap = cmd.rect_count;
         if (!simulateChunk(builder, refSim, sutSim, st, perN, perNCap, res)) {

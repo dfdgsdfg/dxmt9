@@ -50,8 +50,7 @@ struct PeRecorderState {
   // Transport is negotiated independently from the canonical V2 grammar.
   // Keep contiguous as the fail-closed default for tests and old providers;
   // a provider that accepts SegmentedTransportV1 selects it explicitly.
-  std::uint8_t commandChunkTransport =
-      D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
+  std::uint8_t commandChunkTransport = D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
 
   // These are recorder protocol state rather than diagnostics: a failed
   // append must leave them available for retry, and a successful commit must
@@ -66,12 +65,9 @@ struct PeRecorderState {
   bool recordCapacityPreEvidence(bool succeeded) noexcept {
     return chunkTransaction.recordCapacityPreEvidence(succeeded);
   }
-  bool prepareChunkRecord(std::uint32_t type, std::size_t sizeHint,
-                          bool capacityPreFlushed,
-                          std::size_t recordCount,
-                          std::size_t handleCount,
-                          std::size_t payloadBytes,
-                          std::size_t retainedObjects) noexcept {
+  bool prepareChunkRecord(std::uint32_t type, std::size_t sizeHint, bool capacityPreFlushed,
+                          std::size_t recordCount, std::size_t handleCount,
+                          std::size_t payloadBytes, std::size_t retainedObjects) noexcept {
     if (chunkTransaction.phase() == RecorderChunkTransactionPhase::RolledBack) {
       chunkTransaction.discard();
     }
@@ -82,43 +78,36 @@ struct PeRecorderState {
     if (capacityPreFlushed && !chunkTransaction.recordCapacityPreEvidence(true)) {
       return false;
     }
-    if (!chunkTransaction.noteRecord(
-            type, sizeHint, peState.pendingTicket(), recordCount,
-            handleCount, payloadBytes, retainedObjects)) {
+    if (!chunkTransaction.noteRecord(type, sizeHint, peState.pendingTicket(), recordCount,
+                                     handleCount, payloadBytes, retainedObjects)) {
       return false;
     }
     return true;
   }
-  bool settleSemanticEmitter(bool accepted,
-                             std::size_t recordCount,
-                             std::size_t handleCount,
-                             std::size_t payloadBytes,
-                             std::size_t retainedObjects) noexcept {
+  bool settleSemanticEmitter(bool accepted, std::size_t recordCount, std::size_t handleCount,
+                             std::size_t payloadBytes, std::size_t retainedObjects) noexcept {
     if (!chunkTransaction.activeRecord()) return false;
     const auto recordCheckpoint = chunkTransaction.activeRecordCheckpoint();
     const auto handleCheckpoint = chunkTransaction.activeHandleCheckpoint();
     const auto payloadCheckpoint = chunkTransaction.activePayloadCheckpoint();
     const auto retainerCheckpoint = chunkTransaction.activeRetainerCheckpoint();
-    const bool checkpointsMatch = accepted
-        ? recordCount > recordCheckpoint && handleCount >= handleCheckpoint &&
-          payloadBytes >= payloadCheckpoint && retainedObjects >= retainerCheckpoint
-        : recordCount == recordCheckpoint && handleCount == handleCheckpoint &&
-          payloadBytes == payloadCheckpoint && retainedObjects == retainerCheckpoint;
+    const bool checkpointsMatch =
+        accepted ? recordCount > recordCheckpoint && handleCount >= handleCheckpoint &&
+                       payloadBytes >= payloadCheckpoint && retainedObjects >= retainerCheckpoint
+                 : recordCount == recordCheckpoint && handleCount == handleCheckpoint &&
+                       payloadBytes == payloadCheckpoint && retainedObjects == retainerCheckpoint;
     return checkpointsMatch && chunkTransaction.recordEmitResult(accepted);
   }
-  bool recordChunkSealedEvidence(std::size_t recordCount,
-                                 std::size_t handleCount,
-                                 std::size_t payloadBytes,
-                                 std::size_t retainedObjects) noexcept {
-    return chunkTransaction.recordSealedEvidence(
-        recordCount, handleCount, payloadBytes, retainedObjects);
+  bool recordChunkSealedEvidence(std::size_t recordCount, std::size_t handleCount,
+                                 std::size_t payloadBytes, std::size_t retainedObjects) noexcept {
+    return chunkTransaction.recordSealedEvidence(recordCount, handleCount, payloadBytes,
+                                                 retainedObjects);
   }
-  bool sealedEvidenceMatchesChunk(std::size_t recordCount,
-                                  std::size_t handleCount,
+  bool sealedEvidenceMatchesChunk(std::size_t recordCount, std::size_t handleCount,
                                   std::size_t payloadBytes,
                                   std::size_t retainedObjects) const noexcept {
-    return chunkTransaction.sealedEvidenceMatches(
-        recordCount, handleCount, payloadBytes, retainedObjects);
+    return chunkTransaction.sealedEvidenceMatches(recordCount, handleCount, payloadBytes,
+                                                  retainedObjects);
   }
 };
 

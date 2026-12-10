@@ -22,15 +22,15 @@ namespace {
 // runbook scripts parse the line in arrival order.
 struct CounterEntry {
   enum class Kind : std::uint8_t {
-    UnsignedCount,   // " key=%llu"
-    Milliseconds,    // " key=%.3f" from a ns counter / 1e6
-    Hex64,           // " key=0x%llx" for handle/hash values
-    WidthByHeight,   // " key=%llux%llu" using both atomicField and field2
-    PercentileMs,    // " key=%.3f" from PercentileRing::percentile(p) / 1e6
+    UnsignedCount,  // " key=%llu"
+    Milliseconds,   // " key=%.3f" from a ns counter / 1e6
+    Hex64,          // " key=0x%llx" for handle/hash values
+    WidthByHeight,  // " key=%llux%llu" using both atomicField and field2
+    PercentileMs,   // " key=%.3f" from PercentileRing::percentile(p) / 1e6
     // Historical boundary B2: bridge_commit_latency is still
     // reported in raw nanoseconds, but it now represents the whole
     // commit_chunk call wall time, not a raw ABI-only bridge cost.
-    PercentileNs,    // " key=%llu" from PercentileRing::percentile(p)
+    PercentileNs,  // " key=%llu" from PercentileRing::percentile(p)
   };
 
   const char* key;
@@ -45,6 +45,7 @@ struct CounterEntry {
   double percentile;
 };
 
+// clang-format off
 constexpr CounterEntry kCounterTable[] = {
     {"ring_arena_heap_fallback_count", CounterEntry::Kind::UnsignedCount, &Counters::ringArenaHeapFallbackCount, nullptr, nullptr, 0.0},
     {"ring_arena_heap_fallback_bytes", CounterEntry::Kind::UnsignedCount, &Counters::ringArenaHeapFallbackBytes, nullptr, nullptr, 0.0},
@@ -649,6 +650,7 @@ constexpr CounterEntry kCounterTable[] = {
     {"replay_compat_draw_batch_cut_capacity", CounterEntry::Kind::UnsignedCount, &Counters::compatDrawBatchCutCapacity, nullptr, nullptr, 0.0},
     {"replay_compat_draw_batch_cut_unbatchable", CounterEntry::Kind::UnsignedCount, &Counters::compatDrawBatchCutUnbatchable, nullptr, nullptr, 0.0},
 };
+// clang-format on
 
 }  // namespace
 
@@ -667,7 +669,7 @@ void report() {
   for (const auto& e : kCounterTable) {
     // One load/evaluation feeds both exact native output and legacy formatting.
     const auto percentile = e.ringField ? (c.*e.ringField).observePercentile(e.percentile)
-        : PercentileRing::Observation{};
+                                        : PercentileRing::Observation{};
     const auto acquired = e.atomicField ? load(c.*e.atomicField) : percentile.value;
     if (e.ringField) {
       char key[128]{};
@@ -676,11 +678,13 @@ void report() {
                        "count:percentile-population");
     }
     const auto second = e.field2 ? load(c.*e.field2) : 0;
-    const char* semantics = e.kind == CounterEntry::Kind::Milliseconds ? "ns:source-defined"
+    const char* semantics =
+        e.kind == CounterEntry::Kind::Milliseconds ? "ns:source-defined"
         : e.kind == CounterEntry::Kind::PercentileMs || e.kind == CounterEntry::Kind::PercentileNs
-            ? "ns:percentile-ring" : e.kind == CounterEntry::Kind::Hex64 ? "id:latest"
-            : e.kind == CounterEntry::Kind::WidthByHeight ? "pixels:latest"
-            : "integer:source-defined";
+            ? "ns:percentile-ring"
+        : e.kind == CounterEntry::Kind::Hex64         ? "id:latest"
+        : e.kind == CounterEntry::Kind::WidthByHeight ? "pixels:latest"
+                                                      : "integer:source-defined";
     valueBatch.value(observations::Source::PerfReport, e.key, acquired, semantics);
     if (e.field2) {
       char key[128]{};
@@ -708,14 +712,11 @@ void report() {
         break;
       case CounterEntry::Kind::PercentileMs:
         std::snprintf(field, sizeof(field), " %s=%.3f", e.key,
-                      static_cast<double>(
-                          acquired) /
-                          1000000.0);
+                      static_cast<double>(acquired) / 1000000.0);
         break;
       case CounterEntry::Kind::PercentileNs:
         std::snprintf(field, sizeof(field), " %s=%llu", e.key,
-                      static_cast<unsigned long long>(
-                          acquired));
+                      static_cast<unsigned long long>(acquired));
         break;
     }
     line += field;
@@ -723,8 +724,7 @@ void report() {
   constexpr std::size_t kValueBatchRows = [&] {
     std::size_t count = 0;
     for (const auto& entry : kCounterTable) {
-      count += 1u + (entry.ringField ? 1u : 0u) +
-          (entry.field2 ? 1u : 0u);
+      count += 1u + (entry.ringField ? 1u : 0u) + (entry.field2 ? 1u : 0u);
     }
     return count;
   }();
@@ -734,6 +734,5 @@ void report() {
   std::fwrite(line.data(), 1, line.size(), stderr);
   std::fflush(stderr);
 }
-
 
 }  // namespace dxmt9::perf::detail

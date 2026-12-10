@@ -11,7 +11,11 @@
 namespace dxmt9::resources {
 
 enum class BufferVersionObservationStatus : std::uint8_t {
-  Valid, InvalidRequest, MissingBuffer, BackingUnavailable, InvalidBacking,
+  Valid,
+  InvalidRequest,
+  MissingBuffer,
+  BackingUnavailable,
+  InvalidBacking,
   InspectionFailed,
 };
 
@@ -37,9 +41,7 @@ struct BufferVersionObservation {
   std::uint64_t byteSize = 0u, contentRevision = 0u;
   bool hasVersionedBacking = false;
   BufferVersionBackingSnapshot currentBacking{};
-  bool observed() const noexcept {
-    return status == BufferVersionObservationStatus::Valid;
-  }
+  bool observed() const noexcept { return status == BufferVersionObservationStatus::Valid; }
 };
 
 struct BufferReadProofRange {
@@ -70,9 +72,19 @@ struct BufferReadProofRequest {
 };
 
 enum class BufferReadProofStatus : std::uint8_t {
-  Valid, InvalidRequest, MissingBuffer, BackingRouteMismatch, InvalidSnapshot,
-  BackingUnavailable, UnretainedBacking, InvalidExpectedExtent, InvalidRange,
-  ArithmeticOverflow, CapacityExceeded, ByteMismatch, InspectionFailed,
+  Valid,
+  InvalidRequest,
+  MissingBuffer,
+  BackingRouteMismatch,
+  InvalidSnapshot,
+  BackingUnavailable,
+  UnretainedBacking,
+  InvalidExpectedExtent,
+  InvalidRange,
+  ArithmeticOverflow,
+  CapacityExceeded,
+  ByteMismatch,
+  InspectionFailed,
 };
 
 // Observation only: no backing pointer escapes, no cache survives this call,
@@ -115,4 +127,4 @@ struct BufferReadProofBatchResult {
   bool proved() const noexcept { return status == BufferReadProofStatus::Valid; }
 };
 
-} // namespace dxmt9::resources
+}  // namespace dxmt9::resources

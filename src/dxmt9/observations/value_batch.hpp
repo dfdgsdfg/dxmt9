@@ -13,16 +13,14 @@ namespace dxmt9::observations {
 // Shutdown reports are acquired into a fixed snapshot, then projected as one
 // contiguous trace batch. Contention and overflow lose the whole report.
 class ValueBatch {
- public:
+public:
   static constexpr std::size_t capacity = 3072;
 
-  explicit ValueBatch(const DiagnosticContext& context) noexcept
-      : context_(context) {
+  explicit ValueBatch(const DiagnosticContext& context) noexcept : context_(context) {
     if (!context_.generation) return;
     for (auto& slot : slots()) {
       bool expected = false;
-      if (slot.busy.compare_exchange_strong(expected, true,
-                                           std::memory_order_acquire)) {
+      if (slot.busy.compare_exchange_strong(expected, true, std::memory_order_acquire)) {
         slot_ = &slot;
         slot_->count = 0;
         break;
@@ -79,13 +77,13 @@ class ValueBatch {
       }
       event.diagnostic_parts = 1;
     }
-    if (slot_->count && !tracing::emit_observations(
-            {slot_->events.data(), slot_->count}, context_.generation)) {
+    if (slot_->count &&
+        !tracing::emit_observations({slot_->events.data(), slot_->count}, context_.generation)) {
       diagnostic_loss(context_.generation);
     }
   }
 
- private:
+private:
   enum class Semantics : std::uint8_t {
     BytesCumulative,
     CountCumulative,
@@ -113,28 +111,45 @@ class ValueBatch {
 
   static const char* semanticsText(Semantics semantics) noexcept {
     switch (semantics) {
-      case Semantics::BytesCumulative: return "bytes:cumulative";
-      case Semantics::CountCumulative: return "count:cumulative";
-      case Semantics::PercentilePopulation: return "count:percentile-population";
-      case Semantics::LatestId: return "id:latest";
-      case Semantics::IntegerSourceDefined: return "integer:source-defined";
-      case Semantics::PercentileRingNs: return "ns:percentile-ring";
-      case Semantics::SourceDefinedNs: return "ns:source-defined";
-      case Semantics::LatestPixels: return "pixels:latest";
+      case Semantics::BytesCumulative:
+        return "bytes:cumulative";
+      case Semantics::CountCumulative:
+        return "count:cumulative";
+      case Semantics::PercentilePopulation:
+        return "count:percentile-population";
+      case Semantics::LatestId:
+        return "id:latest";
+      case Semantics::IntegerSourceDefined:
+        return "integer:source-defined";
+      case Semantics::PercentileRingNs:
+        return "ns:percentile-ring";
+      case Semantics::SourceDefinedNs:
+        return "ns:source-defined";
+      case Semantics::LatestPixels:
+        return "pixels:latest";
     }
     return "";
   }
 
   static bool parseSemantics(const char* text, Semantics& result) noexcept {
-    if (std::strcmp(text, "bytes:cumulative") == 0) result = Semantics::BytesCumulative;
-    else if (std::strcmp(text, "count:cumulative") == 0) result = Semantics::CountCumulative;
-    else if (std::strcmp(text, "count:percentile-population") == 0) result = Semantics::PercentilePopulation;
-    else if (std::strcmp(text, "id:latest") == 0) result = Semantics::LatestId;
-    else if (std::strcmp(text, "integer:source-defined") == 0) result = Semantics::IntegerSourceDefined;
-    else if (std::strcmp(text, "ns:percentile-ring") == 0) result = Semantics::PercentileRingNs;
-    else if (std::strcmp(text, "ns:source-defined") == 0) result = Semantics::SourceDefinedNs;
-    else if (std::strcmp(text, "pixels:latest") == 0) result = Semantics::LatestPixels;
-    else return false;
+    if (std::strcmp(text, "bytes:cumulative") == 0)
+      result = Semantics::BytesCumulative;
+    else if (std::strcmp(text, "count:cumulative") == 0)
+      result = Semantics::CountCumulative;
+    else if (std::strcmp(text, "count:percentile-population") == 0)
+      result = Semantics::PercentilePopulation;
+    else if (std::strcmp(text, "id:latest") == 0)
+      result = Semantics::LatestId;
+    else if (std::strcmp(text, "integer:source-defined") == 0)
+      result = Semantics::IntegerSourceDefined;
+    else if (std::strcmp(text, "ns:percentile-ring") == 0)
+      result = Semantics::PercentileRingNs;
+    else if (std::strcmp(text, "ns:source-defined") == 0)
+      result = Semantics::SourceDefinedNs;
+    else if (std::strcmp(text, "pixels:latest") == 0)
+      result = Semantics::LatestPixels;
+    else
+      return false;
     return true;
   }
 

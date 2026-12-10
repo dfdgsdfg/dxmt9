@@ -15,20 +15,17 @@ int main() {
   std::atomic<uint64_t> gate{makeAdmissionGate(41, 0, false)};
   const uint64_t delayedGeneration = captureAdmissionGeneration(gate);
   assert(delayedGeneration == 41);
-  assert(mayAcquireWriter(TraceState::Collecting,
-                          gate.load(std::memory_order_acquire),
+  assert(mayAcquireWriter(TraceState::Collecting, gate.load(std::memory_order_acquire),
                           delayedGeneration));
   closeAdmission(gate);
   assert(admissionClosed(gate));
-  assert(!mayAcquireWriter(TraceState::Collecting,
-                           gate.load(std::memory_order_acquire),
+  assert(!mayAcquireWriter(TraceState::Collecting, gate.load(std::memory_order_acquire),
                            delayedGeneration));
   assert(admissionWriters(gate.load(std::memory_order_acquire)) == 0);
   openAdmission(gate, 42);
   assert(!tryAcquireWriter(gate, TraceState::Collecting, delayedGeneration));
   assert(admissionWriters(gate.load(std::memory_order_acquire)) == 0);
-  assert(tryAcquireWriter(gate, TraceState::Collecting,
-                          captureAdmissionGeneration(gate)));
+  assert(tryAcquireWriter(gate, TraceState::Collecting, captureAdmissionGeneration(gate)));
   assert(admissionWriters(gate.load(std::memory_order_acquire)) == 1);
   closeAdmission(gate);
   assert(!tryAcquireWriter(gate, TraceState::Collecting, 42));
@@ -57,15 +54,13 @@ int main() {
       while (!start.load(std::memory_order_acquire)) {
         std::this_thread::yield();
       }
-      admitted.store(tryAcquireWriter(raceGate, TraceState::Collecting,
-                                      generation),
+      admitted.store(tryAcquireWriter(raceGate, TraceState::Collecting, generation),
                      std::memory_order_release);
     });
     start.store(true, std::memory_order_release);
     closeAdmission(raceGate);
     producer.join();
-    const uint32_t count =
-        admissionWriters(raceGate.load(std::memory_order_acquire));
+    const uint32_t count = admissionWriters(raceGate.load(std::memory_order_acquire));
     assert(count == (admitted.load(std::memory_order_acquire) ? 1u : 0u));
     if (count) releaseWriter(raceGate);
     assert(admissionWriters(raceGate.load(std::memory_order_acquire)) == 0);

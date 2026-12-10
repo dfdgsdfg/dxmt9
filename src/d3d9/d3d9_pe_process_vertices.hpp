@@ -114,37 +114,30 @@ struct ProcessShaderIo {
 // Returns the encoded byte size, or 0 for an unknown/unused declaration type.
 UINT vertexElementTypeSize(UINT type) noexcept;
 bool processFvfXyzbPosition(DWORD positionMask);
-bool describeProcessFvf(DWORD fvf, FvfProcessLayout &layout);
-bool describeProcessDeclaration(IDirect3DVertexDeclaration9 *declaration,
-                                FvfProcessLayout &layout,
-                                bool destination,
-                                D9CVertexDecl *validatedRaw = nullptr);
-bool analyzeSimpleProcessVertexShader(const std::vector<DWORD> &words,
-                                      ProcessShaderIo &io);
+bool describeProcessFvf(DWORD fvf, FvfProcessLayout& layout);
+bool describeProcessDeclaration(IDirect3DVertexDeclaration9* declaration, FvfProcessLayout& layout,
+                                bool destination, D9CVertexDecl* validatedRaw = nullptr);
+bool analyzeSimpleProcessVertexShader(const std::vector<DWORD>& words, ProcessShaderIo& io);
 
 // Borrowed PE-side state consumed synchronously by processVertices. The
 // callee neither retains nor AddRefs any span element or COM pointer.
 struct Context {
-  D9CDevice *device = nullptr;
-  const void *deviceIdentity = nullptr;
+  D9CDevice* device = nullptr;
+  const void* deviceIdentity = nullptr;
   DWORD fvf = 0;
-  IDirect3DVertexDeclaration9 *vertexDeclaration = nullptr;
-  IDirect3DVertexShader9 *vertexShader = nullptr;
-  std::span<IDirect3DVertexBuffer9 *const, D9C_DRAW_PACKET_MAX_STREAMS>
-      streamSources;
+  IDirect3DVertexDeclaration9* vertexDeclaration = nullptr;
+  IDirect3DVertexShader9* vertexShader = nullptr;
+  std::span<IDirect3DVertexBuffer9* const, D9C_DRAW_PACKET_MAX_STREAMS> streamSources;
   std::span<const UINT, D9C_DRAW_PACKET_MAX_STREAMS> streamOffsets;
   std::span<const UINT, D9C_DRAW_PACKET_MAX_STREAMS> streamStrides;
   std::span<const UINT, D9C_DRAW_PACKET_MAX_STREAMS> streamFrequencies;
-  std::span<IDirect3DBaseTexture9 *const, D9C_DRAW_PACKET_MAX_TEXTURES>
-      textures;
-  const PeHotStateShadow &state;
-  const PeConstShadowBlock &constants;
+  std::span<IDirect3DBaseTexture9* const, D9C_DRAW_PACKET_MAX_TEXTURES> textures;
+  const PeHotStateShadow& state;
+  const PeConstShadowBlock& constants;
 };
 
-HRESULT processVertices(const Context &context,
-                        UINT srcStart, UINT dstIndex, UINT vertexCount,
-                        IDirect3DVertexBuffer9 *dstBuffer,
-                        IDirect3DVertexDeclaration9 *declaration,
+HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UINT vertexCount,
+                        IDirect3DVertexBuffer9* dstBuffer, IDirect3DVertexDeclaration9* declaration,
                         DWORD flags) noexcept;
 
 }  // namespace dxmt9::d3d9::pe::process_vertices

@@ -21,13 +21,11 @@ namespace dxmt9::ir {
 // fog/alpha-test tails, FETCH4, X8 alpha=1, sampledDepth, SamplerLodBias,
 // unbound texture fallback, VSOut trimming, and debug overrides) directly into
 // `mod` and populate `mod.abiContract`.
-void lowerRuntimeAbi(IrModule& mod,
-                     const d3d9bc::SpirvModule* decodedForLayout,
+void lowerRuntimeAbi(IrModule& mod, const d3d9bc::SpirvModule* decodedForLayout,
                      const drawshader::ShaderSourceContext& ctx);
 
 // Collect conservative VSOut varying liveness from a fragment IrModule
 // (respecting SM1.x implicit texcoord/color reads, fog tail, and debug modes).
-shaders::VSOutLayout collectIrFragmentVaryingLiveness(const IrModule& mod,
-                                                      bool includeFogTail);
+shaders::VSOutLayout collectIrFragmentVaryingLiveness(const IrModule& mod, bool includeFogTail);
 
 }  // namespace dxmt9::ir

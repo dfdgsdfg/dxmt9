@@ -42,7 +42,6 @@ void checkNear(float actual, float expected, std::string_view message) {
   }
 }
 
-
 void testUniformHashObserverModes() {
   using namespace dxmt9::d3d9;
   for (const auto value : {"", "full", "invalid", "0", "COUNTS"}) {
@@ -53,9 +52,8 @@ void testUniformHashObserverModes() {
           "counts mode parsed exactly");
   checkEq(parseUniformHashObserverMode("parent"), UniformHashObserverMode::Parent,
           "parent mode parsed exactly");
-  for (const auto mode : {UniformHashObserverMode::Full,
-                         UniformHashObserverMode::Counts,
-                         UniformHashObserverMode::Parent}) {
+  for (const auto mode : {UniformHashObserverMode::Full, UniformHashObserverMode::Counts,
+                          UniformHashObserverMode::Parent}) {
     checkEq(uniformHashObserverTimes(mode), mode == UniformHashObserverMode::Full,
             "only full mode enters child timer scopes");
     checkEq(uniformHashObserverCounts(mode), mode != UniformHashObserverMode::Parent,
@@ -63,12 +61,10 @@ void testUniformHashObserverModes() {
   }
 }
 
-void checkMatrixNear(const Matrix4x4& actual, const Matrix4x4& expected,
-                     std::string_view message) {
+void checkMatrixNear(const Matrix4x4& actual, const Matrix4x4& expected, std::string_view message) {
   for (size_t i = 0; i < actual.m.size(); ++i) {
     if (std::fabs(actual.m[i] - expected.m[i]) > 0.0001f) {
-      std::cerr << "FAIL: " << message << " index=" << i
-                << " actual=" << actual.m[i]
+      std::cerr << "FAIL: " << message << " index=" << i << " actual=" << actual.m[i]
                 << " expected=" << expected.m[i] << '\n';
       std::exit(1);
     }
@@ -85,10 +81,8 @@ Matrix4x4 taggedMatrix(float base) {
 
 Matrix4x4 identityMatrixForTest() {
   Matrix4x4 matrix{};
-  matrix.m = {1.0f, 0.0f, 0.0f, 0.0f,
-              0.0f, 1.0f, 0.0f, 0.0f,
-              0.0f, 0.0f, 1.0f, 0.0f,
-              0.0f, 0.0f, 0.0f, 1.0f};
+  matrix.m = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+              0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
   return matrix;
 }
 
@@ -171,8 +165,8 @@ DrawParam makeDrawParamForTest(const DrawDesc& desc) {
 }
 
 template <std::size_t MaxEntries>
-void checkFlatStateValue(const FlatStateSet<MaxEntries>& states, u32 key,
-                         u32 expected, std::string_view message) {
+void checkFlatStateValue(const FlatStateSet<MaxEntries>& states, u32 key, u32 expected,
+                         std::string_view message) {
   checkEq(flatStateOr(states, key, 0xffffffffu), expected, message);
 }
 
@@ -180,16 +174,6 @@ template <typename StateTable>
 bool stateTableDirty(const StateTable& table, u32 key) {
   return (table.dirty[StateTable::word(key)] & StateTable::bit(key)) != 0;
 }
-
-
-
-
-
-
-
-
-
-
 
 void testStateValueTableDirtyHashContract() {
   RenderStateTable a;
@@ -244,7 +228,8 @@ void testStateDrawTransform() {
   const DrawCallArgs args{PrimitiveType::TriangleFan, 2, 17, -3, 29, IndexType::UInt32};
   const DrawDesc desc = makeDrawDescFromState(state, args);
 
-  checkEq(desc.primitiveType, PrimitiveType::TriangleList, "triangle fan normalizes to triangle list");
+  checkEq(desc.primitiveType, PrimitiveType::TriangleList,
+          "triangle fan normalizes to triangle list");
   checkEq(desc.primitiveCount, 2u, "primitive count copied");
   checkEq(desc.startVertex, 17u, "start vertex copied");
   checkEq(desc.baseVertexIndex, -3, "base vertex copied");
@@ -262,12 +247,16 @@ void testStateDrawTransform() {
   checkEq(desc.samplers[0].states.at(SAMP_ADDRESS_U), 3u, "sampler state copied");
   checkEq(desc.samplers[0].states.at(SAMP_MAX_ANISOTROPY), 8u, "sampler anisotropy copied");
 
-  checkEq(desc.vertexShader.kind, ShaderRef::Kind::FixedFunctionVertex, "fixed-function vertex shader selected");
+  checkEq(desc.vertexShader.kind, ShaderRef::Kind::FixedFunctionVertex,
+          "fixed-function vertex shader selected");
   check(desc.vertexShader.vertexKey.has_value(), "fixed-function vertex key generated");
-  checkEq(desc.vertexShader.hash, makeFfpVertexKey(state).hash, "fixed-function vertex hash matches state");
-  checkEq(desc.pixelShader.kind, ShaderRef::Kind::FixedFunctionPixel, "fixed-function pixel shader selected");
+  checkEq(desc.vertexShader.hash, makeFfpVertexKey(state).hash,
+          "fixed-function vertex hash matches state");
+  checkEq(desc.pixelShader.kind, ShaderRef::Kind::FixedFunctionPixel,
+          "fixed-function pixel shader selected");
   check(desc.pixelShader.pixelKey.has_value(), "fixed-function pixel key generated");
-  checkEq(desc.pixelShader.hash, makeFfpPixelKey(state).hash, "fixed-function pixel hash matches state");
+  checkEq(desc.pixelShader.hash, makeFfpPixelKey(state).hash,
+          "fixed-function pixel hash matches state");
 
   checkEq(desc.clipPlaneMask, 0x3u, "clip plane mask copied");
   for (size_t i = 0; i < 4; ++i) {
@@ -275,7 +264,8 @@ void testStateDrawTransform() {
     checkNear(desc.clipPlanes[1][i], state.clipPlanes[1][i], "enabled clip plane 1 propagated");
     checkNear(desc.clipPlanes[2][i], 0.0f, "disabled clip plane cleared");
   }
-  checkEq(desc.textureTransforms[0], state.transforms.at(XFORM_TEXTURE_BASE), "texture transform propagated");
+  checkEq(desc.textureTransforms[0], state.transforms.at(XFORM_TEXTURE_BASE),
+          "texture transform propagated");
 }
 
 void testFlatDrawStateTracksNonIdentityTextureTransformMask() {
@@ -294,8 +284,7 @@ void testFlatDrawStateTracksNonIdentityTextureTransformMask() {
 
   desc.textures[1].handle = Handle{0x1000u};
   const auto bound = makeFlatDrawStateRecord(desc);
-  checkEq(bound.nonIdentityTextureTransformStageMask & bound.textureMask,
-          1u << 1u,
+  checkEq(bound.nonIdentityTextureTransformStageMask & bound.textureMask, 1u << 1u,
           "bound transformed texture stage is available to projected compat");
 }
 
@@ -305,31 +294,23 @@ void testTransformMultiplicationOrderAndBlendSlots() {
 
   Matrix4x4 world{};
   world.m = {
-      2.0f, 0.0f, 0.0f, 0.0f,
-      0.0f, 3.0f, 0.0f, 0.0f,
-      0.0f, 0.0f, 4.0f, 0.0f,
-      0.0f, 0.0f, 0.0f, 1.0f,
+      2.0f, 0.0f, 0.0f, 0.0f, 0.0f, 3.0f, 0.0f, 0.0f,
+      0.0f, 0.0f, 4.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f,
   };
   Matrix4x4 blendWorld1{};
   blendWorld1.m = {
-      11.0f, 0.0f, 0.0f, 0.0f,
-      0.0f, 13.0f, 0.0f, 0.0f,
-      0.0f, 0.0f, 17.0f, 0.0f,
-      0.0f, 0.0f, 0.0f, 1.0f,
+      11.0f, 0.0f, 0.0f,  0.0f, 0.0f, 13.0f, 0.0f, 0.0f,
+      0.0f,  0.0f, 17.0f, 0.0f, 0.0f, 0.0f,  0.0f, 1.0f,
   };
   Matrix4x4 view{};
   view.m = {
-      1.0f, 5.0f, 0.0f, 0.0f,
-      0.0f, 1.0f, 6.0f, 0.0f,
-      0.0f, 0.0f, 1.0f, 7.0f,
-      0.0f, 0.0f, 0.0f, 1.0f,
+      1.0f, 5.0f, 0.0f, 0.0f, 0.0f, 1.0f, 6.0f, 0.0f,
+      0.0f, 0.0f, 1.0f, 7.0f, 0.0f, 0.0f, 0.0f, 1.0f,
   };
   Matrix4x4 projection{};
   projection.m = {
-      10.0f, 0.0f, 0.0f, 0.0f,
-      0.0f, 20.0f, 0.0f, 0.0f,
-      0.0f, 0.0f, 30.0f, 0.0f,
-      0.0f, 0.0f, 0.0f, 40.0f,
+      10.0f, 0.0f, 0.0f,  0.0f, 0.0f, 20.0f, 0.0f, 0.0f,
+      0.0f,  0.0f, 30.0f, 0.0f, 0.0f, 0.0f,  0.0f, 40.0f,
   };
 
   state.transforms[XFORM_WORLD_BASE] = world;
@@ -340,44 +321,33 @@ void testTransformMultiplicationOrderAndBlendSlots() {
   const DrawDesc desc = makeDrawDescFromState(state, {});
   Matrix4x4 expectedWorldViewProj{};
   expectedWorldViewProj.m = {
-      20.0f, 200.0f, 0.0f, 0.0f,
-      0.0f, 60.0f, 540.0f, 0.0f,
-      0.0f, 0.0f, 120.0f, 1120.0f,
-      0.0f, 0.0f, 0.0f, 40.0f,
+      20.0f, 200.0f, 0.0f,   0.0f,    0.0f, 60.0f, 540.0f, 0.0f,
+      0.0f,  0.0f,   120.0f, 1120.0f, 0.0f, 0.0f,  0.0f,   40.0f,
   };
   Matrix4x4 expectedViewProj{};
   expectedViewProj.m = {
-      10.0f, 100.0f, 0.0f, 0.0f,
-      0.0f, 20.0f, 180.0f, 0.0f,
-      0.0f, 0.0f, 30.0f, 280.0f,
-      0.0f, 0.0f, 0.0f, 40.0f,
+      10.0f, 100.0f, 0.0f,  0.0f,   0.0f, 20.0f, 180.0f, 0.0f,
+      0.0f,  0.0f,   30.0f, 280.0f, 0.0f, 0.0f,  0.0f,   40.0f,
   };
   Matrix4x4 expectedBlendWorld1ViewProj{};
   expectedBlendWorld1ViewProj.m = {
-      110.0f, 1100.0f, 0.0f, 0.0f,
-      0.0f, 260.0f, 2340.0f, 0.0f,
-      0.0f, 0.0f, 510.0f, 4760.0f,
-      0.0f, 0.0f, 0.0f, 40.0f,
+      110.0f, 1100.0f, 0.0f,   0.0f,    0.0f, 260.0f, 2340.0f, 0.0f,
+      0.0f,   0.0f,    510.0f, 4760.0f, 0.0f, 0.0f,   0.0f,    40.0f,
   };
   Matrix4x4 expectedWorldView{};
   expectedWorldView.m = {
-      2.0f, 10.0f, 0.0f, 0.0f,
-      0.0f, 3.0f, 18.0f, 0.0f,
-      0.0f, 0.0f, 4.0f, 28.0f,
-      0.0f, 0.0f, 0.0f, 1.0f,
+      2.0f, 10.0f, 0.0f, 0.0f,  0.0f, 3.0f, 18.0f, 0.0f,
+      0.0f, 0.0f,  4.0f, 28.0f, 0.0f, 0.0f, 0.0f,  1.0f,
   };
   Matrix4x4 expectedBlendWorld1View{};
   expectedBlendWorld1View.m = {
-      11.0f, 55.0f, 0.0f, 0.0f,
-      0.0f, 13.0f, 78.0f, 0.0f,
-      0.0f, 0.0f, 17.0f, 119.0f,
-      0.0f, 0.0f, 0.0f, 1.0f,
+      11.0f, 55.0f, 0.0f,  0.0f,   0.0f, 13.0f, 78.0f, 0.0f,
+      0.0f,  0.0f,  17.0f, 119.0f, 0.0f, 0.0f,  0.0f,  1.0f,
   };
 
   checkMatrixNear(desc.worldViewProj, expectedWorldViewProj,
                   "world-view-projection multiply order");
-  checkMatrixNear(desc.ffpView, view,
-                  "FFP light transform preserves the View matrix");
+  checkMatrixNear(desc.ffpView, view, "FFP light transform preserves the View matrix");
   checkMatrixNear(desc.ffpBlendWorldViewProj[0], expectedWorldViewProj,
                   "blend slot 0 uses WORLD0 * VIEW * PROJECTION");
   checkMatrixNear(desc.ffpBlendWorldViewProj[1], expectedBlendWorld1ViewProj,
@@ -438,10 +408,8 @@ void testExtendedWorldMatrixTransformRoundTrip() {
   state.transforms.set(slotMid, midMatrix);
   state.transforms.set(slotHigh, highMatrix);
 
-  check(state.transforms.contains(slotMid),
-        "transform table accepts mid extended world slot");
-  check(state.transforms.contains(slotHigh),
-        "transform table accepts high extended world slot");
+  check(state.transforms.contains(slotMid), "transform table accepts mid extended world slot");
+  check(state.transforms.contains(slotHigh), "transform table accepts high extended world slot");
   checkEq(state.transforms.at(slotMid), midMatrix,
           "transform table round-trips D3DTS_WORLDMATRIX(5) matrix");
   checkEq(state.transforms.at(slotHigh), highMatrix,
@@ -452,10 +420,8 @@ void testExtendedWorldMatrixTransformRoundTrip() {
   // so high indices must not pollute makeBlendWorldViewProjFromState.
   // The downstream draw-desc array is sized at 4 by intent.
   Matrix4x4 identity{};
-  identity.m = {1.0f, 0.0f, 0.0f, 0.0f,
-                0.0f, 1.0f, 0.0f, 0.0f,
-                0.0f, 0.0f, 1.0f, 0.0f,
-                0.0f, 0.0f, 0.0f, 1.0f};
+  identity.m = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+                0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
   state.transforms.set(XFORM_VIEW, identity);
   state.transforms.set(XFORM_PROJECTION, identity);
   const DrawDesc desc = makeDrawDescFromState(state, {});
@@ -483,20 +449,18 @@ void testClipPlaneLimitsAtCoreBoundary() {
         3.0f + static_cast<float>(i),
         4.0f + static_cast<float>(i),
     };
-    checkEq(device->setClipPlane(i, plane), D3D_OK,
-            "clip-plane slot within max succeeds");
+    checkEq(device->setClipPlane(i, plane), D3D_OK, "clip-plane slot within max succeeds");
   }
 
   const ClipPlane rejectedPlane{9.0f, 8.0f, 7.0f, 6.0f};
-  checkEq(device->setClipPlane(kMaxClipPlanes, rejectedPlane),
-          D3DERR_INVALIDCALL, "clip-plane slot past max is rejected");
+  checkEq(device->setClipPlane(kMaxClipPlanes, rejectedPlane), D3DERR_INVALIDCALL,
+          "clip-plane slot past max is rejected");
 
   checkEq(device->setRenderState(RS_CLIP_PLANE_ENABLE, 0xffffffffu), D3D_OK,
           "clip-plane enable mask with high bits is accepted at state boundary");
   checkEq(device->drawPrimitive(PrimitiveType::TriangleList, 1), D3D_OK,
           "clip-plane limit draw records");
-  checkEq(backend->draws.size(), std::size_t{1},
-          "clip-plane limit records one draw");
+  checkEq(backend->draws.size(), std::size_t{1}, "clip-plane limit records one draw");
 
   const auto& draw = backend->draws.back();
   checkEq(draw.uniforms.clipPlaneMask, 0xffffffffu,
@@ -547,8 +511,7 @@ void testWrapRenderStateRoundTrip() {
   // Default is 0 (disabled) before any SetRenderState.
   for (const auto& [slot, value] : cases) {
     checkEq(slot, value, "WRAP constant matches verified D3D9 value");
-    checkEq(device->getRenderState(slot), 0u,
-            "WRAP render state defaults to 0 (disabled)");
+    checkEq(device->getRenderState(slot), 0u, "WRAP render state defaults to 0 (disabled)");
   }
 
   // SetRenderState round-trips a non-default ENABLED value (no-op consumer
@@ -648,18 +611,18 @@ void testInitialD3D9StateMatrix() {
   constexpr u32 f1 = std::bit_cast<u32>(1.0f);
   const auto renderDefaults = std::to_array<std::pair<u32, u32>>({
       {RS_Z_ENABLE, 0u},
-      {RS_FILL_MODE, 3u},                         // D3DFILL_SOLID.
-      {9u, 2u},                                   // SHADEMODE = GOURAUD.
+      {RS_FILL_MODE, 3u},  // D3DFILL_SOLID.
+      {9u, 2u},            // SHADEMODE = GOURAUD.
       {RS_Z_WRITE_ENABLE, 1u},
       {RS_ALPHA_TEST_ENABLE, 0u},
-      {16u, 1u},                                  // LASTPIXEL.
+      {16u, 1u},  // LASTPIXEL.
       {RS_SRC_BLEND, static_cast<u32>(BlendFactor::One)},
       {RS_DEST_BLEND, static_cast<u32>(BlendFactor::Zero)},
       {RS_CULL_MODE, static_cast<u32>(CullMode::Ccw)},
       {RS_Z_FUNC, static_cast<u32>(CompareFunc::LessEqual)},
       {RS_ALPHA_REF, 0u},
       {RS_ALPHA_FUNC, static_cast<u32>(CompareFunc::Always)},
-      {26u, 0u},                                  // DITHERENABLE.
+      {26u, 0u},  // DITHERENABLE.
       {RS_ALPHABLEND_ENABLE, 0u},
       {RS_FOG_ENABLE, 0u},
       {RS_SPECULAR_ENABLE, 0u},
@@ -678,18 +641,24 @@ void testInitialD3D9StateMatrix() {
       {RS_STENCIL_MASK, 0xffffffffu},
       {RS_STENCIL_WRITEMASK, 0xffffffffu},
       {RS_TEXTURE_FACTOR, 0xffffffffu},
-      {RS_WRAP0, 0u}, {RS_WRAP1, 0u}, {RS_WRAP2, 0u}, {RS_WRAP3, 0u},
-      {RS_WRAP4, 0u}, {RS_WRAP5, 0u}, {RS_WRAP6, 0u}, {RS_WRAP7, 0u},
+      {RS_WRAP0, 0u},
+      {RS_WRAP1, 0u},
+      {RS_WRAP2, 0u},
+      {RS_WRAP3, 0u},
+      {RS_WRAP4, 0u},
+      {RS_WRAP5, 0u},
+      {RS_WRAP6, 0u},
+      {RS_WRAP7, 0u},
       {RS_CLIPPING, 1u},
       {RS_LIGHTING, 1u},
       {RS_AMBIENT, 0u},
       {RS_FOG_FROM_VERTEX, static_cast<u32>(FogMode::None)},
-      {141u, 1u},                                 // COLORVERTEX.
+      {141u, 1u},  // COLORVERTEX.
       {RS_LOCAL_VIEWER, 1u},
       {RS_NORMALIZE_NORMALS, 0u},
-      {RS_DIFFUSE_MATERIAL_SOURCE, 1u},           // D3DMCS_COLOR1.
-      {RS_SPECULAR_MATERIAL_SOURCE, 2u},          // D3DMCS_COLOR2.
-      {RS_AMBIENT_MATERIAL_SOURCE, 0u},           // D3DMCS_MATERIAL.
+      {RS_DIFFUSE_MATERIAL_SOURCE, 1u},   // D3DMCS_COLOR1.
+      {RS_SPECULAR_MATERIAL_SOURCE, 2u},  // D3DMCS_COLOR2.
+      {RS_AMBIENT_MATERIAL_SOURCE, 0u},   // D3DMCS_MATERIAL.
       {RS_EMISSIVE_MATERIAL_SOURCE, 0u},
       {RS_VERTEX_BLEND, 0u},
       {RS_CLIP_PLANE_ENABLE, 0u},
@@ -700,26 +669,26 @@ void testInitialD3D9StateMatrix() {
       {RS_POINTSCALE_A, f1},
       {RS_POINTSCALE_B, f0},
       {RS_POINTSCALE_C, f0},
-      {161u, 1u},                                 // MULTISAMPLEANTIALIAS.
-      {162u, 0xffffffffu},                        // MULTISAMPLEMASK.
-      {163u, 0u},                                 // PATCHEDGESTYLE = DISCRETE.
+      {161u, 1u},           // MULTISAMPLEANTIALIAS.
+      {162u, 0xffffffffu},  // MULTISAMPLEMASK.
+      {163u, 0u},           // PATCHEDGESTYLE = DISCRETE.
       {RS_POINTSIZE_MAX, std::bit_cast<u32>(device->caps().maxPointSize)},
       {RS_INDEXED_VERTEX_BLEND_ENABLE, 0u},
       {RS_COLOR_WRITE_ENABLE, 0x0fu},
-      {170u, f0},                                 // TWEENFACTOR.
+      {170u, f0},  // TWEENFACTOR.
       {RS_BLEND_OP, static_cast<u32>(BlendOp::Add)},
-      {172u, 3u},                                 // POSITIONDEGREE = CUBIC.
-      {173u, 1u},                                 // NORMALDEGREE = LINEAR.
+      {172u, 3u},  // POSITIONDEGREE = CUBIC.
+      {173u, 1u},  // NORMALDEGREE = LINEAR.
       {RS_SCISSOR_TEST_ENABLE, 0u},
       {RS_SLOPE_SCALE_DEPTH_BIAS, f0},
-      {176u, 0u},                                 // ANTIALIASEDLINEENABLE.
-      {178u, f1},                                 // MINTESSELLATIONLEVEL.
-      {179u, f1},                                 // MAXTESSELLATIONLEVEL.
-      {180u, f0},                                 // ADAPTIVETESS_X.
+      {176u, 0u},  // ANTIALIASEDLINEENABLE.
+      {178u, f1},  // MINTESSELLATIONLEVEL.
+      {179u, f1},  // MAXTESSELLATIONLEVEL.
+      {180u, f0},  // ADAPTIVETESS_X.
       {RS_ADAPTIVETESS_Y, f0},
-      {182u, f1},                                 // ADAPTIVETESS_Z.
-      {183u, f0},                                 // ADAPTIVETESS_W.
-      {184u, 0u},                                 // ENABLEADAPTIVETESSELLATION.
+      {182u, f1},  // ADAPTIVETESS_Z.
+      {183u, f0},  // ADAPTIVETESS_W.
+      {184u, 0u},  // ENABLEADAPTIVETESSELLATION.
       {RS_TWO_SIDED_STENCIL_MODE, 0u},
       {RS_STENCIL_CCW_FAIL, static_cast<u32>(StencilOp::Keep)},
       {RS_STENCIL_CCW_ZFAIL, static_cast<u32>(StencilOp::Keep)},
@@ -731,8 +700,14 @@ void testInitialD3D9StateMatrix() {
       {RS_BLEND_FACTOR, 0xffffffffu},
       {RS_SRGB_WRITE_ENABLE, 0u},
       {RS_DEPTH_BIAS, f0},
-      {RS_WRAP8, 0u}, {RS_WRAP9, 0u}, {RS_WRAP10, 0u}, {RS_WRAP11, 0u},
-      {RS_WRAP12, 0u}, {RS_WRAP13, 0u}, {RS_WRAP14, 0u}, {RS_WRAP15, 0u},
+      {RS_WRAP8, 0u},
+      {RS_WRAP9, 0u},
+      {RS_WRAP10, 0u},
+      {RS_WRAP11, 0u},
+      {RS_WRAP12, 0u},
+      {RS_WRAP13, 0u},
+      {RS_WRAP14, 0u},
+      {RS_WRAP15, 0u},
       {RS_SEPARATE_ALPHA_BLEND_ENABLE, 0u},
       {RS_SRC_BLEND_ALPHA, static_cast<u32>(BlendFactor::One)},
       {RS_DEST_BLEND_ALPHA, static_cast<u32>(BlendFactor::Zero)},
@@ -740,25 +715,29 @@ void testInitialD3D9StateMatrix() {
   });
   for (const auto& [state, expected] : renderDefaults) {
     checkEq(device->getRenderState(state), expected,
-            std::string("initial render-state matrix value, state=") +
-                std::to_string(state));
+            std::string("initial render-state matrix value, state=") + std::to_string(state));
   }
 
   for (u32 stage = 0; stage < kMaxTextureStages; ++stage) {
     const auto tssDefaults = std::to_array<std::pair<u32, u32>>({
-        {TSS_COLOR_OP, static_cast<u32>(stage == 0 ? TextureOp::Modulate
-                                                   : TextureOp::Disable)},
-        {TSS_COLOR_ARG1, 2u}, {TSS_COLOR_ARG2, 1u},
-        {TSS_ALPHA_OP, static_cast<u32>(stage == 0 ? TextureOp::SelectArg1
-                                                   : TextureOp::Disable)},
-        {TSS_ALPHA_ARG1, 2u}, {TSS_ALPHA_ARG2, 1u},
-        {TSS_BUMPENVMAT00, 0u}, {TSS_BUMPENVMAT01, 0u},
-        {TSS_BUMPENVMAT10, 0u}, {TSS_BUMPENVMAT11, 0u},
+        {TSS_COLOR_OP, static_cast<u32>(stage == 0 ? TextureOp::Modulate : TextureOp::Disable)},
+        {TSS_COLOR_ARG1, 2u},
+        {TSS_COLOR_ARG2, 1u},
+        {TSS_ALPHA_OP, static_cast<u32>(stage == 0 ? TextureOp::SelectArg1 : TextureOp::Disable)},
+        {TSS_ALPHA_ARG1, 2u},
+        {TSS_ALPHA_ARG2, 1u},
+        {TSS_BUMPENVMAT00, 0u},
+        {TSS_BUMPENVMAT01, 0u},
+        {TSS_BUMPENVMAT10, 0u},
+        {TSS_BUMPENVMAT11, 0u},
         {TSS_TEXCOORD_INDEX, stage},
-        {TSS_BUMPENVLSCALE, 0u}, {TSS_BUMPENVLOFFSET, 0u},
+        {TSS_BUMPENVLSCALE, 0u},
+        {TSS_BUMPENVLOFFSET, 0u},
         {TSS_TEXTURE_TRANSFORM_FLAGS, 0u},
-        {TSS_COLOR_ARG0, 1u}, {TSS_ALPHA_ARG0, 1u},
-        {TSS_RESULT_ARG, 1u}, {TSS_CONSTANT, 0u},
+        {TSS_COLOR_ARG0, 1u},
+        {TSS_ALPHA_ARG0, 1u},
+        {TSS_RESULT_ARG, 1u},
+        {TSS_CONSTANT, 0u},
     });
     for (const auto& [state, expected] : tssDefaults) {
       checkEq(device->getTextureStageState(stage, state), expected,
@@ -768,12 +747,19 @@ void testInitialD3D9StateMatrix() {
   }
 
   const auto samplerDefaults = std::to_array<std::pair<u32, u32>>({
-      {SAMP_ADDRESS_U, 1u}, {SAMP_ADDRESS_V, 1u}, {SAMP_ADDRESS_W, 1u},
+      {SAMP_ADDRESS_U, 1u},
+      {SAMP_ADDRESS_V, 1u},
+      {SAMP_ADDRESS_W, 1u},
       {SAMP_BORDER_COLOR, 0u},
-      {SAMP_MAG_FILTER, 1u}, {SAMP_MIN_FILTER, 1u}, {SAMP_MIP_FILTER, 0u},
-      {SAMP_MIPMAP_LOD_BIAS, f0}, {SAMP_MAX_MIP_LEVEL, 0u},
-      {SAMP_MAX_ANISOTROPY, 1u}, {SAMP_SRGB_TEXTURE, 0u},
-      {SAMP_ELEMENT_INDEX, 0u}, {SAMP_DMAP_OFFSET, 0u},
+      {SAMP_MAG_FILTER, 1u},
+      {SAMP_MIN_FILTER, 1u},
+      {SAMP_MIP_FILTER, 0u},
+      {SAMP_MIPMAP_LOD_BIAS, f0},
+      {SAMP_MAX_MIP_LEVEL, 0u},
+      {SAMP_MAX_ANISOTROPY, 1u},
+      {SAMP_SRGB_TEXTURE, 0u},
+      {SAMP_ELEMENT_INDEX, 0u},
+      {SAMP_DMAP_OFFSET, 0u},
   });
   for (u32 sampler = 0; sampler < kMaxSamplers; ++sampler) {
     for (const auto& [state, expected] : samplerDefaults) {
@@ -798,24 +784,18 @@ void testClipPlaneTransformPayloadAndMaskBounds() {
 
   Matrix4x4 world{};
   world.m = {
-      2.0f, 0.0f, 0.0f, 0.0f,
-      0.0f, 3.0f, 0.0f, 0.0f,
-      0.0f, 0.0f, 4.0f, 0.0f,
-      0.0f, 0.0f, 0.0f, 1.0f,
+      2.0f, 0.0f, 0.0f, 0.0f, 0.0f, 3.0f, 0.0f, 0.0f,
+      0.0f, 0.0f, 4.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f,
   };
   Matrix4x4 view{};
   view.m = {
-      5.0f, 0.0f, 0.0f, 0.0f,
-      0.0f, 7.0f, 0.0f, 0.0f,
-      0.0f, 0.0f, 11.0f, 0.0f,
-      1.0f, 2.0f, 3.0f, 1.0f,
+      5.0f, 0.0f, 0.0f,  0.0f, 0.0f, 7.0f, 0.0f, 0.0f,
+      0.0f, 0.0f, 11.0f, 0.0f, 1.0f, 2.0f, 3.0f, 1.0f,
   };
   Matrix4x4 projection{};
   projection.m = {
-      13.0f, 0.0f, 0.0f, 0.0f,
-      0.0f, 17.0f, 0.0f, 0.0f,
-      0.0f, 0.0f, 19.0f, 0.0f,
-      0.0f, 0.0f, 0.0f, 1.0f,
+      13.0f, 0.0f, 0.0f,  0.0f, 0.0f, 17.0f, 0.0f, 0.0f,
+      0.0f,  0.0f, 19.0f, 0.0f, 0.0f, 0.0f,  0.0f, 1.0f,
   };
   state.transforms[XFORM_WORLD_BASE] = world;
   state.transforms[XFORM_VIEW] = view;
@@ -825,8 +805,7 @@ void testClipPlaneTransformPayloadAndMaskBounds() {
   state.clipPlanes[1] = {999.0f, 999.0f, 999.0f, 999.0f};
   state.clipPlanes[2] = {-130.0f, 119.0f, 0.0f, 17.0f};
   state.clipPlanes[5] = {0.0f, 0.0f, -209.0f, -49.0f};
-  constexpr u32 kClipMask =
-      (1u << 0u) | (1u << 2u) | (1u << 5u) | (1u << 9u);
+  constexpr u32 kClipMask = (1u << 0u) | (1u << 2u) | (1u << 5u) | (1u << 9u);
   state.renderStates[RS_CLIP_PLANE_ENABLE] = kClipMask;
 
   const DrawDesc desc = makeDrawDescFromState(state, {});
@@ -856,8 +835,7 @@ void testClipPlaneTransformPayloadAndMaskBounds() {
       checkNear(desc.clipPlanes[plane][component], expected[plane][component],
                 "fixed-function draw transforms world-space clip planes "
                 "using view-projection only");
-      checkNear(uniforms.clipPlanes[plane][component],
-                expected[plane][component],
+      checkNear(uniforms.clipPlanes[plane][component], expected[plane][component],
                 "fixed-function uniforms store transformed enabled clip planes only");
     }
   }
@@ -871,30 +849,23 @@ void testClipPlaneTransformPayloadAndMaskBounds() {
         "transformed clip-plane payload participates in canonical key hash");
 
   DeviceState programmable = state;
-  programmable.vertexShader = makeBytecodeShader(
-      0x3010203040506070ull,
-      wordsToBytes({
-          0xfffe0200u,
-          makeInstructionToken(1u, 2u),
-          makeRegisterToken(4u, 0u),
-          makeRegisterToken(2u, 0u),
-          0xffffu,
-      }));
-  const DrawDesc programmableDesc =
-      makeDrawDescFromState(programmable, {});
-  const auto programmableUniforms =
-      makeDrawUniformPayload(programmableDesc);
+  programmable.vertexShader =
+      makeBytecodeShader(0x3010203040506070ull, wordsToBytes({
+                                                    0xfffe0200u,
+                                                    makeInstructionToken(1u, 2u),
+                                                    makeRegisterToken(4u, 0u),
+                                                    makeRegisterToken(2u, 0u),
+                                                    0xffffu,
+                                                }));
+  const DrawDesc programmableDesc = makeDrawDescFromState(programmable, {});
+  const auto programmableUniforms = makeDrawUniformPayload(programmableDesc);
   for (size_t plane = 0; plane < kMaxClipPlanes; ++plane) {
     const ClipPlane expectedPlane =
-        (kClipMask & (1u << plane)) != 0
-            ? programmable.clipPlanes[plane]
-            : ClipPlane{};
+        (kClipMask & (1u << plane)) != 0 ? programmable.clipPlanes[plane] : ClipPlane{};
     for (size_t component = 0; component < 4; ++component) {
-      checkNear(programmableDesc.clipPlanes[plane][component],
-                expectedPlane[component],
+      checkNear(programmableDesc.clipPlanes[plane][component], expectedPlane[component],
                 "programmable draw preserves clip-space plane coefficients");
-      checkNear(programmableUniforms.clipPlanes[plane][component],
-                expectedPlane[component],
+      checkNear(programmableUniforms.clipPlanes[plane][component], expectedPlane[component],
                 "programmable uniforms preserve clip-space plane coefficients");
     }
   }
@@ -911,19 +882,15 @@ void testClippingFalseSuppressesUserClipPlanes() {
   const auto uniforms = makeDrawUniformPayload(desc);
   const auto canonical = makeCanonicalDrawStateFromState(state, {});
 
-  checkEq(desc.clipPlaneMask, 0u,
-          "CLIPPING=false suppresses draw user clip planes");
-  checkEq(uniforms.clipPlaneMask, 0u,
-          "CLIPPING=false suppresses uniform user clip planes");
+  checkEq(desc.clipPlaneMask, 0u, "CLIPPING=false suppresses draw user clip planes");
+  checkEq(uniforms.clipPlaneMask, 0u, "CLIPPING=false suppresses uniform user clip planes");
   checkEq(canonical.shaderLayout.clipPlaneMask, 0u,
           "CLIPPING=false removes clip-distance shader output");
-  checkEq(canonical.hot.clipPlaneMask, 0u,
-          "CLIPPING=false removes the hot clip-plane mask");
+  checkEq(canonical.hot.clipPlaneMask, 0u, "CLIPPING=false removes the hot clip-plane mask");
   checkEq(flatStateOr(canonical.hot.renderStates, RS_CLIPPING, 1u), 0u,
           "CLIPPING=false remains available to Metal raster state");
   for (const auto& plane : uniforms.clipPlanes) {
-    checkEq(plane, ClipPlane{},
-            "CLIPPING=false clears every user clip-plane coefficient");
+    checkEq(plane, ClipPlane{}, "CLIPPING=false clears every user clip-plane coefficient");
   }
 }
 
@@ -959,8 +926,7 @@ void testConstantsAndShaderRefs() {
   const auto uniforms = makeDrawUniformPayload(desc);
   checkEq(uniforms.vsConst, state.vsConst,
           "draw uniform payload preserves vertex shader constants");
-  checkEq(uniforms.psConst, state.psConst,
-          "draw uniform payload preserves pixel shader constants");
+  checkEq(uniforms.psConst, state.psConst, "draw uniform payload preserves pixel shader constants");
   checkEq(canonical.hot.vertexConstantsHash, canonical.hot.key.vertexConstantsHash,
           "hot vertex constant hash matches canonical key");
   checkEq(canonical.hot.pixelConstantsHash, canonical.hot.key.pixelConstantsHash,
@@ -969,8 +935,7 @@ void testConstantsAndShaderRefs() {
           "draw uniform payload stores vertex constant component hash");
   checkEq(uniforms.pixelConstantsHash, canonical.hot.pixelConstantsHash,
           "draw uniform payload stores pixel constant component hash");
-  check(uniforms.hash != 0,
-        "draw uniform payload hash records shader constant payload");
+  check(uniforms.hash != 0, "draw uniform payload hash records shader constant payload");
 
   DeviceState changed = state;
   changed.vsConst.float4[7][0] = -99.0f;
@@ -989,24 +954,20 @@ void testShaderConstantUsageAwareHashesIgnoreUnusedConstants() {
   DeviceState state;
   state.reset();
 
-  state.vertexShader = makeBytecodeShader(
-      0x7001002003004005ull,
-      wordsToBytes({
-          0xfffe0200u,
-          makeInstructionToken(1u, 2u),
-          makeRegisterToken(4u, 0u),
-          makeRegisterToken(2u, 0u),
-          0xffffu,
-      }));
-  state.pixelShader = makeBytecodeShader(
-      0x5004003002001007ull,
-      wordsToBytes({
-          0xffff0200u,
-          makeInstructionToken(1u, 2u),
-          makeRegisterToken(8u, 0u),
-          makeRegisterToken(2u, 0u),
-          0xffffu,
-      }));
+  state.vertexShader = makeBytecodeShader(0x7001002003004005ull, wordsToBytes({
+                                                                     0xfffe0200u,
+                                                                     makeInstructionToken(1u, 2u),
+                                                                     makeRegisterToken(4u, 0u),
+                                                                     makeRegisterToken(2u, 0u),
+                                                                     0xffffu,
+                                                                 }));
+  state.pixelShader = makeBytecodeShader(0x5004003002001007ull, wordsToBytes({
+                                                                    0xffff0200u,
+                                                                    makeInstructionToken(1u, 2u),
+                                                                    makeRegisterToken(8u, 0u),
+                                                                    makeRegisterToken(2u, 0u),
+                                                                    0xffffu,
+                                                                }));
 
   state.vsConst.float4[0] = {1.0f, 2.0f, 3.0f, 4.0f};
   state.vsConst.float4[7] = {7.0f, 8.0f, 9.0f, 10.0f};
@@ -1018,13 +979,10 @@ void testShaderConstantUsageAwareHashesIgnoreUnusedConstants() {
   DeviceState unusedChanged = state;
   unusedChanged.vsConst.float4[7][2] = 99.0f;
   unusedChanged.psConst.float4[9][1] = -44.0f;
-  const auto unusedCanonical =
-      makeCanonicalDrawStateFromState(unusedChanged, {});
-  checkEq(unusedCanonical.hot.vertexConstantsHash,
-          canonical.hot.vertexConstantsHash,
+  const auto unusedCanonical = makeCanonicalDrawStateFromState(unusedChanged, {});
+  checkEq(unusedCanonical.hot.vertexConstantsHash, canonical.hot.vertexConstantsHash,
           "unused VS constants do not affect usage-aware hot hash");
-  checkEq(unusedCanonical.hot.pixelConstantsHash,
-          canonical.hot.pixelConstantsHash,
+  checkEq(unusedCanonical.hot.pixelConstantsHash, canonical.hot.pixelConstantsHash,
           "unused PS constants do not affect usage-aware hot hash");
 
   DeviceState usedChanged = state;
@@ -1041,22 +999,21 @@ void testIndexedFloatConstantHashKeepsFullFloatButTrimsIntBoolTail() {
   DeviceState state;
   state.reset();
 
-  state.vertexShader = makeBytecodeShader(
-      0x7005004003002001ull,
-      wordsToBytes({
-          0xfffe0300u,
-          makeInstructionToken(1u, 2u),
-          makeRegisterToken(0u, 0u),
-          makeRegisterToken(2u, 4u, true),
-          makeRegisterToken(3u, 0u),
-          makeInstructionToken(1u, 2u),
-          makeRegisterToken(0u, 1u),
-          makeRegisterToken(7u, 0u),
-          makeInstructionToken(1u, 2u),
-          makeRegisterToken(0u, 2u),
-          makeRegisterToken(14u, 0u),
-          0xffffu,
-      }));
+  state.vertexShader =
+      makeBytecodeShader(0x7005004003002001ull, wordsToBytes({
+                                                    0xfffe0300u,
+                                                    makeInstructionToken(1u, 2u),
+                                                    makeRegisterToken(0u, 0u),
+                                                    makeRegisterToken(2u, 4u, true),
+                                                    makeRegisterToken(3u, 0u),
+                                                    makeInstructionToken(1u, 2u),
+                                                    makeRegisterToken(0u, 1u),
+                                                    makeRegisterToken(7u, 0u),
+                                                    makeInstructionToken(1u, 2u),
+                                                    makeRegisterToken(0u, 2u),
+                                                    makeRegisterToken(14u, 0u),
+                                                    0xffffu,
+                                                }));
 
   state.vsConst.float4[0] = {1.0f, 2.0f, 3.0f, 4.0f};
   state.vsConst.float4[kMaxVertexConstants - 1] = {5.0f, 6.0f, 7.0f, 8.0f};
@@ -1070,66 +1027,57 @@ void testIndexedFloatConstantHashKeepsFullFloatButTrimsIntBoolTail() {
   DeviceState tailChanged = state;
   tailChanged.vsConst.int4[4][0] = 99;
   tailChanged.vsConst.bools[4] = false;
-  const auto tailChangedCanonical =
-      makeCanonicalDrawStateFromState(tailChanged, {});
-  checkEq(tailChangedCanonical.hot.vertexConstantsHash,
-          canonical.hot.vertexConstantsHash,
+  const auto tailChangedCanonical = makeCanonicalDrawStateFromState(tailChanged, {});
+  checkEq(tailChangedCanonical.hot.vertexConstantsHash, canonical.hot.vertexConstantsHash,
           "indexed-float VS hash ignores unused int/bool tail");
 
   DeviceState floatChanged = state;
   floatChanged.vsConst.float4[kMaxVertexConstants - 1][0] = 99.0f;
-  const auto floatChangedCanonical =
-      makeCanonicalDrawStateFromState(floatChanged, {});
-  check(floatChangedCanonical.hot.vertexConstantsHash !=
-            canonical.hot.vertexConstantsHash,
+  const auto floatChangedCanonical = makeCanonicalDrawStateFromState(floatChanged, {});
+  check(floatChangedCanonical.hot.vertexConstantsHash != canonical.hot.vertexConstantsHash,
         "indexed-float VS hash keeps the full float constant array");
 
   DeviceState usedIntBoolChanged = state;
   usedIntBoolChanged.vsConst.int4[0][0] = 77;
   usedIntBoolChanged.vsConst.bools[0] = false;
-  const auto usedIntBoolChangedCanonical =
-      makeCanonicalDrawStateFromState(usedIntBoolChanged, {});
-  check(usedIntBoolChangedCanonical.hot.vertexConstantsHash !=
-            canonical.hot.vertexConstantsHash,
+  const auto usedIntBoolChangedCanonical = makeCanonicalDrawStateFromState(usedIntBoolChanged, {});
+  check(usedIntBoolChangedCanonical.hot.vertexConstantsHash != canonical.hot.vertexConstantsHash,
         "indexed-float VS hash keeps used int/bool prefixes");
 }
 
-
-
-
-
-
 void testShaderLayoutCarriesConstantUsageMetadata() {
   DrawDesc desc{};
-  desc.vertexShader = makeBytecodeShader(
-      0x5151u,
-      wordsToBytes({
-          0xfffe0300u,
-          makeInstructionToken(81u, 5u),
-          makeRegisterToken(2u, 0u),
-          0u, 0u, 0u, 0u,
-          makeInstructionToken(20u, 3u),
-          makeRegisterToken(4u, 0u),
-          makeRegisterToken(1u, 0u),
-          makeRegisterToken(2u, 4u),
-          makeInstructionToken(1u, 2u),
-          makeRegisterToken(0u, 0u),
-          makeRegisterToken(2u, 2u, true),
-          makeRegisterToken(3u, 0u),
-          0x0000ffffu,
-      }));
-  desc.pixelShader = makeBytecodeShader(
-      0x6262u,
-      wordsToBytes({
-          0xffff0300u,
-          makeInstructionToken(48u, 5u),
-          makeRegisterToken(7u, 2u),
-          1u, 2u, 3u, 4u,
-          makeInstructionToken(47u, 2u),
-          makeRegisterToken(14u, 4u),
-          1u,
-          0x0000ffffu,
-      }));
+  desc.vertexShader = makeBytecodeShader(0x5151u, wordsToBytes({
+                                                      0xfffe0300u,
+                                                      makeInstructionToken(81u, 5u),
+                                                      makeRegisterToken(2u, 0u),
+                                                      0u,
+                                                      0u,
+                                                      0u,
+                                                      0u,
+                                                      makeInstructionToken(20u, 3u),
+                                                      makeRegisterToken(4u, 0u),
+                                                      makeRegisterToken(1u, 0u),
+                                                      makeRegisterToken(2u, 4u),
+                                                      makeInstructionToken(1u, 2u),
+                                                      makeRegisterToken(0u, 0u),
+                                                      makeRegisterToken(2u, 2u, true),
+                                                      makeRegisterToken(3u, 0u),
+                                                      0x0000ffffu,
+                                                  }));
+  desc.pixelShader = makeBytecodeShader(0x6262u, wordsToBytes({
+                                                     0xffff0300u,
+                                                     makeInstructionToken(48u, 5u),
+                                                     makeRegisterToken(7u, 2u),
+                                                     1u,
+                                                     2u,
+                                                     3u,
+                                                     4u,
+                                                     makeInstructionToken(47u, 2u),
+                                                     makeRegisterToken(14u, 4u),
+                                                     1u,
+                                                     0x0000ffffu,
+                                                 }));
 
   const auto layout = makeDrawShaderLayoutContext(desc);
   check(!layout.vertexConstantUsage.unknown,
@@ -1201,8 +1149,8 @@ void testResourceBindingsAndAttachments() {
   const auto rt3 = makeSurface(0x6003, Format::A16B16G16R16F, MultiSampleType::Four, true, false);
   const auto depth = makeSurface(0x6d00, Format::D24S8, MultiSampleType::Two, false, true);
   const auto rtTexture = makeTexture(0x7000, Format::A8R8G8B8, 4, UsageTexture | UsageRenderTarget);
-  const auto rtMip = std::make_shared<Surface>(std::shared_ptr<Device>{}, SurfaceHandle{0x6001},
-                                               rtTexture, 2);
+  const auto rtMip =
+      std::make_shared<Surface>(std::shared_ptr<Device>{}, SurfaceHandle{0x6001}, rtTexture, 2);
 
   state.renderTargets[0] = {rt0->handle(), rt0->level(), rt0->multiSampleCount()};
   state.renderTargets[1] = {rtMip->handle(), rtMip->level(), rtMip->multiSampleCount()};
@@ -1230,7 +1178,8 @@ void testResourceBindingsAndAttachments() {
           "last fixed-function texture handle copied");
   checkEq(desc.textures[kVertexTextureSampler0].handle, vertexTexture0->handle(),
           "first vertex texture handle copied");
-  checkEq(desc.textures[kMaxTextures - 1].handle, texture15->handle(), "extra sampler texture handle copied");
+  checkEq(desc.textures[kMaxTextures - 1].handle, texture15->handle(),
+          "extra sampler texture handle copied");
   checkEq(desc.textures[0].stageStates.at(TSS_COLOR_OP), static_cast<u32>(TextureOp::SelectArg2),
           "texture stage 0 states copied");
   checkEq(desc.textures[kMaxTextureStages - 1].stageStates.at(TSS_TEXTURE_TYPE), 3u,
@@ -1244,9 +1193,12 @@ void testResourceBindingsAndAttachments() {
           "first vertex sampler address mode copied");
 
   checkEq(desc.rts.color[0], state.renderTargets[0], "render target 0 attachment copied");
-  checkEq(desc.rts.color[1], state.renderTargets[1], "texture-level render target attachment copied");
-  checkEq(desc.rts.color[2], RenderTargetAttachment{}, "unbound render target attachment remains empty");
-  checkEq(desc.rts.color[3], state.renderTargets[3], "multisampled render target attachment copied");
+  checkEq(desc.rts.color[1], state.renderTargets[1],
+          "texture-level render target attachment copied");
+  checkEq(desc.rts.color[2], RenderTargetAttachment{},
+          "unbound render target attachment remains empty");
+  checkEq(desc.rts.color[3], state.renderTargets[3],
+          "multisampled render target attachment copied");
   checkEq(desc.rts.depthStencil, state.depthStencil, "depth-stencil attachment copied");
 
   const auto canonical = makeCanonicalDrawStateFromState(state, args);
@@ -1256,8 +1208,8 @@ void testResourceBindingsAndAttachments() {
         "canonical hot state marks first vertex texture slot");
   check((canonical.hot.key.textureMask & (1u << kVertexTextureSampler0)) != 0,
         "canonical key marks first vertex texture slot");
-  checkEq(flatStateOr(canonical.hot.samplerStates[kVertexTextureSampler0], SAMP_ADDRESS_U, 0u),
-          3u, "canonical hot state stores first vertex sampler state");
+  checkEq(flatStateOr(canonical.hot.samplerStates[kVertexTextureSampler0], SAMP_ADDRESS_U, 0u), 3u,
+          "canonical hot state stores first vertex sampler state");
   check((canonical.hot.key.samplerStateMask & (1u << kVertexTextureSampler0)) != 0,
         "canonical key marks first vertex sampler state");
   checkEq(canonical.hot.samplerStates[kVertexTextureSampler0].hash,
@@ -1283,8 +1235,6 @@ void testResourceBindingsAndAttachments() {
           "canonical key keeps depth-stencil sample count");
 }
 
-
-
 void testVertexDeclFvfAndStreamBindings() {
   DeviceState state;
   state.reset();
@@ -1309,7 +1259,8 @@ void testVertexDeclFvfAndStreamBindings() {
   const DrawDesc desc = makeDrawDescFromState(state, {});
 
   checkEq(desc.vertexDecl.fvf, 0x11223344u, "FVF copied through vertex declaration snapshot");
-  checkEq(desc.vertexDecl.elements, state.vertexDecl.elements, "vertex declaration elements copied");
+  checkEq(desc.vertexDecl.elements, state.vertexDecl.elements,
+          "vertex declaration elements copied");
   checkEq(desc.vertexDecl.streams[2].buffer, stream2, "decl stream 2 binding copied");
   checkEq(desc.vertexDecl.streams[2].offset, 20u, "decl stream 2 offset copied");
   checkEq(desc.vertexDecl.streams[2].stride, 28u, "decl stream 2 stride copied");
@@ -1322,18 +1273,14 @@ void testVertexDeclFvfAndStreamBindings() {
           "canonical shader layout preserves sparse vertex declaration elements");
   checkEq(canonical.hot.key.vertexElementCount, 3u,
           "canonical key records vertex declaration element count");
-  checkEq(canonical.hot.key.fvf, 0x11223344u,
-          "canonical key records FVF value");
-  check(canonical.hot.key.vertexDeclHash != 0,
-        "canonical key records vertex declaration hash");
+  checkEq(canonical.hot.key.fvf, 0x11223344u, "canonical key records FVF value");
+  check(canonical.hot.key.vertexDeclHash != 0, "canonical key records vertex declaration hash");
   checkEq(canonical.hot.streamMask, (1u << 2) | (1u << 4),
           "canonical hot state records sparse stream mask");
   checkEq(canonical.hot.streamBuffers[2], stream2->handle(),
           "canonical hot state preserves stream 2 handle");
-  checkEq(canonical.hot.streamOffsets[4], 40u,
-          "canonical hot state preserves stream 4 offset");
-  checkEq(canonical.hot.streamStrides[4], 56u,
-          "canonical hot state preserves stream 4 stride");
+  checkEq(canonical.hot.streamOffsets[4], 40u, "canonical hot state preserves stream 4 offset");
+  checkEq(canonical.hot.streamStrides[4], 56u, "canonical hot state preserves stream 4 stride");
 }
 
 void testTextureStageArgumentCanonicalValues() {
@@ -1371,47 +1318,39 @@ void testTextureStageArgumentCanonicalValues() {
 
   checkEq(desc.textures[1].stageStates.at(TSS_COLOR_ARG1), colorArg1,
           "draw desc preserves D3DTA color arg1 modifier bits");
-  checkEq(flatStateOr(canonical.hot.textureStageStates[1], TSS_COLOR_ARG1, 0u),
-          colorArg1, "canonical hot state preserves D3DTA color arg1");
-  checkEq(flatStateOr(canonical.hot.textureStageStates[1], TSS_COLOR_ARG2, 0u),
-          colorArg2, "canonical hot state preserves D3DTA color arg2");
-  checkEq(flatStateOr(canonical.hot.textureStageStates[1], TSS_ALPHA_ARG2, 0u),
-          alphaArg2, "canonical hot state preserves D3DTA alpha arg2");
-  checkEq(flatStateOr(canonical.hot.textureStageStates[1], TSS_RESULT_ARG, 0u),
-          kD3DTA_TEMP, "canonical hot state preserves TSS result arg");
-  checkEq(flatStateOr(canonical.hot.textureStageStates[1], TSS_TEXCOORD_INDEX, 0u),
-          texcoordIndex, "canonical hot state preserves TCI texcoord bits");
-  checkEq(flatStateOr(canonical.hot.textureStageStates[1], TSS_CONSTANT, 0u),
-          0x80402010u, "canonical hot state preserves D3DTSS_CONSTANT");
+  checkEq(flatStateOr(canonical.hot.textureStageStates[1], TSS_COLOR_ARG1, 0u), colorArg1,
+          "canonical hot state preserves D3DTA color arg1");
+  checkEq(flatStateOr(canonical.hot.textureStageStates[1], TSS_COLOR_ARG2, 0u), colorArg2,
+          "canonical hot state preserves D3DTA color arg2");
+  checkEq(flatStateOr(canonical.hot.textureStageStates[1], TSS_ALPHA_ARG2, 0u), alphaArg2,
+          "canonical hot state preserves D3DTA alpha arg2");
+  checkEq(flatStateOr(canonical.hot.textureStageStates[1], TSS_RESULT_ARG, 0u), kD3DTA_TEMP,
+          "canonical hot state preserves TSS result arg");
+  checkEq(flatStateOr(canonical.hot.textureStageStates[1], TSS_TEXCOORD_INDEX, 0u), texcoordIndex,
+          "canonical hot state preserves TCI texcoord bits");
+  checkEq(flatStateOr(canonical.hot.textureStageStates[1], TSS_CONSTANT, 0u), 0x80402010u,
+          "canonical hot state preserves D3DTSS_CONSTANT");
   checkEq(flatStateOr(canonical.hot.textureStageStates[1], TSS_TEXTURE_TYPE, 0u),
           static_cast<u32>(TextureType::Cube),
           "canonical hot state keeps internal texture type separate from D3DTSS_CONSTANT");
   checkEq(stage.colorOp, static_cast<u32>(TextureOp::Modulate4x),
           "FFP pixel key preserves stage color op");
-  checkEq(stage.colorArg1, colorArg1,
-          "FFP pixel key preserves D3DTA color arg1");
-  checkEq(stage.colorArg2, colorArg2,
-          "FFP pixel key preserves D3DTA color arg2");
-  checkEq(stage.alphaArg1, alphaArg1,
-          "FFP pixel key preserves D3DTA alpha arg1");
-  checkEq(stage.alphaArg2, alphaArg2,
-          "FFP pixel key preserves D3DTA alpha arg2");
-  checkEq(stage.resultArg, kD3DTA_TEMP,
-          "FFP pixel key preserves result arg");
+  checkEq(stage.colorArg1, colorArg1, "FFP pixel key preserves D3DTA color arg1");
+  checkEq(stage.colorArg2, colorArg2, "FFP pixel key preserves D3DTA color arg2");
+  checkEq(stage.alphaArg1, alphaArg1, "FFP pixel key preserves D3DTA alpha arg1");
+  checkEq(stage.alphaArg2, alphaArg2, "FFP pixel key preserves D3DTA alpha arg2");
+  checkEq(stage.resultArg, kD3DTA_TEMP, "FFP pixel key preserves result arg");
   checkEq(stage.texType, static_cast<u32>(TextureType::Cube),
           "FFP pixel key preserves texture type");
-  checkEq(stage.texCoordIndex, texcoordIndex,
-          "FFP pixel key preserves full texcoord index value");
+  checkEq(stage.texCoordIndex, texcoordIndex, "FFP pixel key preserves full texcoord index value");
 }
-
-
 
 void testRenderStateFlatPayloadPreservesBackendKeysWhenOverflowing() {
   DeviceState state;
   state.reset();
 
-  for (u32 key = 0; key < kMaxStateSlots &&
-                    state.renderStates.size() <= kMaxFlatRenderStates + 16u; ++key) {
+  for (u32 key = 0; key < kMaxStateSlots && state.renderStates.size() <= kMaxFlatRenderStates + 16u;
+       ++key) {
     if (!state.renderStates.contains(key)) {
       state.renderStates[key] = 0x90000000u | key;
     }
@@ -1456,19 +1395,16 @@ void testRenderStateFlatPayloadPreservesBackendKeysWhenOverflowing() {
                       static_cast<u32>(BlendFactor::InvBlendFactor),
                       "compact payload preserves destination alpha blend factor");
   checkFlatStateValue(directCanonical.hot.renderStates, RS_BLEND_OP_ALPHA,
-                      static_cast<u32>(BlendOp::Max),
-                      "compact payload preserves alpha blend op");
+                      static_cast<u32>(BlendOp::Max), "compact payload preserves alpha blend op");
   checkFlatStateValue(directCanonical.hot.renderStates, RS_COLOR_WRITE_ENABLE3, 0x9u,
                       "compact payload preserves high color-write mask");
   checkFlatStateValue(directCanonical.hot.renderStates, RS_STENCIL_CCW_ZFAIL,
                       static_cast<u32>(StencilOp::Invert),
                       "compact payload preserves back-face stencil zfail");
-  checkFlatStateValue(directCanonical.hot.renderStates, RS_DEPTH_BIAS,
-                      std::bit_cast<u32>(0.125f),
+  checkFlatStateValue(directCanonical.hot.renderStates, RS_DEPTH_BIAS, std::bit_cast<u32>(0.125f),
                       "compact payload preserves depth bias");
   checkFlatStateValue(directCanonical.hot.renderStates, RS_SLOPE_SCALE_DEPTH_BIAS,
-                      std::bit_cast<u32>(2.0f),
-                      "compact payload preserves slope-scale depth bias");
+                      std::bit_cast<u32>(2.0f), "compact payload preserves slope-scale depth bias");
   checkFlatStateValue(directCanonical.hot.renderStates, RS_ADAPTIVETESS_Y, kFourCcAtoc,
                       "compact payload preserves ATOC render-state hack");
   checkFlatStateValue(directCanonical.hot.renderStates, RS_POINT_SPRITE_ENABLE, 1u,
@@ -1480,20 +1416,22 @@ void testFittingFlatStateConstructionEquivalence() {
   // high priority keys. Reproduce the old duplicate-search/sort algorithm as
   // an independent reference; priority order cannot affect a fitting set.
   constexpr std::array<u32, 10> keys{
-      0u, RS_Z_ENABLE, 63u, 64u, 127u, 128u,
-      RS_SEPARATE_ALPHA_BLEND_ENABLE, 223u, 254u, 255u};
+      0u, RS_Z_ENABLE, 63u, 64u, 127u, 128u, RS_SEPARATE_ALPHA_BLEND_ENABLE, 223u, 254u, 255u};
   auto checkTable = [&](const RenderStateTable& table) {
     FlatRenderStateSet expected{};
-    expected.hash = ((1469598103934665603ull ^ table.size()) *
-                     1099511628211ull ^ table.rollingHash) * 1099511628211ull;
+    expected.hash =
+        ((1469598103934665603ull ^ table.size()) * 1099511628211ull ^ table.rollingHash) *
+        1099511628211ull;
     auto append = [&](u32 key) {
       for (u32 i = 0; i < expected.count; ++i)
         if (expected.entries[i].state == key) return;
       if (expected.count < kMaxFlatRenderStates && table.contains(key))
         expected.entries[expected.count++] = {key, table.at(key)};
     };
-    for (auto i = keys.rbegin(); i != keys.rend(); ++i) append(*i);
-    for (const auto& entry : table) append(entry.first);
+    for (auto i = keys.rbegin(); i != keys.rend(); ++i)
+      append(*i);
+    for (const auto& entry : table)
+      append(entry.first);
     std::sort(expected.entries.begin(), expected.entries.begin() + expected.count,
               [](const auto& a, const auto& b) { return a.state < b.state; });
     DrawDesc desc{};
@@ -1568,7 +1506,7 @@ void testSnapshotMatrixLocalReuseExact() {
   };
   std::array<Matrix4x4, 6> matrices{};
   matrices[0] = identityMatrixForTest();
-  matrices[1] = {}; // singular inverse retains identity normal fallback
+  matrices[1] = {};  // singular inverse retains identity normal fallback
   matrices[2] = identityMatrixForTest();
   matrices[2].m[0] = 2.0f;
   matrices[2].m[5] = -4.0f;
@@ -1615,49 +1553,38 @@ void testSamplerAndTextureStageDirtyHashPayloadBoundaries() {
   stage2.clearDirty();
   const u64 initialStageHash = stage2.rollingHash;
   stage2.set(TSS_COLOR_OP, stage2.at(TSS_COLOR_OP));
-  checkEq(stage2.rollingHash, initialStageHash,
-          "redundant texture-stage set keeps rolling hash");
-  check(!stateTableDirty(stage2, TSS_COLOR_OP),
-        "redundant texture-stage set does not mark dirty");
+  checkEq(stage2.rollingHash, initialStageHash, "redundant texture-stage set keeps rolling hash");
+  check(!stateTableDirty(stage2, TSS_COLOR_OP), "redundant texture-stage set does not mark dirty");
   stage2.set(TSS_COLOR_OP, static_cast<u32>(TextureOp::AddSigned2x));
   stage2.set(TSS_ALPHA_ARG2, 0x21u);
   stage2.set(TSS_TEXCOORD_INDEX, 0x00010002u);
-  check(stateTableDirty(stage2, TSS_COLOR_OP),
-        "changed texture-stage op marks dirty");
-  check(stateTableDirty(stage2, TSS_ALPHA_ARG2),
-        "changed texture-stage arg marks dirty");
+  check(stateTableDirty(stage2, TSS_COLOR_OP), "changed texture-stage op marks dirty");
+  check(stateTableDirty(stage2, TSS_ALPHA_ARG2), "changed texture-stage arg marks dirty");
 
   auto& sampler3 = state.samplerStates[3];
   sampler3.clearDirty();
   const u64 initialSamplerHash = sampler3.rollingHash;
   sampler3.set(SAMP_ADDRESS_U, sampler3.at(SAMP_ADDRESS_U));
-  checkEq(sampler3.rollingHash, initialSamplerHash,
-          "redundant sampler set keeps rolling hash");
-  check(!stateTableDirty(sampler3, SAMP_ADDRESS_U),
-        "redundant sampler set does not mark dirty");
+  checkEq(sampler3.rollingHash, initialSamplerHash, "redundant sampler set keeps rolling hash");
+  check(!stateTableDirty(sampler3, SAMP_ADDRESS_U), "redundant sampler set does not mark dirty");
   sampler3.set(SAMP_ADDRESS_U, 3u);
   sampler3.set(SAMP_MAX_ANISOTROPY, 16u);
   sampler3.set(SAMP_SRGB_TEXTURE, 1u);
-  check(stateTableDirty(sampler3, SAMP_ADDRESS_U),
-        "changed sampler address mode marks dirty");
-  check(stateTableDirty(sampler3, SAMP_MAX_ANISOTROPY),
-        "changed sampler anisotropy marks dirty");
+  check(stateTableDirty(sampler3, SAMP_ADDRESS_U), "changed sampler address mode marks dirty");
+  check(stateTableDirty(sampler3, SAMP_MAX_ANISOTROPY), "changed sampler anisotropy marks dirty");
 
   const DrawDesc desc = makeDrawDescFromState(state, {});
   const auto canonical = makeCanonicalDrawStateFromState(state, {});
   const auto expectedKey = makeFlatDrawStateKey(desc);
 
-  checkEq(canonical.hot.textureStageStates[2].hash,
-          expectedKey.textureStageStateHashes[2],
+  checkEq(canonical.hot.textureStageStates[2].hash, expectedKey.textureStageStateHashes[2],
           "hot TSS payload hash matches flat key slot");
-  checkEq(canonical.hot.samplerStates[3].hash,
-          expectedKey.samplerStateHashes[3],
+  checkEq(canonical.hot.samplerStates[3].hash, expectedKey.samplerStateHashes[3],
           "hot sampler payload hash matches flat key slot");
   checkFlatStateValue(canonical.hot.textureStageStates[2], TSS_COLOR_OP,
                       static_cast<u32>(TextureOp::AddSigned2x),
                       "hot TSS payload preserves color op");
-  checkFlatStateValue(canonical.hot.textureStageStates[2], TSS_TEXCOORD_INDEX,
-                      0x00010002u,
+  checkFlatStateValue(canonical.hot.textureStageStates[2], TSS_TEXCOORD_INDEX, 0x00010002u,
                       "hot TSS payload preserves generated texcoord selector");
   checkFlatStateValue(canonical.hot.samplerStates[3], SAMP_MAX_ANISOTROPY, 16u,
                       "hot sampler payload preserves anisotropy");
@@ -1674,25 +1601,21 @@ void testSamplerAndTextureStageDirtyHashPayloadBoundaries() {
   param.primitiveCount = 1u;
   check(drawRunAppend(run, param), "sampler/TSS draw-run param appends");
   check(drawRunValidate(run), "sampler/TSS draw-run validates");
-  checkEq(run.state.hot.textureStageStates[2].hash,
-          canonical.hot.textureStageStates[2].hash,
+  checkEq(run.state.hot.textureStageStates[2].hash, canonical.hot.textureStageStates[2].hash,
           "draw-run keeps TSS hash");
-  checkEq(run.state.hot.samplerStates[3].hash,
-          canonical.hot.samplerStates[3].hash,
+  checkEq(run.state.hot.samplerStates[3].hash, canonical.hot.samplerStates[3].hash,
           "draw-run keeps sampler hash");
 
   DeviceState changedStage = state;
   changedStage.textureStageStates[2].set(TSS_ALPHA_ARG2, 0x20u);
   const auto changedStageKey = makeCanonicalDrawStateFromState(changedStage, {}).hot.key;
-  check(changedStageKey.textureStageStateHashes[2] !=
-            canonical.hot.key.textureStageStateHashes[2],
+  check(changedStageKey.textureStageStateHashes[2] != canonical.hot.key.textureStageStateHashes[2],
         "texture-stage payload change alters only its keyed slot");
 
   DeviceState changedSampler = state;
   changedSampler.samplerStates[3].set(SAMP_MAX_ANISOTROPY, 8u);
   const auto changedSamplerKey = makeCanonicalDrawStateFromState(changedSampler, {}).hot.key;
-  check(changedSamplerKey.samplerStateHashes[3] !=
-            canonical.hot.key.samplerStateHashes[3],
+  check(changedSamplerKey.samplerStateHashes[3] != canonical.hot.key.samplerStateHashes[3],
         "sampler payload change alters only its keyed slot");
 }
 
@@ -1730,22 +1653,15 @@ void testVertexDeclSnapshotSurvivesLaterStateMutation() {
   state.streamOffsets[1] = 0u;
   state.streamStrides[1] = 0u;
 
-  checkEq(desc.vertexDecl.fvf, 0x44556677u,
-          "draw desc keeps vertex decl FVF snapshot");
+  checkEq(desc.vertexDecl.fvf, 0x44556677u, "draw desc keeps vertex decl FVF snapshot");
   checkEq(desc.vertexDecl.elements.size(), std::size_t{3},
           "draw desc keeps vertex declaration element snapshot");
-  checkEq(desc.vertexDecl.streams[0].buffer, stream0,
-          "draw desc keeps stream 0 buffer snapshot");
-  checkEq(desc.vertexDecl.streams[0].offset, 32u,
-          "draw desc keeps stream 0 offset snapshot");
-  checkEq(desc.vertexDecl.streams[0].stride, 24u,
-          "draw desc keeps stream 0 stride snapshot");
-  checkEq(desc.vertexDecl.streams[1].buffer, stream1,
-          "draw desc keeps stream 1 buffer snapshot");
-  checkEq(desc.vertexDecl.streams[1].offset, 96u,
-          "draw desc keeps stream 1 offset snapshot");
-  checkEq(desc.vertexDecl.streams[1].stride, 16u,
-          "draw desc keeps stream 1 stride snapshot");
+  checkEq(desc.vertexDecl.streams[0].buffer, stream0, "draw desc keeps stream 0 buffer snapshot");
+  checkEq(desc.vertexDecl.streams[0].offset, 32u, "draw desc keeps stream 0 offset snapshot");
+  checkEq(desc.vertexDecl.streams[0].stride, 24u, "draw desc keeps stream 0 stride snapshot");
+  checkEq(desc.vertexDecl.streams[1].buffer, stream1, "draw desc keeps stream 1 buffer snapshot");
+  checkEq(desc.vertexDecl.streams[1].offset, 96u, "draw desc keeps stream 1 offset snapshot");
+  checkEq(desc.vertexDecl.streams[1].stride, 16u, "draw desc keeps stream 1 stride snapshot");
   checkEq(canonical.shaderLayout.vertexDecl, desc.vertexDecl,
           "canonical shader layout owns the same immutable vertex decl snapshot");
   checkEq(canonical.hot.streamBuffers[0], stream0->handle(),
@@ -1772,8 +1688,7 @@ void testIndexedDrawRunPolicyDataContract() {
       VertexElement{0, 16, 3, 0, 5, 0},
   };
 
-  const DrawCallArgs args{
-      PrimitiveType::TriangleList, 7u, 123u, -5, 11u, IndexType::UInt16};
+  const DrawCallArgs args{PrimitiveType::TriangleList, 7u, 123u, -5, 11u, IndexType::UInt16};
   const DrawDesc desc = makeDrawDescFromState(state, args);
   DrawParam param = makeDrawParamForTest(desc);
   DrawRunDesc run{};
@@ -1783,32 +1698,24 @@ void testIndexedDrawRunPolicyDataContract() {
   check(drawRunValidate(run), "indexed draw-run validates");
 
   const auto view = drawRunView(run);
-  checkEq(view.draws.size(), std::size_t{1},
-          "indexed draw-run exposes one param");
-  check(view.draws[0].indexed,
-        "indexed draw-run keeps the direct-indexed policy bit");
-  checkEq(view.draws[0].primitiveCount, 7u,
-          "indexed draw-run keeps primitive count");
+  checkEq(view.draws.size(), std::size_t{1}, "indexed draw-run exposes one param");
+  check(view.draws[0].indexed, "indexed draw-run keeps the direct-indexed policy bit");
+  checkEq(view.draws[0].primitiveCount, 7u, "indexed draw-run keeps primitive count");
   checkEq(view.draws[0].startVertex, 123u,
           "indexed draw-run keeps D3D start vertex for debug/direct callers");
   checkEq(view.draws[0].baseVertexIndex, -5,
           "indexed draw-run keeps base vertex for direct and expanded policies");
   checkEq(view.draws[0].startIndex, 11u,
           "indexed draw-run keeps start index for direct and expanded policies");
-  checkEq(view.draws[0].indexType, IndexType::UInt16,
-          "indexed draw-run keeps index type");
-  check(view.draws[0].userVertexRange.empty(),
-        "bound indexed draw-run has no UP vertex payload");
-  check(view.draws[0].userIndexRange.empty(),
-        "bound indexed draw-run has no UP index payload");
+  checkEq(view.draws[0].indexType, IndexType::UInt16, "indexed draw-run keeps index type");
+  check(view.draws[0].userVertexRange.empty(), "bound indexed draw-run has no UP vertex payload");
+  check(view.draws[0].userIndexRange.empty(), "bound indexed draw-run has no UP index payload");
   checkEq(run.state.hot.indexBuffer, indexBuffer->handle(),
           "direct indexed policy keeps the bound index buffer in hot state");
   checkEq(run.state.hot.streamBuffers[0], stream0->handle(),
           "expanded indexed policy keeps source stream buffer in hot state");
-  checkEq(run.state.hot.streamOffsets[0], 44u,
-          "expanded indexed policy keeps stream byte offset");
-  checkEq(run.state.hot.streamStrides[0], 28u,
-          "expanded indexed policy keeps stream stride");
+  checkEq(run.state.hot.streamOffsets[0], 44u, "expanded indexed policy keeps stream byte offset");
+  checkEq(run.state.hot.streamStrides[0], 28u, "expanded indexed policy keeps stream stride");
   checkEq(run.state.shaderLayout.vertexDecl.elements, desc.vertexDecl.elements,
           "expanded indexed policy keeps vertex declaration layout");
 
@@ -1823,42 +1730,32 @@ void testIndexedDrawRunPolicyDataContract() {
   DrawRunDesc upRun{};
   upRun.state = makeCanonicalDrawStateForTest(upDesc);
   const DrawParamPayloadView upPayload{
-      .userVertexData = std::span<const u8>(upDesc.userVertexData.data(),
-                                            upDesc.userVertexData.size()),
-      .userIndexData = std::span<const u8>(upDesc.userIndexData.data(),
-                                           upDesc.userIndexData.size()),
+      .userVertexData =
+          std::span<const u8>(upDesc.userVertexData.data(), upDesc.userVertexData.size()),
+      .userIndexData =
+          std::span<const u8>(upDesc.userIndexData.data(), upDesc.userIndexData.size()),
   };
-  check(drawRunAppend(upRun, upParam, upPayload),
-        "indexed UP draw-run param appends");
+  check(drawRunAppend(upRun, upParam, upPayload), "indexed UP draw-run param appends");
   check(drawRunValidate(upRun), "indexed UP draw-run validates");
 
   const auto upView = drawRunView(upRun);
-  check(upView.draws[0].indexed,
-        "indexed UP draw-run keeps indexed policy bit");
-  checkEq(upView.draws[0].baseVertexIndex, -5,
-          "indexed UP draw-run keeps base vertex");
-  checkEq(upView.draws[0].startIndex, 11u,
-          "indexed UP draw-run keeps start index");
+  check(upView.draws[0].indexed, "indexed UP draw-run keeps indexed policy bit");
+  checkEq(upView.draws[0].baseVertexIndex, -5, "indexed UP draw-run keeps base vertex");
+  checkEq(upView.draws[0].startIndex, 11u, "indexed UP draw-run keeps start index");
   checkEq(upRun.state.hot.indexBuffer, Handle{},
           "indexed UP draw-run does not depend on bound index buffer");
   checkEq(upRun.state.hot.streamBuffers[0], Handle{},
           "indexed UP draw-run does not depend on bound stream buffer");
   checkEq(upRun.state.hot.streamOffsets[0], 0u,
           "indexed UP draw-run uses record-local vertex data from zero");
-  checkEq(upRun.state.hot.streamStrides[0], 28u,
-          "indexed UP draw-run keeps caller stride");
-  checkEq(upView.draws[0].userVertexRange.size,
-          static_cast<u32>(upDesc.userVertexData.size()),
+  checkEq(upRun.state.hot.streamStrides[0], 28u, "indexed UP draw-run keeps caller stride");
+  checkEq(upView.draws[0].userVertexRange.size, static_cast<u32>(upDesc.userVertexData.size()),
           "indexed UP draw-run stores vertex payload range");
-  checkEq(upView.draws[0].userIndexRange.size,
-          static_cast<u32>(upDesc.userIndexData.size()),
+  checkEq(upView.draws[0].userIndexRange.size, static_cast<u32>(upDesc.userIndexData.size()),
           "indexed UP draw-run stores index payload range");
-  checkEq(drawRunPayloadSize(upRun),
-          upDesc.userVertexData.size() + upDesc.userIndexData.size(),
+  checkEq(drawRunPayloadSize(upRun), upDesc.userVertexData.size() + upDesc.userIndexData.size(),
           "indexed UP draw-run packs both payloads");
 }
-
-
 
 // R-FORMAT-11 — RESZ MSAA depth-resolve trigger. The sentinel write
 // SetRenderState(D3DRS_POINTSIZE=154, 0x7FA05000) is a *command*, not a
@@ -1870,8 +1767,7 @@ void testReszDepthResolveSentinelClassification() {
   // trigger.
   check(isReszDepthResolveSentinel(RS_POINTSIZE, kReszDepthResolveSentinel),
         "RESZ sentinel on RS_POINTSIZE must be recognised as resolve trigger");
-  checkEq(kReszDepthResolveSentinel, 0x7FA05000u,
-          "RESZ sentinel value must be exactly 0x7FA05000");
+  checkEq(kReszDepthResolveSentinel, 0x7FA05000u, "RESZ sentinel value must be exactly 0x7FA05000");
   checkEq(RS_POINTSIZE, 154u, "D3DRS_POINTSIZE must be code 154");
 
   // (b) An ordinary point size on RS_POINTSIZE is NOT the resolve trigger

@@ -15,33 +15,29 @@ namespace dxmt9::core {
 
 namespace {
 
-std::optional<u32> parseEnvU32Auto(const char *name) {
+std::optional<u32> parseEnvU32Auto(const char* name) {
   return dxmt9::util::getenvU32Auto(name);
 }
 
-std::string getenvString(const char *name) {
+std::string getenvString(const char* name) {
   return dxmt9::util::getenvString(name);
 }
 
 struct NullBackendDevice final : BackendDevice {
-  BufferHandle createBuffer(const BufferDesc &) override {
-    return Handle{++next_};
-  }
+  BufferHandle createBuffer(const BufferDesc&) override { return Handle{++next_}; }
 
-  TextureHandle createTexture(const TextureDesc &) override {
-    return Handle{++next_};
-  }
+  TextureHandle createTexture(const TextureDesc&) override { return Handle{++next_}; }
 
   void destroyBuffer(BufferHandle) override {}
   void destroyTexture(TextureHandle) override {}
-  void submitClear(const ClearDesc &) override {}
-  void present(const SwapDesc &) override {}
+  void submitClear(const ClearDesc&) override {}
+  void present(const SwapDesc&) override {}
 
 private:
   u64 next_ = 1000;
 };
 
-} // namespace
+}  // namespace
 
 namespace {
 
@@ -55,114 +51,88 @@ public:
         queue_(WMT::Device{NULL_OBJECT_HANDLE}, limits_),
         backend_(std::move(backend)) {}
   WMT::Device wmtDevice() override { return WMT::Device{NULL_OBJECT_HANDLE}; }
-  dxmt9::CommandQueue &queue() override { return queue_; }
+  dxmt9::CommandQueue& queue() override { return queue_; }
   dxmt9::direct_wire::DirectEncodeQueue* directEncodeQueue() noexcept override {
     return &queue_.directEncodeQueue();
   }
-  const BackendLimits &limits() const override { return limits_; }
+  const BackendLimits& limits() const override { return limits_; }
   std::shared_ptr<BackendDevice> backend() override { return backend_; }
 
   // Tests drive the backend's trigger* helpers directly, expecting the
   // observer wired by Factory::createDevice to fire. Forward through so the
   // mock backend stays the source of truth on the stub path.
-  void
-  setDeviceLostObserver(BackendDevice::DeviceLostObserver observer) override {
-    if (backend_)
-      backend_->setDeviceLostObserver(std::move(observer));
+  void setDeviceLostObserver(BackendDevice::DeviceLostObserver observer) override {
+    if (backend_) backend_->setDeviceLostObserver(std::move(observer));
   }
-  void setPresentationStatusObserver(
-      BackendDevice::PresentationStatusObserver observer) override {
-    if (backend_)
-      backend_->setPresentationStatusObserver(std::move(observer));
+  void setPresentationStatusObserver(BackendDevice::PresentationStatusObserver observer) override {
+    if (backend_) backend_->setPresentationStatusObserver(std::move(observer));
   }
   void setMaxFrameLatency(std::uint32_t latency) override {
-    if (backend_)
-      backend_->setMaxFrameLatency(latency);
+    if (backend_) backend_->setMaxFrameLatency(latency);
   }
 
   // Resource-ops + submit forwarding. Tests use mock backends as the source
   // of truth, while production submission stays on dxmt9::Device.
-  BufferHandle createBuffer(const BufferDesc &desc) override {
+  BufferHandle createBuffer(const BufferDesc& desc) override {
     return backend_ ? backend_->createBuffer(desc) : BufferHandle{};
   }
-  TextureHandle createTexture(const TextureDesc &desc) override {
+  TextureHandle createTexture(const TextureDesc& desc) override {
     return backend_ ? backend_->createTexture(desc) : TextureHandle{};
   }
-  SurfaceHandle createSurface(const SurfaceDesc &desc) override {
+  SurfaceHandle createSurface(const SurfaceDesc& desc) override {
     return backend_ ? backend_->createSurface(desc) : SurfaceHandle{};
   }
-  SurfaceHandle createSurfaceForTexture(TextureHandle handle,
-                                        std::uint32_t level,
-                                        const SurfaceDesc &desc) override {
-    return backend_ ? backend_->createSurfaceForTexture(handle, level, desc)
-                    : SurfaceHandle{};
+  SurfaceHandle createSurfaceForTexture(TextureHandle handle, std::uint32_t level,
+                                        const SurfaceDesc& desc) override {
+    return backend_ ? backend_->createSurfaceForTexture(handle, level, desc) : SurfaceHandle{};
   }
   void destroyBuffer(BufferHandle handle) override {
-    if (backend_)
-      backend_->destroyBuffer(handle);
+    if (backend_) backend_->destroyBuffer(handle);
   }
   void destroyTexture(TextureHandle handle) override {
-    if (backend_)
-      backend_->destroyTexture(handle);
+    if (backend_) backend_->destroyTexture(handle);
   }
   void destroySurface(SurfaceHandle handle) override {
-    if (backend_)
-      backend_->destroySurface(handle);
+    if (backend_) backend_->destroySurface(handle);
   }
-  void *mapBuffer(BufferHandle handle, std::uint32_t flags) override {
+  void* mapBuffer(BufferHandle handle, std::uint32_t flags) override {
     return backend_ ? backend_->mapBuffer(handle, flags) : nullptr;
   }
   void unmapBuffer(BufferHandle handle) override {
-    if (backend_)
-      backend_->unmapBuffer(handle);
+    if (backend_) backend_->unmapBuffer(handle);
   }
-  void uploadBufferData(BufferHandle handle,
-                        std::span<const std::uint8_t> bytes) override {
-    if (backend_)
-      backend_->uploadBufferData(handle, bytes);
+  void uploadBufferData(BufferHandle handle, std::span<const std::uint8_t> bytes) override {
+    if (backend_) backend_->uploadBufferData(handle, bytes);
   }
-  void uploadBufferDataRange(BufferHandle handle,
-                             std::span<const std::uint8_t> fullBytes,
-                             std::uint64_t offset,
-                             std::uint64_t byteCount) override {
-    if (backend_)
-      backend_->uploadBufferDataRange(handle, fullBytes, offset, byteCount);
+  void uploadBufferDataRange(BufferHandle handle, std::span<const std::uint8_t> fullBytes,
+                             std::uint64_t offset, std::uint64_t byteCount) override {
+    if (backend_) backend_->uploadBufferDataRange(handle, fullBytes, offset, byteCount);
   }
-  void uploadBufferDataSlice(
-      BufferHandle handle, std::uint64_t offset,
-      std::span<const std::uint8_t> rangeBytes) override {
-    if (backend_)
-      backend_->uploadBufferDataSlice(handle, offset, rangeBytes);
+  void uploadBufferDataSlice(BufferHandle handle, std::uint64_t offset,
+                             std::span<const std::uint8_t> rangeBytes) override {
+    if (backend_) backend_->uploadBufferDataSlice(handle, offset, rangeBytes);
   }
-  bool uploadBufferDataRanges(
-      std::span<const BufferRangeUploadSpec> ranges,
-      std::span<const std::uint8_t> data) override {
-    if (backend_)
-      return backend_->uploadBufferDataRanges(ranges, data);
+  bool uploadBufferDataRanges(std::span<const BufferRangeUploadSpec> ranges,
+                              std::span<const std::uint8_t> data) override {
+    if (backend_) return backend_->uploadBufferDataRanges(ranges, data);
     return true;
   }
-  void uploadTextureLevel(TextureHandle handle, std::uint32_t level,
-                          std::uint32_t w, std::uint32_t h,
-                          std::uint32_t depth, std::uint32_t pitch,
-                          std::uint32_t slicePitch,
-                          std::span<const std::uint8_t> bytes) override {
+  void uploadTextureLevel(TextureHandle handle, std::uint32_t level, std::uint32_t w,
+                          std::uint32_t h, std::uint32_t depth, std::uint32_t pitch,
+                          std::uint32_t slicePitch, std::span<const std::uint8_t> bytes) override {
     if (backend_)
-      backend_->uploadTextureLevel(handle, level, w, h, depth, pitch,
-                                   slicePitch, bytes);
+      backend_->uploadTextureLevel(handle, level, w, h, depth, pitch, slicePitch, bytes);
   }
   bool supportsManagedTextureMirrorRelease() const noexcept override {
     return backend_ && backend_->supportsManagedTextureMirrorRelease();
   }
-  bool readbackManagedTextureLevel(TextureHandle handle, std::uint32_t level,
-                                   std::uint32_t w, std::uint32_t h,
-                                   std::uint32_t depth, std::uint32_t pitch,
-                                   std::uint32_t slicePitch,
-                                   std::span<std::uint8_t> dst) override {
-    return backend_ && backend_->readbackManagedTextureLevel(
-        handle, level, w, h, depth, pitch, slicePitch, dst);
+  bool readbackManagedTextureLevel(TextureHandle handle, std::uint32_t level, std::uint32_t w,
+                                   std::uint32_t h, std::uint32_t depth, std::uint32_t pitch,
+                                   std::uint32_t slicePitch, std::span<std::uint8_t> dst) override {
+    return backend_ && backend_->readbackManagedTextureLevel(handle, level, w, h, depth, pitch,
+                                                             slicePitch, dst);
   }
-  void submitDrawRun(CanonicalDrawState state,
-                     const DrawUniformPayload &uniforms,
+  void submitDrawRun(CanonicalDrawState state, const DrawUniformPayload& uniforms,
                      std::span<const DrawParam> draws,
                      std::span<const DrawParamPayloadView> payloads) override {
     if (!backend_) {
@@ -170,52 +140,41 @@ public:
     }
     backend_->submitDrawRun(std::move(state), uniforms, draws, payloads);
   }
-  void submitClear(const ClearDesc &desc) override {
-    if (backend_)
-      backend_->submitClear(desc);
+  void submitClear(const ClearDesc& desc) override {
+    if (backend_) backend_->submitClear(desc);
   }
-  void submitSurfaceCopy(const SurfaceCopyDesc &desc) override {
-    if (backend_)
-      backend_->submitSurfaceCopy(desc);
+  void submitSurfaceCopy(const SurfaceCopyDesc& desc) override {
+    if (backend_) backend_->submitSurfaceCopy(desc);
   }
-  void submitStretchRect(const StretchRectDesc &desc) override {
-    if (backend_)
-      backend_->submitStretchRect(desc);
+  void submitStretchRect(const StretchRectDesc& desc) override {
+    if (backend_) backend_->submitStretchRect(desc);
   }
-  void submitReadback(const ReadbackDesc &desc) override {
-    if (backend_)
-      backend_->submitReadback(desc);
+  void submitReadback(const ReadbackDesc& desc) override {
+    if (backend_) backend_->submitReadback(desc);
   }
-  void submitColorFill(const ColorFillDesc &desc) override {
-    if (backend_)
-      backend_->submitColorFill(desc);
+  void submitColorFill(const ColorFillDesc& desc) override {
+    if (backend_) backend_->submitColorFill(desc);
   }
-  void submitDepthResolve(const DepthResolveDesc &desc) override {
-    if (backend_)
-      backend_->submitDepthResolve(desc);
+  void submitDepthResolve(const DepthResolveDesc& desc) override {
+    if (backend_) backend_->submitDepthResolve(desc);
   }
   HResult generateTextureMipSublevels(TextureHandle handle) override {
-    if (backend_)
-      backend_->submitGenerateMipmaps(GenerateMipmapsDesc{.texture = handle});
+    if (backend_) backend_->submitGenerateMipmaps(GenerateMipmapsDesc{.texture = handle});
     return D3D_OK;
   }
-  void submitGenerateMipmaps(const GenerateMipmapsDesc &desc) override {
-    if (backend_)
-      backend_->submitGenerateMipmaps(desc);
+  void submitGenerateMipmaps(const GenerateMipmapsDesc& desc) override {
+    if (backend_) backend_->submitGenerateMipmaps(desc);
   }
-  void present(const SwapDesc &desc) override {
-    if (backend_)
-      backend_->present(desc);
+  void present(const SwapDesc& desc) override {
+    if (backend_) backend_->present(desc);
   }
   void flush() override {
-    if (backend_)
-      backend_->flush();
+    if (backend_) backend_->flush();
   }
-  HResult waitForVBlank(const SwapDesc &desc) override {
+  HResult waitForVBlank(const SwapDesc& desc) override {
     return backend_ ? backend_->waitForVBlank(desc) : HResult{0};
   }
-  bool readbackSurface(const ReadbackDesc &desc,
-                       ReadbackPixels &pixels) override {
+  bool readbackSurface(const ReadbackDesc& desc, ReadbackPixels& pixels) override {
     return backend_ && backend_->readbackSurface(desc, pixels);
   }
 
@@ -225,12 +184,11 @@ private:
   std::shared_ptr<BackendDevice> backend_;
 };
 
-} // namespace
+}  // namespace
 
 // Exposed for com.cpp's backward-compat Direct3DCreate9/Ex overloads.
-std::shared_ptr<dxmt9::Device>
-makeStubDxmt9Device(BackendLimits limits,
-                    std::shared_ptr<BackendDevice> backend) {
+std::shared_ptr<dxmt9::Device> makeStubDxmt9Device(BackendLimits limits,
+                                                   std::shared_ptr<BackendDevice> backend) {
   if (!backend) {
     backend = std::make_shared<NullBackendDevice>();
   }
@@ -256,11 +214,10 @@ std::shared_ptr<dxmt9::Device> bootstrapDeviceForTests(BackendLimits limits) {
   return makeStubDxmt9Device(limits, std::make_shared<NullBackendDevice>());
 }
 
-} // namespace
+}  // namespace
 
 Factory::Factory(std::shared_ptr<dxmt9::Device> device)
-    : device_(std::move(device)),
-      limits_(device_ ? device_->limits() : BackendLimits{}) {
+    : device_(std::move(device)), limits_(device_ ? device_->limits() : BackendLimits{}) {
   AdapterInfo adapter;
   adapter.ordinal = 0;
   adapter.name = getenvString("DXMT_ADAPTER_NAME");
@@ -276,20 +233,18 @@ Factory::Factory(std::shared_ptr<dxmt9::Device> device)
 
 Factory::Factory(BackendLimits limits, std::shared_ptr<BackendDevice> backend)
     : Factory(makeStubDxmt9Device(
-          limits, backend ? std::move(backend)
-                          : std::make_shared<NullBackendDevice>())) {}
+          limits, backend ? std::move(backend) : std::make_shared<NullBackendDevice>())) {}
 
-Factory::Factory(BackendLimits limits)
-    : Factory(bootstrapDeviceForTests(limits)) {}
+Factory::Factory(BackendLimits limits) : Factory(bootstrapDeviceForTests(limits)) {}
 
-const AdapterInfo &Factory::adapter(size_t index) const {
+const AdapterInfo& Factory::adapter(size_t index) const {
   if (index >= adapters_.size()) {
     throw std::out_of_range("adapter index out of range");
   }
   return adapters_[index];
 }
 
-const DeviceCaps &Factory::caps(size_t index) const {
+const DeviceCaps& Factory::caps(size_t index) const {
   if (index >= adapterCaps_.size()) {
     throw std::out_of_range("caps index out of range");
   }
@@ -308,8 +263,8 @@ namespace {
 constexpr u64 kFnvOffsetBasis = 14695981039346656037ull;
 constexpr u64 kFnvPrime = 1099511628211ull;
 
-u64 fnv1a64(u64 seed, const void *data, std::size_t bytes) {
-  const auto *p = static_cast<const u8 *>(data);
+u64 fnv1a64(u64 seed, const void* data, std::size_t bytes) {
+  const auto* p = static_cast<const u8*>(data);
   for (std::size_t i = 0; i < bytes; ++i) {
     seed ^= static_cast<u64>(p[i]);
     seed *= kFnvPrime;
@@ -322,7 +277,7 @@ u64 fnv1a64(u64 seed, const void *data, std::size_t bytes) {
 // the high and low halves of the GUID do not collide for adapters
 // that differ only in description length.
 std::array<u8, 16> makeAdapterDeviceIdentifier(u32 vendorId, u32 deviceId,
-                                               const std::string &description) {
+                                               const std::string& description) {
   u64 lo = kFnvOffsetBasis;
   lo = fnv1a64(lo, &vendorId, sizeof(vendorId));
   lo = fnv1a64(lo, &deviceId, sizeof(deviceId));
@@ -346,10 +301,10 @@ std::array<u8, 16> makeAdapterDeviceIdentifier(u32 vendorId, u32 deviceId,
   return bytes;
 }
 
-} // namespace
+}  // namespace
 
 AdapterIdentifier Factory::getAdapterIdentifier(size_t index) const {
-  const auto &info = adapter(index);
+  const auto& info = adapter(index);
   AdapterIdentifier identifier;
   identifier.description = info.name;
   identifier.deviceName = "\\\\.\\DISPLAY1";
@@ -358,25 +313,22 @@ AdapterIdentifier Factory::getAdapterIdentifier(size_t index) const {
     identifier.driver = "nvd3dum.dll";
   }
   identifier.driverVersion = info.registryId;
-  identifier.vendorId =
-      parseEnvU32Auto("DXMT_ADAPTER_VENDOR_ID").value_or(0x10deu);
-  identifier.deviceId =
-      parseEnvU32Auto("DXMT_ADAPTER_DEVICE_ID").value_or(0x0041u);
+  identifier.vendorId = parseEnvU32Auto("DXMT_ADAPTER_VENDOR_ID").value_or(0x10deu);
+  identifier.deviceId = parseEnvU32Auto("DXMT_ADAPTER_DEVICE_ID").value_or(0x0041u);
   identifier.subSysId = 0;
   identifier.revision = 0;
   identifier.monitor = info.displayId;
   // gap.md §C.9: derive a byte-stable per-adapter GUID so apps that
   // use D3DADAPTER_IDENTIFIER9::DeviceIdentifier as an installation
   // fingerprint do not see the all-zero GUID and refuse to launch.
-  identifier.deviceIdentifier = makeAdapterDeviceIdentifier(
-      identifier.vendorId, identifier.deviceId, identifier.description);
+  identifier.deviceIdentifier =
+      makeAdapterDeviceIdentifier(identifier.vendorId, identifier.deviceId, identifier.description);
   // Apple Silicon GPUs are not WHQL-certified; D3D9 spec permits 0.
   identifier.whqlLevel = 0;
   return identifier;
 }
 
-std::vector<DisplayMode> Factory::enumAdapterModes(size_t index,
-                                                   Format format) const {
+std::vector<DisplayMode> Factory::enumAdapterModes(size_t index, Format format) const {
   if (index >= adapters_.size()) {
     return {};
   }
@@ -391,9 +343,8 @@ u32 Factory::getAdapterMonitor(size_t index) const {
   return adapter(index).displayId;
 }
 
-HRESULT Factory::checkDeviceType(size_t adapterIndex, DeviceType deviceType,
-                                 Format adapterFormat, Format backBufferFormat,
-                                 bool windowed) const {
+HRESULT Factory::checkDeviceType(size_t adapterIndex, DeviceType deviceType, Format adapterFormat,
+                                 Format backBufferFormat, bool windowed) const {
   if (adapterIndex >= adapters_.size()) {
     return D3DERR_INVALIDCALL;
   }
@@ -401,13 +352,11 @@ HRESULT Factory::checkDeviceType(size_t adapterIndex, DeviceType deviceType,
     return D3DERR_NOTAVAILABLE;
   }
   if (windowed) {
-    if (!isDisplayModeFormat(adapterFormat) ||
-        !isDisplayModeFormat(backBufferFormat)) {
+    if (!isDisplayModeFormat(adapterFormat) || !isDisplayModeFormat(backBufferFormat)) {
       return D3DERR_NOTAVAILABLE;
     }
   } else {
-    if (!isDisplayModeFormat(adapterFormat) ||
-        !isDisplayModeFormat(backBufferFormat)) {
+    if (!isDisplayModeFormat(adapterFormat) || !isDisplayModeFormat(backBufferFormat)) {
       return D3DERR_NOTAVAILABLE;
     }
     if (adapterFormat != backBufferFormat) {
@@ -424,13 +373,11 @@ HRESULT Factory::checkDeviceType(size_t adapterIndex, DeviceType deviceType,
   return D3D_OK;
 }
 
-HRESULT Factory::checkDeviceFormat(size_t adapterIndex, Format format,
-                                   u32 usage) const {
+HRESULT Factory::checkDeviceFormat(size_t adapterIndex, Format format, u32 usage) const {
   if (adapterIndex >= adapters_.size()) {
     return D3DERR_INVALIDCALL;
   }
-  return formatSupportsUsage(format, usage, limits_) ? D3D_OK
-                                                     : D3DERR_NOTAVAILABLE;
+  return formatSupportsUsage(format, usage, limits_) ? D3D_OK : D3DERR_NOTAVAILABLE;
 }
 
 HRESULT Factory::checkDeviceMultiSampleType(size_t adapterIndex, Format format,
@@ -445,14 +392,14 @@ HRESULT Factory::checkDeviceMultiSampleType(size_t adapterIndex, Format format,
 
   const auto supportsCount = [this](u32 count) {
     switch (count) {
-    case 2:
-      return limits_.supportsSampleCount2;
-    case 4:
-      return limits_.supportsSampleCount4;
-    case 8:
-      return limits_.supportsSampleCount8;
-    default:
-      return false;
+      case 2:
+        return limits_.supportsSampleCount2;
+      case 4:
+        return limits_.supportsSampleCount4;
+      case 8:
+        return limits_.supportsSampleCount8;
+      default:
+        return false;
     }
   };
 
@@ -467,8 +414,7 @@ HRESULT Factory::checkDeviceMultiSampleType(size_t adapterIndex, Format format,
   return D3D_OK;
 }
 
-std::shared_ptr<Device> Factory::createDevice(size_t adapterIndex,
-                                              const PresentParameters &params,
+std::shared_ptr<Device> Factory::createDevice(size_t adapterIndex, const PresentParameters& params,
                                               u32 behaviorFlags) {
   if (validatePresentParameters(params, false) != D3D_OK) {
     return {};
@@ -476,54 +422,45 @@ std::shared_ptr<Device> Factory::createDevice(size_t adapterIndex,
   return createDeviceValidated(adapterIndex, params, behaviorFlags, false);
 }
 
-std::shared_ptr<Device>
-Factory::createDeviceEx(size_t adapterIndex, const PresentParameters &params,
-                        const DisplayModeEx *fullscreenMode,
-                        u32 behaviorFlags) {
+std::shared_ptr<Device> Factory::createDeviceEx(size_t adapterIndex,
+                                                const PresentParameters& params,
+                                                const DisplayModeEx* fullscreenMode,
+                                                u32 behaviorFlags) {
   if (const auto hr = validatePresentParameters(params, true); hr != D3D_OK) {
     return {};
   }
-  if (const auto hr = validateFullscreenModeRelation(params, fullscreenMode);
-      hr != D3D_OK) {
+  if (const auto hr = validateFullscreenModeRelation(params, fullscreenMode); hr != D3D_OK) {
     return {};
   }
-  return createDeviceValidated(adapterIndex,
-                               applyFullscreenMode(params, fullscreenMode),
+  return createDeviceValidated(adapterIndex, applyFullscreenMode(params, fullscreenMode),
                                behaviorFlags, true);
 }
 
-std::shared_ptr<Device>
-Factory::createDeviceValidated(size_t adapterIndex,
-                               const PresentParameters &params,
-                               u32 behaviorFlags, bool extendedDevice) {
+std::shared_ptr<Device> Factory::createDeviceValidated(size_t adapterIndex,
+                                                       const PresentParameters& params,
+                                                       u32 behaviorFlags, bool extendedDevice) {
   if (adapterIndex >= adapters_.size()) {
     return {};
   }
-  const auto &adapterInfo = adapters_[adapterIndex];
+  const auto& adapterInfo = adapters_[adapterIndex];
   const auto normalized = normalizePresentParameters(adapterInfo, params);
-  const auto fullscreenAdapterFormat = normalized.windowed
-                                           ? adapterInfo.displayMode.format
-                                           : normalized.backBufferFormat;
+  const auto fullscreenAdapterFormat =
+      normalized.windowed ? adapterInfo.displayMode.format : normalized.backBufferFormat;
   if (checkDeviceType(adapterIndex, DeviceType::Hal, fullscreenAdapterFormat,
-                      normalized.backBufferFormat,
-                      normalized.windowed) != D3D_OK) {
+                      normalized.backBufferFormat, normalized.windowed) != D3D_OK) {
     return {};
   }
   if (!normalized.windowed) {
-    const auto modes =
-        enumAdapterModes(adapterIndex, normalized.backBufferFormat);
-    const auto match =
-        std::find_if(modes.begin(), modes.end(), [&](const DisplayMode &mode) {
-          return mode.width == normalized.backBufferWidth &&
-                 mode.height == normalized.backBufferHeight;
-        });
+    const auto modes = enumAdapterModes(adapterIndex, normalized.backBufferFormat);
+    const auto match = std::find_if(modes.begin(), modes.end(), [&](const DisplayMode& mode) {
+      return mode.width == normalized.backBufferWidth && mode.height == normalized.backBufferHeight;
+    });
     if (match == modes.end()) {
       return {};
     }
   }
-  auto device = std::shared_ptr<Device>(new Device(adapterInfo, limits_,
-                                                   normalized, behaviorFlags,
-                                                   device_, extendedDevice));
+  auto device = std::shared_ptr<Device>(
+      new Device(adapterInfo, limits_, normalized, behaviorFlags, device_, extendedDevice));
   device->initializeDefaultSwapChain();
   if (device_) {
     std::weak_ptr<Device> weak = device;
@@ -542,4 +479,4 @@ Factory::createDeviceValidated(size_t adapterIndex,
   return device;
 }
 
-} // namespace dxmt9::core
+}  // namespace dxmt9::core

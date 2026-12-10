@@ -15,11 +15,10 @@ enum class TextureUploadStageOutcome : std::uint8_t {
 
 // Matches Pool's flattened cube-face/mip bounds without multiplying a
 // potentially overflowing mip count. This does not decode or retarget a mip.
-constexpr bool textureUploadSubresourceValid(core::TextureType type,
-    std::uint32_t levels, std::uint32_t subresource) noexcept {
+constexpr bool textureUploadSubresourceValid(core::TextureType type, std::uint32_t levels,
+                                             std::uint32_t subresource) noexcept {
   const auto mipLevels = levels ? levels : 1u;
-  return type == core::TextureType::Cube
-      ? subresource / mipLevels < 6u : subresource < mipLevels;
+  return type == core::TextureType::Cube ? subresource / mipLevels < 6u : subresource < mipLevels;
 }
 
 struct TextureUploadStageFacts {
@@ -39,11 +38,11 @@ struct TextureUploadStageFacts {
 // equivalence, or GPU completion; those remain separate admission/oracles.
 constexpr TextureUploadStageOutcome textureUploadStageOutcome(
     TextureUploadStageFacts facts) noexcept {
-  if (!facts.destinationPresent || !facts.physicalBackingPresent ||
-      !facts.subresourceValid) return TextureUploadStageOutcome::Failed;
+  if (!facts.destinationPresent || !facts.physicalBackingPresent || !facts.subresourceValid)
+    return TextureUploadStageOutcome::Failed;
   if (!facts.sourceNonempty) {
     return facts.stagingProduced ? TextureUploadStageOutcome::Failed
-                                : TextureUploadStageOutcome::NoUpload;
+                                 : TextureUploadStageOutcome::NoUpload;
   }
   if (facts.stagingProduced) {
     return facts.stagingRequired ? TextureUploadStageOutcome::DeferredStaging
@@ -53,4 +52,4 @@ constexpr TextureUploadStageOutcome textureUploadStageOutcome(
                                : TextureUploadStageOutcome::ImmediateShared;
 }
 
-} // namespace dxmt9::resources
+}  // namespace dxmt9::resources

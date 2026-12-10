@@ -27,8 +27,7 @@ void testDepthStencilKeyDisablesDepthCompare() {
   key = dxmt9::state::makeDepthStencilKey(FlatDrawStateView{.hot = &hot});
   check(key.depthEnable, "ZENABLE=1 enables depth");
   check(key.depthWrite, "ZENABLE=1 keeps depth writes");
-  checkEq(key.depthFunc, static_cast<u32>(CompareFunc::LessEqual),
-          "ZENABLE=1 preserves ZFUNC");
+  checkEq(key.depthFunc, static_cast<u32>(CompareFunc::LessEqual), "ZENABLE=1 preserves ZFUNC");
 }
 
 void testFfpKeys() {
@@ -62,30 +61,27 @@ void testFfpKeys() {
   checkEq(vertexKey.lightType[0], static_cast<u32>(LightType::Point), "vertex key light type");
   checkEq(vertexKey.texCoordGen[0], 4u, "vertex key texcoord");
   checkEq(vertexKey.texTransformFlags[0], 7u, "vertex key transform flags");
-  check(!vertexKey.indexedVertexBlend,
-        "vertex blend does not imply indexed vertex blending");
+  check(!vertexKey.indexedVertexBlend, "vertex blend does not imply indexed vertex blending");
   check(vertexKey.hash != 0, "vertex key hash");
 
   auto indexedBlendState = state;
   indexedBlendState.renderStates[RS_INDEXED_VERTEX_BLEND_ENABLE] = 1;
   const auto indexedBlendKey = makeFfpVertexKey(indexedBlendState);
-  check(indexedBlendKey.indexedVertexBlend,
-        "indexed vertex blend follows render state 167");
-  check(indexedBlendKey != vertexKey,
-        "indexed vertex blend participates in FFP vertex key");
+  check(indexedBlendKey.indexedVertexBlend, "indexed vertex blend follows render state 167");
+  check(indexedBlendKey != vertexKey, "indexed vertex blend participates in FFP vertex key");
 
   auto infiniteViewerState = state;
   infiniteViewerState.renderStates[RS_LOCAL_VIEWER] = 0u;
   const auto infiniteViewerKey = makeFfpVertexKey(infiniteViewerState);
-  check(!infiniteViewerKey.localViewer,
-        "vertex key preserves LOCALVIEWER=false");
-  check(infiniteViewerKey != vertexKey,
-        "LOCALVIEWER participates in FFP vertex key");
+  check(!infiniteViewerKey.localViewer, "vertex key preserves LOCALVIEWER=false");
+  check(infiniteViewerKey != vertexKey, "LOCALVIEWER participates in FFP vertex key");
 
   const auto pixelKey = makeFfpPixelKey(state);
   check(pixelKey.alphaTestEnable, "pixel key alpha test");
-  checkEq(pixelKey.alphaTestFunc, static_cast<u32>(CompareFunc::GreaterEqual), "pixel key alpha func");
-  checkEq(pixelKey.stages[0].colorOp, static_cast<u32>(TextureOp::SelectArg1), "pixel key color op");
+  checkEq(pixelKey.alphaTestFunc, static_cast<u32>(CompareFunc::GreaterEqual),
+          "pixel key alpha func");
+  checkEq(pixelKey.stages[0].colorOp, static_cast<u32>(TextureOp::SelectArg1),
+          "pixel key color op");
   checkEq(pixelKey.stages[0].alphaOp, static_cast<u32>(TextureOp::Modulate), "pixel key alpha op");
   checkEq(pixelKey.stages[0].texCoordIndex, 4u, "pixel key texcoord");
   check(pixelKey.hash != 0, "pixel key hash");
@@ -168,8 +164,7 @@ void testVisualDerivedFfpCoverage() {
   FfpVertexKey generatedTexcoordKey{};
   generatedTexcoordKey.texCoordGen[0] = 0x00010000u;
   auto generatedContext = dxmt9::drawshader::makeShaderSourceContext(generatedTexcoordDesc);
-  const auto normalSource =
-      dxmt9::ffp::makeFfpVertexSource(generatedTexcoordKey, generatedContext);
+  const auto normalSource = dxmt9::ffp::makeFfpVertexSource(generatedTexcoordKey, generatedContext);
   checkContains(normalSource, "dxmt9_load_f32x3(stream0, base + 12u)",
                 "generated normal source loads FVF normal");
   checkContains(normalSource, "float4(dxmt9_lightingNormal, 1.0f)",
@@ -180,16 +175,14 @@ void testVisualDerivedFfpCoverage() {
   checkContains(reflectionSource, "reflect(-dxmt9_eye0, dxmt9_lightingNormal)",
                 "generated reflection source uses the effective camera-space normal");
   generatedTexcoordKey.texCoordGen[0] = 0x00040000u;
-  const auto sphereSource =
-      dxmt9::ffp::makeFfpVertexSource(generatedTexcoordKey, generatedContext);
+  const auto sphereSource = dxmt9::ffp::makeFfpVertexSource(generatedTexcoordKey, generatedContext);
   checkContains(sphereSource, "float2(dxmt9_reflect0.x / dxmt9_sphereM0 + 0.5f",
                 "generated sphere-map source emits sphere-map coordinates");
 
   // behavioral oracle: Wine visual.c:fixed_function_decl_test
   DrawDesc declDefaultDesc{};
   declDefaultDesc.vertexDecl.elements = {
-      VertexElement{0, 0, dxmt9::ffp::kD3DDeclTypeFloat4, 0,
-                    dxmt9::ffp::kD3DDeclUsagePositionT, 0},
+      VertexElement{0, 0, dxmt9::ffp::kD3DDeclTypeFloat4, 0, dxmt9::ffp::kD3DDeclUsagePositionT, 0},
   };
   declDefaultDesc.vertexDecl.streams[0].stride = 16;
   const auto declDefaultLayout =
@@ -205,19 +198,16 @@ void testVisualDerivedFfpCoverage() {
   // FfpVsConsts), clamped by [POINTSIZE_MIN, POINTSIZE_MAX]. Pre-transformed
   // verts have no view-space distance, so POINTSCALE attenuation is a no-op
   // here even when enabled.
-  checkContains(declDefaultSource,
-                "float dxmt9_pointSize = ffpVs.pointSize;",
+  checkContains(declDefaultSource, "float dxmt9_pointSize = ffpVs.pointSize;",
                 "missing PSIZE on pre-transformed verts reads from FfpVsConsts");
   checkContains(declDefaultSource,
                 "out.pointSize = clamp(dxmt9_pointSize, ffpVs.pointSizeMin, ffpVs.pointSizeMax);",
                 "pre-transformed pointSize is clamped by min/max uniforms");
   check(declDefaultSource.find("out.position.xy += ffpVs.halfPixelFixup") == std::string::npos,
         "pre-transformed POSITIONT does not apply transformed half-pixel fixup");
-  checkContains(declDefaultSource,
-                "float2 screenPosition = inPosition.xy + float2(0.5f);",
+  checkContains(declDefaultSource, "float2 screenPosition = inPosition.xy + float2(0.5f);",
                 "POSITIONT maps integral D3D9 pixel centers to Metal half centers");
-  checkContains(declDefaultSource,
-                "((screenPosition.x - ffpVs.viewportOrigin.x) / viewportSize.x)",
+  checkContains(declDefaultSource, "((screenPosition.x - ffpVs.viewportOrigin.x) / viewportSize.x)",
                 "POSITIONT applies the center offset before X normalization");
   checkContains(declDefaultSource,
                 "1.0f - ((screenPosition.y - ffpVs.viewportOrigin.y) / viewportSize.y)",
@@ -227,15 +217,17 @@ void testVisualDerivedFfpCoverage() {
   DeviceState texopState;
   texopState.reset();
   texopState.textureStageStates[0][TSS_COLOR_OP] = static_cast<u32>(TextureOp::Add);
-  texopState.textureStageStates[0][TSS_COLOR_ARG1] = 6u; // D3DTA_CONSTANT
+  texopState.textureStageStates[0][TSS_COLOR_ARG1] = 6u;  // D3DTA_CONSTANT
   texopState.textureStageStates[0][TSS_ALPHA_OP] = static_cast<u32>(TextureOp::Modulate);
   texopState.textureStageStates[0][TSS_CONSTANT] = 0x80402010u;
   texopState.textureStageStates[0][TSS_TEXCOORD_INDEX] = 4;
   texopState.textureStageStates[0][TSS_TEXTURE_TRANSFORM_FLAGS] = 7;
   const auto texopPixelKey = makeFfpPixelKey(texopState);
-  checkEq(texopPixelKey.stages[0].colorOp, static_cast<u32>(TextureOp::Add), "texop visual color op");
+  checkEq(texopPixelKey.stages[0].colorOp, static_cast<u32>(TextureOp::Add),
+          "texop visual color op");
   checkEq(texopPixelKey.stages[0].colorArg1, 6u, "texop visual D3DTA_CONSTANT arg");
-  checkEq(texopPixelKey.stages[0].alphaOp, static_cast<u32>(TextureOp::Modulate), "texop visual alpha op");
+  checkEq(texopPixelKey.stages[0].alphaOp, static_cast<u32>(TextureOp::Modulate),
+          "texop visual alpha op");
   checkEq(texopPixelKey.stages[0].texCoordIndex, 4u, "texop visual texcoord");
   WinemetalShaderCompileRequest texopRequest{};
   texopRequest.kind = WinemetalShaderKind_FfpPixel;
@@ -275,10 +267,8 @@ void testVisualDerivedFfpCoverage() {
 void testPointAndSpotLightingMslContract() {
   DrawDesc desc{};
   desc.vertexDecl.elements = {
-      VertexElement{0, 0, dxmt9::ffp::kD3DDeclTypeFloat3, 0,
-                    dxmt9::ffp::kD3DDeclUsagePosition, 0},
-      VertexElement{0, 12, dxmt9::ffp::kD3DDeclTypeFloat3, 0,
-                    dxmt9::ffp::kD3DDeclUsageNormal, 0},
+      VertexElement{0, 0, dxmt9::ffp::kD3DDeclTypeFloat3, 0, dxmt9::ffp::kD3DDeclUsagePosition, 0},
+      VertexElement{0, 12, dxmt9::ffp::kD3DDeclTypeFloat3, 0, dxmt9::ffp::kD3DDeclUsageNormal, 0},
   };
   desc.vertexDecl.streams[0].stride = 24;
 
@@ -301,17 +291,14 @@ void testPointAndSpotLightingMslContract() {
   pointKey.lightingEnabled = true;
   pointKey.lightEnabled[0] = true;
   pointKey.lightType[0] = static_cast<u32>(LightType::Point);
-  const auto pointSource = dxmt9::ffp::makeFfpVertexSource(
-      pointKey, dxmt9::drawshader::makeShaderSourceContext(desc));
-  checkContains(pointSource,
-                "ffpVs.lightPosition[0].xyz - dxmt9_cameraPosition.xyz",
+  const auto pointSource =
+      dxmt9::ffp::makeFfpVertexSource(pointKey, dxmt9::drawshader::makeShaderSourceContext(desc));
+  checkContains(pointSource, "ffpVs.lightPosition[0].xyz - dxmt9_cameraPosition.xyz",
                 "point source forms L = lightPos - vertexPos");
-  checkContains(pointSource, "ffpVs.lightAttenuation[0].x",
-                "point source reads attenuation A0");
+  checkContains(pointSource, "ffpVs.lightAttenuation[0].x", "point source reads attenuation A0");
   checkContains(pointSource, "ffpVs.lightAttenuation[0].y * dxmt9_lightDist0",
                 "point source applies A1 * d");
-  checkContains(pointSource,
-                "ffpVs.lightAttenuation[0].z * dxmt9_lightDist0 * dxmt9_lightDist0",
+  checkContains(pointSource, "ffpVs.lightAttenuation[0].z * dxmt9_lightDist0 * dxmt9_lightDist0",
                 "point source applies A2 * d^2");
   checkContains(pointSource, "ffpVs.lightPosition[0].w",
                 "point source reads Range from lightPosition.w");
@@ -323,17 +310,15 @@ void testPointAndSpotLightingMslContract() {
   spotKey.lightingEnabled = true;
   spotKey.lightEnabled[0] = true;
   spotKey.lightType[0] = static_cast<u32>(LightType::Spot);
-  const auto spotSource = dxmt9::ffp::makeFfpVertexSource(
-      spotKey, dxmt9::drawshader::makeShaderSourceContext(desc));
-  checkContains(spotSource,
-                "ffpVs.lightPosition[0].xyz - dxmt9_cameraPosition.xyz",
+  const auto spotSource =
+      dxmt9::ffp::makeFfpVertexSource(spotKey, dxmt9::drawshader::makeShaderSourceContext(desc));
+  checkContains(spotSource, "ffpVs.lightPosition[0].xyz - dxmt9_cameraPosition.xyz",
                 "spot source forms L = lightPos - vertexPos");
   checkContains(spotSource, "ffpVs.lightSpotCone[0].x",
                 "spot source reads cos(theta/2) inner cosine");
   checkContains(spotSource, "ffpVs.lightSpotCone[0].y",
                 "spot source reads cos(phi/2) outer cosine");
-  checkContains(spotSource, "ffpVs.lightAttenuation[0].w",
-                "spot source reads falloff");
+  checkContains(spotSource, "ffpVs.lightAttenuation[0].w", "spot source reads falloff");
   checkContains(spotSource, "-ffpVs.lightDirection[0].xyz",
                 "spot source reuses lightDirection as spot axis");
 
@@ -347,26 +332,22 @@ void testPointAndSpotLightingMslContract() {
   mixedKey.lightType[1] = static_cast<u32>(LightType::Spot);
   mixedKey.lightEnabled[2] = true;
   mixedKey.lightType[2] = static_cast<u32>(LightType::Directional);
-  const auto mixedSource = dxmt9::ffp::makeFfpVertexSource(
-      mixedKey, dxmt9::drawshader::makeShaderSourceContext(desc));
+  const auto mixedSource =
+      dxmt9::ffp::makeFfpVertexSource(mixedKey, dxmt9::drawshader::makeShaderSourceContext(desc));
   checkContains(mixedSource, "ffpVs.lightAttenuation[0]",
                 "mixed source emits Point attenuation for slot 0");
-  checkContains(mixedSource, "ffpVs.lightSpotCone[1]",
-                "mixed source emits Spot cone for slot 1");
+  checkContains(mixedSource, "ffpVs.lightSpotCone[1]", "mixed source emits Spot cone for slot 1");
   checkContains(mixedSource, "-ffpVs.lightDirection[2].xyz",
                 "mixed source emits Directional ladder for slot 2");
 }
 
 void testFfpVertexCoordinateAndLightingContracts() {
   DrawDesc xyzDesc{};
-  xyzDesc.vertexDecl.fvf =
-      dxmt9::ffp::kFvfXyz | dxmt9::ffp::kFvfNormal;
-  const auto xyzContext =
-      dxmt9::drawshader::makeShaderSourceContext(xyzDesc);
+  xyzDesc.vertexDecl.fvf = dxmt9::ffp::kFvfXyz | dxmt9::ffp::kFvfNormal;
+  const auto xyzContext = dxmt9::drawshader::makeShaderSourceContext(xyzDesc);
 
   FfpVertexKey baselineKey{};
-  const auto xyzSource =
-      dxmt9::ffp::makeFfpVertexSource(baselineKey, xyzContext);
+  const auto xyzSource = dxmt9::ffp::makeFfpVertexSource(baselineKey, xyzContext);
   checkNotContains(xyzSource, "identityWvp",
                    "ordinary XYZ never guesses identity-WVP screen space");
   checkNotContains(xyzSource, "pixelSpacePosition",
@@ -379,10 +360,8 @@ void testFfpVertexCoordinateAndLightingContracts() {
   DrawDesc positionTDesc{};
   positionTDesc.vertexDecl.fvf = dxmt9::ffp::kFvfXyzrhw;
   const auto positionTSource = dxmt9::ffp::makeFfpVertexSource(
-      baselineKey,
-      dxmt9::drawshader::makeShaderSourceContext(positionTDesc));
-  checkContains(positionTSource,
-                "float2 ndc = float2(((screenPosition.x - ffpVs.viewportOrigin.x)",
+      baselineKey, dxmt9::drawshader::makeShaderSourceContext(positionTDesc));
+  checkContains(positionTSource, "float2 ndc = float2(((screenPosition.x - ffpVs.viewportOrigin.x)",
                 "POSITIONT remains the explicit screen-space path");
 
   FfpVertexKey lightingKey{};
@@ -390,55 +369,42 @@ void testFfpVertexCoordinateAndLightingContracts() {
   lightingKey.specularEnabled = true;
   lightingKey.lightEnabled[0] = true;
   lightingKey.lightType[0] = static_cast<u32>(LightType::Directional);
-  const auto rawNormalSource =
-      dxmt9::ffp::makeFfpVertexSource(lightingKey, xyzContext);
-  checkContains(rawNormalSource,
-                "float3 dxmt9_lightingNormal = dxmt9_cameraNormal;",
+  const auto rawNormalSource = dxmt9::ffp::makeFfpVertexSource(lightingKey, xyzContext);
+  checkContains(rawNormalSource, "float3 dxmt9_lightingNormal = dxmt9_cameraNormal;",
                 "NORMALIZENORMALS=false preserves transformed normal length");
-  checkContains(rawNormalSource,
-                "float3 dxmt9_eyeVec = -dxmt9_cameraPosition.xyz;",
+  checkContains(rawNormalSource, "float3 dxmt9_eyeVec = -dxmt9_cameraPosition.xyz;",
                 "LOCALVIEWER=true uses the per-vertex eye vector");
 
   auto normalizedKey = lightingKey;
   normalizedKey.normalizeNormals = true;
-  const auto normalizedSource =
-      dxmt9::ffp::makeFfpVertexSource(normalizedKey, xyzContext);
-  checkContains(normalizedSource,
-                "float3 dxmt9_lightingNormal = dxmt9_cameraUnitNormal;",
+  const auto normalizedSource = dxmt9::ffp::makeFfpVertexSource(normalizedKey, xyzContext);
+  checkContains(normalizedSource, "float3 dxmt9_lightingNormal = dxmt9_cameraUnitNormal;",
                 "NORMALIZENORMALS=true normalizes the transformed normal");
 
   auto infiniteViewerKey = lightingKey;
   infiniteViewerKey.localViewer = false;
-  const auto infiniteViewerSource =
-      dxmt9::ffp::makeFfpVertexSource(infiniteViewerKey, xyzContext);
-  checkContains(infiniteViewerSource,
-                "float3 dxmt9_eyeVec = float3(0.0f, 0.0f, -1.0f);",
+  const auto infiniteViewerSource = dxmt9::ffp::makeFfpVertexSource(infiniteViewerKey, xyzContext);
+  checkContains(infiniteViewerSource, "float3 dxmt9_eyeVec = float3(0.0f, 0.0f, -1.0f);",
                 "LOCALVIEWER=false uses the infinite-viewer vector");
-  checkNotContains(infiniteViewerSource,
-                   "float3 dxmt9_eyeVec = -dxmt9_cameraPosition.xyz;",
+  checkNotContains(infiniteViewerSource, "float3 dxmt9_eyeVec = -dxmt9_cameraPosition.xyz;",
                    "LOCALVIEWER=false does not use camera position");
 
   auto reflectionKey = lightingKey;
   reflectionKey.specularEnabled = false;
   reflectionKey.texCoordGen[0] = 0x00030000u;
-  const auto localReflectionSource =
-      dxmt9::ffp::makeFfpVertexSource(reflectionKey, xyzContext);
-  checkContains(localReflectionSource,
-                "float3 dxmt9_eye0 = normalize(-dxmt9_cameraPosition.xyz);",
+  const auto localReflectionSource = dxmt9::ffp::makeFfpVertexSource(reflectionKey, xyzContext);
+  checkContains(localReflectionSource, "float3 dxmt9_eye0 = normalize(-dxmt9_cameraPosition.xyz);",
                 "LOCALVIEWER=true reflection uses vertex-to-eye direction");
   reflectionKey.localViewer = false;
   const auto orthogonalReflectionSource =
       dxmt9::ffp::makeFfpVertexSource(reflectionKey, xyzContext);
-  checkContains(orthogonalReflectionSource,
-                "float3 dxmt9_eye0 = float3(0.0f, 0.0f, 1.0f);",
+  checkContains(orthogonalReflectionSource, "float3 dxmt9_eye0 = float3(0.0f, 0.0f, 1.0f);",
                 "LOCALVIEWER=false reflection uses the infinite viewpoint");
-  checkNotContains(orthogonalReflectionSource,
-                   "normalize(-dxmt9_cameraPosition.xyz)",
+  checkNotContains(orthogonalReflectionSource, "normalize(-dxmt9_cameraPosition.xyz)",
                    "LOCALVIEWER=false reflection is camera-position independent");
 
   DrawDesc blendDesc{};
-  blendDesc.vertexDecl.fvf =
-      dxmt9::ffp::kFvfXyzB2 | dxmt9::ffp::kFvfNormal;
+  blendDesc.vertexDecl.fvf = dxmt9::ffp::kFvfXyzB2 | dxmt9::ffp::kFvfNormal;
   FfpVertexKey blendKey{};
   blendKey.vertexBlend = 2u;
   const auto blendSource = dxmt9::ffp::makeFfpVertexSource(
@@ -447,8 +413,7 @@ void testFfpVertexCoordinateAndLightingContracts() {
                 "vertex blend transforms camera-space positions per matrix");
   checkContains(blendSource, "ffpVs.ffpBlendNormalMatrix[blendMatrix0]",
                 "vertex blend transforms normals per matrix");
-  checkContains(blendSource,
-                "dxmt9_cameraPosition = blendedCameraPosition;",
+  checkContains(blendSource, "dxmt9_cameraPosition = blendedCameraPosition;",
                 "vertex blend feeds lighting and fog camera position");
   checkContains(blendSource, "dxmt9_cameraNormal = blendedCameraNormal;",
                 "vertex blend feeds lighting and generated texcoord normal");
@@ -498,8 +463,7 @@ void testInactiveLightingKeyFieldsDoNotChangeVertexSource() {
   directional.lightingEnabled = true;
   directional.lightEnabled[0] = true;
   directional.lightType[0] = static_cast<u32>(LightType::Directional);
-  const auto directionalSource =
-      dxmt9::ffp::makeFfpVertexSource(directional, context);
+  const auto directionalSource = dxmt9::ffp::makeFfpVertexSource(directional, context);
 
   auto point = directional;
   point.lightType[0] = static_cast<u32>(LightType::Point);
@@ -510,14 +474,12 @@ void testInactiveLightingKeyFieldsDoNotChangeVertexSource() {
   movedLight.lightEnabled[0] = false;
   movedLight.lightEnabled[1] = true;
   movedLight.lightType[1] = static_cast<u32>(LightType::Directional);
-  check(dxmt9::ffp::makeFfpVertexSource(movedLight, context) !=
-            directionalSource,
+  check(dxmt9::ffp::makeFfpVertexSource(movedLight, context) != directionalSource,
         "active light enable mask placement changes FFP VS source");
 
   auto vertexDiffuseMaterial = directional;
   vertexDiffuseMaterial.colorMaterialMode[2] = 1u;
-  check(dxmt9::ffp::makeFfpVertexSource(vertexDiffuseMaterial, context) !=
-            directionalSource,
+  check(dxmt9::ffp::makeFfpVertexSource(vertexDiffuseMaterial, context) != directionalSource,
         "active color-material selector changes FFP VS source");
 }
 
@@ -525,13 +487,11 @@ void testFixedFunctionDeclarationMissingInputsEmitD3DDefaults() {
   // behavioral oracle: Wine visual.c:fixed_function_decl_test
   DrawDesc desc{};
   desc.vertexDecl.elements = {
-      VertexElement{0, 0, dxmt9::ffp::kD3DDeclTypeFloat3, 0,
-                    dxmt9::ffp::kD3DDeclUsagePosition, 0},
+      VertexElement{0, 0, dxmt9::ffp::kD3DDeclTypeFloat3, 0, dxmt9::ffp::kD3DDeclUsagePosition, 0},
   };
   desc.vertexDecl.streams[0].stride = 12;
 
-  const auto layout =
-      dxmt9::ffp::decodeFixedFunctionVertexLayout(desc.vertexDecl);
+  const auto layout = dxmt9::ffp::decodeFixedFunctionVertexLayout(desc.vertexDecl);
   check(layout.has_value(), "position-only FFP declaration decodes");
   check(!layout->preTransformed, "position-only declaration is untransformed");
   check(!layout->hasNormal, "missing NORMAL is recorded");
@@ -542,25 +502,21 @@ void testFixedFunctionDeclarationMissingInputsEmitD3DDefaults() {
 
   FfpVertexKey key{};
   key.texCoordGen[0] = 0u;
-  const auto source = dxmt9::ffp::makeFfpVertexSource(
-      key, dxmt9::drawshader::makeShaderSourceContext(desc));
+  const auto source =
+      dxmt9::ffp::makeFfpVertexSource(key, dxmt9::drawshader::makeShaderSourceContext(desc));
   checkContains(source, "float3 inNormal = float3(0.0f);",
                 "missing NORMAL produces zero D3D9 lighting dot products");
-  checkContains(source,
-                "dxmt9_cameraNormal / dxmt9_cameraNormalLength : float3(0.0f);",
+  checkContains(source, "dxmt9_cameraNormal / dxmt9_cameraNormalLength : float3(0.0f);",
                 "zero or missing NORMAL stays zero when normalization is enabled");
-  checkContains(source, "out.color = float4(1.0);",
-                "missing COLOR0 defaults to white diffuse");
+  checkContains(source, "out.color = float4(1.0);", "missing COLOR0 defaults to white diffuse");
   checkContains(source, "out.secondaryColor = float4(0.0);",
                 "missing COLOR1 defaults to black specular");
-  checkContains(source,
-                "float4 dxmt9_texcoord0 = float4(0.0f, 0.0f, 1.0f, 1.0f);",
+  checkContains(source, "float4 dxmt9_texcoord0 = float4(0.0f, 0.0f, 1.0f, 1.0f);",
                 "missing TEXCOORD0 defaults to D3D xyz/w payload");
   // P1-4: missing PSIZE -> RS_POINTSIZE uniform (default 1.0). For
   // untransformed verts, POINTSCALE attenuation gates on key.pointScaleEnable,
   // which is false in this baseline key.
-  checkContains(source,
-                "float dxmt9_pointSize = ffpVs.pointSize;",
+  checkContains(source, "float dxmt9_pointSize = ffpVs.pointSize;",
                 "missing PSIZE on untransformed verts reads from FfpVsConsts");
   checkContains(source,
                 "out.pointSize = clamp(dxmt9_pointSize, ffpVs.pointSizeMin, ffpVs.pointSizeMax);",
@@ -588,12 +544,14 @@ void testVisualPortCoverage() {
   auto device = factory.createDevice(0, params);
   check(device != nullptr, "visual sanity device");
   auto backBuffer = device->swapChain()->backBuffer();
-  auto probeSurface = device->createSurface({32, 32, Format::A8R8G8B8, Pool::Scratch, 0, false, false});
+  auto probeSurface =
+      device->createSurface({32, 32, Format::A8R8G8B8, Pool::Scratch, 0, false, false});
   check(backBuffer != nullptr && probeSurface != nullptr, "visual sanity surfaces");
   ClearDesc clear{};
   clear.clearColor = true;
   clear.color = {0.0f, 0.0f, 0.0f, 1.0f};
-  clear.colorAttachments[0] = {backBuffer->handle(), backBuffer->level(), backBuffer->multiSampleCount()};
+  clear.colorAttachments[0] = {backBuffer->handle(), backBuffer->level(),
+                               backBuffer->multiSampleCount()};
   checkEq(device->clear(clear), D3D_OK, "visual sanity clear");
   checkEq(device->getRenderTargetData(backBuffer, probeSurface), D3D_OK, "visual sanity readback");
   auto region = probeSurface->lockRect(nullptr, 0);
@@ -607,9 +565,10 @@ void testVisualPortCoverage() {
   DeviceState alphaState;
   alphaState.reset();
   alphaState.renderStates[RS_ALPHA_TEST_ENABLE] = 1;
-  const std::array<CompareFunc, 8> alphaFuncs{
-      CompareFunc::Never,        CompareFunc::Less,      CompareFunc::Equal,       CompareFunc::LessEqual,
-      CompareFunc::Greater,      CompareFunc::NotEqual,  CompareFunc::GreaterEqual, CompareFunc::Always};
+  const std::array<CompareFunc, 8> alphaFuncs{CompareFunc::Never,        CompareFunc::Less,
+                                              CompareFunc::Equal,        CompareFunc::LessEqual,
+                                              CompareFunc::Greater,      CompareFunc::NotEqual,
+                                              CompareFunc::GreaterEqual, CompareFunc::Always};
   u64 alphaHash = 0;
   for (size_t i = 0; i < alphaFuncs.size(); ++i) {
     alphaState.renderStates[RS_ALPHA_FUNC] = static_cast<u32>(alphaFuncs[i]);
@@ -642,11 +601,13 @@ void testVisualPortCoverage() {
   DeviceState texbemState;
   texbemState.reset();
   texbemState.textureStageStates[0][TSS_COLOR_OP] = static_cast<u32>(TextureOp::BumpEnvMap);
-  texbemState.textureStageStates[0][TSS_ALPHA_OP] = static_cast<u32>(TextureOp::BumpEnvMapLuminance);
+  texbemState.textureStageStates[0][TSS_ALPHA_OP] =
+      static_cast<u32>(TextureOp::BumpEnvMapLuminance);
   texbemState.textureStageStates[0][TSS_TEXCOORD_INDEX] = 1;
   const auto texbemKey = makeFfpPixelKey(texbemState);
   checkEq(texbemKey.stages[0].colorOp, static_cast<u32>(TextureOp::BumpEnvMap), "texbem color op");
-  checkEq(texbemKey.stages[0].alphaOp, static_cast<u32>(TextureOp::BumpEnvMapLuminance), "texbem alpha op");
+  checkEq(texbemKey.stages[0].alphaOp, static_cast<u32>(TextureOp::BumpEnvMapLuminance),
+          "texbem alpha op");
   checkEq(texbemKey.stages[0].texCoordIndex, 1u, "texbem texcoord");
   check(texbemKey.hash != 0, "texbem hash");
 

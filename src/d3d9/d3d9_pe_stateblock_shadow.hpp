@@ -9,14 +9,14 @@
 // They preserve the exact interface subobject pointer used by the public D3D9
 // call and make a cross-kind IUnknown reinterpret_cast unrepresentable.
 struct D3D9PeRetainStateBlockRef {
-  template<typename Ref>
+  template <typename Ref>
   void operator()(Ref value) const noexcept {
     if (auto* object = value.raw()) object->AddRef();
   }
 };
 
 struct D3D9PeReleaseStateBlockRef {
-  template<typename Ref>
+  template <typename Ref>
   void operator()(Ref value) const noexcept {
     if (auto* object = value.raw()) object->Release();
   }
@@ -30,44 +30,34 @@ inline constexpr D3D9PeReleaseStateBlockRef d3d9PeReleaseStateBlockRef{};
 // references to tracked declarations/categories and releases them on
 // destruction or overwrite.
 class D3D9StateBlockShadow {
- private:
+private:
   FixedStateTable<kPeRenderStateSlots> renderStates_{};
-  FixedStateMatrix<kPeTextureStageSlots, kPeTextureStageStateSlots>
-      textureStageStates_{};
+  FixedStateMatrix<kPeTextureStageSlots, kPeTextureStageStateSlots> textureStageStates_{};
   FixedStateMatrix<kPeSamplerSlots, kPeSamplerStateSlots> samplerStates_{};
   FixedTransformTable transforms_{};
   StateBlockRecorded categories_{};
   PeStateBlockConstRecorded constants_{};
   bool hasVdecl_ = false;
-  IDirect3DVertexDeclaration9 *vdecl_ = nullptr;
+  IDirect3DVertexDeclaration9* vdecl_ = nullptr;
   bool initialized_ = false;
 
- public:
+public:
   class Writer {
-   public:
+  public:
     RenderStateTableView renderStates() noexcept {
       return RenderStateTableView(shadow_.renderStates_);
     }
-    TssTableView textureStageStates() noexcept {
-      return TssTableView(shadow_.textureStageStates_);
-    }
+    TssTableView textureStageStates() noexcept { return TssTableView(shadow_.textureStageStates_); }
     SamplerStateTableView samplerStates() noexcept {
       return SamplerStateTableView(shadow_.samplerStates_);
     }
     TypedTransformTableView transforms() noexcept {
       return TypedTransformTableView(shadow_.transforms_);
     }
-    StateBlockRecorded::Writer categories() noexcept {
-      return shadow_.categories_.writer();
-    }
-    PeStateBlockConstRecorded& constants() noexcept {
-      return shadow_.constants_;
-    }
-    void setInitialized(bool initialized) noexcept {
-      shadow_.initialized_ = initialized;
-    }
-    void replaceVdecl(bool tracked,
-                      IDirect3DVertexDeclaration9 *value) noexcept {
+    StateBlockRecorded::Writer categories() noexcept { return shadow_.categories_.writer(); }
+    PeStateBlockConstRecorded& constants() noexcept { return shadow_.constants_; }
+    void setInitialized(bool initialized) noexcept { shadow_.initialized_ = initialized; }
+    void replaceVdecl(bool tracked, IDirect3DVertexDeclaration9* value) noexcept {
       shadow_.releaseSavedVdecl();
       shadow_.hasVdecl_ = tracked && value != nullptr;
       if (tracked && value) {
@@ -80,14 +70,14 @@ class D3D9StateBlockShadow {
       shadow_.hasVdecl_ = false;
     }
 
-   private:
+  private:
     explicit Writer(D3D9StateBlockShadow& shadow) noexcept : shadow_(shadow) {}
     D3D9StateBlockShadow& shadow_;
     friend class D3D9StateBlockShadow;
   };
 
   class Snapshot {
-   public:
+  public:
     ConstRenderStateTableView renderStates() const noexcept {
       return ConstRenderStateTableView(shadow_.renderStates_);
     }
@@ -100,21 +90,14 @@ class D3D9StateBlockShadow {
     ConstTypedTransformTableView transforms() const noexcept {
       return ConstTypedTransformTableView(shadow_.transforms_);
     }
-    const StateBlockRecorded& categories() const noexcept {
-      return shadow_.categories_.snapshot();
-    }
-    const PeStateBlockConstRecorded& constants() const noexcept {
-      return shadow_.constants_;
-    }
+    const StateBlockRecorded& categories() const noexcept { return shadow_.categories_.snapshot(); }
+    const PeStateBlockConstRecorded& constants() const noexcept { return shadow_.constants_; }
     bool initialized() const noexcept { return shadow_.initialized_; }
     bool hasVdecl() const noexcept { return shadow_.hasVdecl_; }
-    IDirect3DVertexDeclaration9 *vdecl() const noexcept {
-      return shadow_.vdecl_;
-    }
+    IDirect3DVertexDeclaration9* vdecl() const noexcept { return shadow_.vdecl_; }
 
-   private:
-    explicit Snapshot(const D3D9StateBlockShadow& shadow) noexcept
-        : shadow_(shadow) {}
+  private:
+    explicit Snapshot(const D3D9StateBlockShadow& shadow) noexcept : shadow_(shadow) {}
     const D3D9StateBlockShadow& shadow_;
     friend class D3D9StateBlockShadow;
   };
@@ -141,9 +124,7 @@ class D3D9StateBlockShadow {
     addCategoryRefs();
     return *this;
   }
-  D3D9StateBlockShadow(D3D9StateBlockShadow&& other) noexcept {
-    *this = std::move(other);
-  }
+  D3D9StateBlockShadow(D3D9StateBlockShadow&& other) noexcept { *this = std::move(other); }
   D3D9StateBlockShadow& operator=(D3D9StateBlockShadow&& other) noexcept {
     if (this == &other) return *this;
     releaseSavedVdecl();
@@ -175,10 +156,8 @@ class D3D9StateBlockShadow {
   }
   void clearCategoriesOwned() noexcept { releaseCategoryRefs(); }
 
- private:
-  void addCategoryRefs() noexcept {
-    categories_.forEachOwnedComRef(d3d9PeRetainStateBlockRef);
-  }
+private:
+  void addCategoryRefs() noexcept { categories_.forEachOwnedComRef(d3d9PeRetainStateBlockRef); }
   void releaseCategoryRefs() noexcept {
     categories_.forEachOwnedComRef(d3d9PeReleaseStateBlockRef);
     categories_.writer().clear();

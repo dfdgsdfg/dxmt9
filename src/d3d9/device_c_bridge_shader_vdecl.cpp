@@ -1,14 +1,15 @@
 #include "device_c_provider_api.hpp"
 #include "device_c_direct_queue.hpp"
 
-#define DXMT9_TERMINAL_OR_RETURN(owner)                                 \
-  do {                                                                  \
-    if (dxmt9::d3d9::directQueueTerminal(owner)) {                            \
-      return dxmt9::d3d9::DirectQueueFailure{};                         \
-    }                                                                   \
+#define DXMT9_TERMINAL_OR_RETURN(owner)            \
+  do {                                             \
+    if (dxmt9::d3d9::directQueueTerminal(owner)) { \
+      return dxmt9::d3d9::DirectQueueFailure{};    \
+    }                                              \
   } while (false)
 
-extern "C" D9CShader* dxmt9c_device_create_vertex_shader(D9CDevice* arg0, const uint32_t* bytecode) {
+extern "C" D9CShader* dxmt9c_device_create_vertex_shader(D9CDevice* arg0,
+                                                         const uint32_t* bytecode) {
   DXMT9_TERMINAL_OR_RETURN(arg0);
   return dxmt9p_device_create_vertex_shader(arg0, bytecode);
 }
@@ -18,7 +19,8 @@ extern "C" D9CShader* dxmt9c_device_create_pixel_shader(D9CDevice* arg0, const u
   return dxmt9p_device_create_pixel_shader(arg0, bytecode);
 }
 
-extern "C" D9CVertexDecl* dxmt9c_device_create_vertex_declaration(D9CDevice* arg0, const D9CVertexElement* arg1) {
+extern "C" D9CVertexDecl* dxmt9c_device_create_vertex_declaration(D9CDevice* arg0,
+                                                                  const D9CVertexElement* arg1) {
   DXMT9_TERMINAL_OR_RETURN(arg0);
   return dxmt9p_device_create_vertex_declaration(arg0, arg1);
 }
@@ -33,8 +35,7 @@ extern "C" uint32_t dxmt9c_shader_release(D9CShader* arg0) {
   return dxmt9p_shader_release(arg0);
 }
 
-extern "C" int32_t dxmt9c_shader_get_wire_identity(
-    D9CShader* arg0, D9CWireObjectIdentity* out) {
+extern "C" int32_t dxmt9c_shader_get_wire_identity(D9CShader* arg0, D9CWireObjectIdentity* out) {
   DXMT9_TERMINAL_OR_RETURN(arg0);
   return dxmt9p_shader_get_wire_identity(arg0, out);
 }
@@ -52,13 +53,13 @@ extern "C" uint32_t dxmt9c_vdecl_release(D9CVertexDecl* arg0) {
   return dxmt9p_vdecl_release(arg0);
 }
 
-extern "C" int32_t dxmt9c_vdecl_get_wire_identity(
-    D9CVertexDecl* arg0, D9CWireObjectIdentity* out) {
+extern "C" int32_t dxmt9c_vdecl_get_wire_identity(D9CVertexDecl* arg0, D9CWireObjectIdentity* out) {
   DXMT9_TERMINAL_OR_RETURN(arg0);
   return dxmt9p_vdecl_get_wire_identity(arg0, out);
 }
 
-extern "C" int32_t dxmt9c_vdecl_get_declaration(D9CVertexDecl* arg0, D9CVertexElement* out, uint32_t* count) {
+extern "C" int32_t dxmt9c_vdecl_get_declaration(D9CVertexDecl* arg0, D9CVertexElement* out,
+                                                uint32_t* count) {
   DXMT9_TERMINAL_OR_RETURN(arg0);
   return dxmt9p_vdecl_get_declaration(arg0, out, count);
 }

@@ -58,8 +58,7 @@ struct GammaRampMirror {
 
 static_assert(sizeof(GammaRampMirror) == 3u * 256u * sizeof(uint16_t),
               "D3DGAMMARAMP-mirror must be 1536 bytes (3 * 256 * WORD)");
-static_assert(sizeof(GammaRampMirror) == 1536u,
-              "D3DGAMMARAMP-mirror absolute size pin");
+static_assert(sizeof(GammaRampMirror) == 1536u, "D3DGAMMARAMP-mirror absolute size pin");
 static_assert(sizeof(dxmt9::core::GammaRamp) == sizeof(GammaRampMirror),
               "core::GammaRamp must match D3DGAMMARAMP byte layout");
 static_assert(offsetof(dxmt9::core::GammaRamp, green) == 256u * sizeof(uint16_t),
@@ -91,15 +90,13 @@ dxmt9::core::GammaRamp makeCoreIdentity() {
 
 // Mirror of D3D9DeviceImpl::SetGammaRamp / GetGammaRamp shadow logic —
 // byte-copy on non-null, no-op on null, swapChain / flags unused.
-void deviceSetGammaRamp(GammaRampMirror& shadow,
-                        uint32_t /*swapChain*/, uint32_t /*flags*/,
+void deviceSetGammaRamp(GammaRampMirror& shadow, uint32_t /*swapChain*/, uint32_t /*flags*/,
                         const GammaRampMirror* ramp) {
   if (!ramp) return;
   std::memcpy(&shadow, ramp, sizeof(GammaRampMirror));
 }
 
-void deviceGetGammaRamp(const GammaRampMirror& shadow,
-                        uint32_t /*swapChain*/,
+void deviceGetGammaRamp(const GammaRampMirror& shadow, uint32_t /*swapChain*/,
                         GammaRampMirror* out) {
   if (!out) return;
   std::memcpy(out, &shadow, sizeof(GammaRampMirror));
@@ -132,16 +129,15 @@ void testFreshDeviceReturnsIdentityRamp() {
   std::memset(&out, 0xCD, sizeof(out));
   deviceGetGammaRamp(shadow, 0u, &out);
   const GammaRampMirror expected = identityRamp();
-  check(rampsEqual(out, expected),
-        "fresh device GetGammaRamp returns the identity ramp (i << 8)");
-  checkEq(static_cast<uint32_t>(out.red[0]),    0u,     "identity red[0]");
-  checkEq(static_cast<uint32_t>(out.red[1]),    256u,   "identity red[1]");
-  checkEq(static_cast<uint32_t>(out.red[128]),  32768u, "identity red[128]");
-  checkEq(static_cast<uint32_t>(out.red[255]),  65280u, "identity red[255]");
-  checkEq(static_cast<uint32_t>(out.green[0]),    0u,     "identity green[0]");
-  checkEq(static_cast<uint32_t>(out.green[255]),  65280u, "identity green[255]");
-  checkEq(static_cast<uint32_t>(out.blue[0]),    0u,     "identity blue[0]");
-  checkEq(static_cast<uint32_t>(out.blue[255]),  65280u, "identity blue[255]");
+  check(rampsEqual(out, expected), "fresh device GetGammaRamp returns the identity ramp (i << 8)");
+  checkEq(static_cast<uint32_t>(out.red[0]), 0u, "identity red[0]");
+  checkEq(static_cast<uint32_t>(out.red[1]), 256u, "identity red[1]");
+  checkEq(static_cast<uint32_t>(out.red[128]), 32768u, "identity red[128]");
+  checkEq(static_cast<uint32_t>(out.red[255]), 65280u, "identity red[255]");
+  checkEq(static_cast<uint32_t>(out.green[0]), 0u, "identity green[0]");
+  checkEq(static_cast<uint32_t>(out.green[255]), 65280u, "identity green[255]");
+  checkEq(static_cast<uint32_t>(out.blue[0]), 0u, "identity blue[0]");
+  checkEq(static_cast<uint32_t>(out.blue[255]), 65280u, "identity blue[255]");
 }
 
 void testSetGetRoundTripIsByteEqual() {
@@ -158,12 +154,10 @@ void testSetGetRoundTripIsByteEqual() {
   GammaRampMirror out{};
   std::memset(&out, 0xAB, sizeof(out));
   deviceGetGammaRamp(shadow, 0u, &out);
-  check(rampsEqual(out, input),
-        "Set->Get round-trip is byte-equal for a non-identity ramp");
-  checkEq(static_cast<uint32_t>(out.red[0]),   65280u, "round-trip red[0]");
-  checkEq(static_cast<uint32_t>(out.red[255]), 0u,     "round-trip red[255]");
-  checkEq(static_cast<uint32_t>(out.blue[200]), 0xFFFFu,
-          "round-trip blue[200] clipped to max");
+  check(rampsEqual(out, input), "Set->Get round-trip is byte-equal for a non-identity ramp");
+  checkEq(static_cast<uint32_t>(out.red[0]), 65280u, "round-trip red[0]");
+  checkEq(static_cast<uint32_t>(out.red[255]), 0u, "round-trip red[255]");
+  checkEq(static_cast<uint32_t>(out.blue[200]), 0xFFFFu, "round-trip blue[200] clipped to max");
   checkEq(static_cast<uint32_t>(out.blue[64]), static_cast<uint32_t>(64u << 8),
           "round-trip blue[64] identity below clip");
 }
@@ -172,29 +166,25 @@ void testNonZeroSwapChainShareSameShadow() {
   GammaRampMirror shadow = identityRamp();
   GammaRampMirror custom{};
   for (uint32_t i = 0; i < 256u; ++i) {
-    custom.red[i]   = static_cast<uint16_t>(0x1100u + i);
+    custom.red[i] = static_cast<uint16_t>(0x1100u + i);
     custom.green[i] = static_cast<uint16_t>(0x2200u + i);
-    custom.blue[i]  = static_cast<uint16_t>(0x3300u + i);
+    custom.blue[i] = static_cast<uint16_t>(0x3300u + i);
   }
   deviceSetGammaRamp(shadow, 5u, 0u, &custom);
   GammaRampMirror read0{};
   GammaRampMirror read5{};
   deviceGetGammaRamp(shadow, 0u, &read0);
   deviceGetGammaRamp(shadow, 5u, &read5);
-  check(rampsEqual(read0, custom),
-        "SetGammaRamp(sc=5) updates the shared device-wide shadow");
-  check(rampsEqual(read5, custom),
-        "GetGammaRamp(sc=5) reads the same shadow as sc=0");
-  check(rampsEqual(read0, read5),
-        "sc=0 and sc=5 reads are identical (no per-sc fan-out)");
+  check(rampsEqual(read0, custom), "SetGammaRamp(sc=5) updates the shared device-wide shadow");
+  check(rampsEqual(read5, custom), "GetGammaRamp(sc=5) reads the same shadow as sc=0");
+  check(rampsEqual(read0, read5), "sc=0 and sc=5 reads are identical (no per-sc fan-out)");
 }
 
 void testNullRampSetIsNoOp() {
   GammaRampMirror shadow = identityRamp();
   const GammaRampMirror baseline = shadow;
   deviceSetGammaRamp(shadow, 0u, 0u, nullptr);
-  check(rampsEqual(shadow, baseline),
-        "SetGammaRamp(nullptr) leaves the shadow at its prior value");
+  check(rampsEqual(shadow, baseline), "SetGammaRamp(nullptr) leaves the shadow at its prior value");
   deviceGetGammaRamp(shadow, 0u, nullptr);
   check(rampsEqual(shadow, baseline),
         "GetGammaRamp(nullptr) is a no-op (shadow is the source of truth)");
@@ -203,15 +193,15 @@ void testNullRampSetIsNoOp() {
 void testFlagsAreAcceptedAsOpaque() {
   GammaRampMirror input{};
   for (uint32_t i = 0; i < 256u; ++i) {
-    input.red[i]   = static_cast<uint16_t>(0xAA00u | (i & 0xFFu));
+    input.red[i] = static_cast<uint16_t>(0xAA00u | (i & 0xFFu));
     input.green[i] = static_cast<uint16_t>(0xBB00u | (i & 0xFFu));
-    input.blue[i]  = static_cast<uint16_t>(0xCC00u | (i & 0xFFu));
+    input.blue[i] = static_cast<uint16_t>(0xCC00u | (i & 0xFFu));
   }
-  GammaRampMirror shadow0    = identityRamp();
-  GammaRampMirror shadow1    = identityRamp();
+  GammaRampMirror shadow0 = identityRamp();
+  GammaRampMirror shadow1 = identityRamp();
   GammaRampMirror shadowJunk = identityRamp();
-  deviceSetGammaRamp(shadow0,    0u, 0u,         &input);
-  deviceSetGammaRamp(shadow1,    0u, 1u,         &input);
+  deviceSetGammaRamp(shadow0, 0u, 0u, &input);
+  deviceSetGammaRamp(shadow1, 0u, 1u, &input);
   deviceSetGammaRamp(shadowJunk, 0u, 0xDEADBEEFu, &input);
   check(rampsEqual(shadow0, shadow1),
         "D3DSGR_NO_CALIBRATION vs D3DSGR_CALIBRATE produce the same shadow");
@@ -232,14 +222,11 @@ void testCoreGammaRampPodMatchesPeShape() {
   dxmt9::core::GammaRamp coreShape{};
   std::memcpy(&coreShape, &peShape, sizeof(coreShape));
   for (uint32_t i = 0; i < 256u; ++i) {
-    checkEq(static_cast<uint32_t>(coreShape.red[i]),
-            static_cast<uint32_t>(peShape.red[i]),
+    checkEq(static_cast<uint32_t>(coreShape.red[i]), static_cast<uint32_t>(peShape.red[i]),
             "core::GammaRamp.red byte-matches PE shape");
-    checkEq(static_cast<uint32_t>(coreShape.green[i]),
-            static_cast<uint32_t>(peShape.green[i]),
+    checkEq(static_cast<uint32_t>(coreShape.green[i]), static_cast<uint32_t>(peShape.green[i]),
             "core::GammaRamp.green byte-matches PE shape");
-    checkEq(static_cast<uint32_t>(coreShape.blue[i]),
-            static_cast<uint32_t>(peShape.blue[i]),
+    checkEq(static_cast<uint32_t>(coreShape.blue[i]), static_cast<uint32_t>(peShape.blue[i]),
             "core::GammaRamp.blue byte-matches PE shape");
   }
 }
@@ -254,15 +241,13 @@ void testIdentityComputationRecognizesIdentity() {
 
   // The identity-seeded ramp recomputes to identity.
   const dxmt9::core::GammaRamp ident = makeCoreIdentity();
-  check(computeIdentity(ident),
-        "identity ramp recomputes to identity");
+  check(computeIdentity(ident), "identity ramp recomputes to identity");
 
   // Single-entry perturbation flips identity off — exactly the case
   // SetGammaRamp must catch.
   dxmt9::core::GammaRamp tweaked = makeCoreIdentity();
   tweaked.green[42] = static_cast<uint16_t>(tweaked.green[42] - 1);
-  check(!computeIdentity(tweaked),
-        "single-entry perturbation flips identity false");
+  check(!computeIdentity(tweaked), "single-entry perturbation flips identity false");
 }
 
 void testSwapDescCarriesGammaShape() {
@@ -300,27 +285,20 @@ void testGammaApplyFragmentSourceIsDeterministic() {
   // the apply produce wrong pixels for the case that needs it the most.
   using std::string_view;
   const string_view text{a};
-  checkContains(text, "ushort red[256]",
-                "gamma-apply FS declares red[256]");
-  checkContains(text, "ushort green[256]",
-                "gamma-apply FS declares green[256]");
-  checkContains(text, "ushort blue[256]",
-                "gamma-apply FS declares blue[256]");
-  checkContains(text, "[[buffer(0)]]",
-                "gamma-apply FS binds the LUT uniform at buffer(0)");
-  checkContains(text, "tex0.sample",
-                "gamma-apply FS samples the source backbuffer");
+  checkContains(text, "ushort red[256]", "gamma-apply FS declares red[256]");
+  checkContains(text, "ushort green[256]", "gamma-apply FS declares green[256]");
+  checkContains(text, "ushort blue[256]", "gamma-apply FS declares blue[256]");
+  checkContains(text, "[[buffer(0)]]", "gamma-apply FS binds the LUT uniform at buffer(0)");
+  checkContains(text, "tex0.sample", "gamma-apply FS samples the source backbuffer");
 
   // Opaque-alpha variant must clamp alpha to 1 — matches the existing
   // textured-blit opaque variant for X8R8G8B8 / X8B8G8R8 swap chains.
   const auto opaque = dxmt9::shaders::makeGammaApplyFragmentSource(0xBEEFu, true);
-  checkContains(opaque, "mapped.a = 1.0;",
-                "opaque variant clamps alpha to 1.0");
+  checkContains(opaque, "mapped.a = 1.0;", "opaque variant clamps alpha to 1.0");
   const auto alpha = dxmt9::shaders::makeGammaApplyFragmentSource(0xBEEFu, false);
   checkContains(alpha, "mapped.a = color.a;",
                 "alpha-preserving variant passes through source alpha");
-  check(opaque != alpha,
-        "opaque and alpha-preserving variants are distinct sources");
+  check(opaque != alpha, "opaque and alpha-preserving variants are distinct sources");
 }
 
 }  // namespace

@@ -16,15 +16,13 @@ void check(bool condition, std::string_view message) {
   if (!condition) throw TestFailure(std::string(message));
 }
 
-dxmt9::query::ReplayReceiptState expected(
-    std::uint64_t captured, std::uint64_t admitted,
-    std::uint64_t replayed, bool terminal) {
+dxmt9::query::ReplayReceiptState expected(std::uint64_t captured, std::uint64_t admitted,
+                                          std::uint64_t replayed, bool terminal) {
   // Independent reference relation: terminal/invalid frontier has priority,
   // then same-admission identity, then completion of the fixed prefix.
   if (terminal || captured > admitted || replayed > admitted)
     return dxmt9::query::ReplayReceiptState::Failed;
-  if (captured != admitted)
-    return dxmt9::query::ReplayReceiptState::Superseded;
+  if (captured != admitted) return dxmt9::query::ReplayReceiptState::Superseded;
   return replayed >= captured ? dxmt9::query::ReplayReceiptState::Ready
                               : dxmt9::query::ReplayReceiptState::Pending;
 }
@@ -36,8 +34,8 @@ void exhaustivePredicateTable() {
     for (std::uint64_t admitted = 0; admitted <= 3; ++admitted) {
       for (std::uint64_t replayed = 0; replayed <= 3; ++replayed) {
         for (bool terminal : {false, true}) {
-          const auto actual = dxmt9::query::classifyReplayReceipt(
-              captured, admitted, replayed, terminal);
+          const auto actual =
+              dxmt9::query::classifyReplayReceipt(captured, admitted, replayed, terminal);
           check(actual == expected(captured, admitted, replayed, terminal),
                 "query replay receipt predicate drifted");
           ++cases;
@@ -47,23 +45,17 @@ void exhaustivePredicateTable() {
   }
   check(cases == 128u, "query replay receipt table did not exhaust domain");
 
-  check(dxmt9::query::classifyReplayReceipt(2, 1, 0, false) ==
-            ReplayReceiptState::Failed,
+  check(dxmt9::query::classifyReplayReceipt(2, 1, 0, false) == ReplayReceiptState::Failed,
         "captured frontier is invalid before supersession");
-  check(dxmt9::query::classifyReplayReceipt(1, 2, 2, true) ==
-            ReplayReceiptState::Failed,
+  check(dxmt9::query::classifyReplayReceipt(1, 2, 2, true) == ReplayReceiptState::Failed,
         "terminal failure has priority over ready completion");
-  check(dxmt9::query::classifyReplayReceipt(1, 2, 3, false) ==
-            ReplayReceiptState::Failed,
+  check(dxmt9::query::classifyReplayReceipt(1, 2, 3, false) == ReplayReceiptState::Failed,
         "replayed frontier cannot outrun admission");
-  check(dxmt9::query::classifyReplayReceipt(2, 3, 0, false) ==
-            ReplayReceiptState::Superseded,
+  check(dxmt9::query::classifyReplayReceipt(2, 3, 0, false) == ReplayReceiptState::Superseded,
         "newer admission supersedes without extending the old wait");
-  check(dxmt9::query::classifyReplayReceipt(2, 2, 1, false) ==
-            ReplayReceiptState::Pending,
+  check(dxmt9::query::classifyReplayReceipt(2, 2, 1, false) == ReplayReceiptState::Pending,
         "fixed prefix remains pending before replay completion");
-  check(dxmt9::query::classifyReplayReceipt(2, 2, 2, false) ==
-            ReplayReceiptState::Ready,
+  check(dxmt9::query::classifyReplayReceipt(2, 2, 2, false) == ReplayReceiptState::Ready,
         "exact captured prefix is ready after replay completion");
 }
 

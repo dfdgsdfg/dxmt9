@@ -34,8 +34,9 @@ void testSharedUploadRingGpuVisibleAndWaterlineRetire() {
   D9CDevice* dev = dxmt9c_factory_create_device(fac, 0u, &pp, 0x40u, nullptr);
   require(dev != nullptr, "device creation succeeded");
   require(dev->sharedUploadRing != nullptr, "sharedUploadRing allocated");
-  require(dev->sharedUploadRing->metalBufferHandle != 0u,
-          "sharedUploadRing must be wrapped as GPU-visible Metal buffer via newBufferWithBytesNoCopy");
+  require(
+      dev->sharedUploadRing->metalBufferHandle != 0u,
+      "sharedUploadRing must be wrapped as GPU-visible Metal buffer via newBufferWithBytesNoCopy");
   require(dev->sharedUploadRing->metalGpuAddress != 0u,
           "sharedUploadRing must expose non-zero cached gpuAddress");
   require(dev->sharedUploadRing->dataBaseOffset == sizeof(D9CSharedUploadRingHeader),
@@ -43,17 +44,15 @@ void testSharedUploadRingGpuVisibleAndWaterlineRetire() {
 
   // Verify CPU write into sharedUploadRing->data is immediately visible through
   // the Metal buffer's contents pointer (zero-copy UMA alias).
-  id<MTLBuffer> mtlBuf =
-      (__bridge id<MTLBuffer>)(void*)static_cast<std::uintptr_t>(dev->sharedUploadRing->metalBufferHandle);
+  id<MTLBuffer> mtlBuf = (__bridge id<MTLBuffer>)(void*)static_cast<std::uintptr_t>(
+      dev->sharedUploadRing->metalBufferHandle);
   require(mtlBuf != nil, "Metal buffer handle valid");
   const auto* mtlBytes = static_cast<const std::uint8_t*>([mtlBuf contents]);
   require(mtlBytes != nullptr, "Metal buffer contents pointer non-null");
   const std::uint32_t sentinel = 0xDEADC0DEu;
   std::memcpy(dev->sharedUploadRing->data + 256u, &sentinel, sizeof(sentinel));
   std::uint32_t readBack = 0u;
-  std::memcpy(&readBack,
-              mtlBytes + dev->sharedUploadRing->dataBaseOffset + 256u,
-              sizeof(readBack));
+  std::memcpy(&readBack, mtlBytes + dev->sharedUploadRing->dataBaseOffset + 256u, sizeof(readBack));
   require(readBack == sentinel,
           "CPU write into sharedUploadRing->data must alias GPU MTLBuffer zero-copy");
 
@@ -63,8 +62,7 @@ void testSharedUploadRingGpuVisibleAndWaterlineRetire() {
   __atomic_store_n(&hdr->consumerOffset, 0u, __ATOMIC_RELEASE);
   dxmt9::direct_wire::ValidatedWireChunk chunk;
   dxmt9::direct_wire::DirectWireSlabPool slabPool(2u);
-  require(slabPool.tryAcquire(64u, chunk.slab) ==
-              dxmt9::direct_wire::SlabAcquireStatus::Acquired,
+  require(slabPool.tryAcquire(64u, chunk.slab) == dxmt9::direct_wire::SlabAcquireStatus::Acquired,
           "slab acquired");
   chunk.chunkSeqId = 7u;
   dxmt9::direct_wire::DirectInStreamUpload up{};
@@ -105,11 +103,10 @@ void testSinglePassConstantApplyMatchesExactDirtyMask() {
   Payload p{};
   p.range.startRegister = 4u;
   p.range.registerCount = 4u;
-  p.regs = {0, 0, 0, 0,  1, 2, 3, 4,  0, 0, 0, 0,  5, 6, 7, 8};
+  p.regs = {0, 0, 0, 0, 1, 2, 3, 4, 0, 0, 0, 0, 5, 6, 7, 8};
 
-  require(state.applyConstantRecord(
-              D9C_COMMAND_RECORD_SET_VS_CONST_F,
-              std::as_bytes(std::span<const Payload>(&p, 1u))),
+  require(state.applyConstantRecord(D9C_COMMAND_RECORD_SET_VS_CONST_F,
+                                    std::as_bytes(std::span<const Payload>(&p, 1u))),
           "applyConstantRecord succeeded");
   // Only registers 5 and 7 changed from initial 0; 4 and 6 stayed 0!
   const std::uint64_t expectedMask = (1ull << 5u) | (1ull << 7u);
@@ -121,9 +118,8 @@ void testSinglePassConstantApplyMatchesExactDirtyMask() {
   // Re-applying identical values must be a no-op (no dirty bit / no version bump).
   state.dirtyConstFloatMask = {};
   const auto prevVer = state.vsConstVersion;
-  require(state.applyConstantRecord(
-              D9C_COMMAND_RECORD_SET_VS_CONST_F,
-              std::as_bytes(std::span<const Payload>(&p, 1u))),
+  require(state.applyConstantRecord(D9C_COMMAND_RECORD_SET_VS_CONST_F,
+                                    std::as_bytes(std::span<const Payload>(&p, 1u))),
           "identical constant replay succeeded");
   require(state.vsConstVersion == prevVer && state.dirtyConstFloatMask[0][0] == 0ull,
           "identical constant replay must not bump version or dirty mask");

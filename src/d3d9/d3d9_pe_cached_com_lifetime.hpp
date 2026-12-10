@@ -28,8 +28,7 @@ struct CachedComTransition {
 };
 
 inline constexpr std::uint32_t kCachedComCacheCredit = 0x80000000u;
-inline constexpr std::uint32_t kCachedComExternalMask =
-    ~kCachedComCacheCredit;
+inline constexpr std::uint32_t kCachedComExternalMask = ~kCachedComCacheCredit;
 
 // This reducer only updates the compact object state.  A cache-only
 // reacquire is legal only when the caller has already established a live
@@ -39,44 +38,40 @@ inline constexpr std::uint32_t kCachedComExternalMask =
 // outstanding parent holds to locals and perform their Release calls outside
 // the object/destructor; the atomic count itself does not prove parent
 // lifetime or make arbitrary COM re-entry safe.
-constexpr CachedComTransition planCachedComTransition(
-    std::uint32_t packed, CachedComAction action) noexcept {
+constexpr CachedComTransition planCachedComTransition(std::uint32_t packed,
+                                                      CachedComAction action) noexcept {
   const auto externalRefs = packed & kCachedComExternalMask;
   CachedComTransition result{
       .next = packed,
       .externalRefs = externalRefs,
   };
   switch (action) {
-  case CachedComAction::AcquireExternal:
-    if (packed == 0u || externalRefs == kCachedComExternalMask)
+    case CachedComAction::AcquireExternal:
+      if (packed == 0u || externalRefs == kCachedComExternalMask) return result;
+      result.next = packed + 1u;
+      result.externalRefs = externalRefs + 1u;
+      result.acquireParents = externalRefs == 0u;
+      result.valid = true;
       return result;
-    result.next = packed + 1u;
-    result.externalRefs = externalRefs + 1u;
-    result.acquireParents = externalRefs == 0u;
-    result.valid = true;
-    return result;
-  case CachedComAction::ReleaseExternal:
-    if (externalRefs == 0u)
+    case CachedComAction::ReleaseExternal:
+      if (externalRefs == 0u) return result;
+      result.next = packed - 1u;
+      result.externalRefs = externalRefs - 1u;
+      result.releaseParents = externalRefs == 1u;
+      result.destroy = result.next == 0u;
+      result.valid = true;
       return result;
-    result.next = packed - 1u;
-    result.externalRefs = externalRefs - 1u;
-    result.releaseParents = externalRefs == 1u;
-    result.destroy = result.next == 0u;
-    result.valid = true;
-    return result;
-  case CachedComAction::AcquireCache:
-    if (packed == 0u || (packed & kCachedComCacheCredit) != 0u)
+    case CachedComAction::AcquireCache:
+      if (packed == 0u || (packed & kCachedComCacheCredit) != 0u) return result;
+      result.next = packed | kCachedComCacheCredit;
+      result.valid = true;
       return result;
-    result.next = packed | kCachedComCacheCredit;
-    result.valid = true;
-    return result;
-  case CachedComAction::ReleaseCache:
-    if ((packed & kCachedComCacheCredit) == 0u)
+    case CachedComAction::ReleaseCache:
+      if ((packed & kCachedComCacheCredit) == 0u) return result;
+      result.next = packed & kCachedComExternalMask;
+      result.destroy = result.next == 0u;
+      result.valid = true;
       return result;
-    result.next = packed & kCachedComExternalMask;
-    result.destroy = result.next == 0u;
-    result.valid = true;
-    return result;
   }
   return result;
 }
@@ -86,28 +81,24 @@ constexpr CachedComTransition planCachedComTransition(
 // invalid CAS attempt is not converted into a silently resurrected COM
 // object.  Tests exercise invalid inputs through the pure reducer directly.
 class CachedComLifetime final {
- public:
+public:
   constexpr CachedComLifetime() noexcept = default;
 
   CachedComTransition transition(CachedComAction action) noexcept {
     auto packed = state_.load(std::memory_order_acquire);
     for (;;) {
       const auto planned = planCachedComTransition(packed, action);
-      if (!planned.valid)
-        std::abort();
-      if (state_.compare_exchange_weak(
-              packed, planned.next, std::memory_order_acq_rel,
-              std::memory_order_acquire)) {
+      if (!planned.valid) std::abort();
+      if (state_.compare_exchange_weak(packed, planned.next, std::memory_order_acq_rel,
+                                       std::memory_order_acquire)) {
         return planned;
       }
     }
   }
 
-  std::uint32_t packed() const noexcept {
-    return state_.load(std::memory_order_acquire);
-  }
+  std::uint32_t packed() const noexcept { return state_.load(std::memory_order_acquire); }
 
- private:
+private:
   std::atomic<std::uint32_t> state_{1u};
 };
 

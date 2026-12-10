@@ -7,8 +7,7 @@
 
 namespace dxmt9::core {
 
-PresentParameters normalizePresentParameters(const AdapterInfo &adapter,
-                                             PresentParameters params) {
+PresentParameters normalizePresentParameters(const AdapterInfo& adapter, PresentParameters params) {
   if (dxmt9::util::getenvFlag("DXMT_FORCE_WINDOWED")) {
     params.windowed = true;
   }
@@ -44,32 +43,30 @@ constexpr u32 kD3dPresentIntervalImmediate = 0x80000000u;
 
 bool isValidPresentationInterval(PresentInterval interval) {
   switch (interval) {
-  case PresentInterval::Immediate:
-  case PresentInterval::Default:
-  case PresentInterval::Two:
-    return true;
+    case PresentInterval::Immediate:
+    case PresentInterval::Default:
+    case PresentInterval::Two:
+      return true;
   }
   return false;
 }
 
 bool isValidPresentationIntervalRaw(u32 interval) {
   switch (interval) {
-  case kD3dPresentIntervalDefault:
-  case kD3dPresentIntervalOne:
-  case kD3dPresentIntervalTwo:
-  case kD3dPresentIntervalThree:
-  case kD3dPresentIntervalFour:
-  case kD3dPresentIntervalImmediate:
-    return true;
-  default:
-    return false;
+    case kD3dPresentIntervalDefault:
+    case kD3dPresentIntervalOne:
+    case kD3dPresentIntervalTwo:
+    case kD3dPresentIntervalThree:
+    case kD3dPresentIntervalFour:
+    case kD3dPresentIntervalImmediate:
+      return true;
+    default:
+      return false;
   }
 }
 
-HResult validatePresentParameters(const PresentParameters &params,
-                                  bool extended) {
-  const u32 maxSwapEffect =
-      extended ? kD3dSwapEffectFlipex : kD3dSwapEffectCopy;
+HResult validatePresentParameters(const PresentParameters& params, bool extended) {
+  const u32 maxSwapEffect = extended ? kD3dSwapEffectFlipex : kD3dSwapEffectCopy;
   if (params.swapEffect == 0 || params.swapEffect > maxSwapEffect) {
     return D3DERR_INVALIDCALL;
   }
@@ -91,8 +88,8 @@ HResult validatePresentParameters(const PresentParameters &params,
   return D3D_OK;
 }
 
-HResult validateFullscreenModeRelation(const PresentParameters &params,
-                                       const DisplayModeEx *fullscreenMode) {
+HResult validateFullscreenModeRelation(const PresentParameters& params,
+                                       const DisplayModeEx* fullscreenMode) {
   if (!fullscreenMode) {
     return D3D_OK;
   }
@@ -107,7 +104,7 @@ HResult validateFullscreenModeRelation(const PresentParameters &params,
 }
 
 PresentParameters applyFullscreenMode(PresentParameters params,
-                                      const DisplayModeEx *fullscreenMode) {
+                                      const DisplayModeEx* fullscreenMode) {
   if (!fullscreenMode) {
     return params;
   }
@@ -124,7 +121,7 @@ PresentParameters applyFullscreenMode(PresentParameters params,
   return params;
 }
 
-SwapDesc makeSwapDesc(const PresentParameters &params) {
+SwapDesc makeSwapDesc(const PresentParameters& params) {
   SwapDesc desc;
   desc.window = params.deviceWindow;
   desc.width = params.backBufferWidth;
@@ -133,10 +130,9 @@ SwapDesc makeSwapDesc(const PresentParameters &params) {
   desc.interval = params.presentationInterval;
   desc.windowed = params.windowed;
   desc.backBufferCount = std::max(1u, params.backBufferCount);
-  desc.displaySyncEnabled =
-      params.presentationInterval != PresentInterval::Immediate;
+  desc.displaySyncEnabled = params.presentationInterval != PresentInterval::Immediate;
   desc.multiSampleType = params.multiSampleType;
   return desc;
 }
 
-} // namespace dxmt9::core
+}  // namespace dxmt9::core

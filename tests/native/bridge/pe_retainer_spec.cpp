@@ -69,7 +69,7 @@ ReleaseTrace* gReleaseTrace = nullptr;
 void recordRelease(std::uint32_t kind, void* object) noexcept {
   if (gReleaseTrace) gReleaseTrace->recordActual(kind, object);
 }
-}
+}  // namespace
 
 void* operator new(std::size_t size) {
   if (void* value = std::malloc(size ? size : 1u)) {
@@ -80,11 +80,21 @@ void* operator new(std::size_t size) {
   }
   throw std::bad_alloc();
 }
-void* operator new[](std::size_t size) { return ::operator new(size); }
-void operator delete(void* value) noexcept { std::free(value); }
-void operator delete[](void* value) noexcept { std::free(value); }
-void operator delete(void* value, std::size_t) noexcept { std::free(value); }
-void operator delete[](void* value, std::size_t) noexcept { std::free(value); }
+void* operator new[](std::size_t size) {
+  return ::operator new(size);
+}
+void operator delete(void* value) noexcept {
+  std::free(value);
+}
+void operator delete[](void* value) noexcept {
+  std::free(value);
+}
+void operator delete(void* value, std::size_t) noexcept {
+  std::free(value);
+}
+void operator delete[](void* value, std::size_t) noexcept {
+  std::free(value);
+}
 
 struct RefCounter {
   std::uint32_t refs = 1;
@@ -101,49 +111,60 @@ struct D9CQuery : RefCounter {};
 // boundary. Never dereference a Buffer object through a fabricated Query type.
 static RefCounter* aliasedCounter = nullptr;
 
-template<typename T>
+template <typename T>
 RefCounter& counter(T* value) {
-  if (static_cast<void*>(value) == static_cast<void*>(aliasedCounter))
-    return *aliasedCounter;
+  if (static_cast<void*>(value) == static_cast<void*>(aliasedCounter)) return *aliasedCounter;
   return *value;
 }
 
-template<typename T>
+template <typename T>
 void addRef(T* value) {
   ++counter(value).refs;
 }
 
-template<typename T>
+template <typename T>
 std::uint32_t release(T* value) {
   return --counter(value).refs;
 }
 
-extern "C" void dxmt9c_surface_addref(D9CSurface* value) { addRef(value); }
+extern "C" void dxmt9c_surface_addref(D9CSurface* value) {
+  addRef(value);
+}
 extern "C" std::uint32_t dxmt9c_surface_release(D9CSurface* value) {
   recordRelease(D9C_CHUNK_HANDLE_KIND_SURFACE, value);
   return release(value);
 }
-extern "C" void dxmt9c_texture_addref(D9CTexture* value) { addRef(value); }
+extern "C" void dxmt9c_texture_addref(D9CTexture* value) {
+  addRef(value);
+}
 extern "C" std::uint32_t dxmt9c_texture_release(D9CTexture* value) {
   recordRelease(D9C_CHUNK_HANDLE_KIND_TEXTURE, value);
   return release(value);
 }
-extern "C" void dxmt9c_buffer_addref(D9CBuffer* value) { addRef(value); }
+extern "C" void dxmt9c_buffer_addref(D9CBuffer* value) {
+  addRef(value);
+}
 extern "C" std::uint32_t dxmt9c_buffer_release(D9CBuffer* value) {
   recordRelease(D9C_CHUNK_HANDLE_KIND_BUFFER, value);
   return release(value);
 }
-extern "C" void dxmt9c_shader_addref(D9CShader* value) { addRef(value); }
+extern "C" void dxmt9c_shader_addref(D9CShader* value) {
+  addRef(value);
+}
 extern "C" std::uint32_t dxmt9c_shader_release(D9CShader* value) {
   recordRelease(D9C_CHUNK_HANDLE_KIND_SHADER, value);
   return release(value);
 }
-extern "C" void dxmt9c_vdecl_addref(D9CVertexDecl* value) { addRef(value); }
+extern "C" void dxmt9c_vdecl_addref(D9CVertexDecl* value) {
+  addRef(value);
+}
 extern "C" std::uint32_t dxmt9c_vdecl_release(D9CVertexDecl* value) {
   recordRelease(D9C_CHUNK_HANDLE_KIND_VERTEX_DECL, value);
   return release(value);
 }
-extern "C" void dxmt9c_query_addref(D9CQuery* value) { addRef(value); }
+extern "C" void dxmt9c_query_addref(D9CQuery* value) {
+  addRef(value);
+}
 extern "C" std::uint32_t dxmt9c_query_release(D9CQuery* value) {
   recordRelease(D9C_CHUNK_HANDLE_KIND_QUERY, value);
   return release(value);
@@ -259,7 +280,8 @@ struct RetainerTraceCase {
 
   RetainerTraceCase(std::size_t capacity_, std::uint64_t epoch)
       : actual(capacity_, D3D9PePendingCommandRetainer::EpochForTesting{epoch}),
-        expected(capacity_, epoch), capacity(capacity_) {}
+        expected(capacity_, epoch),
+        capacity(capacity_) {}
 
   void begin() noexcept {
     actualCheckpoint = actual.beginAcquire();
@@ -274,71 +296,67 @@ struct RetainerTraceCase {
     gReleaseTrace = &actualReleases;
     ActionResult result{};
     switch (action) {
-    case RetainAction::RetainA:
-    case RetainAction::RetainB:
-    case RetainAction::RetainC: {
-      if (!active) begin();
-      const auto id = static_cast<std::uint8_t>(action);
-      result.actual = actual.retainBuffer(objects[id], actualCheckpoint,
-                                          capacity);
-      result.expected = expected.retain(id);
-      break;
-    }
-    case RetainAction::Begin:
-      active = false;
-      begin();
-      break;
-    case RetainAction::Commit:
-      active = false;
-      break;
-    case RetainAction::Rollback:
-      if (active) {
-        actual.rollback(actualCheckpoint);
-        expected.rollback(expectedCheckpoint, expectedReleases);
+      case RetainAction::RetainA:
+      case RetainAction::RetainB:
+      case RetainAction::RetainC: {
+        if (!active) begin();
+        const auto id = static_cast<std::uint8_t>(action);
+        result.actual = actual.retainBuffer(objects[id], actualCheckpoint, capacity);
+        result.expected = expected.retain(id);
+        break;
       }
-      active = false;
-      break;
-    case RetainAction::EndEpoch:
-    {
-      active = false;
-      const auto actualBefore = actual.epochSnapshot();
-      const auto expectedBeforeSize = expected.size;
-      const auto expectedBeforeEpoch = expected.epoch;
-      actual.endEpoch();
-      expected.endEpoch(expectedReleases);
-      const auto actualAfter = actual.epochSnapshot();
-      std::size_t expectedCurrentTouched = 0u;
-      std::size_t expectedPreviousTouched = 0u;
-      for (std::size_t i = 0u; i < expected.size; ++i) {
-        if (expected.entries[i].touched == expectedBeforeEpoch) {
-          ++expectedCurrentTouched;
-        } else if (expectedBeforeEpoch - expected.entries[i].touched == 1u) {
-          ++expectedPreviousTouched;
+      case RetainAction::Begin:
+        active = false;
+        begin();
+        break;
+      case RetainAction::Commit:
+        active = false;
+        break;
+      case RetainAction::Rollback:
+        if (active) {
+          actual.rollback(actualCheckpoint);
+          expected.rollback(expectedCheckpoint, expectedReleases);
         }
+        active = false;
+        break;
+      case RetainAction::EndEpoch: {
+        active = false;
+        const auto actualBefore = actual.epochSnapshot();
+        const auto expectedBeforeSize = expected.size;
+        const auto expectedBeforeEpoch = expected.epoch;
+        actual.endEpoch();
+        expected.endEpoch(expectedReleases);
+        const auto actualAfter = actual.epochSnapshot();
+        std::size_t expectedCurrentTouched = 0u;
+        std::size_t expectedPreviousTouched = 0u;
+        for (std::size_t i = 0u; i < expected.size; ++i) {
+          if (expected.entries[i].touched == expectedBeforeEpoch) {
+            ++expectedCurrentTouched;
+          } else if (expectedBeforeEpoch - expected.entries[i].touched == 1u) {
+            ++expectedPreviousTouched;
+          }
+        }
+        const auto projection = projectRetainerEpoch(actualBefore, actualAfter);
+        const auto expectedExpired = expectedBeforeSize - expected.size;
+        const auto expectedDisposition = expectedExpired != 0u
+                                             ? RetainerEpochDisposition::ExpiryRebuild
+                                         : actualBefore.indexUsed != actualBefore.indexOccupied
+                                             ? RetainerEpochDisposition::FastTombstoneRebuild
+                                             : RetainerEpochDisposition::FastClean;
+        epochProjectionMatches = epochProjectionMatches && projection.valid &&
+                                 projection.entries == expectedBeforeSize &&
+                                 projection.survivors == expected.size &&
+                                 projection.expired == expectedExpired &&
+                                 projection.disposition == expectedDisposition &&
+                                 actualBefore.currentTouched == expectedCurrentTouched &&
+                                 actualBefore.previousTouched == expectedPreviousTouched;
+        break;
       }
-      const auto projection = projectRetainerEpoch(actualBefore, actualAfter);
-      const auto expectedExpired = expectedBeforeSize - expected.size;
-      const auto expectedDisposition =
-          expectedExpired != 0u
-              ? RetainerEpochDisposition::ExpiryRebuild
-              : actualBefore.indexUsed != actualBefore.indexOccupied
-                    ? RetainerEpochDisposition::FastTombstoneRebuild
-                    : RetainerEpochDisposition::FastClean;
-      epochProjectionMatches =
-          epochProjectionMatches && projection.valid &&
-          projection.entries == expectedBeforeSize &&
-          projection.survivors == expected.size &&
-          projection.expired == expectedExpired &&
-          projection.disposition == expectedDisposition &&
-          actualBefore.currentTouched == expectedCurrentTouched &&
-          actualBefore.previousTouched == expectedPreviousTouched;
-      break;
-    }
-    case RetainAction::Clear:
-      active = false;
-      actual.clear();
-      expected.clear(expectedReleases);
-      break;
+      case RetainAction::Clear:
+        active = false;
+        actual.clear();
+        expected.clear(expectedReleases);
+        break;
     }
     gReleaseTrace = nullptr;
     return result;
@@ -356,10 +374,8 @@ struct RetainerTraceCase {
         ++previousTouched;
       }
     }
-    if (snapshot.entryCount != expected.size ||
-        snapshot.indexOccupied != expected.size ||
-        snapshot.currentTouched != currentTouched ||
-        snapshot.previousTouched != previousTouched ||
+    if (snapshot.entryCount != expected.size || snapshot.indexOccupied != expected.size ||
+        snapshot.currentTouched != currentTouched || snapshot.previousTouched != previousTouched ||
         snapshot.epoch != expected.epoch)
       return false;
     for (std::size_t i = 0u; i < objects.size(); ++i) {
@@ -371,10 +387,8 @@ struct RetainerTraceCase {
   }
 };
 
-bool sameReleaseTrace(const ReleaseTrace& actual,
-                      const ReleaseTrace& expected) noexcept {
-  if (actual.overflow || expected.overflow || actual.count != expected.count)
-    return false;
+bool sameReleaseTrace(const ReleaseTrace& actual, const ReleaseTrace& expected) noexcept {
+  if (actual.overflow || expected.overflow || actual.count != expected.count) return false;
   for (std::size_t i = 0u; i < actual.count; ++i) {
     if (actual.events[i].id != expected.events[i].id ||
         actual.events[i].kind != expected.events[i].kind)
@@ -393,8 +407,7 @@ bool boundedAgeSummaryTracesMatchSerialReference() {
   constexpr std::array<std::size_t, 3u> kCapacities{1u, 2u, 3u};
   constexpr std::array<std::uint64_t, 4u> kStartingEpochs{
       0u, std::numeric_limits<std::uint64_t>::max() - 2u,
-      std::numeric_limits<std::uint64_t>::max() - 1u,
-      std::numeric_limits<std::uint64_t>::max()};
+      std::numeric_limits<std::uint64_t>::max() - 1u, std::numeric_limits<std::uint64_t>::max()};
   constexpr unsigned kActionCount = 8u;
   constexpr unsigned kTraceLength = 5u;
   constexpr std::size_t kSequenceCount = [] {
@@ -403,8 +416,7 @@ bool boundedAgeSummaryTracesMatchSerialReference() {
       count *= kActionCount;
     return count;
   }();
-  constexpr std::size_t kTraceCount = kCapacities.size() *
-      kStartingEpochs.size() * kSequenceCount;
+  constexpr std::size_t kTraceCount = kCapacities.size() * kStartingEpochs.size() * kSequenceCount;
   static_assert(kTraceCount == 393216u);
 
   ReleaseTrace actualReleases;
@@ -422,26 +434,21 @@ bool boundedAgeSummaryTracesMatchSerialReference() {
         for (unsigned depth = 0u; depth < kTraceLength; ++depth) {
           const auto action = static_cast<RetainAction>(remaining % kActionCount);
           remaining /= kActionCount;
-          const auto result =
-              trace.step(action, actualReleases, expectedReleases);
-          matches = result.actual == result.expected &&
-              trace.sameState() &&
-              sameReleaseTrace(actualReleases, expectedReleases);
+          const auto result = trace.step(action, actualReleases, expectedReleases);
+          matches = result.actual == result.expected && trace.sameState() &&
+                    sameReleaseTrace(actualReleases, expectedReleases);
           if (!matches) {
-            std::cerr << "serial retainer mismatch: capacity=" << capacity
-                      << " epoch=" << epoch << " sequence=" << sequence
-                      << " depth=" << depth << '\n';
+            std::cerr << "serial retainer mismatch: capacity=" << capacity << " epoch=" << epoch
+                      << " sequence=" << sequence << " depth=" << depth << '\n';
             gReleaseTrace = nullptr;
             return false;
           }
         }
-        const auto cleanup =
-            trace.step(RetainAction::Clear, actualReleases, expectedReleases);
+        const auto cleanup = trace.step(RetainAction::Clear, actualReleases, expectedReleases);
         if (cleanup.actual != cleanup.expected || !trace.sameState() ||
             !sameReleaseTrace(actualReleases, expectedReleases)) {
-          std::cerr << "serial retainer cleanup mismatch: capacity="
-                    << capacity << " epoch=" << epoch
-                    << " sequence=" << sequence << '\n';
+          std::cerr << "serial retainer cleanup mismatch: capacity=" << capacity
+                    << " epoch=" << epoch << " sequence=" << sequence << '\n';
           gReleaseTrace = nullptr;
           return false;
         }
@@ -457,8 +464,8 @@ bool sameAddressDifferentKindsAreIndependent() {
   D3D9PePendingCommandRetainer retainer(2u);
   auto acquired = retainer.beginAcquire();
   const bool okay = retainer.retainBuffer(&object, acquired, 2u) &&
-      retainer.retainQuery(reinterpret_cast<D9CQuery*>(&object), acquired, 2u) &&
-      object.refs == 3u && retainer.size() == 2u;
+                    retainer.retainQuery(reinterpret_cast<D9CQuery*>(&object), acquired, 2u) &&
+                    object.refs == 3u && retainer.size() == 2u;
   retainer.clear();
   aliasedCounter = nullptr;
   return okay && object.refs == 1u;
@@ -531,9 +538,9 @@ bool warmBoundaryAndTombstoneTrace() {
   D3D9PePendingCommandRetainer actual(4u);
   TinyReference reference;
   auto equivalent = [&]() noexcept {
-    return actual.size() == reference.size &&
-           actualA.refs == referenceA.refs && actualB.refs == referenceB.refs &&
-           actualC.refs == referenceC.refs && actualD.refs == referenceD.refs;
+    return actual.size() == reference.size && actualA.refs == referenceA.refs &&
+           actualB.refs == referenceB.refs && actualC.refs == referenceC.refs &&
+           actualD.refs == referenceD.refs;
   };
   auto acquire = [&]() noexcept {
     return std::pair{actual.beginAcquire(), reference.beginAcquire()};
@@ -550,8 +557,7 @@ bool warmBoundaryAndTombstoneTrace() {
   };
 
   auto checkpoints = acquire();
-  if (!retain(&actualA, &referenceA, checkpoints) ||
-      !retain(&actualB, &referenceB, checkpoints) ||
+  if (!retain(&actualA, &referenceA, checkpoints) || !retain(&actualB, &referenceB, checkpoints) ||
       !retain(&actualC, &referenceC, checkpoints) || !equivalent())
     return false;
   // The production condition structurally skips rebuild here: no entry
@@ -561,51 +567,44 @@ bool warmBoundaryAndTombstoneTrace() {
   gCountAllocations.store(true, std::memory_order_release);
   const bool firstSettled = settle();
   gCountAllocations.store(false, std::memory_order_release);
-  if (!firstSettled ||
-      gAllocationCount.load(std::memory_order_relaxed) != 0u)
-    return false;
+  if (!firstSettled || gAllocationCount.load(std::memory_order_relaxed) != 0u) return false;
   checkpoints = acquire();
-  if (!retain(&actualA, &referenceA, checkpoints) ||
-      !retain(&actualC, &referenceC, checkpoints) || !settle())
+  if (!retain(&actualA, &referenceA, checkpoints) || !retain(&actualC, &referenceC, checkpoints) ||
+      !settle())
     return false;
   // The middle entry expires after its second idle boundary and forces
   // survivor movement; <= 1 keeps it alive through the preceding boundary.
   checkpoints = acquire();
-  if (!retain(&actualA, &referenceA, checkpoints) ||
-      !retain(&actualC, &referenceC, checkpoints) || !settle() ||
-      actualB.refs != 1u || actual.size() != 2u)
+  if (!retain(&actualA, &referenceA, checkpoints) || !retain(&actualC, &referenceC, checkpoints) ||
+      !settle() || actualB.refs != 1u || actual.size() != 2u)
     return false;
 
   checkpoints = acquire();
   if (!retain(&actualD, &referenceD, checkpoints) || !settle()) return false;
   checkpoints = acquire();
-  if (!retain(&actualA, &referenceA, checkpoints) ||
-      !retain(&actualC, &referenceC, checkpoints) || !settle())
+  if (!retain(&actualA, &referenceA, checkpoints) || !retain(&actualC, &referenceC, checkpoints) ||
+      !settle())
     return false;
   // D is a tail entry, so its expiry does not move a survivor.
   checkpoints = acquire();
-  if (!retain(&actualA, &referenceA, checkpoints) ||
-      !retain(&actualC, &referenceC, checkpoints) || !settle() ||
-      actualD.refs != 1u || actual.size() != 2u)
+  if (!retain(&actualA, &referenceA, checkpoints) || !retain(&actualC, &referenceC, checkpoints) ||
+      !settle() || actualD.refs != 1u || actual.size() != 2u)
     return false;
 
   checkpoints = acquire();
-  if (!retain(&actualD, &referenceD, checkpoints) ||
-      !retain(&actualD, &referenceD, checkpoints) ||
-      !actual.retainBuffer(nullptr, checkpoints.first) ||
-      !reference.retain(nullptr) || actual.size() != reference.size ||
-      actualD.refs != referenceD.refs)
+  if (!retain(&actualD, &referenceD, checkpoints) || !retain(&actualD, &referenceD, checkpoints) ||
+      !actual.retainBuffer(nullptr, checkpoints.first) || !reference.retain(nullptr) ||
+      actual.size() != reference.size || actualD.refs != referenceD.refs)
     return false;
   actual.rollback(checkpoints.first);
   reference.rollback(checkpoints.second);
   if (!equivalent() || actualD.refs != 1u) return false;
   checkpoints = acquire();
-  if (!retain(&actualD, &referenceD, checkpoints) || !equivalent())
-    return false;
+  if (!retain(&actualD, &referenceD, checkpoints) || !equivalent()) return false;
   actual.clear();
   reference.clear();
-  return equivalent() && actualA.refs == 1u && actualB.refs == 1u &&
-         actualC.refs == 1u && actualD.refs == 1u;
+  return equivalent() && actualA.refs == 1u && actualB.refs == 1u && actualC.refs == 1u &&
+         actualD.refs == 1u;
 }
 
 bool pureHeadroomAndMembershipTrace() {
@@ -613,8 +612,7 @@ bool pureHeadroomAndMembershipTrace() {
       4u, D3D9PePendingCommandRetainer::ConstructionMode::FailForTesting);
   D9CBuffer unavailableObject{};
   if (unavailable.hasHeadroom(0u, 4u) ||
-      unavailable.containsWireObject(D9C_CHUNK_HANDLE_KIND_BUFFER,
-                                     &unavailableObject) ||
+      unavailable.containsWireObject(D9C_CHUNK_HANDLE_KIND_BUFFER, &unavailableObject) ||
       unavailable.containsWireObject(0u, &unavailableObject) ||
       unavailable.containsWireObject(D9C_CHUNK_HANDLE_KIND_BUFFER, nullptr))
     return false;
@@ -626,23 +624,18 @@ bool pureHeadroomAndMembershipTrace() {
   for (std::size_t count = 0u; count <= kCapacity; ++count) {
     if (count != 0u) {
       auto acquired = retainer.beginAcquire();
-      if (!retainer.retainBuffer(&objects[count - 1u], acquired))
-        return false;
+      if (!retainer.retainBuffer(&objects[count - 1u], acquired)) return false;
     }
-    for (std::size_t capacity = 0u; capacity <= kCapacity + 1u;
-         ++capacity) {
+    for (std::size_t capacity = 0u; capacity <= kCapacity + 1u; ++capacity) {
       for (std::size_t add = 0u; add <= kCapacity + 1u; ++add) {
-        const bool expected = retainer.constructionSucceeded() &&
-            capacity <= kCapacity && retainer.size() <= capacity &&
-            add <= capacity - retainer.size();
+        const bool expected = retainer.constructionSucceeded() && capacity <= kCapacity &&
+                              retainer.size() <= capacity && add <= capacity - retainer.size();
         if (retainer.hasHeadroom(add, capacity) != expected) return false;
       }
     }
     for (std::size_t i = 0u; i < count; ++i) {
-      if (!retainer.containsWireObject(D9C_CHUNK_HANDLE_KIND_BUFFER,
-                                       &objects[i]) ||
-          retainer.containsWireObject(D9C_CHUNK_HANDLE_KIND_TEXTURE,
-                                      &unknown[i]))
+      if (!retainer.containsWireObject(D9C_CHUNK_HANDLE_KIND_BUFFER, &objects[i]) ||
+          retainer.containsWireObject(D9C_CHUNK_HANDLE_KIND_TEXTURE, &unknown[i]))
         return false;
     }
   }
@@ -653,11 +646,10 @@ bool pureHeadroomAndMembershipTrace() {
   gAllocationCount.store(0u, std::memory_order_relaxed);
   gCountAllocations.store(true, std::memory_order_release);
   const bool fullWarm = retainer.hasHeadroom(0u, kCapacity) &&
-      !retainer.hasHeadroom(1u, kCapacity) &&
-      retainer.containsWireObject(D9C_CHUNK_HANDLE_KIND_BUFFER, &objects[0]);
+                        !retainer.hasHeadroom(1u, kCapacity) &&
+                        retainer.containsWireObject(D9C_CHUNK_HANDLE_KIND_BUFFER, &objects[0]);
   gCountAllocations.store(false, std::memory_order_release);
-  if (!fullWarm || gAllocationCount.load(std::memory_order_relaxed) != 0u)
-    return false;
+  if (!fullWarm || gAllocationCount.load(std::memory_order_relaxed) != 0u) return false;
 
   retainer.endEpoch();
   if (!retainer.containsWireObject(D9C_CHUNK_HANDLE_KIND_BUFFER, &objects[0]) ||
@@ -665,8 +657,7 @@ bool pureHeadroomAndMembershipTrace() {
     return false;
   retainer.endEpoch();
   retainer.endEpoch();
-  return !retainer.containsWireObject(D9C_CHUNK_HANDLE_KIND_BUFFER,
-                                      &objects[0]);
+  return !retainer.containsWireObject(D9C_CHUNK_HANDLE_KIND_BUFFER, &objects[0]);
 }
 
 bool epochWrapTrace() {
@@ -692,8 +683,7 @@ bool epochWrapTrace() {
     void endEpoch() noexcept {
       std::size_t write = 0u;
       for (std::size_t read = 0u; read < size; ++read) {
-        if (epoch - touched[read] <=
-            D3D9PePendingCommandRetainer::kWarmEpochs) {
+        if (epoch - touched[read] <= D3D9PePendingCommandRetainer::kWarmEpochs) {
           objects[write] = objects[read];
           touched[write++] = touched[read];
         }
@@ -703,9 +693,8 @@ bool epochWrapTrace() {
     }
   };
 
-  D3D9PePendingCommandRetainer retainer(
-      4u, D3D9PePendingCommandRetainer::EpochForTesting{
-               std::numeric_limits<std::uint64_t>::max() - 1u});
+  D3D9PePendingCommandRetainer retainer(4u, D3D9PePendingCommandRetainer::EpochForTesting{
+                                                std::numeric_limits<std::uint64_t>::max() - 1u});
   Reference reference(std::numeric_limits<std::uint64_t>::max() - 1u);
   D9CBuffer hot{};
   D9CBuffer second{};
@@ -719,24 +708,21 @@ bool epochWrapTrace() {
   reference.endEpoch();
 
   acquire = retainer.beginAcquire();
-  if (!retainer.retainBuffer(&hot, acquire) ||
-      !retainer.retainBuffer(&second, acquire))
+  if (!retainer.retainBuffer(&hot, acquire) || !retainer.retainBuffer(&second, acquire))
     return false;
   reference.retain(&referenceHot);
   reference.retain(&referenceSecond);
   retainer.endEpoch();  // max -> 0; both last touches cross the wrap.
   reference.endEpoch();
-  if (hot.refs != 2u || second.refs != 2u || retainer.size() != reference.size)
-    return false;
+  if (hot.refs != 2u || second.refs != 2u || retainer.size() != reference.size) return false;
 
   retainer.endEpoch();  // 0: max-touch entries have unsigned age one.
   reference.endEpoch();
-  if (hot.refs != 2u || second.refs != 2u || retainer.size() != reference.size)
-    return false;
+  if (hot.refs != 2u || second.refs != 2u || retainer.size() != reference.size) return false;
   retainer.endEpoch();  // 1: unsigned age two expires both, in arena order.
   reference.endEpoch();
-  return hot.refs == 1u && second.refs == 1u &&
-         retainer.size() == reference.size && reference.size == 0u;
+  return hot.refs == 1u && second.refs == 1u && retainer.size() == reference.size &&
+         reference.size == 0u;
 }
 
 bool epochSnapshotProjectionTrace() {
@@ -749,8 +735,8 @@ bool epochSnapshotProjectionTrace() {
     empty.endEpoch();
     const auto after = empty.epochSnapshot();
     const auto projection = projectRetainerEpoch(before, after);
-    if (!check(projection.valid && projection.entries == 0u &&
-                   projection.survivors == 0u && projection.expired == 0u &&
+    if (!check(projection.valid && projection.entries == 0u && projection.survivors == 0u &&
+                   projection.expired == 0u &&
                    projection.disposition == RetainerEpochDisposition::FastClean,
                "empty epoch snapshot projects as a clean zero-entry boundary"))
       return false;
@@ -767,8 +753,8 @@ bool epochSnapshotProjectionTrace() {
     clean.endEpoch();
     const auto after = clean.epochSnapshot();
     const auto projection = projectRetainerEpoch(before, after);
-    if (!check(projection.valid && projection.entries == 2u &&
-                   projection.survivors == 2u && projection.expired == 0u &&
+    if (!check(projection.valid && projection.entries == 2u && projection.survivors == 2u &&
+                   projection.expired == 0u &&
                    projection.disposition == RetainerEpochDisposition::FastClean,
                "no-expiry epoch snapshot preserves entries and refs"))
       return false;
@@ -788,10 +774,8 @@ bool epochSnapshotProjectionTrace() {
     tombstones.endEpoch();
     const auto after = tombstones.epochSnapshot();
     const auto projection = projectRetainerEpoch(before, after);
-    if (!check(projection.valid && projection.expired == 0u &&
-                   projection.tombstonesBefore != 0u &&
-                   projection.disposition ==
-                       RetainerEpochDisposition::FastTombstoneRebuild,
+    if (!check(projection.valid && projection.expired == 0u && projection.tombstonesBefore != 0u &&
+                   projection.disposition == RetainerEpochDisposition::FastTombstoneRebuild,
                "rollback tombstones classify as a tombstone-only rebuild"))
       return false;
     tombstones.clear();
@@ -812,8 +796,8 @@ bool epochSnapshotProjectionTrace() {
     expiry.endEpoch();
     const auto after = expiry.epochSnapshot();
     const auto projection = projectRetainerEpoch(before, after);
-    if (!check(projection.valid && projection.entries == 2u &&
-                   projection.survivors == 1u && projection.expired == 1u &&
+    if (!check(projection.valid && projection.entries == 2u && projection.survivors == 1u &&
+                   projection.expired == 1u &&
                    projection.disposition == RetainerEpochDisposition::ExpiryRebuild &&
                    hot.refs == 2u && cold.refs == 1u,
                "expiry compaction reports one survivor and one expired entry"))
@@ -822,8 +806,7 @@ bool epochSnapshotProjectionTrace() {
   }
 
   {
-    Retainer wrapped(4u, Retainer::EpochForTesting{
-                                 std::numeric_limits<std::uint64_t>::max()});
+    Retainer wrapped(4u, Retainer::EpochForTesting{std::numeric_limits<std::uint64_t>::max()});
     const Snapshot before = wrapped.epochSnapshot();
     wrapped.endEpoch();
     const Snapshot after = wrapped.epochSnapshot();
@@ -851,12 +834,13 @@ bool epochSnapshotProjectionTrace() {
   if (!check(!projectRetainerEpoch(missingBefore, missingAfter).valid,
              "projection rejects missing pre-epoch index entries"))
     return false;
-  const Snapshot overflowingBefore{
-      std::numeric_limits<std::uint64_t>::max(),
-      std::numeric_limits<std::uint64_t>::max(), 1u,
-      std::numeric_limits<std::uint64_t>::max(),
-      std::numeric_limits<std::uint64_t>::max(),
-      std::numeric_limits<std::uint64_t>::max(), 9u};
+  const Snapshot overflowingBefore{std::numeric_limits<std::uint64_t>::max(),
+                                   std::numeric_limits<std::uint64_t>::max(),
+                                   1u,
+                                   std::numeric_limits<std::uint64_t>::max(),
+                                   std::numeric_limits<std::uint64_t>::max(),
+                                   std::numeric_limits<std::uint64_t>::max(),
+                                   9u};
   if (!check(!projectRetainerEpoch(overflowingBefore, malformedAfter).valid,
              "projection rejects overflowing touched-count conservation"))
     return false;
@@ -878,8 +862,7 @@ int main() {
   if (!check(pureHeadroomAndMembershipTrace(),
              "pure aggregate headroom and qualified membership probes"))
     return 1;
-  if (!check(epochWrapTrace(),
-             "warm expiry preserves unsigned uint64 epoch wrap semantics"))
+  if (!check(epochWrapTrace(), "warm expiry preserves unsigned uint64 epoch wrap semantics"))
     return 1;
   if (!check(epochSnapshotProjectionTrace(),
              "cold retainer snapshots classify clean, tombstone, expiry, and malformed epochs"))
@@ -912,8 +895,7 @@ int main() {
   }
 
   auto objectAcquire = retainer.beginAcquire();
-  retainer.retainWireObject(D9C_CHUNK_HANDLE_KIND_QUERY, &first,
-                            objectAcquire);
+  retainer.retainWireObject(D9C_CHUNK_HANDLE_KIND_QUERY, &first, objectAcquire);
   if (!check(first.refs == 2u, "typed canonical retain de-duplicates query")) {
     return 1;
   }
@@ -941,10 +923,8 @@ int main() {
       }
       warm.endEpoch();
     }
-    if (!check(hot.refs == 2u,
-               "an object named every chunk is addref'd exactly once") ||
-        !check(warm.size() == 1u,
-               "the cold entry is evicted and the hot one is kept")) {
+    if (!check(hot.refs == 2u, "an object named every chunk is addref'd exactly once") ||
+        !check(warm.size() == 1u, "the cold entry is evicted and the hot one is kept")) {
       return 1;
     }
     // cold was named only in epoch 0; kWarmEpochs == 1 keeps it through the
@@ -966,8 +946,7 @@ int main() {
     auto rollbackWarm = warm.beginAcquire();
     warm.retainBuffer(&hot, rollbackWarm);
     warm.rollback(rollbackWarm);
-    if (!check(hot.refs == 2u,
-               "rollback does not release a warm entry it only re-touched") ||
+    if (!check(hot.refs == 2u, "rollback does not release a warm entry it only re-touched") ||
         !check(warm.size() == 2u, "rollback leaves the warm arena intact")) {
       return 1;
     }
@@ -986,8 +965,7 @@ int main() {
       return 1;
     }
     warm.endEpoch();  // second idle epoch, now cold
-    if (!check(boundary.refs == 1u,
-               "an entry is released after kWarmEpochs + 1 idle epochs")) {
+    if (!check(boundary.refs == 1u, "an entry is released after kWarmEpochs + 1 idle epochs")) {
       return 1;
     }
 
@@ -995,8 +973,7 @@ int main() {
     D9CTexture texture{};
     D9CShader shader{};
     auto mixedAcquire = warm.beginAcquire();
-    warm.retainWireObject(D9C_CHUNK_HANDLE_KIND_TEXTURE, &texture,
-                          mixedAcquire);
+    warm.retainWireObject(D9C_CHUNK_HANDLE_KIND_TEXTURE, &texture, mixedAcquire);
     warm.retainWireObject(D9C_CHUNK_HANDLE_KIND_SHADER, &shader, mixedAcquire);
     warm.endEpoch();
     auto mixedAgain = warm.beginAcquire();
@@ -1045,23 +1022,18 @@ int main() {
 
     auto acquire = idx.beginAcquire();
     idx.retainBuffer(&obj, acquire);
-    if (!check(obj.refs == 2u,
-               "retain-after-rollback: initial retain addrefs once")) {
+    if (!check(obj.refs == 2u, "retain-after-rollback: initial retain addrefs once")) {
       return 1;
     }
     idx.rollback(acquire);
-    if (!check(obj.refs == 1u,
-               "retain-after-rollback: rollback releases the pin") ||
-        !check(idx.size() == 0u,
-               "retain-after-rollback: rollback empties the arena")) {
+    if (!check(obj.refs == 1u, "retain-after-rollback: rollback releases the pin") ||
+        !check(idx.size() == 0u, "retain-after-rollback: rollback empties the arena")) {
       return 1;
     }
     auto reacquire = idx.beginAcquire();
     idx.retainBuffer(&obj, reacquire);
-    if (!check(obj.refs == 2u,
-               "retain-after-rollback: re-retain addrefs fresh") ||
-        !check(idx.size() == 1u,
-               "retain-after-rollback: re-retain occupies one slot")) {
+    if (!check(obj.refs == 2u, "retain-after-rollback: re-retain addrefs fresh") ||
+        !check(idx.size() == 1u, "retain-after-rollback: re-retain occupies one slot")) {
       return 1;
     }
     // A second retain in the same acquire must dedupe through the rebuilt
@@ -1070,8 +1042,7 @@ int main() {
     if (!check(obj.refs == 2u,
                "retain-after-rollback: repeat retain dedupes through the "
                "reused slot") ||
-        !check(idx.size() == 1u,
-               "retain-after-rollback: dedupe does not grow the arena")) {
+        !check(idx.size() == 1u, "retain-after-rollback: dedupe does not grow the arena")) {
       return 1;
     }
     idx.clear();
@@ -1105,14 +1076,12 @@ int main() {
     idx.retainBuffer(&keepFirst, c);
     idx.retainBuffer(&keepLast, c);
     idx.endEpoch();  // dropMiddle idle 2 epochs: evicted. keepLast's
-                      // position in entries_ shifts down by one.
+                     // position in entries_ shifts down by one.
 
-    if (!check(dropMiddle.refs == 1u,
-               "endEpoch compaction: the cold middle entry is evicted") ||
+    if (!check(dropMiddle.refs == 1u, "endEpoch compaction: the cold middle entry is evicted") ||
         !check(keepFirst.refs == 2u && keepLast.refs == 2u,
                "endEpoch compaction: the warm entries around it survive") ||
-        !check(idx.size() == 2u,
-               "endEpoch compaction: the arena shrinks to the survivors")) {
+        !check(idx.size() == 2u, "endEpoch compaction: the arena shrinks to the survivors")) {
       return 1;
     }
 
@@ -1145,8 +1114,7 @@ int main() {
     }
 
     idx.clear();
-    if (!check(keepFirst.refs == 1u && keepLast.refs == 1u &&
-                  freshAfterCompaction.refs == 1u,
+    if (!check(keepFirst.refs == 1u && keepLast.refs == 1u && freshAfterCompaction.refs == 1u,
                "endEpoch compaction: clear releases every surviving pin")) {
       return 1;
     }
@@ -1212,18 +1180,19 @@ int main() {
       buffers.push_back(std::make_unique<D9CBuffer>());
     }
     auto first = idx.beginAcquire();
-    for (auto& buffer : buffers) idx.retainBuffer(buffer.get(), first);
+    for (auto& buffer : buffers)
+      idx.retainBuffer(buffer.get(), first);
     idx.clear();
 
     gAllocationCount.store(0u, std::memory_order_relaxed);
     gCountAllocations.store(true, std::memory_order_release);
     auto retry = idx.beginAcquire();
-    for (auto& buffer : buffers) idx.retainBuffer(buffer.get(), retry);
+    for (auto& buffer : buffers)
+      idx.retainBuffer(buffer.get(), retry);
     gCountAllocations.store(false, std::memory_order_release);
     if (!check(gAllocationCount.load(std::memory_order_relaxed) == 0u,
                "max-capacity retry after clear performs no allocations") ||
-        !check(idx.size() == kCapacity,
-               "max-capacity retry retains every admitted handle")) {
+        !check(idx.size() == kCapacity, "max-capacity retry retains every admitted handle")) {
       return 1;
     }
     idx.clear();
@@ -1249,13 +1218,11 @@ int main() {
     const bool thirdResult = idx.retainBuffer(&third, retry, kCapacity);
     const bool deniedResult = idx.retainBuffer(&denied, retry, kCapacity);
     gCountAllocations.store(false, std::memory_order_release);
-    if (!check(firstResult && duplicateResult && secondResult && thirdResult &&
-                   !deniedResult,
+    if (!check(firstResult && duplicateResult && secondResult && thirdResult && !deniedResult,
                "bounded reserve accepts warm/novel entries and denies over-capacity") ||
         !check(gAllocationCount.load(std::memory_order_relaxed) == 0u,
                "bounded warm-set retry and cap denial perform no allocations") ||
-        !check(first.refs == 2u && second.refs == 2u && third.refs == 2u &&
-                   denied.refs == 1u,
+        !check(first.refs == 2u && second.refs == 2u && third.refs == 2u && denied.refs == 1u,
                "bounded cap denial preserves exact AddRef multiplicity")) {
       return 1;
     }

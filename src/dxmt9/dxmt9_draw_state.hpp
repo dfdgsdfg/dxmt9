@@ -34,16 +34,14 @@ struct VsConsts {
   std::array<std::array<i32, 4>, core::kMaxIntegerConstants> vsIntConst{};
   std::array<u32, core::kMaxBoolConstants> vsBoolConst{};
 };
-static_assert(sizeof(VsConsts) == 4416,
-              "VsConsts layout must match MSL prelude declaration");
+static_assert(sizeof(VsConsts) == 4416, "VsConsts layout must match MSL prelude declaration");
 
 struct PsConsts {
   std::array<std::array<f32, 4>, core::kMaxPixelConstants> psFloatConst{};
   std::array<std::array<i32, 4>, core::kMaxIntegerConstants> psIntConst{};
   std::array<u32, core::kMaxBoolConstants> psBoolConst{};
 };
-static_assert(sizeof(PsConsts) == 3904,
-              "PsConsts layout must match MSL prelude declaration");
+static_assert(sizeof(PsConsts) == 3904, "PsConsts layout must match MSL prelude declaration");
 
 struct FfpVsConsts {
   std::array<std::array<f32, 4>, 4> ffpWorldViewProj{};
@@ -91,8 +89,7 @@ struct FfpVsConsts {
   f32 pointScaleB = 0.0f;
   f32 pointScaleC = 0.0f;
 };
-static_assert(sizeof(FfpVsConsts) == 2632,
-              "FfpVsConsts layout must match MSL prelude declaration");
+static_assert(sizeof(FfpVsConsts) == 2632, "FfpVsConsts layout must match MSL prelude declaration");
 
 struct alignas(16) ProgVsFixupConsts {
   std::array<core::ClipPlane, core::kMaxClipPlanes> clipPlanes{};
@@ -122,8 +119,7 @@ struct FfpPsConsts {
   std::array<std::array<f32, 2>, core::kMaxTextureStages> bumpEnvLum{};
   std::array<f32, 4> fogColor{};
 };
-static_assert(sizeof(FfpPsConsts) == 384,
-              "FfpPsConsts layout must match MSL prelude declaration");
+static_assert(sizeof(FfpPsConsts) == 384, "FfpPsConsts layout must match MSL prelude declaration");
 
 // Per-draw push constants. Stream divisors are zero for per-vertex streams and
 // non-zero for D3DSTREAMSOURCE_INSTANCEDATA streams.
@@ -134,8 +130,7 @@ struct DrawVolatile {
   u32 vsBoolMask = 0;
   std::array<u32, core::kMaxStreams> streamInstanceDivisors{};
 };
-static_assert(sizeof(DrawVolatile) == 80,
-              "DrawVolatile layout must match MSL prelude declaration");
+static_assert(sizeof(DrawVolatile) == 80, "DrawVolatile layout must match MSL prelude declaration");
 
 // H228 — per-draw fragment immediate carrying the alpha-test state. Bound via
 // setFragmentBytes at fragment buffer slot 5 (the fragment-stage mirror of the
@@ -146,8 +141,8 @@ static_assert(sizeof(DrawVolatile) == 80,
 // this struct at runtime, so draw runs / submission batches can span per-draw
 // alpha-test toggles without a PSO switch.
 struct FsVolatile {
-  u32 alphaTest = 0;   // 0 = alpha test off, else D3DCMPFUNC (1..8)
-  f32 alphaRef = 0.0f; // RS_ALPHA_REF DWORD / 255.0f (matches fillFfpPsConsts)
+  u32 alphaTest = 0;    // 0 = alpha test off, else D3DCMPFUNC (1..8)
+  f32 alphaRef = 0.0f;  // RS_ALPHA_REF DWORD / 255.0f (matches fillFfpPsConsts)
   u32 sampleMask = 0xffffffffu;
   u32 psBoolMask = 0;
 
@@ -157,8 +152,7 @@ static_assert(sizeof(FsVolatile) == 16,
               "FsVolatile layout must match the MSL struct bound at fragment buffer 5");
 
 template <typename T>
-constexpr u32 packBoolConstantMask(
-    const std::array<T, core::kMaxBoolConstants>& bools) noexcept {
+constexpr u32 packBoolConstantMask(const std::array<T, core::kMaxBoolConstants>& bools) noexcept {
   u32 mask = 0;
   for (u32 i = 0; i < core::kMaxBoolConstants; ++i) {
     if (bools[i] != T{}) {
@@ -187,16 +181,13 @@ static_assert(sizeof(SamplerLodBias) == core::kMaxTextureStages * sizeof(f32),
 // transforms over flat draw state.
 VsConsts buildVsConsts(core::FlatDrawStateView state);
 PsConsts buildPsConsts(core::FlatDrawStateView state);
-void buildVsConstsUploadBytes(core::FlatDrawStateView state,
-                              uniform::ShaderConstantUploadPlan plan,
+void buildVsConstsUploadBytes(core::FlatDrawStateView state, uniform::ShaderConstantUploadPlan plan,
                               std::span<std::byte> dst);
-void buildPsConstsUploadBytes(core::FlatDrawStateView state,
-                              uniform::ShaderConstantUploadPlan plan,
+void buildPsConstsUploadBytes(core::FlatDrawStateView state, uniform::ShaderConstantUploadPlan plan,
                               std::span<std::byte> dst);
 FfpVsConsts buildFfpVsConsts(core::FlatDrawStateView state);
 FfpPsConsts buildFfpPsConsts(core::FlatDrawStateView state);
-void buildFfpPsConstsUploadBytes(core::FlatDrawStateView state,
-                                 std::span<std::byte> dst);
+void buildFfpPsConstsUploadBytes(core::FlatDrawStateView state, std::span<std::byte> dst);
 SamplerLodBias buildSamplerLodBias(core::FlatDrawStateView state);
 // PSO-variant gate predicate for D3DSAMP_MIPMAPLODBIAS (gap_d3d9 B.3). True iff
 // any active sampler stage carries a non-zero mip LOD bias. Single source of
@@ -233,12 +224,11 @@ bool fragmentFogCouldApply(const core::FlatRenderStateSet& renderStates);
 bool fragmentFogCouldApply(const core::RenderStateSnapshot& renderStates);
 bool fragmentFogCouldApply(std::span<const u32> rawRenderStates);
 
-DrawVolatile buildDrawVolatile(i32 vertexBaseIndex, u32 vertexStreamOffset,
-                               u32 vertexStreamStride, u32 vsBoolMask = 0);
-DrawVolatile buildDrawVolatile(
-    i32 vertexBaseIndex, u32 vertexStreamOffset, u32 vertexStreamStride,
-    const std::array<u32, core::kMaxStreams>& streamFrequencies,
-    u32 vsBoolMask = 0);
+DrawVolatile buildDrawVolatile(i32 vertexBaseIndex, u32 vertexStreamOffset, u32 vertexStreamStride,
+                               u32 vsBoolMask = 0);
+DrawVolatile buildDrawVolatile(i32 vertexBaseIndex, u32 vertexStreamOffset, u32 vertexStreamStride,
+                               const std::array<u32, core::kMaxStreams>& streamFrequencies,
+                               u32 vsBoolMask = 0);
 
 // H228 — single-source conversion from raw D3DRS alpha-test values to the
 // per-draw fragment immediate. Both the flat-state path (canonical/base
@@ -246,10 +236,8 @@ DrawVolatile buildDrawVolatile(
 // through makeFsVolatile so the 0-255 -> float alphaRef conversion and the
 // DXMT_DISABLE_ALPHA_TEST composition can never drift from the FfpPsConsts
 // upload semantics in fillFfpPsConsts.
-FsVolatile makeFsVolatile(u32 alphaTestEnable, u32 alphaTestFunc,
-                          u32 alphaTestRefRaw,
-                          u32 sampleMask = 0xffffffffu,
-                          u32 psBoolMask = 0);
+FsVolatile makeFsVolatile(u32 alphaTestEnable, u32 alphaTestFunc, u32 alphaTestRefRaw,
+                          u32 sampleMask = 0xffffffffu, u32 psBoolMask = 0);
 FsVolatile buildFsVolatile(core::FlatDrawStateView state);
 
 // Compose a depth/stencil cache key from flat render-state storage.

@@ -19,8 +19,8 @@ namespace {
 using u8 = std::uint8_t;
 using u32 = std::uint32_t;
 
-using dxmt9::drawshader::ShaderSourceContext;
 using dxmt9::drawshader::makeDrawShaderSource;
+using dxmt9::drawshader::ShaderSourceContext;
 
 std::string makeShaderSourceFromRequestInternal(const WinemetalShaderCompileRequest& request) {
   ShaderSourceContext context{};

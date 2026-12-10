@@ -25,7 +25,7 @@ bool metal4SupportedOnDevice(WMT::Device device) noexcept;
 /// `NoResetWhileInFlight` (`lastSubmittedSeq <= completedSeq` before reuse) and
 /// `SingleRecordingPerAllocator`.
 class Metal4AllocatorRingPolicy {
- public:
+public:
   enum class SlotState : std::uint8_t {
     Free = 0,
     Recording = 1,
@@ -48,8 +48,7 @@ class Metal4AllocatorRingPolicy {
     slots_.assign(count, Slot{});
   }
 
-  std::optional<std::size_t> tryAcquire(std::uint64_t completedSeq,
-                                        bool& outNeedsReset,
+  std::optional<std::size_t> tryAcquire(std::uint64_t completedSeq, bool& outNeedsReset,
                                         bool& outGrew) noexcept {
     outNeedsReset = false;
     outGrew = false;
@@ -63,10 +62,8 @@ class Metal4AllocatorRingPolicy {
 
     std::optional<std::size_t> reclaimIdx;
     for (std::size_t i = 0; i < slots_.size(); ++i) {
-      if (slots_[i].state == SlotState::InFlight &&
-          slots_[i].lastSubmittedSeq <= completedSeq) {
-        if (!reclaimIdx ||
-            slots_[i].lastSubmittedSeq < slots_[*reclaimIdx].lastSubmittedSeq) {
+      if (slots_[i].state == SlotState::InFlight && slots_[i].lastSubmittedSeq <= completedSeq) {
+        if (!reclaimIdx || slots_[i].lastSubmittedSeq < slots_[*reclaimIdx].lastSubmittedSeq) {
           reclaimIdx = i;
         }
       }
@@ -136,7 +133,7 @@ class Metal4AllocatorRingPolicy {
   std::size_t slotCount() const noexcept { return slots_.size(); }
   const Slot& slotAt(std::size_t idx) const noexcept { return slots_[idx]; }
 
- private:
+private:
   std::size_t maxSlots_ = 16u;
   std::vector<Slot> slots_;
 };
@@ -147,8 +144,8 @@ class Metal4AllocatorRingPolicy {
 struct Metal4ActiveRecording {
   void* commandBuffer = nullptr;  // id<MTL4CommandBuffer>
   std::size_t allocatorSlot = 0;
-  void* vsTable = nullptr;        // id<MTL4ArgumentTable>
-  void* fsTable = nullptr;        // id<MTL4ArgumentTable>
+  void* vsTable = nullptr;  // id<MTL4ArgumentTable>
+  void* fsTable = nullptr;  // id<MTL4ArgumentTable>
 
   bool valid() const noexcept { return commandBuffer != nullptr; }
 };
@@ -156,10 +153,9 @@ struct Metal4ActiveRecording {
 /// Owns the macOS 26+ `MTL4CommandQueue`, allocator ring, reusable command
 /// buffers/argument tables, and completion feedback watermark. Pure C++ header.
 class Metal4Context {
- public:
-  static std::unique_ptr<Metal4Context> create(
-      WMT::Device device,
-      ResidencySetTracker* residencySet) noexcept;
+public:
+  static std::unique_ptr<Metal4Context> create(WMT::Device device,
+                                               ResidencySetTracker* residencySet) noexcept;
 
   ~Metal4Context();
   Metal4Context(const Metal4Context&) = delete;
@@ -167,23 +163,19 @@ class Metal4Context {
 
   void* queueHandle() const noexcept { return queue_; }
   void ensureLayerResidencyAttached(obj_handle_t caMetalLayer) noexcept;
-  void* createArgumentTable(std::uint32_t maxBuffers,
-                            std::uint32_t maxTextures,
+  void* createArgumentTable(std::uint32_t maxBuffers, std::uint32_t maxTextures,
                             std::uint32_t maxSamplers) const noexcept;
 
   Metal4ActiveRecording beginCommandBuffer() noexcept;
   void abortCommandBuffer(Metal4ActiveRecording& rec) noexcept;
 
-  using CommitCompletionFn =
-      std::function<void(bool ok, double gpuStart, double gpuEnd)>;
+  using CommitCompletionFn = std::function<void(bool ok, double gpuStart, double gpuEnd)>;
 
   /// Commits `rec` onto the single `MTL4CommandQueue`. Thread-safe (serialized
   /// via `commitMutex_`), with zero cross-CB `MTLEvent` waits: intra-queue
   /// stage hazards are handled by `barrierAfterQueueStages:` in encoders.
-  std::uint64_t commitCommandBuffer(Metal4ActiveRecording& rec,
-                                    obj_handle_t drawable,
-                                    double minPresentDuration,
-                                    CommitCompletionFn onComplete,
+  std::uint64_t commitCommandBuffer(Metal4ActiveRecording& rec, obj_handle_t drawable,
+                                    double minPresentDuration, CommitCompletionFn onComplete,
                                     obj_handle_t extraSignalEvent = NULL_OBJECT_HANDLE,
                                     std::uint64_t extraSignalValue = 0u) noexcept;
 
@@ -195,7 +187,7 @@ class Metal4Context {
   bool waitForSeq(std::uint64_t targetSeq) noexcept;
   void waitUntilIdle() noexcept;
 
- private:
+private:
   Metal4Context() = default;
 
   struct AllocatorObj {
@@ -203,11 +195,11 @@ class Metal4Context {
     void* commandBuffer = nullptr;  // retained id<MTL4CommandBuffer>
   };
 
-  void* device_ = nullptr;          // retained id<MTLDevice>
-  void* queue_ = nullptr;           // retained id<MTL4CommandQueue>
-  void* completionEvent_ = nullptr; // retained id<MTLSharedEvent>
-  void* vsTable_ = nullptr;         // retained id<MTL4ArgumentTable>
-  void* fsTable_ = nullptr;         // retained id<MTL4ArgumentTable>
+  void* device_ = nullptr;           // retained id<MTLDevice>
+  void* queue_ = nullptr;            // retained id<MTL4CommandQueue>
+  void* completionEvent_ = nullptr;  // retained id<MTLSharedEvent>
+  void* vsTable_ = nullptr;          // retained id<MTL4ArgumentTable>
+  void* fsTable_ = nullptr;          // retained id<MTL4ArgumentTable>
   ResidencySetTracker* residencySet_ = nullptr;
 
   std::mutex layerMutex_;
@@ -225,10 +217,7 @@ class Metal4Context {
   std::mutex completionMutex_;
   std::condition_variable completionCv_;
 
-  void finishCommitFeedback(std::uint64_t seq,
-                            bool ok,
-                            double gpuStart,
-                            double gpuEnd,
+  void finishCommitFeedback(std::uint64_t seq, bool ok, double gpuStart, double gpuEnd,
                             CommitCompletionFn& onComplete) noexcept;
 };
 

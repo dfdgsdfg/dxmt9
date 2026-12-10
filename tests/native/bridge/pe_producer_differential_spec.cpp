@@ -65,18 +65,42 @@ std::uint32_t release(T* value) {
   return --value->refs;
 }
 
-extern "C" void dxmt9c_surface_addref(D9CSurface* v) { addRef(v); }
-extern "C" std::uint32_t dxmt9c_surface_release(D9CSurface* v) { return release(v); }
-extern "C" void dxmt9c_texture_addref(D9CTexture* v) { addRef(v); }
-extern "C" std::uint32_t dxmt9c_texture_release(D9CTexture* v) { return release(v); }
-extern "C" void dxmt9c_buffer_addref(D9CBuffer* v) { addRef(v); }
-extern "C" std::uint32_t dxmt9c_buffer_release(D9CBuffer* v) { return release(v); }
-extern "C" void dxmt9c_shader_addref(D9CShader* v) { addRef(v); }
-extern "C" std::uint32_t dxmt9c_shader_release(D9CShader* v) { return release(v); }
-extern "C" void dxmt9c_vdecl_addref(D9CVertexDecl* v) { addRef(v); }
-extern "C" std::uint32_t dxmt9c_vdecl_release(D9CVertexDecl* v) { return release(v); }
-extern "C" void dxmt9c_query_addref(D9CQuery* v) { addRef(v); }
-extern "C" std::uint32_t dxmt9c_query_release(D9CQuery* v) { return release(v); }
+extern "C" void dxmt9c_surface_addref(D9CSurface* v) {
+  addRef(v);
+}
+extern "C" std::uint32_t dxmt9c_surface_release(D9CSurface* v) {
+  return release(v);
+}
+extern "C" void dxmt9c_texture_addref(D9CTexture* v) {
+  addRef(v);
+}
+extern "C" std::uint32_t dxmt9c_texture_release(D9CTexture* v) {
+  return release(v);
+}
+extern "C" void dxmt9c_buffer_addref(D9CBuffer* v) {
+  addRef(v);
+}
+extern "C" std::uint32_t dxmt9c_buffer_release(D9CBuffer* v) {
+  return release(v);
+}
+extern "C" void dxmt9c_shader_addref(D9CShader* v) {
+  addRef(v);
+}
+extern "C" std::uint32_t dxmt9c_shader_release(D9CShader* v) {
+  return release(v);
+}
+extern "C" void dxmt9c_vdecl_addref(D9CVertexDecl* v) {
+  addRef(v);
+}
+extern "C" std::uint32_t dxmt9c_vdecl_release(D9CVertexDecl* v) {
+  return release(v);
+}
+extern "C" void dxmt9c_query_addref(D9CQuery* v) {
+  addRef(v);
+}
+extern "C" std::uint32_t dxmt9c_query_release(D9CQuery* v) {
+  return release(v);
+}
 
 namespace {
 
@@ -128,12 +152,26 @@ std::uint64_t nextObjectId = 1u;
 // object down to the last one published, while the direct lane carries each
 // distinct ref and the builder cannot dedupe them. That shows up as a handle
 // count mismatch with identical payload bytes.
-template <typename Object> struct LocalRefFor;
-template <> struct LocalRefFor<D9CTexture> { using type = pe::TextureRef; };
-template <> struct LocalRefFor<D9CBuffer> { using type = pe::BufferRef; };
-template <> struct LocalRefFor<D9CShader> { using type = pe::ShaderRef; };
-template <> struct LocalRefFor<D9CSurface> { using type = pe::SurfaceRef; };
-template <> struct LocalRefFor<D9CVertexDecl> {
+template <typename Object>
+struct LocalRefFor;
+template <>
+struct LocalRefFor<D9CTexture> {
+  using type = pe::TextureRef;
+};
+template <>
+struct LocalRefFor<D9CBuffer> {
+  using type = pe::BufferRef;
+};
+template <>
+struct LocalRefFor<D9CShader> {
+  using type = pe::ShaderRef;
+};
+template <>
+struct LocalRefFor<D9CSurface> {
+  using type = pe::SurfaceRef;
+};
+template <>
+struct LocalRefFor<D9CVertexDecl> {
   using type = pe::DeclarationRef;
 };
 
@@ -168,9 +206,7 @@ LocalRefForT<Object> publishedRef(Object* object, std::uint32_t kind) {
 template <typename Object>
 LocalRefForT<Object> unpublishedRef(Object* object, std::uint32_t kind) {
   LocalRefForT<Object> ref{};
-  ref.identity = D9CWireObjectIdentity{.kind = kind,
-                                       .generation = 3u,
-                                       .objectId = 0xdead0000ull};
+  ref.identity = D9CWireObjectIdentity{.kind = kind, .generation = 3u, .objectId = 0xdead0000ull};
   ref.object = object;
   return ref;
 }
@@ -254,15 +290,12 @@ LaneResult runDirectUpLane(const Fixture& fixture) {
   pe::PeSparseScratch& scratch = sharedScratch();
   pe::SparseStateInput state{};
   D9CCommandChunkWireDrawHeader header{};
-  if (!pe::buildSparseState(fixture.shadow, constants, fixture.bindings,
-                              fixture.payloads, fixture.params,
-                              fixture.forceFullSnapshot,
-                              /*inlineConstDelta=*/false, scratch, header,
-                              state)) {
+  if (!pe::buildSparseState(fixture.shadow, constants, fixture.bindings, fixture.payloads,
+                            fixture.params, fixture.forceFullSnapshot,
+                            /*inlineConstDelta=*/false, scratch, header, state)) {
     return LaneResult{};
   }
-  const bool ok = pe::appendSparseRecord(
-      builder, fixture.params.recordType, header, state);
+  const bool ok = pe::appendSparseRecord(builder, fixture.params.recordType, header, state);
   return finishLane(builder, ok);
 }
 
@@ -272,21 +305,16 @@ LaneResult runDirectDrawLane(const Fixture& fixture) {
   pe::PeSparseScratch& scratch = sharedScratch();
   pe::SparseStateInput state{};
   D9CCommandChunkWireDrawHeader header{};
-  if (!pe::buildSparseState(fixture.shadow, constants, fixture.bindings,
-                              fixture.payloads, fixture.params,
-                              fixture.forceFullSnapshot,
-                              fixture.inlineConstDelta, scratch, header,
-                              state)) {
+  if (!pe::buildSparseState(fixture.shadow, constants, fixture.bindings, fixture.payloads,
+                            fixture.params, fixture.forceFullSnapshot, fixture.inlineConstDelta,
+                            scratch, header, state)) {
     return LaneResult{};
   }
-  if (!pe::addChunkContextSections(fixture.chunk, fixture.shadow,
-                                   fixture.bindings, fixture.params, scratch,
-                                   state)) {
+  if (!pe::addChunkContextSections(fixture.chunk, fixture.shadow, fixture.bindings, fixture.params,
+                                   scratch, state)) {
     return LaneResult{};
   }
-  const bool ok =
-      pe::appendSparseRecord(builder, fixture.params.recordType, header,
-                               state);
+  const bool ok = pe::appendSparseRecord(builder, fixture.params.recordType, header, state);
   return finishLane(builder, ok);
 }
 
@@ -296,11 +324,9 @@ LaneResult runDirectLane(const Fixture& fixture) {
   pe::PeSparseScratch& scratch = sharedScratch();
   pe::SparseStateInput state{};
   D9CCommandChunkWireDrawHeader header{};
-  if (!pe::buildSparseState(fixture.shadow, constants, fixture.bindings,
-                              fixture.payloads, fixture.params,
-                              fixture.forceFullSnapshot,
-                              fixture.inlineConstDelta, scratch, header,
-                              state)) {
+  if (!pe::buildSparseState(fixture.shadow, constants, fixture.bindings, fixture.payloads,
+                            fixture.params, fixture.forceFullSnapshot, fixture.inlineConstDelta,
+                            scratch, header, state)) {
     return LaneResult{};
   }
   const bool ok = pe::appendApplyState(builder, header.flags, state);
@@ -318,10 +344,9 @@ LaneResult runPlanLane(const Fixture& fixture) {
   }
   pe::SparseStatePlan plan{};
   bool ok = withRecorderAccess([&](const auto& access) noexcept {
-    if (!pe::buildSparseStatePlan(
-            access, fixture.shadow, constants, fixture.bindings,
-            fixture.payloads, params, fixture.forceFullSnapshot,
-            fixture.inlineConstDelta, plan)) {
+    if (!pe::buildSparseStatePlan(access, fixture.shadow, constants, fixture.bindings,
+                                  fixture.payloads, params, fixture.forceFullSnapshot,
+                                  fixture.inlineConstDelta, plan)) {
       return false;
     }
     const bool destinationDependent =
@@ -333,8 +358,8 @@ LaneResult runPlanLane(const Fixture& fixture) {
     }
     const auto* const source = plan.source(access);
     return source && (params.recordType == D9C_COMMAND_RECORD_APPLY_STATE
-        ? pe::appendApplyStatePlan(access, builder, source->drawFlags, plan)
-        : pe::appendSparseStatePlan(access, builder, params.recordType, plan));
+                          ? pe::appendApplyStatePlan(access, builder, source->drawFlags, plan)
+                          : pe::appendSparseStatePlan(access, builder, params.recordType, plan));
   });
   if (!ok) return LaneResult{};
   return finishLane(builder, ok);
@@ -349,17 +374,13 @@ LaneResult runOwnerPlanLane(const Fixture& fixture) {
   pe::RecorderLockGuard guard(mutex, false);
   pe::SparseStatePlan plan;
   pe::PeDrawParams params = source.params;
-  if (params.recordType == 0u)
-    params.recordType = D9C_COMMAND_RECORD_APPLY_STATE;
+  if (params.recordType == 0u) params.recordType = D9C_COMMAND_RECORD_APPLY_STATE;
   bool built = false;
-  const bool accessed = guard.withCapability(
-      ownerThread, epoch, [&](const auto& access) noexcept {
-    built = pe::buildSparseStatePlan(
-        access, source.shadow, source.constants, source.bindings,
-        source.payloads, params, false, source.inlineConstDelta, plan);
-    if (built &&
-        (params.recordType == D9C_COMMAND_RECORD_DRAW_PRIMITIVE ||
-         params.recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE)) {
+  const bool accessed = guard.withCapability(ownerThread, epoch, [&](const auto& access) noexcept {
+    built = pe::buildSparseStatePlan(access, source.shadow, source.constants, source.bindings,
+                                     source.payloads, params, false, source.inlineConstDelta, plan);
+    if (built && (params.recordType == D9C_COMMAND_RECORD_DRAW_PRIMITIVE ||
+                  params.recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE)) {
       built = pe::finalizeSparseStatePlanChunkContext(access, source.chunk, plan);
     }
     return built;
@@ -369,31 +390,28 @@ LaneResult runOwnerPlanLane(const Fixture& fixture) {
   }
   pe::PeSemanticBatchOwner<> owner;
   const auto producer = params.recordType == D9C_COMMAND_RECORD_APPLY_STATE
-      ? pe::PeSemanticProducerKind::ApplyState
-      : (params.recordType == D9C_COMMAND_RECORD_DRAW_PRIMITIVE
-             ? pe::PeSemanticProducerKind::DrawPrimitive
-             : pe::PeSemanticProducerKind::DrawIndexedPrimitive);
+                            ? pe::PeSemanticProducerKind::ApplyState
+                            : (params.recordType == D9C_COMMAND_RECORD_DRAW_PRIMITIVE
+                                   ? pe::PeSemanticProducerKind::DrawPrimitive
+                                   : pe::PeSemanticProducerKind::DrawIndexedPrimitive);
   LaneResult result;
   const auto settlement = pe::settleRecorderAppend({
       .phase = pe::AppendSettlement::Prepared,
       .appendSucceeded = true,
   });
-  result.ok = guard.withCapability(
-      ownerThread, epoch, [&](const auto& access) noexcept {
-        return owner.tryAppendSparseStatePlan(
-            access, plan, producer, params.recordType,
-            D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u, 1u,
-            [&]() noexcept {
-              const auto* const checkedSource = plan.source(access);
-              return checkedSource && pe::acceptSparseStatePlan(
-                  access, source.shadow, source.constants, plan, settlement,
-                  nullptr, 1u, checkedSource->pendingTicket);
-            });
-      });
+  result.ok = guard.withCapability(ownerThread, epoch, [&](const auto& access) noexcept {
+    return owner.tryAppendSparseStatePlan(
+        access, plan, producer, params.recordType, D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u, 1u,
+        [&]() noexcept {
+          const auto* const checkedSource = plan.source(access);
+          return checkedSource &&
+                 pe::acceptSparseStatePlan(access, source.shadow, source.constants, plan,
+                                           settlement, nullptr, 1u, checkedSource->pendingTicket);
+        });
+  });
   if (!result.ok) return result;
   std::size_t wireBytes = 0u;
-  if (!owner.emissionMetrics(result.handleCount, result.payloadBytes,
-                             wireBytes)) return {};
+  if (!owner.emissionMetrics(result.handleCount, result.payloadBytes, wireBytes)) return {};
   result.recordCount = owner.size();
   result.retainedObjectCount = owner.retainedCount();
   pe::PeSemanticExactFixedEmission exact;
@@ -414,12 +432,11 @@ struct BindingRefCounts {
 };
 
 BindingRefCounts bindingRefCounts() noexcept {
-  return {{tex0.refs, tex1.refs, vb0.refs, vb1.refs, ib0.refs, ib1.refs,
-            vsObj.refs, psObj.refs, rt0.refs, ds0.refs}};
+  return {{tex0.refs, tex1.refs, vb0.refs, vb1.refs, ib0.refs, ib1.refs, vsObj.refs, psObj.refs,
+           rt0.refs, ds0.refs}};
 }
 
-void requireBindingRefCounts(const BindingRefCounts& expected,
-                             const std::string& caseName) {
+void requireBindingRefCounts(const BindingRefCounts& expected, const std::string& caseName) {
   check(bindingRefCounts().values == expected.values,
         caseName + ": compact/generic lanes must release every acquired pin");
 }
@@ -431,12 +448,10 @@ void productionOwnerBindingAliasDifferential() {
   // destination finalizer as well as owner admission.
   for (std::uint32_t shape = 0u; shape < 4u; ++shape) {
     const bool indexedDraw = shape != 0u;
-    Fixture f = baseDraw(
-        "owner binding aliases", indexedDraw
-            ? D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE
-            : D9C_COMMAND_RECORD_APPLY_STATE);
-    f.name = "owner binding aliases independent shape " +
-             std::to_string(shape);
+    Fixture f =
+        baseDraw("owner binding aliases", indexedDraw ? D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE
+                                                      : D9C_COMMAND_RECORD_APPLY_STATE);
+    f.name = "owner binding aliases independent shape " + std::to_string(shape);
     f.shadow.writer().pendingTextureMask() = 0x7u;
     f.shadow.writer().pendingStreamMask() = 0x3u;
     f.shadow.writer().pendingVs() = true;
@@ -460,60 +475,59 @@ void productionOwnerBindingAliasDifferential() {
     const auto surfaceB = publishedRef(&ds0, D9C_CHUNK_HANDLE_KIND_SURFACE);
 
     switch (shape) {
-    case 0u:
-      // The pending rows remain present and must encode null bindings, not
-      // be silently dropped by the compact occurrence mapper.
-      f.bindings = {};
-      break;
-    case 1u:
-      // One identity is repeated across each family and across the indexed
-      // stream/index roles; this is the warm/duplicate alias shape.
-      f.bindings.textures[0] = textureA;
-      f.bindings.textures[1] = textureA;
-      f.bindings.streams[0].buffer = bufferA;
-      f.bindings.streams[1].buffer = bufferA;
-      f.bindings.indexBuffer = bufferA;
-      f.bindings.vs = shaderA;
-      f.bindings.ps = shaderA;
-      f.bindings.renderTargets[0] = surfaceA;
-      f.bindings.renderTargets[1] = surfaceA;
-      f.bindings.depthStencil = surfaceA;
-      break;
-    case 2u:
-      // Distinct identities plus repeated aliases exercise exact wire bytes,
-      // deduplication, and retained-object multiplicity.
-      f.bindings.textures[0] = textureA;
-      f.bindings.textures[1] = textureB;
-      f.bindings.textures[2] = textureA;
-      f.bindings.streams[0].buffer = bufferA;
-      f.bindings.streams[1].buffer = bufferB;
-      f.bindings.indexBuffer = indexA;
-      f.bindings.vs = shaderA;
-      f.bindings.ps = shaderB;
-      f.bindings.renderTargets[0] = surfaceA;
-      f.bindings.renderTargets[1] = surfaceB;
-      f.bindings.depthStencil = surfaceA;
-      break;
-    default:
-      // Mixed null/duplicate occurrences keep all seven family ranges live.
-      // Reset the complete view so baseDraw's defaults cannot accidentally
-      // turn an intended null occurrence into a real binding.
-      f.bindings = {};
-      f.bindings.textures[1] = textureA;
-      f.bindings.textures[2] = textureA;
-      f.bindings.streams[0].buffer = bufferA;
-      f.bindings.indexBuffer = indexB;
-      f.bindings.ps = shaderA;
-      f.bindings.renderTargets[1] = surfaceB;
-      f.bindings.depthStencil = surfaceB;
-      break;
+      case 0u:
+        // The pending rows remain present and must encode null bindings, not
+        // be silently dropped by the compact occurrence mapper.
+        f.bindings = {};
+        break;
+      case 1u:
+        // One identity is repeated across each family and across the indexed
+        // stream/index roles; this is the warm/duplicate alias shape.
+        f.bindings.textures[0] = textureA;
+        f.bindings.textures[1] = textureA;
+        f.bindings.streams[0].buffer = bufferA;
+        f.bindings.streams[1].buffer = bufferA;
+        f.bindings.indexBuffer = bufferA;
+        f.bindings.vs = shaderA;
+        f.bindings.ps = shaderA;
+        f.bindings.renderTargets[0] = surfaceA;
+        f.bindings.renderTargets[1] = surfaceA;
+        f.bindings.depthStencil = surfaceA;
+        break;
+      case 2u:
+        // Distinct identities plus repeated aliases exercise exact wire bytes,
+        // deduplication, and retained-object multiplicity.
+        f.bindings.textures[0] = textureA;
+        f.bindings.textures[1] = textureB;
+        f.bindings.textures[2] = textureA;
+        f.bindings.streams[0].buffer = bufferA;
+        f.bindings.streams[1].buffer = bufferB;
+        f.bindings.indexBuffer = indexA;
+        f.bindings.vs = shaderA;
+        f.bindings.ps = shaderB;
+        f.bindings.renderTargets[0] = surfaceA;
+        f.bindings.renderTargets[1] = surfaceB;
+        f.bindings.depthStencil = surfaceA;
+        break;
+      default:
+        // Mixed null/duplicate occurrences keep all seven family ranges live.
+        // Reset the complete view so baseDraw's defaults cannot accidentally
+        // turn an intended null occurrence into a real binding.
+        f.bindings = {};
+        f.bindings.textures[1] = textureA;
+        f.bindings.textures[2] = textureA;
+        f.bindings.streams[0].buffer = bufferA;
+        f.bindings.indexBuffer = indexB;
+        f.bindings.ps = shaderA;
+        f.bindings.renderTargets[1] = surfaceB;
+        f.bindings.depthStencil = surfaceB;
+        break;
     }
 
     if (shape == 1u) {
       const auto& stream = f.bindings.streams[0].buffer;
       const auto& index = f.bindings.indexBuffer;
-      check(stream.object == index.object &&
-                stream.identity.kind == index.identity.kind &&
+      check(stream.object == index.object && stream.identity.kind == index.identity.kind &&
                 stream.identity.generation == index.identity.generation &&
                 stream.identity.objectId == index.identity.objectId,
             f.name + ": shape1 must alias one buffer across stream/index");
@@ -521,8 +535,7 @@ void productionOwnerBindingAliasDifferential() {
 
     const auto before = bindingRefCounts();
     const auto generic = indexedDraw ? runDirectDrawLane(f) : runDirectLane(f);
-    requireBindingRefCounts(
-        before, f.name + ": independent builder refcount balance");
+    requireBindingRefCounts(before, f.name + ": independent builder refcount balance");
     const auto owner = runOwnerPlanLane(f);
     check(generic.ok && owner.ok && generic.bytes == owner.bytes &&
               generic.recordCount == owner.recordCount &&
@@ -532,8 +545,7 @@ void productionOwnerBindingAliasDifferential() {
           f.name +
               ": SparseStatePlan owner must match independent generic bytes, "
               "wire counts, and retained identity count");
-    requireBindingRefCounts(
-        before, f.name + ": owner rollback/release refcount balance");
+    requireBindingRefCounts(before, f.name + ": owner rollback/release refcount balance");
   }
 }
 
@@ -554,17 +566,13 @@ void productionOwnerBindingAliasReusedPlanABA() {
     f.shadow.writer().pendingPs() = true;
     f.shadow.writer().pendingRtMask() = 0x3u;
     f.shadow.writer().pendingDs() = true;
-    f.bindings.textures[0] = publishedRef(
-        b ? &tex1 : &tex0, D9C_CHUNK_HANDLE_KIND_TEXTURE);
+    f.bindings.textures[0] = publishedRef(b ? &tex1 : &tex0, D9C_CHUNK_HANDLE_KIND_TEXTURE);
     f.bindings.textures[1] = f.bindings.textures[0];
-    f.bindings.streams[0].buffer = publishedRef(
-        b ? &vb1 : &vb0, D9C_CHUNK_HANDLE_KIND_BUFFER);
+    f.bindings.streams[0].buffer = publishedRef(b ? &vb1 : &vb0, D9C_CHUNK_HANDLE_KIND_BUFFER);
     f.bindings.streams[1].buffer = f.bindings.streams[0].buffer;
-    f.bindings.vs = publishedRef(
-        b ? &psObj : &vsObj, D9C_CHUNK_HANDLE_KIND_SHADER);
+    f.bindings.vs = publishedRef(b ? &psObj : &vsObj, D9C_CHUNK_HANDLE_KIND_SHADER);
     f.bindings.ps = f.bindings.vs;
-    f.bindings.renderTargets[0] = publishedRef(
-        b ? &ds0 : &rt0, D9C_CHUNK_HANDLE_KIND_SURFACE);
+    f.bindings.renderTargets[0] = publishedRef(b ? &ds0 : &rt0, D9C_CHUNK_HANDLE_KIND_SURFACE);
     f.bindings.renderTargets[1] = f.bindings.renderTargets[0];
     f.bindings.depthStencil = f.bindings.renderTargets[0];
   };
@@ -588,12 +596,10 @@ void productionOwnerBindingAliasReusedPlanABA() {
       pe::PeSparseScratch genericScratch{};
       pe::SparseStateInput genericState{};
       D9CCommandChunkWireDrawHeader genericHeader{};
-      check(pe::buildSparseState(
-                step.shadow, genericConstants, step.bindings, step.payloads,
-                step.params, false, false, genericScratch, genericHeader,
-                genericState) &&
-                pe::appendApplyState(genericBuilder, genericHeader.flags,
-                                     genericState),
+      check(pe::buildSparseState(step.shadow, genericConstants, step.bindings, step.payloads,
+                                 step.params, false, false, genericScratch, genericHeader,
+                                 genericState) &&
+                pe::appendApplyState(genericBuilder, genericHeader.flags, genericState),
             step.name + ": generic A/B/A builder append succeeds");
 
       const auto sourceOrdinal = static_cast<std::uint64_t>(stepIndex + 1u);
@@ -602,22 +608,21 @@ void productionOwnerBindingAliasReusedPlanABA() {
           .appendSucceeded = true,
       });
       check(guard.withCapability(
-                ownerThread, epoch, [&](const auto& access) noexcept {
-                  if (!pe::buildSparseStatePlan(
-                          access, step.shadow, step.constants, step.bindings,
-                          step.payloads, step.params, false, false, plan)) {
+                ownerThread, epoch,
+                [&](const auto& access) noexcept {
+                  if (!pe::buildSparseStatePlan(access, step.shadow, step.constants, step.bindings,
+                                                step.payloads, step.params, false, false, plan)) {
                     return false;
                   }
                   return owner.tryAppendSparseStatePlan(
-                      access, plan, pe::PeSemanticProducerKind::ApplyState,
-                      step.params.recordType,
-                      D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, sourceOrdinal,
-                      sourceOrdinal, [&]() noexcept {
+                      access, plan, pe::PeSemanticProducerKind::ApplyState, step.params.recordType,
+                      D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, sourceOrdinal, sourceOrdinal,
+                      [&]() noexcept {
                         const auto* const checkedSource = plan.source(access);
-                        return checkedSource && pe::acceptSparseStatePlan(
-                            access, step.shadow, step.constants, plan,
-                            settlement, nullptr, sourceOrdinal,
-                            checkedSource->pendingTicket);
+                        return checkedSource &&
+                               pe::acceptSparseStatePlan(access, step.shadow, step.constants, plan,
+                                                         settlement, nullptr, sourceOrdinal,
+                                                         checkedSource->pendingTicket);
                       });
                 }),
             step.name + ": reused production plan settles successfully");
@@ -630,19 +635,15 @@ void productionOwnerBindingAliasReusedPlanABA() {
     check(owner.emissionMetrics(ownerHandles, ownerPayload, ownerWireBytes),
           "shared owner A/B/A metrics remain exact");
     pe::PeSemanticExactFixedEmission exact;
-    check(owner.emitExactFixed(exact) && exact.valid() &&
-              generic.bytes.size() == exact.wireBytes &&
+    check(owner.emitExactFixed(exact) && exact.valid() && generic.bytes.size() == exact.wireBytes &&
               generic.bytes.size() == ownerWireBytes &&
-              std::equal(generic.bytes.begin(), generic.bytes.end(),
-                         exact.wire.begin()) &&
-              generic.recordCount == owner.size() &&
-              generic.handleCount == ownerHandles &&
+              std::equal(generic.bytes.begin(), generic.bytes.end(), exact.wire.begin()) &&
+              generic.recordCount == owner.size() && generic.handleCount == ownerHandles &&
               generic.payloadBytes == ownerPayload &&
               generic.retainedObjectCount == owner.retainedCount(),
           "shared owner A/B/A exact wire and ownership match generic oracle");
   }
-  requireBindingRefCounts(before,
-                          "shared owner A/B/A final release balance");
+  requireBindingRefCounts(before, "shared owner A/B/A final release balance");
 }
 
 // A generic control envelope historically counts foreign sparse fields even
@@ -660,8 +661,7 @@ void genericControlForeignSparseQuotaPreserved() {
   };
   input.sparse.renderStates = states;
   pe::PeSemanticPreparedRecord inspection;
-  check(owner.prepareAdmission(input, inspection) ==
-            pe::PeSemanticAdmissionOutcome::Capacity &&
+  check(owner.prepareAdmission(input, inspection) == pe::PeSemanticAdmissionOutcome::Capacity &&
             inspection.plan.sparseCounts[0] == states.size(),
         "generic control inspection counts foreign sparse quota");
   check(!owner.admit(input) && owner.size() == 0u &&
@@ -716,12 +716,13 @@ std::uint64_t hashBytes(const std::vector<std::byte>& bytes) {
 }
 
 Golden goldenOf(const LaneResult& r) {
-  return Golden{r.bytes.size(), r.recordCount,  r.handleCount,
-                r.payloadBytes, r.retainedObjectCount,
-                hashBytes(r.bytes), r.ok};
+  return Golden{r.bytes.size(),        r.recordCount,      r.handleCount, r.payloadBytes,
+                r.retainedObjectCount, hashBytes(r.bytes), r.ok};
 }
 
-const char* goldenPath() { return DXMT9_PE_GOLDEN_PATH; }
+const char* goldenPath() {
+  return DXMT9_PE_GOLDEN_PATH;
+}
 
 bool updatingGoldens() {
   const char* v = std::getenv("DXMT9_UPDATE_PE_PRODUCER_GOLDEN");
@@ -747,8 +748,8 @@ void loadGoldens() {
     std::istringstream ls(line);
     Golden g{};
     int okFlag = 0;
-    if (!(ls >> okFlag >> g.bytes >> g.records >> g.handles >> g.payload >>
-          g.retained >> std::hex >> g.hash >> std::dec)) {
+    if (!(ls >> okFlag >> g.bytes >> g.records >> g.handles >> g.payload >> g.retained >>
+          std::hex >> g.hash >> std::dec)) {
       continue;
     }
     g.ok = okFlag != 0;
@@ -788,9 +789,9 @@ void writeGoldens() {
       << "# regenerating. Columns: ok bytes records handles payload retained "
          "hash name\n";
   for (const auto& [name, g] : capturedGoldens()) {
-    out << (g.ok ? 1 : 0) << ' ' << g.bytes << ' ' << g.records << ' '
-        << g.handles << ' ' << g.payload << ' ' << g.retained << ' '
-        << std::hex << g.hash << std::dec << ' ' << name << '\n';
+    out << (g.ok ? 1 : 0) << ' ' << g.bytes << ' ' << g.records << ' ' << g.handles << ' '
+        << g.payload << ' ' << g.retained << ' ' << std::hex << g.hash << std::dec << ' ' << name
+        << '\n';
   }
 }
 
@@ -802,24 +803,22 @@ void requireMatchesGolden(const std::string& name, const LaneResult& direct) {
   }
   consumedGoldens().insert(name);
   const auto it = goldens().find(name);
-  check(it != goldens().end(),
-        name + ": no golden. Fixtures must be pinned; regenerate with "
-               "DXMT9_UPDATE_PE_PRODUCER_GOLDEN=1 and review the diff.");
+  check(it != goldens().end(), name +
+                                   ": no golden. Fixtures must be pinned; regenerate with "
+                                   "DXMT9_UPDATE_PE_PRODUCER_GOLDEN=1 and review the diff.");
   const Golden& want = it->second;
   const auto shape = [](const Golden& g) {
     std::ostringstream os;
-    os << "ok=" << (g.ok ? 1 : 0) << " bytes=" << g.bytes
-       << " records=" << g.records << " handles=" << g.handles
-       << " payload=" << g.payload << " retained=" << g.retained << " hash="
-       << std::hex << g.hash;
+    os << "ok=" << (g.ok ? 1 : 0) << " bytes=" << g.bytes << " records=" << g.records
+       << " handles=" << g.handles << " payload=" << g.payload << " retained=" << g.retained
+       << " hash=" << std::hex << g.hash;
     return os.str();
   };
-  check(want.ok == actual.ok && want.bytes == actual.bytes &&
-            want.records == actual.records && want.handles == actual.handles &&
-            want.payload == actual.payload &&
+  check(want.ok == actual.ok && want.bytes == actual.bytes && want.records == actual.records &&
+            want.handles == actual.handles && want.payload == actual.payload &&
             want.retained == actual.retained && want.hash == actual.hash,
-        name + ": producer output does not match its golden\n    golden: " +
-            shape(want) + "\n    actual: " + shape(actual));
+        name + ": producer output does not match its golden\n    golden: " + shape(want) +
+            "\n    actual: " + shape(actual));
 }
 
 // The legacy lane is gone with the shim (Task 10 stage C), so this no longer
@@ -829,46 +828,38 @@ void requireMatchesGolden(const std::string& name, const LaneResult& direct) {
 // same, and renaming it would detach the goldens from the history that gives them
 // their meaning.
 void requirePinnedOutput(const Fixture& f) {
-  const bool draw = f.params.recordType != D9C_COMMAND_RECORD_APPLY_STATE &&
-                    f.params.recordType != 0u;
+  const bool draw =
+      f.params.recordType != D9C_COMMAND_RECORD_APPLY_STATE && f.params.recordType != 0u;
   const bool up = isUpRecord(f.params.recordType);
-  const LaneResult direct = up ? runDirectUpLane(f)
-                               : (draw ? runDirectDrawLane(f)
-                                       : runDirectLane(f));
+  const LaneResult direct =
+      up ? runDirectUpLane(f) : (draw ? runDirectDrawLane(f) : runDirectLane(f));
   const LaneResult planned = runPlanLane(f);
   const auto directShape = goldenOf(direct);
   const auto planShape = goldenOf(planned);
   std::size_t firstDifference = 0u;
-  while (firstDifference < direct.bytes.size() &&
-         firstDifference < planned.bytes.size() &&
+  while (firstDifference < direct.bytes.size() && firstDifference < planned.bytes.size() &&
          direct.bytes[firstDifference] == planned.bytes[firstDifference]) {
     ++firstDifference;
   }
-  check(directShape.ok == planShape.ok &&
-            directShape.bytes == planShape.bytes &&
-            directShape.records == planShape.records &&
-            directShape.handles == planShape.handles &&
+  check(directShape.ok == planShape.ok && directShape.bytes == planShape.bytes &&
+            directShape.records == planShape.records && directShape.handles == planShape.handles &&
             directShape.payload == planShape.payload &&
-            directShape.retained == planShape.retained &&
-            directShape.hash == planShape.hash,
-        f.name + ": compact plan output differs from compatibility producer " +
-            "direct(bytes=" + std::to_string(directShape.bytes) +
-            ", payload=" + std::to_string(directShape.payload) +
-            ", handles=" + std::to_string(directShape.handles) +
-            ", hash=" + std::to_string(directShape.hash) + ") plan(bytes=" +
-            std::to_string(planShape.bytes) + ", payload=" +
-            std::to_string(planShape.payload) + ", handles=" +
-            std::to_string(planShape.handles) + ", hash=" +
-            std::to_string(planShape.hash) + ", firstDifference=" +
-            std::to_string(firstDifference) + ", directByte=" +
+            directShape.retained == planShape.retained && directShape.hash == planShape.hash,
+        f.name + ": compact plan output differs from compatibility producer " + "direct(bytes=" +
+            std::to_string(directShape.bytes) + ", payload=" + std::to_string(directShape.payload) +
+            ", handles=" + std::to_string(directShape.handles) + ", hash=" +
+            std::to_string(directShape.hash) + ") plan(bytes=" + std::to_string(planShape.bytes) +
+            ", payload=" + std::to_string(planShape.payload) + ", handles=" +
+            std::to_string(planShape.handles) + ", hash=" + std::to_string(planShape.hash) +
+            ", firstDifference=" + std::to_string(firstDifference) + ", directByte=" +
             (firstDifference < direct.bytes.size()
-                 ? std::to_string(std::to_integer<unsigned>(
-                       direct.bytes[firstDifference]))
-                 : std::string("end")) + ", planByte=" +
+                 ? std::to_string(std::to_integer<unsigned>(direct.bytes[firstDifference]))
+                 : std::string("end")) +
+            ", planByte=" +
             (firstDifference < planned.bytes.size()
-                 ? std::to_string(std::to_integer<unsigned>(
-                       planned.bytes[firstDifference]))
-                 : std::string("end")) + ")");
+                 ? std::to_string(std::to_integer<unsigned>(planned.bytes[firstDifference]))
+                 : std::string("end")) +
+            ")");
   requireMatchesGolden(f.name, direct);
 }
 
@@ -887,21 +878,20 @@ void sparseSetBitIterationOrderAndShortCircuit() {
     const auto limit = 1u << domain;
     for (std::uint32_t mask = 0u; mask < limit; ++mask) {
       std::vector<std::uint32_t> visited;
-      check(pe::forEachSetBitAscending(
-                mask, [&](std::uint32_t slot) noexcept {
-                  visited.push_back(slot);
-                  return true;
-                }),
+      check(pe::forEachSetBitAscending(mask,
+                                       [&](std::uint32_t slot) noexcept {
+                                         visited.push_back(slot);
+                                         return true;
+                                       }),
             "set-bit iteration accepts every bounded mask");
       std::vector<std::uint32_t> expected;
       for (std::uint32_t slot = 0u; slot < domain; ++slot)
         if ((mask & (1u << slot)) != 0u) expected.push_back(slot);
-      check(visited == expected,
-            "set-bit iteration preserves canonical ascending slot order");
+      check(visited == expected, "set-bit iteration preserves canonical ascending slot order");
 
       std::size_t calls = 0u;
-      const bool completed = pe::forEachSetBitAscending(
-          mask, [&](std::uint32_t) noexcept { return ++calls < 2u; });
+      const bool completed =
+          pe::forEachSetBitAscending(mask, [&](std::uint32_t) noexcept { return ++calls < 2u; });
       check(completed == (expected.size() <= 1u),
             "set-bit iteration short-circuits at the first failing slot");
       check(calls == (expected.size() < 2u ? expected.size() : 2u),
@@ -932,8 +922,7 @@ void compactPendingMaskAndEmptyTableDifferential() {
   // Keep the reference deliberately independent of the production reducer:
   // it models the old per-slot consumer and therefore also documents the
   // required preservation of bits outside each typed domain.
-  const auto reference = [](std::uint32_t pending,
-                            std::uint32_t represented,
+  const auto reference = [](std::uint32_t pending, std::uint32_t represented,
                             std::uint32_t slotCount) noexcept {
     for (std::uint32_t slot = 0u; slot < slotCount; ++slot) {
       if ((represented & (1u << slot)) != 0u) {
@@ -943,46 +932,39 @@ void compactPendingMaskAndEmptyTableDifferential() {
     return pending;
   };
   constexpr std::array<std::uint32_t, 5> slotCounts = {4u, 6u, 8u, 16u, 20u};
-  constexpr std::array<std::uint32_t, 4> highBits = {
-      0u, 0x80000000u, 0x60000000u, 0xf0000000u};
+  constexpr std::array<std::uint32_t, 4> highBits = {0u, 0x80000000u, 0x60000000u, 0xf0000000u};
   std::size_t maskCases = 0u;
   for (const auto slotCount : slotCounts) {
     for (std::uint32_t pendingLow = 0u; pendingLow < 256u; ++pendingLow) {
-      for (std::uint32_t representedLow = 0u; representedLow < 256u;
-           ++representedLow) {
+      for (std::uint32_t representedLow = 0u; representedLow < 256u; ++representedLow) {
         for (const auto pendingHigh : highBits) {
           for (const auto representedHigh : highBits) {
             const auto pending = pendingLow | pendingHigh;
             const auto represented = representedLow | representedHigh;
             const auto expected = reference(pending, represented, slotCount);
             switch (slotCount) {
-            case 4u:
-              check(consumeRepresentedMask<4u>(pending, represented) ==
-                        expected,
-                    "4-slot bulk mask reducer differs from per-slot reference");
-              break;
-            case 6u:
-              check(consumeRepresentedMask<6u>(pending, represented) ==
-                        expected,
-                    "6-slot bulk mask reducer differs from per-slot reference");
-              break;
-            case 8u:
-              check(consumeRepresentedMask<8u>(pending, represented) ==
-                        expected,
-                    "8-slot bulk mask reducer differs from per-slot reference");
-              break;
-            case 16u:
-              check(consumeRepresentedMask<16u>(pending, represented) ==
-                        expected,
-                    "16-slot bulk mask reducer differs from per-slot reference");
-              break;
-            case 20u:
-              check(consumeRepresentedMask<20u>(pending, represented) ==
-                        expected,
-                    "20-slot bulk mask reducer differs from per-slot reference");
-              break;
-            default:
-              check(false, "unexpected typed mask domain");
+              case 4u:
+                check(consumeRepresentedMask<4u>(pending, represented) == expected,
+                      "4-slot bulk mask reducer differs from per-slot reference");
+                break;
+              case 6u:
+                check(consumeRepresentedMask<6u>(pending, represented) == expected,
+                      "6-slot bulk mask reducer differs from per-slot reference");
+                break;
+              case 8u:
+                check(consumeRepresentedMask<8u>(pending, represented) == expected,
+                      "8-slot bulk mask reducer differs from per-slot reference");
+                break;
+              case 16u:
+                check(consumeRepresentedMask<16u>(pending, represented) == expected,
+                      "16-slot bulk mask reducer differs from per-slot reference");
+                break;
+              case 20u:
+                check(consumeRepresentedMask<20u>(pending, represented) == expected,
+                      "20-slot bulk mask reducer differs from per-slot reference");
+                break;
+              default:
+                check(false, "unexpected typed mask domain");
             }
             ++maskCases;
           }
@@ -1035,20 +1017,19 @@ void compactPendingMaskAndEmptyTableDifferential() {
     consumer.acceptClipPlaneMask(represented);
     consumer.acceptLightMask(represented);
     consumer.acceptLightEnableMask(represented);
-    check(masks.pendingTextureMask() == reference(
-              0xffffffffu, represented, D9C_DRAW_PACKET_MAX_TEXTURES) &&
-              masks.pendingStreamMask() == reference(
-                  0xffffffffu, represented, D9C_DRAW_PACKET_MAX_STREAMS) &&
-              masks.pendingRtMask() == reference(
-                  0xffffffffu, represented, D9C_DRAW_PACKET_MAX_RENDER_TARGETS) &&
-              masks.pendingClipPlaneMask() == reference(
-                  0xffffffffu, represented, 6u) &&
-              masks.pendingLightSlotMask() == reference(
-                  0xffffffffu, represented, D9C_DRAW_PACKET_MAX_LIGHTS) &&
-              masks.pendingLightEnableValidMask() == reference(
-                  0xffffffffu, represented, D9C_DRAW_PACKET_MAX_LIGHTS) &&
-              masks.pendingLightEnableMask() == reference(
-                  0xaaaaaaaau, represented, D9C_DRAW_PACKET_MAX_LIGHTS),
+    check(masks.pendingTextureMask() ==
+                  reference(0xffffffffu, represented, D9C_DRAW_PACKET_MAX_TEXTURES) &&
+              masks.pendingStreamMask() ==
+                  reference(0xffffffffu, represented, D9C_DRAW_PACKET_MAX_STREAMS) &&
+              masks.pendingRtMask() ==
+                  reference(0xffffffffu, represented, D9C_DRAW_PACKET_MAX_RENDER_TARGETS) &&
+              masks.pendingClipPlaneMask() == reference(0xffffffffu, represented, 6u) &&
+              masks.pendingLightSlotMask() ==
+                  reference(0xffffffffu, represented, D9C_DRAW_PACKET_MAX_LIGHTS) &&
+              masks.pendingLightEnableValidMask() ==
+                  reference(0xffffffffu, represented, D9C_DRAW_PACKET_MAX_LIGHTS) &&
+              masks.pendingLightEnableMask() ==
+                  reference(0xaaaaaaaau, represented, D9C_DRAW_PACKET_MAX_LIGHTS),
           "production consumers bind the correct category and slot domain");
   }
 
@@ -1061,21 +1042,17 @@ void compactPendingMaskAndEmptyTableDifferential() {
   emptyConsumer.acceptAllTextureStageStates();
   emptyConsumer.acceptAllSamplerStates();
   emptyConsumer.acceptAllTransforms();
-  check(!empty.hasPendingHotState(),
-        "empty compact settlement leaves all typed tables empty");
+  check(!empty.hasPendingHotState(), "empty compact settlement leaves all typed tables empty");
 
   PeHotStateShadow sparse;
   auto sparseWriter = sparse.writer();
   sparseWriter.pendingRenderStatesTyped().set(renderStateSlotKey(7u), 7u);
-  sparseWriter.pendingTssTyped().set(textureStageIndexKey(2u),
-                                      textureStageStateTypeKey(3u), 23u);
+  sparseWriter.pendingTssTyped().set(textureStageIndexKey(2u), textureStageStateTypeKey(3u), 23u);
   SamplerIndex sparseSampler{};
   SamplerStateType sparseSamplerType{};
-  check(samplerIndexKey(1u, sparseSampler) &&
-            samplerStateTypeKey(2u, sparseSamplerType),
+  check(samplerIndexKey(1u, sparseSampler) && samplerStateTypeKey(2u, sparseSamplerType),
         "sparse compact sampler key is valid");
-  sparseWriter.pendingSamplerStatesTyped().set(sparseSampler,
-                                               sparseSamplerType, 12u);
+  sparseWriter.pendingSamplerStatesTyped().set(sparseSampler, sparseSamplerType, 12u);
   sparseWriter.pendingTransformsTyped().set(transformStateKey(kD3dTsView),
                                             identityTransformMatrix());
   auto sparseConsumer = sparse.consume();
@@ -1093,8 +1070,7 @@ void compactPendingMaskAndEmptyTableDifferential() {
   }
   for (std::uint32_t stage = 0u; stage < kPeTextureStageSlots; ++stage) {
     for (std::uint32_t type = 0u; type < kPeTextureStageStateSlots; ++type) {
-      fullWriter.pendingTssTyped().set(textureStageIndexKey(stage),
-                                       textureStageStateTypeKey(type),
+      fullWriter.pendingTssTyped().set(textureStageIndexKey(stage), textureStageStateTypeKey(type),
                                        stage * 64u + type);
     }
   }
@@ -1102,35 +1078,27 @@ void compactPendingMaskAndEmptyTableDifferential() {
     for (std::uint32_t type = 0u; type < kPeSamplerStateSlots; ++type) {
       SamplerIndex samplerKey{};
       SamplerStateType typeKey{};
-      check(samplerIndexKey(samplerForSlot(SamplerIndex::fromRaw(sampler)),
-                            samplerKey) &&
+      check(samplerIndexKey(samplerForSlot(SamplerIndex::fromRaw(sampler)), samplerKey) &&
                 samplerStateTypeKey(type, typeKey),
             "full compact sampler key is valid");
-      fullWriter.pendingSamplerStatesTyped().set(samplerKey, typeKey,
-                                                 sampler * 16u + type);
+      fullWriter.pendingSamplerStatesTyped().set(samplerKey, typeKey, sampler * 16u + type);
     }
   }
-  fullWriter.pendingTransformsTyped().set(transformStateKey(kD3dTsView),
+  fullWriter.pendingTransformsTyped().set(transformStateKey(kD3dTsView), identityTransformMatrix());
+  fullWriter.pendingTransformsTyped().set(transformStateKey(kD3dTsProjection),
                                           identityTransformMatrix());
-  fullWriter.pendingTransformsTyped().set(
-      transformStateKey(kD3dTsProjection), identityTransformMatrix());
-  for (std::uint32_t texture = kD3dTsTexture0;
-       texture <= kD3dTsTexture7; ++texture) {
-    fullWriter.pendingTransformsTyped().set(transformStateKey(texture),
-                                            identityTransformMatrix());
+  for (std::uint32_t texture = kD3dTsTexture0; texture <= kD3dTsTexture7; ++texture) {
+    fullWriter.pendingTransformsTyped().set(transformStateKey(texture), identityTransformMatrix());
   }
-  for (std::uint32_t world = kD3dTsWorld;
-       world < kD3dTsWorld + kPeTransformWorldSlots; ++world) {
-    fullWriter.pendingTransformsTyped().set(transformStateKey(world),
-                                            identityTransformMatrix());
+  for (std::uint32_t world = kD3dTsWorld; world < kD3dTsWorld + kPeTransformWorldSlots; ++world) {
+    fullWriter.pendingTransformsTyped().set(transformStateKey(world), identityTransformMatrix());
   }
   auto fullConsumer = full.consume();
   fullConsumer.acceptAllRenderStates();
   fullConsumer.acceptAllTextureStageStates();
   fullConsumer.acceptAllSamplerStates();
   fullConsumer.acceptAllTransforms();
-  check(!full.hasPendingHotState(),
-        "full compact settlement clears every typed table");
+  check(!full.hasPendingHotState(), "full compact settlement clears every typed table");
 }
 
 void everyCategoryDirty() {
@@ -1149,18 +1117,17 @@ void everyCategoryDirty() {
   f.shadow.writer().pendingLightSlotMask() = 0x1u;
   f.shadow.writer().pendingLightEnableValidMask() = 0x1u;
   f.shadow.writer().pendingLightEnableMask() = 0x1u;
-  f.shadow.writer().pendingTssTyped().set(textureStageIndexKey(0u),
-                                 textureStageStateTypeKey(1u), 42u);
+  f.shadow.writer().pendingTssTyped().set(textureStageIndexKey(0u), textureStageStateTypeKey(1u),
+                                          42u);
   SamplerIndex sampler{};
   SamplerStateType samplerType{};
   check(samplerIndexKey(0u, sampler) && samplerStateTypeKey(1u, samplerType),
         "fixture sampler key must be valid");
   f.shadow.writer().pendingSamplerStatesTyped().set(sampler, samplerType, 7u);
   f.shadow.writer().pendingTransformsTyped().set(transformStateKey(kD3dTsView),
-                                        identityTransformMatrix());
+                                                 identityTransformMatrix());
   f.bindings.textures[0] = publishedRef(&tex0, D9C_CHUNK_HANDLE_KIND_TEXTURE);
-  f.bindings.streams[0].buffer =
-      publishedRef(&vb0, D9C_CHUNK_HANDLE_KIND_BUFFER);
+  f.bindings.streams[0].buffer = publishedRef(&vb0, D9C_CHUNK_HANDLE_KIND_BUFFER);
   f.bindings.streams[0].offset = 64u;
   f.bindings.streams[0].stride = 32u;
   f.bindings.vs = publishedRef(&vsObj, D9C_CHUNK_HANDLE_KIND_SHADER);
@@ -1174,8 +1141,7 @@ void attachmentsDirty() {
   f.name = "render target and depth stencil dirty";
   f.shadow.writer().pendingRtMask() = 0x1u;
   f.shadow.writer().pendingDs() = true;
-  f.bindings.renderTargets[0] =
-      publishedRef(&rt0, D9C_CHUNK_HANDLE_KIND_SURFACE);
+  f.bindings.renderTargets[0] = publishedRef(&rt0, D9C_CHUNK_HANDLE_KIND_SURFACE);
   f.bindings.depthStencil = publishedRef(&ds0, D9C_CHUNK_HANDLE_KIND_SURFACE);
   requirePinnedOutput(f);
 }
@@ -1183,10 +1149,8 @@ void attachmentsDirty() {
 void renderStatesAtCap() {
   Fixture f;
   f.name = "render states at the section cap";
-  for (std::uint32_t slot = 0; slot < D9C_DRAW_PACKET_MAX_RENDER_STATES;
-       ++slot) {
-    f.shadow.writer().pendingRenderStatesTyped().set(renderStateSlotKey(slot),
-                                            slot + 1u);
+  for (std::uint32_t slot = 0; slot < D9C_DRAW_PACKET_MAX_RENDER_STATES; ++slot) {
+    f.shadow.writer().pendingRenderStatesTyped().set(renderStateSlotKey(slot), slot + 1u);
   }
   requirePinnedOutput(f);
 }
@@ -1197,10 +1161,8 @@ void renderStatesOverCapFails() {
   // The pending table holds kPeRenderStateSlots (256) slots while the canonical
   // section cap is D9C_DRAW_PACKET_MAX_RENDER_STATES (64), so 65 distinct sets
   // really do over-fill rather than being silently dropped by the table.
-  for (std::uint32_t slot = 0; slot < D9C_DRAW_PACKET_MAX_RENDER_STATES + 1u;
-       ++slot) {
-    f.shadow.writer().pendingRenderStatesTyped().set(renderStateSlotKey(slot),
-                                            slot + 1u);
+  for (std::uint32_t slot = 0; slot < D9C_DRAW_PACKET_MAX_RENDER_STATES + 1u; ++slot) {
+    f.shadow.writer().pendingRenderStatesTyped().set(renderStateSlotKey(slot), slot + 1u);
   }
   // Over-cap must be refused, never silently truncated -- a truncated section
   // would drop render states the app set.
@@ -1217,8 +1179,7 @@ void unpublishedHandleStillEncodes() {
   Fixture f;
   f.name = "texture bound but never published";
   f.shadow.writer().pendingTextureMask() = 0x1u;
-  f.bindings.textures[0] =
-      unpublishedRef(&tex1, D9C_CHUNK_HANDLE_KIND_TEXTURE);
+  f.bindings.textures[0] = unpublishedRef(&tex1, D9C_CHUNK_HANDLE_KIND_TEXTURE);
   // Deliberately NOT goldened. The legacy lane failed on this input by design, so
   // it never produced bytes here and there is no legacy-equivalent sequence to
   // certify. A golden captured now would be indistinguishable from the 291
@@ -1235,18 +1196,15 @@ void fullSnapshotMode() {
   f.forceFullSnapshot = true;
   f.shadow.writer().renderStateShadowTyped().set(renderStateSlotKey(3u), 9u);
   for (std::uint32_t i = 0; i < D9C_DRAW_PACKET_MAX_TEXTURES; ++i) {
-    f.bindings.textures[i] =
-        publishedRef(&tex0, D9C_CHUNK_HANDLE_KIND_TEXTURE);
+    f.bindings.textures[i] = publishedRef(&tex0, D9C_CHUNK_HANDLE_KIND_TEXTURE);
   }
   for (std::uint32_t i = 0; i < D9C_DRAW_PACKET_MAX_STREAMS; ++i) {
-    f.bindings.streams[i].buffer =
-        publishedRef(&vb1, D9C_CHUNK_HANDLE_KIND_BUFFER);
+    f.bindings.streams[i].buffer = publishedRef(&vb1, D9C_CHUNK_HANDLE_KIND_BUFFER);
   }
   f.bindings.vs = publishedRef(&vsObj, D9C_CHUNK_HANDLE_KIND_SHADER);
   f.bindings.ps = publishedRef(&psObj, D9C_CHUNK_HANDLE_KIND_SHADER);
   for (std::uint32_t i = 0; i < D9C_DRAW_PACKET_MAX_RENDER_TARGETS; ++i) {
-    f.bindings.renderTargets[i] =
-        publishedRef(&rt0, D9C_CHUNK_HANDLE_KIND_SURFACE);
+    f.bindings.renderTargets[i] = publishedRef(&rt0, D9C_CHUNK_HANDLE_KIND_SURFACE);
   }
   f.bindings.depthStencil = publishedRef(&ds0, D9C_CHUNK_HANDLE_KIND_SURFACE);
   requirePinnedOutput(f);
@@ -1262,16 +1220,13 @@ void allSlotsDirtyTriggersSnapshotFlagHeuristic() {
   f.shadow.writer().pendingTextureMask() = (1u << D9C_DRAW_PACKET_MAX_TEXTURES) - 1u;
   f.shadow.writer().pendingStreamMask() = (1u << D9C_DRAW_PACKET_MAX_STREAMS) - 1u;
   for (std::uint32_t i = 0; i < D9C_DRAW_PACKET_MAX_TEXTURES; ++i) {
-    f.bindings.textures[i] =
-        publishedRef(&tex1, D9C_CHUNK_HANDLE_KIND_TEXTURE);
+    f.bindings.textures[i] = publishedRef(&tex1, D9C_CHUNK_HANDLE_KIND_TEXTURE);
   }
   for (std::uint32_t i = 0; i < D9C_DRAW_PACKET_MAX_STREAMS; ++i) {
-    f.bindings.streams[i].buffer =
-        publishedRef(&vb0, D9C_CHUNK_HANDLE_KIND_BUFFER);
+    f.bindings.streams[i].buffer = publishedRef(&vb0, D9C_CHUNK_HANDLE_KIND_BUFFER);
   }
   requirePinnedOutput(f);
 }
-
 
 // --- gaps the Tasks 5-7 review found in this corpus ------------------------
 
@@ -1284,8 +1239,7 @@ void fvfOnlyAfterDeclaration() {
     Fixture decl;
     decl.name = "vertex declaration bound (primes the shared scratch)";
     decl.shadow.writer().pendingVdecl() = true;
-    decl.bindings.vdecl =
-        publishedRef(&vdecl0, D9C_CHUNK_HANDLE_KIND_VERTEX_DECL);
+    decl.bindings.vdecl = publishedRef(&vdecl0, D9C_CHUNK_HANDLE_KIND_VERTEX_DECL);
     requirePinnedOutput(decl);
   }
   Fixture f;
@@ -1303,10 +1257,10 @@ void snapshotDrainsEveryTable() {
   f.name = "snapshot drains tss, sampler, transform and light shadows";
   f.forceFullSnapshot = true;
   f.shadow.writer().renderStateShadowTyped().set(renderStateSlotKey(3u), 9u);
-  f.shadow.writer().tssShadowTyped().set(textureStageIndexKey(0u),
-                                textureStageStateTypeKey(1u), 11u);
-  f.shadow.writer().tssShadowTyped().set(textureStageIndexKey(2u),
-                                textureStageStateTypeKey(4u), 22u);
+  f.shadow.writer().tssShadowTyped().set(textureStageIndexKey(0u), textureStageStateTypeKey(1u),
+                                         11u);
+  f.shadow.writer().tssShadowTyped().set(textureStageIndexKey(2u), textureStageStateTypeKey(4u),
+                                         22u);
   SamplerIndex sampler{};
   SamplerStateType samplerType{};
   check(samplerIndexKey(1u, sampler) && samplerStateTypeKey(2u, samplerType),
@@ -1316,27 +1270,24 @@ void snapshotDrainsEveryTable() {
   // D3DTRANSFORMSTATETYPE values, so slotForState rejects them and the set is a
   // silent no-op. Use the real mirrored constants (VIEW=2, PROJECTION=3).
   f.shadow.writer().transformShadowTyped().set(transformStateKey(kD3dTsView),
-                                      identityTransformMatrix());
+                                               identityTransformMatrix());
   f.shadow.writer().transformShadowTyped().set(transformStateKey(kD3dTsProjection),
-                                      identityTransformMatrix());
+                                               identityTransformMatrix());
   // lightEnableShadow is the snapshot source; pendingLightEnableMask is the
   // delta source. Make them DIFFER so reading the wrong one is visible.
   f.shadow.writer().lightEnableShadow() = 0x5u;
   f.shadow.writer().pendingLightEnableMask() = 0xAu;
   f.bindings.vdecl = publishedRef(&vdecl0, D9C_CHUNK_HANDLE_KIND_VERTEX_DECL);
   for (std::uint32_t i = 0; i < D9C_DRAW_PACKET_MAX_TEXTURES; ++i) {
-    f.bindings.textures[i] =
-        publishedRef(&tex0, D9C_CHUNK_HANDLE_KIND_TEXTURE);
+    f.bindings.textures[i] = publishedRef(&tex0, D9C_CHUNK_HANDLE_KIND_TEXTURE);
   }
   for (std::uint32_t i = 0; i < D9C_DRAW_PACKET_MAX_STREAMS; ++i) {
-    f.bindings.streams[i].buffer =
-        publishedRef(&vb1, D9C_CHUNK_HANDLE_KIND_BUFFER);
+    f.bindings.streams[i].buffer = publishedRef(&vb1, D9C_CHUNK_HANDLE_KIND_BUFFER);
   }
   f.bindings.vs = publishedRef(&vsObj, D9C_CHUNK_HANDLE_KIND_SHADER);
   f.bindings.ps = publishedRef(&psObj, D9C_CHUNK_HANDLE_KIND_SHADER);
   for (std::uint32_t i = 0; i < D9C_DRAW_PACKET_MAX_RENDER_TARGETS; ++i) {
-    f.bindings.renderTargets[i] =
-        publishedRef(&rt0, D9C_CHUNK_HANDLE_KIND_SURFACE);
+    f.bindings.renderTargets[i] = publishedRef(&rt0, D9C_CHUNK_HANDLE_KIND_SURFACE);
   }
   f.bindings.depthStencil = publishedRef(&ds0, D9C_CHUNK_HANDLE_KIND_SURFACE);
   requirePinnedOutput(f);
@@ -1350,12 +1301,10 @@ void distinctObjectPerTextureSlot() {
   static D9CTexture slotTex[4];
   f.shadow.writer().pendingTextureMask() = 0xFu;
   for (std::uint32_t i = 0; i < 4u; ++i) {
-    f.bindings.textures[i] =
-        publishedRef(&slotTex[i], D9C_CHUNK_HANDLE_KIND_TEXTURE);
+    f.bindings.textures[i] = publishedRef(&slotTex[i], D9C_CHUNK_HANDLE_KIND_TEXTURE);
   }
   requirePinnedOutput(f);
 }
-
 
 // --- draw records, chunk context, and inline constants ---------------------
 
@@ -1378,12 +1327,10 @@ Fixture baseDraw(const char* name, std::uint32_t recordType) {
 void canonicalStreamFrequenciesReachEveryProducerLane() {
   constexpr std::uint32_t indexedData = 0x40000000u;
   constexpr std::uint32_t instanceData = 0x80000000u;
-  Fixture fixture = baseDraw("canonical stream frequencies",
-                             D9C_COMMAND_RECORD_DRAW_PRIMITIVE);
+  Fixture fixture = baseDraw("canonical stream frequencies", D9C_COMMAND_RECORD_DRAW_PRIMITIVE);
   static D9CBuffer streamOne;
   fixture.shadow.writer().pendingStreamMask() = 0x3u;
-  fixture.bindings.streams[1].buffer =
-      publishedRef(&streamOne, D9C_CHUNK_HANDLE_KIND_BUFFER);
+  fixture.bindings.streams[1].buffer = publishedRef(&streamOne, D9C_CHUNK_HANDLE_KIND_BUFFER);
   fixture.bindings.streams[1].offset = 128u;
   fixture.bindings.streams[1].stride = 48u;
   fixture.bindings.streamFrequencies[0] = indexedData | 7u;
@@ -1394,13 +1341,11 @@ void canonicalStreamFrequenciesReachEveryProducerLane() {
     pe::PeSparseScratch scratch{};
     pe::SparseStateInput state{};
     D9CCommandChunkWireDrawHeader header{};
-    check(pe::buildSparseState(
-              fixture.shadow, constants, fixture.bindings, fixture.payloads,
-              fixture.params, fullSnapshot, false, scratch, header, state),
+    check(pe::buildSparseState(fixture.shadow, constants, fixture.bindings, fixture.payloads,
+                               fixture.params, fullSnapshot, false, scratch, header, state),
           "canonical stream frequency state builds");
     for (const auto& stream : state.streams) {
-      check(stream.wire.frequency ==
-                fixture.bindings.streamFrequencies[stream.wire.slot],
+      check(stream.wire.frequency == fixture.bindings.streamFrequencies[stream.wire.slot],
             "canonical stream frequency reaches sparse wire state");
     }
     const auto before = fixture.bindings.streamFrequencies;
@@ -1410,10 +1355,9 @@ void canonicalStreamFrequenciesReachEveryProducerLane() {
     pe::PeSparseScratch reboundScratch{};
     pe::SparseStateInput reboundState{};
     D9CCommandChunkWireDrawHeader reboundHeader{};
-    check(pe::buildSparseState(
-              fixture.shadow, reboundConstants, fixture.bindings,
-              fixture.payloads, fixture.params, fullSnapshot, false,
-              reboundScratch, reboundHeader, reboundState),
+    check(pe::buildSparseState(fixture.shadow, reboundConstants, fixture.bindings, fixture.payloads,
+                               fixture.params, fullSnapshot, false, reboundScratch, reboundHeader,
+                               reboundState),
           "tuple rebind preserves producer build");
     check(fixture.bindings.streamFrequencies == before,
           "stream tuple rebind leaves canonical frequencies unchanged");
@@ -1454,8 +1398,8 @@ void indexedDrawWithBaseVertex() {
 }
 
 void indexedDrawNegativeBaseVertex() {
-  Fixture f = baseDraw("indexed draw, negative base vertex",
-                       D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE);
+  Fixture f =
+      baseDraw("indexed draw, negative base vertex", D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE);
   f.params.baseVertex = -32;  // int32_t on the wire; must not wrap
   f.shadow.writer().pendingIb() = true;
   f.bindings.indexBuffer = publishedRef(&ib0, D9C_CHUNK_HANDLE_KIND_BUFFER);
@@ -1467,8 +1411,8 @@ void indexedDrawNegativeBaseVertex() {
 void streamBoundNotDirtyNotRetained() {
   Fixture f = baseDraw("stream bound, not dirty, not retained: must re-emit",
                        D9C_COMMAND_RECORD_DRAW_PRIMITIVE);
-  f.shadow.writer().pendingStreamMask() = 0u;   // not dirty
-  f.chunk.retainedStreamMask = 0u;   // not retained
+  f.shadow.writer().pendingStreamMask() = 0u;  // not dirty
+  f.chunk.retainedStreamMask = 0u;             // not retained
   requirePinnedOutput(f);
 }
 
@@ -1481,22 +1425,20 @@ void streamBoundNotDirtyButRetained() {
 }
 
 void streamDirtyAndRetained() {
-  Fixture f = baseDraw("stream dirty and retained: dirty still wins",
-                       D9C_COMMAND_RECORD_DRAW_PRIMITIVE);
+  Fixture f =
+      baseDraw("stream dirty and retained: dirty still wins", D9C_COMMAND_RECORD_DRAW_PRIMITIVE);
   f.shadow.writer().pendingStreamMask() = 0x1u;
   f.chunk.retainedStreamMask = 0x1u;
   requirePinnedOutput(f);
 }
 
 void multipleStreamsMixedRetention() {
-  Fixture f = baseDraw("four streams, mixed dirty/retained",
-                       D9C_COMMAND_RECORD_DRAW_PRIMITIVE);
+  Fixture f = baseDraw("four streams, mixed dirty/retained", D9C_COMMAND_RECORD_DRAW_PRIMITIVE);
   static D9CBuffer slotVb[4];
-  f.shadow.writer().pendingStreamMask() = 0x5u;   // slots 0 and 2 dirty
-  f.chunk.retainedStreamMask = 0x3u;   // slots 0 and 1 retained
+  f.shadow.writer().pendingStreamMask() = 0x5u;  // slots 0 and 2 dirty
+  f.chunk.retainedStreamMask = 0x3u;             // slots 0 and 1 retained
   for (std::uint32_t i = 0; i < 4u; ++i) {
-    f.bindings.streams[i].buffer =
-        publishedRef(&slotVb[i], D9C_CHUNK_HANDLE_KIND_BUFFER);
+    f.bindings.streams[i].buffer = publishedRef(&slotVb[i], D9C_CHUNK_HANDLE_KIND_BUFFER);
     f.bindings.streams[i].offset = 16u * i;
     f.bindings.streams[i].stride = 32u;
   }
@@ -1530,13 +1472,12 @@ void indexBufferKnownUnchangedAndRetained() {
 }
 
 void indexBufferChanged() {
-  Fixture f = baseDraw("IB known but changed: must re-emit",
-                       D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE);
+  Fixture f =
+      baseDraw("IB known but changed: must re-emit", D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE);
   f.bindings.indexBuffer = publishedRef(&ib0, D9C_CHUNK_HANDLE_KIND_BUFFER);
   f.shadow.writer().pendingIb() = false;
   f.chunk.indexBufferKnown = true;
-  f.chunk.submittedIndexBufferWire =
-      d9cWireHandleValue(toWireHandle(&ib1));  // a different buffer
+  f.chunk.submittedIndexBufferWire = d9cWireHandleValue(toWireHandle(&ib1));  // a different buffer
   f.chunk.indexBufferRetained = true;
   requirePinnedOutput(f);
 }
@@ -1569,8 +1510,8 @@ void indexBufferUnknownButRetained() {
 // Mirror image: pendingIb alone. Known, unchanged, retained -- only the dirty
 // bit justifies the section.
 void indexBufferPendingOnly() {
-  Fixture f = baseDraw("IB dirty only: pendingIb leg alone",
-                       D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE);
+  Fixture f =
+      baseDraw("IB dirty only: pendingIb leg alone", D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE);
   f.bindings.indexBuffer = publishedRef(&ib0, D9C_CHUNK_HANDLE_KIND_BUFFER);
   f.shadow.writer().pendingIb() = true;
   f.chunk.indexBufferKnown = true;
@@ -1589,7 +1530,11 @@ void inlineConstDeltaAllSixRanges() {
   f.shadow.writer().pendingIb() = true;
   f.bindings.indexBuffer = publishedRef(&ib0, D9C_CHUNK_HANDLE_KIND_BUFFER);
 
-  struct Spec { ConstShadow* shadow; std::size_t elemSize; std::uint32_t regs; };
+  struct Spec {
+    ConstShadow* shadow;
+    std::size_t elemSize;
+    std::uint32_t regs;
+  };
   const Spec specs[6] = {
       {&f.constants.vsConstF, 16u, 256u}, {&f.constants.vsConstI, 16u, 16u},
       {&f.constants.vsConstB, 4u, 16u},   {&f.constants.psConstF, 16u, 224u},
@@ -1611,8 +1556,8 @@ void inlineConstDeltaAllSixRanges() {
 }
 
 void inlineConstDeltaSingleRange() {
-  Fixture f = baseDraw("inline const delta, only vs float dirty",
-                       D9C_COMMAND_RECORD_DRAW_PRIMITIVE);
+  Fixture f =
+      baseDraw("inline const delta, only vs float dirty", D9C_COMMAND_RECORD_DRAW_PRIMITIVE);
   f.inlineConstDelta = true;
   auto& sh = f.constants.vsConstF;
   sh.values.assign(256u * 16u, 0u);
@@ -1633,8 +1578,7 @@ void productionOwnerPlanAllCategoryDifferential() {
   f.params.minVertex = 2u;
   f.params.numVertices = 33u;
   f.params.startIndex = 5u;
-  f.shadow.writer().pendingRenderStatesTyped().set(
-      renderStateSlotKey(7u), 0x12345678u);
+  f.shadow.writer().pendingRenderStatesTyped().set(renderStateSlotKey(7u), 0x12345678u);
   f.shadow.writer().pendingTextureMask() = 0x7u;
   f.shadow.writer().pendingStreamMask() = 0x3u;
   f.shadow.writer().pendingVs() = true;
@@ -1650,49 +1594,38 @@ void productionOwnerPlanAllCategoryDifferential() {
   f.shadow.writer().pendingLightSlotMask() = 0x3u;
   f.shadow.writer().pendingLightEnableValidMask() = 0x3u;
   f.shadow.writer().pendingLightEnableMask() = 0x1u;
-  f.shadow.writer().pendingTssTyped().set(
-      textureStageIndexKey(1u), textureStageStateTypeKey(2u), 0x77u);
+  f.shadow.writer().pendingTssTyped().set(textureStageIndexKey(1u), textureStageStateTypeKey(2u),
+                                          0x77u);
   SamplerIndex sampler{};
   SamplerStateType samplerType{};
-  check(samplerIndexKey(1u, sampler) &&
-            samplerStateTypeKey(2u, samplerType),
+  check(samplerIndexKey(1u, sampler) && samplerStateTypeKey(2u, samplerType),
         "all-category sampler key is valid");
-  f.shadow.writer().pendingSamplerStatesTyped().set(
-      sampler, samplerType, 0x88u);
-  f.shadow.writer().pendingTransformsTyped().set(
-      transformStateKey(kD3dTsView), identityTransformMatrix());
-  f.shadow.writer().viewportShadow() =
-      D9CViewport{3u, 4u, 800u, 600u, 0.1f, 0.9f};
+  f.shadow.writer().pendingSamplerStatesTyped().set(sampler, samplerType, 0x88u);
+  f.shadow.writer().pendingTransformsTyped().set(transformStateKey(kD3dTsView),
+                                                 identityTransformMatrix());
+  f.shadow.writer().viewportShadow() = D9CViewport{3u, 4u, 800u, 600u, 0.1f, 0.9f};
   f.shadow.writer().scissorShadow() = D9CRect{5, 6, 700, 500};
-  f.shadow.writer().materialShadow().diffuse =
-      D9CColorRGBA{0.2f, 0.4f, 0.6f, 0.8f};
+  f.shadow.writer().materialShadow().diffuse = D9CColorRGBA{0.2f, 0.4f, 0.6f, 0.8f};
   f.shadow.writer().materialShadow().power = 17.0f;
   f.shadow.writer().clipPlaneShadow()[0] = 1.0f;
   f.shadow.writer().clipPlaneShadow()[5] = 2.0f;
   f.shadow.writer().lightShadow()[0].type = 1u;
-  f.shadow.writer().lightShadow()[0].diffuse =
-      D9CColorRGBA{0.1f, 0.3f, 0.5f, 0.7f};
+  f.shadow.writer().lightShadow()[0].diffuse = D9CColorRGBA{0.1f, 0.3f, 0.5f, 0.7f};
   f.shadow.writer().lightShadow()[1].range = 123.0f;
-  f.bindings.textures[0] =
-      publishedRef(&tex0, D9C_CHUNK_HANDLE_KIND_TEXTURE);
+  f.bindings.textures[0] = publishedRef(&tex0, D9C_CHUNK_HANDLE_KIND_TEXTURE);
   f.bindings.textures[1] = f.bindings.textures[0];
   f.bindings.textures[2] = {};
-  f.bindings.streams[0].buffer =
-      publishedRef(&vb0, D9C_CHUNK_HANDLE_KIND_BUFFER);
+  f.bindings.streams[0].buffer = publishedRef(&vb0, D9C_CHUNK_HANDLE_KIND_BUFFER);
   f.bindings.streams[1].buffer = f.bindings.streams[0].buffer;
   f.bindings.streams[1].offset = 128u;
   f.bindings.streams[1].stride = 16u;
   f.bindings.vs = publishedRef(&vsObj, D9C_CHUNK_HANDLE_KIND_SHADER);
   f.bindings.ps = publishedRef(&psObj, D9C_CHUNK_HANDLE_KIND_SHADER);
-  f.bindings.vdecl =
-      publishedRef(&vdecl0, D9C_CHUNK_HANDLE_KIND_VERTEX_DECL);
-  f.bindings.indexBuffer =
-      publishedRef(&ib0, D9C_CHUNK_HANDLE_KIND_BUFFER);
-  f.bindings.renderTargets[0] =
-      publishedRef(&rt0, D9C_CHUNK_HANDLE_KIND_SURFACE);
+  f.bindings.vdecl = publishedRef(&vdecl0, D9C_CHUNK_HANDLE_KIND_VERTEX_DECL);
+  f.bindings.indexBuffer = publishedRef(&ib0, D9C_CHUNK_HANDLE_KIND_BUFFER);
+  f.bindings.renderTargets[0] = publishedRef(&rt0, D9C_CHUNK_HANDLE_KIND_SURFACE);
   f.bindings.renderTargets[1] = f.bindings.renderTargets[0];
-  f.bindings.depthStencil =
-      publishedRef(&ds0, D9C_CHUNK_HANDLE_KIND_SURFACE);
+  f.bindings.depthStencil = publishedRef(&ds0, D9C_CHUNK_HANDLE_KIND_SURFACE);
 
   struct ConstantSpec {
     ConstShadow* shadow;
@@ -1700,18 +1633,14 @@ void productionOwnerPlanAllCategoryDifferential() {
     std::uint32_t registers;
   };
   const ConstantSpec constants[] = {
-      {&f.constants.vsConstF, 16u, 256u},
-      {&f.constants.vsConstI, 16u, 16u},
-      {&f.constants.vsConstB, 4u, 16u},
-      {&f.constants.psConstF, 16u, 224u},
-      {&f.constants.psConstI, 16u, 16u},
-      {&f.constants.psConstB, 4u, 16u},
+      {&f.constants.vsConstF, 16u, 256u}, {&f.constants.vsConstI, 16u, 16u},
+      {&f.constants.vsConstB, 4u, 16u},   {&f.constants.psConstF, 16u, 224u},
+      {&f.constants.psConstI, 16u, 16u},  {&f.constants.psConstB, 4u, 16u},
   };
   std::uint32_t seed = 3u;
   for (const auto& constant : constants) {
-    constant.shadow->values.assign(
-        constant.registers * constant.elementBytes,
-        static_cast<std::uint8_t>(seed));
+    constant.shadow->values.assign(constant.registers * constant.elementBytes,
+                                   static_cast<std::uint8_t>(seed));
     constant.shadow->dirtyWords = {};
     constant.shadow->dirtyStart = seed % 2u;
     constant.shadow->dirtyEnd = constant.shadow->dirtyStart + 1u;
@@ -1720,11 +1649,9 @@ void productionOwnerPlanAllCategoryDifferential() {
   const auto direct = runDirectDrawLane(f);
   const auto planned = runPlanLane(f);
   const auto owned = runOwnerPlanLane(f);
-  check(direct.ok && planned.ok && owned.ok &&
-            direct.bytes == planned.bytes && planned.bytes == owned.bytes &&
-            direct.recordCount == owned.recordCount &&
-            direct.handleCount == owned.handleCount &&
-            direct.payloadBytes == owned.payloadBytes &&
+  check(direct.ok && planned.ok && owned.ok && direct.bytes == planned.bytes &&
+            planned.bytes == owned.bytes && direct.recordCount == owned.recordCount &&
+            direct.handleCount == owned.handleCount && direct.payloadBytes == owned.payloadBytes &&
             direct.retainedObjectCount == owned.retainedObjectCount,
         "production owner compact plan equals direct and builder goldens");
 }
@@ -1737,56 +1664,54 @@ void productionOwnerPlanAllCategoryDifferential() {
 // and plan-builder lanes remain the byte references; this test only observes
 // the owner transition and its source facts.
 struct InlineConstantFamilySpec {
-  ConstShadow PeConstShadowBlock::*shadow;
+  ConstShadow PeConstShadowBlock::* shadow;
   std::size_t elementBytes;
 };
 
-constexpr std::array<InlineConstantFamilySpec, 6u>
-    kInlineConstantFamilySpecs = {{
-        {&PeConstShadowBlock::vsConstF, 16u},
-        {&PeConstShadowBlock::vsConstI, 16u},
-        {&PeConstShadowBlock::vsConstB, 4u},
-        {&PeConstShadowBlock::psConstF, 16u},
-        {&PeConstShadowBlock::psConstI, 16u},
-        {&PeConstShadowBlock::psConstB, 4u},
-    }};
+constexpr std::array<InlineConstantFamilySpec, 6u> kInlineConstantFamilySpecs = {{
+    {&PeConstShadowBlock::vsConstF, 16u},
+    {&PeConstShadowBlock::vsConstI, 16u},
+    {&PeConstShadowBlock::vsConstB, 4u},
+    {&PeConstShadowBlock::psConstF, 16u},
+    {&PeConstShadowBlock::psConstI, 16u},
+    {&PeConstShadowBlock::psConstB, 4u},
+}};
 
-ConstShadow& inlineConstantFamily(PeConstShadowBlock& constants,
-                                  std::size_t family) noexcept {
+ConstShadow& inlineConstantFamily(PeConstShadowBlock& constants, std::size_t family) noexcept {
   return constants.*kInlineConstantFamilySpecs[family].shadow;
 }
 
 const pe::SparseConstantRangeInput& inlineConstantSourceFamily(
-    const pe::SparseStatePlan::SourceFacts& source,
-    std::size_t family) noexcept {
+    const pe::SparseStatePlan::SourceFacts& source, std::size_t family) noexcept {
   switch (family) {
-  case 0u: return source.vsFloatConstants;
-  case 1u: return source.vsIntConstants;
-  case 2u: return source.vsBoolConstants;
-  case 3u: return source.psFloatConstants;
-  case 4u: return source.psIntConstants;
-  case 5u: return source.psBoolConstants;
+    case 0u:
+      return source.vsFloatConstants;
+    case 1u:
+      return source.vsIntConstants;
+    case 2u:
+      return source.vsBoolConstants;
+    case 3u:
+      return source.psFloatConstants;
+    case 4u:
+      return source.psIntConstants;
+    case 5u:
+      return source.psBoolConstants;
   }
   return source.vsFloatConstants;
 }
 
-Fixture inlineConstantMaskFixture(bool inlineConstDelta,
-                                  std::uint32_t mask) {
-  Fixture f = baseDraw("inline constant range mask",
-                       D9C_COMMAND_RECORD_DRAW_PRIMITIVE);
+Fixture inlineConstantMaskFixture(bool inlineConstDelta, std::uint32_t mask) {
+  Fixture f = baseDraw("inline constant range mask", D9C_COMMAND_RECORD_DRAW_PRIMITIVE);
   f.inlineConstDelta = inlineConstDelta;
-  f.shadow.writer().pendingRenderStatesTyped().set(
-      renderStateSlotKey(7u), 0x7000u + mask);
-  for (std::size_t family = 0u;
-       family < kInlineConstantFamilySpecs.size(); ++family) {
+  f.shadow.writer().pendingRenderStatesTyped().set(renderStateSlotKey(7u), 0x7000u + mask);
+  for (std::size_t family = 0u; family < kInlineConstantFamilySpecs.size(); ++family) {
     if ((mask & (1u << family)) == 0u) continue;
     auto& shadow = inlineConstantFamily(f.constants, family);
     const auto elementBytes = kInlineConstantFamilySpecs[family].elementBytes;
     // Keep two elements materialized so stale-range rejection can move the
     // live dirty interval from [0,1) to [1,2) without invalidating the
     // producer's borrowed source span.
-    shadow.values.assign(elementBytes * 2u,
-                         static_cast<std::uint8_t>(0x20u + family));
+    shadow.values.assign(elementBytes * 2u, static_cast<std::uint8_t>(0x20u + family));
     shadow.dirtyWords = {1ull << 0u, 0ull, 0ull, 0ull};
     shadow.dirtyStart = 0u;
     shadow.dirtyEnd = 1u;
@@ -1811,39 +1736,35 @@ void productionOwnerInlineConstantRangeMaskMatrix() {
       pe::SparseStatePlan plan;
       bool hasRanges = false;
       std::array<bool, 6u> sourcePresence{};
-      check(guard.withCapability(
-                ownerThread, epoch, [&](const auto& access) noexcept {
-                  if (!pe::buildSparseStatePlan(
-                          access, f.shadow, f.constants, f.bindings,
-                          f.payloads, f.params, false, inlineConstDelta,
-                          plan) ||
-                      !pe::finalizeSparseStatePlanChunkContext(
-                          access, f.chunk, plan)) {
-                    return false;
-                  }
-                  const auto* source = plan.source(access);
-                  if (!source) return false;
-                  hasRanges = source->hasConstantRanges;
-                  for (std::size_t family = 0u; family < 6u; ++family) {
-                    sourcePresence[family] =
-                        inlineConstantSourceFamily(*source, family).present();
-                  }
-                  return true;
-                }),
-            "six-family mask plan prepares and finalizes");
+      check(
+          guard.withCapability(
+              ownerThread, epoch,
+              [&](const auto& access) noexcept {
+                if (!pe::buildSparseStatePlan(access, f.shadow, f.constants, f.bindings, f.payloads,
+                                              f.params, false, inlineConstDelta, plan) ||
+                    !pe::finalizeSparseStatePlanChunkContext(access, f.chunk, plan)) {
+                  return false;
+                }
+                const auto* source = plan.source(access);
+                if (!source) return false;
+                hasRanges = source->hasConstantRanges;
+                for (std::size_t family = 0u; family < 6u; ++family) {
+                  sourcePresence[family] = inlineConstantSourceFamily(*source, family).present();
+                }
+                return true;
+              }),
+          "six-family mask plan prepares and finalizes");
       const bool expectedHasRanges = inlineConstDelta && mask != 0u;
       check(hasRanges == expectedHasRanges,
             "hasConstantRanges follows inline mode and selected mask");
       for (std::size_t family = 0u; family < 6u; ++family) {
-        check(sourcePresence[family] ==
-                  (inlineConstDelta && (mask & (1u << family)) != 0u),
+        check(sourcePresence[family] == (inlineConstDelta && (mask & (1u << family)) != 0u),
               "source range presence follows represented family");
       }
 
       pe::PeScalarSemanticTokenLedger tokens;
       const auto render = renderStateSlotKey(7u);
-      check(tokens.record(pe::ScalarSemanticCategory::RenderState,
-                          rawSlot(render)),
+      check(tokens.record(pe::ScalarSemanticCategory::RenderState, rawSlot(render)),
             "mask matrix records its render-state token");
       pe::PeSemanticBatchOwner<> owner;
       const auto accepted = pe::settleRecorderAppend({
@@ -1851,33 +1772,28 @@ void productionOwnerInlineConstantRangeMaskMatrix() {
           .appendSucceeded = true,
       });
       check(guard.withCapability(
-                ownerThread, epoch, [&](const auto& access) noexcept {
+                ownerThread, epoch,
+                [&](const auto& access) noexcept {
                   return owner.tryAppendSparseStatePlan(
-                      access, plan,
-                      pe::PeSemanticProducerKind::DrawPrimitive,
-                      f.params.recordType,
-                      D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u, 1u,
-                      [&]() noexcept {
+                      access, plan, pe::PeSemanticProducerKind::DrawPrimitive, f.params.recordType,
+                      D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u, 1u, [&]() noexcept {
                         const auto* source = plan.source(access);
-                        return source && pe::acceptSparseStatePlan(
-                            access, f.shadow, f.constants, plan, accepted,
-                            &tokens, 1u, source->pendingTicket);
+                        return source && pe::acceptSparseStatePlan(access, f.shadow, f.constants,
+                                                                   plan, accepted, &tokens, 1u,
+                                                                   source->pendingTicket);
                       });
                 }),
             "six-family mask owner accepts its prepared plan");
 
       pe::PeSemanticExactFixedEmission exact;
-      check(owner.size() == 1u && owner.emitExactFixed(exact) &&
-                exact.valid() &&
-                std::vector<std::byte>(exact.wire.begin(), exact.wire.end()) ==
-                    direct.bytes,
+      check(owner.size() == 1u && owner.emitExactFixed(exact) && exact.valid() &&
+                std::vector<std::byte>(exact.wire.begin(), exact.wire.end()) == direct.bytes,
             "six-family mask owner bytes match direct reference");
       check(tokens.empty() && f.shadow.pendingRenderStatesTyped().empty(),
             "six-family mask settles scalar PendingDelta and token exactly once");
       for (std::size_t family = 0u; family < 6u; ++family) {
         const auto& shadow = inlineConstantFamily(f.constants, family);
-        const bool expectedDirty = !inlineConstDelta &&
-            (mask & (1u << family)) != 0u;
+        const bool expectedDirty = !inlineConstDelta && (mask & (1u << family)) != 0u;
         check(shadow.dirty() == expectedDirty,
               "represented constant family clears while unrepresented stays dirty");
         check(shadow.isDirty(0u) == expectedDirty && !shadow.isDirty(1u),
@@ -1899,13 +1815,11 @@ void productionOwnerInlineConstantPlanReuseAndRangeRetries() {
   const auto append = [&](Fixture& f, bool expectedHasRanges) {
     bool observedHasRanges = false;
     check(guard.withCapability(
-              ownerThread, epoch, [&](const auto& access) noexcept {
-                if (!pe::buildSparseStatePlan(
-                        access, f.shadow, f.constants, f.bindings,
-                        f.payloads, f.params, false, f.inlineConstDelta,
-                        plan) ||
-                    !pe::finalizeSparseStatePlanChunkContext(
-                        access, f.chunk, plan)) {
+              ownerThread, epoch,
+              [&](const auto& access) noexcept {
+                if (!pe::buildSparseStatePlan(access, f.shadow, f.constants, f.bindings, f.payloads,
+                                              f.params, false, f.inlineConstDelta, plan) ||
+                    !pe::finalizeSparseStatePlanChunkContext(access, f.chunk, plan)) {
                   return false;
                 }
                 const auto* source = plan.source(access);
@@ -1923,24 +1837,21 @@ void productionOwnerInlineConstantPlanReuseAndRangeRetries() {
         .appendSucceeded = true,
     });
     check(guard.withCapability(
-              ownerThread, epoch, [&](const auto& access) noexcept {
+              ownerThread, epoch,
+              [&](const auto& access) noexcept {
                 return owner.tryAppendSparseStatePlan(
-                    access, plan,
-                    pe::PeSemanticProducerKind::DrawPrimitive,
-                    f.params.recordType,
-                    D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u, 1u,
-                    [&]() noexcept {
+                    access, plan, pe::PeSemanticProducerKind::DrawPrimitive, f.params.recordType,
+                    D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u, 1u, [&]() noexcept {
                       const auto* source = plan.source(access);
-                      return source && pe::acceptSparseStatePlan(
-                          access, f.shadow, f.constants, plan, accepted,
-                          nullptr, 1u, source->pendingTicket);
+                      return source && pe::acceptSparseStatePlan(access, f.shadow, f.constants,
+                                                                 plan, accepted, nullptr, 1u,
+                                                                 source->pendingTicket);
                     });
               }),
           "reused plan owner append succeeds");
     pe::PeSemanticExactFixedEmission exact;
     check(owner.emitExactFixed(exact) && exact.valid() &&
-              std::vector<std::byte>(exact.wire.begin(), exact.wire.end()) ==
-                  direct.bytes,
+              std::vector<std::byte>(exact.wire.begin(), exact.wire.end()) == direct.bytes,
           "reused plan bytes match reference");
   };
 
@@ -1948,15 +1859,14 @@ void productionOwnerInlineConstantPlanReuseAndRangeRetries() {
   append(first, true);
   for (std::size_t family = 0u; family < 6u; ++family) {
     const auto& shadow = inlineConstantFamily(first.constants, family);
-    check(!shadow.dirty(),
-          "first reused plan settles only represented families");
+    check(!shadow.dirty(), "first reused plan settles only represented families");
   }
   Fixture second = inlineConstantMaskFixture(false, 0x2au);
   append(second, false);
   for (std::size_t family = 0u; family < 6u; ++family) {
-    check(inlineConstantFamily(second.constants, family).dirty() ==
-              ((0x2au & (1u << family)) != 0u),
-          "non-inline reused plan leaves dirty constant families pending");
+    check(
+        inlineConstantFamily(second.constants, family).dirty() == ((0x2au & (1u << family)) != 0u),
+        "non-inline reused plan leaves dirty constant families pending");
   }
   Fixture third = inlineConstantMaskFixture(true, 0x2au);
   append(third, true);
@@ -1969,12 +1879,11 @@ void productionOwnerInlineConstantPlanReuseAndRangeRetries() {
     for (const bool clearRange : {false, true}) {
       Fixture f = inlineConstantMaskFixture(true, 1u << family);
       check(guard.withCapability(
-                ownerThread, epoch, [&](const auto& access) noexcept {
-                  return pe::buildSparseStatePlan(
-                             access, f.shadow, f.constants, f.bindings,
-                             f.payloads, f.params, false, true, plan) &&
-                      pe::finalizeSparseStatePlanChunkContext(
-                          access, f.chunk, plan);
+                ownerThread, epoch,
+                [&](const auto& access) noexcept {
+                  return pe::buildSparseStatePlan(access, f.shadow, f.constants, f.bindings,
+                                                  f.payloads, f.params, false, true, plan) &&
+                         pe::finalizeSparseStatePlanChunkContext(access, f.chunk, plan);
                 }),
             "represented family rejection plan prepares");
       auto& shadow = inlineConstantFamily(f.constants, family);
@@ -1991,21 +1900,18 @@ void productionOwnerInlineConstantPlanReuseAndRangeRetries() {
           .appendSucceeded = true,
       });
       check(!guard.withCapability(
-                ownerThread, epoch, [&](const auto& access) noexcept {
+                ownerThread, epoch,
+                [&](const auto& access) noexcept {
                   return failedOwner.tryAppendSparseStatePlan(
-                      access, plan,
-                      pe::PeSemanticProducerKind::DrawPrimitive,
-                      f.params.recordType,
-                      D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u, 1u,
-                      [&]() noexcept {
+                      access, plan, pe::PeSemanticProducerKind::DrawPrimitive, f.params.recordType,
+                      D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u, 1u, [&]() noexcept {
                         const auto* source = plan.source(access);
-                        return source && pe::acceptSparseStatePlan(
-                            access, f.shadow, f.constants, plan, accepted,
-                            nullptr, 1u, source->pendingTicket);
+                        return source && pe::acceptSparseStatePlan(access, f.shadow, f.constants,
+                                                                   plan, accepted, nullptr, 1u,
+                                                                   source->pendingTicket);
                       });
                 }) &&
-                failedOwner.size() == 0u &&
-                f.shadow.pendingRenderStatesTyped().size() == 1u,
+                failedOwner.size() == 0u && f.shadow.pendingRenderStatesTyped().size() == 1u,
             "stale or cleared represented family rejects atomically");
 
       // Repair the current source and retry through the same plan object.
@@ -2013,27 +1919,25 @@ void productionOwnerInlineConstantPlanReuseAndRangeRetries() {
       shadow.dirtyStart = 0u;
       shadow.dirtyEnd = 1u;
       check(guard.withCapability(
-                ownerThread, epoch, [&](const auto& access) noexcept {
-                  return pe::buildSparseStatePlan(
-                             access, f.shadow, f.constants, f.bindings,
-                             f.payloads, f.params, false, true, plan) &&
-                      pe::finalizeSparseStatePlanChunkContext(
-                          access, f.chunk, plan);
+                ownerThread, epoch,
+                [&](const auto& access) noexcept {
+                  return pe::buildSparseStatePlan(access, f.shadow, f.constants, f.bindings,
+                                                  f.payloads, f.params, false, true, plan) &&
+                         pe::finalizeSparseStatePlanChunkContext(access, f.chunk, plan);
                 }) &&
-                guard.withCapability(
-                    ownerThread, epoch, [&](const auto& access) noexcept {
-                      return failedOwner.tryAppendSparseStatePlan(
-                          access, plan,
-                          pe::PeSemanticProducerKind::DrawPrimitive,
-                          f.params.recordType,
-                          D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u, 1u,
-                          [&]() noexcept {
-                            const auto* source = plan.source(access);
-                            return source && pe::acceptSparseStatePlan(
-                                access, f.shadow, f.constants, plan, accepted,
-                                nullptr, 1u, source->pendingTicket);
-                          });
-                    }),
+                guard.withCapability(ownerThread, epoch,
+                                     [&](const auto& access) noexcept {
+                                       return failedOwner.tryAppendSparseStatePlan(
+                                           access, plan, pe::PeSemanticProducerKind::DrawPrimitive,
+                                           f.params.recordType, D9C_COMMAND_CHUNK_RECORD_FLAG_NONE,
+                                           1u, 1u, [&]() noexcept {
+                                             const auto* source = plan.source(access);
+                                             return source && pe::acceptSparseStatePlan(
+                                                                  access, f.shadow, f.constants,
+                                                                  plan, accepted, nullptr, 1u,
+                                                                  source->pendingTicket);
+                                           });
+                                     }),
             "repaired represented family retries successfully");
       check(failedOwner.size() == 1u && !shadow.dirty() &&
                 f.shadow.pendingRenderStatesTyped().empty(),
@@ -2045,81 +1949,71 @@ void productionOwnerInlineConstantPlanReuseAndRangeRetries() {
   // range is current, but the scalar authority was recorded for another key.
   Fixture tokenFixture = inlineConstantMaskFixture(true, 1u);
   check(guard.withCapability(
-            ownerThread, epoch, [&](const auto& access) noexcept {
-              return pe::buildSparseStatePlan(
-                         access, tokenFixture.shadow, tokenFixture.constants,
-                         tokenFixture.bindings, tokenFixture.payloads,
-                         tokenFixture.params, false, true, plan) &&
-                  pe::finalizeSparseStatePlanChunkContext(
-                      access, tokenFixture.chunk, plan);
+            ownerThread, epoch,
+            [&](const auto& access) noexcept {
+              return pe::buildSparseStatePlan(access, tokenFixture.shadow, tokenFixture.constants,
+                                              tokenFixture.bindings, tokenFixture.payloads,
+                                              tokenFixture.params, false, true, plan) &&
+                     pe::finalizeSparseStatePlanChunkContext(access, tokenFixture.chunk, plan);
             }),
         "token mismatch plan prepares");
   pe::PeScalarSemanticTokenLedger tokens;
-  check(tokens.record(pe::ScalarSemanticCategory::RenderState,
-                      rawSlot(renderStateSlotKey(8u))),
+  check(tokens.record(pe::ScalarSemanticCategory::RenderState, rawSlot(renderStateSlotKey(8u))),
         "token mismatch records wrong scalar key");
   pe::PeSemanticBatchOwner<> tokenOwner;
   const auto accepted = pe::settleRecorderAppend({
       .phase = pe::AppendSettlement::Prepared,
       .appendSucceeded = true,
   });
-  const auto wrongTicket = PendingDeltaTicket{
-      plan.pendingTicket().generation + 1u};
-  check(!guard.withCapability(
-            ownerThread, epoch, [&](const auto& access) noexcept {
-              return tokenOwner.tryAppendSparseStatePlan(
-                  access, plan, pe::PeSemanticProducerKind::DrawPrimitive,
-                  tokenFixture.params.recordType,
-                  D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u, 1u,
-                  [&]() noexcept {
-                    return pe::acceptSparseStatePlan(
-                        access, tokenFixture.shadow, tokenFixture.constants,
-                        plan, accepted, nullptr, 1u, wrongTicket);
-                  });
-            }) &&
+  const auto wrongTicket = PendingDeltaTicket{plan.pendingTicket().generation + 1u};
+  check(!guard.withCapability(ownerThread, epoch,
+                              [&](const auto& access) noexcept {
+                                return tokenOwner.tryAppendSparseStatePlan(
+                                    access, plan, pe::PeSemanticProducerKind::DrawPrimitive,
+                                    tokenFixture.params.recordType,
+                                    D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u, 1u, [&]() noexcept {
+                                      return pe::acceptSparseStatePlan(
+                                          access, tokenFixture.shadow, tokenFixture.constants, plan,
+                                          accepted, nullptr, 1u, wrongTicket);
+                                    });
+                              }) &&
             tokenOwner.size() == 0u && tokenOwner.retainedCount() == 0u &&
             tokenFixture.shadow.pendingRenderStatesTyped().size() == 1u &&
             tokenFixture.constants.vsConstF.dirty() && !tokens.empty(),
         "current plan with foreign transaction ticket rejects before settlement");
-  check(!guard.withCapability(
-              ownerThread, epoch, [&](const auto& access) noexcept {
-                return tokenOwner.tryAppendSparseStatePlan(
-                    access, plan,
-                    pe::PeSemanticProducerKind::DrawPrimitive,
-                    tokenFixture.params.recordType,
-                    D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u, 1u,
-                    [&]() noexcept {
-                      const auto* source = plan.source(access);
-                      return source && pe::acceptSparseStatePlan(
-                          access, tokenFixture.shadow, tokenFixture.constants,
-                          plan, accepted, &tokens, 1u,
-                          source->pendingTicket);
-                    });
-              }) &&
-              tokenOwner.size() == 0u &&
-              tokenFixture.shadow.pendingRenderStatesTyped().size() == 1u &&
-              tokenFixture.constants.vsConstF.dirty(),
-          "token validation failure preserves all witnesses");
+  check(!guard.withCapability(ownerThread, epoch,
+                              [&](const auto& access) noexcept {
+                                return tokenOwner.tryAppendSparseStatePlan(
+                                    access, plan, pe::PeSemanticProducerKind::DrawPrimitive,
+                                    tokenFixture.params.recordType,
+                                    D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u, 1u, [&]() noexcept {
+                                      const auto* source = plan.source(access);
+                                      return source && pe::acceptSparseStatePlan(
+                                                           access, tokenFixture.shadow,
+                                                           tokenFixture.constants, plan, accepted,
+                                                           &tokens, 1u, source->pendingTicket);
+                                    });
+                              }) &&
+            tokenOwner.size() == 0u &&
+            tokenFixture.shadow.pendingRenderStatesTyped().size() == 1u &&
+            tokenFixture.constants.vsConstF.dirty(),
+        "token validation failure preserves all witnesses");
   tokens.clear();
-  check(tokens.record(pe::ScalarSemanticCategory::RenderState,
-                      rawSlot(renderStateSlotKey(7u))) &&
+  check(tokens.record(pe::ScalarSemanticCategory::RenderState, rawSlot(renderStateSlotKey(7u))) &&
             guard.withCapability(
-                ownerThread, epoch, [&](const auto& access) noexcept {
+                ownerThread, epoch,
+                [&](const auto& access) noexcept {
                   return tokenOwner.tryAppendSparseStatePlan(
-                      access, plan,
-                      pe::PeSemanticProducerKind::DrawPrimitive,
-                      tokenFixture.params.recordType,
-                      D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u, 1u,
+                      access, plan, pe::PeSemanticProducerKind::DrawPrimitive,
+                      tokenFixture.params.recordType, D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u, 1u,
                       [&]() noexcept {
                         const auto* source = plan.source(access);
                         return source && pe::acceptSparseStatePlan(
-                            access, tokenFixture.shadow,
-                            tokenFixture.constants, plan, accepted, &tokens,
-                            1u, source->pendingTicket);
+                                             access, tokenFixture.shadow, tokenFixture.constants,
+                                             plan, accepted, &tokens, 1u, source->pendingTicket);
                       });
                 }) &&
-            tokenOwner.size() == 1u && tokens.empty() &&
-            !tokenFixture.constants.vsConstF.dirty(),
+            tokenOwner.size() == 1u && tokens.empty() && !tokenFixture.constants.vsConstF.dirty(),
         "corrected token retries and settles exactly once");
 }
 
@@ -2130,9 +2024,8 @@ void productionOwnerInlineConstantPlanReuseAndRangeRetries() {
 // final case uses the same production path with a deliberately small sparse
 // budget to pin that CapacityPre rejects before acquiring any physical pin.
 void productionOwnerCompactQuotaReuseAndCapacityPins() {
-  const auto makeFixture = [](const char* name, std::uint32_t textures,
-                              std::uint32_t streams, std::uint8_t shaders,
-                              std::uint32_t renderTargets,
+  const auto makeFixture = [](const char* name, std::uint32_t textures, std::uint32_t streams,
+                              std::uint8_t shaders, std::uint32_t renderTargets,
                               std::uint32_t clipPlanes, std::uint32_t lights,
                               std::uint32_t lightEnables) {
     Fixture f = baseDraw(name, D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE);
@@ -2148,54 +2041,40 @@ void productionOwnerCompactQuotaReuseAndCapacityPins() {
     f.shadow.writer().pendingLightSlotMask() = lights;
     f.shadow.writer().pendingLightEnableValidMask() = lightEnables;
     f.shadow.writer().pendingLightEnableMask() = lightEnables;
-    for (std::uint32_t slot = 0u; slot < D9C_DRAW_PACKET_MAX_TEXTURES;
-         ++slot) {
+    for (std::uint32_t slot = 0u; slot < D9C_DRAW_PACKET_MAX_TEXTURES; ++slot) {
       if ((textures & (1u << slot)) != 0u)
-        f.bindings.textures[slot] =
-            publishedRef(&tex0, D9C_CHUNK_HANDLE_KIND_TEXTURE);
+        f.bindings.textures[slot] = publishedRef(&tex0, D9C_CHUNK_HANDLE_KIND_TEXTURE);
     }
-    for (std::uint32_t slot = 0u; slot < D9C_DRAW_PACKET_MAX_STREAMS;
-         ++slot) {
+    for (std::uint32_t slot = 0u; slot < D9C_DRAW_PACKET_MAX_STREAMS; ++slot) {
       if ((streams & (1u << slot)) != 0u) {
-        f.bindings.streams[slot].buffer =
-            publishedRef(&vb0, D9C_CHUNK_HANDLE_KIND_BUFFER);
+        f.bindings.streams[slot].buffer = publishedRef(&vb0, D9C_CHUNK_HANDLE_KIND_BUFFER);
         f.bindings.streams[slot].offset = 8u * slot;
         f.bindings.streams[slot].stride = 16u + slot;
       }
     }
-    if ((shaders & 1u) != 0u)
-      f.bindings.vs = publishedRef(&vsObj, D9C_CHUNK_HANDLE_KIND_SHADER);
-    if ((shaders & 2u) != 0u)
-      f.bindings.ps = publishedRef(&psObj, D9C_CHUNK_HANDLE_KIND_SHADER);
-    for (std::uint32_t slot = 0u;
-         slot < D9C_DRAW_PACKET_MAX_RENDER_TARGETS; ++slot) {
+    if ((shaders & 1u) != 0u) f.bindings.vs = publishedRef(&vsObj, D9C_CHUNK_HANDLE_KIND_SHADER);
+    if ((shaders & 2u) != 0u) f.bindings.ps = publishedRef(&psObj, D9C_CHUNK_HANDLE_KIND_SHADER);
+    for (std::uint32_t slot = 0u; slot < D9C_DRAW_PACKET_MAX_RENDER_TARGETS; ++slot) {
       if ((renderTargets & (1u << slot)) != 0u)
-        f.bindings.renderTargets[slot] =
-            publishedRef(&rt0, D9C_CHUNK_HANDLE_KIND_SURFACE);
+        f.bindings.renderTargets[slot] = publishedRef(&rt0, D9C_CHUNK_HANDLE_KIND_SURFACE);
     }
     if (f.shadow.pendingDs())
-      f.bindings.depthStencil =
-          publishedRef(&ds0, D9C_CHUNK_HANDLE_KIND_SURFACE);
+      f.bindings.depthStencil = publishedRef(&ds0, D9C_CHUNK_HANDLE_KIND_SURFACE);
     if (f.shadow.pendingIb())
-      f.bindings.indexBuffer =
-          publishedRef(&ib0, D9C_CHUNK_HANDLE_KIND_BUFFER);
+      f.bindings.indexBuffer = publishedRef(&ib0, D9C_CHUNK_HANDLE_KIND_BUFFER);
     f.chunk.indexBufferKnown = !f.shadow.pendingIb();
     f.chunk.indexBufferRetained = !f.shadow.pendingIb();
     return f;
   };
-  constexpr std::uint32_t allTextures =
-      (1u << D9C_DRAW_PACKET_MAX_TEXTURES) - 1u;
-  constexpr std::uint32_t allStreams =
-      (1u << D9C_DRAW_PACKET_MAX_STREAMS) - 1u;
-  constexpr std::uint32_t allRenderTargets =
-      (1u << D9C_DRAW_PACKET_MAX_RENDER_TARGETS) - 1u;
+  constexpr std::uint32_t allTextures = (1u << D9C_DRAW_PACKET_MAX_TEXTURES) - 1u;
+  constexpr std::uint32_t allStreams = (1u << D9C_DRAW_PACKET_MAX_STREAMS) - 1u;
+  constexpr std::uint32_t allRenderTargets = (1u << D9C_DRAW_PACKET_MAX_RENDER_TARGETS) - 1u;
   constexpr std::uint32_t allLights = (1u << D9C_DRAW_PACKET_MAX_LIGHTS) - 1u;
-  auto empty = makeFixture("compact quota empty masks", 0u, 0u, 0u, 0u, 0u,
-                           0u, 0u);
-  auto full = makeFixture("compact quota full masks", allTextures, allStreams,
-                          3u, allRenderTargets, 0x3fu, allLights, allLights);
-  auto sparse = makeFixture("compact quota sparse masks", 0x55555u, 0xaaaaU,
-                            3u, 0x9u, 0x15u, 0xa5u, 0x5au);
+  auto empty = makeFixture("compact quota empty masks", 0u, 0u, 0u, 0u, 0u, 0u, 0u);
+  auto full = makeFixture("compact quota full masks", allTextures, allStreams, 3u, allRenderTargets,
+                          0x3fu, allLights, allLights);
+  auto sparse =
+      makeFixture("compact quota sparse masks", 0x55555u, 0xaaaaU, 3u, 0x9u, 0x15u, 0xa5u, 0x5au);
   const auto before = bindingRefCounts();
 
   // Keep each bounded shape's one-record canonical equivalence explicit. The
@@ -2204,13 +2083,10 @@ void productionOwnerCompactQuotaReuseAndCapacityPins() {
     const auto direct = runDirectDrawLane(*fixture);
     const auto owner = runOwnerPlanLane(*fixture);
     check(direct.ok && owner.ok && direct.bytes == owner.bytes &&
-              direct.recordCount == owner.recordCount &&
-              direct.handleCount == owner.handleCount &&
+              direct.recordCount == owner.recordCount && direct.handleCount == owner.handleCount &&
               direct.payloadBytes == owner.payloadBytes,
-          std::string(fixture->name) +
-              ": compact quota shape preserves canonical bytes");
-    requireBindingRefCounts(
-        before, std::string(fixture->name) + ": one-record pins balance");
+          std::string(fixture->name) + ": compact quota shape preserves canonical bytes");
+    requireBindingRefCounts(before, std::string(fixture->name) + ": one-record pins balance");
   }
 
   // Keep A mutable: settlement consumes its PendingDelta, and the same
@@ -2230,26 +2106,22 @@ void productionOwnerCompactQuotaReuseAndCapacityPins() {
       pe::PeSparseScratch scratch{};
       pe::SparseStateInput state{};
       D9CCommandChunkWireDrawHeader header{};
-      check(pe::buildSparseState(
-                fixture.shadow, genericConstants, fixture.bindings,
-                fixture.payloads, fixture.params, false, false, scratch, header,
-                state) &&
-                pe::addChunkContextSections(
-                    fixture.chunk, fixture.shadow, fixture.bindings,
-                    fixture.params, scratch, state) &&
-                pe::appendSparseRecord(
-                    genericBuilder, fixture.params.recordType, header, state),
-            fixture.name + ": generic A-B-A append succeeds");
+      check(
+          pe::buildSparseState(fixture.shadow, genericConstants, fixture.bindings, fixture.payloads,
+                               fixture.params, false, false, scratch, header, state) &&
+              pe::addChunkContextSections(fixture.chunk, fixture.shadow, fixture.bindings,
+                                          fixture.params, scratch, state) &&
+              pe::appendSparseRecord(genericBuilder, fixture.params.recordType, header, state),
+          fixture.name + ": generic A-B-A append succeeds");
 
       const auto sourceOrdinal = static_cast<std::uint64_t>(stepIndex + 1u);
       check(guard.withCapability(
-                ownerThread, epoch, [&](const auto& access) noexcept {
-                  if (!pe::buildSparseStatePlan(
-                          access, fixture.shadow, fixture.constants,
-                          fixture.bindings, fixture.payloads, fixture.params,
-                          false, false, plan) ||
-                      !pe::finalizeSparseStatePlanChunkContext(
-                          access, fixture.chunk, plan))
+                ownerThread, epoch,
+                [&](const auto& access) noexcept {
+                  if (!pe::buildSparseStatePlan(access, fixture.shadow, fixture.constants,
+                                                fixture.bindings, fixture.payloads, fixture.params,
+                                                false, false, plan) ||
+                      !pe::finalizeSparseStatePlanChunkContext(access, fixture.chunk, plan))
                     return false;
                   const auto* source = plan.source(access);
                   if (source == nullptr) return false;
@@ -2263,19 +2135,16 @@ void productionOwnerCompactQuotaReuseAndCapacityPins() {
                         .appendSucceeded = false,
                     });
                     const bool failedAppend = owner.tryAppendSparseStatePlan(
-                        access, plan,
-                        pe::PeSemanticProducerKind::DrawIndexedPrimitive,
-                        fixture.params.recordType,
-                        D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, sourceOrdinal,
-                        sourceOrdinal, [&]() noexcept {
+                        access, plan, pe::PeSemanticProducerKind::DrawIndexedPrimitive,
+                        fixture.params.recordType, D9C_COMMAND_CHUNK_RECORD_FLAG_NONE,
+                        sourceOrdinal, sourceOrdinal, [&]() noexcept {
                           const auto* checkedSource = plan.source(access);
-                          return checkedSource && pe::acceptSparseStatePlan(
-                              access, fixture.shadow, fixture.constants, plan,
-                              failed, nullptr, sourceOrdinal,
-                              checkedSource->pendingTicket);
+                          return checkedSource &&
+                                 pe::acceptSparseStatePlan(
+                                     access, fixture.shadow, fixture.constants, plan, failed,
+                                     nullptr, sourceOrdinal, checkedSource->pendingTicket);
                         });
-                    if (failedAppend || owner.size() != 0u ||
-                        owner.retainedCount() != 0u ||
+                    if (failedAppend || owner.size() != 0u || owner.retainedCount() != 0u ||
                         bindingRefCounts().values != beforeFailure.values)
                       return false;
                   }
@@ -2285,16 +2154,14 @@ void productionOwnerCompactQuotaReuseAndCapacityPins() {
                       .appendSucceeded = true,
                   });
                   return owner.tryAppendSparseStatePlan(
-                      access, plan,
-                      pe::PeSemanticProducerKind::DrawIndexedPrimitive,
-                      fixture.params.recordType,
-                      D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, sourceOrdinal,
+                      access, plan, pe::PeSemanticProducerKind::DrawIndexedPrimitive,
+                      fixture.params.recordType, D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, sourceOrdinal,
                       sourceOrdinal, [&]() noexcept {
                         const auto* checkedSource = plan.source(access);
-                        return checkedSource && pe::acceptSparseStatePlan(
-                            access, fixture.shadow, fixture.constants, plan,
-                            accepted, nullptr, sourceOrdinal,
-                            checkedSource->pendingTicket);
+                        return checkedSource &&
+                               pe::acceptSparseStatePlan(access, fixture.shadow, fixture.constants,
+                                                         plan, accepted, nullptr, sourceOrdinal,
+                                                         checkedSource->pendingTicket);
                       });
                 }),
             fixture.name + ": reused production plan appends");
@@ -2306,13 +2173,10 @@ void productionOwnerCompactQuotaReuseAndCapacityPins() {
     check(owner.emissionMetrics(ownerHandles, ownerPayload, ownerWireBytes),
           "compact quota A-B-A metrics remain exact");
     pe::PeSemanticExactFixedEmission exact;
-    check(owner.emitExactFixed(exact) && exact.valid() &&
-              generic.bytes.size() == exact.wireBytes &&
+    check(owner.emitExactFixed(exact) && exact.valid() && generic.bytes.size() == exact.wireBytes &&
               generic.bytes.size() == ownerWireBytes &&
-              std::equal(generic.bytes.begin(), generic.bytes.end(),
-                         exact.wire.begin()) &&
-              generic.recordCount == owner.size() &&
-              generic.handleCount == ownerHandles &&
+              std::equal(generic.bytes.begin(), generic.bytes.end(), exact.wire.begin()) &&
+              generic.recordCount == owner.size() && generic.handleCount == ownerHandles &&
               generic.payloadBytes == ownerPayload &&
               generic.retainedObjectCount == owner.retainedCount(),
           "compact quota A-B-A reuses prepared counts with exact bytes");
@@ -2325,8 +2189,7 @@ void productionOwnerCompactQuotaReuseAndCapacityPins() {
   // generic record/payload/pin overflow.
   constexpr std::size_t sparseLimit = 1u;
   constexpr std::size_t rectLimit = 1024u;
-  using SparseCapacityOwner =
-      pe::PeSemanticBatchOwner<8u, 256u, 1u << 20u, rectLimit, sparseLimit>;
+  using SparseCapacityOwner = pe::PeSemanticBatchOwner<8u, 256u, 1u << 20u, rectLimit, sparseLimit>;
   SparseCapacityOwner constrained;
   std::recursive_mutex capacityMutex;
   dxmt9::core::ThreadOwnershipToken capacityOwnerThread;
@@ -2336,12 +2199,10 @@ void productionOwnerCompactQuotaReuseAndCapacityPins() {
   check(capacityGuard.withCapability(
             capacityOwnerThread, capacityEpoch,
             [&](const auto& access) noexcept {
-              return pe::buildSparseStatePlan(
-                         access, full.shadow, full.constants, full.bindings,
-                         full.payloads, full.params, false, false,
-                         constrainedPlan) &&
-                     pe::finalizeSparseStatePlanChunkContext(
-                         access, full.chunk, constrainedPlan);
+              return pe::buildSparseStatePlan(access, full.shadow, full.constants, full.bindings,
+                                              full.payloads, full.params, false, false,
+                                              constrainedPlan) &&
+                     pe::finalizeSparseStatePlanChunkContext(access, full.chunk, constrainedPlan);
             }),
         "full compact quota capacity fixture prepares");
   pe::PeSemanticProductionCompactPreparedRecord prepared;
@@ -2358,28 +2219,22 @@ void productionOwnerCompactQuotaReuseAndCapacityPins() {
         };
         const auto outcome = constrained.prepareAdmission(input, prepared);
         std::size_t pinDelta = 0u;
-        for (const auto delta : prepared.retentionDeltas) pinDelta += delta;
-        return outcome == pe::PeSemanticAdmissionOutcome::Capacity &&
-               prepared.sparseLayout.valid &&
+        for (const auto delta : prepared.retentionDeltas)
+          pinDelta += delta;
+        return outcome == pe::PeSemanticAdmissionOutcome::Capacity && prepared.sparseLayout.valid &&
                prepared.sparseLayout.quotaDeltas[1u] > sparseLimit &&
                prepared.plan.payloadBytes > 0u &&
-               prepared.plan.payloadBytes <
-                   D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES &&
-               prepared.plan.semanticBytes <=
-                   SparseCapacityOwner::maxSemanticBytes &&
-               prepared.plan.rectCount <= rectLimit &&
-               pinDelta <= SparseCapacityOwner::maxPins;
+               prepared.plan.payloadBytes < D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES &&
+               prepared.plan.semanticBytes <= SparseCapacityOwner::maxSemanticBytes &&
+               prepared.plan.rectCount <= rectLimit && pinDelta <= SparseCapacityOwner::maxPins;
       });
-  check(sparseOnlyCapacity,
-        "compact sparse capacity fixture rejects only its sparse quota");
+  check(sparseOnlyCapacity, "compact sparse capacity fixture rejects only its sparse quota");
   bool settlementCalled = false;
   const bool capacityRejected = capacityGuard.withCapability(
       capacityOwnerThread, capacityEpoch, [&](const auto& access) noexcept {
         return !constrained.tryAppendSparseStatePlan(
-                   access, constrainedPlan,
-                   pe::PeSemanticProducerKind::DrawIndexedPrimitive,
-                   full.params.recordType,
-                   D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u, 1u,
+                   access, constrainedPlan, pe::PeSemanticProducerKind::DrawIndexedPrimitive,
+                   full.params.recordType, D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u, 1u,
                    [&]() noexcept {
                      settlementCalled = true;
                      return true;
@@ -2388,8 +2243,7 @@ void productionOwnerCompactQuotaReuseAndCapacityPins() {
       });
   check(capacityRejected && !settlementCalled,
         "compact sparse capacity failure rejects before callbacks or pins");
-  requireBindingRefCounts(before,
-                          "compact sparse capacity failure pins balance");
+  requireBindingRefCounts(before, "compact sparse capacity failure pins balance");
 }
 
 void productionOwnerSelectionDifferentialAcrossFamilies() {
@@ -2411,8 +2265,7 @@ void productionOwnerSelectionDifferentialAcrossFamilies() {
   for (std::size_t family = 0u; family < recordTypes.size(); ++family) {
     for (std::uint32_t selection = 0u; selection < 64u; ++selection) {
       const std::size_t caseIndex = selection % 4u;
-      Fixture f = baseDraw("owner source selection matrix",
-                           recordTypes[family]);
+      Fixture f = baseDraw("owner source selection matrix", recordTypes[family]);
       const auto textureMask = selection & 7u;
       const auto streamMask = selection >> 3u;
       f.shadow.writer().pendingTextureMask() = textureMask;
@@ -2421,14 +2274,12 @@ void productionOwnerSelectionDifferentialAcrossFamilies() {
       f.shadow.writer().pendingPs() = (family == 2u);
       f.shadow.writer().pendingVdecl() = (caseIndex == 3u);
       f.shadow.writer().pendingFvf() = (caseIndex == 2u);
-      f.shadow.writer().pendingRtMask() =
-          static_cast<std::uint32_t>((caseIndex + family) & 0x3u);
+      f.shadow.writer().pendingRtMask() = static_cast<std::uint32_t>((caseIndex + family) & 0x3u);
       f.shadow.writer().pendingDs() = (caseIndex == 3u);
       f.shadow.writer().pendingViewport() = (caseIndex & 1u) != 0u;
       f.shadow.writer().pendingScissor() = (family == 1u);
       f.shadow.writer().pendingMaterial() = (caseIndex == 2u);
-      f.shadow.writer().pendingClipPlaneMask() =
-          static_cast<std::uint32_t>(caseIndex & 0x3u);
+      f.shadow.writer().pendingClipPlaneMask() = static_cast<std::uint32_t>(caseIndex & 0x3u);
       f.shadow.writer().pendingLightSlotMask() =
           static_cast<std::uint32_t>(family == 2u ? 0x3u : caseIndex & 0x1u);
       f.shadow.writer().pendingLightEnableValidMask() =
@@ -2441,23 +2292,19 @@ void productionOwnerSelectionDifferentialAcrossFamilies() {
       SamplerIndex sampler{};
       SamplerStateType samplerType{};
       check(samplerIndexKey(static_cast<std::uint32_t>(family), sampler) &&
-                samplerStateTypeKey(static_cast<std::uint32_t>(caseIndex),
-                                    samplerType),
+                samplerStateTypeKey(static_cast<std::uint32_t>(caseIndex), samplerType),
             "owner selection matrix keys are valid");
       f.shadow.writer().pendingSamplerStatesTyped().set(
           sampler, samplerType, 0x200u + static_cast<std::uint32_t>(family));
-      f.shadow.writer().pendingTransformsTyped().set(
-          transformStateKey(kD3dTsView), identityTransformMatrix());
+      f.shadow.writer().pendingTransformsTyped().set(transformStateKey(kD3dTsView),
+                                                     identityTransformMatrix());
 
-      for (std::uint32_t slot = 0u;
-           slot < D9C_DRAW_PACKET_MAX_TEXTURES; ++slot) {
+      for (std::uint32_t slot = 0u; slot < D9C_DRAW_PACKET_MAX_TEXTURES; ++slot) {
         if ((textureMask & (1u << slot)) != 0u) {
-          f.bindings.textures[slot] =
-              publishedRef(&textures[slot], D9C_CHUNK_HANDLE_KIND_TEXTURE);
+          f.bindings.textures[slot] = publishedRef(&textures[slot], D9C_CHUNK_HANDLE_KIND_TEXTURE);
         }
       }
-      for (std::uint32_t slot = 0u;
-           slot < D9C_DRAW_PACKET_MAX_STREAMS; ++slot) {
+      for (std::uint32_t slot = 0u; slot < D9C_DRAW_PACKET_MAX_STREAMS; ++slot) {
         if ((streamMask & (1u << slot)) != 0u) {
           f.bindings.streams[slot].buffer =
               publishedRef(&streams[slot], D9C_CHUNK_HANDLE_KIND_BUFFER);
@@ -2465,36 +2312,32 @@ void productionOwnerSelectionDifferentialAcrossFamilies() {
           f.bindings.streams[slot].stride = 16u + slot;
         }
       }
-      for (std::uint32_t slot = 0u;
-           slot < D9C_DRAW_PACKET_MAX_RENDER_TARGETS; ++slot) {
+      for (std::uint32_t slot = 0u; slot < D9C_DRAW_PACKET_MAX_RENDER_TARGETS; ++slot) {
         if ((f.shadow.pendingRtMask() & (1u << slot)) != 0u) {
-          f.bindings.renderTargets[slot] = publishedRef(
-              &renderTargets[slot], D9C_CHUNK_HANDLE_KIND_SURFACE);
+          f.bindings.renderTargets[slot] =
+              publishedRef(&renderTargets[slot], D9C_CHUNK_HANDLE_KIND_SURFACE);
         }
       }
       if (f.shadow.pendingVdecl()) {
-        f.bindings.vdecl =
-            publishedRef(&vdecl0, D9C_CHUNK_HANDLE_KIND_VERTEX_DECL);
+        f.bindings.vdecl = publishedRef(&vdecl0, D9C_CHUNK_HANDLE_KIND_VERTEX_DECL);
       }
       if (recordTypes[family] == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE) {
         f.shadow.writer().pendingIb() = (caseIndex != 0u);
         if (f.shadow.pendingIb()) {
-          f.bindings.indexBuffer =
-              publishedRef(&ib0, D9C_CHUNK_HANDLE_KIND_BUFFER);
+          f.bindings.indexBuffer = publishedRef(&ib0, D9C_CHUNK_HANDLE_KIND_BUFFER);
         }
       }
-      f.chunk.retainedStreamMask =
-          (caseIndex == 1u) ? streamMask : 0u;
+      f.chunk.retainedStreamMask = (caseIndex == 1u) ? streamMask : 0u;
       f.chunk.indexBufferKnown = caseIndex == 3u;
       f.chunk.indexBufferRetained = caseIndex == 3u;
       if (f.bindings.indexBuffer.object != nullptr) {
-        f.chunk.submittedIndexBufferWire = d9cWireHandleValue(
-            toWireHandle(f.bindings.indexBuffer.object));
+        f.chunk.submittedIndexBufferWire =
+            d9cWireHandleValue(toWireHandle(f.bindings.indexBuffer.object));
       }
 
       const auto direct = recordTypes[family] == D9C_COMMAND_RECORD_APPLY_STATE
-          ? runDirectLane(f)
-          : runDirectDrawLane(f);
+                              ? runDirectLane(f)
+                              : runDirectDrawLane(f);
       const auto owner = runOwnerPlanLane(f);
       check(direct.ok && owner.ok && direct.bytes == owner.bytes &&
                 direct.recordCount == owner.recordCount &&
@@ -2510,44 +2353,36 @@ void productionOwnerSelectionDifferentialAcrossFamilies() {
       PeConstShadowBlock constants = f.constants;
       pe::SparseStatePlan plan;
       bool prepared = false;
-      const bool accessed = guard.withCapability(
-          ownerThread, epoch, [&](const auto& access) noexcept {
-            prepared = pe::buildSparseStatePlan(
-                access, f.shadow, constants, f.bindings, f.payloads, f.params,
-                false, false, plan);
-            if (prepared &&
-                recordTypes[family] != D9C_COMMAND_RECORD_APPLY_STATE) {
-              prepared = pe::finalizeSparseStatePlanChunkContext(
-                  access, f.chunk, plan);
+      const bool accessed =
+          guard.withCapability(ownerThread, epoch, [&](const auto& access) noexcept {
+            prepared = pe::buildSparseStatePlan(access, f.shadow, constants, f.bindings, f.payloads,
+                                                f.params, false, false, plan);
+            if (prepared && recordTypes[family] != D9C_COMMAND_RECORD_APPLY_STATE) {
+              prepared = pe::finalizeSparseStatePlanChunkContext(access, f.chunk, plan);
             }
             return prepared;
           });
-      check(accessed && prepared,
-            "owner source selection plan prepares");
+      check(accessed && prepared, "owner source selection plan prepares");
       pe::PeSemanticPreparedSparseLayout layout{};
-      const bool layoutPrepared = guard.withCapability(
-          ownerThread, epoch, [&](const auto& access) noexcept {
+      const bool layoutPrepared =
+          guard.withCapability(ownerThread, epoch, [&](const auto& access) noexcept {
             const auto* const source = plan.source(access);
-            return source &&
-                   pe::detail::preparePeSemanticSparsePlanLayout(
-                       *source, plan.destination(), layout);
+            return source && pe::detail::preparePeSemanticSparsePlanLayout(
+                                 *source, plan.destination(), layout);
           });
-      check(layoutPrepared && layout.valid,
-            "owner source selection quotas prepare");
+      check(layoutPrepared && layout.valid, "owner source selection quotas prepare");
       pe::PeSparseScratch scratch{};
       PeHotStateShadow independentShadow = f.shadow;
       PeConstShadowBlock independentConstants = f.constants;
       pe::SparseStateInput independentState{};
       D9CCommandChunkWireDrawHeader independentHeader{};
-      check(pe::buildSparseState(
-                independentShadow, independentConstants, f.bindings,
-                f.payloads, f.params, false, false, scratch,
-                independentHeader, independentState),
+      check(pe::buildSparseState(independentShadow, independentConstants, f.bindings, f.payloads,
+                                 f.params, false, false, scratch, independentHeader,
+                                 independentState),
             "independent source selection builds");
       if (recordTypes[family] != D9C_COMMAND_RECORD_APPLY_STATE) {
-        check(pe::addChunkContextSections(
-                  f.chunk, f.shadow, f.bindings, f.params, scratch,
-                  independentState),
+        check(pe::addChunkContextSections(f.chunk, f.shadow, f.bindings, f.params, scratch,
+                                          independentState),
               "independent source selection destination builds");
       }
       const std::array<std::size_t, 17> expectedQuotas = {
@@ -2581,42 +2416,33 @@ void productionOwnerExplicitSnapshotRoutePreserved() {
   Fixture f = baseDraw("production owner explicit snapshot route",
                        D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE);
   f.forceFullSnapshot = true;
-  f.bindings.indexBuffer =
-      publishedRef(&ib0, D9C_CHUNK_HANDLE_KIND_BUFFER);
+  f.bindings.indexBuffer = publishedRef(&ib0, D9C_CHUNK_HANDLE_KIND_BUFFER);
   const auto direct = runDirectDrawLane(f);
 
   PeConstShadowBlock planConstants = f.constants;
   pe::SparseStatePlan plan;
-  const bool compactPrepared = withRecorderAccess(
-      [&](const auto& access) noexcept {
-        return pe::buildSparseStatePlan(
-                   access, f.shadow, planConstants, f.bindings, f.payloads,
-                   f.params, true, false, plan) &&
-               pe::finalizeSparseStatePlanChunkContext(access, f.chunk, plan);
-      });
-  check(compactPrepared,
-        "explicit snapshot compact witness prepares for route rejection");
+  const bool compactPrepared = withRecorderAccess([&](const auto& access) noexcept {
+    return pe::buildSparseStatePlan(access, f.shadow, planConstants, f.bindings, f.payloads,
+                                    f.params, true, false, plan) &&
+           pe::finalizeSparseStatePlanChunkContext(access, f.chunk, plan);
+  });
+  check(compactPrepared, "explicit snapshot compact witness prepares for route rejection");
   pe::PeSemanticBatchOwner<> owner;
-  const bool compactOwnerRejected = withRecorderAccess(
-      [&](const auto& access) noexcept {
-        return !owner.tryAppendSparseStatePlan(
-                   access, plan,
-                   pe::PeSemanticProducerKind::DrawIndexedPrimitive,
-                   f.params.recordType, D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u,
-                   1u, []() noexcept { return true; }) && owner.size() == 0u;
-      });
-  check(compactOwnerRejected,
-        "production compact owner rejects the explicit full-snapshot route");
+  const bool compactOwnerRejected = withRecorderAccess([&](const auto& access) noexcept {
+    return !owner.tryAppendSparseStatePlan(
+               access, plan, pe::PeSemanticProducerKind::DrawIndexedPrimitive, f.params.recordType,
+               D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u, 1u, []() noexcept { return true; }) &&
+           owner.size() == 0u;
+  });
+  check(compactOwnerRejected, "production compact owner rejects the explicit full-snapshot route");
 
   PeConstShadowBlock explicitConstants = f.constants;
   pe::SparseStateInput sparse{};
   D9CCommandChunkWireDrawHeader draw{};
-  check(pe::buildSparseState(
-            f.shadow, explicitConstants, f.bindings, f.payloads, f.params,
-            true, false, sharedScratch(), draw, sparse) &&
-            pe::addChunkContextSections(
-                f.chunk, f.shadow, f.bindings, f.params, sharedScratch(),
-                sparse),
+  check(pe::buildSparseState(f.shadow, explicitConstants, f.bindings, f.payloads, f.params, true,
+                             false, sharedScratch(), draw, sparse) &&
+            pe::addChunkContextSections(f.chunk, f.shadow, f.bindings, f.params, sharedScratch(),
+                                        sparse),
         "explicit snapshot retains the generic value-owned preparation route");
   pe::PeSemanticRecordInput input{};
   input.producer = pe::PeSemanticProducerKind::DrawIndexedPrimitive;
@@ -2625,19 +2451,16 @@ void productionOwnerExplicitSnapshotRoutePreserved() {
   input.recordOrdinal = 1u;
   input.draw = draw;
   input.sparse = sparse;
-  check(owner.tryAppendOwnedRecord(
-            input, []() noexcept { return true; }),
+  check(owner.tryAppendOwnedRecord(input, []() noexcept { return true; }),
         "generic owner still accepts the explicit full-snapshot envelope");
   pe::PeSemanticExactFixedEmission exact;
   check(direct.ok && owner.emitExactFixed(exact) && exact.valid() &&
-            std::vector<std::byte>(exact.wire.begin(), exact.wire.end()) ==
-                direct.bytes,
+            std::vector<std::byte>(exact.wire.begin(), exact.wire.end()) == direct.bytes,
         "explicit generic owner bytes equal the independent direct golden");
 }
 
 void inlineConstAppendFailurePreservesDirtyRange() {
-  Fixture f = baseDraw("inline const append failure retry",
-                       D9C_COMMAND_RECORD_DRAW_PRIMITIVE);
+  Fixture f = baseDraw("inline const append failure retry", D9C_COMMAND_RECORD_DRAW_PRIMITIVE);
   auto& range = f.constants.vsConstF;
   range.values.assign(16u, 0x5au);
   range.dirtyWords = {1ull, 0ull, 0ull, 0ull};
@@ -2648,55 +2471,49 @@ void inlineConstAppendFailurePreservesDirtyRange() {
   pe::PeSparseScratch scratch{};
   pe::SparseStateInput state{};
   D9CCommandChunkWireDrawHeader header{};
-  check(pe::buildSparseState(f.shadow, constants, f.bindings, f.payloads,
-                             f.params, false, true, scratch, header, state),
+  check(pe::buildSparseState(f.shadow, constants, f.bindings, f.payloads, f.params, false, true,
+                             scratch, header, state),
         "inline constant preparation must succeed");
-  check(constants.vsConstF.dirty(),
-        "preparation must not consume the dirty constant range");
+  check(constants.vsConstF.dirty(), "preparation must not consume the dirty constant range");
 
   pe::CommandChunkBuilder builder;
   check(builder.beginRecord(D9C_COMMAND_RECORD_CLEAR),
         "failure injection occupies the builder's active record");
   check(!pe::appendSparseRecord(builder, f.params.recordType, header, state),
         "active-record injection must reject the draw append");
-  check(constants.vsConstF.dirty() &&
-            constants.vsConstF.dirtyStart == 0u &&
+  check(constants.vsConstF.dirty() && constants.vsConstF.dirtyStart == 0u &&
             constants.vsConstF.dirtyEnd == 1u,
         "failed append must preserve exact constant retry input");
 
   builder.rollbackRecord();
   check(pe::appendSparseRecord(builder, f.params.recordType, header, state),
         "retry must accept the same prepared range exactly once");
-  check(pe::acceptInlineConstantDelta(
-            constants, state,
-            pe::settleRecorderAppend({
-                .phase = pe::AppendSettlement::Prepared,
-                .appendSucceeded = true,
-            })),
+  check(pe::acceptInlineConstantDelta(constants, state,
+                                      pe::settleRecorderAppend({
+                                          .phase = pe::AppendSettlement::Prepared,
+                                          .appendSucceeded = true,
+                                      })),
         "accepted record must settle its prepared constant range");
-  check(!constants.vsConstF.dirty(),
-        "accepted retry consumes the dirty constant range");
+  check(!constants.vsConstF.dirty(), "accepted retry consumes the dirty constant range");
 }
 
 void sparseSettlementNormalAndOversizedAreExact() {
-  Fixture f = baseDraw("settlement-only fixture",
-                       D9C_COMMAND_RECORD_DRAW_PRIMITIVE);
+  Fixture f = baseDraw("settlement-only fixture", D9C_COMMAND_RECORD_DRAW_PRIMITIVE);
   f.shadow.writer().pendingRenderStatesTyped().set(renderStateSlotKey(2u), 20u);
   f.shadow.writer().pendingRenderStatesTyped().set(renderStateSlotKey(7u), 70u);
   f.shadow.writer().pendingTextureMask() = 1u << 3u;
   f.shadow.writer().pendingViewport() = true;
   f.inlineConstDelta = true;
   std::uint32_t constant[4] = {1u, 2u, 3u, 4u};
-  touchConstShadow(f.constants.vsConstF, 5u, 1u, constant,
-                   sizeof(constant));
+  touchConstShadow(f.constants.vsConstF, 5u, 1u, constant, sizeof(constant));
 
   PeConstShadowBlock constants = f.constants;
   PeHotStateShadow shadow = f.shadow;
   pe::PeSparseScratch scratch{};
   pe::SparseStateInput state{};
   D9CCommandChunkWireDrawHeader header{};
-  check(pe::buildSparseState(shadow, constants, f.bindings, f.payloads,
-                             f.params, false, true, scratch, header, state),
+  check(pe::buildSparseState(shadow, constants, f.bindings, f.payloads, f.params, false, true,
+                             scratch, header, state),
         "normal settlement fixture prepares");
   const auto failed = pe::settleRecorderAppend({
       .phase = pe::AppendSettlement::Prepared,
@@ -2704,8 +2521,8 @@ void sparseSettlementNormalAndOversizedAreExact() {
   });
   check(!pe::acceptPreparedSparseState(shadow, constants, state, failed) &&
             shadow.writer().pendingRenderStatesTyped().size() == 2u &&
-            shadow.pendingTextureMask() == (1u << 3u) &&
-            shadow.pendingViewport() && constants.vsConstF.dirty(),
+            shadow.pendingTextureMask() == (1u << 3u) && shadow.pendingViewport() &&
+            constants.vsConstF.dirty(),
         "failed normal settlement retains every represented owner");
 
   const auto accepted = pe::settleRecorderAppend({
@@ -2717,101 +2534,86 @@ void sparseSettlementNormalAndOversizedAreExact() {
             shadow.pendingTextureMask() == 0u && !shadow.pendingViewport() &&
             !constants.vsConstF.dirty(),
         "accepted normal settlement consumes exactly represented owners");
-  check(!pe::acceptPreparedSparseState(
-            shadow, constants, state,
-            pe::settleRecorderAppend({
-                .phase = accepted.next(),
-                .appendSucceeded = true,
-            })),
+  check(!pe::acceptPreparedSparseState(shadow, constants, state,
+                                       pe::settleRecorderAppend({
+                                           .phase = accepted.next(),
+                                           .appendSucceeded = true,
+                                       })),
         "normal sparse projection cannot settle twice");
 
   PeHotStateShadow oversized{};
   auto pending = oversized.writer().pendingRenderStatesTyped();
-  constexpr std::uint32_t total =
-      D9C_DRAW_PACKET_MAX_RENDER_STATES + 1u;
+  constexpr std::uint32_t total = D9C_DRAW_PACKET_MAX_RENDER_STATES + 1u;
   for (std::uint32_t i = 0u; i < total; ++i) {
     pending.set(renderStateSlotKey(i), i + 100u);
   }
-  std::array<D9CCommandChunkWireRenderState,
-             D9C_DRAW_PACKET_MAX_RENDER_STATES> rows{};
+  std::array<D9CCommandChunkWireRenderState, D9C_DRAW_PACKET_MAX_RENDER_STATES> rows{};
   const std::size_t count = oversized.prepareRenderStateBatch(rows);
   pe::SparseStateInput oversizedState{};
   oversizedState.renderStates = std::span(rows).first(count);
   PeConstShadowBlock emptyConstants{};
-  check(pe::acceptPreparedSparseState(
-            oversized, emptyConstants, oversizedState, accepted) &&
-            pending.size() == 1u &&
-            pending.contains(renderStateSlotKey(total - 1u)),
+  check(pe::acceptPreparedSparseState(oversized, emptyConstants, oversizedState, accepted) &&
+            pending.size() == 1u && pending.contains(renderStateSlotKey(total - 1u)),
         "oversized settlement uses the same exact represented-set acceptance");
 }
 
 void sparsePlanFailureRetryAndSourceWitness() {
-  Fixture f = baseDraw("plan settlement-only fixture",
-                       D9C_COMMAND_RECORD_DRAW_PRIMITIVE);
+  Fixture f = baseDraw("plan settlement-only fixture", D9C_COMMAND_RECORD_DRAW_PRIMITIVE);
   PeHotStateShadow shadow{};
   shadow.writer().pendingRenderStatesTyped().set(renderStateSlotKey(7u), 70u);
   shadow.writer().pendingTextureMask() = 1u << 2u;
   PeConstShadowBlock constants{};
   pe::SparseStatePlan plan{};
   check(withRecorderAccess([&](const auto& access) noexcept {
-          return pe::buildSparseStatePlan(access, shadow, constants,
-                                          f.bindings, {}, f.params, false,
-                                          false, plan);
+          return pe::buildSparseStatePlan(access, shadow, constants, f.bindings, {}, f.params,
+                                          false, false, plan);
         }),
         "compact plan preparation succeeds");
   bool sourceIdentityMatches = false;
   check(withRecorderAccess([&](const auto& access) noexcept {
           return plan.withSettlementSources(
               access,
-              [&](const PeHotStateShadow& borrowedShadow,
-                  PeConstShadowBlock& borrowedConstants,
+              [&](const PeHotStateShadow& borrowedShadow, PeConstShadowBlock& borrowedConstants,
                   const pe::PeBindingView& borrowedBindings) noexcept {
                 sourceIdentityMatches = &borrowedShadow == &shadow &&
-                    &borrowedConstants == &constants &&
-                    &borrowedBindings == &f.bindings;
+                                        &borrowedConstants == &constants &&
+                                        &borrowedBindings == &f.bindings;
               });
-        }) && sourceIdentityMatches &&
-            sizeof(pe::SparseStatePlan) < 512u,
+        }) &&
+            sourceIdentityMatches && sizeof(pe::SparseStatePlan) < 512u,
         "compact plan carries bounded borrowed source witnesses only");
 
   pe::CommandChunkBuilder builder;
   check(!withRecorderAccess([&](const auto& access) noexcept {
-          return pe::appendSparseStatePlan(access, builder, f.params.recordType,
-                                           plan);
-        }),
+    return pe::appendSparseStatePlan(access, builder, f.params.recordType, plan);
+  }),
         "draw plan cannot materialize before destination chunk finalization");
-  check(shadow.pendingRenderStatesTyped().size() == 1u &&
-            shadow.pendingTextureMask() == (1u << 2u),
+  check(shadow.pendingRenderStatesTyped().size() == 1u && shadow.pendingTextureMask() == (1u << 2u),
         "pre-materialization rejection preserves PendingDelta");
   check(withRecorderAccess([&](const auto& access) noexcept {
-          return pe::finalizeSparseStatePlanChunkContext(access, f.chunk,
-                                                         plan);
+          return pe::finalizeSparseStatePlanChunkContext(access, f.chunk, plan);
         }),
         "chunk-context finalization succeeds after CapacityPre");
 
   check(builder.beginRecord(D9C_COMMAND_RECORD_CLEAR),
         "active-record injection occupies the builder");
   check(!withRecorderAccess([&](const auto& access) noexcept {
-          return pe::appendSparseStatePlan(access, builder, f.params.recordType,
-                                           plan);
-        }),
+    return pe::appendSparseStatePlan(access, builder, f.params.recordType, plan);
+  }),
         "builder failure rejects direct final-payload materialization");
   const auto failed = pe::settleRecorderAppend({
       .phase = pe::AppendSettlement::Prepared,
       .appendSucceeded = false,
   });
   check(!withRecorderAccess([&](const auto& access) noexcept {
-          return pe::acceptSparseStatePlan(access, shadow, constants, plan,
-                                           failed);
-        }) &&
-            shadow.pendingRenderStatesTyped().size() == 1u &&
+    return pe::acceptSparseStatePlan(access, shadow, constants, plan, failed);
+  }) && shadow.pendingRenderStatesTyped().size() == 1u &&
             shadow.pendingTextureMask() == (1u << 2u),
         "failed plan append preserves exact retry witnesses");
 
   builder.rollbackRecord();
   check(withRecorderAccess([&](const auto& access) noexcept {
-          return pe::appendSparseStatePlan(access, builder, f.params.recordType,
-                                           plan);
+          return pe::appendSparseStatePlan(access, builder, f.params.recordType, plan);
         }),
         "same compact plan retries successfully");
   const auto accepted = pe::settleRecorderAppend({
@@ -2820,17 +2622,13 @@ void sparsePlanFailureRetryAndSourceWitness() {
   });
   PeHotStateShadow wrongSource = shadow;
   check(!withRecorderAccess([&](const auto& access) noexcept {
-          return pe::acceptSparseStatePlan(access, wrongSource, constants,
-                                           plan, accepted);
-        }) &&
-            shadow.pendingRenderStatesTyped().size() == 1u,
+    return pe::acceptSparseStatePlan(access, wrongSource, constants, plan, accepted);
+  }) && shadow.pendingRenderStatesTyped().size() == 1u,
         "accept rejects a source binding different from the emitted witness");
   check(withRecorderAccess([&](const auto& access) noexcept {
-          return pe::acceptSparseStatePlan(access, shadow, constants, plan,
-                                           accepted);
+          return pe::acceptSparseStatePlan(access, shadow, constants, plan, accepted);
         }) &&
-            shadow.pendingRenderStatesTyped().empty() &&
-            shadow.pendingTextureMask() == 0u,
+            shadow.pendingRenderStatesTyped().empty() && shadow.pendingTextureMask() == 0u,
         "durable plan consumes exactly its emitted PendingDelta");
 
   // Indexed compact settlement must collect the source receipt while the
@@ -2838,8 +2636,7 @@ void sparsePlanFailureRetryAndSourceWitness() {
   // borrowed PendingDelta/dependency witness.
   Fixture indexed = baseDraw("indexed receipt before compact settlement",
                              D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE);
-  indexed.bindings.indexBuffer =
-      publishedRef(&ib1, D9C_CHUNK_HANDLE_KIND_BUFFER);
+  indexed.bindings.indexBuffer = publishedRef(&ib1, D9C_CHUNK_HANDLE_KIND_BUFFER);
   indexed.shadow.writer().pendingIb() = true;
   std::recursive_mutex receiptMutex;
   dxmt9::core::ThreadOwnershipToken receiptOwnerThread;
@@ -2849,12 +2646,10 @@ void sparsePlanFailureRetryAndSourceWitness() {
   check(receiptGuard.withCapability(
             receiptOwnerThread, receiptEpoch,
             [&](const auto& access) noexcept {
-              return pe::buildSparseStatePlan(
-                         access, indexed.shadow, indexed.constants,
-                         indexed.bindings, indexed.payloads, indexed.params,
-                         false, false, receiptPlan) &&
-                     pe::finalizeSparseStatePlanChunkContext(
-                         access, indexed.chunk, receiptPlan);
+              return pe::buildSparseStatePlan(access, indexed.shadow, indexed.constants,
+                                              indexed.bindings, indexed.payloads, indexed.params,
+                                              false, false, receiptPlan) &&
+                     pe::finalizeSparseStatePlanChunkContext(access, indexed.chunk, receiptPlan);
             }) &&
             receiptPlan.destination().indexBuffer,
         "indexed compact receipt plan selects its index dependency");
@@ -2869,38 +2664,30 @@ void sparsePlanFailureRetryAndSourceWitness() {
             receiptOwnerThread, receiptEpoch,
             [&](const auto& access) noexcept {
               const bool receiptReady = receiptPlan.withBindingSource(
-                  access,
-                  [&](const pe::PeBindingView& bindings) noexcept {
-                    receiptWire = d9cWireHandleValue(
-                        toWireHandle(bindings.indexBuffer.object));
+                  access, [&](const pe::PeBindingView& bindings) noexcept {
+                    receiptWire = d9cWireHandleValue(toWireHandle(bindings.indexBuffer.object));
                     receiptBound = bindings.indexBuffer.object != nullptr;
                   });
-              return receiptReady && receiptBatchOwner.tryAppendSparseStatePlan(
-                                         access, receiptPlan,
-                                         pe::PeSemanticProducerKind::DrawIndexedPrimitive,
-                                         indexed.params.recordType,
-                                         D9C_COMMAND_CHUNK_RECORD_FLAG_NONE,
-                                         1u, 1u, [&]() noexcept {
-                                           return pe::acceptSparseStatePlan(
-                                               access, indexed.shadow,
-                                               indexed.constants, receiptPlan,
-                                               receiptSettlement, nullptr, 1u,
-                                               receiptPlan.pendingTicket());
-                                         });
+              return receiptReady &&
+                     receiptBatchOwner.tryAppendSparseStatePlan(
+                         access, receiptPlan, pe::PeSemanticProducerKind::DrawIndexedPrimitive,
+                         indexed.params.recordType, D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u, 1u,
+                         [&]() noexcept {
+                           return pe::acceptSparseStatePlan(
+                               access, indexed.shadow, indexed.constants, receiptPlan,
+                               receiptSettlement, nullptr, 1u, receiptPlan.pendingTicket());
+                         });
             }) &&
             receiptBound &&
-            receiptWire ==
-                d9cWireHandleValue(toWireHandle(indexed.bindings.indexBuffer.object)),
+            receiptWire == d9cWireHandleValue(toWireHandle(indexed.bindings.indexBuffer.object)),
         "indexed receipt is captured before compact settlement");
 }
 
 void productionOwnerPlanRollbackRebaseAndStaleAuthority() {
-  Fixture f = baseDraw("owner plan rollback/rebase fixture",
-                       D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE);
-  f.bindings.indexBuffer =
-      publishedRef(&ib0, D9C_CHUNK_HANDLE_KIND_BUFFER);
-  f.bindings.streams[1].buffer =
-      publishedRef(&vb1, D9C_CHUNK_HANDLE_KIND_BUFFER);
+  Fixture f =
+      baseDraw("owner plan rollback/rebase fixture", D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE);
+  f.bindings.indexBuffer = publishedRef(&ib0, D9C_CHUNK_HANDLE_KIND_BUFFER);
+  f.bindings.streams[1].buffer = publishedRef(&vb1, D9C_CHUNK_HANDLE_KIND_BUFFER);
   f.bindings.streams[1].offset = 96u;
   f.bindings.streams[1].stride = 24u;
 
@@ -2909,25 +2696,22 @@ void productionOwnerPlanRollbackRebaseAndStaleAuthority() {
   pe::PeSemanticBatchOwner<> unpublishedOwner;
   check(withRecorderAccess([&](const auto& access) noexcept {
           return !unpublishedOwner.tryAppendSparseStatePlan(
-                     access, unpublished,
-                     pe::PeSemanticProducerKind::DrawIndexedPrimitive,
-                     f.params.recordType, D9C_COMMAND_CHUNK_RECORD_FLAG_NONE,
-                     1u, 1u, []() noexcept { return true; }) &&
+                     access, unpublished, pe::PeSemanticProducerKind::DrawIndexedPrimitive,
+                     f.params.recordType, D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u, 1u,
+                     []() noexcept { return true; }) &&
                  unpublishedOwner.size() == 0u;
         }),
         "owner rejects an unpublished plan without a forgeable validity flag");
   check(withRecorderAccess([&](const auto& access) noexcept {
-          return pe::buildSparseStatePlan(access, f.shadow, f.constants,
-                                          f.bindings, {}, f.params, false,
-                                          false, plan);
+          return pe::buildSparseStatePlan(access, f.shadow, f.constants, f.bindings, {}, f.params,
+                                          false, false, plan);
         }),
         "production owner plan fixture prepares");
   pe::PeChunkContext firstDestination{};
   check(withRecorderAccess([&](const auto& access) noexcept {
-          return pe::finalizeSparseStatePlanChunkContext(
-                     access, firstDestination, plan) &&
-            (plan.destination().streamMask & (1u << 1u)) != 0u &&
-                plan.destination().indexBuffer;
+          return pe::finalizeSparseStatePlanChunkContext(access, firstDestination, plan) &&
+                 (plan.destination().streamMask & (1u << 1u)) != 0u &&
+                 plan.destination().indexBuffer;
         }),
         "first destination adds missing stream and index dependencies");
   pe::PeChunkContext rebasedDestination{};
@@ -2938,60 +2722,51 @@ void productionOwnerPlanRollbackRebaseAndStaleAuthority() {
   rebasedDestination.indexBufferRetained = true;
   check(withRecorderAccess([&](const auto& access) noexcept {
           const auto* const source = plan.source(access);
-          return source && pe::finalizeSparseStatePlanChunkContext(
-                     access, rebasedDestination, plan) &&
-            plan.destination().streamMask == source->selectedStreamMask &&
-            !plan.destination().indexBuffer && !source->selectedIndexBuffer;
+          return source &&
+                 pe::finalizeSparseStatePlanChunkContext(access, rebasedDestination, plan) &&
+                 plan.destination().streamMask == source->selectedStreamMask &&
+                 !plan.destination().indexBuffer && !source->selectedIndexBuffer;
         }),
         "destination rebase discards prior chunk-only dependency decisions");
 
   pe::PeSemanticBatchOwner<> owner;
   check(!withRecorderAccess([&](const auto& access) noexcept {
-          return owner.tryAppendSparseStatePlan(
-                     access, plan,
-                     pe::PeSemanticProducerKind::DrawIndexedPrimitive,
-                     f.params.recordType, D9C_COMMAND_CHUNK_RECORD_FLAG_NONE,
-                     1u, 1u, []() noexcept { return false; });
-        }) &&
-            owner.size() == 0u && owner.retainedCount() == 0u,
+    return owner.tryAppendSparseStatePlan(
+        access, plan, pe::PeSemanticProducerKind::DrawIndexedPrimitive, f.params.recordType,
+        D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u, 1u, []() noexcept { return false; });
+  }) && owner.size() == 0u &&
+            owner.retainedCount() == 0u,
         "failed owner settlement rolls back record, pins, and ledgers");
   check(withRecorderAccess([&](const auto& access) noexcept {
           return owner.tryAppendSparseStatePlan(
-                     access, plan,
-                     pe::PeSemanticProducerKind::DrawIndexedPrimitive,
-                     f.params.recordType, D9C_COMMAND_CHUNK_RECORD_FLAG_NONE,
-                     1u, 1u, []() noexcept { return true; });
-        }) && owner.size() == 1u,
+              access, plan, pe::PeSemanticProducerKind::DrawIndexedPrimitive, f.params.recordType,
+              D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u, 1u, []() noexcept { return true; });
+        }) &&
+            owner.size() == 1u,
         "same plan retries through the sole owner transaction");
 
   PeHotStateShadow staleShadow{};
-  staleShadow.writer().pendingRenderStatesTyped().set(
-      renderStateSlotKey(3u), 9u);
+  staleShadow.writer().pendingRenderStatesTyped().set(renderStateSlotKey(3u), 9u);
   PeConstShadowBlock staleConstants{};
   pe::SparseStatePlan stalePlan;
   pe::PeDrawParams apply{};
   apply.recordType = D9C_COMMAND_RECORD_APPLY_STATE;
   check(withRecorderAccess([&](const auto& access) noexcept {
-          return pe::buildSparseStatePlan(access, staleShadow, staleConstants,
-                                          f.bindings, {}, apply, false, false,
-                                          stalePlan);
+          return pe::buildSparseStatePlan(access, staleShadow, staleConstants, f.bindings, {},
+                                          apply, false, false, stalePlan);
         }),
         "stale-ticket plan prepares");
-  staleShadow.writer().pendingRenderStatesTyped().set(
-      renderStateSlotKey(4u), 10u);
+  staleShadow.writer().pendingRenderStatesTyped().set(renderStateSlotKey(4u), 10u);
   pe::PeSemanticBatchOwner<> staleOwner;
   check(!withRecorderAccess([&](const auto& access) noexcept {
-          return staleOwner.tryAppendSparseStatePlan(
-                     access, stalePlan, pe::PeSemanticProducerKind::ApplyState,
-                     apply.recordType, D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u,
-                     1u, []() noexcept { return true; });
-        }) && staleOwner.size() == 0u,
+    return staleOwner.tryAppendSparseStatePlan(
+        access, stalePlan, pe::PeSemanticProducerKind::ApplyState, apply.recordType,
+        D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u, 1u, []() noexcept { return true; });
+  }) && staleOwner.size() == 0u,
         "stale PendingDelta ticket rejects before owner mutation");
   check(staleShadow.pendingRenderStatesTyped().size() == 2u &&
-            staleShadow.pendingRenderStatesTyped().contains(
-                renderStateSlotKey(3u)) &&
-            staleShadow.pendingRenderStatesTyped().contains(
-                renderStateSlotKey(4u)),
+            staleShadow.pendingRenderStatesTyped().contains(renderStateSlotKey(3u)) &&
+            staleShadow.pendingRenderStatesTyped().contains(renderStateSlotKey(4u)),
         "stale ticket rejection preserves both old and newer pending keys");
   std::recursive_mutex otherMutex;
   dxmt9::core::ThreadOwnershipToken otherOwnerThread;
@@ -3002,21 +2777,19 @@ void productionOwnerPlanRollbackRebaseAndStaleAuthority() {
         return withRecorderAccess([&](const auto& access) noexcept {
           return plan.validFor(access) && !plan.validFor(otherAccess) &&
                  !owner.tryAppendSparseStatePlan(
-                     otherAccess, plan,
-                     pe::PeSemanticProducerKind::DrawIndexedPrimitive,
-                     f.params.recordType, D9C_COMMAND_CHUNK_RECORD_FLAG_NONE,
-                     2u, 2u, []() noexcept { return true; });
+                     otherAccess, plan, pe::PeSemanticProducerKind::DrawIndexedPrimitive,
+                     f.params.recordType, D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 2u, 2u,
+                     []() noexcept { return true; });
         });
       });
   check(wrongOwner && owner.size() == 1u,
         "same numeric epoch from another recorder cannot authorize a plan");
   ++testRecorderDomain().epoch;
   check(!withRecorderAccess([&](const auto& access) noexcept {
-          return owner.tryAppendSparseStatePlan(
-              access, plan, pe::PeSemanticProducerKind::DrawIndexedPrimitive,
-              f.params.recordType, D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 2u, 2u,
-              []() noexcept { return true; });
-        }),
+    return owner.tryAppendSparseStatePlan(
+        access, plan, pe::PeSemanticProducerKind::DrawIndexedPrimitive, f.params.recordType,
+        D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 2u, 2u, []() noexcept { return true; });
+  }),
         "fresh capability cannot authorize a plan from the previous epoch");
 }
 
@@ -3025,11 +2798,10 @@ void productionOwnerRejectsMutatedSourcesAtomically() {
   // validates independently mutable dependencies at admission: a changed
   // constant range and a kind-qualified binding collision must reject without
   // consuming the newer PendingDelta/constant state.
-  Fixture constantFixture = baseDraw("owner source mutation constants",
-                                     D9C_COMMAND_RECORD_APPLY_STATE);
+  Fixture constantFixture =
+      baseDraw("owner source mutation constants", D9C_COMMAND_RECORD_APPLY_STATE);
   constantFixture.inlineConstDelta = true;
-  constantFixture.shadow.writer().pendingRenderStatesTyped().set(
-      renderStateSlotKey(4u), 44u);
+  constantFixture.shadow.writer().pendingRenderStatesTyped().set(renderStateSlotKey(4u), 44u);
   constantFixture.constants.vsConstF.values.assign(32u, 0x11u);
   constantFixture.constants.vsConstF.markDirtyRange(0u, 2u);
   constantFixture.constants.vsConstF.dirtyStart = 0u;
@@ -3041,12 +2813,13 @@ void productionOwnerRejectsMutatedSourcesAtomically() {
   pe::RecorderLockGuard guard(mutex, false);
   PeConstShadowBlock constants = constantFixture.constants;
   pe::SparseStatePlan staleConstants;
-  check(guard.withCapability(ownerThread, epoch, [&](const auto& access) noexcept {
-          return pe::buildSparseStatePlan(
-              access, constantFixture.shadow, constants,
-              constantFixture.bindings, constantFixture.payloads,
-              constantFixture.params, false, true, staleConstants);
-        }),
+  check(guard.withCapability(ownerThread, epoch,
+                             [&](const auto& access) noexcept {
+                               return pe::buildSparseStatePlan(
+                                   access, constantFixture.shadow, constants,
+                                   constantFixture.bindings, constantFixture.payloads,
+                                   constantFixture.params, false, true, staleConstants);
+                             }),
         "constant mutation plan prepares");
   const auto originalTicket = staleConstants.pendingTicket();
   constants.vsConstF.dirtyStart = 1u;
@@ -3057,18 +2830,17 @@ void productionOwnerRejectsMutatedSourcesAtomically() {
       .phase = pe::AppendSettlement::Prepared,
       .appendSucceeded = true,
   });
-  check(!guard.withCapability(ownerThread, epoch, [&](const auto& access) noexcept {
-                return constantOwner.tryAppendSparseStatePlan(
-                    access, staleConstants,
-                    pe::PeSemanticProducerKind::ApplyState,
-                    constantFixture.params.recordType,
-                    D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u, 1u,
-                    [&]() noexcept {
-                      return pe::acceptSparseStatePlan(
-                          access, constantFixture.shadow, constants,
-                          staleConstants, accepted, nullptr, 1u, originalTicket);
-                    });
-              }) &&
+  check(!guard.withCapability(ownerThread, epoch,
+                              [&](const auto& access) noexcept {
+                                return constantOwner.tryAppendSparseStatePlan(
+                                    access, staleConstants, pe::PeSemanticProducerKind::ApplyState,
+                                    constantFixture.params.recordType,
+                                    D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u, 1u, [&]() noexcept {
+                                      return pe::acceptSparseStatePlan(
+                                          access, constantFixture.shadow, constants, staleConstants,
+                                          accepted, nullptr, 1u, originalTicket);
+                                    });
+                              }) &&
             constantOwner.size() == 0u &&
             constantFixture.shadow.pendingRenderStatesTyped().size() == 1u &&
             constants.vsConstF.dirty() && constants.vsConstF.dirtyStart == 1u &&
@@ -3078,45 +2850,40 @@ void productionOwnerRejectsMutatedSourcesAtomically() {
   // Rebuild against the newer range and prove the retry settles exactly the
   // current source, including the unchanged pending ticket.
   pe::SparseStatePlan currentConstants;
-  check(guard.withCapability(ownerThread, epoch, [&](const auto& access) noexcept {
-          return pe::buildSparseStatePlan(
-              access, constantFixture.shadow, constants,
-              constantFixture.bindings, constantFixture.payloads,
-              constantFixture.params, false, true, currentConstants);
-        }),
+  check(guard.withCapability(ownerThread, epoch,
+                             [&](const auto& access) noexcept {
+                               return pe::buildSparseStatePlan(
+                                   access, constantFixture.shadow, constants,
+                                   constantFixture.bindings, constantFixture.payloads,
+                                   constantFixture.params, false, true, currentConstants);
+                             }),
         "new constant range plan prepares");
-  check(guard.withCapability(ownerThread, epoch, [&](const auto& access) noexcept {
-                return constantOwner.tryAppendSparseStatePlan(
-                    access, currentConstants,
-                    pe::PeSemanticProducerKind::ApplyState,
-                    constantFixture.params.recordType,
-                    D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 2u, 2u,
-                    [&]() noexcept {
-                      return pe::acceptSparseStatePlan(
-                          access, constantFixture.shadow, constants,
-                          currentConstants, accepted, nullptr, 2u,
-                          currentConstants.pendingTicket());
-                    });
-              }) &&
-            constantOwner.size() == 1u &&
-            constantFixture.shadow.pendingRenderStatesTyped().empty() &&
-            !constants.vsConstF.dirty(),
-        "rebuilt plan consumes only the newer constant range");
+  check(
+      guard.withCapability(ownerThread, epoch,
+                           [&](const auto& access) noexcept {
+                             return constantOwner.tryAppendSparseStatePlan(
+                                 access, currentConstants, pe::PeSemanticProducerKind::ApplyState,
+                                 constantFixture.params.recordType,
+                                 D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 2u, 2u, [&]() noexcept {
+                                   return pe::acceptSparseStatePlan(
+                                       access, constantFixture.shadow, constants, currentConstants,
+                                       accepted, nullptr, 2u, currentConstants.pendingTicket());
+                                 });
+                           }) &&
+          constantOwner.size() == 1u && constantFixture.shadow.pendingRenderStatesTyped().empty() &&
+          !constants.vsConstF.dirty(),
+      "rebuilt plan consumes only the newer constant range");
 
   auto bindingMutation = [&](bool generationMismatch) noexcept {
-    Fixture f = baseDraw("owner source mutation binding",
-                         D9C_COMMAND_RECORD_APPLY_STATE);
+    Fixture f = baseDraw("owner source mutation binding", D9C_COMMAND_RECORD_APPLY_STATE);
     f.shadow.writer().pendingTextureMask() = 0x3u;
-    f.bindings.textures[0] =
-        publishedRef(&tex0, D9C_CHUNK_HANDLE_KIND_TEXTURE);
-    f.bindings.textures[1] =
-        publishedRef(&tex1, D9C_CHUNK_HANDLE_KIND_TEXTURE);
+    f.bindings.textures[0] = publishedRef(&tex0, D9C_CHUNK_HANDLE_KIND_TEXTURE);
+    f.bindings.textures[1] = publishedRef(&tex1, D9C_CHUNK_HANDLE_KIND_TEXTURE);
     PeConstShadowBlock localConstants = f.constants;
     pe::SparseStatePlan plan;
     if (!guard.withCapability(ownerThread, epoch, [&](const auto& access) noexcept {
-          return pe::buildSparseStatePlan(access, f.shadow, localConstants,
-                                          f.bindings, f.payloads, f.params,
-                                          false, false, plan);
+          return pe::buildSparseStatePlan(access, f.shadow, localConstants, f.bindings, f.payloads,
+                                          f.params, false, false, plan);
         })) {
       return false;
     }
@@ -3128,23 +2895,21 @@ void productionOwnerRejectsMutatedSourcesAtomically() {
       f.bindings.textures[1].identity = f.bindings.textures[0].identity;
     }
     pe::PeSemanticBatchOwner<> owner;
-    return !guard.withCapability(ownerThread, epoch, [&](const auto& access) noexcept {
-               return owner.tryAppendSparseStatePlan(
-                   access, plan, pe::PeSemanticProducerKind::ApplyState,
-                   f.params.recordType, D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u,
-                   1u, [&]() noexcept {
-                     return pe::acceptSparseStatePlan(
-                         access, f.shadow, localConstants, plan, accepted,
-                         nullptr, 1u, plan.pendingTicket());
-                   });
-             }) &&
-        owner.size() == 0u &&
-        f.shadow.pendingTextureMask() == 0x3u;
+    return !guard.withCapability(ownerThread, epoch,
+                                 [&](const auto& access) noexcept {
+                                   return owner.tryAppendSparseStatePlan(
+                                       access, plan, pe::PeSemanticProducerKind::ApplyState,
+                                       f.params.recordType, D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u,
+                                       1u, [&]() noexcept {
+                                         return pe::acceptSparseStatePlan(
+                                             access, f.shadow, localConstants, plan, accepted,
+                                             nullptr, 1u, plan.pendingTicket());
+                                       });
+                                 }) &&
+           owner.size() == 0u && f.shadow.pendingTextureMask() == 0x3u;
   };
-  check(bindingMutation(false),
-        "owner rejects same-generation object identity mismatch");
-  check(bindingMutation(true),
-        "owner rejects same-object generation identity mismatch");
+  check(bindingMutation(false), "owner rejects same-generation object identity mismatch");
+  check(bindingMutation(true), "owner rejects same-object generation identity mismatch");
 }
 
 void compactDestinationResolversAreExhaustiveAndLazy() {
@@ -3160,27 +2925,23 @@ void compactDestinationResolversAreExhaustiveAndLazy() {
   // never invoke retention, and unbound slots never invoke it either.
   for (std::uint32_t selected = 0u; selected < 8u; ++selected) {
     for (std::uint32_t bound = 0u; bound < 8u; ++bound) {
-      for (std::uint32_t retainedMask = 0u; retainedMask < 8u;
-           ++retainedMask) {
+      for (std::uint32_t retainedMask = 0u; retainedMask < 8u; ++retainedMask) {
         for (std::uint32_t slot = 0u; slot < 3u; ++slot) {
           if ((bound & (1u << slot)) == 0u) {
             bindings.streams[slot].buffer = {};
           } else {
-            bindings.streams[slot].buffer = publishedRef(
-                &resolverBuffers[slot], D9C_CHUNK_HANDLE_KIND_BUFFER);
+            bindings.streams[slot].buffer =
+                publishedRef(&resolverBuffers[slot], D9C_CHUNK_HANDLE_KIND_BUFFER);
           }
         }
         std::size_t calls = 0u;
-        const auto retained =
-            [retainedMask, &calls](std::uint32_t slot,
-                                   const pe::BufferRef&) noexcept {
-              ++calls;
-              return (retainedMask & (1u << slot)) != 0u;
-            };
-        const std::uint32_t actual = pe::resolveSparseStreamMask(
-            selected, bindings, retained);
-        const std::uint32_t expected =
-            selected | (bound & ~selected & ~retainedMask);
+        const auto retained = [retainedMask, &calls](std::uint32_t slot,
+                                                     const pe::BufferRef&) noexcept {
+          ++calls;
+          return (retainedMask & (1u << slot)) != 0u;
+        };
+        const std::uint32_t actual = pe::resolveSparseStreamMask(selected, bindings, retained);
+        const std::uint32_t expected = selected | (bound & ~selected & ~retainedMask);
         check(actual == expected,
               "compact stream resolver preserves selected/bound/retained masks");
         check(calls == static_cast<std::size_t>(std::popcount(bound & ~selected)),
@@ -3197,21 +2958,17 @@ void compactDestinationResolversAreExhaustiveAndLazy() {
           for (bool bound : {false, true}) {
             for (bool retainedValue : {false, true}) {
               std::size_t calls = 0u;
-              const auto retained =
-                  [retainedValue, &calls](const pe::BufferRef&) noexcept {
-                    ++calls;
-                    return retainedValue;
-                  };
-              const bool actual = pe::resolveSparseIndexBuffer(
-                  indexed, selected, known, changed ? 2u : 1u, 1u,
-                  bound ? index : pe::BufferRef{}, retained);
+              const auto retained = [retainedValue, &calls](const pe::BufferRef&) noexcept {
+                ++calls;
+                return retainedValue;
+              };
+              const bool actual =
+                  pe::resolveSparseIndexBuffer(indexed, selected, known, changed ? 2u : 1u, 1u,
+                                               bound ? index : pe::BufferRef{}, retained);
               const bool forced = selected || !known || changed;
-              const bool expected = indexed &&
-                  (forced || (bound && !retainedValue));
-              check(actual == expected,
-                    "compact index resolver preserves all emission reasons");
-              const std::size_t expectedCalls =
-                  indexed && !forced && bound ? 1u : 0u;
+              const bool expected = indexed && (forced || (bound && !retainedValue));
+              check(actual == expected, "compact index resolver preserves all emission reasons");
+              const std::size_t expectedCalls = indexed && !forced && bound ? 1u : 0u;
               check(calls == expectedCalls,
                     "compact index resolver queries retention only when needed");
             }
@@ -3223,12 +2980,11 @@ void compactDestinationResolversAreExhaustiveAndLazy() {
 
   // The typed plan overload re-resolves on every destination, so an A/B/A
   // retention change cannot reuse a stale destination answer.
-  Fixture f = baseDraw("typed compact destination A/B/A",
-                       D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE);
+  Fixture f =
+      baseDraw("typed compact destination A/B/A", D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE);
   f.shadow.writer().pendingStreamMask() = 0u;
   f.bindings.streams[0].buffer = {};
-  f.bindings.streams[1].buffer =
-      publishedRef(&resolverBuffers[0], D9C_CHUNK_HANDLE_KIND_BUFFER);
+  f.bindings.streams[1].buffer = publishedRef(&resolverBuffers[0], D9C_CHUNK_HANDLE_KIND_BUFFER);
   f.bindings.indexBuffer = index;
   f.shadow.writer().pendingIb() = false;
   std::recursive_mutex mutex;
@@ -3236,46 +2992,45 @@ void compactDestinationResolversAreExhaustiveAndLazy() {
   std::uint64_t epoch = 11u;
   pe::RecorderLockGuard guard(mutex, false);
   pe::SparseStatePlan plan;
-  check(guard.withCapability(ownerThread, epoch, [&](const auto& access) noexcept {
-          return pe::buildSparseStatePlan(access, f.shadow, f.constants,
-                                          f.bindings, {}, f.params, false,
-                                          false, plan);
-        }),
+  check(guard.withCapability(ownerThread, epoch,
+                             [&](const auto& access) noexcept {
+                               return pe::buildSparseStatePlan(access, f.shadow, f.constants,
+                                                               f.bindings, {}, f.params, false,
+                                                               false, plan);
+                             }),
         "typed compact destination plan prepares");
   pe::PeChunkContext chunk{};
   chunk.indexBufferKnown = true;
-  chunk.submittedIndexBufferWire =
-      d9cWireHandleValue(toWireHandle(f.bindings.indexBuffer.object));
+  chunk.submittedIndexBufferWire = d9cWireHandleValue(toWireHandle(f.bindings.indexBuffer.object));
   bool retainAll = false;
   std::size_t calls = 0u;
-  const auto retained =
-      [&retainAll, &calls](std::uint32_t,
-                           const pe::BufferRef&) noexcept {
-        ++calls;
-        return retainAll;
-      };
-  check(guard.withCapability(ownerThread, epoch, [&](const auto& access) noexcept {
-          return pe::finalizeSparseStatePlanChunkContext(access, chunk, plan,
-                                                         retained);
-        }) &&
-            plan.destination().streamMask == (1u << 1u) &&
-                plan.destination().indexBuffer,
+  const auto retained = [&retainAll, &calls](std::uint32_t, const pe::BufferRef&) noexcept {
+    ++calls;
+    return retainAll;
+  };
+  check(guard.withCapability(ownerThread, epoch,
+                             [&](const auto& access) noexcept {
+                               return pe::finalizeSparseStatePlanChunkContext(access, chunk, plan,
+                                                                              retained);
+                             }) &&
+            plan.destination().streamMask == (1u << 1u) && plan.destination().indexBuffer,
         "typed compact resolver resolves destination A");
   retainAll = true;
-  check(guard.withCapability(ownerThread, epoch, [&](const auto& access) noexcept {
-          return pe::finalizeSparseStatePlanChunkContext(access, chunk, plan,
-                                                         retained);
-        }) &&
-            plan.destination().streamMask == 0u &&
-                !plan.destination().indexBuffer,
+  check(guard.withCapability(ownerThread, epoch,
+                             [&](const auto& access) noexcept {
+                               return pe::finalizeSparseStatePlanChunkContext(access, chunk, plan,
+                                                                              retained);
+                             }) &&
+            plan.destination().streamMask == 0u && !plan.destination().indexBuffer,
         "typed compact resolver resolves destination B");
   retainAll = false;
-  check(guard.withCapability(ownerThread, epoch, [&](const auto& access) noexcept {
-          return pe::finalizeSparseStatePlanChunkContext(access, chunk, plan,
-                                                         retained);
-        }) &&
-            plan.destination().streamMask == (1u << 1u) &&
-                plan.destination().indexBuffer && calls == 6u,
+  check(guard.withCapability(ownerThread, epoch,
+                             [&](const auto& access) noexcept {
+                               return pe::finalizeSparseStatePlanChunkContext(access, chunk, plan,
+                                                                              retained);
+                             }) &&
+            plan.destination().streamMask == (1u << 1u) && plan.destination().indexBuffer &&
+            calls == 6u,
         "typed compact resolver re-resolves destination A after B");
 }
 
@@ -3291,8 +3046,7 @@ void compactObserverOnOffBytesAndPendingDifferential() {
         "compact observer fixture keys are valid");
   f.shadow.writer().pendingRenderStatesTyped().set(render, 0x12u);
   f.shadow.writer().pendingTssTyped().set(stage, type, 0x34u);
-  f.shadow.writer().pendingSamplerStatesTyped().set(sampler, samplerType,
-                                                    0x56u);
+  f.shadow.writer().pendingSamplerStatesTyped().set(sampler, samplerType, 0x56u);
   f.params.recordType = D9C_COMMAND_RECORD_APPLY_STATE;
 
   const auto unobserved = runOwnerPlanLane(f);
@@ -3302,42 +3056,41 @@ void compactObserverOnOffBytesAndPendingDifferential() {
   std::uint64_t epoch = 13u;
   pe::RecorderLockGuard guard(mutex, false);
   pe::SparseStatePlan plan;
-  check(guard.withCapability(ownerThread, epoch, [&](const auto& access) noexcept {
-          return pe::buildSparseStatePlan(access, f.shadow, f.constants,
-                                          f.bindings, {}, f.params, false,
-                                          false, plan);
-        }),
+  check(guard.withCapability(ownerThread, epoch,
+                             [&](const auto& access) noexcept {
+                               return pe::buildSparseStatePlan(access, f.shadow, f.constants,
+                                                               f.bindings, {}, f.params, false,
+                                                               false, plan);
+                             }),
         "compact observer plan prepares");
   pe::PeScalarSemanticTokenLedger tokens;
   check(tokens.record(pe::ScalarSemanticCategory::RenderState, rawSlot(render)) &&
-            tokens.record(pe::ScalarSemanticCategory::TextureStageState,
-                          rawSlot(stage), rawSlot(type)) &&
-            tokens.record(pe::ScalarSemanticCategory::SamplerState,
-                          rawSlot(sampler), rawSlot(samplerType)),
+            tokens.record(pe::ScalarSemanticCategory::TextureStageState, rawSlot(stage),
+                          rawSlot(type)) &&
+            tokens.record(pe::ScalarSemanticCategory::SamplerState, rawSlot(sampler),
+                          rawSlot(samplerType)),
         "compact observer fixture records all scalar tokens");
   pe::PeSemanticBatchOwner<> owner;
   const auto accepted = pe::settleRecorderAppend({
       .phase = pe::AppendSettlement::Prepared,
       .appendSucceeded = true,
   });
-  check(guard.withCapability(ownerThread, epoch, [&](const auto& access) noexcept {
-          return owner.tryAppendSparseStatePlan(
-              access, plan, pe::PeSemanticProducerKind::ApplyState,
-              f.params.recordType, D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u, 1u,
-              [&]() noexcept {
-                return pe::acceptSparseStatePlan(
-                    access, f.shadow, f.constants, plan, accepted, &tokens, 1u,
-                    plan.pendingTicket());
-              });
-        }),
+  check(guard.withCapability(
+            ownerThread, epoch,
+            [&](const auto& access) noexcept {
+              return owner.tryAppendSparseStatePlan(
+                  access, plan, pe::PeSemanticProducerKind::ApplyState, f.params.recordType,
+                  D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, 1u, 1u, [&]() noexcept {
+                    return pe::acceptSparseStatePlan(access, f.shadow, f.constants, plan, accepted,
+                                                     &tokens, 1u, plan.pendingTicket());
+                  });
+            }),
         "compact observer owner accepts the same plan");
   pe::PeSemanticExactFixedEmission exact;
   check(owner.emitExactFixed(exact) && exact.valid() &&
-            std::vector<std::byte>(exact.wire.begin(), exact.wire.end()) ==
-                unobserved.bytes && tokens.empty() &&
-            f.shadow.pendingRenderStatesTyped().empty() &&
-            f.shadow.pendingTssTyped().empty() &&
-            f.shadow.pendingSamplerStatesTyped().empty(),
+            std::vector<std::byte>(exact.wire.begin(), exact.wire.end()) == unobserved.bytes &&
+            tokens.empty() && f.shadow.pendingRenderStatesTyped().empty() &&
+            f.shadow.pendingTssTyped().empty() && f.shadow.pendingSamplerStatesTyped().empty(),
         "observer-on bytes and PendingDelta match observer-off settlement");
 }
 
@@ -3378,8 +3131,7 @@ Fixture baseUpDraw(const char* name, std::uint32_t recordType) {
 }
 
 void upDrawCarriesVertexPayload() {
-  Fixture f = baseUpDraw("UP draw, inline vertex payload",
-                         D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP);
+  Fixture f = baseUpDraw("UP draw, inline vertex payload", D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP);
   requirePinnedOutput(f);
 }
 
@@ -3428,12 +3180,11 @@ void sparsePlanReuseClearsRichSourcesAndDestination() {
   Fixture first = baseUpDraw("reused plan rich indexed-UP source",
                              D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP);
   first.params.numVertices = 4u;
-  first.params.indexFormat = 101u; // D3DFMT_INDEX16: 12 indices in 24 bytes.
+  first.params.indexFormat = 101u;  // D3DFMT_INDEX16: 12 indices in 24 bytes.
   first.inlineConstDelta = true;
   first.payloads.upIndex = std::span<const std::byte>(upIndexBytes);
   first.payloads.upVertex = std::span<const std::byte>(upVertexBytes);
-  first.shadow.writer().pendingRenderStatesTyped().set(
-      renderStateSlotKey(4u), 0x44u);
+  first.shadow.writer().pendingRenderStatesTyped().set(renderStateSlotKey(4u), 0x44u);
   first.shadow.writer().pendingTextureMask() = 0x3u;
   first.shadow.writer().pendingStreamMask() = 0x3u;
   first.shadow.writer().pendingVdecl() = true;
@@ -3448,22 +3199,14 @@ void sparsePlanReuseClearsRichSourcesAndDestination() {
   first.shadow.writer().pendingLightSlotMask() = 0x1u;
   first.shadow.writer().pendingLightEnableValidMask() = 0x1u;
   first.shadow.writer().lightShadow()[0].type = 1u;
-  first.bindings.textures[0] =
-      publishedRef(&tex0, D9C_CHUNK_HANDLE_KIND_TEXTURE);
-  first.bindings.textures[1] =
-      publishedRef(&tex1, D9C_CHUNK_HANDLE_KIND_TEXTURE);
-  first.bindings.streams[0].buffer =
-      publishedRef(&vb0, D9C_CHUNK_HANDLE_KIND_BUFFER);
-  first.bindings.streams[1].buffer =
-      publishedRef(&vb1, D9C_CHUNK_HANDLE_KIND_BUFFER);
-  first.bindings.vdecl =
-      publishedRef(&vdecl0, D9C_CHUNK_HANDLE_KIND_VERTEX_DECL);
-  first.bindings.indexBuffer =
-      publishedRef(&ib0, D9C_CHUNK_HANDLE_KIND_BUFFER);
-  first.bindings.renderTargets[0] =
-      publishedRef(&rt0, D9C_CHUNK_HANDLE_KIND_SURFACE);
-  first.bindings.depthStencil =
-      publishedRef(&ds0, D9C_CHUNK_HANDLE_KIND_SURFACE);
+  first.bindings.textures[0] = publishedRef(&tex0, D9C_CHUNK_HANDLE_KIND_TEXTURE);
+  first.bindings.textures[1] = publishedRef(&tex1, D9C_CHUNK_HANDLE_KIND_TEXTURE);
+  first.bindings.streams[0].buffer = publishedRef(&vb0, D9C_CHUNK_HANDLE_KIND_BUFFER);
+  first.bindings.streams[1].buffer = publishedRef(&vb1, D9C_CHUNK_HANDLE_KIND_BUFFER);
+  first.bindings.vdecl = publishedRef(&vdecl0, D9C_CHUNK_HANDLE_KIND_VERTEX_DECL);
+  first.bindings.indexBuffer = publishedRef(&ib0, D9C_CHUNK_HANDLE_KIND_BUFFER);
+  first.bindings.renderTargets[0] = publishedRef(&rt0, D9C_CHUNK_HANDLE_KIND_SURFACE);
+  first.bindings.depthStencil = publishedRef(&ds0, D9C_CHUNK_HANDLE_KIND_SURFACE);
 
   struct ConstantSpec {
     ConstShadow* shadow;
@@ -3471,12 +3214,9 @@ void sparsePlanReuseClearsRichSourcesAndDestination() {
     std::uint32_t registers;
   };
   const ConstantSpec ranges[6] = {
-      {&first.constants.vsConstF, 16u, 256u},
-      {&first.constants.vsConstI, 16u, 16u},
-      {&first.constants.vsConstB, 4u, 16u},
-      {&first.constants.psConstF, 16u, 224u},
-      {&first.constants.psConstI, 16u, 16u},
-      {&first.constants.psConstB, 4u, 16u},
+      {&first.constants.vsConstF, 16u, 256u}, {&first.constants.vsConstI, 16u, 16u},
+      {&first.constants.vsConstB, 4u, 16u},   {&first.constants.psConstF, 16u, 224u},
+      {&first.constants.psConstI, 16u, 16u},  {&first.constants.psConstB, 4u, 16u},
   };
   std::uint32_t seed = 1u;
   for (const auto& range : ranges) {
@@ -3494,39 +3234,33 @@ void sparsePlanReuseClearsRichSourcesAndDestination() {
   pe::RecorderLockGuard guard(mutex, false);
   pe::SparseStatePlan plan{};
   pe::CommandChunkBuilder firstBuilder;
-  check(guard.withCapability(owner, epoch, [&](const auto& access) noexcept {
-          if (!pe::buildSparseStatePlan(
-                  access, first.shadow, first.constants, first.bindings,
-                  first.payloads, first.params, false,
-                  first.inlineConstDelta, plan)) {
-            return false;
-          }
-          const auto* const source = plan.source(access);
-          check(source && source->vsFloatConstants.present() &&
-                 source->vsIntConstants.present() &&
-                 source->vsBoolConstants.present() &&
-                 source->psFloatConstants.present() &&
-                 source->psIntConstants.present() &&
-                 source->psBoolConstants.present() &&
-                 source->payloads.upIndex.data() == first.payloads.upIndex.data() &&
-                 source->payloads.upVertex.data() ==
-                     first.payloads.upVertex.data() &&
-                 source->textureMask == 0x3u &&
-                 source->selectedStreamMask == 0x3u &&
-                 plan.destination().streamMask == 0x3u &&
-                 !plan.destination().indexBuffer &&
-                 plan.destination().chunkContextFinalized,
-                "rich reused plan publishes all source and destination fields");
-          return pe::appendSparseStatePlan(
-              access, firstBuilder, first.params.recordType, plan);
-        }),
+  check(guard.withCapability(
+            owner, epoch,
+            [&](const auto& access) noexcept {
+              if (!pe::buildSparseStatePlan(access, first.shadow, first.constants, first.bindings,
+                                            first.payloads, first.params, false,
+                                            first.inlineConstDelta, plan)) {
+                return false;
+              }
+              const auto* const source = plan.source(access);
+              check(source && source->vsFloatConstants.present() &&
+                        source->vsIntConstants.present() && source->vsBoolConstants.present() &&
+                        source->psFloatConstants.present() && source->psIntConstants.present() &&
+                        source->psBoolConstants.present() &&
+                        source->payloads.upIndex.data() == first.payloads.upIndex.data() &&
+                        source->payloads.upVertex.data() == first.payloads.upVertex.data() &&
+                        source->textureMask == 0x3u && source->selectedStreamMask == 0x3u &&
+                        plan.destination().streamMask == 0x3u && !plan.destination().indexBuffer &&
+                        plan.destination().chunkContextFinalized,
+                    "rich reused plan publishes all source and destination fields");
+              return pe::appendSparseStatePlan(access, firstBuilder, first.params.recordType, plan);
+            }),
         "rich UP plan prepares and emits through the reused plan");
   const auto reusedFirst = finishLane(firstBuilder, true);
   const auto freshFirst = runPlanLane(first);
   const auto genericFirst = runDirectDrawLane(first);
   check(reusedFirst.ok && freshFirst.ok && genericFirst.ok &&
-            reusedFirst.bytes == freshFirst.bytes &&
-            reusedFirst.bytes == genericFirst.bytes &&
+            reusedFirst.bytes == freshFirst.bytes && reusedFirst.bytes == genericFirst.bytes &&
             reusedFirst.recordCount == freshFirst.recordCount &&
             reusedFirst.handleCount == freshFirst.handleCount &&
             reusedFirst.payloadBytes == freshFirst.payloadBytes,
@@ -3537,47 +3271,42 @@ void sparsePlanReuseClearsRichSourcesAndDestination() {
   second.params.recordType = D9C_COMMAND_RECORD_APPLY_STATE;
   second.inlineConstDelta = false;
   pe::CommandChunkBuilder secondBuilder;
-  check(guard.withCapability(owner, epoch, [&](const auto& access) noexcept {
-          if (!pe::buildSparseStatePlan(
-                  access, second.shadow, second.constants, second.bindings,
-                  second.payloads, second.params, false,
-                  second.inlineConstDelta, plan)) {
-            return false;
-          }
-          const auto* const source = plan.source(access);
-          const bool noConstants =
-              source && !source->vsFloatConstants.present() &&
-              !source->vsIntConstants.present() &&
-              !source->vsBoolConstants.present() &&
-              !source->psFloatConstants.present() &&
-              !source->psIntConstants.present() &&
-              !source->psBoolConstants.present();
-          const bool noSources =
-              source && source->renderStateCount == 0u &&
-              source->textureStageStateCount == 0u &&
-              source->samplerStateCount == 0u && source->transformCount == 0u &&
-              source->textureMask == 0u && source->selectedStreamMask == 0u &&
-              source->drawFlags == 0u && source->renderTargetMask == 0u &&
-              source->clipPlaneMask == 0u && source->lightMask == 0u &&
-              source->lightEnableMask == 0u && source->shaderMask == 0u &&
-              !source->vertexInput && !source->selectedIndexBuffer &&
-              !source->depthStencil && !source->viewport &&
-              !source->scissor && !source->material &&
-              source->payloads.upIndex.empty() &&
-              source->payloads.upVertex.empty();
-          const auto& destination = plan.destination();
-          return noConstants && noSources && destination.streamMask == 0u &&
-                 !destination.indexBuffer && destination.chunkContextFinalized &&
-                 pe::appendApplyStatePlan(access, secondBuilder,
-                                          source->drawFlags, plan);
-        }),
+  check(guard.withCapability(
+            owner, epoch,
+            [&](const auto& access) noexcept {
+              if (!pe::buildSparseStatePlan(access, second.shadow, second.constants,
+                                            second.bindings, second.payloads, second.params, false,
+                                            second.inlineConstDelta, plan)) {
+                return false;
+              }
+              const auto* const source = plan.source(access);
+              const bool noConstants =
+                  source && !source->vsFloatConstants.present() &&
+                  !source->vsIntConstants.present() && !source->vsBoolConstants.present() &&
+                  !source->psFloatConstants.present() && !source->psIntConstants.present() &&
+                  !source->psBoolConstants.present();
+              const bool noSources =
+                  source && source->renderStateCount == 0u &&
+                  source->textureStageStateCount == 0u && source->samplerStateCount == 0u &&
+                  source->transformCount == 0u && source->textureMask == 0u &&
+                  source->selectedStreamMask == 0u && source->drawFlags == 0u &&
+                  source->renderTargetMask == 0u && source->clipPlaneMask == 0u &&
+                  source->lightMask == 0u && source->lightEnableMask == 0u &&
+                  source->shaderMask == 0u && !source->vertexInput &&
+                  !source->selectedIndexBuffer && !source->depthStencil && !source->viewport &&
+                  !source->scissor && !source->material && source->payloads.upIndex.empty() &&
+                  source->payloads.upVertex.empty();
+              const auto& destination = plan.destination();
+              return noConstants && noSources && destination.streamMask == 0u &&
+                     !destination.indexBuffer && destination.chunkContextFinalized &&
+                     pe::appendApplyStatePlan(access, secondBuilder, source->drawFlags, plan);
+            }),
         "reused plan clears constants, payloads, masks, and destination facts");
   const auto reusedSecond = finishLane(secondBuilder, true);
   const auto freshSecond = runPlanLane(second);
   const auto genericSecond = runDirectLane(second);
   check(reusedSecond.ok && freshSecond.ok && genericSecond.ok &&
-            reusedSecond.bytes == freshSecond.bytes &&
-            reusedSecond.bytes == genericSecond.bytes &&
+            reusedSecond.bytes == freshSecond.bytes && reusedSecond.bytes == genericSecond.bytes &&
             reusedSecond.recordCount == genericSecond.recordCount &&
             reusedSecond.handleCount == genericSecond.handleCount &&
             reusedSecond.payloadBytes == genericSecond.payloadBytes,
@@ -3621,14 +3350,12 @@ void sparsePlanConstantFamilyABA() {
     pe::PeSparseScratch scratch{};
     pe::SparseStateInput state{};
     D9CCommandChunkWireDrawHeader header{};
-    if (!pe::buildSparseState(fixture.shadow, constants, fixture.bindings,
-                              fixture.payloads, fixture.params, false,
-                              fixture.inlineConstDelta, scratch, header,
+    if (!pe::buildSparseState(fixture.shadow, constants, fixture.bindings, fixture.payloads,
+                              fixture.params, false, fixture.inlineConstDelta, scratch, header,
                               state)) {
       return LaneResult{};
     }
-    return finishLane(builder,
-                     pe::appendApplyState(builder, header.flags, state));
+    return finishLane(builder, pe::appendApplyState(builder, header.flags, state));
   };
 
   const std::array<Fixture*, 3> cases = {&a, &b, &aAgain};
@@ -3639,34 +3366,29 @@ void sparsePlanConstantFamilyABA() {
   pe::SparseStatePlan plan{};
   for (Fixture* fixture : cases) {
     pe::CommandChunkBuilder builder;
-    check(guard.withCapability(owner, epoch, [&](const auto& access) noexcept {
-            if (!pe::buildSparseStatePlan(
-                    access, fixture->shadow,
-                    fixture->constants,
-                    fixture->bindings, fixture->payloads, fixture->params, false,
-                    fixture->inlineConstDelta, plan)) {
-              return false;
-            }
-            const auto* const source = plan.source(access);
-            const bool expectA = fixture != &b;
-            return source && source->vsFloatConstants.present() == expectA &&
-                   source->psBoolConstants.present() == (fixture == &b) &&
-                   !source->vsIntConstants.present() &&
-                   !source->vsBoolConstants.present() &&
-                   !source->psFloatConstants.present() &&
-                   !source->psIntConstants.present() &&
-                   source->payloads.upIndex.empty() &&
-                   source->payloads.upVertex.empty() &&
-                   pe::appendApplyStatePlan(access, builder,
-                                            source->drawFlags, plan);
-          }),
+    check(guard.withCapability(
+              owner, epoch,
+              [&](const auto& access) noexcept {
+                if (!pe::buildSparseStatePlan(access, fixture->shadow, fixture->constants,
+                                              fixture->bindings, fixture->payloads, fixture->params,
+                                              false, fixture->inlineConstDelta, plan)) {
+                  return false;
+                }
+                const auto* const source = plan.source(access);
+                const bool expectA = fixture != &b;
+                return source && source->vsFloatConstants.present() == expectA &&
+                       source->psBoolConstants.present() == (fixture == &b) &&
+                       !source->vsIntConstants.present() && !source->vsBoolConstants.present() &&
+                       !source->psFloatConstants.present() && !source->psIntConstants.present() &&
+                       source->payloads.upIndex.empty() && source->payloads.upVertex.empty() &&
+                       pe::appendApplyStatePlan(access, builder, source->drawFlags, plan);
+              }),
           "A-B-A constant family plan prepares and emits");
     const auto reused = finishLane(builder, true);
     const auto fresh = runPlanLane(*fixture);
     const auto generic = genericInline(*fixture);
-    check(reused.ok && fresh.ok && generic.ok &&
-              reused.bytes == fresh.bytes && reused.bytes == generic.bytes &&
-              reused.handleCount == generic.handleCount &&
+    check(reused.ok && fresh.ok && generic.ok && reused.bytes == fresh.bytes &&
+              reused.bytes == generic.bytes && reused.handleCount == generic.handleCount &&
               reused.payloadBytes == generic.payloadBytes,
           fixture->name + ": A-B-A bytes match compact and generic paths");
   }
@@ -3677,20 +3399,14 @@ void sparsePlanFailedPreparationCleanRetry() {
   // masks and entered constant preparation.  A failure at the initial
   // section-cap check would not exercise reset of those partially prepared
   // fields.
-  Fixture failed = baseDraw("failed compact plan preparation",
-                            D9C_COMMAND_RECORD_APPLY_STATE);
+  Fixture failed = baseDraw("failed compact plan preparation", D9C_COMMAND_RECORD_APPLY_STATE);
   failed.inlineConstDelta = true;
-  failed.shadow.writer().pendingRenderStatesTyped().set(
-      renderStateSlotKey(7u), 0x507u);
-  failed.shadow.writer().pendingTextureMask() =
-      (1u << D9C_DRAW_PACKET_MAX_TEXTURES) - 1u;
-  failed.shadow.writer().pendingStreamMask() =
-      (1u << D9C_DRAW_PACKET_MAX_STREAMS) - 1u;
+  failed.shadow.writer().pendingRenderStatesTyped().set(renderStateSlotKey(7u), 0x507u);
+  failed.shadow.writer().pendingTextureMask() = (1u << D9C_DRAW_PACKET_MAX_TEXTURES) - 1u;
+  failed.shadow.writer().pendingStreamMask() = (1u << D9C_DRAW_PACKET_MAX_STREAMS) - 1u;
   failed.shadow.writer().pendingVdecl() = true;
-  failed.bindings.textures[0] =
-      publishedRef(&tex0, D9C_CHUNK_HANDLE_KIND_TEXTURE);
-  failed.bindings.vdecl =
-      publishedRef(&vdecl0, D9C_CHUNK_HANDLE_KIND_VERTEX_DECL);
+  failed.bindings.textures[0] = publishedRef(&tex0, D9C_CHUNK_HANDLE_KIND_TEXTURE);
+  failed.bindings.vdecl = publishedRef(&vdecl0, D9C_CHUNK_HANDLE_KIND_VERTEX_DECL);
   failed.constants.vsConstF.values.assign(16u, 0x44u);
   failed.constants.vsConstF.dirtyWords = {};
   failed.constants.vsConstF.dirtyStart = 256u;
@@ -3702,64 +3418,56 @@ void sparsePlanFailedPreparationCleanRetry() {
   pe::RecorderLockGuard guard(mutex, false);
   bool failedSourceInaccessible = false;
   std::uint32_t failedDrawFlags = 0u;
-  const bool failedBuild = guard.withCapability(
-      owner, epoch, [&](const auto& access) noexcept {
-        const bool built = pe::buildSparseStatePlan(
-            access, failed.shadow, failed.constants, failed.bindings,
-            failed.payloads, failed.params, false, failed.inlineConstDelta,
-            plan);
-        failedSourceInaccessible = plan.source(access) == nullptr;
-        failedDrawFlags = plan.drawFlags();
-        return built;
-      });
-  check(!failedBuild && failedSourceInaccessible && failedDrawFlags == 0u &&
-            !plan.prepared() && !plan.pendingTicket().valid() &&
-            !plan.destination().chunkContextFinalized,
+  const bool failedBuild = guard.withCapability(owner, epoch, [&](const auto& access) noexcept {
+    const bool built = pe::buildSparseStatePlan(access, failed.shadow, failed.constants,
+                                                failed.bindings, failed.payloads, failed.params,
+                                                false, failed.inlineConstDelta, plan);
+    failedSourceInaccessible = plan.source(access) == nullptr;
+    failedDrawFlags = plan.drawFlags();
+    return built;
+  });
+  check(!failedBuild && failedSourceInaccessible && failedDrawFlags == 0u && !plan.prepared() &&
+            !plan.pendingTicket().valid() && !plan.destination().chunkContextFinalized,
         "partial preparation revokes the plan without publication");
 
   Fixture clean;
   clean.name = "clean retry after failed plan preparation";
   clean.params.recordType = D9C_COMMAND_RECORD_APPLY_STATE;
-  clean.shadow.writer().pendingRenderStatesTyped().set(
-      renderStateSlotKey(2u), 0x202u);
+  clean.shadow.writer().pendingRenderStatesTyped().set(renderStateSlotKey(2u), 0x202u);
   pe::CommandChunkBuilder builder;
-  check(guard.withCapability(owner, epoch, [&](const auto& access) noexcept {
-          if (!pe::buildSparseStatePlan(
-                  access, clean.shadow, clean.constants, clean.bindings,
-                  clean.payloads, clean.params, false, false, plan)) {
-            return false;
-          }
-          const auto* const source = plan.source(access);
-          return source && source->renderStateCount == 1u &&
-                 source->textureMask == 0u && source->selectedStreamMask == 0u &&
-                 source->shaderMask == 0u && !source->vertexInput &&
-                 source->drawFlags == 0u && plan.destination().streamMask == 0u &&
-                 !plan.destination().indexBuffer &&
-                 plan.destination().chunkContextFinalized &&
-                 pe::appendApplyStatePlan(access, builder,
-                                          source->drawFlags, plan);
-        }),
+  check(guard.withCapability(
+            owner, epoch,
+            [&](const auto& access) noexcept {
+              if (!pe::buildSparseStatePlan(access, clean.shadow, clean.constants, clean.bindings,
+                                            clean.payloads, clean.params, false, false, plan)) {
+                return false;
+              }
+              const auto* const source = plan.source(access);
+              return source && source->renderStateCount == 1u && source->textureMask == 0u &&
+                     source->selectedStreamMask == 0u && source->shaderMask == 0u &&
+                     !source->vertexInput && source->drawFlags == 0u &&
+                     plan.destination().streamMask == 0u && !plan.destination().indexBuffer &&
+                     plan.destination().chunkContextFinalized &&
+                     pe::appendApplyStatePlan(access, builder, source->drawFlags, plan);
+            }),
         "same plan cleanly retries after failed preparation");
   const auto retry = finishLane(builder, true);
   const auto fresh = runPlanLane(clean);
   const auto generic = runDirectLane(clean);
   check(retry.ok && fresh.ok && generic.ok && retry.bytes == fresh.bytes &&
-            retry.bytes == generic.bytes &&
-            retry.recordCount == generic.recordCount &&
-            retry.handleCount == generic.handleCount &&
-            retry.payloadBytes == generic.payloadBytes,
+            retry.bytes == generic.bytes && retry.recordCount == generic.recordCount &&
+            retry.handleCount == generic.handleCount && retry.payloadBytes == generic.payloadBytes,
         "clean retry matches fresh compact and generic canonical bytes");
 }
 
 void sparsePlanMaskSnapshotFlagParity() {
-  constexpr auto allTextures =
-      (1u << D9C_DRAW_PACKET_MAX_TEXTURES) - 1u;
+  constexpr auto allTextures = (1u << D9C_DRAW_PACKET_MAX_TEXTURES) - 1u;
   constexpr auto allStreams = (1u << D9C_DRAW_PACKET_MAX_STREAMS) - 1u;
   const std::array<std::uint32_t, 3u> maskChoices = {0u, 1u, allTextures};
   const std::array<std::uint32_t, 3u> streamChoices = {0u, 1u, allStreams};
-  const std::array<std::uint32_t, 3u> recordTypes = {
-      D9C_COMMAND_RECORD_APPLY_STATE, D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
-      D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE};
+  const std::array<std::uint32_t, 3u> recordTypes = {D9C_COMMAND_RECORD_APPLY_STATE,
+                                                     D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
+                                                     D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE};
 
   std::recursive_mutex mutex;
   dxmt9::core::ThreadOwnershipToken owner;
@@ -3772,47 +3480,38 @@ void sparsePlanMaskSnapshotFlagParity() {
       for (const auto streamMask : streamChoices) {
         for (const bool forceFullSnapshot : {false, true}) {
           for (const bool inlineConstDelta : {false, true}) {
-            Fixture fixture = baseDraw(
-                "mask matrix", recordType);
+            Fixture fixture = baseDraw("mask matrix", recordType);
             fixture.shadow.writer().pendingTextureMask() = textureMask;
             fixture.shadow.writer().pendingStreamMask() = streamMask;
             fixture.forceFullSnapshot = forceFullSnapshot;
             fixture.inlineConstDelta = inlineConstDelta;
-            const bool expectedFullSnapshot =
-                forceFullSnapshot || envFullSnapshot;
-            const auto expectedTextureMask =
-                expectedFullSnapshot ? allTextures : textureMask;
-            const auto expectedStreamMask =
-                expectedFullSnapshot ? allStreams : streamMask;
+            const bool expectedFullSnapshot = forceFullSnapshot || envFullSnapshot;
+            const auto expectedTextureMask = expectedFullSnapshot ? allTextures : textureMask;
+            const auto expectedStreamMask = expectedFullSnapshot ? allStreams : streamMask;
             const bool expectedSnapshotFlag =
                 expectedFullSnapshot ||
-                (expectedTextureMask == allTextures &&
-                 expectedStreamMask == allStreams);
-            const std::string caseName =
-                "mask matrix record=" + std::to_string(recordType) +
-                " texture=" + std::to_string(textureMask) +
-                " stream=" + std::to_string(streamMask) +
-                " force=" + std::to_string(forceFullSnapshot) +
-                " inline=" + std::to_string(inlineConstDelta);
+                (expectedTextureMask == allTextures && expectedStreamMask == allStreams);
+            const std::string caseName = "mask matrix record=" + std::to_string(recordType) +
+                                         " texture=" + std::to_string(textureMask) +
+                                         " stream=" + std::to_string(streamMask) +
+                                         " force=" + std::to_string(forceFullSnapshot) +
+                                         " inline=" + std::to_string(inlineConstDelta);
             check(guard.withCapability(
-                      owner, epoch, [&](const auto& access) noexcept {
-                        if (!pe::buildSparseStatePlan(
-                                access, fixture.shadow, fixture.constants,
-                                fixture.bindings, fixture.payloads,
-                                fixture.params, forceFullSnapshot,
-                                inlineConstDelta, plan)) {
+                      owner, epoch,
+                      [&](const auto& access) noexcept {
+                        if (!pe::buildSparseStatePlan(access, fixture.shadow, fixture.constants,
+                                                      fixture.bindings, fixture.payloads,
+                                                      fixture.params, forceFullSnapshot,
+                                                      inlineConstDelta, plan)) {
                           return false;
                         }
                         const auto* const source = plan.source(access);
                         const bool snapshotFlag =
                             source &&
-                            (source->drawFlags &
-                             D9C_COMMAND_CHUNK_DRAW_FLAG_FULL_SNAPSHOT) != 0u;
-                        return source &&
-                               source->fullSnapshot == expectedFullSnapshot &&
+                            (source->drawFlags & D9C_COMMAND_CHUNK_DRAW_FLAG_FULL_SNAPSHOT) != 0u;
+                        return source && source->fullSnapshot == expectedFullSnapshot &&
                                source->textureMask == expectedTextureMask &&
-                               source->selectedStreamMask ==
-                                   expectedStreamMask &&
+                               source->selectedStreamMask == expectedStreamMask &&
                                snapshotFlag == expectedSnapshotFlag;
                       }),
                   caseName + ": selected masks and snapshot flag match");
@@ -3839,30 +3538,30 @@ void sparsePlanFinalizerRejectsRetainedEpochInvalidation() {
   pe::SparseStatePlan plan{};
   bool callbackCalled = false;
   std::size_t callbackCount = 0u;
-  check(guard.withCapability(owner, epoch, [&](const auto& access) noexcept {
-          if (!pe::buildSparseStatePlan(
-                  access, f.shadow, f.constants, f.bindings, f.payloads,
-                  f.params, false, false, plan)) {
-            return false;
-          }
-          const bool finalized = pe::finalizeSparseStatePlanChunkContext(
-              access, f.chunk, plan,
-              [&](std::uint32_t slot, const pe::BufferRef& buffer) noexcept {
-                callbackCalled = slot == 0u && buffer.object != nullptr;
-                ++callbackCount;
-                ++epoch;
-                return true;
-              });
-          return !finalized && !plan.validFor(access);
-        }),
+  check(guard.withCapability(owner, epoch,
+                             [&](const auto& access) noexcept {
+                               if (!pe::buildSparseStatePlan(access, f.shadow, f.constants,
+                                                             f.bindings, f.payloads, f.params,
+                                                             false, false, plan)) {
+                                 return false;
+                               }
+                               const bool finalized = pe::finalizeSparseStatePlanChunkContext(
+                                   access, f.chunk, plan,
+                                   [&](std::uint32_t slot, const pe::BufferRef& buffer) noexcept {
+                                     callbackCalled = slot == 0u && buffer.object != nullptr;
+                                     ++callbackCount;
+                                     ++epoch;
+                                     return true;
+                                   });
+                               return !finalized && !plan.validFor(access);
+                             }),
         "retained callback epoch invalidation rejects finalization");
   check(callbackCalled && callbackCount == 1u,
         "finalizer reached the custom retained callback before revalidation");
 }
 
 void upDrawUnderFullSnapshot() {
-  Fixture f = baseUpDraw("UP draw under forceFullSnapshot",
-                         D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP);
+  Fixture f = baseUpDraw("UP draw under forceFullSnapshot", D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP);
   f.forceFullSnapshot = true;
   requirePinnedOutput(f);
 }
@@ -3886,8 +3585,8 @@ void upIndexedDrawUnderFullSnapshot() {
 // populateDrawPacketStreamDependencies only ever ADDED mask bits, so an all-ones
 // snapshot mask survived it untouched.
 void snapshotDrawKeepsEveryStreamSection() {
-  Fixture f = baseDraw("draw under snapshot keeps every stream section",
-                       D9C_COMMAND_RECORD_DRAW_PRIMITIVE);
+  Fixture f =
+      baseDraw("draw under snapshot keeps every stream section", D9C_COMMAND_RECORD_DRAW_PRIMITIVE);
   f.forceFullSnapshot = true;
   // Bound, retained by the destination chunk, and NOT dirty: the exact slot the
   // context step's rebuild would drop.
@@ -3927,18 +3626,15 @@ void randomizedRecordSequences() {
     Fixture f;
     const std::uint32_t recordType =
         kRecordTypes[rng() % (sizeof(kRecordTypes) / sizeof(kRecordTypes[0]))];
-    f.name = "randomized record " + std::to_string(iteration) + " type " +
-             std::to_string(recordType);
-    const std::uint32_t stateCount =
-        rng() % D9C_DRAW_PACKET_MAX_RENDER_STATES;
+    f.name =
+        "randomized record " + std::to_string(iteration) + " type " + std::to_string(recordType);
+    const std::uint32_t stateCount = rng() % D9C_DRAW_PACKET_MAX_RENDER_STATES;
     for (std::uint32_t k = 0; k < stateCount; ++k) {
       const auto slot = rng() % D9C_DRAW_PACKET_MAX_RENDER_STATES;
       f.shadow.writer().pendingRenderStatesTyped().set(renderStateSlotKey(slot), rng());
     }
-    f.shadow.writer().pendingTextureMask() =
-        rng() & ((1u << D9C_DRAW_PACKET_MAX_TEXTURES) - 1u);
-    f.shadow.writer().pendingStreamMask() =
-        rng() & ((1u << D9C_DRAW_PACKET_MAX_STREAMS) - 1u);
+    f.shadow.writer().pendingTextureMask() = rng() & ((1u << D9C_DRAW_PACKET_MAX_TEXTURES) - 1u);
+    f.shadow.writer().pendingStreamMask() = rng() & ((1u << D9C_DRAW_PACKET_MAX_STREAMS) - 1u);
     f.shadow.writer().pendingVs() = (rng() & 1u) != 0u;
     f.shadow.writer().pendingPs() = (rng() & 1u) != 0u;
     // Independently: either, both, or neither -- this is what exercises the
@@ -3961,8 +3657,7 @@ void randomizedRecordSequences() {
     f.params.stride = 4u * (1u + rng() % 8u);
     f.params.indexFormat = (rng() & 1u) ? 101u : 102u;  // INDEX16 / INDEX32
     // Chunk context: every leg of the retention predicates, independently.
-    f.chunk.retainedStreamMask =
-        rng() & ((1u << D9C_DRAW_PACKET_MAX_STREAMS) - 1u);
+    f.chunk.retainedStreamMask = rng() & ((1u << D9C_DRAW_PACKET_MAX_STREAMS) - 1u);
     f.chunk.indexBufferKnown = (rng() & 1u) != 0u;
     f.chunk.indexBufferRetained = (rng() & 1u) != 0u;
     // Half the time claim the SAME index buffer the bindings hold, so the
@@ -3974,11 +3669,11 @@ void randomizedRecordSequences() {
     if (isUpRecord(recordType)) {
       // UP records carry geometry inline. Vary the payload sizes, including
       // empty, and keep them consistent for both lanes.
-      f.payloads.upVertex = std::span<const std::byte>(
-          upVertexBytes.data(), (rng() % (upVertexBytes.size() + 1u)) & ~3u);
+      f.payloads.upVertex = std::span<const std::byte>(upVertexBytes.data(),
+                                                       (rng() % (upVertexBytes.size() + 1u)) & ~3u);
       if (recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) {
-        f.payloads.upIndex = std::span<const std::byte>(
-            upIndexBytes.data(), (rng() % (upIndexBytes.size() + 1u)) & ~3u);
+        f.payloads.upIndex = std::span<const std::byte>(upIndexBytes.data(),
+                                                        (rng() % (upIndexBytes.size() + 1u)) & ~3u);
       }
     }
     f.shadow.writer().pendingViewport() = (rng() & 1u) != 0u;
@@ -3991,20 +3686,17 @@ void randomizedRecordSequences() {
     f.shadow.writer().pendingLightEnableValidMask() = rng() & 0xFFu;
     f.shadow.writer().pendingLightEnableMask() = rng() & 0xFFu;
     for (std::uint32_t k = 0; k < D9C_DRAW_PACKET_MAX_TEXTURES; ++k) {
-      f.bindings.textures[k] =
-          publishedRef(&tex0, D9C_CHUNK_HANDLE_KIND_TEXTURE);
+      f.bindings.textures[k] = publishedRef(&tex0, D9C_CHUNK_HANDLE_KIND_TEXTURE);
     }
     for (std::uint32_t k = 0; k < D9C_DRAW_PACKET_MAX_STREAMS; ++k) {
-      f.bindings.streams[k].buffer =
-          publishedRef(&vb0, D9C_CHUNK_HANDLE_KIND_BUFFER);
+      f.bindings.streams[k].buffer = publishedRef(&vb0, D9C_CHUNK_HANDLE_KIND_BUFFER);
       f.bindings.streams[k].offset = rng() % 1024u;
       f.bindings.streams[k].stride = 4u * (1u + rng() % 16u);
     }
     f.bindings.vs = publishedRef(&vsObj, D9C_CHUNK_HANDLE_KIND_SHADER);
     f.bindings.ps = publishedRef(&psObj, D9C_CHUNK_HANDLE_KIND_SHADER);
     for (std::uint32_t k = 0; k < D9C_DRAW_PACKET_MAX_RENDER_TARGETS; ++k) {
-      f.bindings.renderTargets[k] =
-          publishedRef(&rt0, D9C_CHUNK_HANDLE_KIND_SURFACE);
+      f.bindings.renderTargets[k] = publishedRef(&rt0, D9C_CHUNK_HANDLE_KIND_SURFACE);
     }
     f.bindings.depthStencil = publishedRef(&ds0, D9C_CHUNK_HANDLE_KIND_SURFACE);
     f.bindings.fvf = rng();
@@ -4080,8 +3772,8 @@ int main() {
     canonicalStreamFrequenciesReachEveryProducerLane();
     if (updatingGoldens()) {
       writeGoldens();
-      std::cerr << "pe_producer_differential_spec: wrote "
-                << capturedGoldens().size() << " goldens to " << goldenPath()
+      std::cerr << "pe_producer_differential_spec: wrote " << capturedGoldens().size()
+                << " goldens to " << goldenPath()
                 << "\nThis run VERIFIED NOTHING -- update mode is not a test "
                    "run. Review the golden diff, then re-run without "
                    "DXMT9_UPDATE_PE_PRODUCER_GOLDEN.\n";
@@ -4092,12 +3784,12 @@ int main() {
     for (const auto& [name, unused] : goldens()) {
       (void)unused;
       check(consumedGoldens().count(name) != 0,
-            name + ": golden row has no fixture. A fixture was removed or "
-                   "renamed without updating the golden file.");
+            name +
+                ": golden row has no fixture. A fixture was removed or "
+                "renamed without updating the golden file.");
     }
   } catch (const TestFailure& failure) {
-    std::cerr << "pe_producer_differential_spec FAILED: " << failure.what()
-              << "\n";
+    std::cerr << "pe_producer_differential_spec FAILED: " << failure.what() << "\n";
     return 1;
   }
   std::cout << "pe_producer_differential_spec OK\n";

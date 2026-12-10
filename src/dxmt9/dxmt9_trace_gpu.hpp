@@ -102,9 +102,7 @@ struct Ticket {
   std::uint32_t slot = 0;
   std::uint64_t slotGeneration = 0;
 
-  explicit operator bool() const noexcept {
-    return sessionGeneration != 0 && slotGeneration != 0;
-  }
+  explicit operator bool() const noexcept { return sessionGeneration != 0 && slotGeneration != 0; }
 };
 
 struct Completion {
@@ -147,9 +145,7 @@ struct StagePairTicket {
   std::uint32_t pairIndex = 0;
   std::uint64_t pairGeneration = 0;
 
-  explicit operator bool() const noexcept {
-    return sessionGeneration != 0 && pairGeneration != 0;
-  }
+  explicit operator bool() const noexcept { return sessionGeneration != 0 && pairGeneration != 0; }
 };
 
 struct StagePairReservation {
@@ -201,12 +197,12 @@ public:
 
   bool start(WMT::Device& device, std::uint64_t sessionGeneration,
              std::uint32_t pairCapacity) noexcept;
-  StagePairReservation reserve(const WorkIdentity& work,
+  StagePairReservation reserve(
+      const WorkIdentity& work,
       const WMTSampleBufferAttachmentInfo* sharedAttachment = nullptr) noexcept;
   bool resolve(StagePairTicket ticket, const CompletionEvidence& evidence,
                StagePairResult& result) noexcept;
-  static bool resolveQuarantined(StagePairTicket ticket,
-                                 const CompletionEvidence& evidence,
+  static bool resolveQuarantined(StagePairTicket ticket, const CompletionEvidence& evidence,
                                  StagePairResult& result) noexcept;
   void close() noexcept;
   bool isOpen() const noexcept;
@@ -224,8 +220,7 @@ public:
   Collector(const Collector&) = delete;
   Collector& operator=(const Collector&) = delete;
 
-  StartResult start(const SessionConfig& config,
-                    const Capabilities& capabilities) noexcept;
+  StartResult start(const SessionConfig& config, const Capabilities& capabilities) noexcept;
   Ticket reserve(const WorkIdentity& work) noexcept;
   bool complete(Ticket ticket, const Completion& completion) noexcept;
   bool drainOne(Sample& sample) noexcept;
@@ -238,8 +233,7 @@ private:
   using SlotState = retirement::SlotState;
 
   struct Slot {
-    std::atomic<std::uint8_t> state{
-        static_cast<std::uint8_t>(SlotState::Free)};
+    std::atomic<std::uint8_t> state{static_cast<std::uint8_t>(SlotState::Free)};
     std::atomic<std::uint64_t> generation{0};
     WorkIdentity work{};
     Completion completion{};
@@ -261,14 +255,10 @@ private:
   std::atomic<std::uint64_t> stale_{0};
 };
 
-bool calibrateFromAnchors(std::uint64_t mappingId,
-                          std::uint64_t sourceClockId,
-                          std::uint64_t hostClockId,
-                          const ClockAnchor& first,
-                          const ClockAnchor& second,
-                          Calibration& calibration) noexcept;
-Calibration commandBufferHostTimeCalibration(std::uint64_t mappingId,
-                                             std::uint64_t validBeginNs,
+bool calibrateFromAnchors(std::uint64_t mappingId, std::uint64_t sourceClockId,
+                          std::uint64_t hostClockId, const ClockAnchor& first,
+                          const ClockAnchor& second, Calibration& calibration) noexcept;
+Calibration commandBufferHostTimeCalibration(std::uint64_t mappingId, std::uint64_t validBeginNs,
                                              std::uint64_t validEndNs,
                                              std::uint64_t uncertaintyNs) noexcept;
 bool sampleClockAnchor(WMT::Device& device, ClockAnchor& anchor) noexcept;

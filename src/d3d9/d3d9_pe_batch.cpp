@@ -6,15 +6,13 @@ namespace dxmt9::d3d9::pe {
 
 namespace {
 
-bool sameIdentity(const PeWireObjectRef& left,
-                 const PeWireObjectRef& right) noexcept {
+bool sameIdentity(const PeWireObjectRef& left, const PeWireObjectRef& right) noexcept {
   return left.identity.kind == right.identity.kind &&
          left.identity.generation == right.identity.generation &&
          left.identity.objectId == right.identity.objectId;
 }
 
-bool alignPayload(std::size_t value, std::uint32_t alignment,
-                  std::size_t& out) noexcept {
+bool alignPayload(std::size_t value, std::uint32_t alignment, std::size_t& out) noexcept {
   if (alignment == 0u || (alignment & (alignment - 1u)) != 0u ||
       value > std::numeric_limits<std::size_t>::max() - (alignment - 1u)) {
     return false;
@@ -25,9 +23,8 @@ bool alignPayload(std::size_t value, std::uint32_t alignment,
 
 }  // namespace
 
-PeOwnedRecordCandidate PeOwnedRecordCandidate::present(
-    const D9CCommandChunkWirePresent& command,
-    const SurfaceRef& source) noexcept {
+PeOwnedRecordCandidate PeOwnedRecordCandidate::present(const D9CCommandChunkWirePresent& command,
+                                                       const SurfaceRef& source) noexcept {
   PeOwnedRecordCandidate candidate;
   candidate.producer_ = PeSemanticProducerKind::Present;
   candidate.hwnd_ = command.hwnd;
@@ -41,8 +38,8 @@ PeOwnedRecordCandidate PeOwnedRecordCandidate::present(
   return candidate;
 }
 
-PeOwnedRecordCandidate PeOwnedRecordCandidate::readback(
-    const SurfaceRef& source, const SurfaceRef& destination) noexcept {
+PeOwnedRecordCandidate PeOwnedRecordCandidate::readback(const SurfaceRef& source,
+                                                        const SurfaceRef& destination) noexcept {
   PeOwnedRecordCandidate candidate;
   candidate.producer_ = PeSemanticProducerKind::Readback;
   candidate.handles_[0] = source;
@@ -66,26 +63,23 @@ bool PeOwnedRecordCandidate::identityValid() const noexcept {
 }
 
 bool PeOwnedRecordCandidate::valid() const noexcept {
-  const bool shape =
-      (producer_ == PeSemanticProducerKind::Present && handleCount_ == 1u) ||
-      (producer_ == PeSemanticProducerKind::Readback && handleCount_ == 2u);
+  const bool shape = (producer_ == PeSemanticProducerKind::Present && handleCount_ == 1u) ||
+                     (producer_ == PeSemanticProducerKind::Readback && handleCount_ == 2u);
   return shape && identityValid();
 }
 
 std::uint32_t PeOwnedRecordCandidate::recordType() const noexcept {
   return producer_ == PeSemanticProducerKind::Present
-      ? static_cast<std::uint32_t>(D9C_COMMAND_RECORD_PRESENT)
-      : producer_ == PeSemanticProducerKind::Readback
-          ? static_cast<std::uint32_t>(D9C_COMMAND_RECORD_READBACK)
-          : 0u;
+             ? static_cast<std::uint32_t>(D9C_COMMAND_RECORD_PRESENT)
+         : producer_ == PeSemanticProducerKind::Readback
+             ? static_cast<std::uint32_t>(D9C_COMMAND_RECORD_READBACK)
+             : 0u;
 }
 
 std::uint32_t PeOwnedRecordCandidate::fixedPayloadBytes() const noexcept {
-  return producer_ == PeSemanticProducerKind::Present
-      ? sizeof(D9CCommandChunkWirePresent)
-      : producer_ == PeSemanticProducerKind::Readback
-          ? sizeof(D9CCommandChunkWireReadback)
-          : 0u;
+  return producer_ == PeSemanticProducerKind::Present    ? sizeof(D9CCommandChunkWirePresent)
+         : producer_ == PeSemanticProducerKind::Readback ? sizeof(D9CCommandChunkWireReadback)
+                                                         : 0u;
 }
 
 std::size_t PeOwnedRecordCandidate::uniqueHandleCount() const noexcept {
@@ -104,8 +98,7 @@ std::size_t PeOwnedRecordCandidate::uniqueHandleCount() const noexcept {
   return unique;
 }
 
-D9CCommandChunkWirePresent
-PeOwnedRecordCandidate::presentCommand() const noexcept {
+D9CCommandChunkWirePresent PeOwnedRecordCandidate::presentCommand() const noexcept {
   return D9CCommandChunkWirePresent{
       .hwnd = hwnd_,
       .flags = flags_,
@@ -121,8 +114,7 @@ SurfaceRef PeOwnedRecordCandidate::surface(std::size_t index) const noexcept {
   return qualifyLocalRef<SurfaceRef>(handles_[index]);
 }
 
-bool PeOwnedRecordCandidate::emitLegacy(
-    CommandChunkBuilder& builder) const noexcept {
+bool PeOwnedRecordCandidate::emitLegacy(CommandChunkBuilder& builder) const noexcept {
   if (!valid()) return false;
   if (producer_ == PeSemanticProducerKind::Present) {
     return appendPresent(builder, presentCommand(), surface(0u));
@@ -130,8 +122,7 @@ bool PeOwnedRecordCandidate::emitLegacy(
   return appendReadback(builder, surface(0u), surface(1u));
 }
 
-bool PeOwnedRecordCandidate::emitExact(
-    CommandChunkBuilder& builder) const noexcept {
+bool PeOwnedRecordCandidate::emitExact(CommandChunkBuilder& builder) const noexcept {
   if (!valid()) return false;
   if (producer_ == PeSemanticProducerKind::Present) {
     return appendPresent(builder, presentCommand(), surface(0u));
@@ -141,27 +132,21 @@ bool PeOwnedRecordCandidate::emitExact(
 
 ExactCommandChunkLayoutPlan PeSemanticChunkOwner::exactLayout() const noexcept {
   if (!bound_) return {};
-  return planExactCommandChunkLayout(
-      1u, static_cast<std::uint32_t>(candidate_.uniqueHandleCount()),
-      candidate_.fixedPayloadBytes());
+  return planExactCommandChunkLayout(1u, static_cast<std::uint32_t>(candidate_.uniqueHandleCount()),
+                                     candidate_.fixedPayloadBytes());
 }
 
-bool PeSemanticChunkOwner::emitLegacy(
-    CommandChunkBuilder& builder) const noexcept {
+bool PeSemanticChunkOwner::emitLegacy(CommandChunkBuilder& builder) const noexcept {
   return bound_ && !builder.exactFinalLayout() && candidate_.emitLegacy(builder);
 }
 
-bool PeSemanticChunkOwner::emitExact(
-    CommandChunkBuilder& builder) const noexcept {
-  return bound_ && builder.exactFinalLayout() &&
-         candidate_.emitExact(builder);
+bool PeSemanticChunkOwner::emitExact(CommandChunkBuilder& builder) const noexcept {
+  return bound_ && builder.exactFinalLayout() && candidate_.emitExact(builder);
 }
 
-bool PePrewireChunkTransaction::append(
-    const PeOwnedRecordCandidate& candidate,
-    const PeSemanticTransactionCheckpoint& checkpoint) noexcept {
-  if (count_ == maxRecords || emitted_ || poisoned_ || !candidate.valid() ||
-      !checkpoint.valid()) {
+bool PePrewireChunkTransaction::append(const PeOwnedRecordCandidate& candidate,
+                                       const PeSemanticTransactionCheckpoint& checkpoint) noexcept {
+  if (count_ == maxRecords || emitted_ || poisoned_ || !candidate.valid() || !checkpoint.valid()) {
     return false;
   }
   const auto policy = peExactProductionPolicy(candidate.producer());
@@ -171,8 +156,7 @@ bool PePrewireChunkTransaction::append(
     // callers must keep the normal appendRecord transaction for this family.
     return false;
   }
-  if (count_ != 0u &&
-      checkpoint.recordOrdinal <= checkpoints_[count_ - 1u].recordOrdinal) {
+  if (count_ != 0u && checkpoint.recordOrdinal <= checkpoints_[count_ - 1u].recordOrdinal) {
     return false;
   }
   candidates_[count_] = candidate;
@@ -190,19 +174,14 @@ PeSemanticChunkPlan PePrewireChunkTransaction::plan() const noexcept {
     const auto& candidate = candidates_[index];
     const auto* rule = recordRule(candidate.recordType());
     std::size_t payloadOffset = 0u;
-    if (!rule || !alignPayload(payloadBytes, rule->payloadAlignment,
-                               payloadOffset) ||
-        candidate.fixedPayloadBytes() >
-            std::numeric_limits<std::size_t>::max() - payloadOffset ||
-        payloadOffset + candidate.fixedPayloadBytes() >
-            D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES ||
-        handles > std::numeric_limits<std::size_t>::max() -
-                      candidate.uniqueHandleCount()) {
+    if (!rule || !alignPayload(payloadBytes, rule->payloadAlignment, payloadOffset) ||
+        candidate.fixedPayloadBytes() > std::numeric_limits<std::size_t>::max() - payloadOffset ||
+        payloadOffset + candidate.fixedPayloadBytes() > D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES ||
+        handles > std::numeric_limits<std::size_t>::max() - candidate.uniqueHandleCount()) {
       return {};
     }
     out.payloadOffsets[index] = static_cast<std::uint32_t>(payloadOffset);
-    out.handleCounts[index] = static_cast<std::uint32_t>(
-        candidate.uniqueHandleCount());
+    out.handleCounts[index] = static_cast<std::uint32_t>(candidate.uniqueHandleCount());
     payloadBytes = payloadOffset + candidate.fixedPayloadBytes();
     handles += candidate.uniqueHandleCount();
   }
@@ -211,25 +190,22 @@ PeSemanticChunkPlan PePrewireChunkTransaction::plan() const noexcept {
       count_ > std::numeric_limits<std::uint32_t>::max()) {
     return {};
   }
-  out.layout = planExactCommandChunkLayout(
-      static_cast<std::uint32_t>(count_), static_cast<std::uint32_t>(handles),
-      static_cast<std::uint32_t>(payloadBytes));
+  out.layout = planExactCommandChunkLayout(static_cast<std::uint32_t>(count_),
+                                           static_cast<std::uint32_t>(handles),
+                                           static_cast<std::uint32_t>(payloadBytes));
   out.recordCount = count_;
   out.uniqueHandleCount = handles;
   return out.valid() ? out : PeSemanticChunkPlan{};
 }
 
-bool PePrewireChunkTransaction::emitExact(
-    CommandChunkBuilder& builder) noexcept {
-  if (emitted_ || poisoned_ || exactBuilder_ || builder.sealed() ||
-      builder.recordCount() != 0u || builder.handleCount() != 0u ||
-      builder.payloadBytes() != 0u) {
+bool PePrewireChunkTransaction::emitExact(CommandChunkBuilder& builder) noexcept {
+  if (emitted_ || poisoned_ || exactBuilder_ || builder.sealed() || builder.recordCount() != 0u ||
+      builder.handleCount() != 0u || builder.payloadBytes() != 0u) {
     return false;
   }
   const auto exactPlan = plan();
   if (!exactPlan.valid() ||
-      (!builder.exactFinalLayout() &&
-       !builder.prepareExactFinalLayout(exactPlan.layout))) {
+      (!builder.exactFinalLayout() && !builder.prepareExactFinalLayout(exactPlan.layout))) {
     return false;
   }
   exactBuilder_ = &builder;
@@ -253,11 +229,9 @@ bool PePrewireChunkTransaction::emitExact(
   return true;
 }
 
-bool PePrewireChunkTransaction::emitLegacy(
-    CommandChunkBuilder& builder) const noexcept {
-  if (emitted_ || poisoned_ || count_ == 0u || builder.sealed() ||
-      builder.exactFinalLayout() || builder.recordCount() != 0u ||
-      builder.handleCount() != 0u || builder.payloadBytes() != 0u) {
+bool PePrewireChunkTransaction::emitLegacy(CommandChunkBuilder& builder) const noexcept {
+  if (emitted_ || poisoned_ || count_ == 0u || builder.sealed() || builder.exactFinalLayout() ||
+      builder.recordCount() != 0u || builder.handleCount() != 0u || builder.payloadBytes() != 0u) {
     return false;
   }
   for (std::size_t index = 0u; index < count_; ++index) {
@@ -295,10 +269,8 @@ void PePrewireChunkTransaction::resetAndReleaseRetained() noexcept {
   reset();
 }
 
-bool preparePeExactSingleton(CommandChunkBuilder& builder,
-                             PeSemanticProducerKind producer,
-                             std::uint32_t handleCount,
-                             std::uint32_t payloadBytes) noexcept {
+bool preparePeExactSingleton(CommandChunkBuilder& builder, PeSemanticProducerKind producer,
+                             std::uint32_t handleCount, std::uint32_t payloadBytes) noexcept {
   const auto policy = peExactProductionPolicy(producer);
   if (policy.disposition != PeExactProductionDisposition::ExactSingleton ||
       policy.fallbackReason != PeExactFallbackReason::None) {
@@ -309,35 +281,32 @@ bool preparePeExactSingleton(CommandChunkBuilder& builder,
 }
 
 PePresentBatchPlan planPePresentBatch(const PePresentBatch& batch) noexcept {
-  const auto candidate = PeOwnedRecordCandidate::present(
-      batch.command, batch.source);
+  const auto candidate = PeOwnedRecordCandidate::present(batch.command, batch.source);
   if (!candidate.valid()) {
     return {};
   }
   return PePresentBatchPlan{
-      .layout = planExactCommandChunkLayout(
-          1u, static_cast<std::uint32_t>(candidate.uniqueHandleCount()),
-          candidate.fixedPayloadBytes()),
+      .layout =
+          planExactCommandChunkLayout(1u, static_cast<std::uint32_t>(candidate.uniqueHandleCount()),
+                                      candidate.fixedPayloadBytes()),
   };
 }
 
 PePresentBatchPlan planPeReadbackBatch(const PeReadbackBatch& batch) noexcept {
-  const auto candidate = PeOwnedRecordCandidate::readback(
-      batch.source, batch.destination);
+  const auto candidate = PeOwnedRecordCandidate::readback(batch.source, batch.destination);
   if (!candidate.valid()) {
     return {};
   }
   return PePresentBatchPlan{
-      .layout = planExactCommandChunkLayout(
-          1u, static_cast<std::uint32_t>(candidate.uniqueHandleCount()),
-          candidate.fixedPayloadBytes()),
+      .layout =
+          planExactCommandChunkLayout(1u, static_cast<std::uint32_t>(candidate.uniqueHandleCount()),
+                                      candidate.fixedPayloadBytes()),
   };
 }
 
 namespace {
 
-bool bindCandidate(PeSemanticChunkOwner& owner,
-                   const PeOwnedRecordCandidate& candidate) noexcept {
+bool bindCandidate(PeSemanticChunkOwner& owner, const PeOwnedRecordCandidate& candidate) noexcept {
   owner.clear();
   return owner.bind(candidate);
 }
@@ -347,34 +316,28 @@ bool bindCandidate(PeSemanticChunkOwner& owner,
 bool appendPeLegacyPresentSingleton(CommandChunkBuilder& builder,
                                     const PePresentBatch& batch) noexcept {
   PeSemanticChunkOwner owner;
-  const auto candidate = PeOwnedRecordCandidate::present(
-      batch.command, batch.source);
+  const auto candidate = PeOwnedRecordCandidate::present(batch.command, batch.source);
   return bindCandidate(owner, candidate) && owner.emitLegacy(builder);
 }
 
 bool appendPeLegacyReadbackSingleton(CommandChunkBuilder& builder,
                                      const PeReadbackBatch& batch) noexcept {
   PeSemanticChunkOwner owner;
-  const auto candidate = PeOwnedRecordCandidate::readback(
-      batch.source, batch.destination);
+  const auto candidate = PeOwnedRecordCandidate::readback(batch.source, batch.destination);
   return bindCandidate(owner, candidate) && owner.emitLegacy(builder);
 }
 
 bool appendPeExactPresentSingleton(CommandChunkBuilder& builder,
                                    const PePresentBatch& batch) noexcept {
   PeSemanticChunkOwner owner;
-  const auto candidate = PeOwnedRecordCandidate::present(
-      batch.command, batch.source);
+  const auto candidate = PeOwnedRecordCandidate::present(batch.command, batch.source);
   if (!bindCandidate(owner, candidate)) return false;
   const auto plan = owner.exactLayout();
-  const bool exactPrepared = plan.valid() &&
-      builder.prepareExactFinalLayout(plan);
+  const bool exactPrepared = plan.valid() && builder.prepareExactFinalLayout(plan);
   // Preserve the old helper's fallback contract: an already-populated legacy
   // chunk, or an exact-allocation failure that left the builder empty, stays
   // on the legacy sink.  An exact builder can never accept the legacy sink.
-  const bool accepted = exactPrepared
-      ? owner.emitExact(builder)
-      : owner.emitLegacy(builder);
+  const bool accepted = exactPrepared ? owner.emitExact(builder) : owner.emitLegacy(builder);
   if (!accepted && exactPrepared) {
     (void)builder.returnToMutableLayout();
   }
@@ -384,23 +347,18 @@ bool appendPeExactPresentSingleton(CommandChunkBuilder& builder,
 bool appendPeExactReadbackSingleton(CommandChunkBuilder& builder,
                                     const PeReadbackBatch& batch) noexcept {
   PeSemanticChunkOwner owner;
-  const auto candidate = PeOwnedRecordCandidate::readback(
-      batch.source, batch.destination);
+  const auto candidate = PeOwnedRecordCandidate::readback(batch.source, batch.destination);
   if (!bindCandidate(owner, candidate)) return false;
   const auto plan = owner.exactLayout();
-  const bool exactPrepared = plan.valid() &&
-      builder.prepareExactFinalLayout(plan);
-  const bool accepted = exactPrepared
-      ? owner.emitExact(builder)
-      : owner.emitLegacy(builder);
+  const bool exactPrepared = plan.valid() && builder.prepareExactFinalLayout(plan);
+  const bool accepted = exactPrepared ? owner.emitExact(builder) : owner.emitLegacy(builder);
   if (!accepted && exactPrepared) {
     (void)builder.returnToMutableLayout();
   }
   return accepted;
 }
 
-PePresentBatchTransaction::PePresentBatchTransaction(
-    PePresentBatch batch)
+PePresentBatchTransaction::PePresentBatchTransaction(PePresentBatch batch)
     : batch_(batch), plan_(planPePresentBatch(batch)), builder_(plan_.layout) {}
 
 bool PePresentBatchTransaction::emit() noexcept {
@@ -408,8 +366,7 @@ bool PePresentBatchTransaction::emit() noexcept {
     return false;
   }
   PeSemanticChunkOwner owner;
-  const auto candidate = PeOwnedRecordCandidate::present(
-      batch_.command, batch_.source);
+  const auto candidate = PeOwnedRecordCandidate::present(batch_.command, batch_.source);
   if (!owner.bind(candidate) || !owner.emitExact(builder_)) {
     return false;
   }

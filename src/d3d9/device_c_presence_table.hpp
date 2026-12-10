@@ -12,19 +12,17 @@ namespace dxmt9::d3d9 {
 // Allocation is a performance concern only: callers retain a complete linear
 // truth source and consult it whenever reset cannot provision this accelerator
 // or the bounded table overflows.
-template <typename Key, typename Hash = std::hash<Key>,
-          typename Equal = std::equal_to<Key>,
+template <typename Key, typename Hash = std::hash<Key>, typename Equal = std::equal_to<Key>,
           typename Allocator = std::allocator<Key>>
 class PresenceTable {
- private:
+private:
   struct Slot {
     bool occupied = false;
     Key key{};
   };
-  using SlotAllocator = typename std::allocator_traits<Allocator>::
-      template rebind_alloc<Slot>;
+  using SlotAllocator = typename std::allocator_traits<Allocator>::template rebind_alloc<Slot>;
 
- public:
+public:
   explicit PresenceTable(const Allocator& allocator = Allocator{})
       : slots_(SlotAllocator(allocator)) {}
 
@@ -70,8 +68,7 @@ class PresenceTable {
   }
 
   bool insert(const Key& key) noexcept {
-    const std::size_t occupancyLimit =
-        slots_.size() - (slots_.size() / 4u);
+    const std::size_t occupancyLimit = slots_.size() - (slots_.size() / 4u);
     if (overflowed_ || slots_.empty() || occupied_ >= occupancyLimit) {
       setOverflowed(true);
       return false;
@@ -93,7 +90,7 @@ class PresenceTable {
     return false;
   }
 
- private:
+private:
   void setOverflowed(bool value) noexcept { overflowed_ = value; }
 
   std::vector<Slot, SlotAllocator> slots_;

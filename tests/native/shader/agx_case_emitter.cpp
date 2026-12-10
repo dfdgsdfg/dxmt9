@@ -142,8 +142,8 @@ std::vector<u32> makePs20SatMulAddBytecode() {
 
 bool buildCase(const char* caseId, DrawDesc* outDesc) {
   DrawDesc desc{};
-  desc.vertexDecl.elements.push_back(VertexElement{
-      0, 0, dxmt9::ffp::kD3DDeclTypeFloat4, 0, dxmt9::ffp::kD3DDeclUsagePosition, 0});
+  desc.vertexDecl.elements.push_back(
+      VertexElement{0, 0, dxmt9::ffp::kD3DDeclTypeFloat4, 0, dxmt9::ffp::kD3DDeclUsagePosition, 0});
   desc.vertexDecl.streams[0].stride = 16;
 
   if (std::strcmp(caseId, "dxmt9_vs20_def_relative_no_spill") == 0) {
@@ -173,18 +173,18 @@ bool buildCase(const char* caseId, DrawDesc* outDesc) {
   }
   if (std::strcmp(caseId, "dxmt9_ffp_opaque_earlyz") == 0) {
     desc.vertexDecl.elements.clear();
-    desc.vertexDecl.elements.push_back(VertexElement{
-        0, 0, dxmt9::ffp::kD3DDeclTypeFloat3, 0, dxmt9::ffp::kD3DDeclUsagePosition, 0});
-    desc.vertexDecl.elements.push_back(VertexElement{
-        0, 12, dxmt9::ffp::kD3DDeclTypeD3DColor, 0, dxmt9::ffp::kD3DDeclUsageColor, 0});
+    desc.vertexDecl.elements.push_back(VertexElement{0, 0, dxmt9::ffp::kD3DDeclTypeFloat3, 0,
+                                                     dxmt9::ffp::kD3DDeclUsagePosition, 0});
+    desc.vertexDecl.elements.push_back(VertexElement{0, 12, dxmt9::ffp::kD3DDeclTypeD3DColor, 0,
+                                                     dxmt9::ffp::kD3DDeclUsageColor, 0});
     desc.vertexDecl.streams[0].stride = 16;
     desc.vertexDecl.fvf = dxmt9::ffp::kFvfXyz | dxmt9::ffp::kFvfDiffuse;
 
     FfpVertexKey vsKey{};
     vsKey.hash = 1u;
     FfpPixelKey psKey{};
-    psKey.stages[0].colorOp = 2u;   // D3DTOP_SELECTARG1
-    psKey.stages[0].colorArg1 = 0u; // D3DTA_DIFFUSE
+    psKey.stages[0].colorOp = 2u;    // D3DTOP_SELECTARG1
+    psKey.stages[0].colorArg1 = 0u;  // D3DTA_DIFFUSE
     psKey.stages[0].alphaOp = 2u;
     psKey.stages[0].alphaArg1 = 0u;
     psKey.hash = 1u;
@@ -237,7 +237,8 @@ int main(int argc, const char** argv) {
     } else if (std::strcmp(argv[i], "--fs-out") == 0 && i + 1 < argc) {
       fsOutPath = argv[++i];
     } else {
-      std::fprintf(stderr, "Usage: %s (--list | --case <id> --vs-out <path> --fs-out <path>)\n", argv[0]);
+      std::fprintf(stderr, "Usage: %s (--list | --case <id> --vs-out <path> --fs-out <path>)\n",
+                   argv[0]);
       return 2;
     }
   }
@@ -270,12 +271,10 @@ int main(int argc, const char** argv) {
     return 1;
   }
 
-  std::printf("{\"case_id\":\"%s\",\"vs_bytecode_hash\":\"0x%016llx\","
-              "\"ps_bytecode_hash\":\"0x%016llx\",\"vs_bytes\":%zu,\"fs_bytes\":%zu}\n",
-              caseId,
-              static_cast<unsigned long long>(desc.vertexShader.hash),
-              static_cast<unsigned long long>(desc.pixelShader.hash),
-              vsSource.size(),
-              fsSource.size());
+  std::printf(
+      "{\"case_id\":\"%s\",\"vs_bytecode_hash\":\"0x%016llx\","
+      "\"ps_bytecode_hash\":\"0x%016llx\",\"vs_bytes\":%zu,\"fs_bytes\":%zu}\n",
+      caseId, static_cast<unsigned long long>(desc.vertexShader.hash),
+      static_cast<unsigned long long>(desc.pixelShader.hash), vsSource.size(), fsSource.size());
   return 0;
 }

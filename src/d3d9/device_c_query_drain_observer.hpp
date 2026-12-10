@@ -82,24 +82,18 @@ inline bool enabled() noexcept {
 }
 
 inline bool sameEnd(const EndRecord& lhs, const EndRecord& rhs) noexcept {
-  return lhs.valid == rhs.valid && lhs.identity == rhs.identity &&
-         lhs.issue == rhs.issue && lhs.epoch == rhs.epoch &&
-         lhs.backendQueue == rhs.backendQueue &&
-         lhs.backendSequence == rhs.backendSequence &&
-         lhs.rawOrdinal == rhs.rawOrdinal;
+  return lhs.valid == rhs.valid && lhs.identity == rhs.identity && lhs.issue == rhs.issue &&
+         lhs.epoch == rhs.epoch && lhs.backendQueue == rhs.backendQueue &&
+         lhs.backendSequence == rhs.backendSequence && lhs.rawOrdinal == rhs.rawOrdinal;
 }
 
-inline bool queueHasTailAfter(const QueueSnapshot& queue,
-                              std::uint64_t ordinal) noexcept {
+inline bool queueHasTailAfter(const QueueSnapshot& queue, std::uint64_t ordinal) noexcept {
   return queue.backOrdinalKnown && queue.backOrdinal > ordinal;
 }
 
-inline ResultClass classifyRecords(std::uint64_t identity,
-                                   const EndRecord* before,
-                                   const EndRecord* after,
-                                   const QueueSnapshot& beforeQueue,
-                                   const QueueSnapshot& afterQueue,
-                                   bool drained) noexcept {
+inline ResultClass classifyRecords(std::uint64_t identity, const EndRecord* before,
+                                   const EndRecord* after, const QueueSnapshot& beforeQueue,
+                                   const QueueSnapshot& afterQueue, bool drained) noexcept {
   if (!drained) return ResultClass::FailedDrain;
   const auto matchesIdentity = [identity](const EndRecord* record) {
     return record && record->valid && record->identity == identity;
@@ -108,15 +102,14 @@ inline ResultClass classifyRecords(std::uint64_t identity,
   if (!matchesIdentity(before)) return ResultClass::MissingBeforeAfterEnd;
   if (!sameEnd(*before, *after)) return ResultClass::EndChanged;
   if (after->rawOrdinal == 0) return ResultClass::EndKnownNoRawOrdinal;
-  if (queueHasTailAfter(beforeQueue, after->rawOrdinal))
-    return ResultClass::QueuedTailBeforeDrain;
+  if (queueHasTailAfter(beforeQueue, after->rawOrdinal)) return ResultClass::QueuedTailBeforeDrain;
   if (queueHasTailAfter(afterQueue, after->rawOrdinal))
     return ResultClass::QueuedTailAfterDrainOnly;
   return ResultClass::KnownEndNoQueuedTail;
 }
 
 class Ledger final {
- public:
+public:
   static constexpr std::size_t kDetailCapacity = 32;
   static constexpr std::size_t kBusyDetailCapacity = 16;
 
@@ -154,8 +147,7 @@ class Ledger final {
       ++totals_.classes[bucket];
       totals_.classDrainNanoseconds[bucket] += detail.drainNanoseconds;
     }
-    const bool busy = detail.beforeQueue.queuedCount != 0 ||
-                      detail.beforeQueue.inFlight ||
+    const bool busy = detail.beforeQueue.queuedCount != 0 || detail.beforeQueue.inFlight ||
                       detail.queuedTailBeforeDrain;
     if (busy) {
       if (busySize_ < kBusyDetailCapacity) {
@@ -200,8 +192,7 @@ class Ledger final {
                "tail_before_class=%llu tail_after_only_class=%llu "
                "known_no_tail=%llu failed_class=%llu "
                "class_ns=%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu",
-               (unsigned long long)totals_.drains,
-               (unsigned long long)totals_.failedDrains,
+               (unsigned long long)totals_.drains, (unsigned long long)totals_.failedDrains,
                (unsigned long long)totals_.omittedDetails,
                (unsigned long long)totals_.drainNanoseconds,
                (unsigned long long)totals_.beforeQueueBusy,
@@ -214,14 +205,10 @@ class Ledger final {
                (unsigned long long)totals_.queuedTailAfterDrainOnlyNanoseconds,
                (unsigned long long)totals_.unknownInflight,
                (unsigned long long)totals_.unknownInflightNanoseconds,
-               (unsigned long long)totals_.classes[0],
-               (unsigned long long)totals_.classes[1],
-               (unsigned long long)totals_.classes[2],
-               (unsigned long long)totals_.classes[3],
-               (unsigned long long)totals_.classes[4],
-               (unsigned long long)totals_.classes[5],
-               (unsigned long long)totals_.classes[6],
-               (unsigned long long)totals_.classes[7],
+               (unsigned long long)totals_.classes[0], (unsigned long long)totals_.classes[1],
+               (unsigned long long)totals_.classes[2], (unsigned long long)totals_.classes[3],
+               (unsigned long long)totals_.classes[4], (unsigned long long)totals_.classes[5],
+               (unsigned long long)totals_.classes[6], (unsigned long long)totals_.classes[7],
                (unsigned long long)totals_.classDrainNanoseconds[0],
                (unsigned long long)totals_.classDrainNanoseconds[1],
                (unsigned long long)totals_.classDrainNanoseconds[2],
@@ -238,39 +225,30 @@ class Ledger final {
     }
   }
 
- private:
+private:
   void reportDetail(const Detail& d) noexcept {
-    util::logf(util::LogLevel::Info, "dxmt9-query-replay-drain",
-                 "query=%llu class=%u drained=%u drain_ns=%llu "
-                 "before_issue=%llu before_epoch=%llu before_raw=%llu "
-                 "after_issue=%llu after_epoch=%llu after_raw=%llu "
-                 "queued_before=%zu queued_after=%zu front_ordinal=%llu "
-                 "front_known=%u back_ordinal=%llu back_known=%u "
-                 "in_flight=%u placeholders_before=%u placeholders_after=%u "
-                 "unknown=%u tail_before=%u tail_after_only=%u",
-                 (unsigned long long)d.queryIdentity,
-                 static_cast<unsigned>(d.result), unsigned(d.drained),
-                 (unsigned long long)d.drainNanoseconds,
-                 (unsigned long long)d.beforeEnd.issue,
-                 (unsigned long long)d.beforeEnd.epoch,
-                 (unsigned long long)d.beforeEnd.rawOrdinal,
-                 (unsigned long long)d.afterEnd.issue,
-                 (unsigned long long)d.afterEnd.epoch,
-                 (unsigned long long)d.afterEnd.rawOrdinal,
-                 d.beforeQueue.queuedCount, d.afterQueue.queuedCount,
-                 (unsigned long long)d.beforeQueue.frontOrdinal,
-                 unsigned(d.beforeQueue.frontOrdinalKnown),
-                 (unsigned long long)d.beforeQueue.backOrdinal,
-                 unsigned(d.beforeQueue.backOrdinalKnown),
-                 unsigned(d.beforeQueue.inFlight || d.afterQueue.inFlight),
-                 unsigned(d.beforeQueue.frontPlaceholder ||
-                          d.beforeQueue.backPlaceholder),
-                 unsigned(d.afterQueue.frontPlaceholder ||
-                          d.afterQueue.backPlaceholder),
-                 unsigned(d.beforeQueue.unknownOrdinal ||
-                          d.afterQueue.unknownOrdinal),
-                 unsigned(d.queuedTailBeforeDrain),
-                 unsigned(d.queuedTailAfterDrainOnly));
+    util::logf(
+        util::LogLevel::Info, "dxmt9-query-replay-drain",
+        "query=%llu class=%u drained=%u drain_ns=%llu "
+        "before_issue=%llu before_epoch=%llu before_raw=%llu "
+        "after_issue=%llu after_epoch=%llu after_raw=%llu "
+        "queued_before=%zu queued_after=%zu front_ordinal=%llu "
+        "front_known=%u back_ordinal=%llu back_known=%u "
+        "in_flight=%u placeholders_before=%u placeholders_after=%u "
+        "unknown=%u tail_before=%u tail_after_only=%u",
+        (unsigned long long)d.queryIdentity, static_cast<unsigned>(d.result), unsigned(d.drained),
+        (unsigned long long)d.drainNanoseconds, (unsigned long long)d.beforeEnd.issue,
+        (unsigned long long)d.beforeEnd.epoch, (unsigned long long)d.beforeEnd.rawOrdinal,
+        (unsigned long long)d.afterEnd.issue, (unsigned long long)d.afterEnd.epoch,
+        (unsigned long long)d.afterEnd.rawOrdinal, d.beforeQueue.queuedCount,
+        d.afterQueue.queuedCount, (unsigned long long)d.beforeQueue.frontOrdinal,
+        unsigned(d.beforeQueue.frontOrdinalKnown), (unsigned long long)d.beforeQueue.backOrdinal,
+        unsigned(d.beforeQueue.backOrdinalKnown),
+        unsigned(d.beforeQueue.inFlight || d.afterQueue.inFlight),
+        unsigned(d.beforeQueue.frontPlaceholder || d.beforeQueue.backPlaceholder),
+        unsigned(d.afterQueue.frontPlaceholder || d.afterQueue.backPlaceholder),
+        unsigned(d.beforeQueue.unknownOrdinal || d.afterQueue.unknownOrdinal),
+        unsigned(d.queuedTailBeforeDrain), unsigned(d.queuedTailAfterDrainOnly));
   }
   mutable std::mutex mutex_;
   bool logging_ = true;
@@ -287,8 +265,9 @@ inline Ledger& ledger() {
 }
 
 inline std::uint64_t nowNs() noexcept {
-  return static_cast<std::uint64_t>(std::chrono::duration_cast<
-      std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+  return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                        std::chrono::steady_clock::now().time_since_epoch())
+                                        .count());
 }
 
 }  // namespace dxmt9::d3d9::query_drain_diag

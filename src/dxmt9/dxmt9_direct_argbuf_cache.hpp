@@ -25,8 +25,7 @@ public:
     bool valid = false;
   };
 
-  static std::uint64_t computeHash(const std::uint64_t* slots,
-                                   std::uint32_t slotCount) noexcept {
+  static std::uint64_t computeHash(const std::uint64_t* slots, std::uint32_t slotCount) noexcept {
     std::uint64_t h = 14695981039346656037ull ^ slotCount;
     for (std::uint32_t i = 0u; i < slotCount; ++i) {
       h ^= slots[i];
@@ -42,16 +41,12 @@ public:
     nextEvict_ = 0u;
   }
 
-  bool lookup(const std::uint64_t* slots,
-              std::uint32_t slotCount,
-              std::uint64_t hash,
-              std::uint64_t& outBufferHandle,
-              std::uint64_t& outBufferOffset) const noexcept {
+  bool lookup(const std::uint64_t* slots, std::uint32_t slotCount, std::uint64_t hash,
+              std::uint64_t& outBufferHandle, std::uint64_t& outBufferOffset) const noexcept {
     if (!slots || slotCount == 0u || slotCount > kMaxSlots) {
       return false;
     }
-    const std::size_t byteCount =
-        static_cast<std::size_t>(slotCount) * sizeof(std::uint64_t);
+    const std::size_t byteCount = static_cast<std::size_t>(slotCount) * sizeof(std::uint64_t);
     for (const auto& e : entries_) {
       if (!e.valid || e.hash != hash || e.slotCount != slotCount) {
         continue;
@@ -65,17 +60,12 @@ public:
     return false;
   }
 
-  void insert(const std::uint64_t* slots,
-              std::uint32_t slotCount,
-              std::uint64_t hash,
-              std::uint64_t bufferHandle,
-              std::uint64_t bufferOffset) noexcept {
-    if (!slots || slotCount == 0u || slotCount > kMaxSlots ||
-        bufferHandle == 0u) {
+  void insert(const std::uint64_t* slots, std::uint32_t slotCount, std::uint64_t hash,
+              std::uint64_t bufferHandle, std::uint64_t bufferOffset) noexcept {
+    if (!slots || slotCount == 0u || slotCount > kMaxSlots || bufferHandle == 0u) {
       return;
     }
-    const std::size_t byteCount =
-        static_cast<std::size_t>(slotCount) * sizeof(std::uint64_t);
+    const std::size_t byteCount = static_cast<std::size_t>(slotCount) * sizeof(std::uint64_t);
     for (auto& e : entries_) {
       if (!e.valid) {
         e.hash = hash;
@@ -102,4 +92,4 @@ private:
   std::size_t nextEvict_ = 0u;
 };
 
-} // namespace dxmt9::direct_wire
+}  // namespace dxmt9::direct_wire

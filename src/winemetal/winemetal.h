@@ -93,14 +93,13 @@ enum WMTResourceOptions : uint64_t {
 // pointer that was pinned at PE side; `get()` fails-fast on x86 if the
 // pointer is unreachable from a 32-bit address space.
 struct WMTMemoryPointer {
-  void *ptr;
+  void* ptr;
 #if defined(__i386__)
   uint32_t high_part;
 #endif
 
 #ifdef __cplusplus
-  void
-  set(void *p) {
+  void set(void* p) {
 #if defined(__i386__)
     high_part = 0;
 #endif
@@ -108,8 +107,7 @@ struct WMTMemoryPointer {
   }
 
   // WINEMETAL_PROCESS_LOCAL_PTR: only callable in the process that ran set().
-  void *
-  get() {
+  void* get() {
 #if defined(__i386__)
     assert(!high_part && "inaccessible 64-bit pointer");
 #endif
@@ -117,11 +115,9 @@ struct WMTMemoryPointer {
   }
 
   // WINEMETAL_PROCESS_LOCAL_PTR: only callable in the process that ran set().
-  void *
-  get_accessible_or_null() {
+  void* get_accessible_or_null() {
 #if defined(__i386__)
-    if (high_part)
-      return nullptr;
+    if (high_part) return nullptr;
 #endif
     return ptr;
   }
@@ -130,14 +126,13 @@ struct WMTMemoryPointer {
 
 // WINEMETAL_PROCESS_LOCAL_PTR — see WMTMemoryPointer above for the contract.
 struct WMTConstMemoryPointer {
-  const void *ptr;
+  const void* ptr;
 #if defined(__i386__)
   uint32_t high_part;
 #endif
 
 #ifdef __cplusplus
-  void
-  set(const void *p) {
+  void set(const void* p) {
 #if defined(__i386__)
     high_part = 0;
 #endif
@@ -145,8 +140,7 @@ struct WMTConstMemoryPointer {
   }
 
   // WINEMETAL_PROCESS_LOCAL_PTR: only callable in the process that ran set().
-  const void *
-  get() {
+  const void* get() {
 #if defined(__i386__)
     assert(!high_part && "inaccessible 64-bit pointer");
 #endif
@@ -156,8 +150,8 @@ struct WMTConstMemoryPointer {
 };
 
 #if defined(__i386__)
-#define WMT_MEMPTR_SET(obj, value)                                                                                     \
-  obj.high_part = 0;                                                                                                   \
+#define WMT_MEMPTR_SET(obj, value) \
+  obj.high_part = 0;               \
   obj.ptr = value
 #else
 #define WMT_MEMPTR_SET(obj, value) obj.ptr = value
@@ -167,10 +161,10 @@ STATIC_ASSERT(sizeof(WMTMemoryPointer) == 8);
 STATIC_ASSERT(sizeof(WMTConstMemoryPointer) == 8);
 
 struct WMTBufferInfo {
-  uint64_t length;                 // in
-  enum WMTResourceOptions options; // in
-  struct WMTMemoryPointer memory;  // inout
-  uint64_t gpu_address;            // out
+  uint64_t length;                  // in
+  enum WMTResourceOptions options;  // in
+  struct WMTMemoryPointer memory;   // inout
+  uint64_t gpu_address;             // out
 };
 
 STATIC_ASSERT(sizeof(WMTBufferInfo) == 32);
@@ -227,7 +221,7 @@ struct WMTSamplerInfo {
   bool normalized_coords;
   bool lod_average;
   bool support_argument_buffers;
-  uint64_t gpu_resource_id; // out
+  uint64_t gpu_resource_id;  // out
 };
 
 STATIC_ASSERT(sizeof(WMTSamplerInfo) == 32);
@@ -418,7 +412,8 @@ enum WMTPixelFormat : uint32_t {
 
   WMTPixelFormatBGRA4Unorm = WMTPixelFormatGBARSwizzle | WMTPixelFormatABGR4Unorm,
 
-  WMTPixelFormatCustomSwizzle = WMTPixelFormatRGB1Swizzle | WMTPixelFormatR001Swizzle | WMTPixelFormat0R01Swizzle | WMTPixelFormatGBARSwizzle,
+  WMTPixelFormatCustomSwizzle = WMTPixelFormatRGB1Swizzle | WMTPixelFormatR001Swizzle |
+      WMTPixelFormat0R01Swizzle | WMTPixelFormatGBARSwizzle,
 };
 
 #define ORIGINAL_FORMAT(format) (format & ~WMTPixelFormatCustomSwizzle)
@@ -467,14 +462,14 @@ struct WMTTextureInfo {
   uint32_t height;
   uint32_t depth;
   uint32_t array_length;
-  enum WMTTextureType type    : 8;
+  enum WMTTextureType type : 8;
   uint32_t mipmap_level_count : 8;
-  uint32_t sample_count       : 8;
-  enum WMTTextureUsage usage  : 8;
+  uint32_t sample_count : 8;
+  enum WMTTextureUsage usage : 8;
   enum WMTResourceOptions options;
   uint32_t reserved;
-  mach_port_t mach_port; // in/out
-  uint64_t gpu_resource_id; // out
+  mach_port_t mach_port;     // in/out
+  uint64_t gpu_resource_id;  // out
 };
 
 enum WMTLoadAction {
@@ -770,7 +765,8 @@ struct WMTLayerProps {
   enum WMTPixelFormat pixel_format;
 };
 
-WINEMETAL_API obj_handle_t CreateMetalViewFromHWND(intptr_t hwnd, obj_handle_t device, obj_handle_t *layer);
+WINEMETAL_API obj_handle_t CreateMetalViewFromHWND(intptr_t hwnd, obj_handle_t device,
+                                                   obj_handle_t* layer);
 
 WINEMETAL_API void ReleaseMetalView(obj_handle_t view);
 
@@ -804,9 +800,9 @@ enum WMTMetalVersion : uint32_t {
 // Numeric values match the corresponding bits in WMTResourceOptions so that
 // either packed or individual configuration produces the same MTLHeapDescriptor.
 enum WMTResourceStorageMode : uint32_t {
-  WMTStorageModeShared     = 0,
-  WMTStorageModeManaged    = 1,
-  WMTStorageModePrivate    = 2,
+  WMTStorageModeShared = 0,
+  WMTStorageModeManaged = 1,
+  WMTStorageModePrivate = 2,
   WMTStorageModeMemoryless = 3,
 };
 
@@ -826,9 +822,9 @@ enum WMTResourceStorageMode : uint32_t {
 // R-BACK-13.* follow-up. The encoder selects between this and the portable
 // PSO at use time.
 struct WMTTileRenderPipelineDescriptor {
-  obj_handle_t tile_function;                          // MTLFunction handle
+  obj_handle_t tile_function;  // MTLFunction handle
   uint32_t raster_sample_count;
-  uint32_t threadgroup_size_matches_tile_size;         // bool
+  uint32_t threadgroup_size_matches_tile_size;  // bool
   uint32_t max_total_threads_per_threadgroup;
   uint32_t color_attachment_count;
   enum WMTPixelFormat color_attachment_pixel_formats[8];

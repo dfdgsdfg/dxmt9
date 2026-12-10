@@ -57,8 +57,7 @@ ResourceArena::~ResourceArena() {
   purgeAll();
 }
 
-void ResourceArena::init(WMT::Device device,
-                         ResidencySetTracker* residencySet) noexcept {
+void ResourceArena::init(WMT::Device device, ResidencySetTracker* residencySet) noexcept {
   device_ = device;
   residencySet_ = residencySet;
 }
@@ -92,8 +91,7 @@ void ResourceArena::purgeAll() noexcept {
 }
 
 void ResourceArena::reclaimUnlocked(std::uint64_t completedSeqId) {
-  while (!slabAllocations_.empty() &&
-         slabAllocations_.front().seqId <= completedSeqId) {
+  while (!slabAllocations_.empty() && slabAllocations_.front().seqId <= completedSeqId) {
     slabAllocations_.pop_front();
   }
   if (slabAllocations_.empty()) {
@@ -101,12 +99,11 @@ void ResourceArena::reclaimUnlocked(std::uint64_t completedSeqId) {
   }
 
   constexpr std::size_t kMaxPooledSlabs = 2u;
-  while (!retainedBuffers_.empty() &&
-         retainedBuffers_.front().seqId <= completedSeqId) {
+  while (!retainedBuffers_.empty() && retainedBuffers_.front().seqId <= completedSeqId) {
     auto rb = std::move(retainedBuffers_.front());
     retainedBuffers_.pop_front();
-    if (rb.reusableSlab && rb.buffer && rb.contents &&
-        rb.capacity >= kInitialSlabCapacity && freeSlabs_.size() < kMaxPooledSlabs) {
+    if (rb.reusableSlab && rb.buffer && rb.contents && rb.capacity >= kInitialSlabCapacity &&
+        freeSlabs_.size() < kMaxPooledSlabs) {
       freeSlabs_.push_back(PooledSlab{
           .buffer = std::move(rb.buffer),
           .contents = rb.contents,
@@ -117,8 +114,7 @@ void ResourceArena::reclaimUnlocked(std::uint64_t completedSeqId) {
     }
   }
 
-  while (!retainedSamplers_.empty() &&
-         retainedSamplers_.front().seqId <= completedSeqId) {
+  while (!retainedSamplers_.empty() && retainedSamplers_.front().seqId <= completedSeqId) {
     retainedSamplers_.pop_front();
   }
 }
@@ -128,8 +124,7 @@ void ResourceArena::reclaim(std::uint64_t completedSeqId) {
   reclaimUnlocked(completedSeqId);
 }
 
-bool ResourceArena::canPlaceO1Unlocked(
-    std::size_t offset, std::size_t alignedSize) const noexcept {
+bool ResourceArena::canPlaceO1Unlocked(std::size_t offset, std::size_t alignedSize) const noexcept {
   if (alignedSize > slabCapacity_ || offset > slabCapacity_ - alignedSize) {
     return false;
   }
@@ -155,8 +150,7 @@ bool ResourceArena::ensureSlabUnlocked(std::size_t minimumCapacity) {
   constexpr std::size_t kMaxGeometricSlab = 64u * 1024u * 1024u;
   const std::size_t targetFloor =
       std::max(kInitialSlabCapacity, std::min(kMaxGeometricSlab, highWaterSlabCapacity_));
-  const std::size_t desiredCapacity =
-      nextPowerOfTwo(std::max(targetFloor, minimumCapacity));
+  const std::size_t desiredCapacity = nextPowerOfTwo(std::max(targetFloor, minimumCapacity));
 
   for (auto it = freeSlabs_.begin(); it != freeSlabs_.end(); ++it) {
     if (it->capacity >= minimumCapacity && it->buffer && it->contents) {
@@ -172,8 +166,7 @@ bool ResourceArena::ensureSlabUnlocked(std::size_t minimumCapacity) {
   const std::size_t capacity = desiredCapacity;
   void* contents = nullptr;
   auto buffer = metal_direct::newBufferDirect(
-      device_, capacity,
-      MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked,
+      device_, capacity, MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked,
       &contents);
   if (!buffer || !contents) {
     return false;
@@ -184,8 +177,7 @@ bool ResourceArena::ensureSlabUnlocked(std::size_t minimumCapacity) {
     const auto id = gTransientLabelCounter.fetch_add(1, std::memory_order_relaxed);
     [metal_direct::mtlBuffer(WMT::Buffer{buffer.handle})
         setLabel:[NSString stringWithFormat:@"dxmt9-transient-slab-%llu-cap%zu",
-                                            static_cast<unsigned long long>(id),
-                                            capacity]];
+                                            static_cast<unsigned long long>(id), capacity]];
   }
   slab_ = std::move(buffer);
   if (residencySet_ && slab_) {
@@ -228,22 +220,20 @@ bool ResourceArena::rotateSlabUnlocked(std::size_t minimumCapacity, std::uint64_
   slabCursor_ = 0;
   slabAllocations_.clear();
   if (prevCap > 0u && prevCap < kMaxGeometricSlab) {
-    highWaterSlabCapacity_ = std::max(
-        highWaterSlabCapacity_, std::min(kMaxGeometricSlab, prevCap * 2u));
+    highWaterSlabCapacity_ =
+        std::max(highWaterSlabCapacity_, std::min(kMaxGeometricSlab, prevCap * 2u));
   }
   return ensureSlabUnlocked(minimumCapacity);
 }
 
-BufferSlice ResourceArena::uploadBuffer(std::span<const std::byte> bytes,
-                                        std::size_t alignment,
-                                        std::uint64_t seqId,
-                                        std::uint64_t completedSeqId) {
+BufferSlice ResourceArena::uploadBuffer(std::span<const std::byte> bytes, std::size_t alignment,
+                                        std::uint64_t seqId, std::uint64_t completedSeqId) {
   if (!device_ || bytes.empty()) {
     return {};
   }
   const bool measure = perf::enabled();
-  const auto uploadStarted = measure ? std::chrono::steady_clock::now()
-                                     : std::chrono::steady_clock::time_point{};
+  const auto uploadStarted =
+      measure ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   const auto recordUploadTime = [&] {
     if (!measure) return;
     const auto elapsed = std::chrono::steady_clock::now() - uploadStarted;
@@ -269,8 +259,7 @@ BufferSlice ResourceArena::uploadBuffer(std::span<const std::byte> bytes,
     // calls without attributing that API latency to copy_ns.
     if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
             dxmt9::core::CopyMaterializationOwner::Unix)) {
-      ledger->record(dxmt9::core::CopyMaterializationClass::GpuUploadCopy,
-                     bytes.size());
+      ledger->record(dxmt9::core::CopyMaterializationClass::GpuUploadCopy, bytes.size());
     }
     perf::countMetalBuffer(bytes.size());
     @autoreleasepool {
@@ -321,8 +310,7 @@ BufferSlice ResourceArena::uploadBuffer(std::span<const std::byte> bytes,
   if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
           dxmt9::core::CopyMaterializationOwner::Unix)) {
     dxmt9::core::CopyMaterializationEvent uploadEvent(
-        ledger, dxmt9::core::CopyMaterializationClass::GpuUploadCopy,
-        bytes.size());
+        ledger, dxmt9::core::CopyMaterializationClass::GpuUploadCopy, bytes.size());
     std::memcpy(slabContents_ + offset, bytes.data(), bytes.size());
   } else {
     std::memcpy(slabContents_ + offset, bytes.data(), bytes.size());
@@ -344,10 +332,8 @@ BufferSlice ResourceArena::uploadBuffer(std::span<const std::byte> bytes,
 }
 
 std::vector<BufferSlice> ResourceArena::uploadBufferBatch(
-    std::span<const std::span<const std::byte>> payloads,
-    std::size_t alignment,
-    std::uint64_t seqId,
-    std::uint64_t completedSeqId) {
+    std::span<const std::span<const std::byte>> payloads, std::size_t alignment,
+    std::uint64_t seqId, std::uint64_t completedSeqId) {
   std::vector<BufferSlice> result;
   if (!device_ || payloads.empty()) {
     return result;
@@ -355,11 +341,12 @@ std::vector<BufferSlice> ResourceArena::uploadBufferBatch(
   result.reserve(payloads.size());
 
   const bool measure = perf::enabled();
-  const auto uploadStarted = measure ? std::chrono::steady_clock::now()
-                                     : std::chrono::steady_clock::time_point{};
+  const auto uploadStarted =
+      measure ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   std::size_t totalBytes = 0;
   if (measure) {
-    for (const auto& p : payloads) totalBytes += p.size();
+    for (const auto& p : payloads)
+      totalBytes += p.size();
   }
 
   std::lock_guard lock(mutex_);
@@ -381,8 +368,7 @@ std::vector<BufferSlice> ResourceArena::uploadBufferBatch(
       if (!buffer) return {};
       if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
               dxmt9::core::CopyMaterializationOwner::Unix)) {
-        ledger->record(dxmt9::core::CopyMaterializationClass::GpuUploadCopy,
-                       bytes.size());
+        ledger->record(dxmt9::core::CopyMaterializationClass::GpuUploadCopy, bytes.size());
       }
       perf::countMetalBuffer(bytes.size());
       @autoreleasepool {
@@ -391,8 +377,7 @@ std::vector<BufferSlice> ResourceArena::uploadBufferBatch(
                                                 static_cast<unsigned long long>(seqId),
                                                 bytes.size()]];
       }
-      retainedBuffers_.push_back(RetainedBuffer{
-          .buffer = std::move(buffer), .seqId = seqId});
+      retainedBuffers_.push_back(RetainedBuffer{.buffer = std::move(buffer), .seqId = seqId});
       if (residencySet_ && retainedBuffers_.back().buffer) {
         residencySet_->addAllocation(retainedBuffers_.back().buffer.handle);
       }
@@ -430,14 +415,13 @@ std::vector<BufferSlice> ResourceArena::uploadBufferBatch(
     if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
             dxmt9::core::CopyMaterializationOwner::Unix)) {
       dxmt9::core::CopyMaterializationEvent uploadEvent(
-          ledger, dxmt9::core::CopyMaterializationClass::GpuUploadCopy,
-          bytes.size());
+          ledger, dxmt9::core::CopyMaterializationClass::GpuUploadCopy, bytes.size());
       std::memcpy(slabContents_ + offset, bytes.data(), bytes.size());
     } else {
       std::memcpy(slabContents_ + offset, bytes.data(), bytes.size());
     }
-    slabAllocations_.push_back(BufferAllocation{
-        .offset = offset, .size = alignedSize, .seqId = seqId});
+    slabAllocations_.push_back(
+        BufferAllocation{.offset = offset, .size = alignedSize, .seqId = seqId});
     slabCursor_ = offset + alignedSize;
     result.push_back(BufferSlice{
         .buffer = WMT::Buffer{slab_.handle},
@@ -456,10 +440,8 @@ std::vector<BufferSlice> ResourceArena::uploadBufferBatch(
   return result;
 }
 
-BufferReservation ResourceArena::reserveBuffer(std::size_t size,
-                                               std::size_t alignment,
-                                               std::uint64_t seqId,
-                                               std::uint64_t completedSeqId) {
+BufferReservation ResourceArena::reserveBuffer(std::size_t size, std::size_t alignment,
+                                               std::uint64_t seqId, std::uint64_t completedSeqId) {
   BufferReservation reservation{};
   if (!device_ || size == 0) {
     return reservation;
@@ -482,8 +464,7 @@ BufferReservation ResourceArena::reserveBuffer(std::size_t size,
   auto reserveDedicated = [&]() -> BufferReservation {
     void* contents = nullptr;
     auto buffer = metal_direct::newBufferDirect(
-        device_, size,
-        MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked,
+        device_, size, MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked,
         &contents);
     if (!buffer || !contents) {
       recordUploadTime();
@@ -493,8 +474,7 @@ BufferReservation ResourceArena::reserveBuffer(std::size_t size,
     @autoreleasepool {
       [metal_direct::mtlBuffer(WMT::Buffer{buffer.handle})
           setLabel:[NSString stringWithFormat:@"dxmt9-transient-reserved-seq%llu-bytes%zu",
-                                              static_cast<unsigned long long>(seqId),
-                                              size]];
+                                              static_cast<unsigned long long>(seqId), size]];
     }
     retainedBuffers_.push_back(RetainedBuffer{
         .buffer = std::move(buffer),

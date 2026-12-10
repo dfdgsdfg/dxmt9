@@ -8,7 +8,9 @@
 #include <cstdint>
 #include <new>
 
-static inline HRESULT hr32(int32_t r) { return (HRESULT)r; }
+static inline HRESULT hr32(int32_t r) {
+  return (HRESULT)r;
+}
 
 template <typename T, typename... Args>
 T* peNewNoexcept(Args&&... args) noexcept {
@@ -24,48 +26,38 @@ T* peNewNoexcept(Args&&... args) noexcept {
 
 class D3D9VertexShaderImpl final : public IDirect3DVertexShader9 {
   ULONG refs_ = 1;
-  D9CShader *s_;
-  IDirect3DDevice9 *device_;
-  [[maybe_unused]] D3D9PeShaderDeclarationContext *context_;
+  D9CShader* s_;
+  IDirect3DDevice9* device_;
+  [[maybe_unused]] D3D9PeShaderDeclarationContext* context_;
   std::uint64_t hash_ = 0;
   dxmt9::d3d9::pe::ShaderRef wireObject_{};
 
 public:
-  D3D9VertexShaderImpl(D9CShader *s, IDirect3DDevice9 *device,
-                       std::uint64_t hash, D3D9PeShaderDeclarationContext *recorder)
+  D3D9VertexShaderImpl(D9CShader* s, IDirect3DDevice9* device, std::uint64_t hash,
+                       D3D9PeShaderDeclarationContext* recorder)
       : s_(s), device_(device), context_(recorder), hash_(hash) {
-    if (device_)
-      device_->AddRef();
-    dxmt9::d3d9::pe::cacheWireObjectRef(
-        s_,
-        dxmt9c_shader_get_wire_identity, wireObject_);
+    if (device_) device_->AddRef();
+    dxmt9::d3d9::pe::cacheWireObjectRef(s_, dxmt9c_shader_get_wire_identity, wireObject_);
   }
   ~D3D9VertexShaderImpl() {
     dxmt9c_shader_release(s_);
-    if (device_)
-      device_->Release();
+    if (device_) device_->Release();
   }
 
-  D9CShader *raw() const { return s_; }
-  IDirect3DDevice9 *ownerDevice() const { return device_; }
-  const dxmt9::d3d9::pe::ShaderRef &wireObject() const {
-    return wireObject_;
-  }
+  D9CShader* raw() const { return s_; }
+  IDirect3DDevice9* ownerDevice() const { return device_; }
+  const dxmt9::d3d9::pe::ShaderRef& wireObject() const { return wireObject_; }
   std::uint64_t hash() const { return hash_; }
 
   ULONG STDMETHODCALLTYPE AddRef() noexcept override { return ++refs_; }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
     ULONG r = --refs_;
-    if (!r)
-      delete this;
+    if (!r) delete this;
     return r;
   }
-  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid,
-                                           void **ppv) noexcept override {
-    if (!ppv)
-      return E_POINTER;
-    if (IsEqualGUID(riid, IID_IUnknown) ||
-        IsEqualGUID(riid, IID_IDirect3DVertexShader9)) {
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
+    if (!ppv) return E_POINTER;
+    if (IsEqualGUID(riid, IID_IUnknown) || IsEqualGUID(riid, IID_IDirect3DVertexShader9)) {
       *ppv = this;
       AddRef();
       return S_OK;
@@ -73,9 +65,8 @@ public:
     *ppv = nullptr;
     return E_NOINTERFACE;
   }
-  HRESULT STDMETHODCALLTYPE GetDevice(IDirect3DDevice9 **pp) noexcept override {
-    if (!pp)
-      return D3DERR_INVALIDCALL;
+  HRESULT STDMETHODCALLTYPE GetDevice(IDirect3DDevice9** pp) noexcept override {
+    if (!pp) return D3DERR_INVALIDCALL;
     if (!device_) {
       *pp = nullptr;
       return D3DERR_INVALIDCALL;
@@ -84,10 +75,8 @@ public:
     *pp = device_;
     return S_OK;
   }
-  HRESULT STDMETHODCALLTYPE GetFunction(void *pData,
-                                        UINT *pSize) noexcept override {
-    if (!pSize)
-      return D3DERR_INVALIDCALL;
+  HRESULT STDMETHODCALLTYPE GetFunction(void* pData, UINT* pSize) noexcept override {
+    if (!pSize) return D3DERR_INVALIDCALL;
     return hr32(dxmt9c_shader_get_bytecode(s_, pData, pSize));
   }
 };
@@ -97,48 +86,38 @@ public:
 
 class D3D9PixelShaderImpl final : public IDirect3DPixelShader9 {
   ULONG refs_ = 1;
-  D9CShader *s_;
-  IDirect3DDevice9 *device_;
-  [[maybe_unused]] D3D9PeShaderDeclarationContext *context_;
+  D9CShader* s_;
+  IDirect3DDevice9* device_;
+  [[maybe_unused]] D3D9PeShaderDeclarationContext* context_;
   std::uint64_t hash_ = 0;
   dxmt9::d3d9::pe::ShaderRef wireObject_{};
 
 public:
-  D3D9PixelShaderImpl(D9CShader *s, IDirect3DDevice9 *device,
-                      std::uint64_t hash, D3D9PeShaderDeclarationContext *recorder)
+  D3D9PixelShaderImpl(D9CShader* s, IDirect3DDevice9* device, std::uint64_t hash,
+                      D3D9PeShaderDeclarationContext* recorder)
       : s_(s), device_(device), context_(recorder), hash_(hash) {
-    if (device_)
-      device_->AddRef();
-    dxmt9::d3d9::pe::cacheWireObjectRef(
-        s_,
-        dxmt9c_shader_get_wire_identity, wireObject_);
+    if (device_) device_->AddRef();
+    dxmt9::d3d9::pe::cacheWireObjectRef(s_, dxmt9c_shader_get_wire_identity, wireObject_);
   }
   ~D3D9PixelShaderImpl() {
     dxmt9c_shader_release(s_);
-    if (device_)
-      device_->Release();
+    if (device_) device_->Release();
   }
 
-  D9CShader *raw() const { return s_; }
-  IDirect3DDevice9 *ownerDevice() const { return device_; }
-  const dxmt9::d3d9::pe::ShaderRef &wireObject() const {
-    return wireObject_;
-  }
+  D9CShader* raw() const { return s_; }
+  IDirect3DDevice9* ownerDevice() const { return device_; }
+  const dxmt9::d3d9::pe::ShaderRef& wireObject() const { return wireObject_; }
   std::uint64_t hash() const { return hash_; }
 
   ULONG STDMETHODCALLTYPE AddRef() noexcept override { return ++refs_; }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
     ULONG r = --refs_;
-    if (!r)
-      delete this;
+    if (!r) delete this;
     return r;
   }
-  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid,
-                                           void **ppv) noexcept override {
-    if (!ppv)
-      return E_POINTER;
-    if (IsEqualGUID(riid, IID_IUnknown) ||
-        IsEqualGUID(riid, IID_IDirect3DPixelShader9)) {
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override {
+    if (!ppv) return E_POINTER;
+    if (IsEqualGUID(riid, IID_IUnknown) || IsEqualGUID(riid, IID_IDirect3DPixelShader9)) {
       *ppv = this;
       AddRef();
       return S_OK;
@@ -146,9 +125,8 @@ public:
     *ppv = nullptr;
     return E_NOINTERFACE;
   }
-  HRESULT STDMETHODCALLTYPE GetDevice(IDirect3DDevice9 **pp) noexcept override {
-    if (!pp)
-      return D3DERR_INVALIDCALL;
+  HRESULT STDMETHODCALLTYPE GetDevice(IDirect3DDevice9** pp) noexcept override {
+    if (!pp) return D3DERR_INVALIDCALL;
     if (!device_) {
       *pp = nullptr;
       return D3DERR_INVALIDCALL;
@@ -157,10 +135,8 @@ public:
     *pp = device_;
     return S_OK;
   }
-  HRESULT STDMETHODCALLTYPE GetFunction(void *pData,
-                                        UINT *pSize) noexcept override {
-    if (!pSize)
-      return D3DERR_INVALIDCALL;
+  HRESULT STDMETHODCALLTYPE GetFunction(void* pData, UINT* pSize) noexcept override {
+    if (!pSize) return D3DERR_INVALIDCALL;
     return hr32(dxmt9c_shader_get_bytecode(s_, pData, pSize));
   }
 };
@@ -174,10 +150,9 @@ std::atomic<const void*> g_vertexShaderVtable{nullptr};
 std::atomic<const void*> g_pixelShaderVtable{nullptr};
 }  // namespace
 
-IDirect3DVertexShader9 *CreatePeVertexShader(D9CShader *shader,
-                                             IDirect3DDevice9 *device,
+IDirect3DVertexShader9* CreatePeVertexShader(D9CShader* shader, IDirect3DDevice9* device,
                                              std::uint64_t hash,
-                                             D3D9PeShaderDeclarationContext *recorder) noexcept {
+                                             D3D9PeShaderDeclarationContext* recorder) noexcept {
   auto* impl = peNewNoexcept<D3D9VertexShaderImpl>(shader, device, hash, recorder);
   if (impl && !g_vertexShaderVtable.load(std::memory_order_relaxed)) {
     g_vertexShaderVtable.store(
@@ -187,10 +162,9 @@ IDirect3DVertexShader9 *CreatePeVertexShader(D9CShader *shader,
   return impl;
 }
 
-IDirect3DPixelShader9 *CreatePePixelShader(D9CShader *shader,
-                                           IDirect3DDevice9 *device,
+IDirect3DPixelShader9* CreatePePixelShader(D9CShader* shader, IDirect3DDevice9* device,
                                            std::uint64_t hash,
-                                           D3D9PeShaderDeclarationContext *recorder) noexcept {
+                                           D3D9PeShaderDeclarationContext* recorder) noexcept {
   auto* impl = peNewNoexcept<D3D9PixelShaderImpl>(shader, device, hash, recorder);
   if (impl && !g_pixelShaderVtable.load(std::memory_order_relaxed)) {
     g_pixelShaderVtable.store(
@@ -204,15 +178,13 @@ namespace {
 template <typename Impl, typename Interface, typename Validated>
 HRESULT validateShader(Interface* object, const void* expectedOwnerDevice,
                        dxmt9::d3d9::pe::PeConcreteObjectKind kind,
-                       const std::atomic<const void*>& cachedVtable,
-                       Validated* out) noexcept {
+                       const std::atomic<const void*>& cachedVtable, Validated* out) noexcept {
   D3D9PeValidatedObjectWriter::clear(out);
   if (!object) return S_OK;
   const void* vptr = *reinterpret_cast<const void* const*>(object);
   const void* expectedVptr = cachedVtable.load(std::memory_order_acquire);
-  Impl* impl = (vptr && vptr == expectedVptr)
-      ? static_cast<Impl*>(object)
-      : dynamic_cast<Impl*>(object);
+  Impl* impl =
+      (vptr && vptr == expectedVptr) ? static_cast<Impl*>(object) : dynamic_cast<Impl*>(object);
   if (!impl || static_cast<Interface*>(impl) != object) {
     return D3DERR_INVALIDCALL;
   }
@@ -223,30 +195,26 @@ HRESULT validateShader(Interface* object, const void* expectedOwnerDevice,
       .publicIdentity = static_cast<Interface*>(impl),
       .wireIdentity = wire.identity,
   };
-  if (!dxmt9::d3d9::pe::validateConcreteMemberIdentity(
-          identity, kind, expectedOwnerDevice, object)) {
+  if (!dxmt9::d3d9::pe::validateConcreteMemberIdentity(identity, kind, expectedOwnerDevice,
+                                                       object)) {
     return D3DERR_INVALIDCALL;
   }
-  D3D9PeValidatedObjectWriter::assign(
-      out, object, expectedOwnerDevice, impl->raw(), wire, impl->hash(), kind);
+  D3D9PeValidatedObjectWriter::assign(out, object, expectedOwnerDevice, impl->raw(), wire,
+                                      impl->hash(), kind);
   return S_OK;
 }
 }  // namespace
 
-HRESULT D3D9PeValidateVertexShader(
-    IDirect3DVertexShader9* object, const void* expectedOwnerDevice,
-    D3D9PeValidatedVertexShader* out) noexcept {
-  return validateShader<D3D9VertexShaderImpl>(
-      object, expectedOwnerDevice,
-      dxmt9::d3d9::pe::PeConcreteObjectKind::VertexShader,
-      g_vertexShaderVtable, out);
+HRESULT D3D9PeValidateVertexShader(IDirect3DVertexShader9* object, const void* expectedOwnerDevice,
+                                   D3D9PeValidatedVertexShader* out) noexcept {
+  return validateShader<D3D9VertexShaderImpl>(object, expectedOwnerDevice,
+                                              dxmt9::d3d9::pe::PeConcreteObjectKind::VertexShader,
+                                              g_vertexShaderVtable, out);
 }
 
-HRESULT D3D9PeValidatePixelShader(
-    IDirect3DPixelShader9* object, const void* expectedOwnerDevice,
-    D3D9PeValidatedPixelShader* out) noexcept {
-  return validateShader<D3D9PixelShaderImpl>(
-      object, expectedOwnerDevice,
-      dxmt9::d3d9::pe::PeConcreteObjectKind::PixelShader,
-      g_pixelShaderVtable, out);
+HRESULT D3D9PeValidatePixelShader(IDirect3DPixelShader9* object, const void* expectedOwnerDevice,
+                                  D3D9PeValidatedPixelShader* out) noexcept {
+  return validateShader<D3D9PixelShaderImpl>(object, expectedOwnerDevice,
+                                             dxmt9::d3d9::pe::PeConcreteObjectKind::PixelShader,
+                                             g_pixelShaderVtable, out);
 }

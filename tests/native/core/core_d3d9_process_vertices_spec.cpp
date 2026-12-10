@@ -118,13 +118,11 @@ Mat4 worldViewProjection(const Mat4& world, const Mat4& view, const Mat4& proj) 
 //   out[col] = sum_k position[k] * matrix.m[k*4 + col]
 // This is the row-vector v' = v * M product against the row-major Mat4
 // above (same convention pinned by core_d3d9_multiply_transform_spec.cpp).
-std::array<float, 4> transformPoint(const std::array<float, 4>& position,
-                                     const Mat4& matrix) {
+std::array<float, 4> transformPoint(const std::array<float, 4>& position, const Mat4& matrix) {
   std::array<float, 4> out{};
   for (unsigned col = 0; col < 4; ++col) {
     out[col] = position[0] * matrix.m[col] + position[1] * matrix.m[4 + col] +
-                position[2] * matrix.m[8 + col] +
-                position[3] * matrix.m[12 + col];
+               position[2] * matrix.m[8 + col] + position[3] * matrix.m[12 + col];
   }
   return out;
 }
@@ -146,8 +144,8 @@ struct ScreenVertex {
 // the programmable-path `clip` (copied verbatim from the shader's oPos
 // register, see below) -- the viewport map itself does not know or care
 // which path produced `clip`.
-ScreenVertex mapClipToScreen(const std::array<float, 4>& clip,
-                             const Viewport& vp, bool clippingEnabled) {
+ScreenVertex mapClipToScreen(const std::array<float, 4>& clip, const Viewport& vp,
+                             bool clippingEnabled) {
   const float scaleX = static_cast<float>(vp.width) * 0.5f;
   const float scaleY = static_cast<float>(vp.height) * 0.5f;
   const float offsetX = static_cast<float>(vp.x) + scaleX;
@@ -192,9 +190,9 @@ std::array<float, 4> decodeDeclVector(const uint8_t* source, DeclType type) {
     case DeclType::Float3:
     case DeclType::Float4: {
       const unsigned components = type == DeclType::Float1   ? 1
-                                   : type == DeclType::Float2 ? 2
-                                   : type == DeclType::Float3 ? 3
-                                                               : 4;
+                                  : type == DeclType::Float2 ? 2
+                                  : type == DeclType::Float3 ? 3
+                                                             : 4;
       std::memcpy(out.data(), source, components * sizeof(float));
       break;
     }
@@ -208,7 +206,8 @@ std::array<float, 4> decodeDeclVector(const uint8_t* source, DeclType type) {
     case DeclType::Ubyte4n: {
       uint8_t in[4]{};
       std::memcpy(in, source, sizeof(in));
-      for (unsigned c = 0; c < 4u; ++c) out[c] = static_cast<float>(in[c]) / 255.0f;
+      for (unsigned c = 0; c < 4u; ++c)
+        out[c] = static_cast<float>(in[c]) / 255.0f;
       break;
     }
   }
@@ -245,8 +244,7 @@ struct WriteMask {
   bool x = true, y = true, z = true, w = true;
 };
 
-std::array<float, 4> execMov(const std::array<float, 4>& priorDest,
-                             const std::array<float, 4>& src,
+std::array<float, 4> execMov(const std::array<float, 4>& priorDest, const std::array<float, 4>& src,
                              WriteMask mask) {
   std::array<float, 4> out = priorDest;
   if (mask.x) out[0] = src[0];
@@ -256,10 +254,8 @@ std::array<float, 4> execMov(const std::array<float, 4>& priorDest,
   return out;
 }
 
-std::array<float, 4> execAdd(const std::array<float, 4>& priorDest,
-                             const std::array<float, 4>& a,
-                             const std::array<float, 4>& b,
-                             WriteMask mask) {
+std::array<float, 4> execAdd(const std::array<float, 4>& priorDest, const std::array<float, 4>& a,
+                             const std::array<float, 4>& b, WriteMask mask) {
   std::array<float, 4> out = priorDest;
   if (mask.x) out[0] = a[0] + b[0];
   if (mask.y) out[1] = a[1] + b[1];
@@ -488,9 +484,11 @@ void testInterpreterMovIsPureDecodePassthrough() {
   const Mat4 extremeXform = scaleMat(1000.0f, 1000.0f, 1000.0f);
   const std::array<float, 4> fixedFnIdentity = transformPoint(objectSpace, identityXform);
   const std::array<float, 4> fixedFnExtreme = transformPoint(objectSpace, extremeXform);
-  check(std::fabs(fixedFnExtreme[0] - fixedFnIdentity[0]) > 1.0f,
-        "sanity: fixed-function path DOES move under a different WORLD/VIEW/PROJ (contrast fixture)");
-  checkEq(clip, v0, "interpreter's oPos-derived clip is untouched by any transform state (composition rule)");
+  check(
+      std::fabs(fixedFnExtreme[0] - fixedFnIdentity[0]) > 1.0f,
+      "sanity: fixed-function path DOES move under a different WORLD/VIEW/PROJ (contrast fixture)");
+  checkEq(clip, v0,
+          "interpreter's oPos-derived clip is untouched by any transform state (composition rule)");
 
   Viewport vp;
   vp.x = 10;
@@ -500,7 +498,8 @@ void testInterpreterMovIsPureDecodePassthrough() {
   vp.minZ = 0.0f;
   vp.maxZ = 1.0f;
   const ScreenVertex screen = mapClipToScreen(clip, vp, true);
-  checkNear(screen.rhw, 0.25f, 1e-6f, "rhw = 1/clip.w = 1/4 -- unaffected by any WORLD/VIEW/PROJECTION state");
+  checkNear(screen.rhw, 0.25f, 1e-6f,
+            "rhw = 1/clip.w = 1/4 -- unaffected by any WORLD/VIEW/PROJECTION state");
 }
 
 void testInterpreterAddWithPartialWriteMaskLeavesWAtZeroInit() {
@@ -543,7 +542,8 @@ void testInterpreterAddWithPartialWriteMaskLeavesWAtZeroInit() {
   vp.minZ = 0.0f;
   vp.maxZ = 1.0f;
   const ScreenVertex screen = mapClipToScreen(clip, vp, /*clippingEnabled=*/true);
-  checkNear(screen.rhw, 1.0f, 1e-6f, "invW=1 fallback (clip.w==0) reached via the interpreter path");
+  checkNear(screen.rhw, 1.0f, 1e-6f,
+            "invW=1 fallback (clip.w==0) reached via the interpreter path");
   // ndc == clip (invW=1): x = 2.5*320+320 = 1120, y = -3.5*240+240 = -600,
   // z = 0 + 11*1 = 11.
   checkNear(screen.x, 1120.0f, 1e-4f, "screen.x via interpreter clip + viewport map");
@@ -574,8 +574,7 @@ void testDeclDecodeShort2Ubyte4nD3DColor() {
   // each divided by 255 to map [0,255] -> [0,1].
   {
     const uint8_t raw[4] = {0, 128, 255, 64};
-    const std::array<float, 4> decoded =
-        decodeDeclVector(raw, DeclType::Ubyte4n);
+    const std::array<float, 4> decoded = decodeDeclVector(raw, DeclType::Ubyte4n);
     checkNear(decoded[0], 0.0f / 255.0f, 1e-7f, "UBYTE4N 0 -> 0.0");
     checkNear(decoded[1], 128.0f / 255.0f, 1e-7f, "UBYTE4N 128 -> 128/255");
     checkNear(decoded[2], 255.0f / 255.0f, 1e-7f, "UBYTE4N 255 -> 1.0");

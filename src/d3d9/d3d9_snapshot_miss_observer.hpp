@@ -16,8 +16,7 @@ struct SnapshotMissSemanticComparison {
     // Generation churn is a cache/versioning event, not a semantic change by
     // itself. Payload is compared separately so callers can distinguish a
     // generation-only rebuild from a changed uniform value.
-    return !shaderLayoutChanged && !uniformPayloadChanged &&
-           !resourceIdentityChanged;
+    return !shaderLayoutChanged && !uniformPayloadChanged && !resourceIdentityChanged;
   }
 };
 
@@ -27,8 +26,7 @@ struct SnapshotMissUniformGenerations {
   std::uint64_t pixelConstants = 0;
 
   friend constexpr bool operator==(const SnapshotMissUniformGenerations&,
-                                   const SnapshotMissUniformGenerations&) =
-      default;
+                                   const SnapshotMissUniformGenerations&) = default;
 };
 
 // This is deliberately a value-only classifier. It is called only by the
@@ -37,12 +35,9 @@ struct SnapshotMissUniformGenerations {
 // limited to handles and attachment identity available in FlatDrawStateKey.
 inline SnapshotMissSemanticComparison compareSnapshotMissSemantics(
     const core::DrawShaderLayoutContext& previousLayout,
-    const core::DrawShaderLayoutContext& currentLayout,
-    const core::FlatDrawStateKey& previousKey,
-    const core::FlatDrawStateKey& currentKey,
-    SnapshotMissUniformGenerations previousGenerations,
-    SnapshotMissUniformGenerations currentGenerations,
-    std::uint64_t previousUniformPayloadHash,
+    const core::DrawShaderLayoutContext& currentLayout, const core::FlatDrawStateKey& previousKey,
+    const core::FlatDrawStateKey& currentKey, SnapshotMissUniformGenerations previousGenerations,
+    SnapshotMissUniformGenerations currentGenerations, std::uint64_t previousUniformPayloadHash,
     std::uint64_t currentUniformPayloadHash) noexcept {
   const auto resourcesEqual = [&] {
     return previousKey.streamBuffers == currentKey.streamBuffers &&
@@ -57,8 +52,7 @@ inline SnapshotMissSemanticComparison compareSnapshotMissSemantics(
   return {
       .shaderLayoutChanged = previousLayout != currentLayout,
       .uniformGenerationChanged = previousGenerations != currentGenerations,
-      .uniformPayloadChanged =
-          previousUniformPayloadHash != currentUniformPayloadHash,
+      .uniformPayloadChanged = previousUniformPayloadHash != currentUniformPayloadHash,
       .resourceIdentityChanged = !resourcesEqual(),
   };
 }

@@ -22,12 +22,8 @@ using dxmt9::direct_wire::DirectWireSlab;
 using dxmt9::direct_wire::DirectWireSlabPool;
 using dxmt9::direct_wire::ValidatedWireChunk;
 
-bool tryAllocSharedRingAt(std::uint32_t writePos,
-                          std::uint32_t consumerPos,
-                          std::uint32_t capacity,
-                          std::uint32_t allocSize,
-                          std::uint32_t gap,
-                          std::uint32_t& outOffset,
+bool tryAllocSharedRingAt(std::uint32_t writePos, std::uint32_t consumerPos, std::uint32_t capacity,
+                          std::uint32_t allocSize, std::uint32_t gap, std::uint32_t& outOffset,
                           std::uint32_t& outNextWrite) noexcept {
   if (capacity == 0u || allocSize + gap >= capacity) {
     return false;
@@ -94,8 +90,7 @@ int main() {
     while (queue.dequeueNext(item, true)) {
       if (item.fifoOrdinal != expectedOrd++) {
         std::fprintf(stderr, "ORD mismatch got=%llu exp=%llu\n",
-                     (unsigned long long)item.fifoOrdinal,
-                     (unsigned long long)(expectedOrd - 1));
+                     (unsigned long long)item.fifoOrdinal, (unsigned long long)(expectedOrd - 1));
         workerFailed.store(true);
         break;
       }
@@ -108,8 +103,8 @@ int main() {
           }
         }
         if (upload->ringHeader && upload->advanceConsumerOffset < upload->ringCapacity) {
-          __atomic_store_n(&upload->ringHeader->consumerOffset,
-                           upload->advanceConsumerOffset, __ATOMIC_RELEASE);
+          __atomic_store_n(&upload->ringHeader->consumerOffset, upload->advanceConsumerOffset,
+                           __ATOMIC_RELEASE);
         }
         if (!queue.markItemEncoded(item.fifoOrdinal)) {
           std::fprintf(stderr, "markItemEncoded failed for upload\n");
@@ -121,8 +116,7 @@ int main() {
         assert(chunk.slab.size() == kDestSize);
         if (std::memcmp(gpuDest.data(), chunk.slab.data(), kDestSize) != 0) {
           std::fprintf(stderr, "MEMCMP mismatch at draw seq=%llu checked=%u\n",
-                       (unsigned long long)chunk.chunkSeqId,
-                       drawsChecked.load());
+                       (unsigned long long)chunk.chunkSeqId, drawsChecked.load());
           workerFailed.store(true);
           break;
         }
@@ -278,7 +272,6 @@ int main() {
   assert(std::memcmp(gpuDest.data(), modelBuf.data(), kDestSize) == 0);
   assert(__atomic_load_n(&hdr->consumerOffset, __ATOMIC_ACQUIRE) == writePos);
 
-  std::printf("shared_upload_ring_prop_spec: 300 trials, %u draws verified\n",
-              drawsChecked.load());
+  std::printf("shared_upload_ring_prop_spec: 300 trials, %u draws verified\n", drawsChecked.load());
   return 0;
 }

@@ -8,15 +8,14 @@
 
 using namespace dxmt9::d3d9::pe;
 
-template<typename T>
+template <typename T>
 concept HasPublicWriter = requires(T& value) { value.writer(); };
 
-template<typename T>
+template <typename T>
 concept HasPublicMaintenance = requires(T& value) { value.maintenance(); };
 
-template<typename Callback>
-concept PeTransitionCallback = requires(PeHotStateShadow& shadow,
-                                        Callback&& callback) {
+template <typename Callback>
+concept PeTransitionCallback = requires(PeHotStateShadow& shadow, Callback&& callback) {
   shadow.transition().bindDepthStencil(std::forward<Callback>(callback));
 };
 
@@ -34,28 +33,21 @@ static_assert(requires(PeHotStateShadow& shadow, RenderStateSlot slot) {
 });
 static_assert(sizeof(PeHotStateShadow::Transition) == sizeof(void*));
 static_assert(sizeof(PeHotStateShadow::Consumer) == sizeof(void*));
-static_assert(sizeof(PeHotStateShadow::ConditionalPendingConsumer) ==
-              sizeof(void*) * 2u);
+static_assert(sizeof(PeHotStateShadow::ConditionalPendingConsumer) == sizeof(void*) * 2u);
 static_assert(sizeof(PeHotStateShadow) == 23344u);
 
-using ValidatedSurfaceObject = D3D9PeValidatedObject<
-    IDirect3DSurface9, D9CSurface, dxmt9::d3d9::pe::SurfaceRef>;
+using ValidatedSurfaceObject =
+    D3D9PeValidatedObject<IDirect3DSurface9, D9CSurface, dxmt9::d3d9::pe::SurfaceRef>;
 static_assert(!std::is_aggregate_v<ValidatedSurfaceObject>);
 static_assert(!std::is_constructible_v<ValidatedSurfaceObject>);
-template<typename Writer, typename Output>
-concept HasValidatorWriter = requires(Output* output) {
-  Writer::clear(output);
-};
-static_assert(!HasValidatorWriter<D3D9PeValidatedObjectWriter,
-                                  D3D9PeValidatedSurface>);
-template<typename T>
-concept HasRawSurfaceFactory = requires(T* raw) {
-  StateBlockComRefFactory<StateBlockRenderTargetTag>::fromValidated(raw);
-};
-template<typename T>
-concept HasRawBufferFactory = requires(T* raw) {
-  StateBlockBufferRefFactory::fromValidated(raw);
-};
+template <typename Writer, typename Output>
+concept HasValidatorWriter = requires(Output* output) { Writer::clear(output); };
+static_assert(!HasValidatorWriter<D3D9PeValidatedObjectWriter, D3D9PeValidatedSurface>);
+template <typename T>
+concept HasRawSurfaceFactory =
+    requires(T* raw) { StateBlockComRefFactory<StateBlockRenderTargetTag>::fromValidated(raw); };
+template <typename T>
+concept HasRawBufferFactory = requires(T* raw) { StateBlockBufferRefFactory::fromValidated(raw); };
 static_assert(!HasRawSurfaceFactory<IDirect3DSurface9>);
 static_assert(!HasRawBufferFactory<IDirect3DVertexBuffer9>);
 static_assert(requires(D3D9PeValidatedSurface& output) {

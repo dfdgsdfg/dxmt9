@@ -67,8 +67,7 @@ int main() {
       std::array<std::uint64_t, 4> t{0x100u + i, 0x200u, 0x300u, 0x400u};
       const auto h = DirectArgbufTableCache::computeHash(t.data(), 4u);
       std::uint64_t outH = 0u, outOff = 0u;
-      require(cache.lookup(t.data(), 4u, h, outH, outOff),
-              "recent 16 entries must remain cached");
+      require(cache.lookup(t.data(), 4u, h, outH, outOff), "recent 16 entries must remain cached");
       require(outH == 100u + i && outOff == i * 32u,
               "cached handle/offset mismatch after eviction");
     }
@@ -76,8 +75,7 @@ int main() {
       std::array<std::uint64_t, 4> t{0x100u + i, 0x200u, 0x300u, 0x400u};
       const auto h = DirectArgbufTableCache::computeHash(t.data(), 4u);
       std::uint64_t outH = 0u, outOff = 0u;
-      require(!cache.lookup(t.data(), 4u, h, outH, outOff),
-              "oldest 4 entries must be evicted");
+      require(!cache.lookup(t.data(), 4u, h, outH, outOff), "oldest 4 entries must be evicted");
     }
   }
 
@@ -139,7 +137,7 @@ int main() {
   }
 
   require(hits > 0u && misses > 0u, "randomized property test must cover both hits and misses");
-  std::printf("direct_argbuf_cache_prop_spec: 350 trials passed (hits=%u, misses=%u)\n",
-              hits, misses);
+  std::printf("direct_argbuf_cache_prop_spec: 350 trials passed (hits=%u, misses=%u)\n", hits,
+              misses);
   return 0;
 }

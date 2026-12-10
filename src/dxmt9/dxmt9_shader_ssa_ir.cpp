@@ -59,24 +59,26 @@ bool isValidValueType(ValueType t) noexcept {
   return t.lanes >= 1u && t.lanes <= 4u;
 }
 
-InputSemantic classifyInputSemantic(D3DShaderStage stage,
-                                      D3DRegisterKind kind,
-                                      u32 regIndex,
-                                      u32 usage,
-                                      u32 usageIndex,
-                                      bool hasDcl) {
+InputSemantic classifyInputSemantic(D3DShaderStage stage, D3DRegisterKind kind, u32 regIndex,
+                                    u32 usage, u32 usageIndex, bool hasDcl) {
   if (kind == D3DRegisterKind::MiscType) {
     return (regIndex == 0u) ? InputSemantic::VPos : InputSemantic::VFace;
   }
   if (stage == D3DShaderStage::Pixel) {
     if (hasDcl) {
       switch (usage) {
-        case kD3DDeclUsageColor: return InputSemantic::Color;
-        case kD3DDeclUsageTexcoord: return InputSemantic::Texcoord;
-        case kD3DDeclUsageFog: return InputSemantic::Fog;
-        case kD3DDeclUsagePSize: return InputSemantic::PointSize;
-        case kD3DDeclUsagePosition: return InputSemantic::VPos;
-        default: return InputSemantic::Other;
+        case kD3DDeclUsageColor:
+          return InputSemantic::Color;
+        case kD3DDeclUsageTexcoord:
+          return InputSemantic::Texcoord;
+        case kD3DDeclUsageFog:
+          return InputSemantic::Fog;
+        case kD3DDeclUsagePSize:
+          return InputSemantic::PointSize;
+        case kD3DDeclUsagePosition:
+          return InputSemantic::VPos;
+        default:
+          return InputSemantic::Other;
       }
     }
     if (kind == D3DRegisterKind::Input) {
@@ -92,12 +94,18 @@ InputSemantic classifyInputSemantic(D3DShaderStage stage,
       case kD3DDeclUsagePosition:
       case kD3DDeclUsagePositionT:
         return InputSemantic::Position;
-      case kD3DDeclUsageNormal: return InputSemantic::Normal;
-      case kD3DDeclUsageColor: return InputSemantic::Color;
-      case kD3DDeclUsageTexcoord: return InputSemantic::Texcoord;
-      case kD3DDeclUsageFog: return InputSemantic::Fog;
-      case kD3DDeclUsagePSize: return InputSemantic::PointSize;
-      default: return InputSemantic::Other;
+      case kD3DDeclUsageNormal:
+        return InputSemantic::Normal;
+      case kD3DDeclUsageColor:
+        return InputSemantic::Color;
+      case kD3DDeclUsageTexcoord:
+        return InputSemantic::Texcoord;
+      case kD3DDeclUsageFog:
+        return InputSemantic::Fog;
+      case kD3DDeclUsagePSize:
+        return InputSemantic::PointSize;
+      default:
+        return InputSemantic::Other;
     }
   }
   (void)usageIndex;
@@ -106,24 +114,25 @@ InputSemantic classifyInputSemantic(D3DShaderStage stage,
 
 std::vector<u32> collectSuccessors(const BasicBlock& bb) {
   return std::visit(Overloaded{
-      [](const Return&) -> std::vector<u32> { return {}; },
-      [](const Branch& br) -> std::vector<u32> {
-        if (!br.target.valid()) {
-          return {};
-        }
-        return {br.target.id};
-      },
-      [](const CondBranch& cbr) -> std::vector<u32> {
-        std::vector<u32> out;
-        if (cbr.thenBlock.valid()) {
-          out.push_back(cbr.thenBlock.id);
-        }
-        if (cbr.elseBlock.valid() && cbr.elseBlock != cbr.thenBlock) {
-          out.push_back(cbr.elseBlock.id);
-        }
-        return out;
-      },
-  }, bb.terminator);
+                        [](const Return&) -> std::vector<u32> { return {}; },
+                        [](const Branch& br) -> std::vector<u32> {
+                          if (!br.target.valid()) {
+                            return {};
+                          }
+                          return {br.target.id};
+                        },
+                        [](const CondBranch& cbr) -> std::vector<u32> {
+                          std::vector<u32> out;
+                          if (cbr.thenBlock.valid()) {
+                            out.push_back(cbr.thenBlock.id);
+                          }
+                          if (cbr.elseBlock.valid() && cbr.elseBlock != cbr.thenBlock) {
+                            out.push_back(cbr.elseBlock.id);
+                          }
+                          return out;
+                        },
+                    },
+                    bb.terminator);
 }
 
 std::string formatFloatLiteral(float v) {
@@ -148,43 +157,68 @@ const char* scalarTypeMslName(ScalarType s, u8 lanes) {
   switch (s) {
     case ScalarType::Bool:
       switch (lanes) {
-        case 1: return "bool";
-        case 2: return "bool2";
-        case 3: return "bool3";
-        case 4: return "bool4";
-        default: return "bool";
+        case 1:
+          return "bool";
+        case 2:
+          return "bool2";
+        case 3:
+          return "bool3";
+        case 4:
+          return "bool4";
+        default:
+          return "bool";
       }
     case ScalarType::Int32:
       switch (lanes) {
-        case 1: return "int";
-        case 2: return "int2";
-        case 3: return "int3";
-        case 4: return "int4";
-        default: return "int";
+        case 1:
+          return "int";
+        case 2:
+          return "int2";
+        case 3:
+          return "int3";
+        case 4:
+          return "int4";
+        default:
+          return "int";
       }
     case ScalarType::UInt32:
       switch (lanes) {
-        case 1: return "uint";
-        case 2: return "uint2";
-        case 3: return "uint3";
-        case 4: return "uint4";
-        default: return "uint";
+        case 1:
+          return "uint";
+        case 2:
+          return "uint2";
+        case 3:
+          return "uint3";
+        case 4:
+          return "uint4";
+        default:
+          return "uint";
       }
     case ScalarType::Float16:
       switch (lanes) {
-        case 1: return "half";
-        case 2: return "half2";
-        case 3: return "half3";
-        case 4: return "half4";
-        default: return "half";
+        case 1:
+          return "half";
+        case 2:
+          return "half2";
+        case 3:
+          return "half3";
+        case 4:
+          return "half4";
+        default:
+          return "half";
       }
     case ScalarType::Float32:
       switch (lanes) {
-        case 1: return "float";
-        case 2: return "float2";
-        case 3: return "float3";
-        case 4: return "float4";
-        default: return "float";
+        case 1:
+          return "float";
+        case 2:
+          return "float2";
+        case 3:
+          return "float3";
+        case 4:
+          return "float4";
+        default:
+          return "float";
       }
     case ScalarType::Void:
     default:
@@ -261,9 +295,7 @@ struct SsaBuilder {
     activeTerminated = false;
   }
 
-  ValueId emitValue(ValueType ty,
-                    InstPayload payload,
-                    PrecisionHint hint = PrecisionHint::Full) {
+  ValueId emitValue(ValueType ty, InstPayload payload, PrecisionHint hint = PrecisionHint::Full) {
     const u32 idx = static_cast<u32>(mod.instructions.size());
     ValueId res = ty.isVoid() ? ValueId{} : ValueId{idx};
     IrInstruction inst;
@@ -301,21 +333,15 @@ struct SsaBuilder {
     (void)emitValue(ValueType::voidTy(), std::move(payload), PrecisionHint::Full);
   }
 
-  ValueId constFloat(float v) {
-    return emitValue(ValueType::f32Ty(1u), ConstFloat{v});
-  }
+  ValueId constFloat(float v) { return emitValue(ValueType::f32Ty(1u), ConstFloat{v}); }
 
   ValueId constFloat4(float x, float y, float z, float w) {
     return emitValue(ValueType::f32Ty(4u), ConstFloat4{{x, y, z, w}});
   }
 
-  ValueId constInt(i32 v) {
-    return emitValue(ValueType::i32Ty(1u), ConstInt{v});
-  }
+  ValueId constInt(i32 v) { return emitValue(ValueType::i32Ty(1u), ConstInt{v}); }
 
-  ValueId constBool(bool v) {
-    return emitValue(ValueType::boolTy(1u), ConstBool{v});
-  }
+  ValueId constBool(bool v) { return emitValue(ValueType::boolTy(1u), ConstBool{v}); }
 
   ValueId splat4(ValueId scalar) {
     const auto* inst = mod.getInst(scalar);
@@ -325,12 +351,8 @@ struct SsaBuilder {
     return emitValue(ValueType::f32Ty(4u), ConstructVec{{scalar, scalar, scalar, scalar}, 4u});
   }
 
-  InputId ensureInput(u32 regIndex,
-                      D3DRegisterKind kind,
-                      InputSemantic sem,
-                      u32 usage,
-                      u32 usageIndex,
-                      bool centroid) {
+  InputId ensureInput(u32 regIndex, D3DRegisterKind kind, InputSemantic sem, u32 usage,
+                      u32 usageIndex, bool centroid) {
     const u32 key = (static_cast<u32>(kind) << 16) | (regIndex & 0xffffu);
     auto it = inputByReg.find(key);
     if (it != inputByReg.end()) {
@@ -340,8 +362,8 @@ struct SsaBuilder {
     u32 loc = regIndex;
     auto isInputLocUsed = [&](u32 candidate) {
       for (const auto& existing : mod.inputs) {
-        if (mod.stage == D3DShaderStage::Pixel &&
-            (existing.semantic == InputSemantic::VPos || existing.semantic == InputSemantic::VFace)) {
+        if (mod.stage == D3DShaderStage::Pixel && (existing.semantic == InputSemantic::VPos ||
+                                                   existing.semantic == InputSemantic::VFace)) {
           continue;
         }
         if (existing.locationIndex == candidate) {
@@ -365,8 +387,8 @@ struct SsaBuilder {
         loc = 20u + usageIndex;
       }
     }
-    if (mod.stage == D3DShaderStage::Pixel &&
-        sem != InputSemantic::VPos && sem != InputSemantic::VFace) {
+    if (mod.stage == D3DShaderStage::Pixel && sem != InputSemantic::VPos &&
+        sem != InputSemantic::VFace) {
       if (isInputLocUsed(loc)) {
         loc = std::max(loc + 1u, 20u);
         while (isInputLocUsed(loc)) {
@@ -388,10 +410,7 @@ struct SsaBuilder {
     return id;
   }
 
-  OutputId ensureOutput(D3DRegisterKind kind,
-                        u32 regIndex,
-                        OutputSemantic sem,
-                        u32 usage,
+  OutputId ensureOutput(D3DRegisterKind kind, u32 regIndex, OutputSemantic sem, u32 usage,
                         u32 usageIndex) {
     RegKey rk{kind, regIndex};
     auto it = outputByReg.find(rk);
@@ -413,15 +432,27 @@ struct SsaBuilder {
     };
     if (mod.stage == D3DShaderStage::Vertex) {
       switch (sem) {
-        case OutputSemantic::Position: loc = 0u; break;
-        case OutputSemantic::Color: loc = 0u; break;
-        case OutputSemantic::SecondaryColor: loc = 1u; break;
+        case OutputSemantic::Position:
+          loc = 0u;
+          break;
+        case OutputSemantic::Color:
+          loc = 0u;
+          break;
+        case OutputSemantic::SecondaryColor:
+          loc = 1u;
+          break;
         case OutputSemantic::Texcoord:
           loc = (usageIndex < 8u) ? (2u + usageIndex) : (12u + (usageIndex - 8u));
           break;
-        case OutputSemantic::Fog: loc = 10u; break;
-        case OutputSemantic::PointSize: loc = 11u; break;
-        default: loc = 20u + usageIndex; break;
+        case OutputSemantic::Fog:
+          loc = 10u;
+          break;
+        case OutputSemantic::PointSize:
+          loc = 11u;
+          break;
+        default:
+          loc = 20u + usageIndex;
+          break;
       }
       if (sem != OutputSemantic::Position && isOutputLocUsed(loc)) {
         loc = std::max(loc + 1u, 20u);
@@ -511,9 +542,9 @@ struct SsaBuilder {
     }
     if (mod.stage == D3DShaderStage::Pixel && mod.major == 1u &&
         rk.kind == D3DRegisterKind::TexCoordOut) {
-      const InputId inId = ensureInput(
-          rk.index, D3DRegisterKind::TexCoordOut, InputSemantic::Texcoord,
-          kD3DDeclUsageTexcoord, rk.index, false);
+      const InputId inId =
+          ensureInput(rk.index, D3DRegisterKind::TexCoordOut, InputSemantic::Texcoord,
+                      kD3DDeclUsageTexcoord, rk.index, false);
       return emitValue(ValueType::f32Ty(4u), LoadInput{inId});
     }
     return constFloat4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -572,8 +603,7 @@ struct SsaBuilder {
     currentRegs = std::move(merged);
   }
 
-  ValueId readRegister(const D3DRegisterRef& reg,
-                       std::optional<ValueId> relAddr) {
+  ValueId readRegister(const D3DRegisterRef& reg, std::optional<ValueId> relAddr) {
     if (relAddr.has_value()) {
       if (reg.kind == D3DRegisterKind::ConstFloat) {
         mod.hasRelativeConstReads = true;
@@ -581,7 +611,8 @@ struct SsaBuilder {
       }
       if (auto sIt = scratchMap.find({reg.kind, 0u}); sIt != scratchMap.end()) {
         ValueId baseIdx = constInt(static_cast<i32>(reg.index));
-        ValueId effIdx = emitValue(ValueType::i32Ty(1u), BinaryOp{BinaryKind::Add, baseIdx, *relAddr});
+        ValueId effIdx =
+            emitValue(ValueType::i32Ty(1u), BinaryOp{BinaryKind::Add, baseIdx, *relAddr});
         return emitValue(ValueType::f32Ty(4u), LoadScratch{sIt->second, effIdx});
       }
       mod.hasUnsupportedLowering = true;
@@ -618,14 +649,14 @@ struct SsaBuilder {
         return constFloat4(bvLiteral, bvLiteral, bvLiteral, bvLiteral);
       }
       ValueId bv = emitValue(ValueType::boolTy(1u), LoadConstBool{reg.index});
-      ValueId f1 = emitValue(ValueType::f32Ty(1u),
-                             TernaryOp{TernaryKind::Select, bv, constFloat(1.0f), constFloat(0.0f)});
+      ValueId f1 = emitValue(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, bv,
+                                                             constFloat(1.0f), constFloat(0.0f)});
       return splat4(f1);
     }
     if (reg.kind == D3DRegisterKind::Predicate) {
       ValueId pb = readPredBool(reg.index);
-      ValueId f1 = emitValue(ValueType::f32Ty(1u),
-                             TernaryOp{TernaryKind::Select, pb, constFloat(1.0f), constFloat(0.0f)});
+      ValueId f1 = emitValue(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, pb,
+                                                             constFloat(1.0f), constFloat(0.0f)});
       return splat4(f1);
     }
     if (reg.kind == D3DRegisterKind::Loop) {
@@ -638,7 +669,8 @@ struct SsaBuilder {
       if (auto it = currentRegs.find(tk); it != currentRegs.end()) {
         return it->second;
       }
-      const InputSemantic sem = classifyInputSemantic(mod.stage, reg.kind, reg.index, 0u, reg.index, false);
+      const InputSemantic sem =
+          classifyInputSemantic(mod.stage, reg.kind, reg.index, 0u, reg.index, false);
       InputId inId = ensureInput(reg.index, reg.kind, sem, 0u, reg.index, false);
       ValueId loaded = emitValue(ValueType::f32Ty(4u), LoadInput{inId});
       if (mod.major == 1u) {
@@ -647,7 +679,8 @@ struct SsaBuilder {
       return loaded;
     }
     if (reg.kind == D3DRegisterKind::Input || reg.kind == D3DRegisterKind::MiscType) {
-      const InputSemantic sem = classifyInputSemantic(mod.stage, reg.kind, reg.index, 0u, reg.index, false);
+      const InputSemantic sem =
+          classifyInputSemantic(mod.stage, reg.kind, reg.index, 0u, reg.index, false);
       InputId inId = ensureInput(reg.index, reg.kind, sem, 0u, reg.index, false);
       return emitValue(ValueType::f32Ty(4u), LoadInput{inId});
     }
@@ -675,11 +708,8 @@ struct SsaBuilder {
     return emitValue(ValueType::i32Ty(1u), ExtractLane{iv, static_cast<u8>(lane & 3u)});
   }
 
-  void writeRegister(const D3DRegisterRef& reg,
-                     std::optional<ValueId> relAddr,
-                     ValueId val,
-                     u8 writeMask,
-                     PrecisionHint hint) {
+  void writeRegister(const D3DRegisterRef& reg, std::optional<ValueId> relAddr, ValueId val,
+                     u8 writeMask, PrecisionHint hint) {
     if (writeMask == 0u) {
       return;
     }
@@ -696,7 +726,8 @@ struct SsaBuilder {
       auto prevIt = currentRegs.find(rk);
       ValueId merged = rounded;
       if (writeMask != 0xfu) {
-        ValueId base = (prevIt != currentRegs.end()) ? prevIt->second : constFloat4(0.0f, 0.0f, 0.0f, 0.0f);
+        ValueId base =
+            (prevIt != currentRegs.end()) ? prevIt->second : constFloat4(0.0f, 0.0f, 0.0f, 0.0f);
         merged = emitValue(ValueType::f32Ty(4u), WriteMaskMerge{base, rounded, writeMask}, hint);
       }
       currentRegs[rk] = merged;
@@ -705,7 +736,8 @@ struct SsaBuilder {
     if (relAddr.has_value()) {
       if (auto sIt = scratchMap.find({reg.kind, 0u}); sIt != scratchMap.end()) {
         ValueId baseIdx = constInt(static_cast<i32>(reg.index));
-        ValueId effIdx = emitValue(ValueType::i32Ty(1u), BinaryOp{BinaryKind::Add, baseIdx, *relAddr});
+        ValueId effIdx =
+            emitValue(ValueType::i32Ty(1u), BinaryOp{BinaryKind::Add, baseIdx, *relAddr});
         emitVoid(StoreScratch{sIt->second, effIdx, val, writeMask});
         return;
       }
@@ -734,7 +766,8 @@ struct SsaBuilder {
                      kD3DDeclUsageColor, reg.index);
       } else if (reg.kind == D3DRegisterKind::TexCoordOut) {
         if (outputByReg.find({reg.kind, reg.index}) == outputByReg.end()) {
-          ensureOutput(reg.kind, reg.index, OutputSemantic::Texcoord, kD3DDeclUsageTexcoord, reg.index);
+          ensureOutput(reg.kind, reg.index, OutputSemantic::Texcoord, kD3DDeclUsageTexcoord,
+                       reg.index);
         }
       } else if (reg.kind == D3DRegisterKind::DepthOut) {
         mod.hasUnsupportedLowering = true;
@@ -777,34 +810,52 @@ struct SsaBuilder {
     }
     const auto relSwz = decodeSwizzle(relTok);
     ValueId relVec = readRegister(relReg, std::nullopt);
-    ValueId relLane = emitValue(ValueType::f32Ty(1u), ExtractLane{relVec, static_cast<u8>(relSwz[0] & 3u)});
+    ValueId relLane =
+        emitValue(ValueType::f32Ty(1u), ExtractLane{relVec, static_cast<u8>(relSwz[0] & 3u)});
     return emitValue(ValueType::i32Ty(1u), UnaryOp{UnaryKind::FloatToInt, relLane});
   }
 
   ValueId applySrcMod(ValueId val, u32 modCode, PrecisionHint hint) {
     switch (modCode) {
-      case 0u: return val;
-      case 1u: return emitValue(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Neg, val}, hint);
-      case 2u: return emitValue(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, val, constFloat4(0.5f, 0.5f, 0.5f, 0.5f)}, hint);
+      case 0u:
+        return val;
+      case 1u:
+        return emitValue(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Neg, val}, hint);
+      case 2u:
+        return emitValue(ValueType::f32Ty(4u),
+                         BinaryOp{BinaryKind::Sub, val, constFloat4(0.5f, 0.5f, 0.5f, 0.5f)}, hint);
       case 3u: {
-        ValueId b = emitValue(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, val, constFloat4(0.5f, 0.5f, 0.5f, 0.5f)}, hint);
+        ValueId b =
+            emitValue(ValueType::f32Ty(4u),
+                      BinaryOp{BinaryKind::Sub, val, constFloat4(0.5f, 0.5f, 0.5f, 0.5f)}, hint);
         return emitValue(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Neg, b}, hint);
       }
       case 4u: {
-        ValueId s = emitValue(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, val, constFloat4(2.0f, 2.0f, 2.0f, 2.0f)}, hint);
-        return emitValue(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, s, constFloat4(1.0f, 1.0f, 1.0f, 1.0f)}, hint);
+        ValueId s =
+            emitValue(ValueType::f32Ty(4u),
+                      BinaryOp{BinaryKind::Mul, val, constFloat4(2.0f, 2.0f, 2.0f, 2.0f)}, hint);
+        return emitValue(ValueType::f32Ty(4u),
+                         BinaryOp{BinaryKind::Sub, s, constFloat4(1.0f, 1.0f, 1.0f, 1.0f)}, hint);
       }
       case 5u: {
-        ValueId s = emitValue(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, val, constFloat4(2.0f, 2.0f, 2.0f, 2.0f)}, hint);
-        ValueId b = emitValue(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, s, constFloat4(1.0f, 1.0f, 1.0f, 1.0f)}, hint);
+        ValueId s =
+            emitValue(ValueType::f32Ty(4u),
+                      BinaryOp{BinaryKind::Mul, val, constFloat4(2.0f, 2.0f, 2.0f, 2.0f)}, hint);
+        ValueId b =
+            emitValue(ValueType::f32Ty(4u),
+                      BinaryOp{BinaryKind::Sub, s, constFloat4(1.0f, 1.0f, 1.0f, 1.0f)}, hint);
         return emitValue(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Neg, b}, hint);
       }
       case 6u:
-        return emitValue(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, constFloat4(1.0f, 1.0f, 1.0f, 1.0f), val}, hint);
+        return emitValue(ValueType::f32Ty(4u),
+                         BinaryOp{BinaryKind::Sub, constFloat4(1.0f, 1.0f, 1.0f, 1.0f), val}, hint);
       case 7u:
-        return emitValue(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, val, constFloat4(2.0f, 2.0f, 2.0f, 2.0f)}, hint);
+        return emitValue(ValueType::f32Ty(4u),
+                         BinaryOp{BinaryKind::Mul, val, constFloat4(2.0f, 2.0f, 2.0f, 2.0f)}, hint);
       case 8u: {
-        ValueId s = emitValue(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, val, constFloat4(2.0f, 2.0f, 2.0f, 2.0f)}, hint);
+        ValueId s =
+            emitValue(ValueType::f32Ty(4u),
+                      BinaryOp{BinaryKind::Mul, val, constFloat4(2.0f, 2.0f, 2.0f, 2.0f)}, hint);
         return emitValue(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Neg, s}, hint);
       }
       case 9u: {
@@ -829,7 +880,8 @@ struct SsaBuilder {
         ValueId zero4 = constFloat4(0.0f, 0.0f, 0.0f, 0.0f);
         ValueId one4 = constFloat4(1.0f, 1.0f, 1.0f, 1.0f);
         ValueId ne = emitValue(ValueType::boolTy(4u), BinaryOp{BinaryKind::Ne, val, zero4}, hint);
-        return emitValue(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Select, ne, zero4, one4}, hint);
+        return emitValue(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Select, ne, zero4, one4},
+                         hint);
       }
       default:
         mod.hasUnsupportedLowering = true;
@@ -838,9 +890,7 @@ struct SsaBuilder {
     }
   }
 
-  ValueId readSrc(const D3DDecodedInstruction& inst,
-                  size_t opIdx,
-                  PrecisionHint hint,
+  ValueId readSrc(const D3DDecodedInstruction& inst, size_t opIdx, PrecisionHint hint,
                   bool clampSm1Constants = true) {
     if (opIdx >= inst.operands.size()) {
       mod.hasUnsupportedLowering = true;
@@ -856,24 +906,20 @@ struct SsaBuilder {
     if (clampSm1Constants && mod.stage == D3DShaderStage::Pixel && mod.major == 1u &&
         reg.kind == D3DRegisterKind::ConstFloat) {
       raw = emitValue(ValueType::f32Ty(4u),
-                      BinaryOp{BinaryKind::Min, raw, constFloat4(1.0f, 1.0f, 1.0f, 1.0f)},
-                      hint);
-      raw = emitValue(ValueType::f32Ty(4u),
-                      BinaryOp{BinaryKind::Max, raw, constFloat4(-1.0f, -1.0f, -1.0f, -1.0f)},
-                      hint);
+                      BinaryOp{BinaryKind::Min, raw, constFloat4(1.0f, 1.0f, 1.0f, 1.0f)}, hint);
+      raw =
+          emitValue(ValueType::f32Ty(4u),
+                    BinaryOp{BinaryKind::Max, raw, constFloat4(-1.0f, -1.0f, -1.0f, -1.0f)}, hint);
     }
     ValueId swizzled = raw;
     if (swz[0] != 0u || swz[1] != 1u || swz[2] != 2u || swz[3] != 3u) {
-      swizzled = emitValue(ValueType::f32Ty(4u),
-                           Swizzle{raw, {swz[0], swz[1], swz[2], swz[3]}, 4u},
-                           hint);
+      swizzled =
+          emitValue(ValueType::f32Ty(4u), Swizzle{raw, {swz[0], swz[1], swz[2], swz[3]}, 4u}, hint);
     }
     return applySrcMod(swizzled, srcMod, hint);
   }
 
-  ValueId readSrcScalar(const D3DDecodedInstruction& inst,
-                        size_t opIdx,
-                        PrecisionHint hint,
+  ValueId readSrcScalar(const D3DDecodedInstruction& inst, size_t opIdx, PrecisionHint hint,
                         bool clampSm1Constants = true) {
     ValueId v = readSrc(inst, opIdx, hint, clampSm1Constants);
     return emitValue(ValueType::f32Ty(1u), ExtractLane{v, 0u}, hint);
@@ -896,20 +942,25 @@ struct RegionResult {
   std::vector<StructuredNode> nodes;
 };
 
-RegionResult lowerRange(SsaBuilder& b,
-                        const SpirvModule& decoded,
-                        LowerCursor& cur,
+RegionResult lowerRange(SsaBuilder& b, const SpirvModule& decoded, LowerCursor& cur,
                         RegionStop stop);
 
 BinaryKind compareOpFromControls(u32 controls) noexcept {
   switch (controls & 0xfu) {
-    case 1: return BinaryKind::Gt;
-    case 2: return BinaryKind::Eq;
-    case 3: return BinaryKind::Ge;
-    case 4: return BinaryKind::Lt;
-    case 5: return BinaryKind::Ne;
-    case 6: return BinaryKind::Le;
-    default: return BinaryKind::Eq;
+    case 1:
+      return BinaryKind::Gt;
+    case 2:
+      return BinaryKind::Eq;
+    case 3:
+      return BinaryKind::Ge;
+    case 4:
+      return BinaryKind::Lt;
+    case 5:
+      return BinaryKind::Ne;
+    case 6:
+      return BinaryKind::Le;
+    default:
+      return BinaryKind::Eq;
   }
 }
 
@@ -941,8 +992,7 @@ bool ssaOpcodeWritesFirstOperand(u32 op) noexcept {
   }
 }
 
-void lowerSingleInstruction(SsaBuilder& b,
-                            const SpirvModule& decoded,
+void lowerSingleInstruction(SsaBuilder& b, const SpirvModule& decoded,
                             const D3DDecodedInstruction& inst) {
   const u32 op = inst.opcode;
   const bool hasDst = ssaOpcodeWritesFirstOperand(op) && !inst.operands.empty();
@@ -966,24 +1016,36 @@ void lowerSingleInstruction(SsaBuilder& b,
       const u32 shiftCode = (dstToken >> 24) & 0xfu;
       float scale = 1.0f;
       switch (shiftCode) {
-        case 1u: scale = 2.0f; break;
-        case 2u: scale = 4.0f; break;
-        case 3u: scale = 8.0f; break;
-        case 13u: scale = 0.125f; break;
-        case 14u: scale = 0.25f; break;
-        case 15u: scale = 0.5f; break;
-        default: break;
+        case 1u:
+          scale = 2.0f;
+          break;
+        case 2u:
+          scale = 4.0f;
+          break;
+        case 3u:
+          scale = 8.0f;
+          break;
+        case 13u:
+          scale = 0.125f;
+          break;
+        case 14u:
+          scale = 0.25f;
+          break;
+        case 15u:
+          scale = 0.5f;
+          break;
+        default:
+          break;
       }
       if (scale != 1.0f) {
         shiftedVal = b.emitValue(
             ValueType::f32Ty(4u),
-            BinaryOp{BinaryKind::Mul, shiftedVal, b.constFloat4(scale, scale, scale, scale)},
-            hint);
+            BinaryOp{BinaryKind::Mul, shiftedVal, b.constFloat4(scale, scale, scale, scale)}, hint);
       }
     }
-    ValueId finalVal = saturateDst
-                           ? b.emitValue(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Saturate, shiftedVal}, hint)
-                           : shiftedVal;
+    ValueId finalVal = saturateDst ? b.emitValue(ValueType::f32Ty(4u),
+                                                 UnaryOp{UnaryKind::Saturate, shiftedVal}, hint)
+                                   : shiftedVal;
     auto rel = b.evalRelAddr(inst, 0u);
     b.writeRegister(dst, rel, finalVal, mask, hint);
   };
@@ -998,15 +1060,13 @@ void lowerSingleInstruction(SsaBuilder& b,
   };
 
   auto sampleTextureStage = [&](u32 sampIdx, ValueId coord, SampleKind kind,
-                                std::optional<ValueId> biasOrLod,
-                                std::optional<ValueId> ddx,
+                                std::optional<ValueId> biasOrLod, std::optional<ValueId> ddx,
                                 std::optional<ValueId> ddy) -> ValueId {
     const auto texType = sampIdx < decoded.samplerTextureTypes.size()
                              ? decoded.samplerTextureTypes[sampIdx]
                              : core::TextureType::TwoD;
     SamplerId sampId = b.ensureSampler(sampIdx, texType);
-    return b.emitValue(ValueType::f32Ty(4u),
-                       SampleTex{sampId, kind, coord, biasOrLod, ddx, ddy},
+    return b.emitValue(ValueType::f32Ty(4u), SampleTex{sampId, kind, coord, biasOrLod, ddx, ddy},
                        hint);
   };
 
@@ -1017,7 +1077,8 @@ void lowerSingleInstruction(SsaBuilder& b,
                            static_cast<u16>(stage)},
         hint);
     ValueId half2 = b.constFloat4(0.5f, 0.5f, 0.0f, 0.0f);
-    ValueId bumpCentered = b.emitValue(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, bump, half2}, hint);
+    ValueId bumpCentered =
+        b.emitValue(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, bump, half2}, hint);
     ValueId bx = b.emitValue(ValueType::f32Ty(1u), ExtractLane{bumpCentered, 0u}, hint);
     ValueId by = b.emitValue(ValueType::f32Ty(1u), ExtractLane{bumpCentered, 1u}, hint);
     ValueId m00 = b.emitValue(ValueType::f32Ty(1u), ExtractLane{mat, 0u}, hint);
@@ -1034,10 +1095,9 @@ void lowerSingleInstruction(SsaBuilder& b,
     ValueId v0 = b.emitValue(ValueType::f32Ty(1u), ExtractLane{base, 1u}, hint);
     ValueId uOut = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, u0, du}, hint);
     ValueId vOut = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Add, v0, dv}, hint);
-    return b.emitValue(
-        ValueType::f32Ty(4u),
-        ConstructVec{{uOut, vOut, b.constFloat(0.0f), b.constFloat(1.0f)}, 4u},
-        hint);
+    return b.emitValue(ValueType::f32Ty(4u),
+                       ConstructVec{{uOut, vOut, b.constFloat(0.0f), b.constFloat(1.0f)}, 4u},
+                       hint);
   };
 
   auto normalizeVec3 = [&](ValueId vec) -> ValueId {
@@ -1058,7 +1118,8 @@ void lowerSingleInstruction(SsaBuilder& b,
     }
     return b.legacyTexmVal;
   };
-  auto updateLegacyTexm = [&](u8 mask, ValueId scalarOrVec, bool scalarBroadcast = true) -> ValueId {
+  auto updateLegacyTexm = [&](u8 mask, ValueId scalarOrVec,
+                              bool scalarBroadcast = true) -> ValueId {
     ValueId base = readLegacyTexm();
     ValueId rhs = scalarBroadcast ? b.splat4(scalarOrVec) : scalarOrVec;
     b.legacyTexmVal = b.emitValue(ValueType::f32Ty(4u), WriteMaskMerge{base, rhs, mask}, hint);
@@ -1067,7 +1128,8 @@ void lowerSingleInstruction(SsaBuilder& b,
 
   auto writeDepthClamped = [&](ValueId depthScalar) {
     b.ensureOutput(D3DRegisterKind::DepthOut, 0u, OutputSemantic::Depth, kD3DDeclUsageDepth, 0u);
-    ValueId sat = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Saturate, depthScalar}, hint);
+    ValueId sat =
+        b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Saturate, depthScalar}, hint);
     b.currentRegs[{D3DRegisterKind::DepthOut, 0u}] = b.splat4(sat);
   };
 
@@ -1088,21 +1150,21 @@ void lowerSingleInstruction(SsaBuilder& b,
       return;
 
     case kD3DSIO_ADD:
-      emitFinalWrite(b.emitValue(ValueType::f32Ty(4u),
-                                 BinaryOp{BinaryKind::Add, b.readSrc(inst, 1u, hint), b.readSrc(inst, 2u, hint)},
-                                 hint));
+      emitFinalWrite(b.emitValue(
+          ValueType::f32Ty(4u),
+          BinaryOp{BinaryKind::Add, b.readSrc(inst, 1u, hint), b.readSrc(inst, 2u, hint)}, hint));
       return;
 
     case kD3DSIO_SUB:
-      emitFinalWrite(b.emitValue(ValueType::f32Ty(4u),
-                                 BinaryOp{BinaryKind::Sub, b.readSrc(inst, 1u, hint), b.readSrc(inst, 2u, hint)},
-                                 hint));
+      emitFinalWrite(b.emitValue(
+          ValueType::f32Ty(4u),
+          BinaryOp{BinaryKind::Sub, b.readSrc(inst, 1u, hint), b.readSrc(inst, 2u, hint)}, hint));
       return;
 
     case kD3DSIO_MUL:
-      emitFinalWrite(b.emitValue(ValueType::f32Ty(4u),
-                                 BinaryOp{BinaryKind::Mul, b.readSrc(inst, 1u, hint), b.readSrc(inst, 2u, hint)},
-                                 hint));
+      emitFinalWrite(b.emitValue(
+          ValueType::f32Ty(4u),
+          BinaryOp{BinaryKind::Mul, b.readSrc(inst, 1u, hint), b.readSrc(inst, 2u, hint)}, hint));
       return;
 
     case kD3DSIO_MAD:
@@ -1113,37 +1175,37 @@ void lowerSingleInstruction(SsaBuilder& b,
       return;
 
     case kD3DSIO_MIN:
-      emitFinalWrite(b.emitValue(ValueType::f32Ty(4u),
-                                 BinaryOp{BinaryKind::Min, b.readSrc(inst, 1u, hint), b.readSrc(inst, 2u, hint)},
-                                 hint));
+      emitFinalWrite(b.emitValue(
+          ValueType::f32Ty(4u),
+          BinaryOp{BinaryKind::Min, b.readSrc(inst, 1u, hint), b.readSrc(inst, 2u, hint)}, hint));
       return;
 
     case kD3DSIO_MAX:
-      emitFinalWrite(b.emitValue(ValueType::f32Ty(4u),
-                                 BinaryOp{BinaryKind::Max, b.readSrc(inst, 1u, hint), b.readSrc(inst, 2u, hint)},
-                                 hint));
+      emitFinalWrite(b.emitValue(
+          ValueType::f32Ty(4u),
+          BinaryOp{BinaryKind::Max, b.readSrc(inst, 1u, hint), b.readSrc(inst, 2u, hint)}, hint));
       return;
 
     case kD3DSIO_SLT:
-      emitFinalWrite(b.emitValue(ValueType::f32Ty(4u),
-                                 BinaryOp{BinaryKind::Slt, b.readSrc(inst, 1u, hint), b.readSrc(inst, 2u, hint)},
-                                 hint));
+      emitFinalWrite(b.emitValue(
+          ValueType::f32Ty(4u),
+          BinaryOp{BinaryKind::Slt, b.readSrc(inst, 1u, hint), b.readSrc(inst, 2u, hint)}, hint));
       return;
 
     case kD3DSIO_SGE:
-      emitFinalWrite(b.emitValue(ValueType::f32Ty(4u),
-                                 BinaryOp{BinaryKind::Sge, b.readSrc(inst, 1u, hint), b.readSrc(inst, 2u, hint)},
-                                 hint));
+      emitFinalWrite(b.emitValue(
+          ValueType::f32Ty(4u),
+          BinaryOp{BinaryKind::Sge, b.readSrc(inst, 1u, hint), b.readSrc(inst, 2u, hint)}, hint));
       return;
 
     case kD3DSIO_RCP:
       emitFinalWrite(b.emitValue(ValueType::f32Ty(4u),
-                                 UnaryOp{UnaryKind::Rcp, b.readSrc(inst, 1u, hint)},
-                                 hint));
+                                 UnaryOp{UnaryKind::Rcp, b.readSrc(inst, 1u, hint)}, hint));
       return;
 
     case kD3DSIO_RSQ: {
-      ValueId a = b.emitValue(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Abs, b.readSrc(inst, 1u, hint)}, hint);
+      ValueId a = b.emitValue(ValueType::f32Ty(4u),
+                              UnaryOp{UnaryKind::Abs, b.readSrc(inst, 1u, hint)}, hint);
       emitFinalWrite(b.emitValue(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Rsq, a}, hint));
       return;
     }
@@ -1151,45 +1213,40 @@ void lowerSingleInstruction(SsaBuilder& b,
     case kD3DSIO_EXP:
     case kD3DSIO_EXPP:
       emitFinalWrite(b.emitValue(ValueType::f32Ty(4u),
-                                 UnaryOp{UnaryKind::Exp2, b.readSrc(inst, 1u, hint)},
-                                 hint));
+                                 UnaryOp{UnaryKind::Exp2, b.readSrc(inst, 1u, hint)}, hint));
       return;
 
     case kD3DSIO_LOG:
     case kD3DSIO_LOGP: {
-      ValueId a = b.emitValue(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Abs, b.readSrc(inst, 1u, hint)}, hint);
+      ValueId a = b.emitValue(ValueType::f32Ty(4u),
+                              UnaryOp{UnaryKind::Abs, b.readSrc(inst, 1u, hint)}, hint);
       emitFinalWrite(b.emitValue(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Log2, a}, hint));
       return;
     }
 
     case kD3DSIO_FRC:
       emitFinalWrite(b.emitValue(ValueType::f32Ty(4u),
-                                 UnaryOp{UnaryKind::Frc, b.readSrc(inst, 1u, hint)},
-                                 hint));
+                                 UnaryOp{UnaryKind::Frc, b.readSrc(inst, 1u, hint)}, hint));
       return;
 
     case kD3DSIO_ABS:
       emitFinalWrite(b.emitValue(ValueType::f32Ty(4u),
-                                 UnaryOp{UnaryKind::Abs, b.readSrc(inst, 1u, hint)},
-                                 hint));
+                                 UnaryOp{UnaryKind::Abs, b.readSrc(inst, 1u, hint)}, hint));
       return;
 
     case kD3DSIO_SGN:
       emitFinalWrite(b.emitValue(ValueType::f32Ty(4u),
-                                 UnaryOp{UnaryKind::Sgn, b.readSrc(inst, 1u, hint)},
-                                 hint));
+                                 UnaryOp{UnaryKind::Sgn, b.readSrc(inst, 1u, hint)}, hint));
       return;
 
     case kD3DSIO_DSX:
       emitFinalWrite(b.emitValue(ValueType::f32Ty(4u),
-                                 UnaryOp{UnaryKind::Ddx, b.readSrc(inst, 1u, hint)},
-                                 hint));
+                                 UnaryOp{UnaryKind::Ddx, b.readSrc(inst, 1u, hint)}, hint));
       return;
 
     case kD3DSIO_DSY:
       emitFinalWrite(b.emitValue(ValueType::f32Ty(4u),
-                                 UnaryOp{UnaryKind::Ddy, b.readSrc(inst, 1u, hint)},
-                                 hint));
+                                 UnaryOp{UnaryKind::Ddy, b.readSrc(inst, 1u, hint)}, hint));
       return;
 
     case kD3DSIO_LRP:
@@ -1207,8 +1264,8 @@ void lowerSingleInstruction(SsaBuilder& b,
       return;
 
     case kD3DSIO_CND:
-      if (inst.coissue && decoded.stage == D3DShaderStage::Pixel &&
-          decoded.major == 1u && decoded.minor < 4u) {
+      if (inst.coissue && decoded.stage == D3DShaderStage::Pixel && decoded.major == 1u &&
+          decoded.minor < 4u) {
         emitFinalWrite(b.readSrc(inst, 2u, hint));
       } else {
         emitFinalWrite(b.emitValue(ValueType::f32Ty(4u),
@@ -1219,17 +1276,17 @@ void lowerSingleInstruction(SsaBuilder& b,
       return;
 
     case kD3DSIO_DP3: {
-      ValueId dp = b.emitValue(ValueType::f32Ty(1u),
-                               BinaryOp{BinaryKind::Dp3, b.readSrc(inst, 1u, hint), b.readSrc(inst, 2u, hint)},
-                               hint);
+      ValueId dp = b.emitValue(
+          ValueType::f32Ty(1u),
+          BinaryOp{BinaryKind::Dp3, b.readSrc(inst, 1u, hint), b.readSrc(inst, 2u, hint)}, hint);
       emitFinalWrite(b.splat4(dp));
       return;
     }
 
     case kD3DSIO_DP4: {
-      ValueId dp = b.emitValue(ValueType::f32Ty(1u),
-                               BinaryOp{BinaryKind::Dp4, b.readSrc(inst, 1u, hint), b.readSrc(inst, 2u, hint)},
-                               hint);
+      ValueId dp = b.emitValue(
+          ValueType::f32Ty(1u),
+          BinaryOp{BinaryKind::Dp4, b.readSrc(inst, 1u, hint), b.readSrc(inst, 2u, hint)}, hint);
       emitFinalWrite(b.splat4(dp));
       return;
     }
@@ -1244,17 +1301,17 @@ void lowerSingleInstruction(SsaBuilder& b,
     }
 
     case kD3DSIO_POW: {
-      ValueId a = b.emitValue(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Abs, b.readSrc(inst, 1u, hint)}, hint);
+      ValueId a = b.emitValue(ValueType::f32Ty(4u),
+                              UnaryOp{UnaryKind::Abs, b.readSrc(inst, 1u, hint)}, hint);
       emitFinalWrite(b.emitValue(ValueType::f32Ty(4u),
-                                 BinaryOp{BinaryKind::Pow, a, b.readSrc(inst, 2u, hint)},
-                                 hint));
+                                 BinaryOp{BinaryKind::Pow, a, b.readSrc(inst, 2u, hint)}, hint));
       return;
     }
 
     case kD3DSIO_CRS:
-      emitFinalWrite(b.emitValue(ValueType::f32Ty(4u),
-                                 BinaryOp{BinaryKind::Crs, b.readSrc(inst, 1u, hint), b.readSrc(inst, 2u, hint)},
-                                 hint));
+      emitFinalWrite(b.emitValue(
+          ValueType::f32Ty(4u),
+          BinaryOp{BinaryKind::Crs, b.readSrc(inst, 1u, hint), b.readSrc(inst, 2u, hint)}, hint));
       return;
 
     case kD3DSIO_NRM: {
@@ -1302,11 +1359,14 @@ void lowerSingleInstruction(SsaBuilder& b,
       ValueId sw = b.emitValue(ValueType::f32Ty(1u), ExtractLane{s, 3u}, hint);
       ValueId y = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Max, sx, zero}, hint);
       ValueId cy = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Max, sy, zero}, hint);
-      ValueId cw = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Min, sw, b.constFloat(128.0f)}, hint);
-      cw = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Max, cw, b.constFloat(-128.0f)}, hint);
+      ValueId cw = b.emitValue(ValueType::f32Ty(1u),
+                               BinaryOp{BinaryKind::Min, sw, b.constFloat(128.0f)}, hint);
+      cw = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Max, cw, b.constFloat(-128.0f)},
+                       hint);
       ValueId p = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Pow, cy, cw}, hint);
       ValueId cond = b.emitValue(ValueType::boolTy(1u), BinaryOp{BinaryKind::Gt, sx, zero}, hint);
-      ValueId z = b.emitValue(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, cond, p, zero}, hint);
+      ValueId z =
+          b.emitValue(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, cond, p, zero}, hint);
       emitFinalWrite(b.emitValue(ValueType::f32Ty(4u), ConstructVec{{one, y, z, one}, 4u}, hint));
       return;
     }
@@ -1322,11 +1382,11 @@ void lowerSingleInstruction(SsaBuilder& b,
         return;
       }
       const auto baseReg = decodeRegisterRef(inst.operands[2], decoded.stage);
-      const u32 rows = (op == kD3DSIO_M4x4 || op == kD3DSIO_M3x4) ? 4u
-                     : (op == kD3DSIO_M4x3 || op == kD3DSIO_M3x3) ? 3u : 2u;
-      const BinaryKind dpKind = (op == kD3DSIO_M4x4 || op == kD3DSIO_M4x3)
-                                    ? BinaryKind::Dp4
-                                    : BinaryKind::Dp3;
+      const u32 rows = (op == kD3DSIO_M4x4 || op == kD3DSIO_M3x4)   ? 4u
+                       : (op == kD3DSIO_M4x3 || op == kD3DSIO_M3x3) ? 3u
+                                                                    : 2u;
+      const BinaryKind dpKind =
+          (op == kD3DSIO_M4x4 || op == kD3DSIO_M4x3) ? BinaryKind::Dp4 : BinaryKind::Dp3;
       ValueId src = b.readSrc(inst, 1u, hint);
       auto rel = b.evalRelAddr(inst, 2u);
       std::array<ValueId, 4> elems{};
@@ -1407,13 +1467,14 @@ void lowerSingleInstruction(SsaBuilder& b,
         emitFinalWrite(b.readSrc(inst, 1u, hint));
       } else {
         const u32 stage = legacyStageIndex();
-        ValueId tc = b.readRegister(D3DRegisterRef{D3DRegisterKind::TexCoordOut, stage}, std::nullopt);
+        ValueId tc =
+            b.readRegister(D3DRegisterRef{D3DRegisterKind::TexCoordOut, stage}, std::nullopt);
         ValueId sat = b.emitValue(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Saturate, tc}, hint);
         ValueId x = b.emitValue(ValueType::f32Ty(1u), ExtractLane{sat, 0u}, hint);
         ValueId y = b.emitValue(ValueType::f32Ty(1u), ExtractLane{sat, 1u}, hint);
         ValueId z = b.emitValue(ValueType::f32Ty(1u), ExtractLane{sat, 2u}, hint);
-        emitFinalWrite(b.emitValue(
-            ValueType::f32Ty(4u), ConstructVec{{x, y, z, b.constFloat(1.0f)}, 4u}, hint));
+        emitFinalWrite(b.emitValue(ValueType::f32Ty(4u),
+                                   ConstructVec{{x, y, z, b.constFloat(1.0f)}, 4u}, hint));
       }
       return;
     }
@@ -1426,11 +1487,12 @@ void lowerSingleInstruction(SsaBuilder& b,
         return;
       }
       const u32 stage = legacyStageIndex();
-      ValueId base = b.readRegister(D3DRegisterRef{D3DRegisterKind::TexCoordOut, stage}, std::nullopt);
+      ValueId base =
+          b.readRegister(D3DRegisterRef{D3DRegisterKind::TexCoordOut, stage}, std::nullopt);
       ValueId bump = b.readSrc(inst, 1u, hint);
       ValueId coord = computeBumpCoord(stage, base, bump);
-      ValueId val = sampleTextureStage(stage, coord, SampleKind::Plain,
-                                       std::nullopt, std::nullopt, std::nullopt);
+      ValueId val = sampleTextureStage(stage, coord, SampleKind::Plain, std::nullopt, std::nullopt,
+                                       std::nullopt);
       if (op == kD3DSIO_TEXBEML) {
         ValueId lum = b.emitValue(
             ValueType::f32Ty(4u),
@@ -1440,9 +1502,10 @@ void lowerSingleInstruction(SsaBuilder& b,
         ValueId bz = b.emitValue(ValueType::f32Ty(1u), ExtractLane{bump, 2u}, hint);
         ValueId ls = b.emitValue(ValueType::f32Ty(1u), ExtractLane{lum, 0u}, hint);
         ValueId lo = b.emitValue(ValueType::f32Ty(1u), ExtractLane{lum, 1u}, hint);
-        ValueId rawLum = b.emitValue(
-            ValueType::f32Ty(1u), TernaryOp{TernaryKind::Mad, bz, ls, lo}, hint);
-        ValueId clampedLum = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Saturate, rawLum}, hint);
+        ValueId rawLum =
+            b.emitValue(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Mad, bz, ls, lo}, hint);
+        ValueId clampedLum =
+            b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Saturate, rawLum}, hint);
         val = b.emitValue(ValueType::f32Ty(4u),
                           BinaryOp{BinaryKind::Mul, val, b.splat4(clampedLum)}, hint);
       }
@@ -1471,10 +1534,11 @@ void lowerSingleInstruction(SsaBuilder& b,
       ValueId src = b.readSrc(inst, 1u, hint);
       ValueId a = b.emitValue(ValueType::f32Ty(1u), ExtractLane{src, 3u}, hint);
       ValueId r = b.emitValue(ValueType::f32Ty(1u), ExtractLane{src, 0u}, hint);
-      ValueId coord = b.emitValue(
-          ValueType::f32Ty(4u), ConstructVec{{a, r, b.constFloat(0.0f), b.constFloat(1.0f)}, 4u}, hint);
-      emitFinalWrite(sampleTextureStage(stage, coord, SampleKind::Plain,
-                                        std::nullopt, std::nullopt, std::nullopt));
+      ValueId coord =
+          b.emitValue(ValueType::f32Ty(4u),
+                      ConstructVec{{a, r, b.constFloat(0.0f), b.constFloat(1.0f)}, 4u}, hint);
+      emitFinalWrite(sampleTextureStage(stage, coord, SampleKind::Plain, std::nullopt, std::nullopt,
+                                        std::nullopt));
       return;
     }
 
@@ -1488,10 +1552,11 @@ void lowerSingleInstruction(SsaBuilder& b,
       ValueId src = b.readSrc(inst, 1u, hint);
       ValueId g = b.emitValue(ValueType::f32Ty(1u), ExtractLane{src, 1u}, hint);
       ValueId bCh = b.emitValue(ValueType::f32Ty(1u), ExtractLane{src, 2u}, hint);
-      ValueId coord = b.emitValue(
-          ValueType::f32Ty(4u), ConstructVec{{g, bCh, b.constFloat(0.0f), b.constFloat(1.0f)}, 4u}, hint);
-      emitFinalWrite(sampleTextureStage(stage, coord, SampleKind::Plain,
-                                        std::nullopt, std::nullopt, std::nullopt));
+      ValueId coord =
+          b.emitValue(ValueType::f32Ty(4u),
+                      ConstructVec{{g, bCh, b.constFloat(0.0f), b.constFloat(1.0f)}, 4u}, hint);
+      emitFinalWrite(sampleTextureStage(stage, coord, SampleKind::Plain, std::nullopt, std::nullopt,
+                                        std::nullopt));
       return;
     }
 
@@ -1529,8 +1594,8 @@ void lowerSingleInstruction(SsaBuilder& b,
       ValueId coord = b.emitValue(
           ValueType::f32Ty(4u),
           ConstructVec{{d, b.constFloat(0.0f), b.constFloat(0.0f), b.constFloat(1.0f)}, 4u}, hint);
-      emitFinalWrite(sampleTextureStage(stage, coord, SampleKind::Plain,
-                                        std::nullopt, std::nullopt, std::nullopt));
+      emitFinalWrite(sampleTextureStage(stage, coord, SampleKind::Plain, std::nullopt, std::nullopt,
+                                        std::nullopt));
       return;
     }
 
@@ -1552,8 +1617,8 @@ void lowerSingleInstruction(SsaBuilder& b,
       }
       const u32 stage = legacyStageIndex();
       ValueId texm = updateLegacyTexm(0x2u, computeLegacyDot(stage));
-      emitFinalWrite(sampleTextureStage(stage, texm, SampleKind::Plain,
-                                        std::nullopt, std::nullopt, std::nullopt));
+      emitFinalWrite(sampleTextureStage(stage, texm, SampleKind::Plain, std::nullopt, std::nullopt,
+                                        std::nullopt));
       return;
     }
 
@@ -1566,10 +1631,13 @@ void lowerSingleInstruction(SsaBuilder& b,
       ValueId texm = updateLegacyTexm(0x2u, computeLegacyDot(legacyStageIndex()));
       ValueId tx = b.emitValue(ValueType::f32Ty(1u), ExtractLane{texm, 0u}, hint);
       ValueId ty = b.emitValue(ValueType::f32Ty(1u), ExtractLane{texm, 1u}, hint);
-      ValueId isZero = b.emitValue(ValueType::boolTy(1u), BinaryOp{BinaryKind::Eq, ty, b.constFloat(0.0f)}, hint);
+      ValueId isZero = b.emitValue(ValueType::boolTy(1u),
+                                   BinaryOp{BinaryKind::Eq, ty, b.constFloat(0.0f)}, hint);
       ValueId ratio = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Div, tx, ty}, hint);
       ValueId sat = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Saturate, ratio}, hint);
-      ValueId d = b.emitValue(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, isZero, b.constFloat(1.0f), sat}, hint);
+      ValueId d =
+          b.emitValue(ValueType::f32Ty(1u),
+                      TernaryOp{TernaryKind::Select, isZero, b.constFloat(1.0f), sat}, hint);
       writeDepthClamped(d);
       return;
     }
@@ -1596,8 +1664,8 @@ void lowerSingleInstruction(SsaBuilder& b,
       ValueId x = b.emitValue(ValueType::f32Ty(1u), ExtractLane{texm, 0u}, hint);
       ValueId y = b.emitValue(ValueType::f32Ty(1u), ExtractLane{texm, 1u}, hint);
       ValueId z = b.emitValue(ValueType::f32Ty(1u), ExtractLane{texm, 2u}, hint);
-      emitFinalWrite(b.emitValue(
-          ValueType::f32Ty(4u), ConstructVec{{x, y, z, b.constFloat(1.0f)}, 4u}, hint));
+      emitFinalWrite(
+          b.emitValue(ValueType::f32Ty(4u), ConstructVec{{x, y, z, b.constFloat(1.0f)}, 4u}, hint));
       return;
     }
 
@@ -1610,8 +1678,8 @@ void lowerSingleInstruction(SsaBuilder& b,
       const u32 stage = legacyStageIndex();
       ValueId texm = updateLegacyTexm(0x4u, computeLegacyDot(stage));
       b.legacyM3x3PadCount = 0u;
-      emitFinalWrite(sampleTextureStage(stage, texm, SampleKind::Plain,
-                                        std::nullopt, std::nullopt, std::nullopt));
+      emitFinalWrite(sampleTextureStage(stage, texm, SampleKind::Plain, std::nullopt, std::nullopt,
+                                        std::nullopt));
       return;
     }
 
@@ -1633,27 +1701,32 @@ void lowerSingleInstruction(SsaBuilder& b,
         const u32 s1 = stage >= 1u ? stage - 1u : 0u;
         ValueId t0 = b.readRegister(D3DRegisterRef{D3DRegisterKind::TexCoordOut, s0}, std::nullopt);
         ValueId t1 = b.readRegister(D3DRegisterRef{D3DRegisterKind::TexCoordOut, s1}, std::nullopt);
-        ValueId t2 = b.readRegister(D3DRegisterRef{D3DRegisterKind::TexCoordOut, stage}, std::nullopt);
+        ValueId t2 =
+            b.readRegister(D3DRegisterRef{D3DRegisterKind::TexCoordOut, stage}, std::nullopt);
         ValueId w0 = b.emitValue(ValueType::f32Ty(1u), ExtractLane{t0, 3u}, hint);
         ValueId w1 = b.emitValue(ValueType::f32Ty(1u), ExtractLane{t1, 3u}, hint);
         ValueId w2 = b.emitValue(ValueType::f32Ty(1u), ExtractLane{t2, 3u}, hint);
-        eye = b.emitValue(ValueType::f32Ty(4u),
-                          ConstructVec{{w0, w1, w2, b.constFloat(0.0f)}, 4u}, hint);
+        eye = b.emitValue(ValueType::f32Ty(4u), ConstructVec{{w0, w1, w2, b.constFloat(0.0f)}, 4u},
+                          hint);
       }
       ValueId nVec = normalizeVec3(texm);
       ValueId iVec = normalizeVec3(eye);
       // reflect(I, N) = I - 2 * dot(I.xyz, N.xyz) * N
-      ValueId ndoti = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp3, iVec, nVec}, hint);
-      ValueId twoDot = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Mul, b.constFloat(2.0f), ndoti}, hint);
-      ValueId scaledN = b.emitValue(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Mul, b.splat4(twoDot), nVec}, hint);
-      ValueId refl = b.emitValue(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, iVec, scaledN}, hint);
+      ValueId ndoti =
+          b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp3, iVec, nVec}, hint);
+      ValueId twoDot = b.emitValue(ValueType::f32Ty(1u),
+                                   BinaryOp{BinaryKind::Mul, b.constFloat(2.0f), ndoti}, hint);
+      ValueId scaledN = b.emitValue(ValueType::f32Ty(4u),
+                                    BinaryOp{BinaryKind::Mul, b.splat4(twoDot), nVec}, hint);
+      ValueId refl =
+          b.emitValue(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Sub, iVec, scaledN}, hint);
       ValueId rx = b.emitValue(ValueType::f32Ty(1u), ExtractLane{refl, 0u}, hint);
       ValueId ry = b.emitValue(ValueType::f32Ty(1u), ExtractLane{refl, 1u}, hint);
       ValueId rz = b.emitValue(ValueType::f32Ty(1u), ExtractLane{refl, 2u}, hint);
-      ValueId coord = b.emitValue(
-          ValueType::f32Ty(4u), ConstructVec{{rx, ry, rz, b.constFloat(1.0f)}, 4u}, hint);
-      emitFinalWrite(sampleTextureStage(stage, coord, SampleKind::Plain,
-                                        std::nullopt, std::nullopt, std::nullopt));
+      ValueId coord = b.emitValue(ValueType::f32Ty(4u),
+                                  ConstructVec{{rx, ry, rz, b.constFloat(1.0f)}, 4u}, hint);
+      emitFinalWrite(sampleTextureStage(stage, coord, SampleKind::Plain, std::nullopt, std::nullopt,
+                                        std::nullopt));
       return;
     }
 
@@ -1666,7 +1739,8 @@ void lowerSingleInstruction(SsaBuilder& b,
       ValueId src = b.readSrc(inst, 0u, hint);
       ValueId sx = b.emitValue(ValueType::f32Ty(1u), ExtractLane{src, 0u}, hint);
       ValueId sy = b.emitValue(ValueType::f32Ty(1u), ExtractLane{src, 1u}, hint);
-      ValueId denom = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Min, sy, b.constFloat(1.0f)}, hint);
+      ValueId denom = b.emitValue(ValueType::f32Ty(1u),
+                                  BinaryOp{BinaryKind::Min, sy, b.constFloat(1.0f)}, hint);
       ValueId ratio = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Div, sx, denom}, hint);
       writeDepthClamped(ratio);
       return;
@@ -1690,7 +1764,8 @@ void lowerSingleInstruction(SsaBuilder& b,
             return;
           }
           sampIdx = legacyStageIndex();
-          coord = b.readRegister(D3DRegisterRef{D3DRegisterKind::TexCoordOut, sampIdx}, std::nullopt);
+          coord =
+              b.readRegister(D3DRegisterRef{D3DRegisterKind::TexCoordOut, sampIdx}, std::nullopt);
         } else {
           if (inst.operands.size() < 2u) {
             b.mod.hasUnsupportedLowering = true;
@@ -1730,11 +1805,13 @@ void lowerSingleInstruction(SsaBuilder& b,
         emitFinalWrite(sampleTextureStage(sampIdx, coord, kind, bias, std::nullopt, std::nullopt));
       } else if (op == kD3DSIO_TEXLDL) {
         ValueId lod = b.emitValue(ValueType::f32Ty(1u), ExtractLane{coord, 3u}, hint);
-        emitFinalWrite(sampleTextureStage(sampIdx, coord, SampleKind::Lod, lod, std::nullopt, std::nullopt));
+        emitFinalWrite(
+            sampleTextureStage(sampIdx, coord, SampleKind::Lod, lod, std::nullopt, std::nullopt));
       } else {
         ValueId ddx = b.readSrc(inst, 3u, hint);
         ValueId ddy = b.readSrc(inst, 4u, hint);
-        emitFinalWrite(sampleTextureStage(sampIdx, coord, SampleKind::Grad, std::nullopt, ddx, ddy));
+        emitFinalWrite(
+            sampleTextureStage(sampIdx, coord, SampleKind::Grad, std::nullopt, ddx, ddy));
       }
       return;
     }
@@ -1746,8 +1823,8 @@ void lowerSingleInstruction(SsaBuilder& b,
 
     default:
       b.mod.hasUnsupportedLowering = true;
-      b.mod.diagnostic = "unsupported D3DBC opcode in SSA IR: " +
-                         translator::detail_::opcodeName(op);
+      b.mod.diagnostic =
+          "unsupported D3DBC opcode in SSA IR: " + translator::detail_::opcodeName(op);
       return;
   }
 }
@@ -1791,11 +1868,11 @@ void emitReturnOutputs(SsaBuilder& b, const SpirvModule& decoded) {
     if (auto sIt = b.scratchMap.find({kind, 0u}); sIt != b.scratchMap.end()) {
       regVal = b.emitValue(ValueType::f32Ty(4u),
                            LoadScratch{sIt->second, b.constInt(static_cast<i32>(readIdx))});
-    } else if (auto it = b.currentRegs.find({kind, readIdx});
-               it != b.currentRegs.end()) {
+    } else if (auto it = b.currentRegs.find({kind, readIdx}); it != b.currentRegs.end()) {
       regVal = it->second;
     } else {
-      regVal = b.constFloat4(0.0f, 0.0f, 0.0f, (out.semantic == OutputSemantic::Position) ? 1.0f : 0.0f);
+      regVal =
+          b.constFloat4(0.0f, 0.0f, 0.0f, (out.semantic == OutputSemantic::Position) ? 1.0f : 0.0f);
     }
 
     if (b.mod.stage == D3DShaderStage::Pixel && decoded.major == 1u &&
@@ -1811,9 +1888,7 @@ void emitReturnOutputs(SsaBuilder& b, const SpirvModule& decoded) {
   b.activeTerminated = true;
 }
 
-std::set<RegKey> prescanLoopDirtyRegs(SsaBuilder& b,
-                                      const SpirvModule& decoded,
-                                      size_t bodyStart,
+std::set<RegKey> prescanLoopDirtyRegs(SsaBuilder& b, const SpirvModule& decoded, size_t bodyStart,
                                       size_t& outLoopEnd) {
   std::set<RegKey> dirty;
   u32 depth = 1u;
@@ -1835,8 +1910,7 @@ std::set<RegKey> prescanLoopDirtyRegs(SsaBuilder& b,
       if (b.scratchMap.find({reg.kind, 0u}) != b.scratchMap.end()) {
         return;
       }
-      if (reg.kind == D3DRegisterKind::ConstFloat ||
-          reg.kind == D3DRegisterKind::ConstInt ||
+      if (reg.kind == D3DRegisterKind::ConstFloat || reg.kind == D3DRegisterKind::ConstInt ||
           reg.kind == D3DRegisterKind::ConstBool) {
         return;
       }
@@ -1894,9 +1968,7 @@ void skipDeadStructuredTail(const SpirvModule& decoded, LowerCursor& cur, Region
   }
 }
 
-RegionResult lowerRange(SsaBuilder& b,
-                        const SpirvModule& decoded,
-                        LowerCursor& cur,
+RegionResult lowerRange(SsaBuilder& b, const SpirvModule& decoded, LowerCursor& cur,
                         RegionStop stop) {
   RegionResult res;
   res.nodes.push_back(BlockNode{b.activeBlock});
@@ -1992,7 +2064,8 @@ RegionResult lowerRange(SsaBuilder& b,
 
       if (!b.activeTerminated) {
         b.mod.blocks[b.activeBlock.id].terminator = Branch{callExit};
-        scope.retEdges.push_back({b.activeBlock, b.currentRegs, b.legacyTexmVal, b.legacyM3x3PadCount});
+        scope.retEdges.push_back(
+            {b.activeBlock, b.currentRegs, b.legacyTexmVal, b.legacyM3x3PadCount});
       }
       if (scope.retEdges.empty()) {
         b.activeTerminated = true;
@@ -2021,7 +2094,8 @@ RegionResult lowerRange(SsaBuilder& b,
       } else {
         auto& scope = b.callStack.back();
         b.mod.blocks[b.activeBlock.id].terminator = Branch{scope.exitBlock};
-        scope.retEdges.push_back({b.activeBlock, b.currentRegs, b.legacyTexmVal, b.legacyM3x3PadCount});
+        scope.retEdges.push_back(
+            {b.activeBlock, b.currentRegs, b.legacyTexmVal, b.legacyM3x3PadCount});
         b.activeTerminated = true;
         res.nodes.push_back(CallRetNode{b.activeBlock, scope.exitBlock});
       }
@@ -2051,7 +2125,8 @@ RegionResult lowerRange(SsaBuilder& b,
       ValueId rawCount = b.readConstIntScalar(countReg.index, 0u);
       ValueId zeroI = b.constInt(0);
       ValueId isNeg = b.emitValue(ValueType::boolTy(1u), BinaryOp{BinaryKind::Lt, rawCount, zeroI});
-      ValueId countVal = b.emitValue(ValueType::i32Ty(1u), TernaryOp{TernaryKind::Select, isNeg, zeroI, rawCount});
+      ValueId countVal =
+          b.emitValue(ValueType::i32Ty(1u), TernaryOp{TernaryKind::Select, isNeg, zeroI, rawCount});
       ValueId initAL{};
       ValueId stepAL{};
       if (isLoop) {
@@ -2089,9 +2164,7 @@ RegionResult lowerRange(SsaBuilder& b,
       ValueId aLPhi{};
       for (const RegKey& rk : dirtyRegs) {
         ValueType phiTy = b.regKeyValueType(rk);
-        ValueId initVal = (isLoop && rk.kind == D3DRegisterKind::Loop)
-                              ? initAL
-                              : b.currentRegs[rk];
+        ValueId initVal = (isLoop && rk.kind == D3DRegisterKind::Loop) ? initAL : b.currentRegs[rk];
         ValueId phiId = b.emitPhi(header, phiTy, {{preheader, initVal}});
         b.currentRegs[rk] = phiId;
         if (isLoop && rk.kind == D3DRegisterKind::Loop) {
@@ -2101,7 +2174,8 @@ RegionResult lowerRange(SsaBuilder& b,
         }
       }
       const auto headerRegs = b.currentRegs;
-      ValueId continueCond = b.emitValue(ValueType::boolTy(1u), BinaryOp{BinaryKind::Lt, iterPhi, countVal});
+      ValueId continueCond =
+          b.emitValue(ValueType::boolTy(1u), BinaryOp{BinaryKind::Lt, iterPhi, countVal});
       b.mod.blocks[header.id].terminator = CondBranch{continueCond, bodyEntry, exitBlock};
 
       ++cur.pc;
@@ -2126,12 +2200,14 @@ RegionResult lowerRange(SsaBuilder& b,
       BlockId latch{};
       if (!b.activeTerminated) {
         latch = b.activeBlock;
-        ValueId nextIter = b.emitValue(ValueType::i32Ty(1u), BinaryOp{BinaryKind::Add, iterPhi, b.constInt(1)});
+        ValueId nextIter =
+            b.emitValue(ValueType::i32Ty(1u), BinaryOp{BinaryKind::Add, iterPhi, b.constInt(1)});
         auto* hdrIterPhi = std::get_if<Phi>(&b.mod.instructions[iterPhi.id].payload);
         hdrIterPhi->incoming.push_back({latch, nextIter});
         if (isLoop && aLPhi.valid()) {
           ValueId curAL = b.readLoopInt();
-          ValueId nextAL = b.emitValue(ValueType::i32Ty(1u), BinaryOp{BinaryKind::Add, curAL, stepAL});
+          ValueId nextAL =
+              b.emitValue(ValueType::i32Ty(1u), BinaryOp{BinaryKind::Add, curAL, stepAL});
           auto* hdrALPhi = std::get_if<Phi>(&b.mod.instructions[aLPhi.id].payload);
           hdrALPhi->incoming.push_back({latch, nextAL});
         }
@@ -2163,7 +2239,8 @@ RegionResult lowerRange(SsaBuilder& b,
       continue;
     }
 
-    if (inst.opcode == kD3DSIO_BREAK || inst.opcode == kD3DSIO_BREAKC || inst.opcode == kD3DSIO_BREAKP) {
+    if (inst.opcode == kD3DSIO_BREAK || inst.opcode == kD3DSIO_BREAKC ||
+        inst.opcode == kD3DSIO_BREAKP) {
       ++cur.pc;
       if (b.loopStack.empty()) {
         b.mod.hasUnsupportedLowering = true;
@@ -2173,7 +2250,8 @@ RegionResult lowerRange(SsaBuilder& b,
       auto& scope = b.loopStack.back();
       if (inst.opcode == kD3DSIO_BREAK && !inst.predicated) {
         b.mod.blocks[b.activeBlock.id].terminator = Branch{scope.exitBlock};
-        scope.breakEdges.push_back({b.activeBlock, b.currentRegs, b.legacyTexmVal, b.legacyM3x3PadCount});
+        scope.breakEdges.push_back(
+            {b.activeBlock, b.currentRegs, b.legacyTexmVal, b.legacyM3x3PadCount});
         res.nodes.push_back(BreakNode{b.activeBlock, scope.exitBlock, std::nullopt});
         b.activeTerminated = true;
         continue;
@@ -2190,9 +2268,10 @@ RegionResult lowerRange(SsaBuilder& b,
         const auto predReg = decodeRegisterRef(inst.operands[0], decoded.stage);
         cond = (predReg.kind == D3DRegisterKind::Predicate)
                    ? b.readPredBool(predReg.index)
-                   : b.emitValue(ValueType::boolTy(1u),
-                                 BinaryOp{BinaryKind::Ne, b.readSrcScalar(inst, 0u, PrecisionHint::Full),
-                                          b.constFloat(0.0f)});
+                   : b.emitValue(
+                         ValueType::boolTy(1u),
+                         BinaryOp{BinaryKind::Ne, b.readSrcScalar(inst, 0u, PrecisionHint::Full),
+                                  b.constFloat(0.0f)});
       } else {
         if (inst.operands.size() < 2u) {
           b.mod.hasUnsupportedLowering = true;
@@ -2201,17 +2280,20 @@ RegionResult lowerRange(SsaBuilder& b,
         }
         ValueId s0 = b.readSrcScalar(inst, 0u, PrecisionHint::Full);
         ValueId s1 = b.readSrcScalar(inst, 1u, PrecisionHint::Full);
-        cond = b.emitValue(ValueType::boolTy(1u), BinaryOp{compareOpFromControls(inst.controls), s0, s1});
+        cond = b.emitValue(ValueType::boolTy(1u),
+                           BinaryOp{compareOpFromControls(inst.controls), s0, s1});
       }
       if (inst.predicated && inst.opcode != kD3DSIO_BREAK) {
-        cond = b.emitValue(ValueType::boolTy(1u), BinaryOp{BinaryKind::And, b.readPredBool(0u), cond});
+        cond =
+            b.emitValue(ValueType::boolTy(1u), BinaryOp{BinaryKind::And, b.readPredBool(0u), cond});
       }
       const BlockId condBlock = b.activeBlock;
       const BlockId breakDoBlock = b.createBlock("break_do");
       const BlockId breakContBlock = b.createBlock("break_cont");
       b.mod.blocks[condBlock.id].terminator = CondBranch{cond, breakDoBlock, breakContBlock};
       b.mod.blocks[breakDoBlock.id].terminator = Branch{scope.exitBlock};
-      scope.breakEdges.push_back({breakDoBlock, b.currentRegs, b.legacyTexmVal, b.legacyM3x3PadCount});
+      scope.breakEdges.push_back(
+          {breakDoBlock, b.currentRegs, b.legacyTexmVal, b.legacyM3x3PadCount});
       b.setInsertBlock(breakContBlock);
       res.nodes.push_back(BreakNode{breakDoBlock, scope.exitBlock, cond});
       res.nodes.push_back(BlockNode{breakContBlock});
@@ -2227,10 +2309,12 @@ RegionResult lowerRange(SsaBuilder& b,
       } else {
         ValueId s0 = b.readSrcScalar(inst, 0u, PrecisionHint::Full);
         ValueId s1 = b.readSrcScalar(inst, 1u, PrecisionHint::Full);
-        cond = b.emitValue(ValueType::boolTy(1u), BinaryOp{compareOpFromControls(inst.controls), s0, s1});
+        cond = b.emitValue(ValueType::boolTy(1u),
+                           BinaryOp{compareOpFromControls(inst.controls), s0, s1});
       }
       if (inst.predicated) {
-        cond = b.emitValue(ValueType::boolTy(1u), BinaryOp{BinaryKind::And, b.readPredBool(0u), cond});
+        cond =
+            b.emitValue(ValueType::boolTy(1u), BinaryOp{BinaryKind::And, b.readPredBool(0u), cond});
       }
 
       const BlockId condBlock = b.activeBlock;
@@ -2452,41 +2536,61 @@ void compactDeadInstructions(IrModule& mod) {
       kept[i].result = ValueId{};
     }
     std::visit(Overloaded{
-        [&](ConstFloat&) {},
-        [&](ConstFloat4&) {},
-        [&](ConstInt&) {},
-        [&](ConstUInt&) {},
-        [&](ConstBool&) {},
-        [&](LoadInput&) {},
-        [&](LoadConstFloat& p) { if (p.relAddr) remapVal(*p.relAddr); },
-        [&](LoadConstInt&) {},
-        [&](LoadConstBool&) {},
-        [&](LoadScratch& p) { remapVal(p.index); },
-        [&](StoreScratch& p) { remapVal(p.index); remapVal(p.value); },
-        [&](UnaryOp& p) { remapVal(p.src); },
-        [&](BinaryOp& p) { remapVal(p.lhs); remapVal(p.rhs); },
-        [&](TernaryOp& p) { remapVal(p.a); remapVal(p.b); remapVal(p.c); },
-        [&](Swizzle& p) { remapVal(p.src); },
-        [&](ExtractLane& p) { remapVal(p.src); },
-        [&](ConstructVec& p) {
-          for (u8 c = 0; c < p.count && c < 4u; ++c) remapVal(p.elems[c]);
-        },
-        [&](WriteMaskMerge& p) { remapVal(p.base); remapVal(p.value); },
-        [&](SampleTex& p) {
-          remapVal(p.coord);
-          if (p.biasOrLod) remapVal(*p.biasOrLod);
-          if (p.ddx) remapVal(*p.ddx);
-          if (p.ddy) remapVal(*p.ddy);
-        },
-        [&](Discard& p) { if (p.condition) remapVal(*p.condition); },
-        [&](StoreOutput& p) { remapVal(p.value); },
-        [&](LoadRuntimeUniform&) {},
-        [&](LoadFunctionConstant&) {},
-        [&](LoadVertexStream&) {},
-        [&](Phi& p) {
-          for (auto& [_, val] : p.incoming) remapVal(val);
-        },
-    }, kept[i].payload);
+                   [&](ConstFloat&) {},
+                   [&](ConstFloat4&) {},
+                   [&](ConstInt&) {},
+                   [&](ConstUInt&) {},
+                   [&](ConstBool&) {},
+                   [&](LoadInput&) {},
+                   [&](LoadConstFloat& p) {
+                     if (p.relAddr) remapVal(*p.relAddr);
+                   },
+                   [&](LoadConstInt&) {},
+                   [&](LoadConstBool&) {},
+                   [&](LoadScratch& p) { remapVal(p.index); },
+                   [&](StoreScratch& p) {
+                     remapVal(p.index);
+                     remapVal(p.value);
+                   },
+                   [&](UnaryOp& p) { remapVal(p.src); },
+                   [&](BinaryOp& p) {
+                     remapVal(p.lhs);
+                     remapVal(p.rhs);
+                   },
+                   [&](TernaryOp& p) {
+                     remapVal(p.a);
+                     remapVal(p.b);
+                     remapVal(p.c);
+                   },
+                   [&](Swizzle& p) { remapVal(p.src); },
+                   [&](ExtractLane& p) { remapVal(p.src); },
+                   [&](ConstructVec& p) {
+                     for (u8 c = 0; c < p.count && c < 4u; ++c)
+                       remapVal(p.elems[c]);
+                   },
+                   [&](WriteMaskMerge& p) {
+                     remapVal(p.base);
+                     remapVal(p.value);
+                   },
+                   [&](SampleTex& p) {
+                     remapVal(p.coord);
+                     if (p.biasOrLod) remapVal(*p.biasOrLod);
+                     if (p.ddx) remapVal(*p.ddx);
+                     if (p.ddy) remapVal(*p.ddy);
+                   },
+                   [&](Discard& p) {
+                     if (p.condition) remapVal(*p.condition);
+                   },
+                   [&](StoreOutput& p) { remapVal(p.value); },
+                   [&](LoadRuntimeUniform&) {},
+                   [&](LoadFunctionConstant&) {},
+                   [&](LoadVertexStream&) {},
+                   [&](Phi& p) {
+                     for (auto& [_, val] : p.incoming)
+                       remapVal(val);
+                   },
+               },
+               kept[i].payload);
   }
   for (auto& bb : mod.blocks) {
     std::vector<u32> newIndices;
@@ -2504,15 +2608,19 @@ void compactDeadInstructions(IrModule& mod) {
   auto remapNode = [&](auto& self, StructuredNode& node) -> void {
     if (auto* ifn = std::get_if<IfNode>(&node)) {
       remapVal(ifn->cond);
-      for (auto& ch : ifn->thenBody) self(self, ch);
-      for (auto& ch : ifn->elseBody) self(self, ch);
+      for (auto& ch : ifn->thenBody)
+        self(self, ch);
+      for (auto& ch : ifn->elseBody)
+        self(self, ch);
     } else if (auto* ln = std::get_if<LoopNode>(&node)) {
       remapVal(ln->continueCond);
-      for (auto& ch : ln->body) self(self, ch);
+      for (auto& ch : ln->body)
+        self(self, ch);
     } else if (auto* bn = std::get_if<BreakNode>(&node)) {
       if (bn->cond) remapVal(*bn->cond);
     } else if (auto* cn = std::get_if<CallNode>(&node)) {
-      for (auto& ch : cn->body) self(self, ch);
+      for (auto& ch : cn->body)
+        self(self, ch);
     }
   };
   for (auto& n : mod.structuredBody) {
@@ -2523,50 +2631,67 @@ void compactDeadInstructions(IrModule& mod) {
 
 void collectOperands(const InstPayload& p, std::vector<ValueId>& out) {
   std::visit(Overloaded{
-      [&](const ConstFloat&) {},
-      [&](const ConstFloat4&) {},
-      [&](const ConstInt&) {},
-      [&](const ConstUInt&) {},
-      [&](const ConstBool&) {},
-      [&](const LoadInput&) {},
-      [&](const LoadConstFloat& x) { if (x.relAddr) out.push_back(*x.relAddr); },
-      [&](const LoadConstInt&) {},
-      [&](const LoadConstBool&) {},
-      [&](const LoadScratch& x) { out.push_back(x.index); },
-      [&](const StoreScratch& x) { out.push_back(x.index); out.push_back(x.value); },
-      [&](const UnaryOp& x) { out.push_back(x.src); },
-      [&](const BinaryOp& x) { out.push_back(x.lhs); out.push_back(x.rhs); },
-      [&](const TernaryOp& x) { out.push_back(x.a); out.push_back(x.b); out.push_back(x.c); },
-      [&](const Swizzle& x) { out.push_back(x.src); },
-      [&](const ExtractLane& x) { out.push_back(x.src); },
-      [&](const ConstructVec& x) {
-        for (u8 i = 0; i < x.count && i < 4u; ++i) out.push_back(x.elems[i]);
-      },
-      [&](const WriteMaskMerge& x) { out.push_back(x.base); out.push_back(x.value); },
-      [&](const SampleTex& x) {
-        out.push_back(x.coord);
-        if (x.biasOrLod) out.push_back(*x.biasOrLod);
-        if (x.ddx) out.push_back(*x.ddx);
-        if (x.ddy) out.push_back(*x.ddy);
-      },
-      [&](const Discard& x) { if (x.condition) out.push_back(*x.condition); },
-      [&](const StoreOutput& x) { out.push_back(x.value); },
-      [&](const LoadRuntimeUniform&) {},
-      [&](const LoadFunctionConstant&) {},
-      [&](const LoadVertexStream&) {},
-      [&](const Phi& x) {
-        for (const auto& [_, v] : x.incoming) out.push_back(v);
-      },
-  }, p);
+                 [&](const ConstFloat&) {},
+                 [&](const ConstFloat4&) {},
+                 [&](const ConstInt&) {},
+                 [&](const ConstUInt&) {},
+                 [&](const ConstBool&) {},
+                 [&](const LoadInput&) {},
+                 [&](const LoadConstFloat& x) {
+                   if (x.relAddr) out.push_back(*x.relAddr);
+                 },
+                 [&](const LoadConstInt&) {},
+                 [&](const LoadConstBool&) {},
+                 [&](const LoadScratch& x) { out.push_back(x.index); },
+                 [&](const StoreScratch& x) {
+                   out.push_back(x.index);
+                   out.push_back(x.value);
+                 },
+                 [&](const UnaryOp& x) { out.push_back(x.src); },
+                 [&](const BinaryOp& x) {
+                   out.push_back(x.lhs);
+                   out.push_back(x.rhs);
+                 },
+                 [&](const TernaryOp& x) {
+                   out.push_back(x.a);
+                   out.push_back(x.b);
+                   out.push_back(x.c);
+                 },
+                 [&](const Swizzle& x) { out.push_back(x.src); },
+                 [&](const ExtractLane& x) { out.push_back(x.src); },
+                 [&](const ConstructVec& x) {
+                   for (u8 i = 0; i < x.count && i < 4u; ++i)
+                     out.push_back(x.elems[i]);
+                 },
+                 [&](const WriteMaskMerge& x) {
+                   out.push_back(x.base);
+                   out.push_back(x.value);
+                 },
+                 [&](const SampleTex& x) {
+                   out.push_back(x.coord);
+                   if (x.biasOrLod) out.push_back(*x.biasOrLod);
+                   if (x.ddx) out.push_back(*x.ddx);
+                   if (x.ddy) out.push_back(*x.ddy);
+                 },
+                 [&](const Discard& x) {
+                   if (x.condition) out.push_back(*x.condition);
+                 },
+                 [&](const StoreOutput& x) { out.push_back(x.value); },
+                 [&](const LoadRuntimeUniform&) {},
+                 [&](const LoadFunctionConstant&) {},
+                 [&](const LoadVertexStream&) {},
+                 [&](const Phi& x) {
+                   for (const auto& [_, v] : x.incoming)
+                     out.push_back(v);
+                 },
+             },
+             p);
 }
 
 bool isPureInstruction(const InstPayload& p) {
-  return !std::holds_alternative<StoreScratch>(p) &&
-         !std::holds_alternative<LoadScratch>(p) &&
-         !std::holds_alternative<SampleTex>(p) &&
-         !std::holds_alternative<Discard>(p) &&
-         !std::holds_alternative<StoreOutput>(p) &&
-         !std::holds_alternative<Phi>(p);
+  return !std::holds_alternative<StoreScratch>(p) && !std::holds_alternative<LoadScratch>(p) &&
+         !std::holds_alternative<SampleTex>(p) && !std::holds_alternative<Discard>(p) &&
+         !std::holds_alternative<StoreOutput>(p) && !std::holds_alternative<Phi>(p);
 }
 
 std::optional<std::array<float, 4>> asConstFloatVec(const IrModule& mod, ValueId id) {
@@ -2597,53 +2722,55 @@ std::optional<bool> asConstBool(const IrModule& mod, ValueId id) {
 std::string makeCseKey(const IrInstruction& inst) {
   std::ostringstream os;
   os << static_cast<u32>(inst.type.scalar) << ":" << static_cast<u32>(inst.type.lanes) << ":";
-  std::visit(Overloaded{
-      [&](const ConstFloat& x) { os << "cf:" << std::bit_cast<u32>(x.value); },
-      [&](const ConstFloat4& x) {
-        os << "cf4:" << std::bit_cast<u32>(x.value[0]) << "," << std::bit_cast<u32>(x.value[1])
-           << "," << std::bit_cast<u32>(x.value[2]) << "," << std::bit_cast<u32>(x.value[3]);
+  std::visit(
+      Overloaded{
+          [&](const ConstFloat& x) { os << "cf:" << std::bit_cast<u32>(x.value); },
+          [&](const ConstFloat4& x) {
+            os << "cf4:" << std::bit_cast<u32>(x.value[0]) << "," << std::bit_cast<u32>(x.value[1])
+               << "," << std::bit_cast<u32>(x.value[2]) << "," << std::bit_cast<u32>(x.value[3]);
+          },
+          [&](const ConstInt& x) { os << "ci:" << x.value; },
+          [&](const ConstUInt& x) { os << "cu:" << x.value; },
+          [&](const ConstBool& x) { os << "cb:" << (x.value ? 1 : 0); },
+          [&](const LoadInput& x) { os << "in:" << x.input.id; },
+          [&](const LoadConstFloat& x) {
+            os << "lcf:" << x.index << ":" << (x.relAddr ? x.relAddr->id : kInvalidId);
+          },
+          [&](const LoadConstInt& x) { os << "lci:" << x.index; },
+          [&](const LoadConstBool& x) { os << "lcb:" << x.index; },
+          [&](const UnaryOp& x) { os << "u:" << static_cast<u32>(x.op) << ":" << x.src.id; },
+          [&](const BinaryOp& x) {
+            os << "b:" << static_cast<u32>(x.op) << ":" << x.lhs.id << ":" << x.rhs.id;
+          },
+          [&](const TernaryOp& x) {
+            os << "t:" << static_cast<u32>(x.op) << ":" << x.a.id << ":" << x.b.id << ":" << x.c.id;
+          },
+          [&](const Swizzle& x) {
+            os << "swz:" << x.src.id << ":" << static_cast<u32>(x.outLanes) << ":"
+               << static_cast<u32>(x.lanes[0]) << "," << static_cast<u32>(x.lanes[1]) << ","
+               << static_cast<u32>(x.lanes[2]) << "," << static_cast<u32>(x.lanes[3]);
+          },
+          [&](const ExtractLane& x) { os << "ex:" << x.src.id << ":" << static_cast<u32>(x.lane); },
+          [&](const ConstructVec& x) {
+            os << "cv:" << static_cast<u32>(x.count);
+            for (u8 i = 0; i < x.count && i < 4u; ++i)
+              os << ":" << x.elems[i].id;
+          },
+          [&](const WriteMaskMerge& x) {
+            os << "wm:" << x.base.id << ":" << x.value.id << ":" << static_cast<u32>(x.mask);
+          },
+          [&](const LoadRuntimeUniform& x) {
+            os << "lru:" << static_cast<u32>(x.source) << ":" << static_cast<u32>(x.field) << ":"
+               << x.index;
+          },
+          [&](const LoadFunctionConstant& x) { os << "lfc:" << static_cast<u32>(x.id); },
+          [&](const LoadVertexStream& x) {
+            os << "lvs:" << static_cast<u32>(x.stream) << ":" << x.offsetBytes << ":"
+               << static_cast<u32>(x.d3dType) << ":" << x.input.id;
+          },
+          [&](const auto&) { os << "impure"; },
       },
-      [&](const ConstInt& x) { os << "ci:" << x.value; },
-      [&](const ConstUInt& x) { os << "cu:" << x.value; },
-      [&](const ConstBool& x) { os << "cb:" << (x.value ? 1 : 0); },
-      [&](const LoadInput& x) { os << "in:" << x.input.id; },
-      [&](const LoadConstFloat& x) {
-        os << "lcf:" << x.index << ":" << (x.relAddr ? x.relAddr->id : kInvalidId);
-      },
-      [&](const LoadConstInt& x) { os << "lci:" << x.index; },
-      [&](const LoadConstBool& x) { os << "lcb:" << x.index; },
-      [&](const UnaryOp& x) { os << "u:" << static_cast<u32>(x.op) << ":" << x.src.id; },
-      [&](const BinaryOp& x) {
-        os << "b:" << static_cast<u32>(x.op) << ":" << x.lhs.id << ":" << x.rhs.id;
-      },
-      [&](const TernaryOp& x) {
-        os << "t:" << static_cast<u32>(x.op) << ":" << x.a.id << ":" << x.b.id << ":" << x.c.id;
-      },
-      [&](const Swizzle& x) {
-        os << "swz:" << x.src.id << ":" << static_cast<u32>(x.outLanes) << ":"
-           << static_cast<u32>(x.lanes[0]) << "," << static_cast<u32>(x.lanes[1]) << ","
-           << static_cast<u32>(x.lanes[2]) << "," << static_cast<u32>(x.lanes[3]);
-      },
-      [&](const ExtractLane& x) { os << "ex:" << x.src.id << ":" << static_cast<u32>(x.lane); },
-      [&](const ConstructVec& x) {
-        os << "cv:" << static_cast<u32>(x.count);
-        for (u8 i = 0; i < x.count && i < 4u; ++i) os << ":" << x.elems[i].id;
-      },
-      [&](const WriteMaskMerge& x) {
-        os << "wm:" << x.base.id << ":" << x.value.id << ":" << static_cast<u32>(x.mask);
-      },
-      [&](const LoadRuntimeUniform& x) {
-        os << "lru:" << static_cast<u32>(x.source) << ":" << static_cast<u32>(x.field) << ":" << x.index;
-      },
-      [&](const LoadFunctionConstant& x) {
-        os << "lfc:" << static_cast<u32>(x.id);
-      },
-      [&](const LoadVertexStream& x) {
-        os << "lvs:" << static_cast<u32>(x.stream) << ":" << x.offsetBytes << ":"
-           << static_cast<u32>(x.d3dType) << ":" << x.input.id;
-      },
-      [&](const auto&) { os << "impure"; },
-  }, inst.payload);
+      inst.payload);
   return os.str();
 }
 
@@ -2651,7 +2778,8 @@ std::string makeCseKey(const IrInstruction& inst) {
 
 VerifyResult verifyIr(const IrModule& mod) {
   if (mod.hasUnsupportedLowering) {
-    return {false, mod.diagnostic.empty() ? "unsupported lowering" : mod.diagnostic, kInvalidId, kInvalidId};
+    return {false, mod.diagnostic.empty() ? "unsupported lowering" : mod.diagnostic, kInvalidId,
+            kInvalidId};
   }
   if (mod.blocks.empty()) {
     return {false, "module has no basic blocks", kInvalidId, kInvalidId};
@@ -2663,25 +2791,27 @@ VerifyResult verifyIr(const IrModule& mod) {
     if (mod.blocks[b].id.id != b) {
       return {false, "block id mismatch", b, kInvalidId};
     }
-    const auto failTerm = std::visit(Overloaded{
-        [](const Return&) -> std::optional<std::string> { return std::nullopt; },
-        [&](const Branch& br) -> std::optional<std::string> {
-          if (!br.target.valid() || br.target.id >= numBlocks) {
-            return std::string("branch target out of range");
-          }
-          return std::nullopt;
-        },
-        [&](const CondBranch& cbr) -> std::optional<std::string> {
-          if (!cbr.thenBlock.valid() || cbr.thenBlock.id >= numBlocks ||
-              !cbr.elseBlock.valid() || cbr.elseBlock.id >= numBlocks) {
-            return std::string("condbranch target out of range");
-          }
-          if (!cbr.cond.valid() || cbr.cond.id >= numInsts) {
-            return std::string("condbranch condition invalid");
-          }
-          return std::nullopt;
-        },
-    }, mod.blocks[b].terminator);
+    const auto failTerm =
+        std::visit(Overloaded{
+                       [](const Return&) -> std::optional<std::string> { return std::nullopt; },
+                       [&](const Branch& br) -> std::optional<std::string> {
+                         if (!br.target.valid() || br.target.id >= numBlocks) {
+                           return std::string("branch target out of range");
+                         }
+                         return std::nullopt;
+                       },
+                       [&](const CondBranch& cbr) -> std::optional<std::string> {
+                         if (!cbr.thenBlock.valid() || cbr.thenBlock.id >= numBlocks ||
+                             !cbr.elseBlock.valid() || cbr.elseBlock.id >= numBlocks) {
+                           return std::string("condbranch target out of range");
+                         }
+                         if (!cbr.cond.valid() || cbr.cond.id >= numInsts) {
+                           return std::string("condbranch condition invalid");
+                         }
+                         return std::nullopt;
+                       },
+                   },
+                   mod.blocks[b].terminator);
     if (failTerm.has_value()) {
       return {false, *failTerm, b, kInvalidId};
     }
@@ -2692,7 +2822,8 @@ VerifyResult verifyIr(const IrModule& mod) {
     if ((out.semantic == OutputSemantic::Position || out.semantic == OutputSemantic::Depth ||
          out.semantic == OutputSemantic::ClipDistance) &&
         out.type.scalar != ScalarType::Float32) {
-      return {false, "mandatory-Float output does not have Float32 scalar type", kInvalidId, kInvalidId};
+      return {false, "mandatory-Float output does not have Float32 scalar type", kInvalidId,
+              kInvalidId};
     }
     if (out.semantic == OutputSemantic::ClipDistance) {
       if (out.type != ValueType::f32Ty(1u)) {
@@ -2700,7 +2831,9 @@ VerifyResult verifyIr(const IrModule& mod) {
       }
       ++clipDistOutCount;
       if (clipDistOutCount > 1u) {
-        return {false, "multiple ClipDistance outputs violate Apple Metal single clip_distance limit", kInvalidId, kInvalidId};
+        return {false,
+                "multiple ClipDistance outputs violate Apple Metal single clip_distance limit",
+                kInvalidId, kInvalidId};
       }
     }
     if (out.semantic == OutputSemantic::SampleMask && out.type != ValueType::u32Ty(1u)) {
@@ -2787,392 +2920,471 @@ VerifyResult verifyIr(const IrModule& mod) {
       const auto& inst = mod.instructions[idx];
       std::string err;
 
-      auto checkOperand = [&](ValueId v) -> bool {
-        return checkValue(v, b, pos, false, err);
-      };
+      auto checkOperand = [&](ValueId v) -> bool { return checkValue(v, b, pos, false, err); };
 
-      bool ok = std::visit(Overloaded{
-          [&](const ConstFloat&) {
-            if (inst.type != ValueType::f32Ty(1u)) { err = "ConstFloat type mismatch"; return false; }
-            return true;
-          },
-          [&](const ConstFloat4&) {
-            if (inst.type != ValueType::f32Ty(4u)) { err = "ConstFloat4 type mismatch"; return false; }
-            return true;
-          },
-          [&](const ConstInt&) {
-            if (inst.type != ValueType::i32Ty(1u)) { err = "ConstInt type mismatch"; return false; }
-            return true;
-          },
-          [&](const ConstUInt&) {
-            if (inst.type != ValueType::u32Ty(1u)) { err = "ConstUInt type mismatch"; return false; }
-            return true;
-          },
-          [&](const ConstBool&) {
-            if (inst.type != ValueType::boolTy(1u)) { err = "ConstBool type mismatch"; return false; }
-            return true;
-          },
-          [&](const LoadInput& p) {
-            if (!p.input.valid() || p.input.id >= mod.inputs.size()) {
-              err = "LoadInput id out of range";
-              return false;
-            }
-            if (inst.type != mod.inputs[p.input.id].type) {
-              err = "LoadInput type mismatch";
-              return false;
-            }
-            return true;
-          },
-          [&](const LoadConstFloat& p) {
-            if (inst.type != ValueType::f32Ty(4u)) { err = "LoadConstFloat must return f32x4"; return false; }
-            if (p.relAddr.has_value()) {
-              if (!checkOperand(*p.relAddr)) return false;
-              if (mod.instructions[p.relAddr->id].type != ValueType::i32Ty(1u)) {
-                err = "LoadConstFloat relAddr must be Int32 scalar";
-                return false;
-              }
-            }
-            return true;
-          },
-          [&](const LoadConstInt&) {
-            if (inst.type != ValueType::i32Ty(4u)) { err = "LoadConstInt must return i32x4"; return false; }
-            return true;
-          },
-          [&](const LoadConstBool&) {
-            if (inst.type != ValueType::boolTy(1u)) { err = "LoadConstBool must return bool"; return false; }
-            return true;
-          },
-          [&](const LoadScratch& p) {
-            if (!p.scratch.valid() || p.scratch.id >= mod.scratches.size()) {
-              err = "LoadScratch id out of range"; return false;
-            }
-            if (!checkOperand(p.index)) return false;
-            if (mod.instructions[p.index.id].type != ValueType::i32Ty(1u) ||
-                inst.type != ValueType::f32Ty(4u)) {
-              err = "LoadScratch type mismatch"; return false;
-            }
-            return true;
-          },
-          [&](const StoreScratch& p) {
-            if (!p.scratch.valid() || p.scratch.id >= mod.scratches.size() || p.writeMask > 0xfu) {
-              err = "StoreScratch invalid id or mask"; return false;
-            }
-            if (!checkOperand(p.index) || !checkOperand(p.value)) return false;
-            if (!inst.type.isVoid() ||
-                mod.instructions[p.index.id].type != ValueType::i32Ty(1u) ||
-                mod.instructions[p.value.id].type != ValueType::f32Ty(4u)) {
-              err = "StoreScratch type mismatch"; return false;
-            }
-            return true;
-          },
-          [&](const UnaryOp& p) {
-            if (!checkOperand(p.src)) return false;
-            const ValueType st = mod.instructions[p.src.id].type;
-            switch (p.op) {
-              case UnaryKind::CastF32ToF16:
-                if (st.scalar != ScalarType::Float32 || inst.type != ValueType::f16Ty(st.lanes)) {
-                  err = "CastF32ToF16 type mismatch"; return false;
+      bool ok = std::visit(
+          Overloaded{
+              [&](const ConstFloat&) {
+                if (inst.type != ValueType::f32Ty(1u)) {
+                  err = "ConstFloat type mismatch";
+                  return false;
                 }
                 return true;
-              case UnaryKind::CastF16ToF32:
-                if (st.scalar != ScalarType::Float16 || inst.type != ValueType::f32Ty(st.lanes)) {
-                  err = "CastF16ToF32 type mismatch"; return false;
+              },
+              [&](const ConstFloat4&) {
+                if (inst.type != ValueType::f32Ty(4u)) {
+                  err = "ConstFloat4 type mismatch";
+                  return false;
                 }
                 return true;
-              case UnaryKind::FloatToInt:
-                if (!st.isFloat() || inst.type != ValueType::i32Ty(st.lanes)) {
-                  err = "FloatToInt type mismatch"; return false;
+              },
+              [&](const ConstInt&) {
+                if (inst.type != ValueType::i32Ty(1u)) {
+                  err = "ConstInt type mismatch";
+                  return false;
                 }
                 return true;
-              case UnaryKind::IntToFloat:
-                if ((st.scalar != ScalarType::Int32 && st.scalar != ScalarType::UInt32) ||
-                    inst.type != ValueType::f32Ty(st.lanes)) {
-                  err = "IntToFloat type mismatch"; return false;
+              },
+              [&](const ConstUInt&) {
+                if (inst.type != ValueType::u32Ty(1u)) {
+                  err = "ConstUInt type mismatch";
+                  return false;
                 }
                 return true;
-              case UnaryKind::Not:
-                if (st.scalar != ScalarType::Bool || inst.type != st) {
-                  err = "Not type mismatch"; return false;
+              },
+              [&](const ConstBool&) {
+                if (inst.type != ValueType::boolTy(1u)) {
+                  err = "ConstBool type mismatch";
+                  return false;
                 }
                 return true;
-              default:
-                if (!st.isFloat() || inst.type != st) {
-                  err = "UnaryOp float type mismatch"; return false;
+              },
+              [&](const LoadInput& p) {
+                if (!p.input.valid() || p.input.id >= mod.inputs.size()) {
+                  err = "LoadInput id out of range";
+                  return false;
+                }
+                if (inst.type != mod.inputs[p.input.id].type) {
+                  err = "LoadInput type mismatch";
+                  return false;
                 }
                 return true;
-            }
-          },
-          [&](const BinaryOp& p) {
-            if (!checkOperand(p.lhs) || !checkOperand(p.rhs)) return false;
-            const ValueType lt = mod.instructions[p.lhs.id].type;
-            const ValueType rt = mod.instructions[p.rhs.id].type;
-            if (lt != rt) {
-              err = "BinaryOp operand types must match"; return false;
-            }
-            switch (p.op) {
-              case BinaryKind::Eq:
-              case BinaryKind::Ne:
-              case BinaryKind::Gt:
-              case BinaryKind::Ge:
-              case BinaryKind::Lt:
-              case BinaryKind::Le:
-                if (inst.type != ValueType::boolTy(lt.lanes)) {
-                  err = "comparison BinaryOp must yield matching bool lanes"; return false;
+              },
+              [&](const LoadConstFloat& p) {
+                if (inst.type != ValueType::f32Ty(4u)) {
+                  err = "LoadConstFloat must return f32x4";
+                  return false;
+                }
+                if (p.relAddr.has_value()) {
+                  if (!checkOperand(*p.relAddr)) return false;
+                  if (mod.instructions[p.relAddr->id].type != ValueType::i32Ty(1u)) {
+                    err = "LoadConstFloat relAddr must be Int32 scalar";
+                    return false;
+                  }
                 }
                 return true;
-              case BinaryKind::BitAnd:
-              case BinaryKind::Shr:
-                if ((lt.scalar != ScalarType::Int32 && lt.scalar != ScalarType::UInt32) ||
-                    inst.type != lt) {
-                  err = "bitwise BinaryOp requires matching Int32 or UInt32 types"; return false;
+              },
+              [&](const LoadConstInt&) {
+                if (inst.type != ValueType::i32Ty(4u)) {
+                  err = "LoadConstInt must return i32x4";
+                  return false;
                 }
                 return true;
-              case BinaryKind::And:
-              case BinaryKind::Or:
-                if (lt.scalar != ScalarType::Bool || inst.type != lt) {
-                  err = "logical BinaryOp requires matching bool types"; return false;
+              },
+              [&](const LoadConstBool&) {
+                if (inst.type != ValueType::boolTy(1u)) {
+                  err = "LoadConstBool must return bool";
+                  return false;
                 }
                 return true;
-              case BinaryKind::Dp2:
-                if (!lt.isFloat() || lt.lanes < 2u || inst.type != ValueType{lt.scalar, 1u}) {
-                  err = "Dp2 requires >=2 float lanes and scalar result"; return false;
+              },
+              [&](const LoadScratch& p) {
+                if (!p.scratch.valid() || p.scratch.id >= mod.scratches.size()) {
+                  err = "LoadScratch id out of range";
+                  return false;
+                }
+                if (!checkOperand(p.index)) return false;
+                if (mod.instructions[p.index.id].type != ValueType::i32Ty(1u) ||
+                    inst.type != ValueType::f32Ty(4u)) {
+                  err = "LoadScratch type mismatch";
+                  return false;
                 }
                 return true;
-              case BinaryKind::Dp3:
-                if (!lt.isFloat() || lt.lanes < 3u || inst.type != ValueType{lt.scalar, 1u}) {
-                  err = "Dp3 requires >=3 float lanes and scalar result"; return false;
+              },
+              [&](const StoreScratch& p) {
+                if (!p.scratch.valid() || p.scratch.id >= mod.scratches.size() ||
+                    p.writeMask > 0xfu) {
+                  err = "StoreScratch invalid id or mask";
+                  return false;
+                }
+                if (!checkOperand(p.index) || !checkOperand(p.value)) return false;
+                if (!inst.type.isVoid() ||
+                    mod.instructions[p.index.id].type != ValueType::i32Ty(1u) ||
+                    mod.instructions[p.value.id].type != ValueType::f32Ty(4u)) {
+                  err = "StoreScratch type mismatch";
+                  return false;
                 }
                 return true;
-              case BinaryKind::Dp4:
-                if (!lt.isFloat() || lt.lanes != 4u || inst.type != ValueType{lt.scalar, 1u}) {
-                  err = "Dp4 requires 4 float lanes and scalar result"; return false;
+              },
+              [&](const UnaryOp& p) {
+                if (!checkOperand(p.src)) return false;
+                const ValueType st = mod.instructions[p.src.id].type;
+                switch (p.op) {
+                  case UnaryKind::CastF32ToF16:
+                    if (st.scalar != ScalarType::Float32 ||
+                        inst.type != ValueType::f16Ty(st.lanes)) {
+                      err = "CastF32ToF16 type mismatch";
+                      return false;
+                    }
+                    return true;
+                  case UnaryKind::CastF16ToF32:
+                    if (st.scalar != ScalarType::Float16 ||
+                        inst.type != ValueType::f32Ty(st.lanes)) {
+                      err = "CastF16ToF32 type mismatch";
+                      return false;
+                    }
+                    return true;
+                  case UnaryKind::FloatToInt:
+                    if (!st.isFloat() || inst.type != ValueType::i32Ty(st.lanes)) {
+                      err = "FloatToInt type mismatch";
+                      return false;
+                    }
+                    return true;
+                  case UnaryKind::IntToFloat:
+                    if ((st.scalar != ScalarType::Int32 && st.scalar != ScalarType::UInt32) ||
+                        inst.type != ValueType::f32Ty(st.lanes)) {
+                      err = "IntToFloat type mismatch";
+                      return false;
+                    }
+                    return true;
+                  case UnaryKind::Not:
+                    if (st.scalar != ScalarType::Bool || inst.type != st) {
+                      err = "Not type mismatch";
+                      return false;
+                    }
+                    return true;
+                  default:
+                    if (!st.isFloat() || inst.type != st) {
+                      err = "UnaryOp float type mismatch";
+                      return false;
+                    }
+                    return true;
+                }
+              },
+              [&](const BinaryOp& p) {
+                if (!checkOperand(p.lhs) || !checkOperand(p.rhs)) return false;
+                const ValueType lt = mod.instructions[p.lhs.id].type;
+                const ValueType rt = mod.instructions[p.rhs.id].type;
+                if (lt != rt) {
+                  err = "BinaryOp operand types must match";
+                  return false;
+                }
+                switch (p.op) {
+                  case BinaryKind::Eq:
+                  case BinaryKind::Ne:
+                  case BinaryKind::Gt:
+                  case BinaryKind::Ge:
+                  case BinaryKind::Lt:
+                  case BinaryKind::Le:
+                    if (inst.type != ValueType::boolTy(lt.lanes)) {
+                      err = "comparison BinaryOp must yield matching bool lanes";
+                      return false;
+                    }
+                    return true;
+                  case BinaryKind::BitAnd:
+                  case BinaryKind::Shr:
+                    if ((lt.scalar != ScalarType::Int32 && lt.scalar != ScalarType::UInt32) ||
+                        inst.type != lt) {
+                      err = "bitwise BinaryOp requires matching Int32 or UInt32 types";
+                      return false;
+                    }
+                    return true;
+                  case BinaryKind::And:
+                  case BinaryKind::Or:
+                    if (lt.scalar != ScalarType::Bool || inst.type != lt) {
+                      err = "logical BinaryOp requires matching bool types";
+                      return false;
+                    }
+                    return true;
+                  case BinaryKind::Dp2:
+                    if (!lt.isFloat() || lt.lanes < 2u || inst.type != ValueType{lt.scalar, 1u}) {
+                      err = "Dp2 requires >=2 float lanes and scalar result";
+                      return false;
+                    }
+                    return true;
+                  case BinaryKind::Dp3:
+                    if (!lt.isFloat() || lt.lanes < 3u || inst.type != ValueType{lt.scalar, 1u}) {
+                      err = "Dp3 requires >=3 float lanes and scalar result";
+                      return false;
+                    }
+                    return true;
+                  case BinaryKind::Dp4:
+                    if (!lt.isFloat() || lt.lanes != 4u || inst.type != ValueType{lt.scalar, 1u}) {
+                      err = "Dp4 requires 4 float lanes and scalar result";
+                      return false;
+                    }
+                    return true;
+                  case BinaryKind::Crs:
+                    if (!lt.isFloat() || lt.lanes < 3u || inst.type != ValueType{lt.scalar, 4u}) {
+                      err = "Crs requires >=3 float lanes and 4-lane result";
+                      return false;
+                    }
+                    return true;
+                  case BinaryKind::Add:
+                  case BinaryKind::Sub:
+                    if ((!lt.isFloat() && lt.scalar != ScalarType::Int32) || inst.type != lt) {
+                      err = "Add/Sub BinaryOp requires matching float or Int32 types";
+                      return false;
+                    }
+                    return true;
+                  default:
+                    if (!lt.isFloat() || inst.type != lt) {
+                      err = "arithmetic BinaryOp requires matching float types";
+                      return false;
+                    }
+                    return true;
+                }
+              },
+              [&](const TernaryOp& p) {
+                if (!checkOperand(p.a) || !checkOperand(p.b) || !checkOperand(p.c)) return false;
+                const ValueType at = mod.instructions[p.a.id].type;
+                const ValueType bt = mod.instructions[p.b.id].type;
+                const ValueType ct = mod.instructions[p.c.id].type;
+                if (p.op == TernaryKind::Select) {
+                  if (at.scalar != ScalarType::Bool || bt != ct || inst.type != bt ||
+                      (at.lanes != 1u && at.lanes != bt.lanes)) {
+                    err = "Select operand/result type mismatch";
+                    return false;
+                  }
+                  return true;
+                }
+                if (p.op == TernaryKind::Dp2Add) {
+                  if (!at.isFloat() || at != bt || at.lanes < 2u || !ct.isFloat() ||
+                      inst.type != ValueType{at.scalar, 1u}) {
+                    err = "Dp2Add type mismatch";
+                    return false;
+                  }
+                  return true;
+                }
+                if (!at.isFloat() || at != bt || bt != ct || inst.type != at) {
+                  err = "TernaryOp type mismatch";
+                  return false;
                 }
                 return true;
-              case BinaryKind::Crs:
-                if (!lt.isFloat() || lt.lanes < 3u || inst.type != ValueType{lt.scalar, 4u}) {
-                  err = "Crs requires >=3 float lanes and 4-lane result"; return false;
+              },
+              [&](const Swizzle& p) {
+                if (!checkOperand(p.src)) return false;
+                const ValueType st = mod.instructions[p.src.id].type;
+                if (p.outLanes < 1u || p.outLanes > 4u ||
+                    inst.type != ValueType{st.scalar, p.outLanes}) {
+                  err = "Swizzle output type mismatch";
+                  return false;
+                }
+                for (u8 i = 0; i < p.outLanes; ++i) {
+                  if (p.lanes[i] >= st.lanes) {
+                    err = "Swizzle lane index out of range";
+                    return false;
+                  }
                 }
                 return true;
-              case BinaryKind::Add:
-              case BinaryKind::Sub:
-                if ((!lt.isFloat() && lt.scalar != ScalarType::Int32) || inst.type != lt) {
-                  err = "Add/Sub BinaryOp requires matching float or Int32 types"; return false;
+              },
+              [&](const ExtractLane& p) {
+                if (!checkOperand(p.src)) return false;
+                const ValueType st = mod.instructions[p.src.id].type;
+                if (p.lane >= st.lanes || inst.type != ValueType{st.scalar, 1u}) {
+                  err = "ExtractLane out of range or type mismatch";
+                  return false;
                 }
                 return true;
-              default:
-                if (!lt.isFloat() || inst.type != lt) {
-                  err = "arithmetic BinaryOp requires matching float types"; return false;
+              },
+              [&](const ConstructVec& p) {
+                if (p.count < 1u || p.count > 4u || inst.type.lanes != p.count) {
+                  err = "ConstructVec lane count mismatch";
+                  return false;
+                }
+                for (u8 i = 0; i < p.count; ++i) {
+                  if (!checkOperand(p.elems[i])) return false;
+                  if (mod.instructions[p.elems[i].id].type != ValueType{inst.type.scalar, 1u}) {
+                    err = "ConstructVec element scalar type mismatch";
+                    return false;
+                  }
                 }
                 return true;
-            }
+              },
+              [&](const WriteMaskMerge& p) {
+                if (!checkOperand(p.base) || !checkOperand(p.value)) return false;
+                const ValueType bt = mod.instructions[p.base.id].type;
+                const ValueType vt = mod.instructions[p.value.id].type;
+                if (!bt.isFloat() || bt != vt || inst.type != bt || p.mask > 0xfu) {
+                  err = "WriteMaskMerge type or mask mismatch";
+                  return false;
+                }
+                return true;
+              },
+              [&](const SampleTex& p) {
+                if (!p.sampler.valid() || p.sampler.id >= mod.samplers.size()) {
+                  err = "SampleTex sampler id out of range";
+                  return false;
+                }
+                if (p.kind == SampleKind::Fetch4 &&
+                    mod.samplers[p.sampler.id].textureType != core::TextureType::TwoD) {
+                  err = "SampleKind::Fetch4 requires TwoD sampler";
+                  return false;
+                }
+                if (!checkOperand(p.coord)) return false;
+                const ValueType ct = mod.instructions[p.coord.id].type;
+                if (!ct.isFloat() || ct.lanes < 2u || inst.type != ValueType::f32Ty(4u)) {
+                  err = "SampleTex coordinate or result type mismatch";
+                  return false;
+                }
+                if (p.biasOrLod) {
+                  if (!checkOperand(*p.biasOrLod)) return false;
+                  if (!mod.instructions[p.biasOrLod->id].type.isFloat()) {
+                    err = "SampleTex bias/lod must be float";
+                    return false;
+                  }
+                }
+                if (p.ddx && !checkOperand(*p.ddx)) return false;
+                if (p.ddy && !checkOperand(*p.ddy)) return false;
+                return true;
+              },
+              [&](const Discard& p) {
+                if (!inst.type.isVoid()) {
+                  err = "Discard must be void";
+                  return false;
+                }
+                if (p.condition) {
+                  if (!checkOperand(*p.condition)) return false;
+                  if (mod.instructions[p.condition->id].type != ValueType::boolTy(1u)) {
+                    err = "Discard condition must be bool scalar";
+                    return false;
+                  }
+                }
+                return true;
+              },
+              [&](const StoreOutput& p) {
+                if (!inst.type.isVoid() || !p.output.valid() || p.output.id >= mod.outputs.size()) {
+                  err = "StoreOutput void or id mismatch";
+                  return false;
+                }
+                if (!checkOperand(p.value)) return false;
+                if (mod.instructions[p.value.id].type != mod.outputs[p.output.id].type) {
+                  err = "StoreOutput value type mismatch";
+                  return false;
+                }
+                return true;
+              },
+              [&](const LoadRuntimeUniform& p) {
+                ValueType expected = ValueType::f32Ty(4u);
+                switch (p.field) {
+                  case RuntimeUniformField::RawFloat4:
+                  case RuntimeUniformField::FfpPsBumpEnvMat:
+                  case RuntimeUniformField::FfpPsBumpEnvLum:
+                  case RuntimeUniformField::ProgVsClipPlanes:
+                  case RuntimeUniformField::FfpPsFogColor:
+                    expected = ValueType::f32Ty(4u);
+                    break;
+                  case RuntimeUniformField::ProgVsHalfPixelFixup:
+                    expected = ValueType::f32Ty(2u);
+                    break;
+                  case RuntimeUniformField::ProgVsPointSize:
+                  case RuntimeUniformField::ProgVsPointSizeMin:
+                  case RuntimeUniformField::ProgVsPointSizeMax:
+                  case RuntimeUniformField::FfpPsFogStart:
+                  case RuntimeUniformField::FfpPsFogEnd:
+                  case RuntimeUniformField::FfpPsFogDensity:
+                  case RuntimeUniformField::FsVolatileAlphaRef:
+                  case RuntimeUniformField::SamplerLodBiasValue:
+                    expected = ValueType::f32Ty(1u);
+                    break;
+                  case RuntimeUniformField::DrawVolatileVertexBaseIndex:
+                    expected = ValueType::i32Ty(1u);
+                    break;
+                  case RuntimeUniformField::ProgVsClipPlaneMask:
+                  case RuntimeUniformField::FfpPsFogMode:
+                  case RuntimeUniformField::FfpPsFogSource:
+                  case RuntimeUniformField::DrawVolatileVsBoolMask:
+                  case RuntimeUniformField::DrawVolatileVertexStreamOffset:
+                  case RuntimeUniformField::DrawVolatileVertexStreamStride:
+                  case RuntimeUniformField::DrawVolatileStreamInstanceDivisor:
+                  case RuntimeUniformField::FsVolatileAlphaTest:
+                  case RuntimeUniformField::FsVolatileSampleMask:
+                  case RuntimeUniformField::FsVolatilePsBoolMask:
+                    expected = ValueType::u32Ty(1u);
+                    break;
+                }
+                if (inst.type != expected) {
+                  err = "LoadRuntimeUniform result type mismatch for field";
+                  return false;
+                }
+                return true;
+              },
+              [&](const LoadFunctionConstant& p) {
+                if (!mod.abiContract || !mod.abiContract->useFunctionConstants) {
+                  err =
+                      "LoadFunctionConstant requires abiContract with useFunctionConstants enabled";
+                  return false;
+                }
+                const ValueType expected = (p.id == FunctionConstantId::X8AlphaOneMask)
+                                               ? ValueType::u32Ty(1u)
+                                               : ValueType::boolTy(1u);
+                if (inst.type != expected) {
+                  err = "LoadFunctionConstant result type mismatch";
+                  return false;
+                }
+                return true;
+              },
+              [&](const LoadVertexStream& p) {
+                if (mod.stage != d3d9bc::D3DShaderStage::Vertex || !mod.abiContract ||
+                    mod.abiContract->vertexFetchMode != VertexFetchMode::RawBufferPull) {
+                  err = "LoadVertexStream requires Vertex stage in RawBufferPull mode";
+                  return false;
+                }
+                if (!p.input.valid() || p.input.id >= mod.inputs.size() ||
+                    inst.type != ValueType::f32Ty(4u)) {
+                  err = "LoadVertexStream input id or result type mismatch";
+                  return false;
+                }
+                return true;
+              },
+              [&](const Phi& p) {
+                if (inst.type.isVoid()) {
+                  err = "Phi cannot be void";
+                  return false;
+                }
+                if (p.incoming.size() != cfg.preds[b].size()) {
+                  err = "Phi incoming edge count does not match CFG predecessors";
+                  return false;
+                }
+                std::set<u32> seenPreds;
+                for (const auto& [predBb, inVal] : p.incoming) {
+                  if (!predBb.valid() || predBb.id >= numBlocks) {
+                    err = "Phi predecessor block id out of range";
+                    return false;
+                  }
+                  if (std::find(cfg.preds[b].begin(), cfg.preds[b].end(), predBb.id) ==
+                      cfg.preds[b].end()) {
+                    err = "Phi incoming block is not a CFG predecessor";
+                    return false;
+                  }
+                  if (!seenPreds.insert(predBb.id).second) {
+                    err = "Phi contains duplicate predecessor";
+                    return false;
+                  }
+                  if (!checkValue(inVal, predBb.id,
+                                  static_cast<u32>(mod.blocks[predBb.id].instIndices.size()), true,
+                                  err)) {
+                    return false;
+                  }
+                  if (mod.instructions[inVal.id].type != inst.type) {
+                    err = "Phi incoming ValueType mismatch";
+                    return false;
+                  }
+                }
+                return true;
+              },
           },
-          [&](const TernaryOp& p) {
-            if (!checkOperand(p.a) || !checkOperand(p.b) || !checkOperand(p.c)) return false;
-            const ValueType at = mod.instructions[p.a.id].type;
-            const ValueType bt = mod.instructions[p.b.id].type;
-            const ValueType ct = mod.instructions[p.c.id].type;
-            if (p.op == TernaryKind::Select) {
-              if (at.scalar != ScalarType::Bool || bt != ct || inst.type != bt ||
-                  (at.lanes != 1u && at.lanes != bt.lanes)) {
-                err = "Select operand/result type mismatch"; return false;
-              }
-              return true;
-            }
-            if (p.op == TernaryKind::Dp2Add) {
-              if (!at.isFloat() || at != bt || at.lanes < 2u || !ct.isFloat() ||
-                  inst.type != ValueType{at.scalar, 1u}) {
-                err = "Dp2Add type mismatch"; return false;
-              }
-              return true;
-            }
-            if (!at.isFloat() || at != bt || bt != ct || inst.type != at) {
-              err = "TernaryOp type mismatch"; return false;
-            }
-            return true;
-          },
-          [&](const Swizzle& p) {
-            if (!checkOperand(p.src)) return false;
-            const ValueType st = mod.instructions[p.src.id].type;
-            if (p.outLanes < 1u || p.outLanes > 4u ||
-                inst.type != ValueType{st.scalar, p.outLanes}) {
-              err = "Swizzle output type mismatch"; return false;
-            }
-            for (u8 i = 0; i < p.outLanes; ++i) {
-              if (p.lanes[i] >= st.lanes) {
-                err = "Swizzle lane index out of range"; return false;
-              }
-            }
-            return true;
-          },
-          [&](const ExtractLane& p) {
-            if (!checkOperand(p.src)) return false;
-            const ValueType st = mod.instructions[p.src.id].type;
-            if (p.lane >= st.lanes || inst.type != ValueType{st.scalar, 1u}) {
-              err = "ExtractLane out of range or type mismatch"; return false;
-            }
-            return true;
-          },
-          [&](const ConstructVec& p) {
-            if (p.count < 1u || p.count > 4u || inst.type.lanes != p.count) {
-              err = "ConstructVec lane count mismatch"; return false;
-            }
-            for (u8 i = 0; i < p.count; ++i) {
-              if (!checkOperand(p.elems[i])) return false;
-              if (mod.instructions[p.elems[i].id].type != ValueType{inst.type.scalar, 1u}) {
-                err = "ConstructVec element scalar type mismatch"; return false;
-              }
-            }
-            return true;
-          },
-          [&](const WriteMaskMerge& p) {
-            if (!checkOperand(p.base) || !checkOperand(p.value)) return false;
-            const ValueType bt = mod.instructions[p.base.id].type;
-            const ValueType vt = mod.instructions[p.value.id].type;
-            if (!bt.isFloat() || bt != vt || inst.type != bt || p.mask > 0xfu) {
-              err = "WriteMaskMerge type or mask mismatch"; return false;
-            }
-            return true;
-          },
-          [&](const SampleTex& p) {
-            if (!p.sampler.valid() || p.sampler.id >= mod.samplers.size()) {
-              err = "SampleTex sampler id out of range"; return false;
-            }
-            if (p.kind == SampleKind::Fetch4 &&
-                mod.samplers[p.sampler.id].textureType != core::TextureType::TwoD) {
-              err = "SampleKind::Fetch4 requires TwoD sampler"; return false;
-            }
-            if (!checkOperand(p.coord)) return false;
-            const ValueType ct = mod.instructions[p.coord.id].type;
-            if (!ct.isFloat() || ct.lanes < 2u || inst.type != ValueType::f32Ty(4u)) {
-              err = "SampleTex coordinate or result type mismatch"; return false;
-            }
-            if (p.biasOrLod) {
-              if (!checkOperand(*p.biasOrLod)) return false;
-              if (!mod.instructions[p.biasOrLod->id].type.isFloat()) {
-                err = "SampleTex bias/lod must be float"; return false;
-              }
-            }
-            if (p.ddx && !checkOperand(*p.ddx)) return false;
-            if (p.ddy && !checkOperand(*p.ddy)) return false;
-            return true;
-          },
-          [&](const Discard& p) {
-            if (!inst.type.isVoid()) { err = "Discard must be void"; return false; }
-            if (p.condition) {
-              if (!checkOperand(*p.condition)) return false;
-              if (mod.instructions[p.condition->id].type != ValueType::boolTy(1u)) {
-                err = "Discard condition must be bool scalar"; return false;
-              }
-            }
-            return true;
-          },
-          [&](const StoreOutput& p) {
-            if (!inst.type.isVoid() || !p.output.valid() || p.output.id >= mod.outputs.size()) {
-              err = "StoreOutput void or id mismatch"; return false;
-            }
-            if (!checkOperand(p.value)) return false;
-            if (mod.instructions[p.value.id].type != mod.outputs[p.output.id].type) {
-              err = "StoreOutput value type mismatch"; return false;
-            }
-            return true;
-          },
-          [&](const LoadRuntimeUniform& p) {
-            ValueType expected = ValueType::f32Ty(4u);
-            switch (p.field) {
-              case RuntimeUniformField::RawFloat4:
-              case RuntimeUniformField::FfpPsBumpEnvMat:
-              case RuntimeUniformField::FfpPsBumpEnvLum:
-              case RuntimeUniformField::ProgVsClipPlanes:
-              case RuntimeUniformField::FfpPsFogColor:
-                expected = ValueType::f32Ty(4u);
-                break;
-              case RuntimeUniformField::ProgVsHalfPixelFixup:
-                expected = ValueType::f32Ty(2u);
-                break;
-              case RuntimeUniformField::ProgVsPointSize:
-              case RuntimeUniformField::ProgVsPointSizeMin:
-              case RuntimeUniformField::ProgVsPointSizeMax:
-              case RuntimeUniformField::FfpPsFogStart:
-              case RuntimeUniformField::FfpPsFogEnd:
-              case RuntimeUniformField::FfpPsFogDensity:
-              case RuntimeUniformField::FsVolatileAlphaRef:
-              case RuntimeUniformField::SamplerLodBiasValue:
-                expected = ValueType::f32Ty(1u);
-                break;
-              case RuntimeUniformField::DrawVolatileVertexBaseIndex:
-                expected = ValueType::i32Ty(1u);
-                break;
-              case RuntimeUniformField::ProgVsClipPlaneMask:
-              case RuntimeUniformField::FfpPsFogMode:
-              case RuntimeUniformField::FfpPsFogSource:
-              case RuntimeUniformField::DrawVolatileVsBoolMask:
-              case RuntimeUniformField::DrawVolatileVertexStreamOffset:
-              case RuntimeUniformField::DrawVolatileVertexStreamStride:
-              case RuntimeUniformField::DrawVolatileStreamInstanceDivisor:
-              case RuntimeUniformField::FsVolatileAlphaTest:
-              case RuntimeUniformField::FsVolatileSampleMask:
-              case RuntimeUniformField::FsVolatilePsBoolMask:
-                expected = ValueType::u32Ty(1u);
-                break;
-            }
-            if (inst.type != expected) {
-              err = "LoadRuntimeUniform result type mismatch for field"; return false;
-            }
-            return true;
-          },
-          [&](const LoadFunctionConstant& p) {
-            if (!mod.abiContract || !mod.abiContract->useFunctionConstants) {
-              err = "LoadFunctionConstant requires abiContract with useFunctionConstants enabled";
-              return false;
-            }
-            const ValueType expected = (p.id == FunctionConstantId::X8AlphaOneMask)
-                                           ? ValueType::u32Ty(1u)
-                                           : ValueType::boolTy(1u);
-            if (inst.type != expected) {
-              err = "LoadFunctionConstant result type mismatch";
-              return false;
-            }
-            return true;
-          },
-          [&](const LoadVertexStream& p) {
-            if (mod.stage != d3d9bc::D3DShaderStage::Vertex || !mod.abiContract ||
-                mod.abiContract->vertexFetchMode != VertexFetchMode::RawBufferPull) {
-              err = "LoadVertexStream requires Vertex stage in RawBufferPull mode";
-              return false;
-            }
-            if (!p.input.valid() || p.input.id >= mod.inputs.size() ||
-                inst.type != ValueType::f32Ty(4u)) {
-              err = "LoadVertexStream input id or result type mismatch";
-              return false;
-            }
-            return true;
-          },
-          [&](const Phi& p) {
-            if (inst.type.isVoid()) { err = "Phi cannot be void"; return false; }
-            if (p.incoming.size() != cfg.preds[b].size()) {
-              err = "Phi incoming edge count does not match CFG predecessors"; return false;
-            }
-            std::set<u32> seenPreds;
-            for (const auto& [predBb, inVal] : p.incoming) {
-              if (!predBb.valid() || predBb.id >= numBlocks) {
-                err = "Phi predecessor block id out of range"; return false;
-              }
-              if (std::find(cfg.preds[b].begin(), cfg.preds[b].end(), predBb.id) == cfg.preds[b].end()) {
-                err = "Phi incoming block is not a CFG predecessor"; return false;
-              }
-              if (!seenPreds.insert(predBb.id).second) {
-                err = "Phi contains duplicate predecessor"; return false;
-              }
-              if (!checkValue(inVal, predBb.id, static_cast<u32>(mod.blocks[predBb.id].instIndices.size()), true, err)) {
-                return false;
-              }
-              if (mod.instructions[inVal.id].type != inst.type) {
-                err = "Phi incoming ValueType mismatch"; return false;
-              }
-            }
-            return true;
-          },
-      }, inst.payload);
+          inst.payload);
 
       if (!ok) {
         return {false, err, b, idx};
@@ -3222,10 +3434,12 @@ VerifyResult verifyIr(const IrModule& mod) {
         }
         const auto* cbr = std::get_if<CondBranch>(&mod.blocks[ifn->condBlock.id].terminator);
         if (!cbr) {
-          return {false, "IfNode condBlock terminator must be CondBranch", ifn->condBlock.id, kInvalidId};
+          return {false, "IfNode condBlock terminator must be CondBranch", ifn->condBlock.id,
+                  kInvalidId};
         }
         if (!ifn->cond.valid() || ifn->cond.id >= numInsts || ifn->cond != cbr->cond) {
-          return {false, "IfNode condition out of sync with CondBranch", ifn->condBlock.id, kInvalidId};
+          return {false, "IfNode condition out of sync with CondBranch", ifn->condBlock.id,
+                  kInvalidId};
         }
         if (auto r = self(self, ifn->thenBody); !r.ok) return r;
         if (auto r = self(self, ifn->elseBody); !r.ok) return r;
@@ -3237,8 +3451,8 @@ VerifyResult verifyIr(const IrModule& mod) {
       } else if (const auto* cn = std::get_if<CallNode>(&node)) {
         if (auto r = self(self, cn->body); !r.ok) return r;
       } else if (const auto* bn = std::get_if<BreakNode>(&node)) {
-        if (!bn->fromBlock.valid() || bn->fromBlock.id >= numBlocks ||
-            !bn->exitBlock.valid() || bn->exitBlock.id >= numBlocks) {
+        if (!bn->fromBlock.valid() || bn->fromBlock.id >= numBlocks || !bn->exitBlock.valid() ||
+            bn->exitBlock.id >= numBlocks) {
           return {false, "BreakNode block out of range", kInvalidId, kInvalidId};
         }
       }
@@ -3264,7 +3478,8 @@ IrModule lowerD3dbcToSsaIr(const SpirvModule& decoded) {
   u32 maxTempScratch = 1u;
   u32 maxTexOutScratch = 1u;
   for (const auto& inst : decoded.instructions) {
-    if (inst.opcode == kD3DSIO_DEF && inst.operands.size() >= 5u && !tokenHasRelativeAddressing(inst.operands[0])) {
+    if (inst.opcode == kD3DSIO_DEF && inst.operands.size() >= 5u &&
+        !tokenHasRelativeAddressing(inst.operands[0])) {
       const auto dst = decodeRegisterRef(inst.operands[0], decoded.stage);
       if (dst.kind == D3DRegisterKind::ConstFloat) {
         b.mod.defFloats[dst.index] = {
@@ -3303,19 +3518,21 @@ IrModule lowerD3dbcToSsaIr(const SpirvModule& decoded) {
         const u32 usage = (semTok & kD3DSP_DCL_USAGE_MASK) >> kD3DSP_DCL_USAGE_SHIFT;
         const u32 usageIdx = (semTok & kD3DSP_DCL_USAGEINDEX_MASK) >> kD3DSP_DCL_USAGEINDEX_SHIFT;
         const bool centroid = (decodeDestModifier(inst.operands[1]) & 0x4u) != 0u;
-        const auto sem = classifyInputSemantic(
-            decoded.stage, reg.kind, reg.index, usage, usageIdx,
-            decoded.stage == D3DShaderStage::Vertex || decoded.major >= 3u);
+        const auto sem =
+            classifyInputSemantic(decoded.stage, reg.kind, reg.index, usage, usageIdx,
+                                  decoded.stage == D3DShaderStage::Vertex || decoded.major >= 3u);
         b.ensureInput(reg.index, reg.kind, sem, usage, usageIdx, centroid);
       } else if (decoded.stage == D3DShaderStage::Pixel &&
-                 (reg.kind == D3DRegisterKind::TexCoordOut || reg.kind == D3DRegisterKind::MiscType)) {
+                 (reg.kind == D3DRegisterKind::TexCoordOut ||
+                  reg.kind == D3DRegisterKind::MiscType)) {
         const u32 usage = (semTok & kD3DSP_DCL_USAGE_MASK) >> kD3DSP_DCL_USAGE_SHIFT;
         const u32 usageIdx = (semTok & kD3DSP_DCL_USAGEINDEX_MASK) >> kD3DSP_DCL_USAGEINDEX_SHIFT;
         const bool centroid = (decodeDestModifier(inst.operands[1]) & 0x4u) != 0u;
         const auto sem = classifyInputSemantic(decoded.stage, reg.kind, reg.index, usage, usageIdx,
                                                decoded.major >= 3u);
         b.ensureInput(reg.index, reg.kind, sem, usage, usageIdx, centroid);
-      } else if (decoded.stage == D3DShaderStage::Vertex && reg.kind == D3DRegisterKind::TexCoordOut) {
+      } else if (decoded.stage == D3DShaderStage::Vertex &&
+                 reg.kind == D3DRegisterKind::TexCoordOut) {
         const u32 usage = (semTok & kD3DSP_DCL_USAGE_MASK) >> kD3DSP_DCL_USAGE_SHIFT;
         const u32 usageIdx = (semTok & kD3DSP_DCL_USAGEINDEX_MASK) >> kD3DSP_DCL_USAGEINDEX_SHIFT;
         OutputSemantic outSem = OutputSemantic::Texcoord;
@@ -3352,11 +3569,13 @@ IrModule lowerD3dbcToSsaIr(const SpirvModule& decoded) {
     }
     for (size_t i = 0; i < inst.operands.size(); ++i) {
       if ((inst.opcode == kD3DSIO_LABEL || inst.opcode == kD3DSIO_CALL ||
-           inst.opcode == kD3DSIO_CALLNZ) && i == 0u) {
+           inst.opcode == kD3DSIO_CALLNZ) &&
+          i == 0u) {
         continue;
       }
       if ((inst.opcode == kD3DSIO_DEF || inst.opcode == kD3DSIO_DEFI ||
-           inst.opcode == kD3DSIO_DEFB) && i > 0u) {
+           inst.opcode == kD3DSIO_DEFB) &&
+          i > 0u) {
         continue;
       }
       const auto reg = decodeRegisterRef(inst.operands[i], decoded.stage);
@@ -3367,8 +3586,7 @@ IrModule lowerD3dbcToSsaIr(const SpirvModule& decoded) {
       }
       if (i < inst.relAddrTokens.size() && inst.relAddrTokens[i] != 0u &&
           (reg.kind == D3DRegisterKind::Temp ||
-           (decoded.stage == D3DShaderStage::Vertex &&
-            reg.kind == D3DRegisterKind::TexCoordOut))) {
+           (decoded.stage == D3DShaderStage::Vertex && reg.kind == D3DRegisterKind::TexCoordOut))) {
         indexedKinds.insert(reg.kind);
       }
     }
@@ -3426,26 +3644,57 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
               for (u8 c = 0; c < inst.type.lanes; ++c) {
                 float x = (*sv)[c];
                 switch (u->op) {
-                  case UnaryKind::Neg: out[c] = -x; break;
-                  case UnaryKind::Abs: out[c] = std::fabs(x); break;
+                  case UnaryKind::Neg:
+                    out[c] = -x;
+                    break;
+                  case UnaryKind::Abs:
+                    out[c] = std::fabs(x);
+                    break;
                   case UnaryKind::Rcp:
-                    if (x == 0.0f) ok = false; else out[c] = 1.0f / x;
+                    if (x == 0.0f)
+                      ok = false;
+                    else
+                      out[c] = 1.0f / x;
                     break;
                   case UnaryKind::Rsq:
-                    if (x == 0.0f) ok = false; else out[c] = 1.0f / std::sqrt(std::fabs(x));
+                    if (x == 0.0f)
+                      ok = false;
+                    else
+                      out[c] = 1.0f / std::sqrt(std::fabs(x));
                     break;
-                  case UnaryKind::Exp2: out[c] = std::exp2(x); break;
+                  case UnaryKind::Exp2:
+                    out[c] = std::exp2(x);
+                    break;
                   case UnaryKind::Log2:
-                    if (x == 0.0f) ok = false; else out[c] = std::log2(std::fabs(x));
+                    if (x == 0.0f)
+                      ok = false;
+                    else
+                      out[c] = std::log2(std::fabs(x));
                     break;
-                  case UnaryKind::Frc: out[c] = x - std::floor(x); break;
-                  case UnaryKind::Floor: out[c] = std::floor(x); break;
-                  case UnaryKind::Round: out[c] = std::round(x); break;
-                  case UnaryKind::Sin: out[c] = std::sin(x); break;
-                  case UnaryKind::Cos: out[c] = std::cos(x); break;
-                  case UnaryKind::Saturate: out[c] = std::clamp(x, 0.0f, 1.0f); break;
-                  case UnaryKind::Sgn: out[c] = (x > 0.0f) ? 1.0f : ((x < 0.0f) ? -1.0f : 0.0f); break;
-                  default: ok = false; break;
+                  case UnaryKind::Frc:
+                    out[c] = x - std::floor(x);
+                    break;
+                  case UnaryKind::Floor:
+                    out[c] = std::floor(x);
+                    break;
+                  case UnaryKind::Round:
+                    out[c] = std::round(x);
+                    break;
+                  case UnaryKind::Sin:
+                    out[c] = std::sin(x);
+                    break;
+                  case UnaryKind::Cos:
+                    out[c] = std::cos(x);
+                    break;
+                  case UnaryKind::Saturate:
+                    out[c] = std::clamp(x, 0.0f, 1.0f);
+                    break;
+                  case UnaryKind::Sgn:
+                    out[c] = (x > 0.0f) ? 1.0f : ((x < 0.0f) ? -1.0f : 0.0f);
+                    break;
+                  default:
+                    ok = false;
+                    break;
                 }
                 if (ok && !std::isfinite(out[c])) {
                   ok = false;
@@ -3466,30 +3715,40 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
               bool boolRes = false;
               switch (bin->op) {
                 case BinaryKind::Add:
-                  for (u8 c = 0; c < 4u; ++c) out[c] = (*lv)[c] + (*rv)[c];
+                  for (u8 c = 0; c < 4u; ++c)
+                    out[c] = (*lv)[c] + (*rv)[c];
                   break;
                 case BinaryKind::Sub:
-                  for (u8 c = 0; c < 4u; ++c) out[c] = (*lv)[c] - (*rv)[c];
+                  for (u8 c = 0; c < 4u; ++c)
+                    out[c] = (*lv)[c] - (*rv)[c];
                   break;
                 case BinaryKind::Mul:
-                  for (u8 c = 0; c < 4u; ++c) out[c] = (*lv)[c] * (*rv)[c];
+                  for (u8 c = 0; c < 4u; ++c)
+                    out[c] = (*lv)[c] * (*rv)[c];
                   break;
                 case BinaryKind::Div:
                   for (u8 c = 0; c < 4u; ++c) {
-                    if ((*rv)[c] == 0.0f) ok = false; else out[c] = (*lv)[c] / (*rv)[c];
+                    if ((*rv)[c] == 0.0f)
+                      ok = false;
+                    else
+                      out[c] = (*lv)[c] / (*rv)[c];
                   }
                   break;
                 case BinaryKind::Min:
-                  for (u8 c = 0; c < 4u; ++c) out[c] = std::min((*lv)[c], (*rv)[c]);
+                  for (u8 c = 0; c < 4u; ++c)
+                    out[c] = std::min((*lv)[c], (*rv)[c]);
                   break;
                 case BinaryKind::Max:
-                  for (u8 c = 0; c < 4u; ++c) out[c] = std::max((*lv)[c], (*rv)[c]);
+                  for (u8 c = 0; c < 4u; ++c)
+                    out[c] = std::max((*lv)[c], (*rv)[c]);
                   break;
                 case BinaryKind::Slt:
-                  for (u8 c = 0; c < 4u; ++c) out[c] = ((*lv)[c] < (*rv)[c]) ? 1.0f : 0.0f;
+                  for (u8 c = 0; c < 4u; ++c)
+                    out[c] = ((*lv)[c] < (*rv)[c]) ? 1.0f : 0.0f;
                   break;
                 case BinaryKind::Sge:
-                  for (u8 c = 0; c < 4u; ++c) out[c] = ((*lv)[c] >= (*rv)[c]) ? 1.0f : 0.0f;
+                  for (u8 c = 0; c < 4u; ++c)
+                    out[c] = ((*lv)[c] >= (*rv)[c]) ? 1.0f : 0.0f;
                   break;
                 case BinaryKind::Dp2:
                   out[0] = (*lv)[0] * (*rv)[0] + (*lv)[1] * (*rv)[1];
@@ -3498,8 +3757,8 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
                   out[0] = (*lv)[0] * (*rv)[0] + (*lv)[1] * (*rv)[1] + (*lv)[2] * (*rv)[2];
                   break;
                 case BinaryKind::Dp4:
-                  out[0] = (*lv)[0] * (*rv)[0] + (*lv)[1] * (*rv)[1] +
-                           (*lv)[2] * (*rv)[2] + (*lv)[3] * (*rv)[3];
+                  out[0] = (*lv)[0] * (*rv)[0] + (*lv)[1] * (*rv)[1] + (*lv)[2] * (*rv)[2] +
+                           (*lv)[3] * (*rv)[3];
                   break;
                 case BinaryKind::Eq:
                 case BinaryKind::Ne:
@@ -3511,13 +3770,26 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
                     isBoolRes = true;
                     float a = (*lv)[0], d = (*rv)[0];
                     switch (bin->op) {
-                      case BinaryKind::Eq: boolRes = a == d; break;
-                      case BinaryKind::Ne: boolRes = a != d; break;
-                      case BinaryKind::Gt: boolRes = a > d; break;
-                      case BinaryKind::Ge: boolRes = a >= d; break;
-                      case BinaryKind::Lt: boolRes = a < d; break;
-                      case BinaryKind::Le: boolRes = a <= d; break;
-                      default: break;
+                      case BinaryKind::Eq:
+                        boolRes = a == d;
+                        break;
+                      case BinaryKind::Ne:
+                        boolRes = a != d;
+                        break;
+                      case BinaryKind::Gt:
+                        boolRes = a > d;
+                        break;
+                      case BinaryKind::Ge:
+                        boolRes = a >= d;
+                        break;
+                      case BinaryKind::Lt:
+                        boolRes = a < d;
+                        break;
+                      case BinaryKind::Le:
+                        boolRes = a <= d;
+                        break;
+                      default:
+                        break;
                     }
                   } else {
                     ok = false;
@@ -3563,16 +3835,20 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
                 bool ok = true;
                 switch (tern->op) {
                   case TernaryKind::Mad:
-                    for (u8 c = 0; c < 4u; ++c) out[c] = (*av)[c] * (*bv)[c] + (*cv)[c];
+                    for (u8 c = 0; c < 4u; ++c)
+                      out[c] = (*av)[c] * (*bv)[c] + (*cv)[c];
                     break;
                   case TernaryKind::Lrp:
-                    for (u8 c = 0; c < 4u; ++c) out[c] = (*cv)[c] + ((*bv)[c] - (*cv)[c]) * (*av)[c];
+                    for (u8 c = 0; c < 4u; ++c)
+                      out[c] = (*cv)[c] + ((*bv)[c] - (*cv)[c]) * (*av)[c];
                     break;
                   case TernaryKind::Cmp:
-                    for (u8 c = 0; c < 4u; ++c) out[c] = ((*av)[c] >= 0.0f) ? (*bv)[c] : (*cv)[c];
+                    for (u8 c = 0; c < 4u; ++c)
+                      out[c] = ((*av)[c] >= 0.0f) ? (*bv)[c] : (*cv)[c];
                     break;
                   case TernaryKind::Cnd:
-                    for (u8 c = 0; c < 4u; ++c) out[c] = ((*av)[c] > 0.5f) ? (*bv)[c] : (*cv)[c];
+                    for (u8 c = 0; c < 4u; ++c)
+                      out[c] = ((*av)[c] > 0.5f) ? (*bv)[c] : (*cv)[c];
                     break;
                   case TernaryKind::Dp2Add:
                     out[0] = (*av)[0] * (*bv)[0] + (*av)[1] * (*bv)[1] + (*cv)[0];
@@ -3653,41 +3929,61 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
 
     auto rewriteUses = [&](IrInstruction& inst) {
       std::visit(Overloaded{
-          [](ConstFloat&) {},
-          [](ConstFloat4&) {},
-          [](ConstInt&) {},
-          [](ConstUInt&) {},
-          [](ConstBool&) {},
-          [](LoadInput&) {},
-          [&](LoadConstFloat& x) { if (x.relAddr) *x.relAddr = resolve(*x.relAddr); },
-          [](LoadConstInt&) {},
-          [](LoadConstBool&) {},
-          [&](LoadScratch& x) { x.index = resolve(x.index); },
-          [&](StoreScratch& x) { x.index = resolve(x.index); x.value = resolve(x.value); },
-          [&](UnaryOp& x) { x.src = resolve(x.src); },
-          [&](BinaryOp& x) { x.lhs = resolve(x.lhs); x.rhs = resolve(x.rhs); },
-          [&](TernaryOp& x) { x.a = resolve(x.a); x.b = resolve(x.b); x.c = resolve(x.c); },
-          [&](Swizzle& x) { x.src = resolve(x.src); },
-          [&](ExtractLane& x) { x.src = resolve(x.src); },
-          [&](ConstructVec& x) {
-            for (u8 i = 0; i < x.count && i < 4u; ++i) x.elems[i] = resolve(x.elems[i]);
-          },
-          [&](WriteMaskMerge& x) { x.base = resolve(x.base); x.value = resolve(x.value); },
-          [&](SampleTex& x) {
-            x.coord = resolve(x.coord);
-            if (x.biasOrLod) *x.biasOrLod = resolve(*x.biasOrLod);
-            if (x.ddx) *x.ddx = resolve(*x.ddx);
-            if (x.ddy) *x.ddy = resolve(*x.ddy);
-          },
-          [&](Discard& x) { if (x.condition) *x.condition = resolve(*x.condition); },
-          [&](StoreOutput& x) { x.value = resolve(x.value); },
-          [&](LoadRuntimeUniform&) {},
-          [&](LoadFunctionConstant&) {},
-          [&](LoadVertexStream&) {},
-          [&](Phi& x) {
-            for (auto& [_, v] : x.incoming) v = resolve(v);
-          },
-      }, inst.payload);
+                     [](ConstFloat&) {},
+                     [](ConstFloat4&) {},
+                     [](ConstInt&) {},
+                     [](ConstUInt&) {},
+                     [](ConstBool&) {},
+                     [](LoadInput&) {},
+                     [&](LoadConstFloat& x) {
+                       if (x.relAddr) *x.relAddr = resolve(*x.relAddr);
+                     },
+                     [](LoadConstInt&) {},
+                     [](LoadConstBool&) {},
+                     [&](LoadScratch& x) { x.index = resolve(x.index); },
+                     [&](StoreScratch& x) {
+                       x.index = resolve(x.index);
+                       x.value = resolve(x.value);
+                     },
+                     [&](UnaryOp& x) { x.src = resolve(x.src); },
+                     [&](BinaryOp& x) {
+                       x.lhs = resolve(x.lhs);
+                       x.rhs = resolve(x.rhs);
+                     },
+                     [&](TernaryOp& x) {
+                       x.a = resolve(x.a);
+                       x.b = resolve(x.b);
+                       x.c = resolve(x.c);
+                     },
+                     [&](Swizzle& x) { x.src = resolve(x.src); },
+                     [&](ExtractLane& x) { x.src = resolve(x.src); },
+                     [&](ConstructVec& x) {
+                       for (u8 i = 0; i < x.count && i < 4u; ++i)
+                         x.elems[i] = resolve(x.elems[i]);
+                     },
+                     [&](WriteMaskMerge& x) {
+                       x.base = resolve(x.base);
+                       x.value = resolve(x.value);
+                     },
+                     [&](SampleTex& x) {
+                       x.coord = resolve(x.coord);
+                       if (x.biasOrLod) *x.biasOrLod = resolve(*x.biasOrLod);
+                       if (x.ddx) *x.ddx = resolve(*x.ddx);
+                       if (x.ddy) *x.ddy = resolve(*x.ddy);
+                     },
+                     [&](Discard& x) {
+                       if (x.condition) *x.condition = resolve(*x.condition);
+                     },
+                     [&](StoreOutput& x) { x.value = resolve(x.value); },
+                     [&](LoadRuntimeUniform&) {},
+                     [&](LoadFunctionConstant&) {},
+                     [&](LoadVertexStream&) {},
+                     [&](Phi& x) {
+                       for (auto& [_, v] : x.incoming)
+                         v = resolve(v);
+                     },
+                 },
+                 inst.payload);
     };
 
     // Build dominator tree children for scoped CSE.
@@ -3710,9 +4006,8 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
 
         if (opts.enableAlgebraicSimplification && !inst.type.isVoid()) {
           if (const auto* swz = std::get_if<Swizzle>(&inst.payload)) {
-            if (swz->outLanes == mod.instructions[swz->src.id].type.lanes &&
-                swz->lanes[0] == 0u && swz->lanes[1] == 1u &&
-                swz->lanes[2] == 2u && swz->lanes[3] == 3u) {
+            if (swz->outLanes == mod.instructions[swz->src.id].type.lanes && swz->lanes[0] == 0u &&
+                swz->lanes[1] == 1u && swz->lanes[2] == 2u && swz->lanes[3] == 3u) {
               replacement[instIdx] = swz->src;
               ++stats.simplifiedAlgebra;
               continue;
@@ -3785,7 +4080,8 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
     for (auto& node : nodes) {
       if (auto* ifn = std::get_if<IfNode>(&node)) {
         if (ifn->condBlock.valid() && ifn->condBlock.id < mod.blocks.size()) {
-          if (const auto* cbr = std::get_if<CondBranch>(&mod.blocks[ifn->condBlock.id].terminator)) {
+          if (const auto* cbr =
+                  std::get_if<CondBranch>(&mod.blocks[ifn->condBlock.id].terminator)) {
             ifn->cond = cbr->cond;
           }
         }
@@ -3810,33 +4106,33 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
     bool foldedAny = false;
     std::map<u32, bool> foldedIfDecision;
     for (u32 b = 0; b < mod.blocks.size(); ++b) {
-            if (auto* cbr = std::get_if<CondBranch>(&mod.blocks[b].terminator)) {
-              if (auto cb = asConstBool(mod, cbr->cond)) {
-                // Do not fold loop-header condition away cleanly unless supported; skip LoopNode headers safely.
-                bool isLoopHdr = false;
-                auto checkHdr = [&](auto& self, const std::vector<StructuredNode>& ns) -> void {
-                  for (const auto& sn : ns) {
-                    if (const auto* l = std::get_if<LoopNode>(&sn)) {
-                      if (l->header.id == b) isLoopHdr = true;
-                      self(self, l->body);
-                    } else if (const auto* i = std::get_if<IfNode>(&sn)) {
-                      self(self, i->thenBody);
-                      self(self, i->elseBody);
-                    } else if (const auto* c = std::get_if<CallNode>(&sn)) {
-                      self(self, c->body);
-                    }
-                  }
-                };
-                checkHdr(checkHdr, mod.structuredBody);
-                if (!isLoopHdr) {
-                  foldedIfDecision[b] = *cb;
-                  const BlockId liveTarget = *cb ? cbr->thenBlock : cbr->elseBlock;
-                  mod.blocks[b].terminator = Branch{liveTarget};
-                  ++stats.deadBranchesFolded;
-                  foldedAny = true;
-                }
+      if (auto* cbr = std::get_if<CondBranch>(&mod.blocks[b].terminator)) {
+        if (auto cb = asConstBool(mod, cbr->cond)) {
+          // Do not fold loop-header condition away cleanly unless supported; skip LoopNode headers safely.
+          bool isLoopHdr = false;
+          auto checkHdr = [&](auto& self, const std::vector<StructuredNode>& ns) -> void {
+            for (const auto& sn : ns) {
+              if (const auto* l = std::get_if<LoopNode>(&sn)) {
+                if (l->header.id == b) isLoopHdr = true;
+                self(self, l->body);
+              } else if (const auto* i = std::get_if<IfNode>(&sn)) {
+                self(self, i->thenBody);
+                self(self, i->elseBody);
+              } else if (const auto* c = std::get_if<CallNode>(&sn)) {
+                self(self, c->body);
               }
             }
+          };
+          checkHdr(checkHdr, mod.structuredBody);
+          if (!isLoopHdr) {
+            foldedIfDecision[b] = *cb;
+            const BlockId liveTarget = *cb ? cbr->thenBlock : cbr->elseBlock;
+            mod.blocks[b].terminator = Branch{liveTarget};
+            ++stats.deadBranchesFolded;
+            foldedAny = true;
+          }
+        }
+      }
     }
     if (foldedAny) {
       const CfgAnalysis cfg = analyzeCfg(mod);
@@ -3857,7 +4153,8 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
             self(self, ifn->thenBody);
             self(self, ifn->elseBody);
             if (ifn->condBlock.valid()) {
-              if (auto dit = foldedIfDecision.find(ifn->condBlock.id); dit != foldedIfDecision.end()) {
+              if (auto dit = foldedIfDecision.find(ifn->condBlock.id);
+                  dit != foldedIfDecision.end()) {
                 auto& chosen = dit->second ? ifn->thenBody : ifn->elseBody;
                 for (auto& ch : chosen) {
                   outNodes.push_back(std::move(ch));
@@ -3911,37 +4208,61 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
       };
       for (auto& inst : mod.instructions) {
         std::visit(Overloaded{
-            [](ConstFloat&) {},
-            [](ConstFloat4&) {},
-            [](ConstInt&) {},
-            [](ConstUInt&) {},
-            [](ConstBool&) {},
-            [](LoadInput&) {},
-            [&](LoadConstFloat& x) { if (x.relAddr) resolvePhi(*x.relAddr); },
-            [](LoadConstInt&) {},
-            [](LoadConstBool&) {},
-            [&](LoadScratch& x) { resolvePhi(x.index); },
-            [&](StoreScratch& x) { resolvePhi(x.index); resolvePhi(x.value); },
-            [&](UnaryOp& x) { resolvePhi(x.src); },
-            [&](BinaryOp& x) { resolvePhi(x.lhs); resolvePhi(x.rhs); },
-            [&](TernaryOp& x) { resolvePhi(x.a); resolvePhi(x.b); resolvePhi(x.c); },
-            [&](Swizzle& x) { resolvePhi(x.src); },
-            [&](ExtractLane& x) { resolvePhi(x.src); },
-            [&](ConstructVec& x) { for (u8 i = 0; i < x.count && i < 4u; ++i) resolvePhi(x.elems[i]); },
-            [&](WriteMaskMerge& x) { resolvePhi(x.base); resolvePhi(x.value); },
-            [&](SampleTex& x) {
-              resolvePhi(x.coord);
-              if (x.biasOrLod) resolvePhi(*x.biasOrLod);
-              if (x.ddx) resolvePhi(*x.ddx);
-              if (x.ddy) resolvePhi(*x.ddy);
-            },
-            [&](Discard& x) { if (x.condition) resolvePhi(*x.condition); },
-            [&](StoreOutput& x) { resolvePhi(x.value); },
-            [&](LoadRuntimeUniform&) {},
-            [&](LoadFunctionConstant&) {},
-            [&](LoadVertexStream&) {},
-            [&](Phi& x) { for (auto& [_, val] : x.incoming) resolvePhi(val); },
-        }, inst.payload);
+                       [](ConstFloat&) {},
+                       [](ConstFloat4&) {},
+                       [](ConstInt&) {},
+                       [](ConstUInt&) {},
+                       [](ConstBool&) {},
+                       [](LoadInput&) {},
+                       [&](LoadConstFloat& x) {
+                         if (x.relAddr) resolvePhi(*x.relAddr);
+                       },
+                       [](LoadConstInt&) {},
+                       [](LoadConstBool&) {},
+                       [&](LoadScratch& x) { resolvePhi(x.index); },
+                       [&](StoreScratch& x) {
+                         resolvePhi(x.index);
+                         resolvePhi(x.value);
+                       },
+                       [&](UnaryOp& x) { resolvePhi(x.src); },
+                       [&](BinaryOp& x) {
+                         resolvePhi(x.lhs);
+                         resolvePhi(x.rhs);
+                       },
+                       [&](TernaryOp& x) {
+                         resolvePhi(x.a);
+                         resolvePhi(x.b);
+                         resolvePhi(x.c);
+                       },
+                       [&](Swizzle& x) { resolvePhi(x.src); },
+                       [&](ExtractLane& x) { resolvePhi(x.src); },
+                       [&](ConstructVec& x) {
+                         for (u8 i = 0; i < x.count && i < 4u; ++i)
+                           resolvePhi(x.elems[i]);
+                       },
+                       [&](WriteMaskMerge& x) {
+                         resolvePhi(x.base);
+                         resolvePhi(x.value);
+                       },
+                       [&](SampleTex& x) {
+                         resolvePhi(x.coord);
+                         if (x.biasOrLod) resolvePhi(*x.biasOrLod);
+                         if (x.ddx) resolvePhi(*x.ddx);
+                         if (x.ddy) resolvePhi(*x.ddy);
+                       },
+                       [&](Discard& x) {
+                         if (x.condition) resolvePhi(*x.condition);
+                       },
+                       [&](StoreOutput& x) { resolvePhi(x.value); },
+                       [&](LoadRuntimeUniform&) {},
+                       [&](LoadFunctionConstant&) {},
+                       [&](LoadVertexStream&) {},
+                       [&](Phi& x) {
+                         for (auto& [_, val] : x.incoming)
+                           resolvePhi(val);
+                       },
+                   },
+                   inst.payload);
       }
       for (auto& bb : mod.blocks) {
         if (auto* cbr = std::get_if<CondBranch>(&bb.terminator)) {
@@ -3971,8 +4292,7 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
       }
       for (u32 instIdx : mod.blocks[b].instIndices) {
         const auto& inst = mod.instructions[instIdx];
-        if (inst.type.isVoid() ||
-            std::holds_alternative<LoadScratch>(inst.payload) ||
+        if (inst.type.isVoid() || std::holds_alternative<LoadScratch>(inst.payload) ||
             std::holds_alternative<SampleTex>(inst.payload)) {
           alive[instIdx] = true;
           worklist.push(instIdx);
@@ -4059,8 +4379,7 @@ ShaderPrecisionPlan inferPrecision(const IrModule& mod, bool enablePartialPrecis
       }
       if (const auto* so = std::get_if<StoreOutput>(&inst.payload)) {
         const auto& decl = mod.outputs[so->output.id];
-        if (decl.semantic == OutputSemantic::Position ||
-            decl.semantic == OutputSemantic::Depth ||
+        if (decl.semantic == OutputSemantic::Position || decl.semantic == OutputSemantic::Depth ||
             decl.semantic == OutputSemantic::PointSize ||
             decl.semantic == OutputSemantic::ClipDistance) {
           changed |= forceFloat(so->value);
@@ -4075,11 +4394,9 @@ ShaderPrecisionPlan inferPrecision(const IrModule& mod, bool enablePartialPrecis
         continue;
       }
       if (const auto* u = std::get_if<UnaryOp>(&inst.payload)) {
-        if (u->op == UnaryKind::Rcp || u->op == UnaryKind::Rsq ||
-            u->op == UnaryKind::Exp2 || u->op == UnaryKind::Exp ||
-            u->op == UnaryKind::Log2 ||
-            u->op == UnaryKind::Sin || u->op == UnaryKind::Cos ||
-            u->op == UnaryKind::Ddx || u->op == UnaryKind::Ddy) {
+        if (u->op == UnaryKind::Rcp || u->op == UnaryKind::Rsq || u->op == UnaryKind::Exp2 ||
+            u->op == UnaryKind::Exp || u->op == UnaryKind::Log2 || u->op == UnaryKind::Sin ||
+            u->op == UnaryKind::Cos || u->op == UnaryKind::Ddx || u->op == UnaryKind::Ddy) {
           changed |= forceFloat(inst.result);
           changed |= forceFloat(u->src);
         }
@@ -4123,9 +4440,7 @@ ShaderPrecisionPlan inferPrecision(const IrModule& mod, bool enablePartialPrecis
     if (inst.dead) {
       continue;
     }
-    const Precision consumerPrec = inst.type.isFloat()
-                                       ? plan.valuePrecision[i]
-                                       : Precision::Float;
+    const Precision consumerPrec = inst.type.isFloat() ? plan.valuePrecision[i] : Precision::Float;
     ops.clear();
     collectOperands(inst.payload, ops);
     for (u32 opIdx = 0; opIdx < ops.size(); ++opIdx) {
@@ -4149,9 +4464,8 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
   }
 
   const bool isVs = (mod.stage == D3DShaderStage::Vertex);
-  const std::string entry = !opts.entryName.empty()
-                                ? opts.entryName
-                                : (isVs ? "vertexMain" : "fragmentMain");
+  const std::string entry =
+      !opts.entryName.empty() ? opts.entryName : (isVs ? "vertexMain" : "fragmentMain");
   const u32 constSlot = (opts.entryName.empty() && !isVs) ? 3u : 0u;
   const ShaderPrecisionPlan precPlan =
       opts.emitHalfPrecision ? inferPrecision(mod, true) : ShaderPrecisionPlan{};
@@ -4173,7 +4487,8 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
     if (srcScalar == dstScalar || !mod.instructions[v.id].type.isFloat()) {
       return name;
     }
-    return std::string(scalarTypeMslName(dstScalar, mod.instructions[v.id].type.lanes)) + "(" + name + ")";
+    return std::string(scalarTypeMslName(dstScalar, mod.instructions[v.id].type.lanes)) + "(" +
+           name + ")";
   };
 
   bool usesConsts = false;
@@ -4236,8 +4551,8 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
         hasPos = true;
         out << "  float4 position [[position]];\n";
       } else {
-        out << "  " << scalarTypeMslName(o.type.scalar, o.type.lanes)
-            << " out" << o.id.id << " [[user(locn" << o.locationIndex << ")]];\n";
+        out << "  " << scalarTypeMslName(o.type.scalar, o.type.lanes) << " out" << o.id.id
+            << " [[user(locn" << o.locationIndex << ")]];\n";
       }
     }
     if (!hasPos) {
@@ -4302,8 +4617,10 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
   }
   for (const auto& s : mod.samplers) {
     const char* texTy = "texture2d<float>";
-    if (s.textureType == core::TextureType::Cube) texTy = "texturecube<float>";
-    else if (s.textureType == core::TextureType::Volume) texTy = "texture3d<float>";
+    if (s.textureType == core::TextureType::Cube)
+      texTy = "texturecube<float>";
+    else if (s.textureType == core::TextureType::Volume)
+      texTy = "texture3d<float>";
     out << ",\n    " << texTy << " tex" << s.index << " [[texture(" << s.index << ")]]"
         << ",\n    sampler smp" << s.index << " [[sampler(" << s.index << ")]]";
   }
@@ -4315,8 +4632,7 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
   }
   for (const auto& inst : mod.instructions) {
     if (std::holds_alternative<Phi>(inst.payload)) {
-      out << "  " << effTypeName(inst.result.id)
-          << " v" << inst.result.id << " = {};\n";
+      out << "  " << effTypeName(inst.result.id) << " v" << inst.result.id << " = {};\n";
     }
   }
   out << (isVs ? "  VSOut out{};\n" : "  FSOut out{};\n");
@@ -4351,277 +4667,388 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
     }
     const ScalarType dstScalar = effScalarForInst(instIdx);
     const std::string dstTypeStr = effTypeName(instIdx);
-    const std::string decl = inst.type.isVoid()
-                                 ? std::string{}
-                                 : dstTypeStr + " " + vname(inst.result) + " = ";
-    std::visit(Overloaded{
-        [&](const ConstFloat& x) {
-          if (dstScalar == ScalarType::Float16) {
-            out << indent << decl << "half(" << formatFloatLiteral(x.value) << ");\n";
-          } else {
-            out << indent << decl << formatFloatLiteral(x.value) << ";\n";
-          }
+    const std::string decl =
+        inst.type.isVoid() ? std::string{} : dstTypeStr + " " + vname(inst.result) + " = ";
+    std::visit(
+        Overloaded{
+            [&](const ConstFloat& x) {
+              if (dstScalar == ScalarType::Float16) {
+                out << indent << decl << "half(" << formatFloatLiteral(x.value) << ");\n";
+              } else {
+                out << indent << decl << formatFloatLiteral(x.value) << ";\n";
+              }
+            },
+            [&](const ConstFloat4& x) {
+              out << indent << decl << dstTypeStr << "(" << formatFloatLiteral(x.value[0]) << ", "
+                  << formatFloatLiteral(x.value[1]) << ", " << formatFloatLiteral(x.value[2])
+                  << ", " << formatFloatLiteral(x.value[3]) << ");\n";
+            },
+            [&](const ConstInt& x) { out << indent << decl << x.value << ";\n"; },
+            [&](const ConstUInt& x) { out << indent << decl << x.value << "u;\n"; },
+            [&](const ConstBool& x) {
+              out << indent << decl << (x.value ? "true" : "false") << ";\n";
+            },
+            [&](const LoadInput& x) {
+              const auto& inDecl = mod.inputs[x.input.id];
+              if (inDecl.semantic == InputSemantic::VPos) {
+                out << indent << decl << dstTypeStr << "(in.position.xy - 0.5f, in.position.zw);\n";
+              } else if (inDecl.semantic == InputSemantic::VFace) {
+                out << indent << decl << dstTypeStr << "(frontFacing ? 1.0f : -1.0f);\n";
+              } else {
+                out << indent << decl << dstTypeStr << "(in.in" << x.input.id << ");\n";
+              }
+            },
+            [&](const LoadConstFloat& x) {
+              std::string expr =
+                  x.relAddr.has_value()
+                      ? ("cConsts[clamp(" + std::to_string(static_cast<i32>(x.index)) + " + " +
+                         vname(*x.relAddr) + ", 0, " +
+                         std::to_string(static_cast<i32>(maxConstIdx)) + ")]")
+                      : ("cConsts[" + std::to_string(x.index) + "]");
+              if (dstScalar == ScalarType::Float16) {
+                expr = dstTypeStr + "(" + expr + ")";
+              }
+              out << indent << decl << expr << ";\n";
+            },
+            [&](const LoadConstInt&) { out << indent << decl << "int4(0);\n"; },
+            [&](const LoadConstBool&) { out << indent << decl << "false;\n"; },
+            [&](const LoadScratch& x) {
+              const u32 cap = mod.scratches[x.scratch.id].count;
+              out << indent << decl << "scratch" << x.scratch.id << "[clamp(" << vname(x.index)
+                  << ", 0, " << static_cast<i32>(cap ? cap - 1u : 0u) << ")];\n";
+            },
+            [&](const StoreScratch& x) {
+              const u32 cap = mod.scratches[x.scratch.id].count;
+              std::string idxExpr =
+                  "clamp(" + vname(x.index) + ", 0, " + std::to_string(cap ? cap - 1u : 0u) + ")";
+              if (x.writeMask == 0xfu) {
+                out << indent << "scratch" << x.scratch.id << "[" << idxExpr
+                    << "] = " << vname(x.value) << ";\n";
+              } else if (x.writeMask != 0u) {
+                std::string m;
+                for (u8 c = 0; c < 4u; ++c) {
+                  if ((x.writeMask & (1u << c)) != 0u) m += laneChar(c);
+                }
+                out << indent << "scratch" << x.scratch.id << "[" << idxExpr << "]." << m << " = "
+                    << vname(x.value) << "." << m << ";\n";
+              }
+            },
+            [&](const UnaryOp& x) {
+              const std::string s = castExpr(x.src, dstScalar);
+              std::string expr;
+              switch (x.op) {
+                case UnaryKind::Neg:
+                  expr = "-(" + s + ")";
+                  break;
+                case UnaryKind::Abs:
+                  expr = "abs(" + s + ")";
+                  break;
+                case UnaryKind::Rcp:
+                  expr = std::string(dstScalar == ScalarType::Float16 ? "1.0h" : "1.0f") + " / (" +
+                         s + ")";
+                  break;
+                case UnaryKind::Rsq:
+                  expr = "rsqrt(" + s + ")";
+                  break;
+                case UnaryKind::Exp2:
+                  expr = "exp2(" + s + ")";
+                  break;
+                case UnaryKind::Exp:
+                  expr = "exp(" + s + ")";
+                  break;
+                case UnaryKind::Log2:
+                  expr = "log2(" + s + ")";
+                  break;
+                case UnaryKind::Frc:
+                  expr = "fract(" + s + ")";
+                  break;
+                case UnaryKind::Sin:
+                  expr = "sin(" + s + ")";
+                  break;
+                case UnaryKind::Cos:
+                  expr = "cos(" + s + ")";
+                  break;
+                case UnaryKind::Floor:
+                  expr = "floor(" + s + ")";
+                  break;
+                case UnaryKind::Round:
+                  expr = "round(" + s + ")";
+                  break;
+                case UnaryKind::Saturate:
+                  expr = "saturate(" + s + ")";
+                  break;
+                case UnaryKind::Sgn:
+                  expr = "sign(" + s + ")";
+                  break;
+                case UnaryKind::Ddx:
+                  expr = "dfdx(" + s + ")";
+                  break;
+                case UnaryKind::Ddy:
+                  expr = "dfdy(" + s + ")";
+                  break;
+                case UnaryKind::CastF32ToF16:
+                  expr = std::string(scalarTypeMslName(ScalarType::Float16, inst.type.lanes)) +
+                         "(" + vname(x.src) + ")";
+                  break;
+                case UnaryKind::CastF16ToF32:
+                  expr = std::string(scalarTypeMslName(ScalarType::Float32, inst.type.lanes)) +
+                         "(" + vname(x.src) + ")";
+                  break;
+                case UnaryKind::FloatToInt:
+                  expr = std::string(scalarTypeMslName(ScalarType::Int32, inst.type.lanes)) +
+                         "(round(float4(" + vname(x.src) + ")))";
+                  break;
+                case UnaryKind::IntToFloat:
+                  expr = std::string(scalarTypeMslName(ScalarType::Float32, inst.type.lanes)) +
+                         "(" + vname(x.src) + ")";
+                  break;
+                case UnaryKind::Not:
+                  expr = "!(" + vname(x.src) + ")";
+                  break;
+              }
+              if (x.op == UnaryKind::FloatToInt) {
+                expr = std::string(scalarTypeMslName(ScalarType::Int32, inst.type.lanes)) +
+                       "(round(" + castExpr(x.src, ScalarType::Float32) + "))";
+              }
+              out << indent << decl << expr << ";\n";
+            },
+            [&](const BinaryOp& x) {
+              const ScalarType opScalar =
+                  mod.instructions[x.lhs.id].type.isFloat()
+                      ? ((dstScalar == ScalarType::Float16 &&
+                          mod.instructions[x.lhs.id].type.scalar == ScalarType::Float32 &&
+                          effScalarForInst(x.lhs.id) == ScalarType::Float16 &&
+                          effScalarForInst(x.rhs.id) == ScalarType::Float16)
+                             ? ScalarType::Float16
+                             : (dstScalar == ScalarType::Float16 ? ScalarType::Float16
+                                                                 : ScalarType::Float32))
+                      : mod.instructions[x.lhs.id].type.scalar;
+              const std::string a = castExpr(x.lhs, opScalar), b = castExpr(x.rhs, opScalar);
+              const std::string zero4 =
+                  opScalar == ScalarType::Float16 ? "half4(0.0h)" : "float4(0.0f)";
+              const std::string one4 =
+                  opScalar == ScalarType::Float16 ? "half4(1.0h)" : "float4(1.0f)";
+              std::string expr;
+              switch (x.op) {
+                case BinaryKind::Add:
+                  expr = a + " + " + b;
+                  break;
+                case BinaryKind::Sub:
+                  expr = a + " - " + b;
+                  break;
+                case BinaryKind::Mul:
+                  expr = a + " * " + b;
+                  break;
+                case BinaryKind::Div:
+                  expr = a + " / " + b;
+                  break;
+                case BinaryKind::Min:
+                  expr = "min(" + a + ", " + b + ")";
+                  break;
+                case BinaryKind::Max:
+                  expr = "max(" + a + ", " + b + ")";
+                  break;
+                case BinaryKind::Pow:
+                  expr = "pow(" + a + ", " + b + ")";
+                  break;
+                case BinaryKind::Slt:
+                  expr = "select(" + zero4 + ", " + one4 + ", " + a + " < " + b + ")";
+                  break;
+                case BinaryKind::Sge:
+                  expr = "select(" + zero4 + ", " + one4 + ", " + a + " >= " + b + ")";
+                  break;
+                case BinaryKind::Eq:
+                  expr = "(" + a + " == " + b + ")";
+                  break;
+                case BinaryKind::Ne:
+                  expr = "(" + a + " != " + b + ")";
+                  break;
+                case BinaryKind::Gt:
+                  expr = "(" + a + " > " + b + ")";
+                  break;
+                case BinaryKind::Ge:
+                  expr = "(" + a + " >= " + b + ")";
+                  break;
+                case BinaryKind::Lt:
+                  expr = "(" + a + " < " + b + ")";
+                  break;
+                case BinaryKind::Le:
+                  expr = "(" + a + " <= " + b + ")";
+                  break;
+                case BinaryKind::Dp2:
+                  expr = "dot((" + a + ").xy, (" + b + ").xy)";
+                  break;
+                case BinaryKind::Dp3:
+                  expr = "dot((" + a + ").xyz, (" + b + ").xyz)";
+                  break;
+                case BinaryKind::Dp4:
+                  expr = "dot(" + a + ", " + b + ")";
+                  break;
+                case BinaryKind::Crs:
+                  expr = std::string(opScalar == ScalarType::Float16 ? "half4" : "float4") +
+                         "(cross((" + a + ").xyz, (" + b + ").xyz), 0.0f)";
+                  break;
+                case BinaryKind::And:
+                  expr = "(" + a + " && " + b + ")";
+                  break;
+                case BinaryKind::Or:
+                  expr = "(" + a + " || " + b + ")";
+                  break;
+                case BinaryKind::BitAnd:
+                  expr = "(" + a + " & " + b + ")";
+                  break;
+                case BinaryKind::Shr:
+                  expr = "(" + a + " >> " + b + ")";
+                  break;
+              }
+              if (inst.type.isFloat() && opScalar != dstScalar) {
+                expr = dstTypeStr + "(" + expr + ")";
+              }
+              out << indent << decl << expr << ";\n";
+            },
+            [&](const TernaryOp& x) {
+              const ScalarType opScalar = mod.instructions[x.b.id].type.isFloat()
+                                              ? dstScalar
+                                              : mod.instructions[x.b.id].type.scalar;
+              const std::string a =
+                  (x.op == TernaryKind::Select) ? vname(x.a) : castExpr(x.a, opScalar);
+              const std::string b = castExpr(x.b, opScalar), c = castExpr(x.c, opScalar);
+              const std::string zero4 =
+                  opScalar == ScalarType::Float16 ? "half4(0.0h)" : "float4(0.0f)";
+              const std::string half4 =
+                  opScalar == ScalarType::Float16 ? "half4(0.5h)" : "float4(0.5f)";
+              std::string expr;
+              switch (x.op) {
+                case TernaryKind::Mad:
+                  expr = "fma(" + a + ", " + b + ", " + c + ")";
+                  break;
+                case TernaryKind::Lrp:
+                  expr = "mix(" + c + ", " + b + ", " + a + ")";
+                  break;
+                case TernaryKind::Cmp:
+                  expr = "select(" + c + ", " + b + ", " + a + " >= " + zero4 + ")";
+                  break;
+                case TernaryKind::Cnd:
+                  expr = "select(" + c + ", " + b + ", " + a + " > " + half4 + ")";
+                  break;
+                case TernaryKind::Dp2Add:
+                  expr = "dot((" + a + ").xy, (" + b + ").xy) + (" + c + ").x";
+                  break;
+                case TernaryKind::Select:
+                  expr = "select(" + c + ", " + b + ", " + a + ")";
+                  break;
+              }
+              out << indent << decl << expr << ";\n";
+            },
+            [&](const Swizzle& x) {
+              std::string swz;
+              for (u8 i = 0; i < x.outLanes; ++i)
+                swz += laneChar(x.lanes[i]);
+              out << indent << decl << "(" << castExpr(x.src, dstScalar) << ")." << swz << ";\n";
+            },
+            [&](const ExtractLane& x) {
+              out << indent << decl << "(" << castExpr(x.src, dstScalar) << ")." << laneChar(x.lane)
+                  << ";\n";
+            },
+            [&](const ConstructVec& x) {
+              out << indent << decl << dstTypeStr << "(";
+              for (u8 i = 0; i < x.count; ++i) {
+                if (i > 0u) out << ", ";
+                out << castExpr(x.elems[i], dstScalar);
+              }
+              out << ");\n";
+            },
+            [&](const WriteMaskMerge& x) {
+              const std::string base = castExpr(x.base, dstScalar);
+              const std::string val = castExpr(x.value, dstScalar);
+              out << indent << decl << dstTypeStr << "(";
+              for (u8 c = 0; c < 4u; ++c) {
+                if (c > 0u) out << ", ";
+                out << (((x.mask & (1u << c)) != 0u) ? val : base) << "." << laneChar(c);
+              }
+              out << ");\n";
+            },
+            [&](const SampleTex& x) {
+              const auto& sDecl = mod.samplers[x.sampler.id];
+              std::string coordExpr = castExpr(x.coord, ScalarType::Float32);
+              if (x.kind == SampleKind::Project && sDecl.textureType != core::TextureType::Cube) {
+                coordExpr = "((" + coordExpr + ") / (" + coordExpr + ").w)";
+              }
+              std::string coordArg = (sDecl.textureType == core::TextureType::TwoD ||
+                                      sDecl.textureType == core::TextureType::Array2D)
+                                         ? "(" + coordExpr + ").xy"
+                                         : "(" + coordExpr + ").xyz";
+              std::string sampleCall = "tex" + std::to_string(sDecl.index) + ".sample(smp" +
+                                       std::to_string(sDecl.index) + ", " + coordArg;
+              if (x.kind == SampleKind::Bias && x.biasOrLod) {
+                sampleCall += ", bias(" + castExpr(*x.biasOrLod, ScalarType::Float32) + ")";
+              } else if (x.kind == SampleKind::Lod && x.biasOrLod) {
+                sampleCall += ", level(" + castExpr(*x.biasOrLod, ScalarType::Float32) + ")";
+              } else if (x.kind == SampleKind::Grad && x.ddx && x.ddy) {
+                if (sDecl.textureType == core::TextureType::TwoD ||
+                    sDecl.textureType == core::TextureType::Array2D) {
+                  sampleCall += ", gradient2d((" + castExpr(*x.ddx, ScalarType::Float32) +
+                                ").xy, (" + castExpr(*x.ddy, ScalarType::Float32) + ").xy)";
+                } else if (sDecl.textureType == core::TextureType::Volume) {
+                  sampleCall += ", gradient3d((" + castExpr(*x.ddx, ScalarType::Float32) +
+                                ").xyz, (" + castExpr(*x.ddy, ScalarType::Float32) + ").xyz)";
+                } else {
+                  sampleCall += ", gradientcube((" + castExpr(*x.ddx, ScalarType::Float32) +
+                                ").xyz, (" + castExpr(*x.ddy, ScalarType::Float32) + ").xyz)";
+                }
+              }
+              sampleCall += ")";
+              if (dstScalar == ScalarType::Float16) {
+                sampleCall = dstTypeStr + "(" + sampleCall + ")";
+              }
+              out << indent << decl << sampleCall << ";\n";
+            },
+            [&](const Discard& x) {
+              if (x.condition) {
+                out << indent << "if (" << vname(*x.condition) << ") { discard_fragment(); }\n";
+              } else {
+                out << indent << "discard_fragment();\n";
+              }
+            },
+            [&](const StoreOutput& x) {
+              const auto& o = mod.outputs[x.output.id];
+              const std::string outVal = castExpr(x.value, o.type.scalar);
+              if (isVs) {
+                if (o.semantic == OutputSemantic::Position) {
+                  out << indent << "out.position = " << outVal << ";\n";
+                } else {
+                  out << indent << "out.out" << o.id.id << " = " << outVal << ";\n";
+                }
+              } else {
+                if (o.semantic == OutputSemantic::Depth) {
+                  out << indent << "out.depth = " << outVal << ";\n";
+                } else {
+                  out << indent << "out.color" << o.registerIndex << " = " << outVal << ";\n";
+                }
+              }
+            },
+            [&](const LoadRuntimeUniform& x) {
+              std::string expr = "float4(0.0f)";
+              if (x.source == RuntimeUniformSource::FfpPsConsts) {
+                if (x.field == RuntimeUniformField::FfpPsBumpEnvMat) {
+                  expr = "ffpPs.bumpEnvMat[" + std::to_string(x.index) + "]";
+                } else if (x.field == RuntimeUniformField::FfpPsBumpEnvLum) {
+                  expr = "float4(ffpPs.bumpEnvLum[" + std::to_string(x.index) + "], 0.0f, 0.0f)";
+                }
+              }
+              if (dstScalar == ScalarType::Float16) {
+                expr = dstTypeStr + "(" + expr + ")";
+              }
+              out << indent << decl << expr << ";\n";
+            },
+            [&](const LoadFunctionConstant&) {
+              out << indent << decl << (inst.type.scalar == ScalarType::UInt32 ? "0u" : "false")
+                  << ";\n";
+            },
+            [&](const LoadVertexStream&) { out << indent << decl << "float4(0.0f);\n"; },
+            [&](const Phi&) {},
         },
-        [&](const ConstFloat4& x) {
-          out << indent << decl << dstTypeStr << "(" << formatFloatLiteral(x.value[0]) << ", "
-              << formatFloatLiteral(x.value[1]) << ", " << formatFloatLiteral(x.value[2]) << ", "
-              << formatFloatLiteral(x.value[3]) << ");\n";
-        },
-        [&](const ConstInt& x) {
-          out << indent << decl << x.value << ";\n";
-        },
-        [&](const ConstUInt& x) {
-          out << indent << decl << x.value << "u;\n";
-        },
-        [&](const ConstBool& x) {
-          out << indent << decl << (x.value ? "true" : "false") << ";\n";
-        },
-        [&](const LoadInput& x) {
-          const auto& inDecl = mod.inputs[x.input.id];
-          if (inDecl.semantic == InputSemantic::VPos) {
-            out << indent << decl << dstTypeStr << "(in.position.xy - 0.5f, in.position.zw);\n";
-          } else if (inDecl.semantic == InputSemantic::VFace) {
-            out << indent << decl << dstTypeStr << "(frontFacing ? 1.0f : -1.0f);\n";
-          } else {
-            out << indent << decl << dstTypeStr << "(in.in" << x.input.id << ");\n";
-          }
-        },
-        [&](const LoadConstFloat& x) {
-          std::string expr = x.relAddr.has_value()
-                                 ? ("cConsts[clamp(" + std::to_string(static_cast<i32>(x.index)) +
-                                    " + " + vname(*x.relAddr) + ", 0, " +
-                                    std::to_string(static_cast<i32>(maxConstIdx)) + ")]")
-                                 : ("cConsts[" + std::to_string(x.index) + "]");
-          if (dstScalar == ScalarType::Float16) {
-            expr = dstTypeStr + "(" + expr + ")";
-          }
-          out << indent << decl << expr << ";\n";
-        },
-        [&](const LoadConstInt&) {
-          out << indent << decl << "int4(0);\n";
-        },
-        [&](const LoadConstBool&) {
-          out << indent << decl << "false;\n";
-        },
-        [&](const LoadScratch& x) {
-          const u32 cap = mod.scratches[x.scratch.id].count;
-          out << indent << decl << "scratch" << x.scratch.id << "[clamp(" << vname(x.index)
-              << ", 0, " << static_cast<i32>(cap ? cap - 1u : 0u) << ")];\n";
-        },
-        [&](const StoreScratch& x) {
-          const u32 cap = mod.scratches[x.scratch.id].count;
-          std::string idxExpr = "clamp(" + vname(x.index) + ", 0, " +
-                                std::to_string(cap ? cap - 1u : 0u) + ")";
-          if (x.writeMask == 0xfu) {
-            out << indent << "scratch" << x.scratch.id << "[" << idxExpr << "] = " << vname(x.value) << ";\n";
-          } else if (x.writeMask != 0u) {
-            std::string m;
-            for (u8 c = 0; c < 4u; ++c) {
-              if ((x.writeMask & (1u << c)) != 0u) m += laneChar(c);
-            }
-            out << indent << "scratch" << x.scratch.id << "[" << idxExpr << "]." << m << " = "
-                << vname(x.value) << "." << m << ";\n";
-          }
-        },
-        [&](const UnaryOp& x) {
-          const std::string s = castExpr(x.src, dstScalar);
-          std::string expr;
-          switch (x.op) {
-            case UnaryKind::Neg: expr = "-(" + s + ")"; break;
-            case UnaryKind::Abs: expr = "abs(" + s + ")"; break;
-            case UnaryKind::Rcp: expr = std::string(dstScalar == ScalarType::Float16 ? "1.0h" : "1.0f") + " / (" + s + ")"; break;
-            case UnaryKind::Rsq: expr = "rsqrt(" + s + ")"; break;
-            case UnaryKind::Exp2: expr = "exp2(" + s + ")"; break;
-            case UnaryKind::Exp: expr = "exp(" + s + ")"; break;
-            case UnaryKind::Log2: expr = "log2(" + s + ")"; break;
-            case UnaryKind::Frc: expr = "fract(" + s + ")"; break;
-            case UnaryKind::Sin: expr = "sin(" + s + ")"; break;
-            case UnaryKind::Cos: expr = "cos(" + s + ")"; break;
-            case UnaryKind::Floor: expr = "floor(" + s + ")"; break;
-            case UnaryKind::Round: expr = "round(" + s + ")"; break;
-            case UnaryKind::Saturate: expr = "saturate(" + s + ")"; break;
-            case UnaryKind::Sgn: expr = "sign(" + s + ")"; break;
-            case UnaryKind::Ddx: expr = "dfdx(" + s + ")"; break;
-            case UnaryKind::Ddy: expr = "dfdy(" + s + ")"; break;
-            case UnaryKind::CastF32ToF16: expr = std::string(scalarTypeMslName(ScalarType::Float16, inst.type.lanes)) + "(" + vname(x.src) + ")"; break;
-            case UnaryKind::CastF16ToF32: expr = std::string(scalarTypeMslName(ScalarType::Float32, inst.type.lanes)) + "(" + vname(x.src) + ")"; break;
-            case UnaryKind::FloatToInt: expr = std::string(scalarTypeMslName(ScalarType::Int32, inst.type.lanes)) + "(round(float4(" + vname(x.src) + ")))"; break;
-            case UnaryKind::IntToFloat: expr = std::string(scalarTypeMslName(ScalarType::Float32, inst.type.lanes)) + "(" + vname(x.src) + ")"; break;
-            case UnaryKind::Not: expr = "!(" + vname(x.src) + ")"; break;
-          }
-          if (x.op == UnaryKind::FloatToInt) {
-            expr = std::string(scalarTypeMslName(ScalarType::Int32, inst.type.lanes)) +
-                   "(round(" + castExpr(x.src, ScalarType::Float32) + "))";
-          }
-          out << indent << decl << expr << ";\n";
-        },
-        [&](const BinaryOp& x) {
-          const ScalarType opScalar = mod.instructions[x.lhs.id].type.isFloat()
-                                          ? ((dstScalar == ScalarType::Float16 &&
-                                              mod.instructions[x.lhs.id].type.scalar == ScalarType::Float32 &&
-                                              effScalarForInst(x.lhs.id) == ScalarType::Float16 &&
-                                              effScalarForInst(x.rhs.id) == ScalarType::Float16)
-                                                 ? ScalarType::Float16
-                                                 : (dstScalar == ScalarType::Float16 ? ScalarType::Float16 : ScalarType::Float32))
-                                          : mod.instructions[x.lhs.id].type.scalar;
-          const std::string a = castExpr(x.lhs, opScalar), b = castExpr(x.rhs, opScalar);
-          const std::string zero4 = opScalar == ScalarType::Float16 ? "half4(0.0h)" : "float4(0.0f)";
-          const std::string one4 = opScalar == ScalarType::Float16 ? "half4(1.0h)" : "float4(1.0f)";
-          std::string expr;
-          switch (x.op) {
-            case BinaryKind::Add: expr = a + " + " + b; break;
-            case BinaryKind::Sub: expr = a + " - " + b; break;
-            case BinaryKind::Mul: expr = a + " * " + b; break;
-            case BinaryKind::Div: expr = a + " / " + b; break;
-            case BinaryKind::Min: expr = "min(" + a + ", " + b + ")"; break;
-            case BinaryKind::Max: expr = "max(" + a + ", " + b + ")"; break;
-            case BinaryKind::Pow: expr = "pow(" + a + ", " + b + ")"; break;
-            case BinaryKind::Slt: expr = "select(" + zero4 + ", " + one4 + ", " + a + " < " + b + ")"; break;
-            case BinaryKind::Sge: expr = "select(" + zero4 + ", " + one4 + ", " + a + " >= " + b + ")"; break;
-            case BinaryKind::Eq: expr = "(" + a + " == " + b + ")"; break;
-            case BinaryKind::Ne: expr = "(" + a + " != " + b + ")"; break;
-            case BinaryKind::Gt: expr = "(" + a + " > " + b + ")"; break;
-            case BinaryKind::Ge: expr = "(" + a + " >= " + b + ")"; break;
-            case BinaryKind::Lt: expr = "(" + a + " < " + b + ")"; break;
-            case BinaryKind::Le: expr = "(" + a + " <= " + b + ")"; break;
-            case BinaryKind::Dp2: expr = "dot((" + a + ").xy, (" + b + ").xy)"; break;
-            case BinaryKind::Dp3: expr = "dot((" + a + ").xyz, (" + b + ").xyz)"; break;
-            case BinaryKind::Dp4: expr = "dot(" + a + ", " + b + ")"; break;
-            case BinaryKind::Crs: expr = std::string(opScalar == ScalarType::Float16 ? "half4" : "float4") + "(cross((" + a + ").xyz, (" + b + ").xyz), 0.0f)"; break;
-            case BinaryKind::And: expr = "(" + a + " && " + b + ")"; break;
-            case BinaryKind::Or: expr = "(" + a + " || " + b + ")"; break;
-            case BinaryKind::BitAnd: expr = "(" + a + " & " + b + ")"; break;
-            case BinaryKind::Shr: expr = "(" + a + " >> " + b + ")"; break;
-          }
-          if (inst.type.isFloat() && opScalar != dstScalar) {
-            expr = dstTypeStr + "(" + expr + ")";
-          }
-          out << indent << decl << expr << ";\n";
-        },
-        [&](const TernaryOp& x) {
-          const ScalarType opScalar = mod.instructions[x.b.id].type.isFloat() ? dstScalar : mod.instructions[x.b.id].type.scalar;
-          const std::string a = (x.op == TernaryKind::Select) ? vname(x.a) : castExpr(x.a, opScalar);
-          const std::string b = castExpr(x.b, opScalar), c = castExpr(x.c, opScalar);
-          const std::string zero4 = opScalar == ScalarType::Float16 ? "half4(0.0h)" : "float4(0.0f)";
-          const std::string half4 = opScalar == ScalarType::Float16 ? "half4(0.5h)" : "float4(0.5f)";
-          std::string expr;
-          switch (x.op) {
-            case TernaryKind::Mad: expr = "fma(" + a + ", " + b + ", " + c + ")"; break;
-            case TernaryKind::Lrp: expr = "mix(" + c + ", " + b + ", " + a + ")"; break;
-            case TernaryKind::Cmp: expr = "select(" + c + ", " + b + ", " + a + " >= " + zero4 + ")"; break;
-            case TernaryKind::Cnd: expr = "select(" + c + ", " + b + ", " + a + " > " + half4 + ")"; break;
-            case TernaryKind::Dp2Add: expr = "dot((" + a + ").xy, (" + b + ").xy) + (" + c + ").x"; break;
-            case TernaryKind::Select: expr = "select(" + c + ", " + b + ", " + a + ")"; break;
-          }
-          out << indent << decl << expr << ";\n";
-        },
-        [&](const Swizzle& x) {
-          std::string swz;
-          for (u8 i = 0; i < x.outLanes; ++i) swz += laneChar(x.lanes[i]);
-          out << indent << decl << "(" << castExpr(x.src, dstScalar) << ")." << swz << ";\n";
-        },
-        [&](const ExtractLane& x) {
-          out << indent << decl << "(" << castExpr(x.src, dstScalar) << ")." << laneChar(x.lane) << ";\n";
-        },
-        [&](const ConstructVec& x) {
-          out << indent << decl << dstTypeStr << "(";
-          for (u8 i = 0; i < x.count; ++i) {
-            if (i > 0u) out << ", ";
-            out << castExpr(x.elems[i], dstScalar);
-          }
-          out << ");\n";
-        },
-        [&](const WriteMaskMerge& x) {
-          const std::string base = castExpr(x.base, dstScalar);
-          const std::string val = castExpr(x.value, dstScalar);
-          out << indent << decl << dstTypeStr << "(";
-          for (u8 c = 0; c < 4u; ++c) {
-            if (c > 0u) out << ", ";
-            out << (((x.mask & (1u << c)) != 0u) ? val : base) << "." << laneChar(c);
-          }
-          out << ");\n";
-        },
-        [&](const SampleTex& x) {
-          const auto& sDecl = mod.samplers[x.sampler.id];
-          std::string coordExpr = castExpr(x.coord, ScalarType::Float32);
-          if (x.kind == SampleKind::Project && sDecl.textureType != core::TextureType::Cube) {
-            coordExpr = "((" + coordExpr + ") / (" + coordExpr + ").w)";
-          }
-          std::string coordArg = (sDecl.textureType == core::TextureType::TwoD ||
-                                  sDecl.textureType == core::TextureType::Array2D)
-                                     ? "(" + coordExpr + ").xy"
-                                     : "(" + coordExpr + ").xyz";
-          std::string sampleCall = "tex" + std::to_string(sDecl.index) + ".sample(smp" +
-                                   std::to_string(sDecl.index) + ", " + coordArg;
-          if (x.kind == SampleKind::Bias && x.biasOrLod) {
-            sampleCall += ", bias(" + castExpr(*x.biasOrLod, ScalarType::Float32) + ")";
-          } else if (x.kind == SampleKind::Lod && x.biasOrLod) {
-            sampleCall += ", level(" + castExpr(*x.biasOrLod, ScalarType::Float32) + ")";
-          } else if (x.kind == SampleKind::Grad && x.ddx && x.ddy) {
-            if (sDecl.textureType == core::TextureType::TwoD ||
-                sDecl.textureType == core::TextureType::Array2D) {
-              sampleCall += ", gradient2d((" + castExpr(*x.ddx, ScalarType::Float32) + ").xy, (" +
-                            castExpr(*x.ddy, ScalarType::Float32) + ").xy)";
-            } else if (sDecl.textureType == core::TextureType::Volume) {
-              sampleCall += ", gradient3d((" + castExpr(*x.ddx, ScalarType::Float32) + ").xyz, (" +
-                            castExpr(*x.ddy, ScalarType::Float32) + ").xyz)";
-            } else {
-              sampleCall += ", gradientcube((" + castExpr(*x.ddx, ScalarType::Float32) + ").xyz, (" +
-                            castExpr(*x.ddy, ScalarType::Float32) + ").xyz)";
-            }
-          }
-          sampleCall += ")";
-          if (dstScalar == ScalarType::Float16) {
-            sampleCall = dstTypeStr + "(" + sampleCall + ")";
-          }
-          out << indent << decl << sampleCall << ";\n";
-        },
-        [&](const Discard& x) {
-          if (x.condition) {
-            out << indent << "if (" << vname(*x.condition) << ") { discard_fragment(); }\n";
-          } else {
-            out << indent << "discard_fragment();\n";
-          }
-        },
-        [&](const StoreOutput& x) {
-          const auto& o = mod.outputs[x.output.id];
-          const std::string outVal = castExpr(x.value, o.type.scalar);
-          if (isVs) {
-            if (o.semantic == OutputSemantic::Position) {
-              out << indent << "out.position = " << outVal << ";\n";
-            } else {
-              out << indent << "out.out" << o.id.id << " = " << outVal << ";\n";
-            }
-          } else {
-            if (o.semantic == OutputSemantic::Depth) {
-              out << indent << "out.depth = " << outVal << ";\n";
-            } else {
-              out << indent << "out.color" << o.registerIndex << " = " << outVal << ";\n";
-            }
-          }
-        },
-        [&](const LoadRuntimeUniform& x) {
-          std::string expr = "float4(0.0f)";
-          if (x.source == RuntimeUniformSource::FfpPsConsts) {
-            if (x.field == RuntimeUniformField::FfpPsBumpEnvMat) {
-              expr = "ffpPs.bumpEnvMat[" + std::to_string(x.index) + "]";
-            } else if (x.field == RuntimeUniformField::FfpPsBumpEnvLum) {
-              expr = "float4(ffpPs.bumpEnvLum[" + std::to_string(x.index) + "], 0.0f, 0.0f)";
-            }
-          }
-          if (dstScalar == ScalarType::Float16) {
-            expr = dstTypeStr + "(" + expr + ")";
-          }
-          out << indent << decl << expr << ";\n";
-        },
-        [&](const LoadFunctionConstant&) {
-          out << indent << decl << (inst.type.scalar == ScalarType::UInt32 ? "0u" : "false") << ";\n";
-        },
-        [&](const LoadVertexStream&) {
-          out << indent << decl << "float4(0.0f);\n";
-        },
-        [&](const Phi&) {},
-    }, inst.payload);
+        inst.payload);
   };
 
   auto hasEdgePhiCopies = [&](u32 predBb, u32 targetBb) -> bool {
@@ -4641,13 +5068,12 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
     } else if (copies.size() > 1u) {
       for (size_t i = 0; i < copies.size(); ++i) {
         const ScalarType dstS = effScalarForInst(copies[i].first.id);
-        out << indent << effTypeName(copies[i].first.id)
-            << " dxmt9_phi_tmp_" << predBb << "_" << targetBb << "_" << i << " = "
-            << castExpr(copies[i].second, dstS) << ";\n";
+        out << indent << effTypeName(copies[i].first.id) << " dxmt9_phi_tmp_" << predBb << "_"
+            << targetBb << "_" << i << " = " << castExpr(copies[i].second, dstS) << ";\n";
       }
       for (size_t i = 0; i < copies.size(); ++i) {
-        out << indent << vname(copies[i].first)
-            << " = dxmt9_phi_tmp_" << predBb << "_" << targetBb << "_" << i << ";\n";
+        out << indent << vname(copies[i].first) << " = dxmt9_phi_tmp_" << predBb << "_" << targetBb
+            << "_" << i << ";\n";
       }
     }
   };
@@ -4669,58 +5095,55 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
                             const std::string& indent) -> void {
     for (const auto& node : nodes) {
       std::visit(Overloaded{
-          [&](const BlockNode& bn) {
-            emitBlockBody(bn.block.id, indent);
-          },
-          [&](const IfNode& ifn) {
-            out << indent << "if (" << vname(ifn.cond) << ") {\n";
-            self(self, ifn.thenBody, indent + "  ");
-            if (!ifn.elseBody.empty()) {
-              out << indent << "} else {\n";
-              self(self, ifn.elseBody, indent + "  ");
-            } else if (ifn.mergeBlock.valid() &&
-                       hasEdgePhiCopies(ifn.condBlock.id, ifn.mergeBlock.id)) {
-              out << indent << "} else {\n";
-              emitEdgePhiCopies(ifn.condBlock.id, ifn.mergeBlock.id, indent + "  ");
-            }
-            out << indent << "}\n";
-          },
-          [&](const LoopNode& ln) {
-            out << indent << "for (;;) {\n";
-            emitBlockInsts(ln.header.id, indent + "  ");
-            if (ln.continueCond.valid()) {
-              out << indent << "  if (!(" << vname(ln.continueCond) << ")) {\n";
-              emitEdgePhiCopies(ln.header.id, ln.exitBlock.id, indent + "    ");
-              out << indent << "    break;\n";
-              out << indent << "  }\n";
-            }
-            self(self, ln.body, indent + "  ");
-            out << indent << "}\n";
-          },
-          [&](const BreakNode& bn) {
-            if (bn.cond.has_value()) {
-              out << indent << "if (" << vname(*bn.cond) << ") {\n";
-              emitEdgePhiCopies(bn.fromBlock.id, bn.exitBlock.id, indent + "  ");
-              out << indent << "  break;\n";
-              out << indent << "}\n";
-            } else {
-              emitEdgePhiCopies(bn.fromBlock.id, bn.exitBlock.id, indent);
-              out << indent << "break;\n";
-            }
-          },
-          [&](const CallNode& cn) {
-            out << indent << "[&]() {\n";
-            self(self, cn.body, indent + "  ");
-            out << indent << "}();\n";
-          },
-          [&](const CallRetNode& crn) {
-            emitEdgePhiCopies(crn.fromBlock.id, crn.exitBlock.id, indent);
-            out << indent << "return;\n";
-          },
-          [&](const ReturnNode&) {
-            out << indent << "return out;\n";
-          },
-      }, node);
+                     [&](const BlockNode& bn) { emitBlockBody(bn.block.id, indent); },
+                     [&](const IfNode& ifn) {
+                       out << indent << "if (" << vname(ifn.cond) << ") {\n";
+                       self(self, ifn.thenBody, indent + "  ");
+                       if (!ifn.elseBody.empty()) {
+                         out << indent << "} else {\n";
+                         self(self, ifn.elseBody, indent + "  ");
+                       } else if (ifn.mergeBlock.valid() &&
+                                  hasEdgePhiCopies(ifn.condBlock.id, ifn.mergeBlock.id)) {
+                         out << indent << "} else {\n";
+                         emitEdgePhiCopies(ifn.condBlock.id, ifn.mergeBlock.id, indent + "  ");
+                       }
+                       out << indent << "}\n";
+                     },
+                     [&](const LoopNode& ln) {
+                       out << indent << "for (;;) {\n";
+                       emitBlockInsts(ln.header.id, indent + "  ");
+                       if (ln.continueCond.valid()) {
+                         out << indent << "  if (!(" << vname(ln.continueCond) << ")) {\n";
+                         emitEdgePhiCopies(ln.header.id, ln.exitBlock.id, indent + "    ");
+                         out << indent << "    break;\n";
+                         out << indent << "  }\n";
+                       }
+                       self(self, ln.body, indent + "  ");
+                       out << indent << "}\n";
+                     },
+                     [&](const BreakNode& bn) {
+                       if (bn.cond.has_value()) {
+                         out << indent << "if (" << vname(*bn.cond) << ") {\n";
+                         emitEdgePhiCopies(bn.fromBlock.id, bn.exitBlock.id, indent + "  ");
+                         out << indent << "  break;\n";
+                         out << indent << "}\n";
+                       } else {
+                         emitEdgePhiCopies(bn.fromBlock.id, bn.exitBlock.id, indent);
+                         out << indent << "break;\n";
+                       }
+                     },
+                     [&](const CallNode& cn) {
+                       out << indent << "[&]() {\n";
+                       self(self, cn.body, indent + "  ");
+                       out << indent << "}();\n";
+                     },
+                     [&](const CallRetNode& crn) {
+                       emitEdgePhiCopies(crn.fromBlock.id, crn.exitBlock.id, indent);
+                       out << indent << "return;\n";
+                     },
+                     [&](const ReturnNode&) { out << indent << "return out;\n"; },
+                 },
+                 node);
     }
   };
 
@@ -4732,26 +5155,28 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
 
 std::string dumpIrText(const IrModule& mod) {
   std::ostringstream out;
-  out << "ir_module " << (mod.stage == D3DShaderStage::Vertex ? "vs" : "ps")
-      << "_" << mod.major << "_" << mod.minor << " hash=0x" << std::hex << mod.hash << std::dec << "\n";
+  out << "ir_module " << (mod.stage == D3DShaderStage::Vertex ? "vs" : "ps") << "_" << mod.major
+      << "_" << mod.minor << " hash=0x" << std::hex << mod.hash << std::dec << "\n";
   for (const auto& bb : mod.blocks) {
     out << "bb" << bb.id.id << " (" << bb.label << "):\n";
     for (u32 idx : bb.instIndices) {
       const auto& inst = mod.instructions[idx];
       out << "  ";
       if (!inst.type.isVoid()) {
-        out << "%" << inst.result.id << ": " << scalarTypeMslName(inst.type.scalar, inst.type.lanes) << " = ";
+        out << "%" << inst.result.id << ": " << scalarTypeMslName(inst.type.scalar, inst.type.lanes)
+            << " = ";
       }
       out << makeCseKey(inst) << "\n";
     }
     std::visit(Overloaded{
-        [&](const Return&) { out << "  ret\n"; },
-        [&](const Branch& br) { out << "  br bb" << br.target.id << "\n"; },
-        [&](const CondBranch& cbr) {
-          out << "  condbr %" << cbr.cond.id << ", bb" << cbr.thenBlock.id
-              << ", bb" << cbr.elseBlock.id << "\n";
-        },
-    }, bb.terminator);
+                   [&](const Return&) { out << "  ret\n"; },
+                   [&](const Branch& br) { out << "  br bb" << br.target.id << "\n"; },
+                   [&](const CondBranch& cbr) {
+                     out << "  condbr %" << cbr.cond.id << ", bb" << cbr.thenBlock.id << ", bb"
+                         << cbr.elseBlock.id << "\n";
+                   },
+               },
+               bb.terminator);
   }
   return out.str();
 }

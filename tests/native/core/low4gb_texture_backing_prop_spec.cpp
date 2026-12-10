@@ -33,7 +33,7 @@ struct MockLow4GBArena {
   std::mutex mutex;
   std::uint64_t nextId = 1u;
   std::unordered_map<std::uint64_t, std::unique_ptr<MockBlockRecord>> live;
-  std::size_t failAfterAllocations = 0u; // 0 = unlimited
+  std::size_t failAfterAllocations = 0u;  // 0 = unlimited
   std::size_t acquireCount = 0u;
   std::size_t releaseCount = 0u;
 
@@ -70,8 +70,7 @@ struct MockLow4GBArena {
     const auto& rec = *it->second;
     assert(rec.ptr == block.ptr);
     assert(rec.logicalCapacity == block.capacity);
-    for (std::size_t i = rec.logicalCapacity;
-         i < rec.logicalCapacity + kCanaryTailBytes; ++i) {
+    for (std::size_t i = rec.logicalCapacity; i < rec.logicalCapacity + kCanaryTailBytes; ++i) {
       assert(rec.raw[i] == kCanaryByte);
     }
     live.erase(it);
@@ -81,7 +80,8 @@ struct MockLow4GBArena {
   std::size_t liveBytes() {
     std::lock_guard lock(mutex);
     std::size_t sum = 0u;
-    for (const auto& [_, rec] : live) sum += rec->logicalCapacity;
+    for (const auto& [_, rec] : live)
+      sum += rec->logicalCapacity;
     return sum;
   }
 
@@ -139,8 +139,7 @@ void testLevelByteStorageStatefulProperty() {
     for (const auto& slot : slots) {
       assert(slot.sut.size() == slot.ref.size());
       if (!slot.ref.empty()) {
-        assert(std::memcmp(slot.sut.data(), slot.ref.data(),
-                           slot.ref.size()) == 0);
+        assert(std::memcmp(slot.sut.data(), slot.ref.data(), slot.ref.size()) == 0);
       }
       if (slot.sut.isLow4GBPromoted()) {
         assert(slot.sut.backingCapacity() >= slot.sut.size());
@@ -180,13 +179,11 @@ void testLevelByteStorageStatefulProperty() {
       }
       case 2: {  // Promote (lazy low-4GB promotion outside lock)
         if (slot.locked || slot.sut.empty()) break;
-        const std::size_t minCap =
-            slot.sut.size() + static_cast<std::size_t>((rng() % 4u) * 256u);
+        const std::size_t minCap = slot.sut.size() + static_cast<std::size_t>((rng() % 4u) * 256u);
         const bool preserve = (rng() % 3u) != 0u;
         const bool wasPromoted = slot.sut.isLow4GBPromoted();
         const std::size_t prevCap = slot.sut.backingCapacity();
-        const bool ok = slot.sut.tryPromoteToLow4GB(
-            minCap, preserve, kBudgetCap, &budget);
+        const bool ok = slot.sut.tryPromoteToLow4GB(minCap, preserve, kBudgetCap, &budget);
         if (ok) {
           assert(slot.sut.isLow4GBPromoted());
           assert(slot.sut.backingCapacity() >= minCap);
@@ -207,8 +204,8 @@ void testLevelByteStorageStatefulProperty() {
       case 4: {  // Write while locked
         if (!slot.locked || slot.sut.empty()) break;
         const std::size_t off = static_cast<std::size_t>(rng() % slot.sut.size());
-        const std::size_t len = std::min<std::size_t>(
-            slot.sut.size() - off, static_cast<std::size_t>(1u + (rng() % 64u)));
+        const std::size_t len = std::min<std::size_t>(slot.sut.size() - off,
+                                                      static_cast<std::size_t>(1u + (rng() % 64u)));
         const std::uint8_t v = static_cast<std::uint8_t>(rng() & 0xffu);
         std::memset(slot.sut.data() + off, v, len);
         std::memset(slot.ref.data() + off, v, len);

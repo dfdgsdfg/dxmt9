@@ -56,10 +56,8 @@ struct SyntheticHandleGuard {
   }
 };
 
-void installRing(dxmt9::resources::Pool& pool,
-                 dxmt9::core::BufferHandle handle,
-                 std::uint64_t first,
-                 std::uint64_t second) {
+void installRing(dxmt9::resources::Pool& pool, dxmt9::core::BufferHandle handle,
+                 std::uint64_t first, std::uint64_t second) {
   auto* record = pool.findBuffer(handle.value);
   check(record != nullptr, "synthetic buffer resolves");
   record->renameRing.emplace_back();
@@ -76,20 +74,16 @@ void testBatchDeduplicatesOnlyCapturedIdentity() {
   BufferUseStampBatch batch;
   const dxmt9::core::Handle handle{0x100000001ull};
   check(batch.append(BufferUseStamp{handle, 0xau}), "first stamp fits");
-  check(batch.append(BufferUseStamp{handle, 0xau}),
-        "captured duplicate is accepted as a no-op");
+  check(batch.append(BufferUseStamp{handle, 0xau}), "captured duplicate is accepted as a no-op");
   checkEq(batch.size(), std::size_t{1}, "captured duplicate is deduplicated");
 
   check(!batch.append(BufferUseStamp{handle, 0}),
         "logical stamp is a flush fence, not a batch entry");
-  checkEq(batch.size(), std::size_t{1},
-          "logical active mark does not enter the captured batch");
+  checkEq(batch.size(), std::size_t{1}, "logical active mark does not enter the captured batch");
 
   const dxmt9::core::Handle otherGeneration{0x200000001ull};
-  check(batch.append(BufferUseStamp{otherGeneration, 0xau}),
-        "different handle generation fits");
-  checkEq(batch.size(), std::size_t{2},
-          "generation is part of captured stamp identity");
+  check(batch.append(BufferUseStamp{otherGeneration, 0xau}), "different handle generation fits");
+  checkEq(batch.size(), std::size_t{2}, "generation is part of captured stamp identity");
 }
 
 void testCapacityBoundaryIsFixedAndAllocationFree() {
@@ -98,18 +92,15 @@ void testCapacityBoundaryIsFixedAndAllocationFree() {
 
   BufferUseStampBatch batch;
   for (std::size_t i = 0; i != BufferUseStampBatch::kCapacity; ++i) {
-    check(batch.append(BufferUseStamp{
-              dxmt9::core::Handle{0x400000000ull + i + 1}, 0x1000ull + i}),
+    check(batch.append(BufferUseStamp{dxmt9::core::Handle{0x400000000ull + i + 1}, 0x1000ull + i}),
           "each distinct captured stamp fits in the fixed block");
   }
   check(batch.full(), "64 entries fill the fixed block");
-  check(!batch.append(BufferUseStamp{
-              dxmt9::core::Handle{0x400000100ull}, 0x2000ull}),
+  check(!batch.append(BufferUseStamp{dxmt9::core::Handle{0x400000100ull}, 0x2000ull}),
         "the 65th distinct stamp requests a flush");
   batch.clear();
   check(batch.empty(), "flush clear empties the block");
-  check(batch.append(BufferUseStamp{
-            dxmt9::core::Handle{0x400000100ull}, 0x2000ull}),
+  check(batch.append(BufferUseStamp{dxmt9::core::Handle{0x400000100ull}, 0x2000ull}),
         "the post-flush stamp fits");
 }
 
@@ -132,7 +123,8 @@ void testPoolBatchMatchesScalarAndPreservesMissingBackingLogicalMark() {
       {batchHandle, 0xa0},
   }};
   dxmt9::resources::BufferUseStampBatch block;
-  for (const auto stamp : stamps) check(block.append(stamp), "captured stamp admitted");
+  for (const auto stamp : stamps)
+    check(block.append(stamp), "captured stamp admitted");
   checkEq(block.size(), std::size_t{3}, "A-B-missing-A retains three exact keys");
   const auto acquisitionCount = [](dxmt9::UploadLockOperation operation) {
     dxmt9::UploadLockSnapshot snapshot;
@@ -171,18 +163,16 @@ void testPoolBatchMatchesScalarAndPreservesMissingBackingLogicalMark() {
           "backing B independently receives final sequence");
   checkEq(batched->lastUsedSeqId, scalar->lastUsedSeqId,
           "batch and scalar logical watermark agree");
-  checkEq(batched->renameRing[0].lastUsedSeqId,
-          scalar->renameRing[0].lastUsedSeqId,
+  checkEq(batched->renameRing[0].lastUsedSeqId, scalar->renameRing[0].lastUsedSeqId,
           "batch and scalar agree for backing A");
-  checkEq(batched->renameRing[1].lastUsedSeqId,
-          scalar->renameRing[1].lastUsedSeqId,
+  checkEq(batched->renameRing[1].lastUsedSeqId, scalar->renameRing[1].lastUsedSeqId,
           "batch and scalar agree for backing B");
 
   block.clear();
   check(block.append(stamps[0]), "lower-sequence captured stamp admitted");
   batchPool.markBufferSnapshotUsesBatch(block, /*seqId=*/9);
-  checkEq(batchPool.findBuffer(batchHandle.value)->lastUsedSeqId,
-          std::uint64_t{17}, "watermarks use the final sequence maximum");
+  checkEq(batchPool.findBuffer(batchHandle.value)->lastUsedSeqId, std::uint64_t{17},
+          "watermarks use the final sequence maximum");
 }
 
 void testStaleGenerationIsNoOp() {

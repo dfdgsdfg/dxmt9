@@ -15,7 +15,8 @@ std::string digest(const std::vector<std::byte>& bytes) {
   std::array<unsigned char, CC_SHA256_DIGEST_LENGTH> hash{};
   CC_SHA256(bytes.data(), static_cast<CC_LONG>(bytes.size()), hash.data());
   std::ostringstream out;
-  for (auto c : hash) out << std::hex << std::setw(2) << std::setfill('0') << unsigned(c);
+  for (auto c : hash)
+    out << std::hex << std::setw(2) << std::setfill('0') << unsigned(c);
   return out.str();
 }
 }  // namespace
@@ -33,7 +34,8 @@ std::vector<Seed> loadSeeds(const std::filesystem::path& manifest,
     if (!seed || fields["perf_corpus"] != "true") return;
     const auto path = std::filesystem::weakly_canonical(base / fields["file"]);
     if (!selection.empty() && selection.string() != fields["seed_id"] &&
-        path != std::filesystem::weakly_canonical(selection)) return;
+        path != std::filesystem::weakly_canonical(selection))
+      return;
     if (fields["file"].empty() || fields["campaign_id"].empty() ||
         !std::regex_match(fields["sha256"], std::regex("[0-9a-f]{64}")))
       throw std::runtime_error("incomplete perf seed provenance");
@@ -72,7 +74,8 @@ std::vector<Seed> loadSeeds(const std::filesystem::path& manifest,
   // Normalized registry subset: tables, single-line basic/literal strings and
   // booleans. Unrelated target/campaign arrays and inline tables are ignored.
   const std::regex table(R"(^\s*\[.*\]\s*(#.*)?$)");
-  const std::regex field(R"re(^\s*([A-Za-z_][A-Za-z_0-9]*)\s*=\s*("([^"\\]*)"|'([^']*)'|(true|false))\s*(#.*)?$)re");
+  const std::regex field(
+      R"re(^\s*([A-Za-z_][A-Za-z_0-9]*)\s*=\s*("([^"\\]*)"|'([^']*)'|(true|false))\s*(#.*)?$)re");
   const std::regex seed_table(R"(^\s*\[\[seed\]\]\s*(#.*)?$)");
   std::string line;
   while (std::getline(input, line)) {
@@ -84,8 +87,9 @@ std::vector<Seed> loadSeeds(const std::filesystem::path& manifest,
       std::smatch match;
       if (std::regex_match(line, match, field)) {
         const auto key = match[1].str();
-        const auto value = match[3].matched ? match[3].str() :
-                           match[4].matched ? match[4].str() : match[5].str();
+        const auto value = match[3].matched   ? match[3].str()
+                           : match[4].matched ? match[4].str()
+                                              : match[5].str();
         if (!fields.emplace(key, value).second) throw std::runtime_error("duplicate seed field");
       } else if (line.find("perf_corpus") != std::string::npos ||
                  line.find("sha256") != std::string::npos ||
@@ -102,7 +106,8 @@ std::vector<Seed> loadSeeds(const std::filesystem::path& manifest,
   }
   finish();
   if (result.empty()) throw std::runtime_error("manifest has no selected perf seeds");
-  if (!selection.empty() && !matched) throw std::runtime_error("seed is not registered with perf_corpus = true");
+  if (!selection.empty() && !matched)
+    throw std::runtime_error("seed is not registered with perf_corpus = true");
   return result;
 }
 }  // namespace dxmt9::bench

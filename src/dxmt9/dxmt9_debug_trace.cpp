@@ -76,9 +76,9 @@ bool parseI32(std::string_view spec, std::size_t& pos, std::int32_t& value) noex
   }
 
   std::uint64_t parsed = 0;
-  const auto limit = negative
-      ? static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max()) + 1ull
-      : static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max());
+  const auto limit =
+      negative ? static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max()) + 1ull
+               : static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max());
   while (pos < spec.size() && spec[pos] >= '0' && spec[pos] <= '9') {
     const auto digit = static_cast<std::uint64_t>(spec[pos] - '0');
     if (parsed > (limit - digit) / 10u) {
@@ -105,16 +105,15 @@ bool parseScissorRectSeparator(std::string_view spec, std::size_t& pos) noexcept
     return false;
   }
   const char separator = spec[pos];
-  if (separator != ',' && separator != ';' && separator != ':' &&
-      separator != '/' && separator != 'x' && separator != 'X') {
+  if (separator != ',' && separator != ';' && separator != ':' && separator != '/' &&
+      separator != 'x' && separator != 'X') {
     return false;
   }
   ++pos;
   return true;
 }
 
-bool parseRenderEncoderSelectorAt(std::string_view spec,
-                                  std::size_t& pos,
+bool parseRenderEncoderSelectorAt(std::string_view spec, std::size_t& pos,
                                   bool allowCommaPairSeparator,
                                   RenderEncoderSelector& selector) noexcept {
   u64 seq = 0;
@@ -129,8 +128,7 @@ bool parseRenderEncoderSelectorAt(std::string_view spec,
   }
 
   const char separator = spec[pos];
-  if (separator != '/' && separator != ':' &&
-      !(allowCommaPairSeparator && separator == ',')) {
+  if (separator != '/' && separator != ':' && !(allowCommaPairSeparator && separator == ',')) {
     return false;
   }
   ++pos;
@@ -180,69 +178,55 @@ bool tokenEquals(std::string_view token, std::string_view expected) noexcept {
   return true;
 }
 
-IndexedTriangleClassFilter parseIndexedTriangleClassFilter(
-    std::string_view spec) noexcept {
+IndexedTriangleClassFilter parseIndexedTriangleClassFilter(std::string_view spec) noexcept {
   if (spec.empty() || tokenEquals(spec, "any")) {
     return IndexedTriangleClassFilter::Any;
   }
-  if (tokenEquals(spec, "opaque") ||
-      tokenEquals(spec, "opaque-depth-write")) {
+  if (tokenEquals(spec, "opaque") || tokenEquals(spec, "opaque-depth-write")) {
     return IndexedTriangleClassFilter::OpaqueDepthWrite;
   }
-  if (tokenEquals(spec, "nonopaque") ||
-      tokenEquals(spec, "non-opaque")) {
+  if (tokenEquals(spec, "nonopaque") || tokenEquals(spec, "non-opaque")) {
     return IndexedTriangleClassFilter::NonOpaque;
   }
   if (tokenEquals(spec, "depth-read")) {
     return IndexedTriangleClassFilter::DepthRead;
   }
-  if (tokenEquals(spec, "alpha-blend") ||
-      tokenEquals(spec, "blend")) {
+  if (tokenEquals(spec, "alpha-blend") || tokenEquals(spec, "blend")) {
     return IndexedTriangleClassFilter::AlphaBlend;
   }
-  if (tokenEquals(spec, "no-alpha-blend") ||
-      tokenEquals(spec, "non-alpha-blend") ||
-      tokenEquals(spec, "blend-off") ||
-      tokenEquals(spec, "no-blend")) {
+  if (tokenEquals(spec, "no-alpha-blend") || tokenEquals(spec, "non-alpha-blend") ||
+      tokenEquals(spec, "blend-off") || tokenEquals(spec, "no-blend")) {
     return IndexedTriangleClassFilter::NoAlphaBlend;
   }
-  if (tokenEquals(spec, "screen-blend") ||
-      tokenEquals(spec, "screen")) {
+  if (tokenEquals(spec, "screen-blend") || tokenEquals(spec, "screen")) {
     return IndexedTriangleClassFilter::ScreenBlend;
   }
-  if (tokenEquals(spec, "standard-alpha") ||
-      tokenEquals(spec, "standard-alpha-blend")) {
+  if (tokenEquals(spec, "standard-alpha") || tokenEquals(spec, "standard-alpha-blend")) {
     return IndexedTriangleClassFilter::StandardAlphaBlend;
   }
-  if (tokenEquals(spec, "additive-alpha") ||
-      tokenEquals(spec, "additive-alpha-blend")) {
+  if (tokenEquals(spec, "additive-alpha") || tokenEquals(spec, "additive-alpha-blend")) {
     return IndexedTriangleClassFilter::AdditiveAlphaBlend;
   }
   if (tokenEquals(spec, "scissor")) {
     return IndexedTriangleClassFilter::Scissor;
   }
-  if (tokenEquals(spec, "no-scissor") ||
-      tokenEquals(spec, "non-scissor")) {
+  if (tokenEquals(spec, "no-scissor") || tokenEquals(spec, "non-scissor")) {
     return IndexedTriangleClassFilter::NoScissor;
   }
-  if (tokenEquals(spec, "textured") ||
-      tokenEquals(spec, "texture")) {
+  if (tokenEquals(spec, "textured") || tokenEquals(spec, "texture")) {
     return IndexedTriangleClassFilter::Textured;
   }
-  if (tokenEquals(spec, "large4096") ||
-      tokenEquals(spec, "large-4096")) {
+  if (tokenEquals(spec, "large4096") || tokenEquals(spec, "large-4096")) {
     return IndexedTriangleClassFilter::Large4096;
   }
   return IndexedTriangleClassFilter::Any;
 }
 
-IndexedTriangleClassFilterList parseIndexedTriangleClassFilterList(
-    std::string_view spec) noexcept {
+IndexedTriangleClassFilterList parseIndexedTriangleClassFilterList(std::string_view spec) noexcept {
   IndexedTriangleClassFilterList result = {};
   std::size_t pos = 0;
 
-  while (pos < spec.size() &&
-         result.count < IndexedTriangleClassFilterList::MaxFilters) {
+  while (pos < spec.size() && result.count < IndexedTriangleClassFilterList::MaxFilters) {
     skipClassListSeparators(spec, pos);
     if (pos >= spec.size()) {
       break;
@@ -252,8 +236,7 @@ IndexedTriangleClassFilterList parseIndexedTriangleClassFilterList(
     while (pos < spec.size() && !isClassListSeparator(spec[pos])) {
       ++pos;
     }
-    const auto filter =
-        parseIndexedTriangleClassFilter(spec.substr(tokenBegin, pos - tokenBegin));
+    const auto filter = parseIndexedTriangleClassFilter(spec.substr(tokenBegin, pos - tokenBegin));
     if (filter != IndexedTriangleClassFilter::Any) {
       result.filters[result.count++] = filter;
     }
@@ -341,13 +324,11 @@ RenderEncoderSelectorList makeRenderEncoderSelectorList(std::string_view spec) n
   return result;
 }
 
-IndexedTriangleClassFilter makeIndexedTriangleClassFilter(
-    std::string_view spec) noexcept {
+IndexedTriangleClassFilter makeIndexedTriangleClassFilter(std::string_view spec) noexcept {
   return parseIndexedTriangleClassFilter(spec);
 }
 
-IndexedTriangleClassFilterList makeIndexedTriangleClassFilterList(
-    std::string_view spec) noexcept {
+IndexedTriangleClassFilterList makeIndexedTriangleClassFilterList(std::string_view spec) noexcept {
   return parseIndexedTriangleClassFilterList(spec);
 }
 
@@ -361,12 +342,9 @@ ScissorRectOverride makeScissorRectOverride(std::string_view spec) noexcept {
   std::int32_t top = 0;
   std::int32_t right = 0;
   std::int32_t bottom = 0;
-  if (!parseI32(spec, pos, left) ||
-      !parseScissorRectSeparator(spec, pos) ||
-      !parseI32(spec, pos, top) ||
-      !parseScissorRectSeparator(spec, pos) ||
-      !parseI32(spec, pos, right) ||
-      !parseScissorRectSeparator(spec, pos) ||
+  if (!parseI32(spec, pos, left) || !parseScissorRectSeparator(spec, pos) ||
+      !parseI32(spec, pos, top) || !parseScissorRectSeparator(spec, pos) ||
+      !parseI32(spec, pos, right) || !parseScissorRectSeparator(spec, pos) ||
       !parseI32(spec, pos, bottom)) {
     return {};
   }
@@ -382,16 +360,12 @@ ScissorRectOverride makeScissorRectOverride(std::string_view spec) noexcept {
   };
 }
 
-bool renderEncoderSelectorMatches(RenderEncoderSelector selector,
-                                  u64 seqId,
+bool renderEncoderSelectorMatches(RenderEncoderSelector selector, u64 seqId,
                                   u64 encoderIndex) noexcept {
-  return selector.enabled &&
-         selector.seqId == seqId &&
-         selector.encoderIndex == encoderIndex;
+  return selector.enabled && selector.seqId == seqId && selector.encoderIndex == encoderIndex;
 }
 
-bool renderEncoderSelectorListMatches(const RenderEncoderSelectorList& selectors,
-                                      u64 seqId,
+bool renderEncoderSelectorListMatches(const RenderEncoderSelectorList& selectors, u64 seqId,
                                       u64 encoderIndex) noexcept {
   if (!selectors.enabled) {
     return false;
@@ -454,8 +428,7 @@ DrawOrdinalList makeDrawOrdinalList(std::string_view spec) noexcept {
   DrawOrdinalList result = {};
   std::size_t pos = 0;
 
-  while (pos < spec.size() &&
-         result.count < DrawOrdinalList::MaxOrdinals) {
+  while (pos < spec.size() && result.count < DrawOrdinalList::MaxOrdinals) {
     skipListSeparators(spec, pos);
     if (pos >= spec.size()) {
       break;
@@ -524,20 +497,17 @@ bool forceTextureWhite() {
 
 std::uint32_t forceTextureWhiteSamplerMask() {
   static const std::uint32_t mask = static_cast<std::uint32_t>(
-      util::getenvU64Auto("DXMT9_PROBE_FORCE_TEXTURE_WHITE_SAMPLER_MASK")
-          .value_or(0u));
+      util::getenvU64Auto("DXMT9_PROBE_FORCE_TEXTURE_WHITE_SAMPLER_MASK").value_or(0u));
   return mask;
 }
 
 std::optional<u64> probeForceSamplerMipNonePixelShaderHash() {
-  static const auto value =
-      util::getenvU64Auto("DXMT9_PROBE_FORCE_SAMPLER_MIP_NONE_PS");
+  static const auto value = util::getenvU64Auto("DXMT9_PROBE_FORCE_SAMPLER_MIP_NONE_PS");
   return value;
 }
 
 std::optional<u64> probeForceSamplerMipNoneStage() {
-  static const auto value =
-      util::getenvU64Auto("DXMT9_PROBE_FORCE_SAMPLER_MIP_NONE_STAGE");
+  static const auto value = util::getenvU64Auto("DXMT9_PROBE_FORCE_SAMPLER_MIP_NONE_STAGE");
   return value;
 }
 
@@ -558,8 +528,7 @@ std::optional<std::int32_t> probeForceSamplerLodBias() {
 }
 
 bool forceSampledDepthWhite() {
-  static const bool v =
-      util::getenvFlag("DXMT_FORCE_SAMPLED_DEPTH_WHITE");
+  static const bool v = util::getenvFlag("DXMT_FORCE_SAMPLED_DEPTH_WHITE");
   return v;
 }
 
@@ -570,15 +539,13 @@ bool probeDisableDepthWrite() {
 
 IndexedTriangleClassFilter probeDisableDepthWriteClassFilter() {
   static const IndexedTriangleClassFilter filter =
-      makeIndexedTriangleClassFilter(
-          util::getenvString("DXMT9_PROBE_DISABLE_DEPTH_WRITE_CLASS"));
+      makeIndexedTriangleClassFilter(util::getenvString("DXMT9_PROBE_DISABLE_DEPTH_WRITE_CLASS"));
   return filter;
 }
 
 IndexedTriangleClassFilterList probeDisableDepthWriteClassFilters() {
-  static const IndexedTriangleClassFilterList filters =
-      makeIndexedTriangleClassFilterList(
-          util::getenvString("DXMT9_PROBE_DISABLE_DEPTH_WRITE_CLASSES"));
+  static const IndexedTriangleClassFilterList filters = makeIndexedTriangleClassFilterList(
+      util::getenvString("DXMT9_PROBE_DISABLE_DEPTH_WRITE_CLASSES"));
   return filters;
 }
 
@@ -590,32 +557,28 @@ RenderEncoderSelector probeDisableDepthWriteRow() {
 
 RenderEncoderSelectorList probeDisableDepthWriteRows() {
   static const RenderEncoderSelectorList selectors =
-      makeRenderEncoderSelectorList(
-          util::getenvString("DXMT9_PROBE_DISABLE_DEPTH_WRITE_ROWS"));
+      makeRenderEncoderSelectorList(util::getenvString("DXMT9_PROBE_DISABLE_DEPTH_WRITE_ROWS"));
   return selectors;
 }
 
 bool probeDepthFuncAlways() {
-  static const bool v =
-      util::getenvFlag("DXMT9_PROBE_DEPTH_FUNC_ALWAYS") ||
-      probeDepthFuncAlwaysTexture0Handle().has_value() ||
-      probeDepthFuncAlwaysTexture0Width().has_value() ||
-      probeDepthFuncAlwaysTexture0Height().has_value() ||
-      probeDepthFuncAlwaysTexture0Format().has_value();
+  static const bool v = util::getenvFlag("DXMT9_PROBE_DEPTH_FUNC_ALWAYS") ||
+                        probeDepthFuncAlwaysTexture0Handle().has_value() ||
+                        probeDepthFuncAlwaysTexture0Width().has_value() ||
+                        probeDepthFuncAlwaysTexture0Height().has_value() ||
+                        probeDepthFuncAlwaysTexture0Format().has_value();
   return v;
 }
 
 IndexedTriangleClassFilter probeDepthFuncAlwaysClassFilter() {
   static const IndexedTriangleClassFilter filter =
-      makeIndexedTriangleClassFilter(
-          util::getenvString("DXMT9_PROBE_DEPTH_FUNC_ALWAYS_CLASS"));
+      makeIndexedTriangleClassFilter(util::getenvString("DXMT9_PROBE_DEPTH_FUNC_ALWAYS_CLASS"));
   return filter;
 }
 
 IndexedTriangleClassFilterList probeDepthFuncAlwaysClassFilters() {
-  static const IndexedTriangleClassFilterList filters =
-      makeIndexedTriangleClassFilterList(
-          util::getenvString("DXMT9_PROBE_DEPTH_FUNC_ALWAYS_CLASSES"));
+  static const IndexedTriangleClassFilterList filters = makeIndexedTriangleClassFilterList(
+      util::getenvString("DXMT9_PROBE_DEPTH_FUNC_ALWAYS_CLASSES"));
   return filters;
 }
 
@@ -627,14 +590,12 @@ RenderEncoderSelector probeDepthFuncAlwaysRow() {
 
 RenderEncoderSelectorList probeDepthFuncAlwaysRows() {
   static const RenderEncoderSelectorList selectors =
-      makeRenderEncoderSelectorList(
-          util::getenvString("DXMT9_PROBE_DEPTH_FUNC_ALWAYS_ROWS"));
+      makeRenderEncoderSelectorList(util::getenvString("DXMT9_PROBE_DEPTH_FUNC_ALWAYS_ROWS"));
   return selectors;
 }
 
 bool probeFragmentlessDepthOnlyKeepVSOut() {
-  static const bool v =
-      util::getenvFlag("DXMT9_PROBE_FRAGMENTLESS_DEPTH_ONLY_KEEP_VSOUT");
+  static const bool v = util::getenvFlag("DXMT9_PROBE_FRAGMENTLESS_DEPTH_ONLY_KEEP_VSOUT");
   return v;
 }
 

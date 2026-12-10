@@ -43,10 +43,8 @@ struct FixedRoleOwnership {
   bool bound = false;
 
   bool valid() const noexcept {
-    return bound && recordCount != 0u &&
-           (captureToken == 0u) == (eventOrdinal == 0u) &&
-           static_cast<std::uint64_t>(recordBytes) + handleBytes +
-                   payloadBytes <=
+    return bound && recordCount != 0u && (captureToken == 0u) == (eventOrdinal == 0u) &&
+           static_cast<std::uint64_t>(recordBytes) + handleBytes + payloadBytes <=
                D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES;
   }
 };
@@ -91,7 +89,7 @@ template <std::size_t MaxRecords = kDefaultMaxRecords,
           std::size_t MaxPayloadBytes = kDefaultMaxPayloadBytes,
           std::size_t MaxIdentities = kDefaultMaxIdentities>
 class ImmutableSemanticBatchOwner final {
- public:
+public:
   static constexpr std::size_t maxRecords = MaxRecords;
   static constexpr std::size_t maxPayloadBytes = MaxPayloadBytes;
   static constexpr std::size_t maxIdentities = MaxIdentities;
@@ -100,35 +98,26 @@ class ImmutableSemanticBatchOwner final {
   ImmutableSemanticBatchOwner(const ImmutableSemanticBatchOwner&) = delete;
   ImmutableSemanticBatchOwner& operator=(const ImmutableSemanticBatchOwner&) = delete;
 
-  bool bindSegmentedOwnership(
-      const D9CCommandChunkSegmentedTransportV1& transport) noexcept {
-    const auto alignUp = [](std::uint64_t value,
-                            std::uint64_t alignment) noexcept {
+  bool bindSegmentedOwnership(const D9CCommandChunkSegmentedTransportV1& transport) noexcept {
+    const auto alignUp = [](std::uint64_t value, std::uint64_t alignment) noexcept {
       return (value + alignment - 1u) & ~(alignment - 1u);
     };
-    const auto expectedRecordBytes =
-        static_cast<std::uint64_t>(transport.header.recordCount) *
-        D9C_COMMAND_CHUNK_WIRE_RECORD_HEADER_SIZE;
-    const auto expectedHandleBytes =
-        static_cast<std::uint64_t>(transport.header.handleCount) *
-        D9C_COMMAND_CHUNK_WIRE_HANDLE_ENTRY_SIZE;
-    const auto expectedHandleOffset = alignUp(
-        transport.header.headerSize + expectedRecordBytes,
-        alignof(D9CCommandChunkWireHandleEntry));
-    const auto expectedPayloadOffset = alignUp(
-        expectedHandleOffset + expectedHandleBytes, alignof(std::uint32_t));
-    const auto expectedWireBytes = expectedPayloadOffset +
-        transport.header.payloadArenaSize;
+    const auto expectedRecordBytes = static_cast<std::uint64_t>(transport.header.recordCount) *
+                                     D9C_COMMAND_CHUNK_WIRE_RECORD_HEADER_SIZE;
+    const auto expectedHandleBytes = static_cast<std::uint64_t>(transport.header.handleCount) *
+                                     D9C_COMMAND_CHUNK_WIRE_HANDLE_ENTRY_SIZE;
+    const auto expectedHandleOffset = alignUp(transport.header.headerSize + expectedRecordBytes,
+                                              alignof(D9CCommandChunkWireHandleEntry));
+    const auto expectedPayloadOffset =
+        alignUp(expectedHandleOffset + expectedHandleBytes, alignof(std::uint32_t));
+    const auto expectedWireBytes = expectedPayloadOffset + transport.header.payloadArenaSize;
     const auto roleMatches = [](D9CWireHandle role, std::uint32_t bytes) {
       return (bytes == 0u) == (d9cWireHandleValue(role) == 0u);
     };
-    if (frozen_ || role_.bound ||
-        transport.header.version != D9C_COMMAND_CHUNK_WIRE_VERSION ||
+    if (frozen_ || role_.bound || transport.header.version != D9C_COMMAND_CHUNK_WIRE_VERSION ||
         transport.header.headerSize != D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE ||
-        transport.header.recordHeaderSize !=
-            D9C_COMMAND_CHUNK_WIRE_RECORD_HEADER_SIZE ||
-        transport.header.handleEntrySize !=
-            D9C_COMMAND_CHUNK_WIRE_HANDLE_ENTRY_SIZE ||
+        transport.header.recordHeaderSize != D9C_COMMAND_CHUNK_WIRE_RECORD_HEADER_SIZE ||
+        transport.header.handleEntrySize != D9C_COMMAND_CHUNK_WIRE_HANDLE_ENTRY_SIZE ||
         transport.header.recordTableOffset != transport.header.headerSize ||
         transport.recordBytes != expectedRecordBytes ||
         transport.handleBytes != expectedHandleBytes ||
@@ -137,8 +126,7 @@ class ImmutableSemanticBatchOwner final {
         transport.header.payloadArenaOffset != expectedPayloadOffset ||
         expectedWireBytes > D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES ||
         transport.recordReserved != 0u || transport.handleReserved != 0u ||
-        transport.payloadReserved != 0u ||
-        !roleMatches(transport.records, transport.recordBytes) ||
+        transport.payloadReserved != 0u || !roleMatches(transport.records, transport.recordBytes) ||
         !roleMatches(transport.handles, transport.handleBytes) ||
         !roleMatches(transport.payload, transport.payloadBytes)) {
       return false;
@@ -159,8 +147,8 @@ class ImmutableSemanticBatchOwner final {
   bool append(const BatchRecordInput& input) noexcept {
     if (frozen_ || count_ == MaxRecords || input.exactPayload.empty() ||
         input.exactPayload.size() > MaxPayloadBytes - payloadBytes_ ||
-        input.identities.size() > MaxIdentities - identityCount_ ||
-        input.sourceOrdinal == 0u || input.recordOrdinal == 0u) {
+        input.identities.size() > MaxIdentities - identityCount_ || input.sourceOrdinal == 0u ||
+        input.recordOrdinal == 0u) {
       return false;
     }
     const auto* policy = peSemanticProducerPolicy(input.recordType);
@@ -177,14 +165,13 @@ class ImmutableSemanticBatchOwner final {
     if (count_ != 0u && input.recordOrdinal <= records_[count_ - 1u].recordOrdinal) {
       return false;
     }
-    if (input.captureWitness &&
-        (role_.captureToken == 0u || role_.eventOrdinal == 0u)) {
+    if (input.captureWitness && (role_.captureToken == 0u || role_.eventOrdinal == 0u)) {
       return false;
     }
     for (std::size_t i = 0u; i < input.identities.size(); ++i) {
       const auto& identity = input.identities[i];
-      if (identity.kind > D9C_CHUNK_HANDLE_KIND_QUERY ||
-          identity.generation == 0u || identity.objectId == 0u) {
+      if (identity.kind > D9C_CHUNK_HANDLE_KIND_QUERY || identity.generation == 0u ||
+          identity.objectId == 0u) {
         return false;
       }
       for (std::size_t prior = 0u; prior < i; ++prior) {
@@ -193,12 +180,10 @@ class ImmutableSemanticBatchOwner final {
     }
     const auto alignment = static_cast<std::size_t>(wireRule->payloadAlignment);
     if (alignment == 0u || (alignment & (alignment - 1u)) != 0u ||
-        canonicalPayloadBytes_ >
-            std::numeric_limits<std::size_t>::max() - (alignment - 1u)) {
+        canonicalPayloadBytes_ > std::numeric_limits<std::size_t>::max() - (alignment - 1u)) {
       return false;
     }
-    const auto alignedPayload =
-        (canonicalPayloadBytes_ + alignment - 1u) & ~(alignment - 1u);
+    const auto alignedPayload = (canonicalPayloadBytes_ + alignment - 1u) & ~(alignment - 1u);
     if (alignedPayload > MaxPayloadBytes ||
         input.exactPayload.size() > MaxPayloadBytes - alignedPayload) {
       return false;
@@ -231,11 +216,10 @@ class ImmutableSemanticBatchOwner final {
   }
 
   bool freeze() noexcept {
-    if (frozen_ || count_ == 0u || !role_.valid() ||
-        role_.recordCount != count_ || role_.handleCount != identityCount_ ||
+    if (frozen_ || count_ == 0u || !role_.valid() || role_.recordCount != count_ ||
+        role_.handleCount != identityCount_ ||
         role_.recordBytes != count_ * sizeof(D9CCommandChunkWireRecordHeader) ||
-        role_.handleBytes !=
-            identityCount_ * sizeof(D9CCommandChunkWireHandleEntry) ||
+        role_.handleBytes != identityCount_ * sizeof(D9CCommandChunkWireHandleEntry) ||
         role_.payloadBytes != canonicalPayloadBytes_) {
       return false;
     }
@@ -245,12 +229,9 @@ class ImmutableSemanticBatchOwner final {
 
   bool frozen() const noexcept { return frozen_; }
   std::size_t size() const noexcept { return frozen_ ? count_ : 0u; }
-  const OwnedBatchRecord& record(std::size_t index) const noexcept {
-    return records_[index];
-  }
+  const OwnedBatchRecord& record(std::size_t index) const noexcept { return records_[index]; }
   std::span<const std::byte> payload(const OwnedBatchRecord& record) const noexcept {
-    return std::span<const std::byte>(payload_.data() + record.payloadOffset,
-                                      record.payloadBytes);
+    return std::span<const std::byte>(payload_.data() + record.payloadOffset, record.payloadBytes);
   }
   std::span<const PeCommittedSemanticIdentityValue> identities(
       const OwnedBatchRecord& record) const noexcept {
@@ -259,7 +240,7 @@ class ImmutableSemanticBatchOwner final {
   }
   const FixedRoleOwnership& role() const noexcept { return role_; }
 
- private:
+private:
   std::array<OwnedBatchRecord, MaxRecords> records_{};
   std::array<std::byte, MaxPayloadBytes> payload_{};
   std::array<PeCommittedSemanticIdentityValue, MaxIdentities> identities_{};
@@ -277,8 +258,7 @@ struct SemanticBatchPlanRecord {
   std::uint32_t firstHandle = 0u;
   std::uint32_t handleCount = 0u;
 
-  friend bool operator==(const SemanticBatchPlanRecord&,
-                         const SemanticBatchPlanRecord&) = default;
+  friend bool operator==(const SemanticBatchPlanRecord&, const SemanticBatchPlanRecord&) = default;
 };
 
 template <std::size_t MaxRecords = kDefaultMaxRecords,
@@ -299,9 +279,9 @@ struct SemanticBatchCountPlan {
   std::size_t captureWitnessCount = 0u;
 
   bool valid() const noexcept {
-    return recordCount != 0u && recordCount <= MaxRecords &&
-           handleCount <= MaxIdentities && payloadBytes <= MaxPayloadBytes &&
-           wireBytes != 0u && wireBytes <= D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES;
+    return recordCount != 0u && recordCount <= MaxRecords && handleCount <= MaxIdentities &&
+           payloadBytes <= MaxPayloadBytes && wireBytes != 0u &&
+           wireBytes <= D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES;
   }
 };
 
@@ -315,11 +295,9 @@ inline bool semanticBatchAlignUp(std::size_t value, std::size_t alignment,
   return true;
 }
 
-template <std::size_t MaxRecords, std::size_t MaxPayloadBytes,
-          std::size_t MaxIdentities>
+template <std::size_t MaxRecords, std::size_t MaxPayloadBytes, std::size_t MaxIdentities>
 bool planSemanticBatch(
-    const ImmutableSemanticBatchOwner<MaxRecords, MaxPayloadBytes,
-                                      MaxIdentities>& owner,
+    const ImmutableSemanticBatchOwner<MaxRecords, MaxPayloadBytes, MaxIdentities>& owner,
     SemanticBatchCountPlan<MaxRecords, MaxPayloadBytes, MaxIdentities>& out) noexcept {
   out = {};
   if (!owner.frozen()) return false;
@@ -328,11 +306,9 @@ bool planSemanticBatch(
     const auto& source = owner.record(i);
     const auto* rule = recordRule(source.recordType);
     std::size_t alignedPayload = 0u;
-    if (!rule || !semanticBatchAlignUp(payloadEnd, rule->payloadAlignment,
-                                       alignedPayload) ||
+    if (!rule || !semanticBatchAlignUp(payloadEnd, rule->payloadAlignment, alignedPayload) ||
         alignedPayload > MaxPayloadBytes ||
-        source.payloadBytes > MaxPayloadBytes - alignedPayload ||
-        out.recordCount == MaxRecords) {
+        source.payloadBytes > MaxPayloadBytes - alignedPayload || out.recordCount == MaxRecords) {
       return false;
     }
     const auto identities = owner.identities(source);
@@ -353,24 +329,18 @@ bool planSemanticBatch(
     payloadEnd = alignedPayload + source.payloadBytes;
   }
   std::size_t recordEnd = 0u;
-  if (out.recordCount >
-          (std::numeric_limits<std::size_t>::max() - out.recordTableOffset) /
-              sizeof(D9CCommandChunkWireRecordHeader) ||
+  if (out.recordCount > (std::numeric_limits<std::size_t>::max() - out.recordTableOffset) /
+                            sizeof(D9CCommandChunkWireRecordHeader) ||
       !semanticBatchAlignUp(
-          out.recordTableOffset +
-              out.recordCount * sizeof(D9CCommandChunkWireRecordHeader),
+          out.recordTableOffset + out.recordCount * sizeof(D9CCommandChunkWireRecordHeader),
           alignof(D9CCommandChunkWireHandleEntry), out.handleTableOffset) ||
-      out.handleCount >
-          (std::numeric_limits<std::size_t>::max() - out.handleTableOffset) /
-              sizeof(D9CCommandChunkWireHandleEntry)) {
+      out.handleCount > (std::numeric_limits<std::size_t>::max() - out.handleTableOffset) /
+                            sizeof(D9CCommandChunkWireHandleEntry)) {
     return false;
   }
-  recordEnd = out.handleTableOffset +
-      out.handleCount * sizeof(D9CCommandChunkWireHandleEntry);
-  if (!semanticBatchAlignUp(recordEnd, alignof(std::uint32_t),
-                            out.payloadArenaOffset) ||
-      out.payloadArenaOffset > std::numeric_limits<std::size_t>::max() -
-                                    payloadEnd) {
+  recordEnd = out.handleTableOffset + out.handleCount * sizeof(D9CCommandChunkWireHandleEntry);
+  if (!semanticBatchAlignUp(recordEnd, alignof(std::uint32_t), out.payloadArenaOffset) ||
+      out.payloadArenaOffset > std::numeric_limits<std::size_t>::max() - payloadEnd) {
     return false;
   }
   out.payloadBytes = payloadEnd;
@@ -384,45 +354,38 @@ struct ExactFixedEmission {
   std::size_t wireBytes = 0u;
 
   bool valid() const noexcept {
-    return wireBytes != 0u && wire.size() == wireBytes &&
-           transport.header.recordCount != 0u;
+    return wireBytes != 0u && wire.size() == wireBytes && transport.header.recordCount != 0u;
   }
 };
 
-template <std::size_t MaxRecords, std::size_t MaxPayloadBytes,
-          std::size_t MaxIdentities>
+template <std::size_t MaxRecords, std::size_t MaxPayloadBytes, std::size_t MaxIdentities>
 bool emitExactFixed(
-    const ImmutableSemanticBatchOwner<MaxRecords, MaxPayloadBytes,
-                                      MaxIdentities>& owner,
+    const ImmutableSemanticBatchOwner<MaxRecords, MaxPayloadBytes, MaxIdentities>& owner,
     const SemanticBatchCountPlan<MaxRecords, MaxPayloadBytes, MaxIdentities>& plan,
     std::span<std::byte> destination, ExactFixedEmission& out) noexcept {
   out = {};
-  SemanticBatchCountPlan<MaxRecords, MaxPayloadBytes, MaxIdentities>
-      verifiedPlan;
+  SemanticBatchCountPlan<MaxRecords, MaxPayloadBytes, MaxIdentities> verifiedPlan;
   if (!planSemanticBatch(owner, verifiedPlan) || !plan.valid() ||
       plan.recordCount != verifiedPlan.recordCount ||
       plan.handleCount != verifiedPlan.handleCount ||
-      plan.payloadBytes != verifiedPlan.payloadBytes ||
-      plan.wireBytes != verifiedPlan.wireBytes ||
+      plan.payloadBytes != verifiedPlan.payloadBytes || plan.wireBytes != verifiedPlan.wireBytes ||
       plan.recordTableOffset != verifiedPlan.recordTableOffset ||
       plan.handleTableOffset != verifiedPlan.handleTableOffset ||
       plan.payloadArenaOffset != verifiedPlan.payloadArenaOffset ||
       plan.uniqueRetainerCount != verifiedPlan.uniqueRetainerCount ||
       plan.pendingWitnessCount != verifiedPlan.pendingWitnessCount ||
       plan.captureWitnessCount != verifiedPlan.captureWitnessCount ||
-      !std::equal(plan.records.begin(),
-                  plan.records.begin() + plan.recordCount,
+      !std::equal(plan.records.begin(), plan.records.begin() + plan.recordCount,
                   verifiedPlan.records.begin()) ||
-      !std::equal(plan.handles.begin(),
-                  plan.handles.begin() + plan.handleCount,
+      !std::equal(plan.handles.begin(), plan.handles.begin() + plan.handleCount,
                   verifiedPlan.handles.begin()) ||
       destination.size() < plan.wireBytes ||
       reinterpret_cast<std::uintptr_t>(destination.data()) %
-              alignof(D9CCommandChunkWireHandleEntry) != 0u) {
+              alignof(D9CCommandChunkWireHandleEntry) !=
+          0u) {
     return false;
   }
-  std::fill(destination.begin(), destination.begin() + plan.wireBytes,
-            std::byte{0});
+  std::fill(destination.begin(), destination.begin() + plan.wireBytes, std::byte{0});
   const auto header = D9CCommandChunkWireHeader{
       .version = D9C_COMMAND_CHUNK_WIRE_VERSION,
       .headerSize = D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE,
@@ -452,9 +415,9 @@ bool emitExactFixed(
         .reserved0 = 0u,
         .reserved1 = 0u,
     };
-    std::memcpy(destination.data() + plan.recordTableOffset +
-                    i * sizeof(D9CCommandChunkWireRecordHeader),
-                &wireRecord, sizeof(wireRecord));
+    std::memcpy(
+        destination.data() + plan.recordTableOffset + i * sizeof(D9CCommandChunkWireRecordHeader),
+        &wireRecord, sizeof(wireRecord));
     std::copy(owner.payload(source).begin(), owner.payload(source).end(),
               destination.begin() + plan.payloadArenaOffset + record.payloadOffset);
   }
@@ -464,17 +427,17 @@ bool emitExactFixed(
         .generation = plan.handles[i].generation,
         .objectId = plan.handles[i].objectId,
     };
-    std::memcpy(destination.data() + plan.handleTableOffset +
-                    i * sizeof(D9CCommandChunkWireHandleEntry),
-                &wireHandle, sizeof(wireHandle));
+    std::memcpy(
+        destination.data() + plan.handleTableOffset + i * sizeof(D9CCommandChunkWireHandleEntry),
+        &wireHandle, sizeof(wireHandle));
   }
   out.transport.header = header;
   out.transport.records = toWireHandle(destination.data() + plan.recordTableOffset);
-  out.transport.recordBytes = static_cast<std::uint32_t>(
-      plan.recordCount * sizeof(D9CCommandChunkWireRecordHeader));
+  out.transport.recordBytes =
+      static_cast<std::uint32_t>(plan.recordCount * sizeof(D9CCommandChunkWireRecordHeader));
   out.transport.handles = toWireHandle(destination.data() + plan.handleTableOffset);
-  out.transport.handleBytes = static_cast<std::uint32_t>(
-      plan.handleCount * sizeof(D9CCommandChunkWireHandleEntry));
+  out.transport.handleBytes =
+      static_cast<std::uint32_t>(plan.handleCount * sizeof(D9CCommandChunkWireHandleEntry));
   out.transport.payload = toWireHandle(destination.data() + plan.payloadArenaOffset);
   out.transport.payloadBytes = static_cast<std::uint32_t>(plan.payloadBytes);
   out.transport.renderTapeCaptureToken = owner.role().captureToken;
@@ -498,7 +461,7 @@ enum class BatchPhase : std::uint8_t {
 // from ImmutableSemanticBatchOwner: the latter becomes const after freeze,
 // while this small state machine is the only mutable transaction witness.
 class SemanticBatchSettlement final {
- public:
+public:
   BatchPhase phase() const noexcept { return phase_; }
   bool fallbackUsed() const noexcept { return fallbackUsed_; }
 
@@ -521,18 +484,15 @@ class SemanticBatchSettlement final {
     return succeeded;
   }
 
-  bool settle(bool captureSettled, bool retainerSettled,
-              bool capacityPostSucceeded) noexcept {
+  bool settle(bool captureSettled, bool retainerSettled, bool capacityPostSucceeded) noexcept {
     if (phase_ != BatchPhase::Emitted) return false;
-    phase_ = captureSettled && retainerSettled && capacityPostSucceeded
-        ? BatchPhase::Settled
-        : BatchPhase::Poisoned;
+    phase_ = captureSettled && retainerSettled && capacityPostSucceeded ? BatchPhase::Settled
+                                                                        : BatchPhase::Poisoned;
     return phase_ == BatchPhase::Settled;
   }
 
   bool rollbackPreEffect() noexcept {
-    if (phase_ != BatchPhase::Checkpoint && phase_ != BatchPhase::Reserved)
-      return false;
+    if (phase_ != BatchPhase::Checkpoint && phase_ != BatchPhase::Reserved) return false;
     phase_ = BatchPhase::RolledBack;
     return true;
   }
@@ -543,7 +503,7 @@ class SemanticBatchSettlement final {
     return true;
   }
 
- private:
+private:
   BatchPhase phase_ = BatchPhase::Checkpoint;
   bool fallbackUsed_ = false;
 };

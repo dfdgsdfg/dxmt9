@@ -20,8 +20,8 @@ struct RasterStatusEstimate {
 // `displayHeight` must be > 0; on zero the helper returns a neutral
 // `{scanLine=0, inVBlank=true}` because there is no useful estimate to
 // produce.
-constexpr RasterStatusEstimate computeRasterStatusEstimate(
-    uint64_t monotonicTick, uint32_t displayHeight) noexcept {
+constexpr RasterStatusEstimate computeRasterStatusEstimate(uint64_t monotonicTick,
+                                                           uint32_t displayHeight) noexcept {
   if (displayHeight == 0) {
     return RasterStatusEstimate{0u, true};
   }

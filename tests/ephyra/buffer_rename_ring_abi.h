@@ -33,8 +33,7 @@ typedef struct Dxmt9RenameResult {
   uint32_t failed_step;
 } Dxmt9RenameResult;
 
-Dxmt9RenameResult dxmt9_ephyra_buffer_rename_ring(
-    const Dxmt9RenameCommand* commands, size_t count);
+Dxmt9RenameResult dxmt9_ephyra_buffer_rename_ring(const Dxmt9RenameCommand* commands, size_t count);
 
 #ifdef __cplusplus
 }
@@ -51,14 +50,13 @@ int main(void) {
       {3u, 0u, 0u, 0u, 0u, 0u},     // CommitChunk
       {4u, 0u, 0u, 0u, 4u, 0u},     // GpuComplete
   };
-  const Dxmt9RenameResult res = dxmt9_ephyra_buffer_rename_ring(
-      commands, sizeof(commands) / sizeof(commands[0]));
-  return (res.error == 0u && res.coalesced_uploads == 1u &&
-          res.hazard_seals == 1u && res.fresh_allocations >= 1u &&
-          res.draws_checked == 2u && res.warm_heap_allocs == 0u)
+  const Dxmt9RenameResult res =
+      dxmt9_ephyra_buffer_rename_ring(commands, sizeof(commands) / sizeof(commands[0]));
+  return (res.error == 0u && res.coalesced_uploads == 1u && res.hazard_seals == 1u &&
+          res.fresh_allocations >= 1u && res.draws_checked == 2u && res.warm_heap_allocs == 0u)
              ? 0
              : 1;
 }
 #endif
 
-#endif // DXMT9_EPHYRA_BUFFER_RENAME_RING_ABI_H
+#endif  // DXMT9_EPHYRA_BUFFER_RENAME_RING_ABI_H

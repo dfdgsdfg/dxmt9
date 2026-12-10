@@ -49,8 +49,9 @@ void testCheckDeviceTypeValidation() {
           D3D_OK, "CheckDeviceType HAL fullscreen default");
 
   // Invalid adapter ordinal -> D3DERR_INVALIDCALL (oracle line ~60).
-  checkEq(d3d->CheckDeviceType(adapterCount, DeviceType::Hal, Format::X8R8G8B8, Format::X8R8G8B8, true),
-          D3DERR_INVALIDCALL, "CheckDeviceType invalid adapter");
+  checkEq(
+      d3d->CheckDeviceType(adapterCount, DeviceType::Hal, Format::X8R8G8B8, Format::X8R8G8B8, true),
+      D3DERR_INVALIDCALL, "CheckDeviceType invalid adapter");
 
   // Valid-but-unavailable device type (REF / NULLREF) -> D3DERR_NOTAVAILABLE.
   // dxmt9 only exposes HAL; the PE layer maps the same policy after its
@@ -89,14 +90,14 @@ void testCheckDeviceMultiSampleTypeValidation() {
   check(adapterCount > 0, "adapter count positive");
 
   // D3DMULTISAMPLE_NONE always reports a single quality level -> D3D_OK.
-  checkEq(d3d->CheckDeviceMultiSampleType(0, Format::X8R8G8B8, MultiSampleType::None),
-          D3D_OK, "MultiSampleType NONE always available");
+  checkEq(d3d->CheckDeviceMultiSampleType(0, Format::X8R8G8B8, MultiSampleType::None), D3D_OK,
+          "MultiSampleType NONE always available");
 
   // Supported sample count on a render-target-capable format -> D3D_OK.
-  checkEq(d3d->CheckDeviceMultiSampleType(0, Format::X8R8G8B8, MultiSampleType::Two),
-          D3D_OK, "MultiSampleType 2x supported");
-  checkEq(d3d->CheckDeviceMultiSampleType(0, Format::X8R8G8B8, MultiSampleType::Four),
-          D3D_OK, "MultiSampleType 4x supported");
+  checkEq(d3d->CheckDeviceMultiSampleType(0, Format::X8R8G8B8, MultiSampleType::Two), D3D_OK,
+          "MultiSampleType 2x supported");
+  checkEq(d3d->CheckDeviceMultiSampleType(0, Format::X8R8G8B8, MultiSampleType::Four), D3D_OK,
+          "MultiSampleType 4x supported");
 
   // Unsupported sample count -> D3DERR_NOTAVAILABLE (oracle:
   // CreateRenderTarget with an unavailable MS type is rejected; the
@@ -151,8 +152,7 @@ void testExFactoryValidation() {
           "EnumAdapterModesEx progressive scanline");
   check(!d3d->EnumAdapterModesEx(adapterCount, &filter, 0, &enumMode),
         "EnumAdapterModesEx invalid adapter rejected");
-  check(!d3d->EnumAdapterModesEx(0, &filter, 0, nullptr),
-        "EnumAdapterModesEx NULL mode rejected");
+  check(!d3d->EnumAdapterModesEx(0, &filter, 0, nullptr), "EnumAdapterModesEx NULL mode rejected");
 
   // GetAdapterLUID: default adapter succeeds with a non-zero, stable LUID;
   // invalid adapter ordinal and NULL out-pointer are rejected.

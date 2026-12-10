@@ -34,17 +34,14 @@ std::vector<u8> convertTextureUpload(Format format, u32 width, u32 height,
     return {};
   }
   if (!copyPixels(output, srcPitch, width, height, format,
-                  std::vector<u8>(input.begin(), input.end()), srcPitch, width,
-                  height, format)) {
+                  std::vector<u8>(input.begin(), input.end()), srcPitch, width, height, format)) {
     // Fall back to a raw copy when the format is not color-decodable.
-    std::copy_n(input.begin(), std::min(output.size(), input.size()),
-                output.begin());
+    std::copy_n(input.begin(), std::min(output.size(), input.size()), output.begin());
   }
   return output;
 }
 
-Texture::Texture(std::shared_ptr<Device> owner, TextureHandle handle,
-                 TextureDesc desc)
+Texture::Texture(std::shared_ptr<Device> owner, TextureHandle handle, TextureDesc desc)
     : owner_(std::move(owner)), handle_(handle), desc_(desc) {
   if (auto ownerPtr = owner_.lock()) {
     backend_ = ownerPtr->upperDevice();
@@ -57,21 +54,22 @@ Texture::Texture(std::shared_ptr<Device> owner, TextureHandle handle,
     LevelStorage storage;
     storage.width = std::max(1u, desc_.width >> level);
     storage.height = std::max(1u, desc_.height >> level);
-    storage.depth = desc_.type == TextureType::Volume
-                        ? std::max(1u, desc_.depth >> level)
-                        : 1u;
+    storage.depth = desc_.type == TextureType::Volume ? std::max(1u, desc_.depth >> level) : 1u;
     storage.pitch = formatRowPitch(desc_.format, storage.width);
-    storage.slicePitch =
-        formatByteSize(desc_.format, storage.width, storage.height);
-    storage.expectedByteSize = static_cast<size_t>(storage.slicePitch) *
-                               static_cast<size_t>(storage.depth);
+    storage.slicePitch = formatByteSize(desc_.format, storage.width, storage.height);
+    storage.expectedByteSize =
+        static_cast<size_t>(storage.slicePitch) * static_cast<size_t>(storage.depth);
     levels_[subresource] = std::move(storage);
   }
 }
 
-Texture::~Texture() { invalidate(); }
+Texture::~Texture() {
+  invalidate();
+}
 
-u32 Texture::levelCount() const noexcept { return std::max(1u, desc_.levels); }
+u32 Texture::levelCount() const noexcept {
+  return std::max(1u, desc_.levels);
+}
 
 u32 Texture::setLod(u32 lod) {
   const u32 previous = lod_;
@@ -129,9 +127,9 @@ void Texture::ensureLevelHydrated(u32 subresource, bool discardContents) const {
   if (storage.bytes.empty() && storage.expectedByteSize != 0u) {
     storage.bytes.resize(storage.expectedByteSize, 0u);
     if (storage.cpuMirrorReleased && !discardContents && backend_ && handle_) {
-      (void)backend_->readbackManagedTextureLevel(
-          handle_, subresource, storage.width, storage.height, storage.depth,
-          storage.pitch, storage.slicePitch, storage.bytes.span());
+      (void)backend_->readbackManagedTextureLevel(handle_, subresource, storage.width,
+                                                  storage.height, storage.depth, storage.pitch,
+                                                  storage.slicePitch, storage.bytes.span());
     }
     storage.cpuMirrorReleased = false;
   }
@@ -141,11 +139,11 @@ void Texture::ensureLevelAllocated(u32 subresource) const {
   ensureLevelHydrated(subresource, false);
 }
 
-LockedRegion Texture::lockRect(u32 subresource, const Rect *rect, u32 flags) {
+LockedRegion Texture::lockRect(u32 subresource, const Rect* rect, u32 flags) {
   if (!valid_ || subresource >= levels_.size()) {
     return {};
   }
-  LevelStorage &storage = levels_[subresource];
+  LevelStorage& storage = levels_[subresource];
   const bool discardWholeLevel = ((flags & UsageDiscard) != 0) && rect == nullptr;
   ensureLevelHydrated(subresource, discardWholeLevel);
   if ((flags & UsageDiscard) != 0) {
@@ -154,16 +152,17 @@ LockedRegion Texture::lockRect(u32 subresource, const Rect *rect, u32 flags) {
     // require zeroed contents, so this fill is removable work if it turns
     // out to dominate — timed here rather than removed in this
     // instrumentation-only pass.
-    const size_t fillBytes = static_cast<size_t>(storage.slicePitch) *
-                             static_cast<size_t>(storage.depth);
+    const size_t fillBytes =
+        static_cast<size_t>(storage.slicePitch) * static_cast<size_t>(storage.depth);
     if (storage.bytes.size() != fillBytes) {
       const auto fillStart = std::chrono::steady_clock::now();
       storage.bytes.assign(fillBytes, 0);
-      const auto fillNs = static_cast<std::uint64_t>(
-          std::chrono::duration_cast<std::chrono::nanoseconds>(
-              std::chrono::steady_clock::now() - fillStart).count());
+      const auto fillNs =
+          static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                         std::chrono::steady_clock::now() - fillStart)
+                                         .count());
       dxmt9::perf::countTextureLockDiscardFillCpuTime(fillNs,
-                                                       static_cast<std::uint64_t>(fillBytes));
+                                                      static_cast<std::uint64_t>(fillBytes));
     }
   }
   locked_ = true;
@@ -258,18 +257,16 @@ std::shared_ptr<Surface> Texture::surfaceLevel(u32 subresource) {
   surfaceDesc.usage = desc_.usage;
   surfaceDesc.renderTarget = (desc_.usage & UsageRenderTarget) != 0;
   surfaceDesc.depthStencil = (desc_.usage & UsageDepthStencil) != 0;
-  auto surfaceHandle =
-      backend_
-          ? backend_->createSurfaceForTexture(handle_, subresource, surfaceDesc)
-          : SurfaceHandle{};
+  auto surfaceHandle = backend_
+                           ? backend_->createSurfaceForTexture(handle_, subresource, surfaceDesc)
+                           : SurfaceHandle{};
   if (!surfaceHandle && backend_) {
     surfaceHandle = backend_->createSurface(surfaceDesc);
   }
   if (!surfaceHandle) {
     surfaceHandle = Handle{owner->nextHandle_++};
   }
-  auto surface = std::make_shared<Surface>(owner, surfaceHandle,
-                                           shared_from_this(), subresource);
+  auto surface = std::make_shared<Surface>(owner, surfaceHandle, shared_from_this(), subresource);
   surfaces_[subresource] = surface;
   return surface;
 }
@@ -279,7 +276,7 @@ std::span<const u8> Texture::levelBytes(u32 subresource) const {
     return {};
   }
   ensureLevelAllocated(subresource);
-  const auto &storage = levels_[subresource];
+  const auto& storage = levels_[subresource];
   return std::span<const u8>(storage.bytes.data(), storage.bytes.size());
 }
 
@@ -307,42 +304,42 @@ u8 Texture::levelLockCount(u32 subresource) const noexcept {
   return subresource < levels_.size() ? levels_[subresource].lockCount : 0u;
 }
 
-bool Texture::tryPromoteLevelToLow4GB(
-    u32 subresource, std::size_t minCapacityBytes, bool preserveBytes,
-    std::size_t budgetCapBytes, Low4GBBackingBudget* budgetOverride) noexcept {
+bool Texture::tryPromoteLevelToLow4GB(u32 subresource, std::size_t minCapacityBytes,
+                                      bool preserveBytes, std::size_t budgetCapBytes,
+                                      Low4GBBackingBudget* budgetOverride) noexcept {
   if (!valid_ || locked_ || subresource >= levels_.size()) {
     return false;
   }
   ensureLevelAllocated(subresource);
-  return levels_[subresource].bytes.tryPromoteToLow4GB(
-      minCapacityBytes, preserveBytes, budgetCapBytes, budgetOverride);
+  return levels_[subresource].bytes.tryPromoteToLow4GB(minCapacityBytes, preserveBytes,
+                                                       budgetCapBytes, budgetOverride);
 }
 
-void Texture::fillColor(const Rect *rect, ColorRGBA color) {
+void Texture::fillColor(const Rect* rect, ColorRGBA color) {
   if (!valid_ || levels_.empty()) {
     return;
   }
   ensureLevelAllocated(0u);
-  auto &storage = levels_[0];
-  fillBuffer(storage.bytes.span(), storage.pitch, storage.width, storage.height,
-             desc_.format, rect, color);
+  auto& storage = levels_[0];
+  fillBuffer(storage.bytes.span(), storage.pitch, storage.width, storage.height, desc_.format, rect,
+             color);
   storage.dirty = true;
   syncLevelToBackend(0);
 }
 
-void Texture::fillColor(u32 subresource, const Rect *rect, ColorRGBA color) {
+void Texture::fillColor(u32 subresource, const Rect* rect, ColorRGBA color) {
   if (!valid_ || subresource >= levels_.size()) {
     return;
   }
   ensureLevelAllocated(subresource);
-  auto &storage = levels_[subresource];
-  fillBuffer(storage.bytes.span(), storage.pitch, storage.width, storage.height,
-             desc_.format, rect, color);
+  auto& storage = levels_[subresource];
+  fillBuffer(storage.bytes.span(), storage.pitch, storage.width, storage.height, desc_.format, rect,
+             color);
   storage.dirty = true;
   syncLevelToBackend(subresource);
 }
 
-void Texture::copyFrom(const Texture &src) {
+void Texture::copyFrom(const Texture& src) {
   if (!valid_ || !src.valid_ || desc_.format != src.desc_.format) {
     return;
   }
@@ -398,8 +395,8 @@ HResult Texture::generateMipSubLevels() {
       ensureLevelAllocated(baseSubresource + level);
       auto& src = levels_[baseSubresource + level - 1u];
       auto& dst = levels_[baseSubresource + level];
-      if (src.bytes.empty() || dst.bytes.empty() || src.width == 0 ||
-          src.height == 0 || dst.width == 0 || dst.height == 0) {
+      if (src.bytes.empty() || dst.bytes.empty() || src.width == 0 || src.height == 0 ||
+          dst.width == 0 || dst.height == 0) {
         continue;
       }
       for (u32 y = 0; y < dst.height; ++y) {
@@ -418,9 +415,8 @@ HResult Texture::generateMipSubLevels() {
                 ++count;
               }
             }
-            dst.bytes[static_cast<size_t>(y) * dst.pitch +
-                      static_cast<size_t>(x) * bpp + component] =
-                static_cast<u8>((sum + count / 2u) / count);
+            dst.bytes[static_cast<size_t>(y) * dst.pitch + static_cast<size_t>(x) * bpp +
+                      component] = static_cast<u8>((sum + count / 2u) / count);
           }
         }
       }
@@ -441,49 +437,40 @@ HResult Texture::enqueueGenerateMipSubLevels() {
   return D3D_OK;
 }
 
-std::optional<Texture::InlineUploadData> Texture::prepareInlineUpload(
-    u32 subresource) const {
+std::optional<Texture::InlineUploadData> Texture::prepareInlineUpload(u32 subresource) const {
   if (!valid_ || subresource >= levels_.size()) {
     return std::nullopt;
   }
   ensureLevelAllocated(subresource);
   const auto& storage = levels_[subresource];
-  if (storage.bytes.empty() || storage.width == 0 || storage.height == 0 ||
-      storage.pitch == 0) {
+  if (storage.bytes.empty() || storage.width == 0 || storage.height == 0 || storage.pitch == 0) {
     return std::nullopt;
   }
-  if (const auto wanted = detail::textureDumpHandle();
-      wanted && *wanted == handle_.value) {
+  if (const auto wanted = detail::textureDumpHandle(); wanted && *wanted == handle_.value) {
     const auto dumpDir = std::filesystem::path(detail::textureDumpDir());
-    const auto path = (dumpDir /
-                       ("dxmt9_tex_" + std::to_string(handle_.value) +
-                        "_subresource_" + std::to_string(subresource) + ".bmp"))
+    const auto path = (dumpDir / ("dxmt9_tex_" + std::to_string(handle_.value) + "_subresource_" +
+                                  std::to_string(subresource) + ".bmp"))
                           .string();
-    if (writeBmpScreenshot(
-            path, desc_.format, storage.width, storage.height, storage.pitch,
-            std::span<const u8>(storage.bytes.data(), storage.bytes.size()))) {
+    if (writeBmpScreenshot(path, desc_.format, storage.width, storage.height, storage.pitch,
+                           std::span<const u8>(storage.bytes.data(), storage.bytes.size()))) {
       detail::emitRenderTrace(
           "texture dump handle=0x%x subresource=%u path=%s "
           "format=%u size=%ux%u pitch=%u",
-          handle_.value, subresource, path.c_str(),
-          static_cast<unsigned>(desc_.format), storage.width, storage.height,
-          storage.pitch);
+          handle_.value, subresource, path.c_str(), static_cast<unsigned>(desc_.format),
+          storage.width, storage.height, storage.pitch);
     } else {
       detail::emitRenderTrace(
           "texture dump handle=0x%x subresource=%u failed "
           "format=%u size=%ux%u pitch=%u",
-          handle_.value, subresource, static_cast<unsigned>(desc_.format),
-          storage.width, storage.height, storage.pitch);
+          handle_.value, subresource, static_cast<unsigned>(desc_.format), storage.width,
+          storage.height, storage.pitch);
     }
     const auto rawPath =
         dumpDir /
-        ("dxmt9_tex_" + std::to_string(handle_.value) +
-         "_subresource_" + std::to_string(subresource) + "_" +
-         std::to_string(storage.width) + "x" +
-         std::to_string(storage.height) + "x" +
-         std::to_string(storage.depth) + "_pitch" +
-         std::to_string(storage.pitch) + "_slice" +
-         std::to_string(storage.slicePitch) + ".bin");
+        ("dxmt9_tex_" + std::to_string(handle_.value) + "_subresource_" +
+         std::to_string(subresource) + "_" + std::to_string(storage.width) + "x" +
+         std::to_string(storage.height) + "x" + std::to_string(storage.depth) + "_pitch" +
+         std::to_string(storage.pitch) + "_slice" + std::to_string(storage.slicePitch) + ".bin");
     std::error_code ec;
     std::filesystem::create_directories(rawPath.parent_path(), ec);
     std::ofstream raw(rawPath, std::ios::binary | std::ios::trunc);
@@ -493,11 +480,9 @@ std::optional<Texture::InlineUploadData> Texture::prepareInlineUpload(
       detail::emitRenderTrace(
           "texture raw dump handle=0x%llx subresource=%u path=%s "
           "format=%u size=%ux%ux%u pitch=%u slicePitch=%u bytes=%zu",
-          static_cast<unsigned long long>(handle_.value), subresource,
-          rawPath.string().c_str(),
-          static_cast<unsigned>(desc_.format), storage.width, storage.height,
-          storage.depth, storage.pitch, storage.slicePitch,
-          storage.bytes.size());
+          static_cast<unsigned long long>(handle_.value), subresource, rawPath.string().c_str(),
+          static_cast<unsigned>(desc_.format), storage.width, storage.height, storage.depth,
+          storage.pitch, storage.slicePitch, storage.bytes.size());
     }
   }
   return InlineUploadData{
@@ -514,9 +499,8 @@ void Texture::releaseCpuMirrorIfEligible(u32 subresource) {
   if (!valid_ || locked_ || subresource >= levels_.size()) {
     return;
   }
-  if (desc_.pool != Pool::Managed || !isManagedMirrorReleaseFormat(desc_.format) ||
-      desc_.shared || !backend_ || !handle_ ||
-      !backend_->supportsManagedTextureMirrorRelease()) {
+  if (desc_.pool != Pool::Managed || !isManagedMirrorReleaseFormat(desc_.format) || desc_.shared ||
+      !backend_ || !handle_ || !backend_->supportsManagedTextureMirrorRelease()) {
     return;
   }
   auto& storage = levels_[subresource];
@@ -524,8 +508,7 @@ void Texture::releaseCpuMirrorIfEligible(u32 subresource) {
   // managed textures (e.g. 4x4..32x32 LUTs/icons) save negligible memory and
   // are far more likely to be re-locked without wanting a GPU readback drain.
   constexpr std::size_t kMinManagedMirrorReleaseBytes = 16u * 1024u;
-  if (storage.bytes.isLow4GBPromoted() ||
-      storage.bytes.size() < kMinManagedMirrorReleaseBytes) {
+  if (storage.bytes.isLow4GBPromoted() || storage.bytes.size() < kMinManagedMirrorReleaseBytes) {
     return;
   }
   storage.bytes.releaseHeap();
@@ -540,9 +523,9 @@ void Texture::syncLevelToBackend(u32 subresource) {
   if (!prepared) {
     return;
   }
-  backend_->uploadTextureLevel(
-      handle_, subresource, prepared->width, prepared->height, prepared->depth,
-      prepared->pitch, prepared->slicePitch, prepared->bytes);
+  backend_->uploadTextureLevel(handle_, subresource, prepared->width, prepared->height,
+                               prepared->depth, prepared->pitch, prepared->slicePitch,
+                               prepared->bytes);
   releaseCpuMirrorIfEligible(subresource);
 }
 
@@ -557,9 +540,8 @@ void Texture::invalidate() {
   handle_ = {};
 }
 
-std::shared_ptr<Texture> Device::createTexture(const TextureDesc &desc) {
-  auto handle =
-      upperDevice_ ? upperDevice_->createTexture(desc) : TextureHandle{};
+std::shared_ptr<Texture> Device::createTexture(const TextureDesc& desc) {
+  auto handle = upperDevice_ ? upperDevice_->createTexture(desc) : TextureHandle{};
   if (!handle) {
     handle = Handle{nextHandle_++};
   }
@@ -568,8 +550,7 @@ std::shared_ptr<Texture> Device::createTexture(const TextureDesc &desc) {
   return texture;
 }
 
-std::shared_ptr<Texture> Device::openSharedTexture(
-    const std::shared_ptr<Texture>& source) {
+std::shared_ptr<Texture> Device::openSharedTexture(const std::shared_ptr<Texture>& source) {
   if (!source || !source->valid()) {
     return {};
   }
@@ -592,20 +573,19 @@ std::shared_ptr<Texture> Device::openSharedTexture(
   return texture;
 }
 
-void Device::registerTexture(const std::shared_ptr<Texture> &texture) {
+void Device::registerTexture(const std::shared_ptr<Texture>& texture) {
   textures_.push_back(texture);
 }
 
-HResult Device::updateTexture(const std::shared_ptr<Texture> &src,
-                              const std::shared_ptr<Texture> &dst) {
+HResult Device::updateTexture(const std::shared_ptr<Texture>& src,
+                              const std::shared_ptr<Texture>& dst) {
   if (!src || !dst || !src->valid() || !dst->valid()) {
     return D3DERR_INVALIDCALL;
   }
   if (src->desc().format != dst->desc().format) {
     return D3DERR_NOTAVAILABLE;
   }
-  const u32 subresources =
-      std::min(src->subresourceCount(), dst->subresourceCount());
+  const u32 subresources = std::min(src->subresourceCount(), dst->subresourceCount());
   for (u32 subresource = 0; subresource < subresources; ++subresource) {
     auto srcSurface = src->surfaceLevel(subresource);
     auto dstSurface = dst->surfaceLevel(subresource);
@@ -618,12 +598,10 @@ HResult Device::updateTexture(const std::shared_ptr<Texture> &src,
       backendDesc.destination = dstSurface->handle();
       backendDesc.sourceLevel = 0;
       backendDesc.destinationLevel = 0;
-      backendDesc.sourceRect = {0, 0,
-                                static_cast<i32>(srcSurface->desc().width),
+      backendDesc.sourceRect = {0, 0, static_cast<i32>(srcSurface->desc().width),
                                 static_cast<i32>(srcSurface->desc().height)};
-      backendDesc.destinationRect = {
-          0, 0, static_cast<i32>(dstSurface->desc().width),
-          static_cast<i32>(dstSurface->desc().height)};
+      backendDesc.destinationRect = {0, 0, static_cast<i32>(dstSurface->desc().width),
+                                     static_cast<i32>(dstSurface->desc().height)};
       upperDevice_->submitSurfaceCopy(backendDesc);
     }
   }
@@ -634,4 +612,4 @@ HResult Device::updateTexture(const std::shared_ptr<Texture> &src,
   return D3D_OK;
 }
 
-} // namespace dxmt9::core
+}  // namespace dxmt9::core

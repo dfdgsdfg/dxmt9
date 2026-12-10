@@ -30,57 +30,40 @@ dxmt9::debug::DrawSeqRange range(std::optional<u64> min, std::optional<u64> max)
   return dxmt9::debug::makeDrawSeqRange(min, max);
 }
 
-dxmt9::debug::DrawOrdinalRange ordinalRange(std::optional<u64> min,
-                                            std::optional<u64> max) {
+dxmt9::debug::DrawOrdinalRange ordinalRange(std::optional<u64> min, std::optional<u64> max) {
   return dxmt9::debug::makeDrawOrdinalRange(min, max);
 }
 
 void testUnboundedRangeKeepsEverySeq() {
   const auto unbounded = range(std::nullopt, std::nullopt);
-  check(!dxmt9::debug::drawSeqRangeEnabled(unbounded),
-        "unbounded draw seq range is disabled");
-  check(!dxmt9::debug::shouldSkipDrawSeq(0u, unbounded),
-        "unbounded range keeps seq 0");
-  check(!dxmt9::debug::shouldSkipDrawSeq(42u, unbounded),
-        "unbounded range keeps normal seq");
+  check(!dxmt9::debug::drawSeqRangeEnabled(unbounded), "unbounded draw seq range is disabled");
+  check(!dxmt9::debug::shouldSkipDrawSeq(0u, unbounded), "unbounded range keeps seq 0");
+  check(!dxmt9::debug::shouldSkipDrawSeq(42u, unbounded), "unbounded range keeps normal seq");
 }
 
 void testMinBoundaryIsInclusive() {
   const auto minOnly = range(u64{10}, std::nullopt);
-  check(dxmt9::debug::drawSeqRangeEnabled(minOnly),
-        "min-only draw seq range is enabled");
-  check(dxmt9::debug::shouldSkipDrawSeq(9u, minOnly),
-        "min-only range skips seq below min");
-  check(!dxmt9::debug::shouldSkipDrawSeq(10u, minOnly),
-        "min-only range keeps seq at min");
-  check(!dxmt9::debug::shouldSkipDrawSeq(11u, minOnly),
-        "min-only range keeps seq above min");
+  check(dxmt9::debug::drawSeqRangeEnabled(minOnly), "min-only draw seq range is enabled");
+  check(dxmt9::debug::shouldSkipDrawSeq(9u, minOnly), "min-only range skips seq below min");
+  check(!dxmt9::debug::shouldSkipDrawSeq(10u, minOnly), "min-only range keeps seq at min");
+  check(!dxmt9::debug::shouldSkipDrawSeq(11u, minOnly), "min-only range keeps seq above min");
 }
 
 void testMaxBoundaryIsInclusive() {
   const auto maxOnly = range(std::nullopt, u64{20});
-  check(dxmt9::debug::drawSeqRangeEnabled(maxOnly),
-        "max-only draw seq range is enabled");
-  check(!dxmt9::debug::shouldSkipDrawSeq(19u, maxOnly),
-        "max-only range keeps seq below max");
-  check(!dxmt9::debug::shouldSkipDrawSeq(20u, maxOnly),
-        "max-only range keeps seq at max");
-  check(dxmt9::debug::shouldSkipDrawSeq(21u, maxOnly),
-        "max-only range skips seq above max");
+  check(dxmt9::debug::drawSeqRangeEnabled(maxOnly), "max-only draw seq range is enabled");
+  check(!dxmt9::debug::shouldSkipDrawSeq(19u, maxOnly), "max-only range keeps seq below max");
+  check(!dxmt9::debug::shouldSkipDrawSeq(20u, maxOnly), "max-only range keeps seq at max");
+  check(dxmt9::debug::shouldSkipDrawSeq(21u, maxOnly), "max-only range skips seq above max");
 }
 
 void testClosedRangeIsInclusive() {
   const auto closed = range(u64{10}, u64{20});
-  check(dxmt9::debug::shouldSkipDrawSeq(9u, closed),
-        "closed range skips seq below min");
-  check(!dxmt9::debug::shouldSkipDrawSeq(10u, closed),
-        "closed range keeps seq at min");
-  check(!dxmt9::debug::shouldSkipDrawSeq(15u, closed),
-        "closed range keeps seq inside range");
-  check(!dxmt9::debug::shouldSkipDrawSeq(20u, closed),
-        "closed range keeps seq at max");
-  check(dxmt9::debug::shouldSkipDrawSeq(21u, closed),
-        "closed range skips seq above max");
+  check(dxmt9::debug::shouldSkipDrawSeq(9u, closed), "closed range skips seq below min");
+  check(!dxmt9::debug::shouldSkipDrawSeq(10u, closed), "closed range keeps seq at min");
+  check(!dxmt9::debug::shouldSkipDrawSeq(15u, closed), "closed range keeps seq inside range");
+  check(!dxmt9::debug::shouldSkipDrawSeq(20u, closed), "closed range keeps seq at max");
+  check(dxmt9::debug::shouldSkipDrawSeq(21u, closed), "closed range skips seq above max");
 }
 
 void testInvertedRangeSkipsEverySeq() {
@@ -101,16 +84,12 @@ void testDrawOrdinalRangeMatchesSeqRangeBoundaries() {
         "unbounded draw ordinal range keeps ordinal 1");
 
   const auto closed = ordinalRange(u64{3}, u64{5});
-  check(dxmt9::debug::drawOrdinalRangeEnabled(closed),
-        "closed draw ordinal range is enabled");
+  check(dxmt9::debug::drawOrdinalRangeEnabled(closed), "closed draw ordinal range is enabled");
   check(dxmt9::debug::shouldSkipDrawOrdinal(2u, closed),
         "closed draw ordinal range skips below min");
-  check(!dxmt9::debug::shouldSkipDrawOrdinal(3u, closed),
-        "closed draw ordinal range keeps min");
-  check(!dxmt9::debug::shouldSkipDrawOrdinal(4u, closed),
-        "closed draw ordinal range keeps inside");
-  check(!dxmt9::debug::shouldSkipDrawOrdinal(5u, closed),
-        "closed draw ordinal range keeps max");
+  check(!dxmt9::debug::shouldSkipDrawOrdinal(3u, closed), "closed draw ordinal range keeps min");
+  check(!dxmt9::debug::shouldSkipDrawOrdinal(4u, closed), "closed draw ordinal range keeps inside");
+  check(!dxmt9::debug::shouldSkipDrawOrdinal(5u, closed), "closed draw ordinal range keeps max");
   check(dxmt9::debug::shouldSkipDrawOrdinal(6u, closed),
         "closed draw ordinal range skips above max");
 
@@ -128,12 +107,10 @@ void testDrawOrdinalListParsesExcludedDraws() {
   const auto list = dxmt9::debug::makeDrawOrdinalList("18, 21;34");
   check(list.enabled, "draw ordinal list is enabled");
   check(list.count == 3u, "draw ordinal list parses three entries");
-  check(dxmt9::debug::drawOrdinalListContains(list, 18u),
-        "draw ordinal list contains first entry");
+  check(dxmt9::debug::drawOrdinalListContains(list, 18u), "draw ordinal list contains first entry");
   check(dxmt9::debug::drawOrdinalListContains(list, 21u),
         "draw ordinal list contains second entry");
-  check(dxmt9::debug::drawOrdinalListContains(list, 34u),
-        "draw ordinal list contains third entry");
+  check(dxmt9::debug::drawOrdinalListContains(list, 34u), "draw ordinal list contains third entry");
   check(!dxmt9::debug::drawOrdinalListContains(list, 19u),
         "draw ordinal list rejects missing entry");
 }
@@ -153,8 +130,7 @@ void testRenderEncoderSelectorParsesSingleRow() {
 }
 
 void testRenderEncoderSelectorListParsesHotRows() {
-  const auto rows =
-      dxmt9::debug::makeRenderEncoderSelectorList("60/0,60/1; 60/3 60/4");
+  const auto rows = dxmt9::debug::makeRenderEncoderSelectorList("60/0,60/1; 60/3 60/4");
   check(rows.enabled, "render encoder selector list is enabled");
   check(rows.count == 4u, "render encoder selector list parses four rows");
   check(dxmt9::debug::renderEncoderSelectorListMatches(rows, 60u, 0u),
@@ -168,31 +144,23 @@ void testRenderEncoderSelectorListParsesHotRows() {
 void testSelectorlessStageStreamIbProbeAllowsEveryEncoder() {
   const dxmt9::debug::RenderEncoderSelector selector{};
   const dxmt9::debug::RenderEncoderSelectorList selectors{};
-  check(dxmt9::debug::renderEncoderSelectionMatches(
-            selector, selectors, false, 0u, 0u),
+  check(dxmt9::debug::renderEncoderSelectionMatches(selector, selectors, false, 0u, 0u),
         "selectorless stream/IB staging probe does not require encoder identity");
-  check(dxmt9::debug::renderEncoderSelectionMatches(
-            selector, selectors, true, 60u, 3u),
+  check(dxmt9::debug::renderEncoderSelectionMatches(selector, selectors, true, 60u, 3u),
         "selectorless stream/IB staging probe allows any identified encoder");
 
   const auto selected = dxmt9::debug::makeRenderEncoderSelector("60/3");
-  check(!dxmt9::debug::renderEncoderSelectionMatches(
-            selected, selectors, false, 0u, 0u),
+  check(!dxmt9::debug::renderEncoderSelectionMatches(selected, selectors, false, 0u, 0u),
         "explicit stream/IB staging selector requires encoder identity");
-  check(dxmt9::debug::renderEncoderSelectionMatches(
-            selected, selectors, true, 60u, 3u),
+  check(dxmt9::debug::renderEncoderSelectionMatches(selected, selectors, true, 60u, 3u),
         "explicit stream/IB staging selector allows its encoder");
-  check(!dxmt9::debug::renderEncoderSelectionMatches(
-            selected, selectors, true, 60u, 4u),
+  check(!dxmt9::debug::renderEncoderSelectionMatches(selected, selectors, true, 60u, 4u),
         "explicit stream/IB staging selector rejects another encoder");
 
-  const auto listed =
-      dxmt9::debug::makeRenderEncoderSelectorList("60/3,60/4");
-  check(dxmt9::debug::renderEncoderSelectionMatches(
-            selector, listed, true, 60u, 4u),
+  const auto listed = dxmt9::debug::makeRenderEncoderSelectorList("60/3,60/4");
+  check(dxmt9::debug::renderEncoderSelectionMatches(selector, listed, true, 60u, 4u),
         "explicit stream/IB staging selector list allows a listed encoder");
-  check(!dxmt9::debug::renderEncoderSelectionMatches(
-            selector, listed, true, 60u, 5u),
+  check(!dxmt9::debug::renderEncoderSelectionMatches(selector, listed, true, 60u, 5u),
         "explicit stream/IB staging selector list rejects an unlisted encoder");
 }
 
@@ -205,29 +173,22 @@ void testIndexedTriangleClassFilterParsesProbeBuckets() {
   check(makeIndexedTriangleClassFilter("OPAQUE_DEPTH_WRITE") ==
             IndexedTriangleClassFilter::OpaqueDepthWrite,
         "indexed triangle class filter accepts uppercase underscore opaque bucket");
-  check(makeIndexedTriangleClassFilter("non-opaque") ==
-            IndexedTriangleClassFilter::NonOpaque,
+  check(makeIndexedTriangleClassFilter("non-opaque") == IndexedTriangleClassFilter::NonOpaque,
         "indexed triangle class filter accepts non-opaque bucket");
-  check(makeIndexedTriangleClassFilter("depth_read") ==
-            IndexedTriangleClassFilter::DepthRead,
+  check(makeIndexedTriangleClassFilter("depth_read") == IndexedTriangleClassFilter::DepthRead,
         "indexed triangle class filter accepts depth-read bucket");
-  check(makeIndexedTriangleClassFilter("alpha-blend") ==
-            IndexedTriangleClassFilter::AlphaBlend,
+  check(makeIndexedTriangleClassFilter("alpha-blend") == IndexedTriangleClassFilter::AlphaBlend,
         "indexed triangle class filter accepts alpha-blend bucket");
-  check(makeIndexedTriangleClassFilter("blend") ==
-            IndexedTriangleClassFilter::AlphaBlend,
+  check(makeIndexedTriangleClassFilter("blend") == IndexedTriangleClassFilter::AlphaBlend,
         "indexed triangle class filter accepts blend alias");
-  check(makeIndexedTriangleClassFilter("no-alpha-blend") ==
-            IndexedTriangleClassFilter::NoAlphaBlend,
-        "indexed triangle class filter accepts no-alpha-blend bucket");
-  check(makeIndexedTriangleClassFilter("blend_off") ==
-            IndexedTriangleClassFilter::NoAlphaBlend,
+  check(
+      makeIndexedTriangleClassFilter("no-alpha-blend") == IndexedTriangleClassFilter::NoAlphaBlend,
+      "indexed triangle class filter accepts no-alpha-blend bucket");
+  check(makeIndexedTriangleClassFilter("blend_off") == IndexedTriangleClassFilter::NoAlphaBlend,
         "indexed triangle class filter accepts blend-off alias");
-  check(makeIndexedTriangleClassFilter("screen-blend") ==
-            IndexedTriangleClassFilter::ScreenBlend,
+  check(makeIndexedTriangleClassFilter("screen-blend") == IndexedTriangleClassFilter::ScreenBlend,
         "indexed triangle class filter accepts screen-blend bucket");
-  check(makeIndexedTriangleClassFilter("screen") ==
-            IndexedTriangleClassFilter::ScreenBlend,
+  check(makeIndexedTriangleClassFilter("screen") == IndexedTriangleClassFilter::ScreenBlend,
         "indexed triangle class filter accepts screen-blend alias");
   check(makeIndexedTriangleClassFilter("standard-alpha") ==
             IndexedTriangleClassFilter::StandardAlphaBlend,
@@ -241,29 +202,21 @@ void testIndexedTriangleClassFilterParsesProbeBuckets() {
   check(makeIndexedTriangleClassFilter("additive-alpha-blend") ==
             IndexedTriangleClassFilter::AdditiveAlphaBlend,
         "indexed triangle class filter accepts additive-alpha-blend alias");
-  check(makeIndexedTriangleClassFilter("scissor") ==
-            IndexedTriangleClassFilter::Scissor,
+  check(makeIndexedTriangleClassFilter("scissor") == IndexedTriangleClassFilter::Scissor,
         "indexed triangle class filter accepts scissor bucket");
-  check(makeIndexedTriangleClassFilter("no-scissor") ==
-            IndexedTriangleClassFilter::NoScissor,
+  check(makeIndexedTriangleClassFilter("no-scissor") == IndexedTriangleClassFilter::NoScissor,
         "indexed triangle class filter accepts no-scissor bucket");
-  check(makeIndexedTriangleClassFilter("non-scissor") ==
-            IndexedTriangleClassFilter::NoScissor,
+  check(makeIndexedTriangleClassFilter("non-scissor") == IndexedTriangleClassFilter::NoScissor,
         "indexed triangle class filter accepts no-scissor alias");
-  check(makeIndexedTriangleClassFilter("textured") ==
-            IndexedTriangleClassFilter::Textured,
+  check(makeIndexedTriangleClassFilter("textured") == IndexedTriangleClassFilter::Textured,
         "indexed triangle class filter accepts textured bucket");
-  check(makeIndexedTriangleClassFilter("texture") ==
-            IndexedTriangleClassFilter::Textured,
+  check(makeIndexedTriangleClassFilter("texture") == IndexedTriangleClassFilter::Textured,
         "indexed triangle class filter accepts texture alias");
-  check(makeIndexedTriangleClassFilter("large-4096") ==
-            IndexedTriangleClassFilter::Large4096,
+  check(makeIndexedTriangleClassFilter("large-4096") == IndexedTriangleClassFilter::Large4096,
         "indexed triangle class filter accepts large4096 bucket");
-  check(makeIndexedTriangleClassFilter("large4096") ==
-            IndexedTriangleClassFilter::Large4096,
+  check(makeIndexedTriangleClassFilter("large4096") == IndexedTriangleClassFilter::Large4096,
         "indexed triangle class filter accepts compact large4096 bucket");
-  check(makeIndexedTriangleClassFilter("not-a-class") ==
-            IndexedTriangleClassFilter::Any,
+  check(makeIndexedTriangleClassFilter("not-a-class") == IndexedTriangleClassFilter::Any,
         "unknown indexed triangle class filter falls back to any");
 }
 
@@ -274,8 +227,7 @@ void testIndexedTriangleClassFilterListParsesAndBuckets() {
   const auto empty = makeIndexedTriangleClassFilterList("");
   check(empty.count == 0u, "empty indexed triangle class list defaults to any");
 
-  const auto comma =
-      makeIndexedTriangleClassFilterList("large4096,alpha-blend; scissor");
+  const auto comma = makeIndexedTriangleClassFilterList("large4096,alpha-blend; scissor");
   check(comma.count == 3u, "indexed triangle class list parses three filters");
   check(comma.filters[0] == IndexedTriangleClassFilter::Large4096,
         "indexed triangle class list keeps large4096 first");
@@ -286,8 +238,7 @@ void testIndexedTriangleClassFilterListParsesAndBuckets() {
 
   const auto symbolic =
       makeIndexedTriangleClassFilterList("large-4096+depth_read&texture+no-blend");
-  check(symbolic.count == 4u,
-        "indexed triangle class list accepts symbolic separators");
+  check(symbolic.count == 4u, "indexed triangle class list accepts symbolic separators");
   check(symbolic.filters[0] == IndexedTriangleClassFilter::Large4096,
         "symbolic indexed triangle class list keeps large4096 first");
   check(symbolic.filters[1] == IndexedTriangleClassFilter::DepthRead,
@@ -297,11 +248,9 @@ void testIndexedTriangleClassFilterListParsesAndBuckets() {
   check(symbolic.filters[3] == IndexedTriangleClassFilter::NoAlphaBlend,
         "symbolic indexed triangle class list keeps no-alpha-blend fourth");
 
-  const auto residual =
-      makeIndexedTriangleClassFilterList(
-          "depth-read+screen-blend+standard-alpha+no-scissor+large4096");
-  check(residual.count == 5u,
-        "indexed triangle class list accepts residual analysis buckets");
+  const auto residual = makeIndexedTriangleClassFilterList(
+      "depth-read+screen-blend+standard-alpha+no-scissor+large4096");
+  check(residual.count == 5u, "indexed triangle class list accepts residual analysis buckets");
   check(residual.filters[0] == IndexedTriangleClassFilter::DepthRead,
         "residual indexed triangle class list keeps depth-read first");
   check(residual.filters[1] == IndexedTriangleClassFilter::ScreenBlend,
@@ -314,8 +263,7 @@ void testIndexedTriangleClassFilterListParsesAndBuckets() {
         "residual indexed triangle class list keeps large4096 fifth");
 
   const auto unknown = makeIndexedTriangleClassFilterList("not-a-class,any");
-  check(unknown.count == 0u,
-        "unknown and any indexed triangle class list entries are ignored");
+  check(unknown.count == 0u, "unknown and any indexed triangle class list entries are ignored");
 }
 
 void testScissorRectOverrideParsesOrderedRect() {
@@ -354,12 +302,10 @@ int main() {
     testIndexedTriangleClassFilterListParsesAndBuckets();
     testScissorRectOverrideParsesOrderedRect();
   } catch (const TestFailure& failure) {
-    std::cerr << "draw_seq_filter_spec failed: "
-              << failure.what() << '\n';
+    std::cerr << "draw_seq_filter_spec failed: " << failure.what() << '\n';
     return 1;
   } catch (const std::exception& ex) {
-    std::cerr << "draw_seq_filter_spec unexpected exception: "
-              << ex.what() << '\n';
+    std::cerr << "draw_seq_filter_spec unexpected exception: " << ex.what() << '\n';
     return 1;
   }
 

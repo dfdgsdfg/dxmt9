@@ -32,8 +32,9 @@ struct DummyRecord {
   bool destroyPending = false;
 };
 
-using TestArena = dxmt9::resources::detail::HandleArena<
-    DummyRecord, dxmt9::resources::detail::ResourceHandleKind::Buffer>;
+using TestArena =
+    dxmt9::resources::detail::HandleArena<DummyRecord,
+                                          dxmt9::resources::detail::ResourceHandleKind::Buffer>;
 using TestCache = HandleEncodeCache<DummyRecord>;
 
 void testHandleCacheLifecycleAndAba() {
@@ -55,8 +56,7 @@ void testHandleCacheLifecycleAndAba() {
 
   // Update bumps epoch -> cache invalidates and sees mutated field.
   const std::uint64_t preUpdateEpoch = arena.structureEpoch();
-  check(arena.update(h1.value, [](DummyRecord& rec) { rec.tag = 202u; }),
-        "update succeeds");
+  check(arena.update(h1.value, [](DummyRecord& rec) { rec.tag = 202u; }), "update succeeds");
   check(arena.structureEpoch() == preUpdateEpoch + 2u, "update advances epoch by 2");
   auto* r1Updated = arena.findCached(h1.value, cache);
   check(r1Updated && r1Updated->tag == 202u, "post-update lookup observes new tag");
@@ -69,7 +69,8 @@ void testHandleCacheLifecycleAndAba() {
   check(arena.updateMetadata(h1.value, [](DummyRecord& rec) { rec.lastUsedSeqId = 6u; }),
         "updateMetadata succeeds");
   const std::array<Handle, 1> batchHandles{h1};
-  check(arena.updateManyMetadata(batchHandles, [](DummyRecord& rec) { rec.lastUsedSeqId = 7u; }) == 1u,
+  check(arena.updateManyMetadata(batchHandles, [](DummyRecord& rec) { rec.lastUsedSeqId = 7u; }) ==
+            1u,
         "updateManyMetadata succeeds");
   check(arena.structureEpoch() == preMetaEpoch, "metadata updates must not bump structureEpoch");
   auto* r1MetaHit = arena.findCached(h1.value, cache);
@@ -83,19 +84,21 @@ void testHandleCacheLifecycleAndAba() {
             h1.value, 6u, [](const DummyRecord&) {}, &reclaimed),
         "markDestroy succeeds");
   check(!reclaimed, "in-flight record is not reclaimed early");
-  check(arena.structureEpoch() == preMetaEpoch, "deferred markDestroy does not bump structureEpoch");
+  check(arena.structureEpoch() == preMetaEpoch,
+        "deferred markDestroy does not bump structureEpoch");
   check(arena.reclaimTrackedPending(6u, [](const DummyRecord&) {}) == 0u,
         "no-op reclaimTrackedPending returns 0");
-  check(arena.structureEpoch() == preMetaEpoch, "no-op reclaimTrackedPending does not bump structureEpoch");
+  check(arena.structureEpoch() == preMetaEpoch,
+        "no-op reclaimTrackedPending does not bump structureEpoch");
   auto* r1Pending = arena.findCached(h1.value, cache);
   check(r1Pending && r1Pending->destroyPending, "pending record remains visible");
 
   // Reclaim pending -> stale handle must return nullptr even through cache!
   const std::size_t freed = arena.reclaimTrackedPending(7u, [](const DummyRecord&) {});
   check(freed == 1u, "reclaimTrackedPending frees completed record");
-  check(arena.structureEpoch() == preMetaEpoch + 2u, "reclaimTrackedPending bumps epoch on actual erase");
-  check(arena.findCached(h1.value, cache) == nullptr,
-        "stale handle returns nullptr after reclaim");
+  check(arena.structureEpoch() == preMetaEpoch + 2u,
+        "reclaimTrackedPending bumps epoch on actual erase");
+  check(arena.findCached(h1.value, cache) == nullptr, "stale handle returns nullptr after reclaim");
 
   // ABA: re-inserting reuses slot 0 with bumped generation; stale h1 still nullptr.
   const Handle h2 = arena.insert(DummyRecord{.tag = 303u, .lastUsedSeqId = 10u});
@@ -129,9 +132,7 @@ void testConcurrentWriterEncodeReader() {
     for (int iter = 0; iter < 4000; ++iter) {
       ++seq;
       if (iter % 16 == 0) {
-        arena.update(stable.value, [seq](DummyRecord& r) {
-          r.lastUsedSeqId = seq;
-        });
+        arena.update(stable.value, [seq](DummyRecord& r) { r.lastUsedSeqId = seq; });
       }
       if (live.size() < 64u && (rng() % 3u) != 0u) {
         const std::uint64_t tag = seq * 17u + (rng() & 0xffu);
@@ -274,8 +275,7 @@ void testFixedStateMatrixRowMaskProperty() {
     }
     check(mat.size() == refCount && mat.empty() == (refCount == 0u),
           "FixedStateMatrix size/empty mismatch");
-    check(mat.nonEmptyRowMask == expectedRowMask,
-          "FixedStateMatrix nonEmptyRowMask mismatch");
+    check(mat.nonEmptyRowMask == expectedRowMask, "FixedStateMatrix nonEmptyRowMask mismatch");
 
     std::unordered_map<std::uint64_t, std::uint32_t> visited;
     mat.forEach([&](std::uint32_t r, std::uint32_t c, std::uint32_t v) {
@@ -317,7 +317,8 @@ void testFixedStateMatrixRowMaskProperty() {
     } else {
       mat.clear();
       for (auto& row : ref) {
-        for (auto& cell : row) cell.reset();
+        for (auto& cell : row)
+          cell.reset();
       }
     }
     checkMatrix();

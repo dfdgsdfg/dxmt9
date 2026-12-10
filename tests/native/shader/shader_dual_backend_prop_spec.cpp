@@ -45,10 +45,11 @@ constexpr u32 makeDst(u32 regType, u32 regNum, u32 mask = 0xfu, u32 resultMod = 
   return (1u << 31) | ((regType & 0x7u) << 28) | (((regType >> 3) & 0x3u) << 11) |
          (regNum & 0x7ffu) | ((mask & 0xfu) << 16) | ((resultMod & 0xfu) << 20);
 }
-constexpr u32 makeSrc(u32 regType, u32 regNum, u32 swizzle = 0xe4u, u32 srcMod = 0u, bool rel = false) {
+constexpr u32 makeSrc(u32 regType, u32 regNum, u32 swizzle = 0xe4u, u32 srcMod = 0u,
+                      bool rel = false) {
   return (1u << 31) | ((regType & 0x7u) << 28) | (((regType >> 3) & 0x3u) << 11) |
-         (regNum & 0x7ffu) | (rel ? (1u << 13) : 0u) |
-         ((swizzle & 0xffu) << 16) | ((srcMod & 0xfu) << 24);
+         (regNum & 0x7ffu) | (rel ? (1u << 13) : 0u) | ((swizzle & 0xffu) << 16) |
+         ((srcMod & 0xfu) << 24);
 }
 
 ShaderRef makeShaderRef(u64 hash, const std::vector<u32>& words) {
@@ -82,9 +83,9 @@ void testDualBackendCacheKeyModelBinding() {
     base.hash = pairHash;
     base.alphaTestActive = (rng() & 2u) != 0u;
     base.fogActive = (rng() & 4u) != 0u;
-    base.debugEnvKey = makeShaderSourceDebugEnvKey(
-        true, false, false, false, false, false, false, 0u, false, {},
-        false, false, false, false, false, reqAir);
+    base.debugEnvKey =
+        makeShaderSourceDebugEnvKey(true, false, false, false, false, false, false, 0u, false, {},
+                                    false, false, false, false, false, reqAir);
 
     // Distinct backend keys must hash and compare unequal even when source hashes differ or match.
     ShaderVariantKey keyMsl = base;
@@ -102,12 +103,12 @@ void testDualBackendCacheKeyModelBinding() {
           "ShaderVariantKeyHash must separate airBackend");
 
     // Verify debugEnvKey separates DXMT9_SHADER_AIR_BACKEND=0 vs 1 for identical state.
-    const u64 envOff = makeShaderSourceDebugEnvKey(
-        true, false, false, false, false, false, false, 0u, false, {},
-        false, false, false, false, false, false);
-    const u64 envOn = makeShaderSourceDebugEnvKey(
-        true, false, false, false, false, false, false, 0u, false, {},
-        false, false, false, false, false, true);
+    const u64 envOff =
+        makeShaderSourceDebugEnvKey(true, false, false, false, false, false, false, 0u, false, {},
+                                    false, false, false, false, false, false);
+    const u64 envOn =
+        makeShaderSourceDebugEnvKey(true, false, false, false, false, false, false, 0u, false, {},
+                                    false, false, false, false, false, true);
     check(envOff != envOn, "makeShaderSourceDebugEnvKey must isolate DXMT9_SHADER_AIR_BACKEND");
 
     // Step TLA-equivalent dual-backend lookup/store.
@@ -150,13 +151,25 @@ void testExpandedAirLoweringsAndPrecision() {
     const u32 dclTexType = (ttIdx == 0u) ? 2u : (ttIdx == 1u ? 3u : 4u);  // 2D, Cube, Volume
     const std::vector<u32> psWords = {
         makeVersionToken(false, 3u, 0u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_INPUT, 0u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u, dclTexType), makeDst(kD3DSPR_SAMPLER, 0u),
-        makeInst(kD3DSIO_TEX, 3u), makeDst(kD3DSPR_TEMP, 0u, 0xfu, 0u),
-        makeSrc(kD3DSPR_INPUT, 0u), makeSrc(kD3DSPR_SAMPLER, 0u),
-        makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_COLOROUT, 0u), makeSrc(kD3DSPR_TEMP, 0u),
-        makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_COLOROUT, 1u), makeSrc(kD3DSPR_INPUT, 0u),
-        makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_DEPTHOUT, 0u, 0x1u), makeSrc(kD3DSPR_TEMP, 0u, 0x00u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(5u, 0u),
+        makeDst(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(0u, 0u, dclTexType),
+        makeDst(kD3DSPR_SAMPLER, 0u),
+        makeInst(kD3DSIO_TEX, 3u),
+        makeDst(kD3DSPR_TEMP, 0u, 0xfu, 0u),
+        makeSrc(kD3DSPR_INPUT, 0u),
+        makeSrc(kD3DSPR_SAMPLER, 0u),
+        makeInst(kD3DSIO_MOV, 2u),
+        makeDst(kD3DSPR_COLOROUT, 0u),
+        makeSrc(kD3DSPR_TEMP, 0u),
+        makeInst(kD3DSIO_MOV, 2u),
+        makeDst(kD3DSPR_COLOROUT, 1u),
+        makeSrc(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_MOV, 2u),
+        makeDst(kD3DSPR_DEPTHOUT, 0u, 0x1u),
+        makeSrc(kD3DSPR_TEMP, 0u, 0x00u),
         makeInst(kD3DSIO_END, 0u),
     };
     const auto dec = dxmt9::translator::test::decodeD3DBytecodeForTest(
@@ -183,8 +196,12 @@ void testExpandedAirLoweringsAndPrecision() {
   {
     const std::vector<u32> psVFace = {
         makeVersionToken(false, 3u, 0u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u), makeDst(kD3DSPR_MISCTYPE, 1u),  // vFace
-        makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_COLOROUT, 0u), makeSrc(kD3DSPR_MISCTYPE, 1u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(0u, 0u),
+        makeDst(kD3DSPR_MISCTYPE, 1u),  // vFace
+        makeInst(kD3DSIO_MOV, 2u),
+        makeDst(kD3DSPR_COLOROUT, 0u),
+        makeSrc(kD3DSPR_MISCTYPE, 1u),
         makeInst(kD3DSIO_END, 0u),
     };
     const auto decVf = dxmt9::translator::test::decodeD3DBytecodeForTest(
@@ -196,20 +213,38 @@ void testExpandedAirLoweringsAndPrecision() {
     check(mslVf.find("frontFacing [[front_facing]]") != std::string::npos,
           "MSL must emit front_facing parameter for VFace");
     const auto airVf = emitSsaIrToMetallib(irVf);
-    check(airVf.ok && !airVf.metallibBytes.empty(),
-          "VFace AIR emit failed: " + airVf.error);
+    check(airVf.ok && !airVf.metallibBytes.empty(), "VFace AIR emit failed: " + airVf.error);
 
     const std::vector<u32> vsScratch = {
         makeVersionToken(true, 3u, 0u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u), makeDst(kD3DSPR_INPUT, 0u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u), makeDst(kD3DSPR_TEXCRDOUT, 0u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u), makeDst(kD3DSPR_TEXCRDOUT, 1u),
-        makeInst(kD3DSIO_DEF, 5u), makeDst(kD3DSPR_CONST, 0u), 0x3f800000u, 0u, 0u, 0x3f800000u,
-        makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEMP, 0u), makeSrc(kD3DSPR_CONST, 0u),
-        makeInst(kD3DSIO_MOVA, 2u), makeDst(kD3DSPR_ADDR, 0u, 0x1u), makeSrc(kD3DSPR_INPUT, 0u, 0x00u),
-        makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 0u), makeSrc(kD3DSPR_INPUT, 0u),
-        makeInst(kD3DSIO_MOV, 3u), makeDst(kD3DSPR_TEXCRDOUT, 1u),
-        makeSrc(kD3DSPR_TEMP, 0u, 0xe4u, 0u, true), makeSrc(kD3DSPR_ADDR, 0u, 0x00u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(0u, 0u),
+        makeDst(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(0u, 0u),
+        makeDst(kD3DSPR_TEXCRDOUT, 0u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(10u, 0u),
+        makeDst(kD3DSPR_TEXCRDOUT, 1u),
+        makeInst(kD3DSIO_DEF, 5u),
+        makeDst(kD3DSPR_CONST, 0u),
+        0x3f800000u,
+        0u,
+        0u,
+        0x3f800000u,
+        makeInst(kD3DSIO_MOV, 2u),
+        makeDst(kD3DSPR_TEMP, 0u),
+        makeSrc(kD3DSPR_CONST, 0u),
+        makeInst(kD3DSIO_MOVA, 2u),
+        makeDst(kD3DSPR_ADDR, 0u, 0x1u),
+        makeSrc(kD3DSPR_INPUT, 0u, 0x00u),
+        makeInst(kD3DSIO_MOV, 2u),
+        makeDst(kD3DSPR_TEXCRDOUT, 0u),
+        makeSrc(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_MOV, 3u),
+        makeDst(kD3DSPR_TEXCRDOUT, 1u),
+        makeSrc(kD3DSPR_TEMP, 0u, 0xe4u, 0u, true),
+        makeSrc(kD3DSPR_ADDR, 0u, 0x00u),
         makeInst(kD3DSIO_END, 0u),
     };
     const auto decSc = dxmt9::translator::test::decodeD3DBytecodeForTest(
@@ -218,17 +253,22 @@ void testExpandedAirLoweringsAndPrecision() {
     const auto vrSc = verifyIr(irSc);
     check(vrSc.ok, "Scratch IR verify failed: " + vrSc.error);
     const auto airSc = emitSsaIrToMetallib(irSc);
-    check(airSc.ok && !airSc.metallibBytes.empty(),
-          "Scratch AIR emit failed: " + airSc.error);
+    check(airSc.ok && !airSc.metallibBytes.empty(), "Scratch AIR emit failed: " + airSc.error);
   }
 
   // 3. R-CORE-SHADER-8.5 & 8.10: PartialPrecision plan convergence & SM 1.4 color clamp vs SM 3.0.
   {
     const std::vector<u32> psSm14 = {
         makeVersionToken(false, 1u, 4u),
-        makeInst(kD3DSIO_DEF, 5u), makeDst(kD3DSPR_CONST, 0u),
-        0x40000000u, 0xbf000000u, 0x3f000000u, 0x3f800000u,  // (2.0, -0.5, 0.5, 1.0)
-        makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_COLOROUT, 0u, 0xfu), makeSrc(kD3DSPR_CONST, 0u),
+        makeInst(kD3DSIO_DEF, 5u),
+        makeDst(kD3DSPR_CONST, 0u),
+        0x40000000u,
+        0xbf000000u,
+        0x3f000000u,
+        0x3f800000u,  // (2.0, -0.5, 0.5, 1.0)
+        makeInst(kD3DSIO_MOV, 2u),
+        makeDst(kD3DSPR_COLOROUT, 0u, 0xfu),
+        makeSrc(kD3DSPR_CONST, 0u),
         makeInst(kD3DSIO_END, 0u),
     };
     const auto dec14 = dxmt9::translator::test::decodeD3DBytecodeForTest(
@@ -242,13 +282,23 @@ void testExpandedAirLoweringsAndPrecision() {
     // Check _pp partial precision convergence & half-precision MSL emission.
     const std::vector<u32> psPp = {
         makeVersionToken(false, 3u, 0u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u), makeDst(kD3DSPR_INPUT, 0u),
-        makeInst(kD3DSIO_DEF, 5u), makeDst(kD3DSPR_CONST, 0u),
-        0x3f000000u, 0x3f000000u, 0x3f000000u, 0x3f800000u,
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(10u, 0u),
+        makeDst(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_DEF, 5u),
+        makeDst(kD3DSPR_CONST, 0u),
+        0x3f000000u,
+        0x3f000000u,
+        0x3f000000u,
+        0x3f800000u,
         // mul_pp r0, v0, c0
-        makeInst(kD3DSIO_MUL, 3u), makeDst(kD3DSPR_TEMP, 0u, 0xfu, 2u /* PARTIALPRECISION */),
-        makeSrc(kD3DSPR_INPUT, 0u), makeSrc(kD3DSPR_CONST, 0u),
-        makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_COLOROUT, 0u, 0xfu, 2u), makeSrc(kD3DSPR_TEMP, 0u),
+        makeInst(kD3DSIO_MUL, 3u),
+        makeDst(kD3DSPR_TEMP, 0u, 0xfu, 2u /* PARTIALPRECISION */),
+        makeSrc(kD3DSPR_INPUT, 0u),
+        makeSrc(kD3DSPR_CONST, 0u),
+        makeInst(kD3DSIO_MOV, 2u),
+        makeDst(kD3DSPR_COLOROUT, 0u, 0xfu, 2u),
+        makeSrc(kD3DSPR_TEMP, 0u),
         makeInst(kD3DSIO_END, 0u),
     };
     const auto decPp = dxmt9::translator::test::decodeD3DBytecodeForTest(
@@ -295,17 +345,14 @@ void testMalformedBytecodeSafety() {
 // Property R-CORE-SHADER-8.6: Varying liveness across VS+FS pairs.
 void testVaryingLivenessSoundness() {
   const std::vector<u32> psTex0Only = {
-      makeVersionToken(false, 3u, 0u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_INPUT, 0u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u, 2u), makeDst(kD3DSPR_SAMPLER, 0u),
-      makeInst(kD3DSIO_TEX, 3u), makeDst(kD3DSPR_COLOROUT, 0u),
-      makeSrc(kD3DSPR_INPUT, 0u), makeSrc(kD3DSPR_SAMPLER, 0u),
-      makeInst(kD3DSIO_END, 0u),
+      makeVersionToken(false, 3u, 0u), makeInst(kD3DSIO_DCL, 2u),    makeDcl(5u, 0u),
+      makeDst(kD3DSPR_INPUT, 0u),      makeInst(kD3DSIO_DCL, 2u),    makeDcl(0u, 0u, 2u),
+      makeDst(kD3DSPR_SAMPLER, 0u),    makeInst(kD3DSIO_TEX, 3u),    makeDst(kD3DSPR_COLOROUT, 0u),
+      makeSrc(kD3DSPR_INPUT, 0u),      makeSrc(kD3DSPR_SAMPLER, 0u), makeInst(kD3DSIO_END, 0u),
   };
   const auto dec = dxmt9::translator::test::decodeD3DBytecodeForTest(
       makeShaderRef(0x7500u, psTex0Only), false, DrawDesc{});
-  const auto liveness =
-      dxmt9::translator::collectTranslatedFragmentVaryingLiveness(dec, false);
+  const auto liveness = dxmt9::translator::collectTranslatedFragmentVaryingLiveness(dec, false);
   check((liveness.texcoordMask & 0x1u) != 0u, "texcoord0 must be marked live");
   check((liveness.texcoordMask & 0x2u) == 0u, "unused texcoord1 must be trimmed");
   check(!liveness.color && !liveness.secondaryColor, "unused colors must be trimmed");
@@ -317,22 +364,20 @@ void testVaryingLivenessSoundness() {
 // clean runtime MSL emission, and fail-closed/valid AIR emission.
 void testRandomizedRuntimeAbiPropertyMatrix() {
   const std::vector<u32> vsWords = {
-      makeVersionToken(true, 3u, 0u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u), makeDst(kD3DSPR_INPUT, 0u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_INPUT, 1u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u), makeDst(kD3DSPR_TEXCRDOUT, 0u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_TEXCRDOUT, 1u),
-      makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 0u), makeSrc(kD3DSPR_INPUT, 0u),
-      makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 1u), makeSrc(kD3DSPR_INPUT, 1u),
-      makeInst(kD3DSIO_END, 0u),
+      makeVersionToken(true, 3u, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u),
+      makeDst(kD3DSPR_INPUT, 0u),     makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u),
+      makeDst(kD3DSPR_INPUT, 1u),     makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 1u), makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 0u),
+      makeSrc(kD3DSPR_INPUT, 0u),     makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 1u),
+      makeSrc(kD3DSPR_INPUT, 1u),     makeInst(kD3DSIO_END, 0u),
   };
   const std::vector<u32> psWords = {
-      makeVersionToken(false, 3u, 0u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_INPUT, 0u),
-      makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u, 2u), makeDst(kD3DSPR_SAMPLER, 0u),
-      makeInst(kD3DSIO_TEX, 3u), makeDst(kD3DSPR_TEMP, 0u), makeSrc(kD3DSPR_INPUT, 0u), makeSrc(kD3DSPR_SAMPLER, 0u),
-      makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_COLOROUT, 0u), makeSrc(kD3DSPR_TEMP, 0u),
-      makeInst(kD3DSIO_END, 0u),
+      makeVersionToken(false, 3u, 0u), makeInst(kD3DSIO_DCL, 2u),    makeDcl(5u, 0u),
+      makeDst(kD3DSPR_INPUT, 0u),      makeInst(kD3DSIO_DCL, 2u),    makeDcl(0u, 0u, 2u),
+      makeDst(kD3DSPR_SAMPLER, 0u),    makeInst(kD3DSIO_TEX, 3u),    makeDst(kD3DSPR_TEMP, 0u),
+      makeSrc(kD3DSPR_INPUT, 0u),      makeSrc(kD3DSPR_SAMPLER, 0u), makeInst(kD3DSIO_MOV, 2u),
+      makeDst(kD3DSPR_COLOROUT, 0u),   makeSrc(kD3DSPR_TEMP, 0u),    makeInst(kD3DSIO_END, 0u),
   };
 
   std::mt19937 rng(0xab1c0de5u);
@@ -358,15 +403,18 @@ void testRandomizedRuntimeAbiPropertyMatrix() {
     ctx.multisampleMaskActive = (rng() & 8192u) != 0u;
     ctx.isPointPrimitive = (rng() & 16384u) != 0u;
 
-    const auto vsDec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
-    const auto fsDec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+    const auto vsDec =
+        dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
+    const auto fsDec =
+        dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
     IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
     IrModule fsIr = lowerD3dbcToSsaIr(fsDec);
     optimizeSsaIr(vsIr);
     optimizeSsaIr(fsIr);
 
     const auto irLive = collectIrFragmentVaryingLiveness(fsIr, ctx.fogActive);
-    const auto legLive = dxmt9::translator::collectTranslatedFragmentVaryingLiveness(fsDec, ctx.fogActive);
+    const auto legLive =
+        dxmt9::translator::collectTranslatedFragmentVaryingLiveness(fsDec, ctx.fogActive);
     check(irLive.texcoordMask == legLive.texcoordMask && irLive.fogFactor == legLive.fogFactor,
           "liveness mismatch on randomized ctx");
 
@@ -383,16 +431,16 @@ void testRandomizedRuntimeAbiPropertyMatrix() {
 
     const std::string vsMsl = emitRuntimeMsl(vsIr);
     const std::string fsMsl = emitRuntimeMsl(fsIr);
-    check(vsMsl.find("dxmt9_vs") != std::string::npos && fsMsl.find("dxmt9_fs") != std::string::npos,
-          "missing entry point in emitRuntimeMsl");
+    check(
+        vsMsl.find("dxmt9_vs") != std::string::npos && fsMsl.find("dxmt9_fs") != std::string::npos,
+        "missing entry point in emitRuntimeMsl");
 
     const auto vsAir = emitSsaIrToMetallib(vsIr, {.abiMode = AirAbiMode::RuntimeDirect});
     const auto fsAir = emitSsaIrToMetallib(fsIr, {.abiMode = AirAbiMode::RuntimeDirect});
     const bool expectVsAir =
         !ctx.argbufHybridMode && !ctx.useFunctionConstants && ctx.useStageInVertexFetch;
-    const bool expectFsAir =
-        !ctx.argbufHybridMode && !ctx.useFunctionConstants &&
-        ctx.fetch4SamplerMask == 0u && ctx.sampledDepthTextureMask == 0u;
+    const bool expectFsAir = !ctx.argbufHybridMode && !ctx.useFunctionConstants &&
+                             ctx.fetch4SamplerMask == 0u && ctx.sampledDepthTextureMask == 0u;
     check(vsAir.ok == expectVsAir && (!vsAir.ok || !vsAir.metallibBytes.empty()),
           "VS AIR eligibility/fail-closed mismatch");
     check(fsAir.ok == expectFsAir && (!fsAir.ok || !fsAir.metallibBytes.empty()),

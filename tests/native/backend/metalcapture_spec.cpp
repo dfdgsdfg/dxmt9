@@ -60,19 +60,16 @@ void testChunkBeginSessionStartsOnTargetFrameBoundary() {
         "chunk-begin capture is not armed before prior presents");
   check(!capture.maybePresentChunkClosesSession(21).has_value(),
         "frame 1 present cannot close a session");
-  check(capture.observedPresentFrames() == 1,
-        "frame 1 present advances capture counter");
+  check(capture.observedPresentFrames() == 1, "frame 1 present advances capture counter");
   check(!capture.maybeCaptureAtChunkBegin(22).has_value(),
         "frame 2 chunk-begin is still before target frame");
 
   check(!capture.maybePresentChunkClosesSession(23).has_value(),
         "frame 2 present arms the next chunk but does not close");
-  check(capture.observedPresentFrames() == 2,
-        "frame 2 present advances capture counter");
+  check(capture.observedPresentFrames() == 2, "frame 2 present advances capture counter");
 
   auto request = capture.maybeCaptureAtChunkBegin(24);
-  check(request.has_value(),
-        "first chunk after frame 2 starts target-frame capture");
+  check(request.has_value(), "first chunk after frame 2 starts target-frame capture");
   check(request->frame == 3, "chunk-begin request records target frame");
   check(request->seqId == 24, "chunk-begin request records start seq");
   check(request->path == "/tmp/dxmt9-session.gputrace",
@@ -97,14 +94,10 @@ void testChunkBeginSessionClosesOnTargetPresent() {
 
   auto closing = capture.maybePresentChunkClosesSession(32);
   check(closing.has_value(), "frame 2 present closes active capture session");
-  check(closing->frame == started->frame,
-        "closing request preserves captured frame");
-  check(closing->seqId == started->seqId,
-        "closing request preserves capture start seq");
-  check(closing->path == started->path,
-        "closing request preserves capture path");
-  check(capture.observedPresentFrames() == 2,
-        "target present advances counter exactly once");
+  check(closing->frame == started->frame, "closing request preserves captured frame");
+  check(closing->seqId == started->seqId, "closing request preserves capture start seq");
+  check(closing->path == started->path, "closing request preserves capture path");
+  check(capture.observedPresentFrames() == 2, "target present advances counter exactly once");
 
   check(!capture.maybePresentChunkClosesSession(33).has_value(),
         "closed one-shot session cannot emit a second close request");

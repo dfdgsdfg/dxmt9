@@ -40,10 +40,8 @@ void drawableTokenSlotStashTakeIsSingleUse() {
 
   check(!slot.stash({}) && !slot.occupied(),
         "DrawableToken null acquisition fallback is not a Stash transition");
-  check(slot.stash(first) && slot.occupied(),
-        "DrawableToken Stash stores one token");
-  check(!slot.stash(duplicate),
-        "DrawableToken Stash refuses to overwrite an untaken token");
+  check(slot.stash(first) && slot.occupied(), "DrawableToken Stash stores one token");
+  check(!slot.stash(duplicate), "DrawableToken Stash refuses to overwrite an untaken token");
   auto taken = slot.take();
   check(taken == first && !slot.occupied(),
         "DrawableToken Take returns the stashed identity and empties the slot");
@@ -53,8 +51,7 @@ void drawableTokenSlotStashTakeIsSingleUse() {
 void drawableTokenCompleteBeforeWaitReturns() {
   dxmt9::PresentDrawableToken token;
   token.complete({});
-  check(!token.waitDrawable(),
-        "DrawableToken complete-before-wait returns the fulfilled value");
+  check(!token.waitDrawable(), "DrawableToken complete-before-wait returns the fulfilled value");
 }
 
 void drawableTokenWaitThenFailReturnsWithoutTiming() {
@@ -83,8 +80,7 @@ int main() {
     std::cerr << "drawable_token_spec failed: " << failure.what() << '\n';
     return 1;
   } catch (const std::exception& ex) {
-    std::cerr << "drawable_token_spec unexpected exception: " << ex.what()
-              << '\n';
+    std::cerr << "drawable_token_spec unexpected exception: " << ex.what() << '\n';
     return 1;
   }
   std::cout << "drawable_token_spec passed\n";

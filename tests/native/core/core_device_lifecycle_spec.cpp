@@ -16,7 +16,7 @@ using namespace dxmt9::core::spec;
 namespace {
 
 class ScopedEnv {
- public:
+public:
   ScopedEnv(const char* name, const char* value) : name_(name) {
     const char* existing = std::getenv(name);
     if (existing) {
@@ -34,7 +34,7 @@ class ScopedEnv {
     }
   }
 
- private:
+private:
   std::string name_;
   std::string oldValue_;
   bool hadValue_ = false;
@@ -92,24 +92,34 @@ void testDeviceCoreFlow() {
   checkEq(backBuffer->desc().height, 480u, "back buffer height");
   checkEq(backBuffer->desc().format, Format::A8R8G8B8, "back buffer format");
   checkEq(backBuffer->multiSampleCount(), 4u, "back buffer sample count");
-  checkEq(device->state().renderTargets[0].handle, backBuffer->handle(), "primary render target binding");
+  checkEq(device->state().renderTargets[0].handle, backBuffer->handle(),
+          "primary render target binding");
   checkEq(device->state().depthStencil.handle, depthStencil->handle(), "depth stencil binding");
 
   auto dynamicBuffer = device->createBuffer({16, Pool::Default, UsageVertexBuffer | UsageDynamic});
   auto managedBuffer = device->createBuffer({16, Pool::Managed, UsageVertexBuffer});
-  auto texture = device->createTexture({4, 4, 1, 2, Format::A8R8G8B8, TextureType::TwoD, Pool::Managed, UsageTexture});
-  auto srcTexture = device->createTexture({2, 2, 1, 2, Format::A8R8G8B8, TextureType::TwoD, Pool::Managed, UsageTexture});
-  auto dstTexture = device->createTexture({2, 2, 1, 2, Format::A8R8G8B8, TextureType::TwoD, Pool::Managed, UsageTexture});
-  auto mipTexture = device->createTexture({2, 2, 1, 2, Format::A8R8G8B8, TextureType::TwoD, Pool::Managed, UsageTexture});
-  auto dxt5Texture =
-      device->createTexture({1276, 164, 1, 1, Format::DXT5, TextureType::TwoD, Pool::Managed, UsageTexture});
-  auto systemSurface = device->createSurface({2, 2, Format::A8R8G8B8, Pool::SystemMem, 0, false, false});
-  auto scratchSurface = device->createSurface({2, 2, Format::A8R8G8B8, Pool::Scratch, 0, false, false});
-  auto copySurface = device->createSurface({2, 2, Format::A8R8G8B8, Pool::Default, 0, false, false});
-  auto stretchSurface = device->createSurface({4, 4, Format::A8R8G8B8, Pool::Default, 0, false, false});
-  auto renderTargetSurface =
-      device->createSurface({128, 96, Format::A8R8G8B8, Pool::Default, UsageRenderTarget, true, false});
-  auto readbackSurface = device->createSurface({2, 2, Format::A8R8G8B8, Pool::Scratch, 0, false, false});
+  auto texture = device->createTexture(
+      {4, 4, 1, 2, Format::A8R8G8B8, TextureType::TwoD, Pool::Managed, UsageTexture});
+  auto srcTexture = device->createTexture(
+      {2, 2, 1, 2, Format::A8R8G8B8, TextureType::TwoD, Pool::Managed, UsageTexture});
+  auto dstTexture = device->createTexture(
+      {2, 2, 1, 2, Format::A8R8G8B8, TextureType::TwoD, Pool::Managed, UsageTexture});
+  auto mipTexture = device->createTexture(
+      {2, 2, 1, 2, Format::A8R8G8B8, TextureType::TwoD, Pool::Managed, UsageTexture});
+  auto dxt5Texture = device->createTexture(
+      {1276, 164, 1, 1, Format::DXT5, TextureType::TwoD, Pool::Managed, UsageTexture});
+  auto systemSurface =
+      device->createSurface({2, 2, Format::A8R8G8B8, Pool::SystemMem, 0, false, false});
+  auto scratchSurface =
+      device->createSurface({2, 2, Format::A8R8G8B8, Pool::Scratch, 0, false, false});
+  auto copySurface =
+      device->createSurface({2, 2, Format::A8R8G8B8, Pool::Default, 0, false, false});
+  auto stretchSurface =
+      device->createSurface({4, 4, Format::A8R8G8B8, Pool::Default, 0, false, false});
+  auto renderTargetSurface = device->createSurface(
+      {128, 96, Format::A8R8G8B8, Pool::Default, UsageRenderTarget, true, false});
+  auto readbackSurface =
+      device->createSurface({2, 2, Format::A8R8G8B8, Pool::Scratch, 0, false, false});
 
   check(dynamicBuffer != nullptr, "default buffer");
   check(managedBuffer != nullptr, "managed buffer");
@@ -127,8 +137,7 @@ void testDeviceCoreFlow() {
 
   checkEq(device->setViewport({10, 20, 30, 40, 0.25f, 0.75f}), D3D_OK,
           "custom viewport before render target");
-  checkEq(device->setScissorRect({50, 60, 70, 80}), D3D_OK,
-          "custom scissor before render target");
+  checkEq(device->setScissorRect({50, 60, 70, 80}), D3D_OK, "custom scissor before render target");
   checkEq(device->setRenderTarget(0, renderTargetSurface), D3D_OK,
           "set render target resets viewport and scissor");
   checkEq(device->state().viewport.x, 0u, "render target viewport x");
@@ -151,8 +160,7 @@ void testDeviceCoreFlow() {
   checkEq(device->state().scissorRect.right, 128, "same render target scissor right");
   checkEq(device->state().scissorRect.bottom, 96, "same render target scissor bottom");
 
-  checkEq(device->setRenderTarget(0, backBuffer), D3D_OK,
-          "restore back buffer render target");
+  checkEq(device->setRenderTarget(0, backBuffer), D3D_OK, "restore back buffer render target");
   checkEq(device->state().viewport.width, 640u, "back buffer viewport width restored");
   checkEq(device->state().viewport.height, 480u, "back buffer viewport height restored");
   checkEq(device->state().scissorRect.right, 640, "back buffer scissor right restored");
@@ -186,8 +194,9 @@ void testDeviceCoreFlow() {
   auto srcLevel1 = srcTexture->surfaceLevel(1);
   auto dstLevel0 = dstTexture->surfaceLevel(0);
   auto dstLevel1 = dstTexture->surfaceLevel(1);
-  check(srcLevel0 != nullptr && srcLevel1 != nullptr && dstLevel0 != nullptr && dstLevel1 != nullptr,
-        "texture levels");
+  check(
+      srcLevel0 != nullptr && srcLevel1 != nullptr && dstLevel0 != nullptr && dstLevel1 != nullptr,
+      "texture levels");
   srcLevel0->fillColor(nullptr, {1.0f, 0.0f, 0.0f, 1.0f});
   srcLevel1->fillColor(nullptr, {0.0f, 0.0f, 1.0f, 1.0f});
   checkEq(device->updateTexture(srcTexture, dstTexture), D3D_OK, "update texture");
@@ -202,8 +211,7 @@ void testDeviceCoreFlow() {
   checkEq(mipTexture->generateMipSubLevels(), D3D_OK, "generate mip sublevels");
   const std::array<u8, 4> redPixel = bgra(0x00, 0x00, 0xff, 0xff);
   checkBytes(std::span<const u8>(mipTexture->levelBytes(1).data(), 4),
-             std::span<const u8>(redPixel.data(), redPixel.size()),
-             "generated mip level 1");
+             std::span<const u8>(redPixel.data(), redPixel.size()), "generated mip level 1");
 
   checkEq(formatRowPitch(Format::DXT5, 1276), 5104u, "dxt5 row pitch");
   checkEq(formatRowCount(Format::DXT5, 164), 41u, "dxt5 row count");
@@ -220,8 +228,10 @@ void testDeviceCoreFlow() {
   checkEq(dxt5Upload.pitch, 5104u, "dxt5 upload pitch");
   checkEq(dxt5Upload.bytes.size(), size_t{209264}, "dxt5 upload size");
 
-  checkEq(device->fillSurface(systemSurface, nullptr, {0.0f, 0.0f, 1.0f, 1.0f}), D3D_OK, "systemmem fill");
-  checkEq(device->fillSurface(scratchSurface, nullptr, {1.0f, 1.0f, 0.0f, 1.0f}), D3D_OK, "scratch fill");
+  checkEq(device->fillSurface(systemSurface, nullptr, {0.0f, 0.0f, 1.0f, 1.0f}), D3D_OK,
+          "systemmem fill");
+  checkEq(device->fillSurface(scratchSurface, nullptr, {1.0f, 1.0f, 0.0f, 1.0f}), D3D_OK,
+          "scratch fill");
   checkEq(device->updateSurface(systemSurface, copySurface), D3D_OK, "update surface");
   checkEq(device->stretchRect(systemSurface, nullptr, stretchSurface, nullptr, true), D3D_OK,
           "stretch rect");
@@ -248,16 +258,14 @@ void testDeviceCoreFlow() {
   auto systemRegion = systemSurface->lockRect(nullptr, 0);
   check(systemRegion.data != nullptr, "system surface lock");
   checkBytes(std::span<const u8>(static_cast<const u8*>(systemRegion.data), 4),
-             std::span<const u8>(bluePixel.data(), bluePixel.size()),
-             "system surface fill");
+             std::span<const u8>(bluePixel.data(), bluePixel.size()), "system surface fill");
   systemSurface->unlockRect();
 
   auto scratchRegion = scratchSurface->lockRect(nullptr, 0);
   check(scratchRegion.data != nullptr, "scratch surface lock");
   const std::array<u8, 4> yellowPixel = bgra(0x00, 0xff, 0xff, 0xff);
   checkBytes(std::span<const u8>(static_cast<const u8*>(scratchRegion.data), 4),
-             std::span<const u8>(yellowPixel.data(), yellowPixel.size()),
-             "scratch surface fill");
+             std::span<const u8>(yellowPixel.data(), yellowPixel.size()), "scratch surface fill");
   scratchSurface->unlockRect();
 
   checkEq(backend->colorFills.size(), size_t{2}, "backend color fill count");
@@ -306,20 +314,23 @@ void testDeviceCoreFlow() {
   checkEq(device->setMaterial(material), D3D_OK, "set material");
   checkEq(device->setRenderState(RS_LIGHTING, 1), D3D_OK, "lighting state");
   checkEq(device->setRenderState(RS_ALPHA_TEST_ENABLE, 1), D3D_OK, "alpha test state");
-  checkEq(device->setRenderState(RS_ALPHA_FUNC, static_cast<u32>(CompareFunc::GreaterEqual)), D3D_OK,
-          "alpha function state");
+  checkEq(device->setRenderState(RS_ALPHA_FUNC, static_cast<u32>(CompareFunc::GreaterEqual)),
+          D3D_OK, "alpha function state");
   checkEq(device->setRenderState(RS_CLIP_PLANE_ENABLE, 1), D3D_OK, "clip plane enable");
   const ClipPlane clipPlane{1.0f, 0.0f, 0.0f, -1.0f};
   checkEq(device->setClipPlane(0, clipPlane), D3D_OK, "clip plane state");
-  checkEq(device->setTextureStageState(0, TSS_COLOR_OP, static_cast<u32>(TextureOp::SelectArg1)), D3D_OK,
-          "texture stage color op");
-  checkEq(device->setTextureStageState(0, TSS_ALPHA_OP, static_cast<u32>(TextureOp::Modulate)), D3D_OK,
-          "texture stage alpha op");
+  checkEq(device->setTextureStageState(0, TSS_COLOR_OP, static_cast<u32>(TextureOp::SelectArg1)),
+          D3D_OK, "texture stage color op");
+  checkEq(device->setTextureStageState(0, TSS_ALPHA_OP, static_cast<u32>(TextureOp::Modulate)),
+          D3D_OK, "texture stage alpha op");
   checkEq(device->setSamplerState(0, SAMP_MAX_ANISOTROPY, 4), D3D_OK, "sampler state");
   checkEq(device->setSamplerState(0, SAMP_MIN_FILTER, 2), D3D_OK, "sampler min filter");
-  checkEq(device->setSamplerState(0, SAMP_ADDRESS_U, kTextureAddressBorder), D3D_OK, "sampler address u");
-  checkEq(device->setSamplerState(0, SAMP_ADDRESS_V, kTextureAddressBorder), D3D_OK, "sampler address v");
-  checkEq(device->setSamplerState(0, SAMP_BORDER_COLOR, 0xffffffffu), D3D_OK, "sampler border color");
+  checkEq(device->setSamplerState(0, SAMP_ADDRESS_U, kTextureAddressBorder), D3D_OK,
+          "sampler address u");
+  checkEq(device->setSamplerState(0, SAMP_ADDRESS_V, kTextureAddressBorder), D3D_OK,
+          "sampler address v");
+  checkEq(device->setSamplerState(0, SAMP_BORDER_COLOR, 0xffffffffu), D3D_OK,
+          "sampler border color");
   checkEq(device->setTexture(0, texture), D3D_OK, "texture binding");
   checkEq(device->setSamplerState(kVertexTextureSampler0, SAMP_MIN_FILTER, 2), D3D_OK,
           "first vertex sampler state accepted");
@@ -333,8 +344,8 @@ void testDeviceCoreFlow() {
   checkEq(device->setVertexDeclaration({VertexElement{0, 0, 0, 0, 0, 0}}), D3D_OK, "vertex decl");
 
   Matrix4x4 view{};
-  view.m = {2.0f, 0.0f, 0.0f, 0.0f, 0.0f, 3.0f, 0.0f, 0.0f, 0.0f, 0.0f, 4.0f, 0.0f, 0.0f, 0.0f,
-            0.0f, 1.0f};
+  view.m = {2.0f, 0.0f, 0.0f, 0.0f, 0.0f, 3.0f, 0.0f, 0.0f,
+            0.0f, 0.0f, 4.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f};
   checkEq(device->setTransform(XFORM_VIEW, view), D3D_OK, "view transform");
   checkEq(device->setViewport({0, 0, 640, 480, 0.0f, 1.0f}), D3D_OK, "viewport");
   checkEq(device->setScissorRect({16, 24, 320, 240}), D3D_OK, "scissor");
@@ -348,11 +359,9 @@ void testDeviceCoreFlow() {
   checkEq(stateBlock->snapshot().material, material, "state block material snapshot");
   checkEq(stateBlock->snapshot().lights[0], device->state().lights[0],
           "state block primary light snapshot");
-  checkEq(stateBlock->snapshot().lights[1], secondaryLight,
-          "state block secondary light snapshot");
+  checkEq(stateBlock->snapshot().lights[1], secondaryLight, "state block secondary light snapshot");
   check(stateBlock->snapshot().lightEnabled[0], "state block primary light enable snapshot");
-  check(!stateBlock->snapshot().lightEnabled[1],
-        "state block secondary light disable snapshot");
+  check(!stateBlock->snapshot().lightEnabled[1], "state block secondary light disable snapshot");
 
   checkEq(device->setRenderState(RS_LIGHTING, 0), D3D_OK, "mutate lighting");
   Material mutatedMaterial{};
@@ -383,8 +392,7 @@ void testDeviceCoreFlow() {
   checkEq(device->state().scissorRect.left, 16, "restored scissor left");
   checkEq(device->state().transforms.at(XFORM_VIEW).m[0], 2.0f, "restored transform");
   checkEq(device->state().material, material, "restored material");
-  checkEq(device->state().lights[0], stateBlock->snapshot().lights[0],
-          "restored primary light");
+  checkEq(device->state().lights[0], stateBlock->snapshot().lights[0], "restored primary light");
   checkEq(device->state().lights[1], secondaryLight, "restored secondary light");
   check(device->state().lightEnabled[0], "restored primary light enable");
   check(!device->state().lightEnabled[1], "restored secondary light disable");
@@ -392,9 +400,10 @@ void testDeviceCoreFlow() {
   auto pixelStateBlock = device->createStateBlock(StateBlockType::PixelState);
   check(pixelStateBlock != nullptr, "pixel state block");
   checkEq(device->setRenderState(RS_ALPHA_TEST_ENABLE, 0), D3D_OK, "mutate pixel alpha test");
-  checkEq(device->setRenderState(RS_LIGHTING, 0), D3D_OK, "mutate vertex lighting before pixel apply");
-  checkEq(device->setTextureStageState(0, TSS_COLOR_OP, static_cast<u32>(TextureOp::Disable)), D3D_OK,
-          "mutate pixel texture stage");
+  checkEq(device->setRenderState(RS_LIGHTING, 0), D3D_OK,
+          "mutate vertex lighting before pixel apply");
+  checkEq(device->setTextureStageState(0, TSS_COLOR_OP, static_cast<u32>(TextureOp::Disable)),
+          D3D_OK, "mutate pixel texture stage");
   checkEq(device->setSamplerState(0, SAMP_MAX_ANISOTROPY, 1), D3D_OK, "mutate pixel sampler");
   checkEq(device->setTexture(0, nullptr), D3D_OK, "mutate texture before pixel apply");
   checkEq(device->setFVF(0x3344u), D3D_OK, "mutate fvf before pixel apply");
@@ -411,9 +420,10 @@ void testDeviceCoreFlow() {
   auto vertexStateBlock = device->createStateBlock(StateBlockType::VertexState);
   check(vertexStateBlock != nullptr, "vertex state block");
   checkEq(device->setRenderState(RS_LIGHTING, 0), D3D_OK, "mutate vertex lighting");
-  checkEq(device->setRenderState(RS_ALPHA_TEST_ENABLE, 0), D3D_OK, "mutate alpha before vertex apply");
-  checkEq(device->setTextureStageState(0, TSS_COLOR_OP, static_cast<u32>(TextureOp::Disable)), D3D_OK,
-          "mutate texture stage before vertex apply");
+  checkEq(device->setRenderState(RS_ALPHA_TEST_ENABLE, 0), D3D_OK,
+          "mutate alpha before vertex apply");
+  checkEq(device->setTextureStageState(0, TSS_COLOR_OP, static_cast<u32>(TextureOp::Disable)),
+          D3D_OK, "mutate texture stage before vertex apply");
   checkEq(device->setFVF(0x5566u), D3D_OK, "mutate fvf before vertex apply");
   checkEq(device->setTexture(0, nullptr), D3D_OK, "mutate texture before vertex apply");
   checkEq(device->applyStateBlock(*vertexStateBlock), D3D_OK, "apply vertex state block");
@@ -451,11 +461,9 @@ void testDeviceCoreFlow() {
         "draw0 vertex texture mask bit");
   checkEq(draw0.hot.textureLods[0], 1u, "draw0 texture lod");
   checkEq(flatStateOr(draw0.hot.textureStageStates[0], TSS_COLOR_OP, 0u),
-          static_cast<u32>(TextureOp::SelectArg1),
-          "draw0 color op");
+          static_cast<u32>(TextureOp::SelectArg1), "draw0 color op");
   checkEq(flatStateOr(draw0.hot.textureStageStates[0], TSS_ALPHA_OP, 0u),
-          static_cast<u32>(TextureOp::Modulate),
-          "draw0 alpha op");
+          static_cast<u32>(TextureOp::Modulate), "draw0 alpha op");
   checkEq(flatStateOr(draw0.hot.samplerStates[0], SAMP_MAX_ANISOTROPY, 0u), 4u,
           "draw0 max anisotropy");
   checkEq(flatStateOr(draw0.hot.samplerStates[0], SAMP_MIN_FILTER, 0u), 2u, "draw0 min filter");
@@ -471,10 +479,8 @@ void testDeviceCoreFlow() {
   checkEq(flatStateOr(draw0.hot.renderStates, RS_ALPHA_TEST_ENABLE, 0u), 1u,
           "draw0 alpha test state");
   checkEq(draw0.uniforms.material, material, "draw0 material payload");
-  checkEq(draw0.uniforms.lights[0], device->state().lights[0],
-          "draw0 primary light payload");
-  checkEq(draw0.uniforms.lights[1], secondaryLight,
-          "draw0 secondary light payload");
+  checkEq(draw0.uniforms.lights[0], device->state().lights[0], "draw0 primary light payload");
+  checkEq(draw0.uniforms.lights[1], secondaryLight, "draw0 secondary light payload");
   checkEq(draw0.uniforms.clipPlaneMask, 1u, "draw0 clip plane mask");
   checkNear(draw0.uniforms.clipPlanes[0][0], 0.5f, 1.0e-6f, "draw0 clip plane x");
   checkNear(draw0.uniforms.clipPlanes[0][1], 0.0f, 1.0e-6f, "draw0 clip plane y");
@@ -494,7 +500,8 @@ void testDeviceCoreFlow() {
         "draw0 pixel shader kind");
   check(draw0.state.shaderLayout.vertexShader.vertexKey.has_value(), "draw0 vertex shader key");
   check(draw0.state.shaderLayout.pixelShader.pixelKey.has_value(), "draw0 pixel shader key");
-  check(draw0.state.shaderLayout.vertexShader.vertexKey->lightingEnabled, "draw0 vertex key lighting");
+  check(draw0.state.shaderLayout.vertexShader.vertexKey->lightingEnabled,
+        "draw0 vertex key lighting");
   check(draw0.state.shaderLayout.vertexShader.vertexKey->lightEnabled[0],
         "draw0 vertex key primary light enabled");
   check(!draw0.state.shaderLayout.vertexShader.vertexKey->lightEnabled[1],
@@ -503,7 +510,8 @@ void testDeviceCoreFlow() {
           static_cast<u32>(LightType::Point), "draw0 vertex key primary light type");
   checkEq(draw0.state.shaderLayout.vertexShader.vertexKey->lightType[1],
           static_cast<u32>(LightType::Spot), "draw0 vertex key secondary light type");
-  check(draw0.state.shaderLayout.pixelShader.pixelKey->alphaTestEnable, "draw0 pixel key alpha test");
+  check(draw0.state.shaderLayout.pixelShader.pixelKey->alphaTestEnable,
+        "draw0 pixel key alpha test");
   checkEq(draw0.param.userVertexRange.size, static_cast<u32>(vertexPayload.size()),
           "draw0 user vertex payload size");
   check(draw0.param.userIndexRange.empty(), "draw0 has no user index payload");
@@ -514,14 +522,16 @@ void testDeviceCoreFlow() {
   std::array<u32, 4> fanIndices{0, 1, 2, 3};
   std::array<u8, sizeof(fanIndices)> fanIndexBytes{};
   std::memcpy(fanIndexBytes.data(), fanIndices.data(), fanIndexBytes.size());
-  checkEq(device->drawIndexedPrimitiveUP(PrimitiveType::TriangleFan, 2,
-                                          std::span<const u8>(vertexPayload.data(), vertexPayload.size()),
-                                          std::span<const u8>(fanIndexBytes.data(), fanIndexBytes.size()),
-                                          IndexType::UInt32, 4),
-          D3D_OK, "draw indexed primitive up");
+  checkEq(
+      device->drawIndexedPrimitiveUP(
+          PrimitiveType::TriangleFan, 2,
+          std::span<const u8>(vertexPayload.data(), vertexPayload.size()),
+          std::span<const u8>(fanIndexBytes.data(), fanIndexBytes.size()), IndexType::UInt32, 4),
+      D3D_OK, "draw indexed primitive up");
   checkEq(backend->draws.size(), size_t{2}, "second draw count");
   const auto& draw1 = backend->draws[1];
-  checkEq(draw1.param.primitiveType, PrimitiveType::TriangleList, "fan decomposed to triangle list");
+  checkEq(draw1.param.primitiveType, PrimitiveType::TriangleList,
+          "fan decomposed to triangle list");
   checkEq(draw1.param.primitiveCount, 2u, "fan primitive count");
   checkEq(draw1.param.indexType, IndexType::UInt32, "fan draw index type");
   check(draw1.param.indexed, "fan draw indexed param");
@@ -531,7 +541,8 @@ void testDeviceCoreFlow() {
           "fan user index payload size");
   const std::array<u32, 6> expectedFanIndices{0, 1, 2, 0, 2, 3};
   std::array<u8, sizeof(expectedFanIndices)> expectedFanIndexBytes{};
-  std::memcpy(expectedFanIndexBytes.data(), expectedFanIndices.data(), expectedFanIndexBytes.size());
+  std::memcpy(expectedFanIndexBytes.data(), expectedFanIndices.data(),
+              expectedFanIndexBytes.size());
   checkBytes(payloadSlice(draw1, draw1.param.userIndexRange, "fan user index payload range"),
              std::span<const u8>(expectedFanIndexBytes.data(), expectedFanIndexBytes.size()),
              "fan user index payload");
@@ -540,13 +551,15 @@ void testDeviceCoreFlow() {
   checkEq(draw1.hot.streamStrides[0], 4u, "fan up stream stride");
 
   std::array<u8, 4> fanVertexPayload{1, 2, 3, 4};
-  checkEq(device->drawPrimitiveUP(PrimitiveType::TriangleFan, 2,
-                                  std::span<const u8>(fanVertexPayload.data(), fanVertexPayload.size()), 1),
+  checkEq(device->drawPrimitiveUP(
+              PrimitiveType::TriangleFan, 2,
+              std::span<const u8>(fanVertexPayload.data(), fanVertexPayload.size()), 1),
           D3D_OK, "draw primitive up fan");
   checkEq(backend->draws.size(), size_t{3}, "third draw count");
   const auto& draw2 = backend->draws[2];
   const std::array<u8, 6> expectedFanVertices{1, 2, 3, 1, 3, 4};
-  checkEq(draw2.param.primitiveType, PrimitiveType::TriangleList, "up fan decomposed to triangle list");
+  checkEq(draw2.param.primitiveType, PrimitiveType::TriangleList,
+          "up fan decomposed to triangle list");
   checkEq(draw2.param.primitiveCount, 2u, "up fan primitive count");
   checkEq(draw2.param.userVertexRange.size, static_cast<u32>(expectedFanVertices.size()),
           "up fan vertex payload size");
@@ -559,14 +572,16 @@ void testDeviceCoreFlow() {
   std::array<u16, 4> fanIndices16{7, 8, 9, 10};
   std::array<u8, sizeof(fanIndices16)> fanIndexBytes16{};
   std::memcpy(fanIndexBytes16.data(), fanIndices16.data(), fanIndexBytes16.size());
-  checkEq(device->drawIndexedPrimitiveUP(PrimitiveType::TriangleFan, 2,
-                                          std::span<const u8>(vertexPayload.data(), vertexPayload.size()),
-                                          std::span<const u8>(fanIndexBytes16.data(), fanIndexBytes16.size()),
-                                          IndexType::UInt16, 4),
+  checkEq(device->drawIndexedPrimitiveUP(
+              PrimitiveType::TriangleFan, 2,
+              std::span<const u8>(vertexPayload.data(), vertexPayload.size()),
+              std::span<const u8>(fanIndexBytes16.data(), fanIndexBytes16.size()),
+              IndexType::UInt16, 4),
           D3D_OK, "draw indexed primitive up fan 16");
   checkEq(backend->draws.size(), size_t{4}, "fourth draw count");
   const auto& draw3 = backend->draws[3];
-  checkEq(draw3.param.primitiveType, PrimitiveType::TriangleList, "fan16 decomposed to triangle list");
+  checkEq(draw3.param.primitiveType, PrimitiveType::TriangleList,
+          "fan16 decomposed to triangle list");
   checkEq(draw3.param.primitiveCount, 2u, "fan16 primitive count");
   checkEq(draw3.param.indexType, IndexType::UInt16, "fan16 draw index type");
   checkEq(draw3.param.userIndexRange.size, static_cast<u32>(sizeof(u16) * 6u),
@@ -602,8 +617,9 @@ void testDeviceCoreFlow() {
   checkEq(backend->presents[0].sourceSurface, backBuffer->handle(), "present source backbuffer");
   check(backend->presents[0].displaySyncEnabled, "present sync");
 
-  checkEq(device->getQueryData(occlusion, &occlusionCount, sizeof(occlusionCount), QUERY_GETDATA_FLUSH), S_OK,
-          "occlusion ready after present");
+  checkEq(
+      device->getQueryData(occlusion, &occlusionCount, sizeof(occlusionCount), QUERY_GETDATA_FLUSH),
+      S_OK, "occlusion ready after present");
   checkEq(occlusionCount, 2u, "occlusion count");
 
   u64 timestampValue = 0;
@@ -624,18 +640,18 @@ void testDeviceCoreFlow() {
   const auto oldBackBuffer = primaryChain->backBuffer();
   const auto oldDepthStencil = primaryChain->depthStencilSurface();
   checkEq(device->reset(PresentParameters{
-                                .backBufferWidth = 800,
-                                .backBufferHeight = 600,
-                                .backBufferFormat = Format::A8R8G8B8,
-                                .backBufferCount = 1,
-                                .windowed = true,
-                                .presentationInterval = PresentInterval::Immediate,
-                                .deviceWindow = Handle{77},
-                                .enableAutoDepthStencil = true,
-                                .autoDepthStencilFormat = Format::D24S8,
-                                .discardSwapEffect = true,
-                                .multiSampleType = MultiSampleType::Two,
-                            }),
+              .backBufferWidth = 800,
+              .backBufferHeight = 600,
+              .backBufferFormat = Format::A8R8G8B8,
+              .backBufferCount = 1,
+              .windowed = true,
+              .presentationInterval = PresentInterval::Immediate,
+              .deviceWindow = Handle{77},
+              .enableAutoDepthStencil = true,
+              .autoDepthStencilFormat = Format::D24S8,
+              .discardSwapEffect = true,
+              .multiSampleType = MultiSampleType::Two,
+          }),
           D3D_OK, "device reset");
 
   check(!oldBackBuffer->valid(), "default pool back buffer invalidated by reset");
@@ -713,7 +729,8 @@ void testFullscreenAndDeviceLost() {
   checkEq(device->presentParameters().backBufferHeight, 1080u, "fullscreen default height stored");
   checkEq(device->swapChain()->backBuffer()->desc().width, 1920u, "fullscreen back buffer width");
   checkEq(device->swapChain()->backBuffer()->desc().height, 1080u, "fullscreen back buffer height");
-  checkEq(device->swapChain()->backBuffer()->desc().format, Format::A8R8G8B8, "fullscreen back buffer format");
+  checkEq(device->swapChain()->backBuffer()->desc().format, Format::A8R8G8B8,
+          "fullscreen back buffer format");
   checkEq(device->testCooperativeLevel(), D3D_OK, "fullscreen cooperative level");
 
   backend->triggerDeviceLost(true);
@@ -744,41 +761,31 @@ void testQueryFlushPresentResetSequenceBoundaries() {
   check(timestamp != nullptr, "timestamp sequence query");
   checkEq(device->issueQuery(timestamp, false), D3D_OK,
           "timestamp issue records submitted sequence");
-  checkEq(device->submittedSequenceId(), 1ull,
-          "timestamp issue advances submitted sequence");
-  checkEq(device->completedSequenceId(), 0ull,
-          "timestamp issue does not complete sequence");
+  checkEq(device->submittedSequenceId(), 1ull, "timestamp issue advances submitted sequence");
+  checkEq(device->completedSequenceId(), 0ull, "timestamp issue does not complete sequence");
 
   u64 timestampValue = 0;
-  checkEq(device->getQueryData(timestamp, &timestampValue,
-                               sizeof(timestampValue), 0),
-          S_FALSE, "timestamp unresolved before flush");
+  checkEq(device->getQueryData(timestamp, &timestampValue, sizeof(timestampValue), 0), S_FALSE,
+          "timestamp unresolved before flush");
   checkEq(backend->flushCount, 0u, "non-flush query poll does not flush");
-  checkEq(device->completedSequenceId(), 0ull,
-          "non-flush query poll keeps completion cursor");
+  checkEq(device->completedSequenceId(), 0ull, "non-flush query poll keeps completion cursor");
 
-  checkEq(device->getQueryData(timestamp, &timestampValue,
-                               sizeof(timestampValue), QUERY_GETDATA_FLUSH),
-          S_OK, "timestamp query resolves after explicit flush");
+  checkEq(
+      device->getQueryData(timestamp, &timestampValue, sizeof(timestampValue), QUERY_GETDATA_FLUSH),
+      S_OK, "timestamp query resolves after explicit flush");
   checkEq(backend->flushCount, 1u, "query flush crosses backend boundary once");
-  checkEq(device->completedSequenceId(), 1ull,
-          "query flush completes through submitted sequence");
+  checkEq(device->completedSequenceId(), 1ull, "query flush completes through submitted sequence");
   checkEq(timestampValue, 1ull, "timestamp value records issued sequence");
 
   auto event = device->createQuery(QueryType::Event);
   check(event != nullptr, "event sequence query");
-  checkEq(device->issueQuery(event, false), D3D_OK,
-          "event issue records next submitted sequence");
-  checkEq(device->submittedSequenceId(), 2ull,
-          "event issue advances submitted sequence");
-  checkEq(device->completedSequenceId(), 1ull,
-          "event issue leaves completion behind");
+  checkEq(device->issueQuery(event, false), D3D_OK, "event issue records next submitted sequence");
+  checkEq(device->submittedSequenceId(), 2ull, "event issue advances submitted sequence");
+  checkEq(device->completedSequenceId(), 1ull, "event issue leaves completion behind");
   checkEq(device->present(), D3D_OK, "present completes outstanding event");
   checkEq(backend->presents.size(), size_t{1}, "present submitted once");
-  checkEq(backend->flushCount, 1u,
-          "immediate present does not add a synchronous flush");
-  checkEq(device->submittedSequenceId(), 3ull,
-          "present itself advances submitted sequence");
+  checkEq(backend->flushCount, 1u, "immediate present does not add a synchronous flush");
+  checkEq(device->submittedSequenceId(), 3ull, "present itself advances submitted sequence");
   checkEq(device->completedSequenceId(), 3ull,
           "present completes outstanding query and present sequence");
   checkEq(device->getQueryData(event, nullptr, 0, 0), S_OK,
@@ -788,44 +795,34 @@ void testQueryFlushPresentResetSequenceBoundaries() {
   resetParams.backBufferWidth = 80;
   resetParams.backBufferHeight = 60;
   resetParams.deviceWindow = Handle{0x1201u};
-  checkEq(device->reset(resetParams), D3D_OK,
-          "reset drains and recreates swapchain");
+  checkEq(device->reset(resetParams), D3D_OK, "reset drains and recreates swapchain");
   checkEq(backend->flushCount, 2u, "reset flushes before teardown");
-  checkEq(device->submittedSequenceId(), 0ull,
-          "reset clears submitted sequence cursor");
-  checkEq(device->completedSequenceId(), 0ull,
-          "reset clears completed sequence cursor");
-  checkEq(device->state().viewport.width, 80u,
-          "reset sequence test viewport width");
-  checkEq(device->state().viewport.height, 60u,
-          "reset sequence test viewport height");
+  checkEq(device->submittedSequenceId(), 0ull, "reset clears submitted sequence cursor");
+  checkEq(device->completedSequenceId(), 0ull, "reset clears completed sequence cursor");
+  checkEq(device->state().viewport.width, 80u, "reset sequence test viewport width");
+  checkEq(device->state().viewport.height, 60u, "reset sequence test viewport height");
 
   auto postResetTimestamp = device->createQuery(QueryType::Timestamp);
   check(postResetTimestamp != nullptr, "post-reset timestamp query");
-  checkEq(device->issueQuery(postResetTimestamp, false), D3D_OK,
-          "post-reset timestamp issue");
+  checkEq(device->issueQuery(postResetTimestamp, false), D3D_OK, "post-reset timestamp issue");
   checkEq(device->submittedSequenceId(), 1ull,
           "post-reset query starts from fresh submitted sequence");
   checkEq(device->completedSequenceId(), 0ull,
           "post-reset query is not completed by stale pre-reset cursor");
   timestampValue = 0;
-  checkEq(device->getQueryData(postResetTimestamp, &timestampValue,
-                               sizeof(timestampValue), 0),
+  checkEq(device->getQueryData(postResetTimestamp, &timestampValue, sizeof(timestampValue), 0),
           S_FALSE, "post-reset query waits for new completion");
   checkEq(device->present(), D3D_OK, "post-reset present completes query");
-  checkEq(backend->presents.size(), size_t{2},
-          "post-reset present submitted once");
-  checkEq(device->getQueryData(postResetTimestamp, &timestampValue,
-                               sizeof(timestampValue), 0),
+  checkEq(backend->presents.size(), size_t{2}, "post-reset present submitted once");
+  checkEq(device->getQueryData(postResetTimestamp, &timestampValue, sizeof(timestampValue), 0),
           S_OK, "post-reset query ready after new present");
-  checkEq(timestampValue, 1ull,
-          "post-reset timestamp uses reset-local sequence id");
+  checkEq(timestampValue, 1ull, "post-reset timestamp uses reset-local sequence id");
 }
 
 // A delayed backend authority, not a mock of the core query implementation.
 // Core public calls must consume these receipts without synthesizing progress.
 class QueryFenceDevice final : public dxmt9::Device {
- public:
+public:
   std::shared_ptr<RecordingBackend> renderer = std::make_shared<RecordingBackend>();
   dxmt9::CommandQueue unused{WMT::Device{}, {}};
   BackendLimits caps{};
@@ -856,7 +853,8 @@ class QueryFenceDevice final : public dxmt9::Device {
     }
     return {progress.queue, ++progress.published, progress.initializerPublished};
   }
-  dxmt9::query::Poll pollQueryFence(const dxmt9::query::EndReceipt& f, bool flush) noexcept override {
+  dxmt9::query::Poll pollQueryFence(const dxmt9::query::EndReceipt& f,
+                                    bool flush) noexcept override {
     const auto result = dxmt9::query::classifyEnd(f, progress);
     if (result == dxmt9::query::Poll::Pending && flush) ++requests;
     return result;
@@ -881,12 +879,11 @@ void testAsyncQueryUsesActualCompletionOnly() {
   const auto first = q->backendFence();
   check(first.valid() && first.sequence == 1, "first actual backend receipt");
   u64 value = 0xdeadbeef;
-  checkEq(device->getQueryData(q, &value, sizeof(value), 0), S_FALSE,
-          "no-FLUSH pending poll");
+  checkEq(device->getQueryData(q, &value, sizeof(value), 0), S_FALSE, "no-FLUSH pending poll");
   checkEq(upper->requests, 0ull, "no-FLUSH does not request submission");
   for (unsigned i = 0; i < 4; ++i) {
-    checkEq(device->getQueryData(q, &value, sizeof(value), QUERY_GETDATA_FLUSH),
-            S_FALSE, "FLUSH returns while actual backend is delayed");
+    checkEq(device->getQueryData(q, &value, sizeof(value), QUERY_GETDATA_FLUSH), S_FALSE,
+            "FLUSH returns while actual backend is delayed");
   }
   checkEq(value, 0xdeadbeefull, "pending never touches result bytes");
   checkEq(upper->renderer->flushCount, 0u, "no blocking generic flush");
@@ -900,12 +897,11 @@ void testAsyncQueryUsesActualCompletionOnly() {
   upper->progress.initializerCompleted = 1;
   upper->progress.published = 7;  // unrelated newer suffix remains incomplete
   const auto requestsBefore = upper->requests;
-  checkEq(device->getQueryData(q, &value, sizeof(value), QUERY_GETDATA_FLUSH),
-          S_OK, "only query prefix needs completion");
+  checkEq(device->getQueryData(q, &value, sizeof(value), QUERY_GETDATA_FLUSH), S_OK,
+          "only query prefix needs completion");
   checkEq(upper->requests, requestsBefore, "resolved query never flushes newer suffix");
   checkEq(device->issueQuery(q, false), D3D_OK, "reissue replaces receipt");
-  checkEq(device->getQueryData(q, nullptr, 0, 0), S_FALSE,
-          "old completion cannot satisfy reissue");
+  checkEq(device->getQueryData(q, nullptr, 0, 0), S_FALSE, "old completion cannot satisfy reissue");
   upper->progress.completed = upper->progress.published;
   checkEq(device->getQueryData(q, nullptr, 0, 0), S_OK, "new receipt completes");
   upper->progress.failed = true;
@@ -954,8 +950,8 @@ void testDeferredQueryResetAndReissue() {
   check(q->deferredBackendFence() && q->backendFence().sequence == 0,
         "core retains unbound ownership rather than a scalar empty prefix");
   u64 value = 0xdeadbeef;
-  checkEq(device->getQueryData(q, &value, sizeof(value), QUERY_GETDATA_FLUSH),
-          S_FALSE, "unbound public query remains pending");
+  checkEq(device->getQueryData(q, &value, sizeof(value), QUERY_GETDATA_FLUSH), S_FALSE,
+          "unbound public query remains pending");
   checkEq(value, 0xdeadbeefull, "unbound public query preserves output bytes");
   const auto previous = upper->deferredMarker;
   auto nextOwner = owner;
@@ -997,8 +993,8 @@ void testGpuOcclusionResultOwnership() {
   checkEq(device->issueQuery(a, false), D3D_OK, "GPU A end");
   checkEq(upper->scope->count, size_t{1}, "A END leaves B active");
   u32 value = 0xabcdef;
-  checkEq(device->getQueryData(a, &value, sizeof(value), QUERY_GETDATA_FLUSH),
-          S_FALSE, "uncompleted result pending");
+  checkEq(device->getQueryData(a, &value, sizeof(value), QUERY_GETDATA_FLUSH), S_FALSE,
+          "uncompleted result pending");
   checkEq(value, 0xabcdefu, "pending bytes preserved");
   upper->progress.completed = upper->progress.published;
   checkEq(device->getQueryData(a, &value, sizeof(value), 0), D3DERR_DEVICELOST,
@@ -1066,11 +1062,12 @@ void testQueryFenceTruthTable() {
           for (bool failed : {false, true}) {
             const auto actual = classify({owner, sequence}, {1, published, completed, failed});
             const bool valid = owner == 1 && sequence <= published && completed <= published;
-            const auto expected = !valid ? Poll::Invalid : failed ? Poll::Failed :
-                completed < sequence ? Poll::Pending : Poll::Complete;
+            const auto expected = !valid                 ? Poll::Invalid
+                                  : failed               ? Poll::Failed
+                                  : completed < sequence ? Poll::Pending
+                                                         : Poll::Complete;
             check(actual == expected, "QueryPublicationFence exhaustive poll binding");
-            checkEq(submissionTarget(sequence, completed),
-                    sequence > completed ? sequence : 0,
+            checkEq(submissionTarget(sequence, completed), sequence > completed ? sequence : 0,
                     "sticky obligation retires only past its own prefix");
           }
   // Exhaustive product with the separate initializer event frontier. This
@@ -1079,8 +1076,9 @@ void testQueryFenceTruthTable() {
     for (u64 initDone = 0; initDone != 4; ++initDone)
       for (u64 initIssued = 0; initIssued != 4; ++initIssued) {
         const auto result = classify({1, 1, initIssued}, {1, 2, seqDone, false, 2, initDone});
-        const auto expected = initDone > 2 || initIssued > 2 ? Poll::Invalid :
-            seqDone >= 1 && initDone >= initIssued ? Poll::Complete : Poll::Pending;
+        const auto expected = initDone > 2 || initIssued > 2           ? Poll::Invalid
+                              : seqDone >= 1 && initDone >= initIssued ? Poll::Complete
+                                                                       : Poll::Pending;
         check(result == expected, "query requires both independent completion frontiers");
       }
   for (u64 requested = 0; requested != 4; ++requested)
@@ -1112,18 +1110,14 @@ void testResetClearsStaleDrawStateBeforeNextBoundaryPacket() {
   check(originalBackBuffer != nullptr, "reset draw-state original backbuffer");
   check(originalDepth != nullptr, "reset draw-state original depth");
 
-  auto staleVertexBuffer =
-      device->createBuffer({64u, Pool::Default, UsageVertexBuffer});
-  auto staleIndexBuffer =
-      device->createBuffer({32u, Pool::Default, UsageIndexBuffer});
+  auto staleVertexBuffer = device->createBuffer({64u, Pool::Default, UsageVertexBuffer});
+  auto staleIndexBuffer = device->createBuffer({32u, Pool::Default, UsageIndexBuffer});
   auto staleTexture = device->createTexture(
-      {4u, 4u, 1u, 1u, Format::A8R8G8B8, TextureType::TwoD, Pool::Managed,
-       UsageTexture});
-  auto staleRt1 = device->createSurface(
-      {32u, 32u, Format::A8R8G8B8, Pool::Default, UsageRenderTarget, true});
+      {4u, 4u, 1u, 1u, Format::A8R8G8B8, TextureType::TwoD, Pool::Managed, UsageTexture});
+  auto staleRt1 =
+      device->createSurface({32u, 32u, Format::A8R8G8B8, Pool::Default, UsageRenderTarget, true});
   auto staleDepth = device->createSurface(
-      {32u, 32u, Format::D24S8, Pool::Default, UsageDepthStencil, false,
-       true});
+      {32u, 32u, Format::D24S8, Pool::Default, UsageDepthStencil, false, true});
   check(staleVertexBuffer != nullptr, "reset draw-state stale vb");
   check(staleIndexBuffer != nullptr, "reset draw-state stale ib");
   check(staleTexture != nullptr, "reset draw-state stale texture");
@@ -1134,35 +1128,28 @@ void testResetClearsStaleDrawStateBeforeNextBoundaryPacket() {
           "reset draw-state bind stream");
   checkEq(device->setIndices(staleIndexBuffer, IndexType::UInt32), D3D_OK,
           "reset draw-state bind index");
-  checkEq(device->setTexture(0, staleTexture), D3D_OK,
-          "reset draw-state bind texture");
+  checkEq(device->setTexture(0, staleTexture), D3D_OK, "reset draw-state bind texture");
   checkEq(device->setTexture(kVertexTextureSampler0, staleTexture), D3D_OK,
           "reset draw-state bind vertex texture");
-  checkEq(device->setRenderTarget(1, staleRt1), D3D_OK,
-          "reset draw-state bind rt1");
-  checkEq(device->setDepthStencilSurface(staleDepth), D3D_OK,
-          "reset draw-state bind custom depth");
+  checkEq(device->setRenderTarget(1, staleRt1), D3D_OK, "reset draw-state bind rt1");
+  checkEq(device->setDepthStencilSurface(staleDepth), D3D_OK, "reset draw-state bind custom depth");
   checkEq(device->setRenderState(RS_ALPHA_TEST_ENABLE, 1u), D3D_OK,
           "reset draw-state mutate alpha test");
   checkEq(device->setSamplerState(0, SAMP_MIN_FILTER, 2u), D3D_OK,
           "reset draw-state mutate sampler");
-  checkEq(device->setTextureStageState(0, TSS_COLOR_OP,
-                                       static_cast<u32>(TextureOp::SelectArg1)),
+  checkEq(device->setTextureStageState(0, TSS_COLOR_OP, static_cast<u32>(TextureOp::SelectArg1)),
           D3D_OK, "reset draw-state mutate tss");
 
   checkEq(device->drawPrimitive(PrimitiveType::TriangleList, 1u, 3u), D3D_OK,
           "reset draw-state pre-reset draw");
-  checkEq(backend->draws.size(), size_t{1},
-          "reset draw-state pre-reset draw recorded");
+  checkEq(backend->draws.size(), size_t{1}, "reset draw-state pre-reset draw recorded");
   const auto& staleDraw = backend->draws.back();
   checkEq(staleDraw.hot.streamBuffers[0], staleVertexBuffer->handle(),
           "pre-reset draw carries stale stream");
-  checkEq(staleDraw.hot.indexBuffer, Handle{},
-          "pre-reset non-indexed draw strips bound index");
+  checkEq(staleDraw.hot.indexBuffer, Handle{}, "pre-reset non-indexed draw strips bound index");
   checkEq(staleDraw.hot.textures[0], staleTexture->handle(),
           "pre-reset draw carries stale texture");
-  checkEq(staleDraw.hot.textures[kVertexTextureSampler0],
-          staleTexture->handle(),
+  checkEq(staleDraw.hot.textures[kVertexTextureSampler0], staleTexture->handle(),
           "pre-reset draw carries stale vertex texture");
   checkEq(staleDraw.hot.colorAttachments[1].handle, staleRt1->handle(),
           "pre-reset draw carries stale rt1");
@@ -1173,62 +1160,50 @@ void testResetClearsStaleDrawStateBeforeNextBoundaryPacket() {
   resetParams.backBufferWidth = 96u;
   resetParams.backBufferHeight = 48u;
   resetParams.deviceWindow = Handle{0x1601u};
-  checkEq(device->reset(resetParams), D3D_OK,
-          "reset draw-state reset succeeds");
+  checkEq(device->reset(resetParams), D3D_OK, "reset draw-state reset succeeds");
   const auto resetBackBuffer = device->swapChain()->backBuffer();
   const auto resetDepth = device->swapChain()->depthStencilSurface();
   check(resetBackBuffer != nullptr, "reset draw-state replacement backbuffer");
   check(resetDepth != nullptr, "reset draw-state replacement depth");
-  check(resetBackBuffer != originalBackBuffer,
-        "reset draw-state backbuffer recreated");
+  check(resetBackBuffer != originalBackBuffer, "reset draw-state backbuffer recreated");
   check(resetDepth != originalDepth, "reset draw-state depth recreated");
-  check(!staleVertexBuffer->valid(),
-        "reset draw-state default stream invalidated");
-  check(!staleIndexBuffer->valid(),
-        "reset draw-state default index invalidated");
+  check(!staleVertexBuffer->valid(), "reset draw-state default stream invalidated");
+  check(!staleIndexBuffer->valid(), "reset draw-state default index invalidated");
   check(!staleRt1->valid(), "reset draw-state rt1 invalidated");
   check(!staleDepth->valid(), "reset draw-state custom depth invalidated");
   check(staleTexture->valid(), "reset draw-state managed texture survives");
 
   checkEq(device->drawPrimitive(PrimitiveType::TriangleList, 1u, 0u), D3D_OK,
           "reset draw-state post-reset draw");
-  checkEq(backend->draws.size(), size_t{2},
-          "reset draw-state post-reset draw recorded");
+  checkEq(backend->draws.size(), size_t{2}, "reset draw-state post-reset draw recorded");
   const auto& resetDraw = backend->draws.back();
   checkEq(resetDraw.hot.streamBuffers[0], Handle{},
           "post-reset draw does not carry stale stream handle");
-  checkEq(resetDraw.hot.streamOffsets[0], 0u,
-          "post-reset draw clears stale stream offset");
-  checkEq(resetDraw.hot.streamStrides[0], 0u,
-          "post-reset draw clears stale stream stride");
-  checkEq(resetDraw.hot.indexBuffer, Handle{},
-          "post-reset draw does not carry stale index handle");
+  checkEq(resetDraw.hot.streamOffsets[0], 0u, "post-reset draw clears stale stream offset");
+  checkEq(resetDraw.hot.streamStrides[0], 0u, "post-reset draw clears stale stream stride");
+  checkEq(resetDraw.hot.indexBuffer, Handle{}, "post-reset draw does not carry stale index handle");
   checkEq(resetDraw.param.indexType, IndexType::UInt16,
           "post-reset draw restores default index type");
-  checkEq(resetDraw.hot.textures[0], Handle{},
-          "post-reset draw does not carry stale texture");
+  checkEq(resetDraw.hot.textures[0], Handle{}, "post-reset draw does not carry stale texture");
   checkEq(resetDraw.hot.textures[kVertexTextureSampler0], Handle{},
           "post-reset draw does not carry stale vertex texture");
   checkEq(resetDraw.hot.colorAttachments[0].handle, resetBackBuffer->handle(),
           "post-reset draw carries replacement backbuffer");
-  checkEq(resetDraw.hot.colorAttachments[0].sampleCount,
-          resetBackBuffer->multiSampleCount(),
+  checkEq(resetDraw.hot.colorAttachments[0].sampleCount, resetBackBuffer->multiSampleCount(),
           "post-reset draw carries replacement backbuffer samples");
-  checkEq(resetDraw.hot.colorAttachments[1].handle, Handle{},
-          "post-reset draw clears stale rt1");
+  checkEq(resetDraw.hot.colorAttachments[1].handle, Handle{}, "post-reset draw clears stale rt1");
   checkEq(resetDraw.hot.depthStencil.handle, resetDepth->handle(),
           "post-reset draw carries replacement depth");
   checkEq(resetDraw.hot.viewport.viewport.width, 96u,
           "post-reset draw carries reset viewport width");
   checkEq(resetDraw.hot.viewport.viewport.height, 48u,
           "post-reset draw carries reset viewport height");
-  checkEq(flatStateOr(resetDraw.hot.renderStates, RS_ALPHA_TEST_ENABLE, 99u),
-          0u, "post-reset draw restores alpha-test default");
-  checkEq(flatStateOr(resetDraw.hot.samplerStates[0], SAMP_MIN_FILTER, 99u),
-          1u, "post-reset draw restores sampler default");
+  checkEq(flatStateOr(resetDraw.hot.renderStates, RS_ALPHA_TEST_ENABLE, 99u), 0u,
+          "post-reset draw restores alpha-test default");
+  checkEq(flatStateOr(resetDraw.hot.samplerStates[0], SAMP_MIN_FILTER, 99u), 1u,
+          "post-reset draw restores sampler default");
   checkEq(flatStateOr(resetDraw.hot.textureStageStates[0], TSS_COLOR_OP, 0u),
-          static_cast<u32>(TextureOp::Modulate),
-          "post-reset draw restores texture-stage default");
+          static_cast<u32>(TextureOp::Modulate), "post-reset draw restores texture-stage default");
 }
 
 void testResetRejectsStaleSurfaceOpsBeforeBackendBoundary() {
@@ -1277,46 +1252,33 @@ void testResetRejectsStaleSurfaceOpsBeforeBackendBoundary() {
       .pool = Pool::Scratch,
   });
   check(staleDefault != nullptr, "reset surface-op stale default surface");
-  check(staleStretchTarget != nullptr,
-        "reset surface-op stale stretch target surface");
+  check(staleStretchTarget != nullptr, "reset surface-op stale stretch target surface");
   check(systemSource != nullptr, "reset surface-op surviving system source");
-  check(scratchDestination != nullptr,
-        "reset surface-op surviving scratch destination");
+  check(scratchDestination != nullptr, "reset surface-op surviving scratch destination");
 
-  checkEq(device->fillSurface(staleDefault, nullptr,
-                              {0.0f, 0.5f, 1.0f, 1.0f}),
-          D3D_OK, "reset surface-op pre-reset fill");
-  checkEq(device->stretchRect(systemSource, nullptr, staleStretchTarget,
-                              nullptr, true),
-          D3D_OK, "reset surface-op pre-reset stretch");
-  checkEq(device->getRenderTargetData(oldBackBuffer, scratchDestination),
-          D3D_OK, "reset surface-op pre-reset readback");
-  checkEq(backend->colorFills.size(), size_t{1},
-          "reset surface-op pre-reset fill submitted");
-  checkEq(backend->stretchRects.size(), size_t{1},
-          "reset surface-op pre-reset stretch submitted");
-  checkEq(backend->readbacks.size(), size_t{1},
-          "reset surface-op pre-reset readback submitted");
+  checkEq(device->fillSurface(staleDefault, nullptr, {0.0f, 0.5f, 1.0f, 1.0f}), D3D_OK,
+          "reset surface-op pre-reset fill");
+  checkEq(device->stretchRect(systemSource, nullptr, staleStretchTarget, nullptr, true), D3D_OK,
+          "reset surface-op pre-reset stretch");
+  checkEq(device->getRenderTargetData(oldBackBuffer, scratchDestination), D3D_OK,
+          "reset surface-op pre-reset readback");
+  checkEq(backend->colorFills.size(), size_t{1}, "reset surface-op pre-reset fill submitted");
+  checkEq(backend->stretchRects.size(), size_t{1}, "reset surface-op pre-reset stretch submitted");
+  checkEq(backend->readbacks.size(), size_t{1}, "reset surface-op pre-reset readback submitted");
 
   PresentParameters resetParams = params;
   resetParams.backBufferWidth = 96u;
   resetParams.backBufferHeight = 48u;
   resetParams.deviceWindow = Handle{0x1651u};
-  checkEq(device->reset(resetParams), D3D_OK,
-          "reset surface-op reset succeeds");
+  checkEq(device->reset(resetParams), D3D_OK, "reset surface-op reset succeeds");
   const auto resetBackBuffer = device->swapChain()->backBuffer();
   check(resetBackBuffer != nullptr, "reset surface-op replacement backbuffer");
-  check(resetBackBuffer != oldBackBuffer,
-        "reset surface-op backbuffer was recreated");
+  check(resetBackBuffer != oldBackBuffer, "reset surface-op backbuffer was recreated");
   check(!oldBackBuffer->valid(), "reset surface-op old backbuffer invalidated");
-  check(!staleDefault->valid(),
-        "reset surface-op default surface invalidated");
-  check(!staleStretchTarget->valid(),
-        "reset surface-op stretch target invalidated");
-  check(systemSource->valid(),
-        "reset surface-op system source survives reset");
-  check(scratchDestination->valid(),
-        "reset surface-op scratch destination survives reset");
+  check(!staleDefault->valid(), "reset surface-op default surface invalidated");
+  check(!staleStretchTarget->valid(), "reset surface-op stretch target invalidated");
+  check(systemSource->valid(), "reset surface-op system source survives reset");
+  check(scratchDestination->valid(), "reset surface-op scratch destination survives reset");
 
   backend->colorFills.clear();
   backend->stretchRects.clear();
@@ -1325,54 +1287,39 @@ void testResetRejectsStaleSurfaceOpsBeforeBackendBoundary() {
   backend->readbackSurfaceCalls.clear();
   backend->presents.clear();
 
-  checkEq(device->fillSurface(staleDefault, nullptr,
-                              {1.0f, 0.0f, 0.0f, 1.0f}),
-          D3DERR_INVALIDCALL,
+  checkEq(device->fillSurface(staleDefault, nullptr, {1.0f, 0.0f, 0.0f, 1.0f}), D3DERR_INVALIDCALL,
           "reset surface-op rejects stale fill before backend boundary");
-  checkEq(device->stretchRect(systemSource, nullptr, staleStretchTarget,
-                              nullptr, false),
-          D3DERR_INVALIDCALL,
-          "reset surface-op rejects stale stretch before backend boundary");
-  checkEq(device->updateSurface(systemSource, staleDefault),
-          D3DERR_INVALIDCALL,
+  checkEq(device->stretchRect(systemSource, nullptr, staleStretchTarget, nullptr, false),
+          D3DERR_INVALIDCALL, "reset surface-op rejects stale stretch before backend boundary");
+  checkEq(device->updateSurface(systemSource, staleDefault), D3DERR_INVALIDCALL,
           "reset surface-op rejects stale update before backend boundary");
-  checkEq(device->getRenderTargetData(oldBackBuffer, scratchDestination),
-          D3DERR_INVALIDCALL,
+  checkEq(device->getRenderTargetData(oldBackBuffer, scratchDestination), D3DERR_INVALIDCALL,
           "reset surface-op rejects stale readback before backend boundary");
-  check(backend->colorFills.empty(),
-        "stale fill emits no backend color-fill command");
-  check(backend->stretchRects.empty(),
-        "stale stretch emits no backend stretch command");
+  check(backend->colorFills.empty(), "stale fill emits no backend color-fill command");
+  check(backend->stretchRects.empty(), "stale stretch emits no backend stretch command");
   check(backend->surfaceCopies.empty(),
         "stale update/readback emits no backend surface-copy command");
-  check(backend->readbacks.empty(),
-        "stale readback emits no backend readback command");
+  check(backend->readbacks.empty(), "stale readback emits no backend readback command");
 
   const Rect fillRect{1, 2, 5, 6};
-  checkEq(device->fillSurface(resetBackBuffer, &fillRect,
-                              {0.25f, 0.5f, 0.75f, 1.0f}),
-          D3D_OK, "reset surface-op replacement fill");
-  checkEq(device->present(), D3D_OK,
-          "reset surface-op replacement present");
-  checkEq(device->getRenderTargetData(resetBackBuffer, scratchDestination),
-          D3D_OK, "reset surface-op replacement readback");
+  checkEq(device->fillSurface(resetBackBuffer, &fillRect, {0.25f, 0.5f, 0.75f, 1.0f}), D3D_OK,
+          "reset surface-op replacement fill");
+  checkEq(device->present(), D3D_OK, "reset surface-op replacement present");
+  checkEq(device->getRenderTargetData(resetBackBuffer, scratchDestination), D3D_OK,
+          "reset surface-op replacement readback");
 
   checkEq(backend->colorFills.size(), size_t{1},
           "replacement fill emits one backend color-fill command");
   checkEq(backend->colorFills[0].destination, resetBackBuffer->handle(),
           "replacement fill uses reset backbuffer handle");
-  checkEq(backend->colorFills[0].rect, fillRect,
-          "replacement fill preserves caller rect");
-  check(backend->colorFills[0].hasRect,
-        "replacement fill preserves caller rect flag");
+  checkEq(backend->colorFills[0].rect, fillRect, "replacement fill preserves caller rect");
+  check(backend->colorFills[0].hasRect, "replacement fill preserves caller rect flag");
   checkEq(backend->presents.size(), size_t{1},
           "replacement present emits one backend present command");
   checkEq(backend->presents[0].sourceSurface, resetBackBuffer->handle(),
           "replacement present uses reset backbuffer handle");
-  checkEq(backend->presents[0].width, 96u,
-          "replacement present carries reset width");
-  checkEq(backend->presents[0].height, 48u,
-          "replacement present carries reset height");
+  checkEq(backend->presents[0].width, 96u, "replacement present carries reset width");
+  checkEq(backend->presents[0].height, 48u, "replacement present carries reset height");
   checkEq(backend->readbacks.size(), size_t{1},
           "replacement readback emits one backend readback command");
   checkEq(backend->readbacks[0].source, resetBackBuffer->handle(),
@@ -1422,14 +1369,9 @@ void testGetRenderTargetDataUsesRuntimeReadbackPayload() {
   backend->readbackSurfaceResult = true;
   backend->readbackSurfacePixels.pitch = 16u;
   backend->readbackSurfacePixels.bytes = {
-      0x11u, 0x12u, 0x13u, 0xffu,
-      0x21u, 0x22u, 0x23u, 0xffu,
-      0x31u, 0x32u, 0x33u, 0xffu,
-      0xeeu, 0xeeu, 0xeeu, 0xeeu,
-      0x41u, 0x42u, 0x43u, 0xffu,
-      0x51u, 0x52u, 0x53u, 0xffu,
-      0x61u, 0x62u, 0x63u, 0xffu,
-      0xddu, 0xddu, 0xddu, 0xddu,
+      0x11u, 0x12u, 0x13u, 0xffu, 0x21u, 0x22u, 0x23u, 0xffu, 0x31u, 0x32u, 0x33u,
+      0xffu, 0xeeu, 0xeeu, 0xeeu, 0xeeu, 0x41u, 0x42u, 0x43u, 0xffu, 0x51u, 0x52u,
+      0x53u, 0xffu, 0x61u, 0x62u, 0x63u, 0xffu, 0xddu, 0xddu, 0xddu, 0xddu,
   };
 
   checkEq(device->getRenderTargetData(source, destination), D3D_OK,
@@ -1439,27 +1381,19 @@ void testGetRenderTargetDataUsesRuntimeReadbackPayload() {
           "runtime readback submits exactly one ReadbackDesc");
   checkEq(backend->readbackSurfaceCalls.size(), size_t{1},
           "runtime readback invokes backend readbackSurface once");
-  checkEq(backend->flushCount, 1u,
-          "runtime readback flushes before reading backend pixels");
+  checkEq(backend->flushCount, 1u, "runtime readback flushes before reading backend pixels");
   check(backend->surfaceCopies.empty(),
         "successful runtime readback does not fall back to surface copy");
 
   const auto& submitted = backend->readbacks[0];
   const auto& consumed = backend->readbackSurfaceCalls[0];
-  checkEq(submitted.source, source->handle(),
-          "submitted readback source handle");
-  checkEq(submitted.destination, destination->handle(),
-          "submitted readback destination handle");
-  checkEq(submitted.sourceRect, Rect{0, 0, 3, 2},
-          "submitted readback covers full source extent");
-  checkEq(submitted.sourceLevel, 0u,
-          "submitted readback source level");
-  checkEq(submitted.sourceSampleCount, 1u,
-          "submitted readback source sample count");
-  checkEq(submitted.destinationSampleCount, 1u,
-          "submitted readback destination sample count");
-  checkEq(consumed.source, submitted.source,
-          "backend readbackSurface consumes same source handle");
+  checkEq(submitted.source, source->handle(), "submitted readback source handle");
+  checkEq(submitted.destination, destination->handle(), "submitted readback destination handle");
+  checkEq(submitted.sourceRect, Rect{0, 0, 3, 2}, "submitted readback covers full source extent");
+  checkEq(submitted.sourceLevel, 0u, "submitted readback source level");
+  checkEq(submitted.sourceSampleCount, 1u, "submitted readback source sample count");
+  checkEq(submitted.destinationSampleCount, 1u, "submitted readback destination sample count");
+  checkEq(consumed.source, submitted.source, "backend readbackSurface consumes same source handle");
   checkEq(consumed.destination, submitted.destination,
           "backend readbackSurface consumes same destination handle");
   checkEq(consumed.sourceRect, submitted.sourceRect,
@@ -1467,18 +1401,13 @@ void testGetRenderTargetDataUsesRuntimeReadbackPayload() {
 
   auto region = destination->lockRect(nullptr, 0);
   check(region.data != nullptr, "runtime readback destination lock");
-  checkEq(region.pitch, 12u,
-          "destination surface keeps native compact pitch");
+  checkEq(region.pitch, 12u, "destination surface keeps native compact pitch");
   const auto* bytes = static_cast<const u8*>(region.data);
   const std::array<u8, 12> firstRow{
-      0x11u, 0x12u, 0x13u, 0xffu,
-      0x21u, 0x22u, 0x23u, 0xffu,
-      0x31u, 0x32u, 0x33u, 0xffu,
+      0x11u, 0x12u, 0x13u, 0xffu, 0x21u, 0x22u, 0x23u, 0xffu, 0x31u, 0x32u, 0x33u, 0xffu,
   };
   const std::array<u8, 12> secondRow{
-      0x41u, 0x42u, 0x43u, 0xffu,
-      0x51u, 0x52u, 0x53u, 0xffu,
-      0x61u, 0x62u, 0x63u, 0xffu,
+      0x41u, 0x42u, 0x43u, 0xffu, 0x51u, 0x52u, 0x53u, 0xffu, 0x61u, 0x62u, 0x63u, 0xffu,
   };
   checkBytes(std::span<const u8>(bytes, firstRow.size()),
              std::span<const u8>(firstRow.data(), firstRow.size()),
@@ -1522,10 +1451,8 @@ void testGetRenderTargetDataFallsBackWhenRuntimeReadbackUnavailable() {
   check(destination != nullptr, "readback fallback destination surface");
 
   const std::array<u8, 16> sourcePixels{
-      0x10u, 0x11u, 0x12u, 0xffu,
-      0x20u, 0x21u, 0x22u, 0xffu,
-      0x30u, 0x31u, 0x32u, 0xffu,
-      0x40u, 0x41u, 0x42u, 0xffu,
+      0x10u, 0x11u, 0x12u, 0xffu, 0x20u, 0x21u, 0x22u, 0xffu,
+      0x30u, 0x31u, 0x32u, 0xffu, 0x40u, 0x41u, 0x42u, 0xffu,
   };
   auto sourceRegion = source->lockRect(nullptr, 0);
   check(sourceRegion.data != nullptr, "readback fallback source lock");
@@ -1534,10 +1461,8 @@ void testGetRenderTargetDataFallsBackWhenRuntimeReadbackUnavailable() {
   source->unlockRect();
 
   const std::array<u8, 16> runtimePixels{
-      0xa0u, 0xa1u, 0xa2u, 0xffu,
-      0xb0u, 0xb1u, 0xb2u, 0xffu,
-      0xc0u, 0xc1u, 0xc2u, 0xffu,
-      0xd0u, 0xd1u, 0xd2u, 0xffu,
+      0xa0u, 0xa1u, 0xa2u, 0xffu, 0xb0u, 0xb1u, 0xb2u, 0xffu,
+      0xc0u, 0xc1u, 0xc2u, 0xffu, 0xd0u, 0xd1u, 0xd2u, 0xffu,
   };
   backend->surfaceCopies.clear();
   backend->readbacks.clear();
@@ -1545,51 +1470,38 @@ void testGetRenderTargetDataFallsBackWhenRuntimeReadbackUnavailable() {
   backend->flushCount = 0;
   backend->readbackSurfaceResult = false;
   backend->readbackSurfacePixels.pitch = 8u;
-  backend->readbackSurfacePixels.bytes.assign(runtimePixels.begin(),
-                                              runtimePixels.end());
+  backend->readbackSurfacePixels.bytes.assign(runtimePixels.begin(), runtimePixels.end());
 
-  checkEq(device->getRenderTargetData(source, destination), D3D_OK,
-          "readback fallback succeeds");
+  checkEq(device->getRenderTargetData(source, destination), D3D_OK, "readback fallback succeeds");
 
-  checkEq(backend->readbacks.size(), size_t{1},
-          "fallback submits readback boundary before copy");
+  checkEq(backend->readbacks.size(), size_t{1}, "fallback submits readback boundary before copy");
   checkEq(backend->flushCount, 1u,
           "fallback flushes submitted readback before probing backend pixels");
-  checkEq(backend->readbackSurfaceCalls.size(), size_t{1},
-          "fallback probes runtime readback once");
+  checkEq(backend->readbackSurfaceCalls.size(), size_t{1}, "fallback probes runtime readback once");
   checkEq(backend->surfaceCopies.size(), size_t{1},
           "fallback records surface-copy boundary after runtime miss");
 
   const auto& readback = backend->readbacks[0];
   const auto& consumed = backend->readbackSurfaceCalls[0];
   const auto& copy = backend->surfaceCopies[0];
-  checkEq(readback.source, source->handle(),
-          "fallback readback source handle");
-  checkEq(readback.destination, destination->handle(),
-          "fallback readback destination handle");
-  checkEq(readback.sourceRect, Rect{0, 0, 2, 2},
-          "fallback readback covers source extent");
-  checkEq(consumed.source, readback.source,
-          "fallback runtime probe sees submitted source");
+  checkEq(readback.source, source->handle(), "fallback readback source handle");
+  checkEq(readback.destination, destination->handle(), "fallback readback destination handle");
+  checkEq(readback.sourceRect, Rect{0, 0, 2, 2}, "fallback readback covers source extent");
+  checkEq(consumed.source, readback.source, "fallback runtime probe sees submitted source");
   checkEq(consumed.destination, readback.destination,
           "fallback runtime probe sees submitted destination");
-  checkEq(copy.source, source->handle(),
-          "fallback copy source handle");
-  checkEq(copy.destination, destination->handle(),
-          "fallback copy destination handle");
-  checkEq(copy.sourceRect, Rect{0, 0, 2, 2},
-          "fallback copy covers source extent");
-  checkEq(copy.destinationRect, Rect{0, 0, 2, 2},
-          "fallback copy covers destination extent");
+  checkEq(copy.source, source->handle(), "fallback copy source handle");
+  checkEq(copy.destination, destination->handle(), "fallback copy destination handle");
+  checkEq(copy.sourceRect, Rect{0, 0, 2, 2}, "fallback copy covers source extent");
+  checkEq(copy.destinationRect, Rect{0, 0, 2, 2}, "fallback copy covers destination extent");
 
   auto destinationRegion = destination->lockRect(nullptr, 0);
   check(destinationRegion.data != nullptr, "readback fallback destination lock");
   checkEq(destinationRegion.pitch, 8u, "readback fallback destination pitch");
-  checkBytes(std::span<const u8>(
-                 static_cast<const u8*>(destinationRegion.data),
-                 sourcePixels.size()),
-             std::span<const u8>(sourcePixels.data(), sourcePixels.size()),
-             "fallback copies CPU surface bytes instead of stale runtime pixels");
+  checkBytes(
+      std::span<const u8>(static_cast<const u8*>(destinationRegion.data), sourcePixels.size()),
+      std::span<const u8>(sourcePixels.data(), sourcePixels.size()),
+      "fallback copies CPU surface bytes instead of stale runtime pixels");
   destination->unlockRect();
 }
 
@@ -1621,11 +1533,9 @@ void testSwapChainPresentOverridesCallerSourceWithOwningBackBuffer() {
   callerDesc.width = 128;
   callerDesc.height = 96;
   callerDesc.sourceSurface = Handle{0xdeadbeefu};
-  checkEq(secondary->present(device->backend(), callerDesc), D3D_OK,
-          "secondary swapchain present");
+  checkEq(secondary->present(device->backend(), callerDesc), D3D_OK, "secondary swapchain present");
 
-  checkEq(backend->presents.size(), size_t{1},
-          "secondary swapchain present submitted once");
+  checkEq(backend->presents.size(), size_t{1}, "secondary swapchain present submitted once");
   checkEq(backend->presents[0].sourceSurface, secondary->backBuffer()->handle(),
           "swapchain present uses owning backbuffer as source");
   checkEq(backend->presents[0].window, callerDesc.window,
@@ -1633,15 +1543,13 @@ void testSwapChainPresentOverridesCallerSourceWithOwningBackBuffer() {
 }
 
 void testExperimentCaptureFrameListAndRangeWriteInternalFrames() {
-  const auto root = std::filesystem::temp_directory_path() /
-                    ("dxmt9-capture-" + std::to_string(std::rand()));
+  const auto root =
+      std::filesystem::temp_directory_path() / ("dxmt9-capture-" + std::to_string(std::rand()));
   const auto captureDir = root / "internal_frames";
   std::filesystem::remove_all(root);
 
-  ScopedEnv capturePath("DXMT_EXPERIMENT_CAPTURE_PATH",
-                        (root / "legacy.bmp").string().c_str());
-  ScopedEnv captureDirEnv("DXMT_EXPERIMENT_CAPTURE_DIR",
-                          captureDir.string().c_str());
+  ScopedEnv capturePath("DXMT_EXPERIMENT_CAPTURE_PATH", (root / "legacy.bmp").string().c_str());
+  ScopedEnv captureDirEnv("DXMT_EXPERIMENT_CAPTURE_DIR", captureDir.string().c_str());
   ScopedEnv captureFrame("DXMT_CAPTURE_FRAME", "1");
   ScopedEnv captureFrames("DXMT_CAPTURE_FRAMES", "2,4");
   ScopedEnv captureRange("DXMT_CAPTURE_RANGE", "3:5:2");
@@ -1662,14 +1570,14 @@ void testExperimentCaptureFrameListAndRangeWriteInternalFrames() {
   auto backBuffer = device->swapChain()->backBuffer();
   check(backBuffer != nullptr, "capture backbuffer");
 
-  checkEq(device->fillSurface(backBuffer, nullptr, {1.0f, 0.0f, 0.0f, 1.0f}),
-          D3D_OK, "fill capture frame 1");
+  checkEq(device->fillSurface(backBuffer, nullptr, {1.0f, 0.0f, 0.0f, 1.0f}), D3D_OK,
+          "fill capture frame 1");
   checkEq(device->present(), D3D_OK, "present capture frame 1");
-  checkEq(device->fillSurface(backBuffer, nullptr, {0.0f, 1.0f, 0.0f, 1.0f}),
-          D3D_OK, "fill capture frame 2");
+  checkEq(device->fillSurface(backBuffer, nullptr, {0.0f, 1.0f, 0.0f, 1.0f}), D3D_OK,
+          "fill capture frame 2");
   checkEq(device->present(), D3D_OK, "present capture frame 2");
-  checkEq(device->fillSurface(backBuffer, nullptr, {0.0f, 0.0f, 1.0f, 1.0f}),
-          D3D_OK, "fill capture frame 3");
+  checkEq(device->fillSurface(backBuffer, nullptr, {0.0f, 0.0f, 1.0f, 1.0f}), D3D_OK,
+          "fill capture frame 3");
   checkEq(device->present(), D3D_OK, "present capture frame 3");
 
   check(fileExistsWithBmpHeader(root / "legacy.bmp"),
@@ -1690,8 +1598,7 @@ void testResetRestartsExperimentCaptureFrameCounter() {
   const auto capturePath = root / "frame2.bmp";
   std::filesystem::remove_all(root);
 
-  ScopedEnv capturePathEnv("DXMT_EXPERIMENT_CAPTURE_PATH",
-                           capturePath.string().c_str());
+  ScopedEnv capturePathEnv("DXMT_EXPERIMENT_CAPTURE_PATH", capturePath.string().c_str());
   ScopedEnv captureDirEnv("DXMT_EXPERIMENT_CAPTURE_DIR", "");
   ScopedEnv captureFrame("DXMT_CAPTURE_FRAME", "2");
   ScopedEnv captureFrames("DXMT_CAPTURE_FRAMES", "");
@@ -1713,21 +1620,18 @@ void testResetRestartsExperimentCaptureFrameCounter() {
   auto backBuffer = device->swapChain()->backBuffer();
   check(backBuffer != nullptr, "capture reset backbuffer");
 
-  checkEq(device->fillSurface(backBuffer, nullptr, {1.0f, 0.0f, 0.0f, 1.0f}),
-          D3D_OK, "fill capture reset frame 1");
+  checkEq(device->fillSurface(backBuffer, nullptr, {1.0f, 0.0f, 0.0f, 1.0f}), D3D_OK,
+          "fill capture reset frame 1");
   checkEq(device->present(), D3D_OK, "present capture reset frame 1");
   check(!std::filesystem::exists(capturePath),
         "capture reset frame 1 does not satisfy frame 2 request");
-  checkEq(backend->readbacks.size(), size_t{0},
-          "capture reset frame 1 does not issue readback");
+  checkEq(backend->readbacks.size(), size_t{0}, "capture reset frame 1 does not issue readback");
 
-  checkEq(device->fillSurface(backBuffer, nullptr, {0.0f, 1.0f, 0.0f, 1.0f}),
-          D3D_OK, "fill capture reset frame 2");
+  checkEq(device->fillSurface(backBuffer, nullptr, {0.0f, 1.0f, 0.0f, 1.0f}), D3D_OK,
+          "fill capture reset frame 2");
   checkEq(device->present(), D3D_OK, "present capture reset frame 2");
-  check(fileExistsWithBmpHeader(capturePath),
-        "capture reset pre-reset frame 2 writes capture");
-  checkEq(backend->readbacks.size(), size_t{1},
-          "capture reset pre-reset frame 2 issues readback");
+  check(fileExistsWithBmpHeader(capturePath), "capture reset pre-reset frame 2 writes capture");
+  checkEq(backend->readbacks.size(), size_t{1}, "capture reset pre-reset frame 2 issues readback");
 
   std::filesystem::remove(capturePath);
   backend->readbacks.clear();
@@ -1737,24 +1641,21 @@ void testResetRestartsExperimentCaptureFrameCounter() {
   PresentParameters resetParams = params;
   resetParams.backBufferWidth = 6;
   resetParams.backBufferHeight = 6;
-  checkEq(device->reset(resetParams), D3D_OK,
-          "capture reset resets device");
+  checkEq(device->reset(resetParams), D3D_OK, "capture reset resets device");
   backBuffer = device->swapChain()->backBuffer();
   check(backBuffer != nullptr, "capture reset replacement backbuffer");
 
-  checkEq(device->fillSurface(backBuffer, nullptr, {0.0f, 0.0f, 1.0f, 1.0f}),
-          D3D_OK, "fill capture reset post-reset frame 1");
-  checkEq(device->present(), D3D_OK,
-          "present capture reset post-reset frame 1");
+  checkEq(device->fillSurface(backBuffer, nullptr, {0.0f, 0.0f, 1.0f, 1.0f}), D3D_OK,
+          "fill capture reset post-reset frame 1");
+  checkEq(device->present(), D3D_OK, "present capture reset post-reset frame 1");
   check(!std::filesystem::exists(capturePath),
         "capture reset post-reset frame 1 does not reuse stale counter");
   checkEq(backend->readbacks.size(), size_t{0},
           "capture reset post-reset frame 1 does not issue readback");
 
-  checkEq(device->fillSurface(backBuffer, nullptr, {1.0f, 1.0f, 0.0f, 1.0f}),
-          D3D_OK, "fill capture reset post-reset frame 2");
-  checkEq(device->present(), D3D_OK,
-          "present capture reset post-reset frame 2");
+  checkEq(device->fillSurface(backBuffer, nullptr, {1.0f, 1.0f, 0.0f, 1.0f}), D3D_OK,
+          "fill capture reset post-reset frame 2");
+  checkEq(device->present(), D3D_OK, "present capture reset post-reset frame 2");
   check(fileExistsWithBmpHeader(capturePath),
         "capture reset post-reset frame 2 writes capture again");
   checkEq(backend->readbacks.size(), size_t{1},
@@ -1771,8 +1672,7 @@ void testExperimentCaptureWriteFailureEmitsSkipSidecar() {
   const auto blockedPath = root / "blocked.bmp";
   std::filesystem::create_directories(blockedPath);
 
-  ScopedEnv capturePath("DXMT_EXPERIMENT_CAPTURE_PATH",
-                        blockedPath.string().c_str());
+  ScopedEnv capturePath("DXMT_EXPERIMENT_CAPTURE_PATH", blockedPath.string().c_str());
   ScopedEnv captureFrame("DXMT_CAPTURE_FRAME", "1");
 
   auto backend = std::make_shared<RecordingBackend>();
@@ -1791,19 +1691,16 @@ void testExperimentCaptureWriteFailureEmitsSkipSidecar() {
   auto backBuffer = device->swapChain()->backBuffer();
   check(backBuffer != nullptr, "capture skip backbuffer");
 
-  checkEq(device->fillSurface(backBuffer, nullptr, {1.0f, 1.0f, 0.0f, 1.0f}),
-          D3D_OK, "fill capture skip frame");
+  checkEq(device->fillSurface(backBuffer, nullptr, {1.0f, 1.0f, 0.0f, 1.0f}), D3D_OK,
+          "fill capture skip frame");
   checkEq(device->present(), D3D_OK, "present capture skip frame");
 
   const auto sidecar = root / "blocked.bmp.skipped.json";
-  check(std::filesystem::exists(sidecar),
-        "failed internal capture writes skipped-frame sidecar");
+  check(std::filesystem::exists(sidecar), "failed internal capture writes skipped-frame sidecar");
   const auto payload = readTextFile(sidecar);
-  check(payload.find("\"schema\": \"dxmt9.render_capture.skip.v1\"") !=
-            std::string::npos,
+  check(payload.find("\"schema\": \"dxmt9.render_capture.skip.v1\"") != std::string::npos,
         "skip sidecar records schema");
-  check(payload.find("\"reason\": \"artifact-write-failed\"") !=
-            std::string::npos,
+  check(payload.find("\"reason\": \"artifact-write-failed\"") != std::string::npos,
         "skip sidecar records reason");
 
   std::filesystem::remove_all(root);
@@ -1853,41 +1750,29 @@ void testStreamSourceFrequencyReachesCoreDrawSubmission() {
 
   auto device = factory.createDevice(0, params);
   check(device != nullptr, "instancing device creation");
-  checkEq(device->state().streamFrequencies[0], 1u,
-          "stream0 frequency defaults to one");
-  checkEq(device->state().streamFrequencies[1], 1u,
-          "stream1 frequency defaults to one");
+  checkEq(device->state().streamFrequencies[0], 1u, "stream0 frequency defaults to one");
+  checkEq(device->state().streamFrequencies[1], 1u, "stream1 frequency defaults to one");
   checkEq(device->setStreamSourceFreq(kMaxStreams, 1u), D3DERR_INVALIDCALL,
           "out-of-range stream frequency rejected");
   checkEq(device->setStreamSourceFreq(0, 0u), D3DERR_INVALIDCALL,
           "zero unflagged frequency rejected");
-  checkEq(device->setStreamSourceFreq(
-              0, kStreamSourceInstanceData | 1u),
-          D3DERR_INVALIDCALL,
+  checkEq(device->setStreamSourceFreq(0, kStreamSourceInstanceData | 1u), D3DERR_INVALIDCALL,
           "stream0 instance-data frequency rejected");
-  checkEq(device->setStreamSourceFreq(
-              1, kStreamSourceIndexedData | kStreamSourceInstanceData | 1u),
-          D3DERR_INVALIDCALL,
-          "mutually exclusive stream frequency flags rejected");
+  checkEq(device->setStreamSourceFreq(1, kStreamSourceIndexedData | kStreamSourceInstanceData | 1u),
+          D3DERR_INVALIDCALL, "mutually exclusive stream frequency flags rejected");
 
-  checkEq(device->setStreamSourceFreq(
-              0, kStreamSourceIndexedData | 3u),
-          D3D_OK, "stream0 instance count accepted");
-  checkEq(device->setStreamSourceFreq(
-              1, kStreamSourceInstanceData | 2u),
-          D3D_OK, "stream1 instance divisor accepted");
-  checkEq(device->drawPrimitive(PrimitiveType::TriangleList, 1u, 0u),
-          D3D_OK, "instanced core draw submitted");
-  checkEq(backend->draws.size(), std::size_t{1},
-          "instanced core draw count");
+  checkEq(device->setStreamSourceFreq(0, kStreamSourceIndexedData | 3u), D3D_OK,
+          "stream0 instance count accepted");
+  checkEq(device->setStreamSourceFreq(1, kStreamSourceInstanceData | 2u), D3D_OK,
+          "stream1 instance divisor accepted");
+  checkEq(device->drawPrimitive(PrimitiveType::TriangleList, 1u, 0u), D3D_OK,
+          "instanced core draw submitted");
+  checkEq(backend->draws.size(), std::size_t{1}, "instanced core draw count");
   const auto& draw = backend->draws.front();
-  checkEq(draw.param.instanceCount, 3u,
-          "stream0 frequency becomes draw instance count");
-  checkEq(draw.hot.streamFrequencies[1],
-          kStreamSourceInstanceData | 2u,
+  checkEq(draw.param.instanceCount, 3u, "stream0 frequency becomes draw instance count");
+  checkEq(draw.hot.streamFrequencies[1], kStreamSourceInstanceData | 2u,
           "stream1 divisor survives canonical draw snapshot");
-  checkEq(draw.hot.key.streamFrequencies[1],
-          kStreamSourceInstanceData | 2u,
+  checkEq(draw.hot.key.streamFrequencies[1], kStreamSourceInstanceData | 2u,
           "stream1 divisor participates in draw-run key");
 }
 
