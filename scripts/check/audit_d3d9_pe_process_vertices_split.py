@@ -36,6 +36,11 @@ def require(source: str, needle: str, label: str) -> None:
         fail(f"missing {label}: {needle!r}")
 
 
+def require_re(source: str, pattern: str, label: str) -> None:
+    if not re.search(pattern, source, re.MULTILINE):
+        fail(f"missing {label}: {pattern!r}")
+
+
 def forbid(source: str, needle: str, label: str) -> None:
     if needle in source:
         fail(f"unexpected {label}: {needle!r}")
@@ -83,10 +88,14 @@ def main() -> int:
     if len(device_impl.splitlines()) > 3713:
         fail("D3D9DeviceImpl declaration shell exceeds 3713-line evidence residual")
     require(engine_hpp, "struct Context {", "borrowed context")
-    require(engine_hpp, "std::span<IDirect3DVertexBuffer9 *const,", "bounded stream span")
-    require(engine_hpp, "std::span<IDirect3DBaseTexture9 *const,", "bounded texture span")
-    require(engine_hpp, "const PeHotStateShadow &state;", "borrowed state shadow")
-    require(engine_hpp, "const PeConstShadowBlock &constants;", "borrowed constant shadow")
+    require_re(engine_hpp, r"std::span<IDirect3DVertexBuffer9\s*\*\s*const,",
+               "bounded stream span")
+    require_re(engine_hpp, r"std::span<IDirect3DBaseTexture9\s*\*\s*const,",
+               "bounded texture span")
+    require_re(engine_hpp, r"const PeHotStateShadow\s*&\s*state;",
+               "borrowed state shadow")
+    require_re(engine_hpp, r"const PeConstShadowBlock\s*&\s*constants;",
+               "borrowed constant shadow")
     require(engine_hpp, "DWORD flags) noexcept;", "synchronous noexcept API")
 
     for forbidden in (
@@ -129,7 +138,7 @@ def main() -> int:
     if device_impl.count("HRESULT STDMETHODCALLTYPE ProcessVertices(") != 1:
         fail("ProcessVertices STDMETHODCALLTYPE declaration must remain unique")
     decl_match = re.search(
-        r"^    HRESULT STDMETHODCALLTYPE ProcessVertices\(UINT srcStart, UINT dstIndex,"
+        r"^\s+HRESULT STDMETHODCALLTYPE ProcessVertices\(UINT srcStart,\s*UINT dstIndex,"
         r".*?;$",
         device_impl,
         re.DOTALL | re.MULTILINE,
@@ -148,8 +157,8 @@ def main() -> int:
     if any(position < 0 for position in positions) or positions != sorted(positions):
         fail("ProcessVertices notification/lost-gate/delegation order changed")
     require(wrapper, "DWORD flags) noexcept {", "exact noexcept definition")
-    require(wrapper, ".streamSources = std::span<", "borrowed stream context")
-    require(wrapper, ".textures = std::span<", "borrowed texture context")
+    require_re(wrapper, r"\.streamSources\s*=\s*std::span<", "borrowed stream context")
+    require_re(wrapper, r"\.textures\s*=\s*std::span<", "borrowed texture context")
 
     require(device_impl, "class D3D9DeviceImpl final : public IDirect3DDevice9Ex",
             "device COM inheritance layout")
@@ -195,7 +204,7 @@ def main() -> int:
     ):
         wrapper_text = wrapper_source.read_text()
         forbid(wrapper_text, "recorder_", "legacy wrapper service field")
-        if wrapper_text.count("*context_;") == 0:
+        if not re.search(r"\*\s*context_;", wrapper_text):
             fail(f"{wrapper_source.name} has no typed context field")
     for narrow_source in (
         ROOT / "src/d3d9/d3d9_pe_device_child_buffer.cpp",
@@ -204,9 +213,9 @@ def main() -> int:
     ):
         forbid(narrow_source.read_text(), '#include "d3d9_pe_device_child.hpp"',
                "concrete child TU includes umbrella")
-    require(child_scopes,
-            "D3D9PeChildCallScope(D3D9PeDiagnosticObserver &observer,",
-            "enabled-only concrete child observer scope")
+    require_re(child_scopes,
+               r"D3D9PeChildCallScope\(D3D9PeDiagnosticObserver\s*&\s*observer,",
+               "enabled-only concrete child observer scope")
     require(child_scopes, "if (!observer) return std::forward<Body>(body)",
             "branch before child observer scope construction")
     require(diagnostic_observer_hpp, "class D3D9PeDiagnosticObserver {",
