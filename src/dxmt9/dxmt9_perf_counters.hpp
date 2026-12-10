@@ -1157,7 +1157,7 @@ void countRenderPassStoreActionStencil(std::uint32_t action);
 // asynchronous encode and GPU work after the call returns, but includes
 // importer validation, handle/resource marking, record replay, and queued
 // draw submission construction.
-// Commit-replay offload path (DXMT9_OFFLOAD_COMMIT_REPLAY): CPU cost of the
+// Commit-replay offload path: CPU cost of the
 // deferred replayRawChunk() call on the ReplayOffloadWorker thread. See
 // device_c_replay_offload.{hpp,cpp} and the commit-chunk offload branch in
 // device_c_chunk_replay.cpp.
@@ -1172,7 +1172,6 @@ void countRenderPassStoreActionStencil(std::uint32_t action);
 // count-only-when-actually-waited convention.
 // Offload backpressure attribution (count-only-when-actually-waited for the
 // push/idle pair; commit-app is the app thread's full offload-branch wall).
-// Heavy opt-in phase split of that same wall (DXMT9_PERF_COMMIT_CHUNK_PHASE_SPLIT).
 // presentWait is broken out because the parent timer includes a blocking wait;
 // leaving it lumped overstates the CPU terms.
 // Of that mark phase, how much was spent acquiring the CommandQueue mutex.
@@ -1603,8 +1602,6 @@ struct EncoderBreakdown {
   std::uint64_t probeScissorRectSkipped = 0;
   std::uint64_t probeScissorRectAreaDeltaPixels = 0;
   std::uint64_t probeDisableAlphaBlendDraws = 0;
-  std::uint64_t probeDisableDepthWriteDraws = 0;
-  std::uint64_t probeDepthFuncAlwaysDraws = 0;
   std::uint64_t probeForceTextureWhiteDraws = 0;
   std::uint64_t probeFragmentlessDepthOnlyDraws = 0;
   std::uint64_t probeFragmentlessDepthOnlyPrimitives = 0;

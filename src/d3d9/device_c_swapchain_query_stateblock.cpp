@@ -5,7 +5,6 @@
 #include "dxmt9/dxmt9_wait_trace.hpp"
 #include "dxmt9/dxmt9_cpu_supply_trace.hpp"
 #include "util/config/config.hpp"
-#include "../dxmt9/dxmt9_query_timeline_observer.hpp"
 
 // Needed so dxmt9c_stateblock_apply can mark the per-frequency uniform
 // DirtyState on the queue. A state-block apply is bulk state mutation

@@ -6,8 +6,7 @@
 // `ChunkSlot`. Everything the emission plan does NOT hand to a Direct lease --
 // a whole raw whose plan is not `rotationFreeProductionEligible`, an exact
 // `CompatibilityRange`, an ordered-control or compatibility separator span, and
-// every raw at all when `DXMT9_DIRECT_CHUNK_SLOT_REPLAY=0` or
-// `DXMT_TRACE_RENDER` is set -- replays through the ordinary sink. That sink
+// every raw at all when `DXMT_TRACE_RENDER` is set -- replays through the ordinary sink. That sink
 // used to call the queue once per draw: one `CommandQueue::mutex_` acquisition,
 // one `ensureWritingSlot`, one command header, one `DrawRunRecord` and one
 // `FlatDrawStateRecord` copy for every single D3D9 draw record.

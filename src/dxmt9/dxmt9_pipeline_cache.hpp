@@ -157,11 +157,6 @@ struct ShaderVariantKey {
   // reading the slot-30 argbuf). The selector flips this on at encoder
   // open when `argbufHybridEnabled()` holds and the pass is eligible.
   bool argbufHybridMode = false;
-  // Stage 2b direct-cbuf sub-key. This is a separate PSO identity from
-  // Stage 1 and Stage 2 even when the generated source currently keeps the
-  // same direct slot 0/3 cbuf signature as Stage 1. The split gives the
-  // future host binding path a non-aliasing cache lane.
-  bool argbufDirectCbufMode = false;
   // R-BACK-12.22..12.26 (resource-array sub-mode) — opt-in sub-bit of the
   // Stage 2 hybrid. When set (only ever alongside argbufHybridMode) the
   // emitters carry the per-stage texture/sampler resources through the

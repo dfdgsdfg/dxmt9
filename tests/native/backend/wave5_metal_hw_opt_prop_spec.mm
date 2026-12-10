@@ -722,16 +722,17 @@ void testSuite4UploadRingAndMirrorDedup() {
   // Also check 4C: Managed texture mirror deduplication + re-hydration on real D9CDevice
   Fixture f;
   if ([dev hasUnifiedMemory]) {
+    // 64x64 A8R8G8B8 = 16 KiB (>= kMinManagedMirrorReleaseBytes): eligible for mirror release.
     D9CTexture* mngArgb = dxmt9c_device_create_texture(
-        f.device, 8, 8, 1, 0, kD3DFmtA8R8G8B8, 1 /*D3DPOOL_MANAGED*/);
+        f.device, 64, 64, 1, 0, kD3DFmtA8R8G8B8, 1 /*D3DPOOL_MANAGED*/);
     check(mngArgb != nullptr, "create Managed A8R8G8B8 texture");
     D9CLockedRect lr{};
     check(dxmt9c_texture_lock_rect(mngArgb, 0, &lr, nullptr, 0) == 0 && lr.bits != nullptr,
           "initial Managed lock_rect");
     auto* dst = static_cast<std::uint8_t*>(lr.bits);
-    for (int y = 0; y < 8; ++y) {
+    for (int y = 0; y < 64; ++y) {
       auto* row = dst + y * lr.pitch;
-      for (int x = 0; x < 8; ++x) {
+      for (int x = 0; x < 64; ++x) {
         row[x * 4 + 0] = static_cast<std::uint8_t>(x * 13);
         row[x * 4 + 1] = static_cast<std::uint8_t>(y * 29);
         row[x * 4 + 2] = 0xAB;
@@ -741,7 +742,7 @@ void testSuite4UploadRingAndMirrorDedup() {
     check(dxmt9c_texture_unlock_rect(mngArgb, 0) == 0, "Managed unlock_rect");
     check(d3d9::drainDirectQueue(f.device, "drain managed upload"), "drain unlock");
     check(!mngArgb->obj->isLevelAllocated(0),
-          "exact byte-identical Managed texture releases duplicate CPU mirror after upload");
+          "exact byte-identical >=16KiB Managed texture releases duplicate CPU mirror after upload");
 
     // Non-DISCARD re-lock must transparently re-hydrate the exact uploaded pixels.
     D9CLockedRect lrRead{};
@@ -755,14 +756,28 @@ void testSuite4UploadRingAndMirrorDedup() {
     check(dxmt9c_texture_unlock_rect(mngArgb, 0) == 0, "re-unlock readonly");
     dxmt9c_texture_release(mngArgb);
 
+    // Tiny (<16 KiB) Managed texture keeps its CPU mirror to avoid GPU readback stalls.
+    D9CTexture* mngTiny = dxmt9c_device_create_texture(
+        f.device, 8, 8, 1, 0, kD3DFmtA8R8G8B8, 1 /*D3DPOOL_MANAGED*/);
+    check(mngTiny != nullptr, "create tiny Managed A8R8G8B8 texture");
+    D9CLockedRect tlr{};
+    check(dxmt9c_texture_lock_rect(mngTiny, 0, &tlr, nullptr, 0) == 0 && tlr.bits != nullptr,
+          "tiny Managed lock_rect");
+    std::memset(tlr.bits, 0x33, static_cast<std::size_t>(tlr.pitch) * 8);
+    check(dxmt9c_texture_unlock_rect(mngTiny, 0) == 0, "tiny Managed unlock_rect");
+    check(d3d9::drainDirectQueue(f.device, "drain tiny upload"), "drain tiny");
+    check(mngTiny->obj->isLevelAllocated(0),
+          "tiny (<16KiB) Managed texture retains CPU mirror");
+    dxmt9c_texture_release(mngTiny);
+
     // Non-identical format (X8R8G8B8 alpha-forced) keeps its CPU mirror intact.
     D9CTexture* mngXrgb = dxmt9c_device_create_texture(
-        f.device, 8, 8, 1, 0, kD3DFmtX8R8G8B8, 1 /*D3DPOOL_MANAGED*/);
+        f.device, 64, 64, 1, 0, kD3DFmtX8R8G8B8, 1 /*D3DPOOL_MANAGED*/);
     check(mngXrgb != nullptr, "create Managed X8R8G8B8 texture");
     D9CLockedRect xlr{};
     check(dxmt9c_texture_lock_rect(mngXrgb, 0, &xlr, nullptr, 0) == 0 && xlr.bits != nullptr,
           "X8R8G8B8 lock_rect");
-    std::memset(xlr.bits, 0x22, static_cast<std::size_t>(xlr.pitch) * 8);
+    std::memset(xlr.bits, 0x22, static_cast<std::size_t>(xlr.pitch) * 64);
     check(dxmt9c_texture_unlock_rect(mngXrgb, 0) == 0, "X8R8G8B8 unlock_rect");
     check(d3d9::drainDirectQueue(f.device, "drain x8r8g8b8 upload"), "drain xrgb");
     check(mngXrgb->obj->isLevelAllocated(0),

@@ -24,15 +24,8 @@
 
 namespace dxmt9::direct_wire {
 
-inline bool inPassOcclusionEnabled() noexcept {
-  static const bool enabled = []() {
-    const char* env = std::getenv("DXMT9_IN_PASS_OCCLUSION");
-    if (!env || !*env) {
-      return true;
-    }
-    return dxmt9::util::getenvFlag("DXMT9_IN_PASS_OCCLUSION");
-  }();
-  return enabled;
+inline constexpr bool inPassOcclusionEnabled() noexcept {
+  return true;
 }
 
 class MetalDirectBackendOps final : public DirectMetalBackendOps {

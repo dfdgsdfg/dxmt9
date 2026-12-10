@@ -136,14 +136,6 @@ bool vsoutEmitPointSize(const VSOutLayout& layout);
 std::string makeShaderPreludeArgbufHybrid(bool withClipDistances);
 std::string makeShaderPreludeArgbufHybrid(const ShaderPreludeOptions& options);
 
-// R-BACK-12.22..12.26 (resource-array sub-mode) — opt-in env gate. True
-// iff `DXMT9_ARGBUF_RESOURCE_ARRAY` is set to a non-empty, non-"0" value.
-// Read once (static init). The Stage 2 hybrid carries texture/sampler
-// resources through the slot-30 argbuf only when this is set; default OFF
-// keeps the constants-only lane byte-identical. The gate is meaningful
-// only when the device-level Stage 2 capability gate already holds.
-bool argbufResourceArrayEnabled();
-
 // R-BACK-12.22..12.26 (resource-array sub-mode) — extended ArgbufLayout
 // prelude. Same five per-category uniform structs + the four
 // constant-buffer pointers at [[id(0..3)]] as makeShaderPreludeArgbufHybrid,

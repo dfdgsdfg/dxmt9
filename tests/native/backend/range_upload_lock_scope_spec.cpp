@@ -94,8 +94,13 @@ void testProductionRangeUpload() {
 
   auto* record = upper->pool()->findBuffer(handle.value);
   check(record != nullptr, "production buffer record is reachable");
-  check(record->shadow.size() == initial.size(),
-        "production buffer shadow has the logical extent");
+  if (record->contents) {
+    check(record->shadow.empty(),
+          "shared-memory production buffer avoids duplicate CPU shadow mirror");
+  } else {
+    check(record->shadow.size() == initial.size(),
+          "production buffer shadow has the logical extent");
+  }
 
   const auto beforeRevision = record->contentRevision;
 
@@ -133,14 +138,16 @@ void testProductionRangeUpload() {
   check(record->contents != nullptr, "real shared backing is required for the byte oracle");
   check(record->contentRevision == beforeRevision + 1u,
         "valid range upload bumps contentRevision exactly once");
-  check(std::equal(patch.begin(), patch.end(), record->shadow.begin() + 16),
-        "valid range upload patches the shadow at the requested offset");
-  check(std::all_of(record->shadow.begin(), record->shadow.begin() + 16,
-                    [](std::uint8_t value) { return value == 0x1cu; }),
-        "valid range upload preserves the shadow prefix");
-  check(std::all_of(record->shadow.begin() + 24, record->shadow.end(),
-                    [](std::uint8_t value) { return value == 0x1cu; }),
-        "valid range upload preserves the shadow suffix");
+  if (!record->shadow.empty()) {
+    check(std::equal(patch.begin(), patch.end(), record->shadow.begin() + 16),
+          "valid range upload patches the shadow at the requested offset");
+    check(std::all_of(record->shadow.begin(), record->shadow.begin() + 16,
+                      [](std::uint8_t value) { return value == 0x1cu; }),
+          "valid range upload preserves the shadow prefix");
+    check(std::all_of(record->shadow.begin() + 24, record->shadow.end(),
+                      [](std::uint8_t value) { return value == 0x1cu; }),
+          "valid range upload preserves the shadow suffix");
+  }
   if (record->contents) {
     const auto* contents = static_cast<const std::uint8_t*>(record->contents);
     check(std::equal(patch.begin(), patch.end(), contents + 16),

@@ -171,9 +171,7 @@ def source_audit(manifest: dict) -> dict:
         if arch.startswith("sizeof_") and str(expected) not in state:
             fail(f"PeRecorderState {arch} pin is missing")
     for arch in ("x64", "x86"):
-        # The retired capture-state unique_ptr occupied eight aligned bytes
-        # on both PE layouts; the frozen historical manifest predates removal.
-        size = manifest["device_layout"][f"sizeof_{arch}"] - 8
+        size = manifest["device_layout"][f"sizeof_{arch}"]
         alignment = manifest["device_layout"][f"alignof_{arch}"]
         if f"static_assert(sizeof(D3D9DeviceImpl) == {size});" not in device:
             fail(f"D3D9DeviceImpl {arch} sizeof pin is missing")

@@ -26,7 +26,7 @@ unix side replays them into Metal command buffers and presents through
 D3D9 → Vulkan → Metal.
 - **Formally verified concurrency.** The concurrency-sensitive
 subsystems — command queue, resource lifetime, encoder lifecycle,
-present pacing, bridge wire protocol — are modeled in 20 TLA+ specs
+present pacing, bridge wire protocol, Metal 4 allocator sync — are modeled in 66 TLA+ specs (211 TLC configs)
 checked with TLC on every test run. Debug builds assert the same
 invariants at runtime.
 - **Data-oriented hot paths.** Draw/state/bridge paths use flat records
@@ -149,18 +149,18 @@ build from source, see [docs/build.md](docs/build.md).
 
 ## Formal verification
 
-The concurrency-sensitive parts of the backend are specified in 20 TLA+
-modules under [`specs/verification/tla/`](specs/verification/tla/):
+The concurrency-sensitive parts of the backend are specified in 66 TLA+
+modules (211 TLC model configs) under [`specs/verification/tla/`](specs/verification/tla/):
 
 
-| Area                           | Specs                                                                                                                                                                                                                                                                                 |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Command queue &amp; encoding   | `CommandQueue`, `EncoderLifecycle`, `EncodeSessionCompletion`, `QueueLifecycleRefinement`, `ConcurrentProgressSignals`, `CpuReadySessionProgress`, `SessionCapacityLease`, `PostEncodePayloadRetirement`, `EncodeSchedulingProgress`, `ParallelDrawBinding`, `RenderTapeParallelJoin` |
-| Resource &amp; buffer lifetime | `ResourceLifetime`, `BufferBackingVersioning`                                                                                                                                                                                                                                         |
-| Present pacing                 | `PresentFrameLatency`, `DrawableToken`, `PresentIdAba`                                                                                                                                                                                                                                |
-| Query resolution               | `QuerySeqId`                                                                                                                                                                                                                                                                          |
-| Bridge wire protocol           | `WireObjectRegistry`, `ReplayScopedDrain`                                                                                                                                                                                                                                             |
-| Frame-graph DCE                | `DceChunkLookahead`                                                                                                                                                                                                                                                                   |
+| Area                           | Key Specs                                                                                                                                                                                                    |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Command queue &amp; encoding   | `CommandQueue`, `EncoderLifecycle`, `DirectWireEncodeLifecycle`, `DirectWireStateRefinement`, `DirectWireWarmPinCache`, `ChunkPassDag`, `CrossChunkRenderGraph`, `RenderPassLoadAndMemoryless`, `Metal4CommandAllocatorAndSync` |
+| Shared rings &amp; transport   | `SharedCommandRing`, `SharedUploadRing`, `SharedQueryTable`, `DirectRingPayloadAndUploadCommit`, `SurfaceUploadRing`                                                                                         |
+| Resource &amp; buffer lifetime | `ResourceLifetime`, `BufferBackingVersioning`, `HeapUntrackedAndMirrorDedup`, `LockFreeHandleCache`, `ResidencySetLifecycle`, `InlineTextureStaging`                                                         |
+| Present pacing                 | `PresentFrameLatency`, `DrawableToken`, `PresentIdAba`, `PresentCbSplit`                                                                                                                                     |
+| Shader &amp; PSO pipeline      | `AsyncShaderCompile`, `AsyncPsoPrefetch`, `DirectArgbufCache`, `VsConstBankSplit`, `FunctionConstantSpecialization`                                                                                          |
+| Query &amp; bridge protocol    | `QuerySeqId`, `WireObjectRegistry`, `BufferMutationOffload`, `PeRecorderState`, `SegmentedTransport`                                                                                                         |
 
 
 `meson test` runs TLC over every model; to run them alone:

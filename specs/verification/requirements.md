@@ -137,8 +137,9 @@ transitional PE transport evidence during cutover to `SharedRingV1`, not a
 second rendering architecture.
 
 **R-VERIF-2.26** *(Shared-ring transport, conditional doorbell, and
-stream-ordered lifecycle.)* The `SharedRingTransport` formal model
-(`specs/verification/tla/SharedRingTransport.tla`) must prove bounded safety,
+stream-ordered lifecycle.)* The shared-ring formal models
+(`specs/verification/tla/SharedCommandRing.tla`, `SharedUploadRing.tla`,
+`SharedQueryTable.tla`, and `DirectRingPayloadAndUploadCommit.tla`) must prove bounded safety,
 weak-fair liveness, and expected-failure negative controls for DirectWireEncode
 over the Shared-Ring Flat Opcode Stream (`R-BACK-45.5`–`45.7`,
 `R-BACK-45.15`–`45.18`, `R-ARCH-6.24`–`6.25`):

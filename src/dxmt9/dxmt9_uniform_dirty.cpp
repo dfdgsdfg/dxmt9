@@ -80,17 +80,7 @@ ShaderConstantUploadPlan makeConstantUploadPlan(
     std::uint16_t maxFloatCount,
     std::uint16_t maxIntCount,
     std::uint16_t maxBoolCount) {
-  static const bool forceFullCbufUploads =
-      dxmt9::util::getenvFlag("DXMT9_FORCE_FULL_CBUF_UPLOADS");
   if (usage.unknown || usage.indexedFloat || usage.indexedInt) {
-    return ShaderConstantUploadPlan{
-        .floatCount = maxFloatCount,
-        .intCount = maxIntCount,
-        .boolCount = maxBoolCount,
-        .fullStructRequired = true,
-    };
-  }
-  if (forceFullCbufUploads) {
     return ShaderConstantUploadPlan{
         .floatCount = maxFloatCount,
         .intCount = maxIntCount,

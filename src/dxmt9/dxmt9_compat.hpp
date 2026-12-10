@@ -15,8 +15,6 @@ enum CompatFlagBits : u32 {
   CompatFlagQuery = 1u << 5,
 };
 
-bool isFloatRenderTargetFormat(Format format);
-bool matrixIsIdentity(const Matrix4x4& matrix);
 std::string formatCompatFlags(u32 flags);
 
 }  // namespace dxmt9::core::metalcompat

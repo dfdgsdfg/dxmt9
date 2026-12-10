@@ -258,14 +258,6 @@ bool encodeInlineTextureTrampoline(
           std::span<const std::uint8_t>(bytes, byteCount));
 }
 
-bool unretainedCommandBufferEnabled() noexcept {
-  static const bool enabled = []() noexcept {
-    const char* value = std::getenv("DXMT9_UNRETAINED_CB");
-    return !value || value[0] == '\0' || std::strcmp(value, "0") != 0;
-  }();
-  return enabled;
-}
-
 WMT::Reference<WMT::CommandBuffer> finalizeNewCommandBufferDirect(
     id<MTLCommandBuffer> mtlCb) noexcept {
   if (!mtlCb) {
@@ -294,9 +286,6 @@ WMT::Reference<WMT::CommandBuffer> CommandQueue::newCommandBuffer() {
 WMT::Reference<WMT::CommandBuffer> CommandQueue::newUnretainedCommandBuffer() {
   if (!queue_) {
     return {};
-  }
-  if (!unretainedCommandBufferEnabled()) {
-    return newCommandBuffer();
   }
   @autoreleasepool {
     return finalizeNewCommandBufferDirect(

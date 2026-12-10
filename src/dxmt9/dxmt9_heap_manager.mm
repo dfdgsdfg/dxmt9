@@ -57,14 +57,6 @@ bool usageBlocksHeap(u32 usage) noexcept {
          (usage & core::UsageDynamic) != 0;
 }
 
-bool residencySetDisabled() noexcept {
-  static const bool disabled = []() noexcept {
-    const char* value = std::getenv("DXMT9_DISABLE_RESIDENCY_SET");
-    return value && value[0] != '\0' && std::strcmp(value, "0") != 0;
-  }();
-  return disabled;
-}
-
 }  // namespace
 
 HeapManager::~HeapManager() {
@@ -110,7 +102,7 @@ void HeapManager::init(WMT::Device device, bool hasUnifiedMemory,
     families_[i].nextHeapBytes = kHeapInitialBytes;
     families_[i].storageOptions = familyStorageOptions(static_cast<HeapFamily>(i));
   }
-  if (!sharedResidency_ && device_ && queue_ && !residencySetDisabled()) {
+  if (!sharedResidency_ && device_ && queue_) {
     if (@available(macOS 15.0, *)) {
       @autoreleasepool {
         MTLResidencySetDescriptor* desc = [[MTLResidencySetDescriptor alloc] init];
