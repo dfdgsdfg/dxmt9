@@ -372,7 +372,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
   }();
   static const std::uint32_t kDeferredCbTimeoutMs = []() -> std::uint32_t {
     const auto val = dxmt9::util::getenvU32("DXMT9_DEFERRED_CB_TIMEOUT_MS");
-    return (val && *val >= 1u) ? *val : 3u;
+    return (val && *val >= 1u) ? *val : 10u;
   }();
   const auto retireFailed = [&](std::uint64_t first) {
     directEncodeQueue_.markFailedPrefixDrainedFrom(first);
@@ -487,13 +487,16 @@ void CommandQueue::runDirectWireEncodeLoop() {
       }
     } else if (auto* texUpload = std::get_if<direct_wire::DirectTextureUploadTask>(&item.payload)) {
       if (texUpload->inlineApplyFn) {
+        const bool hadComputeEnc = ops.hasActiveComputeEncoder();
         succeeded =
             texUpload->inlineApplyFn(texUpload->applyCtx, &encodeInlineTextureTrampoline, &ops);
         if (encoder.state().passOpen && !ops.hasOpenRenderPass()) {
           encoder.noteExternalRenderPassClosed();
         }
         if (succeeded && ops.hasActiveCommandBuffer()) {
-          ++passesInOpenCb;
+          if (!hadComputeEnc) {
+            ++passesInOpenCb;
+          }
           if (lastDeferredSeq == 0) {
             orphanCbActive_.store(true, std::memory_order_release);
           }
@@ -619,7 +622,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
       if (!chunk.hasReadback) {
         (void)directEncodeQueue_.pollSharedCommandIngest();
       }
-      std::array<direct_wire::ChunkLookaheadView, 4> lookahead{};
+      std::array<direct_wire::ChunkLookaheadView, 12> lookahead{};
       const std::size_t lookaheadCount = directEncodeQueue_.peekQueuedWireChunkLookahead(lookahead);
       options.lookaheadChunks =
           std::span<const direct_wire::ChunkLookaheadView>(lookahead.data(), lookaheadCount);

@@ -163,6 +163,22 @@ struct ChunkBuilder {
     add(D9C_COMMAND_RECORD_QUERY_ISSUE, bytes(q));
   }
 
+  void colorFill(std::uint32_t surfIdx, bool partial = false, std::uint32_t argb = 0xff334455u) {
+    D9CCommandChunkWireColorFill cf{};
+    cf.surfaceHandleIndex = surfIdx;
+    cf.colorARGB = argb;
+    cf.hasRect = partial ? 1u : 0u;
+    add(D9C_COMMAND_RECORD_COLOR_FILL, bytes(cf));
+  }
+
+  void stretchRect(std::uint32_t srcIdx, std::uint32_t dstIdx, bool partialDst = false) {
+    D9CCommandChunkWireStretchRect sr{};
+    sr.srcHandleIndex = srcIdx;
+    sr.dstHandleIndex = dstIdx;
+    sr.hasDstRect = partialDst ? 1u : 0u;
+    add(D9C_COMMAND_RECORD_STRETCH_RECT, bytes(sr));
+  }
+
   void present(std::uint32_t srcIdx = 0u) {
     D9CCommandChunkWirePresent p{};
     p.sourceHandleIndex = srcIdx;
@@ -723,12 +739,118 @@ void testRandomizedCrossChunkDifferentialOracle() {
   require(crossChunkDiscards > 100u, "expected cross-chunk discards");
 }
 
+void testSurfaceOpFullOverwriteKillsPriorColorStore() {
+  // 1. Fullscreen ColorFill (!hasRect) kills prior color writes -> colorDiscardMask = 1.
+  {
+    ChunkBuilder cb(4u, 1u);
+    cb.bindTargets(2u, 4u);
+    cb.draw();
+    cb.colorFill(2u, /*partial=*/false);
+    cb.seal();
+
+    CrossChunkOracleOps ops;
+    DirectEncodeState st;
+    ChunkPassDag dag;
+    require(dag.build(
+                std::span<const std::byte>(cb.chunk.slab.data(), cb.chunk.slab.size()),
+                cb.chunk.handles, cb.chunk.recordCount, st, true, false, 0u, false,
+                [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
+                [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
+                [&](core::Handle, core::Handle, std::uint32_t) { return 0u; },
+                [&](const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t fl,
+                    const D9CViewport& vp, const D9CRect& sc,
+                    bool se) { return ops.resolveAttachmentClearFacts(rts, ds, fl, vp, sc, se); }),
+            "full ColorFill DAG build");
+    const PassDagHints* hints = dag.findHintsForDrawRecord(1u);
+    require(hints && hints->valid, "full ColorFill hints valid");
+    require((hints->colorDiscardMask & 1u) != 0u,
+            "fullscreen ColorFill must kill prior color store to same surface");
+  }
+  // 2. Partial ColorFill (hasRect=1) MUST preserve prior color writes -> colorDiscardMask = 0.
+  {
+    ChunkBuilder cb(4u, 1u);
+    cb.bindTargets(2u, 4u);
+    cb.draw();
+    cb.colorFill(2u, /*partial=*/true);
+    cb.seal();
+
+    CrossChunkOracleOps ops;
+    DirectEncodeState st;
+    ChunkPassDag dag;
+    require(dag.build(
+                std::span<const std::byte>(cb.chunk.slab.data(), cb.chunk.slab.size()),
+                cb.chunk.handles, cb.chunk.recordCount, st, true, false, 0u, false,
+                [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
+                [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
+                [&](core::Handle, core::Handle, std::uint32_t) { return 0u; },
+                [&](const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t fl,
+                    const D9CViewport& vp, const D9CRect& sc,
+                    bool se) { return ops.resolveAttachmentClearFacts(rts, ds, fl, vp, sc, se); }),
+            "partial ColorFill DAG build");
+    const PassDagHints* hints = dag.findHintsForDrawRecord(1u);
+    require(hints && hints->valid, "partial ColorFill hints valid");
+    require(hints->colorDiscardMask == 0u, "partial ColorFill must preserve prior color store");
+  }
+  // 3. Fullscreen StretchRect (src=RT0, dst=RT1, !hasDstRect) kills RT1 store while keeping RT0 live.
+  {
+    ChunkBuilder cb(4u, 1u);
+    cb.bindTargets(2u, 4u);
+    cb.draw();
+    cb.stretchRect(0u, 2u, /*partialDst=*/false);
+    cb.seal();
+
+    CrossChunkOracleOps ops;
+    DirectEncodeState st;
+    ChunkPassDag dag;
+    require(dag.build(
+                std::span<const std::byte>(cb.chunk.slab.data(), cb.chunk.slab.size()),
+                cb.chunk.handles, cb.chunk.recordCount, st, true, false, 0u, false,
+                [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
+                [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
+                [&](core::Handle, core::Handle, std::uint32_t) { return 0u; },
+                [&](const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t fl,
+                    const D9CViewport& vp, const D9CRect& sc,
+                    bool se) { return ops.resolveAttachmentClearFacts(rts, ds, fl, vp, sc, se); }),
+            "full StretchRect DAG build");
+    const PassDagHints* hints = dag.findHintsForDrawRecord(1u);
+    require(hints && hints->valid, "full StretchRect hints valid");
+    require((hints->colorDiscardMask & 1u) != 0u,
+            "fullscreen StretchRect from disjoint src must kill prior dst color store");
+  }
+  // 4. Self-copy StretchRect (src=RT1, dst=RT1) MUST preserve RT1!
+  {
+    ChunkBuilder cb(4u, 1u);
+    cb.bindTargets(2u, 4u);
+    cb.draw();
+    cb.stretchRect(2u, 2u, /*partialDst=*/false);
+    cb.seal();
+
+    CrossChunkOracleOps ops;
+    DirectEncodeState st;
+    ChunkPassDag dag;
+    require(dag.build(
+                std::span<const std::byte>(cb.chunk.slab.data(), cb.chunk.slab.size()),
+                cb.chunk.handles, cb.chunk.recordCount, st, true, false, 0u, false,
+                [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
+                [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
+                [&](core::Handle, core::Handle, std::uint32_t) { return 0u; },
+                [&](const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t fl,
+                    const D9CViewport& vp, const D9CRect& sc,
+                    bool se) { return ops.resolveAttachmentClearFacts(rts, ds, fl, vp, sc, se); }),
+            "self-copy StretchRect DAG build");
+    const PassDagHints* hints = dag.findHintsForDrawRecord(1u);
+    require(hints && hints->valid, "self-copy StretchRect hints valid");
+    require(hints->colorDiscardMask == 0u, "self-copy StretchRect must preserve prior color store");
+  }
+}
+
 }  // namespace
 
 int main() {
   testReadOnlyTextureStorm();
   testQueryTransparency();
   testCrossChunkAndPresentBackwardLiveness();
+  testSurfaceOpFullOverwriteKillsPriorColorStore();
   testRandomizedCrossChunkDifferentialOracle();
   std::printf("cross_chunk_render_graph_prop_spec: all properties passed\n");
   return 0;

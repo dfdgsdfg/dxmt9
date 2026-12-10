@@ -56,6 +56,8 @@ public:
     std::uint64_t autoDsHandle = 0u;
     std::uint64_t surfSrcOwningTex = 0u;
     std::uint64_t surfDstOwningTex = 0u;
+    std::uint64_t surfDstHandle = 0u;
+    bool surfDstFullOverwrite = false;
     bool presentSourceIsMsaa = false;
     bool discardDepthStencilOnPresent = false;
     bool discardBackbufferOnPresent = true;
@@ -730,8 +732,14 @@ public:
             const core::Handle h = curHandles[idx].handle;
             return h ? resolveSampledTexOwningId(h) : 0u;
           };
+          auto resolveSurfaceHandle = [&](std::uint32_t idx) noexcept -> std::uint64_t {
+            if (idx == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX || idx >= curHandles.size()) return 0u;
+            return curHandles[idx].handle.value;
+          };
           std::uint64_t srcId = 0u;
           std::uint64_t dstId = 0u;
+          std::uint64_t dstHandle = 0u;
+          bool dstFullOverwrite = false;
           bool decoded = false;
           if (rec.type == D9C_COMMAND_RECORD_STRETCH_RECT &&
               payload.size() >= sizeof(D9CCommandChunkWireStretchRect)) {
@@ -739,12 +747,16 @@ public:
             std::memcpy(&w, payload.data(), sizeof(w));
             srcId = resolveSurfaceIdx(w.srcHandleIndex);
             dstId = resolveSurfaceIdx(w.dstHandleIndex);
+            dstHandle = resolveSurfaceHandle(w.dstHandleIndex);
+            dstFullOverwrite = (!w.hasDstRect && dstHandle != 0u && srcId != dstId);
             decoded = (srcId != 0u || dstId != 0u);
           } else if (rec.type == D9C_COMMAND_RECORD_COLOR_FILL &&
                      payload.size() >= sizeof(D9CCommandChunkWireColorFill)) {
             D9CCommandChunkWireColorFill w{};
             std::memcpy(&w, payload.data(), sizeof(w));
             dstId = resolveSurfaceIdx(w.surfaceHandleIndex);
+            dstHandle = resolveSurfaceHandle(w.surfaceHandleIndex);
+            dstFullOverwrite = (!w.hasRect && dstHandle != 0u);
             decoded = (dstId != 0u);
           } else if (rec.type == D9C_COMMAND_RECORD_UPDATE_SURFACE &&
                      payload.size() >= sizeof(D9CCommandChunkWireUpdateSurface)) {
@@ -780,6 +792,8 @@ public:
             surfEv.kind = EventKind::SurfaceOp;
             surfEv.surfSrcOwningTex = srcId;
             surfEv.surfDstOwningTex = dstId;
+            surfEv.surfDstHandle = dstHandle;
+            surfEv.surfDstFullOverwrite = dstFullOverwrite;
             surfEv.isLookahead = inLookahead;
             if (pushEvent(surfEv) == kInvalidIndex) return false;
             emittedTargetedSurfaceOp = true;
@@ -918,11 +932,13 @@ private:
         continue;
       }
       if (ev.kind == EventKind::SurfaceOp) {
+        if (ev.surfDstFullOverwrite && ev.surfDstHandle != 0u) {
+          clearLiveByHandle(ev.surfDstHandle, 1u);
+        } else if (ev.surfDstOwningTex != 0u) {
+          setLiveByOwningId(ev.surfDstOwningTex, 0x7u);
+        }
         if (ev.surfSrcOwningTex != 0u) {
           setLiveByOwningId(ev.surfSrcOwningTex, 0x7u);
-        }
-        if (ev.surfDstOwningTex != 0u) {
-          setLiveByOwningId(ev.surfDstOwningTex, 0x7u);
         }
         continue;
       }

@@ -46,6 +46,7 @@ public:
   bool commitOrphanActiveCommandBuffer();
   bool hasDeferredTail() const noexcept { return deferredTailSeq_ != 0; }
   bool hasActiveCommandBuffer() const noexcept { return activeMetal4_.valid(); }
+  bool hasActiveComputeEncoder() const noexcept { return activeMetal4ComputeEncoder_ != nullptr; }
   bool encodeInlineTextureUpload(core::TextureHandle handle, std::uint32_t level,
                                  std::uint32_t width, std::uint32_t height, std::uint32_t depth,
                                  std::uint32_t pitch, std::uint32_t slicePitch,

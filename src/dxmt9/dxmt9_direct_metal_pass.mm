@@ -345,10 +345,17 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
     const WMTPixelFormat dsFmt = static_cast<WMTPixelFormat>([probedDsTex pixelFormat]);
     const bool match = clear && clear->depthStencil == ds;
     const bool deferStore = hints.deferDsStore;
-    if (convert::formatHasDepthAspect(s->desc.format)) {
+    const bool hasDepthAspect = convert::formatHasDepthAspect(s->desc.format);
+    const bool hasStencilAspect = convert::formatHasStencilAspect(s->desc.format);
+    const bool candidateClearDepth = match && (clear->aspects & 2u);
+    const bool candidateClearStencil = match && (clear->aspects & 4u);
+    const bool omitDepth = hasDepthAspect && hints.valid && !hints.passUsesDepth &&
+                           !candidateClearDepth &&
+                           (hasStencilAspect && (hints.passUsesStencil || candidateClearStencil));
+    if (hasDepthAspect && !omitDepth) {
       dsHasDepth = true;
       depthFormat = dsFmt;
-      dsClearDepth = match && (clear->aspects & 2u);
+      dsClearDepth = candidateClearDepth;
       depthEagerDiscard = ((hints.dsDiscardMask & 2u) != 0u);
       depthStorePending = deferStore && !depthEagerDiscard;
       depthLoad = dsClearDepth ? MTLLoadActionClear
@@ -358,8 +365,7 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
                        ? MTLStoreActionUnknown
                        : (depthEagerDiscard ? MTLStoreActionDontCare : MTLStoreActionStore);
     }
-    if (convert::formatHasStencilAspect(s->desc.format)) {
-      const bool candidateClearStencil = match && (clear->aspects & 4u);
+    if (hasStencilAspect) {
       const bool omitStencil =
           hints.valid && !hints.passUsesStencil && !candidateClearStencil && dsHasDepth;
       if (!omitStencil) {
