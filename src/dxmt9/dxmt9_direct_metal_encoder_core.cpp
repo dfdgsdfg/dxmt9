@@ -430,7 +430,62 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
       }
     } else {
       const bool boundary = state_.passOpen || state_.pendingClear.aspects;
-      close();
+      std::uint8_t closeDsDiscard = 0u;
+      std::uint8_t closeColorDiscard = 0u;
+      if (state_.passOpen) {
+        if (kind == DirectWireOpcodeClass::Present) {
+          if (state_.discardDepthStencilOnPresent && state_.openDs &&
+              state_.openDs == state_.autoDepthStencilHandle) {
+            closeDsDiscard |= (2u | 4u);
+          }
+          if (state_.discardBackbufferOnPresent &&
+              payload.size() >= sizeof(D9CCommandChunkWirePresent)) {
+            const auto wirePresent = load<D9CCommandChunkWirePresent>(payload.data());
+            if (wirePresent.sourceHandleIndex != D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX &&
+                wirePresent.sourceHandleIndex < chunk.handles.size()) {
+              const core::Handle srcH = chunk.handles[wirePresent.sourceHandleIndex].handle;
+              if (srcH && ops.resolveSurfaceIsMsaa(srcH)) {
+                for (std::size_t rtIdx = 0u; rtIdx < state_.openRts.size(); ++rtIdx) {
+                  if (state_.openRts[rtIdx] == srcH) {
+                    closeColorDiscard |= static_cast<std::uint8_t>(1u << rtIdx);
+                  }
+                }
+              }
+            }
+          }
+        } else if (kind == DirectWireOpcodeClass::SurfaceOp) {
+          core::Handle fullOverwriteDst{};
+          core::Handle srcRead{};
+          if (record.type == D9C_COMMAND_RECORD_COLOR_FILL &&
+              payload.size() >= sizeof(D9CCommandChunkWireColorFill)) {
+            const auto w = load<D9CCommandChunkWireColorFill>(payload.data());
+            if (!w.hasRect && w.surfaceHandleIndex != D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX &&
+                w.surfaceHandleIndex < chunk.handles.size()) {
+              fullOverwriteDst = chunk.handles[w.surfaceHandleIndex].handle;
+            }
+          } else if (record.type == D9C_COMMAND_RECORD_STRETCH_RECT &&
+                     payload.size() >= sizeof(D9CCommandChunkWireStretchRect)) {
+            const auto w = load<D9CCommandChunkWireStretchRect>(payload.data());
+            if (!w.hasDstRect && w.dstHandleIndex != D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX &&
+                w.dstHandleIndex < chunk.handles.size()) {
+              fullOverwriteDst = chunk.handles[w.dstHandleIndex].handle;
+              if (w.srcHandleIndex != D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX &&
+                  w.srcHandleIndex < chunk.handles.size()) {
+                srcRead = chunk.handles[w.srcHandleIndex].handle;
+              }
+            }
+          }
+          if (fullOverwriteDst && (!srcRead || ops.resolveOwningTextureId(srcRead) !=
+                                                   ops.resolveOwningTextureId(fullOverwriteDst))) {
+            for (std::size_t rtIdx = 0u; rtIdx < state_.openRts.size(); ++rtIdx) {
+              if (state_.openRts[rtIdx] == fullOverwriteDst) {
+                closeColorDiscard |= static_cast<std::uint8_t>(1u << rtIdx);
+              }
+            }
+          }
+        }
+      }
+      close(closeDsDiscard, closeColorDiscard);
       if (!flushClear()) return fail();
       if (!split(more, boundary)) return fail();
       bool ok = false;

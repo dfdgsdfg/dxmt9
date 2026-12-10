@@ -281,12 +281,9 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
     }
     return true;
   }
-  if (stagedPresentPending_ && activeMetal4_.valid() &&
-      (activeCbHasEncodedWork_ || activeCbNeedsIntraFenceWait_)) {
-    if (!commitSubCommandBuffer(false, seq, false, 0)) {
-      return false;
-    }
-  }
+  // Coalesce Present directly into the active frame Metal 4 CB so each frame
+  // submits 1 CB instead of splitting Scene + Present across 2 CBs and an extra
+  // MTLEvent round-trip.
   if (!ensureActiveCommandBuffer()) return logDirectWireFailure(seq);
   Presenter::Metal4PresentOutput presentOut{};
   if (stagedPresentPending_) {
@@ -306,6 +303,17 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
     encodePresentMetal4(activeMetal4_, m4, queue_.pool(), queue_.lookupPresenter(desc.presentId),
                         queue_.takeDrawableToken(desc.presentId), desc, desc.sourceSurface, seq,
                         activeCbNeedsIntraFenceWait_, uploadBytes, presentOut);
+    if (desc.sourceSurface) {
+      const std::uint64_t presentSrcOwningId = resolveOwningTextureId(desc.sourceSurface);
+      if (presentSrcOwningId != 0u) {
+        if (presentOut.usedBlit) {
+          cbHazardTracker_.recordBlit(presentSrcOwningId, 0u);
+        } else {
+          cbHazardTracker_.recordRenderPass(
+              {}, std::span<const std::uint64_t>(&presentSrcOwningId, 1u), false, false);
+        }
+      }
+    }
     bindingShadow_.invalidateAuxFsSlot0(true);
     if (perf::enabled() && perf::frameSamplingEnabled()) {
       static thread_local const MetalDirectBackendOps* lastOps = nullptr;

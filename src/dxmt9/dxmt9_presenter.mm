@@ -781,6 +781,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
               destinationOrigin:MTLOriginMake(0, 0, 0)];
           [comp endEncoding];
           encodedPrimary = true;
+          outPresent.usedBlit = true;
         }
       }
 

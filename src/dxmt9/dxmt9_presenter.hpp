@@ -267,6 +267,7 @@ public:
   struct Metal4PresentOutput {
     WMT::Reference<WMT::MetalDrawable> drawable{};
     double minPresentDuration = 0.0;
+    bool usedBlit = false;
   };
 
   using UploadBytesFn = std::function<std::uint64_t(const void* data, std::size_t bytes)>;
