@@ -1,0 +1,7 @@
+build/
+build-*/
+*.generated.h
+*.generated.hpp
+*.generated.c
+*.generated.cpp
+*.inc.hpp

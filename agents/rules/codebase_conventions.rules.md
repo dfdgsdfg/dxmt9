@@ -36,9 +36,12 @@ conventions, not feature requirements; durable behavior belongs in `specs/`.
 - The current baseline uses `warning_level=2`, effectively `-Wall -Wextra` on the
   native build. Warnings should be treated as real review issues even though
   `werror` is not enabled by default.
-- There is currently no repository `.clang-format`, `.clang-tidy`, or
-  `.editorconfig`. Until those are added, do not mass-format files. Match the
-  local file style and keep edits scoped to the changed lines.
+- `.editorconfig`, `.clang-format` (diff-only via `git clang-format --diff` or
+  `mise run lint:format-diff`), `.clang-format-ignore`, and
+  `scripts/check/audit_code_style.py` (`dxmt9-code-style-audit` /
+  `mise run lint:style`) are configured. `.clang-tidy` is not yet configured.
+  Do not mass-format existing files; keep formatting edits scoped to changed
+  lines.
 - Run focused tests through Meson. For docs/rules only, `git diff --check` is
   enough unless the change affects generated tooling.
 

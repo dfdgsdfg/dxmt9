@@ -9,3 +9,11 @@ run = "uv sync --locked --managed-python"
 description = "Verify the pinned Python/uv environment contract"
 depends = ["python:sync"]
 run = "uv lock --check && scripts/run_python.sh scripts/check/audit_python_environment.py"
+
+[tasks."lint:style"]
+description = "Run baseline C/C++/ObjC++ style and boundary hygiene audit"
+run = "scripts/run_python.sh scripts/check/audit_code_style.py"
+
+[tasks."lint:format-diff"]
+description = "Check formatting of modified C/C++/ObjC++ lines against .clang-format"
+run = "git clang-format --diff -- include src"

@@ -39,6 +39,10 @@ Validation and audit scripts. Entries are wired into Meson tests under
   the `Counters` struct that are never referenced from `kCounterTable`,
   preventing silent-miss regressions in `[dxmt9-perf]` output (test
   `dxmt9-perf-counter-table-audit`).
+- `audit_code_style.py` — checks baseline C/C++/ObjC++ style and boundary
+  hygiene (no CRLF/trailing whitespace, no new tabs, `#pragma once`, no PE-side
+  Apple/Metal includes, no unix-side `WMTMemoryPointer` dereferences; test
+  `dxmt9-code-style-audit`).
 - `audit_perf_docs_sources.py` — checks changed `docs/perfomance` leaves and
   current `accepted-verdict` leaves (including on a clean tree). It parses the
   supported semicolon/comma source syntax and simple `{a,b}` expansion, then

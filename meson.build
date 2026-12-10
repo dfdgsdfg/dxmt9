@@ -12,6 +12,11 @@ project(
   ],
 )
 
+add_project_arguments(
+  meson.get_compiler('c').get_supported_arguments(['-Wstrict-prototypes']),
+  language: 'c',
+)
+
 dxmt9_inc = include_directories('include')
 bridge_gen_inc = include_directories('.')
 
