@@ -172,8 +172,9 @@ public:
   using CommitCompletionFn = std::function<void(bool ok, double gpuStart, double gpuEnd)>;
 
   /// Commits `rec` onto the single `MTL4CommandQueue`. Thread-safe (serialized
-  /// via `commitMutex_`), with zero cross-CB `MTLEvent` waits: intra-queue
-  /// stage hazards are handled by `barrierAfterQueueStages:` in encoders.
+  /// via `commitMutex_`): orders consecutive CBs via `completionEvent_`
+  /// (`waitForEvent:seq-1` / `signalEvent:seq`) while intra-CB multi-pass
+  /// hazards use `barrierAfterQueueStages:` in encoders.
   std::uint64_t commitCommandBuffer(Metal4ActiveRecording& rec, obj_handle_t drawable,
                                     double minPresentDuration, CommitCompletionFn onComplete,
                                     obj_handle_t extraSignalEvent = NULL_OBJECT_HANDLE,

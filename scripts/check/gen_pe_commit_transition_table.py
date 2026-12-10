@@ -11,7 +11,7 @@ import re
 ENUM_RE = re.compile(r"enum class (RecorderCommit(?:Phase|Event|Action))[^\{]*\{(?P<body>.*?)\};", re.S)
 CASE_RE = re.compile(
     r"case RecorderCommitPhase::(?P<phase>\w+):(?P<body>.*?)"
-    r"(?=\n  case RecorderCommitPhase::|\n  \}\n)",
+    r"(?=\n[ \t]+case RecorderCommitPhase::|\Z)",
     re.S,
 )
 EVENT_RE = re.compile(r"facts\.event == RecorderCommitEvent::(\w+)")

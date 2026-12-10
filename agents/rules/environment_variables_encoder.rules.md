@@ -41,4 +41,4 @@ probe-class → flag → `docs/perfomance/` mapping.
 | `DXMT9_VSYNC_OFF_FRAME_LATENCY` | Overrides the effective present-ordinal frame latency (`1..3`) used when `D3DPRESENT_INTERVAL_IMMEDIATE` is active and max frame latency is still at `core::kDefaultFrameLatency` | `3` |
 | `DXMT9_MAX_CHUNKS_PER_CB` | Maximum number of DirectWire command chunks coalesced into one deferred Metal command buffer before flushing (`>= 1`) | `64` |
 | `DXMT9_MAX_PASSES_PER_CB` | Maximum number of opened Metal render passes coalesced into one deferred Metal command buffer before flushing (`>= 1`) | `64` |
-| `DXMT9_DEFERRED_CB_TIMEOUT_MS` | Idle timeout in milliseconds before flushing an open deferred Metal command buffer when the DirectWire encode queue is empty (`>= 1`) | `3` |
+| `DXMT9_DEFERRED_CB_TIMEOUT_MS` | Idle timeout in milliseconds before flushing an open deferred Metal command buffer when the DirectWire encode queue is empty (`>= 1`) | `10` |

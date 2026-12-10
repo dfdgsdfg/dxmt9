@@ -16,7 +16,7 @@ VARIABLES
   activeCbOpen,     \* BOOLEAN
   activeAlloc,      \* 0 or a \in Allocators
   drawableState,    \* "Idle" | "Acquired" | "Waited" | "Committed" | "Signaled" | "Presented"
-  crossEventSignal, \* 0..MaxSeq (shared MTLEvent across Metal3 / Metal4 queues)
+  crossEventSignal, \* 0..MaxSeq (shared MTLSharedEvent on single MTL4CommandQueue)
   consumerWaitedVal,\* 0..MaxSeq
   allocatorFault,   \* BOOLEAN
   drawableFault,    \* BOOLEAN
