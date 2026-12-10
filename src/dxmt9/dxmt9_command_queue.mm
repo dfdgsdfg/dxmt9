@@ -61,6 +61,9 @@ CommandQueue::CommandQueue(WMT::Device device, core::BackendLimits limits)
   pool_.setSupportsApple3([mtlDev supportsFamily:MTLGPUFamilyApple3] != NO);
   pool_.setResidencySet(&residencySet_);
   pool_.heapManager().init(device_, pool_.hasUnifiedMemory_, queueView_, &residencySet_);
+  if (metal4::metal4Requested() && residencySet_.active()) {
+    metal4_ = metal4::Metal4Context::create(device_, &residencySet_);
+  }
   initializer_ = std::make_unique<resources::Initializer>(*this, pool_, device_);
   directEncodeThread_ = std::thread([this] { runDirectWireEncodeLoop(); });
 }
@@ -70,8 +73,12 @@ CommandQueue::~CommandQueue() {
   directEncodeQueue_.requestShutdown();
   if (directEncodeThread_.joinable()) directEncodeThread_.join();
   initializer_.reset();
+  if (metal4_) {
+    metal4_->waitUntilIdle();
+  }
   transientArena_.purgeAll();
   pool_.purgeAll();
+  metal4_.reset();
   residencySet_.shutdown();
 }
 CommandQueue::TransientBufferReservation CommandQueue::reserveTransientBuffer(
@@ -325,6 +332,26 @@ void CommandQueue::commitCommandBufferWithCrossCbSignal(WMT::CommandBuffer cb) {
                        value:signalValue];
   }
   [mtlCb commit];
+}
+
+std::uint64_t CommandQueue::commitMetal4WithCrossCbSync(
+    metal4::Metal4ActiveRecording& rec,
+    obj_handle_t initEvent,
+    std::uint64_t initValue,
+    obj_handle_t drawable,
+    double minPresentDuration,
+    metal4::Metal4Context::CommitCompletionFn onComplete) {
+  if (!metal4_) {
+    return 0;
+  }
+  std::lock_guard lock(crossCbMutex_);
+  const obj_handle_t crossEvent =
+      crossCbEvent_ ? crossCbEvent_.handle : NULL_OBJECT_HANDLE;
+  const std::uint64_t waitVal = crossCbSignalValue_;
+  const std::uint64_t signalVal = crossEvent ? ++crossCbSignalValue_ : 0u;
+  return metal4_->commitCommandBuffer(
+      rec, crossEvent, waitVal, initEvent, initValue, crossEvent, signalVal,
+      drawable, minPresentDuration, std::move(onComplete));
 }
 
 

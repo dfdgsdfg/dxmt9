@@ -1,0 +1,626 @@
+#include "device_c_direct_queue.hpp"
+#import <Metal/Metal.h>
+
+#include "device_c_chunk_validate.hpp"
+#include "device_c_common.hpp"
+#include "device_c_direct_wire_ingress.hpp"
+#include "dxmt9_command_queue.hpp"
+#include "dxmt9_device.hpp"
+#include "dxmt9_direct_metal_backend_internal.hpp"
+#include "dxmt9_metal4_backend.hpp"
+#include "dxmt9_metal_direct.hpp"
+#include "dxmt9_presenter.hpp"
+#include "dxmt9_resource_pool.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <random>
+#include <source_location>
+#include <span>
+#include <vector>
+
+namespace {
+
+using namespace dxmt9;
+using namespace dxmt9::direct_wire;
+
+constexpr unsigned kSize = 16;
+constexpr unsigned kNull = D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX;
+constexpr std::uint32_t kD3DFmtA8R8G8B8 = 21u;
+
+void check(bool cond, const char* msg,
+           std::source_location where = std::source_location::current()) {
+  if (!cond) {
+    std::fprintf(stderr, "FAIL %s:%u: %s\n", where.file_name(), where.line(), msg);
+    std::abort();
+  }
+}
+
+D9CWireHandle address(const void* p) {
+  const auto value = reinterpret_cast<std::uintptr_t>(p);
+  return {static_cast<unsigned>(value), static_cast<unsigned>(value >> 32)};
+}
+
+template <typename T>
+void append(std::vector<std::byte>& bytes, const T& value) {
+  const auto old = bytes.size();
+  bytes.resize(old + sizeof(value));
+  std::memcpy(bytes.data() + old, &value, sizeof(value));
+}
+
+struct Section {
+  unsigned short kind;
+  unsigned short elementSize;
+  unsigned count;
+  std::vector<std::byte> bytes;
+};
+
+template <typename T>
+Section section(unsigned short kind, const T& value) {
+  Section result{kind, sizeof(T), 1, {}};
+  append(result.bytes, value);
+  return result;
+}
+
+template <typename T, std::size_t N>
+Section arraySection(unsigned short kind, const std::array<T, N>& value) {
+  Section result{kind, sizeof(T), N, {}};
+  append(result.bytes, value);
+  return result;
+}
+
+std::vector<std::byte> makeStateBlob(D9CCommandChunkWireDrawHeader header,
+                                     std::vector<Section> sections) {
+  std::sort(sections.begin(), sections.end(),
+            [](const Section& a, const Section& b) { return a.kind < b.kind; });
+  header.sectionCount = sections.size();
+  header.sectionTableOffset = sizeof(header);
+  header.sectionPayloadOffset =
+      sizeof(header) + sections.size() * sizeof(D9CCommandChunkWireSectionDesc);
+  std::vector<std::byte> result(header.sectionPayloadOffset);
+  std::memcpy(result.data(), &header, sizeof(header));
+  for (std::size_t i = 0; i < sections.size(); ++i) {
+    const auto& s = sections[i];
+    result.resize((result.size() + 3) & ~std::size_t{3});
+    const D9CCommandChunkWireSectionDesc desc{
+        s.kind, s.elementSize, s.count,
+        static_cast<unsigned>(result.size()),
+        static_cast<unsigned>(s.bytes.size())};
+    std::memcpy(result.data() + sizeof(header) + i * sizeof(desc), &desc, sizeof(desc));
+    result.insert(result.end(), s.bytes.begin(), s.bytes.end());
+  }
+  return result;
+}
+
+struct Wire {
+  std::vector<D9CCommandChunkWireRecordHeader> records;
+  std::vector<D9CCommandChunkWireHandleEntry> handles;
+  std::vector<std::byte> payload;
+
+  unsigned handle(const D9CWireObjectIdentity& id) {
+    handles.push_back({id.kind, id.generation, id.objectId});
+    return static_cast<unsigned>(handles.size() - 1);
+  }
+  void record(unsigned type, const std::vector<std::byte>& bytes) {
+    payload.resize((payload.size() + 3) & ~std::size_t{3});
+    const unsigned first =
+        records.empty() ? 0 : records.back().firstHandle + records.back().handleCount;
+    records.push_back({type, 0, static_cast<unsigned>(payload.size()),
+                       static_cast<unsigned>(bytes.size()), first,
+                       static_cast<unsigned>(handles.size()) - first, 0, 0});
+    payload.insert(payload.end(), bytes.begin(), bytes.end());
+  }
+  template <typename T>
+  void record(unsigned type, const T& value) {
+    std::vector<std::byte> bytes;
+    append(bytes, value);
+    record(type, bytes);
+  }
+  D9CCommandChunkWireHeader header() const {
+    return {2, 48, 32, 16, 48,
+            static_cast<unsigned>(records.size()),
+            static_cast<unsigned>(48 + records.size() * sizeof(records[0])),
+            static_cast<unsigned>(handles.size()),
+            static_cast<unsigned>(48 + records.size() * sizeof(records[0]) +
+                                  handles.size() * sizeof(handles[0])),
+            static_cast<unsigned>(payload.size()), 0, 0};
+  }
+  std::vector<std::byte> blob() const {
+    const auto h = header();
+    std::vector<std::byte> bytes;
+    append(bytes, h);
+    for (const auto& r : records) append(bytes, r);
+    for (const auto& entry : handles) append(bytes, entry);
+    bytes.insert(bytes.end(), payload.begin(), payload.end());
+    return bytes;
+  }
+};
+
+struct TexturedVertex {
+  float x, y, z, rhw;
+  std::uint32_t color;
+  float u, v;
+};
+
+struct Fixture {
+  D9CFactory* factory = nullptr;
+  D9CDevice* device = nullptr;
+  D9CSurface* target = nullptr;
+  D9CSurface* copyDst = nullptr;
+  D9CSurface* depth = nullptr;
+  D9CBuffer* vb = nullptr;
+  D9CBuffer* ib16 = nullptr;
+  D9CTexture* tex = nullptr;
+
+  explicit Fixture(bool enableMetal4) {
+    setenv("DXMT9_METAL4", enableMetal4 ? "1" : "0", 1);
+    factory = dxmt9c_factory_create();
+    check(factory != nullptr, "factory");
+    const D9CPresentParams params{
+        .backBufferWidth = kSize,
+        .backBufferHeight = kSize,
+        .backBufferFormat = kD3DFmtA8R8G8B8,
+        .backBufferCount = 1,
+        .swapEffect = 1,
+        .windowed = 1,
+        .enableAutoDepthStencil = 1,
+        .autoDepthStencilFormat = 75,
+        .flags = 0x2u,
+        .presentationInterval = 0x80000000u,
+    };
+    device = dxmt9c_factory_create_device(factory, 0, &params, 0, nullptr);
+    check(device && device->directWireEnabled, "device with DirectWire");
+    D9CCommandChunkNegotiation negotiation{};
+    negotiation.peSupportedVersions = D9C_COMMAND_CHUNK_CAP_CURRENT;
+    negotiation.pePreferredVersion = 2;
+    negotiation.peSupportedTransports = 3;
+    negotiation.pePreferredTransport = D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1;
+    check(dxmt9c_device_negotiate_command_chunk(device, &negotiation) == 0,
+          "negotiate chunk");
+    target = dxmt9c_device_get_render_target(device, 0);
+    copyDst = dxmt9c_device_create_render_target(device, kSize, kSize, kD3DFmtA8R8G8B8,
+                                                 0, 0, 0, nullptr);
+    depth = dxmt9c_device_create_depth_stencil(device, kSize, kSize, 75, 0, 0, 0, nullptr);
+    // D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1 = 0x04 | 0x40 | 0x100 = 0x144
+    vb = dxmt9c_device_create_vertex_buffer(device, 8 * sizeof(TexturedVertex), 0, 0x144, 0);
+    ib16 = dxmt9c_device_create_index_buffer(device, 24, 0, 101, 0);
+    tex = dxmt9c_device_create_texture(device, 4, 4, 1, 0, kD3DFmtA8R8G8B8, 1);
+    check(target && copyDst && depth && vb && ib16 && tex, "fixture objects");
+  }
+
+  Device* upper() { return device->dev().upperDevice().get(); }
+
+  template <typename T>
+  static void upload(D9CBuffer* b, const T& data) {
+    void* p = nullptr;
+    check(dxmt9c_buffer_lock(b, 0, sizeof(data), &p, 0) == 0 && p, "buffer lock");
+    std::memcpy(p, &data, sizeof(data));
+    check(dxmt9c_buffer_unlock(b) == 0, "buffer unlock");
+  }
+
+  void uploadTexture(std::uint32_t bgraPixel) {
+    D9CLockedRect locked{};
+    check(dxmt9c_texture_lock_rect(tex, 0, &locked, nullptr, 0) == 0 && locked.bits,
+          "texture lock");
+    for (unsigned y = 0; y < 4; ++y) {
+      auto* row = reinterpret_cast<std::uint32_t*>(
+          static_cast<std::uint8_t*>(locked.bits) + y * locked.pitch);
+      for (unsigned x = 0; x < 4; ++x) {
+        row[x] = bgraPixel;
+      }
+    }
+    check(dxmt9c_texture_unlock_rect(tex, 0) == 0, "texture unlock");
+  }
+
+  void submit(const Wire& wire) {
+    const auto bytes = wire.blob();
+    const auto valid = d3d9::validateCommandChunk(bytes,
+        {D9C_COMMAND_CHUNK_VERSION, static_cast<unsigned>(wire.records.size()),
+         static_cast<unsigned>(wire.handles.size()), {}});
+    if (!valid.valid()) {
+      std::fprintf(stderr, "validation=%u record=%u section=%u\n",
+                   unsigned(valid.status), valid.failedRecordIndex, valid.failedSectionIndex);
+      std::abort();
+    }
+    D9CCommandChunk chunk{};
+    chunk.version = D9C_COMMAND_CHUNK_VERSION;
+    chunk.recordCount = static_cast<std::uint32_t>(wire.records.size());
+    chunk.handleCount = static_cast<std::uint32_t>(wire.handles.size());
+    chunk.recordBytes = static_cast<std::uint32_t>(bytes.size());
+    chunk.records = address(bytes.data());
+    check(dxmt9c_device_commit_chunk(device, &chunk) == 0, "commit chunk");
+    check(d3d9::drainDirectQueue(device, "wave6-prop-spec"), "FIFO drain");
+    upper()->flush();
+  }
+
+  std::vector<std::uint8_t> readTarget(D9CSurface* surf) {
+    core::ReadbackPixels result{};
+    check(upper()->readbackSurface({.source = surf->obj->handle()}, result),
+          "Metal readback");
+    check(result.pitch >= kSize * 4 && result.bytes.size() >= result.pitch * kSize,
+          "readback dimensions");
+    std::vector<std::uint8_t> out(kSize * kSize * 4);
+    for (unsigned y = 0; y < kSize; ++y) {
+      std::memcpy(out.data() + y * kSize * 4,
+                  result.bytes.data() + y * result.pitch, kSize * 4);
+    }
+    return out;
+  }
+
+  ~Fixture() {
+    dxmt9c_texture_release(tex);
+    dxmt9c_buffer_release(ib16);
+    dxmt9c_buffer_release(vb);
+    dxmt9c_surface_release(depth);
+    dxmt9c_surface_release(copyDst);
+    dxmt9c_surface_release(target);
+    dxmt9c_device_release(device);
+    dxmt9c_factory_release(factory);
+  }
+};
+
+// Suite 1: Randomized property test of Metal4AllocatorRingPolicy enforcing
+// Metal4CommandAllocatorAndSync.tla invariants across 256 seeds.
+void testSuite1AllocatorRingPolicyProperty() {
+  using Policy = metal4::Metal4AllocatorRingPolicy;
+  for (std::uint32_t seed = 1u; seed <= 256u; ++seed) {
+    std::mt19937 rng(seed);
+    const std::size_t initSlots = 1u + (rng() % 4u);
+    const std::size_t maxSlots = initSlots + (rng() % 6u);
+    Policy policy(initSlots, maxSlots);
+    std::uint64_t nextSeq = 1u;
+    std::uint64_t completedSeq = 0u;
+    std::optional<std::size_t> activeSlot;
+    std::vector<std::uint64_t> modelSlotSeq(maxSlots, 0u);
+    std::vector<Policy::SlotState> modelState(maxSlots, Policy::SlotState::Free);
+    std::size_t modelCount = initSlots;
+
+    for (unsigned step = 0; step < 220u; ++step) {
+      const unsigned op = rng() % 5u;
+      if (op <= 1u && !activeSlot) {
+        // Acquire allocator
+        bool needsReset = false;
+        bool grew = false;
+        const auto slot = policy.tryAcquire(completedSeq, needsReset, grew);
+        if (slot) {
+          check(*slot < policy.slotCount(), "acquired slot in bounds");
+          check(policy.slotCount() <= maxSlots, "slot count bounded by maxSlots");
+          check(policy.recordingCount() == 1u, "SingleRecordingPerAllocator");
+          if (grew) {
+            check(!needsReset, "freshly grown slot does not need reset");
+            check(*slot == modelCount, "growth appends at end");
+            ++modelCount;
+          } else if (needsReset) {
+            // TLA+ NoResetWhileInFlight invariant
+            check(modelState[*slot] == Policy::SlotState::InFlight,
+                  "reset only on previously InFlight slot");
+            check(modelSlotSeq[*slot] <= completedSeq,
+                  "NoResetWhileInFlight: lastSubmittedSeq <= completedSeq");
+          } else {
+            check(modelState[*slot] == Policy::SlotState::Free,
+                  "non-reset acquire must be Free");
+          }
+          modelState[*slot] = Policy::SlotState::Recording;
+          modelSlotSeq[*slot] = 0u;
+          activeSlot = *slot;
+        } else {
+          // Must have exhausted maxSlots with no completed slot available
+          check(policy.slotCount() == maxSlots, "nullopt only at maxSlots");
+          for (std::size_t i = 0; i < modelCount; ++i) {
+            check(modelState[i] == Policy::SlotState::InFlight,
+                  "all slots must be InFlight when full");
+            check(modelSlotSeq[i] > completedSeq,
+                  "no InFlight slot may already be completed when nullopt");
+          }
+          const std::uint64_t oldest = policy.oldestInFlightSeq();
+          check(oldest > completedSeq, "oldestInFlightSeq exceeds completedSeq");
+          completedSeq = oldest;
+        }
+      } else if (op == 2u && activeSlot) {
+        // Commit recording
+        const std::uint64_t seq = nextSeq++;
+        policy.markSubmitted(*activeSlot, seq);
+        modelState[*activeSlot] = Policy::SlotState::InFlight;
+        modelSlotSeq[*activeSlot] = seq;
+        activeSlot.reset();
+        check(policy.recordingCount() == 0u, "no recording after commit");
+      } else if (op == 3u && activeSlot) {
+        // Abort recording
+        policy.abortRecording(*activeSlot);
+        modelState[*activeSlot] = Policy::SlotState::Free;
+        modelSlotSeq[*activeSlot] = 0u;
+        activeSlot.reset();
+        check(policy.recordingCount() == 0u, "no recording after abort");
+      } else {
+        // Advance GPU completion waterline monotonically
+        const std::uint64_t maxSub = nextSeq - 1u;
+        if (completedSeq < maxSub) {
+          const std::uint64_t advance = 1u + (rng() % (maxSub - completedSeq));
+          completedSeq += advance;
+        }
+      }
+    }
+  }
+  std::printf("PASS: wave6-suite1-allocator-ring-policy (256 randomized seeds)\n");
+}
+
+std::vector<std::uint8_t> runRenderAndCopyScenario(Fixture& f) {
+  // Upload a textured fullscreen quad + green texture + red clear + blue quad modulate
+  f.uploadTexture(0xff20d060u); // A=ff R=20 G=d0 B=60
+  const std::array<TexturedVertex, 4> verts{{
+      {2.0f,  2.0f, 0.5f, 1.0f, 0xffffffffu, 0.0f, 0.0f},
+      {14.0f, 2.0f, 0.5f, 1.0f, 0xffffffffu, 1.0f, 0.0f},
+      {14.0f, 14.0f, 0.5f, 1.0f, 0xffffffffu, 1.0f, 1.0f},
+      {2.0f,  14.0f, 0.5f, 1.0f, 0xffffffffu, 0.0f, 1.0f},
+  }};
+  const std::array<std::uint16_t, 6> indices{0, 1, 2, 0, 2, 3};
+  Fixture::upload(f.vb, verts);
+  Fixture::upload(f.ib16, indices);
+
+  Wire w;
+  const unsigned rtIdx = w.handle(f.target->wireIdentity);
+  const unsigned dsIdx = w.handle(f.depth->wireIdentity);
+  const unsigned vbIdx = w.handle(f.vb->wireIdentity);
+  const unsigned ibIdx = w.handle(f.ib16->wireIdentity);
+  const unsigned texIdx = w.handle(f.tex->wireIdentity);
+
+  D9CCommandChunkWireDrawHeader stateHdr{};
+  const D9CCommandChunkWireRenderTargetBinding rtBind{0, 1, rtIdx, 0};
+  const D9CCommandChunkWireDepthStencilBinding dsBind{1, dsIdx};
+  const D9CCommandChunkWireStreamBinding streamBind{
+      0, 1, vbIdx, 0, sizeof(TexturedVertex), 0, 0};
+  const D9CCommandChunkWireTextureBinding texBind{0, 1, texIdx, 0};
+  const D9CCommandChunkWireVertexInput viBind{
+      1, D9C_COMMAND_CHUNK_VERTEX_INPUT_FVF, 0x144u, kNull};
+  const D9CCommandChunkWireIndexBinding ibBind{1, ibIdx};
+  const std::array<D9CCommandChunkWireRenderState, 3> renderStates{{
+      {22u /*RS_CULLMODE*/, 1u /*NONE*/},
+      {137u /*RS_LIGHTING*/, 0u},
+      {7u /*RS_ZENABLE*/, 0u},
+  }};
+  const std::array<D9CDrawPacketTextureStageState, 3> tssStates{{
+      {0u, 1u /*COLOROP*/, 4u /*MODULATE*/},
+      {0u, 2u /*COLORARG1*/, 2u /*TEXTURE*/},
+      {0u, 3u /*COLORARG2*/, 0u /*DIFFUSE*/},
+  }};
+  const std::array<D9CDrawPacketSamplerState, 2> sampStates{{
+      {0u, 5u /*MAGFILTER*/, 2u /*LINEAR*/},
+      {0u, 6u /*MINFILTER*/, 2u /*LINEAR*/},
+  }};
+  const D9CViewport vp{0, 0, kSize, kSize, 0.0f, 1.0f};
+  const D9CRect scissor{0, 0, static_cast<int>(kSize), static_cast<int>(kSize)};
+
+  const auto stateBlob = makeStateBlob(stateHdr, {
+      section(D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET, rtBind),
+      section(D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL, dsBind),
+      section(D9C_COMMAND_CHUNK_SECTION_STREAM, streamBind),
+      section(D9C_COMMAND_CHUNK_SECTION_TEXTURE, texBind),
+      section(D9C_COMMAND_CHUNK_SECTION_VERTEX_INPUT, viBind),
+      section(D9C_COMMAND_CHUNK_SECTION_INDEX_BUFFER, ibBind),
+      arraySection(D9C_COMMAND_CHUNK_SECTION_RENDER_STATE, renderStates),
+      arraySection(D9C_COMMAND_CHUNK_SECTION_TEXTURE_STAGE_STATE, tssStates),
+      arraySection(D9C_COMMAND_CHUNK_SECTION_SAMPLER_STATE, sampStates),
+      section(D9C_COMMAND_CHUNK_SECTION_VIEWPORT, vp),
+      section(D9C_COMMAND_CHUNK_SECTION_SCISSOR, scissor),
+  });
+  w.record(D9C_COMMAND_RECORD_APPLY_STATE, stateBlob);
+
+  // Clear to dark blue
+  const D9CCommandChunkWireClear clr{
+      1u, 0xff102080u, 1.0f, 0u, 0u, sizeof(D9CCommandChunkWireClear)};
+  w.record(D9C_COMMAND_RECORD_CLEAR, clr);
+
+  // Draw textured indexed quad
+  D9CCommandChunkWireDrawHeader drawHdr{};
+  drawHdr.primitiveType = 4u; // TRIANGLELIST
+  drawHdr.primitiveCount = 2u;
+  drawHdr.numVertices = 4u;
+  w.record(D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE, makeStateBlob(drawHdr, {}));
+
+  // Copy RT -> copyDst (exercises MTL4ComputeCommandEncoder copyFromTexture + barrier)
+  const unsigned srcCopyIdx = w.handle(f.target->wireIdentity);
+  const unsigned dstCopyIdx = w.handle(f.copyDst->wireIdentity);
+  D9CCommandChunkWireStretchRect stretch{};
+  stretch.srcHandleIndex = srcCopyIdx;
+  stretch.dstHandleIndex = dstCopyIdx;
+  stretch.filter = 1u;
+  w.record(D9C_COMMAND_RECORD_STRETCH_RECT, stretch);
+
+  f.submit(w);
+  return f.readTarget(f.copyDst);
+}
+
+// Suite 2: Live Metal 4 vs Metal 3 differential GPU oracle.
+void testSuite2Metal4VsMetal3Oracle() {
+  id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+  check(dev != nil, "Metal device");
+  const WMT::Device wmtDev{reinterpret_cast<obj_handle_t>(dev)};
+  const bool supported = metal4::metal4SupportedOnDevice(wmtDev);
+
+  if (!supported) {
+    Fixture fallback(true);
+    check(!fallback.upper()->queue().usesMetal4(),
+          "unsupported GPU must fall back cleanly to Metal 3");
+    std::printf("PASS: wave6-suite2-metal4-graceful-fallback (MTLGPUFamilyMetal4 unsupported on host)\n");
+    return;
+  }
+
+  std::vector<std::uint8_t> metal3Pixels;
+  {
+    Fixture f3(false);
+    check(!f3.upper()->queue().usesMetal4(), "DXMT9_METAL4=0 must select Metal 3");
+    metal3Pixels = runRenderAndCopyScenario(f3);
+  }
+  std::vector<std::uint8_t> metal4Pixels;
+  {
+    Fixture f4(true);
+    check(f4.upper()->queue().usesMetal4(), "DXMT9_METAL4=1 must activate Metal 4");
+    metal4Pixels = runRenderAndCopyScenario(f4);
+  }
+
+  check(metal3Pixels == metal4Pixels,
+        "Metal 4 render+texture+copy+readback must match Metal 3 bit-exact");
+
+  // Verify non-trivial content: border pixel (0,0) = clear color BGRA(80,20,10,ff),
+  // center pixel (8,8) = textured quad BGRA(60,d0,20,ff).
+  const auto px = [&](unsigned x, unsigned y) {
+    const std::size_t o = (y * kSize + x) * 4u;
+    return std::array<std::uint8_t, 4>{
+        metal4Pixels[o], metal4Pixels[o + 1], metal4Pixels[o + 2], metal4Pixels[o + 3]};
+  };
+  const auto border = px(0, 0);
+  const auto center = px(8, 8);
+  check(border[0] == 0x80 && border[1] == 0x20 && border[2] == 0x10 && border[3] == 0xff,
+        "border clear color matches");
+  check(center[0] == 0x60 && center[1] == 0xd0 && center[2] == 0x20 && center[3] == 0xff,
+        "center textured quad matches");
+  std::printf("PASS: wave6-suite2-metal4-vs-metal3-oracle (bit-exact RGBA match)\n");
+}
+
+// Suite 3: 20-CB sequential allocator recycling & cross-queue sync stress.
+void testSuite3AllocatorRecyclingStress() {
+  id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+  const WMT::Device wmtDev{reinterpret_cast<obj_handle_t>(dev)};
+  if (!metal4::metal4SupportedOnDevice(wmtDev)) {
+    std::printf("SKIP: wave6-suite3-allocator-recycling (Metal 4 unsupported)\n");
+    return;
+  }
+  Fixture f(true);
+  check(f.upper()->queue().usesMetal4(), "Metal 4 active for stress test");
+
+  for (unsigned i = 0; i < 20u; ++i) {
+    const std::uint8_t r = static_cast<std::uint8_t>((i * 11u + 17u) & 0xffu);
+    const std::uint8_t g = static_cast<std::uint8_t>((i * 23u + 41u) & 0xffu);
+    const std::uint8_t b = static_cast<std::uint8_t>((i * 37u + 73u) & 0xffu);
+    const std::uint32_t argb =
+        0xff000000u | (std::uint32_t(r) << 16) | (std::uint32_t(g) << 8) | b;
+
+    Wire w;
+    const unsigned rtIdx = w.handle(f.target->wireIdentity);
+    D9CCommandChunkWireDrawHeader hdr{};
+    const D9CCommandChunkWireRenderTargetBinding rtBind{0, 1, rtIdx, 0};
+    const D9CViewport vp{0, 0, kSize, kSize, 0.0f, 1.0f};
+    const D9CRect scissor{0, 0, static_cast<int>(kSize), static_cast<int>(kSize)};
+    w.record(D9C_COMMAND_RECORD_APPLY_STATE, makeStateBlob(hdr, {
+        section(D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET, rtBind),
+        section(D9C_COMMAND_CHUNK_SECTION_VIEWPORT, vp),
+        section(D9C_COMMAND_CHUNK_SECTION_SCISSOR, scissor),
+    }));
+    const D9CCommandChunkWireClear clr{
+        1u, argb, 1.0f, 0u, 0u, sizeof(D9CCommandChunkWireClear)};
+    w.record(D9C_COMMAND_RECORD_CLEAR, clr);
+    f.submit(w);
+
+    // Every 4th CB verify cross-queue readback exactness across allocator wraps
+    if ((i % 4u) == 3u) {
+      const auto pixels = f.readTarget(f.target);
+      check(pixels[0] == b && pixels[1] == g && pixels[2] == r && pixels[3] == 0xff,
+            "allocator recycle iteration readback matches exact clear color");
+    }
+  }
+  std::printf("PASS: wave6-suite3-allocator-recycling-stress (20 CBs across 4-slot ring)\n");
+}
+
+// Suite 4: Offscreen Present Metal 4 path verification.
+void testSuite4OffscreenPresentMetal4() {
+  id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+  const WMT::Device wmtDev{reinterpret_cast<obj_handle_t>(dev)};
+  if (!metal4::metal4SupportedOnDevice(wmtDev)) {
+    std::printf("SKIP: wave6-suite4-offscreen-present-metal4 (Metal 4 unsupported)\n");
+    return;
+  }
+
+  setenv("DXMT9_METAL4", "1", 1);
+  core::BackendLimits limits{};
+  CommandQueue queue(wmtDev, limits);
+  check(queue.started() && queue.usesMetal4(), "Metal 4 CommandQueue started");
+
+  // Create source texture (BGRA8Unorm) and destination offscreen output texture
+  WMTTextureInfo texInfo{};
+  texInfo.type = WMTTextureType2D;
+  texInfo.pixel_format = WMTPixelFormatBGRA8Unorm;
+  texInfo.width = kSize;
+  texInfo.height = kSize;
+  texInfo.depth = 1;
+  texInfo.array_length = 1;
+  texInfo.mipmap_level_count = 1;
+  texInfo.sample_count = 1;
+  texInfo.usage = static_cast<WMTTextureUsage>(
+      WMTTextureUsageShaderRead | WMTTextureUsageRenderTarget);
+  texInfo.options = WMTResourceStorageModeShared;
+
+  auto srcTex = metal_direct::newTextureDirect(wmtDev, texInfo);
+  auto dstTex = metal_direct::newTextureDirect(wmtDev, texInfo);
+  check(srcTex && dstTex, "present textures created");
+  queue.residencySet().addAllocation(srcTex.handle);
+  queue.residencySet().addAllocation(dstTex.handle);
+  queue.commitResidencySetIfDirty();
+
+  std::vector<std::uint32_t> srcPixels(kSize * kSize, 0xffcc8844u); // A=ff R=cc G=88 B=44
+  [metal_direct::mtlTexture(WMT::Texture{srcTex.handle})
+      replaceRegion:MTLRegionMake2D(0, 0, kSize, kSize)
+        mipmapLevel:0
+              slice:0
+          withBytes:srcPixels.data()
+        bytesPerRow:kSize * 4u
+      bytesPerImage:0];
+
+  auto output = std::make_shared<OffscreenPresentOutput>(
+      WMT::Texture{dstTex.handle}, kSize, kSize);
+  Presenter presenter(wmtDev, output, nullptr, nullptr);
+
+  auto rec = queue.metal4()->beginCommandBuffer();
+  check(rec.valid(), "Metal 4 recording begun");
+
+  Presenter::EncodeParams ep{};
+  ep.source = WMT::Texture{srcTex.handle};
+  ep.width = kSize;
+  ep.height = kSize;
+  ep.seqId = 1u;
+  ep.opaqueAlpha = false;
+  Presenter::Metal4PresentOutput presentOut{};
+  const auto encRes = presenter.encodeCommandsMetal4(
+      rec, *queue.metal4(), ep, false, {}, presentOut);
+  check(encRes.acquired && encRes.encoded, "Metal 4 offscreen present encoded");
+  check(output->scheduledCount() == 1u, "OffscreenPresentOutput scheduled");
+
+  std::atomic<bool> completedOk{false};
+  const auto seq = queue.commitMetal4WithCrossCbSync(
+      rec, NULL_OBJECT_HANDLE, 0u, presentOut.drawable.handle,
+      presentOut.minPresentDuration,
+      [&](bool ok, double, double) { completedOk.store(ok, std::memory_order_release); });
+  check(seq > 0u, "Metal 4 present committed");
+  check(queue.metal4()->waitForSeq(seq), "Metal 4 present completed");
+  check(completedOk.load(std::memory_order_acquire), "Metal 4 present feedback ok");
+
+  std::vector<std::uint32_t> dstPixels(kSize * kSize, 0u);
+  [metal_direct::mtlTexture(WMT::Texture{dstTex.handle})
+           getBytes:dstPixels.data()
+        bytesPerRow:kSize * 4u
+         fromRegion:MTLRegionMake2D(0, 0, kSize, kSize)
+        mipmapLevel:0];
+  check(dstPixels[0] == 0xffcc8844u && dstPixels[kSize * kSize - 1] == 0xffcc8844u,
+        "Metal 4 offscreen present pixel values match exact source");
+
+  queue.residencySet().removeAllocation(srcTex.handle);
+  queue.residencySet().removeAllocation(dstTex.handle);
+  std::printf("PASS: wave6-suite4-offscreen-present-metal4\n");
+}
+
+}  // namespace
+
+int main() {
+  @autoreleasepool {
+    testSuite1AllocatorRingPolicyProperty();
+    testSuite2Metal4VsMetal3Oracle();
+    testSuite3AllocatorRecyclingStress();
+    testSuite4OffscreenPresentMetal4();
+    std::printf("wave6_metal4_backend_prop_spec: ALL 4 SUITES PASSED\n");
+  }
+  return 0;
+}

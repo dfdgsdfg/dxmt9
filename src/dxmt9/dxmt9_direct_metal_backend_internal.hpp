@@ -51,7 +51,7 @@ public:
   bool commitOrphanActiveCommandBuffer();
   bool hasDeferredTail() const noexcept { return deferredTailSeq_ != 0; }
   bool hasActiveCommandBuffer() const noexcept {
-    return static_cast<bool>(activeCommandBuffer_);
+    return static_cast<bool>(activeCommandBuffer_) || activeMetal4_.valid();
   }
   bool encodeInlineTextureUpload(core::TextureHandle handle, std::uint32_t level,
       std::uint32_t width, std::uint32_t height, std::uint32_t depth,
@@ -370,6 +370,13 @@ private:
   WMT::CommandBuffer activeCommandBuffer_{};
   WMT::Reference<WMT::RenderCommandEncoder> activeRenderEncoderOwner_{};
   WMT::RenderCommandEncoder activeRenderEncoder_{};
+  metal4::Metal4ActiveRecording activeMetal4_{};
+  obj_handle_t pendingMetal4InitEvent_ = NULL_OBJECT_HANDLE;
+  std::uint64_t pendingMetal4InitValue_ = 0;
+  std::uint64_t lastCommittedMetal4Seq_ = 0;
+  void* activeMetal4RenderEncoder_ = nullptr;   // retained id<MTL4RenderCommandEncoder>
+  void* stagedMetal4Drawable_ = nullptr;        // retained id<CAMetalDrawable>
+  double stagedMetal4MinPresentDuration_ = 0.0;
   bool renderPassOpen_ = false;
   std::uint8_t activeColorStorePendingMask_ = 0u;
   std::uint8_t activeColorDiscardMask_ = 0u;

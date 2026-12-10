@@ -10,7 +10,6 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
-#include "../../../src/winemetal/Metal.hpp"
 #include "../../../src/dxmt9/dxmt9_resource_pool.hpp"
 
 #include <algorithm>
@@ -131,10 +130,9 @@ std::vector<std::uint16_t> encodeSource(const std::vector<Pixel>& pixels) {
   return encoded;
 }
 
-std::vector<Pixel> readLevel(WMT::Texture texture, std::uint32_t level,
+std::vector<Pixel> readLevel(id<MTLTexture> metalTexture, std::uint32_t level,
                              std::uint32_t width, std::uint32_t height) {
   std::vector<std::uint16_t> bytes(static_cast<std::size_t>(width) * height * 4u);
-  id<MTLTexture> metalTexture = (id<MTLTexture>)texture.handle;
   [metalTexture getBytes:bytes.data()
               bytesPerRow:static_cast<NSUInteger>(width) * 8u
             bytesPerImage:static_cast<NSUInteger>(width) * height * 8u
@@ -215,53 +213,46 @@ int main() {
         "non-AUTOGEN preserves its declared physical level count");
 
   @autoreleasepool {
-    auto devices = WMT::CopyAllDevices();
-    if (!devices || devices.count() == 0u) {
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    if (!device) {
       std::cerr << "SKIP: no Metal device\n";
       return 77;
     }
-    WMT::Device device = devices.object(0u);
-    auto queue = device.newCommandQueue(2u);
-    check(static_cast<bool>(queue), "WMT creates a command queue");
+    id<MTLCommandQueue> queue = [device newCommandQueueWithMaxCommandBufferCount:2u];
+    check(queue != nil, "Metal creates a command queue");
 
-    WMTTextureInfo textureInfo{
-        .pixel_format = WMTPixelFormatRGBA16Float,
-        .width = kWidth,
-        .height = kHeight,
-        .depth = 1u,
-        .array_length = 1u,
-        .type = WMTTextureType2D,
-        .mipmap_level_count = kMipCount,
-        .sample_count = 1u,
-        .usage = static_cast<WMTTextureUsage>(WMTTextureUsageShaderRead |
-                                              WMTTextureUsageShaderWrite),
-        .options = WMTResourceStorageModeShared,
-        .reserved = 0u,
-        .mach_port = 0u,
-        .gpu_resource_id = 0u,
-    };
-    auto texture = device.newTexture(textureInfo);
-    check(static_cast<bool>(texture), "WMT creates the RGBA16Float mip texture");
-    check(texture.mipmapLevelCount() == kMipCount,
-          "WMT texture has all 11 mip levels");
+    MTLTextureDescriptor* textureDesc = [MTLTextureDescriptor
+        texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
+                                     width:kWidth
+                                    height:kHeight
+                                 mipmapped:YES];
+    textureDesc.mipmapLevelCount = kMipCount;
+    textureDesc.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+    textureDesc.storageMode = MTLStorageModeShared;
+    id<MTLTexture> texture = [device newTextureWithDescriptor:textureDesc];
+    check(texture != nil, "Metal creates the RGBA16Float mip texture");
+    check(texture.mipmapLevelCount == kMipCount,
+          "Metal texture has all 11 mip levels");
 
     const auto expectedSource = makeSource();
     const auto encodedSource = encodeSource(expectedSource);
-    texture.replaceRegion(WMTOrigin{0u, 0u, 0u},
-                          WMTSize{kWidth, kHeight, 1u}, 0u, 0u,
-                          encodedSource.data(),
-                          static_cast<std::uint64_t>(kWidth) * 8u, 0u);
+    [texture replaceRegion:MTLRegionMake2D(0u, 0u, kWidth, kHeight)
+               mipmapLevel:0u
+                     slice:0u
+                 withBytes:encodedSource.data()
+               bytesPerRow:static_cast<NSUInteger>(kWidth) * 8u
+             bytesPerImage:0u];
 
-    auto commandBuffer = queue.commandBuffer();
-    check(static_cast<bool>(commandBuffer), "WMT creates a command buffer");
-    auto blit = commandBuffer.blitCommandEncoder();
-    check(static_cast<bool>(blit), "WMT creates a blit encoder");
-    blit.generateMipmaps(texture);
-    blit.endEncoding();
-    commandBuffer.commit();
-    commandBuffer.waitUntilCompleted();
-    check(commandBuffer.status() == WMTCommandBufferStatusCompleted,
-          "WMT generateMipmaps command buffer completes");
+    id<MTLCommandBuffer> commandBuffer = [queue commandBuffer];
+    check(commandBuffer != nil, "Metal creates a command buffer");
+    id<MTLBlitCommandEncoder> blit = [commandBuffer blitCommandEncoder];
+    check(blit != nil, "Metal creates a blit encoder");
+    [blit generateMipmapsForTexture:texture];
+    [blit endEncoding];
+    [commandBuffer commit];
+    [commandBuffer waitUntilCompleted];
+    check(commandBuffer.status == MTLCommandBufferStatusCompleted,
+          "Metal generateMipmaps command buffer completes");
 
     auto expected = expectedSource;
     std::uint32_t width = kWidth;

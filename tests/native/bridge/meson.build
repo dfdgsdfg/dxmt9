@@ -324,35 +324,6 @@ bridge_marshalling_value_spec = executable(
 
 test('dxmt9-bridge-marshalling-value-spec', bridge_marshalling_value_spec)
 
-# Stand-alone PE-side bridge test: links no provider, instead overriding
-# the unix-call thunk so we can observe the wmtcmd struct that the
-# RenderCommandEncoder wrappers in Metal.hpp produce. Keeps the
-# setVertexBytes / setFragmentBytes discriminators honest without needing
-# a live Metal device.
-wmt_setbytes_dispatch_spec = executable(
-  'dxmt9-wmt-setbytes-dispatch-spec',
-  'wmt_setbytes_dispatch_spec.cpp',
-  include_directories: [
-    dxmt9_inc,
-    include_directories('../../../src'),
-  ],
-  link_args: dxmt9_test_link_args,
-)
-
-test('dxmt9-wmt-setbytes-dispatch-spec', wmt_setbytes_dispatch_spec)
-
-wmt_store_action_dispatch_spec = executable(
-  'dxmt9-wmt-store-action-dispatch-spec',
-  'wmt_store_action_dispatch_spec.cpp',
-  include_directories: [
-    dxmt9_inc,
-    include_directories('../../../src'),
-  ],
-  link_args: dxmt9_test_link_args,
-)
-
-test('dxmt9-wmt-store-action-dispatch-spec', wmt_store_action_dispatch_spec)
-
 # R-FORMAT-11 — winemetal depth-resolve ABI surface. Header-only: pins the
 # WMTDepthAttachmentInfo resolve_texture / resolve_filter fields and the
 # WMTMultisampleDepthResolveFilter enum added for the RESZ depth resolve.

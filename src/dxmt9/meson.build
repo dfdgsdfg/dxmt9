@@ -82,6 +82,7 @@ dxmt9_runtime_srcs = files(
   'dxmt9_draw_state.cpp',
   'dxmt9_format_convert.cpp',
   'dxmt9_heap_manager.mm',
+  'dxmt9_metal4_backend.mm',
   'dxmt9_metal_async_compile.mm',
   'dxmt9_pipeline_cache.mm',
   'dxmt9_pso_cache_diagnostics.cpp',

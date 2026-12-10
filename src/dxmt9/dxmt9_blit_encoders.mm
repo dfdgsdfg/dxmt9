@@ -7,7 +7,6 @@
 #include "dxmt9_metal_direct.hpp"
 #include "dxmt9_metal_labels.hpp"
 #include "dxmt9_perf_counters.hpp"
-#include "../winemetal/unix/winemetal_sampling_lineage.hpp"
 
 #include <algorithm>
 #include <array>
@@ -22,10 +21,9 @@ namespace dxmt9::encoders {
 
 namespace {
 
-inline void setEncoderLabelDirect(id<MTLCommandEncoder> enc,
-                                   const WMT::Reference<WMT::String>& label) noexcept {
-  if (enc && label.handle) {
-    [enc setLabel:(__bridge NSString*)(void*)label.handle];
+inline void setEncoderLabelDirect(id<MTLCommandEncoder> enc, NSString* label) noexcept {
+  if (enc && label) {
+    [enc setLabel:label];
   }
 }
 
@@ -41,9 +39,7 @@ WMT::Reference<WMT::SamplerState> makeLinearOrNearestSampler(WMT::Reference<WMT:
   info.t_address_mode = WMTSamplerAddressModeClampToEdge;
   info.r_address_mode = WMTSamplerAddressModeClampToEdge;
   info.normalized_coords = true;
-  return dxmt9::diagnostics::metalSamplingLineageEnabled()
-      ? device.newSamplerState(info)
-      : metal_direct::newSamplerStateDirect(device, info);
+  return metal_direct::newSamplerStateDirect(device, info);
 }
 
 void attachCounterSampleBuffers(
@@ -186,7 +182,7 @@ bool readbackRawColorTexture(CommandQueue& queue, resources::Pool& pool,
   @autoreleasepool {
     id<MTLBlitCommandEncoder> blit = [metal_direct::mtlCommandBuffer(command) blitCommandEncoder];
     if (!blit) return false;
-    setEncoderLabelDirect(blit, labels::makeLabelStringFmt(
+    setEncoderLabelDirect(blit, labels::makeLabelNSStringFmt(
         "Blit[ReadbackSurface %s raw src=0x%llx]",
         expectedFormat == WMTPixelFormatRGBA16Float ? "RGBA16Float"
             : expectedFormat == WMTPixelFormatR32Float ? "R32Float" : "BGRA8Unorm",
@@ -235,7 +231,7 @@ void encodeReadback(WMT::CommandBuffer& commandBuffer,
     id<MTLBlitCommandEncoder> blit =
         [metal_direct::mtlCommandBuffer(commandBuffer) blitCommandEncoder];
     if (!blit) return;
-    setEncoderLabelDirect(blit, labels::makeLabelStringFmt(
+    setEncoderLabelDirect(blit, labels::makeLabelNSStringFmt(
         "Blit[Readback src=0x%llx dst=0x%llx]",
         static_cast<unsigned long long>(readback.source.value),
         static_cast<unsigned long long>(readback.destination.value)));
@@ -289,7 +285,7 @@ void encodeStretchRect(WMT::CommandBuffer& commandBuffer,
       id<MTLBlitCommandEncoder> blit =
           [metal_direct::mtlCommandBuffer(commandBuffer) blitCommandEncoder];
       if (!blit) return;
-      setEncoderLabelDirect(blit, labels::makeLabelStringFmt(
+      setEncoderLabelDirect(blit, labels::makeLabelNSStringFmt(
           "Blit[StretchRect src=0x%llx dst=0x%llx]",
           static_cast<unsigned long long>(stretch.source.value),
           static_cast<unsigned long long>(stretch.destination.value)));
@@ -335,7 +331,7 @@ void encodeStretchRect(WMT::CommandBuffer& commandBuffer,
     id<MTLRenderCommandEncoder> encoder =
         metal_direct::renderCommandEncoderDirect(commandBuffer, passInfo);
     if (!encoder) return;
-    setEncoderLabelDirect(encoder, labels::makeLabelStringFmt(
+    setEncoderLabelDirect(encoder, labels::makeLabelNSStringFmt(
         "Stretch[src=0x%llx,dst=0x%llx]",
         static_cast<unsigned long long>(stretch.source.value),
         static_cast<unsigned long long>(stretch.destination.value)));
@@ -390,7 +386,7 @@ void encodeSurfaceCopy(WMT::CommandBuffer& commandBuffer,
       id<MTLBlitCommandEncoder> blit =
           [metal_direct::mtlCommandBuffer(commandBuffer) blitCommandEncoder];
       if (!blit) return;
-      setEncoderLabelDirect(blit, labels::makeLabelStringFmt(
+      setEncoderLabelDirect(blit, labels::makeLabelNSStringFmt(
           "Blit[SurfaceCopy src=0x%llx dst=0x%llx]",
           static_cast<unsigned long long>(copy.source.value),
           static_cast<unsigned long long>(copy.destination.value)));
@@ -451,7 +447,7 @@ bool encodeGenerateMipmaps(WMT::CommandBuffer& commandBuffer,
     if (waitIntraCbFence && intraCbFence) {
       [blit waitForFence:(__bridge id<MTLFence>)intraCbFence];
     }
-    setEncoderLabelDirect(blit, labels::makeLabelStringFmt(
+    setEncoderLabelDirect(blit, labels::makeLabelNSStringFmt(
         "Blit[GenerateMipmaps texture=0x%llx]",
         static_cast<unsigned long long>(generate.texture.value)));
     if (!pool.heapManager().usesResidencySet() &&
@@ -503,7 +499,7 @@ void encodeColorFill(WMT::CommandBuffer& commandBuffer,
     if (!encoder) {
       return;
     }
-    setEncoderLabelDirect(encoder, labels::makeLabelStringFmt(
+    setEncoderLabelDirect(encoder, labels::makeLabelNSStringFmt(
         "ColorFill[rt=0x%llx]",
         static_cast<unsigned long long>(fill.destination.value)));
     if (fill.hasRect) {
@@ -584,7 +580,7 @@ void encodeClippedClearPass(
         id<MTLRenderCommandEncoder> encoder =
             metal_direct::renderCommandEncoderDirect(commandBuffer, passInfo);
         if (!encoder) continue;
-        setEncoderLabelDirect(encoder, labels::makeLabelStringFmt(
+        setEncoderLabelDirect(encoder, labels::makeLabelNSStringFmt(
             "ClearRect[color%zu=0x%llx]", i,
             static_cast<unsigned long long>(clear.colorAttachments[i].handle.value)));
         const float rgba[4] = {clear.color.r, clear.color.g, clear.color.b, clear.color.a};
@@ -649,9 +645,7 @@ void encodeClippedClearPass(
   stateInfo.front_stencil.write_mask = 0xffu;
   stateInfo.front_stencil.read_mask = 0xffu;
   stateInfo.back_stencil = stateInfo.front_stencil;
-  auto depthStencilState = dxmt9::diagnostics::metalSamplingLineageEnabled()
-      ? device.newDepthStencilState(stateInfo)
-      : metal_direct::newDepthStencilStateDirect(device, stateInfo);
+  auto depthStencilState = metal_direct::newDepthStencilStateDirect(device, stateInfo);
   if (!depthStencilState) return;
   attachCounterSampleBuffers(passInfo, samplesForEncoder());
   @autoreleasepool {
@@ -665,7 +659,7 @@ void encodeClippedClearPass(
       const float depthVal = clear.depth;
       [encoder setFragmentBytes:&depthVal length:sizeof(depthVal) atIndex:0];
     }
-    setEncoderLabelDirect(encoder, labels::makeLabelStringFmt(
+    setEncoderLabelDirect(encoder, labels::makeLabelNSStringFmt(
         "ClearRect[depth=0x%llx]",
         static_cast<unsigned long long>(clear.depthStencil.handle.value)));
     for (const auto& rect : clear.rects) {
@@ -761,7 +755,7 @@ void encodeClearPassImpl(
           clear.colorAttachments[0].handle.value);
       const auto depth = static_cast<unsigned long long>(
           clear.depthStencil.handle.value);
-      setEncoderLabelDirect(encoder, labels::makeLabelStringFmt(
+      setEncoderLabelDirect(encoder, labels::makeLabelNSStringFmt(
           "Clear[rt=0x%llx,depth=0x%llx]", rt0, depth));
       [encoder endEncoding];
     }
@@ -843,7 +837,7 @@ void encodeDepthResolve(WMT::CommandBuffer& commandBuffer,
     if (!encoder) {
       return;
     }
-    setEncoderLabelDirect(encoder, labels::makeLabelStringFmt(
+    setEncoderLabelDirect(encoder, labels::makeLabelNSStringFmt(
         "DepthResolve[src=0x%llx,intz=0x%llx]",
         static_cast<unsigned long long>(msaaDepthSource.value),
         static_cast<unsigned long long>(intzDestination.value)));
@@ -935,7 +929,7 @@ bool readbackSurface(CommandQueue& queue,
     if (!blit) {
       return false;
     }
-    setEncoderLabelDirect(blit, labels::makeLabelStringFmt(
+    setEncoderLabelDirect(blit, labels::makeLabelNSStringFmt(
         "Blit[ReadbackSurface stage+drain src=0x%llx]",
         static_cast<unsigned long long>(desc.source.value)));
     {

@@ -216,23 +216,20 @@ int main() {
     require(scoped);
     require(queue.drainDirectEncodeQueue());
     // Private Pool render targets require a GPU blit into shared storage.
-    WMTBufferInfo readInfo{};
-    readInfo.length = 4 * 256;
-    readInfo.options = WMTResourceStorageModeShared;
-    auto read = device.newBuffer(readInfo);
+    id<MTLBuffer> buffer = [native newBufferWithLength:4 * 256 options:MTLResourceStorageModeShared];
+    require(buffer != nil);
     auto cb = queue.newCommandBuffer();
-    auto blit = cb.blitCommandEncoder();
-    id<MTLBlitCommandEncoder> nativeBlit = (__bridge id<MTLBlitCommandEncoder>)(void*)blit.handle;
+    id<MTLCommandBuffer> mtlCb = (__bridge id<MTLCommandBuffer>)(void*)cb.handle;
+    id<MTLBlitCommandEncoder> nativeBlit = [mtlCb blitCommandEncoder];
     id<MTLTexture> texture = (__bridge id<MTLTexture>)(void*)surface->texture.handle;
-    id<MTLBuffer> buffer = (__bridge id<MTLBuffer>)(void*)read.handle;
     [nativeBlit copyFromTexture:texture sourceSlice:0 sourceLevel:0
         sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(4, 4, 1)
         toBuffer:buffer destinationOffset:0 destinationBytesPerRow:256 destinationBytesPerImage:1024];
-    blit.endEncoding();
-    cb.commit();
-    cb.waitUntilCompleted();
-    require(cb.status() == WMTCommandBufferStatusCompleted);
-    const auto* pixels = static_cast<const unsigned char*>(readInfo.memory.ptr);
+    [nativeBlit endEncoding];
+    [mtlCb commit];
+    [mtlCb waitUntilCompleted];
+    require(mtlCb.status == MTLCommandBufferStatusCompleted);
+    const auto* pixels = static_cast<const unsigned char*>([buffer contents]);
     for (unsigned y = 0; y < 4; ++y)
       for (unsigned x = 0; x < 4; ++x) {
         const auto* p = pixels + y * 256 + x * 4;
@@ -368,13 +365,13 @@ int main() {
       require(after.renderPassBegin - before.renderPassBegin == (insertUpload ? 2u : 1u));
       if (!insertUpload) require(after.commandBuffers - before.commandBuffers == 1);
       auto readCb = queue.newCommandBuffer();
-      auto readBlit = readCb.blitCommandEncoder();
-      id<MTLBlitCommandEncoder> reader = (__bridge id<MTLBlitCommandEncoder>)(void*)readBlit.handle;
+      id<MTLCommandBuffer> readMtlCb = (__bridge id<MTLCommandBuffer>)(void*)readCb.handle;
+      id<MTLBlitCommandEncoder> reader = [readMtlCb blitCommandEncoder];
       [reader copyFromTexture:texture sourceSlice:0 sourceLevel:0
           sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(4, 4, 1)
           toBuffer:buffer destinationOffset:0 destinationBytesPerRow:256 destinationBytesPerImage:1024];
-      readBlit.endEncoding(); readCb.commit(); readCb.waitUntilCompleted();
-      require(readCb.status() == WMTCommandBufferStatusCompleted);
+      [reader endEncoding]; [readMtlCb commit]; [readMtlCb waitUntilCompleted];
+      require(readMtlCb.status == MTLCommandBufferStatusCompleted);
       for (unsigned y = 0; y < 4; ++y)
         for (unsigned x = 0; x < 4; ++x) {
           const auto* p = pixels + y * 256 + x * 4;

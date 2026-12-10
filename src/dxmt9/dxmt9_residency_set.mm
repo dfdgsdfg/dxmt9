@@ -106,6 +106,36 @@ void ResidencySetTracker::shutdown() noexcept {
   }
 }
 
+void ResidencySetTracker::attachToMetal4Queue(void* mtl4Queue) noexcept {
+  if (!mtl4Queue) {
+    return;
+  }
+  if (@available(macOS 26.0, *)) {
+    std::lock_guard lock(mutex_);
+    if (!residencySet_) {
+      return;
+    }
+    id<MTL4CommandQueue> q = (__bridge id<MTL4CommandQueue>)mtl4Queue;
+    id<MTLResidencySet> set = (__bridge id<MTLResidencySet>)residencySet_;
+    [q addResidencySet:set];
+  }
+}
+
+void ResidencySetTracker::detachFromMetal4Queue(void* mtl4Queue) noexcept {
+  if (!mtl4Queue) {
+    return;
+  }
+  if (@available(macOS 26.0, *)) {
+    std::lock_guard lock(mutex_);
+    if (!residencySet_) {
+      return;
+    }
+    id<MTL4CommandQueue> q = (__bridge id<MTL4CommandQueue>)mtl4Queue;
+    id<MTLResidencySet> set = (__bridge id<MTLResidencySet>)residencySet_;
+    [q removeResidencySet:set];
+  }
+}
+
 void ResidencySetTracker::addAllocation(obj_handle_t allocHandle) noexcept {
   if (!allocHandle || !active_.load(std::memory_order_acquire)) {
     return;

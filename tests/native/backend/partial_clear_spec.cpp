@@ -32,6 +32,8 @@ constexpr std::uint32_t kWidth = 16u;
 constexpr std::uint32_t kHeight = 16u;
 using Pixel = std::array<std::uint8_t, 4>;
 
+extern "C" bool dxmt9_commit_and_wait_command_buffer(obj_handle_t cbHandle);
+
 extern "C" bool dxmt9_read_depth_stencil(obj_handle_t textureHandle,
                                           std::uint32_t width,
                                           std::uint32_t height,
@@ -71,9 +73,7 @@ void runClear(dxmt9::CommandQueue& queue, dxmt9::core::SurfaceHandle surface,
   dxmt9::encoders::encodeClearPass(commandBuffer, queue.pool(), queue.pipelineCache(),
                                    queue.device(), queue.limits(), nullptr, nullptr,
                                    clear);
-  commandBuffer.commit();
-  commandBuffer.waitUntilCompleted();
-  check(commandBuffer.status() == WMTCommandBufferStatusCompleted,
+  check(dxmt9_commit_and_wait_command_buffer(commandBuffer.handle),
         "partial-clear command buffer completes");
 }
 
@@ -93,9 +93,7 @@ void runDepthStencilClear(dxmt9::CommandQueue& queue,
   dxmt9::encoders::encodeClearPass(commandBuffer, queue.pool(), queue.pipelineCache(),
                                    queue.device(), queue.limits(), nullptr, nullptr,
                                    clear);
-  commandBuffer.commit();
-  commandBuffer.waitUntilCompleted();
-  check(commandBuffer.status() == WMTCommandBufferStatusCompleted,
+  check(dxmt9_commit_and_wait_command_buffer(commandBuffer.handle),
         "depth/stencil clear command buffer completes");
 }
 

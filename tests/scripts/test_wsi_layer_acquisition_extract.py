@@ -251,7 +251,7 @@ class WsiLayerAcquisitionExtractTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
         create = provider[
             provider.index('extern "C" obj_handle_t CreateMetalViewFromHWND') :
-            provider.index('extern "C" obj_handle_t CreateMetalViewFromCocoaView')
+            provider.index('extern "C" void ReleaseMetalView')
         ]
         self.assertLess(
             create.index("if (!win_data->client_cocoa_view)"),

@@ -1,8 +1,6 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
-#include "../../../src/winemetal/winemetal.h"
-#include "../../../src/winemetal/Metal.hpp"
 #include "../../../src/winemetal/unix/winemetal_shader_compile_profile.hpp"
 
 #include <array>
@@ -14,6 +12,35 @@
 #define CHECK(value) do { if (!(value)) { \
   std::fprintf(stderr, "shader compile profile failed at %d: %s\n", __LINE__, #value); \
   std::abort(); } } while (false)
+
+static id<MTLLibrary> compileLibraryWithProfile(id<MTLDevice> device, const char* source) {
+  constexpr auto profile = dxmt9::shader::kCompileProfile;
+  MTLCompileOptions* options = [MTLCompileOptions new];
+  if (@available(macOS 15.0, *)) {
+    options.languageVersion = static_cast<MTLLanguageVersion>(profile.languageVersion);
+    options.mathMode = static_cast<MTLMathMode>(profile.mathMode);
+    options.mathFloatingPointFunctions =
+        static_cast<MTLMathFloatingPointFunctions>(profile.mathFunctions);
+  } else {
+    if (@available(macOS 14.0, *)) {
+      options.languageVersion = MTLLanguageVersion3_1;
+    } else if (@available(macOS 13.0, *)) {
+      options.languageVersion = MTLLanguageVersion3_0;
+    } else {
+      options.languageVersion = MTLLanguageVersion2_4;
+    }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    options.fastMathEnabled = YES;
+#pragma clang diagnostic pop
+  }
+  options.preserveInvariance = profile.preserveInvariance;
+  NSError* error = nil;
+  NSString* nsSource = [NSString stringWithUTF8String:source];
+  id<MTLLibrary> library = [device newLibraryWithSource:nsSource options:options error:&error];
+  CHECK(library && !error);
+  return library;
+}
 
 static void checkVertexPositionProfile(id<MTLDevice> device) {
   // These exact operands distinguish separate rounding (+0) from fused
@@ -35,26 +62,22 @@ static void checkVertexPositionProfile(id<MTLDevice> device) {
         "(input[0]*input[1]+input[2])";
     source += " * 70368744177664.0f; return out; }\n"
         "fragment float4 fs() { return float4(1); }\n";
-    obj_handle_t error = 0;
-    id<MTLLibrary> library = CFBridgingRelease((CFTypeRef)MTLDevice_newLibraryFromSource(
-        (obj_handle_t)(__bridge void*)device, source.c_str(), &error));
-    CHECK(library && !error);
-    id<MTLFunction> vertex = CFBridgingRelease((CFTypeRef)MTLLibrary_newFunction(
-        (obj_handle_t)(__bridge void*)library, "vs"));
-    id<MTLFunction> fragment = CFBridgingRelease((CFTypeRef)MTLLibrary_newFunction(
-        (obj_handle_t)(__bridge void*)library, "fs"));
-    WMTRenderPipelineInfo info{};
-    info.vertex_function = (obj_handle_t)(__bridge void*)vertex;
-    info.fragment_function = (obj_handle_t)(__bridge void*)fragment;
-    info.colors[0].pixel_format = WMTPixelFormatRGBA8Unorm;
-    info.colors[0].write_mask = MTLColorWriteMaskAll;
-    info.rasterization_enabled = true;
-    info.raster_sample_count = 1;
-    info.max_tessellation_factor = 1;
-    info.input_primitive_topology = WMTPrimitiveTopologyClassTriangle;
-    id<MTLRenderPipelineState> pipeline = CFBridgingRelease((CFTypeRef)MTLDevice_newRenderPipelineState(
-        (obj_handle_t)(__bridge void*)device, &info, &error));
-    CHECK(pipeline && !error);
+    id<MTLLibrary> library = compileLibraryWithProfile(device, source.c_str());
+    id<MTLFunction> vertex = [library newFunctionWithName:@"vs"];
+    id<MTLFunction> fragment = [library newFunctionWithName:@"fs"];
+    MTLRenderPipelineDescriptor* psoDesc = [MTLRenderPipelineDescriptor new];
+    psoDesc.vertexFunction = vertex;
+    psoDesc.fragmentFunction = fragment;
+    psoDesc.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+    psoDesc.colorAttachments[0].writeMask = MTLColorWriteMaskAll;
+    psoDesc.rasterizationEnabled = YES;
+    psoDesc.rasterSampleCount = 1;
+    psoDesc.maxTessellationFactor = 1;
+    psoDesc.inputPrimitiveTopology = MTLPrimitiveTopologyClassTriangle;
+    NSError* psoError = nil;
+    id<MTLRenderPipelineState> pipeline =
+        [device newRenderPipelineStateWithDescriptor:psoDesc error:&psoError];
+    CHECK(pipeline && !psoError);
     auto* td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
         width:8 height:8 mipmapped:NO];
     td.storageMode = MTLStorageModeShared;
@@ -106,12 +129,8 @@ static void checkDirectArgbufOracle(id<MTLDevice> device) {
         "  out[2] = static_cast<uint>(c.g * 255.0f + 0.5f);\n"
         "  out[3] = static_cast<uint>(c.b * 255.0f + 0.5f);\n"
         "}\n";
-    obj_handle_t error = 0;
-    id<MTLLibrary> library = CFBridgingRelease((CFTypeRef)MTLDevice_newLibraryFromSource(
-        (obj_handle_t)(__bridge void*)device, source, &error));
-    CHECK(library && !error);
-    id<MTLFunction> function = CFBridgingRelease((CFTypeRef)MTLLibrary_newFunction(
-        (obj_handle_t)(__bridge void*)library, "argbuf_oracle"));
+    id<MTLLibrary> library = compileLibraryWithProfile(device, source);
+    id<MTLFunction> function = [library newFunctionWithName:@"argbuf_oracle"];
     CHECK(function);
     NSError* failure = nil;
     id<MTLComputePipelineState> pipeline =
@@ -182,12 +201,8 @@ int main() {
         "  output[1] = as_type<uint>(input[0] * input[1] + input[2]);\n"
         "  output[2] = as_type<uint>(fma(input[0], input[1], input[2]));\n"
         "}\n";
-    obj_handle_t error = 0;
-    id<MTLLibrary> library = CFBridgingRelease((CFTypeRef)MTLDevice_newLibraryFromSource(
-        (obj_handle_t)(__bridge void*)device, source, &error));
-    CHECK(library && !error);
-    id<MTLFunction> function = CFBridgingRelease((CFTypeRef)MTLLibrary_newFunction(
-        (obj_handle_t)(__bridge void*)library, "profile"));
+    id<MTLLibrary> library = compileLibraryWithProfile(device, source);
+    id<MTLFunction> function = [library newFunctionWithName:@"profile"];
     CHECK(function);
     NSError* failure = nil;
     id<MTLComputePipelineState> pipeline = [device newComputePipelineStateWithFunction:function error:&failure];

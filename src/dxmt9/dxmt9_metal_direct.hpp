@@ -9,6 +9,10 @@
 
 #include "../winemetal/Metal.hpp"
 
+namespace dxmt9::metal4 {
+bool metal4Requested() noexcept;
+}  // namespace dxmt9::metal4
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -331,8 +335,10 @@ inline WMT::Reference<WMT::SamplerState> newSamplerStateDirect(
   desc.lodMaxClamp = info.lod_max_clamp;
   desc.maxAnisotropy = static_cast<NSUInteger>(info.max_anisotroy);
   desc.normalizedCoordinates = info.normalized_coords;
+  const bool supportArgbuf =
+      info.support_argument_buffers || dxmt9::metal4::metal4Requested();
   desc.lodAverage = info.lod_average;
-  desc.supportArgumentBuffers = info.support_argument_buffers;
+  desc.supportArgumentBuffers = supportArgbuf;
   id<MTLSamplerState> s = [mtlDevice(device) newSamplerStateWithDescriptor:desc];
   [desc release];
   if (!s) {
@@ -340,7 +346,7 @@ inline WMT::Reference<WMT::SamplerState> newSamplerStateDirect(
     return {};
   }
   if (outGpuId) {
-    *outGpuId = info.support_argument_buffers
+    *outGpuId = supportArgbuf
         ? static_cast<std::uint64_t>([s gpuResourceID]._impl) : 0u;
   }
   return adoptNewRetained<WMT::SamplerState>(s);

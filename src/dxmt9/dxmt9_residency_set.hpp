@@ -22,6 +22,8 @@ class ResidencySetTracker {
   ResidencySetTracker& operator=(const ResidencySetTracker&) = delete;
 
   void init(WMT::Device device, WMT::CommandQueue queue) noexcept;
+  void attachToMetal4Queue(void* mtl4Queue) noexcept;
+  void detachFromMetal4Queue(void* mtl4Queue) noexcept;
   void shutdown() noexcept;
 
   bool active() const noexcept {

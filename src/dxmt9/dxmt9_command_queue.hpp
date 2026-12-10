@@ -6,6 +6,7 @@
 #include "dxmt9_direct_encode_queue.hpp"
 #include "dxmt9_direct_encode_state.hpp"
 #include "dxmt9_hud.hpp"
+#include "dxmt9_metal4_backend.hpp"
 #include "dxmt9_pipeline_cache.hpp"
 #include "dxmt9_present_policy.hpp"
 #include "dxmt9_presenter.hpp"
@@ -67,6 +68,15 @@ class CommandQueue {
   ResidencySetTracker& residencySet() noexcept { return residencySet_; }
   bool usesFullResidencySet() const noexcept { return residencySet_.active(); }
   void commitResidencySetIfDirty() noexcept { residencySet_.commitIfDirty(); }
+  bool usesMetal4() const noexcept { return static_cast<bool>(metal4_); }
+  metal4::Metal4Context* metal4() noexcept { return metal4_.get(); }
+  std::uint64_t commitMetal4WithCrossCbSync(
+      metal4::Metal4ActiveRecording& rec,
+      obj_handle_t initEvent,
+      std::uint64_t initValue,
+      obj_handle_t drawable,
+      double minPresentDuration,
+      metal4::Metal4Context::CommitCompletionFn onComplete);
   const core::BackendLimits& limits() const noexcept { return limits_; }
 
   struct InitializerFlush {
@@ -152,6 +162,7 @@ class CommandQueue {
   std::uint64_t crossCbSignalValue_ = 0;
   core::BackendLimits limits_;
   ResidencySetTracker residencySet_{};
+  std::unique_ptr<metal4::Metal4Context> metal4_;
   resources::Pool pool_;
   pipeline::Cache pipelineCache_;
   shaders::Archive shaderArchive_;

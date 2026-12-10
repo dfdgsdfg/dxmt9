@@ -69,12 +69,13 @@ normal_models=(
   DirectWireWarmPinCache
   RenderPassLoadAndMemoryless
   HeapUntrackedAndMirrorDedup
+  Metal4CommandAllocatorAndSync
 )
 
-expected_normal_count=59
+expected_normal_count=60
 expected_progress_count=4
-expected_counterexample_count=145
-expected_cfg_count=208
+expected_counterexample_count=147
+expected_cfg_count=211
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -263,6 +264,8 @@ counterexample_models=(
   "RenderPassLoadAndMemoryless|.dontcare-after-store.counterexample|Invariant ObservedMatchesReference is violated"
   "HeapUntrackedAndMirrorDedup|.unpinned-prev-slot-copy-forward.counterexample|Invariant NoCopyForwardFromRecycledPrevSlot is violated"
   "HeapUntrackedAndMirrorDedup|.missing-cross-cb-event.counterexample|Invariant UntrackedHazardSynchronized is violated"
+  "Metal4CommandAllocatorAndSync|.reset-in-flight-allocator.counterexample|Invariant NoAllocatorResetWhileInFlight is violated"
+  "Metal4CommandAllocatorAndSync|.signal-drawable-after-present.counterexample|Invariant DrawableSyncOrdering is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept

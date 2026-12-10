@@ -110,7 +110,8 @@ void metalSharedStage() {
   id<MTLDevice> metal = MTLCreateSystemDefaultDevice();
   assert(metal);
   WMT::Device device{(obj_handle_t)metal};
-  if (!device.supportsCounterSampling(WMTCounterSamplingPointAtStageBoundary)) {
+  if (![metal respondsToSelector:@selector(supportsCounterSampling:)] ||
+      ![metal supportsCounterSampling:MTLCounterSamplingPointAtStageBoundary]) {
     std::cout << "stage sampling unsupported\n";
     [metal release];
     return;
@@ -146,14 +147,33 @@ void metalSharedStage() {
 
   StageSampleBuffer trace;
   assert(trace.start(device, 101, 2));
-  auto legacy = device.newCounterSampleBuffer(4, true);
-  assert(legacy);
-  WMTSampleBufferAttachmentInfo outOfRange{legacy.handle, 4, 5};
+  id<MTLCounterSet> timestampSet = nil;
+  for (id<MTLCounterSet> cs in metal.counterSets) {
+    if ([cs.name isEqualToString:MTLCommonCounterSetTimestamp]) {
+      timestampSet = cs;
+      break;
+    }
+  }
+  if (!timestampSet) {
+    timestampSet = [metal.counterSets firstObject];
+  }
+  assert(timestampSet != nil);
+  MTLCounterSampleBufferDescriptor* csbDesc = [[MTLCounterSampleBufferDescriptor alloc] init];
+  csbDesc.counterSet = timestampSet;
+  csbDesc.storageMode = MTLStorageModeShared;
+  csbDesc.sampleCount = 4;
+  NSError* csbError = nil;
+  id<MTLCounterSampleBuffer> legacy =
+      [metal newCounterSampleBufferWithDescriptor:csbDesc error:&csbError];
+  [csbDesc release];
+  assert(legacy && !csbError);
+  const obj_handle_t legacyHandle = (obj_handle_t)(__bridge void*)legacy;
+  WMTSampleBufferAttachmentInfo outOfRange{legacyHandle, 4, 5};
   assert(!trace.reserve(work, &outOfRange));
   assert(trace.counters().lostCapacity == 1);
-  WMTSampleBufferAttachmentInfo attachment{legacy.handle, 0, 1};
+  WMTSampleBufferAttachmentInfo attachment{legacyHandle, 0, 1};
   auto shared = trace.reserve(work, &attachment);
-  assert(shared && shared.attachment.sample_buffer == legacy.handle);
+  assert(shared && shared.attachment.sample_buffer == legacyHandle);
   assert(shared.attachment.start_of_encoder_sample_index == 0);
   assert(shared.attachment.end_of_encoder_sample_index == 1);
   id<MTLCommandQueue> queue = [metal newCommandQueue];
@@ -166,7 +186,7 @@ void metalSharedStage() {
   pass.colorAttachments[0].texture = texture;
   pass.colorAttachments[0].loadAction = MTLLoadActionClear;
   pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-  pass.sampleBufferAttachments[0].sampleBuffer = (id<MTLCounterSampleBuffer>)legacy.handle;
+  pass.sampleBufferAttachments[0].sampleBuffer = legacy;
   pass.sampleBufferAttachments[0].startOfVertexSampleIndex = 0;
   pass.sampleBufferAttachments[0].endOfVertexSampleIndex = MTLCounterDontSample;
   pass.sampleBufferAttachments[0].startOfFragmentSampleIndex = MTLCounterDontSample;
@@ -202,11 +222,12 @@ void metalSharedStage() {
   [cb commit];
   [cb waitUntilCompleted]; // Test driver only; production never waits for profiling.
   assert(cb.status == MTLCommandBufferStatusCompleted);
-  const auto legacyResult = counterPairEndpoints(legacy.handle, 0);
+  const auto legacyResult = counterPairEndpoints(legacyHandle, 0);
   assert(legacyResult.valid());
   // Drop the legacy owner's reference; the trace ticket must retain the source.
   pass.sampleBufferAttachments[0].sampleBuffer = nil;
-  legacy = nullptr;
+  [legacy release];
+  legacy = nil;
   assert(trace.resolve(shared.ticket, {work, CommandBufferStatus::Completed, true}, result));
   assert(result.validity == ResultValidity::Valid);
   assert(result.startTimestamp == legacyResult.begin && result.endTimestamp == legacyResult.end);

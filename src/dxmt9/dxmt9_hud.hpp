@@ -3,7 +3,6 @@
 #include "dxmt9_compat.hpp"
 #include "dxmt9/core.hpp"
 #include "dxmt9_queue.hpp"
-#include "../winemetal/Metal.hpp"
 
 #include <string>
 #include <deque>
@@ -22,6 +21,8 @@ class DeveloperHudState {
  public:
   DeveloperHudState();
   ~DeveloperHudState();
+  DeveloperHudState(const DeveloperHudState&) = delete;
+  DeveloperHudState& operator=(const DeveloperHudState&) = delete;
 
   void update(u32 frame, u64 seqId, u32 flags, const std::string& errorSummary);
 
@@ -32,8 +33,8 @@ class DeveloperHudState {
 
   bool initialized_ = false;
   bool available_ = false;
-  WMT::Reference<WMT::DeveloperHUDProperties> hud_{};
-  std::vector<WMT::Reference<WMT::String>> labels_{};
+  void* hud_{};
+  std::vector<void*> labels_{};
 };
 
 class DeveloperHudController {
