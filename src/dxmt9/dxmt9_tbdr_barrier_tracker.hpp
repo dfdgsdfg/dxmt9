@@ -41,6 +41,8 @@ class CbHazardTracker {
     waitedEpochBlit_ = 0u;
     waitedEpochVertex_ = 0u;
     waitedEpochFragment_ = 0u;
+    lastRenderReadEpoch_ = 0u;
+    activePassReadStages_ = cb_stage::None;
     globalWrittenStages_ = cb_stage::None;
     globalReadStages_ = cb_stage::None;
     anyFenceUpdated_ = false;
@@ -201,13 +203,14 @@ class CbHazardTracker {
           plan.producerStages |= e->lastReadStages;
           plan.consumerStages |= cb_stage::Blit;
         }
-      } else if (globalReadStages_ != cb_stage::None &&
-                 waitedEpochBlit_ < currentEpoch_) {
+      } else if ((globalReadStages_ & cb_stage::AllRender) != cb_stage::None &&
+                 waitedEpochBlit_ < lastRenderReadEpoch_) {
         // Non-RT/DS asset texture reads are not inserted into entries_ to avoid
-        // overflowing tracking capacity; conservatively guard blit writes to
-        // untracked textures against prior render reads in the same CB.
+        // overflowing tracking capacity; conservatively guard the first blit
+        // write after a render pass that sampled textures against prior render
+        // reads, without re-barriering subsequent independent blits.
         plan.waitNeeded = true;
-        plan.producerStages |= globalReadStages_;
+        plan.producerStages |= (globalReadStages_ & cb_stage::AllRender);
         plan.consumerStages |= cb_stage::Blit;
       }
     }
@@ -227,7 +230,13 @@ class CbHazardTracker {
     globalWrittenStages_ |= cb_stage::Fragment;
     if (sampledUnknown) {
       globalReadStages_ |= hasVertexSampledTex ? cb_stage::AllRender : cb_stage::Fragment;
+      lastRenderReadEpoch_ = currentEpoch_;
       overflowed_ = true;
+    }
+    if (activePassReadStages_ != cb_stage::None) {
+      globalReadStages_ |= activePassReadStages_;
+      lastRenderReadEpoch_ = currentEpoch_;
+      activePassReadStages_ = cb_stage::None;
     }
     for (std::uint64_t id : writeIds) {
       if (id == 0u) continue;
@@ -242,6 +251,7 @@ class CbHazardTracker {
       for (std::uint64_t id : sampledIds) {
         if (id == 0u) continue;
         globalReadStages_ |= rstage;
+        lastRenderReadEpoch_ = currentEpoch_;
         if (Entry* e = findOrInsert(id)) {
           e->lastReadEpoch = currentEpoch_;
           e->lastReadStages |= rstage;
@@ -253,13 +263,14 @@ class CbHazardTracker {
   // Record a draw-time sampled texture read inside an active render pass.
   // Callers may set `trackResource == false` for immutable non-RT/DS asset
   // textures so static material textures do not overflow `entries_` (blit
-  // writes to untracked textures still observe `globalReadStages_`).
+  // writes to untracked textures still observe `lastRenderReadEpoch_`).
   void recordActivePassSampledTexture(std::uint64_t owningTexId,
                                       bool vertexStage,
                                       bool trackResource = true) noexcept {
     if (owningTexId == 0u) return;
     const std::uint8_t rstage = vertexStage ? cb_stage::Vertex : cb_stage::Fragment;
     globalReadStages_ |= rstage;
+    activePassReadStages_ |= rstage;
     if (!trackResource) return;
     if (Entry* e = findOrInsert(owningTexId)) {
       e->lastReadEpoch = currentEpoch_ + 1u;
@@ -337,6 +348,8 @@ class CbHazardTracker {
   std::uint32_t waitedEpochBlit_ = 0u;
   std::uint32_t waitedEpochVertex_ = 0u;
   std::uint32_t waitedEpochFragment_ = 0u;
+  std::uint32_t lastRenderReadEpoch_ = 0u;
+  std::uint8_t activePassReadStages_ = cb_stage::None;
   std::uint8_t globalWrittenStages_ = cb_stage::None;
   std::uint8_t globalReadStages_ = cb_stage::None;
 };

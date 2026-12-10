@@ -245,6 +245,36 @@ void testO1CircularRingPlacementOracle() {
   }
 }
 
+void testUntrackedAssetReadBlitGuardNoRedundantBarriers() {
+  CbHazardTracker t;
+  // Render pass samples many untracked static asset textures without overflowing.
+  const std::uint64_t rt = 10u;
+  for (std::uint64_t assetId = 1000u; assetId < 1200u; ++assetId) {
+    t.recordActivePassSampledTexture(assetId, false, /*trackResource=*/false);
+  }
+  t.recordRenderPass(std::span(&rt, 1u), {}, false, false);
+
+  // First blit write to an untracked asset texture must wait for Fragment WAR.
+  const auto p1 = t.planBlit(0u, 1050u);
+  require(p1.waitNeeded && (p1.producerStages & cb_stage::Fragment) != 0u &&
+              p1.consumerStages == cb_stage::Blit,
+          "first blit write to untracked texture after render read must emit Fragment->Blit WAR barrier");
+  t.recordBlit(0u, 1050u);
+
+  // Subsequent independent blit write to a distinct untracked texture must NOT
+  // re-emit redundant Fragment->Blit barriers when no new render pass ran.
+  const auto p2 = t.planBlit(0u, 1051u);
+  require(!p2.waitNeeded,
+          "second independent untracked blit after WAR wait must elide redundant barrier");
+  t.recordBlit(0u, 1051u);
+
+  // Blit write to the SAME texture (1050u) must still emit a Blit->Blit WAW barrier.
+  const auto p3 = t.planBlit(0u, 1050u);
+  require(p3.waitNeeded && (p3.producerStages & cb_stage::Blit) != 0u &&
+              p3.consumerStages == cb_stage::Blit,
+          "repeat blit write to same texture must still emit Blit->Blit WAW barrier");
+}
+
 }  // namespace
 
 int main() {
@@ -253,6 +283,7 @@ int main() {
   testOverflowFailsSafe();
   testRandomizedAgainstOracle();
   testO1CircularRingPlacementOracle();
+  testUntrackedAssetReadBlitGuardNoRedundantBarriers();
   std::printf("tbdr_barrier_tracker_prop_spec: ALL PASS\n");
   return 0;
 }

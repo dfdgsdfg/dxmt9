@@ -428,6 +428,12 @@ private:
   static void returnVisibilityBuffersToPool(
       const std::shared_ptr<VisibilityBufferPool>& pool,
       std::vector<VisibilityBufferSlice>&& buffers) noexcept;
+  static void pinInlineStagingResidency(
+      ResidencySetTracker& residency,
+      const resources::Pool::StagingCopy& sc) noexcept;
+  static void unpinInlineStagingResidency(
+      ResidencySetTracker& residency,
+      std::vector<resources::Pool::StagingCopy>& copies) noexcept;
   ActivePassWriteTextures activeWriteTextures_{};
   std::array<WMT::Reference<WMT::DepthStencilState>, 4> clearDepthStencilStates_{};
   std::array<WMT::Reference<WMT::SamplerState>, 2> stretchSamplers_{};

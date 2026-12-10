@@ -1134,6 +1134,7 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(
         keepAlive.destTexture = target.texture;
         keepAlive.destIsHeapBacked = target.isHeapBacked;
         keepAlive.destHeap = target.heap;
+        pinInlineStagingResidency(queue_.residencySet(), keepAlive);
         cbInlineStagingCopies_.push_back(std::move(keepAlive));
         activeCbHasEncodedWork_ = true;
         return true;
@@ -1156,6 +1157,7 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(
     return false;
   }
   auto sc = std::move(*staged.staging);
+  pinInlineStagingResidency(queue_.residencySet(), sc);
   const auto fbPlan = cbHazardTracker_.planBlit(0u, handle.value);
   bool blitOk = false;
   id<MTLTexture> stagingMtl =
