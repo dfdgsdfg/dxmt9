@@ -706,7 +706,10 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
   // bind near 53 draw records at the old byte cap, so raising only
   // the record cap is inert.
   static constexpr UINT kDefaultMaxPendingCommandRecords = 1024;
-  static constexpr size_t kDefaultMaxPendingCommandBytes = 5242880;
+  // Keep default pending command bytes below D9C_SHARED_COMMAND_RING_SLOT_SIZE
+  // (512 KB) with headroom for wire record/handle tables so normal chunks publish
+  // lock-free into SharedCommandRing without bounce-copying to segmented fallback.
+  static constexpr size_t kDefaultMaxPendingCommandBytes = 448u * 1024u;
   static constexpr UINT kAbsoluteMaxPendingCommandRecords = 4096;
   static constexpr size_t kAbsoluteMaxPendingCommandBytes = 16 * 1024 * 1024;
   static UINT maxPendingCommandRecords() {

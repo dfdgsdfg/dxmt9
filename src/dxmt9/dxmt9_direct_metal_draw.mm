@@ -1766,15 +1766,26 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
 
   scanChunkForPrefetch(currentSlab, currentHandles, currentRecordCount,
                        /*allowSpeculativePso=*/true);
+  if (activeSeqId_ > lastPrefetchedChunkSeq_) {
+    lastPrefetchedChunkSeq_ = activeSeqId_;
+  }
   for (const auto& la : lookaheadChunks) {
     if (newShadersResolved >= kMaxNewShadersPerChunk) break;
+    if (la.chunkSeqId != 0u && la.chunkSeqId <= lastPrefetchedChunkSeq_) {
+      continue;
+    }
     scanChunkForPrefetch(la.slab, la.handles, la.recordCount, /*allowSpeculativePso=*/false);
+    if (la.chunkSeqId > lastPrefetchedChunkSeq_) {
+      lastPrefetchedChunkSeq_ = la.chunkSeqId;
+    }
   }
 }
 
 void MetalDirectBackendOps::applyInStreamBufferOverrides(
     std::span<const DirectBufferUploadOverride> overrides, DirectEncodeState& state) {
   if (overrides.empty()) return;
+  bool anyIbMatched = false;
+  std::uint16_t matchedStreamMask = 0u;
   for (const auto& ov : overrides) {
     bool replaced = false;
     for (auto& existing : inStreamBufferOverrides_) {
@@ -1787,11 +1798,24 @@ void MetalDirectBackendOps::applyInStreamBufferOverrides(
     if (!replaced) {
       inStreamBufferOverrides_.push_back(ov);
     }
+    if (state.indexBuffer == ov.buffer) {
+      anyIbMatched = true;
+    }
+    for (std::size_t slot = 0u; slot < state.streams.size(); ++slot) {
+      if (state.streams[slot].handle == ov.buffer) {
+        matchedStreamMask |= static_cast<std::uint16_t>(1u << slot);
+      }
+    }
   }
-  cachedIbViewValid_ = false;
-  cachedStageInValid_ = false;
-  state.encoderDirty = state.encoderDirty | DirectDirtyMask::Streams | DirectDirtyMask::IndexBuffer;
-  state.dirtyStreamMask = 0xffffu;
+  if (anyIbMatched) {
+    cachedIbViewValid_ = false;
+    state.encoderDirty = state.encoderDirty | DirectDirtyMask::IndexBuffer;
+  }
+  if (matchedStreamMask != 0u) {
+    cachedStageInValid_ = false;
+    state.encoderDirty = state.encoderDirty | DirectDirtyMask::Streams;
+    state.dirtyStreamMask |= matchedStreamMask;
+  }
 }
 
 bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(

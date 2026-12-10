@@ -594,6 +594,7 @@ std::size_t DirectEncodeQueue::peekQueuedWireChunkLookahead(
         wire.recordCount,
         wire.hasPresent,
         wire.hasReadback,
+        wire.chunkSeqId,
     };
     if (wire.hasReadback) {
       break;

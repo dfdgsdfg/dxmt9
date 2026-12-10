@@ -448,6 +448,7 @@ private:
   std::array<SamplerMaskCacheEntry, kSamplerMaskCacheSize> shaderSamplerMaskCache_{};
   std::uint64_t lastTableTexEpoch_ = 0;
   std::uint64_t lastTableBufEpoch_ = 0;
+  std::uint64_t lastPrefetchedChunkSeq_ = 0;
 
   bool activeCbNeedsIntraFenceWait_ = false;
   CbHazardTracker cbHazardTracker_{};

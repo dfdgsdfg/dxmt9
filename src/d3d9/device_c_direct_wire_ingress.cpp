@@ -155,50 +155,85 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
   const ParsedUploadRec* recs = heapRecs.empty() ? stackRecs.data() : heapRecs.data();
 
   // Identify intra-chunk DISCARD ranges superseded by a subsequent DISCARD on
-  // the same buffer in the same chunk (with no intervening NOOVERWRITE). Those
-  // slices are never visible to future chunks and can bind zero-copy directly
-  // from the GPU-visible shared upload ring without memcpy or rename rotation.
+  // the same buffer in the same chunk (with no intervening NOOVERWRITE) in a
+  // single O(R) reverse pass. Those slices are never visible to future chunks
+  // and bind zero-copy directly from the GPU-visible shared upload ring.
   const bool ringZeroCopyCapable =
       device && device->sharedUploadRing && device->sharedUploadRing->metalBufferHandle != 0u;
   bool anyZeroCopy = false;
-  std::vector<std::uint8_t> zcFlags;
-  for (std::size_t u = 0u; u < recCount; ++u) {
-    const auto& ur = recs[u];
-    zcFlags.clear();
-    if (ringZeroCopyCapable) {
-      zcFlags.assign(ur.rangeCount, 0u);
-      for (std::uint32_t ri = 0u; ri < ur.rangeCount; ++ri) {
-        const auto& r = ur.ranges[ri];
-        if ((r.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) == 0u || r.dstOffset != 0u ||
-            r.size == 0u) {
-          continue;
-        }
-        bool superseded = false;
-        bool blockedByNoOverwrite = false;
-        for (std::size_t nu = u; nu < recCount && !superseded && !blockedByNoOverwrite; ++nu) {
-          const std::uint32_t startRj = (nu == u) ? (ri + 1u) : 0u;
-          for (std::uint32_t rj = startRj; rj < recs[nu].rangeCount; ++rj) {
-            const auto& nr = recs[nu].ranges[rj];
-            if (nr.objectId == r.objectId && nr.generation == r.generation) {
-              if ((nr.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) != 0u) {
-                superseded = true;
-              } else {
-                blockedByNoOverwrite = true;
-              }
-              break;
-            }
+  std::vector<std::uint8_t> allZcFlags;
+  std::vector<std::size_t> recOffsets;
+  if (ringZeroCopyCapable) {
+    recOffsets.resize(recCount);
+    std::size_t totalRanges = 0u;
+    for (std::size_t u = 0u; u < recCount; ++u) {
+      recOffsets[u] = totalRanges;
+      totalRanges += recs[u].rangeCount;
+    }
+    allZcFlags.assign(totalRanges, 0u);
+    // Track the next (later in chunk) upload kind seen per (objectId, generation):
+    // 1 = DISCARD (supersedes prior DISCARD), 2 = NOOVERWRITE (blocks supersede).
+    struct SeenBuf {
+      std::uint64_t objectId = 0u;
+      std::uint32_t generation = 0u;
+      std::uint8_t nextKind = 0u;
+    };
+    std::array<SeenBuf, 64> stackSeen{};
+    std::size_t seenCount = 0u;
+    std::vector<SeenBuf> heapSeen;
+    auto lookupOrSet = [&](std::uint64_t objId, std::uint32_t gen,
+                           std::uint8_t newKind) -> std::uint8_t {
+      auto search = [&](SeenBuf* arr, std::size_t n) -> std::uint8_t* {
+        for (std::size_t k = 0u; k < n; ++k) {
+          if (arr[k].objectId == objId && arr[k].generation == gen) {
+            return &arr[k].nextKind;
           }
         }
-        if (superseded) {
-          zcFlags[ri] = 1u;
+        return nullptr;
+      };
+      if (auto* ptr = heapSeen.empty() ? search(stackSeen.data(), seenCount)
+                                       : search(heapSeen.data(), heapSeen.size())) {
+        const std::uint8_t prev = *ptr;
+        *ptr = newKind;
+        return prev;
+      }
+      const SeenBuf entry{objId, gen, newKind};
+      if (heapSeen.empty() && seenCount < stackSeen.size()) {
+        stackSeen[seenCount++] = entry;
+      } else {
+        if (heapSeen.empty()) {
+          heapSeen.assign(stackSeen.begin(), stackSeen.begin() + seenCount);
+        }
+        heapSeen.push_back(entry);
+      }
+      return 0u;
+    };
+    for (std::size_t uRev = recCount; uRev > 0u; --uRev) {
+      const std::size_t u = uRev - 1u;
+      const auto& ur = recs[u];
+      const std::size_t base = recOffsets[u];
+      for (std::uint32_t riRev = ur.rangeCount; riRev > 0u; --riRev) {
+        const std::uint32_t ri = riRev - 1u;
+        const auto& r = ur.ranges[ri];
+        const bool isDiscard = (r.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) != 0u;
+        const std::uint8_t nextKind = lookupOrSet(r.objectId, r.generation, isDiscard ? 1u : 2u);
+        if (isDiscard && r.dstOffset == 0u && r.size != 0u && nextKind == 1u) {
+          allZcFlags[base + ri] = 1u;
         }
       }
     }
+  }
+  for (std::size_t u = 0u; u < recCount; ++u) {
+    const auto& ur = recs[u];
+    const std::span<const std::uint8_t> zcSpan =
+        ringZeroCopyCapable
+            ? std::span<const std::uint8_t>(allZcFlags.data() + recOffsets[u], ur.rangeCount)
+            : std::span<const std::uint8_t>{};
     DirectInStreamUpload upload{};
     bool usedZc = false;
     if (!prepareSharedUploadRingRangesForIngress(device, ur.ranges, ur.rangeCount,
                                                  ur.newProducerOffset, ur.recordIndex, upload,
-                                                 zcFlags, &usedZc)) {
+                                                 zcSpan, &usedZc)) {
       return false;
     }
     anyZeroCopy |= usedZc;

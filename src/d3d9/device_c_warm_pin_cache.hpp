@@ -52,16 +52,20 @@ public:
     if (count == 0u) return;
 
     std::lock_guard lock(mutex_);
+    const std::uint64_t gen = ++captureGen_;
     for (std::size_t i = 0u; i < count; ++i) {
       const auto& h = wireHandles[i];
       std::uint32_t hitSlot = 0u;
       if (findLocked(h.kind, h.generation, h.objectId, hitSlot)) {
         auto& e = entries_[hitSlot];
-        ++e.activeCaptures;
-        e.idlePresents = 0u;
+        if (e.lastTouchedCaptureGen != gen) {
+          e.lastTouchedCaptureGen = gen;
+          ++e.activeCaptures;
+          e.idlePresents = 0u;
+          outTouchedSlots.push_back(hitSlot);
+        }
         outObjects[i] = e.object;
         outWarmHit[i] = 1u;
-        outTouchedSlots.push_back(hitSlot);
         ++hits_;
         continue;
       }
@@ -152,6 +156,7 @@ public:
           dst.object = obj;
           dst.release = relFn;
           dst.lastUsedSeqId = 0u;
+          dst.lastTouchedCaptureGen = 0u;
           dst.kind = h.kind;
           dst.generation = h.generation;
           dst.activeCaptures = 1u;
@@ -260,6 +265,7 @@ private:
     void* object = nullptr;
     direct_wire::DirectWireOwner::Release release = nullptr;
     std::uint64_t lastUsedSeqId = 0u;
+    std::uint64_t lastTouchedCaptureGen = 0u;
     std::uint32_t kind = 0u;
     std::uint32_t generation = 0u;
     std::uint32_t activeCaptures = 0u;
@@ -295,6 +301,7 @@ private:
 
   mutable std::mutex mutex_{};
   std::array<Entry, kCapacity> entries_{};
+  std::uint64_t captureGen_ = 0u;
   std::uint64_t hits_ = 0u;
   std::uint64_t misses_ = 0u;
   std::uint64_t evictions_ = 0u;
