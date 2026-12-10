@@ -62,13 +62,6 @@ conventions, not feature requirements; durable behavior belongs in `specs/`.
   header.
 - Attach `*` and `&` to the type in new C++ and Objective-C++ code
   (`const T* ptr`, `const T& ref`).
-- Naming conventions:
-  - `PascalCase` for types, structs, classes, and `enum class` names.
-  - `camelCase` for functions, methods, and local variables.
-  - `trailing_` for non-public class data members (do not introduce new `m_`
-    prefixes).
-  - `kPascalCase` for `constexpr` constants.
-  - `ALL_CAPS` for C preprocessor macros only.
 - Null literals by language: `nullptr` for C++ pointers, `nil` for Objective-C
   objects, `NULL` in C17 only, and `NULL_OBJECT_HANDLE` (or explicit `0u`) for
   `obj_handle_t`.
@@ -86,6 +79,24 @@ conventions, not feature requirements; durable behavior belongs in `specs/`.
 - Comments should explain non-obvious invariants, ABI constraints, Wine quirks,
   TLA+ bindings, or Metal lifetime rules. Do not add comments that restate the
   code.
+
+### Naming Conventions
+
+| Entity | Convention | Notes / Examples |
+|---|---|---|
+| **Files** | `snake_case` + subsystem prefix | `dxmt9_*.{hpp,cpp,mm}`, `d3d9_pe_*`, `device_c_*`, `core_*`; tests `*_spec.{cpp,mm}`; textual fragments `*.inc.hpp` |
+| **Namespaces** | `lowercase` / `snake_case` | `namespace dxmt9::area`; anonymous namespaces for file-local helpers with closing comments |
+| **Types, `enum class`, concepts, template params** | `PascalCase` | `CommandQueue`, `PresentInterval`, `ReadableBuffer`, `typename Value` |
+| **`enum class` enumerators** | `PascalCase` | `PresentInterval::Immediate` |
+| **Functions, methods, local variables** | `camelCase` | `validateRecordHeader`, `completedSeqId` |
+| **Public `struct` fields (POD / value)** | bare `camelCase` | `offset`, `stride` (preserve existing `snake_case` in `src/winemetal/winemetal.h` structs) |
+| **Non-public `class` data members** | `trailing_` | `residencySet_`, `device_` (do not introduce new `m_` prefixes) |
+| **`constexpr` constants** | `kPascalCase` | `kDefaultFrameLatency` |
+| **File-local statics / globals** | `camelCase` | Prefer function-local `static const` over mutable globals; avoid new `g*` prefixes |
+| **C ABI / bridge symbols** | `snake_case` + prefix | Functions `dxmt9c_*` (public C ABI) / `dxmt9p_*` (provider); types/macros `D9C*` / `D9C_*` (`include/dxmt9/device_c.h`) or `WMT*` (`src/winemetal/winemetal.h`) |
+| **Preprocessor macros** | `ALL_CAPS` + prefix | `DXMT9_*` (or `D9C_*` / `WMT_*` in C ABI headers) to avoid global collisions |
+
+- **ABI and platform exceptions:** COM interface overrides (`IDirect3DDevice9Ex::DrawPrimitive`, `SetRenderState`, etc.) and Win32/D3D9 wire constants (`D3DRS_*`, `D3DFMT_*`) keep their Win32 spelling. Metal/Foundation selectors and Wine/C bridge entry points keep Apple/Wine spellings.
 
 ## C17 And C ABI Headers
 
