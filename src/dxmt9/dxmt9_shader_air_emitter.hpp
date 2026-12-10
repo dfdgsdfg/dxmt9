@@ -1,0 +1,33 @@
+#pragma once
+
+// Clean-room MIT-licensed LLVM Bitcode v2 + `.metallib` emitter consuming
+// `dxmt9::ir::IrModule`. Zero external LLVM, Metal, or Wine dependencies.
+
+#include "dxmt9_shader_ssa_ir.hpp"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace dxmt9::air {
+
+struct AirEmitOptions {
+  std::string entryName;
+  bool fastMath = true;
+};
+
+struct AirEmitResult {
+  bool ok = false;
+  std::vector<std::uint8_t> metallibBytes;
+  std::string entryName;
+  std::uint64_t hash = 0;
+  std::string error;
+};
+
+// Lowers a verified `dxmt9::ir::IrModule` into a standalone Apple Metal
+// `.metallib` binary payload. Fails closed (`ok == false`, empty bytes) if
+// verification fails or any construct lies outside the supported AIR subset.
+AirEmitResult emitSsaIrToMetallib(const ir::IrModule& mod,
+                                  const AirEmitOptions& opts = {});
+
+}  // namespace dxmt9::air

@@ -106,6 +106,27 @@ id<MTLLibrary> compileLibraryFromPath(id<MTLDevice> device,
   return lib;
 }
 
+id<MTLLibrary> loadMetallibFromPath(id<MTLDevice> device,
+                                    const char* path,
+                                    std::string* outError) {
+  NSError* err = nil;
+  NSString* nsPath = [NSString stringWithUTF8String:path];
+  NSData* fileData = [NSData dataWithContentsOfFile:nsPath options:0 error:&err];
+  if (!fileData) {
+    *outError = err ? [[err localizedDescription] UTF8String] : "failed to read metallib file";
+    return nil;
+  }
+  dispatch_data_t d = dispatch_data_create(fileData.bytes, fileData.length,
+                                           dispatch_get_global_queue(0, 0),
+                                           DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+  id<MTLLibrary> lib = [device newLibraryWithData:d error:&err];
+  if (!lib) {
+    *outError = err ? [[err localizedDescription] UTF8String] : "Metal metallib load failed";
+    return nil;
+  }
+  return lib;
+}
+
 id<MTLFunction> findFirstFunction(id<MTLLibrary> lib, MTLFunctionType targetType) {
   for (NSString* name in [lib functionNames]) {
     id<MTLFunction> fn = [lib newFunctionWithName:name];
@@ -118,7 +139,7 @@ id<MTLFunction> findFirstFunction(id<MTLLibrary> lib, MTLFunctionType targetType
 
 void printUsage(const char* argv0) {
   std::fprintf(stderr,
-               "Usage: %s (--probe-host | --output <archive.bin> (--msl <file> | --vs <file> --fs <file>)) "
+               "Usage: %s (--probe-host | --output <archive.bin> (--msl <file> | --vs <file> --fs <file> | --vs-metallib <file> --fs-metallib <file>)) "
                "[--pixel-format rgba8unorm|rgba16float] [--no-fast-math]\n",
                argv0);
 }
@@ -133,6 +154,8 @@ int main(int argc, const char** argv) {
     const char* mslPath = nullptr;
     const char* vsPath = nullptr;
     const char* fsPath = nullptr;
+    const char* vsMetallibPath = nullptr;
+    const char* fsMetallibPath = nullptr;
     MTLPixelFormat pixelFormat = MTLPixelFormatRGBA8Unorm;
 
     for (int i = 1; i < argc; ++i) {
@@ -149,6 +172,10 @@ int main(int argc, const char** argv) {
         vsPath = argv[++i];
       } else if (std::strcmp(arg, "--fs") == 0 && i + 1 < argc) {
         fsPath = argv[++i];
+      } else if (std::strcmp(arg, "--vs-metallib") == 0 && i + 1 < argc) {
+        vsMetallibPath = argv[++i];
+      } else if (std::strcmp(arg, "--fs-metallib") == 0 && i + 1 < argc) {
+        fsMetallibPath = argv[++i];
       } else if (std::strcmp(arg, "--pixel-format") == 0 && i + 1 < argc) {
         if (!parsePixelFormat(argv[++i], &pixelFormat)) {
           std::fprintf(stderr, "Unsupported pixel format: %s\n", argv[i]);
@@ -186,9 +213,13 @@ int main(int argc, const char** argv) {
       return 0;
     }
 
-    const bool combinedMode = (mslPath != nullptr && vsPath == nullptr && fsPath == nullptr);
-    const bool splitMode = (mslPath == nullptr && vsPath != nullptr && fsPath != nullptr);
-    if (!outputPath || (!combinedMode && !splitMode)) {
+    const bool combinedMode = (mslPath != nullptr && vsPath == nullptr && fsPath == nullptr &&
+                               vsMetallibPath == nullptr && fsMetallibPath == nullptr);
+    const bool splitMode = (mslPath == nullptr && vsPath != nullptr && fsPath != nullptr &&
+                            vsMetallibPath == nullptr && fsMetallibPath == nullptr);
+    const bool metallibSplitMode = (mslPath == nullptr && vsPath == nullptr && fsPath == nullptr &&
+                                    vsMetallibPath != nullptr && fsMetallibPath != nullptr);
+    if (!outputPath || (!combinedMode && !splitMode && !metallibSplitMode)) {
       printUsage(argv[0]);
       return 2;
     }
@@ -205,7 +236,7 @@ int main(int argc, const char** argv) {
       }
       vsFn = findFirstFunction(lib, MTLFunctionTypeVertex);
       fsFn = findFirstFunction(lib, MTLFunctionTypeFragment);
-    } else {
+    } else if (splitMode) {
       id<MTLLibrary> vsLib = compileLibraryFromPath(device, vsPath, fastMath, &compileError);
       if (!vsLib) {
         std::fprintf(stderr, "Failed to compile VS %s: %s\n", vsPath, compileError.c_str());
@@ -218,10 +249,23 @@ int main(int argc, const char** argv) {
       }
       vsFn = findFirstFunction(vsLib, MTLFunctionTypeVertex);
       fsFn = findFirstFunction(fsLib, MTLFunctionTypeFragment);
+    } else {
+      id<MTLLibrary> vsLib = loadMetallibFromPath(device, vsMetallibPath, &compileError);
+      if (!vsLib) {
+        std::fprintf(stderr, "Failed to load VS metallib %s: %s\n", vsMetallibPath, compileError.c_str());
+        return 1;
+      }
+      id<MTLLibrary> fsLib = loadMetallibFromPath(device, fsMetallibPath, &compileError);
+      if (!fsLib) {
+        std::fprintf(stderr, "Failed to load FS metallib %s: %s\n", fsMetallibPath, compileError.c_str());
+        return 1;
+      }
+      vsFn = findFirstFunction(vsLib, MTLFunctionTypeVertex);
+      fsFn = findFirstFunction(fsLib, MTLFunctionTypeFragment);
     }
 
     if (!vsFn || !fsFn) {
-      std::fprintf(stderr, "Missing vertex or fragment function in compiled MSL\n");
+      std::fprintf(stderr, "Missing vertex or fragment function in compiled library\n");
       return 1;
     }
 
@@ -238,6 +282,22 @@ int main(int argc, const char** argv) {
     desc.vertexFunction = vsFn;
     desc.fragmentFunction = fsFn;
     desc.colorAttachments[0].pixelFormat = pixelFormat;
+    if ([vsFn vertexAttributes].count > 0) {
+      MTLVertexDescriptor* vd = [MTLVertexDescriptor vertexDescriptor];
+      NSUInteger maxAttr = 0;
+      for (MTLVertexAttribute* attr in [vsFn vertexAttributes]) {
+        NSUInteger loc = attr.attributeIndex;
+        vd.attributes[loc].format = MTLVertexFormatFloat4;
+        vd.attributes[loc].offset = loc * 16u;
+        vd.attributes[loc].bufferIndex = 1u;
+        if (loc > maxAttr) {
+          maxAttr = loc;
+        }
+      }
+      vd.layouts[1].stride = (maxAttr + 1u) * 16u;
+      vd.layouts[1].stepFunction = MTLVertexStepFunctionPerVertex;
+      desc.vertexDescriptor = vd;
+    }
 
     if (![archive addRenderPipelineFunctionsWithDescriptor:desc error:&err]) {
       std::fprintf(stderr, "Failed to add render pipeline to MTLBinaryArchive: %s\n",
