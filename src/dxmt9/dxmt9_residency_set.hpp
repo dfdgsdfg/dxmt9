@@ -32,13 +32,55 @@ public:
   void removeAllocation(obj_handle_t allocHandle) noexcept;
   void commitIfDirty() noexcept;
 
+  // Epoch tracking from Metal4Context so allocations removed while a Metal 4
+  // command buffer is recording or in-flight remain resident and retained
+  // until the GPU completes past that submission watermark.
+  void noteRecordingStarted() noexcept {
+    activeRecordings_.fetch_add(1u, std::memory_order_acq_rel);
+  }
+  void noteRecordingEnded() noexcept { activeRecordings_.fetch_sub(1u, std::memory_order_acq_rel); }
+  void noteSubmittedSeq(std::uint64_t seq) noexcept {
+    std::uint64_t cur = submittedSeq_.load(std::memory_order_acquire);
+    while (seq > cur && !submittedSeq_.compare_exchange_weak(cur, seq, std::memory_order_acq_rel,
+                                                             std::memory_order_acquire)) {
+    }
+  }
+  void noteCompletedSeq(std::uint64_t seq) noexcept {
+    std::uint64_t cur = completedSeq_.load(std::memory_order_acquire);
+    while (seq > cur && !completedSeq_.compare_exchange_weak(cur, seq, std::memory_order_acq_rel,
+                                                             std::memory_order_acquire)) {
+    }
+  }
+
+  std::size_t deferredRemovalCountForTest() const noexcept {
+    std::lock_guard lock(mutex_);
+    return deferredHandles_.size();
+  }
+
 private:
-  std::mutex mutex_{};
+  struct Entry {
+    std::uint32_t refCount = 0u;
+    void* retainedAlloc = nullptr;
+    std::uint64_t retireAfterSeq = 0u;
+    bool inDeferredList = false;
+  };
+
+  std::uint64_t currentRetireWatermark() const noexcept {
+    const std::uint64_t sub = submittedSeq_.load(std::memory_order_acquire);
+    const std::uint32_t rec = activeRecordings_.load(std::memory_order_acquire);
+    return sub + static_cast<std::uint64_t>(rec);
+  }
+
+  mutable std::mutex mutex_{};
   void* residencySet_ = nullptr;
-  std::unordered_map<obj_handle_t, std::uint32_t> refCounts_{};
-  std::vector<void*> pendingRelease_{};
+  std::unordered_map<obj_handle_t, Entry> entries_{};
+  std::vector<obj_handle_t> deferredHandles_{};
   std::atomic<bool> active_{false};
   std::atomic<bool> dirty_{false};
+  std::atomic<bool> hasDeferred_{false};
+  std::atomic<std::uint64_t> submittedSeq_{0u};
+  std::atomic<std::uint64_t> completedSeq_{0u};
+  std::atomic<std::uint32_t> activeRecordings_{0u};
 };
 
 // RAII pin for temporary Metal 4 allocations (readback/capture/seed buffers &

@@ -79,8 +79,8 @@ normal_models=(
 
 expected_normal_count=65
 expected_progress_count=4
-expected_counterexample_count=164
-expected_cfg_count=233
+expected_counterexample_count=165
+expected_cfg_count=234
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -273,6 +273,7 @@ counterexample_models=(
   "HeapUntrackedAndMirrorDedup|.missing-cross-cb-event.counterexample|Invariant UntrackedHazardSynchronized is violated"
   "Metal4CommandAllocatorAndSync|.reset-in-flight-allocator.counterexample|Invariant NoAllocatorResetWhileInFlight is violated"
   "Metal4CommandAllocatorAndSync|.signal-drawable-after-present.counterexample|Invariant DrawableSyncOrdering is violated"
+  "Metal4CommandAllocatorAndSync|.premature-residency-removal.counterexample|Invariant NoResidencyEvictWhileInFlight is violated"
   "TbdrBarrierLiveness|.skip-raw-wait.counterexample|Invariant NoRawHazardViolation is violated"
   "TbdrBarrierLiveness|.skip-war-wait.counterexample|Invariant NoWarHazardViolation is violated"
   "TbdrBarrierLiveness|.conflate-producer-stages.counterexample|Invariant NoRawHazardViolation is violated"
