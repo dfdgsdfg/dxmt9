@@ -577,6 +577,121 @@ void testEventlessDoorbellAndDekkerStress() {
       static_cast<unsigned long long>(ctx.fallbackSubmitted.load()));
 }
 
+void testZeroCrossingFlushAndCompletedPresentOrdinal() {
+  auto mem = std::make_shared<SharedRingMem>();
+  mem->header.slotCount = D9C_SHARED_COMMAND_RING_SLOTS;
+  mem->header.slotCapacity = mem->slotCapacity;
+  mem->arena.resize(
+      static_cast<std::size_t>(D9C_SHARED_COMMAND_RING_SLOTS) * mem->slotCapacity);
+
+  DirectEncodeQueue queue;
+  std::mutex ingestMutex;
+
+  auto ingest = [&]() -> bool {
+    std::lock_guard lock(ingestMutex);
+    bool any = false;
+    while (true) {
+      const std::uint64_t cons =
+          __atomic_load_n(&mem->header.consumerSeq, __ATOMIC_ACQUIRE);
+      const std::uint64_t prod =
+          __atomic_load_n(&mem->header.producerSeq, __ATOMIC_ACQUIRE);
+      if (cons >= prod) break;
+      const std::uint32_t idx =
+          static_cast<std::uint32_t>(cons % D9C_SHARED_COMMAND_RING_SLOTS);
+      auto& slotMeta = mem->header.slots[idx];
+      require(__atomic_load_n(&slotMeta.state, __ATOMIC_ACQUIRE) == 1u,
+              "expected Submitted slot in zero-crossing flush test");
+      std::byte* slotPtr = mem->arena.data() + idx * mem->slotCapacity;
+      __atomic_store_n(&slotMeta.state, 2u, __ATOMIC_RELEASE);
+      ValidatedWireChunk chunk;
+      chunk.slab = DirectWireSlab::adoptExternal(
+          slotPtr, slotMeta.byteSize, mem->slotCapacity, idx,
+          &releaseRingSlot, mem.get(), mem);
+      chunk.recordCount = 1u;
+      require(queue.enqueueWireChunk(std::move(chunk), true),
+              "enqueueWireChunk failed in zero-crossing flush test");
+      __atomic_store_n(&mem->header.consumerSeq, cons + 1u, __ATOMIC_RELEASE);
+      any = true;
+    }
+    return any;
+  };
+  auto ingestThunk = [](void* raw) noexcept -> bool {
+    return (*static_cast<decltype(ingest)*>(raw))();
+  };
+  queue.setSharedCommandIngestCallback(ingestThunk, &ingest, &mem->header);
+
+  // Verify completedPresentOrdinal monotonic mirroring into shared header.
+  queue.publishCompletedPresentOrdinal(7u);
+  require(__atomic_load_n(&mem->header.completedPresentOrdinal, __ATOMIC_ACQUIRE) == 7u,
+          "completedPresentOrdinal did not publish 7");
+  queue.publishCompletedPresentOrdinal(3u);
+  require(__atomic_load_n(&mem->header.completedPresentOrdinal, __ATOMIC_ACQUIRE) == 7u,
+          "completedPresentOrdinal regressed on stale ordinal");
+  queue.publishCompletedPresentOrdinal(12u);
+  require(__atomic_load_n(&mem->header.completedPresentOrdinal, __ATOMIC_ACQUIRE) == 12u,
+          "completedPresentOrdinal did not advance to 12");
+
+  // Publish 1 chunk via shared ring and let worker encode it into an open deferred CB.
+  std::atomic<bool> chunkEncoded{false};
+  std::atomic<bool> flushObserved{false};
+  std::thread worker([&]() {
+    DirectQueueItem item;
+    require(queue.dequeueNext(item, true), "worker dequeueNext failed");
+    auto* chunk = std::get_if<ValidatedWireChunk>(&item.payload);
+    require(chunk != nullptr, "expected ValidatedWireChunk");
+    const std::uint64_t seqId = chunk->chunkSeqId;
+    DirectWireCompletionRecord rec;
+    require(chunk->splitForCompletion(rec), "splitForCompletion failed");
+    require(queue.recordPendingCompletion(std::move(rec)), "recordPendingCompletion failed");
+    require(queue.markItemEncoded(item.fifoOrdinal), "markItemEncoded failed");
+    chunkEncoded.store(true, std::memory_order_release);
+
+    // Wait in deferred mode with a long timeout (2s): zero-crossing flush MUST
+    // wake us promptly as DequeueStatus::FlushRequested, not Timeout.
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto status = queue.dequeueNextWireChunkForDeferred(
+        item, std::chrono::milliseconds(2000), seqId, false);
+    const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - t0).count();
+    require(status == DequeueStatus::FlushRequested,
+            "zero-crossing requestedFlushProducerSeq did not return FlushRequested");
+    require(elapsedMs < 1500, "zero-crossing flush timed out instead of waking promptly");
+    queue.markSeqCommitted(seqId);
+    require(queue.advanceWaterlineAndRetire(seqId, 0u), "retire failed");
+    flushObserved.store(true, std::memory_order_release);
+  });
+
+  // Producer publishes chunk #1.
+  std::byte* slot0 = mem->arena.data();
+  std::memset(slot0, 0x33, 128u);
+  mem->header.slots[0].byteSize = 128u;
+  mem->header.slots[0].seqToken = 1u;
+  __atomic_store_n(&mem->header.slots[0].state, 1u, __ATOMIC_RELEASE);
+  __atomic_store_n(&mem->header.producerSeq, 1u, __ATOMIC_SEQ_CST);
+  if (__atomic_load_n(&mem->header.consumerSleeping, __ATOMIC_SEQ_CST) != 0u) {
+    queue.notifyConsumer();
+  }
+
+  while (!chunkEncoded.load(std::memory_order_acquire)) {
+    std::this_thread::yield();
+  }
+  // Allow worker to enter deferred wait (either spinning or Dekker-sleeping).
+  std::this_thread::sleep_for(std::chrono::milliseconds(5));
+
+  // Issue zero-crossing flush for producerSeq == 1 (ring doorbell only if sleeping).
+  __atomic_store_n(&mem->header.requestedFlushProducerSeq, 1u, __ATOMIC_SEQ_CST);
+  if (__atomic_load_n(&mem->header.consumerSleeping, __ATOMIC_SEQ_CST) != 0u) {
+    queue.notifyConsumer();
+  }
+
+  worker.join();
+  require(flushObserved.load(std::memory_order_acquire),
+          "worker did not observe zero-crossing flush");
+  queue.clearSharedCommandIngestCallback();
+  queue.requestShutdown();
+  std::printf("shared_command_ring_prop_spec (zero-crossing flush & present ordinal): PASSED\n");
+}
+
 }  // namespace
 
 int main() {
@@ -585,5 +700,6 @@ int main() {
   testSinglePassValidatedDecodeEquivalence();
   testSpscStressAndFallback();
   testEventlessDoorbellAndDekkerStress();
+  testZeroCrossingFlushAndCompletedPresentOrdinal();
   return 0;
 }

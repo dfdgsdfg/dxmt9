@@ -1957,13 +1957,13 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
     // Worth revisiting, but NOT here: using true sparse sizes would seal chunks
     // far less often, which is a perf change
     // needing paired GT1/GT2 evidence, not a side effect of a deletion commit.
-    static constexpr std::size_t kStableApplyStateCadenceBytes = 4888u;
+    static constexpr std::size_t kStableApplyStateCadenceBytes = 512u;
     static constexpr std::size_t kStableClearCadenceBytes = 32u;
     static constexpr std::size_t kStableColorFillCadenceBytes = 40u;
-    static constexpr std::size_t kStableDrawIndexedPrimitiveCadenceBytes = 4920u;
-    static constexpr std::size_t kStableDrawIndexedPrimitiveUPCadenceBytes = 4924u;
-    static constexpr std::size_t kStableDrawPrimitiveCadenceBytes = 4888u;
-    static constexpr std::size_t kStableDrawPrimitiveUPCadenceBytes = 4904u;
+    static constexpr std::size_t kStableDrawIndexedPrimitiveCadenceBytes = 512u;
+    static constexpr std::size_t kStableDrawIndexedPrimitiveUPCadenceBytes = 516u;
+    static constexpr std::size_t kStableDrawPrimitiveCadenceBytes = 512u;
+    static constexpr std::size_t kStableDrawPrimitiveUPCadenceBytes = 516u;
     static constexpr std::size_t kStablePresentCadenceBytes = 64u;
     static constexpr std::size_t kStableQueryIssueCadenceBytes = 24u;
     static constexpr std::size_t kStableReadbackCadenceBytes = 24u;
@@ -2379,6 +2379,7 @@ public:
     bool PendingChunkReferencesQueryForChild(
         const dxmt9::d3d9::pe::QueryRef& query) noexcept;
     const D9CSharedQueueProgress* SharedQueueProgressForChild() const noexcept;
+    bool RequestSharedRingFlushForChild() noexcept;
 
     HRESULT AppendQueryIssueForChild(
         std::uint32_t flags,

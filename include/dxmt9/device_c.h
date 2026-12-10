@@ -540,7 +540,9 @@ typedef struct D9CSharedCommandRingHeader {
     uint64_t producerSeq;
     uint64_t consumerSeq;
     uint64_t doorbellRings;
-    uint64_t reserved[3];
+    uint64_t requestedFlushProducerSeq;
+    uint64_t completedPresentOrdinal;
+    uint64_t reserved0;
     D9CSharedCommandSlotMeta slots[D9C_SHARED_COMMAND_RING_SLOTS];
 } D9CSharedCommandRingHeader;
 

@@ -6,6 +6,18 @@
 
 namespace dxmt9::direct_wire {
 
+namespace {
+inline void cpuRelax() noexcept {
+#if defined(__aarch64__) || defined(_M_ARM64)
+  asm volatile("yield" ::: "memory");
+#elif defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+  __builtin_ia32_pause();
+#endif
+}
+
+constexpr std::uint32_t kSharedRingSpinIterations = 256u;
+} // namespace
+
 DirectEncodeQueue::DirectEncodeQueue(std::size_t maxItems, std::size_t maxBytes)
     : maxBytes_(maxBytes), ring_(std::min(maxItems, kDefaultMaxItems)) {}
 
@@ -130,7 +142,74 @@ void DirectEncodeQueue::setSharedCommandIngestCallback(
     ingestCtx_ = ctx;
     sharedRingHeaderAtomic_.store(hdr, std::memory_order_release);
   }
+  {
+    std::lock_guard lock(mutex_);
+    acknowledgedSharedFlushSeq_ = 0u;
+    acknowledgedSharedFlushSeqAtomic_.store(0u, std::memory_order_release);
+  }
   notifyConsumer();
+}
+
+void DirectEncodeQueue::publishCompletedPresentOrdinal(
+    std::uint64_t completedPresentOrdinal) noexcept {
+  if (auto* hdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire)) {
+    std::uint64_t prev =
+        __atomic_load_n(&hdr->completedPresentOrdinal, __ATOMIC_RELAXED);
+    while (completedPresentOrdinal > prev &&
+           !__atomic_compare_exchange_n(
+               &hdr->completedPresentOrdinal, &prev, completedPresentOrdinal,
+               true, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
+    }
+  }
+}
+
+void DirectEncodeQueue::syncSharedFlushRequestLocked(
+    D9CSharedCommandRingHeader* hdr) noexcept {
+  if (!hdr) return;
+  const auto reqFlush =
+      __atomic_load_n(&hdr->requestedFlushProducerSeq, __ATOMIC_ACQUIRE);
+  if (reqFlush <= acknowledgedSharedFlushSeq_) return;
+  const auto cons = __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE);
+  if (cons < reqFlush) return;
+  acknowledgedSharedFlushSeq_ = reqFlush;
+  acknowledgedSharedFlushSeqAtomic_.store(reqFlush, std::memory_order_release);
+  if (progress_.lastAdmittedSeqId > committedSeqId_ &&
+      progress_.lastAdmittedSeqId > progress_.completedSeqId &&
+      progress_.lastAdmittedSeqId > flushThroughSeqId_) {
+    flushThroughSeqId_ = progress_.lastAdmittedSeqId;
+    flushThroughSeqAtomic_.store(flushThroughSeqId_, std::memory_order_release);
+  }
+}
+
+bool DirectEncodeQueue::spinWaitSharedCommandRing(
+    D9CSharedCommandRingHeader* hdr, bool checkFlushRequests) const noexcept {
+  if (!hdr) return false;
+  const auto ackFlush =
+      acknowledgedSharedFlushSeqAtomic_.load(std::memory_order_acquire);
+  for (std::uint32_t i = 0u; i < kSharedRingSpinIterations; ++i) {
+    if (stoppedAtomic_.load(std::memory_order_acquire) ||
+        failStopAtomic_.load(std::memory_order_acquire) ||
+        queuedItemsAtomic_.load(std::memory_order_acquire) != 0u ||
+        sharedRingHeaderAtomic_.load(std::memory_order_acquire) != hdr ||
+        __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE) >
+            __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE)) {
+      return true;
+    }
+    if (checkFlushRequests) {
+      if (flushRequestedAtomic_.load(std::memory_order_acquire) ||
+          __atomic_load_n(&hdr->requestedFlushProducerSeq, __ATOMIC_ACQUIRE) >
+              ackFlush) {
+        return true;
+      }
+      const auto fts = flushThroughSeqAtomic_.load(std::memory_order_acquire);
+      if (fts > committedSeqAtomic_.load(std::memory_order_acquire) &&
+          fts > completedSeqAtomic_.load(std::memory_order_acquire)) {
+        return true;
+      }
+    }
+    cpuRelax();
+  }
+  return false;
 }
 
 void DirectEncodeQueue::clearSharedCommandIngestCallback() noexcept {
@@ -246,6 +325,10 @@ bool DirectEncodeQueue::dequeueNext(DirectQueueItem& out, bool waitIfEmpty) {
     if (pollSharedCommandIngest()) {
       continue;
     }
+    if (auto* spinHdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire);
+        spinHdr != nullptr && spinWaitSharedCommandRing(spinHdr, false)) {
+      continue;
+    }
     std::unique_lock lock(mutex_);
     if (progress_.stopped || progress_.failStop) {
       flushRequested_ = false;
@@ -257,6 +340,7 @@ bool DirectEncodeQueue::dequeueNext(DirectQueueItem& out, bool waitIfEmpty) {
     }
     auto* hdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire);
     if (hdr != nullptr && executingOrdinal_ == 0) {
+      syncSharedFlushRequestLocked(hdr);
       const auto prod = __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE);
       const auto cons = __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE);
       if (prod > cons) {
@@ -361,6 +445,8 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
     {
       std::unique_lock lock(mutex_);
       if (progress_.stopped || progress_.failStop) return DequeueStatus::Stopped;
+      syncSharedFlushRequestLocked(
+          sharedRingHeaderAtomic_.load(std::memory_order_acquire));
       if (lastDeferredSeq != 0 && seqFlushPending() &&
           lastDeferredSeq >= flushThroughSeqId_) {
         return DequeueStatus::FlushRequested;
@@ -402,8 +488,17 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
     if (std::chrono::steady_clock::now() >= deadline) {
       return DequeueStatus::Timeout;
     }
+    if (auto* spinHdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire);
+        spinHdr != nullptr && spinWaitSharedCommandRing(spinHdr, true)) {
+      continue;
+    }
+    if (std::chrono::steady_clock::now() >= deadline) {
+      return DequeueStatus::Timeout;
+    }
     std::unique_lock lock(mutex_);
     if (progress_.stopped || progress_.failStop) return DequeueStatus::Stopped;
+    auto* hdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire);
+    syncSharedFlushRequestLocked(hdr);
     if (lastDeferredSeq != 0 && seqFlushPending() &&
         lastDeferredSeq >= flushThroughSeqId_) {
       return DequeueStatus::FlushRequested;
@@ -416,7 +511,6 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
       flushRequestedAtomic_.store(false, std::memory_order_release);
       return DequeueStatus::FlushRequested;
     }
-    auto* hdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire);
     bool timedOut = false;
     if (hdr != nullptr && executingOrdinal_ == 0) {
       const auto prod = __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE);
@@ -430,6 +524,8 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
               (seqFlushPending() &&
                (lastDeferredSeq >= flushThroughSeqId_ || progress_.queuedItems == 0)) ||
               (progress_.queuedItems != 0 && executingOrdinal_ == 0) ||
+              __atomic_load_n(&hdr->requestedFlushProducerSeq, __ATOMIC_ACQUIRE) >
+                  acknowledgedSharedFlushSeq_ ||
               sharedRingHeaderAtomic_.load(std::memory_order_acquire) != hdr;
         });
         consumerWaitingAtomic_.store(false, std::memory_order_relaxed);
@@ -439,7 +535,10 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
       __atomic_store_n(&hdr->consumerSleeping, 1u, __ATOMIC_SEQ_CST);
       const auto prod2 = __atomic_load_n(&hdr->producerSeq, __ATOMIC_SEQ_CST);
       const auto cons2 = __atomic_load_n(&hdr->consumerSeq, __ATOMIC_SEQ_CST);
+      const auto reqFlush2 =
+          __atomic_load_n(&hdr->requestedFlushProducerSeq, __ATOMIC_SEQ_CST);
       if (prod2 > cons2 ||
+          reqFlush2 > acknowledgedSharedFlushSeq_ ||
           progress_.stopped || progress_.failStop || flushRequested_ ||
           (seqFlushPending() &&
            (lastDeferredSeq >= flushThroughSeqId_ || progress_.queuedItems == 0)) ||
@@ -456,6 +555,8 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
             __atomic_load_n(&hdr->consumerSleeping, __ATOMIC_ACQUIRE) == 0u ||
             __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE) >
                 __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE) ||
+            __atomic_load_n(&hdr->requestedFlushProducerSeq, __ATOMIC_ACQUIRE) >
+                acknowledgedSharedFlushSeq_ ||
             sharedRingHeaderAtomic_.load(std::memory_order_acquire) != hdr;
       });
       consumerWaitingAtomic_.store(false, std::memory_order_relaxed);

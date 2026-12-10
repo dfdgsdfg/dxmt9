@@ -535,6 +535,9 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
             rawCmdHdr->producerSeq = 0u;
             rawCmdHdr->consumerSeq = 0u;
             rawCmdHdr->doorbellRings = 0u;
+            rawCmdHdr->requestedFlushProducerSeq = 0u;
+            rawCmdHdr->completedPresentOrdinal = 0u;
+            rawCmdHdr->reserved0 = 0u;
             auto cmdStorage = std::make_shared<D9CSharedCommandRingStorage>();
             cmdStorage->header = rawCmdHdr;
             cmdStorage->data = reinterpret_cast<std::uint8_t*>(rawCmdHdr + 1);
@@ -660,14 +663,17 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
                 spin->clear(std::memory_order_release);
               }
             }
-          } else if (q->obj->type() == core::QueryType::Event && !isBegin) {
+          } else if ((q->obj->type() == core::QueryType::Event ||
+                      q->obj->type() == core::QueryType::Timestamp) && !isBegin) {
             const std::uint64_t endGen = ++q->unixEndGen;
+            const std::uint64_t publishedVal =
+                (q->obj->type() == core::QueryType::Timestamp) ? seq : 1u;
             while (spin->test_and_set(std::memory_order_acquire)) {}
             const auto tok =
                 __atomic_load_n(&slot->activeToken, __ATOMIC_RELAXED) + 2u;
             __atomic_store_n(&slot->activeToken, tok, __ATOMIC_RELEASE);
             __atomic_store_n(&slot->endSeqId, seq, __ATOMIC_RELAXED);
-            __atomic_store_n(&slot->resultValue, 1u, __ATOMIC_RELAXED);
+            __atomic_store_n(&slot->resultValue, publishedVal, __ATOMIC_RELAXED);
             __atomic_store_n(&slot->epoch, devEpoch, __ATOMIC_RELAXED);
             __atomic_store_n(&slot->failed, out.ok ? 0u : 1u, __ATOMIC_RELAXED);
             __atomic_store_n(&slot->readyGen, endGen, __ATOMIC_RELEASE);

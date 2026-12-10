@@ -1,14 +1,20 @@
 ---- MODULE SharedCommandRingDoorbell ----
 (*
- * Safety model for Eventless Shared Command Ring Doorbell & Dekker Wakeup
- * (D9CSharedCommandRingHeader + DirectEncodeQueue::dequeueNext + ingestPendingSharedCommandSlots).
+ * Safety model for Eventless Shared Command Ring Doorbell, Dekker Wakeup,
+ * and Zero-Crossing Query Flush (D9CSharedCommandRingHeader +
+ * DirectEncodeQueue::dequeueNext/dequeueNextWireChunkForDeferred +
+ * ingestPendingSharedCommandSlots).
  *
  * Models:
  *  - Producer (PE): strictly FIFO slot publishing (idx = producerSeq % NumSlots)
  *    with Dekker sleep check (skip bridge doorbell when worker is awake; ring
- *    doorbell when consumerSleeping = TRUE or on explicit barriers).
- *  - Consumer (Worker): FIFO ingest of [consumerSeq .. producerSeq), plus
- *    3-phase Dekker sleep handshake (SawEmpty -> ArmSleep -> RecheckOrSleep)
+ *    doorbell when consumerSleeping = TRUE or on explicit barriers), plus
+ *    zero-crossing flush requests (requestedFlushSeq := producerSeq, ringing
+ *    doorbell only if consumerSleeping = TRUE).
+ *  - Consumer (Worker): FIFO ingest of [consumerSeq .. producerSeq), deferred
+ *    open CB tracking, flush acknowledgement once consumerSeq >= requestedFlushSeq,
+ *    and 3-phase Dekker sleep handshake (SawEmpty -> ArmSleep -> RecheckOrSleep)
+ *    checking BOTH producerSeq > consumerSeq AND requestedFlushSeq > ackFlushSeq
  *    before sleeping on condition variable.
  *  - GPU retire: drains encodeQueue and returns slotState[idx] -> "Free".
  *  - Barrier: buffer discard / query / Present / retainer-epoch advance, which
@@ -17,13 +23,17 @@
  * Counterexamples:
  *  - EnableDekkerRecheck = FALSE: misses publish between SawEmpty and ArmSleep
  *    -> NoLostWakeup violated.
+ *  - EnableFlushDekkerRecheck = FALSE: misses zero-crossing flush request
+ *    between SawEmpty and ArmSleep while deferred CB is open
+ *    -> NoLostFlushWakeup violated.
  *  - RequireBarrierIngest = FALSE: barrier proceeds with consumerSeq < producerSeq
  *    -> NoBarrierBypass violated.
  *)
 EXTENDS Naturals, Sequences
 
-CONSTANTS EnableDekkerRecheck, RequireBarrierIngest
+CONSTANTS EnableDekkerRecheck, EnableFlushDekkerRecheck, RequireBarrierIngest
 ASSUME EnableDekkerRecheck \in BOOLEAN
+ASSUME EnableFlushDekkerRecheck \in BOOLEAN
 ASSUME RequireBarrierIngest \in BOOLEAN
 
 NumSlots == 2
@@ -41,10 +51,14 @@ VARIABLES
   encodeQueue,
   workerPc,
   lastIngestedSeq,
-  barrierSawGap
+  barrierSawGap,
+  requestedFlushSeq,
+  ackFlushSeq,
+  deferredOpen
 
 vars == <<slotState, slotSeq, producerSeq, consumerSeq, consumerSleeping,
-          doorbellPending, encodeQueue, workerPc, lastIngestedSeq, barrierSawGap>>
+          doorbellPending, encodeQueue, workerPc, lastIngestedSeq, barrierSawGap,
+          requestedFlushSeq, ackFlushSeq, deferredOpen>>
 
 Init ==
   /\ slotState = [s \in Slots |-> "Free"]
@@ -57,6 +71,9 @@ Init ==
   /\ workerPc = "Idle"
   /\ lastIngestedSeq = 0
   /\ barrierSawGap = FALSE
+  /\ requestedFlushSeq = 0
+  /\ ackFlushSeq = 0
+  /\ deferredOpen = FALSE
 
 TypeOK ==
   /\ slotState \in [Slots -> {"Free", "Published", "Ingested"}]
@@ -70,6 +87,11 @@ TypeOK ==
   /\ workerPc \in {"Idle", "SawEmpty", "ArmSleep", "Sleeping"}
   /\ lastIngestedSeq \in 0..MaxSeq
   /\ barrierSawGap \in BOOLEAN
+  /\ requestedFlushSeq \in 0..MaxSeq
+  /\ ackFlushSeq \in 0..MaxSeq
+  /\ requestedFlushSeq <= producerSeq
+  /\ ackFlushSeq <= requestedFlushSeq
+  /\ deferredOpen \in BOOLEAN
 
 PePublish ==
   /\ producerSeq < MaxSeq
@@ -81,7 +103,16 @@ PePublish ==
         /\ producerSeq' = nextSeq
         /\ doorbellPending' = (doorbellPending \/ consumerSleeping)
         /\ UNCHANGED <<consumerSeq, consumerSleeping, encodeQueue, workerPc,
-                       lastIngestedSeq, barrierSawGap>>
+                       lastIngestedSeq, barrierSawGap, requestedFlushSeq,
+                       ackFlushSeq, deferredOpen>>
+
+PeRequestFlush ==
+  /\ producerSeq > requestedFlushSeq
+  /\ requestedFlushSeq' = producerSeq
+  /\ doorbellPending' = (doorbellPending \/ consumerSleeping)
+  /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, consumerSleeping,
+                 encodeQueue, workerPc, lastIngestedSeq, barrierSawGap,
+                 ackFlushSeq, deferredOpen>>
 
 WorkerIngest ==
   /\ workerPc = "Idle"
@@ -95,33 +126,49 @@ WorkerIngest ==
         /\ consumerSeq' = nextSeq
         /\ lastIngestedSeq' = nextSeq
         /\ encodeQueue' = Append(encodeQueue, <<idx, nextSeq>>)
+        /\ deferredOpen' = TRUE
         /\ UNCHANGED <<slotSeq, producerSeq, consumerSleeping, doorbellPending,
-                       workerPc, barrierSawGap>>
+                       workerPc, barrierSawGap, requestedFlushSeq, ackFlushSeq>>
+
+WorkerSyncFlush ==
+  /\ workerPc = "Idle"
+  /\ requestedFlushSeq > ackFlushSeq
+  /\ consumerSeq >= requestedFlushSeq
+  /\ ackFlushSeq' = requestedFlushSeq
+  /\ deferredOpen' = FALSE
+  /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, consumerSleeping,
+                 doorbellPending, encodeQueue, workerPc, lastIngestedSeq,
+                 barrierSawGap, requestedFlushSeq>>
 
 WorkerSeeEmpty ==
   /\ workerPc = "Idle"
   /\ Len(encodeQueue) = 0
   /\ consumerSeq = producerSeq
+  /\ ~(deferredOpen /\ requestedFlushSeq > ackFlushSeq)
   /\ workerPc' = "SawEmpty"
   /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, consumerSleeping,
-                 doorbellPending, encodeQueue, lastIngestedSeq, barrierSawGap>>
+                 doorbellPending, encodeQueue, lastIngestedSeq, barrierSawGap,
+                 requestedFlushSeq, ackFlushSeq, deferredOpen>>
 
 WorkerArmSleep ==
   /\ workerPc = "SawEmpty"
   /\ consumerSleeping' = TRUE
   /\ workerPc' = "ArmSleep"
   /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, doorbellPending,
-                 encodeQueue, lastIngestedSeq, barrierSawGap>>
+                 encodeQueue, lastIngestedSeq, barrierSawGap, requestedFlushSeq,
+                 ackFlushSeq, deferredOpen>>
 
 WorkerRecheckOrSleep ==
   /\ workerPc = "ArmSleep"
-  /\ IF EnableDekkerRecheck /\ producerSeq > consumerSeq
+  /\ IF (EnableDekkerRecheck /\ producerSeq > consumerSeq) \/
+        (EnableFlushDekkerRecheck /\ deferredOpen /\ requestedFlushSeq > ackFlushSeq)
        THEN /\ consumerSleeping' = FALSE
             /\ workerPc' = "Idle"
        ELSE /\ consumerSleeping' = consumerSleeping
             /\ workerPc' = "Sleeping"
   /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, doorbellPending,
-                 encodeQueue, lastIngestedSeq, barrierSawGap>>
+                 encodeQueue, lastIngestedSeq, barrierSawGap, requestedFlushSeq,
+                 ackFlushSeq, deferredOpen>>
 
 WorkerWake ==
   /\ workerPc = "Sleeping"
@@ -130,7 +177,8 @@ WorkerWake ==
   /\ doorbellPending' = FALSE
   /\ workerPc' = "Idle"
   /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, encodeQueue,
-                 lastIngestedSeq, barrierSawGap>>
+                 lastIngestedSeq, barrierSawGap, requestedFlushSeq, ackFlushSeq,
+                 deferredOpen>>
 
 GpuRetire ==
   /\ Len(encodeQueue) > 0
@@ -142,17 +190,21 @@ GpuRetire ==
         /\ slotState' = [slotState EXCEPT ![idx] = "Free"]
         /\ encodeQueue' = Tail(encodeQueue)
         /\ UNCHANGED <<slotSeq, producerSeq, consumerSeq, consumerSleeping,
-                       doorbellPending, workerPc, lastIngestedSeq, barrierSawGap>>
+                       doorbellPending, workerPc, lastIngestedSeq, barrierSawGap,
+                       requestedFlushSeq, ackFlushSeq, deferredOpen>>
 
 BarrierAction ==
   /\ RequireBarrierIngest => (consumerSeq = producerSeq)
   /\ barrierSawGap' = (barrierSawGap \/ (consumerSeq < producerSeq))
   /\ UNCHANGED <<slotState, slotSeq, producerSeq, consumerSeq, consumerSleeping,
-                 doorbellPending, encodeQueue, workerPc, lastIngestedSeq>>
+                 doorbellPending, encodeQueue, workerPc, lastIngestedSeq,
+                 requestedFlushSeq, ackFlushSeq, deferredOpen>>
 
 Next ==
   \/ PePublish
+  \/ PeRequestFlush
   \/ WorkerIngest
+  \/ WorkerSyncFlush
   \/ WorkerSeeEmpty
   \/ WorkerArmSleep
   \/ WorkerRecheckOrSleep
@@ -177,6 +229,9 @@ NoOverwriteUnretiredSlot ==
 NoLostWakeup ==
   ~(workerPc = "Sleeping" /\ producerSeq > consumerSeq /\ ~doorbellPending)
 
+NoLostFlushWakeup ==
+  ~(workerPc = "Sleeping" /\ deferredOpen /\ requestedFlushSeq > ackFlushSeq /\ ~doorbellPending)
+
 NoBarrierBypass == ~barrierSawGap
 
 Safety ==
@@ -184,5 +239,6 @@ Safety ==
   /\ StrictFifoIngestion
   /\ NoOverwriteUnretiredSlot
   /\ NoLostWakeup
+  /\ NoLostFlushWakeup
   /\ NoBarrierBypass
 ====

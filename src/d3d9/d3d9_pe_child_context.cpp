@@ -173,6 +173,10 @@ D3D9PeQueryContext::SharedQueueProgressForChild() const noexcept {
   return device ? device->SharedQueueProgressForChild() : nullptr;
 }
 
+bool D3D9PeQueryContext::RequestSharedRingFlushForChild() noexcept {
+  return device && device->RequestSharedRingFlushForChild();
+}
+
 HRESULT D3D9PeQueryContext::AppendQueryIssueForChild(
     std::uint32_t flags, const dxmt9::d3d9::pe::QueryRef &query) noexcept {
   return device ? device->AppendQueryIssueForChild(flags, query) : E_FAIL;

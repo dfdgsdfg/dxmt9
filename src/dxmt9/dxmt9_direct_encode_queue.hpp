@@ -145,6 +145,7 @@ public:
   void markFailedPrefixDrainedFrom(std::uint64_t firstSeqId);
   bool advanceWaterlineAndRetire(std::uint64_t completedSeqId,
       std::uint64_t presentCompletedSeqId);
+  void publishCompletedPresentOrdinal(std::uint64_t completedPresentOrdinal) noexcept;
   bool waitDrained();
   bool waitOrdinalEncoded(std::uint64_t targetOrdinal);
   void enterFailStop();
@@ -183,6 +184,9 @@ private:
       std::uint64_t* outFifoOrdinal = nullptr,
       std::uint64_t* outChunkSeqId = nullptr);
   bool waitOrdinalLocked(std::unique_lock<std::mutex>& lock, std::uint64_t target);
+  void syncSharedFlushRequestLocked(D9CSharedCommandRingHeader* hdr) noexcept;
+  bool spinWaitSharedCommandRing(D9CSharedCommandRingHeader* hdr,
+                                 bool checkFlushRequests) const noexcept;
   void broadcast();
   const std::size_t maxBytes_;
   mutable std::mutex mutex_;
@@ -192,6 +196,7 @@ private:
   bool flushRequested_ = false;
   std::uint64_t flushThroughSeqId_ = 0;
   std::uint64_t committedSeqId_ = 0;
+  std::uint64_t acknowledgedSharedFlushSeq_ = 0;
   std::uint64_t nextExecuteOrdinal_ = 1, executingOrdinal_ = 0;
   std::uint64_t failedSeqId_ = 0; // Never advance success across a failed tail.
   std::size_t retiringCompletions_ = 0;
@@ -202,6 +207,7 @@ private:
   std::atomic<std::uint64_t> presentCompletedSeqAtomic_{0};
   std::atomic<std::uint64_t> committedSeqAtomic_{0};
   std::atomic<std::uint64_t> flushThroughSeqAtomic_{0};
+  std::atomic<std::uint64_t> acknowledgedSharedFlushSeqAtomic_{0};
   std::atomic<std::size_t> queuedItemsAtomic_{0};
   std::atomic<std::size_t> queuedBytesAtomic_{0};
   std::atomic<std::uint32_t> deviceEpochAtomic_{0};
