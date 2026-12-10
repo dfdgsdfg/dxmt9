@@ -1420,7 +1420,8 @@ bool D3D9DeviceImpl::TryAcquireStagedDynamicForChild(
             if (activeLocks != 0u) {
                 return false;
             }
-            if (!stagedRanges.empty() || state.sharedUploadRingNeedsConsumerAdvance) {
+            if (!stagedRanges.empty() || state.sharedUploadRingNeedsConsumerAdvance ||
+                state.chunkHasInStreamUploadCommit) {
                 if (FAILED(flushPeStagedBufferUploadsLocked())) {
                     return false;
                 }

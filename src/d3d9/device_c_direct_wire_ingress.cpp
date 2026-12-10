@@ -142,35 +142,41 @@ bool prepareInStreamUploadsForChunk(
   // the same buffer in the same chunk (with no intervening NOOVERWRITE). Those
   // slices are never visible to future chunks and can bind zero-copy directly
   // from the GPU-visible shared upload ring without memcpy or rename rotation.
+  const bool ringZeroCopyCapable =
+      device && device->sharedUploadRing &&
+      device->sharedUploadRing->metalBufferHandle != 0u;
   bool anyZeroCopy = false;
   std::vector<std::uint8_t> zcFlags;
   for (std::size_t u = 0u; u < recCount; ++u) {
     const auto& ur = recs[u];
-    zcFlags.assign(ur.rangeCount, 0u);
-    for (std::uint32_t ri = 0u; ri < ur.rangeCount; ++ri) {
-      const auto& r = ur.ranges[ri];
-      if ((r.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) == 0u ||
-          r.dstOffset != 0u || r.size == 0u) {
-        continue;
-      }
-      bool superseded = false;
-      bool blockedByNoOverwrite = false;
-      for (std::size_t nu = u; nu < recCount && !superseded && !blockedByNoOverwrite; ++nu) {
-        const std::uint32_t startRj = (nu == u) ? (ri + 1u) : 0u;
-        for (std::uint32_t rj = startRj; rj < recs[nu].rangeCount; ++rj) {
-          const auto& nr = recs[nu].ranges[rj];
-          if (nr.objectId == r.objectId && nr.generation == r.generation) {
-            if ((nr.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) != 0u) {
-              superseded = true;
-            } else {
-              blockedByNoOverwrite = true;
+    zcFlags.clear();
+    if (ringZeroCopyCapable) {
+      zcFlags.assign(ur.rangeCount, 0u);
+      for (std::uint32_t ri = 0u; ri < ur.rangeCount; ++ri) {
+        const auto& r = ur.ranges[ri];
+        if ((r.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) == 0u ||
+            r.dstOffset != 0u || r.size == 0u) {
+          continue;
+        }
+        bool superseded = false;
+        bool blockedByNoOverwrite = false;
+        for (std::size_t nu = u; nu < recCount && !superseded && !blockedByNoOverwrite; ++nu) {
+          const std::uint32_t startRj = (nu == u) ? (ri + 1u) : 0u;
+          for (std::uint32_t rj = startRj; rj < recs[nu].rangeCount; ++rj) {
+            const auto& nr = recs[nu].ranges[rj];
+            if (nr.objectId == r.objectId && nr.generation == r.generation) {
+              if ((nr.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) != 0u) {
+                superseded = true;
+              } else {
+                blockedByNoOverwrite = true;
+              }
+              break;
             }
-            break;
           }
         }
-      }
-      if (superseded) {
-        zcFlags[ri] = 1u;
+        if (superseded) {
+          zcFlags[ri] = 1u;
+        }
       }
     }
     DirectInStreamUpload upload{};
