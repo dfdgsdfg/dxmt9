@@ -636,6 +636,53 @@ void testSuite5PersistentArgTableShadow() {
   std::printf("PASS: wave6-suite5-persistent-argtable-shadow\n");
 }
 
+void testSuite6AllocatorWaitNoAbBaDeadlock() {
+  id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+  if (!dev) {
+    return;
+  }
+  WMT::Device wmtDev{static_cast<obj_handle_t>(reinterpret_cast<std::uintptr_t>((__bridge void*)dev))};
+  if (!metal4::metal4SupportedOnDevice(wmtDev)) {
+    [dev release];
+    return;
+  }
+  ResidencySetTracker residency;
+  residency.init(wmtDev);
+  auto m4 = metal4::Metal4Context::create(wmtDev, &residency);
+  check(m4 != nullptr, "Metal4Context::create failed in Suite 6");
+
+  // Simulate Initializer::flushToWait holding queue_->mutex_ while calling
+  // beginCommandBuffer() across >16 in-flight CBs whose feedback callbacks
+  // also acquire that same external mutex. With waitForGpuSeq() (GPU event
+  // wait), allocator reclamation never depends on CPU onComplete callbacks
+  // and therefore cannot AB-BA deadlock.
+  std::mutex externalQueueMutex;
+  std::atomic<std::uint32_t> completedCallbacks{0u};
+  constexpr std::uint32_t kBurst = 32u;
+  {
+    std::lock_guard lock(externalQueueMutex);
+    for (std::uint32_t i = 0u; i < kBurst; ++i) {
+      auto rec = m4->beginCommandBuffer();
+      check(rec.valid(), "beginCommandBuffer failed under external mutex burst");
+      const std::uint64_t seq = m4->commitCommandBuffer(
+          rec, NULL_OBJECT_HANDLE, 0.0,
+          [&externalQueueMutex, &completedCallbacks](bool ok, double, double) {
+            check(ok, "Suite 6 CB failed on GPU");
+            std::lock_guard cbLock(externalQueueMutex);
+            completedCallbacks.fetch_add(1u, std::memory_order_acq_rel);
+          });
+      check(seq != 0u, "commitCommandBuffer returned 0 in Suite 6");
+    }
+  }
+  m4->waitUntilIdle();
+  check(completedCallbacks.load(std::memory_order_acquire) == kBurst,
+        "waitUntilIdle must drain all Suite 6 onComplete callbacks");
+  m4.reset();
+  residency.shutdown();
+  [dev release];
+  std::printf("PASS: wave6-suite6-allocator-wait-no-abba-deadlock (%u CBs)\n", kBurst);
+}
+
 }  // namespace
 
 int main() {
@@ -645,7 +692,8 @@ int main() {
     testSuite3AllocatorRecyclingStress();
     testSuite4OffscreenPresentMetal4();
     testSuite5PersistentArgTableShadow();
-    std::printf("wave6_metal4_backend_prop_spec: ALL 5 SUITES PASSED\n");
+    testSuite6AllocatorWaitNoAbBaDeadlock();
+    std::printf("wave6_metal4_backend_prop_spec: ALL 6 SUITES PASSED\n");
   }
   return 0;
 }

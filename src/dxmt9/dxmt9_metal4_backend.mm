@@ -227,6 +227,7 @@ Metal4ActiveRecording Metal4Context::beginCommandBuffer() noexcept {
   }
   if (@available(macOS 26.0, *)) {
     @autoreleasepool {
+      bool waitedOnGpu = false;
       for (;;) {
         std::optional<std::size_t> acquired;
         std::uint64_t waitTarget = 0;
@@ -236,7 +237,9 @@ Metal4ActiveRecording Metal4Context::beginCommandBuffer() noexcept {
         void* cbPtr = nullptr;
         {
           std::lock_guard lock(allocMutex_);
-          const std::uint64_t done = queryCompletedSeq();
+          const std::uint64_t done = waitedOnGpu
+              ? queryCompletedSeq()
+              : completedSeq_.load(std::memory_order_acquire);
           acquired = ringPolicy_.tryAcquire(done, needsReset, grew);
           if (acquired) {
             if (grew) {
@@ -258,7 +261,8 @@ Metal4ActiveRecording Metal4Context::beginCommandBuffer() noexcept {
           }
         }
         if (!acquired) {
-          waitForSeq(waitTarget);
+          waitForGpuSeq(waitTarget);
+          waitedOnGpu = true;
           continue;
         }
         id<MTL4CommandAllocator> alloc = (__bridge id<MTL4CommandAllocator>)allocPtr;
@@ -312,13 +316,17 @@ std::uint64_t Metal4Context::commitCommandBuffer(
 
       [cb endCommandBuffer];
 
+      const std::uint64_t seq = submittedSeq_.fetch_add(1u, std::memory_order_acq_rel) + 1u;
+      if (seq > 1u && compEvent) {
+        [q waitForEvent:compEvent value:seq - 1u];
+      }
+
       id<CAMetalDrawable> mtlDrawable =
           drawable ? metal_direct::mtlDrawable(WMT::MetalDrawable{drawable}) : nil;
       if (mtlDrawable) {
         [q waitForDrawable:mtlDrawable];
       }
 
-      const std::uint64_t seq = submittedSeq_.fetch_add(1u, std::memory_order_acq_rel) + 1u;
       auto* state = new CommitFeedbackState{
           this,
           seq,
@@ -414,6 +422,24 @@ std::uint64_t Metal4Context::queryCompletedSeq() const noexcept {
     }
   }
   return seq;
+}
+
+bool Metal4Context::waitForGpuSeq(std::uint64_t targetSeq) noexcept {
+  if (targetSeq == 0 || queryCompletedSeq() >= targetSeq) {
+    return true;
+  }
+  if (completionEvent_) {
+    if (@available(macOS 26.0, *)) {
+      id<MTLSharedEvent> ev = (__bridge id<MTLSharedEvent>)completionEvent_;
+      while (queryCompletedSeq() < targetSeq) {
+        if ([ev waitUntilSignaledValue:targetSeq timeoutMS:50]) {
+          break;
+        }
+      }
+      return true;
+    }
+  }
+  return waitForSeq(targetSeq);
 }
 
 bool Metal4Context::waitForSeq(std::uint64_t targetSeq) noexcept {
