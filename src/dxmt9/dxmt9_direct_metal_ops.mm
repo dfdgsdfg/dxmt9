@@ -524,7 +524,8 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
     bool ok = false;
     if (@available(macOS 26.0, *)) {
       @autoreleasepool {
-        MTL4RenderPassDescriptor* desc4 = [[MTL4RenderPassDescriptor alloc] init];
+        MTL4RenderPassDescriptor* desc4 =
+            (__bridge MTL4RenderPassDescriptor*)acquireFreshAuxPassDesc4();
         if (desc4) {
           desc4.depthAttachment.texture =
               metal_direct::mtlTexture(WMT::Texture{src->texture.handle});
@@ -535,7 +536,6 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
           desc4.depthAttachment.depthResolveFilter = MTLMultisampleDepthResolveFilterSample0;
           id<MTL4CommandBuffer> cb4 = (__bridge id<MTL4CommandBuffer>)activeMetal4_.commandBuffer;
           id<MTL4RenderCommandEncoder> encoder = [cb4 renderCommandEncoderWithDescriptor:desc4];
-          [desc4 release];
           if (encoder) {
             const std::array<std::uint64_t, 2> reszWrites{resolveOwningTextureId(srcH), dstH.value};
             const auto reszPlan = cbHazardTracker_.planRenderPass(reszWrites, {}, false, false);
@@ -603,7 +603,8 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
           std::memcpy(rgbaPtr, rgba, sizeof(rgba));
           rgbaAddr = constRing_.gpuAddress + rgbaOff;
         }
-        MTL4RenderPassDescriptor* desc4 = [[MTL4RenderPassDescriptor alloc] init];
+        MTL4RenderPassDescriptor* desc4 =
+            (__bridge MTL4RenderPassDescriptor*)acquireFreshAuxPassDesc4();
         if (desc4) {
           MTLRenderPassColorAttachmentDescriptor* ca = desc4.colorAttachments[0];
           ca.texture = dstTex;
@@ -616,7 +617,6 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
           ca.clearColor = MTLClearColorMake(color.r, color.g, color.b, color.a);
           id<MTL4CommandBuffer> cb4 = (__bridge id<MTL4CommandBuffer>)activeMetal4_.commandBuffer;
           id<MTL4RenderCommandEncoder> encoder = [cb4 renderCommandEncoderWithDescriptor:desc4];
-          [desc4 release];
           if (encoder) {
             const std::uint64_t fillWriteId = resolveOwningTextureId(dstH);
             const auto fillPlan = cbHazardTracker_.planRenderPass(
@@ -757,7 +757,8 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
     const double scaleY = double(to.bottom - to.top) / (from.bottom - from.top);
     if (@available(macOS 26.0, *)) {
       @autoreleasepool {
-        MTL4RenderPassDescriptor* desc4 = [[MTL4RenderPassDescriptor alloc] init];
+        MTL4RenderPassDescriptor* desc4 =
+            (__bridge MTL4RenderPassDescriptor*)acquireFreshAuxPassDesc4();
         if (desc4) {
           MTLRenderPassColorAttachmentDescriptor* ca = desc4.colorAttachments[0];
           ca.texture = dstTex;
@@ -769,7 +770,6 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
           }
           id<MTL4CommandBuffer> cb4 = (__bridge id<MTL4CommandBuffer>)activeMetal4_.commandBuffer;
           id<MTL4RenderCommandEncoder> encoder = [cb4 renderCommandEncoderWithDescriptor:desc4];
-          [desc4 release];
           if (encoder) {
             const std::uint64_t stretchWriteId = resolveOwningTextureId(dstH);
             const std::uint64_t stretchReadId = resolveOwningTextureId(srcH);
@@ -951,19 +951,20 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(core::TextureHandle handle
           return logDirectWireFailure(activeSeqId_);
         }
         if (activeSeqId_ != 0) {
+          // Pool tracks lastUsedSeqId >= activeSeqId_ so destTexture/destHeap
+          // remain alive and resident in queue_.residencySet() until CB
+          // completion; texUploadRing_.buffer is permanently resident.
           pool.markTextureUse(handle, activeSeqId_);
+        } else {
+          // Orphan inline blit (activeSeqId_ == 0): retain destination texture
+          // and pin residency until the unretained CB completes.
+          resources::Pool::StagingCopy keepAlive{};
+          keepAlive.destTexture = target.texture;
+          keepAlive.destIsHeapBacked = target.isHeapBacked;
+          keepAlive.destHeap = target.heap;
+          pinInlineStagingResidency(queue_.residencySet(), keepAlive);
+          cbInlineStagingCopies_.push_back(std::move(keepAlive));
         }
-        // Keep the destination texture (and its heap, if heap-backed) retained
-        // until the unretained command buffer completes: an orphan inline blit
-        // (activeSeqId_ == 0) or immediate app Release() can otherwise GC the
-        // destination before the CB even commits (MTLDebugCommandBuffer
-        // preCommit / kIOGPUCommandBufferCallbackErrorInvalidResource).
-        resources::Pool::StagingCopy keepAlive{};
-        keepAlive.destTexture = target.texture;
-        keepAlive.destIsHeapBacked = target.isHeapBacked;
-        keepAlive.destHeap = target.heap;
-        pinInlineStagingResidency(queue_.residencySet(), keepAlive);
-        cbInlineStagingCopies_.push_back(std::move(keepAlive));
         activeCbHasEncodedWork_ = true;
         return true;
       }

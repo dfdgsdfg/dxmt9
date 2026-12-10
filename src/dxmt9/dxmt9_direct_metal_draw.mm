@@ -1391,40 +1391,37 @@ std::uint32_t MetalDirectBackendOps::resolveSampledTextureMaskForShaders(
   constexpr std::uint32_t kAllFragmentMask = (1u << kMaxFragmentSamplers) - 1u;
   constexpr std::uint32_t kAllVertexMask = ((1u << kMaxVertexTextureSamplers) - 1u)
                                            << kVertexTextureSampler0;
-  std::uint32_t fragMask = 0;
-  if (ps) {
-    if (ps != cachedPsHandle_ || !cachedPsUsageValid_) {
-      if (ps != cachedPsHandle_) {
-        ShaderRef ref;
-        if (!cachedDrawAdapter_.resolvePixelShader ||
-            !cachedDrawAdapter_.resolvePixelShader(cachedDrawAdapter_.userdata, ps, ref))
-          return kAllFragmentMask | (vs ? kAllVertexMask : 0u);
-        cachedPsRef_ = std::move(ref);
-        cachedPsHandle_ = ps;
-      }
-      cachedPsUsage_ = resolveShaderUsage(cachedPsRef_, false);
-      cachedPsUsageValid_ = true;
+  // Query a small direct-mapped cache keyed by (handle, isVs) so ChunkPassDag
+  // lookahead scans never clobber the hot draw-path cachedVsHandle_/cachedPsHandle_.
+  auto lookupMask = [&](core::Handle h, bool isVs, std::uint32_t fallbackMask) -> std::uint32_t {
+    if (!h) return 0u;
+    if (isVs && h == cachedVsHandle_ && cachedVsUsageValid_) {
+      return cachedVsUsage_.samplerMask;
     }
-    fragMask = cachedPsUsage_.samplerMask;
-  } else {
-    fragMask = ffpStageMask;
-  }
-  std::uint32_t vertMask = 0;
-  if (vs) {
-    if (vs != cachedVsHandle_ || !cachedVsUsageValid_) {
-      if (vs != cachedVsHandle_) {
-        ShaderRef ref;
-        if (!cachedDrawAdapter_.resolveVertexShader ||
-            !cachedDrawAdapter_.resolveVertexShader(cachedDrawAdapter_.userdata, vs, ref))
-          return fragMask | kAllVertexMask;
-        cachedVsRef_ = std::move(ref);
-        cachedVsHandle_ = vs;
-      }
-      cachedVsUsage_ = resolveShaderUsage(cachedVsRef_, true);
-      cachedVsUsageValid_ = true;
+    if (!isVs && h == cachedPsHandle_ && cachedPsUsageValid_) {
+      return cachedPsUsage_.samplerMask;
     }
-    vertMask = cachedVsUsage_.samplerMask;
-  }
+    const std::uint64_t tagged = (h.value << 1u) | (isVs ? 1ull : 0ull);
+    auto& slot = shaderSamplerMaskCache_[tagged & (kSamplerMaskCacheSize - 1u)];
+    if (slot.taggedHandle == tagged) {
+      return slot.samplerMask;
+    }
+    ShaderRef ref;
+    const bool ok =
+        isVs ? (cachedDrawAdapter_.resolveVertexShader &&
+                cachedDrawAdapter_.resolveVertexShader(cachedDrawAdapter_.userdata, h, ref))
+             : (cachedDrawAdapter_.resolvePixelShader &&
+                cachedDrawAdapter_.resolvePixelShader(cachedDrawAdapter_.userdata, h, ref));
+    if (!ok) {
+      return fallbackMask;
+    }
+    const std::uint32_t mask = resolveShaderUsage(ref, isVs).samplerMask;
+    slot.taggedHandle = tagged;
+    slot.samplerMask = mask;
+    return mask;
+  };
+  const std::uint32_t fragMask = ps ? lookupMask(ps, false, kAllFragmentMask) : ffpStageMask;
+  const std::uint32_t vertMask = vs ? lookupMask(vs, true, kAllVertexMask) : 0u;
   return fragMask | vertMask;
 }
 
@@ -1693,6 +1690,21 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
         }
         key.argbufHybridMode = useArgbuf;
         key.argbufResourceArray = drawUsesResourceArray;
+        bool allColorWritesMasked = true;
+        for (unsigned ci = 0u; ci < core::kMaxRenderTargets; ++ci) {
+          if (formats[ci] != 0u && (key.blend[ci].colorWriteMask & 0xfu) != 0u) {
+            allColorWritesMasked = false;
+            break;
+          }
+        }
+        const bool psSideEffectFree = !key.alphaTestActive && !key.alphaToCoverage &&
+                                      !key.multisampleMaskActive &&
+                                      !debug::forceFragmentShaderColor() &&
+                                      (!psUsage.psWritesDepth && !psUsage.psUsesDiscard);
+        if (allColorWritesMasked && psSideEffectFree &&
+            (activeDepthFormat() != 0u || activeStencilFormat() != 0u)) {
+          key.fragmentlessDepthOnly = true;
+        }
         const auto probeKey = pipeline::makeShaderVariantProbeKey(key);
         if (localPsoCache_.find(probeKey) == localPsoCache_.end() &&
             !cache.findCachedDrawPipeline(key) && prefetchedPsoKeys_.insert(probeKey).second) {

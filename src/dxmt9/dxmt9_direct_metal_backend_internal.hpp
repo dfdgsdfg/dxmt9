@@ -423,6 +423,7 @@ private:
   void onCommandBufferCommitted() noexcept {
     cbHazardTracker_.onCommandBufferCommitted();
     activeCbNeedsIntraFenceWait_ = cbHazardTracker_.anyFenceUpdated();
+    clearAuxPassDesc4Attachments();
   }
   void resetQueueHazardState() noexcept {
     activeCbNeedsIntraFenceWait_ = false;
@@ -434,7 +435,16 @@ private:
 
   void* activeMetal4ComputeEncoder_ = nullptr;  // retained id<MTL4ComputeCommandEncoder>
   std::vector<std::uint64_t> activeComputeWrittenTextures_;
-  void* reusablePassDesc4_ = nullptr;  // retained MTL4RenderPassDescriptor*
+  void* reusablePassDesc4_ = nullptr;     // retained MTL4RenderPassDescriptor* (main draw pass)
+  void* reusableAuxPassDesc4_ = nullptr;  // retained MTL4RenderPassDescriptor* (aux passes)
+  void* acquireFreshAuxPassDesc4() noexcept;
+  void clearAuxPassDesc4Attachments() noexcept;
+  struct SamplerMaskCacheEntry {
+    std::uint64_t taggedHandle = 0u;  // (handle << 1) | (isVs ? 1 : 0)
+    std::uint32_t samplerMask = 0u;
+  };
+  static constexpr std::size_t kSamplerMaskCacheSize = 64u;
+  std::array<SamplerMaskCacheEntry, kSamplerMaskCacheSize> shaderSamplerMaskCache_{};
   std::uint64_t lastTableTexEpoch_ = 0;
   std::uint64_t lastTableBufEpoch_ = 0;
 

@@ -78,14 +78,15 @@ void testDrawTimeVertexTextureGuardAndWar() {
 
 void testOverflowFailsSafe() {
   CbHazardTracker t;
-  for (std::uint64_t id = 1u; id <= CbHazardTracker::kMaxTrackedResources + 4u; ++id) {
+  // Fill all kMaxTrackedResources slots plus one eviction (no waits emitted yet).
+  for (std::uint64_t id = 1u; id <= CbHazardTracker::kMaxTrackedResources + 1u; ++id) {
     const std::array<std::uint64_t, 1> w{id};
     (void)t.planRenderPass(w, {}, false, false);
     t.recordRenderPass(w, {}, false, false);
   }
   const std::array<std::uint64_t, 1> fresh{99999u};
   const auto p = t.planRenderPass(fresh, {}, false, false);
-  require(p.waitNeeded, "overflowed tracker must fail-safe with conservative barrier");
+  require(p.waitNeeded, "evicted write watermark must fail-safe with conservative barrier");
 }
 
 void testRandomizedAgainstOracle() {
@@ -415,6 +416,138 @@ void testBlitUploadedAssetTextureWarAfterRenderRead() {
           "Fragment->Blit WAR");
 }
 
+void testExternalBlitSelfHealsWithoutLatching() {
+  CbHazardTracker t;
+  const std::array<std::uint64_t, 1> rtA{100u};
+  const std::array<std::uint64_t, 1> rtB{200u};
+  const std::array<std::uint64_t, 1> rtC{300u};
+
+  // Out-of-band initializer blit writes unknown resource in Blit stage.
+  t.recordExternalBlit();
+
+  // First render pass must wait on Blit -> Fragment only (NOT Fragment->Fragment).
+  const auto p0 = t.planRenderPass(rtA, {}, false, false);
+  require(p0.waitNeeded && p0.producerStages == cb_stage::Blit &&
+              p0.consumerStages == cb_stage::Fragment,
+          "first pass after external blit must wait Blit->Fragment only");
+  t.recordRenderPass(rtA, {}, false, false);
+  t.onCommandBufferCommitted();
+
+  // Second independent pass on disjoint RT B must emit ZERO barriers (no sticky latch!).
+  const auto p1 = t.planRenderPass(rtB, {}, false, false);
+  require(!p1.waitNeeded,
+          "independent pass after external blit watermark is satisfied must emit zero barriers");
+  t.recordRenderPass(rtB, {}, false, false);
+
+  // Third independent pass on disjoint RT C must also emit ZERO barriers.
+  const auto p2 = t.planRenderPass(rtC, {}, false, false);
+  require(!p2.waitNeeded, "subsequent independent passes must remain barrier-free");
+}
+
+void testEvictionIntoWatermarksSoundAndSelfHealing() {
+  CbHazardTracker t;
+  // Exceed kMaxTrackedResources by 1 to force an unwaited eviction into the watermark.
+  for (std::uint64_t id = 1u; id <= CbHazardTracker::kMaxTrackedResources + 1u; ++id) {
+    const std::array<std::uint64_t, 1> w{id};
+    (void)t.planRenderPass(w, {}, false, false);
+    t.recordRenderPass(w, {}, false, false);
+  }
+  const std::array<std::uint64_t, 1> fresh1{99991u};
+  const auto p1 = t.planRenderPass(fresh1, {}, false, false);
+  require(p1.waitNeeded, "first pass after eviction must wait on evicted write watermark");
+  t.recordRenderPass(fresh1, {}, false, false);
+
+  // Next disjoint pass must self-heal and emit ZERO barriers.
+  const std::array<std::uint64_t, 1> fresh2{99992u};
+  const auto p2 = t.planRenderPass(fresh2, {}, false, false);
+  require(!p2.waitNeeded, "disjoint pass after eviction watermark is satisfied must self-heal");
+
+  // Randomized stress over 256 resources (> kMaxTrackedResources=128) against exact oracle.
+  std::mt19937_64 rng(0xE11C710Full);
+  constexpr std::uint64_t kManyResources = 256u;
+  CbHazardTracker stress;
+  struct Ref {
+    std::array<std::uint64_t, 3> wEpoch{};
+    std::array<std::uint64_t, 3> rEpoch{};
+  };
+  std::vector<Ref> ref(kManyResources + 1u);
+  std::uint64_t epoch = 0u;
+  std::array<std::array<std::uint64_t, 3>, 3> hwWaited{};
+  auto advanceHw = [&](const CbBarrierPlan& plan) {
+    if (!plan.waitNeeded) return;
+    for (int c = 0; c < 3; ++c) {
+      if ((plan.consumerStages & (1u << c)) == 0u) continue;
+      for (int p = 0; p < 3; ++p) {
+        if ((plan.producerStages & (1u << p)) == 0u) continue;
+        if (epoch > hwWaited[c][p]) hwWaited[c][p] = epoch;
+      }
+    }
+  };
+  auto checkWaited = [&](int consIdx, const std::array<std::uint64_t, 3>& evEpochs,
+                         const char* msg) {
+    for (int p = 0; p < 3; ++p) {
+      if (evEpochs[p] == 0u) continue;
+      require(evEpochs[p] <= hwWaited[consIdx][p], msg);
+    }
+  };
+
+  for (int step = 0; step < 1500; ++step) {
+    if (step % 37 == 0) {
+      stress.onCommandBufferCommitted();
+    }
+    const int kind = static_cast<int>(rng() % 20u);
+    if (kind == 0) {
+      stress.recordExternalBlit();
+      ++epoch;
+      for (std::uint64_t id = 1u; id <= kManyResources; ++id) {
+        ref[id].wEpoch[0] = epoch;
+      }
+    } else if (kind < 14) {
+      const std::uint64_t w = 1u + (rng() % kManyResources);
+      std::uint64_t s = (rng() % 2u) ? (1u + (rng() % kManyResources)) : 0u;
+      if (s == w) s = 0u;
+      const bool vtf = (rng() % 5u) == 0u;
+      const bool unk = (rng() % 11u) == 0u;
+      const std::array<std::uint64_t, 1> writes{w};
+      const std::array<std::uint64_t, 1> samples{s};
+      const auto sampSpan = (s != 0u && !unk) ? std::span<const std::uint64_t>(samples)
+                                              : std::span<const std::uint64_t>{};
+      advanceHw(stress.planRenderPass(writes, sampSpan, unk, vtf));
+      if (s != 0u) {
+        advanceHw(stress.planDrawSampledTexture(s, vtf));
+        stress.recordActivePassSampledTexture(s, vtf, true);
+      }
+      checkWaited(2, ref[w].wEpoch, "eviction stress missed render WAW");
+      checkWaited(2, ref[w].rEpoch, "eviction stress missed render WAR");
+      if (s != 0u) {
+        checkWaited(vtf ? 1 : 2, ref[s].wEpoch, "eviction stress missed render RAW");
+      }
+      stress.recordRenderPass(writes, sampSpan, unk, vtf);
+      ++epoch;
+      ref[w].wEpoch[2] = epoch;
+      if (s != 0u) {
+        ref[s].rEpoch[vtf ? 1 : 2] = epoch;
+      }
+    } else {
+      const std::uint64_t w = 1u + (rng() % kManyResources);
+      std::uint64_t r = (rng() % 2u) ? (1u + (rng() % kManyResources)) : 0u;
+      if (r == w) r = 0u;
+      advanceHw(stress.planBlit(r, w));
+      checkWaited(0, ref[w].wEpoch, "eviction stress missed blit WAW");
+      checkWaited(0, ref[w].rEpoch, "eviction stress missed blit WAR");
+      if (r != 0u) {
+        checkWaited(0, ref[r].wEpoch, "eviction stress missed blit RAW");
+      }
+      stress.recordBlit(r, w);
+      ++epoch;
+      ref[w].wEpoch[0] = epoch;
+      if (r != 0u) {
+        ref[r].rEpoch[0] = epoch;
+      }
+    }
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -427,6 +560,8 @@ int main() {
   testCrossCbPersistenceAndExternalBlit();
   testFragmentBarrierDoesNotSuppressBlitRaw();
   testBlitUploadedAssetTextureWarAfterRenderRead();
+  testExternalBlitSelfHealsWithoutLatching();
+  testEvictionIntoWatermarksSoundAndSelfHealing();
   std::printf("tbdr_barrier_tracker_prop_spec: ALL PASS\n");
   return 0;
 }

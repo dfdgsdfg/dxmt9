@@ -20,6 +20,12 @@ MetalDirectBackendOps::~MetalDirectBackendOps() {
     }
     reusablePassDesc4_ = nullptr;
   }
+  if (reusableAuxPassDesc4_) {
+    if (@available(macOS 26.0, *)) {
+      [(__bridge MTL4RenderPassDescriptor*)reusableAuxPassDesc4_ release];
+    }
+    reusableAuxPassDesc4_ = nullptr;
+  }
   auto& residency = queue_.residencySet();
   unpinInlineStagingResidency(residency, cbInlineStagingCopies_);
   auto untrackBuf = [&](obj_handle_t h) {
@@ -51,6 +57,45 @@ MetalDirectBackendOps::~MetalDirectBackendOps() {
     }
     activeMetal4RenderEncoder_ = nullptr;
   }
+}
+
+void MetalDirectBackendOps::clearAuxPassDesc4Attachments() noexcept {
+  if (!reusableAuxPassDesc4_) {
+    return;
+  }
+  if (@available(macOS 26.0, *)) {
+    MTL4RenderPassDescriptor* desc4 = (__bridge MTL4RenderPassDescriptor*)reusableAuxPassDesc4_;
+    MTLRenderPassColorAttachmentDescriptor* ca = desc4.colorAttachments[0];
+    ca.texture = nil;
+    ca.resolveTexture = nil;
+    ca.loadAction = MTLLoadActionDontCare;
+    ca.storeAction = MTLStoreActionDontCare;
+    desc4.depthAttachment.texture = nil;
+    desc4.depthAttachment.resolveTexture = nil;
+    desc4.depthAttachment.loadAction = MTLLoadActionDontCare;
+    desc4.depthAttachment.storeAction = MTLStoreActionDontCare;
+    desc4.stencilAttachment.texture = nil;
+    desc4.stencilAttachment.resolveTexture = nil;
+    desc4.stencilAttachment.loadAction = MTLLoadActionDontCare;
+    desc4.stencilAttachment.storeAction = MTLStoreActionDontCare;
+  }
+}
+
+void* MetalDirectBackendOps::acquireFreshAuxPassDesc4() noexcept {
+  if (@available(macOS 26.0, *)) {
+    MTL4RenderPassDescriptor* desc4 =
+        reusableAuxPassDesc4_ ? (__bridge MTL4RenderPassDescriptor*)reusableAuxPassDesc4_
+                              : [[MTL4RenderPassDescriptor alloc] init];
+    if (!desc4) {
+      return nullptr;
+    }
+    if (!reusableAuxPassDesc4_) {
+      reusableAuxPassDesc4_ = (void*)desc4;
+    }
+    clearAuxPassDesc4Attachments();
+    return reusableAuxPassDesc4_;
+  }
+  return nullptr;
 }
 
 void MetalDirectBackendOps::waitMetal4RenderBarrierPlan(void* enc4,
@@ -772,7 +817,8 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
           }
           std::memcpy(rgbaPtr, rgba, sizeof(rgba));
           const std::uint64_t rgbaAddr = constRing_.gpuAddress + rgbaOff;
-          MTL4RenderPassDescriptor* desc4 = [[MTL4RenderPassDescriptor alloc] init];
+          MTL4RenderPassDescriptor* desc4 =
+              (__bridge MTL4RenderPassDescriptor*)acquireFreshAuxPassDesc4();
           if (desc4) {
             MTLRenderPassColorAttachmentDescriptor* ca = desc4.colorAttachments[0];
             ca.texture = mtlTex;
@@ -784,7 +830,6 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
             }
             id<MTL4CommandBuffer> cb4 = (__bridge id<MTL4CommandBuffer>)activeMetal4_.commandBuffer;
             id<MTL4RenderCommandEncoder> encoder = [cb4 renderCommandEncoderWithDescriptor:desc4];
-            [desc4 release];
             if (encoder) {
               const std::uint64_t clearWriteId = resolveOwningTextureId(h);
               const auto clearPlan = cbHazardTracker_.planRenderPass(
@@ -874,7 +919,8 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
         std::memcpy(depthPtr, &depthVal, sizeof(depthVal));
         depthAddr = constRing_.gpuAddress + depthOff;
       }
-      MTL4RenderPassDescriptor* desc4 = [[MTL4RenderPassDescriptor alloc] init];
+      MTL4RenderPassDescriptor* desc4 =
+          (__bridge MTL4RenderPassDescriptor*)acquireFreshAuxPassDesc4();
       if (desc4) {
         if (hasDepth) {
           desc4.depthAttachment.texture = dsTex;
@@ -888,7 +934,6 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
         }
         id<MTL4CommandBuffer> cb4 = (__bridge id<MTL4CommandBuffer>)activeMetal4_.commandBuffer;
         id<MTL4RenderCommandEncoder> encoder = [cb4 renderCommandEncoderWithDescriptor:desc4];
-        [desc4 release];
         if (encoder) {
           const std::uint64_t dsWriteId = resolveOwningTextureId(ds);
           const auto dsPlan = cbHazardTracker_.planRenderPass(

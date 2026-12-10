@@ -79,8 +79,8 @@ normal_models=(
 
 expected_normal_count=65
 expected_progress_count=4
-expected_counterexample_count=162
-expected_cfg_count=231
+expected_counterexample_count=163
+expected_cfg_count=232
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -276,6 +276,7 @@ counterexample_models=(
   "TbdrBarrierLiveness|.skip-war-wait.counterexample|Invariant NoWarHazardViolation is violated"
   "TbdrBarrierLiveness|.conflate-producer-stages.counterexample|Invariant NoRawHazardViolation is violated"
   "TbdrBarrierLiveness|.reset-on-commit.counterexample|Invariant NoWawHazardViolation is violated"
+  "TbdrBarrierLiveness|.skip-watermark-wait.counterexample|Invariant NoWawHazardViolation is violated"
   "ZeroCopyUmaRingAndRename|.advance-before-gpu.counterexample|Invariant NoOverwriteGpuVisibleRingSlice is violated"
   "ZeroCopyUmaRingAndRename|.capture-after-upload.counterexample|Invariant InStreamRenameMatchesSerialOrder is violated"
   "DenseResourceIdAndSpscQueue|.stale-generation-aba.counterexample|Invariant NoAbaStaleLookup is violated"

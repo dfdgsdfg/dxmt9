@@ -374,6 +374,7 @@ private:
   // Borrowed from DeviceImpl; used by the async pipeline builder.
   WMT::Reference<WMT::BinaryArchive>* archive_ = nullptr;
   const std::string* archivePath_ = nullptr;
+  void* reusablePresentPassDesc4_ = nullptr;  // retained MTL4RenderPassDescriptor*
 };
 
 // Orchestrates a present: resolves the source surface via `pool`, applies
