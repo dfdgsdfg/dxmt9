@@ -15,10 +15,7 @@ HEADER_EXTS = {".h", ".hpp"}
 CPP_EXTS = {".cpp", ".hpp", ".mm"}
 
 # Grandfathered existing violations; no new files may be added to these sets.
-LEGACY_TAB_FILES = {
-    "src/d3d9/d3d9_pe_device_impl.hpp",
-    "src/d3d9/d3d9_pe_device_swvp.cpp",
-}
+LEGACY_TAB_FILES: set[str] = set()
 LEGACY_NO_PRAGMA_ONCE = {
     "src/winemetal/winemetal.h",
 }
