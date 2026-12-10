@@ -338,12 +338,50 @@ class DeviceImpl final : public Device {
         wmt_device_, ranges, data.empty() ? nullptr : data.data(), data.size(),
         completedSeqId);
   }
+  bool wrapSharedMemoryAsMetalBuffer(void* pageAlignedPtr,
+                                     std::size_t byteLength,
+                                     WrappedSharedRingBuffer& out) override {
+    out = {};
+    if (!wmt_device_ || !pageAlignedPtr || byteLength == 0u) {
+      return false;
+    }
+    id<MTLDevice> mtlDev = metal_direct::mtlDevice(wmt_device_);
+    if (!mtlDev) {
+      return false;
+    }
+    id<MTLBuffer> buf = [mtlDev
+        newBufferWithBytesNoCopy:pageAlignedPtr
+                          length:static_cast<NSUInteger>(byteLength)
+                         options:(MTLResourceStorageModeShared |
+                                  MTLResourceHazardTrackingModeUntracked)
+                     deallocator:nil];
+    if (!buf) {
+      return false;
+    }
+    const std::uint64_t gpuAddr = static_cast<std::uint64_t>([buf gpuAddress]);
+    auto refPtr = std::make_shared<WMT::Reference<WMT::Buffer>>(
+        metal_direct::adoptNewRetained<WMT::Buffer>(buf));
+    const obj_handle_t rawHandle = refPtr->handle;
+    ResidencySetTracker* resSet = &queue_.residencySet();
+    resSet->addAllocation(rawHandle);
+    out.metalHandle = static_cast<std::uint64_t>(rawHandle);
+    out.gpuAddress = gpuAddr;
+    out.bufferOwner = std::shared_ptr<void>(
+        refPtr.get(),
+        [resSet, rawHandle, refPtr](void*) noexcept {
+          if (resSet && rawHandle) {
+            resSet->removeAllocation(rawHandle);
+          }
+        });
+    return true;
+  }
   bool prepareOffloadedBufferDataRanges(
       std::span<const core::BufferRangeUploadSpec> ranges,
       const std::uint8_t* ringData,
       std::size_t ringCapacity,
       std::vector<direct_wire::DirectBufferUploadCopy>& outOffloadCopies,
-      std::uint64_t& outOffloadBytes) override {
+      std::uint64_t& outOffloadBytes,
+      std::vector<direct_wire::DirectBufferUploadOverride>* outOverrides = nullptr) override {
     bool hasDiscard = false;
     for (const auto& r : ranges) {
       if ((r.flags & 1u) != 0u) {
@@ -354,7 +392,7 @@ class DeviceImpl final : public Device {
     const uint64_t completedSeqId = hasDiscard ? queue_.completedSeqIdAcquire() : 0u;
     return queue_.pool().prepareOffloadedBufferDataRanges(
         wmt_device_, ranges, ringData, ringCapacity, completedSeqId,
-        outOffloadCopies, outOffloadBytes);
+        outOffloadCopies, outOffloadBytes, outOverrides);
   }
   bool bufferHasVersionedBacking(core::BufferHandle handle) override {
     return queue_.pool().bufferHasVersionedBacking(handle.value);

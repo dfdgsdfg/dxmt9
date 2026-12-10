@@ -676,6 +676,27 @@ void CommandQueue::runDirectWireEncodeLoop() {
           }
         }
       }
+      for (const auto& up : chunk.inStreamUploads) {
+        for (const auto& ov : up.overrides) {
+          if (ov.zeroCopyRing || !ov.buffer || !ov.backingIdentity) continue;
+          if (!markSnaps.append(ov.buffer, ov.backingIdentity)) {
+            if (!markSnaps.empty()) {
+              pool_.markBufferSnapshotUsesBatch(markSnaps, chunk.chunkSeqId);
+              markSnaps.clear();
+            }
+            if (!markSnaps.append(ov.buffer, ov.backingIdentity)) {
+              pool_.markBufferSnapshotUse(ov.buffer,
+                  core::DrawBufferBindingSnapshot{
+                      .metalHandle = ov.backingIdentity,
+                      .contentsAddress = ov.contentsAddress,
+                      .gpuAddress = ov.gpuAddress,
+                      .byteSize = ov.size,
+                      .contentRevision = 0u},
+                  chunk.chunkSeqId);
+            }
+          }
+        }
+      }
       if (!markSnaps.empty()) {
         pool_.markBufferSnapshotUsesBatch(markSnaps, chunk.chunkSeqId);
         markSnaps.clear();

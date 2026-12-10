@@ -89,6 +89,26 @@ bool prepareInStreamUploadsForChunk(
     D9CDevice* device, const ImportedChunkView& view,
     ValidatedWireChunk& owned) noexcept {
   owned.inStreamUploads.clear();
+  struct ParsedUploadRec {
+    std::uint32_t recordIndex = 0u;
+    std::uint32_t rangeCount = 0u;
+    std::uint32_t newProducerOffset = 0xffffffffu;
+    const D9CBufferRangeUpload* ranges = nullptr;
+  };
+  std::array<ParsedUploadRec, 32> stackRecs{};
+  std::vector<ParsedUploadRec> heapRecs;
+  std::size_t recCount = 0u;
+  auto pushRec = [&](const ParsedUploadRec& r) {
+    if (recCount < stackRecs.size() && heapRecs.empty()) {
+      stackRecs[recCount++] = r;
+    } else {
+      if (heapRecs.empty()) {
+        heapRecs.assign(stackRecs.begin(), stackRecs.begin() + recCount);
+      }
+      heapRecs.push_back(r);
+      ++recCount;
+    }
+  };
   for (std::uint32_t i = 0u; i < view.records.size(); ++i) {
     const auto& rec = view.records[i];
     if (rec.type != D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES) continue;
@@ -113,12 +133,60 @@ bool prepareInStreamUploadsForChunk(
     }
     const auto* ranges = reinterpret_cast<const D9CBufferRangeUpload*>(
         view.payloadArena.data() + rec.payloadOffset + sizeof(hdr));
+    pushRec(ParsedUploadRec{i, hdr.rangeCount, hdr.newProducerOffset, ranges});
+  }
+  if (recCount == 0u) return true;
+  const ParsedUploadRec* recs = heapRecs.empty() ? stackRecs.data() : heapRecs.data();
+
+  // Identify intra-chunk DISCARD ranges superseded by a subsequent DISCARD on
+  // the same buffer in the same chunk (with no intervening NOOVERWRITE). Those
+  // slices are never visible to future chunks and can bind zero-copy directly
+  // from the GPU-visible shared upload ring without memcpy or rename rotation.
+  bool anyZeroCopy = false;
+  std::vector<std::uint8_t> zcFlags;
+  for (std::size_t u = 0u; u < recCount; ++u) {
+    const auto& ur = recs[u];
+    zcFlags.assign(ur.rangeCount, 0u);
+    for (std::uint32_t ri = 0u; ri < ur.rangeCount; ++ri) {
+      const auto& r = ur.ranges[ri];
+      if ((r.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) == 0u ||
+          r.dstOffset != 0u || r.size == 0u) {
+        continue;
+      }
+      bool superseded = false;
+      bool blockedByNoOverwrite = false;
+      for (std::size_t nu = u; nu < recCount && !superseded && !blockedByNoOverwrite; ++nu) {
+        const std::uint32_t startRj = (nu == u) ? (ri + 1u) : 0u;
+        for (std::uint32_t rj = startRj; rj < recs[nu].rangeCount; ++rj) {
+          const auto& nr = recs[nu].ranges[rj];
+          if (nr.objectId == r.objectId && nr.generation == r.generation) {
+            if ((nr.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) != 0u) {
+              superseded = true;
+            } else {
+              blockedByNoOverwrite = true;
+            }
+            break;
+          }
+        }
+      }
+      if (superseded) {
+        zcFlags[ri] = 1u;
+      }
+    }
     DirectInStreamUpload upload{};
+    bool usedZc = false;
     if (!prepareSharedUploadRingRangesForIngress(
-            device, ranges, hdr.rangeCount, hdr.newProducerOffset, i, upload)) {
+            device, ur.ranges, ur.rangeCount, ur.newProducerOffset,
+            ur.recordIndex, upload, zcFlags, &usedZc)) {
       return false;
     }
+    anyZeroCopy |= usedZc;
     owned.inStreamUploads.push_back(std::move(upload));
+  }
+  if (anyZeroCopy) {
+    for (auto& up : owned.inStreamUploads) {
+      up.deferConsumerAdvanceToGpu = true;
+    }
   }
   return true;
 }
@@ -679,12 +747,14 @@ std::int32_t commitDirectWireChunk(D9CDevice* device, const D9CCommandChunk& chu
   std::uint64_t observedPresentOrd = 0u;
   const auto hr = commitPrepared(chunk.recordBytes, &pool, queue, waitIfFull, outPresentOrdinal,
       [&](auto& owned, auto& queryIssues, auto& touchedSlots) {
+        const auto status = captureValidatedView(view, device->wireObjects,
+            directHooks(device), &pool, owned, queryIssues, nullptr,
+            &device->warmPinCache, queue.progress().completedSeqId, &touchedSlots);
+        if (status != DirectWireIngressStatus::Accepted) return status;
         if (hasUploads && !prepareInStreamUploadsForChunk(device, view, owned)) {
           return DirectWireIngressStatus::InvalidWire;
         }
-        return captureValidatedView(view, device->wireObjects,
-            directHooks(device), &pool, owned, queryIssues, nullptr,
-            &device->warmPinCache, queue.progress().completedSeqId, &touchedSlots);
+        return status;
       },
       &device->warmPinCache, &observedPresentOrd);
   if (hr == core::D3D_OK && observedPresentOrd != 0u) {
@@ -711,12 +781,14 @@ std::int32_t commitDirectWireChunk(D9CDevice* device,
   std::uint64_t observedPresentOrd = 0u;
   const auto hr = commitPrepared(wireBytes, &pool, queue, waitIfFull, outPresentOrdinal,
       [&](auto& owned, auto& queryIssues, auto& touchedSlots) {
+        const auto status = captureValidatedView(view, device->wireObjects,
+            directHooks(device), &pool, owned, queryIssues, nullptr,
+            &device->warmPinCache, queue.progress().completedSeqId, &touchedSlots);
+        if (status != DirectWireIngressStatus::Accepted) return status;
         if (hasUploads && !prepareInStreamUploadsForChunk(device, view, owned)) {
           return DirectWireIngressStatus::InvalidWire;
         }
-        return captureValidatedView(view, device->wireObjects,
-            directHooks(device), &pool, owned, queryIssues, nullptr,
-            &device->warmPinCache, queue.progress().completedSeqId, &touchedSlots);
+        return status;
       },
       &device->warmPinCache, &observedPresentOrd);
   if (hr == core::D3D_OK && observedPresentOrd != 0u) {
@@ -856,17 +928,16 @@ std::int32_t ingestPendingSharedCommandSlots(
     const auto hr = commitPrepared(
         wireBytes, nullptr, queue, waitIfFull, &slotPresentOrdinal,
         [&](auto& owned, auto& queryIssues, auto& touchedSlots) {
-          if (hasUploadCommit && !prepareInStreamUploadsForChunk(device, view, owned)) {
-            return DirectWireIngressStatus::InvalidWire;
-          }
           const auto status = captureValidatedView(
               view, device->wireObjects, directHooks(device), nullptr,
               owned, queryIssues, &adopted, &device->warmPinCache,
               queue.progress().completedSeqId, &touchedSlots);
-          if (status == DirectWireIngressStatus::Accepted) {
-            owned.sectionsValidated = true;
-            owned.deferredValidateFn = nullptr;
+          if (status != DirectWireIngressStatus::Accepted) return status;
+          if (hasUploadCommit && !prepareInStreamUploadsForChunk(device, view, owned)) {
+            return DirectWireIngressStatus::InvalidWire;
           }
+          owned.sectionsValidated = true;
+          owned.deferredValidateFn = nullptr;
           return status;
         },
         &device->warmPinCache, &observedPresentOrd);
@@ -980,23 +1051,22 @@ std::int32_t commitDirectWireSharedCommandSlot(
   std::uint64_t observedPresentOrd = 0u;
   const auto hr = commitPrepared(wireBytes, nullptr, queue, waitIfFull, outPresentOrdinal,
       [&](auto& owned, auto& queryIssues, auto& touchedSlots) {
-        if ((hasUploadCommit || hasUploadCommitRecord(view)) &&
-            !prepareInStreamUploadsForChunk(device, view, owned)) {
-          return DirectWireIngressStatus::InvalidWire;
-        }
         const auto status = captureValidatedView(
             view, device->wireObjects, directHooks(device), nullptr,
             owned, queryIssues, &adopted, &device->warmPinCache,
             queue.progress().completedSeqId, &touchedSlots);
-        if (status == DirectWireIngressStatus::Accepted) {
-          if (fullValidate && deferredSectionValidation && !isPayloadFirst) {
-            owned.sectionsValidated = false;
-            owned.producerIdentity = producerIdentity;
-            owned.deferredValidateFn = &validateDeferredChunkSections;
-          } else {
-            owned.sectionsValidated = true;
-            owned.deferredValidateFn = nullptr;
-          }
+        if (status != DirectWireIngressStatus::Accepted) return status;
+        if ((hasUploadCommit || hasUploadCommitRecord(view)) &&
+            !prepareInStreamUploadsForChunk(device, view, owned)) {
+          return DirectWireIngressStatus::InvalidWire;
+        }
+        if (fullValidate && deferredSectionValidation && !isPayloadFirst) {
+          owned.sectionsValidated = false;
+          owned.producerIdentity = producerIdentity;
+          owned.deferredValidateFn = &validateDeferredChunkSections;
+        } else {
+          owned.sectionsValidated = true;
+          owned.deferredValidateFn = nullptr;
         }
         return status;
       },

@@ -2663,7 +2663,7 @@ bool Pool::uploadBufferDataRanges(
     std::size_t dataBytes,
     u64 completedSeqId) {
   return uploadBufferDataRangesImpl(
-      device, ranges, data, dataBytes, completedSeqId, nullptr, nullptr);
+      device, ranges, data, dataBytes, completedSeqId, nullptr, nullptr, nullptr);
 }
 
 bool Pool::prepareOffloadedBufferDataRanges(
@@ -2673,12 +2673,14 @@ bool Pool::prepareOffloadedBufferDataRanges(
     std::size_t ringCapacity,
     u64 completedSeqId,
     std::vector<direct_wire::DirectBufferUploadCopy>& outOffloadCopies,
-    std::uint64_t& outOffloadBytes) {
+    std::uint64_t& outOffloadBytes,
+    std::vector<direct_wire::DirectBufferUploadOverride>* outOverrides) {
   outOffloadCopies.clear();
   outOffloadBytes = 0u;
+  if (outOverrides) outOverrides->clear();
   return uploadBufferDataRangesImpl(
       device, ranges, ringData, ringCapacity, completedSeqId,
-      &outOffloadCopies, &outOffloadBytes);
+      &outOffloadCopies, &outOffloadBytes, outOverrides);
 }
 
 bool Pool::uploadBufferDataRangesImpl(
@@ -2688,7 +2690,8 @@ bool Pool::uploadBufferDataRangesImpl(
     std::size_t dataBytes,
     u64 completedSeqId,
     std::vector<direct_wire::DirectBufferUploadCopy>* outOffloadCopies,
-    std::uint64_t* outOffloadBytes) {
+    std::uint64_t* outOffloadBytes,
+    std::vector<direct_wire::DirectBufferUploadOverride>* outOverrides) {
   if (ranges.empty()) {
     return true;
   }
@@ -2743,6 +2746,23 @@ bool Pool::uploadBufferDataRangesImpl(
           auto* record = findByHandle(r.handleValue);
           if ((r.flags & 1u) != 0u) {
             rotateBufferBacking(device, *record, completedSeqId, residencySet_);
+            if (outOverrides && record->buffer) {
+              std::shared_ptr<void> res;
+              if (record->renameActiveIndex < record->renameRing.size()) {
+                res = record->renameRing[record->renameActiveIndex].replayResidency;
+              }
+              outOverrides->push_back(direct_wire::DirectBufferUploadOverride{
+                  .buffer = core::Handle{r.handleValue},
+                  .backingIdentity = record->buffer.handle,
+                  .gpuAddress = record->gpuAddress,
+                  .contentsAddress = static_cast<std::uint64_t>(
+                      reinterpret_cast<std::uintptr_t>(record->contents)),
+                  .offset = 0u,
+                  .size = record->desc.size,
+                  .sharedResidency = std::move(res),
+                  .zeroCopyRing = false,
+              });
+            }
           }
           ++record->contentRevision;
           const bool skipShadowMirror = record->contents != nullptr;

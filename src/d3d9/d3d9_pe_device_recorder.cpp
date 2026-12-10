@@ -1211,21 +1211,6 @@ HRESULT D3D9DeviceImpl::maybeEmitInStreamSharedUploadRangesLocked(
                         __ATOMIC_ACQUIRE) != 0u) {
       return S_FALSE;
     }
-    bool hasDiscard = false;
-    for (const auto& r : stagedRanges) {
-      if ((r.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) != 0u) {
-        hasDiscard = true;
-        break;
-      }
-    }
-    if (hasDiscard && semanticOwner->size() > 0u) {
-      if (!allowFlushBeforeDiscard || state.inSyncUploadFlush) return S_FALSE;
-      state.inSyncUploadFlush = true;
-      const HRESULT flushHr =
-          flushPendingCommandChunk(PeRecorderFlushReason::CapacityPre);
-      state.inSyncUploadFlush = false;
-      if (FAILED(flushHr)) return flushHr;
-    }
     const std::size_t payloadBytes =
         sizeof(D9CCommandRecordCommitSharedUploadRanges) +
         stagedRanges.size() * sizeof(D9CBufferRangeUpload);
@@ -1309,7 +1294,15 @@ HRESULT D3D9DeviceImpl::flushPeStagedBufferUploadsLocked() noexcept {
     auto& stagedRanges = state.peStagedUploadRanges;
     const auto activeLocks = state.peStagedActiveLocks;
     if (state.sharedUploadRingActive) {
-        if (state.chunkHasInStreamUploadCommit && !state.inSyncUploadFlush &&
+        bool hasDiscardPending = false;
+        for (const auto& r : stagedRanges) {
+            if ((r.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) != 0u) {
+                hasDiscardPending = true;
+                break;
+            }
+        }
+        if ((state.chunkHasInStreamUploadCommit || hasDiscardPending) &&
+            !state.inSyncUploadFlush &&
             semanticBatchOwner() && semanticBatchOwner()->size() > 0u) {
             state.inSyncUploadFlush = true;
             const HRESULT fifoHr =
@@ -2052,7 +2045,35 @@ HRESULT D3D9DeviceImpl::flushConstShadow(ConstShadow& shadow, uint32_t recordTyp
                                      start, count, dirtyRegs, count);
         }
     };
-    emitRun(shadow.dirtyStart, shadow.dirtyEnd);
+    // Walk dirtyWords to emit maximal dirty runs (coalescing tiny <=3 register
+    // gaps) instead of copying large clean gaps between sparse registers.
+    if (shadow.dirtyEnd - shadow.dirtyStart <= 8u ||
+        shadow.dirtyEnd > ConstShadow::kMaxRegisters) {
+        emitRun(shadow.dirtyStart, shadow.dirtyEnd);
+    } else {
+        constexpr std::uint32_t kMaxCoalesceGap = 3u;
+        std::uint32_t cursor = shadow.dirtyStart;
+        std::uint32_t runStart = shadow.dirtyEnd;
+        std::uint32_t runEnd = shadow.dirtyStart;
+        while (cursor < shadow.dirtyEnd && SUCCEEDED(hr)) {
+            if (shadow.isDirty(cursor)) {
+                if (runStart == shadow.dirtyEnd) {
+                    runStart = cursor;
+                    runEnd = cursor + 1u;
+                } else if (cursor - runEnd <= kMaxCoalesceGap) {
+                    runEnd = cursor + 1u;
+                } else {
+                    emitRun(runStart, runEnd);
+                    runStart = cursor;
+                    runEnd = cursor + 1u;
+                }
+            }
+            ++cursor;
+        }
+        if (SUCCEEDED(hr) && runStart < runEnd) {
+            emitRun(runStart, runEnd);
+        }
+    }
     recordPeConstFlushCpu(recordType, flushEntryNs, flushedRecords,
                           flushedRegs);
     return hr;

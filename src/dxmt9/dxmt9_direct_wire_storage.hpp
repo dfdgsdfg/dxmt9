@@ -129,6 +129,23 @@ struct DirectBufferUploadCopy {
   std::uint32_t size = 0u;
 };
 
+struct DirectBufferUploadOverride {
+  core::Handle buffer{};
+  std::uint64_t backingIdentity = 0u;
+  std::uint64_t gpuAddress = 0u;
+  std::uint64_t contentsAddress = 0u;
+  std::uint64_t offset = 0u;
+  std::uint64_t size = 0u;
+  std::shared_ptr<void> sharedResidency;
+  bool zeroCopyRing = false;
+};
+
+struct DeferredRingConsumerAdvance {
+  std::shared_ptr<void> ringOwner;
+  D9CSharedUploadRingHeader* ringHeader = nullptr;
+  std::uint32_t advanceConsumerOffset = 0xffffffffu;
+};
+
 struct DirectInStreamUpload {
   std::uint32_t recordIndex = 0u;
   std::shared_ptr<void> ringOwner;
@@ -137,7 +154,9 @@ struct DirectInStreamUpload {
   std::uint32_t ringCapacity = 0u;
   std::uint32_t advanceConsumerOffset = 0xffffffffu;
   std::uint64_t totalBytes = 0u;
+  bool deferConsumerAdvanceToGpu = false;
   std::vector<DirectBufferUploadCopy> copies;
+  std::vector<DirectBufferUploadOverride> overrides;
 };
 
 struct ValidatedWireChunk;
@@ -162,6 +181,8 @@ private:
   friend struct ValidatedWireChunk;
   std::vector<DirectWireHandleRef> handles_;
   std::vector<DirectWireBufferSnapshot> snapshots_;
+  std::vector<std::shared_ptr<void>> overrideResidencies_;
+  std::vector<DeferredRingConsumerAdvance> deferredRingAdvances_;
   bool pending_ = false;
 };
 

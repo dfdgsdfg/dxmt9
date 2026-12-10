@@ -192,7 +192,13 @@ struct D9CSharedUploadRingStorage {
   D9CSharedUploadRingHeader* header = nullptr;
   std::uint8_t* data = nullptr;
   std::uint32_t capacity = 0u;
+  std::uint32_t dataBaseOffset = 0u;
+  // Declaration order matters: memoryOwner MUST outlive metalBufferOwner
+  // (C++ destroys members in reverse order).
   std::shared_ptr<void> memoryOwner;
+  std::uint64_t metalBufferHandle = 0u;
+  std::uint64_t metalGpuAddress = 0u;
+  std::shared_ptr<void> metalBufferOwner;
 };
 
 struct D9CSharedCommandRingStorage {
@@ -712,5 +718,7 @@ bool prepareSharedUploadRingRangesForIngress(
     std::uint32_t rangeCount,
     std::uint32_t newProducerOffset,
     std::uint32_t recordIndex,
-    dxmt9::direct_wire::DirectInStreamUpload& outUpload) noexcept;
+    dxmt9::direct_wire::DirectInStreamUpload& outUpload,
+    std::span<const std::uint8_t> zeroCopyEligible = {},
+    bool* outUsedZeroCopy = nullptr) noexcept;
 } // namespace dxmt9::d3d9

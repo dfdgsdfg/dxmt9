@@ -196,6 +196,8 @@ DirectWireCompletionRecord& DirectWireCompletionRecord::operator=(
   requireOwnership(!pending_);
   handles_ = std::move(other.handles_);
   snapshots_ = std::move(other.snapshots_);
+  overrideResidencies_ = std::move(other.overrideResidencies_);
+  deferredRingAdvances_ = std::move(other.deferredRingAdvances_);
   chunkSeqId = std::exchange(other.chunkSeqId, 0);
   presentOrdinal = std::exchange(other.presentOrdinal, 0);
   hasPresent = std::exchange(other.hasPresent, false);
@@ -214,6 +216,15 @@ bool DirectWireCompletionRecord::retire(std::uint64_t completedSeqId) noexcept {
     snapshot.sharedResidency.reset();
   }
   snapshots_.clear();
+  overrideResidencies_.clear();
+  for (auto& adv : deferredRingAdvances_) {
+    if (adv.ringHeader && adv.advanceConsumerOffset != 0xffffffffu) {
+      __atomic_store_n(&adv.ringHeader->consumerOffset,
+                       adv.advanceConsumerOffset, __ATOMIC_RELEASE);
+    }
+    adv.ringOwner.reset();
+  }
+  deferredRingAdvances_.clear();
   pending_ = false;
   return true;
 }
@@ -226,6 +237,24 @@ bool ValidatedWireChunk::splitForCompletion(DirectWireCompletionRecord& destinat
   }
   destination.handles_.swap(handles);
   destination.snapshots_.swap(bufferSnapshots);
+  destination.overrideResidencies_.clear();
+  destination.deferredRingAdvances_.clear();
+  for (auto& up : inStreamUploads) {
+    for (auto& ov : up.overrides) {
+      if (ov.sharedResidency) {
+        destination.overrideResidencies_.push_back(std::move(ov.sharedResidency));
+      }
+    }
+    if (up.deferConsumerAdvanceToGpu && up.ringHeader &&
+        up.advanceConsumerOffset < up.ringCapacity) {
+      destination.deferredRingAdvances_.push_back(DeferredRingConsumerAdvance{
+          .ringOwner = std::move(up.ringOwner),
+          .ringHeader = up.ringHeader,
+          .advanceConsumerOffset = up.advanceConsumerOffset,
+      });
+    }
+  }
+  inStreamUploads.clear();
   destination.chunkSeqId = std::exchange(chunkSeqId, 0);
   destination.presentOrdinal = std::exchange(presentOrdinal, 0);
   destination.hasPresent = std::exchange(hasPresent, false);

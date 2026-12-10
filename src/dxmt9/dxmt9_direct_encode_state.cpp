@@ -208,21 +208,35 @@ bool DirectEncodeState::constants(unsigned bank, std::span<const std::byte> byte
   std::array<void*, 6> files{vsConstF.data(), vsConstI.data(), vsConstB.data(),
                            psConstF.data(), psConstI.data(), psConstB.data()};
   auto* dst = static_cast<std::byte*>(files[bank]) + range.startRegister * width;
-  if (std::memcmp(dst, bytes.data() + sizeof(range), range.registerCount * width) == 0)
-    return true;
   const auto* srcBytes = bytes.data() + sizeof(range);
+  bool anyChanged = false;
   if (bank == 0 || bank == 3) {
     const unsigned stage = bank == 0 ? 0u : 1u;
     for (std::uint32_t r = 0; r < range.registerCount; ++r) {
-      if (std::memcmp(dst + r * 16u, srcBytes + r * 16u, 16u) != 0) {
+      std::uint64_t a0, a1, b0, b1;
+      std::memcpy(&a0, dst + r * 16u, 8u);
+      std::memcpy(&a1, dst + r * 16u + 8u, 8u);
+      std::memcpy(&b0, srcBytes + r * 16u, 8u);
+      std::memcpy(&b1, srcBytes + r * 16u + 8u, 8u);
+      if (a0 != b0 || a1 != b1) {
+        std::memcpy(dst + r * 16u, &b0, 8u);
+        std::memcpy(dst + r * 16u + 8u, &b1, 8u);
         const std::uint32_t reg = range.startRegister + r;
         dirtyConstFloatMask[stage][reg >> 6] |= (1ull << (reg & 63u));
+        anyChanged = true;
       }
     }
-  } else if (bank == 1 || bank == 4) {
-    dirtyConstInt[bank == 1 ? 0u : 1u] = true;
+  } else {
+    const std::size_t totalBytes = static_cast<std::size_t>(range.registerCount) * width;
+    if (std::memcmp(dst, srcBytes, totalBytes) != 0) {
+      std::memcpy(dst, srcBytes, totalBytes);
+      anyChanged = true;
+      if (bank == 1 || bank == 4) {
+        dirtyConstInt[bank == 1 ? 0u : 1u] = true;
+      }
+    }
   }
-  std::memcpy(dst, srcBytes, range.registerCount * width);
+  if (!anyChanged) return true;
   constDirtyRanges[bank].include(range.startRegister, range.registerCount);
   stateDirty = stateDirty | constBits[bank];
   if (bank < 3) ++vsConstVersion;
