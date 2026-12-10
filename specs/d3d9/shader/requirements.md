@@ -799,3 +799,68 @@ temporary `.bin` dumps without external game assets, and wild promotion of
 `DXMT9_SHADER_AIR_BACKEND` must remain blocked until local real-game batch
 caches (e.g., 3DMark05/06, SFIV) pass with `air_load_mismatch == 0` and zero
 GPU/VM/AGX regressions.
+
+## 13. Unified IrModule Runtime Absorption & Dual Backends
+
+**R-CORE-SHADER-13.1** All remaining D3D9 shader translation semantics and
+runtime ABI lowering owned by `dxmt9_shader_metal_ir.cpp` must be absorbed
+into `dxmt9::ir::IrModule` via a pure two-stage pipeline: D3DBC semantic
+lowering (`lowerD3dbcToSsaIr` + `verifyIr` + `optimizeSsaIr` + `inferPrecision`)
+followed by a dedicated `lowerRuntimeAbi(IrModule&, const ShaderSourceContext&)`
+pass producing one verified post-ABI `IrModule` shared by both `emitRuntimeMsl`
+and `emitSsaIrToMetallib` ([unified_ir_backends_spec.md](unified_ir_backends_spec.md)).
+
+**R-CORE-SHADER-13.2** `IrModule` (`IrAbiContract` + typed uniform/resource
+nodes) must represent `ArgbufHybrid` (`buffer(30)` `ArgbufLayout` with
+`[[id(0..3)]]` entries and `vsBank0..7` at `kArgbufVsBankBaseId`) and
+`ArgbufResourceArray` (`textures`/`samplers` resource arrays inside
+`ArgbufLayout`) identically for both runtime MSL and direct AIR emission.
+
+**R-CORE-SHADER-13.3** `lowerRuntimeAbi` must lower fragment `fog` and
+`alphaTest` epilog tails into explicit `IrModule` IR nodes sourced either from
+`[[function_constant(1..2)]]` (`dxmt9_fc_alpha_test`, `dxmt9_fc_fog`) or
+`FsVolatile` (`buffer(5)`), preserving `stripFogAlphaTestForTileBase`,
+`stripAlphaTestForDebug`, `stripFogForDebug`, `halfColorOutputMask`, and
+`fragmentlessDepthOnly`.
+
+**R-CORE-SHADER-13.4** `lowerRuntimeAbi` must lower vertex `clipPlanes` into a
+single `ClipDistance` (`[[clip_distance]]`) array declaration per Apple7+
+Metal constraints, along with `ProgVsFixupConsts` half-pixel fixup,
+`isPointPrimitive` point-size clamping, `vsOutLayout` varying trimming, and
+explicit `VertexFetchMode::StageIn` vs `VertexFetchMode::RawBufferPull`
+(`DrawVolatile` at `buffer(1)`).
+
+**R-CORE-SHADER-13.5** `IrModule` must explicitly encode `SampleKind::Fetch4`,
+`x8AlphaOneTextureMask` (static and via `[[function_constant(0)]]`
+`dxmt9_fc_x8_mask` / `FsVolatile`), `sampledDepthTextureMask`,
+`SamplerLodBias` (`buffer(4)`), `multisampleMaskActive` (`[[sample_mask]]`),
+and debug/diagnostic modifiers (`forceTextureWhite*`,
+`forceSampledDepthWhite*`, `sanitizeNonFinite`).
+
+**R-CORE-SHADER-13.6** `lowerD3dbcToSsaIr` must support structured `LoopNode`
+(`LOOP aL, iN`/`ENDLOOP`, `REP`/`ENDREP`), `aL` loop counter induction `Phi`
+nodes, `BREAK`/`BREAKC`/`BREAKP` early exits, two-pass AIR loop `Phi` backedge
+resolution, non-recursive decoder-inlined `CALL`/`CALLNZ`/`LABEL`/`RET`
+subroutines (fail-closed on recursion), and `SETP` / `p0` predicate execution.
+
+**R-CORE-SHADER-13.7** `lowerD3dbcToSsaIr` must support the complete SM 1.x
+shader surface (`vs_1_1` and `ps_1_1..1_4`), including `PHASE`, coissue pair
+ordering, SM 1.x source/destination scaling/bias/saturate modifiers, implicit
+fragment `r0` epilogue, and all legacy texture opcodes (`TEXCOORD`, `TEXBEM`,
+`TEXBEML`, `BEM`, `TEXREG2AR`, `TEXREG2GB`, `TEXREG2RGB`, `TEXM3x2*`,
+`TEXM3x3*`, `TEXDP3*`, `TEXDEPTH`).
+
+**R-CORE-SHADER-13.8** The new runtime MSL backend (`emitRuntimeMsl`) must act as
+a pure emitter over the post-ABI `IrModule` with zero duplicated tail/ABI logic
+and must achieve zero pixel diff against legacy `dxmt9_shader_metal_ir.cpp`
+across all `ShaderSourceContext` permutations before cutover.
+
+**R-CORE-SHADER-13.9** `emitSsaIrToMetallib` and `emitRuntimeMsl` must emit
+semantically equivalent programs for every supported post-ABI `IrModule` (or
+fail closed with explicit `FallbackReason` diagnostics), while keeping pipeline
+cache keys backend- and ABI-isolated under `ShaderDualBackendCache.tla`.
+
+**R-CORE-SHADER-13.10** Legacy translators (`dxmt9_shader_metal_ir.cpp` and
+`dxmt9_shader_ir_opt.cpp`) must not be retired until Waves 1–3 meet all exit
+gates (`225/225` corpus diff, `450/450` SFIV batch gate, full `ShaderSourceContext`
+ABI differential suite, and wild 3DMark05/06 + SFIV A/B qualification).
