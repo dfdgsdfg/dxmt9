@@ -686,6 +686,102 @@ void testSuite6AllocatorWaitNoAbBaDeadlock() {
   std::printf("PASS: wave6-suite6-allocator-wait-no-abba-deadlock (%u CBs)\n", kBurst);
 }
 
+void testSuite7ResidencySetDeferredRetirement() {
+  id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+  if (!dev) {
+    std::printf("SKIP: wave6-suite7 (no Metal device)\n");
+    return;
+  }
+  WMT::Device wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
+  if (!metal4::metal4SupportedOnDevice(wmtDev)) {
+    [dev release];
+    std::printf("SKIP: wave6-suite7 (Metal 4 unsupported)\n");
+    return;
+  }
+  if (@available(macOS 26.0, *)) {
+    ResidencySetTracker residency;
+    residency.init(wmtDev);
+    auto m4 = metal4::Metal4Context::create(wmtDev, &residency);
+    check(m4 != nullptr, "Metal4Context::create failed in Suite 7");
+
+    constexpr std::size_t kBytes = 4096u;
+    id<MTLBuffer> dstBuf = [dev
+        newBufferWithLength:kBytes
+                    options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
+    check(dstBuf != nil, "dstBuf allocation failed in Suite 7");
+    const obj_handle_t dstH = reinterpret_cast<obj_handle_t>((__bridge void*)dstBuf);
+    residency.addAllocation(dstH);
+    residency.commitIfDirty();
+
+    // Stress rapid create -> encode copy -> removeAllocation + release while CB
+    // is still recording (before commitIfDirty & commitCommandBuffer), plus
+    // revive-before-retire. Without epoch-deferred residency retirement, the
+    // Metal 4 GPU faults with kIOGPUCommandBufferCallbackErrorPageFault.
+    constexpr std::uint32_t kIters = 32u;
+    for (std::uint32_t iter = 0u; iter < kIters; ++iter) {
+      id<MTLBuffer> srcBuf = [dev newBufferWithLength:kBytes
+                                              options:MTLResourceStorageModeShared |
+                                                      MTLResourceHazardTrackingModeUntracked];
+      check(srcBuf != nil, "srcBuf allocation failed in Suite 7");
+      const std::uint8_t pattern = static_cast<std::uint8_t>(0x30u + (iter & 0x3fu));
+      std::memset([srcBuf contents], pattern, kBytes);
+      const obj_handle_t srcH = reinterpret_cast<obj_handle_t>((__bridge void*)srcBuf);
+      residency.addAllocation(srcH);
+
+      auto rec = m4->beginCommandBuffer();
+      check(rec.valid(), "beginCommandBuffer failed in Suite 7");
+      id<MTL4CommandBuffer> cb = (__bridge id<MTL4CommandBuffer>)rec.commandBuffer;
+      id<MTL4ComputeCommandEncoder> comp = [cb computeCommandEncoder];
+      check(comp != nil, "computeCommandEncoder failed in Suite 7");
+      [comp copyFromBuffer:srcBuf sourceOffset:0 toBuffer:dstBuf destinationOffset:0 size:kBytes];
+      [comp endEncoding];
+
+      // Remove and drop our own ref BEFORE commitIfDirty() and commitCommandBuffer().
+      // ResidencySetTracker must keep srcBuf resident and retained until this CB
+      // completes on GPU.
+      residency.removeAllocation(srcH);
+      check(residency.deferredRemovalCountForTest() >= 1u,
+            "removed allocation while recording must enter deferred retirement");
+      if ((iter & 3u) == 0u) {
+        // Also exercise revive-before-retire on every 4th iteration.
+        residency.addAllocation(srcH);
+        residency.removeAllocation(srcH);
+      }
+      [srcBuf release];
+      residency.commitIfDirty();
+
+      std::atomic<bool> cbOk{false};
+      const std::uint64_t seq = m4->commitCommandBuffer(
+          rec, NULL_OBJECT_HANDLE, 0.0,
+          [&cbOk](bool ok, double, double) { cbOk.store(ok, std::memory_order_release); });
+      check(seq != 0u, "commitCommandBuffer failed in Suite 7");
+      m4->waitForSeq(seq);
+      check(cbOk.load(std::memory_order_acquire),
+            "Suite 7 GPU copy faulted after in-flight residency removal");
+      const auto* dstBytes = static_cast<const std::uint8_t*>([dstBuf contents]);
+      check(dstBytes[0] == pattern && dstBytes[kBytes - 1u] == pattern,
+            "Suite 7 GPU copy output mismatch");
+    }
+
+    m4->waitUntilIdle();
+    residency.commitIfDirty();
+    check(residency.deferredRemovalCountForTest() == 0u,
+          "all deferred residency removals must drain once GPU is idle");
+
+    residency.removeAllocation(dstH);
+    [dstBuf release];
+    m4->waitUntilIdle();
+    residency.commitIfDirty();
+    check(residency.deferredRemovalCountForTest() == 0u,
+          "dstBuf deferred removal must drain when idle");
+
+    m4.reset();
+    residency.shutdown();
+  }
+  [dev release];
+  std::printf("PASS: wave6-suite7-residency-deferred-retirement (32 iters)\n");
+}
+
 }  // namespace
 
 int main() {
@@ -696,7 +792,8 @@ int main() {
     testSuite4OffscreenPresentMetal4();
     testSuite5PersistentArgTableShadow();
     testSuite6AllocatorWaitNoAbBaDeadlock();
-    std::printf("wave6_metal4_backend_prop_spec: ALL 6 SUITES PASSED\n");
+    testSuite7ResidencySetDeferredRetirement();
+    std::printf("wave6_metal4_backend_prop_spec: ALL 7 SUITES PASSED\n");
   }
   return 0;
 }

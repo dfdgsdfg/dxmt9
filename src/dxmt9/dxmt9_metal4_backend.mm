@@ -266,6 +266,9 @@ Metal4ActiveRecording Metal4Context::beginCommandBuffer() noexcept {
         if (needsReset) {
           [alloc reset];
         }
+        if (residencySet_) {
+          residencySet_->noteRecordingStarted();
+        }
         [cb beginCommandBufferWithAllocator:alloc];
         perf::countCommandBuffer();
         return Metal4ActiveRecording{cbPtr, *acquired, vsTable_, fsTable_};
@@ -289,6 +292,9 @@ void Metal4Context::abortCommandBuffer(Metal4ActiveRecording& rec) noexcept {
     std::lock_guard lock(allocMutex_);
     ringPolicy_.abortRecording(rec.allocatorSlot);
   }
+  if (residencySet_) {
+    residencySet_->noteRecordingEnded();
+  }
   rec = {};
 }
 
@@ -311,6 +317,9 @@ std::uint64_t Metal4Context::commitCommandBuffer(Metal4ActiveRecording& rec, obj
       [cb endCommandBuffer];
 
       const std::uint64_t seq = submittedSeq_.fetch_add(1u, std::memory_order_acq_rel) + 1u;
+      if (residencySet_) {
+        residencySet_->noteSubmittedSeq(seq);
+      }
       if (seq > 1u && compEvent) {
         [q waitForEvent:compEvent value:seq - 1u];
       }
@@ -332,12 +341,12 @@ std::uint64_t Metal4Context::commitCommandBuffer(Metal4ActiveRecording& rec, obj
         NSError* fbErr = feedback.error;
         const bool ok = (fbErr == nil);
         if (!ok) {
-          util::logf(
-              util::LogLevel::Error, "dxmt9-metal4",
-              "commit seq=%llu feedback error: domain=%s code=%ld %s",
-              static_cast<unsigned long long>(state->seq),
-              fbErr.domain ? fbErr.domain.UTF8String : "nil", static_cast<long>(fbErr.code),
-              fbErr.localizedDescription ? fbErr.localizedDescription.UTF8String : "unknown");
+          NSString* descStr = [fbErr description];
+          util::logf(util::LogLevel::Error, "dxmt9-metal4",
+                     "commit seq=%llu feedback error: domain=%s code=%ld desc=%s",
+                     static_cast<unsigned long long>(state->seq),
+                     fbErr.domain ? fbErr.domain.UTF8String : "nil", static_cast<long>(fbErr.code),
+                     descStr ? descStr.UTF8String : "unknown");
         }
         const double gpuStart = feedback.GPUStartTime;
         const double gpuEnd = feedback.GPUEndTime;
@@ -367,6 +376,9 @@ std::uint64_t Metal4Context::commitCommandBuffer(Metal4ActiveRecording& rec, obj
       {
         std::lock_guard lock(allocMutex_);
         ringPolicy_.markSubmitted(slot, seq);
+      }
+      if (residencySet_) {
+        residencySet_->noteRecordingEnded();
       }
       rec = {};
       return seq;
@@ -399,6 +411,9 @@ void Metal4Context::finishCommitFeedback(std::uint64_t seq, bool ok, double gpuS
       outOfOrderCompleted_.push_back(seq);
     }
     completedSeq_.store(contiguousCompletedSeq_, std::memory_order_release);
+    if (residencySet_) {
+      residencySet_->noteCompletedSeq(contiguousCompletedSeq_);
+    }
   }
   completionCv_.notify_all();
 }
