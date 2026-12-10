@@ -76,6 +76,18 @@ struct InlineConstByteStorage {
         overflow_.resize(newSize, fillValue);
         size_ = newSize;
     }
+    void assign(std::size_t count, std::uint8_t value) {
+        if (!usingOverflow_ && count <= kInlineBytes) {
+            if (count > 0u) {
+                std::memset(inlineBuf_.data(), value, count);
+            }
+            size_ = count;
+            return;
+        }
+        overflow_.assign(count, value);
+        usingOverflow_ = true;
+        size_ = count;
+    }
     bool operator==(const InlineConstByteStorage& rhs) const noexcept {
         return size_ == rhs.size_ &&
                (size_ == 0u || std::memcmp(data(), rhs.data(), size_) == 0);

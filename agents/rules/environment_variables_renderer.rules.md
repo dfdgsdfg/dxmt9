@@ -5,11 +5,13 @@ index. DirectWireEncode is the sole backend execution architecture. Legacy
 renderer mode, execution-lane, partition, identity, offload, tape, and
 frame-graph optimizer/debug selectors have been removed.
 
-## Metal backend selection
+## Metal execution backend
 
-| Var | Purpose | Default |
-|---|---|---|
-| `DXMT9_METAL4` | Opt in to the native Metal 4 (`MTL4CommandQueue` / `MTL4CommandBuffer` / `MTL4CommandAllocator` / `MTL4ArgumentTable` / `MTL4RenderCommandEncoder`) execution backend on macOS 26+ Apple Silicon devices supporting `MTLGPUFamilyMetal4`. Falls back to Metal 3 when unset, `0`, or unsupported by the host OS/GPU. | `0` |
+Metal 4 (`MTL4CommandQueue` / `MTL4CommandBuffer` / `MTL4CommandAllocator` /
+`MTL4ArgumentTable` / `MTL4RenderCommandEncoder` / `MTL4ComputeCommandEncoder` +
+mandatory `MTLResidencySet`) is the sole GPU execution backend on macOS 26+
+Apple Silicon devices supporting `MTLGPUFamilyMetal4`. Legacy Metal 3 fallback
+paths and `DXMT9_METAL4` have been removed.
 
 See [DirectWireEncode requirements](../../specs/backend/direct-wire-encode/requirements.md)
 and [qualification gaps](../../specs/backend/direct-wire-encode/gap.md).

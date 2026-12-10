@@ -214,8 +214,8 @@ private:
       std::size_t validationTail, WMT::Buffer& outBuffer,
       std::uint64_t& outOffset, std::byte*& outContents);
 
-  // Lazy dummy backing objects and per-pass tracking for Metal 3 Direct
-  // Argument Buffer binding at slot 30 (`DirectArgbufWriter`).
+  // Lazy dummy backing objects and per-pass tracking for Direct Argument
+  // Buffer binding at slot 30 (`DirectArgbufWriterObjC`).
   bool ensureArgbufDummyResources();
   WMT::Reference<WMT::Buffer> argbufDummyBuffer_{};
   WMT::Reference<WMT::Texture> argbufDummyTexture_{};

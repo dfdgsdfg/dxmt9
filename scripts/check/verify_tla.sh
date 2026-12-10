@@ -77,8 +77,8 @@ normal_models=(
 
 expected_normal_count=63
 expected_progress_count=4
-expected_counterexample_count=155
-expected_cfg_count=222
+expected_counterexample_count=156
+expected_cfg_count=223
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
