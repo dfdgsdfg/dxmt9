@@ -11,19 +11,28 @@ tags: [specs, winemetal, wsi, spec]
 
 | Owner | Responsibility |
 |---|---|
-| PE D3D9 WSI control path | Own `HWND`/HDC operations, probe `ExtEscape`, retain opaque Wine surface token, issue exactly-once release |
-| PE/unix bridge | Validate the fixed-width bootstrap payload and marshal opaque scalar tokens; never dereference them |
-| unix presenter | Use the protocol-qualified layer, configure drawable properties, stop acquisition and quiesce GPU work before release |
-| `winemac.drv` (ExtEscape) | Create and retain the client surface, own the layer, define the escape protocol |
+| PE D3D9 WSI control path | Own `HWND`/HDC operations, validate cold WSI parameters, invoke retained `ExtEscape` probe when active, retain opaque Wine surface token only for `extescape-v1`, issue exactly-once release |
+| PE/unix bridge | Validate fixed-width cold bootstrap/teardown payloads and marshal opaque scalar tokens or generation-qualified handles; never dereference host pointers |
+| unix presenter | Use the protocol-qualified layer, configure drawable properties, invoke Wine's surface-present visibility hook when required (`R-WMB-20`), stop acquisition and quiesce GPU work before release |
+| Upstream Wine surface Unix-call provider (`R-WMB-20`, planned primary) | Own the host window, cross-process client surface/swapchain, Metal layer backing, and GDI/present visibility coordination via the future upstream Unix-call interface |
+| `winemac.drv` (`ExtEscape`, retired compatibility) | Create and retain the client surface, own the layer, define the superseded MR !11058 escape protocol |
 | unix WineHQ adapter (owned-layer) | Own the attached Cocoa view/layer and generation-qualified host association; leave the Wine host window/event loop owned by Wine |
 | deployment manifest | Declare the expected Wine protocol and record the exact runtime build |
 
 The control-plane bootstrap is deliberately separate from pointer-free
 `CommandChunk` traffic. PE code never calls Objective-C or Metal. Unix code
-never calls GDI or owns the Wine client surface. Sections 2–3 describe the
-borrowed ExtEscape path; section 8 defines the distinct owned-layer lifetime.
+never calls GDI or owns the Wine client surface (except inside the optional §8
+owned-layer adapter). Sections 2–3 describe the retained `ExtEscape`
+compatibility path (from retired Wine MR !11058); section 8 defines the distinct
+owned-layer lifetime; section 9 defines the planned upstream cross-process
+surface Unix-call path (`R-WMB-20`).
 
-## 2. Acquisition Flow
+## 2. Acquisition Flow (Retained ExtEscape Compatibility)
+
+> **Status note:** Wine MR !11058 (closed unmerged 2026-11-30) and DXMT PR #166
+> (closed unmerged 2026-11-26) were superseded by the planned upstream
+> cross-process surface Unix-call path (§9, `R-WMB-20`). The flow below
+> documents the retained in-tree `ExtEscape` compatibility implementation.
 
 ```mermaid
 sequenceDiagram
@@ -51,7 +60,7 @@ with nonzero surface and layer tokens. `QUERYESCSUPPORT` is mandatory because
 Heroic/Gcenx packages can carry new DXMT DLLs beside an older unmodified Wine
 runtime.
 
-## 3. Lifetime and Rebind
+## 3. Lifetime and Rebind (Retained ExtEscape Compatibility)
 
 The Wine surface token pins the borrowed layer. The PE swap chain keeps the
 surface token; the unix presenter keeps only a borrowed layer wrapper.
@@ -131,8 +140,10 @@ The rollout has three independently versioned parts:
 
 1. The selected Wine/deploy lane must provide the required unixlib-loader
    capability from `R-DEPLOY-3.11`.
-2. Wine must ship the accepted `MACDRV_ESCAPE_*_SURFACE` implementation, or be
-   an exact runtime qualified for the legacy symbol or WineHQ owned-layer path.
+2. Wine must ship the accepted cross-process surface Unix-call interface
+   (`R-WMB-20`, forward primary), or be an exact runtime qualified for the
+   retired `ExtEscape` compatibility probe, the legacy symbol fallback, or the
+   WineHQ owned-layer path.
 3. dxmt9 must ship the matching PE client and unix adoption path.
 
 All applicable parts must be present. Loading the unix provider on stock Wine
@@ -148,15 +159,16 @@ patch.
 | `dxmt9-wsi-surface-protocol-spec` | payload width, fixed-`cbOutput` response validation, fail-closed selection, callback-counted 6791/DC discharge, partial-state DC balance, missing-capability preservation, exact legacy identity |
 | `dxmt9-cpu-ready-arena-lease-spec` + `WsiPresenterReplacement.tla` | candidate registry failure preservation, gate wait/notify conservation, terminal stop wake, active-arena finalization, attempted/accepted/completed ordinal conservation/liveness, and fence-before-release safety |
 | `dxmt9-run-experiment-wsi-acquisition` + `dxmt9-wine-resolve` | identity-qualified legacy resolution plus mocked-`Popen` proof that CLI/catalogue/environment unsupported or unknown selection is gated before spawn |
-| PE x64 and WoW64 WSI smoke | Wine escape availability and bridge scalar widths |
+| Upstream surface Unix-call integration (planned, §9 / `R-WMB-20`) | runtime discovery, x64/WoW64 create/present/resize/reset/destroy, cross-process child windows, GDI-flush visibility coexistence, stock-Wine negative, DXMT coexistence |
+| PE x64 and WoW64 WSI smoke | legacy/compatibility WSI scalar widths and present smoke |
 | Reset/additional-swap-chain integration | ordering and per-`HWND` ownership |
 | Negative stock-Wine run | clean unsupported failure, no black-window success |
 | Loader-pass / WSI-fail composition run | successful provider handshake remains distinct from `layer_acquisition=unavailable` |
 | DXMT coexistence smoke | distinct module identities and independent D3D9/D3D11 initialization |
 
-Runtime evidence must record the Wine root hash, escape protocol, dxmt9 bridge
-ABI hash, and loaded paths for `d3d9.dll`, `winemetal_dxmt9.dll`, and
-`winemetal_dxmt9.so`.
+Runtime evidence must record the Wine root hash, selected surface protocol,
+dxmt9 bridge ABI hash, and loaded paths for `d3d9.dll`, `winemetal_dxmt9.dll`,
+and `winemetal_dxmt9.so`.
 
 The implementation surfaces are `d3d9_pe_wsi.cpp` for HDC/escape ownership,
 `dxmt9c_swapchain_{adopt,teardown}_wsi_surface` for the cold POD bridge, and
@@ -166,11 +178,13 @@ unix quiescence acknowledgement.
 ## 8. Unpatched WineHQ Owned-Layer Adapter
 
 R-WMB-19 adds `winehq-owned-layer:<runtime-id>` as an exact-qualified fallback
-after unsupported ExtEscape. This is a dxmt9 adapter identifier, not a new
-upstream Wine ABI. Selection chooses the one fallback declared by the resolved
-manifest, never a scan of arbitrary Cocoa windows or a cascade after malformed
-escape success. ExtEscape stays preferred and qualified legacy behavior stays
-required. Implementation and qualification status live in [gap.md](gap.md).
+after unsupported `wine-surface-unixcall-v1` and `ExtEscape` probes. This is a
+dxmt9 adapter identifier, not a new upstream Wine ABI. Selection chooses the
+one fallback declared by the resolved manifest, never a scan of arbitrary
+Cocoa windows or a cascade after malformed protocol success. Upstream
+`wine-surface-unixcall-v1` (once implemented) and retained `ExtEscape` stay
+preferred, and qualified legacy behavior stays required. Implementation and
+qualification status live in [gap.md](gap.md).
 
 The [WineMetalGL investigation](../../docs/research/winemetalgl.md) demonstrates
 why owning an attached view can be useful, but supplies neither a stable HWND
@@ -230,3 +244,54 @@ These additions are evidence requirements, not claims that the existing section
 7 tests already cover owned-layer behavior. Record exact runtime/adapter/OS/GPU
 provenance and observed acquisition; no general WineHQ support is inferred from
 a single passing build.
+
+## 9. Upstream Wine Cross-Process Surface Unix-Call Path
+
+`R-WMB-20` specifies the planned primary upstream WSI path using provisional
+protocol identifier `wine-surface-unixcall-v1`.
+
+### Rationale for superseding ExtEscape
+
+Upstream Wine MR !11058 (closed unmerged 2026-11-30) and DXMT PR #166 (closed
+unmerged 2026-11-26) were retired because borrowing a `CAMetalLayer` via GDI
+`ExtEscape` proved incompatible with two upstream Wine constraints:
+
+1. **Present-visibility coordination:** Newer `winemac.drv` swaps/flushes hide a
+   client view after `macdrv_surface_flush()` unless `macdrv_client_surface_present()`
+   is invoked through Wine's client-surface lifecycle.
+2. **Cross-process child windows:** Direct borrowed-layer `ExtEscape` does not
+   solve cross-process child-window Metal presentation.
+
+Instead, upstream Wine's planned direction (noted by `marzent` on 2026-11-26,
+following precursor `winemac` merges `!12857` on 2026-12-02 and `!12881` on
+2026-12-04) is to land Wine's cross-process GL/Vulkan surface abstraction and
+export the underlying surface/swapchain mechanism as a Unix-call interface
+modeled on the hook used by `winevulkan`.
+
+### Target unix-side architecture and invariants
+
+Unlike PE-driven `ExtEscape`, cold surface acquisition, present visibility
+notification, resize/rebind, and surface release run between the dxmt9 unix
+provider (`winemetal_dxmt9.so`) and Wine's exported surface Unix-call interface:
+
+- **ABI isolation:** `winemetal_dxmt9.so` probes the upstream interface at
+  runtime without `dlsym("_macdrv_functions")`, `RTLD_GLOBAL`, or hardcoded
+  `macdrv_win_data` offsets. Numeric slot IDs and payload layouts remain
+  unfrozen until upstream Wine stabilizes the ABI.
+- **Pointer and hot-path boundaries:** PE `d3d9.dll` passes only validated
+  `HWND`/swapchain parameters and holds opaque backend handles; Objective-C,
+  Metal, and Wine Unix surface objects remain strictly unix-side and never
+  enter `CommandChunk`.
+- **Lifecycle and quiescence:** Candidate acquisition, reset/rebind rollback,
+  admission gating, and GPU-quiescence fencing follow the exact same
+  `WsiPresenterReplacement` / `R-CORE-WSI-1.2` serialization as §3.1, releasing
+  the Wine surface exactly once after all admitted presenter and GPU users
+  retire.
+
+### Planned evidence
+
+| Evidence | Contracts and acceptance |
+|---|---|
+| Native contract seams (planned) | `R-WMB-20.1`/`R-WMB-20.2`/`R-WMB-20.4`: runtime discovery, fail-closed post-handshake failure, candidate rollback, exactly-once release after quiescence |
+| x64 and WoW64 Wine PE integration (planned) | `R-WMB-20.6`: create/present/resize/reset/destroy on accepted upstream Wine, cross-process child windows, and `macdrv_surface_flush()` visibility coexistence |
+| Negative and coexistence gates (planned) | `R-WMB-20.5`/`R-WMB-20.6`: stock-Wine fail-closed `D3DERR_NOTAVAILABLE` without black window, orthogonal loader capability logging, and separate D3D9/D3D11 initialization alongside upstream DXMT |

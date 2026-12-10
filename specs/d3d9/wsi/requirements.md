@@ -28,9 +28,10 @@ opaque backend presentation handle when a host view/layer can be resolved.
 Backend handles must remain opaque across the PE/unix bridge.
 
 **R-CORE-WSI-1.1** A windowed, presenting swap chain must acquire its layer through
-the qualified selection in R-WMB-15.1: the borrowed ExtEscape contract in
-R-WMB-12.1–12.6, exact-qualified legacy path, or provider-owned WineHQ adapter
-in R-WMB-19. If no supported protocol can resolve a presentation
+the qualified selection in R-WMB-15.1: the planned upstream cross-process
+surface Unix-call contract in R-WMB-20, the retained `ExtEscape` compatibility
+contract in R-WMB-12.1–12.6, exact-qualified legacy path, or provider-owned
+WineHQ adapter in R-WMB-19. If no supported protocol can resolve a presentation
 layer for the `HWND`, device or swap-chain creation must fail cleanly with
 `D3DERR_NOTAVAILABLE`. It must not create a device whose `Present` silently
 becomes a no-window no-op. `GetDesktopWindow()` is not a capability exception:
@@ -115,13 +116,16 @@ object pointer, COM pointer, unix-side C++ object pointer, or executable payload
 may enter a recorded chunk or hot-path replay schema.
 
 **R-CORE-WSI-4.1** The dedicated cold WSI bootstrap/rebind call is the sole
-exception for Wine-issued presentation tokens. It may transport the fixed-width
-opaque client-surface and borrowed-layer values defined by `R-WMB-12.2`, but PE
-code must never dereference or retain Objective-C ownership of them. Adoption,
-quiescence, replacement, and release must follow `R-WMB-12.3`-`R-WMB-12.6`.
-The owned-layer protocol instead uses generation-qualified provider handles
-under R-WMB-19.3/19.5; it must not transport Cocoa pointers or fabricate Wine
-surface-release obligations.
+exception for Wine-issued presentation tokens. For the retained `ExtEscape`
+compatibility path it may transport the fixed-width opaque client-surface and
+borrowed-layer values defined by `R-WMB-12.2`, but PE code must never
+dereference or retain Objective-C ownership of them. Adoption, quiescence,
+replacement, and release must follow `R-WMB-12.3`-`R-WMB-12.6`. The planned
+upstream cross-process surface Unix-call path (`R-WMB-20`) keeps all Wine
+surface/swapchain handles strictly unix-side and exposes only opaque backend
+presenter handles to PE. The owned-layer protocol instead uses
+generation-qualified provider handles under R-WMB-19.3/19.5; it must not
+transport Cocoa pointers or fabricate Wine surface-release obligations.
 
 ---
 

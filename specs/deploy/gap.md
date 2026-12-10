@@ -20,9 +20,13 @@ module-identity implementation gap.
 
 Loader capability and Metal-surface capability are independent. A runtime that
 can load an app-local unixlib is not supported for windowed D3D9 unless it also
-provides `extescape-v1` or an exact qualified legacy surface protocol. The newly
-specified `winehq-owned-layer:<runtime-id>` target is not yet implemented or
-qualified and does not change this current support boundary.
+provides the planned upstream cross-process surface Unix-call interface
+(`R-WMB-20` / provisional `wine-surface-unixcall-v1`), a downstream retired
+`extescape-v1` patch, or an exact qualified legacy/owned-layer surface protocol.
+The `winehq-owned-layer:<runtime-id>` target and `R-WMB-20` (blocked on upstream
+Wine publishing the new Unix-call ABI after MR !11058 and DXMT PR #166 were
+closed unmerged in Nov 2026) are not yet implemented or qualified and do not
+change this current support boundary.
 
 | Area | Status | Current evidence and missing work |
 |---|---|---|
@@ -34,7 +38,7 @@ qualified and does not change this current support boundary.
 | Current upstream Wine loader capability | ⚠️ source-audited, runtime evidence open | Wine master `111e5197390aa008789b002222024229fa2b82cf` (2026-08-24) implements `MemoryWineLoadUnixLibByName` and its WoW64 translation in Wine's `NtQueryVirtualMemory` paths. Add x64/WoW64 app-local runtime evidence and record `by-name-v1` independently from WSI |
 | Cold `WineUnixlibLoader` adapter | ❌ | `src/winemetal/winemetal_bridge.cpp` still owns raw information classes and lookup policy directly. Isolate `builtin-pair-v1` / `by-name-v1` probing and remove the spec's former assumption that `__wine_load_unix_lib` is an `ntdll.dll` export |
 | Capability-based manifest schema | ❌ | `scripts/tools/package_app_local.py` still emits schema 1 with `min_wine_unixlib_feature`. Implement schema 2 `required_capabilities`, exact legacy runtime identity, observed loader capabilities, and distinct loader/WSI dispositions |
-| Stock current-Wine WSI | not started | A successful `by-name-v1` load is insufficient. R-WMB-19 now specifies an exact-qualified owned-layer adapter for unpatched WineHQ; HWND mapping, provider lifecycle, and runtime qualification remain open. See [winemetal gap](../winemetal/gap.md). |
+| Stock current-Wine WSI | not started | A successful `by-name-v1` load is insufficient. Upstream `ExtEscape` proposals (Wine MR !11058 / DXMT PR #166) were closed unmerged in Nov 2026; forward upstream support targets the planned cross-process surface Unix-call interface (`R-WMB-20`, blocked on upstream Wine ABI), and `R-WMB-19` specifies an optional exact-qualified owned-layer adapter for unpatched WineHQ. See [winemetal gap](../winemetal/gap.md). |
 | Owned-layer capability packaging | not started | R-DEPLOY-5.4/5.5 require qualified `winehq-owned-layer:<runtime-id>`, adapter evidence, and independent loader results. Extend schema, resolver, acquisition-result preservation, and positive/negative composition tests without enabling unknown builds. |
 | Provider-load / WSI-fail composition test | ⚠️ bounded wild evidence / formal case still open | The child-current STALKER Day retry records provider factory/ABI activity followed by `layer_acquisition=unavailable` at `stage=query` and clean `CHW::CreateDevice` failure before rendering (`experiments/output/app-d3d9-stkcop-bench-current-head-off-day-20260830-r1`). This is exact accepted-Sikarugir evidence of the failure shape, but the required reusable R-DEPLOY-6.9 test and explicit black-window assertion remain open. |
 | DXMT coexistence | ⚠️ namespace proved, runtime open | Deterministic tests prove dxmt9 packages/stages only the qualified pair and never targets upstream-owned basenames; no runtime test yet records upstream artifact checksums while exercising both products sequentially or in one process |

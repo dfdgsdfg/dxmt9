@@ -10,8 +10,10 @@
 #   variant  — vanilla | dxmt | vk | kegworks | patched
 #   path     — wine root directory (contains bin/wine and lib/wine/...)
 #              May start with $HOME or $REPO_ROOT (expanded at load time).
-#   metal_surface_protocol — extescape-v1 |
+#   metal_surface_protocol — wine-surface-unixcall-v1 (provisional) |
+#                            extescape-v1 (retired compatibility) |
 #                            legacy-macdrv-symbols:<matching-id> |
+#                            winehq-owned-layer:<matching-id> |
 #                            unsupported | unknown
 # Optional:
 #   version  — free-form version string (e.g. "11.7", "2.1").

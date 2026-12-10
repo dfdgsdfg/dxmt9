@@ -7,8 +7,10 @@
 # Each [[wine]] entry uses the existing schema from
 # specs/experiments/assets/wine-manifest.schema.toml plus:
 #
-#   metal_surface_protocol — one of "extescape-v1",
+#   metal_surface_protocol — one of "wine-surface-unixcall-v1" (provisional),
+#                            "extescape-v1" (retired compatibility),
 #                            "legacy-macdrv-symbols:<runtime-id>",
+#                            "winehq-owned-layer:<runtime-id>",
 #                            "unsupported", or "unknown". A runtime probe
 #                            remains mandatory.
 #
@@ -25,24 +27,26 @@
 #                     Defaults to "unknown".
 #
 # Resolution order at run time (R-WMB-15.1):
-#   extescape-v1          → QUERYESCSUPPORT must succeed before GET_SURFACE.
+#   wine-surface-unixcall-v1 → runtime surface Unix-call capability probe (provisional, R-WMB-20).
+#   extescape-v1             → retired compatibility; QUERYESCSUPPORT must succeed before GET_SURFACE.
 #   legacy-macdrv-symbols:<runtime-id> → exact pinned build only; run the
 #                                        legacy probe.
+#   winehq-owned-layer:<runtime-id>    → exact pinned unpatched WineHQ adapter only (R-WMB-19).
 #   unsupported           → reject before D3D9 WSI creation.
-#   unknown               → probe ExtEscape; do not try a generic symbol fallback.
+#   unknown               → probe active runtime protocols; do not try a generic symbol fallback.
 
 manifest_version = 1
 
-# ─── Future Wine build carrying the accepted ExtEscape change. ──────────
+# ─── Future Wine build carrying the accepted cross-process surface Unix-call ABI (R-WMB-20).
 [[wine]]
-id                     = "wine-extescape-pinned-revision"
+id                     = "wine-surface-unixcall-pinned-revision"
 source                 = "manual"
-variant                = "extescape"
+variant                = "upstream-surface-unixcall"
 version                = "<exact Wine revision>"
-path                   = "$REPO_ROOT/experiments/wine/wine-extescape-pinned-revision"
-metal_surface_protocol = "extescape-v1"
+path                   = "$REPO_ROOT/experiments/wine/wine-surface-unixcall-pinned-revision"
+metal_surface_protocol = "wine-surface-unixcall-v1"
 unixlib_loader_capabilities = ["builtin-pair-v1", "by-name-v1"]
-notes                  = "QUERYESCSUPPORT still gates use; replace with the accepted Wine commit/release before qualification."
+notes                  = "Provisional identifier until upstream Wine stabilizes the cross-process surface Unix-call ABI; runtime probe still gates use."
 
 # ─── Stock Heroic / Gcenx Wine-11.7. Cannot serve dxmt9. ─────────────────
 # Listed only so the harness can reject runs that point at it. The same
