@@ -20,7 +20,19 @@ conventions, not feature requirements; durable behavior belongs in `specs/`.
 
 ## Current Tooling Baseline
 
-- The build is Meson/Ninja with C++20 and C17.
+- The build is Meson/Ninja, currently configured with `c_std=c17` and
+  `cpp_std=c++20` in `meson.build`. **Safe C++23 (`cpp_std=c++23`) with
+  libc++ Hardening** is the adopted target baseline: both Apple Clang (libc++
+  22) and `llvm-mingw` Clang (libc++ 22) support C++23 (`std::expected`,
+  `std::ranges`, `concept`/`requires`) and `_LIBCPP_HARDENING_MODE_*`.
+- Target libc++ Hardening policy:
+  - `_LIBCPP_HARDENING_MODE_EXTENSIVE` (or `_DEBUG`) for debug and native unit
+    test builds.
+  - `_LIBCPP_HARDENING_MODE_FAST` for `debugoptimized` and release builds once
+    verified against hot-path performance baselines.
+- Do not rely on C++26-only library features that are unavailable across both
+  toolchains (such as `std::execution`, `<inplace_vector>`, or
+  `__cpp_lib_hardened_preconditions`).
 - The current baseline uses `warning_level=2`, effectively `-Wall -Wextra` on the
   native build. Warnings should be treated as real review issues even though
   `werror` is not enabled by default.
@@ -36,17 +48,59 @@ conventions, not feature requirements; durable behavior belongs in `specs/`.
 - Use spaces, not tabs. Do not introduce tabs in source files.
 - Keep line length practical. Long ABI declarations and generated-table comments
   may exceed 100 columns, but ordinary implementation code should be wrapped.
+- Separate top-level definitions with a blank line, and use braces for
+  multi-line control flow (single-line early `return` is acceptable only when
+  matching the surrounding file).
 - Headers use `#pragma once`.
 - Include order should be local project headers first, then standard/system
   headers, following the surrounding file.
+- Do not manually forward-declare internal functions from another namespace
+  inside `.cpp` or `.mm` files; declare shared internal helpers in an internal
+  header.
+- Attach `*` and `&` to the type in new C++ and Objective-C++ code
+  (`const T* ptr`, `const T& ref`).
+- Naming conventions:
+  - `PascalCase` for types, structs, classes, and `enum class` names.
+  - `camelCase` for functions, methods, and local variables.
+  - `trailing_` for non-public class data members (do not introduce new `m_`
+    prefixes).
+  - `kPascalCase` for `constexpr` constants.
+  - `ALL_CAPS` for C preprocessor macros only.
+- Null literals by language: `nullptr` for C++ pointers, `nil` for Objective-C
+  objects, `NULL` in C17 only, and `NULL_OBJECT_HANDLE` (or explicit `0u`) for
+  `obj_handle_t`.
 - Prefer `namespace dxmt9::area { ... }` and anonymous namespaces for file-local
   helpers. Keep closing namespace comments.
-- Prefer `constexpr`, `std::array`, `std::span`, `std::byte`, and explicit fixed
-  width aliases (`u8`, `u32`, `u64`, `i32`, `f32`) where the surrounding dxmt9
-  code already uses them.
+- Fixed-width integer types by layer:
+  - C ABI and wire structs (`include/dxmt9/*.h`, `src/winemetal/*.h`): use
+    `<stdint.h>` types (`uint32_t`, `uint64_t`, `int32_t`).
+  - Win32 / COM signatures: keep `HRESULT`, `DWORD`, `UINT`, `BOOL` at the COM
+    surface only and convert to fixed-width types on entry.
+  - Internal C++ / Objective-C++: prefer `constexpr`, `std::array`, `std::span`,
+    `std::byte`, and use either `std::uint32_t`/`std::uint64_t` or the module's
+    existing `u8`/`u32`/`u64`/`i32`/`f32` aliases consistently within a file
+    and function (never mix multiple spellings inside one function).
 - Comments should explain non-obvious invariants, ABI constraints, Wine quirks,
   TLA+ bindings, or Metal lifetime rules. Do not add comments that restate the
   code.
+
+## C17 And C ABI Headers
+
+Applies to `.c` sources and dual-language `.h` headers (`include/dxmt9/*.h`,
+`src/winemetal/*.h`):
+
+- Strict C17 portability: use `(void)` for zero-argument prototypes (never
+  empty `()`); do not introduce C23 or Clang-only extensions (such as
+  `enum Foo : uint64_t`) in new C17 headers without guarding for C++.
+- Header hygiene: use `#pragma once` (never reserved leading-underscore include
+  guards such as `_FOO_H`). Any header included from a `.c` file must use the
+  `.h` extension (not `.hpp`) and guard `extern "C"` with `#ifdef __cplusplus`.
+- Macro hygiene: parenthesize every macro parameter and wrap multi-statement
+  macros in `do { ... } while (0)`. Prefer `static inline` functions over
+  function-like macros.
+- Alignment and strict aliasing: never cast an unaligned `uint8_t[]` buffer
+  directly to a wider struct or union pointer; declare the aligned type or use
+  `memcpy`.
 
 ## Moving Code Between Translation Units
 
@@ -80,6 +134,44 @@ loop while moving code, not as a final check.
 
 ## C++ Design Shape
 
+Use a three-tier Safe C++23 profile so zero-cost safety matches the latency and
+ABI constraints of each layer:
+
+| Tier | Scope | Allowed & Preferred Idioms |
+|---|---|---|
+| **Tier 1 — ABI / Wire / Hot DOD** | `include/dxmt9/*.h`, `src/d3d9/d3d9_pe_device*`, `src/dxmt9/dxmt9_direct_metal_draw.mm`, queues/rings | POD / flat arrays, `std::array`, `std::span`, explicit tag enums, no exceptions, no per-draw heap allocation, simple indexed/span loops (avoid `std::ranges` view pipelines and wide `std::variant` dispatch in hot draw/encode loops). |
+| **Tier 2 — Domain / Shader IR / Core / Validation** | `src/dxmt9/dxmt9_shader_*`, `src/d3d9/core_*`, validators, state transitions, diagnostics | Rust-inspired zero-cost Safe C++23: `const` by default, non-owning `std::span` / `std::string_view`, owned `std::unique_ptr` + `std::move`, `std::optional`, `std::expected<T, E>` (preferred over exceptions once `cpp_std=c++23` is enabled), `std::variant` + `std::visit` (`Overloaded`) for closed sum types outside wire/hot loops, `concept` / `requires` for template contracts, and shallow `std::ranges` / `std::views` pipelines in cold/IR/test paths. |
+| **Tier 3 — Concurrency & TLA+-Verified Pipelines** | `specs/verification/tla/` models and their bound rings, queues, waterlines, and presenter | Preserve direct 1:1 correspondence between TLA+ models and lock-free rings, sequence-ID waterlines, and presenter boundaries; do not replace them with generic async frameworks or `std::execution`. |
+
+### Algebraic Data Types (ADTs)
+
+- **Make illegal states unrepresentable:** model mutually exclusive states,
+  outcomes, and phase transitions as **product types** (invariant-preserving
+  structs and strong newtypes such as handles, slots, and sequence IDs) and
+  **sum types** (`std::variant`, `std::optional`, `std::expected`, closed
+  `enum class`) rather than loosely coupled booleans, nullable pointers, or
+  sentinel numbers.
+- **Prefer sum types over inheritance for closed sets:** in Tier 2 code (shader
+  IR, state-block/commit transitions, validation outcomes, resource/present
+  lifecycle states), prefer `std::variant<StateA, StateB, ...>` with named tag
+  structs (for example `struct Idle {};`) over virtual class hierarchies or
+  `std::monostate`.
+- **Enforce exhaustiveness at compile time:** dispatch `std::variant` with
+  `std::visit(Overloaded{...}, v)` without catch-all `[](const auto&)` arms
+  whenever every alternative must be handled; omit `default:` in closed
+  `enum class` `switch` statements so `-Wswitch` flags unhandled enumerators.
+- **Keep ADTs zero-cost and cache-friendly:**
+  - Keep `std::variant` alternatives small and `nothrow`-movable/constructible
+    so `valueless_by_exception` cannot occur in practice; in Tier 2, heap-box
+    rare oversized cold alternatives (`std::unique_ptr`) rather than inflating
+    every value's size.
+  - Across Tier 1 C ABI / wire records and ultra-hot DOD loops, preserve the
+    same closed-sum discipline using POD tagged layouts (`enum class` tag +
+    compact payload or SoA side tables) instead of non-POD `std::variant` or
+    wide indirect `std::visit` dispatch.
+
+General C++ rules:
+
 - Preserve data-oriented hot paths. Draw/state/bridge/queue changes should use
   flat records, spans, views, fixed arrays, bitsets, handles, and arenas where
   practical.
@@ -96,6 +188,15 @@ loop while moving code, not as a final check.
 - Prefer pure value transforms for shader, state, descriptor, format, barrier,
   and retention decisions. They should be unit-testable without Wine, Metal, or
   GPU timing.
+- **Error handling and type safety:**
+  - Do not introduce new `throw` sites; never allow C++ exceptions to cross
+    `extern "C"` or COM boundaries. Map fallible internal results
+    (`std::expected`, `std::optional`, `bool`) to `HRESULT` at the COM/C ABI
+    edge.
+  - Mark `operator bool()` and single-argument converting constructors `explicit`
+    (and `noexcept` where applicable) in new or modified types.
+  - Prefer `enum class`, `constexpr`, `static_cast`, and `std::bit_cast` over
+    C-style casts and `#define` constants.
 
 ## Wine / PE / Unix Boundary
 
@@ -160,6 +261,25 @@ type contracts, so the question of cost never reaches the call site.
   It must not read PE `DeviceState`.
 - Resource lifetime is sequence-ID based. Do not free or recycle underlying Metal
   resources before the queue completion waterline reaches their last use.
+- **Explicit MRC policy:** `.mm` targets compile without `-fobjc-arc` (MRC). Do
+  not mix raw `(void*)` casts with ARC `(__bridge ...)` annotations in the same
+  file or expression, and do not add unused ARC helper macros; centralize
+  `WMT::` ↔ ObjC handle bridging in `src/dxmt9/dxmt9_metal_direct.hpp`.
+- **RAII over raw `void*`:** do not add raw `void*` members owning retained
+  Objective-C objects with manual destructor `release` calls; wrap ownership in
+  `WMT::Reference` or a small typed RAII holder.
+- **Thin ObjC++ surface:** avoid defining Objective-C classes
+  (`@interface`/`@implementation`) in the runtime; keep pure logic in C++
+  translation units.
+- **`@autoreleasepool` and `@available`:** scope ObjC object creation,
+  enumeration, and entry boundaries in `@autoreleasepool`; guard macOS 26 /
+  Metal 4 APIs with `@available(macOS 26.0, *)`.
+- **Thread-safe lazy initialization:** use C++ function-local `static const`
+  (magic statics) for one-time environment/flag reads, never non-atomic global
+  `bool` init flags.
+- **Explicit framework `#import`:** `.mm` files that directly call Metal,
+  Foundation, or QuartzCore APIs should `#import` the required framework headers
+  directly instead of relying on transitive includes.
 
 ## Meson And Build Files
 
@@ -203,6 +323,16 @@ type contracts, so the question of cost never reaches the call site.
 Before finishing a code change, check:
 
 - Does the change preserve PE/unix/Metal ownership boundaries?
+- Does the code respect its C17 / Safe C++23 tier (no exceptions crossing COM/C
+  ABI, no `std::ranges` or wide `std::variant` dispatch in Tier 1 hot loops)?
+- Are mutually exclusive states and outcomes modeled as ADTs (sum types with
+  exhaustive `std::visit` / `-Wswitch` and strong value types) rather than
+  loosely coupled booleans or sentinel values?
+- Are conversions explicit (`explicit operator bool()`, single-arg ctors),
+  tabs absent, and shared internal helpers declared in headers rather than
+  ad-hoc forward declarations?
+- For ObjC++ changes, are MRC casts consistent, retained ObjC handles wrapped in
+  RAII, and lazy env reads thread-safe?
 - Did hot-path data stay flat, owned, and bounded?
 - Are borrowed spans consumed immediately or copied into owned storage?
 - Are sequence IDs, frame tokens, retained handles, and deferred destruction still
