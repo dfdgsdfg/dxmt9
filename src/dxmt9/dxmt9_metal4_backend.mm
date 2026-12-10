@@ -1,0 +1,404 @@
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#import <QuartzCore/CAMetalLayer.h>
+#import <dispatch/dispatch.h>
+
+#include "dxmt9_metal4_backend.hpp"
+#include "dxmt9_metal_direct.hpp"
+#include "dxmt9_perf_counters.hpp"
+#include "util/log/log.hpp"
+
+#include <algorithm>
+#include <cstdlib>
+#include <cstring>
+
+namespace dxmt9::metal4 {
+
+bool metal4Requested() noexcept {
+  const char* value = std::getenv("DXMT9_METAL4");
+  return value && value[0] != '\0' && std::strcmp(value, "0") != 0;
+}
+
+bool metal4SupportedOnDevice(WMT::Device device) noexcept {
+  if (!device) {
+    return false;
+  }
+  if (@available(macOS 26.0, *)) {
+    @autoreleasepool {
+      id<MTLDevice> mtlDev = metal_direct::mtlDevice(device);
+      return mtlDev && [mtlDev supportsFamily:MTLGPUFamilyMetal4] != NO;
+    }
+  }
+  return false;
+}
+
+namespace {
+
+struct CommitFeedbackState {
+  std::atomic<std::uint64_t>* completedSeq = nullptr;
+  std::mutex* completionMutex = nullptr;
+  std::condition_variable* completionCv = nullptr;
+  std::uint64_t seq = 0;
+  Metal4Context::CommitCompletionFn onComplete;
+};
+
+}  // namespace
+
+std::unique_ptr<Metal4Context> Metal4Context::create(
+    WMT::Device device,
+    ResidencySetTracker* residencySet) noexcept {
+  if (!metal4SupportedOnDevice(device)) {
+    return nullptr;
+  }
+  if (@available(macOS 26.0, *)) {
+    @autoreleasepool {
+      id<MTLDevice> mtlDev = metal_direct::mtlDevice(device);
+      if (!mtlDev) {
+        return nullptr;
+      }
+      auto ctx = std::unique_ptr<Metal4Context>(new Metal4Context());
+      ctx->device_ = (void*)[mtlDev retain];
+      ctx->residencySet_ = residencySet;
+
+      MTL4CommandQueueDescriptor* qDesc = [[MTL4CommandQueueDescriptor alloc] init];
+      qDesc.label = @"dxmt9.metal4.queue";
+      // Leave feedbackQueue nil so Metal manages its internal serial feedback
+      // queue lifetime cleanly.
+      NSError* err = nil;
+      id<MTL4CommandQueue> q = [mtlDev newMTL4CommandQueueWithDescriptor:qDesc error:&err];
+      [qDesc release];
+      if (!q) {
+        util::logf(util::LogLevel::Warn, "dxmt9-metal4",
+                   "Failed to create MTL4CommandQueue: %s",
+                   err ? err.localizedDescription.UTF8String : "unknown");
+        return nullptr;
+      }
+      ctx->queue_ = (void*)q;
+
+      id<MTLSharedEvent> compEvent = [mtlDev newSharedEvent];
+      if (!compEvent) {
+        return nullptr;
+      }
+      compEvent.label = @"dxmt9.metal4.completion";
+      compEvent.signaledValue = 0;
+      ctx->completionEvent_ = (void*)compEvent;
+
+      MTL4ArgumentTableDescriptor* tDesc = [[MTL4ArgumentTableDescriptor alloc] init];
+      tDesc.maxBufferBindCount = 31;
+      tDesc.maxTextureBindCount = 32;
+      tDesc.maxSamplerStateBindCount = 16;
+      tDesc.initializeBindings = YES;
+      tDesc.label = @"dxmt9.metal4.vsTable";
+      id<MTL4ArgumentTable> vsTable = [mtlDev newArgumentTableWithDescriptor:tDesc error:&err];
+      tDesc.label = @"dxmt9.metal4.fsTable";
+      id<MTL4ArgumentTable> fsTable = [mtlDev newArgumentTableWithDescriptor:tDesc error:&err];
+      [tDesc release];
+      if (!vsTable || !fsTable) {
+        if (vsTable) [vsTable release];
+        if (fsTable) [fsTable release];
+        return nullptr;
+      }
+      ctx->vsTable_ = (void*)vsTable;
+      ctx->fsTable_ = (void*)fsTable;
+
+      constexpr std::size_t kInitialAllocators = 4u;
+      ctx->ringPolicy_.init(kInitialAllocators, 16u);
+      ctx->allocators_.reserve(16u);
+      for (std::size_t i = 0; i < kInitialAllocators; ++i) {
+        id<MTL4CommandAllocator> alloc = [mtlDev newCommandAllocator];
+        id<MTL4CommandBuffer> cb = [mtlDev newCommandBuffer];
+        if (!alloc || !cb) {
+          if (alloc) [alloc release];
+          if (cb) [cb release];
+          return nullptr;
+        }
+        ctx->allocators_.push_back({(void*)alloc, (void*)cb});
+      }
+
+      if (residencySet) {
+        residencySet->attachToMetal4Queue(ctx->queue_);
+      }
+      return ctx;
+    }
+  }
+  return nullptr;
+}
+
+Metal4Context::~Metal4Context() {
+  waitUntilIdle();
+  if (@available(macOS 26.0, *)) {
+    @autoreleasepool {
+      if (residencySet_ && queue_) {
+        residencySet_->detachFromMetal4Queue(queue_);
+      }
+      if (queue_) {
+        id<MTL4CommandQueue> q = (__bridge id<MTL4CommandQueue>)queue_;
+        std::lock_guard lock(layerMutex_);
+        for (const auto& entry : attachedLayers_) {
+          if (entry.second) {
+            id<MTLResidencySet> layerSet = (__bridge id<MTLResidencySet>)entry.second;
+            [q removeResidencySet:layerSet];
+            [layerSet release];
+          }
+        }
+        attachedLayers_.clear();
+      }
+      for (const auto& slot : allocators_) {
+        if (slot.commandBuffer) {
+          [(__bridge id<MTL4CommandBuffer>)slot.commandBuffer release];
+        }
+        if (slot.allocator) {
+          [(__bridge id<MTL4CommandAllocator>)slot.allocator release];
+        }
+      }
+      allocators_.clear();
+      if (vsTable_) {
+        [(__bridge id<MTL4ArgumentTable>)vsTable_ release];
+        vsTable_ = nullptr;
+      }
+      if (fsTable_) {
+        [(__bridge id<MTL4ArgumentTable>)fsTable_ release];
+        fsTable_ = nullptr;
+      }
+      if (completionEvent_) {
+        [(__bridge id<MTLSharedEvent>)completionEvent_ release];
+        completionEvent_ = nullptr;
+      }
+      if (queue_) {
+        [(__bridge id<MTL4CommandQueue>)queue_ release];
+        queue_ = nullptr;
+      }
+      if (device_) {
+        [(__bridge id<MTLDevice>)device_ release];
+        device_ = nullptr;
+      }
+    }
+  }
+}
+
+void Metal4Context::ensureLayerResidencyAttached(obj_handle_t caMetalLayer) noexcept {
+  if (!caMetalLayer || !queue_) {
+    return;
+  }
+  if (@available(macOS 26.0, *)) {
+    @autoreleasepool {
+      CAMetalLayer* layer = (__bridge CAMetalLayer*)(void*)caMetalLayer;
+      if (![layer respondsToSelector:@selector(residencySet)]) {
+        return;
+      }
+      id<MTLResidencySet> layerSet = [layer residencySet];
+      if (!layerSet) {
+        return;
+      }
+      std::lock_guard lock(layerMutex_);
+      for (const auto& entry : attachedLayers_) {
+        if (entry.first == (void*)layer && entry.second == (__bridge void*)layerSet) {
+          return;
+        }
+      }
+      id<MTL4CommandQueue> q = (__bridge id<MTL4CommandQueue>)queue_;
+      [q addResidencySet:layerSet];
+      attachedLayers_.push_back({(void*)layer, (void*)[layerSet retain]});
+    }
+  }
+}
+
+Metal4ActiveRecording Metal4Context::beginCommandBuffer() noexcept {
+  if (!queue_) {
+    return {};
+  }
+  if (@available(macOS 26.0, *)) {
+    @autoreleasepool {
+      for (;;) {
+        std::optional<std::size_t> acquired;
+        std::uint64_t waitTarget = 0;
+        bool needsReset = false;
+        bool grew = false;
+        void* allocPtr = nullptr;
+        void* cbPtr = nullptr;
+        {
+          std::lock_guard lock(allocMutex_);
+          const std::uint64_t done = queryCompletedSeq();
+          acquired = ringPolicy_.tryAcquire(done, needsReset, grew);
+          if (acquired) {
+            if (grew) {
+              id<MTLDevice> dev = (__bridge id<MTLDevice>)device_;
+              id<MTL4CommandAllocator> alloc = [dev newCommandAllocator];
+              id<MTL4CommandBuffer> cb = [dev newCommandBuffer];
+              if (!alloc || !cb) {
+                if (alloc) [alloc release];
+                if (cb) [cb release];
+                ringPolicy_.abortRecording(*acquired);
+                return {};
+              }
+              allocators_.push_back({(void*)alloc, (void*)cb});
+            }
+            allocPtr = allocators_[*acquired].allocator;
+            cbPtr = allocators_[*acquired].commandBuffer;
+          } else {
+            waitTarget = ringPolicy_.oldestInFlightSeq();
+          }
+        }
+        if (!acquired) {
+          waitForSeq(waitTarget);
+          continue;
+        }
+        id<MTL4CommandAllocator> alloc = (__bridge id<MTL4CommandAllocator>)allocPtr;
+        id<MTL4CommandBuffer> cb = (__bridge id<MTL4CommandBuffer>)cbPtr;
+        if (needsReset) {
+          [alloc reset];
+        }
+        [cb beginCommandBufferWithAllocator:alloc];
+        perf::countCommandBuffer();
+        return Metal4ActiveRecording{cbPtr, *acquired, vsTable_, fsTable_};
+      }
+    }
+  }
+  return {};
+}
+
+void Metal4Context::abortCommandBuffer(Metal4ActiveRecording& rec) noexcept {
+  if (!rec.valid()) {
+    return;
+  }
+  if (@available(macOS 26.0, *)) {
+    @autoreleasepool {
+      id<MTL4CommandBuffer> cb = (__bridge id<MTL4CommandBuffer>)rec.commandBuffer;
+      [cb endCommandBuffer];
+    }
+  }
+  {
+    std::lock_guard lock(allocMutex_);
+    ringPolicy_.abortRecording(rec.allocatorSlot);
+  }
+  rec = {};
+}
+
+std::uint64_t Metal4Context::commitCommandBuffer(
+    Metal4ActiveRecording& rec,
+    obj_handle_t waitEvent,
+    std::uint64_t waitValue,
+    obj_handle_t initEvent,
+    std::uint64_t initValue,
+    obj_handle_t signalEvent,
+    std::uint64_t signalValue,
+    obj_handle_t drawable,
+    double minPresentDuration,
+    CommitCompletionFn onComplete) noexcept {
+  if (!rec.valid() || !queue_) {
+    return 0;
+  }
+  if (@available(macOS 26.0, *)) {
+    @autoreleasepool {
+      id<MTL4CommandQueue> q = (__bridge id<MTL4CommandQueue>)queue_;
+      id<MTL4CommandBuffer> cb = (__bridge id<MTL4CommandBuffer>)rec.commandBuffer;
+      id<MTLSharedEvent> compEvent = (__bridge id<MTLSharedEvent>)completionEvent_;
+      const std::size_t slot = rec.allocatorSlot;
+
+      [cb endCommandBuffer];
+
+      if (initEvent && initValue) {
+        [q waitForEvent:metal_direct::mtlEvent(initEvent) value:initValue];
+      }
+      if (waitEvent && waitValue) {
+        [q waitForEvent:metal_direct::mtlEvent(waitEvent) value:waitValue];
+      }
+      id<CAMetalDrawable> mtlDrawable =
+          drawable ? metal_direct::mtlDrawable(WMT::MetalDrawable{drawable}) : nil;
+      if (mtlDrawable) {
+        [q waitForDrawable:mtlDrawable];
+      }
+
+      const std::uint64_t seq = submittedSeq_.fetch_add(1u, std::memory_order_acq_rel) + 1u;
+      auto* state = new CommitFeedbackState{
+          &completedSeq_,
+          &completionMutex_,
+          &completionCv_,
+          seq,
+          std::move(onComplete),
+      };
+
+      MTL4CommitOptions* opts = [[MTL4CommitOptions alloc] init];
+      [opts addFeedbackHandler:^(id<MTL4CommitFeedback> feedback) {
+        NSError* fbErr = feedback.error;
+        const bool ok = (fbErr == nil);
+        if (!ok) {
+          util::logf(util::LogLevel::Error, "dxmt9-metal4",
+                     "commit seq=%llu feedback error: domain=%s code=%ld %s",
+                     static_cast<unsigned long long>(state->seq),
+                     fbErr.domain ? fbErr.domain.UTF8String : "nil",
+                     static_cast<long>(fbErr.code),
+                     fbErr.localizedDescription ? fbErr.localizedDescription.UTF8String : "unknown");
+        }
+        const double gpuStart = feedback.GPUStartTime;
+        const double gpuEnd = feedback.GPUEndTime;
+        {
+          std::lock_guard lock(*state->completionMutex);
+          std::uint64_t cur = state->completedSeq->load(std::memory_order_acquire);
+          while (state->seq > cur &&
+                 !state->completedSeq->compare_exchange_weak(
+                     cur, state->seq, std::memory_order_acq_rel, std::memory_order_acquire)) {
+          }
+        }
+        state->completionCv->notify_all();
+        if (state->onComplete) {
+          state->onComplete(ok, gpuStart, gpuEnd);
+        }
+        delete state;
+      }];
+
+      [q commit:&cb count:1 options:opts];
+      [opts release];
+
+      if (mtlDrawable) {
+        [q signalDrawable:mtlDrawable];
+        if (minPresentDuration > 0.0) {
+          [mtlDrawable presentAfterMinimumDuration:minPresentDuration];
+        } else {
+          [mtlDrawable present];
+        }
+      }
+      if (signalEvent && signalValue) {
+        [q signalEvent:metal_direct::mtlEvent(signalEvent) value:signalValue];
+      }
+      [q signalEvent:compEvent value:seq];
+
+      {
+        std::lock_guard lock(allocMutex_);
+        ringPolicy_.markSubmitted(slot, seq);
+      }
+      rec = {};
+      return seq;
+    }
+  }
+  rec = {};
+  return 0;
+}
+
+std::uint64_t Metal4Context::queryCompletedSeq() const noexcept {
+  std::uint64_t seq = completedSeq_.load(std::memory_order_acquire);
+  if (completionEvent_) {
+    if (@available(macOS 26.0, *)) {
+      const std::uint64_t gpuVal = [(__bridge id<MTLSharedEvent>)completionEvent_ signaledValue];
+      seq = std::max(seq, gpuVal);
+    }
+  }
+  return seq;
+}
+
+bool Metal4Context::waitForSeq(std::uint64_t targetSeq) noexcept {
+  if (targetSeq == 0 || queryCompletedSeq() >= targetSeq) {
+    return true;
+  }
+  std::unique_lock lock(completionMutex_);
+  completionCv_.wait(lock, [this, targetSeq] {
+    return queryCompletedSeq() >= targetSeq;
+  });
+  return true;
+}
+
+void Metal4Context::waitUntilIdle() noexcept {
+  waitForSeq(submittedSeq_.load(std::memory_order_acquire));
+}
+
+}  // namespace dxmt9::metal4

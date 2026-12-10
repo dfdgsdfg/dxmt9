@@ -47,12 +47,10 @@ cost_class = "compile-time-test-only"
 release_default = "not-linked"
 requirements = ["R-TEST-0.8", "R-TEST-0.10", "R-TEST-0.11", "R-TEST-14.20"]
 meson_targets = [
-  "dxmt9-metal-encoder-recorder-spec",
   "dxmt9-encode-draw-recorder-spec",
   "dxmt9-render-pass-actions-spec",
 ]
 evidence = [
-  "tests/native/backend/metal_encoder_recorder_spec.cpp",
   "tests/native/backend/encode_draw_recorder_spec.cpp",
 ]
 next = ["Add non-indexed drawPrimitives and direct bound-index encode coverage."]

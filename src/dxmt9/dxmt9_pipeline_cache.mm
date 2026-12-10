@@ -10,7 +10,6 @@
 #include "dxmt9_metal_async_compile.hpp"
 #include "dxmt9_metal_direct.hpp"
 #include "dxmt9_metal_labels.hpp"
-#include "../winemetal/unix/winemetal_sampling_lineage.hpp"
 #include "dxmt9_perf_counters.hpp"
 #include "dxmt9_pso_cache_diagnostics.hpp"
 #include "dxmt9_resource_pool.hpp"
@@ -917,9 +916,7 @@ WMT::Reference<WMT::DepthStencilState> Cache::depthStencilStateFor(WMT::Device& 
     applyFace(info.front_stencil, key.front);
     applyFace(info.back_stencil, key.back.enabled ? key.back : key.front);
   }
-  auto state = dxmt9::diagnostics::metalSamplingLineageEnabled()
-      ? device.newDepthStencilState(info)
-      : metal_direct::newDepthStencilStateDirect(device, info);
+  auto state = metal_direct::newDepthStencilStateDirect(device, info);
   auto [it, inserted] = depth.emplace(key, state);
   (void)inserted;
   return it->second;
@@ -942,9 +939,7 @@ Cache::samplerStateFor(WMT::Reference<WMT::Device> device,
   auto info = dxmt9::encoders::makeSamplerInfo(states, lodMinClamp);
   info.support_argument_buffers = supportArgumentBuffers;
   DXMT_ASSERT(device && "samplerStateFor called with stale/null Metal device handle");
-  auto state = dxmt9::diagnostics::metalSamplingLineageEnabled()
-      ? device.newSamplerState(info)
-      : metal_direct::newSamplerStateDirect(device, info);
+  auto state = metal_direct::newSamplerStateDirect(device, info);
   sampler.emplace(std::move(key), state);
   return state;
 }

@@ -76,16 +76,6 @@ enum WMTStringEncoding : uint64_t {
   WMTUTF32LittleEndianStringEncoding = 0x9c000100
 };
 
-WINEMETAL_API obj_handle_t MTLDevice_name(obj_handle_t device);
-
-WINEMETAL_API obj_handle_t MTLDevice_newCommandQueue(obj_handle_t device, uint64_t maxCommandBufferCount);
-
-WINEMETAL_API obj_handle_t MTLCommandQueue_commandBuffer(obj_handle_t queue);
-
-WINEMETAL_API void MTLCommandBuffer_commit(obj_handle_t cmdbuf);
-
-WINEMETAL_API void MTLCommandBuffer_waitUntilCompleted(obj_handle_t cmdbuf);
-
 enum WMTCommandBufferStatus : uint64_t {
   WMTCommandBufferStatusNotEnqueued = 0,
   WMTCommandBufferStatusEnqueued = 1,
@@ -94,8 +84,6 @@ enum WMTCommandBufferStatus : uint64_t {
   WMTCommandBufferStatusCompleted = 4,
   WMTCommandBufferStatusError = 5,
 };
-
-WINEMETAL_API enum WMTCommandBufferStatus MTLCommandBuffer_status(obj_handle_t cmdbuf);
 
 enum WMTResourceOptions : uint64_t {
   WMTResourceCPUCacheModeDefaultCache = 0,
@@ -218,8 +206,6 @@ STATIC_ASSERT(sizeof(WMTBufferInfo) == 32);
 
 typedef void (*WMTBufferDeallocator)(void *pointer, uint64_t length, void *context);
 
-WINEMETAL_API obj_handle_t MTLDevice_newBuffer(obj_handle_t device, struct WMTBufferInfo *info);
-
 enum WMTSamplerBorderColor : uint8_t {
   WMTSamplerBorderColorTransparentBlack = 0,
   WMTSamplerBorderColorOpaqueBlack = 1,
@@ -277,8 +263,6 @@ struct WMTSamplerInfo {
 
 STATIC_ASSERT(sizeof(WMTSamplerInfo) == 32);
 
-WINEMETAL_API obj_handle_t MTLDevice_newSamplerState(obj_handle_t device, struct WMTSamplerInfo *info);
-
 enum WMTStencilOperation : uint8_t {
   WMTStencilOperationKeep = 0,
   WMTStencilOperationZero = 1,
@@ -306,8 +290,6 @@ struct WMTDepthStencilInfo {
   struct WMTStencilInfo front_stencil;
   struct WMTStencilInfo back_stencil;
 };
-
-WINEMETAL_API obj_handle_t MTLDevice_newDepthStencilState(obj_handle_t device, const struct WMTDepthStencilInfo *info);
 
 enum WMTPixelFormat : uint32_t {
   WMTPixelFormatInvalid = 0,
@@ -526,8 +508,6 @@ struct WMTTextureInfo {
   uint64_t gpu_resource_id; // out
 };
 
-WINEMETAL_API obj_handle_t MTLDevice_newTexture(obj_handle_t device, struct WMTTextureInfo *info);
-
 enum WMTAttributeFormat : uint32_t {
   WMTAttributeFormatInvalid = 0,
   WMTAttributeFormatUChar2 = 1,
@@ -584,10 +564,6 @@ enum WMTAttributeFormat : uint32_t {
   WMTAttributeFormatFloatRG11B10 = 54,
   WMTAttributeFormatFloatRGB9E5 = 55,
 };
-
-WINEMETAL_API obj_handle_t MTLLibrary_newFunction(obj_handle_t library, const char *name);
-
-WINEMETAL_API obj_handle_t MTLCommandBuffer_blitCommandEncoder(obj_handle_t cmdbuf);
 
 enum WMTLoadAction {
   WMTLoadActionDontCare = 0,
@@ -684,15 +660,6 @@ struct WMTRenderPassInfo {
   uint32_t render_target_width;
   obj_handle_t visibility_buffer;
 };
-
-WINEMETAL_API void MTLRenderCommandEncoder_setColorStoreAction(
-    obj_handle_t encoder, enum WMTStoreAction action, uint32_t color_attachment_index);
-WINEMETAL_API void MTLRenderCommandEncoder_setDepthStoreAction(
-    obj_handle_t encoder, enum WMTStoreAction action);
-WINEMETAL_API void MTLRenderCommandEncoder_setStencilStoreAction(
-    obj_handle_t encoder, enum WMTStoreAction action);
-
-WINEMETAL_API void MTLCommandEncoder_endEncoding(obj_handle_t encoder);
 
 enum WMTTessellationPartitionMode : uint8_t {
   WMTTessellationPartitionModePow2 = 0,
@@ -822,9 +789,6 @@ struct WMTRenderPipelineInfo {
   uint8_t padding[6];
 };
 
-WINEMETAL_API obj_handle_t
-MTLDevice_newRenderPipelineState(obj_handle_t device, const struct WMTRenderPipelineInfo *info, obj_handle_t *err_out);
-
 struct WMTSize {
   uint64_t width;
   uint64_t height;
@@ -952,8 +916,6 @@ struct wmtcmd_blit_resolvecounters {
   obj_handle_t dst_buffer;
   uint64_t dst_offset;
 };
-
-WINEMETAL_API void MTLBlitCommandEncoder_encodeCommands(obj_handle_t encoder, const struct wmtcmd_base *cmd_head);
 
 enum WMTResourceUsage {
   WMTResourceUsageRead = 1,
@@ -1405,14 +1367,6 @@ struct wmtcmd_render_setstencilref {
   uint8_t stencil_ref;
 };
 
-WINEMETAL_API void MTLRenderCommandEncoder_encodeCommands(obj_handle_t encoder, const struct wmtcmd_base *cmd_head);
-
-WINEMETAL_API uint64_t MTLTexture_mipmapLevelCount(obj_handle_t texture);
-WINEMETAL_API void MTLTexture_replaceRegion(
-    obj_handle_t texture, struct WMTOrigin origin, struct WMTSize size, uint64_t level, uint64_t slice,
-    struct WMTMemoryPointer data, uint64_t bytes_per_row, uint64_t bytes_per_image
-);
-
 enum WMTGPUFamily {
   WMTGPUFamilyApple1 = 1001,
   WMTGPUFamilyApple2 = 1002,
@@ -1433,9 +1387,6 @@ enum WMTGPUFamily {
   WMTGPUFamilyMetal3 = 5001,
 };
 
-WINEMETAL_API obj_handle_t MTLDevice_newLibraryFromSource(obj_handle_t device, const char *source,
-                                                          obj_handle_t *err_out);
-
 enum WMTCaptureDestination : uint8_t {
   WMTCaptureDestinationDeveloperTools = 1,
   WMTCaptureDestinationGPUTraceDocument = 2,
@@ -1446,16 +1397,6 @@ struct WMTCaptureInfo {
   struct WMTConstMemoryPointer output_url;
   enum WMTCaptureDestination destination;
 };
-
-WINEMETAL_API obj_handle_t NSString_string(const char *data, enum WMTStringEncoding encoding);
-
-WINEMETAL_API obj_handle_t NSString_alloc_init(const char *data, enum WMTStringEncoding encoding);
-
-WINEMETAL_API obj_handle_t DeveloperHUDProperties_instance();
-
-WINEMETAL_API bool DeveloperHUDProperties_addLabel(obj_handle_t obj, obj_handle_t label, obj_handle_t after);
-
-WINEMETAL_API void DeveloperHUDProperties_updateLabel(obj_handle_t obj, obj_handle_t label, obj_handle_t value);
 
 struct WMTLayerProps {
   obj_handle_t device;
@@ -1468,21 +1409,12 @@ struct WMTLayerProps {
   enum WMTPixelFormat pixel_format;
 };
 
-WINEMETAL_API void MetalLayer_setProps(obj_handle_t layer, const struct WMTLayerProps *props);
-
-WINEMETAL_API void MetalLayer_setMaximumDrawableCount(obj_handle_t layer, uint32_t count);
-
 WINEMETAL_API obj_handle_t CreateMetalViewFromHWND(intptr_t hwnd, obj_handle_t device, obj_handle_t *layer);
-
-WINEMETAL_API obj_handle_t CreateMetalViewFromCocoaView(obj_handle_t cocoa_view, obj_handle_t device,
-                                                        obj_handle_t *layer);
 
 WINEMETAL_API void ReleaseMetalView(obj_handle_t view);
 
 // M6 — counter-sampling capability discovery. Mirrors Apple's
-// MTLCounterSamplingPoint. supportsCounterSampling(point) returns true if
-// the device can sample GPU counters at the given pipeline boundary,
-// which gates the Metal-backed perf-counter integrations.
+// MTLCounterSamplingPoint.
 enum WMTCounterSamplingPoint : uint64_t {
   WMTCounterSamplingPointAtStageBoundary = 0,
   WMTCounterSamplingPointAtDrawBoundary = 1,
@@ -1490,8 +1422,6 @@ enum WMTCounterSamplingPoint : uint64_t {
   WMTCounterSamplingPointAtDispatchBoundary = 3,
   WMTCounterSamplingPointAtTileDispatchBoundary = 4,
 };
-
-WINEMETAL_API bool MTLDevice_supportsCounterSampling(obj_handle_t device, enum WMTCounterSamplingPoint point);
 
 enum WMTDataType : uint16_t {
   WMTDataTypeNone = 0,
@@ -1575,9 +1505,6 @@ enum WMTMetalVersion : uint32_t {
   WMTMetalVersionMax = WMTMetal320,
 };
 
-WINEMETAL_API obj_handle_t
-MTLCounterSampleBuffer_newTimestampBuffer(obj_handle_t device, uint32_t sample_count, bool shared);
-
 enum WMTCommandBufferProperty : uint32_t {
   WMTCommandBufferPropertyKernelStartTime,
   WMTCommandBufferPropertyKernelEndTime,
@@ -1647,33 +1574,6 @@ enum WMTArgumentBuffersTier : uint32_t {
   WMTArgumentBuffersTier1 = 0,
   WMTArgumentBuffersTier2 = 1,
 };
-
-enum WMTArgumentEncoderArgumentType : uint32_t {
-  WMTArgumentTypeBuffer  = 0,
-  WMTArgumentTypeTexture = 1,
-  WMTArgumentTypeSampler = 2,
-};
-
-struct WMTArgumentDescriptor {
-  enum WMTArgumentEncoderArgumentType argumentType;
-  uint32_t                            index;
-  uint32_t                            arrayLength;
-  uint32_t                            access;                 // 0=ReadOnly, 1=ReadWrite, 2=WriteOnly
-  uint32_t                            textureType;            // for textures only
-  uint32_t                            constantBlockAlignment; // for buffers only
-};
-
-WINEMETAL_API obj_handle_t MTLDevice_newArgumentEncoder(
-    obj_handle_t device, const struct WMTArgumentDescriptor *descriptors, uint32_t descriptor_count
-);
-
-WINEMETAL_API uint64_t MTLArgumentEncoder_encodedLength(obj_handle_t encoder);
-
-WINEMETAL_API void MTLArgumentEncoder_setArgumentBuffer(obj_handle_t encoder, obj_handle_t buffer, uint64_t offset);
-
-WINEMETAL_API void MTLArgumentEncoder_setTexture(obj_handle_t encoder, obj_handle_t texture, uint32_t index);
-
-WINEMETAL_API void MTLArgumentEncoder_setSamplerState(obj_handle_t encoder, obj_handle_t sampler, uint32_t index);
 
 // -- Tile-stage pipeline + encoder ops (R-BACK-13.* prerequisite) --
 //

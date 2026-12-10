@@ -10,6 +10,18 @@
 #include <cstdint>
 #include <cstring>
 
+extern "C" bool dxmt9_commit_and_wait_command_buffer(obj_handle_t cbHandle) {
+  if (cbHandle == 0) {
+    return false;
+  }
+  @autoreleasepool {
+    id<MTLCommandBuffer> commandBuffer = (__bridge id<MTLCommandBuffer>)(void*)cbHandle;
+    [commandBuffer commit];
+    [commandBuffer waitUntilCompleted];
+    return commandBuffer.status == MTLCommandBufferStatusCompleted;
+  }
+}
+
 extern "C" bool dxmt9_read_depth_stencil(obj_handle_t textureHandle,
                                          std::uint32_t width,
                                          std::uint32_t height,

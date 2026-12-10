@@ -25,16 +25,6 @@ constexpr std::size_t kInitialSlabCapacity = 8ull << 20;
 
 std::atomic_uint64_t gTransientLabelCounter{0};
 
-template <std::size_t Cap = 96>
-WMT::String makeLabelStringFmt(const char* fmt, ...) {
-  char buf[Cap];
-  va_list args;
-  va_start(args, fmt);
-  std::vsnprintf(buf, sizeof(buf), fmt, args);
-  va_end(args);
-  return WMT::String::string(buf, WMTUTF8StringEncoding);
-}
-
 std::size_t alignUp(std::size_t value, std::size_t alignment) {
   if (alignment <= 1) {
     return value;

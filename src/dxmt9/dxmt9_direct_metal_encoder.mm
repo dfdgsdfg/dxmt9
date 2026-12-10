@@ -61,12 +61,25 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters, bool si
   failed_ = false;
   if (!deferredTailSeq_) {
     committedPrefixFence_ = {};
-    if (!activeCommandBuffer_) {
+    if (!activeCommandBuffer_ && !activeMetal4_.valid()) {
       activeCbHasEncodedWork_ = false;
     }
     chunkPrefixFailed_ = std::make_shared<std::atomic<bool>>(false);
   }
-  if (activeCommandBuffer_) {
+  if (queue_.usesMetal4()) {
+    if (activeMetal4_.valid()) {
+      const auto uploads = queue_.flushInitializerUploads();
+      if (uploads.didFlush && uploads.event && uploads.value) {
+        if (renderPassOpen_) closeRenderPass();
+        if (!commitSubCommandBuffer(false, seq, false, 0)) {
+          failed_ = true;
+          return;
+        }
+        pendingMetal4InitEvent_ = uploads.event.handle;
+        pendingMetal4InitValue_ = uploads.value;
+      }
+    }
+  } else if (activeCommandBuffer_) {
     // A later chunk (or a chunk merging onto an orphan inline upload CB) may
     // introduce freshly initialized resources. Order those uploads too.
     const auto uploads = queue_.flushInitializerUploads();
@@ -88,6 +101,21 @@ bool MetalDirectBackendOps::flushDeferredTail(std::uint64_t seq) {
 
 bool MetalDirectBackendOps::ensureActiveCommandBuffer() {
   if (failed_) return logDirectWireFailure(activeSeqId_);
+  if (queue_.usesMetal4()) {
+    if (activeMetal4_.valid()) return true;
+    const auto uploads = queue_.flushInitializerUploads();
+    if (uploads.event && uploads.value) {
+      pendingMetal4InitEvent_ = uploads.event.handle;
+      pendingMetal4InitValue_ = uploads.value;
+    }
+    activeMetal4_ = queue_.metal4()->beginCommandBuffer();
+    if (!activeMetal4_.valid()) {
+      failed_ = true;
+      return logDirectWireFailure(activeSeqId_);
+    }
+    activeCbNeedsIntraFenceWait_ = false;
+    return true;
+  }
   if (activeCommandBuffer_) return true;
   const auto uploads = queue_.flushInitializerUploads();
   activeCommandBufferOwner_ = queue_.newUnretainedCommandBuffer();
@@ -138,6 +166,51 @@ void MetalDirectBackendOps::returnVisibilityBuffersToPool(
 }
 
 bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
+  if (queue_.usesMetal4()) {
+    if (!activeMetal4_.valid()) {
+      return true;
+    }
+    if (renderPassOpen_) {
+      closeRenderPass();
+    }
+    if (!activeCbHasEncodedWork_ && cbInlineStagingCopies_.empty() &&
+        occlusionContributions_.empty() && cbVisibilityBuffers_.empty()) {
+      queue_.metal4()->abortCommandBuffer(activeMetal4_);
+      pendingMetal4InitEvent_ = NULL_OBJECT_HANDLE;
+      pendingMetal4InitValue_ = 0;
+      activeCbNeedsIntraFenceWait_ = false;
+      return true;
+    }
+    auto inlineCopies = std::make_shared<std::vector<resources::Pool::StagingCopy>>(
+        std::move(cbInlineStagingCopies_));
+    cbInlineStagingCopies_.clear();
+    auto visBuffers = std::move(cbVisibilityBuffers_);
+    cbVisibilityBuffers_.clear();
+    activeCbVisibility_ = {};
+    activeCbVisibilityNextSlot_ = 0;
+    const auto visPool = visibilityPool_;
+    CommandQueue* queue = &queue_;
+    retireCbRingSpans(0u, false, false);
+    queue_.commitResidencySetIfDirty();
+    queue_.noteOrphanBlitSubmitted();
+    lastCommittedMetal4Seq_ = queue_.commitMetal4WithCrossCbSync(
+        activeMetal4_, pendingMetal4InitEvent_, pendingMetal4InitValue_,
+        NULL_OBJECT_HANDLE, 0.0,
+        [inlineCopies, visBuffers = std::move(visBuffers), visPool, queue](
+            bool ok, double, double) mutable {
+          inlineCopies->clear();
+          if (!visBuffers.empty()) {
+            returnVisibilityBuffersToPool(visPool, std::move(visBuffers));
+          }
+          queue->completeOrphanBlit(ok);
+        });
+    pendingMetal4InitEvent_ = NULL_OBJECT_HANDLE;
+    pendingMetal4InitValue_ = 0;
+    committedPrefixFence_ = {};
+    activeCbHasEncodedWork_ = false;
+    activeCbNeedsIntraFenceWait_ = false;
+    return true;
+  }
   if (!activeCommandBuffer_) {
     return true;
   }
@@ -191,6 +264,153 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
     return true;
   }
   if (renderPassOpen_) return logDirectWireFailure(seq);
+  if (queue_.usesMetal4()) {
+    if (!tail) {
+      if (activeMetal4_.valid()) {
+        const auto contributions = std::move(occlusionContributions_);
+        occlusionContributions_.clear();
+        auto visBuffers = std::move(cbVisibilityBuffers_);
+        cbVisibilityBuffers_.clear();
+        activeCbVisibility_ = {};
+        activeCbVisibilityNextSlot_ = 0;
+        const auto visPool = visibilityPool_;
+        const bool recordPerf = countersEnabled_;
+        auto inlineCopies = std::make_shared<std::vector<resources::Pool::StagingCopy>>(
+            std::move(cbInlineStagingCopies_));
+        cbInlineStagingCopies_.clear();
+        if (!chunkPrefixFailed_) {
+          chunkPrefixFailed_ = std::make_shared<std::atomic<bool>>(false);
+        }
+        const auto prefixFailed = chunkPrefixFailed_;
+        retireCbRingSpans(seq, false, false);
+        queue_.commitResidencySetIfDirty();
+        lastCommittedMetal4Seq_ = queue_.commitMetal4WithCrossCbSync(
+            activeMetal4_, pendingMetal4InitEvent_, pendingMetal4InitValue_,
+            NULL_OBJECT_HANDLE, 0.0,
+            [contributions, visBuffers = std::move(visBuffers), visPool, recordPerf,
+             inlineCopies, prefixFailed, seq](
+                bool ok, double gpuStart, double gpuEnd) mutable {
+              inlineCopies->clear();
+              if (!ok && prefixFailed) {
+                prefixFailed->store(true, std::memory_order_release);
+              }
+              if (!contributions.empty()) {
+                resolveOcclusionContributions(contributions, ok);
+              }
+              if (!visBuffers.empty()) {
+                returnVisibilityBuffersToPool(visPool, std::move(visBuffers));
+              }
+              if (!ok) {
+                perf::countGpuCommandBufferError();
+                util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
+                    "Metal 4 GPU prefix failed seq=%llu",
+                    static_cast<unsigned long long>(seq));
+              } else if (recordPerf && gpuStart > 0.0 && gpuEnd > gpuStart) {
+                perf::countGpuCommandBufferTime(
+                    static_cast<std::uint64_t>((gpuEnd - gpuStart) * 1.0e9));
+              }
+            });
+        pendingMetal4InitEvent_ = NULL_OBJECT_HANDLE;
+        pendingMetal4InitValue_ = 0;
+        ++committedSubCbs_;
+        activeCbHasEncodedWork_ = false;
+        activeCbNeedsIntraFenceWait_ = false;
+      }
+      return true;
+    }
+    if (stagedPresentPending_ && activeMetal4_.valid() &&
+        (activeCbHasEncodedWork_ || activeCbNeedsIntraFenceWait_)) {
+      if (!commitSubCommandBuffer(false, seq, false, 0)) {
+        return false;
+      }
+    }
+    if (!ensureActiveCommandBuffer()) return logDirectWireFailure(seq);
+    Presenter::Metal4PresentOutput presentOut{};
+    if (stagedPresentPending_) {
+      auto& desc = stagedPresentPayload_;
+      queue_.notePresentDequeued(seq);
+      const auto uploadBytes = [this](const void* data, std::size_t bytes) -> std::uint64_t {
+        if (!data || bytes == 0u) return 0u;
+        WMT::Buffer buf{};
+        std::uint64_t off = 0u;
+        std::byte* ptr = nullptr;
+        if (!reserveConstBump(bytes, 16u, bytes, buf, off, ptr) || !ptr) {
+          return 0u;
+        }
+        std::memcpy(ptr, data, bytes);
+        return static_cast<std::uint64_t>([metal_direct::mtlBuffer(buf) gpuAddress]) + off;
+      };
+      encodePresentMetal4(activeMetal4_, *queue_.metal4(), queue_.pool(),
+          queue_.lookupPresenter(desc.presentId), queue_.takeDrawableToken(desc.presentId),
+          desc, desc.sourceSurface, seq, activeCbNeedsIntraFenceWait_, uploadBytes,
+          presentOut);
+      if (perf::enabled() && perf::frameSamplingEnabled()) {
+        static thread_local const MetalDirectBackendOps* lastOps = nullptr;
+        static thread_local bool hasPrev = false;
+        static thread_local perf::CounterSnapshot prev{};
+        if (lastOps != this) {
+          lastOps = this;
+          hasPrev = false;
+        }
+        const auto curr = perf::snapshot();
+        if (hasPrev) perf::emitFrameDelta(ordinal, prev, curr);
+        prev = curr;
+        hasPrev = true;
+      }
+      stagedPresentPending_ = false;
+    }
+    const auto contributions = std::move(occlusionContributions_);
+    occlusionContributions_.clear();
+    auto visBuffers = std::move(cbVisibilityBuffers_);
+    cbVisibilityBuffers_.clear();
+    activeCbVisibility_ = {};
+    activeCbVisibilityNextSlot_ = 0;
+    const auto visPool = visibilityPool_;
+    CommandQueue* queue = &queue_;
+    const auto prefixFailed = std::move(chunkPrefixFailed_);
+    auto inlineCopies = std::make_shared<std::vector<resources::Pool::StagingCopy>>(
+        std::move(cbInlineStagingCopies_));
+    cbInlineStagingCopies_.clear();
+    const bool recordPerf = countersEnabled_;
+    retireCbRingSpans(seq, true, false);
+    queue_.commitResidencySetIfDirty();
+    lastCommittedMetal4Seq_ = queue_.commitMetal4WithCrossCbSync(
+        activeMetal4_, pendingMetal4InitEvent_, pendingMetal4InitValue_,
+        presentOut.drawable.handle, presentOut.minPresentDuration,
+        [contributions, visBuffers = std::move(visBuffers), visPool, queue, prefixFailed,
+         inlineCopies, recordPerf, seq, present, ordinal](
+            bool selfOk, double gpuStart, double gpuEnd) mutable {
+          inlineCopies->clear();
+          if (!contributions.empty()) {
+            resolveOcclusionContributions(contributions, selfOk);
+          }
+          if (!visBuffers.empty()) {
+            returnVisibilityBuffersToPool(visPool, std::move(visBuffers));
+          }
+          if (!selfOk) {
+            perf::countGpuCommandBufferError();
+            util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
+                "Metal 4 GPU tail failed seq=%llu present=%u ordinal=%llu",
+                static_cast<unsigned long long>(seq), present,
+                static_cast<unsigned long long>(ordinal));
+          } else if (recordPerf && gpuStart > 0.0 && gpuEnd > gpuStart) {
+            perf::countGpuCommandBufferTime(
+                static_cast<std::uint64_t>((gpuEnd - gpuStart) * 1.0e9));
+          }
+          const bool prefixLatchOk =
+              !prefixFailed || !prefixFailed->load(std::memory_order_acquire);
+          queue->completeDirectWireChunk(seq, present, ordinal, selfOk && prefixLatchOk);
+        });
+    pendingMetal4InitEvent_ = NULL_OBJECT_HANDLE;
+    pendingMetal4InitValue_ = 0;
+    committedPrefixFence_ = {};
+    chunkPrefixFailed_.reset();
+    activeCbHasEncodedWork_ = false;
+    activeCbNeedsIntraFenceWait_ = false;
+    deferredTailSeq_ = 0;
+    ++committedSubCbs_;
+    return true;
+  }
   if (!tail) {
     if (activeCommandBuffer_) {
       const auto contributions = std::move(occlusionContributions_);
@@ -351,6 +571,17 @@ bool MetalDirectBackendOps::drainCommittedPrefixFence() {
   cbVisibilityBuffers_.clear();
   activeCbVisibility_ = {};
   activeCbVisibilityNextSlot_ = 0;
+  if (queue_.usesMetal4()) {
+    queue_.metal4()->abortCommandBuffer(activeMetal4_);
+    pendingMetal4InitEvent_ = NULL_OBJECT_HANDLE;
+    pendingMetal4InitValue_ = 0;
+    activeCbHasEncodedWork_ = false;
+    activeCbNeedsIntraFenceWait_ = false;
+    chunkPrefixFailed_.reset();
+    retireCbRingSpans(0u, false, true);
+    queue_.metal4()->waitUntilIdle();
+    return true;
+  }
   activeCommandBuffer_ = {};
   activeCommandBufferOwner_ = {};
   activeCbHasEncodedWork_ = false;

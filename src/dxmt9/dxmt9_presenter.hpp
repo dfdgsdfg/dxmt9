@@ -11,6 +11,7 @@
 #include "dxmt9_present_policy.hpp"
 #include "dxmt9_presenter_macdrv.hpp"
 #include "dxmt9_drawable_token_state.hpp"
+#include "dxmt9_metal4_backend.hpp"
 #include "dxmt9_resource_pool.hpp"
 #include "dxmt9/core.hpp"
 #include "../winemetal/Metal.hpp"
@@ -275,6 +276,13 @@ class Presenter {
     bool encoded = false;                // render encoder was opened + committed
   };
 
+  struct Metal4PresentOutput {
+    WMT::Reference<WMT::MetalDrawable> drawable{};
+    double minPresentDuration = 0.0;
+  };
+
+  using UploadBytesFn = std::function<std::uint64_t(const void* data, std::size_t bytes)>;
+
   // Adopt the protocol-qualified hwnd binding up-front; on failure valid()
   // is false. ExtEscape layers are borrowed and pinned by PE's Wine surface
   // token; the exact legacy path owns its macdrv handles locally.
@@ -300,6 +308,12 @@ class Presenter {
   std::shared_ptr<PresentDrawableToken> acquireDrawable(const AcquireParams& params);
   std::shared_ptr<PresentDrawableToken> beginAcquireDrawable(const AcquireParams& params);
   EncodeResult encodeCommands(WMT::CommandBuffer& commandBuffer, const EncodeParams& params);
+  EncodeResult encodeCommandsMetal4(metal4::Metal4ActiveRecording& rec,
+                                    metal4::Metal4Context& m4ctx,
+                                    const EncodeParams& params,
+                                    bool needsBarrier,
+                                    const UploadBytesFn& uploadBytes,
+                                    Metal4PresentOutput& outPresent);
   void preAcquireNextDrawable(uint64_t seqId);
   bool reservePresentMirror(PresentOutputTarget target,
                             std::shared_ptr<PresentMirrorTicket> ticket) noexcept;
@@ -402,5 +416,17 @@ bool encodePresent(WMT::CommandBuffer& commandBuffer,
                    core::Handle sourceHandle,
                    std::uint64_t seqId,
                    std::span<const WMTSampleBufferAttachmentInfo> sampleBufferAttachments = {});
+
+bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec,
+                         metal4::Metal4Context& m4ctx,
+                         resources::Pool& pool,
+                         Presenter* presenter,
+                         std::shared_ptr<PresentDrawableToken> drawableToken,
+                         const core::SwapDesc& present,
+                         core::Handle sourceHandle,
+                         std::uint64_t seqId,
+                         bool needsBarrier,
+                         const Presenter::UploadBytesFn& uploadBytes,
+                         Presenter::Metal4PresentOutput& outPresent);
 
 }  // namespace dxmt9

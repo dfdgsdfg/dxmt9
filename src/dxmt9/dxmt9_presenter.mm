@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
+#import <dispatch/dispatch.h>
 
 #include "dxmt9_presenter.hpp"
 #include "dxmt9/assert.hpp"
@@ -22,6 +23,32 @@
 namespace dxmt9 {
 
 namespace {
+
+void setLayerPropsOnMain(obj_handle_t layer,
+                         const WMTLayerProps& props,
+                         uint32_t maxDrawableCount) {
+  if (!layer) {
+    return;
+  }
+  auto apply = ^{
+    CAMetalLayer* metalLayer = (CAMetalLayer*)layer;
+    metalLayer.device = (id<MTLDevice>)props.device;
+    metalLayer.opaque = props.opaque;
+    metalLayer.framebufferOnly = props.framebuffer_only;
+    metalLayer.contentsScale = props.contents_scale;
+    metalLayer.displaySyncEnabled = props.display_sync_enabled;
+    metalLayer.drawableSize = CGSizeMake(props.drawable_width, props.drawable_height);
+    metalLayer.pixelFormat = (MTLPixelFormat)props.pixel_format;
+    if ([metalLayer respondsToSelector:@selector(setMaximumDrawableCount:)]) {
+      metalLayer.maximumDrawableCount = maxDrawableCount;
+    }
+  };
+  if ([NSThread isMainThread]) {
+    apply();
+  } else {
+    dispatch_sync(dispatch_get_main_queue(), apply);
+  }
+}
 
 void attachCounterSampleBuffers(
     WMTRenderPassInfo& passInfo,
@@ -385,8 +412,7 @@ void Presenter::configureLayer(const AcquireParams& params) {
       cachedMaxDrawableCount_ != maxDrawableCount) {
     discardPrefetchedDrawable();
     const auto propsStarted = std::chrono::steady_clock::now();
-    MetalLayer_setProps(layer_.handle, &props);
-    MetalLayer_setMaximumDrawableCount(layer_.handle, maxDrawableCount);
+    setLayerPropsOnMain(layer_.handle, props, maxDrawableCount);
     const auto propsElapsed = std::chrono::steady_clock::now() - propsStarted;
     perf::countPresentSetPropsWait(static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(propsElapsed).count()));
@@ -899,6 +925,303 @@ Presenter::EncodeResult Presenter::encodeCommands(WMT::CommandBuffer& commandBuf
   return result;
 }
 
+Presenter::EncodeResult Presenter::encodeCommandsMetal4(
+    metal4::Metal4ActiveRecording& rec,
+    metal4::Metal4Context& m4ctx,
+    const EncodeParams& params,
+    bool needsBarrier,
+    const UploadBytesFn& uploadBytes,
+    Metal4PresentOutput& outPresent) {
+  outPresent = {};
+  EncodeResult result{};
+  if ((!layer_ && !output_) || !rec.valid()) {
+    return result;
+  }
+
+  if (@available(macOS 26.0, *)) {
+    const AcquireParams acquireParams{
+        .width = params.width,
+        .height = params.height,
+        .displaySyncEnabled = params.displaySyncEnabled,
+        .contentsScale = params.contentsScale,
+        .maxDrawableCount = params.maxDrawableCount,
+        .seqId = params.seqId,
+    };
+    if (!output_) {
+      switch (policy_) {
+        case AcquirePolicy::SyncOnSubmit:
+        case AcquirePolicy::Async: {
+          std::lock_guard lock(stateMutex_);
+          configureLayer(acquireParams);
+          break;
+        }
+        case AcquirePolicy::Sync:
+        case AcquirePolicy::PreAcquire:
+          configureLayer(acquireParams);
+          break;
+      }
+      m4ctx.ensureLayerResidencyAttached(layer_.handle);
+    }
+
+    const bool applyGamma = !params.gammaRampIsIdentity && params.gammaRamp != nullptr;
+    auto pipelineFuture = pipelineFor(params.opaqueAlpha, applyGamma);
+    auto pipeline = pipelineFuture.get();
+    if (!pipeline) {
+      presentimpl::traceEvent("pipeline.nil", params.seqId, hwnd_);
+      return result;
+    }
+
+    if (!sampler_) {
+      WMTSamplerInfo info{};
+      info.min_filter = WMTSamplerMinMagFilterLinear;
+      info.mag_filter = WMTSamplerMinMagFilterLinear;
+      info.mip_filter = WMTSamplerMipFilterNotMipmapped;
+      info.s_address_mode = WMTSamplerAddressModeClampToEdge;
+      info.t_address_mode = WMTSamplerAddressModeClampToEdge;
+      info.r_address_mode = WMTSamplerAddressModeClampToEdge;
+      info.max_anisotroy = 1;
+      info.compare_function = WMTCompareFunctionNever;
+      info.lod_max_clamp = 1e9f;
+      info.normalized_coords = true;
+      info.support_argument_buffers = true;
+      sampler_ = metal_direct::newSamplerStateDirect(device_, info);
+    }
+
+    presentimpl::traceEvent("nextDrawable.begin", params.seqId, hwnd_);
+    const auto acquireStarted = std::chrono::steady_clock::now();
+    WMT::MetalDrawable drawable{};
+    PresentOutputTarget outputTarget{};
+    if (output_) {
+      outputTarget = output_->acquire(params.seqId);
+      if (!outputTarget.texture) {
+        presentimpl::traceEvent("presentOutput.nil", params.seqId, hwnd_);
+        return result;
+      }
+      result.acquired = true;
+    } else if (params.drawableToken) {
+      const auto tokenWaitStarted = std::chrono::steady_clock::now();
+      drawable = params.drawableToken->waitDrawable();
+      const auto tokenWaitElapsed = std::chrono::steady_clock::now() - tokenWaitStarted;
+      perf::countPresentTokenWait(static_cast<std::uint64_t>(
+          std::chrono::duration_cast<std::chrono::nanoseconds>(tokenWaitElapsed).count()));
+      finishAsyncAcquireToken();
+      if (!drawable) {
+        presentimpl::traceEvent("nextDrawable.token-missing", params.seqId, hwnd_);
+        return result;
+      }
+      result.acquired = true;
+      presentimpl::traceEvent("nextDrawable.token", params.seqId, hwnd_);
+    } else if (params.drawableTokenRequired) {
+      perf::countPresentAcquireWait(0);
+      presentimpl::traceEvent("nextDrawable.token-missing", params.seqId, hwnd_);
+      return result;
+    }
+    auto prefetchedDrawable = WMT::Reference<WMT::MetalDrawable>{};
+    if (!output_) {
+      if (!drawable) {
+        prefetchedDrawable = takeOrWaitForPrefetchedDrawable();
+      }
+      if (!drawable && prefetchedDrawable) {
+        perf::countPresentPreAcquireHit();
+        drawable = WMT::MetalDrawable{prefetchedDrawable.handle};
+      } else {
+        if (!drawable && policy_ == AcquirePolicy::PreAcquire) {
+          perf::countPresentPreAcquireMiss();
+        }
+        if (!drawable) {
+          drawable = WMT::MetalDrawable{
+              static_cast<obj_handle_t>(reinterpret_cast<std::uintptr_t>(
+                  [metal_direct::mtlLayer(layer_) nextDrawable]))};
+        }
+      }
+    }
+    const auto acquireElapsed = std::chrono::steady_clock::now() - acquireStarted;
+    if (!params.drawableToken) {
+      perf::countPresentAcquireWait(static_cast<std::uint64_t>(
+          std::chrono::duration_cast<std::chrono::nanoseconds>(acquireElapsed).count()));
+    }
+    if (!output_ && !drawable) {
+      presentimpl::traceEvent("nextDrawable.nil", params.seqId, hwnd_);
+      return result;
+    }
+    result.acquired = true;
+    presentimpl::traceEvent("nextDrawable.ok", params.seqId, hwnd_);
+
+    std::uint64_t gammaGpuAddr = 0;
+    if (applyGamma && uploadBytes) {
+      gammaGpuAddr = uploadBytes(params.gammaRamp, sizeof(core::GammaRamp));
+      if (!gammaGpuAddr) {
+        return result;
+      }
+    }
+
+    @autoreleasepool {
+      id<MTL4CommandBuffer> cb = (__bridge id<MTL4CommandBuffer>)rec.commandBuffer;
+      id<MTL4ArgumentTable> fsTable = (__bridge id<MTL4ArgumentTable>)rec.fsTable;
+      id<CAMetalDrawable> mtlDrawableObj = drawable ? metal_direct::mtlDrawable(drawable) : nil;
+      id<MTLTexture> drawableMtlTex = output_
+          ? metal_direct::mtlTexture(outputTarget.texture)
+          : [mtlDrawableObj texture];
+      const auto drawableWidth = output_
+          ? outputTarget.width
+          : static_cast<std::uint64_t>([drawableMtlTex width]);
+      const auto drawableHeight = output_
+          ? outputTarget.height
+          : static_cast<std::uint64_t>([drawableMtlTex height]);
+      const auto fallbackWidth =
+          static_cast<std::uint64_t>(std::max<uint32_t>(1u, params.width));
+      const auto fallbackHeight =
+          static_cast<std::uint64_t>(std::max<uint32_t>(1u, params.height));
+      const auto targetWidth = drawableWidth ? drawableWidth : fallbackWidth;
+      const auto targetHeight = drawableHeight ? drawableHeight : fallbackHeight;
+
+      bool encodedPrimary = false;
+      bool barrierConsumed = !needsBarrier;
+      id<MTLTexture> sourceMtlTex = metal_direct::mtlTexture(params.source);
+      if (!output_ && !layerFramebufferOnlyEnabled() && !applyGamma &&
+          !params.opaqueAlpha && sourceMtlTex && drawableMtlTex &&
+          [sourceMtlTex width] == targetWidth &&
+          [sourceMtlTex height] == targetHeight &&
+          [sourceMtlTex pixelFormat] == [drawableMtlTex pixelFormat]) {
+        if (id<MTL4ComputeCommandEncoder> comp = [cb computeCommandEncoder]) {
+          if (!barrierConsumed) {
+            [comp barrierAfterQueueStages:MTLStageAll
+                             beforeStages:MTLStageAll
+                        visibilityOptions:MTL4VisibilityOptionDevice];
+            barrierConsumed = true;
+          }
+          [comp setLabel:[NSString stringWithFormat:@"PresentBlit4[seq=%llu]",
+                                                    static_cast<unsigned long long>(params.seqId)]];
+          [comp copyFromTexture:sourceMtlTex
+                    sourceSlice:0
+                    sourceLevel:0
+                   sourceOrigin:MTLOriginMake(0, 0, 0)
+                     sourceSize:MTLSizeMake(targetWidth, targetHeight, 1)
+                      toTexture:drawableMtlTex
+               destinationSlice:0
+               destinationLevel:0
+              destinationOrigin:MTLOriginMake(0, 0, 0)];
+          [comp endEncoding];
+          encodedPrimary = true;
+        }
+      }
+
+      if (!encodedPrimary) {
+        MTL4RenderPassDescriptor* desc = [[MTL4RenderPassDescriptor alloc] init];
+        id<MTL4RenderCommandEncoder> enc = nil;
+        if (desc) {
+          MTLRenderPassColorAttachmentDescriptor* ca = desc.colorAttachments[0];
+          ca.texture = drawableMtlTex;
+          const auto loadAct = resolvePresentLoadAction(
+              static_cast<bool>(output_),
+              output_ ? outputTarget.loadPolicy : PresentOutputLoadPolicy::DontCare);
+          ca.loadAction = static_cast<MTLLoadAction>(loadAct);
+          if (loadAct == WMTLoadActionClear) {
+            ca.clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
+          }
+          ca.storeAction = MTLStoreActionStore;
+          enc = [cb renderCommandEncoderWithDescriptor:desc];
+          [desc release];
+        }
+        if (!enc) {
+          presentimpl::traceEvent("encoder.nil", params.seqId, hwnd_);
+          return result;
+        }
+        if (!barrierConsumed) {
+          [enc barrierAfterQueueStages:MTLStageAll
+                          beforeStages:MTLStageAll
+                     visibilityOptions:MTL4VisibilityOptionDevice];
+          barrierConsumed = true;
+        }
+        [enc setLabel:[NSString stringWithFormat:@"Present4[seq=%llu]",
+                                                 static_cast<unsigned long long>(params.seqId)]];
+        [enc setArgumentTable:fsTable atStages:MTLRenderStageFragment];
+        [enc setRenderPipelineState:metal_direct::mtlRenderPipeline(
+                                        WMT::RenderPipelineState{pipeline.handle})];
+        [fsTable setTexture:[sourceMtlTex gpuResourceID] atIndex:0];
+        if (sampler_) {
+          [fsTable setSamplerState:[metal_direct::mtlSampler(
+                                        WMT::SamplerState{sampler_.handle}) gpuResourceID]
+                           atIndex:0];
+        }
+        if (gammaGpuAddr) {
+          [fsTable setAddress:gammaGpuAddr atIndex:0];
+        }
+        const double width = static_cast<double>(targetWidth);
+        const double height = static_cast<double>(targetHeight);
+        [enc setViewport:MTLViewport{0.0, 0.0, width, height, 0.0, 1.0}];
+        [enc setScissorRect:MTLScissorRect{0, 0, targetWidth, targetHeight}];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [enc endEncoding];
+      }
+
+      PresentOutputTarget mirrorTarget{};
+      std::shared_ptr<PresentMirrorTicket> mirrorTicket;
+      if (takePresentMirror(mirrorTarget, mirrorTicket)) {
+        MTL4RenderPassDescriptor* mirrorDesc = [[MTL4RenderPassDescriptor alloc] init];
+        id<MTL4RenderCommandEncoder> mirrorEnc = nil;
+        if (mirrorDesc) {
+          MTLRenderPassColorAttachmentDescriptor* mca = mirrorDesc.colorAttachments[0];
+          mca.texture = metal_direct::mtlTexture(mirrorTarget.texture);
+          const auto mirrorLoad = resolvePresentLoadAction(true, mirrorTarget.loadPolicy);
+          mca.loadAction = static_cast<MTLLoadAction>(mirrorLoad);
+          if (mirrorLoad == WMTLoadActionClear) {
+            mca.clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
+          }
+          mca.storeAction = MTLStoreActionStore;
+          mirrorEnc = [cb renderCommandEncoderWithDescriptor:mirrorDesc];
+          [mirrorDesc release];
+        }
+        if (!mirrorEnc) {
+          mirrorTicket->cancel();
+          presentimpl::traceEvent("mirror.encoder.nil", params.seqId, hwnd_);
+        } else {
+          [mirrorEnc setLabel:[NSString stringWithFormat:@"PresentMirror4[seq=%llu]",
+                                                         static_cast<unsigned long long>(params.seqId)]];
+          [mirrorEnc setArgumentTable:fsTable atStages:MTLRenderStageFragment];
+          [mirrorEnc setRenderPipelineState:metal_direct::mtlRenderPipeline(
+                                                WMT::RenderPipelineState{pipeline.handle})];
+          [fsTable setTexture:[sourceMtlTex gpuResourceID] atIndex:0];
+          if (sampler_) {
+            [fsTable setSamplerState:[metal_direct::mtlSampler(
+                                          WMT::SamplerState{sampler_.handle}) gpuResourceID]
+                             atIndex:0];
+          }
+          if (gammaGpuAddr) {
+            [fsTable setAddress:gammaGpuAddr atIndex:0];
+          }
+          [mirrorEnc setViewport:MTLViewport{
+              0.0, 0.0, static_cast<double>(mirrorTarget.width),
+              static_cast<double>(mirrorTarget.height), 0.0, 1.0}];
+          [mirrorEnc setScissorRect:MTLScissorRect{0, 0, mirrorTarget.width, mirrorTarget.height}];
+          [mirrorEnc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+          [mirrorEnc endEncoding];
+          if (mirrorTicket->markEncoded()) {
+            presentimpl::traceEvent("mirror.encoded", params.seqId, hwnd_);
+          } else {
+            presentimpl::traceEvent("mirror.cancelled", params.seqId, hwnd_);
+          }
+        }
+      }
+
+      perf::countPresentPass(params.width, params.height, targetWidth, targetHeight);
+      perf::countPresentSchedule(params.displaySyncEnabled, params.minimumPresentDuration);
+      if (output_) {
+        WMT::CommandBuffer dummyCb{};
+        output_->schedule(dummyCb, params.seqId);
+      } else {
+        outPresent.drawable = WMT::Reference<WMT::MetalDrawable>(drawable.handle);
+        outPresent.minPresentDuration = params.minimumPresentDuration;
+      }
+    }
+
+    result.encoded = true;
+    presentimpl::traceEvent("scheduled", params.seqId, hwnd_);
+    return result;
+  }
+  return result;
+}
+
 namespace {
 
 std::uint64_t forcedPresentTextureHandle() {
@@ -1075,6 +1398,93 @@ bool encodePresent(WMT::CommandBuffer& commandBuffer,
   params.sampleBufferAttachments = sampleBufferAttachments;
 
   const auto presentResult = presenter->encodeCommands(commandBuffer, params);
+  if (presentResult.encoded) {
+    perf::countPresentEncoded();
+  } else {
+    perf::countPresentSkipped();
+  }
+  if (!presentResult.acquired) {
+    if (present.notifyPresentationStatus) present.notifyPresentationStatus(true);
+    return false;
+  }
+  if (present.notifyPresentationStatus) present.notifyPresentationStatus(false);
+  return presentResult.encoded;
+}
+
+bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec,
+                         metal4::Metal4Context& m4ctx,
+                         resources::Pool& pool,
+                         Presenter* presenter,
+                         std::shared_ptr<PresentDrawableToken> drawableToken,
+                         const core::SwapDesc& present,
+                         core::Handle sourceHandle,
+                         std::uint64_t seqId,
+                         bool needsBarrier,
+                         const Presenter::UploadBytesFn& uploadBytes,
+                         Presenter::Metal4PresentOutput& outPresent) {
+  outPresent = {};
+  presentimpl::traceEvent("begin", seqId, present.window.value);
+  auto* source = pool.findSurface(sourceHandle.value);
+  if (!source || !source->texture) {
+    perf::countPresentSkipped();
+    presentimpl::traceEvent("missing-source", seqId, present.window.value);
+    return false;
+  }
+  obj_handle_t sourceTextureHandle =
+      source->resolveTexture ? source->resolveTexture.handle : source->texture.handle;
+  if (!present.windowed) {
+    perf::countPresentFullscreen();
+  }
+  const std::uint64_t forcedTextureHandle = forcedPresentTextureHandle();
+  if (forcedTextureHandle != 0ull) {
+    if (auto* forced = pool.findTexture(forcedTextureHandle); forced && forced->texture) {
+      sourceTextureHandle = forced->texture.handle;
+    }
+  }
+  const std::uint32_t sourceSampleCount =
+      source->desc.multiSampleType == core::MultiSampleType::None
+          ? 1u
+          : core::sampleCount(source->desc.multiSampleType);
+  perf::countPresentSourceResolved(true,
+                                   true,
+                                   static_cast<bool>(source->resolveTexture),
+                                   source->desc.width == 0 || source->desc.height == 0 ||
+                                       sourceTextureHandle == 0,
+                                   source->desc.width,
+                                   source->desc.height,
+                                   static_cast<std::uint32_t>(source->desc.format),
+                                   sourceSampleCount,
+                                   sourceHandle.value,
+                                   sourceTextureHandle);
+  if (!presenter) {
+    perf::countPresentSkipped();
+    presentimpl::traceEvent("missing-layer", seqId, present.window.value);
+    return false;
+  }
+  const bool opaqueAlpha = source->desc.format == core::Format::X8R8G8B8 ||
+                            source->desc.format == core::Format::X8B8G8R8;
+  Presenter::EncodeParams params{};
+  params.source = WMT::Texture{sourceTextureHandle};
+  params.width = present.width;
+  params.height = present.height;
+  params.displaySyncEnabled = present.displaySyncEnabled;
+  params.contentsScale = 1.0;
+  params.minimumPresentDuration =
+      !disableVsyncEnv()
+              && !layerDisplaySyncEnabled()
+              && present.displaySyncEnabled
+          ? minimumPresentDuration(present.interval)
+          : 0.0;
+  params.maxDrawableCount = kDefaultMetalDrawableCount;
+  params.opaqueAlpha = opaqueAlpha;
+  params.seqId = seqId;
+  params.drawableToken = std::move(drawableToken);
+  params.drawableTokenRequired = present.drawableTokenRequired;
+  params.gammaRamp = &present.gammaRamp;
+  params.gammaRampIsIdentity = present.gammaRampIsIdentity;
+
+  const auto presentResult = presenter->encodeCommandsMetal4(
+      rec, m4ctx, params, needsBarrier, uploadBytes, outPresent);
   if (presentResult.encoded) {
     perf::countPresentEncoded();
   } else {

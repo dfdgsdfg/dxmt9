@@ -17,6 +17,13 @@ test('dxmt9-direct-wire-metal-oracle-argbuf-spec', direct_wire_metal_oracle_spec
   ],
   is_parallel: false, timeout: 60)
 
+test('dxmt9-direct-wire-metal-oracle-metal4-spec', direct_wire_metal_oracle_spec,
+  env: dxmt9_native_test_env_vars + [
+    'MTL_DEBUG_LAYER=1',
+    'DXMT9_METAL4=1',
+  ],
+  is_parallel: false, timeout: 60)
+
 direct_wire_metal_lifecycle_spec = executable(
   'dxmt9-direct-wire-metal-lifecycle-spec', 'direct_wire_metal_lifecycle_spec.mm',
   include_directories: dxmt9_inc,
@@ -433,17 +440,6 @@ resz_depth_resolve_spec = executable(
 )
 test('dxmt9-resz-depth-resolve-spec', resz_depth_resolve_spec)
 
-metal_encoder_recorder_spec = executable(
-  'dxmt9-metal-encoder-recorder-spec',
-  'metal_encoder_recorder_spec.cpp',
-  include_directories: [
-    dxmt9_inc,
-    include_directories('../../../src'),
-  ],
-  link_args: dxmt9_test_link_args,
-)
-test('dxmt9-metal-encoder-recorder-spec', metal_encoder_recorder_spec)
-
 metalcapture_spec = executable(
   'dxmt9-metalcapture-spec',
   'metalcapture_spec.cpp',
@@ -768,5 +764,21 @@ wave5_metal_hw_opt_prop_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 test('dxmt9-wave5-metal-hw-opt-prop-spec', wave5_metal_hw_opt_prop_spec,
+  env: dxmt9_native_test_env_vars + ['MTL_DEBUG_LAYER=1'],
+  is_parallel: false, timeout: 60)
+
+wave6_metal4_backend_prop_spec = executable(
+  'dxmt9-wave6-metal4-backend-prop-spec',
+  'wave6_metal4_backend_prop_spec.mm',
+  include_directories: [
+    dxmt9_inc,
+    include_directories('../../../src/d3d9'),
+    include_directories('../../../src/dxmt9'),
+  ],
+  dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep,
+    dependency('appleframeworks', modules: ['Foundation', 'Metal'])],
+  link_args: dxmt9_test_link_args,
+)
+test('dxmt9-wave6-metal4-backend-prop-spec', wave6_metal4_backend_prop_spec,
   env: dxmt9_native_test_env_vars + ['MTL_DEBUG_LAYER=1'],
   is_parallel: false, timeout: 60)

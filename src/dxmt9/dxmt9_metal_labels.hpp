@@ -9,7 +9,7 @@
 // retained by the MTL runtime per-resource and are never useful past
 // that fixed window of context.
 
-#include "../winemetal/Metal.hpp"
+#import <Foundation/Foundation.h>
 
 #include <cstdarg>
 #include <cstdio>
@@ -18,13 +18,13 @@
 namespace dxmt9::labels {
 
 template <std::size_t Cap = 96>
-WMT::String makeLabelStringFmt(const char* fmt, ...) {
+NSString* makeLabelNSStringFmt(const char* fmt, ...) {
   char buf[Cap];
   std::va_list args;
   va_start(args, fmt);
   std::vsnprintf(buf, sizeof(buf), fmt, args);
   va_end(args);
-  return WMT::String::string(buf, WMTUTF8StringEncoding);
+  return [NSString stringWithUTF8String:buf];
 }
 
 }  // namespace dxmt9::labels

@@ -186,10 +186,6 @@ public:
 
 class String : public Object {
 public:
-  static String
-  string(const char *data, WMTStringEncoding encoding) {
-    return String{NSString_string(data, encoding)};
-  }
 };
 
 class Error : public Object {
@@ -214,20 +210,6 @@ public:
 
 class Texture : public Resource {
 public:
-  uint64_t
-  mipmapLevelCount() {
-    return MTLTexture_mipmapLevelCount(handle);
-  }
-
-  void
-  replaceRegion(
-      WMTOrigin origin, WMTSize size, uint64_t level, uint64_t slice, const void *pixelBytes, uint64_t bytesPerRow,
-      uint64_t bytesPerImage
-  ) {
-    WMTMemoryPointer data;
-    data.set((void *)pixelBytes);
-    return MTLTexture_replaceRegion(handle, origin, size, level, slice, data, bytesPerRow, bytesPerImage);
-  }
 };
 
 class Buffer : public Resource {
@@ -248,10 +230,6 @@ public:
 
 class CommandEncoder : public Object {
 public:
-  void
-  endEncoding() {
-    MTLCommandEncoder_endEncoding(handle);
-  }
 };
 
 class RenderPipelineState : public Object {
@@ -260,363 +238,10 @@ public:
 
 class RenderCommandEncoder : public CommandEncoder {
 public:
-  void
-  setColorStoreAction(WMTStoreAction action, uint32_t color_attachment_index) {
-    MTLRenderCommandEncoder_setColorStoreAction(
-        handle, action, color_attachment_index);
-  }
-
-  void
-  setDepthStoreAction(WMTStoreAction action) {
-    MTLRenderCommandEncoder_setDepthStoreAction(handle, action);
-  }
-
-  void
-  setStencilStoreAction(WMTStoreAction action) {
-    MTLRenderCommandEncoder_setStencilStoreAction(handle, action);
-  }
-
-  void
-  encodeCommands(const wmtcmd_render_nop *cmd_head) {
-    MTLRenderCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)cmd_head);
-  }
-
-  void
-  setVertexBuffer(Buffer buffer, uint64_t offset, uint8_t index) {
-    struct wmtcmd_render_setbuffer cmd;
-    cmd.type = WMTRenderCommandSetVertexBuffer;
-    cmd.next.set(nullptr);
-    cmd.buffer = buffer;
-    cmd.offset = offset;
-    cmd.index = index;
-    MTLRenderCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  }
-
-  void
-  setFragmentBuffer(Buffer buffer, uint64_t offset, uint8_t index) {
-    struct wmtcmd_render_setbuffer cmd;
-    cmd.type = WMTRenderCommandSetFragmentBuffer;
-    cmd.next.set(nullptr);
-    cmd.buffer = buffer;
-    cmd.offset = offset;
-    cmd.index = index;
-    MTLRenderCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  }
-
-  void
-  setMeshBuffer(Buffer buffer, uint64_t offset, uint8_t index) {
-    struct wmtcmd_render_setbuffer cmd;
-    cmd.type = WMTRenderCommandSetMeshBuffer;
-    cmd.next.set(nullptr);
-    cmd.buffer = buffer;
-    cmd.offset = offset;
-    cmd.index = index;
-    MTLRenderCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  }
-
-  void
-  setObjectBuffer(Buffer buffer, uint64_t offset, uint8_t index) {
-    struct wmtcmd_render_setbuffer cmd;
-    cmd.type = WMTRenderCommandSetObjectBuffer;
-    cmd.next.set(nullptr);
-    cmd.buffer = buffer;
-    cmd.offset = offset;
-    cmd.index = index;
-    MTLRenderCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  }
-
-  void
-  memoryBarrier(WMTBarrierScope scope, WMTRenderStages stages_after, WMTRenderStages stages_before) {
-    struct wmtcmd_render_memory_barrier cmd;
-    cmd.type = WMTRenderCommandMemoryBarrier;
-    cmd.next.set(nullptr);
-    cmd.scope = scope;
-    cmd.stages_before = stages_before;
-    cmd.stages_after = stages_after;
-    MTLRenderCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  }
-
-  void
-  useResource(Resource resource, WMTResourceUsage usage, WMTRenderStages stages) {
-    struct wmtcmd_render_useresource cmd;
-    cmd.type = WMTRenderCommandUseResource;
-    cmd.next.set(nullptr);
-    cmd.resource = resource;
-    cmd.usage = usage;
-    cmd.stages = stages;
-    MTLRenderCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  };
-
-  void
-  setRenderPipelineState(RenderPipelineState pso) {
-    struct wmtcmd_render_setpso cmd;
-    cmd.type = WMTRenderCommandSetPSO;
-    cmd.next.set(nullptr);
-    cmd.pso = pso;
-    MTLRenderCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  }
-
-  void
-  drawPrimitives(WMTPrimitiveType primitive_type, uint32_t vertex_start,
-                 uint32_t vertex_count, uint32_t instance_count = 1,
-                 uint32_t base_instance = 0) {
-    struct wmtcmd_render_draw cmd;
-    cmd.type = WMTRenderCommandDraw;
-    cmd.next.set(nullptr);
-    cmd.primitive_type = primitive_type;
-    cmd.vertex_start = vertex_start;
-    cmd.vertex_count = vertex_count;
-    cmd.base_instance = base_instance;
-    cmd.instance_count = instance_count;
-    MTLRenderCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  }
-
-  void
-  setFragmentTexture(Texture texture, uint8_t index) {
-    struct wmtcmd_render_settexture cmd;
-    cmd.type = WMTRenderCommandSetFragmentTexture;
-    cmd.next.set(nullptr);
-    cmd.texture = texture;
-    cmd.index = index;
-    MTLRenderCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  };
-
-  void
-  setVertexTexture(Texture texture, uint8_t index) {
-    struct wmtcmd_render_settexture cmd;
-    cmd.type = WMTRenderCommandSetVertexTexture;
-    cmd.next.set(nullptr);
-    cmd.texture = texture;
-    cmd.index = index;
-    MTLRenderCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  };
-
-  void
-  setFragmentBytes(const void *buf, uint64_t length, uint8_t index) {
-    struct wmtcmd_render_setbytes cmd;
-    cmd.type = WMTRenderCommandSetFragmentBytes;
-    cmd.next.set(nullptr);
-    cmd.bytes.set((void *)buf);
-    cmd.length = length;
-    cmd.index = index;
-    MTLRenderCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  }
-
-  void
-  setVertexBytes(const void *buf, uint64_t length, uint8_t index) {
-    struct wmtcmd_render_setbytes cmd;
-    cmd.type = WMTRenderCommandSetVertexBytes;
-    cmd.next.set(nullptr);
-    cmd.bytes.set((void *)buf);
-    cmd.length = length;
-    cmd.index = index;
-    MTLRenderCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  }
-
-  void
-  setViewport(WMTViewport viewport) {
-    struct wmtcmd_render_setviewports cmd;
-    cmd.type = WMTRenderCommandSetViewports;
-    cmd.next.set(nullptr);
-    cmd.viewports.set(&viewport);
-    cmd.viewport_count = 1;
-    MTLRenderCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  };
-
-  void
-  setDepthStencilState(DepthStencilState dsso, uint8_t stencil_ref = 0) {
-    struct wmtcmd_render_setdsso cmd;
-    cmd.type = WMTRenderCommandSetDSSO;
-    cmd.next.set(nullptr);
-    cmd.dsso = dsso.handle;
-    cmd.stencil_ref = stencil_ref;
-    MTLRenderCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  }
-
-  void
-  setStencilReferenceValue(uint8_t stencil_ref) {
-    struct wmtcmd_render_setstencilref cmd;
-    cmd.type = WMTRenderCommandSetStencilReferenceValue;
-    cmd.next.set(nullptr);
-    cmd.stencil_ref = stencil_ref;
-    MTLRenderCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  }
-
-  void
-  setBlendColorAndStencilRef(float r, float g, float b_val, float a, uint8_t stencil_ref) {
-    struct wmtcmd_render_setblendcolor cmd;
-    cmd.type = WMTRenderCommandSetBlendFactorAndStencilRef;
-    cmd.next.set(nullptr);
-    cmd.red = r;
-    cmd.green = g;
-    cmd.blue = b_val;
-    cmd.alpha = a;
-    cmd.stencil_ref = stencil_ref;
-    MTLRenderCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  }
-
-  void
-  setScissorRect(WMTScissorRect rect) {
-    struct wmtcmd_render_setscissorrect cmd;
-    cmd.type = WMTRenderCommandSetScissorRect;
-    cmd.next.set(nullptr);
-    cmd.scissor_rect = rect;
-    MTLRenderCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  }
-
-  void
-  setCullMode(WMTCullMode cull_mode) {
-    // Set only cull mode; leave other rasterizer state unchanged
-    setRasterizerState(WMTTriangleFillModeFill, cull_mode,
-                       WMTDepthClipModeClip, WMTWindingClockwise, 0.0f, 0.0f, 0.0f);
-  }
-
-  void
-  setRasterizerState(WMTTriangleFillMode fill_mode, WMTCullMode cull_mode,
-                     WMTDepthClipMode depth_clip_mode, WMTWinding winding,
-                     float depth_bias, float slope_scale, float depth_bias_clamp) {
-    struct wmtcmd_render_setrasterizerstate cmd;
-    cmd.type = WMTRenderCommandSetRasterizerState;
-    cmd.next.set(nullptr);
-    cmd.fill_mode = fill_mode;
-    cmd.cull_mode = cull_mode;
-    cmd.depth_clip_mode = depth_clip_mode;
-    cmd.winding = winding;
-    cmd.depth_bias = depth_bias;
-    cmd.scole_scale = slope_scale;
-    cmd.depth_bias_clamp = depth_bias_clamp;
-    MTLRenderCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  }
-
-  void
-  setFragmentSamplerState(SamplerState sampler, uint8_t index) {
-    struct wmtcmd_render_setsamplerstate cmd;
-    cmd.type = WMTRenderCommandSetFragmentSamplerState;
-    cmd.next.set(nullptr);
-    cmd.sampler_state = sampler.handle;
-    cmd.index = index;
-    MTLRenderCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  }
-
-  void
-  setVertexSamplerState(SamplerState sampler, uint8_t index) {
-    struct wmtcmd_render_setsamplerstate cmd;
-    cmd.type = WMTRenderCommandSetVertexSamplerState;
-    cmd.next.set(nullptr);
-    cmd.sampler_state = sampler.handle;
-    cmd.index = index;
-    MTLRenderCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  }
-
-  void
-  setVisibilityResultMode(WMTVisibilityResultMode mode, uint64_t offset) {
-    struct wmtcmd_render_setvisibilitymode cmd;
-    cmd.type = WMTRenderCommandSetVisibilityMode;
-    cmd.next.set(nullptr);
-    cmd.mode = mode;
-    cmd.offset = offset;
-    MTLRenderCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  }
-
-  void
-  drawIndexedPrimitives(WMTPrimitiveType primitive_type, WMTIndexType index_type,
-                        uint64_t index_count, Buffer index_buffer, uint64_t index_buffer_offset,
-                        uint32_t instance_count, int32_t base_vertex, uint32_t base_instance) {
-    struct wmtcmd_render_draw_indexed cmd;
-    cmd.type = WMTRenderCommandDrawIndexed;
-    cmd.next.set(nullptr);
-    cmd.primitive_type = primitive_type;
-    cmd.index_type = index_type;
-    cmd.index_count = index_count;
-    cmd.index_buffer = index_buffer.handle;
-    cmd.index_buffer_offset = index_buffer_offset;
-    cmd.instance_count = instance_count;
-    cmd.base_vertex = base_vertex;
-    cmd.base_instance = base_instance;
-    MTLRenderCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  }
 };
 
 class BlitCommandEncoder : public CommandEncoder {
 public:
-  void
-  encodeCommands(const wmtcmd_blit_nop *cmd_head) {
-    MTLBlitCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)cmd_head);
-  }
-
-  void
-  resolveCounters(CounterSampleBuffer sample_buffer, uint32_t start, uint32_t len, Buffer dst, uint64_t dst_offset) {
-    struct wmtcmd_blit_resolvecounters cmd;
-    cmd.type = WMTBlitCommandResolveCounters;
-    cmd.next.set(nullptr);
-    cmd.sample_buffer = sample_buffer.handle;
-    cmd.start = start;
-    cmd.len = len;
-    cmd.dst_buffer = dst.handle;
-    cmd.dst_offset = dst_offset;
-    MTLBlitCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  }
-
-  void
-  copyFromTextureToTexture(Texture src, uint32_t src_slice, uint32_t src_level,
-                            WMTOrigin src_origin, WMTSize src_size,
-                            Texture dst, uint32_t dst_slice, uint32_t dst_level,
-                            WMTOrigin dst_origin) {
-    struct wmtcmd_blit_copy_from_texture_to_texture cmd;
-    cmd.type = WMTBlitCommandCopyFromTextureToTexture;
-    cmd.next.set(nullptr);
-    cmd.src = src.handle;
-    cmd.src_slice = src_slice;
-    cmd.src_level = src_level;
-    cmd.src_origin = src_origin;
-    cmd.src_size = src_size;
-    cmd.dst = dst.handle;
-    cmd.dst_slice = dst_slice;
-    cmd.dst_level = dst_level;
-    cmd.dst_origin = dst_origin;
-    MTLBlitCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  }
-
-  void
-  copyFromTextureToBuffer(Texture src, uint32_t slice, uint32_t level,
-                           WMTOrigin origin, WMTSize size,
-                           Buffer dst, uint64_t offset,
-                           uint64_t bytes_per_row, uint64_t bytes_per_image) {
-    struct wmtcmd_blit_copy_from_texture_to_buffer cmd;
-    cmd.type = WMTBlitCommandCopyFromTextureToBuffer;
-    cmd.next.set(nullptr);
-    cmd.src = src.handle;
-    cmd.slice = slice;
-    cmd.level = level;
-    cmd.origin = origin;
-    cmd.size = size;
-    cmd.dst = dst.handle;
-    cmd.offset = offset;
-    cmd.bytes_per_row = bytes_per_row;
-    cmd.bytes_per_image = bytes_per_image;
-    MTLBlitCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  }
-
-  void
-  generateMipmaps(Texture texture) {
-    struct wmtcmd_blit_generate_mipmaps cmd;
-    cmd.type = WMTBlitCommandGenerateMipmaps;
-    cmd.next.set(nullptr);
-    cmd.texture = texture.handle;
-    MTLBlitCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  }
-
-  void
-  fillBuffer(Buffer buffer, uint64_t offset, uint64_t length, uint8_t value) {
-    struct wmtcmd_blit_fillbuffer cmd;
-    cmd.type = WMTBlitCommandFillBuffer;
-    cmd.next.set(nullptr);
-    cmd.buffer = buffer.handle;
-    cmd.offset = offset;
-    cmd.length = length;
-    cmd.value = value;
-    MTLBlitCommandEncoder_encodeCommands(handle, (const wmtcmd_base *)&cmd);
-  }
 };
 
 class MetalDrawable : public Object {
@@ -625,38 +250,10 @@ public:
 
 class MetalLayer : public Object {
 public:
-  void
-  setProps(const WMTLayerProps &props) {
-    MetalLayer_setProps(handle, &props);
-  };
-
-  void
-  setMaximumDrawableCount(uint32_t count) {
-    MetalLayer_setMaximumDrawableCount(handle, count);
-  }
 };
 
 class CommandBuffer : public Object {
 public:
-  void
-  commit() {
-    return MTLCommandBuffer_commit(handle);
-  }
-
-  void
-  waitUntilCompleted() {
-    return MTLCommandBuffer_waitUntilCompleted(handle);
-  }
-
-  WMTCommandBufferStatus
-  status() {
-    return MTLCommandBuffer_status(handle);
-  }
-
-  BlitCommandEncoder
-  blitCommandEncoder() {
-    return BlitCommandEncoder{MTLCommandBuffer_blitCommandEncoder(handle)};
-  }
 };
 
 class ResidencySet : public Object {
@@ -665,133 +262,25 @@ public:
 
 class CommandQueue : public Object {
 public:
-  CommandBuffer
-  commandBuffer() {
-    return CommandBuffer{MTLCommandQueue_commandBuffer(handle)};
-  }
 };
 
 class Function : public Object {};
 
 class Library : public Object {
 public:
-  Reference<Function>
-  newFunction(const char *name) {
-    return Reference<Function>(MTLLibrary_newFunction(handle, name));
-  }
 };
 
 class BinaryArchive : public Object {
 public:
 };
 
-class ArgumentEncoder : public Object {
-public:
-  uint64_t
-  encodedLength() {
-    return MTLArgumentEncoder_encodedLength(handle);
-  }
-
-  void
-  setArgumentBuffer(Buffer buffer, uint64_t offset) {
-    MTLArgumentEncoder_setArgumentBuffer(handle, buffer.handle, offset);
-  }
-
-  void
-  setTexture(Texture texture, uint32_t index) {
-    MTLArgumentEncoder_setTexture(handle, texture.handle, index);
-  }
-
-  void
-  setSamplerState(SamplerState sampler, uint32_t index) {
-    MTLArgumentEncoder_setSamplerState(handle, sampler.handle, index);
-  }
-};
-
 class Device : public Object {
 public:
-  String
-  name() const {
-    return String{MTLDevice_name(handle)};
-  }
-
-  Reference<CommandQueue>
-  newCommandQueue(uint64_t maxCommandBufferCount) {
-    return Reference<CommandQueue>(MTLDevice_newCommandQueue(handle, maxCommandBufferCount));
-  }
-
-  Reference<Buffer>
-  newBuffer(WMTBufferInfo &info) {
-    return Reference<Buffer>(MTLDevice_newBuffer(handle, &info));
-  }
-
-  Reference<SamplerState>
-  newSamplerState(WMTSamplerInfo &info) {
-    return Reference<SamplerState>(MTLDevice_newSamplerState(handle, &info));
-  }
-
-  Reference<DepthStencilState>
-  newDepthStencilState(const WMTDepthStencilInfo &info) {
-    return Reference<DepthStencilState>(MTLDevice_newDepthStencilState(handle, &info));
-  }
-
-  Reference<Texture>
-  newTexture(WMTTextureInfo &info) {
-    return Reference<Texture>(MTLDevice_newTexture(handle, &info));
-  }
-
-  Reference<RenderPipelineState>
-  newRenderPipelineState(const WMTRenderPipelineInfo &info, Error &error) {
-    return Reference<RenderPipelineState>(MTLDevice_newRenderPipelineState(handle, &info, &error.handle));
-  }
-
-  bool
-  supportsCounterSampling(WMTCounterSamplingPoint point) {
-    return MTLDevice_supportsCounterSampling(handle, point);
-  }
-
-  Reference<Library>
-  newLibraryFromSource(const char *source, Error &error) {
-    return Reference<Library>(MTLDevice_newLibraryFromSource(handle, source, &error.handle));
-  }
-
-  Reference<CounterSampleBuffer>
-  newCounterSampleBuffer(uint32_t sample_count, bool shared = true) {
-    return Reference<CounterSampleBuffer>(MTLCounterSampleBuffer_newTimestampBuffer(handle, sample_count, shared));
-  }
-
-  Reference<ArgumentEncoder>
-  newArgumentEncoder(const WMTArgumentDescriptor *descriptors, uint32_t descriptor_count) {
-    return Reference<ArgumentEncoder>(MTLDevice_newArgumentEncoder(handle, descriptors, descriptor_count));
-  }
 };
 
 inline Reference<Array<Device>>
 CopyAllDevices() {
   return Reference<Array<Device>>(WMTCopyAllDevices());
-}
-
-class DeveloperHUDProperties : public Object {
-public:
-  static DeveloperHUDProperties
-  instance() {
-    return DeveloperHUDProperties{DeveloperHUDProperties_instance()};
-  };
-
-  bool
-  addLabel(String label, String after) {
-    return DeveloperHUDProperties_addLabel(handle, label, after);
-  }
-
-  void
-  updateLabel(String label, String value) {
-    DeveloperHUDProperties_updateLabel(handle, label, value);
-  }
-};
-
-inline Reference<String>
-MakeString(const char *data, WMTStringEncoding encoding) {
-  return Reference<String>(NSString_alloc_init(data, encoding));
 }
 
 inline MacdrvMetalDevice
@@ -802,11 +291,6 @@ CreateMacdrvMetalDevice() {
 inline MacdrvMetalView
 CreateMetalViewFromHWND(intptr_t hwnd, MacdrvMetalDevice device, MetalLayer &layer) {
   return {::CreateMetalViewFromHWND(hwnd, device.handle, &layer.handle)};
-}
-
-inline MacdrvMetalView
-CreateMetalViewFromCocoaView(obj_handle_t cocoaView, MacdrvMetalDevice device, MetalLayer &layer) {
-  return {::CreateMetalViewFromCocoaView(cocoaView, device.handle, &layer.handle)};
 }
 
 inline void
