@@ -332,3 +332,78 @@ regressions.
 `ExplicitParallelCompactSoA` / `UnixOwnedSourceLeaseV1` materialization-floor
 contracts) are retired and superseded by DirectWireEncode over Shared-Ring Flat
 Opcode Stream (`R-ARCH-7.1`–`7.10`, `R-BACK-45.1`–`45.18`).
+
+---
+
+## 8. Next-Generation Native ARM64 / ARM64EC Target Readiness
+
+This section defines lower-level structural contracts so dxmt9 can transition to
+next-generation native Apple Silicon Wine runtimes (`ARM64EC` + FEX) without
+redesigning the shared-ring transport, bridge ABI, concurrency primitives, or
+memory allocators, while keeping Rosetta 2 `x86_64` Wine as the active baseline.
+
+**R-ARCH-8.1** *(PE-ABI and unix-host orthogonality.)* Lower-level transport,
+shared-memory layouts, and bridge schemas must treat PE ABI (`x86_64`, `i386`
+WoW64, `arm64ec`) and macOS unix host architecture (`x86_64` Rosetta 2, native
+`arm64`) as orthogonal axes. Neither PE recording nor unix encoding may assume
+host unix architecture equals PE architecture or that host execution runs under
+Rosetta 2 x86 TSO.
+
+**R-ARCH-8.2** *(Explicit weak-memory-order discipline.)* Every cross-boundary
+shared-memory protocol—including the Control Page (`head`, `tail`,
+`consumerState`), conditional doorbell Dekker handshake (`R-ARCH-6.24`),
+`D9CSharedQueueProgress`, `D9CSharedQuerySlot`, `D9CSharedUploadRingHeader`,
+`D9CSharedCommandRingHeader`, and lock-free epoch/handle caches—must use
+explicit C11/C++20 atomic memory orders (`acquire`, `release`, `acq_rel`,
+`seq_cst`) and must not rely on implicit x86 TSO store-store or load-load
+ordering, so concurrency invariants hold unchanged on weakly ordered native
+ARM64 (`arm64ec` PE and `arm64` unix).
+
+**R-ARCH-8.3** *(ARM64EC preprocessor and intrinsic hygiene.)* PE-side and
+shared-header code must not treat `defined(__x86_64__)` or `defined(_M_X64)`
+alone as proof of an x86 CPU target or x86 intrinsic availability. Because
+ARM64EC toolchains define `__x86_64__` / `_M_X64` alongside `__arm64ec__` /
+`_M_ARM64EC`, any x86-specific intrinsic, inline assembly, or spin-wait pause
+hint (such as `__builtin_ia32_pause()` or `_mm_pause()`) must exclude
+`!defined(__arm64ec__) && !defined(_M_ARM64EC)` and provide a native ARM64
+(`yield`) or portable fallback.
+
+**R-ARCH-8.4** *(Architecture-invariant wire and bridge ABI.)* Shared-memory
+headers (`RingPacketHeader`, Control Page, `D9CShared*`,
+`D9CCommandChunkNegotiation`) and generated `dxmt9c_*` control-bridge parameter
+structs must remain fixed-width, explicitly aligned, little-endian, pointer-free
+POD whose binary layout and `DXMT9_WINEMETAL_CALL_ABI_HASH` are identical across
+`x86_64`, `i386`, and `arm64ec` PE builds and `x86_64` and `arm64` unix builds.
+Variable-width C types (`long`, `size_t`, raw `void*`, `uintptr_t`) and
+compiler-dependent bitfield layouts must not cross the bridge or shared-memory
+ABI.
+
+**R-ARCH-8.5** *(32-bit WoW64 continuity under native ARM64 host.)* Transitioning
+the unix provider from `x86_64-unix` to native `aarch64-unix` must preserve
+first-class 32-bit `i386` WoW64 execution (the majority of D3D9 titles,
+executing under `libwow64fex.dll` on ARM64 Wine).
+`aarch64-unix/winemetal_dxmt9.so` must export and lockstep-verify both
+`__wine_unix_call_funcs` (64-bit / `arm64ec` PE) and
+`__wine_unix_call_wow64_funcs` (32-bit `i386` PE), and PE-visible shared regions
+must retain strict sub-4 GiB virtual-address budgets (`Low4GBBackingBudget`).
+
+**R-ARCH-8.6** *(Host page-size and allocation-granularity independence.)*
+Lower-level shared-memory allocations, ring mappings, UMA direct-mapped dynamic
+buffers (`allocateDirectDynamicBuffer`), and low-4 GiB pools (`Low4GBBlockPool`)
+must derive macOS host alignment from the runtime host page size (`vm_page_size`
+/ `sysconf(_SC_PAGESIZE)`, `16 KiB` on Apple Silicon ARM64) and remain compatible
+with Windows `64 KiB` allocation granularity rather than hardcoding `4096` for
+macOS host mappings. Logical structures such as the 4 KiB
+cache-line-partitioned Control Page must reserve at least
+`max(4 KiB, hostPageSize)`.
+
+**R-ARCH-8.7** *(Host-neutral optimization portability.)* Core architectural
+optimizations (Shared-Ring flat opcode transport, zero-copy UMA upload rings,
+TBDR pass/barrier scheduling, shader IR/PSO compilation, and the Metal 4 native
+backend) must remain host-architecture-neutral so they deliver gains on current
+Rosetta 2 `x86_64` Wine and carry over without redesign to native ARM64EC Wine.
+Rosetta-only out-of-process workarounds (such as an out-of-process ARM64 Metal
+sidecar) are non-default and must not reshape core transport contracts unless
+`xctrace` evidence (`agents/rules/trace_xctrace.rules.md`) proves
+Rosetta-specific encoder/driver overhead is a dominant critical-path
+bottleneck.
