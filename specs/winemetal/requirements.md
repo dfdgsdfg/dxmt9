@@ -1,7 +1,7 @@
 ---
 type: "Spec Requirements"
 title: "winemetal Requirements — Wine Metal Surface Bridge"
-description: "ExtEscape, qualified legacy macdrv, and unpatched WineHQ owned-layer compatibility contracts."
+description: "Upstream cross-process surface Unix-call target, retired ExtEscape compatibility, qualified legacy macdrv, and unpatched WineHQ owned-layer contracts."
 tags: [specs, winemetal, requirements]
 ---
 
@@ -15,15 +15,27 @@ The legacy macdrv symbol-bridge requirements retain their stable IDs except for
 the retired `R-WMB-7.x` generic-probe contract. That legacy contract applies
 only to exact Wine builds qualified as
 `legacy-macdrv-symbols:<runtime-id>`; it is not the
-forward compatibility strategy for current Wine 11.x. Sections 11-18 define
-the primary `ExtEscape` surface protocol proposed by [Wine MR !11058](https://gitlab.winehq.org/wine/wine/-/merge_requests/11058)
-and consumed by [upstream DXMT PR #166](https://github.com/3Shain/dxmt/pull/166).
-Numeric values and wire layout remain revision-pinned until Wine accepts and
-merges a stable interface. Where a legacy requirement conflicts with
-`R-WMB-11`-`R-WMB-17`, the newer requirement controls all non-legacy runtimes.
-Section 19 adds an exact-qualified, provider-owned-layer target for unpatched
-WineHQ; its ownership rules apply only to that protocol. Current support and
-missing evidence are tracked in [gap.md](gap.md).
+forward compatibility strategy for current Wine 11.x.
+
+Sections 11–13 document the `ExtEscape` surface protocol previously proposed by
+[Wine MR !11058](https://gitlab.winehq.org/wine/wine/-/merge_requests/11058)
+and [upstream DXMT PR #166](https://github.com/3Shain/dxmt/pull/166). Both
+upstream proposals were **closed unmerged** in November 2026 (PR #166 on
+2026-11-26; MR !11058 on 2026-11-30) because newer `winemac.drv` swapchain
+handling (`macdrv_client_surface_present()` / `macdrv_surface_flush()` hiding
+unpresented client views) and cross-process child-window rendering do not fit
+the borrowed-`ExtEscape` model. Those sections are retained in-tree only as a
+superseded compatibility probe for pinned downstream patches; their numeric
+values remain revision-pinned and are no longer an upstream Wine target.
+
+Section 20 (`R-WMB-20`) defines the forward upstream target: Wine's planned
+**cross-process GL/Vulkan/Metal surface Unix-call interface** (modeled on
+`winevulkan`'s Unix-call hook) once Wine stabilizes its cross-process surface
+abstraction. Section 19 adds an exact-qualified, provider-owned-layer target for
+unpatched WineHQ; its ownership rules apply only to that protocol. Where a legacy
+or retired-ExtEscape requirement conflicts with `R-WMB-15`, `R-WMB-19`, or
+`R-WMB-20`, the active forward requirement controls all non-legacy runtimes.
+Current support and missing evidence are tracked in [gap.md](gap.md).
 
 ---
 
@@ -37,9 +49,10 @@ how the underlying Cocoa/Metal handle is obtained.
 
 **R-WMB-1.2** Out of scope:
 - Bundling a Wine binary distribution.
-- Implementing a `__wine_unix_call_funcs[]` consumer (upstream Wine
-  does not provide Metal slots in that table; see the rationale at the
-  top of this document).
+- Consuming unofficial or private `winemac.drv` `__wine_unix_call_funcs[]`
+  slots (upstream Wine does not expose stable Metal surface slots in that
+  table today; consuming the future upstream-accepted cross-process surface
+  Unix-call interface is governed by §20 / `R-WMB-20`).
 - Switching the rendering path to Vulkan/MoltenVK. The user-facing
   output remains native Metal.
 - Patching anything in Wine outside `dlls/winemac.drv/`.
@@ -343,7 +356,14 @@ That guide is normative for the source-build workflow on macOS.
 
 ---
 
-## 11. ExtEscape Scope
+## 11. Superseded ExtEscape Scope
+
+> **Superseded Upstream Proposal:** Wine MR !11058 (closed unmerged 2026-11-30)
+> and DXMT PR #166 (closed unmerged 2026-11-26) were retired in favor of the
+> planned upstream cross-process surface Unix-call interface (§20, `R-WMB-20`).
+> Requirements `R-WMB-11.*`–`R-WMB-13.*` remain active only for the retained
+> in-tree `ExtEscape` compatibility probe and test fixtures; `extescape-v1` is
+> no longer the forward upstream Wine target.
 
 **R-WMB-11.1** The ExtEscape contract covers the control-plane path from a
 PE-side `HWND` to a Wine-owned client-surface token and `CAMetalLayer` token,
@@ -357,7 +377,7 @@ tree.
 **R-WMB-11.3** The protocol is macOS-only. Other hosts must reject the macOS WSI
 path without changing their D3D9 loader behavior.
 
-## 12. Primary `ExtEscape` Protocol
+## 12. Retained ExtEscape Compatibility Protocol
 
 **R-WMB-12.1** The PE D3D9 WSI control path must query
 `QUERYESCSUPPORT(MACDRV_ESCAPE_GET_SURFACE)` on an HDC obtained for the target
@@ -412,11 +432,17 @@ code.
 surface protocol value:
 
 ```toml
-metal_surface_protocol = "extescape-v1" # extescape-v1 | legacy-macdrv-symbols:<runtime-id> | winehq-owned-layer:<runtime-id> | unsupported | unknown
+metal_surface_protocol = "wine-surface-unixcall-v1" # wine-surface-unixcall-v1 | extescape-v1 | legacy-macdrv-symbols:<runtime-id> | winehq-owned-layer:<runtime-id> | unsupported | unknown
 ```
 
-`extescape-v1` requires a successful runtime `QUERYESCSUPPORT`; a manifest
-claim alone must never bypass the probe.
+`wine-surface-unixcall-v1` is a **provisional** protocol identifier for the
+planned upstream Wine cross-process surface Unix-call interface (`R-WMB-20`)
+until Wine publishes a stable ABI. It requires runtime capability discovery; a
+manifest claim alone must never bypass the probe.
+
+`extescape-v1` identifies the retired MR !11058 `ExtEscape` compatibility path
+and likewise requires a successful runtime `QUERYESCSUPPORT`; a manifest claim
+alone must never bypass the probe.
 
 Legacy qualification must include the exact runtime identity in the value, for
 example `legacy-macdrv-symbols:sikarugir-cx-24.0.7-<hash>`. An unqualified
@@ -448,29 +474,35 @@ and reproducibility material for already-qualified legacy runtimes.
 
 **R-WMB-15.1** WSI acquisition order is fixed:
 
-1. probe and use `extescape-v1`;
-2. select the exact manifest-qualified fallback: legacy symbols under
+1. probe and use `wine-surface-unixcall-v1` once implemented against the
+   accepted upstream Wine cross-process surface Unix-call interface (`R-WMB-20`);
+2. optionally probe retained `extescape-v1` (`R-WMB-12`) for downstream builds
+   carrying the retired MR !11058 patch;
+3. select the exact manifest-qualified fallback: legacy symbols under
    R-WMB-14 or the owned-layer adapter under R-WMB-19;
-3. fail with `D3DERR_NOTAVAILABLE` and one diagnostic.
+4. fail with `D3DERR_NOTAVAILABLE` and one diagnostic.
 
 There is no silent offscreen-present fallback for a windowed device that
 requires presentation.
-Fallback is permitted only for an unsupported escape query. A malformed
-response, failed acquisition, or failed adoption after supported-query success
-must fail that attempt rather than try another protocol.
+Fallback is permitted only when a higher-priority protocol probe reports
+unsupported/absent. A malformed response, capability mismatch, failed
+acquisition, or failed adoption after supported-query or handshake success must
+fail that attempt rather than try another protocol.
 
 **R-WMB-15.2** The compatibility manifest and run result must record the exact
 declared protocol, the observed acquisition path, and the independently
 observed unixlib-loader capability set. The observed acquisition value is one
-of `extescape-v1`, `legacy-macdrv-symbols`, `winehq-owned-layer`, or `unavailable`.
+of `wine-surface-unixcall-v1`, `extescape-v1`, `legacy-macdrv-symbols`,
+`winehq-owned-layer`, or `unavailable`.
 
 **R-WMB-15.3** As of the contract baseline, these runtime classes are interpreted
 as follows:
 
 | Wine runtime | Protocol status | Qualification |
 |---|---|---|
-| Wine revision containing the accepted `MACDRV_ESCAPE_*_SURFACE` interface | target | Runtime query, x64/WoW64 smoke, resize, teardown, and present evidence required |
-| Unpatched WineHQ with an exact-qualified owned-layer adapter | target | R-WMB-19 evidence plus independent loader qualification; no support claim before both gates pass |
+| Wine revision containing the accepted cross-process surface Unix-call interface (`R-WMB-20`) | target primary | Runtime capability discovery, x64/WoW64 smoke, cross-process child window, GDI-flush visibility, resize, teardown, and present evidence required |
+| Downstream Wine carrying the retired MR !11058 `MACDRV_ESCAPE_*_SURFACE` patch | retired compatibility | Runtime query, x64/WoW64 smoke, resize, teardown, and present evidence required; no longer an upstream target |
+| Unpatched WineHQ with an exact-qualified owned-layer adapter | target (optional adapter) | R-WMB-19 evidence plus independent loader qualification; no support claim before both gates pass |
 | Stock upstream Wine or Gcenx/Heroic Wine without any qualified surface path | unsupported | A working unixlib loader does not provide a Metal surface; the probe must fail cleanly, and a distribution suffix alone is not qualification |
 | Exact audited Wine build with a validated `macdrv_functions` ABI | required legacy fallback | Must use the legacy path only for a manifest entry qualified as `legacy-macdrv-symbols:<runtime-id>` |
 | Self-built Wine carrying only the old visibility patch | unknown | Must not be accepted until loader visibility, layout, and client-view lifetime are all proven |
@@ -482,15 +514,17 @@ sufficient evidence.
 
 **R-WMB-15.5** The existing `macdrv_functions` acquisition path is a required
 legacy fallback for every exact Wine manifest entry qualified as
-`legacy-macdrv-symbols:<runtime-id>`. A failed `QUERYESCSUPPORT` probe on such
-an entry must continue into that fallback; it must not be treated as terminal
-incompatibility. The `winemetal_dxmt9.*` rename and the addition of ExtEscape
-must not change this Wine-facing fallback behavior. Individual Wine
-distributions are evidence fixtures, not part of the protocol name or contract.
+`legacy-macdrv-symbols:<runtime-id>`. Unsupported `wine-surface-unixcall-v1` /
+`QUERYESCSUPPORT` probes on such an entry must continue into that fallback;
+they must not be treated as terminal incompatibility. The `winemetal_dxmt9.*`
+rename, the retired ExtEscape client, and the addition of `R-WMB-20` must not
+change this Wine-facing fallback behavior. Individual Wine distributions are
+evidence fixtures, not part of the protocol name or contract.
 
 **R-WMB-15.6** WSI protocol qualification and unixlib-loader qualification are
 orthogonal. A windowed deployment is supported only when the selected deploy
 mode satisfies `R-DEPLOY-3.11` and this section selects either a runtime-probed
+`wine-surface-unixcall-v1` path (`R-WMB-20`), a runtime-probed retired
 `extescape-v1` path, an exact `legacy-macdrv-symbols:<runtime-id>` path, or an
 exact `winehq-owned-layer:<runtime-id>` path qualified under R-WMB-19. A
 successful provider ABI handshake alone must not enable presentation.
@@ -514,7 +548,7 @@ must already be quiescent.
 **R-WMB-16.4** dxmt9 must emit one machine-readable line per acquired binding:
 
 ```text
-[dxmt9-wsi] layer_acquisition=<extescape-v1|legacy-macdrv-symbols|winehq-owned-layer|unavailable> hwnd=0x<hex>
+[dxmt9-wsi] layer_acquisition=<wine-surface-unixcall-v1|extescape-v1|legacy-macdrv-symbols|winehq-owned-layer|unavailable> hwnd=0x<hex>
 ```
 
 The experiment harness must preserve this value in `result.json`.
@@ -620,3 +654,67 @@ macOS/GPU, adapter version, loader capability, bridge hash, and observed
 ambiguous-window negatives, qualified legacy regressions, and DXMT coexistence
 remain required. A passing upstream WineMetalGL run is research evidence only,
 not dxmt9 qualification.
+
+---
+
+## 20. Upstream Wine Cross-Process Surface Unix-Call Interface
+
+**R-WMB-20.1** (Scope and Provenance) The forward primary WSI target for
+upstream Wine is the planned cross-process GL/Vulkan/Metal surface Unix-call
+interface (modeled on the interface hooked by `winevulkan`) that supersedes the
+closed `ExtEscape` proposal (Wine MR !11058, closed 2026-11-30; upstream DXMT PR
+#166, closed 2026-11-26). The consumer must not rely on private `winemac.so`
+symbol visibility (`_macdrv_functions`), `RTLD_GLOBAL`, or private
+`macdrv_win_data` struct offsets. No numeric Unix-call slot, ABI signature, or
+wire struct layout may be frozen in-tree before upstream Wine merges and
+stabilizes the interface.
+
+**R-WMB-20.2** (Runtime Discovery and Fail-Closed Selection) The unix provider
+must dynamically probe and validate the upstream Wine surface Unix-call contract
+at runtime; Wine version strings or manifest claims alone must never enable it.
+When the interface is absent, selection falls through per `R-WMB-15.1`. Once
+positive runtime discovery succeeds, a handshake mismatch, malformed capability
+response, or surface adoption failure must fail closed (`D3DERR_NOTAVAILABLE`)
+for that attempt rather than cascading to another fallback.
+
+**R-WMB-20.3** (Ownership, Present Visibility, and Cross-Process Child Windows)
+Wine retains ownership of the host window, client surface/swapchain (e.g., the
+`WineMetalViewSwapChain` / `WineCAContextSwapChain` lineage), and GDI/present
+visibility coordination so GDI flushes (such as `macdrv_surface_flush()`)
+cannot hide an active Metal client view. The dxmt9 unix provider must invoke the
+interface's surface-present/visibility hook as specified by upstream Wine and
+support cross-process child-window presentation once exposed by that interface.
+All Objective-C, Metal, and Wine Unix surface handles must remain unix-side;
+PE code must treat any swap-chain/presenter reference strictly as an opaque
+handle, and no host pointers may enter `CommandChunk` or PE hot-path records.
+
+**R-WMB-20.4** (Lifecycle Serialization and Quiescence) Cold swap-chain
+creation, reset/rebind, resize, and teardown must serialize through the
+swap-chain lifecycle lock, presenter admission gate, and GPU-quiescence fence
+(`R-CORE-WSI-1.2`). Candidate surface acquisition must validate before
+publishing the replacement binding so failure preserves the prior valid binding
+when D3D9 reset semantics permit. Surface release/detachment must execute
+exactly once after all admitted presenter and GPU users have retired; if
+quiescence cannot be proved, retain the binding and diagnose the fault rather
+than releasing early.
+
+**R-WMB-20.5** (Schema, Diagnostics, and Loader Orthogonality) The interface
+uses the provisional token `wine-surface-unixcall-v1` in
+`metal_surface_protocol` (`R-WMB-13.3`) and emits
+`[dxmt9-wsi] layer_acquisition=wine-surface-unixcall-v1` (`R-WMB-16.4`).
+Unixlib-loader qualification (`R-DEPLOY-3.11`: `builtin-pair-v1` / `by-name-v1`)
+remains strictly orthogonal from WSI protocol qualification (`R-WMB-15.6`).
+
+**R-WMB-20.6** (Qualification Evidence) Promotion of `wine-surface-unixcall-v1`
+requires:
+- native contract, candidate-rollback, and exactly-once-release tests;
+- real x64 and WoW64 create/present/resize/reset/destroy runs on an accepted
+  upstream Wine build;
+- cross-process child-window rendering evidence;
+- GDI-flush visibility coexistence evidence confirming `macdrv_surface_flush()`
+  does not hide the active Metal client view;
+- a negative stock-Wine run proving fail-closed `D3DERR_NOTAVAILABLE` without a
+  crash or black-window success;
+- an upstream DXMT coexistence run using suffix-qualified `winemetal_dxmt9.dll`
+  and `winemetal_dxmt9.so`, recording exact Wine commit/release, macOS/GPU,
+  loader capability, and bridge ABI hash provenance.

@@ -423,7 +423,7 @@ axes:
 | Axis | Initial values | Proves |
 |---|---|---|
 | `unixlib_loader_capabilities` | `builtin-pair-v1`, `by-name-v1` | The qualified unix provider can be found and called |
-| `metal_surface_protocol` | `extescape-v1`, `legacy-macdrv-symbols:<runtime-id>`, `winehq-owned-layer:<runtime-id>`, `unsupported`, `unknown` | A protocol-qualified layer can be acquired and released with its declared ownership |
+| `metal_surface_protocol` | `wine-surface-unixcall-v1` (provisional), `extescape-v1` (retired compatibility), `legacy-macdrv-symbols:<runtime-id>`, `winehq-owned-layer:<runtime-id>`, `unsupported`, `unknown` | A protocol-qualified layer can be acquired and released with its declared ownership |
 
 A supported deployment is the intersection of one deployment-mode loader
 requirement and one qualified Metal-surface protocol:
@@ -449,7 +449,8 @@ diagnostic provenance, not the compatibility decision key.
 | Runtime class | Loader result | Surface result | Support result |
 |---|---|---|---|
 | Stock Wine with by-name unixlib loading but no qualified Metal-surface path | pass | unsupported | fail closed at WSI creation |
-| Wine carrying the accepted ExtEscape protocol | mode-dependent pass | `extescape-v1` after runtime query | supported after integration gates |
+| Wine carrying the accepted cross-process surface Unix-call interface (`R-WMB-20`) | mode-dependent pass | `wine-surface-unixcall-v1` after runtime discovery | target primary once upstream Wine publishes the interface |
+| Downstream Wine carrying the retired `ExtEscape` protocol | mode-dependent pass | `extescape-v1` after runtime query | retired compatibility only |
 | Unpatched WineHQ with exact-qualified dxmt9 owned-layer adapter | independently proven per deployment mode | `winehq-owned-layer:<runtime-id>` after unsupported escape query | target; supported only after R-WMB-19 qualification, without Wine patching/resigning |
 | Exact audited legacy runtime | usually `builtin-pair-v1`; app-local only if separately proven | `legacy-macdrv-symbols:<runtime-id>` | supported only for the evidenced deployment modes |
 | Unknown downstream Wine | probe | probe | unsupported until both axes are qualified |
@@ -469,7 +470,7 @@ The root mixed-architecture package step should emit `dxmt9-deploy.json`:
   "provider_schema": "dxmt9-winemetal-v1",
   "required_capabilities": {
     "unixlib_loader": "by-name-v1",
-    "metal_surface_protocol": "extescape-v1"
+    "metal_surface_protocol": "wine-surface-unixcall-v1"
   },
   "d3d9_export_profile": "windows-d3d9-by-wine-tests",
   "has_wow64_unix_call_table": true,
