@@ -78,11 +78,13 @@ std::unique_ptr<Metal4Context> Metal4Context::create(
 
       MTL4ArgumentTableDescriptor* tDesc = [[MTL4ArgumentTableDescriptor alloc] init];
       tDesc.maxBufferBindCount = 31;
-      tDesc.maxTextureBindCount = 32;
-      tDesc.maxSamplerStateBindCount = 16;
+      tDesc.maxTextureBindCount = 4;
+      tDesc.maxSamplerStateBindCount = 4;
       tDesc.initializeBindings = YES;
       tDesc.label = @"dxmt9.metal4.vsTable";
       id<MTL4ArgumentTable> vsTable = [mtlDev newArgumentTableWithDescriptor:tDesc error:&err];
+      tDesc.maxTextureBindCount = 16;
+      tDesc.maxSamplerStateBindCount = 16;
       tDesc.label = @"dxmt9.metal4.fsTable";
       id<MTL4ArgumentTable> fsTable = [mtlDev newArgumentTableWithDescriptor:tDesc error:&err];
       [tDesc release];

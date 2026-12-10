@@ -72,6 +72,7 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters, bool si
   }
   if (activeMetal4_.valid() && queue_.hasPendingInitializerUploads()) {
     if (renderPassOpen_) closeRenderPass();
+    closeComputeEncoder();
     if (!commitSubCommandBuffer(false, seq, false, 0)) {
       failed_ = true;
       return;
@@ -182,6 +183,7 @@ bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
   if (renderPassOpen_) {
     closeRenderPass();
   }
+  closeComputeEncoder();
   if (!activeCbHasEncodedWork_ && cbInlineStagingCopies_.empty() &&
       occlusionContributions_.empty() && cbVisibilityBuffers_.empty()) {
     m4->abortCommandBuffer(activeMetal4_);
@@ -227,6 +229,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
     return true;
   }
   if (renderPassOpen_) return logDirectWireFailure(seq);
+  closeComputeEncoder();
   auto* m4 = queue_.metal4();
   if (!m4) return logDirectWireFailure(seq);
   if (!tail) {
@@ -311,6 +314,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
         queue_.lookupPresenter(desc.presentId), queue_.takeDrawableToken(desc.presentId),
         desc, desc.sourceSurface, seq, activeCbNeedsIntraFenceWait_, uploadBytes,
         presentOut);
+    bindingShadow_.invalidateAuxFsSlot0(true);
     if (perf::enabled() && perf::frameSamplingEnabled()) {
       static thread_local const MetalDirectBackendOps* lastOps = nullptr;
       static thread_local bool hasPrev = false;
@@ -383,6 +387,8 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
 
 bool MetalDirectBackendOps::drainCommittedPrefixFence() {
   if (renderPassOpen_) closeRenderPass();
+  closeComputeEncoder();
+  bindingShadow_.resetPass();
   deferredTailSeq_ = 0;
   deferTailCommit_ = false;
   for (const auto& c : occlusionContributions_) {
