@@ -18,10 +18,12 @@ D9CDevice::~D9CDevice() {
         q->clearSharedCommandIngestCallback();
       }
       upper->drainDirectEncodeQueue();
+      warmPinCache.drainAll();
       upper->unregisterDirectAdapters();
     }
     directWireSlabPool.reset();
   }
+  warmPinCache.drainAll();
   if (iface) {
     iface->Release();
   }
@@ -150,6 +152,7 @@ extern "C" int32_t dxmt9c_device_reset(D9CDevice* d, const D9CPresentParams* pp)
   // reset path; cancel only after that ordering point is established.
   if (d->directWireEnabled && !dxmt9::d3d9::drainDirectQueue(d))
     return dxmt9::core::D3DERR_DEVICELOST;
+  d->warmPinCache.drainAll();
   const int32_t hr = d->iface->Reset(ppFromC(*pp));
   if (hr == dxmt9::core::D3D_OK) {
     clearBoundRenderTargetCache(d);
@@ -169,6 +172,7 @@ extern "C" int32_t dxmt9c_device_reset_ex(D9CDevice* d, const D9CPresentParams* 
   // reset path; cancel only after that ordering point is established.
   if (d->directWireEnabled && !dxmt9::d3d9::drainDirectQueue(d))
     return dxmt9::core::D3DERR_DEVICELOST;
+  d->warmPinCache.drainAll();
   auto params = ppFromC(*pp);
   if (dm) {
     auto dmex = dmExFromC(*dm);

@@ -294,6 +294,21 @@ CommandChunkValidationResult validateFixedRecord(
       }
       break;
     }
+    case D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES: {
+      D9CCommandRecordCommitSharedUploadRanges fixed{};
+      if (!load(payload, 0u, fixed) || fixed.rangeCount == 0u ||
+          record.handleCount != 0u) {
+        return failure(CommandChunkValidationStatus::InvalidPayloadSize, recordIndex);
+      }
+      std::uint64_t rangeBytes = 0u;
+      std::uint64_t expected = 0u;
+      if (!checkedMul(fixed.rangeCount, sizeof(D9CBufferRangeUpload), rangeBytes) ||
+          !checkedAdd(sizeof(fixed), rangeBytes, expected) ||
+          expected != payload.size()) {
+        return failure(CommandChunkValidationStatus::InvalidPayloadSize, recordIndex);
+      }
+      break;
+    }
     default: {
       const auto* rule = recordRule(type);
       if (!rule || payload.size() != rule->fixedPayloadSize) {
@@ -796,7 +811,8 @@ CommandChunkValidationResult validateCanonicalRegions(
     std::span<const std::byte> payload,
     const CommandChunkEnvelope& envelope, ImportedChunkView* out,
     CommandChunkValidationScratch& scratch,
-    bool validateSparseSections = true) noexcept {
+    bool validateSparseSections = true,
+    bool checkCanonicalOffsets = true) noexcept {
   if (out) *out = {};
   if (envelope.version != D9C_COMMAND_CHUNK_VERSION ||
       header.version != envelope.version) {
@@ -822,15 +838,18 @@ CommandChunkValidationResult validateCanonicalRegions(
       header.handleEntrySize;
   std::uint64_t expectedHandleOffset = 0u;
   std::uint64_t expectedPayloadOffset = 0u;
-  if (!alignUp(static_cast<std::uint64_t>(header.headerSize) +
-                   expectedRecordBytes,
-               alignof(D9CCommandChunkWireHandleEntry), expectedHandleOffset) ||
-      !alignUp(expectedHandleOffset + expectedHandleBytes, alignof(std::uint32_t),
-               expectedPayloadOffset) ||
-      header.recordTableOffset != header.headerSize ||
-      header.handleTableOffset != expectedHandleOffset ||
-      header.payloadArenaOffset != expectedPayloadOffset ||
-      recordBytes.size() != expectedRecordBytes ||
+  if (checkCanonicalOffsets &&
+      (!alignUp(static_cast<std::uint64_t>(header.headerSize) +
+                    expectedRecordBytes,
+                alignof(D9CCommandChunkWireHandleEntry), expectedHandleOffset) ||
+       !alignUp(expectedHandleOffset + expectedHandleBytes, alignof(std::uint32_t),
+                expectedPayloadOffset) ||
+       header.recordTableOffset != header.headerSize ||
+       header.handleTableOffset != expectedHandleOffset ||
+       header.payloadArenaOffset != expectedPayloadOffset)) {
+    return failure(CommandChunkValidationStatus::NonCanonicalChunkLayout);
+  }
+  if (recordBytes.size() != expectedRecordBytes ||
       handleBytes.size() != expectedHandleBytes ||
       payload.size() != header.payloadArenaSize) {
     return failure(CommandChunkValidationStatus::NonCanonicalChunkLayout);
@@ -1218,6 +1237,118 @@ CommandChunkValidationResult validateCommandChunk(
   return validateCommandChunk(blob, envelope, out, scratch);
 }
 
+namespace {
+
+bool regionsPairwiseDisjoint(std::size_t blobSize,
+                             const D9CCommandChunkWireHeader& header,
+                             std::uint64_t recordBytes,
+                             std::uint64_t handleBytes) noexcept {
+  struct Span {
+    std::uint64_t begin;
+    std::uint64_t end;
+  };
+  std::uint64_t recEnd = 0u;
+  std::uint64_t hdlEnd = 0u;
+  std::uint64_t payEnd = 0u;
+  if (!checkedAdd(header.recordTableOffset, recordBytes, recEnd) ||
+      !checkedAdd(header.handleTableOffset, handleBytes, hdlEnd) ||
+      !checkedAdd(header.payloadArenaOffset, header.payloadArenaSize, payEnd)) {
+    return false;
+  }
+  const std::array<Span, 4> spans{{
+      {0u, D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE},
+      {header.recordTableOffset, recEnd},
+      {header.handleTableOffset, hdlEnd},
+      {header.payloadArenaOffset, payEnd},
+  }};
+  for (std::size_t i = 0u; i < spans.size(); ++i) {
+    if (spans[i].begin > spans[i].end || spans[i].end > blobSize) return false;
+    if (i != 0u && spans[i].begin < D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE) {
+      return false;
+    }
+    for (std::size_t j = i + 1u; j < spans.size(); ++j) {
+      if (spans[i].end > spans[j].begin && spans[j].end > spans[i].begin) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+}  // namespace
+
+CommandChunkValidationResult validatePayloadFirstCommandChunk(
+    std::span<const std::byte> blob, const CommandChunkEnvelope& envelope,
+    ImportedChunkView* out) noexcept {
+  if (out) *out = {};
+  if (!commandChunkProducerIdentityImportable(envelope.producerIdentity)) {
+    return failure(CommandChunkValidationStatus::InvalidSourceIdentity);
+  }
+  D9CCommandChunkWireHeader header{};
+  if (!load(blob, 0u, header)) {
+    return failure(CommandChunkValidationStatus::MissingHeader);
+  }
+  if (envelope.version != D9C_COMMAND_CHUNK_VERSION ||
+      header.version != envelope.version) {
+    return failure(CommandChunkValidationStatus::OuterVersionMismatch);
+  }
+  if (header.headerSize != D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE ||
+      header.recordHeaderSize != D9C_COMMAND_CHUNK_WIRE_RECORD_HEADER_SIZE ||
+      header.handleEntrySize != D9C_COMMAND_CHUNK_WIRE_HANDLE_ENTRY_SIZE) {
+    return failure(CommandChunkValidationStatus::InvalidHeader);
+  }
+  if (header.reserved0 != 0u || header.reserved1 != 0u) {
+    return failure(CommandChunkValidationStatus::NonZeroReserved);
+  }
+  if (header.recordCount != envelope.recordCount ||
+      header.handleCount != envelope.handleCount) {
+    return failure(CommandChunkValidationStatus::OuterCountMismatch);
+  }
+  if (!pointerAligned(blob.data(), 0u, alignof(D9CCommandChunkWireHeader))) {
+    return failure(CommandChunkValidationStatus::InvalidAlignment);
+  }
+  constexpr std::uint64_t kPayloadFirstOffset = 64u;
+  std::uint64_t payloadEnd = 0u;
+  std::uint64_t expectedRecordOffset = 0u;
+  std::uint64_t recordBytes = 0u;
+  std::uint64_t handleBytes = 0u;
+  std::uint64_t recordEnd = 0u;
+  std::uint64_t blobEnd = 0u;
+  if (header.payloadArenaOffset != kPayloadFirstOffset ||
+      !checkedAdd(header.payloadArenaOffset, header.payloadArenaSize, payloadEnd) ||
+      !alignUp(payloadEnd, alignof(D9CCommandChunkWireRecordHeader),
+               expectedRecordOffset) ||
+      !checkedMul(header.recordCount, header.recordHeaderSize, recordBytes) ||
+      !checkedMul(header.handleCount, header.handleEntrySize, handleBytes) ||
+      header.recordTableOffset != expectedRecordOffset ||
+      !checkedAdd(header.recordTableOffset, recordBytes, recordEnd) ||
+      header.handleTableOffset != recordEnd ||
+      !checkedAdd(header.handleTableOffset, handleBytes, blobEnd) ||
+      blobEnd != blob.size() ||
+      !zeroBytes(blob, sizeof(header), header.payloadArenaOffset) ||
+      !zeroBytes(blob, payloadEnd, header.recordTableOffset)) {
+    return failure(CommandChunkValidationStatus::NonCanonicalChunkLayout);
+  }
+  if ((header.recordCount != 0u &&
+       !pointerAligned(blob.data(), header.recordTableOffset,
+                       alignof(D9CCommandChunkWireRecordHeader))) ||
+      (header.handleCount != 0u &&
+       !pointerAligned(blob.data(), header.handleTableOffset,
+                       alignof(D9CCommandChunkWireHandleEntry))) ||
+      (header.payloadArenaSize != 0u &&
+       !pointerAligned(blob.data(), header.payloadArenaOffset,
+                       alignof(std::uint32_t)))) {
+    return failure(CommandChunkValidationStatus::InvalidAlignment);
+  }
+  thread_local CommandChunkValidationScratch scratch;
+  return validateCanonicalRegions(
+      header,
+      blob.subspan(header.recordTableOffset, recordBytes),
+      blob.subspan(header.handleTableOffset, handleBytes),
+      blob.subspan(header.payloadArenaOffset, header.payloadArenaSize),
+      envelope, out, scratch, true, false);
+}
+
 bool importPrevalidatedCommandChunk(
     std::span<const std::byte> blob, const CommandChunkEnvelope& envelope,
     ImportedChunkView& out) noexcept {
@@ -1229,10 +1360,12 @@ bool importPrevalidatedCommandChunk(
   if (!load(blob, 0u, header) ||
       envelope.version != D9C_COMMAND_CHUNK_VERSION ||
       header.version != envelope.version ||
+      header.headerSize != D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE ||
       header.recordCount != envelope.recordCount ||
       header.handleCount != envelope.handleCount ||
       header.recordHeaderSize != sizeof(D9CCommandChunkWireRecordHeader) ||
-      header.handleEntrySize != sizeof(D9CCommandChunkWireHandleEntry)) {
+      header.handleEntrySize != sizeof(D9CCommandChunkWireHandleEntry) ||
+      header.reserved0 != 0u || header.reserved1 != 0u) {
     return false;
   }
 
@@ -1244,25 +1377,38 @@ bool importPrevalidatedCommandChunk(
       !rangeValid(blob.size(), header.handleTableOffset, handleBytes) ||
       !rangeValid(blob.size(), header.payloadArenaOffset,
                   header.payloadArenaSize) ||
+      !regionsPairwiseDisjoint(blob.size(), header, recordBytes, handleBytes) ||
       (header.recordCount != 0u &&
        !pointerAligned(blob.data(), header.recordTableOffset,
                        alignof(D9CCommandChunkWireRecordHeader))) ||
       (header.handleCount != 0u &&
        !pointerAligned(blob.data(), header.handleTableOffset,
-                       alignof(D9CCommandChunkWireHandleEntry)))) {
+                       alignof(D9CCommandChunkWireHandleEntry))) ||
+      (header.payloadArenaSize != 0u &&
+       !pointerAligned(blob.data(), header.payloadArenaOffset,
+                       alignof(std::uint32_t)))) {
     return false;
+  }
+
+  const auto records = header.recordCount == 0u
+      ? std::span<const D9CCommandChunkWireRecordHeader>{}
+      : std::span<const D9CCommandChunkWireRecordHeader>{
+            reinterpret_cast<const D9CCommandChunkWireRecordHeader*>(
+                blob.data() + header.recordTableOffset),
+            header.recordCount};
+  for (const auto& rec : records) {
+    if (!recordRule(rec.type) ||
+        rec.payloadOffset > header.payloadArenaSize ||
+        rec.payloadSize > header.payloadArenaSize - rec.payloadOffset ||
+        rec.firstHandle > header.handleCount ||
+        rec.handleCount > header.handleCount - rec.firstHandle) {
+      return false;
+    }
   }
 
   out = ImportedChunkView{
       .header = header,
-      .records =
-          header.recordCount == 0u
-              ? std::span<const D9CCommandChunkWireRecordHeader>{}
-              : std::span<const D9CCommandChunkWireRecordHeader>{
-                    reinterpret_cast<
-                        const D9CCommandChunkWireRecordHeader*>(
-                        blob.data() + header.recordTableOffset),
-                    header.recordCount},
+      .records = records,
       .handles =
           header.handleCount == 0u
               ? std::span<const D9CCommandChunkWireHandleEntry>{}

@@ -1,5 +1,6 @@
 #include "dxmt9_direct_metal_encoder.hpp"
 #include "dxmt9_pass_store_elision.hpp"
+#include "dxmt9/copy_materialization_ledger.hpp"
 
 #include <bit>
 #include <cstdlib>
@@ -161,6 +162,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
       std::span<const std::byte>(chunk.slab.data(), chunk.slab.size()),
       std::span<const DirectWireHandleRef>(chunk.handles),
       header.recordCount, state_, options.lookaheadChunks);
+  std::size_t nextInStreamUploadIdx = 0u;
   for (; i < header.recordCount; ++i) {
     const auto record = load<D9CCommandChunkWireRecordHeader>(chunk.slab.data() +
         header.recordTableOffset + i * sizeof(D9CCommandChunkWireRecordHeader));
@@ -170,6 +172,30 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
     const auto kind = classifyDirectWireOpcode(record.type);
     if (kind == DirectWireOpcodeClass::ConstantUpload) {
       if (!state_.applyConstantRecord(record.type, payload)) return fail();
+    } else if (kind == DirectWireOpcodeClass::UploadCommit) {
+      if (nextInStreamUploadIdx >= chunk.inStreamUploads.size() ||
+          chunk.inStreamUploads[nextInStreamUploadIdx].recordIndex != i) {
+        return fail();
+      }
+      const auto& upload = chunk.inStreamUploads[nextInStreamUploadIdx++];
+      for (const auto& c : upload.copies) {
+        if (c.size != 0u) {
+          std::memcpy(c.dst, upload.ringData + c.srcOffset, c.size);
+        }
+      }
+      if (upload.totalBytes != 0u) {
+        if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
+                dxmt9::core::CopyMaterializationOwner::Unix)) {
+          dxmt9::core::CopyMaterializationEvent uploadEvent(
+              ledger, dxmt9::core::CopyMaterializationClass::GpuUploadCopy,
+              static_cast<std::size_t>(upload.totalBytes));
+        }
+      }
+      if (upload.advanceConsumerOffset < upload.ringCapacity &&
+          upload.ringHeader) {
+        __atomic_store_n(&upload.ringHeader->consumerOffset,
+                         upload.advanceConsumerOffset, __ATOMIC_RELEASE);
+      }
     } else if (kind == DirectWireOpcodeClass::ApplyState || kind == DirectWireOpcodeClass::Draw) {
       const auto draw = load<D9CCommandChunkWireDrawHeader>(payload.data());
       const auto oldVs = state_.vertexShader, oldPs = state_.pixelShader;

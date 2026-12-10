@@ -88,7 +88,7 @@ static_assert(
 static_assert(sizeof(FixedTransformTable) == 17072,
               "FixedTransformTable storage size changed (was 17072 bytes "
               "before typed keys)");
-static_assert(sizeof(PeHotStateShadow) == 44944,
+static_assert(sizeof(PeHotStateShadow) == 23344,
               "PeHotStateShadow storage size changed");
 
 template<typename T>

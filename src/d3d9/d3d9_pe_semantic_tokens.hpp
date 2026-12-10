@@ -36,7 +36,8 @@ namespace dxmt9::d3d9::pe {
   X(Readback, D9C_COMMAND_RECORD_READBACK, Readback)                     \
   X(ReszDepthResolve, D9C_COMMAND_RECORD_RESZ_DEPTH_RESOLVE, Copy)       \
   X(GenerateMipmaps, D9C_COMMAND_RECORD_GENERATE_MIPMAPS, Update)        \
-  X(Present, D9C_COMMAND_RECORD_PRESENT, Present)
+  X(Present, D9C_COMMAND_RECORD_PRESENT, Present)                        \
+  X(CommitSharedUploadRanges, D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES, Update)
 
 enum class PeSemanticProducerKind : std::uint8_t {
 #define DXMT9_PE_SEMANTIC_PRODUCER_ENUM(Name, RecordType, Category) Name,

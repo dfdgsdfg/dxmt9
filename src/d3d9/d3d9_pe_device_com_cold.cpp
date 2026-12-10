@@ -1040,6 +1040,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noex
         recorderState_.stateBlockTransaction.resetSucceeded(
             d3d9PeReleaseStateBlockRef);
         deviceNotReset_ = false;
+        inScene_ = false;
         // reset_lockable_backbuffer_policy: capture the new
         // PresentParameters.Flags so future GetSwapChain wrapper
         // creations see the updated value.
@@ -3129,6 +3130,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ResetEx(D3DPRESENT_PARAMETERS* pPP,
         recorderState_.stateBlockTransaction.resetSucceeded(
             d3d9PeReleaseStateBlockRef);
         deviceNotReset_ = false;
+        inScene_ = false;
         // Same flags-capture as Reset().
         implicitSwapchainFlagsShadow_ = pPP->Flags;
         // T2: same viewport/scissor reset semantics as Reset().

@@ -415,6 +415,44 @@ void testBidirectionalHandleRejects() {
   expectStatus(generateWrongKind,
                CommandChunkValidationStatus::InvalidHandleReference,
                "GenerateMipmaps rejects a surface-qualified identity");
+
+  struct CommitPayload {
+    D9CCommandRecordCommitSharedUploadRanges header;
+    D9CBufferRangeUpload range;
+  };
+  const CommitPayload commitOk{
+      .header = {.rangeCount = 1u, .newProducerOffset = 64u},
+      .range = {.objectId = 0x50001ull,
+                .generation = 1u,
+                .dstOffset = 0u,
+                .srcOffset = 0u,
+                .size = 64u,
+                .flags = D9C_BUFFER_RANGE_UPLOAD_FLAG_NONE,
+                .reserved = 0u},
+  };
+  check(makeChunk(RecordSpec{
+                      .type = D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES,
+                      .payload = bytesOf(commitOk),
+                  })
+            .validate()
+            .valid(),
+        "CommitSharedUploadRanges accepts valid 1-range payload");
+  CommitPayload commitZero = commitOk;
+  commitZero.header.rangeCount = 0u;
+  expectStatus(makeChunk(RecordSpec{
+                   .type = D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES,
+                   .payload = bytesOf(commitZero),
+               }),
+               CommandChunkValidationStatus::InvalidPayloadSize,
+               "CommitSharedUploadRanges rejects rangeCount == 0");
+  CommitPayload commitBadCount = commitOk;
+  commitBadCount.header.rangeCount = 2u;
+  expectStatus(makeChunk(RecordSpec{
+                   .type = D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES,
+                   .payload = bytesOf(commitBadCount),
+               }),
+               CommandChunkValidationStatus::InvalidPayloadSize,
+               "CommitSharedUploadRanges rejects mismatched payload length");
 }
 
 void testSparseSectionRejects() {

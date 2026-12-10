@@ -11,19 +11,19 @@
 
 #if defined(_WIN64)
 static_assert(sizeof(D3D9DeviceImpl) ==
-              106544 + sizeof(dxmt9::d3d9::pe::PeRecorderChunkTransaction));
+              84944 + sizeof(dxmt9::d3d9::pe::PeRecorderChunkTransaction));
 // Canonical artifact pins consumed by audit_d3d9_pe_abi_codegen.py. Keep the
 // expanded values beside the ownership-relative expression above so a change
 // to the transaction owner requires both PE ABI surfaces to be reviewed.
 // Stream offset/stride now live only in PeBindingView (128 bytes removed).
-static_assert(sizeof(D3D9DeviceImpl) == 106720);
+static_assert(sizeof(D3D9DeviceImpl) == 85120);
 static_assert(alignof(D3D9DeviceImpl) == 8);
 #elif defined(_WIN32)
 static_assert(sizeof(D3D9DeviceImpl) ==
-              105560 + sizeof(dxmt9::d3d9::pe::PeRecorderChunkTransaction));
+              83960 + sizeof(dxmt9::d3d9::pe::PeRecorderChunkTransaction));
 // The four-byte AUTOGEN mask consumes x64 padding; PE32 grows eight bytes
 // including alignment. No serialized or COM-vtable layout is affected.
-static_assert(sizeof(D3D9DeviceImpl) == 105680);
+static_assert(sizeof(D3D9DeviceImpl) == 84080);
 static_assert(alignof(D3D9DeviceImpl) == 8);
 #endif
 
@@ -929,12 +929,23 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::BeginScene() noexcept {
     const auto finishPeCall = [&](HRESULT hr) noexcept {
         return peCall.finish("BeginScene", hr);
     };
-    // T2 device-lost gate.
-    if (deviceNotReset_) return finishPeCall(D3DERR_DEVICELOST);
-    dxmt9DeviceDebugLog("device_begin_scene device=%p", this);
-    const HRESULT hr = hr32(dxmt9c_device_begin_scene(dev_));
-    dxmt9DeviceDebugLog("device_begin_scene -> hr=0x%08x", (unsigned)hr);
-    return finishPeCall(hr);
+    assertRecorderThreadConfined();
+    PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+    // T2 device-lost gate + lock-free async direct queue fail-stop check.
+    const auto* const sp = semanticRecorderState_
+        ? semanticRecorderState_->sharedQueueProgress
+        : nullptr;
+    if (deviceNotReset_ ||
+        (sp && __atomic_load_n(&sp->failStopOrLost, __ATOMIC_ACQUIRE) != 0u)) {
+        return finishPeCall(D3DERR_DEVICELOST);
+    }
+    if (inScene_) {
+        dxmt9DeviceDebugLog("device_begin_scene pe_local invalidcall device=%p", this);
+        return finishPeCall(D3DERR_INVALIDCALL);
+    }
+    inScene_ = true;
+    dxmt9DeviceDebugLog("device_begin_scene pe_local device=%p -> S_OK", this);
+    return finishPeCall(S_OK);
         });
 }
 
@@ -948,12 +959,21 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::EndScene()   noexcept {
     };
     assertRecorderThreadConfined();
     PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
-    // T2 device-lost gate.
-    if (deviceNotReset_) return finishPeCall(D3DERR_DEVICELOST);
-    dxmt9DeviceDebugLog("device_end_scene device=%p", this);
-    const HRESULT hr = hr32(dxmt9c_device_end_scene(dev_));
-    dxmt9DeviceDebugLog("device_end_scene -> hr=0x%08x", (unsigned)hr);
-    return finishPeCall(hr);
+    // T2 device-lost gate + lock-free async direct queue fail-stop check.
+    const auto* const sp = semanticRecorderState_
+        ? semanticRecorderState_->sharedQueueProgress
+        : nullptr;
+    if (deviceNotReset_ ||
+        (sp && __atomic_load_n(&sp->failStopOrLost, __ATOMIC_ACQUIRE) != 0u)) {
+        return finishPeCall(D3DERR_DEVICELOST);
+    }
+    if (!inScene_) {
+        dxmt9DeviceDebugLog("device_end_scene pe_local invalidcall device=%p", this);
+        return finishPeCall(D3DERR_INVALIDCALL);
+    }
+    inScene_ = false;
+    dxmt9DeviceDebugLog("device_end_scene pe_local device=%p -> S_OK", this);
+    return finishPeCall(S_OK);
         });
 }
 
@@ -1075,6 +1095,25 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawPrimitiveUP(D3DPRIMITIVETYPE type,
                                            UINT count,
                                            const void* pData,
                                            UINT stride) noexcept {
+    if (__builtin_expect(diagnostics_ == nullptr && !deviceNotReset_ &&
+                             !softwareVertexProcessing_ &&
+                             !dxmt9DeviceDebugLogEnabled(),
+                         1)) {
+        if (__builtin_expect(
+                recorderState_.peState.pendingRenderStatesTyped().size() >
+                    D9C_DRAW_PACKET_MAX_RENDER_STATES,
+                0)) {
+            const HRESULT barrierHr = chunkBarrierFlush();
+            if (FAILED(barrierHr)) return barrierHr;
+        }
+        const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
+        if (__builtin_expect(FAILED(mipHr), 0)) return mipHr;
+        const HRESULT hr = appendDrawPrimitiveUPRecord(type, count, pData, stride);
+        if (__builtin_expect(SUCCEEDED(hr), 1)) {
+            markBoundRenderTargetsAutogenDirtyIfNeeded();
+        }
+        return hr;
+    }
     return withPeCallScope(
         "DrawPrimitiveUP", DXMT9_PE_CALLSITE_PC(),
         &PeDiagnosticsState::peEntryDrawDecimatedStats_,
@@ -1157,6 +1196,26 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawIndexedPrimitiveUP(D3DPRIMITIVETYP
                                                   D3DFORMAT idxFmt,
                                                   const void* pVtxData,
                                                   UINT stride) noexcept {
+    if (__builtin_expect(diagnostics_ == nullptr && !deviceNotReset_ &&
+                             !softwareVertexProcessing_ &&
+                             !dxmt9DeviceDebugLogEnabled(),
+                         1)) {
+        if (__builtin_expect(
+                recorderState_.peState.pendingRenderStatesTyped().size() >
+                    D9C_DRAW_PACKET_MAX_RENDER_STATES,
+                0)) {
+            const HRESULT barrierHr = chunkBarrierFlush();
+            if (FAILED(barrierHr)) return barrierHr;
+        }
+        const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
+        if (__builtin_expect(FAILED(mipHr), 0)) return mipHr;
+        const HRESULT hr = appendDrawIndexedPrimitiveUPRecord(
+            type, minVertex, numVertices, count, pIdxData, idxFmt, pVtxData, stride);
+        if (__builtin_expect(SUCCEEDED(hr), 1)) {
+            markBoundRenderTargetsAutogenDirtyIfNeeded();
+        }
+        return hr;
+    }
     return withPeCallScope(
         "DrawIndexedPrimitiveUP", DXMT9_PE_CALLSITE_PC(),
         &PeDiagnosticsState::peEntryDrawDecimatedStats_,
@@ -1874,6 +1933,33 @@ HRESULT D3D9DeviceImpl::appendDrawPrimitiveUPRecord(D3DPRIMITIVETYPE type,
                                     UINT count,
                                     const void* data,
                                     UINT stride) {
+    std::uint32_t vertexBytes = 0;
+    if (!checkedByteCount(primitiveVertexCount(type, count), stride, vertexBytes) ||
+        (vertexBytes != 0 && !data)) {
+        return D3DERR_INVALIDCALL;
+    }
+    dxmt9::d3d9::pe::PeDrawParams params{};
+    params.recordType = D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP;
+    params.primitiveType = static_cast<std::uint32_t>(type);
+    params.primitiveCount = count;
+    params.stride = stride;
+    D9CCommandChunkWireDrawHeader zeroDeltaHeader{};
+    zeroDeltaHeader.primitiveType = params.primitiveType;
+    zeroDeltaHeader.primitiveCount = params.primitiveCount;
+    zeroDeltaHeader.stride = params.stride;
+    const dxmt9::d3d9::pe::PeDrawPayloads payloads{
+        .upVertex = std::span<const std::byte>(
+            static_cast<const std::byte*>(data), vertexBytes),
+    };
+    const HRESULT fastHr = appendDrawRecordFast(
+        dxmt9::d3d9::pe::PeSemanticProducerKind::DrawPrimitiveUp,
+        D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP,
+        kStableDrawPrimitiveUPCadenceBytes + vertexBytes, params,
+        zeroDeltaHeader, payloads);
+    if (fastHr != S_FALSE) {
+        if (SUCCEEDED(fastHr)) recordDrawPrimitiveUPCopy(vertexBytes);
+        return fastHr;
+    }
     return appendDrawPrimitiveUPRecordWithFvf(type, count, data, stride,
                                               false, 0);
 }
@@ -1997,6 +2083,48 @@ HRESULT D3D9DeviceImpl::appendDrawIndexedPrimitiveUPRecord(D3DPRIMITIVETYPE type
                                            D3DFORMAT indexFormat,
                                            const void* vertexData,
                                            UINT stride) {
+    const UINT indexSize = indexFormat == D3DFMT_INDEX32 ? 4u : 2u;
+    std::uint32_t indexBytes = 0;
+    std::uint32_t vertexBytes = 0;
+    if (minVertex > 0xffffffffu - numVertices) {
+        return D3DERR_INVALIDCALL;
+    }
+    if (!checkedByteCount(primitiveVertexCount(type, count), indexSize, indexBytes) ||
+        !checkedByteCount(minVertex + numVertices, stride, vertexBytes) ||
+        (indexBytes != 0 && !indexData) ||
+        (vertexBytes != 0 && !vertexData)) {
+        return D3DERR_INVALIDCALL;
+    }
+    dxmt9::d3d9::pe::PeDrawParams params{};
+    params.recordType = D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP;
+    params.primitiveType = static_cast<std::uint32_t>(type);
+    params.minVertex = minVertex;
+    params.numVertices = numVertices;
+    params.primitiveCount = count;
+    params.stride = stride;
+    params.indexFormat = static_cast<std::uint32_t>(indexFormat);
+    D9CCommandChunkWireDrawHeader zeroDeltaHeader{};
+    zeroDeltaHeader.primitiveType = params.primitiveType;
+    zeroDeltaHeader.minVertex = params.minVertex;
+    zeroDeltaHeader.numVertices = params.numVertices;
+    zeroDeltaHeader.primitiveCount = params.primitiveCount;
+    zeroDeltaHeader.stride = params.stride;
+    zeroDeltaHeader.indexFormat = params.indexFormat;
+    const dxmt9::d3d9::pe::PeDrawPayloads payloads{
+        .upIndex = std::span<const std::byte>(
+            static_cast<const std::byte*>(indexData), indexBytes),
+        .upVertex = std::span<const std::byte>(
+            static_cast<const std::byte*>(vertexData), vertexBytes),
+    };
+    const HRESULT fastHr = appendDrawRecordFast(
+        dxmt9::d3d9::pe::PeSemanticProducerKind::DrawIndexedPrimitiveUp,
+        D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP,
+        kStableDrawIndexedPrimitiveUPCadenceBytes + indexBytes + vertexBytes,
+        params, zeroDeltaHeader, payloads);
+    if (fastHr != S_FALSE) {
+        if (SUCCEEDED(fastHr)) recordDrawIndexedPrimitiveUPCopy(vertexBytes, indexBytes);
+        return fastHr;
+    }
     return appendDrawIndexedPrimitiveUPRecordWithFvf(
         type, minVertex, numVertices, count, indexData, indexFormat,
         vertexData, stride, false, 0);

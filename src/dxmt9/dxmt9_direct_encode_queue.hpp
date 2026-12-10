@@ -27,13 +27,6 @@ struct DirectManagedMutationTask {
   DirectWireOwner residencyLease;
 };
 
-struct DirectBufferUploadCopy {
-  std::shared_ptr<void> backingOwner;
-  std::uint8_t* dst = nullptr;
-  std::uint32_t srcOffset = 0u;
-  std::uint32_t size = 0u;
-};
-
 struct DirectBufferUploadTask {
   DirectBufferUploadTask() = default;
   DirectBufferUploadTask(const DirectBufferUploadTask&) = delete;

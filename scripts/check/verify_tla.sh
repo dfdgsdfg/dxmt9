@@ -65,12 +65,14 @@ normal_models=(
   PresentCbSplit
   LockFreeHandleCache
   FunctionConstantSpecialization
+  DirectRingPayloadAndUploadCommit
+  DirectWireWarmPinCache
 )
 
-expected_normal_count=55
+expected_normal_count=57
 expected_progress_count=4
-expected_counterexample_count=137
-expected_cfg_count=196
+expected_counterexample_count=141
+expected_cfg_count=202
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -251,6 +253,10 @@ counterexample_models=(
   "LockFreeHandleCache|.stale-after-rename.counterexample|Invariant ObservedBackingMatchesActive is violated"
   "FunctionConstantSpecialization|.wrong-l2-key.counterexample|Invariant SpecializedPsoMatchesVariant is violated"
   "FunctionConstantSpecialization|.unspecialized-discard.counterexample|Invariant EarlyZPreservedWhenAlphaTestOff is violated"
+  "DirectRingPayloadAndUploadCommit|.write-in-flight-slot.counterexample|Invariant NoOverwriteActiveDirectSlot is violated"
+  "DirectRingPayloadAndUploadCommit|.advance-upload-before-copy.counterexample|Invariant NoOverwriteUnreadUploadSlice is violated"
+  "DirectWireWarmPinCache|.evict-before-waterline.counterexample|Invariant NoUseAfterRelease is violated"
+  "DirectWireWarmPinCache|.skip-reset-drain.counterexample|Invariant NoPinLeakAfterResetDrain is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept

@@ -11,6 +11,7 @@
 // devicec namespace and the D9C* wrapper structs declared below.
 
 #include "device_c_chunk_registry.hpp"
+#include "device_c_warm_pin_cache.hpp"
 #include "../dxmt9/dxmt9_direct_wire_storage.hpp"
 
 #include "dxmt9/device_c.h"
@@ -222,6 +223,7 @@ struct D9CDevice {
   std::unordered_map<std::uint64_t, D9CVertexDecl*> directVertexDecls;
   std::unordered_map<std::uint64_t, D9CQuery*> directQueries;
   dxmt9::d3d9::WireObjectRegistry wireObjects;
+  dxmt9::d3d9::DirectWireWarmPinCache warmPinCache;
   // Latched by the one-time PE/unix negotiation. A segmented entry is
   // rejected unless this device explicitly selected SegmentedTransportV1.
   bool commandChunkNegotiated = false;
@@ -704,4 +706,11 @@ struct D9CStateBlock {
 
 namespace dxmt9::d3d9 {
 bool drainDirectQueue(D9CDevice* device);
+bool prepareSharedUploadRingRangesForIngress(
+    D9CDevice* device,
+    const D9CBufferRangeUpload* ranges,
+    std::uint32_t rangeCount,
+    std::uint32_t newProducerOffset,
+    std::uint32_t recordIndex,
+    dxmt9::direct_wire::DirectInStreamUpload& outUpload) noexcept;
 } // namespace dxmt9::d3d9

@@ -184,7 +184,8 @@ inline EagerDsElisionPrediction predictEagerDsDiscardWithStatus(
     const std::span<const std::byte> payload(slab.data() + payOff, rec.payloadSize);
     const auto opClass = classifyDirectWireOpcode(rec.type);
 
-    if (opClass == DirectWireOpcodeClass::ConstantUpload) {
+    if (opClass == DirectWireOpcodeClass::ConstantUpload ||
+        opClass == DirectWireOpcodeClass::UploadCommit) {
       events[eventCount++] = LookaheadEvent{LookaheadOpKind::Continue, false, {}, 0u, 0u};
       continue;
     }

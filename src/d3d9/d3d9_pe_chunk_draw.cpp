@@ -604,23 +604,24 @@ bool appendSparsePlanRecordWithSources(
   }
 
   std::uint32_t sectionIndex = 0u;
-  const auto renderStates = source.fullSnapshot
-      ? shadow.renderStateShadowTyped()
-      : shadow.pendingRenderStatesTyped();
-  if (renderStates.size() != source.renderStateCount ||
-      !appendVisitedSection<D9CCommandChunkWireRenderState>(
-          builder, D9C_COMMAND_CHUNK_SECTION_RENDER_STATE,
-          source.renderStateCount,
-          [&](const auto& emit) noexcept {
-            bool ok = true;
-            renderStates.forEach(
-                [&](RenderStateSlot state, std::uint32_t value) noexcept {
-                  ok = ok && emit(D9CCommandChunkWireRenderState{
-                      .state = rawSlot(state), .value = value});
-                });
-            return ok;
-          },
-          descs, sectionIndex)) {
+  auto emitRenderStateSec = [&](const auto& renderStates) noexcept {
+    return renderStates.size() == source.renderStateCount &&
+           appendVisitedSection<D9CCommandChunkWireRenderState>(
+               builder, D9C_COMMAND_CHUNK_SECTION_RENDER_STATE,
+               source.renderStateCount,
+               [&](const auto& emit) noexcept {
+                 bool ok = true;
+                 renderStates.forEach(
+                     [&](RenderStateSlot state, std::uint32_t value) noexcept {
+                       ok = ok && emit(D9CCommandChunkWireRenderState{
+                           .state = rawSlot(state), .value = value});
+                     });
+                 return ok;
+               },
+               descs, sectionIndex);
+  };
+  if (!(source.fullSnapshot ? emitRenderStateSec(shadow.renderStateShadowTyped())
+                            : emitRenderStateSec(shadow.pendingRenderStatesTyped()))) {
     builder.rollbackRecord();
     return false;
   }
@@ -794,56 +795,59 @@ bool appendSparsePlanRecordWithSources(
     return false;
   }
 
-  const auto textureStageStates = source.fullSnapshot
-      ? shadow.tssShadowTyped()
-      : shadow.pendingTssTyped();
-  const auto samplerStates = source.fullSnapshot
-      ? shadow.samplerStateShadowTyped()
-      : shadow.pendingSamplerStatesTyped();
-  const auto transforms = source.fullSnapshot
-      ? shadow.transformShadowTyped()
-      : shadow.pendingTransformsTyped();
-  if (textureStageStates.size() != source.textureStageStateCount ||
-      samplerStates.size() != source.samplerStateCount ||
-      transforms.size() != source.transformCount ||
-      !appendVisitedSection<D9CDrawPacketTextureStageState>(
-          builder, D9C_COMMAND_CHUNK_SECTION_TEXTURE_STAGE_STATE,
-          source.textureStageStateCount,
-          [&](const auto& emit) noexcept {
-            bool ok = true;
-            textureStageStates.forEach(
-                [&](TextureStageIndex stage, TextureStageStateType type,
-                    std::uint32_t value) noexcept {
-                  ok = ok && emit(D9CDrawPacketTextureStageState{
-                      rawSlot(stage), rawSlot(type), value});
-                });
-            return ok;
-          }, descs, sectionIndex) ||
-      !appendVisitedSection<D9CDrawPacketSamplerState>(
-          builder, D9C_COMMAND_CHUNK_SECTION_SAMPLER_STATE,
-          source.samplerStateCount,
-          [&](const auto& emit) noexcept {
-            bool ok = true;
-            samplerStates.forEach(
-                [&](SamplerIndex sampler, SamplerStateType type,
-                    std::uint32_t value) noexcept {
-                  ok = ok && emit(D9CDrawPacketSamplerState{
-                      rawSlot(sampler), rawSlot(type), value});
-                });
-            return ok;
-          }, descs, sectionIndex) ||
-      !appendVisitedSection<D9CDrawPacketTransform>(
-          builder, D9C_COMMAND_CHUNK_SECTION_TRANSFORM,
-          source.transformCount,
-          [&](const auto& emit) noexcept {
-            bool ok = true;
-            transforms.forEach(
-                [&](TransformState state, const D9CMatrix& matrix) noexcept {
-                  ok = ok && emit(D9CDrawPacketTransform{
-                      rawSlot(state), 0u, matrix});
-                });
-            return ok;
-          }, descs, sectionIndex) ||
+  auto emitTssSec = [&](const auto& textureStageStates) noexcept {
+    return textureStageStates.size() == source.textureStageStateCount &&
+           appendVisitedSection<D9CDrawPacketTextureStageState>(
+               builder, D9C_COMMAND_CHUNK_SECTION_TEXTURE_STAGE_STATE,
+               source.textureStageStateCount,
+               [&](const auto& emit) noexcept {
+                 bool ok = true;
+                 textureStageStates.forEach(
+                     [&](TextureStageIndex stage, TextureStageStateType type,
+                         std::uint32_t value) noexcept {
+                       ok = ok && emit(D9CDrawPacketTextureStageState{
+                           rawSlot(stage), rawSlot(type), value});
+                     });
+                 return ok;
+               }, descs, sectionIndex);
+  };
+  auto emitSamplerSec = [&](const auto& samplerStates) noexcept {
+    return samplerStates.size() == source.samplerStateCount &&
+           appendVisitedSection<D9CDrawPacketSamplerState>(
+               builder, D9C_COMMAND_CHUNK_SECTION_SAMPLER_STATE,
+               source.samplerStateCount,
+               [&](const auto& emit) noexcept {
+                 bool ok = true;
+                 samplerStates.forEach(
+                     [&](SamplerIndex sampler, SamplerStateType type,
+                         std::uint32_t value) noexcept {
+                       ok = ok && emit(D9CDrawPacketSamplerState{
+                           rawSlot(sampler), rawSlot(type), value});
+                     });
+                 return ok;
+               }, descs, sectionIndex);
+  };
+  auto emitTransformSec = [&](const auto& transforms) noexcept {
+    return transforms.size() == source.transformCount &&
+           appendVisitedSection<D9CDrawPacketTransform>(
+               builder, D9C_COMMAND_CHUNK_SECTION_TRANSFORM,
+               source.transformCount,
+               [&](const auto& emit) noexcept {
+                 bool ok = true;
+                 transforms.forEach(
+                     [&](TransformState state, const D9CMatrix& matrix) noexcept {
+                       ok = ok && emit(D9CDrawPacketTransform{
+                           rawSlot(state), 0u, matrix});
+                     });
+                 return ok;
+               }, descs, sectionIndex);
+  };
+  if (!(source.fullSnapshot ? emitTssSec(shadow.tssShadowTyped())
+                            : emitTssSec(shadow.pendingTssTyped())) ||
+      !(source.fullSnapshot ? emitSamplerSec(shadow.samplerStateShadowTyped())
+                            : emitSamplerSec(shadow.pendingSamplerStatesTyped())) ||
+      !(source.fullSnapshot ? emitTransformSec(shadow.transformShadowTyped())
+                            : emitTransformSec(shadow.pendingTransformsTyped())) ||
       !appendVisitedSection<D9CCommandChunkWireLight>(
           builder, D9C_COMMAND_CHUNK_SECTION_LIGHT,
           std::popcount(source.lightMask),

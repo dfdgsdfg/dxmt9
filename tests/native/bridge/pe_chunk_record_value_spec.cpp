@@ -3749,6 +3749,7 @@ void testAllFamilyExactDifferential() {
       case Kind::Present:
         return dxmt9::d3d9::pe::appendPresent(
             builder, D9CCommandChunkWirePresent{}, sourceSurfaceRef);
+      case Kind::CommitSharedUploadRanges:
       case Kind::Count:
         return false;
     }
@@ -3757,6 +3758,10 @@ void testAllFamilyExactDifferential() {
 
   for (const auto& policy :
        dxmt9::d3d9::pe::kPeSemanticProducerPolicyTable) {
+    if (policy.kind ==
+        dxmt9::d3d9::pe::PeSemanticProducerKind::CommitSharedUploadRanges) {
+      continue;
+    }
     std::vector<std::byte> legacyBytes;
     std::uint32_t legacyHandles = 0u;
     std::uint32_t legacyPayload = 0u;

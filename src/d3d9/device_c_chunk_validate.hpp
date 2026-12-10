@@ -99,10 +99,13 @@ CommandChunkValidationResult validateCommandChunk(
     std::span<const std::byte> blob, const CommandChunkEnvelope& envelope,
     ImportedChunkView* out = nullptr) noexcept;
 
-// Rebuilds the span-only imported view in constant time after the exact,
-// immutable blob has already passed validateCommandChunk(). This performs
-// only the bounds/alignment checks needed to construct safe spans; it is not
-// a substitute for transactional admission validation.
+CommandChunkValidationResult validatePayloadFirstCommandChunk(
+    std::span<const std::byte> blob, const CommandChunkEnvelope& envelope,
+    ImportedChunkView* out = nullptr) noexcept;
+
+// Rebuilds the span-only imported view after verifying disjoint region geometry
+// and O(recordCount) record bounds/opcodes. Preserves a safe internal contract
+// without re-parsing sparse section bodies on the worker path.
 bool importPrevalidatedCommandChunk(
     std::span<const std::byte> blob, const CommandChunkEnvelope& envelope,
     ImportedChunkView& out) noexcept;

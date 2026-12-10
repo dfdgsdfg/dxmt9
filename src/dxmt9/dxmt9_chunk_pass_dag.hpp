@@ -286,7 +286,8 @@ public:
         const std::span<const std::byte> payload(curSlab.data() + payOff, rec.payloadSize);
         const auto kind = classifyDirectWireOpcode(rec.type);
 
-        if (kind == DirectWireOpcodeClass::ConstantUpload) {
+        if (kind == DirectWireOpcodeClass::ConstantUpload ||
+            kind == DirectWireOpcodeClass::UploadCommit) {
           continue;
         }
 
