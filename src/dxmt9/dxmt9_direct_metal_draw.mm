@@ -1612,7 +1612,7 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
           resolvedVsOut = (key.fogActive && !debug::disableFog())
               ? psUsage.psLivenessWithFog
               : psUsage.psLivenessNoFog;
-          resolvedVsOut.pointSize = true;
+          resolvedVsOut.pointSize = (drawHdr.primitiveType == 1u);
         }
         key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
         u32 fetch4Mask = 0u;
@@ -2135,6 +2135,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
       key = pipeline::makeDirectShaderVariantKey(keyInput);
     }
 
+    const bool isPointPrim = (topology == PrimitiveType::PointList);
     shaders::VSOutLayout resolvedVsOut = shaders::fullVSOutLayout();
     if (shaders::vsoutTrimEnabled() &&
         drawshader::vsoutTrimAllowlistMatches(vsRefPtr->hash, psRefPtr->hash)) {
@@ -2142,11 +2143,12 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
         resolvedVsOut = (key.fogActive && !debug::disableFog())
             ? cachedPsUsage_.psLivenessWithFog
             : cachedPsUsage_.psLivenessNoFog;
-        resolvedVsOut.pointSize = true;
+        resolvedVsOut.pointSize = isPointPrim;
       } else if (!s.pixelShader && psRefPtr->pixelKey.has_value()) {
         resolvedVsOut = drawshader::resolveFfpPixelVaryingLiveness(
             *psRefPtr->pixelKey, s.nonNullTextureMask,
             key.fogActive, debug::disableFog());
+        resolvedVsOut.pointSize = isPointPrim;
       }
     }
     key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);

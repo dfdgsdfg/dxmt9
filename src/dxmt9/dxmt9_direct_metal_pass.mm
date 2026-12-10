@@ -280,8 +280,8 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
       dsHasDepth = true;
       depthFormat = dsFmt;
       dsClearDepth = match && (clear->aspects & 2u);
-      depthEagerDiscard = !deferStore && ((hints.dsDiscardMask & 2u) != 0u);
-      depthStorePending = deferStore;
+      depthEagerDiscard = ((hints.dsDiscardMask & 2u) != 0u);
+      depthStorePending = deferStore && !depthEagerDiscard;
       depthLoad = dsClearDepth
           ? MTLLoadActionClear
           : ((s->undefinedAspectMask & 2u) != 0u ? MTLLoadActionDontCare : MTLLoadActionLoad);
@@ -297,8 +297,8 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
         dsHasStencil = true;
         stencilFormat = dsFmt;
         dsClearStencil = candidateClearStencil;
-        stencilEagerDiscard = !deferStore && ((hints.dsDiscardMask & 4u) != 0u);
-        stencilStorePending = deferStore;
+        stencilEagerDiscard = ((hints.dsDiscardMask & 4u) != 0u);
+        stencilStorePending = deferStore && !stencilEagerDiscard;
         stencilLoad = dsClearStencil
             ? MTLLoadActionClear
             : ((s->undefinedAspectMask & 4u) != 0u ? MTLLoadActionDontCare : MTLLoadActionLoad);

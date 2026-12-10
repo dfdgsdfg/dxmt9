@@ -1220,6 +1220,37 @@ Cache::getOrBuildDrawPipeline(WMT::Reference<WMT::Device> device,
 
   shaderSource.enableIrOpt = true;
   shaderSource.useFunctionConstants = !key.tileFfpMode && !key.tileFfpBaseColor;
+  {
+    auto isHalfSafeColorFormat = [](u32 fmt) noexcept -> bool {
+      switch (static_cast<WMTPixelFormat>(fmt)) {
+        case WMTPixelFormatBGRA8Unorm:
+        case WMTPixelFormatBGRA8Unorm_sRGB:
+        case WMTPixelFormatRGBA8Unorm:
+        case WMTPixelFormatRGBA8Unorm_sRGB:
+        case WMTPixelFormatB5G6R5Unorm:
+        case WMTPixelFormatA1BGR5Unorm:
+        case WMTPixelFormatABGR4Unorm:
+        case WMTPixelFormatBGR5A1Unorm:
+        case WMTPixelFormatR8Unorm:
+        case WMTPixelFormatR8Unorm_sRGB:
+        case WMTPixelFormatRG8Unorm:
+        case WMTPixelFormatRG8Unorm_sRGB:
+        case WMTPixelFormatR16Float:
+        case WMTPixelFormatRG16Float:
+        case WMTPixelFormatRGBA16Float:
+          return true;
+        default:
+          return false;
+      }
+    };
+    std::uint8_t halfMask = 0u;
+    for (std::size_t i = 0u; i < key.colorFormats.size(); ++i) {
+      if (isHalfSafeColorFormat(key.colorFormats[i])) {
+        halfMask |= static_cast<std::uint8_t>(1u << i);
+      }
+    }
+    shaderSource.halfColorOutputMask = halfMask;
+  }
 
   ShaderVariantKey sourceKey = key;
   // R-BACK-13.3 / 13.6: when the variant key carries tile_ffp_mode = true

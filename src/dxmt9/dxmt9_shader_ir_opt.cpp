@@ -493,7 +493,6 @@ bool supportsBackwardLiveness(const SpirvModule& module) {
       case kDXMT9_INTERNAL_CALL_BEGIN:
       case kDXMT9_INTERNAL_CALL_END:
       case kDXMT9_INTERNAL_CALL_RET:
-      case kD3DSIO_MOVA:
         return false;
       default:
         break;
@@ -707,12 +706,39 @@ ShaderIrOptStats optimizeShaderIr(SpirvModule& module,
     std::vector<IfFrame> ifStack;
     LivenessMap live;
 
-    // Seed all shader output registers used anywhere in the module as live-out.
+    const auto isVsOutputLiveInLayout = [&](const D3DRegisterRef& reg) noexcept -> u8 {
+      if (module.stage != D3DShaderStage::Vertex || module.major >= 3u ||
+          !options.hasVsOutLayout) {
+        return 0xfu;
+      }
+      if (reg.kind == D3DRegisterKind::RastOut) {
+        if (reg.index == 0u) return 0xfu;  // oPos always live
+        if (reg.index == 1u) return options.vsOutFogFactor ? 0x1u : 0u;  // oFog
+        if (reg.index == 2u) return options.vsOutPointSize ? 0x1u : 0u;  // oPts
+        return 0xfu;
+      }
+      if (reg.kind == D3DRegisterKind::AttrOut) {
+        if (reg.index == 0u) return options.vsOutColor ? 0xfu : 0u;
+        if (reg.index == 1u) return options.vsOutSecondaryColor ? 0xfu : 0u;
+        return 0xfu;
+      }
+      if (reg.kind == D3DRegisterKind::TexCoordOut) {
+        return (reg.index < 8u && (options.vsOutTexcoordMask & (1u << reg.index)) != 0u)
+            ? 0xfu
+            : 0u;
+      }
+      return 0xfu;
+    };
+
+    // Seed all live shader output registers used anywhere in the module.
     for (const auto& inst : module.instructions) {
       if (opcodeWritesFirstOperand(inst.opcode) && !inst.operands.empty()) {
         const auto dst = decodeRegisterRef(inst.operands[0], module.stage);
         if (isShaderOutputKind(dst.kind)) {
-          live[{dst.kind, dst.index}] = 0xfu;
+          const u8 liveMask = isVsOutputLiveInLayout(dst);
+          if (liveMask != 0u) {
+            live[{dst.kind, dst.index}] = liveMask;
+          }
         }
       }
     }
@@ -778,8 +804,13 @@ ShaderIrOptStats optimizeShaderIr(SpirvModule& module,
 
       const auto dst = decodeRegisterRef(inst.operands[0], module.stage);
       const u32 dstMask = effectiveDstMask(dst, inst.operands[0]);
+      const bool isTrimmedVsOutput =
+          module.stage == D3DShaderStage::Vertex && module.major < 3u &&
+          options.hasVsOutLayout && isShaderOutputKind(dst.kind) &&
+          isVsOutputLiveInLayout(dst) == 0u;
       const bool canEliminateOrNarrow =
-          !inst.predicated && dst.kind == D3DRegisterKind::Temp &&
+          !inst.predicated &&
+          (dst.kind == D3DRegisterKind::Temp || isTrimmedVsOutput) &&
           !operandHasRelAddr(inst, 0u) && isPureSideEffectFreeAlu(inst.opcode);
 
       if (canEliminateOrNarrow) {

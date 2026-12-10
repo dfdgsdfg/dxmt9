@@ -1500,9 +1500,6 @@ size_t sourceOperandBegin(const D3DDecodedInstruction& instruction) {
 shaders::VSOutLayout collectFragmentVaryingLiveness(const SpirvModule& module,
                                                        bool includeFogTail = true) {
   auto layout = shaders::minimalVSOutLayout();
-  // texcoord0 stays present so dxmt9_select_texcoord's fallback lane is always
-  // valid even when an emitted helper is present but no shader body calls it.
-  markTexcoord(layout, 0u);
   if (module.stage != D3DShaderStage::Pixel) {
     return layout;
   }
@@ -3081,10 +3078,20 @@ std::string translateSpirvToMsl(const SpirvModule& module,
                instruction.opcode == kD3DSIO_BEM;
       });
   const bool usesFfpPsConsts = emitFogTail || usesFfpBumpEnv;
+  const auto isHalfOut = [&](u32 idx) noexcept -> bool {
+    return idx < 4u && ((context.halfColorOutputMask & (1u << idx)) != 0u);
+  };
+  const auto castColorOut = [&](u32 idx, std::string_view expr) -> std::string {
+    if (isHalfOut(idx)) {
+      return std::string("half4(") + std::string(expr) + ")";
+    }
+    return std::string(expr);
+  };
   if (usesFragmentOutStruct) {
     out << "struct FSOut {\n";
     for (u32 i = 0; i < colorOutputCount; ++i) {
-      out << "  float4 color" << i << " [[color(" << i << ")]];\n";
+      out << "  " << (isHalfOut(i) ? "half4" : "float4")
+          << " color" << i << " [[color(" << i << ")]];\n";
     }
     if (writesDepth) {
       out << "  float depth [[depth(any)]];\n";
@@ -3097,7 +3104,7 @@ std::string translateSpirvToMsl(const SpirvModule& module,
       out << "inline FSOut dxmt9_make_fs_out(float4 color, uint sampleMask) {\n";
       out << "  FSOut result;\n";
       for (u32 i = 0; i < colorOutputCount; ++i) {
-        out << "  result.color" << i << " = color;\n";
+        out << "  result.color" << i << " = " << castColorOut(i, "color") << ";\n";
       }
       if (writesDepth) {
         out << "  result.depth = 0.0f;\n";
@@ -3109,7 +3116,7 @@ std::string translateSpirvToMsl(const SpirvModule& module,
       out << "inline FSOut dxmt9_make_fs_out(float4 color) {\n";
       out << "  FSOut result;\n";
       for (u32 i = 0; i < colorOutputCount; ++i) {
-        out << "  result.color" << i << " = color;\n";
+        out << "  result.color" << i << " = " << castColorOut(i, "color") << ";\n";
       }
       if (writesDepth) {
         out << "  result.depth = 0.0f;\n";
@@ -3140,6 +3147,11 @@ std::string translateSpirvToMsl(const SpirvModule& module,
     out << "  color.a = 1.0f;\n";
     out << "  return color;\n";
     out << "}\n";
+    if (fcEnabled) {
+      out << "inline float4 dxmt9_maybe_x8(float4 color, bool x8) {\n";
+      out << "  return x8 ? float4(color.rgb, 1.0f) : color;\n";
+      out << "}\n";
+    }
   }
   const char* fragmentReturnType = usesFragmentOutStruct ? "FSOut" : "float4";
   auto emitFrontFacingParameter = [&] {
@@ -3256,7 +3268,7 @@ std::string translateSpirvToMsl(const SpirvModule& module,
     if (usesFragmentOutStruct) {
       out << "  FSOut result;\n";
       for (u32 i = 0; i < colorOutputCount; ++i) {
-        out << "  result.color" << i << " = " << valueExpr << ";\n";
+        out << "  result.color" << i << " = " << castColorOut(i, valueExpr) << ";\n";
       }
       if (writesDepth) {
         out << "  result.depth = in.position.z;\n";
@@ -3516,8 +3528,8 @@ std::string translateSpirvToMsl(const SpirvModule& module,
     };
     auto wrapTextureSample = [&](u32 sampler, std::string sample) {
       if (context.useFunctionConstants) {
-        return "((dxmt9_fc_x8_mask & (1u << " + std::to_string(sampler) +
-               "u)) != 0u ? dxmt9_x8_alpha_one(" + sample + ") : " + sample + ")";
+        return "dxmt9_maybe_x8(" + sample + ", (dxmt9_fc_x8_mask & (1u << " +
+               std::to_string(sampler) + "u)) != 0u)";
       }
       if ((context.x8AlphaOneTextureMask & (1u << sampler)) != 0u) {
         return "dxmt9_x8_alpha_one(" + sample + ")";
@@ -4500,7 +4512,8 @@ std::string translateSpirvToMsl(const SpirvModule& module,
 		  if (usesFragmentOutStruct) {
 		    out << "  FSOut result;\n";
 		    for (u32 i = 0; i < colorOutputCount; ++i) {
-		      out << "  result.color" << i << " = outColor" << i << ";\n";
+		      out << "  result.color" << i << " = "
+		          << castColorOut(i, std::string("outColor") + std::to_string(i)) << ";\n";
 		    }
 		    if (writesDepth) {
 		      out << "  result.depth = outDepth;\n";
@@ -4528,7 +4541,14 @@ std::string makeTranslatedVertexSource(const ShaderRef& shader,
                                        const ShaderSourceContext& context) {
   auto module = translateD3DBytecodeToSpirv(shader, true, context);
   if (context.enableIrOpt && !irOptDisabledByEnv()) {
-    optimizeShaderIr(module);
+    ShaderIrOptOptions opt{};
+    opt.hasVsOutLayout = true;
+    opt.vsOutTexcoordMask = context.vsOutLayout.texcoordMask;
+    opt.vsOutColor = context.vsOutLayout.color;
+    opt.vsOutSecondaryColor = context.vsOutLayout.secondaryColor;
+    opt.vsOutFogFactor = context.vsOutLayout.fogFactor;
+    opt.vsOutPointSize = context.vsOutLayout.pointSize;
+    optimizeShaderIr(module, opt);
   }
   return translateSpirvToMsl(module, context, true);
 }

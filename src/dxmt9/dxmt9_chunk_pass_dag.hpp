@@ -989,7 +989,8 @@ private:
       }
 
       if (!ev.splitByPerN && ev.dsHandle != 0u &&
-          ev.hints.dsDiscardMask == 0u && (ev.hitQuery || ev.openAtChunkEnd)) {
+          (ev.hints.dsDiscardMask & (2u | 4u)) != (2u | 4u) &&
+          (ev.hitQuery || ev.openAtChunkEnd)) {
         ev.hints.deferDsStore = true;
       }
       if (!ev.splitByPerN && (ev.openAtChunkEnd || ev.hitQuery)) {

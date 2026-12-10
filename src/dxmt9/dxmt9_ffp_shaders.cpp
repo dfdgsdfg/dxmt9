@@ -1182,8 +1182,9 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
     out << shaders::makeShaderPrelude(preludeOptions);
   }
   emitFfpTextureOpHelper(out);
+  const bool halfColor0 = (context.halfColorOutputMask & 1u) != 0u;
   out << "struct FfpFsOut {\n";
-  out << "  float4 color [[color(0)]];\n";
+  out << "  " << (halfColor0 ? "half4" : "float4") << " color [[color(0)]];\n";
   if (emitSampleMask) {
     out << "  uint sampleMask [[sample_mask]];\n";
   }
@@ -1191,14 +1192,14 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
   if (emitSampleMask) {
     out << "inline FfpFsOut dxmt9_make_ffp_fs_out(float4 color, uint sampleMask) {\n";
     out << "  FfpFsOut result;\n";
-    out << "  result.color = color;\n";
+    out << "  result.color = " << (halfColor0 ? "half4(color)" : "color") << ";\n";
     out << "  result.sampleMask = sampleMask;\n";
     out << "  return result;\n";
     out << "}\n";
   } else {
     out << "inline FfpFsOut dxmt9_make_ffp_fs_out(float4 color) {\n";
     out << "  FfpFsOut result;\n";
-    out << "  result.color = color;\n";
+    out << "  result.color = " << (halfColor0 ? "half4(color)" : "color") << ";\n";
     out << "  return result;\n";
     out << "}\n";
   }
@@ -1230,6 +1231,11 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
     out << "  color.a = 1.0f;\n";
     out << "  return color;\n";
     out << "}\n";
+    if (fcEnabled) {
+      out << "inline float4 dxmt9_maybe_x8(float4 color, bool x8) {\n";
+      out << "  return x8 ? float4(color.rgb, 1.0f) : color;\n";
+      out << "}\n";
+    }
   }
   // R-BACK-12.22..12.26 MSL routing — when argbufHybrid is set, the
   // fragment entry point takes a single argument buffer at slot 30 for
@@ -1410,8 +1416,8 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
       }
     }
     if (fcEnabled) {
-      sample = "((dxmt9_fc_x8_mask & (1u << " + std::to_string(stage) +
-               "u)) != 0u ? dxmt9_x8_alpha_one(" + sample + ") : " + sample + ")";
+      sample = "dxmt9_maybe_x8(" + sample + ", (dxmt9_fc_x8_mask & (1u << " +
+               std::to_string(stage) + "u)) != 0u)";
     } else if ((context.x8AlphaOneTextureMask & (1u << stage)) != 0u) {
       sample = "dxmt9_x8_alpha_one(" + sample + ")";
     }

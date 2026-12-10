@@ -18,6 +18,15 @@ struct ShaderIrOptOptions {
   bool enableIdentityMoveElimination = true;
   bool enableDeadCodeElimination = true;
   bool enableWriteMaskNarrowing = true;
+  // Optional VS->PS inter-stage liveness for SM1/SM2 vertex shaders. When set,
+  // outputs not read by the paired fragment shader are not seeded live-out so
+  // Pass 2 eliminates dead output writes and all upstream VS ALU feeding them.
+  bool hasVsOutLayout = false;
+  std::uint32_t vsOutTexcoordMask = 0xffu;
+  bool vsOutColor = true;
+  bool vsOutSecondaryColor = true;
+  bool vsOutFogFactor = true;
+  bool vsOutPointSize = true;
 };
 
 // Lightweight SSA/dataflow optimization pass over decoded D3D9 SM2/SM3 IR:
