@@ -1084,32 +1084,13 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetBackBuffer(UINT sc, UINT idx,
     dxmt9DeviceDebugLog("device_get_back_buffer device=%p sc=%u idx=%u", this, sc, idx);
     D9CSwapChain* chain = borrowSwapChainHandle(sc);
     if (!chain) return D3DERR_INVALIDCALL;
-    // Wine d3d9 test_swapchain_parameters: GetBackBuffer with an
-    // index meeting or exceeding the swapchain's BackBufferCount
-    // returns D3DERR_INVALIDCALL — *ppS must remain NULL on
-    // failure, but cppcheck'd test asserts the pointer is left
-    // untouched at the deadbeef sentinel only on the swapchain
-    // path; the device path's spec resets it to NULL above and
-    // expects NULL back.
-    D9CPresentParams cppGuard{};
-    if (SUCCEEDED(hr32(dxmt9c_swapchain_get_present_params(chain, &cppGuard)))) {
-        if (idx >= cppGuard.backBufferCount) {
-            return D3DERR_INVALIDCALL;
-        }
-    }
-    // The former dxmt9c_swapchain_get_back_buffer + surface_release probe
-    // that stood here is gone: it allocated and immediately dropped a unix
-    // surface handle purely to map "no such back buffer" to
-    // D3DERR_INVALIDCALL, which the swap-chain wrapper's own
-    // GetBackBuffer below does with the identical null check and the
-    // identical HRESULT, without disturbing *ppS (already NULL).
     // Wine d3d9 contract: device-level GetBackBuffer must return
     // the same COM wrapper as the matching swap-chain GetBackBuffer
-    // for any (sc, idx). Route through the cached swap-chain
-    // wrapper so its per-idx back-buffer cache is the single source
-    // of truth. See test_swapchain_backbuffer_getter_policy lines
-    // 371/379 — the assertion typed == backbuffer requires this
-    // identity across the device-level and swap-chain-level calls.
+    // for any (sc, idx), and idx >= BackBufferCount returns
+    // D3DERR_INVALIDCALL with *ppS left NULL (already zeroed above).
+    // Route directly through the cached swap-chain wrapper (which
+    // validates idx against BackBufferCount) without a duplicate
+    // dxmt9c_swapchain_get_present_params bridge crossing.
     IDirect3DSwapChain9* swapchain = nullptr;
     const HRESULT swapHr = GetSwapChain(sc, &swapchain);
     if (FAILED(swapHr) || !swapchain) return swapHr;

@@ -16,10 +16,81 @@
 #include <cstring>
 #include <utility>
 #include <vector>
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#elif defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
+
+struct InlineConstByteStorage {
+    static constexpr std::size_t kInlineBytes = 256u * 16u;
+    std::array<std::uint8_t, kInlineBytes> inlineBuf_{};
+    std::vector<std::uint8_t> overflow_{};
+    std::size_t size_ = 0u;
+    bool usingOverflow_ = false;
+
+    std::uint8_t* data() noexcept {
+        return usingOverflow_ ? overflow_.data() : inlineBuf_.data();
+    }
+    const std::uint8_t* data() const noexcept {
+        return usingOverflow_ ? overflow_.data() : inlineBuf_.data();
+    }
+    std::size_t size() const noexcept { return size_; }
+    std::size_t capacity() const noexcept {
+        return usingOverflow_ ? overflow_.capacity() : kInlineBytes;
+    }
+    bool empty() const noexcept { return size_ == 0u; }
+    std::uint8_t* begin() noexcept { return data(); }
+    std::uint8_t* end() noexcept { return data() + size_; }
+    const std::uint8_t* begin() const noexcept { return data(); }
+    const std::uint8_t* end() const noexcept { return data() + size_; }
+    void clear() noexcept {
+        size_ = 0u;
+        if (usingOverflow_) {
+            overflow_.clear();
+            usingOverflow_ = false;
+        }
+    }
+    void reserve(std::size_t cap) {
+        if (cap > kInlineBytes) {
+            overflow_.reserve(cap);
+        }
+    }
+    void resize(std::size_t newSize, std::uint8_t fillValue = 0u) {
+        if (!usingOverflow_ && newSize <= kInlineBytes) {
+            if (newSize > size_) {
+                std::memset(inlineBuf_.data() + size_, fillValue, newSize - size_);
+            }
+            size_ = newSize;
+            return;
+        }
+        if (!usingOverflow_) {
+            overflow_.resize(newSize, fillValue);
+            if (size_ > 0u) {
+                std::memcpy(overflow_.data(), inlineBuf_.data(), std::min(size_, newSize));
+            }
+            usingOverflow_ = true;
+            size_ = newSize;
+            return;
+        }
+        overflow_.resize(newSize, fillValue);
+        size_ = newSize;
+    }
+    bool operator==(const InlineConstByteStorage& rhs) const noexcept {
+        return size_ == rhs.size_ &&
+               (size_ == 0u || std::memcmp(data(), rhs.data(), size_) == 0);
+    }
+    bool operator==(const std::vector<std::uint8_t>& rhs) const noexcept {
+        return size_ == rhs.size() &&
+               (size_ == 0u || std::memcmp(data(), rhs.data(), size_) == 0);
+    }
+    std::uint8_t& operator[](std::size_t idx) noexcept { return data()[idx]; }
+    const std::uint8_t& operator[](std::size_t idx) const noexcept { return data()[idx]; }
+};
 
 struct ConstShadow {
     static constexpr std::size_t kMaxRegisters = 256u;
-    std::vector<std::uint8_t> values;
+    InlineConstByteStorage values{};
     std::array<std::uint64_t, 4> dirtyWords{};
     std::uint32_t dirtyStart = 0;
     std::uint32_t dirtyEnd = 0;
@@ -442,12 +513,22 @@ inline bool constShadowFixedElemEquals(const std::uint8_t* destination,
         return constShadowFixedLoadWord(destination) ==
                constShadowFixedLoadWord(source);
     } else {
+#if defined(__SSE2__)
+        const __m128i a = _mm_loadu_si128(reinterpret_cast<const __m128i*>(destination));
+        const __m128i b = _mm_loadu_si128(reinterpret_cast<const __m128i*>(source));
+        return _mm_movemask_epi8(_mm_cmpeq_epi32(a, b)) == 0xffff;
+#elif defined(__ARM_NEON)
+        const uint32x4_t a = vld1q_u32(reinterpret_cast<const std::uint32_t*>(destination));
+        const uint32x4_t b = vld1q_u32(reinterpret_cast<const std::uint32_t*>(source));
+        return vmaxvq_u32(veorq_u32(a, b)) == 0u;
+#else
         const auto difference =
             (constShadowFixedLoadQword(destination) ^
              constShadowFixedLoadQword(source)) |
             (constShadowFixedLoadQword(destination + 8u) ^
              constShadowFixedLoadQword(source + 8u));
         return difference == 0u;
+#endif
     }
 }
 
@@ -459,10 +540,18 @@ inline void constShadowFixedElemCopy(std::uint8_t* destination,
         constShadowFixedStoreWord(destination,
                                    constShadowFixedLoadWord(source));
     } else {
+#if defined(__SSE2__)
+        const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(source));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(destination), v);
+#elif defined(__ARM_NEON)
+        const uint32x4_t v = vld1q_u32(reinterpret_cast<const std::uint32_t*>(source));
+        vst1q_u32(reinterpret_cast<std::uint32_t*>(destination), v);
+#else
         // Setter input and the private Live shadow are separate ranges.
         // Preserve all bits and unaligned access while exposing one bounded
         // transfer to the target compiler; exact self-alias skips this copy.
         __builtin_memcpy(destination, source, ElemSize);
+#endif
     }
 }
 

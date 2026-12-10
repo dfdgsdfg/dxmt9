@@ -11,19 +11,17 @@
 
 #if defined(_WIN64)
 static_assert(sizeof(D3D9DeviceImpl) ==
-              84944 + sizeof(dxmt9::d3d9::pe::PeRecorderChunkTransaction));
+              109680 + sizeof(dxmt9::d3d9::pe::PeRecorderChunkTransaction));
 // Canonical artifact pins consumed by audit_d3d9_pe_abi_codegen.py. Keep the
 // expanded values beside the ownership-relative expression above so a change
 // to the transaction owner requires both PE ABI surfaces to be reviewed.
-// Stream offset/stride now live only in PeBindingView (128 bytes removed).
-static_assert(sizeof(D3D9DeviceImpl) == 85120);
+static_assert(sizeof(D3D9DeviceImpl) == 109856);
 static_assert(alignof(D3D9DeviceImpl) == 8);
 #elif defined(_WIN32)
 static_assert(sizeof(D3D9DeviceImpl) ==
-              83960 + sizeof(dxmt9::d3d9::pe::PeRecorderChunkTransaction));
-// The four-byte AUTOGEN mask consumes x64 padding; PE32 grows eight bytes
-// including alignment. No serialized or COM-vtable layout is affected.
-static_assert(sizeof(D3D9DeviceImpl) == 84080);
+              108640 + sizeof(dxmt9::d3d9::pe::PeRecorderChunkTransaction));
+// No serialized or COM-vtable layout is affected.
+static_assert(sizeof(D3D9DeviceImpl) == 108760);
 static_assert(alignof(D3D9DeviceImpl) == 8);
 #endif
 
@@ -1524,6 +1522,7 @@ D9CSwapChain* D3D9DeviceImpl::borrowSwapChainHandle(UINT index) {
 
 void D3D9DeviceImpl::releaseAllBound() {
     cachedBackBuffer0_ = nullptr;
+    cachedPresentSource0_ = {};
     if (semanticRecorderState_) {
         if (IDirect3DSurface9* cachedDs =
                 semanticRecorderState_->implicitDepthStencilSurface) {

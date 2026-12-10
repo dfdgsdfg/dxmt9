@@ -1114,16 +1114,33 @@ public:
  * Public factory + trusted reference helpers for misc family.
  * ========================================================================= */
 
+namespace {
+std::atomic<const void*> g_vertexDeclVtable{nullptr};
+std::atomic<const void*> g_queryVtable{nullptr};
+}  // namespace
+
 IDirect3DVertexDeclaration9 *CreatePeVertexDecl(D9CVertexDecl *decl,
                                                 IDirect3DDevice9 *device,
                                                 D3D9PeShaderDeclarationContext *recorder) noexcept {
-  return peNewNoexcept<D3D9VertexDeclImpl>(decl, device, recorder);
+  auto* impl = peNewNoexcept<D3D9VertexDeclImpl>(decl, device, recorder);
+  if (impl && !g_vertexDeclVtable.load(std::memory_order_relaxed)) {
+    g_vertexDeclVtable.store(
+        *reinterpret_cast<const void* const*>(static_cast<IDirect3DVertexDeclaration9*>(impl)),
+        std::memory_order_release);
+  }
+  return impl;
 }
 
 IDirect3DQuery9 *CreatePeQuery(D9CQuery *query, IDirect3DDevice9 *device,
                                D3D9PeQueryContext *recorder,
                                D3D9PeDiagnosticObserver *diagnostics) noexcept {
-  return peNewNoexcept<D3D9QueryImpl>(query, device, recorder, diagnostics);
+  auto* impl = peNewNoexcept<D3D9QueryImpl>(query, device, recorder, diagnostics);
+  if (impl && !g_queryVtable.load(std::memory_order_relaxed)) {
+    g_queryVtable.store(
+        *reinterpret_cast<const void* const*>(static_cast<IDirect3DQuery9*>(impl)),
+        std::memory_order_release);
+  }
+  return impl;
 }
 
 IDirect3DStateBlock9 *CreatePeStateBlock(D9CStateBlock *stateBlock,
@@ -1183,7 +1200,11 @@ HRESULT D3D9PeValidateVertexDecl(
     D3D9PeValidatedDeclaration* out) noexcept {
   D3D9PeValidatedObjectWriter::clear(out);
   if (!object) return S_OK;
-  auto* impl = dynamic_cast<D3D9VertexDeclImpl*>(object);
+  const void* vptr = *reinterpret_cast<const void* const*>(object);
+  const void* expectedVptr = g_vertexDeclVtable.load(std::memory_order_acquire);
+  D3D9VertexDeclImpl* impl = (vptr && vptr == expectedVptr)
+      ? static_cast<D3D9VertexDeclImpl*>(object)
+      : dynamic_cast<D3D9VertexDeclImpl*>(object);
   if (!impl || static_cast<IDirect3DVertexDeclaration9*>(impl) != object) {
     return D3DERR_INVALIDCALL;
   }
@@ -1211,7 +1232,11 @@ HRESULT D3D9PeValidateQuery(
     D3D9PeValidatedQuery* out) noexcept {
   D3D9PeValidatedObjectWriter::clear(out);
   if (!object) return S_OK;
-  auto* impl = dynamic_cast<D3D9QueryImpl*>(object);
+  const void* vptr = *reinterpret_cast<const void* const*>(object);
+  const void* expectedVptr = g_queryVtable.load(std::memory_order_acquire);
+  D3D9QueryImpl* impl = (vptr && vptr == expectedVptr)
+      ? static_cast<D3D9QueryImpl*>(object)
+      : dynamic_cast<D3D9QueryImpl*>(object);
   if (!impl || static_cast<IDirect3DQuery9*>(impl) != object) {
     return D3DERR_INVALIDCALL;
   }
