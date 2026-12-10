@@ -9,6 +9,13 @@ tags: [specs, log, deploy]
 
 Domain-level maintenance history for `deploy/` specs. Keep current implementation and evidence status in [gap](gap.md), and use this log for structural edits, migrations, and older detail that should not stay in the current overview.
 
+## 2026-12-10
+
+- Added ARM64EC PE (`aarch64-windows` / `pe/arm64ec/`) and native
+  `aarch64-unix` deployment contracts (`R-DEPLOY-2.12`, updated `R-DEPLOY-1.1`,
+  `R-DEPLOY-2.8`, `R-DEPLOY-5.1`), planned build-lane matrix (`spec.md` §3.3),
+  and gap tracking (`gap.md`) anticipating ARM64EC + FEX Wine migration.
+
 ## 2026-08-25
 
 - Split deployment compatibility into unixlib-loader and Metal-surface

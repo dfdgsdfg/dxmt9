@@ -8,10 +8,13 @@ tags: [specs, archicture, shared-ring, spec]
 # Architecture Spec
 
 This document defines the project-wide architecture that satisfies
-[`requirements.md`](requirements.md) (`R-ARCH-1.*`–`R-ARCH-7.*`). Prior art
+[`requirements.md`](requirements.md) (`R-ARCH-1.*`–`R-ARCH-8.*`). Prior art
 from VMware SVGA3D, Mesa Venus, Android gfxstream ASG, and Chromium GPU Command
 Buffer is documented in
-[`docs/research/shared-ring-flat-opcode-stream.md`](../../docs/research/shared-ring-flat-opcode-stream.md).
+[`docs/research/shared-ring-flat-opcode-stream.md`](../../docs/research/shared-ring-flat-opcode-stream.md);
+native ARM64 / ARM64EC Metal execution prior art and codebase readiness are
+documented in
+[`docs/research/arm64-metal-execution-paths.md`](../../docs/research/arm64-metal-execution-paths.md).
 Backend-level opcode details and state-machine rules live in
 [`specs/backend/direct-wire-encode/spec.md`](../backend/direct-wire-encode/spec.md).
 
@@ -218,7 +221,57 @@ flowchart TD
 
 ---
 
-## 8. Verification Mapping
+## 8. Next-Generation Native ARM64 / ARM64EC Architecture (`R-ARCH-8.*`)
+
+dxmt9's currently qualified production baseline runs under Rosetta 2 on
+`x86_64` Wine (`agents/rules/test_wild.rules.md`). Anticipating the next-generation
+macOS Wine ecosystem transition to native `arm64` hosts using ARM64EC and FEX
+(Wine 12 / CrossOver 27+), lower-level transport, ABI, concurrency, and memory
+structures are specified under `R-ARCH-8.1`–`R-ARCH-8.7` so migrating to
+ARM64EC Wine requires build and runtime qualification rather than a wire or
+backend redesign.
+
+```mermaid
+flowchart LR
+    subgraph App64["64-bit x86_64 App on ARM64EC Wine"]
+        X64APP["x86_64 Game + libarm64ecfex.dll"] -->|"ARM64EC thunk"| ECPE["arm64ec PE d3d9.dll + winemetal_dxmt9.dll"]
+    end
+
+    subgraph App32["32-bit x86 App on ARM64 WoW64 Wine"]
+        X86APP["i386 Game + libwow64fex.dll"] -->|"32-bit PE ABI"| X86PE["i386 PE d3d9.dll + winemetal_dxmt9.dll"]
+    end
+
+    subgraph SharedMem["Shared Low-4 GiB POD Rings (Explicit Atomics)"]
+        RING64["Control Page + Hot Opcode Ring + Bulk Pool"]
+    end
+
+    subgraph UnixARM64["Native arm64 Unix Host"]
+        UX["aarch64-unix/winemetal_dxmt9.so"]
+        MTL["Native arm64 Metal.framework + AGXMetal + winemac.so"]
+    end
+
+    ECPE -->|"__wine_unix_call_funcs"| UX
+    X86PE -->|"__wine_unix_call_wow64_funcs"| UX
+    ECPE --> RING64
+    X86PE --> RING64
+    RING64 -->|"acquire/release + seq_cst"| UX
+    UX --> MTL
+```
+
+### Lower-Level Structural Invariants
+
+| Layer | Design Rule | Owning Surface |
+|---|---|---|
+| **Memory ordering (`R-ARCH-8.2`)** | Use explicit C11/C++20 `acquire`/`release`/`seq_cst` atomics across shared rings and progress signals; never rely on x86 TSO ordering guarantees. | `include/dxmt9/device_c.h` (`D9CSharedQueueProgress`, `D9CSharedCommandRingHeader`, `D9CSharedUploadRingHeader`, `D9CSharedQuerySlot`), `DirectEncodeQueue` |
+| **Preprocessor & intrinsics (`R-ARCH-8.3`)** | Guard x86-only intrinsics and spin-wait pause hints with `!defined(__arm64ec__) && !defined(_M_ARM64EC)` and provide a native ARM64 `yield` fallback. | `src/d3d9/d3d9_pe_device_recorder.cpp` (`D3D9DeviceImpl::TryAcquireStagedDynamicForChild`), shared PE/unix headers |
+| **Wire & control-bridge ABI (`R-ARCH-8.4`)** | Keep fixed-width, little-endian, pointer-free POD layouts and one uniform `DXMT9_WINEMETAL_CALL_ABI_HASH` across `x86_64`, `i386`, `arm64ec`, and `arm64`. | `include/dxmt9/device_c.h`, `src/winemetal/winemetal_thunks.hpp`, `scripts/codegen/gen_wine_bridge.py` |
+| **Page size & granularity (`R-ARCH-8.6`)** | Align macOS host mappings to `max(16 KiB, vm_page_size)` and Windows-shared pools to `64 KiB` granularity (`max(4 KiB, hostPageSize)` backing for the 4 KiB Control Page). | `src/dxmt9/dxmt9_resource_pool.mm` (`allocateDirectDynamicBuffer`), `src/d3d9/device_c_low4gb_pool.hpp` (`Low4GBBlockPool`) |
+| **WoW64 continuity (`R-ARCH-8.5`)** | Export lockstep `__wine_unix_call_funcs` and `__wine_unix_call_wow64_funcs` on `aarch64-unix` and enforce strict sub-4 GiB shared buffers (`Low4GBBackingBudget`). | `src/winemetal/unix/winemetal_unix.cpp`, `include/dxmt9/core_low4gb_backing.hpp` |
+| **WSI & Metal ownership (`R-ARCH-8.1`, `R-ARCH-8.7`)** | Keep WSI surface acquisition (`specs/winemetal/spec.md`) and Metal 3/4 encoding host-architecture neutral; Rosetta-only out-of-process sidecars remain non-default absent `xctrace` bottleneck proof. | `specs/winemetal/spec.md`, `DirectMetalEncoder`, `CommandQueue` |
+
+---
+
+## 9. Verification Mapping
 
 | Requirement area | Evidence |
 |---|---|
@@ -228,3 +281,4 @@ flowchart TD
 | `R-ARCH-4.*` Provenance | Conformance manifest provenance, `docs/research/shared-ring-flat-opcode-stream.md` license boundary |
 | `R-ARCH-5.*`–`6.*` Concurrency & pacing | `SharedRingTransport.tla` (`R-VERIF-2.26`), `DirectWireEncodeLifecycle.tla`, `ConcurrentProgressSignals.tla`, `PresentFrameLatency.tla`, `ResourceLifetime.tla`, `EncoderLifecycle.tla` |
 | `R-ARCH-7.*` Minimal-copy & promotion | Boundary-isolated B1–B3 benchmarks (`docs/research/boundary-benchmarks.md`), deterministic GPU oracles, supervised wild Wine gates |
+| `R-ARCH-8.*` ARM64 / ARM64EC readiness | Cross-arch POD layout/`DXMT9_WINEMETAL_CALL_ABI_HASH` parity checks, preprocessor/intrinsic hygiene checks, TLA+ weak-ordering/doorbell verification, page-size alignment tests, and future ARM64EC + WoW64 FEX runtime smoke (tracked in [`gap.md`](gap.md)) |

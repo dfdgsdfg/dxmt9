@@ -55,7 +55,7 @@ from the executable directory the same way DXVK-style DLL drops work.
 
 | Lane | Artifact | Build form | Install location |
 |---|---|---|---|
-| Runtime | `d3d9.dll` | PE DLL postprocessed as Wine builtin | `<wine-root>/lib/wine/x86_64-windows/` or `i386-windows/` |
+| Runtime | `d3d9.dll` | PE DLL postprocessed as Wine builtin | `<wine-root>/lib/wine/x86_64-windows/`, `i386-windows/`, or `aarch64-windows/` (`arm64ec`) |
 | Runtime | `winemetal_dxmt9.dll` | PE DLL postprocessed as Wine builtin | matching `*-windows` runtime dir |
 | Runtime | `winemetal_dxmt9.so` | Wine unixlib provider | `<wine-root>/lib/wine/<host>-unix/` |
 | App-local | `d3d9.dll` | native PE DLL, no builtin postprocess | next to `Game.exe` |
@@ -77,6 +77,11 @@ package/
       winemetal_dxmt9.dll
       libc++.dll
       libunwind.dll
+    arm64ec/
+      d3d9.dll
+      winemetal_dxmt9.dll
+      libc++.dll        # only if dynamically required
+      libunwind.dll     # only if dynamically required
   unix/
     x86_64-unix/
       winemetal_dxmt9.so
@@ -190,6 +195,23 @@ directory and generate a manifest.
 ```sh
 scripts/run_python.sh scripts/tools/package_app_local.py --clean --output-dir dist/dxmt9-app-local
 ```
+
+### 3.3 Next-Generation ARM64EC + Native ARM64 Lane (Planned)
+
+This lane is planned for future native Apple Silicon Wine runtimes (`ARM64EC` +
+FEX) and is not part of the active four-directory Rosetta staging contract in
+`AGENTS.md`. See [`specs/archicture/spec.md`](../archicture/spec.md) and
+[`docs/research/arm64-metal-execution-paths.md`](../../docs/research/arm64-metal-execution-paths.md).
+
+| Build dir (planned) | Target / cross-file | Artifact installed | Runtime subdir |
+|---|---|---|---|
+| `build-arm64-builtin` | Native `arm64` Darwin (`-Dwine_install_path="$WINE_ARM64_ROOT"`) | `winemetal_dxmt9.so` | `lib/wine/aarch64-unix/` |
+| `build-win32-arm64ec-builtin` | Planned `cross/arm64ec-windows.ini` (`arm64ec-w64-mingw32`) | `d3d9.dll`, `winemetal_dxmt9.dll` | `lib/wine/aarch64-windows/` (64-bit / ARM64EC) |
+| `build-win32-x86-builtin` (existing) | `cross/i686-windows.ini` | `d3d9.dll`, `winemetal_dxmt9.dll` | `lib/wine/i386-windows/` (32-bit WoW64) |
+
+Both `aarch64-windows` (`arm64ec`) and `i386-windows` PE lanes target the same
+`aarch64-unix/winemetal_dxmt9.so` binary and must produce the identical
+`DXMT9_WINEMETAL_CALL_ABI_HASH` (`R-DEPLOY-2.12`).
 
 ---
 

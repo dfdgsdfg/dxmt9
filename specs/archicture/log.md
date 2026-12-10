@@ -9,6 +9,14 @@ tags: [specs, log, archicture]
 
 Domain-level maintenance history for `archicture/` specs. Keep current implementation and evidence status in [gap](gap.md), and use this log for structural edits, migrations, and older detail that should not stay in the current overview.
 
+## 2026-12-10
+
+- Added `R-ARCH-8.1`–`8.7` in `requirements.md`, §8 (`Next-Generation Native
+  ARM64 / ARM64EC Architecture`) in `spec.md`, and the corresponding tracking
+  row in `gap.md` to ensure lower-level shared-ring, atomic memory-ordering,
+  intrinsic-guard, bridge-ABI, WoW64, and host page-size invariants stay ready
+  for ARM64EC + FEX Wine migration.
+
 ## 2026-12-09
 
 - Migrated `specs/archicture/` (`requirements.md`, `spec.md`, `gap.md`) to

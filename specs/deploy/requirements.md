@@ -30,7 +30,8 @@ is insufficient.
 set:
 
 - `d3d9.dll` in the Wine Windows runtime directory for the target PE
-  architecture, e.g. `lib/wine/x86_64-windows/` or `lib/wine/i386-windows/`.
+  architecture, e.g. `lib/wine/x86_64-windows/`, `lib/wine/i386-windows/`, or
+  `lib/wine/aarch64-windows/` for ARM64EC Wine.
 - `winemetal_dxmt9.dll` in the matching Wine Windows runtime directory.
 - `winemetal_dxmt9.so` in the Wine unix runtime directory, e.g.
   `lib/wine/x86_64-unix/` or `lib/wine/aarch64-unix/`.
@@ -130,6 +131,11 @@ architecture:
 |---|---|---|
 | 64-bit Windows process | `x86_64-windows` | host Wine unix arch |
 | 32-bit Windows process under WoW64 | `i386-windows` | host Wine unix arch with wow64 unix-call table |
+| 64-bit `x86_64` Windows process under ARM64EC Wine | `aarch64-windows` (`arm64ec` PE DLLs) | `aarch64-unix` (native `arm64` host unix provider) |
+
+A 32-bit Windows process under ARM64EC Wine's WoW64 (`libwow64fex.dll`)
+continues to pair `i386-windows` PE DLLs with `aarch64-unix/winemetal_dxmt9.so`
+through `__wine_unix_call_wow64_funcs`.
 
 **R-DEPLOY-2.9** Any non-Wine PE runtime dependency of `d3d9.dll` or
 `winemetal_dxmt9.dll` must be either statically linked or included in the
@@ -149,6 +155,13 @@ by upstream DXMT. The distinct PE and unix module identities, dispatch tables,
 and ABI handshakes must permit both products to be installed in one Wine
 runtime and loaded in one process without binding one product to the other's
 provider.
+
+**R-DEPLOY-2.12** When targeting an ARM64EC Wine runtime (`aarch64-unix`), the
+64-bit PE DLLs (`d3d9.dll` and `winemetal_dxmt9.dll`) must be built for the
+`arm64ec` ABI (not pure `aarch64`) so emulated `x86_64` Windows applications
+can invoke them through ARM64EC thunks, while 32-bit WoW64 applications pair
+`i386-windows` PE DLLs with the same `aarch64-unix/winemetal_dxmt9.so` under
+one shared `DXMT9_WINEMETAL_CALL_ABI_HASH` (`R-ARCH-8.4`, `R-ARCH-8.5`).
 
 ---
 
@@ -253,8 +266,8 @@ bridge is selected.
 architecture and unix provider architecture represented separately. A flat
 directory is acceptable only for a final single-application staging directory.
 Mixed-architecture distribution packages must keep PE DLLs and unix providers
-in separate architecture-keyed paths, for example `pe/x64/`, `pe/x86/`, and
-`unix/x86_64-unix/`.
+in separate architecture-keyed paths, for example `pe/x64/`, `pe/x86/`,
+`pe/arm64ec/`, `unix/x86_64-unix/`, and `unix/aarch64-unix/`.
 
 **R-DEPLOY-5.2** The runtime installer must remain idempotent. Re-running it
 with the same artifacts must not corrupt the Wine runtime or prefix.
