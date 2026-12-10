@@ -582,7 +582,8 @@ void deferredDepthStencilStoreDiscard() {
     require(r.succeeded && r.discardedDepthStores == 1 && r.discardedStencilStores == 0);
     require(fake.closeDiscards.size() == 2 && fake.closeDiscards[0] == 2u && fake.closeDiscards[1] == 0u);
   }
-  // 7) Draw(DS0) -> SurfaceOp -> FullClear(DS0): SurfaceOp closes with Store first.
+  // 7) Draw(RT0, DS0) -> SurfaceOp(ColorFill RT0) -> FullClear(DS0):
+  //    Targeted SurfaceOp tracks RT0 only, so unrelated DS0 can still discard before FullClear(DS0).
   {
     DirectMetalEncoder encoder;
     encoder.state().bindToCurrentThread();
@@ -594,7 +595,7 @@ void deferredDepthStencilStoreDiscard() {
     b.clear(6u);
     b.seal();
     const auto r = encoder.encodeWireChunk(b.chunk, fake, options);
-    require(r.succeeded && r.discardedDepthStores == 0 && r.discardedStencilStores == 0);
+    require(r.succeeded && r.discardedDepthStores == 1 && r.discardedStencilStores == 1);
     require(fake.closeDiscards.size() == 2 && fake.closeDiscards[0] == 0u && fake.closeDiscards[1] == 0u);
   }
 }

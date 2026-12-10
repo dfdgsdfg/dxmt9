@@ -1,0 +1,258 @@
+#include "dxmt9_tbdr_barrier_tracker.hpp"
+
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <deque>
+#include <random>
+#include <span>
+#include <unordered_map>
+#include <vector>
+
+namespace {
+
+using namespace dxmt9::direct_wire;
+
+void require(bool cond, const char* msg) {
+  if (!cond) {
+    std::fprintf(stderr, "tbdr_barrier_tracker_prop_spec FAILED: %s\n", msg);
+    std::abort();
+  }
+}
+
+void testIndependentPassesElideBarrier() {
+  CbHazardTracker t;
+  const std::array<std::uint64_t, 1> rtA{100u};
+  const std::array<std::uint64_t, 1> rtB{200u};
+  const auto p0 = t.planRenderPass(rtA, {}, false, false);
+  require(!p0.waitNeeded, "first pass in CB needs no barrier");
+  t.recordRenderPass(rtA, {}, false, false);
+
+  // Disjoint RT B with no sampling of RT A must NOT emit any barrier.
+  const auto p1 = t.planRenderPass(rtB, {}, false, false);
+  require(!p1.waitNeeded, "independent pass on disjoint RT must elide barrier");
+  t.recordRenderPass(rtB, {}, false, false);
+
+  // Third pass sampling RT A in Fragment only must wait Fragment->Fragment (NOT Vertex!).
+  const std::array<std::uint64_t, 1> rtC{300u};
+  const auto p2 = t.planRenderPass(rtC, rtA, false, false);
+  require(p2.waitNeeded, "RAW sample of prior RT must require barrier");
+  require((p2.producerStages & cb_stage::Fragment) != 0u, "RAW producer must include Fragment");
+  require(p2.consumerStages == cb_stage::Fragment,
+          "fragment-only RAW must NOT stall Vertex stage (preserve TBDR overlap)");
+  t.recordRenderPass(rtC, rtA, false, false);
+}
+
+void testDrawTimeVertexTextureGuardAndWar() {
+  CbHazardTracker t;
+  const std::array<std::uint64_t, 1> rtA{10u};
+  const std::array<std::uint64_t, 1> rtB{20u};
+
+  // Pass 0 writes RT A.
+  (void)t.planRenderPass(rtA, {}, false, false);
+  t.recordRenderPass(rtA, {}, false, false);
+
+  // Pass 1 opens on RT B without knowing it will dynamically VTF-sample RT A.
+  const auto p1 = t.planRenderPass(rtB, {}, false, false);
+  require(!p1.waitNeeded, "disjoint pass open emits no upfront barrier");
+
+  // Draw inside Pass 1 binds RT A on a Vertex sampler slot!
+  const auto vtf = t.planDrawSampledTexture(10u, /*vertexStage=*/true);
+  require(vtf.waitNeeded && vtf.consumerStages == cb_stage::Vertex &&
+              (vtf.producerStages & cb_stage::Fragment) != 0u,
+          "on-demand draw guard must emit Fragment->Vertex barrier for VTF");
+  t.recordActivePassSampledTexture(10u, /*vertexStage=*/true);
+
+  // Second draw binding same RT A on Vertex needs no duplicate barrier.
+  const auto vtf2 = t.planDrawSampledTexture(10u, /*vertexStage=*/true);
+  require(!vtf2.waitNeeded, "already-waited Vertex epoch must not re-emit barrier");
+  t.recordRenderPass(rtB, {}, false, false);
+
+  // Pass 2 overwrites RT A (WAR after Pass 1 Vertex read): must wait Vertex->Fragment!
+  const auto p2 = t.planRenderPass(rtA, {}, false, false);
+  require(p2.waitNeeded && (p2.producerStages & cb_stage::Vertex) != 0u &&
+              (p2.consumerStages & cb_stage::Fragment) != 0u,
+          "WAR after VTF read must synchronize Vertex->Fragment");
+}
+
+void testOverflowFailsSafe() {
+  CbHazardTracker t;
+  for (std::uint64_t id = 1u; id <= CbHazardTracker::kMaxTrackedResources + 4u; ++id) {
+    const std::array<std::uint64_t, 1> w{id};
+    (void)t.planRenderPass(w, {}, false, false);
+    t.recordRenderPass(w, {}, false, false);
+  }
+  const std::array<std::uint64_t, 1> fresh{99999u};
+  const auto p = t.planRenderPass(fresh, {}, false, false);
+  require(p.waitNeeded, "overflowed tracker must fail-safe with conservative barrier");
+}
+
+void testRandomizedAgainstOracle() {
+  std::mt19937_64 rng(0xB4121E2ull);
+  constexpr std::uint64_t kNumResources = 8u;
+
+  for (int cb = 0; cb < 200; ++cb) {
+    CbHazardTracker t;
+    struct RefRes {
+      std::uint32_t lastWrite = 0u;
+      std::uint32_t lastRead = 0u;
+    };
+    std::array<RefRes, kNumResources + 1u> ref{};
+    std::uint32_t refEpoch = 0u;
+    std::uint32_t refWaitV = 0u, refWaitF = 0u, refWaitB = 0u;
+
+    for (int op = 0; op < 24; ++op) {
+      const int kind = static_cast<int>(rng() % 3u);
+      if (kind == 0) {
+        // Render pass: 1 write RT + optional 1 sampled tex (fragment or vertex).
+        const std::uint64_t w = 1u + (rng() % kNumResources);
+        const bool hasSample = (rng() % 2u) != 0u;
+        std::uint64_t s = hasSample ? (1u + (rng() % kNumResources)) : 0u;
+        if (s == w) s = 0u;
+        const bool vertSample = (rng() % 4u) == 0u;
+        const bool unknownSample = (rng() % 8u) == 0u;
+
+        std::array<std::uint64_t, 1> writes{w};
+        std::array<std::uint64_t, 1> samples{s};
+        const auto sampleSpan = (s != 0u && !unknownSample)
+            ? std::span<const std::uint64_t>(samples)
+            : std::span<const std::uint64_t>{};
+
+        const auto plan = t.planRenderPass(writes, sampleSpan, unknownSample, vertSample);
+        if (plan.waitNeeded) {
+          if (plan.consumerStages & cb_stage::Fragment) refWaitF = refEpoch;
+          if (plan.consumerStages & cb_stage::Vertex) refWaitV = refEpoch;
+        }
+        if (s != 0u) {
+          const auto guard = t.planDrawSampledTexture(s, vertSample);
+          if (guard.waitNeeded) {
+            if (guard.consumerStages & cb_stage::Fragment) refWaitF = refEpoch;
+            if (guard.consumerStages & cb_stage::Vertex) refWaitV = refEpoch;
+          }
+          t.recordActivePassSampledTexture(s, vertSample);
+        }
+
+        // Verify zero missed WAW, WAR, or RAW!
+        require(ref[w].lastWrite <= refWaitF, "oracle detected missed WAW in render pass");
+        require(ref[w].lastRead <= refWaitF, "oracle detected missed WAR in render pass");
+        if (s != 0u) {
+          const std::uint32_t effWait = vertSample ? refWaitV : refWaitF;
+          require(ref[s].lastWrite <= effWait, "oracle detected missed RAW in render pass");
+        }
+
+        t.recordRenderPass(writes, sampleSpan, unknownSample, vertSample);
+        ++refEpoch;
+        ref[w].lastWrite = refEpoch;
+        if (s != 0u) ref[s].lastRead = refEpoch;
+      } else {
+        // Blit copy from r -> w
+        const std::uint64_t w = 1u + (rng() % kNumResources);
+        std::uint64_t r = (rng() % 2u) ? (1u + (rng() % kNumResources)) : 0u;
+        if (r == w) r = 0u;
+
+        const auto plan = t.planBlit(r, w);
+        if (plan.waitNeeded) {
+          require((plan.consumerStages & cb_stage::Blit) != 0u, "blit plan must wait Blit stage");
+          refWaitB = refEpoch;
+        }
+        require(ref[w].lastWrite <= refWaitB, "oracle detected missed WAW in blit");
+        require(ref[w].lastRead <= refWaitB, "oracle detected missed WAR in blit");
+        if (r != 0u) {
+          require(ref[r].lastWrite <= refWaitB, "oracle detected missed RAW in blit");
+        }
+
+        t.recordBlit(r, w);
+        ++refEpoch;
+        ref[w].lastWrite = refEpoch;
+        if (r != 0u) ref[r].lastRead = refEpoch;
+      }
+    }
+  }
+}
+
+// Also verify the exact O(1) circular ring placement predicate used in
+// `dxmt9_transient_resource_arena.mm` against an exhaustive O(N) overlap oracle.
+void testO1CircularRingPlacementOracle() {
+  struct Alloc {
+    std::size_t offset;
+    std::size_t size;
+    std::uint64_t seq;
+  };
+  auto canPlaceO1 = [](const std::deque<Alloc>& allocs, std::size_t cap,
+                       std::size_t off, std::size_t sz) noexcept -> bool {
+    if (sz > cap || off > cap - sz) return false;
+    if (allocs.empty()) return true;
+    const std::size_t head = allocs.front().offset;
+    const std::size_t backOff = allocs.back().offset;
+    const std::size_t tailEnd = backOff + allocs.back().size;
+    if (head <= backOff) {
+      return off >= tailEnd || (off + sz) <= head;
+    }
+    return off >= tailEnd && (off + sz) <= head;
+  };
+  auto canPlaceRef = [](const std::deque<Alloc>& allocs, std::size_t cap,
+                        std::size_t off, std::size_t sz) noexcept -> bool {
+    if (sz > cap || off > cap - sz) return false;
+    for (const auto& a : allocs) {
+      if (!(off + sz <= a.offset || off >= a.offset + a.size)) return false;
+    }
+    return true;
+  };
+
+  std::mt19937_64 rng(0xC12C01A2ull);
+  constexpr std::size_t kCap = 4096u;
+  std::deque<Alloc> allocs;
+  std::size_t cursor = 0u;
+  std::uint64_t nextSeq = 1u;
+  std::uint64_t completedSeq = 0u;
+
+  for (int step = 0; step < 3000; ++step) {
+    // Reclaim randomly up to nextSeq.
+    if ((rng() % 3u) == 0u && completedSeq < nextSeq) {
+      completedSeq += 1u + (rng() % std::min<std::uint64_t>(4u, nextSeq - completedSeq));
+      while (!allocs.empty() && allocs.front().seq <= completedSeq) {
+        allocs.pop_front();
+      }
+      if (allocs.empty()) cursor = 0u;
+    }
+
+    const std::size_t align = std::size_t{16u} << (rng() % 4u);
+    const std::size_t sz = align * (1u + (rng() % 24u));
+    const std::size_t alignedCursor = (cursor + align - 1u) & ~(align - 1u);
+
+    // Check equivalence at both cursor and wrap=0!
+    require(canPlaceO1(allocs, kCap, alignedCursor, sz) ==
+                canPlaceRef(allocs, kCap, alignedCursor, sz),
+            "O(1) circular ring check disagreed with O(N) oracle at cursor");
+    require(canPlaceO1(allocs, kCap, 0u, sz) ==
+                canPlaceRef(allocs, kCap, 0u, sz),
+            "O(1) circular ring check disagreed with O(N) oracle at offset 0");
+
+    std::size_t chosen = alignedCursor;
+    if (!canPlaceO1(allocs, kCap, chosen, sz)) {
+      chosen = 0u;
+      if (!canPlaceO1(allocs, kCap, chosen, sz)) {
+        // Simulated slab rotation.
+        allocs.clear();
+        cursor = 0u;
+        chosen = 0u;
+      }
+    }
+    allocs.push_back(Alloc{chosen, sz, nextSeq});
+    cursor = chosen + sz;
+    if ((rng() % 2u) == 0u) ++nextSeq;
+  }
+}
+
+}  // namespace
+
+int main() {
+  testIndependentPassesElideBarrier();
+  testDrawTimeVertexTextureGuardAndWar();
+  testOverflowFailsSafe();
+  testRandomizedAgainstOracle();
+  testO1CircularRingPlacementOracle();
+  std::printf("tbdr_barrier_tracker_prop_spec: ALL PASS\n");
+  return 0;
+}

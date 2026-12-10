@@ -4,6 +4,7 @@
 // Never import this header into the pointer-free wire or PE boundary.
 #include "dxmt9_direct_metal_encoder.hpp"
 #include "dxmt9_direct_wire_query_adapter.hpp"
+#include "dxmt9_tbdr_barrier_tracker.hpp"
 #include "dxmt9_direct_argbuf_cache.hpp"
 #include "dxmt9_direct_binding_shadow.hpp"
 #include "dxmt9_command_queue.hpp"
@@ -436,9 +437,17 @@ private:
 
   void* ensureIntraCbFenceRaw() noexcept;
   void waitIntraCbFenceRender(void* enc) noexcept;
+  void waitIntraCbFenceRenderPlan(void* enc, const CbBarrierPlan& plan) noexcept;
+  void waitMetal4RenderBarrierPlan(void* enc4, const CbBarrierPlan& plan) noexcept;
+  void waitMetal4ComputeBarrierPlan(void* comp4, const CbBarrierPlan& plan) noexcept;
   void updateIntraCbFenceRender(void* enc) noexcept;
   void waitIntraCbFenceBlit(void* blit) noexcept;
+  void waitIntraCbFenceBlitPlan(void* blit, const CbBarrierPlan& plan) noexcept;
   void updateIntraCbFenceBlit(void* blit) noexcept;
+  void resetIntraCbHazardState() noexcept {
+    activeCbNeedsIntraFenceWait_ = false;
+    cbHazardTracker_.reset();
+  }
   bool copySurfaceWithFence(WMT::CommandBuffer cb,
                             const resources::SurfaceRecord& src,
                             const resources::SurfaceRecord& dst,
@@ -448,6 +457,8 @@ private:
 
   void* intraCbFence_ = nullptr; // retained id<MTLFence>
   bool activeCbNeedsIntraFenceWait_ = false;
+  CbHazardTracker cbHazardTracker_{};
+  PassDagHints activePassHints_{};
   std::vector<resources::Pool::StagingCopy> cbInlineStagingCopies_;
   std::shared_ptr<std::atomic<bool>> chunkPrefixFailed_;
   bool activeCbHasEncodedWork_ = false;

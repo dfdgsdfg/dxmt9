@@ -117,7 +117,7 @@ bool MetalDirectBackendOps::ensureActiveCommandBuffer() {
       failed_ = true;
       return logDirectWireFailure(activeSeqId_);
     }
-    activeCbNeedsIntraFenceWait_ = false;
+    resetIntraCbHazardState();
     return true;
   }
   if (activeCommandBuffer_) return true;
@@ -128,7 +128,7 @@ bool MetalDirectBackendOps::ensureActiveCommandBuffer() {
     failed_ = true;
     return logDirectWireFailure(activeSeqId_);
   }
-  activeCbNeedsIntraFenceWait_ = false;
+  resetIntraCbHazardState();
   queue_.encodeCrossCbWait(activeCommandBuffer_);
   if (uploads.event && uploads.value) {
     [metal_direct::mtlCommandBuffer(activeCommandBuffer_)
@@ -182,7 +182,7 @@ bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
       queue_.metal4()->abortCommandBuffer(activeMetal4_);
       pendingMetal4InitEvent_ = NULL_OBJECT_HANDLE;
       pendingMetal4InitValue_ = 0;
-      activeCbNeedsIntraFenceWait_ = false;
+      resetIntraCbHazardState();
       return true;
     }
     auto inlineCopies = std::make_shared<std::vector<resources::Pool::StagingCopy>>(
@@ -212,7 +212,7 @@ bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
     pendingMetal4InitValue_ = 0;
     committedPrefixFence_ = {};
     activeCbHasEncodedWork_ = false;
-    activeCbNeedsIntraFenceWait_ = false;
+    resetIntraCbHazardState();
     return true;
   }
   if (!activeCommandBuffer_) {
@@ -226,7 +226,7 @@ bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
     activeCommandBuffer_ = {};
     activeCommandBufferOwner_ = {};
     committedPrefixFence_ = {};
-    activeCbNeedsIntraFenceWait_ = false;
+    resetIntraCbHazardState();
     return true;
   }
   auto inlineCopies = std::make_shared<std::vector<resources::Pool::StagingCopy>>(
@@ -256,7 +256,7 @@ bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
   activeCommandBufferOwner_ = {};
   committedPrefixFence_ = {};
   activeCbHasEncodedWork_ = false;
-  activeCbNeedsIntraFenceWait_ = false;
+  resetIntraCbHazardState();
   return true;
 }
 
@@ -318,7 +318,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
         pendingMetal4InitValue_ = 0;
         ++committedSubCbs_;
         activeCbHasEncodedWork_ = false;
-        activeCbNeedsIntraFenceWait_ = false;
+        resetIntraCbHazardState();
       }
       return true;
     }
@@ -410,7 +410,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
     committedPrefixFence_ = {};
     chunkPrefixFailed_.reset();
     activeCbHasEncodedWork_ = false;
-    activeCbNeedsIntraFenceWait_ = false;
+    resetIntraCbHazardState();
     deferredTailSeq_ = 0;
     ++committedSubCbs_;
     return true;
@@ -467,7 +467,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       activeCommandBuffer_ = {};
       activeCommandBufferOwner_ = {};
       activeCbHasEncodedWork_ = false;
-      activeCbNeedsIntraFenceWait_ = false;
+      resetIntraCbHazardState();
     }
     return true;
   }
@@ -555,7 +555,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
   committedPrefixFence_ = {};
   chunkPrefixFailed_.reset();
   activeCbHasEncodedWork_ = false;
-  activeCbNeedsIntraFenceWait_ = false;
+  resetIntraCbHazardState();
   deferredTailSeq_ = 0;
   ++committedSubCbs_;
   return true;
@@ -580,7 +580,7 @@ bool MetalDirectBackendOps::drainCommittedPrefixFence() {
     pendingMetal4InitEvent_ = NULL_OBJECT_HANDLE;
     pendingMetal4InitValue_ = 0;
     activeCbHasEncodedWork_ = false;
-    activeCbNeedsIntraFenceWait_ = false;
+    resetIntraCbHazardState();
     chunkPrefixFailed_.reset();
     retireCbRingSpans(0u, false, true);
     queue_.metal4()->waitUntilIdle();
@@ -589,7 +589,7 @@ bool MetalDirectBackendOps::drainCommittedPrefixFence() {
   activeCommandBuffer_ = {};
   activeCommandBufferOwner_ = {};
   activeCbHasEncodedWork_ = false;
-  activeCbNeedsIntraFenceWait_ = false;
+  resetIntraCbHazardState();
   chunkPrefixFailed_.reset();
   retireCbRingSpans(0u, false, true);
   // A fresh same-queue fence also covers earlier chunks when this chunk
